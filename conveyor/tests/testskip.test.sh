@@ -85,8 +85,14 @@ t_testskipbrief() {
   # says only that the Test step skips the changed tests, never that the session's tests are the card's only ones.
   [[ $on == *$'the rule Skip the Test step is on, so\nthe Test step does not run the changed tests before the card lands. Never wait'* && $on != *"runs the changed tests"* && $on != *"only tests"* ]] \
     || fail "with testskip on, the header does not say the Test step skips the changed tests, or claims they are the only tests: $on"
+  # Bug it catches (issue 2978's D3): a session told nothing judged an item of the test command and one more clause as
+  # not met because no Test step ran, so the issue stayed open though the clause held.
+  local dw=$'\nA Done-when item that asks only that a test command of the pack passes is met by that rule: write `D<n> met: not run by the engine (the rule Skip the Test step is on)`. Judge an item that adds one more clause to such a command on that clause alone.'
+  [[ $on == *"$dw"$'\nDo not commit'* && $off != *"Done-when item that asks only"* ]] \
+    || fail "with testskip on, the header does not tell the session to judge a test-command item with one more clause on that clause alone, or says it with the rule off: $on"
+  on=${on/"$dw"/}
   [ "${on/$'the rule Skip the Test step is on, so\nthe Test step does not run the changed tests before the card lands.'/$'the loop runs the changed tests itself\nbefore the card lands.'}" = "$off" ] \
-    || fail "with testskip on, the header changed more than its sentence on the loop's tests: $on"
+    || fail "with testskip on, the header changed more than its sentences on the loop's tests and the test-command items: $on"
 }
 
 # The owner's order (2026-11-28): the rule does not keep a build or fix session from running tests as it works. Bug it

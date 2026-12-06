@@ -355,6 +355,16 @@ and Held (not built) on the Board show it as "landed, open for <n> item(s)", apa
 the card that the patch came from. If a commit trailer of such a card would close an issue on GitHub (`Fixes: #N`,
 for example), the card does not land, and its reason names that line.
 
+With the rule Skip the Test step on, no Test step runs a card's tests. So an item that asks only that a test command of
+the pack passes does not keep the issue open. Such an item holds, after an optional label such as `Tests:`, one of the
+pack's `test.changed`, `test.command` or `test.checkCommand` in code marks, then `passes`, `pass` or `passes cleanly`,
+and nothing more. When the card's Test step was skipped by that rule, Conveyor counts the item as met. When no other
+item is unmet, the issue closes as usual, and a comment on it names the item with `not run by the engine (the rule
+Skip the Test step is on)`. Any other unmet item still keeps the issue open. With the rule on, a card session judges
+an item that adds one more clause to such a command on that clause alone, and its `D<n>` line decides the item. An
+item that names a test file of its own is judged on that line too. With the rule off, a test-command item needs that
+line to say it is met, as before.
+
 A card session cannot ask you a question. When the issue is unclear, or two of its lines conflict, the session builds
 the reading that the issue's Done-when lines support and names it in its reply on one line `Assumed: <the reading>:
 <why>`. The reviewer checks that line against the issue, and an `Assumed:` line that the issue does not support is a
