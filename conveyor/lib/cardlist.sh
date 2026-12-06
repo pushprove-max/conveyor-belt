@@ -204,25 +204,34 @@ testonly() {
 # an entry is not a test file of the worktree's index and folder: a Spine that lost a file in silence would let a card
 # land with that file never run. Bug it stops: a misspelt or deleted Spine file left the card's run with no core test.
 spinelist() { # <worktree>
-  local sj ps=() f t w
+  local sj ps=() SPINEBAD SPINEWHY
   TEST_SPINE=''
   packget test.cardSpine sj || return 1
   [ -n "$sj" ] || return 0
   mapfile -t ps < <(jq -r '.[]' <<<"$sj") || return 1
-  t=$(printf '%s\n' "${ps[@]}" | testonly) || t=''
-  for f in "${ps[@]}"; do
-    if [ "$(git -C "$1" -c core.quotePath=false ls-files -- ":(literal)$f" 2>/dev/null)" != "$f" ] || [ ! -f "$1/$f" ]; then
-      w='it is not a file the repository tracks'
-    elif ! grep -qxF -- "$f" <<<"$t"; then w="it is not a test file by the pack's test patterns"
-    else TEST_SPINE+=$f$'\n'; continue; fi
-    TEST_SPINE=''
-    narrowstop "the list of the card's tests could not be made: test.cardSpine in .conveyor/project.json names $f, and $w" bare > "$1.stop"
+  if ! spinebad "$1" "${ps[@]}"; then
+    narrowstop "the list of the card's tests could not be made: test.cardSpine in .conveyor/project.json names $SPINEBAD, and $SPINEWHY" bare > "$1.stop"
     return 1
-  done
-  TEST_SPINE=${TEST_SPINE%$'\n'}
+  fi
+  [ ${#ps[@]} = 0 ] || TEST_SPINE=$(printf '%s\n' "${ps[@]}")
   [ -n "$TEST_SPINE" ] || return 0
   by='{"by":"spine","age":null}'; own=("${fs[@]}")
   mapfile -t fs < <(printf '%s\n' "${fs[@]}" "$TEST_SPINE" | awk 'NF && !s[$0]++')
+}
+# 0 when each <path> can be a Spine file of <checkout>: a file of its index and folder, and a test file (testonly()).
+# Else 1, with the first path that cannot in SPINEBAD and why in SPINEWHY. spinelist() and `tests spine add`
+# (commands/tests.sh) ask it, so a file that add takes is one a card's list takes.
+spinebad() { # <checkout> <path>...
+  local c=$1 f t
+  shift
+  t=$(printf '%s\n' "$@" | testonly) || t=''
+  for f; do
+    if [ "$(git -C "$c" -c core.quotePath=false ls-files -- ":(literal)$f" 2>/dev/null)" != "$f" ] || [ ! -f "$c/$f" ]; then
+      SPINEWHY='it is not a file the repository tracks'
+    elif ! grep -qxF -- "$f" <<<"$t"; then SPINEWHY="it is not a test file by the pack's test patterns"
+    else continue; fi
+    SPINEBAD=$f; return 1
+  done
 }
 # listown()'s note of the card's own changed cases (OWNCASES, OWNWHOLE), from its counts nf and nw and its cases oc.
 ownnote() {

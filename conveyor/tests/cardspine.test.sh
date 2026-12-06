@@ -138,3 +138,47 @@ The Spine takes 130 s: each card's Test step runs it" ] || fail "tests spine wit
   out=$(loop tests spine) || fail "tests spine with an empty Spine failed: $out"
   [ "$out" = "No Spine is set: a card chooses its test files" ] || fail "tests spine with an empty Spine ([]) printed: $out"
 }
+# Bug it catches: `tests spine add` left a file out of test.cardSpine or pipelineFiles, took a path git does not track
+# or a file only staged, not committed, or a file that is no test file (a card would then stop at its Test step), wrote the pack on a refusal, or did not end
+# with setup pack-commit's question when --commit was not given.
+t_cardspineadd() {
+  local out was e
+  spinefx
+  echo u > "$R/u.test.sh" # in main's folder, not in its index
+  # Staged, not committed: pack-commit commits the pack alone, so a card from main's tip would not have it.
+  echo p > "$R/p.test.sh" && git -C "$R" add p.test.sh || fail "p.test.sh could not be staged"
+  was=$(cat "$R/.conveyor/project.json")
+  for e in 'u.test.sh|not a file the repository tracks' "a.txt|not a test file by the pack's test patterns" \
+    'p.test.sh|not in a commit of main; commit it first'; do
+    out=$(loop tests spine add s1.test.sh "${e%%|*}" --commit no 2>&1) && fail "tests spine add took ${e%%|*}: $out"
+    grep -qF "${e%%|*} cannot join the Card Spine: it is ${e#*|}; nothing changed" <<<"$out" || fail "the refusal of ${e%%|*} did not name it and why: $out"
+    [ "$(cat "$R/.conveyor/project.json")" = "$was" ] || fail "a refused add of ${e%%|*} changed the pack: $(cat "$R/.conveyor/project.json")"
+  done
+  # The fixture's .gitignore leaves the pack out: committed here, so the add is a change pack-commit asks about.
+  git -C "$R" add -f .conveyor/project.json && git -C "$R" commit -qm pack || fail "the pack could not be committed"
+  out=$(loop tests spine add s1.test.sh s2.test.sh s1.test.sh 2>&1) || fail "tests spine add failed: $out"
+  jq -e '.test.cardSpine == ["s1.test.sh", "s2.test.sh"] and (.pipelineFiles | index(["s1.test.sh"]) and index(["s2.test.sh"]))' "$R/.conveyor/project.json" > /dev/null \
+    || fail "add did not put each file once in test.cardSpine and in pipelineFiles: $(jq -c '{s: .test.cardSpine, p: .pipelineFiles}' "$R/.conveyor/project.json")"
+  grep -q '^ask: Commit the Conveyor pack' <<<"$out" || fail "add with no --commit did not ask setup pack-commit's question: $out"
+}
+# Bug it catches: `tests spine remove` or `clear` left a file in test.cardSpine or the pipelineFiles entry add wrote
+# for it, took out an entry pipelineFiles had before add (s2.test.sh's own entry, the folder t/), or a remove of a file
+# the list does not name changed the pack. Also: add gave no own entry to a file a folder entry holds (t/x.test.sh).
+t_cardspineremove() {
+  local out was p='{s: .test.cardSpine, p: .pipelineFiles, w: .test.spinePipelineFiles}'
+  spinefx
+  mkdir -p "$R/t" && echo t > "$R/t/x.test.sh" && git -C "$R" add t && git -C "$R" commit -qm t || fail "t/x.test.sh could not be committed"
+  tune '.pipelineFiles = ["s2.test.sh", "t/"]'
+  out=$(loop tests spine add s1.test.sh s2.test.sh t/x.test.sh --commit no 2>&1) || fail "tests spine add failed: $out"
+  jq -e '.pipelineFiles == ["s2.test.sh", "t/", "s1.test.sh", "t/x.test.sh"]' "$R/.conveyor/project.json" > /dev/null \
+    || fail "add left a file out of pipelineFiles, or listed s2.test.sh twice: $(jq -c "$p" "$R/.conveyor/project.json")"
+  was=$(cat "$R/.conveyor/project.json")
+  out=$(loop tests spine remove gone.test.sh --commit no 2>&1) && fail "remove of a file not in the list passed: $out"
+  grep -qF 'gone.test.sh is not in test.cardSpine' <<<"$out" && [ "$(cat "$R/.conveyor/project.json")" = "$was" ] || fail "remove of gone.test.sh did not refuse it with nothing changed: $out"
+  out=$(loop tests spine remove s1.test.sh s2.test.sh --commit no 2>&1) || fail "tests spine remove failed: $out"
+  jq -e '.test.cardSpine == ["t/x.test.sh"] and .pipelineFiles == ["s2.test.sh", "t/", "t/x.test.sh"]' "$R/.conveyor/project.json" > /dev/null \
+    || fail "remove left s1.test.sh in a list, or took out s2.test.sh's entry from before add: $(jq -c "$p" "$R/.conveyor/project.json")"
+  out=$(loop tests spine clear --commit no 2>&1) || fail "tests spine clear failed: $out"
+  jq -e '.test.cardSpine == [] and .pipelineFiles == ["s2.test.sh", "t/"] and (.test | has("spinePipelineFiles") | not)' "$R/.conveyor/project.json" > /dev/null \
+    || fail "clear left t/x.test.sh's entry, or took out an entry from before add: $(jq -c "$p" "$R/.conveyor/project.json")"
+}

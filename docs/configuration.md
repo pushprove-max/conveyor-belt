@@ -557,10 +557,26 @@ The check of a bug card on main's code follows the same rule. The full suite of 
 
 The setting `test.cardSpine` in `.conveyor/project.json` splits your tests in two tiers. The Card Tier is the list
 of test files in the setting: the tests of your core state and the faults you must never ship. The Release Tier is
-every other test file in the repository. Keep the Card Tier small, so that a card's Test step stays fast. The setting
-is a list of paths, one string for each test file. To see the list, the median run time of each file, the total time
-and whether cards run the Spine, run `conveyor.sh tests spine`. `conveyor.sh doctor` names each file of the list
-that git does not track, and says when the rule Skip the Test step is on.
+every other test file in the repository. Keep the Card Tier small, so that a card's Test step stays fast.
+
+Use `conveyor.sh tests spine` to see and change the list:
+
+- `conveyor.sh tests spine` shows the list, the median run time of each file, the total time and whether cards run
+  the Spine.
+- `conveyor.sh tests spine add <test file>...` adds files to the list and to `pipelineFiles`. It refuses a path that
+  git does not track, a file that is not yet in a commit of the default branch, or a file that is not a test file by
+  your test patterns, and changes nothing.
+- `conveyor.sh tests spine remove <test file>...` takes files out of the list, and `conveyor.sh tests spine clear`
+  takes out all of them. Each file also leaves `pipelineFiles` when `add` put it there. An entry that was in
+  `pipelineFiles` before `add`, and each folder, stays. The setting `test.spinePipelineFiles` lists the entries that
+  `add` put there. Only the command writes it.
+- After each change, the command asks whether to commit the pack, as `conveyor.sh setup pack-commit` does. Add
+  `--commit yes` or `--commit no` to give the answer at once.
+
+The setting is a list of paths from the repository root, one string for each test file. You can also edit it in
+`.conveyor/project.json`, but then you must also put each file in `pipelineFiles` and commit the file.
+`conveyor.sh doctor` names each file of the list that git does not track, and says when the rule Skip the Test step
+is on.
 
 When the setting lists a file, the Test step of each card runs these files and no others:
 
@@ -603,8 +619,9 @@ card rules and the review then ask for a test of each changed behaviour.
 
 Use this setup for a new project, and for a project that moves from a large test suite:
 
-1. Put a small, fast set of test files in `test.cardSpine`: the tests of your core state and of the faults you must
-   never ship. Also put these files in `pipelineFiles`, so a change to them gets the pipeline review.
+1. Put a small, fast set of test files in the Spine with `conveyor.sh tests spine add`: the tests of your core state
+   and of the faults you must never ship. The command also puts them in `pipelineFiles`, so a change to them gets the
+   pipeline review.
 2. Put the test for each other bug in the Release-Tier test file of the behaviour that it is about, not in a Spine
    file and not in a new file for each bug. A card that adds the test still runs it, as the card changes that file.
    Each release runs it with every other test file.
