@@ -319,7 +319,8 @@
 #   (lib/suiteplan.sh spnow()), and patternScan, the pattern scan running now (else the first queued one), the
 #   newest that ended done, the patterns store and its watermark, the commits since it and the rates of the landed
 #   patterns (lib/patternscan.sh pssnap()), and nightlyOff, NIGHTLYOFF (lib/control.sh) while the pack names test.main
-#   and the rule nightly is off, else left out; null when the pack cannot be read.
+#   and the rule nightly is off, else left out, and releaseTier, with test.cardSpine set, {files, lastWhole, staleDays}
+#   (releasetier(), pylib/snapshot/tests.py), else left out; null when the pack cannot be read.
 # testMap: the Tests page's Test map part: the map's state, its coverage tool, the last whole-suite run's seconds and
 #   the last build by hand (lib/testmap.sh mapboard() says what it holds); null when the pack cannot be read.
 # bench: the Benchmarks tab's live part: the SWE-bench runs' board.json (bench/swe.sh swe_board() says what it
@@ -516,7 +517,7 @@ snapfacts() {
     "cache=${XDG_CACHE_HOME:-}" "testpool=${CONVEYOR_TEST_POOL:-}" "benchsource=${CONVEYOR_BENCH_SOURCE:-}"
     "presets0=$PRESETS0" "presets=$PRESETS" "presettop=$PRESETTOP" "presetrules=$PRESETRULES" "suitetag=$(suitetag)"
     "snaphook=${CONVEYOR_SNAP_HOOK:-}" "path=$PATH" "quiet=${SNAPQUIET:-}" "notfinding=$NOTFINDING"
-    "nightlyoff=$NIGHTLYOFF")
+    "nightlyoff=$NIGHTLYOFF" "releasestale=$RELEASESTALE")
 }
 # history -- the lists the snapshot cuts, whole, and the card origins (HISTORY); a state with none yet has a snapshot
 # built first to write it (`conveyor.sh snapshot --fresh`, pylib.snapshot's build).

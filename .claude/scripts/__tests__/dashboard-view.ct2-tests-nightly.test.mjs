@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Tests page head (index.html): the nightly run's notice, a chip with the snapshot's words
-// (tests.nightlyOff: the pack names test.main and the rule nightly is off) in a link to that rule on the Rules tab.
+// (tests.nightlyOff: the pack names test.main and the rule nightly is off) in a link to that rule on the Rules tab; and
+// the Release Tier's line (tests.releaseTier, with a Card Spine), a warning when the last whole run is old.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, cases, panel, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, cases, panel, TA, T0 } from './dashboard-view.helpers.mjs';
 import { v2, live } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -69,3 +70,37 @@ test('Diff Scan view: a Tests event takes the chip away while both Tests panels 
   w.sources[0].emit('panel', { id: 'tests', part: withWords(null).panels.tests, updatedAt: later });
   assert.equal(p.querySelector('.tests-nightly'), null, 'Diff Scan kept the chip after a Tests event with no nightlyOff');
 });
+
+// Bug it catches: with a Card Spine, the Tests page head says nothing of the Release Tier, or draws its line in the
+// normal colour when the last whole run is over 14 days old (staleDays), so files no card runs go unrun unseen; or
+// draws it as a warning for a run 2 days old; or draws a line for a project with no Spine (no releaseTier).
+const tier = (days) => {
+  const d = snap();
+  if (days !== null) d.panels.tests.data.tests.releaseTier = { files: 5, lastWhole: new Date(T0 - days * 86400000).toISOString(), staleDays: 14 };
+  return d;
+};
+test('Tests page head: the Release Tier line warns for a last whole run 20 days ago, not 2 days ago, and is none with no Spine', () => {
+  const w = v2({ query: '?tab=tests&view=map&project=sample' });
+  deliver(w, tier(20));
+  const old = tp(w).querySelector('.tests-release');
+  assert.ok(old, `no Release Tier line in the Tests page head: ${tp(w).outerHTML.slice(0, 600)}`);
+  assert.match(old.textContent, /^Release Tier: 5 files, last whole run \d\d\/\d\d\/2026$/);
+  assert.ok(old.classList.contains('chip-warn'), `a run 20 days ago is not drawn in the warning colour: ${old.outerHTML}`);
+  next(w, tier(2));
+  const fresh = tp(w).querySelector('.tests-release');
+  assert.ok(fresh && fresh.classList.contains('chip-quiet'), `a run 2 days ago is not drawn in the normal colour: ${fresh && fresh.outerHTML}`);
+  next(w, tier(null));
+  assert.equal(tp(w).querySelector('.tests-release'), null, 'a Release Tier line with no releaseTier in the snapshot');
+});
+
+// The views that show no Tests panel draw the Release Tier's line in their own panel, as a warning for a run 20 days ago.
+const tierIn = (view, id) => {
+  const w = v2({ query: `?tab=tests&view=${view}` }); deliver(w, tier(20));
+  const p = panel(w, id), el = p.querySelector('.tests-release');
+  assert.ok(el && el.classList.contains('chip-warn'), `no Release Tier warning in the ${view} view's panel ${id}: ${p.outerHTML.slice(0, 600)}`);
+};
+// Bug it catches: Test Settings & Auto-file shows the tests-settings panel alone, which drew the nightly chip but no
+// Release Tier line.
+test('Test Settings view: the Release Tier line heads the settings panel', () => tierIn('settings', 'tests-settings'));
+// Bug it catches: Diff Scan shows the release-diffscan panel alone, which drew the nightly chip but no Release Tier line.
+test('Diff Scan view: the Release Tier line heads the Diff Scan panel', () => tierIn('diffscan', 'release-diffscan'));

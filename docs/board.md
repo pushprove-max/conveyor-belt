@@ -2434,7 +2434,12 @@ the slot wait and run time of the card Test steps of 7 days. No test file has a 
 slower than usual or that wait, and the table shows those files only, as their filter chip does. When the pack sets
 `test.main` and the rule `rules.nightly` is off, a warning chip at the top of each Tests view says "test.main is set, but the
 nightly run is off (rules.nightly): the whole test on main runs only when you start it". Click it to open
-**Nightly whole-suite test** on the Rules tab.
+**Nightly whole-suite test** on the Rules tab. When the pack sets a Card Spine (`test.cardSpine`), a chip below it, in each Tests view too,
+says, for example, "Release Tier: 40 files, last whole run 11/16/2026": the number of test files that the Spine does
+not list, and the date of the last whole-suite run. The chip is a warning when that run is more than 14 days old or there is none. The date
+is the last time that every file ran in one run: a card, a run by hand or the nightly run can have run some of the
+files since then, and the table shows the last run of each file. `conveyor.sh doctor` says the same in that case
+([The Card Spine](configuration.md#the-card-spine)). With no Spine, the chip does not show.
 
 The table shows every test file of the project: each file's CPU seconds, its median, its last runs, the clock time of
 its newest run (Last run took; point at it to see when that run was) and its status (Slower than usual, Waits,

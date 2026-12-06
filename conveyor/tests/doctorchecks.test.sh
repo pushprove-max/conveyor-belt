@@ -184,6 +184,39 @@ t_doctorspinecore() {
   ! grep -q 'No area rule file is marked core' <<<"$out" || fail "doctor said no area is marked core with rules/lib.md marked: $out"
 }
 
+# Issue 3011. Bugs caught: with a Card Spine, doctor said nothing when the last whole-suite run was over 14 days old
+# (RELEASESTALE), so Release-Tier files that no card runs went unrun unseen; it dated that run by a newer run by hand
+# (wall null); it warned of a run 2 days old; or it said the line for a project with no Spine. The real snapshot's
+# tests.releaseTier gives the Board the same count, date and days.
+t_doctorreleasetier() {
+  local X out now r p; doctordone; p=$S/.conveyor/project.json; r=$S/conveyor/state/suiteruns.jsonl
+  now=$(jq -n '"2026-12-06T00:00:00Z" | fromdate')
+  # One test file outside the Spine: the Release Tier counts it, and not the Spine's a.test.sh.
+  echo true > "$S/b.test.sh" && git -C "$S" add b.test.sh && git -C "$S" -c user.name=t -c user.email=t@example.com commit -qm b \
+    && jq '.test.cardSpine = ["a.test.sh"]' "$p" > "$T/$CASE/p" && mv "$T/$CASE/p" "$p" || fail "the Spine or its Release-Tier file was not set"
+  # A whole run 20 days before now, then a newer run of chosen files by hand, which is no whole run.
+  jq -cn '{time: "2026-11-16T00:00:00Z", how: "full", wall: 40, files: {}}, {time: "2026-12-05T00:00:00Z", how: "hand", wall: null, files: {}}' > "$r" \
+    || fail "the suite runs were not written"
+  out=$(cd "$S" && CONVEYOR_MAIN=$S CONVEYOR_NOW=$now bash "$X" snapshot --fresh | jq -c '.tests.releaseTier') \
+    || fail "the snapshot failed: $out"
+  [ "$out" = '{"files":1,"lastWhole":"2026-11-16T00:00:00Z","staleDays":14}' ] || fail "the snapshot's releaseTier: $out"
+  out=$(cd "$S" && CONVEYOR_NOW=$now bash "$X" doctor 2>&1)
+  # Its fix names --no-cache: with test.cache set, a full-test that reuses cached passes records no whole run.
+  grep -qx "warning: Release Tier: 1 file, last whole run 2026-11-16; fix: run every file of the suite (conveyor.sh full-test --no-cache: .*" <<<"$out" \
+    || fail "doctor did not say the Release Tier's line, with the snapshot's count and a fix that makes a whole run, for a whole run 20 days old: $out"
+  # With no test.full, full-test runs nothing: the fix first names the setting it runs.
+  jq 'del(.test.full)' "$p" > "$T/$CASE/p" && mv "$T/$CASE/p" "$p" || fail "test.full was not taken out"
+  out=$(cd "$S" && CONVEYOR_NOW=$now bash "$X" doctor 2>&1)
+  grep -qx "warning: Release Tier: 1 file, last whole run 2026-11-16; fix: set test.full in .conveyor/project.json .*, then run .*full-test --no-cache.*" <<<"$out" \
+    || fail "doctor's Release Tier fix, with no test.full, names a full-test that runs nothing: $out"
+  jq -cn '{time: "2026-12-04T00:00:00Z", how: "full", wall: 40, files: {}}' >> "$r" || fail "the suite run was not written"
+  out=$(cd "$S" && CONVEYOR_NOW=$now bash "$X" doctor 2>&1)
+  ! grep -q "Release Tier" <<<"$out" || fail "doctor said the Release Tier's line for a whole run 2 days old: $out"
+  jq '.test.cardSpine = []' "$p" > "$T/$CASE/p" && mv "$T/$CASE/p" "$p" && : > "$r" || fail "the Spine was not emptied"
+  out=$(cd "$S" && CONVEYOR_NOW=$now bash "$X" doctor 2>&1)
+  ! grep -q "Release Tier" <<<"$out" || fail "doctor said the Release Tier's line with no Spine: $out"
+}
+
 # Bugs: doctor passes an OpenCode 2.x whose run has no --archived (2.0.3), so every OpenCode run then fails on it, or
 # refuses one that has it; its fix names opencode-ai for 2.x, a package that has no 2.x release (2.x is @opencode/cli).
 t_doctoropencode() {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Tests page's words for what ran a run of a test file (the snapshot's tests part: a file's runs and lastRun),
 // rules that use nothing of the page (window.DASH_TESTS_RULES): panels/tests.js's runBy (the Timeline, the Optimize
-// preview's Last runs) and parts/tests-rows.js (Last run took on hover) read them. Tested with no page in
-// dashboard-logic.ct2-tests.test.mjs.
+// preview's Last runs) and parts/tests-rows.js (Last run took on hover) read them; parts/tests-suite.js reads
+// releaseLine (the Release Tier's line at the page's head). Tested with no page in dashboard-logic.ct2-tests.test.mjs.
 (() => {
   'use strict';
   // The kind of a run: "whole suite", "run by hand" (a line of suiteruns.jsonl with how "hand": a run of chosen files),
@@ -16,5 +16,14 @@
     if (k === 'whole suite' || k === 'run by hand') return `${k}${r.result === 'fail' ? ', failed' : r.result === 'ok' ? ', passed' : ''}`;
     return k || (r && Number.isFinite(r.issue) ? `card #${r.issue}` : 'a card');
   }
-  window.DASH_TESTS_RULES = { runKind, runBy };
+  // The Release Tier's line (the snapshot's tests.releaseTier: {files, lastWhole, staleDays}, set with a Card Spine
+  // only), with at, its lastWhole in ms as the Board's ctx.parse() reads it (null when there is none or it does not
+  // read): {files, at, warn}, warn when at is null or over staleDays days before nowMs; null with no releaseTier.
+  // doctor says the same (releasedoctor(), lib/spine.sh).
+  function releaseLine(rt, at, nowMs) {
+    if (!rt || typeof rt !== 'object' || !Number.isFinite(rt.files)) return null;
+    const old = Number.isFinite(rt.staleDays) && at !== null && nowMs - at > rt.staleDays * 86400000;
+    return { files: rt.files, at, warn: at === null || old };
+  }
+  window.DASH_TESTS_RULES = { runKind, runBy, releaseLine };
 })();

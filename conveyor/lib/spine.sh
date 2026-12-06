@@ -122,8 +122,9 @@ spineshow() { # <spine json> <testskip> <pipelineFiles json>
 # for each file of the list that git does not track in main's checkout, as each card's Test step stops at it
 # (spinelist(), lib/cardlist.sh); a `warning:` line when the rule Skip the Test step is on, as no card runs the Spine
 # then; a `warning:` line when pipelineFiles is unset or [], as the rules for fewer tests are then off (spinetext());
-# a `note:` line of SPINESLOW when its total is over 120 s; and one `note:` line when the pack's areas map a glob and
-# no area rule file is marked core (spinemarks()). Fails when it prints a `missing:` line.
+# a `note:` line of SPINESLOW when its total is over 120 s; one `note:` line when the pack's areas map a glob and
+# no area rule file is marked core (spinemarks()); and the Release-Tier line when the last whole-suite run is old or
+# missing (releasedoctor()). Fails when it prints a `missing:` line.
 # With no Spine, after setup's answer later (the file SPINELATER of the state folder), one `note:` line that points
 # to `tests spine`, and the file goes, so the next doctor run says it no more.
 spinedoctor() {
@@ -148,7 +149,30 @@ spinedoctor() {
   a=$(spineareas) || return 1
   [ -z "$a" ] || [ -n "$(spinemarks <<<"$a")" ] \
     || echo "note: No area rule file is marked core (Core: yes): only pipelineFiles are core paths"
+  releasedoctor "$sj"
   return $rc
+}
+# The days after which the last whole-suite run is old: doctor's Release-Tier line (releasedoctor()) and the Tests
+# page's (the snapshot's tests.releaseTier.staleDays, releasetier() in pylib/snapshot/tests.py) read this one number.
+RELEASESTALE=14
+# doctor's Release-Tier line, for a project with a Spine (<spine json>, from spinedoctor()): the count of main's test
+# files (testtracked(), lib/issues.sh, as the snapshot's tests.releaseTier counts them) that the Spine does not name,
+# and the date of the last whole-suite run (SPTIMED's suitetimed, lib/testfiles.sh: the newest line of $SUITERUNS with
+# a number in wall; a run by hand, a stopped run or one that reused cached passes has none), when that run is over
+# RELEASESTALE days old or there is none; else nothing. The date says when every file last ran together, not when
+# each file last ran: a card that changes a file, Push landed with its check, a run of chosen files by hand or a
+# cached run can run some of them since. Its fix is a step that makes a whole run: full-test --no-cache, after setting
+# test.full when the pack names none (fulltest(), lib/fulltest.sh, runs nothing then). Starts no run.
+releasedoctor() { # <spine json>
+  local n w f fix='run every file of the suite (conveyor.sh full-test --no-cache: with test.cache set, a run that reuses cached passes is not a whole run)'
+  n=$(testtracked 2>/dev/null | grep -cvxF -f <(jq -r '.[]' <<<"$1")) || n=0
+  packget test.full f 2>/dev/null || f=''
+  [ -n "$f" ] || fix="set test.full in .conveyor/project.json to the command that runs every test file, then $fix"
+  w=$({ cat "$SUITERUNS" 2>/dev/null || :; } | jq -rRn --argjson d "$RELEASESTALE" --arg now "$(clock)" "$SPTIMED"'
+    [inputs | fromjson? | objects] | suitetimed | .time | strings // ""
+    | if . != "" and ($now | fromdate) - (fromdate? // 0) <= $d * 86400 then empty
+      elif . == "" then "no whole run on record" else "last whole run \(.[0:10])" end') || w=''
+  [ -z "$w" ] || echo "warning: Release Tier: $n file$([ "$n" = 1 ] || echo s), $w; fix: $fix"
 }
 # The file of the state folder that setup's answer later to its Spine question writes, and that spinedoctor() reads
 # and takes away.

@@ -583,6 +583,17 @@ The setting is a list of paths from the repository root, one string for each tes
 `conveyor.sh doctor` names each file of the list that git does not track, and says when the rule Skip the Test step
 is on.
 
+A Release-Tier file runs in a card that changes it, at Push landed, in a run of chosen files by hand, in the nightly
+run when `rules.nightly` is on, at Run full test suite and at a release. So while the setting lists a file, Conveyor
+tells you when your Release Tier has gone long without a whole run. When the last whole-suite run is more than 14
+days old, or there is none, `conveyor.sh doctor` prints a line such as "Release Tier: 40 files, last whole run
+2026-11-16". The Tests page on the Board shows the same line at its top at all times, as a warning when the run is
+that old. The date is the last time that every file ran in one run. Some files can have run since then: the
+Tests page shows the last run of each file. A run of chosen files by hand is not a whole run. When `test.cache` is
+set, a run that uses passes from the cache is not a whole run either. When `test.full` is set,
+`conveyor.sh full-test --no-cache` runs every file and makes a new whole run. With no `test.full`, `full-test` runs
+nothing, so the line of `conveyor.sh doctor` tells you to set `test.full` first. Neither notice starts a run.
+
 When the setting lists a file, the Test step of each card runs these files and no others:
 
 - each file in `test.cardSpine`

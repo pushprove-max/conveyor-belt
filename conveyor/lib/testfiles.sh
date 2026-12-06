@@ -11,7 +11,7 @@
 #   args, option}, null with none: the runner whose report gives a Wall only file's clock seconds, #190), and cpuTime
 #   (cpuplan(): {file, was, command}, the test command Record CPU time saves, or {why}; null when it cannot be told);
 # suite: the newest whole-suite run on record ($SUITERUNS: a line with a number in wall) on or after the history's start, {time, cpu: the CPU seconds of its files summed, null with
-#   none}, null with no run: what a change to a wholeOnly file waits for (#190);
+#   none}, null with no run: what a change to a wholeOnly file waits for (#190); releaseTier: with test.cardSpine set, the Release Tier's file count and last whole-suite run (releasetier(), pylib/snapshot/tests.py), else left out;
 # rules: the test rules (lib/testrules.sh): the pack's switch, guards and rules (testrulesettings()), and last: the
 #   list of the last pass (testrulespass()), {time, on, matches, burst}, null before the first, and log: the last
 #   TESTRULES_SHOWN lines of the rules' log ($TESTRULESLOG), newest first; null when the pack cannot be read;

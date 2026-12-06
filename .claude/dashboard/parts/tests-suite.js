@@ -249,15 +249,29 @@
     });
     return a;
   }
+  // The Tests page head's Release-Tier chip, with a Card Spine (tests.releaseTier): "Release Tier: <n> files, last whole
+  // run <date>", a warning when that run is old or there is none (releaseLine(), parts/tests-runs.js); else none.
+  // t and ctx: as nightlyChip's.
+  function releaseChip(t = tests(), ctx = S.ctx) {
+    const rt = t && t.releaseTier, r = window.DASH_TESTS_RULES.releaseLine(rt, ctx.parse(rt && rt.lastWhole), ctx.now());
+    if (!r) return null;
+    const run = r.at === null ? 'no whole run on record' : `last whole run ${ctx.stamp(r.at, { date: true, time: false })}`;
+    const el = ctx.chip(`Release Tier: ${plural(r.files, 'file', 'files')}, ${run}`, r.warn ? 'warn' : 'quiet');
+    el.classList.add('tests-release');
+    return el;
+  }
+  // The notices that head each view of the Tests tab (the Tests panel's views, Test Settings & Auto-file, and Diff
+  // Scan, parts/release-scan.js): the one list each of them draws, so a view cannot show one notice and not the other.
+  const headChips = (t = tests(), ctx = S.ctx) => [nightlyChip(t, ctx), releaseChip(t, ctx)].filter(Boolean);
   // Each Tests panel's folded (panels/tests.js; parts/app-feed.js defer): collapsed, it is not drawn and draw() does not
-  // run, so its part gives Diff Scan its nightly chip here, and that chip never says what an older part said.
-  const folded = (d, ctx) => window.DASH_APP.use('release-scan').nightly(() => nightlyChip(obj(ctx.project(d).tests), ctx));
+  // run, so its part gives Diff Scan its head notices here, and they never say what an older part said.
+  const folded = (d, ctx) => window.DASH_APP.use('release-scan').heads(() => headChips(obj(ctx.project(d).tests), ctx));
 
   window.DASH_APP.part('tests-suite', function (shared) {
     ({ S, num, list, obj, one, tests, button, say, send, actNow, copy, actions, live, tmodel,
       clockTook, field, plural, NO_SEAT, TITLE_MAX, draw } = shared);
     NAME = shared.ACTS['suite-plan'];
     Object.assign(S, { spTarget: TARGET, spPick: null });
-    return { suitePart, editor, fileCards, filedOf, nightlyChip, folded };
+    return { suitePart, editor, fileCards, filedOf, headChips, folded };
   });
 })();

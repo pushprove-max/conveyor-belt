@@ -1405,8 +1405,9 @@ strong.text-pill { font-weight: 700; }
 .tests-speed, .tests-speed-plan, .tests-speed-cards, .tests-patterns, .tests-patterns-drawer { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
 .tests-speed-edit, .tests-patterns-edit, .tests-patterns-cards, .tests-patterns-dismiss { margin-left: var(--sp-3); }
 .tests-figs { grid-template-columns: repeat(auto-fit, minmax(16ch, 1fr)); margin: 0; }
-/* The nightly run's notice (parts/tests-suite.js nightlyChip): a row of its own at the head of the Tests page. */
-.tests-nightly { justify-self: start; }
+/* The nightly run's notice and the Release Tier's line (parts/tests-suite.js headChips): each a row of
+   its own at the head of each view of the Tests tab. */
+.tests-nightly, .tests-release { justify-self: start; }
 .tests-filters { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin-bottom: var(--sp-2); }
 .tests-scroll { overflow-x: auto; }
 .tests-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
