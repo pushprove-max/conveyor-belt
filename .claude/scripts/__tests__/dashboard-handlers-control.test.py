@@ -38,6 +38,8 @@ ACTIONS = (
     'land-as pr', 'land-as main', 'land-as default', 'pr-merge idle', 'pr-merge release', 'pr-merge button', 'pr-merge default',
     'onboarded build review-account dep-guard', 'onboarded ' + ' '.join(f'r{i}' for i in range(1, 61)),
     'pause', 'resume', 'stop', 'cap 3', 'cap 9', 'cap 100', 'cap off', 'guard 90', 'guard off', 'atonce 3', 'atonce 999',
+    # Bug: the Queue page's Select bar could not hold or release a follow-up card with no GitHub issue (its card id).
+    'hold c20261101T000001-x-0', 'release c20261101T000001-x-0',
     'hold 12 13', 'release 12', 'order 13 12', 'order', 'unpin 13', 'order 13 c20261101T000001-x-0', 'unpin c20261101T000001-x-0',
     'order --was ["13","c20261101T000001-x-0"] 12 13', 'order --was [] 13', 'suite-mode serial', 'suite-mode parallel',
     # The release suite machine's rule: each form the Rules row sends reaches it as sent (bug: refused as a Bad Request).
@@ -598,6 +600,11 @@ class Control(unittest.TestCase):
         self.refused([act('atonce', *a.split()) for a in ('0', '-1', '1.5', '1000', '', '2 3')], 'control_atonce_refused_with_reason',
                      text='must be a whole number from 1 to 999')
         self.refused((act('hold', ' '.join(nums(1, 51))),), 'control_too_many_issues_refused')
+        # A card id goes alone and only of a card with no GitHub issue: a card of an issue, two card ids, one with an
+        # issue number, or one after release --plain is refused before it reaches the host.
+        self.refused([act(a, *x.split()) for a, x in (('hold', 'c20261101T000001-x-12'), ('hold', 'c20261101T000001-x-0 c20261101T000002-x-0'),
+                                                       ('release', '12 c20261101T000001-x-0'), ('release', '--plain c20261101T000001-x-0'))],
+                     'control_card_id_hold_refused')
 
 
 if __name__ == '__main__':

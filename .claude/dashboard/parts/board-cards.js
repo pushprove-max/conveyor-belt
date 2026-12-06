@@ -6,7 +6,7 @@
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
   let S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
     unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
-    ownCols, projectOf, seats, seatsNote, draw, guarded, sorted;
+    ownCols, projectOf, seats, seatsNote, draw, guarded, sorted, selKey, selBox;
 
   // ---- the cards ----
   // Your hold put back by the pick after someone changed the issue's text since your release (the you reason's
@@ -175,7 +175,7 @@
     f.value = S.depText;
     f.addEventListener('input', () => { S.depText = f.value; });
     const add = () => {
-      const ns = Array.from(new Set((S.depText.match(/\d+/g) || []).map(Number))).filter((n) => n > 0);
+      const ns = depNumbers(S.depText);
       if (!ns.length) { say(`Type the number of an open issue ${t} depends on.`); return; }
       if (ns.includes(item.issue)) { say(`${t} cannot depend on itself.`); return; }
       if (ns.length > DEPENDS_MAX) { say(`At most ${DEPENDS_MAX} issues at once.`); return; }
@@ -195,12 +195,15 @@
     box.append(f, button('Add', 'btn-quiet', 'dep-add', `Add these issues to the ones ${t} depends on`, add), S.ctx.depPicked(f, open, item.issue));
     return box;
   }
-  function depend(item, how, ns) {
+  // The issue numbers typed in a Depends on… field, each once (this form's and the Select bar's, parts/board-select.js).
+  const depNumbers = (text) => Array.from(new Set((String(text).match(/\d+/g) || []).map(Number))).filter((n) => n > 0);
+  // repo: the project it is sent to, else the one on screen (send).
+  function depend(item, how, ns, repo) {
     const t = ns.map((n) => `#${n}`).join(', ');
-    send('depends', [String(item.issue), how].concat(ns.map(String)), (at) => {
+    return send('depends', [String(item.issue), how].concat(ns.map(String)), (at) => {
       S.depSaid.set(item.issue, { text: how === 'add' ? `Now waits on ${t}.` : `No longer depends on ${t}.`, at, adds: how === 'add' });
       S.dep = null; S.depText = '';
-    });
+    }, repo);
   }
   // A link that opens the Rules tab, where a rule that skips an issue is changed.
   function rulesLink() {
@@ -248,11 +251,12 @@
     return c;
   }
   // What a card held by more than the owner offers: removing the label that holds it (confirmed once), or why it is not
-  // queued from here.
-  function heldWhy(card, item) {
+  // queued from here. bare: no button (Select is on).
+  function heldWhy(card, item, bare) {
     const h = S.ctx.h, t = `#${item.issue}`, labels = labelsOf(item);
     if (S.unlabeled.has(item.issue)) { card.classList.add('is-pending'); card.append(h('p', 'board-from board-sent', 'Label removed: the issue goes into the queue in about a minute.')); return; }
     if (unlabelable(item)) {
+      if (bare) return;
       const what = `${labels.length === 1 ? 'the label' : 'the labels'} ${labels.join(', ')}`;
       const armed = S.armed === `unlabel:${item.issue}`;
       const b = button(armed ? `Click again: remove ${what} from ${t} on GitHub` : `Remove ${what} and queue it`, armed ? 'board-danger' : 'btn-quiet', 'unlabel',
@@ -276,14 +280,16 @@
   }
   // ---- a card's own builder, reviewer and judge: parts/board-seats.js (projectOf, seats, seatsNote) ----
 
+  // While Select is on (parts/board-select.js), the card has its box and keeps its own lines, with none of its own
+  // buttons, drag or keys (bare).
   function card(col, item) {
-    const h = S.ctx.h, ctx = S.ctx, el = h('li', 'bcard');
+    const h = S.ctx.h, ctx = S.ctx, el = h('li', 'bcard'), sel = selKey(item);
     el.dataset.col = col; el.dataset.issue = String(item.issue);
     const head = h('div', 'row-main');
-    head.append(ctx.issueLink(item));
+    head.append(...selBox(el, sel, `#${item.issue}`), ctx.issueLink(item));
     el.append(head, h('p', 'board-title', item.title || 'untitled'));
-    waitingCard(el, col, item);
-    cardFoot(el, item);
+    waitingCard(el, col, item, !!sel);
+    cardFoot(el, item, !!sel);
     return el;
   }
   // The tag of a queued row of a kind whose lanes all hold a card while lending is off (the snapshot's queue.laneBusy,
@@ -369,8 +375,8 @@
   // An issue a card names, as a link to it from the card's own issue address url (parts/app-facts.js issueRef reads its
   // forms). issueLink takes only a GitHub issue address, else the issue's plain text; any other r is its text.
   const refOf = (url) => (r) => { const x = S.ctx.text.issueRef(url, r); return x ? S.ctx.issueLink(x) : String(r); };
-  // A card in Held or Queue (card).
-  function waitingCard(el, col, item) {
+  // A card in Held or Queue (card). bare: its lines only, with no button, drag or keys (Select is on).
+  function waitingCard(el, col, item, bare) {
     const h = S.ctx.h, tags = cardTags(col, item);
     if (tags.firstChild) el.append(tags);
     if (num(item.next) !== null) el.append(h('p', 'board-from', item.next === 1 ? 'Next in the queue' : `#${item.next} in the queue`));
@@ -387,7 +393,8 @@
       n.setAttribute('role', 'status');
       el.append(n);
     }
-    if (col === 'held') heldWhy(el, item);
+    if (col === 'held') heldWhy(el, item, bare);
+    if (bare) return;
     moves(el, item, col);
     if (col === 'held') changeView(el, item);
   }
@@ -421,10 +428,11 @@
     el.append(box);
   }
   // What a card has under its own lines (card): its seats. A main-red fix card has no issue to keep settings by. A
-  // card of another project is not set from here: its seats are in that project's record.
-  function cardFoot(el, item) {
+  // card of another project is not set from here: its seats are in that project's record. bare: the seats' line with
+  // no button (Select is on).
+  function cardFoot(el, item, bare) {
     const mine = typeof item.repo !== 'string' || !item.repo || item.repo === S.d.repo;
-    if (mine && num(item.issue) !== null && item.issue > 0) seats(el, item, projectOf(S.d.repo));
+    if (mine && num(item.issue) !== null && item.issue > 0) seats(el, item, projectOf(S.d.repo), bare);
   }
 
   // ---- a card's own lines on the rows of On the belt, Needs you and Landed today ----
@@ -686,7 +694,7 @@
   window.DASH_APP.part('board-cards', function (shared) {
     ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
       unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
-      ownCols, projectOf, seats, seatsNote, draw, guarded, sorted } = shared);
-    return { chipsOf, rulesLink, card, foot, footChanged, footNote, pickState, nowSaid, startOn, laneWait, drawn };
+      ownCols, projectOf, seats, seatsNote, draw, guarded, sorted, selKey, selBox } = shared);
+    return { chipsOf, rulesLink, card, foot, footChanged, footNote, pickState, nowSaid, startOn, laneWait, drawn, startable, movesOf, depend, depNumbers };
   });
 })();

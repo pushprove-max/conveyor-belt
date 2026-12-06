@@ -1850,6 +1850,40 @@ groups of Queue. It shows "Click again to start <card id> now", and the second c
 control now` with the card id. A card that waits on an open issue has no **Start now**. When the card takes a slot
 beyond **Cards at once**, its Card Inspector shows "beyond the cap: control now" and the card id.
 
+### Select several issues
+
+Use **Select** to do one action for many issues with one press. The head of **Held (not built)** and the head of
+**Queue (builds next)** each have a **Select** button.
+
+- Press **Select**. Select is then on for both lists. Each row gets a box, and the row's own buttons do not show.
+  The row's other lines stay. The button then reads **Done**.
+- Press a row to check it. Press it again to clear it. A row of a card with no GitHub issue, and a pinned card,
+  has a box too.
+- Each group heading has **Select all <n>**. It checks the rows of that group that show. When all of them are
+  checked, it reads **Clear these <n>** and clears them.
+- Press **Done** to end Select. Done clears the selection, and the rows show their own buttons again.
+
+While you check one row or more, a bar stays at the foot of the screen. It shows "<n> selected", then **Start now**,
+**Release hold**, **Hold**, **Depends on…** and **Clear**. On a narrow screen, the buttons go on to a second line.
+A selection holds at most 50 issues. At 50, a press on one more row does nothing, and the bar says "50 is the most
+in one selection".
+
+Each action does, for each selected issue, what the same button of the issue's row does. It acts on the issues one
+after the other, in the project that showed when you pressed it. **Start now** acts on the first press. **Depends on…** opens a field: type the issue numbers, then
+press **Add**. An action that does not apply to an issue skips it:
+
+- **Start now** skips the umbrella of a split and an issue that waits on another issue.
+- **Release hold** skips an issue that you do not hold.
+- **Hold** skips an issue that is held already.
+- **Depends on…** skips a card with no GitHub issue, and an issue that is in the list you typed.
+
+**Start now**, **Hold** and **Release hold** act on a card with no GitHub issue by its card id. After the action, the
+line above the columns says which issues it did, which it skipped and why, and each issue that failed with the
+reason from the build machine. The issues that it did leave the selection. The others stay selected. The selection
+stays when the Board updates. An issue that is no longer in Held or Queue leaves it. When GitHub does not list the
+open issues, the selected issues stay selected, and an action skips them and says why. The cards with no GitHub
+issue are acted on as usual.
+
 ## Settings for one card
 
 Each card in the Held and Queue columns shows the builder, reviewer and judge that it runs on. So does each card of

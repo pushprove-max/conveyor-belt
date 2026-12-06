@@ -6,7 +6,7 @@ window.DASH_PANELS = ['machine', 'board','rules', 'needs', 'belt', 'belt3d', 'te
 window.DASH_BENCH_PAGES = [['score', 'Scoreboard'], ['versions', 'Versions & Drift'], ['compare', 'Compare'], ['run', 'Live Run'], ['task', 'Task'], ['map', 'Task Map'], ['plan', 'Plan a Run']];
 // The files split from the panel files (parts/), loaded after app.js's own parts (app.js, DASH_APP.parts) and before
 // the panels: each panel file's, in the order that file asks for them.
-window.DASH_PARTS = ['parts/belt-rules.js', 'parts/board-rows.js', 'parts/board-filters.js', 'parts/board-drawers.js', 'parts/board-push.js', 'parts/board-seats.js', 'parts/board-cards.js', 'parts/board-followups.js', 'parts/belt-reviews.js', 'parts/belt-inspect.js',
+window.DASH_PARTS = ['parts/belt-rules.js', 'parts/board-rows.js', 'parts/board-select.js', 'parts/board-filters.js', 'parts/board-drawers.js', 'parts/board-push.js', 'parts/board-seats.js', 'parts/board-cards.js', 'parts/board-followups.js', 'parts/belt-reviews.js', 'parts/belt-inspect.js',
   'parts/rules-prices.js', 'parts/rules-moves.js', 'parts/rules-suite.js', 'parts/rules-lanes.js', 'parts/rules-presets.js', 'parts/rules-rows.js', 'parts/rules-produce.js', 'parts/rules-setup.js', 'parts/rules-place.js', 'parts/rules-studio.js',
   'parts/tests-runs.js', 'parts/tests-mutation.js', 'parts/tests-actions.js', 'parts/tests-debug.js', 'parts/tests-suite.js', 'parts/tests-patterns.js', 'parts/tests-sort.js', 'parts/tests-rows.js',
   'parts/bench-score.js', 'parts/bench-versions.js', 'parts/bench-run.js', 'parts/bench-plan.js',

@@ -120,8 +120,8 @@ def control_ok(body):
         return v[:1] == ['ssh'] and n in (2, 4) and suite_word(v[1], '._', '._@-', 128) and (n == 2 or (v[2] == '--dir' and suite_dir_ok(v[3])))
     if a == 'suite-machine-check':  # Check the box: what the suite machine has
         return n == 0
-    if a in ('hold', 'release'):
-        return issues(1, 50)
+    if a in ('hold', 'release'):  # issue numbers, or one card id of a card with no GitHub issue alone (the Queue page's Select bar; `control hold|release` takes it)
+        return issues(1, 50) or (n == 1 and body['args'] == v and globals()['REDCARD'].fullmatch(v[0]) is not None)
     # The pinned order holds issue numbers and card ids (`control order`): the host checks a card id's shape again.
     if a in ('order', 'unpin'):
         return globals()['order_ok'](a, v)  # the base part's

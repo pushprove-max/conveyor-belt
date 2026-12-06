@@ -161,6 +161,7 @@
     sum.append(h('span', null, title), h('span', 'panel-count', count));
     ul.setAttribute('aria-label', title);
     ul.append(...rows);
+    later.selAll(sum, rows);  // Select all, while Select is on (parts/board-select.js): rows with a box only
     det.append(sum, ul);
     det.open = S.groups.has(key) ? S.groups.get(key) : open;
     det.addEventListener('toggle', () => { S.groups.set(key, det.open); relength(); });
@@ -173,10 +174,11 @@
     const h = S.ctx.h, T = window.DASH_APP.text, xs = cards.shown, of = cards.all.length;
     if (!xs.length) return null;
     return group('cards', 'board-group', 'Held cards with no GitHub issue', xs.length === of ? String(of) : `${xs.length} of ${of}`, xs.map((x) => {
-      const li = h('li', 'bcard'), title = x.title || 'untitled';
+      const li = h('li', 'bcard'), title = x.title || 'untitled', sel = later.selKey(x);
       li.dataset.card = String(x.card);
-      li.append(S.ctx.issueLink({ name: x.kind }), T.fill(h('p', 'board-title'), title, S.d.repoUrl, new Set(T.pathsIn(title)), 'declined'),
-        ...[later.startOn(x)].filter(Boolean));
+      // While Select is on, its box in place of Start now (parts/board-select.js).
+      li.append(...later.selBox(li, sel, String(x.card)), S.ctx.issueLink({ name: x.kind }), T.fill(h('p', 'board-title'), title, S.d.repoUrl, new Set(T.pathsIn(title)), 'declined'),
+        ...[sel ? null : later.startOn(x)].filter(Boolean));
       return li;
     }), xs.length <= LONG);
   }

@@ -157,12 +157,12 @@
     };
     const seq = shown(order), pins = new Map(shown(ids).map((id) => {
       // board-acts, not board-moves: ct-shell.css hides board-moves above phone width, and a pin has no drag in its place.
-      const k = seq.indexOf(id), li = h('li', 'board-pin'), acts = h('div', 'board-acts');
+      const k = seq.indexOf(id), li = h('li', 'board-pin'), acts = h('div', 'board-acts'), sel = selKey({ card: id });
       li.dataset.card = id;
       acts.append(...[k > 0 ? button('Move up', 'btn-quiet', 'pin-up', `Move ${id} up in the pinned order`, () => move(id, -1)) : null,
         k < seq.length - 1 ? button('Move down', 'btn-quiet', 'pin-down', `Move ${id} down in the pinned order`, () => move(id, 1)) : null,
         button('Unpin', 'btn-quiet', 'unpin', `Unpin ${id}: pick takes it in its own order`, () => send('unpin', [id], null, null, back(now(), [id])))].filter(Boolean));
-      li.append(h('code', null, id), h('p', 'board-title', 'Pinned card with no GitHub issue'), acts);
+      li.append(...selBox(li, sel, id), h('code', null, id), h('p', 'board-title', 'Pinned card with no GitHub issue'), ...(sel ? [] : [acts]));  // Select on: its box, no button (parts/board-select.js)
       return [id, li];
     }));
     const placed = seq.map((n) => pins.get(n) || drawn.get(n)); return xs.length ? placed.concat(rows.slice(top)) : placed;
@@ -509,7 +509,7 @@
         const ul = h('ul', 'board-cards');
         ul.setAttribute('aria-label', groupTitle(k));
         ul.append(...list.map((x) => card('held', x)));
-        det.append(sum, ...(groupHelp(k) ? [h('p', 'board-from help-line', groupHelp(k))] : []), ul);
+        selAll(sum, ul.children); det.append(sum, ...(groupHelp(k) ? [h('p', 'board-from help-line', groupHelp(k))] : []), ul);
         det.open = S.groups.has(k) ? S.groups.get(k) : of <= LONG;
         det.addEventListener('toggle', () => { S.groups.set(k, det.open); relength(); });
         return det;
@@ -539,7 +539,7 @@
     const head = h('h3', 'board-head', title);
     head.id = `board-col-${key}`;
     const count = h('span', 'panel-count');
-    head.append(count);
+    head.append(count, headButton(key));  // Select (parts/board-select.js)
     // On a phone (ct-shell.css) Held is its heading and count until tapped open; wider, the button is not shown and the
     // column is always open.
     if (key === 'held') {
@@ -696,7 +696,7 @@
       const pins = k === 'queue' ? pinCount() : { shown: 0, all: 0 }, n = (got || []).length + cards.shown.length + pins.shown, of = (raw[k] || []).length + cards.all.length + pins.all;
       S.ctx.setText(col.querySelector('.board-head .panel-count'), n === of ? String(n) : `${n} of ${of}`);
     });
-    el.querySelector('.board').dataset.filled = '1';
+    el.querySelector('.board').dataset.filled = '1'; selDrawn(el);  // the selection and its bar (parts/board-select.js)
     lock(el);
     glide(el, before, filled && motion);
   }
@@ -754,10 +754,10 @@
   const shared = { STEP, KINDS, S, DEPENDS_MAX, num, waitsOn, issues, ctl, waiting, forced, waitsOf, lanes, kinds,
     notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm,
     draw, LONG, readOf };
-  ['board-rows', 'board-filters', 'board-drawers', 'board-push', 'board-seats', 'board-cards', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
+  ['board-rows', 'board-select', 'board-filters', 'board-drawers', 'board-push', 'board-seats', 'board-cards', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
   const { pushTests, drawnWhenShown, agedMark, split, colShown, countLine, countPressed, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, sorted, shape, viewParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built,
-    rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinCount, pickState, nowSaid } = shared;
+    rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinCount, pickState, nowSaid, headButton, selKey, selBox, selAll, selDrawn } = shared;
   // A row of On the belt, Needs you or Landed today (li, its panel's id, its card c, that panel's redraw, and acts:
   // false for a row with no buttons of its own) gets the card's own lines from this part (foot).
   window.DASH_APP.cardFoot = foot;
