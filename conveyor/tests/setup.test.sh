@@ -153,6 +153,10 @@ t_setupsurvey() {
   out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no 2>&1) && [ "$(wc -l < "$G/filed")" = 1 ] || fail "setup run again asked again, or filed again: $out"
   out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --survey yes 2>&1) && [ "$(wc -l < "$G/filed")" = 2 ] && grep -q 'filed #102' <<<"$out" \
     || fail "setup --survey yes run again did not file another survey: $out"
+  # Bug (#2999 review): an explicit --survey no was not saved, so the saved yes stayed. Only an explicit no changes it.
+  out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --survey no 2>&1) && [ "$(wc -l < "$G/filed")" = 2 ] \
+    && jq -e '.test.firstSurvey == false' "$S/.conveyor/project.json" >/dev/null \
+    || fail "setup --survey no filed a survey, or did not save no over the saved yes: $out $(jq -c .test "$S/.conveyor/project.json")"
 }
 # Bug (#2999): a project whose pack has no saved answer was stopped (exit 2) until the owner answered the survey
 # question. Only --survey asks for a survey: with no --survey, setup goes on, files none and saves no. An answer that
@@ -274,6 +278,10 @@ t_setuplanes() {
 t_setuplaneoldpack() {
   local X out; sample; X=$D/conveyor/conveyor.sh; lanestubs
   (cd "$S" && bash "$X" setup --owner Dana --product src/ --test t --survey no --fast-lane no --research-lane no >/dev/null) || fail "setup from nothing exited non-zero"
+  # Bug (#2999 review): a fresh setup with an explicit --survey no saved no answer (t_setup omits the flag). Checked
+  # before the rerun below, which would save the default no over an unset answer.
+  [ ! -e "$G/filed" ] && jq -e '.test.firstSurvey == false' "$S/.conveyor/project.json" >/dev/null \
+    || fail "fresh setup --survey no filed a survey, or did not save no: $(jq -c .test "$S/.conveyor/project.json")"
   jq 'del(.lanes)' "$S/.conveyor/project.json" > "$G/pack" && mv "$G/pack" "$S/.conveyor/project.json" || fail "the old pack"
   out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane yes 2>&1) || fail "setup with yes to the research lane failed on a pack with no lanes.research: $out"
   jq -e '.lanes.research == {model: "claude-fable-5-2", effort: "medium"}' "$S/.conveyor/project.json" >/dev/null && [ -d "$S-research" ] \
