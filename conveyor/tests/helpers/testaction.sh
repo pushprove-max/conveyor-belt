@@ -25,5 +25,19 @@ EOF
   chmod +x "$STUB/claude"
 }
 tarec() { jq -r "$2" "$ST/testactions/$1.json" 2>/dev/null; } # <id> <jq filter>: of the action's record
+# taengine: the checkout $R's engine, conveyor/conveyor.sh, which an ask runs where the record is.
+taengine() {
+  mkdir -p "$R/conveyor" && printf '#!/usr/bin/env bash\nexec bash %q "$@"\n' "$SRC/conveyor.sh" > "$R/conveyor/conveyor.sh" \
+    || fail "the checkout's engine could not be made"
+}
+# taalpha: taengine, and alpha a record of the host file with its main checkout $R, so `foreman.sh ask alpha <command>`
+# runs the command there.
+taalpha() {
+  local h=$XDG_CONFIG_HOME/conveyor/host.json
+  taengine
+  mkdir -p "${h%/*}" && { cat "$h" 2>/dev/null || echo '{}'; } \
+    | jq --arg r "$R" '.records = [(.records // [])[] | select(.repo != "alpha")] + [{repo: "alpha", main: $r}]' > "$h.new" \
+    && mv "$h.new" "$h" || fail "the host file's record alpha could not be written"
+}
 # The newest run the judge is told of (testfacts(), called as the session's start calls it).
 tanewest() { ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/testaction.sh")" && testfacts tests/x.test.sh | jq -c .newest ); }

@@ -151,7 +151,14 @@ test('v2 Held & Queued: the tags say why a card waits, and Held names each hold'
   assert.ok(chips(bcard(w, 76)).includes('Pinned, still held'));
   assert.deepEqual(chips(bcard(w, 42)), ['P1', 'Skipped by a rule: area:prism verification-integrity issues are never built by the loop'], 'a standing rule');
   assert.equal(bcard(w, 51).closest('details').dataset.group, 'card');
-  assert.match(bcard(w, 51).closest('details').querySelector('summary').textContent, /^A card of it/);
+  // Bug it catches (#2979): the group of the reason card headed "A card of it", words that do not say why its issues
+  // are held, and with no line under the heading that says it.
+  const cardGroup = bcard(w, 51).closest('details');
+  assert.match(cardGroup.querySelector('summary').textContent, /^Already has a card\d+$/);
+  assert.equal(Array.from(column(w, 'held').querySelectorAll('.board-group > summary'), (s) => s.textContent).filter((t) => /card of it/i.test(t)).length, 0);
+  assert.equal(cardGroup.querySelector(':scope > summary + p.help-line').textContent,
+    'Each of these issues has a card that landed, is blocked or was stopped. The chip on the issue says which.');
+  assert.equal(bcard(w, 40).closest('details').querySelector(':scope > p.help-line'), null, 'a group whose heading says enough has no help line');
   assert.deepEqual(Array.from(bcard(w, 50).querySelectorAll('.board-slice'), (x) => x.dataset.slice), ['90', '91'], 'the umbrella lists its slices');
   assert.equal(act(bcard(w, 50), 'now'), null, 'no Start now on an umbrella');
   assert.ok(act(bcard(w, 24), 'hold'), '#24, held only by its wait, has Hold');

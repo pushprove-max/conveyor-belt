@@ -26,7 +26,7 @@ NOTL = ("landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend"
 CALLS = ("judge", "warm")
 FIRST = ("card", "issue", "mainRed", "testFile", "noIssue", "title", "time", "branch", "base", "beyond", "lane", "cardKind", "origin", "entry")
 ENDLINE = ("step", "result", "sha", "reason", "retriedWhy", "tail", "kept", "time", "retriedAt", "followups", "rollout",
-           "diff", "paths", "batch", "limit", "waitsOn", "filing")
+           "diff", "paths", "batch", "limit", "waitsOn", "filing", "open")
 # How each block of a failed filing's reason starts, and the sentence each has (landfile(), lib/cardland.sh; FILINGGONE).
 FILINGWHY, FILINGKEPT = "the card landed, but ", "The findings are in the kept review"
 
@@ -564,6 +564,7 @@ def _x(s, at, end, consts):
             "tokens": {"claude": s.get("tc"), "codex": s.get("tx")},
             "endAt": alt(g(end, "time"), None), "retriedAt": alt(g(end, "retriedAt"), None), "retriedWhy": alt(g(end, "retriedWhy"), None),
             "waitsOn": g(end, "waitsOn") if g(end, "step") == "blocked" and isinstance(g(end, "waitsOn"), str) else None,
+            "open": len(end["open"]) if g(end, "step") == "landed" and isinstance(g(end, "open"), list) and end["open"] else None,
             "blockedAt": s.get("lb") if closed else None, "followups": alt(g(end, "followups"), []), "rollout": alt(g(end, "rollout"), []),
             "branch": alt(g(f, "branch"), None), "base": alt(g(f, "base"), None),
             **{k: alt(g(end, k), None) for k in ("diff", "paths", "batch")}, "depth": s.get("dep"), "from": _from(wt),

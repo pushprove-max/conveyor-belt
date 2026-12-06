@@ -460,14 +460,17 @@ queuedparents() { # [the open issues json]
   rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) && have=$(stdb ask issue cards 0) && parentlines "$rec" "${1:-[]}" "$have" 2>/dev/null
 }
 # <folder>: queuedparents' answer kept in the GitHub folder as cardparents, and queuedfar's as cardfar, beside the
-# issues; no file when it cannot be read. With no record of the cards nothing runs. The open issues kept there (issues,
-# a json list) give their parents' bodies, so an open parent is not asked of GitHub again; with no such list, each is.
+# issues. A read that fails keeps the last good file (none when no read worked yet): a failed read is no change at
+# GitHub, and a file removed and written again changed the answers' sum (snapghsum(), commands/snapshot.sh), so an idle
+# belt was built again (#2975). cardfar is worked from cardparents, so a failed read of the parents keeps both. With no
+# record of the cards nothing runs. The open issues kept there (issues, a json list) give their parents' bodies, so an
+# open parent is not asked of GitHub again; with no such list, each is.
 queuedfarkeep() {
   local cp open
   [ -s "${TACARDS:-}" ] || return 0
   open=$(jq -ce 'arrays' "$1/issues" 2>/dev/null) || open='[]'
-  cp=$(queuedparents "$open") && printf '%s\n' "$cp" > "$1/cardparents.new" && mv -f "$1/cardparents.new" "$1/cardparents" || { rm -f "$1/cardparents.new" "$1/cardparents"; cp=null; }
-  queuedfar "$cp" > "$1/cardfar.new" && mv -f "$1/cardfar.new" "$1/cardfar" || rm -f "$1/cardfar.new" "$1/cardfar"
+  cp=$(queuedparents "$open") && printf '%s\n' "$cp" > "$1/cardparents.new" && mv -f "$1/cardparents.new" "$1/cardparents" || { rm -f "$1/cardparents.new"; return 0; }
+  queuedfar "$cp" > "$1/cardfar.new" && mv -f "$1/cardfar.new" "$1/cardfar" || rm -f "$1/cardfar.new"
 }
 # The reasons blockedSpend sorts a blocked card by (blockcat(), jq/metrics.jq), each from where the engine writes it:
 # the stopped and stuck reasons of stuckwhy() (lib/run.sh) less the step before them and, of the stuck one, the

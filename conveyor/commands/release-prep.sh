@@ -778,7 +778,7 @@ elif [ "$CMD_ARG" = release-run ]; then
   # skip's --allow-commit <sha> (any number, after --by): pushed commits whose privacy hits the owner passes over, as release's.
   elif [ $# -ge 4 ] && [ "$1" = skip ] && [[ $2 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] && [ "$3" = --by ] && [[ $4 == *[![:space:]]* && $4 != *$'\n'* ]] \
       && { sa=("${@:5}"); while [ ${#sa[@]} -ge 2 ] && [ "${sa[0]}" = --allow-commit ] && [[ ${sa[1]} =~ ^[0-9a-f]{7,40}$ ]]; do RELALLOW+=("${sa[1]}"); sa=("${sa[@]:2}"); done; [ ${#sa[@]} = 0 ]; }; then
-    RELSKIP=1 RELBY=$4; mkdir -p "$CARDS/release" && relskip "$2"
+    RELSKIP=1 RELBY=$4; mkdir -p "$CARDS/release" || exit 1; if [ -n "${CONVEYOR_RELSKIP_RUN:-}" ]; then unset CONVEYOR_RELSKIP_RUN; relskip "$2"; else relskipgo "$@"; fi # the caller's call starts the run's own (relskipgo(), lib/relskip.sh)
   elif [ "$*" = atonce ] || [ "$*" = 'atonce --machine local' ]; then
     # With --machine local: the number of a run here, as `release-run ... --machine local` runs it, whatever the rule says.
     if [ $# = 3 ]; then export CONVEYOR_RELEASE_MACHINE=local; else unset CONVEYOR_RELEASE_MACHINE; fi

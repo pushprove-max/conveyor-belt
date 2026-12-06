@@ -417,6 +417,12 @@ does, and runs `release` with no suite. All the other checks of step 5 apply, an
 pause. It writes the notes into the release commit as step 6 does, tags `v<version>` and makes the GitHub release. With Land as `pr` and the rule Merge PR set to `release`, it
 also merges the landing pull request, as step 5 does. The Board's Release panel then shows the suite as not run.
 
+The command waits for the release for a short time, less than the time limit of a Foreman `ask`. When the release ends
+in that time, the command shows its output: the release line, or the refusal and its reason. When the release is still
+running, the command shows a line that says so and names the folder of the release's output (`release/skip.<id>` in
+the cards folder). The release continues, also when the shell that ran the command ends first, for example an ssh
+session. Read the result in `foreman status` or on the Board. To stop the release, use `release-run stop <version>`.
+
 It posts no `conveyor/release-suite` status, and the pack's `release.after` command does not run. The GitHub release
 has the notes only. The record of the release (`release/run.json` in the cards folder) keeps `skipped`, with `<who>`
 and the time. `foreman status` and the Board's Release panel show the release as "released without the test suite".

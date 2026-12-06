@@ -349,9 +349,21 @@ A card can land when its last check counts an item as not met: a `D<n> not met:`
 no evidence. Such a card does not close its issue. Its commit says `Refs #N` in place of `Closes #N`, and so does its
 part of the pull request with Land as `pr`, and the merge of that pull request does not close the issue. When the
 push sends it, Conveyor adds a comment to the issue that names each unmet item, and the issue stays open. On the
-card's timeline, its last line is `issue kept open`. A retry that lands a kept patch with no build uses the check of
+card's timeline, its last line is `issue kept open`. When nothing else holds the issue, `conveyor.sh foreman status`
+and Held (not built) on the Board show it as "landed, open for <n> item(s)", apart from the issues that wait for you
+([Status and wakes](foreman.md#status-and-wakes)). A retry that lands a kept patch with no build uses the check of
 the card that the patch came from. If a commit trailer of such a card would close an issue on GitHub (`Fixes: #N`,
 for example), the card does not land, and its reason names that line.
+
+With the rule Skip the Test step on, no Test step runs a card's tests. So an item that asks only that a test command of
+the pack passes does not keep the issue open. Such an item holds, after an optional label such as `Tests:`, one of the
+pack's `test.changed`, `test.command` or `test.checkCommand` in code marks, then `passes`, `pass` or `passes cleanly`,
+and nothing more. When the card's Test step was skipped by that rule, Conveyor counts the item as met. When no other
+item is unmet, the issue closes as usual, and a comment on it names the item with `not run by the engine (the rule
+Skip the Test step is on)`. Any other unmet item still keeps the issue open. With the rule on, a card session judges
+an item that adds one more clause to such a command on that clause alone, and its `D<n>` line decides the item. An
+item that names a test file of its own is judged on that line too. With the rule off, a test-command item needs that
+line to say it is met, as before.
 
 A card session cannot ask you a question. When the issue is unclear, or two of its lines conflict, the session builds
 the reading that the issue's Done-when lines support and names it in its reply on one line `Assumed: <the reading>:

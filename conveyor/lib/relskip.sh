@@ -32,3 +32,31 @@ relskip() { # <version>
   elif [ $rc != 2 ]; then printf '%s\n' "$out" >&2; echo "conveyor: release-run: refused, nothing tagged or released: the release run under way is not stopped" >&2; return 1; fi
   relrun release "$1"
 }
+# The caller of release-run skip can end before the release does: the Foreman's ask runs it by ssh or under timeout,
+# with a time limit (ASK_LIMIT, 45 s when not set), and the release, a child of that shell and in its process group,
+# ended with it, before it wrote its end, so its record said it was lost (issue 2977). So the release runs in a session
+# of its own (p_execsid, lib/portable.sh), reading nothing, as releasego()'s run does, through a second call of
+# release-run skip marked CONVEYOR_RELSKIP_RUN. Its stdout and stderr go to out and err in a folder of its own under
+# $CARDS/release, and its exit, once it ends, to that folder's FIFO end; it holds none of the caller's output, as ssh
+# and a command substitution wait until every holder of it has closed it. This shell waits for that exit for
+# CONVEYOR_RELSKIP_WAIT seconds at most (30 when not set: under the ask's limit, so the ask is not stopped first):
+# - the run ended: its stdout, then its stderr (the release line, or the refusal and its reason), are printed, the
+#   folder is removed, and this shell ends as the run ended;
+# - still running: one line says the release is running and names the folder, and this shell ends 0. The run goes on
+#   to its end, writes it in its record, and leaves its output in that folder.
+# A caller that ends first gets nothing printed, and the run goes on as above.
+relskipgo() { # <release-run's arguments: skip <version> --by <who> ...>
+  local d='' rd rc w=${CONVEYOR_RELSKIP_WAIT:-30}
+  [[ $w =~ ^[1-9][0-9]*$ ]] || { echo "conveyor: release-run: CONVEYOR_RELSKIP_WAIT $w is not a whole number of seconds over 0; nothing run" >&2; return 1; }
+  d=$(mktemp -d "$CARDS/release/skip.XXXXXX") && mkfifo "$d/end" && exec {rd}<> "$d/end" \
+    || { [ -z "$d" ] || rm -rf "$d"; echo "conveyor: release-run: no scratch folder in $CARDS/release; nothing run" >&2; return 1; }
+  ( exec {rd}<&- 8>&-
+    ( CONVEYOR_RELSKIP_RUN=1 CONVEYOR_MAIN=$MAIN CONVEYOR_CARDS=$CARDS p_execsid bash "$HERE/conveyor.sh" release-run "$@" ) > "$d/out" 2> "$d/err"
+    echo $? 1<> "$d/end" ) < /dev/null > /dev/null 2>&1 & # 1<>: opened read-write, so a FIFO this shell no longer reads does not block it
+  if read -r -t "$w" -u "$rd" rc; then
+    exec {rd}<&-; cat "$d/out"; cat "$d/err" >&2; rm -rf "$d"
+    return "$rc"
+  fi
+  exec {rd}<&-
+  echo "conveyor: release-run: release $2 is running without the test suite, by $4; its output is in $d (out and err), and its end shows in foreman status"
+}

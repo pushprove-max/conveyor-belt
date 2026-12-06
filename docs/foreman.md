@@ -202,7 +202,9 @@ see only that project. It shows:
   but those cards can still wait.
 - the cards that wait on other issues, and the held issues, by number. After each held issue, in brackets, what holds it
   and the step that clears it: `#12 (your hold: control release)`, `#13 (split: waits for its parts #14 #15)` or
-  `#16 (card blocked: retry)`. `control release` frees only an issue you hold. For any other, it changes nothing and
+  `#16 (card blocked: retry)`. An issue whose card landed and that stays open only for Done-when items that are not
+  met does not wait for you. It is not in the held line. It shows on its own line:
+  `landed, open: #31 (landed, open for 2 item(s))`. `control release` frees only an issue you hold. For any other, it changes nothing and
   prints a line on stderr that says so; the bracket names what to do instead. A held issue that you released, with
   **Queue** or **Remove the label and queue it** on the Board, with "Release it, first in the order" in **Needs you**
   on the Board, or with `control release`, also shows when: `#7 (waits for your yes; you released it

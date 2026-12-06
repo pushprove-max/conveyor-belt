@@ -467,7 +467,8 @@
     return box;
   }
 
-  // How the open issues split: they add up to the open issues (landed, not pushed only when there are any).
+  // How the open issues split: they add up to the open issues (landed, not pushed and landed, open for unmet items only
+  // when there are any).
   function split() {
     const h = S.ctx.h, o = S.d.open, p = h('p', 'board-split');
     p.dataset.figure = 'split';
@@ -475,7 +476,8 @@
     const s = o.split, count = S.ctx.text.count;
     p.append(count(o.count, 'open'), count(s.queued, 'queued'), count(s.you, 'held by you', 'warn'),
       count(s.labelOrRule, 'held by a label or skipped by a rule'),
-      ...(s.landed > 0 ? [count(s.landed, 'landed, not pushed', 'warn')] : []), count(s.belt, 'on the belt', 'info'));
+      ...(s.landed > 0 ? [count(s.landed, 'landed, not pushed', 'warn')] : []),
+      ...(s.landedOpen > 0 ? [count(s.landedOpen, 'landed, open for unmet items')] : []), count(s.belt, 'on the belt', 'info'));
     return p;
   }
 

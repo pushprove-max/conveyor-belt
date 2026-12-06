@@ -28,6 +28,7 @@ from .jqv import (
     truth,
 )
 from .metrics import landed, med
+from .snapopen import unmet
 from .track import reviews, track
 from .upnext import openedby
 
@@ -165,7 +166,9 @@ class Snap:
             return None
         if il is None:
             return "issue" if fromdate(h.get("time")) - fromdate(p.get("time")) < self.i["wait"] else "issuefail"
-        return "issuefail" if il.get("result") != "ok" else None
+        # A card that landed with unmet Done-when items lands with Refs, not Closes (lib/dwopen.sh): its issue stays open
+        # by design, and a failed issue line (dwkept(): GitHub refused the comment) is no failed close.
+        return "issuefail" if il.get("result") != "ok" and unmet(c) is None else None
 
     def track(self, c, perr):
         k = (id(c), perr)

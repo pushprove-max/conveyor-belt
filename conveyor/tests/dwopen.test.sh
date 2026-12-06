@@ -15,10 +15,10 @@
 
 # A fix line of c7 (or <card> of issue 7) with a Done-when check of its three items, as dwchecked() writes it
 # (lib/donewhen.sh): <met> the count met, <failed> the failed texts and <said> each item's reply line (null for none),
-# all JSON.
-dw_fix() { # <met> <failed> <said> [<card>]
-  jq -cn --argjson m "$1" --argjson f "$2" --argjson s "$3" \
-    '{doneWhen: {items: 3, met: $m, failed: $f}, doneWhenItems: [range(3) as $i | {n: ($i + 1), text: "item \($i + 1) of the issue", said: $s[$i]}]}' > "$STUB/dw.json" \
+# all JSON; <texts>, a JSON list, the issue's text of each item in place of "item <n> of the issue".
+dw_fix() { # <met> <failed> <said> [<card>] [<texts>]
+  jq -cn --argjson m "$1" --argjson f "$2" --argjson s "$3" --argjson t "${5:-[]}" \
+    '{doneWhen: {items: 3, met: $m, failed: $f}, doneWhenItems: [range(3) as $i | {n: ($i + 1), text: ($t[$i] // "item \($i + 1) of the issue"), said: $s[$i]}]}' > "$STUB/dw.json" \
     || fail "the fix line's fields"
   echo "${4:-c7}" > "$STUB/dw.card"
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
@@ -150,4 +150,69 @@ t_dwopenmerge() {
   [ ! -e "$STUB/closed" ] || fail "the merge of pull request 7 closed issue $(cat "$STUB/closed"), whose card landed with D2 and D3 not met: $out"
   [ "$(jq -sc '[.[] | select(.card == "c7" and .step == "issue") | [.result, .open]]' "$ST/cards.jsonl")" = '[["ok",["D2: item 2 of the issue","D3: item 3 of the issue"]]]' ] \
     || fail "c7's issue lines are not the push's one kept-open line: $(grep '"issue"' "$ST/cards.jsonl")"
+}
+
+# A test line of c7 whose Test step ran no test, as cardtest() writes it (skiprec(), lib/skiptests.sh), its reason
+# <reason>: a variable of the engine (TESTSKIPON, the rule Skip the Test step; TESTSKIPSOLO, Test step at Off).
+dw_skip() { # <reason variable>
+  fx_in "record c7 7 test skipped \"\$(skiprec \"\$$1\" 0)\""
+  [ "$RC" = 0 ] || fail "c7's skipped test line could not be written: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: with the rule Skip the Test step on, an item that asks only that the pack's changed-test command
+# passes had no proof (no Test step ran), so a landed card never closed its issue. With the rule's skipped test line
+# and D2 "`<test.changed>` passes", the commit keeps "Closes #7", the landed line names no open item, and the issue
+# gets one comment that names D2 as not run by the engine. D2's line is the met line the brief asks for (header()):
+# a comment that named only the items the session left unmet missed it, and the issue closed with no word of it.
+t_dwruleclose() {
+  local msg
+  ckpt ready_to_land
+  tune '.test.changed = ".conveyor/test-changed.sh"'
+  # Bug it catches: the rule cleared a test-command item only while other items stayed open, so a card whose sole
+  # unmet item is D2 kept its issue open. D2 is open before the rule's skipped test line, and not after it.
+  dw_fix 2 '[]' '["D1 met: a.txt", "D2 not met: not run", "D3 met: a.txt"]' c7 \
+    '["item 1 of the issue", "`.conveyor/test-changed.sh` passes", "item 3 of the issue"]'
+  fx_in 'dwopen c7; echo "rc $?"'
+  grep -qx 'rc 0' "$T/$CASE/run.out" && grep -qxF '["D2: `.conveyor/test-changed.sh` passes"]' "$T/$CASE/run.out" \
+    || fail "with no skipped test line, D2 (not met) is not the one open item: $(cat "$T/$CASE/run.out")"
+  dw_skip TESTSKIPON
+  fx_in 'dwopen c7; echo "rc $?"'
+  grep -qx 'rc 0' "$T/$CASE/run.out" && grep -qx '\[\]' "$T/$CASE/run.out" \
+    || fail "with the rule Skip the Test step on, the sole unmet test-command item D2 is still open: $(cat "$T/$CASE/run.out")"
+  dw_fix 3 '[]' '["D1 met: a.txt", "D2 met: not run by the engine (the rule Skip the Test step is on)", "D3 met: a.txt"]' c7 \
+    '["item 1 of the issue", "`.conveyor/test-changed.sh` passes", "item 3 of the issue"]'
+  dw_landpush
+  msg=$(git -C "$T/$CASE/origin" log -1 --format=%B main) || fail "origin's main cannot be read"
+  grep -qx 'Closes #7' <<<"$msg" && ! grep -q 'Refs #7' <<<"$msg" || fail "the commit of c7, whose only unmet item is the test command under the rule, does not close #7: $msg"
+  [ "$(grep -c '^7 --body Conveyor card c7 landed .* counts them as met' "$STUB/comments" 2>/dev/null)" = 1 ] \
+    && grep -qxF -- '- D2: `.conveyor/test-changed.sh` passes: not run by the engine (the rule Skip the Test step is on)' "$STUB/comments" \
+    && ! grep -q 'D[13]:' "$STUB/comments" || fail "#7 did not get one closing comment naming D2 alone as not run by the engine: $(cat "$STUB/comments" 2>&1)"
+  [ "$(jq -sc '[.[] | select(.card == "c7" and .step == "landed") | has("open")]' "$ST/cards.jsonl")" = '[false]' ] \
+    || fail "c7's landed line names open items: $(grep '"c7"' "$ST/cards.jsonl" | tail -n 3)"
+}
+
+# Bug it catches: the rule's pass for a test-command item reached past what it may meet. With the rule off (the Test
+# step skipped by Test step at Off, so no Test step passed), the test-command item stays unmet and the issue open.
+# With the rule on, an item with the command and one more clause, and one that names a test file of its own, are
+# still judged by the session's line (not met here), while a labelled command-only item ("passes cleanly.") is met.
+# Then the session judges the clause item on its clause alone (met, as header() tells it): only the test-file item
+# stays open, so a held clause no longer keeps the issue open for the command no Test step ran.
+t_dwrulejudged() {
+  ckpt ready_to_land
+  tune '.test.changed = ".conveyor/test-changed.sh"'
+  dw_skip TESTSKIPSOLO
+  dw_fix 0 '[]' '["D1 not met: no page names it", "D2 not met: not run", "D3 not met: not run"]' c7 \
+    '["`.conveyor/test-changed.sh` passes and docs/cards.md names the rule", "`bash conveyor/tests/dwopen.test.sh` passes", "**Tests:** `.conveyor/test-changed.sh` passes cleanly."]'
+  fx_in 'dwopen c7; echo "rc $?"'
+  grep -qx 'rc 0' "$T/$CASE/run.out" && grep -qF '"D3: **Tests:** `.conveyor/test-changed.sh` passes cleanly."]' "$T/$CASE/run.out" \
+    || fail "with the rule Skip the Test step off, the test-command item D3 was not kept open: $(cat "$T/$CASE/run.out")"
+  dw_skip TESTSKIPON
+  fx_in 'dwopen c7; echo "rc $?"'
+  grep -qx 'rc 0' "$T/$CASE/run.out" && grep -qxF '["D1: `.conveyor/test-changed.sh` passes and docs/cards.md names the rule","D2: `bash conveyor/tests/dwopen.test.sh` passes"]' "$T/$CASE/run.out" \
+    || fail "with the rule on, the item with one more clause and the one naming a test file are not open, or D3 is: $(cat "$T/$CASE/run.out")"
+  dw_fix 2 '[]' '["D1 met: docs/cards.md names the rule", "D2 not met: not run", "D3 met: not run by the engine (the rule Skip the Test step is on)"]' c7 \
+    '["`.conveyor/test-changed.sh` passes and docs/cards.md names the rule", "`bash conveyor/tests/dwopen.test.sh` passes", "**Tests:** `.conveyor/test-changed.sh` passes cleanly."]'
+  fx_in 'dwopen c7; echo "rc $?"'
+  grep -qx 'rc 0' "$T/$CASE/run.out" && grep -qxF '["D2: `bash conveyor/tests/dwopen.test.sh` passes"]' "$T/$CASE/run.out" \
+    || fail "with the rule on and the clause of D1 met, D1 is still open, or the test-file item D2 is not: $(cat "$T/$CASE/run.out")"
 }

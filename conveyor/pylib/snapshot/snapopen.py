@@ -15,6 +15,13 @@ def isfu(ls, fu):
     return fu in ls
 
 
+def unmet(c):
+    """How many Done-when items card c's landed line names unmet (rows.jq x.open), which keep its issue open; None
+    when it names none or the count is of another shape."""
+    o = g(c, "x", "open") if c.get("step") == "landed" else None
+    return o if isinstance(o, int) and not isinstance(o, bool) and o > 0 else None
+
+
 def onbelt(s):
     return [c.get("issue") for c in s.c if c.get("result") == "" or (g(c, "x", "after") is not None and c["x"]["after"] != "wait")]
 
@@ -62,7 +69,10 @@ def reasons(s, x, e, rel, mine):
         why.append({"kind": "approve"})
     k = lastcard(s, n, lambda c: c.get("result") != "")
     if k is not None:
-        why.append({"kind": "card", "step": k.get("step"), "card": k.get("card"), **({"notPushed": True} if g(k, "x", "after") == "wait" else {})})
+        # open: how many Done-when items its landed line names unmet (unmet()), which keep the issue open.
+        o = unmet(k)
+        why.append({"kind": "card", "step": k.get("step"), "card": k.get("card"), **({"notPushed": True} if g(k, "x", "after") == "wait" else {}),
+                    **({"open": o} if o is not None else {})})
     if why == [] and e is None:
         return [{"kind": "parent"}] if isfu(ls, i["fu"]) else [{"kind": "other"}]
     return why
@@ -95,6 +105,15 @@ def slicecards(s, n):
     return out
 
 
+def landedopen(why):
+    """How many unmet Done-when items keep an issue open whose card landed and pushed (its card reason's open), when
+    that card is all that holds it; else None: a hold of the owner's, a label, a rule or a wait keeps it with the
+    issues that wait for the owner, and a card not pushed yet shows as such."""
+    if len(why) != 1 or why[0].get("kind") != "card" or why[0].get("notPushed") is True:
+        return None
+    return why[0].get("open")
+
+
 def heldrow(s, x, u, mine):
     i, n, ls = s.i, x.get("number"), labels(x)
     e = u.get(tostring(n))
@@ -108,7 +127,8 @@ def heldrow(s, x, u, mine):
     pn = [p.get("number") for p in alt(x.get("parts"), []) if isinstance(p.get("number"), (int, float))]
     r = {"issue": n, "title": alt(x.get("title"), "")[:200], "priority": level(ls, i["prio"]), "followup": isfu(ls, i["fu"]), "labels": ls,
          "created": x.get("createdAt"), "parent": None if pm is None else tonumber(pm["n"]), "reasons": why,
-         "released": rel.get("at") if isinstance(rel, dict) else rel, "umbrella": alt(fl, pn or None), "sliceCards": sc, **s.byis(x)}
+         "released": rel.get("at") if isinstance(rel, dict) else rel, "umbrella": alt(fl, pn or None), "sliceCards": sc,
+         "landedOpen": landedopen(why), **s.byis(x)}
     if isinstance(rel, dict) and rel.get("changed") is not None and jin(n, mine):
         r["changed"] = {"by": rel["changed"], "before": alt(i["rb"].get(tostring(n)), None), "now": alt(x.get("body"), "")}
     return r
@@ -126,6 +146,8 @@ def openpart(s):
     hl = [heldrow(s, x, u, mine) for x in op if not jin(x.get("number"), ob) and not jin(x.get("number"), qd)]
     you = sum(1 for h in hl if unique([w.get("kind") for w in h["reasons"]]) == ["you"])
     unp = [h["issue"] for h in hl if any(w.get("notPushed") is True for w in h["reasons"])]
+    # Landed and open for unmet items, which no label or rule holds (landedopen()): apart from labelOrRule.
+    lo = sum(1 for h in hl if h["landedOpen"] is not None)
     belt = sum(1 for x in op if jin(x.get("number"), ob))
     ums = [{"issue": x.get("number"), "title": alt(x.get("title"), "")[:200], "parts": [p.get("ref") for p in x["parts"]],
             "done": sum(1 for p in x["parts"] if not truth(p.get("open")) or jin(p.get("number"), unp)), "all": len(x["parts"]),
@@ -135,7 +157,8 @@ def openpart(s):
                    "created": x.get("createdAt"), "dependsOn": [*needs(x.get("body"))[0], *needs(x.get("body"))[1]], **s.byis(x)} for x in op],
                  key=lambda r: r["issue"])
     return {"count": len(op), "held": hl, "umbrellas": ums, "issues": iss,
-            "split": {"queued": len(op) - len(hl) - belt, "you": you, "labelOrRule": len(hl) - you - len(unp), "landed": len(unp), "belt": belt}}
+            "split": {"queued": len(op) - len(hl) - belt, "you": you, "labelOrRule": len(hl) - you - len(unp) - lo, "landed": len(unp),
+                      "landedOpen": lo, "belt": belt}}
 
 
 def shutcard(s, n):

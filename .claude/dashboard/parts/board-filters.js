@@ -93,8 +93,12 @@
   // An empty queue says whether that is because issues are held, and where they are: "Nothing queued. Holds keep 12
   // issues back: see Held." (a link to the Held column); with none held, that nothing is open to build. held: Held's cards, or
   // null when the open issues were not listed.
+  // heldBack: how many of Held's cards a hold keeps back; a card landed and not pushed, or landed and open for unmet
+  // items (landedOpen), waits for no hold. null when the open issues were not listed.
+  const isLandedOpen = (x) => Number.isInteger(x.landedOpen) && x.landedOpen > 0;
+  const heldBack = (held) => (Array.isArray(held) ? held.filter((x) => !notPushed(x) && !isLandedOpen(x)).length : null);
   function queueEmpty(held) {
-    const h = S.ctx.h, li = h('li', 'board-empty board-queue-empty'), n = Array.isArray(held) ? held.filter((x) => !notPushed(x)).length : null;
+    const h = S.ctx.h, li = h('li', 'board-empty board-queue-empty'), n = heldBack(held);
     if (n === null) { li.textContent = 'Nothing queued.'; return li; }
     if (!n) { li.textContent = 'Nothing queued, and nothing holds an issue: each open issue is on the belt, or Conveyor built it.'; return li; }
     const a = h('a', null, 'see Held');
@@ -122,14 +126,19 @@
   // The group of a held card: its first reason; a label is a group of its own.
   // Conveyor's own standing rules and an issue not picked for a reason named are skipped by a rule too: one group.
   // The hold a split puts on its umbrella (split: true, lib/snapshot.sh) is no hold of yours: it goes with its closed card.
+  // An issue whose landed card is all that holds it, open for unmet Done-when items (the snapshot's landedOpen), waits
+  // for no one: a group of its own, apart from those that wait for the owner.
   function groupOf(x) {
+    if (isLandedOpen(x)) return 'landedOpen';
     const r = issues(x.reasons)[0] || { kind: 'other' };
     return r.kind === 'label' ? `label:${r.label}` : r.kind === 'standing' || r.kind === 'other' ? 'rule' : r.kind === 'you' && r.split ? 'card' : r.kind;
   }
   function groupTitle(key) {
     if (key.startsWith('label:')) return `Held by a label: ${key.slice(6)}`;
-    return { you: 'Held by you', rule: 'Skipped by a rule', card: 'A card of it', parent: 'Follow-ups whose parent did not land yet', waits: 'Waiting on another card', approve: 'Waits for your yes' }[key] || key;
+    return { you: 'Held by you', rule: 'Skipped by a rule', card: 'Already has a card', parent: 'Follow-ups whose parent did not land yet', waits: 'Waiting on another card', approve: 'Waits for your yes', landedOpen: 'Landed, open for unmet items' }[key] || key;
   }
+  // The help line under a held group's heading, for a group whose heading alone does not say enough; null for the others.
+  const groupHelp = (key) => ({ card: 'Each of these issues has a card that landed, is blocked or was stopped. The chip on the issue says which.' }[key] || null);
   const groupRank = (key) => KINDS.indexOf(key.startsWith('label:') ? 'label' : key);
   // A column the filter emptied: what it would hold matches nothing, with Clear, so it is not taken for an empty column.
   function unmatched(tag, words) {
@@ -187,7 +196,7 @@
   window.DASH_APP.part('board-filters', function (shared) {
     ({ KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw, relength, LONG } = shared);
     later = shared;
-    return { filtering, sorted, shape, clearFilters, viewParts, EMPTY, UNMATCHED, queueEmpty, unshaped, ownCols, groupOf,
-      groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built };
+    return { filtering, sorted, shape, clearFilters, viewParts, EMPTY, UNMATCHED, heldBack, queueEmpty, unshaped, ownCols, groupOf,
+      groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built };
   });
 })();

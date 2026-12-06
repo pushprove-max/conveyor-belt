@@ -524,7 +524,7 @@ snapkeptretriedcase() {
   exec {lk}>&-
   printf '%s\n' "$out" > "$T/$CASE/snap"
   jq -e --arg c9 "$c9" --arg c8 "$c8" '(.belt | map(.card) | index($c9) and index($c8)) and all(.open.held[]; .issue != 3)
-      and (.open | .split.you + .split.labelOrRule + .split.landed == (.held | length))
+      and (.open | .split.you + .split.labelOrRule + .split.landed + .split.landedOpen == (.held | length))
       and (.needsYou.waiting | map(.card) | index("c7") and (index("c5") | not))' <<<"$out" > /dev/null \
     || fail "after retry 3 --fresh, $c9 of issue 3 picked and $c8 of issue 1 begun, the reader has issue 3 held, a held count that is not the held list's, or c5 in Needs you or c7 not: $(jq -c '{belt: [.belt[].card], w: .needsYou.waiting, h: .open.held, s: .open.split}' <<<"$out")"
   # The Board's Needs you, built from that read as the Board builds it: its waiting and blocked cards, and every kind

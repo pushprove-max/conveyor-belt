@@ -581,7 +581,9 @@ def status(want):
     Depends on: lines of #<parent>, which do not read"), each queued kind no lane takes (queue.unserved: "no lane takes
     <kind> cards: <count> queued (Rules, Lanes)"), the queued issues the release limit keeps off the belt (queue.order
     release, snapshot.sh: "waits for release <version>: #N ..."), the pinned order (control order: "pinned: #N <card
-    id> ..."), the now list (control now: "now: #N <card id> ..."), and the held issues as issue numbers, the self-heals
+    id> ..."), the now list (control now: "now: #N <card id> ..."), and the held issues as issue numbers, those whose
+    landed card is all that holds them, open for unmet Done-when items, apart ("landed, open: #N (landed, open for <n>
+    item(s))"; open.held landedOpen), the self-heals
     list's line (common_wake.healsdef), the whole-suite run under way (else the last one that ended), "release: notes card
     <id> waits for the paused loop" while the loop is paused and the release's notes card is still queued 2 minutes on,
     then every problem a wake names (the blocked cards as NOWBLOCKED gives them), the push failing at once, the suite

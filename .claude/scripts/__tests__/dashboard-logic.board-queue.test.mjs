@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Queue's cards with no GitHub issue to build next (nextCards() of parts/app-followups.js, DASH_FOLLOWUPS), with no
-// page. What the page does with them: dashboard-view.ct2-queue-4.test.mjs.
+// page, and the count of held issues an empty Queue names (heldBack() of parts/board-filters.js). What the page does
+// with them: dashboard-view.ct2-queue-4.test.mjs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
+import vm from 'node:vm';
 
 const FU = fs.readFileSync(new URL('../../dashboard/parts/app-followups.js', import.meta.url), 'utf8');
 // Given on a window of its own, so no global is left set.
@@ -29,4 +31,23 @@ test('nextCards: odd data: held, waiting, on the belt and repeated cards are lef
   assert.deepEqual(F.nextCards({ cards: [] }), []);
   assert.deepEqual(F.nextCards({}), []);
   assert.deepEqual(F.nextCards({ cards: 'c1-a', order: 'c1-a' }), []);
+});
+
+// heldBack() of parts/board-filters.js, the count in the empty Queue's "Holds keep N issues back". The part runs alone
+// in a sandbox that keeps what it registers; notPushed, which panels/board.js gives it, is a stub that marks a row np.
+const BF = (() => {
+  const parts = {};
+  vm.runInNewContext(fs.readFileSync(new URL('../../dashboard/parts/board-filters.js', import.meta.url), 'utf8'),
+    { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } } });
+  return parts['board-filters']({ notPushed: (x) => x.np === true });
+})();
+
+// Bug it catches: an issue whose pushed card left items unmet (landedOpen), which no hold keeps, counted in "Holds keep
+// 1 issue back"; a held issue, one not pushed, a landedOpen of another shape, and no list keep their counts.
+test('heldBack: a landed-open issue is not held back; held ones count, odd landedOpen counts as held, no list gives null', () => {
+  assert.equal(BF.heldBack([{ issue: 1, landedOpen: 2 }]), 0, 'one issue landed and open for 2 items');
+  assert.equal(BF.heldBack([{ issue: 1, landedOpen: 2 }, { issue: 2, landedOpen: null }, { issue: 3, np: true }, { issue: 4, landedOpen: 0 },
+    { issue: 5, landedOpen: '2' }]), 3, 'issues 2, 4 and 5 are held back');
+  assert.equal(BF.heldBack([]), 0);
+  assert.equal(BF.heldBack(null), null);
 });

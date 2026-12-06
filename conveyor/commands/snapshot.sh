@@ -529,8 +529,9 @@ snapprint() {
       | (.open | objects | select(.held | type == "array")) |= ([.held[] | select(.issue | IN($n[]))] as $g
           | .held -= $g
           | ($g | map(select((.reasons | map(.kind) | unique) == ["you"])) | length) as $you
-          | ($g | map(select(any(.reasons[]; .notPushed == true))) | length) as $np
-          | if (.split | type) == "object" then .split |= (.you -= $you | .landed -= $np | .labelOrRule -= (($g | length) - $you - $np) | .belt += ($g | length)) else . end)
+          | ($g | map(select(any(.reasons[]; .notPushed == true))) | length) as $np | ($g | map(select(.landedOpen != null)) | length) as $lo
+          | if (.split | type) == "object" then .split |= (.you -= $you | .landed -= $np | .labelOrRule -= (($g | length) - $you - $np - $lo)
+              | if (.landedOpen | type) == "number" then .landedOpen -= $lo else .labelOrRule -= $lo end | .belt += ($g | length)) else . end)
       | ([$r.blocked, $r.waiting | arrays | .[].card | strings]) as $now
       | (.needsYou | objects | (.waiting, .blocked) | arrays) |= map(select(.push == true or (.issue | IN($n[]) | not) or (.card | IN($now[]))))'
   # recordsNow and the filter go by file (-f) too: either can be more than one argument may be (Linux: 128 KiB). Both are written by printf, a builtin (#2609).
