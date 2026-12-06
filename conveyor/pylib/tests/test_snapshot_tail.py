@@ -286,7 +286,8 @@ class Heals(unittest.TestCase):
             "dropped": [{"dropped": {"time": "f", "why": "harm", "filed": 100203, "ended": True}}, {"dropped": {"time": "e", "why": "harm", "ended": False}},
                         {"dropped": {"time": "d", "why": "harm", "filed": "t-1", "ended": True}},
                         {"dropped": {"time": "c", "why": "harm", "filed": 100201, "ended": True}}, {"dropped": {"time": "b"}}, {"dropped": {"time": "a"}}, {}],
-            "sorted": {"time": "t", "ended": "e", "items": 2, "moved": 1, "failed": "why"}, "check": None, "fix": None})
+            "sorted": {"time": "t", "ended": "e", "items": 2, "moved": 1, "failed": "why"}, "check": None, "fix": None,
+            "fixable": {"ids": [], "estimate": 0.10}})
 
     def test_check(self):
         """Bug caught: the snapshot did not give the last `heals check`'s record (selfheals.check) or an entry's own
@@ -336,6 +337,33 @@ class Heals(unittest.TestCase):
         why = "its runner ended with no record of how: the machine or the engine stopped it"
         self.assertEqual(got, [{**rec, "entries": [e1, e2]}, {**rec, "id": "../x", "entries": []}, {**rec, "id": "c0c0c0c0c0c0", "entries": []},
                                {**rec, "state": "failed", "pid": p.pid, "reason": why, "entries": [e1, e2]}, None, None])
+
+    def test_fixable(self):
+        """Bug caught: the Board's Fix comments with Haiku counted an entry `heals fix` does not take (its file is not
+        on main, it is no cleanup, its finding has no comment word, a batch card holds it), or priced a run at 10 cents
+        an entry when the pack's heals.fix.estimate says another price. With no entry to take, git is not asked; a
+        main that git cannot list gives no ids; an estimate that is no number gives none."""
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["git", "init", "-q", "-b", "main", d], check=True)
+            write(os.path.join(d, "src", "a.sh"), "x\n")
+            write(os.path.join(d, "src", "b.py"), "x\n")
+            subprocess.run(["git", "-C", d, "add", "-A"], check=True)
+            subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"], check=True)
+            write(os.path.join(d, "src", "new.js"), "x\n")  # on disk, not on main
+            es = [{"id": "h-1", "time": "1", "effect": "cleanup", "finding": "src/a.sh:3 the Comment says x"},
+                  {"id": "h-2", "time": "2", "effect": "cleanup", "finding": "src/b.py:9 the header says y"},
+                  {"id": "h-3", "time": "3", "effect": "cleanup", "finding": "src/new.js:1 the comment says z"},
+                  {"id": "h-4", "time": "4", "effect": "harm", "finding": "src/a.sh:3 the comment says x"},
+                  {"id": "h-5", "time": "5", "effect": "cleanup", "finding": "src/a.sh:3 the loop is slow"},
+                  {"id": "h-6", "time": "6", "effect": "cleanup", "batched": "c1", "finding": "src/a.sh:3 the comment says x"},
+                  {"id": 7, "time": "7", "effect": "cleanup", "finding": "src/a.sh:3 the comment says x"}]
+            got = [heals.fixable(F(d, pack=p, main=d, o={"branch": "main"}), es, None)
+                   for p in ({}, {"heals.fix.estimate": 0.25}, {"heals.fix.estimate": "x"})]
+            got.append(heals.fixable(F(d, main=d, o={"branch": "gone"}), es, None))
+            with mock.patch.object(heals, "git", lambda *a: self.fail(f"git asked {a}")):
+                got.append(heals.fixable(F(d, main=d, o={"branch": "main"}), es[3:], None))
+        self.assertEqual(got, [{"ids": ["h-2", "h-1"], "estimate": 0.10}, {"ids": ["h-2", "h-1"], "estimate": 0.25},
+                               {"ids": ["h-2", "h-1"], "estimate": None}, {"ids": None, "estimate": 0.10}, {"ids": [], "estimate": 0.10}])
 
     def test_harm_ended_after_the_queue_trim(self):
         """Bug caught: a move up to harm of an entry with no GitHub issue whose card landed read as not ended once

@@ -84,16 +84,19 @@
       # between: a running card with no step in work after its build (no start line, no step its row names): no
       # step is drawn running and the label is "between steps", never a step of the set-up before the build.
       | ($kind | IN("fit", "lint", "wait")) as $ready
-      | ($c.result == "" and $after == null and ($dec | not) and $kind == null and any($log[]; .step == "build")) as $between
+      # lw: a lint with findings (lintline(), lib/lint.sh) is the last line, its fix not begun: the label is "Lint: fix
+      # starts", never "between steps", on the step the card had reached (as a decision's) when no start line names one.
+      | ($c.result == "" and $after == null and ($dec | not) and $last.step == "lint" and $last.result == "findings") as $lw
+      | ($c.result == "" and $after == null and ($dec | not) and $kind == null and any($log[]; .step == "build") and ($lw | not)) as $between
       # wait: landed, not pushed, with push off: no step runs until the owner presses Push landed.
       | (if $after == "wait" or $between then null elif $after then (if $after | IN("issue", "issuefail") then 15 else 14 end) elif $c.result != "" then null
-         elif $dec then $t.cur // 4 elif $kind then ($t | place($kind))
+         elif $dec or ($lw and $kind == null) then $t.cur // 4 elif $kind then ($t | place($kind))
          elif $last.step == "picked" or ($last.step == "start" and $last.of == "split") then 2 elif $last.step == "worktree" then 3 else 4 end) as $at
       | ($t.nrev + 1) as $r
       # The fix in progress is the next one of the card, counted like the reviews: over every fix, a fix after failed tests too.
       | ([$log[] | select(.step == "fix")] | length + 1) as $f
       | (if $after == "wait" then "Landed, waiting for Push landed" elif $between then "between steps" elif $at == null then "" elif $after then {push: "pushing", pushfail: "push failed; it is tried again", pushheld: "push failed its check; tried again once main moves",issue: "waiting for GitHub to close the issue", issuefail: "GitHub did not close the issue"}[$after]
-         elif $dec then "waiting for your decision"
+         elif $dec then "waiting for your decision" elif $lw then "Lint: fix starts"
          elif $kind == null then ["making the worktree", "linking dependencies", "writing the brief"][$at - 2]
          elif $kind == "file" then "filing follow-ups" elif $kind == "rebase" then "rebuilding after a conflict" elif $kind == "land" then "landing" elif $kind == "build" then "building" elif $kind == "proof" then "proof run"
          elif $kind == "wait" then "waiting for " + $waitfor[$last.waitFor] elif $kind == "fit" then "checking that the change still fits main" elif $kind == "lint" then "lint"
@@ -164,7 +167,7 @@
           elif $l.step == "blocked" then ({worktree: 0, deps: 0, brief: 0}[$l.stop // ""] // .cur // 0) as $i
             | if $l.stop == "yes" then . else .s[$i].sec = (.s[$i].sec // 0) + ($l.took // 0) | .s[$i].state = "failed" end
           else . end | .prev = $l | if $l.step == "fix" then .lk = null else . end)) as $u
-      | (if $after == "wait" or $between then null elif $after then 5 elif $c.result != "" then null elif $dec then $u.cur // 0 elif $kind == null then 0 elif $kind == "fix" and ($u.rc or $u.lg == "review") then $u.cur
+      | (if $after == "wait" or $between then null elif $after then 5 elif $c.result != "" then null elif $dec or ($lw and $kind == null) then $u.cur // 0 elif $kind == null then 0 elif $kind == "fix" and ($u.rc or $u.lg == "review") then $u.cur
          else {build: 0, proof: 0, rebase: 0, review: 1, fix: 2, test: 3}[$kind] // 4 end) as $six
       # back: the card rebuilds or ports its change after a landing conflict (landconflict(), lib/cardland.sh: its start
       # line of the rebase): it is back in Build, drawn in the warning colour, with the reason its last start line of the

@@ -1068,6 +1068,24 @@ strong.text-pill { font-weight: 700; }
 .bcard[draggable="true"] { cursor: grab; }
 .bcard.dragging { opacity: .4; }
 .bcard.enter { animation: rise var(--motion) var(--ease); }
+/* Select on the Queue page (parts/board-select.js): Select in each list's head, a box on each row, a checked row
+   outlined, "Select all" in a group's heading, and the bar at the foot of the screen, its buttons wrapping. */
+.board-head:has(> .board-sel) { flex-wrap: wrap; row-gap: var(--sp-1); }
+.board-head > .board-sel { margin-left: auto; text-transform: none; letter-spacing: 0; }
+.board-head > .panel-count { margin-left: var(--sp-2); }
+[data-sel] { cursor: pointer; }
+.sel-box { display: inline-block; flex: none; width: 18px; height: 18px; border: 2px solid var(--muted); border-radius: 4px; vertical-align: middle; margin-right: var(--sp-2); }
+.sel-box[aria-checked="true"] { background: var(--accent); border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--surface); }
+.sel-on { outline: 2px solid var(--accent); outline-offset: -2px; }
+.sel-all { margin-left: auto; margin-right: var(--sp-2); min-height: 28px; padding: 0 var(--sp-2); }
+/* The box is sticky, not the bar: its parent is the panel, so it stays at the foot of the screen over the lists. */
+.board-selbox { position: sticky; bottom: 0; z-index: 2; }
+.board-selbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3); border: 1px solid var(--accent); border-radius: var(--radius); background: var(--surface-2); }
+.board-selbar .sel-count { font-weight: 700; margin-right: var(--sp-1); }
+.board-selbar .sel-clear { margin-left: auto; }
+.board-selbar .sel-max, .board-selbar .sel-deps { flex-basis: 100%; margin: 0; font-size: var(--fs-sm); color: var(--muted); }
+.board-selbar .sel-deps { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .board-title { font-size: var(--fs-sm); font-weight: 600; overflow-wrap: anywhere; }
 .board-why { font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .board-moves { display: none; }
@@ -2175,6 +2193,13 @@ button.sh-tile[aria-pressed="true"], button.fact-count[aria-pressed="true"] { bo
 .sh-chk-step-name { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); font-size: var(--fs-sm); }
 .sh-chk-step-what { font-size: var(--fs-xs); color: var(--muted); }
 .sh-last-check { display: flex; flex-direction: column; gap: var(--sp-2); }
+/* Fix comments with Haiku (parts/heals-fix.js): its box is the check's, with four step cards; an entry's comment before
+   (struck through) and after, a code line a line. */
+.sh-fixrun { margin-top: var(--sp-3); }
+.sh-chk-steps.sh-fixrun-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.sh-fixrun-steps .meter { flex: none; }  /* a card whose text fills its stretched height kept no room for its bar */
+.sh-fixrun-cmp .finding-code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sh-fixrun-was .finding-code { text-decoration: line-through; opacity: .7; }
 .sh-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
 .sh-area-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--sp-3); }
 .sh-area { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
@@ -2308,7 +2333,7 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
    step cards stack. */
 @media (max-width: 900px) {
   .sh-split { grid-template-columns: minmax(0, 1fr); }
-  .sh-chk-steps { grid-template-columns: minmax(0, 1fr); }
+  .sh-chk-steps, .sh-chk-steps.sh-fixrun-steps { grid-template-columns: minmax(0, 1fr); }
   .sh-detail { position: static; max-height: none; overflow-y: visible; }
 }
 

@@ -1850,6 +1850,45 @@ groups of Queue. It shows "Click again to start <card id> now", and the second c
 control now` with the card id. A card that waits on an open issue has no **Start now**. When the card takes a slot
 beyond **Cards at once**, its Card Inspector shows "beyond the cap: control now" and the card id.
 
+### Select several issues
+
+Use **Select** to do one action for many issues with one press. The head of **Held (not built)** and the head of
+**Queue (builds next)** each have a **Select** button.
+
+- Press **Select**. Select is then on for both lists. Each row gets a box, and the row's own buttons do not show.
+  The row's other lines stay. The button then reads **Done**.
+- Press a row to check it. Press it again to clear it. A row of a card with no GitHub issue, and a pinned card,
+  has a box too.
+- Each group heading has **Select all <n>**. It checks the rows of that group that show. When all of them are
+  checked, it reads **Clear these <n>** and clears them.
+- Press **Done** to end Select. Done clears the selection, and the rows show their own buttons again.
+
+While you check one row or more, a bar stays at the foot of the screen. It shows "<n> selected", then **Start now**,
+**Release hold**, **Hold**, **Depends on…**, **Close issue** and **Clear**. On a narrow screen, the buttons go on to a second line.
+A selection holds at most 50 issues. At 50, a press on one more row does nothing, and the bar says "50 is the most
+in one selection".
+
+**Start now**, **Release hold**, **Hold** and **Depends on…** do, for each selected issue, what the same button of
+the issue's row does. **Close issue** is on the bar only: a row has no such button. Each action acts on the issues one
+after the other, in the project that showed when you pressed it. **Start now** acts on the first press. **Depends on…** opens a field: type the issue numbers, then
+press **Add**. **Close issue** closes each selected GitHub issue with the comment "Closed from the Board by the
+owner.", and first stops the card of the issue if one waits or runs. It needs a second press: the first press makes
+it read "Click again to close <n> issues". This ends after 6 seconds, or when you press anything else. An action
+that does not apply to an issue skips it:
+
+- **Start now** skips the umbrella of a split and an issue that waits on another issue.
+- **Release hold** skips an issue that you do not hold.
+- **Hold** skips an issue that is held already.
+- **Depends on…** skips a card with no GitHub issue, and an issue that is in the list you typed.
+- **Close issue** skips a card with no GitHub issue.
+
+**Start now**, **Hold** and **Release hold** act on a card with no GitHub issue by its card id. After the action, the
+line above the columns says which issues it did, which it skipped and why, and each issue that failed with the
+reason from the build machine. The issues that it did leave the selection. The others stay selected. The selection
+stays when the Board updates. An issue that is no longer in Held or Queue leaves it. When GitHub does not list the
+open issues, the selected issues stay selected, and an action skips them and says why. The cards with no GitHub
+issue are acted on as usual.
+
 ## Settings for one card
 
 Each card in the Held and Queue columns shows the builder, reviewer and judge that it runs on. So does each card of
@@ -2207,6 +2246,8 @@ issue number, as a link, and the issue title.
   shows as done. The Card Inspector shows a chip such as "Review 3 passed", then a chip that says what the card does:
   "Checking that the change still fits main", "Lint", or "Waiting for" and what it waits for (the landing turn, room
   under the card cap or the release). The Test step stays to come until its tests run.
+- When lint finds problems and the lint fix has not started yet, the row says "Lint: fix starts" on the step that
+  the card is in.
 - When the card's records do not say what it does, as for a card from before these records, the row says "Between
   steps". No step shows as running: each step that ended shows as done. A card that has built never shows Build with
   "Writing the brief".
@@ -3003,7 +3044,17 @@ With no entry, the tab says what the list is for.
   then click it again. It stops only the check that the tab shows: when another check started since, it stops nothing
   and the note says why. A stopped check drops nothing and marks nothing. When the tab shows more than one project, the
   button is off, as **Audit self-heal patterns** is. When the build machine refuses, the note above the rows says why.
-  After a check, the line "last check <date> <time>, N fixed of M" shows under the button. Entries of
+  After a check, the line "last check <date> <time>, N fixed of M" shows under the button.
+  **Fix comments with Haiku** fixes the open `cleanup` entries about a comment, a file header or doc text, with no
+  card (`conveyor.sh heals fix`, [Commands](commands.md)). Click it, and it says "Click again to fix N comment entries
+  (about $X)". N counts the entries that a run takes now: the entries of kind cleanup that name a file on main and
+  have one of the words "comment", "header says", "doc says", "docs say" or "describes". The cost is N times the
+  pack's `heals.fix.estimate`. When the Board cannot read the files on main, the button is off. Click again to start
+  the run. While a run is on, the button is **Stop the fix
+  run**: click it, then click it again. It stops only the run that the tab shows, and it lands what passed so far.
+  When no entry is open for it, the button is off and says "No comment or doc entry is open". When the tab shows more
+  than one project, the button is off. Under it, the line "N open comment and doc entries" shows before a run, and
+  "last fix run <date> <time>: N landed of M" after one. Entries of
   kind harm (**Real bug**) do not expire: they stay on the list however long nobody sees them. Under them,
   the time when the Board read the list. When a read fails, the tab keeps the last list and that time. Under it, for
   each project, when the sort of the queued follow-ups last ran and how many findings it moved to the lists, or that it
@@ -3029,6 +3080,18 @@ With no entry, the tab says what the list is for.
   **Fixed, file unchanged**, **Still open** (how many Haiku and how many Sonnet called open, also the entries that
   left the list since or went to a batch card) and **Unsure**. Under
   them, the entries that Haiku and Sonnet read with their cost, and the cost for each entry.
+- **Fix comments with Haiku** box: under the check's box, after a run started. It shows the state, main's commit
+  ("main" and the commit) and the cost (so far, while it runs). While the run is on, or when it failed, four step
+  cards show "done / of" and a bar: **1. Haiku fixes** (a session for each file), **2. No code changed?** (the files
+  that the proof and the check step read), **3. Haiku judges** (each fixed entry) and **4. Opus takes the rest** (each
+  entry that did not pass). The step names give the models of the pack. When the run is done or stopped, four tiles
+  give the result: **Landed after the Haiku judge**, **Landed, fixed by Opus**, **Already fixed, dropped** and **Still
+  open**. **Still open** says why the entries stay open: a landing failed, not a comment job, a check failed, the
+  second model changed nothing, the second model gave no verdict, or the run stopped before the second model took
+  them. Under the tiles come the cost
+  lines: the entries that each model fixed, judged or took with its cost, the cost for each entry, and the commits
+  that landed. A landing that failed shows its reason. Under them, the entries that the run took off the list, each
+  as the dropped entries show it, with its chips and the comment before and after.
 - **By area**: a card for each area, with the area's group and name, its count, and an age bar in three parts of the
   days. The legend gives each part's days. A screen reader reads the count of each part. The card also shows the
   kinds of its entries with their counts, "Ready to batch" at 10 entries or more, else "N more to batch", and
@@ -3055,13 +3118,20 @@ With no entry, the tab says what the list is for.
   An entry that a landed card fixed does not, also when a check marked it before.
   Before the kind of a checked entry, a chip gives the check's mark: "Check: fixed, file unchanged", or "Check: open"
   or "Check: unsure" with the date of the check.
+  An entry that a fix run left open has the chip **Still open**, with "not a comment job" when its fix needs a code
+  change. An entry that a fix run fixed shows in the dropped entries with **Landed · Haiku, judged** or **Landed ·
+  fixed by Opus**, and an entry already fixed with **Already fixed · dropped** and **Opus agreed**. After a later run,
+  such an entry shows only **Landed**. When the judge
+  gave a grade other than correct, a chip gives it, such as **Judge: not true**. Under a landed entry, **Was** gives
+  the comment lines before the change, struck through, and **Now** gives them after it.
 - **Detail panel**: click a row to show it beside the list. In a wide window, it stays in view while you scroll the
   list, and a panel taller than the window scrolls in itself. On a phone the panel is under the list. It shows the
   level, the kind, the days left, the area, the review that found it, the file (a link to the line), how often it
   was seen again, the judge's reason (**Why it self-heals**), the guard for an Already guarded entry (**Guarded by**),
   the **Proof** and the entry's history. For a checked entry, **Last check** gives the verdict, who read it ("Haiku,
   then Sonnet" or "Haiku", the date and main's commit), why, and for a fixed entry its file with "no change since the
-  entry". A **Fixed, file unchanged** entry has two buttons. **Drop as fixed** (click it, then click it again) moves
+  entry". For an entry that a fix run left open, **Last fix run** gives its chips, the reason and, when there is one,
+  the comment before and after. A **Fixed, file unchanged** entry has two buttons. **Drop as fixed** (click it, then click it again) moves
   it to the dropped entries as fixed (`conveyor.sh heals fixed`). **Keep (clear the mark)** keeps it on the list and
   clears the mark (`conveyor.sh heals check keep`).
 - **Move up to harm**: use it when the finding shows up in real logs or records. Click it, then click it again. The

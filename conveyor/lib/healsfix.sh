@@ -30,14 +30,16 @@ HEALSFIXMAX=600 HEALSFIXAT=4 HEALSFIXLIMIT=1500 HEALSFIXGROUP=10 HEALSFIXRE='com
 HEALSFIXFIXER=claude-haiku-5-5 HEALSFIXJUDGE=claude-haiku-5-5 HEALSFIXSECOND=claude-opus-5-5 HEALSFIXEFFORT=medium HEALSFIXEST=0.10
 # jq, with $e the entries a session was asked about and $w the verdict words it may give, on the lines of its answer:
 # {id, v (the word, upper case), why} for each entry of $e that one line `<id> <WORD>: <sentence>` answers; an entry
-# with no line, two, or one whose sentence has no letter has none. As HEALSCHECKJQ (lib/healscheck.sh) reads: every
-# line that names an entry and a word of $w counts toward "two", malformed or not, and a question mark before the
-# sentence (`STALE ? ...`, `STALE: ? ...`, an uncertain answer) is no verdict.
+# with no line, two, or one whose sentence has no letter has none. As HEALSCHECKJQ (lib/healscheck.sh) reads, every
+# line that names an entry and a word of $w counts toward "two", malformed or not. Unlike it, the word (after any
+# closing `**`, `_` or backtick) ends at the colon the prompts ask for (`STALE probably gone` is no verdict), and a
+# question mark or a colon before the sentence's first letter or digit, behind any spaces or marks (`STALE ? ...`,
+# `STALE: **? ...**`, `STALE: ~~? ...~~`, an uncertain answer), is no verdict.
 HEALSFIXJQ='[$e[].id] as $ids | [inputs | gsub("^([[:space:]`*-]|[0-9]+[.)])+"; "")
     | capture("^(?<id>h[0-9A-Za-z-]{1,40})`?:?[[:space:]]+(?<v>[A-Za-z]+)\\b(?<rest>.*)$")
     | .v |= ascii_upcase | select((.id | IN($ids[])) and (.v | IN($w[])))]
   | group_by(.id) | .[] | select(length == 1) | .[0] | . as {id: $id, v: $v}
-  | .rest | capture("^[*_`]*(:|[[:space:]])[[:space:]]*:?[[:space:]]*(?<why>[^?:[:space:]].*)$")
+  | .rest | capture("^[*_`]*:[[:space:]]*(?![^[:alnum:]]*[?:])(?<why>[^[:space:]].*)$")
   | {id: $id, v: $v, why: (.why | sub("[[:space:]]+$"; ""))} | select(.why | test("[[:alpha:]]"))'
 
 healsfix() { # [stop [<run id>]]
@@ -258,23 +260,24 @@ healsfixstep4() {
 }
 # The second model's sessions of file <k>, a job of healsfixpool(): one an entry, one after the other in the file's
 # worktree. A FIXED change that passes step 2 again is staged; any other change is put back to what is staged. Each
-# entry's verdict in second.<id>.v, and its step 2 in second.<id>.r: {id, pass, why}.
+# entry's verdict in second.<id>.v, and its step 2 in second.<id>.r: {id, pass, why, checked (whether step 2 ran: false
+# for any answer but FIXED, and for a FIXED that changed nothing)}.
 healsfixsecond() { # <k>
-  local k=$1 f wt i o v p why
+  local k=$1 f wt i o v p c why
   trap 'kill -TERM "${HFCALL:-0}" 2>/dev/null; exit 143' TERM
   f=$(sed -n "$((k + 1))p" "$w/files") wt=$w/wt.$k
   { [ -d "$wt" ] || git -C "$MAIN" worktree add -q --detach "$wt" "$sha" > /dev/null 2>&1; } && healsfixreset "$wt" || exit 1
   for i in $(jq -r --arg f "$f" 'select(.file == $f) | .id' "$w/entries"); do
-    o=$w/j/second.$i p=false why=''
+    o=$w/j/second.$i p=false c=false why=''
     jq -c --arg i "$i" 'select(.id == $i)' "$w/entries" > "$o.in" && cp "$wt/$f" "$o.before" && healsfixprompt second "$f" "$o.in" > "$o.ask" \
       && healsfixcall second "$HFSECOND" "$HEALSFIXEFFORT" "$wt" Read,Grep,Glob,Edit acceptEdits "$o" "$w/j/second.$k" && healsfixread "$o" "$o.v" FIXED STALE NOTCOMMENT
     v=$(jq -r .v "$o.v" 2>/dev/null)
     if [ "$v" = FIXED ]; then
       if git -C "$wt" diff --quiet && [ -z "$(git -C "$wt" ls-files -o --exclude-standard)" ]; then why='the second model called it fixed but changed nothing'
-      elif why=$(healsfixproof "$wt" "$f" "$o.before"); then p=true; git -C "$wt" add -- "$f" || p=false; fi
+      else c=true; if why=$(healsfixproof "$wt" "$f" "$o.before"); then p=true; git -C "$wt" add -- "$f" || p=false; fi; fi
     fi
     $p || { git -C "$wt" checkout-index -a -f && git -C "$wt" clean -fdq; } || exit 1
-    jq -cn --arg i "$i" --argjson p "$p" --arg why "$why" '{id: $i, pass: $p, why: (if $why == "" then null else $why end)}' > "$o.r"
+    jq -cn --arg i "$i" --argjson p "$p" --argjson c "$c" --arg why "$why" '{id: $i, pass: $p, why: (if $why == "" then null else $why end), checked: $c}' > "$o.r"
     echo "$i" > "$o.done"
   done
 }
@@ -363,7 +366,7 @@ healsfixresult() {
     | {id, file: $f, fixer: (if $a == null and usd("fixer") == null then null else {model: $x.models.fixer, verdict: $a.v, why: $a.why, usd: usd("fixer")} end),
        proof: (if $k == null then null else {pass: $k.pass, why: $k.why} end),
        judge: (if $j == null and usd("judge") == null then null else {model: $x.models.judge, grade: (($j.v | strings | ascii_downcase) // null), why: $j.why, usd: usd("judge")} end),
-       second: (if $r == null then null else {model: $x.models.second, verdict: $b.v, why: $b.why, proof: {pass: $r.pass, why: $r.why}, usd: usd("second")} end),
+       second: (if $r == null then null else {model: $x.models.second, verdict: $b.v, why: $b.why, proof: (if $r.checked then {pass: $r.pass, why: $r.why} else null end), usd: usd("second")} end),
        step: $st} + $res + {old: lines($t; "-"), new: lines($t; "+")}' > "$w/result" \
     && [ "$(wc -l < "$w/result")" = "$(wc -l < "$w/entries")" ] # a line for each entry, or the marks would leave one out
 }
@@ -379,10 +382,11 @@ healsfixmark() {
       "$SELFHEALS" > "$SELFHEALS.new" && mv -f "$SELFHEALS.new" "$SELFHEALS" || { rm -f "$SELFHEALS.new"; exit 1; }
     c=$(jq -cs --arg run "$id" '[.[] | objects | select(.batched == null and .fix.run == $run and (.fix.result | IN("fixed", "stale"))) | .id]' "$SELFHEALS") || exit 1
     [ "$c" = '[]' ] || healsgone "$c" fixed ) || { HFWHY="the self-heals list could not be written"; return 1; }
-  # Landed: the entries of a commit that landed, kept open too when the other commit's landing failed (no entry dropped).
+  # Landed: the entries of a commit that landed, kept open too when the other commit's landing failed (no entry
+  # dropped); open counts each entry whose result is open, landed or not.
   c=$(jq -cs --argjson x "$HFREC" '[$x.landing[] | select(.landed == true) | .step] as $l | map(. + {landed: (.step != null and (.step | IN($l[])))})
     | {judgeLanded: map(select(.landed and .step == "judge")) | length, secondLanded: map(select(.landed and .step == "second")) | length,
-    staleDropped: map(select(.result == "stale")) | length, open: map(select(.result == "open" and (.landed | not))) | length}' "$w/result") && healsfixset --argjson c "$c" '.counts = $c'
+    staleDropped: map(select(.result == "stale")) | length, open: map(select(.result == "open")) | length}' "$w/result") && healsfixset --argjson c "$c" '.counts = $c'
 }
 # What a session is told: the entries (or the one entry, and the change) follow it.
 healsfixprompt() { # <fixer | judge | second> <file> <entries> [<the change's diff>: judge]

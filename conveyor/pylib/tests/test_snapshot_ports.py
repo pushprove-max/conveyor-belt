@@ -122,6 +122,34 @@ class Track(unittest.TestCase):
         self.assertFalse(any("writing the brief" in json.dumps(t) for t in got[:5]), "a card past its build named as writing the brief")
         self.assertEqual([t["detailAt"] for t in got], [13, 13, None, 13, 13, 4], "the 17 steps' step in work")
 
+    def test_lint_and_the_wait_for_its_fix(self):
+        """Bug caught (#2990): a card whose last line was a lint line with findings, its fix not begun, read "between
+        steps" (no start line) or "lint" (after its start line), so the owner took it for a stuck card. Each card: a
+        start line of the lint after a fit or after a fix round is "lint"; a lint line with findings is "Lint: fix
+        starts", with or without a start line before it, on the step the card had reached; a lint that passed with no
+        start line is still "between steps"; a decision and a blocked card keep their own words. jq's track gives the same."""
+        head = [ln("picked", "01:00:00"), ln("worktree", "01:01:00"), ln("brief", "01:02:00"), ln("start", "01:02:01", of="build"),
+                ln("build", "01:10:00", took=400), ln("start", "01:10:01", of="review"), ln("review", "01:20:00", took=300, result="NO-GO"),
+                ln("start", "01:20:01", of="fix"), ln("fix", "01:30:00", took=200), ln("start", "01:30:01", of="review"),
+                ln("review", "01:40:00", took=100, result="GO")]
+        fit, found = ln("fit", "01:40:04", result="ok"), ln("lint", "01:40:09", result="findings", gate="land")
+        logs = {"fit-lint": head + [fit, ln("start", "01:40:05", of="lint")], "fix-lint": head[:9] + [ln("start", "01:30:01", of="lint")],
+                "fit-found": head + [fit, found], "fix-found": head[:9] + [found], "build-found": head[:5] + [found],
+                "start-found": head + [ln("start", "01:40:05", of="lint"), found], "pass": head + [fit, ln("lint", "01:40:09", result="pass")],
+                "decision": head + [fit, found, ln("decision", "01:40:20")]}
+        cards = [{"card": f"c-{k}", "issue": 7, "step": "brief", "result": "", "title": "t", "x": {"at": "brief", "log": v}} for k, v in logs.items()]
+        cards.append({"card": "c-blocked", "issue": 7, "step": "blocked", "result": "blocked", "title": "t", "x": {"at": "brief", "log": head + [fit, found]}})
+        got = [track.track(c, 3, None) for c in cards]
+        self.assertEqual(enc(got), jq(source("jq/track.jq") + " map(track(3; null))", cards), "jq's track and its port")
+        marks = {"done": "+", "now": ">", "skipped": "-", "failed": "!", "todo": "."}
+        seen = {c["card"]: [t["label"], t["at"], "".join(marks[s["state"]] for s in t["steps"])] for c, t in zip(cards, got)}
+        self.assertEqual(seen, {
+            "c-fit-lint": ["lint", 4, "+++.>."], "c-fix-lint": ["lint", 4, "+++.>."],
+            "c-fit-found": ["Lint: fix starts", 1, "+>+..."], "c-fix-found": ["Lint: fix starts", 2, "++>..."],
+            "c-build-found": ["Lint: fix starts", 0, ">....."], "c-start-found": ["Lint: fix starts", 4, "+++.>."],
+            "c-pass": ["between steps", None, "+++..."], "c-decision": ["waiting for your decision", 1, "+-+..."],
+            "c-blocked": ["", None, "+++..."]})
+
     def test_back_to_build_after_a_go(self):
         """Bug caught (#2958): a card whose change no longer fit main after a GO review rebuilds (or ports) it, and the
         track drew that on Land with "rebuilding after a conflict" and no word on why, and its timeline had no row for

@@ -2,7 +2,7 @@
 // The Self-heals tab (issue 1562): the self-heals list of each project on a page of its own, after Benchmarks, drawn
 // from the Declined part's heals (panels/declined.js registers it). Its parts, top to bottom:
 //   the title line, with the days an entry stays unseen (the Rules setting healsdays, as the record gives it) and a link
-//     to that setting's group, Audit self-heal patterns (parts/heals-audit.js), Check which are fixed and its box under the tiles, its row chips, Last check and dropped chip (parts/heals-check.js), when the list was read (kept through a failed read, with the list it read then), and for each
+//     to that setting's group, Audit self-heal patterns (parts/heals-audit.js), Check which are fixed and its box under the tiles, its row chips, Last check and dropped chip (parts/heals-check.js), Fix comments with Haiku and its box, row chips, Last fix run and dropped chips (parts/heals-fix.js),when the list was read (kept through a failed read, with the list it read then), and for each
 //     project when the sort of the queued follow-ups last ran and how many it moved, or that it has not run; under the
 //     title, "What is a self-heal?", closed at first (aboutEl, issue 1622);
 //   six tiles: on the list, areas ready to batch (READY entries or more), seen again in the last 7 days, leaving in
@@ -223,7 +223,7 @@
       ctx.params(RULES_AT);
       ctx.goTo('rules');
     });
-    side.append(pill, link, audit.button(), chk.button(), h('p', 'sh-read'), chk.readEl());  // parts/heals-audit.js, parts/heals-check.js
+    side.append(pill, link, audit.button(), chk.button(), fix.button(), h('p', 'sh-read'), chk.readEl(), fix.readEl());  // parts/heals-audit.js, parts/heals-check.js, parts/heals-fix.js
     box.append(title, side);
     return box;
   }
@@ -235,7 +235,7 @@
     // them), so it opens that project's rules, not the project choice. Written at each draw: Show may change.
     const only = ctx.param('project'), pick = only ? `&project=${encodeURIComponent(only)}&repo=${encodeURIComponent(only)}` : '';
     ctx.setAttr(head.querySelector('.sh-rules'), 'href', ctx.panelHref('rules').replace('#', `&view=${RULES_AT.view}&group=${RULES_AT.group}${pick}#`));
-    ctx.setText(head.querySelector('.sh-pill'), days ? `An entry leaves after ${days} days unseen, a Real bug never` :`Days an entry stays: ${NOT_READ}`); audit.draw(head.querySelector('.sh-audit')); chk.draw(head);
+    ctx.setText(head.querySelector('.sh-pill'), days ? `An entry leaves after ${days} days unseen, a Real bug never` :`Days an entry stays: ${NOT_READ}`); audit.draw(head.querySelector('.sh-audit')); chk.draw(head); fix.draw(head);
     ctx.setText(head.querySelector('[data-about="drop"]'), dropSaid(days));
     const at = S.at === null ? null : new Date(S.at).toISOString().replace(/\.\d{3}Z$/, 'Z'), read = side.querySelector('.sh-read');
     read.hidden = at === null;
@@ -421,7 +421,7 @@
     swap(open.firstChild, pTag(r.level));
     swap(open.lastChild, said(h('span', 'sh-row-title'), r.title, r.e, true));
     const meta = h('p', 'sh-row-meta');
-    meta.append(...chk.rowChips(r.e), kindPill(r.kind), h('code', 'sh-at', r.place || `file ${NOT_READ}`), h('span', 'sh-row-area', r.e.area || 'No area'), h('span', 'sh-from', `from ${fromOf(r.e)}`));
+    meta.append(...chk.rowChips(r.e), ...fix.rowChips(r.e), kindPill(r.kind), h('code', 'sh-at', r.place || `file ${NOT_READ}`), h('span', 'sh-row-area', r.e.area || 'No area'), h('span', 'sh-from', `from ${fromOf(r.e)}`));
     if (many) meta.append(S.ctx.tag(r.e.repo));
     if (r.seen) { const seen = S.ctx.text.count(`${r.seen}×`, 'seen', 'ok'); seen.classList.add('sh-seen'); meta.append(seen); } // a count tile
     swap(main.lastChild, meta);
@@ -530,7 +530,7 @@
     out.push(dl);
     const why = h('div', 'sh-why');
     why.append(h('p', 'sh-label', 'Why it self-heals'), said(h('p', null), e.why || 'The judge gave no reason.', e));
-    out.push(why, ...chk.detailEls(r));  // Last check, keyed as the guard below
+    out.push(why, ...chk.detailEls(r), ...fix.detailEls(r));  // Last check and Last fix run, keyed as the guard below
     if (r.kind === 'guarded') {
       // Keyed: a refresh that puts it in or takes it out does not move the parts after it (patch() matches the others by
       // their place), so the actions are kept, with the focus and an armed button.
@@ -593,7 +593,7 @@
     why.append(S.ctx.chip(WHY[e.dropped.why] || e.dropped.why, { harm: 'bad', fixed: 'ok' }[e.dropped.why]));
     if (f) why.append(` ${e.dropped.why === 'fixed' ? 'by' : 'as'} `, typeof f === 'number' ? T.named('issue', `#${f}`, e.repoUrl ? `${e.repoUrl}/issues/${f}` : undefined) : T.named('card', String(f)));
     meta.append(h('code', 'sh-at', placeOf(text(e)) || `file ${NOT_READ}`), h('span', 'sh-from', `from ${fromOf(e)}`), why, S.ctx.since(e.dropped.time, ' ago'));
-    li.append(said(h('span', 'sh-row-title'), titleOf(e), e), meta, ...chk.gone(e, meta), ...notesOf(e));
+    li.append(said(h('span', 'sh-row-title'), titleOf(e), e), meta, ...chk.gone(e, meta), ...fix.gone(e, meta), ...notesOf(e));
     return li;
   }
   function droppedEl(gone) {
@@ -668,7 +668,7 @@
   // ---- the batch sheet (parts/heals-sheet.js, drawn from S): a drawer over the page on index.html, else in its place ----
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept.
   const openSheet = (list, repo, area, keys) => sheet.open(list, repo, area, keys);
-  let sheet = null, audit = null, chk = null, help = null;
+  let sheet = null, audit = null, chk = null, fix = null, help = null;
   function render(el, d, ctx) {
     S.ctx = ctx; S.el = el; S.at = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
     // An entry moved or dropped here is hidden until a snapshot no longer lists it; then it may come back as listed again.
@@ -688,7 +688,7 @@
     // what changed (ctx.setText, setAttr, toggle; swap). So a refresh does not flash the page or close what is open.
     const k = focusOf();
     if (!S.parts || !el.contains(S.parts.root)) frame(el);
-    drawHead(m); drawTiles(m); chk.drawBox(m);
+    drawHead(m); drawTiles(m); chk.drawBox(m); fix.drawBox(m);
     ctx.list(S.parts.grid, areasOf(m.es), (a) => `${m.many}|${a.repo}|${a.area || ''}`, (a) => areaCard(a, m.many), fillArea);
     drawDocs(m);
     drawEntries();
@@ -714,7 +714,7 @@
     split.append(side, detail);
     entries.append(h('h3', 'sh-sub', 'Entries'), tools, note, split);
     areas.append(h('h3', 'sh-sub', 'By area'), grid);
-    el.replaceChildren(head, tiles, chk.boxEl(), areas, entries);
+    el.replaceChildren(head, tiles, chk.boxEl(), fix.boxEl(), areas, entries);
   }
   // A part of a kept row or box shown as fresh shows it: put in its place only when it is drawn otherwise, so a part
   // that shows the same is the node it was. sig: what it is drawn from, when its markup holds a time that counts on.
@@ -769,7 +769,7 @@
     if (!countFor || countFor.d !== d || countFor.gone !== gone) countFor = { d, gone, n: liveOf(d).length };
     return countFor.n;
   }
-  window.DASH_APP.part('heals-page', () => (sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft }), audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num }), help = window.DASH_APP.use('heals-help', { h, doc: CARDS_DOC }), {
+  window.DASH_APP.part('heals-page', () => (sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft }), audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num }), fix = window.DASH_APP.use('heals-fix', { S, h, said, plural, patch, audit, num, chk, goneEl }), help = window.DASH_APP.use('heals-help', { h, doc: CARDS_DOC }), {
     id: 'selfheals',
     title: 'Self-heals',
     size: 'full',

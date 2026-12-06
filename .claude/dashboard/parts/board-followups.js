@@ -7,7 +7,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
-  let S, issues, ctl, lanes, relength, shape, startOn, laneWait;
+  let S, issues, ctl, lanes, relength, shape, startOn, laneWait, selKey, selBox, selAll;
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   // The open follow-up cards of the Board part (followups() of parts/app-followups.js, which /units uses too): of the
   // cards on the belt (building and in review), of the part's cards in the control record's order, and of the issues
@@ -40,13 +40,14 @@
   // chip first, no [P1] or [E1] mark, the place at the end as code); then its kind, the project, the Follow-up chip
   // of a follow-up and, held, the Held chip, else the lanes its kind waits for (laneWait, parts/board-cards.js); and Start now (startOn, parts/board-cards.js), by its card id.
   function row(x, held) {
-    const h = S.ctx.h, T = window.DASH_APP.text, li = h('li', 'row'), title = typeof x.title === 'string' && x.title ? x.title : 'untitled';
+    const h = S.ctx.h, T = window.DASH_APP.text, li = h('li', 'row'), title = typeof x.title === 'string' && x.title ? x.title : 'untitled', sel = selKey(x);
     li.dataset.card = String(x.card);
     const t = T.fill(h('p', 'board-title'), title, S.d.repoUrl, new Set(T.pathsIn(title)), 'declined');
     const meta = h('p', 'row-meta');
     meta.append(S.ctx.issueLink({ name: typeof x.kind === 'string' && x.kind ? x.kind : x.card }), S.ctx.tag(S.d.repo), ...(x.cardKind === 'followup' ? [S.ctx.chip('Follow-up', 'info')] : []),
       ...(held ? [S.ctx.chip('Held', 'quiet')] : []), ...[held ? null : laneWait(x.cardKind)].filter(Boolean).map((t) => S.ctx.chip(t, 'quiet')));
-    li.append(t, meta, ...[startOn(x)].filter(Boolean));
+    // While Select is on, its box in place of Start now (parts/board-select.js).
+    li.append(...selBox(li, sel, String(x.card)), t, meta, ...[sel ? null : startOn(x)].filter(Boolean));
     return li;
   }
   // The two groups under Queue (the cards with no GitHub issue to build next, follow-ups and cards of every other kind
@@ -64,7 +65,9 @@
       det.addEventListener('toggle', () => { S.groups.set(key, det.open); relength(); });
       ol.setAttribute('aria-label', words);
       ol.append(...xs.map((x) => row(x, held)));
-      det.append(h('summary', null, `${words} (${xs.length === of ? of : `${xs.length} of ${of}`})`), ol);
+      const sum = h('summary', null, `${words} (${xs.length === of ? of : `${xs.length} of ${of}`})`);
+      selAll(sum, ol.children);
+      det.append(sum, ol);
       return det;
     });
   }
@@ -85,7 +88,7 @@
     return { shown: ids.filter((n) => pinLive(n)).length, all: ids.filter((n) => pinLive(n, true)).length };
   }
   window.DASH_APP.part('board-followups', function (shared) {
-    ({ S, issues, ctl, lanes, relength, shape, startOn, laneWait } = shared);
+    ({ S, issues, ctl, lanes, relength, shape, startOn, laneWait, selKey, selBox, selAll } = shared);
     return { followups, queueChip, followSplit: split, followGroups: groups, pinLive, pinCount };
   });
 })();

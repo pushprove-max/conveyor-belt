@@ -622,6 +622,13 @@ export function deliver(w, data) {
 export function refresh(w) { w.intervals.find((t) => t.ms === 15000).fn(); }
 export function next(w, data) { refresh(w); deliver(w, data); }
 export function tick(w, ms) { w.clock += ms; w.intervals.find((t) => t.ms === 1000).fn(); }
+// newCopy(w): the build machine serves a new copy of the page files: a heartbeat of view v1, a refresh, then one of v2.
+export const newCopy = (w) => {
+  const beat = (view) => { w.DASH_ALIVE = { at: iso(w.clock), view, snapshotAgeSec: 5, cycleStartedAt: iso(w.clock), lastCycleSec: 3 }; pending(w, 'alive.js').dispatchEvent(new w.Event('load')); };
+  beat('v1');
+  refresh(w);
+  beat('v2');
+};
 // seen(w, on): the page's tab is put in view (true) or in the background (false), as the browser tells the page.
 export function seen(w, on) { w.pageHidden = !on; w.document.dispatchEvent(new w.Event('visibilitychange')); }
 export function later(w) { for (const t of w.timeouts.splice(0)) t.fn(); }

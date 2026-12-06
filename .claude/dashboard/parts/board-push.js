@@ -28,11 +28,12 @@
   // first turns the button to `ask` (its consequence, for a final one). key names it apart from every other. A kept
   // button (rows()) has the attributes of the last draw, and its click reads its key there (data-arm), and go reads
   // what it acts on there (go(b)), the project it goes to too (data-to, toOf): the handler is the first draw's, and a
-  // section drawn first for the project shown is another project's once another project is steered.
-  function guarded(k, tier, text, ask, act, label, go) {
+  // section drawn first for the project shown is another project's once another project is steered. ms: how long the
+  // first click waits (arm()'s own, ARM_MS, when not given; Close issue on the Queue page's bar waits longer).
+  function guarded(k, tier, text, ask, act, label, go, ms) {
     const key = other() ? `${other()}:${k}` : k, on = S.armed === key, d = rec();
     const b = button(on ? ask : text, tier === 'final' ? 'btn-final' : 'btn-cost', act, on ? ask : label, () => {
-      if (S.armed !== b.dataset.arm) { arm(b.dataset.arm); return; }
+      if (S.armed !== b.dataset.arm) { arm(b.dataset.arm, ms); return; }
       S.armed = false;
       go(b);
     });

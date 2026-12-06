@@ -261,7 +261,10 @@
 #   says failed), null when none ran. An entry the check marked, on the list or dropped, has its check in its line;
 #   fix, the record of the last `heals fix` (HEALSFIX, lib/healsfix.sh; one that says running whose runner has ended
 #   says failed) with entries, the lines of its run's file healsfix-<run id>.jsonl, null when none ran: those two
-#   files alone. An entry a fix marked, on the list or dropped, has its fix in its line.
+#   files alone. An entry a fix marked, on the list or dropped, has its fix in its line;
+#   fixable, what a start of `heals fix` takes now: {ids (the entries healsfixentries() gives against main's head;
+#   null when git cannot list main's files), estimate (the pack's heals.fix.estimate, HEALSFIXEST when not set, null
+#   when it is no number)}.
 # branches: the cards land-branch made that landed or closed, on any day (landed and cost.cards drop a card after
 #   today and after the 7 days; a lane left as it was still has to be told its change landed): card, issue,
 #   title, step, time. Only the newest of those that share an issue and a title, so a branch landed again is one row;
