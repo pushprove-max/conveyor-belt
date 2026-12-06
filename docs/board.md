@@ -887,6 +887,11 @@ When the data does not come, they say why.
 - **Models with no price.** One line for each project counts the models that the belt runs or offers with no price.
   **View in Model prices** shows only that project on the Board and opens its list on the Rules tab, where you add
   each price ([Models](configuration.md#models)).
+- **Nightly run off.** One line shows when the loop starts for the first time in a project whose pack sets
+  `test.main` and whose control record has no `rules.nightly`. It says that the whole test on main runs only when you
+  start it, and gives the command that turns the rule on. The line goes when you set the rule, on or off, with
+  `conveyor.sh control rules nightly=on|off` or on the Rules tab, or when the pack no longer sets `test.main`. It shows
+  one time for a project.
 - **Kinds no lane takes.** One line for each kind of queued card that no lane takes, with a **No lane** chip and the
   number of its cards in the queue. No lane starts these cards. **View in Lanes** opens the Lanes view of the Rules
   tab, where you give a lane that kind. [Lanes](configuration.md#lanes) tells when such a card starts on
@@ -2426,7 +2431,10 @@ longer say how fast the tests are.
 
 The figures count the timed files, the files slower than usual and the files that wait more than they work, and give
 the slot wait and run time of the card Test steps of 7 days. No test file has a CPU budget. Click the figure of files
-slower than usual or that wait, and the table shows those files only, as their filter chip does.
+slower than usual or that wait, and the table shows those files only, as their filter chip does. When the pack sets
+`test.main` and the rule `rules.nightly` is off, a warning chip at the top of each Tests view says "test.main is set, but the
+nightly run is off (rules.nightly): the whole test on main runs only when you start it". Click it to open
+**Nightly whole-suite test** on the Rules tab.
 
 The table shows every test file of the project: each file's CPU seconds, its median, its last runs, the clock time of
 its newest run (Last run took; point at it to see when that run was) and its status (Slower than usual, Waits,

@@ -731,6 +731,7 @@ run() { # [max-cards] [serve]
   # now, under the push lock): it stays.
   p=$(jq -r '.pid | numbers' "$PUSHING" 2>/dev/null) && [ -n "$p" ] && kill -0 "$p" 2>/dev/null || rm -f "$PUSHING"
   codesweep # the copies of cards no longer in flight (cardload(), lib/install.sh)
+  locked nightlyask || : # one Needs you note when the nightly run is off in a record from before the rule (lib/control.sh)
   # A wake (wakeloop(), lib/control.sh, on a hold, a release, an order, a filing, a card's end (cardrun()) or a ready card queued (tcadd())) is URG: it kills the turn's timer, as the turn's own end does,
   # and counts itself in nudged, which turnwait() and turnpicks() read. A trapped signal also cuts short a `wait` this shell runs, so no wait of
   # this shell's own may read its status as a job's (the cards' and other jobs' are subshells, where the trap is not set).

@@ -346,4 +346,15 @@ def needsyou(s, pg):
             "waiting": [waiting(s, c) for c in s.c if c.get("step") == "blocked" and isyes(s, c)],
             "blocked": [blocked(s, c) for c in s.c if c.get("step") == "blocked" and not isyes(s, c)] + pushitem(s),
             "before": h.get("before"), "engine": i["eng"], "testRules": i["tr"], "prices": i["np"], "stopped": stopped(h), "pick": picks(s, pg),
-            "pipeline": pipeline(s), "farDeps": fardeps(s), "shutDeps": shutdeps(s)}
+            "pipeline": pipeline(s), "farDeps": fardeps(s), "shutDeps": shutdeps(s), "nightly": nightly(s)}
+
+
+def nightly(s):
+    """The nightly run's note a loop's start wrote (nightlyask(), lib/control.sh), while the rule is not on: title,
+    reason, since and time (since again: the Foreman watcher keys it on time); else None. The owner's
+    `control rules nightly=...` takes it out of the record."""
+    c = alt(s.ctl, {})
+    n = g(c, "nightlyNote")
+    if not isinstance(n, dict) or g(c, "rules", "nightly") is True:
+        return None
+    return {"title": "The nightly run is off", "reason": n.get("reason"), "since": n.get("at"), "time": n.get("at")}

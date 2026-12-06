@@ -230,11 +230,29 @@
     return el;
   }
 
+  // The Tests page head's chip while the pack names test.main and the rule nightly is off (tests.nightlyOff, the
+  // snapshot's words: NIGHTLYOFF, lib/control.sh), in a link to that rule on the Rules tab (?rule=nightly); else none.
+  // Opened in a new tab, the link keeps the project Show picked (?project= and ?repo=, as parts/heals-page.js writes
+  // them), so it opens that project's rule, not the project choice.
+  function nightlyChip() {
+    const t = tests(), words = t && typeof t.nightlyOff === 'string' ? t.nightlyOff : '';
+    if (!words) return null;
+    const ctx = S.ctx, a = ctx.h('a', 'tests-nightly'), only = ctx.param('project');
+    const pick = only ? `&project=${encodeURIComponent(only)}&repo=${encodeURIComponent(only)}` : '';
+    a.href = ctx.panelHref('rules').replace('#', `&view=rules&rule=nightly${pick}#`); a.dataset.act = 'nightly-rule';
+    a.append(ctx.chip(words, 'warn'));
+    a.addEventListener('click', (e) => {
+      if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault(); ctx.goTo('rules', { view: 'rules', rule: 'nightly' });
+    });
+    return a;
+  }
+
   window.DASH_APP.part('tests-suite', function (shared) {
     ({ S, num, list, obj, one, tests, button, say, send, actNow, copy, actions, live, tmodel,
       clockTook, field, plural, NO_SEAT, TITLE_MAX, draw } = shared);
     NAME = shared.ACTS['suite-plan'];
     Object.assign(S, { spTarget: TARGET, spPick: null });
-    return { suitePart, editor, fileCards, filedOf };
+    return { suitePart, editor, fileCards, filedOf, nightlyChip };
   });
 })();

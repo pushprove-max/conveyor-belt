@@ -115,6 +115,7 @@ PROBLEM = (
     ("tests:7\t", snap(mainTest={"issue": 7, "cases": ["a"]})),
     ("engines:abc\t", snap(needsYou={"engine": {"commit": "abc", "reason": "r"}})),
     ("testRules\t", snap(needsYou={"testRules": {"matched": 5, "cap": 3}})),
+    (f"nightly:{T}\t", snap(needsYou={"nightly": {"title": "t", "reason": "r", "since": T, "time": T}})),
     ("prices:m\t", snap(needsYou={"prices": {"models": ["m"]}})),
     ("unserved:x\t", snap(queue={"next": [], "unserved": [{"kind": "x", "count": 1}]})),
     ("pipeline:7\t", snap(needsYou={"pipeline": [{"issue": 7, "title": "t"}]})),

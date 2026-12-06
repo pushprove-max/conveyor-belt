@@ -729,7 +729,7 @@ window.DASH_APP.panel({
       const meta = h('p', 'row-meta'); meta.append(ctx.tag(x.repo));
       if (x.since) meta.append(ctx.since(x.since, ' ago'));
       li.append(head);
-      if (typeof x.reason === 'string' && x.reason) li.append(h('p', 'reason', x.reason));
+      if (typeof x.reason === 'string' && x.reason) li.append(ctx.text.fill(h('p', 'reason'), x.reason, null, new Set(), 'why'));
       li.append(meta);
       return li;
     };

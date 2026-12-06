@@ -37,7 +37,8 @@
 #   and engine (for a pack that follows the plugin's main, the newest commit of it this machine did not take, until a
 #   later one is taken: commit, reason (its failed check, or the hooks it lacks), since; else null), and testRules
 #   (when the last pass of the test rules, lib/testrules.sh, had the switch on and matched more files than one day's
-#   cap, so it filed nothing: time, matched, cap; else null), and prices (the models the belt runs or offers with no
+#   cap, so it filed nothing: time, matched, cap; else null), and nightly (the nightly run's note a loop's start wrote,
+#   nightlyask(), lib/control.sh, while the rule nightly is not on: title, reason, since, time; else null), and prices (the models the belt runs or offers with no
 #   price, as serve's last look found them, noprice(): models; else null), and stopped (the engine, while a stop signal
 #   has held it for over a minute, as health's engineStopped: title, reason (with the kill -CONT command that resumes
 #   it and each stopped process under it), since, pid, pids; else null), and pick (the rule Pick settings: a decision for each
@@ -317,7 +318,8 @@
 #   filed cards landed (lib/suiteplan.sh spsnap()), and suiteNow, the newest timed full-suite run, this machine's cores and accelerators now
 #   (lib/suiteplan.sh spnow()), and patternScan, the pattern scan running now (else the first queued one), the
 #   newest that ended done, the patterns store and its watermark, the commits since it and the rates of the landed
-#   patterns (lib/patternscan.sh pssnap()); null when the pack cannot be read.
+#   patterns (lib/patternscan.sh pssnap()), and nightlyOff, NIGHTLYOFF (lib/control.sh) while the pack names test.main
+#   and the rule nightly is off, else left out; null when the pack cannot be read.
 # testMap: the Tests page's Test map part: the map's state, its coverage tool, the last whole-suite run's seconds and
 #   the last build by hand (lib/testmap.sh mapboard() says what it holds); null when the pack cannot be read.
 # bench: the Benchmarks tab's live part: the SWE-bench runs' board.json (bench/swe.sh swe_board() says what it
@@ -513,7 +515,8 @@ snapfacts() {
     "limitcmd=$LIMIT_CMD" "bwhy=$bw" "claudesettings=$CLAUDE_SETTINGS" "codexhome=${CODEX_HOME:-}"
     "cache=${XDG_CACHE_HOME:-}" "testpool=${CONVEYOR_TEST_POOL:-}" "benchsource=${CONVEYOR_BENCH_SOURCE:-}"
     "presets0=$PRESETS0" "presets=$PRESETS" "presettop=$PRESETTOP" "presetrules=$PRESETRULES" "suitetag=$(suitetag)"
-    "snaphook=${CONVEYOR_SNAP_HOOK:-}" "path=$PATH" "quiet=${SNAPQUIET:-}" "notfinding=$NOTFINDING")
+    "snaphook=${CONVEYOR_SNAP_HOOK:-}" "path=$PATH" "quiet=${SNAPQUIET:-}" "notfinding=$NOTFINDING"
+    "nightlyoff=$NIGHTLYOFF")
 }
 # history -- the lists the snapshot cuts, whole, and the card origins (HISTORY); a state with none yet has a snapshot
 # built first to write it (`conveyor.sh snapshot --fresh`, pylib.snapshot's build).

@@ -1745,6 +1745,8 @@ doctor() {
   elif c=$(ctl 2>/dev/null) && e=$(timeout 60 gh issue list --state open --limit 100000 --json number 2>/dev/null | jq -e --argjson c "$c" '[.[].number | select(IN($c.held[]))] | length'); then
     ok "$(heldline "$e")"
   fi
+  # The pack names test.main and the rule nightly is off (nightlyoff(), lib/control.sh): a note, as nothing is wrong.
+  ! nightlyoff || echo "note: $NIGHTLYOFF"
   # Card records an older engine left in another state folder (strays()): the belt, retry and health do not read them.
   while IFS= read -r f; do
     e=$(jq -Rnr '[inputs | fromjson? | objects] | group_by(.card)[] | select(map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | last | .step == "blocked")

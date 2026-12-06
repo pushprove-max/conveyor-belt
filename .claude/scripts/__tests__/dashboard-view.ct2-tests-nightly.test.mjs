@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: Apache-2.0
+// Control Tower v2's Tests page head (index.html): the nightly run's notice, a chip with the snapshot's words
+// (tests.nightlyOff: the pack names test.main and the rule nightly is off) in a link to that rule on the Rules tab.
+// Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
+import assert from 'node:assert/strict';
+import { deliver, next, cases, TA } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+const { snap, tp } = TA;
+const WORDS = 'test.main is set, but the nightly run is off (rules.nightly): the whole test on main runs only when you start it';
+const withWords = (words) => { const d = snap(); if (words) d.panels.tests.data.tests.nightlyOff = words; return d; };
+// The Test Map & Suite Speed view, which draws no File Explorer figures, with one project picked by Show.
+const show = (words) => { const w = v2({ query: '?tab=tests&view=map&project=sample' }); deliver(w, withWords(words)); return w; };
+
+// Bug it catches: a project whose whole suite no longer runs by itself sees no word of it on the Tests page (the chip
+// drawn with the File Explorer's figures alone, so missing from the other views), or sees a chip whose link, opened in
+// a new tab, drops the picked project or does not lead to the rule that turns the nightly run on, or sees one with no
+// notice in the snapshot.
+test('Tests page head: the nightly notice is a chip linked to the rule in each view, and none without it', () => {
+  const w = show(WORDS), a = tp(w).querySelector('a.tests-nightly');
+  assert.ok(a, `no nightly chip in the Test Map view's head: ${tp(w).outerHTML.slice(0, 600)}`);
+  assert.equal(a.parentElement.firstElementChild, a, `the chip is not the page's first part: ${a.parentElement.outerHTML.slice(0, 600)}`);
+  assert.equal(a.textContent, WORDS);
+  assert.ok(a.querySelector('.chip, [class*="chip"]'), `the words are not drawn as a chip: ${a.outerHTML}`);
+  const url = new URL(a.href, 'https://board.example.com/');
+  assert.deepEqual(['tab', 'rule', 'project', 'repo'].map((k) => url.searchParams.get(k)), ['rules', 'nightly', 'sample', 'sample'],
+    `the chip's link: ${a.href}`);
+  // The next snapshot, with the rule turned on (no nightlyOff), on the same page: the chip goes.
+  next(w, withWords(null));
+  assert.equal(tp(w).querySelector('.tests-nightly'), null, 'a chip with no nightlyOff in the snapshot');
+});

@@ -1583,7 +1583,11 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   (`release-prep`) and in `conveyor.sh full-test` (**Run full test suite** on the Board), and `conveyor.sh main-test`
   still runs it when you call it. When it is on, the loop runs it on the pack's schedule: once a day after
   `test.mainAt`, or at most once an hour without it. `conveyor.sh control rules nightly=on|off` sets it, as does
-  **Nightly whole-suite test** on the Rules tab,
+  **Nightly whole-suite test** on the Rules tab. While the pack sets `test.main` and the rule is off,
+  `conveyor.sh doctor` prints the note "test.main is set, but the nightly run is off (rules.nightly): the whole test
+  on main runs only when you start it", and the Tests page shows it as a chip. The first loop start in a project
+  whose control record has no `rules.nightly` also puts one line in **Needs you**, with the command that turns the rule
+  on. The record then keeps `nightlyAsked: true`, so the line shows one time. None of these notices starts a run,
 - `rules.harmbatch`: whether the loop files harm batch cards. It is off at first, and a control record with no
   `rules.harmbatch` reads as off. When it is on, the loop files one harm batch card for each area of the self-heals
   list that has parked `harm` or `cleanup` entries and no open harm batch card. A parked entry went on the list in
