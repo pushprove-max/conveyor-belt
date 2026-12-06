@@ -65,10 +65,15 @@ spineshow() { # <spine json> <testskip>
 # for each file of the list that git does not track in main's checkout, as each card's Test step stops at it
 # (spinelist(), lib/cardlist.sh); a `warning:` line when the rule Skip the Test step is on, as no card runs the Spine
 # then; and a `note:` line of SPINESLOW when its total is over 120 s. Fails when it prints a `missing:` line.
+# With no Spine, after setup's answer later (the file SPINELATER of the state folder), one `note:` line that points
+# to `tests spine`, and the file goes, so the next doctor run says it no more.
 spinedoctor() {
   local sj f s o rc=0
   packget test.cardSpine sj || return 1
-  jq -e 'arrays | length > 0' <<<"${sj:-null}" >/dev/null 2>&1 || return 0
+  if ! jq -e 'arrays | length > 0' <<<"${sj:-null}" >/dev/null 2>&1; then
+    [ ! -e "${STATE%/*}/$SPINELATER" ] || { echo "note: No Card Spine is set: see tests spine"; rm -f "${STATE%/*}/$SPINELATER"; }
+    return 0
+  fi
   while IFS= read -r f; do
     [ "$(git -C "$MAIN" -c core.quotePath=false ls-files -- ":(literal)$f" 2>/dev/null)" != "$f" ] || continue
     echo "missing: $f in git, which test.cardSpine in .conveyor/project.json names (each card's Test step stops at a Spine file git does not track); fix: commit $f, or take it out of test.cardSpine"
@@ -80,4 +85,35 @@ spinedoctor() {
     || echo "warning: $SPINESKIPPED; fix: turn the rule Skip the Test step off (conveyor.sh control rules testskip=off, or Rules on the Board), or empty test.cardSpine"
   grep -F "${SPINESLOW%%<n>*}" <<<"$o" | sed 's/^/note: /'
   return $rc
+}
+# The file of the state folder that setup's answer later to its Spine question writes, and that spinedoctor() reads
+# and takes away.
+SPINELATER=spine-later
+# The most files setup's first Spine (spinepropose()) names.
+SPINEPROPOSE=8
+# Setup's first Card Spine (setup(), lib/setup.sh), from the tracked test files of main's checkout by <patterns> (a
+# JSON list of globs, as tests.patterns; testonly(), lib/cardlist.sh, with the TESTRX names() makes of them): of those
+# with a failure in the record of suite runs ($SUITERUNS), the SPINEPROPOSE fastest by their median `sec` (as
+# spineshow() reads it; a file with no time after those with one); with none, the SPINEPROPOSE that the most commits
+# of the last 90 days on HEAD change. Prints `runs` or `git` on its first line, then the files, one a line; `none`
+# alone when neither gives a file; nothing when no tracked file is a test file. Fails when a read fails.
+spinepropose() { # <patterns>
+  # The file list goes to jq as a file: as an argument, a large tree passes Linux's 128 KiB limit of one.
+  local TESTRX TESTRUNNERS='' fs d p
+  TESTRX=$(jq -r "$GLOBRX"'globsrx' <<<"$1") && [ -n "$TESTRX" ] || return 1
+  fs=$(git -C "$MAIN" -c core.quotePath=false ls-files | testonly) || return 1
+  [ -n "$fs" ] || return 0
+  d=$(<"$HERE/jq/metrics.jq") || { echo "conveyor: $HERE/jq/metrics.jq could not be read" >&2; return 1; }
+  p=$({ cat "$SUITERUNS" 2>/dev/null || :; } | jq -rRn --rawfile f <(printf '%s\n' "$fs") --argjson n "$SPINEPROPOSE" "$d"'
+    [inputs | fromjson? | objects | .files | objects] as $runs
+    | [$f | split("\n")[] | select(. != "") as $x | select(any($runs[]; .[$x] | objects | .result == "fail"))
+        | {f: $x, m: ([$runs[] | .[$x] | objects | .sec | numbers] | med)}]
+    | sort_by(.m == null, .m, .f) | .[:$n][].f') || return 1
+  [ -z "$p" ] || { printf 'runs\n%s\n' "$p"; return 0; }
+  p=$(git -C "$MAIN" -c core.quotePath=false log --since=90.days.ago --format= --name-only HEAD 2>/dev/null \
+    | jq -rRn --rawfile f <(printf '%s\n' "$fs") --argjson n "$SPINEPROPOSE" '
+      reduce (inputs | select(. != "")) as $x ($f | split("\n") | map(select(. != "") | {key: ., value: 0}) | from_entries;
+        if has($x) then .[$x] += 1 else . end)
+      | to_entries | map(select(.value > 0)) | sort_by(-.value, .key) | .[:$n][].key') || return 1
+  if [ -n "$p" ]; then printf 'git\n%s\n' "$p"; else echo none; fi
 }

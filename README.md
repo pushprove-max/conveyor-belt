@@ -449,7 +449,7 @@ In Claude Code, in your project's main checkout, run setup:
 /conveyor-belt:setup
 ```
 
-Setup asks who approves changes users will see, where product code lives and which command runs the tests. It checks and installs missing requirements, offers to build the test map with your language's coverage tool so each card runs only the tests that cover its change, saves `.conveyor/project.json` and this machine's settings, offers to commit `.conveyor/project.json` on your default branch, and runs Conveyor's doctor check ([Setup](docs/setup.md#setup), [The test map](docs/configuration.md#the-test-map)).
+Setup asks who approves changes users will see, where product code lives and which command runs the tests. When your project has test files, it then asks whether each card runs a short list of core tests, the Card Spine, and a release runs every test. On yes, it proposes a first list for you to confirm or edit ([The Card Spine](docs/configuration.md#the-card-spine)). It checks and installs missing requirements, offers to build the test map with your language's coverage tool so each card runs only the tests that cover its change, saves `.conveyor/project.json` and this machine's settings, offers to commit `.conveyor/project.json` on your default branch, and runs Conveyor's doctor check ([Setup](docs/setup.md#setup), [The test map](docs/configuration.md#the-test-map)).
 
 Then open the Board's **Rules** tab and confirm your project rules from the defaults, a preset or another project ([Set up a new repository](docs/board.md#set-up-a-new-repository)).
 
@@ -502,7 +502,7 @@ Run these commands inside Claude Code. See [Commands](docs/commands.md) for ever
 /conveyor-belt:setup
 ```
 
-Sets up the project, offers a fast lane, a research lane and a test map, and runs Conveyor's doctor check.
+Sets up the project, offers a fast lane, a research lane, a test map and a first Card Spine, and runs Conveyor's doctor check.
 
 ```
 /conveyor-belt:setup --foreman

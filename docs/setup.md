@@ -123,6 +123,10 @@ Run `/conveyor-belt:setup` in Claude Code, in your project's checkout. It asks t
 - the path prefixes of product code,
 - the command that runs a change's tests.
 
+When the project has a test file and the pack sets no Card Spine, setup then asks "Run a short list of core tests on
+each card (the Card Spine), and every test at a release?" (yes, no or later). On yes, it proposes a first list for
+you to confirm or edit ([Setup's Spine question](configuration.md#setups-spine-question)).
+
 Setup does not file a test-speed survey unless you ask for one. Run `/conveyor-belt:setup --survey` to get the
 question "Run a first test-speed survey now?", or `setup --survey yes` from a shell. Yes files one test-speed survey
 issue. Its card measures every test file alone and names the slow ones (The first survey, in
@@ -401,7 +405,7 @@ changes a `CLAUDE.md` or an `AGENTS.md` that is already there.
 - `--pin` pins a new project to the commit of the plugin copy, in place of following releases (below).
 
 From a shell, in your project's checkout, the same steps are
-`conveyor.sh setup [--owner <name>] [--product <path>]... [--test <command>] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] --fast-lane yes|no --research-lane yes|no [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--matt-skills yes|no] [--pin] [--foreman]`,
+`conveyor.sh setup [--owner <name>] [--product <path>]... [--test <command>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] --fast-lane yes|no --research-lane yes|no [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--matt-skills yes|no] [--pin] [--foreman]`,
 then `conveyor.sh doctor`.
 
 To see the board in the Chat tab of Claude Desktop, run `conveyor.sh setup desktop` in your project's checkout

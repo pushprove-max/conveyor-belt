@@ -704,7 +704,8 @@ Setup and the engine:
 
 - `setup [--owner <name>] [--product <path>]... [--test <command>] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no]
   [--test-map yes|no] --fast-lane yes|no --research-lane yes|no [--pin] [--foreman]` and `doctor` ([Setup](setup.md)). Yes to a lane makes that lane
-  ([Lanes](lanes.md)). `--link yes|no` answers if each card's worktree links the dependency folders that setup found,
+  ([Lanes](lanes.md)). `--spine yes|no|later` answers the Card Spine question, and `--spine-files <test file>`, once
+  for each file, gives the list on yes ([Setup's Spine question](configuration.md#setups-spine-question)). `--link yes|no` answers if each card's worktree links the dependency folders that setup found,
   and `--worktree-setup <command>` installs them in each card's worktree instead. `--serena yes` installs Serena when
   it is not installed and turns on the rule Serena ([The rule Serena](configuration.md#the-rule-serena)).
   `--lean-settings yes|no` turns off Claude Code's prompt suggestions and away summaries, caps skill descriptions at

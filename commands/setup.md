@@ -1,5 +1,5 @@
 ---
-description: Set up Conveyor Belt in this project (the pack, the plugin releases or main it follows or the commit it pins, its install, the Board's virtualenv, the labels, a first test-speed survey if wanted, Serena for card sessions if wanted, the host file's record), then check this machine with conveyor doctor, offer to write a missing CLAUDE.md or AGENTS.md, and start Conveyor and the Board as this machine's services if wanted; with --foreman, also set up Foreman mode; with --survey, ask again whether to run a test-speed survey
+description: Set up Conveyor Belt in this project (the pack, the plugin releases or main it follows or the commit it pins, its install, the Board's virtualenv, the labels, the Card Spine question with a first list it proposes, Serena for card sessions if wanted, the host file's record), then check this machine with conveyor doctor, offer to write a missing CLAUDE.md or AGENTS.md, and start Conveyor and the Board as this machine's services if wanted; with --foreman, also set up Foreman mode; with --survey, ask whether to file a first test-speed survey
 argument-hint: "[--foreman] [--pin] [--survey]"
 allowed-tools: Bash, AskUserQuestion, Read, Glob, Grep, Write
 ---
@@ -75,6 +75,15 @@ First install the requirements, then sign in, before step 1:
   which CLI is not signed in, and go on.
 
 1. Run `"${CLAUDE_PLUGIN_ROOT}/conveyor/conveyor.sh" setup`.
+   - When it exits 2 naming `--spine`, ask the user "Run a short list of core tests on each card (the Card Spine),
+     and every test at a release?" with AskUserQuestion (yes / no / later), together with its other questions below,
+     and add `--spine yes`, `--spine no` or `--spine later`, as answered, to each run of step 1's setup command. On
+     yes, setup exits 2 again naming `--spine-files`, with the list it proposes (or no list) and why: ask the user
+     "Use this first Card Spine?" with AskUserQuestion, with each file of the proposed list in the question (Use this
+     list / Edit it: the user types the test files). Add `--spine-files <test file>` once per file of the list the
+     user confirmed or typed, each quoted for the shell. Show setup's lines for it: the Spine `tests spine add` wrote,
+     and whether the rule Run the Test step is on, which setup does not change. After later, doctor in step 2 shows
+     the line "No Card Spine is set: see tests spine" one time.
    - When it exits 2 naming what setup needs (`--owner`, `--product`, `--test`, `--test-patterns`, `--file-command`, `--test-map`, `--fast-lane`,
      `--research-lane`, `--link`, `--lint-ready`, `--lint-shared`, `--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-proxy`,
      `--codex-proxy`, `--claude-key`, `--codex-key`, `--claude-proxy-key`, `--codex-proxy-key`, `--matt-skills`), ask

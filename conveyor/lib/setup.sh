@@ -30,6 +30,10 @@ PACK0='{labels: {built: "awaiting-deploy", followup: "conveyor-followup", type: 
 # while the pack sets no tests.patterns and the test command's runner config names test files, or the default misses
 # tracked files that read as tests (testoffer()), naming each glob, how many tracked files it matches and where it was
 # read; yes writes them as the pack's tests.patterns.
+# The question "Run a short list of core tests on each card (the Card Spine), and every test at a release?":
+# answered by --spine yes|no|later, and asked (exit 2, nothing written) on every run while the pack sets no
+# test.cardSpine and a tracked file is a test file; on yes, the first list setup proposes (spinepropose(),
+# lib/spine.sh) is asked as --spine-files <test file> (one for each), which `tests spine add` writes (setupspine()).
 # The question "Set the pack's test.fileCommand?": answered by --file-command yes|no, and asked (exit 2, nothing
 # written) while the pack sets no test.fileCommand and the test command runs a runner listguess() knows that takes test
 # files as arguments (args), naming it; yes writes the test command as the pack's test.fileCommand, which a card runs
@@ -87,9 +91,9 @@ mpsinstalled() { jq -e --arg p "$MPS" '.plugins[$p] | type == "array" and length
 # project whose cards may change a lockfile needs in place of links to main's folders. Once the pack has either, the
 # question is not asked and a rerun changes neither.
 LOCKFILES=(package-lock.json npm-shrinkwrap.json yarn.lock pnpm-lock.yaml bun.lockb poetry.lock uv.lock Pipfile.lock Gemfile.lock Cargo.lock composer.lock Podfile.lock)
-SETUP_USAGE='setup [--owner <name>] [--product <path>]... [--test <command>] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] --fast-lane yes|no --research-lane yes|no [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--serena yes|no] [--lean-settings yes|no] [--matt-skills yes|no] [--pin] [--foreman]'
+SETUP_USAGE='setup [--owner <name>] [--product <path>]... [--test <command>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] --fast-lane yes|no --research-lane yes|no [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--serena yes|no] [--lean-settings yes|no] [--matt-skills yes|no] [--pin] [--foreman]'
 setup() { # as SETUP_USAGE
-  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' lf='' wsx='' dds=() lks tp='' tpa='' tn tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' alone='' tpg=yes mts=''
+  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' lf='' wsx='' dds=() lks tp='' tpa='' tn tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' alone='' tpg=yes mts='' sp='' spf=() spp=''
   local -A keyarg=() pxarg=() pkarg=() rcli=() lg=() pxu=() ak=() akf=() pk=() pkf=() as=() kd=(); local clis=()
   # --lean-settings given alone changes only the machine's lean settings: the undo the setup page names asks no project
   # question.
@@ -99,6 +103,8 @@ setup() { # as SETUP_USAGE
     [ "$1" != --pin ] || { pin=1; shift; continue; }
     case $1 in --owner) owner=${2-} ;; --product) prods+=("${2-}") ;; --test) test=${2-} ;;
       --survey) sv=${2-}; [[ $sv == yes || $sv == no ]] || { set -- x; break; } ;;
+      --spine) sp=${2-}; [[ $sp =~ ^(yes|no|later)$ ]] || { set -- x; break; } ;;
+      --spine-files) spf+=("${2-}"); [ -n "${2-}" ] || { set -- x; break; } ;;
       --test-patterns) tpa=${2-}; [[ $tpa == yes || $tpa == no ]] || { set -- x; break; } ;;
       --file-command) tla=${2-}; [[ $tla == yes || $tla == no ]] || { set -- x; break; } ;;
       --test-machine) tmc=${2-}; [[ $tmc == yes || $tmc == no ]] || { set -- x; break; } ;;
@@ -133,6 +139,8 @@ setup() { # as SETUP_USAGE
   [ -n "$lc" ] || [ ${#lfs[@]} = 0 ] || set -- x
   # --size-files and --size-skip belong to --size <lines>: given with no limit, or with no, they are a wrong call.
   { [ -n "$sz" ] && [ "$sz" != no ]; } || [ $((${#szf[@]} + ${#szs[@]})) = 0 ] || set -- x
+  # --spine-files is the list of --spine yes: given with no yes, it is a wrong call.
+  [ "$sp" = yes ] || [ ${#spf[@]} = 0 ] || set -- x
   [ $# = 0 ] || { echo "usage: conveyor.sh $SETUP_USAGE" >&2; return 2; }
   [ -z "$alone" ] || { { declare -F leanset >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && leanset "$lns"; return; }
   [ -z "$lc" ] || [ ${#lfs[@]} -gt 0 ] || need+=("--lint-files <a git pathspec of the files the lint command reads> (one for each)")
@@ -182,6 +190,25 @@ setup() { # as SETUP_USAGE
     [ "${tl%% *}" = args ] || tl=''
     if [ -n "$tl" ] && [ -z "$tla" ]; then
       need+=("--file-command <yes or no: the test command runs ${tl#* }, which takes test files as arguments; set the pack's test.fileCommand to the test command, so a card runs each of its test files alone through it?>")
+    fi
+  fi
+  # The Card Spine (docs/configuration.md, The Card Spine), while the pack sets none (test.cardSpine unset or []) and a
+  # tracked file is a test file by the patterns this run leaves in the pack: asked, as the lanes are, on every run, as
+  # no answer is saved. On yes, the first list spinepropose() (lib/spine.sh) gives is asked as --spine-files, which the
+  # owner confirms or edits; setupspine() writes it. spp is that proposal, empty when the question is not asked.
+  if ! jq -e '.test.cardSpine | arrays | length > 0' "$PACK" >/dev/null 2>&1; then
+    x=$(jq -c '.tests.patterns // empty' "$PACK" 2>/dev/null) || x=''
+    [ "$tpa" != yes ] || [ -z "$tp" ] || x=$(jq -c 'map(.p)' <<<"$tp") || return 1
+    [ -n "$x" ] || x=$(jq -c '.properties.tests.properties.patterns.default' "$SCHEMA") || return 1
+    spp=$(spinepropose "$x") || return 1
+    [ -z "$spp" ] || [ -n "$sp" ] || need+=("--spine <yes, no or later: Run a short list of core tests on each card (the Card Spine), and every test at a release?>")
+    if [ -n "$spp" ] && [ "$sp" = yes ] && [ ${#spf[@]} = 0 ]; then
+      case ${spp%%$'\n'*} in
+        runs) w="the $(($(wc -l <<<"$spp") - 1)) fastest test files with a failure on record: $(sed 1d <<<"$spp" | paste -sd, - | sed 's/,/, /g')" ;;
+        git) w="the $(($(wc -l <<<"$spp") - 1)) test files changed most often in git in the last 90 days: $(sed 1d <<<"$spp" | paste -sd, - | sed 's/,/, /g')" ;;
+        *) w="no list, as no test file has a failure on record or a change in git in the last 90 days" ;;
+      esac
+      need+=("--spine-files <a test file of the Card Spine> (one for each; setup proposes $w; confirm the list or edit it)")
     fi
   fi
   # The test map, while the pack sets no test.map and there is none (lib/testmap.sh): asked, naming the coverage tool
@@ -278,6 +305,8 @@ setup() { # as SETUP_USAGE
       || { rm -f "$PACK.new"; echo "conveyor: the pack's test.fileCommand could not be written" >&2; return 1; }
     echo "conveyor: wrote the pack's test.fileCommand: $(jq -r '.test.command' "$PACK") (the test command runs ${tl#* }), which a card runs each of its test files alone with"
   fi
+  # After tests.patterns is written (above), by which `tests spine add` reads the test files.
+  [ -z "$spp" ] || setupspine "$sp" "${spf[@]}" || return 1
   # Yes runs the whole suite under coverage now and writes the map, saying what it mapped and how long it took; a run
   # that fails says so, and the cards' tests are found by name. No writes test.map off, so it is not asked again.
   [ -z "$tmw" ] || echo "conveyor: no test map: $tmw; a card's tests are found by name"
@@ -660,6 +689,32 @@ lintother() {
 # setuplane fast|research: the lane made by its own create (`conveyor.sh lane <lane> create`, re-runnable: a lane
 # already there is left as it is), its output passed on, with its `made the` line, there only when the lane is new,
 # said as one `created:` line.
+# Setup's answer to its Card Spine question (setup()). yes writes the owner's <test file>s with `conveyor.sh tests
+# spine add` (commands/tests.sh, the one writer of test.cardSpine, so its checks apply; --commit no, as step 3 of
+# /conveyor-belt:setup commits the pack), and fails, writing nothing, unless the pack then names each file; then it
+# says whether the rule Run the Test step (rules.testskip off), under which a card runs the Spine, is on, and changes
+# no rule. later writes SPINELATER in the state folder, for doctor's one line (spinedoctor(), lib/spine.sh); no takes
+# it away. Neither writes the pack.
+setupspine() { # yes|no|later [<test file>...]
+  local a=$1 out s
+  shift
+  case $a in
+    later) mkdir -p "${STATE%/*}" && : > "${STATE%/*}/$SPINELATER" \
+      && echo "conveyor: no Card Spine is set: conveyor.sh doctor names tests spine once"; return ;;
+    no) rm -f "${STATE%/*}/$SPINELATER"; return ;;
+  esac
+  # CONVEYOR_MAIN: `tests` is for the checkout the engine is in, which for the plugin copy is not this project's.
+  out=$(cd "$MAIN" && CONVEYOR_MAIN=$MAIN bash "$HERE/conveyor.sh" tests spine add "$@" --commit no 2>&1)
+  if ! jq -e '(.test.cardSpine // []) as $s | all($ARGS.positional[]; . as $x | $s | index([$x]) != null)' "$PACK" --args "$@" >/dev/null 2>&1; then
+    printf '%s\n' "$out" >&2; echo "conveyor: the Card Spine was not written" >&2; return 1
+  fi
+  rm -f "${STATE%/*}/$SPINELATER"
+  grep '^conveyor: tests spine add: ' <<<"$out"
+  s=$(ctl 2>/dev/null | jq -r '.rules.testskip' 2>/dev/null) || s=''
+  if [ "$s" = true ]; then
+    echo "conveyor: a card runs the Card Spine only while the rule Run the Test step is on, and it is off: turn it on in the Rules tab of the Board (or conveyor.sh control rules testskip=off)"
+  else echo "conveyor: a card runs the Card Spine while the rule Run the Test step is on, and it is on"; fi
+}
 setuplane() {
   local out rc
   out=$(cd "$MAIN" && bash "$HERE/conveyor.sh" lane "$1" create); rc=$?

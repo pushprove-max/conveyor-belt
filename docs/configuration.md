@@ -632,6 +632,24 @@ Use this setup for a new project, and for a project that moves from a large test
    it on only when you also want `serve` to run the whole test on main (`test.main`) by itself. While the rule is
    on, `test.mainAt` sets the time of day of its daily run. Without `test.mainAt`, it can run once an hour.
 
+#### Setup's Spine question
+
+When the pack sets no Spine and the project has a test file, setup asks "Run a short list of core tests on each card
+(the Card Spine), and every test at a release?" (yes, no or later). From a shell, answer with `setup --spine
+yes|no|later`.
+
+- On yes, setup proposes a first list. When the record of suite runs has a failure, the list is the 8 fastest test
+  files that failed at least once. Otherwise it is the 8 test files that git changed most often in the last 90 days.
+  The list is shorter when fewer files qualify. Confirm or edit the list, and give each file with `--spine-files
+  <test file>`. Setup writes the list with `conveyor.sh tests spine add`, so the same checks apply. Setup also says
+  if the rule Run the Test step is on, because a card runs the Spine only while that rule is on. Setup does not
+  change the rule.
+- On no or later, setup writes no Spine. After later, `conveyor doctor` shows the line "No Card Spine is set: see
+  tests spine" one time.
+
+Setup does not ask the question when the pack has a Spine or when the project has no test file. Setup asks it again
+on each run until the pack has a Spine.
+
 Setup does not file a test-speed survey or turn on the test rules. The large-suite features (the test cache, the
 flaky list, the suite host, the full test suite and the Tests page) work as before for a project that uses them.
 
