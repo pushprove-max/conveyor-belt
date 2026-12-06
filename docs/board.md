@@ -316,6 +316,20 @@ the note under **Pause all projects** say what the button does, at each width.
     amber) and, when there are any, **1** follow-up issues queued. The row of open issues counts the follow-up issues in its queued figure too, but no card with no
     GitHub issue. A card that is on the belt and still in the queue counts once, on the belt. The filter does not
     change these figures. With no follow-up card, the Board shows none of these chips, groups or the follow-up row.
+    In the first row, the tiles open, queued, held by you, held by a label or skipped by a rule and on the belt are filters. Press
+    one to show only the issues it counts: **queued** shows the queued issues in the Queue, **held by you** the
+    issues that only you hold, **held by a label or skipped by a rule** each other held issue (an issue that you
+    and a label hold, or that waits on another issue, is here), and **on the belt** a list of the open issues with
+    a card in work, with the step of each and **Show its card**. An issue that is on the belt and still in the
+    queue shows under **on the belt** only. An issue that you hold or release on the Board leaves the filter it was in
+    until the next update says its count. On a phone, a press on a held tile opens **Held**. A column or group with no issue under the filter, the row of filters and
+    the search included, does not show, and the rows of parent issues do not show under a filter. A line under the tiles says the filter, such as "Showing 2 held by you", with **Show all**. Press the
+    pressed tile again, **open** or **Show all** to show all issues. The pressed tile has the look of a pressed
+    Self-heals tile; with no filter, **open** is pressed. A tile with a count of 0 cannot be pressed. The numbers on
+    the tiles always count all open issues, not the filtered list. The filter stays when the Board updates and
+    works together with the project shown and the row of filters. When an update cannot say how the open issues
+    split, no tile shows and no filter applies, and the pressed filter comes back with the next update that can. It ends when you go to another page, and the
+    address does not keep it.
   - Card buttons: in **On the belt**, a card's buttons follow its steps on the same line, at the left. A button shows only while its
     command can act on the card now. Each button acts on the second press. The first press
     changes its text to say what the second press does.

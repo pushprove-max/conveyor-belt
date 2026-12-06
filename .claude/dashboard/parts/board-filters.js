@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Board panel's filters (priority, area, label), its sort and its groups (with the groups of held cards with no
+// The Board panel's filters (priority, area, label, and the count pressed at its head: counted(), parts/board-push.js), its sort and its groups (with the groups of held cards with no
 // GitHub issue and of issues built and waiting for a PROD deploy). Part of panels/board.js, which asks
 // for it by name (DASH_APP.use) and gives it what it uses; boot.js loads it before the panels.
 (() => {
@@ -36,7 +36,7 @@
     if (!list) return list;
     const v = choice(), by = openBy(), text = S.filter.text.trim().toLowerCase().replace(/^#/, '');
     const out = list.filter((x) => { const f = facts(x, by); return (!v.pri || f.pri === v.pri) && (!v.area || f.areas.includes(v.area)) && (!v.label || f.labels.includes(v.label))
-      && (!text || String(x.issue).startsWith(text) || String(x.title || '').toLowerCase().includes(text)); });
+      && (!text || String(x.issue).startsWith(text) || String(x.title || '').toLowerCase().includes(text)) && later.counted(col, x); });
     if (!sorted(col)) return out;
     const key = (x) => {
       const f = facts(x, by);

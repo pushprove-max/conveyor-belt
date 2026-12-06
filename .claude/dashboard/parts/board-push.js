@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Board's Push landed and full test suite panel (pushTest), how the open issues split, and the row of each open
+// The Board's Push landed and full test suite panel (pushTest), how the open issues split (its counts filter), and the row of each open
 // parent's parts. Part of panels/board.js, which asks for it by name (DASH_APP.use) and gives it what it uses; boot.js
 // loads it before the panels.
 (() => {
   'use strict';
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
   let STEP, S, num, waitsOn, issues, notPushed, waitsOnly, PART, elOf, send, button, arm, filtering,
-    clearFilters, unshaped, drawerButton, draw, readOf, SHARED;
+    clearFilters, unshaped, drawerButton, draw, readOf, shape, SHARED;
   // ---- what landed and is not pushed, and the full test suite (the part's unpushed and fullTest) ----
   // Actions, not rules: Push landed (the full test suite on main, then, green, the push of the commit it tested), Push
   // now (the push alone, below) and Run full test suite (the suite on main by itself, pushing nothing), with the run under way and the last
@@ -468,17 +468,83 @@
   }
 
   // How the open issues split: they add up to the open issues (landed, not pushed and landed, open for unmet items only
-  // when there are any).
+  // when there are any). Each count but landed, not pushed and landed, open for unmet items is a button (the count tile's
+  // classes and parts, in its place): a press filters the page to the issues it counts (S.count, counted()), a second
+  // press or a press on open shows all again; open is pressed while no count filters. A count of 0 is not active. The
+  // numbers are the snapshot's, whatever the filter shows. With no split known no count filters (pressed()), and the
+  // count pressed comes back with the next split.
+  const COUNTS = [['count', 'open'], ['queued', 'queued'], ['you', 'held by you', 'warn'], ['labelOrRule', 'held by a label or skipped by a rule'], ['belt', 'on the belt', 'info']];
+  // On a phone Held is closed to its heading until opened (ct-shell.css): a press on a count of Held opens it, as its
+  // Show button does, so the issues it counts show.
+  const pickCount = (k) => {
+    S.count = k; draw();
+    const el = k === 'you' || k === 'labelOrRule' ? elOf(PART) : null, fold = el && el.querySelector('.board-col[data-col="held"]:not(.open) .board-fold');
+    if (fold) fold.click();
+  };
+  const pressed = () => (S.count && S.d.open && typeof S.d.open === 'object' && S.d.open.split ? S.count : null);
   function split() {
     const h = S.ctx.h, o = S.d.open, p = h('p', 'board-split');
     p.dataset.figure = 'split';
-    if (!o || typeof o !== 'object' || !o.split) { p.textContent = S.d.issuesError ? '' : 'The Board does not know how the open issues split: the host did not say.'; p.hidden = !p.textContent; return p; }
+    // With no split, a line of text alone, its own row (rows(), parts/board-rows.js): the tiles of the next split are
+    // not put into it beside its text.
+    if (!o || typeof o !== 'object' || !o.split) { p.dataset.figure = 'split-none'; p.textContent = S.d.issuesError ? '' : 'The Board does not know how the open issues split: the host did not say.'; p.hidden = !p.textContent; return p; }
     const s = o.split, count = S.ctx.text.count;
-    p.append(count(o.count, 'open'), count(s.queued, 'queued'), count(s.you, 'held by you', 'warn'),
-      count(s.labelOrRule, 'held by a label or skipped by a rule'),
-      ...(s.landed > 0 ? [count(s.landed, 'landed, not pushed', 'warn')] : []),
-      ...(s.landedOpen > 0 ? [count(s.landedOpen, 'landed, open for unmet items')] : []), count(s.belt, 'on the belt', 'info'));
+    const [all, queued, you, labelOrRule, belt] = COUNTS.map(([k, word, kind]) => {
+      const n = k === 'count' ? o.count : s[k], t = count(n, word, kind), b = h('button', t.className);
+      b.type = 'button'; b.dataset.filter = `count:${k}`; b.append(...t.childNodes);
+      b.disabled = !(num(n) > 0);
+      b.setAttribute('aria-pressed', String(k === 'count' ? !S.count : S.count === k));
+      b.addEventListener('click', () => pickCount(k === 'count' || S.count === k ? null : k));
+      return b;
+    });
+    p.append(all, queued, you, labelOrRule, ...(s.landed > 0 ? [count(s.landed, 'landed, not pushed', 'warn')] : []),
+      ...(s.landedOpen > 0 ? [count(s.landedOpen, 'landed, open for unmet items')] : []), belt);
     return p;
+  }
+  // The column of the page each count's issues are in: landed, not pushed and landed, open for unmet items are held too (they filter nothing).
+  const COUNT_COL = new Map([['queued', 'queue'], ['you', 'held'], ['labelOrRule', 'held'], ['landed', 'held'], ['landedOpen', 'held'], ['belt', 'belt']]);
+  // The count each open issue is in, by its number: the snapshot's countIn (open.issues, openpart() in
+  // pylib/snapshot/snapopen.py), the count its split counts it in. An issue with no number, or a countIn of another
+  // shape, is in no count. open: the snapshot's open part, or null.
+  function countMap(open) {
+    const by = new Map();
+    if (!open || typeof open !== 'object' || !Array.isArray(open.issues)) return by;
+    open.issues.forEach((x) => { if (x && typeof x === 'object' && Number.isFinite(x.issue) && COUNT_COL.has(x.countIn)) by.set(x.issue, x.countIn); });
+    return by;
+  }
+  let countsOf = null, countsBy = new Map();  // countMap() of the open part last read (S.d.open)
+  const countBy = () => { if (countsOf !== S.d.open) { countsOf = S.d.open; countsBy = countMap(countsOf); } return countsBy; };
+  // Whether the count pressed keeps x of column col: shape() asks it with the other filters. It keeps an issue the
+  // snapshot counts in it while the issue is in that count's column: one that a hold or a release on the Board moved
+  // since (its column is the control reply's) is in no count until the next snapshot says which. A card with no
+  // GitHub issue is no open issue: no count keeps it. No count pressed keeps all.
+  const counted = (col, x) => { const k = pressed(); return !k || (!!x && countBy().get(x.issue) === k && COUNT_COL.get(k) === col); };
+  // Whether column col shows under the count pressed, got being what shape() left of it (null: not listed): no column
+  // holds the issues on the belt (countLine lists them), and a column the filters leave empty is not drawn.
+  const colShown = (col, got) => { const k = pressed(); return !k || (k !== 'belt' && (got === null || got.length > 0)); };
+  // Under a count pressed, the line that says it, with Show all; under on the belt, the open issues on the belt the
+  // other filters keep (no column holds them), each drawn as a parent's part: its issue, title, step and its card's
+  // drawer. Its Show its card carries the card as the drawer shows it (data-card): a card that changed changes the
+  // button, so the row kept through a redraw (rows()) gets a new one, which opens the card now.
+  function countLine() {
+    const k = pressed(), c = COUNTS.find(([x]) => x === k);
+    if (!c) return [];
+    const h = S.ctx.h, p = h('p', 'board-from board-count-line');
+    p.dataset.figure = 'count-line';
+    p.append(`Showing ${S.d.open.split[c[0]]} ${c[1]} `, button('Show all', 'btn-quiet', 'count-all', 'Show every open issue', () => pickCount(null)));
+    if (k !== 'belt') return [p];
+    const xs = shape('belt', issues(S.d.open.issues).filter((x) => x && countBy().get(x.issue) === 'belt'));
+    if (!xs || !xs.length) return [p];
+    const raw = unshaped(), ul = h('ul', 'board-parent-parts board-count-belt');
+    ul.setAttribute('aria-label', 'On the belt');
+    ul.append(...xs.map((x) => {
+      const st = partState(`#${x.issue}`, [], raw), li = h('li', 'board-part'), open = drawerButton(st);
+      li.dataset.issue = String(x.issue); li.dataset.state = st.state;
+      if (open) open.dataset.card = JSON.stringify(st.card);
+      li.append(S.ctx.issueLink(x), window.DASH_APP.text.fill(h('span', 'board-part-title'), x.title || 'untitled', null, new Set(), 'title'), partChip(st), ...(open ? [open] : []));
+      return li;
+    }));
+    return [p, ul];
   }
 
   // The parts of each open parent (an issue with GitHub sub-issues: open.umbrellas) as one row: the parent's title,
@@ -597,9 +663,16 @@
   window.DASH_APP.part('board-push', function (shared) {
     SHARED = shared;  // footNote (parts/board-cards.js, a later part) is read from it when Health draws
     ({ STEP, S, num, waitsOn, issues, notPushed, waitsOnly, PART, elOf, send, button, arm, filtering,
-      clearFilters, unshaped, drawerButton, draw, readOf } = shared);
+      clearFilters, unshaped, drawerButton, draw, readOf, shape } = shared);
     window.DASH_APP.pushPair = healthPair;
     window.DASH_APP.yieldNote = yieldNote;
-    return { caseCounts, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, guarded, split, slicesOf, sliceState, partChip, parents };
+    // The count pressed ends when the owner leaves the Queue page (ct-shell.js names the page in view on the root). A
+    // load with no page (the logic tests) has no root to watch.
+    if (typeof window.MutationObserver === 'function') {
+      new window.MutationObserver(() => { if (S.count && document.documentElement.dataset.ctDest !== 'queue') pickCount(null); })
+        .observe(document.documentElement, { attributes: true, attributeFilter: ['data-ct-dest'] });
+    }
+    return { caseCounts, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, guarded, split, countMap, counted, colShown, countLine, countPressed: pressed,
+      slicesOf, sliceState, partChip, parents };
   });
 })();

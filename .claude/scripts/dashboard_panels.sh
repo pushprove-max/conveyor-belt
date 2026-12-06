@@ -118,7 +118,7 @@
 #           failed}, or null), split (what the rule Split large issues made of its issue, {result, slices, filed}, or
 #           null), seats (the seats the rule Pick settings gave it, the pick's asked with its mode and run, the seats the card runs on that the rule set, or null) and stalls (how many times a step of it made no progress and was ended; 0 for none), and open (every open issue, as the snapshot's open: count,
 #           split {queued, you, labelOrRule, landed, landedOpen, belt}, held, each with its reasons, and issues, every open issue with its
-#           labels and dependsOn, the numbers its Depends on: lines name; null when GitHub did not list them, and
+#           labels, dependsOn (the numbers its Depends on: lines name) and countIn (the count of split it is in); null when GitHub did not list them, and
 #           umbrellas, each open parent with its parts, done of all, those in flight and the closed ones),
 #           unpushed (the landed cards whose commits origin lacks, oldest first, each with since; null from a snapshot
 #           without them), fullTest (the snapshot's: command, why, running, last; null from a snapshot without it) and

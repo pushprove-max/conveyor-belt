@@ -399,6 +399,11 @@ snapkeptstartedcase() {
   jq -e '.queue.next | map(.issue) | index(3)' "$ST/snapshot.json" > /dev/null || fail "the kept snapshot did not queue #3, so the check below proves nothing"
   jq -e '[.queue | (.next, .order, .waiting) | arrays | .[].issue] | index(3) == null' <<<"$out" > /dev/null \
     || fail "the reader still listed #3 in Queue though c7 holds it on the belt: $(jq -c '.queue | {next: [.next[]?.issue], order: [.order[]?.issue]}' <<<"$out")"
+  # Bug it catches (#2981): #3 left Queue but stayed in the queued count, so the Board's count filters (they read
+  # open.issues' countIn) showed it under neither queued nor on the belt, and the split's numbers did not move.
+  jq -e --slurpfile k "$ST/snapshot.json" '[$k[0].open.issues[] | select(.issue == 3) | .countIn] == ["queued"]
+      and [.open.issues[] | select(.issue == 3) | .countIn] == ["belt"] and .open.split == ($k[0].open.split | .queued -= 1 | .belt += 1)' <<<"$out" > /dev/null \
+    || fail "the reader did not move #3, queued in the kept snapshot and picked since, to the belt's count: $(jq -c '{s: .open.split, i: [.open.issues[] | {issue, countIn}]}' <<<"$out")"
   python3 -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import dashboard_stream as s; s.put(sys.argv[2], {"records": [{"repo": "r", "snap": json.load(sys.stdin)}]})' \
     "$SRC/../.claude/scripts" "$T/$CASE" <<<"$out" || fail "the stream's files could not be written"
   jq -e --arg now "$now" ".records[0].snap.belt | map(select(.card == \"c7\")) == $want" "$T/$CASE/units-feed.json" > /dev/null \
@@ -525,8 +530,9 @@ snapkeptretriedcase() {
   printf '%s\n' "$out" > "$T/$CASE/snap"
   jq -e --arg c9 "$c9" --arg c8 "$c8" '(.belt | map(.card) | index($c9) and index($c8)) and all(.open.held[]; .issue != 3)
       and (.open | .split.you + .split.labelOrRule + .split.landed + .split.landedOpen == (.held | length))
+      and ([.open.issues[] | select(.issue == 3) | .countIn] == ["belt"])
       and (.needsYou.waiting | map(.card) | index("c7") and (index("c5") | not))' <<<"$out" > /dev/null \
-    || fail "after retry 3 --fresh, $c9 of issue 3 picked and $c8 of issue 1 begun, the reader has issue 3 held, a held count that is not the held list's, or c5 in Needs you or c7 not: $(jq -c '{belt: [.belt[].card], w: .needsYou.waiting, h: .open.held, s: .open.split}' <<<"$out")"
+    || fail "after retry 3 --fresh, $c9 of issue 3 picked and $c8 of issue 1 begun, the reader has issue 3 held, a held count that is not the held list's, issue 3's countIn (the Board's count filters) not belt, or c5 in Needs you or c7 not: $(jq -c '{belt: [.belt[].card], w: .needsYou.waiting, h: .open.held, s: .open.split, i: .open.issues}' <<<"$out")"
   # The Board's Needs you, built from that read as the Board builds it: its waiting and blocked cards, and every kind
   # it lists (entries).
   snapkept_board "$T/$CASE/snap" > "$T/$CASE/panels" || fail "the Board's panels did not build: $(cat "$T/$CASE/panels")"

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Push & Checks' rules as data (parts/board-push.js): pushScope, the Board records whose push controls the panel draws,
-// and caseCounts, the summary of a red run's failed cases fold.
+// caseCounts, the summary of a red run's failed cases fold, and countMap, the count at the Queue page's head each open
+// issue is in, which a pressed count keeps (dashboard-view.ct2-queue-counts.test.mjs: the page).
 // The part runs alone in a sandbox that only keeps what it registers. What the page does with them:
 // dashboard-view.ct2-belt.test.mjs.
 import test from 'node:test';
@@ -13,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const parts = {};
 vm.runInNewContext(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'dashboard', 'parts', 'board-push.js'), 'utf8'),
   { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } } });
-const { pushScope, caseCounts, autoPushHelp } = parts['board-push']({});
+const { pushScope, caseCounts, autoPushHelp, countMap } = parts['board-push']({});
 // Its names, as arrays of this realm (the sandbox's arrays are not deepEqual to them).
 const repos = (x) => ({ recs: Array.from(x.recs, (d) => d.repo), missing: Array.from(x.missing) });
 const idle = (repo) => ({ repo, unpushed: [], fullTest: { command: true, running: null, last: null }, pushing: null, landingPr: null });
@@ -88,4 +89,18 @@ test('autoPushHelp: the cards pushed together with Batch pushes On, each by itse
   assert.equal(autoPushHelp(ctl({})), EACH, 'pushbatch missing');
   assert.equal(autoPushHelp(ctl({ pushbatch: 'true' })), EACH, 'pushbatch not a boolean');
   for (const odd of [null, undefined, {}, [], { rules: null }, { rules: [] }]) assert.equal(autoPushHelp(odd), EACH, JSON.stringify(odd));
+});
+
+// Bugs it catches (#2981): a count filter that puts an issue in another count than the one the snapshot's split
+// counts it in (open.issues' countIn, openpart() in pylib/snapshot/snapopen.py), a guess of the Board's own from the
+// held reasons in place of it, and an odd row (no number, a card id, a countIn of another shape) that a count keeps.
+test('countMap: each open issue is in the count the snapshot\'s split counts it in', () => {
+  const by = (open) => Object.fromEntries(Array.from(countMap(open)));
+  assert.deepEqual([null, undefined, 'x', {}, { issues: null }, { issues: {} }].map(by), [{}, {}, {}, {}, {}, {}], 'no open part, or no list: no issue in a count');
+  const issues = [{ issue: 20, countIn: 'queued' }, { issue: 21, countIn: 'queued' }, { issue: 5, countIn: 'belt' }, { issue: 76, countIn: 'you' },
+    { issue: 77, countIn: 'labelOrRule' }, { issue: 30, countIn: 'landed' }, { issue: 9, countIn: 'nope' }, { issue: 10 }, { issue: 11, countIn: 'constructor' },
+    { issue: 12, countIn: 'count' }, { issue: '13', countIn: 'queued' }, { issue: NaN, countIn: 'you' }, { issue: 'c9-z', countIn: 'you' }, null, 'x'];
+  // #77 has a hold of yours alone in held: countIn, not its reasons, says its count.
+  const held = [{ issue: 77, reasons: [{ kind: 'you' }] }];
+  assert.deepEqual(by({ held, issues }), { 20: 'queued', 21: 'queued', 5: 'belt', 76: 'you', 77: 'labelOrRule', 30: 'landed' });
 });
