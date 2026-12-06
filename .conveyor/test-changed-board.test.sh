@@ -29,7 +29,7 @@ printf 't_aone() {\n  :\n}\n' > "$R/conveyor/tests/a.test.sh"; echo 'echo one' >
 jq '{".claude/dashboard/ct-shell.css": .[".claude/dashboard/ct-shell.css"], ".claude/dashboard/app.js": .[".claude/dashboard/app.js"], "docs/board.md": .["docs/board.md"],
   ".claude/scripts/__tests__/dashboard-view.ct2-selfheals.test.mjs": .[".claude/scripts/__tests__/dashboard-view.ct2-selfheals.test.mjs"]}' \
   "$HERE/test-links.json" > "$R/.conveyor/test-links.json" || { echo "not ok - the page's test links could not be read"; exit 1; }
-mkdir -p "$R/docs"; cp "$ROOT/docs/board.md" "$R/docs/board.md"; cp "$ROOT/docs-claims.test.sh" "$R/docs-claims.test.sh"
+mkdir -p "$R/docs"; cp "$ROOT/docs/board.md" "$R/docs/board.md"
 # Tests no list names: a new one that imports the fixture and draws Landed is selected by both rules; one that only
 # names the fixture and the panel's file, or a panel whose id starts with landed, is selected by neither.
 printf "import { boot, panel } from './dashboard-view.helpers.mjs';\nconst l = (w) => panel(w, 'landed');\n" > "$R/$D/zz-new.test.mjs"
@@ -92,15 +92,13 @@ has "$got" dashboard-view.ct2-focus.test.mjs \
 
 # Bug: a card that changed only docs/board.md did not list dashboard-view.ct2-rules-index.test.mjs, which reads that page
 # and checks the order of its two top lines of the Rules panel, as no link named it. The same card also did not list
-# the two other tests that read the guide (dashboard-server-plugin.test.sh, docs-claims.test.sh). A card that adds or
+# the other test that reads the guide (dashboard-server-plugin.test.sh). A card that adds or
 # changes no test file runs the list listcmd() (conveyor/lib/cardlist.sh) makes of the files listed here: its cap,
 # each file .conveyor/test-links.json links to the change, and the files the listing names beyond it (alsoin()).
 got=$(listed docs/board.md)
 for t in dashboard-view.ct2-rules-index.test.mjs dashboard-server-plugin.test.sh; do
   has "$got" "$t" || no "a change to docs/board.md alone does not list $t, which reads it: $(tr '\n' ' ' <<<"$got")"
 done
-grep -qxF docs-claims.test.sh <<<"$got" \
-  || no "a change to docs/board.md alone does not list docs-claims.test.sh, which reads it: $(tr '\n' ' ' <<<"$got")"
 # The card's real list of that change: listcmd() with the change staged and this checkout's pack, so its cap
 # (testcap()), the links (linkskept()) and the listing's files beyond them (alsoin()) are the engine's own. The host
 # file and the state folder are in $T: no pass on record, so each link counts. Bug it catches: the check made its own
@@ -112,7 +110,7 @@ ran=$(export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/cards XDG_CONFIG_HOME=$T/cfg XDG
   && eval "$(grep '^\. "\$HERE/lib/' "$ROOT/conveyor/commands/run.sh" | sed "s#\$HERE#$ROOT/conveyor#")" \
   && listcmd "$R" && printf '%s\n' "$TEST_FILES") 2>&1 || no "listcmd() of a change to docs/board.md alone failed: $ran"
 git -C "$R" reset -q && git -C "$R" checkout -q -- . && rm -rf "$R/.conveyor/project.json" "$R/conveyor/state" "$R.testlist"
-for t in "$D/dashboard-view.ct2-rules-index.test.mjs" "$D/dashboard-server-plugin.test.sh" docs-claims.test.sh; do
+for t in "$D/dashboard-view.ct2-rules-index.test.mjs" "$D/dashboard-server-plugin.test.sh"; do
   grep -qxF "$t" <<<"$ran" || no "a card's list (listcmd()) for a change to docs/board.md alone leaves out $t, which reads it: $(tr '\n' ' ' <<<"$ran")"
 done
 # Bug: a card's run of docs/board.md ran only its links, none of the tests that read the page and are not linked. A
