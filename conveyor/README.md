@@ -3134,13 +3134,10 @@ is not the one that passed. A card in `order` still goes before a card that is n
 merge: when either leaves no conflict it goes on to its tests and lands with no rebuild session and no second review
 (the merged change's own added and removed lines are what was reviewed and tested; only the lines around them moved).
 A merge counts only when it leaves those same lines: a change main holds already merges to nothing and does not.
-Test files are merged by keeping both sides: where the merge leaves a conflict in a test file the change names (a path
-holding `__tests__`, `.test.` or `.spec.`), that file is merged again keeping main's lines and then the card's (git's
-union merge), so two cards that both add a case at the end of one test file both land, with no session, in every
-project and with no setting. It counts when no conflict is left, in a code file either, and the card's lines outside
-its test files are the same. Its changed tests, those test files among them, then run once more before it lands, as
-its earlier pass no longer counts: two edits to one test that do not work together fail there and send the card to its
-fix.
+A test file is merged as any other file is. The merge uses only the merge rules in your repository's `.gitattributes`
+(a `merge=union` line there still keeps both sides of that file), and Conveyor adds no rule of its own. Two cards that
+change one test file at different places merge with no conflict. Two cards that add a case at the same place in one
+test file conflict, and the second card goes to the conflict path below.
 When the merge leaves a conflict and the judge is on in the control record, the fast resolver tries first: one judge
 call (the judge seat, no tools) gets only the conflicts, each with its base and a few lines around it, and answers with
 the merged text of each. It counts when no conflict marker is left, only lines inside the conflicts changed and a change
@@ -3160,7 +3157,7 @@ push checks run first on the new change (`docstested()`): a failure takes the ca
 its landing gate runs them again and blocks it if they fail again. Then the landing gate (lint, persisted-contract and push checks) and its product checks run
 before it lands. Landing is one card, or one batch of cards (below), at a time.
 
-After any merge at landing (a clean three-way merge, a union merge, the session that brings a card onto main, or the
+After any merge at landing (a clean three-way merge, the fast resolver's merge, the session that brings a card onto main, or the
 landing's rebuild or port), every file the merge changed is checked to parse before any check or test runs: git can
 call a merge clean that keeps two edits of one line, and a file no selected test loads would land broken. `*.js` and
 `*.mjs` are checked with `node --check`, `*.sh` with `bash -n`, `*.json` with `jq empty` and `*.py` with

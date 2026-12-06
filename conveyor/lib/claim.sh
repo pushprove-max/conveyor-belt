@@ -181,8 +181,6 @@ claimpy() { # <command> [arg...]
 # the diff other than its `diff --git`, `index`, `---` and `+++` lines) counts as outside. In pylib/claim/settle.py.
 inconflicts() { claimpy inconflicts "$@"; } # <worktree> <tree> <files that conflict>
 
-# Test files at landing (settle()): the union merge of a test file that conflicts is unionfit() of
-# pylib/claim/settle.py, which settle()'s move (claimpy move) runs itself.
 # The fast resolver (the owner, 2026-11-18, #381): a three-way merge of the card's change (<worktree>.patch) onto main
 # that left conflicts is first given to one judge call (judgecall(), lib/review.sh: the judge seat, no tools), with the
 # judge on in the control record: only the conflicts (diff3 style, the base between the two sides) and a few lines
@@ -263,7 +261,7 @@ conflictof() { # <worktree> <base commit, or ""> <why>
     + (if $by == "" then "" else " with \($by)" end))}' --args "${f[@]}"
 }
 # One fit of a card's change onto a main that moved (settle(), rebatch()) goes on the card's records: step fit, result
-# ok or failed, fitKind clean, threeway, union, judge or session, and sec, the seconds since the fit began. With no
+# ok or failed, fitKind clean, threeway, judge or session (union on older records), and sec, the seconds since the fit began. With no
 # start, no line: a stacked card's fit (settle()) goes onto another card's change, not main; its later move onto main is
 # a fit only when main moved since the stack was made. A fast resolver's judge call that ran (<judge>: fastfit()'s fj)
 # puts its model, effort, tokens, usage (or unread) and stats (the models that ran it: stats.byModel, which a Claude
@@ -276,7 +274,7 @@ fitrec() { # <card> <issue> <ok|failed> <kind> <SECONDS at the fit's start, or "
   record "$1" "$2" fit "$3" "$(jq -cn --arg k "$4" --argjson s "$s" --argjson j "${6:-null}" '{fitKind: $k, sec: ($s // $j.sec)}
     + ($j // {} | {model, effort, tokens, usage, stats, unread} | with_entries(select(.value != null)))')"
 }
-# After a merge at landing (settle(): a clean three-way merge, a union merge or the session that brings the card onto
+# After a merge at landing (settle(): a clean three-way merge, the fast resolver's or the session that brings the card onto
 # main; card(): the rebuild and the port), before any test runs: every file the staged change at <worktree> changes
 # and keeps still parses (git called #415's merge clean, and it left a test file with two openings and one end). A file
 # is checked by the command of each glob it matches (a glob's * matches a / too), of PARSE and of the pack's land.parse
@@ -301,13 +299,6 @@ parses() { # <worktree>
     done
   done
   rm -rf "$d"; return $rc
-}
-# The staged change at <worktree>'s own added and removed lines (cardpatch()) outside <test files> (one a line).
-# pylib/claim/settle.py runs this one (and cardpatch()) for each id it compares.
-unionx() { # <worktree> <test files>
-  local x
-  mapfile -t x < <(sed 's/^/:(exclude,literal)/' <<<"$2")
-  cardpatch "$1" "${x[@]}"
 }
 
 # The cards of <claims json> that share a file with <paths json> yet do not overlap the change in <patch>, whose own
@@ -425,8 +416,8 @@ waitlap() { # <card> <worktree> [name] [new]
 # After its review, before landing (at claim()): the card waits while claim() says so, its live record naming that card and the files and a start line of <step> standing,
 # unless it is stacked on that card (stackto(): fitted as below onto the stack's base, not main, it returns 2). Then, when main has
 # moved since its change was made, it goes on from main as it is now: its patch applied there, or merged there
-# three-way with no conflict left and the same change (fits()), or its test files' conflicts merged keeping both
-# sides (unionfit(): its tests then run again), or, when that fails too, brought there by one session
+# three-way with no conflict left and the same change (fits()), or, when that fails (a conflict in a test file too:
+# no merge driver of the engine's keeps both sides), merged by the fast resolver or brought there by one session
 # (step fix). A card that can give way (giveway()) does so for that session and returns 2 after it: reviewed again, it claims again. One that keeps its claim claims and checks again after it. A card
 # has one such session (the landing's one rebuild included: card()'s caught), and one more each time a card took the
 # turn it gave up, or whose tests failed and are run again on main as it is now (card() clears caught there, #582):
@@ -435,10 +426,10 @@ waitlap() { # <card> <worktree> [name] [new]
 # card's change outside documentation (*.md) or when main moved after an ordered card went past the card at its last
 # claim (it needs a review),
 # 3 when a batch landed it, 4 when its own tests failed while it waited or it broke a batch's tests (card()'s trc
-# and sec say how), else 0. Each merge here (a clean three-way one, a union one, or the session's) sets parsecheck:
+# and sec say how), else 0. Each merge here (a clean three-way one, the fast resolver's or the session's) sets parsecheck:
 # card() then checks that the merged files parse (parses()) before any test runs.
 settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to begin> <issue json>; sets card()'s caught, trc, sec, waitsec, behind and parsecheck; reads its ph and vl
-  local me=$BASHPID w waited='' ws wb wn='' wo old err t lp moved=0 away b bl bf bt bs bp bw bwa be out mt cf tf docs dp onto stk rd rt fs ff still fj=''
+  local me=$BASHPID w waited='' ws wb wn='' wo old err t lp moved=0 away b bl bf bt bs bp bw bwa be out mt cf docs dp onto stk rd rt fs ff still fj=''
   ! jq -e '.away == true and (.to | type) == "number"' "$3.claim" >/dev/null 2>&1 || caught=''
   rm -f "$3.waitlap" # a lap an earlier call left open is no wait of this one
   while :; do
@@ -607,37 +598,35 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     ! jq -e '.was == true' "$3.claim" >/dev/null 2>&1 || moved=2
     # Its change outside documentation (*.md: docs), and as its tests passed on it (dp: testedhere()), for the session below.
     docs=$(cardpatch "$3" ':(exclude)*.md'); dp=''; ! testedhere "$3" || dp=$docs; [ -z "$stk" ] || docs=''
-    # The test files the change names (tf: unionfit()).
-    tf=$(git -C "$3" diff --cached --name-only --no-renames 2>/dev/null | testpaths | grep -Ex '[A-Za-z0-9 ._/@+,=~-]+')
     # The move onto main (pylib/claim/settle.py, move): the change goes to <worktree>.patch and the worktree onto <onto>.
     # A list of the fast resolver's from an earlier move (fastfit()) goes first: only a fast resolver merge below writes it again.
     # 0: the patch applied as it is. 3: where it does not, a three-way merge that leaves no conflict and the same change
     # fits it as well (fits()): the card's own added and removed lines are what was reviewed and tested, only the lines
     # around them moved, so its review and its tests stand (testedhere(): cardpatch() reads those lines alone). Any
-    # other merge is cleared away, back to main. 4: a conflict in a test file is merged keeping both sides (unionfit()):
-    # two cards that both add a case at the end of one test file both land, with no session. Its tests are not taken as
-    # passed (the move takes the pass off <worktree>.ready: testedhere()), so they run again on the merged files before
-    # it lands, and two edits to one test that do not work together fail and go to its fix. 5: conflicts are left. The merge is kept as a tree, its conflict
+    # other merge is cleared away, back to main. Each merge reads only the merge drivers of the repository's own
+    # .gitattributes (a merge=union line there still keeps both sides): the move gives no file, a test file either, a
+    # driver of its own, so two cards that add a case at one place in one test file conflict and go on below, never
+    # both kept with no check (a union merge of them left duplicate or broken cases: issue 2994). Edits to one test
+    # file at different places still merge clean (3). 5: conflicts are left. The merge is kept as a tree, its conflict
     # markers in it (mt, the first line), with the files that conflict (cf, the lines after it): the session that fits
     # the card onto main is held to them (inconflicts()).
     # Its stderr too: a move that could not be made says why there (git's words are on stdout).
-    # Each fit goes on a fit line of the card's records (fitrec()): kind clean (0), threeway (3), union (4), judge (the
+    # Each fit goes on a fit line of the card's records (fitrec()): kind clean (0), threeway (3), judge (the
     # fast resolver, below) or session, ok or failed, and its seconds from the move's start (fs; a session's from its own).
     # Stacked (stk), it goes onto that card's change, not main; leaving its stack for the main it was on (still), main
     # did not move under it: no fit line (fs empty), but for a fast resolver's judge call that ran (fitrec()). A fit
     # that gets its fit line gets its start line first (betweenstart(), lib/records.sh).
     [ -n "$stk$still" ] || betweenstart "$1" "$2" fit
     fs=$SECONDS; [ -z "$stk$still" ] || fs=''
-    t=$(claimpy move "$3" "$onto" "$old" "$tf" 2>&1); case $? in
+    t=$(claimpy move "$3" "$onto" "$old" 2>&1); case $? in
       0) fitrec "$1" "$2" ok clean "$fs"; return $moved ;;
       3) parsecheck=1; fitrec "$1" "$2" ok threeway "$fs"; return $moved ;;
-      4) parsecheck=1; fitrec "$1" "$2" ok union "$fs"; return $moved ;;
       5) mt=${t%%$'\n'*} cf=${t#*$'\n'} ;;
       7) block "$1" "$2" "$3" "$5: the engine could not remove the three-way merge of the card onto main:${t:0:300}"; return 1 ;;
       *) block "$1" "$2" "$3" "$5: the engine could not move the change of the card onto main:${t:0:300}"; return 1 ;;
     esac
     # The fast resolver (fastfit()): one judge call merges the conflicts, with no fitting session and, unless fithigh()
-    # finds the merge high-consequence, no second review (the owner's pick, 2026-11-18): as after a union merge, its tests are not taken as passed (fastapply takes the pass
+    # finds the merge high-consequence, no second review (the owner's pick, 2026-11-18): its tests are not taken as passed (fastapply takes the pass
     # off <worktree>.ready: testedhere()), so the merged files' parse check and its tests run on them before it lands.
     # A fast resolver that did not run (2: the judge off, or no conflict marker to ask about) writes no fit line; one
     # that ran and did not fit writes failed. Either line holds its judge call's usage (fj), once.
@@ -1260,7 +1249,7 @@ landturn() { # <the card's pid, or empty: land() alone> <land()'s arguments>
   t=$(locked land "${@:2}") && return 0
   refitpid=''; [ "$t" = "$REFIT" ] || return 1
   old=$(git -C "$wt" rev-parse HEAD 2>/dev/null) || { locked turnfree "$2"; t=$STALE; return 1; }
-  betweenstart "$2" "$3" fit; fs=$SECONDS; o=$(claimpy move "$wt" "refs/heads/$BRANCH" "$old" "" 2>&1); rc=$?
+  betweenstart "$2" "$3" fit; fs=$SECONDS; o=$(claimpy move "$wt" "refs/heads/$BRANCH" "$old" 2>&1); rc=$?
   case $rc in
     0) fitrec "$2" "$3" ok clean "$fs" ;;
     3) parsecheck=1; fitrec "$2" "$3" ok threeway "$fs" ;;

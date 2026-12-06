@@ -72,10 +72,10 @@ class Card(unittest.TestCase):
         self.git(wt, "add", "-A")
         return onto, base
 
-    def move(self, wt, onto, base, tests=""):
+    def move(self, wt, onto, base):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            rc = settle.main([self.cards, "move", wt, onto, base, tests])
+            rc = settle.main([self.cards, "move", wt, onto, base])
         return rc, out.getvalue()
 
     def staged(self, wt, name):
@@ -136,29 +136,39 @@ class Move(Card):
         self.assertEqual(self.move(self.wt, onto, base), (3, ""))
         self.assertEqual(self.staged(self.wt, "a.txt"), [*NINE[:3], "seven", "l5", "main6", *NINE[6:]])
 
-    def test_a_test_file_that_both_end_union_merges_with_exit_4(self):
-        # Bug it catches: two cards that each add a case at the end of one test file did not both land with no session.
+    def test_two_cases_added_at_one_place_in_a_test_file_conflict_with_exit_5(self):
+        # Bug it catches (issue 2994): the move merged a test file's conflict keeping both sides (a union merge of its
+        # own, exit 4), so two cases added at one place both landed with no check, a duplicate or a broken file left.
         onto, base = self.moves(self.wt, {"a.test.sh": ["t1", "t2", "main"]}, {"a.test.sh": ["t1", "t2", "card"]})
-        self.assertEqual(self.move(self.wt, onto, base, "a.test.sh"), (4, ""))
-        self.assertEqual(self.staged(self.wt, "a.test.sh"), ["t1", "t2", "main", "card"])
+        rc, out = self.move(self.wt, onto, base)
+        tree, files = out.rstrip("\n").split("\n")
+        self.assertEqual((rc, files), (5, "a.test.sh"))
+        self.assertIn("<<<<<<< ours", self.git(self.wt, "show", f"{tree}:a.test.sh"))
+        self.assertEqual((self.git(self.wt, "rev-parse", "HEAD"), self.git(self.wt, "status", "--porcelain")), (onto, ""))
 
-    def test_a_union_merge_takes_the_test_pass_off_under_the_ready_lock(self):
-        # Bug it catches: the union merge's change kept the test pass of the change before it (testedhere() then lets
-        # it land untested), or took it off with no lock: a tested() that rewrote <wt>.ready meanwhile (here, while
-        # the merge waits on <wt>.ready.lock) was lost, or its pass kept.
-        onto, base = self.moves(self.wt, {"a.test.sh": ["t1", "t2", "main"]}, {"a.test.sh": ["t1", "t2", "card"]})
-        self.ready(self.wt, {"tested": True, "tree": "before"})
-        g = self.contended(self.wt + ".ready.lock", lambda: settle.move(self.wt, onto, base, ["a.test.sh"]))
-        next(g)
-        self.ready(self.wt, {"tested": True, "tree": "meanwhile", "patch": "p"})
-        self.assertEqual(next(g), settle.UNION)
-        self.assertEqual(self.ready(self.wt), {"tree": "meanwhile", "patch": "p"})
+    def test_a_test_file_changed_at_two_places_merges_clean_with_exit_3(self):
+        # Bug it catches: a test file left out of every merge driver no longer merged edits at different places (main
+        # changes t1, the card adds a case after t2: its plain apply fails on the context) with no session.
+        onto, base = self.moves(self.wt, {"a.test.sh": ["main1", "t2"]}, {"a.test.sh": ["t1", "t2", "card"]})
+        self.assertEqual(self.move(self.wt, onto, base), (3, ""))
+        self.assertEqual(self.staged(self.wt, "a.test.sh"), ["main1", "t2", "card"])
+
+    def test_a_merge_union_line_of_the_repository_still_keeps_both_sides(self):
+        # Bug it catches: the move read no merge driver of the repository's own .gitattributes (as for the
+        # line-a-fact map .conveyor/engine-areas.json), so two lines added at its end went to a session.
+        self.put(self.wt, ".gitattributes", ["/a.map merge=union"])
+        self.put(self.wt, "a.map", ["m1", "m2"])
+        self.git(self.wt, "add", "-A")
+        self.git(self.wt, "commit", "-qm", "a map merged by union")
+        onto, base = self.moves(self.wt, {"a.map": ["m1", "m2", "main"]}, {"a.map": ["m1", "m2", "card"]})
+        self.assertEqual(self.move(self.wt, onto, base), (3, ""))
+        self.assertEqual(self.staged(self.wt, "a.map"), ["m1", "m2", "main", "card"])
 
     def test_conflicts_left_exit_5_with_the_marked_tree_and_the_files(self):
         # Bug it catches: settle() lost the tree with the markers or the files that conflict, which hold the fitting
         # session to its conflicts (inconflicts()), or the worktree was not put back on main for that session.
         onto, base = self.conflict(self.wt)
-        rc, out = self.move(self.wt, onto, base, "a.test.sh")
+        rc, out = self.move(self.wt, onto, base)
         tree, files = out.rstrip("\n").split("\n")
         self.assertEqual((rc, files), (5, "a.txt"))
         self.assertIn("<<<<<<< ours", self.git(self.wt, "show", f"{tree}:a.txt"))
@@ -168,10 +178,10 @@ class Move(Card):
 
     def test_a_call_it_does_not_understand_exits_2(self):
         # Bug it catches: an onto that reads as an option of git (--hard) given to git reset, or a call with a missing
-        # argument run anyway: claim.sh's settle() blocks the card on any exit but 0, 3, 4 and 5.
+        # argument run anyway: claim.sh's settle() blocks the card on any exit but 0, 3 and 5.
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            self.assertEqual(settle.main([self.cards, "move", self.wt, "--hard", "x", ""]), 2)
+            self.assertEqual(settle.main([self.cards, "move", self.wt, "--hard", "x"]), 2)
             self.assertEqual(settle.main([self.cards, "move", self.wt]), 2)
         self.assertIn("onto: not a commit or tree: '--hard'", err.getvalue())
 
@@ -185,7 +195,7 @@ class Move(Card):
 
         def run(wt, onto, base):
             gate.wait()
-            got[wt] = settle.move(wt, onto, base, [])
+            got[wt] = settle.move(wt, onto, base)
         with locks.held(os.path.join(self.cards, "cards.jsonl")), contextlib.redirect_stdout(io.StringIO()):
             ts = [threading.Thread(target=run, args=c) for c in calls]
             for t in ts:
@@ -198,7 +208,7 @@ class Move(Card):
         # Bug it catches: claimpy() with CONVEYOR_STDB_SOCK set asks the daemon's module claim; with none registered
         # every merge at landing failed with exit 2.
         onto, base = self.moves(self.wt, {"a.txt": [*NINE[:8], "main9"]}, {"a.txt": ["seven", *NINE[1:]]})
-        self.assertEqual(daemon.MODULES["claim"].run(self.cards, ["move", self.wt, onto, base, ""]), 0)
+        self.assertEqual(daemon.MODULES["claim"].run(self.cards, ["move", self.wt, onto, base]), 0)
 
     def test_the_fitting_path_gives_way_under_the_records_lock(self):
         # Bug it catches: settle()'s give-way while a session fits the card read the other claims with no lock on the

@@ -1432,7 +1432,7 @@ conflict, and its tests run again. A batch gets the `stale` line too, and lands 
 
 Each time a card's change is put on a main that moved, the card's records get a `fit` line with the result `ok` or
 `failed`. Its `fitKind` is `clean` (the change applied as it is), `threeway` (a three-way merge with no conflict),
-`union` (a test file merged with both sides kept), `judge` (the fast resolver) or `session` (a fitting session). Its
+`judge` (the fast resolver) or `session` (a fitting session). Its
 `sec` is the seconds the fit took. A batch that lands on its test run after main moved gives each of its cards a
 `clean` line. A card stacked on another card gets no `fit` line when its change is put on that card's change. It gets
 one when its change is later put on main.

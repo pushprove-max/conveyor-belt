@@ -10,93 +10,39 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# Main's test file a.test.sh, one case: two changes that each add a case at its end conflict in a three-way merge.
-casefile() { echo case1 > "$R/a.test.sh"; git -C "$R" add a.test.sh; git -C "$R" commit -qm "a test file"; }
-
-# Bug (#435: 5 of 11 landing clashes in a day): two cards that both add a case at the end of one test file clashed at
-# landing, and the second went to a merge session. Card c7 (fx_wt), made on main before another card landed, adds
-# case8; that card's case7 lands meanwhile. At c7's landing, where its plain three-way merge conflicts, the test file
-# is merged keeping both sides (claimpy unionfit: unionfit() of pylib/claim/settle.py, its own lines outside the test
-# files being unionx()'s), with no session.
-# Bug (#451: a union merge, which git calls clean, can leave a test file that no longer parses): the union-merged file
-# is checked to parse (parses(), here through the pack's land.parse, which records each file it checks). What a file
-# that fails the check leads to is t_mergeparseclean's.
-t_mergetests() {
-  setup '[]'; fx_wt 'echo case8 >> a.test.sh' a.test.sh case1
-  echo "{ tr '\n' ' ' < \"\$1\"; echo; } >> '$STUB/parsed'; exec bash -n \"\$1\"" > "$STUB/parse"
-  tune --arg c "sh $STUB/parse" '.land.parse = {"*.test.sh": $c}'
-  echo case7 >> "$R/a.test.sh"; git -C "$R" commit -qam "case7 lands"
-  fx_in 'cd "$FXWT" && tf=$(git diff --cached --name-only --no-renames | testpaths) && ix=$(unionx "$FXWT" "$tf") && echo "tf=$tf" \
-    && git diff --cached --binary --no-renames > "$FXWT.patch" && git reset -q --hard main && ! git apply --3way --index "$FXWT.patch" >/dev/null 2>&1 \
-    && git reset -q --hard main && claimpy unionfit "$FXWT" a.test.sh "$tf" "$ix" && parses "$FXWT"'
-  [ "$RC" = 0 ] && grep -qx 'tf=a.test.sh' "$T/$CASE/run.out" \
-    || fail "the two cases' clash in a.test.sh was not merged keeping both, or the merge was found not to parse: $(cat "$T/$CASE/run.out")"
-  [ "$(git -C "$FXWT" show :a.test.sh | tr '\n' ' ')" = "case1 case7 case8 " ] && [ "$(git -C "$FXWT" rev-parse HEAD)" = "$(git -C "$R" rev-parse main)" ] \
-    || fail "the merged test file is not both cases staged on main: $(git -C "$FXWT" show :a.test.sh | tr '\n' ' ')"
-  [ "$(cat "$STUB/parsed" 2>/dev/null)" = 'case1 case7 case8 ' ] || fail "the union-merged test file was not checked to parse: $(cat "$STUB/parsed" 2>/dev/null)"
+# Bug it catches (issue 2994): settle()'s move merged a conflict in a test file keeping both sides (a union merge of
+# the engine's own), so two cards that add a case at one place in one test file both landed with no check, which can
+# leave a duplicate case or a file that no longer parses. c7 (fx_wt) adds case7 at the end of a.test.sh; main lands
+# case8 there meanwhile. The real settle() gives the conflict to the fast resolver (a stand-in that does not fit,
+# which notes the files it is given) and then to the fitting session (a stand-in that notes the test file it is given
+# in the worktree, then fails): that file is main's alone, with no merge of both cases staged, and the card blocks.
+t_mergetestsclash() {
+  setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo case7 >> a.test.sh' a.test.sh case1
+  echo case8 >> "$R/a.test.sh"; git -C "$R" commit -qam "title 8 (#8)" || fail "#8 could not land"
+  fx_in 'cd "$R" || exit 9; caught="" waitsec=0 behind="[]" parsecheck="" trc="" sec="" ph="" vl=""
+    fastfit() { printf "%s\n" "$2" > "$STUB/fastfit"; git -C "$1" reset -q --hard "$3"; return 1; }
+    session() { git -C "$1" show :a.test.sh | tr "\n" " " > "$STUB/sessions"; return 1; }
+    settle c7 7 "$FXWT" "Build the issue." land "$(issue 7 2026-01-01)"; echo "settle: $?"'
+  [ "$(cat "$STUB/fastfit" 2>/dev/null)" = a.test.sh ] && [ -e "$STUB/sessions" ] \
+    || fail "the conflict of two cases added at the end of a.test.sh did not go to the fast resolver and then the session: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/sessions")" = "case1 case8 " ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = "settle: 1" ] \
+    || fail "the session was not given main's a.test.sh alone to fit, or settle() did not block c7: $(cat "$STUB/sessions") $(cat "$T/$CASE/run.out")"
 }
 
-# Bug: the union merge at the landing claim (the real settle(), its move's exit 4) kept the test pass that tested()
-# wrote on <worktree>.ready, so the merged change landed untested (testedhere()), or took it off with no lock, or under
-# another lock than <worktree>.ready.lock, which tested() takes: a tested() at that time was lost, or its pass kept.
-# c7's tests pass (tested()) and main gets case7 meanwhile. Events, with no sleep: the move's FIFOs (settle_moved,
-# tests/wait.sh) show that settle()'s own reads of <worktree>.ready have ended; <worktree>.ready is then a FIFO, so the
-# merge is held inside its read of the pass. The lock that tested() takes must be held there. A real tested() of the
-# merged change then comes to that lock (its flock tells the case, atlock) and waits for the merge: under the lock it
-# reads the record without the old pass (seen), and its own pass of the merged tree is the one kept.
-# Background jobs: only a second process at the merge's weak point shows that it holds the lock.
-t_mergetestsready() {
-  local s t fd rd f
-  setup '[]'; fx_wt 'echo case8 >> a.test.sh' a.test.sh case1
-  echo '{"issue":7}' > "$FXWT.ready"; fx_in 'tested "$FXWT"'; rd=$(cat "$FXWT.ready")
-  [ "$(jq -r .tested <<<"$rd")" = true ] || fail "tested() did not write c7's pass: $rd $(cat "$T/$CASE/run.out")"
-  echo case7 >> "$R/a.test.sh"; git -C "$R" commit -qam "case7 lands" && mkfifo "$FXWT.patch" "$FXWT.base" "$STUB/atlock" || fail "main did not move"
-  # Once settle() ends, each FIFO left is opened read and write: a settle() that never opened one lets the case go on.
-  ( ( fx_load 'cd "$R" && caught="" && settle c7 7 "$FXWT" "" land "{}"' ) > "$STUB/settle.out" 2>&1; echo $? > "$STUB/settle.rc"
-    for f in "$FXWT.patch" "$FXWT.base" "$FXWT.ready"; do [ ! -p "$f" ] || exec {t}<>"$f"; done ) & s=$!
-  settle_moved "$FXWT" "$STUB/settle.rc" "$FXWT.ready" || { wait "$s"; fail "settle() did not move c7 onto main: $(cat "$STUB/settle.out")"; }
-  exec {fd}>"$FXWT.ready"
-  [ ! -e "$STUB/settle.rc" ] || { exec {fd}>&-; wait "$s"; fail "the union merge did not take c7's test pass off: $(cat "$STUB/settle.out")"; }
-  ! flock -n "$FXWT.ready.lock" true || { printf '%s' "$rd" >&"$fd"; exec {fd}>&-; wait "$s"; fail "the union merge took c7's test pass off with no lock on <worktree>.ready.lock, which tested() takes"; }
-  # The FIFO's write end shut there. readyput()'s flock tells the case that tested() is at the lock, then takes it and
-  # keeps the record it reads there. atlock is opened read and write once tested() ends, as above. atlock comes before
-  # flock runs, and a flock that has started may not yet have asked for the lock, so the case lets the merge go on only
-  # once the kernel has that flock waiting at the lock (lockwaits, tests/wait.sh): a merge let go before that would end,
-  # and let the lock go, before tested() comes to it, and the case would show no wait.
-  ( exec {fd}>&-; fx_load 'flock() { unset -f flock; echo > "$STUB/atlock"; command flock "$@" && cp "$FXWT.ready" "$STUB/seen"; }; tested "$FXWT"' > "$STUB/tested.out" 2>&1
-    echo $? > "$STUB/tested.rc"; [ ! -p "$STUB/atlock" ] || exec {f}<>"$STUB/atlock" ) & t=$!
-  read -r _ < "$STUB/atlock"
-  wait_until "lockwaits $t || [ -e '$STUB/tested.rc' ]"
-  [ ! -e "$STUB/tested.rc" ] && lockwaits "$t" \
-    || { printf '%s' "$rd" >&"$fd"; exec {fd}>&-; wait "$s"; fail "tested() did not wait at <worktree>.ready.lock while the merge held it: $(cat "$STUB/tested.out")"; }
-  printf '%s' "$rd" >&"$fd"; exec {fd}>&-; wait "$s"; wait "$t"
-  [ "$(cat "$STUB/settle.rc")" = 0 ] && [ "$(git -C "$FXWT" show :a.test.sh | tr '\n' ' ')" = "case1 case7 case8 " ] \
-    || fail "settle() did not union-merge c7's case onto main's: $(cat "$STUB/settle.rc" "$STUB/settle.out")"
-  [ "$(jq -cS . "$STUB/seen" 2>/dev/null)" = "$(jq -cS 'del(.tested)' <<<"$rd")" ] \
-    || fail "tested(), waiting at the lock, did not read c7's ready record with only the test pass taken off by the merge: $(cat "$STUB/seen" "$STUB/tested.out" 2>&1)"
-  [ "$(cat "$STUB/tested.rc")" = 0 ] && [ "$(jq -c '[.tested, .tree, .head]' "$FXWT.ready")" = "$(jq -cn --arg t "$(git -C "$FXWT" write-tree)" --arg h "$(git -C "$R" rev-parse main)" '[true, $t, $h]')" ] \
-    || fail "tested()'s pass of the merged change, written once the merge let the lock go, was lost: $(cat "$FXWT.ready" "$STUB/tested.out")"
-}
-
-# The merged test file is run before the card lands, though the card's own lines are the ones that passed: two cases
-# kept side by side may not work together. #7 adds a case; during its tests main adds one too. The merged file holds
-# both and its run fails: #7 goes to its fix, and lands after it with both cases.
-t_mergetestsrun() {
-  setup "[$(issue 7 2026-01-01)]"; for i in 1 2; do echo "$GO" > "$STUB/review.$i"; done; casefile
-  echo "if grep -q '^# The changed tests fail' \"\$STUB/brief\"; then echo fixed >> a.test.sh; else echo case7 >> a.test.sh; fi" > "$STUB/build"
-  # The failed run writes the runner's log naming its file: one that names only the test command is no result (voidrun()).
-  cat >> "$STUB/test-cmd" <<'EOF'
-[ -e "$STUB/moved" ] || { : > "$STUB/moved"; echo main-case >> "$R/a.test.sh"; git -C "$R" commit -qam "main adds a case"; }
-! { grep -qx main-case a.test.sh && grep -qx case7 a.test.sh && ! grep -qx fixed a.test.sh; } || { cp a.test.sh "$STUB/merged"; echo "FAIL a.test.sh: the two cases clash"; printf "%s\n" "== a.test.sh" "-- FAIL a.test.sh" >> "$CONVEYOR_TEST_LOG/run.log"; exit 1; }
-EOF
-  # loop: settle() drops the union merge's pass in its own body, and card() then runs the merged file and sends its failure to the fix: no function shows that order
-  out=$(loop run 2>&1) || fail "run exited non-zero: $out"
-  [ "$(tr '\n' ' ' < "$STUB/merged" 2>/dev/null)" = "case1 main-case case7 " ] \
-    || fail "the merged test file was not run before the card landed: $(st 'select(.step == "test") | "\(.result) \(.reused)"' | tr '\n' ,)"
-  [ "$(st 'select(.issue == 7 and .step == "test" and .before == null) | .result' | tr '\n' ' ')" = "pass fail pass " ] && [ "$(wc -l < "$STUB/sessions")" = 2 ] \
-    && grep -q '^# The changed tests fail' "$STUB/brief" && [ "$(st 'select(.step == "landed") | .issue')" = 7 ] \
-    || fail "the failed run of the merged file did not send #7 to its fix, then land: $(st '"\(.step) \(.result) \(.reason)"' | tr '\n' ,)"
-  [ "$(tr '\n' ' ' < "$R/a.test.sh")" = "case1 main-case case7 fixed " ] || fail "main does not hold both cases and the fix: $(cat "$R/a.test.sh")"
+# Guards the other half of issue 2994: with no merge driver of the engine's, edits to one test file at different
+# places still merge clean, with no fast resolver and no session. Main changes case1 of a.test.sh; c7 adds case7 after
+# case2 (its plain apply fails on that context). settle() fits it three-way: one fit ok threeway line, both edits staged.
+t_mergetestsapart() {
+  setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo case7 >> a.test.sh' a.test.sh $'case1\ncase2'
+  printf '%s\n' main1 case2 > "$R/a.test.sh"; git -C "$R" commit -qam "title 8 (#8)" || fail "#8 could not land"
+  fx_in 'cd "$R" || exit 9; caught="" waitsec=0 behind="[]" parsecheck=""
+    fastfit() { echo fastfit >> "$STUB/sessions"; return 1; }; session() { echo session >> "$STUB/sessions"; return 1; }
+    settle c7 7 "$FXWT" "Build the issue." land "$(issue 7 2026-01-01)"; echo "settle: $?"'
+  [ ! -e "$STUB/sessions" ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = "settle: 0" ] \
+    && [ "$(st 'select(.card == "c7" and .step == "fit") | "\(.result) \(.fitKind)"')" = "ok threeway" ] \
+    || fail "edits to a.test.sh at different places did not merge clean: $(cat "$STUB/sessions" "$T/$CASE/run.out" 2>/dev/null)"
+  [ "$(git -C "$FXWT" show :a.test.sh | tr '\n' ' ')" = "main1 case2 case7 " ] && [ "$(git -C "$FXWT" rev-parse HEAD)" = "$(git -C "$R" rev-parse main)" ] \
+    || fail "the merged test file is not both edits staged on main: $(git -C "$FXWT" show :a.test.sh | tr '\n' ' ')"
 }
 
 # Bug (#1148): a card ready to land while another card has the landing turn landed, and moved main under the batch that

@@ -1,17 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 """The merge of a card's change onto main at its landing claim (settle(), lib/claim.sh, says when it runs and what
-follows each outcome): the move of the staged change onto main, the union merge of its test files (unionfit()), the
-check that a merge changed only its conflicts (inconflicts()) and the git and text work of the fast resolver
-(fastfit()), which calls pylib/fastfit.py in this process, and the give-way of a card a session fits onto main.
-Programs of their own: git, and bash for a change's id (cardpatch() and unionx() of lib/claim.sh, its one source);
+follows each outcome): the move of the staged change onto main, the check that a merge changed only its conflicts
+(inconflicts()) and the git and text work of the fast resolver (fastfit()), which calls pylib/fastfit.py in this
+process, and the give-way of a card a session fits onto main. Each merge reads the merge drivers of the repository's
+own .gitattributes alone: no file, a test file either, is given a merge driver of the engine's (a union merge of two
+cases added at one place left a test file with both, which git calls clean: issue 2994).
+Programs of their own: git, and bash for a change's id (cardpatch() of lib/claim.sh, its one source);
 the judge call stays in claim.sh, between fastprep and fastapply. A merge that leaves a change whose tests did not
 pass takes its test pass off <worktree>.ready under <worktree>.ready.lock (pylib/locks.py), as tested() writes it;
 giveway takes the lock on the card records file it is given, as claim() writes each claim under it. settle() runs
 each call outside that lock: no other call takes it.
 
 Usage: python3 -S -m pylib.claim <cards folder> <command> <arg>...
-  move <worktree> <onto> <old> <test files>        settle()'s move of the staged change onto <onto>; exit below
-  unionfit <worktree> <conflicts> <test files> <id>  unionfit(); exit 0 when it fits, else 1
+  move <worktree> <onto> <old>                     settle()'s move of the staged change onto <onto>; exit below
   inconflicts <worktree> <tree> <conflicts>        inconflicts(); exit 0 when the change is inside them, else 1
   fastprep <worktree> <folder> <onto> <conflicts>  the merge marked diff3 style, its files kept in <folder>, the
                                                    worktree back on <onto>; prints the judge's prompt. Exit 1: none
@@ -20,9 +21,8 @@ Usage: python3 -S -m pylib.claim <cards folder> <command> <arg>...
                                                    <worktree>.ready. Exit 1: it does not fit
   giveway <card> <worktree> <cap> <records file>   giveway() with no kind, under the lock on <records file>. Exit 1:
                                                    it did not give way
-A list (<test files>, <conflicts>) is one name a line. move exits 0 when the patch applied as it is, 3 when a clean
-three-way merge left the same change, 4 when a union merge of its test files fitted it (its test pass taken off
-<worktree>.ready), 5 when conflicts are left
+A list (<conflicts>) is one name a line. move exits 0 when the patch applied as it is, 3 when a clean three-way merge
+left the same change, 5 when conflicts are left
 (stdout: the merge with its markers, a tree, then the files that conflict, one a line; the worktree is on <onto>), 6
 when the change could not be moved onto <onto> and 7 when the merge could not be cleared (stdout: git's words). Exit 2
 on a call this module does not understand, naming the argument.
@@ -33,14 +33,13 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 
 from .. import fastfit, locks
 from . import state as cs
 from .args import DIGITS, Refused, word
 
 ENGINE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # conveyor/: pylib's parent
-MOVED, MERGED, UNION, CONFLICTS, NOMOVE, NOCLEAR = 0, 3, 4, 5, 6, 7
+MOVED, MERGED, CONFLICTS, NOMOVE, NOCLEAR = 0, 3, 5, 6, 7
 DIFF3 = ("merge.conflictStyle=diff3",)
 # A conflict marker that a merge left on an added line.
 MARKER = re.compile(rb"^\+(<{7}|\|{7}|={7}|>{7})( |$)", re.MULTILINE)
@@ -71,7 +70,7 @@ def gone(path):
 
 
 def engine(fn, *args):
-    """What lib/claim.sh's fn (cardpatch(), unionx()) prints for args, run there: a change's id has that one source
+    """What lib/claim.sh's fn (cardpatch()) prints for args, run there: a change's id has that one source
     (diffid(), lib/portable.sh), as the ids the engine keeps (testedhere()) are its. "" when it fails."""
     r = subprocess.run(["bash", "-c", '. "$0/lib/portable.sh" && . "$0/lib/claim.sh" && "$@"', ENGINE, fn, *args],
                        stdin=subprocess.DEVNULL, capture_output=True, check=False)
@@ -81,11 +80,6 @@ def engine(fn, *args):
 def cardpatch(wt):
     """cardpatch() (lib/claim.sh): the id of the change staged at wt."""
     return engine("cardpatch", wt)
-
-
-def unionx(wt, tests):
-    """unionx() (lib/claim.sh): the id of the change staged at wt outside the test files tests (a list of names)."""
-    return engine("unionx", wt, "\n".join(tests))
 
 
 def untested(wt):
@@ -157,36 +151,19 @@ def inconflicts(wt, tree, conflicts):
     return True
 
 
-def unionfit(wt, conflicts, tests, ix):
-    """Test files at landing: <wt>.patch merged three-way onto wt's HEAD keeping both sides of the conflicts of its
-    test files (tests: test files by the pack's tests.patterns, testpaths() in lib/issues.sh, with names plain enough
-    to write as a gitattributes pattern), main's then the card's (git's union merge). It fits when no conflict is left,
-    in a code file either, a change is, and its id outside the test files is ix (unionx() of the change as it was).
-    The worktree is left as the merge left it."""
-    attrs = "".join(f'"/{f}" merge=union\n' for f in conflicts if f in tests)
-    if not attrs:
-        return False
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".attributes", delete=False) as a:
-        a.write(attrs)
-    try:
-        r = git(wt, "apply", "--3way", "--index", wt + ".patch", conf=("core.attributesFile=" + a.name,))
-    finally:
-        os.remove(a.name)
-    return r.returncode == 0 and not ok(wt, "diff", "--cached", "--quiet") and unionx(wt, tests) == ix
-
-
 def words(r):
     """What a failed git call said, for the block reason that settle() writes."""
     print((r.stdout + r.stderr).decode(errors="replace").rstrip("\n"))
 
 
-def move(wt, onto, old, tests):
+def move(wt, onto, old):
     """settle()'s move of the change staged at wt onto onto (the usage gives its exits). The change goes to
     <wt>.patch and old, the commit it was made on, to <wt>.base, which goes once the change is on onto; a list of the
-    fast resolver's from an earlier move (<wt>.fastfit) goes first."""
+    fast resolver's from an earlier move (<wt>.fastfit) goes first. A conflict, in a test file too, is left to the fast
+    resolver or the session that fits the change (exit 5)."""
     patch = wt + ".patch"
     gone(wt + ".fastfit")
-    cid, ix = cardpatch(wt), unionx(wt, tests) if tests else ""
+    cid = cardpatch(wt)
     d = git(wt, "diff", "--cached", "--binary", "--no-renames")
     if d.returncode:
         words(d)
@@ -211,17 +188,10 @@ def move(wt, onto, old, tests):
     if cf and ok(wt, "add", "-A"):
         t = git(wt, "write-tree")
         mt = t.stdout.decode().strip() if t.returncode == 0 else ""
-    for union in (True, False):
-        r = git(wt, "reset", "-q", "--hard", onto)
-        if r.returncode:
-            words(r)
-            return NOCLEAR
-        if not (union and tests and cf):
-            break
-        if unionfit(wt, cf, tests, ix):
-            gone(wt + ".base")
-            untested(wt)
-            return UNION
+    r = git(wt, "reset", "-q", "--hard", onto)
+    if r.returncode:
+        words(r)
+        return NOCLEAR
     print(mt)
     print("\n".join(cf))
     return CONFLICTS
@@ -289,8 +259,7 @@ def code(b):
 
 
 CALLS = {  # each command: its count of arguments, and its call (cards folder, args, mine), which gives the exit code
-    "move": (4, lambda d, a, m: move(m(a[0]), rev(a[1], "onto"), rev(a[2], "old"), lines(a[3]))),
-    "unionfit": (4, lambda d, a, m: code(unionfit(m(a[0]), lines(a[1]), lines(a[2]), a[3]))),
+    "move": (3, lambda d, a, m: move(m(a[0]), rev(a[1], "onto"), rev(a[2], "old"))),
     "inconflicts": (3, lambda d, a, m: code(inconflicts(m(a[0]), rev(a[1], "tree"), lines(a[2])))),
     "fastprep": (4, lambda d, a, m: code(fastprep(m(a[0]), m(a[1]), rev(a[2], "onto"), lines(a[3])))),
     "fastapply": (3, lambda d, a, m: code(fastapply(m(a[0]), m(a[1]), rev(a[2], "tree")))),

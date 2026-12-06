@@ -191,27 +191,8 @@ t_fitrecbinary() {
     || fail "a binary conflict, with no judge call, did not write fit ok session alone: $(fitlines c7) $(cat "$T/$CASE/run.out")"
 }
 
-# Main's test file a.test.sh, one case; c7 adds case7 at its end; main then lands case8 at its end. The two additions
-# conflict in a three-way merge.
-unionsetup() {
-  setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo case7 >> a.test.sh' a.test.sh case1
-  echo case8 >> "$R/a.test.sh"; git -C "$R" commit -qam "title 8 (#8)" || fail "#8 could not land"
-}
-
-# D2. Bug it catches: settle()'s union merge of a test file wrote no fit line, so how often it fits could not be
-# counted. c7's change is fitted onto #8's commit by the union merge (no session); its records hold one fit ok union line.
-t_fitrecunion() {
-  unionsetup
-  fx_in 'cd "$R" || exit 9; caught="" waitsec=0 behind="[]" parsecheck=""
-    session() { echo session >> "$STUB/sessions"; return 1; }
-    settle c7 7 "$FXWT" "Build the issue." land "$(issue 7 2026-01-01)"; echo "settle: $?"'
-  [ ! -e "$STUB/sessions" ] && [ "$(tr '\n' ' ' < "$FXWT/a.test.sh")" = "case1 case8 case7 " ] \
-    || fail "c7 was not fitted onto #8's commit by the union merge: $(cat "$T/$CASE/run.out")"
-  [ "$(fitlines c7)" = "fit ok union," ] || fail "c7's union merge did not write one fit ok union line: $(fitlines c7)"
-}
-
 # Bug it catches: the fast resolver (fastfit()) and the session that fit a change with a conflict wrote no fit line, so
-# how often the judge's conflict call works could not be measured. A non-test file conflicts (no union merge): the fast
+# how often the judge's conflict call works could not be measured. A file conflicts: the fast
 # resolver runs and does not fit (a stand-in: 1), so one fit failed judge line, then the session fits it: fit ok session.
 t_fitrecsession() {
   setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo seven > a.txt' a.txt main
