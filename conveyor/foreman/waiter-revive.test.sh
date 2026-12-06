@@ -4,7 +4,7 @@
 # The Foreman's waiter starts its watchers again when they end while the session lives (waiter.sh --revive).
 # Bug: an engine update ended the waiter and its watchers (a TERM from outside, or a move to the new install whose copy
 # ended), and no watcher ran until the next session event: the Foreman heard no wake for 15 minutes after a release.
-# Each case runs the real waiter.sh from version folders that link to this checkout's conveyor/, with stand-in
+# Each case but longps (a check of gone alone) runs the real waiter.sh from version folders that link to this checkout's conveyor/, with stand-in
 # watchers (CONVEYOR_FOREMAN_WATCHERS) and a stand-in session's process, as the waiter is a process tree no direct
 # call can show: what is checked is the processes it leaves and the lines they write.
 set -uo pipefail
@@ -40,8 +40,10 @@ wpid() { local p; read -r p _ < "$FD/waiter.pid" && printf '%s' "$p"; }
 waiting() { wait_until "ps -o args= -p \"\$(wpid)\" 2>/dev/null | grep -qF '$V/$1/conveyor/foreman/waiter.sh --held'" 2>/dev/null; }
 # gone: no process of the case's version folders runs (no waiter, no restarter), and no stand-in watcher (its line
 # names $T/polls.log; it runs in a process group of its own, so a waiter that ends without stopping it leaves it on).
-# lo[g]: the grep's own line, and the wait's, must not match.
-gone() { wait_until "! p_procs | grep -F '$V/' | grep -q waiter.sh && ! p_procs | grep -q '$T/polls\\.lo[g]'"; }
+# lo[g]: the grep's own line, and the wait's, must not match. The list is read whole into l, and each grep reads a
+# here-string, not a pipe: under pipefail, a grep that ends at its first match breaks the pipe of a long list, and `!`
+# reads that failure as "gone".
+gone() { wait_until "l=\$(p_procs); w=\$(grep -F '$V/' <<<\"\$l\"); ! grep -q waiter.sh <<<\"\$w\" && ! grep -q '$T/polls\\.lo[g]' <<<\"\$l\""; }
 polls() { wc -l < "$T/polls.log"; }
 # endsession: the stand-in session's process ends and is reaped: unreaped, kill -0 still finds it.
 endsession() { kill "$SP"; wait "$SP" 2>/dev/null; }
@@ -109,7 +111,22 @@ t_giveup() {
   kill "$SP"
 }
 
-cases=(update stderr off sessionend giveup)
+# Bug: gone piped the process list into grep -q under pipefail. A waiter or watcher line before more than a pipe
+# buffer of list made grep -q end first, ps died of SIGPIPE, and the `!` read that failure as "gone": off and
+# sessionend passed with a poller left on. A stand-in list (p_procs, the one input gone reads) has the surviving
+# line first and over 1 MB of other version-folder lines after it; gone must fail on each.
+t_longps() {
+  CASE=longps T=$B/longps V=$B/longps/versions SP= # SP: no session process in this case, for fail
+  mkdir -p "$T" && for i in $(seq 20000); do echo "$i 1 bash $V/$OLD/other$i.sh --with-a-long-line-of-args"; done > "$T/list" || exit 1
+  [ "$(wc -c < "$T/list")" -gt 1000000 ] || fail "the stand-in list is not over 1 MB"
+  # surv, not first: wait_run, which runs the stand-in, has a local named first.
+  for surv in "1 1 bash $V/$OLD/conveyor/foreman/waiter.sh --held" "2 1 bash -c echo \$\$ >> $T/polls.log"; do
+    p_procs() { echo "$surv"; cat "$T/list"; }
+    ! WAIT_CEILING=1 gone 2>/dev/null || fail "gone passed while this process ran: $surv"
+  done
+}
+
+cases=(update stderr off sessionend giveup longps)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
