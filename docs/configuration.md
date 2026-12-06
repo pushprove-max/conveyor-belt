@@ -557,8 +557,26 @@ The check of a bug card on main's code follows the same rule. The full suite of 
 
 The setting `test.cardSpine` in `.conveyor/project.json` splits your tests in two tiers. The Card Tier is the list
 of test files in the setting: the tests of your core state and the faults you must never ship. The Release Tier is
-every other test file in the repository. Keep the Card Tier small, so that a card's Test step stays fast. The setting
-is a list of paths, one string for each test file.
+every other test file in the repository. Keep the Card Tier small, so that a card's Test step stays fast.
+
+Use `conveyor.sh tests spine` to see and change the list:
+
+- `conveyor.sh tests spine` shows the list, the median run time of each file, the total time and whether cards run
+  the Spine.
+- `conveyor.sh tests spine add <test file>...` adds files to the list and to `pipelineFiles`. It refuses a path that
+  git does not track, a file that is not yet in a commit of the default branch, or a file that is not a test file by
+  your test patterns, and changes nothing.
+- `conveyor.sh tests spine remove <test file>...` takes files out of the list, and `conveyor.sh tests spine clear`
+  takes out all of them. Each file also leaves `pipelineFiles` when `add` put it there. An entry that was in
+  `pipelineFiles` before `add`, and each folder, stays. The setting `test.spinePipelineFiles` lists the entries that
+  `add` put there. Only the command writes it.
+- After each change, the command asks whether to commit the pack, as `conveyor.sh setup pack-commit` does. Add
+  `--commit yes` or `--commit no` to give the answer at once.
+
+The setting is a list of paths from the repository root, one string for each test file. You can also edit it in
+`.conveyor/project.json`, but then you must also put each file in `pipelineFiles` and commit the file.
+`conveyor.sh doctor` names each file of the list that git does not track, and says when the rule Skip the Test step
+is on.
 
 When the setting lists a file, the Test step of each card runs these files and no others:
 
@@ -582,7 +600,10 @@ These do not change:
 - Run full test suite, Push landed and `release-prep` run every test file of both tiers. The tests that
   `release-prep` runs on its draft of the release notes are also as before.
 
-When the setting lists a file, the card rules and the review also ask for fewer new tests. A core path is a path in
+When the setting lists a file, the card rules and the review also ask for fewer new tests. This applies only when
+the rule Skip the Test step is off, as then the Test step runs the Spine, and `pipelineFiles` names a core path.
+When the rule is on, or `pipelineFiles` is empty, the card rules and the review ask for a test of each changed
+behaviour, as with no Spine. A card that starts after you change the rule follows the new rule. A core path is a path in
 `pipelineFiles`, a file under one, or a path that a glob in `areas` maps to an area rule file that says the path
 keeps core state or an invariant. This holds also when the issue does not name the path.
 
@@ -601,14 +622,33 @@ card rules and the review then ask for a test of each changed behaviour.
 
 Use this setup for a new project, and for a project that moves from a large test suite:
 
-1. Put a small, fast set of test files in `test.cardSpine`: the tests of your core state and of the faults you must
-   never ship. Also put these files in `pipelineFiles`, so a change to them gets the pipeline review.
+1. Put a small, fast set of test files in the Spine with `conveyor.sh tests spine add`: the tests of your core state
+   and of the faults you must never ship. The command also puts them in `pipelineFiles`, so a change to them gets the
+   pipeline review.
 2. Put the test for each other bug in the Release-Tier test file of the behaviour that it is about, not in a Spine
    file and not in a new file for each bug. A card that adds the test still runs it, as the card changes that file.
    Each release runs it with every other test file.
 3. Keep the control rule `rules.nightly` off ([The control record](#the-control-record)). It is off at first. Turn
    it on only when you also want `serve` to run the whole test on main (`test.main`) by itself. While the rule is
    on, `test.mainAt` sets the time of day of its daily run. Without `test.mainAt`, it can run once an hour.
+
+#### Setup's Spine question
+
+When the pack sets no Spine and the project has a test file, setup asks "Run a short list of core tests on each card
+(the Card Spine), and every test at a release?" (yes, no or later). From a shell, answer with `setup --spine
+yes|no|later`.
+
+- On yes, setup proposes a first list. When the record of suite runs has a failure, the list is the 8 fastest test
+  files that failed at least once. Otherwise it is the 8 test files that git changed most often in the last 90 days.
+  The list is shorter when fewer files qualify. Confirm or edit the list, and give each file with `--spine-files
+  <test file>`. Setup writes the list with `conveyor.sh tests spine add`, so the same checks apply. Setup also says
+  if the rule Run the Test step is on, because a card runs the Spine only while that rule is on. Setup does not
+  change the rule.
+- On no or later, setup writes no Spine. After later, `conveyor doctor` shows the line "No Card Spine is set: see
+  tests spine" one time.
+
+Setup does not ask the question when the pack has a Spine or when the project has no test file. Setup asks it again
+on each run until the pack has a Spine.
 
 Setup does not file a test-speed survey or turn on the test rules. The large-suite features (the test cache, the
 flaky list, the suite host, the full test suite and the Tests page) work as before for a project that uses them.
@@ -1240,8 +1280,9 @@ An entry has `run` or `size`, not both.
 
 `lint.policy` is a list of git pathspecs of the files that are lint policy, for example the config files of your
 linters. The `lint` field itself is always lint policy. With the rule Lint check on, a card that changes lint policy
-stops for your yes after its review ([Lint](cards.md#lint)). Conveyor reads `lint.policy` from the pack of your main
-checkout, not from the card's change.
+stops for your yes after its review. It does not stop when its issue names that file, or when you landed its branch
+with `conveyor.sh land-branch <branch> --lint-policy yes` ([Lint](cards.md#lint)). Conveyor reads `lint.policy` from
+the pack of your main checkout, not from the card's change.
 
 Git matches the pathspecs. A `*` also matches a `/`, and `:(exclude)<pathspec>` leaves files out.
 
@@ -1563,7 +1604,11 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   (`release-prep`) and in `conveyor.sh full-test` (**Run full test suite** on the Board), and `conveyor.sh main-test`
   still runs it when you call it. When it is on, the loop runs it on the pack's schedule: once a day after
   `test.mainAt`, or at most once an hour without it. `conveyor.sh control rules nightly=on|off` sets it, as does
-  **Nightly whole-suite test** on the Rules tab,
+  **Nightly whole-suite test** on the Rules tab. While the pack sets `test.main` and the rule is off,
+  `conveyor.sh doctor` prints the note "test.main is set, but the nightly run is off (rules.nightly): the whole test
+  on main runs only when you start it", and the Tests page shows it as a chip. The first loop start in a project
+  whose control record has no `rules.nightly` also puts one line in **Needs you**, with the command that turns the rule
+  on. The record then keeps `nightlyAsked: true`, so the line shows one time. None of these notices starts a run,
 - `rules.harmbatch`: whether the loop files harm batch cards. It is off at first, and a control record with no
   `rules.harmbatch` reads as off. When it is on, the loop files one harm batch card for each area of the self-heals
   list that has parked `harm` or `cleanup` entries and no open harm batch card. A parked entry went on the list in

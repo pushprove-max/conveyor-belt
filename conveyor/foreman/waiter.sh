@@ -58,15 +58,25 @@
 # one WATCHER DOWN wake and ends (the Stop hook's waiter delivers it at once; a held one leaves it in pending for the
 # next stop): the next hook of the session starts a
 # waiter again through the shim, which installs the project's commit again.
+# --revive starts the watchers again when they end while the session lives, by no off and no end of the session: a
+# waiter ended by a TERM from outside (onterm; at an engine update the hook it runs in can be ended so), one that moves
+# to a new install (its new copy may end before it runs them), one whose install is gone with no delivery, or one whose
+# hook's stderr takes no wake (Claude Code's /restart: the session's process lives, its old hook is not read). Such a
+# waiter starts it (reviver) in a process group of its own, out of waiter.lock. Every CONVEYOR_FOREMAN_REVIVE s (30)
+# it looks: it ends when the session's process has ended, when the session is no Foreman (off, a claim by another
+# session), or when a waiter holds waiter.lock (a stop or a claim that took over, the moved one's); else it runs
+# `waiter.sh --check` of the newest version folder under versions/ (by the folder's time; this copy when there is
+# none), which starts a waiter that listens until the next stop. After 10 tries with none running it writes one
+# `ended:` line to waiter.log, which waiter_state (lib.sh) shows as down with that reason.
 # For tests: CONVEYOR_FOREMAN_WATCHERS (the watchers, one command line each, in place of the four),
 # CONVEYOR_FOREMAN_RENEW (seconds, 82800), CONVEYOR_FOREMAN_LOOK (seconds between two reads of the commit, 60),
 # CONVEYOR_FOREMAN_PAUSE (seconds before a watcher that exited is started again, 5),
-# CONVEYOR_FOREMAN_SESSION_PID (the session's process).
+# CONVEYOR_FOREMAN_SESSION_PID (the session's process), CONVEYOR_FOREMAN_REVIVE (seconds between two looks of --revive, 30).
 set -u
 MODE=${1:-}
 [ -n "$MODE" ] || [ "${CONVEYOR_WAITER_START:-}" != 1 ] || MODE=--start
 unset CONVEYOR_WAITER_START
-case $MODE in '' | --check | --held | --start) ;; *) echo "usage: waiter.sh [--check | --held | --start]" >&2; exit 2 ;; esac
+case $MODE in '' | --check | --held | --start | --revive) ;; *) echo "usage: waiter.sh [--check | --held | --start | --revive]" >&2; exit 2 ;; esac
 IN=$(cat)
 SID=$(jq -r '.session_id // empty | strings' <<<"$IN" 2>/dev/null)
 # AFTER: true when this stop follows a stop another hook refused, false when it follows none; empty when the input does
@@ -79,7 +89,7 @@ SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/waiter.sh
 # start, not at a relay: the install can be removed while the waiter runs, and its WATCHER DOWN wake must still go.
 # exec 7>&- first in the $(...) subshell: a --held waiter holds waiter.lock on fd 7, and neither the subshell nor the
 # read may hold it on past a TERM to the waiter (the next hook would find the lock held and start no waiter).
-[ "$MODE" = --check ] || { IDLETEXT=$(exec 7>&- 2>/dev/null; exec bash "$FHERE/idle-fresh.sh" --text) && [ -n "$IDLETEXT" ]; } || exit 0
+[ "$MODE" = --check ] || [ "$MODE" = --revive ] || { IDLETEXT=$(exec 7>&- 2>/dev/null; exec bash "$FHERE/idle-fresh.sh" --text) && [ -n "$IDLETEXT" ]; } || exit 0
 # The session's own SessionStart hook (foreman.sh start), which runs beside this one, may mark it the Foreman or claim
 # it again (the launcher's session, a resume or fork that adopts the mark, a /clear in the Foreman's process, a new
 # session in the main checkout), and a claim by the session replaces its waiter with one that cannot wake it
@@ -108,6 +118,29 @@ moved() {
 }
 LOG=$FD/waiter.log
 log() { printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$" "$*" >> "$LOG"; } 2>/dev/null
+# newest: the waiter.sh of the newest version folder under VERSIONS (by the folder's time), else this copy.
+newest() {
+  local d n=''
+  for d in "$VERSIONS"/*/conveyor/foreman/waiter.sh; do
+    [[ ${d#"$VERSIONS"/} =~ ^[0-9a-f]{40}/ ]] || continue
+    [ -z "$n" ] || [ "${d%/conveyor/foreman/waiter.sh}" -nt "${n%/conveyor/foreman/waiter.sh}" ] && n=$d
+  done
+  printf '%s' "${n:-$SELF}"
+}
+# --revive (see the top): the tries to start the watchers again, 10 at most, each after CONVEYOR_FOREMAN_REVIVE s.
+if [ "$MODE" = --revive ]; then
+  for n in $(seq 0 10); do
+    sleep "${CONVEYOR_FOREMAN_REVIVE:-30}"
+    kill -0 "$CONVEYOR_FOREMAN_SESSION_PID" 2>/dev/null && foreman "$SID" || exit 0
+    [ -e "$FD/waiter.lock" ] && ! flock -n "$FD/waiter.lock" true 2>/dev/null && exit 0
+    [ "$n" -lt 10 ] || break
+    v=$(newest)
+    log "the watchers ended while the session lives: starts them again from ${v%/conveyor/foreman/waiter.sh} (try $((n + 1)) of 10)"
+    bash "$v" --check <<<"$IN" > /dev/null 2>&1
+  done
+  log "ended: its watchers ended while the session lived, and 10 tries ${CONVEYOR_FOREMAN_REVIVE:-30} s apart to start them again from the newest version folder kept none running"
+  exit 0
+fi
 # --check while a waiter holds waiter.lock and its session's process lives (or waiter.pid names none) has nothing to
 # do, as below: it ends here, before the walk up the processes, which only a hook that starts a waiter or takes one
 # over needs. Each prompt and tool call of the session runs it, so this is the common case.
@@ -214,6 +247,14 @@ handoff() {
   else log "the waiter $p that listens until the next stop is not its own process group: its group is ${g:-gone}"; fi
   why="$why; the waiter $p listens until the next stop"
 }
+# reviver: starts `waiter.sh --revive` (see the top) in a process group of its own, fd 7 and 9 closed (it holds no
+# waiter.lock and no claim.lock), its output nowhere, from this copy, or the newest one when this install is gone. The
+# signals onterm and deliver trap are set back first, as in handoff.
+reviver() {
+  local s=$SELF
+  [ -f "$s" ] || s=$(newest)
+  (trap - TERM HUP INT PIPE EXIT; p_execsid bash "$s" --revive <<<"$(jq -cn --arg s "$SID" '{session_id: $s}')" > /dev/null 2>&1 7>&- 9>&-) &
+}
 if [ "$MODE" = --check ]; then
   foreman "$SID" || exit 0
   why='nothing held waiter.lock'; [ -z "${osp:-}" ] || why="the waiter of the ended process $osp held waiter.lock"
@@ -259,7 +300,7 @@ deliver() {
   [[ ${t##*$'\n'} =~ ^[0-9]+$ ]] && PENDING_DROPPED=$((PENDING_DROPPED + ${t##*$'\n'}))
   local text; text=$(pending_run "$ACK" "$(sed '$d' <<<"$t")") || return 1
   trap '' TERM HUP INT PIPE
-  printf '%s\n' "$text" >&2 || { why="its hook's stderr takes no wake (the session no longer reads it); the wake waits in pending for the next hook's waiter"; stop_all; exit 0; }
+  printf '%s\n' "$text" >&2 || { why="its hook's stderr takes no wake (the session no longer reads it); the wake waits in pending for the next hook's waiter"; stop_all; reviver; exit 0; }
   trap - PIPE
   live
   printf '%s\n' "$text" > "$FD/last-wake.txt"
@@ -282,7 +323,7 @@ live() {
   why="the session's process $CONVEYOR_FOREMAN_SESSION_PID has ended"; stop_all; exit 0
 }
 onterm() {
-  kill "${sp:-}" 2>/dev/null; why="it was stopped (a claim, a stop that took over, or the end of its hook)"; stop_all; exit 0
+  kill "${sp:-}" 2>/dev/null; why="it was stopped (a claim, a stop that took over, or the end of its hook)"; stop_all; reviver; exit 0
 }
 trap onterm TERM HUP INT
 # The wakes relayed before (<wake>.sent-<session>.<session's process>, deliver, at the stop sent-stop names): a stop of
@@ -340,7 +381,7 @@ while :; do
   # The install moved: the watchers stop, and the waiter of the new install takes this one's place (its exec 7>>
   # closes this waiter.lock, so its flock takes it; a held one keeps its fd 7), with this one's renew time.
   if new=$(moved); then
-    stop_all; log "moves to the install $new"; trap - EXIT
+    stop_all; log "moves to the install $new"; trap - EXIT; reviver
     CONVEYOR_FOREMAN_END=$end CONVEYOR_FOREMAN_STOP=$KEY exec bash "$VERSIONS/$new/conveyor/foreman/waiter.sh" $MODE <<<"$(jq -cn --arg s "$SID" '{session_id: $s}')"
   fi
   # The install it runs from is gone, with no other to move to: its watchers cannot be started again from it, so it
@@ -349,7 +390,7 @@ while :; do
     echo "WATCHER DOWN: the Conveyor install $VERSIONS/$FROM the Foreman's waiter ran from is gone, and the project's commit is not installed; the watchers stopped. The next hook of this session starts them again; if no wake comes after it, run /conveyor-belt:setup in $CONVEYOR_MAIN" | pending_put
     log "its install $FROM is gone"
     if [ "$MODE" != --held ] && deliver; then why="$why (its install $FROM is gone)"; stop_all; exit 2; fi
-    why="its install $FROM is gone; the wake waits in pending for the next stop"; stop_all; exit 0
+    why="its install $FROM is gone; the wake waits in pending for the next stop"; stop_all; reviver; exit 0
   fi
   for w in "${!PID[@]}"; do
     # The watcher `wait -n` named, and each other one whose process is gone: one that exited while this loop did not

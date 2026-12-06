@@ -4,18 +4,25 @@ issue 2685): its verdict on an idle snapshot, a busy one, one with each problem 
 (watch_jq.py), and one with each thing the rule reads as not idle, each verdict the one jq gave by the rule's `def
 idle` (`jq -e`). Bug it catches: a port that reads jq's rule by Python's truth (1 == True, [] as false), stops on no
 value where jq does not, or reads a value other than the last. Run by conveyor/unit/unit.sh when idle.py or the
-watcher's PROBLEMS changes: PYTHONPATH=conveyor python3 -S -m unittest."""
+watcher's PROBLEMS changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone, as the Test step runs it: python3
+conveyor/pylib/tests/foreman/test_idle.py."""
 # unit: conveyor/pylib/foreman/watch_jq.py
 import calendar
+import importlib
 import json
 import os
 import re
 import subprocess
+import sys
 import unittest
 
-from pylib.foreman import idle, watch_jq, watch_record
-
 CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
+# Run alone with `python3 <file>` the file has no PYTHONPATH: put conveyor/ on the path itself.
+if CODE not in sys.path:
+    sys.path.insert(0, CODE)
+idle = importlib.import_module("pylib.foreman.idle")
+watch_jq = importlib.import_module("pylib.foreman.watch_jq")
+watch_record = importlib.import_module("pylib.foreman.watch_record")
 KINDS = f"{CODE}/../.claude/scripts/dashboard_needs.json"
 IDLE = '{"belt": [], "queue": {"next": []}, "recordsNewer": false, "controlNewer": false}'
 # (name, snapshot text): each way the rule reads a snapshot, idle or not.
@@ -108,6 +115,7 @@ PROBLEM = (
     ("tests:7\t", snap(mainTest={"issue": 7, "cases": ["a"]})),
     ("engines:abc\t", snap(needsYou={"engine": {"commit": "abc", "reason": "r"}})),
     ("testRules\t", snap(needsYou={"testRules": {"matched": 5, "cap": 3}})),
+    (f"nightly:{T}\t", snap(needsYou={"nightly": {"title": "t", "reason": "r", "since": T, "time": T}})),
     ("prices:m\t", snap(needsYou={"prices": {"models": ["m"]}})),
     ("unserved:x\t", snap(queue={"next": [], "unserved": [{"kind": "x", "count": 1}]})),
     ("pipeline:7\t", snap(needsYou={"pipeline": [{"issue": 7, "title": "t"}]})),

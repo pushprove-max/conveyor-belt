@@ -61,6 +61,9 @@ case $f in
   *.py)
     args=()
     for c in "${want[@]}"; do args+=(-k "*.$c"); done
+    # The engine's Python tests import pylib from conveyor/: a file run alone has no such path of its own, as
+    # conveyor/unit/unit.sh gives it (PYTHONPATH). Without it 17 unit files failed on their import in a Test step.
+    PYTHONPATH="$PWD/conveyor${PYTHONPATH:+:$PYTHONPATH}"; export PYTHONPATH
     cmd=(python3 "$f" "${args[@]}") ;;
   *.sh)
     if [ ${#want[@]} != 0 ]; then CONVEYOR_SHELL_TEST_CASE=$(IFS=,; echo "${want[*]}"); export CONVEYOR_SHELL_TEST_CASE; fi

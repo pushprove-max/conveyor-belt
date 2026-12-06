@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 90
+# The Foreman's waiter starts its watchers again when they end while the session lives (waiter.sh --revive).
+# Bug: an engine update ended the waiter and its watchers (a TERM from outside, or a move to the new install whose copy
+# ended), and no watcher ran until the next session event: the Foreman heard no wake for 15 minutes after a release.
+# Each case but longps (a check of gone alone) runs the real waiter.sh from version folders that link to this checkout's conveyor/, with stand-in
+# watchers (CONVEYOR_FOREMAN_WATCHERS) and a stand-in session's process, as the waiter is a process tree no direct
+# call can show: what is checked is the processes it leaves and the lines they write.
+set -uo pipefail
+SRC=$(cd "$(dirname "$0")" && pwd -P)
+ROOT=$(cd "$SRC/../.." && pwd -P)
+. "$SRC/../lib/portable.sh"; p_tools # GNU touch -d, as on macOS from Homebrew
+. "$SRC/../tests/wait.sh"
+B=$(mktemp -d) || exit 1
+trap 'rm -rf "$B"' EXIT
+cd "$B" || exit 1
+unset CONVEYOR_FOREMAN_ASK CONVEYOR_FOREMAN_LAUNCH CONVEYOR_MAIN CLAUDE_PROJECT_DIR CONVEYOR_FOREMAN_DOWN CONVEYOR_FOREMAN_END CONVEYOR_FOREMAN_STOP CONVEYOR_FOREMAN_WATCHERS CONVEYOR_FOREMAN_SESSION_PID
+OLD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa NEW=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+# fixture <case>: a Foreman of its own in $B/<case> (T), its folder FD, no session marked (CONVEYOR_FOREMAN=1, as the
+# launcher's); two version folders, OLD and the newer NEW; a stand-in session's process SP; the stand-in watcher W,
+# which writes a poll line to polls.log every 0.2 s until it is stopped. A held waiter is started from OLD.
+fixture() {
+  CASE=$1 T=$B/$1
+  export XDG_DATA_HOME=$T/data HOME=$T/home CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_FOREMAN_LOOK=1 CONVEYOR_FOREMAN_PAUSE=0.2 CONVEYOR_FOREMAN_REVIVE=0.3
+  FD=$CONVEYOR_FOREMAN_DIR V=$XDG_DATA_HOME/conveyor/versions
+  mkdir -p "$HOME" "$FD" "$V/$OLD" "$V/$NEW" && ln -s "$ROOT/conveyor" "$V/$OLD/conveyor" && ln -s "$ROOT/conveyor" "$V/$NEW/conveyor" || exit 1
+  touch -d '1 hour ago' "$V/$OLD" || exit 1
+  sleep 600 & SP=$! # sleep: the stand-in for the session's process, ended with the case
+  export CONVEYOR_FOREMAN_SESSION_PID=$SP
+  W="while :; do echo \$\$ >> $T/polls.log; sleep 0.2; done" # sleep: the stand-in watcher's wait between two polls
+  # Session s1: off stops a waiter of another session than its own empty one (common_claim.py _waiter_end).
+  echo '{"session_id":"s1"}' | CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" --check > /dev/null 2>&1
+  H=$(wpid); waiting "$OLD" || fail "the hook started no waiter from $OLD: $(cat "$FD/waiter.log")"
+  wait_until "[ -s $T/polls.log ]" || fail "the waiter's watcher wrote no poll line"
+}
+fail() { echo "FAIL [$CASE]: $*" >&2; kill "$SP" 2>/dev/null; exit 1; }
+wpid() { local p; read -r p _ < "$FD/waiter.pid" && printf '%s' "$p"; }
+# waiting <commit>: the pid waiter.pid names is a held waiter that runs from that version folder.
+waiting() { wait_until "ps -o args= -p \"\$(wpid)\" 2>/dev/null | grep -qF '$V/$1/conveyor/foreman/waiter.sh --held'" 2>/dev/null; }
+# gone: no process of the case's version folders runs (no waiter, no restarter), and no stand-in watcher (its line
+# names $T/polls.log; it runs in a process group of its own, so a waiter that ends without stopping it leaves it on).
+# lo[g]: the grep's own line, and the wait's, must not match. The list is read whole into l, and each grep reads a
+# here-string, not a pipe: under pipefail, a grep that ends at its first match breaks the pipe of a long list, and `!`
+# reads that failure as "gone".
+gone() { wait_until "l=\$(p_procs); w=\$(grep -F '$V/' <<<\"\$l\"); ! grep -q waiter.sh <<<\"\$w\" && ! grep -q '$T/polls\\.lo[g]' <<<\"\$l\""; }
+polls() { wc -l < "$T/polls.log"; }
+# endsession: the stand-in session's process ends and is reaped: unreaped, kill -0 still finds it.
+endsession() { kill "$SP"; wait "$SP" 2>/dev/null; }
+
+# D1: the watchers end while the session lives (a TERM from outside, as at an engine update): a waiter is started
+# again from the newest version folder, and the poll log goes on.
+t_update() {
+  fixture update
+  kill -TERM "$H"
+  wait_until "! kill -0 $H 2>/dev/null" || fail "the waiter $H did not end on TERM"
+  n=$(polls)
+  waiting "$NEW" || fail "no waiter runs from the newest version folder $NEW after the TERM: $(cat "$FD/waiter.log")"
+  wait_until "grep -q 'started from $NEW, listening until the next stop' $FD/waiter.log" || fail "the log has no start from $NEW: $(cat "$FD/waiter.log")"
+  wait_until "[ \$(polls) -gt $n ]" || fail "the poll log stopped at $n lines after the restart"
+  endsession; gone || fail "a waiter still runs after the session's process ended"
+}
+
+# D1: a stop's waiter whose stderr has no reader (Claude Code's /restart: the session's process lives, its old hook is
+# not read) cannot relay a wake and ends: a waiter is started again from the newest version folder, the wake kept.
+# Bug: that way out stopped the watchers and started nothing, the Foreman deaf until the next session event.
+t_stderr() {
+  fixture stderr
+  # The second watcher puts one wake, once, and exits, so the stop's waiter relays it.
+  P="[ -e $T/put ] && exec sleep 600; touch $T/put; mkdir -p $FD/pending && echo 'a test wake' > $FD/pending/.t && mv $FD/pending/.t $FD/pending/20261206T000000Z-1-t.wake" # sleep: once it put its wake, the watcher waits to be stopped
+  echo '{"session_id":"s1","stop_hook_active":false}' | CONVEYOR_FOREMAN_WATCHERS="$W"$'\n'"$P" bash "$V/$OLD/conveyor/foreman/waiter.sh" > /dev/null 2> >(exit 0) &
+  S=$!
+  wait_until "grep -q 'stderr takes no wake' $FD/waiter.log" || fail "the stop's waiter did not end on its stderr: $(cat "$FD/waiter.log")"
+  wait_until "! kill -0 $S 2>/dev/null" || fail "the stop's waiter $S did not end"
+  n=$(polls)
+  waiting "$NEW" || fail "no waiter runs from the newest version folder $NEW after the stop's waiter ended: $(cat "$FD/waiter.log")"
+  wait_until "[ \$(polls) -gt $n ]" || fail "the poll log stopped at $n lines after the restart"
+  [ -f "$FD/pending/20261206T000000Z-1-t.wake" ] || fail "the wake the stop's waiter could not relay is not in pending"
+  endsession; gone || fail "a waiter still runs after the session's process ended"
+}
+
+# D2: the Foreman's own stop (the real `foreman.sh off`) ends the watchers with no restart.
+t_off() {
+  fixture off
+  bash "$V/$OLD/conveyor/foreman/foreman.sh" off < /dev/null > "$T/off.out" 2>&1 || fail "off failed: $(cat "$T/off.out")"
+  wait_until "! kill -0 $H 2>/dev/null" || fail "off left the waiter $H running: $(cat "$T/off.out")"
+  gone || fail "a waiter or a restarter still runs after off: $(cat "$FD/waiter.log")"
+  ! grep -q 'starts them again' "$FD/waiter.log" || fail "the watchers were started again after off: $(cat "$FD/waiter.log")"
+  kill "$SP"
+}
+
+# D2: the end of the session ends the watchers for good, also when the waiter gets a TERM with it (its hook ended).
+t_sessionend() {
+  fixture sessionend
+  endsession; kill -TERM "$H"
+  gone || fail "a waiter or a restarter still runs after the session's process ended: $(cat "$FD/waiter.log")"
+  ! grep -q 'starts them again' "$FD/waiter.log" || fail "the watchers were started again after the session ended: $(cat "$FD/waiter.log")"
+}
+
+# D1: a newest version whose waiter never runs is tried 10 times, no more, then one line in waiter.log says so.
+# Bug it catches: tries with no end, or an end that leaves no reason for /units and foreman status.
+t_giveup() {
+  fixture giveup
+  rm "$V/$NEW/conveyor" && mkdir -p "$V/$NEW/conveyor/foreman" || fail "no stand-in version folder"
+  printf '#!/usr/bin/env bash\necho try >> %q\n' "$T/tries" > "$V/$NEW/conveyor/foreman/waiter.sh" # a waiter that starts none
+  kill -TERM "$H"
+  wait_until "tail -n 1 $FD/waiter.log | grep -q 'ended: its watchers ended while the session lived, and 10 tries'" \
+    || fail "no give-up line ends waiter.log: $(cat "$FD/waiter.log")"
+  gone || fail "the restarter still runs after its 10 tries"
+  [ "$(wc -l < "$T/tries")" = 10 ] || fail "the newest version was tried $(wc -l < "$T/tries") times, not 10"
+  kill "$SP"
+}
+
+# Bug: gone piped the process list into grep -q under pipefail. A waiter or watcher line before more than a pipe
+# buffer of list made grep -q end first, ps died of SIGPIPE, and the `!` read that failure as "gone": off and
+# sessionend passed with a poller left on. A stand-in list (p_procs, the one input gone reads) has the surviving
+# line first and over 1 MB of other version-folder lines after it; gone must fail on each.
+t_longps() {
+  CASE=longps T=$B/longps V=$B/longps/versions SP= # SP: no session process in this case, for fail
+  mkdir -p "$T" && for i in $(seq 20000); do echo "$i 1 bash $V/$OLD/other$i.sh --with-a-long-line-of-args"; done > "$T/list" || exit 1
+  [ "$(wc -c < "$T/list")" -gt 1000000 ] || fail "the stand-in list is not over 1 MB"
+  # surv, not first: wait_run, which runs the stand-in, has a local named first.
+  for surv in "1 1 bash $V/$OLD/conveyor/foreman/waiter.sh --held" "2 1 bash -c echo \$\$ >> $T/polls.log"; do
+    p_procs() { echo "$surv"; cat "$T/list"; }
+    ! WAIT_CEILING=1 gone 2>/dev/null || fail "gone passed while this process ran: $surv"
+  done
+}
+
+cases=(update stderr off sessionend giveup longps)
+# The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
+SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
+for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
+read -ra cases <<<"$SEL"
+for c in "${cases[@]}"; do (t_"$c" && : > "$B/$c.passed") > "$B/$c.out" 2>&1 & done
+wait
+. "$SRC/tests/casesreport-helper.sh"
+casesreport "$B" '' "${cases[@]}" || exit 1
+echo "ok [waiter-revive]"

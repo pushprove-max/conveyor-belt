@@ -113,9 +113,12 @@ laneheld() { # <branch> <tip>
 # healsfixlandok(), lib/healsfix.sh: comment and doc text that passed its proof, checks and judge), the card runs its
 # lint gate (a finding blocks it, with no fix session: lintgate(), lib/lint.sh) and lands with no review session and no Test step (LANDHEALSFIX, read by cardreview(), lib/card.sh, and
 # cardtest(), lib/cardland.sh); a retry of such a card is reviewed as any land-branch card is.
-landbranch() { # <branch> [heals-fix]
-  local br=$1 tip n s title c end m
-  local LANDHEALSFIX=''
+# With lint-yes (`--lint-policy yes`), the caller's yes to the lint policy files (lintpolicy(), lib/lint.sh) that the
+# branch's change, merged with main, changes at the call: LANDLINTYES, those paths one a line, read by lintcalled(), so
+# the card does not stop for them in any round. A file a fix round adds to them still stops; a retry of the card has no yes.
+landbranch() { # <branch> [heals-fix | lint-yes]
+  local br=$1 tip n s title c end m d pl
+  local LANDHEALSFIX='' LANDLINTYES=''
   # shellcheck disable=SC2034 # LANDHEALSFIX: read by card()'s steps, which run in this function's scope
   [ "${2:-}" != heals-fix ] || LANDHEALSFIX=1
   # A branch name only: revision syntax (fast-lane~0, @{-1}) names no branch.
@@ -130,6 +133,14 @@ landbranch() { # <branch> [heals-fix]
   end=$(git merge-tree --write-tree "$m" "$tip") \
     || { echo "conveyor: branch $br does not merge into main as it stands; rebase it on main first. Nothing recorded: $(tail -n +2 <<<"$end" | head -c 600)" >&2; return 1; }
   [ "$(head -n 1 <<<"$end")" != "$(git rev-parse "$m^{tree}")" ] || { echo "conveyor: nothing to land: branch $br holds no change against main"; return 0; }
+  # The policy files are read from an index of that merged tree, as the card's worktree stages it.
+  if [ "${2:-}" = lint-yes ]; then
+    # shellcheck disable=SC2034 # LANDLINTYES: read by card()'s steps, which run in this function's scope
+    d=$(mktemp -d) && GIT_INDEX_FILE=$d/index git -C "$MAIN" read-tree "$(head -n 1 <<<"$end")" && packget lint pl \
+      && LANDLINTYES=$(GIT_INDEX_FILE=$d/index lintpolicy "$MAIN" "$m" "$pl") && LANDLINTYES=$(tail -n +2 <<<"$LANDLINTYES") \
+      || { [ -z "$d" ] || rm -rf "$d"; echo "conveyor: the lint policy files that branch $br changes could not be read; nothing recorded" >&2; return 1; }
+    rm -rf "$d"
+  fi
   n=0; s=''; ! [[ $br =~ ^c[0-9]{8}T[0-9]{6}-"$CTAG"-([1-9][0-9]{0,8})$ ]] || n=${BASH_REMATCH[1]}
   # A branch named as the card id of a split's slice with no GitHub issue (an entry splitcards() made, lib/slices.sh)
   # lands as that slice (slicetake()).

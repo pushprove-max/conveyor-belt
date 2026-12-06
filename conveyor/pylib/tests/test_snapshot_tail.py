@@ -428,6 +428,25 @@ FULL: dict[str, Any] = {"landed": [{"card": "a", "usd": 1.5, "estimate": True}, 
 LK = [{"issue": 7, "title": "t"}, {"issue": 0, "title": "lane"}, {"issue": 9, "title": "none"}]
 
 
+class Nightly(unittest.TestCase):
+    def test_nightly_notice(self):
+        """Bug caught: the Tests page's chip (tests.nightlyOff) shown with the rule nightly on or with no test.main, or
+        missing with both; or the loop start's note (needsYou.nightly) kept once the rule is on."""
+        w, note = "the words", {"at": T, "reason": "r"}
+
+        def tests(pack, ctl):
+            r = {"tests": {"files": []}, "control": ctl}
+            snaptail.nightlyin(F("", pack=pack, o={"nightlyoff": w}), r)  # it reads no state folder
+            return r["tests"].get("nightlyOff")
+        off = {"rules": {"nightly": False}, "nightlyNote": note}
+        self.assertEqual([tests({"test.main": "make test"}, off), tests({"test.main": "make test"}, {"rules": {"nightly": True}}),
+                          tests({}, off)], [w, None, None])
+        nightly = importlib.import_module("pylib.snapshot.snapneeds").nightly
+        self.assertEqual([nightly(mock.Mock(ctl=off)), nightly(mock.Mock(ctl={"rules": {"nightly": True}, "nightlyNote": note})),
+                          nightly(mock.Mock(ctl={"rules": {}}))],
+                         [{"title": "The nightly run is off", "reason": "r", "since": T, "time": T}, None, None])
+
+
 class Cuts(unittest.TestCase):
     def test_cuts(self):
         """Bug caught: the Python snapshot prints the lists whole, or cuts them otherwise: landed keeps a card still on

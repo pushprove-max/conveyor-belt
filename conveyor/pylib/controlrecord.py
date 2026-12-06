@@ -187,6 +187,8 @@ class ControlRecord(Shape):
     onboarded: Onboarded | None = ABSENT
     picks: dict[str, SeatPromoted | GroupPick] = ABSENT
     pickBack: PickBack | None = ABSENT
+    nightlyAsked: bool | None = ABSENT
+    nightlyNote: PickBack | None = ABSENT  # the same {at, reason} as pickBack
     testsFrom: str | None = ABSENT
     suiteAtOnce: float = ABSENT
     suiteMode: Literal["serial", "parallel"] = ABSENT

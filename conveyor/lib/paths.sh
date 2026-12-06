@@ -554,7 +554,38 @@ fuparent() { # <issue json>
 # inherit() and parentbrief(), each in a subshell of it, take that read (SLICEJ, "" when it failed) and read no other.
 sliceget() { # <parent number>
   if [ "${SLICEP:-}" = "$1" ]; then [ -n "${SLICEJ:-}" ] && printf '%s\n' "$SLICEJ"; return; fi
-  local v c a; wassplit "$1" && v=$(ghissue "$1" fresh 2>/dev/null) && v=$(relbody "$1" "$v" 2>/dev/null) && jq -e '.title | strings' <<<"$v" >/dev/null 2>&1 && c=$(ctl) \
+  wassplit "$1" && ownedget "$1"
+}
+# The issue <n> a review follow-up follows, read as sliceget() reads a part's parent (ownedget()), and only when the
+# records show that a card of #<n> filed the follow-up (wasfiled()): its opening line is only a claim. Fails otherwise.
+# lintcalled() (lib/lint.sh) reads it.
+fuget() { # <parent number> <follow-up issue number, 0 for a card with no issue> <follow-up card>
+  wasfiled "$@" && ownedget "$1"
+}
+# 0 when a card of #<n> filed the follow-up: its GitHub issue <number> is on a filed line of #<n> (followups, written by
+# cardland()), in the card records, a retried card's or the ended list, or on the filed line of a card with no issue
+# whose entry in TACARDS names #<n> as its parent (tcparent(), lib/testaction.sh: a split part files its follow-ups
+# under issue 0, and followups() names #<n> in their bodies); a card with no issue (<number> 0) is the card
+# whose entry in TACARDS names #<n> as the parent of a review follow-up (tcadd(), lib/testaction.sh). 1 otherwise.
+wasfiled() { # <parent number> <follow-up issue number> <follow-up card>
+  local c
+  if [ "$2" != 0 ]; then
+    { endedrecs && stdb ask issue retried "$1" -- issue cards "$1"; } 2>/dev/null | jq -Rne --argjson n "$1" --argjson f "$2" \
+      'any(inputs | fromjson? | objects | select(.issue == $n and (.followups | type) == "array"); any(.followups[]; . == $f))' >/dev/null 2>&1 && return 0
+    # Bug (review E4): a split part with no issue records its filed line under issue 0, so the search above missed it.
+    for c in $({ endedrecs && stdb ask issue cards 0; } 2>/dev/null | jq -Rnr --argjson f "$2" \
+      'inputs | fromjson? | objects | select(.issue == 0 and (.followups | type) == "array" and any(.followups[]; . == $f)) | .card | strings' 2>/dev/null | sort -u); do
+      [ "$(tcparent "$c")" != "$1" ] || return 0
+    done
+    return 1
+  else
+    [ -n "${3:-}" ] && jq -e --arg c "$3" --argjson p "$1" \
+      'any(.cards[]? | objects | select(.card == $c); .parent == $p and (.label // "" | strings | startswith("Review follow-up of")))' "$TACARDS" >/dev/null 2>&1
+  fi
+}
+# Issue <n> as the owner approved its text (sliceget(), above, says how): fails when it cannot be read or is refused.
+ownedget() { # <issue number>
+  local v c a; v=$(ghissue "$1" fresh 2>/dev/null) && v=$(relbody "$1" "$v" 2>/dev/null) && jq -e '.title | strings' <<<"$v" >/dev/null 2>&1 && c=$(ctl) \
     && { jq -e --arg k "$1" '.released[$k] | objects | .sum | strings' <<<"$c" >/dev/null 2>&1 \
       || { a=$(relissue "$1" 2>/dev/null) && jq -e --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'openedby($ow).role == "you"' <<<"$a" >/dev/null 2>&1; }; } \
     && printf '%s\n' "$v"

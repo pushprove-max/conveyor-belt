@@ -41,7 +41,9 @@ The keys, each <key>=<value>, as the shell has them:
                               snappy, commands/snapshot.sh); empty or left out for no
   stages                      the file the build's stages so far go to as each one ends (procs.stage()), as one line
                               {<stage>: seconds}: the live feed reads it for a build it kills (killed_line); empty or
-                              left out for none"""
+                              left out for none
+  nightlyoff                  NIGHTLYOFF (lib/control.sh), the nightly run's notice: the words of tests.nightlyOff
+                              (snaptail.testsin()); empty or left out for none"""
 import json
 import os
 import re
@@ -57,7 +59,7 @@ NEEDED = ("main", "cards", "repo", "host", "shut", "ownshut", "engshut", "nobene
           "lanekinds", "nowmax", "cardidre", "models0", "clinames", "clibin", "clittl", "limitcmd", "bwhy")
 KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "remote", "branch", "owner",
         "claudesettings", "codexhome", "cache", "testpool", "benchsource", "presets0", "presets", "presettop", "presetrules",
-        "suitetag", "snaphook", "path", "quiet", "times", "stages", "notfinding")
+        "suitetag", "snaphook", "path", "quiet", "times", "stages", "notfinding", "nightlyoff")
 # What the Rules presets need beside presets0 (presetlist(), parts.py): with presets0 given, each one of these.
 PRESETKEYS = ("presets", "presettop", "presetrules", "suitetag")
 NUMBERS = ("cap0", "lanesmax", "maxreviews", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax",

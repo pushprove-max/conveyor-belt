@@ -56,7 +56,7 @@ def setrule(c, k, v, prefix):
 
 def rules(c, a, args, o):
     """control rules: each of args (<rule>=<value>) set on c in turn; Refused (2) when one is not a rule it takes, or
-    o has no prefix. A pick= rule clears pickBack."""
+    o has no prefix. A pick= rule clears pickBack, and a nightly= rule the nightly run's note (nightlyask(), lib/control.sh)."""
     if not args or o.get("prefix") is None:
         raise Refused(f"conveyor: control {a} takes <rule>=<value>... and the pack's area prefix (prefix=); nothing changed", 2)
     for x in args:
@@ -67,6 +67,8 @@ def rules(c, a, args, o):
         setrule(c, k, v, o["prefix"])
     if any(x.startswith("pick=") for x in args):
         c["pickBack"] = None
+    if any(x.startswith("nightly=") for x in args):
+        c.pop("nightlyNote", None)
 
 
 def trio(c):

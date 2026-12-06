@@ -368,7 +368,7 @@ waitlap() { # <card> <worktree> [name] [new]
 # claim (it needs a review), else 0. Each merge here (a clean three-way one, the fast resolver's or the session's) sets parsecheck:
 # card() then checks that the merged files parse (parses()) before any test runs.
 settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to begin> <issue json>; sets card()'s caught, waitsec, behind and parsecheck; reads its ph and vl
-  local me=$BASHPID w waited='' ws wb old err t lp moved=0 away mt cf docs dp onto=refs/heads/$BRANCH fs ff fj=''
+  local me=$BASHPID w waited='' ws wb old err t lc lp moved=0 away mt cf docs dp onto=refs/heads/$BRANCH fs ff fj=''
   ! jq -e '.away == true and (.to | type) == "number"' "$3.claim" >/dev/null 2>&1 || caught=''
   rm -f "$3.waitlap" # a lap an earlier call left open is no wait of this one
   while :; do
@@ -473,9 +473,17 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
         { packget lint lp && t=$(lintpolicy "$3" "$(git -C "$3" rev-parse HEAD)" "$lp" "$(pw=${ph:-}; printf '%s' "${pw#* }")"); } || { block "$1" "$2" "$3" "lint: the engine could not read the lint policy files that the change changes, so nothing landed"; return 1; }
         if [ -n "$t" ] && [ "${t%%$'\n'*}" != "${ph:-}" ]; then
           { t=$(lintpolicy "$3" "$(git -C "$3" rev-parse HEAD)" "$lp") && [ -n "$t" ]; } || { block "$1" "$2" "$3" "lint: the engine could not read the lint policy files that the change changes, so nothing landed"; return 1; }
-          # Its body keeps the visible-change yeses as cardready()'s stop does (lintstopbody(), lib/lint.sh): bug: with no count kept, a yes to this stop counted as a yes to a visible change too.
-          lintstopbody "$6" "${t%%$'\n'*}" "${vl:-null}" > "$3.body"
-          block "$1" "$2" "$3" "${LINTYES}it changes lint policy: $(tail -n +2 <<<"$t" | jq -Rrs 'split("\n") | map(select(. != "")) | join(", ")')" post; return 1
+          # A policy file the card's issue names needs no yes here either (lintcalled(), as in cardready()): it stops only
+          # for the others, and names only those. So too one the caller of `land-branch --lint-policy yes` approved (land).
+          lc=$(lintcalled "$6" "$(tail -n +2 <<<"$t")" "$1") || { block "$1" "$2" "$3" "lint: the engine could not read which lint policy files the card's issue calls for, so nothing landed"; return 1; }
+          if [ "$(jq -r '.other | length' <<<"$lc")" = 0 ]; then
+            jq -r --arg c "$1" '(select(.called != []) | "conveyor: card \($c): lint policy: called for by the issue: \(.called | join(", "))"),
+              (select(.land != []) | "conveyor: card \($c): lint policy: approved at land-branch: \(.land | join(", "))")' <<<"$lc"
+          else
+            # Its body keeps the visible-change yeses as cardready()'s stop does (lintstopbody(), lib/lint.sh): bug: with no count kept, a yes to this stop counted as a yes to a visible change too.
+            lintstopbody "$6" "${t%%$'\n'*}" "${vl:-null}" > "$3.body"
+            block "$1" "$2" "$3" "${LINTYES}it changes lint policy: $(jq -r '.other | join(", ")' <<<"$lc")" post; return 1
+          fi
         fi
       fi
       parsecheck=1; rm -f "$3.base"; return $moved

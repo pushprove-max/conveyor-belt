@@ -24,9 +24,9 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 
 // The story clock: t0 at the wall time wall0, running at speed story seconds a wall second. While filmed (the Belt 3D
 // clip), the page is fed by the film alone, each frame's snapshot at that frame's story second.
-const story = { tl: null, t0: 0, wall0: Date.now(), speed: 1, filmed: false };
+export const story = { tl: null, t0: 0, wall0: Date.now(), speed: 1, filmed: false };
 const now = () => story.t0 + ((Date.now() - story.wall0) / 1000) * story.speed;
-function setClock(t0, speed = 1) { story.t0 = t0; story.wall0 = Date.now(); story.speed = speed; }
+export function setClock(t0, speed = 1) { story.t0 = t0; story.wall0 = Date.now(); story.speed = speed; }
 
 const feeds = new Set();
 function serve(req, res) {
@@ -247,16 +247,25 @@ async function belt3d(browser, base) {
   await ctx.close();
 }
 
-async function main() {
-  fs.mkdirSync(OUT, { recursive: true });
+// The Board's page served on 127.0.0.1 from the story (story.tl, set by the caller) and a headless Chrome: base, the
+// page's address, and close(), which ends both. stills.js takes the README's pictures with them too.
+export async function open() {
   const server = http.createServer(serve);
   await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
-  const base = `http://127.0.0.1:${server.address().port}`;
   const ticker = setInterval(() => { if (story.tl && !story.filmed) push(); }, 250);
   // --password-store=basic: Chrome never asks the desktop's keyring, which can hang a headless start. --no-sandbox:
   // Linux hosts that refuse unprivileged user namespaces (Ubuntu 23.10 and later) give Chrome no sandbox; it opens
   // only this script's own page on 127.0.0.1, as the hyperframes render does.
   const browser = await puppeteer.launch({ headless: true, args: ['--password-store=basic', '--no-first-run', '--no-sandbox', `--window-size=${W},${H}`] });
+  return {
+    base: `http://127.0.0.1:${server.address().port}`, browser,
+    async close() { clearInterval(ticker); for (const res of feeds) res.end(); await browser.close(); server.close(); },
+  };
+}
+
+async function main() {
+  fs.mkdirSync(OUT, { recursive: true });
+  const { base, browser, close } = await open();
   try {
     if (process.env.DEMO_SHOT) {
       // A still of one view (a board-views.js VIEWS key) at one story second, to check the timeline:
@@ -350,10 +359,8 @@ async function main() {
     // open (open, close) go to belt3d.json, where make.sh (belt3d-gif.sh) reads those frames.
     await belt3d(browser, base);
   } finally {
-    clearInterval(ticker);
-    for (const res of feeds) res.end();
-    await browser.close();
-    server.close();
+    await close();
   }
 }
-main().catch((e) => { console.error(e); process.exit(1); });
+// Run as a command, not when stills.js imports open() from here.
+if (process.argv[1] === fileURLToPath(import.meta.url)) main().catch((e) => { console.error(e); process.exit(1); });

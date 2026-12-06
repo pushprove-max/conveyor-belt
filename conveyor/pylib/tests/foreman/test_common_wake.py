@@ -1,14 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 """pylib/foreman/common_wake.py, the wake's functions ported from lib.sh and owed.sh, called directly for the cases no
 command run shows at once (watch-setaside.test.sh and watch-landed.test.sh run the watcher). Run by conveyor/unit/unit.sh when
-pylib/foreman/common_wake.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
+pylib/foreman/common_wake.py changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone, as the Test step runs it:
+python3 conveyor/pylib/tests/foreman/test_common_wake.py."""
+import importlib
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
-from pylib.foreman import common, common_wake
+CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
+# Run alone (`python3 <file>`, .conveyor/test-file.sh) the file has no PYTHONPATH: put conveyor/ on the path itself.
+if CODE not in sys.path:
+    sys.path.insert(0, CODE)
+common = importlib.import_module("pylib.foreman.common")
+common_wake = importlib.import_module("pylib.foreman.common_wake")
 
 N1 = "conveyor: a set-aside record of card c9 passes the record check now, but its lines have left the state"
 N2 = "conveyor: a set-aside record of card c7 passes the record check now; it is back in the state"

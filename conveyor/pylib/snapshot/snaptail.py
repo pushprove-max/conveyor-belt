@@ -187,11 +187,34 @@ def suitein(t, sp):
             "suitePlan": sp["suitePlan"], "suiteNow": sp["suiteNow"]}
 
 
+def nightlyin(f, r):
+    """tests.nightlyOff, the nightly run's notice (the fact nightlyoff: nightlyoff(), lib/control.sh), put in a tests
+    that is an object while the pack names test.main and the control record's rule nightly is not on. Here, not in the
+    kept tests part, whose key does not read the control record: a rule turned on would leave the chip."""
+    t, w = r.get("tests"), f.o.get("nightlyoff")
+    if not isinstance(t, dict) or not w or g(r.get("control") or {}, "rules", "nightly") is True or not mainset(f):
+        return
+    r["tests"] = {**t, "nightlyOff": w}
+
+
+def mainset(f):
+    """Whether the pack names test.main (a pack that does not read names none)."""
+    try:
+        return f.text("test.main") != ""
+    except PackError:
+        return False
+
+
 def testsin(f, r, tp, sp):
-    """testActions, tests and testMap (tp's, none with no tp), then bench (sp's, none with no sp), put in r."""
+    """testActions, tests and testMap (tp's, none with no tp), then bench (sp's, none with no sp), put in r. The loop
+    start's note (needsYou.nightly, snapneeds.nightly()) goes once the pack names no test.main: it says test.main is set."""
+    ny = r.get("needsYou")
+    if isinstance(ny, dict) and ny.get("nightly") is not None and not mainset(f):
+        r["needsYou"] = {**ny, "nightly": None}
     if tp is not None:
         r["testActions"] = testactions(f, r, tp[2])
         r["tests"], r["testMap"] = suitein(tp[0], sp), tp[1]
+        nightlyin(f, r)
     if sp is not None:
         r["bench"] = sp["bench"]
 

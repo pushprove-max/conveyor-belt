@@ -4,12 +4,79 @@
 # commit is main's head (the pack's defaultBranch) when --sha is not given. A relative results file is of the folder
 # it was called from (CALLED, lib/records.sh), as conveyor.sh has moved to main's checkout. `conveyor.sh tests run
 # <test file>...`: runs those files of main one at a time on a test slot and records them (suiterun(), the same file).
-# Sourced by conveyor.sh.
+# `conveyor.sh tests spine`: prints each file of the Card Spine (test.cardSpine) with its median run time in the record
+# of suite runs ($SUITERUNS), the total, and whether cards run it; it writes nothing. `tests spine add | remove |
+# clear` change the list (below). Sourced by conveyor.sh.
 . "$HERE/lib/prompts.sh" || exit 1
 . "$HERE/lib/control.sh" || exit 1
 . "$HERE/lib/testlist.sh" || exit 1
 packget defaultBranch BRANCH || { echo "conveyor: tests: the project pack's defaultBranch could not be read" >&2; exit 1; }
-usage() { echo "usage: conveyor.sh tests record <results file> [--sha <commit>] [--note <text>] | tests run <test file>..." >&2; exit 2; }
+usage() { echo "usage: conveyor.sh tests record <results file> [--sha <commit>] [--note <text>] | tests run <test file>... | tests spine [add <test file>... | remove <test file>... | clear] [--commit yes|no]" >&2; exit 2; }
+# `tests spine add <test file>...`, `tests spine remove <test file>...`, `tests spine clear` [--commit yes|no]: the one
+# writer of test.cardSpine. add refuses, writing nothing, a path main's checkout does not track or that is no test file
+# (spinebad(), lib/cardlist.sh, as a card's list reads the Spine), or that is not in a commit of the branch; remove refuses a path the list does not name. Each
+# write is one packset() (lib/testfiles.sh: under the pack's lock, the read in the same jq as the write, keys in their
+# order). add puts each file in pipelineFiles too, as its own entry, unless that entry is there already; remove and
+# clear take out only the entries add wrote (test.spinePipelineFiles), so an entry from before add stays, and a folder
+# entry is never touched.
+# Then setup pack-commit's question (packcommit(), lib/setup.sh), or its answer given by --commit.
+if [ "${2:-}" = spine ] && [[ ${3:-} =~ ^(add|remove|clear)$ ]]; then
+  op=$3 commit=ask fs=()
+  shift 3
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --commit) [ "$commit" = ask ] && [ $# -ge 2 ] && [[ $2 =~ ^(yes|no)$ ]] || usage; commit=$2; shift 2 ;;
+      *) fs+=("$1"); shift ;;
+    esac
+  done
+  if [ "$op" = clear ]; then [ ${#fs[@]} = 0 ] || usage; else [ ${#fs[@]} -gt 0 ] || usage; fi
+  . "$HERE/lib/slots.sh" && . "$HERE/lib/issues.sh" && . "$HERE/lib/pick.sh" && . "$HERE/lib/session.sh" || exit 1
+  . "$HERE/lib/testrun.sh" && . "$HERE/lib/push.sh" && . "$HERE/lib/testfiles.sh" || exit 1
+  . "$HERE/lib/run.sh" && . "$HERE/lib/machine.sh" && . "$HERE/lib/install.sh" && . "$HERE/lib/setup.sh" || exit 1
+  names || exit 1
+  fj=$(jq -nc '$ARGS.positional' --args "${fs[@]}") || exit 1
+  if [ "$op" = add ]; then
+    spinebad "$MAIN" "${fs[@]}" || { echo "conveyor: tests spine add: $SPINEBAD cannot join the Card Spine: $SPINEWHY; nothing changed" >&2; exit 1; }
+    # A file only staged passes spinebad(), but packcommit() commits the pack alone and a card starts from the branch
+    # tip: there the file is missing and the card stops at its Test step. So each file must be in a commit of it.
+    for f in "${fs[@]}"; do
+      [ "$(git -C "$MAIN" cat-file -t "refs/heads/$BRANCH:$f" 2>/dev/null)" = blob ] \
+        || { echo "conveyor: tests spine add: $f cannot join the Card Spine: it is not in a commit of $BRANCH; commit it first; nothing changed" >&2; exit 1; }
+    done
+  elif [ "$op" = remove ]; then
+    # The message's read; the write below checks the list again under the lock.
+    packget test.cardSpine sj || { echo "conveyor: tests spine: the project pack's test.cardSpine could not be read" >&2; exit 1; }
+    x=$(jq -r --argjson f "$fj" 'first($f[] as $x | select(index([$x]) == null) | $x) // empty' <<<"${sj:-[]}") || exit 1
+    [ -z "$x" ] || { echo "conveyor: tests spine remove: $x is not in test.cardSpine; nothing changed" >&2; exit 1; }
+  fi
+  # The pipelineFiles entries add wrote are in test.spinePipelineFiles: remove and clear take out only those, so an
+  # entry the file had before add (the path itself) stays; an empty record is dropped.
+  packset --argjson f "$fj" --arg op "$op" '
+    (.test.cardSpine // []) as $s
+    | if $op == "add" then
+        reduce $f[] as $x (.; .test.cardSpine = ((.test.cardSpine // []) | if index([$x]) then . else . + [$x] end)
+          | if (.pipelineFiles // []) | index([$x]) then .
+            else .pipelineFiles = ((.pipelineFiles // []) + [$x]) | .test.spinePipelineFiles = ((.test.spinePipelineFiles // []) + [$x]) end)
+      elif $op == "clear" and $s == [] then .
+      else
+        (if $op == "clear" then $s else $f end) as $out
+        | ((.test.spinePipelineFiles // []) as $w | [$out[] | select(. as $x | $w | index([$x]))]) as $mine
+        | if [$out[] as $x | select(($s | index([$x])) == null)] != [] then error("a file to take out is not in test.cardSpine")
+          else .test.cardSpine = ($s - $out) | if has("pipelineFiles") then .pipelineFiles -= $mine else . end
+            | if .test.spinePipelineFiles then .test.spinePipelineFiles -= $mine else . end
+            | if .test.spinePipelineFiles == [] then del(.test.spinePipelineFiles) else . end end
+      end' || exit 1
+  echo "conveyor: tests spine $op: test.cardSpine is now $(jq -c '.test.cardSpine' "$PACK")"
+  packcommit "$commit"; exit
+fi
+# The Spine's lines are spineshow()'s (lib/spine.sh), which doctor's spinedoctor() reads too; the rule Skip the Test
+# step is the live control record's (rules.testskip).
+if [ "${2:-}" = spine ]; then
+  [ $# = 2 ] || usage
+  packget test.cardSpine spine || { echo "conveyor: tests spine: the project pack's test.cardSpine could not be read" >&2; exit 1; }
+  skip=$(ctl | jq -r '.rules.testskip') && [ -n "$skip" ] || { echo "conveyor: tests spine: the control record could not be read" >&2; exit 1; }
+  spineshow "${spine:-}" "$skip"; exit
+fi
 if [ "${2:-}" = run ]; then
   [ $# -ge 3 ] || usage
   # The run's libs, as commands/full-test.sh sources them: tests() (lib/testrun.sh), deps() (lib/push.sh), tadrop()

@@ -262,6 +262,14 @@ class Actions(Base):
         self.assertEqual(rc, 2)
         self.assertIn("control rules: testskip=on with teststeponly=on is refused", err)
 
+    def test_nightly_rule_clears_the_nightly_note(self):
+        """Bug caught: the owner's `control rules nightly=off` left the loop start's nightly note (nightlyask(),
+        lib/control.sh) in the record, so Needs you kept asking after the owner chose; nightlyAsked stays, so no
+        later start writes the note again."""
+        self.put({"nightlyAsked": True, "nightlyNote": {"at": "2026-01-01T00:00:00Z", "reason": "r"}})
+        r = self.rec("rules", "nightly=off", keys=["prefix=area:"])
+        self.assertEqual([r["rules"]["nightly"], r.get("nightlyAsked"), "nightlyNote" in r], [False, True, False])
+
     def test_review_rules(self):
         """Bug caught: reviewsmax and reviewsmin not kept as numbers, or minorstop not as true or false; a reviewsmin
         over the reviewsmax in force (the record's, else the pack's reviews= key) saved; or, with the pack's values

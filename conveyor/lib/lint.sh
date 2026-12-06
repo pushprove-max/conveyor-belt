@@ -567,6 +567,31 @@ lintyes() { # <issue json> <kept body file> <hash>
   [ -n "$3" ] && jq -en --argjson now "$1" --slurpfile was "$2" --arg h "$3" "$SEE"'
     ($was[0] | objects) as $w | ($w.policy | split(" ")[0]) == ($h | split(" ")[0]) and ($now | approvals) > ($w | if .policyyes == null then approvals else .policyyes | numbers end)' >/dev/null 2>&1
 }
+# Which lint policy files (lintpolicy()'s paths) the card's issue calls for, as JSON {called: [...], land: [...], other:
+# [...]}: called, those
+# that one body names by the file's path from the repository root, as a whole word, outside a fenced code block (the one
+# fence reader, unfenced(), lib/issueform.sh); .conveyor/project.json (the pack's lint field) only when that same body
+# has the word `lint` too. The bodies: the issue's own, and the one of the issue it comes from, read only as the owner
+# approved it and only when the records show the link (a split part's parent: sliceget(); a review follow-up's:
+# fuget(), lib/paths.sh). A card with no issue (number 0) counts only as such a part or follow-up: a main-red fix
+# card's body is test output. A body that cannot be read, or that the fence reader refuses, names nothing, so the card
+# stops for the yes as before (cardready(), lib/cardland.sh; settle(), lib/claim.sh). land: the others that the caller
+# of `land-branch --lint-policy yes` approved (LANDLINTYES, one a line, landbranch(), lib/lane.sh). The yes is asked
+# for the rest, other.
+lintcalled() { # <issue json> <files, one a line> <card>
+  local n p j='' a='' b=''
+  n=$(jq -r '.number // 0' <<<"$1") || return 1
+  p=$(sliceparent "$1"); if [ -n "$p" ]; then j=$(sliceget "$p") || j=''; else p=$(fuparent "$1"); [ -z "$p" ] || j=$(fuget "$p" "$n" "${3:-}") || j=''; fi
+  if [ "$n" != 0 ] || [ -n "$j" ]; then a=$(jq -r '.body // "" | strings' <<<"$1") && a=$(unfenced 0 "" "$a") || a=''; fi
+  [ -z "$j" ] || { b=$(jq -r '.body // "" | strings' <<<"$j") && b=$(unfenced 0 "" "$b"); } || b=''
+  jq -cen --arg a "$a" --arg b "$b" --arg f "$2" --arg y "${LANDLINTYES:-}" '
+    def esc: gsub("(?<c>[.*+?^$()\\[\\]{}|\\\\])"; "\\\(.c)");
+    def named($t; $x): ($t | test("(^|[^A-Za-z0-9_./-])" + ($x | esc) + "(?![A-Za-z0-9_/-]|\\.[A-Za-z0-9_])"))
+      and ($x != ".conveyor/project.json" or ($t | test("(^|[^A-Za-z0-9_-])lint(?![A-Za-z0-9_-])"; "i")));
+    [$y | split("\n")[] | select(. != "")] as $y
+    | [$f | split("\n")[] | select(. != "")] | unique | map({f: ., c: (. as $x | named($a; $x) or named($b; $x)), y: IN($y[])})
+    | {called: map(select(.c) | .f), land: map(select((.c | not) and .y) | .f), other: map(select((.c or .y) | not) | .f)}'
+}
 YESLINES='[.body // "" | splits("\r?\n") | select(startswith("Visible change approved:")) | sub("\\s+\\z"; "")]' # an issue's approval lines (jq, on its json), word for word but for the space at their end (sameyes(), visyes())
 # The approval lines of <issue json> that are yeses to a visible change, as a JSON list (cardready(), keepbody()), by the <kept body file>: with its visiblelines, those lines still in the issue, word for word, each once, and after a stop that asked the yes to a visible change (visible), each line the stop's body did not hold too, less one for each of its other lines (yeses to lint policy alone) no longer there word for word: an edited lint line is no new yes (bug: editing its note made it count). A line that was there as a yes to lint policy alone never counts. After a stop for lint policy alone kept by an earlier engine: only the first visibleyes lines (all its lines when it has a policy hash and no count), and of those only the ones still first in the issue, in order, word for word. null (each line counts) with no such body, or after a stop that asked the yes to a visible change with none of these kept (visible, visgate()). Fails on a list, a count or a mark it cannot read.
 vislines() { [ -n "$1" ] && [ -n "$2" ] && jq -e objects "$1" >/dev/null 2>&1 || { echo null; return 0; } # <kept body file> <issue json>

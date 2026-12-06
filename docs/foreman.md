@@ -711,7 +711,19 @@ When the waiter stops for any other reason, the next prompt or tool call of the 
 check of the waiter's process runs at each of them. It starts a waiter only when none runs, and only one. A session
 can go on in a new Claude process. The waiter of the old process then stops, and the start of the new process, or its
 next stop, prompt or tool call, starts a waiter for the new one. A wake that the old process did not get stays, and the new process gets it. When the
-session is idle, no check runs, and the waiter stays down until your next message. The file `waiter.log` in the
+session is idle, no check runs. A waiter that stops in a way the next paragraph does not name then stays down until
+your next message.
+
+The waiter also starts again by itself when its watchers stop while the session runs, as when an update of the
+engine stops the waiter, when the waiter of the new version does not start, or when the session no longer reads the
+waiter's hook after Claude Code's `/restart`. It does not start again after
+`/conveyor-belt:foreman off`, after another session takes the role, or when the session ends. Every 30 seconds it
+checks if a waiter runs. When none runs, it starts one from the newest Conveyor version installed on this machine
+(the newest folder under `versions/`). That waiter listens until the next stop, so a wake it finds comes when the
+next turn ends. It tries 10 times at most. After that it writes one line to `waiter.log` that says the tries did not
+keep a waiter running, and `/units` shows `waiter down` with that reason.
+
+The file `waiter.log` in the
 Foreman's folder (`foreman` in the folder that `conveyor.sh state-dir` prints) has a line each time a waiter starts and each time
 one stops, with the reason. A waiter that was killed has no time to write its reason. Its start line is then the last
 line. The file `conveyor-polls.log` in the same folder has a line for each poll of the Conveyor watcher: when it

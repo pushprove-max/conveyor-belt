@@ -24,6 +24,10 @@ export const VIEWS = {
   rulesQueue: { dest: 'rules', view: 'rules', group: 'queue' },
   tests: { dest: 'tests', view: 'explorer' },
   belt3d: { dest: 'belt3d', view: null },
+  // The README's stills (stills.js) show these too.
+  landed: { dest: 'live', view: 'landed' },
+  forecast: { dest: 'queue', view: 'forecast' },
+  rulesLanes: { dest: 'rules', view: 'lanes' },
 };
 
 function viewOf(key) {

@@ -4,7 +4,8 @@
 # card rules, and names() puts it (SPINE) at the end of the review prompt's tests-and-words bullet. The build brief's
 # `# What the review will check` copies that bullet (reviewrule(), lib/willcheck.sh) with SPINEBRIEF in its place: the
 # whole text there would take the room of the review's findings (WILLCHECK_MAX), and the brief's card rules hold it.
-# With no Spine, none of them changes.
+# With no Spine, none of them changes; nor while the rule Skip the Test step is on (no card runs the Spine) or
+# pipelineFiles is empty (the Spine guards no core path): the text is then empty, as with no Spine.
 # A core path is given by the pack file the session can read whole, never only by the area rules the prompt holds
 # (cardrules() gives only those of the paths the issue names), and an area is core only when its rule file says so:
 # an area rule can be test hygiene alone.
@@ -12,19 +13,107 @@
 # The text spinetext() gave names() for the pack it last read: empty with no Spine, or before names() runs.
 # shellcheck disable=SC2034 # set in lib/prompts.sh, read there and in lib/willcheck.sh
 SPINE=''
+# True when the rule Skip the Test step is on in the record the card started on (CARDCTL, which its sessions read), else
+# in the live one; a record that cannot be read is off.
+testskipon() { [ "$(jq -r '.rules.testskip' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null)" = true ]; }
 # What the build brief's copy of the review's tests-and-words bullet says in place of SPINE (reviewrule()).
 # shellcheck disable=SC2034 # read in lib/willcheck.sh
 SPINEBRIEF='With `test.cardSpine` set, the Card Spine text at the end of the card rules takes the place of each test rule in this one.'
-# Prints SPINETEXT with its <core> place filled with the pack's pipelineFiles (", " between; "none" when it lists none)
-# when test.cardSpine lists a file; nothing when the setting is unset or []. Fails when the pack cannot be read.
+# Prints SPINETEXT with its <core> place filled with the pack's pipelineFiles (", " between) when test.cardSpine lists a
+# file and pipelineFiles lists one; nothing when either is unset or [], or when the rule Skip the Test step is on in the
+# record the card started on (testskipon()). Fails when the pack cannot be read.
 spinetext() {
   local sj pf c
   packget test.cardSpine sj pipelineFiles pf || return 1
   c=$(jq -nr --argjson s "${sj:-null}" --argjson p "${pf:-null}" \
-    'if ($s | type) == "array" and ($s | length) > 0 then ($p // []) | if . == [] then "none" else join(", ") end else empty end') || return 1
-  [ -z "$c" ] || printf '%s' "${SPINETEXT//'<core>'/"$c"}"
+    'if ($s | type) == "array" and ($s | length) > 0 then ($p // []) | if . == [] then empty else join(", ") end else empty end') || return 1
+  [ -z "$c" ] || testskipon || printf '%s' "${SPINETEXT//'<core>'/"$c"}"
 }
 # The bug-card check it names is bugproof() (lib/bugproof.sh). Its skips (test files alone, test files and pages that
 # no test reads: pagesonly(), comments alone in product files: commentsonly()) are the changes with no code a caller
 # can run, so they free a change of both the real-caller check and the failing case.
 SPINETEXT='In this project `test.cardSpine` in `.conveyor/project.json` is set: its Card Spine tests guard the core, and these lines take the place of each rule that asks a changed behaviour for a test. A card that is not a bug and changes no core path needs no new test, and a missing test on it is not a finding. A core path is a file that `pipelineFiles` lists, or a file under one (<core>), or a path that a glob of `areas` in `.conveyor/project.json` maps to an area rule file that says the path keeps core state or an invariant: read that file, whether or not the issue names the path. A change to a core path needs an executable check that runs the changed code through its real caller, and one with none is a finding. A bug card needs one focused regression case, new or existing, in the file that owns the behaviour, that fails on main'"'"'s code for the reason the issue names and passes with the fix; a bug card with none is a finding, a heals batch card too. A change with no code a caller can run, as the bug-card check finds it (a change to test files alone, to test files and pages that no test reads, or to comments alone in product files), needs neither an executable check nor a failing case. Only the follow-up of a finding marked `[cleanup]` needs no test that must fail.'
+
+# The state line of a Spine that no card runs, and the advice for a slow Spine (<n>: its total in seconds), as
+# `conveyor.sh tests spine` (spineshow()) and doctor (spinedoctor()) print them.
+SPINESKIPPED='The Spine is set, but the rule Skip the Test step is on: cards do not run it'
+SPINESLOW="The Spine takes <n> s: each card's Test step runs it"
+# `conveyor.sh tests spine` (commands/tests.sh): each file of <spine json> (test.cardSpine, empty or null for none)
+# with its median run time in the record of suite runs ($SUITERUNS, lib/suiterecord.sh), the total, the state line
+# for <testskip> (the control record's rules.testskip), and SPINESLOW when the total is over 120 s. A file's time is the
+# median of its `sec` in the record's lines that give one (a line that is no JSON is skipped); the total sums the files
+# with a time, a file the list names twice once. An empty list or no key is no Spine, as listcmd() (lib/cardlist.sh)
+# reads it.
+spineshow() { # <spine json> <testskip>
+  local d
+  # med(): the median of jq/metrics.jq, null for no time.
+  d=$(<"$HERE/jq/metrics.jq") || { echo "conveyor: $HERE/jq/metrics.jq could not be read" >&2; return 1; }
+  { cat "$SUITERUNS" 2>/dev/null || :; } | jq -rRn --argjson s "${1:-null}" --arg skip "$2" --arg off "$SPINESKIPPED" --arg slow "$SPINESLOW" "$d"'
+    def r: . * 10 | round / 10;
+    [inputs | fromjson? | objects | .files | objects] as $runs
+    | (if ($s | type) == "array" then reduce $s[] as $f ([]; if any(.[]; . == $f) then . else . + [$f] end) else [] end) as $l
+    | [$l[] as $f | {f: $f, m: ([$runs[] | .[$f] | objects | .sec | numbers] | med)}] as $rows
+    | ([$rows[].m | numbers] | add // 0) as $t
+    | ($rows[] | "\(.f)  " + (if .m == null then "no run on record" else "\(.m | r) s" end)),
+      (if ($l | length) > 0 then "Total: \($t | r) s" else empty end),
+      (if ($l | length) == 0 then "No Spine is set: a card chooses its test files"
+       elif $skip == "true" then $off
+       else "Cards run the Spine" end),
+      (if $t > 120 then $slow | sub("<n>"; "\($t | r)") else empty end)'
+}
+# doctor's lines for a project with a Spine (test.cardSpine not unset or []), none for one with none: a `missing:` line
+# for each file of the list that git does not track in main's checkout, as each card's Test step stops at it
+# (spinelist(), lib/cardlist.sh); a `warning:` line when the rule Skip the Test step is on, as no card runs the Spine
+# then; and a `note:` line of SPINESLOW when its total is over 120 s. Fails when it prints a `missing:` line.
+# With no Spine, after setup's answer later (the file SPINELATER of the state folder), one `note:` line that points
+# to `tests spine`, and the file goes, so the next doctor run says it no more.
+spinedoctor() {
+  local sj f s o rc=0
+  packget test.cardSpine sj || return 1
+  if ! jq -e 'arrays | length > 0' <<<"${sj:-null}" >/dev/null 2>&1; then
+    [ ! -e "${STATE%/*}/$SPINELATER" ] || { echo "note: No Card Spine is set: see tests spine"; rm -f "${STATE%/*}/$SPINELATER"; }
+    return 0
+  fi
+  while IFS= read -r f; do
+    [ "$(git -C "$MAIN" -c core.quotePath=false ls-files -- ":(literal)$f" 2>/dev/null)" != "$f" ] || continue
+    echo "missing: $f in git, which test.cardSpine in .conveyor/project.json names (each card's Test step stops at a Spine file git does not track); fix: commit $f, or take it out of test.cardSpine"
+    rc=1
+  done < <(jq -r '.[]' <<<"$sj" | awk '!s[$0]++')
+  s=$(ctl 2>/dev/null | jq -r '.rules.testskip' 2>/dev/null) || s=''
+  o=$(spineshow "$sj" "$s") || return 1
+  ! grep -qxF "$SPINESKIPPED" <<<"$o" \
+    || echo "warning: $SPINESKIPPED; fix: turn the rule Skip the Test step off (conveyor.sh control rules testskip=off, or Rules on the Board), or empty test.cardSpine"
+  grep -F "${SPINESLOW%%<n>*}" <<<"$o" | sed 's/^/note: /'
+  return $rc
+}
+# The file of the state folder that setup's answer later to its Spine question writes, and that spinedoctor() reads
+# and takes away.
+SPINELATER=spine-later
+# The most files setup's first Spine (spinepropose()) names.
+SPINEPROPOSE=8
+# Setup's first Card Spine (setup(), lib/setup.sh), from the tracked test files of main's checkout by <patterns> (a
+# JSON list of globs, as tests.patterns; testonly(), lib/cardlist.sh, with the TESTRX names() makes of them): of those
+# with a failure in the record of suite runs ($SUITERUNS), the SPINEPROPOSE fastest by their median `sec` (as
+# spineshow() reads it; a file with no time after those with one); with none, the SPINEPROPOSE that the most commits
+# of the last 90 days on HEAD change. Prints `runs` or `git` on its first line, then the files, one a line; `none`
+# alone when neither gives a file; nothing when no tracked file is a test file. Fails when a read fails.
+spinepropose() { # <patterns>
+  # The file list goes to jq as a file: as an argument, a large tree passes Linux's 128 KiB limit of one.
+  local TESTRX TESTRUNNERS='' fs d p
+  TESTRX=$(jq -r "$GLOBRX"'globsrx' <<<"$1") && [ -n "$TESTRX" ] || return 1
+  fs=$(git -C "$MAIN" -c core.quotePath=false ls-files | testonly) || return 1
+  [ -n "$fs" ] || return 0
+  d=$(<"$HERE/jq/metrics.jq") || { echo "conveyor: $HERE/jq/metrics.jq could not be read" >&2; return 1; }
+  p=$({ cat "$SUITERUNS" 2>/dev/null || :; } | jq -rRn --rawfile f <(printf '%s\n' "$fs") --argjson n "$SPINEPROPOSE" "$d"'
+    [inputs | fromjson? | objects | .files | objects] as $runs
+    | [$f | split("\n")[] | select(. != "") as $x | select(any($runs[]; .[$x] | objects | .result == "fail"))
+        | {f: $x, m: ([$runs[] | .[$x] | objects | .sec | numbers] | med)}]
+    | sort_by(.m == null, .m, .f) | .[:$n][].f') || return 1
+  [ -z "$p" ] || { printf 'runs\n%s\n' "$p"; return 0; }
+  p=$(git -C "$MAIN" -c core.quotePath=false log --since=90.days.ago --format= --name-only HEAD 2>/dev/null \
+    | jq -rRn --rawfile f <(printf '%s\n' "$fs") --argjson n "$SPINEPROPOSE" '
+      reduce (inputs | select(. != "")) as $x ($f | split("\n") | map(select(. != "") | {key: ., value: 0}) | from_entries;
+        if has($x) then .[$x] += 1 else . end)
+      | to_entries | map(select(.value > 0)) | sort_by(-.value, .key) | .[:$n][].key') || return 1
+  if [ -n "$p" ]; then printf 'git\n%s\n' "$p"; else echo none; fi
+}

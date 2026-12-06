@@ -349,7 +349,7 @@ Cards:
   actions On (Skip GitHub issues for) has no issue too. It shows as "Tests page: <file>". For these cards, use
   `retry <card id>` and `shut <card id>`. `retry 0` lists the blocked ones by card id. `control release <card id>`
   releases such a card that started held.
-- `land-branch <branch>` lands a branch's tip as one card, reviewed and tested as any card. A branch named as a card
+- `land-branch <branch> [--lint-policy yes]` lands a branch's tip as one card, reviewed and tested as any card. A branch named as a card
   id (`c<time>-<project>-<issue>`) lands as that issue. A branch named as the card id of a split part
   (`c<time>-<project>-0`) lands as that part: when its card lands, the part counts as landed, and the umbrella closes
   when each part is landed. This is how to land a part by hand after its card blocked or was shut. The review holds the
@@ -363,7 +363,9 @@ Cards:
   the branch's tip now. When the branch is gone too, they still refuse the card: put the branch back before `--fresh`,
   or shut the card. With no kept patch, the card starts from the branch's tip. A card that lands
   the fast lane's change is given back on the owner's command only, as `land-branch` lands it. When the branch's
-  change is already on main, Needs you says so.
+  change is already on main, Needs you says so. With `--lint-policy yes`, you approve the lint policy files that the
+  branch changes at that call, so the card does not stop for your yes to them ([Lint](cards.md#lint)). Give it only
+  for a change that you asked for.
 - `control [<action>]` changes the control record. `control depends` writes an issue's `Depends on:` line on GitHub.
   `control card <issue> ...` sets an issue's own builder, reviewer and judge, and `control card <issue> pick` asks the
   judge to choose them ([Configuration](configuration.md#settings-for-one-card)).
@@ -449,6 +451,18 @@ Tests:
   cannot run at all, for example when the test temp space has no room for it, it stops there and records only the
   files before it. When you stop the command (Ctrl-C, or a TERM signal), it stops the file that runs and records only
   the files before it. It exits 1 when a file failed, did not run or was stopped.
+- `tests spine` shows the Card Spine (the pack's `test.cardSpine`). It prints each file of the Spine with its median
+  run time from `suiteruns.jsonl` in the state folder, or "no run on record" when the file has no time there. Then it
+  prints the total time and one line of state: "Cards run the Spine", "The Spine is set, but the rule Skip the Test
+  step is on: cards do not run it", or "No Spine is set: a card chooses its test files". When the total is over 120
+  seconds, it adds "The Spine takes <n> s: each card's Test step runs it". It changes no file.
+- `tests spine add <test file>...` adds each file to the Card Spine and to `pipelineFiles`. It refuses a path that git
+  does not track, a file that is not yet in a commit of the default branch, or a file that is not a test file by your
+  test patterns. It names the path and changes nothing.
+  `tests spine remove <test file>...` takes the files out of the Spine, and `tests spine clear` takes out all of them.
+  Each file also leaves `pipelineFiles` when `add` put it there (`test.spinePipelineFiles`). An entry that was in
+  `pipelineFiles` before `add`, and each folder, stays. Each path is from the repository root. Each change is one
+  write of `.conveyor/project.json`, and then the command asks the question of `setup pack-commit`. Add `--commit yes` to commit the pack at once, or `--commit no` to commit nothing.
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.
   `testaction debug <test file> <case> <cli>:<model>:<effort> [...]` starts 1 to 3 debuggers that look for the root
@@ -690,7 +704,8 @@ Setup and the engine:
 
 - `setup [--owner <name>] [--product <path>]... [--test <command>] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no]
   [--test-map yes|no] --fast-lane yes|no --research-lane yes|no [--pin] [--foreman]` and `doctor` ([Setup](setup.md)). Yes to a lane makes that lane
-  ([Lanes](lanes.md)). `--link yes|no` answers if each card's worktree links the dependency folders that setup found,
+  ([Lanes](lanes.md)). `--spine yes|no|later` answers the Card Spine question, and `--spine-files <test file>`, once
+  for each file, gives the list on yes ([Setup's Spine question](configuration.md#setups-spine-question)). `--link yes|no` answers if each card's worktree links the dependency folders that setup found,
   and `--worktree-setup <command>` installs them in each card's worktree instead. `--serena yes` installs Serena when
   it is not installed and turns on the rule Serena ([The rule Serena](configuration.md#the-rule-serena)).
   `--lean-settings yes|no` turns off Claude Code's prompt suggestions and away summaries, caps skill descriptions at
@@ -701,6 +716,10 @@ Setup and the engine:
   tracked file that its `files` match, a command without it as it is. It prints one line for each command: `ok`,
   `findings: <n>`, `missing: <tool>`, `error: <first line>`, or `empty` when no tracked file matches (the command is
   not called) ([Lint](configuration.md#lint)).
+  When `test.cardSpine` lists a file, `doctor` shows a `missing` line for each file of the list that git does not
+  track, as each card's Test step stops at that file. It shows a `warning` line when the rule Skip the Test step is
+  on, as no card then runs the Spine. When the Spine's total time is over 120 seconds, it shows the note "The Spine
+  takes <n> s: each card's Test step runs it" ([The Card Spine](configuration.md#the-card-spine)).
 - `setup pack-commit` shows the pack's change that is not committed. `setup pack-commit yes` commits only the pack on
   the default branch, and `setup pack-commit no` commits nothing ([Setup](setup.md)). When the rule "Push when a card
   lands" is on, `yes` also pushes the commit, through the project's pre-push hook. The push runs in the background,

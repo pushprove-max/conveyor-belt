@@ -230,6 +230,7 @@ def figures_only(old, new):
 # record of the checkout (by its main), and asks the fetch for otherwise. `metrics` is cut to units_metrics, what the
 # METRICS lines draw.
 UNITS_PARTS = ('health', 'needsYou', 'belt', 'landed', 'landedCount', 'queue', 'cost', 'awaitingDeploy', 'suites', 'snapshotAt', 'testMap', 'testSkip', 'pushedCards', 'release')
+UNITS_PUSHED = ('card', 'issue', 'pr', 'day', 'time', 'sha', 'name')
 TEST_MAP_PARTS = ('state', 'done', 'of', 'started', 'why', 'sources', 'tests', 'age')
 # Each part units_snap cuts to the keys named here (testMap less its notMapped list, which grows with the project's tests).
 UNITS_SUBPARTS = {
@@ -273,6 +274,12 @@ def units_snap(snap):
         out['recordsNow'] = {k: snap['recordsNow'].get(k) for k in ('building', 'waitingCount')}
     if isinstance(snap.get('metrics'), dict):
         out['metrics'] = units_metrics(snap['metrics'])
+    # pushedCards: /units counts the cards that wait in the open landing pull request by card and pr alone
+    # (prCardsOf(), hooks/sources.ts). Each row also holds its whole landed line (about 35 KB), and the list keeps
+    # every card of an open pull request, so a project that merges at a release put megabytes of it in the feed and
+    # /units refused the feed as over its size cap.
+    if isinstance(snap.get('pushedCards'), list):
+        out['pushedCards'] = [{f: x.get(f) for f in UNITS_PUSHED} if isinstance(x, dict) else x for x in snap['pushedCards']]
     for k in ('declined', 'declinedRest'):
         if isinstance(snap.get(k), list):
             out[k] = [{f: x.get(f) for f in ('id', 'by', 'time')} for x in snap[k] if isinstance(x, dict) and x.get('by') == 'judge']

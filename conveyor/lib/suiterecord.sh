@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The writes to the record of suite runs ($SUITERUNS, lib/testlist.sh): the lock of each append, the record of a run
 # of chosen test files by hand, and `tests run`, which runs chosen files and records them. Sourced, never run: by
-# lib/testlist.sh. It reads $STATE and $MAIN (lib/paths.sh) and clock() (lib/control.sh); suiterun() needs the libs
+# lib/testlist.sh, and by commands/doctor.sh for SUITERUNS. It reads $STATE and $MAIN (lib/paths.sh) and clock() (lib/control.sh); suiterun() needs the libs
 # commands/tests.sh sources for it too.
 SUITERUNS=${STATE%/*}/suiteruns.jsonl
 
