@@ -19,67 +19,58 @@ gonestop() { local k; kill -STOP "$1" 2>/dev/null; echo "$1"; for k in $(pgrep -
 
 # The owner, 2026-11-14: a power cut left five cards open for good, each listed stuck, the restarted loop not picking
 # them and `retry` refusing them ("has a card that is still open"); each was saved and given back by hand. Here #7's
-# build is killed mid-session with the loop over it, as the machine stopping kills them, its change made and not
-# staged: a tracked edit and a new file. Bugs: the next loop leaves the card open, blocks it without its change (or
-# without the new file), or waits for someone to `retry` it. It blocks it with its change kept and picks #7 again from
-# that work, with no one asked: the new card's session adds nothing, and the card lands with both files.
+# card stopped mid-build, its process gone, its change made and not staged: a tracked edit and a new file. revive(),
+# what the next loop runs first, is called on it with no loop: the loop's own run from a real kill, through the kept
+# work, to the landing is t_gonetest's. Bugs: revive() leaves the card open, blocks it without its change (or without
+# the new file), or waits for someone to `retry` it. It blocks it with its change kept, and the pick takes #7 again.
 t_gonebuild() {
-  local lp c1 c2 out
-  setup "[$(issue 7 2026-01-01)]"; echo "$GO" > "$STUB/review.1"
-  echo '[ -e "$STUB/built" ] || { echo two >> a.txt; echo new > u.txt; : > "$STUB/built"; exec sleep 600; }' > "$STUB/build" # sleep: a build the machine stops
-  # No Zygote (ZYG_LOOP empty): the loop must be in this subshell's process tree for gonestop to stop it, where a
-  # Zygote fork lives on and holds the loop's lock.
-  # loop: only a real card killed mid-build leaves what revive() keeps: open record, kept patch
-  ( ZYG_LOOP='' loop run > "$STUB/run1.out" 2>&1 ) & lp=$!
-  wait_until '[ -e "$STUB/built" ]' || fail "#7's build did not start: $(cat "$STUB/run1.out")"
-  # shellcheck disable=SC2046 # gonestop prints one pid a line
-  kill -KILL $(gonestop $lp) 2>/dev/null; wait $lp 2>/dev/null
-  c1=$(st 'select(.issue == 7 and .step == "picked") | .card')
-  [ "$(st 'select(.issue == 7) | .step' | tail -n 1)" = start ] || fail "the killed card is not left open mid-build: $(st 'select(.issue == 7)')"
-  out=$(loop run 2>&1) || fail "the next run exited non-zero: $out"
-  grep -qF "card $c1 had an open record and its process was gone; it is blocked, its work kept, and issue #7 is given back" <<<"$out" \
-    || fail "the run did not say it took up the card: $out"
-  [ "$(jq -r --arg c "$c1" 'select(.card == $c and .step == "blocked") | [.reason, .kept, .retriedAt != null] | @tsv' "$ST/retried.jsonl")" \
-    = "its process was gone: the machine or the loop stopped"$'\t'"kept/$c1"$'\t'true ] \
-    || fail "the card was not blocked with its kept work and given back: $(jq -c --arg c "$c1" 'select(.card == $c)' "$ST/retried.jsonl" 2>&1) $(st 'select(.issue == 7)')"
-  [ "$(git apply --numstat "$ST/kept/$c1/$c1.patch" | cut -f3 | sort | tr '\n' ' ')" = "a.txt u.txt " ] \
-    || fail "the kept patch is not the worktree's change, its new file included: $(cat "$ST/kept/$c1/$c1.patch" 2>&1)"
-  c2=$(st 'select(.issue == 7 and .step == "picked") | .card')
-  [ -n "$c2" ] && [ "$c2" != "$c1" ] || fail "#7 was not picked again: $(st 'select(.issue == 7)')"
-  [ "$(st 'select(.step == "worktree") | .reason')" = "resumed from the kept patch of card $c1: one session, then review" ] \
-    || fail "the new card did not start from the kept work: $(st 'select(.step == "worktree")')"
-  [ "$(st 'select(.step == "landed") | .card')" = "$c2" ] && [ "$(git -C "$R" show main:a.txt | tr '\n' ' ')$(git -C "$R" show main:u.txt)" = "one two new" ] \
-    || fail "the new card did not land the kept work: $(st 'select(.issue == 7) | .step' | tr '\n' ' ') $(git -C "$R" show --stat main)"
+  local ended p c=c20260101T000000-t-7
+  setup "[$(issue 7 2026-01-01)]"
+  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the card's process, ended
+  gonecard $c 7 $ended "$(date)"; wtchange $c; echo new > "$T/$CASE/cards/$c/u.txt"
+  fx_in 'revive ""'
+  grep -qF "card $c had an open record and its process was gone; it is blocked, its work kept, and issue #7 is given back" "$T/$CASE/run.out" \
+    || fail "revive() did not say it took up the card (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(jq -r --arg c "$c" 'select(.card == $c and .step == "blocked") | [.reason, .kept, .retriedAt != null] | @tsv' "$ST/retried.jsonl")" \
+    = "its process was gone: the machine or the loop stopped"$'\t'"kept/$c"$'\t'true ] \
+    || fail "the card was not blocked with its kept work and given back: $(cat "$ST/retried.jsonl" 2>&1) $(st 'select(.issue == 7)')"
+  [ "$(git apply --numstat "$ST/kept/$c/$c.patch" | cut -f3 | sort | tr '\n' ' ')" = "a.txt u.txt " ] \
+    || fail "the kept patch is not the worktree's change, its new file included: $(cat "$ST/kept/$c/$c.patch" 2>&1)"
+  p=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST") && [ "$p" = 7 ] || fail "#7 was not given back to the pick (pick: '$p')"
 }
 
-# The same mid-test. The card has two test files, setup's a.test.sh and b.test.sh, each run alone through
-# test.fileCommand: a.test.sh passes, and b.test.sh, on the first run only, hangs until the machine stops it. Bugs: the
-# card picked again from the kept work runs a.test.sh again (what the cut run had passed is lost with its worktree), or
-# is not told it passed. Its run is given `pass a.test.sh` and runs b.test.sh alone, as any run again after a run cut
-# short does. The build is the same edit each time, so the change tested is the same. The stub reports only the file
-# it is given: a run that reports a file it was not given is a wide run, and its card is blocked for that.
+# The same mid-test, the loop killed over the card as the machine stopping kills it. The card has two test files,
+# setup's a.test.sh and b.test.sh, each run alone through test.fileCommand: a.test.sh passes, and b.test.sh, on the
+# first run only, hangs until the machine stops it. Bugs: the next loop leaves the card open, or does not pick #7 again
+# from its kept work (a tracked edit and a new file) and land both files, with no one asked; the card picked again runs
+# a.test.sh again (what the cut run had passed is lost with its worktree), or is not told it passed. Its run is given
+# `pass a.test.sh` and runs b.test.sh alone, as any run again after a run cut short does. Only the first build edits:
+# the card picked again adds nothing, so both files land only from the kept work. The stub reports only the file it is
+# given: a run that reports a file it was not given is a wide run, and its card is blocked for that.
 t_gonetest() {
   local lp c1 out h
-  setup "[$(issue 7 2026-01-01)]"; echo "$GO" > "$STUB/review.1"; echo "$GO" > "$STUB/review.2"
-  echo 'grep -qx two a.txt || echo two >> a.txt' > "$STUB/build"
+  setup "[$(issue 7 2026-01-01)]"; echo "$GO" > "$STUB/review.1"; echo "$GO" > "$STUB/review.2"; tune '.tunables.poll = 1'
+  echo '[ -e "$STUB/built" ] || { echo two >> a.txt; echo new > u.txt; : > "$STUB/built"; }' > "$STUB/build"
   echo b > "$R/b.test.sh"; git -C "$R" add b.test.sh || fail "main's test file b.test.sh could not be staged"
   linkset '{"a.txt": ["a.test.sh", "b.test.sh"]}'
   # The card's files run side by side on free slots (lib/fileeach.sh): b.test.sh's first run waits, before anything
   # else, until the run has logged a.test.sh's pass, so the stop below finds a.test.sh passed, and the count n is not
-  # raced, however many slots the run gets.
-  wait_fn > "$STUB/test-cmd"; cat >> "$STUB/test-cmd" <<'EOF'
+  # raced, however many slots the run gets. That one poll stays: the engine writes the pass line after a.test.sh's stub
+  # has ended, so no stub can signal it. b.test.sh's run wakes the case with ev_signal (lib.sh), its helpers copied in.
+  { wait_fn; printf 'T=%q CASE=%q\n' "$T" "$CASE"; declare -f ev_pipe ev_signal; } > "$STUB/test-cmd"; cat >> "$STUB/test-cmd" <<'EOF'
 [ "$CONVEYOR_TEST_FILE" = a.test.sh ] || [ -e "$STUB/tested" ] || wait_poll grep -qsxF -- '-- ok a.test.sh' "$CONVEYOR_TEST_LOG/files"
 n=$(( $(cat "$STUB/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB/n"; cp "${CONVEYOR_TEST_RERUN:-/dev/null}" "$STUB/rerun.$n"
 cp "${CONVEYOR_TEST_RERUN%.rerun}.keptat" "$STUB/keptat.$n" 2>/dev/null || :
 echo "$n $CONVEYOR_TEST_FILE" >> "$STUB/ran"
-[ "$CONVEYOR_TEST_FILE" = a.test.sh ] || [ -e "$STUB/tested" ] || { : > "$STUB/tested"; exec sleep 600; } # sleep: a test the machine stops
+[ "$CONVEYOR_TEST_FILE" = a.test.sh ] || [ -e "$STUB/tested" ] || { : > "$STUB/tested"; ev_signal tested; exec sleep 600; } # sleep: a test the machine stops
 echo "ok $CONVEYOR_TEST_FILE"
 EOF
-  # No Zygote (ZYG_LOOP empty), as in t_gonebuild: gonestop stops only this subshell's process tree.
+  # No Zygote (ZYG_LOOP empty): gonestop stops only this subshell's process tree, where a Zygote fork lives on and
+  # holds the loop's lock.
   # loop: only a real card killed mid-test leaves what revive() keeps: open record, kept patch, files its run passed
   ( ZYG_LOOP='' loop run > "$STUB/run1.out" 2>&1 ) & lp=$!
   # Stop it only once b.test.sh runs: then a.test.sh has passed and b.test.sh has not, the state the bugs lose.
-  wait_until '[ -e "$STUB/tested" ]' || fail "#7's test run did not reach b.test.sh:$(cat "$STUB/run1.out")"
+  ev_wait tested || fail "#7's test run did not reach b.test.sh:$(cat "$STUB/run1.out")"
   # shellcheck disable=SC2046 # gonestop prints one pid a line
   kill -KILL $(gonestop $lp) 2>/dev/null; wait $lp 2>/dev/null
   [ "$(tr '\n' ' ' < "$STUB/ran")" = "1 a.test.sh 2 b.test.sh " ] || fail "the cut run did not run a.test.sh, then b.test.sh, each alone: $(cat "$STUB/ran")"
@@ -91,7 +82,8 @@ EOF
   grep -qF "card $c1 had an open record and its process was gone; it is blocked, its work kept, and issue #7 is given back" <<<"$out" \
     || fail "the run did not say it took up the card: $out"
   [ "$(st 'select(.step == "worktree") | .reason')" = "resumed from the kept patch of card $c1: one session, then review" ] \
-    || fail "the new card did not start from the kept work: $(st 'select(.step == "worktree")')"
+    && [ "$(git apply --numstat "$ST/kept/$c1/$c1.patch" | cut -f3 | sort | tr '\n' ' ')" = "a.txt u.txt " ] \
+    || fail "the new card did not start from the kept work, its new file included: $(st 'select(.step == "worktree")') $(cat "$ST/kept/$c1/$c1.patch" 2>&1)"
   [ "$(grep $'^pass\t' "$STUB/rerun.3" | tr '\t\n' ':|')" = "pass:a.test.sh|" ] \
     || fail "the new card's run was not told what the cut run had passed: $(cat "$STUB/rerun.3" 2>&1)"
   # With the commit the cut run passed it on (gonewt(): testlist.sh keptadd()), for the line of a later reuse of the
@@ -99,8 +91,8 @@ EOF
   [ "$(jq -c . "$STUB/keptat.3" 2>&1)" = "{\"a.test.sh\":[\"kept from the run at $h\"]}" ] \
     || fail "the new card's run, keeping a.test.sh from the cut run at $h, does not have its commit: $(cat "$STUB/keptat.3" 2>&1)"
   [ "$(sed '1,2d' "$STUB/ran" | tr '\n' ' ')" = "3 b.test.sh " ] || fail "the new card's run did not run b.test.sh alone: $(cat "$STUB/ran")"
-  [ "$(st 'select(.step == "landed") | .issue')" = 7 ] \
-    || fail "the new card did not land: $(st 'select(.issue == 7) | .step' | tr '\n' ' ') $(st 'select(.issue == 7 and .step == "blocked") | .reason')"
+  [ "$(st 'select(.step == "landed") | .issue')" = 7 ] && [ "$(git -C "$R" show main:a.txt | tr '\n' ' ')$(git -C "$R" show main:u.txt)" = "one two new" ] \
+    || fail "the new card did not land the kept work: $(st 'select(.issue == 7) | .step' | tr '\n' ' ') $(st 'select(.issue == 7 and .step == "blocked") | .reason')"
 }
 
 # A card of the loop's own whose process a signal ends mid-test, the loop still running. Bugs (#390: two cards ended
@@ -108,17 +100,21 @@ EOF
 # with no step or signal, and its kept error output says nothing; its test run outlives it in a worktree that is gone.
 # Bug it catches too: the kept patch is not the card's own change.
 t_killedtest() {
-  local lp c tp r
+  local lp c tp r i ev
   setup "[$(issue 7 2026-01-01)]"; echo "$GO" > "$STUB/review.1"; echo 'echo two >> a.txt' > "$STUB/build"
-  # A turn a second, not the pack's 30 s: `turns 2` below waits out two of the loop's waits with the card running.
-  tune '.tunables.poll = 1'
-  echo 'echo $$ > "$STUB/testpid"; exec sleep 600' > "$STUB/test-cmd" # sleep: a test run under way when the card is killed
+  # A turn a second, not the pack's 30 s. The test run, then each of two of the loop's waits (atturn, watchturns), wake
+  # the case with ev_signal (lib.sh), its helpers copied in: the loop has looked under the card since its test run
+  # began. The turn hook exits 1, so the loop keeps it for each turn: one set again after a run races the loop's rm.
+  tune '.tunables.poll = 1'; ev=$(printf 'T=%q CASE=%q\n' "$T" "$CASE"; declare -f ev_pipe ev_signal)
+  printf '%s\n' "$ev" 'echo $$ > "$STUB/testpid"; ev_signal testpid; exec sleep 600' > "$STUB/test-cmd" # sleep: a test run under way when the card is killed
   watchturns; ( loop run > "$STUB/run.out" 2>&1 ) & lp=$!
-  wait_until '[ -s "$STUB/testpid" ]' || fail "#7's test run did not start: $(cat "$STUB/run.out")"
-  tp=$(cat "$STUB/testpid"); turns 2 # the loop has looked under the card since its test run began
-  kill -TERM "$(st 'select(.issue == 7 and .step == "worktree") | .pid')"
-  wait_until '[ "$(st "select(.issue == 7) | .step" | tail -n 1)" = blocked ]' || { kill -KILL "$tp"; fail "the killed card was not blocked: $(st 'select(.issue == 7)') $(cat "$STUB/run.out")"; }
-  kill $lp 2>/dev/null; wait $lp 2>/dev/null
+  ev_wait testpid || fail "#7's test run did not start: $(cat "$STUB/run.out")"
+  tp=$(cat "$STUB/testpid"); atturn "$ev; ev_signal turn; exit 1"
+  for i in 1 2; do ev_wait turn || { kill -KILL "$tp"; fail "the loop took no turn $i with #7's test running: $(cat "$STUB/run.out")"; }; done
+  rm -f "$TURNS.at"; kill -TERM "$(st 'select(.issue == 7 and .step == "worktree") | .pid')"
+  # The loop blocks the card it finds gone, then ends with nothing left to pick: its end is the event waited for.
+  wait $lp 2>/dev/null
+  [ "$(st 'select(.issue == 7) | .step' | tail -n 1)" = blocked ] || { kill -KILL "$tp"; fail "the killed card was not blocked: $(st 'select(.issue == 7)') $(cat "$STUB/run.out")"; }
   ! kill -0 "$tp" 2>/dev/null || { kill -KILL "$tp"; fail "the killed card's test run ran on after it was blocked"; }
   c=$(st 'select(.issue == 7 and .step == "picked") | .card'); r=$(st 'select(.issue == 7 and .step == "blocked") | .reason')
   [[ $r =~ ^"its process ended without a result in its test step".*"; signal TERM killed it (exit status 143)"$ ]] || fail "the blocked line does not name the step and the signal: $r"
@@ -144,7 +140,7 @@ its process ended without a result in its fix step; its exit status is not known
 # Bugs: the loop takes up a card whose process still runs (a card of another process: a land-branch, or a loop's that
 # outlived it), or misses a card whose worktree is gone too. #7's process runs: its lines, its worktree and a new
 # file there are left as they are, and its issue is not picked. #8's process is gone and so is its worktree: it is
-# blocked with nothing kept, and its issue is picked again and built from the start.
+# blocked with nothing kept, and its issue is picked again, built from the start and landed.
 t_gonealive() {
   local alive ended s out c w=c20260101T000000-t-7
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"; echo "$GO" > "$STUB/review.1"
@@ -152,6 +148,7 @@ t_gonealive() {
   s=$(p_started $alive)
   gonecard $w 7 $alive "$s"; gonecard c20260101T000000-t-8 8 $ended "$s"
   git -C "$R" worktree add -q --detach "$T/$CASE/cards/$w" && echo mine > "$T/$CASE/cards/$w/u.txt" || fail "no worktree for #7"
+  # loop: only a whole run takes #8 from revive() through a build from the start to landing; its card ends the run's wait
   out=$(loop run 2>&1) || { kill $alive; fail "run exited non-zero: $out"; }
   kill $alive; wait $alive 2>/dev/null
   [ "$(st "select(.card == \"$w\") | .step" | tr '\n' ' ')" = "picked worktree start " ] && [ "$(cat "$T/$CASE/cards/$w/u.txt")" = mine ] \
@@ -165,7 +162,7 @@ t_gonealive() {
 
 # Bug (#466): a card whose process is gone, with no loop running to block it, was open for good: `retry` refused it
 # ("still open") and nothing on the owner's side freed it. retry ends it as a block does, its change kept, then gives
-# the issue back, and the next card of #7 is built from that kept work.
+# the issue back, and the next card of #7, stopped in its review, is built from that kept work.
 t_retrygone() {
   local ended out c=c20260101T000000-t-7 c2
   setup "[$(issue 7 2026-01-01)]"; echo "$GO" > "$STUB/review.1"; echo : > "$STUB/build"
@@ -176,10 +173,12 @@ t_retrygone() {
     || fail "retry did not say it ended the card and gave #7 back: $out"
   [ "$(jq -r --arg c "$c" 'select(.card == $c and .step == "blocked") | [.reason, .kept] | @tsv' "$ST/retried.jsonl")" = "its process was gone: the machine or the loop stopped"$'\t'"kept/$c" ] \
     && [ "$(git apply --numstat "$ST/kept/$c/$c.patch" | cut -f3)" = a.txt ] || fail "the card was not blocked with its work kept: $(cat "$ST/retried.jsonl" 2>&1)"
+  # loop: only a whole run takes the card retry gave back from its kept patch through a session to landing
   out=$(loop run 1 2>&1) || fail "the run after the retry exited non-zero: $out"
   c2=$(st 'select(.issue == 7 and .step == "picked") | .card')
   [ -n "$c2" ] && [ "$(st 'select(.step == "worktree") | .reason')" = "resumed from the kept patch of card $c: one session, then review" ] \
-    && [ "$(st 'select(.step == "landed") | .card')" = "$c2" ] || fail "#7 was not picked again from the kept work: $(st 'select(.issue == 7) | .step' | tr '\n' ' ') $out"
+    && [ "$(st 'select(.step == "landed") | .card')" = "$c2" ] && [ "$(git -C "$R" show main:a.txt | tr '\n' ' ')" = "one two " ] \
+    || fail "#7 was not picked again from the kept work and landed with it: $(st 'select(.issue == 7) | .step' | tr '\n' ' ') $out"
 }
 
 # Bug (#466): retry and shut refused a card alive with no process of its step, as one with a session running. Here
@@ -280,8 +279,8 @@ t_shutopen() {
 
 # Bug (#2557): `shut` of a card in its test step waited for good when git write-tree in its worktree never ended
 # (gonewt()). Here a stub git on PATH sleeps on write-tree, for the card's own process and for shut. shut ends within
-# 120 s, the card blocked with the reason that names git write-tree, its worktree and change still on disk, no patch kept.
-# It waits gonewt()'s real 60 s limit: the bound the owner sees is what is checked, so no shorter limit stands in.
+# 60 s, the card blocked with the reason that names git write-tree, its worktree and change still on disk, no patch kept.
+# The git limit is GITWAIT, 5 s here (gonegit(), which cardgit() sets the same way), not gonewt()'s 60 s.
 t_shuthungwt() {
   local p out rc g gs=$T/$CASE/gitstub c7=c20260101T000000-t-7 w
   setup "[$(issue 7 2026-01-01)]"; w=$T/$CASE/cards/$c7
@@ -291,10 +290,10 @@ t_shuthungwt() {
   wtchange $c7; mkdir -p "$w.testlog" && : > "$w.test" || fail "no test output for $c7"
   PATH=$gs:$PATH git -C "$w" write-tree & p=$! # the card's process: its test step, hung in the stub's write-tree
   gonecard $c7 7 $p "$(p_started $p)" test
-  # fixed limit: the issue's bound on shut, 120 s, is what this case checks
-  out=$(PATH=$gs:$PATH CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards timeout 120 bash "$SRC/conveyor.sh" shut 7 2>&1); rc=$?
-  [ "$rc" != 124 ] || fail "shut 7 did not end within 120 s, a git write-tree in the card's worktree hung: $out"
-  grep -qF "git -C $w write-tree did not end in 60 s; it was stopped" <<<"$out" || fail "shut 7 (exit $rc) did not name the git command that hung: $out"
+  # fixed limit: a shut that waits on the hung git for good is ended here, well past its 5 s limit
+  out=$(GITWAIT=5 PATH=$gs:$PATH CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards timeout 60 bash "$SRC/conveyor.sh" shut 7 2>&1); rc=$?
+  [ "$rc" != 124 ] || fail "shut 7 did not end within 60 s, a git write-tree in the card's worktree hung: $out"
+  grep -qF "git -C $w write-tree did not end in 5 s; it was stopped" <<<"$out" || fail "shut 7 (exit $rc) did not name the git command that hung: $out"
   [ "$(st "select(.card == \"$c7\" and .step == \"blocked\") | .reason")" = 'shut by the owner; git write-tree in its worktree did not end in 60 s, so its work stays in the worktree' ] \
     || fail "shut 7 (exit $rc) did not block $c7 with the reason that names the hung write-tree: $(st "select(.card == \"$c7\")") $out"
   grep -qx two "$w/a.txt" && [ ! -e "$ST/kept/$c7/$c7.patch" ] || fail "shut 7 took the worktree of $c7 away, or kept a patch from it: $(ls "$ST/kept/$c7" 2>&1) $out"
@@ -303,16 +302,16 @@ t_shuthungwt() {
 }
 
 # Bug (#2557): endcard() waited for good on a killed process that did not leave. Here ps always shows #7's killed
-# process still there (until 90 s, so a wait with no limit fails here, not in the file's time limit). endcard() names it
-# on stderr after 30 s and still blocks the card.
+# process still there (until 20 s, so a wait with no limit fails here, not in the file's time limit). With its limit
+# ENDWAIT set to 3 s (30 s in the engine), endcard() names it on stderr after 3 s and still blocks the card.
 t_endcardwait() {
   local p c7=c20260101T000000-t-7
   setup "[$(issue 7 2026-01-01)]"
   sleep 600 & p=$! # sleep: a stand-in for #7's process, which runs
   gonecard $c7 7 $p "$(p_started $p)"; wtchange $c7
-  fx_in "t0=\$EPOCHSECONDS; ps() { if [ \"\$*\" = '-o stat= -p $p' ]; then [ \$((EPOCHSECONDS - t0)) -lt 90 ] && echo S; else command ps \"\$@\"; fi; }; endcard $c7 7 $p build \"\$OWNSHUT\"; echo \"rc \$? after \$((EPOCHSECONDS - t0)) s\""
-  grep -qF "card $c7: process $p was still there 30 s after it was killed; the card is ended all the same" "$T/$CASE/run.out" \
-    && grep -qE '^rc 0 after (29|3[0-9]) s$' "$T/$CASE/run.out" || fail "endcard on $c7, its killed process $p always shown by ps, did not end after 30 s naming it: $(cat "$T/$CASE/run.out")"
+  fx_in "ENDWAIT=3; t0=\$EPOCHSECONDS; ps() { if [ \"\$*\" = '-o stat= -p $p' ]; then [ \$((EPOCHSECONDS - t0)) -lt 20 ] && echo S; else command ps \"\$@\"; fi; }; endcard $c7 7 $p build \"\$OWNSHUT\"; echo \"rc \$? after \$((EPOCHSECONDS - t0)) s\""
+  grep -qF "card $c7: process $p was still there 3 s after it was killed; the card is ended all the same" "$T/$CASE/run.out" \
+    && grep -qE '^rc 0 after ([2-9]|1[0-2]) s$' "$T/$CASE/run.out" || fail "endcard on $c7, its killed process $p always shown by ps, did not end after 3 s naming it: $(cat "$T/$CASE/run.out")"
   [ "$(st "select(.card == \"$c7\") | .step" | tail -n 1)" = blocked ] || fail "endcard did not block $c7 once its wait ended: $(st "select(.card == \"$c7\")")"
   wait $p 2>/dev/null; return 0
 }
