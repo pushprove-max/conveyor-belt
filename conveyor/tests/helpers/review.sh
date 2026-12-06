@@ -2,8 +2,16 @@
 # Case helpers from review.test.sh that other case files use too: each file that uses one sources this file.
 # shellcheck disable=SC2034 # the names set here are read by the case files that source this file
 
-# What card() does after a review (afterreview(), lib/card.sh) on fixture state, with no card run: card c7's staged
-# change in $FXWT (fx_wt), its review in $FXWT.review, <issue json> as card() holds it, and the state card() holds
+# fx_in (tests/lib.sh) for a case that calls the engine more than once: its output in run.out and its exit in $RC as
+# fx_in's, but run by engine_once, so the case loads the engine one time. <commands> see the case's exported
+# variables and FXWT, T and CASE, not its other variables or its functions (pass a function as text: declare -f).
+fx_once() { # <commands>
+  FXWT=$FXWT T=$T CASE=$CASE engine_once "$1" > "$T/$CASE/run.out" 2>&1; RC=$?
+  [ "$RC" != 9 ] || fail "the engine could not be loaded: $(cat "$T/$CASE/run.out")"
+}
+
+# What card() does after a review (afterreview(), lib/card.sh) on fixture state, with no card run, in the case's one
+# engine load (fx_once): card c7's staged change in $FXWT (fx_wt or ckpt after_build), its review in $FXWT.review, <issue json> as card() holds it, and the state card() holds
 # after its first review (pass 1: no carried rounds, rebase, test fix, lint fix, mode or privacy fix round) unless
 # <before> changes it (pass=3, a fix round: told). <after> runs once it has decided, in the same shell. The outcome
 # card() acts on is $AFTER: {res, after, last, stop, hard, last0, isfu, priv, why}; last is the one card() reads to
@@ -18,7 +26,8 @@ AFTERREVIEW='res=$(verdict "$wt.review"); afterreview
 FIRSTPASS='pass=1 finrev="" earlier="" rebased="" tfix="" lfix="" privfix="" p1fix="" isfu="" why=""'
 afterrun() { # <issue json> [<before>] [<after>]
   rm -f "$T/$CASE/after.json"
-  ISSUE=$1 fx_in 'wt=$FXWT issue=$ISSUE mode="" rounds=0 fin="" finend="{}"; '"$FIRSTPASS"'
+  ISSUE=$1 fx_once "$(declare -f told)"'
+    wt=$FXWT issue=$ISSUE mode="" rounds=0 fin="" finend="{}"; '"$FIRSTPASS"'
     '"${2:-}"'
     '"$AFTERREVIEW"'
     '"${3:-}"
