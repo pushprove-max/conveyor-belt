@@ -83,7 +83,7 @@ import tempfile
 import time
 
 from ..snapshot.acts import Bad, lines, values
-from ..snapshot.facts import readtext
+from ..snapshot.facts import old_after, readtext, snapold
 from ..snapshot.jqv import fromdate_or
 from . import common, common_wake, idle, live, watch_jq
 from . import watch_record as R
@@ -489,28 +489,35 @@ def age(rec, now):
 
 
 def status_snap(repo, main, now, errf):
-    """The record's snapshot for the status, its first line printed when it is the one kept; None when there is none."""
+    """The record's snapshot for the status, its first line printed when it is the one kept, and the seconds since it
+    was read (kept: 0 for one read now; for the one kept, now less its file's time, None when that does not read), as its
+    snapshotAge is its age when it was read; (None, None) when there is none."""
     R.truncate(errf)
     rc, rec = R.ask(repo, main, "snapshot", err=errf)
     if rc != 0 or not common_wake.has_object(rec):
         w = why(errf, rc)
-        rec = common._read(f"{common.FD}/conveyor-snapshot-{repo}.json")
+        p = f"{common.FD}/conveyor-snapshot-{repo}.json"
+        rec = common._read(p)
         if not common_wake.has_object(rec):
             print(f"{repo}: no snapshot ({w})")
-            return None
+            return None, None
+        try:
+            kept = max(0.0, now - os.path.getmtime(p))
+        except OSError:
+            kept = None
         print(f"{repo}: the last snapshot, made {age(rec, now)} (a new one failed: {w}):")
-        return rec
+        return rec, kept
     R.keepsnap(repo, rec)
     # and its notes: one said once (a set-aside record that stays: qsay(), lib/views.sh) dropped here is said by no later read
     for x in lines(readtext(errf) or ""):
         if x.strip(" \t"):
             print(f"{repo}: {x}")
-    return rec
+    return rec, 0
 
 
 def status_one(repo, main, now, errf):
     """One record's lines of the status (status() says what they are)."""
-    rec = status_snap(repo, main, now, errf)
+    rec, kept = status_snap(repo, main, now, errf)
     if rec is None:
         return
     sys.stdout.flush()
@@ -522,14 +529,31 @@ def status_one(repo, main, now, errf):
             print(f"{repo}: {line}", flush=True)
     rec = common_wake.recheck(repo, main, rec, say)
     eng, rec = engine(repo, rec)
-    rc, out = common_wake.jq(watch_jq.status(common_wake.healsdef()), rec, "-r", "--arg", "repo", repo, "--argjson", "now", str(now))
+    status_belt(repo, rec, now, kept)
+    if eng:
+        print(eng)
+    status_needs(repo, rec, now)
+
+
+def status_belt(repo, rec, now, kept):
+    """The belt's lines of the status (watch_jq STATUS_BODY). It calls the snapshot behind the card records only when
+    its age now (snapshotAge, plus kept: status_snap()) is past the age the Health panel calls it Old at: old_after() of
+    the engine's own period (SNAPOLD, facts.snapold()) and the snapshot's measured build time (health.snapshotBuildP95).
+    A SNAPOLD that does not read is said, and the limit is old_after()'s own default."""
+    try:
+        every = snapold()
+    except (OSError, ValueError) as e:
+        print(f"{repo}: the snapshot's age limit does not read: {e}")
+        every = None
+    v = R._last(rec)
+    h = v.get("health") if v else None
+    lim = old_after(every, h.get("snapshotBuildP95") if isinstance(h, dict) else None)
+    rc, out = common_wake.jq(watch_jq.status(common_wake.healsdef()), rec, "-r", "--arg", "repo", repo, "--argjson", "now", str(now),
+                             "--argjson", "oldafter", json.dumps(lim), "--argjson", "kept", json.dumps(kept))
     if out:
         print(out)
     if rc != 0:
         print(f"{repo}: the snapshot's belt does not read")
-    if eng:
-        print(eng)
-    status_needs(repo, rec, now)
 
 
 def status_lanes(repo, rec, now):
@@ -567,9 +591,10 @@ def status(want):
     """--status [<project>] (`conveyor.sh foreman status`): each record's state now as short plain text, read from one
     snapshot, with no wake put and nothing marked reported: the belt (its count, "as of <snapshotAt>, the belt has
     changed since" when the card records changed after the snapshot was made, or, while the loop runs then, the count
-    now (loop.json's cards and the landed cards not yet pushed, recordsNow) with "the snapshot, as of <snapshotAt>, is
-    behind the card records", and while the loop runs its cards against the cap, loop.json's count now while the
-    snapshot is behind (recordsNow, commands/snapshot.sh); then, while the builds since it fail (snapshotFailed,
+    now (loop.json's cards and the landed cards not yet pushed, recordsNow), with "the snapshot, as of <snapshotAt>, is
+    behind the card records" only once the snapshot is older than old_after() (status_belt()), and while the loop runs
+    its cards against the cap, loop.json's count now while the card records changed after the snapshot was made
+    (recordsNow, commands/snapshot.sh); then, while the builds since it fail (snapshotFailed,
     commands/snapshot.sh; #2609: an hour-old snapshot said the belt was paused while it ran), "the snapshot could not be
     made since <time>: <error>"; then, while the card folder's free disk is under the floor, "loop: paused: free disk
     <n> GB under the <floor> GB floor" (health's state, lib/control.sh state()); then, while the usage guard holds back
