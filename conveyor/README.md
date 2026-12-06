@@ -3175,8 +3175,9 @@ order, and goes past that card at its next claim. A card whose tests pass after 
 too. One card at a time has the landing turn: the card that main moved under after its tests passed takes it to fit
 its change onto main and land (below), and holds it until it lands, gives way, waits at its claim, blocks or fails a
 run. A card that comes to its landing while another card has the turn waits for that card to land, holding nothing,
-and then lands. Two ready cards with no shared file land one after the other, each in its own landing turn. The
-engine does not read the pack's `landBatch`: a pack that sets it still lands each card alone.
+and then lands. Two ready cards with no shared file land one after the other, each in its own landing turn. The pack
+setting `landBatch` is no longer used: a pack that still has it loads with no error and lands each card alone, and
+`conveyor.sh doctor` prints `note: landBatch is no longer used` until you take it out of the pack.
 
 The turn goes to a card that is ready to land. A card that holds its files and has to be brought onto main, reviewed,
 fixed or tested again first gives way for that time: it holds nothing, the cards behind it that are ready land

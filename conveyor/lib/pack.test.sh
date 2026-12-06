@@ -168,7 +168,19 @@ t_screenshots() {
   done
 }
 
-ALL="required mismatch cardspine get keyword pattern effort lintsize shellaccel poolcommand screenshots"
+# A pack that still holds landBatch, which no Conveyor reads now (PACKGONE). Bugs: the check refuses it as not a field
+# of the schema, so every engine command fails on a pack that was right before; or the allowance reaches a landBatch
+# under another field, or another unknown top-level field, which stay errors.
+t_gone() {
+  local out
+  out=$(pk check "$(edited '.landBatch = 8')" 2>&1) || fail "a pack holding landBatch 8 was refused: $out"
+  out=$(pk check "$(edited '.test.landBatch = 8')" 2>&1) && fail "a pack holding test.landBatch passed"
+  grep -qF '.test.landBatch: not a field of the schema' <<<"$out" || fail "test.landBatch is not named: $out"
+  pk check "$(edited '.landBatches = 8')" > /dev/null 2>&1 && fail "a pack holding landBatches passed"
+  :
+}
+
+ALL="required mismatch cardspine get keyword pattern effort lintsize shellaccel poolcommand screenshots gone"
 SEL=${CONVEYOR_SHELL_TEST_CASE:-$ALL}; SEL=${SEL//,/ }
 for CASE in $SEL; do case " $ALL " in *" $CASE "*) ;; *) echo "unknown case $CASE" >&2; exit 2 ;; esac; done
 for CASE in $SEL; do ( "t_$CASE" ) || exit 1; echo "ok $CASE"; done

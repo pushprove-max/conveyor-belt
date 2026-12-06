@@ -9,13 +9,19 @@
 # <pack> defaults to .conveyor/project.json at the top of the git checkout holding the current directory.
 # The schema is checked with jq, not a JSON Schema library (the engine is bash + jq, plan section 4), so the schema
 # may use only the keywords in KNOWN below: a schema using another fails every check rather than going unchecked.
-# Sourced (by lib/packread.sh), it only defines SCHEMA, CHECK, GET and packcheck, for a check of the pack's text as read.
+# Sourced (by lib/packread.sh), it only defines SCHEMA, PACKGONE, CHECK, GET and packcheck, for a check of the pack's
+# text as read.
 set -uo pipefail
 # This file's folder by bash's own text handling, not a dirname program (a path with no slash is in the current folder).
 PACKLIB=.; [[ ${BASH_SOURCE[0]} != */* ]] || PACKLIB=${BASH_SOURCE[0]%/*}
 SCHEMA=$(cd "$PACKLIB/../schema" && pwd -P)/pack.schema.json; unset PACKLIB
+# The top-level fields a pack may still hold that no Conveyor reads now, as a JSON list: the check takes each with any
+# value and ignores it, and doctor names each one a pack holds as no longer used (doctor(), lib/setup.sh). The
+# Board's check (GONE, pylib/snapshot/facts.py) holds the same list.
+PACKGONE='["landBatch"]'
 
 CHECK='
+def GONE: '"$PACKGONE"';
 def KNOWN: ["$schema", "$id", "$comment", "title", "description", "default", "type", "required", "properties",
   "additionalProperties", "items", "enum", "minimum", "maximum", "minLength", "minItems", "maxItems", "pattern"];
 # A field the pack held once, and where its setting lives now.
@@ -45,6 +51,7 @@ def errs($s; $p):
          ($s.required // [] | .[] | select(. as $k | $v | has($k) | not) | "\($p).\(.): missing (required)"),
          (to_entries[] | .key as $k | .value
            | if $s.properties[$k] != null then errs($s.properties[$k]; "\($p).\($k)")
+             elif $p == "" and ($k | IN(GONE[])) then empty
              elif $s.additionalProperties == false then "\($p).\($k): \(MOVED["\($p).\($k)"] // "not a field of the schema")"
              elif ($s.additionalProperties | type) == "object" then errs($s.additionalProperties; "\($p).\($k)")
              else empty end)

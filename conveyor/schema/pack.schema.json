@@ -475,12 +475,6 @@
         "mode": { "description": "Not read: the repository's visibility on GitHub decides the privacy check (privmode(), conveyor/lib/privmode.sh). A pack that still has this key is no error.", "enum": ["public", "private"], "default": "public" }
       }
     },
-    "landBatch": {
-      "description": "At most this many cards that are ready to land land together, on one test run (1: each lands alone).",
-      "type": "integer",
-      "minimum": 1,
-      "default": 8
-    },
     "land": {
       "type": "object",
       "default": {},

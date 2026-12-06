@@ -351,7 +351,7 @@ swe_pack() { # <task json> <sb> <engine's conveyor.sh> <arm json>
   esac
   jq --arg t "$(jq -r .cmd <<<"$1")" --arg fc "$(swe_filecmd "$1")" --arg l "$sb/rulings.jsonl" --argjson s "$(jq -c 'if has("revision") then {} else .seats // {} end' <<<"$4")" --argjson ar "$ar" '{owner, labels: ((.labels // {}) + {nonProductAreas: []}), models, review, prices, privacy,
     tunables: ((.tunables // {}) + {closeWait: 0}), rulings: {log: $l}, test: {command: $t, fileCommand: $fc, survey: false}, productPaths: [".conveyor-none/"], linkFromMain: [], checks: [],
-    push: {env: {}}, remote: "origin", defaultBranch: "main", landBatch: 1} | with_entries(select(.value != null))
+    push: {env: {}}, remote: "origin", defaultBranch: "main"} | with_entries(select(.value != null))
     | if $ar != {} then .areas = $ar else . end
     | reduce ($s[] | objects | select(.cli != null)) as $x (.; .models.allowed[$x.cli] = ((.models.allowed[$x.cli] // []) + [$x.model] | unique))' \
     "$PACK" > "$d/project.json" || { echo "the project's pack could not be read to make the task's pack"; return 1; }

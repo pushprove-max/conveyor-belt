@@ -1729,6 +1729,9 @@ doctor() {
     return 1
   fi
   ok "the pack $PACK"
+  # A field the pack still holds that no Conveyor reads now (PACKGONE, lib/pack.sh): the check took it, so say it is unused.
+  t=$(. "$HERE/lib/pack.sh" && jq -r --argjson g "$PACKGONE" 'objects | keys_unsorted[] | select(IN($g[]))' "$PACK" 2>/dev/null) || t=''
+  while IFS= read -r e; do [ -z "$e" ] || echo "note: $e is no longer used; take it out of $PACK"; done <<<"$t"
   areadoctor "$PACK" # a warning when it has no path-to-area map (lib/areas.sh)
   # The pack's test-file globs: they must find the project's tests (testcheck()).
   testcheck || bad=1

@@ -1435,8 +1435,9 @@ timeline show "Back to Build" with that reason ("The change conflicts with main"
 Each card lands alone. One card at a time lands, with its own commit on main and its own `landed` line. Two ready
 cards with no shared file land one after the other, each in its own landing turn. A card that comes to its landing
 while another card has the landing turn waits for that card to land, then lands. It keeps its claim on its files and
-runs no tests while it waits, and the Board shows it as waiting for the landing turn. Conveyor does not read the pack's `landBatch`:
-a pack that sets it still lands each card alone.
+runs no tests while it waits, and the Board shows it as waiting for the landing turn. The pack setting `landBatch`
+is no longer used: a pack that still has it loads with no error and lands each card alone, and `conveyor.sh doctor`
+prints `note: landBatch is no longer used` until you take it out of the pack.
 
 ## Push
 
