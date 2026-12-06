@@ -95,7 +95,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 </td>
 <td width="50%">
 
-<img src="docs/features/donewhen.png" alt="A card on the belt with Done when open: two items, each with the builder's Met and its evidence and the reviewer's Evidence holds; below, the builder, reviewer and judge models the Judge picked for the card, each with its reason." width="100%">
+<img src="docs/features/donewhen.png" alt="The Card Inspector of a card in its Test step, on its Done when tab: three Done-when items, each with the builder's Met and its evidence, and the reviewer's Evidence holds or its own note." width="100%">
 
 </td>
 </tr>
@@ -165,7 +165,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 </td>
 <td width="50%">
 
-<img src="docs/features/cost-limits.png" alt="The Card, Issue and Project daily dollar limit rows on the Rules tab, each with Off, preset amounts and Other for a custom value; $10 is picked for a card, $25 for an issue and $200 a day for the project." width="100%">
+<img src="docs/features/cost-limits.png" alt="Spend & limits on Rules: Pause at the weekly Claude limit at 90% with 31% used, and the Card, Issue and Project daily dollar limits, each with Off, preset amounts and Other; $10 is picked for a card, $25 for an issue and $50 a day for the project." width="100%">
 
 </td>
 </tr>
@@ -184,7 +184,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 </td>
 <td width="50%">
 
-<img src="docs/features/selfheals.png" alt="The Self-heals tab showing the self-heals list, its five summary tiles, and the area cards with age bars and entry counts." width="100%">
+<img src="docs/features/selfheals.png" alt="The Self-heals page: the Audit self-heal patterns, Check which are fixed and Fix comments with Haiku buttons, six summary tiles, and three area cards with age bars, kind chips, counts and Review batch." width="100%">
 
 </td>
 </tr>
@@ -198,7 +198,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 </td>
 <td width="50%">
 
-<img src="docs/features/declined.png" alt="The Declined findings panel showing review findings declined by the judge or the code, each with its reason and Build this finding and Dismiss buttons." width="100%">
+<img src="docs/features/declined.png" alt="Declined Findings on Live Floor: five review findings declined by the judge or the code, each with its card, severity and file, why it was declined, and the Build this finding and Dismiss buttons." width="100%">
 
 </td>
 </tr>
@@ -212,7 +212,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 </td>
 <td width="50%">
 
-<img src="docs/features/rules-limits.png" alt="The Limits group on the Rules tab showing Cards at once, Lanes with starting shapes, card kinds and the live queue through the lanes, Pause at the weekly Claude limit, Test files at once, Release suite mode and machine choices, and the test step rules." width="100%">
+<img src="docs/features/rules-limits.png" alt="Testing & checks on Rules: the card checks (Lint check, Run the Test step, Run tests in the Test step only, Stop a card's tests at the first failure), Mutation checks, and the release test suite's mode, test files at once, the machine it runs on and the Nightly whole-suite test switch." width="100%">
 
 </td>
 </tr>
@@ -226,7 +226,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 </td>
 <td width="50%">
 
-<img src="docs/features/rules-models.png" alt="The Models group on the Rules tab showing Builder, Reviewer and Judge CLI, model and effort menus, rare-case priority switches, findings the Judge always accepts, Account, Review account and Serena session checkboxes." width="100%">
+<img src="docs/features/rules-models.png" alt="Models & AI on Rules: the most and least reviews for a card, Minor findings end the reviews, why the last 50 cards stopped reviewing, the Builder, Reviewer and Judge models, Auto-pick models by card group with the models each may use, and the accounts and Serena code search." width="100%">
 
 </td>
 </tr>
@@ -240,7 +240,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 </td>
 <td width="50%">
 
-<img src="docs/features/rules-picking.png" alt="The Which issues to build group on the Rules tab showing Build issues priority switches, Follow-up depth, Never build labels, author start rules, dependency guard, Split large issues, Settings by card group, Self-heals expiry, Automatic docs sweeps and Harm batches." width="100%">
+<img src="docs/features/rules-picking.png" alt="Queue & intake on Rules: Build issues by priority, Never build labels, Wait for the issues it depends on, Follow-up depth, where your, collaborators' and outside issues start, Flaky-test issues start held, and Split large issues with its four limits." width="100%">
 
 </td>
 </tr>
@@ -254,7 +254,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 </td>
 <td width="50%">
 
-<img src="docs/features/rules-landing.png" alt="The Landing and push group on the Rules tab showing Push on landing, Send landed cards to, Merge PR, Test before a push, Push after a combined test run, Lint check and Approve visible changes." width="100%">
+<img src="docs/features/rules-landing.png" alt="Landing & push on Rules: Approve visible changes, Auto-push landed cards, Send landed cards to, Merge pull request, Test before a push and Batch pushes after combined tests." width="100%">
 
 </td>
 </tr>
@@ -268,7 +268,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 </td>
 <td width="50%">
 
-<img src="docs/features/rules-standing.png" alt="The Done without asking group on the Rules tab showing the five standing approval switches, the five Cards with no GitHub issue switches and Flaky-test issues start held." width="100%">
+<img src="docs/features/rules-standing.png" alt="Automation & Foreman on Rules: the five Foreman acts without asking switches, the five Skip GitHub issues switches, Self-heals expiry, and Auto-file docs sweeps and harm batches." width="100%">
 
 </td>
 </tr>
@@ -296,7 +296,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 </td>
 <td width="50%">
 
-<img src="docs/features/metrics.png" alt="The Metrics panel on the Overview tab showing the 24 hours and 7 days tabs, six rate tiles per running hour compared against the previous 7 days, the two daily trend charts for cards landed and cost per running hour with idle hours shaded grey, cost by step, time in each step, cost per landed card by model and by project, and reviews to land." width="100%">
+<img src="docs/features/metrics.png" alt="Metrics & Projections on Telemetry, 7 days: six rate tiles per running hour compared with the previous 7 days, the previous period table, the daily charts of cards landed and cost per running hour, cost by step, time in each step, cost per landed card by model and by project, and reviews to land." width="100%">
 
 </td>
 </tr>

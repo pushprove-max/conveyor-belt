@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
 import { address, ready, SEL, testAnswer, testOpened, testRow, testTab } from './board-views.js';
 import { film, installClock } from './frame-clock.js';
-import { BELT3D, createTimeline, TEST_ANSWERS } from './timeline.js';
+import { BELT3D, createTimeline, DONE_WHEN, TEST_ANSWERS } from './timeline.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VIEW = path.resolve(HERE, '..', '..', '.claude', 'dashboard');
@@ -55,6 +55,13 @@ function serve(req, res) {
   if (url.pathname === '/data.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(`window.DASH = ${JSON.stringify(story.tl.snapshot(now()))};`); return; }
   if (url.pathname === '/alive.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(`window.DASH_ALIVE = ${JSON.stringify({ at: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'), view: null })};`); return; }
   if (url.pathname === '/history') { res.writeHead(404); res.end(); return; }
+  // A card's Done-when items, as the Board server's donewhen answers them (the Card Inspector's Done when tab).
+  if (url.pathname === '/donewhen') {
+    const dw = DONE_WHEN[url.searchParams.get('card')];
+    res.writeHead(dw ? 200 : 502, { 'Content-Type': dw ? 'application/json' : 'text/plain' });
+    res.end(dw ? JSON.stringify(dw) : 'the demo has no Done-when items of this card');
+    return;
+  }
   // The page's own files, and nothing outside its folder.
   const rel = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
   const file = path.resolve(VIEW, rel);
@@ -118,7 +125,9 @@ async function beat(browser, base, name, { t0, speed = 1, view = 'live', scroll 
   const page = await ctx.newPage();
   await page.setViewport({ width: W, height, deviceScaleFactor: 1 });
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
-  await page.goto(address(base, view), { waitUntil: 'networkidle2' });
+  // load, not networkidle2: the feed (/events) sends the whole snapshot four times a second, and with the demo's full
+  // data Chrome may never call the network idle. The page is ready once its first data is drawn (ready()).
+  await page.goto(address(base, view), { waitUntil: 'load' });
   await page.waitForSelector(ready(view));
   if (scroll) await page.evaluate((sel) => { const el = document.querySelector(sel); if (el) window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 12); }, scroll);
   await sleep(400);
@@ -180,7 +189,8 @@ async function belt3d(browser, base) {
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
   const start = Date.now();
   await page.evaluateOnNewDocument(installClock, start);
-  await page.goto(address(base, 'belt3d'), { waitUntil: 'networkidle2' });
+  // The Needs you dock closed (dock=closed), so the floor has the page's whole width.
+  await page.goto(`${address(base, 'belt3d')}&dock=closed`, { waitUntil: 'load' });
   // Each frame's snapshot, its times read from the page's clock (timeline.js counts them back from Date.now).
   const snapshot = (t, at) => {
     const wall = Date.now;
@@ -276,7 +286,7 @@ async function main() {
       const page = await browser.newPage();
       await page.setViewport({ width: W, height: H });
       await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
-      await page.goto(to, { waitUntil: 'networkidle2' });
+      await page.goto(to, { waitUntil: 'load' });
       await page.waitForSelector(ready(view));
       await sleep(1500);
       await page.screenshot({ path: path.join(OUT, `shot-${view}-${t}.png`), fullPage: true });
