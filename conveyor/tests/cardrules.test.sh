@@ -281,15 +281,15 @@ t_arearulesonce() {
 # the "staged change", but a build leaves its edits unstaged and new files untracked, so that read showed none of them;
 # `-uall` lists each new file, as plain `git status --short` shows a new folder only as its name.
 SELFCHECK='- Before you end, read `git diff HEAD` and new files (`git status -suall`) as the reviewer will. Check these six; fix what you find.
-  1. Odd data: each input the change reads, cuts or converts is tested empty, missing, stale and with two or more items.
+  1. Odd data: each input the change reads, cuts or converts gives a right result when it is empty, missing, stale or has two or more items. Add a test for one of these only where it can give a wrong result in use, not one test for each kind.
   2. Each changed behaviour has a test that fails without the fix, and each new test says which bug it catches. A test that only finds text in a source file does not test behaviour, unless no behaviour can be run, such as a stylesheet rule in a test with no layout; such a test says why in a one-line comment. A test that only repeats a constant or a default value tests nothing.
   3. Every caller and every sibling of each shared function you changed is still right and covered.
   4. Each doc, comment and rule text that names what you changed is still true.
   5. Each gate reader you changed accepts only the shapes it fully understands and refuses all others with an error that names the line.
   6. Reuse: no copy of a helper, format, style or fact the project has.'
-ODDDATA='- Paged, background or timed work gets timing cases; text the change cuts or converts gets limit and odd-data cases.'
+ODDDATA='- Add a timing case for paged, background or timed work, or a limit case for text the change cuts or converts, only where that case can fail in use. A card adds no case for each kind of input by default.'
 GATEREADER='- A fix to a reader that guards a gate or a check is an allowlist. It accepts only the shapes it fully understands and refuses every other one with an error that names the line. Never fix it by adding support for one more shape.'
-TESTKEPT='- Change an existing test only when the issue changes the behaviour it protects, or asks for that test to change or go. Never delete, skip or weaken one so that it passes.'
+TESTKEPT='- Never delete, skip or weaken a test so that a bug passes. When the change removes or redesigns a behaviour, delete or update the tests of the old behaviour in the same diff. Change an existing test for no other cause, unless the issue asks for that test to change or go.'
 MEMORYRULE='- Change `CLAUDE.md` or `AGENTS.md`, or a file they link, only to correct text that your change made wrong, or where the issue asks for that change. Never add to them for any other cause: each later session in the project reads them again.'
 DOCSRULE='- A change to what a user sees changes its page under `docs/`, or `README.md` or `conveyor/README.md`, in the same
   change.'
@@ -368,6 +368,35 @@ t_selfchecknopack() {
   # every later session in that project read again. The core rules, which reach every project, limit such edits, and
   # still let a card make any change to them that its issue asks for (a removal too, not only an addition).
   [ "$(promptholds "$MEMORYRULE")" = 1 ] || fail "a pack with no card rules of its own does not get the memory-file rule once: $(grep -n 'AGENTS.md' "$T/$CASE/prompt")"
+}
+
+# Bug it catches (#2998): the card rules, the card reviewer's prompt and the review wording made every card add an
+# empty, missing, stale, two-or-more, limit and timing case, and flagged a missing one, while the only rule on old tests
+# was to keep them; so cards grew tests on each round and kept tests of behaviour they removed. Each text now drops that
+# mandate, lets a change delete or update obsolete tests, and still flags a changed behaviour with no test.
+t_nopermutations() {
+  local f m
+  setup "[]"
+  fx_in 'd=$T/$CASE; cardrules "{\"title\": \"t\", \"body\": \"\"}" > "$d/rules" && printf "%s\n" "$REVIEW" > "$d/review" \
+    && (set -- wording review; . "$HERE/commands/wording.sh") > "$d/wording"'
+  [ "$RC" = 0 ] || fail "the card rules, the review prompt or the review wording could not be made: $(cat "$T/$CASE/run.out")"
+  for f in rules review wording; do
+    tr '\n' ' ' < "$T/$CASE/$f" | tr -s ' ' > "$T/$CASE/$f.flat"
+    # Each clause of the old mandate, as card-core.md and review.md worded it.
+    for m in 'is tested empty, missing, stale and with two or more items' 'gets timing cases' 'needs timing cases' \
+      'limit and odd-data cases' 'a change that lacks the cases its kind needs is a finding'; do
+      ! grep -qF -- "$m" "$T/$CASE/$f.flat" || fail "the $f text still holds the permutation mandate: $m"
+    done
+  done
+  grep -qF 'delete or update the tests of the old behaviour in the same diff' "$T/$CASE/rules.flat" \
+    || fail "the card rules do not let a change delete or update obsolete tests: $(grep -n 'weaken' "$T/$CASE/rules")"
+  for f in review wording; do
+    grep -qF 'removes or redesigns the behaviour it protected' "$T/$CASE/$f.flat" \
+      || fail "the $f text still flags an obsolete test the change deletes: $(grep -n 'weaken' "$T/$CASE/$f")"
+    grep -qF 'is not a finding by default' "$T/$CASE/$f.flat" || fail "the $f text still flags a missing permutation case"
+  done
+  grep -qF 'a changed behaviour with no test' "$T/$CASE/review.flat" && grep -qF 'a changed behaviour with no test that fails without the change is a finding' "$T/$CASE/wording.flat" \
+    || fail "a changed behaviour with no test is no longer a finding"
 }
 
 # Bug: a card session waited on one command for longer than its saved context lasts (five minutes of silence), so the

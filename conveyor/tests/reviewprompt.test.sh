@@ -60,8 +60,9 @@ t_reviewprompt() {
   l='- a test that only finds text in a source file (a regex match on a file it reads, a `grep -q` on a script), where the behaviour could be run, is a finding: it passes when nothing uses that text. One whose one-line comment says no behaviour can be run (a stylesheet rule in a test with no layout) is not.'
   tr -s ' ' < "$a.flat" | grep -qF -- "$l" || fail "the review prompt lacks: $l"
   # Bug (#1953): the review was not told to look for an existing test a card deleted, skipped or weakened to pass.
-  # A Delete it or Fix hollow cases issue asks for a test to go or to be fixed in place: that is not a finding.
-  l='- An existing test that the change deletes, skips or weakens is a finding, unless the issue changes the behaviour it protects, or asks for that test to change or go.'
+  # A Delete it or Fix hollow cases issue asks for a test to go or to be fixed in place, and a change that removes or
+  # redesigns a behaviour deletes or updates its obsolete tests: neither is a finding.
+  l='- An existing test that the change deletes, skips or weakens so that a bug passes is a finding. A test the change deletes or updates because the change removes or redesigns the behaviour it protected, or because the issue asks for that test to change or go, is not.'
   tr -s ' ' < "$a.flat" | grep -qF -- "$l" || fail "the review prompt lacks: $l"
   # Bug (#1964): the review was not told to look for a copy of a helper the project already has, so a card that drew
   # text its own way, in place of the shared part, landed with no finding.

@@ -303,11 +303,11 @@ Read the change from three angles, in this one review:
 - behaviour: wrong results, edge cases, failure paths and callers the change breaks. Trace each changed branch in
   the diff before you read what the issue says the change does. Trace it with a concrete input.
 - tests and words: a changed behaviour with no test, a test that cannot fail, and comments, rule text or docs the
-  change leaves untrue.
+  change leaves untrue. A missing case for one more kind of input (empty, missing, stale, two or more items, a limit, a timing) is not a finding by default: it is one only when you show an input the change gets wrong.
 Twelve checks hold on every review:
 - every test the change adds names the bug it would catch, in its name or a one-line comment; one that names none, or whose assertion cannot catch the bug it names, is a finding.
 - a test that only finds text in a source file (a regex match on a file it reads, a `grep -q` on a script), where the behaviour could be run, is a finding: it passes when nothing uses that text. One whose one-line comment says no behaviour can be run (a stylesheet rule in a test with no layout) is not.
-- An existing test that the change deletes, skips or weakens is a finding, unless the issue changes the behaviour it protects, or asks for that test to change or go.
+- An existing test that the change deletes, skips or weakens so that a bug passes is a finding. A test the change deletes or updates because the change removes or redesigns the behaviour it protected, or because the issue asks for that test to change or go, is not.
 - '"$REUSECHECK"'
 - unrequested placeholder UI (a control that is always disabled, a stub screen, or copy such as "coming soon" that the issue does not ask for) is a P1 finding.
 - a smaller change that fully solves the issue is a finding that names it and why it fully solves the issue; it is never a reason to cut scope the issue needs.

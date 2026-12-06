@@ -3295,8 +3295,9 @@ Twelve checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
 - Each test the change adds names the bug it would catch.
 - A test that only finds text in a source file, where the behaviour could be run, is a finding. One whose one-line
   comment says no behaviour can be run, such as a stylesheet rule in a test with no layout, is not.
-- An existing test that the change deletes, skips or weakens is a finding, unless the issue changes the behaviour it
-  protects or asks for that test to change or go.
+- An existing test that the change deletes, skips or weakens so that a bug passes is a finding. A test that the change
+  deletes or updates because the change removes or redesigns the behaviour it protected, or because the issue asks for
+  that test to change or go, is not.
 - A change that writes its own copy of a helper, parser, formatter, style or fact the project already has is a P2
   finding that names the existing one by file and line.
 - Unrequested placeholder UI is a P1 finding.

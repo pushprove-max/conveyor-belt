@@ -159,8 +159,11 @@ six points: odd data (empty, missing, stale and two or more items), a test that 
 changed behaviour, the callers and siblings of each shared function it changed, each doc, comment and rule text that
 names what it changed, each gate reader it changed, and reuse. The reuse rule tells each session to find the helper,
 parser, formatter, style or data source the project already has and use it, and to read each fact from the file
-that owns it, never copy it. The review gives a P2 finding for a change that writes its own copy of one. The rules also ask for timing cases for paged, background or
-timed work, and for limit cases for text the change cuts or converts. A fix to a reader that guards a gate or a check
+that owns it, never copy it. The review gives a P2 finding for a change that writes its own copy of one. A card adds
+a test for odd data, a timing or a limit only where that case can give a wrong result in use, not one for each kind of
+input. The review does not give a finding for a missing case of that kind unless it shows an input the change gets
+wrong. A card never deletes, skips or weakens a test so that a bug passes. When a card removes or redesigns a
+behaviour, it deletes or updates the tests of the old behaviour in the same change. A fix to a reader that guards a gate or a check
 accepts only the shapes it fully understands, and refuses every other one with an error that names the line. These
 rules are in `conveyor/rules/card-core.md`, so every project's cards get them.
 
