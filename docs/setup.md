@@ -123,11 +123,12 @@ Run `/conveyor-belt:setup` in Claude Code, in your project's checkout. It asks t
 - the path prefixes of product code,
 - the command that runs a change's tests.
 
-It also asks "Run a first test-speed survey now?". Yes files one test-speed survey issue. Its card measures every test
-file alone and names the slow ones (The first survey, in [conveyor/README.md](../conveyor/README.md)). The pack,
-the project's settings file `.conveyor/project.json`, keeps the answer (`test.firstSurvey`), so setup does not ask
-again. To ask for a survey later, run
-`/conveyor-belt:setup --survey`, or `setup --survey yes` from a shell.
+Setup does not file a test-speed survey unless you ask for one. Run `/conveyor-belt:setup --survey` to get the
+question "Run a first test-speed survey now?", or `setup --survey yes` from a shell. Yes files one test-speed survey
+issue. Its card measures every test file alone and names the slow ones (The first survey, in
+[conveyor/README.md](../conveyor/README.md)). The pack, the project's settings file `.conveyor/project.json`, keeps
+the answer (`test.firstSurvey`). Without `--survey`, setup files no survey. It keeps an answer that the pack already
+has, and saves no when the pack has none.
 
 Setup also asks "Use Serena for code search in card sessions?". Serena lets a card session find a function and the
 code that calls it without reading whole files ([The rule Serena](configuration.md#the-rule-serena)). With yes

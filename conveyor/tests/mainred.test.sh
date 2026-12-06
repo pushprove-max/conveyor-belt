@@ -200,7 +200,7 @@ t_mainredholdsec() {
   fx_in 'c=c7 n=7 wt=$T/$CASE/c7 rc=1 own="" sec=1 mainsec=0 br="" sprompt="" issue=""
     depsmissing() { :; }; voidrun() { return 1; }; testfails() { :; }; verdicts() { echo "{\"verdicts\":[]}"; }; testroute() { echo machine; }
     record() { :; }; failline() { :; }; testrulespass() { :; }; repairlane() { REPAIRED=no; return 1; }; locked() { :; }; began() { :; }
-    unmate() { :; }; redbrief() { :; }; settle() { return 1; }; holdwait() { SECONDS=$((SECONDS + 60)); }
+    redbrief() { :; }; settle() { return 1; }; holdwait() { SECONDS=$((SECONDS + 60)); }
     began() { SECONDS=$((SECONDS + 2)); }
     unset SECONDS; SECONDS=0; cardfailed || :; echo "mainsec $mainsec span $SECONDS"'
   # SECONDS is unset first, so it is an ordinary variable that only the stubs move: real time on a loaded machine

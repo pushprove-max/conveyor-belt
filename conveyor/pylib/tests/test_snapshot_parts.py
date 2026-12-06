@@ -402,7 +402,7 @@ class Health(unittest.TestCase):
         self.assertEqual([[b["card"], b["reason"]] for b in health.blocks(health.cards(rec), rec, [])], [["cF", "r5"], ["cH", why[7]]])
 
     def test_holder_state_skips_fit_and_land(self):
-        """Bug caught: holder() took a card's state from its raw last line, so a main-red fix card that rebatch() gave a
+        """Bug caught: holder() took a card's state from its raw last line, so a main-red fix card given a
         fit line (or a refused land line) showed as "fit" or "land" in pushError.fix and in a stuck card's waitsOn until
         its next line. Those lines leave the card at its stage (rowsview.NOTL), as the rows readers read it: the state
         is that stage. A card of NOTL lines alone keeps its last line's step."""

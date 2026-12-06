@@ -430,7 +430,8 @@ Tests:
   called in. It reads that worktree as `conveyor.sh lint` does, so it sees an edit that is not staged and a file that
   is not tracked. It does not read the exempt file, so it also prints the files that the exempt file names. To make
   the exempt file, send its output to that file. It changes nothing.
-- `main-test` runs the whole test on main when one is due (the pack's `test.main`).
+- `main-test` runs the whole test on main when one is due (the pack's `test.main`). It runs also while the rule
+  `rules.nightly` is off. That rule only stops the loop's own nightly runs (`conveyor.sh control rules nightly=on|off`).
 - `survey` files the weekly or monthly test-speed survey's issue when one is due (the pack's `test.survey`). The
   survey is off by default. Turn it on in the Board's Test settings, Test-speed survey, or with
   `test-settings survey weekly` or `test-settings survey monthly`.

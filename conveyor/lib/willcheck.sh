@@ -61,10 +61,11 @@ WILLCHECK_PATTERNS='['"$PSSTOREONE"'] | if . == [] then error("it is not one obj
         | {severity, line: ("- Pattern [\(.id)]: \(.summary | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; ""))" | .[0:180])} end]
   | sort_by(.severity) | .[:'"$WILLCHECK_PATTERNS_TOP"'] | map(.line)'
 # The REVIEWT bullet that starts with <start>, its wrapped lines joined, without its "- " and a <start> that ends with a
-# colon; fails when REVIEWT has no such bullet.
+# colon, its <spine> place filled with SPINEBRIEF when names() set SPINE (lib/spine.sh); fails when REVIEWT has no such
+# bullet.
 reviewrule() { # <start>
   awk -v p="$1" 'index($0, "- " p) == 1 { r = substr($0, 3); if (p ~ /:$/) r = substr(r, length(p) + 2); on = 1; next }
-    on && /^  [^ ]/ { r = r " " substr($0, 3); next } on { exit } END { if (r == "") exit 1; print r }' <<<"$REVIEWT"
+    on && /^  [^ ]/ { r = r " " substr($0, 3); next } on { exit } END { if (r == "") exit 1; print r }' <<<"${REVIEWT//'<spine>'/"${SPINE:+ $SPINEBRIEF}"}"
 }
 willcheck() { # <card> <issue json> [<numbered() lines of the review a fix session fixes>] [times]
   local x r k s own rules='{}' l now m names files t0 t1 t2 out pf pats

@@ -429,7 +429,7 @@ t_pretesttmain() {
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" br="" sprompt="" pretested="" tbefore="" pretfix="" fin="" trc="" voids=0 pass=1 tfix="" fixed=0 tmain=""
     verdicts() { echo "{\"verdicts\":[{\"case\":\"a.test.sh: one\",\"verdict\":\"card\"}]}"; }; failline() { echo "{}"; }; testrulespass() { :; }
-    redbrief() { :; }; unmate() { :; }; locked() { :; }; settle() { echo "settle"; return 0; }
+    redbrief() { :; }; locked() { :; }; settle() { echo "settle"; return 0; }
     pretest; echo "go=$go tmain=$tmain"; echo c > b.txt; git commit -qnam "main moves again"; echo "route=$(testroute "$wt")"'
   [ "$(grep -E '^(settle|go=|route=)' "$T/$CASE/run.out" | paste -sd , -)" = "settle,go= tmain=,route=moved" ] \
     || fail "after the tests before the review were fitted onto a moved main and passed, a failure in the Test step after main moved again was not fitted onto main (route moved), or pretest() did not go on to the review: $(cat "$T/$CASE/run.out")"
@@ -445,7 +445,7 @@ t_pretestparse() {
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" br="" sprompt="" pretested="" tbefore="" pretfix="" fin="" voids=0 pass=1 tfix="" fixed=0 tmain="" parsecheck="" pfix=""
     verdicts() { echo "{\"verdicts\":[{\"case\":\"a.test.sh: one\",\"verdict\":\"card\"}]}"; }; failline() { echo "{}"; }; testrulespass() { :; }
-    redbrief() { :; }; unmate() { :; }; locked() { :; }; settle() { parsecheck=1; return 0; }; checked() { :; }
+    redbrief() { :; }; locked() { :; }; settle() { parsecheck=1; return 0; }; checked() { :; }
     parses() { printf "%s\n" "a.test.mjs: \`node --check\` failed:" "SyntaxError"; return 1; }; session() { printf "%s\n" "$2" > "$STUB/parsefix"; echo "{}"; }
     pretest; echo "go=$go pass=$pass pretested=$pretested runs=$(wc -l < "$STUB/tests")"'
   [ "$(grep '^go=' "$T/$CASE/run.out")" = "go=next pass=0 pretested= runs=1" ] && grep -q 'no longer parses' "$STUB/parsefix" 2>/dev/null \
@@ -464,7 +464,7 @@ t_pretesttmainred() {
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" br="" sprompt="" pretested="" tbefore="" pretfix="" fin="" trc="" voids=0 pass=1 tfix="" fixed=0 tmain=""
     verdicts() { echo "{\"verdicts\":[{\"case\":\"a.test.sh: one\",\"verdict\":\"card\"}]}"; }; failline() { echo "{}"; }; testrulespass() { :; }
-    redbrief() { :; }; unmate() { :; }; locked() { :; }; settle() { echo "settle"; return 2; }; unset LOOPFIX ONLY
+    redbrief() { :; }; locked() { :; }; settle() { echo "settle"; return 2; }; unset LOOPFIX ONLY
     pretest; echo "go=$go tmain=$tmain"
     jq -cn --arg s "$(git rev-parse HEAD)" '"'"'{reds: [{sha: $s, cases: [{case: "z.test.sh: other"}], card: "cnew"}]}'"'"' > "$MAINRED"
     pretest; echo "red: go=$go tmain=$tmain runs=$(wc -l < "$STUB/tests")"; rm -f "$MAINRED"
@@ -578,7 +578,7 @@ t_pretestwaitmark() {
       for tbefore in review ""; do began "$c" "$n" test; LOOPCARD=1 caphold "$c" "$n" "$wt" test; began "$c" "$n" land; done )
     depsmissing() { :; }; voidrun() { return 1; }; testfails() { :; }; repairlane() { return 1; }; holdwaited() { :; }; mainwaited() { :; }
     verdicts() { echo "{\"mainRun\":{\"sha\":\"abc\"},\"verdicts\":[{\"case\":\"a.test: one\",\"verdict\":\"main\"}]}"; }
-    record() { [ "$3" != start ] || echo "waitstart $5"; }; failline() { :; }; testrulespass() { :; }; unmate() { :; }; redbrief() { :; }; settle() { echo "settle $5"; return 1; }
+    record() { [ "$3" != start ] || echo "waitstart $5"; }; failline() { :; }; testrulespass() { :; }; redbrief() { :; }; settle() { echo "settle $5"; return 1; }
     for WAITROUTE in main machine; do testroute() { echo "$WAITROUTE"; }; for tbefore in review ""; do cardfailed || :; done; done
     redlisted() { return 1; }; mainprobe() { m="{\"sha\":\"s1\",\"sec\":1}"; r=1; sha=""; }; probelet() { :; }; record() { echo "record $3 $5"; }
     for tbefore in review ""; do mainwait "$wt" 0000 "a.test: one"; done'

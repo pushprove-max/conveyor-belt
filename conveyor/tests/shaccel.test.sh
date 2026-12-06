@@ -71,7 +71,7 @@ rc=0" ] || fail "with BASH_ENV=$d/prev.sh, load.sh and then its copy $d/copy/loa
 # every guarded call of an OpenCode session was refused); or the copy drops the BASH_ENV file the first one kept.
 t_shaccelchain() {
   shaccel_host || return 0
-  local d=$T/$CASE L=$SRC/tools/sh-accel/load.sh C out
+  local d=$T/$CASE L=$SRC/tools/sh-accel/load.sh C A out
   C=$d/code/conveyor/tools/sh-accel/load.sh
   mkdir -p "${C%/*}" && cp "$L" "$C" && printf 'echo prev\n' > "$d/prev.sh" || fail "the fixture could not be made"
   # Started with BASH_ENV=prev.sh (its first prev), the shell sources this loader, then the copy as guard-dispatch.sh
@@ -84,6 +84,17 @@ t_shaccelchain() {
   out=$(shaccel_env XDG_CACHE_HOME=$T/shaccel-cache bash -c '. "$1"; CONVEYOR_SH_ACCEL_NEXT=$1 BASH_ENV=$2 bash -c "type -t stdb_rpc"; echo "rc=$?"' _ "$L" "$C" 2>&1)
   [ "$out" = "$(printf '%s\n' builtin rc=0)" ] \
     || fail "BASH_ENV=$C with CONVEYOR_SH_ACCEL_NEXT=$L: a child did not load the builtins once: $out"
+  # Bug caught: a copy of the loader whose path is not */tools/sh-accel/load.sh (so the name checks do not match it) is
+  # BASH_ENV when the checkout's loader is sourced: the loader kept the copy as the file to run after, so a child ran
+  # the copy, which sourced itself with no end (exit 139). It is passed over as CONVEYOR_SH_ACCEL_LOADER: prev.sh runs
+  # as the shell starts, again from the second source, and once in the child. The copy has the C file and portable.sh
+  # where it looks for them, so it loads the cached build as the checkout's loader does.
+  A=$d/alt/conveyor/tools/sh-accel/copy.sh
+  mkdir -p "${A%/*}" "$d/alt/conveyor/lib" && cp "$L" "$A" && cp "${L%/*}/conveyor_builtins.c" "${A%/*}/" \
+    && cp "$SRC/lib/portable.sh" "$d/alt/conveyor/lib/" || fail "the fixture could not be made"
+  out=$(shaccel_env BASH_ENV=$d/prev.sh XDG_CACHE_HOME=$T/shaccel-cache bash -c '. "$1" --cached-only; . "$2" --cached-only; bash -c "type -t stdb_rpc"; echo "rc=$?"' _ "$A" "$L" 2>&1)
+  [ "$out" = "$(printf '%s\n' prev prev prev builtin rc=0)" ] \
+    || fail "BASH_ENV=$d/prev.sh, the copy $A then load.sh, each --cached-only: a child did not run prev.sh once and load the builtins: $out"
 }
 
 # Bug caught: two shells that start at once with no build in the cache both compile it (test cases side by side share

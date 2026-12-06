@@ -33,7 +33,8 @@ shopt -s nullglob
 LIBS=()
 for f in "$E"/lib/*.sh; do [[ $f == *.test.sh ]] || LIBS+=("${f#"$E"/}"); done
 [ ${#LIBS[@]} -gt 0 ] || { echo "stagemap: $E/lib holds no engine file" >&2; exit 1; }
-(cd "$E" && awk -v stages="$STAGES" '
+# The stages, a line each, reach awk through the environment: the awk of macOS refuses a newline in a -v value.
+(cd "$E" && STAGES=$STAGES awk '
   # scan(): the code words of one line, in W[1..WN], the quote state carried over from the line before (top, md[],
   # dp[]: a stack of C code, S single quotes, A $'"'"'...'"'"', D double quotes). In D, a word right after $ is a global read.
   # A word of code is kept as a name it uses when it is a command (cp: at the start of a statement), or an argument of
@@ -131,7 +132,7 @@ for f in "$E"/lib/*.sh; do [[ $f == *.test.sh ]] || LIBS+=("${f#"$E"/}"); done
     }
   }
   END {
-    ns = split(stages, sl, "\n")
+    ns = split(ENVIRON["STAGES"], sl, "\n")
     for (s = 1; s <= ns; s++) {
       n = split(sl[s], e, " "); stage = e[1]; order[s] = stage; split("", seen); split("", q); qn = 0
       for (i = 2; i <= n; i++) {

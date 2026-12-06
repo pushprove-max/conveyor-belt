@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 . "$HERE/lib/packread.sh" && . "$HERE/lib/waittext.sh" || exit 1 # the pack's fields, checked against the schema (PACK; packok(), packget()); the header's wait text and per-test limit, and a claude session's in their place (WAITLOOP, RUNLOOP, waittext())
-. "$HERE/lib/areas.sh" && . "$HERE/lib/trust.sh" || exit 1 # the pack's path-to-area map (AREAPATHS, which names() reads; areafor(), filearea()); the review's security check (TRUSTPATHS, which names() reads; trusted(), trustreview())
+. "$HERE/lib/areas.sh" && . "$HERE/lib/trust.sh" && . "$HERE/lib/spine.sh" || exit 1 # the pack's path-to-area map (AREAPATHS, which names() reads; areafor(), filearea()); the review's security check (TRUSTPATHS, which names() reads; trusted(), trustreview()); the Card Spine's test text (spinetext(), SPINE)
 # The pack's names: the remote and branch a card lands on and the loop pushes to (REMOTE, BRANCH), the labels
 # (BUILT, FOLLOWUP, TYPE, PRIOS, AREA, NONPRODUCT, and AREAPATHS: the path-to-area map, lib/areas.sh), the owner whose yes a visible change needs (OWNER), the logins counted as the owner's (PACKOWNERS, openedby(),
 # lib/paths.sh; not OWNERS, the test files' jq in lib/testfiles.sh), and what is
@@ -50,8 +50,8 @@ names() {
   TESTRUNNERS=$(testpaths <<<"$SUITERUNNERS"); NAMED_PJ=$pj
   # The two stops for the owner's yes (yesforms(), lib/records.sh).
   yesforms "$OWNER"
-  [ "$r" = real ] && r=$REALPROOF || r=''
-  REVIEW=${REVIEWT//'<owner>'/"$OWNER"}; REVIEW=${REVIEW//'<product paths>'/"$p"}; REVIEW=${REVIEW//'<real proof>'/"$r"}
+  [ "$r" = real ] && r=$REALPROOF || r=''; SPINE=$(spinetext) || return 1
+  REVIEW=${REVIEWT//'<owner>'/"$OWNER"}; REVIEW=${REVIEW//'<product paths>'/"$p"}; REVIEW=${REVIEW//'<real proof>'/"$r"}; REVIEW=${REVIEW//'<spine>'/"${SPINE:+ $SPINE}"}
   REVIEWOFF=${REVIEW//'<yes>'/"$NOYESREVIEW"}; y=${YESREVIEW//'<owner>'/"$OWNER"}; REVIEW=${REVIEW//'<yes>'/"${y//'<product paths>'/"$p"}"}
   tunables && NAMED=1
 }
@@ -218,13 +218,13 @@ TESTSTEP='The tests, in a build or fix session:
 - To know whether the tests pass, read the last Test step'"'"'s result: the file `<worktree>.test` beside this worktree (for the worktree `<dir>/<card>`, the file `<dir>/<card>.test`). When there is no such file, no Test step has run yet.'
 # The card rules (plan section 10): the core rules, then the pack's card-rules.md, then each area rule file the pack's
 # areas map, by path glob, to a path the issue's title or body names (as written, or by its tail: cardrulestail()), in the pack's order, each file once (seen_area)
-# when two globs map to it. The pack's files are read from main's checkout, as the pack is; a pack with no card-rules.md adds none. With the rule Only the Test step runs tests on (teststeponly()), each paragraph that starts with the line TESTRUNS (up to its next empty line) is left out, and TESTSTEP stands in place of the first; off, the rules are the files' text. On failure, prints why.
+# when two globs map to it; then, with test.cardSpine set, its text (spinetext(), lib/spine.sh). The pack's files are read from main's checkout, as the pack is; a pack with no card-rules.md adds none. With the rule Only the Test step runs tests on (teststeponly()), each paragraph that starts with the line TESTRUNS (up to its next empty line) is left out, and TESTSTEP stands in place of the first; off, the rules are the files' text. On failure, prints why.
 cardrules() { # <issue json>
-  local r t a g f x ps; local -A seen_area=()
+  local r t a g f x ps c; local -A seen_area=()
   r=$(cat "$RULES" 2>/dev/null) && [ -n "${r//[[:space:]]/}" ] || { echo "the card rules file $RULES is missing or empty; a card never builds without it"; return 1; }
   [ ! -e "$MAIN/.conveyor/card-rules.md" ] || { t=$(cat "$MAIN/.conveyor/card-rules.md") && r+=$'\n\n'$t; } \
     || { echo "the pack's card rules $MAIN/.conveyor/card-rules.md could not be read"; return 1; }
-  packget areas a || { echo "the project pack $PACK could not be read"; return 1; }
+  packget areas a && c=$(spinetext) || { echo "the project pack $PACK could not be read"; return 1; }
   mapfile -t ps < <(jq -r '[.title, .body] | map(strings) | join("\n") | scan("[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*/?")' <<<"$1")
   while IFS=$'\t' read -r g f; do
     [ -z "${seen_area[$f]+x}" ] || continue; for x in "${ps[@]}"; do
@@ -232,7 +232,7 @@ cardrules() { # <issue json>
       t=$(cat "$MAIN/$f" 2>/dev/null) || { echo "the area rule file $f the pack maps to $g could not be read"; return 1; }
       r+=$'\n\n'$t; seen_area[$f]=1; break
     done
-  done < <([ -z "$a" ] || jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<<"$a")
+  done < <([ -z "$a" ] || jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<<"$a"); [ -z "$c" ] || r+=$'\n\n'$c
   ! teststeponly || r=$(H=$TESTRUNS T=$TESTSTEP awk '$0 == ENVIRON["H"] { skip = 1; if (!done++) print ENVIRON["T"]; next } skip && !NF { skip = 0 } !skip' <<<"$r") \
     || { echo "the card rules could not be made for the rule Only the Test step runs tests"; return 1; }
   printf '%s' "$r"
@@ -303,11 +303,11 @@ Read the change from three angles, in this one review:
 - behaviour: wrong results, edge cases, failure paths and callers the change breaks. Trace each changed branch in
   the diff before you read what the issue says the change does. Trace it with a concrete input.
 - tests and words: a changed behaviour with no test, a test that cannot fail, and comments, rule text or docs the
-  change leaves untrue.
+  change leaves untrue. A missing case for one more kind of input (empty, missing, stale, two or more items, a limit, a timing) is not a finding by default: it is one only when you show an input the change gets wrong.<spine>
 Twelve checks hold on every review:
 - every test the change adds names the bug it would catch, in its name or a one-line comment; one that names none, or whose assertion cannot catch the bug it names, is a finding.
 - a test that only finds text in a source file (a regex match on a file it reads, a `grep -q` on a script), where the behaviour could be run, is a finding: it passes when nothing uses that text. One whose one-line comment says no behaviour can be run (a stylesheet rule in a test with no layout) is not.
-- An existing test that the change deletes, skips or weakens is a finding, unless the issue changes the behaviour it protects, or asks for that test to change or go.
+- An existing test that the change deletes, skips or weakens so that a bug passes is a finding. A test the change deletes or updates because the change removes or redesigns the behaviour it protected, or because the issue asks for that test to change or go, is not.
 - '"$REUSECHECK"'
 - unrequested placeholder UI (a control that is always disabled, a stub screen, or copy such as "coming soon" that the issue does not ask for) is a P1 finding.
 - a smaller change that fully solves the issue is a finding that names it and why it fully solves the issue; it is never a reason to cut scope the issue needs.
@@ -383,14 +383,6 @@ files), and the card'"'"'s change no longer applies to it. This worktree has bee
 not hold the card'"'"'s change. Apply the same change, the card'"'"'s own patch, on top of main as it is now. The patch
 is the file named below: read it there, in parts if it is large (`git apply --3way <file>` applies what still fits).
 Resolve the conflict and change nothing else: keep what main has gained, and add nothing the patch does not hold.'
-# The same session for a card stacked on another (stackto(), lib/claim.sh); @CARD@ is that card.
-# shellcheck disable=SC2034 # used in lib/claim.sh
-STACKED='# Stacked: apply the same change on top of main and the change of card @CARD@
-Card @CARD@ changes the same files as this card and lands first. This card lands with it, after it. This worktree has
-been reset to main with the change of card @CARD@ and does not hold the change of this card. Apply the same change, the
-card'"'"'s own patch, on top of it. The patch is the file named below: read it there, in parts if it is large (`git
-apply --3way <file>` applies what still fits). Resolve the conflict and change nothing else: keep the change of card
-@CARD@, and add nothing the patch does not hold.'
 # What the one review of a port is told, after REVIEW: the kept patch finished its review loop on the blocked
 # card and only a landing conflict stopped it, so only what the port changed is reviewed again. The path of the file
 # that holds that difference follows it (the path, never the difference: a prompt must not grow with the diff).

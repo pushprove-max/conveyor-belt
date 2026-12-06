@@ -3,7 +3,7 @@
 # timeout: 120
 # Engine cases: the start lines of what a card does between its review and its Test or Land step (betweenstart(),
 # lib/records.sh: a fit onto main in settle(), lib/claim.sh, and a lint run after a review, a fit or a fix round in
-# lintgate() and lintwait(), lib/lint.sh), the waits on the start line of the Test or Land step (HOLDSWAITS, line()), and the
+# lintgate(), lib/lint.sh), the waits on the start line of the Test or Land step (HOLDSWAITS, line()), and the
 # engine's readers of the step a card is in, which read past those start lines (stepline: halt(), stuckcard()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -28,10 +28,10 @@ t_stepstartfit() {
   recok "$ST/cards.jsonl" "a fit's start line"
 }
 
-# Bug it catches: a lint run after a review (the landing gate, and the gate of a card that waits at its claim) wrote
-# its lint line with no start line before it, so the Board had no step for its seconds; or the review gate's run right
-# after the build (no lrelint), before any review, wrote one too. c7 changes line 1 of b.txt; the review gate passes, main then changes b.txt, so
-# the landing gate runs lint again, and the waiting card's gate runs it once more.
+# Bug it catches: a lint run after a review (the landing gate) wrote its lint line with no start line before it, so the
+# Board had no step for its seconds; or the review gate's run right after the build (no lrelint), before any review,
+# wrote one too. c7 changes line 1 of b.txt; the review gate passes, main then changes b.txt, so the landing gate runs
+# lint again.
 t_stepstartlint() {
   gatesetup '[]'
   fx_wt 'sed -i "1s/.*/card/" b.txt' b.txt "$(seq 10)"
@@ -39,10 +39,9 @@ t_stepstartlint() {
   fx_in 'lintgate c7 7 "$FXWT" "{}" prompt br; echo "rc1=$?"
     echo main >> "$R/b.txt" && git -C "$R" commit -qam "main moves" && git -C "$FXWT" diff --cached --binary > "$FXWT.p" \
       && git -C "$FXWT" reset -q --hard main && git -C "$FXWT" apply --index "$FXWT.p" || exit 3
-    lintgate c7 7 "$FXWT" "{}" prompt br land; echo "rc2=$?"
-    lintwait c7 7 "$FXWT"; echo "rc3=$?"'
-  [ "$(grep '^rc' "$T/$CASE/run.out" | paste -sd' ')" = 'rc1=0 rc2=0 rc3=0' ] && [ "$(stepsof)" = 'lint review,start lint,lint land,start lint,lint wait' ] \
-    || fail "the review gate, then the landing gate and the waiting card's gate after main moved, did not write a start line before each lint run after a review alone (3: no refit): $(stepsof); $(cat "$T/$CASE/run.out")"
+    lintgate c7 7 "$FXWT" "{}" prompt br land; echo "rc2=$?"'
+  [ "$(grep '^rc' "$T/$CASE/run.out" | paste -sd' ')" = 'rc1=0 rc2=0' ] && [ "$(stepsof)" = 'lint review,start lint,lint land' ] \
+    || fail "the review gate, then the landing gate after main moved, did not write a start line before the lint run after a review alone: $(stepsof); $(cat "$T/$CASE/run.out")"
   recok "$ST/cards.jsonl" "a lint run's start line"
 }
 

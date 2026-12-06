@@ -20,7 +20,7 @@ cardchange() { git -C "$R" worktree add -q --detach "$1" && echo x >> "$1/a.txt"
 # test step, without the card's build, review and landing, and its tests run again on a main that moved under it. The
 # fields its test line takes of the run (testrec(), with its exit and seconds, as card.sh gives them) are left in
 # <w>.rec. Whole cards' runs cost t_slots 12 to 18 s and t_slotclock 6 to 15 s. A card's test line is testrec()'s
-# fields with its own (card.sh): batch.test.sh t_batchmask reads a card's .ended, and rerun.test.sh its .selected.
+# fields with its own (card.sh): rerun.test.sh reads a card's .selected.
 teststep() { # <w>: exits as tests() returns
   ( HERE=$SRC; export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
     eval "$(sed -n '/^\. "\$HERE\/lib\/portable.sh"/,/^\. "\$HERE\/lib\/records.sh"/p' "$SRC/conveyor.sh"; grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")"

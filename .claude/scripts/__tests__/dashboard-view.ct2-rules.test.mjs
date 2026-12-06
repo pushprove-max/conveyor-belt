@@ -24,7 +24,7 @@ test('Rules: one row a rule on the left, what the snapshot says they produce on 
   assert.deepEqual(Array.from(ruled(w).querySelectorAll('.rules-row'), (r) => r.dataset.rule), ['build', 'never', 'dep-guard', 'followupdepth', 'start', 'start-collaborator', 'start-outside', 'flakyheld', 'split',
     'reviewsmax', 'reviewsmin', 'minorstop', 'reviewstops',
     'builder', 'reviewer', 'judge', 'judge-always', 'pick', 'account', 'review-account', 'serena', 'cap', 'lanes', 'cores',
-    'lint', 'testskip', 'teststep', 'teststeponly', 'failfast', 'suite-mode', 'atonce', 'suite', 'visible', 'push', 'land-as', 'pr-merge', 'push-check', 'pushbatch', 'guard',
+    'lint', 'testskip', 'teststep', 'teststeponly', 'failfast', 'suite-mode', 'atonce', 'suite', 'nightly', 'visible', 'push', 'land-as', 'pr-merge', 'push-check', 'pushbatch', 'guard',
     'standing-asked-fix', 'standing-review-followup', 'standing-release-check', 'standing-fixed-block', 'standing-review-retry', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues',
     'healsdays', 'docsweeps', 'harmbatch']);
   assert.deepEqual(['start-queue', 'start-held'].map((a) => act(rulesP(w), a).getAttribute('aria-pressed')), ['true', 'false'], 'Your issues start in: Queue, the default');

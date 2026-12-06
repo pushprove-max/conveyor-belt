@@ -18,8 +18,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # card's test step runs it, its output and its runners' logs where a card's worktree <w> has them (<w>.test,
 # <w>.testlog), then read with the exit it ended with, and put on a test line the record check (pylib/schema.py) is given.
 # A whole loop run to read them cost each case 3 to 7 s more, a fix round and a second run for the killed one. A card's
-# test line is testrec()'s fields with its own (card.sh): batch.test.sh t_batchmask reads a card's .ended, and
-# rerun.test.sh and batchreuse.test.sh its .selected.
+# test line is testrec()'s fields with its own (card.sh): rerun.test.sh reads a card's .selected.
 # slotwaitatdef: lib/testcache.sh's SLOTWAITAT=... from its first line to the line that closes its quote. Bug: the cases
 # took its first line only, and once its defs took two lines (runend) the eval met an open quote: no test line was made.
 slotwaitatdef() { awk "/^SLOTWAITAT='/ { p = 1 } p { print } p && /'\$/ { exit }" "$SRC/lib/testcache.sh"; }
@@ -98,8 +97,8 @@ t_testrecnothing() {
 }
 
 # Bug it catches (#1595, review): a run again that started no file (the selection named none of the files its list kept as
-# passed) logs only `TESTRUN kept=<n>`, no `TESTRUN cases=` line; passlist() then wrote cases: null, so a batch that takes the card
-# (batchkeep()) counted none of the n cases it kept. The list keeps lib/a.test.sh as passed, and the run kept 3 cases: the card's
+# passed) logs only `TESTRUN kept=<n>`, no `TESTRUN cases=` line; passlist() then wrote cases: null, so the card's pass
+# counted none of the n cases it kept. The list keeps lib/a.test.sh as passed, and the run kept 3 cases: the card's
 # .passed says 3 cases, and still lib/a.test.sh as its unit. With no log line of either, the runner says no count: null.
 t_passlistkept() {
   local w=$T/$CASE/wt; mkdir -p "$w.testlog"; : > "$w.test"; printf 'pass\tlib/a.test.sh\n' > "$w.rerun"
@@ -228,9 +227,6 @@ t_testreccasesgone() {
   [ "$got" = '[null,false]' ] || fail "a run with no output file and a files log with no count: [selected, has caseTotal] is $got, not [null,false]"
 }
 
-# A pass reused, not run again, has a test line that says so and passes the record check: batch.test.sh t_batchmask
-# (#7's tests pass after its fix and are reused on main as #8 left it), where t_testrecreused ran two cards here for it.
-
 # A ready card whose change still applies to a main that moved reuses its whole pass (cardlanding(): testedhere()),
 # which ran no cacheoff(): its line comes from reusedrec() of what the passing run kept (keptadd() and passlist(), as
 # tests() calls them, copied into <worktree>.ready by tested()). The run ran a.test.sh at commit h1 and kept c.test.sh off from the cache (its pass at
@@ -271,24 +267,21 @@ t_testrecreusedwait() {
   e=$(refused "$l"); [ -z "$e" ] || fail "$e"
 }
 
-# The test line of a batch's lead that ran no case, through its real Test step (cardtest(), lib/cardland.sh: stepwait
-# start, its own run, whose wait for a slot grows TEST_SLOTS by 7 as tests() does, then its batch, whose norun() clears
-# TEST_WAIT, then stepwait end); its gates and runs are stubbed, and gather() gives it a mate.
-# Bug it catches (self-heals findings): t_batchreusenone checks only that slotWait is a number, so a stepwait() whose
-# end always gave 0, or a cardtest() that started the step's wait count after its own run, dropped the 7 seconds the lead waited unseen.
-t_testrecbatchwait() {
+# The test line of a card's real Test step (cardtest(), lib/cardland.sh: stepwait start, its own run, whose wait for a
+# slot grows TEST_SLOTS by 7 as tests() does, then stepwait end); its gates and runs are stubbed.
+# Bug it catches (self-heals findings): a stepwait() whose end always gave 0, or a cardtest() that started the step's
+# wait count after its own run, dropped the 7 seconds the card waited unseen.
+t_testrecstepwait() {
   setup '[]'
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   fx_in 'w=$CONVEYOR_CARDS/c7; git -C "$R" worktree add -q --detach "$w" || exit 3
     mergeparse() { :; }; lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; began() { :; }; treecheck() { :; }
     ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; testedhere() { return 1; }; slowtests() { :; }; tested() { :; }; mutstep() { :; }
-    locked() { [ "$1" != gather ] || echo c8; }
-    tests() { TEST_SLOTS=$((${TEST_SLOTS:-0} + 7)) TEST_WAIT=7; } # its own run: 7 s waited for a slot
-    batch() { norun "$2" "its batch runs no case"; }
-    TEST_SLOTS=3; c=c7 n=7 wt=$w issue="" sprompt="" br="" parsecheck="" tmain="" away="" me="" mates=() back="" go=end; cardtest; echo "test $rc"
+    tests() { TEST_SLOTS=$((${TEST_SLOTS:-0} + 7)); } # its own run: 7 s waited for a slot
+    TEST_SLOTS=3; c=c7 n=7 wt=$w issue="" sprompt="" br="" parsecheck="" tmain="" away="" me="" go=end; cardtest; echo "test $rc"
     testrec "$w" 0 9'
-  [ "$RC" = 0 ] && grep -qx 'test 0' "$T/$CASE/run.out" && [ "$(sed -n '$p' "$T/$CASE/run.out" | jq -c '[.slotWait, .wait]')" = '[7,null]' ] \
-    || fail "cardtest() of a batch lead whose own run waited 7 s for a slot (TEST_SLOTS 3 to 10), then its batch's norun(): its test line's [slotWait, wait] is not [7,null] (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && grep -qx 'test 0' "$T/$CASE/run.out" && [ "$(sed -n '$p' "$T/$CASE/run.out" | jq -c '.slotWait')" = 7 ] \
+    || fail "cardtest() of a card whose own run waited 7 s for a slot (TEST_SLOTS 3 to 10): its test line's slotWait is not 7 (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # What a reused pass names of a file passed before the run that passed last (keptadd(), through the real tests()):

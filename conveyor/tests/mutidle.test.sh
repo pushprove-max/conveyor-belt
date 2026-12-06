@@ -101,47 +101,6 @@ t_mutgateskip() {
     || fail "the skipped Test step's line, or a mutant ran: $(st 'select(.step == "test")'), $(cat "$STUB/mut-runs" 2>&1)"
 }
 
-# D4, in a batch. With batches on and the rule Mutation checks at test, card #8 adds w.test.sh, which catches 2 of
-# src.sh's 3 mutants (66%), and waits on #7, which changes x.txt too, in settle() as card() calls it. Its selected
-# tests pass as it waits. Bug it catches: settle() marked it tested with no mutation check, so a batch led by another
-# card landed it with no Test step of its own. Each look of the wait sleeps: sleep() counts the looks and the third
-# ends the call (exit 8), as a card marked tested waits on. cardlanding() calls settle() as card() does, and
-# cardfailed() is a stand-in that prints the failed test line's mutation field and reason (mutmark()). Bug it catches:
-# cardlanding() cleared MUTLINE and MUTWHY after settle()'s failed check (tmut), so the line lost both. mutgate() first
-# moves the start of the card's wait lap ($wt.waitlap) 100 seconds back, as a check of that length would (no real
-# wait). Bug it catches: settle() opened its wait lap before the check, so the lap it closed on the failed check
-# noted the check's seconds (already in the Test step's sec) as a wait on another card ($wt.waits).
-t_mutsettle() {
-  musetup; local f n
-  loop control rules mutwhen=test > /dev/null || fail "control rules mutwhen=test was refused"
-  tune '.landBatch = 2'
-  CARDS=$T/$CASE/cards
-  for n in 7 8; do
-    git -C "$R" worktree add -q --detach "$CARDS/c$n-$n" main && echo "$n" >> "$CARDS/c$n-$n/x.txt" || fail "the worktree of card $n"
-    landed "$n" | jq -c --arg c "c$n-$n" '.card = $c | .step = "picked"' >> "$ST/cards.jsonl"
-  done
-  printf '%s\n' '. "$(dirname "$0")/src.sh"' '[ "$(small 2)" = small ]' > "$CARDS/c8-8/w.test.sh"
-  git -C "$CARDS/c7-7" add -A && git -C "$CARDS/c8-8" add -A || fail "the cards' changes"
-  echo '{"issue":8,"msg":"title 8 (#8)","extra":{"waitSec":0}}' > "$CARDS/c8-8.ready"
-  local looks='sleep() { [ "${FUNCNAME[1]}" = settle ] || { command sleep "$@"; return; }; LOOKS=$((LOOKS + 1)); [ $LOOKS -lt 3 ] || exit 8; }' # sleep: a stand-in that counts the looks of settle() and runs no wait
-  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
-  fx_in 'cd "$R" || exit 9; caught="" waitsec=0 behind="[]" parsecheck="" LOOKS=0 tmut=""
-    [ -z "$(locked claim c7-7 "$CARDS/c7-7" $$)" ] || { echo "#7 did not hold the file"; exit 9; }
-    '"$looks"'
-    eval "mutgate0() $(declare -f mutgate | tail -n +2)"
-    mutgate() { local l t; read -r l t < "$1.waitlap" && echo "$l $((t - 100))" > "$1.waitlap" && echo "lap moved"; mutgate0 "$@"; }
-    cardfailed() { echo "failed: rc=$rc $(echo "{}" | mutmark)"; go=out; }
-    c=c8-8 n=8 wt=$CARDS/c8-8 sprompt="Build the issue." issue=$(issue 8 2026-01-01) br=x docpass=""; cardlanding'
-  f=$(sed -n 's/^failed: rc=1 //p' "$T/$CASE/run.out")
-  [ "$(jq -c '.mutation | map([.file, .score])' <<<"$f" 2>/dev/null)" = '[["w.test.sh",66]]' ] && jq -r .reason <<<"$f" | grep -qF 'w.test.sh scored 66% (2 of 3 mutants caught)' \
-    && tail -n 1 "$CARDS/c8-8.test" | grep -qF 'conveyor: the mutation check' \
-    || fail "#8's failed test line, after its check failed in its wait, lost its mutation field or reason, or its test output did not name the file: $(tail -n 3 "$T/$CASE/run.out"; tail -n 1 "$CARDS/c8-8.test" 2>&1)"
-  grep -qx 'lap moved' "$T/$CASE/run.out" && [ "$(cat "$CARDS/c8-8.waits" 2>/dev/null | jq -s 'map(select(.sec >= 100)) | length')" = 0 ] \
-    || fail "#8's wait notes counted its 100-second mutation check as a wait: $(cat "$CARDS/c8-8.waits" 2>&1; grep -c 'lap moved' "$T/$CASE/run.out")"
-  f=$(jq -c '.tested // false' "$CARDS/c8-8.ready" 2>/dev/null)
-  [ "$f" != true ] && [ -z "$(ls -d "$CARDS"/c8-8.mut* 2>/dev/null)" ] || fail "#8 was marked tested ($f), or its check left its worktree: $(ls "$CARDS")"
-}
-
 # The Test step's time (sec, on its test line) counts its mutation check's. mutgate() is a stand-in that moves bash's
 # clock 30 seconds (no real wait) and fails a file. Bug it catches: cardtest() and settle() set sec before the check,
 # so the step's line left out the time of the check and of its waits for a slot.

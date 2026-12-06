@@ -66,7 +66,7 @@
   // The words of each action's change (words), from its args a.
   const seatWords = (a, action) => `${action === 'model' ? 'builder' : 'reviewer'} ${a[0] === 'default' ? 'back to the default' : a.join(' ')}`;
   const accountWords = (a, action) => `${action === 'account' ? 'card account' : 'review account'} ${a.length ? a[0] : 'back to the default'}`;
-  const RULE_WORDS = { followups: 'Follow-ups', push: 'Auto-push landed cards', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Run tests in the Test step only', testskip: 'Run the Test step', teststep: 'Skip Test step at 1 card at once', pushbatch: 'Batch pushes after combined tests', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', pick: 'Auto-pick models by card group', healsdays: 'Self-heals expiry days', followupdepth: 'Follow-up depth', docsweeps: 'Auto-file docs sweeps', harmbatch: 'Auto-file harm batches', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit', dayusd: 'Project daily dollar limit', reviewsmax: 'Most reviews per card', reviewsmin: 'Least reviews per card', minorstop: 'Minor findings end the reviews' };
+  const RULE_WORDS = { followups: 'Follow-ups', push: 'Auto-push landed cards', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Run tests in the Test step only', testskip: 'Run the Test step', teststep: 'Skip Test step at 1 card at once', pushbatch: 'Batch pushes after combined tests', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', pick: 'Auto-pick models by card group', healsdays: 'Self-heals expiry days', followupdepth: 'Follow-up depth', docsweeps: 'Auto-file docs sweeps', harmbatch: 'Auto-file harm batches', nightly: 'Nightly whole-suite test', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit', dayusd: 'Project daily dollar limit', reviewsmax: 'Most reviews per card', reviewsmin: 'Least reviews per card', minorstop: 'Minor findings end the reviews' };
   // The five switches of Skip GitHub issues for (the record's rules.testissues, foremanissues, followupissues, releaseissues and
   // splitissues): each kind is On while its rule is off.
   const NOISSUE_WORDS = { testissues: 'Tests page actions', foremanissues: 'Foreman orders', followupissues: 'Review follow-ups', releaseissues: 'Release fix cards', splitissues: 'Split parts' };
@@ -184,7 +184,7 @@
       const never = list(r.rules.never).filter((y) => y !== key);
       r.rules.never = o === 'off' ? never.concat([key]) : never;
     });
-    return [r, own(BATCH_WORDS, k) ? 'pushbatch' : k === 'mutwhen' || k === 'mutmin' ? 'mutation' : isArea(k) ? 'never' : ['push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'split', 'pick', 'healsdays', 'followupdepth', 'docsweeps', 'harmbatch', 'cardusd', 'issueusd', 'dayusd', 'serena', 'reviewsmax', 'reviewsmin', 'minorstop'].includes(k) ? k : 'build'];
+    return [r, own(BATCH_WORDS, k) ? 'pushbatch' : k === 'mutwhen' || k === 'mutmin' ? 'mutation' : isArea(k) ? 'never' : ['push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'split', 'pick', 'healsdays', 'followupdepth', 'docsweeps', 'harmbatch', 'nightly', 'cardusd', 'issueusd', 'dayusd', 'serena', 'reviewsmax', 'reviewsmin', 'minorstop'].includes(k) ? k : 'build'];
   }
   // A setting as the record would hold it once the host takes it, and the row it is in; null for an action that is
   // not one setting (release, order, unpin...): those show when the host answers.
@@ -319,7 +319,7 @@
     teststeponly: R('teststeponly'), testskip: R('testskip'), mutation: R('mutwhen', 'mutmin'), cores: [], builder: ['model'], reviewer: ['reviewer'],
     judge: ['judge', 'judgeOn', 'judgeRare'], 'judge-always': ['judgeAlways'], account: ['account'],
     'review-account': ['reviewAccount'], serena: R('serena'), start: ['start'], 'start-collaborator': ['startCollaborator'], 'start-outside': [], 'dep-guard': ['depGuard'],
-    split: R('split'), pick: R('pick'), healsdays: R('healsdays'), followupdepth: R('followupdepth'), docsweeps: R('docsweeps'), harmbatch: R('harmbatch'), cardusd: R('cardusd'), issueusd: R('issueusd'), dayusd: R('dayusd'),
+    split: R('split'), pick: R('pick'), healsdays: R('healsdays'), followupdepth: R('followupdepth'), docsweeps: R('docsweeps'), harmbatch: R('harmbatch'), nightly: R('nightly'), cardusd: R('cardusd'), issueusd: R('issueusd'), dayusd: R('dayusd'),
     push: R('push'), 'land-as': ['landAs'], 'pr-merge': ['prMerge'], 'push-check': ['pushCheck'],
     pushbatch: R('pushbatch', 'pushbatchwhen', 'pushbatchtests'), lint: R('lint'), visible: R('visible'),
     testissues: R('testissues'), foremanissues: R('foremanissues'), followupissues: R('followupissues'),

@@ -559,7 +559,7 @@ footer {
     <p>To run several projects on this computer, run <code>/conveyor-belt:setup</code> in each project's main checkout. Setup adds every project to this machine's host file so the single background service and the Board serve them together. You can run setup again later because it changes only what is missing.</p>
     <ol>
       <li>Name who approves a change that customers or staff will see. Then enter your product code path prefixes and your test command.</li>
-      <li>Choose whether to run a first test-speed survey and whether to enable Serena for code search.</li>
+      <li>Choose whether to enable Serena for code search. Setup files no test-speed survey unless you run it with <code>--survey</code>.</li>
       <li>Choose whether to apply lean settings on this computer. Lean settings disable Claude Code prompt suggestions and away summaries, cap skill descriptions at 400 characters, and disable Serena's web dashboard after backing up your config files.</li>
       <li>Confirm the test file patterns setup finds from your runner config. Confirm setting <code>test.fileCommand</code> so each card can run its test files alone.</li>
       <li>Answer yes when setup offers to build the test map. Setup runs your full suite once with your language's coverage tool and writes <code>.conveyor/test-map.json</code>.</li>

@@ -58,14 +58,12 @@
   "conveyor/schema/pack.schema.json": [
     ".claude/scripts/__tests__/dashboard-cards.test.sh",
     ".claude/scripts/__tests__/dashboard-local.test.sh",
-    ".claude/scripts/__tests__/dashboard-view.ct2-focus.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-overview.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-page-live.test.mjs",
     ".claude/scripts/__tests__/dashboard.test.sh",
     "conveyor/tests/snapexec.test.sh"
   ],
   "conveyor/tests/judge.test.sh": [
-    ".claude/scripts/__tests__/dashboard-view.ct2-focus.test.mjs",
     "conveyor/tests/judgeminor.test.sh",
     "conveyor/tests/judgesnap.test.sh"
   ],
@@ -97,7 +95,6 @@
   "docs/configuration.md": [
     ".claude/scripts/__tests__/dashboard-cards.test.sh",
     ".claude/scripts/__tests__/dashboard-local.test.sh",
-    ".claude/scripts/__tests__/dashboard-view.ct2-focus.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-overview.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-page-live.test.mjs",
     ".claude/scripts/__tests__/dashboard.test.sh",
@@ -113,13 +110,11 @@
     ".claude/scripts/__tests__/dashboard-view.ct2-page-live.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-shell.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-layout.test.mjs",
-    "docs-claims.test.sh",
     ".claude/scripts/__tests__/dashboard-local.test.sh",
     ".claude/scripts/__tests__/dashboard.test.sh",
     "conveyor/tests/snapexec.test.sh"
   ],
   ".claude/dashboard/app.js": [
-    ".claude/scripts/__tests__/dashboard-view.ct2-focus.test.mjs",
     "conveyor/tests/snapexec.test.sh"
   ],
   ".claude/dashboard/panels/belt.js": [
@@ -236,7 +231,6 @@
   ],
   "conveyor/jq/rows.jq": [
     ".claude/scripts/__tests__/dashboard-local.test.sh",
-    ".claude/scripts/__tests__/dashboard-view.ct2-focus.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-overview.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-page-live.test.mjs",
     "conveyor/tests/metrics.test.sh",
@@ -244,7 +238,6 @@
   ],
   "conveyor/jq/track.jq": [
     ".claude/scripts/__tests__/dashboard-local.test.sh",
-    ".claude/scripts/__tests__/dashboard-view.ct2-focus.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-overview.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-page-live.test.mjs",
     "conveyor/tests/snapexec.test.sh"
@@ -265,7 +258,6 @@
   "conveyor/lib/prompts.sh": [
     ".claude/scripts/__tests__/dashboard-cards.test.sh",
     ".claude/scripts/__tests__/dashboard-local.test.sh",
-    ".claude/scripts/__tests__/dashboard-view.ct2-focus.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-overview.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-page-live.test.mjs",
     ".claude/scripts/__tests__/dashboard.test.sh",
@@ -288,7 +280,6 @@
     "conveyor/tests/snapexec.test.sh"
   ],
   "conveyor/lib/bugproof.sh": [
-    ".claude/scripts/__tests__/dashboard-view.ct2-focus.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-needs.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-overview.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-page-live.test.mjs",
@@ -301,7 +292,6 @@
     "conveyor/tests/snapexec.test.sh"
   ],
   "conveyor/lib/donewhen.sh": [
-    ".claude/scripts/__tests__/dashboard-view.ct2-focus.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-needs.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-overview.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-page-live.test.mjs",
@@ -314,7 +304,6 @@
     "conveyor/tests/snapexec.test.sh"
   ],
   "conveyor/lib/mainred.sh": [
-    ".claude/scripts/__tests__/dashboard-view.ct2-focus.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-needs.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-overview.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-page-live.test.mjs",
@@ -328,7 +317,6 @@
     "conveyor/tests/snapexec.test.sh"
   ],
   "conveyor/lib/speedproof.sh": [
-    ".claude/scripts/__tests__/dashboard-view.ct2-focus.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-needs.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-overview.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-page-live.test.mjs",
@@ -341,7 +329,6 @@
     "conveyor/tests/snapexec.test.sh"
   ],
   "conveyor/lib/testlist.sh": [
-    ".claude/scripts/__tests__/dashboard-view.ct2-focus.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-needs.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-overview.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-page-live.test.mjs",
@@ -356,7 +343,6 @@
     "conveyor/tests/testruns.test.sh"
   ],
   "conveyor/lib/testrun.sh": [
-    ".claude/scripts/__tests__/dashboard-view.ct2-focus.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-needs.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-overview.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-page-live.test.mjs",
@@ -387,9 +373,6 @@
     "conveyor/tests/snapexec.test.sh"
   ],
   "conveyor/tests/budgetrun.test.sh": [
-    "conveyor/tests/snapexec.test.sh"
-  ],
-  "conveyor/tests/budgetwait.test.sh": [
     "conveyor/tests/snapexec.test.sh"
   ],
   "conveyor/tests/bugproof.test.sh": [
@@ -454,8 +437,7 @@
     ".claude/scripts/__tests__/dashboard-view.ct2-page-live.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-rules-index.test.mjs",
     ".claude/scripts/__tests__/dashboard.test.sh",
-    "conveyor/tests/landmerge.test.sh",
-    "docs-claims.test.sh"
+    "conveyor/tests/landmerge.test.sh"
   ],
   "docs/demo/capture-board.js": [
     "conveyor/tests/snapexec.test.sh"
@@ -514,7 +496,6 @@
     "conveyor/tests/metrics.test.sh"
   ],
   "conveyor/tests/narrow.test.sh": [
-    ".claude/scripts/__tests__/dashboard-view.ct2-focus.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-overview.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.ct2-page-live.test.mjs"
   ],
@@ -613,9 +594,6 @@
     "conveyor/tests/reviewland.test.sh",
     "conveyor/tests/visible.test.sh",
     "conveyor/tests/visibleinherit.test.sh"
-  ],
-  "conveyor/tests/batch.test.sh": [
-    "conveyor/tests/batchmain.test.sh"
   ],
   "conveyor/tests/deps.test.sh": [
     "conveyor/tests/startrule.test.sh",
@@ -782,7 +760,6 @@
   ],
   "conveyor/lib/control.sh": [
     ".claude/scripts/__tests__/dashboard.test.sh",
-    "conveyor/tests/batch.test.sh",
     "conveyor/tests/metrics.test.sh"
   ],
   "conveyor/lib/followups.sh": [
@@ -817,18 +794,11 @@
     ".claude/scripts/__tests__/dashboard.test.sh",
     "conveyor/foreman/foreman.test.sh"
   ],
-  "conveyor/lib/modelpick.sh": [
-    "conveyor/tests/batch.test.sh"
-  ],
-  "conveyor/tests/modelpick.test.sh": [
-    "conveyor/tests/batch.test.sh"
-  ],
   "conveyor/foreman/foreman-title.test.sh": [
     "conveyor/foreman/foreman-size.test.sh"
   ],
   "conveyor/lib/review.sh": [
-    ".claude/scripts/__tests__/dashboard-local.test.sh",
-    ".claude/scripts/__tests__/dashboard-view.ct2-focus.test.mjs"
+    ".claude/scripts/__tests__/dashboard-local.test.sh"
   ],
   ".claude/scripts/__tests__/dashboard-cards.test.sh": [
     ".claude/scripts/__tests__/dashboard.test.sh"

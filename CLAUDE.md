@@ -47,8 +47,14 @@ These points cost the most when missed:
 - Tests run on the build machine, by the loop or by hand there. A session on the owner's Mac does not run them.
 - Run only the tests your change touches: `bash conveyor/conveyor.test.sh <case>` for an engine case, a Board test by
   its own file. `bash .conveyor/test-changed.sh` picks them for a change. Never run the whole engine test
-  (`conveyor/conveyor.test.sh` with no case) in a session: a card's Test step runs what the change touches, and a
-  release runs every test.
+  (`conveyor/conveyor.test.sh` with no case) in a session: a card's Test step runs the card's own test files and the
+  Card Spine (`test.cardSpine` in `.conveyor/project.json`) unless the rule Skip the Test step is on, and a release
+  runs every test.
+- Two tiers: a feature card that changes no core path adds no new test by default; a change to a core path (the
+  pack's `pipelineFiles`, or a path `.conveyor/rules/records-state.md` covers) needs a check through its real caller,
+  unless it has no code a caller can run (test files alone, test files and pages that no test reads, or comments
+  alone in product files); a bug fix outside the core adds one focused case to the Release-Tier file that owns the
+  behaviour.
 - `node --test` needs `--max-old-space-size=4096`, or use `npm run test:files`.
 - A new engine case goes in its area's file under `conveyor/tests/` (600 lines at most per file), never in
   `conveyor/conveyor.test.sh`. A new engine file gets one line in `.conveyor/engine-areas.json`, or the map check

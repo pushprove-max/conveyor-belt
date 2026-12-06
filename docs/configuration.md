@@ -87,8 +87,10 @@ Some pack settings that this site names:
   fix and is tried again) and `review-retry` (a card blocked by its review is tried again, one time for each issue, with no wake
   of the Foreman). Setup writes the list empty, so each kind is off until you turn it on in the Rules tab
   ([Foreman](foreman.md#standing-yes)).
-- `test.full`: the full test suite, which "Push landed" runs. Setup sets it to your test command. `test.main`: the whole test on main. `test.mainAt`: a time of day, `"HH:MM"` in the machine's local time, after which the whole test on main runs once a day; unset, it runs at most once an hour. `test.survey`: the test-speed survey, `"weekly"` or `"monthly"` (`true` is `"monthly"`); unset or `false`, it is off.
-  `test.firstSurvey`: the answer to setup's survey question.
+- `test.full`: the full test suite, which "Push landed" runs. Setup sets it to your test command. `test.main`: the whole test on main. The loop runs it only while the control rule `rules.nightly` is on, and that rule is off by default ([The control record](#the-control-record)). `test.mainAt`: a time of day, `"HH:MM"` in the machine's local time, after which the whole test on main runs once a day; unset, it runs at most once an hour. `test.survey`: the test-speed survey, `"weekly"` or `"monthly"` (`true` is `"monthly"`); unset or `false`, it is off.
+  `test.firstSurvey`: whether setup filed a first test-speed survey. Setup asks for a survey only when you give
+  `--survey`. Without it, setup files no survey. It keeps a saved answer, and writes `false` when there is none. Setup does not write `test.main` or `test.rules`,
+  so the whole test on main and the test rules stay off until you set them.
 - `test.cache`: `"off"` (the default) or `"manifest"`. `test.fullPerFile`: `true` or `false` (the default). With
   `"manifest"`, the full test suite does not run a test file whose inputs did not change. When `main` moves, a card's
   test run does not run again a file that it passed if `main` changed no file that the test read
@@ -413,8 +415,7 @@ this order too. The card's test step
 says this, and the Board shows the note with the step. If no test file is linked to the change, the card runs no
 test. The card's test line says so. When the change also changes code, the test line fails, and the card goes back to
 a fix session once, to add a test or link one. A change of documents or of comments alone does not go back. If the
-next test step again finds no linked test, the card lands, and its `landed` line has `zeroTests: true`. Until it goes
-back, no batch takes the card.
+next test step again finds no linked test, the card lands, and its `landed` line has `zeroTests: true`.
 
 The rule **Stop a card's tests at the first failure** is on in a new project. When it is on, the first failed case
 ends the card's test run. No other test file starts, and Conveyor stops the files that still run. The output, the
@@ -486,8 +487,7 @@ why. Each check adds up to 21 runs of each changed test file. A card that change
   itself before its build step, with no session. Its reason is `every Done-when item asks for a mutation result, and
   the rule Mutation checks is off`. A split part closed this way counts as done for its parent, and a GitHub issue is
   closed with that reason as a comment.
-- `test`: the Test step runs the check after the card's selected tests pass. A card that waits to land in a batch gets
-  the check when its tests pass while it waits. When a file scores under the minimum, the Test step fails. Its reason
+- `test`: the Test step runs the check after the card's selected tests pass. When a file scores under the minimum, the Test step fails. Its reason
   names the file, its score and each mutant that the file did not catch, as `source:line: before -> after`. The
   card's test fix round gets that reason. This costs one check in each Test step. With **Skip the Test step** on, the
   check does not run, and the skipped test line says so.
@@ -552,6 +552,65 @@ The run before a push and the test map can run one test file with `test.command`
 A test file's run can report more test files than it was given. Then Conveyor stops the run at once, with every
 process that the run started. The card stops at its test step, and the reason names the file that ran the others.
 The check of a bug card on main's code follows the same rule. The full suite of a release has no such limit.
+
+### The Card Spine
+
+The setting `test.cardSpine` in `.conveyor/project.json` splits your tests in two tiers. The Card Tier is the list
+of test files in the setting: the tests of your core state and the faults you must never ship. The Release Tier is
+every other test file in the repository. Keep the Card Tier small, so that a card's Test step stays fast. The setting
+is a list of paths, one string for each test file.
+
+When the setting lists a file, the Test step of each card runs these files and no others:
+
+- each file in `test.cardSpine`
+- the test files that the card's change adds or changes
+- each file of a case that failed in the card's last run
+
+This is the same for a card's own run and a run after a session changed the card. The test map, the links in
+`.conveyor/test-links.json`, the last passes and `test.changed` do not add a file to the list. They also do not
+remove a Spine file from it. The list's reasons show `spine` for each Spine file.
+
+Each path is from the repository root, and it must be a test file that the repository tracks. When a path is missing,
+is not tracked, or is not a test file by your test patterns, the card stops at its Test step. The reason names the
+path.
+
+These do not change:
+
+- The run before the first review runs only the test files that the card's change adds or changes.
+- The check of a bug card on main's code runs the test files that it ran before.
+- Run full test suite, Push landed and `release-prep` run every test file of both tiers. The tests that
+  `release-prep` runs on its draft of the release notes are also as before.
+
+When the setting lists a file, the card rules and the review also ask for fewer new tests. A core path is a path in
+`pipelineFiles`, a file under one, or a path that a glob in `areas` maps to an area rule file that says the path
+keeps core state or an invariant. This holds also when the issue does not name the path.
+
+- A card that is not a bug and changes no core path does not need a new test. The review does not report a missing
+  test on it.
+- A change to a core path needs a check that runs the changed code through its real caller.
+- A bug card needs one regression case: a new case, or an existing one. It must fail on main's code for the cause
+  that the issue names, and pass with the fix. This applies to each bug card, a heals batch card too.
+- A change with no code that a caller can run needs no such check and no such case. That is a change to only test
+  files, to only test files and pages that no test reads, or to only comments in product files.
+
+When `test.cardSpine` is not set, or is an empty list, a card chooses its test files as the sections above say. The
+card rules and the review then ask for a test of each changed behaviour.
+
+#### The recommended two-tier setup
+
+Use this setup for a new project, and for a project that moves from a large test suite:
+
+1. Put a small, fast set of test files in `test.cardSpine`: the tests of your core state and of the faults you must
+   never ship. Also put these files in `pipelineFiles`, so a change to them gets the pipeline review.
+2. Put the test for each other bug in the Release-Tier test file of the behaviour that it is about, not in a Spine
+   file and not in a new file for each bug. A card that adds the test still runs it, as the card changes that file.
+   Each release runs it with every other test file.
+3. Keep the control rule `rules.nightly` off ([The control record](#the-control-record)). It is off at first. Turn
+   it on only when you also want `serve` to run the whole test on main (`test.main`) by itself. While the rule is
+   on, `test.mainAt` sets the time of day of its daily run. Without `test.mainAt`, it can run once an hour.
+
+Setup does not file a test-speed survey or turn on the test rules. The large-suite features (the test cache, the
+flaky list, the suite host, the full test suite and the Tests page) work as before for a project that uses them.
 
 ### The load factor
 
@@ -1495,6 +1554,13 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   `conveyor.sh heals docs <area>` (or "File docs sweep card" on the Board) files one.
   `conveyor.sh control rules docsweeps=on|off` sets it
   ([Harm or self-heals](cards.md#harm-or-self-heals)),
+- `rules.nightly`: whether the loop runs the nightly whole-suite test, the pack's `test.main` on main. It is opt-in:
+  it is off at first, and a control record with no `rules.nightly` reads as off. When it is off, `serve` runs no
+  whole test on main, even when the pack sets `test.main` or `test.mainAt`. The suite still runs in the release check
+  (`release-prep`) and in `conveyor.sh full-test` (**Run full test suite** on the Board), and `conveyor.sh main-test`
+  still runs it when you call it. When it is on, the loop runs it on the pack's schedule: once a day after
+  `test.mainAt`, or at most once an hour without it. `conveyor.sh control rules nightly=on|off` sets it, as does
+  **Nightly whole-suite test** on the Rules tab,
 - `rules.harmbatch`: whether the loop files harm batch cards. It is off at first, and a control record with no
   `rules.harmbatch` reads as off. When it is on, the loop files one harm batch card for each area of the self-heals
   list that has parked `harm` or `cleanup` entries and no open harm batch card. A parked entry went on the list in

@@ -56,8 +56,7 @@
 # ended it (a machine stopped as the file's own runner, its pass logged, cleaned up: fileeach() logs the end line only
 # once that command ends), unless its own limit stopped it; okcases, of each other file, the cases a line `ok <case>`
 # (or node's `✔ <name> (<n>ms)`, or TAP's `ok <n> - <name>`) under it says passed (a runner killed part-way runs
-# them no more); passcases, the same of each file that passed (what a batch that takes the card need not run again:
-# testlist.sh passlist()); stopped, with a timeout only, each file begun and not ended, but one another log ended or one still waiting for its temp space (its own limit stopped it, or
+# them no more); passcases, the same of each file that passed (testlist.sh passlist()); stopped, with a timeout only, each file begun and not ended, but one another log ended or one still waiting for its temp space (its own limit stopped it, or
 # the run's did): timeout names only the last of them, and another file's cases may have passed; waiting, with a timeout only and when there is one, each file begun and not
 # ended that still waited for its temp space (no test of it ran, so it neither passed nor failed); ownLimit, when there is one, each its own limit stopped (`-- timeout <file>`: fileeach()). A run whose command wrote no such
 # log is one file, named by the command (test.command): its cases are that file's, and a timeout is in it. An output
@@ -179,12 +178,6 @@ RECJQ='def recs($rec; $log): [$rec[] | objects | select((.case | type) == "strin
 
 # A test output that is no run's (the loop's own words for why nothing ran): the logs and times of the run before are not its.
 norun() { rm -rf "$1.testlog" "$1.first" "$1.testlist" "$1.noresult" "$1.zerocase" "$1.uncovered"; TEST_WAIT=''; TEST_RUN=''; TEST_FREE=''; printf '%s\n' "$2" > "$1.test"; } # <worktree> <text>
-# A run's output and the logs it wrote, copied as one: what failed is read from both (testfails()); its first run's
-# record when it went again (tests()); and its coverage (<worktree>.uncovered, testrec()), which a later run writes over.
-keeprun() { # <worktree> <output file to> <log folder to> <first run's record to> <coverage to> [<no-result reason to> <its zero-case files to: nocasewhy()>]
-  rm -rf "$3" "$4" "$5" ${6:+"$6"} ${7:+"$7"}; { [ -z "${7:-}" ] || [ ! -e "$1.zerocase" ] || cp -f "$1.zerocase" "$7"; } && cp -f "$1.test" "$2" && { [ ! -d "$1.testlog" ] || cp -R "$1.testlog" "$3"; } && { [ ! -e "$1.first" ] || cp -f "$1.first" "$4"; } && { [ ! -e "$1.uncovered" ] || cp -f "$1.uncovered" "$5"; } \
-    && { [ -z "${6:-}" ] || [ ! -e "$1.noresult" ] || cp -f "$1.noresult" "$6"; }
-}
 
 # The fields of a test record of a run (README.md, The test step): sec (all the step took), usage (none), tests
 # (testcounts()), wait and run (tests(): the seconds it waited for its slot and the seconds its command ran, null when
@@ -272,7 +265,7 @@ testrec() { # <worktree> <exit> <seconds>
 # are in <worktree>.first, {exit, failures, tail: the end of its output, left out when it gave none}, when the run went again, and the files it timed in <worktree>.times
 # (its `TESTRUN sec` lines, testlist.sh slowtests()), and those the runs before it timed in <worktree>.oldtimes when this run keeps
 # their passes (a run after a fix session does not run again a file that passed); the output is the last run's. A run that passed
-# on re-run adds its cases to the flaky-test record (flakyrun()) as it ends, a batch's run (batch()) too; a run again
+# on re-run adds its cases to the flaky-test record (flakyrun()) as it ends; a run again
 # that failed adds the cases that passed in it. A card's run that passed leaves what it passed in <worktree>.passed
 # (testlist.sh passlist()). A card's run is told to keep the cases the flaky-test record keeps off card runs as passed (flakyoff()),
 # and its run again is told the same. Any run but the full
@@ -308,8 +301,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   TEST_WAIT=''; TEST_RUN=''; TEST_FREE=''; TEST_REFUSED=''; TEST_FILES=''; TEST_OWNSKIP=''; TEST_NONE=''; rm -f "$1.testlist" "$1.stop" "$1.wide" "$1.noresult" "$1.zerocase"
   # The files the run before timed (testlist.sh timed()): kept below when this run keeps its passes and so may not run them; not when a pass line holds those times already (<worktree>.timesrec, cardland.sh pretest(): the Tests page would count that run twice).
   mapfile -t l < <(testlogs "$1"); o=''; [ -e "$1.timesrec" ] || o=$({ cat "$1.oldtimes" "$1.times" "$1.reported"; [ ${#l[@]} = 0 ] || grep -h '^TESTRUN sec' "${l[@]}"; } 2>/dev/null)
-  # The commit the last run's list was tested on (ob: its `base`; mf, for main's change, its `from` when it has one, as a batch's
-  # list made on the new HEAD has: batchlist()), and a merge in doubt (<worktree>.whole: card(), settle()), before either goes.
+  # The commit the last run's list was tested on (ob: its `base`; mf, for main's change, its `from` when it has one), and a merge in doubt (<worktree>.whole: card(), settle()), before either goes.
   ob=$(sed -n 's/^base\t//p' "$1.rerun" 2>/dev/null); mf=$(sed -n 's/^from\t//p' "$1.rerun" 2>/dev/null | head -n 1); mf=${mf:-$ob}; mw=$(cat "$1.whole" 2>/dev/null); rm -f "$1.whole"
   rm -rf "$1.testlog" "$1.turnwait" "$1.first" "$1.passed" "$1.oldtimes" "$1.oldfiles" "$1.times" "$1.reported" "$1.uncovered" "$1.covfirst" "$1.timesrec"; { mkdir "$1.testlog" && checkskept "$1" && packget "${2:-test.fileCommand}" cmd && slot_pool; } 2>"$1.test" || return 1
   if [ "${2:-}" = test.fileCommand ]; then
@@ -391,7 +383,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   elif [ $rc = 0 ]; then rm -f "$1.rerun"; fi; [ "${3:-}" != pretest ] || partkept "$1" # its files run in part: their cases, not the whole file (cardlist.sh)
   [ -n "$SLOT_HOME" ] || slot_free
   slot_unask
-  # A pass on re-run goes to the flaky-test record now, before a later run (a batch's) clears <worktree>.first; so do
+  # A pass on re-run goes to the flaky-test record now, before a later run clears <worktree>.first; so do
   # the cases of a run again that failed which passed in it (f: its failures).
   if [ -e "$1.first" ]; then if [ $rc = 0 ]; then flakyrun "$1"; else flakyrun "$1" "${f:-}"; fi; fi
   # A change with no test file of its own ran linked test files (listcmd(), testcap()): its output says how many, and
@@ -458,9 +450,8 @@ testagain() { # <worktree>
 failfast() { [ "$(jq -r '.rules.failfast' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null)" != false ]; }
 # The rule Skip the Test step (rules.testskip of the control record the card started on, CARDCTL, else the one in
 # force): off unless it is true. On, a card runs no test in its Test step: not its changed tests before its first
-# review (cardland.sh pretest()), at the step itself, alone or in a batch (cardtest(): its test line's result is
-# skipped, its reason TESTSKIPPED, and the card goes on as after a pass), or while it waits to land (claim.sh
-# settle()); and not the cases that prove a fix on main's code (bugproof.sh bugproof(), a main-red fix card's too, and
+# review (cardland.sh pretest()), or at the step itself (cardtest(): its test line's result is
+# skipped, its reason TESTSKIPPED, and the card goes on as after a pass); and not the cases that prove a fix on main's code (bugproof.sh bugproof(), a main-red fix card's too, and
 # its check before the build, card.sh cardbuild()). Its lint, its product checks, the project's checks, its reviews,
 # its landing and its push are as with the rule off, as are the check of a Tests page card on its test file
 # (lib/speedproof.sh) and the run of a main-red fix card's cases after a session that made no change (followups.sh

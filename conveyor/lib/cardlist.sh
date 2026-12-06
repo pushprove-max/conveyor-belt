@@ -10,7 +10,7 @@
 # test runner the change touches, RUNNERFIX, which is on no list: #350; noCase, [<file>], names each
 # file the changed-tests command says a run would start with no case, which is not listed: testlist.sh nocaseask(), #1829;
 # sharedRead, [<file>], names each file of the change that most tests read, for which no test file was listed by its last pass: readersin()). <worktree>.testlist says which: {mode:
-# "changed", files: <count>, by: "own", "map" or "name", age: the commits the made test map is behind (only with
+# "changed", files: <count>, by: "own", "map", "name" or "spine" (test.cardSpine: spinelist()), age: the commits the made test map is behind (only with
 # one), reasons: why each file is on it (listreasons())}. A list of none runs nothing (LISTNONE set; the list, {mode: "changed", files: 0, by, why}, says so). With no
 # test.fileCommand set, Conveyor's own runner runs each file (testlist.sh ownrunner()); when it has none for one of them, nothing
 # runs, <worktree>.stop says why (NORUNNER) and it fails. TEST_GIVEN is how many files it got (watch() stops a run that
@@ -31,10 +31,10 @@ listcmd() { # <worktree> [report args]
   # Either way each test file .conveyor/test-links.json links to a changed file runs (changelinks()). The run before the push runs the files the map
   # links to every landing (pushtests(), lib/pushrun.sh).
   # The run before the first review (tests() pretest: OWNONLY) is given the card's own files alone (listown()), and with
-  # none it runs nothing: the map's files, the links, the readers, main's links and the command's files are the Test step's.
+  # none it runs nothing: the map's files, the links, the readers, main's links and the command's files are the Test step's. With test.cardSpine, the Test step's list is the own files and the Spine alone (spinelist(); not for release-prep's draft, NOSPINE).
   mapfile -t fs < <(owntests "$1")
-  CAPLEFT=0; CAPNOTE=''; by='{"by":"own","age":null}'
-  if [ ${#fs[@]} != 0 ]; then listown "$1" || return 1
+  CAPLEFT=0; CAPNOTE=''; by='{"by":"own","age":null}'; TEST_SPINE=''; [ -n "${OWNONLY:-}" ] || [ -n "${NOSPINE:-}" ] || spinelist "$1" || return 1
+  if [ -n "$TEST_SPINE" ]; then :; elif [ ${#fs[@]} != 0 ]; then listown "$1" || return 1
   elif [ -z "${OWNONLY:-}" ]; then
     s=$(testsel "$1" narrow) || { packget test.fileCommand fc 2>/dev/null || fc=''
       narrowstop "the list of the card's tests could not be made: $s" ${fc:+bare} > "$1.stop"; return 1; }
@@ -52,13 +52,13 @@ listcmd() { # <worktree> [report args]
     linkcasesin "$1"
   fi
   # Not one a run would start with no case (NOCASEOFF, testlist.sh nocaseask()).
-  [ -z "${MAINFROM:-}" ] || [ -n "${OWNONLY:-}" ] || [ ${#fs[@]} = 0 ] || while IFS= read -r f; do
+  [ -z "${MAINFROM:-}" ] || [ -n "${OWNONLY:-}" ] || [ -n "$TEST_SPINE" ] || [ ${#fs[@]} = 0 ] || while IFS= read -r f; do
     [ -z "$NOCASEOFF" ] || ! grep -qxF -- "$f" <<<"$NOCASEOFF" || continue
     grep -qxF -- "$f" <<<"$(printf '%s\n' "${fs[@]}")" || fs+=("$f")
   done < <(mainlinks "$1" "$MAINFROM")
   # Each test file the changed-tests command names for the change beyond the list (alsoin(), #1829), up to
-  # test.cardFiles of them, with the cases it names of it (TEST_CASES); the note says how many (ALSONAMED).
-  alsoin "$1"
+  # test.cardFiles of them, with the cases it names of it (TEST_CASES); the note says how many (ALSONAMED). None with a Spine.
+  [ -n "$TEST_SPINE" ] || alsoin "$1"
   # The file of a case that failed in the last run (testlist.sh failsleft()), at the Test step alone (FAILSLEFT, tests()).
   [ -z "${FAILSLEFT:-}" ] || [ ${#fs[@]} = 0 ] || failsleft "$1"
   # A file a cap left out (ma: the files the caps chose from) that the list holds now ran: the links, the last passes, a
@@ -189,8 +189,40 @@ listown() { # <worktree>
 # The test files the card's staged change adds or changes (listcmd()'s own files), one a line: the pack's test patterns
 # (testpaths()), no shared helper. cardland.sh pretest() asks it too: a change with none runs no test before its review.
 owntests() { # <worktree>
-  git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM HEAD -- 2>/dev/null | testpaths \
-    | jq -Rr "$SHAREDJQ"'select(. != "" and (shared | not))'
+  git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM HEAD -- 2>/dev/null | testonly
+}
+# Of the paths on stdin, one a line, the test files: the pack's test patterns (testpaths(): no runner, no document) and
+# no shared helper (SHAREDJQ). owntests() and spinelist() read them so.
+testonly() {
+  testpaths | jq -Rr "$SHAREDJQ"'select(. != "" and (shared | not))'
+}
+# test.cardSpine (the Card Spine, docs/configuration.md): the test files a card's Test step always runs, in place of the
+# files the test map, the links, the last passes and the changed-tests command give (listcmd()). Sets TEST_SPINE, one a
+# line, read by testlist.sh runfiles(); none when the pack sets none. With one, listcmd()'s list (fs) is its own files
+# (own), each whole, then the Spine, each file once, by "spine"; listcmd() adds no map, link, reader, main link or
+# changed-tests file after it, and only failsleft() the file of a case that failed in the last run. Fails, with <worktree>.stop naming the path, when
+# an entry is not a test file of the worktree's index and folder: a Spine that lost a file in silence would let a card
+# land with that file never run. Bug it stops: a misspelt or deleted Spine file left the card's run with no core test.
+spinelist() { # <worktree>
+  local sj ps=() f t w
+  TEST_SPINE=''
+  packget test.cardSpine sj || return 1
+  [ -n "$sj" ] || return 0
+  mapfile -t ps < <(jq -r '.[]' <<<"$sj") || return 1
+  t=$(printf '%s\n' "${ps[@]}" | testonly) || t=''
+  for f in "${ps[@]}"; do
+    if [ "$(git -C "$1" -c core.quotePath=false ls-files -- ":(literal)$f" 2>/dev/null)" != "$f" ] || [ ! -f "$1/$f" ]; then
+      w='it is not a file the repository tracks'
+    elif ! grep -qxF -- "$f" <<<"$t"; then w="it is not a test file by the pack's test patterns"
+    else TEST_SPINE+=$f$'\n'; continue; fi
+    TEST_SPINE=''
+    narrowstop "the list of the card's tests could not be made: test.cardSpine in .conveyor/project.json names $f, and $w" bare > "$1.stop"
+    return 1
+  done
+  TEST_SPINE=${TEST_SPINE%$'\n'}
+  [ -n "$TEST_SPINE" ] || return 0
+  by='{"by":"spine","age":null}'; own=("${fs[@]}")
+  mapfile -t fs < <(printf '%s\n' "${fs[@]}" "$TEST_SPINE" | awk 'NF && !s[$0]++')
 }
 # listown()'s note of the card's own changed cases (OWNCASES, OWNWHOLE), from its counts nf and nw and its cases oc.
 ownnote() {
@@ -316,7 +348,8 @@ covwhy() { # <why file> <list file>
     { w[++n] = $0 } END { if (!bad) for (i = 1; i <= n; i++) { split(w[i], p, "\t"); if (!s[p[1]]++) print w[i] } }' "$2" "$1"
 }
 # listreasons <worktree>: why each file of the list (fs, listcmd()'s) is on it, the list's reasons, {<file>: <reason>},
-# the first of these that holds: own, a test file of the change's own (own); rerun:<case>, the first case of it that
+# the first of these that holds: own, a test file of the change's own (own); spine, a file of test.cardSpine
+# (TEST_SPINE, spinelist()); rerun:<case>, the first case of it that
 # failed in the last run (RERUNWHY, testlist.sh failsleft()); link:<key>, the key of
 # .conveyor/test-links.json that links it, or one of its cases, to a file the change touches (linksto()), or main:<file>
 # to a file main changed (mainlinks(), MAINFROM); reader:<src>, its last pass read <src>, a file the change touches
@@ -352,14 +385,14 @@ listreasons() { # <worktree>
   jq -cn --slurpfile tm <(mapread "$1" 2>/dev/null | jq -c 'objects' 2>/dev/null) --rawfile fs <(printf '%s\n' "${fs[@]}") --rawfile own <(printf '%s\n' "${own[@]}") \
     --rawfile ch <(printf '%s\n' "$ch") --rawfile ct <(testpaths <<<"$ch") --rawfile rd <(printf '%s\n' "${READADD[@]}") --rawfile al <(printf '%s\n' "${ALSOFILES[@]}") \
     --rawfile lk <(linksto "$1" '' key <<<"$ch"; [ -z "${MAINFROM:-}" ] || mainlinks "$1" "$MAINFROM" key) \
-    --rawfile tc <(printf '%s' "$rr") --rawfile rr <(printf '%s' "${RERUNWHY:-}") --rawfile cw <(printf '%s' "${COVWHY:-}") \
+    --rawfile tc <(printf '%s' "$rr") --rawfile rr <(printf '%s' "${RERUNWHY:-}") --rawfile cw <(printf '%s' "${COVWHY:-}") --rawfile sp <(printf '%s' "${TEST_SPINE:-}") \
     'def ls: split("\n") | map(select(. != "")); $tm[0] as $tm | ($ch | ls) as $ch | ($ct | ls | INDEX(.)) as $ct | ($own | ls | INDEX(.)) as $own
-    | ($rd | ls | INDEX(.)) as $rd | ($al | ls | INDEX(.)) as $al
+    | ($rd | ls | INDEX(.)) as $rd | ($al | ls | INDEX(.)) as $al | ($sp | ls | INDEX(.)) as $sp
     | (reduce ($lk | ls[] | split("\t")) as $l ({}; .[$l[0] | split("#")[0]] //= "link:" + $l[1])) as $lk
     | (reduce ($tc | ls[] | split("\t")) as $r ({}; .[$r[0]] = $r[1])) as $tc
     | (reduce ($rr | ls[] | split("\t")) as $r ({}; .[$r[0]] = $r[1])) as $rr
     | (reduce ($cw | ls[] | split("\t")) as $r ({}; .[$r[0]] //= $r[1])) as $cw
-    | [$fs | ls[] | . as $f | {key: $f, value: (if $own[$f] then "own" elif $rr[$f] then $rr[$f] elif $lk[$f] then $lk[$f]
+    | [$fs | ls[] | . as $f | {key: $f, value: (if $own[$f] then "own" elif $sp[$f] then "spine" elif $rr[$f] then $rr[$f] elif $lk[$f] then $lk[$f]
         elif $rd[$f] then "reader:" + ($tc[$f] // $ch[0])
         elif $al[$f] then "also" elif $cw[$f] then "cov:" + $cw[$f]
         else "cov:" + ([$ch[] | select(($tm.sources[.] // []) | index([$f]))] + [$ch[] | select($ct[.] | not)] + $ch)[0] end)}] | from_entries'

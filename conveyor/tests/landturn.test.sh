@@ -83,7 +83,7 @@ t_landturnone() {
   [ "$(st 'select(.card == "c7" and (.step | IN("fit", "lint")) or (.card == "c7" and (.of | IN("fit", "lint")))) | "\(.step) \(.of // .fitKind // .lint.gate)"' | paste -sd,)" = 'start fit,fit clean,start lint,lint land' ] \
     || fail "B's turn did not write a start line before its fit and before its lint run: $(st 'select(.card == "c7") | "\(.step) \(.of)"' | paste -sd,)"
   [ "$(st 'select(.card == "c7" and .step == "test") | .result' | paste -sd,)" = pass ] || fail "B's records hold more than its one test line: $(st 'select(.card == "c7" and .step == "test")')"
-  [ "$(cat "$STUB/inturn")" = "c9 in the turn of c7: another card has the landing turn, as its batch lands first; nothing was landed" ] \
+  [ "$(cat "$STUB/inturn")" = "c9 in the turn of c7: another card has the landing turn, as it lands first; nothing was landed" ] \
     || fail "C was not refused while B held the landing turn: $(cat "$STUB/inturn" 2>&1)"
 }
 

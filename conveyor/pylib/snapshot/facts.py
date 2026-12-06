@@ -245,6 +245,8 @@ KNOWN = {"$schema", "$id", "$comment", "title", "description", "default", "type"
          "additionalProperties", "items", "enum", "minimum", "maximum", "minLength", "minItems", "maxItems", "pattern"}
 MOVED = {".judge": "the pack holds the review judge no more: it is set in the control record, with conveyor.sh control "
          "judge <on|off> and conveyor.sh control judge always [<kind>...], or on the Board"}
+# lib/pack.sh's PACKGONE: the top-level fields a pack may still hold that no Conveyor reads now, taken and ignored.
+GONE = {"landBatch"}
 
 
 def _is(v, t):
@@ -294,6 +296,8 @@ def _fields(v, s, p, out):
     for k, x in v.items():
         if props.get(k) is not None:
             _errs(x, props[k], f"{p}.{k}", out)
+        elif p == "" and k in GONE:
+            continue
         elif ap is False:
             out.append(f"{p}.{k}: {MOVED.get(f'{p}.{k}', 'not a field of the schema')}")
         elif isinstance(ap, dict):

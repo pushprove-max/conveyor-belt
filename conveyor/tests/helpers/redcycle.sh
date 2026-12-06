@@ -22,7 +22,7 @@ redcycle() { # <case>[|<case>...] [<testfails json>] [<commands>]
     jq -cn "{reds: [{sha: \"1111\", cases: [{case: \"a.test: one\", by: \"c1\"}, {case: \"b.test: two\", by: \"cA\"}, {case: \"c.test: three\", by: \"cA\"}], card: \"cA\"}, {sha: \"2222\", cases: [{case: \"b.test: two\", by: \"c2\"}, {case: \"d.test\", by: \"c2\"}, {case: \"a.test: one\", by: \"cB\"}], card: \"cB\"}]}" > "$MAINRED"
     depsmissing() { :; }; voidrun() { return 1; }; testfails() { jq -c "{files: []} + ." "$T/$CASE/tf"; }; record() { :; }; failline() { :; }; testrulespass() { :; }
     verdicts() { jq -cn --arg c "'"$1"'" "{mainRun: {sha: \"2222\"}, verdicts: [\$c | split(\"|\")[] | {case: ., verdict: \"main\"}]}"; }
-    locked() { :; }; began() { :; }; unmate() { :; }; redbrief() { :; }; settle() { return 0; }; mainwaited() { echo "waited for main on ${*:3}"; }
+    locked() { :; }; began() { :; }; redbrief() { :; }; settle() { return 0; }; mainwaited() { echo "waited for main on ${*:3}"; }
     testfixprompt() { :; }; session() { echo "a fix session ran" >&2; }; checked() { :; }
     '"${3:-}"'
     cardfailed || :; echo "go=$go rc=$rc repaired=$repaired"'

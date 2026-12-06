@@ -6,7 +6,6 @@ Successfully installed plugin: conveyor-belt@conveyor-belt (scope: user)
 ? Who approves a change that users will see?  Dev
 ? Where is the product code?  src/
 ? The command that runs the tests?  npm test
-? Run a first test-speed survey now?  no
 conveyor: wrote the pack ~/acme-api/.conveyor/project.json
 conveyor: the project follows the plugin's releases
 conveyor: took Conveyor commit 774fff20f2d43f18942ee4d325a037d461d2feea of the plugin's release v1.0.0: the loop restarts on it at its next pick

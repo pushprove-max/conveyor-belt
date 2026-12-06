@@ -27,8 +27,11 @@ time the belt can hold more cards than the cap. The machine's test slots (the ho
 `testSlots`) limit tests apart from the cap. These waits count:
 
 - a wait at the landing claim on a card that changes the same files,
-- a wait on the batch card that took the card,
+- a wait at the land step for the card that has the landing turn,
 - a wait in the Test step for main to change, when main is red.
+
+Each card lands alone, with its own commit on main. A card that comes to its landing while another card has the
+landing turn waits for that card to land, then lands ([One card at a time](../docs/cards.md#one-card-at-a-time)).
 
 A card that waits for its seat's CLI counts against the cap too. The loop picks a new card only while the count is
 under the cap, so waiting cards use up its space. Two picks go past a full cap: a card that others wait on, once
@@ -104,8 +107,7 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   guard also refuses each test command of a session, a named case or test file too. Off, the card rules are the text
   of their files.
 - `testskip`: the rule Skip the Test step, off by default. On, a card runs no test in its Test step: not the run
-  before its first review (it writes no test line), not the step's run, alone or in a batch, not a run while the card
-  waits to land, and not the cases that prove a fix on main's code (the bug-card check, a main-red fix card's cases).
+  before its first review (it writes no test line), not the step's run, and not the cases that prove a fix on main's code (the bug-card check, a main-red fix card's cases).
   The card's test line has the result `skipped` and the reason `the rule Skip the Test step is on: no test ran`, and
   the card goes on to land. Lint, the product checks, the project's checks, the reviews, the landing, the run before
   a push and a release's suite do not change. A build or fix session keeps its own test runs, its card rules and its
@@ -1094,7 +1096,7 @@ Each prints the count once for each test file (node:test and Jest when the file 
 Each run of a card's changed tests writes one `test` line to the card records, `pass` or `fail`, holding:
 
 - `sec`: all the step took, and apart from it `wait`, the seconds it waited for a test slot, and `run`, the seconds
-  its command ran (null when not known: a batch run another card made).
+  its command ran (null when not known).
 - `slotWait`: the seconds the step waited for test slots over all its runs, part of `sec`. When a mutation check ran
   after the runs, it also has the wait between the runs and the check. The running hours of `conveyor.sh snapshot`
   leave this time out.
@@ -1136,8 +1138,7 @@ Each run of a card's changed tests writes one `test` line to the card records, `
 - `before`: `review` on the line of the run before the card's first review (below), and on the `start` line of that
   run; absent on the lines of the Test step.
 
-A card's changed tests also run one time before its first review session, with no lint gate, no push check and no
-batch. This run gets only the test files that the card's change adds or changes, with their changed cases. The test
+A card's changed tests also run one time before its first review session, with no lint gate and no push check. This run gets only the test files that the card's change adds or changes, with their changed cases. The test
 files that the test map, the links, the last passes and the changed-tests command add run at the Test step. A card
 whose change adds or changes no test file has no such run: its review starts with no test line. The run does not start while main is red, or when the pack sets no `test.fileCommand`. It also does not start
 when the project's checks (`test.checkCommand`) fail. The Test step then gives those checks their own fix. It does not start for
@@ -1182,8 +1183,7 @@ the run is not run again. With `land`, the card's `test` line has the result `sk
 the card lands. Its `landed` line has the reason `Tests: skipped by the owner`, and its pull request line says the
 same. The card runs no more tests for the same change, also when main moves or when it waits for another card. With
 `fix`, the card's `test` line is a `fail` with `skipped: "owner"` and the failures found so far, and the card goes to
-a fix round with them, also when main moved. Nothing of that run runs on main. When the run is a batch's run, the
-batch stops, and the other cards of the batch wait to be tested again.
+a fix round with them, also when main moved. Nothing of that run runs on main.
 
 A card's test step runs each test file of its list alone through the pack's `test.fileCommand`, in its worktree. A run that ends with cases that did not pass (they
 failed, or never finished because the run was killed or timed out) runs once more, straight away and on the same test
@@ -1253,7 +1253,7 @@ For a runner that writes no case records, it reads the counts that node:test pri
 `# fail <n>`, or `ℹ pass <n>` and `ℹ fail <n>`), less node's own line for a file that registers no case (`ok <n> -
 <file>` or `✔ <file>`), or that Python's unittest prints (`Ran <n> tests`, less the `skipped=<k>` of its `OK` or
 `FAILED` line). This run has a result, so it does not run again as a run with no
-result, even when main moved during the run, or the card was tested in a batch. Nothing of it goes to main. The step's
+result, even when main moved during the run. Nothing of it goes to main. The step's
 `test` line fails with a reason that starts `zero cases:` and names each such file, and the failure goes to a
 test-fix round.
 
@@ -1335,9 +1335,9 @@ failure gets a verdict:
   main as it is now and what failed runs again there, once before each fix round. When that run passes, the card goes
   on to land. When it fails, its failure goes to a fix round, or the card blocks when it has had its last test fix round: also when a file of its run did not run or start, or ran out of time. A card that
   reaches its Test step while the main-red record holds main's commit, with its fix card not landed or closed, starts
-  no test run, its own or a batch's: it waits in the same way, with the same live record, until main is at a commit
+  no test run: it waits in the same way, with the same live record, until main is at a commit
   the record holds no such entry for. It is then fitted onto main as it is now, and its tests start. A pass it holds
-  for its change is kept, and so is its place in a batch. A card that waits at a file claim for another card runs no
+  for its change is kept. A card that waits at a file claim for another card runs no
   test of its own while its worktree is on a commit that the record holds an entry for, even when main has moved past
   that commit: it is fitted onto main first. A card with no GitHub issue (a branch's, a Tests page card) waits as any
   card does, but for a Tests page card about a test file that fails on main: it is the fix for main, so it runs its
@@ -1514,9 +1514,10 @@ gives an error that names the line, and then no file gets a function as its reas
 Then the files that failed most recently run. A change with no linked test file runs nothing and passes, its list
 `{"mode": "changed", "files": 0, ..., "why": "..."}`. When linked files are left out, the list has `left` (how many did not run) and a `why` that
 says the run before the push runs them all, except each one that passed before with the same inputs. The Board shows this note with the step. The live record and the test
-line hold `list`: `{"mode": "changed", "files": <count>, "by": "own", "map" or "name", "age": <commits>}` (`age`, the
+line hold `list`: `{"mode": "changed", "files": <count>, "by": "own", "map", "name" or "spine", "age": <commits>}` (`spine`: the pack sets
+`test.cardSpine`, [docs/configuration.md](../docs/configuration.md#the-card-spine); `age`, the
 commits the made test map is behind, only with one). A list with files also has `reasons`: for each test file, one
-reason it is on the list. The reason is `own` (a test file of the change), `link:<key>` (the key in
+reason it is on the list. The reason is `own` (a test file of the change), `spine` (a file of `test.cardSpine`), `link:<key>` (the key in
 `.conveyor/test-links.json` that links the file, or one of its cases, to the change, or `main:<file>`),
 `reader:<src>` (its last pass read `<src>`, a file of the change), `also` (`test.command` named it), `cov:<function>`
 (`test.command` wrote in the file `CONVEYOR_TEST_WHY` that this function of the change selected it), `cov:<src>`
@@ -2117,8 +2118,7 @@ execution-error block and rule Lint check. After a pass at the review gate or th
 unchanged, or was fitted onto a newer main, runs no command at its next landing gate while `lintstands` holds: the
 card's change and the pack's `lint` field are the same as at that pass, and main changed none of the change's files that a command's `files` match, no command's triggers or size exempt file, and no file that a
 command without `{files}` reads (`<worktree>.linted` keeps the pass). That pass stays the card's result, with no new
-`lint` line. A lint run that finds the change red while the card waits (`lintwait`) or in a batch (`lintleave`) removes
-that pass, so the next landing gate runs the commands again. The card's findings go to one fix session, its reply checked as any fix's
+`lint` line. The card's findings go to one fix session, its reply checked as any fix's
 reply is, with no gate run after it. Its fix line's reason starts `lint:`, and the Board names the step
 `Fix <n>: lint findings`. The card then goes round to a review, which is a last review, as after a test fix. When
 `lintgate` returns 2, at the review gate or the landing gate, `card()` sets its local `lintfixed`. A review fix or a
@@ -2140,13 +2140,11 @@ newest kept decision that names `WAIVE-CONTRACT:` has it as its first line with 
 of the issue picked at or after that decision's time; for a card with no GitHub issue, of that card and the cards it
 was given back from) goes on to land with no fix session: the reason is in `cwaived`
 and as `contractWaived` on the card's `<worktree>.ready`. `landone()` still runs the check on its commit, and gives that
-commit, and each waived commit of the batch before it, to `--contract-range` after `<tip>` as waived: the check then
+commit to `--contract-range` after `<tip>` as waived: the check then
 refuses only a writer that another commit of the range changes, as the push's check does. Its landed line
 keeps `contractWaived`, and its `reason` starts `the owner waived the persisted-contract check: `. The hook's
 `--contract-range` (`conveyor_waived`, by `waivedlanded` in `jq/reviewed.jq`) does not refuse a writer when each
-commit of the range that changes it has such a landed line. When the newest such decision has another form, the card is blocked. With batches on, a card that waits to land runs the same check
-after its lint (`contractwait`, in `settle()`): a refusal removes its `<worktree>.ready`, so no batch takes it, and its
-landing gate deals with it at its turn. `landone()` (`lib/claim.sh`) runs the check again on each commit it is about to
+commit of the range that changes it has such a landed line. When the newest such decision has another form, the card is blocked. `landone()` (`lib/claim.sh`) runs the check again on each commit it is about to
 land, over the ranges a push of that commit can check (below). A refusal there, or a check that
 cannot run, lands nothing and removes the card's `<worktree>.ready`, and `cardland()` sends the card back to its landing
 gate; the same refusal at its next landing (`cland`) blocks it. Each check (`contractrange`) reads every range a push of
@@ -2155,12 +2153,10 @@ answer for each commit of main's reflog between that answer and the range's base
 commit was pushed). An answer from the range's base to its tip stays: a docs-only card can get its own tip back, and
 then a push checks nothing. Another answer that is not a commit under the range's base is the range's base, and an
 answer from `<from>` that is not at or after `<from>` (a checker that has no `<from>`) is `<from>`. When the commit
-just after an answer is a landed card, or a card of the same batch, whose landed line the checker reads as reviewed
-(`contractcovered`), or a commit whose own change the checker's `--class-range` calls `docs` or `tooling`, the answer
+just after an answer is a landed card whose landed line the checker reads as reviewed, or a commit whose own change the checker's `--class-range` calls `docs` or `tooling`, the answer
 is the checker's answer from that commit, as a push reads it. All of them must pass.
 So with pushes not made on landing, a landed card that no review record covers is checked with the cards after it, and
-a card after it is also checked without it, as a push that starts after it checks the card. A commit inside a batch,
-where main never was, starts no check unless the checker's answer from a commit of main is that commit.
+a card after it is also checked without it, as a push that starts after it checks the card.
 
 Then `cardtest()` runs the push checks (`pushgaterun`, `lib/contract.sh`) when main's pre-push hook names
 `CONVEYOR_PUSH_GATE`. To let the push checks run before a card lands, a project's pre-push hook names that variable:
@@ -2249,7 +2245,7 @@ passed when run again with nothing changed. A card whose test run passed on re-r
 had not passed on its first run: the case as `<file>: <case>` (a file that failed naming no case, or ran past its own
 time limit, as the file alone), the card as its source, the card's issue and the time. A file that the step's time limit stopped
 while it ran did not fail, so its pass on re-run adds no entry; a case that failed in it first still adds one. Each run is recorded as it ends, so a later
-run (its batch's) loses none; a batch's run counts as the card's that ran it. From outside a card,
+run loses none. From outside a card,
 `conveyor.sh flaky add <case> <source> <note>` adds one entry with its source and note: a nightly whole test adds a
 case that failed in the full run and passed alone. `conveyor.sh flaky off <case> <source> <note>` adds the entry the
 same way and files no issue for it (the Board's Keep a case off, which files none); a later entry from a card still
@@ -2505,7 +2501,10 @@ cards that it retried.
 ## The whole test on main
 
 A card's test step runs the tests of what the card touched, each file alone through `test.fileCommand`. The whole test on main runs
-only for a project whose pack names it, as `test.main`; a pack that names none has none. The loop (`serve`) runs it on
+only for a project whose pack names it, as `test.main`; a pack that names none has none. The loop runs it only while the
+control rule `rules.nightly` is on (`conveyor.sh control rules nightly=on|off`, or **Nightly whole-suite test** on the
+Rules tab). That rule is off by default, and a control record without it reads as off. `conveyor.sh main-test` runs it
+whatever the rule says. The loop (`serve`) runs it on
 the default branch, on the same test slots and beside the cards, so no card waits on it: at most once an hour, and
 only when the branch has moved since its last run. With `test.mainAt` set in the pack (a time of day, `"HH:MM"`, in
 the machine's local time), it runs once a day instead: the first time the loop looks after that time, when the branch
@@ -2564,13 +2563,12 @@ gets one survey whatever the loop's restarts; one GitHub did not take is filed a
 
 ### The first survey
 
-Setup asks "Run a first test-speed survey now?" (yes or no) while the pack has no saved answer, and saves the answer
-as the pack's `test.firstSurvey`. Yes files one issue, "Test-speed survey, first", of the same kind and picked only in
+Setup asks "Run a first test-speed survey now?" (yes or no) only when `--survey` is given, and saves the answer as
+the pack's `test.firstSurvey`. Without `--survey`, a pack with no saved answer gets no, and no survey is filed. Yes files one issue, "Test-speed survey, first", of the same kind and picked only in
 the same hour: its card measures every test file alone (clock and CPU seconds) and writes the report as above, and
 names in it, for the Foreman to file as cards, each shared helper the
 measurements point to (a slow library call many files repeat, a costly fixture, a runner setting). No files none.
-Either way the weekly or monthly survey runs only as `test.survey` sets it. Setup run again does not ask again; to run a
-survey later, run `/conveyor-belt:setup --survey`, or `conveyor.sh setup --survey yes` from a shell, which files
+Either way the weekly or monthly survey runs only as `test.survey` sets it. To run a survey later, run `/conveyor-belt:setup --survey`, or `conveyor.sh setup --survey yes` from a shell, which files
 another first-survey issue.
 
 ### The test-speed rules
@@ -3046,8 +3044,7 @@ caught. With the rule Mutation checks off, which is the default, mutation checks
 never slow a card's Test step.
 
 With the rule at `test` (`conveyor.sh control rules mutwhen=test`), the Test step checks each test file that the card
-adds or changes, after the card's selected tests pass. A card that waits to land in a batch gets the same check when
-its tests pass while it waits, so a batch never lands a card that did not pass it. Each such file gets the check below,
+adds or changes, after the card's selected tests pass. Each such file gets the check below,
 run on the card's change in the copy `<card>.mut` beside the card's worktree, which is removed when the check ends or
 when the card is shut. These runs take the card's
 test slots, and nothing stops them. A file's score is the mutants it caught, as a percent of the mutants with a
@@ -3124,8 +3121,7 @@ file never makes one card wait for another, whatever their edits to it. Two card
 their changes do not apply together: a card whose change merges three-way (`git apply --3way`), with no conflict left,
 onto main with the other card's change already merged there does not wait on it, so changes to different parts of one
 file land in turn without waiting, each on main as the one before left it. Two cards that change the same lines
-of a file still wait, one behind the other. With batches on, a ready card also waits for the landing turn, on any
-files (the queue, below). A card waits while a card it overlaps holds one of those files, then goes
+of a file still wait, one behind the other. A card waits while a card it overlaps holds one of those files, then goes
 on from main as it is then. A ready card lands first: a card whose review gave a GO and whose tests passed on main does
 not wait for a card it overlaps that is still in its tests or its fix, even one picked before it. When both are
 ready, the card that became ready first lands first. The card that was passed is then put on main with the landed
@@ -3134,13 +3130,10 @@ is not the one that passed. A card in `order` still goes before a card that is n
 merge: when either leaves no conflict it goes on to its tests and lands with no rebuild session and no second review
 (the merged change's own added and removed lines are what was reviewed and tested; only the lines around them moved).
 A merge counts only when it leaves those same lines: a change main holds already merges to nothing and does not.
-Test files are merged by keeping both sides: where the merge leaves a conflict in a test file the change names (a path
-holding `__tests__`, `.test.` or `.spec.`), that file is merged again keeping main's lines and then the card's (git's
-union merge), so two cards that both add a case at the end of one test file both land, with no session, in every
-project and with no setting. It counts when no conflict is left, in a code file either, and the card's lines outside
-its test files are the same. Its changed tests, those test files among them, then run once more before it lands, as
-its earlier pass no longer counts: two edits to one test that do not work together fail there and send the card to its
-fix.
+A test file is merged as any other file is. The merge uses only the merge rules in your repository's `.gitattributes`
+(a `merge=union` line there still keeps both sides of that file), and Conveyor adds no rule of its own. Two cards that
+change one test file at different places merge with no conflict. Two cards that add a case at the same place in one
+test file conflict, and the second card goes to the conflict path below.
 When the merge leaves a conflict and the judge is on in the control record, the fast resolver tries first: one judge
 call (the judge seat, no tools) gets only the conflicts, each with its base and a few lines around it, and answers with
 the merged text of each. It counts when no conflict marker is left, only lines inside the conflicts changed and a change
@@ -3156,11 +3149,11 @@ Only when the merge leaves a conflict that the fast resolver does not fit (an ea
 of a documentation file too), or does not leave the card's change, does one session bring it onto main, and it is reviewed again; unless the clash is in
 documentation files (`*.md`) alone (a README: the change outside them still merges onto main) and that session left the
 change outside them as it was reviewed: then its review and, when they passed on that change, its tests stand. Its
-push checks run first on the new change (`docstested()`): a failure takes the card out of any batch, and at its turn
+push checks run first on the new change (`docstested()`): a failure leaves the card not ready, and at its turn
 its landing gate runs them again and blocks it if they fail again. Then the landing gate (lint, persisted-contract and push checks) and its product checks run
-before it lands. Landing is one card, or one batch of cards (below), at a time.
+before it lands. Landing is one card at a time (below).
 
-After any merge at landing (a clean three-way merge, a union merge, the session that brings a card onto main, or the
+After any merge at landing (a clean three-way merge, the fast resolver's merge, the session that brings a card onto main, or the
 landing's rebuild or port), every file the merge changed is checked to parse before any check or test runs: git can
 call a merge clean that keeps two edits of one line, and a file no selected test loads would land broken. `*.js` and
 `*.mjs` are checked with `node --check`, `*.sh` with `bash -n`, `*.json` with `jq empty` and `*.py` with
@@ -3170,63 +3163,21 @@ that is one of these replaces its command (`"*.js": "true"` turns the `.js` chec
 card to one fix session, given each such file and its error, and nothing lands; still failing after it, the card
 blocks.
 
-Cards ready to land land in batches. A card is ready once its review gave a GO and its own product checks and changed
-tests passed. With batches on, a card that waits to land runs them while it waits, holding nothing (failing tests send
-it to its fix and a failing check blocks it, as at its turn; a lint finding or execution error before them runs none and
-leaves it not ready, for its landing gate at its turn), and the card whose turn comes runs them first. With batches off
-(`landBatch` 1), a card that waits on another card (for its files or for the landing turn) runs no lint, checks or
-tests while it waits: it runs its Test step once, at its turn, on main after that card landed. When a card starts its
+Every card lands alone: one card at a time lands, with its own commit on main and its own landed line.
+A card is ready once its review gave a GO and its own product checks and changed tests passed. A card that waits on
+another card (for its files or for the landing turn) runs no lint, checks or tests while it waits: it runs its Test
+step once, at its turn, on main after that card landed. When a card starts its
 Test step (`orderfix()`, `lib/claim.sh`), the order of the cards that wait on its files is fixed: the claim of each one
 names the card it lands after (`after`), and it waits on that card while that card has a live claim and has not given
 way, whatever card goes first by the rules below. A ready card is the one exception (a ready card lands first): a
 waiting card whose tests passed on the change it holds, before the tests of that card passed, gets no place in the
 order, and goes past that card at its next claim. A card whose tests pass after it got its place goes past that card
-too. When a ready card's turn to land comes, it takes the
-landing turn, then the other ready cards waiting to land that are queued for the next batch (on any files) or share a
-file with it, or with a card taken before (in turn), up to the pack's
-`landBatch` (8 by default; 1 turns batches off), and holds the files of them all until the batch lands: a card that
-is not ready and changes one of those files waits on it only when its change does not apply together with the whole
-batch's, and a ready card waits on it whatever files it changes. The queue: one card at a time has
-the landing turn, from its claim as a ready card or from when its batch forms, through its batch's run, until it
-lands, gives way, waits at its claim, blocks or fails a run. A ready card that finds another card with the turn, at
-its claim or when its own tests passed, is queued: it waits on that card, holding nothing, tests and lands nothing
-meanwhile, and the next batch takes it. The batch is
-in `order` first, then by when each card became ready, the card whose turn it is among them; a stacked card (below)
-goes after the card it is stacked on. Their changes are applied
-one on another in that order and tested once. That run reuses each card's passed tests: it
-does not run a case that a card passed on its own change, unchanged since (the same patch-id as when it passed), when
-no other card of the run selects that case, nor a case the last batch run that passed passed for cards still in this
-one, on their unchanged changes (a batch formed again after a card of it left, or main moved). It runs the cases no
-card has passed: the cases two or more cards select together, and every case of a card whose change changed since
-its pass. A batch with no such case left runs nothing and passes. The command is told what to keep in the same list
-as a run again (`CONVEYOR_TEST_RERUN`, The test step, above): `pass` and `ok` lines for the passes kept, `changed`
-lines for the files of a card whose pass no longer holds; what a card's run passed is read from its logs, and a run
-whose command writes none counts as one test, which every other card of the batch selects too. The test line of a
-batch's run says how many cases it ran and how many passes it kept in `selected`: `cases` as the runner's log gives
-it, or 0 when it ran nothing, and `kept`, the cases of the passes it kept, summed.
-What this gives up: two changes that each passed alone can fail together in a case only one of them selects; the
-whole test on main is the net. Green, main gets one commit per card, each with its own message and trailers, in one
-move, and one push carries them; each card's landed line is its own, with `batch` naming the batch's cards. Red, the
-batch is split, halves then single cards, until the card that breaks it is found: the others land, and that card goes
-to its fix with that run's output, as when its own tests fail. When the run of that card gives no result, it goes to
-no fix: its Test step runs again, and its test line says why the run gave no result; the third such run in a row blocks the card, but a run in which a
-file could not start for a problem of the host after the runner waited for room is not counted. Each run is of the pack's lint commands on the change of
-the cards in it, then the product checks, then the tests; a lint finding, a lint execution error and a check that fails
-are red runs. A missing lint tool lets the run go on. The card that the split finds for its lint gets no test failure
-and no test fix: it leaves the batch, and it is not ready. The others land. The card is then fitted onto main as they
-left it, and its landing gate gives it its fix session there, or blocks it (an execution error, or a finding still
-there after that fix). The card whose turn it is, left alone after the other cards leave, lands with no second lint
-run: its landing gate passed on that change and that main. A batch whose run passed lands on that run when
-main moved meanwhile (a card on other files landed during it), with no second run, when no card of it has changed since
-the run and its changes still apply, in its order, to main as it is now: the lint commands and the product checks run
-again on the batch's combined change there before it lands, and a lint finding or execution error or a check that fails
-is a red run: the batch is run again there and split, and the card that breaks it goes to its fix, or leaves the batch
-for its lint, as above. The batch's pass stands even when the cards that landed meanwhile use a test file that the
-batch also uses. A card of it whose
-change no longer applies to main leaves the batch and is fitted afterwards; the others land. A batch
-that does not land for another reason sends that card to its tests again, alone, before it lands alone. A card whose change does not apply on top of the
-earlier ones, the card whose turn it is too, leaves the batch and is fitted afterwards, as a waiting card is. A card with follow-ups to file lands on
-its own, as does a card whose Test step reuses its pass from before the review. The Board's Landed today panel shows a batch as one landing with its cards in it.
+too. One card at a time has the landing turn: the card that main moved under after its tests passed takes it to fit
+its change onto main and land (below), and holds it until it lands, gives way, waits at its claim, blocks or fails a
+run. A card that comes to its landing while another card has the turn waits for that card to land, holding nothing,
+and then lands. Two ready cards with no shared file land one after the other, each in its own landing turn. The pack
+setting `landBatch` is no longer used: a pack that still has it loads with no error and lands each card alone, and
+`conveyor.sh doctor` prints `note: landBatch is no longer used` until you take it out of the pack.
 
 The turn goes to a card that is ready to land. A card that holds its files and has to be brought onto main, reviewed,
 fixed or tested again first gives way for that time: it holds nothing, the cards behind it that are ready land
@@ -3235,18 +3186,6 @@ the cards that were waiting for its files when it gave way. On the belt, the Boa
 being the card that took its turn, or that card's name when it has no issue; hover over it to see if the card fits its
 change onto main or fixes its failed tests while it waits. Its live record names that card too (gaveWay). A card that has given way 3 times keeps its next turn,
 but not while it waits for main to change when main is red.
-
-With batches on (`landBatch` over 1), a card that would wait on a card that holds its files, and that it does not go
-past once its own tests pass (a card whose tests passed first, or a card in `order`), does not sleep. It is
-stacked on that card: its change is put on main plus the holder's change, with the one session it needs to fit there,
-and it is reviewed and tested there while the holder goes on. When the holder's tests pass, the holder's batch takes
-the stacked card after the holder, and both land in one batch. When the holder's tests fail, the stacked card waits no
-more: it is fitted onto main alone, reviewed and tested there, and lands. When the holder goes to any other fix round,
-such as a fix of its review findings, the stacked card does the same once its own tests have passed; until then it
-waits. The holder is then fitted onto it after its fix. A stacked card whose checks or tests fail on the holder's change is not blocked or sent to a fix for that: it
-waits, and runs them again where it goes next. When the holder's change changes after the stack, the card is stacked
-again once; after that it waits on the holder. A card whose issue names the holder's issue in a `Depends on:` line is
-never stacked: it waits.
 
 A pass stands when main moves. A card's tests are not run again only because main moved. When main moved since its
 checks and tests ran (while it was away, during its tests or before its landing), its change is put on main as it is
@@ -3294,8 +3233,9 @@ Twelve checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
 - Each test the change adds names the bug it would catch.
 - A test that only finds text in a source file, where the behaviour could be run, is a finding. One whose one-line
   comment says no behaviour can be run, such as a stylesheet rule in a test with no layout, is not.
-- An existing test that the change deletes, skips or weakens is a finding, unless the issue changes the behaviour it
-  protects or asks for that test to change or go.
+- An existing test that the change deletes, skips or weakens so that a bug passes is a finding. A test that the change
+  deletes or updates because the change removes or redesigns the behaviour it protected, or because the issue asks for
+  that test to change or go, is not.
 - A change that writes its own copy of a helper, parser, formatter, style or fact the project already has is a P2
   finding that names the existing one by file and line.
 - Unrequested placeholder UI is a P1 finding.

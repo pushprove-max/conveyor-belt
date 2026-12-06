@@ -186,8 +186,7 @@ mutgate() { # <the card's worktree> [step: test or build]
     || { MUTWHY="the scores of the check could not be read"; return 2; }
   [ -z "$MUTWHY" ] || return 1
 }
-# The Test step's mutation check of a card whose selected tests passed: at its turn (cardtest(), lib/cardland.sh) and
-# in its run as it waits (settle(), lib/claim.sh), as a batch lands a waiting card with no turn of its own. mutgate()
+# The Test step's mutation check of a card whose selected tests passed: at its turn (cardtest(), lib/cardland.sh). mutgate()
 # on <worktree>; its exit: 0 passed or nothing checked, 1 a file under the minimum (MUTWHY added at the end of the test
 # output, <worktree>.test, which the test-fix round is given; MUTWHY, standing, tells cardfailed() the failure is the
 # check's), 2 the check could not run (MUTWHY says why). Its seconds, its waits for a slot too, are added to card()'s

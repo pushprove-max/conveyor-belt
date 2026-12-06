@@ -55,12 +55,11 @@ LANEPLAN='def laneplan($lanes; $lend; $cap; $held; $queued):
   | .take = (.of | keys_unsorted);'
 # The lanes the loop's cards hold (each card's picked line names its lane), as a json list. A card keeps its lane to its
 # end: one that lands too, though offcap() (lib/run.sh) leaves it out of the count, as a landing that fails sends it
-# back to work (caphold(), lib/cardland.sh) with that lane. A card whose batch landed lands no more and holds none, nor
-# does a card with no lane: one picked past the cap, or before lanes. Fails when the card records cannot be read.
+# back to work (caphold(), lib/cardland.sh) with that lane. A card with no lane holds none: one picked past the cap, or before lanes. Fails when the card records cannot be read.
 lanestaken() { # <the loop's own cards in progress, "<pid> <card>" one a line>
   local p c r on=()
   while read -r p c; do
-    [ -n "$c" ] && kill -0 "$p" 2>/dev/null && ! batchlanded "$c" || continue
+    [ -n "$c" ] && kill -0 "$p" 2>/dev/null || continue
     on+=("$c")
   done <<<"$1"
   [ ${#on[@]} != 0 ] || { echo '[]'; return 0; }

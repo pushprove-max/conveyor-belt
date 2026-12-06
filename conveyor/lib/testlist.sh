@@ -75,8 +75,7 @@ suiterec() { # <worktree> <full | release> <commit> [<wall seconds>] [<yield sec
 }
 # Its test line's part: {timed: <worktree>.timed} when the run timed a test file the change adds or modifies,
 # {times: <worktree>.cpus, clocks: <worktree>.clocks} when it timed any file (times is {} when each was timed by the
-# clock only), and carriedrec()'s part, its partial list the one slowtests() saved (<worktree>.partial): a landing
-# batch that runs no case (norun(), lib/claim.sh) removes the logs partran() reads before this line is written, else {}.
+# clock only), and carriedrec()'s part, its partial list the one slowtests() saved (<worktree>.partial), else {}.
 slowrec() { # <worktree>
   jq -cn --slurpfile t "$1.timed" --slurpfile c "$1.cpus" --slurpfile k "$1.clocks" --slurpfile o <(carriedrec "$1" "$1.partial") '(if $t[0] | length > 0 then {timed: $t[0]} else {} end)
     + (if ($c[0] | length > 0) or ($k[0] | length > 0) then {times: $c[0], clocks: $k[0]} else {} end)
@@ -402,7 +401,7 @@ rerunlist() { # <worktree> <the staged change's id> <testfails() of the run> <HE
     { jq -r '.files[] | .file as $f | .cases[] | "\($f)\t\(.name)"' <<<"$3"; sed -n 's/^fail\t//p' <<<"$old"; } | awk '!s[$0]++' | sed 's/^/fail\t/'
   } > "$1.rerun.new" && mv -f "$1.rerun.new" "$1.rerun"
 }
-# What a card's run that passed passed (tests()), for a batch that takes the card (batchkeep()): <worktree>.passed,
+# What a card's run that passed passed (tests()), kept on its <worktree>.ready (tested(), lib/claim.sh): <worktree>.passed,
 # {units, cases}. units: each test file the run passed, as `<file>`, or, of a file whose log lines `ok <case>` name
 # its cases, as `<file><TAB><case>` for each case; with what the run's list (<worktree>.rerun) kept as passed, and a
 # file passed whole standing for its cases. A run whose command wrote no log is one file, the command (test.command).
@@ -460,7 +459,7 @@ testedbefore() { # <worktree>
 # (testsel() narrow) and that is not on the list (fs, listcmd()'s), is added to it, and RERUNWHY (listcmd()'s) says
 # why: rerun:<case>, the first case of it that failed. A fix that edited only a test file has that file as its list
 # (listcmd(): by own), and without this the case that had failed did not run again. A `fail` line with no case or of a
-# file the card's change does not select (a batch's run) adds nothing. Bug: tests() added them after listcmd() counted
+# file the card's change does not select adds nothing. Bug: tests() added them after listcmd() counted
 # the files the caps left out (leftout()), so one that ran again for its failed case was counted in the list's left.
 failsleft() { # <worktree>
   local f c fl s
@@ -481,6 +480,7 @@ failsleft() { # <worktree>
 # Only a pack that sets test.changed (the command reads `changed` and `main` lines) is asked; with none, or when the command
 # fails or writes no list, every file is started; a list that names none of them starts none of those the list kept something of.
 # A file the list holds no line of is always started, so a file the command cannot select (an engine case file with no case) fails in its own run.
+# A file of test.cardSpine (TEST_SPINE, cardlist.sh spinelist()) is always started too, as if the command selected it.
 # The command logs in a folder of its own; its lines go in <worktree>.testlog/runfiles and in rl (tests()'s), so the run again
 # (testagain()), which starts a new log folder and does not ask the command again, still has them. Bug: the run again
 # deleted that log, and the cases kept of a file the command left out were counted neither as run nor as kept.
@@ -493,7 +493,7 @@ runfiles() { # <worktree>
   rm -rf "$1.runsel" "$1.runlog"; mkdir "$1.runlog" && printf '%s\n' "$TEST_FILES" > "$1.runfiles" \
     && (cd "$1" && CONVEYOR_TEST_LIST=$1.runsel CONVEYOR_TEST_RERUN=$1.rerun CONVEYOR_TEST_FILELIST=$1.runfiles CONVEYOR_TEST_CASES=${TEST_CASES:-} CONVEYOR_TEST_LOG=$1.runlog \
       timeout 300 bash -c "$cmd" > "$1.runsel.out" 2>&1 < /dev/null 8>&-) \
-    && [ -f "$1.runsel" ] && TEST_FILES=$(awk -F'\t' 'FILENAME == ARGV[1] { sel[$0] = 1; next }
+    && [ -f "$1.runsel" ] && { [ -z "${TEST_SPINE:-}" ] || printf '%s\n' "$TEST_SPINE" >> "$1.runsel"; } && TEST_FILES=$(awk -F'\t' 'FILENAME == ARGV[1] { sel[$0] = 1; next }
       FILENAME == ARGV[2] { if ($1 == "pass" || $1 == "ok" || $1 == "off") p[$2] = 1; else if ($1 == "fail") f[$2] = 1; next }
       !(($0 in p) && !($0 in f) && !($0 in sel))' "$1.runsel" "$1.rerun" "$1.runfiles")
   rl=$(find "$1.runlog" -maxdepth 1 -type f -exec cat {} + 2>/dev/null); [ -z "$rl" ] || printf '%s\n' "$rl" > "$1.testlog/runfiles"
@@ -715,10 +715,10 @@ linkedby() { # <worktree> [all]
 }
 # The cases the links of the staged change in <worktree> name (linksto(), the links linkslive() keeps), as TEST_CASES
 # lines, `<file><TAB><case>`, A to Z: those of each file that no link of the change names whole, and that NOCASEOFF
-# does not name (changelinks()). Bug it fixes: a link could name only a whole file, so each change to an engine case
-# file ran all of testcountrunner.test.sh for its one case t_casefnclash.
+# does not name (changelinks(); in ENVIRON, as macOS awk refuses a newline in a -v value). Bug it fixes: a link could
+# name only a whole file, so each change to an engine case file ran all of testcountrunner.test.sh for t_casefnclash.
 changecases() { # <worktree>
-  linkedby "$1" | awk -v off="${NOCASEOFF:-}" 'BEGIN { n = split(off, a, "\n"); for (i = 1; i <= n; i++) o[a[i]] = 1 }
+  linkedby "$1" | CC_OFF=${NOCASEOFF:-} awk 'BEGIN { n = split(ENVIRON["CC_OFF"], a, "\n"); for (i = 1; i <= n; i++) o[a[i]] = 1 }
     { i = index($0, "#"); if (!i) { w[$0] = 1; next } f = substr($0, 1, i - 1); if (!(f in o)) c[f] = c[f] f "\t" substr($0, i + 1) "\n" }
     END { for (f in c) if (!(f in w)) printf "%s", c[f] }' | LC_ALL=C sort -u
 }

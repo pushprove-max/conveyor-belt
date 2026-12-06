@@ -29,30 +29,6 @@ skip() { SKRC=0; loop skip-tests "$@" > "$T/$CASE/skip.out" 2>&1 || SKRC=$?; }
 # worktree, and the run's exit not 0, as the TERM leaves it. Each run notes a line in $STUB/tests. The command itself,
 # its file and its TERM, is t_skiptestsland's; these cases test what each caller of the run does with its end.
 skipend() { printf '%s\n' 'echo x >> "$STUB/tests"' "echo $1 > \"\$PWD.skiptests\"; exit 1" > "$STUB/test-cmd" || fail "the test command stub could not be written"; } # <land|fix>
-# Cards c7-7 and c8-8, each a worktree of main with <change> made there and staged, and a picked line.
-twocards() { # <c7-7's change> <c8-8's change>
-  CARDS=$T/$CASE/cards; mkdir -p "$CARDS"
-  git -C "$R" worktree add -q --detach "$CARDS/c7-7" main && (cd "$CARDS/c7-7" && eval "$1") && git -C "$CARDS/c7-7" add -A \
-    && git -C "$R" worktree add -q --detach "$CARDS/c8-8" main && (cd "$CARDS/c8-8" && eval "$2") && git -C "$CARDS/c8-8" add -A \
-    || fail "the cards' changes could not be staged"
-  printf '%s\n' '{"card":"c7-7","issue":7,"step":"picked"}' '{"card":"c8-8","issue":8,"step":"picked"}' >> "$ST/cards.jsonl"
-}
-# Card c8-8, ready after its GO with batches on (landBatch 2), waits on c7-7, which holds a.txt, in settle() as
-# cardlanding() calls it (<call>: settle or cardlanding). Its run as it waits ends on the owner's skip-tests <land|fix>
-# (skipend). Each look of the wait sleeps: sleep() counts the looks, and the third ends the shell (exit 8).
-waitskip() { # <land|fix> <call>
-  local looks='sleep() { [ "${FUNCNAME[1]}" = settle ] || { command sleep "$@"; return; }; LOOKS=$((LOOKS + 1)); [ $LOOKS -lt 3 ] || exit 8; }' # sleep: a stand-in that counts the looks of settle() and runs no wait
-  setup '[]'; tune '.landBatch = 2'; skipend "$1"
-  twocards 'echo seven >> a.txt' 'echo eight >> a.txt'
-  echo '{"issue":8,"msg":"title 8 (#8)","extra":{"waitSec":0}}' > "$CARDS/c8-8.ready"
-  # shellcheck disable=SC2016 # expanded by fx_in's eval
-  fx_in 'cd "$R" || exit 9; c=c8-8 n=8 wt=$CARDS/c8-8 issue="$(issue 8 2026-01-01)" sprompt="Build the issue." br="" caught="" waitsec=0 mainsec=0 behind="[]" parsecheck="" docpass="" LOOKS=0
-    [ -z "$(locked claim c7-7 "$CARDS/c7-7" $$)" ] || { echo "#7 did not hold a.txt"; exit 9; }
-    '"$looks"'
-    redbrief() { :; }; cardfailed() { echo "cardfailed: rc $rc, the owner $TEST_OWNSKIP"; go=out; }
-    if [ '"$2"' = settle ]; then settle c8-8 8 "$wt" "$sprompt" land "$issue"; echo "settle: $?"; else cardlanding; fi'
-}
-
 # Bug it catches: with no way to end a card's Test step, the owner waited for a long run to end, or shut the card. The
 # card's run holds in a.test.sh; skip-tests fix is refused first (no test file failed: exit 4, no file written, the run
 # goes on), then skip-tests land ends the run: the test line is skipped, skipped "owner", the run is not run again, the
@@ -221,46 +197,6 @@ t_skiptestsmodes() {
   kill "$p"; wait "$p" 2>/dev/null || : # its exit is the TERM's
 }
 
-# Bug it catches: skip-tests land on the run of a card that waits at its claim, with batches on, was taken as a failed
-# run. The card went to a fix round, or ran its tests again at the next look. Its run ends on land: its test line is
-# skipped by the owner, the land holds for its change (<worktree>.ownland), and the next looks of its wait run no test.
-t_skiptestswaitland() {
-  waitskip land settle
-  [ "$RC" = 8 ] || fail "#8 did not wait on through three looks after skip-tests land: exit $RC: $(cat "$T/$CASE/run.out")"
-  [ "$(grep -c . "$STUB/tests")" = 1 ] || fail "#8 ran its tests again as it waited after skip-tests land: $(grep -c . "$STUB/tests") runs"
-  [ "$(jq -r 'select(.card == "c8-8" and .step == "test") | [.result, .skipped] | @tsv' "$ST/cards.jsonl")" = $'skipped\towner' ] \
-    || fail "#8's test line is not one line skipped by the owner: $(jq -c 'select(.card == "c8-8" and .step == "test")' "$ST/cards.jsonl")"
-  [ -s "$CARDS/c8-8.ownland" ] || fail "the owner's land does not hold for #8's change after its wait: no $CARDS/c8-8.ownland"
-}
-
-# Bug it catches: skip-tests fix on the run of a card that waits at its claim reached cardfailed() as an ordinary failed
-# run. cardlanding() cleared the owner's fix, so the run was read as one with no result, or run on main or on a moved
-# main again. cardlanding() gives cardfailed() the run's exit with the owner's fix kept.
-t_skiptestswaitfix() {
-  waitskip fix cardlanding
-  grep -Eqx 'cardfailed: rc [1-9][0-9]*, the owner fix' "$T/$CASE/run.out" \
-    || fail "cardfailed() did not get #8's run with the owner's fix after its wait: exit $RC: $(cat "$T/$CASE/run.out")"
-  [ "$(grep -c . "$STUB/tests")" = 1 ] || fail "#8's run that skip-tests fix ended ran again: $(grep -c . "$STUB/tests") runs"
-}
-
-# Bug it catches: skip-tests on a batch's run was lost. batch() split the batch and ran its halves again, and the card
-# went on as one that broke the batch. #7 makes a batch with #8 (batch(), as cardtest() calls it, #8 marked taken), and
-# the owner's land ends its first run. No half runs, #8 is out of the batch, #7's worktree holds its own change, and the
-# owner's land goes back to cardtest() with no mate.
-t_skiptestsbatch() {
-  setup '[]'; tune '.landBatch = 8'; skipend land
-  twocards 'echo seven >> a.txt' 'echo eight > c.txt'
-  echo '{}' > "$CARDS/c8-8.batch"
-  # shellcheck disable=SC2016 # expanded by fx_in's eval
-  fx_in 'cd "$R" || exit 9; W=$CARDS/c7-7; p=$(cardpatch "$W")
-    batch c7-7 "$W" c7-7 c8-8; b=$?; [ "$(cardpatch "$W")" = "$p" ] && s=yes || s=no
-    echo "batch: $([ $b = 0 ] && echo passed || echo failed), mates ${mates[*]:-none}, the owner $TEST_OWNSKIP, its own change $s"'
-  grep -qx 'batch: failed, mates none, the owner land, its own change yes' "$T/$CASE/run.out" \
-    || fail "batch() did not end on the owner's land with no mate and the card's own change: $(cat "$T/$CASE/run.out")"
-  [ "$(grep -c . "$STUB/tests")" = 1 ] || fail "the batch's run that skip-tests land ended ran again: $(grep -c . "$STUB/tests") runs"
-  [ ! -e "$CARDS/c8-8.batch" ] || fail "#8 stayed in the batch whose run skip-tests ended: $(cat "$CARDS/c8-8.batch")"
-}
-
 # Bug it catches: the owner's land did not hold once another card landed during the run. The Test step's next pass on
 # the moved main (cardlanding() after the fit onto main) ran the tests again, and the card could land with no owner-skip
 # reason. c7's run ends on land; main moves and c7's change goes onto it; the next pass runs no test and ends as skipped
@@ -268,32 +204,13 @@ t_skiptestsbatch() {
 t_skiptestslandmoved() {
   setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo seven >> a.txt' b.txt base; skipend land
   # shellcheck disable=SC2016 # expanded by fx_in's eval
-  fx_in 'cd "$R" || exit 9; c=c7 n=7 wt=$FXWT issue="{}" sprompt="" br="" parsecheck="" tmain="" away="" apart="" me=$$ cmsg=x mates=() mainsec=0 waitsec=0
-    lintgate() { return 0; }; contractgate() { return 0; }; pushgate() { return 0; }; checks() { :; }; treecheck() { :; }; orderfix() { :; }; gather() { return 1; }
+  fx_in 'cd "$R" || exit 9; c=c7 n=7 wt=$FXWT issue="{}" sprompt="" br="" parsecheck="" tmain="" away="" me=$$ cmsg=x mainsec=0 waitsec=0
+    lintgate() { return 0; }; contractgate() { return 0; }; pushgate() { return 0; }; checks() { :; }; treecheck() { :; }; orderfix() { :; }
     onepass() { go=end; cardtest; echo "pass $1: go=$go rc=$rc $([ "$tskip" = "$TESTSKIPOWNER" ] && echo "skipped by the owner" || echo "tskip $tskip")"; }
     onepass 1; echo nine > c.txt && git add c.txt && git commit -qm "main moves" && git -C "$wt" checkout -q --detach "$BRANCH" || exit 9; onepass 2'
   [ "$(grep '^pass' "$T/$CASE/run.out" | paste -sd '|')" = 'pass 1: go= rc=0 skipped by the owner|pass 2: go= rc=0 skipped by the owner' ] \
     || fail "the Test step did not end as skipped by the owner before and after main moved: $(cat "$T/$CASE/run.out")"
   [ "$(grep -c . "$STUB/tests")" = 1 ] || fail "the Test step ran the tests again on the moved main after skip-tests land: $(grep -c . "$STUB/tests") runs"
-}
-
-# Bug it catches: skip-tests land on the batch's run again on a moved main (rebatch() 3: a product check failed on the
-# batch's change there) was lost. cardtest() checked the owner's decision before that run only, so the card went to
-# cardfailed() with a failed exit. c7's batch with c8 has run (mates set); rebatch() asks for the run again, and the
-# owner's land ends it: the Test step ends as skipped by the owner, rc 0, and the land holds for c7's change.
-t_skiptestslandrebatch() {
-  setup '[]'; tune '.landBatch = 8'; skipend land
-  twocards 'echo seven >> a.txt' 'echo eight > c.txt'
-  echo '{}' > "$CARDS/c8-8.batch"
-  # shellcheck disable=SC2016 # expanded by fx_in's eval
-  fx_in 'cd "$R" || exit 9; c=c7-7 n=7 wt=$CARDS/c7-7 issue="{}" sprompt="" br="" parsecheck="" tmain="" away="" apart="" me=$$ cmsg=x mates=(c7-7 c8-8) mainsec=0 waitsec=0
-    lintgate() { return 0; }; contractgate() { return 0; }; pushgate() { return 0; }; checks() { :; }; treecheck() { :; }; orderfix() { :; }; gather() { return 1; }
-    testedhere() { return 0; }; rebatch() { mates=(c7-7 c8-8); return 3; }
-    go=end; cardtest; echo "pass: go=$go rc=$rc $([ "$tskip" = "$TESTSKIPOWNER" ] && echo "skipped by the owner" || echo "tskip $tskip")"'
-  grep -qx 'pass: go= rc=0 skipped by the owner' "$T/$CASE/run.out" \
-    || fail "the Test step did not end as skipped by the owner after skip-tests land on the batch's run again: $(cat "$T/$CASE/run.out")"
-  [ "$(grep -c . "$STUB/tests")" = 1 ] || fail "the batch's run again that skip-tests land ended ran again: $(grep -c . "$STUB/tests") runs"
-  [ -s "$CARDS/c7-7.ownland" ] || fail "the owner's land does not hold for c7's change: no $CARDS/c7-7.ownland"
 }
 
 # Bug it catches: skip-tests fix on a run whose main moved meanwhile went onto main and ran again, not to a fix round,
@@ -308,7 +225,7 @@ t_skiptestsfixmoved() {
   # The run again had begun a.test.sh when the owner's TERM ended it: its log names it, with no end.
   mkdir -p "$FXWT.testlog" && : > "$FXWT.test" && echo '== a.test.sh' > "$FXWT.testlog/files" || fail "the run's output and log could not be made"
   # shellcheck disable=SC2016 # expanded by fx_in's eval
-  fx_in 'cd "$R" || exit 9; c=c7 n=7 wt=$FXWT rc=1 own="" sec=1 tfix="" tmain="" repaired="" issue="{}" sprompt="" br="" mates=() TEST_OWNSKIP=fix
+  fx_in 'cd "$R" || exit 9; c=c7 n=7 wt=$FXWT rc=1 own="" sec=1 tfix="" tmain="" repaired="" issue="{}" sprompt="" br="" TEST_OWNSKIP=fix
     depsmissing() { :; }; verdicts() { echo "verdicts ran"; return 1; }; settle() { echo "settle ran"; return 1; }; redbrief() { :; }; began() { :; }
     testrulespass() { :; }; giveway() { :; }; testattempt() { :; }; block() { echo "block: $4"; }
     session() { printf "%s" "$2" > "$T/$CASE/fixbrief"; echo "a fix session"; return 1; }

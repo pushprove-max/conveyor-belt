@@ -400,6 +400,12 @@ class Pack(unittest.TestCase):
         self.assertEqual(facts.packcheck({}, {"type": "object", "if": {}}), [": the schema uses if, which pack.sh does not check"])
         self.assertRaises(facts.PackError, facts.packcheck, {"s": "x"}, {"properties": {"s": {"pattern": "("}}})
 
+    def test_packcheck_gone(self):
+        # landBatch, which no Conveyor reads now, is taken at the top as pack.sh takes it (PACKGONE). Bug: the Board
+        # calls a pack that still holds it invalid while the engine runs it; or a landBatch under another field passes.
+        self.assertEqual(facts.packcheck({"a": 1, "landBatch": 8}, SCHEMA), [])
+        self.assertEqual(facts.packcheck({"a": 1, "m": {"landBatch": 8}}, SCHEMA), [".m.landBatch: number, not boolean"])
+
     def test_packcheck_reviews(self):
         # A maximum, and review.minReviews over review.maxReviews (each its default when left out), as lib/pack.sh's
         # CHECK words them. Bugs: the schema's maximum is refused as a keyword pack.sh does not check, so no snapshot

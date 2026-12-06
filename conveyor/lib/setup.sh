@@ -18,11 +18,10 @@ PACK0='{labels: {built: "awaiting-deploy", followup: "conveyor-followup", type: 
   linkFromMain: [], push: {env: {}}, remote: "origin", models: {},
   lanes: {research: {model: "claude-fable-5-2", effort: "medium"}},
   privacy: {mode: "public"}, auto: {standing: []}}'
-# The question "Run a first test-speed survey now?" (conveyor/README.md, The first survey): answered by --survey yes|no,
-# and asked, as the pack's answers are (exit 2, nothing written), while the pack has no saved answer
-# (test.firstSurvey); a saved answer is not asked again unless --survey is given. Once the labels are there, yes files
-# one survey issue (firstsurvey(), lib/survey.sh) and no files none; then the answer is saved, so a filing that failed
-# leaves it unsaved and the question asked again.
+# The first test-speed survey (conveyor/README.md, The first survey): only --survey yes|no asks for it. Setup never asks
+# the question itself: with no --survey and no saved answer (test.firstSurvey) it takes no, so a new project files no
+# survey; a saved answer is kept unless --survey is given. Once the labels are there, yes files one survey issue
+# (firstsurvey(), lib/survey.sh) and no files none; then the answer is saved, so a filing that failed leaves it unsaved.
 # The questions "Make a fast lane?" and "Make a research lane?" (docs/lanes.md): answered by --fast-lane yes|no and
 # --research-lane yes|no, and asked (exit 2, nothing written) on every run; yes makes the lane (setuplane()) once the
 # project is in the host file, where its create writes the lane's folder. PACK0's lanes.research is the research
@@ -92,7 +91,6 @@ SETUP_USAGE='setup [--owner <name>] [--product <path>]... [--test <command>] [--
 setup() { # as SETUP_USAGE
   local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' lf='' wsx='' dds=() lks tp='' tpa='' tn tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' alone='' tpg=yes mts=''
   local -A keyarg=() pxarg=() pkarg=() rcli=() lg=() pxu=() ak=() akf=() pk=() pkf=() as=() kd=(); local clis=()
-  local ask='--survey <yes or no: run a first test-speed survey now?>'
   # --lean-settings given alone changes only the machine's lean settings: the undo the setup page names asks no project
   # question.
   [ "$#:${1-}" != 2:--lean-settings ] || alone=1
@@ -212,13 +210,13 @@ setup() { # as SETUP_USAGE
       || { echo "conveyor: the files of $MAIN could not be listed for the size limit: check the --size-files and --size-skip pathspecs" >&2; return 1; }
   fi
   if [ -e "$PACK" ]; then
-    [ -n "$sv" ] || { packget test.firstSurvey first || return 1; [ -n "$first" ] || need+=("$ask"); }
+    [ -n "$sv" ] || { packget test.firstSurvey first || return 1; [ -n "$first" ] || sv=no; }
     [ ${#need[@]} = 0 ] || { printf 'conveyor: setup needs:%s\n' "$(printf ' %s;' "${need[@]}")" >&2; return 2; }
   else
     [ -n "$owner" ] || need+=("--owner <whose yes a visible change needs>")
     [ ${#prods[@]} -gt 0 ] || need+=("--product <a path prefix of product code> (one for each)")
     [ -n "$test" ] || need+=("--test <the command that runs a change's tests>")
-    [ -n "$sv" ] || need+=("$ask")
+    [ -n "$sv" ] || sv=no
     [ ${#need[@]} = 0 ] || { printf 'conveyor: %s has no pack; setup needs:%s\n' "$MAIN" "$(printf ' %s;' "${need[@]}")" >&2; return 2; }
     b=$(git symbolic-ref --short -q refs/remotes/origin/HEAD) && b=${b#origin/} \
       || b=$(timeout 60 git ls-remote --symref origin HEAD 2>/dev/null | awk '$1 == "ref:" && $3 == "HEAD" {sub("^refs/heads/", "", $2); print $2}')
@@ -1731,6 +1729,9 @@ doctor() {
     return 1
   fi
   ok "the pack $PACK"
+  # A field the pack still holds that no Conveyor reads now (PACKGONE, lib/pack.sh): the check took it, so say it is unused.
+  t=$(. "$HERE/lib/pack.sh" && jq -r --argjson g "$PACKGONE" 'objects | keys_unsorted[] | select(IN($g[]))' "$PACK" 2>/dev/null) || t=''
+  while IFS= read -r e; do [ -z "$e" ] || echo "note: $e is no longer used; take it out of $PACK"; done <<<"$t"
   areadoctor "$PACK" # a warning when it has no path-to-area map (lib/areas.sh)
   # The pack's test-file globs: they must find the project's tests (testcheck()).
   testcheck || bad=1

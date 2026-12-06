@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases (#2992): test.cardSpine, the Card Spine. With it set, a card's Test step lists the Spine, the card's own
+# test files and the file of a case that failed in its last run, and no file the map, the links, the last passes or
+# test.changed give (cardlist.sh listcmd(), spinelist(); testlist.sh runfiles()). The run before the review and
+# release-prep's draft list (reltests()) are not changed.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+# The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
+SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+
+# Main holds the fixture's a.txt, linked to a.test.sh, and two Spine files, s1.test.sh and s2.test.sh; the pack sets
+# test.cardSpine to <spine json> when given. Card c7's change edits a.txt and adds its own test, o.test.sh.
+spinefx() { # [spine json]
+  setup '[]'
+  [ -z "${1:-}" ] || tune --argjson s "$1" '.test.cardSpine = $s'
+  fx_wt 'echo two >> a.txt && echo o > o.test.sh' s1.test.sh s1 s2.test.sh s2
+}
+# listcmd() of c7 with <env> set (eval), its list in $T/$CASE/files, its reasons in $T/$CASE/reasons, its exit in $RC.
+spinelistrun() { # [env assignments]
+  fx_in "$1 listcmd \"$FXWT\"; rc=\$?; printf '%s\n' \"\$TEST_FILES\" > \"$T/$CASE/files\"
+    jq -c '.reasons // {}' \"$FXWT.testlist\" > \"$T/$CASE/reasons\" 2>/dev/null; exit \$rc"
+}
+
+# Bug it catches: with a Spine set, the link of a.txt still added a.test.sh (a Release-Tier file), or the Spine files
+# were not listed, or listed twice; each Spine file says why it is on the list.
+t_cardspinelist() {
+  spinefx '["s1.test.sh", "s2.test.sh", "s1.test.sh"]'
+  spinelistrun 'FAILSLEFT=1'
+  [ "$RC" = 0 ] || fail "the list with a Spine was not made: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/files")" = $'o.test.sh\ns1.test.sh\ns2.test.sh' ] || fail "the list is not the own file and the Spine, each once: $(cat "$T/$CASE/files")"
+  [ "$(cat "$T/$CASE/reasons")" = '{"o.test.sh":"own","s1.test.sh":"spine","s2.test.sh":"spine"}' ] || fail "the reasons do not name the Spine: $(cat "$T/$CASE/reasons")"
+}
+# Bug it catches: with no Spine the list changed. The link of a.txt adds a.test.sh, as before; this also shows the
+# fixture's link would add it, so the case above proves the Spine kept it off.
+t_cardspineunset() {
+  spinefx
+  spinelistrun 'FAILSLEFT=1'
+  [ "$RC" = 0 ] && grep -qx a.test.sh "$T/$CASE/files" && ! grep -q '^s' "$T/$CASE/files" \
+    || fail "with no Spine the linked a.test.sh was not listed, or a Spine file was: $(cat "$T/$CASE/files" "$T/$CASE/run.out")"
+}
+# Bug it catches: an empty Spine ([]) was read as a Spine, so the links stopped adding their files.
+t_cardspineempty() {
+  spinefx '[]'
+  spinelistrun 'FAILSLEFT=1'
+  [ "$RC" = 0 ] && grep -qx a.test.sh "$T/$CASE/files" || fail "with an empty Spine the linked a.test.sh was not listed: $(cat "$T/$CASE/files" "$T/$CASE/run.out")"
+}
+# Bug it catches: a Spine entry that is missing, not tracked or no test file was skipped in silence, so the card ran
+# without it. Each stops the list, and the reason names the path.
+t_cardspinebad() {
+  local e
+  spinefx
+  echo u > "$FXWT/u.test.sh" # in the folder, not in the index
+  for e in 'gone.test.sh|not a file the repository tracks' 'u.test.sh|not a file the repository tracks' "a.txt|not a test file by the pack's test patterns"; do
+    tune --arg f "${e%%|*}" '.test.cardSpine = ["s1.test.sh", $f]'
+    spinelistrun ''
+    [ "$RC" != 0 ] && grep -qF "test.cardSpine in .conveyor/project.json names ${e%%|*}, and it is ${e#*|}" "$FXWT.stop" \
+      || fail "a Spine with ${e%%|*} did not stop the list with a reason that names it: $(cat "$FXWT.stop" "$T/$CASE/run.out" 2>&1)"
+    rm -f "$FXWT.stop"
+  done
+}
+# Bug it catches: the run before the first review (OWNONLY) ran the Spine; it runs the card's own files alone.
+t_cardspinepretest() {
+  spinefx '["s1.test.sh"]'
+  spinelistrun 'OWNONLY=1'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/files")" = o.test.sh ] || fail "the run before the review did not list the own file alone: $(cat "$T/$CASE/files" "$T/$CASE/run.out")"
+}
+# Bug it catches: after a session changed the change, test.changed (runfiles()) took a Spine file that passed before
+# off the run. It still takes off the own file that passed and that it does not select.
+t_cardspinerefit() {
+  spinefx '["s1.test.sh"]'
+  printf '%s\n' ': > "$CONVEYOR_TEST_LIST"' > "$STUB/changed-cmd"
+  tune '.test.changed = "x" | .test.command = "bash \"$STUB/changed-cmd\""'
+  printf 'changed\tx\npass\to.test.sh\npass\ts1.test.sh\n' > "$FXWT.rerun"
+  fx_in "listcmd \"$FXWT\" && mkdir -p \"$FXWT.testlog\" && runfiles \"$FXWT\" && printf '%s\n' \"\$TEST_FILES\" > \"$T/$CASE/files\""
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/files")" = s1.test.sh ] || fail "test.changed took the Spine file off the run, or kept the own file it took off before: $(cat "$T/$CASE/files" "$T/$CASE/run.out" 2>&1)"
+}
+# Bug it catches: the Spine narrowed release-prep's list of its draft's tests (reltests()): the file the links give
+# docs/releases/1.1.0.md must still run, and no Spine file. The run of each file is stubbed (pushfile): this case reads
+# the list, not a test's result.
+t_cardspinerelease() {
+  spinefx '["s1.test.sh"]'
+  linkset '{"docs/releases/1.1.0.md": ["a.test.sh"]}'
+  echo '# 1.1.0' > "$T/$CASE/draft.md"
+  fx_in ". \"$SRC/lib/reltests.sh\" || exit 9; pushfile() { echo \"\$2\" >> \"$T/$CASE/ran\"; }; reltests 1.1.0 \"\$(git -C \"$R\" rev-parse HEAD)\" \"$T/$CASE/draft.md\""
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/ran" 2>&1)" = a.test.sh ] || fail "release-prep's draft did not run its linked file alone: $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
+}

@@ -85,18 +85,13 @@ cardready() {
   # both sides; a clean three-way merge onto main is the change that passed, settle(), and so is one a session changed
   # only in documentation files, settle() and the rebuild marking it tested again). A pass stands whatever test files
   # the cards landed since touch (owner, #1777): two changes that fail together show on main, as main red.
-  # Batches: after a GO it is ready to land once its own checks and tests pass (tested()), and a batch may take it
-  # while it waits (gather()); one with follow-ups to file lands on its own. Holding its files on main as it is now,
-  # its tests passed, it takes the landing turn and the ready cards that share them or wait on that turn, and one run
-  # judges them all (batch()); while another card has the turn, it waits for the next batch (turnq()). Tests that
-  # passed while it waited on what its worktree still holds are not run again (testedhere()). A card that files a
-  # last NO-GO's follow-ups, or of findings the judge found outside its change (<worktree>.outside), keeps its pass
-  # there too, marked alone: no batch takes it or is taken by it, as a batch would land it with none of them filed.
+  # After a GO it is ready to land once its own checks and tests pass (tested()), and it lands alone. Tests that
+  # passed on what its worktree still holds are not run again (testedhere()).
   # Its pass before the review (pretest()) ran its own test files alone: it marks nothing tested here. The Test step
   # keeps those passes (tests(): <worktree>.rerun) and runs the rest of its list once (#2169).
-  # Its extra's waitSec is what it has waited so far; settle() keeps it up to date while it waits (a batch lands it).
-  rm -f "$wt.ready"; jq -cn --argjson i "$n" --arg m "$cmsg" --argjson y "${yesfrom:-null}" --argjson a "$({ [ -n "$last" ] || [ -s "$wt.outside" ]; } && echo true || echo false)" --argjson w "$((waitsec + mainsec))" --argjson ro "$ro" \
-    '{issue: $i, msg: $m, extra: ({waitSec: $w} + (if $y then {yesFrom: $y} else {} end) + if $ro != [] then {rollout: $ro} else {} end)} + (if $a then {alone: true} else {} end)' > "$wt.ready"
+  # Its extra's waitSec is what it has waited so far.
+  rm -f "$wt.ready"; jq -cn --argjson i "$n" --arg m "$cmsg" --argjson y "${yesfrom:-null}" --argjson w "$((waitsec + mainsec))" --argjson ro "$ro" \
+    '{issue: $i, msg: $m, extra: ({waitSec: $w} + (if $y then {yesFrom: $y} else {} end) + if $ro != [] then {rollout: $ro} else {} end)}' > "$wt.ready"
   go=''
 }
 # The checks, tests and landing of a card ready to land, run again until it lands or goes back. go: next (the next
@@ -111,15 +106,14 @@ cardlanding() {
   if [ -z "$away" ]; then
     redbrief "$c" "$n" "$br"; settle "$c" "$n" "$wt" "$sprompt" land "$issue"; rc=$?
     [ $rc != 1 ] || return
-    [ $rc != 3 ] || { go=landed; return; } # a batch landed it
-    [ $rc = 0 ] || [ $rc = 4 ] || { rm -f "$wt.ready"; locked giveway "$c" "$wt"; go=next; return; }
+    [ $rc = 0 ] || { rm -f "$wt.ready"; locked giveway "$c" "$wt"; go=next; return; }
   fi
   merged=''
   while :; do
     if [ -n "$trc" ]; then
-      # Its own tests failed while it waited (batches on only: settle(), lib/claim.sh), or it broke the tests of the
-      # batch that took it: that run's exit and output are its own. No run of its own tests is on this pass (own: testlist.sh carriedrec(), slowrec()).
-      rc=$trc; trc=''; own=''; tskip=''; [ -n "${tmut:-}" ] || MUTLINE='[]' MUTWHY=''; tmut=''; rm -f "$wt.ready" # the owner's skip-tests fix of its run as it waited (settle(): TEST_OWNSKIP) stays, for cardfailed(); so does settle()'s failed mutation check (tmut)
+      # A product check failed on its change on main as it is now, in the pass that runs again there what failed in a
+      # red run (cardtest(): tmain): that is the run's result. No run of its own tests is on this pass (own: testlist.sh carriedrec(), slowrec()).
+      rc=$trc; trc=''; own=''; tskip=''; MUTLINE='[]' MUTWHY=''; rm -f "$wt.ready"
     else
       go=end; cardtest; sx=$?
       case $go in '') go=end ;; again) go=end; continue ;; end) return $sx ;; *) return ;; esac
@@ -135,15 +129,13 @@ cardlanding() {
     fi
     # Not run again when they passed on what its worktree still holds (that run has its own line): this line says it
     # reused that pass, and names each file that pass kept and the commit of the run that passed it (testcache.sh reusedrec()).
-    # A batch's run (batch(): TEST_BATCH) says in selected how many passes it kept, and no case ran when it ran none.
     # A card the repair lane passed (mainred.sh repairlane()): its line says so, with the clean run of its changed tests;
     # a main-red fix card whose failures are other entries' (redelse()) says why it goes on.
     # With the rule Skip the Test step on (cardtest()) no test ran: the line's result is skipped, and its reason says so.
     # The rule is as cardtest() read it before the run (tskip), not as it is now: one changed during a run that passed is no skip. The owner's skip-tests land (TESTSKIPOWNER) adds skipped: "owner" and the seconds its run took (skiprec(), lib/skiptests.sh).
     if [ -n "$tskip" ]; then record "$c" "$n" test skipped "$(skiprec "$tskip" "${sec:-0}")"
     elif [ -n "$repaired" ]; then record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --arg r "$repaired" '$x[0] + {reason: $r}' | mutmark)"
-    elif [ -n "$ran" ]; then record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --slurpfile r <(firstrun "$wt" pass) --argjson b "${TEST_BATCH:-null}" \
-      --slurpfile s <([ -z "$own" ] && echo '{}' || slowrec "$wt") '$x[0] + $r[0] + $s[0] | if $b then .selected += $b else . end' | mutmark)"
+    elif [ -n "$ran" ]; then record "$c" "$n" test pass "$(passrec "$wt" "$sec" "$own" | mutmark)"
     else record "$c" "$n" test pass "$(reusedrec "$wt" "$sec" | mutmark)"; fi # mutmark: the mutation check's field (mutgate(), lib/mutate.sh)
     # The test rules read the line just recorded (lib/testrules.sh): with their switch off, they file nothing.
     [ -z "$ran" ] || testrulespass > /dev/null
@@ -153,24 +145,15 @@ cardlanding() {
     # A card that gave way claims its files now; a card whose change is not on main as it is now (main moved while it
     # was away or during its tests) is fitted onto it, and its checks run again there, holding its files (its tests
     # too when the fitted change is not the one that passed: testedhere()).
-    # A change that no longer applies there is put back as it was (caught) and meets the conflict at landing; one
-    # apart from its batch (batch()), which landed, is brought onto main by one session, as a waiting card is.
-    # A card queued for the next batch (cardtest(): another card had the landing turn) waits on that card at its claim
-    # (turnq(), lib/claim.sh), as a waiting card does, and after the wait goes round again: a batch took it, or it has
-    # the turn and makes the next batch.
-    if [ -n "$away$queued" ] || [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" != "$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null)" ]; then
-      [ -n "$away" ] && [ "$away" = "$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null)" ] || [ -n "$apart$queued" ] || caught=1
-      t=${#mates[@]}; [ -z "$queued" ] || t=queued; queued=''; unmate; old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); away=''
+    # A change that no longer applies there is put back as it was (caught) and meets the conflict at landing.
+    if [ -n "$away" ] || [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" != "$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null)" ]; then
+      [ -n "$away" ] && [ "$away" = "$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null)" ] || caught=1
+      old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); away=''
       redbrief "$c" "$n" "$br"; settle "$c" "$n" "$wt" "$sprompt" land "$issue"; rc=$?
       [ $rc != 1 ] || return
-      [ $rc != 3 ] || { go=landed; return; } # a batch landed it
-      [ $rc != 4 ] || continue
       [ $rc = 0 ] || { rm -f "$wt.ready"; locked giveway "$c" "$wt"; go=next; return; }
-      [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$old" ] && [ "$t" = 0 ] || continue
+      [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$old" ] || continue
     fi
-    # Apart from its batch for its lint (lintleave(), lib/lint.sh): it goes back to its landing gate, also when main
-    # did not move (its batch run on main as it moved, rebatch(), lands no other card), so it never lands on that finding.
-    [ "$apart" != lint ] || continue
     go=end; cardland; sx=$?
     case $go in again) go=end; continue ;; end) return $sx ;; *) return ;; esac
   done
@@ -203,7 +186,7 @@ prereview() {
   go=end; contractgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br"; case $? in 0) go='' ;; 2) pass=$((pass - 1)); docpass=''; go=next ;; esac
 }
 # Before any check or test: the parse check after a merge onto main, the landing gate, the product checks and the
-# project's checks; then its changed tests, alone or in a batch. go: '' (the run ended, its exit in rc), again (the
+# project's checks; then its changed tests. go: '' (the run ended, its exit in rc), again (the
 # failed product check is its run's result) or next.
 cardtest() {
   MUTLINE='[]' MUTWHY=''; mergeparse; sx=$?; [ -z "$parsecheck" ] || return $sx
@@ -213,8 +196,7 @@ cardtest() {
   [ $sx != 0 ] || { contractgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br" && pushgate "$c" "$n" "$wt"; sx=$?; }; case $sx in 1) return ;; 2) kept=''; docpass=''; go=next; return ;; esac
   # The product checks, on every pass that would land: a failure blocks the card, never a finding to fix. Not on
   # the pass that runs again on main as it is now what failed in a red run (tmain): there a failing check is that
-  # red run failing again, as a check that fails on a batch's change is a red run (batch()), and goes to the one
-  # fix round; on the passes after the fix it blocks again.
+  # red run failing again, and goes to the one fix round; on the passes after the fix it blocks again.
   if ! out=$(checks "$wt"); then
     [ -n "$tmain" ] || { block "$c" "$n" "$wt" "a product check failed; nothing landed."$'\n'"$out"; return; }
     norun "$wt" "a product check failed on the change of $c on main as it is now:"$'\n'"$out"; sec=0; stepwait none; trc=1; go=again; return
@@ -239,47 +221,26 @@ cardtest() {
     checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c '. + {reason: "the project'"'"'s checks failed (test.checkCommand)"}' <<<"$t")" || return
     go=next; return
   fi
-  # The rule Skip the Test step on (testskip(), lib/testrun.sh): no test of the card runs, alone or in a batch, and
-  # the card does not wait for a red main, where it would run nothing. The step ends as a pass of a card alone does,
+  # The rule Skip the Test step on (testskip(), lib/testrun.sh): no test of the card runs, and
+  # the card does not wait for a red main, where it would run nothing. The step ends as a pass does,
   # and cardlanding() writes its test line, result skipped. So too, skipped by the owner, while the owner's skip-tests land holds for its change (ownland(), lib/skiptests.sh), after main moved too; and for `heals fix`'s landing (LANDHEALSFIX, landbranch(), lib/lane.sh: comment and doc text alone).
   tskip=''
   if { ownland "$wt" && tskip=$TESTSKIPOWNER; } || { [ -n "${LANDHEALSFIX:-}" ] && tskip=$TESTSKIPHEALS; } || { testskip "$c" && tskip=$TESTSKIPPED$(mutskipped); }; then [ -z "$away" ] || away=$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null)
-    sec=0; rc=0; ran=''; own=''; apart=''; queued=''; repaired=''; TEST_BATCH=''; TEST_REFUSED=''; rm -f "$wt.stop"; go=''; return
+    sec=0; rc=0; ran=''; own=''; repaired=''; TEST_REFUSED=''; rm -f "$wt.stop"; go=''; return
   fi
   mainredhold; rc=$?; [ $rc = 9 ] || return $rc; [ -z "$away" ] || away=$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null) # main red: the step waits (mainredhold())
-  sec=$SECONDS; stepwait start; rc=0; ran=''; own=''; apart=''; queued=''; repaired=''; TEST_BATCH=''; TEST_REFUSED=''; TEST_OWNSKIP=''; rm -f "$wt.stop" "$wt.skiptests"
+  sec=$SECONDS; stepwait start; rc=0; ran=''; own=''; repaired=''; TEST_REFUSED=''; TEST_OWNSKIP=''; rm -f "$wt.stop" "$wt.skiptests"
   # The times its own run took go on its test line (testlist.sh slowtests()); only a test rule files an issue about a test
   # file (testrulespass(), after the test line is recorded).
   testedhere "$wt" || own=1
   [ -z "$own" ] || { ran=1; tests "$wt"; rc=$?; [ $rc != 0 ] || slowtests "$wt" || :; }
   [ $rc != 0 ] || [ -z "$own" ] || { zerobounce || return 0; tested "$wt"; } # a change of code with no linked test goes back once (lib/zerotests.sh)
-  if [ $rc = 0 ] && [ -z "$away" ] && [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null)" ]; then
-    # Another card has the landing turn (gather() 2): it is queued, waiting on that card for the next batch (cardlanding()).
-    out=$(locked gather "$c" "$wt" "$me"); t=$?; [ $t = 0 ] || out=''; [ $t != 2 ] || queued=1
-    # A full run its own run refused (tests()) stays on the line its batch's run writes.
-    rf=$TEST_REFUSED; [ -z "$out" ] || { t=$ran; ran=1; batch "$c" "$wt" $out; rc=$?; [ -z "$apart" ] || ran=$t; }; TEST_REFUSED=${TEST_REFUSED:-$rf}
-  fi
-  # Main moved during its batch's run: the batch lands on that run when it still stands there (rebatch()). A
-  # product check that fails on its change there is a red run: the batch is run again there, as batch() does one.
-  # Not after the owner's skip-tests ended a run (batch() then leaves no mate).
-  back=''
-  if [ ${#mates[@]} != 0 ] && [ -z "$TEST_OWNSKIP" ]; then
-    rebatch "$c" "$wt" "$n"; t=$?
-    [ $t != 2 ] || { block "$c" "$n" "$wt" "the engine fitted the batch of the card onto main, but it could not put the change of the card back in its worktree. Nothing landed. The change is in the patch $wt.bpatch"; return; }
-    [ $t != 3 ] || { ran=1; batch "$c" "$wt" "${mates[@]}"; rc=$?; }
-  fi
-  sec=$((SECONDS - sec)); stepwait end # its own run's wait for a slot too, which a batch's run or norun() clears from TEST_WAIT
-  # The owner's skip-tests ended its run, its batch's or its batch's run again on a moved main (lib/skiptests.sh): land skips the step for this change (ownlandkeep(); cardlanding() writes the line), fix is a failed run for cardfailed(). A run that passed: the rule Mutation checks at Test step checks the card's changed test files (mutstep(), lib/mutate.sh), and a file under its minimum fails the step.
+  sec=$((SECONDS - sec)); stepwait end # its own run's wait for a slot too, which norun() clears from TEST_WAIT
+  # The owner's skip-tests ended its run (lib/skiptests.sh): land skips the step for this change (ownlandkeep(); cardlanding() writes the line), fix is a failed run for cardfailed(). A run that passed: the rule Mutation checks at Test step checks the card's changed test files (mutstep(), lib/mutate.sh), and a file under its minimum fails the step.
   [ "$TEST_OWNSKIP" != land ] || { ownlandkeep "$wt"; tskip=$TESTSKIPOWNER; TEST_OWNSKIP=''; rc=0; ran=''; own=''; go=''; return; }; [ "$TEST_OWNSKIP" != fix ] || rc=1; [ $rc != 0 ] || { mutstep "$wt"; rc=$?; [ $rc != 2 ]; } || { block "$c" "$n" "$wt" "test: the engine could not run the card's mutation check (rule Mutation checks), so nothing landed: $MUTWHY"; return; }
-  # It broke its batch, or its patch did not apply on the cards before it there: the cards that passed land without it,
-  # its landing turn ended (matesland(), lib/claim.sh).
-  { [ $rc = 0 ] && [ -z "$apart" ]; } || [ ${#mates[@]} = 0 ] || matesland "$c" "$n" "$wt" "$cmsg"
-  # A run that failed ends its landing turn: no ready card stays queued on it (turnq()) through its fix or its wait for
-  # main or the machine, where the card that fixes main would wait on it too.
+  # A run that failed ends any landing turn the card holds, through its fix or its wait for main or the machine, where
+  # the card that fixes main would wait on it too.
   [ $rc = 0 ] || locked turnfree "$c"
-  [ -z "$back" ] || { git -C "$wt" reset -q --hard "$back" 2>/dev/null && git -C "$wt" apply --index "$wt.bpatch" 2>/dev/null; } \
-    || { block "$c" "$n" "$wt" "the batch of the card landed, but the engine could not put the change of the card back in its worktree. The change is in the patch $wt.bpatch"; return; }
-  rm -f "$wt.lent" # its worktree holds its own change again (batch())
   go=''
 }
 # card()'s wait for the machine hold or the repair lane (mainred.sh holdwait()), its seconds added to card()'s mainsec, as
@@ -288,13 +249,13 @@ cardtest() {
 holdwaited() { # <worktree> [lane]
   local hw=$SECONDS; holdwait "$@"; mainsec=$((mainsec + SECONDS - hw))
   [ $((SECONDS - hw)) = 0 ] || waitnote "${1##*/}" machine "$((SECONDS - hw))" || :; }
-# Main is red at its commit as the card's test step starts (mainred.sh redhere()): its tests, and a batch's, would fail
+# Main is red at its commit as the card's test step starts (mainred.sh redhere()): its tests would fail
 # on main's own failure and run again on main, so none starts. As after a failed run whose failures are all main's
 # (cardfailed()), the card waits, holding no files, until main changes (redholdwait(); its seconds go to mainsec and are
-# noted as its wait main, as mainwaited() does), then is fitted onto main and tested again. Its ready file stays, with any pass it holds: the card
-# keeps its place in batching, and a pass of its tests after the wait is marked on that file (tested()). Its worktree is
-# still on the red commit while it waits on a claim, but settle() runs no test of the card there (the commit has an entry in the
-# main-red record: redhere()), so it is fitted onto main first. It gives its files way for the wait even when it did so
+# noted as its wait main, as mainwaited() does), then is fitted onto main and tested again. Its ready file stays, with any pass it holds,
+# and a pass of its tests after the wait is marked on that file (tested()). Its worktree is
+# still on the red commit while it waits on a claim, and settle() runs no test of the card while it waits,
+# so it is fitted onto main first. It gives its files way for the wait even when it did so
 # GIVEWAY times (giveway() red): the main-red fix card may need them, and both would wait. One whose claim could not be
 # given way does not wait. Returns 9 when the step goes on (main is not red, or the card does not wait); else sets go
 # and returns as cardfailed() does.
@@ -305,11 +266,10 @@ mainredhold() {
   echo "conveyor: card $c: main is red at ${mwon[0]:0:12} (${mwon[*]:1}): its tests do not start; it waits for main to change"
   hw=$SECONDS; redholdwait "$wt" "$c"; mainsec=$((mainsec + SECONDS - hw))
   [ $((SECONDS - hw)) = 0 ] || waitnote "$c" main "$((SECONDS - hw))" || :
-  unmate; away=''; caught=''
+  away=''; caught=''
   redbrief "$c" "$n" "$br"; settle "$c" "$n" "$wt" "$sprompt" land "$issue"; rc=$?
   [ $rc != 1 ] || return 1
-  [ $rc != 3 ] || { go=landed; return 0; } # a batch landed it
-  [ $rc = 0 ] || [ $rc = 4 ] || { rm -f "$wt.ready"; locked giveway "$c" "$wt"; go=next; return 0; }
+  [ $rc = 0 ] || { rm -f "$wt.ready"; locked giveway "$c" "$wt"; go=next; return 0; }
   go=again; return 0
 }
 # A main-red fix card (issue 0, no branch) whose failed run's verdicts (mainred.sh verdicts()) are all main's, each
@@ -342,9 +302,12 @@ redelse() { # <card> <issue> <branch> <verdicts() json> <testfails() of its run>
     | [$v[0].verdicts[] | select(.verdict == "main") | .case] | select(length > 0 and all(.[]; IN($held[]) and (IN($own[]) | not)))
     | "every case it still fails fails on main too, and each is a case of another entry, none a case it fixes (\(join(", "))): it does not wait for main; their own fix cards fix them"' "$MAINRED" 2>/dev/null || return 2
 }
+# A passing test line's fields (cardlanding(), pretest()): the run's (testrec()), its first run's (firstrun()) and its files' times (slowrec()).
+# own: given and empty, the run was not its own (a run carried from a red run: cardlanding()), and the line carries no file times.
+passrec() { jq -cn --slurpfile x <(testrec "$1" 0 "$2") --slurpfile r <(firstrun "$1" pass) --slurpfile s <([ -z "${3-1}" ] && echo '{}' || slowrec "$1") '$x[0] + $r[0] + $s[0]'; } # <worktree> <seconds> [own]
 # The card's changed tests, before its first review session (cardreview(), lib/card.sh: after the bug-card check and
 # growcheck()), so a change whose tests fail goes to its test-fix round before a review is paid for. They run as cardtest()
-# runs them for a card alone (tests(), on a test slot), with no lint gate, no push check and no batch, but only the test
+# runs them (tests(), on a test slot), with no lint gate and no push check, but only the test
 # files the change adds or changes (tests() pretest: cardlist.sh owntests()), with their changed cases: the files the map,
 # the links, the readers and the changed-tests command add run at the Test step (#2169). A change with no such file
 # runs nothing here: on to the review, with no test line and no test slot. A pass writes a test
@@ -375,7 +338,7 @@ pretest() {
     # too, so no test runs here: on to the review, with no test line.
     treecheck "$wt" > /dev/null || { tmain=''; go=''; return 0; }
     began "$c" "$n" test '{"before":"review"}' # its start line marked too: the Board draws the run before the reviews, not as the Test step (track.jq)
-    sec=$SECONDS; stepwait start; own=1; ran=1; repaired=''; TEST_BATCH=''; TEST_REFUSED=''; rm -f "$wt.stop"; red=''
+    sec=$SECONDS; stepwait start; own=1; ran=1; repaired=''; TEST_REFUSED=''; rm -f "$wt.stop"; red=''
     tests "$wt" '' pretest; rc=$?; [ $rc != 0 ] || slowtests "$wt" || :; sec=$((SECONDS - sec)); stepwait end
     [ -z "$red" ] || { tmain=''; go=''; return 0; } # main went red while it waited for its test slot (pretestok()): no test ran, on to the review
     [ ! -s "$wt.stop" ] || { block "$c" "$n" "$wt" "test: $(<"$wt.stop")"; return; }
@@ -389,8 +352,7 @@ pretest() {
         *) return $sx ;;
       esac
     fi
-    record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --slurpfile r <(firstrun "$wt" pass) --slurpfile s <(slowrec "$wt") --arg why "$repaired" \
-      '$x[0] + $r[0] + $s[0] + {before: "review"} + (if $why == "" then {} else {reason: $why} end)')"
+    record "$c" "$n" test pass "$(passrec "$wt" "$sec" | jq -c --arg why "$repaired" '. + {before: "review"} + (if $why == "" then {} else {reason: $why} end)')"
     : > "$wt.timesrec"; pretold=$(pretestseen "$wt") # its times are on this line: the Test step that keeps this pass carries none of them (tests()); pretold: its counts and uncovered lines, for the review right after it alone (cardreview(), lib/card.sh)
     testrulespass > /dev/null
     tmain=''; go=''; return 0
@@ -487,11 +449,9 @@ cardfailed() {
     mainwaited "$wt" "${mwon[@]}"; held=1
   fi
   if [ -n "$held" ]; then
-    unmate; away=''; caught=''
+    away=''; caught=''
     redbrief "$c" "$n" "$br"; settle "$c" "$n" "$wt" "$sprompt" "$(tstep)" "$issue"; rc=$?
     [ $rc != 1 ] || return
-    [ $rc != 3 ] || { go=landed; return; } # a batch landed it
-    [ $rc != 4 ] || { go=again; return; }
     [ $rc = 0 ] || { rm -f "$wt.ready"; locked giveway "$c" "$wt"; go=next; return; }
     go=again; return
   fi
@@ -500,15 +460,12 @@ cardfailed() {
   # round. Once before each fix round, so a card whose own change fails does not follow a busy main for ever.
   # caught is cleared, as after a wait on a red main above: a change that no longer applies on main is brought there
   # by a session, not put back on its old commit (settle()), where what failed would only run again as it did.
-  # Fitted there (settle() claims its files again), it gives way for that run, as for a fix round (fixing): a card
-  # stacked on it (stackto()) is fitted onto main alone and lands, not waiting through this run (claim()).
+  # Fitted there (settle() claims its files again), it gives way for that run, as for a fix round (fixing).
   if [ "$route" = moved ]; then
     echo "conveyor: card $c: main moved since its commit: its change goes onto main as it is now, and what failed runs again there"
-    tmain=1; rm -f "$wt.ready"; unmate; away=''; caught=''
+    tmain=1; rm -f "$wt.ready"; away=''; caught=''
     redbrief "$c" "$n" "$br"; settle "$c" "$n" "$wt" "$sprompt" "$(tstep)" "$issue"; rc=$?
     [ $rc != 1 ] || return
-    [ $rc != 3 ] || { go=landed; return; } # a batch landed it
-    [ $rc != 4 ] || { go=again; return; }
     [ $rc = 0 ] || { rm -f "$wt.ready"; locked giveway "$c" "$wt"; go=next; return; }
     # Away now, it claims its files again (settle()) once that run passes, before it lands, main moved or not.
     locked giveway "$c" "$wt" fixing; ! jq -e '.away == true' "$wt.claim" >/dev/null 2>&1 || away=1; go=again; return
@@ -565,7 +522,7 @@ capowed() { # <card> <issue> <worktree> <the step it waits to work in>
 # In the loop's turn (turncount(), lib/run.sh): lets go of the held cards (caphold()) while the cards that work and
 # count against the cap are fewer than the cap, and takes away their .idle as it does, so a card let go counts from then.
 # Only a card that waits on another card at its claim (settle(), lib/claim.sh: <worktree>.idle, with its live record
-# naming that card and what it waited, or <worktree>.batch the batch card that took it) is not counted here, so a card
+# naming that card and what it waited) is not counted here, so a card
 # that waits on a held card's files does not keep it held for ever. A card that waits at its land step for the landing
 # turn (landwait(), lib/claim.sh) also names a card, but it counts: it goes on with no look at the cap. Before a held
 # card is let go in a turn that left such cards out, each of them gets "owed" in its <worktree>.capheld, so it waits for
@@ -576,10 +533,10 @@ capowed() { # <card> <issue> <worktree> <the step it waits to work in>
 capfree() { # <the loop's own cards in progress, "<pid> <card>" one a line> <the cap>
   local p c s n=0 held=() lent=()
   while read -r p c; do
-    [ -n "$c" ] && kill -0 "$p" 2>/dev/null && ! batchlanded "$c" || continue
+    [ -n "$c" ] && kill -0 "$p" 2>/dev/null || continue
     if [ -s "$CARDS/$c.capheld" ]; then [ ! -e "$CARDS/$c.idle" ] || continue
     elif [ -e "$CARDS/$c.capheld" ]; then held+=("$c"); continue
-    elif [ -e "$CARDS/$c.idle" ] && { [ -e "$CARDS/$c.batch" ] || jq -e '(.waits.on | type) == "string" and (.waited | type) == "object"' "$CARDS/$c.live" >/dev/null 2>&1; }; then lent+=("$c"); continue; fi
+    elif [ -e "$CARDS/$c.idle" ] && jq -e '(.waits.on | type) == "string" and (.waited | type) == "object"' "$CARDS/$c.live" >/dev/null 2>&1; then lent+=("$c"); continue; fi
     read -r s 2>/dev/null < "$CARDS/$c.nocap" && [ "$s" = land ] && continue
     n=$((n + 1))
   done <<<"$1"
@@ -607,17 +564,14 @@ cardland() {
     # left it. Gone past by an ordered card, it is reviewed again when main moved meanwhile; gone past only by ready
     # cards (claim(): fit), only when the fit changed its change, and its tests run again only then (testedhere()).
     # land() reads the same mark under the lock, so a card passed after this reading does not land: it comes back here.
-    # A card that tested in a batch is tested again after it.
     if jq -e '.passed == true' "$wt.claim" >/dev/null 2>&1; then
       # It is fitted again or runs its checks below: after a landing that did not land, it waits for room first.
       [ -z "$capdue" ] || caphold "$c" "$n" "$wt" land; capdue=''
-      t=${#mates[@]}; unmate; old=$(git -C "$wt" rev-parse HEAD 2>/dev/null)
+      old=$(git -C "$wt" rev-parse HEAD 2>/dev/null)
       redbrief "$c" "$n" "$br"; settle "$c" "$n" "$wt" "$sprompt" land "$issue"; rc=$?
       [ $rc != 1 ] || return
-      [ $rc != 3 ] || { go=landed; return; } # a batch landed it
-      [ $rc != 4 ] || { go=again; return; }
       [ $rc = 0 ] || { rm -f "$wt.ready"; locked giveway "$c" "$wt"; go=next; return; }
-      [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$old" ] && [ "$t" = 0 ] || { go=again; return; }
+      [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$old" ] || { go=again; return; }
     fi
     # A last NO-GO's findings, and the findings the judge found outside the card's change (<worktree>.outside,
     # judged()) after a GO too, are filed as follow-ups (followups()) once the card has landed (landfile()): fileup.
@@ -640,25 +594,16 @@ cardland() {
     began "$c" "$n" land; lst=$SECONDS; redbrief "$c" "$n" "$br"
     reading fresh >/dev/null 2>&1 # the after reading of the landed line, asked for outside the lock
     { [ -z "$fileup" ] && ! capfiles <<<"$dec"; } || left=$(jq -c '. + {filing: true}' <<<"${left:-"{}"}") || { block "$c" "$n" "$wt" "the engine could not write filing on the landed line"; return; }; extra=$(zeroextra "$wt" "$(landextra "$left" "$yesfrom" "$ro")"); [ -z "$cwaived" ] || extra=$(jq -c --arg w "$cwaived" '. + {contractWaived: $w}' <<<"$extra"); [ "$tskip" != "$TESTSKIPOWNER" ] || extra=$(jq -c --arg r "$OWNSKIPLANDED" '. + {reason: $r}' <<<"$extra") # the owner's skip-tests land: its landed line says so
-    if [ ${#mates[@]} != 0 ]; then mapfile -d '' t5 < <(fives "$c" "$n" "$wt" "$cmsg" "$extra"); else t5=("$c" "$n" "$wt" "$cmsg" "$extra"); fi
-    # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()). A card alone that finds main moved lands in one landing turn when it can (landturn(), lib/claim.sh).
-    if [ ${#mates[@]} = 0 ]; then landturn "${me:-}" "${t5[@]}"; else t=$(locked land "${t5[@]}"); fi; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || { landfile && landgone "$n" "$c" || return; go=landed; return; }
+    t5=("$c" "$n" "$wt" "$cmsg" "$extra")
+    # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()). A card that finds main moved lands in one landing turn when it can (landturn(), lib/claim.sh).
+    landturn "${me:-}" "${t5[@]}"; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || { landfile && landgone "$n" "$c" || return; go=landed; return; }
     # Not landed (main moved, a release run or a landing turn, a conflict): it lands no more now, so the loop counts it against
     # the cap again (capmark(), lib/run.sh) while it waits, rebuilds or runs its lint and checks again, until its next step begins.
     # Cards the loop started while it landed stay; before it works again (its lint, checks, tests or a session) it
     # waits for room under the cap among them (caphold()), so a landing that failed never puts more cards to work than the cap. A refusal goes on its land refused line (landrefused(), lib/claim.sh).
     rm -f "$wt.nocap"; landrefused "$t" "$lst" "${t5[@]}"
-    # A batch that did not land. Main moved again before it could: it stays a batch, and its run is found to stand
-    # on main as it is now, or it is tested again there (rebatch()). Else its other cards wait on at their claims,
-    # and the card is tested alone, then tries alone, in no batch (its batch's run judged it with them).
-    if [ ${#mates[@]} != 0 ] && [ "$t" != "$STALE" ] && [ "$t" != "$RELHELD" ] && [ "$t" != "$TURNHELD" ]; then
-      unmate
-      [[ $t == "landed as "* ]] || { echo "conveyor: card $c: its batch did not land, so it is tested alone: $t"; rm -f "$wt.ready"
-        left=''; dec=''; fileup=''
-        caphold "$c" "$n" "$wt" land; go=again; return; }
-    fi
     # Refused by the persisted-contract check on the commit it would land on (landone(), lib/claim.sh: its reason starts
-    # "contract: "): it goes back to its landing gate, as a card of a batch does above, where contractgate() gives the
+    # "contract: "): it goes back to its landing gate, where contractgate() gives the
     # refusal its fix session. Bug: it was blocked with no fix session. A refusal met here again (cland), which that
     # gate did not give, blocks it, so the two never send it round without end.
     if [[ $t == "contract: "* ]]; then
@@ -670,7 +615,7 @@ cardland() {
     fi
     # Passed, or main moved, or a release run began, or another card took the landing turn, while it went to land: it
     # filed no follow-up yet (landfile() files them once it lands). A release run or a landing turn: it waits for
-    # its end above, a batch kept. Main moved: it is fitted
+    # its end above. Main moved: it is fitted
     # onto main as it is now and its checks run again there, its tests only when the fitted change is not the one that passed. A check that failed in its landing turn (REFITNO, landturn()): its landing gate and checks run again and deal with it.
     left=''; dec=''; fileup=''
     # Main moved, a check failed in its landing turn, or the contract check refused it: it is fitted again and runs its checks, or goes to a fix session,

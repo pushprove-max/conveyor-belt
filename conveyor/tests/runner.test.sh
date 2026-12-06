@@ -203,8 +203,8 @@ t_runnermainlink() {
 # Main moved the project's map (map.json) since the card's list was made; the project's link "main:map.json" names
 # tests/runner.test.mjs, which no change of the card selects. The card changed tests/other.test.mjs. The card's test step
 # (tests(), as card() runs it) is given the list in <shape>: "card", its list made on the commit before (`base` is that
-# commit), or "batch", its list made on the new HEAD (batchlist(): `base` is HEAD, `from` the commit before).
-rnmain() { # <card|batch>
+# commit), or "from", its list made on the new HEAD (rerunsh(): `base` is HEAD, `from` the commit before).
+rnmain() { # <card|from>
   rnsetup
   local c0 c1 wt=$T/$CASE/cards/c7 b f=''
   c0=$(git -C "$R" rev-parse HEAD) || fail "main's commit could not be read"
@@ -215,12 +215,13 @@ rnmain() { # <card|batch>
   rnrun "git checkout -q --detach $b && echo y >> tests/other.test.mjs && git add -A && p=\$(git diff --cached --binary --no-renames HEAD | git hash-object --stdin) \
     && printf 'change\\t%s\\nbase\\t%s\\ntree\\t%s\\n' \$p $b \$(git write-tree) > $wt.rerun && git checkout -q --detach $c1 && ${f:-:}"
 }
-# Bug it catches (#1597 review): tests() gave listcmd() the list's `base` as the commit last tested on, which for a batch's
-# list is the new HEAD: main's change compared HEAD with itself, and the card's run left out the map's own test.
-t_runnermainbatch() {
-  rnmain batch
+# Bug it catches (#1597 review): tests() gave listcmd() the list's `base` as the commit last tested on, which for a list
+# made on a moved HEAD is the new HEAD: main's change compared HEAD with itself, and the card's run left out the map's
+# own test.
+t_runnermainfrom() {
+  rnmain from
   [ "$(sort "$STUB/got" 2>&1)" = $'one:tests/other.test.mjs\none:tests/runner.test.mjs' ] \
-    || fail "the batch's run, after main changed the map, did not run its file and the map's test (exit $(cat "$T/$CASE/rc")): $(cat "$STUB/got" "$T/$CASE/run.out" 2>&1)"
+    || fail "the run of a list made on a moved HEAD, after main changed the map, did not run its file and the map's test (exit $(cat "$T/$CASE/rc")): $(cat "$STUB/got" "$T/$CASE/run.out" 2>&1)"
 }
 # Bug it catches (#1597 review): a card's own list, made on the commit before, read main's change from the wrong commit.
 t_runnermaincard() {

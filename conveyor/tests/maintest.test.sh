@@ -210,6 +210,7 @@ t_maintestshort() {
 }
 t_maintestserve() {
   maintest_start; tune '.test.main = ". \"$STUB/main-cmd\""'
+  loop control rules nightly=on > /dev/null || fail "control rules nightly=on was refused" # serve runs it only with the rule on (t_maintestnightly)
   # The loop runs it by itself, beside its cards: a card lands while the whole test is still running.
   echo "$GO" > "$STUB/review.1"
   echo 'echo "x$CONVEYOR_TEST_RERUN" >> "$STUB/mains"; while [ -d "$STUB" ]; do [ -e "$STUB/go" ] && break; sleep 0.1; done' > "$STUB/main-cmd"
@@ -221,6 +222,26 @@ t_maintestserve() {
   : > "$STUB/go"
   wait_until '[ "$(rec ".pass != null")" = true ]' 'cat "$STUB/serve.out"' || fail "the loop's whole test did not end with a pass: $(rec .)"
   kill $pid; wait $pid 2>/dev/null; return 0
+}
+# Bug it catches (#2993): `serve` ran the whole test on main for each pack with test.main, with nobody turning it on.
+# maintest() as serve calls it (no argument; a direct call through fx_in, not a serve run): with a control record that
+# has no rules.nightly (seed()'s), it makes no worktree folder, takes no lock, runs no test and writes no record; once
+# `control rules nightly=on` is set, the same call runs on schedule. `main-test` (t_maintest) runs with the rule off.
+t_maintestnightly() {
+  maintest_start; tune '.test.main = ". \"$STUB/main-cmd\""'; echo 'echo "x$CONVEYOR_TEST_RERUN" >> "$STUB/mains"' > "$STUB/main-cmd"
+  [ "$(jq -c '.rules | has("nightly")' "$ST/control.json")" = false ] || fail "the seed record names rules.nightly: $(cat "$ST/control.json")"
+  CONVEYOR_NOW=$T0 fx_in maintest
+  [ "$RC" = 0 ] && [ "$(runs)" = 0 ] && [ ! -e "$T/$CASE/cards/maintest" ] && [ ! -e "$ST/maintest.json" ] && [ ! -e "$ST/maintest.json.lock" ] \
+    || fail "maintest() with no rules.nightly ran or made its worktree: exit $RC, $(runs) runs, $(ls "$T/$CASE/cards" 2>&1), $(cat "$T/$CASE/run.out")"
+  loop control rules nightly=on > /dev/null || fail "control rules nightly=on was refused"
+  [ "$(jq -c .rules.nightly "$ST/control.json")" = true ] || fail "control rules nightly=on did not set rules.nightly: $(cat "$ST/control.json")"
+  CONVEYOR_NOW=$T0 fx_in maintest
+  [ "$RC" = 0 ] && [ "$(runs)" = 1 ] && [ "$(rec .pass)" = "\"$A\"" ] || fail "maintest() with rules.nightly on did not run: exit $RC, $(runs) runs, $(rec .), $(cat "$T/$CASE/run.out")"
+  loop control rules nightly=off > /dev/null && [ "$(jq -c .rules.nightly "$ST/control.json")" = false ] || fail "control rules nightly=off did not set rules.nightly off: $(cat "$ST/control.json")"
+  # Bug: a saved nightly=off (not only a record without the key) must stop the next run: main moved and an hour passed,
+  # so with the rule on this call would run.
+  move "move b" > /dev/null; CONVEYOR_NOW=$((T0 + 3600)) fx_in maintest
+  [ "$RC" = 0 ] && [ "$(runs)" = 1 ] && [ "$(rec .pass)" = "\"$A\"" ] || fail "maintest() ran with rules.nightly saved off: exit $RC, $(runs) runs, $(rec .), $(cat "$T/$CASE/run.out")"
 }
 # A pack with test.mainAt runs the whole test once a day at that time, in place of hourly runs that cost too much: it
 # must not run before the time, nor a second time the same day when main moves again.

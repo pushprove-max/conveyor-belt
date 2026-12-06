@@ -1086,8 +1086,8 @@ step is a group of the Rules tab, with the same name, the rules of that group an
    Step 0 picks a preset or project that sets it.
 3. **Belt & lanes**: Cards at once and Lanes.
 4. **Testing & checks**: Lint check, Run the Test step, Skip Test step at 1 card at once, Run tests in the Test
-   step only, Stop a card's tests at the first failure, Mutation checks, Release suite mode, Test files at once and
-   Release suite runs on.
+   step only, Stop a card's tests at the first failure, Mutation checks, Release suite mode, Test files at once,
+   Release suite runs on and Nightly whole-suite test.
 5. **Landing & push**: Approve visible changes, Auto-push landed cards, Send landed cards to, Merge pull request, Test before a push
    and Batch pushes after combined tests.
 6. **Spend & limits**: Pause at the weekly Claude limit and the dollar limits.
@@ -1385,7 +1385,10 @@ one control, and the value in force is the selected part.
      reads the account's list and does not ask for a box. With no box named, an admin's check also asks the account
      for a box under the tag, which can create one; a member's check does not. A missing tool shows **Set up now**,
      which is off until Conveyor can run `.conveyor/test-machine.sh` from the Board ([Where the suite
-     runs](releases.md#where-the-suite-runs)).
+     runs](releases.md#where-the-suite-runs)). **Nightly whole-suite test** is **Off** by default. When it is
+     **On**, the loop runs the pack's `test.main` on main beside the cards, on the pack's schedule. When it is **Off**,
+     the loop runs none, and the release check (`release-prep`) and **Run full test suite** still run the suite
+     (`conveyor.sh control rules nightly=on|off`; [Configuration](configuration.md#the-control-record)).
 5. **Landing & push**
    - **Approvals & publishing**: **Approve visible changes**, **Auto-push landed cards**, **Send landed cards to** and
      **Merge pull request**.

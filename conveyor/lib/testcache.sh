@@ -152,7 +152,7 @@ reusedrec() { # <worktree> <sec>
   jq -c --argjson b "$b" '$b + ((.kept | objects | select(. != {}) | {why: .}) // {})' "$1.ready" 2>/dev/null || printf '%s\n' "$b"
 }
 # stepwait(): a test step's wait for test slots over all its runs (TEST_STEPWAIT, its test line's slotWait: testrec(),
-# lib/testrun.sh), the growth of TEST_SLOTS (tests()) over the step. Its own run's wait counts though a batch's run or
+# lib/testrun.sh), the growth of TEST_SLOTS (tests()) over the step. Its own run's wait counts though
 # norun() then clears TEST_WAIT, so the running hours (rates(), jq/metrics.jq) leave it out. `start` as the step's timer
 # starts, `end` as it stops; `none` for a step whose time is not its own runs' (an end with no start does the same).
 # TEST_STEPWAITAT: when those waits were, the part of TEST_SLOTSAT (tests()) the step added ("<from>:<to> " each), its

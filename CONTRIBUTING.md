@@ -74,6 +74,16 @@ as the commit's author. To sign off commits you made already, run `git rebase --
 
 A test says why the behaviour matters and fails when it breaks; an existing test is never weakened to pass.
 
+- Tests come in two tiers. The Card Spine, the files of `test.cardSpine` in `.conveyor/project.json`, runs in each
+  card's Test step with the card's own test files, unless the rule Skip the Test step is on; every other test file is
+  the Release Tier, which a release runs whole. A feature card that changes no core path adds no new test by
+  default. A change to a core path (a path or folder in the pack's `pipelineFiles`, or a path whose area rule says it
+  keeps core state, as `.conveyor/rules/records-state.md` does) needs a check that runs the changed code through its
+  real caller. A change with no code a caller can run (test files alone, test files and pages that no test reads, or
+  comments alone in product files) needs no such check. A bug fix outside the core adds one focused case to the
+  Release-Tier file that owns the behaviour, not a Spine file and not a new file. Each Spine file and the shared
+  helpers and fixtures the Spine loads are in `pipelineFiles`, so a change to them needs the owner's approval.
+
 - The test lint (`.conveyor/test-lint.sh`, part of every `bash .conveyor/test-changed.sh` run) fails a test that
   sleeps a set time and then checks, and a full-loop run (`loop run`, `loop serve`, `conveyor.sh run` or
   `conveyor.sh serve`) on a line the change added or changed with no `# loop: <why>` comment on that line or the line

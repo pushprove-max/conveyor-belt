@@ -207,8 +207,9 @@ rerunkeep() { # <worktree> <changes> <tree a> <tree b>
     kc=$(awk -F'\t' 'NR == FNR { s[$0] = 1; next } !($1 in s)' <(printf '%s\n' "$rx") <(printf '%s' "$kc"))
   fi
   # awk alone, not grep: a list with no case line (a run that ended before any test file) is no failure under pipefail.
-  awk -F'\t' -v R="$rd" -v K="$kc" 'BEGIN { n = split(R, x, "\n"); for (i = 1; i <= n; i++) d[x[i]] = 1
-      n = split(K, x, "\n"); for (i = 1; i <= n; i++) { split(x[i], y, "\t"); kf[y[1]] = 1; e[x[i]] = 1 } }
+  # rd and kc, a line each, reach awk through the environment: the awk of macOS refuses a newline in a -v value.
+  RK_R=$rd RK_K=$kc awk -F'\t' 'BEGIN { n = split(ENVIRON["RK_R"], x, "\n"); for (i = 1; i <= n; i++) d[x[i]] = 1
+      n = split(ENVIRON["RK_K"], x, "\n"); for (i = 1; i <= n; i++) { split(x[i], y, "\t"); kf[y[1]] = 1; e[x[i]] = 1 } }
     $1 != "pass" && $1 != "ok" && $1 != "fail" { next }
     { if ($2 in kf) { if (!($1 == "ok" && (($2 "\t" $3) in e))) print } else if (!($2 in d)) print }' "$1.rerun"
 }

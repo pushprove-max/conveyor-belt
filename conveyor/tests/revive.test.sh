@@ -106,15 +106,13 @@ EOF
 # A card of the loop's own whose process a signal ends mid-test, the loop still running. Bugs (#390: two cards ended
 # with nothing anywhere saying why): its blocked line says only that it ended, or the machine or the loop stopped,
 # with no step or signal, and its kept error output says nothing; its test run outlives it in a worktree that is gone.
-# The run is a batch's, its own change set aside (<worktree>.bpatch) and another card's alone in its worktree, as a
-# split does. Bug: the other card's change is kept as its work and its own is lost with its .bpatch.
+# Bug it catches too: the kept patch is not the card's own change.
 t_killedtest() {
   local lp c tp r
   setup "[$(issue 7 2026-01-01)]"; echo "$GO" > "$STUB/review.1"; echo 'echo two >> a.txt' > "$STUB/build"
   # A turn a second, not the pack's 30 s: `turns 2` below waits out two of the loop's waits with the card running.
   tune '.tunables.poll = 1'
-  echo 'git add -A && git diff --cached --binary --no-renames > "$PWD.bpatch" && git rev-parse HEAD > "$PWD.lent" && git reset -q --hard && echo eight > m.txt && git add -A
-    echo $$ > "$STUB/testpid"; exec sleep 600' > "$STUB/test-cmd" # sleep: a test run under way when the card is killed
+  echo 'echo $$ > "$STUB/testpid"; exec sleep 600' > "$STUB/test-cmd" # sleep: a test run under way when the card is killed
   watchturns; ( loop run > "$STUB/run.out" 2>&1 ) & lp=$!
   wait_until '[ -s "$STUB/testpid" ]' || fail "#7's test run did not start: $(cat "$STUB/run.out")"
   tp=$(cat "$STUB/testpid"); turns 2 # the loop has looked under the card since its test run began
@@ -240,28 +238,6 @@ t_retryopenprocs() {
   [ $rc8 != 0 ] && grep -qxF "card $c8: pid $p8" <<<"$out8" || fail "the refusal of #8 did not name its split judge's pid $p8: $out8"
 }
 
-# The same mid-batch: a card testing a batch holds the batch's changes in its worktree (batch(), rebatch()), its own
-# only in <worktree>.bpatch. #7 is stopped running #8's change alone (its own change taken out, as a split does).
-# Bug: its worktree is kept as it stands, #8's change saved as #7's work and #7's own lost with its .bpatch. Its own
-# change, the new file too, is put back and kept, none of #8's, and #7 lands it.
-t_gonebatch() {
-  local ended out c=c20260101T000000-t-7 wt
-  setup "[$(issue 7 2026-01-01)]"; echo "$GO" > "$STUB/review.1"; echo : > "$STUB/build"
-  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the card's process, ended
-  gonecard $c 7 $ended "$(date)" test
-  wt=$T/$CASE/cards/$c
-  git -C "$R" worktree add -q --detach "$wt" && echo two >> "$wt/a.txt" && echo new > "$wt/u.txt" && git -C "$wt" add -A \
-    && git -C "$wt" diff --cached --binary --no-renames > "$wt.bpatch" && git -C "$wt" rev-parse HEAD > "$wt.lent" \
-    && git -C "$wt" reset -q --hard && echo eight > "$wt/m.txt" && git -C "$wt" add -A || fail "no mid-batch worktree for #7"
-  out=$(loop run 2>&1) || fail "the run exited non-zero: $out"
-  grep -qF "card $c had an open record and its process was gone; it is blocked, its work kept, and issue #7 is given back" <<<"$out" \
-    || fail "the run did not take up the card: $out"
-  [ "$(git apply --numstat "$ST/kept/$c/$c.patch" | cut -f3 | sort | tr '\n' ' ')" = "a.txt u.txt " ] \
-    || fail "the kept patch is not the card's own change: $(cat "$ST/kept/$c/$c.patch" 2>&1)"
-  [ "$(st 'select(.step == "landed") | .issue')" = 7 ] && [ "$(git -C "$R" show main:a.txt | tr '\n' ' ')$(git -C "$R" show main:u.txt)" = "one two new" ] \
-    && ! git -C "$R" cat-file -e main:m.txt 2>/dev/null || fail "#7 did not land its own change alone: $(st 'select(.issue == 7) | .step' | tr '\n' ' ') $(git -C "$R" show --stat main)"
-}
-
 # Bug (#1030): `shut <issue>` on a card in its build, its session running (a live record), printed nothing, exited 0
 # and left it running; `shut <card id>` took only an issue-0 card's id. Here #7 and #8 are building (stand-ins for
 # their processes). shut 7 and shut <#8's card id> each end the card's process, block it with its work kept, close it
@@ -302,21 +278,6 @@ t_shutopen() {
   wait $p7 $p8 2>/dev/null; return 0
 }
 
-# Bug (R182): `shut 7` exited 0 when it could not end #7's card: gonewt() left it open (its batch change, the patch
-# .bpatch, cannot be put back: apply --index refuses it), saying so on stdout, and shut took those words for a card it
-# ended. It exits 1, and the card stays open.
-t_shutleft() {
-  local gone out rc c7=c20260101T000000-t-7
-  setup "[$(issue 7 2026-01-01)]"
-  sleep 0 & gone=$!; wait $gone # sleep: a stand-in for #7's process, ended
-  gonecard $c7 7 $gone "$(date)"; wtchange $c7
-  git -C "$T/$CASE/cards/$c7" rev-parse HEAD > "$T/$CASE/cards/$c7.lent" && echo 'not a patch' > "$T/$CASE/cards/$c7.bpatch"
-  out=$(loop shut 7 2>&1); rc=$?
-  [ "$rc" = 1 ] && grep -qF "card $c7 had an open record and its process was gone mid-batch, and its change could not be put back in its worktree; it is left open" <<<"$out" \
-    || fail "shut 7, its card left open as its batch change could not be put back, exited $rc (not 1) or did not say so: $out"
-  [ -z "$(st "select(.card == \"$c7\" and (.step == \"blocked\" or .step == \"closed\"))")" ] || fail "shut 7 ended the card it said was left open: $(st "select(.card == \"$c7\")")"
-}
-
 # Bug (#2557): `shut` of a card in its test step waited for good when git write-tree in its worktree never ended
 # (gonewt()). Here a stub git on PATH sleeps on write-tree, for the card's own process and for shut. shut ends within
 # 120 s, the card blocked with the reason that names git write-tree, its worktree and change still on disk, no patch kept.
@@ -340,40 +301,6 @@ t_shuthungwt() {
   ! kill -0 $p 2>/dev/null || fail "shut 7 left the card's process running"
   wait $p 2>/dev/null; return 0
 }
-
-# Bug (#2557 follow-up): t_shuthungwt hangs write-tree alone, so a gonewt() that put a mid-batch card's change back
-# with a git reset or apply that never ended, or no longer set GONEHUNG to it (endcard() then reads a plain failure
-# and leaves the card open), passed every test. gonewthung <reset|apply>: gonewt() of a card stopped mid-batch, a stub
-# git on PATH hanging on that subcommand alone and WTGITWAIT 1 s, returns 3 with GONEHUNG set to it, names it on
-# stderr, runs no git command after it and keeps the .lent and the .bpatch.
-gonewthung() {
-  local g gs=$T/$CASE/gitstub c=c20260101T000000-t-7 wt
-  setup "[$(issue 7 2026-01-01)]"; wt=$T/$CASE/cards/$c
-  g=$(command -v git) && mkdir -p "$gs" || fail "no git to wrap"
-  # Every git call is the real git but the named subcommand, which never ends; each call's words go to calls, a line each.
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nfor a; do [ "$a" != %q ] || exec sleep 600; done\nexec %q "$@"\n' "$gs/calls" "$1" "$g" > "$gs/git" && chmod +x "$gs/git" # sleep: a git subcommand that hangs
-  git -C "$R" worktree add -q --detach "$wt" && echo two >> "$wt/a.txt" && git -C "$wt" add -A \
-    && git -C "$wt" diff --cached --binary --no-renames > "$wt.bpatch" && git -C "$wt" rev-parse HEAD > "$wt.lent" \
-    && git -C "$wt" reset -q --hard && echo eight > "$wt/m.txt" && git -C "$wt" add -A || fail "no mid-batch worktree for #7"
-  fx_in "PATH=$gs:\$PATH; WTGITWAIT=1; gonewt $c $wt test; echo \"rc=\$? hung=\$GONEHUNG\""
-  grep -qx "rc=3 hung=$1" "$T/$CASE/run.out" \
-    || fail "gonewt $c $wt test, git $1 hung: it did not return 3 with GONEHUNG=$1: $(cat "$T/$CASE/run.out")"
-  grep -qF "git -C $wt $1 " "$T/$CASE/run.out" && grep -qF 'did not end in 1 s; it was stopped' "$T/$CASE/run.out" \
-    || fail "gonewt $c $wt test, git $1 hung: it did not name the git command it stopped: $(cat "$T/$CASE/run.out")"
-  [ -s "$wt.lent" ] && [ -s "$wt.bpatch" ] || fail "gonewt $c $wt test, git $1 hung: it removed the .lent or the .bpatch"
-  # A hung reset runs no apply: the batch's m.txt stays and a.txt has not its change back.
-  [ "$1" != reset ] || { [ -e "$wt/m.txt" ] && ! grep -qx two "$wt/a.txt"; } \
-    || fail "gonewt $c $wt test, git reset hung: a git command ran after it: $(git -C "$wt" status --short)"
-  # Bug: a git command that leaves the files as they were (write-tree) ran after the stopped one and was not seen above.
-  [[ $(tail -n 1 "$gs/calls" 2>/dev/null) == "-C $wt $1 "* ]] \
-    || fail "gonewt $c $wt test, git $1 hung: the last git call was not the hung $1, so a git command ran after it: $(cat "$gs/calls" 2>&1)"
-  # Bug: gonewt() ran the hung reset or apply again after its timeout; the retry timed out too, so it still returned 3
-  # and the last call still named $1, and the checks above passed.
-  [ "$(grep -c "^-C $wt $1 " "$gs/calls" 2>/dev/null)" = 1 ] \
-    || fail "gonewt $c $wt test, git $1 hung: it ran git $1 again after the timeout, not once: $(cat "$gs/calls" 2>&1)"
-}
-t_gonewtreset() { gonewthung reset; }
-t_gonewtapply() { gonewthung apply; }
 
 # Bug (#2557): endcard() waited for good on a killed process that did not leave. Here ps always shows #7's killed
 # process still there (until 90 s, so a wait with no limit fails here, not in the file's time limit). endcard() names it
@@ -489,83 +416,6 @@ t_blockretried() {
     || fail "block, moveout, block of $c: the second block() did not leave the card (exit 2): $RC $(cat "$T/$CASE/run.out")"
   [ -z "$(st "select(.card == \"$c\")")" ] && git -C "$R" apply --check "$ST/kept/$c/$c.patch" \
     || fail "block, moveout, block of $c: a line of the retried card is back in the records, or its kept patch is gone: $(st "select(.card == \"$c\") | [.step, .reason] | @tsv") $(ls -a "$ST/kept/$c" 2>&1)"
-}
-
-# Bug (#1475): the loop and `retry` each ran gonewt() and then block() on the same card stopped mid-batch, gonewt()
-# outside any lock. One block() read the worktree between the other's reset and its apply, saw no change, and
-# removed the worktree and the .bpatch: the card was blocked with its own change lost. gonetwice <first> <second>
-# [<commands run first>]: #7 is stopped running #8's change (as in t_gonebatch), and two real callers of gonewt() and
-# block() (the loop's turnended() or revive(), `retry`'s unstick() and endcard()) end it side by side. The first is held
-# before its reset until the second's block() is about to read the worktree; that one is held there until the reset,
-# so it reads between the reset and the apply; the apply is held until the second's block() has returned. Each wait is
-# 2 s at most. One blocked line is written, and its kept patch is #7's own change. A first caller that stops putting
-# the change back (gonewt()) before block() is not held, so its block() keeps the batch's change and the case fails;
-# each caller is the first of one case.
-gonetwice() {
-  local c=c20260101T000000-t-7 wt
-  setup "[$(issue 7 2026-01-01)]"
-  gonecard $c 7 1 "$(date)" test
-  wt=$T/$CASE/cards/$c
-  git -C "$R" worktree add -q --detach "$wt" && echo two >> "$wt/a.txt" && echo new > "$wt/u.txt" && git -C "$wt" add -A \
-    && git -C "$wt" diff --cached --binary --no-renames > "$wt.bpatch" && git -C "$wt" rev-parse HEAD > "$wt.lent" \
-    && git -C "$wt" reset -q --hard && echo eight > "$wt/m.txt" && git -C "$wt" add -A || fail "no mid-batch worktree for #7"
-  # The batch's run, cut short, passed a.test.sh on the batch's change (batch(), tests()): its output and its log.
-  mkdir -p "$wt.testlog" && printf '== a.test.sh\n-- ok a.test.sh\n' | tee "$wt.test" > "$wt.testlog/1.log" || fail "no batch test log for #7"
-  # waitfor <mark> [<tries>]: polls for the other caller's mark, 2 s at most (or <tries> tenths); with the lock the first
-  # caller never sees a-reads or a-done, so it waits those 2 s out and goes on. Its block() waits for the second's
-  # gonewt() to return (a-gone, 30 s at most): that gonewt() then runs between its gonewt() and block(), with the
-  # worktree and the batch's .testlog still there, where it found no .lent and kept the batch's passes. A first caller
-  # that did not reset (no b-in: it skipped gonewt()) is not held, so its block() reads the batch's change first.
-  # loopturn <card> <issue>: the loop's turn (turnended()) finds the card's process (a stand-in, ended) gone with
-  # no closing line.
-  fx_in "${3:-}"'
-    waitfor() { local i=0; while [ ! -e "$1" ] && [ $((i += 1)) -le "${2:-20}" ]; do sleep 0.1; done; }
-    loopturn() { local d now=""; : & d=$!; wait $d; local -A mine=([$d]="$1 $2") took=() ranon=() kids=(); turnended; }
-    eval "realblock() $(declare -f block | tail -n +2)"; eval "realgonewt() $(declare -f gonewt | tail -n +2)"; eval "realgonegit() $(declare -f gonegit | tail -n +2)"
-    # Each caller marks its gonewt() of the card (<who>-gonewt), then its block() after it (<who>-block).
-    gonewt() { realgonewt "$@"; local r=$?; : > "$STUB/$who-gonewt"; return $r; }
-    # gonewt() runs its git in the worktree through gonegit() (under timeout, which a git() function cannot wrap).
-    ( who=one; gonegit() { case "$1 ${2-}" in
-        "$wt reset") local r; : > "$STUB/b-in"; waitfor "$STUB/a-reads"; realgonegit "$@"; r=$?; : > "$STUB/b-reset"; return $r ;;
-        "$wt apply") waitfor "$STUB/a-done"; realgonegit "$@" ;;
-        *) realgonegit "$@" ;; esac; }
-      block() { [ ! -e "$STUB/one-gonewt" ] || : > "$STUB/one-block"; [ ! -e "$STUB/b-in" ] || waitfor "$STUB/a-gone" 300; realblock "$@"; }
-      '"$1"' ) &
-    ( who=two; git() { [ "$1 ${2-} ${3-} ${4-}" != "-C $wt add -A" ] || { : > "$STUB/a-reads"; waitfor "$STUB/b-reset"; }; command git "$@"; }
-      block() { [ ! -e "$STUB/two-gonewt" ] || : > "$STUB/two-block"; : > "$STUB/a-gone"; realblock "$@"; local r=$?; : > "$STUB/a-done"; return $r; }
-      waitfor "$STUB/b-in"; '"$2"'; : > "$STUB/a-gone"; : > "$STUB/a-done" ) &
-    wait'
-  # Bug caught: a caller that skips recovery (no gonewt() or block() of the card, or block() before gonewt()) leaves
-  # the other to end the card alone, and every check below still passes: each caller must run both, in that order.
-  [ -e "$STUB/one-block" ] && [ -e "$STUB/two-block" ] \
-    || fail "$1 and $2 side by side, $c stopped mid-batch: a caller did not run gonewt() and then block() of it: $(ls "$STUB") $(cat "$T/$CASE/run.out")"
-  [ "$(st "select(.card == \"$c\" and .step == \"blocked\") | .reason" | wc -l)" = 1 ] \
-    || fail "$1 and $2 side by side, $c stopped mid-batch: not one blocked line: $(st "select(.card == \"$c\") | [.step, .reason, .kept] | @tsv") $(cat "$T/$CASE/run.out")"
-  [ "$(git apply --numstat "$ST/kept/$c/$c.patch" 2>/dev/null | cut -f3 | sort | tr '\n' ' ')" = "a.txt u.txt " ] \
-    || fail "$1 and $2 side by side, $c stopped mid-batch with its own change in $c.bpatch: the kept patch is not its own change: $(cat "$ST/kept/$c/$c.patch" 2>&1) $(cat "$T/$CASE/run.out")"
-  # Bug: the caller that waited found no .lent, read the batch's log as the card's own test run and kept its passes
-  # under the card's own change, so the card picked again from its kept work skipped a.test.sh (resumeplan()).
-  ! grep -q $'^pass\t' "$ST/kept/$c/$c.rerun" "$wt.rerun" 2>/dev/null \
-    || fail "$1 and $2 side by side, $c stopped mid-batch with the batch's passing log in $c.testlog: the batch's passes were kept as the card's own: $(cat "$ST/kept/$c/$c.rerun" "$wt.rerun" 2>&1)"
-  # Bug: gonewt() deleted the batch's .testlog, so block() had no test log to keep as the card's evidence.
-  [ -s "$ST/kept/$c/$c.testlog/1.log" ] \
-    || fail "$1 and $2 side by side, $c stopped mid-batch with the batch's log in $c.testlog: the log is not kept: $(ls -R "$ST/kept/$c" 2>&1)"
-}
-# The loop's turn is the first caller, retry the second.
-t_gonetwice() {
-  gonetwice 'loopturn $c 7' 'unstick 7'
-}
-# retry is the first caller, the loop's turn the second.
-t_goneretry() {
-  gonetwice 'unstick 7' 'loopturn $c 7'
-}
-
-# Bug: gonewt() could not make the folder batch in the batch's .testlog (the card volume full), so it deleted the
-# .testlog, and block() had no test log to keep. Here mkdir of that folder fails, so the loop's start (revive()), the
-# first caller, leaves .lent, and retry's gonewt() runs again before block() (gonetwice): the log is kept, and the
-# batch's passes are not kept as the card's own (a second gonewt() that found no .lent read the log as its run).
-t_gonenomark() {
-  gonetwice 'revive ""' 'unstick 7' 'mkdir() { [ "${!#}" != "$CARDS/$c.testlog/batch" ] || return 1; command mkdir "$@"; }'
 }
 
 # Bug (#1457, R113): `retry` of a card whose process was gone killed nothing, so a session it had started, no longer

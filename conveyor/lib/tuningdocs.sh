@@ -56,7 +56,8 @@ tn_codexkey() {
 # <dir>...: 0 when Codex's config.toml marks one of them trusted, as a `[projects."<dir>"]` table (or one in single
 # quotes) with the line `trust_level = "trusted"`. Any other form is read as not trusted.
 tn_codextrust() {
-  LC_ALL=C awk -v d="$(printf '%s\n' "$@")" 'BEGIN { n = split(d, a, "\n"); for (i = 1; i <= n; i++) { w["projects.\"" a[i] "\""]; w["projects.\047" a[i] "\047"] } }
+  # The folders, a line each, reach awk through the environment: the awk of macOS refuses a newline in a -v value.
+  TN_DIRS=$(printf '%s\n' "$@") LC_ALL=C awk 'BEGIN { n = split(ENVIRON["TN_DIRS"], a, "\n"); for (i = 1; i <= n; i++) { w["projects.\"" a[i] "\""]; w["projects.\047" a[i] "\047"] } }
     /^[[:space:]]*\[/ { h = $0; sub(/^[[:space:]]*\[[[:space:]]*/, "", h); sub(/[[:space:]]*\][[:space:]]*(#.*)?$/, "", h); on = (h in w); next }
     on && /^[[:space:]]*trust_level[[:space:]]*=[[:space:]]*("trusted"|\047trusted\047)[[:space:]]*(#.*)?$/ { t = 1; exit }
     END { exit !t }' "$TNX/config.toml" 2> /dev/null

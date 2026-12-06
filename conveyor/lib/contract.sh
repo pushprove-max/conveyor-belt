@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-# The persisted-contract check before a card lands: at the landing gate (contractgate()), after the lint gate, and for a
-# card that waits to land in a batch (contractwait()), after its lint, and on each commit that lands (contractrange(),
-# from landone() in lib/claim.sh). A project's pre-push hook can run this check
+# The persisted-contract check before a card lands: at the landing gate (contractgate()), after the lint gate, and on
+# each commit that lands (contractrange(), from landone() in lib/claim.sh). A project's pre-push hook can run this check
 # (adversarial-review-gate.sh --contract-range <base> <tip>), so a card that fails it could land and then main could
 # not push. Here it runs on the card's own change before that change lands. Then the push checks
-# main's pre-push hook selects for the card's change: at the landing gate (pushgate()), and for a card that waits to
-# land in a batch (pushgatewait()).
+# main's pre-push hook selects for the card's change: at the landing gate (pushgate()), and for a card whose change a
+# session changed in documentation alone (pushgatewait()).
 
 CONTRACTFIX=$'# Persisted-contract check: fix it and nothing else\nThe persisted-contract check (the one the project\'s pre-push hook runs) refused this card\'s change. A change to a persisted-contract writer needs one changed test that names both that writer and a changed reader. Add or change such a test. Do not change the check. Its message:'
 
@@ -36,23 +35,21 @@ contracthook() {
 # answer alone, a card passed on a test an earlier unpushed card changed, and the push that starts after that card was
 # refused; and read from every commit up to <base>, a card was refused from a commit inside a batch, where main never
 # was. An answer that is neither under <base> nor from <base> to <tip> (an older checker that has no --base-only, no
-# remote branch) is <base>: no range leaves out a change of the card that the push checks. <covered>: the commits under
-# <base> that the landing of <tip> lands with it (the cards of its batch before it) whose landed lines the checker will
-# read as reviewed (contractcovered()): it has no record of them yet, so its answer stops at them, though the push,
-# which reads their records, does not (contractbase()). The reviewed landed lines of the card records are passed with
-# them: an older checker that has no <from> cannot move past them from <from>, though the push from <from> does.
+# remote branch) is <base>: no range leaves out a change of the card that the push checks. The reviewed landed lines
+# of the card records are passed to contractbase(): an older checker that has no <from> cannot move past them from
+# <from>, though the push from <from> does.
 # <waived>: the commits of the landing up to <tip> that the owner waived the check for (contractWaived), whose landed
 # lines the push's check will read as waived (conveyor_waived()): the check is given them, so it skips a writer only
 # they change, and still refuses one another commit of the range changes. Bug: a waived card ran no check, so its
 # change landed on an unpushed, unwaived writer it gave a reader, and the push refused that writer.
-contractrange() { # <dir> <base> <tip> [<covered>, one a line] [<waived>, one a line]
+contractrange() { # <dir> <base> <tip> [<waived>, one a line]
   local h rc b ps p ms bs rv wv=()
   CONTRACT_OUT=''
-  mapfile -t wv < <(grep . <<<"${5-}")
+  mapfile -t wv < <(grep . <<<"${4-}")
   h=$(contracthook) || return 0
   [ -f "$h" ] || { CONTRACT_OUT="main's pre-push hook runs the persisted-contract check, and $h is missing"; return 1; }
-  # The commits the push reads as reviewed: <covered>, and each landed line of the card records that is reviewed.
-  rv=${4-}$'\n'$(contractlanded "$STATE")
+  # The commits the push reads as reviewed: each landed line of the card records that is reviewed.
+  rv=$(contractlanded "$STATE")
   b=$(contractbase "$1" "$h" "$2" "$3" "$rv")
   ps=$(git -C "$1" rev-list --ancestry-path "$b..$2" 2>&1) || { CONTRACT_OUT="the commits from $b to $2 cannot be listed: $ps"; return 1; }
   # The commits main has been at (its reflog, and main now when it keeps none) on the path from the answer to <base>.
@@ -104,11 +101,6 @@ contractbase() { # <dir> <checker> <base> <tip> <reviewed, one a line> [<from>]
 # The rule for which landed lines the checker reads as reviewed (jq/reviewed.jq, which conveyor_reviewed() in
 # .claude/hooks/adversarial-review-gate.sh reads too).
 CONTRACTREVIEWED=$(<"$CODE/jq/reviewed.jq")
-# The landed line <json> (landone(), lib/claim.sh) is one the checker reads as reviewed by itself (landreviewed): its
-# follow-ups, filed once it has landed, are on a later filed line that contractlanded() reads.
-contractcovered() { # <json>
-  jq -e "$CONTRACTREVIEWED"'landreviewed' <<<"$1" > /dev/null 2>&1
-}
 # The commits of the landed lines of <records file> that the checker reads as reviewed (reviewedlanded), one a line.
 contractlanded() { # <records file>
   jq -nrR "$CONTRACTREVIEWED"'[inputs | fromjson? | objects] as $l | reviewedlanded($l) | .sha | strings' "$1" 2>/dev/null
@@ -173,10 +165,10 @@ contractwaived() { # <card> <issue> <issue json>
 # covering test, so a change with two such writers names the second only once the first is fixed: that refusal gets its
 # own fix session. A refusal whose BLOCKED line a fix session already had, or a check that could not run: the card
 # blocks with the check's message, 1. A refusal the owner waived (contractwaived()) is on to land, 0, with no fix
-# session: the reason is kept as contractWaived in cwaived (card()'s local, for its own landing) and on its
-# <worktree>.ready (for a batch's), so the check of the commit it lands on (landone(), lib/claim.sh) does not refuse it
-# for its own change, but still does for another commit of the range it lands on, such as an unpushed card's writer
-# its change gives a reader, and its landed line keeps the reason and the mark, which the push's check reads (conveyor_waived() in
+# session: the reason is kept as contractWaived in cwaived (card()'s local, for its own landing), so the check of the
+# commit it lands on (landone(), lib/claim.sh) does not refuse it for its own change, but still does for another
+# commit of the range it lands on, such as an unpushed card's writer its change gives a reader, and its landed line
+# keeps the reason and the mark, which the push's check reads (conveyor_waived() in
 # .claude/hooks/adversarial-review-gate.sh). A waiver that does not read blocks the card, naming its line.
 # shellcheck disable=SC2034 # cwaived is card()'s local, read by cardland() (lib/cardland.sh)
 contractgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <branch>
@@ -186,7 +178,7 @@ contractgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>
   [ $rc != 0 ] || return 0
   [ $rc = 2 ] || { block "$c" "$n" "$wt" "contract: the persisted-contract check could not run, so nothing landed: ${out:0:2000}"; return 1; }
   w=$(contractwaived "$c" "$n" "$4"); case $? in
-    0) cwaived=$w; readyput "$wt" '.extra.contractWaived = $w' --arg w "$w" || readyrm "$wt"
+    0) cwaived=$w
       echo "conveyor: card $c: the persisted-contract check refuses its change, and $OWNER waived it for this card: $w"; return 0 ;;
     1) [ -z "$w" ] || echo "conveyor: card $c: the persisted-contract check refuses its change, and $w" ;;
     2)block "$c" "$n" "$wt" "contract: the owner's waiver of the persisted-contract check does not read, so nothing landed: $w"; return 1 ;;
@@ -253,27 +245,13 @@ pushgatelive() { # <worktree> <action>
 pushgate() { # <card> <issue> <worktree>
   pushgaterun "$1" "$3" || { block "$1" "$2" "$3" "$PUSH_WHY"; return 1; }
 }
-# For a card that waits to land (settle(), lib/claim.sh), with batches on, after contractwait(): a batch lands a card
-# with no turn at its landing gate. 0: its checks and tests run. 1: the push checks failed or could not run: its
-# <worktree>.ready is removed, so no batch takes it (gather()), and at its turn its landing gate (pushgate()) runs them
-# again and blocks it on a failure.
+# For a card whose change a session changed in documentation alone (docstested(), lib/claim.sh). 0: its test pass
+# stands. 1: the push checks failed or could not run: its <worktree>.ready is removed, so it is not ready, and at its
+# turn its landing gate (pushgate()) runs them again and blocks it on a failure.
 pushgatewait() { # <card> <worktree>
   pushgaterun "$1" "$2" && return 0
   readyrm "$2"
-  echo "conveyor: card $1: its push checks failed while it waits, or could not run: it runs no check or test, and its landing gate deals with it at its turn"
+  echo "conveyor: card $1: its push checks failed on its change after a session changed its documentation, or could not run: it is not ready, and its landing gate runs them again and deals with it"
   printf '%s\n' "${PUSH_WHY:0:2000}"
-  return 1
-}
-
-# The check for a card that waits to land (settle(), lib/claim.sh), with batches on, after its lint (lintwait()). 0:
-# its checks and tests run. 1: a refusal, or a check that could not run: its <worktree>.ready is removed, so no batch
-# takes it (gather()) and this check does not run again while it waits; at its turn its landing gate (contractgate)
-# gives it its fix session, or blocks it. This check reads the card's change on its own HEAD: a batch puts it on the
-# commit of the card before it, so landone() (lib/claim.sh) checks each card again on the commit it lands.
-contractwait() { # <card> <worktree>
-  contractrun "$2" && return 0
-  readyrm "$2"
-  echo "conveyor: card $1: the persisted-contract check refused its change while it waits, or could not run: it runs no check or test, and its landing gate deals with it at its turn"
-  printf '%s\n' "${CONTRACT_OUT:0:2000}"
   return 1
 }

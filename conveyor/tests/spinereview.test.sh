@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 60
+# Engine cases (#2998): what the card rules (cardrules()), the card reviewer's prompt (REVIEW, names()) and the build
+# brief's copy of the review's rule (reviewrule(), lib/willcheck.sh) say about a card's tests when the pack sets
+# test.cardSpine (lib/spine.sh), and that they stay as they were when it does not.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# The card rules, the review prompt and the build brief's tests-and-words rule of a card with an empty issue, as files
+# <name>.rules, <name>.review and <name>.brief, the brief's pointer to the Spine text (SPINEBRIEF) as pointer, and the
+# build brief's section `# What the review will check` (willcheck()) of the issue SPINEISSUE as <name>.wc.
+spineprompts() { # <name>
+  SPINEISSUE=$SPINEISSUE fx_in 'd=$T/$CASE; export CONVEYOR_NOW=1782777600
+    cardrules "{\"title\": \"t\", \"body\": \"\"}" > "$d/'"$1"'.rules" && printf "%s\n" "$REVIEW" > "$d/'"$1"'.review" \
+    && reviewrule "tests and words:" > "$d/'"$1"'.brief" && printf "%s\n" "$SPINEBRIEF" > "$d/pointer" && willcheck c1-7 "$SPINEISSUE" > "$d/'"$1"'.wc"'
+  [ "$RC" = 0 ] || fail "the card rules, the review prompt or the briefs could not be made ($1): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: with test.cardSpine set, the reviewer still flagged every changed behaviour with no new test (so
+# feature cards grew tests the Spine already covers); or the builder's rules, the review prompt and the build brief's
+# `# What the review will check` said different things; or the text dropped the real-caller bar on core paths, made a
+# core path depend on the issue naming it, listed a test-hygiene area glob as core, dropped the bug card's failing case
+# (for a heals batch card too), asked a failing case or a real-caller check of a change the bug-card check skips (test
+# files with pages no test reads, comments alone on a core path), or copied the whole text into the brief, where it
+# pushed out the review's findings. With the Spine unset or [], the
+# prompts changed at all, so projects without a Spine lost their behaviour-test review.
+t_spinereview() {
+  local d f m s SPINEISSUE
+  setup "[]"
+  d=$T/$CASE
+  # An issue that names lib/a.sh, with a Done-when item of each kind (so the brief holds the tests-and-words rule), and
+  # 5 findings the judge accepted on that file a day before CONVEYOR_NOW, each of the usual length of a review finding.
+  SPINEISSUE=$(issue 7 2026-01-01 | jq -c '.body = "Fix `lib/a.sh`.\n\n## Done when\n- A test runs the fix\n- The docs page says it\n- The run keeps the state"')
+  jq -cn 'range(5) as $i | {card: "c\($i)", issue: 7, step: "review", time: (1782777600 - 86400 | todate), result: "NO-GO",
+    judge: {accepted: [{n: 1, finding: "[P2] lib/a.sh:\($i) Finding \($i) \("word " * 30)", reason: "real", cost: "none"}]}}' >> "$ST/cards.jsonl" \
+    || fail "the review records could not be written"
+  # The area glob maps only a test-hygiene rule: a Spine text that listed it made every test file a core path.
+  tune '.pipelineFiles = ["engine/core.sh"] | .areas = {"*.test.sh": "rules/test-hygiene.md"}'
+  spineprompts off
+  tune '.test.cardSpine = []'
+  spineprompts empty
+  tune '.test.cardSpine = ["s1.test.sh"]'
+  spineprompts on
+  for f in rules review brief; do
+    cmp -s "$d/off.$f" "$d/empty.$f" || fail "test.cardSpine [] changed the $f, as if a Spine were set: $(diff "$d/off.$f" "$d/empty.$f" | head -5)"
+    ! grep -qF 'test.cardSpine' "$d/off.$f" || fail "with no Spine the $f names test.cardSpine: $(grep -nF 'test.cardSpine' "$d/off.$f")"
+  done
+  ! grep -qF '<spine>' "$d/off.review" || fail "with no Spine the review prompt keeps its <spine> place"
+  grep -qF 'a changed behaviour with no test' "$d/off.review" || fail "with no Spine a changed behaviour with no test is no longer a finding"
+  # Both cases compared: the Spine adds its one text and changes nothing else of the rules, the review or the brief.
+  s=$(tail -c +"$(($(wc -c < "$d/off.rules") + 3))" "$d/on.rules")
+  [ "$(head -c "$(wc -c < "$d/off.rules")" "$d/on.rules")" = "$(cat "$d/off.rules")" ] && [ -n "$s" ] \
+    || fail "the Spine changed the card rules other than adding its text: $(diff "$d/off.rules" "$d/on.rules" | head -8)"
+  [ "$(cat "$d/on.review")" = "$(m=$(cat "$d/off.review"); printf '%s' "${m/'it is one only when you show an input the change gets wrong.'/"it is one only when you show an input the change gets wrong. $s"}")" ] \
+    || fail "the review prompt does not end its tests-and-words bullet with the card rules' Spine text, or changed more: $(diff "$d/off.review" "$d/on.review" | head -8)"
+  # The brief points to the Spine text in its card rules, not a copy: a copy pushed the review's findings out of it.
+  [ "$(cat "$d/on.brief")" = "$(cat "$d/off.brief") $(cat "$d/pointer")" ] \
+    || fail "the build brief's rule for the review does not end with the short pointer to the Spine text, or changed more: $(cat "$d/on.brief")"
+  # The equality above passes with any SPINEBRIEF; this runs the harm itself: Spine words too long for willcheck()'s
+  # room (WILLCHECK_MAX) drop the review's findings from the brief, so with the Spine set it lists fewer than all 5.
+  [ "$(grep -c '^- lib/a.sh:' "$d/off.wc")" = 5 ] && [ "$(grep '^- lib/a.sh:' "$d/on.wc")" = "$(grep '^- lib/a.sh:' "$d/off.wc")" ] \
+    || fail "with test.cardSpine set the build brief's section does not list the 5 review findings it lists with no Spine: $(cat "$d/on.wc") @@ $(cat "$d/off.wc")"
+  for m in 'A card that is not a bug and changes no core path needs no new test, and a missing test on it is not a finding' \
+    'or a file under one (engine/core.sh), or a path that a glob of `areas` in `.conveyor/project.json` maps to an area rule file that says the path keeps core state or an invariant: read that file, whether or not the issue names the path' \
+    'A change to a core path needs an executable check that runs the changed code through its real caller, and one with none is a finding' \
+    "that fails on main's code for the reason the issue names and passes with the fix; a bug card with none is a finding, a heals batch card too" \
+    'A change with no code a caller can run, as the bug-card check finds it (a change to test files alone, to test files and pages that no test reads, or to comments alone in product files), needs neither an executable check nor a failing case' \
+    'Only the follow-up of a finding marked `[cleanup]` needs no test that must fail'; do
+    grep -qF -- "$m" <<<"$s" || fail "the Spine text lacks: $m"
+  done
+  ! grep -qF '*.test.sh' <<<"$s" || fail "the Spine text lists the test-hygiene area glob *.test.sh as a core path"
+}

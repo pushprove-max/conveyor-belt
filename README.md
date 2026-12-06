@@ -364,6 +364,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 
 [Which tests a card runs](docs/configuration.md#which-tests-a-card-runs) · [Tests](docs/cards.md#tests) · [Tests page](docs/board.md#tests-page)
 
+- **Two-tier Card Spine.** List a small, fast set of core test files in `test.cardSpine` and in `pipelineFiles`. Each card runs them and its own test files. Put each other bug test in the Release-Tier file of its behaviour, which every release runs. The nightly whole-suite test (`rules.nightly`) stays off unless you turn it on ([The recommended two-tier setup](docs/configuration.md#the-recommended-two-tier-setup)).
 - **Test map.** Setup detects test files and inline tests and maps them to source files. Cards run only matching tests and reuse passing pre-review runs.
 - **Bug reproduction check.** Bug cards run new tests on main without the fix first to prove they fail.
 - **Flaky test tracking.** Conveyor files flaky-test issues and skips known flakes on cards while full suites still run them.
@@ -371,7 +372,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 - **Reruns and test fixes.** Failed tests rerun once before fixing, and a card retried after a test failure resumes at Test when its kept work still applies to main.
 - **Timing and edit audit.** Track CPU and clock time against each file's median and flag edits that weaken tests.
 - **Test analysis and fixes.** On the Tests page, judge health, explain slowdowns, debug across models, run mutation checks, or file fix cards.
-- **Auto-filing test rules.** Automatically file rate-limited issues for slow, waiting, flaky, or failing tests while skipping slow-on-purpose files.
+- **Auto-filing test rules.** When you turn them on, file rate-limited issues for slow, waiting, flaky, or failing tests while skipping slow-on-purpose files. Setup leaves them off.
 - **Shared test slots.** Projects share one CPU-pinned slot pool with push priority, temp limits, and load-scaled timeouts.
 - **Test controls.** Fail fast on cards, run tests only in the Test step, skip Test, or test linked files before pushing.
 - **Live test progress.** Optional reporters for `node:test`, pytest, Vitest, and Jest stream live test counts.
@@ -512,7 +513,7 @@ Runs project setup and configures the Foreman session settings in the main check
 /conveyor-belt:setup --survey
 ```
 
-Asks whether to run a test-speed survey that measures every test file alone.
+Asks whether to run a test-speed survey that measures every test file alone. Without `--survey`, setup files no survey.
 
 ```
 /conveyor-belt:foreman

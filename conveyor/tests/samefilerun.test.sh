@@ -9,8 +9,7 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# The three cases below but t_samepastshared, which calls the engine's functions on a landing like t_samepastrun's, run cards
-# through the real loop (loop run): the direct checks in samefile.test.sh and
+# The three cases below run cards through the real loop (loop run): the direct checks in samefile.test.sh and
 # sameoff.test.sh show claim(), settle(), land() and urgent() each on its own, but only card() and run() join them (a
 # fix round to the next claim, a pass at the landing step to another review, a wait on the belt to the pick past the
 # cap), and only a run shows that join.
@@ -52,9 +51,9 @@ t_samefixclaim() {
 # at the end of the test file a.test.sh. The weekly limit reading #7 asks for at its landing step, outside the lock and
 # before land(), is the hook: there #8, first in the order list, claims a.test.sh with the engine's claim() and lands
 # its own case at the end. The two additions conflict in a three-way merge, so claim() finds that they do not apply
-# together (together(), on #7's claimed change) and #8 goes past #7; yet they are compatible: the landing fit merges
-# the test file keeping both sides (unionfit()). land() then lands nothing, and #7 is fitted onto #8's commit and
-# reviewed again there before it lands.
+# together (together(), on #7's claimed change) and #8 goes past #7. land() then lands nothing, and #7 is fitted onto
+# #8's commit by the fitting session (the conflict in a test file goes there as any other: issue 2994) and reviewed
+# again there before it lands.
 t_samepastrun() {
   setup "[$(issue 7 2026-01-01)]"; for i in 1 2; do echo "$GO" > "$STUB/review.$i"; done
   echo case1 > "$R/a.test.sh"; git -C "$R" add a.test.sh; git -C "$R" commit -qm "a test file"; m0=$(git -C "$R" rev-parse main)
@@ -80,29 +79,11 @@ EOF
   [ "$(st 'select(.step == "landed") | .issue' | tr '\n' ' ')" = "8 7 " ] && [ "$(tr '\n' ' ' < "$R/a.test.sh")" = "case1 case8 case7 " ] \
     || fail "#7 did not land on #8's change: $(st '"\(.issue) \(.step) \(.result) \(.reason)"' | tr '\n' ,)"
   # The pass path, not the rebuild: a land() that tried the fit before reading the pass would meet the conflict and
-  # rebuild #7 on #8's tip, a second session that appends case7 again and ends the same way as the lines above.
-  [ "$(wc -l < "$STUB/sessions")" = 1 ] && [ -z "$(st 'select(.issue == 7 and (.step == "rebase" or .of == "rebase")) | .step')" ] \
+  # rebuild #7 on #8's tip, a third session that appends case7 again and ends the same way as the lines above. The
+  # two sessions are #7's build and the fit (step fix).
+  [ "$(wc -l < "$STUB/sessions")" = 2 ] && [ -z "$(st 'select(.issue == 7 and (.step == "rebase" or .of == "rebase")) | .step')" ] \
+    && [ "$(st 'select(.issue == 7 and .step == "fix") | .result')" = ok ] \
     || fail "#7 was rebuilt in place of being fitted onto #8's commit as passed: $(cat "$STUB/sessions") $(st '"\(.issue) \(.step) \(.of // "")"' | tr '\n' ,)"
-}
-
-# What card() reads of #7 at its landing, once fitted onto #8's commit: #7's tests passed on m0 (tested()); #8 lands
-# its case at the end of a.test.sh. settle() fits #7 onto #8's commit with the union merge and no session. Bug it
-# catches: a card whose tests ran before #8 landed its case in the same test file landed on that pass, so a.test.sh
-# never ran with both cases: the merged change is not the one that passed (testedhere() fails), so it is tested again.
-t_samepastshared() {
-  setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo case7 >> a.test.sh' a.test.sh case1
-  echo '{"issue":7}' > "$FXWT.ready"
-  fx_in 'tested "$FXWT"'; [ "$RC" = 0 ] || fail "#7's pass could not be recorded: $(cat "$T/$CASE/run.out")"
-  echo case8 >> "$R/a.test.sh"; git -C "$R" commit -qam "title 8 (#8)" || fail "#8 could not land"
-  fx_in 'cd "$R" || exit 9; caught="" waitsec=0 behind="[]" parsecheck=""
-    session() { echo session >> "$STUB/sessions"; return 1; }
-    settle c7 7 "$FXWT" "Build the issue." land "$(issue 7 2026-01-01)"; echo "settle: $?"
-    if testedhere "$FXWT"; then echo "testedhere: 0"; else echo "testedhere: 1"; fi'
-  [ ! -e "$STUB/sessions" ] && [ "$(git -C "$FXWT" rev-parse HEAD)" = "$(git -C "$R" rev-parse main)" ] \
-    && [ "$(tr '\n' ' ' < "$FXWT/a.test.sh")" = "case1 case8 case7 " ] \
-    || fail "#7 was not fitted onto #8's commit keeping both cases, with no session: $(cat "$T/$CASE/run.out")"
-  [ "$(tail -n 1 "$T/$CASE/run.out")" = "testedhere: 1" ] \
-    || fail "card() would land #7 on its pass from before #8's case: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: the turn's pick past the cap (run(): urgent(), then `pick retried` with ONLY) did not take a card

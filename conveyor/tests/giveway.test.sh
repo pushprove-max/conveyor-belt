@@ -33,14 +33,6 @@ gweng() {
     for l in $(sed -n 's|^\. "\$HERE/lib/\([a-z]*\)\.sh" .*|\1|p' "$SRC/commands/run.sh"); do . "$HERE/lib/$l.sh" || exit 1; done
     names && cd "$R" && "$@" )
 }
-# A change of #8 that applies only on #7's (line 1 seven): #8 stacked on #7 (stackto()), its worktree on main plus #7's
-# change and its own change after it, red there (stackred). On main alone #8 is not ready (ready()).
-gwstack8() {
-  gwchg 7 1s/.*/seven/
-  (cd "$CARDS/c8-8" && sed -i 1s/.*/seven/ a.txt && git commit -qam "main plus #7's change" && sed -i 1s/.*/seven-eight/ a.txt && git add -A)
-  jq -cn --arg b "$(git -C "$CARDS/c8-8" rev-parse HEAD)" '{on: "c7-7", base: $b, id: "x", restacks: 0}' > "$CARDS/c8-8.stack"
-  echo '{"issue":8,"stackred":true}' > "$CARDS/c8-8.ready"
-}
 # Main gets b.txt, a file no card touches, as another card's landing in other files moves it.
 gwmainb() { echo flag > "$R/b.txt" && git -C "$R" add b.txt && git -C "$R" commit -qm "main adds b.txt"; }
 # watch() as a fix session of card <n> runs under it, its live record copied to $STUB/live once watch() has taken up
@@ -229,45 +221,31 @@ t_heldtestpass() { heldpass test; }
 # Main moved after the card's tests ended, before its landing.
 t_heldlandpass() { heldpass land; }
 
-# Bug (R77): #8, stacked on #7 (its worktree on main plus #7's change), passed its tests there; #7 then failed its own
-# and holds nothing, so settle() fits #8 onto main alone, where its patch (line 10) applies as it is. Its pass on the
-# stack's base still counted as its own there (testedhere()), so card() ran no test and #8 landed untested on main
-# alone. Its tests now run again before it lands.
-t_stackbasepass() {
-  local rc
-  gwcards 7 8; gwchg 7 1s/.*/seven/
-  (cd "$CARDS/c8-8" && sed -i 1s/.*/seven/ a.txt && git commit -qam "main plus #7's change" && sed -i 10s/.*/eight/ a.txt && git add -A) || fail "#8's change on the stack's base"
-  jq -cn --arg b "$(git -C "$CARDS/c8-8" rev-parse HEAD)" '{on: "c7-7", base: $b, id: "x", restacks: 0}' > "$CARDS/c8-8.stack"
-  echo '{"issue":8}' > "$CARDS/c8-8.ready"; gweng tested "$CARDS/c8-8"
-  gweng testedhere "$CARDS/c8-8" || fail "#8's pass on the stack's base was not recorded: $(cat "$CARDS/c8-8.ready")"
-  gweng settle c8-8 8 "$CARDS/c8-8" '' land '{}'; rc=$?
-  [ $rc = 0 ] && [ "$(git -C "$CARDS/c8-8" rev-parse HEAD)" = "$(git -C "$R" rev-parse main)" ] && [ "$(git -C "$CARDS/c8-8" show :a.txt | sed -n '1p;10p' | paste -sd' ')" = '1 eight' ] \
-    || fail "settle() did not fit #8 alone onto main: exit $rc, $(git -C "$CARDS/c8-8" show :a.txt | sed -n '1p;10p' | paste -sd' ')"
-  ! gweng testedhere "$CARDS/c8-8" || fail "#8, moved off its stack's base onto main, kept the pass it had with #7's change, so it lands untested: $(cat "$CARDS/c8-8.ready")"
-}
-
 # No card is passed forever: #7, whose claim has given way 3 times already, keeps its turn through its rebase (as
-# before give-ways) while #8 waits on it.
+# before give-ways), and through the fix of its failed tests too, while #8 waits on it. Bug it catches: a give-way for
+# a fix round still went past the cap, as it did while a card could be stacked on #7.
 t_givewaykeep() {
   gwcards 7 8; gwchg 7 8s/.*/seven-8/; gwchg 8 '1s/.*/eight/;8s/.*/eight-8/'
   gwclaim 7 '"held":true,"gave":3'; gwclaim 8 '"held":false,"passed":false'
   ! gweng giveway c7-7 "$CARDS/c7-7" && [ "$(gwc 7 '[.held, .away, .gave]')" = '[true,null,3]' ] \
     || fail "#7, passed 3 times, did not keep its claim through its rebase: $(cat "$CARDS/c7-7.claim")"
+  ! gweng giveway c7-7 "$CARDS/c7-7" fixing && [ "$(gwc 7 '[.held, .away, .gave]')" = '[true,null,3]' ] \
+    || fail "#7, passed 3 times, did not keep its claim through the fix of its failed tests: $(cat "$CARDS/c7-7.claim")"
   w=$(gweng claim c8-8 "$CARDS/c8-8" $$) && [ "$(jq -r .on <<<"$w")" = c7-7 ] && [ "$(gwc 8 .held)" = false ] \
     || fail "#8 did not wait on #7, which kept its turn: $w $(cat "$CARDS/c8-8.claim")"
 }
 
 # Bug: a card ready to land waited on a holder through the fix of the holder's failed tests (an hour of fix, review and
 # tests). The owner: "why are other cards waiting for it? can't they go in front". #7 holds a.txt and its tests fail
-# while #8, stacked on it and red there (gwstack8), waits: #7 gives way for the fix (fixing), #8 goes past it (on main
-# alone it is not ready: only a give-way for a fix lets a stacked card go on), and #7's claim, its live record
-# (watch()) and the Board (the snapshot's gaveWay and gaveWayFixing) name #8.
+# while #8, its change clashing with #7's on line 8, waits: #7 gives way for the fix (fixing), #8 then claims a.txt,
+# and #7's claim, its live record (watch()) and the Board (the snapshot's gaveWay and gaveWayFixing) name #8.
 t_givewayfix() {
-  gwcards 7 8; gwstack8; gwclaim 7 '"held":true,"gave":0'; gwclaim 8 '"held":false,"passed":false'
+  gwcards 7 8; gwchg 7 8s/.*/seven-8/; gwchg 8 '1s/.*/eight/;8s/.*/eight-8/'
+  gwclaim 7 '"held":true,"gave":0'; gwclaim 8 '"held":false,"passed":false'
   gweng giveway c7-7 "$CARDS/c7-7" fixing && [ "$(gwc 7 '[.held, .away, .gave, .for, .fixing]')" = '[false,true,1,["c8-8"],true]' ] \
     || fail "#7 did not give way to #8 for the fix of its failed tests: $(cat "$CARDS/c7-7.claim")"
   w=$(gweng claim c8-8 "$CARDS/c8-8" $$) && [ -z "$w" ] && [ "$(gwc 8 .held)" = true ] \
-    || fail "#8, stacked on #7 and red there, waited on #7 away for the fix of its tests: $w $(cat "$CARDS/c8-8.claim")"
+    || fail "#8 waited on #7 away for the fix of its tests: $w $(cat "$CARDS/c8-8.claim")"
   [ "$(gwc 7 .to)" = 8 ] || fail "#7's claim does not name #8, which went in front: $(cat "$CARDS/c7-7.claim")"
   gwlive 7; [ "$(jq -c '[.step, .gaveWay]' "$STUB/live" 2>/dev/null)" = '["fix",8]' ] || fail "#7's live record does not name #8: $(cat "$STUB/live" 2>/dev/null)"
   # The file's one whole snapshot (about 2 s): #7, given way, and #8, which did not, show how snapshot() reads aways().
@@ -328,8 +306,7 @@ t_givewaypast() {
   echo "{\"pid\":$$,\"paths\":[\"a.txt\"],\"held\":false,\"away\":true,\"gave\":1,\"for\":[],\"to\":null}" > "$CARDS/c7-7.claim"
   echo "{\"pid\":$$,\"paths\":[\"a.txt\"],\"held\":false,\"passed\":false}" > "$CARDS/c8-8.claim"
   # claim() and ready() as the engine has them, and what they call, run from main's checkout.
-  eval "$(sed -n '/^claim() {/,/^}/p; /^claimline() {/,/^}/p; /^readyrows() {/,/^}/p; /^together() {/,/^}/p; /^ready() {/,/^}/p; /^fits() {/,/^}/p; /^merge3() {/,/^}/p; /^cardpatch() {/p; /^testedhere() {/p; /^readysince() {/,/^}/p; /^turnq() {/,/^}/p' "$SRC/lib/claim.sh")"
-  packget() { printf -v "$2" 1; } # for turnq(): the test pack's landBatch, batches off
+  eval "$(sed -n '/^claim() {/,/^}/p; /^claimline() {/,/^}/p; /^readyrows() {/,/^}/p; /^together() {/,/^}/p; /^ready() {/,/^}/p; /^fits() {/,/^}/p; /^merge3() {/,/^}/p; /^cardpatch() {/p; /^testedhere() {/p; /^readysince() {/,/^}/p' "$SRC/lib/claim.sh")"
   # The card records are read through the state helper (state.py), as the engine reads them.
   eval "$(sed -n '/^PYMOD=/,/^import runpy/p; /^stdbrpc() {/,/^}/p; /^declare -A ASKED_K/p; /^stdb() {/,/^}/p' "$SRC/lib/records.sh")"
   # shellcheck disable=SC2034 # CODE is read by stdb(), for the folder state.py is in
@@ -342,118 +319,4 @@ t_givewaypast() {
   git -C "$CARDS/c8-8" reset -q --hard main; sed -i 2s/2/eight/ "$CARDS/c8-8/a.txt"; git -C "$CARDS/c8-8" add -A
   w=$(cd "$R" && STATE=$ST/cards.jsonl BRANCH=main claim c9-9 "$CARDS/c9-9" $$) || fail "claim failed"
   [ "$(jq -r .on <<<"$w")" = c8-8 ] || fail "#9 did not wait for #8, older and ready: $w"
-}
-
-# Stacking is bounded (stackto()): a card stacked on a holder whose change kept changing would be ported and reviewed
-# again each time. #8 waits on #7: it is stacked onto main plus #7's kept change; with that change the same, not
-# again; changed, once more (restacks 1); changed again, not: #8 waits, as before stacking. Bug it catches too: a card
-# whose issue says `Depends on: #7` was stacked; it only waits. Bug it catches too (a ready card lands first, the
-# owner, 2026-11-18): #8 was stacked on #7 while #7's tests had not passed, so #8, tested on #7's change, waited for
-# them; it waits running its own on main instead, and goes past #7 once they pass (claim()).
-t_stackonce() {
-  setup '[]'; seq 20 > "$R/a.txt"; git -C "$R" commit -qam "a longer a.txt"
-  CARDS=$T/$CASE/cards; mkdir -p "$CARDS"; git -C "$R" worktree add -q "$CARDS/c7-7" -b card-7 main
-  # stackto() as the engine has it, and what it calls; the pack's landBatch at its default. #7's tests passed
-  # (readysince(), which t_readyclaim runs) but where named.
-  eval "$(sed -n '/^stackto() {/,/^}/p; /^merge3() {/,/^}/p' "$SRC/lib/claim.sh")"
-  # shellcheck disable=SC2034 # read by stackto()
-  local BRANCH=main b
-  eval "$(sed -n '/^DEPS=/,/unique;'"'"'$/p' "$SRC/lib/prompts.sh")"
-  packget() { printf -v "$2" 8; }
-  readysince() { [ ! -e "$STUB/untested" ] && echo 1; }
-  st8() { (cd "$R" && stackto c8-8 "$CARDS/c8-8" '{"on":"c7-7","paths":["a.txt"]}' "${1:-{\}}"); } # [#8's issue json]
-  keep7() { sed -i "$1s/.*/seven/" "$CARDS/c7-7/a.txt"; git -C "$CARDS/c7-7" diff > "$CARDS/c7-7.cpatch"; } # <a line #7 changes too>
-  keep7 1
-  : > "$STUB/untested"
-  ! st8 >/dev/null && [ ! -e "$CARDS/c8-8.stack" ] || fail "#8 was stacked on #7, whose tests have not passed"
-  rm -f "$STUB/untested"
-  b=$(st8) && [ "$(git -C "$R" show "$b:a.txt" | head -n 1)" = seven ] && [ "$(git -C "$R" rev-parse "$b^")" = "$(git -C "$R" rev-parse main)" ] \
-    && [ "$(jq -c '[.on, .restacks, .base]' "$CARDS/c8-8.stack")" = "[\"c7-7\",0,\"$b\"]" ] || fail "#8 was not stacked onto main plus #7's change: $b $(cat "$CARDS/c8-8.stack")"
-  ! st8 >/dev/null || fail "#8 was stacked again on #7's change as it was"
-  keep7 2
-  b=$(st8) && [ "$(git -C "$R" show "$b:a.txt" | sed -n 2p)" = seven ] && [ "$(jq -c .restacks "$CARDS/c8-8.stack")" = 1 ] \
-    || fail "#8 was not stacked once more on #7's changed change: $b $(cat "$CARDS/c8-8.stack")"
-  keep7 3
-  ! st8 >/dev/null || fail "#8 was stacked a third time: it should wait"
-  rm -f "$CARDS/c8-8.stack"
-  ! st8 '{"body":"Fix it.\nDepends on: #7"}' >/dev/null && [ ! -e "$CARDS/c8-8.stack" ] || fail "#8, whose issue depends on #7, was stacked on it"
-}
-
-# A card stacked on a holder lands after it. Bug: the holder, claiming again, waited on the card stacked on it, an
-# older waiting card whose change fits main, and the stacked card then left its stack to land first (a session and a
-# review for nothing). #8, picked first, is stacked on #7 (its worktree on main plus #7's change, its own change on line
-# 10, no kept change, so it overlaps #7): #7's claim does not wait on it; on another base, #8 is an older card that
-# waits, ready, and #7 waits for it, as before. #7, having given way 3 times, gives way once more for a test fix while
-# #8 is stacked on it, so #8 goes on; with no card stacked on it, it keeps its claim.
-t_stackfirst() {
-  setup '[]'; seq 20 > "$R/a.txt"; git -C "$R" commit -qam "a longer a.txt"
-  CARDS=$T/$CASE/cards; mkdir -p "$CARDS"
-  for n in 8 7; do
-    git -C "$R" worktree add -q "$CARDS/c$n-$n" -b "card-$n" main
-    echo "{\"card\":\"c$n-$n\",\"issue\":$n,\"step\":\"picked\"}" >> "$ST/cards.jsonl"
-  done
-  sed -i 1s/1/seven/ "$CARDS/c7-7/a.txt"; git -C "$CARDS/c7-7" add -A
-  sed -i 1s/1/seven/ "$CARDS/c8-8/a.txt"; git -C "$CARDS/c8-8" commit -qam "main plus #7's change"
-  sed -i 10s/10/eight/ "$CARDS/c8-8/a.txt"; git -C "$CARDS/c8-8" add -A
-  echo "{\"pid\":$$,\"paths\":[\"a.txt\"],\"held\":false,\"passed\":false}" > "$CARDS/c8-8.claim"
-  jq -cn --arg b "$(git -C "$CARDS/c8-8" rev-parse HEAD)" '{on: "c7-7", base: $b, id: "x", restacks: 0}' > "$CARDS/c8-8.stack"
-  # claim(), giveway() and what they call, as the engine has them, run from main's checkout.
-  eval "$(sed -n '/^claim() {/,/^}/p; /^claimline() {/,/^}/p; /^readyrows() {/,/^}/p; /^giveway() {/,/^}/p; /^together() {/,/^}/p; /^ready() {/,/^}/p; /^fits() {/,/^}/p; /^merge3() {/,/^}/p; /^cardpatch() {/p; /^testedhere() {/p; /^readysince() {/,/^}/p; /^turnq() {/,/^}/p' "$SRC/lib/claim.sh")"
-  packget() { printf -v "$2" 1; } # for turnq(): the test pack's landBatch, batches off
-  eval "$(sed -n '/^PYMOD=/,/^import runpy/p; /^stdbrpc() {/,/^}/p; /^declare -A ASKED_K/p; /^stdb() {/,/^}/p' "$SRC/lib/records.sh")"
-  # shellcheck disable=SC2034 # CODE is read by stdb(), for the folder state.py is in
-  local HERE=$SRC CODE=$SRC GIVEWAY=3
-  ctl() { cat "$ST/control.json"; }
-  w=$(cd "$R" && STATE=$ST/cards.jsonl BRANCH=main claim c7-7 "$CARDS/c7-7" $$) || fail "claim failed"
-  [ -z "$w" ] && [ "$(jq -c .held "$CARDS/c7-7.claim")" = true ] || fail "#7 waited on #8, stacked on it: $w $(cat "$CARDS/c7-7.claim")"
-  jq -c '.base = "another"' "$CARDS/c8-8.stack" > "$CARDS/c8-8.stack.new" && mv "$CARDS/c8-8.stack.new" "$CARDS/c8-8.stack"
-  w=$(cd "$R" && STATE=$ST/cards.jsonl BRANCH=main claim c7-7 "$CARDS/c7-7" $$) || fail "claim failed"
-  [ "$(jq -r .on <<<"$w")" = c8-8 ] || fail "#7 did not wait on #8, older and ready, no longer on its stack: $w"
-  jq -c '.held = true | .gave = 3' "$CARDS/c7-7.claim" > "$CARDS/c7-7.claim.new" && mv "$CARDS/c7-7.claim.new" "$CARDS/c7-7.claim"
-  (giveway c7-7 "$CARDS/c7-7" fixing) && [ "$(jq -c '[.held, .away, .fixing, .gave]' "$CARDS/c7-7.claim")" = '[false,true,true,4]' ] \
-    || fail "#7, given way 3 times, did not give way for its test fix with #8 stacked on it: $(cat "$CARDS/c7-7.claim")"
-  jq -c '.held = true | .gave = 3' "$CARDS/c7-7.claim" > "$CARDS/c7-7.claim.new" && mv "$CARDS/c7-7.claim.new" "$CARDS/c7-7.claim"; rm -f "$CARDS/c8-8.stack"
-  ! (giveway c7-7 "$CARDS/c7-7" fixing) && [ "$(jq -c .held "$CARDS/c7-7.claim")" = true ] || fail "#7, given way 3 times, gave way with no card stacked on it"
-}
-
-# A stacked card that passed its tests goes on when its holder goes to any fix round (the owner, 2026-11-17), not only
-# a test fix. Bug: #8, stacked on #7 (its change on line 2, next to #7's, so it fits only on #7's) and tested there,
-# waited at its claim while #7 was away for the fix of its review findings. #7, given way 3 times, gives way for that
-# round with #8 stacked on it (fix); away already (given way to be reviewed again), it is marked for the round. #8,
-# tested, waits on #7 away for no fix round, goes on once #7 is in one, and waits on still while not yet tested.
-t_stackfixround() {
-  setup '[]'; seq 20 > "$R/a.txt"; git -C "$R" commit -qam "a longer a.txt"
-  CARDS=$T/$CASE/cards; mkdir -p "$CARDS"
-  for n in 7 8; do
-    git -C "$R" worktree add -q "$CARDS/c$n-$n" -b "card-$n" main
-    echo "{\"card\":\"c$n-$n\",\"issue\":$n,\"step\":\"picked\"}" >> "$ST/cards.jsonl"
-  done
-  sed -i 1s/1/seven/ "$CARDS/c7-7/a.txt"; git -C "$CARDS/c7-7" add -A
-  sed -i 1s/1/seven/ "$CARDS/c8-8/a.txt"; git -C "$CARDS/c8-8" commit -qam "main plus #7's change"
-  sed -i 2s/2/eight/ "$CARDS/c8-8/a.txt"; git -C "$CARDS/c8-8" add -A
-  echo "{\"pid\":$$,\"paths\":[\"a.txt\"],\"held\":true,\"gave\":3}" > "$CARDS/c7-7.claim"
-  echo "{\"pid\":$$,\"paths\":[\"a.txt\"],\"held\":false,\"passed\":false}" > "$CARDS/c8-8.claim"
-  jq -cn --arg b "$(git -C "$CARDS/c8-8" rev-parse HEAD)" '{on: "c7-7", base: $b, id: "x", restacks: 0}' > "$CARDS/c8-8.stack"
-  # claim(), giveway() and what they call, as the engine has them, run from main's checkout.
-  eval "$(sed -n '/^claim() {/,/^}/p; /^claimline() {/,/^}/p; /^readyrows() {/,/^}/p; /^giveway() {/,/^}/p; /^together() {/,/^}/p; /^ready() {/,/^}/p; /^fits() {/,/^}/p; /^merge3() {/,/^}/p; /^cardpatch() {/p; /^tested() {/,/} # <worktree>$/p; /^readyput() {/,/^}/p; /^testedhere() {/p; /^readysince() {/,/^}/p; /^turnq() {/,/^}/p' "$SRC/lib/claim.sh")"
-  packget() { printf -v "$2" 1; } # for turnq(): the test pack's landBatch, batches off
-  eval "$(sed -n '/^PYMOD=/,/^import runpy/p; /^stdbrpc() {/,/^}/p; /^declare -A ASKED_K/p; /^stdb() {/,/^}/p' "$SRC/lib/records.sh")"
-  # shellcheck disable=SC2034 # CODE is read by stdb(), for the folder state.py is in
-  local HERE=$SRC CODE=$SRC GIVEWAY=3
-  ctl() { cat "$ST/control.json"; }
-  cl8() { (cd "$R" && STATE=$ST/cards.jsonl BRANCH=main claim c8-8 "$CARDS/c8-8" $$); }
-  (giveway c7-7 "$CARDS/c7-7" fix) && [ "$(jq -c '[.held, .away, .fix, .fixing, .gave]' "$CARDS/c7-7.claim")" = '[false,true,true,false,4]' ] \
-    || fail "#7, given way 3 times, did not give way for its review fix round with #8 stacked on it: $(cat "$CARDS/c7-7.claim")"
-  echo '{"issue":8}' > "$CARDS/c8-8.ready"; (cd "$R" && tested "$CARDS/c8-8")
-  jq -c '.fix = false' "$CARDS/c7-7.claim" > "$CARDS/c7-7.claim.new" && mv "$CARDS/c7-7.claim.new" "$CARDS/c7-7.claim"
-  w=$(cl8) && [ "$(jq -r .on <<<"$w")" = c7-7 ] || fail "#8 did not wait on #7, away for no fix round: $w"
-  ! (giveway c7-7 "$CARDS/c7-7" fix) && [ "$(jq -c '[.away, .fix, .gave]' "$CARDS/c7-7.claim")" = '[true,true,4]' ] \
-    || fail "#7, away already, was not marked for its review fix round: $(cat "$CARDS/c7-7.claim")"
-  w=$(cl8) && [ -z "$w" ] || fail "#8, stacked on #7 and tested, waited on #7 in its review fix round: $w"
-  rm -f "$CARDS/c8-8.ready"
-  w=$(cl8) && [ "$(jq -r .on <<<"$w")" = c7-7 ] || fail "#8, stacked on #7 and not yet tested, did not wait on it: $w"
-  # A test fix while away (its tests run holding nothing after a give-way) is marked too; there #8 goes on untested, as before.
-  jq -c '.fix = false' "$CARDS/c7-7.claim" > "$CARDS/c7-7.claim.new" && mv "$CARDS/c7-7.claim.new" "$CARDS/c7-7.claim"
-  ! (giveway c7-7 "$CARDS/c7-7" fixing) && [ "$(jq -c .fixing "$CARDS/c7-7.claim")" = true ] && w=$(cl8) && [ -z "$w" ] \
-    || fail "#8 waited on #7, away already, in the fix of its failed tests: $w $(cat "$CARDS/c7-7.claim")"
 }

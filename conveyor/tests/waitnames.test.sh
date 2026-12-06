@@ -19,7 +19,7 @@ t_waitnames() {
   # shellcheck disable=SC2016 # expanded by fx_in's eval
   fx_in 'mkdir -p "$CARDS"; c=c9-9 n=9 wt=$CARDS/c9-9 br="" sprompt="" issue="{}" mainsec=0 LIVE=1 LOOPCARD=1
     '"$waits"'; '"$turn"'
-    redhere() { printf "abc\ncase\n"; }; giveway() { :; }; unmate() { :; }; redbrief() { :; }; settle() { return 0; }
+    redhere() { printf "abc\ncase\n"; }; giveway() { :; }; redbrief() { :; }; settle() { return 0; }
     # c6-6 has the turn for the first two looks: the one before the wait and the one before its single sleep.
     turnon() { local k; k=$(cat "$CARDS/turnlooks" 2>/dev/null || echo 0); echo $((k + 1)) > "$CARDS/turnlooks"; [ "$k" -lt 2 ] && echo c6-6; }
     landwait c9-9 9 "$wt" &
@@ -48,9 +48,9 @@ t_waitproof() {
   jq -e 'map(.[0]) == ["build", "build", "blocked"] and .[0][1] == 0 and .[1][1] >= 1 and .[2][1] >= 1' <<<"$w" > /dev/null \
     || fail "a bug card whose two proof checks of 1 s each do not hold: its build, build and blocked lines with their proof seconds are $w, not 0, 1 or more and 1 or more: $(tail -n 5 "$T/$CASE/run.out")"
 }
-# Bugs: a card's wait at its claim on a card that changes the same files is not noted as cards, or the turn and the
-# cards waits are noted under one name. settle() runs its real wait loop, its claim told to wait twice (the turn, then
-# a card), each look LIVE (1 s) apart: which name each look's seconds go to is decided only inside that loop.
+# Bugs: a card's wait at its claim on a card that changes the same files is not noted as cards, or only its first look
+# is. settle() runs its real wait loop, its claim told to wait twice on c6-6, each look LIVE (1 s) apart: which name
+# each look's seconds go to is decided only inside that loop.
 t_waitcards() {
   local w
   setup '[]'
@@ -58,10 +58,10 @@ t_waitcards() {
   fx_in 'cd "$R" && mkdir -p "$CARDS" && git worktree add -q --detach "$CARDS/c7-7" "refs/heads/$BRANCH" || exit 9
     LIVE=1 waitsec=0 mainsec=0 parsecheck="" behind="[]" caught=""
     claim() { local k; k=$(cat "$CARDS/looks" 2>/dev/null || echo 0); echo $((k + 1)) > "$CARDS/looks"
-      case $k in 0) echo "{\"on\":\"c6-6\",\"paths\":[],\"turn\":true}" ;; 1) echo "{\"on\":\"c6-6\",\"paths\":[\"a.txt\"]}" ;; esac; }
-    stackto() { return 1; }; turnfree() { :; }; began() { :; }
+      case $k in 0|1) echo "{\"on\":\"c6-6\",\"paths\":[\"a.txt\"]}" ;; esac; }
+    turnfree() { :; }; began() { :; }
     settle c7-7 7 "$CARDS/c7-7" prompt land "{}" > /dev/null; echo "settle: $?"; record c7-7 7 test pass'
   w=$(jq -sc 'map(select(.card == "c7-7" and .step == "test") | .waits)' "$ST/cards.jsonl" 2>&1)
-  grep -qx 'settle: 0' "$T/$CASE/run.out" && jq -e 'length == 1 and (.[0] | map(.name) == ["cards", "turn"] and all(.sec >= 1))' <<<"$w" > /dev/null \
-    || fail "a card whose claim said wait for the turn of c6-6, then wait on c6-6 for a.txt, then go on: its next line's waits are $w, not cards and turn of 1 s or more: $(cat "$T/$CASE/run.out")"
+  grep -qx 'settle: 0' "$T/$CASE/run.out" && jq -e 'length == 1 and (.[0] | map(.name) == ["cards"] and all(.sec >= 2))' <<<"$w" > /dev/null \
+    || fail "a card whose claim said wait on c6-6 for a.txt twice, then go on: its next line's waits are $w, not cards of 2 s or more: $(cat "$T/$CASE/run.out")"
 }
