@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases (#3006): `tests reset report` and `tests reset plan` (commands/tests-reset.sh), which classify a
-# project's test files from the record of suite runs, the card records and git, and write the plan file.
+# Engine cases (#3006): `tests reset report`, `plan`, `replay` and `apply` (commands/tests-reset.sh), which classify a
+# project's test files from the record of suite runs, the card records and git, write the plan file, replay past fixes
+# against it, and make the branch that applies it.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -132,4 +133,88 @@ t_testsresetreplay() {
     || fail "tests reset replay changed the plan or main, or left its copy of main: $(git -C "$R" status --short; git -C "$R" worktree list)"
   out=$(loop tests reset replay --last 1 2>&1) || fail "tests reset replay --last 1 failed: $out"
   [ "$(jq -c '[.commits[].subject]' "$R/.conveyor/tests-reset.replay.json")" = '["fix: p3 is good"]' ] || fail "--last 1 replayed $(jq -c . "$R/.conveyor/tests-reset.replay.json")"
+}
+
+# The fixture of apply: core/s1.test.sh, k.test.sh, r1.test.sh and r2.test.sh with a.test.sh, 5 test files, and
+# README.md, whose first line names r1.test.sh, committed on main with pipelineFiles ["core/"].
+RESETAPPLYPLAN='{"spine": ["core/s1.test.sh"], "keep": ["k.test.sh"], "remove": ["r1.test.sh", "r2.test.sh"], "undecided": ["a.test.sh"]}'
+resetapplyfix() {
+  setup '[]'
+  tune '.pipelineFiles = ["core/"]'
+  resetfiles core/s1.test.sh k.test.sh r1.test.sh r2.test.sh 'README.md=run r1.test.sh by hand'
+}
+# Commits the pack and the plan file <plan json> on main (the fixture's .gitignore leaves .conveyor/ out, a project's does not).
+resetplancommit() { # <plan json>
+  printf '%s\n' "$1" > "$R/.conveyor/tests-reset.plan.json"
+  git -C "$R" add -f .conveyor/project.json .conveyor/tests-reset.plan.json && git -C "$R" commit -qm plan || fail "the plan file could not be committed"
+}
+# A replay file of the plan whose blob id is <plan blob>, with one missed bug.
+resetreplayfile() { # <plan blob>
+  jq -cn --arg p "$1" '{head: "abc", plan: $p, commits: [{sha: "abc", subject: "fix: x", class: "missed", failing: [{file: "r2.test.sh", list: "remove"}], uncounted: []}]}' \
+    > "$R/.conveyor/tests-reset.replay.json"
+}
+
+# Runs tests reset apply with <options> and fails unless it refuses with <the reason> and changes no branch or tag.
+resetrefused() { # <the reason> <apply's options...>
+  local w=$1 out refs; shift
+  refs=$(git -C "$R" for-each-ref)
+  out=$(loop tests reset apply "$@" 2>&1) && fail "tests reset apply $* did not refuse ($w): $out"
+  grep -qF -- "$w" <<<"$out" || fail "tests reset apply $* did not give the reason \"$w\": $out"
+  [ "$(git -C "$R" for-each-ref)" = "$refs" ] || fail "a refused tests reset apply $* changed a branch or a tag: $out"
+}
+
+# Bug it catches: apply changed main (its head, its checkout or its pack) or the control record, put the tag anywhere
+# but main's head, left a remove file on the branch, did not write test.cardSpine and its pipelineFiles entry, missed a
+# line that names a removed file, gave no count of missed bugs from the replay file, or left out the rules line.
+t_testsresetapply() {
+  local out head before ctl
+  resetapplyfix
+  resetplancommit "$RESETAPPLYPLAN"
+  head=$(git -C "$R" rev-parse HEAD)
+  resetreplayfile "$(git -C "$R" rev-parse HEAD:.conveyor/tests-reset.plan.json)"
+  before=$(cd "$R" && git status --porcelain && cat .conveyor/project.json | cksum) ctl=$(cksum < "$ST/control.json")
+  out=$(loop tests reset apply 2>&1) || fail "tests reset apply failed: $out"
+  [ "$(git -C "$R" rev-parse refs/tags/archive/pre-test-reset)" = "$head" ] || fail "the tag archive/pre-test-reset is not on main's head $head: $out"
+  [ "$(git -C "$R" rev-parse tests-reset^)" = "$head" ] \
+    && [ "$(git -C "$R" diff --name-status "$head" tests-reset | tr '\t\n' ' ')" = "M .conveyor/project.json D r1.test.sh D r2.test.sh " ] \
+    || fail "the branch tests-reset is not main's head with the remove files gone and the pack changed: $(git -C "$R" diff --name-status "$head" tests-reset)"
+  git -C "$R" show tests-reset:.conveyor/project.json | jq -e '.test.cardSpine == ["core/s1.test.sh"] and .pipelineFiles == ["core/", "core/s1.test.sh"]
+    and .test.spinePipelineFiles == ["core/s1.test.sh"]' > /dev/null || fail "the branch's pack is $(git -C "$R" show tests-reset:.conveyor/project.json | jq -c '{pipelineFiles, test}')"
+  [ "$(git -C "$R" rev-parse HEAD)" = "$head" ] && [ "$(cd "$R" && git status --porcelain && cat .conveyor/project.json | cksum)" = "$before" ] \
+    && [ "$(cksum < "$ST/control.json")" = "$ctl" ] || fail "tests reset apply changed main or the control record: $(git -C "$R" status --short)"
+  # The committed plan names both removed files too: it is no leftover.
+  grep -qxF "README.md:1:run r1.test.sh by hand" <<<"$out" && grep -qF "still name a removed file (1)" <<<"$out" && grep -qF "the replay found 1 past bug(s) that this plan would miss" <<<"$out" \
+    || fail "tests reset apply did not print the leftover line or the count of missed bugs: $out"
+  [ "$(tail -n 1 <<<"$out")" = "The two tiers expect the rule Skip the Test step off (conveyor.sh control rules testskip=off) and the rule nightly off (conveyor.sh control rules nightly=off); this command changed no rule." ] \
+    || fail "the last line of tests reset apply does not name the rules: $out"
+}
+
+# Bug it catches: apply went on with no plan committed on main, a remove list over 80% without --large, no replay file
+# or a replay of another plan, an existing archive tag, or a remove file in the pack's Spine; made a tag or branch on a
+# refusal; refused with --no-replay, or made no branch; or gave a Spine to a pack that has one.
+t_testsresetapplyrefuse() {
+  local out
+  resetapplyfix
+  printf '%s\n' "$RESETAPPLYPLAN" > "$R/.conveyor/tests-reset.plan.json"
+  resetrefused "tests-reset.plan.json is not committed on main" --no-replay
+  # 5 of the 5 test files: over 80%.
+  resetplancommit '{"spine": [], "keep": [], "remove": ["a.test.sh", "core/s1.test.sh", "k.test.sh", "r1.test.sh", "r2.test.sh"], "undecided": []}'
+  resetrefused "the plan removes 5 of the 5 test files, over 80%: give --large" --no-replay
+  resetreplayfile "$(git -C "$R" rev-parse HEAD:.conveyor/tests-reset.plan.json)"
+  tune '.test.cardSpine = ["k.test.sh"]'
+  resetplancommit "$RESETAPPLYPLAN"
+  resetrefused "the plan changed after the replay: run tests reset replay first, or give --no-replay"
+  rm "$R/.conveyor/tests-reset.replay.json"
+  resetrefused "there is no .conveyor/tests-reset.replay.json: run tests reset replay first, or give --no-replay"
+  git -C "$R" tag archive/pre-test-reset HEAD~1
+  resetrefused "the tag archive/pre-test-reset exists" --no-replay
+  git -C "$R" tag -d archive/pre-test-reset > /dev/null
+  # k.test.sh is in the pack's Spine: removing it would leave the Spine naming a file the branch does not have.
+  resetplancommit '{"spine": [], "keep": ["core/s1.test.sh"], "remove": ["k.test.sh", "r1.test.sh"], "undecided": ["a.test.sh", "r2.test.sh"]}'
+  resetrefused "k.test.sh is in remove, and the pack names it in test.cardSpine" --no-replay
+  resetplancommit "$RESETAPPLYPLAN"
+  out=$(loop tests reset apply --no-replay 2>&1) || fail "tests reset apply --no-replay with no replay file did not go on: $out"
+  git -C "$R" rev-parse -q --verify refs/heads/tests-reset > /dev/null && grep -qF "the Card Spine kept as it was" <<<"$out" \
+    && [ "$(git -C "$R" diff HEAD tests-reset -- .conveyor/project.json)" = "" ] \
+    || fail "apply --no-replay made no branch, or changed the pack of a project whose test.cardSpine is set: $out $(git -C "$R" diff HEAD tests-reset -- .conveyor/project.json)"
 }

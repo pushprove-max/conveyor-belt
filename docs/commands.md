@@ -501,8 +501,24 @@ Tests:
 
   The command writes `.conveyor/tests-reset.replay.json` and prints each missed bug with its test files. It runs only
   the test files of each commit, not the whole suite, so it does not see a catch by another kept file. It does not
-  change the plan: to keep the test file of a missed bug, move that file to `keep` in the plan file. The command
-  needs the plan file and `test.fileCommand`.
+  change the plan: to keep the test file of a missed bug, move that file to `keep` in the plan file, then run
+  the replay again, as `apply` refuses a plan that changed after the replay. The command needs the plan file and
+  `test.fileCommand`.
+- `tests reset apply [--large] [--no-replay]` makes a branch that applies the plan. It uses the plan file committed
+  on main: commit the plan to approve it. It puts the tag `archive/pre-test-reset` on main's head. Then it makes the
+  branch `tests-reset` from main's head. On that branch, the `remove` files are gone, and the pack's
+  `test.cardSpine` holds the `spine` files, each also in `pipelineFiles`. When the pack already sets
+  `test.cardSpine`, the command keeps that Spine and adds no file to it. The command prints each line of the branch
+  that still names a removed file, so that you can correct it on the branch. It lands nothing and does not change
+  main or the control rules. Land the branch with `land-branch tests-reset`. Its last line names the rules that the
+  two tiers expect: Skip the Test step off and `rules.nightly` off.
+
+  The command changes nothing, and says why, when:
+  - main has no committed plan file, or the tag or the branch exists.
+  - `remove` holds more than 80% of the test files. Give `--large` to go on.
+  - `remove` holds a file that `test.cardSpine`, `pipelineFiles` or `test.control` names.
+  - there is no replay file, or the plan changed after the replay: "run tests reset replay first, or give
+    --no-replay". With the replay file, the command first prints the number of past bugs that the plan misses.
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.
   `testaction debug <test file> <case> <cli>:<model>:<effort> [...]` starts 1 to 3 debuggers that look for the root

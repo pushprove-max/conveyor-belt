@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh tests reset report`, `conveyor.sh tests reset plan` and `conveyor.sh tests reset replay` (#3006, the
-# stages of the move of an existing suite to the Card Spine and the Release Tier before apply). Sourced by
-# commands/tests.sh, with lib/testlist.sh ($SUITERUNS) and lib/prompts.sh (names()) loaded. replay: resetreplay().
+# `conveyor.sh tests reset report`, `conveyor.sh tests reset plan`, `conveyor.sh tests reset replay` and
+# `conveyor.sh tests reset apply` (#3006, the stages of the move of an existing suite to the Card Spine and the Release
+# Tier). Sourced by commands/tests.sh, with lib/testlist.sh ($SUITERUNS) and lib/prompts.sh (names()) loaded. replay:
+# resetreplay(); apply: resetapply().
 # report prints one line for each tracked test file (testtracked(), lib/issues.sh: a file outside git is never listed)
 # and writes nothing. plan writes RESETPLAN from the same rows; it refuses, writing nothing, a project with fewer than
 # RESETWHOLE whole-suite runs among the lines it reads.
@@ -20,7 +21,7 @@ RESETLAST=30     # the fix commits replay takes when no --last is given
 RESETLASTMAX=50  # the most --last takes
 RESETPAR=2       # the test files replay runs at once
 RESETLIMIT=300   # the seconds one test file of replay runs at most
-resetusage() { echo "usage: conveyor.sh tests reset report | tests reset plan | tests reset replay [--last <n>]" >&2; exit 2; }
+resetusage() { echo "usage: conveyor.sh tests reset report | tests reset plan | tests reset replay [--last <n>] | tests reset apply [--large] [--no-replay]" >&2; exit 2; }
 
 # {whole: the whole-suite runs read, rows: [{file, med, runs, fails, recent, cards, last, class}]}, one row for each
 # tracked test file, A to Z. runs and fails count its entries in the newest RESETRUNS lines of $SUITERUNS, recent its
@@ -261,11 +262,97 @@ resetreplay() { # [--last <n>]
     "conveyor: tests reset replay: wrote \($r)"' "$RESETREPLAY"
 }
 
-{ [ $# = 3 ] || [ "${3:-}" = replay ]; } || resetusage
+# The commit for apply's branch, made from <head> in an index of its own (main's checkout and index are not touched):
+# <head>'s tree with each file of <remove json> taken out and the pack .conveyor/project.json set to <pack text>.
+# Prints the commit's id.
+resetapplytree() { # <head> <remove json> <pack text> <message>
+  local d tree blob rc=0
+  d=$(mktemp -d) || return 1
+  { GIT_INDEX_FILE=$d/index git -C "$MAIN" read-tree "$1" \
+    && jq -j '.[] | "\(.)\u0000"' <<<"$2" | GIT_INDEX_FILE=$d/index git -C "$MAIN" update-index --force-remove -z --stdin \
+    && blob=$(printf '%s\n' "$3" | git -C "$MAIN" hash-object -w --stdin) \
+    && GIT_INDEX_FILE=$d/index git -C "$MAIN" update-index --cacheinfo "100644,$blob,.conveyor/project.json" \
+    && tree=$(GIT_INDEX_FILE=$d/index git -C "$MAIN" write-tree) \
+    && git -C "$MAIN" commit-tree "$tree" -p "$1" -m "$4"; } || rc=1
+  rm -rf "$d"; return $rc
+}
+
+# `tests reset apply [--large] [--no-replay]`. The owner's approval is the plan file committed on main: apply reads
+# that blob, never the file in main's folder. It refuses, changing nothing: a plan that is not four lists of paths, a
+# spine or remove path that is no test file of main's head (testtracked()), a remove path in another list or that the
+# pack names (test.cardSpine, pipelineFiles, test.control), a remove list
+# over 80% of the test files without --large, no replay file for this plan (RESETREPLAY's `plan` is the blob id replay
+# read) unless --no-replay, and an existing RESETTAG or RESETBRANCH. Then it makes RESETBRANCH from main's head with the
+# remove files gone and the pack's test.cardSpine set to the plan's spine, each spine file also put in pipelineFiles as
+# `tests spine add` puts it (spineadd(), SPINEADD in commands/tests.sh); a pack whose test.cardSpine lists a file keeps it, and gets no
+# spine. RESETTAG on main's head and the branch are made in one ref change. It prints each line of the branch that
+# names a removed file by its name (a word match, so a file of the same name elsewhere shows too), but those of the
+# plan and replay files, which name them by design; it lands nothing, and never writes the control record.
+RESETTAG=archive/pre-test-reset
+RESETBRANCH=tests-reset
+declare -g RESETAGAIN='run tests reset replay first, or give --no-replay' # declare: lint-prefix reads NAME='run tests' as a prefix
+resetapply() { # [--large] [--no-replay]
+  local large='' norep='' rel head ph pl tr x n all miss='' pack new c
+  while [ $# != 0 ]; do
+    case $1 in
+      --large) [ -z "$large" ] || resetusage; large=1 ;;
+      --no-replay) [ -z "$norep" ] || resetusage; norep=1 ;;
+      *) resetusage ;;
+    esac
+    shift
+  done
+  rel=${RESETPLAN#"$MAIN"/}
+  head=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || { echo "conveyor: tests reset apply: $BRANCH has no commit; nothing changed" >&2; return 1; }
+  [ "$(git -C "$MAIN" cat-file -t "$head:$rel" 2>/dev/null)" = blob ] \
+    || { echo "conveyor: tests reset apply: $rel is not committed on $BRANCH: commit the plan you approve first; nothing changed" >&2; return 1; }
+  ph=$(git -C "$MAIN" rev-parse "$head:$rel") || return 1
+  pl=$(git -C "$MAIN" cat-file blob "$ph" | jq -ce 'select(type == "object" and all(.spine, .keep, .remove, .undecided; type == "array" and all(.[]; type == "string")))' 2>/dev/null) \
+    || { echo "conveyor: tests reset apply: $rel on $BRANCH is not an object with the lists spine, keep, remove and undecided of paths; nothing changed" >&2; return 1; }
+  tr=$(testtracked "$MAIN" "$head") || { echo "conveyor: tests reset apply: the test files of $BRANCH could not be read; nothing changed" >&2; return 1; }
+  pack=$(git -C "$MAIN" show "$head:.conveyor/project.json" 2>/dev/null) || { echo "conveyor: tests reset apply: $BRANCH has no committed .conveyor/project.json; nothing changed" >&2; return 1; }
+  # A remove file the pack names by its path (its Spine, a pipelineFiles entry, test.control) would leave the pack
+  # naming a file the branch no longer has: the Test step stops on a Spine file that is gone.
+  x=$(jq -r --rawfile tr <(printf '%s\n' "$tr") --argjson pk "$pack" '($tr | split("\n") | map(select(. != ""))) as $tr
+    | [($pk.test.cardSpine, $pk.pipelineFiles, $pk.test.control) | arrays | .[] | strings] as $named
+    | first((.spine + .remove)[] | select(IN($tr[]) | not) | "\(.) in the plan is no test file of the branch")
+      // first(.remove[] as $x | select((.spine + .keep + .undecided) | index([$x])) | "\($x) is in remove and in another list")
+      // first(.remove[] as $x | select($named | index([$x])) | "\($x) is in remove, and the pack names it in test.cardSpine, pipelineFiles or test.control")
+      // empty' <<<"$pl") || { echo "conveyor: tests reset apply: the plan or the pack of $BRANCH could not be read; nothing changed" >&2; return 1; }
+  [ -z "$x" ] || { echo "conveyor: tests reset apply: $x; nothing changed" >&2; return 1; }
+  n=$(jq '.remove | unique | length' <<<"$pl") all=$(grep -c . <<<"$tr")
+  [ -n "$large" ] || [ $((n * 5)) -le $((all * 4)) ] \
+    || { echo "conveyor: tests reset apply: the plan removes $n of the $all test files, over 80%: give --large to remove them; nothing changed" >&2; return 1; }
+  if [ -z "$norep" ]; then
+    [ -f "$RESETREPLAY" ] || { echo "conveyor: tests reset apply: there is no ${RESETREPLAY#"$MAIN"/}: $RESETAGAIN; nothing changed" >&2; return 1; }
+    miss=$(jq -e --arg p "$ph" 'select(.plan == $p) | [.commits[] | select(.class == "missed")] | length' "$RESETREPLAY" 2>/dev/null) \
+      || { echo "conveyor: tests reset apply: the plan changed after the replay: $RESETAGAIN; nothing changed" >&2; return 1; }
+  fi
+  ! git -C "$MAIN" rev-parse -q --verify "refs/tags/$RESETTAG" > /dev/null \
+    || { echo "conveyor: tests reset apply: the tag $RESETTAG exists: a reset was applied before; nothing changed" >&2; return 1; }
+  ! git -C "$MAIN" rev-parse -q --verify "refs/heads/$RESETBRANCH" > /dev/null \
+    || { echo "conveyor: tests reset apply: the branch $RESETBRANCH exists; nothing changed" >&2; return 1; }
+  new=$(jq --argjson s "$(jq -c .spine <<<"$pl")" "$SPINEADD"'if (.test.cardSpine // []) != [] then . else spineadd($s) end' <<<"$pack") \
+    && packcheck "$BRANCH:.conveyor/project.json" "$new" "$(<"$SCHEMA")" || { echo "conveyor: tests reset apply: the pack could not be changed; nothing changed" >&2; return 1; }
+  if [ -n "$norep" ]; then echo "conveyor: tests reset apply: --no-replay given: no past bug was checked against the plan"
+  else echo "conveyor: tests reset apply: the replay found $miss past bug(s) that this plan would miss (tests reset replay lists them)"; fi
+  c=$(resetapplytree "$head" "$(jq -c '.remove | unique' <<<"$pl")" "$new" "tests reset: remove $n test file(s), set the Card Spine") \
+    && printf 'create refs/tags/%s %s\ncreate refs/heads/%s %s\n' "$RESETTAG" "$head" "$RESETBRANCH" "$c" | git -C "$MAIN" update-ref --stdin \
+    || { echo "conveyor: tests reset apply: the branch $RESETBRANCH and the tag $RESETTAG could not be made; nothing changed" >&2; return 1; }
+  echo "conveyor: tests reset apply: tagged $BRANCH's head ${head:0:12} as $RESETTAG"
+  echo "conveyor: tests reset apply: made the branch $RESETBRANCH: $n test file(s) removed, $(jq -r --argjson o "$pack" 'if ($o.test.cardSpine // []) != [] then "the Card Spine kept as it was" else "\(.spine | length) file(s) in test.cardSpine and pipelineFiles" end' <<<"$pl")"
+  x=''; [ "$n" = 0 ] || x=$(git -C "$MAIN" -c core.quotePath=false grep -n -I -w -F -f <(jq -r '.remove[] | split("/")[-1]' <<<"$pl" | sort -u) "$c" -- ":(exclude)$rel" ":(exclude)${RESETREPLAY#"$MAIN"/}" 2>/dev/null | sed "s/^$c://")
+  if [ -n "$x" ]; then echo "Lines of the branch that still name a removed file ($(grep -c . <<<"$x")): correct each on the branch"; printf '%s\n' "$x"
+  else echo "No line of the branch names a removed file"; fi
+  echo "conveyor: tests reset apply: nothing landed and $BRANCH is unchanged: land the branch with conveyor.sh land-branch $RESETBRANCH"
+  echo "The two tiers expect the rule Skip the Test step off (conveyor.sh control rules testskip=off) and the rule nightly off (conveyor.sh control rules nightly=off); this command changed no rule."
+}
+
+{ [ $# = 3 ] || [[ ${3:-} =~ ^(replay|apply)$ ]]; } || resetusage
 case $3 in
   report) resetreport ;;
   plan) resetplan ;;
   replay) resetreplay "${@:4}" ;;
+  apply) resetapply "${@:4}" ;;
   *) resetusage ;;
 esac
 exit
