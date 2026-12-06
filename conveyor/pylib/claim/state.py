@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The state of the claims (lib/claim.sh says what a claim is and how a card waits): each card's claim (<card>.claim
-in the cards folder), the landing turn (land.turn), a batch's marks (<card>.batch) and the order of the cards that
-wait on one card (after). claim.sh decides what a card waits on; this module writes what follows, each file to
+in the cards folder), the landing turn (land.turn) and the order of the cards that wait on one card (after). claim.sh decides what a card waits on; this module writes what follows, each file to
 <file>.new and then over <file>, under the lock on the card records file (locked(), lib/records.sh): claim.sh holds
 it as it runs this module, and a Python caller names that file (lock=) for the call to take it (pylib/locks.py).
 Usage: state.py <command> <cards folder> <arg>...
@@ -12,7 +11,6 @@ Usage: state.py <command> <cards folder> <arg>...
   turnfree <card>                            turnfree()
   waiting <card>                             each card waits() names: the cards orderfix() reads readysince() of
   orderfix <card> <order> <ms> <rdy>         orderfix(), the card records on stdin
-  gather <card> <worktree> <pid> <max> <order>   gather() after its turn is taken, the card records on stdin
 Exit 2 on a call this module does not understand, naming the argument; 1 when a file could not be read or written.
 """
 import contextlib
@@ -20,7 +18,6 @@ import functools
 import glob
 import json
 import os
-import subprocess
 import sys
 
 from .. import locks
@@ -69,17 +66,6 @@ def shares(a, b):
     return any(x in b for x in a)
 
 
-def jqkey(v):
-    """v's place in jq's order (sort_by, unique): null, false, true, numbers, strings, arrays, objects."""
-    if v is None or isinstance(v, bool):
-        return (0 if v is None else 1 + v,)
-    if isinstance(v, (int, float)):
-        return (3, v)
-    if isinstance(v, str):
-        return (4, v)
-    return (5, tuple(jqkey(x) for x in v)) if isinstance(v, list) else (6, dumps(v))
-
-
 def path(cards, card, ext):
     return os.path.join(cards, card + ext)
 
@@ -99,15 +85,6 @@ def claims(cards, skip):
     return out
 
 
-def stacked(cards, o, card):
-    """Whether card o is stacked on card: its worktree on the stack's base (stackto()), the HEAD git reads there."""
-    s = load(path(cards, o, ".stack"))
-    if s is None or s.get("on") != card:
-        return False
-    r = subprocess.run(["git", "-C", path(cards, o, ""), "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
-    return s.get("base") == r.stdout.strip()
-
-
 def common(paths, mine):
     """The files of paths that mine holds, in the order of paths: jq's paths - (paths - mine)."""
     m = {p for p in mine if isinstance(p, str)}
@@ -115,20 +92,18 @@ def common(paths, mine):
 
 
 def live(cards, card, mine):
-    """claim()'s other claims: each live claim but card's (claims()) and those of a card stacked on card (it lands
-    after card), each with the files of mine it holds (shared, common())."""
-    return [dict(c, shared=common(c["paths"], mine)) for c in claims(cards, card) if not stacked(cards, c["card"], card)]
+    """claim()'s other claims: each live claim but card's (claims()), each with the files of mine it holds (shared,
+    common())."""
+    return [dict(c, shared=common(c["paths"], mine)) for c in claims(cards, card)]
 
 
 def record(pid, paths, wait, kh, kn, away):
     """claim()'s claim: its pid, files and held, then what it keeps of the claim before it (kh when held, kn when not).
-    Not held: turn when it waits on the card with the landing turn, the card it waits on (on, for orderfix()), the
-    card it lands after when orderfix() fixed its turn (after), and its give-way, back."""
+    Not held: the card it waits on (on, for orderfix()), the card it lands after when orderfix() fixed its turn
+    (after), and its give-way, back."""
     if "on" not in wait:
         return {"pid": pid, "paths": paths, "held": True, **kh}
     c = {"pid": pid, "paths": paths, "held": False, **kn}
-    if wait.get("turn") is True:
-        c["turn"] = True
     for k in ("on", "after"):
         if isinstance(wait.get(k), str) and ID.fullmatch(wait[k]):
             c[k] = wait[k]
@@ -205,20 +180,14 @@ def turnfree(cards, card):
         os.remove(t)
 
 
-def forced(cards, card, kind):
-    """Whether a give-way of kind goes past the cap: red, or a fix round while a card is stacked on card (stackto())."""
-    if kind == "red":
-        return True
-    return kind in ("fixing", "fix") and any((load(p) or {}).get("on") == card for _, p in files(cards, ".stack"))
-
-
 @locking
 def giveway(cards, card, wt, kind, cap):
-    """giveway() of lib/claim.sh (its comment says when a card gives way): False when it did not give way."""
+    """giveway() of lib/claim.sh (its comment says when a card gives way): False when it did not give way. A give-way
+    of kind red goes past the cap."""
     turnfree(cards, card)
     p = wt + ".claim"
     c = load(p)
-    s = forced(cards, card, kind)
+    s = kind == "red"
     if s and c is not None and c.get("away") is True:
         c[kind] = True
         put(p, c)
@@ -235,8 +204,8 @@ def giveway(cards, card, wt, kind, cap):
 
 
 def waits(c, card):
-    """Whether claim c waits on card for its files (on; not turn) with no place in the order (after)."""
-    return c.get("held") is not True and c.get("on") == card and c.get("after") is None and c.get("turn") is not True
+    """Whether claim c waits on card for its files (on) with no place in the order (after)."""
+    return c.get("held") is not True and c.get("on") == card and c.get("after") is None
 
 
 def ranks(order, lines):
@@ -281,52 +250,6 @@ def orderfix(cards, card, order, ms, rdy, lines):
     return out
 
 
-def joinable(c, held):
-    """Whether a batch may take the card of claim c: it waits (not held, passed, or away unless back), no batch took
-    it, its tests passed and it may land with others (ready: not alone), and no card holds a file of it."""
-    r = c["ready"]
-    return (c.get("held") is not True and c.get("passed") is not True and (c.get("away") is not True or c.get("back") is True)
-            and not c["taken"] and isinstance(r, dict) and r.get("tested") is True and r.get("alone") is not True
-            and not shares(c["paths"], held))
-
-
-@locking
-def gather(cards, card, wt, pid, most, order, lines):
-    """gather() of lib/claim.sh after its turn is taken (its comment says which cards a batch takes): the batch's cards
-    in order, the card among them, each other one marked taken, the card's claim on the batch's files; [] when it
-    takes no other card."""
-    me, r = load(wt + ".claim"), load(wt + ".ready")
-    if me is None or r is None or not isinstance(me.get("paths"), list):
-        raise OSError(f"card {card}: its claim or its ready record is not one JSON object with its files")
-    gone = {o.get("card") for o in objects((l,) for l in lines) if o.get("step") in ("landed", "closed", "blocked")}
-    o = [c for c in claims(cards, card) if c["card"] not in gone]
-    for c in o:
-        c.update(ready=load(path(cards, c["card"], ".ready")), taken=os.path.exists(path(cards, c["card"], ".batch")),
-                 stack=(load(path(cards, c["card"], ".stack")) or {}).get("on"))  # the card it is stacked on (stackto())
-    held = [p for c in o if c.get("held") is True for p in c["paths"]]
-    def rank(c):
-        i = (c["ready"] or {}).get("issue")
-        return order.index(i) if i is not None and i in order else len(order)
-    pick = sorted((c for c in o if joinable(c, held)), key=lambda c: jqkey([rank(c), c["ready"].get("since")]))
-    ps, b = list(me["paths"]), []
-    while len(b) < most - 1:
-        i = next((i for i, c in enumerate(pick) if c.get("turn") is True or shares(c["paths"], ps)), None)
-        if i is None:
-            break
-        ps += pick[i]["paths"]
-        b.append(pick.pop(i))
-    if not b:
-        return []
-    batch = [{"card": card, "paths": me["paths"], "ready": r, "stack": None}, *b]
-    ids = [c["card"] for c in batch]
-    cs = [c["card"] for c in sorted(batch, key=lambda c: jqkey([c["stack"] in ids, rank(c), (c["ready"] or {}).get("since")]))]
-    put(wt + ".claim", dict(me, paths=[v for _, v in sorted({jqkey(p): p for p in ps}.items())]))
-    for m in cs:
-        if m != card:
-            put(path(cards, m, ".batch"), {"by": card, "pid": pid})
-    return cs
-
-
 def records():
     """The card records' lines, on stdin."""
     return sys.stdin.read().splitlines()
@@ -349,8 +272,6 @@ CALLS = {  # each command: its count of arguments, and its call, which gives the
     "turntake": (2, lambda d, a: 0 if turntake(d, word(a[0], "card"), int(word(a[1], "pid", PID))) else 1),
     "turnfree": (1, lambda d, a: turnfree(d, word(a[0], "card")) or 0),
     "waiting": (1, lambda d, a: show(c["card"] for c in claims(d, word(a[0], "card")) if waits(c, a[0]))),
-    "gather": (5, lambda d, a: show(gather(d, word(a[0], "card"), a[1], int(word(a[2], "pid", PID)),
-                                           int(word(a[3], "max", DIGITS)), js(a[4], "order", list), records()))),
 }
 
 

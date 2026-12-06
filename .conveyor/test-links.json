@@ -375,9 +375,6 @@
   "conveyor/tests/budgetrun.test.sh": [
     "conveyor/tests/snapexec.test.sh"
   ],
-  "conveyor/tests/budgetwait.test.sh": [
-    "conveyor/tests/snapexec.test.sh"
-  ],
   "conveyor/tests/bugproof.test.sh": [
     "conveyor/tests/snapexec.test.sh",
     "conveyor/tests/speedproof.test.sh",
@@ -598,9 +595,6 @@
     "conveyor/tests/visible.test.sh",
     "conveyor/tests/visibleinherit.test.sh"
   ],
-  "conveyor/tests/batch.test.sh": [
-    "conveyor/tests/batchmain.test.sh"
-  ],
   "conveyor/tests/deps.test.sh": [
     "conveyor/tests/startrule.test.sh",
     "conveyor/tests/startrulerev.test.sh"
@@ -766,7 +760,6 @@
   ],
   "conveyor/lib/control.sh": [
     ".claude/scripts/__tests__/dashboard.test.sh",
-    "conveyor/tests/batch.test.sh",
     "conveyor/tests/metrics.test.sh"
   ],
   "conveyor/lib/followups.sh": [
@@ -800,12 +793,6 @@
     ".claude/scripts/__tests__/dashboard-local.test.sh",
     ".claude/scripts/__tests__/dashboard.test.sh",
     "conveyor/foreman/foreman.test.sh"
-  ],
-  "conveyor/lib/modelpick.sh": [
-    "conveyor/tests/batch.test.sh"
-  ],
-  "conveyor/tests/modelpick.test.sh": [
-    "conveyor/tests/batch.test.sh"
   ],
   "conveyor/foreman/foreman-title.test.sh": [
     "conveyor/foreman/foreman-size.test.sh"

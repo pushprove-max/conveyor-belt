@@ -480,10 +480,9 @@ fixture() { # <folder>
   # The project pack: the test pack (lib/test-pack.json, no checks) with its own card rules and hooks
   # (lib/test-card-rules.md, lib/test-hooks.json, above), never this repo's .conveyor/, the stub as its test command, the case's stub's ruling log, the stub models m and x allowed, a live record every
   # 0.2 s, no wait for GitHub to close an issue, no pause before a review with no verdict runs again, a made-up owner,
-  # Dana, each card landing alone (landBatch 1: a case of batches, tests/batch.test.sh, turns them on), and no monthly
-  # test-speed survey (a `serve` run at 03:00 on the 1st would file one: tests/survey.test.sh turns it on). The ruling
+  # Dana, and no monthly test-speed survey (a `serve` run at 03:00 on the 1st would file one: tests/survey.test.sh turns it on). The ruling
   # log is in the case's stub folder, __STUB__ until setup names it.
-  jq '.test.command = "case $PWD in */mainrun/*) [ ! -f \"$STUB/mainrun-cmd\" ] || . \"$STUB/mainrun-cmd\" ;; *) . \"$STUB/test-cmd\" ;; esac" | .test.survey = false | .rulings.log = "__STUB__/rulings" | .owner.name = "Dana" | .landBatch = 1
+  jq '.test.command = "case $PWD in */mainrun/*) [ ! -f \"$STUB/mainrun-cmd\" ] || . \"$STUB/mainrun-cmd\" ;; *) . \"$STUB/test-cmd\" ;; esac" | .test.survey = false | .rulings.log = "__STUB__/rulings" | .owner.name = "Dana"
       | .models.allowed.claude += ["m"] | .models.allowed.codex += ["x"] | .tunables += {live: 0.2, closeWait: 0, reviewPause: 0}' \
     "$SRC/lib/test-pack.json" > "$R/.conveyor/project.json" || return 1
   filemode

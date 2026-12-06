@@ -185,10 +185,6 @@ t_snapoffcap() {
   : > "$T/$CASE/cards/$c.idle"
   s=$(loop snapshot --fresh | jq -c '.belt[0].offCap')
   [ "$s" = false ] || fail "a card in its land step that waits (<worktree>.idle) is left out of the cap: $s"
-  # Its batch has landed it (landone(), lib/claim.sh): it lands no more, though it sleeps until its process wakes.
-  echo '{"by": "c9", "landed": "abc"}' > "$T/$CASE/cards/$c.batch"
-  s=$(loop snapshot --fresh | jq -c '.belt[0].offCap')
-  [ "$s" = true ] || fail "a card whose batch has landed, still asleep (<worktree>.idle), is counted against the cap: $s"
 }
 
 # Bug (#1947): with the rule Skip the Test step on, a card whose test line was skipped waits to land in the step tests,

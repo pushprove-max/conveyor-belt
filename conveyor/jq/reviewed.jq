@@ -1,6 +1,6 @@
 # The rule for which landed lines of the card records a push reads as reviewed: the one source for
-# conveyor_reviewed() in .claude/hooks/adversarial-review-gate.sh and for contractcovered() and contractlanded() in
-# lib/contract.sh, so the push gate and the landing check cannot disagree.
+# conveyor_reviewed() in .claude/hooks/adversarial-review-gate.sh and for contractlanded() in lib/contract.sh, so the
+# push gate and the landing check cannot disagree.
 # A line that names follow-ups: followups is a list with at least one issue.
 def filedups: (.followups | type) == "array" and (.followups | length) > 0;
 # A landed line that is reviewed by itself: no leftover finding, or each one filed as a follow-up named on it (a

@@ -53,7 +53,7 @@ t_mergeturnrefuse() {
   echo "{\"pid\":$$,\"paths\":[\"a.txt\"]}" > "$T/$CASE/cards/c7-7.claim"; echo "{\"card\":\"c7-7\",\"pid\":$$}" > "$T/$CASE/cards/land.turn"
   fx_in 'land c8-8 8 "$CARDS/c8-8" "eight (#8)"; echo "land: $?"; git -C "$R" rev-parse main
     turnfree c7-7; land c8-8 8 "$CARDS/c8-8" "eight (#8)"; echo "land: $?"'
-  [ "$(head -n 3 "$T/$CASE/run.out")" = $'another card has the landing turn, as its batch lands first; nothing was landed\nland: 1\n'"$m" ] \
+  [ "$(head -n 3 "$T/$CASE/run.out")" = $'another card has the landing turn, as it lands first; nothing was landed\nland: 1\n'"$m" ] \
     || fail "c8-8 was not refused while c7-7 had the landing turn, or main moved: $(cat "$T/$CASE/run.out")"
   [ "$(tail -n 1 "$T/$CASE/run.out")" = 'land: 0' ] && [ "$(git -C "$R" show main:b.txt)" = eight ] \
     || fail "c8-8 did not land once the turn ended: $(cat "$T/$CASE/run.out")"
@@ -139,10 +139,10 @@ fi
 EOF
 }
 # card()'s test step (cardtest()) on c7, as card() calls it, with the real testedhere() and tests(): the lint gate,
-# checks and batches stubbed. run.out ends with the run's exit.
+# checks stubbed. run.out ends with the run's exit.
 mainmovedtest() {
-  fx_in 'c=c7 n=7 wt=$FXWT issue="{}" sprompt="" br="" parsecheck="" tmain="" away="" apart="" me=$$ cmsg=x mates=()
-    lintgate() { return 0; }; checks() { :; }; treecheck() { :; }; gather() { return 1; }
+  fx_in 'c=c7 n=7 wt=$FXWT issue="{}" sprompt="" br="" parsecheck="" tmain="" away="" me=$$ cmsg=x
+    lintgate() { return 0; }; checks() { :; }; treecheck() { :; }
     cardtest; echo "rc $rc"'
 }
 

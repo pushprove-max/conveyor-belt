@@ -23,8 +23,7 @@ sfcard() {
 # claim() and what it calls (lib/claim.sh), with stdb() (lib/records.sh), in the case's shell. cl <issue>: that card's
 # claim, under this shell's pid (alive), printing what it waits on ({"on": ...}), nothing when it holds its files.
 sfclaim() {
-  eval "$(sed -n '/^claim() {/,/^}/p; /^claimline() {/,/^}/p; /^readyrows() {/,/^}/p; /^together() {/,/^}/p; /^ready() {/,/^}/p; /^fits() {/,/^}/p; /^merge3() {/,/^}/p; /^cardpatch() {/p; /^tested() {/,/} # <worktree>$/p; /^readyput() {/,/^}/p; /^testedhere() {/p; /^readysince() {/,/^}/p; /^bpid() {/,/^}/p; /^turnq() {/,/^}/p' "$SRC/lib/claim.sh")"
-  packget() { printf -v "$2" 1; } # for turnq(): the test pack's landBatch, batches off
+  eval "$(sed -n '/^claim() {/,/^}/p; /^claimline() {/,/^}/p; /^readyrows() {/,/^}/p; /^together() {/,/^}/p; /^ready() {/,/^}/p; /^fits() {/,/^}/p; /^merge3() {/,/^}/p; /^cardpatch() {/p; /^tested() {/,/} # <worktree>$/p; /^readyput() {/,/^}/p; /^testedhere() {/p; /^readysince() {/,/^}/p' "$SRC/lib/claim.sh")"
   eval "$(sed -n '/^PYMOD=/,/^import runpy/p; /^stdbrpc() {/,/^}/p; /^stdb() {/,/^}/p' "$SRC/lib/records.sh")"
   # shellcheck disable=SC2034 # read by stdb(): its answers, and the folder state.py is in (CODE)
   declare -gA ASKED_K=() ASKED_V=() && HERE=$SRC CODE=$SRC
@@ -93,31 +92,6 @@ t_samefileowed() {
   [ "$(sfout)" = "settle: 0" ] && grep -qx "$SFHELD" "$T/$CASE/run.out" && [ "$(grep -A1 -x "$SFHELD" "$T/$CASE/run.out" | tail -n 1)" = held ] \
     || fail "settle of #8, owed, after its wait on #7: it did not wait for room before it went on: $(cat "$T/$CASE/run.out")"
   [ ! -e "$CARDS/c8-8.capheld" ] && [ ! -e "$CARDS/c8-8.idle" ] || fail "#8's hold marks stayed after it was let go: $(ls "$CARDS")"
-}
-
-# Bug it catches (E1 of a follow-up of issue 1538): a card that waited in a batch, its slot lent to a held card
-# (capfree() marks it "owed"), went to its fix at once when the batch's tests failed. It waits for room first.
-t_samefileowedbatch() {
-  setup '[]'; sfclaim; sfcard 8 'echo eight >> a.txt'
-  echo '{"fail":1,"sec":2,"pid":0}' > "$CARDS/c8-8.batch"; echo owed > "$CARDS/c8-8.capheld"
-  sfheld 8
-  [ "$(sfout)" = "settle: 4" ] && grep -qx "$SFHELD" "$T/$CASE/run.out" && grep -qx held "$T/$CASE/run.out" \
-    || fail "settle of #8, owed, its batch failed (batch: fail 1): it did not wait for room before its fix: $(cat "$T/$CASE/run.out")"
-}
-
-# Bug it catches (E1 of a follow-up of issue 1538): a ready card that waits on another card at its claim, its slot lent
-# to a held card (capfree() marks it "owed"), ran its product checks at once, with batches on. It waits for room first:
-# the check notes whether the mark still stood when it ran.
-t_samefileowedcheck() {
-  setup '[]'; sfclaim; sfcard 7 'echo seven >> a.txt'; sfcard 8 'echo eight >> a.txt'
-  printf '%s\n' "[ -e '$CARDS/c8-8.capheld' ] && echo early >> '$STUB/checked' || echo after >> '$STUB/checked'" > "$STUB/check"
-  tune --arg c "$STUB/check" '.landBatch = 2 | .checks += [$c]'
-  echo '{"issue":8,"msg":"title 8 (#8)","extra":{"waitSec":0}}' > "$CARDS/c8-8.ready"; echo owed > "$CARDS/c8-8.capheld"
-  [ -z "$(cl 7)" ] || fail "#7 waited with no other claim"
-  sfheld 8
-  # Tested, #8 goes past #7, not ready, and settle() returns 0 (as in lintwait.test.sh's t_lintwaitskip).
-  [ "$(cat "$STUB/checked" 2>/dev/null)" = after ] && grep -qx "$SFHELD" "$T/$CASE/run.out" && [ "$(sfout)" = "settle: 0" ] \
-    || fail "settle of #8, owed, ready and waiting on #7 (landBatch 2): its checks did not run once, after it waited for room ($(cat "$STUB/checked" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
 }
 
 # Bug: two cards in flight that change the same file both went on to land, and the second met "rebase onto main
@@ -303,26 +277,24 @@ t_samelate() {
     || fail "no session brought #8 onto main: $(st 'select(.issue == 8)' | tr '\n' ' ')"
 }
 
-# The stand-ins of cardtest() (lib/cardland.sh) for the cases below, in fx_in's shell: no gate, check or batch, and the
+# The stand-ins of cardtest() (lib/cardland.sh) for the cases below, in fx_in's shell: no gate or check, and the
 # card's own tests note the commit they ran on in $STUB/tested.
 sfteststubs() {
   lintgate() { return 0; }; contractgate() { return 0; }; pushgate() { return 0; }; checks() { :; }; treecheck() { :; }
-  gather() { return 0; }; slowtests() { :; }; tests() { git -C "$1" rev-parse HEAD >> "$STUB/tested"; return 0; }
+  slowtests() { :; }; tests() { git -C "$1" rev-parse HEAD >> "$STUB/tested"; return 0; }
 }
 # Bug it catches (#1698 D1): a ready card that waited on another card's files ran its tests while it waited, on main
-# as it was then; once that card landed, main had moved and it ran them again. With batches off (this case) it runs
-# none while it waits. With batches on it still does, as a batch takes only cards whose own tests passed
-# (budgetwait.test.sh). #8 (ready, a.txt)
-# waits on #7, which holds a.txt, through three looks, the real settle() and claim(); #7 lands at the second look. Then
-# #8's Test step (the real cardtest(), as cardlanding() calls it after settle()) runs its tests once, on main after #7.
+# as it was then; once that card landed, main had moved and it ran them again. It runs none while it waits. #8 (ready,
+# a.txt) waits on #7, which holds a.txt, through three looks, the real settle() and claim(); #7 lands at the second
+# look. Then #8's Test step (the real cardtest(), as cardlanding() calls it after settle()) runs its tests once, on
+# main after #7.
 t_samewaitonce() {
   setup '[]'; sfclaim; sfcard 7 'echo seven >> a.txt'; sfcard 8 'echo eight >> a.txt'
-  tune '.landBatch = 1'
   echo '{"issue":8,"msg":"title 8 (#8)","extra":{"waitSec":0}}' > "$CARDS/c8-8.ready"
   [ -z "$(cl 7)" ] || fail "#7 waited with no other claim"
   atlook() { [ "$SLEPT" != 2 ] || { cp "$STUB/tested" "$STUB/inwait" 2>/dev/null; gone 7 'echo other > other.txt'; }; }
   # shellcheck disable=SC2016 # expanded by fx_in's eval
-  fx_in 'cd "$R" || exit 9; c=c8-8 n=8 wt=$CARDS/c8-8 issue="{}" sprompt="" br="" parsecheck="" tmain="" away="" apart="" me=$$ cmsg=x mates=() mainsec=0 waitsec=0 behind="[]" caught="" SLEPT=0
+  fx_in 'cd "$R" || exit 9; c=c8-8 n=8 wt=$CARDS/c8-8 issue="{}" sprompt="" br="" parsecheck="" tmain="" away="" me=$$ cmsg=x mainsec=0 waitsec=0 behind="[]" caught="" SLEPT=0
     sleep() { sfsleep "$@"; }; sfteststubs
     settle c8-8 8 "$wt" "Build the issue." land "$(issue 8 2026-01-01)"; echo "settle: $?"
     go=end; cardtest; echo "cardtest: go=$go rc=$rc"'
@@ -351,7 +323,7 @@ t_sameorderfix() {
   jq -c '.paths += [range(2000) | "big/\(. + 100000)" + ("x" * 70)]' "$CARDS/c9-9.claim" > "$CARDS/c9-9.claim.new" && mv "$CARDS/c9-9.claim.new" "$CARDS/c9-9.claim" \
     && [ "$(wc -c < "$CARDS/c9-9.claim")" -gt 131072 ] || fail "#9's claim was not made over 128 KiB"
   # shellcheck disable=SC2016 # expanded by fx_in's eval
-  fx_in 'cd "$R" || exit 9; c=c7-7 n=7 wt=$CARDS/c7-7 issue="{}" sprompt="" br="" parsecheck="" tmain="" away="" apart="" me=$$ cmsg=x mates=() mainsec=0
+  fx_in 'cd "$R" || exit 9; c=c7-7 n=7 wt=$CARDS/c7-7 issue="{}" sprompt="" br="" parsecheck="" tmain="" away="" me=$$ cmsg=x mainsec=0
     sfteststubs; tests() { jq -r .after "$CARDS/c8-8.claim" "$CARDS/c9-9.claim" | paste -sd, > "$STUB/afterattest"; }
     go=end; cardtest; echo "cardtest: go=$go rc=$rc"'
   [ "$(cat "$STUB/afterattest" 2>/dev/null)" = c7-7,c8-8 ] \
@@ -393,7 +365,7 @@ t_sameorderready() {
     || fail "#8 or #9 did not wait on #7 for a.txt: $w"
   echo '{"issue":8}' > "$CARDS/c8-8.ready" && tested "$CARDS/c8-8" && readysince "$CARDS/c8-8" >/dev/null || fail "#8's tests were not marked passed"
   # shellcheck disable=SC2016 # expanded by fx_in's eval
-  fx_in 'cd "$R" || exit 9; c=c7-7 n=7 wt=$CARDS/c7-7 issue="{}" sprompt="" br="" parsecheck="" tmain="" away="" apart="" me=$$ cmsg=x mates=() mainsec=0
+  fx_in 'cd "$R" || exit 9; c=c7-7 n=7 wt=$CARDS/c7-7 issue="{}" sprompt="" br="" parsecheck="" tmain="" away="" me=$$ cmsg=x mainsec=0
     sfteststubs; go=end; cardtest; echo "cardtest: go=$go rc=$rc"'
   [ "$(jq -r .after "$CARDS/c8-8.claim")" = null ] && ! grep -q 'card c8-8 lands after' "$T/$CASE/run.out" \
     || fail "#7's Test step put #8, ready, in the order behind #7: #8 $(jq -c '{on, after}' "$CARDS/c8-8.claim"): $(cat "$T/$CASE/run.out")"
@@ -407,7 +379,7 @@ t_sameorderlate() {
   setup '[]'; sfclaim; sfcard 7 'echo seven >> a.txt'; sfcard 8 'echo eight >> a.txt'
   [ -z "$(cl 7)" ] && w=$(cl 8) && [ "$(jq -r .on <<<"$w")" = c7-7 ] || fail "#8 did not wait on #7 for a.txt: $w"
   # shellcheck disable=SC2016 # expanded by fx_in's eval
-  fx_in 'cd "$R" || exit 9; c=c7-7 n=7 wt=$CARDS/c7-7 issue="{}" sprompt="" br="" parsecheck="" tmain="" away="" apart="" me=$$ cmsg=x mates=() mainsec=0
+  fx_in 'cd "$R" || exit 9; c=c7-7 n=7 wt=$CARDS/c7-7 issue="{}" sprompt="" br="" parsecheck="" tmain="" away="" me=$$ cmsg=x mainsec=0
     sfteststubs; go=end; cardtest; echo "cardtest: go=$go rc=$rc"'
   [ "$(jq -r .after "$CARDS/c8-8.claim")" = c7-7 ] || fail "#7's Test step did not put #8, not ready, in the order after #7: $(cat "$T/$CASE/run.out")"
   echo '{"issue":8}' > "$CARDS/c8-8.ready" && tested "$CARDS/c8-8" || fail "#8's tests were not marked passed"

@@ -415,8 +415,7 @@ this order too. The card's test step
 says this, and the Board shows the note with the step. If no test file is linked to the change, the card runs no
 test. The card's test line says so. When the change also changes code, the test line fails, and the card goes back to
 a fix session once, to add a test or link one. A change of documents or of comments alone does not go back. If the
-next test step again finds no linked test, the card lands, and its `landed` line has `zeroTests: true`. Until it goes
-back, no batch takes the card.
+next test step again finds no linked test, the card lands, and its `landed` line has `zeroTests: true`.
 
 The rule **Stop a card's tests at the first failure** is on in a new project. When it is on, the first failed case
 ends the card's test run. No other test file starts, and Conveyor stops the files that still run. The output, the
@@ -488,8 +487,7 @@ why. Each check adds up to 21 runs of each changed test file. A card that change
   itself before its build step, with no session. Its reason is `every Done-when item asks for a mutation result, and
   the rule Mutation checks is off`. A split part closed this way counts as done for its parent, and a GitHub issue is
   closed with that reason as a comment.
-- `test`: the Test step runs the check after the card's selected tests pass. A card that waits to land in a batch gets
-  the check when its tests pass while it waits. When a file scores under the minimum, the Test step fails. Its reason
+- `test`: the Test step runs the check after the card's selected tests pass. When a file scores under the minimum, the Test step fails. Its reason
   names the file, its score and each mutant that the file did not catch, as `source:line: before -> after`. The
   card's test fix round gets that reason. This costs one check in each Test step. With **Skip the Test step** on, the
   check does not run, and the skipped test line says so.
@@ -568,7 +566,7 @@ When the setting lists a file, the Test step of each card runs these files and n
 - the test files that the card's change adds or changes
 - each file of a case that failed in the card's last run
 
-This is the same for a card alone, a batch, and a run after a session changed the card. The test map, the links in
+This is the same for a card's own run and a run after a session changed the card. The test map, the links in
 `.conveyor/test-links.json`, the last passes and `test.changed` do not add a file to the list. They also do not
 remove a Spine file from it. The list's reasons show `spine` for each Spine file.
 

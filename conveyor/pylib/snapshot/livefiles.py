@@ -104,19 +104,12 @@ def steplog(cards, st, main, c, step):
     return None
 
 
-def batchlanded(cards, c):
-    v = readjson(os.path.join(cards, f"{c}.batch"))
-    return isinstance(v, dict) and v.get("landed") is not None and v.get("landed") is not False
-
-
 def offcaps(cards):
-    """{<card>: true} of each card in its land step that does not wait, and each card of a batch that landed."""
+    """{<card>: true} of each card in its land step that does not wait."""
     out = {}
-    for p in sorted(glob.glob(os.path.join(glob.escape(cards), "*.nocap"))) + sorted(glob.glob(os.path.join(glob.escape(cards), "*.batch"))):
+    for p in sorted(glob.glob(os.path.join(glob.escape(cards), "*.nocap"))):
         c = os.path.basename(p).rsplit(".", 1)[0]
-        if batchlanded(cards, c):
-            out[c] = True
-        elif p.endswith(".nocap") and not os.path.exists(os.path.join(cards, f"{c}.idle")):
+        if not os.path.exists(os.path.join(cards, f"{c}.idle")):
             s = (readtext(p) or "").split("\n", 1)[0]
             if s == "land":
                 out[c] = True

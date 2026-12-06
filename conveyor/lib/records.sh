@@ -313,7 +313,7 @@ linesum() { # <records file> <kept> <to> <filter>
   PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.snapshot.linesum "$1" "$2" "$3" "${form[@]}"
 }
 # A card's line written that holds the waits noted for it (HOLDSWAITS, lib/waits.sh): the notes go, so no later line
-# counts them again, whether record() or another writer of a line() (a batch's landed lines, a closed line) wrote it.
+# counts them again, whether record() or another writer of a line() (a landed line, a closed line) wrote it.
 # With RECSYNC set (`RECSYNC=1 began ...`: a line that alone records the action outside that follows it, lib/slices.sh),
 # the line is on disk before the append returns, else it fails with 3 (state.py append ... sync).
 append() { # <line>

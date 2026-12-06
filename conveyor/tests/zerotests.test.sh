@@ -74,7 +74,7 @@ zt_land() { # <passes>
   fx_in 'cd "$R" || exit 9
     releasewait() { :; }; landwait() { :; }; redbrief() { :; }; began() { :; }; caphold() { :; }; reading() { :; }; settle() { return 0; }
     lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; treecheck() { :; }; ownland() { return 1; }; testskip() { return 1; }
-    mainredhold() { return 9; }; mutstep() { return 0; }; gather() { return 1; }; checked() { :; }
+    mainredhold() { return 9; }; mutstep() { return 0; }; checked() { :; }
     session() { printf "%s\n--\n" "$2" >> "$STUB/sessions"; echo "{}"; }
     br="" sprompt=brief issue="" last="" left="" dec="" yesfrom="" ro="[]" mates=() tskip="" parsecheck="" fileup="" me=$BASHPID caught="" trc="" sec=""
     waitsec=0 mainsec=0 docpass="" away="" apart="" queued="" tmain="" mk="" pfix="" kept="" cwaived="" merged="" isfu="" earlier="" res="" voids=0
@@ -101,30 +101,6 @@ t_zerotestbounce() {
   [ "$(st 'select(.step == "landed") | .zeroTests')" = true ] || fail "the landed line does not say zeroTests: $(st 'select(.step == "landed")')"
   [ "$(git -C "$R" show main:tool.sh | tail -n 1)" = 'echo two' ] || fail "main does not hold the card's change"
   recok "$ST/cards.jsonl" "the card that landed with no linked test"
-}
-
-# Done when 2, with batches on. Card c7 changes tool.sh, which no test file is linked to, and waits on card c6, which
-# holds tool.sh, in settle() (lib/claim.sh) as card() calls it; it runs its tests as it waits. Bug it catches: its run
-# linked no test and settle() marked it tested, so a batch led by another card could land it with no trip back for a
-# test and no zeroTests on its landed line. It is kept out of a batch (alone, not tested), writes no test pass line and
-# runs its tests once only as it waits. Each look of the wait sleeps: sleep() counts the looks and the third ends the
-# call (exit 8), as a card that waits on does.
-t_zerotestwait() {
-  setup "$(jq -cs . <(issue 7 2026-01-01))"; fx_wt "echo 'echo two' >> tool.sh" tool.sh 'echo one'; tune '.landBatch = 2'
-  git -C "$R" worktree add -q --detach "$T/$CASE/cards/c6" main && echo zero >> "$T/$CASE/cards/c6/tool.sh" && git -C "$T/$CASE/cards/c6" add -A || fail "card c6's change"
-  local n; for n in 6 7; do landed "$n" | jq -c --arg c "c$n" '.card = $c | .step = "picked"' >> "$ST/cards.jsonl"; done
-  echo '{"issue":7,"msg":"title 7 (#7)","extra":{"waitSec":0}}' > "$FXWT.ready"
-  local looks='sleep() { [ "${FUNCNAME[1]}" = settle ] || { command sleep "$@"; return; }; LOOKS=$((LOOKS + 1)); [ $LOOKS -lt 3 ] || exit 8; }' # sleep: a stand-in that counts the looks of settle() and runs no wait
-  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
-  fx_in 'cd "$R" || exit 9; caught="" waitsec=0 behind="[]" parsecheck="" LOOKS=0 tmut=""
-    [ -z "$(locked claim c6 "$CONVEYOR_CARDS/c6" $$)" ] || { echo "c6 did not hold tool.sh"; exit 9; }
-    '"$looks"'
-    eval "real_$(declare -f tests)"; tests() { echo run >> "$STUB/zt-runs"; real_tests "$@"; }
-    settle c7 7 "$FXWT" brief land "$(issue 7 2026-01-01)"'
-  [ "$RC" = 8 ] && [ "$(jq -c '[.tested // false, .alone // false]' "$FXWT.ready" 2>&1)" = '[false,true]' ] \
-    || fail "c7, whose run as it waited linked no test, was not kept out of a batch (exit $RC): $(cat "$FXWT.ready" 2>&1) $(cat "$T/$CASE/run.out")"
-  [ "$(wc -l < "$STUB/zt-runs" 2>&1)" = 1 ] && [ -z "$(st 'select(.step == "test")')" ] && grep -q 'no test file is linked' "$FXWT.test" \
-    || fail "c7 did not run its tests once only as it waited, with no test line: $(cat "$STUB/zt-runs" 2>&1) $(st 'select(.step == "test")')"
 }
 
 # Done when 2 and 3. Bug it catches: a change of a document (notes.md) and of a comment of tool.sh alone, with no

@@ -16,13 +16,13 @@ pagesays_pretestreuse() { tr '\n' ' ' < "$SRC/../$1" | tr -s ' ' | grep -qF -- "
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 # #7's build changes a.txt (linked to main's a.test.sh) and adds its own test file b.test.sh (noown: a.txt alone), and
-# its review says GO (fix: a fix session after a P1 NO-GO adds a line to a.txt), with batches on (the pack's default, 8).
+# its review says GO (fix: a fix session after a P1 NO-GO adds a line to a.txt).
 # Each run of a test file is a line `<reviews so far> <file>` in $STUB/tests: 0 before the first review.
 # A product check copies #7's <worktree>.ready, as its landing gates read it at its turn, to $STUB/ready.seen.
 # Prints `pre=<results of the test lines before the review> land=<the Test step's lines> runs=<the runs, sorted>`.
 pretestrun() {
   setup "[$(issue 7 2026-01-01)]"; [ "$1" = norun ] || : > "$STUB/pretests"; echo "$GO" > "$STUB/review.1"
-  tune --arg h "$STUB/seeready" '.landBatch = 8 | .checks = [$h]'
+  tune --arg h "$STUB/seeready" '.checks = [$h]'
   printf '%s\n' 'for r in "$CONVEYOR_CARDS"/*-7.ready; do [ ! -e "$r" ] || cp "$r" "$STUB/ready.seen"; done' > "$STUB/seeready"; chmod +x "$STUB/seeready"
   echo 'case $(wc -l < "$STUB/sessions") in 1) echo two >> a.txt; [ -e "$STUB/noown" ] || echo "# own" > b.test.sh ;; 2) echo three >> a.txt ;; esac' > "$STUB/build"
   [ "$1" != noown ] || : > "$STUB/noown"
@@ -45,22 +45,13 @@ pretestrun() {
 # Test step ran b.test.sh again, though it passed before the GO review on the same change; the Test step ran nothing,
 # taking the run before the review for the whole list (a.test.sh never ran on the landing).
 t_pretestreuse() {
-  pretestrun go > "$T/$CASE/pretest.out"; t=$(<"$T/$CASE/pretest.out") # in this shell: the gather() check below needs its main ($R)
+  t=$(pretestrun go)
   [ "$t" = 'pre=start:ok,test:pass land=[{"result":"pass","reused":null}] runs=0 b.test.sh,1 a.test.sh' ] \
     || fail "the run before the review did not run only #7's own b.test.sh, or the Test step did not keep that pass and run only a.test.sh: $t"
-  # Bug it catches: the pass before the review marked the card tested (and alone) at the review, before its landing
-  # gates ran and with only its own files run, so settle() skipped its gates and no Test step ran the rest of its list.
-  jq -e '.tested != true and .alone != true' "$T/$CASE/ready.seen" > /dev/null \
-    || fail "the pass before the review marked #7 tested or alone before its Test step: $(cat "$T/$CASE/ready.seen" 2>/dev/null)"
-  # gather() on a ready record that says alone: r7 waits alone, r9 with the same record less alone, each a live claim
-  # on a.txt; c8, ready on a.txt, makes its batch. Bug it catches: gather() took a candidate whose ready record says
-  # alone (its `.ready.alone != true`).
-  # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'cd "$R"; for w in r7 r9 c8; do echo "{\"pid\":$$,\"paths\":[\"a.txt\"]}" > "$CARDS/$w.claim"; done; rm -f "$CARDS/land.turn"
-    jq -c ".tested = true" "$T/$CASE/ready.seen" > "$CARDS/r9.ready"; jq -c ".alone = true" "$CARDS/r9.ready" > "$CARDS/r7.ready"; jq -c ".issue = 8" "$CARDS/r9.ready" > "$CARDS/c8.ready"
-    gather c8 "$CARDS/c8" $$ | sed "s/^/took /"'
-  [ "$(grep '^took ' "$T/$CASE/run.out" | sort | paste -sd , -)" = 'took c8,took r9' ] \
-    || fail "#8's batch (gather c8, with r7 ready alone and r9 ready, all on a.txt) did not take r9 alone: $(cat "$T/$CASE/run.out")"
+  # Bug it catches: the pass before the review marked the card tested at the review, before its landing gates ran and
+  # with only its own files run, so settle() skipped its gates and no Test step ran the rest of its list.
+  jq -e '.tested != true' "$T/$CASE/ready.seen" > /dev/null \
+    || fail "the pass before the review marked #7 tested before its Test step: $(cat "$T/$CASE/ready.seen" 2>/dev/null)"
   pagesays_pretestreuse docs/cards.md 'its Test step does not run those test files again' "$t"
 }
 # Issue 2169 D3. Bugs it catches: a card whose change adds or changes no test file still began a test run (and took a

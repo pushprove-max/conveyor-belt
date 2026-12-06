@@ -3,8 +3,7 @@
 # The lint check (docs/configuration.md, Lint): the pack's lint.commands, each run on the files of a change it reads,
 # and its result. Sourced, never run: by commands/lint.sh (conveyor.sh lint), commands/size.sh (lintsizelist),
 # commands/doctor.sh (lintdoctor), commands/setup.sh (lintprobe), commands/retry.sh (lintrule) and lib/card.sh (the review and landing gates,
-# lintgate; lintwait, the gate for a waiting card, is called by settle() in lib/claim.sh, in a card's shell, and
-# lintbatch and lintleave, the gate for a batch, by batch() and rebatch()). It uses packget (lib/packread.sh) and the
+# lintgate; turnchecks(), lib/claim.sh, runs lintrun() in a card's landing turn). It uses packget (lib/packread.sh) and the
 # test slots (lib/slots.sh), sourced before it; lintratchet also uses depdirs (lib/push.sh) and CARDS (lib/paths.sh); lintgate
 # the card's steps (block, session, checked, record, giveway, cardpatch), which a card's shell has.
 #
@@ -467,7 +466,7 @@ lintrun() { # <worktree> <base> <card> <output file>
 # one with no files or a missing tool) has a trigger the change changed (the tools ran as installed, not as the change would install them); lint.gate the gate
 # that ran it, review, land (the landing gate) or wait (the gate for a waiting card), so the Board and /units can name
 # the fix session it starts (track.jq). The reason says the same (each command's text cut to fit line()'s 1500 characters), and an execution error's why.
-lintline() { # <card> <issue> <output file> <lintrun's exit> <review|land|wait>
+lintline() { # <card> <issue> <output file> <lintrun's exit> <review|land>
   local r=pass x
   case $4 in 1) r=findings ;; 2) r=error ;; esac
   x=$(jq -cs --arg w "$LINT_WHY" --arg g "$5" 'map({n, run, result: (if .result == "skipped" then "skipped: missing \(.why)" else .result end), sec, findings: (.reported | length)} + (if .reported == [] then {} else {reported: (.reported | map({file, line, text}))} end) + (if .result == "error" then {why} else {} end)) as $c
@@ -594,7 +593,7 @@ lintbrief() { # [<worktree>]
 # match (both sides of a rename; a file of the change that no command reads may change: issue 1911, a card whose pages
 # under docs/ each landing changed ran its whole lint at each fit and never landed on a busy belt), no command's triggers
 # or size exempt file, and no file a command without {files} reads: lint gives the same result there, so that pass is the card's. A command with {files} (a size entry too) whose trigger the change changes, or any command when the change
-# changes the pack's lint field, read every file its `files` match (lintscope()): for it, main must have changed none of those files either. A later run that finds the change red (lintwait, lintleave) removes <worktree>.linted: a linter can read a file no trigger names, so that finding, not the earlier pass, decides.
+# changes the pack's lint field, read every file its `files` match (lintscope()): for it, main must have changed none of those files either. A later run that finds the change red (turnchecks(), lib/claim.sh) removes <worktree>.linted: a linter can read a file no trigger names, so that finding, not the earlier pass, decides.
 lintpassed() { printf '%s\t%s\t%s\n' "$(cardpatch "$1")" "$2" "$(git hash-object --stdin <<<"$3")" > "$1.linted"; } # <worktree> <base> <lint field>
 lintstands() { # <worktree> <lint field>
   local p b k h i n all=''
@@ -679,59 +678,6 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
   [ $rc != 2 ] || { block "$c" "$n" "$wt" "lint: an execution error after its fix session, so nothing landed: $LINT_WHY"; return 1; }
   [ $rc != 1 ] || { block "$c" "$n" "$wt" "lint: $k findings left after its fix session; nothing landed"$'\n'"$t"; return 1; }
   return 2
-}
-
-# The gate for a waiting card (settle(), lib/claim.sh): with batches on, before the product checks and changed tests a
-# ready card runs while it waits. 0: they run (a pass, a missing tool, no lint command or the rule off). 1: a finding
-# of the change's or an execution error, recorded on its lint line: no check, test or session runs, and its
-# <worktree>.ready is removed, so no batch takes it (gather()) and this gate does not run again while it waits, and its
-# <worktree>.linted, so no earlier pass of its landing gate stands (lintstands()). At its turn the landing gate
-# (lintgate) gives it its fix session, or blocks it on an execution error.
-lintwait() { # <card> <issue> <worktree>
-  local l base o rc
-  lintrule || return 0
-  packget lint l || { rm -f "$3.ready"; return 1; }
-  [ -n "$l" ] || return 0
-  base=$(git -C "$3" rev-parse -q --verify HEAD) && o=$(mktemp) || { rm -f "$3.ready"; return 1; }
-  betweenstart "$1" "$2" lint; lintrun "$3" "$base" "$1" "$o"; rc=$?; lintline "$1" "$2" "$o" $rc wait; rm -f "$o" # a run after the card's review: its start line (lib/records.sh)
-  [ $rc != 0 ] || return 0
-  rm -f "$3.ready" "$3.linted"
-  echo "conveyor: card $1: its lint found $([ $rc = 1 ] && echo findings || echo 'an execution error') while it waits: it runs no check or test, and its landing gate deals with it at its turn"
-  return 1
-}
-
-# The gate for a batch's combined change (batch() and rebatch(), lib/claim.sh), before its product checks: the same
-# run on <worktree>'s staged change, the change of <the run's cards> on the commit the worktree is on. 0: the run goes
-# on (a pass, a missing tool, no lint command or the rule off); 1: findings of the change's or an execution error
-# (it prints which), a red run for the batch's split only. It writes no lint line: a line on a card that waits in the
-# batch would end that card's wait on the Board. The card alone, holding the change its own tests passed on, on the
-# commit they passed on (tested()), runs nothing: its gate passed there before those tests (the landing gate, or the
-# gate for a waiting card), so a batch whose other cards all leave lints the card no second time. On main moved since (rebatch()), it runs.
-lintbatch() { # <card> <worktree> <the run's cards>
-  local c=$1 wt=$2 l base o rc
-  shift 2
-  lintrule || return 0
-  packget lint l || { echo "conveyor: card $c: the engine could not read the pack's lint field for its batch's change"; return 1; }
-  [ -n "$l" ] || return 0
-  base=$(git -C "$wt" rev-parse -q --verify HEAD) && o=$(mktemp) || { echo "conveyor: card $c: the engine could not start the lint check of its batch's change"; return 1; }
-  [ "$*" != "$c" ] || ! testedhere "$wt" || [ "$(jq -r .head "$wt.ready" 2>/dev/null)" != "$base" ] || { rm -f "$o"; return 0; }
-  lintrun "$wt" "$base" "$c" "$o"; rc=$?; rm -f "$o"
-  [ $rc != 0 ] || return 0
-  echo "conveyor: card $c: the lint check found $([ $rc = 1 ] && echo findings || echo "an execution error ($LINT_WHY)") on the change of $*: a red run of the batch, for its split only"
-  return 1
-}
-# The card a batch's split finds with a lint red run (lintbatch) leaves the batch with no test failure and no test
-# fix: by apart (set to lint, so card() takes it back to its landing gate even on a main that did not move) when it
-# is <card>, the card that runs the batch (batch()'s local), else by unbatch. Its
-# <worktree>.ready is removed, so no batch takes it again, and its <worktree>.linted, so its landing gate's earlier
-# pass does not stand (lintstands()); once fitted onto main, its landing gate (lintgate) gives it its fix session
-# there, or blocks it. A card that the batch took leaves <card>'s kept change (<worktree>.cpatch,
-# gather()) holding its own: that file is removed, so the card is not stacked onto its own change (stackto()), and a
-# card waits on <card> as on one whose change cannot be read (together()).
-lintleave() { # <card> <worktree> <the card that leaves>
-  # shellcheck disable=SC2034 # apart is batch()'s, read by card()
-  if [ "$3" = "$1" ]; then apart=lint; rm -f "$2.ready" "$2.linted"; else rm -f "$CARDS/$3.ready" "$CARDS/$3.linted" "$2.cpatch"; unbatch "$3"; fi
-  echo "conveyor: card $3: the lint check failed on its change in the batch of card $1: it leaves the batch with no test failure, and its landing gate deals with it on main"
 }
 
 # The probe of one lint command <command json>, as doctor and setup run it, its result on one line: a command with

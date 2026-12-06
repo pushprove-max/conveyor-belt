@@ -326,25 +326,25 @@ t_attemptslimit() {
 t_attemptsland() {
   setup "[$(issue 7 2026-01-01)]"; echo "$GO" > "$STUB/review.1"
   FXWT=$T/$CASE/none fx_in 'attempt 7 "{\"card\": \"c0-7\", \"kind\": \"block\", \"outcome\": \"EARLIER-BLOCK\"}"'; [ "$RC" = 0 ] || fail "the entry could not be written: $(cat "$T/$CASE/run.out")"
-  # loop: a real landing of #7 from its pick, so the build brief before it holds the record; landone() (lib/claim.sh) and cardland() both end it, so t_attemptslandbatch checks landone() alone
+  # loop: a real landing of #7 from its pick, so the build brief before it holds the record; landone() (lib/claim.sh) and cardland() both end it, so t_attemptslandone checks landone() alone
   loop run >/dev/null
   [ -n "$(st 'select(.issue == 7 and .step == "landed") | .card')" ] || fail "#7 did not land: $(st 'select(.issue == 7) | .step' | tr '\n' ,)"
   grep -qxF 'Outcome: EARLIER-BLOCK' "$STUB/brief" || fail "the build brief of #7 lacks its attempts record: $(head -c 2000 "$STUB/brief")"
   [ ! -e "$ST/attempts/7.jsonl" ] || fail "#7 landed and its attempts record is still there: $(cat "$ST/attempts/7.jsonl")"
 }
 
-# Bug it catches: landone() (lib/claim.sh) did not remove the records of the cards it landed. cardland() removes the
-# record of the card that leads a batch after the landing, but not the record of a later card of the batch. land() of
-# the batch c7 (#7) then c8 (#8) is called here with no cardland() after it, and neither landed line has filing.
-# Both records are gone when land() returns.
-t_attemptslandbatch() {
-  setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02)]"; rulewt c7 'echo seven > f7.txt'; rulewt c8 'echo eight > f8.txt'
+# Bug it catches: landone() (lib/claim.sh) did not remove the record of the card it landed, so a card whose landing
+# ended before cardland() removed it (a stop just after the commit) left a record of attempts on a change that had
+# landed. land() of c7 (#7) is called here with no cardland() after it; the record of #8, whose card did not land,
+# stays. #7's record is gone when land() returns.
+t_attemptslandone() {
+  setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02)]"; rulewt c7 'echo seven > f7.txt'
   fx_in 'for k in 7 8; do attempt "$k" "{\"card\": \"c0-$k\", \"kind\": \"block\", \"outcome\": \"EARLIER-$k\"}" || exit 3; done
-    w=$T/$CASE/cards; cd "$R" && land c7 7 "$w/c7" "title 7 (#7)" "{}" c8 8 "$w/c8" "title 8 (#8)" "{}"; echo "land: $?"'
-  [ "$(tail -n 1 "$T/$CASE/run.out")" = "land: 0" ] && [ "$(st 'select(.step == "landed") | .card' | tr '\n' ,)" = "c7,c8," ] \
-    || fail "land() of the batch c7, c8 did not land both: $(cat "$T/$CASE/run.out")"
-  [ ! -e "$ST/attempts/7.jsonl" ] && [ ! -e "$ST/attempts/8.jsonl" ] \
-    || fail "land() of the batch c7, c8 left an attempts record: #7 $(cat "$ST/attempts/7.jsonl" 2>&1), #8 $(cat "$ST/attempts/8.jsonl" 2>&1)"
+    cd "$R" && land c7 7 "$T/$CASE/cards/c7" "title 7 (#7)" "{}"; echo "land: $?"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = "land: 0" ] && [ "$(st 'select(.step == "landed") | .card' | tr '\n' ,)" = "c7," ] \
+    || fail "land() of c7 did not land it: $(cat "$T/$CASE/run.out")"
+  [ ! -e "$ST/attempts/7.jsonl" ] && [ -s "$ST/attempts/8.jsonl" ] \
+    || fail "land() of c7 left its attempts record, or took #8's: #7 $(cat "$ST/attempts/7.jsonl" 2>&1), #8 $(cat "$ST/attempts/8.jsonl" 2>&1)"
 }
 
 # Bug it catches: a card whose commit reached main but whose landed line could not be written kept its attempts record.

@@ -11,16 +11,16 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 # Card c7's test step as card() calls cardtest() for it, in a loop with no limit on its picks (LOOPFIX), with every step around its own run stubbed: tests() only writes a
-# line to $T/$CASE/own, gather() (the batch) one to $T/$CASE/gather, settle() ends its wait at once unless the case sets
-# REALSETTLE, and the wait for main (redholdwait()) runs for real.
+# line to $T/$CASE/own, settle() ends its wait at once unless the case sets REALSETTLE, and the wait for main
+# (redholdwait()) runs for real.
 # redholdsetup makes main and the worktree. <commands> run first (they file the main-red entry, set c7's ready file or
 # claim, change a stub); then cardtest() is called <times> times, each printing its go and how many times the tests ran
 # so far. Prints through fx_in's run.out.
 redholdsetup() { setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo seven >> a.txt' b.txt base; }
 redholdcard() { # <commands> <times>; after redholdsetup
-  fx_in 'cd "$R"; LOOPFIX=1 c=c7 n=7 wt=$FXWT issue="{}" sprompt="" br="" parsecheck="" tmain="" away="" apart="" me=$$ cmsg=x mates=() mainsec=0 waitsec=0 behind="[]" LIVE=0.2
+  fx_in 'cd "$R"; LOOPFIX=1 c=c7 n=7 wt=$FXWT issue="{}" sprompt="" br="" parsecheck="" tmain="" away="" me=$$ cmsg=x mainsec=0 waitsec=0 behind="[]" LIVE=0.2
     lintgate() { return 0; }; checks() { :; }; treecheck() { :; }; testedhere() { return 1; }
-    gather() { echo x >> "$T/$CASE/gather"; return 1; }; turntake() { :; }; tests() { echo own >> "$T/$CASE/own"; return 0; }
+    turntake() { :; }; tests() { echo own >> "$T/$CASE/own"; return 0; }
     [ -n "${REALSETTLE:-}" ] || settle() { return 0; }; s=$(git rev-parse "refs/heads/$BRANCH"); '"$1"'
     for i in $(seq '"$2"'); do go=end; cardtest; echo "pass $i: go=$go tests run $(cat "$T/$CASE/own" 2>/dev/null | wc -l)"; done'
 }
@@ -30,7 +30,7 @@ redtwo() { # <main's commit>
   jq -cn --arg s "$1" '{reds: [{sha: "old", cases: [{case: "a.test: one"}], card: "c7"}, {sha: $s, cases: [{case: "a.test: two"}], card: "cnew"}]}' > "$MAINRED"
 }
 # Two passes of c7's test step in the background, with <commands> first;
-# once its live record says it waits for main, no test or batch has run; then main moves to a commit the record holds no
+# once its live record says it waits for main, no test has run; then main moves to a commit the record holds no
 # entry for, <what to do once main has moved> runs, and the case waits for the passes.
 # Background: the wait is a loop of the card's own, so only its live record shows that the card stands in it.
 redholdwaits() { # <commands> [<a command of this shell: what to do once main has moved>]
@@ -38,7 +38,7 @@ redholdwaits() { # <commands> [<a command of this shell: what to do once main ha
   ( redholdcard "$1" 2 ) & first=$!
   wait_until "grep -qs 'waiting for main to change: a.test: one fail on main at' '$T/$CASE/cards/c7.live' || grep -qs '^pass' '$T/$CASE/run.out'" 'cat "$T/$CASE/run.out"' \
     || fail "the card did not wait for main to change with main red at its commit: $(cat "$T/$CASE/run.out" 2>/dev/null)"
-  [ ! -e "$T/$CASE/own" ] && [ ! -e "$T/$CASE/gather" ] || fail "the card's tests or a batch ran while main was red at its commit: $(cat "$T/$CASE/run.out" 2>/dev/null)"
+  [ ! -e "$T/$CASE/own" ] || fail "the card's tests ran while main was red at its commit: $(cat "$T/$CASE/run.out" 2>/dev/null)"
   git -C "$R" commit -q --allow-empty -m "main moves" || fail "main could not move"
   ${2:-:}
   wait "$first"
@@ -67,11 +67,9 @@ t_mainredholdwait() {
     || fail "once main moved the card did not go on to run its tests on its next pass: $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches: a card whose tests passed on the change it holds (testedhere()) skipped the wait, and went on to form a
-# batch (gather()), whose run on main would fail on main's own failure. It waits as any card: redholdwaits() fails when
-# gather() was asked while main was red (the card's worktree is at main's commit then, so gather() is asked for it). Its
-# ready file holds the pass, so it stays: the card keeps its pass and its place in batching.
-t_mainredholdbatch() {
+# Bug it catches: a card whose tests passed on the change it holds (testedhere()) skipped the wait, and went on to land
+# on main's red commit. It waits as any card, its pass kept: its ready file holds the pass, so it stays.
+t_mainredholdtested() {
   redholdsetup
   redholdwaits 'mainred c1 "a.test: one" a.test "$s"; testedhere() { return 0; }; echo "{\"issue\":7,\"tested\":true}" > "$wt.ready"'
   [ "$(grep '^pass' "$T/$CASE/run.out")" = "$(printf '%s\n' 'pass 1: go=again tests run 0' 'pass 2: go= tests run 0')" ] \
@@ -175,7 +173,7 @@ t_mainredfailclaim() {
     echo "{\"pid\":$$,\"paths\":[\"a.txt\"],\"held\":true,\"gave\":3}" > "$wt.claim"
     depsmissing() { :; }; voidrun() { return 1; }; testfails() { :; }; testroute() { echo main; }
     verdicts() { echo "{\"mainRun\":{\"sha\":\"abc\"},\"verdicts\":[{\"case\":\"a.test: one\",\"verdict\":\"main\"}]}"; }
-    record() { :; }; failline() { :; }; testrulespass() { :; }; began() { :; }; unmate() { :; }; redbrief() { :; }; settle() { return 1; }
+    record() { :; }; failline() { :; }; testrulespass() { :; }; began() { :; }; redbrief() { :; }; settle() { return 1; }
     mainwaited() { echo "waits with claim $(jq -c "[.held, .away]" "$wt.claim")"; }
     cardfailed || :'
   grep -qx 'waits with claim \[false,true\]' "$T/$CASE/run.out" \
@@ -184,45 +182,22 @@ t_mainredfailclaim() {
 
 # Fix card cfix of the entry for main's commit lands (the entry then holds main red no more), run from a case's stubs.
 redclose() { jq -c '.reds[0].card = "cfix"' "$MAINRED" > "$MAINRED.new" && mv "$MAINRED.new" "$MAINRED"; append "$(line cfix 0 landed ok "{}")"; }
-# The stubs around settle()'s own tests for a card at its claim, run in fx_in's shell: it waits on card c8 until the case frees it
-# with $T/$CASE/free; its own tests write a line to $T/$CASE/own.
+# The stubs around settle() for a card at its claim, run in fx_in's shell: it waits on card c8 until the case frees it
+# with $T/$CASE/free; a run of its own tests writes a line to $T/$CASE/own.
 redsettlestubs() {
-  claim() { [ -e "$T/$CASE/free" ] || echo "{\"on\":\"c8\",\"paths\":[\"a.txt\"]}"; }; stackto() { return 1; }; turnfree() { :; }; began() { :; }; capowed() { :; }
-  lintwait() { return 0; }; checks() { return 0; }; tests() { echo own >> "$T/$CASE/own"; return 0; }; record() { :; }; testrulespass() { :; }
+  claim() { [ -e "$T/$CASE/free" ] || echo "{\"on\":\"c8\",\"paths\":[\"a.txt\"]}"; }; turnfree() { :; }; began() { :; }; capowed() { :; }
+  checks() { return 0; }; tests() { echo own >> "$T/$CASE/own"; return 0; }; record() { :; }; testrulespass() { :; }
   testrec() { echo "{}"; }; firstrun() { echo "{}"; }; slowrec() { echo "{}"; }; slowtests() { :; }
-}
-
-# Bug it catches: a card waiting at its claim with its change reviewed (ready) and batches on runs its own tests there
-# (settle()), before its test step: they fail on main's own failure. With main red at its commit, it only waits on;
-# once the entry has closed (its fix card landed), it runs them (the claim then frees: its exit is the case's end). settle() runs
-# for real with its steps around the tests stubbed; its claim says it waits on card c8. The card here is at its land
-# step, not in mainredhold(): the next cases are the wait of the test step.
-t_mainredholdsettle() {
-  local first
-  redholdsetup
-  tune '.landBatch = 8'
-  # shellcheck disable=SC2016 # run by fx_in's eval
-  ( fx_in 'cd "$R"; LOOPFIX=1 LIVE=0.1 waitsec=0 mainsec=0 parsecheck="" behind="[]"; s=$(git rev-parse "refs/heads/$BRANCH")
-      mainred c1 "a.test: one" a.test "$s"; echo "{\"issue\":7}" > "$FXWT.ready"; redsettlestubs
-      claim() { [ ! -e "$T/$CASE/close" ] || [ -e "$T/$CASE/closed" ] || { redclose; : > "$T/$CASE/closed"; }; [ -e "$T/$CASE/own" ] || echo "{\"on\":\"c8\",\"paths\":[\"a.txt\"]}"; }
-      settle c7 7 "$FXWT" prompt land "{}"' ) & first=$!
-  wait_until "[ -e '$FXWT.idle' ] || [ -e '$T/$CASE/own' ]" 'cat "$T/$CASE/run.out"' || fail "the card's wait did not start: $(cat "$T/$CASE/run.out" 2>/dev/null)"
-  [ ! -e "$T/$CASE/own" ] || fail "a card waiting at its claim ran its tests while main was red at its commit"
-  : > "$T/$CASE/close"
-  wait_until "[ -e '$T/$CASE/own' ]" 'cat "$T/$CASE/run.out"' || fail "once the fix card landed the card waiting at its claim did not run its tests: $(cat "$T/$CASE/run.out" 2>/dev/null)"
-  wait "$first"
-  [ "$(wc -l < "$T/$CASE/own")" = 1 ] || fail "the card waiting at its claim did not run its tests once: $(cat "$T/$CASE/own")"
 }
 
 # Bug it catches (E10, E11): main moved past the red commit while the card waited at its claim for a card that changes the
 # same lines (the repair landed on other files), and settle() ran the card's own tests on its worktree, still on the red
 # commit, before the fit onto main: they failed on the old failure. The entry for that commit is in the record still, its fix
 # card landed, so the card waits out the claim with no run, is fitted onto main, and keeps its ready file (it has no pass to
-# keep: a run after the fit marks that file, and a batch takes only a card that holds one). Real settle(), the real git.
+# keep: a run after the fit marks that file). Real settle(), the real git.
 t_mainredholdbase() {
   local first
   redholdsetup
-  tune '.landBatch = 8'
   # shellcheck disable=SC2016 # run by fx_in's eval
   ( fx_in 'cd "$R"; LOOPFIX=1 LIVE=0.1 waitsec=0 mainsec=0 parsecheck="" behind="[]"; s=$(git rev-parse "refs/heads/$BRANCH")
       mainred c1 "a.test: one" a.test "$s"; redclose; git commit -q --allow-empty -m "the repair lands"
@@ -247,25 +222,25 @@ redstalewait() {
 }
 
 # Bug it catches (E8, E11): main moved while the card waited, and the card went on to settle() for its claim with its
-# worktree still on the red commit and its ready file untested. With batches on, settle() ran the card's own tests there
-# (main is no longer red at its commit, so redhere() let them): they failed on the old failure, before the fit onto main.
-# Taking the ready file away to stop that run left the card's pass after the wait unmarked (tested() marks a file that
-# exists), so no batch took the card. It waits out card c8's claim with no run, is fitted onto main, and its tests run there
-# and mark its ready file. Real settle() and mainredhold(), the real git; the claim of c8 stands until the case frees it.
+# worktree still on the red commit and its ready file untested. settle() ran the card's own tests there (main is no
+# longer red at its commit, so redhere() let them): they failed on the old failure, before the fit onto main. Taking
+# the ready file away to stop that run left the card's pass after the wait unmarked (tested() marks a file that
+# exists), so it was not ready to land. It waits out card c8's claim with no run, is fitted onto main, and its tests run
+# there and mark its ready file. Real settle() and mainredhold(), the real git; the claim of c8 stands until the case
+# frees it.
 t_mainredholdstale() {
   local -x REALSETTLE=1 # read by redholdcard(): the real settle(), not its stub
   redholdsetup
-  tune '.landBatch = 8'
   redholdwaits 'mainred c1 "a.test: one" a.test "$s"; echo "{\"issue\":7}" > "$wt.ready"
-      claim() { [ -e "$T/$CASE/free" ] || echo "{\"on\":\"c8\",\"paths\":[\"a.txt\"]}"; }; stackto() { return 1; }; turnfree() { :; }; began() { :; }; capowed() { :; }
-      lintwait() { return 0; }; record() { :; }; testrulespass() { :; }; testrec() { echo "{}"; }; firstrun() { echo "{}"; }; slowrec() { echo "{}"; }; slowtests() { :; }
+      claim() { [ -e "$T/$CASE/free" ] || echo "{\"on\":\"c8\",\"paths\":[\"a.txt\"]}"; }; turnfree() { :; }; began() { :; }; capowed() { :; }
+      record() { :; }; testrulespass() { :; }; testrec() { echo "{}"; }; firstrun() { echo "{}"; }; slowrec() { echo "{}"; }; slowtests() { :; }
       tests() { git -C "$wt" rev-parse HEAD >> "$T/$CASE/own"; return 0; }' redstalewait
   [ "$(grep '^pass' "$T/$CASE/run.out")" = "$(printf '%s\n' 'pass 1: go=again tests run 0' 'pass 2: go= tests run 1')" ] \
     || fail "once main moved and the claim was free the card did not run its tests once: $(cat "$T/$CASE/run.out")"
   [ "$(cat "$T/$CASE/own")" = "$(git -C "$R" rev-parse HEAD)" ] \
     || fail "the card's tests did not run on main as it is now: $(cat "$T/$CASE/own"), main: $(git -C "$R" rev-parse HEAD)"
   jq -e '.tested == true' "$FXWT.ready" >/dev/null 2>&1 \
-    || fail "the card's ready file was lost while it waited, so its pass after the wait was not marked and no batch takes it: $(cat "$FXWT.ready" 2>&1)"
+    || fail "the card's ready file was lost while it waited, so its pass after the wait was not marked: $(cat "$FXWT.ready" 2>&1)"
 }
 
 # Bug it catches (E9): `land-branch`, which runs no loop and may be landing the very repair of main, waited for main to

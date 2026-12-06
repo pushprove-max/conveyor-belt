@@ -19,8 +19,7 @@ offrun() { ( eval "$(sed -n -e '/^flakyput() {/p' -e '/^flakysetat() {/,/^}/p' -
 
 # The owner, 2026-11-13: all 20 failed test runs of a day passed on their next run, and nothing said which cases did
 # that. A card whose run passed on re-run (its first run in <worktree>.first) adds one entry for each case that had not
-# passed, by flakyrun(): the card, its issue and the time; one card alone files nothing. A card's run that does so is
-# flakybatch.test.sh's.
+# passed, by flakyrun(): the card, its issue and the time; one card alone files nothing.
 t_flakyrerun() {
   setup '[]'
   local w=$T/$CASE/cards/c20260101T000000-repo-7 c=c20260101T000000-repo-7

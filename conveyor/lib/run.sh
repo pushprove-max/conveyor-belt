@@ -84,7 +84,7 @@ machined() { grep -qE '^(cmd machine |  machine\) )' "$1" 2>/dev/null; }
 # it would never be picked. A card that waited once and went on starts nothing past the cap.
 # A run with --only takes only the listed ones.
 # How many of the loop's cards in progress only wait now: alive, with <worktree>.idle standing. A card stands it while
-# it sleeps out a wait on a same-file card or on the batch card that took it (settle()), or for main to change on a
+# it sleeps out a wait on a same-file card (settle()), or for main to change on a
 # red main (mainred.sh mainwait()), or for the machine hold to go (mainred.sh holdwait()), or for its seat's CLI to come back (seatwait()); never while it runs its checks or tests. The machine's count (room()) leaves
 # them out; the cap on the loop's cards counts them.
 idle() { # <the loop's own cards in progress, "<pid> <card>" one a line>
@@ -101,18 +101,13 @@ idle() { # <the loop's own cards in progress, "<pid> <card>" one a line>
 capmark() { # <card> <the step it begins>
   case $2 in review|test|land) printf '%s\n' "$2" > "$CARDS/$1.nocap" ;; *) rm -f "$CARDS/$1.nocap" ;; esac
 }
-# Whether a card of a batch has landed (landone(), lib/claim.sh, records it in <worktree>.batch): it lands no more, though
-# its own process may still sleep at its claim, with <worktree>.idle standing, until it wakes and ends its step.
-batchlanded() { [ -e "$CARDS/$1.batch" ] && jq -e '.landed | . != null and . != false' "$CARDS/$1.batch" >/dev/null 2>&1; } # <card>
-# How many of the loop's cards in progress run no builder session: alive, with <worktree>.nocap standing (capmark()), or
-# in a batch that has landed. Prints "<those in their land step, not waiting, and those whose batch landed> <those that
-# wait (<worktree>.idle), a card whose batch landed among them while it still sleeps> <in their review step, not
+# How many of the loop's cards in progress run no builder session: alive, with <worktree>.nocap standing (capmark()).
+# Prints "<those in their land step, not waiting> <those that wait (<worktree>.idle)> <in their review step, not
 # waiting> <in their test step, not waiting>".
 offcap() { # <the loop's own cards in progress, "<pid> <card>" one a line>
   local p c s n=0 w=0 r=0 t=0
   while read -r p c; do
     [ -n "$c" ] && kill -0 "$p" 2>/dev/null || continue
-    if batchlanded "$c"; then n=$((n + 1)); [ ! -e "$CARDS/$c.idle" ] || w=$((w + 1)); continue; fi
     read -r s 2>/dev/null < "$CARDS/$c.nocap" || continue
     if [ -e "$CARDS/$c.idle" ]; then w=$((w + 1)); else
       case $s in land) n=$((n + 1)) ;; review) r=$((r + 1)) ;; test) t=$((t + 1)) ;; esac
@@ -548,7 +543,7 @@ turncount() {
   # The cards counted against the cap (building): every card running, in any step and waiting or not, but a card that lands (offcap()). running still counts every card: the loop ends only once none is left.
   # A card that waits for its seat's CLI starts its step again once the host lists the CLI (cliwake()). A card whose landing did not land works again once there is room under the cap (caphold(), lib/cardland.sh).
   # A stopped loop lets it go too: stop (halt(), in turnended() before this) ended each held card but one that has filed slices, which it leaves to finish, and the stopped loop starts no card that could take its room.
-  for p in "${!mine[@]}"; do c=${mine[$p]% *}; if [ -e "$CARDS/$c.nocap" ] || batchlanded "$c"; then off+="$p $c"$'\n'; else on+="$p $c"$'\n'; fi; done
+  for p in "${!mine[@]}"; do c=${mine[$p]% *}; if [ -e "$CARDS/$c.nocap" ]; then off+="$p $c"$'\n'; else on+="$p $c"$'\n'; fi; done
   cliwake "$off$on"; capfree "$off$on" "$cap"
   read -r past pidle rev tst <<<"$(offcap "$off")"
   building=$((running - past)); [ "$building" -ge 0 ] || building=0

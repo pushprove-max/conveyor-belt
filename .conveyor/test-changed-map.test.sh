@@ -149,7 +149,7 @@ mcmdsfix() {
     "'retry <issue>'" "'shut <issue>'" "'state-dir'" > "$M/conveyor/conveyor.sh"
   printf 'loop() { bash "$SRC/conveyor.sh" "$@"; }\nsetup() {\n  ST=$(loop state-dir)\n}\n' > "$M/conveyor/tests/lib.sh"
   printf 't_control() {\n  loop retry 5\n}\n' > "$M/conveyor/tests/control.test.sh"
-  printf 'loop() { bash "$SRC/conveyor.sh" "${@:2}"; }\nt_batch() {\n  loop "$S" retry 5\n}\n' > "$M/conveyor/tests/batch.test.sh"
+  printf 'loop() { bash "$SRC/conveyor.sh" "${@:2}"; }\nt_landalone() {\n  loop "$S" retry 5\n}\n' > "$M/conveyor/tests/landalone.test.sh"
   printf 't_machine() {\n  loop shut 5\n}\n' > "$M/conveyor/tests/machine.test.sh"
   printf 'go() { X=$D/conveyor/conveyor.sh; }\nt_setup() {\n  go; bash "$X" retry 5\n}\n' > "$M/conveyor/tests/setup.test.sh"
   printf 't_wait() {\n  grep -q "the usage of retry <issue>" out\n}\n' > "$M/conveyor/tests/wait.test.sh"
@@ -159,16 +159,16 @@ mcmdsfix() {
 mcmdsretry() { sed 's/^cmd retry retry.sh /cmd retry again.sh /' "$M/conveyor/conveyor.sh" > "$T/e" && cat "$T/e" > "$M/conveyor/conveyor.sh"; }
 p_mcmds() {
   mcmdsfix; mcmdsretry; got=$(mran)
-  [ "$got" = "batch control setup" ] && [ "$(cat "$T/rc")" = 0 ] \
+  [ "$got" = "control landalone setup" ] && [ "$(cat "$T/rc")" = 0 ] \
     && ok "a changed command line in conveyor.sh runs the case files that run that command, not the whole engine test" \
-    || no "conveyor.sh retry line changed: ran '$got', want 'batch control setup', exit $(cat "$T/rc"): $(cat "$T/out")"
+    || no "conveyor.sh retry line changed: ran '$got', want 'control landalone setup', exit $(cat "$T/rc"): $(cat "$T/out")"
 }
 p_mcmdsusage() {
   mcmdsfix; mcmdsretry
   sed "s/'retry <issue>'/'retry <issue> [--now]'/" "$M/conveyor/conveyor.sh" > "$T/e" && cat "$T/e" > "$M/conveyor/conveyor.sh"; got=$(mran)
-  [ "$got" = "batch control setup wait" ] && [ "$(cat "$T/rc")" = 0 ] \
+  [ "$got" = "control landalone setup wait" ] && [ "$(cat "$T/rc")" = 0 ] \
     && ok "a changed command line with a reworded usage text runs that command's case files and the one that holds the text" \
-    || no "conveyor.sh retry line and usage changed: ran '$got', want 'batch control setup wait', exit $(cat "$T/rc"): $(cat "$T/out")"
+    || no "conveyor.sh retry line and usage changed: ran '$got', want 'control landalone setup wait', exit $(cat "$T/rc"): $(cat "$T/out")"
 }
 p_mcmdsadd() {
   mcmdsfix

@@ -53,7 +53,7 @@ listing() {
 rc=0
 # schema.py, the record check's rules: its area and links give more files than n, so a card runs the first n of the
 # listing and, past the cap, each file the links give the change (testlist.sh linkskept()). The listing names every
-# given file (a selector that drops any one fails here), and the card runs batch.test.sh and testruns.test.sh. Bug: the
+# given file (a selector that drops any one fails here), and the card runs check.test.sh and testruns.test.sh. Bug: the
 # test asked for all of them in the first n, which the area's four case files and four links never fit. What the card
 # runs is the engine's own list (listcmd(), lib/cardlist.sh, with its cap and linkskept()) of the change staged, with
 # this checkout's pack and the host file and state folder in $T: a copy of the links here passed when the Test step
@@ -67,9 +67,9 @@ if listing conveyor/pylib/schema.py; then
     && eval "$(grep '^\. "\$HERE/lib/' "$HERE/../conveyor/commands/run.sh" | sed "s#\$HERE#$HERE/../conveyor#")" \
     && listcmd "$R" && printf '%s\n' "$TEST_FILES") 2>&1 || ran="listcmd() failed: $ran"
   git -C "$R" reset -q && git -C "$R" checkout -q -- . && rm -rf "$R/.conveyor/project.json" "$R/conveyor/state" "$R.testlist"
-  if [ -z "$dropped" ] && grep -qxF conveyor/tests/batch.test.sh <<< "$ran" && grep -qxF conveyor/tests/testruns.test.sh <<< "$ran"; then
-    echo "ok - a change to conveyor/pylib/schema.py alone lists all $(wc -l < "$T/files") of its test files, and a card runs batch.test.sh and testruns.test.sh"
-  else echo "not ok - a change to conveyor/pylib/schema.py alone, given '$(paste -sd' ' "$T/files")', lists '$(paste -sd' ' "$T/list")', drops '$(paste -sd' ' <<< "$dropped")', and a card runs '$(paste -sd' ' <<< "$ran")' (listcmd()'s list: the first $n and the links past the cap; batch.test.sh and testruns.test.sh must both run)"; rc=1; fi
+  if [ -z "$dropped" ] && grep -qxF conveyor/tests/check.test.sh <<< "$ran" && grep -qxF conveyor/tests/testruns.test.sh <<< "$ran"; then
+    echo "ok - a change to conveyor/pylib/schema.py alone lists all $(wc -l < "$T/files") of its test files, and a card runs check.test.sh and testruns.test.sh"
+  else echo "not ok - a change to conveyor/pylib/schema.py alone, given '$(paste -sd' ' "$T/files")', lists '$(paste -sd' ' "$T/list")', drops '$(paste -sd' ' <<< "$dropped")', and a card runs '$(paste -sd' ' <<< "$ran")' (listcmd()'s list: the first $n and the links past the cap; check.test.sh and testruns.test.sh must both run)"; rc=1; fi
 else rc=1; fi
 # upnext.jq: deps.test.sh, its test (TESTS_OF), comes first, then its area's case files and its link (metrics.test.sh)
 # by name, so a linked file does not push a case file of the area out of the first n. Bug: by name alone, deps.test.sh

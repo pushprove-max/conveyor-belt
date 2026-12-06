@@ -5,9 +5,8 @@
 # file once its runner ends (ownskip(), from tests() in lib/testrun.sh). With land, the step's test line has result
 # skipped, skipped "owner" and the reason TESTSKIPOWNER, and the card lands (cardtest(), lib/cardland.sh): its landed
 # line's reason is OWNSKIPLANDED, and its pull request line says the same (landpr(), lib/push.sh). With fix, the card
-# goes to a fix round with the failures its run found so far (cardfailed(), lib/cardland.sh). The run may be the card's
-# own at its turn (cardtest()), its run while it waits at its claim (settle(), lib/claim.sh) or its batch's run
-# (batch(), lib/claim.sh: the batch ends, and the card goes on alone). Sourced by lib/testrun.sh.
+# goes to a fix round with the failures its run found so far (cardfailed(), lib/cardland.sh). The run is the card's
+# own at its turn (cardtest()). Sourced by lib/testrun.sh.
 # shellcheck disable=SC2034 # both read by lib/cardland.sh
 TESTSKIPOWNER='the owner ended the Test step with skip-tests land: no more test ran' OWNSKIPLANDED='Tests: skipped by the owner'
 
@@ -54,7 +53,7 @@ ownskip() { # <worktree> <the run's exit> <tests()'s field and mode, empty for a
   [ -z "$3" ] && [ -e "$1.skiptests" ] || return 0
   s=$(head -n 1 "$1.skiptests" 2>/dev/null); rm -f "$1.skiptests"
   [[ $s =~ ^(land|fix)$ ]] || { echo "conveyor: $1.skiptests line 1 is not land or fix: ${s:0:80}; the test run goes on as it ended" >&2; return 0; }
-  # shellcheck disable=SC2034 # read by tests() (lib/testrun.sh), cardtest() and cardfailed() (lib/cardland.sh), settle() and batch() (lib/claim.sh)
+  # shellcheck disable=SC2034 # read by tests() (lib/testrun.sh), cardtest() and cardfailed() (lib/cardland.sh)
   [ "$2" = 0 ] || TEST_OWNSKIP=$s
 }
 
