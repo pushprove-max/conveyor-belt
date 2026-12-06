@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's tests, testMap and testActions (lib/snapshot.sh snapshot(), after reviewerRates): the tests part of
 each test file's figures, the test settings and the totals (testspart(), lib/testfiles.sh, whose comments say what
-each field holds), the Test map part (mapboard(), testmap.py) and the test actions (testacts(), testmap.py, with the
-Tests seat and the limits of a debug run). tests is None when the pack cannot be read or the shell's jq stops on a
+each field holds; spine, the Card Spine, is this part's alone: spine()), the Test map part (mapboard(), testmap.py)
+and the test actions (testacts(), testmap.py, with the Tests seat and the limits of a debug run). tests is None when the pack cannot be read or the shell's jq stops on a
 value. Its settings.survey, suitePlan and suiteNow are suite.py's, put in by snaptail.py. The tests, testMap and
 owners parts are kept between builds under keys of what they read (keys(), parts.keyed())."""
 import os
@@ -25,6 +25,7 @@ from .jqv import (
     loads,
     local,
     max_by,
+    opt,
     sort_by,
     test,
     todate,
@@ -326,7 +327,25 @@ def testspart(f, lines, ctl, since, defs, refs):
     # The last whole-suite run: a line with a number in wall only; a run of chosen files or a stopped run (wall null) never.
     w = suitetimed([x for x in p.su if fromstart(hs, x)])
     out["suite"] = None if w is None else {"time": w["time"], "cpu": w["cpu"]}
+    out["spine"] = spine(f.get("test.cardSpine"), p.su, ctl)
     return out
+
+
+def spine(sj, su, ctl):
+    """The Card Spine as `conveyor.sh tests spine` (spineshow(), lib/spine.sh) reads it: files, each file of the pack's
+    test.cardSpine sj (once, in its order) with sec, the median of its `sec` in the suite runs su (null with none);
+    total, the sum of the medians as recorded, not rounded; runs, false when the control record's rules.testskip is on
+    (no card runs it)."""
+    fs = []
+    for x in sj if isinstance(sj, list) else []:
+        if isinstance(x, str) and x not in fs:
+            fs.append(x)
+    # The total sums the medians as recorded and is not rounded, as spineshow() tests it against 120 s: a rounding
+    # before or after the sum can move it to the other side of that limit.
+    ms = [median(nums(opt(opt(r.get("files"), x), "sec") for r in su)) for x in fs]
+    rows = [{"file": x, "sec": r3(m)} for x, m in zip(fs, ms)]
+    return {"files": rows, "total": alt(add(nums(ms)), 0),
+            "runs": opt(opt(ctl, "rules"), "testskip") is not True}
 
 
 def parts(f, ks, ctl, since, defs, refs):
