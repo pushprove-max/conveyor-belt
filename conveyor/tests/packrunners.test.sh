@@ -62,6 +62,20 @@ if __name__ == '__main__':
   fx_in "tests \"$FXWT\" test.fileCommand alone"
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/ran" 2>&1)" = mark ] || fail "the Python file run alone could not import pylib: exit $RC, $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
 }
+# Bug it catches: the one-file runner ran a Python helper of a tests folder (data that the test files import, as
+# conveyor/pylib/tests/golden_snapshot_tests.py is) with python3, and it failed on its relative import. Its run now
+# passes with nothing run.
+t_packfilepyhelper() {
+  setup '[]'
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh
+  tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
+  mkdir -p "$R/t" || fail "main's t folder could not be made"
+  fx_wt : t/golden_tests.py "from . import golden_data
+CASES = golden_data.CASES"
+  printf 'fail\tt/golden_tests.py\ttest_x\n' > "$FXWT.rerun"
+  fx_in "tests \"$FXWT\" test.fileCommand alone"
+  [ "$RC" = 0 ] && grep -q 'nothing to run' "$FXWT.test" || fail "the one-file runner ran a Python helper file: exit $RC, $(cat "$FXWT.test" 2>&1)"
+}
 # Bug it catches: the one-file runner started a card's test file with no share of the temp space, so a file started
 # when the space could not hold its share (the host file's testTmpMB), and wrote into what the belt needs. Here the
 # share is larger than any space and the host file's testTmpWaitSec is 0: the file does not start.
