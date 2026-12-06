@@ -95,8 +95,8 @@ def control_ok(body):
     a, v = body['action'], body['args']
     n = len(v := v[1:] if a == 'release' and v[:1] == ['--plain'] else v)  # Order first's release --plain <issue>...: as release
     issues = lambda lo, hi: lo <= n <= hi and all(ISSUE.fullmatch(x) for x in v)
-    if a in ('pause', 'resume', 'stop', 'heals-check', 'heals-check-stop'):  # the Self-heals tab's "Check which are fixed", and its "Stop check" of the run its first click confirmed (healscheckstart()'s id: 12 hex digits)
-        return n == 0 if a != 'heals-check-stop' else n == 1 and re.fullmatch(r'[0-9a-f]{12}', v[0]) is not None
+    if a in ('pause', 'resume', 'stop', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop'):  # the Self-heals tab's "Check which are fixed" and "Fix comments with Haiku", and their stops of the run the first click confirmed (healscheckstart()'s and healsfixstart()'s id: 12 hex digits)
+        return n == 0 if a not in ('heals-check-stop', 'heals-fix-stop') else n == 1 and re.fullmatch(r'[0-9a-f]{12}', v[0]) is not None
     if a == 'cap':  # cap <n|off> [keep]: keep refuses a cap that would cut a lane with kinds (the setup's Next)
         return (n == 1 or (n == 2 and v[1] == 'keep')) and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
     if a == 'lanes':  # control lanes <json array> [from <the lanes held>], lanes edit <json array, null for a lane kept> [from <the lanes held>] (a Board edit, and its Undo), or lanes lend on|off
@@ -590,7 +590,7 @@ def control_script(action, args, main, today, record=None, user=None):
     cards of at most 10 entries each, grouped by file, with an area's entries of the self-heals list as their scope (conveyor.sh heals batch), and heals docs one docs
     sweep card with an area's entries of the docs list (conveyor.sh heals docs); heals harm files each entry of the
     self-heals list named as its own follow-up and takes it off the list, heals drop takes them off (conveyor.sh heals
-    harm, heals drop), heals fixed takes entries a check marked fixed-unchanged off as fixed and heals keep keeps them open (conveyor.sh heals fixed, heals check keep); heals-check starts a check of the self-heals list against main and heals-check-stop stops it (conveyor.sh heals check, heals check stop). record is the checkout of the record the action
+    harm, heals drop), heals fixed takes entries a check marked fixed-unchanged off as fixed and heals keep keeps them open (conveyor.sh heals fixed, heals check keep); heals-check starts a check of the self-heals list against main and heals-check-stop stops it (conveyor.sh heals check, heals check stop); heals-fix starts a fix of the open comment and doc cleanups and heals-fix-stop stops it (conveyor.sh heals fix, heals fix stop).record is the checkout of the record the action
     is for: every action runs on its Conveyor record (and approve, decline and unlabel in its GitHub repository), never
     main's unless it is main's.
     The script itself is always main's, as dashboard.sh runs it for every record. Every GitHub write goes through its
@@ -629,9 +629,9 @@ def control_script(action, args, main, today, record=None, user=None):
         return '%s declined build %s' % (conv, q(args[0]))
     if action == 'dismiss':
         return '%s declined dismiss --by %s %s' % (conv, q('Board user %s' % user), ' '.join(q(x) for x in args))
-    if action in ('heals', 'heals-check', 'heals-check-stop'):  # heals check runs on in the background on the host: it starts the check and returns
-        sub = {'heals-check': 'check', 'heals-check-stop': 'check stop'}.get(action) or ('check keep' if args[0] == 'keep' else args[0] if args[0] in ('docs', 'harm', 'drop', 'fixed') else 'batch')
-        return f'{conv} heals {sub}' + ''.join(' ' + q(x) for x in (args if action == 'heals-check-stop' else args[1:]))
+    if action in ('heals', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop'):  # heals check and heals fix run on in the background on the host: each starts its run and returns
+        sub = {'heals-check': 'check', 'heals-check-stop': 'check stop', 'heals-fix': 'fix', 'heals-fix-stop': 'fix stop'}.get(action) or ('check keep' if args[0] == 'keep' else args[0] if args[0] in ('docs', 'harm', 'drop', 'fixed') else 'batch')
+        return f'{conv} heals {sub}' + ''.join(' ' + q(x) for x in (args if action.startswith('heals-') else args[1:]))
     if action == 'full-test':
         # The run goes on on the host after the answer (conveyor.sh full-test starts it and returns); a push over a red
         # suite names the red run the confirm showed and is logged under the Board user who confirmed it.

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's selfheals (healssnap(), lib/snapshot.sh): the self-heals list and the docs list, each open entry
 newest first with its areas, the dropped entries, the last sort, the record of the last `heals check` (check;
-each entry's own check, as its line holds it) and of the last `heals fix` with its entries (fix). Each self-heals entry carries where it points, as
+each entry's own check, as its line holds it) and of the last `heals fix` with its entries (fix), and what a start
+of `heals fix` takes now (fixable). Each self-heals entry carries where it points, as
 a batch packs it (healspos(), HEALSPOSJQ, lib/healspos.sh): the file its finding names (fileof(), AREAJQ,
 lib/areas.sh), the line of it, and the test files the test map gives that file (healsmap(): mapread(),
 lib/testmap.sh, read only while the list has a line). Each entry of both lists carries its way of healing (healof(),
@@ -29,6 +30,7 @@ from .jqv import (
     unique,
 )
 from .jqv import loads as jload
+from .release import branch, git
 from .testfiles import runnerfiles, testpaths, tracked
 
 LINE = re.compile(r"([A-Za-z0-9_./-]+):([0-9]{1,9})")
@@ -285,9 +287,38 @@ def healssnap(f, cards=(), ended=None):
         do = [{**x, "heal": healof(x)} for x in _open(stream(os.path.join(f.st, "docsdrift.jsonl")))]
         dropped = harmends(sort_by(xs, lambda x: g(x, "dropped", "time") if g(x, "dropped", "time") not in (None, False) else "")[::-1], en)
         return {"entries": o, "areas": _areas(o), "docs": {"entries": do, "areas": _areas(do)}, "dropped": dropped,
-                "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl"))), "check": checkpart(f), "fix": fixpart(f)}
+                "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl"))), "check": checkpart(f), "fix": fixpart(f),
+                "fixable": fixable(f, es, m)}
     except JqError:
         return None
+
+
+# HEALSFIXRE and HEALSFIXEST of lib/healsfix.sh.
+FIXRE = re.compile("comment|header says|doc says|docs say|describes", re.IGNORECASE)
+FIXEST = 0.10
+
+
+def fixable(f, es, m):
+    """healssnap's fixable: what a start of `heals fix` takes now, for the Board's button: ids, the ids of the entries
+    of es that healsfixentries() (lib/healsfix.sh) gives against the head of main (open, effect cleanup, a finding
+    that holds one of FIXRE and names a file, fileof($m; ""), that git lists there); estimate, the pack's
+    heals.fix.estimate (FIXEST when not set; None when it is no number, which the engine refuses). git reads main's
+    files only when an entry could be taken; ids is None when it cannot read them."""
+    try:
+        v = f.get("heals.fix.estimate")
+    except PackError:
+        v = None
+    est = FIXEST if v in (None, "") else v if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None
+    cands = [(x["id"], p) for x in _open(es) if isinstance(x.get("id"), str) and x.get("effect") == "cleanup"
+             and isinstance(x.get("finding"), str) and FIXRE.search(x["finding"])
+             for p in [fileof(x["finding"], m, "")] if p is not None]
+    if not cands:
+        return {"ids": [], "estimate": est}
+    ls = git(f, "ls-tree", "-r", "--name-only", f"refs/heads/{branch(f)}^{{commit}}")
+    if ls is None:
+        return {"ids": None, "estimate": est}
+    on = set(ls.split("\n"))
+    return {"ids": [i for i, p in cands if p in on], "estimate": est}
 
 
 def checkpart(f):

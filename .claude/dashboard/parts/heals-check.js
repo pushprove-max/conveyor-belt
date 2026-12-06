@@ -169,6 +169,6 @@
   }
   window.DASH_APP.part('heals-check', (shared) => {
     ({ S, h, said, plural, patch, send, audit, num } = shared);
-    return { button, readEl, draw, boxEl, drawBox, marked, rowChips, detailEls, gone };
+    return { button, readEl, draw, boxEl, drawBox, marked, rowChips, detailEls, gone, post, day, STATE };  // post, day, STATE: Fix comments with Haiku's too (parts/heals-fix.js)
   });
 })();

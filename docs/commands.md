@@ -644,6 +644,9 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
 - `heals fix stop` stops the fix that runs. It lands what passed so far and leaves the other entries open. When no fix
   runs, it exits 2. `heals fix stop <run id>` stops the fix only when its `id` in `healsfix.json` is `<run id>`.
 
+  On the Board, **Fix comments with Haiku** on the Self-heals tab runs `heals fix`, and **Stop the fix run** runs
+  `heals fix stop <run id>` ([Self-heals tab](board.md#self-heals-tab)).
+
 Findings that repeat:
 
 - `pitfalls` prints the kinds of mistake that the review finds again and again, with a rule line for each that you can

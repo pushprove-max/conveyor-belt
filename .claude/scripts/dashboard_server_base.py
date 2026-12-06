@@ -99,7 +99,7 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 # or dismiss of declined findings (its "Dismiss" and "Dismiss all shown": the ids of their lines),
 # or heals batch of an area's entries of the self-heals list (its Self-heals list's "File a batch card": the area, - for none),
 # or heals docs of an area's entries of the docs list (its Docs list's "File a docs sweep card": the area, - for none),
-# or heals harm or heals drop of entries of the self-heals list (the Self-heals page's "Move up to harm" and "Drop now": their ids), or heals fixed or heals keep of entries a check marked fixed-unchanged (the Last check's "Drop as fixed" and "Keep (clear the mark)": `heals fixed`, `heals check keep`), or heals-check or heals-check-stop (the Self-heals tab's "Check which are fixed" and "Stop check": `heals check`, `heals check stop <run id>`),
+# or heals harm or heals drop of entries of the self-heals list (the Self-heals page's "Move up to harm" and "Drop now": their ids), or heals fixed or heals keep of entries a check marked fixed-unchanged (the Last check's "Drop as fixed" and "Keep (clear the mark)": `heals fixed`, `heals check keep`), or heals-check or heals-check-stop (the Self-heals tab's "Check which are fixed" and "Stop check": `heals check`, `heals check stop <run id>`), or heals-fix or heals-fix-stop (its "Fix comments with Haiku" and "Stop the fix run": `heals fix`, `heals fix stop <run id>`),
 # or depends (the Board's "Depends on…": `conveyor.sh control depends`, which writes the issue's Depends on: line on GitHub),
 # or card (a card's Settings: `conveyor.sh control card`, one issue's own builder, reviewer or judge; and its Pick for
 # me, `control card <issue> pick`, whose answer is the judge's settings, changing nothing),
@@ -359,7 +359,7 @@ CONTROL_TIMEOUT = {'approve': 120, 'decline': 120, 'retry': 60, 'unblock': 60, '
                    'suite-plan': 60, 'suite-plan-apply': 60, 'pattern-scan': 60,  # suite-plan and pattern-scan stop wait as testaction stop; apply waits for the control lock
                    'suite-plan-file': 600, 'pattern-scan-file': 600,  # one gh-write of up to 60 s a card filed, one after another in wave order
                    'suite-machine-check': 240,  # an ssh box's check waits for its connect, then its facts; a devbox's, for its login, its list and a box leased and given back
-                   'replay': 60, 'heals-check': 120, 'heals-check-stop': 60,  # heals-check: a copy of main (git archive); its stop waits for the runner to end. replay: the judge replay's estimate reads every review line of the records
+                   'replay': 60, 'heals-check': 120, 'heals-check-stop': 60, 'heals-fix': 120, 'heals-fix-stop': 960,  # heals-check: a copy of main (git archive); its stop waits for the runner to end. heals-fix reads the list against main's files; its stop waits up to 900 s for the run to land what passed (healsfixstop()). replay: the judge replay's estimate reads every review line of the records
                    'bench': 600,  # bench diff makes one model call a flipped task; its stop waits up to 90 s (another Stop, then the run's end)
                    'stop-card': 60, 'start-over': 120,  # shut ends the card's processes; Start over then retries it
                    'card': 360}  # Pick for me (card <issue> pick) waits up to conveyor.sh's PICK_TIMEOUT, 300 s, for the judge

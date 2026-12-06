@@ -64,6 +64,16 @@ for action, args, tail in (('heals-check', [], ' heals check'), ('heals-check-st
                            ('heals', ['keep', H1, H2], ' heals check keep %s %s' % (H1, H2)), ('heals', ['fixed', H1], ' heals fixed %s' % H1)):
     cmd = ds.control_script(action, args, '/m', '2026-11-23', '/r', 'u')
     check('runs_%s_%s_on_the_record' % (action, args[:1]), cmd.startswith('CONVEYOR_MAIN=/r ') and cmd.endswith(tail), cmd)
+# The Self-heals tab's Fix comments with Haiku and its Stop the fix run. Bug each catches: the button refused (it
+# started nothing); a start that takes words; a stop with no run id, a bad id or two (it stopped a run the owner did
+# not confirm); or the action run as heals check, or as another heals command.
+for args, want in (([], False), ([RUN], True), (['stop'], False), ([RUN[:-1]], False), ([RUN + ';x'], False), ([RUN, RUN], False)):
+    check('fix_stop_%s_%s' % (want, args[:1]), check_ok('heals-fix-stop', args) is want, args)
+for args, want in (([], True), (['stop'], False), ([RUN], False)):
+    check('fix_start_%s_%s' % (want, args[:1]), check_ok('heals-fix', args) is want, args)
+for action, args, tail in (('heals-fix', [], ' heals fix'), ('heals-fix-stop', [RUN], ' heals fix stop ' + RUN)):
+    cmd = ds.control_script(action, args, '/m', '2026-11-23', '/r', 'u')
+    check('runs_%s_on_the_record' % action, cmd.startswith('CONVEYOR_MAIN=/r ') and cmd.endswith(tail), cmd)
 # The Self-heals page's batch sheet: --held, --prio P<n> and --title, then the entries it keeps (self-heals ids for a
 # batch, docs ids for a docs sweep). Bug each catches: the sheet's filing refused, or a title, level or id that is shell
 # text, too long or of the other list let through.
