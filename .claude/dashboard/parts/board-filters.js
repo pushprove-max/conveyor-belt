@@ -93,8 +93,12 @@
   // An empty queue says whether that is because issues are held, and where they are: "Nothing queued. Holds keep 12
   // issues back: see Held." (a link to the Held column); with none held, that nothing is open to build. held: Held's cards, or
   // null when the open issues were not listed.
+  // heldBack: how many of Held's cards a hold keeps back; a card landed and not pushed, or landed and open for unmet
+  // items (landedOpen), waits for no hold. null when the open issues were not listed.
+  const isLandedOpen = (x) => Number.isInteger(x.landedOpen) && x.landedOpen > 0;
+  const heldBack = (held) => (Array.isArray(held) ? held.filter((x) => !notPushed(x) && !isLandedOpen(x)).length : null);
   function queueEmpty(held) {
-    const h = S.ctx.h, li = h('li', 'board-empty board-queue-empty'), n = Array.isArray(held) ? held.filter((x) => !notPushed(x)).length : null;
+    const h = S.ctx.h, li = h('li', 'board-empty board-queue-empty'), n = heldBack(held);
     if (n === null) { li.textContent = 'Nothing queued.'; return li; }
     if (!n) { li.textContent = 'Nothing queued, and nothing holds an issue: each open issue is on the belt, or Conveyor built it.'; return li; }
     const a = h('a', null, 'see Held');
@@ -125,7 +129,7 @@
   // An issue whose landed card is all that holds it, open for unmet Done-when items (the snapshot's landedOpen), waits
   // for no one: a group of its own, apart from those that wait for the owner.
   function groupOf(x) {
-    if (Number.isInteger(x.landedOpen) && x.landedOpen > 0) return 'landedOpen';
+    if (isLandedOpen(x)) return 'landedOpen';
     const r = issues(x.reasons)[0] || { kind: 'other' };
     return r.kind === 'label' ? `label:${r.label}` : r.kind === 'standing' || r.kind === 'other' ? 'rule' : r.kind === 'you' && r.split ? 'card' : r.kind;
   }
@@ -190,7 +194,7 @@
   window.DASH_APP.part('board-filters', function (shared) {
     ({ KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw, relength, LONG } = shared);
     later = shared;
-    return { filtering, sorted, shape, clearFilters, viewParts, EMPTY, UNMATCHED, queueEmpty, unshaped, ownCols, groupOf,
+    return { filtering, sorted, shape, clearFilters, viewParts, EMPTY, UNMATCHED, heldBack, queueEmpty, unshaped, ownCols, groupOf,
       groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built };
   });
 })();

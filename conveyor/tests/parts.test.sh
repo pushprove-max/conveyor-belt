@@ -100,13 +100,13 @@ t_partsunpushed() {
     l("2026-11-10T09:00:00Z"; {step: "picked", title: "title 30"}), l("2026-11-10T10:00:00Z"; {step: "landed", sha: $s, product: false})' >> "$ST/cards.jsonl"
   loop snapshot > "$T/$CASE/snap.json" || fail "the snapshot failed: $(head -c 400 "$T/$CASE/snap.json")"
   [ "$(jq -c '.open | [(.held[] | select(.issue == 30) | .reasons), .split, (.umbrellas[] | select(.issue == 40) | [.done, .inFlight])]' "$T/$CASE/snap.json")" \
-    = '[[{"kind":"card","step":"landed","card":"c1-30","notPushed":true}],{"queued":1,"you":0,"labelOrRule":1,"landed":1,"belt":0},[1,[]]]' ] \
+    = '[[{"kind":"card","step":"landed","card":"c1-30","notPushed":true}],{"queued":1,"you":0,"labelOrRule":1,"landed":1,"landedOpen":0,"belt":0},[1,[]]]' ] \
     || fail "the landed, unpushed #30 is not shown as landed, not pushed: $(jq -c .open "$T/$CASE/snap.json")"
   jq -e '[.queue.order[].issue] == [41]' "$T/$CASE/snap.json" >/dev/null || fail "the queue is not #41 alone: $(jq -c '.queue.order' "$T/$CASE/snap.json")"
   jq -c '.rules.push = true' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
   loop snapshot --fresh > "$T/$CASE/snap.json" || fail "the snapshot with push on failed: $(head -c 400 "$T/$CASE/snap.json")"
   [ "$(jq -c '[.open.split, ([.belt[] | select(.issue == 30) | .track.label]), (.open.umbrellas[] | select(.issue == 40) | .done)]' "$T/$CASE/snap.json")" \
-    = '[{"queued":1,"you":0,"labelOrRule":1,"landed":0,"belt":1},["pushing"],0]' ] \
+    = '[{"queued":1,"you":0,"labelOrRule":1,"landed":0,"landedOpen":0,"belt":1},["pushing"],0]' ] \
     || fail "with push on the landed #30 is not on the belt, pushing, as before: $(jq -c '[.open, .belt]' "$T/$CASE/snap.json")"
 }
 

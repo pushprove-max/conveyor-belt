@@ -15,6 +15,13 @@ def isfu(ls, fu):
     return fu in ls
 
 
+def unmet(c):
+    """How many Done-when items card c's landed line names unmet (rows.jq x.open), which keep its issue open; None
+    when it names none or the count is of another shape."""
+    o = g(c, "x", "open") if c.get("step") == "landed" else None
+    return o if isinstance(o, int) and not isinstance(o, bool) and o > 0 else None
+
+
 def onbelt(s):
     return [c.get("issue") for c in s.c if c.get("result") == "" or (g(c, "x", "after") is not None and c["x"]["after"] != "wait")]
 
@@ -62,10 +69,10 @@ def reasons(s, x, e, rel, mine):
         why.append({"kind": "approve"})
     k = lastcard(s, n, lambda c: c.get("result") != "")
     if k is not None:
-        # open: how many Done-when items its landed line names unmet (rows.jq x.open), which keep the issue open.
-        o = g(k, "x", "open") if k.get("step") == "landed" else None
+        # open: how many Done-when items its landed line names unmet (unmet()), which keep the issue open.
+        o = unmet(k)
         why.append({"kind": "card", "step": k.get("step"), "card": k.get("card"), **({"notPushed": True} if g(k, "x", "after") == "wait" else {}),
-                    **({"open": o} if isinstance(o, int) and not isinstance(o, bool) and o > 0 else {})})
+                    **({"open": o} if o is not None else {})})
     if why == [] and e is None:
         return [{"kind": "parent"}] if isfu(ls, i["fu"]) else [{"kind": "other"}]
     return why
@@ -139,6 +146,8 @@ def openpart(s):
     hl = [heldrow(s, x, u, mine) for x in op if not jin(x.get("number"), ob) and not jin(x.get("number"), qd)]
     you = sum(1 for h in hl if unique([w.get("kind") for w in h["reasons"]]) == ["you"])
     unp = [h["issue"] for h in hl if any(w.get("notPushed") is True for w in h["reasons"])]
+    # Landed and open for unmet items, which no label or rule holds (landedopen()): apart from labelOrRule.
+    lo = sum(1 for h in hl if h["landedOpen"] is not None)
     belt = sum(1 for x in op if jin(x.get("number"), ob))
     ums = [{"issue": x.get("number"), "title": alt(x.get("title"), "")[:200], "parts": [p.get("ref") for p in x["parts"]],
             "done": sum(1 for p in x["parts"] if not truth(p.get("open")) or jin(p.get("number"), unp)), "all": len(x["parts"]),
@@ -148,7 +157,8 @@ def openpart(s):
                    "created": x.get("createdAt"), "dependsOn": [*needs(x.get("body"))[0], *needs(x.get("body"))[1]], **s.byis(x)} for x in op],
                  key=lambda r: r["issue"])
     return {"count": len(op), "held": hl, "umbrellas": ums, "issues": iss,
-            "split": {"queued": len(op) - len(hl) - belt, "you": you, "labelOrRule": len(hl) - you - len(unp), "landed": len(unp), "belt": belt}}
+            "split": {"queued": len(op) - len(hl) - belt, "you": you, "labelOrRule": len(hl) - you - len(unp) - lo, "landed": len(unp),
+                      "landedOpen": lo, "belt": belt}}
 
 
 def shutcard(s, n):

@@ -309,7 +309,8 @@ the note under **Pause all projects** say what the button does, at each width.
     ([Queued cards with no GitHub issue](#queued-cards-with-no-github-issue)). Above the columns, two rows of count tiles
     give the counts. A tile shows its number first, in bold, then its word. The first row counts the open issues:
     **12** open first, then queued, held by you (an amber number), held by a label or skipped by a rule, landed, not
-    pushed (only when there are any, amber) and on the belt (blue). A tile with a count of 0 is dim, so the counts
+    pushed (only when there are any, amber), landed, open for unmet items (only when there are any) and on the belt
+    (blue). A tile with a count of 0 is dim, so the counts
     that need you stand out. The second row adds up the follow-up cards: **6** follow-up cards first, then **2** on
     the belt, **2** queued (the cards with no GitHub issue to build next), **1** held (those cards that are held,
     amber) and, when there are any, **1** follow-up issues queued. The row of open issues counts the follow-up issues in its queued figure too, but no card with no
@@ -1764,8 +1765,9 @@ as **Landed, not pushed**, and the count of open issues names it apart. "Holds k
 it, and the row of its parent issue shows it as landed. The push closes it.
 An issue whose card landed and was pushed, and that stays open only for Done-when items that are not met, does not
 wait for you. Held (not built) shows it last, in the group **Landed, open for unmet items**, with the chip
-**Landed, open for <n> item(s)**. When something else also holds the issue, such as your hold or a label, it stays
-in the group of that hold, with the same chip.
+**Landed, open for <n> item(s)**. The count of open issues names it apart, and "Holds keep N issues back" does not
+count it. The issue stays there when GitHub refuses the comment that names its items. When something else also holds
+the issue, such as your hold or a label, it stays in the group of that hold, with the same chip.
 After **Queue** in All open issues, the row says "Queued: this shows in about a minute." until the next snapshot has it. A row
 that you queued by removing its label says "Label removed: it goes into the queue in about a minute." instead. If
 the host refuses, the row shows the reason.

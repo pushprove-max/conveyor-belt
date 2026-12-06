@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Queue, its view Held & Queued (the Board panel: panels/board.js, parts/board-filters.js and
 // parts/board-cards.js) on index.html's page, in jsdom: a held issue whose card landed and that stays open for unmet
-// Done-when items (the snapshot's landedOpen, pylib/snapshot/snapopen.py). Shared setup: dashboard-view.helpers.mjs
-// and dashboard-view.ct2-helpers.mjs.
+// Done-when items (the snapshot's landedOpen, pylib/snapshot/snapopen.py), and its count in the split of the open
+// issues (parts/board-push.js). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { P, bcard, deliver, withOpen, OPEN, cases } from './dashboard-view.helpers.mjs';
+import { P, bcard, board, deliver, withOpen, OPEN, cases, factText, refresh } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -34,4 +34,16 @@ test('Held: an issue landed and open for unmet items is in a group of its own, a
   assert.equal(group(34), 'card', '#34, whose landedOpen is a text, is no landed, open issue');
   const groups = Array.from(shown(w, 'board').querySelectorAll('.board-col[data-col="held"] details.board-group'), (d) => d.dataset.group);
   assert.equal(groups.at(-1), 'landedOpen', `the group is drawn after the groups that wait for the owner: ${groups}`);
+});
+
+// Bug it catches: the split of the open issues had no count of the issues landed and open for unmet items (they were
+// in "held by a label or skipped by a rule"), so the counts named one of them as a hold. With none, no such count shows.
+test('Held & Queued: the split counts the issues landed and open for unmet items apart, and only when there are any', () => {
+  const w = queue();
+  const split = () => factText(board(w).querySelector('[data-figure="split"]'));
+  deliver(w, withOpen({ count: 10, split: { ...OPEN.split, landedOpen: 1 }, held: HELD }));
+  assert.equal(split(), '10 open3 queued1 held by you3 held by a label or skipped by a rule1 landed, open for unmet items2 on the belt');
+  refresh(w);
+  deliver(w, withOpen({ split: { ...OPEN.split, landedOpen: 0 } }));
+  assert.equal(split(), '9 open3 queued1 held by you3 held by a label or skipped by a rule2 on the belt');
 });
