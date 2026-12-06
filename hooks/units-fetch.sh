@@ -178,9 +178,10 @@ rssh() { # <seconds> <command> [<ssh option>...]: the command on the build machi
 }
 # recat <repo> [<ssh target> <main>]: sets m, the main the host file reads repo at. With a machine (empty for this one)
 # and a main, a live feed's card's, where its snapshot was read: only when those are the host file's for that record,
-# as the act or the file goes where the host file says. Else the reason on stderr, and return 1.
+# as the act or the file goes where the host file says. Else the reason on stderr, and return 1. The records are
+# hostfile.sh's, each main already a checked path.
 recat() {
-  m=$(jq -r --arg r "$1" 'first(.records[]? | select(.repo == $r) | .main | strings) // empty' <<<"$got" 2>/dev/null)
+  m=$(jq -r --arg r "$1" 'first(.records[]? | select(.repo == $r) | .main) // empty' <<<"$got" 2>/dev/null)
   m=${m%"${m##*[!/]}"}
   [ -n "$m" ] || { echo "the host file has no record $1" >&2; return 1; }
   [ $# = 3 ] || return 0

@@ -24,12 +24,15 @@ askstub() {
     'control start '*) v=${CONVEYOR_CMD#control start }
       jq -c --arg v "${v%% *}" --arg f "${v#* }" '.start = $v | if $f == "filed" then .filing = "off" else . end' "$f" > "$f.t" && mv "$f.t" "$f" && cat "$f" ;;
     'control adopt '*) echo "{\"held\":[${CONVEYOR_CMD#control adopt }]}" ;;
+    # The judge of a filing in a host project (plugin-issue --judge, pylib/foreman/plugin_issue.py): the project's own.
+    'plugin-issue --judge') echo 'project: it is about the project code' ;;
   esac
 }
 export -f askstub
 fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
 # case_ <name>: a group of two projects, alpha and beta, each a main checkout whose origin is example/<name>, both
-# starting new issues in the queue with no filing mark; the filing hooks run from alpha's main (cwd) as a research lane.
+# starting new issues in the queue with no filing mark; the filing hooks run from alpha's main (cwd) as a research lane,
+# which refuses a filing whose body file it cannot read (filing.py _plugin), so alpha holds the body.md the filings name.
 case_() {
   T=$B/$1 ST=$B/$1/st; export ST XDG_CONFIG_HOME=$T/config HOME=$T/home CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_FOREMAN_ASK=askstub
   local p
@@ -39,7 +42,8 @@ case_() {
       || fail "the fixture was not made"
   done
   jq -n --arg a "$T/alpha" --arg b "$T/beta" '{records: [{repo: "alpha", main: $a}, {repo: "beta", main: $b}], foreman: {groups: [["alpha", "beta"]]}}' \
-    > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
+    > "$XDG_CONFIG_HOME/conveyor/host.json" && printf '## Cause\nThe pane is never trimmed.\n' > "$T/alpha/body.md" \
+    || fail "the fixture was not made"
 }
 # hook <filing|filed> <command> [<issue link>]: runs that hook in alpha's main for the command, as Claude Code gives it.
 . "$SRC/tests/hookout-helper.sh"
@@ -103,6 +107,8 @@ jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput
 t_title() {
 CASE=title; case_ title
 local c
+# The last command's body file is example/beta, in alpha (the research lane refuses one it cannot read).
+mkdir -m 755 "$T/alpha/example" && cp "$T/alpha/body.md" "$T/alpha/example/beta" || fail "the body file example/beta was not made"
 for c in 'gh issue create --title "-Rexample/beta" --body-file body.md' 'gh issue create --title --repo=example/beta --body-file body.md' \
   'gh issue create -t --repo --body-file example/beta'; do
   : > "$ST/calls"
