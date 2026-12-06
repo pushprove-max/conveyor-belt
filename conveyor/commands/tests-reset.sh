@@ -28,7 +28,7 @@ RESETSHAPE='select(type == "object" and all(.spine, .keep, .remove, .undecided; 
 # The first remove path of a plan that the pack names by its path ($named: its test.cardSpine, pipelineFiles and
 # test.control entries), as save and apply refuse it: the pack would name a file the branch no longer has.
 RESETNAMED='def resetnamed($named): first(.remove[] as $x | select($named | index([$x])) | "\($x) is in remove, and the pack names it in test.cardSpine, pipelineFiles or test.control");'
-resetusage() { echo "usage: conveyor.sh tests reset report [--board] | tests reset plan | tests reset save <plan json> | tests reset replay [--last <n>] | tests reset apply [--large] [--no-replay]" >&2; exit 2; }
+resetusage() { echo "usage: conveyor.sh tests reset report [--board] | tests reset plan | tests reset save <plan json> | tests reset replay [--last <n>] | tests reset apply [--large] [--no-replay] [--plan <blob id>]" >&2; exit 2; }
 
 # {whole: the whole-suite runs read, rows: [{file, med, runs, fails, recent, cards, last, class}]}, one row for each
 # tracked test file, A to Z. runs and fails count its entries in the newest RESETRUNS lines of $SUITERUNS, recent its
@@ -200,18 +200,21 @@ resetplan() {
 # (RESETTAG), branch (RESETBRANCH), file (RESETPLAN from main's root), rows (resetrows()'s,
 # each with loadedBy: the tracked test files that load it, resetloadmap(), [] with none), plan (the plan file when it
 # has the plan's shape, RESETSHAPE, else null), committed (the plan file as committed on $BRANCH, the one apply reads,
-# when it has the plan's shape, else null)}. It writes nothing else.
+# when it has the plan's shape, else null), committedId (that file's blob id, null with committed null: the Board's
+# apply gives it as --plan, so apply refuses a plan that main changed after the report)}. It writes nothing else.
 resetboard() {
-  local o m pl cm t
+  local o m pl cm ci t
   o=$(resetrows) || return 1
   m=$(jq -r '.rows[].file' <<<"$o" | resetloadmap) || { echo "conveyor: tests reset report: the files the test files load could not be read" >&2; return 1; }
   pl=$(jq -ce "$RESETSHAPE" "$RESETPLAN" 2>/dev/null) || pl=null
-  cm=$(git -C "$MAIN" cat-file blob "refs/heads/$BRANCH:${RESETPLAN#"$MAIN"/}" 2>/dev/null | jq -ce "$RESETSHAPE" 2>/dev/null) || cm=null
+  # The id first, then that blob: committed and committedId are one plan when main changes between the two reads.
+  ci=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH:${RESETPLAN#"$MAIN"/}" 2>/dev/null) \
+    && cm=$(git -C "$MAIN" cat-file blob "$ci" 2>/dev/null | jq -ce "$RESETSHAPE" 2>/dev/null) && ci=$(jq -n --arg c "$ci" '$c') || { cm=null ci=null; }
   t=$(mktemp "$RESETBOARD.XXXXXX") || return 1
-  printf '%s\n' "$o" "$m" "$pl" "$cm" | jq -s --arg at "$(clock)" --argjson need "$RESETWHOLE" --arg few "$RESETFEW" --argjson days "$RESETDAYS" \
+  printf '%s\n' "$o" "$m" "$pl" "$cm" "$ci" | jq -s --arg at "$(clock)" --argjson need "$RESETWHOLE" --arg few "$RESETFEW" --argjson days "$RESETDAYS" \
     --arg tag "$RESETTAG" --arg branch "$RESETBRANCH" --arg file "${RESETPLAN#"$MAIN"/}" '
     .[1] as $m | {at: $at, whole: .[0].whole, need: $need, few: $few, days: $days, tag: $tag, branch: $branch, file: $file,
-      rows: [.[0].rows[] | .loadedBy = ($m[.file] // [])], plan: .[2], committed: .[3]}' > "$t" \
+      rows: [.[0].rows[] | .loadedBy = ($m[.file] // [])], plan: .[2], committed: .[3], committedId: .[4]}' > "$t" \
     && mv "$t" "$RESETBOARD" || { rm -f "$t"; echo "conveyor: tests reset report: $RESETBOARD could not be written" >&2; return 1; }
   jq -r '"conveyor: tests reset report: wrote the Board'"'"'s report: \(.rows | length) test file(s), \(.whole) whole-suite run(s) on record"' "$RESETBOARD"
 }
@@ -381,8 +384,9 @@ resetapplytree() { # <head> <remove json> <pack text> <message>
   rm -rf "$d"; return $rc
 }
 
-# `tests reset apply [--large] [--no-replay]`. The owner's approval is the plan file committed on main: apply reads
-# that blob, never the file in main's folder. It refuses, changing nothing: a plan that is not four lists of paths, a
+# `tests reset apply [--large] [--no-replay] [--plan <blob id>]`. The owner's approval is the plan file committed on
+# main: apply reads that blob, never the file in main's folder. It refuses, changing nothing: with --plan (the Board's
+# apply, the committedId of the report it reviewed), a committed plan of another blob id; a plan that is not four lists of paths, a
 # spine or remove path that is no test file of main's head (testtracked()), a remove path in another list or that the
 # pack names (test.cardSpine, pipelineFiles, test.control), a remove list
 # over 80% of the test files without --large, no replay file for this plan (RESETREPLAY's `plan` is the blob id replay
@@ -395,12 +399,13 @@ resetapplytree() { # <head> <remove json> <pack text> <message>
 RESETTAG=archive/pre-test-reset
 RESETBRANCH=tests-reset
 declare -g RESETAGAIN='run tests reset replay first, or give --no-replay' # declare: lint-prefix reads NAME='run tests' as a prefix
-resetapply() { # [--large] [--no-replay]
-  local large='' norep='' rel head ph pl tr x n all miss='' pack new c
+resetapply() { # [--large] [--no-replay] [--plan <blob id>]
+  local large='' norep='' seen='' rel head ph pl tr x n all miss='' pack new c
   while [ $# != 0 ]; do
     case $1 in
       --large) [ -z "$large" ] || resetusage; large=1 ;;
       --no-replay) [ -z "$norep" ] || resetusage; norep=1 ;;
+      --plan) [ -z "$seen" ] && [[ ${2:-} =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || resetusage; seen=$2; shift ;;
       *) resetusage ;;
     esac
     shift
@@ -410,6 +415,10 @@ resetapply() { # [--large] [--no-replay]
   [ "$(git -C "$MAIN" cat-file -t "$head:$rel" 2>/dev/null)" = blob ] \
     || { echo "conveyor: tests reset apply: $rel is not committed on $BRANCH: commit the plan you approve first; nothing changed" >&2; return 1; }
   ph=$(git -C "$MAIN" rev-parse "$head:$rel") || return 1
+  # The plan reviewed is not main's now (main changed it, or put an older one back, after the report): the apply would
+  # make a branch the review did not show.
+  [ -z "$seen" ] || [ "$ph" = "$seen" ] \
+    || { echo "conveyor: tests reset apply: the plan committed on $BRANCH is not the plan reviewed: review the plan again; nothing changed" >&2; return 1; }
   pl=$(git -C "$MAIN" cat-file blob "$ph" | jq -ce "$RESETSHAPE" 2>/dev/null) \
     || { echo "conveyor: tests reset apply: $rel on $BRANCH is not an object with the lists spine, keep, remove and undecided of paths; nothing changed" >&2; return 1; }
   tr=$(testtracked "$MAIN" "$head") || { echo "conveyor: tests reset apply: the test files of $BRANCH could not be read; nothing changed" >&2; return 1; }

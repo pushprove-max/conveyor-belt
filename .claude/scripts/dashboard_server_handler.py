@@ -139,7 +139,7 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         # is every line of their receipt, or of their end when it came first; so is a batch or docs card's (what it filed,
         # what waits, then its hold: lib/heals.sh); so is a preset's (an export is JSON of many lines), and a suite plan's
         # apply or filing, a pattern scan's filing (a line a setting or card), or a suite reset's apply (tests-reset.js applyOf()); the ruling row keeps its last line.
-        whole = (action == 'bench' and (args[:1] in (['diff'], ['run']) or args[:2] == ['arms', 'check'])) or (action == 'tests-reset' and args == ['apply']) \
+        whole = (action == 'bench' and (args[:1] in (['diff'], ['run']) or args[:2] == ['arms', 'check'])) or (action == 'tests-reset' and args[:1] == ['apply']) \
             or (action == 'heals' and args[:1] in (['batch'], ['docs'])) or action in ('preset', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan-file')
         answer = run.stdout.strip() if results is None and whole and run.stdout.strip() else said
         # The batch sheet's card count (heals batch <area> --count <id>...) changes nothing and is asked each time the

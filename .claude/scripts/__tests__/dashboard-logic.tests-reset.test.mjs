@@ -28,6 +28,12 @@ test('resetOf: the report checked, null for none or another shape, plan null unl
   assert.equal(api.resetOf({ reset: { rows: [], need: 3 } }), null, 'no whole');
   const r = api.resetOf({ reset: { whole: 4, need: 3, rows: [row('a.test.sh', 'never failed'), { file: 3 }], plan: { spine: [], keep: [] } } });
   assert.deepEqual([r.rows.length, r.plan], [1, null], 'a row of another shape left out; a plan missing lists is none');
+  // Bug it catches: a committed plan with no blob id (or a word that is none) taken as reviewable: the apply could not
+  // name the plan reviewed, so it would make the branch of whatever plan main holds when it runs.
+  const plan = { spine: [], keep: ['a.test.sh'], remove: [], undecided: [] }, id = '0123456789abcdef0123456789abcdef01234567';
+  const c = (committedId) => plain(api.resetOf({ reset: { whole: 4, need: 3, rows: [], committed: plan, committedId } }));
+  assert.deepEqual([c(id).committed, c(id).committedId], [plan, id]);
+  assert.deepEqual([c(undefined).committed, c('HEAD').committed, c('HEAD').committedId], [null, null, null]);
 });
 
 // Bug it catches: a tile that counts the wrong class, leaves out a file of too few runs (plan puts it in undecided), or

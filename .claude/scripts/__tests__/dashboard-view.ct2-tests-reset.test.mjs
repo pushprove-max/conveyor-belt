@@ -20,6 +20,8 @@ const REPORT = { at: '2026-12-06T00:00:00Z', whole: 14, need: 3, few: 'not enoug
   tag: 'archive/pre-test-reset', branch: 'tests-reset', file: '.conveyor/tests-reset.plan.json', rows: ROWS, plan: null };
 // The plan file as the view draws it with no switch moved: the one a saved plan gives.
 const SAVED = { spine: ['t/k.test.sh'], keep: ['t/r.test.sh', 't/h.test.sh'], remove: NEVER.map((r) => r.file), undecided: ['t/none.test.sh'] };
+// The committed plan's blob id (the report's committedId), and that of another plan committed after the review.
+const ID = '0123456789abcdef0123456789abcdef01234567', ID2 = 'fedcba9876543210fedcba9876543210fedcba98';
 function data(report) {
   const d = snap();
   d.panels.tests.data.tests.reset = report;
@@ -99,22 +101,32 @@ test('Suite Reset: Save plan posts the four lists; Review and apply posts the ap
   assert.ok(go.disabled && w.document.getElementById(go.getAttribute('aria-describedby')).textContent.startsWith('Save the plan first'), 'Review before the plan file has the plan');
   // Bug it catches: Review and apply on a plan saved and not committed: the apply reads the committed plan, so the
   // review would show counts the apply does not use.
-  next(w, data({ ...REPORT, plan, committed: SAVED })); await settle(); w.posts.splice(0);
+  next(w, data({ ...REPORT, plan, committed: SAVED, committedId: ID2 })); await settle(); w.posts.splice(0);
   assert.ok(act(w, 'reset-review').disabled && w.document.getElementById(act(w, 'reset-review').getAttribute('aria-describedby')).textContent.startsWith('Commit the plan file'),
     'Review before main has the plan committed');
-  next(w, data({ ...REPORT, plan, committed: plan })); await settle(); w.posts.splice(0);
+  next(w, data({ ...REPORT, plan, committed: plan, committedId: ID })); await settle(); w.posts.splice(0);
   assert.deepEqual(await sent(w, () => act(w, 'reset-review').click()), [], 'the first press posts nothing');
   assert.ok(view(w).querySelector('.tests-reset-review').textContent.includes('archive/pre-test-reset'), 'the review says what the apply does');
   sw(w, 't/r.test.sh', 'keep').click();
   assert.deepEqual([view(w).querySelector('.tests-reset-review'), act(w, 'reset-apply'), act(w, 'reset-review').disabled], [null, null, true], 'a switch moved after the review');
   sw(w, 't/r.test.sh', 'remove').click();
-  assert.deepEqual(await sent(w, () => act(w, 'reset-apply').click()), [['control', { action: 'tests-reset', args: ['apply'], repo: 'sample' }]]);
+  // Bug it catches: a new report with another committed plan (main changed it, then reverted it) leaves the first press
+  // armed, so the second press applies a plan no review showed; the confirm must stay closed once main has the
+  // reviewed plan again, until Review and apply is pressed anew.
+  next(w, data({ ...REPORT, plan, committed: plan, committedId: ID2 })); await settle(); w.posts.splice(0);
+  assert.deepEqual([view(w).querySelector('.tests-reset-review'), act(w, 'reset-apply')], [null, null], 'a report with another committed plan closes the confirm');
+  next(w, data({ ...REPORT, plan, committed: plan, committedId: ID })); await settle(); w.posts.splice(0);
+  assert.equal(act(w, 'reset-apply'), null, 'the plan back on main: the confirm stays closed');
+  assert.deepEqual(await sent(w, () => act(w, 'reset-review').click()), [], 'the first press again posts nothing');
+  // Bug it catches: the apply posted with no id of the plan reviewed, so the engine applied whatever plan main had
+  // committed by the press (one reverted after the report, say), not the one the review showed.
+  assert.deepEqual(await sent(w, () => act(w, 'reset-apply').click()), [['control', { action: 'tests-reset', args: ['apply', '--plan', ID], repo: 'sample' }]]);
 });
 
 // Bug it catches: after the apply the view shows no branch, the wrong count, or not the lines that still name a removed
 // file; a refusal shown as a branch made.
 test('Suite Reset: the result shows the branch, the files removed and the leftover lines; a refusal its reason', async () => {
-  const w = show({ ...REPORT, plan: SAVED, committed: SAVED });  // a plan saved and committed: Review and apply is off for any other
+  const w = show({ ...REPORT, plan: SAVED, committed: SAVED, committedId: ID });  // a plan saved and committed: Review and apply is off for any other
   await settle();
   w.replies = { control: TA.reply(['conveyor: tests reset apply: made the branch tests-reset: 149 test file(s) removed, the Card Spine kept as it was',
     'Lines of the branch that still name a removed file (2): correct each on the branch', 'docs/a.md:3:run n001.test.sh', 'run.sh:9:. t/n002.test.sh',

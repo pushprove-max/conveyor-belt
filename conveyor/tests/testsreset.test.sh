@@ -255,7 +255,18 @@ t_testsresetapplyrefuse() {
   resetplancommit '{"spine": [], "keep": ["core/s1.test.sh"], "remove": ["k.test.sh", "r1.test.sh"], "undecided": ["a.test.sh", "r2.test.sh"]}'
   resetrefused "k.test.sh is in remove, and the pack names it in test.cardSpine" --no-replay
   resetplancommit "$RESETAPPLYPLAN"
-  out=$(loop tests reset apply --no-replay 2>&1) || fail "tests reset apply --no-replay with no replay file did not go on: $out"
+  # Bug it catches: the Board's apply made the branch of a plan other than the one it reviewed. The report (and so the
+  # review) has the plan that keeps r1.test.sh; main then reverts to the plan that removes it, whose replay still
+  # matches, and the press gives the reviewed plan's id.
+  resetreplayfile "$(git -C "$R" rev-parse HEAD:.conveyor/tests-reset.plan.json)"
+  resetplancommit "$(jq -c '.keep += ["r1.test.sh"] | .remove -= ["r1.test.sh"]' <<<"$RESETAPPLYPLAN")"
+  out=$(loop tests reset report --board 2>&1) || fail "tests reset report --board failed: $out"
+  jq -e --arg c "$(git -C "$R" rev-parse HEAD:.conveyor/tests-reset.plan.json)" '.committedId == $c and .committed.keep == ["k.test.sh", "r1.test.sh"]' "$ST/testsreset.json" > /dev/null \
+    || fail "the Board's report does not give the committed plan and its blob id: $(jq -c '{committed, committedId}' "$ST/testsreset.json")"
+  git -C "$R" revert --no-edit HEAD > /dev/null || fail "the plan commit could not be reverted"
+  resetrefused "the plan committed on main is not the plan reviewed" --plan "$(jq -r .committedId "$ST/testsreset.json")"
+  rm "$R/.conveyor/tests-reset.replay.json"
+  out=$(loop tests reset apply --no-replay --plan "$(git -C "$R" rev-parse HEAD:.conveyor/tests-reset.plan.json)" 2>&1) || fail "tests reset apply --no-replay with no replay file did not go on: $out"
   git -C "$R" rev-parse -q --verify refs/heads/tests-reset > /dev/null && grep -qF "the Card Spine kept as it was" <<<"$out" \
     && [ "$(git -C "$R" diff HEAD tests-reset -- .conveyor/project.json)" = "" ] \
     || fail "apply --no-replay made no branch, or changed the pack of a project whose test.cardSpine is set: $out $(git -C "$R" diff HEAD tests-reset -- .conveyor/project.json)"

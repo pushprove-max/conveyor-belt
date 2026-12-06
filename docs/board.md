@@ -2865,7 +2865,9 @@ the view says "Commit the plan file". After you commit it, open the view again t
 view shows the chip "Branch made", the branch, the number of files removed and the command that lands the branch.
 It also lists each line of the branch that still names a removed file, so that you can correct it on the branch. When
 the build machine refuses the apply, the view shows the reason. For example, the apply needs a replay of past bugs
-against this plan (`tests reset replay`) and refuses a plan that removes most of the test files.
+against this plan (`tests reset replay`) and refuses a plan that removes most of the test files. The apply also
+refuses when the plan committed on main is not the plan that the review shows, for example after a commit that
+changes or reverts the plan file. Then open the view again to get a new report.
 
 When fewer than 3 whole-suite runs are on record, the view shows the reason, "Not enough runs on record to judge the
 test files", and no tiles and no plan. Run the whole suite, or wait for the next release.

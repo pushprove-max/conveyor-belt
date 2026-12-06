@@ -490,7 +490,7 @@ Tests:
   the lists in the file. With fewer than 3 runs of the whole suite on record, the command writes nothing and says
   "not enough runs on record to judge the test files".
 - `tests reset report --board` writes the same report, with the test files that load each file, the plan file and
-  the plan file as committed on main, to `testsreset.json` in the state folder, for the Board's Suite reset view ([Tests page](board.md#suite-reset)).
+  the plan file as committed on main with its git blob id, to `testsreset.json` in the state folder, for the Board's Suite reset view ([Tests page](board.md#suite-reset)).
   The Board runs it when you open the view, and again when the report is more than one hour old.
 - `tests reset save <plan json>` writes the plan file from a JSON object with the four lists `spine`, `keep`, `remove`
   and `undecided`, and no other key. The Board's **Save plan** uses it. It refuses, and writes nothing, a `spine` or
@@ -511,8 +511,9 @@ Tests:
   change the plan: to keep the test file of a missed bug, move that file to `keep` in the plan file, then run
   the replay again, as `apply` refuses a plan that changed after the replay. The command needs the plan file and
   `test.fileCommand`.
-- `tests reset apply [--large] [--no-replay]` makes a branch that applies the plan. It uses the plan file committed
-  on main: commit the plan to approve it. It puts the tag `archive/pre-test-reset` on main's head. Then it makes the
+- `tests reset apply [--large] [--no-replay] [--plan <blob id>]` makes a branch that applies the plan. It uses the plan
+  file committed on main: commit the plan to approve it. With `--plan`, it applies the plan only when the committed
+  plan file has that git blob id. The Board's apply gives the id of the plan that it shows. It puts the tag `archive/pre-test-reset` on main's head. Then it makes the
   branch `tests-reset` from main's head. On that branch, the `remove` files are gone, and the pack's
   `test.cardSpine` holds the `spine` files, each also in `pipelineFiles`. When the pack already sets
   `test.cardSpine`, the command keeps that Spine and adds no file to it. The command prints each line of the branch
@@ -522,6 +523,8 @@ Tests:
 
   The command changes nothing, and says why, when:
   - main has no committed plan file, or the tag or the branch exists.
+  - `--plan` names a plan that is not the committed plan file: "the plan committed on main is not the plan
+    reviewed".
   - `remove` holds more than 80% of the test files. Give `--large` to go on.
   - `remove` holds a file that `test.cardSpine`, `pipelineFiles` or `test.control` names.
   - there is no replay file, or the plan changed after the replay: "run tests reset replay first, or give

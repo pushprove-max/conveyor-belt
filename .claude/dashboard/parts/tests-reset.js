@@ -11,7 +11,8 @@
 // Remove; Remove is off, with its reason, for a file that a kept test file loads. Save plan posts the four lists
 // (tests-reset [plan, <plan json>]: `tests reset save`, which writes the plan file `tests reset plan` writes). Review
 // and apply is off, with its reason, until the switches are the plan file's (unsaved()). It
-// says what the apply does; its second press posts tests-reset [apply] (`tests reset apply`), then the view
+// says what the apply does; its second press posts tests-reset [apply, --plan, <the report's committedId>]
+// (`tests reset apply --plan <id>`, which refuses a plan committed on main after the report), then the view
 // shows the branch, the files removed and each line that still names a removed file, or the engine's refusal. With
 // fewer whole-suite runs on record than the report needs, the view shows the reason and no plan.
 // The rules (the tiles, a file's state in the plan, Remove's guard, the totals, the apply's answer) are data functions
@@ -33,9 +34,11 @@
   const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-  // The report of tests t (t.reset), checked: {whole, need, few, days, tag, branch, file, rows, plan}, each row {file,
-  // class, med, runs, fails, cards, last, loadedBy}; plan null unless it is the four lists of paths. null when t has no
-  // report, or one of another shape.
+  // The report of tests t (t.reset), checked: {whole, need, few, days, tag, branch, file, rows, plan, committed,
+  // committedId}, each row {file, class, med, runs, fails, cards, last, loadedBy}; plan null unless it is the four lists
+  // of paths; committed (the plan as committed on main) the same, and null too with no blob id (committedId), which
+  // the apply sends so that it refuses a plan that main changed after this report. null when t has no report, or one
+  // of another shape.
   function resetOf(t) {
     const r = isObj(t) && isObj(t.reset) ? t.reset : null;
     if (!r || !Array.isArray(r.rows) || numOr(r.whole) === null || numOr(r.need) === null) return null;
@@ -43,9 +46,10 @@
       med: numOr(x.med), runs: numOr(x.runs) || 0, fails: numOr(x.fails) || 0, cards: numOr(x.cards) || 0, last: str(x.last) ? x.last : null,
       loadedBy: strs(x.loadedBy) }));
     const lists = (x) => (isObj(x) && LISTS.every((k) => Array.isArray(x[k])) ? Object.fromEntries(LISTS.map((k) => [k, strs(x[k])])) : null);
+    const id = str(r.committedId) && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(r.committedId) ? r.committedId : null;
     return { whole: r.whole, need: r.need, few: str(r.few) ? r.few : 'not enough runs on record to judge the test files', days: numOr(r.days),
       tag: str(r.tag) ? r.tag : null, branch: str(r.branch) ? r.branch : null, file: str(r.file) ? r.file : null, rows, plan: lists(r.plan),
-      committed: lists(r.committed) };
+      committed: id ? lists(r.committed) : null, committedId: id };
   }
   // The tiles of rows: [{key, label, rows, sec (the sum of their medians, null with none)}], in TILES' order.
   function tilesOf(rows) {
@@ -114,6 +118,12 @@
     if (unsaved(d, rep.plan)) return 'Save the plan first: the apply reads the saved plan file.';
     if (unsaved(d, rep.committed)) return `Commit the plan file ${rep.file || ''} on main first: the apply reads the plan as committed on main.`;
     return null;
+  }
+  // Whether a first press of Review and apply, made on the committed plan of blob id `at` (undefined with no press),
+  // still holds for report rep: only while rep has that same plan. A new report with another committed plan (main
+  // changed or reverted it) shows a plan the press did not review, so the second press must not apply it.
+  function armedFor(at, rep) {
+    return typeof at === 'string' && at === rep.committedId;
   }
 
   // ---- the view ----
@@ -203,7 +213,8 @@
       button('Click again to make the branch', 'btn-primary', 'reset-apply', 'Click again to make the branch: tests reset apply', () => {
         const repo = S.d.repo;
         S.rsArm.delete(dk('arm'));
-        send('tests-reset', ['apply'], (t) => { const m = applyOf(t); return m ? `Branch made: ${m.branch}` : 'Applied.'; },
+        // The id of the plan this review shows: the apply refuses when main has another plan by now.
+        send('tests-reset', ['apply', '--plan', rep.committedId], (t) => { const m = applyOf(t); return m ? `Branch made: ${m.branch}` : 'Applied.'; },
           (t) => { S.rsResult.set(`${repo}|result`, { made: applyOf(t), text: t }); },
           (why) => { S.rsResult.set(`${repo}|result`, { refused: why }); return `Not done: ${why}`; });
       }));
@@ -225,6 +236,8 @@
       return el;
     }
     const d = draftOf(rep.rows, rep.plan, picksOf(rep.rows)), tot = totalsOf(d, rep.rows);
+    // A first press on another committed plan than this report's ends: the plan shown now needs its own review.
+    if (S.rsArm.has(dk('arm')) && !armedFor(S.rsArm.get(dk('arm')), rep)) S.rsArm.delete(dk('arm'));
     const res = S.rsResult.get(dk('result')), armed = S.rsArm.has(dk('arm'));
     el.append(steps(armed || res ? 3 : rep.plan || picksOf(rep.rows).size ? 2 : 1));
     const tiles = h('div', 'tests-tiles tests-reset-tiles'), on = S.rsTile.get(dk('tile')) || null;
@@ -242,19 +255,20 @@
       el.append(ul, more === kept ? more.cloneNode(true) : more);
     } else if (t) el.append(h('p', 'tests-fact', 'No test file is in this class.'));
     const off = reviewWhy(d, rep);
-    el.append(totalsRow(d, tot, off));
+    el.append(totalsRow(d, tot, off, rep.committedId));
     if (armed && !off) el.append(review(rep, tot));
     if (res) el.append(result(res));
     return el;
   }
   // The plan's totals, Save plan and Review and apply: off, with its reason (off, from reviewWhy()), while draft d is not the
   // plan file saved and committed on main.
-  function totalsRow(d, tot, off) {
+  // The first press of Review and apply keeps id, the blob id of the committed plan it reviews (armedFor()).
+  function totalsRow(d, tot, off, id) {
     const sum = h('div', 'tests-act-row tests-reset-totals'), line = h('span', 'tests-fact');
     line.append('Plan: ', h('b', null, String(tot.spine)), ` Spine (${secs(tot.sec)}) · `, h('b', null, String(tot.keep)), ' keep · ',
       h('b', null, String(tot.remove)), ` remove (${tot.share}%)`);
     const go = button('Review and apply', 'btn-primary', 'reset-review', 'Review and apply: see what the apply does', () => {
-      S.rsArm.add(dk('arm')); S.rsResult.delete(dk('result')); S.keep = { act: 'reset-apply' }; draw();
+      S.rsArm.set(dk('arm'), id); S.rsResult.delete(dk('result')); S.keep = { act: 'reset-apply' }; draw();
     });
     sum.append(line,
       button('Save plan', 'btn-quiet', 'reset-save', 'Save plan: write the plan file', () => {
@@ -273,8 +287,8 @@
     ({ S, button, send, dk, draw } = shared);
     if (S) {
       h = (...a) => S.ctx.h(...a);
-      Object.assign(S, { rsTile: new Map(), rsPicks: new Map(), rsArm: new Set(), rsResult: new Map() });
+      Object.assign(S, { rsTile: new Map(), rsPicks: new Map(), rsArm: new Map(), rsResult: new Map() });
     }
-    return { resetPart, resetOf, tilesOf, draftOf, totalsOf, applyOf, unsaved, reviewWhy };
+    return { resetPart, resetOf, tilesOf, draftOf, totalsOf, applyOf, unsaved, reviewWhy, armedFor };
   });
 })();
