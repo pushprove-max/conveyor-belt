@@ -12,7 +12,7 @@
 . "$HERE/lib/control.sh" || exit 1
 . "$HERE/lib/testlist.sh" || exit 1
 packget defaultBranch BRANCH || { echo "conveyor: tests: the project pack's defaultBranch could not be read" >&2; exit 1; }
-usage() { echo "usage: conveyor.sh tests record <results file> [--sha <commit>] [--note <text>] | tests run <test file>... | tests spine [core | add <test file>... [remove <test file>...] | remove <test file>... | clear] [--commit yes|no] | tests reset report | tests reset plan | tests reset replay [--last <n>] | tests reset apply [--large] [--no-replay]" >&2; exit 2; }
+usage() { echo "usage: conveyor.sh tests record <results file> [--sha <commit>] [--note <text>] | tests run <test file>... | tests spine [core | add <test file>... [remove <test file>...] | remove <test file>... | clear] [--commit yes|no] | tests reset report [--board] | tests reset plan | tests reset save <plan json> | tests reset replay [--last <n>] | tests reset apply [--large] [--no-replay]" >&2; exit 2; }
 # The jq def spineadd($f): each file of $f put in test.cardSpine once and in pipelineFiles as its own entry unless that
 # entry is there, each pipelineFiles entry it writes also in test.spinePipelineFiles (which `tests spine remove` and
 # `clear` read). Used by `tests spine add` below and by `tests reset apply`.

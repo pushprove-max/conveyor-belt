@@ -489,6 +489,13 @@ Tests:
   that a kept file loads, or that `pipelineFiles` or `test.cardSpine` names, never goes in `remove`. You can change
   the lists in the file. With fewer than 3 runs of the whole suite on record, the command writes nothing and says
   "not enough runs on record to judge the test files".
+- `tests reset report --board` writes the same report, with the test files that load each file and the plan file,
+  to `testsreset.json` in the state folder, for the Board's Suite reset view ([Tests page](board.md#suite-reset)).
+  The Board runs it when you open the view, and again when the report is more than one hour old.
+- `tests reset save <plan json>` writes the plan file from a JSON object with the four lists `spine`, `keep`, `remove`
+  and `undecided`, and no other key. The Board's **Save plan** uses it. It refuses, and writes nothing, a `spine` or
+  `remove` path that is not a test file that git tracks, a `keep` or `undecided` path that git does not track, a path
+  in two lists, and a `remove` path that a kept test file loads.
 - `tests reset replay [--last <n>]` checks the plan against past bugs. It takes the newest commits of main whose
   subject starts with `fix` and that change a test file and another file: 30, or `--last <n>`, from 1 to 50. For each
   commit, in a copy of main's head, it reverses the change outside the test files, then runs each test file of the

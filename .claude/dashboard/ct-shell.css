@@ -1713,6 +1713,17 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .tests-tile-big { font-size: var(--fs-lg); font-weight: 600; font-variant-numeric: tabular-nums; }
 .tests-tile-sub { font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
 .tests-tile-bars { height: 40px; gap: 4px; padding-top: 1.4em; box-sizing: content-box; }
+/* The Suite reset view (parts/tests-reset.js): its tiles are buttons that list their files, each file a row with a
+   three-way switch (.rules-seg). */
+.tests-reset-steps { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-1) 0 var(--sp-2); }
+.tests-reset-tiles { grid-template-columns: repeat(auto-fit, minmax(14ch, 1fr)); margin-bottom: var(--sp-2); }
+.tests-reset-tile { height: auto; min-height: 0; align-items: flex-start; justify-content: flex-start; text-align: left; white-space: normal;
+  border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--text); }
+.tests-reset-totals > .tests-fact { margin-right: auto; }
+.tests-reset-tile[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: -1px; }
+.tests-reset-files { list-style: none; margin: 0; padding: 0; }
+.tests-reset-path, .tests-reset-lines code { overflow-wrap: anywhere; }
+.tests-reset-lines { margin: 0 0 var(--sp-2); padding-left: var(--sp-4); }
 .tests-tile-bars .tests-bar { position: relative; width: 12px; height: auto; transform: none; }
 .tests-tile-bars .tests-bar:hover::after, .tests-tile-bars .tests-bar:focus::after { content: attr(data-value); position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%);
   font-size: var(--fs-xs); color: var(--text); white-space: nowrap; }

@@ -100,6 +100,40 @@ t_testsresetplan() {
   [ "$(jq -c . "$R/.conveyor/tests-reset.plan.json")" = "$want" ] || fail "the plan file is $(jq -c . "$R/.conveyor/tests-reset.plan.json"), not $want"
 }
 
+# Bug it catches: the Board's report (report --board, the snapshot's tests.reset) missed a test file that a kept file
+# loads through a helper (the Board would then let Remove take it), named a helper that is no test file as a loader,
+# or left out the plan file or the runs needed; Save plan (save) wrote a plan that removes a file a kept file loads, a
+# path in two lists, a path git does not track, or a shape with another key, or did not write the file plan writes.
+t_testsresetboard() {
+  local out b plan='{"spine":["k.test.sh"],"keep":["rt.test.sh","helpers/h.sh"],"remove":["nf.test.sh"],"undecided":["a.test.sh","nfl.test.sh","helpers/deep.test.sh"]}'
+  setup '[]'
+  resetfiles 'k.test.sh=. helpers/h.sh' 'helpers/h.sh=source "${BASH_SOURCE[0]%/*}/deep.test.sh"' helpers/deep.test.sh \
+    'rt.test.sh=. ./nfl.test.sh' nfl.test.sh nf.test.sh
+  resetwhole 3 1 '{"k.test.sh": [1, [1]], "rt.test.sh": [2, []], "nf.test.sh": [1, []]}'
+  out=$(CONVEYOR_NOW=$RESETNOW loop tests reset report --board 2>&1) || fail "tests reset report --board failed: $out"
+  b=$(jq -c '{at, whole, need, few, days, tag, branch, file, plan, loads: [.rows[] | {(.file): .loadedBy}] | add}' "$ST/testsreset.json")
+  [ "$b" = '{"at":"2026-12-06T00:00:00Z","whole":3,"need":3,"few":"not enough runs on record to judge the test files","days":90,"tag":"archive/pre-test-reset","branch":"tests-reset","file":".conveyor/tests-reset.plan.json","plan":null,"loads":{"a.test.sh":[],"helpers/deep.test.sh":["k.test.sh"],"k.test.sh":[],"nf.test.sh":[],"nfl.test.sh":["rt.test.sh"],"rt.test.sh":[]}}' ] \
+    || fail "the Board's report is $b"
+  for bad in "$(jq -c '.remove += ["nfl.test.sh"] | .undecided -= ["nfl.test.sh"]' <<<"$plan")=nfl.test.sh is in remove, and a kept test file loads it" \
+    "$(jq -c '.keep += ["nf.test.sh"]' <<<"$plan")=nf.test.sh is in two lists" "$(jq -c '.keep += ["gone.sh"]' <<<"$plan")=gone.sh is no tracked file" \
+    "$(jq -c '.remove += ["helpers/h.sh"] | .keep -= ["helpers/h.sh"]' <<<"$plan")=helpers/h.sh is in spine or remove, and is no tracked test file" \
+    "$(jq -c '.extra = []' <<<"$plan")=is not an object of the lists"; do
+    out=$(loop tests reset save "${bad%%=*}" 2>&1) && fail "tests reset save ${bad%%=*} did not refuse: $out"
+    grep -qF "${bad#*=}" <<<"$out" || fail "tests reset save ${bad%%=*} refused with no reason \"${bad#*=}\": $out"
+    [ ! -e "$R/.conveyor/tests-reset.plan.json" ] || fail "a refused save of ${bad%%=*} wrote the plan file"
+  done
+  out=$(loop tests reset save "$plan" 2>&1) || fail "tests reset save of a good plan failed: $out"
+  [ "$(jq -c . "$R/.conveyor/tests-reset.plan.json")" = "$plan" ] || fail "the saved plan file is $(cat "$R/.conveyor/tests-reset.plan.json")"
+  out=$(CONVEYOR_NOW=$RESETNOW loop tests reset report --board 2>&1) || fail "tests reset report --board failed: $out"
+  [ "$(jq -c .plan "$ST/testsreset.json")" = "$plan" ] || fail "the Board's report does not carry the saved plan: $(jq -c .plan "$ST/testsreset.json")"
+  # Bug it catches: Save plan took a remove file that the pack's test.control names, a plan apply then refuses.
+  tune '.test.control = ["nf.test.sh"]'
+  rm -f "$R/.conveyor/tests-reset.plan.json"
+  out=$(loop tests reset save "$plan" 2>&1) && fail "tests reset save of a remove file test.control names did not refuse: $out"
+  grep -qF "nf.test.sh is in remove, and the pack names it in test.cardSpine, pipelineFiles or test.control" <<<"$out" \
+    && [ ! -e "$R/.conveyor/tests-reset.plan.json" ] || fail "tests reset save of a remove file test.control names: $out"
+}
+
 # Bug it catches: replay counted a test file that fails on the unchanged head (tbad would make "fix: p3" caught), put a
 # bug in the wrong class (a failing file in keep called missed, or one in remove called caught), took a commit that is
 # no fix or that changes no test file, changed the plan file, left its copy of main behind, or let --last pass 50.

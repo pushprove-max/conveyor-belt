@@ -674,6 +674,10 @@ Use the `tests reset` commands ([Commands](commands.md)) to move a large suite t
    branch with `conveyor.sh land-branch tests-reset`.
 6. Set the control rules as the last line of `apply` says: Skip the Test step off and `rules.nightly` off.
 
+The Board's Tests page has the report, plan and apply steps in its **Suite Reset** view
+([Suite reset](board.md#suite-reset)). The view has no replay step: run `conveyor.sh tests reset replay` from a shell
+before you apply. The view and the commands use the same plan file.
+
 #### Setup's Spine question
 
 When the pack sets no Spine and the project has a test file, setup asks "Run a short list of core tests on each card

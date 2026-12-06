@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: Apache-2.0
+// Control Tower v2's Tests › Suite Reset (index.html; parts/tests-reset.js): the view of `conveyor.sh tests reset`
+// from the snapshot's tests.reset. Its open asks for a new report; four tiles count the classes; a pressed tile lists
+// its files 100 at a time, each with the three-way switch Spine, Keep, Remove (Remove off, with its reason, for a file a
+// kept test file loads); Save plan posts the four lists; Review and apply posts the apply only on its second press, then
+// shows the branch and the leftover lines, or the refusal; with too few whole runs the view gives the reason and no plan.
+// Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (the page).
+import assert from 'node:assert/strict';
+import { deliver, next, settle, cases, TA } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+const { snap, tp } = TA;
+const row = (file, cls, o = {}) => ({ file, class: cls, med: 2, runs: 12, fails: 0, cards: 0, last: '2026-12-01', loadedBy: [], ...o });
+// 150 never-failed files (one page is 100), one of them (h) loaded by the kept Release-Tier file r.
+const NEVER = Array.from({ length: 149 }, (_, i) => row(`t/n${String(i).padStart(3, '0')}.test.sh`, 'never failed'));
+const ROWS = [row('t/k.test.sh', 'spine candidate', { fails: 2 }), row('t/r.test.sh', 'release tier', { fails: 1 }),
+  row('t/h.test.sh', 'never failed', { loadedBy: ['t/r.test.sh'] }), ...NEVER, row('t/none.test.sh', 'no run on record', { runs: 0, med: null })];
+const REPORT = { at: '2026-12-06T00:00:00Z', whole: 14, need: 3, few: 'not enough runs on record to judge the test files', days: 90,
+  tag: 'archive/pre-test-reset', branch: 'tests-reset', file: '.conveyor/tests-reset.plan.json', rows: ROWS, plan: null };
+// The plan file as the view draws it with no switch moved: the one a saved plan gives.
+const SAVED = { spine: ['t/k.test.sh'], keep: ['t/r.test.sh', 't/h.test.sh'], remove: NEVER.map((r) => r.file), undecided: ['t/none.test.sh'] };
+function data(report) {
+  const d = snap();
+  d.panels.tests.data.tests.reset = report;
+  return d;
+}
+function show(report = REPORT) {
+  const w = v2({ query: '?tab=tests&view=reset' }); deliver(w, data(report));
+  return w;
+}
+const view = (w) => tp(w).querySelector('section.tests-reset');
+const tile = (w, k) => view(w).querySelector(`[data-act="reset-tile"][data-tile="${k}"]`);
+const fileRow = (w, f) => Array.from(view(w).querySelectorAll('.tests-reset-file')).find((r) => r.dataset.file === f);
+const sw = (w, f, k) => fileRow(w, f).querySelector(`[data-act="reset-${k}"]`);
+const act = (w, a) => view(w).querySelector(`[data-act="${a}"]`);
+const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map((p) => [p.url, p.body]); };
+
+// Bug it catches: the view's open asks no new report (it would show one up to an hour old), the tiles count the wrong
+// class or are plain text in place of the site's tile buttons, a press lists another class's files or all at once
+// (150 rows drawn in place of 100), or a file a kept test file loads may be switched to Remove, with no reason said.
+test('Suite Reset: the open asks for the report, four tiles, the files of a pressed tile 100 at a time, Remove off for a loaded file', async () => {
+  const w = show();
+  await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => [p.url, p.body]), [['control', { action: 'tests-reset', args: ['report'], repo: 'sample' }]], 'the open asks for a report once');
+  assert.deepEqual(['spine', 'release', 'never', 'none'].map((k) => [k, tile(w, k).matches('button.tests-tile'), tile(w, k).querySelector('.tests-tile-big').textContent]),
+    [['spine', true, '1'], ['release', true, '1'], ['never', true, '150'], ['none', true, '1']]);
+  assert.equal(view(w).querySelectorAll('.tests-reset-file').length, 0, 'no tile pressed: no files');
+  tile(w, 'never').click();
+  assert.equal(tile(w, 'never').getAttribute('aria-pressed'), 'true');
+  const files = Array.from(view(w).querySelectorAll('.tests-reset-file'), (r) => r.dataset.file);
+  assert.equal(files.length, 100, 'the first page of the tile');
+  assert.ok(files.every((f) => f === 't/h.test.sh' || f.startsWith('t/n')), `a file of another class: ${files}`);
+  assert.ok(view(w).querySelector('[data-act="list-more"]').textContent.includes('Show 100 more'));
+  // The switch: three parts of one group; h is kept for r, so its Remove is off with the reason beside it.
+  const seg = fileRow(w, 't/h.test.sh').querySelector('.rules-seg[role="group"]');
+  assert.deepEqual(Array.from(seg.querySelectorAll('button'), (b) => [b.textContent, b.getAttribute('aria-pressed'), b.disabled]),
+    [['Spine', 'false', false], ['Keep', 'true', false], ['Remove', 'false', true]]);
+  const why = w.document.getElementById(sw(w, 't/h.test.sh', 'remove').getAttribute('aria-describedby'));
+  assert.ok(why && why.textContent.includes('Loaded by 1 kept test file: t/r.test.sh'), `the reason: ${why && why.textContent}`);
+  assert.equal(sw(w, 't/n000.test.sh', 'remove').getAttribute('aria-pressed'), 'true', 'a never-failed file no kept file loads is removed');
+  // Bug it catches: Show 100 more drawn from the first draw's plan (the kept box's old callback), so a switch moved
+  // after that draw shows its old part again.
+  sw(w, 't/n000.test.sh', 'keep').click();
+  view(w).querySelector('[data-act="list-more"]').click();
+  assert.equal(view(w).querySelectorAll('.tests-reset-file').length, 150, 'Show 100 more draws the rest');
+  assert.deepEqual(['keep', 'remove'].map((k) => sw(w, 't/n000.test.sh', k).getAttribute('aria-pressed')), ['true', 'false'], 'the moved switch after Show more');
+  // Bug it catches: a reopen of the view in the same page asks no new report (it would show a plan that
+  // `tests reset plan` replaced since), or a redraw of the open view asks one each time.
+  w.posts.splice(0);
+  next(w, data(REPORT)); await settle();
+  assert.deepEqual(w.posts.splice(0), [], 'a new snapshot of the open view asks nothing');
+  w.document.querySelector('#subribbon [data-sub="explorer"]').click();
+  w.document.querySelector('#subribbon [data-sub="reset"]').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => [p.url, p.body]), [['control', { action: 'tests-reset', args: ['report'], repo: 'sample' }]], 'the reopen asks again');
+});
+
+// Bug it catches: Save plan posts something other than the plan's four lists (a switch moved here lost, a file kept
+// for its loader sent to remove, which the engine refuses), or Review and apply posts the apply on its first press.
+test('Suite Reset: Save plan posts the four lists; Review and apply posts the apply on its second press only', async () => {
+  const w = show();
+  await settle(); w.posts.splice(0);
+  tile(w, 'never').click();
+  sw(w, 't/n000.test.sh', 'keep').click();
+  tile(w, 'release').click();
+  sw(w, 't/r.test.sh', 'remove').click();  // r goes: nothing kept loads h now, but its switch says keep
+  const [[url, body]] = await sent(w, () => act(w, 'reset-save').click());
+  assert.equal(url, 'control');
+  assert.deepEqual([body.action, body.args[0], body.repo], ['tests-reset', 'plan', 'sample']);
+  const plan = JSON.parse(body.args[1]);
+  assert.deepEqual(Object.keys(plan), ['spine', 'keep', 'remove', 'undecided']);
+  assert.deepEqual([plan.spine, plan.keep, plan.undecided], [['t/k.test.sh'], ['t/n000.test.sh'], ['t/none.test.sh']]);
+  assert.deepEqual(plan.remove.slice(0, 3), ['t/r.test.sh', 't/h.test.sh', 't/n001.test.sh'], 'r removed, so h may go too');
+  assert.equal(plan.remove.length, 150);
+  // Bug it catches: Review and apply on switches not in the plan file: it would describe them, and the apply would
+  // remove the plan file's files.
+  const go = act(w, 'reset-review');
+  assert.ok(go.disabled && w.document.getElementById(go.getAttribute('aria-describedby')).textContent.startsWith('Save the plan first'), 'Review before the plan file has the plan');
+  next(w, data({ ...REPORT, plan })); await settle(); w.posts.splice(0);
+  assert.deepEqual(await sent(w, () => act(w, 'reset-review').click()), [], 'the first press posts nothing');
+  assert.ok(view(w).querySelector('.tests-reset-review').textContent.includes('archive/pre-test-reset'), 'the review says what the apply does');
+  sw(w, 't/r.test.sh', 'keep').click();
+  assert.deepEqual([view(w).querySelector('.tests-reset-review'), act(w, 'reset-apply'), act(w, 'reset-review').disabled], [null, null, true], 'a switch moved after the review');
+  sw(w, 't/r.test.sh', 'remove').click();
+  assert.deepEqual(await sent(w, () => act(w, 'reset-apply').click()), [['control', { action: 'tests-reset', args: ['apply'], repo: 'sample' }]]);
+});
+
+// Bug it catches: after the apply the view shows no branch, the wrong count, or not the lines that still name a removed
+// file; a refusal shown as a branch made.
+test('Suite Reset: the result shows the branch, the files removed and the leftover lines; a refusal its reason', async () => {
+  const w = show({ ...REPORT, plan: SAVED });  // a saved plan: Review and apply is off for switches not saved
+  await settle();
+  w.replies = { control: TA.reply(['conveyor: tests reset apply: made the branch tests-reset: 149 test file(s) removed, the Card Spine kept as it was',
+    'Lines of the branch that still name a removed file (2): correct each on the branch', 'docs/a.md:3:run n001.test.sh', 'run.sh:9:. t/n002.test.sh',
+    'conveyor: tests reset apply: nothing landed and main is unchanged: land the branch with conveyor.sh land-branch tests-reset'].join('\n')) };
+  act(w, 'reset-review').click();
+  await sent(w, () => act(w, 'reset-apply').click());
+  const res = view(w).querySelector('.tests-reset-result');
+  assert.ok(res.querySelector('.chip.chip-ok').textContent.includes('Branch made'), res.innerHTML);
+  assert.ok(res.textContent.includes('tests-reset · 149 test files removed'), res.textContent);
+  assert.deepEqual(Array.from(res.querySelectorAll('.tests-reset-lines code'), (c) => c.textContent), ['docs/a.md:3:run n001.test.sh', 'run.sh:9:. t/n002.test.sh']);
+  const why = 'tests reset apply: the tag archive/pre-test-reset exists: a reset was applied before; nothing changed';
+  w.replies = { control: { ok: false, status: 409, text: () => Promise.resolve(why) } };
+  act(w, 'reset-review').click();
+  await sent(w, () => act(w, 'reset-apply').click());
+  const no = view(w).querySelector('.tests-reset-result .rules-refused');
+  assert.ok(no && no.textContent.includes(why), `the refusal: ${view(w).querySelector('.tests-reset-result').textContent}`);
+  assert.equal(view(w).querySelector('.tests-reset-result .chip-ok'), null, 'a refusal shows no branch');
+});
+
+// Bug it catches: a project with fewer whole runs than the report needs gets tiles and a plan to save, or no reason.
+test('Suite Reset: with fewer than 3 whole runs the view shows the reason and no plan', () => {
+  const w = show({ ...REPORT, whole: 1 });
+  const note = view(w).querySelector('.warn-note');
+  assert.ok(note && note.textContent.startsWith('Not enough runs on record to judge the test files: the report needs 3 whole runs'), note && note.textContent);
+  assert.deepEqual([view(w).querySelectorAll('.tests-reset-tile').length, act(w, 'reset-save'), act(w, 'reset-review')], [0, null, null]);
+});

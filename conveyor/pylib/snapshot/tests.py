@@ -7,7 +7,7 @@ value. Its settings.survey, suitePlan and suiteNow are suite.py's, put in by sna
 owners parts are kept between builds under keys of what they read (keys(), parts.keyed())."""
 import os
 
-from . import procs
+from . import procs, testsreset
 from .acts import Bad, values
 from .facts import PackError, readtext
 from .jqv import (
@@ -370,12 +370,16 @@ def parts(f, ks, ctl, since, defs, refs):
     """(tests, testMap, the test actions' records) of the state folder now: tests and testMap kept in
     <state>/snapparts under their keys ks (testkeys.keys(), read before this reads any input), else computed and
     kept. The build's pause point tests (procs.snaphook()) is just after the tests part read its inputs, before it is
-    kept."""
+    kept. tests.reset (testsreset.py) is read on each build, after the kept part: it is in no key."""
     def made():
         t = testspart(f, ks.lines, ctl, since, defs, refs)
         procs.snaphook(f, "tests")
         return t
-    return keyed(f, "tests", ks.tests, made), keyed(f, "testMap", ks.map, lambda: mapboard(f)), testacts(f.st)
+    t = keyed(f, "tests", ks.tests, made)
+    r = None if t is None else testsreset.reset(f)
+    if r is not None:
+        t["reset"] = r
+    return t, keyed(f, "testMap", ks.map, lambda: mapboard(f)), testacts(f.st)
 
 
 def testactions(f, r, acts):

@@ -21,7 +21,8 @@
     queue: [['board', 'Held & Queued', ['board']], ['issues', 'All Open Issues', ['rules-issues']], ['umbrellas', 'Umbrellas', ['board']],
       ['forecast', 'Queue Forecast', ['rules-produce']]],
     tests: [['explorer', 'File Explorer', ['tests']], ['patterns', 'Commit Patterns', ['tests']], ['diffscan', 'Diff Scan', ['release-diffscan']],
-      ['map', 'Test Map & Suite Speed', ['tests']], ['history', 'Edits, Removed & Actions', ['tests']], ['settings', 'Test Settings & Auto-file', ['tests-settings']]],
+      ['map', 'Test Map & Suite Speed', ['tests']], ['history', 'Edits, Removed & Actions', ['tests']], ['reset', 'Suite Reset', ['tests']],
+      ['settings', 'Test Settings & Auto-file', ['tests-settings']]],
     benchmarks: window.DASH_BENCH_PAGES.map(([k, label]) => [k, label, null]),  // panels/index.js: the panel's own pages
     telemetry: [['health', 'Health Status', ['health']], ['perf', 'Performance (8 charts)', ['health']], ['tuning', 'Machine Tuning', ['health']],
       ['metrics', 'Metrics & Projections', ['metrics']], ['cost', 'Cost & Judge Replay', ['cost']], ['projects', 'Projects & Foremen', ['machine']]],
@@ -86,9 +87,10 @@
   const healthTab = (dest, sub) => (dest === 'telemetry' && (sub === 'perf' || sub === 'tuning') ? sub : 'status');
   // The parts of the Tests panel that each of the Tests views showing it draws (parts/tests-rows.js reads the view
   // from the page's root): table (the figures, the table and the bar of the files selected), patterns (Commit
-  // patterns), map (the Test map and Suite speed) and history (Test edits by cards, Removed by Optimize and Recent
-  // actions). null: each part (index.html, or a view that does not show the panel).
-  const TESTS_PARTS = { explorer: ['table'], patterns: ['patterns'], map: ['map'], history: ['history'] };
+  // patterns), map (the Test map and Suite speed), history (Test edits by cards, Removed by Optimize and Recent
+  // actions) and reset (Suite reset, parts/tests-reset.js: drawn on its own view alone, never where each part shows).
+  // null: each part (index.html, or a view that does not show the panel).
+  const TESTS_PARTS = { explorer: ['table'], patterns: ['patterns'], map: ['map'], history: ['history'], reset: ['reset'] };
   const testsParts = (dest, sub) => (dest === 'tests' && Object.hasOwn(TESTS_PARTS, sub) ? TESTS_PARTS[sub] : null);
   // Where a jump to panel id (of tab, whose panels are ids) lands: view, the view the jump asks for (Needs you's View in
   // Lanes asks Rules › Lanes), when a destination of tab has it and it shows the panel; else the first view that shows

@@ -2,7 +2,8 @@
 # `conveyor.sh tests reset report`, `conveyor.sh tests reset plan`, `conveyor.sh tests reset replay` and
 # `conveyor.sh tests reset apply` (#3006, the stages of the move of an existing suite to the Card Spine and the Release
 # Tier). Sourced by commands/tests.sh, with lib/testlist.sh ($SUITERUNS) and lib/prompts.sh (names()) loaded. replay:
-# resetreplay(); apply: resetapply().
+# resetreplay(); apply: resetapply(); the Board's Suite reset view: `report --board` (resetboard()) and `save <plan
+# json>` (resetsave()).
 # report prints one line for each tracked test file (testtracked(), lib/issues.sh: a file outside git is never listed)
 # and writes nothing. plan writes RESETPLAN from the same rows; it refuses, writing nothing, a project with fewer than
 # RESETWHOLE whole-suite runs among the lines it reads.
@@ -21,7 +22,13 @@ RESETLAST=30     # the fix commits replay takes when no --last is given
 RESETLASTMAX=50  # the most --last takes
 RESETPAR=2       # the test files replay runs at once
 RESETLIMIT=300   # the seconds one test file of replay runs at most
-resetusage() { echo "usage: conveyor.sh tests reset report | tests reset plan | tests reset replay [--last <n>] | tests reset apply [--large] [--no-replay]" >&2; exit 2; }
+RESETBOARD=$ST/testsreset.json  # the Board's copy of the report (report --board), which the snapshot's tests.reset reads
+# The plan's one shape, as replay, apply, save and report --board read it: an object with the four lists of paths.
+RESETSHAPE='select(type == "object" and all(.spine, .keep, .remove, .undecided; type == "array" and all(.[]; type == "string")))'
+# The first remove path of a plan that the pack names by its path ($named: its test.cardSpine, pipelineFiles and
+# test.control entries), as save and apply refuse it: the pack would name a file the branch no longer has.
+RESETNAMED='def resetnamed($named): first(.remove[] as $x | select($named | index([$x])) | "\($x) is in remove, and the pack names it in test.cardSpine, pipelineFiles or test.control");'
+resetusage() { echo "usage: conveyor.sh tests reset report [--board] | tests reset plan | tests reset save <plan json> | tests reset replay [--last <n>] | tests reset apply [--large] [--no-replay]" >&2; exit 2; }
 
 # {whole: the whole-suite runs read, rows: [{file, med, runs, fails, recent, cards, last, class}]}, one row for each
 # tracked test file, A to Z. runs and fails count its entries in the newest RESETRUNS lines of $SUITERUNS, recent its
@@ -63,19 +70,18 @@ resetrows() {
                     elif .runs >= $never then "never failed" else "too few runs" end)]}'
 }
 
-# The tracked files that the files on stdin (paths from the root of $MAIN, one a line) load, and the files those
-# load, each once, one a line; the files on stdin only when another of them loads it. A load is a path named on a
+# The direct loads of the files on stdin (paths from the root of $MAIN, one a line): a line `<file>\t<loaded>` for
+# each tracked file (<all>, git's list) that one of them loads, once each. A load is a path named on a
 # shell `.` or `source` line, a JavaScript or TypeScript import or require, or a Python import (`py:` module); a
 # JavaScript or TypeScript file's relative loads are jsloads()'s (lib/issues.sh). A path
 # is the file's own folder's, then the root's; failing both, each tracked file whose path ends in it (a path after a
 # variable, such as "$SRC/tests/lib.sh", or a module found on the import path): more files than are loaded at worst,
 # never fewer, so plan keeps each one a kept file loads.
-resetloads() {
-  local all seen='[]' now=() new rows
-  all=$(git -C "$MAIN" -c core.quotePath=false ls-files) || return 1
+resetedges() { # <all>
+  local now=() rows
   mapfile -t now
-  while [ ${#now[@]} -gt 0 ]; do
-    rows=$(cd "$MAIN" && for f in "${now[@]}"; do [ -f "$f" ] && printf '%s\0' "$f"; done | xargs -0 -r awk '
+  [ ${#now[@]} != 0 ] || return 0
+  rows=$(cd "$MAIN" && for f in "${now[@]}"; do [ -f "$f" ] && printf '%s\0' "$f"; done | xargs -0 -r awk '
       function emit(t) { print FILENAME "\t" t }
       /^[[:space:]]*(\.|source)[[:space:]]/ || /(^|[^A-Za-z0-9_])(import|require)([[:space:](]|$)/ || /^[[:space:]]*from[[:space:]]/ {
         s = $0
@@ -89,23 +95,64 @@ resetloads() {
         case $f in *.js | *.mjs | *.cjs | *.jsx | *.ts | *.tsx | *.mts | *.cts) [ -f "$f" ] || continue ;; *) continue ;; esac
         jsloads "$r/$f" | tr '\0' '\n' | tail -n +2 | while IFS= read -r p; do printf '%s\troot:%s\n' "$f" "${p#"$r"/}"; done
       done)
-    new=$(jq -cRn --rawfile a <(printf '%s\n' "$all") --argjson seen "$seen" '
+  jq -rRn --rawfile a <(printf '%s\n' "$1") '
       def norm: reduce split("/")[] as $s ([]; if $s == "" or $s == "." then . elif $s == ".." then .[:-1] else . + [$s] end) | join("/");
       ($a | split("\n") | map(select(. != ""))) as $all
       | ($all | map({key: ., value: true}) | from_entries) as $has
       | ($all | group_by(split("/")[-1]) | map({key: (.[0] | split("/")[-1]), value: .}) | from_entries) as $byname
       | [inputs | split("\t") | select(length == 2) | .[0] as $f | .[1] as $t | ($f | split("/")[:-1] | join("/")) as $dir
-        | if $t | startswith("root:") then $t[5:] | select($has[.])
+        | (if $t | startswith("root:") then $t[5:] | select($has[.])
           else (if $t | startswith("py:") then $t[3:] | sub("^\\.+"; "") | gsub("\\."; "/") | (. + ".py", . + "/__init__.py")
              else $t end) as $p
           | (if $p | startswith("/") then [] else [($dir + "/" + $p | norm), ($p | norm)] | map(select($has[.])) end) as $direct
           | if $direct != [] then $direct[0]
-            else ($p | norm) as $s | select($s != "") | ($byname[$s | split("/")[-1]] // [])[] | select(. == $s or endswith("/" + $s)) end end]
-      | unique - $seen' <<<"$rows") || return 1
-    mapfile -t now < <(jq -r '.[]' <<<"$new")
-    seen=$(jq -c --argjson n "$new" '. + $n' <<<"$seen")
-    printf '%s\n' "${now[@]}" | sed '/^$/d'
+            else ($p | norm) as $s | select($s != "") | ($byname[$s | split("/")[-1]] // [])[] | select(. == $s or endswith("/" + $s)) end end) as $to
+        | "\($f)\t\($to)"]
+      | unique[]' <<<"$rows"
+}
+
+# The tracked files that the files on stdin (paths from the root of $MAIN, one a line) load (resetedges()), and the
+# files those load, each once, one a line; the files on stdin only when another of them loads it.
+resetloads() {
+  local all seen='' now=() e new
+  all=$(git -C "$MAIN" -c core.quotePath=false ls-files) || return 1
+  mapfile -t now
+  while [ ${#now[@]} -gt 0 ]; do
+    e=$(printf '%s\n' "${now[@]}" | resetedges "$all") || return 1
+    new=$(cut -f2 <<<"$e" | LC_ALL=C sort -u | LC_ALL=C comm -23 - <(printf '%s' "$seen" | LC_ALL=C sort -u) | sed '/^$/d')
+    [ -n "$new" ] || break
+    printf '%s\n' "$new"
+    seen+=$new$'\n'
+    mapfile -t now <<<"$new"
   done
+}
+
+# {<test file>: [the test files on stdin that load it, A to Z]} for the tracked test files on stdin (one a line), each
+# load directly or through the files a loaded file loads (resetedges()); a file no other test file loads is left out.
+resetloadmap() {
+  local all fs seen es='' e new now=()
+  all=$(git -C "$MAIN" -c core.quotePath=false ls-files) || return 1
+  fs=$(sed '/^$/d') seen=''
+  [ -n "$fs" ] || { echo '{}'; return 0; }
+  seen=$fs$'\n'
+  mapfile -t now <<<"$fs"
+  while [ ${#now[@]} -gt 0 ]; do
+    e=$(printf '%s\n' "${now[@]}" | resetedges "$all") || return 1
+    es+=$e$'\n'
+    new=$(cut -f2 <<<"$e" | LC_ALL=C sort -u | LC_ALL=C comm -23 - <(printf '%s' "$seen" | LC_ALL=C sort -u) | sed '/^$/d')
+    [ -n "$new" ] || break
+    seen+=$new$'\n'
+    mapfile -t now <<<"$new"
+  done
+  jq -cRn --rawfile t <(printf '%s\n' "$fs") '
+    ($t | split("\n") | map(select(. != ""))) as $ts
+    | (reduce (inputs | split("\t") | select(length == 2)) as $p ({}; .[$p[0]] += [$p[1]])) as $adj
+    | reduce $ts[] as $s ({}; . as $m
+        | {seen: {}, todo: ($adj[$s] // [])}
+        | until(.todo == []; .todo[0] as $x | .todo |= .[1:] | if .seen[$x] then . else .seen[$x] = true | .todo += ($adj[$x] // []) end)
+        | reduce (.seen | keys[] | select(. != $s)) as $x ($m; .[$x] += [$s]))
+    | ($ts | map({key: ., value: true}) | from_entries) as $is
+    | with_entries(select($is[.key]) | .value |= unique)' <<<"$es"
 }
 
 # `tests reset report`: a line for each row of resetrows(); nothing more, and it writes nothing.
@@ -146,6 +193,61 @@ resetplan() {
     {spine, keep: ((.keep + .held + $l) - .spine - .undecided | unique), remove: (.never - .held - $l - .keep | unique), undecided: (.undecided | unique)}' \
     <<<"$base" > "$t" && mv "$t" "$RESETPLAN" || { rm -f "$t"; echo "conveyor: tests reset plan: $RESETPLAN could not be written" >&2; return 1; }
   jq -r --arg p "${RESETPLAN#"$MAIN"/}" '"conveyor: tests reset plan: wrote \($p): \(.spine | length) spine, \(.keep | length) keep, \(.remove | length) remove, \(.undecided | length) undecided"' "$RESETPLAN"
+}
+
+# `tests reset report --board`: RESETBOARD, the report for the Board's Suite reset view (the snapshot's tests.reset,
+# pylib/snapshot/testsreset.py): {at (the clock now), whole, need (RESETWHOLE), few (RESETFEW), days (RESETDAYS), tag
+# (RESETTAG), branch (RESETBRANCH), file (RESETPLAN from main's root), rows (resetrows()'s,
+# each with loadedBy: the tracked test files that load it, resetloadmap(), [] with none), plan (the plan file when it
+# has the plan's shape, RESETSHAPE, else null)}. It writes nothing else.
+resetboard() {
+  local o m pl t
+  o=$(resetrows) || return 1
+  m=$(jq -r '.rows[].file' <<<"$o" | resetloadmap) || { echo "conveyor: tests reset report: the files the test files load could not be read" >&2; return 1; }
+  pl=$(jq -ce "$RESETSHAPE" "$RESETPLAN" 2>/dev/null) || pl=null
+  t=$(mktemp "$RESETBOARD.XXXXXX") || return 1
+  printf '%s\n' "$o" "$m" "$pl" | jq -s --arg at "$(clock)" --argjson need "$RESETWHOLE" --arg few "$RESETFEW" --argjson days "$RESETDAYS" \
+    --arg tag "$RESETTAG" --arg branch "$RESETBRANCH" --arg file "${RESETPLAN#"$MAIN"/}" '
+    .[1] as $m | {at: $at, whole: .[0].whole, need: $need, few: $few, days: $days, tag: $tag, branch: $branch, file: $file,
+      rows: [.[0].rows[] | .loadedBy = ($m[.file] // [])], plan: .[2]}' > "$t" \
+    && mv "$t" "$RESETBOARD" || { rm -f "$t"; echo "conveyor: tests reset report: $RESETBOARD could not be written" >&2; return 1; }
+  jq -r '"conveyor: tests reset report: wrote the Board'"'"'s report: \(.rows | length) test file(s), \(.whole) whole-suite run(s) on record"' "$RESETBOARD"
+}
+
+# `tests reset save <plan json>`: the Board's Save plan (.claude/scripts/dashboard_server_testsreset.py) writes RESETPLAN,
+# the file `tests reset plan` writes. It takes only an object of the four lists of paths and no other key; it refuses,
+# writing nothing, a spine or remove path that is no tracked test file (testtracked()), a keep or undecided path that
+# git does not track (plan keeps the helpers a kept file loads), a path in two lists or twice, a remove path that the
+# pack names (RESETNAMED), as apply does, and a remove path that a kept file (spine, keep, undecided) loads
+# (resetloads()), as plan never removes one.
+resetsave() { # <plan json>
+  local pl tr all x kept t pf tc sj
+  pl=$(jq -ce "$RESETSHAPE"' | select(keys == ["keep", "remove", "spine", "undecided"])' <<<"$1" 2>/dev/null) \
+    || { echo "conveyor: tests reset save: the plan is not an object of the lists spine, keep, remove and undecided of paths alone; nothing written" >&2; return 1; }
+  tr=$(testtracked) && all=$(git -C "$MAIN" -c core.quotePath=false ls-files) \
+    || { echo "conveyor: tests reset save: the tracked files of $MAIN could not be read; nothing written" >&2; return 1; }
+  x=$(jq -r --rawfile tr <(printf '%s\n' "$tr") --rawfile a <(printf '%s\n' "$all") '
+    def set: split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries;
+    ($tr | set) as $tr | ($a | set) as $a
+    | (.spine + .keep + .remove + .undecided) as $all
+    | first((.spine + .remove)[] | select($tr[.] | not) | "\(.) is in spine or remove, and is no tracked test file")
+      // first((.keep + .undecided)[] | select($a[.] | not) | "\(.) is no tracked file")
+      // first($all | group_by(.)[] | select(length > 1) | "\(.[0]) is in two lists, or twice in one")
+      // empty' <<<"$pl") || return 1
+  [ -z "$x" ] || { echo "conveyor: tests reset save: $x; nothing written" >&2; return 1; }
+  packget pipelineFiles pf test.control tc test.cardSpine sj || { echo "conveyor: tests reset save: the project pack could not be read; nothing written" >&2; return 1; }
+  x=$(jq -r --argjson pf "${pf:-null}" --argjson tc "${tc:-null}" --argjson sj "${sj:-null}" "$RESETNAMED"'
+    resetnamed([($sj, $pf, $tc) | arrays | .[] | strings]) // empty' <<<"$pl") || return 1
+  [ -z "$x" ] || { echo "conveyor: tests reset save: $x; nothing written" >&2; return 1; }
+  if [ "$(jq '.remove | length' <<<"$pl")" != 0 ]; then
+    kept=$(jq -r '(.spine + .keep + .undecided)[]' <<<"$pl" | resetloads) \
+      || { echo "conveyor: tests reset save: the files the kept test files load could not be read; nothing written" >&2; return 1; }
+    x=$(jq -r --rawfile k <(printf '%s\n' "$kept") '($k | split("\n")) as $k | first(.remove[] | select(IN($k[]))) // empty' <<<"$pl")
+    [ -z "$x" ] || { echo "conveyor: tests reset save: $x is in remove, and a kept test file loads it; nothing written" >&2; return 1; }
+  fi
+  t=$(mktemp "$RESETPLAN.XXXXXX") || return 1
+  jq . <<<"$pl" > "$t" && mv "$t" "$RESETPLAN" || { rm -f "$t"; echo "conveyor: tests reset save: $RESETPLAN could not be written" >&2; return 1; }
+  jq -r --arg p "${RESETPLAN#"$MAIN"/}" '"conveyor: tests reset save: wrote \($p): \(.spine | length) spine, \(.keep | length) keep, \(.remove | length) remove, \(.undecided | length) undecided"' "$RESETPLAN"
 }
 
 # `tests reset replay`: the commits it replays. {sha, subject, tests, others} for each of the newest <n> commits (no
@@ -228,7 +330,7 @@ resetreplay() { # [--last <n>]
   fi
   rel=${RESETPLAN#"$MAIN"/}
   [ -f "$RESETPLAN" ] || { echo "conveyor: tests reset replay: there is no $rel: run tests reset plan first; nothing run" >&2; return 1; }
-  pl=$(jq -ce 'select(type == "object" and all(.spine, .keep, .remove, .undecided; type == "array" and all(.[]; type == "string")))' "$RESETPLAN" 2>/dev/null) \
+  pl=$(jq -ce "$RESETSHAPE" "$RESETPLAN" 2>/dev/null) \
     || { echo "conveyor: tests reset replay: $rel is not an object with the lists spine, keep, remove and undecided of paths; nothing run" >&2; return 1; }
   ph=$(git -C "$MAIN" hash-object -- "$RESETPLAN") || return 1
   packget test.fileCommand RESETFC || { echo "conveyor: tests reset replay: the project pack's test.fileCommand could not be read" >&2; return 1; }
@@ -306,17 +408,17 @@ resetapply() { # [--large] [--no-replay]
   [ "$(git -C "$MAIN" cat-file -t "$head:$rel" 2>/dev/null)" = blob ] \
     || { echo "conveyor: tests reset apply: $rel is not committed on $BRANCH: commit the plan you approve first; nothing changed" >&2; return 1; }
   ph=$(git -C "$MAIN" rev-parse "$head:$rel") || return 1
-  pl=$(git -C "$MAIN" cat-file blob "$ph" | jq -ce 'select(type == "object" and all(.spine, .keep, .remove, .undecided; type == "array" and all(.[]; type == "string")))' 2>/dev/null) \
+  pl=$(git -C "$MAIN" cat-file blob "$ph" | jq -ce "$RESETSHAPE" 2>/dev/null) \
     || { echo "conveyor: tests reset apply: $rel on $BRANCH is not an object with the lists spine, keep, remove and undecided of paths; nothing changed" >&2; return 1; }
   tr=$(testtracked "$MAIN" "$head") || { echo "conveyor: tests reset apply: the test files of $BRANCH could not be read; nothing changed" >&2; return 1; }
   pack=$(git -C "$MAIN" show "$head:.conveyor/project.json" 2>/dev/null) || { echo "conveyor: tests reset apply: $BRANCH has no committed .conveyor/project.json; nothing changed" >&2; return 1; }
   # A remove file the pack names by its path (its Spine, a pipelineFiles entry, test.control) would leave the pack
   # naming a file the branch no longer has: the Test step stops on a Spine file that is gone.
-  x=$(jq -r --rawfile tr <(printf '%s\n' "$tr") --argjson pk "$pack" '($tr | split("\n") | map(select(. != ""))) as $tr
+  x=$(jq -r --rawfile tr <(printf '%s\n' "$tr") --argjson pk "$pack" "$RESETNAMED"'($tr | split("\n") | map(select(. != ""))) as $tr
     | [($pk.test.cardSpine, $pk.pipelineFiles, $pk.test.control) | arrays | .[] | strings] as $named
     | first((.spine + .remove)[] | select(IN($tr[]) | not) | "\(.) in the plan is no test file of the branch")
       // first(.remove[] as $x | select((.spine + .keep + .undecided) | index([$x])) | "\($x) is in remove and in another list")
-      // first(.remove[] as $x | select($named | index([$x])) | "\($x) is in remove, and the pack names it in test.cardSpine, pipelineFiles or test.control")
+      // resetnamed($named)
       // empty' <<<"$pl") || { echo "conveyor: tests reset apply: the plan or the pack of $BRANCH could not be read; nothing changed" >&2; return 1; }
   [ -z "$x" ] || { echo "conveyor: tests reset apply: $x; nothing changed" >&2; return 1; }
   n=$(jq '.remove | unique | length' <<<"$pl") all=$(grep -c . <<<"$tr")
@@ -347,9 +449,10 @@ resetapply() { # [--large] [--no-replay]
   echo "The two tiers expect the rule Skip the Test step off (conveyor.sh control rules testskip=off) and the rule nightly off (conveyor.sh control rules nightly=off); this command changed no rule."
 }
 
-{ [ $# = 3 ] || [[ ${3:-} =~ ^(replay|apply)$ ]]; } || resetusage
+{ [ $# = 3 ] || [[ ${3:-} =~ ^(replay|apply)$ ]] || [ "${3:-}:${4:-}:$#" = report:--board:4 ] || [ "${3:-}:$#" = save:4 ]; } || resetusage
 case $3 in
-  report) resetreport ;;
+  report) if [ $# = 4 ]; then resetboard; else resetreport; fi ;;
+  save) [ $# = 4 ] || resetusage; resetsave "$4" ;;
   plan) resetplan ;;
   replay) resetreplay "${@:4}" ;;
   apply) resetapply "${@:4}" ;;
