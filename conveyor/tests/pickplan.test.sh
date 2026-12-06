@@ -5,7 +5,8 @@
 # on the records read there, with the plan's GitHub answers, and append the picked line (pick(), lib/pickplan.sh).
 # Each case runs the loop's pick turn (turnpick, lib/run.sh), the real caller, but t_pickplanpause, which calls pick()
 # as a paused loop's turn does: turnpick() needs the turn's lanes and cap, which a pause does not read; and
-# t_pickplanbackparents, which calls pick() and its give-backs (tcback()), as only their lines are under test.
+# t_pickplanbackparents, which calls pick() and its give-backs (tcback()), as only their lines are under test; and
+# t_pickplannoissue, which calls pick() twice on one turn's plan, as turnpick() would need the same-file check to run.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -474,6 +475,21 @@ t_pickplannow() {
   [ "$(cat "$T/$CASE/started" 2>&1)" = 7 ] || fail "the now pick beyond the full cap did not start #7: $out"
   [ "$(jq -s '[.[] | select(.card == "cA")] | length' "$ST/cards.jsonl")" = 2 ] && ! grep -q '"card":"cA"' "$ST/retried.jsonl" 2>/dev/null \
     || fail "the now pick of #7 alone gave back cA, blocked once, which it never asked for: $out"
+}
+
+# Bug it catches: the turn's pick for a card with no GitHub issue (NOISSUE, turnpick(), lib/run.sh) said `issue` for
+# an issue whose body changed since the turn's plan (the same-file check's `Depends on` line), which the commit passes
+# over, so the turn ran the same-file check again for it. Here the second pick commits on the turn's kept plan with
+# #7's body changed: it says `judged`, not `issue`.
+t_pickplannoissue() {
+  setup "[$(issue 7 2026-01-01)]"
+  fx_in 'PICKTURN=$T/$CASE/turn; mkdir -p "$PICKTURN"; i=$(cat "$STUB/issues.json"); c=$(ctl)
+    echo "first: $(NOISSUE=1 pick "" "" "$i" "$c")"
+    i=$(jq -c "map(if .number == 7 then .body += \"\n\nDepends on: #8\" else . end)" <<<"$i")
+    echo "second: $(NOISSUE=1 pick "" "" "$i" "$c")"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  grep -qx 'first: issue' <<<"$out" && grep -qx 'second: judged' <<<"$out" \
+    || fail "the NOISSUE pick on the turn's plan, #7's body changed since it, did not say judged (first: issue): $out"
 }
 
 # Bug it catches: the paused pick (pausepick(), lib/relfix.sh) ran whole under the records' lock and gave the notes

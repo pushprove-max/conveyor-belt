@@ -8,9 +8,10 @@ deleted. The page also gives the candidate `test.cardSpine` list for issue #3000
 - Regressions of the full test of 2026-12-03. The commits that fixed a failure of that run have the subject
   `Full test 2026-12-03: …` or `Full test 2026-12-03 rerun: …`. There are 66 such commits, and 40 of them changed only
   tests. Each of the other 26 changed code outside the tests. Some of them fix more than one fault in one commit, so
-  the table has one row group for each fault, not for each commit: 31 regressions in all. Three more code changes of
+  the table has one row group for each fault, not for each commit: 30 regressions in all. Four more code changes of
   `590073a54` are not regressions, and the list after the table gives them with the reason. Issue #2995 counts 22
-  regressions, but no record names them, so the table holds all 31.
+  regressions, but no record names which 22. Each of the 30 rows names a kept file that catches its fault, so the 22
+  are covered whichever of the 30 they are.
 - The `[P0]` commits. These are the 45 commits on main whose subject starts with `<type>(<scope>): [P0]`.
 
 ## How the replay ran
@@ -43,6 +44,11 @@ The seconds in the "On main" column are, for a `conveyor/tests/` file, the time 
 `TESTRUN sec` line (with no wait for a test slot). For any other file, they are the wall time of its run on the build
 machine, while other tests ran beside it. Use them to compare files, not as a limit.
 
+The files of the cases `shaccelchain`, `pickplannoissue`, `reviewagentshop`, `reviewagentslink`, `startoutyes` and
+`v2 Setup: a preset's Cards at once 2 and a Lanes edit at cap 2 keep Card 3's Test fixes saved past the cap` ran whole
+again on main at `ee9e455cb`, with the two new cases added, and passed. The time of
+`conveyor/tests/reviewprompt.test.sh` is from that run.
+
 ## The layers
 
 - Card Spine: a file of the candidate `test.cardSpine` list below. Once the pack sets that list (issue #3000), each
@@ -51,8 +57,8 @@ machine, while other tests ran beside it. Use them to compare files, not as a li
 - Static check: a check under `.conveyor/checks/` that `bash .conveyor/test-changed.sh --checks` runs. No row of this
   replay is caught by a check of this layer. A test file that the full test selects, such as
   `.conveyor/test-changed-lines.test.sh`, is in the Release Tier, also when it tests a reader of a check.
-- None: no kept file that passes on main was shown to catch the fault. The section "Rows with no covering file" gives
-  the reason for each.
+- No fault: the commit fixed no fault, so no file can catch one. The section "Commits with no fault to catch" gives
+  the reason.
 
 ## Regressions of the full test of 2026-12-03
 
@@ -61,7 +67,7 @@ machine, while other tests ran beside it. Use them to compare files, not as a li
 | 1 | `cfe2884ff` | The usage-limit question had a fixed 30 s limit, so on a busy machine it was cut off before it answered (`conveyor/lib/control.sh`) | `conveyor/tests/redcap.test.sh` | `turnaskbig` | Release Tier | fails without the fix, passes with it | passes, 45 s |
 | 2 | `e3bcff179` | The claim loop took away a batch card's mark after that card had landed or failed it (`conveyor/lib/claim.sh`) | `conveyor/tests/batchmain.test.sh` | `batchlandedgone` | Release Tier | fails without the fix, passes with it | passes, 129 s |
 | 3 | `2ffe62c57` | A card that ended with no change, or by its decision's answer, returned a failure status (`conveyor/lib/followups.sh`) | `conveyor/tests/repeats.test.sh` | `repeatnochange` | Release Tier | fails without the fix, passes with it | passes, 51 s |
-| 4 | `08ab6a859` | A follow-up given back by the pick was read without its parent issue's `Depends on:` lines (`conveyor/lib/pickplan.sh`) | `conveyor/tests/pickplan.test.sh` | `pickplanbackparents` | Release Tier | fails without the fix, passes with it | passes, 30 s |
+| 4 | `08ab6a859` | A follow-up given back by the pick was read without its parent issue's `Depends on:` lines (`conveyor/lib/pickplan.sh`) | `conveyor/tests/pickplan.test.sh` | `pickplanbackparents` | Card Spine | fails without the fix, passes with it | passes, 30 s |
 | 5 | `79b239f5e` | An issue whose fields did not read as JSON was counted as a planned issue, not skipped (`conveyor/lib/pick.sh`) | `conveyor/tests/pick.test.sh` | `pickjson` | Release Tier | fails without the fix, passes with it | passes, 47 s |
 | 6 | `dab370c02` | bash 5.3 can list an ended job as running, so the loop waited on heals jobs that had ended (`conveyor/lib/heals.sh` and others) | `conveyor/tests/turnwait.test.sh` | `runghostjob` | Release Tier | fails without the fix, passes with it | passes, 10 s |
 | 7 | `134a5cad6` | A process substitution held the heals lock past its block, so the turn's expiry expired nothing (`conveyor/lib/heals.sh`) | `conveyor/tests/healsrejudge.test.sh` | `healsfixedlockfree` | Release Tier | fails without the fix, passes with it | passes, 32 s |
@@ -74,29 +80,33 @@ machine, while other tests ran beside it. Use them to compare files, not as a li
 | 13 | `5f1dbe626` | The snapshot looked for CLIs on its own `PATH`, not the caller's (`conveyor/pylib/snapshot/hostcli.py` and others) | `conveyor/pylib/tests/test_snapshot_reads.py` | `test_clis_on_callers_path` | Release Tier | fails without the fix, passes with it | passes, 2 s |
 |  | `5f1dbe626` | (same commit) | `conveyor/tests/clis.test.sh` | `clislist` | Release Tier | fails without the fix, passes with it | passes, 42 s |
 | 14 | `98f26ca10` | The full test wrote its step output into a folder that a new state did not have yet (`conveyor/lib/fulltest.sh`) | `conveyor/tests/fulltest.test.sh` | `fullbigcases` | Release Tier | fails without the fix, passes with it | passes, 78 s |
-| 15 | `d0f94937d` | A card's copy of the sh-accel loader and the checkout's copy sourced each other until bash ran out of stack (`conveyor/tools/sh-accel/load.sh`) | none shown | none | None | no case shown to fail without the fix (see "Rows with no covering file") | none |
+| 15 | `d0f94937d` | A card's copy of the sh-accel loader and the checkout's copy sourced each other until bash ran out of stack (`conveyor/tools/sh-accel/load.sh`) | `conveyor/tests/shaccel.test.sh` | `shaccelchain` | Card Spine | fails when the fix is taken out on main, passes with it. On main, the name check of `0559eddcb` (row 17) also passes over a loader whose path ends in `tools/sh-accel/load.sh`, so the case's check of a copy at that path still passes. Its check of a copy at another path (`copy.sh`), made BASH_ENV before the checkout's loader is sourced, fails with the `CONVEYOR_SH_ACCEL_LOADER` check taken out: the child bash crashes with exit 139 | passes, 3 s |
 | 16 | `e504373c4` | A card that loaded the loop's copy of the code dropped the names the loop had read (`conveyor/lib/install.sh`) | `conveyor/tests/switchlight.test.sh` | `cardloadnames` | Release Tier | fails without the fix, passes with it | passes, 30 s |
 | 17 | `0559eddcb` | A second copy of the sh-accel loader was kept as the file to run after, so a child shell ran the copies with no end (`conveyor/tools/sh-accel/load.sh`) | `conveyor/tests/shaccel.test.sh` | `shaccelchain` | Card Spine | fails without the fix, passes with it | passes, 3 s |
 | 18 | `620591933` | The snapshot marked its notes as said when the caller's stderr was `/dev/null` (`conveyor/lib/snapshot.sh` and others) | `conveyor/tests/recwriters.test.sh` | `recmovedsnapquiet` | Release Tier | fails without the fix, passes with it | passes, 56 s |
 | 19 | `e59350a44` | A push block still said it waits for a fix after the fix had landed (`conveyor/pylib/snapshot/snapneeds.py`) | `conveyor/tests/pushblockfix.test.sh` | `pushblockneeds` | Release Tier | fails without the fix, passes with it | passes, 44 s |
 | 20 | `54d63dff3` | The turn read `took` as a count when it was not an associative array (`conveyor/lib/run.sh`) | `conveyor/tests/healskinds.test.sh` | `kindsturntook` | Release Tier | fails without the fix, passes with it | passes, 62 s |
 | 21 | `af5df64fa` | The release check ran on the daemon's main, not the snapshot's (`conveyor/pylib/snapshot/release.py`) | `conveyor/pylib/tests/test_snapshot_checkrun.py` | `test_the_command_runs_on_the_snapshots_main_not_the_daemons` | Release Tier | fails without the fix, passes with it | passes, 1 s |
-| 22 | `af5df64fa` | The pick judged a no-issue card on issues the plan had not read (`conveyor/lib/pick.sh`, `conveyor/lib/pickplan.sh`) | none that passes on main | none | None | no kept file that passes on main catches it (see "Rows with no covering file") | none |
+| 22 | `af5df64fa` | The pick judged a no-issue card on issues the plan had not read (`conveyor/lib/pick.sh`, `conveyor/lib/pickplan.sh`) | `conveyor/tests/pickplan.test.sh` | `pickplannoissue` | Card Spine | fails when the fix is taken out on main, passes with it. On main, with the `planissueas()` condition taken out of the no-issue pick in `pickrun()` (`conveyor/lib/pick.sh`), the second pick on the turn's plan, with #7's body changed since the plan, says `issue` and not `judged` | passes, 30 s |
 | 23 | `70e8b3279` | The bench part kept a runs key that did not change when the runs file was archived (`conveyor/pylib/snapshot/bench.py`) | `conveyor/tests/swebenchruns.test.sh` | `swerunskey` | Release Tier | fails without the fix, passes with it | passes, 22 s |
 | 24 | `ccab13aab` | The setup had no reason for two control keys that no row sets (`.claude/dashboard/parts/rules-setup.js`) | `.claude/scripts/__tests__/dashboard-view.ct2-onboard-rows.test.mjs` | `v2 Setup: each key of control-defaults.json is set by a Rules panel row or in NOT_ASKED with a reason` | Card Spine | fails without the fix, passes with it | passes, 28 s |
 | 25 | `ccab13aab` | A refresh of the Tests panel did not keep its Show more box in place, so the panel was not drawn again in place (`.claude/dashboard/parts/tests-rows.js`) | `.claude/scripts/__tests__/dashboard-inplace.test.mjs` | `tests: a refresh changes each kept row's text in place, and adds and takes out only the rows that came or left` | Release Tier | fails without the fix, passes with it | passes, 5 s |
 | 26 | `590073a54` | A Board run from its release folder, which has no `conveyor/lib/paths.sh`, died before it served a page (`.claude/scripts/dashboard_server_patterns.py`) | `.claude/scripts/__tests__/dashboard-server-patterns.test.py` | `test_release_folder_has_no_efforts` | Release Tier | fails without the fix, passes with it | passes, 5 s |
-| 27 | `590073a54` | GET /work and the tuning and performance reads called `self.health_read`, which the page object of the server part does not have, so they stopped with a Python traceback (`.claude/scripts/dashboard_server_handler.py`) | `.claude/scripts/__tests__/dashboard-server-feed.test.sh` | whole file (its GET /work case) | Release Tier | fails without the fix, passes with it | passes, 3 s |
-| 28 | `590073a54` | One `--publish` ran jq 4 times, not at most 3: it read `update.json` in a jq run of its own (`.claude/scripts/dashboard_panels.sh`) | `.claude/scripts/__tests__/dashboard.test.sh` | whole file (its check that one `--publish` runs jq at most 3 times) | Release Tier | fails without the fix, passes with it | passes, 5 s |
-| 29 | `590073a54` | `watch-limit.sh` replaced the caller's `PYTHONPATH`, so the watcher's 429 answer was not asked once and kept (`conveyor/foreman/watch-limit.sh`) | `.claude/scripts/__tests__/dashboard-limit-wait.test.sh` | whole file (its check that the 429 is asked once and kept) | Release Tier | fails without the fix, passes with it | passes, 3 s |
-| 30 | `dc7ebb76d` | A decision on a card with no GitHub issue took the records lock twice and waited for ever (`conveyor/lib/decision.sh`) | `conveyor/tests/decisionkept.test.sh` | `decidekept` | Release Tier | hangs without the fix until its 200 s limit, passes with it | passes, 9 s |
-| 31 | `6bdcb1004` | A test map that jq could not read stopped the run with no line that named the break (`.conveyor/test-changed.sh`) | `.conveyor/test-changed-lines.test.sh` | whole file | Release Tier | fails without the fix, passes with it | passes, 71 s |
+| 27 | `590073a54` | One `--publish` ran jq 4 times, not at most 3: it read `update.json` in a jq run of its own (`.claude/scripts/dashboard_panels.sh`) | `.claude/scripts/__tests__/dashboard.test.sh` | whole file (its check that one `--publish` runs jq at most 3 times) | Release Tier | fails without the fix, passes with it | passes, 5 s |
+| 28 | `590073a54` | `watch-limit.sh` replaced the caller's `PYTHONPATH`, so the watcher's 429 answer was not asked once and kept (`conveyor/foreman/watch-limit.sh`) | `.claude/scripts/__tests__/dashboard-limit-wait.test.sh` | whole file (its check that the 429 is asked once and kept) | Release Tier | fails without the fix, passes with it | passes, 3 s |
+| 29 | `dc7ebb76d` | A decision on a card with no GitHub issue took the records lock twice and waited for ever (`conveyor/lib/decision.sh`) | `conveyor/tests/decisionkept.test.sh` | `decidekept` | Release Tier | hangs without the fix until its 200 s limit, passes with it | passes, 9 s |
+| 30 | `6bdcb1004` | A test map that jq could not read stopped the run with no line that named the break (`.conveyor/test-changed.sh`) | `.conveyor/test-changed-lines.test.sh` | whole file | Release Tier | fails without the fix, passes with it | passes, 71 s |
 
 These code changes of `590073a54` are not regressions, so the table has no row for them:
 
 - `.claude/dashboard/parts/tests-debug.js`: the Debug run chip says `passed` in place of `pass`. The same commit changed
   the test to expect the new text, and no other test fails with the old text.
 - `.claude/dashboard/panels/release.js`: only comments changed.
+- `.claude/scripts/dashboard_server_handler.py`: GET /work and the tuning and performance reads call
+  `Handler.health_read(self, …)` in place of `self.health_read(…)`, and `health_read` does the same for `dash_read` and
+  `send_read`. The server sends each request to a `Handler`, which had these methods before the commit too, so a real
+  request did not fail. Only the stand-in `Page` of `.claude/scripts/__tests__/dashboard-server-feed.test.sh` has no
+  such methods, and only that test failed.
 - `.claude/scripts/dashboard.sh`: the check in `.claude/scripts/__tests__/hostfile.test.sh` took the `.host` key of
   `stream-alive.json` for a read of the host file. The code was correct. The commit wrote the same filter in a form
   that the check does not match.
@@ -116,19 +126,19 @@ These code changes of `590073a54` are not regressions, so the table has no row f
 | 8 | `242e72974` | Project code can still make a failing file pass | `conveyor/tools/reporters/conveyor_pytest_worker.test.py` | `test_project_code_holds_no_stream_descriptor` | Card Spine | fails without the fix, passes with it | passes, 1 s |
 | 9 | `d8932e51f` | A retried slice can still read unapproved edits from a collaborator’s closed umbrella if an earlier pick already deleted the saved release text | `conveyor/tests/parentbrief.test.sh` | `parentcollab` | Card Spine | fails without the fix, passes with it | passes, 9 s |
 | 10 | `1cf18b8e4` | The pytest pool still shares its result stream with project code | `conveyor/tools/reporters/conveyor_pytest_worker.test.py` | `test_conftest_cannot_forge_end_line` | Card Spine | fails without the fix, passes with it | passes, 1 s |
-| 11 | `109b7233d` | F2 still lets `gh` submit a body the hook did not check | none | none | None | no code to put back: the commit adds only a comment, which records that the owner left this gap open (see "Rows with no covering file") | none |
+| 11 | `109b7233d` | F2 still lets `gh` submit a body the hook did not check | none | none | No fault | no code to put back: the commit adds only a comment, which records that the owner left this gap open (see "Commits with no fault to catch") | none |
 | 12 | `8960573d7` | A retried split part can still get an outside author’s unapproved title | `conveyor/tests/slicesrelbody.test.sh` | `slicesrelbodysplit` | Card Spine | fails without the fix, passes with it | passes, 5 s |
 |  | `8960573d7` | (same commit) | `conveyor/tests/splitrevive.test.sh` | `splitreviverelkept` | Card Spine | fails without the fix, passes with it | passes, 12 s |
 | 13 | `1e19e0658` | A collaborator can still get an unmeasured issue released when the owner only fixes a typo | `conveyor/tests/benefit.test.sh` | `benefitowner` | Card Spine | fails when the fix is taken out on main, passes with it. The commit's word rule and its case are gone from main (`7ee36eb0d`). On main, `benefitadded()` in `conveyor/lib/benefit.sh` gives an owner's edit as a new line only when it keeps each line of the version before. With that condition taken out, `benefitowner` fails on its issue where the owner fixes a typo in the word Benefit of a collaborator's line | passes, 18 s |
 | 14 | `c7338d21d` | The newline fix can still scan the wrong directory | `conveyor/tests/antigravity-opt.test.sh` | `agyserenano` | Card Spine | fails without the fix, passes with it | passes, 20 s |
 | 15 | `5811f9bbf` | Serena can still follow a symbolic link outside the read-only session’s folders | `conveyor/tests/antigravity-opt.test.sh` | `agyserenano` | Card Spine | fails without the fix, passes with it | passes, 20 s |
-| 16 | `bcfd23f8b` | `noshell()` can still put a host file in an Antigravity, Claude or OpenCode review prompt | none that passes on main | none | None | no kept file that passes on main catches it (see "Rows with no covering file") | none |
+| 16 | `bcfd23f8b` | `noshell()` can still put a host file in an Antigravity, Claude or OpenCode review prompt | `conveyor/tests/reviewprompt.test.sh` | `reviewagentshop` | Release Tier | fails when the fix is taken out on main, passes with it. On main, with the compare of the open file to the path's target by `-ef` put back in `noshell()` (`conveyor/lib/review.sh`) in place of the walk by device and inode, the case fails: an `AGENTS.md` that links through `RULES.md`, a regular file only while the path resolved, to a file outside the worktree is not refused | passes, 47 s |
 | 17 | `7052a3d8b` | The active builder file tools can bypass `.agents/` protection through a symlink | `conveyor/tests/antigravity.test.sh` | `agyhookslink` | Release Tier | fails without the fix, passes with it | passes, 65 s |
 | 18 | `439737534` | The filing hook can mistake a GitHub issues URL for an output filename | `conveyor/foreman/files.test.sh` | whole file | Card Spine | fails without the fix, passes with it | passes, 16 s |
 | 19 | `04dd33ef9` | The guard can still screen only part of a patch | `conveyor/tests/opencode.test.sh` | `opencodepatchodd` | Release Tier | fails without the fix, passes with it | passes, 67 s |
 | 20 | `6d1b6e59b` | The v2 patch guard lets OpenCode apply file changes that the guard never sees | `conveyor/tests/opencode.test.sh` | `opencodepatchodd` | Release Tier | fails without the fix, passes with it | passes, 67 s |
 | 21 | `4f6fdb2b2` | Undo of a lower cap can still erase lanes before the host checks them | `.claude/scripts/__tests__/dashboard-view.ct2-rules-lanes.test.mjs` | `Rules lanes: Undo of a lower cap puts back the lanes it dropped` | Card Spine | fails without the fix, passes with it | passes, 31 s |
-| 22 | `184c8ca58` | An Antigravity review can receive host files that its read-only guard would refuse | none that passes on main | none | None | no kept file that passes on main catches it (see "Rows with no covering file") | none |
+| 22 | `184c8ca58` | An Antigravity review can receive host files that its read-only guard would refuse | `conveyor/tests/reviewprompt.test.sh` | `reviewagentslink` | Release Tier | fails when the fix is taken out on main, passes with it. On main, with `noshell()` (`conveyor/lib/review.sh`) put back to read `AGENTS.md` by its path with no check, the case fails: an `AGENTS.md` that links to a file outside the worktree is not refused | passes, 47 s |
 | 23 | `4f1c8f093` | Undo cannot restore lane kinds that a starting shape erased after the Board last refreshed | `.claude/scripts/__tests__/dashboard-view.ct2-rules-lanes.test.mjs` | `Rules lanes: a starting shape sends every lane drawn, and its Undo only the lanes it changed` | Card Spine | fails without the fix, passes with it | passes, 31 s |
 | 24 | `659543baa` | `relyes()` can still count an outside author’s duplicate as a fresh approval when the released revision was deleted | `conveyor/tests/startrule.test.sh` | `startoutyes` | Release Tier | fails without the fix, passes with it | passes, 117 s |
 | 25 | `87b025365` | Editing Card 1 can still erase Card 3’s Test fixes setting without Undo | `conveyor/tests/cardlanes.test.sh` | `lanesedit` | Card Spine | fails without the fix, passes with it | passes, 39 s |
@@ -136,9 +146,9 @@ These code changes of `590073a54` are not regressions, so the table has no row f
 |  | `ae8d96b3e` | (same commit) | `.claude/scripts/__tests__/dashboard-view.ct2-rules-lanes.test.mjs` | `Rules lanes: Undo of a Lanes change sends nothing once the lanes changed after it` | Card Spine | fails without the fix, passes with it | passes, 31 s |
 | 27 | `6712714fe` | Editing Lanes can now erase a saved lane past the current Cards at once without Undo | `.claude/scripts/__tests__/dashboard-view.ct2-rules-lanes.test.mjs` | `Rules lanes: at 2 cards at once, a change and its Undo keep the lanes saved past them` | Card Spine | fails without the fix, passes with it | passes, 31 s |
 |  | `6712714fe` | (same commit) | `.claude/scripts/__tests__/dashboard-view.ct2-onboard-rows.test.mjs` | `v2 Setup: Factory default and a Lanes edit at cap 2 keeps Card 3 saved past it` | Card Spine | fails without the fix, passes with it | passes, 28 s |
-| 28 | `5196a6e5d` | Editing Card 1 in setup deletes Card 3’s Test fixes setting without Undo | none shown | none | None | no case shown to fail without the fix (see "Rows with no covering file") | none |
+| 28 | `5196a6e5d` | Editing Card 1 in setup deletes Card 3’s Test fixes setting without Undo | `.claude/scripts/__tests__/dashboard-view.ct2-onboard-rows.test.mjs` | `v2 Setup: a preset's Cards at once 2 and a Lanes edit at cap 2 keep Card 3's Test fixes saved past the cap` | Card Spine | fails when the fix is taken out on main, passes with it. The commit's cap rule in `onbLaneCap()` no longer guards this on main: Setup now draws Lanes at the cap in force for a preset, and a Lanes change sends only the lanes it changes (`['edit', …]`, `sendLanes` in `.claude/dashboard/parts/rules-lanes.js`), so the host keeps Card 3. With that send put back to the whole list drawn, the case fails: under Careful at cap 2, GitHub issues on Card 1 sends `lanes '[["issue"],[]]'`, the send of the finding's proof, and Card 3's Test fixes is lost | passes, 28 s |
 | 29 | `50845fa81` | Editing Lanes under Careful still deletes Card 3’s Test fixes setting without Undo | `.claude/scripts/__tests__/dashboard-view.ct2-setup-preset.test.mjs` | `Setup preset: a drop on Lanes sends every lane of the Cards at once in force, not of a preset's` | Card Spine | fails without the fix, passes with it | passes, 15 s |
-| 30 | `9f13643bd` | `relyes()` can count an outside author's approval after the owner removes their own | none shown | none | None | no code to put back: the commit changes only the test (see "Rows with no covering file") | none |
+| 30 | `9f13643bd` | `relyes()` can count an outside author's approval after the owner removes their own | `conveyor/tests/startrule.test.sh` | `startoutyes` | Release Tier | fails when the fix is taken out on main, passes with it. The commit changes only the test: the rule it pins was in `relyes()` (`conveyor/lib/relfix.sh`) already. There an owner's save that removes a copy of a line takes off one of the owner's copies first. With that step taken out (an owner's removal takes off none), `startoutyes` fails: n5 adds an approval line, the owner adds the same line and then removes one copy, and n5's copy counts as the owner's yes | passes, 117 s |
 | 31 | `cad8a9812` | The guard misses an unquoted here-document when Bash joins the two halves of its opener | `.claude/hooks/__tests__/machine-service-guard.test.sh` | whole file | Card Spine | fails without the fix, passes with it | passes, 5 s |
 | 32 | `9a86b2cd5` | The guard can miss a live substitution in an unquoted here-document | `.claude/hooks/__tests__/machine-service-guard.test.sh` | whole file | Card Spine | fails without the fix, passes with it | passes, 5 s |
 | 33 | `3010a958f` | An outside issue can still stop the queue without approval as a release fix | `conveyor/tests/releaselimit.test.sh` | `rellimitedited` | Card Spine | fails without the fix, passes with it | passes, 44 s |
@@ -184,6 +194,7 @@ these are true:
       "conveyor/tests/lint.test.sh",
       "conveyor/tests/mainredlinkput.test.sh",
       "conveyor/tests/parentbrief.test.sh",
+      "conveyor/tests/pickplan.test.sh",
       "conveyor/tests/privacy.test.sh",
       "conveyor/tests/releaselimit.test.sh",
       "conveyor/tests/releaseprivate.test.sh",
@@ -197,7 +208,7 @@ these are true:
 }
 ```
 
-The cases of these 22 files ran for 368 s in all, one file after the other, in the run above.
+The cases of these 23 files ran for 398 s in all, one file after the other, in the run above.
 
 These files have rows of the kind above but fail the time or runner rule, so they stay in the Release Tier:
 
@@ -206,6 +217,7 @@ These files have rows of the kind above but fail the time or runner rule, so the
 - `conveyor/tests/branchretry.test.sh` (68 s)
 - `conveyor/tests/codex.test.sh` (97 s)
 - `conveyor/tests/opencode.test.sh` (67 s)
+- `conveyor/tests/reviewprompt.test.sh` (47 s)
 - `conveyor/tests/revive.test.sh` (209 s)
 - `conveyor/tests/startrule.test.sh` (117 s)
 - `conveyor/tests/testactdebug.test.sh` (54 s)
@@ -220,31 +232,13 @@ Issue #2995 deletes redundant `dashboard-view.ct2-rules-*.test.mjs` files. The B
 rows above, so they are not redundant:
 
 - `.claude/scripts/__tests__/dashboard-view.ct2-rules-lanes.test.mjs`: the Lanes Undo and lane-edit cases of 4 `[P0]` rows (`4f6fdb2b2`, `4f1c8f093`, `ae8d96b3e`, `6712714fe`).
-- `.claude/scripts/__tests__/dashboard-view.ct2-onboard-rows.test.mjs`: the setup cases of `6712714fe` and `ccab13aab`.
+- `.claude/scripts/__tests__/dashboard-view.ct2-onboard-rows.test.mjs`: the setup cases of `6712714fe`, `5196a6e5d` and `ccab13aab`.
 - `.claude/scripts/__tests__/dashboard-view.ct2-setup-preset.test.mjs`: the preset Lanes case of `50845fa81`.
 
-## Rows with no covering file
+## Commits with no fault to catch
 
-These 7 faults have no kept file that passes on main and that the replay showed failing without the fix. Before a
-deletion pass counts on the table, each needs a case that catches it, or a fix of the file that fails on main.
-
-- `d0f94937d` (2026-12-03, row 15): the loop occurs only when a card sources its copy of the loader while the
-  checkout's loader is `BASH_ENV`, as in the full test. With the fix's change to `conveyor/tools/sh-accel/load.sh`
-  taken out on main, `conveyor/tests/shaccel.test.sh` still passes, so no case of it catches this fault.
-- `af5df64fa` (2026-12-03, row 22): the case `since` of `conveyor/tests/rules.test.sh` fails without the fix and
-  passes with it. That file does not pass on main (its case `packstops` fails), so it does not count as cover. The
-  cases `surveypick`, `turnfollowup`, `samelate` and `packstops` pass without the fix.
-- `109b7233d` (`[P0]` 11): the commit adds only a comment. The comment records that the owner left this gap open:
-  `gh` opens the body file again after the filing hook ends, so a file swapped or rewritten after that point reaches
-  `gh` unchecked. No test catches it. The race cases of
-  `conveyor/pylib/tests/foreman/test_filing_cause.py` check a change during the hook's read only.
-- `bcfd23f8b` (`[P0]` 16) and `184c8ca58` (`[P0]` 22): the cases `reviewagentshop` and `reviewagentslink` of
-  `conveyor/tests/reviewprompt.test.sh` fail without the fix and pass with it. That file does not pass on main (its
-  case `reviewprompt` fails), so it does not count as cover. The case `agyreview` of
-  `conveyor/tests/antigravity.test.sh` passes without the fix of `bcfd23f8b`.
-- `5196a6e5d` (`[P0]` 28): its case of that time fails at the fix commit itself, with the `node_modules` of today.
-  On main, with the old cap rule put back in `onbLaneCap()` (`.claude/dashboard/parts/rules-setup.js`), the files
-  `dashboard-view.ct2-onboard-rows.test.mjs`, `dashboard-view.ct2-rules-lanes.test.mjs` and
-  `dashboard-view.ct2-setup-preset.test.mjs` still pass.
-- `9f13643bd` (`[P0]` 30): the commit changes only the test, and the replay found no code change to take out for it.
-  The case `startoutyes` that it changed is the cover of `659543baa`, a different fault.
+- `109b7233d` (`[P0]` 11): the commit adds only a comment, in `conveyor/foreman/filing-cause.sh`. The comment records
+  that the owner left this gap open: `gh` opens the body file again after the filing hook ends, so a file swapped or
+  rewritten after that point reaches `gh` unchecked. The commit fixed no fault, so no test can fail without it. A
+  deletion pass has no case to keep for it. The race cases of `conveyor/pylib/tests/foreman/test_filing_cause.py`
+  check a change while the hook reads the file.
