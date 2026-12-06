@@ -105,3 +105,26 @@ test('reviewWhy: Review and apply is on only for the plan as saved and committed
   assert.match(api.reviewWhy(api.draftOf(ROWS, committed, new Map([['n.test.sh', 'keep']])), rep(committed, committed)), /^Save the plan first/, 'not saved');
   assert.equal(api.reviewWhy(api.draftOf(ROWS, committed, null), rep(committed, committed)), null, 'saved and committed');
 });
+
+// Bug it catches: the count of missed past bugs read from the replay's classes alone, so a file the owner moves to Keep
+// (or a caught bug's file moved to Remove) does not change "<n> of <m> past bugs would be missed by this plan"; a replay
+// of another shape drawn as one.
+test('missedOf: the bugs this draft would miss, counted from the switches, with the replay\'s missed ones listed', () => {
+  assert.equal(api.resetOf({ reset: { rows: [], whole: 3, need: 3, replay: { commits: 'x' } } }).replay, null, 'a replay of another shape');
+  const rp = api.resetOf({ reset: { rows: [], whole: 3, need: 3, replay: { head: 'h', plan: 'p', commits: [
+    { sha: 'a1', subject: 'fix: a', class: 'missed', failing: [{ file: 'n.test.sh', list: 'remove' }] },
+    { sha: 'b2', subject: 'fix: b', class: 'caught by the kept set', failing: [{ file: 'r.test.sh', list: 'keep' }] },
+    { sha: 'c3', subject: 'fix: c', class: 'missed', failing: [{ file: 'gone.test.sh', list: 'remove' }] },
+    { sha: 'd4', subject: 'fix: d', class: 'not shown', failing: [] }] } } }).replay;
+  const of = (picks) => plain(api.missedOf(rp, api.draftOf(ROWS, null, new Map(picks))));
+  // gone.test.sh is in no row of the report: it keeps the replay's list.
+  assert.deepEqual(of([]), { n: 2, m: 4, bugs: [{ sha: 'a1', subject: 'fix: a', files: ['n.test.sh'], missed: true },
+    { sha: 'c3', subject: 'fix: c', files: ['gone.test.sh'], missed: true }] });
+  const kept = of([['n.test.sh', 'keep'], ['r.test.sh', 'remove']]);
+  assert.equal(kept.n, 2, 'n kept, r removed');
+  assert.deepEqual(kept.bugs.map((b) => [b.sha, b.missed]), [['a1', false], ['b2', true], ['c3', true]]);
+  // A bug listed before stays listed when the pick no longer misses it (b2 with r kept again): its row, and the switch
+  // pressed in it, must not go from under the keyboard focus.
+  assert.deepEqual(plain(api.missedOf(rp, api.draftOf(ROWS, null, new Map()), new Set(['b2']))).bugs.map((b) => [b.sha, b.missed]),
+    [['a1', true], ['b2', false], ['c3', true]]);
+});

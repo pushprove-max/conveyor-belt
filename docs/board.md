@@ -2833,8 +2833,8 @@ settings are saved:
 The **Suite Reset** view of Tests helps you move a large test suite to the Card Spine and the Release Tier. It does
 what the `tests reset` commands do ([Commands](commands.md)), and it uses the same plan file,
 `.conveyor/tests-reset.plan.json`. A plan that you make with `tests reset plan` opens here, and a plan that you save
-here is the one the commands read. The view changes nothing on main. The view has no replay step and shows no replay
-result: run `conveyor.sh tests reset replay` from a shell before you apply.
+here is the one the commands read. The view changes nothing on main. The view has no replay step: run
+`conveyor.sh tests reset replay` from a shell before you apply. The view shows the result of the last replay.
 
 When you open the view, it asks the build machine for a new report. The report shows with the next update of the page.
 The Board also makes the report again when it is more than one hour old. The head of the view gives the number of test
@@ -2845,6 +2845,12 @@ Four tiles count the test files of each class: **Spine candidates** (with their 
 **Never failed** and **No run on record**. A file with too few runs counts with no run on record, and the plan keeps
 it. Press a tile to see its files, 100 at a time, with **Show 100 more** and **Show all**. Press it again to close the
 list. Each file shows its run time, its runs and failures, the cards that changed it and the date of its last change.
+
+Under the tiles, the view shows the result of the replay of past bugs: "<n> of <m> past bugs would be missed by this
+plan". The count follows the switches: when you move the test file of a missed bug to Keep, the count goes down. Under
+the line, each missed bug shows its commit and subject, and its test files, each with the same switch. A bug that a
+switch makes missed shows the chip "Missed". A bug in the list stays in the list when you keep it with a switch, with
+the chip "Kept now". When no replay was run, the view shows "No replay yet" and the command `conveyor.sh tests reset replay`.
 
 Each file has a switch with three parts: **Spine**, **Keep** and **Remove**. Without a plan file, a Spine candidate
 starts on Spine, a Release-Tier file on Keep and a file that never failed on Remove. A file that another kept test

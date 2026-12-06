@@ -8,7 +8,9 @@
 // that load it (loadedBy), the plan file, and the runs the report needs. Each open of the view asks the host for a new
 // report (POST control {action: tests-reset, args: [report]}). Four tiles count the
 // classes; a press on one lists its files, 100 at a time (ctx.more). Each file has a three-way switch, Spine, Keep and
-// Remove; Remove is off, with its reason, for a file that a kept test file loads. Save plan posts the four lists
+// Remove; Remove is off, with its reason, for a file that a kept test file loads. Under the tiles, the replay of
+// `tests reset replay` (the report's replay) gives the past bugs this plan would miss and lists them with their test
+// files, each with the same switch; with no replay, the command. Save plan posts the four lists
 // (tests-reset [plan, <plan json>]: `tests reset save`, which writes the plan file `tests reset plan` writes). Review
 // and apply is off, with its reason, until the switches are the plan file's (unsaved()). It
 // says what the apply does; its second press posts tests-reset [apply, --plan, <the report's committedId>]
@@ -49,7 +51,26 @@
     const id = str(r.committedId) && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(r.committedId) ? r.committedId : null;
     return { whole: r.whole, need: r.need, few: str(r.few) ? r.few : 'not enough runs on record to judge the test files', days: numOr(r.days),
       tag: str(r.tag) ? r.tag : null, branch: str(r.branch) ? r.branch : null, file: str(r.file) ? r.file : null, rows, plan: lists(r.plan),
-      committed: id ? lists(r.committed) : null, committedId: id };
+      committed: id ? lists(r.committed) : null, committedId: id, replay: replayOf(r.replay) };
+  }
+  // The replay of the report (`tests reset replay`'s file, as resetboard() passes it on): {commits: [{sha, subject,
+  // class, failing: [{file, list}]}]}; null with no replay or one of another shape.
+  function replayOf(v) {
+    if (!isObj(v) || !Array.isArray(v.commits)) return null;
+    const commits = v.commits.filter((c) => isObj(c) && str(c.sha) && str(c.subject) && str(c.class) && Array.isArray(c.failing))
+      .map((c) => ({ sha: c.sha, subject: c.subject, class: c.class,
+        failing: c.failing.filter((x) => isObj(x) && str(x.file)).map((x) => ({ file: x.file, list: str(x.list) ? x.list : null })) }));
+    return { commits };
+  }
+  // The past bugs of replay rp against draft d (draftOf()): {n (the bugs this plan would miss: each failing file of the
+  // bug on Remove; a file the draft does not hold keeps its list of the replay), m (the commits replayed), bugs: [{sha,
+  // subject, files, missed}] (the bugs the replay found missed, that the draft now misses, or whose sha is in shown (the
+  // bugs listed before: a row does not go from under the switch pressed in it), in the replay's order)}.
+  function missedOf(rp, d, shown = new Set()) {
+    const now = (c) => c.failing.length > 0 && c.failing.every((x) => (d.state.get(x.file) || x.list) === 'remove');
+    const bugs = rp.commits.filter((c) => c.class === 'missed' || now(c) || shown.has(c.sha))
+      .map((c) => ({ sha: c.sha, subject: c.subject, files: c.failing.map((x) => x.file), missed: now(c) }));
+    return { n: bugs.filter((b) => b.missed).length, m: rp.commits.length, bugs };
   }
   // The tiles of rows: [{key, label, rows, sec (the sum of their medians, null with none)}], in TILES' order.
   function tilesOf(rows) {
@@ -127,7 +148,7 @@
   }
 
   // ---- the view ----
-  let S, h, button, send, dk, draw;
+  let S, h, button, send, dk, near, draw, whyN = 0;
   const secs = (x) => `${Math.round(x)} s`;
   // The view's open asks the host for a new report; its answer comes with a snapshot. An open is a draw with no Suite
   // reset of this project on the page (the panel's last draw showed another view, or another project); a redraw of
@@ -163,12 +184,15 @@
     let reason = null;
     if (by) {
       reason = h('span', 'rules-what tests-reset-why', `Loaded by ${plural(by.length, 'kept test file')}: ${by.join(', ')}. It cannot be removed.`);
-      reason.id = `reset-why-${encodeURIComponent(r.file)}`;
+      reason.id = `reset-why-${++whyN}`;  // one for each row drawn: a file's row can show in the tile's list and in each bug
       key.append(reason);
     }
     [['spine', 'Spine'], ['keep', 'Keep'], ['remove', 'Remove']].forEach(([k, w]) => {
+      // A file can show in the tile's list and in the list of missed bugs, once for each bug: the redraw focuses the
+      // switch in the same place (near(): the list's or the bug's data-item), not the first row of the file. That place
+      // is still drawn: the tile's list stays open, and a bug once listed stays listed (missedPart(), S.rsBugs).
       const b = button(w, `rules-tog${k === 'remove' && now === 'remove' ? ' board-danger' : ''}`, `reset-${k}`, `${w}: ${r.file}`, () => {
-        S.rsPicks.set(dk(r.file), k); S.keep = { act: `reset-${k}`, file: r.file }; draw();
+        S.rsPicks.set(dk(r.file), k); S.keep = { act: `reset-${k}`, file: r.file, near: near(b) }; draw();
       });
       b.setAttribute('aria-pressed', String(now === k || (k === 'keep' && now === 'undecided')));
       if (k === 'remove' && by) { b.disabled = true; b.title = reason.textContent; b.setAttribute('aria-describedby', reason.id); }
@@ -221,6 +245,38 @@
     el.append(row);
     return el;
   }
+  // The past bugs of the replay (missedOf()) under the tiles: the count this plan would miss, then each bug with its
+  // test files, each file with the switch of its row; with no replay, the command that makes one.
+  function missedPart(rep, d) {
+    const el = h('div', 'tests-reset-replay');
+    if (!rep.replay) {
+      const p = h('p', 'tests-fact');
+      p.append('No replay yet: run ', h('code', null, 'conveyor.sh tests reset replay'), ' to see the past bugs this plan would miss.');
+      el.append(p);
+      return el;
+    }
+    const shown = S.rsBugs.get(dk('bugs')) || new Set(), mo = missedOf(rep.replay, d, shown), byFile = new Map(rep.rows.map((r) => [r.file, r]));
+    S.rsBugs.set(dk('bugs'), new Set([...shown, ...mo.bugs.map((b) => b.sha)]));
+    el.append(h('p', mo.n ? 'warn-note' : 'tests-fact', `${mo.n} of ${mo.m} past bugs would be missed by this plan`));
+    if (!mo.bugs.length) return el;
+    const ul = h('ul', 'tests-reset-files tests-reset-bugs');
+    ul.append(...mo.bugs.map((b) => {
+      const li = h('li', 'tests-reset-bug'), head = h('p', 'tests-fact'), fs = h('ul', 'tests-reset-files');
+      li.dataset.sha = b.sha; li.dataset.item = `reset-bug:${b.sha}`;
+      head.append(b.missed ? S.ctx.chip('Missed', 'bad') : S.ctx.chip('Kept now', 'ok'), ' ', h('code', null, b.sha.slice(0, 12)), ' ',
+        S.ctx.text.fill(h('span', 'tests-reset-subject'), b.subject, null, new Set(), 'reset'));
+      fs.append(...b.files.map((f) => {
+        if (byFile.has(f)) return fileRow(byFile.get(f), rep, d);
+        const x = h('li', 'rules-row tests-reset-file');
+        x.append(h('code', 'tests-reset-path', f));
+        return x;
+      }));
+      li.append(head, fs);
+      return li;
+    }));
+    el.append(ul);
+    return el;
+  }
   function resetPart() {
     const el = h('section', 'tests-reset');
     el.append(h('h3', 'board-head', 'Suite reset'));
@@ -243,13 +299,14 @@
     const tiles = h('div', 'tests-tiles tests-reset-tiles'), on = S.rsTile.get(dk('tile')) || null;
     const ts = tilesOf(rep.rows);
     tiles.append(...ts.map((t) => tile(t, t.key === on)));
-    el.append(tiles);
+    el.append(tiles, missedPart(rep, d));
     const t = ts.find((x) => x.key === on);
     if (t && t.rows.length) {
       // As the Explorer's table does (parts/tests-rows.js): placed() keeps the Show more box on the page, so its buttons
       // act through the kept box, which this draw's more() sets to its items; a press draws the view again, from the
       // page's state, as this draw's list is off the page by then.
       const ul = h('ul', 'tests-reset-files'), kept = S.el && S.el.querySelector('section.tests-reset > .show-more');
+      ul.dataset.item = 'reset-tile-files';
       let drawn = false;
       const more = S.ctx.more(`reset-${on}`, t.rows, (items) => { if (drawn) { draw(); return; } drawn = true; ul.replaceChildren(...items.map((r) => fileRow(r, rep, d))); }, PAGE, kept);
       el.append(ul, more === kept ? more.cloneNode(true) : more);
@@ -284,11 +341,11 @@
     return sum;
   }
   window.DASH_APP.part('tests-reset', function (shared) {
-    ({ S, button, send, dk, draw } = shared);
+    ({ S, button, send, dk, near, draw } = shared);
     if (S) {
       h = (...a) => S.ctx.h(...a);
-      Object.assign(S, { rsTile: new Map(), rsPicks: new Map(), rsArm: new Map(), rsResult: new Map() });
+      Object.assign(S, { rsTile: new Map(), rsPicks: new Map(), rsArm: new Map(), rsResult: new Map(), rsBugs: new Map() });
     }
-    return { resetPart, resetOf, tilesOf, draftOf, totalsOf, applyOf, unsaved, reviewWhy, armedFor };
+    return { resetPart, resetOf, tilesOf, draftOf, totalsOf, applyOf, unsaved, reviewWhy, armedFor, missedOf };
   });
 })();

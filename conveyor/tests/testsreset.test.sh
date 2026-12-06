@@ -105,7 +105,7 @@ t_testsresetplan() {
 # or left out the plan file or the runs needed; Save plan (save) wrote a plan that removes a file a kept file loads, a
 # path in two lists, a path git does not track, or a shape with another key, or did not write the file plan writes.
 t_testsresetboard() {
-  local out b plan='{"spine":["k.test.sh"],"keep":["rt.test.sh","helpers/h.sh"],"remove":["nf.test.sh"],"undecided":["a.test.sh","nfl.test.sh","helpers/deep.test.sh"]}'
+  local out b rp plan='{"spine":["k.test.sh"],"keep":["rt.test.sh","helpers/h.sh"],"remove":["nf.test.sh"],"undecided":["a.test.sh","nfl.test.sh","helpers/deep.test.sh"]}'
   setup '[]'
   resetfiles 'k.test.sh=. helpers/h.sh' 'helpers/h.sh=source "${BASH_SOURCE[0]%/*}/deep.test.sh"' helpers/deep.test.sh \
     'rt.test.sh=. ./nfl.test.sh' nfl.test.sh nf.test.sh
@@ -134,6 +134,18 @@ t_testsresetboard() {
   out=$(CONVEYOR_NOW=$RESETNOW loop tests reset report --board 2>&1) || fail "tests reset report --board failed: $out"
   [ "$(jq -c '[.plan.remove, .committed]' "$ST/testsreset.json")" = "[[],$plan]" ] \
     || fail "the Board's report after a save not committed is $(jq -c '{plan, committed}' "$ST/testsreset.json"), not the saved plan and the committed $plan"
+  # Bug it catches: the Board's report left out the replay file's results (the view could show no missed past bug),
+  # or passed on a replay file of another shape for the view to draw. No replay file: null.
+  [ "$(jq -c .replay "$ST/testsreset.json")" = null ] || fail "with no replay file the Board's report has replay $(jq -c .replay "$ST/testsreset.json")"
+  rp='{"head":"h1","plan":"p1","commits":[{"sha":"a1","subject":"fix: p2","class":"missed","failing":[{"file":"nf.test.sh","list":"remove"}],"uncounted":[]},{"sha":"b2","subject":"fix: p3","class":"not shown","failing":[],"uncounted":["k.test.sh"]}]}'
+  printf '%s\n' "$rp" > "$R/.conveyor/tests-reset.replay.json"
+  out=$(CONVEYOR_NOW=$RESETNOW loop tests reset report --board 2>&1) || fail "tests reset report --board with a replay file failed: $out"
+  [ "$(jq -c .replay "$ST/testsreset.json")" = "$(jq -c 'del(.commits[].uncounted)' <<<"$rp")" ] \
+    || fail "the Board's report does not carry the replay file: $(jq -c .replay "$ST/testsreset.json")"
+  jq -c '.commits[0].failing = "nf.test.sh"' <<<"$rp" > "$R/.conveyor/tests-reset.replay.json"
+  out=$(CONVEYOR_NOW=$RESETNOW loop tests reset report --board 2>&1) || fail "tests reset report --board with a bad replay file failed: $out"
+  [ "$(jq -c .replay "$ST/testsreset.json")" = null ] || fail "a replay file of another shape gave replay $(jq -c .replay "$ST/testsreset.json")"
+  rm -f "$R/.conveyor/tests-reset.replay.json"
   # Bug it catches: Save plan took a remove file that the pack's test.control names, a plan apply then refuses.
   tune '.test.control = ["nf.test.sh"]'
   rm -f "$R/.conveyor/tests-reset.plan.json"

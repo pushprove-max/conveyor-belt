@@ -201,20 +201,27 @@ resetplan() {
 # each with loadedBy: the tracked test files that load it, resetloadmap(), [] with none), plan (the plan file when it
 # has the plan's shape, RESETSHAPE, else null), committed (the plan file as committed on $BRANCH, the one apply reads,
 # when it has the plan's shape, else null), committedId (that file's blob id, null with committed null: the Board's
-# apply gives it as --plan, so apply refuses a plan that main changed after the report)}. It writes nothing else.
+# apply gives it as --plan, so apply refuses a plan that main changed after the report), replay (RESETREPLAY's {head,
+# plan, commits: [{sha, subject, class, failing: [{file, list}]}]}, as resetreplay() writes it, when it has that shape,
+# else null)}. It writes nothing else.
 resetboard() {
-  local o m pl cm ci t
+  local o m pl cm ci rp t
   o=$(resetrows) || return 1
   m=$(jq -r '.rows[].file' <<<"$o" | resetloadmap) || { echo "conveyor: tests reset report: the files the test files load could not be read" >&2; return 1; }
   pl=$(jq -ce "$RESETSHAPE" "$RESETPLAN" 2>/dev/null) || pl=null
   # The id first, then that blob: committed and committedId are one plan when main changes between the two reads.
   ci=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH:${RESETPLAN#"$MAIN"/}" 2>/dev/null) \
     && cm=$(git -C "$MAIN" cat-file blob "$ci" 2>/dev/null | jq -ce "$RESETSHAPE" 2>/dev/null) && ci=$(jq -n --arg c "$ci" '$c') || { cm=null ci=null; }
+  rp=$(jq -ce 'def s: type == "string";
+    select(type == "object" and (.head | s) and (.plan | s) and (.commits | type == "array")
+      and all(.commits[]; type == "object" and (.sha | s) and (.subject | s) and (.class | s) and (.failing | type == "array")
+        and all(.failing[]; type == "object" and (.file | s) and ((.list | s) or .list == null))))
+    | {head, plan, commits: [.commits[] | {sha, subject, class, failing: [.failing[] | {file, list}]}]}' "$RESETREPLAY" 2>/dev/null) || rp=null
   t=$(mktemp "$RESETBOARD.XXXXXX") || return 1
-  printf '%s\n' "$o" "$m" "$pl" "$cm" "$ci" | jq -s --arg at "$(clock)" --argjson need "$RESETWHOLE" --arg few "$RESETFEW" --argjson days "$RESETDAYS" \
+  printf '%s\n' "$o" "$m" "$pl" "$cm" "$ci" "$rp" | jq -s --arg at "$(clock)" --argjson need "$RESETWHOLE" --arg few "$RESETFEW" --argjson days "$RESETDAYS" \
     --arg tag "$RESETTAG" --arg branch "$RESETBRANCH" --arg file "${RESETPLAN#"$MAIN"/}" '
     .[1] as $m | {at: $at, whole: .[0].whole, need: $need, few: $few, days: $days, tag: $tag, branch: $branch, file: $file,
-      rows: [.[0].rows[] | .loadedBy = ($m[.file] // [])], plan: .[2], committed: .[3], committedId: .[4]}' > "$t" \
+      rows: [.[0].rows[] | .loadedBy = ($m[.file] // [])], plan: .[2], committed: .[3], committedId: .[4], replay: .[5]}' > "$t" \
     && mv "$t" "$RESETBOARD" || { rm -f "$t"; echo "conveyor: tests reset report: $RESETBOARD could not be written" >&2; return 1; }
   jq -r '"conveyor: tests reset report: wrote the Board'"'"'s report: \(.rows | length) test file(s), \(.whole) whole-suite run(s) on record"' "$RESETBOARD"
 }

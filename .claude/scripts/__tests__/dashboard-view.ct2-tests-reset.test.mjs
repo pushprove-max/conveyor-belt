@@ -146,6 +146,59 @@ test('Suite Reset: the result shows the branch, the files removed and the leftov
   assert.equal(view(w).querySelector('.tests-reset-result .chip-ok'), null, 'a refusal shows no branch');
 });
 
+// Bug it catches: the view drops the replay's results (no count of the missed past bugs, no list), lists a bug with
+// no switch for its test file, keeps the count when a missed bug's file is moved to Keep, or says nothing (or no
+// command) when no replay was run.
+// Bug it catches too: a switch pressed in one place (the tile's list, or one missed bug) is focused after the redraw in
+// another place that shows the same file (the first bug that names it), so the keyboard user loses their place.
+test('Suite Reset: the missed past bugs of the replay under the tiles, each file with its switch; "No replay yet" with none', async () => {
+  const w = show();
+  const part = () => view(w).querySelector('.tests-reset-replay');
+  assert.ok(part() && part().textContent.startsWith('No replay yet'), `with no replay: ${part() && part().textContent}`);
+  assert.equal(part().querySelector('code').textContent, 'conveyor.sh tests reset replay', 'the command, as code');
+  const replay = { head: 'h1', plan: 'p1', commits: [
+    { sha: 'a1b2c3d4e5f6a7', subject: 'fix: the `n000` path', class: 'missed', failing: [{ file: 't/n000.test.sh', list: 'remove' }] },
+    { sha: 'b2', subject: 'fix: r', class: 'caught by the kept set', failing: [{ file: 't/r.test.sh', list: 'keep' }] },
+    { sha: 'c3', subject: 'fix: s', class: 'not shown', failing: [] },
+    { sha: 'e5', subject: 'fix: two', class: 'missed', failing: [{ file: 't/n000.test.sh', list: 'remove' }, { file: 't/n001.test.sh', list: 'remove' }] },
+    { sha: 'f6', subject: 'fix: h', class: 'missed', failing: [{ file: 't/h.test.sh', list: 'remove' }] }] };
+  next(w, data({ ...REPORT, replay })); await settle();
+  assert.equal(part().previousElementSibling, view(w).querySelector('.tests-reset-tiles'), 'under the tiles');
+  assert.equal(part().querySelector('p').textContent, '2 of 5 past bugs would be missed by this plan');
+  const bugs = Array.from(part().querySelectorAll('.tests-reset-bug'));
+  assert.deepEqual(bugs.map((b) => b.dataset.sha), ['a1b2c3d4e5f6a7', 'e5', 'f6'], 'the bugs the replay missed alone (f6 kept now: h is on Keep)');
+  assert.ok(bugs[0].querySelector('.chip-bad') && bugs[0].querySelector('code').textContent === 'a1b2c3d4e5f6', bugs[0].innerHTML);
+  assert.ok(!bugs[0].textContent.includes('`') && bugs[0].querySelector('.tests-reset-subject code'), 'the subject\'s backticks as a code span');
+  const seg = (sha, f, k) => part().querySelector(`.tests-reset-bug[data-sha="${sha}"] .tests-reset-file[data-file="${f}"] [data-act="reset-${k}"]`);
+  assert.deepEqual(['spine', 'keep', 'remove'].map((k) => seg('e5', 't/n000.test.sh', k).getAttribute('aria-pressed')), ['false', 'false', 'true']);
+  // n000 kept: a1 and e5 each have a failing file kept, so neither is missed; both stay listed, kept now.
+  seg('e5', 't/n000.test.sh', 'keep').click();
+  assert.equal(part().querySelector('p').textContent, '0 of 5 past bugs would be missed by this plan', 'n000 moved to Keep');
+  assert.equal(part().querySelectorAll('.tests-reset-bug .chip-ok').length, 3, 'a1 and e5 stay listed, kept now, with f6');
+  assert.equal(seg('a1b2c3d4e5f6a7', 't/n000.test.sh', 'keep').getAttribute('aria-pressed'), 'true', 'one pick for the file in each place');
+  assert.equal(w.document.activeElement, seg('e5', 't/n000.test.sh', 'keep'), 'the focus stays in the bug pressed, not the first bug of the file');
+  tile(w, 'never').click();
+  const inTile = () => view(w).querySelector('[data-item="reset-tile-files"] .tests-reset-file[data-file="t/n000.test.sh"] [data-act="reset-remove"]');
+  inTile().click();
+  assert.equal(part().querySelector('p').textContent, '2 of 5 past bugs would be missed by this plan', 'n000 moved back to Remove in the tile list');
+  assert.equal(w.document.activeElement, inTile(), 'the focus stays in the tile list, not the replay list');
+  // Bug it catches too: h (loaded by r, so Remove is off with its reason) shows in the tile's list and in f6; both rows
+  // gave the reason one id, so a disabled Remove was described by the other row's reason.
+  const hWhy = Array.from(view(w).querySelectorAll('.tests-reset-file[data-file="t/h.test.sh"] [data-act="reset-remove"]')).map((b) => b.getAttribute('aria-describedby'));
+  assert.equal(hWhy.length, 2, 'h in the tile list and in f6');
+  assert.equal(new Set(hWhy).size, 2, `one reason id for each row: ${hWhy}`);
+  hWhy.forEach((id) => assert.ok(w.document.getElementById(id).closest('.tests-reset-file').contains(view(w).querySelector(`[aria-describedby="${id}"]`)), `${id} in its own row`));
+  // Bug it catches too: Keep in a bug row that the pick no longer misses (b2, caught by the replay) took the row off
+  // the list, so the focus fell to the page body (no other row of r with the tile closed).
+  tile(w, 'release').click();
+  sw(w, 't/r.test.sh', 'remove').click();
+  tile(w, 'release').click();
+  assert.ok(seg('b2', 't/r.test.sh', 'keep'), 'r removed: the bug b2 is missed now and listed');
+  seg('b2', 't/r.test.sh', 'keep').click();
+  assert.ok(part().querySelector('.tests-reset-bug[data-sha="b2"] .chip-ok'), 'r kept: b2 stays listed, kept now');
+  assert.equal(w.document.activeElement, seg('b2', 't/r.test.sh', 'keep'), 'the focus stays on the Keep switch pressed');
+});
+
 // Bug it catches: a project with fewer whole runs than the report needs gets tiles and a plan to save, or no reason.
 test('Suite Reset: with fewer than 3 whole runs the view shows the reason and no plan', () => {
   const w = show({ ...REPORT, whole: 1 });

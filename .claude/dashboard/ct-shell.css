@@ -1724,6 +1724,8 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .tests-reset-files { list-style: none; margin: 0; padding: 0; }
 .tests-reset-path, .tests-reset-lines code { overflow-wrap: anywhere; }
 .tests-reset-lines { margin: 0 0 var(--sp-2); padding-left: var(--sp-4); }
+/* The missed past bugs of the replay: each bug's head set off from the file row above it. */
+.tests-reset-bug > .tests-fact { margin: var(--sp-3) 0 0; overflow-wrap: anywhere; }
 .tests-tile-bars .tests-bar { position: relative; width: 12px; height: auto; transform: none; }
 .tests-tile-bars .tests-bar:hover::after, .tests-tile-bars .tests-bar:focus::after { content: attr(data-value); position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%);
   font-size: var(--fs-xs); color: var(--text); white-space: nowrap; }

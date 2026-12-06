@@ -676,7 +676,8 @@ Use the `tests reset` commands ([Commands](commands.md)) to move a large suite t
 
 The Board's Tests page has the report, plan and apply steps in its **Suite Reset** view
 ([Suite reset](board.md#suite-reset)). The view has no replay step: run `conveyor.sh tests reset replay` from a shell
-before you apply. The view and the commands use the same plan file.
+before you apply. The view then shows the past bugs that the plan would miss. The view and the commands use the same
+plan file.
 
 #### Setup's Spine question
 
