@@ -212,7 +212,8 @@
     // busy overlay (parts/ct-overlays.js), and a closing by another overlay ends no preview (the answer ends it).
     const busy = Boolean(S.answers && S.answers.what === 'Optimize' && S.answers.pending);
     if (a && modal.ask === a && modal.hidden) { modal.ask = null; if (!busy) { S.ask = null; say('Closed. Nothing was filed.'); } return; }
-    if (!a) { modal.ask = null; if (OV.shows(modal)) OV.close(true); return; }
+    // A close here is part of a draw (a snapshot that cleared the selection): the page must not scroll to the opener.
+    if (!a) { modal.ask = null; if (OV.shows(modal)) OV.close(true, true); return; }
     if (modal.ask !== a) {
       const h = S.ctx.h, head = h('header', 'sheet-head'), body = h('div', 'sheet-body'), close = button('Close', 'btn-quiet', 'bulk-close', 'Close: file nothing', null);
       close.dataset.closeOverlay = '';

@@ -2,10 +2,11 @@
 // Control Tower v2's Tests › File Explorer (index.html), its table on a phone (issue 2679): ct-shell.css hides its head row
 // and shows each file as a block, so each figure shows under its heading (data-label), each long Status note is cut at
 // 2 lines with the whole text in its title, and a Sort select over the table sorts in place of the hidden headings.
+// Also the selection bar's Bulk Optimize modal, closed by a redraw.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part's three timed files) and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, act, cases, cssAt, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, act, cases, cssAt, TA } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -127,6 +128,23 @@ test('Tests on a phone: the bar over the table has the checkbox that selects eve
   all.click();
   assert.deepEqual(Array.from(tp(w).querySelectorAll('.tests-row [data-act="select"]'), (c) => c.checked), [true, true, true], 'each row is selected');
   assert.equal(act(tp(w), 'select-pick').checked, true, 'the bar\'s checkbox shows all selected');
+});
+
+// Bug it catches: a snapshot that drops the last selected file clears Bulk Optimize's preview, and the redraw closed the
+// modal with the focus back on Optimize with no preventScroll, so the page behind the backdrop jumped to the button.
+test('Tests: a snapshot that drops the last selected file closes Bulk Optimize with no scroll of the page', () => {
+  const d = snap(), w = show(d), doc = w.document;
+  act(rowOf(w, MERGE), 'select').click();
+  act(tp(w), 'bulk-optimize').click();
+  const modal = doc.querySelector('.tests-optimize-modal');
+  assert.equal(modal.hidden, false, 'Optimize opens its preview');
+  const opener = act(tp(w), 'bulk-optimize'), own = w.HTMLElement.prototype.focus, calls = [];
+  w.HTMLElement.prototype.focus = function (...a) { calls.push([this, JSON.stringify(a)]); return own.apply(this, a); };
+  const t = d.panels.tests.data.tests;
+  t.files = t.files.filter((f) => f.file !== MERGE);
+  try { next(w, d); } finally { w.HTMLElement.prototype.focus = own; }
+  assert.equal(modal.hidden, true, 'the redraw closes the preview');
+  assert.deepEqual(calls.filter(([el]) => el === opener).map(([, a]) => a), ['[{"preventScroll":true}]'], 'the focus goes back to Optimize with no scroll');
 });
 
 // The Tests part of a window `width` px wide: ct-shell.css's rules at that width (cssAt) in a style element, so

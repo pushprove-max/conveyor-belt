@@ -31,8 +31,9 @@
     if (slot && slot.el.hidden) close(false);
     return slot;
   }
-  // The overlay in the slot closes; back: the focus goes back to its opener.
-  function close(back) {
+  // The overlay in the slot closes; back: the focus goes back to its opener, with the page scrolled to it, or, with
+  // quiet (a close made by a draw, not by the user), with the page left where it is.
+  function close(back, quiet = false) {
     const s = slot;
     if (!s) return;
     slot = null;
@@ -43,7 +44,7 @@
       BEHIND.forEach((id) => { const el = byId(id); if (el) el.removeAttribute('inert'); });
     }
     if (back && typeof s.opener === 'function') s.opener = s.opener();
-    if (back && s.opener && s.opener.isConnected) DASH_FOCUS.focusInto(s.opener);
+    if (back && s.opener && s.opener.isConnected) (quiet ? DASH_FOCUS.focusQuiet : DASH_FOCUS.focusInto)(s.opener);
   }
   function show(kind, el, opener, button) {
     slot = { kind, el, opener, button };
