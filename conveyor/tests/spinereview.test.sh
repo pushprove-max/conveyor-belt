@@ -73,3 +73,28 @@ t_spinereview() {
   done
   ! grep -qF '*.test.sh' <<<"$s" || fail "the Spine text lists the test-hygiene area glob *.test.sh as a core path"
 }
+
+# Bug it catches: the card rules and the review prompt told cards to write fewer tests while no card ran the Spine (the
+# rule Skip the Test step on) or while the Spine guarded no core path (pipelineFiles empty, named as "none"); or the
+# review prompt, kept by names() on an unchanged pack, still held the Spine text a turn after the rule was turned on.
+t_spinegate() {
+  local d n f m
+  setup "[]"
+  d=$T/$CASE
+  tune '.pipelineFiles = ["engine/core.sh"] | .test.cardSpine = ["s1.test.sh"]'
+  # One engine process: on, then the rule on (skip), then off again (back), each after names() has run on this pack.
+  fx_in 'd=$T/$CASE
+    p() { cardrules "{\"title\": \"t\", \"body\": \"\"}" > "$d/$1.rules" && names && printf "%s\n" "$REVIEW" > "$d/$1.review"; }
+    s() { ctl | jq -c ".rules.testskip = $1" > "$d/c" && cat "$d/c" > "$CONTROL"; }
+    p on && s true && p skip && s false && p back'
+  [ "$RC" = 0 ] || fail "the card rules or the review prompt could not be made: $(cat "$d/run.out")"
+  tune '.pipelineFiles = []'
+  fx_in 'd=$T/$CASE; cardrules "{\"title\": \"t\", \"body\": \"\"}" > "$d/empty.rules" && printf "%s\n" "$REVIEW" > "$d/empty.review"'
+  [ "$RC" = 0 ] || fail "the card rules or the review prompt with pipelineFiles [] could not be made: $(cat "$d/run.out")"
+  m='In this project `test.cardSpine` in `.conveyor/project.json` is set'
+  for f in rules review; do
+    for n in on back; do grep -qF -- "$m" "$d/$n.$f" || fail "with the Spine set, the Test step on and engine/core.sh in pipelineFiles, the $f ($n) lack the Spine text"; done
+    ! grep -qF -- "$m" "$d/skip.$f" || fail "with the rule Skip the Test step on, the $f hold the Spine text, which asks for fewer tests"
+    ! grep -qF -- "$m" "$d/empty.$f" || fail "with pipelineFiles [], the $f hold the Spine text, which frees every card that is not a bug of its tests"
+  done
+}

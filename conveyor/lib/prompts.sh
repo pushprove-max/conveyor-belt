@@ -22,14 +22,20 @@ GLOBRX=$RX'def globrx: (if startswith("/") then "^" else "(^|/)" end) as $a | en
   def globsrx: "(" + (map(globrx) | join("|")) + ")";'
 # What names sets is kept while the pack's and the schema's text are those it read (NAMED, cleared by packok when either
 # changes), so a turn on an unchanged pack starts no program for it. Main's package.json, whose scripts can name the
-# test runner (runnerfiles()), is read too: when its text is not the one kept (NAMED_PJ), names makes all again.
-NAMED='' NAMED_PJ=''
+# test runner (runnerfiles()), is read too: when its text is not the one kept (NAMED_PJ), names makes all again. So is
+# the control record the Spine text reads (CARDCTL, else the live one through ctlread(), which keeps its own copy, when
+# lib/control.sh is loaded): when its text is not the one kept (NAMED_CTL) and the Spine text it gives is not SPINE,
+# names makes all again, so the rule Skip the Test step counts from the next turn on an unchanged pack.
+NAMED='' NAMED_PJ='' NAMED_CTL=''
 names() {
-  local p x r y t pj=''
+  local p x r y t pj='' CTL_V=${CARDCTL:-}
   packok || return 1
   [ ! -f "$MAIN/package.json" ] || IFS= read -r -d '' pj < "$MAIN/package.json" || :
   [ "$pj" = "$NAMED_PJ" ] || NAMED=''
+  [ -n "$CTL_V" ] || ! declare -F ctlread >/dev/null || ctlread 2>/dev/null || CTL_V=''
+  [ -z "$NAMED" ] || [ "$CTL_V" = "$NAMED_CTL" ] || { NAMED_CTL=$CTL_V; [ "$(spinetext)" = "$SPINE" ] || NAMED=''; }
   [ -z "$NAMED" ] || return 0
+  NAMED_CTL=$CTL_V
   packget remote REMOTE defaultBranch BRANCH owner.name OWNER owners PACKOWNERS labels.built BUILT labels.followup FOLLOWUP labels.type TYPE \
       labels.areaPrefix AREA labels.priorities PRIOS labels.nonProductAreas NONPRODUCT labels.areaPaths AREAPATHS productPaths p review.proof r review.trustPaths TRUSTPATHS tests.patterns t \
     && mapfile -d '' -t x < <(jq -nj --argjson t "$t" "$GLOBRX"'input as $p | input as $pk | $p
@@ -190,9 +196,9 @@ header() { # [off]
   local l d='' t='the loop runs the changed tests itself
 before the card lands.'
   packget linkFromMain l && l=$(jq -r 'join(", ")' <<<"$l") || return 1
-  # The rule Skip the Test step on in the record the card started on (CARDCTL, else the live one, as teststeponly()
+  # The rule Skip the Test step on in the record the card started on (testskipon(), lib/spine.sh, as teststeponly()
   # reads it): the Test step runs none of the card's tests (testskip(), lib/testrun.sh); d: a test-command-only item is met (DWRULED, lib/dwopen.sh).
-  [ "$(jq -r '.rules.testskip' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null)" != true ] || { t='the rule Skip the Test step is on, so
+  ! testskipon || { t='the rule Skip the Test step is on, so
 the Test step does not run the changed tests before the card lands.'; d=$'\nA Done-when item that asks only that a test command of the pack passes is met by that rule: write `D<n> met: not run by the engine (the rule Skip the Test step is on)`. Judge an item that adds one more clause to such a command on that clause alone.'; }
   printf '%s' "Make the change this issue asks for, in this worktree, and nothing beyond it.${l:+
 Dependencies are in place: each of these is linked from the main checkout: $l.}"'

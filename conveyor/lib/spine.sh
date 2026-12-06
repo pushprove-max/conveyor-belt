@@ -4,7 +4,8 @@
 # card rules, and names() puts it (SPINE) at the end of the review prompt's tests-and-words bullet. The build brief's
 # `# What the review will check` copies that bullet (reviewrule(), lib/willcheck.sh) with SPINEBRIEF in its place: the
 # whole text there would take the room of the review's findings (WILLCHECK_MAX), and the brief's card rules hold it.
-# With no Spine, none of them changes.
+# With no Spine, none of them changes; nor while the rule Skip the Test step is on (no card runs the Spine) or
+# pipelineFiles is empty (the Spine guards no core path): the text is then empty, as with no Spine.
 # A core path is given by the pack file the session can read whole, never only by the area rules the prompt holds
 # (cardrules() gives only those of the paths the issue names), and an area is core only when its rule file says so:
 # an area rule can be test hygiene alone.
@@ -12,17 +13,21 @@
 # The text spinetext() gave names() for the pack it last read: empty with no Spine, or before names() runs.
 # shellcheck disable=SC2034 # set in lib/prompts.sh, read there and in lib/willcheck.sh
 SPINE=''
+# True when the rule Skip the Test step is on in the record the card started on (CARDCTL, which its sessions read), else
+# in the live one; a record that cannot be read is off.
+testskipon() { [ "$(jq -r '.rules.testskip' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null)" = true ]; }
 # What the build brief's copy of the review's tests-and-words bullet says in place of SPINE (reviewrule()).
 # shellcheck disable=SC2034 # read in lib/willcheck.sh
 SPINEBRIEF='With `test.cardSpine` set, the Card Spine text at the end of the card rules takes the place of each test rule in this one.'
-# Prints SPINETEXT with its <core> place filled with the pack's pipelineFiles (", " between; "none" when it lists none)
-# when test.cardSpine lists a file; nothing when the setting is unset or []. Fails when the pack cannot be read.
+# Prints SPINETEXT with its <core> place filled with the pack's pipelineFiles (", " between) when test.cardSpine lists a
+# file and pipelineFiles lists one; nothing when either is unset or [], or when the rule Skip the Test step is on in the
+# record the card started on (testskipon()). Fails when the pack cannot be read.
 spinetext() {
   local sj pf c
   packget test.cardSpine sj pipelineFiles pf || return 1
   c=$(jq -nr --argjson s "${sj:-null}" --argjson p "${pf:-null}" \
-    'if ($s | type) == "array" and ($s | length) > 0 then ($p // []) | if . == [] then "none" else join(", ") end else empty end') || return 1
-  [ -z "$c" ] || printf '%s' "${SPINETEXT//'<core>'/"$c"}"
+    'if ($s | type) == "array" and ($s | length) > 0 then ($p // []) | if . == [] then empty else join(", ") end else empty end') || return 1
+  [ -z "$c" ] || testskipon || printf '%s' "${SPINETEXT//'<core>'/"$c"}"
 }
 # The bug-card check it names is bugproof() (lib/bugproof.sh). Its skips (test files alone, test files and pages that
 # no test reads: pagesonly(), comments alone in product files: commentsonly()) are the changes with no code a caller

@@ -600,7 +600,10 @@ These do not change:
 - Run full test suite, Push landed and `release-prep` run every test file of both tiers. The tests that
   `release-prep` runs on its draft of the release notes are also as before.
 
-When the setting lists a file, the card rules and the review also ask for fewer new tests. A core path is a path in
+When the setting lists a file, the card rules and the review also ask for fewer new tests. This applies only when
+the rule Skip the Test step is off, as then the Test step runs the Spine, and `pipelineFiles` names a core path.
+When the rule is on, or `pipelineFiles` is empty, the card rules and the review ask for a test of each changed
+behaviour, as with no Spine. A card that starts after you change the rule follows the new rule. A core path is a path in
 `pipelineFiles`, a file under one, or a path that a glob in `areas` maps to an area rule file that says the path
 keeps core state or an invariant. This holds also when the issue does not name the path.
 
