@@ -546,17 +546,23 @@ const tall = (w, el) => { const s = w.getComputedStyle(el); return Math.max(pars
 // own smaller height (.machine .btn at 32px) over the phone's rule. A control v2 hides (ct-shell.js fixLayout) is not
 // one a finger can reach. The top row (.topbar) is left out: the owner approved 36px for each of its controls in the
 // mockup of #2949 (ct-shell.css, the tablet and phone block), so its Menu at 36px is by design, not a short control.
+// A belt card's buttons on its track's line (CARD_ROW) are 30px at every width, by the owner's mockup of the compact
+// card row (ct-shell.css .track-line): they are checked at 30px, not at 44px; the Card Inspector's keep 44px.
+const CARD_ROW = '.track-line .card-acts .btn';
 for (const tab of ['overview', 'rules']) {
-  test(`at 390px each listed control on ${tab} is 44px high or more`, () => {
+  test(`at 390px each listed control on ${tab} is 44px high or more, but a card row's buttons at 30px`, () => {
     const w = page(390, tab === 'rules' ? 'rules' : 'belt');
-    const short = [], seen = new Set();
+    const short = [], seen = new Set(), row = [];
     for (const sel of CONTROLS) for (const el of w.document.querySelectorAll(sel)) {
       if (el.closest('[hidden], [data-ct-off], .topbar')) continue;
       seen.add(sel);
-      if (tall(w, el) < 44) short.push(`${sel} "${el.textContent.trim().slice(0, 30)}" ${tall(w, el)}px`);
+      if (el.matches(CARD_ROW)) row.push(tall(w, el));
+      else if (tall(w, el) < 44) short.push(`${sel} "${el.textContent.trim().slice(0, 30)}" ${tall(w, el)}px`);
     }
     for (const sel of DRAWN[tab]) assert.ok(seen.has(sel), `${tab} draws a ${sel} to check`);
     assert.deepEqual(short, [], `${tab} at 390px: each control is 44px high or more`);
+    assert.deepEqual(row.filter((px) => px !== 30), [], `${tab} at 390px: each button on a card's row is 30px high: ${row.join(', ')}`);
+    if (tab === 'overview') assert.ok(row.length > 0, 'overview draws a card\'s row buttons to check');
   });
 }
 

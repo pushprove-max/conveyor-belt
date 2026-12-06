@@ -592,14 +592,18 @@
       if (r && (r.ok || r.status === 409)) try { window.localStorage.setItem(TIME_SENT_KEY, '1'); } catch { /* then it is sent again next visit */ }
     }).catch(() => {});
   }
-  // A resize that changed the window's height alone (a phone's address bar shown or hidden as the reader scrolls,
-  // issue 1929) changes nothing the page lays out by: it is left alone, so it does not move the page mid-scroll.
+  // A watch of the window's size for one resize listener (DASH_APP.heightOnlyWatch, for the page's parts too): true when
+  // this resize changed the height alone (a phone's address bar shown or hidden as the reader scrolls, issue 1929).
+  function heightOnlyWatch() {
+    let w = window.innerWidth, h = window.innerHeight;
+    return () => { const only = window.innerWidth === w && window.innerHeight !== h; w = window.innerWidth; h = window.innerHeight; return only; };
+  }
+  // A resize that changed the window's height alone changes nothing the page lays out by: it is left alone, so it does
+  // not move the page mid-scroll.
   function watchResize() {
-    let seenW = window.innerWidth, seenH = window.innerHeight;
+    const heightOnly = heightOnlyWatch();
     window.addEventListener('resize', () => {
-      const heightOnly = window.innerWidth === seenW && window.innerHeight !== seenH;
-      seenW = window.innerWidth; seenH = window.innerHeight;
-      if (heightOnly) return;
+      if (heightOnly()) return;
       app.refit(true); arrangeSoon();
     });
   }
@@ -717,6 +721,6 @@
     sending(by) { ctlOut += by; },
     get out() { return ctlOut > 0; },
   };
-  window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, get overlay() { return overlay; },
+  window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, heightOnlyWatch, get overlay() { return overlay; },
     get tab() { return tab; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());

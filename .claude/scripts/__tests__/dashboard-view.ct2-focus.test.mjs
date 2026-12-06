@@ -21,6 +21,8 @@ const ACTION = {
   // Health's tab bar: a click, an arrow key, Home or End on a tab (or Open Machine tuning) focuses the tab it picks;
   // on index.html, Open Machine tuning focuses the Machine Tuning view's button.
   'parts/health-tuning.js': ['again', 'b'],
+  // A fact line's "N more" press: the focus on the first name it shows, scrolled into view if it wraps off the screen.
+  'parts/app-facts.js': ['(to || list)'],
   // The card inspector's tab a click picks.
   'parts/belt-inspect.js': ['b'],
   // Your account: the code field as its dialog opens, a code or a user name refused when sent.

@@ -27,10 +27,11 @@ test('Tests on a phone: each figure cell of a file row has its column\'s heading
 // Bug it catches: a long Status note (here a wholeOnly file's cost sentence) ran to 15 lines or more in a phone's
 // narrow column. Its class must be the one ct-shell.css cuts at 2 lines on a phone only, and its title the whole text.
 // TA.snap() with a wholeOnly file, WHOLE, whose Status has a long note: what a change to it costs.
-function withWhole() {
+// more: other fields of WHOLE.
+function withWhole(more = {}) {
   const d = snap(), t = d.panels.tests.data.tests, base = t.files.find((x) => x.file === MERGE);
   t.suite = { time: '2026-11-16T03:00:00Z', cpu: 812.4 };
-  t.files.push({ ...base, file: WHOLE, wholeOnly: true, slower: false, hollow: null, waits: null });
+  t.files.push({ ...base, file: WHOLE, wholeOnly: true, slower: false, hollow: null, waits: null, ...more });
   return show(d);
 }
 test('Tests on a phone: a long status note carries the clamp class and its title holds the whole text', () => {
@@ -78,13 +79,16 @@ test('Tests: a status note shows its code as a code span, in the row and in the 
 });
 
 // Bug it catches: a phone cuts a note at 2 lines and has no hover for its title, so the rest of it could be read
-// nowhere: the open row's Overview shows each note whole, with no cut.
+// nowhere: the open row's Overview shows each note whole, with no cut. WHOLE has a proxy line too, for two cut notes:
+// its "Failed:" note is count tiles, never cut (fact-row), so the Overview shows it too, uncut in both places.
 test('Tests on a phone: the Overview of an open file shows its cut status notes whole', () => {
-  const w = withWhole(), cut = Array.from(rowOf(w, WHOLE).querySelectorAll('.tests-clamp'), (s) => s.textContent);
+  const w = withWhole({ proxy: [{ line: 133, kind: 'polls', text: 'until git worktree list', why: WHY }] });
+  const cut = Array.from(rowOf(w, WHOLE).querySelectorAll('.tests-clamp'), (s) => s.textContent);
   const whole = open(w, WHOLE).querySelector('.tests-overview .tests-notes-whole');
   assert.ok(whole, `the Overview of ${WHOLE} has its notes`);
   assert.ok(cut.length >= 2 && cut.some((x) => x.startsWith('A change to it is tested only')), `the cut notes of ${WHOLE}: ${cut.join(' | ')}`);
-  assert.deepEqual(Array.from(whole.children, (p) => p.textContent), cut, `the notes in the Overview of ${WHOLE}`);
+  const notes = Array.from(whole.children).filter((p) => !p.classList.contains('fact-row'));
+  assert.deepEqual(notes.map((p) => p.textContent), cut, `the notes in the Overview of ${WHOLE}`);
   assert.equal(whole.querySelector('.tests-clamp'), null, 'no note in the Overview is cut');
 });
 
