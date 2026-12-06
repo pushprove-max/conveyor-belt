@@ -142,8 +142,7 @@ cardlanding() {
     # The rule is as cardtest() read it before the run (tskip), not as it is now: one changed during a run that passed is no skip. The owner's skip-tests land (TESTSKIPOWNER) adds skipped: "owner" and the seconds its run took (skiprec(), lib/skiptests.sh).
     if [ -n "$tskip" ]; then record "$c" "$n" test skipped "$(skiprec "$tskip" "${sec:-0}")"
     elif [ -n "$repaired" ]; then record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --arg r "$repaired" '$x[0] + {reason: $r}' | mutmark)"
-    elif [ -n "$ran" ]; then record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --slurpfile r <(firstrun "$wt" pass) --argjson b "${TEST_BATCH:-null}" \
-      --slurpfile s <([ -z "$own" ] && echo '{}' || slowrec "$wt") '$x[0] + $r[0] + $s[0] | if $b then .selected += $b else . end' | mutmark)"
+    elif [ -n "$ran" ]; then record "$c" "$n" test pass "$(passrec "$wt" "$sec" "$own" | jq -c --argjson b "${TEST_BATCH:-null}" 'if $b then .selected += $b else . end' | mutmark)"
     else record "$c" "$n" test pass "$(reusedrec "$wt" "$sec" | mutmark)"; fi # mutmark: the mutation check's field (mutgate(), lib/mutate.sh)
     # The test rules read the line just recorded (lib/testrules.sh): with their switch off, they file nothing.
     [ -z "$ran" ] || testrulespass > /dev/null
@@ -342,8 +341,9 @@ redelse() { # <card> <issue> <branch> <verdicts() json> <testfails() of its run>
     | [$v[0].verdicts[] | select(.verdict == "main") | .case] | select(length > 0 and all(.[]; IN($held[]) and (IN($own[]) | not)))
     | "every case it still fails fails on main too, and each is a case of another entry, none a case it fixes (\(join(", "))): it does not wait for main; their own fix cards fix them"' "$MAINRED" 2>/dev/null || return 2
 }
-# A passing test line's fields (pretest(); settle(), lib/claim.sh): the run's (testrec()), its first run's (firstrun()) and its files' times (slowrec()).
-passrec() { jq -cn --slurpfile x <(testrec "$1" 0 "$2") --slurpfile r <(firstrun "$1" pass) --slurpfile s <(slowrec "$1") '$x[0] + $r[0] + $s[0]'; } # <worktree> <seconds>
+# A passing test line's fields (cardlanding(), pretest(); settle(), lib/claim.sh): the run's (testrec()), its first run's (firstrun()) and its files' times (slowrec()).
+# own: given and empty, the run was not its own (a batch's run: cardlanding()), and the line carries no file times.
+passrec() { jq -cn --slurpfile x <(testrec "$1" 0 "$2") --slurpfile r <(firstrun "$1" pass) --slurpfile s <([ -z "${3-1}" ] && echo '{}' || slowrec "$1") '$x[0] + $r[0] + $s[0]'; } # <worktree> <seconds> [own]
 # The card's changed tests, before its first review session (cardreview(), lib/card.sh: after the bug-card check and
 # growcheck()), so a change whose tests fail goes to its test-fix round before a review is paid for. They run as cardtest()
 # runs them for a card alone (tests(), on a test slot), with no lint gate, no push check and no batch, but only the test

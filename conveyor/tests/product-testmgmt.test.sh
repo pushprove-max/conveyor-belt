@@ -110,18 +110,28 @@ t_pmsuitehost() {
 }
 
 # Contract 4, the Tests page: a card's run where t/b.test.sh's case flips fails, and passes in its run again, keeps its
-# pass line as the Test step writes it (lib/cardland.sh passrec()), and the snapshot's tests
-# part shows the file and case results of that line: each file's CPU seconds from the runner's `TESTRUN sec` lines,
-# and under t/b.test.sh one failed step naming the case flips, which the flaky-test record now holds once. Bugs it
-# catches: the line lost the runner's times or the failed case, or the snapshot dropped them (no row, no CPU, no
-# failure, a failure on the file that passed, or no flaky count).
+# pass line as the Test step of a card that runs on its own writes it (cardlanding(), lib/cardland.sh), and the
+# snapshot's tests part shows the file and case results of that line: each file's CPU seconds from the runner's
+# `TESTRUN sec` lines, and under t/b.test.sh one failed step naming the case flips, which the flaky-test record now
+# holds once. Bugs it catches: cardlanding()'s line lost the runner's times or the failed case (its first run's
+# failure dropped there or in passrec()), or the snapshot dropped them (no row, no CPU, no failure, a failure on the
+# file that passed, or no flaky count).
 t_pmsnapshot() {
   local w=$T/$CASE/cards/c7 s
   pmsetup; touch "$STUB/red"; pmwt c7 'echo two > src/a.txt'
-  # The line is the Test step's own passrec(): a run of pretest() or settle() itself to write it is not needed, as
-  # pretest() runs only changed test files, whose failures it never runs again (testrun.sh testagain(): stagedfails()).
-  fx_in "tests '$w' && slowtests '$w' && record c7 7 test pass \"\$(passrec '$w' 3)\""
-  [ "$RC" = 0 ] || fail "the card's run, whose failed case passed in its run again, did not pass and keep its line: $(cat "$T/$CASE/run.out" "$w.test" 2>&1)"
+  # The real cardlanding() records the line, called as card() calls it. Stand-ins: settle() gives it its landing turn
+  # (0); cardtest() runs only its own run, the real tests() and slowtests(), as cardtest() does for a card on its own
+  # (its landing gates, product checks and batch are other cases' work); cardland() ends the pass after the line.
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'c=c7 n=7 wt='"$(printf %q "$w")"' br="" sprompt="Build the issue." issue=$(issue 7 2026-01-01) docpass="" mk="" mates=()
+    MUTLINE="[]" MUTWHY=""
+    settle() { return 0; }
+    cardtest() { sec=$SECONDS; rc=0; ran=1; own=1; apart=""; queued=""; repaired=""; tskip=""; TEST_BATCH=""
+      tests "$wt"; rc=$?; [ $rc != 0 ] || slowtests "$wt" || :; sec=$((SECONDS - sec)); go=""; }
+    cardland() { go=end; return 0; }
+    cardlanding'
+  [ "$RC" = 0 ] && grep -q '"step":"test".*"result":"pass"' "$ST/cards.jsonl" \
+    || fail "cardlanding(), for a run whose failed case passed in its run again, did not pass and record its line: $(cat "$T/$CASE/run.out" "$w.test" 2>&1)"
   s=$(loop snapshot --fresh) || fail "the snapshot failed: $s"
   [ "$(jq -c '[.tests.files[] | select(.file | startswith("t/")) | [.file, .cpu, .failedSteps, [.failures[].cases], .flaky]]' <<<"$s")" \
     = '[["t/a.test.sh",1.25,0,[],0],["t/b.test.sh",1.25,1,[["flips"]],1]]' ] \
