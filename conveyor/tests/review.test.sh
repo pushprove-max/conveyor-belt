@@ -546,12 +546,13 @@ t_judgedrulingtree() {
 }
 # Bug it catches (#1734): a fix round made before the ruling made the ruling look stale, as the judge was given the tree
 # before the card's first fix round. Review 1 rules nothing and round 1 rewrites f.txt:2; review 2 rules the note at
-# f.txt:2 not this change, so the review after round 2 (b.txt only) has no change to f.txt:2 since the ruling.
+# f.txt:2 not this change, so the review after round 2 (b.txt only) has no change to f.txt:2 since the ruling. The judge
+# reads f.txt:2 as staged from the inlined diff (+g2), which holds f.txt whole, so no staged block of it is added (#2939).
 t_judgedrulingafter() {
   judgedthree '[P2] b.txt:1 a real defect' $'[P2] f.txt:2 the note is cut at 24 columns\n[P2] b.txt:1 a second real defect' '[P2] f.txt:2 the note is cut at 32 columns' \
     'F1 ACCEPT: harm: it is real. Cost to every card: none' $'F1 DECLINE: not this change: the code before the change cuts it too\nF2 ACCEPT: harm: it is real. Cost to every card: none' \
     'printf "%s\n" f1 g2 f3 > f.txt; echo x >> b.txt' 'echo y >> b.txt'
-  grep -qxF '  Lines at f.txt:2 (the staged change):' "$T/$CASE/judged" && ! grep -qE '^  Lines at f.txt:2 \(the code ' "$T/$CASE/judged" \
+  grep -qxF '+g2' "$T/$CASE/judged" && ! grep -qE '^  Lines at f.txt:2 \(the code ' "$T/$CASE/judged" \
     || fail "the judge's message holds the lines as they were before a change that came before the ruling, so it would rule from the code on a repeat that keeps its ruling: $(cat "$T/$CASE/judged")"
 }
 # Bug it catches (#1734): the judge was given the tree before the card's first fix round in place of the one before the
