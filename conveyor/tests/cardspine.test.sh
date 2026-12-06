@@ -107,3 +107,34 @@ t_cardspinelinks() {
   ! grep -qF 'This card links a.test.sh' "$T/$CASE/issue.on" || fail "with a Spine the fix card's issue still promised links: $(cat "$T/$CASE/issue.on")"
   grep -qF 'This card links a.test.sh' "$T/$CASE/issue.off" || fail "with no Spine the fix card's issue did not name its links: $(cat "$T/$CASE/issue.off" "$T/$CASE/run.out")"
 }
+# Bug it catches: `tests spine` gave a wrong state line for a project (cards run the Spine, the Spine set with the rule
+# Skip the Test step on, no Spine), a mean or the newest run in place of a file's median run time, a time for a file
+# with no run on record, or no advice when the Spine's total is over 120 s. One fixture: the pack and the rule change
+# between the runs, so each run is a project of its own state.
+t_cardspineshow() {
+  local out c
+  setup '[]'
+  # s2 named twice: the schema allows it, and a total that summed it twice would give the advice for 230 s.
+  tune '.test.cardSpine = ["s1.test.sh", "s2.test.sh", "s3.test.sh", "s2.test.sh"]'
+  # s1's runs, oldest first: the median 30 s differs from the newest (200), the oldest (10) and the mean (80).
+  { for c in 10 30 200; do jq -cn --argjson c "$c" '{time: "2026-11-01T00:00:00Z", how: "full", sha: "abc", files: {"s1.test.sh": {result: "ok", sec: $c}}}'; done
+    echo 'not json'
+    jq -cn '{time: "2026-11-02T00:00:00Z", how: "hand", sha: "abc", wall: null, files: {"s2.test.sh": {result: "ok", sec: 100}}}'; } >> "$ST/suiteruns.jsonl"
+  out=$(loop tests spine) || fail "tests spine failed: $out"
+  [ "$out" = "s1.test.sh  30 s
+s2.test.sh  100 s
+s3.test.sh  no run on record
+Total: 130 s
+Cards run the Spine
+The Spine takes 130 s: each card's Test step runs it" ] || fail "tests spine with a Spine and the Test step on printed: $out"
+  loop control rules testskip=on > /dev/null || fail "control rules testskip=on failed"
+  out=$(loop tests spine) || fail "tests spine with the Test step skipped failed: $out"
+  grep -qx "The Spine is set, but the rule Skip the Test step is on: cards do not run it" <<<"$out" && ! grep -qx "Cards run the Spine" <<<"$out" \
+    || fail "tests spine with the rule Skip the Test step on printed: $out"
+  tune '.test.cardSpine = ["s3.test.sh"]'
+  out=$(loop tests spine) || fail "tests spine with a Spine of no run on record failed: $out"
+  ! grep -q '^The Spine takes' <<<"$out" || fail "tests spine gave the advice for a total of 0 s: $out"
+  tune '.test.cardSpine = []'
+  out=$(loop tests spine) || fail "tests spine with an empty Spine failed: $out"
+  [ "$out" = "No Spine is set: a card chooses its test files" ] || fail "tests spine with an empty Spine ([]) printed: $out"
+}

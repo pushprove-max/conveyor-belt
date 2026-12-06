@@ -449,6 +449,11 @@ Tests:
   cannot run at all, for example when the test temp space has no room for it, it stops there and records only the
   files before it. When you stop the command (Ctrl-C, or a TERM signal), it stops the file that runs and records only
   the files before it. It exits 1 when a file failed, did not run or was stopped.
+- `tests spine` shows the Card Spine (the pack's `test.cardSpine`). It prints each file of the Spine with its median
+  run time from `suiteruns.jsonl` in the state folder, or "no run on record" when the file has no time there. Then it
+  prints the total time and one line of state: "Cards run the Spine", "The Spine is set, but the rule Skip the Test
+  step is on: cards do not run it", or "No Spine is set: a card chooses its test files". When the total is over 120
+  seconds, it adds "The Spine takes <n> s: each card's Test step runs it". It changes no file.
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.
   `testaction debug <test file> <case> <cli>:<model>:<effort> [...]` starts 1 to 3 debuggers that look for the root

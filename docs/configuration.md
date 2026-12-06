@@ -558,7 +558,8 @@ The check of a bug card on main's code follows the same rule. The full suite of 
 The setting `test.cardSpine` in `.conveyor/project.json` splits your tests in two tiers. The Card Tier is the list
 of test files in the setting: the tests of your core state and the faults you must never ship. The Release Tier is
 every other test file in the repository. Keep the Card Tier small, so that a card's Test step stays fast. The setting
-is a list of paths, one string for each test file.
+is a list of paths, one string for each test file. To see the list, the median run time of each file, the total time
+and whether cards run the Spine, run `conveyor.sh tests spine`.
 
 When the setting lists a file, the Test step of each card runs these files and no others:
 
