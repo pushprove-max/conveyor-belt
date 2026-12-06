@@ -64,7 +64,7 @@ t_spinereview() {
   [ "$(grep -c '^- lib/a.sh:' "$d/off.wc")" = 5 ] && [ "$(grep '^- lib/a.sh:' "$d/on.wc")" = "$(grep '^- lib/a.sh:' "$d/off.wc")" ] \
     || fail "with test.cardSpine set the build brief's section does not list the 5 review findings it lists with no Spine: $(cat "$d/on.wc") @@ $(cat "$d/off.wc")"
   for m in 'A card that is not a bug and changes no core path needs no new test, and a missing test on it is not a finding' \
-    'or a file under one (engine/core.sh), or a path that a glob of `areas` in `.conveyor/project.json` maps to an area rule file that says the path keeps core state or an invariant: read that file, whether or not the issue names the path' \
+    'or a file under one (engine/core.sh), or a path that a glob of `areas` in `.conveyor/project.json` maps to an area rule file with a line that is exactly `Core: yes` in its first 10 lines (none), whether or not the issue names the path' \
     'A change to a core path needs an executable check that runs the changed code through its real caller, and one with none is a finding' \
     "that fails on main's code for the reason the issue names and passes with the fix; a bug card with none is a finding, a heals batch card too" \
     'A change with no code a caller can run, as the bug-card check finds it (a change to test files alone, to test files and pages that no test reads, or to comments alone in product files), needs neither an executable check nor a failing case' \
@@ -97,4 +97,36 @@ t_spinegate() {
     ! grep -qF -- "$m" "$d/skip.$f" || fail "with the rule Skip the Test step on, the $f hold the Spine text, which asks for fewer tests"
     ! grep -qF -- "$m" "$d/empty.$f" || fail "with pipelineFiles [], the $f hold the Spine text, which frees every card that is not a bug of its tests"
   done
+}
+
+# Bug it catches: an area was core by the words of its rule file ("keeps core state"), as each session and review read
+# them, not by the fixed mark `Core: yes` in the file's first 10 lines; or the card rules and the review did not list
+# the marked globs; or the review prompt, kept by names() on an unchanged pack, still held the old list a turn after a
+# rule file gained the mark; or a pack with no areas named a core glob.
+t_spinecore() {
+  local d f m
+  setup "[]"
+  d=$T/$CASE
+  mkdir -p "$R/rules" && printf '# State\n\nCore: yes\n\n- Keep it.\n' > "$R/rules/state.md" \
+    && printf '# Words\n\n- These paths keep core state: test them through the real caller.\n' > "$R/rules/words.md" \
+    && { printf '# Late\n'; printf -- '- line\n%.0s' 1 2 3 4 5 6 7 8 9; printf 'Core: yes\n'; } > "$R/rules/late.md" \
+    || fail "the area rule files could not be written"
+  tune '.pipelineFiles = ["engine/core.sh"] | .test.cardSpine = ["s1.test.sh"]
+    | .areas = {"lib/state/*": "rules/state.md", "lib/words/*": "rules/words.md", "lib/late/*": "rules/late.md"}'
+  # One engine process: the card rules and the review, then words.md gains the mark, then both again.
+  fx_in 'd=$T/$CASE
+    p() { cardrules "{\"title\": \"t\", \"body\": \"\"}" > "$d/$1.rules" && names && printf "%s\n" "$REVIEW" > "$d/$1.review"; }
+    p before && printf "Core: yes\n" >> "$R/rules/words.md" && p after'
+  [ "$RC" = 0 ] || fail "the card rules or the review prompt could not be made: $(cat "$d/run.out")"
+  m='area rule file with a line that is exactly `Core: yes` in its first 10 lines'
+  for f in rules review; do
+    grep -qF -- "$m (lib/state/*), whether" "$d/before.$f" \
+      || fail "the $f do not list only lib/state/* (Core: yes at line 3) as core; words.md says core state with no mark, late.md has the mark at line 11: $(grep -oF -- "$m (" "$d/before.$f" || cat "$d/before.$f")"
+    grep -qF -- "$m (lib/state/*, lib/words/*), whether" "$d/after.$f" \
+      || fail "after words.md gained Core: yes, the $f do not list lib/words/* (a kept review prompt holds the old list): $(grep -o 'first 10 lines ([^)]*)' "$d/after.$f")"
+  done
+  tune 'del(.areas)'
+  fx_in 'cardrules "{\"title\": \"t\", \"body\": \"\"}" > "$T/$CASE/none.rules"'
+  [ "$RC" = 0 ] || fail "the card rules with no areas could not be made: $(cat "$d/run.out")"
+  grep -qF -- "$m (none), whether" "$d/none.rules" || fail "with no areas the card rules name a core glob: $(grep -o 'first 10 lines ([^)]*)' "$d/none.rules")"
 }

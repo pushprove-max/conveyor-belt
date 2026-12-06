@@ -2,7 +2,8 @@
 """The snapshot's tests, testMap and testActions made in Python (pylib/snapshot/tests.py, testhist.py, testscan.py,
 testproxy.py, testmap.py), against the values the bash snapshot gave on the same state folder and main checkout
 (golden_snapshot_tests.py): each field the same JSON text, number for number and key for key (the keys of tests that
-suite.py makes too: test_snapshot_suite.py tests them on records of their own). Run by conveyor/unit/unit.sh when a module named
+suite.py makes too: test_snapshot_suite.py tests them on records of their own; tests.spine, which the bash snapshot never
+gave, is held to the golden record's value for no Card Spine, and the Spine class tests it). Run by conveyor/unit/unit.sh when a module named
 below changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_tests.py."""
 # unit: conveyor/pylib/snapshot/tests.py
 # unit: conveyor/pylib/snapshot/testhist.py
@@ -209,7 +210,8 @@ def fill(v):
 class Same(unittest.TestCase):
     def compare(self, case, full, kept=False):
         """The Python snapshot's tests, testMap and testActions on the fixture, with 16 cores, each the same JSON text,
-        number for number and key for key, as the bash snapshot's (GOLDEN[case]). Gives (the record, those fields)."""
+        number for number and key for key, as the golden record (GOLDEN[case]: the bash snapshot's, with tests.spine, which
+        it never gave, the Python snapshot's alone). Gives (the record, those fields)."""
         with tempfile.TemporaryDirectory() as d:
             main, st = fixture(d, full, kept)
             out, err = io.StringIO(), io.StringIO()
@@ -220,7 +222,7 @@ class Same(unittest.TestCase):
             py = jqv.loads(out.getvalue())
             want = fill(golden.GOLDEN[case])
             for k, v in want.items():
-                self.assertEqual(enc(py[k]), enc(v), f"{k}: the Python snapshot's is the first, the bash snapshot's the second")
+                self.assertEqual(enc(py[k]), enc(v), f"{k}: the Python snapshot's is the first, the golden record's the second")
             return py, want
 
     def test_fields(self):
@@ -355,6 +357,46 @@ class Kept(unittest.TestCase):
             self.assertEqual((made, len(read)), ({"tests": 0, "testMap": 0, "owners": 0}, 0),
                              "a second build with no input changed made a Tests part again, or parsed record lines again")
             self.assertEqual(enc({k: b[k] for k in ("tests", "testMap")}), enc({k: a[k] for k in ("tests", "testMap")}))
+
+
+class Spine(unittest.TestCase):
+    def build(self, main, st, d):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(procs, "ncpu", lambda: 16), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = assemble.run(st, snapfix.snapargs(main, d, LIMITS))
+        self.assertEqual(rc, 0, err.getvalue()[-2000:])
+        return jqv.loads(out.getvalue())["tests"]["spine"]
+
+    def test_spine_times_total_and_runs_off_under_skip(self):
+        """Bug caught: the Tests part has no Card Spine for the Board to draw, or gives a file's mean (4) or newest
+        time (9) in place of its median (2), lists a file the list names twice two times, leaves out a Spine file
+        with no run, sums the total wrong, or says cards run the Spine while the rule Skip the Test step is on; and the
+        kept part was not made again when only that rule changed, so it went on saying they run it."""
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, False)
+            pack = json.loads(json.dumps(PACK))
+            pack["test"]["cardSpine"] = ["t/a.test.sh", "t/whole.test.sh", "t/a.test.sh", "t/b.test.mjs"]
+            write(os.path.join(main, ".conveyor", "project.json"), json.dumps(pack))
+            write(os.path.join(st, "suiteruns.jsonl"), jl(*({"time": f"2026-11-0{i + 1}T00:00:00Z", "wall": 40, "files": fs} for i, fs in enumerate((
+                {"t/a.test.sh": {"sec": 1}, "t/whole.test.sh": {"sec": 1.5}}, {"t/a.test.sh": {"sec": 2}, "t/whole.test.sh": {"sec": None}},
+                {"t/a.test.sh": {"sec": 9}})))))
+            want = [{"file": "t/a.test.sh", "sec": 2}, {"file": "t/whole.test.sh", "sec": 1.5}, {"file": "t/b.test.mjs", "sec": None}]
+            write(os.path.join(st, "control.json"), json.dumps({"rules": {"testskip": False}}))
+            self.assertEqual(enc(self.build(main, st, d)), enc({"files": want, "total": 3.5, "runs": True}))
+            write(os.path.join(st, "control.json"), json.dumps({"rules": {"testskip": True}}))
+            self.assertEqual(enc(self.build(main, st, d)), enc({"files": want, "total": 3.5, "runs": False}))
+
+    def test_spine_total_is_the_recorded_sum(self):
+        """Bug caught: the total is rounded, so it falls on the other side of the 120 s limit that spineshow() tests on
+        the sum as recorded: rounding each median first gives 120.001 for a Spine of 120 s (60.063 + 59.938), and
+        rounding the sum gives 120 for a Spine of 120.0004 s, which `tests spine` warns is over the limit."""
+        su = [{"files": {"a.test.sh": {"sec": 60.062}, "b.test.sh": {"sec": 59.937}}},
+              {"files": {"a.test.sh": {"sec": 60.063}, "b.test.sh": {"sec": 59.938}}}]
+        got = tests.spine(["a.test.sh", "b.test.sh"], su, None)
+        self.assertEqual(enc(got), enc({"files": [{"file": "a.test.sh", "sec": 60.063}, {"file": "b.test.sh", "sec": 59.938}],
+                                        "total": 120, "runs": True}))
+        over = tests.spine(["a.test.sh", "b.test.sh"], [{"files": {"a.test.sh": {"sec": 60.0006}, "b.test.sh": {"sec": 59.9998}}}], None)
+        self.assertGreater(over["total"], 120, over)
 
 
 if __name__ == "__main__":

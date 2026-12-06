@@ -728,7 +728,7 @@
       return;
     }
     // Drawn inside placed() (a function, not the parts): it keeps the handlers the draw adds to a field (heard).
-    const parts = () => (tests() ? [actionsHead(), limits(), history(), surveyPart(), autofile()]
+    const parts = () => (tests() ? [nightlyChip(), actionsHead(), limits(), history(), surveyPart(), autofile()].filter(Boolean)
       : [h('p', 'warn-note', 'Conveyor could not read the test settings of this project. Its pack does not read, or the build machine runs an older Conveyor.')]);
     placed(rootOf(el, 'tests tests-set'), parts, still, S.ctx, PLACE);
   }

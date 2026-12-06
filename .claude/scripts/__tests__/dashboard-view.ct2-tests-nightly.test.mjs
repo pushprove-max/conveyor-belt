@@ -3,7 +3,7 @@
 // (tests.nightlyOff: the pack names test.main and the rule nightly is off) in a link to that rule on the Rules tab.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, cases, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, cases, panel, TA } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -30,3 +30,26 @@ test('Tests page head: the nightly notice is a chip linked to the rule in each v
   next(w, withWords(null));
   assert.equal(tp(w).querySelector('.tests-nightly'), null, 'a chip with no nightlyOff in the snapshot');
 });
+
+// The views that show no Tests panel: the chip heads that view's own panel, and goes with the next snapshot that has
+// no nightlyOff. Views whose words differ only in the panel id and query.
+const shownIn = (view, id) => {
+  const w = v2({ query: `?tab=tests&view=${view}` }); deliver(w, withWords(WORDS));
+  const p = panel(w, id), a = p.querySelector('a.tests-nightly');
+  assert.ok(a, `no nightly chip in the ${view} view's panel ${id}: ${p.outerHTML.slice(0, 600)}`);
+  // Heads the view: no element with text comes before the chip in the panel's body.
+  const before = Array.from(p.querySelector('.panel-body').querySelectorAll('*'))
+    .filter((x) => !x.contains(a) && (x.compareDocumentPosition(a) & w.Node.DOCUMENT_POSITION_FOLLOWING) && x.textContent.trim());
+  assert.deepEqual(before.map((x) => x.outerHTML.slice(0, 120)), [], `the chip is not the first part of ${id}`);
+  assert.equal(a.textContent, WORDS);
+  assert.equal(new URL(a.href, 'https://board.example.com/').searchParams.get('rule'), 'nightly', `the chip's link: ${a.href}`);
+  // The next snapshot turns the rule on and changes nothing else of the view's own part: the chip goes all the same.
+  next(w, withWords(null));
+  assert.equal(p.querySelector('.tests-nightly'), null, `a chip in ${id} with no nightlyOff in the snapshot`);
+};
+// Bug it catches: Test Settings & Auto-file shows the tests-settings panel alone, so with test.main set and the
+// nightly rule off it says nothing of the nightly run.
+test('Test Settings view: the nightly chip heads the settings panel', () => shownIn('settings', 'tests-settings'));
+// Bug it catches: Diff Scan shows the release-diffscan panel alone, drawn from the Release part, so it showed no chip,
+// or kept a stale one when only the Tests part changed.
+test('Diff Scan view: the nightly chip heads the Diff Scan panel', () => shownIn('diffscan', 'release-diffscan'));

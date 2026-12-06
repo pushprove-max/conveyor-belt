@@ -7,8 +7,9 @@
 # With no Spine, none of them changes; nor while the rule Skip the Test step is on (no card runs the Spine) or
 # pipelineFiles is empty (the Spine guards no core path): the text is then empty, as with no Spine.
 # A core path is given by the pack file the session can read whole, never only by the area rules the prompt holds
-# (cardrules() gives only those of the paths the issue names), and an area is core only when its rule file says so:
-# an area rule can be test hygiene alone.
+# (cardrules() gives only those of the paths the issue names), and an area is core only when one of the first 10
+# lines of its rule file is exactly `Core: yes` (spinecore()): an area rule can be test hygiene alone. The engine reads
+# the mark and the text lists the marked globs, so neither the session nor the review judges a rule file's words.
 
 # The text spinetext() gave names() for the pack it last read: empty with no Spine, or before names() runs.
 # shellcheck disable=SC2034 # set in lib/prompts.sh, read there and in lib/willcheck.sh
@@ -19,20 +20,49 @@ testskipon() { [ "$(jq -r '.rules.testskip' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 
 # What the build brief's copy of the review's tests-and-words bullet says in place of SPINE (reviewrule()).
 # shellcheck disable=SC2034 # read in lib/willcheck.sh
 SPINEBRIEF='With `test.cardSpine` set, the Card Spine text at the end of the card rules takes the place of each test rule in this one.'
-# Prints SPINETEXT with its <core> place filled with the pack's pipelineFiles (", " between) when test.cardSpine lists a
-# file and pipelineFiles lists one; nothing when either is unset or [], or when the rule Skip the Test step is on in the
-# record the card started on (testskipon()). Fails when the pack cannot be read.
+# The pack's areas as `<glob><tab><rule file>` lines, in the pack's order; nothing with no areas. Fails when the pack
+# cannot be read.
+spineareas() {
+  local a
+  packget areas a || return 1
+  [ -n "$a" ] && [ "$a" != null ] || return 0
+  jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<<"$a"
+}
+# Of the `<glob><tab><rule file>` lines on stdin (spineareas()), the globs whose rule file, read from main's checkout as
+# cardrules() reads it, has a line that is exactly `Core: yes` among its first 10 lines, one a line. A glob whose rule
+# file is missing or no plain file is not core. Starts no program, so names() can run it each turn.
+spinemarks() {
+  local g f l ls
+  while IFS=$'\t' read -r g f; do
+    [ -n "$f" ] && [ -f "$MAIN/$f" ] && mapfile -n 10 -t ls 2>/dev/null < "$MAIN/$f" || continue
+    for l in "${ls[@]}"; do [ "$l" != 'Core: yes' ] || { printf '%s\n' "$g"; break; }; done
+  done
+  return 0
+}
+# The core globs of the pack's areas (spinemarks() of spineareas()). Fails when the pack cannot be read.
+spinecore() {
+  local a
+  a=$(spineareas) || return 1
+  [ -z "$a" ] || spinemarks <<<"$a"
+}
+# Prints SPINETEXT with its <core> place filled with the pack's pipelineFiles (", " between) and its <areas> place with
+# the marked globs (spinecore(), ", " between; none when there is none) when test.cardSpine lists a file and
+# pipelineFiles lists one; nothing when either is unset or [], or when the rule Skip the Test step is on in the record
+# the card started on (testskipon()). Fails when the pack cannot be read.
 spinetext() {
-  local sj pf c
+  local sj pf c g
   packget test.cardSpine sj pipelineFiles pf || return 1
   c=$(jq -nr --argjson s "${sj:-null}" --argjson p "${pf:-null}" \
     'if ($s | type) == "array" and ($s | length) > 0 then ($p // []) | if . == [] then empty else join(", ") end else empty end') || return 1
-  [ -z "$c" ] || testskipon || printf '%s' "${SPINETEXT//'<core>'/"$c"}"
+  [ -n "$c" ] && ! testskipon || return 0
+  g=$(spinecore) || return 1
+  g=${g//$'\n'/, } c=${SPINETEXT//'<core>'/"$c"}
+  printf '%s' "${c//'<areas>'/"${g:-none}"}"
 }
 # The bug-card check it names is bugproof() (lib/bugproof.sh). Its skips (test files alone, test files and pages that
 # no test reads: pagesonly(), comments alone in product files: commentsonly()) are the changes with no code a caller
 # can run, so they free a change of both the real-caller check and the failing case.
-SPINETEXT='In this project `test.cardSpine` in `.conveyor/project.json` is set: its Card Spine tests guard the core, and these lines take the place of each rule that asks a changed behaviour for a test. A card that is not a bug and changes no core path needs no new test, and a missing test on it is not a finding. A core path is a file that `pipelineFiles` lists, or a file under one (<core>), or a path that a glob of `areas` in `.conveyor/project.json` maps to an area rule file that says the path keeps core state or an invariant: read that file, whether or not the issue names the path. A change to a core path needs an executable check that runs the changed code through its real caller, and one with none is a finding. A bug card needs one focused regression case, new or existing, in the file that owns the behaviour, that fails on main'"'"'s code for the reason the issue names and passes with the fix; a bug card with none is a finding, a heals batch card too. A change with no code a caller can run, as the bug-card check finds it (a change to test files alone, to test files and pages that no test reads, or to comments alone in product files), needs neither an executable check nor a failing case. Only the follow-up of a finding marked `[cleanup]` needs no test that must fail.'
+SPINETEXT='In this project `test.cardSpine` in `.conveyor/project.json` is set: its Card Spine tests guard the core, and these lines take the place of each rule that asks a changed behaviour for a test. A card that is not a bug and changes no core path needs no new test, and a missing test on it is not a finding. A core path is a file that `pipelineFiles` lists, or a file under one (<core>), or a path that a glob of `areas` in `.conveyor/project.json` maps to an area rule file with a line that is exactly `Core: yes` in its first 10 lines (<areas>), whether or not the issue names the path. A change to a core path needs an executable check that runs the changed code through its real caller, and one with none is a finding. A bug card needs one focused regression case, new or existing, in the file that owns the behaviour, that fails on main'"'"'s code for the reason the issue names and passes with the fix; a bug card with none is a finding, a heals batch card too. A change with no code a caller can run, as the bug-card check finds it (a change to test files alone, to test files and pages that no test reads, or to comments alone in product files), needs neither an executable check nor a failing case. Only the follow-up of a finding marked `[cleanup]` needs no test that must fail.'
 
 # The state line of a Spine that no card runs, the line of a Spine with an empty pipelineFiles (spinetext() gives no
 # Spine text in either state), and the advice for a slow Spine (<n>: its total in seconds), as

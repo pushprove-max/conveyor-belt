@@ -671,6 +671,7 @@
   // Both panels, each that is drawn (only: tests or set, the one panel; a collapsed one when it opens: S.ctxs, ctx.later); then the
   // control focused before (that node if kept, else the one with its action and key, not All for Waits), or the one asked for (S.keep), has the focus again.
   function draw(only) {
+    window.DASH_APP.use('release-scan').nightly(shared.nightlyChip);  // Diff Scan's nightly chip follows this part
     if (S.ctx.picking()) return;  // Show at every project: the page shows the project choice, a reply that came back draws no project over it
     const els = [S.el, S.setEl].filter(Boolean);
     const keep = S.keep || focusedAction(els); S.keep = null;

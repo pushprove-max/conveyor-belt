@@ -17,9 +17,9 @@ when it is not there): written again, even to the same size in the same second, 
   index, not the diff), which give the tracked test files, their text and the test-speed survey; of the pack (left
   out of main's diff), only its test and tests objects, which the parts read, so a change to another key keeps the
   parts; the engine's code and the pack schema; and the tools on PATH that neverwhy() looks for (node, python3).
-- tests: <since> and TZ with /etc/localtime (its 7 days are local days); the test history's start (the control
-  record's testsFrom: its other fields are not read); the sum of the test lines the part reads (lines(): a line the
-  part does not read, such as a card's start, leaves the key as it was); the flaky entries inside the flaky days of
+- tests: <since> and TZ with /etc/localtime (its 7 days are local days); the test history's start and the rule Skip
+  the Test step (the control record's testsFrom and rules.testskip: its other fields are not read); the sum of the
+  test lines the part reads (lines(): a line the part does not read, such as a card's start, leaves the key as it was); the flaky entries inside the flaky days of
   now (flakyAgain counts them from the clock, so an entry that ages out changes the part with no file written); and
   the files flaky.json, slow.json, suiteruns.jsonl, testrules.json and .jsonl, and the test actions' and mutation
   checks' records. testactions/neverloads is not keyed: it holds parse results by each file's content, which main's
@@ -106,7 +106,9 @@ def keys(f, k, ctl, since):
     m = f"head {(git(f, 'rev-parse', '-q', '--verify', 'HEAD') or '').strip()}\nmain {h.hexdigest()}\nnode {f.which('node')}\npython3 {f.which('python3')}\n"
     ls_ = lines(f, k)
     a = os.path.join(f.st, "testactions")
+    rl = ctl.get("rules") if isinstance(ctl, dict) else None
     tests = (f"{m}since {since}\ntz {os.environ.get('TZ', 'unset')}\nfrom {(ctl.get('testsFrom') if isinstance(ctl, dict) else None) or ''}\n"
+             f"skip {(rl.get('testskip') if isinstance(rl, dict) else None) is True}\n"
              f"lines {hashlib.sha256(enc(ls_).encode('utf-8', 'surrogateescape')).hexdigest()}\nflaky {flakynow(f)}\n"
              + stats(["/etc/localtime", *(os.path.join(f.st, n) for n in ("flaky.json", "slow.json", "suiteruns.jsonl", "testrules.json", "testrules.jsonl")),
                       os.path.join(a, "filed.jsonl"), os.path.join(a, "cards.json"), *files(a, "*.json"),
