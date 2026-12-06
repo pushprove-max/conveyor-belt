@@ -693,6 +693,14 @@ also stops for a visible change, it stops only once. That reason then names the 
 covers both. A change that only removes lines from a policy file that the `files` of a `ratchet: false` command
 match makes a rule stricter, so it does not stop.
 
+A policy file that the card's issue names needs no yes. The issue names it when its body gives the file's path from
+the repository root as a whole word, outside a fenced code block. For a split part or a review follow-up, the body of
+the issue it comes from counts too, as you released it. The pack's `lint` field counts as named when one body
+names both `.conveyor/project.json` and the word `lint`. The card then goes on in each round, also when a fix round changes the
+file again, and its log gets the line `lint policy: called for by the issue: <files>`. If the change also holds a
+policy file that the issue does not name, the card stops, and the reason names only that file. A card with no issue,
+such as a main-red fix card, stops as before.
+
 To approve, add a `Visible change approved:` line to the issue, as for a visible change. The next turn of the loop
 then gives the card back. Its next card lands the kept patch with no build and no review, unless your yes gives a
 condition (below). A retry with no new
