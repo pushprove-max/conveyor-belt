@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# The shell function-length reader of the lint check, used only for lint (the coverage reader FUNCS in
-# test-changed.sh is another reader). Its test is lint-funcs.test.sh.
+# The shell function-length reader of the lint check, used only for lint (FUNCS, .conveyor/funcs.awk, which
+# .conveyor/where.sh reads, is another reader).
 # Usage: lint-funcs.sh [--max <lines>] [--exempt <file>] [--list] <file>...
 # For each <file>, a path from the tree's top:
 # 1. bash -n reads the whole file. A file that does not parse is one finding

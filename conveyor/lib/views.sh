@@ -467,7 +467,7 @@ HEALTHLINE='select(. != "") | fromjson | {card, issue, step, of, time, result, f
 # give-back (a reopened or approved issue, a sign-in back, the Board's Hold, a Foreman's command, an answer auto decide
 # may have given) records no owner, so it is no reset. A card of the issue blocked now with such a line came after
 # that retry, so review-retry has already given the issue back once: its block goes to the owner (needsask()), or is
-# landed while auto is on (below), and is not given back (health's reviewRetried, and `retry` itself refuses it under the lock: again(), commands/retry.sh).
+# landed while auto is on (below), and is not given back (health's reviewRetried, and `retry` itself refuses it under the lock: retryagain(), commands/retry.sh).
 # While auto is on (full), such a block is landed instead (needsland(), lib/needsask.sh: a retry by review-land, as
 # retriedBy): reviewlanded($n; $lines) is true once that retry gave back a card of issue $n after review-retry's, and
 # the engine lands the issue that way once (a later review block goes to the owner). landable($r; $rb): a blocked line
@@ -493,7 +493,7 @@ REVIEWAGAIN="$HELDIN"'def retrylines($old): [.[], $old[] | select(.step | IN("bl
 # reason starts with YES or LINTYES, yesforms(), lib/records.sh): status 1 when not, 2 when its records cannot be read
 # or the two forms are not set (an empty form starts every reason).
 # Asked under the records' lock by yesgate() (lib/needsask.sh), before the approval line is written, and by retry's
-# again() (commands/retry.sh) before the approval's retry (CONVEYOR_RETRYYES), as the line's write lets the lock go
+# retryagain() (commands/retry.sh) before the approval's retry (CONVEYOR_RETRYYES), as the line's write lets the lock go
 # when gh ends and a `shut` can take it before the retry does.
 yeswaits() { # <card>
   local l

@@ -76,8 +76,9 @@ suiterec() { # <worktree> <full | release> <commit> [<wall seconds>] [<yield sec
 # Its test line's part: {timed: <worktree>.timed} when the run timed a test file the change adds or modifies,
 # {times: <worktree>.cpus, clocks: <worktree>.clocks} when it timed any file (times is {} when each was timed by the
 # clock only), and carriedrec()'s part, its partial list the one slowtests() saved (<worktree>.partial), else {}.
+# A jq stopped at a missing file leaves carriedrec() a closed pipe: with SIGPIPE ignored, its write error goes nowhere.
 slowrec() { # <worktree>
-  jq -cn --slurpfile t "$1.timed" --slurpfile c "$1.cpus" --slurpfile k "$1.clocks" --slurpfile o <(carriedrec "$1" "$1.partial") '(if $t[0] | length > 0 then {timed: $t[0]} else {} end)
+  jq -cn --slurpfile t "$1.timed" --slurpfile c "$1.cpus" --slurpfile k "$1.clocks" --slurpfile o <(carriedrec "$1" "$1.partial" 2>/dev/null) '(if $t[0] | length > 0 then {timed: $t[0]} else {} end)
     + (if ($c[0] | length > 0) or ($k[0] | length > 0) then {times: $c[0], clocks: $k[0]} else {} end)
     + $o[0]' 2>/dev/null || echo '{}'
 }

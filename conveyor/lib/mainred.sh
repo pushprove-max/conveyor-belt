@@ -578,14 +578,13 @@ landingof() { # <sha> <card> <issue> <test file>
     --rawfile rd <(awk -F'\t' -v f="$4" '$3 == f { l = $0 } END { $0 = l; for (i = 4; i <= NF; i++) print $i }' "${TESTCACHE:-/dev/null}" 2>/dev/null) --rawfile ar <(maplinked "$4" "$1" . 2>/dev/null) '[($rd, $ar) | [splits("\n") | select(. != "")]] as [$rd, $ar] | ($f | test("^conveyor/tests/[^/]+\\.test\\.sh$")) as $eng | (($f | capture("^(?<d>[^/]+/)").d) // null) as $d
     | [inputs | select(. != "" and . != $f and ((test("\\.[Mm][Dd]$") | not) or IN($rd[]; .)) and (($eng and test("\\.[Mm][Dd]$|^hooks/|^\\.claude/dashboard/|^\\.claude/scripts/__tests__/")) | not))] as $ch | [$ch[] | select(IN($rd[], $ar[]; .))] as $p | [$ch[] | select($d != null and startswith($d))] as $a | {sha: $s, card: $c, issue: ($n | tonumber? // $n), links: (if $p != [] then $p elif $a != [] then $a else $ch end | map({key: ., value: [$f]}) | from_entries)}'
 }
-# A main-red fix card (card()) stages the links its entry's cases found (mainred(): links) into
-# .conveyor/test-links.json, {"<changed file>": ["<test file>", ...]}, beside the links already there, so they land
-# with its fix and every later card's test selection (.conveyor/test-changed.sh) reads them. STAGEDLINKS[<worktree>] keeps,
-# in the engine's own process (no file a session could replace), the links it staged there: one staged before is not
-# staged again (card.sh redbrief() calls this before each step), so a session's edit that takes it out stays, and
-# linksonly() reads that edit as the session's own.
+# A main-red fix card (card()) stages its entry's links (mainred(): links) into .conveyor/test-links.json, beside the
+# links there, to land with its fix; with a Card Spine (test.cardSpine) none, as no link adds a file to a card's list.
+# STAGEDLINKS[<worktree>] keeps the links it staged, in the engine's process (no file a session can replace): none is
+# staged twice (redbrief() calls this each step): a session's edit that takes one out stays, linksonly() reads it so.
 testlinks() { # <card> <worktree>
   local add new f=$2/.conveyor/test-links.json old d
+  ! spineon || return 0
   declare -gA STAGEDLINKS; d=${STAGEDLINKS[$2]:-null}
   # The link maps go in by file, not as arguments: one argument over 128 KiB fails to start jq on Linux.
   add=$(jq -c --arg c "$1" --slurpfile d <(printf '%s' "$d") '$d[0] as $d | reduce (.reds[]? | select(.card == $c) | .cases[] | .links // {} | to_entries[]) as $e ({}; .[$e.key] += $e.value)

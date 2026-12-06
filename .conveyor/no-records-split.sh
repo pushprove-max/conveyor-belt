@@ -10,7 +10,7 @@
 # trailing backslash, |, || or && or an open single quote joins (after a |, || or &&, blank lines and whole-line comments
 # join too, as in bash); a whole-line comment is not read. With no file, it
 # reads every shell file under conveyor/ that is not a test (conveyor/tests/, *.test.sh) or state (conveyor/state/).
-# The project's checks run it (.conveyor/test-changed.sh). no-records-split.test.sh is its own test.
+# The project's checks run it (.conveyor/checks.sh).
 set -u
 cd "$(dirname "$0")/.." || exit 1
 if [ $# -gt 0 ]; then files=("$@")

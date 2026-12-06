@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# FUNCS (read by .conveyor/test-changed.sh: covof, callersof, --funcs for coverage.sh; and by .conveyor/where.sh) reads
-# a bash file as its functions and the rest, less strictly than test-changed.sh's CASES: a function starts at a line at
+# FUNCS (read by .conveyor/where.sh) reads
+# a bash file as its functions and the rest: a function starts at a line at
 # the left `<name>() {` or `<name>() (` (or `function <name>() ...`), and ends on that line when it closes there, else
 # at the next line that starts with the `}` or `)` that closes it, past the heredocs it starts (a heredoc starts at
 # `<<<word>` on a line that is not a comment, its word not starting with `-`: `<<123` in a comment and `<<-?` in a

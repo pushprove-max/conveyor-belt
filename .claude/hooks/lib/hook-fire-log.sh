@@ -63,8 +63,6 @@
 # in 16 deletes day files past 8 days, so the log always holds the last week.
 # CONVEYOR_HOOK_FIRE_LOG names one exact file instead, for the self-tests, and
 # nothing beside it is ever deleted.
-#
-# Self-test: bash .claude/hooks/__tests__/hook-fire-log.test.sh
 
 hook_fire_log_arm() {
   # Metadata precedes tool_input in every payload, so the head is enough for

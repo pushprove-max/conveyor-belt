@@ -435,7 +435,7 @@ partamendon() { # <card id> <items json>, under the record's lock (partamend())
     echo "conveyor: the amend line of card $1 is in the card records, but its entry could not be written, so its body keeps the old Done-when items: amend it again" >&2; return 1; }
   echo "conveyor: split part $e of #$sn has $(jq length <<<"$2") new Done-when items in place of $(jq '.old | length' <<<"$old"); the amend line of card $sc keeps the old ones. Its next card is built against the new ones: \`conveyor.sh retry $1 --fresh\` gives a blocked or shut part back without its kept work"
 }
-# Under the lock (again(), commands/retry.sh): `retry <issue>` of the umbrella of a split into cards with no GitHub
+# Under the lock (retryagain(), commands/retry.sh): `retry <issue>` of the umbrella of a split into cards with no GitHub
 # issue (the newest split line of <issue> names its cards, and no card of <issue> was picked after it) gives back each
 # slice that did not land: one whose card is blocked or was shut (a closed line with a shut reason), and one with no
 # card and no entry in TACARDS (lost: retry() puts its entry back from the split line, partrestore()). Each is given

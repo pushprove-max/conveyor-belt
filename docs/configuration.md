@@ -568,7 +568,8 @@ When the setting lists a file, the Test step of each card runs these files and n
 
 This is the same for a card's own run and a run after a session changed the card. The test map, the links in
 `.conveyor/test-links.json`, the last passes and `test.changed` do not add a file to the list. They also do not
-remove a Spine file from it. The list's reasons show `spine` for each Spine file.
+remove a Spine file from it. The list's reasons show `spine` for each Spine file. A "Main is red" fix card does not
+add links to `.conveyor/test-links.json`.
 
 Each path is from the repository root, and it must be a test file that the repository tracks. When a path is missing,
 is not tracked, or is not a test file by your test patterns, the card stops at its Test step. The reason names the
@@ -1443,7 +1444,9 @@ The map stays current in these ways:
 To turn the map off, set `test.map` to `off` in the pack. Cards then find their tests by name. To use a map that your
 project keeps, set `test.map` to its path from the root of the repository. Conveyor reads it in each card's worktree
 and does not make it again. The file can be a JSON object (`{"<source file>": ["<test file>", ...]}`) or lines of
-areas in the form of this project's `.conveyor/engine-areas.json`. A test file named without a folder is the tracked
+areas, one JSON object on each line: `{"area": "<name>", "file": "<source file>"}`, `{"area": "<name>", "test":
+"<test file>"}`, `{"area": "<name>", "tests": "all"}`, `{"area": "<name>", "why": "<text>"}` or `{"outside":
+"<path>"}`. A test file named without a folder is the tracked
 test file of that name. A card does not run the whole suite for the files of an area whose tests are `"all"`. A card
 that changes this map runs the tests of each source file whose tests the change changes: the tests that the map gave
 the file before and the tests that it gives the file now.

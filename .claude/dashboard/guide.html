@@ -534,7 +534,7 @@ footer {
     <h3>Built-in language support</h3>
     <p>Conveyor works with any repository whose tests run from the shell. It also includes built-in single-file test runners and coverage-based test maps.</p>
     <p>When <code>.conveyor/project.json</code> sets no <code>test.fileCommand</code>, Conveyor runs each test file with its built-in runner for JavaScript and TypeScript (<code>node --test</code>, Vitest, Jest, <code>bun test</code>), Python (<code>pytest</code>), Go (<code>go test</code>), Rust (<code>cargo test</code>), Ruby (<code>rspec</code>), Java, Kotlin and Groovy (Gradle or Maven through <code>gradlew</code> or <code>mvnw</code>), C# (<code>dotnet test</code>), Swift (<code>swift test</code>), PHP (PHPUnit), Elixir (<code>mix test</code>), Dart and Flutter (<code>flutter test</code> or <code>dart test</code>), and C and C++ (CTest in a CMake <code>build/</code> folder).</p>
-    <p>Built-in coverage test maps support Node (V8 coverage), Python (<code>coverage.py</code>), Go (<code>go test -coverprofile</code>), Rust (<code>cargo llvm-cov</code>) and Ruby (SimpleCov). Other languages can use a custom <code>test.map</code> file (JSON or area lines like <code>.conveyor/engine-areas.json</code>), <code>.conveyor/test-links.json</code>, or file-name matching.</p>
+    <p>Built-in coverage test maps support Node (V8 coverage), Python (<code>coverage.py</code>), Go (<code>go test -coverprofile</code>), Rust (<code>cargo llvm-cov</code>) and Ruby (SimpleCov). Other languages can use a custom <code>test.map</code> file (JSON or lines of areas), <code>.conveyor/test-links.json</code>, or file-name matching.</p>
 
     <h2 id="setup">Setup and services</h2>
 

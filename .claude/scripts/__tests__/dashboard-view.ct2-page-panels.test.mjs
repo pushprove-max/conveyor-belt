@@ -7,7 +7,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { VIEW, read, css, LIST, TAB, family, titleOf, state, deliver, full, cases, caseNames, moreText, act, key, next } from './dashboard-view.helpers.mjs';
 import { v2, shown, $, panelState, PANEL_STATES, PANEL_DRAWN } from './dashboard-view.ct2-helpers.mjs';
 
@@ -244,24 +243,14 @@ test('v2 page: a test file run with CONVEYOR_TEST_LINES succeeds and writes the 
 });
 
 // ---- each panel: data, empty, failed to load; the second half is in dashboard-view.ct2-page-states ----
-// One `test(` line a case: .conveyor/test-changed.sh counts a file's cases by those lines, so a case registered in a
-// loop or a helper is left out of the Board's test progress and failure counts.
+// One `test(` line a case: this case reads each panel's state cases from those lines of the two files' text.
 test('v2 page: every panel of the list has its four state cases, each on its own test line, in ct2-page-panels or ct2-page-states', async () => {
   const named = new Map();
   const ran = [];
-  // test-changed.sh's own filecases(), run on each file: it must count every case the file registers. It is the host
-  // project's runner (.conveyor/), which an install of the release set does not hold: counted only
-  // where it is (issue 769).
-  const counter = fileURLToPath(new URL('../../../.conveyor/test-changed.sh', import.meta.url));
-  const counts = fs.existsSync(counter);
   for (const f of ['dashboard-view.ct2-page-panels.test.mjs', 'dashboard-view.ct2-page-states.test.mjs']) {
     const file = new URL(f, import.meta.url);
     const names = await caseNames(file.href);
     ran.push(...names);
-    if (counts) {
-      const counted = execFileSync('bash', ['-c', 'eval "$(grep "^filecases()" "$1")"; filecases "$2"', '_', counter, fileURLToPath(file)], { encoding: 'utf8' });
-      assert.equal(Number(counted), names.length, `${f}: test-changed.sh counts each of its ${names.length} cases`);
-    }
     const src = fs.readFileSync(file, 'utf8');
     for (const [, id, says, key, arg, drawn] of src.matchAll(/^test\('([a-z0-9]+): ([a-z ]+)', \(\) => assert\.equal\(panelState\.([a-z]+)\('([a-z0-9]+)'\), '([a-z]+)'\)\);$/gm)) {
       assert.equal(PANEL_STATES[key], says, `${f}: "${id}: ${says}" runs the ${key} case`);

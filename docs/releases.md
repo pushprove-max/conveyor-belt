@@ -169,21 +169,16 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    gives the box back, and the map comes back to this machine. `conveyor.sh release-run stop` while the command runs
    stops the command, there too, and the suite's result stays. The command writes the coverage map, the file that `file` names. Conveyor keeps the
    map for step 6. When the command fails, the output shows the end of its output, and Conveyor keeps the map that it
-   wrote. In this repository the command is
-   `.conveyor/coverage.sh`, and the map is `.conveyor/coverage.jsonl`.
+   wrote.
 
    When the last release tag holds a map, the command gets the commit of that tag. It also gets the test results
-   cache of this machine, which lists the files that each test file read. On a box over ssh or a devbox, Conveyor
-   sends the cache to the box first, but only when the cache is a readable file that is not empty. When the cache is
-   missing, empty or not readable, Conveyor sends nothing and writes no line about it in the release log. The command
-   on the box then gets no cache, and the output of `.conveyor/coverage.sh` says that no inputs record is given. When
-   the send fails, the release log says so, and the command gets no cache. `.conveyor/coverage.sh` then traces again only the
-   tests that a change since that map can
-   affect, and keeps the other rows of that map. A test runs again when it is new, when a function it ran changed,
-   when its test file changed, or when it read a changed file that the map does not trace. A test that the cache
-   lists no files for also runs again. With no cache, each test runs again. The command makes the
-   whole map when no release tag holds a map, and on each 5th release, counted by the release tags. The output says
-   which form runs. You can run the same form by hand: `bash .conveyor/coverage.sh --since <commit> [--inputs <file>]`.
+   cache of this machine, which lists the files that each test file read. On a box over ssh or a devbox, Conveyor sends the cache to the box first, but only when the cache
+   is a readable file that is not empty. When the cache is missing, empty or not readable, Conveyor sends nothing and
+   writes no line about it in the release log, and the command on the box gets no cache. When the send fails, the
+   release log says so, and the command gets no cache. With the two values, the command can trace again only the
+   tests that a change since that map can affect, and keep the other rows of that map. The command gets neither
+   value, and makes the whole map, when no release tag holds a map, and on each 5th release, counted by the release
+   tags. A command that reads neither value makes the whole map each time.
 5. Ask the owner for a yes in chat. After the yes, run `conveyor.sh release <version>` in the main checkout, on `main`.
    It stops, and changes nothing, when one of these is true:
    - the version is not higher than the newest tag, or its tag exists,

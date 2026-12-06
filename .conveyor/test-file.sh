@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# This project's runner of one test file (the pack's test.fileCommand, .conveyor/project.json): `bash
+# .conveyor/test-file.sh <file>` runs that file alone, in the checkout, with the runner of its kind:
+#   conveyor/tests/<name>.test.sh  bash <file>: an engine case file, the cases named in CONVEYOR_SHELL_TEST_CASE; with
+#                                  only cases named that it does not have, its start-up alone (no case)
+#   *.mjs                          node --max-old-space-size=4096 --test <file>, each case named matched whole
+#                                  (--test-name-pattern) and each case kept off skipped (--test-skip-pattern)
+#   *.py                           python3 <file> (unittest.main()), each case named matched as the last part of its
+#                                  test id (-k '*.<case>'); the cases kept off still run
+#   *.sh                           bash <file>, the cases named in CONVEYOR_SHELL_TEST_CASE (a file that reads it, as
+#                                  its `SEL=${CONVEYOR_SHELL_TEST_CASE:-...}` line does, runs those; any other runs whole)
+# The cases named: of the run's list (CONVEYOR_TEST_RERUN), the `fail<TAB><file><TAB><case>` lines of the file, unless
+# a `fail` line names the file with no case; else the `<file><TAB><case>` lines of CONVEYOR_TEST_CASES (the cases a
+# card's change adds or changes); else none, and the file runs every case. A case an `off<TAB><file><TAB><case>` line
+# of the list names (one the loop keeps off as flaky) does not run in an engine case file or a node file, and a file
+# an `off` line names with no case does not run at all. A path that is no file, a runner of the whole suite and a file
+# of another kind run nothing (exit 2).
+set -u
+[ $# -gt 0 ] || { echo "test-file: no test file given" >&2; exit 2; }
+f=${!#}; f=${f#./}
+cd "$(dirname "$0")/.." || exit 2
+# shellcheck source=.conveyor/test-share.sh
+. .conveyor/test-share.sh || { echo "test-file: .conveyor/test-share.sh could not be read; nothing run" >&2; exit 2; }
+[ -n "$f" ] && [ -f "$f" ] || { echo "test-file: no such test file: '$f'" >&2; exit 2; }
+case $f in conveyor/conveyor.test.sh | .conveyor/test-full.sh) echo "test-file: $f is a runner of the whole suite, not a test file: not run" >&2; exit 2 ;; esac
+RERUN=${CONVEYOR_TEST_RERUN:-} CASES=${CONVEYOR_TEST_CASES:-}
+unset CONVEYOR_TEST_RERUN CONVEYOR_TEST_CASES CONVEYOR_SHELL_TEST_CASE
+list=''; [ ! -f "$RERUN" ] || list=$(<"$RERUN")
+# The cases the <kind> lines of the list name of the file, one a line; `-` for a line that names the file with no case.
+of() { # <kind>
+  awk -F'\t' -v k="$1" -v f="$f" '$1 == k && $2 == f { print ($3 == "" ? "-" : $3) }' <<<"$list"
+}
+! of off | grep -qx -- - || { echo "test-file: the run's list keeps $f off: not run"; exit 0; }
+mapfile -t off < <(of off)
+want=$(of fail)
+if grep -qx -- - <<<"$want"; then want=''
+elif [ -z "$want" ]; then want=$(awk -F'\t' -v f="$f" '$1 == f && $2 != "" { print $2 }' <<<"$CASES"); fi
+mapfile -t want < <(grep . <<<"$want" | LC_ALL=C sort -u)
+case $f in
+  conveyor/tests/*.test.sh)
+    if [ ${#want[@]} != 0 ]; then
+      # A case named that the file does not have (the split check's conveyor-no-case, conveyor/lib/speedproof.sh) is
+      # left out; with none left, the runner runs no case (a case list of one space): the file's start-up alone.
+      mapfile -t want < <(printf '%s\n' "${want[@]}" | grep -xF -f <(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$f"))
+      [ ${#want[@]} != 0 ] || want=(' ')
+    fi
+    if [ ${#off[@]} != 0 ] && [ "${want[*]}" != ' ' ]; then
+      # With cases kept off and none named: every case of the file but those.
+      [ ${#want[@]} != 0 ] || mapfile -t want < <(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$f")
+      mapfile -t want < <(printf '%s\n' "${want[@]}" | grep -vxF -f <(printf '%s\n' "${off[@]}"))
+      [ ${#want[@]} != 0 ] || { echo "test-file: the run's list keeps off each case of $f it would run: none run"; exit 0; }
+    fi
+    [ ${#want[@]} = 0 ] || export CONVEYOR_SHELL_TEST_CASE="${want[*]}"
+    cmd=(bash "$f") ;;
+  *.mjs)
+    args=()
+    for c in "${want[@]}"; do args+=("--test-name-pattern=$(casepat "$c")"); done
+    for c in "${off[@]}"; do args+=("--test-skip-pattern=$(casepat "$c")"); done
+    cmd=(node --max-old-space-size=4096 --test "${args[@]}" "$f") ;;
+  *.py)
+    args=()
+    for c in "${want[@]}"; do args+=(-k "*.$c"); done
+    cmd=(python3 "$f" "${args[@]}") ;;
+  *.sh)
+    if [ ${#want[@]} != 0 ]; then CONVEYOR_SHELL_TEST_CASE=$(IFS=,; echo "${want[*]}"); export CONVEYOR_SHELL_TEST_CASE; fi
+    cmd=(bash "$f") ;;
+  *) echo "test-file: $f is no test file this runner knows (.sh, .mjs or .py)" >&2; exit 2 ;;
+esac
+# The file runs with its share of the temp space and a TMPDIR of its own, removed when it ends, as the full suite runs
+# each file (share_run, .conveyor/test-share.sh): it waits for room for its share, or does not start, with the reason;
+# one that writes past its share fails alone.
+tmp=$(mktemp -d "$(share_tmpbase)/test-file.XXXXXXXXXX") || { echo "test-file: its temp folder could not be made; $f not run" >&2; exit 2; }
+trap 'chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
+share_init "$tmp" > "$tmp/why" || { echo "test-file: $(cat "$tmp/why"); $f not run" >&2; exit 2; }
+share_run "test-file: $f" "$tmp/f" "${cmd[@]}"

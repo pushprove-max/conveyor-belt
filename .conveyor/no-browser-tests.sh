@@ -10,8 +10,7 @@
 # A test file (under conveyor/tests/ or a __tests__ folder, or named *.test.*) that runs the shots command (`conveyor.sh
 # shots`, `loop shots`, `"$X" shots`, with any quotes, or commands/shots.sh sourced) starts the host's browser through it, so it is refused too, but
 # the command's own test, conveyor/tests/shotscmd.test.sh, whose cases stub the browser.
-# test-changed.sh runs it on every test run (in one-file mode in a test step, once a tree); no-browser-tests.test.sh
-# is its own test.
+# The project's checks (.conveyor/checks.sh) run it.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 pat='playwright|puppeteer|chrome-headless|headless[-_ ]?(chrome|chromium|shell)|--headless|CONVEYOR_BROWSER|chromium\.launch'

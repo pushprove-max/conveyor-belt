@@ -6,8 +6,6 @@
 # board_open opens at most once per Claude Code process: a resume, clear or compact, or a claim after them, would stack
 # another tab. Card sessions never get here: they run with --setting-sources "" and the engine's card settings,
 # which carry no plugin hook.
-#
-# Self-test: bash .claude/hooks/__tests__/board-open.test.sh
 set -uo pipefail
 
 INPUT=$(cat)

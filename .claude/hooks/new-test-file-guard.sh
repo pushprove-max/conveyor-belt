@@ -52,8 +52,6 @@
 # hooks. This one is not screening content: it asks whether a file is being
 # CREATED, which only a Write states, and an Edit or MultiEdit never does. It
 # reads tool_input itself for that reason, and lets every other shape through.
-#
-# Self-test: bash .claude/hooks/__tests__/new-test-file-guard.test.sh
 set -u
 INPUT=$(cat)
 . "${BASH_SOURCE[0]%/*}/lib/hook-fire-log.sh" 2>/dev/null && hook_fire_log_arm "$INPUT"

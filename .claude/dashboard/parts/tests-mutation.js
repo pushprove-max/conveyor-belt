@@ -450,7 +450,7 @@
         ...(split ? ['', `The judge's newest verdict is split${why ? `: ${why}` : '.'}`] : [])], [],
       ['- Each case of the file is in exactly one of the new test files, unchanged.',
         '- Each new test file is under 600 lines.',
-        '- .conveyor/engine-areas.json and the test map name the new test files.']);
+        '- The test map names the new test files.']);
     return { ...d, verdict: split ? 'split' : null };
   }
   const SPLIT_RUNNER_WHY = 'It runs other test files: split one of those, not the runner.';

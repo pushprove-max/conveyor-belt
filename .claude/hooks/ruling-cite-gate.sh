@@ -12,7 +12,6 @@
 # a symlink, is out of scope: it checks agents' own writes and is not a security boundary.
 #
 # ruling-cite-gate.sh --id <id> runs the same log check on one id, exit 0 or 1.
-# Self-test: bash .claude/hooks/__tests__/ruling-cite-gate.test.sh
 . "${BASH_SOURCE[0]%/*}/lib/rulings.sh"
 # ruling_id_ok <id>: a row with this id is in the log and is not void. jq, not a string match: a row voided by hand may
 # be written with spaces.

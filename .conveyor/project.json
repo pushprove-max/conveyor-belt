@@ -30,18 +30,10 @@
         "hooks/": "area:hooks",
         ".conveyor/lint-funcs.awk": "area:linter",
         ".conveyor/lint-prefix.sh": "area:linter",
-        ".conveyor/lint-prefix.test.sh": "area:linter",
         ".conveyor/lint-poll.sh": "area:linter",
-        ".conveyor/lint-poll.test.sh": "area:linter",
         ".conveyor/lint-funcs.sh": "area:linter",
-        ".conveyor/lint-funcs.test.sh": "area:linter",
         ".conveyor/lint-js.sh": "area:linter",
-        ".conveyor/lint-js.test.sh": "area:linter",
-        ".conveyor/lint-policy.test.sh": "area:linter",
-        ".conveyor/lint-ruff.test.sh": "area:linter",
-        ".conveyor/lint-ty.test.sh": "area:linter",
         ".conveyor/lint-shell.sh": "area:linter",
-        ".conveyor/lint-shell.test.sh": "area:linter",
         ".conveyor/": "area:pack",
         "docs/": "area:docs",
         "README.md": "area:docs"
@@ -55,9 +47,9 @@
   "pipelineFiles": [
     "conveyor/conveyor.sh",
     "conveyor/lib/",
-    ".conveyor/test-changed.sh",
+    ".conveyor/checks.sh",
+    ".conveyor/test-file.sh",
     ".conveyor/funcs.awk",
-    ".conveyor/engine-areas.json",
     ".conveyor/project.json",
     ".gitattributes",
     ".conveyor/test-full.sh",
@@ -70,7 +62,6 @@
     "conveyor/tests/stubs/",
     ".conveyor/test-share.sh",
     "conveyor/tests/helpers/agy.sh",
-    "conveyor/tests/helpers/batchreuse.sh",
     "conveyor/tests/helpers/branch.sh",
     "conveyor/tests/helpers/ctlrec.sh",
     "conveyor/tests/helpers/engine.sh",
@@ -121,12 +112,8 @@
     "conveyor/tests/testowners.test.sh",
     "conveyor/tools/reporters/conveyor_pytest_worker.test.py"
   ],
-  "coverageMap": {
-    "command": "bash .conveyor/coverage.sh",
-    "file": ".conveyor/coverage.jsonl"
-  },
   "test": {
-    "command": "bash .conveyor/test-changed.sh",
+    "command": "bash .conveyor/test-full.sh",
     "shellAccel": true,
     "control": [
       "conveyor/lib/portable.test.sh"
@@ -137,24 +124,14 @@
     "wholeCommands": [
       "conveyor/conveyor.test.sh"
     ],
-    "changed": ".conveyor/test-changed.sh",
     "list": "none",
-    "fileCommand": "bash .conveyor/test-changed.sh --file",
-    "checkCommand": "bash .conveyor/test-changed.sh --checks",
-    "map": ".conveyor/engine-areas.json",
+    "fileCommand": "bash .conveyor/test-file.sh",
+    "checkCommand": "bash .conveyor/checks.sh",
+    "map": "off",
     "slowIssues": false,
     "files": {
       "conveyor/conveyor.test.sh": {
         "wholeOnly": true
-      },
-      "conveyor/tests/perfhost.test.sh": {
-        "noCache": true
-      },
-      "conveyor/tests/willcheck.test.sh": {
-        "noCache": true
-      },
-      ".claude/hooks/__tests__/bash-guardrails-longcmd.test.sh": {
-        "noCache": true
       }
     },
     "cardFiles": 5,
@@ -333,9 +310,7 @@
         "files": [
           "*.test.sh",
           ".claude/hooks/__tests__/*.sh",
-          ".claude/scripts/__tests__/*.sh",
-          ":(exclude).conveyor/lint-poll.test.sh",
-          ":(exclude).conveyor/test-lint.test.sh"
+          ".claude/scripts/__tests__/*.sh"
         ],
         "triggers": [
           ".conveyor/lint-poll.sh"

@@ -1,9 +1,5 @@
-# The engine area map is one fact a line (.conveyor/test-changed.sh): two changes that each add a line to it merge
-# keeping both sides, with no conflict.
-/.conveyor/engine-areas.json merge=union
 # Test files merge as text: a union merge of two changes to one test file keeps both sides' lines with no conflict, so
 # it can leave a doubled or broken case that no one saw.
 *.test.sh merge=text
 *.test.py merge=text
 *.test.mjs merge=text
-# Not the coverage map (.conveyor/coverage.sh writes it whole): its units are numbered, and two maps' numbers differ.

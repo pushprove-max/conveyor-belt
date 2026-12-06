@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# timeout: 60
+# timeout: 180
+# (its last case runs every unit file, about 60 s alone: 60 s timed it out under a loaded Test step)
 # The unit runner, unit.sh (issue 1620): it runs the unit cases of a changed engine file with none of the engine
-# cases' setup, from a folder that is no git repository, in under a second. That a broken function fails its case,
-# named, is .conveyor/test-changed-unit.test.sh's check, through the checks that run this runner.
+# cases' setup, from a folder that is no git repository, in under a second.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT

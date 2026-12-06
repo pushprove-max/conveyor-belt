@@ -13,8 +13,8 @@
 # Usage: unit.sh [<changed file>...]: with no file, every unit file; else the unit files that name a changed file (a
 # Python one: its module) and each changed unit file, and every unit file when this runner changed. A changed file no
 # unit file names selects none. Each shell case runs in a subshell of its own. Prints `FAIL <unit file> <case>: <why>`
-# for each failed case and one summary line when a case ran; exit 1 when a case failed. test-changed.sh's checks run
-# it first, on the change's files.
+# for each failed case and one summary line when a case ran; exit 1 when a case failed. The project's checks
+# (.conveyor/checks.sh) run it first, on the change's files.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SRC=${HERE%/unit}

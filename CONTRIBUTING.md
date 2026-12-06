@@ -25,12 +25,11 @@ as the commit's author. To sign off commits you made already, run `git rebase --
 - Every source file the project writes (shell, Python, JavaScript, TypeScript, CSS, HTML and the YAML under
   `.github/`) starts with `SPDX-License-Identifier: Apache-2.0` in that language's comment form, after the shebang
   or the HTML doctype where there is one. Vendored files keep their own license. The checks of each card
-  (`bash .conveyor/test-changed.sh --checks`) fail, naming the file, on a source file the change adds or changes
+  (`bash .conveyor/checks.sh`) fail, naming the file, on a source file the change adds or changes
   without it.
 - The smallest change that fully solves the issue; no feature flags, no compatibility code for old data.
 - shellcheck is the linter of the shell files: the pack's `lint` field runs `.conveyor/lint-shell.sh` on each changed
-  `.sh` file, and `bash .conveyor/test-changed.sh` fails on a warning on a line the change added or changed. A file
-  with no `#!` line is read as bash.
+  `.sh` file, and a warning is a finding. A file with no `#!` line is read as bash.
 - `.conveyor/lint-funcs.sh` is the function-length linter of the shell files: a shell function can have at most 100
   lines. A shell, Python, JavaScript or TypeScript file can have at most 800 lines (the pack's size entry; the files
   under `.claude/dashboard/vendor` are not counted). The pack's `lint` field runs both checks, and every finding of
@@ -84,12 +83,12 @@ A test says why the behaviour matters and fails when it breaks; an existing test
   Release-Tier file that owns the behaviour, not a Spine file and not a new file. Each Spine file and the shared
   helpers and fixtures the Spine loads are in `pipelineFiles`, so a change to them needs the owner's approval.
 
-- The test lint (`.conveyor/test-lint.sh`, part of every `bash .conveyor/test-changed.sh` run) fails a test that
+- The test lint (`.conveyor/test-lint.sh`, part of every `bash .conveyor/checks.sh` run) fails a test that
   sleeps a set time and then checks, and a full-loop run (`loop run`, `loop serve`, `conveyor.sh run` or
   `conveyor.sh serve`) on a line the change added or changed with no `# loop: <why>` comment on that line or the line
   above. The comment says what only a whole loop run shows. A line the change did not touch is not checked.
 - A test waits for a file or a process with `wait_until` (`conveyor/tests/wait.sh`), and a script that an engine
-  case writes waits with `wait_poll` (the text that `wait_fn` prints, `conveyor/tests/wait.test.sh`). Each has a
+  case writes waits with `wait_poll` (the text that `wait_fn` prints, `conveyor/tests/helpers/wait.sh`). Each has a
   ceiling and says what it waited for. The pack's `lint` field runs `.conveyor/lint-poll.sh` on the test files: a
   loop that waits for a file or for a command with only a pause (`until [ -e <file> ]; do sleep 0.1; done`,
   `while [ -e <file> ]; do sleep 0.1; done`, `until mkdir <lock>; do sleep 0.1; done`) has no ceiling and is a
@@ -100,8 +99,7 @@ A test says why the behaviour matters and fails when it breaks; an existing test
   them runs no ty. Its config, `ty.toml`, keeps ty's default rules, makes a warning a finding too, and resolves
   `pylib` from `conveyor/`, as `conveyor/unit/unit.sh` does. ty is a tool of the build machine (`uv tool install ty`),
   not a dependency of the engine: `conveyor/pylib/` uses Python's standard library alone. With no ty on `PATH`, the
-  command is skipped as `missing ty`. A change to `ty.toml` is lint policy. `bash .conveyor/lint-ty.test.sh` tests the
-  command.
+  command is skipped as `missing ty`. A change to `ty.toml` is lint policy.
 - A Board change keeps the Board's rules (counts, eligibility, order, prices, labels, guards, what a state means) in
   functions that take data and return data, with no page, and tests them with plain unit tests in
   `.claude/scripts/__tests__/dashboard-logic.<area>.test.mjs`. A jsdom test checks only a behaviour of the page itself:
@@ -116,42 +114,25 @@ A test says why the behaviour matters and fails when it breaks; an existing test
   `opencode` or `gh` (with `>`, `>>`, `tee`, `cp`, `mv` or `install`) with no such comment. A file the shared stub
   reads, such as `$STUB/build`, is not a stub.
 
-- `bash .conveyor/test-changed.sh` runs the tests of what you changed. For the engine, each engine file runs its own
-  case files: its area of `.conveyor/engine-areas.json` names the case files under `conveyor/tests/` that exercise
-  it, and a change to `conveyor/lib/review.sh`, say, runs only those. What every case runs through stays whole: a
-  change to `conveyor/conveyor.sh`, `conveyor/conveyor.slowest`, `conveyor/tests/lib.sh`, `conveyor/tests/wait.sh`,
-  `conveyor/lib/portable.sh`, `conveyor/lib/paths.sh` or the `conveyor/lib/test-*` files runs the whole engine test.
-  A change to the map itself runs the map check, the map's own test (`.conveyor/test-changed.test.sh`) and the case
-  files whose naming changed: each case file an area lists that it did not list at `HEAD`, and every case file of an
-  area whose `files` list changed (the whole engine test if that area's tests are `"all"`, or if the map cannot be
-  read at `HEAD` or in the worktree). A map edit that wrongly drops a case file from an area is not caught by the
-  card; the map check and the whole suite are the net. The map check also fails a case file that sources a helper
-  under `conveyor/tests/helpers/`, itself or through another helper, when the helper's area does not list it. A change in one engine file that breaks a case mapped only to
-  another is found by the whole suite at the next release (`conveyor.sh release`), not by the card.
-- The coverage map, `.conveyor/coverage.jsonl`, lists for each function of the engine's shell files, of
-  `.claude/scripts/dashboard.sh` and of the hooks the test cases that ran it (engine cases, parts of
-  `dashboard.test.sh`, `dashboard-cards.test.sh`, `dashboard-local.test.sh` and of the hooks' tests that `CONVEYOR_SHELL_TEST_CASE` selects in (each check of
-  `bash-guardrails.test.sh`, `bash-guardrails-refusals.test.sh` and `bash-guardrails-writes.test.sh`), other test files whole). A change to functions alone that the map holds runs only those cases,
-  in place of the area. A change outside any function, to a function the map does not hold or lists no case for, or to
-  one changed since the map was traced, runs by the area, as above. `bash .conveyor/coverage.sh` traces every case
-  once and writes the map; run it by hand and commit the map, never on a card's test step. The map check
-  (`test-changed.sh --check`) says how old the map is.
+- The project's checks, `bash .conveyor/checks.sh` (the pack's `test.checkCommand`), run no test file: the unit cases
+  of the changed engine files (`conveyor/unit/unit.sh`), the test lint, no browser tests, no records split, no
+  function name defined twice (`conveyor/tools/fnclash.sh`), the SPDX line, the page checks of `.conveyor/checks/` and
+  `claude plugin validate` when the change touches the mod. `bash .conveyor/test-file.sh <file>` (the pack's
+  `test.fileCommand`) runs one test file alone, by its kind. A change in one engine file that breaks a Release-Tier
+  case is found by the whole suite at the next release (`conveyor.sh release-prep`), not by the card.
 - No whole test runs on main: the whole test on main is off for this project (its pack, `.conveyor/project.json`,
   names no `test.main`). Its `test.full` runs `.conveyor/test-full.sh`, so the Board's Run full test suite and Push
   landed buttons are enabled.
-- Each area file under `conveyor/tests/` is a test file of its own. A card's Test step runs each area file it selects
-  in its own process and test slot, with only its chosen cases, side by side with the other area files on the
-  machine's test slots. The runner, `conveyor/conveyor.test.sh`, runs them, given that file's cases alone. The result
-  names the area file: a failure, a main-red record, a flaky entry, a Tests page row and a CPU time read as
-  `conveyor/tests/release.test.sh: relpass`. A failed case runs again by
-  name in its own area file. A record made before this that names `conveyor/conveyor.test.sh: <case>` still reads:
-  the case counts for the area file that defines it. `bash conveyor/tests/<area>.test.sh` runs one area file by hand.
-  A change that selects every case runs no area file on the card: the runner is whole-only (`wholeOnly` in
-  `.conveyor/project.json`), so only the full test suite runs those cases, each in its area file.
+- Each area file under `conveyor/tests/` is a test file of its own. A card's Test step runs each area file of its list
+  in its own process and test slot, side by side with the other files on the machine's test slots. The runner,
+  `conveyor/conveyor.test.sh`, runs them, given that file's cases alone. The result names the area file: a failure, a
+  main-red record, a flaky entry, a Tests page row and a CPU time read as `conveyor/tests/<area>.test.sh: <case>`. A
+  failed case runs again by name in its own area file. A record made before this that names
+  `conveyor/conveyor.test.sh: <case>` still reads: the case counts for the area file that defines it.
+  `bash conveyor/tests/<area>.test.sh` runs one area file by hand. The runner is whole-only (`wholeOnly` in
+  `.conveyor/project.json`): no card runs it, and the full test suite runs its cases, each in its area file.
 - `bash conveyor/conveyor.test.sh` runs the whole engine test by hand. A new engine case goes in its area's file under
-  `conveyor/tests/` (no case file over 600 lines), and a new engine source file in one area of
-  `.conveyor/engine-areas.json` that names its case files: `test-changed.sh --check` fails for a file under
-  `conveyor/lib/` in an area whose tests are `"all"` with no `why`, and for a case file no area lists.
+  `conveyor/tests/` (no case file over 600 lines).
 - A case uses no lock or folder that other cards share: cards test side by side on one machine, so a shared release
   lock or cards folder makes one card's case fail another's. Its engine calls name its own main under `$T/$CASE` and
   its own cards folder (`loop`, or `CONVEYOR_CARDS=$T/$CASE/cards`); `conveyor/tests/lib.sh` unsets the
@@ -161,9 +142,8 @@ A test says why the behaviour matters and fails when it breaks; an existing test
   processes of their cases. Each fork then copies fewer page table entries, so the tests use less system time. A
   `glibc.malloc.hugetlb` entry that `GLIBC_TUNABLES` has already stays as it is. To turn the setting off, set
   `CONVEYOR_TEST_HUGETLB=0` before the run. On macOS, and with the mode `never`, the tests set nothing.
-- `/units` (`hooks/units.tsx`): `claude plugin test .` and `claude plugin validate .` in the plugin's checkout, and
-  `bash hooks/units-fetch.test.sh` for its fetch. A card's test step runs the mod's test files (`hooks/*.test.tsx`)
-  through `claude plugin test`, with one `-- ok` or `-- FAIL` line a file.
+- `/units` (`hooks/units.tsx`): `claude plugin validate .` in the plugin's checkout. The project's checks run it when
+  a change touches `hooks/`, `types/` or `.claude-plugin/`.
 - To run one card in the foreground, with no service, run `CONVEYOR_MAIN="$PWD" conveyor.sh run 1` in the project's
   checkout. `CONVEYOR_MAIN` names the project, as the engine's own checkout is the default.
 - This project runs no GitHub Actions. At each release, every test and the privacy check run on the build machine,

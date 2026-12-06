@@ -276,6 +276,7 @@ stop_all() {
 }
 # live: returns when the session's process is alive; else the waiter ends here, its watchers stopped and the lock
 # freed, with nothing relayed.
+# fnclash: allow live: waiter.sh is the Foreman's hook script, run as its own process, never sourced beside views.sh's live()
 live() {
   kill -0 "$CONVEYOR_FOREMAN_SESSION_PID" 2>/dev/null && return 0
   why="the session's process $CONVEYOR_FOREMAN_SESSION_PID has ended"; stop_all; exit 0

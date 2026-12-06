@@ -68,6 +68,7 @@ dep() { # <folder> <name>
   jq -e --arg n "$2" '[.dependencies, .devDependencies] | any(objects | has($n))' "$1/package.json" >/dev/null 2>&1
 }
 # <cases> as one regular expression that matches each of them whole, its special characters escaped.
+# fnclash: allow whole: filerun.sh runs only as its own script (bash filerun.sh), never sourced beside views.sh's whole()
 whole() { # <case>...
   local c s='' x
   for c; do x=$(printf '%s' "$c" | sed 's/[][\\.*^$+?(){}|]/\\&/g'); s+=${s:+|}$x; done

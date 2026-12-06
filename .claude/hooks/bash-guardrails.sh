@@ -1322,13 +1322,16 @@ if [ -n "${CONVEYOR_CARD:-}" ] && WR_PACK=$(cat "${CLAUDE_PROJECT_DIR:-.}/.conve
   # The engine's short-summary wrapper (below, where a test command is rewritten), beside this hook.
   WR_TB=$(cd "${BASH_SOURCE[0]%/*}/../../conveyor/tools" 2>/dev/null && pwd -P)/testbrief.sh
   # WR_PACKRUN: the pack's own test commands, also wrapped though their names are not a test runner's: test.changed,
-  # and the command word of test.command (past NAME=VALUE words, options, a duration and the wrappers named below).
+  # and the command word of test.command and of test.fileCommand (past NAME=VALUE words, options, a duration and the
+  # wrappers named below).
   WR_PACKRUN=("$WR_CHANGED")
-  load_words "$(jq -r '.test.command // "" | strings' <<<"$WR_PACK" 2>/dev/null)"
-  for WR_X in "${WORDS[@]}"; do
-    case "$WR_X" in [A-Za-z_]*=*|-*|+*) continue ;; esac
-    case "${WR_X##*/}" in env|bash|sh|timeout|nice|time|command|exec|nohup|setsid|stdbuf) continue ;; esac
-    [[ $WR_X =~ ^[0-9.]+[smhd]?$ ]] || { WR_PACKRUN+=("$WR_X"); break; }
+  for WR_F in command fileCommand; do
+    load_words "$(jq -r --arg f "$WR_F" '.test[$f] // "" | strings' <<<"$WR_PACK" 2>/dev/null)"
+    for WR_X in "${WORDS[@]}"; do
+      case "$WR_X" in [A-Za-z_]*=*|-*|+*) continue ;; esac
+      case "${WR_X##*/}" in env|bash|sh|timeout|nice|time|command|exec|nohup|setsid|stdbuf) continue ;; esac
+      [[ $WR_X =~ ^[0-9.]+[smhd]?$ ]] || { WR_PACKRUN+=("$WR_X"); break; }
+    done
   done
   mapfile -d '' -t WR_SEGS < <(split_search_segments "$SEARCH_CMD" '\0')
   WR_KEEP=$WR_CWD
@@ -1394,13 +1397,17 @@ Instead: write the command's words after env without -S." >&2; exit 2; }
     # The rule Only the Test step runs tests on (CONVEYOR_TESTSTEPONLY=1, set by conveyor/lib/session.sh builder()
     # from teststeponly(), lib/prompts.sh): a card's session runs no test at all, a named case or file included. A
     # test command is one of those above, or one of the pack's own (WR_PACKRUN, test.wholeCommands).
+    # WR_HO: the retired selection script's hand-over, .conveyor/test-changed.sh, which main's pack still names until
+    # the change that retires it lands. It runs a test file or the whole suite, so it counts as one of the pack's own
+    # test commands; with --checks it runs the static checks alone (.conveyor/checks.sh), which are no test run.
+    WR_HO=0; wr_cmd "$WR_HEAD" .conveyor/test-changed.sh && [ "${WR_W[WR_I + 1]-}" != --checks ] && WR_HO=1
     if [ "${CONVEYOR_TESTSTEPONLY:-}" = 1 ]; then
-      WR_ONE=$WR_TESTS
+      WR_ONE=$((WR_TESTS | WR_HO))
       for WR_C in "${WR_PACKRUN[@]}" "${WR_WHOLE[@]}"; do [ "$WR_ONE" = 1 ] || ! wr_cmd "$WR_HEAD" "$WR_C" || WR_ONE=1; done
       [ "$WR_ONE" = 0 ] || { echo "BLOCKED: ${WR_HEAD##*/} runs tests. The rule Only the Test step runs tests is on: a card's session runs no tests, the Test step runs the tests the change touches after the session.
 Instead: read the last Test step's result, the file <worktree>.test beside this worktree (none yet when no Test step has run)." >&2; exit 2; }
     fi
-    [ "$WR_TESTS" = 0 ] || [ "$WR_SB" = 1 ] || WR_PLAIN=1
+    [ "$WR_TESTS$WR_HO" = 00 ] || [ "$WR_SB" = 1 ] || WR_PLAIN=1
     for WR_C in "${WR_PACKRUN[@]}"; do wr_cmd "$WR_HEAD" "$WR_C" && [ "$WR_SB" = 0 ] && WR_PLAIN=1; done
     [ "$WR_ST" = 0 ] || WR_TESTS=1
     for WR_C in "${WR_WHOLE[@]}"; do
@@ -1409,10 +1416,7 @@ Instead: read the last Test step's result, the file <worktree>.test beside this 
 Instead: name the cases: $WR_C <case> [<case> ...]." >&2
       exit 2
     done
-    # .conveyor/test-changed.sh with --checks or --map as its first word exits before it runs a test file (as
-    # conveyor/lib/testfiles.sh reads it), so it is not the session's one run; any other shape counts.
-    if wr_cmd "$WR_HEAD" "$WR_CHANGED" && ! { [[ /${WR_CHANGED#./} == */.conveyor/test-changed.sh ]] \
-      && [[ ${WR_W[WR_I + 1]-} == @(--checks|--map) ]]; }; then WR_RUNS_CHANGED=$((WR_RUNS_CHANGED + 1)); fi
+    if wr_cmd "$WR_HEAD" "$WR_CHANGED"; then WR_RUNS_CHANGED=$((WR_RUNS_CHANGED + 1)); fi
     if [ "${WR_HEAD##*/}" = node ] && printf '%s\n' "${WR_W[@]}" | grep -qx -- '--test'; then
       # node's options that take the next word (the rest take none, or theirs after =).
       WR_ARGS=(); WR_I=$((WR_I + 1)); WR_BAD=''

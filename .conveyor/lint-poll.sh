@@ -8,9 +8,9 @@
 # - for a command to pass or to fail: `until mkdir <lock>; do sleep <n>; done`, `until grep -q <text> <file>; do ...`,
 #   `while kill -0 <pid>; do ...` (any one command that is not `[`, `[[`, test, `:`, true or false).
 # When what it waits for never comes, such a loop runs until a limit outside the test ends it: a fixture of
-# test-changed-failfast.test.sh waited so for 35 minutes of a proof run's 3600 s (issue 1840). The test waits with
+# a test of the old selection script waited so for 35 minutes of a proof run's 3600 s (issue 1840). The test waits with
 # wait_until (conveyor/tests/wait.sh), and a script an engine case writes with wait_poll (the text wait_fn prints:
-# conveyor/tests/wait.test.sh); both end at a ceiling and say what they waited for. No finding: a loop with a second
+# conveyor/tests/helpers/wait.sh); both end at a ceiling and say what they waited for. No finding: a loop with a second
 # condition (`||`, `&&`), or with more than the pause in its body (a count, a check of a process); a loop that
 # compares texts or numbers (a wait on the clock); a loop with no condition (`while :`, a stand-in that goes on until
 # it is killed); a loop in the text of a `timeout <n> bash -c` (or sh) on its line, which that limit ends. A comment

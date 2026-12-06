@@ -104,7 +104,7 @@ needsask() {
   rows=$(CONVEYOR_MAIN=$MAIN bash "$dec" list) || { echo "conveyor: the decision ledger $led could not be read" >&2; return 1; }
   # Split on the unit separator, not on a tab: read joins tabs, so an empty answer would move the asking time into it.
   # by: owner for an answer decision.sh marked as the owner's (answer --by owner: the Board's), else decision. Only the
-  # owner's retry releases a held issue (again(), commands/retry.sh), but for the hold of a card's question the owner
+  # owner's retry releases a held issue (retryagain(), commands/retry.sh), but for the hold of a card's question the owner
   # answered in the issue (askhold(), lib/control.sh). Bugs: auto decide's answer released an issue the
   # owner held, and so did an answer that named no one to a question asked as RRAGAIN says (auto decide holds those,
   # but a Foreman can answer one).
@@ -275,7 +275,7 @@ yescards() {
         { mkdir -p "$ST/auto" && printf '%s\t%s\n' "$id" "$asked" >> "$ST/auto/yes-written"; } \
           || { echo "conveyor: the approval of $id could not be marked in $ST/auto/yes-written; the retry waits for the next pass" >&2; continue; }
       fi
-      # CONVEYOR_RETRYYES: the retry gives back nothing once the card no longer waits for the yes (retry.sh again()).
+      # CONVEYOR_RETRYYES: the retry gives back nothing once the card no longer waits for the yes (retry.sh retryagain()).
       CONVEYOR_RETRYBY=$by CONVEYOR_RETRYYES=$c bash "$HERE/conveyor.sh" retry "$n" < /dev/null >&2 \
         || echo "conveyor: card $c holds its approval line, and its retry was refused; it is tried again in the next pass" >&2
     elif [ -n "$ans" ] && [ "$ans" != "$NEEDSASK_HELD" ]; then
@@ -301,7 +301,7 @@ yesgate() {
 }
 # rlreopen <id> <card> <issue>, under the records' lock: decision <id>, closed RLCLOSED, is reopened when <card>'s last
 # closing line is still a blocked one. The retry by review-land closes the decision and moves the card's lines under
-# that same lock (again(), commands/retry.sh), so a card blocked here was not given back: that retry was stopped
+# that same lock (retryagain(), commands/retry.sh), so a card blocked here was not given back: that retry was stopped
 # between the two. Bug guarded: a restart there left the card blocked with its decision closed, and no one was asked.
 rlreopen() {
   local e
@@ -470,7 +470,7 @@ needsauto() {
 # its review again (reviewretried(), REVIEWAGAIN, lib/views.sh), is not given back: needsland() lands it while auto is
 # on (full), else needsask() puts it to the owner with both block reasons. Each card is tried once ($ST/auto/review-retry.cards): one whose retry failed stays blocked,
 # and needsask() puts it to the owner. The watcher can give the card back between this read and this retry: `retry`
-# then says so with status 3 (again(), commands/retry.sh), and that is no failure, and no second act to log.
+# then says so with status 3 (retryagain(), commands/retry.sh), and that is no failure, and no second act to log.
 needsretry() {
   local cs old c n out res rc
   jq -e 'select(.scope == "full" or .scope == "narrow")' "$ST/auto/mode.json" >/dev/null 2>&1 && standingon review-retry || return 0

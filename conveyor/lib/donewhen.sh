@@ -43,8 +43,8 @@ treecheck() { # <worktree>
   printf 'The checks failed (test.checkCommand: %s):\n%s\n' "$cc" "$(<"$k.out")"; return 1
 }
 # The kept results of the checks, put in a run's test log folder (CONVEYOR_TEST_LOG) as checks/<commit>-<tree>.out
-# and .rc (tests()): a test command that runs the same checks can reuse the result for its tree, as this project's
-# one-file runs do (.conveyor/test-changed.sh). A copy that fails leaves the run without them; it never fails.
+# and .rc (tests()): a test command that runs the same checks can reuse the result for its tree. A copy that fails
+# leaves the run without them; it never fails.
 checkskept() { [ ! -d "$1.checks" ] || cp -R "$1.checks" "$1.testlog/checks" 2>/dev/null || :; } # <worktree>
 
 
