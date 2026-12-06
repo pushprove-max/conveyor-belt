@@ -1083,15 +1083,16 @@ export const fastText = (s: State): string => {
 }
 // The Foreman indicator for the session `sid`, from the fetch's foreman fields: <session the role mark names> <waiter
 // pid> <its commit, - from a checkout> <its session> <1: that waiter runs> <the commit the project runs now> <each
-// watcher name:up|down> <the waiter's state, lib.sh waiter_state: listening, starting again, or down: <why>>.
+// watcher name:up|down> <the waiter's state, lib.sh waiter_state: listening, starting again, or down: <why>> <since
+// when the watcher is down, or empty>.
 // Listening: this session holds the role, and its waiter runs from the install the project runs now with every
 // watcher up. With no waiter running, the state says whether one is starting again (it ended under a minute ago) or
-// is down and why. An install is old only when both commits are named and differ: a waiter from a
+// is down and why, after "watcher: down since <time>" when the fetch knows the time. An install is old only when both commits are named and differ: a waiter from a
 // checkout, or a project that names no commit, never moves (waiter.sh moved).
 const COMMIT = /^[0-9a-f]{40}$/
 export const foremanOf = (f: string[] | null, sid: string): Foreman | null => {
   if (!f) return null
-  const [mark = '', pid = '', commit = '', wsid = '', live = '', cur = '', watch = '', state = ''] = f
+  const [mark = '', pid = '', commit = '', wsid = '', live = '', cur = '', watch = '', state = '', since = ''] = f
   const watchers = watch.split(' ').filter(Boolean).map(w => w.split(':'))
   const running = live === '1' && !!sid && wsid === sid
   const detail = [
@@ -1102,10 +1103,11 @@ export const foremanOf = (f: string[] | null, sid: string): Foreman | null => {
   // A watcher the waiter has not started yet or starts again (starting, hooks/units-fetch.sh) is not down; any state
   // but up and starting is.
   const down = watchers.find(([, st]) => st !== 'up' && st !== 'starting')
+  const waiter = state === 'starting again' ? 'waiter starting again' : state.startsWith('down: ') ? `waiter ${state}` : 'no waiter running'
   const why = !sid || mark !== sid ? 'not the Foreman session'
-    : !running ? (state === 'starting again' ? 'waiter starting again' : state.startsWith('down: ') ? `waiter ${state}` : 'no waiter running')
+    : !running ? (live !== '1' && since ? `watcher: down since ${since} (${waiter})` : waiter)
     : COMMIT.test(commit) && COMMIT.test(cur) && commit !== cur ? 'waiter on an old install'
-    : down ? `watcher down: ${down[0]}`
+    : down ? (since ? `watcher: down since ${since} (${down[0]})` : `watcher down: ${down[0]}`)
     : ''
   return { ok: !why, why, detail }
 }

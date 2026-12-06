@@ -177,6 +177,21 @@ waiter_state() {
   [ $(( $(date +%s) - ${t:-0} )) -gt 60 ] || { echo 'starting again'; return; }
   echo "down: ${line#* * ended: }"
 }
+# down_since: with no waiter running, since when, UTC: the time of the first end line of the last run of waiter.log
+# lines that are end lines or the tries of `waiter.sh --revive`, so a try, or an end line written at a later read, does
+# not move the start of one outage; empty when unknown. Read after waiter_state, which writes the end line of a waiter
+# killed with no time to say why (common_wake.down_since).
+down_since() {
+  local line since=''
+  while IFS= read -r line; do
+    case ${line#* * } in
+      'ended: '*) [ -n "$since" ] || since=${line%% *} ;;
+      'the watchers ended while the session lives: starts them again from '*) ;;
+      *) since='' ;;
+    esac
+  done < <(tail -n 100 "$FD/waiter.log" 2>/dev/null)
+  printf '%s\n' "$since"
+}
 
 # ask <repo> <main> <command> [<argument>...]: one Conveyor command (snapshot, health, control ...) of a record, by
 # the commit its own pack pins (or its current engine, for a pack that follows the plugin's main), run over ssh at

@@ -415,6 +415,16 @@ def _cut(line, pat):
     return re.sub("^" + pat, "", line, count=1, flags=re.DOTALL)
 
 
+# The start of each line `waiter.sh --revive` writes to waiter.log for a try to start the watchers again.
+REVIVE_TRY = "the watchers ended while the session lives: starts them again from "
+
+
+def _ended(line):
+    """True for a waiter.log end line, "<time> <pid> ended: <why>" (waiter.sh's, or waiter_state's for a waiter
+    killed with no time to say why)."""
+    return _cut(line, ".*? .*? ").startswith("ended: ")
+
+
 def waiter_state():
     """The Foreman's waiter now, one line: "listening", "starting again" or "down: <why>" (lib.sh waiter_state)."""
     pid = (_read(common.FD + "/waiter.pid").split("\n")[0].split() or [""])[0]
@@ -424,7 +434,7 @@ def waiter_state():
     line = last_line(_read(log))
     if not line:
         return "down: no waiter has run yet; the end of the next turn starts one"
-    if not _cut(line, ".*? .*? ").startswith("ended: "):
+    if not _ended(line):
         try:
             with open(log, "a", encoding="utf-8", errors="surrogateescape") as f:
                 f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {pid or '-'} ended: it was killed with no "
@@ -507,9 +517,37 @@ def owed_lines(path, repo, recs):
     return out
 
 
+def down_since(state):
+    """Since when the watcher that writes the poll log (watch-conveyor.sh) is down, UTC; "" while it runs or when the
+    time is unknown (lib.sh down_since). state is waiter_state()'s, read first, as it writes the end line of a waiter
+    killed with no time to say why. With the waiter listening: the time watchers.down was written, when it names
+    watch-conveyor.sh (the waiter gave up on it, or a held waiter leaves it out). With none: the time of the first end
+    line of the last run of waiter.log lines that are end lines or the tries of `waiter.sh --revive` (REVIVE_TRY), so a
+    try, or an end line written at a later read, does not move the start of one outage."""
+    if state == "listening":
+        p = common.FD + "/watchers.down"
+        if "watch-conveyor.sh" not in _read(p).split("\n"):
+            return ""
+        try:
+            return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(os.stat(p).st_mtime))
+        except OSError:
+            return ""
+    since = ""
+    for line in _read(common.FD + "/waiter.log").split("\n")[-100:]:
+        if _ended(line):
+            since = since or line.split(" ", 1)[0]
+        elif not _cut(line, ".*? .*? ").startswith(REVIVE_TRY):
+            since = ""
+    return since
+
+
 def status_tail():
-    """The last two lines of the Foreman's status: the watcher's last poll (conveyor-polls.log) and the waiter."""
+    """The last two lines of the Foreman's status: the watcher's last poll (conveyor-polls.log), after "down since
+    <time>; " while the watcher is down (down_since), and the waiter."""
+    state = waiter_state()
+    since = down_since(state)
     w = re.split(r"[ \t\n]+", last_line(_read(common.FD + "/conveyor-polls.log")).strip(" \t\n"), maxsplit=3)
-    print(f"watcher: last poll ended {w[1]}, took {w[2].removesuffix('s')} s ({w[3]})" if len(w) == 4 and w[3]
-          else "watcher: no poll logged yet")
-    print("waiter: " + waiter_state())
+    poll = (f"last poll ended {w[1]}, took {w[2].removesuffix('s')} s ({w[3]})" if len(w) == 4 and w[3]
+            else "no poll logged yet")
+    print(f"watcher: down since {since}; {poll}" if since else f"watcher: {poll}")
+    print("waiter: " + state)

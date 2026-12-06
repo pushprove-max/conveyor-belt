@@ -7,7 +7,9 @@
 #   *.mjs                          node --max-old-space-size=4096 --test <file>, each case named matched whole
 #                                  (--test-name-pattern) and each case kept off skipped (--test-skip-pattern)
 #   *.py                           python3 <file> (unittest.main()), each case named matched as the last part of its
-#                                  test id (-k '*.<case>'); the cases kept off still run
+#                                  test id (-k '*.<case>'); the cases kept off still run. A helper file (a name not
+#                                  test_*.py, *.test.py or *_test.py, with no TestCase class, test_ function or
+#                                  __main__ block) runs nothing and passes
 #   *.sh                           bash <file>, the cases named in CONVEYOR_SHELL_TEST_CASE (a file that reads it, as
 #                                  its `SEL=${CONVEYOR_SHELL_TEST_CASE:-...}` line does, runs those; any other runs whole)
 # The cases named: of the run's list (CONVEYOR_TEST_RERUN), the `fail<TAB><file><TAB><case>` lines of the file, unless
@@ -59,6 +61,14 @@ case $f in
     for c in "${off[@]}"; do args+=("--test-skip-pattern=$(casepat "$c")"); done
     cmd=(node --max-old-space-size=4096 --test "${args[@]}" "$f") ;;
   *.py)
+    # A Python file in a tests folder that is no test of its own (data or helpers that the test files import, such
+    # as golden_snapshot_tests.py): the default test patterns take it for a test file, and run alone it fails on its
+    # relative import or runs nothing. It has no case to run: the test files that import it run it.
+    case "${f##*/}" in test_*.py|*.test.py|*_test.py) ;; *)
+      if ! grep -qE "^(class [A-Za-z_0-9]+\\(.*TestCase|def test_|if __name__ == .__main__.)" "$f"; then
+        echo "test-file: $f has no test case of its own (a helper of the test files beside it); nothing to run"; exit 0
+      fi ;;
+    esac
     args=()
     for c in "${want[@]}"; do args+=(-k "*.$c"); done
     # The engine's Python tests import pylib from conveyor/: a file run alone has no such path of its own, as

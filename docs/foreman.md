@@ -249,7 +249,10 @@ see only that project. It shows:
 - `not yet reported: blocked #N (card <id>)` for each card blocked for two polls or more that the Foreman has not
   got in a wake. The next wake names it too. A card with no issue shows its name and its card ID, for example
   `not yet reported: blocked Review follow-up of #7 (card <id>)`.
-- the watcher's last poll: when it ended and how long it took, with what it read for each project
+- the watcher's last poll: when it ended and how long it took, with what it read for each project. While the
+  `conveyor` watcher does not run, the line starts with `watcher: down since <time>;`. With no waiter running,
+  `<time>` is when the first waiter of this stop ended. Tries to start it again do not change that time. With a
+  waiter that leaves the `conveyor` watcher out, `<time>` is when the waiter wrote it down
 - last, the Foreman's waiter: `waiter: listening`, `waiter: starting again` or `waiter: down: <why>`
 
 The Foreman uses this command for its status checks. Its rules also tell it to run short commands in the foreground,
@@ -686,10 +689,13 @@ that the Foreman's watchers still use. A later update deletes it, after those wa
   - `waiter starting again`: the waiter stopped less than a minute ago. The next one starts on its own (see below).
   - `waiter down: <why>`: no waiter has run for more than a minute. `<why>` is the reason the last one gave when it
     stopped. Your next message to the Foreman starts it again.
+  - `watcher: down since <time> (<reason>)`: no waiter runs, so no watcher runs. `<time>` is when the first waiter of this
+    stop ended, in UTC. `<reason>` is one of the two reasons above.
   - `no waiter running`: the waiter that runs is not this session's.
   - `waiter on an old install`: the waiter runs from a version that the project does not use now.
-  - `watcher down: <name>`: one of the watchers (`conveyor`, `limit`, `alerts` or `idle`) stopped too many times in
-    an hour, and the waiter does not start it again until the next stop. A `WATCHER DOWN` wake names it.
+  - `watcher: down since <time> (<name>)`: one of the watchers (`conveyor`, `limit`, `alerts` or `idle`) stopped too
+    many times in an hour, and the waiter does not start it again until the next stop. A `WATCHER DOWN` wake names
+    it. `<time>` is when the waiter wrote it down, in UTC.
 
 `/units` and the pane show one more line under it: the session that has the role, the waiter's process and its
 version, and the state of each watcher. A project where no session has the role and no Foreman is set up shows no

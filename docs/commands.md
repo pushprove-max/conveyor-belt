@@ -454,8 +454,11 @@ Tests:
 - `tests spine` shows the Card Spine (the pack's `test.cardSpine`). It prints each file of the Spine with its median
   run time from `suiteruns.jsonl` in the state folder, or "no run on record" when the file has no time there. Then it
   prints the total time and one line of state: "Cards run the Spine", "The Spine is set, but the rule Skip the Test
-  step is on: cards do not run it", or "No Spine is set: a card chooses its test files". When the total is over 120
-  seconds, it adds "The Spine takes <n> s: each card's Test step runs it". It changes no file.
+  step is on: cards do not run it, and the rules for fewer tests are off", or "No Spine is set: a card chooses its
+  test files". When the Spine is set and `pipelineFiles` is empty, it adds "The Spine is set, but pipelineFiles names
+  no core path: the rules for fewer tests are off". When the total is over 120 seconds, it adds "The Spine takes <n>
+  s: each card's Test step runs it". It changes no file. `conveyor doctor` shows the same two lines about the rules
+  for fewer tests as warnings.
 - `tests spine add <test file>...` adds each file to the Card Spine and to `pipelineFiles`. It refuses a path that git
   does not track, a file that is not yet in a commit of the default branch, or a file that is not a test file by your
   test patterns. It names the path and changes nothing.
