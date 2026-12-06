@@ -25,8 +25,9 @@ GLOBRX=$RX'def globrx: (if startswith("/") then "^" else "(^|/)" end) as $a | en
 # test runner (runnerfiles()), is read too: when its text is not the one kept (NAMED_PJ), names makes all again. So is
 # the control record the Spine text reads (CARDCTL, else the live one through ctlread(), which keeps its own copy, when
 # lib/control.sh is loaded): when its text is not the one kept (NAMED_CTL) and the Spine text it gives is not SPINE,
-# names makes all again, so the rule Skip the Test step counts from the next turn on an unchanged pack.
-NAMED='' NAMED_PJ='' NAMED_CTL=''
+# names makes all again, so the rule Skip the Test step counts from the next turn on an unchanged pack. With SPINE set,
+# so does a change of the area rule files' `Core: yes` marks (spinemarks(), read before SPINE: NAMED_CORE).
+NAMED='' NAMED_PJ='' NAMED_CTL='' NAMED_AREAS='' NAMED_CORE=''
 names() {
   local p x r y t pj='' CTL_V=${CARDCTL:-}
   packok || return 1
@@ -34,6 +35,7 @@ names() {
   [ "$pj" = "$NAMED_PJ" ] || NAMED=''
   [ -n "$CTL_V" ] || ! declare -F ctlread >/dev/null || ctlread 2>/dev/null || CTL_V=''
   [ -z "$NAMED" ] || [ "$CTL_V" = "$NAMED_CTL" ] || { NAMED_CTL=$CTL_V; [ "$(spinetext)" = "$SPINE" ] || NAMED=''; }
+  [ -z "$NAMED" ] || [ -z "$SPINE" ] || [ "$(spinemarks <<<"$NAMED_AREAS")" = "$NAMED_CORE" ] || NAMED=''
   [ -z "$NAMED" ] || return 0
   NAMED_CTL=$CTL_V
   packget remote REMOTE defaultBranch BRANCH owner.name OWNER owners PACKOWNERS labels.built BUILT labels.followup FOLLOWUP labels.type TYPE \
@@ -56,7 +58,7 @@ names() {
   TESTRUNNERS=$(testpaths <<<"$SUITERUNNERS"); NAMED_PJ=$pj
   # The two stops for the owner's yes (yesforms(), lib/records.sh).
   yesforms "$OWNER"
-  [ "$r" = real ] && r=$REALPROOF || r=''; SPINE=$(spinetext) || return 1
+  [ "$r" = real ] && r=$REALPROOF || r=''; NAMED_AREAS=$(spineareas) && NAMED_CORE=$(spinemarks <<<"$NAMED_AREAS") && SPINE=$(spinetext) || return 1
   REVIEW=${REVIEWT//'<owner>'/"$OWNER"}; REVIEW=${REVIEW//'<product paths>'/"$p"}; REVIEW=${REVIEW//'<real proof>'/"$r"}; REVIEW=${REVIEW//'<spine>'/"${SPINE:+ $SPINE}"}
   REVIEWOFF=${REVIEW//'<yes>'/"$NOYESREVIEW"}; y=${YESREVIEW//'<owner>'/"$OWNER"}; REVIEW=${REVIEW//'<yes>'/"${y//'<product paths>'/"$p"}"}
   tunables && NAMED=1

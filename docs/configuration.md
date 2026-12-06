@@ -606,8 +606,10 @@ When the setting lists a file, the card rules and the review also ask for fewer 
 the rule Skip the Test step is off, as then the Test step runs the Spine, and `pipelineFiles` names a core path.
 When the rule is on, or `pipelineFiles` is empty, the card rules and the review ask for a test of each changed
 behaviour, as with no Spine. A card that starts after you change the rule follows the new rule. A core path is a path in
-`pipelineFiles`, a file under one, or a path that a glob in `areas` maps to an area rule file that says the path
-keeps core state or an invariant. This holds also when the issue does not name the path.
+`pipelineFiles`, a file under one, or a path that a glob in `areas` maps to an area rule file with the line
+`Core: yes`. The line must be one of the first 10 lines of the file, with no other text on it. An area rule file
+without the line is not core, whatever its words say. A project with no `areas` has only `pipelineFiles` as its core.
+The card rules and the review list the core globs. This holds also when the issue does not name the path.
 
 - A card that is not a bug and changes no core path does not need a new test. The review does not report a missing
   test on it.
