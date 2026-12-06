@@ -30,14 +30,16 @@ HEALSFIXMAX=600 HEALSFIXAT=4 HEALSFIXLIMIT=1500 HEALSFIXGROUP=10 HEALSFIXRE='com
 HEALSFIXFIXER=claude-haiku-5-5 HEALSFIXJUDGE=claude-haiku-5-5 HEALSFIXSECOND=claude-opus-5-5 HEALSFIXEFFORT=medium HEALSFIXEST=0.10
 # jq, with $e the entries a session was asked about and $w the verdict words it may give, on the lines of its answer:
 # {id, v (the word, upper case), why} for each entry of $e that one line `<id> <WORD>: <sentence>` answers; an entry
-# with no line, two, or one whose sentence has no letter has none. As HEALSCHECKJQ (lib/healscheck.sh) reads: every
-# line that names an entry and a word of $w counts toward "two", malformed or not, and a question mark before the
-# sentence (`STALE ? ...`, `STALE: ? ...`, an uncertain answer) is no verdict.
+# with no line, two, or one whose sentence has no letter has none. As HEALSCHECKJQ (lib/healscheck.sh) reads, every
+# line that names an entry and a word of $w counts toward "two", malformed or not. Unlike it, the word (after any
+# closing `**`, `_` or backtick) ends at the colon the prompts ask for (`STALE probably gone` is no verdict), and a
+# question mark or a colon before the sentence's first letter or digit, behind any spaces or marks (`STALE ? ...`,
+# `STALE: **? ...**`, `STALE: ~~? ...~~`, an uncertain answer), is no verdict.
 HEALSFIXJQ='[$e[].id] as $ids | [inputs | gsub("^([[:space:]`*-]|[0-9]+[.)])+"; "")
     | capture("^(?<id>h[0-9A-Za-z-]{1,40})`?:?[[:space:]]+(?<v>[A-Za-z]+)\\b(?<rest>.*)$")
     | .v |= ascii_upcase | select((.id | IN($ids[])) and (.v | IN($w[])))]
   | group_by(.id) | .[] | select(length == 1) | .[0] | . as {id: $id, v: $v}
-  | .rest | capture("^[*_`]*(:|[[:space:]])[[:space:]]*:?[[:space:]]*(?<why>[^?:[:space:]].*)$")
+  | .rest | capture("^[*_`]*:[[:space:]]*(?![^[:alnum:]]*[?:])(?<why>[^[:space:]].*)$")
   | {id: $id, v: $v, why: (.why | sub("[[:space:]]+$"; ""))} | select(.why | test("[[:alpha:]]"))'
 
 healsfix() { # [stop [<run id>]]
@@ -379,10 +381,11 @@ healsfixmark() {
       "$SELFHEALS" > "$SELFHEALS.new" && mv -f "$SELFHEALS.new" "$SELFHEALS" || { rm -f "$SELFHEALS.new"; exit 1; }
     c=$(jq -cs --arg run "$id" '[.[] | objects | select(.batched == null and .fix.run == $run and (.fix.result | IN("fixed", "stale"))) | .id]' "$SELFHEALS") || exit 1
     [ "$c" = '[]' ] || healsgone "$c" fixed ) || { HFWHY="the self-heals list could not be written"; return 1; }
-  # Landed: the entries of a commit that landed, kept open too when the other commit's landing failed (no entry dropped).
+  # Landed: the entries of a commit that landed, kept open too when the other commit's landing failed (no entry
+  # dropped); open counts each entry whose result is open, landed or not.
   c=$(jq -cs --argjson x "$HFREC" '[$x.landing[] | select(.landed == true) | .step] as $l | map(. + {landed: (.step != null and (.step | IN($l[])))})
     | {judgeLanded: map(select(.landed and .step == "judge")) | length, secondLanded: map(select(.landed and .step == "second")) | length,
-    staleDropped: map(select(.result == "stale")) | length, open: map(select(.result == "open" and (.landed | not))) | length}' "$w/result") && healsfixset --argjson c "$c" '.counts = $c'
+    staleDropped: map(select(.result == "stale")) | length, open: map(select(.result == "open")) | length}' "$w/result") && healsfixset --argjson c "$c" '.counts = $c'
 }
 # What a session is told: the entries (or the one entry, and the change) follow it.
 healsfixprompt() { # <fixer | judge | second> <file> <entries> [<the change's diff>: judge]

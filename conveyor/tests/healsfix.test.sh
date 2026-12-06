@@ -169,6 +169,26 @@ t_healsfixlandfail() {
     && [ "$(hfline h-a '.why | test("the landing failed: .*does not merge")')" = true ] || fail "the record or the run's file does not hold the landing's reason: $(hfwhy)"
 }
 
+# The judge's commit (h-a, src/a.sh) lands; main changes src/b.sh while the second model fixes h-b, so the second
+# commit does not merge. Bug it catches: the record's open count left out h-a, kept open with its landed commit as the
+# other landing failed, so it said one entry was open where two stay on the list.
+t_healsfixlandsecond() {
+  hfsetup
+  hfentry h-a cleanup '[P3] src/a.sh:2 the comment says it adds two'
+  hfentry h-b cleanup '[P3] src/b.sh:2 the comment says it adds two'
+  hfedit fixer h-a src/a.sh '#!/usr/bin/env bash' '# prints two' 'echo $((1 + 1))'
+  printf '%s\n' 'h-a FIXED: done.' 'h-b STALE: already.' > "$STUB/fixer.answers"; echo 'h-a correct: right.' > "$STUB/judge.answers"
+  printf '%s\n' "printf '%s\\n' '#!/usr/bin/env bash' '# second h-b' 'echo \$((1 + 1))' > src/b.sh" \
+    "printf '%s\\n' '#!/usr/bin/env bash' '# moved on main' 'echo \$((1 + 1))' > \"\$R/src/b.sh\" && git -C \"\$R\" commit -qam moved" > "$STUB/second.h-b.sh"
+  echo 'h-b FIXED: done.' > "$STUB/second.answers"
+  hfrun
+  [ "$(git -C "$R" show HEAD:src/a.sh | sed -n 2p)" = '# prints two' ] && [ "$(git -C "$R" show HEAD:src/b.sh | sed -n 2p)" = '# moved on main' ] \
+    || fail "main does not hold the judge's change and its own move alone: $(git -C "$R" log --oneline -4)"
+  [ "$(heals '[.id, .fix.result] | join(":")' | paste -sd' ' -)" = 'h-a:open h-b:open' ] || fail "h-a or h-b left the list: $(cat "$ST/selfheals.jsonl")"
+  [ "$(jq -c '[[.landing[] | .landed], .counts.judgeLanded, .counts.open]' "$ST/healsfix.json")" = '[[true,false],1,2]' ] \
+    || fail "the record does not count both entries open after the second commit failed: $(hfwhy)"
+}
+
 # A stop while the second model reads h-b (D8); h-a passed the judge. Bug it catches: the stop landed nothing, landed
 # h-b, dropped h-b, or left the record running.
 t_healsfixstop() {
@@ -251,15 +271,19 @@ t_healsfixrefuse() {
 
 # The verdict reader (healsfixread()), called alone on one answer. Bug it catches: an uncertain answer (`STALE ?`, a
 # sentence of only `?`) was read as a verdict, so a second model's doubt dropped the entry; or a malformed second line
-# for an entry (`STALE? maybe`) was cast out before the check for two answers, so the other line stood alone.
+# for an entry (`STALE? maybe`) was cast out before the check for two answers, so the other line stood alone; or a
+# question mark inside bold (`STALE: **? I cannot tell**`) or a verdict with no colon (`STALE probably gone`) was read
+# as STALE, so the second model's reply dropped the entry; or one behind any other mark (`~~? I cannot tell~~`,
+# `(? unsure)`) was. h-i, whose sentence starts with a code span, must keep its verdict and its backticks.
 t_healsfixverdicts() {
   local o=$T/$CASE/s
-  mkdir -p "$T/$CASE" && printf '%s\n' '{"id":"h-a"}' '{"id":"h-b"}' '{"id":"h-c"}' '{"id":"h-d"}' > "$o.in" \
-    && jq -cn --arg r "$(printf '%s\n' 'h-a STALE ? I cannot tell' 'h-b STALE: gone.' 'h-b STALE? maybe' 'h-c FIXED: the comment says so.' 'h-d NOTCOMMENT: ?')" '{result: $r}' > "$o.out" \
+  mkdir -p "$T/$CASE" && printf '{"id":"h-%s"}\n' a b c d e f g h i > "$o.in" \
+    && jq -cn --arg r "$(printf '%s\n' 'h-a STALE ? I cannot tell' 'h-b STALE: gone.' 'h-b STALE? maybe' 'h-c FIXED: the comment says so.' 'h-d NOTCOMMENT: ?' \
+      'h-e STALE: **? I cannot tell**' 'h-f STALE probably gone' 'h-g STALE: ~~? I cannot tell~~' 'h-h STALE: (? unsure)' 'h-i FIXED: `x` is gone.')" '{result: $r}' > "$o.out" \
     || fail "the answer could not be written"
   ( . "$SRC/lib/healsfix.sh" && healsfixread "$o" "$T/$CASE/v" FIXED STALE NOTCOMMENT ) || fail "healsfixread failed"
-  [ "$(jq -c '[.id, .v, .why]' "$T/$CASE/v" | paste -sd' ' -)" = '["h-c","FIXED","the comment says so."]' ] \
-    || fail "the reader did not give h-c's verdict alone: $(cat "$T/$CASE/v")"
+  [ "$(jq -c '[.id, .v, .why]' "$T/$CASE/v" | paste -sd' ' -)" = '["h-c","FIXED","the comment says so."] ["h-i","FIXED","`x` is gone."]' ] \
+    || fail "the reader did not give h-c's and h-i's verdicts alone: $(cat "$T/$CASE/v")"
 }
 
 # A lint finding (the pack's lint finds `lintbad`) on the fixer's change that the judge passed. Bug it catches: the
