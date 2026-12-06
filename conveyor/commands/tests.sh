@@ -6,12 +6,15 @@
 # <test file>...`: runs those files of main one at a time on a test slot and records them (suiterun(), the same file).
 # `conveyor.sh tests spine`: prints each file of the Card Spine (test.cardSpine) with its median run time in the record
 # of suite runs ($SUITERUNS), the total, and whether cards run it; it writes nothing. `tests spine core` prints the
-# core paths. `tests spine add | remove | clear` change the list (below). Sourced by conveyor.sh.
+# core paths. `tests spine add | remove | clear` change the list (below). `tests reset report | plan`:
+# commands/tests-reset.sh. Sourced by conveyor.sh.
 . "$HERE/lib/prompts.sh" || exit 1
 . "$HERE/lib/control.sh" || exit 1
 . "$HERE/lib/testlist.sh" || exit 1
 packget defaultBranch BRANCH || { echo "conveyor: tests: the project pack's defaultBranch could not be read" >&2; exit 1; }
-usage() { echo "usage: conveyor.sh tests record <results file> [--sha <commit>] [--note <text>] | tests run <test file>... | tests spine [core | add <test file>... [remove <test file>...] | remove <test file>... | clear] [--commit yes|no]" >&2; exit 2; }
+usage() { echo "usage: conveyor.sh tests record <results file> [--sha <commit>] [--note <text>] | tests run <test file>... | tests spine [core | add <test file>... [remove <test file>...] | remove <test file>... | clear] [--commit yes|no] | tests reset report | tests reset plan" >&2; exit 2; }
+# `tests reset report | plan`: commands/tests-reset.sh.
+[ "${2:-}" != reset ] || { . "$HERE/commands/tests-reset.sh"; exit; }
 # `tests spine add <test file>... [remove <test file>...]`, `tests spine remove <test file>...`, `tests spine clear` [--commit yes|no]: the one
 # writer of test.cardSpine. add refuses, writing nothing, a path main's checkout does not track or that is no test file
 # (spinebad(), lib/cardlist.sh, as a card's list reads the Spine), or that is not in a commit of the branch; remove refuses a path the list does not name. Each

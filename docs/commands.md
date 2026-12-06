@@ -472,6 +472,23 @@ Tests:
   and removes in one change: when it refuses a file of either list, it changes nothing. Each path is from the
   repository root. Each change is one
   write of `.conveyor/project.json`, and then the command asks the question of `setup pack-commit`. Add `--commit yes` to commit the pack at once, or `--commit no` to commit nothing.
+- `tests reset report` helps you move a large test suite to the Card Spine and the Release Tier. It prints one line
+  for each test file that git tracks: its median run time, its runs and failures, the number of cards that changed it
+  in the last 90 days, the date of its last change in git, and a class. It reads the newest 400 lines of
+  `suiteruns.jsonl` in the state folder, and it changes nothing. The classes:
+  - `spine candidate`: a failure in the last 90 days, a median under 20 seconds, and a path that `pipelineFiles`
+    holds or that 3 or more cards changed.
+  - `release tier`: any other file with a failure.
+  - `never failed`: 10 runs or more and no failure.
+  - `no run on record`: no run.
+  - `too few runs`: 1 to 9 runs and no failure.
+- `tests reset plan` writes `.conveyor/tests-reset.plan.json` with four lists. `spine` holds the spine candidates,
+  fastest first, 12 at most. `keep` holds the other candidates, the `release tier` files, the files of `test.control`,
+  and each file that a kept test file loads (a shell `.` or `source` line, an import or require, or a Python import).
+  `remove` holds the `never failed` files. `undecided` holds the files with no run or too few runs, which stay. A file
+  that a kept file loads, or that `pipelineFiles` or `test.cardSpine` names, never goes in `remove`. You can change
+  the lists in the file. With fewer than 3 runs of the whole suite on record, the command writes nothing and says
+  "not enough runs on record to judge the test files".
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.
   `testaction debug <test file> <case> <cli>:<model>:<effort> [...]` starts 1 to 3 debuggers that look for the root
