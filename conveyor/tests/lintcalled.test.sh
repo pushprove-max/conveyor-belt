@@ -4,12 +4,14 @@
 # Engine cases: a change of a lint policy file that the card's issue names (or the issue it comes from) needs no
 # owner's yes (lintcalled(), conveyor/lib/lint.sh), at the landing gate (cardready(), lib/cardland.sh) and after a fast
 # merge (settle(), lib/claim.sh); a policy file it does not name stops as before. So too one that the caller of
-# `land-branch --lint-policy yes` approved (landbranch(), lib/lane.sh).
+# `land-branch --lint-policy yes` approved (landbranch(), lib/lane.sh). A card approved after that stop goes on from
+# the step after it (resumeplan(), lib/card.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/branch.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/rerun.sh"
 
 # Main with issue #7 whose body is <body> (and the issues <more json>, one object a line), a pack whose lint policy is
 # .conveyor/lint-traps.sh and .lintrc, and card c7's worktree ($FXWT) with <change> staged.
@@ -192,4 +194,54 @@ t_lintcalledland() {
   out=$(loop land-branch yeslint --lint-policy yes 2>&1) || fail "land-branch --lint-policy yes did not land: $out"
   [ "$(cat "$R/.lintrc")" = $'strict\nstricter' ] && grep -qxF "conveyor: card $(newest): lint policy: approved at land-branch: .lintrc" <<<"$out" \
     || fail "the flag's card did not land the fix round's .lintrc with the record line: $(cat "$R/.lintrc") $out"
+}
+
+# rerunsetup's main (helpers/rerun.sh: the test files a.test, b.test and c.test) with a pack whose lint policy is
+# .lintrc, and #7's build, which changes a.test and .lintrc; #7's body does not name .lintrc. A first loop run passes
+# the card's tests and its review and stops for the owner's yes; then the yes (an approval line in #7's body) and
+# `retry 7`.
+yesstop() {
+  rerunsetup; echo old > "$R/.lintrc"; git -C "$R" add .lintrc || fail "main's .lintrc"; rerunfiles
+  printf 'l%s\n' 1 2 3 4 5 6 7 8 > "$R/a.test" && git -C "$R" commit -qam "a.test of eight lines" || fail "main's a.test"
+  tune '.lint = {commands: [{files: ["*.txt", "*.test"], run: "true"}], policy: [".lintrc"]}'
+  # The change is of its own test file (a.test) alone with .lintrc: the card's Test step runs before its review
+  # (pretest(), lib/cardland.sh) on its whole selection, and $STUB/pretests has the fixture's command run its tests
+  # there (filemode(), lib.sh).
+  echo 'echo more >> a.test; echo new > .lintrc' > "$STUB/build"; : > "$STUB/pretests"
+  # loop: the stop comes after a whole card's path (its tests, its review, the landing gate) that the yes resumes from
+  loop run 1 > "$T/$CASE/run1.out" 2>&1 || fail "the first run exited non-zero"
+  [[ $(st 'select(.step == "blocked") | .reason') == "lint policy: needs "*"it changes lint policy: .lintrc" ]] \
+    && [ "$(cat "$STUB/n" 2>&1)" = 1 ] && [ "$(ran 1)" = "one two" ] && [ "$(st 'select(.step == "review") | .result')" = GO ] \
+    || fail "#7 did not stop for the yes to its change of .lintrc after one test run and a review: $(ran 1): $(st '"\(.step) \(.result) \(.reason)"' | tr '\n' ,)"
+  jq -c '.[0].body += "\n\nVisible change approved: o, 2026-01-03 (Board user o)"' "$STUB/issues.json" > "$STUB/issues.new" \
+    && mv "$STUB/issues.new" "$STUB/issues.json" || fail "the approval line"
+  loop retry 7 > /dev/null || fail "the retry of #7 exited non-zero"
+}
+# The records of #7's card after the yes (`retry` takes the stopped card's lines out of the records): <step> <reason>,
+# one a line.
+yeslines() { st 'select(.issue == 7 and .step != "blocked") | "\(.step) \(.reason)"'; }
+
+# Bug (#3014): a card approved after its lint policy stop ran its Test step and its review again, though main had
+# changed none of its files: about an hour for a change already tested and reviewed. It lands from the kept patch with
+# no review, and its tests' passes stand: the test command does not run again.
+t_lintyesresume() {
+  yesstop
+  # loop: the resumed card's whole path from the yes to its landing, which steps it runs and which it does not
+  loop run 1 > "$T/$CASE/run2.out" 2>&1 || fail "the run after the yes exited non-zero"
+  [[ $(yeslines | sed -n 's/^worktree //p') == "landing from the kept patch of card "*": no build and no review" ]] \
+    && [ "$(yeslines | grep -c '^review ')" = 0 ] && yeslines | grep -q '^landed ' \
+    || fail "the approved card did not land from its kept patch with no review: $(yeslines | tr '\n' '|')"
+  [ "$(cat "$STUB/n")" = 1 ] || fail "the approved card ran its tests again (run $(cat "$STUB/n"): $(ran 2)) though main changed none of its files"
+}
+
+# Bug it catches: a card approved after its stop kept every pass from before it, though main changed a file of its
+# change (its test file a.test, far from the card's lines) since: a pass on the old main stood for the new one. Its
+# Test step runs a.test again on main as it is now.
+t_lintyesmainmoved() {
+  yesstop
+  sed -i.bak 's/^l1$/main/' "$R/a.test" && rm "$R/a.test.bak" && git -C "$R" commit -qam "main changes a.test" || fail "main's change of a.test"
+  # loop: the resumed card's whole path from the yes to its landing, which steps it runs and which it does not
+  loop run 1 > "$T/$CASE/run2.out" 2>&1 || fail "the run after the yes exited non-zero"
+  [ "$(ran 2)" = "one two" ] && yeslines | grep -q '^landed ' \
+    || fail "the approved card did not run a.test again after main changed it, or did not land: $(ran 2): $(yeslines | tr '\n' '|')"
 }
