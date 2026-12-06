@@ -67,9 +67,9 @@
   };
   const COLS = [['held', 'Held (not built)'], ['queue', 'Queue (builds next)']];
   const STEP = { brief: 'getting ready', build: 'building', fix: 'fixing', tests: 'testing', landing: 'landing', push: 'pushing', issue: 'closing the issue' };
-  // The reasons an issue is held, in the order its group is drawn: the first reason of an issue is its group.
+  // The reasons an issue is held, in the order its group is drawn: the first reason of an issue is its group (landedOpen: groupOf()).
   // approve: it waits for the owner's yes before its build, answered in Needs you.
-  const KINDS = ['you', 'label', 'rule', 'standing', 'approve', 'card', 'parent', 'waits', 'other'];
+  const KINDS = ['you', 'label', 'rule', 'standing', 'approve', 'card', 'parent', 'waits', 'other', 'landedOpen'];
   const S = { d: null, ctl: null, kept: new Map(), at: new Map(), from: 'board', heard: new WeakSet(), raw: null, ctx: null, armed: false, unarm: null, dragging: null, busy: false, keep: null, ctlAt: null, moved: new Map(), floor: null, read: null, turned: false, lanesOpen: {}, lanesShown: {},
     groups: new Map(), filter: { text: '' }, text: null, unlabeled: new Set(), released: new Set(),
     dep: null, depText: '', depSaid: new Map(), idle: null, bare: null, bareFor: null,  // render: the part that drew nothing, and the last part's text without readAt

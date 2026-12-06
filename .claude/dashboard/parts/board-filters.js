@@ -122,13 +122,16 @@
   // The group of a held card: its first reason; a label is a group of its own.
   // Conveyor's own standing rules and an issue not picked for a reason named are skipped by a rule too: one group.
   // The hold a split puts on its umbrella (split: true, lib/snapshot.sh) is no hold of yours: it goes with its closed card.
+  // An issue whose landed card is all that holds it, open for unmet Done-when items (the snapshot's landedOpen), waits
+  // for no one: a group of its own, apart from those that wait for the owner.
   function groupOf(x) {
+    if (Number.isInteger(x.landedOpen) && x.landedOpen > 0) return 'landedOpen';
     const r = issues(x.reasons)[0] || { kind: 'other' };
     return r.kind === 'label' ? `label:${r.label}` : r.kind === 'standing' || r.kind === 'other' ? 'rule' : r.kind === 'you' && r.split ? 'card' : r.kind;
   }
   function groupTitle(key) {
     if (key.startsWith('label:')) return `Held by a label: ${key.slice(6)}`;
-    return { you: 'Held by you', rule: 'Skipped by a rule', card: 'A card of it', parent: 'Follow-ups whose parent did not land yet', waits: 'Waiting on another card', approve: 'Waits for your yes' }[key] || key;
+    return { you: 'Held by you', rule: 'Skipped by a rule', card: 'A card of it', parent: 'Follow-ups whose parent did not land yet', waits: 'Waiting on another card', approve: 'Waits for your yes', landedOpen: 'Landed, open for unmet items' }[key] || key;
   }
   const groupRank = (key) => KINDS.indexOf(key.startsWith('label:') ? 'label' : key);
   // A column the filter emptied: what it would hold matches nothing, with Clear, so it is not taken for an empty column.

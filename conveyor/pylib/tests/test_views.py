@@ -175,6 +175,26 @@ class Rows(unittest.TestCase):
         r = json.loads(jq.stdout)[0]
         self.assertEqual([r["step"], r["stage"], r["x"]["at"]], got[0], "rows.jq's stage of the card after its land and fit lines")
 
+    def test_landed_open_items_are_counted_on_the_row(self):
+        """Bug caught: a card row did not say how many Done-when items its landed line names unmet (open, lib/dwopen.sh),
+        so `foreman status` and the Board could not show its issue as landed, open for <n> item(s), apart from the issues
+        that wait for the owner. An empty or missing open list, or one on a closed line, counts none; two items count
+        two; and rows.jq gives the same as the view."""
+        head = [line("picked", time="2026-11-01T06:00:00Z", title="t"), line("build", time="2026-11-01T06:01:00Z")]
+        ends = {"two": (line("landed", time="2026-11-01T06:02:00Z", open=["a", "b"]), 2),
+                "empty": (line("landed", time="2026-11-01T06:02:00Z", open=[]), None),
+                "missing": (line("landed", time="2026-11-01T06:02:00Z"), None),
+                "closed": (line("closed", time="2026-11-01T06:02:00Z", open=["a"]), None)}
+        for name, (end, want) in ends.items():
+            data = "\n".join(head + [end]) + "\n"
+            code, out, err = run("rows", *ROWARGS, data=data)
+            self.assertEqual((code, err), (0, ""), name)
+            self.assertEqual(json.loads(out)[0]["x"]["open"], want, f"the view's open count of the card that ended {name}")
+            jq = subprocess.run(["jq", "-cs", "--argjson", "max", ROWARGS[0], *[a for n, v in zip(("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut"), ROWARGS[1:])
+                                                                              for a in ("--arg", n, v)], "-f", os.path.join(CONVEYOR, "jq", "rows.jq")],
+                                input=data, capture_output=True, text=True, check=True)
+            self.assertEqual(json.loads(jq.stdout)[0]["x"]["open"], want, f"rows.jq's open count of the card that ended {name}")
+
     def test_grown_and_fit_judge_calls_are_billed_steps(self):
         """Bug caught (#2942): the Board billed a split line's judge call (sec) but not a grown line's (growcheck(),
         lib/slices.sh), nor the fast resolver's on a fit line (fitrec(), lib/claim.sh). A grown line with sec and a fit

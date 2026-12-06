@@ -1762,6 +1762,10 @@ skips an issue shows its name as code. "Why an issue is held, and how to free it
 With the rule **Auto-push landed cards** off, an open issue whose card landed is not work to build. All open issues shows it
 as **Landed, not pushed**, and the count of open issues names it apart. "Holds keep N issues back" does not count
 it, and the row of its parent issue shows it as landed. The push closes it.
+An issue whose card landed and was pushed, and that stays open only for Done-when items that are not met, does not
+wait for you. Held (not built) shows it last, in the group **Landed, open for unmet items**, with the chip
+**Landed, open for <n> item(s)**. When something else also holds the issue, such as your hold or a label, it stays
+in the group of that hold, with the same chip.
 After **Queue** in All open issues, the row says "Queued: this shows in about a minute." until the next snapshot has it. A row
 that you queued by removing its label says "Label removed: it goes into the queue in about a minute." instead. If
 the host refuses, the row shows the reason.

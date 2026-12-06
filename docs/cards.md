@@ -349,7 +349,9 @@ A card can land when its last check counts an item as not met: a `D<n> not met:`
 no evidence. Such a card does not close its issue. Its commit says `Refs #N` in place of `Closes #N`, and so does its
 part of the pull request with Land as `pr`, and the merge of that pull request does not close the issue. When the
 push sends it, Conveyor adds a comment to the issue that names each unmet item, and the issue stays open. On the
-card's timeline, its last line is `issue kept open`. A retry that lands a kept patch with no build uses the check of
+card's timeline, its last line is `issue kept open`. When nothing else holds the issue, `conveyor.sh foreman status`
+and Held (not built) on the Board show it as "landed, open for <n> item(s)", apart from the issues that wait for you
+([Status and wakes](foreman.md#status-and-wakes)). A retry that lands a kept patch with no build uses the check of
 the card that the patch came from. If a commit trailer of such a card would close an issue on GitHub (`Fixes: #N`,
 for example), the card does not land, and its reason names that line.
 

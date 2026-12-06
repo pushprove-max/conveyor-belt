@@ -46,7 +46,7 @@
       waits: `Waiting on ${issues(r.waitsFor).map(S.ctx.depRef).join(', ')}`,
       // A split's umbrella the record does not hold (its hold failed, or a release before control release refused it) is held by its closed card: that chip names the slices.
       card: r.step === 'blocked' ? 'Card blocked (Needs you)' : (r.step === 'closed' && !kinds(x).includes('you') && splitHold(x))
-        || (r.notPushed === true ? 'Landed, not pushed' : `Card ${r.step || 'open'}`),
+        || (r.notPushed === true ? 'Landed, not pushed' : r.step === 'landed' && Number.isInteger(r.open) && r.open > 0 ? `Landed, open for ${r.open} item(s)` : `Card ${r.step || 'open'}`),
       parent: 'Waits for its parent card to land', approve: 'Approve before build (Needs you)', other: 'Skipped by a rule',
     }[r.kind]));
   }

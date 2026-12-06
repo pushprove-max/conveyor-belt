@@ -21,7 +21,7 @@ def filingfail: .step == "blocked" and (.filing == true or (.filing == null and 
 # Why the fix loop ended on a review or filed line: its stop, with this card's own reviews (the record's pass, given as
 # own) and rounds then (card.sh loopstop()), else null. One line: history reviews (revdetail(), lib/donewhen.sh) reads it.
 def loopend: if (.stop | type) == "string" then {stop, own: .pass, rounds} else null end;
-def endline: {step, result, sha, reason, retriedWhy, tail, kept, time, retriedAt, followups, rollout, diff, paths, batch, limit, waitsOn, filing};
+def endline: {step, result, sha, reason, retriedWhy, tail, kept, time, retriedAt, followups, rollout, diff, paths, batch, limit, waitsOn, filing, open};
 def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
       | (if $s.le.step == "blocked" then $s.le else $s.lc end) as $end
       | (if $l.step == "brief" then (if $f.branch then "review" elif $s.wl then "landing"
@@ -55,6 +55,8 @@ def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
              endAt: ($end.time // null), retriedAt: ($end.retriedAt // null), retriedWhy: ($end.retriedWhy // null),
              # The sibling card a split part is blocked on (partshut(), lib/partwait.sh; retry of the part retries it), else null.
              waitsOn: ([$end | select(.step == "blocked") | .waitsOn | strings] | first),
+             # How many Done-when items its landed line names unmet (open, lib/dwopen.sh: they keep its issue open), else null.
+             open: ([$end | select(.step == "landed") | .open | arrays | select(. != []) | length] | first),
              # When a card whose issue was closed while it was blocked, or that the owner shut (shut()), was blocked,
              # else null: from then to its end it waited on the owner, and none of that time is a landing's.
              blockedAt: (if $end.step == "closed" and ($end.reason | IN($shut, $ownshut, $engshut)) then $s.lb else null end), followups: ($end.followups // []), rollout: ($end.rollout // []), branch: ($f.branch // null), base: ($f.base // null),
