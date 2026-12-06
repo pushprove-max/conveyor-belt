@@ -1751,6 +1751,9 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .rules-caret { color: var(--muted); }
 .rules-held-list { display: grid; margin: 0 var(--sp-2) var(--sp-2) var(--sp-5); padding-left: var(--sp-3); border-left: 2px solid var(--border); list-style: none; }
 .show-more { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-2) 0; }
+/* A list's count line above its rows (the Self-heals entries): "Showing N of M", then its buttons on the same line. */
+.show-more[data-at="before"] { align-items: center; }
+.show-more-count { color: var(--muted); }
 /* A row whose chips do not fit beside its title (a phone, 600 px) wraps them under it, never past the panel's edge. */
 .rules-issue { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; padding: var(--sp-1) 0; border-top: 1px solid var(--border); }
 .rules-issue:first-child { border-top: 0; }

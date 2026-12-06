@@ -533,7 +533,9 @@ this browser:
 - the text in the Board's filter, for each project.
 
 After any **Show N more** button, the cursor goes to the first new row. If that row is in a closed group, the
-cursor goes to the heading of that group.
+cursor goes to the heading of that group. On the Self-heals page, the buttons are above the list, and the cursor
+stays on **Show 100 more**. When that press shows the last rows, the button goes, and the cursor goes to the
+"Showing all N" line. The page does not scroll.
 
 **Show**, in the machine bar, picks the project that every tab shows.
 
@@ -3027,9 +3029,11 @@ With no entry, the tab says what the list is for.
   and a filter chip for each kind with its count: **Waits longer**, **Runs again**, **Text fixes itself**, **Extra
   work only**, **Docs or comment**, **Cleanup** and **Already guarded**. **All** shows the entries of every kind, in the tile filter when a tile is pressed. Right after **All**, a chip with a red dot, **Real bugs N**, shows only the entries of kind harm: those the judge marked as harm, and the findings parked at the follow-up depth cap or as a follow-up's P2 or P3. The kind pill of each one reads **Real bug**. Each row shows the
   finding's level, its title, its kind, its file and line, its area, the issue it was found on (the card, for a card
-  with no GitHub issue) and, when it was seen again, a green count tile such as **2×** seen. At the right, a ring and "N d left" show the days left. They are amber at 7 days or less. A **Real bug** shows "stays until fixed" and no ring, is in no **Leave in 7 days** count, and comes last in **Leaves soonest**. Under
-  the list, **Show 100 more** and **Show all (N)** when more than 100 rows match (the search, the chips, the tiles
-  and the sort use all the entries), "Showing N of M" (the N rows on the page, of the M entries) and **Dropped entries (M)**, which opens the M entries that left the list, each with its
+  with no GitHub issue) and, when it was seen again, a green count tile such as **2×** seen. At the right, a ring and "N d left" show the days left. They are amber at 7 days or less. A **Real bug** shows "stays until fixed" and no ring, is in no **Leave in 7 days** count, and comes last in **Leaves soonest**. When more
+  than 100 rows match (the search, the chips, the tiles and the sort use all the entries), a line above the first row
+  shows "Showing N of M" (the N rows on the page, of the M rows that match), **Show 100 more** and **Show all (M)**.
+  **Show 100 more** adds the rows under the last row and the page does not scroll. When all rows show, the line reads
+  "Showing all M". Under the list, **Dropped entries (M)** opens the M entries that left the list, each with its
   file and line, why it left as a chip (expired, dropped by you, moved up to harm in red, or fixed on main in green)
   with the card it was filed as or the card that fixed it, such as "fixed on main by #77": an issue number is a link chip,
   and a card ID (a card filed with no issue) is a chip with no link. Then come the judge's reason

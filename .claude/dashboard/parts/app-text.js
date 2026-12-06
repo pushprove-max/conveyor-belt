@@ -745,17 +745,18 @@
   // A long list shows its first `size` items (ctx.more: the panel's length unless said; 5 for a panel of length 'all'),
   // then "Show <size> more" and "Show all (N)". The box says how many items the list holds (data-items)
   // and its step (data-step): the panel's foot counts them (clipPlan). show(items)
-  // draws the items given; the control returned goes under them. The owner's choice is kept per list (key) through
+  // draws the items given; the control returned goes under them (or above them, with a count, for at 'before'). The owner's choice is kept per list (key) through
   // every redraw and a reload (keep, in scope); a list of `size` or fewer has no control. done(kind) runs after a click
-  // ('more' or 'all'). After "Show <size> more" the focus goes to the first new row: the item at the old length in the list just above the control.
+  // ('more' or 'all'). After "Show <size> more" the focus goes to the first new row: the item at the old length in the list just above the control (at 'before': it stays on Show more, or goes to the count, with no scroll, when that press drew the last items).
   // A row in a closed group (a <details> the owner left closed) cannot take the focus: that group's heading takes it.
   // A heading among the rows (an li with data-heading) is not an item, so it is not counted as a row. A table just above (or alone in the box above: the Tests table) is the list: its body rows, less one that opens under a row (data-detail).
+  // A box at 'before' (data-at) reads its list just below it the same way, so the panel's foot counts its rows once.
   const PAGE = 5;
   const pageOf = (scope, key) => { const v = keptGet('pages', scope, key); return v === 'all' || (Number.isInteger(v) && v > 0) ? v : undefined; };
   const rowsAbove = (box) => {
-    let c = box.previousElementSibling; const t = c && (c.matches('table') ? c : c.querySelector(':scope > table'));
+    const sib = box.dataset.at === 'before' ? 'nextElementSibling' : 'previousElementSibling'; let c = box[sib]; const t = c && (c.matches('table') ? c : c.querySelector(':scope > table'));
     if (t) return Array.from(t.tBodies).flatMap((b) => Array.from(b.rows)).filter((tr) => !tr.hasAttribute('data-detail'));
-    while (c && !c.matches('ul, ol') && !c.querySelector('ul, ol')) c = c.previousElementSibling;
+    while (c && !c.matches('ul, ol') && !c.querySelector('ul, ol')) c = c[sib];
     return c ? Array.from(c.querySelectorAll('li')).filter((li) => !li.hasAttribute('data-heading') && (!li.parentElement.closest('li') || !c.contains(li.parentElement.closest('li')))) : [];
   };
   // The host's refusal of a dependency that would make a cycle (control depends: "#12 depending on #15 would make a

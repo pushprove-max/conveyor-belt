@@ -340,9 +340,21 @@ function manyRows() {
 test('v2 Self-heals rows: a page of rows at first; search, filters, sort, Show more and Show all reach every entry', () => {
   const w = manyRows();
   assert.deepEqual(rowKeys(w), Array.from({ length: RPAGE }, (_, i) => rowId(RN - 1 - i)), 'the first page of rows only, in the default sort');
-  assert.equal(moreBox(w).hidden, false, 'Show more shows under a cut list');
-  assert.equal(act(moreBox(w), 'list-all').textContent, `Show all (${RN})`);
-  assert.equal(q(w, '.sh-showing').textContent, `Showing ${RPAGE} of ${RN}`, 'the footer counts the rows drawn of every entry');
+  {
+    // Bug it guards (#2986): Show more and Show all were under the last row, so the owner scrolled past 100 rows to see
+    // the list was cut. The count and both buttons show on one line above the first row, and nothing is under the
+    // last: no button, no count of the page's footer, no count of the panel's foot (which counted the rows twice).
+    const box = moreBox(w), rows = q(w, '.sh-list > .sh-rows'), after = (a, b) => !!(a.compareDocumentPosition(b) & w.Node.DOCUMENT_POSITION_FOLLOWING);
+    assert.deepEqual(Array.from(box.children, (x) => [x.textContent, x.hidden]), [[`Showing ${RPAGE} of ${RN}`, false], [`Show ${RPAGE} more`, false], [`Show all (${RN})`, false]],
+      'one line: the count, then the two buttons, each shown');
+    assert.equal(box.hidden, false, 'the line shows over a cut list');
+    assert.ok(after(box, rows.firstElementChild), 'the line is before the first row');
+    assert.ok(!qa(w, '[data-act^="list-"]').some((b) => after(rows.lastElementChild, b)), 'no Show more or Show all after the last row');
+    assert.ok(!Array.from(page(w).querySelectorAll('*')).some((x) => after(rows.lastElementChild, x) && !x.closest('[hidden]') && /Showing|\bof \d/.test(x.textContent)), 'no count after the last row');
+    const foot = page(w).closest('.panel').querySelector('.panel-foot');
+    assert.equal(foot.hidden, true, 'the panel foot says no count under the list');
+    assert.equal(foot.querySelector('.show-all').getAttribute('aria-label'), `Show all ${RN} rows of Self-heals`, 'the panel counts each entry once');
+  }
   const search = q(w, '.sh-search');
   search.value = 'needle'; search.dispatchEvent(new w.Event('input'));
   assert.deepEqual(rowKeys(w), [rowId(NEEDLE)], 'the search finds an entry past the first page');
@@ -361,11 +373,20 @@ test('v2 Self-heals rows: a page of rows at first; search, filters, sort, Show m
   sort.value = 'area'; sort.dispatchEvent(new w.Event('change'));
   assert.equal(rowKeys(w)[0], rowId(ALPHA), 'the Area sort puts area:alpha, past the first page before, first');
   assert.equal(rowKeys(w).length, RPAGE, 'still a page of rows after the sort');
-  act(moreBox(w), 'list-more').click();
-  assert.equal(rowKeys(w).length, 2 * RPAGE, 'Show more draws one page more');
-  act(moreBox(w), 'list-all').click();
+  // Bug it guards (#2986): with the buttons above the rows, Show more must add the next rows after the last one and
+  // keep the reader's place (the focus stays on the button, not on a new row far below), and the count must follow.
+  const box = moreBox(w), first = qa(w, '.sh-entries .sh-row'), more = act(box, 'list-more');
+  more.focus(); more.click();
+  const now = qa(w, '.sh-entries .sh-row');
+  assert.equal(now.length, 2 * RPAGE, 'Show more draws one page more');
+  assert.ok(first.every((r, i) => now[i] === r), 'the first page keeps its rows, in place, so the new rows follow the last one');
+  assert.equal(box.firstElementChild.textContent, `Showing ${2 * RPAGE} of ${RN}`, 'the count follows the rows drawn');
+  assert.equal(w.document.activeElement, more, 'the focus stays on Show more, so the page does not scroll to a new row');
+  act(box, 'list-all').click();
   assert.equal(rowKeys(w).length, RN, 'Show all draws every row');
-  assert.equal(moreBox(w).hidden, true);
+  assert.equal(box.hidden, false);
+  assert.equal(box.firstElementChild.textContent, `Showing all ${RN}`);
+  assert.deepEqual(Array.from(box.querySelectorAll('button'), (b) => b.hidden), [true, true], 'no button once all are drawn');
 });
 
 // Bug it guards: Select all shown checked every entry that matched, the rows past the page too, so Move up to harm and
@@ -378,7 +399,16 @@ test('v2 Self-heals rows: Select all shown checks only the rows on the page', ()
   act(moreBox(w), 'list-more').click();
   assert.equal(all().nextSibling.textContent, `Select all shown (${2 * RPAGE})`, 'Show more\'s rows join it');
   assert.equal(all().checked, false, 'the new rows are not checked yet');
-  assert.equal(q(w, '.sh-showing').textContent, `Showing ${2 * RPAGE} of ${RN}`);
+  assert.equal(moreBox(w).firstElementChild.textContent, `Showing ${2 * RPAGE} of ${RN}`);
+  // Bug it guards (#2986): the press that draws the last rows hides Show more and moves the focus to the count above
+  // it, which can be above the window: a plain focus() scrolled the page up to it. jsdom does not scroll, so the spy
+  // reads the option that keeps the page still.
+  const count = moreBox(w).firstElementChild, asked = [], focus = count.focus;
+  count.focus = (o) => { asked.push(o); focus.call(count, o); };
+  act(moreBox(w), 'list-more').click();
+  assert.equal(count.textContent, `Showing all ${RN}`);
+  assert.equal(w.document.activeElement, count, 'the focus goes to the count, not lost with the hidden button');
+  assert.deepEqual(asked.map((o) => o && o.preventScroll), [true], 'the focus moves with no scroll');
 });
 
 // ---- Harm entries (issue 1925): an entry the judge marked harm is a real bug. The chip row shows "Real bugs N" right
