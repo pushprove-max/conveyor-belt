@@ -155,9 +155,25 @@ t_doctorspine() {
   out=$(cd "$S" && bash "$X" doctor 2>&1) && fail "doctor passed with a Spine file git does not track: $out"
   [ "$(grep '^missing: ' <<<"$out")" = "missing: u.test.sh in git, which test.cardSpine in .conveyor/project.json names (each card's Test step stops at a Spine file git does not track); fix: commit u.test.sh, or take it out of test.cardSpine" ] \
     || fail "doctor did not name the Spine file git does not track, alone: $out"
-  grep -qx "warning: The Spine is set, but the rule Skip the Test step is on: cards do not run it; fix: .*" <<<"$out" \
+  grep -qx "warning: The Spine is set, but the rule Skip the Test step is on: cards do not run it, and the rules for fewer tests are off; fix: .*" <<<"$out" \
     || fail "doctor did not say the Spine is set with the Test step skipped: $out"
   grep -qx "note: The Spine takes 130 s: each card's Test step runs it" <<<"$out" || fail "doctor gave no advice for a Spine of 130 s: $out"
+}
+# Issue 3010. Bugs caught: doctor said nothing of a Spine set with pipelineFiles empty, whose cards are not told they
+# need fewer tests (spinetext()); or it said one of the two Spine warnings for a project in order (the Spine set, the
+# rule Skip the Test step off, a core path in pipelineFiles). One fixture: the pack changes between the two runs.
+t_doctorspinecore() {
+  local X out; doctordone
+  jq '.test.cardSpine = ["a.test.sh"] | .pipelineFiles = []' "$S/.conveyor/project.json" > "$T/$CASE/p" && mv "$T/$CASE/p" "$S/.conveyor/project.json" \
+    || fail "the Spine was not set"
+  out=$(cd "$S" && bash "$X" doctor 2>&1) || fail "doctor failed with a Spine set and pipelineFiles empty: $out"
+  grep -qx "warning: The Spine is set, but pipelineFiles names no core path: the rules for fewer tests are off; fix: .*" <<<"$out" \
+    || fail "doctor did not say the Spine is set with pipelineFiles empty: $out"
+  ! grep -q 'Skip the Test step is on' <<<"$out" || fail "doctor said the Test step is skipped with the rule off: $out"
+  jq '.pipelineFiles = ["src/"]' "$S/.conveyor/project.json" > "$T/$CASE/p" && mv "$T/$CASE/p" "$S/.conveyor/project.json" \
+    || fail "pipelineFiles was not set"
+  out=$(cd "$S" && bash "$X" doctor 2>&1) || fail "doctor failed for a Spine in order: $out"
+  ! grep -q 'the rules for fewer tests are off' <<<"$out" || fail "doctor warned of a Spine in order: $out"
 }
 
 # Bugs: doctor passes an OpenCode 2.x whose run has no --archived (2.0.3), so every OpenCode run then fails on it, or

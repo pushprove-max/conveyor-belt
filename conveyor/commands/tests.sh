@@ -73,9 +73,9 @@ fi
 # step is the live control record's (rules.testskip).
 if [ "${2:-}" = spine ]; then
   [ $# = 2 ] || usage
-  packget test.cardSpine spine || { echo "conveyor: tests spine: the project pack's test.cardSpine could not be read" >&2; exit 1; }
+  packget test.cardSpine spine pipelineFiles pf || { echo "conveyor: tests spine: the project pack's test.cardSpine or pipelineFiles could not be read" >&2; exit 1; }
   skip=$(ctl | jq -r '.rules.testskip') && [ -n "$skip" ] || { echo "conveyor: tests spine: the control record could not be read" >&2; exit 1; }
-  spineshow "${spine:-}" "$skip"; exit
+  spineshow "${spine:-}" "$skip" "${pf:-}"; exit
 fi
 if [ "${2:-}" = run ]; then
   [ $# -ge 3 ] || usage
