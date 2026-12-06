@@ -509,7 +509,7 @@
         const ul = h('ul', 'board-cards');
         ul.setAttribute('aria-label', groupTitle(k));
         ul.append(...list.map((x) => card('held', x)));
-        det.append(sum, ul);
+        det.append(sum, ...(groupHelp(k) ? [h('p', 'board-from help-line', groupHelp(k))] : []), ul);
         det.open = S.groups.has(k) ? S.groups.get(k) : of <= LONG;
         det.addEventListener('toggle', () => { S.groups.set(k, det.open); relength(); });
         return det;
@@ -756,7 +756,7 @@
     draw, LONG, readOf };
   ['board-rows', 'board-filters', 'board-drawers', 'board-push', 'board-seats', 'board-cards', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
   const { pushTests, drawnWhenShown, agedMark, split, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, sorted, shape, viewParts,
-    EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built,
+    EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built,
     rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinCount, pickState, nowSaid } = shared;
   // A row of On the belt, Needs you or Landed today (li, its panel's id, its card c, that panel's redraw, and acts:
   // false for a row with no buttons of its own) gets the card's own lines from this part (foot).

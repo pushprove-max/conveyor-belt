@@ -20,7 +20,7 @@ const HELD = OPEN.held.concat([
 ]);
 
 // Bug it catches: an issue whose card landed and that stays open for unmet items showed as "Card landed" in the group
-// "A card of it", or in a group of the issues that wait for the owner, so the owner could not tell shipped issues from
+// "Already has a card", or in a group of the issues that wait for the owner, so the owner could not tell shipped issues from
 // those that truly wait for them. It is in a group of its own, last, under the words "landed, open for <n> item(s)".
 test('Held: an issue landed and open for unmet items is in a group of its own, apart from the issues that wait for the owner', () => {
   const w = queue();

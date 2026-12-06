@@ -135,8 +135,10 @@
   }
   function groupTitle(key) {
     if (key.startsWith('label:')) return `Held by a label: ${key.slice(6)}`;
-    return { you: 'Held by you', rule: 'Skipped by a rule', card: 'A card of it', parent: 'Follow-ups whose parent did not land yet', waits: 'Waiting on another card', approve: 'Waits for your yes', landedOpen: 'Landed, open for unmet items' }[key] || key;
+    return { you: 'Held by you', rule: 'Skipped by a rule', card: 'Already has a card', parent: 'Follow-ups whose parent did not land yet', waits: 'Waiting on another card', approve: 'Waits for your yes', landedOpen: 'Landed, open for unmet items' }[key] || key;
   }
+  // The help line under a held group's heading, for a group whose heading alone does not say enough; null for the others.
+  const groupHelp = (key) => ({ card: 'Each of these issues has a card that landed, is blocked or was stopped. The chip on the issue says which.' }[key] || null);
   const groupRank = (key) => KINDS.indexOf(key.startsWith('label:') ? 'label' : key);
   // A column the filter emptied: what it would hold matches nothing, with Clear, so it is not taken for an empty column.
   function unmatched(tag, words) {
@@ -195,6 +197,6 @@
     ({ KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw, relength, LONG } = shared);
     later = shared;
     return { filtering, sorted, shape, clearFilters, viewParts, EMPTY, UNMATCHED, heldBack, queueEmpty, unshaped, ownCols, groupOf,
-      groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built };
+      groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built };
   });
 })();

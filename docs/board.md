@@ -1768,6 +1768,8 @@ wait for you. Held (not built) shows it last, in the group **Landed, open for un
 **Landed, open for <n> item(s)**. The count of open issues names it apart, and "Holds keep N issues back" does not
 count it. The issue stays there when GitHub refuses the comment that names its items. When something else also holds
 the issue, such as your hold or a label, it stays in the group of that hold, with the same chip.
+An issue that already has a card that landed, is blocked or was stopped is in the group **Already has a card**. The
+line under its heading says so, and the chip on each issue, such as **Card landed**, says which.
 After **Queue** in All open issues, the row says "Queued: this shows in about a minute." until the next snapshot has it. A row
 that you queued by removing its label says "Label removed: it goes into the queue in about a minute." instead. If
 the host refuses, the row shows the reason.
