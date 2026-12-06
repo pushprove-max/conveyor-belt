@@ -406,11 +406,11 @@
     return el;
   }
   // A two-step control (Stop now, Remove the label): the first click arms it, the second acts; it forgets the first
-  // after a while.
-  function arm(what) {
+  // after ms (Close issue on the Queue page's bar waits longer: guarded() in parts/board-push.js).
+  function arm(what, ms = ARM_MS) {
     S.armed = what; draw();
     if (S.unarm) window.clearTimeout(S.unarm);
-    S.unarm = window.setTimeout(() => { if (S.armed === what) { S.armed = false; draw(); shared.armRedraw(); } }, ARM_MS);
+    S.unarm = window.setTimeout(() => { if (S.armed === what) { S.armed = false; draw(); shared.armRedraw(); } }, ms);
   }
   // The check runs (each record's pack's checks.progress, as its snapshot gives it, with its repo): while one runs
   // and for an hour after it ends (the snapshot drops it after that), its name, commit, elapsed time, lanes done of

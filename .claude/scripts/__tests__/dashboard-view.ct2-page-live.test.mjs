@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
-import { read, css, LIST, T0, iso, clone, RULES_IDS, BELT3D_IDS, TAB, OVERVIEW, OVERVIEW_IDS, $, panel, expand, state, pending, deliver, refresh, next, tick, later, seen, act, rulesP, P, full, SAYS, cases, settle, cssBlock, cssRule, cssVars, contrast } from './dashboard-view.helpers.mjs';
+import { read, css, LIST, T0, iso, clone, RULES_IDS, BELT3D_IDS, TAB, OVERVIEW, OVERVIEW_IDS, $, panel, expand, state, pending, deliver, refresh, next, tick, newCopy, later, seen, act, rulesP, P, full, SAYS, cases, settle, cssBlock, cssRule, cssVars, contrast } from './dashboard-view.helpers.mjs';
 import { v2, shown, V2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -294,12 +294,6 @@ test('v2 page: a heartbeat that stops is a stopped collector, and a changed page
 
 // Issue 509: a new copy of the page waits while the owner is at work on it, as a reload loses what they typed, an armed
 // button or a question, or a request's answer. jsdom forbids replacing location.reload: each call of it is counted as w.navigations.
-const newCopy = (w) => {
-  const beat = (view) => { w.DASH_ALIVE = { at: iso(w.clock), view, snapshotAgeSec: 5, cycleStartedAt: iso(w.clock), lastCycleSec: 3 }; pending(w, 'alive.js').dispatchEvent(new w.Event('load')); };
-  beat('v1');
-  refresh(w);
-  beat('v2');
-};
 const answerField = (w) => panel(w, 'needs').querySelector('input[aria-label="Answer to q-ship"]');
 const type = (w, field, text) => { field.value = text; field.dispatchEvent(new w.Event('input', { bubbles: true })); };
 

@@ -1864,18 +1864,23 @@ Use **Select** to do one action for many issues with one press. The head of **He
 - Press **Done** to end Select. Done clears the selection, and the rows show their own buttons again.
 
 While you check one row or more, a bar stays at the foot of the screen. It shows "<n> selected", then **Start now**,
-**Release hold**, **Hold**, **Depends on…** and **Clear**. On a narrow screen, the buttons go on to a second line.
+**Release hold**, **Hold**, **Depends on…**, **Close issue** and **Clear**. On a narrow screen, the buttons go on to a second line.
 A selection holds at most 50 issues. At 50, a press on one more row does nothing, and the bar says "50 is the most
 in one selection".
 
-Each action does, for each selected issue, what the same button of the issue's row does. It acts on the issues one
+**Start now**, **Release hold**, **Hold** and **Depends on…** do, for each selected issue, what the same button of
+the issue's row does. **Close issue** is on the bar only: a row has no such button. Each action acts on the issues one
 after the other, in the project that showed when you pressed it. **Start now** acts on the first press. **Depends on…** opens a field: type the issue numbers, then
-press **Add**. An action that does not apply to an issue skips it:
+press **Add**. **Close issue** closes each selected GitHub issue with the comment "Closed from the Board by the
+owner.", and first stops the card of the issue if one waits or runs. It needs a second press: the first press makes
+it read "Click again to close <n> issues". This ends after 6 seconds, or when you press anything else. An action
+that does not apply to an issue skips it:
 
 - **Start now** skips the umbrella of a split and an issue that waits on another issue.
 - **Release hold** skips an issue that you do not hold.
 - **Hold** skips an issue that is held already.
 - **Depends on…** skips a card with no GitHub issue, and an issue that is in the list you typed.
+- **Close issue** skips a card with no GitHub issue.
 
 **Start now**, **Hold** and **Release hold** act on a card with no GitHub issue by its card id. After the action, the
 line above the columns says which issues it did, which it skipped and why, and each issue that failed with the

@@ -4,7 +4,7 @@
 // selected row as the row's own button sends it. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, next, settle, withOpen, column, bcard, act, note, P, cases, clone, css } from './dashboard-view.helpers.mjs';
+import { advance, deliver, next, settle, withOpen, newCopy, tick, column, bcard, act, note, P, cases, clone, css } from './dashboard-view.helpers.mjs';
 import { queue, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -62,7 +62,7 @@ test('Select: a box on each row of both lists, Select all of one group in view, 
   bcard(w, 76).click();
   assert.deepEqual(checked(w), ['76'], 'a press on a row checks it');
   assert.equal(selBar(w).querySelector('.sel-count').textContent, '1 selected');
-  assert.deepEqual(Array.from(selBar(w).querySelectorAll('button'), (b) => b.textContent), ['Start now', 'Release hold', 'Hold', 'Depends on…', 'Clear']);
+  assert.deepEqual(Array.from(selBar(w).querySelectorAll('button'), (b) => b.textContent), ['Start now', 'Release hold', 'Hold', 'Depends on…', 'Close issue', 'Clear']);
   prio(w, 'P3');  // #41 (P1) of the label group, and #76 (P2), go out of view; #40 (P3) shows
   const all = act(groupOf(w, 40), 'select-all');
   assert.equal(all.textContent, 'Select all 1', 'the label group: its 1 issue in view');
@@ -223,6 +223,90 @@ test('Select: a card with no issue is held, started and released by its card id,
   await settle();
   assert.deepEqual(controls(w), [['depends', '21', 'add', '7']], 'Depends on… for the issue only');
   assert.match(note(w), new RegExp(`Skipped 1: no GitHub issue \\(${CARD}\\)`));
+});
+
+// Bugs it catches: Close issue that closes on the first press, an armed state that never ends (a press much later
+// closes issues the owner no longer meant), or that a press elsewhere does not end, an armed state lost when the bar
+// is drawn again with new data, close-issue sent for a card with no GitHub issue, and a line that does not name the
+// issues closed.
+test('Select: Close issue needs a second press within 6 s, then closes each selected issue', async () => {
+  const w = page(snap());
+  selectBtn(w, 'held').click();
+  [76, 20].forEach((n) => bcard(w, n).click());
+  w.document.querySelector(`.board-col[data-col="held"] [data-card="${CARD}"]`).click();
+  w.posts.splice(0);
+  barBtn(w, 'sel-close').click();
+  assert.equal(barBtn(w, 'sel-close').textContent, 'Click again to close 2 issues', 'the card with no issue is not counted');
+  next(w, snap());
+  assert.equal(barBtn(w, 'sel-close').getAttribute('aria-pressed'), 'true', 'a new snapshot keeps it armed');
+  advance(w, 5999);
+  assert.equal(barBtn(w, 'sel-close').getAttribute('aria-pressed'), 'true', 'still armed just before 6 s');
+  advance(w, 1);
+  assert.equal(barBtn(w, 'sel-close').textContent, 'Close issue', 'the armed state ends at 6 s');
+  barBtn(w, 'sel-close').click();
+  selBar(w).querySelector('.sel-count').click();
+  assert.equal(barBtn(w, 'sel-close').textContent, 'Close issue', 'a press elsewhere ends the armed state');
+  barBtn(w, 'sel-close').click();
+  await settle();
+  assert.deepEqual(controls(w), [], 'a first press sends nothing');
+  barBtn(w, 'sel-close').click();
+  await settle();
+  assert.deepEqual(controls(w), [['close-issue', '76'], ['close-issue', '20']], 'the close route once for each selected issue');
+  assert.match(note(w), /Closed 2 issues: #76, #20\./);
+  assert.match(note(w), new RegExp(`Skipped 1: no GitHub issue \\(${CARD}\\)`));
+});
+
+// Bug it catches: Enter held down on Close issue repeats its keydown, and each repeat presses the button: the first
+// arms it and a repeat confirmed it, so one key press closed issues. jsdom does not press a button on Enter: the check
+// is that the repeat's press is cancelled, and that a new Enter is not.
+test('Select: Close issue ignores a held Enter\'s repeats', async () => {
+  const w = page(snap());
+  selectBtn(w, 'held').click();
+  bcard(w, 76).click();
+  barBtn(w, 'sel-close').click();
+  const enter = (repeat) => { const e = new w.KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true }); barBtn(w, 'sel-close').dispatchEvent(e); return e.defaultPrevented; };
+  assert.equal(enter(true), true, 'a repeat of Enter does not press it');
+  assert.equal(barBtn(w, 'sel-close').getAttribute('aria-pressed'), 'true', 'still armed after the repeat');
+  assert.equal(enter(false), false, 'a new Enter presses it');
+});
+
+// Bug it catches: a Board shortcut (n, pressed twice, opens and closes the Action Dock) left Close issue armed, as only
+// Enter and Space counted as a press: the next press on it closed issues instead of asking again.
+test('Select: a shortcut key ends an armed Close issue', () => {
+  const w = page(snap());
+  selectBtn(w, 'held').click();
+  bcard(w, 76).click();
+  barBtn(w, 'sel-close').click();
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'n', bubbles: true, cancelable: true }));
+  assert.equal(barBtn(w, 'sel-close').getAttribute('aria-pressed'), 'false');
+});
+
+// Bug it catches: a right press on a link opens the browser's menu, which takes the button's release, so no click or
+// auxclick reaches the page and Close issue stayed armed: the next press on it closed issues instead of asking again.
+// The press alone (pointerdown) is sent, as the browser sends it before the menu opens.
+test('Select: a right press elsewhere ends an armed Close issue, before any menu', () => {
+  const w = page(snap());
+  selectBtn(w, 'held').click();
+  bcard(w, 76).click();
+  barBtn(w, 'sel-close').click();
+  bcard(w, 20).querySelector('a').dispatchEvent(new w.MouseEvent('pointerdown', { button: 2, bubbles: true, cancelable: true }));
+  assert.equal(barBtn(w, 'sel-close').textContent, 'Close issue');
+});
+
+// Bug it catches: an armed Close issue that the page's busy() did not see, so a new version of the page files
+// reloaded the page between the two presses and lost the selection.
+test('Select: an armed Close issue holds the reload for a new version until it ends', async () => {
+  const w = page(snap());
+  await settle();  // the history read is answered: the armed button alone holds the reload
+  selectBtn(w, 'held').click();
+  bcard(w, 76).click();
+  barBtn(w, 'sel-close').click();
+  newCopy(w);
+  tick(w, 1000);
+  assert.equal(w.navigations, 0, 'armed: no reload');
+  advance(w, 6000);
+  tick(w, 1000);
+  assert.equal(w.navigations, 1, 'the armed state ended: the page reloads');
 });
 
 // Bugs it catches: a selection past the limit (one press sending more than 50 actions), and no word of the limit.
