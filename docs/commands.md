@@ -706,6 +706,10 @@ Setup and the engine:
   tracked file that its `files` match, a command without it as it is. It prints one line for each command: `ok`,
   `findings: <n>`, `missing: <tool>`, `error: <first line>`, or `empty` when no tracked file matches (the command is
   not called) ([Lint](configuration.md#lint)).
+  When `test.cardSpine` lists a file, `doctor` shows a `missing` line for each file of the list that git does not
+  track, as each card's Test step stops at that file. It shows a `warning` line when the rule Skip the Test step is
+  on, as no card then runs the Spine. When the Spine's total time is over 120 seconds, it shows the note "The Spine
+  takes <n> s: each card's Test step runs it" ([The Card Spine](configuration.md#the-card-spine)).
 - `setup pack-commit` shows the pack's change that is not committed. `setup pack-commit yes` commits only the pack on
   the default branch, and `setup pack-commit no` commits nothing ([Setup](setup.md)). When the rule "Push when a card
   lands" is on, `yes` also pushes the commit, through the project's pre-push hook. The push runs in the background,

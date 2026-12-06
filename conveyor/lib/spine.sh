@@ -28,3 +28,51 @@ spinetext() {
 # no test reads: pagesonly(), comments alone in product files: commentsonly()) are the changes with no code a caller
 # can run, so they free a change of both the real-caller check and the failing case.
 SPINETEXT='In this project `test.cardSpine` in `.conveyor/project.json` is set: its Card Spine tests guard the core, and these lines take the place of each rule that asks a changed behaviour for a test. A card that is not a bug and changes no core path needs no new test, and a missing test on it is not a finding. A core path is a file that `pipelineFiles` lists, or a file under one (<core>), or a path that a glob of `areas` in `.conveyor/project.json` maps to an area rule file that says the path keeps core state or an invariant: read that file, whether or not the issue names the path. A change to a core path needs an executable check that runs the changed code through its real caller, and one with none is a finding. A bug card needs one focused regression case, new or existing, in the file that owns the behaviour, that fails on main'"'"'s code for the reason the issue names and passes with the fix; a bug card with none is a finding, a heals batch card too. A change with no code a caller can run, as the bug-card check finds it (a change to test files alone, to test files and pages that no test reads, or to comments alone in product files), needs neither an executable check nor a failing case. Only the follow-up of a finding marked `[cleanup]` needs no test that must fail.'
+
+# The state line of a Spine that no card runs, and the advice for a slow Spine (<n>: its total in seconds), as
+# `conveyor.sh tests spine` (spineshow()) and doctor (spinedoctor()) print them.
+SPINESKIPPED='The Spine is set, but the rule Skip the Test step is on: cards do not run it'
+SPINESLOW="The Spine takes <n> s: each card's Test step runs it"
+# `conveyor.sh tests spine` (commands/tests.sh): each file of <spine json> (test.cardSpine, empty or null for none)
+# with its median run time in the record of suite runs ($SUITERUNS, lib/suiterecord.sh), the total, the state line
+# for <testskip> (the control record's rules.testskip), and SPINESLOW when the total is over 120 s. A file's time is the
+# median of its `sec` in the record's lines that give one (a line that is no JSON is skipped); the total sums the files
+# with a time, a file the list names twice once. An empty list or no key is no Spine, as listcmd() (lib/cardlist.sh)
+# reads it.
+spineshow() { # <spine json> <testskip>
+  local d
+  # med(): the median of jq/metrics.jq, null for no time.
+  d=$(<"$HERE/jq/metrics.jq") || { echo "conveyor: $HERE/jq/metrics.jq could not be read" >&2; return 1; }
+  { cat "$SUITERUNS" 2>/dev/null || :; } | jq -rRn --argjson s "${1:-null}" --arg skip "$2" --arg off "$SPINESKIPPED" --arg slow "$SPINESLOW" "$d"'
+    def r: . * 10 | round / 10;
+    [inputs | fromjson? | objects | .files | objects] as $runs
+    | (if ($s | type) == "array" then reduce $s[] as $f ([]; if any(.[]; . == $f) then . else . + [$f] end) else [] end) as $l
+    | [$l[] as $f | {f: $f, m: ([$runs[] | .[$f] | objects | .sec | numbers] | med)}] as $rows
+    | ([$rows[].m | numbers] | add // 0) as $t
+    | ($rows[] | "\(.f)  " + (if .m == null then "no run on record" else "\(.m | r) s" end)),
+      (if ($l | length) > 0 then "Total: \($t | r) s" else empty end),
+      (if ($l | length) == 0 then "No Spine is set: a card chooses its test files"
+       elif $skip == "true" then $off
+       else "Cards run the Spine" end),
+      (if $t > 120 then $slow | sub("<n>"; "\($t | r)") else empty end)'
+}
+# doctor's lines for a project with a Spine (test.cardSpine not unset or []), none for one with none: a `missing:` line
+# for each file of the list that git does not track in main's checkout, as each card's Test step stops at it
+# (spinelist(), lib/cardlist.sh); a `warning:` line when the rule Skip the Test step is on, as no card runs the Spine
+# then; and a `note:` line of SPINESLOW when its total is over 120 s. Fails when it prints a `missing:` line.
+spinedoctor() {
+  local sj f s o rc=0
+  packget test.cardSpine sj || return 1
+  jq -e 'arrays | length > 0' <<<"${sj:-null}" >/dev/null 2>&1 || return 0
+  while IFS= read -r f; do
+    [ "$(git -C "$MAIN" -c core.quotePath=false ls-files -- ":(literal)$f" 2>/dev/null)" != "$f" ] || continue
+    echo "missing: $f in git, which test.cardSpine in .conveyor/project.json names (each card's Test step stops at a Spine file git does not track); fix: commit $f, or take it out of test.cardSpine"
+    rc=1
+  done < <(jq -r '.[]' <<<"$sj" | awk '!s[$0]++')
+  s=$(ctl 2>/dev/null | jq -r '.rules.testskip' 2>/dev/null) || s=''
+  o=$(spineshow "$sj" "$s") || return 1
+  ! grep -qxF "$SPINESKIPPED" <<<"$o" \
+    || echo "warning: $SPINESKIPPED; fix: turn the rule Skip the Test step off (conveyor.sh control rules testskip=off, or Rules on the Board), or empty test.cardSpine"
+  grep -F "${SPINESLOW%%<n>*}" <<<"$o" | sed 's/^/note: /'
+  return $rc
+}

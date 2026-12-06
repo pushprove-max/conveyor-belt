@@ -11,28 +11,13 @@
 . "$HERE/lib/testlist.sh" || exit 1
 packget defaultBranch BRANCH || { echo "conveyor: tests: the project pack's defaultBranch could not be read" >&2; exit 1; }
 usage() { echo "usage: conveyor.sh tests record <results file> [--sha <commit>] [--note <text>] | tests run <test file>... | tests spine" >&2; exit 2; }
-# The Spine: a file's time is the median of its `sec` in the suite record's lines that give one (a line that is no
-# JSON is skipped); the total sums the files with a time, a file the list names twice once. An empty list or no key is no Spine, as listcmd()
-# (lib/cardlist.sh) reads it; the rule Skip the Test step is the live control record's (rules.testskip).
+# The Spine's lines are spineshow()'s (lib/spine.sh), which doctor's spinedoctor() reads too; the rule Skip the Test
+# step is the live control record's (rules.testskip).
 if [ "${2:-}" = spine ]; then
   [ $# = 2 ] || usage
   packget test.cardSpine spine || { echo "conveyor: tests spine: the project pack's test.cardSpine could not be read" >&2; exit 1; }
   skip=$(ctl | jq -r '.rules.testskip') && [ -n "$skip" ] || { echo "conveyor: tests spine: the control record could not be read" >&2; exit 1; }
-  # med(): the median of jq/metrics.jq, null for no time.
-  d=$(<"$HERE/jq/metrics.jq") || { echo "conveyor: tests spine: $HERE/jq/metrics.jq could not be read" >&2; exit 1; }
-  { cat "$SUITERUNS" 2>/dev/null || :; } | jq -rRn --argjson s "${spine:-null}" --arg skip "$skip" "$d"'
-    def r: . * 10 | round / 10;
-    [inputs | fromjson? | objects | .files | objects] as $runs
-    | (if ($s | type) == "array" then reduce $s[] as $f ([]; if any(.[]; . == $f) then . else . + [$f] end) else [] end) as $l
-    | [$l[] as $f | {f: $f, m: ([$runs[] | .[$f] | objects | .sec | numbers] | med)}] as $rows
-    | ([$rows[].m | numbers] | add // 0) as $t
-    | ($rows[] | "\(.f)  " + (if .m == null then "no run on record" else "\(.m | r) s" end)),
-      (if ($l | length) > 0 then "Total: \($t | r) s" else empty end),
-      (if ($l | length) == 0 then "No Spine is set: a card chooses its test files"
-       elif $skip == "true" then "The Spine is set, but the rule Skip the Test step is on: cards do not run it"
-       else "Cards run the Spine" end),
-      (if $t > 120 then "The Spine takes \($t | r) s: each card'"'"'s Test step runs it" else empty end)'
-  exit
+  spineshow "${spine:-}" "$skip"; exit
 fi
 if [ "${2:-}" = run ]; then
   [ $# -ge 3 ] || usage

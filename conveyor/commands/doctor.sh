@@ -15,4 +15,6 @@
 . "$HERE/lib/setup.sh" || exit 1
 . "$HERE/lib/requires.sh" || exit 1
 . "$HERE/lib/lint.sh" || exit 1
+# The record of suite runs (SUITERUNS), whose run times spinedoctor() (lib/spine.sh) reads.
+. "$HERE/lib/suiterecord.sh" || exit 1
 [ $# = 1 ] || { echo "usage: conveyor.sh doctor" >&2; exit 2; }; doctor

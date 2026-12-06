@@ -1735,6 +1735,8 @@ doctor() {
   areadoctor "$PACK" # a warning when it has no path-to-area map (lib/areas.sh)
   # The pack's test-file globs: they must find the project's tests (testcheck()).
   testcheck || bad=1
+  # The Card Spine (test.cardSpine): a file of it git does not track, no card running it, a slow one (spinedoctor()).
+  spinedoctor || bad=1
   # Each of the pack's lint commands, tried once (lintdoctor(), lib/lint.sh): nothing when the pack has no lint field.
   lintdoctor || bad=1
   # The control record setup writes (heldstart()): with none, the loop would queue every open issue. With one, the

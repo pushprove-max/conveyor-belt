@@ -143,6 +143,22 @@ t_doctoraskerror() {
   grep -qE '^missing: an answer from the reviewer \(claude-opus-5-5, claude\) to a call with no tools: the reviewer sent back an error \(exit 0, 1 turn\): API Error: 400 refused; no error output; fix: .*move the reviewer to another CLI' <<<"$out" \
     || fail "doctor did not name the reviewer and its error: $(grep -E 'judge|reviewer|answer' <<<"$out")"
 }
+# Issue 3007. Bugs caught: doctor passed a Card Spine that names a file git does not track (here one in the folder but
+# not in the index), at which each card's Test step stops; it said nothing of a Spine that no card runs, with the rule
+# Skip the Test step on; and gave no advice for a Spine whose total time is over 120 s. A tracked Spine file is not named.
+t_doctorspine() {
+  local X out; doctordone
+  echo true > "$S/u.test.sh"
+  jq '.test.cardSpine = ["a.test.sh", "u.test.sh"]' "$S/.conveyor/project.json" > "$T/$CASE/p" && mv "$T/$CASE/p" "$S/.conveyor/project.json" \
+    && jq -cn '{time: "2026-11-01T00:00:00Z", how: "full", sha: "abc", files: {"a.test.sh": {result: "ok", sec: 130}}}' >> "$S/conveyor/state/suiteruns.jsonl" \
+    && jq '.rules.testskip = true' "$S/conveyor/state/control.json" > "$T/$CASE/c" && mv "$T/$CASE/c" "$S/conveyor/state/control.json" || fail "the Spine, its run or the rule Skip the Test step was not set"
+  out=$(cd "$S" && bash "$X" doctor 2>&1) && fail "doctor passed with a Spine file git does not track: $out"
+  [ "$(grep '^missing: ' <<<"$out")" = "missing: u.test.sh in git, which test.cardSpine in .conveyor/project.json names (each card's Test step stops at a Spine file git does not track); fix: commit u.test.sh, or take it out of test.cardSpine" ] \
+    || fail "doctor did not name the Spine file git does not track, alone: $out"
+  grep -qx "warning: The Spine is set, but the rule Skip the Test step is on: cards do not run it; fix: .*" <<<"$out" \
+    || fail "doctor did not say the Spine is set with the Test step skipped: $out"
+  grep -qx "note: The Spine takes 130 s: each card's Test step runs it" <<<"$out" || fail "doctor gave no advice for a Spine of 130 s: $out"
+}
 
 # Bugs: doctor passes an OpenCode 2.x whose run has no --archived (2.0.3), so every OpenCode run then fails on it, or
 # refuses one that has it; its fix names opencode-ai for 2.x, a package that has no 2.x release (2.x is @opencode/cli).
