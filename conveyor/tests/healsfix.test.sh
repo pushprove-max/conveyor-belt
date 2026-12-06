@@ -133,6 +133,19 @@ t_healsfixstale() {
     && [ "$(heals '[.id, .fix.result] | join(":")')" = 'h-b:open' ] || fail "h-a (STALE twice) is not dropped as stale, or h-b (STALE, then NOTCOMMENT) not open: $(cat "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
 }
 
+# The fixer calls h-a STALE and the second model calls it FIXED with no edit. Bug it catches (review follow-ups of
+# #2973): the line gave the second model a failed proof though no check ran, so the Board's Still open tile said a
+# check failed.
+t_healsfixnochange() {
+  hfsetup
+  hfentry h-a cleanup '[P3] src/a.sh:2 the comment says it adds two'
+  echo 'h-a STALE: the file already says it.' > "$STUB/fixer.answers"
+  echo 'h-a FIXED: the comment is right now.' > "$STUB/second.answers"
+  hfrun
+  [ "$(hfline h-a '[.result, .second.verdict, .second.proof, (.why | test("changed nothing"))]')" = '["open","FIXED",null,true]' ] \
+    && [ "$(heals '[.id, .fix.result] | join(":")')" = 'h-a:open' ] || fail "h-a's line has a proof for a FIXED that changed nothing, or h-a is not open: $(hfwhy)"
+}
+
 # The project's checks (test.checkCommand) fail on a comment that says bad (D6). Bug it catches: a file that failed the
 # check step landed or was judged, or was not put back for the second model.
 t_healsfixcheck() {

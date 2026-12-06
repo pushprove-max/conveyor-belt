@@ -56,14 +56,16 @@
       ['open', 'Still open', 'warn', k(c.open), openWhy(rec)]];
   }
   // Why the run's entries stay open, from its lines and landing, each cause once: a failed landing, a NOTCOMMENT
-  // answer, a change of the second model that failed the checks, no verdict of it, and a stop before it took an
-  // entry. "none" with no open line; with open lines of none of these, each entry's own why.
+  // answer, a change of the second model that failed the checks, a FIXED of it that changed nothing (no proof: no check
+  // ran), no verdict of it, and a stop before it took an entry. "none" with no open line; with open lines of none of
+  // these, each entry's own why.
   function openWhy(rec) {
     const ls = linesOf(rec).filter((l) => l.result === 'open'), why = [];
     const any = (f) => ls.some((l) => f(obj(l.second), l));
     if ((Array.isArray(rec && rec.landing) ? rec.landing : []).some((x) => obj(x).landed !== true)) why.push('a landing failed');
     if (any((s) => s.verdict === 'NOTCOMMENT')) why.push('not a comment job');
-    if (any((s) => s.verdict === 'FIXED' && obj(s.proof).pass !== true)) why.push('a check failed');
+    if (any((s) => s.verdict === 'FIXED' && s.proof && obj(s.proof).pass !== true)) why.push('a check failed');
+    if (any((s) => s.verdict === 'FIXED' && !s.proof)) why.push('the second model changed nothing');
     if (any((s, l) => l.second && !['FIXED', 'STALE', 'NOTCOMMENT'].includes(s.verdict))) why.push('the second model gave no verdict');
     if (rec && rec.state === 'stopped' && any((s, l) => !l.second)) why.push('stopped before the second model took it');
     return why.length ? why.join(', ') : ls.length ? 'each entry says why' : 'none';

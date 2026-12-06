@@ -86,6 +86,16 @@ test('tilesOf: the Still open tile names why the run\'s entries stay open', () =
   assert.equal(sub({ state: 'done', entries: [untaken] }), 'each entry says why');
 });
 
+// Bug it catches (review follow-ups of #2973): a FIXED answer that changed nothing runs no check (healsfixsecond(),
+// lib/healsfix.sh, gives its line no proof), yet the Still open tile said "a check failed" of it.
+test('tilesOf: the Still open tile says the second model changed nothing of a FIXED line with no proof', () => {
+  const sub = (rec) => tilesOf({ models: MODELS, state: 'done', ...rec })[3][4];
+  const same = { id: 'h1', result: 'open', second: { verdict: 'FIXED', proof: null } };
+  const failed = { id: 'h2', result: 'open', second: { verdict: 'FIXED', proof: { pass: false } } };
+  assert.equal(sub({ entries: [same] }), 'the second model changed nothing');
+  assert.equal(sub({ entries: [same, failed] }), 'a check failed, the second model changed nothing');
+});
+
 // Bug it catches: the fixer's usd was summed from its lines, which each name the whole session's usd (up to 10
 // entries a session), so it counted a session once for each entry; or an unknown usd showed as 0.
 test('costsOf: the fixer\'s usd is the run\'s less the judge\'s and the second\'s, which are one entry a session', () => {

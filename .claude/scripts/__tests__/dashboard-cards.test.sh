@@ -192,14 +192,19 @@ P=$(snap '{"needsYou": {"waiting": [{"card": "c1-12", "issue": 12, "title": "But
   "selfheals": {"entries": [{"id": "h0123456789ab", "time": "'"$TODAY_ISO"'T08:30:00Z", "card": "c3-801", "issue": 801, "repo": "sample", "area": "area:engine",
     "finding": "[P2] a.sh:3 a slow poll", "why": "the next turn picks it up", "effect": "self-heals", "heal": "again", "from": "review", "seen": "'"$TODAY_ISO"'T08:45:00Z", "sightings": 2,
     "expired": {"time": "2026-11-02T00:00:00Z", "why": "harm", "filed": 812},
-    "check": {"run": "a1b2c3d4e5f6", "time": "2026-11-04T00:00:00Z", "sha": "abcdef0", "verdict": "open", "why": "still at a.sh:3", "by": "haiku"}}],
+    "check": {"run": "a1b2c3d4e5f6", "time": "2026-11-04T00:00:00Z", "sha": "abcdef0", "verdict": "open", "why": "still at a.sh:3", "by": "haiku"},
+    "fix": {"run": "0f1e2d3c4b5a", "result": "open", "why": "not a comment job"}}],
+    "fixable": {"ids": ["h0123456789ab", "h0000000000ff"], "estimate": 0.25},
+    "fix": {"id": "0f1e2d3c4b5a", "repo": "sample", "state": "done", "counts": {"judgeLanded": 0, "secondLanded": 1, "staleDropped": 0, "open": 1},
+      "entries": [{"id": "h0123456789ab", "result": "open"}, {"id": "h0000000000de", "result": "fixed", "old": ["# old"], "new": ["# new"]}]},
     "check": {"id": "a1b2c3d4e5f6", "repo": "sample", "sha": "abcdef0", "state": "done", "usd": 0.5, "counts": {"fixedDropped": 1, "fixedUnchanged": 0, "open": 1, "unsure": 0}},
     "dropped": [{"id": "h0000000000dd", "time": "2026-10-01T00:00:00Z", "card": "c3-700", "issue": 700, "repo": "sample", "area": "area:engine",
       "finding": "[P2] a.sh:9 an old wait", "why": "a longer wait", "effect": "self-heals", "from": "review", "dropped": {"time": "2026-11-01T00:00:00Z", "why": "expired"}},
       {"id": "h0000000000de", "time": "2026-10-02T00:00:00Z", "card": "c3-701", "issue": 701, "repo": "sample", "area": "area:engine",
       "finding": "[P2] a.sh:12 a lost lock", "why": "a retry", "effect": "self-heals", "from": "review", "dropped": {"time": "2026-11-03T00:00:00Z", "why": "drop"},
       "expired": {"time": "2026-11-02T00:00:00Z", "why": "harm", "filed": 813, "ended": false},
-      "check": {"run": "a1b2c3d4e5f6", "time": "2026-11-04T00:00:00Z", "why": "a.sh:12 holds the lock"}}],
+      "check": {"run": "a1b2c3d4e5f6", "time": "2026-11-04T00:00:00Z", "why": "a.sh:12 holds the lock"},
+      "fix": {"run": "0f1e2d3c4b5a", "result": "fixed", "why": "landed in abc1234"}}],
     "areas": [{"area": "area:engine", "count": 1}], "sorted": {"time": "'"$TODAY_ISO"'T07:00:00Z", "ended": "'"$TODAY_ISO"'T07:01:00Z", "items": 2, "moved": 1},
     "docs": {"entries": [{"id": "d0123456789ab", "time": "'"$TODAY_ISO"'T08:40:00Z", "card": "c3-801", "issue": 801, "repo": "sample", "area": "area:board",
       "finding": "[P3] docs/board.md:9 omits the docs list", "why": "the page omits it", "effect": "docs drift", "heal": "docs", "from": "review"}], "areas": [{"area": "area:board", "count": 1}]}},
@@ -356,6 +361,14 @@ q '.panels.declined.data.heals | map(.dropped | map([.id, .expired])) == [[["h00
 q '.panels.declined.data.heals | map([.check.id, .check.state, .check.counts.fixedDropped, (.entries | map(.check.verdict)), (.dropped | map(.check.why))])
   == [["a1b2c3d4e5f6", "done", 1, ["open"], [null, "a.sh:12 holds the lock"]]]' \
   "the self-heals list with the record of its last check, and the check of each entry on the list and dropped"
+# Bug (review follow-ups of #2973): the panel left out the snapshot's fixable (ids and estimate), the record of the
+# last `heals fix` and each entry's fix mark, so the live Board's Fix comments with Haiku button stayed off with no
+# price, and a finished run drew no result tiles, landed chips or comments before and after.
+q '.panels.declined.data.heals | map([.fixable, .fix.id, .fix.counts.secondLanded, (.fix.entries | map([.id, .result, .new])),
+    (.entries | map(.fix.result)), (.dropped | map(.fix.result))])
+  == [[{ids: ["h0123456789ab", "h0000000000ff"], estimate: 0.25}, "0f1e2d3c4b5a", 1, [["h0123456789ab", "open", null], ["h0000000000de", "fixed", ["# new"]]],
+    ["open"], [null, "fixed"]]]' \
+  "the self-heals list with what a fix run takes and its price, the record of its last fix run and each entry's fix mark"
 # Issue 1563: the docs list of a record reaches the Declined part beside its self-heals list, so the Board shows it
 # and files an area's docs sweep card on the right record. Bug it catches: the docs list left out of the panel's data.
 q '.panels.declined.data.heals | map(.docs | [.areas, (.entries | map([.id, .url, .area, .finding, .effect]))]) == [[[{area: "area:board", count: 1}],

@@ -3082,7 +3082,8 @@ With no entry, the tab says what the list is for.
   entry that did not pass). The step names give the models of the pack. When the run is done or stopped, four tiles
   give the result: **Landed after the Haiku judge**, **Landed, fixed by Opus**, **Already fixed, dropped** and **Still
   open**. **Still open** says why the entries stay open: a landing failed, not a comment job, a check failed, the
-  second model gave no verdict, or the run stopped before the second model took them. Under the tiles come the cost
+  second model changed nothing, the second model gave no verdict, or the run stopped before the second model took
+  them. Under the tiles come the cost
   lines: the entries that each model fixed, judged or took with its cost, the cost for each entry, and the commits
   that landed. A landing that failed shows its reason. Under them, the entries that the run took off the list, each
   as the dropped entries show it, with its chips and the comment before and after.
