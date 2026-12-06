@@ -10,7 +10,8 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-# t_readyclaim has the per-file fixture (lib.sh, filemode()).
+# t_readyclaim has the per-file fixture (lib.sh, filemode()). The cases of refitsetup keep the old one: main moves
+# during the card's tests, and they count its test runs after that ($STUB/again).
 
 # Bug: a card that passed its review and its tests waited at its claim on a card that held the same files and was
 # still in its tests (#326 waited over 2 hours so), because that card was picked first. claim() as the engine has it:
@@ -66,4 +67,51 @@ t_readyclaim() {
   w=$(cl 8) && [ "$(jq -r .on <<<"$w")" = c7-7 ] || fail "#8, its change off main, did not wait on the older #7: $w"
   w=$(cl 7) && [ -z "$w" ] && [ "$(jq -c .held "$CARDS/c7-7.claim")" = true ] || fail "#7, its change off main, waited on #8, which waits on #7: $w"
   w=$(cl 8) && [ "$(jq -r .on <<<"$w")" = c7-7 ] || fail "#8 did not wait on #7, which holds a.txt: $w"
+}
+
+# One card, #7 (GO), changes line 20 of a.txt; s.test.sh, a file of main, is its test file (the links). Its first test
+# run after its review moves main (<move>: shell text run in main's checkout, then committed), so main has moved when
+# #7 comes to land, and its change is fitted onto main there. Each test run after that move writes a line to
+# $STUB/again; each review after it writes main's log to $STUB/main-at-review. A session told of a landing conflict
+# keeps its brief ($STUB/fit) and puts #7's change on main again.
+refitsetup() { # <move>
+  setup "[$(issue 7 2026-01-01)]"; for i in 1 2 3; do echo "$GO" > "$STUB/review.$i"; done
+  seq 20 > "$R/a.txt"; echo x > "$R/s.test.sh"; git -C "$R" add s.test.sh; git -C "$R" commit -qam "a longer a.txt, and s.test.sh"
+  linkset '{"a.txt": ["s.test.sh"]}'
+  echo '! grep -q "^# Landing conflict" "$STUB/brief" || cp "$STUB/brief" "$STUB/fit"; sed -i 20s/.*/seven/ a.txt' > "$STUB/build"
+  echo '[ ! -e "$STUB/moved" ] || git -C "$R" log --format=%s > "$STUB/main-at-review"' > "$STUB/review-cmd"
+  printf '%s\n' 'if [ -e "$STUB/moved" ]; then echo x >> "$STUB/again"' \
+    'elif jq -e '"'"'select(.issue == 7 and .step == "review")'"'"' "$ST/cards.jsonl" > /dev/null; then' \
+    "  : > \"\$STUB/moved\"; (cd \"\$R\" && $1) && git -C \"\$R\" commit -qam 'main moves under #7'; fi" > "$STUB/test-cmd"
+}
+
+# Bug it catches: a clean refit ran tests that had already passed. Main moves during #7's tests, on a line of a.txt
+# apart from #7's and on s.test.sh, #7's test file: #7's change is fitted onto main with no conflict, and it lands on
+# its pass (a pass stands whatever test files landed since: the owner's pick, #1777), with no second test run, no
+# second review and no session.
+t_refitpass() {
+  refitsetup 'sed -i 5s/.*/main/ a.txt && echo y >> s.test.sh'
+  # loop: only a whole run shows main moving during the Test step, then the fit and the landing that follow it
+  out=$(loop run 2>&1) || fail "run exited non-zero: $out"
+  [ -e "$STUB/moved" ] && [ "$(st 'select(.step == "landed") | .issue')" = 7 ] \
+    || fail "#7 did not land after main moved under its tests: $(st '"\(.issue) \(.step) \(.result) \(.reason)"' | tr '\n' ,)"
+  [ ! -e "$STUB/again" ] || fail "#7 ran its tests again after a clean fit onto main: $(wc -l < "$STUB/again") runs after main moved"
+  [ "$(st 'select(.step == "review") | .result' | tr '\n' ,)" = "GO," ] && [ -z "$(st 'select(.step | IN("rebase", "fix")) | .step')" ] \
+    || fail "#7 was reviewed again or brought onto main by a session, though its change applied there: $(st '"\(.issue) \(.step) \(.result)"' | tr '\n' ,)"
+  [ "$(sed -n '5p;20p' "$R/a.txt" | tr '\n' ' ')" = "main seven " ] || fail "main does not hold both changes: $(cat "$R/a.txt")"
+}
+
+# Bug it catches: a refit whose change conflicts with main landed with no new review. Main moves during #7's tests on
+# line 20 of a.txt, the line #7 changes: a session brings #7 onto main (step rebase, told the conflict), and #7 is
+# reviewed again on main as it is now before it lands.
+t_refitclash() {
+  refitsetup 'sed -i 20s/.*/main/ a.txt'
+  # loop: only a whole run shows main moving during the Test step, then the session, the second review and the landing
+  out=$(loop run 2>&1) || fail "run exited non-zero: $out"
+  [ "$(st 'select(.step == "rebase") | .issue')" = 7 ] && grep -q 'rebase onto main conflicts' "$STUB/fit" \
+    || fail "no session brought #7 onto main: $(st '"\(.issue) \(.step) \(.result) \(.reason)"' | tr '\n' ,)"
+  [ "$(st 'select(.step == "review") | .result' | tr '\n' ,)" = "GO,GO," ] && grep -qx 'main moves under #7' "$STUB/main-at-review" \
+    || fail "#7 was not reviewed again on main as it moved before it landed: $(st '"\(.issue) \(.step) \(.result)"' | tr '\n' ,)"
+  [ "$(st 'select(.step == "landed") | .issue')" = 7 ] && [ "$(sed -n 20p "$R/a.txt")" = seven ] \
+    || fail "#7 did not land its fitted change: $(sed -n 20p "$R/a.txt"); $(st '"\(.issue) \(.step) \(.result)"' | tr '\n' ,)"
 }
