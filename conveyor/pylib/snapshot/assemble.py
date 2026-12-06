@@ -388,7 +388,9 @@ def inputs(f, err):
         return None
     procs.snaphook(f, "cardruns")
     cs, waits = runskept.cardruns(f, pc, ht, k.samples, every, yes)
-    i = ({"hs": h, "control": c, "all": [cs, waits], "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tacards(f),
+    tt = tacards(f)
+    i = ({"hs": h, "control": c, "all": [cs, waits], "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tt,
+            "fuch": parts.fufiles(f, tt["queued"]),
             "pn": pn, "day": day, "since": since, "prev": prev, "cap0": f.cap0, "lmax": f.lanesmax,
             "shuts": [f.shut, f.ownshut, f.engshut], "bwhy": f.bwhy, "fu": fu, "builtl": builtl, "yes": yes, "lintyes": lintyes,
             "prio": parts.pk(f, "labels.priorities", []), "next": nx, "ua": ua, "cf": cf, "cp": cp, "q": q,

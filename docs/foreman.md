@@ -219,6 +219,13 @@ see only that project. It shows:
   `<state folder>/holds-dropped.jsonl`: each line gives the time, the issue and who or what took the hold off
   (`owner` for your release). The file has only the holds of the control record. A hold that only a label made, and
   that **Remove the label and queue it** took off, has no line there.
+- the held cards with no GitHub issue that are not on the belt, one line for each card, oldest first, as `alpha held
+  cards: c20261202T035803-alpha-0 (followup, held 3 d, its file changed on main 2026-12-03)`. The status names 20 cards
+  at most, then one line `alpha held cards: and <n> more`. The part `its file changed on main <date>` shows on a held
+  review follow-up when the file of the first `Where:` line of its text has a commit on main after the card was made,
+  and main still has that file. See if the finding still holds, then release or shut the card. A changed file does
+  not prove the finding is fixed, so Conveyor does neither by itself. A held issue is not on these lines: the held
+  line names it. The Foreman's live summary at its start has the same lines.
 - the release or full-test run in progress: its commit, how long it has run, the cases done of all its cases, and the
   failed cases. While a release runs its failed cases again, the line also gives how many of the failed cases are
   done, and what runs now. With no run in progress, it shows how the last run ended.

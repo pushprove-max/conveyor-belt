@@ -336,12 +336,16 @@ def tcqueue(e, rows, iss, cf, cp, shuts, fu, rules, prio, now=()):
     return [tcentry(x, d) for x in d["e"] if x.get("card") is None or x.get("card") not in have]
 
 
-def queuecards(tc, rw, place):
+def queuecards(tc, rw, place, fuch=None):
     """queue's cards: tcqueue's, each with the release it waits for while the release limit keeps it off the belt (no
-    pin of it is one of the release's cards) and its part of a split."""
+    pin of it is one of the release's cards) and its part of a split; and a held follow-up whose file changed on main
+    since it was made, its fileChanged (fuch: parts.fufiles(), by card id)."""
     def rel(o):
         return o if rw is None or any(isinstance(p, str) and p in each(rw.get("cards")) for p in o["pins"]) else {**o, "release": rw.get("version")}
-    return None if tc is None else [{**rel(o), **partof(o, o["kind"], place)} for o in tc]
+
+    def ch(o):
+        return {"fileChanged": fuch[o["card"]]} if fuch and o.get("card") in fuch else {}
+    return None if tc is None else [{**rel(o), **partof(o, o["kind"], place), **ch(o)} for o in tc]
 
 
 def nextup(upall, rw):

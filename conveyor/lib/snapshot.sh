@@ -172,7 +172,9 @@
 #   fromParent: {parent, waitsFor: those of them}; while those lines cannot be read or one is not a list of #N, the
 #   parent itself, and fromParent: {parent, waitsFor: [], unread: true}, as the pick holds it), rule: the area label never built or "follow-ups" that skips it, or its `Depends on:` line that is neither one card id nor a list of #N (cardbaddeps, badrule: DEPS, lib/prompts.sh), as the pick holds it, else null; release: as
 #   on an issue, while the release limit keeps the card off the belt; from: as on an issue, on a follow-up or split
-#   part of an issue not the owner's}. null when their record is missing or cannot be
+#   part of an issue not the owner's; fileChanged, only on a held review follow-up whose first `Where:` file has a
+#   commit on main since the card's time and that main still lists: {file, commit, date} (fufiles(), pylib/snapshot/parts.py, the 50 oldest
+#   held follow-ups a build)}. null when their record is missing or cannot be
 #   read. Given with or without the open issues.
 #   red: the main-red fix cards the pick would start ahead of the queue (redqueued(), lib/cardlanes.sh), each {title,
 #   sha: main's commit}, oldest first, so the Rules tab's lanes can show where each would start; [] for none.

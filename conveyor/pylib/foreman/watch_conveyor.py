@@ -532,17 +532,18 @@ def status_one(repo, main, now, errf):
     status_needs(repo, rec, now)
 
 
-def status_lanes(repo, rec):
+def status_lanes(repo, rec, now):
     """The status's "waits for a lane" lines (live.lanebusy(), from the snapshot's queue.laneBusy), after its "needs
     you" lines, where the owner's yes lines are: a queue that does not start while lanes are free is a wait, not a
-    fault. None for a snapshot that does not parse: the status says that above."""
+    fault. Then its "held cards" lines (live.heldcards()), as the live summary gives both. None for a snapshot that
+    does not parse: the status says that above."""
     try:
         vals = values(rec)
     except Bad:
         return
     for v in vals:
         if isinstance(v, dict):
-            for x in live.lanebusy(repo, v.get("queue")):
+            for x in live.lanebusy(repo, v.get("queue")) + live.heldcards(repo, v, now):
                 print(x)
 
 
@@ -552,12 +553,12 @@ def status_needs(repo, rec, now):
                            "[]", "--argjson", "hist", "[null]", "--slurpfile", "kinds", R.KINDS, nowblocked=True)
     if rc != 0:
         print("needs you: unknown, the snapshot holds no health record")
-        status_lanes(repo, rec)
+        status_lanes(repo, rec, now)
         return
     for x in probs:
         if f(x, 0) != "" and f(x, 1) not in QUIET:
             print("needs you: " + f(x, 3))
-    status_lanes(repo, rec)
+    status_lanes(repo, rec, now)
     for x in unreported(now, [f"{repo}\t{x}" for x in probs if x != ""]):
         print(x.split(" ", 1)[-1])
 
@@ -590,7 +591,8 @@ def status(want):
     that ended, a push block's fix card in flight (it asks for nothing) and each queued kind no lane takes left out
     (their lines are above), and a release-prep started again by its landed fixes (it needs no one), each "needs you:
     <text>", then each kind whose lanes are all busy (queue.laneBusy, status_lanes()), "<repo> waits for a lane: ...",
-    then each card unreported() names, "not yet reported: blocked #N (card <id>)" (or a card's name and id,
+    then the held cards with no GitHub issue, a line a card, "<repo> held cards: <card> (<kind>, held <n> d[, its file
+    changed on main <date>])" (live.heldcards()), then each card unreported() names, "not yet reported: blocked #N (card <id>)" (or a card's name and id,
     who). A record that gives no snapshot is one line, "<repo>: no snapshot (<why>)", the why never empty and one line
     (the last the engine said: of a stack trace, its error); when one read before (keepsnap), "<repo>: the last
     snapshot, made <age> ago (a new one failed: <why>):" in its place, and that snapshot's lines as above. <project>
