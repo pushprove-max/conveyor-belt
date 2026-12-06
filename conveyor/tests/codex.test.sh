@@ -12,17 +12,12 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh" # cxsetup(), cxstart(), cxwarm()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/guardspawn.sh" # gsprep(), gshook()
 
-# Bugs: a Codex builder model is run on Claude Code, or Codex runs outside the worktree, on another model or effort,
-# without the card's prompt, with no sandbox, with /tmp or $TMPDIR taken out of the sandbox (the brief's background
-# runs, `mktemp -d` in the engine's test runner and the default test slots folder then fail) or without the host's
-# test slots folder writable (a test run takes no slot), without the guard
-# hook or with hooks waiting on a trust prompt, or with a terminal for its commands (`write_stdin` then types a command
-# into a running shell, and Codex runs no PreToolUse hook for it, so the command gets past every guard); its events leave the live record empty (no turns, action or usage, its
-# running total unread) or are read as a Claude stream; its line has no tokens or usage.
+# Bugs: a Codex builder model is run on Claude Code, or Codex is not given the card's prompt or the guard hook of the
+# code the card runs; its events leave the live record empty (no turns, action or usage, its running total unread) or
+# are read as a Claude stream; its line has no tokens or usage; the session file Codex kept stays; the card does not
+# land. t_codexlaunch checks the rest of what Codex is given.
 t_codexbuild() {
   cxsetup; export -f cxstart
-  # The host's own test slots folder, which is not under /tmp's default one.
-  mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo "{\"testSlots\": 1, \"testSlotsDir\": \"$T/$CASE/slots\"}" > "$XDG_CONFIG_HOME/conveyor/host.json"
   # One turn: a command starts and holds until the case has read the live record ($STUB/go).
   cat > "$STUB/cx-cmd" <<'EOF'
 ls -d "$PWD".code/*/conveyor > "$STUB/cx-code" 2> /dev/null
@@ -35,22 +30,18 @@ echo '{"type":"item.completed","item":{"id":"item_2","type":"file_change","chang
 echo '{"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"done"}}'
 echo '{"type":"turn.completed","usage":{"input_tokens":5000,"cached_input_tokens":4000,"output_tokens":90,"reasoning_output_tokens":30}}'
 EOF
-  loop run > "$STUB/log" 2>&1 & run=$!
+  loop run > "$STUB/log" 2>&1 & run=$! # loop: the live record is written while watch() follows the session, and the card's prompt, its line, landing and cleanup are the loop's
   wait_until "jq -e '.turns == 1 and .usage != null' '$T/$CASE'/cards/*.live" || { : > "$STUB/go"; wait $run; fail "the live record never counted the first item and the running total: $(cat "$STUB/log")"; }
   live=$(jq -c '{step, model, turns, action, usage, last: (.last | type)}' "$T/$CASE"/cards/*.live)
   : > "$STUB/go"; wait $run || fail "run exited non-zero: $(cat "$STUB/log")"
   c=$(st 'select(.step == "picked") | .card'); wt=$T/$CASE/cards/$c
   [ "$live" = '{"step":"build","model":"cx-1","turns":1,"action":"command: /bin/bash -lc '"'"'echo two >> a.txt'"'"'","usage":{"input":400,"write":0,"write1h":0,"read":600,"output":40},"last":"string"}' ] \
     || fail "the live record of the Codex build: $live"
-  hook=$(grep '^hooks.PreToolUse=' "$STUB/cx-args")
-  [ "$(grep -v '^hooks.PreToolUse=' "$STUB/cx-args")" = "$(printf '%s\n' exec --json -s workspace-write -C "$wt" --add-dir "$T/$CASE/slots" --add-dir "$wt.briefs" -c 'notify=[]' -m cx-1 -c 'model_reasoning_effort="medium"' \
-      -c 'web_search="disabled"' -c model_auto_compact_token_limit=240000 \
-      --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c -)" ] && [ "$(cat "$STUB/cx-pwd")" = "$wt" ] \
-    || fail "Codex was not run on the model, in the worktree, writing in it, /tmp, \$TMPDIR, the test slots folder and the card's briefs folder, with hooks on and no terminal for its commands: $(cat "$STUB/cx-args" "$STUB/cx-pwd")"
-  # The hook is one TOML value (as Codex parses it): one PreToolUse hook on every tool, the guard hook on the card's
-  # settings, from the code the card runs: its copy of its commit (<worktree>.code/<commit>/conveyor, cardload()) when
-  # the stub saw one, the engine folder when it saw none (a checkout whose HEAD is the loop's commit).
+  # The guard hook comes from the code the card runs: its copy of its commit (<worktree>.code/<commit>/conveyor,
+  # cardload()) when the stub saw one, the engine folder when it saw none (a checkout whose HEAD is the loop's commit).
   code=$(cat "$STUB/cx-code")
+  # The hook is one TOML value, read as Codex parses it: one PreToolUse hook on every tool, on the card's settings.
+  hook=$(grep '^hooks.PreToolUse=' "$STUB/cx-args")
   [ "$(python3 -I -c 'import sys, tomllib, json; print(json.dumps(tomllib.loads("h = " + sys.argv[1].split("=", 1)[1])["h"]))' "$hook" | jq -c .)" \
     = "$(jq -cn --arg c "node '${code:-$SRC}/codex/guard.mjs' '$wt.settings' '$wt'" '[{matcher: "*", hooks: [{type: "command", command: $c, timeout: 600}]}]')" ] \
     || fail "Codex was not given the guard hook on every tool from the card's code (${code:-$SRC}): $hook"
@@ -71,42 +62,40 @@ EOF
 }
 
 # Bugs: a Codex build that `control stop` ends before its turn completed loses what it used so far (its running total,
-# in the session file Codex keeps), or is read as a Claude stream.
+# in the session file Codex keeps), or is read as a Claude stream; a Codex review stopped after thread.started and
+# before any usage gets the fallback stopped line with no model, though the live file names it, so the Board cannot
+# price it at the median of that model's reviews (estimate_rest()). stopped() is called as the loop calls it on a
+# stop: card c2-8 a build whose output cxstart() opened (900 in, 100 cached, 8 out), c1-7 a review with no session file.
 t_codexstop() {
-  cxsetup; export -f cxstart; tune '.tunables.idle = 1 | .tunables.poll = 1'
-  printf '%s\n' 'cxstart th-2 900 100 8' 'sleep 60 & : > "$STUB/building"; wait' > "$STUB/cx-cmd" # sleep: the build's child, there to be stopped with it
-  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
-    exec timeout "$(loadlimit 120)" bash "$SRC/conveyor.sh" serve > "$STUB/serve.out" 2>&1 ) & pid=$!; trap 'kill $pid 2>/dev/null' EXIT # loop: the stop goes to a running service's build
-  wait_until "[ -e '$STUB/building' ]" || fail "serve did not start #7: $(cat "$STUB/serve.out")"
-  card=$(st 'select(.issue == 7 and .step == "picked") | .card'); loop control stop >/dev/null
-  wait_until "[ -z \"\$(st 'select(.issue == 7) | .card')\" ]" || fail "stop did not end the card: $(cat "$STUB/serve.out")"
-  [ "$(jq -c --arg c "$card" 'select(.card == $c and .step == "build") | [.result, .model, .tokens.codex, .usage]' "$ST/retried.jsonl")" \
+  local c=$T/$CASE/cards
+  setup '[]'; export CODEX_HOME=$T/$CASE/codex-home; mkdir -p "$c/c1-7" "$c/c2-8" "$CODEX_HOME/sessions/2026"
+  jq -cn '({card: "c1-7", issue: 7, of: "review"}, {card: "c2-8", issue: 8, of: "build"})
+    + {time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, sha: "", reason: "", step: "start", result: ""}' >> "$ST/cards.jsonl"
+  echo '{"type":"thread.started","thread_id":"th-1"}' > "$c/c1-7.events"; cxstart th-2 900 100 8 > "$c/c2-8.out"
+  echo '{"model":"cx-1"}' | tee "$c/c1-7.live" > "$c/c2-8.live"
+  fx_in 'stopped c1-7 7 && stopped c2-8 8'; [ "$RC" = 0 ] || fail "stopped() exited $RC: $(cat "$T/$CASE/run.out")"
+  [ "$(st 'select(.step == "build") | [.result, .model, .tokens.codex, .usage]' | jq -c .)" \
     = '["stopped","cx-1",808,{"input":800,"write":0,"write1h":0,"read":100,"output":8}]' ] \
-    || fail "the stopped Codex build's spend is not recorded: $(jq -c --arg c "$card" 'select(.card == $c)' "$ST/retried.jsonl")"
-  kill $pid 2>/dev/null; wait $pid 2>/dev/null; trap - EXIT
-}
-
-# Bug it catches: a Codex review that `control stop` ended after thread.started and before any usage got the fallback
-# stopped line with no model, though the live file names it, so the Board could not price it at the median of that
-# model's reviews (estimate_rest()). stopped() is called as the loop calls it, the review's session file not there yet.
-t_codexstopreview() {
-  local w=$T/$CASE/cards/c1-7
-  setup '[]'; export CODEX_HOME=$T/$CASE/codex-home; mkdir -p "$w" "$CODEX_HOME/sessions"
-  jq -cn '{card: "c1-7", issue: 7, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, sha: "", reason: "", step: "start", result: "", of: "review"}' >> "$ST/cards.jsonl"
-  echo '{"type":"thread.started","thread_id":"th-1"}' > "$w.events"; echo '{"model":"cx-1"}' > "$w.live"
-  fx_in 'stopped c1-7 7'; [ "$RC" = 0 ] || fail "stopped() exited $RC: $(cat "$T/$CASE/run.out")"
+    || fail "the stopped Codex build's spend is not recorded: $(st 'select(.step == "build")')"
   [ "$(st 'select(.step == "review") | [.result, .model, has("unread")]' | jq -c .)" = '["stopped","cx-1",true]' ] \
     || fail "the stopped Codex review's line, with events only thread.started and live file {\"model\":\"cx-1\"}, does not name its model: $(st 'select(.step == "review")')"
 }
 
-# Bugs: a command the Bash guardrails refuse runs in a Codex session, or is refused without the guard's message (Codex
-# reads a refusal from exit 2 and stderr); a command they rewrite (an unbounded search) runs as written; a command
-# they allow is refused; a subagent is let through; apply_patch, Codex's file
-# tool, goes unscreened. The stub runs the hook as Codex does: the command its arguments name, through a shell, the
-# call on stdin.
-t_codexguard() {
+# Bugs: Codex runs outside the worktree, on another model or effort, without the card's prompt, with no sandbox, with
+# /tmp or $TMPDIR taken out of the sandbox (the brief's background runs, `mktemp -d` in the engine's test runner and
+# the default test slots folder then fail) or without the host's test slots folder writable (a test run takes no
+# slot), without the guard hook or with hooks waiting on a trust prompt, or with a terminal for its commands
+# (`write_stdin` then types a command into a running shell, and Codex runs no PreToolUse hook for it, so the command
+# gets past every guard). Through that hook, run as Codex runs it (the command its arguments name, through a shell, the
+# call on stdin): a command the Bash guardrails refuse runs, or is refused without the guard's message (Codex reads a
+# refusal from exit 2 and stderr); a command they rewrite (an unbounded search) runs as written; one they allow is
+# refused; a subagent is let through; apply_patch, Codex's file tool, goes unscreened. session() is called as card()
+# calls it for a build, on the card's settings (cardsettings()): what Codex is given needs no loop run.
+t_codexlaunch() {
   command -v node >/dev/null || fail "node is needed to run the guard hook as Codex would"
-  cxsetup
+  cxsetup; fx_wt : b.txt one; local wt=$FXWT g
+  # The host's own test slots folder, which is not under /tmp's default one.
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo "{\"testSlots\": 1, \"testSlotsDir\": \"$T/$CASE/slots\"}" > "$XDG_CONFIG_HOME/conveyor/host.json"
   # The calls, one a line: the tool and its input, as Codex names them. The test run asks for a larger heap than the
   # cap, which the guard refuses: one with no heap flag is run capped, not refused.
   jq -cn '["Bash", {command: "node --max-old-space-size=8192 --test a.test.js"}], ["Bash", {command: "rg two"}], ["Bash", {command: "cat a.txt"}], ["spawn_agent", {message: "x"}],
@@ -122,17 +111,25 @@ echo two >> a.txt
 echo '{"type":"thread.started","thread_id":"th-3"}'
 echo '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":1}}'
 EOF
-  out=$(loop run 2>&1) || fail "run exited non-zero: $out"
-  g=$(cat "$STUB/cx-guard"); c=$(st 'select(.step == "picked") | .card')
+  fx_in 'cardsettings "$FXWT.settings" && session "$FXWT" "Build issue 7."'; [ "$RC" = 0 ] || fail "the Codex build session exited $RC: $(cat "$T/$CASE/run.out")"
+  [ "$(grep -v '^hooks.PreToolUse=' "$STUB/cx-args")" = "$(printf '%s\n' exec --json -s workspace-write -C "$wt" --add-dir "$T/$CASE/slots" --add-dir "$wt.briefs" -c 'notify=[]' -m cx-1 -c 'model_reasoning_effort="medium"' \
+      -c 'web_search="disabled"' -c model_auto_compact_token_limit=240000 \
+      --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c -)" ] && [ "$(cat "$STUB/cx-pwd")" = "$wt" ] && [ "$(cat "$STUB/cx-brief")" = 'Build issue 7.' ] \
+    || fail "Codex was not run on the model, in the worktree, writing in it, /tmp, \$TMPDIR, the test slots folder and the card's briefs folder, with hooks on, no terminal for its commands and the prompt: $(cat "$STUB/cx-args" "$STUB/cx-pwd" "$STUB/cx-brief")"
+  # The hook is one TOML value (as Codex parses it): one PreToolUse hook on every tool, the guard hook on the card's settings.
+  [ "$(python3 -I -c 'import sys, tomllib, json; print(json.dumps(tomllib.loads("h = " + sys.argv[1].split("=", 1)[1])["h"]))' "$(grep '^hooks.PreToolUse=' "$STUB/cx-args")" | jq -c .)" \
+    = "$(jq -cn --arg c "node '$SRC/codex/guard.mjs' '$wt.settings' '$wt'" '[{matcher: "*", hooks: [{type: "command", command: $c, timeout: 600}]}]')" ] \
+    || fail "Codex was not given the guard hook on every tool: $(grep '^hooks.PreToolUse=' "$STUB/cx-args")"
+  g=$(cat "$STUB/cx-guard")
   grep -qx 'Bash rc=2 out= err=BLOCKED: bare node --test without --max-old-space-size=4096, or with a larger heap flag beside it. Use the npm script (npm run test:unit / test:guards) or add the flag and drop any larger one. .claude/rules/tests.md, Heap cap.' <<<"$g" \
     || fail "the call Bash {command: node --max-old-space-size=8192 --test a.test.js} was not refused with the guard's message: $g"
-  grep -qxF "Bash rc=0 out=$(jq -cn --arg c "( set -o pipefail; { 'rg' 'two' '$T/$CASE/cards/$c'; } 2>&1 | { head -n 200; cat >/dev/null; } )" \
+  grep -qxF "Bash rc=0 out=$(jq -cn --arg c "( set -o pipefail; { 'rg' 'two' '$wt'; } 2>&1 | { head -n 200; cat >/dev/null; } )" \
       '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: {command: $c}}}') err=" <<<"$g" \
     || fail "an unbounded search was not rewritten as the guard rewrites it: $g"
   grep -qx 'Bash rc=0 out= err=' <<<"$g" && grep -q '^spawn_agent rc=2 out= err=conveyor: the tool spawn_agent is not one a card session may use' <<<"$g" \
     || fail "an allowed command was refused, or a subagent let through: $g"
   grep -qx 'apply_patch rc=0 out= err=' <<<"$g" \
-    && grep -qx "apply_patch rc=2 out= err=BLOCKED: adding a new dependency ('leftpad' in NEW file $T/$CASE/cards/$c/package.json) requires the owner's explicit approval first." <<<"$g" \
+    && grep -qx "apply_patch rc=2 out= err=BLOCKED: adding a new dependency ('leftpad' in NEW file $wt/package.json) requires the owner's explicit approval first." <<<"$g" \
     || fail "apply_patch was not screened file by file: $g"
 }
 
@@ -184,68 +181,61 @@ t_codexfastpath() {
   done
 }
 
-# Bugs: a Codex build starts with a Codex that cannot run hooks headless and runs unguarded; the card is blocked
-# without saying why. It runs the loop: a direct cxready() call shows the refusal text, but not that the loop starts no
-# Codex session and records that text as the card's block reason.
+# Bugs: a Codex build starts and runs unguarded with a Codex that cannot run hooks headless, or with the guard hook
+# (CONVEYOR_CODEX_GUARD) missing; the card is blocked without saying why. Both refusals leave session1() by the one
+# `cxready ... || { echo "$f"; return 1; }`, whose text card() records as the block reason: the loop run of one shows
+# that record for both, and a direct session() call shows the other refusal fails with its own text.
 t_codexnohooks() {
-  cxsetup; echo 'echo two >> a.txt' > "$STUB/cx-cmd"; : > "$STUB/cx-old"
-  loop run > "$STUB/log" 2>&1
-  [ ! -e "$STUB/cx-args" ] && st 'select(.step == "blocked") | .reason' | grep -qF 'cannot run hooks in a headless session (its exec has no --dangerously-bypass-hook-trust): a Codex session would run without the command guards, so it does not start' \
-    || fail "a Codex that cannot run hooks headless started, or the block does not say why: $(st 'select(.step == "blocked") | .reason')"
-}
-
-# Bugs: a Codex build starts with the guard hook missing and runs unguarded; the card is blocked without saying why.
-# It runs the loop for the reason t_codexnohooks does: a direct cxready() call cannot show the block reason recorded.
-t_codexnoguard() {
   cxsetup; echo 'echo two >> a.txt' > "$STUB/cx-cmd"
+  # loop: the engine reads CONVEYOR_CODEX_GUARD at its start, and card() records the block: a session() call shows neither
   CONVEYOR_CODEX_GUARD=$T/$CASE/nosuch/guard.mjs loop run > "$STUB/log" 2>&1
   [ ! -e "$STUB/cx-args" ] && st 'select(.step == "blocked") | .reason' | grep -qF "the Codex guard hook $T/$CASE/nosuch/guard.mjs (or opencode/screen.mjs or opencode/guard.sh beside it) is missing" \
     || fail "Codex started with the guard hook missing, or the block does not say why: $(st 'select(.step == "blocked") | .reason')"
+  fx_wt : b.txt one; echo '{}' > "$FXWT.settings"; : > "$STUB/cx-old"
+  engine_once 'session "$FXWT" "Build issue 7."' > "$T/$CASE/old.out" 2>&1; local rc=$?
+  [ "$rc" = 1 ] && [ ! -e "$STUB/cx-args" ] && grep -qF 'cannot run hooks in a headless session (its exec has no --dangerously-bypass-hook-trust): a Codex session would run without the command guards, so it does not start' "$T/$CASE/old.out" \
+    || fail "a Codex that cannot run hooks headless started, or did not fail (exit $rc) saying why: $(cat "$T/$CASE/old.out")"
 }
 
 # Bugs: with Codex builder models allowed, a Claude build is launched otherwise than before (its arguments, its
-# settings, its effort), or is run by Codex; its line is read as a Codex session's.
+# settings, its effort), or is run by Codex; its line is read as a Codex session's. session() is called as card()
+# calls it for a build: its fields are the build line's.
 t_codexclaude() {
-  cxsetup; seatset model m
-  out=$(loop run 2>&1) || fail "run exited non-zero: $out"
-  c=$(st 'select(.step == "picked") | .card')
-  [ "$(cat "$STUB/sessions")" = "-p --model m --effort medium --permission-mode bypassPermissions --disallowedTools Agent,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,SendMessage,ListAgents,Workflow,NotebookEdit --setting-sources  --strict-mcp-config --settings $T/$CASE/cards/$c.settings --output-format stream-json --verbose" ] \
+  cxsetup; fx_wt : b.txt one; seatset model m
+  fx_in 'echo "{}" > "$FXWT.settings"; session "$FXWT" "Build issue 7."'; [ "$RC" = 0 ] || fail "the Claude build session exited $RC: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/sessions")" = "-p --model m --effort medium --permission-mode bypassPermissions --disallowedTools Agent,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,SendMessage,ListAgents,Workflow,NotebookEdit --setting-sources  --strict-mcp-config --settings $FXWT.settings --output-format stream-json --verbose" ] \
     || fail "the Claude build was not launched as before: $(cat "$STUB/sessions")"
   [ ! -e "$STUB/cx-args" ] || fail "Codex ran the Claude build: $(cat "$STUB/cx-args")"
-  [ "$(st 'select(.step == "build") | [.model, .effort, .tokens, .usage] | tojson')" = '["m","medium",{"claude":35,"codex":0},{"input":10,"write":20,"write1h":0,"read":999,"output":5}]' ] \
-    || fail "the Claude build's line: $(st 'select(.step == "build")')"
-  [ "$(st 'select(.step == "landed") | .issue')" = 7 ] || fail "the card did not land: $(st '"\(.step) \(.reason)"')"
+  [ "$(tail -n 1 "$T/$CASE/run.out" | jq -c '[.model, .effort, .tokens, .usage]')" = '["m","medium",{"claude":35},{"input":10,"write":20,"write1h":0,"read":999,"output":5}]' ] \
+    || fail "the Claude build's fields: $(cat "$T/$CASE/run.out")"
 }
 
 # Bugs: Claude's weekly limit holds back a card whose builder is Codex (with a Codex reviewer, no Claude session runs);
-# or, the other way, it stops holding back a Claude builder's card. The Codex session changes nothing, so its card ends
-# after the build: that Codex ran is what shows the card was not held, and a landing would add its time and prove no more.
+# or, the other way, it stops holding back a Claude builder's card. The loop's state is read as each turn of the loop
+# reads it before a pick (lib/run.sh: state() of the guard's reading, guardread() ask), on each builder seat.
 t_codexlimit() {
-  cxsetup; printf '%s\n' 'echo "{\"type\":\"thread.started\",\"thread_id\":\"th-4\"}"' \
-    'echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}"' > "$STUB/cx-cmd"
-  tune '.tunables.limitTtl = 0'; export CONVEYOR_LIMIT_CMD='echo "{\"seven_day\":{\"utilization\":95}}"'
-  loop control guard 90 >/dev/null
-  seatset model m; out=$(loop run 1 2>&1); grep -q 'paused by guard' <<<"$out" && [ -z "$(st 'select(.step == "picked") | .issue')" ] \
-    || fail "a Claude builder's card was not held at the limit: $out"
-  seatset model cx-1; out=$(loop run 2>&1) || fail "run exited non-zero: $out"
-  [ "$(st 'select(.step == "picked") | .issue')" = 7 ] && [ -e "$STUB/cx-args" ] || fail "Claude's limit held back the Codex builder's card: $out"
+  cxsetup; tune '.tunables.limitTtl = 0'; export CONVEYOR_LIMIT_CMD='echo "{\"seven_day\":{\"utilization\":95}}"'
+  loop control guard 90 >/dev/null; local turn='c=$(cat "$CONTROL") && state "$c" "$(guardread "$c" ask | jq -r ".pct // empty")"'
+  seatset model m; [ "$(engine_once "$turn" 2>&1)" = 'paused by guard' ] || fail "a Claude builder's card was not held at the limit: $(engine_once "$turn" 2>&1)"
+  seatset model cx-1; [ "$(engine_once "$turn" 2>&1)" = running ] || fail "Claude's limit held back the Codex builder's card: $(engine_once "$turn" 2>&1)"
 }
 
 # Bug: a Codex build the API refused (in Codex's own words, "exceeded retry limit, last status: 429") was read as
 # Claude's stream, so as no API error: the card blocked at once, nothing was marked, and the loop went on picking cards
-# into the outage. It runs again, as a Claude session does, and the refused try's tokens are on its line.
+# into the outage. It runs again, as a Claude session does, and the refused try's tokens are on its line. session() is
+# called as card() calls it for a build: its fields are the build line's, and its exit 0 lets the card go on.
 t_codexapi() {
-  cxsetup; tune '.tunables.apiPause = 0.1'; echo 1 > "$STUB/refuse"
+  cxsetup; tune '.tunables.apiPause = 0.1'; echo 1 > "$STUB/refuse"; fx_wt : b.txt one
   # shellcheck disable=SC2016
   printf '%s\n' 'echo x >> "$STUB/cx-tries"; n=$(cat "$STUB/refuse"); echo "{\"type\":\"thread.started\",\"thread_id\":\"th-5\"}"' \
     '[ "$n" -le 0 ] || { echo 0 > "$STUB/refuse"; echo "{\"type\":\"error\",\"message\":\"exceeded retry limit, last status: 429 Too Many Requests\"}"' \
     '  echo "{\"type\":\"turn.failed\",\"error\":{\"message\":\"exceeded retry limit, last status: 429 Too Many Requests\"}}"; exit 1; }' \
     'echo two >> a.txt; echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":10,\"cached_input_tokens\":0,\"output_tokens\":1}}"' > "$STUB/cx-cmd"
-  out=$(loop run 2>&1) || fail "run exited non-zero: $out"
-  [ "$(wc -l < "$STUB/cx-tries")" = 2 ] && [ "$(st 'select(.step | IN("blocked", "landed")) | .step')" = landed ] \
-    || fail "a Codex build the API refused once was not run again and landed: $(wc -l < "$STUB/cx-tries") tries, $(st '[.step, .reason] | join(" ")' | tr '\n' ,)"
+  fx_in 'echo "{}" > "$FXWT.settings"; session "$FXWT" "Build issue 7."'
+  [ "$(wc -l < "$STUB/cx-tries")" = 2 ] && [ "$RC" = 0 ] \
+    || fail "a Codex build the API refused once was not run again to a good end: $(wc -l < "$STUB/cx-tries") tries, exit $RC, $(cat "$T/$CASE/run.out")"
   jq -e numbers "$ST/apierror" >/dev/null 2>&1 || fail "a Codex build the API refused marked no API error"
-  [ "$(st 'select(.step == "build") | .tokens.codex')" = 11 ] || fail "the build line: $(st 'select(.step == "build")')"
+  [ "$(tail -n 1 "$T/$CASE/run.out" | jq -c .tokens)" = '{"codex":11}' ] || fail "the build's fields: $(cat "$T/$CASE/run.out")"
 }
 # Bug: a Codex build the API refused at all 5 tries failed with the last 60 lines of Codex's error words below its
 # reason, and block() posts that tail in the issue's GitHub comment: a password in a URL of them went public. The
@@ -305,12 +295,12 @@ t_codexapiswitch() {
 # Bug (#495): a build that changes nothing and leaves no reply was blocked as "nothing to review", with no word that it
 # said nothing and no sign of what went wrong. Its reason says it left no reply and names the kept folder, and the end
 # of its error output is the line's tail. A Codex turn that completes with no agent_message is such a session.
+# session() and then nochange() are called as card() calls them for a build that made no change.
 t_codexnoreply() {
-  cxsetup
+  cxsetup; fx_wt : b.txt one; local c=c7
   printf '%s\n' 'echo "{\"type\":\"thread.started\",\"thread_id\":\"th-6\"}"' 'echo "early warning" >&2; echo "model stream closed early" >&2' \
     'echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":10,\"cached_input_tokens\":0,\"output_tokens\":1}}"' > "$STUB/cx-cmd"
-  loop run >/dev/null 2>&1 || fail "run exited non-zero"
-  local c; c=$(st 'select(.issue == 7 and .step == "blocked") | .card')
+  fx_in 'echo "{}" > "$FXWT.settings"; session "$FXWT" brief > /dev/null && nochange c7 7 "$FXWT" brief'
   [ "$(st 'select(.issue == 7 and .step == "blocked") | .reason')" = "the session made no change, so there is nothing to review. Its session's output and errors are kept in kept/$c/. The session ended well (exit 0) but left no reply." ] \
     || fail "the no-reply build was not blocked saying it left no reply: $(st 'select(.issue == 7) | [.step, .reason] | join(" ")')"
   [ "$(st 'select(.issue == 7 and .step == "blocked") | .tail')" = $'early warning\nmodel stream closed early' ] \
@@ -347,11 +337,11 @@ mcpcheck() {
 # folder here) is named in the log. The route check (doctor's) turns them off too.
 t_codexmcpoff() {
   mcpsetup "$MCPTOML"
-  fx_in 'w=$CARDS/c7-7 && git -C "$MAIN" worktree add -q --detach "$w" && mkdir -p "$w/.codex/config.toml" && codexreview "$w" brief instructions m low'
+  engine_once 'w=$CARDS/c7-7 && git -C "$MAIN" worktree add -q --detach "$w" && mkdir -p "$w/.codex/config.toml" && codexreview "$w" brief instructions m low' > "$T/$CASE/run.out" 2>&1
   mcpcheck "codexreview <worktree> brief instructions m low" node_repl serena web
   grep -qxF "codex config not read: $T/$CASE/cards/c7-7/.codex/config.toml" "$T/$CASE/run.out" \
     || fail "a review whose worktree's .codex/config.toml cannot be read (a folder) did not log it: $(cat "$T/$CASE/run.out")"
-  fx_in 'routecall codex ""'
+  engine_once 'routecall codex ""' > "$T/$CASE/run.out" 2>&1
   mcpcheck 'routecall codex ""' node_repl serena web
 }
 # Bug (#1824): with no Codex config file, a session must get no mcp_servers setting (and no log line).
@@ -368,13 +358,13 @@ t_codexmcpnone() {
 # (invalid transport), so each project-only server gets a stand-in of its own kind (bug: enabled=false alone stopped
 # Codex in a fresh worktree). The stub cannot show Codex's refusal; the arguments that prevent it are checked.
 t_codexmcpjudge() {
-  mcpsetup "$MCPTOML"
-  fx_in 'w=$CARDS/c7-7 && git -C "$MAIN" worktree add -q --detach "$w" && mkdir -p "$w/.codex" && printf "%s\n" "[mcp_servers.proj]" "command = \"p\"" "[mcp_servers.proj.env]" "url = \"e\"" "[mcp_servers.pweb]" "url = \"https://example.com/p\"" > "$w/.codex/config.toml" \
-    && CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" judgecall "$w" instructions findings'
+  mcpsetup "$MCPTOML"; tune '.models.allowed["codex-builder"] = ["cx-1"]'
+  engine_once 'w=$CARDS/c7-7 && git -C "$MAIN" worktree add -q --detach "$w" && mkdir -p "$w/.codex" && printf "%s\n" "[mcp_servers.proj]" "command = \"p\"" "[mcp_servers.proj.env]" "url = \"e\"" "[mcp_servers.pweb]" "url = \"https://example.com/p\"" > "$w/.codex/config.toml" \
+    && CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" judgecall "$w" instructions findings' > "$T/$CASE/run.out" 2>&1
   mcpcheck "judgecall <worktree with .codex/config.toml of the servers proj and pweb> instructions findings, on Codex model x" \
     node_repl 'proj:command="true"' 'pweb:url="http://127.0.0.1:9"' serena web
-  echo '{"ok":1}' > "$STUB/codex-answer"; tune '.models.allowed["codex-builder"] = ["cx-1"]'; seatset model cx-1
-  fx_in 'd=$(mktemp -d) && askmodel "$d" 60 low "" question'
+  echo '{"ok":1}' > "$STUB/codex-answer"; seatset model cx-1
+  engine_once 'd=$(mktemp -d) && askmodel "$d" 60 low "" question' > "$T/$CASE/run.out" 2>&1
   mcpcheck 'askmodel <folder> 60 low "" question, on the Codex builder cx-1' node_repl serena web
 }
 # Bug (#1824): a session through the Codex proxy (codexProxy, kind proxy) keeps the proxy's provider settings and gets
@@ -447,42 +437,33 @@ t_codexisoprov() {
 # provider it cannot take.
 t_codexisoold() {
   mcpsetup "$MCPTOML"
-  fx_in 'cd "$(mktemp -d)" && codexargs && printf "%s\n" "${CODEX_PX[@]}" > "$STUB/mcp-args"'
+  engine_once 'cd "$(mktemp -d)" && codexargs && printf "%s\n" "${CODEX_PX[@]}" > "$STUB/mcp-args"' > "$T/$CASE/run.out" 2>&1
   mcpcheck 'codexargs, on a Codex whose exec --help has no --ignore-user-config' node_repl serena web
   local a; a=" $(tr '\n' ' ' < "$STUB/mcp-args") "
   [[ $a == ' -c notify=[] '* && $a != *--ignore-* && $a != *--disable* && $a != *model_provider* ]] \
     || fail "codexargs, on a Codex whose exec --help has no --ignore-user-config, gave an option it cannot take or no notify=[]: $a"
   # stub: a Codex with --ignore-user-config alone, which would still run the user's .rules files
   printf '%s\n' '#!/usr/bin/env bash' '[ "$*" != "exec --help" ] || { echo "      --ignore-user-config"; exit 0; }' 'exec "$STUB/codex" "$@"' > "$T/$CASE/bin/codex"
-  fx_in 'cd "$(mktemp -d)" && codexargs && printf "%s\n" "${CODEX_PX[@]}" > "$STUB/mcp-args"'
+  engine_once 'cd "$(mktemp -d)" && codexargs && printf "%s\n" "${CODEX_PX[@]}" > "$STUB/mcp-args"' > "$T/$CASE/run.out" 2>&1
   mcpcheck 'codexargs, on a Codex whose exec --help has --ignore-user-config and no --ignore-rules' node_repl serena web
 }
 # Bug (#2161): only the Codex builder turned web search off; a Codex review, judge and pick question searched the web
-# while it read a diff (slower, a different answer each time, and queries out of the host). Each must start codex with
-# -c web_search="disabled". The Codex test action's call is checked in t_taother (testaction.test.sh), which runs one.
+# while it read a diff (slower, a different answer each time, and queries out of the host). Bug too: a Codex review or
+# judge passed no compaction limit and reads no user config, so it compacted only at Codex's model default and sent an
+# ever larger prompt on each request. Each starts codex with -c web_search="disabled", and a review and judge with
+# -c model_auto_compact_token_limit=240000, as a build does (t_codexlaunch). The Codex test action's call is checked
+# in t_taother (testaction.test.sh), which runs one.
 t_codexnoweb() {
-  mcpsetup; local w=''
-  webcheck() { [[ $'\n'"$(cat "$STUB/mcp-args" 2>/dev/null)"$'\n' == *$'\n-c\nweb_search="disabled"\n'* ]] \
-    || fail "$1 did not start codex with -c web_search=\"disabled\": $(tr '\n' ' ' < "$STUB/mcp-args" 2>&1) $(cat "$T/$CASE/run.out")"; rm -f "$STUB/mcp-args"; }
-  fx_in 'w=$CARDS/c7-7 && git -C "$MAIN" worktree add -q --detach "$w" && codexreview "$w" brief instructions m low'
-  webcheck "codexreview <worktree> brief instructions m low"
-  fx_in 'CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" judgecall "$CARDS/c7-7" instructions findings'
-  webcheck "judgecall <worktree> instructions findings, on Codex model x"
-  echo '{"ok":1}' > "$STUB/codex-answer"; tune '.models.allowed["codex-builder"] = ["cx-1"]'; seatset model cx-1
-  fx_in 'd=$(mktemp -d) && askmodel "$d" 60 low "" question'
-  webcheck 'askmodel <folder> 60 low "" question, on the Codex builder cx-1'
-}
-# Bug: a Codex review or judge passed no compaction limit and reads no user config, so it compacted only at Codex's
-# model default and sent an ever larger prompt on each request. Each must start codex with
-# -c model_auto_compact_token_limit=240000, as a build does (t_codexbuild).
-t_codexcompact() {
-  mcpsetup
-  compactcheck() { [[ $'\n'"$(cat "$STUB/mcp-args" 2>/dev/null)"$'\n' == *$'\n-c\nmodel_auto_compact_token_limit=240000\n'* ]] \
-    || fail "$1 did not start codex with -c model_auto_compact_token_limit=240000: $(tr '\n' ' ' < "$STUB/mcp-args" 2>&1) $(cat "$T/$CASE/run.out")"; rm -f "$STUB/mcp-args"; }
-  fx_in 'w=$CARDS/c7-7 && git -C "$MAIN" worktree add -q --detach "$w" && codexreview "$w" brief instructions m low'
-  compactcheck "codexreview <worktree> brief instructions m low"
-  fx_in 'CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" judgecall "$CARDS/c7-7" instructions findings'
-  compactcheck "judgecall <worktree> instructions findings, on Codex model x"
+  mcpsetup; tune '.models.allowed["codex-builder"] = ["cx-1"]'; local web='web_search="disabled"' compact=model_auto_compact_token_limit=240000
+  argcheck() { local s; for s in "${@:2}"; do [[ $'\n'"$(cat "$STUB/mcp-args" 2>/dev/null)"$'\n' == *$'\n-c\n'"$s"$'\n'* ]] \
+    || fail "$1 did not start codex with -c $s: $(tr '\n' ' ' < "$STUB/mcp-args" 2>&1) $(cat "$T/$CASE/run.out")"; done; rm -f "$STUB/mcp-args"; } # <what ran> <setting>...
+  engine_once 'w=$CARDS/c7-7 && git -C "$MAIN" worktree add -q --detach "$w" && codexreview "$w" brief instructions m low' > "$T/$CASE/run.out" 2>&1
+  argcheck "codexreview <worktree> brief instructions m low" "$web" "$compact"
+  engine_once 'CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" judgecall "$CARDS/c7-7" instructions findings' > "$T/$CASE/run.out" 2>&1
+  argcheck "judgecall <worktree> instructions findings, on Codex model x" "$web" "$compact"
+  echo '{"ok":1}' > "$STUB/codex-answer"; seatset model cx-1
+  engine_once 'd=$(mktemp -d) && askmodel "$d" 60 low "" question' > "$T/$CASE/run.out" 2>&1
+  argcheck 'askmodel <folder> 60 low "" question, on the Codex builder cx-1' "$web"
 }
 # The answers of a Codex judge with --output-schema: an accept with its cost, a decline with a null cost (the strict
 # form's optional field) and an outside one, with spaces to fold.
@@ -501,14 +482,14 @@ schemacheck() {
 # kept read would turn the schema off until Codex is updated). askmodel() gives a caller's schema the same way, and
 # none to a caller that gives none.
 t_codexjudgeschema() {
-  mcpsetup
+  mcpsetup; tune '.models.allowed["codex-builder"] = ["cx-1"]'
   local s=('#!/usr/bin/env bash' '[ "${1:-} ${2:-}" != "exec --help" ] || { echo "      --output-schema <FILE>"; exit 0; }'
     'printf "%s\n" "$@" > "$STUB/mcp-args"; p=; for a in "$@"; do [ "$p" != --output-schema ] || cp "$a" "$STUB/schema-seen"; p=$a; done' 'exec "$STUB/codex" "$@"')
   # stub: the shared stub's exec --help has no --output-schema, and it keeps no copy of the schema file it is given
   printf '%s\n' "${s[@]}" > "$T/$CASE/bin/codex"
   local w=$T/$CASE/cards/c7-7 j='CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" judgecall "$CARDS/c7-7" instructions findings >/dev/null'
   printf '%s' "$CXDECISIONS" > "$STUB/codex-answer"
-  fx_in 'printf "%s\n\n" "$(p_filekey "$(p_realpath "$(type -P codex)")")" > "${STATE%/*}/codexcaps" && git -C "$MAIN" worktree add -q --detach "$CARDS/c7-7" && '"$j"
+  engine_once 'printf "%s\n\n" "$(p_filekey "$(p_realpath "$(type -P codex)")")" > "${STATE%/*}/codexcaps" && git -C "$MAIN" worktree add -q --detach "$CARDS/c7-7" && '"$j" > "$T/$CASE/run.out" 2>&1
   schemacheck "judgecall <worktree> instructions findings (a kept read of this codex with no caps2 in its key)" "$w.rv/judge.schema.json" yes
   jq -e '[.. | objects | select(.properties | type == "object") | .required == (.properties | keys_unsorted)] | all and length == 4' "$STUB/schema-seen" >/dev/null \
     && [ "$(jq -c '.properties.decisions.items.anyOf | map(.properties.cost.type)' "$STUB/schema-seen")" = '["string",["string","null"],["string","null"]]' ] \
@@ -520,29 +501,29 @@ t_codexjudgeschema() {
   [ ! -e "$w.rv" ] || fail "judgecall on Codex left its schema folder $w.rv: $(ls -A "$w.rv")"
   [ "$(cat "$w.judge")" = $'F1 ACCEPT: harm: a real bug. Cost to every card: none\nF2 DECLINE: claim wrong: the line is not there\nF3 OUTSIDE: cleanup: older code' ] \
     || fail "judgecall on Codex, answered $CXDECISIONS, did not write the F<n> lines judged() reads: $(cat "$w.judge" 2>&1)"
-  printf 'F1 ACCEPT: harm: in plain text\n' > "$STUB/codex-answer"; fx_in "$j"
+  printf 'F1 ACCEPT: harm: in plain text\n' > "$STUB/codex-answer"; engine_once "$j" > "$T/$CASE/run.out" 2>&1
   [ "$(cat "$w.judge")" = 'F1 ACCEPT: harm: in plain text' ] && [ ! -e "$w.rv" ] \
     || fail "judgecall on Codex with --output-schema, answered in plain text, did not keep the answer as it is, or left $w.rv: $(cat "$w.judge" 2>&1)"
-  fx_in "CALLSTEP=heals $j"; schemacheck "CALLSTEP=heals judgecall <worktree> instructions findings" '' no
-  echo '{"ok":1}' > "$STUB/codex-answer"; tune '.models.allowed["codex-builder"] = ["cx-1"]'; seatset model cx-1
-  fx_in 'd=$(mktemp -d) && askmodel "$d" 60 low "" question "{\"type\":\"object\",\"properties\":{\"ok\":{\"type\":\"integer\"}}}" && echo "dir=$d"'
+  engine_once "CALLSTEP=heals $j" > "$T/$CASE/run.out" 2>&1; schemacheck "CALLSTEP=heals judgecall <worktree> instructions findings" '' no
+  echo '{"ok":1}' > "$STUB/codex-answer"; seatset model cx-1
+  engine_once 'd=$(mktemp -d) && askmodel "$d" 60 low "" question "{\"type\":\"object\",\"properties\":{\"ok\":{\"type\":\"integer\"}}}" && echo "dir=$d"' > "$T/$CASE/run.out" 2>&1
   local d; d=$(sed -n 's/^dir=//p' "$T/$CASE/run.out")
   schemacheck 'askmodel <folder> 60 low "" question <a schema of an optional integer ok>' "$d/schema.json" yes
   [ "$(jq -c '[.required, .properties.ok.type]' "$STUB/schema-seen")" = '[["ok"],["integer","null"]]' ] \
     || fail "askmodel on Codex did not give the schema of an optional integer ok with ok required and null allowed: $(cat "$STUB/schema-seen" 2>&1)"
-  fx_in 'd=$(mktemp -d) && askmodel "$d" 60 low "" question'; schemacheck 'askmodel <folder> 60 low "" question' '' no
+  engine_once 'd=$(mktemp -d) && askmodel "$d" 60 low "" question' > "$T/$CASE/run.out" 2>&1; schemacheck 'askmodel <folder> 60 low "" question' '' no
 }
 # Bug (#2163): a Codex whose exec --help has no --output-schema refuses the option and would not start. Its judge and
 # askmodel() get none (askmodel() with a schema still asks), and its answer stays as it is, even one that reads as JSON.
 t_codexjudgeold() {
-  mcpsetup; local w=$T/$CASE/cards/c7-7
+  mcpsetup; tune '.models.allowed["codex-builder"] = ["cx-1"]'; local w=$T/$CASE/cards/c7-7
   printf '%s' "$CXDECISIONS" > "$STUB/codex-answer"
-  fx_in 'git -C "$MAIN" worktree add -q --detach "$CARDS/c7-7" && CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" judgecall "$CARDS/c7-7" instructions findings'
+  engine_once 'git -C "$MAIN" worktree add -q --detach "$CARDS/c7-7" && CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" judgecall "$CARDS/c7-7" instructions findings' > "$T/$CASE/run.out" 2>&1
   schemacheck 'judgecall <worktree> instructions findings, on a Codex with no --output-schema' '' no
   [ "$(cat "$w.judge")" = "$CXDECISIONS" ] && [ ! -e "$w.rv" ] \
     || fail "judgecall on a Codex with no --output-schema changed its answer, or made $w.rv: $(cat "$w.judge" 2>&1)"
-  tune '.models.allowed["codex-builder"] = ["cx-1"]'; seatset model cx-1
-  fx_in 'd=$(mktemp -d) && askmodel "$d" 60 low "" question "{\"type\":\"object\"}" && cat "$d/answer"'
+  seatset model cx-1
+  engine_once 'd=$(mktemp -d) && askmodel "$d" 60 low "" question "{\"type\":\"object\"}" && cat "$d/answer"' > "$T/$CASE/run.out" 2>&1
   schemacheck 'askmodel <folder> 60 low "" question <a schema>, on a Codex with no --output-schema' '' no
   grep -qF '"decisions"' "$T/$CASE/run.out" || fail "askmodel with a schema on a Codex with no --output-schema gave no answer: $(cat "$T/$CASE/run.out")"
 }
