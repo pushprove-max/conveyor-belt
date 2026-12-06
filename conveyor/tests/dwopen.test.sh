@@ -168,7 +168,17 @@ t_dwruleclose() {
   local msg
   ckpt ready_to_land
   tune '.test.changed = ".conveyor/test-changed.sh"'
+  # Bug it catches: the rule cleared a test-command item only while other items stayed open, so a card whose sole
+  # unmet item is D2 kept its issue open. D2 is open before the rule's skipped test line, and not after it.
+  dw_fix 2 '[]' '["D1 met: a.txt", "D2 not met: not run", "D3 met: a.txt"]' c7 \
+    '["item 1 of the issue", "`.conveyor/test-changed.sh` passes", "item 3 of the issue"]'
+  fx_in 'dwopen c7; echo "rc $?"'
+  grep -qx 'rc 0' "$T/$CASE/run.out" && grep -qxF '["D2: `.conveyor/test-changed.sh` passes"]' "$T/$CASE/run.out" \
+    || fail "with no skipped test line, D2 (not met) is not the one open item: $(cat "$T/$CASE/run.out")"
   dw_skip TESTSKIPON
+  fx_in 'dwopen c7; echo "rc $?"'
+  grep -qx 'rc 0' "$T/$CASE/run.out" && grep -qx '\[\]' "$T/$CASE/run.out" \
+    || fail "with the rule Skip the Test step on, the sole unmet test-command item D2 is still open: $(cat "$T/$CASE/run.out")"
   dw_fix 3 '[]' '["D1 met: a.txt", "D2 met: not run by the engine (the rule Skip the Test step is on)", "D3 met: a.txt"]' c7 \
     '["item 1 of the issue", "`.conveyor/test-changed.sh` passes", "item 3 of the issue"]'
   dw_landpush
