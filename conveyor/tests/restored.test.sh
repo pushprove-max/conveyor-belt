@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases of past faults that a user or a real run met, kept after the test suite reset (issue 3022): the files
+# that held their cases were removed whole. Each case calls the engine function of its fault directly; none starts the
+# loop, a server or a machine. Each names the fix it guards. mrshared() and mrv() are helpers/mainredproof.sh's.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/mainred.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/mainredproof.sh"
+
+# --- The flaky-test record (verdicts(), lib/mainred.sh; flakycard(), lib/flaky.sh): fix 091c66998d (#2968). A case
+# that failed in a card and passed on main is one sighting on the record, unless the card changed a file the case reads.
+mrflc() { printf 'c20260101T000000-repo-%s' "$1"; } # the id of the card of issue <n>
+# Card <n>'s worktree on main's commit, with <file> staged as its change (<file> gets one line more).
+mrflcard() { # <n> <file>
+  local w; w=$T/$CASE/cards/$(mrflc "$1")
+  git -C "$R" worktree add -q --detach "$w" && echo '# changed' >> "$w/$2" && git -C "$w" add "$2" || fail "card $1's worktree could not be made"
+}
+mrflentries() { jq -c '[.entries[]? | [.case, .source, .card, .issue]]' "$ST/flaky.json" 2>/dev/null || echo '[]'; }
+mrflout() { printf '== a.test\nnot ok 1 - one\n  %s\n-- FAIL a.test\n' "$2" > "$T/$CASE/cards/$(mrflc "$1").test"; } # <n> <line>
+MRFLL='{"files":[{"file":"a.test","cases":[{"name":"one","line":"not ok 1 - one"}]}]}' # the card's last run: a.test: one failed, its line as the output has it
+
+# Bug it catches (#2968): a guard test that reads other files (a census) failed in a card because the card's change
+# added a value to b.txt, a file it reads; main passed it, so the record counted a flake, filed an issue and kept the
+# guard off card tests. Card 7's failure names b.txt, which its change edits: no entry. Card 8's change edits b.txt
+# too, but its failure names ab.txt, another file: one entry, as before. Main has no .conveyor/test-links.json
+# (review E2: a links file that is not there stopped the record, so card 8 added no entry either).
+t_mainredflakynamed() {
+  local c d; c=$(mrflc 7); d=$(mrflc 8)
+  mrshared one
+  git -C "$R" rm -q .conveyor/test-links.json && git -C "$R" commit -qm 'no test links' || fail "main's test links could not be removed"
+  mrflcard 7 b.txt; mrflcard 8 b.txt
+  mrflout 7 'b.txt: value 7 is not in the inventory'; mrflout 8 'ab.txt: value 7 is not in the inventory'
+  mrv "$c" "$MRFLL"
+  [ "$(jq -c .verdicts "$STUB/v.$c")" = '[{"case":"a.test: one","verdict":"card"}]' ] || fail "card $c given $MRFLL, its failure naming b.txt: not the card's: $(cat "$STUB/v.$c" "$STUB/v.$c.err")"
+  [ "$(mrflentries)" = '[]' ] || fail "card $c given $MRFLL, its failure naming b.txt, which its change edits: an entry was added: $(cat "$ST/flaky.json")"
+  mrv "$d" "$MRFLL"
+  [ "$(mrflentries)" = "[[\"a.test: one\",\"$d\",\"$d\",8]]" ] \
+    || fail "card $d given $MRFLL, its failure naming ab.txt and its change editing b.txt: not one entry from the card: $(cat "$ST/flaky.json" 2>&1) $(cat "$STUB/v.$d.err")"
+}
+
+# Bug it catches (#2968, review E4): a change to a file the project's test links give a.test counted as a flake of
+# a.test, as a link with a * key or to one case was not read as the Test step reads it. The links give *.txt the case
+# a.test#one; card 7's change edits b.txt, its failure names no file: no entry.
+t_mainredflakylinked() {
+  local c; c=$(mrflc 7)
+  mrshared one; linkset '{"*.txt": ["a.test#one"]}'
+  mrflcard 7 b.txt; mrflout 7 'expected 1, got 2'
+  mrv "$c" "$MRFLL"
+  [ "$(jq -c .verdicts "$STUB/v.$c")" = '[{"case":"a.test: one","verdict":"card"}]' ] || fail "card $c given $MRFLL, b.txt linked to a.test: not the card's: $(cat "$STUB/v.$c" "$STUB/v.$c.err")"
+  [ "$(mrflentries)" = '[]' ] || fail "card $c given $MRFLL, its change editing b.txt, which the links {\"*.txt\": [\"a.test#one\"]} give a.test: an entry was added: $(cat "$ST/flaky.json")"
+}
+
+# Bug it catches (#2968, review E5): a change to a file the pack's test map (test.map, as main's commit has it) links
+# to a.test counted as a flake of a.test. The map links b.txt to a.test, and no test link does; card 7's change edits
+# b.txt, its failure names no file: no entry.
+t_mainredflakymapped() {
+  local c; c=$(mrflc 7)
+  mrshared one; tune '.test.map = "map.json"'
+  echo '{"b.txt": ["a.test"]}' > "$R/map.json" && git -C "$R" add map.json && git -C "$R" commit -qm map || fail "main's test map could not be committed"
+  mrflcard 7 b.txt; mrflout 7 'expected 1, got 2'
+  mrv "$c" "$MRFLL"
+  [ "$(mrflentries)" = '[]' ] || fail "card $c given $MRFLL, its change editing b.txt, which the test map links to a.test: an entry was added: $(cat "$ST/flaky.json") $(cat "$STUB/v.$c.err")"
+}
+
+# Bug it catches (#2968, review E3): node's spec reporter prints a failed case's line twice, its failure details under
+# the second copy; only the text under the first was read, so a changed file named in the details added an entry.
+# Card 7's change edits b.txt, and only the details name it: no entry.
+t_mainredflakyspec() {
+  local c; c=$(mrflc 7)
+  mrshared one; mrflcard 7 b.txt
+  printf '%s\n' '== a.test' '✖ one (1.2ms)' '✔ two (0.3ms)' '✖ failing tests:' '' 'test at a.test:2:1' '✖ one (1.2ms)' \
+    '  b.txt: value 7 is not in the inventory' '-- FAIL a.test' > "$T/$CASE/cards/$c.test"
+  mrv "$c" '{"files":[{"file":"a.test","cases":[{"name":"one","line":"✖ one (1.2ms)"}]}]}'
+  [ "$(mrflentries)" = '[]' ] || fail "card $c, its spec output naming b.txt only under the second ✖ one: an entry was added: $(cat "$ST/flaky.json") $(cat "$STUB/v.$c.err")"
+}
+
+# Bug it catches (#2709, fix 135bbe4109): the first plugin update to the stop's guard had install-service's restart cut
+# the old machine's stop short after its freeze, so its loop stayed stopped (T) and held its project's run lock, and
+# the new machine's loop never ran. machinegone() (lib/machine.sh), which the next machine calls before it writes
+# loop.json, must end each process that carries the gone machine's mark, a stopped one too. loop.json is the old
+# engine's, the one that update stopped: it has no mark field, so machinegone finds the stand-in (stopped) by the old
+# mark's form, CONVEYOR_MACHINE_ID=<the pid loop.json names>.<a number>; that pid is gone (its start time matches none).
+t_machinegonestopped() {
+  # A pid of this case alone, over any pid_max, so no live process has it: machinegone reads every process.
+  local a s p=9$BASHPID$RANDOM m
+  m=CONVEYOR_MACHINE_ID=$p.1
+  setup '[]'; mkfifo "$T/$CASE/up" || fail "the stand-in's start barrier could not be made"
+  # The stand-in is stopped only once it says it is up: a process forked and not yet run through env has no mark in
+  # its environment.
+  env "$m" sh -c 'echo up > "$1"; exec sleep 600' sh "$T/$CASE/up" & a=$! # sleep: the stand-in, held until machinegone or this case ends it
+  # A global: the trap (this case's subshell's) runs after this function's locals are gone, on each fail below too.
+  MGSTANDIN=$a; trap 'kill -KILL $MGSTANDIN 2>/dev/null' EXIT
+  read -r -t 10 _ < "$T/$CASE/up" && kill -STOP "$a" || fail "the stand-in $a did not start or could not be stopped"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'mkdir -p "$MACH" && jq -cn "{pid: '"$p"', started: \"never\"}" > "$MACH/loop.json" && machinegone'
+  s=$(ps -o stat= -p "$a" 2>/dev/null); kill -KILL "$a" 2>/dev/null; wait "$a" 2>/dev/null # Z: ended, not yet waited for
+  [[ -z $s || $s == Z* ]] || fail "machinegone left the gone machine's stopped process $a (stat $s): $(cat "$T/$CASE/run.out")"
+  grep -qxF "conveyor: the machine's Conveyor before this one (pid $p) left processes of its own (1): they are ended" "$T/$CASE/run.out" \
+    || fail "machinegone did not say what it ended: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#2969, fix 04ae9a28be): the fix line's reason was the first 300 characters of the persisted-contract
+# check's output, so a check that printed shell errors before its refusal left only "printf: Broken pipe" there, and
+# the owner waived the check blind. The reason holds the check's BLOCKED line: the writer it names and the test it
+# wants. contractgate() (lib/contract.sh) is called with the check (contractrun) stubbed to print noise, then refuse.
+t_contractfixreason() {
+  setup '[]'
+  local noise="hook.sh: line 392: printf: Broken pipe"$'\n'"hook.sh: line 392: printf: write error: Broken pipe"
+  local MSG='BLOCKED: persisted-contract writer src/repositories/widget-repository.ts needs one changed test that names both it and a changed reader.'
+  FXWT=$T/$CASE/cards/c7; git -C "$R" worktree add -q --detach "$FXWT" || fail "the card's worktree"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'contractrun() { CONTRACT_OUT=$(printf "%s\n" '"$(printf %q "$noise")"' "$MSG" "conveyor: a line after the refusal"); return 2; }
+    contractwaived() { return 1; }; readyrm() { :; }; locked() { :; }; began() { :; }; redbrief() { :; }; session() { echo "{}"; }
+    checkedgate() { jq -r .reason <<<"$7" > "$STUB/fixreason"; return 1; }
+    MSG='"$(printf %q "$MSG")"'; cfix=""; contractgate c7 7 "$FXWT" "{}" prompt br'
+  [ "$(cat "$STUB/fixreason" 2>&1)" = "contract: $MSG" ] \
+    || fail "the fix line's reason is not the check's refusal (check output: noise, then $MSG): $(cat "$STUB/fixreason" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
+# Bugs it catches (#2939, fix eb7d9d678d): beside a finding the judge got again the staged lines that the diff in its
+# message adds already, and a finding's later file:line gave no lines, also when it cited one place three times first.
+# excerpts() (lib/excerpts.sh) of one finding that cites n.txt:2 three times, then c.txt:4: both places, once each (the
+# repeats do not take the EXCERPTCITES places). exshown() on three excerpts and the change's hunk n.txt 1-3: the staged
+# one inside it goes; the staged one with a line outside it and the HEAD one stay.
+t_exshowncites() {
+  local w=$T/$CASE/w x
+  mkdir -p "$w" && git -C "$w" init -q && seq 1 5 > "$w/c.txt" && git -C "$w" add c.txt && git -C "$w" commit -qm c \
+    && printf '%s\n' n1 n2 n3 > "$w/n.txt" && git -C "$w" add n.txt || fail "the worktree with a staged n.txt could not be made"
+  echo '[P1] n.txt:2 wrong. See n.txt:2, and n.txt:2 again; the caller at c.txt:4 reads it.' > "$w.review"
+  # shellcheck disable=SC2034 # STE and TRYFOLD (lib/session.sh's) are read by the sourced lib/review.sh
+  x=$(eval "$(grep -E '^(ROLLOUT|NOTFINDING)=' "$SRC/lib/prompts.sh")"; STE='' TRYFOLD=''; . "$SRC/lib/review.sh"; excerpts "$w")
+  # sort, not unique: a repeat of n.txt:2 in the excerpts is the bug too.
+  [ "$(jq -c '[.[].at] | sort' <<<"$x")" = '["c.txt:4","n.txt:2"]' ] \
+    || fail "a finding citing n.txt:2 three times, then c.txt:4, did not give the lines of both places once each: $x"
+  x=$(. "$SRC/lib/excerpts.sh" && exshown $'n.txt\t1\t3' <<<'[{"at":"n.txt:2","side":"new","from":2,"lines":["n2"]},
+    {"at":"n.txt:3","side":"new","from":3,"lines":["n3","n4"]},{"at":"n.txt:2","side":"old","from":2,"lines":["n2"]}]')
+  [ "$(jq -c 'map([.at, .side])' <<<"$x")" = '[["n.txt:3","new"],["n.txt:2","old"]]' ] \
+    || fail "exshown with the hunk n.txt 1-3 did not drop only the staged lines the diff shows (n.txt:2): $x"
+}
+
+# Bug it catches (fix 1f99c86532, review follow-ups of #2973): the `heals fix` verdict reader (healsfixread(),
+# lib/healsfix.sh) took an uncertain answer (`STALE ?`, a sentence of only `?`) as a verdict, so a second model's doubt
+# dropped the entry; or cast out a malformed second line for an entry (`STALE? maybe`) before the check for two
+# answers, so the other line stood alone; or read a question mark inside bold (`STALE: **? I cannot tell**`), behind
+# another mark (`~~? I cannot tell~~`, `(? unsure)`) or a verdict with no colon (`STALE probably gone`) as STALE. h-i,
+# whose sentence starts with a code span, must keep its verdict and its backticks.
+t_healsfixverdicts() {
+  local o=$T/$CASE/s
+  mkdir -p "$T/$CASE" && printf '{"id":"h-%s"}\n' a b c d e f g h i > "$o.in" \
+    && jq -cn --arg r "$(printf '%s\n' 'h-a STALE ? I cannot tell' 'h-b STALE: gone.' 'h-b STALE? maybe' 'h-c FIXED: the comment says so.' 'h-d NOTCOMMENT: ?' \
+      'h-e STALE: **? I cannot tell**' 'h-f STALE probably gone' 'h-g STALE: ~~? I cannot tell~~' 'h-h STALE: (? unsure)' 'h-i FIXED: `x` is gone.')" '{result: $r}' > "$o.out" \
+    || fail "the answer could not be written"
+  ( . "$SRC/lib/healsfix.sh" && healsfixread "$o" "$T/$CASE/v" FIXED STALE NOTCOMMENT ) || fail "healsfixread failed"
+  [ "$(jq -c '[.id, .v, .why]' "$T/$CASE/v" | paste -sd' ' -)" = '["h-c","FIXED","the comment says so."] ["h-i","FIXED","`x` is gone."]' ] \
+    || fail "the reader did not give h-c's and h-i's verdicts alone: $(cat "$T/$CASE/v")"
+}
+
+# Bug it catches (fix c2e5e4c001, the follow-up of issue 2956): the count of a card's picture runs (SHOTS_MAX a round,
+# <worktree>.shots.count) was not reset for a fix round, so a card that used its runs in the build could not take the
+# pictures its review asked for. began() (lib/card.sh) of a fix removes the count.
+t_shotsfixround() {
+  ckpt after_build
+  echo 3 > "$FXWT.shots.count" || fail "the card's run count"
+  fx_in 'cd "$R" && began c7 7 fix || exit 1'
+  [ "$RC" = 0 ] && [ ! -e "$FXWT.shots.count" ] \
+    || fail "began fix (exit $RC) kept the run count of the build: $(cat "$FXWT.shots.count" "$T/$CASE/run.out" 2>&1)"
+}
