@@ -46,7 +46,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 <tr>
 <td width="50%" valign="middle">
 
-**On the belt.** Watch every running card move across Build, Review, Fix, Test, Land and Push with its current model, live activity, elapsed time and cost. Open any card to inspect its Done-when checklist and step output.
+**On the belt.** On the Board's Live Floor, watch every running card move across Build, Review, Fix, Test, Land and Push with its current model, live activity, elapsed time and cost. Open any card to inspect its Done-when checklist and step output.
 
 [Docs](docs/board.md#tabs-and-panels)
 
@@ -144,7 +144,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 <tr>
 <td width="50%" valign="middle">
 
-**Needs you.** The Needs you panel gathers blocked cards, visible changes awaiting approval and outside issues in one place. Each blocked card shows its reason and next step, and Retry continues from the kept work.
+**Needs you.** The Needs you dock, on the right of every view of the Board, gathers blocked cards, questions and decisions, visible changes awaiting approval and outside issues in one place. Each blocked card shows its reason and next step, and Retry continues from the kept work.
 
 [Docs](docs/board.md#needs-you)
 
@@ -158,7 +158,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 <tr>
 <td width="50%" valign="middle">
 
-**Cost limits for each card, issue and project.** Set dollar limits on the Rules tab for a card, an issue and a project day, plus a weekly Claude limit pause. At a limit, Conveyor pauses new cards or stops the card in Needs you with its work kept.
+**Cost limits for each card, issue and project.** Set dollar limits on the Rules tab for a card, an issue, a project day and a day of all projects, plus a weekly Claude limit pause. At a limit, Conveyor pauses new cards or stops the card in Needs you with its work kept.
 
 [Docs](docs/configuration.md#dollar-limits)
 
@@ -177,7 +177,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 <tr>
 <td width="50%" valign="middle">
 
-**Self-heals and docs sweeps.** The Self-heals tab collects self-healing findings, cleanup items and docs drift by area so Conveyor does not build them one by one. Open Review batch on any area to bundle entries into one card, move an entry up to harm or drop it.
+**Self-heals and docs sweeps.** The Self-heals tab collects self-healing findings, cleanup items and docs drift by area so Conveyor does not build them one by one. Open Review batch on any area to bundle entries into one card, move an entry up to harm or drop it. Check which are fixed finds the entries that main already fixed, and Fix comments with Haiku corrects wrong comments and doc text with a small model.
 
 [Docs](docs/board.md#self-heals-tab)
 
@@ -191,7 +191,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 <tr>
 <td width="50%" valign="middle">
 
-**Declined findings.** The Declined findings panel lists every declined review finding with who declined it and why, and stops reviewers from repeating invalid claims. Press Build this finding to override a decline, or press Dismiss to clear it.
+**Declined findings.** Declined Findings, on Live Floor, lists every declined review finding with who declined it and why, and stops reviewers from repeating invalid claims. Press Build this finding to override a decline, or press Dismiss to clear it.
 
 [Docs](docs/cards.md#declined-findings-and-follow-ups)
 
@@ -205,7 +205,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 <tr>
 <td width="50%" valign="middle">
 
-**Limits and test rules.** In Belt & lanes, Testing & checks and Spend & limits on the Rules tab, cap running cards and release test files, set the weekly Claude limit pause and pick where release suites run. Its test switches stop on the first failure, keep tests in the Test step or skip the Test step.
+**Limits and test rules.** In Belt & lanes, Testing & checks and Spend & limits on the Rules tab, cap running cards and release test files, set the weekly Claude limit pause and pick where release suites run. The nightly whole-suite run is off until you turn it on. The test switches stop on the first failure, keep tests in the Test step or skip the Test step.
 
 [Docs](docs/board.md#rules)
 
@@ -219,7 +219,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 <tr>
 <td width="50%" valign="middle">
 
-**Models.** In Models on the Rules tab, pick the CLI, model and effort for Builder, Reviewer and Judge across Claude Code, Codex, OpenCode and Antigravity. You can also set Judge rules, assign separate Claude accounts and turn on Serena code search.
+**Models.** In Models & AI on the Rules tab, pick the CLI, model and effort for Builder, Reviewer and Judge across Claude Code, Codex, OpenCode and Antigravity. You can also set the most and the least reviews for a card, set Judge rules, assign separate Claude accounts and turn on Serena code search.
 
 [Docs](docs/board.md#rules)
 
@@ -275,7 +275,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 <tr>
 <td width="50%" valign="middle">
 
-**Belt view in Claude Code.** Watch Conveyor inside Claude Code in a live side pane with nothing extra to install. The pane shows Foreman status, running cards across all steps, pick order, waiting work and cards landed today, with alerts when a card needs you or lands.
+**Belt view in Claude Code.** Watch Conveyor inside Claude Code in a live side pane with nothing extra to install. Its tabs show the board with Foreman status and pick order, the actions you can press, the cards on the belt with their steps, what needs you and the cards landed today. Alerts tell you when a card needs you or lands.
 
 [Docs](docs/units.md#the-pane)
 
@@ -289,7 +289,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 <tr>
 <td width="50%" valign="middle">
 
-**Metrics.** The Metrics panel on the Overview tab tracks throughput, spend, cycle time and review pass rates per running hour across 24 hours and 7 days. Compare trend charts against the previous period, inspect cost and time by step or model, and check weekly-limit projections.
+**Metrics.** Metrics & Projections, a view of the Board's Telemetry, tracks throughput, spend, cycle time and review pass rates per running hour across 24 hours and 7 days. Compare trend charts against the previous period, inspect cost and time by step or model, and check weekly-limit projections.
 
 [Docs](docs/board.md#tabs-and-panels)
 
@@ -303,7 +303,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 <tr>
 <td width="50%" valign="middle">
 
-**Queue forecast.** The Queue forecast panel on the Overview tab counts ready, waiting, held and skipped work and lists what builds next in pick order. Check the queue's dollar forecast and weekly-limit warning, or open a waiting card to see the issues it waits on.
+**Queue forecast.** Queue Forecast, a view of the Board's Queue, counts ready, waiting, held and skipped work and lists what builds next in pick order. Check the queue's dollar forecast and weekly-limit warning, or open a waiting card to see the issues it waits on.
 
 [Docs](docs/board.md#queued-cards-with-no-github-issue)
 
@@ -317,7 +317,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 <tr>
 <td width="50%" valign="middle">
 
-**Landed today.** The Landed today panel lists every card that landed or closed today with its elapsed time, review rounds, push status and cost, plus daily finding totals. Cards without a GitHub issue keep their text here and offer File on GitHub to link a closed issue to the commit.
+**Landed today.** Landed Today, on Live Floor, lists every card that landed or closed today with its elapsed time, review rounds, push status and cost, plus daily finding totals. Cards without a GitHub issue keep their text here and offer File on GitHub to link a closed issue to the commit.
 
 [Docs](docs/board.md#tabs-and-panels)
 
@@ -353,6 +353,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 [Review and the judge](docs/cards.md#review-and-the-judge) · [Declined findings and follow-ups](docs/cards.md#declined-findings-and-follow-ups)
 
 - **Second-model review.** A second model reviews each card from P0 to P3 with diff-checked proof lines.
+- **Review rounds.** Set the most and the least reviews for a card, and whether minor findings end the reviews.
 - **Judge model.** An optional judge screens findings before fixes run, declines invalid claims, and protects chosen kinds. Non-harm findings never block a card.
 - **Follow-ups and outside bugs.** Unrelated bugs and open harm findings become follow-up cards on landing.
 - **Warm fix sessions.** Claude and Codex fix sessions resume the cached session to cut repeat cost.
@@ -382,7 +383,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 [How a card goes](docs/cards.md)
 
 - **Isolated worktrees.** Each card builds in its own git worktree with dependency setup, keeping personal MCP connectors and auto-memory off.
-- **Parallel landing.** Overlapping cards review in parallel and land via stacked rebases and failure-isolating batches.
+- **One landing at a time.** Cards build and review side by side, and each card lands alone with its own commit. A card whose change still applies to a newer main lands on the tests it already passed.
 - **Large issue splitting.** The judge splits oversized issues and growing changes into smaller cards.
 - **Done-when checks.** Conveyor verifies every `## Done when` item before review and handles already-done outcomes.
 - **Lint gates.** Lint runs ratchet past existing warnings and check file length. With the rule Lint check on, a change of lint policy needs your yes.
@@ -401,7 +402,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 
 - **Self-heals list.** Non-harm findings and lower-priority follow-ups park here instead of spawning cards, and unseen entries expire.
 - **Docs sweeps.** Docs drift collects on the docs list, with optional automatic sweeps and harm batches.
-- **Batch triage.** On the Self-heals tab, inspect proof, bundle entries into a batch card, promote hits to harm, or drop them.
+- **Batch triage.** On the Self-heals tab, inspect proof, bundle entries into a batch card, promote hits to harm, or drop them. Check which entries main already fixed, or let a small model fix wrong comments and doc text.
 - **Backlog sorting.** The judge sorts your existing follow-up and audit issues onto the self-heals list or into the queue.
 
 ### Models, cost control and scheduling
@@ -411,9 +412,9 @@ Next: [set up, start and start the Foreman](#quick-start).
 - **Multi-CLI models.** Run Builder, Reviewer, Judge, and Tests on Claude Code, Codex, OpenCode, or Antigravity (`agy`) with overrides and Pick for me.
 - **Concurrency and lanes.** Cap running cards, assign card kinds to typed lanes, control idle lending, and preview the queue.
 - **Settings by card group.** Let the judge pick models by card size and area, test challengers, and revert if costs rise.
-- **Queue and dependencies.** Filter by priority and Never build labels, pin order, and wait on `Depends on: #N`, cross-repo links, or same-file changes.
+- **Queue and dependencies.** Filter by priority and Never build labels, pin order, and wait on `Depends on: #N`, cross-repo links, or same-file changes. Select many issues on the Queue page to start, hold, release or close them with one press.
 - **Accounts and fallback.** Mix subscriptions, local proxies, or API keys with automatic fallback, and assign separate build and review Claude accounts.
-- **Cost control.** Track spend with custom prices, pause near your weekly Claude limit, and set per-card, per-issue, and daily caps.
+- **Cost control.** Track spend with custom prices, pause near your weekly Claude limit, and set per-card, per-issue, daily and all-projects daily caps.
 - **Rules presets.** Apply built-in or custom rule presets across projects with one-click Undo.
 
 ### The Board, /units, Foreman, lanes, releases and benchmarks
@@ -421,7 +422,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 [The Board](docs/board.md) · [/units](docs/units.md) · [Foreman](docs/foreman.md) · [Lanes](docs/lanes.md) · [Releases](docs/releases.md) · [Benchmarks](docs/benchmarks.md)
 
 - **Foreman.** One Claude Code session watches each project with alerts, issue checks, `/conveyor-belt:away` rules, `/conveyor-belt:auto` offline mode, and standing approvals.
-- **The Board.** A local HTTPS app streams live updates across six tabs, including 3D View, for local or SSH projects. It supports authenticator logins, shortcuts, phone layouts, and live processes.
+- **The Board.** A local HTTPS app streams live updates for local or SSH projects to eight destinations: Live Floor, Queue, 3D View, Tests, Self-heals, Benchmarks, Telemetry and Rules. Telemetry shows the machine's health, performance and tuning advice. The Board has a Needs you dock, a ⌘K command palette, authenticator logins, shortcuts, phone layouts, and live processes.
 - **Metrics and queue forecast.** Track throughput, spend, cycle time, and quality with charts and limit projections. Preview queued, waiting, held, and skipped work with cost forecasts and `Depends on: #N` editing.
 - **`/units` and Claude Desktop.** Watch the belt in Claude Code with `/units`, its side pane, and alerts, or add a Claude Desktop card.
 - **Releases.** Draft commit-checked release notes and run full suites locally, over SSH, or on a Namespace Devbox. Releases reuse passes, rerun after fixes, run hooks, and log overrides.
@@ -433,7 +434,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 [Privacy](docs/configuration.md#privacy) · [Who opened an issue](docs/configuration.md#who-opened-an-issue)
 
 - **Card guards.** Guard hooks block unsafe git commands, direct shell writes to code, uncapped Node heaps, unauthorized MCP tools, and service restarts.
-- **Privacy checks.** Conveyor scans GitHub writes, commits, and releases for secrets, emails, home paths, and custom terms, blocking leaks and masking local records.
+- **Privacy checks.** When the repository is public on GitHub, Conveyor scans GitHub writes, commits, and releases for secrets, emails, home paths, and custom terms, blocking leaks and masking local records.
 - **Owner approvals.** A change to the owner-approved pipeline files pauses for your approval, and so does a change of lint policy while Lint check is on. With **Approve visible changes** on (off by default), visible changes pause with optional screenshots until you approve them. A follow-up inherits its parent's approval when the review says the parent's approval covers the change.
 - **Author trust rules.** Set Queue or Held defaults for you and collaborators, while outside issues start held and re-hold on edits.
 - **Needs-you webhooks.** Send a short HTTPS alert without code or machine names when a card stops in Needs you.
@@ -488,10 +489,10 @@ That session keeps the Foreman role across continues, resumes and `/clear` until
 
 Setup holds every open issue and starts new issues held by default, so Conveyor builds nothing until you release one.
 
-1. Open the Board's **Overview** tab and find an issue in the **Held (not built)** column of **Held and queued issues**.
+1. Open the Board's **Queue** and its **Held & Queued** view. Find an issue in the **Held (not built)** column.
 2. Press **Queue** on that issue, or drag it to **Queue (builds next)**, to release it ([Held issues and dependencies](docs/board.md#held-issues-and-dependencies)).
-3. Watch the card in **On the belt** as it moves through Build, Review, Fix and Test until it lands one commit on your default branch. With **Push on landing** off (the default), the landed card leaves the belt and shows in **Landed today** and **Push and tests** ([How a card goes](docs/cards.md)).
-4. In **Push and tests**, press **Push landed** to run the full test suite and push the commit. The push closes the GitHub issue ([Push landed and Run full test suite](docs/board.md#push-landed-and-run-full-test-suite)).
+3. On **Live Floor**, watch the card in **On the Belt** as it moves through Build, Review, Fix and Test until it lands one commit on your default branch. With **Auto-push landed cards** off (the default), the landed card leaves the belt and shows in **Landed Today** and **Push & Checks** ([How a card goes](docs/cards.md)).
+4. In **Push & Checks**, press **Push landed** to run the full test suite and push the commit. The push closes the GitHub issue ([Push landed and Run full test suite](docs/board.md#push-landed-and-run-full-test-suite)).
 
 ## Commands
 
