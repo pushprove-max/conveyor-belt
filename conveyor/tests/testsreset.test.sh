@@ -11,11 +11,11 @@
 # The clock of each command, in epoch seconds as clock() (lib/control.sh) reads it: the 90-day window ends at
 # 2026-12-06T00:00:00Z, so the fixture's failures of 2026-11 stay recent on any day the suite runs.
 RESETNOW=1796515200
-# Commits each <path>[=<text>] to main (the text "t" when none is given).
+# Commits each <path>[=<text>] to main (the text "t" when none is given), with the subject RESETMSG ("files" when unset).
 resetfiles() { # <path>[=<text>]...
   local a p
   for a; do p=${a%%=*}; mkdir -p "$R/$(dirname "$p")"; if [[ $a == *=* ]]; then printf '%s\n' "${a#*=}" > "$R/$p"; else echo t > "$R/$p"; fi; done
-  git -C "$R" add -A && git -C "$R" commit -qm files || fail "the fixture's test files could not be committed"
+  git -C "$R" add -A && git -C "$R" commit -qm "${RESETMSG:-files}" || fail "the fixture's test files could not be committed"
 }
 # Appends <n> whole-suite runs (a wall) to the record of suite runs, the first at day <from> of 2026-11. <files> is a
 # JSON object of <path>: [<sec>, <the run numbers, from 1, that fail>]. Each run gives each file of it.
@@ -97,4 +97,39 @@ t_testsresetplan() {
     keep: ["core/nfc.test.sh", "core/s1.test.sh", "ctl.test.sh", "helpers/h.sh", "helpers/h2.sh", "jl.test.mjs", "nfl.test.sh", "rt.test.sh"],
     remove: ["nf.test.sh"], undecided: ["a.test.sh", "j.test.mjs", "none.test.sh"]}')
   [ "$(jq -c . "$R/.conveyor/tests-reset.plan.json")" = "$want" ] || fail "the plan file is $(jq -c . "$R/.conveyor/tests-reset.plan.json"), not $want"
+}
+
+# Bug it catches: replay counted a test file that fails on the unchanged head (tbad would make "fix: p3" caught), put a
+# bug in the wrong class (a failing file in keep called missed, or one in remove called caught), took a commit that is
+# no fix or that changes no test file, changed the plan file, left its copy of main behind, or let --last pass 50.
+t_testsresetreplay() {
+  local out plan wts head
+  setup '[]'
+  tune '.test.fileCommand = "bash"'
+  RESETMSG='feat: base' resetfiles p1.sh=bad p2.sh=bad p3.sh=bad
+  # Each fix makes its p<n>.sh good and adds the test file that checks it. tbad.test.sh fails on any tree.
+  RESETMSG='fix: p1 is good' resetfiles p1.sh=good 't1.test.sh=[ "$(cat p1.sh)" = good ]'
+  RESETMSG='fix: p2 is good' resetfiles p2.sh=good 't2.test.sh=[ "$(cat p2.sh)" = good ]'
+  RESETMSG='fix: p3 is good' resetfiles p3.sh=good t3.test.sh=true 'tbad.test.sh=exit 1'
+  # Not taken: a feat commit (its t4 would fail once p4.sh is gone), and a fix that changes no test file.
+  RESETMSG='feat: p4' resetfiles p4.sh=x 't4.test.sh=[ -f p4.sh ]'
+  RESETMSG='fix: p5' resetfiles p5.sh=x
+  head=$(git -C "$R" rev-parse HEAD)
+  printf '%s\n' '{"spine": [], "keep": ["t1.test.sh", "t3.test.sh", "t4.test.sh", "tbad.test.sh"], "remove": ["t2.test.sh"], "undecided": ["a.test.sh"]}' \
+    > "$R/.conveyor/tests-reset.plan.json"
+  plan=$(cksum < "$R/.conveyor/tests-reset.plan.json"); wts=$(git -C "$R" worktree list | wc -l)
+  out=$(loop tests reset replay --last 51 2>&1) && fail "tests reset replay --last 51 did not refuse: $out"
+  grep -qF -- "--last takes a number of commits from 1 to 50" <<<"$out" || fail "the refusal of --last 51 gave no reason: $out"
+  out=$(loop tests reset replay 2>&1) || fail "tests reset replay failed: $out"
+  [ "$(jq -c '[.commits[] | {subject, class, failing, uncounted}]' "$R/.conveyor/tests-reset.replay.json")" = '[{"subject":"fix: p3 is good","class":"not shown","failing":[],"uncounted":["tbad.test.sh"]},{"subject":"fix: p2 is good","class":"missed","failing":[{"file":"t2.test.sh","list":"remove"}],"uncounted":[]},{"subject":"fix: p1 is good","class":"caught by the kept set","failing":[{"file":"t1.test.sh","list":"keep"}],"uncounted":[]}]' ] \
+    || fail "the replay file is $(jq -c . "$R/.conveyor/tests-reset.replay.json")"
+  jq -e --arg h "$head" --arg p "$(git -C "$R" hash-object .conveyor/tests-reset.plan.json)" '.head == $h and .plan == $p' "$R/.conveyor/tests-reset.replay.json" > /dev/null \
+    || fail "the replay file does not name main's head $head and the plan it read: $(jq -c '{head, plan}' "$R/.conveyor/tests-reset.replay.json")"
+  grep -qxF "missed: $(git -C "$R" log -1 --format=%H --grep='^fix: p2' | cut -c1-12) fix: p2 is good: t2.test.sh" <<<"$out" \
+    && grep -qF "1 caught by the kept set, 1 missed, 1 not shown, 0 not replayable" <<<"$out" \
+    && grep -qF "a catch by another kept file is not seen" <<<"$out" || fail "tests reset replay printed: $out"
+  [ "$(cksum < "$R/.conveyor/tests-reset.plan.json")" = "$plan" ] && git -C "$R" diff --quiet HEAD && [ "$(git -C "$R" worktree list | wc -l)" = "$wts" ] \
+    || fail "tests reset replay changed the plan or main, or left its copy of main: $(git -C "$R" status --short; git -C "$R" worktree list)"
+  out=$(loop tests reset replay --last 1 2>&1) || fail "tests reset replay --last 1 failed: $out"
+  [ "$(jq -c '[.commits[].subject]' "$R/.conveyor/tests-reset.replay.json")" = '["fix: p3 is good"]' ] || fail "--last 1 replayed $(jq -c . "$R/.conveyor/tests-reset.replay.json")"
 }

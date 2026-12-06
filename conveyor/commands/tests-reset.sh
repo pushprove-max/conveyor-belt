@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh tests reset report` and `conveyor.sh tests reset plan` (#3006, the first two stages of the move of an
-# existing suite to the Card Spine and the Release Tier). Sourced by commands/tests.sh, with lib/testlist.sh
-# ($SUITERUNS) and lib/prompts.sh (names()) loaded.
+# `conveyor.sh tests reset report`, `conveyor.sh tests reset plan` and `conveyor.sh tests reset replay` (#3006, the
+# stages of the move of an existing suite to the Card Spine and the Release Tier before apply). Sourced by
+# commands/tests.sh, with lib/testlist.sh ($SUITERUNS) and lib/prompts.sh (names()) loaded. replay: resetreplay().
 # report prints one line for each tracked test file (testtracked(), lib/issues.sh: a file outside git is never listed)
 # and writes nothing. plan writes RESETPLAN from the same rows; it refuses, writing nothing, a project with fewer than
 # RESETWHOLE whole-suite runs among the lines it reads.
@@ -15,7 +15,12 @@ RESETSPINE=12   # the most files of the plan's spine
 RESETWHOLE=3    # the fewest whole-suite runs (a line with a wall, as SPTIMED reads one) plan judges from
 RESETPLAN=$MAIN/.conveyor/tests-reset.plan.json
 RESETFEW='not enough runs on record to judge the test files'
-resetusage() { echo "usage: conveyor.sh tests reset report | tests reset plan" >&2; exit 2; }
+RESETREPLAY=$MAIN/.conveyor/tests-reset.replay.json
+RESETLAST=30     # the fix commits replay takes when no --last is given
+RESETLASTMAX=50  # the most --last takes
+RESETPAR=2       # the test files replay runs at once
+RESETLIMIT=300   # the seconds one test file of replay runs at most
+resetusage() { echo "usage: conveyor.sh tests reset report | tests reset plan | tests reset replay [--last <n>]" >&2; exit 2; }
 
 # {whole: the whole-suite runs read, rows: [{file, med, runs, fails, recent, cards, last, class}]}, one row for each
 # tracked test file, A to Z. runs and fails count its entries in the newest RESETRUNS lines of $SUITERUNS, recent its
@@ -142,10 +147,125 @@ resetplan() {
   jq -r --arg p "${RESETPLAN#"$MAIN"/}" '"conveyor: tests reset plan: wrote \($p): \(.spine | length) spine, \(.keep | length) keep, \(.remove | length) remove, \(.undecided | length) undecided"' "$RESETPLAN"
 }
 
-[ $# = 3 ] || resetusage
+# `tests reset replay`: the commits it replays. {sha, subject, tests, others} for each of the newest <n> commits (no
+# merge) of <head> whose subject starts with `fix` and that change 1 or more test file that testtracked() lists at
+# <head> (`tests`) and 1 or more file that is no test file (neither so listed nor one testpaths() matches: `others`),
+# newest first, as a JSON array.
+resetcommits() { # <head> <n>
+  local log tr pt
+  tr=$(testtracked "$MAIN" "$1") || return 1
+  log=$(git -C "$MAIN" -c core.quotePath=false log --no-merges --no-renames --grep='^fix' --format='>%H%x09%s' --name-only "$1" --) || return 1
+  pt=$(awk '!/^>/ && $0 != ""' <<<"$log" | LC_ALL=C sort -u | testpaths) || return 1
+  jq -cRn --rawfile tr <(printf '%s\n' "$tr") --rawfile pt <(printf '%s\n' "$pt") --argjson n "$2" '
+    def set: split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries;
+    ($tr | set) as $tr | ($pt | set) as $pt
+    | reduce (inputs | select(. != "")) as $l ([];
+        if $l | startswith(">") then . + [{sha: ($l[1:] | split("\t")[0]), subject: ($l[1:] | split("\t")[1:] | join("\t")), files: []}]
+        elif . == [] then . else .[-1].files += [$l] end)
+    | [.[] | select(.subject | startswith("fix"))
+       | {sha, subject, tests: [.files[] | select($tr[.])], others: [.files[] | select(($tr[.] or $pt[.]) | not)]}
+       | select(.tests != [] and .others != [])][:$n]' <<<"$log"
+}
+
+# {<file>: "ok" | "fail"} for each <file>: each run alone in <worktree> by fileeach() (lib/fileeach.sh, one file at a
+# time, with the pack's test.fileCommand, RESETFC) on RESETPAR lanes at once, the files dealt to the lanes in turn. Each
+# file's limit is RESETLIMIT seconds (the FILELIMIT program given prints it for any file; no load factor); a file with no
+# `-- ok` line in its lane's log (a fail, a timeout) is a fail. Each lane logs in a folder of its own, as fileeach()
+# reads every log of its log's folder. It waits on the lanes' own processes by their ids.
+resetrun() { # <worktree> <file>...
+  local w=$1 o k i ps=() ln=(); shift
+  o=$(mktemp -d) || return 1
+  for ((k = 0; k < RESETPAR; k++)); do
+    ln=(); for ((i = k; i < $#; i += RESETPAR)); do ln+=("${@:i + 1:1}"); done
+    [ ${#ln[@]} != 0 ] || continue
+    mkdir "$o/$k" || { rm -rf "$o"; return 1; }
+    ( cd "$w" && fileeach one "$RESETFC" "BEGIN { print $RESETLIMIT; exit }" 'BEGIN { print n }' "$o/$k/files" "${ln[@]}" ) > /dev/null 2>&1 < /dev/null &
+    ps+=("$!")
+  done
+  [ ${#ps[@]} = 0 ] || wait "${ps[@]}"
+  cat "$o"/*/files 2>/dev/null | jq -cRn '[inputs | select(startswith("-- ok ")) | .[6:]] as $ok
+    | [$ARGS.positional[] | {key: ., value: (if IN($ok[]) then "ok" else "fail" end)}] | from_entries' --args "$@"
+  rm -rf "$o"
+}
+
+# The runs of replay in <worktree>, a copy of <head>: {head: resetrun() of each test file of <commits> (resetcommits())
+# on <head> unchanged, commits: [{sha, subject, tests, replayable, run}]}. For each commit, the worktree goes back to
+# <head>, the commit's `others` part is reversed (replayable: false when it does not reverse cleanly) and its tests that
+# passed on <head> run (run: resetrun()'s). Only the runs' own processes are waited on (resetrun()).
+resetreplayin() { # <worktree> <head> <commits json>
+  local w=$1 c hr rr i k ok ls=''
+  local -a fs os
+  mapfile -t fs <<<"$(jq -r '[.[].tests[]] | unique[]' <<<"$3")"
+  hr='{}'; [ -z "${fs[0]}" ] || hr=$(resetrun "$w" "${fs[@]}") || return 1
+  k=$(jq length <<<"$3")
+  for ((i = 0; i < k; i++)); do
+    c=$(jq -c --argjson i "$i" '.[$i]' <<<"$3")
+    git -C "$w" reset -q --hard "$2" && git -C "$w" clean -fdq || return 1
+    mapfile -t os <<<"$(jq -r '.others[]' <<<"$c")"
+    mapfile -t fs <<<"$(jq -r --argjson h "$hr" '.tests[] | select($h[.] == "ok")' <<<"$c")"
+    rr='{}' ok=false
+    if git --literal-pathspecs -C "$MAIN" show --format= --binary --no-renames "$(jq -r .sha <<<"$c")" -- "${os[@]}" | git -C "$w" apply -R 2>/dev/null; then
+      ok=true; [ -z "${fs[0]}" ] || rr=$(resetrun "$w" "${fs[@]}") || return 1
+    fi
+    ls+=$(jq -c --argjson ok "$ok" --argjson r "$rr" '{sha, subject, tests, replayable: $ok, run: $r}' <<<"$c")$'\n' || return 1
+  done
+  jq -cs --argjson h "$hr" '{head: $h, commits: .}' <<<"$ls"
+}
+
+# `tests reset replay [--last <n>]`: the newest <n> fix commits of main (resetcommits(); RESETLAST, at most RESETLASTMAX)
+# replayed in a worktree of main's head ($CARDS/testsreset/<id>, removed at the end) against the plan file. A commit's
+# class: `not replayable` (its other part does not reverse), `not shown` (no test file of it that passed on the unchanged
+# head fails), `missed` (each failing file is in the plan's remove list), else `caught by the kept set` (a failing file
+# apply keeps). Writes RESETREPLAY: {head, plan (the plan file's git blob id, so a later change of the plan shows), commits:
+# [{sha, subject, class, failing: [{file, list}], uncounted: the files that fail on the unchanged head}]}; prints the
+# missed bugs with their files. It never writes the plan file.
+resetreplay() { # [--last <n>]
+  local n=$RESETLAST rel pl ph head cs wt f out t
+  if [ $# != 0 ]; then
+    [ $# = 2 ] && [ "$1" = --last ] && [[ $2 =~ ^[0-9]{1,3}$ ]] && n=$((10#$2)) && [ "$n" -ge 1 ] && [ "$n" -le "$RESETLASTMAX" ] \
+      || { echo "conveyor: tests reset replay: --last takes a number of commits from 1 to $RESETLASTMAX; nothing run" >&2; return 2; }
+  fi
+  rel=${RESETPLAN#"$MAIN"/}
+  [ -f "$RESETPLAN" ] || { echo "conveyor: tests reset replay: there is no $rel: run tests reset plan first; nothing run" >&2; return 1; }
+  pl=$(jq -ce 'select(type == "object" and all(.spine, .keep, .remove, .undecided; type == "array" and all(.[]; type == "string")))' "$RESETPLAN" 2>/dev/null) \
+    || { echo "conveyor: tests reset replay: $rel is not an object with the lists spine, keep, remove and undecided of paths; nothing run" >&2; return 1; }
+  ph=$(git -C "$MAIN" hash-object -- "$RESETPLAN") || return 1
+  packget test.fileCommand RESETFC || { echo "conveyor: tests reset replay: the project pack's test.fileCommand could not be read" >&2; return 1; }
+  [ -n "$RESETFC" ] || { echo "conveyor: tests reset replay: the pack sets no test.fileCommand, which runs one test file alone; nothing run" >&2; return 1; }
+  head=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || { echo "conveyor: tests reset replay: $BRANCH has no commit; nothing run" >&2; return 1; }
+  cs=$(resetcommits "$head" "$n") || { echo "conveyor: tests reset replay: the commits of $BRANCH could not be read; nothing run" >&2; return 1; }
+  . "$HERE/lib/push.sh" && . "$HERE/lib/testaction.sh" && . "$HERE/lib/fileeach.sh" || return 1 # deps(), tadrop(), fileeach()
+  wt=$CARDS/testsreset/$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
+  mkdir -p "${wt%/*}" && f=$({ git -C "$MAIN" worktree add -q --detach "$wt" "$head" && deps "$wt"; } 2>&1 < /dev/null) \
+    || { echo "conveyor: tests reset replay: the copy of $BRANCH to run in could not be made: ${f:0:300}; nothing run" >&2; tadrop "$wt"; return 1; }
+  # A stop ends the command, and the copy of main goes with it.
+  trap 'tadrop "$wt"' EXIT; trap 'exit 143' TERM INT HUP
+  out=$(resetreplayin "$wt" "$head" "$cs") || { echo "conveyor: tests reset replay: a replay could not be run in $wt; nothing written" >&2; return 1; }
+  tadrop "$wt"; trap - EXIT TERM INT HUP
+  t=$(mktemp "$RESETREPLAY.XXXXXX") || return 1
+  jq --argjson pl "$pl" --arg head "$head" --arg ph "$ph" '
+    def list($f): first(("spine", "keep", "remove", "undecided") as $k | select($pl[$k] | index([$f])) | $k) // null;
+    .head as $h
+    | {head: $head, plan: $ph, commits: [.commits[] | . as $c
+      | [$c.tests[] | select($h[.] != "ok")] as $un
+      | [$c.tests[] | select($h[.] == "ok" and $c.run[.] == "fail") | {file: ., list: list(.)}] as $fl
+      | {sha, subject, class: (if .replayable | not then "not replayable" elif $fl == [] then "not shown"
+                               elif all($fl[]; .list == "remove") then "missed" else "caught by the kept set" end),
+         failing: $fl, uncounted: $un}]}' <<<"$out" > "$t" && mv "$t" "$RESETREPLAY" \
+    || { rm -f "$t"; echo "conveyor: tests reset replay: $RESETREPLAY could not be written" >&2; return 1; }
+  jq -r --arg p "$rel" --arg r "${RESETREPLAY#"$MAIN"/}" 'def n($c): [.commits[] | select(.class == $c)] | length;
+    "conveyor: tests reset replay: \(.commits | length) fix commit(s) of main replayed against \($p): \(n("caught by the kept set")) caught by the kept set, \(n("missed")) missed, \(n("not shown")) not shown, \(n("not replayable")) not replayable",
+    (.commits[] | select(.class == "missed") | "missed: \(.sha[0:12]) \(.subject): \([.failing[].file] | join(", "))"),
+    "Each commit ran only its own test files, not the whole suite: a catch by another kept file is not seen.",
+    "The plan is not changed: to keep the test file of a missed bug, move it to keep in \($p).",
+    "conveyor: tests reset replay: wrote \($r)"' "$RESETREPLAY"
+}
+
+{ [ $# = 3 ] || [ "${3:-}" = replay ]; } || resetusage
 case $3 in
   report) resetreport ;;
   plan) resetplan ;;
+  replay) resetreplay "${@:4}" ;;
   *) resetusage ;;
 esac
 exit

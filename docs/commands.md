@@ -489,6 +489,20 @@ Tests:
   that a kept file loads, or that `pipelineFiles` or `test.cardSpine` names, never goes in `remove`. You can change
   the lists in the file. With fewer than 3 runs of the whole suite on record, the command writes nothing and says
   "not enough runs on record to judge the test files".
+- `tests reset replay [--last <n>]` checks the plan against past bugs. It takes the newest commits of main whose
+  subject starts with `fix` and that change a test file and another file: 30, or `--last <n>`, from 1 to 50. For each
+  commit, in a copy of main's head, it reverses the change outside the test files, then runs each test file of the
+  commit alone with `test.fileCommand`, 2 at once and 300 seconds at most each. A test file counts only when it
+  passes alone on the unchanged head. Each commit gets one class:
+  - `caught by the kept set`: a test file fails, and the plan keeps one of the failing files.
+  - `missed`: each failing test file is in `remove`.
+  - `not shown`: no test file that counts fails.
+  - `not replayable`: the change does not reverse cleanly.
+
+  The command writes `.conveyor/tests-reset.replay.json` and prints each missed bug with its test files. It runs only
+  the test files of each commit, not the whole suite, so it does not see a catch by another kept file. It does not
+  change the plan: to keep the test file of a missed bug, move that file to `keep` in the plan file. The command
+  needs the plan file and `test.fileCommand`.
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.
   `testaction debug <test file> <case> <cli>:<model>:<effort> [...]` starts 1 to 3 debuggers that look for the root
