@@ -54,12 +54,12 @@ ce_run() { # <cli> <stub> <record file> <exit>
   local c run
   echo "$1" >> "$STUB/runs"; c=c$(wc -l < "$STUB/runs")-7; rm -f "$STUB/comments"
   if [ "$CE_STEP" = build ]; then run="session \"\$w\" 'Build the issue.'"; else run="review \"\$w\" 'Review the change.'"; fi
-  fx_in "w=\$CONVEYOR_CARDS/$c; git -C \"\$CONVEYOR_MAIN\" worktree add -q --detach \"\$w\" && echo '{}' > \"\$w.settings\" \
+  # A fork of the case's one engine load (its pack set by ce_row), on the slot's state daemon as fx_in's (zyg_stdb).
+  engine_once "$(! zyg_ok || zyg_stdb)
+    w=\$CONVEYOR_CARDS/$c; git -C \"\$CONVEYOR_MAIN\" worktree add -q --detach \"\$w\" && echo '{}' > \"\$w.settings\" \
       && echo change > \"\$w/ce.txt\" && git -C \"\$w\" add ce.txt || exit 9
     if r=\$($run); then printf '%s\n' \"\$r\" > $(printf %q "$3"); [ $CE_STEP = build ] || echo \"verdict \$(verdict \"\$w.review\")\" >> $(printf %q "$3")
-    else block $c 7 \"\$w\" \"$CE_STEP: \$r\"; fi"
-  cat "$T/$CASE/run.out"
-  [ "$RC" = 0 ] || { echo "ce_run: the $CE_STEP of $c did not run (exit $RC)" >&2; return 1; }
+    else block $c 7 \"\$w\" \"$CE_STEP: \$r\"; fi" 2>&1 || { echo "ce_run: the $CE_STEP of $c did not run (exit $?)" >&2; return 1; }
   if [ "$4" = 0 ]; then
     # Exit 0: the step succeeded with its fields, and a review wrote a verdict reviewed() takes (not none).
     { grep -q '"input' "$3" && { [ "$CE_STEP" = build ] || { grep -q '^verdict ' "$3" && ! grep -qx 'verdict none' "$3"; }; }; } \
