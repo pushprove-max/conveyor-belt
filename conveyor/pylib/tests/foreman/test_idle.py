@@ -17,7 +17,7 @@ import sys
 import unittest
 
 CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
-# Run alone (`python3 <file>`, .conveyor/test-file.sh) the file has no PYTHONPATH: put conveyor/ on the path itself.
+# Run alone with `python3 <file>` the file has no PYTHONPATH: put conveyor/ on the path itself.
 if CODE not in sys.path:
     sys.path.insert(0, CODE)
 idle = importlib.import_module("pylib.foreman.idle")

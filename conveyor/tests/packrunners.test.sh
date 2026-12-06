@@ -43,6 +43,25 @@ t_packfilepycase() {
   fx_in "tests \"$FXWT\" test.fileCommand alone"
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/ran" 2>&1)" = one ] || fail "the run of case test_one alone ran other cases, or failed: $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
 }
+# Bug it catches: a Python test file run alone had no path to the engine code, so its `from pylib import ...` failed
+# (as conveyor/pylib/tests/test_watchloop.py did); the suite's unit runner gives that path, the one-file runner did not.
+t_packfilepypath() {
+  setup '[]'
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh
+  tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
+  # The fixture's main ignores conveyor/ (its state folder): the module is added with -f, as the engine's are tracked.
+  mkdir -p "$R/conveyor/pylib" "$R/t" && : > "$R/conveyor/pylib/__init__.py" && printf 'NAME = "mark"\n' > "$R/conveyor/pylib/mark.py" \
+    && git -C "$R" add -f conveyor/pylib || fail "main's pylib could not be made"
+  fx_wt : t/p.test.py "import unittest
+from pylib import mark
+class P(unittest.TestCase):
+    def test_imp(self): open('$T/$CASE/ran', 'a').write(mark.NAME + '\n')
+if __name__ == '__main__':
+    unittest.main()"
+  printf 'fail\tt/p.test.py\ttest_imp\n' > "$FXWT.rerun"
+  fx_in "tests \"$FXWT\" test.fileCommand alone"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/ran" 2>&1)" = mark ] || fail "the Python file run alone could not import pylib: exit $RC, $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
+}
 # Bug it catches: the one-file runner started a card's test file with no share of the temp space, so a file started
 # when the space could not hold its share (the host file's testTmpMB), and wrote into what the belt needs. Here the
 # share is larger than any space and the host file's testTmpWaitSec is 0: the file does not start.
