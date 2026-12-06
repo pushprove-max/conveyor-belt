@@ -3,7 +3,7 @@
 # blocked card is shut now (shut(), lib/issues.sh), not at the loop's next turn, which a stopped loop never takes, so it
 # leaves Needs you at once. Also the owner's stop of an open card or a blocked one. It prints what it did; when an issue
 # has no card for it to shut, it says why and exits 4, a code of its own: a failure (the records not locked, not read or not written) exits 1 or another
-# code, and the Board's Close takes 4 alone as no failure (control_script(), dashboard_server_control.py).
+# code, and the Board's Close takes 4 alone as no failure; the Queue page's Close issue takes 4 only with the reasons below that say no card is open (control_script(), dashboard_server_control.py).
 # Sourced by conveyor.sh.
 . "$HERE/lib/prompts.sh" || exit 1
 . "$HERE/lib/views.sh" || exit 1

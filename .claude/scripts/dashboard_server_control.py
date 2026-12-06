@@ -169,8 +169,8 @@ def control_ok(body):
         return any(globals()[k].fullmatch(v[0]) is not None for k in ('ISSUE', 'REDCARD'))  # the base part's, run in this namespace
     if a in ('retry', 'close'):  # a blocked card of Needs you, or a pipeline change held there (close), by its issue; a main-red fix card by its card id
         return issues(1, 1) or (n == 1 and REDCARD.fullmatch(v[0]) is not None)
-    if a in ('unblock', 'decide'):  # a blocked card's Hold, by its issue (unblock <issue> --hold); an option of a card's decision: the card id (the base part's CARD), the option's number, 1 to 4, then --asked the time of the question shown
-        return issues(1, 1) if a == 'unblock' else n == 4 and globals()['CARD'].fullmatch(v[0]) is not None and re.fullmatch(r'[1-4]', v[1]) is not None and v[2] == '--asked' and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', v[3]) is not None
+    if a in ('unblock', 'close-issue', 'decide'):  # a blocked card's Hold, by its issue (unblock <issue> --hold); the Queue page's Close issue, one issue by its number (a card with no issue has none to close); an option of a card's decision: the card id (the base part's CARD), the option's number, 1 to 4, then --asked the time of the question shown
+        return issues(1, 1) if a != 'decide' else n == 4 and globals()['CARD'].fullmatch(v[0]) is not None and re.fullmatch(r'[1-4]', v[1]) is not None and v[2] == '--asked' and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', v[3]) is not None
     if a == 'build':  # a declined finding, by its line's id
         return n == 1 and DECLINED_ID.fullmatch(v[0]) is not None
     if a == 'dismiss':  # declined findings, by their lines' ids ("Dismiss", "Dismiss all shown"); as many as fit the body
@@ -584,7 +584,7 @@ def control_script(action, args, main, today, record=None, user=None):
     line goes on the body that stands in for its issue (conveyor.sh cardyes), then it is retried (approve) or shut
     (decline) by that id. unlabel ("Remove the label and queue it", after the owner confirmed it on the Board) removes the labels that hold the issue back, on GitHub, then releases the issue, so
     the record holds it no more either; the reply is the record. close ("Close" on a blocked card of Needs you, or on a pipeline change
-    held there, once the owner confirmed it) closes the issue with a comment that says so, then shuts its blocked card, if any (conveyor.sh shut). build files a declined finding of the record's list
+    held there, once the owner confirmed it) closes the issue with a comment that says so, then shuts its blocked card, if any (conveyor.sh shut). close-issue (the Queue page's Close issue, one issue a call) shuts the issue's card first when one waits or runs (conveyor.sh shut), then closes the issue with its comment. build files a declined finding of the record's list
     as an ordinary issue (conveyor.sh declined build: once, however often it is asked); dismiss marks lines of that list
     dismissed by the Board user, so they leave the Declined panel (conveyor.sh declined dismiss); heals batch files
     cards of at most 10 entries each, grouped by file, with an area's entries of the self-heals list as their scope (conveyor.sh heals batch), and heals docs one docs
@@ -599,9 +599,11 @@ def control_script(action, args, main, today, record=None, user=None):
     conv = 'CONVEYOR_MAIN=%s bash %s' % (q(record or main), q(main + '/conveyor/conveyor.sh'))
     if action in ('retry', 'decide', 'foreman'):  # decide: an option of a card's decision on Needs you, its card's session goes on with it; --asked makes it refuse a question the card no longer asks; foreman: no control action, note-drop of a note File or Dismiss took out (note_drop_far())
         return f'{conv} {action} ' + ' '.join(q(x) for x in args)
-    if action == 'unblock':
+    if action in ('unblock', 'close-issue'):  # one branch for both, so this function stays within ruff's statement limit
         # Hold on a blocked card of Needs you: its issue held and its card given back, its kept work kept.
-        return '%s unblock %s --hold' % (conv, q(args[0]))
+        # The Queue page's Close issue. shut, the engine's one judge of a card of the issue that waits or runs, ends it as the owner's stop; the close comes after it. shut's exit 4 (it shut nothing) lets the close go on only for the reasons that say no card of the issue is open (none, landed, or shut already, conveyor/commands/shut.sh): a card it left running (in its land step, or filing issues) still lands or files, so any other reason, any other failure of shut, or a close GitHub refuses fails the call, the reason shown. Its last line (the reply and the ruling row) says the issue was closed, and whether a card was shut first.
+        return (f'{conv} unblock {q(args[0])} --hold' if action == 'unblock' else
+                f'cd {q(record or main)} || exit 1; w=$({conv} shut {q(args[0])} 2>&1); r=$?; case $r:$w in 0:*) printf "%s\\n" "$w"; s=", after its card was shut" ;; 4:*"has no card; nothing changed"|4:*"has a card that landed, or that closed it as already fixed; nothing changed"|4:*"has a card that was shut already"*) s="" ;; *) printf "%s\\n" "$w" >&2; exit 1 ;; esac; {conv} gh-write issue close {q(args[0])} --comment {q("Closed from the Board by the owner.")} >/dev/null && echo "conveyor: issue #{args[0]} closed on GitHub$s"')
     if action == 'close':
         # Close on a blocked card of Needs you: its issue, closed in the record's repository, then its blocked card shut
         # (closed in the card records) at once, as the loop's next turn would, so it leaves Needs you though the loop is
@@ -610,10 +612,8 @@ def control_script(action, args, main, today, record=None, user=None):
         # leaves the records as they are and exits 4 (it shut nothing), which is no failure of the Close, and the
         # closed issue leaves the snapshot's list of open held follow-ups. Any other failure of shut (exit 1 when the
         # records could not be locked, read or written) fails the Close, so the Board shows it. shut is told the issue
-        # was closed (--closed): without it, shut takes the card as the owner's, and no turn gives it back once the
-        # issue is opened again.
-        # A main-red fix card has no issue to close: it is shut alone, by its card id.
-        if REDCARD.fullmatch(args[0]):
+        # was closed (--closed): without it, shut takes the card as the owner's, and no turn gives it back once the issue is opened again.
+        if globals()['REDCARD'].fullmatch(args[0]):  # A main-red fix card has no issue to close: it is shut alone, by its card id.
             return '%s shut %s' % (conv, q(args[0]))
         said, n = q("Closed from the Board's Needs you list."), q(args[0])
         return f'cd {q(record or main)} || exit 1; {conv} gh-write issue close {n} --comment {said} >/dev/null && {{ {conv} shut {n} --closed || [ $? = 4 ]; }}'

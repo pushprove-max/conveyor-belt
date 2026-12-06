@@ -329,7 +329,11 @@ case $1 in
   control) echo '{"mode":"run"}' ;;
   state-dir) echo "F/state" ;;  # the host's state folder, where the Release panel's notes are saved
   retry) echo "conveyor: issue #$2 can be picked again" ;;
-  shut) [ ! -e "F/shut-none" ] || { echo "conveyor: issue #$2 has no card; nothing changed" >&2; exit 4; }
+  # shut: the GitHub writes made before it ran, so a case can check whether the close came before or after it.
+  shut) cat "F/gh-writes" > "F/shut-saw" 2>/dev/null || :
+    [ ! -e "F/shut-none" ] || { echo "conveyor: issue #$2 has no card; nothing changed" >&2; exit 4; }
+    # shut.sh's other reasons for shutting nothing (a card that landed, one shut already, one it leaves running), each with its exit 4.
+    [ ! -e "F/shut-why" ] || { echo "conveyor: issue #$2 $(cat "F/shut-why"); nothing changed" >&2; exit 4; }
     [ ! -e "F/shut-fails" ] || { echo "conveyor: the card records do not check" >&2; exit 3; }
     # shut's check could not lock the records (flock on an unwritable $STATE.checked.lock): exit 1, as shut.sh fails.
     [ ! -e "F/shut-unlocked" ] || exit 1
@@ -349,7 +353,11 @@ esac
 '''
 GH_STUB = '''#!/usr/bin/env bash
 printf "%s\\n" "$*" >> "F/gh-calls"
+# The last call's arguments, each ended by a NUL: gh-calls joins them with spaces, so a comment split in words reads the same there.
+printf '%s\\0' "$@" > "F/gh-argv"
 pwd >> "F/gh-pwd"
+# GitHub refusing the call, with the reason gh prints, as when the token cannot write the issue.
+[ ! -e "F/gh-fails" ] || { echo "GraphQL: Resource not accessible by integration (closeIssue)" >&2; exit 1; }
 case "$1 $2" in "issue view") echo "Old body" ;; "issue edit") cat > "F/gh-body" ;; esac
 '''
 SSH_STUB = '''#!/usr/bin/env bash
@@ -358,7 +366,7 @@ printf '%s\\n' "$*" >> "F/ssh-calls"
 sh -c "${@: -1}"
 '''
 FRESH_CONTROL = ('testissue-mark', 'conveyor-calls', 'unlabeled-calls', 'member-calls', 'gh-calls', 'gh-writes', 'gh-pwd', 'gh-body', 'ssh-calls',
-                 'conveyor-refuse', 'waiting', 'waiting-card', 'before', 'ssh-down', 'shut-none', 'shut-fails', 'shut-unlocked',
+                 'conveyor-refuse', 'waiting', 'waiting-card', 'before', 'ssh-down', 'shut-none', 'shut-fails', 'shut-unlocked', 'gh-fails', 'shut-saw', 'shut-why', 'gh-argv',
                  'flaky-saw', 'flaky-pwd', 'conveyor-argv')
 
 
