@@ -53,7 +53,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 </td>
 <td width="50%">
 
-<img src="docs/features/belt.png" alt="The On the belt panel showing two cards with their steps from Build to Push, the model and effort running now, elapsed time and cost." width="100%">
+<img src="docs/features/belt.png" alt="On the Belt on Live Floor, in its List view: two cards, each with its step chip, start time, overall time, project, model, cost so far and tokens, its steps from Build to Push with the time of each, and Inspect." width="100%">
 
 </td>
 </tr>
@@ -67,7 +67,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 </td>
 <td width="50%">
 
-<img src="docs/features/lanes.png" alt="8 card lanes on the Rules tab, each set to different kinds of card (GitHub issues, GitHub issues and review follow-ups, review follow-ups, test fixes and main-red fixes, release fixes, hand branches and self-heals, and two open lanes), the Lends itself to any card setting, and the queue preview showing which lane each queued card starts on." width="100%">
+<img src="docs/features/lanes.png" alt="The Lanes view of Rules (Belt & lanes): the Cards at once setting, the Start from shapes, the card kinds to drag onto a lane, three open lanes with the queued issue each would start now, the choice for a lane with nothing of its kinds queued, and the queue through the lanes." width="100%">
 
 </td>
 </tr>
@@ -81,7 +81,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 </td>
 <td width="50%">
 
-<img src="docs/features/review.png" alt="An opened card showing review 1 asking for changes, the fix round, review 2 passing, and a duration bar for each step's time." width="100%">
+<img src="docs/features/review.png" alt="The Card Inspector of a card in its Test step, on Steps & Timeline: Build, review 2 of 3 and fix 1 done, and the time of each step as a bar: review 1, fix 1 and review 2, each Done, then the tests running." width="100%">
 
 </td>
 </tr>
@@ -123,7 +123,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 </td>
 <td width="50%">
 
-<img src="docs/features/tests.png" alt="The Tests page: five summary tiles, a filter chip for each of the 13 statuses with its count, and a table of 12 test files with CPU time, median, change against the median, last runs, clock to CPU, runs and each file's status chip." width="100%">
+<img src="docs/features/tests.png" alt="Tests, File Explorer: five summary tiles, a search box, filter chips for All, Slower than usual and Flaky, and a table of 8 test files with CPU time, median, change against the median, last runs, clock to CPU, runs and each file's status chip." width="100%">
 
 </td>
 </tr>
@@ -137,7 +137,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 </td>
 <td width="50%">
 
-<img src="docs/features/tests-file.png" alt="An opened test file on the Tests page: its state line, the Judge, Optimize, Run and More buttons, tiles for CPU now, last runs, last Optimize and clock time, and its latest runs." width="100%">
+<img src="docs/features/tests-file.png" alt="An opened test file on Tests: its state line, the Judge, Optimize, Run and More buttons, the Overview, Timeline, Judge and Mutation tabs, tiles for CPU now, last runs, last Optimize, clock time, bugs caught and mutants, and its latest runs." width="100%">
 
 </td>
 </tr>
@@ -151,7 +151,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 </td>
 <td width="50%">
 
-<img src="docs/features/needs-you.png" alt="The Needs you panel showing a blocked card with its failure reason, next step, and Retry, Hold and Close buttons." width="100%">
+<img src="docs/features/needs-you.png" alt="The Needs you dock, expanded: its All and Blocked filters and a blocked card with its reason, Retry, Hold and Close, and the card's builder, reviewer and judge models." width="100%">
 
 </td>
 </tr>
@@ -310,7 +310,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 </td>
 <td width="50%">
 
-<img src="docs/features/forecast.png" alt="The Queue forecast panel on the Overview tab showing counts of ready to build, waiting on another card, held and skipped issues, Builds next in pick order with ready chips, and the dollar forecast for the queue." width="100%">
+<img src="docs/features/forecast.png" alt="Queue Forecast on Queue: counts of issues ready to build, waiting on another card, held and skipped by a rule, Builds next in this order with a ready chip on each, and the dollar forecast for the queue." width="100%">
 
 </td>
 </tr>
@@ -324,7 +324,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 </td>
 <td width="50%">
 
-<img src="docs/features/landed.png" alt="The Landed today panel showing cards landed and pushed today with their elapsed time, review rounds and cost." width="100%">
+<img src="docs/features/landed.png" alt="Landed Today on Live Floor: five cards landed and pushed today, each with its start, overall time, landing time, reviews and cost, under the day's total and finding counts." width="100%">
 
 </td>
 </tr>
