@@ -459,6 +459,12 @@ test('Declined: with 12 lines, Show 5 more keeps the first 5 rows as the same no
   const p = panel(w, 'declined'), rows = () => Array.from(p.querySelectorAll('.rows > .row'));
   const before = rows();
   assert.equal(before.length, 5);
+  // Bug it guards (#2986): the shared list's option to put its buttons above the rows (the Self-heals page's) must not
+  // move them on any other list: Declined keeps Show 5 more and Show all, both shown, after its last row, no count line.
+  const box = act(p, 'list-more').parentElement;
+  assert.ok(before[4].compareDocumentPosition(box) & w.Node.DOCUMENT_POSITION_FOLLOWING, 'the buttons follow the last row');
+  assert.deepEqual(Array.from(box.children, (x) => [x.textContent, x.hidden]), [['Show 5 more', false], ['Show all (12)', false]], 'the two buttons only, each shown, no count line');
+  assert.equal(box.hidden, false);
   before[2].querySelector('button[data-act="finding"]').click();
   const said = before[2].querySelector('.finding-said');
   assert.equal(said.hidden, false, 'the F1 explanation is open');

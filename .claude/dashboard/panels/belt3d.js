@@ -608,13 +608,9 @@
   // .b3-fill), the page behind it held still. The button, Esc or the browser's own way out bring it back; on the way
   // in and out, and on each resize of the window (a turn of the phone; not one of the height alone) while it fills it,
   // the floor is fitted anew.
-  // A watch of the window's size for one resize listener: true when this resize changed the height alone (a phone's
-  // address bar shown or hidden as the reader scrolls, issue 1929). The floor is not fitted again for it: a canvas
-  // resized mid-scroll shows black until its next frame.
-  function heightOnlyWatch() {
-    let w = window.innerWidth, h = window.innerHeight;
-    return () => { const only = window.innerWidth === w && window.innerHeight !== h; w = window.innerWidth; h = window.innerHeight; return only; };
-  }
+  // A resize of the height alone (app.js heightOnlyWatch) does not fit the floor again: a canvas resized mid-scroll
+  // shows black until its next frame.
+  const heightOnlyWatch = () => window.DASH_APP.heightOnlyWatch();
   function fullTool(ctx, el) {
     const panel = el.closest('.panel'), bar = panel && panel.querySelector('.panel-tools');
     if (!bar) return;

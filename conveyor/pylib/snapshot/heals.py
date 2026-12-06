@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's selfheals (healssnap(), lib/snapshot.sh): the self-heals list and the docs list, each open entry
-newest first with its areas, the dropped entries, the last sort and the record of the last `heals check` (check;
-each entry's own check, as its line holds it). Each self-heals entry carries where it points, as
+newest first with its areas, the dropped entries, the last sort, the record of the last `heals check` (check;
+each entry's own check, as its line holds it) and of the last `heals fix` with its entries (fix). Each self-heals entry carries where it points, as
 a batch packs it (healspos(), HEALSPOSJQ, lib/healspos.sh): the file its finding names (fileof(), AREAJQ,
 lib/areas.sh), the line of it, and the test files the test map gives that file (healsmap(): mapread(),
 lib/testmap.sh, read only while the list has a line). Each entry of both lists carries its way of healing (healof(),
@@ -285,7 +285,7 @@ def healssnap(f, cards=(), ended=None):
         do = [{**x, "heal": healof(x)} for x in _open(stream(os.path.join(f.st, "docsdrift.jsonl")))]
         dropped = harmends(sort_by(xs, lambda x: g(x, "dropped", "time") if g(x, "dropped", "time") not in (None, False) else "")[::-1], en)
         return {"entries": o, "areas": _areas(o), "docs": {"entries": do, "areas": _areas(do)}, "dropped": dropped,
-                "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl"))), "check": checkpart(f)}
+                "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl"))), "check": checkpart(f), "fix": fixpart(f)}
     except JqError:
         return None
 
@@ -298,7 +298,25 @@ def checkpart(f):
     v = readjson(os.path.join(f.st, "healscheck.json"))
     if not isinstance(v, dict):
         return None
+    return ranout(v)
+
+
+def ranout(v):
+    """A run's record v as it is, or, when it says running and its runner (pid, started at pidStarted) has ended, as
+    failed with why."""
     p = v.get("pid")
     if v.get("state") == "running" and type(p) is int and p > 0 and not procs.alive(p, v.get("pidStarted")):
         return {**v, "state": "failed", "reason": "its runner ended with no record of how: the machine or the engine stopped it"}
     return v
+
+
+def fixpart(f):
+    """healssnap's fix: the record of the last `heals fix` (healsfix.json, lib/healsfix.sh), with a running one whose
+    runner has ended said failed (ranout()), and entries: the objects of its run's file, healsfix-<id>.jsonl (none for
+    an id that is not 12 hex digits). None when there is no record or it is no object. It reads these two files alone."""
+    v = readjson(os.path.join(f.st, "healsfix.json"))
+    if not isinstance(v, dict):
+        return None
+    i = v.get("id")
+    es = stream(os.path.join(f.st, f"healsfix-{i}.jsonl")) if isinstance(i, str) and re.fullmatch("[0-9a-f]{12}", i) else []
+    return {**ranout(v), "entries": es}

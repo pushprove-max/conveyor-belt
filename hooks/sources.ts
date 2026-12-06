@@ -223,7 +223,7 @@ export type Push = {
 export type Snap = { projects?: string[]; own?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; cardsReady?: number; followups?: Followups; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; drafts?: Drafts[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number }[]; rates?: Rates[]; pipeline?: Pipeline[] }
 // A follow-up held for a finding on a pipeline file, in Needs you (the snapshot's needsYou.pipeline). from: as a Need's.
 export type Pipeline = { repo: string; issue: number; title: string; from?: Need['from'] }
-export type Fast = { state: 'none' | 'unread' | 'norecord' } | { state: 'ok'; branch: string; ahead: number; dirty: number; subject: string }
+export type Fast = { state: 'none' | 'unread' | 'norecord' | 'config' } | { state: 'ok'; branch: string; ahead: number; dirty: number; subject: string }
 export type Research = { state: 'none' } | { state: 'ok'; lastAt: number | null }
 // projectedPct: the limit file's projection.projectedPct, the used percent the limit reaches at the reset at the rates of
 // the last 24 hours; absent when the file gives none.
@@ -291,6 +291,7 @@ export const parseFetch = (stdout: string): Fetched | null => {
     else if (f[0] === 'paths') [out.research, out.home, out.own] = [f[1] ?? '', f[2] ?? '', f[3] ?? '']
     else if (f[0] === 'fast' && f[1] === 'none') out.fast = { state: 'none' }
     else if (f[0] === 'fast' && f[1] === 'norecord') out.fast = { state: 'norecord' }
+    else if (f[0] === 'fast' && f[1] === 'config') out.fast = { state: 'config' }
     else if (f[0] === 'fast' && f[1] === 'ok' && /^\d+$/.test(f[3] ?? '') && /^\d+$/.test(f[4] ?? '')) out.fast = { state: 'ok', branch: f[2], ahead: Number(f[3]), dirty: Number(f[4]), subject: one(f[5]) }
     else if (f[0] === 'foreman') out.foreman = f.slice(1)
     else if (f[0] === 'foremandir') out.foremanDir = f[1] ?? ''
@@ -1072,6 +1073,7 @@ export const fastText = (s: State): string => {
   if (f.state === 'none') return 'no worktree on this machine'
   if (f.state === 'unread') return 'not read: git did not answer'
   if (f.state === 'norecord') return 'not read: the host file has no record of this checkout'
+  if (f.state !== 'ok') return `not read: ${WHY.config}` // config, the one state left
   if (!f.ahead && !f.dirty) return 'nothing open'
   return [
     ...(f.ahead ? [`${count(f.ahead, 'commit')} ${f.branch === 'HEAD' ? 'on no branch' : `on ${f.branch}`}${f.subject ? `: ${f.subject}` : ''}`] : []),

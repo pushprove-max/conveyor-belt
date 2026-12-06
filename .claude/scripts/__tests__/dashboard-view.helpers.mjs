@@ -929,7 +929,7 @@ export const SAYS = {
   rules: { title: 'Rules', count: '', data: ['The Board saves a rule when you change it.','Rules', 'Choose a group or search for a rule to edit it in place.',
     'Queue & intake', 'Models & AI', 'Belt & lanes', 'Testing & checks', 'Landing & push', 'Spend & limits', 'Automation & Foreman', 'Issue filtering', 'Build issues', 'which issues Conveyor may pick', 'P0', 'P1', 'P2', 'P3', 'Follow-ups',
     'Turning P2 off would skip 2 of the 3 queued issues. Turning Follow-ups off would skip 1 of the 3 queued issues.',
-    'Never build', 'labels Conveyor skips', 'area:infra', 'Cards at once', 'cards on the belt at once, in any step; a card that lands or pushes does not count', 'the default', 'Pause at the weekly Claude limit', 'Conveyor starts no new card when your weekly Claude use reaches this percent.', 'Off', '90%', '95%', '98%', '44% used',
+    'Never build', 'labels Conveyor skips', 'area:infra', 'Cards at once', 'cards on the belt at once, in any step; a card that lands or pushes does not count', 'the default', 'Pause at the weekly Claude limit', 'Conveyor starts no new card when your weekly Claude use reaches this percent.', 'Off', '90%', '95%', '98%', 'Used44%',
     'Builder', 'Builds the card and fixes findings.', 'Reviewer', 'Reviews each round of changes.',
     'Queue forecast', 'ready to build', 'waiting on another card', 'held by you or a label', 'skipped by a rule', 'Next up', '#21', 'Later', 'Last', 'Second half', 'waits on #20', 'ready',
     'Forecast for the queue: about $2.85.', 'Skipped', 'Infra thing', 'Conveyor never builds area:infra'],
@@ -959,7 +959,7 @@ export const SAYS = {
     'Landed one', 'Lead1 h 36 min', 'Waiting for room1 min', 'waited oncap2 minDepends on1 min', 'main broken by c4-6', 'Diff2filesAdded+30Removed−4','Weekly limit2 pts', 'Findings2P11P2', 'Old record', 'Lead—', 'Diff—', 'blocked: timeout',
     'Landed, today / 7 days', 'Card picked to landed (median)','Passed first review', 'Cost per landed card', 'All numbers', 'Recent cards',
     'buildTime10 minTokens1.0MCost$2.00Modelclaude-sonnet-5-5EffortmediumModel replies12API7 minTool calls5Bash2Edit1refusedCache hits97% Ranclaude-opus-5-5',
-    'reviewchanges askedTime5 minTokens500kCost$1.00Modelgpt-6.1-solFindings2 P1, 1 P2', 'Tests passed9 of 12 1failed2skippedFiles3'],empty: 'Nothing measured in the last 7 days', failed: 'The Board could not read Metrics' },
+    'reviewchanges askedTime5 minTokens500kCost$1.00Modelgpt-6.1-solFindings2P11P2', 'Tests passed9 of 12 1failed2skippedFiles3'],empty: 'Nothing measured in the last 7 days', failed: 'The Board could not read Metrics' },
 };
 
 // ---- lookups more than one file's cases use ----

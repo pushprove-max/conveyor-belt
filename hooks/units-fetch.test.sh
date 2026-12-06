@@ -101,7 +101,7 @@ same 'the ssh target is the host file'"'"'s' 'owner@lab' "$(cat "$M/bin/target" 
 machine badssh
 hostfile --arg c "$M/clone" --arg b "$M/bakery" '{host: "lab", ssh: "-oProxyCommand=x", main: $c, records: [{repo: "bakery", main: $b}]}'
 mkdir -p "$M/elsewhere"
-same 'an ssh target ssh cannot use: config' $'paths\t\t/r/HOME\t\nfast\tnorecord\nhost\tlab\tconfig\t0' "$(fetch "$M/elsewhere")"
+same 'an ssh target ssh cannot use: config' $'paths\t\t/r/HOME\t\nfast\tconfig\nhost\tlab\tconfig\t0' "$(fetch "$M/elsewhere")"
 
 # The lanes are the worktrees this checkout's record names (~/ is the home folder): the Fast lane's branch, its
 # commits ahead of the pack's default branch (trunk here, not main) and its first subject; the Research lane's folder

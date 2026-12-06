@@ -19,7 +19,8 @@ line() { jq -er --arg e "$1" '[.hooks[$e][] | select(.matcher == "Bash") | .hook
 input() { jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", tool_input: {command: $c},
   tool_response: {stdout: "https://github.com/example/alpha/issues/41\n", stderr: ""}} + '"${2:-"{}"}"; }
 # case_ <name>: the plugin folder P (the Foreman's scripts, the stub shim) and a project alpha with a research lane's
-# folder, which runs filing and filed with no session marked; each record command is noted in calls.
+# folder, which runs filing and filed with no session marked; each record command is noted in calls. alpha holds the
+# body.md the filings name: the research lane refuses a filing whose body file it cannot read (filing.py _plugin).
 case_() {
   T=$B/$1 M=$B/$1/alpha P=$B/$1/plugin
   fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
@@ -29,7 +30,8 @@ case_() {
   export CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; case \$CONVEYOR_CMD in control) echo '{\"start\":\"queue\"}' ;; 'control adopt'*) echo '{\"held\":[41]}' ;; 'plugin-issue --judge') echo 'project: it is about the project code' ;; esac"
   mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME" "$T/fd" "$P/conveyor" && git init -q "$M" && cp -R "$SRC" "$P/conveyor/foreman" \
     && printf '#!/usr/bin/env bash\necho "$*" >> %q\nexec bash %q/"$1" "${@:2}"\n' "$T/marks" "$ROOT" > "$P/shim.sh" && chmod +x "$P/shim.sh" \
-    && jq -n --arg m "$M" '{records: [{repo: "alpha", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
+    && jq -n --arg m "$M" '{records: [{repo: "alpha", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    && printf '## Cause\nThe pane is never trimmed.\n' > "$M/body.md" || fail "the fixture was not made"
 }
 . "$SRC/tests/hookout-helper.sh"
 run() { hook_stdout "$M" sh -c "$1" <<<"$2"; } # <hook line> <input>: as Claude Code runs a hook; its stdout only
@@ -129,7 +131,7 @@ grep -qx 'alpha control adopt 41' "$T/calls" || fail "an issue filed by a comman
 # then another filing (x2) runs and ends, the clock set (CONVEYOR_NOW) so its age is exact; the stub keeps alpha's
 # start as the control commands set it.
 startstub() {
-  export CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; case \$CONVEYOR_CMD in control) printf '{\"start\":\"%s\"}\n' \"\$(cat $T/start)\" ;; 'control start '*) set -- \$CONVEYOR_CMD; echo \"\$3\" > $T/start ;; 'control adopt'*) echo '{\"held\":[41]}' ;; esac"
+  export CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; case \$CONVEYOR_CMD in control) printf '{\"start\":\"%s\"}\n' \"\$(cat $T/start)\" ;; 'control start '*) set -- \$CONVEYOR_CMD; echo \"\$3\" > $T/start ;; 'control adopt'*) echo '{\"held\":[41]}' ;; 'plugin-issue --judge') echo 'project: it is about the project code' ;; esac"
   echo queue > "$T/start"
 }
 refused() {

@@ -21,7 +21,9 @@ unset CONVEYOR_FOREMAN CONVEYOR_FOREMAN_DIR CONVEYOR_FOREMAN_ASK CONVEYOR_LANE C
 case_() {
   T=$B/$1 M=$B/$1/alpha CASE=$1
   export XDG_CONFIG_HOME=$T/config HOME=$T/home CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_MAIN=$M TMPDIR=$T/tmp
-  export CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; case \$CONVEYOR_CMD in control) echo '{\"start\":\"queue\"}' ;; esac"
+  # The judge of a filing in a host project (plugin-issue --judge, pylib/foreman/plugin_issue.py) answers that the issue is
+  # the project's own.
+  export CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; case \$CONVEYOR_CMD in control) echo '{\"start\":\"queue\"}' ;; 'plugin-issue --judge') echo 'project: it is about the project code' ;; esac"
   mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME" "$T/fd" "$T/tmp" "$T/out" && cp -a "$ALPHA" "$M" \
     && jq -n --arg m "$M" '{records: [{repo: "alpha", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
 }
@@ -185,13 +187,14 @@ for p in conveyor/conveyor.sh conveyor/commands/{run,state-dir}.sh conveyor/lib/
   conveyor/lib/{agy,archive,areas,attempts,benefit,bugproof,card,cardland,cardlanes,cardlist,claim,claudelast,contract}.sh \
   conveyor/lib/{control,donewhen,dwwhy,failat,fileeach,flaky,followups,fufile,fullcache,fulltest,ghlimit,gitkeep,grow}.sh \
   conveyor/lib/{heals,healsharmbatch,healslist,healspos,install,issueform,issues,lane,limitcut,lint,loadfactor,machine}.sh \
-  conveyor/lib/{mainred,modelpick,needsask,nofsmonitor,pack,packread,partwait,paths,pick,portable,prompts,push,pushrun,records}.sh \
-  conveyor/lib/{redfix,relfix,repeats,review,run,serena,session,slices,slots,speedproof,standing,survey,testaction}.sh \
+  conveyor/lib/{mainred,modelpick,needsask,nofsmonitor,pack,packread,partwait,paths,pick,portable,privmode,prompts,push,pushrun,records}.sh \
+  conveyor/lib/{redfix,relfix,repeats,review,run,serena,session,slices,slots,speedproof,standing,suiterecord,survey,testaction}.sh \
   conveyor/lib/{testcache,testfiles,testgit,testlines,testlist,testmap,testrules,testrun,testtmpfs,trust,views}.sh \
   conveyor/jq/{agyread,codexread,linkslive,metrics,opencoderead,ranlines,sessionread,tryfold}.jq \
   conveyor/schema/pack.schema.json conveyor/unit/unit.sh package.json \
   conveyor/lib/{aliveshut,alreadyfix,blockrun,decision,declinedadd,dwgone,dwopen,excerpts,filerun,fulllimit,fullside,fullstop,fullyield,gonewt,healsrejudge,judgerun,lean,mockup}.sh \
   conveyor/lib/{mutate,outsidehold,pickplan,qsplit,setgone,skiptests,testcardact,testmaphand,tuningdocs,turns,waits,waittext,willcheck}.sh \
+  conveyor/lib/{bugcase,cardgit,cardtrail,lintreport,patternscan,pitfalls,zerotests}.sh \
   conveyor/pylib/__init__.py conveyor/pylib/testsel/{__init__,__main__,readers,rerun,select}.py \
   conveyor/foreman/filing-cause.sh "$f" conveyor/pylib/fences.py \
   .conveyor/{engine-areas.json,project.json,test-links.json} \

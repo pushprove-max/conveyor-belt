@@ -617,6 +617,32 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
 
   For both commands, when an id is not an open entry with the `fixed-unchanged` mark, nothing changes and the command
   exits 2.
+- `heals fix` fixes the open comment and doc cleanups of the self-heals list, outside a card. It runs in the background
+  and returns at once, with the count of entries and the cost estimate: the count times `heals.fix.estimate`. Its
+  entries are the open entries of effect `cleanup` whose finding names a file on main and has one of the words
+  `comment`, `header says`, `doc says`, `docs say` or `describes`. It has four steps:
+  1. The fixer model changes the comment and doc text of each file, at most 10 entries to a session, in a worktree of
+     main. It calls each entry `FIXED`, `STALE` or `NOTCOMMENT`.
+  2. Two checks with no model: the code of the file must be the same before and after (only comments and docs changed,
+     no other file changed), and the project's checks (`test.checkCommand`) must pass.
+  3. The judge model reads each fixed entry and the change of its file, with no words of the fixer. A file passes only
+     when the fixer called each of its entries fixed and the judge graded each one `correct`.
+  4. The second model takes each entry that did not pass, one entry to a session. Its change must pass the checks of
+     step 2 again, or the entry stays open.
+
+  The files that passed land as two commits, one for step 3 and one for step 4, as `land-branch` lands a branch, with
+  the lint and with no review and no Test step. A lint finding stops that landing: no fix session changes the text that
+  passed. An entry whose file landed, and an entry that the second model calls `STALE`, leaves the list as fixed. Each
+  other entry of the run stays on the list with the mark `fix` and the reason. When a landing fails, no entry of the
+  run leaves the list, and the record gives the reason. The models are the pack's `heals.fix.fixer`,
+  `heals.fix.judge` and `heals.fix.second` ([Self-heals fix](configuration.md#self-heals-fix)). When one is not in the
+  `claude` list of `models.allowed`, the command exits 2 and names it. One run at a time, and none while a `heals check`
+  runs: a second start exits 2. A run of more than 600 entries exits 2. Four sessions run at once, and a session ends
+  after 25 minutes. `healsfix.json` in the state folder gives main's commit, the state, the progress of each step, the
+  dollars so far and each landing; `healsfix-<run id>.jsonl` gives a line for each entry of the run: the result of
+  each step, its model and dollars, and the comment lines before and after.
+- `heals fix stop` stops the fix that runs. It lands what passed so far and leaves the other entries open. When no fix
+  runs, it exits 2. `heals fix stop <run id>` stops the fix only when its `id` in `healsfix.json` is `<run id>`.
 
 Findings that repeat:
 

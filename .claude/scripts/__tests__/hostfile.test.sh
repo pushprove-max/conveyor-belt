@@ -29,6 +29,19 @@ read_is this_machine_named "{\"host\":\"$ME\",\"ssh\":\"me@$ME\",\"records\":[{\
   "$(one '[{"repo":"p","main":"/srv/p"}]')" 0
 # No records: the one record "project", on main (here, this checkout).
 read_is no_records '{}' "$(one "$(jq -cn --arg m "$T/main" '[{repo: "project", main: $m}]')")" 0
+# /units's fetch finds this checkout's record in the reader's records too: on the same '{}' its own project is
+# "project", with the ownat line (this machine, this checkout). Bug it catches: the fetch read the host file's raw
+# records, found none, and /units gave no keys. Feed mode, with no feed, asks no snapshot of this engine.
+n=$((n + 1))
+got=$(cd "$T/main" && unset CONVEYOR_FOREMAN_DIR && XDG_CONFIG_HOME=$T/config HOME=$T/empty bash "$ENGINE/hooks/units-fetch.sh" feed /dev/null | grep -E '^(paths|ownat|fast)')
+want=$(printf 'paths\t\t%s\tproject\nownat\t\t%s\nfast\tnone' "$T/empty" "$T/main")
+[ "$got" = "$want" ] || bad "no_records: units-fetch.sh feed /dev/null in $T/main with host file {}: got $got, want $want"
+# A host file the reader refuses (an ssh target ssh cannot use) whose record is this checkout: the fetch's Fast lane
+# says the file is not understood. Bug it catches: it said the host file had no record of this checkout.
+n=$((n + 1)) bad_ssh=$(jq -cn --arg m "$T/main" '{host: "far", ssh: "-oProxyCommand=x", main: "/srv/m", records: [{repo: "p", main: $m}]}')
+printf '%s\n' "$bad_ssh" > "$T/config/conveyor/host.json"
+got=$(cd "$T/main" && unset CONVEYOR_FOREMAN_DIR && XDG_CONFIG_HOME=$T/config HOME=$T/empty bash "$ENGINE/hooks/units-fetch.sh" feed /dev/null | grep '^fast')
+[ "$got" = $'fast\tconfig' ] || bad "bad_ssh_target: units-fetch.sh feed /dev/null in $T/main with host file $bad_ssh: got $got, want fast config"
 # A build machine: host, main and ssh, and the engine is the host's main.
 read_is build_machine '{"host":"far","ssh":"me@far","main":"/srv/m"}' \
   '{"host":"far","local":false,"main":"/srv/m","engine":"/srv/m","target":"me@far","records":[{"repo":"project","main":"/srv/m"}],"error":null}' 0

@@ -915,6 +915,7 @@
     "conveyor/foreman/watch-conveyor-prices.test.sh",
     "conveyor/foreman/watch-conveyor.test.sh",
     "conveyor/foreman/watch-gh.test.sh",
+    "conveyor/foreman/watch-heldfile.test.sh",
     "conveyor/foreman/watch-landed.test.sh",
     "conveyor/foreman/watch-pushblock.test.sh",
     "conveyor/foreman/watch-reading.test.sh",

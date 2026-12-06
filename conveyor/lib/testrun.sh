@@ -501,8 +501,8 @@ soloalone() { # <card>
   while IFS=$'\t' read -r id p t; do [ "$id" != -landed ] || return 1; [ -z "$id" ] || [ "$id" = "$1" ] || ! p_alive "$p" "$t" || return 1; done <<<"$rs"
 }
 TESTSKIPON='the rule Skip the Test step is on: no test ran' TESTSKIPSOLO='the rule Test step is Off with 1 card and Cards at once is 1: no test ran'
-# shellcheck disable=SC2034 # used in lib/cardland.sh and lib/bugproof.sh
-TESTSKIPPED=$TESTSKIPON
+# shellcheck disable=SC2034 # used in lib/cardland.sh and lib/bugproof.sh; TESTSKIPHEALS in lib/cardland.sh, the Test step of `heals fix`'s landing (landbranch() heals-fix, lib/lane.sh)
+TESTSKIPPED=$TESTSKIPON TESTSKIPHEALS='heals fix lands comment and doc text that passed its proof and checks: no test ran'
 # Of the test files <file>... linked to a card's change (testsel() narrow: listcmd(); and those of the bug-card check,
 # bugproof.sh bugproof()), the ones a card runs, in CAPFILES: all of them up to the
 # pack's test.cardFiles (CAPMAX when set: listcmd()'s CARDLINKED); of more, that many: first those that failed most recently in a test step on record (the card

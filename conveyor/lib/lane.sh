@@ -109,9 +109,15 @@ laneheld() { # <branch> <tip>
 # the picked line, so a refusal leaves no card. The tip is read once: the card lands that commit's change, whatever
 # the branch gains meanwhile. The card's issue is the one of a branch named as the engine names a card of this
 # project (c<time>-<project>-<issue>), else 0: a number elsewhere in a name (hand/snapexec-290) is no issue, as the
-# engine would review the branch against that issue and could close it.
-landbranch() { # <branch>
+# engine would review the branch against that issue and could close it. With heals-fix (`heals fix`'s own branch,
+# healsfixlandok(), lib/healsfix.sh: comment and doc text that passed its proof, checks and judge), the card runs its
+# lint gate (a finding blocks it, with no fix session: lintgate(), lib/lint.sh) and lands with no review session and no Test step (LANDHEALSFIX, read by cardreview(), lib/card.sh, and
+# cardtest(), lib/cardland.sh); a retry of such a card is reviewed as any land-branch card is.
+landbranch() { # <branch> [heals-fix]
   local br=$1 tip n s title c end m
+  local LANDHEALSFIX=''
+  # shellcheck disable=SC2034 # LANDHEALSFIX: read by card()'s steps, which run in this function's scope
+  [ "${2:-}" != heals-fix ] || LANDHEALSFIX=1
   # A branch name only: revision syntax (fast-lane~0, @{-1}) names no branch.
   [ "$br" != "$BRANCH" ] && git check-ref-format "refs/heads/$br" && tip=$(git rev-parse -q --verify "refs/heads/$br^{commit}") \
     || { echo "conveyor: no branch $br to land" >&2; return 2; }

@@ -637,6 +637,9 @@ summary > .fact-row { display: inline-flex; vertical-align: middle; }
 .fact-n { font: 700 var(--fs-md) var(--mono); color: var(--text); }
 .fact-ok > .fact-n { color: var(--ok); } .fact-warn > .fact-n { color: var(--warn); } .fact-bad > .fact-n { color: var(--bad); } .fact-info > .fact-n { color: var(--info); }
 .fact-count.fact-zero { opacity: .5; }
+/* A count tile that filters (the Queue page's head): a button with the tile's look; pressed, the Self-heals tiles' look. */
+button.fact-count { font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+button.fact-count:disabled { cursor: default; }
 .fact-measure { display: inline-flex; flex-direction: column; max-width: 100%; line-height: 1.25; }
 .fact-label { font-size: var(--fs-xs); color: var(--muted); }
 .fact-value { font: 600 var(--fs-md) var(--mono); color: var(--text); overflow-wrap: anywhere; }
@@ -1751,6 +1754,9 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .rules-caret { color: var(--muted); }
 .rules-held-list { display: grid; margin: 0 var(--sp-2) var(--sp-2) var(--sp-5); padding-left: var(--sp-3); border-left: 2px solid var(--border); list-style: none; }
 .show-more { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-2) 0; }
+/* A list's count line above its rows (the Self-heals entries): "Showing N of M", then its buttons on the same line. */
+.show-more[data-at="before"] { align-items: center; }
+.show-more-count { color: var(--muted); }
 /* A row whose chips do not fit beside its title (a phone, 600 px) wraps them under it, never past the panel's edge. */
 .rules-issue { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; padding: var(--sp-1) 0; border-top: 1px solid var(--border); }
 .rules-issue:first-child { border-top: 0; }
@@ -2159,7 +2165,7 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
 .sh-tile.is-warn .sh-tile-n { color: var(--warn); }
 .sh-tile.is-bad .sh-tile-n { color: var(--bad); }
 button.sh-tile { font: inherit; color: var(--text); text-align: left; cursor: pointer; }
-button.sh-tile[aria-pressed="true"] { border-color: var(--accent); background: var(--info-bg); }
+button.sh-tile[aria-pressed="true"], button.fact-count[aria-pressed="true"] { border-color: var(--accent); background: var(--info-bg); }
 /* Check which are fixed (parts/heals-check.js): its box under the tiles, three step cards side by side (stacked at phone
    and tablet width, below), its result tiles (they wrap as .sh-tiles do) and the detail panel's Last check. */
 .sh-chk { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); }

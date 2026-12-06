@@ -134,8 +134,21 @@ def heldrow(s, x, u, mine):
     return r
 
 
+def heldcount(h):
+    """The count of the split a held row (heldrow()) is in: held by you when your hold is its one kind of reason, landed
+    (not pushed) when a reason is a landing not pushed, landedOpen when its pushed landing is all that keeps it open
+    (landedopen()), else held by a label or skipped by a rule."""
+    if unique([w.get("kind") for w in h["reasons"]]) == ["you"]:
+        return "you"
+    if any(w.get("notPushed") is True for w in h["reasons"]):
+        return "landed"
+    return "landedOpen" if h.get("landedOpen") is not None else "labelOrRule"
+
+
 def openpart(s):
-    """$openpart: every open issue, held or queued or on the belt; null when the issues were not listed."""
+    """$openpart: every open issue, held or queued or on the belt; null when the issues were not listed. Each issue's
+    countIn is the count of the split it is in (belt, queued, or its held row's heldcount()), and split is the tally of
+    them: the Board's count filters show the issues behind a count by it."""
     i = s.i
     op, up, q = i["iss"], i["ua"], i["q"]
     if op is None or up is None or q is None:
@@ -144,21 +157,19 @@ def openpart(s):
     mine = alt(g(alt(s.ctl, {}), "held"), [])
     u = {tostring(e.get("number")): e for e in up}
     hl = [heldrow(s, x, u, mine) for x in op if not jin(x.get("number"), ob) and not jin(x.get("number"), qd)]
-    you = sum(1 for h in hl if unique([w.get("kind") for w in h["reasons"]]) == ["you"])
     unp = [h["issue"] for h in hl if any(w.get("notPushed") is True for w in h["reasons"])]
-    # Landed and open for unmet items, which no label or rule holds (landedopen()): apart from labelOrRule.
-    lo = sum(1 for h in hl if h["landedOpen"] is not None)
-    belt = sum(1 for x in op if jin(x.get("number"), ob))
+    # Landed and open for unmet items, which no label or rule holds (landedopen()): apart from labelOrRule, in landedOpen.
+    hc = {tostring(h["issue"]): ("landedOpen" if h["landedOpen"] is not None else heldcount(h)) for h in hl}
     ums = [{"issue": x.get("number"), "title": alt(x.get("title"), "")[:200], "parts": [p.get("ref") for p in x["parts"]],
             "done": sum(1 for p in x["parts"] if not truth(p.get("open")) or jin(p.get("number"), unp)), "all": len(x["parts"]),
             "inFlight": [p["number"] for p in x["parts"] if isinstance(p.get("number"), (int, float)) and jin(p["number"], ob)],
             "closed": [p.get("ref") for p in x["parts"] if not truth(p.get("open"))]} for x in op if alt(x.get("parts"), []) != []]
     iss = sorted([{"issue": x.get("number"), "title": alt(x.get("title"), "")[:200], "priority": level(labels(x), i["prio"]), "labels": labels(x),
-                   "created": x.get("createdAt"), "dependsOn": [*needs(x.get("body"))[0], *needs(x.get("body"))[1]], **s.byis(x)} for x in op],
+                   "created": x.get("createdAt"), "dependsOn": [*needs(x.get("body"))[0], *needs(x.get("body"))[1]], "countIn": ("belt" if jin(x.get("number"), ob) else "queued" if jin(x.get("number"), qd) else hc[tostring(x.get("number"))]),
+                   **s.byis(x)} for x in op],
                  key=lambda r: r["issue"])
     return {"count": len(op), "held": hl, "umbrellas": ums, "issues": iss,
-            "split": {"queued": len(op) - len(hl) - belt, "you": you, "labelOrRule": len(hl) - you - len(unp) - lo, "landed": len(unp),
-                      "landedOpen": lo, "belt": belt}}
+            "split": {k: sum(1 for x in iss if x["countIn"] == k) for k in ("queued", "you", "labelOrRule", "landed", "landedOpen", "belt")}}
 
 
 def shutcard(s, n):

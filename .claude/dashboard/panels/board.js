@@ -37,7 +37,7 @@
 // Overview's On the belt, Needs you and Landed today show a card's own lines from this part (DASH_APP.cardFoot: its
 // Done-when check, stalls, split and seats, and on the belt "Waiting behind #N" and the slot beyond the cap, foot() in
 // parts/board-cards.js): a blocked card's seats are set before its Retry.
-// The head says how the open issues split: queued, held by you, held by a label or skipped by a rule, on the belt.
+// The head says how the open issues split: open, queued, held by you, held by a label or skipped by a rule, on the belt; each a filter (counted()).
 // Under it, each open parent issue is one row of its parts (parents(), parts/board-push.js).
 // Its part (dashboard.sh, board): {repo (null: no record is on the host's main), state, reason (why it picks nothing | null), loop, control, cap, guard,
 // modelSettings, limit, held, queue (room on the one the machine holds back: why, as "waiting for a machine slot: ..."), skipped, waits (issues waiting on another, with waitsFor), issuesError,
@@ -76,7 +76,7 @@
     seats: null, picks: new Map(),  // the card whose Settings is open ({issue, draft}), and each card's Pick for me ({busy}, {data} or {error})
     dw: new Map(), dwOpen: new Set(),  // a card's Done-when items by card and check stamp ({busy, data, error}), and the cards whose line is open
     partsOpen: new Set(), casesOpen: new Set(),  // the parents whose row of parts is open; the full test runs (project:run) whose failed cases fold is open
-    merged: null };  // the pull request a Merge GitHub took ({repo, number, at: its answer's time or null}), off the page (mergeCtl)
+    merged: null, count: null };  // the pull request a Merge GitHub took ({repo, number, at: its answer's time or null}), off the page (mergeCtl); the count pressed at the head (split())
   const DEPENDS_MAX = 20;  // the issues one depends takes (dashboard_server.py)
   const CTL_HOLD_MS = 180000;  // an answer shows at most this long while no snapshot has its mode
 
@@ -662,14 +662,14 @@
     }
     const before = boxes(el, motion), fu = followups();
     rows(el.querySelector('.board-viewbar'), viewParts());
-    rows(el.querySelector('.board-counts'), [split(), followSplit(fu)].filter(Boolean));
-    const pa = el.querySelector('.board-parents'), pf = parents();
-    pa.hidden = pf.hidden;
+    rows(el.querySelector('.board-counts'), [split(), followSplit(fu)].filter(Boolean).concat(countLine()));
+    const pa = el.querySelector('.board-parents'), pf = parents(), count = countPressed();  // a count pressed (parts/board-push.js): no parent's row, no group built
+    pa.hidden = pf.hidden || !!count;
     rows(pa, Array.from(pf.children));
     const raw = unshaped(), filled = el.querySelector('.board').dataset.filled === '1';
     COLS.forEach(([k]) => {
       const col = el.querySelector(`.board-col[data-col="${k}"]`), note = col.querySelector('.warn-note');
-      const got = shape(k, raw[k]);
+      const got = shape(k, raw[k]); col.hidden = !colShown(k, got);
       note.hidden = got !== null;
       S.ctx.setText(note, got === null ? (S.d.issuesError || 'GitHub did not list the open issues.') : '');
       // A column shows its first PAGE cards, then "Show PAGE more" and "Show all (N)";
@@ -689,7 +689,7 @@
         rows(col.querySelector(':scope > .board-followups'), fg); one(col.querySelector('.board-head'), col.querySelector('.board-head > .chip'), queueChip(fu));
       }
       // The group of issues built and waiting for a deploy, under Queue: kept in place too, with Show more over it.
-      one(col, col.querySelector(':scope > .board-built'), k === 'queue' ? built() : null);
+      one(col, col.querySelector(':scope > .board-built'), k === 'queue' && !count ? built() : null);
       if (old && old !== more) old.remove();
       if (more && more !== old) col.insertBefore(more, col.querySelector(':scope > .board-followups, :scope > .board-built'));
       // Held counts its held cards with no GitHub issue too; Queue its pinned card ids (pinCount).
@@ -755,7 +755,7 @@
     notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm,
     draw, LONG, readOf };
   ['board-rows', 'board-filters', 'board-drawers', 'board-push', 'board-seats', 'board-cards', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
-  const { pushTests, drawnWhenShown, agedMark, split, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, sorted, shape, viewParts,
+  const { pushTests, drawnWhenShown, agedMark, split, colShown, countLine, countPressed, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, sorted, shape, viewParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built,
     rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinCount, pickState, nowSaid } = shared;
   // A row of On the belt, Needs you or Landed today (li, its panel's id, its card c, that panel's redraw, and acts:

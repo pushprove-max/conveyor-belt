@@ -241,9 +241,9 @@ cardtest() {
   fi
   # The rule Skip the Test step on (testskip(), lib/testrun.sh): no test of the card runs, alone or in a batch, and
   # the card does not wait for a red main, where it would run nothing. The step ends as a pass of a card alone does,
-  # and cardlanding() writes its test line, result skipped. So too, skipped by the owner, while the owner's skip-tests land holds for its change (ownland(), lib/skiptests.sh), after main moved too.
+  # and cardlanding() writes its test line, result skipped. So too, skipped by the owner, while the owner's skip-tests land holds for its change (ownland(), lib/skiptests.sh), after main moved too; and for `heals fix`'s landing (LANDHEALSFIX, landbranch(), lib/lane.sh: comment and doc text alone).
   tskip=''
-  if { ownland "$wt" && tskip=$TESTSKIPOWNER; } || { testskip "$c" && tskip=$TESTSKIPPED$(mutskipped); }; then [ -z "$away" ] || away=$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null)
+  if { ownland "$wt" && tskip=$TESTSKIPOWNER; } || { [ -n "${LANDHEALSFIX:-}" ] && tskip=$TESTSKIPHEALS; } || { testskip "$c" && tskip=$TESTSKIPPED$(mutskipped); }; then [ -z "$away" ] || away=$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null)
     sec=0; rc=0; ran=''; own=''; apart=''; queued=''; repaired=''; TEST_BATCH=''; TEST_REFUSED=''; rm -f "$wt.stop"; go=''; return
   fi
   mainredhold; rc=$?; [ $rc = 9 ] || return $rc; [ -z "$away" ] || away=$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null) # main red: the step waits (mainredhold())

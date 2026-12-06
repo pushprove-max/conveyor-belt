@@ -39,8 +39,9 @@
   }
   // Under 560px the project picker is at the KPI row's end, and the Needs you dock is over the page (ct-shell.css):
   // the dock starts under the KPI row while that row is in view (--ct-kpi-end, the row's bottom in the window), so the
-  // picker stays in view and can be pressed with the dock open.
+  // picker stays in view and can be pressed with the dock open. Over 559px no rule reads it, so no box is read.
   function dockTop() {
+    if (!narrow || !narrow(559)) return;
     const strip = byId('kpi-strip');
     if (strip) document.documentElement.style.setProperty('--ct-kpi-end', `${Math.max(0, Math.round(strip.getBoundingClientRect().bottom))}px`);
   }
@@ -93,15 +94,18 @@
     return moved;
   }
   // The top row's clicks go through the shell's tile handlers, as the KPI row's do (before: capture, after: bubble), so
-  // a press on the cost goes where the tile's press goes. A resize places the figures again, then placed() runs; so
-  // does a change of a text in the top row's figures (a cost's count as it moves, a feed's word) when one moved.
+  // a press on the cost goes where the tile's press goes. A resize of the width places the figures again, then placed()
+  // runs; so does a change of a text in the top row's figures (a cost's count as it moves, a feed's word) when one moved.
   function start(app, { before, after, placed, narrow: shellNarrow }) {
     const host = byId('top-figs');
     if (!host) return;
     narrow = shellNarrow;
     host.addEventListener('click', before, true);
     host.addEventListener('click', after);
-    window.addEventListener('resize', () => { place(app); placed(); });
+    // A resize of the height alone (a phone's address bar as the reader scrolls, issue 1929) is left alone, as app.js
+    // watchResize leaves it: the figures' places hang on the width, and the KPI row's bottom does not move.
+    const heightOnly = window.DASH_APP.heightOnlyWatch();
+    window.addEventListener('resize', () => { if (!heightOnly()) { place(app); placed(); } });
     window.addEventListener('scroll', dockTop, { passive: true });
     new window.MutationObserver(() => { if (place(app)) placed(); }).observe(host, { childList: true, subtree: true, characterData: true });
   }

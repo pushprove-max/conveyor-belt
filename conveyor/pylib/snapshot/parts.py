@@ -18,8 +18,9 @@ import time
 from ..control import presets as presetmod
 from ..views import enc
 from . import healthin, testfiles
+from .cards import followup as isfollowup
 from .facts import PackError, readjson, readtext, writeatomic
-from .jqv import fromdate_or, jcmp, loads, sort_by
+from .jqv import fromdate_or, jcmp, loads, sort_by, todate
 
 PARTS = "snapparts"
 
@@ -122,6 +123,33 @@ def yesshots(f, yes):
 
 def branch(f):
     return f.o.get("branch") or pk(f, "defaultBranch", "")
+
+
+FUMAX = 50  # the held follow-ups whose file one build reads on main
+WHERE = re.compile(r"^Where:[ \t]*(\S+)", re.MULTILINE)
+
+
+def fufiles(f, es):
+    """queue.cards' fileChanged: {card id: {file, commit, date}} for each held review follow-up of the cards record (es)
+    whose file, the path of its body's first `Where:` line (less a `:<line>` end), has a commit on main since the
+    card's time: one `git log -1` a card, the FUMAX oldest. No entry for a card with no `Where:` line, a time that
+    does not read, no such commit, or a path git does not list on main (one more read, `git cat-file -e`, only after a
+    commit: a file main deleted has a commit but no file to check)."""
+    br = branch(f)
+    held = [x for x in es or [] if isinstance(x, dict) and x.get("held") is True and isfollowup(x)
+            and isinstance(x.get("id"), str) and isinstance(x.get("time"), str) and fromdate_or(x["time"]) is not None]
+    out = {}
+    for x in sort_by(held, lambda x: fromdate_or(x["time"]))[:FUMAX] if br else []:
+        m = WHERE.search(x["body"]) if isinstance(x.get("body"), str) else None
+        path = re.sub(r":[0-9][0-9,-]*$", "", m.group(1)) if m else ""
+        if not path:
+            continue
+        since = todate(fromdate_or(x["time"]))
+        lg = (git(f, "--literal-pathspecs", "log", "-1", "--format=%H %ct", f"--since={since}", f"refs/heads/{br}", "--", path)
+              or "").split()
+        if len(lg) == 2 and lg[1].isdigit() and git(f, "cat-file", "-e", f"refs/heads/{br}:{path}") is not None:
+            out[x["id"]] = {"file": path, "commit": lg[0], "date": todate(int(lg[1]))}
+    return out
 
 
 def onmain(f, rows):

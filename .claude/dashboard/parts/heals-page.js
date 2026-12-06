@@ -460,9 +460,9 @@
     const lab = p.all.parentNode;
     if (!rs.length || S.tile === 'harm') lab.remove(); else if (!lab.isConnected) p.pick.append(lab);
     // The rows by their key; with none shown, one line says why (its key, none, is no entry's: each holds a colon). A
-    // harm tile's row is drawn as its dropped entry is. Only the first ROWS rows are drawn, then Show more and Show all
-    // under them (ctx.more; #2628: thousands of rows froze the tab); the search, the chips, the tiles and the sort read every entry.
-    // Select all shown and the footer's Showing count the rows drawn (S.drawn), which Show more and Show all change.
+    // harm tile's row is drawn as its dropped entry is. Only the first ROWS rows are drawn, with "Showing N of M", Show more and Show all
+    // above them (ctx.more, at 'before': #2986, no scroll to the foot to see the list is cut; #2628: thousands of rows froze the tab); the search, the chips, the tiles and the sort read every entry.
+    // Select all shown and the line's Showing count the rows drawn (S.drawn), which Show more and Show all change.
     const more = ctx.more('entries', rs, (part) => {
       S.drawn = part;
       ctx.list(p.rows, part.length ? part : [null], (r) => (r ? r.key : 'none'), (r) => (r ? (r.harm ? goneEl(r.e) : rowEl(r)) : h('li', 'sh-none')), (li, r) => {
@@ -472,9 +472,9 @@
       });
       p.all.checked = part.every((r) => S.checked.has(r.key));
       ctx.setText(p.all.nextSibling, `Select all shown (${part.length})`);
-      drawFoot(m, part.length);
-    }, ROWS, p.more);
-    if (more !== p.more) { if (p.more) p.more.replaceWith(more); else p.rows.after(more); p.more = more; }
+      drawFoot(m);
+    }, ROWS, p.more, 'before');
+    if (more !== p.more) { if (p.more) p.more.replaceWith(more); else p.rows.before(more); p.more = more; }
     const r = m.es.find((x) => x.key === S.sel) || null;
     // Drawn anew only for an entry the owner just picked (or none); a refresh of the same entry writes it in place.
     redo(p.detail, r ? r.key : '', () => detailEl(r));
@@ -564,14 +564,13 @@
     out.push(acts, h('p', 'sh-hint', 'Move up to harm when it shows up in real logs or records. It then gets its own follow-up card at once.'));
     return out;
   }
-  // The footer's parts by their key (showing, the Dropped button, the list it opens), each kept: the list's rows are
-  // kept by their entry (patch), a row that came put in and one that left taken out.
-  function drawFoot(m, n) {
-    // With the harm tile pressed, the rows show its entries, so Showing counts of them.
-    const ctx = S.ctx, gone = m.dropped, any = gone.length, of = S.tile === 'harm' ? harmsOf(m).length : m.es.length;
-    const keys = ['showing'].concat(any ? ['dropped'] : [], any && S.dropOpen ? ['list'] : []);
-    ctx.list(S.parts.foot, keys, (k) => k, (k) => (k === 'showing' ? h('span', 'sh-showing') : k === 'dropped' ? droppedBtn() : h('ul', 'sh-dropped')), (node, k) => {
-      if (k === 'showing') ctx.setText(node, `Showing ${n} of ${of}`);
+  // The footer's parts by their key (the Dropped button, the list it opens), each kept: the list's rows are kept by
+  // their entry (patch), a row that came put in and one that left taken out. The rows' count is the line above them
+  // (ctx.more, #2986): nothing counts them under the last row.
+  function drawFoot(m) {
+    const ctx = S.ctx, gone = m.dropped, any = gone.length;
+    const keys = (any ? ['dropped'] : []).concat(any && S.dropOpen ? ['list'] : []);
+    ctx.list(S.parts.foot, keys, (k) => k, (k) => (k === 'dropped' ? droppedBtn() : h('ul', 'sh-dropped')), (node, k) => {
       // It counts every entry the list it opens holds: expired, dropped by the owner or moved up to harm (each says which).
       if (k === 'dropped') { ctx.setText(node, `Dropped entries (${gone.length}) ›`); ctx.setAttr(node, 'aria-expanded', String(S.dropOpen)); }
     });

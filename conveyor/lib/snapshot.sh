@@ -172,7 +172,9 @@
 #   fromParent: {parent, waitsFor: those of them}; while those lines cannot be read or one is not a list of #N, the
 #   parent itself, and fromParent: {parent, waitsFor: [], unread: true}, as the pick holds it), rule: the area label never built or "follow-ups" that skips it, or its `Depends on:` line that is neither one card id nor a list of #N (cardbaddeps, badrule: DEPS, lib/prompts.sh), as the pick holds it, else null; release: as
 #   on an issue, while the release limit keeps the card off the belt; from: as on an issue, on a follow-up or split
-#   part of an issue not the owner's}. null when their record is missing or cannot be
+#   part of an issue not the owner's; fileChanged, only on a held review follow-up whose first `Where:` file has a
+#   commit on main since the card's time and that main still lists: {file, commit, date} (fufiles(), pylib/snapshot/parts.py, the 50 oldest
+#   held follow-ups a build)}. null when their record is missing or cannot be
 #   read. Given with or without the open issues.
 #   red: the main-red fix cards the pick would start ahead of the queue (redqueued(), lib/cardlanes.sh), each {title,
 #   sha: main's commit}, oldest first, so the Rules tab's lanes can show where each would start; [] for none.
@@ -256,7 +258,10 @@
 #   that move up to harm filed) has ended: true when that card has ended, else false (healsended()); sorted, the last sort of the queued follow-ups (HEALSSORT): {time, ended, items (how many it
 #   sorted), moved (how many went to a list), failed (the judge's failure, when it failed)}, null when none ran; check,
 #   the record of the last `heals check` (HEALSCHECK, lib/healscheck.sh; one that says running whose runner has ended
-#   says failed), null when none ran. An entry the check marked, on the list or dropped, has its check in its line.
+#   says failed), null when none ran. An entry the check marked, on the list or dropped, has its check in its line;
+#   fix, the record of the last `heals fix` (HEALSFIX, lib/healsfix.sh; one that says running whose runner has ended
+#   says failed) with entries, the lines of its run's file healsfix-<run id>.jsonl, null when none ran: those two
+#   files alone. An entry a fix marked, on the list or dropped, has its fix in its line.
 # branches: the cards land-branch made that landed or closed, on any day (landed and cost.cards drop a card after
 #   today and after the 7 days; a lane left as it was still has to be told its change landed): card, issue,
 #   title, step, time. Only the newest of those that share an issue and a title, so a branch landed again is one row;

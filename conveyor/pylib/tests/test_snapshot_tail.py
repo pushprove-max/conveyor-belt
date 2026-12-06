@@ -286,7 +286,7 @@ class Heals(unittest.TestCase):
             "dropped": [{"dropped": {"time": "f", "why": "harm", "filed": 100203, "ended": True}}, {"dropped": {"time": "e", "why": "harm", "ended": False}},
                         {"dropped": {"time": "d", "why": "harm", "filed": "t-1", "ended": True}},
                         {"dropped": {"time": "c", "why": "harm", "filed": 100201, "ended": True}}, {"dropped": {"time": "b"}}, {"dropped": {"time": "a"}}, {}],
-            "sorted": {"time": "t", "ended": "e", "items": 2, "moved": 1, "failed": "why"}, "check": None})
+            "sorted": {"time": "t", "ended": "e", "items": 2, "moved": 1, "failed": "why"}, "check": None, "fix": None})
 
     def test_check(self):
         """Bug caught: the snapshot did not give the last `heals check`'s record (selfheals.check) or an entry's own
@@ -313,6 +313,29 @@ class Heals(unittest.TestCase):
         why = "its runner ended with no record of how: the machine or the engine stopped it"
         self.assertEqual([g["check"] for g in got], [rec, me, {**reused, "state": "failed", "reason": why},
                                                      {**rec, "state": "failed", "pid": p.pid, "reason": why}, None])
+
+    def test_fix(self):
+        """Bug caught: the snapshot did not give the last `heals fix`'s record with the lines of its run's file
+        (selfheals.fix), took the lines of another run's file, read a path built from an id that is no run id, kept a
+        record whose runner ended as running, or gave a record that is no object. A missing run file gives no entries;
+        a line that is no object is left out."""
+        with tempfile.TemporaryDirectory() as st:
+            rid, other = "a1b2c3d4e5f6", "0f0f0f0f0f0f"
+            e1, e2 = {"id": "h-a", "result": "fixed", "old": ["# x"], "new": ["# y"]}, {"id": "h-b", "result": "open"}
+            write(os.path.join(st, f"healsfix-{rid}.jsonl"), json.dumps(e1) + "\n[1]\n" + json.dumps(e2) + "\n")
+            write(os.path.join(st, f"healsfix-{other}.jsonl"), json.dumps({"id": "h-z"}) + "\n")
+            rec = {"id": rid, "state": "done", "counts": {"judgeLanded": 1}}
+            p = subprocess.Popen(["true"])
+            p.wait()  # a pid whose process has ended: a runner gone
+            got = []
+            for v in (rec, {**rec, "id": "../x"}, {**rec, "id": "c0c0c0c0c0c0"}, {**rec, "state": "running", "pid": p.pid}, [rec]):
+                write(os.path.join(st, "healsfix.json"), json.dumps(v))
+                got.append(heals.fixpart(F(st)))
+            os.remove(os.path.join(st, "healsfix.json"))
+            got.append(heals.fixpart(F(st)))
+        why = "its runner ended with no record of how: the machine or the engine stopped it"
+        self.assertEqual(got, [{**rec, "entries": [e1, e2]}, {**rec, "id": "../x", "entries": []}, {**rec, "id": "c0c0c0c0c0c0", "entries": []},
+                               {**rec, "state": "failed", "pid": p.pid, "reason": why, "entries": [e1, e2]}, None, None])
 
     def test_harm_ended_after_the_queue_trim(self):
         """Bug caught: a move up to harm of an entry with no GitHub issue whose card landed read as not ended once

@@ -42,6 +42,7 @@ if CONVEYOR not in sys.path:
 benefitwait = importlib.import_module("pylib.snapshot.benefitwait")
 testfiles = importlib.import_module("pylib.snapshot.testfiles")
 snapdefs = importlib.import_module("pylib.snapshot.snapdefs")
+snapopen = importlib.import_module("pylib.snapshot.snapopen")
 livefiles = importlib.import_module("pylib.snapshot.livefiles")
 healthin = importlib.import_module("pylib.snapshot.healthin")
 procs = importlib.import_module("pylib.snapshot.procs")
@@ -377,6 +378,17 @@ class Record(unittest.TestCase):
         self.assertEqual([(c["card"], c["time"]) for c in r["landed"]], [("r2", "2026-11-10T04:00:00Z")])
         self.assertEqual(r["landedCount"], 1)
         self.assertEqual({k: v["col"] for k, v in r["cols"].items()}, {"4": "belt", "5": "held", "11": "held"})
+        # Bug it catches: an open issue with no countIn, or one that is not the count split counts it in: the Board's
+        # count filters (parts/board-push.js countMap) show the issues behind a count by it.
+        self.assertEqual({x["issue"]: x["countIn"] for x in r["open"]["issues"]}, {4: "belt", 5: "labelOrRule", 11: "labelOrRule"})
+        self.assertEqual(r["open"]["split"], {"queued": 0, "you": 0, "labelOrRule": 2, "landed": 0, "landedOpen": 0, "belt": 1})
+        # The count of each kind of held row: a hold of yours alone is held by you; yours and a label's, or a wait, held
+        # by a label or skipped by a rule; a landing not pushed, landed; a pushed landing open for unmet items alone,
+        # landedOpen (a tally with no landedOpen counted it under labelOrRule).
+        rows = [[{"kind": "you"}], [{"kind": "you"}, {"kind": "you"}], [{"kind": "you"}, {"kind": "label", "label": "backlog"}],
+                [{"kind": "waits", "waitsFor": [20]}], [{"kind": "card", "step": "landed", "notPushed": True}], []]
+        self.assertEqual([snapopen.heldcount({"reasons": w, "landedOpen": None}) for w in rows], ["you", "you", "labelOrRule", "labelOrRule", "landed", "labelOrRule"])
+        self.assertEqual(snapopen.heldcount({"reasons": [{"kind": "card", "step": "landed", "open": 2}], "landedOpen": 2}), "landedOpen")
         self.assertEqual(r["open"]["count"], 3)
         self.assertEqual(r["metrics"]["today"]["landed"], 1)
         # No landing of the 7 days had a review: no share, and the whole GO count (the Board's percent is of it, as the

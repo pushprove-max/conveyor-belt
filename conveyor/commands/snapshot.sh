@@ -471,8 +471,8 @@ snapprint() {
   # its picked line names, or its id among an entry's pins) and the main-red fix cards (queue.red: the commit its
   # picked line names), so the Rules tab's lanes do not give it a second lane. Neither goes by title: a fix's title
   # grows with the cases that fail on its commit before the pick, and two entries can share one. Its issue leaves the held issues
-  # (open.held), and the count of the split it was held in goes to the belt's (open.split, the Board's held total), as
-  # a build lists no issue on the belt as held. A main-red fix of a failed push check is its fix card (PUSHFIXNOW).
+  # (open.held); held or queued, its countIn (open.issues: the Board's count filters) is belt and open.split the tally of countIn (with no countIn, the count
+  # of the split it was held in goes to the belt's), as a build lists no issue on the belt as held or queued. A main-red fix of a failed push check is its fix card (PUSHFIXNOW).
   # A card of its issue in Needs you (needsYou waiting and blocked, but for the push item, which names a landing not
   # pushed) leaves it when the records now hold it neither blocked nor waiting (recordsNow): retry took its lines out.
   # One the records still hold stays: a land-branch card can start beside a blocked card of its issue (pickbranch(),
@@ -528,10 +528,10 @@ snapprint() {
           | .unserved |= map(.cards |= map(select(IN($left[]))) | .count = (.cards | length) | select(.count > 0)))
       | (.open | objects | select(.held | type == "array")) |= ([.held[] | select(.issue | IN($n[]))] as $g
           | .held -= $g
-          | ($g | map(select((.reasons | map(.kind) | unique) == ["you"])) | length) as $you
-          | ($g | map(select(any(.reasons[]; .notPushed == true))) | length) as $np | ($g | map(select(.landedOpen != null)) | length) as $lo
-          | if (.split | type) == "object" then .split |= (.you -= $you | .landed -= $np | .labelOrRule -= (($g | length) - $you - $np - $lo)
-              | if (.landedOpen | type) == "number" then .landedOpen -= $lo else .labelOrRule -= $lo end | .belt += ($g | length)) else . end)
+          | if (.split | type) == "object" and (.issues | type) == "array" and all(.issues[]; (.countIn | type) == "string") then .issues |= map(if (.issue | IN($n[])) then .countIn = "belt" else . end) | .split = (reduce .issues[].countIn as $k ({queued: 0, you: 0, labelOrRule: 0, landed: 0, landedOpen: 0, belt: 0}; .[$k] += 1))
+            elif (.split | type) == "object" then ($g | map(select((.reasons | map(.kind) | unique) == ["you"])) | length) as $you | ($g | map(select(any(.reasons[]; .notPushed == true))) | length) as $np | ($g | map(select(.landedOpen != null)) | length) as $lo
+              | .split |= (.you -= $you | .landed -= $np | .labelOrRule -= (($g | length) - $you - $np - $lo)
+                | if (.landedOpen | type) == "number" then .landedOpen -= $lo else .labelOrRule -= $lo end | .belt += ($g | length)) else . end)
       | ([$r.blocked, $r.waiting | arrays | .[].card | strings]) as $now
       | (.needsYou | objects | (.waiting, .blocked) | arrays) |= map(select(.push == true or (.issue | IN($n[]) | not) or (.card | IN($now[]))))'
   # recordsNow and the filter go by file (-f) too: either can be more than one argument may be (Linux: 128 KiB). Both are written by printf, a builtin (#2609).

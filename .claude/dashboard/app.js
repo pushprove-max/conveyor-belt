@@ -164,11 +164,17 @@
   }
   // kept: the box this list drew before (a panel that keeps its nodes through a refresh, panels/board.js), or null. A
   // box of the same list is kept, with its buttons, and its buttons act on these items; any other is drawn anew.
-  function more(key, items, show, size, done, scope = '', kept = null) {
-    const step = size || PAGE, n = items.length, again = !!kept && kept.dataset.list === key && typeof kept.go === 'function';
+  // at: where the caller puts the box, 'after' the rows (the default) or 'before' them. A box before the rows starts
+  // with "Showing <drawn> of <N>" ("Showing all <N>" with its buttons hidden once all are drawn), shows for a list of
+  // more than `size` items only, and never scrolls the page after Show more: the focus stays on Show more, or, when
+  // that press drew the last items and the button hid, goes to the count without a scroll (preventScroll).
+  function more(key, items, show, size, done, scope = '', kept = null, at = 'after') {
+    const before = at === 'before', step = size || PAGE, n = items.length;
+    const again = !!kept && kept.dataset.list === key && typeof kept.go === 'function' && kept.hasAttribute('data-at') === before;
     const box = again ? kept : h('div', 'show-more'), btn = (act) => (again ? box.querySelector(`:scope > [data-act="${act}"]`) : h('button', 'btn btn-quiet'));
-    const next = btn('list-more'), all = btn('list-all');
+    const next = btn('list-more'), all = btn('list-all'), count = before ? (again ? box.querySelector(':scope > .show-more-count') : h('span', 'show-more-count')) : null;
     box.dataset.list = key;
+    if (before) box.dataset.at = 'before';
     app.setAttr(box, 'data-items', String(n)); app.setAttr(box, 'data-step', String(step));
     const shown = () => { const want = pageOf(scope, key) || step; return want === 'all' ? n : Math.min(n, want); };
     const paint = (clicked) => {
@@ -176,7 +182,12 @@
       show(items.slice(0, limit));
       // A page drawn again here, not by its panel's draw (Show more, Show all): its long texts as parts too.
       if (clicked && box.isConnected) app.textParts(box.closest('.panel-body') || box.parentElement);
-      if (box.hidden !== limit >= n) box.hidden = limit >= n;
+      const off = before ? n <= step : limit >= n;
+      if (box.hidden !== off) box.hidden = off;
+      if (before) {
+        [next, all].forEach((b) => { if (b.hidden !== limit >= n) b.hidden = limit >= n; });
+        app.setText(count, limit >= n ? `Showing all ${n}` : `Showing ${limit} of ${n}`);
+      }
       app.setText(next, `Show ${step} more`);
       app.setText(all, `Show all (${n})`);
     };
@@ -185,6 +196,9 @@
       if (kind === 'all') { keep('pages', scope, key, 'all'); paint(true); if (done) done('all'); return; }
       const was = shown();
       keep('pages', scope, key, was + step); paint(true); if (done) done('more');
+      // Before the rows, the focus stays on Show more; on the count when that page was the last and the button hid. The
+      // count can be above the window (the reader scrolled down to the button's foot): the focus moves with no scroll.
+      if (before) { if (next.hidden) { count.tabIndex = -1; count.focus({ preventScroll: true }); } return; }
       let row = rowsAbove(box)[was];
       for (let g = row && row.parentElement.closest('details:not([open])'); g; g = g.parentElement && g.parentElement.closest('details:not([open])')) {
         const head = g.querySelector(':scope > summary');
@@ -194,6 +208,7 @@
     };
     if (!again) {
       [[next, 'more'], [all, 'all']].forEach(([b, kind]) => { b.type = 'button'; b.dataset.act = `list-${kind}`; b.addEventListener('click', () => box.go(kind)); });
+      if (before) box.append(count);
       box.append(next, all);
     }
     paint();
@@ -435,15 +450,15 @@
       // later(): true when this panel is collapsed, so a panel file's draw of all its panels (Rules, Tests) leaves it
       // out; it is drawn when it opens (app-feed.js, later).
       later: () => app.later(p),
-      // more(key, items, show, size, kept): the shared long list (see more above, with kept), kept per panel and key. Its
+      // more(key, items, show, size, kept, at): the shared long list (see more above, with kept and at), kept per panel and key. Its
       // step is the panel's length (mod.rows) unless size says another; the list is then the panel's one length control
       // (clipPlan). The Show all of a list of the panel's rows shows all of the panel too: a length the owner set (its
       // edge) goes back to the default, all. That of a list inside a row (a project's changes in Release) shows that list only.
-      more: (key, items, show, size, kept) => {
+      more: (key, items, show, size, kept, at) => {
         const box = more(`${mod.id}:${key}`, items, show, size || (mod.rows === 'all' ? PAGE : mod.rows), (kind) => {
           if (kind === 'all' && !inRow(p, box) && layouts[tabOf(mod.id)].lengths[mod.id] !== undefined) setLength(p, 'all', `${title} shows all its rows`);
           else { clip(p); arrangeSoon(); }
-        }, keptScope(mod), kept);
+        }, keptScope(mod), kept, at);
         return box;
       },
       // kept(kind, name) and keep(kind, name, value): what a reload keeps (see keep above). Kind 'draft' is one for
@@ -592,14 +607,18 @@
       if (r && (r.ok || r.status === 409)) try { window.localStorage.setItem(TIME_SENT_KEY, '1'); } catch { /* then it is sent again next visit */ }
     }).catch(() => {});
   }
-  // A resize that changed the window's height alone (a phone's address bar shown or hidden as the reader scrolls,
-  // issue 1929) changes nothing the page lays out by: it is left alone, so it does not move the page mid-scroll.
+  // A watch of the window's size for one resize listener (DASH_APP.heightOnlyWatch, for the page's parts too): true when
+  // this resize changed the height alone (a phone's address bar shown or hidden as the reader scrolls, issue 1929).
+  function heightOnlyWatch() {
+    let w = window.innerWidth, h = window.innerHeight;
+    return () => { const only = window.innerWidth === w && window.innerHeight !== h; w = window.innerWidth; h = window.innerHeight; return only; };
+  }
+  // A resize that changed the window's height alone changes nothing the page lays out by: it is left alone, so it does
+  // not move the page mid-scroll.
   function watchResize() {
-    let seenW = window.innerWidth, seenH = window.innerHeight;
+    const heightOnly = heightOnlyWatch();
     window.addEventListener('resize', () => {
-      const heightOnly = window.innerWidth === seenW && window.innerHeight !== seenH;
-      seenW = window.innerWidth; seenH = window.innerHeight;
-      if (heightOnly) return;
+      if (heightOnly()) return;
       app.refit(true); arrangeSoon();
     });
   }
@@ -717,6 +736,6 @@
     sending(by) { ctlOut += by; },
     get out() { return ctlOut > 0; },
   };
-  window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, get overlay() { return overlay; },
+  window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, heightOnlyWatch, get overlay() { return overlay; },
     get tab() { return tab; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());

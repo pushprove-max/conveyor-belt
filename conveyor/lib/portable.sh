@@ -105,6 +105,26 @@ p_dfk() { # <folder>
   [[ $t =~ ^[0-9]+$ && $u =~ ^[0-9]+$ && $a =~ ^[0-9]+$ ]] && echo "$t $u $a"
 }
 
+# The transparent huge page mode in use on Linux, the word in brackets in its mode file (always [madvise] never):
+# always, madvise or never. Prints nothing on another system, or with no mode file or no word in brackets in it.
+p_thpmode() {
+  local m re='\[([a-z]+)\]'
+  ! p_darwin && [ "$P_OS" = Linux ] || return 0
+  m=$(cat "$P_HOSTROOT/sys/kernel/mm/transparent_hugepage/enabled" 2>/dev/null) || return 0
+  if [[ $m =~ $re ]]; then printf '%s\n' "${BASH_REMATCH[1]}"; fi
+}
+
+# The engine tests' shells (tests/lib.sh), never the engine's own: their processes' glibc allocator asks for huge pages
+# (GLIBC_TUNABLES glibc.malloc.hugetlb=1, added to the entries the variable has) where the mode (p_thpmode) is madvise
+# or always, so each fork copies fewer page table entries. A glibc.malloc.hugetlb entry there already is kept as it is;
+# CONVEYOR_TEST_HUGETLB=0 sets nothing.
+p_hugetlb() {
+  [ "${CONVEYOR_TEST_HUGETLB:-}" != 0 ] || return 0
+  case $(p_thpmode) in madvise|always) ;; *) return 0 ;; esac
+  case :${GLIBC_TUNABLES:-} in *:glibc.malloc.hugetlb=*) return 0 ;; esac
+  export GLIBC_TUNABLES="${GLIBC_TUNABLES:+$GLIBC_TUNABLES:}glibc.malloc.hugetlb=1"
+}
+
 # The host's counters now, one "<name> <value>..." a line, each that the system gives (p_hostrate takes two readings):
 # at <seconds since 1970, as the counters were read>; cpu <user ticks> <system ticks> <iowait ticks> <all ticks>; forks
 # <processes started since boot>; disk <bytes read> <bytes written> of the whole disks (no partition, loop, RAM,

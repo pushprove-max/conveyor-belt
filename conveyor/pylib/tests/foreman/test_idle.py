@@ -77,6 +77,8 @@ PROBLEM = (
     ("stuck:c1\t", snap({"stuck": [CARD]})),
     ("landed:7:a\tlanded", snap(pushedCards=[{"issue": 7, "sha": "abc"}])),
     ("owed:7:123\t", snap(metrics={"cards": [{"issue": 7, "state": "landed", "card": "c1"}]})),
+    ("fuchanged:f1:abcdef1\tcheck owed", snap(queue={"next": [], "cards": [{"card": "f1", "held": True, "fileChanged": {
+        "file": "a.sh", "commit": "abcdef1", "date": T}}]})),
     ("landed:7:a\theld landing", snap(belt=[{"issue": 8, "card": "c2"}], pushedCards=[{"issue": 7, "sha": "abc"}])),
     (f"suite:full:{T}\t", snap(suites=[{"kind": "full", "ended": T, "state": "passed", "sha": "abc"}])),
     (f"relfix:1.0.0:{T}\t", snap(suites=[{"kind": "release", "version": "1.0.0", "by": "fixes landed", "ended": None, "since": T}])),

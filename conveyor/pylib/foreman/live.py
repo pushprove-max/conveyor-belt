@@ -2,8 +2,8 @@
 """foreman.sh live: the live summary, at most a cap of bytes of whole lines, apart from "unavailable" lines, which
 always print. For each of the Foreman's records (common.mine) its Conveyor snapshot (one read of it: its time is on
 the first line; loop, state, in flight, blocked, waiting on the owner's yes, after a card or before its build, waits
-for a lane, push), and the open decisions of each record's ledger (.claude/metrics/decisions.jsonl of common.ledger),
-newest first. A source that cannot be read is one "unavailable" line saying why: no stale or guessed value."""
+for a lane, held cards with no issue, push), and the open decisions of each record's ledger
+(.claude/metrics/decisions.jsonl of common.ledger), newest first. A source that cannot be read is one "unavailable" line saying why: no stale or guessed value."""
 import contextlib
 import io
 import os
@@ -17,6 +17,7 @@ from ..snapshot.jqv import (
     JqError,
     alt,
     cut,
+    fromdate_or,
     g,
     group_by,
     gsub,
@@ -25,7 +26,7 @@ from ..snapshot.jqv import (
     tostring,
     truth,
 )
-from . import common, run
+from . import common, run, watch_record
 from .common_filing import ask
 
 
@@ -65,7 +66,37 @@ def lanebusy(repo, q):
     return out
 
 
-def belt(repo, text):
+HELDMAX = 20  # the held cards the summary names
+
+
+def heldcards(repo, v, now):
+    """The lines of the held cards with no GitHub issue (the snapshot v's queue.cards held, less one on its belt), one a
+    card, "held cards: <card> (<kind>, held <n> d[, its file changed on main <date>])" (fileChanged: parts.fufiles(),
+    snapshot/parts.py), oldest first, HELDMAX at most and then a line "held cards: and <n> more". A line a card, so
+    the live summary's byte cap cuts the newest cards and never all of them. A held issue is never a queued card: the
+    held line names it. [] when there is no such card."""
+    q = v.get("queue") if isinstance(v, dict) else None
+    qc = q.get("cards") if isinstance(q, dict) else None
+    on = {g(c, "card") for c in v.get("belt") or [] if isinstance(c, dict)} if isinstance(v.get("belt"), list) else set()
+    held = [x for x in qc if isinstance(x, dict) and x.get("held") is True and isinstance(x.get("card"), str)
+            and x["card"] not in on] if isinstance(qc, list) else []
+    if not held:
+        return []
+    held.sort(key=lambda x: (fromdate_or(x.get("created")) is None, fromdate_or(x.get("created")) or 0))
+
+    def item(x):
+        t = fromdate_or(x.get("created"))
+        age = f"held {max(0, int(now - t) // 86400)} d" if t is not None else "held for an unknown time"
+        fc = x.get("fileChanged")
+        d = fc.get("date") if isinstance(fc, dict) else None
+        ch = f", its file changed on main {d[:10]}" if isinstance(d, str) and d else ""
+        kd = x.get("cardKind") if isinstance(x.get("cardKind"), str) and x.get("cardKind") else "card"
+        return f"{x['card']} ({kd}, {age}{ch})"
+    more = [f"{repo} held cards: and {len(held) - HELDMAX} more"] if len(held) > HELDMAX else []
+    return [f"{repo} held cards: {item(x)}" for x in held[:HELDMAX]] + more
+
+
+def belt(repo, text, now=None):
     """The summary's lines of a record's snapshot (text, its JSON); JqError when it is not a snapshot."""
     try:
         vals = values(text)
@@ -93,6 +124,7 @@ def belt(repo, text):
         out += [f"{repo} waiting on the owner's yes before its build: #{tostring(g(c, 'issue'))} since "
                 f"{tostring(g(c, 'since'))}: {one(g(c, 'title'))}" for c in before]
         out += lanebusy(repo, v.get("queue"))
+        out += heldcards(repo, v, watch_record.now_of() if now is None else now)
         if truth(h.get("pushError")):
             out.append(f"{repo} push failing since {tostring(h.get('pushFailingSince'))}: {one(g(h['pushError'], 'reason'))}")
         else:

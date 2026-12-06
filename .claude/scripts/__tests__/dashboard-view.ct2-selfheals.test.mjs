@@ -100,7 +100,6 @@ test('Self-heals: the destination before Benchmarks draws the title line, the ti
   assert.equal(audit.querySelector('.sh-p').textContent, 'P2', "an audit's finding keeps its level after its number");
   assert.deepEqual([audit.querySelector('.sh-row-title').textContent, audit.querySelector('.sh-at').textContent], ['the list redraws late', 'board.js:40'],
     "bug: an audit's title kept its place in backticks and its - How: section");
-  assert.equal(q(w, '.sh-showing').textContent, 'Showing 5 of 5');
   // Bug it catches: the link counted the expired entries alone, so it could say 0 and open a list of entries.
   const dropped = q(w, '.sh-dropped-link');
   assert.equal(dropped.textContent, 'Dropped entries (2) ›');
@@ -287,7 +286,6 @@ test('Self-heals: the filter chips for all eight kinds, the sort and the search 
   assert.equal(w.document.activeElement, q(w, '.sh-chip[data-kind="guarded"]'), 'bug: a chip pressed from the keyboard lost the focus');
   assert.deepEqual(rowIds(w), ['h0000000000a3']);
   assert.equal(q(w, '.sh-chip[data-kind="guarded"]').getAttribute('aria-pressed'), 'true');
-  assert.equal(q(w, '.sh-showing').textContent, 'Showing 1 of 5');
   q(w, '.sh-chip[data-kind="text"]').click();
   assert.equal(q(w, '.sh-none').textContent, 'No entry matches this search, kind or tile.');
   q(w, '.sh-chip[data-kind="all"]').click();

@@ -493,6 +493,36 @@ def times_p95(state):
     return ts[(len(ts) * 95 + 99) // 100 - 1]
 
 
+SNAPSH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "commands", "snapshot.sh")
+
+
+def snapold(path=SNAPSH):
+    """SNAPOLD as commands/snapshot.sh sets it: the age in seconds of the kept snapshot at which a reader of it starts a
+    new build (snapdue()). It is the period old_after() gets in `foreman status`, which reads the snapshot with no live
+    feed and so has no every of its own; read from the engine's own file, so the status keeps no copy of it. Raises
+    ValueError, with the file and line, unless the file sets it once (SNAPOLD=, not a "$SNAPOLD" read of it), to a whole
+    number of seconds over 0; OSError when the file does not read."""
+    with open(path, encoding="utf-8") as f:
+        sets = [(i, m.group(1)) for i, x in enumerate(f.read().split("\n"), 1) for m in re.finditer(r"(?<![\w$])SNAPOLD=(\S*)", x)]
+    if len(sets) != 1:
+        raise ValueError(f"{path}: SNAPOLD= is set {len(sets)} times, not once (lines {[i for i, _ in sets]})")
+    i, v = sets[0]
+    if not re.fullmatch(r"[1-9][0-9]{0,5}", v):
+        raise ValueError(f"{path}:{i}: SNAPOLD={v} is not a whole number of seconds over 0")
+    return int(v)
+
+
+def old_after(every, p95):
+    """The age in seconds past which a kept snapshot is old: oldMs(every, p95) of parts/health-snap.js (the Health
+    panel's Old row) in seconds, its one twin for the engine's readers (`foreman status`: watch_conveyor.status_belt()).
+    every: the seconds after snapshotAt that the next read comes; p95: health's snapshotBuildP95 (times_p95()). The next
+    read is late after every and the time one build takes, 1.5 x p95, at least 30 s; never under a minute. An every or a
+    p95 that is not a number of seconds over 0 counts as none: a minute, or 30 s for the build."""
+    def secs(x):
+        return isnum(x) and 0 < x < float("inf")
+    return max(60, every + max(30, 1.5 * p95 if secs(p95) else 0) if secs(every) else 0)
+
+
 STAGE = re.compile(r"[a-z][A-Za-z]*")
 
 

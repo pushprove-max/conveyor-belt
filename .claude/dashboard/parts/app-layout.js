@@ -241,7 +241,10 @@
     // past: a list of the panel's rows shown past its first page (its Show all), its control gone, else null: the
     // foot's Show fewer puts the lists back to their first page (app.js).
     const past = open && n <= limit ? lists.find((b) => b.hidden && Number(b.dataset.items) > Number(b.dataset.step)) || null : null;
-    return { want, open, rows, n, limit, total, listCtl: lists.some((b) => !b.hidden), cut: n > limit, max: '', past };
+    // counted: a list of the panel's rows says its own count above them (ctx.more at 'before', #2986), so the foot under
+    // them does not say it again.
+    const counted = lists.some((b) => b.dataset.at === 'before');
+    return { want, open, rows, n, limit, total, listCtl: lists.some((b) => !b.hidden), cut: n > limit, max: '', past, counted };
   }
   // Element el's computed style k in px (0 when it has none).
   const pxOf = (el, k) => parseFloat((window.getComputedStyle ? window.getComputedStyle(el)[k] : '') || '') || 0;
@@ -261,14 +264,14 @@
     clipApply(p, c);
     p.cut = undefined;
   }
-  function clipApply(p, { want, open, n, limit, total, listCtl, cut, max, past }) {
+  function clipApply(p, { want, open, n, limit, total, listCtl, cut, max, past, counted }) {
     p.body.classList.toggle('scrolls', cut);
     // Each value is written only when it differs (setText and the others): a draw that changes nothing writes nothing.
     setStyle(p.body, 'maxHeight', max);
     setData(p.el, 'rows', n);
     setData(p.el, 'length', want);
     if (total !== null) {
-      setText(p.rowsNote, open && limit < total ? `${limit} of ${total}` : '');
+      setText(p.rowsNote, open && !counted && limit < total ? `${limit} of ${total}` : '');
       // Cut at its edge with every list shown whole: the foot's Show all is then the one that shows the rest; a list
       // shown past its first page (clipPlan's past): Show fewer.
       const [word, label, lists] = past ? ['Show fewer', `Show the first ${past.dataset.step} rows`, '1'] : ['Show all', `Show all ${total} rows`, ''];
@@ -334,7 +337,7 @@
       const cuts = vis.map((p) => {
         const c = clipPlan(p);
         clipMeasure(p, c);
-        return { p, c, cut: JSON.stringify([c.want, c.open, c.n, c.limit, c.total, c.listCtl, c.cut, c.max, Boolean(c.past)]) };
+        return { p, c, cut: JSON.stringify([c.want, c.open, c.n, c.limit, c.total, c.listCtl, c.cut, c.max, Boolean(c.past), c.counted]) };
       });
       cuts.forEach(({ p, c, cut }) => { if (p.cut !== cut) { clipApply(p, c); p.cut = cut; } });
       // An open tip follows its item to where this draw put it.

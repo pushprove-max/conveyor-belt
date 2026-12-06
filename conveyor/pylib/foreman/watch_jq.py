@@ -94,6 +94,15 @@ PROBLEMS_BODY = r'''
         ([$await[] | select(.[0] | IN($pushed[])) | "landed:\(.[0]):\(.[1])"] as $fresh
         | $ARGS.named.kept // [] | .[] | select(.key | IN($fresh[]) | not) | [.key, $kind, .issues, .text])),
     owed($pushed), # an owed-check line of state.md whose issue landed (OWED), once a line
+    # A held follow-up card not on the belt whose `Where:` file has a commit on main since the card was made (the
+    # snapshot's queue.cards fileChanged, pylib/snapshot/parts.py fufiles()): once a card and commit, as its key holds
+    # both, so one more commit to the file wakes again. Only a wake: a changed file does not prove the finding fixed,
+    # so the engine shuts and releases nothing.
+    ([$snap.belt | arrays | .[] | objects | .card] as $on | $snap.queue | objects | .cards | arrays | .[] | objects
+      | select(.held == true and (.card | type) == "string") | .card as $c | select($c | IN($on[]) | not)
+      | .fileChanged | objects | .commit | strings | select(test("^[0-9a-f]{7,64}$"))
+      | ["fuchanged:\($c):\(.)", "check owed", $c,
+        "check owed: the file of the held follow-up \($c) changed on main (\(.[0:12])) after the card was made: see if its finding still holds, then release or shut it"]),
     ($snap.suites | arrays | .[] | objects | select(.ended != null)
       | ["suite:\(.kind | tostring | gsub("\\s"; "-")):\(.ended)", "suite ended", "", suiteline($now) | gsub("\\s+"; " ")]),
     # The fix cards of a red release run (the release record's fixes, each {issue, state}, and restarted, which the
@@ -254,7 +263,9 @@ ENGSTOP = r'''.health.stuck |= map(if .stopped.of? == "engine" then
 ENGPID = r'''.health.engineStopped | objects | select(.pid | numbers) | [.pid, .since // "an unknown time"] | @tsv'''
 
 # --status: each record's state now as short plain text (watch_conveyor.py status() says what each line is). Its
-# arguments: repo and now. common_wake.py HEALSDEF comes between REF and this (status()).
+# arguments: repo, now, oldafter (the age in seconds past which the snapshot is behind: facts.old_after()) and kept (the
+# seconds since a kept snapshot the status falls back to was read, 0 for one read now, null when not known).
+# common_wake.py HEALSDEF comes between REF and this (status()).
 STATUS_BODY = r'''def num: if type == "number" then "#\(.)" else tostring end;
   # A split issue (its parts, or its slices made cards with no GitHub issue: sliceCards; and its last card closed) is held by Conveyor until they finish; a release of it would
   # build nothing (the Board gives it no Queue), so its own hold adds no text and the split reason says what it waits for: the slice cards it still waits for, a shut one as shut (a landed one and one a plain shut ended are not: each so, umbrellas() closes it at the next turn).
@@ -274,13 +285,18 @@ STATUS_BODY = r'''def num: if type == "number" then "#\(.)" else tostring end;
   # While the snapshot is behind the card records and the loop runs, the count on the belt is the one of now: loop.json's
   # cards in progress (running: every card in any step), and the landed cards still on the
   # belt for their push (recordsNow), and the line says the snapshot the card lines below come from is behind (#1107:
-  # "0 on the belt" while 5 built).
+  # "0 on the belt" while 5 built). It says so only once the snapshot's age now (snapshotAge, plus $kept for a kept
+  # snapshot read earlier) is over $oldafter, the age the Health panel calls it Old at (facts.old_after():
+  # watch_conveyor.status_belt()); one of no known age is behind.
   | ([.recordsNow | objects | select(.running | numbers) | .running + (.landed | numbers // 0)][0]) as $live
   | (if .recordsNewer == true and $live != null then
-      "\($repo): \($live) on the belt now, from loop.json and the card records (the snapshot, as of \(.snapshotAt // "an unknown time"), is behind the card records: it lists \($n))"
+      "\($repo): \($live) on the belt now, from loop.json and the card records"
+      + (if (.snapshotAge | if type == "number" and ($kept | type) == "number" then . + $kept > $oldafter else true end) then
+          " (the snapshot, as of \(.snapshotAt // "an unknown time"), is behind the card records: it lists \($n))" else "" end)
     else "\($repo): \($n) on the belt"
       + (if .recordsNewer == true then " (as of \(.snapshotAt // "an unknown time"), the belt has changed since)" else "" end) end)
-    # While the snapshot is behind the card records, the loop's count is the one loop.json gives now (recordsNow).
+    # While the card records changed after the snapshot was made (whether or not the line calls it behind), the loop's
+    # count is the one loop.json gives now (recordsNow).
     + (((if (.recordsNow | type) == "object" then .recordsNow | {building} else (.health | objects) // {} end) as $b
       | .health | objects | select(($b.building | type) == "number" and (.builderCap | type) == "number")
       | "; \($b.building) of the cap \(.builderCap)") // ""), (.health | objects | .state | strings | select(startswith("paused: free disk")) | "loop: \(.)"), (.snapshotFailed | objects | select(.error | strings) | "the snapshot could not be made since \((.since | strings) // "an unknown time"): \(.error)"),

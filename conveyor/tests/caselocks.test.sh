@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: each case's locks and cards folder are its own (lib.sh), never the machine's or another test run's.
+# Engine cases: each case's locks and cards folder are its own (lib.sh), never the machine's or another test run's;
+# the environment lib.sh gives a case's processes.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -38,4 +39,28 @@ t_caselockprobe() {
   ! grep -q 'already running' <<<"$out" || fail "release-prep took a release lock another run holds: $out"
   compgen -G "$T/$CASE/conveyor-cards*/release/run.json" > /dev/null \
     || fail "release-prep did not start in the case's own cards folder: $out"
+}
+
+# Bug (#2988): nothing in lib.sh set glibc's huge page setting, so the processes a case starts took the allocator's
+# memory in 4 KB pages and each fork copied thousands of page table entries; or lib.sh set it where it is off. A child
+# of a shell that sourced lib.sh, on a fixture host whose mode file shows madvise, has glibc.malloc.hugetlb=1 in
+# GLIBC_TUNABLES (on macOS: none); with the mode never, or CONVEYOR_TEST_HUGETLB=0, it has none. The helper's other
+# inputs are u_hugetlb's (unit/portable.unit.sh).
+t_casehugetlb() {
+  local d=$T/$CASE m on=glibc.malloc.hugetlb=1 got
+  for m in madvise never; do
+    mkdir -p "$d/$m/sys/kernel/mm/transparent_hugepage" \
+      && echo "always madvise never" | sed "s/$m/[$m]/" > "$d/$m/sys/kernel/mm/transparent_hugepage/enabled" \
+      || fail "the fixture could not be made"
+  done
+  ! p_darwin || on='unset'
+  # The GLIBC_TUNABLES a child of a shell that sourced lib.sh gets, or "unset": <fixture host> [<CONVEYOR_TEST_HUGETLB>]
+  hl() {
+    (unset GLIBC_TUNABLES CONVEYOR_TEST_HUGETLB; export CONVEYOR_TEST_HOSTROOT=$d/$1
+      [ -z "${2:-}" ] || export CONVEYOR_TEST_HUGETLB=$2
+      . "$SRC/tests/lib.sh"; bash -c 'printf %s "${GLIBC_TUNABLES-unset}"') 2>&1
+  }
+  got=$(hl madvise) && [ "$got" = "$on" ] || fail "mode madvise: a case's child got $got, not $on"
+  got=$(hl never) && [ "$got" = unset ] || fail "mode never: a case's child got $got"
+  got=$(hl madvise 0) && [ "$got" = unset ] || fail "CONVEYOR_TEST_HUGETLB=0: a case's child got $got"
 }

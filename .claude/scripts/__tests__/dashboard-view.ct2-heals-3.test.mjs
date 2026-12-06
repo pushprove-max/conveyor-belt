@@ -104,7 +104,6 @@ test('v2 Self-heals tiles: Leave in 7 days shows the entries it counts, and its 
   assert.equal(tile(w, 'leaving').querySelector('.sh-tile-n').textContent, '2');
   assert.deepEqual(rowIds(w), ['s4', 'l1'], 'only the entries with 7 days or less left');
   assert.deepEqual(pressed(w), ['leaving']);
-  assert.equal(q(w, '.sh-showing').textContent, 'Showing 2 of 6');
   assert.equal(filterSaid(w), 'Showing: leave in 7 days × clear');
   q(w, '.sh-filter-clear').click();
   assert.deepEqual(rowIds(w), ALL, 'the clear control shows every entry again');
@@ -157,13 +156,11 @@ test('v2 Self-heals tiles: Moved up to harm shows its entries in the rows, and t
   assert.equal(qa(w, '.sh-list > .sh-rows .sh-check').length + qa(w, '.sh-list [data-act="pick-all"]').length, 0, 'no check box: these entries are not on the list');
   assert.deepEqual(pressed(w), ['harm']);
   assert.equal(filterSaid(w), 'Showing: moved up to harm, last 30 days × clear');
-  assert.equal(q(w, '.sh-showing').textContent, 'Showing 2 of 2');
   assert.equal(q(w, '.sh-dropped'), null, 'the Dropped entries at the foot stay closed');
   assert.equal(q(w, '.sh-dropped-link').getAttribute('aria-expanded'), 'false');
   const search = q(w, '.sh-search');
   search.value = 'logs'; search.dispatchEvent(new w.Event('input'));
   assert.deepEqual(harmTitles(w), ['seen in the logs'], 'the search applies to the harm rows');
-  assert.equal(q(w, '.sh-showing').textContent, 'Showing 1 of 2');
   search.value = ''; search.dispatchEvent(new w.Event('input'));
   q(w, '.sh-filter-clear').click();
   assert.deepEqual(rowIds(w), LISTED, '× clear brings back the 3 list entries');
@@ -189,7 +186,6 @@ test('v2 Self-heals tiles: Moved up to harm leaves out a move whose card ended, 
   assert.equal(tile(w, 'harm').querySelector('.sh-tile-n').textContent, '1', 'the tile counts the open move up alone');
   tile(w, 'harm').click();
   assert.deepEqual(harmTitles(w), ['seen in the logs'], 'a click shows the one open move up, not the one whose card landed');
-  assert.equal(q(w, '.sh-showing').textContent, 'Showing 1 of 1');
   q(w, '.sh-dropped-link').click();
   assert.deepEqual(qa(w, '.sh-dropped > li .sh-row-title').map((t) => t.textContent), ['its card landed', 'seen in the logs'],
     'the Dropped entries still show both, with the move whose card landed');

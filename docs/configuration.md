@@ -693,6 +693,18 @@ while its entry is on the list is of the card that saw it: the next batch card o
 closes. An entry that a shut batch card gave back counts its days from that day. An entry with no date of its own is dated
 when Conveyor first checks the list, so it stays for the whole number of days. Conveyor checks the list at each turn of its loop.
 
+## Self-heals fix
+
+The pack's `heals.fix` sets the models of `conveyor.sh heals fix` ([Commands](commands.md)):
+
+- `fixer`: the model that fixes the entries first. Not set: `claude-haiku-5-5`.
+- `judge`: the model that grades each fixed entry. Not set: `claude-haiku-5-5`.
+- `second`: the model that takes each entry the first steps did not pass, at medium effort. Not set: `claude-opus-5-5`.
+- `estimate`: the dollars that one entry is estimated to cost. Not set: 0.10.
+
+Each model must be in the `claude` list of the pack's `models.allowed`. When one is not, `heals fix` does not start
+and names it.
+
 ## Dollar limits
 
 The rules `cardusd` and `issueusd` set the most a card can spend, and the most all the cards of one issue can spend

@@ -177,8 +177,12 @@ see only that project. It shows:
 - each card on the belt, one a line: its issue, step, time in that step and title
 - when the card records changed after the last snapshot was made, "as of <time>, the belt has changed since" after the
   count of cards on the belt. The cards building and the blocked cards then come from the card records and
-  `loop.json`, which are up to date. While the loop runs, the count on the belt comes from them too, and the
-  line says the snapshot is behind the card records.
+  `loop.json`, which are up to date. While the loop runs, the count on the belt comes from them too. The line says
+  the snapshot is behind the card records only when the snapshot is older than the limit the Health panel uses for
+  **Old** ([Board](board.md)). Here the limit counts from the age at which Conveyor starts a new snapshot, not from
+  the live feed's next read. A snapshot inside its normal build time is not called behind. When the status shows the
+  last snapshot because a new one failed, its age includes the time since the status last read it. When Conveyor
+  cannot read that age setting, the status says "the snapshot's age limit does not read" and uses the default limit of the Health panel.
 - when Conveyor cannot make a new snapshot, "the snapshot could not be made since <time>: <error>". The time is when
   the last snapshot was made, and the error is the first line of the error. The status then shows that last snapshot.
   The line goes away when Conveyor makes a snapshot again.
@@ -219,6 +223,13 @@ see only that project. It shows:
   `<state folder>/holds-dropped.jsonl`: each line gives the time, the issue and who or what took the hold off
   (`owner` for your release). The file has only the holds of the control record. A hold that only a label made, and
   that **Remove the label and queue it** took off, has no line there.
+- the held cards with no GitHub issue that are not on the belt, one line for each card, oldest first, as `alpha held
+  cards: c20261202T035803-alpha-0 (followup, held 3 d, its file changed on main 2026-12-03)`. The status names 20 cards
+  at most, then one line `alpha held cards: and <n> more`. The part `its file changed on main <date>` shows on a held
+  review follow-up when the file of the first `Where:` line of its text has a commit on main after the card was made,
+  and main still has that file. See if the finding still holds, then release or shut the card. A changed file does
+  not prove the finding is fixed, so Conveyor does neither by itself. A held issue is not on these lines: the held
+  line names it. The Foreman's live summary at its start has the same lines.
 - the release or full-test run in progress: its commit, how long it has run, the cases done of all its cases, and the
   failed cases. While a release runs its failed cases again, the line also gives how many of the failed cases are
   done, and what runs now. With no run in progress, it shows how the last run ended.
@@ -269,6 +280,12 @@ seconds again:
   gives no wake when it lands, unless the Foreman adds the issue to the list again.
 - An issue that an owed-check line of `state.md` names lands: the wake is `a check is owed for #<n>: <the line>`,
   one time for each line and issue.
+- The file of a held review follow-up card changed on main after the card was made (the part `its file changed on
+  main <date>` of the `held cards:` line of `foreman status`): the wake is `check owed: the file of the held follow-up
+  <card> changed on main (<commit>) after the card was made: see if its finding still holds, then release or shut
+  it`. You get this wake one time for each card and commit. One more commit to the file sends a new wake. A follow-up
+  with no `Where:` line, or with a file that main does not have, gets no wake. Conveyor does not release or shut the
+  card by itself.
 - A snapshot or health read says that a set-aside card record passes the record check now: the wake is that note,
   one time. A note about a record that stays set aside because its card moved appears one time only. The wake is
   then the only place that you see it. When the watcher stops before it sends that wake, the next poll sends it.
