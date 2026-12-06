@@ -771,7 +771,8 @@ The fetch is
   `conveyor.sh land-branch` names it: a branch named as a card id (`c<time>-<project>-<issue>`) lands as that issue,
   and any other branch lands as issue 0 under its first commit's subject. When the repository is public on GitHub,
   each part of that subject that the privacy check flags is replaced by a mark. A checkout the host file has no record of shows
-  `not read: the host file has no record of this checkout`.
+  `not read: the host file has no record of this checkout`. A host file that is not understood shows
+  `not read: the host file is not understood`.
 - The session's record, which is also its own project: the record whose `main` is the session's checkout. When the
   snapshots come over ssh, no `main` is a path on this machine, so it is the record whose `repo` is the name of the
   checkout's folder. Its lanes are read in all cases. On the live feed's board, that record is the own project only

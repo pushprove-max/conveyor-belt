@@ -6,7 +6,7 @@
 #   paths <the Research lane's worktree, empty when none is named> <home> <this checkout's record's repo, empty when none>
 #   ownat <ssh target> <main>: only with an own repo (below): the host file's ssh target (empty on one machine) and
 #   that record's main, where a feed's board takes own
-#   fast norecord | none | unread | ok <branch> <commits ahead of the default branch> <tracked files changed> <first subject>
+#   fast config | norecord | none | unread | ok <branch> <commits ahead of the default branch> <tracked files changed> <first subject>
 #   foremandir <the Foreman's folder>, then foreman <its role, waiter and watchers> (below), only where a Foreman is expected
 #   pluginbugs <how many> <file>: the plugin problems the Foreman noted (below), only when it noted one
 #   testmap <the test map's state, JSON>: as it is made, or its state, where Conveyor runs for this checkout (below), only
@@ -20,7 +20,8 @@
 # The lanes are the worktrees the host file names for this checkout's record (the record whose main is this checkout,
 # else, with the snapshots asked over ssh of a build machine, the first record whose repo is this checkout's folder name:
 # lanes.fast.worktree and lanes.research.worktree, which `conveyor.sh lane ... create` writes; a path that starts with
-# ~/ is under the home folder). norecord: the host file has no record of this checkout. That record's repo is the
+# ~/ is under the home folder). config: hostfile.sh does not understand the host file, so no record is read.
+# norecord: the host file has no record of this checkout. That record's repo is the
 # session's own project: its cards show with no project name, and the Fast lane's card is one of them.
 # The snapshots are read as the Board reads them (.claude/scripts/dashboard.sh, conveyor()), from the host and engine
 # its one reader of the host file gives (.claude/scripts/hostfile.sh): `conveyor.sh snapshot` of that engine, for every
@@ -114,8 +115,17 @@ mine=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json cfg=$here/conveyor/hos
 # This checkout's folder name, as a record's repo is written: with a build machine, no record's main is a path here,
 # and the record of that name is this checkout's, the one doctor names it served by (lib/setup.sh).
 name=${here##*/}; name=${name//[^A-Za-z0-9._-]/-}
-rec=0 fast='' research='' own='' omain='' nrec=0 nmain='' nfast='' nresearch='' nown=''
+# Which machine and which checkout, as the Board reads them: hostfile.sh, the one reader of the host file.
+got='' ok=1 host='' main='' engine='' target=''
 if [ -e "$cfg" ]; then
+  got=$(bash "${BASH_SOURCE[0]%/*}/../.claude/scripts/hostfile.sh" "$here"); ok=$?
+  { IFS= read -r -d '' host; IFS= read -r -d '' main; IFS= read -r -d '' engine; IFS= read -r -d '' target; } \
+    < <(jq -j '(.host // ""), "\u0000", (.main // ""), "\u0000", (.engine // ""), "\u0000", (.target // ""), "\u0000"' <<<"$got" 2>/dev/null)
+fi
+# The records are the reader's (the one record "project" on main when the file names none); their lanes, which the
+# reader does not give, are the host file's record at the same place, as the reader keeps the file's order.
+rec=0 fast='' research='' own='' omain='' nrec=0 nmain='' nfast='' nresearch='' nown=''
+if [ "$ok" = 0 ]; then
   while IFS= read -r -d '' m && IFS= read -r -d '' f && IFS= read -r -d '' r && IFS= read -r -d '' o; do
     if [ "$m" != "$here" ] && { [[ $m != /* ]] || [ ! "$m" -ef "$here" ]; }; then
       [ "$nrec" = 1 ] || [ "$o" != "$name" ] || nrec=1 nmain=$m nfast=$f nresearch=$r nown=$o
@@ -123,16 +133,9 @@ if [ -e "$cfg" ]; then
     fi
     rec=1 fast=$f research=$r own=$o omain=$m
     break
-  done < <(jq -j 'def w: if type == "string" then . else "" end;
-      .records | arrays | .[] | objects | (.main | w), "\u0000", (.lanes.fast.worktree | w), "\u0000", (.lanes.research.worktree | w), "\u0000",
-      (.repo | w | select(test("^[A-Za-z0-9._-]+$")) // ""), "\u0000"' "$cfg" 2>/dev/null)
-fi
-# Which machine and which checkout, as the Board reads them: hostfile.sh, the one reader of the host file.
-got='' ok=1 host='' main='' engine='' target=''
-if [ -e "$cfg" ]; then
-  got=$(bash "${BASH_SOURCE[0]%/*}/../.claude/scripts/hostfile.sh" "$here"); ok=$?
-  { IFS= read -r -d '' host; IFS= read -r -d '' main; IFS= read -r -d '' engine; IFS= read -r -d '' target; } \
-    < <(jq -j '(.host // ""), "\u0000", (.main // ""), "\u0000", (.engine // ""), "\u0000", (.target // ""), "\u0000"' <<<"$got" 2>/dev/null)
+  done < <(jq -j --slurpfile raw "$cfg" 'def w: if type == "string" then . else "" end;
+      [$raw[0].records | arrays | .[]] as $l | .records | arrays | to_entries[] | ($l[.key] | objects // {}) as $x | .value
+      | (.main | w), "\u0000", ($x.lanes.fast.worktree | w), "\u0000", ($x.lanes.research.worktree | w), "\u0000", (.repo | w), "\u0000"' <<<"$got" 2>/dev/null)
 fi
 # The snapshots are asked over ssh with a build machine, unless this checkout is a record of the host file or its main.
 remote=0; [ "$ok" != 0 ] || [ -z "$target" ] || [ "$rec" = 1 ] || [ "$here" -ef "$main" ] || remote=1
@@ -309,7 +312,8 @@ printf 'paths\t%s\t%s\t%s\n' "$research" "$HOME" "$own"
 oat=''; [ "$remote" = 0 ] || oat=$target
 [ -z "$own" ] || printf 'ownat\t%s\t%s\n' "$oat" "$omain"
 base=$(jq -r '.defaultBranch // "main"' .conveyor/project.json 2>/dev/null) || base=main
-if [ "$rec" = 0 ]; then printf 'fast\tnorecord\n'
+if [ "$ok" != 0 ] && [ -e "$cfg" ]; then printf 'fast\tconfig\n'
+elif [ "$rec" = 0 ]; then printf 'fast\tnorecord\n'
 elif [ -z "$fast" ] || [ ! -e "$fast/.git" ]; then printf 'fast\tnone\n'
 else
   br=$(git -C "$fast" rev-parse --abbrev-ref HEAD 2>/dev/null) && n=$(git -C "$fast" rev-list --count "refs/heads/$base..HEAD" 2>/dev/null) \

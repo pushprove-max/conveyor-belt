@@ -1108,6 +1108,10 @@ test('the Fast lane line says no worktree, nothing open, or the open change and 
   expect(fastText(lane('fast\tok\tHEAD\t1\t0\tx'))).toBe('1 commit on no branch: x · not landed')
   expect(tableText(lane('fast\tok\tfast-lane\t0\t3\t'), 80)).toMatch(/\nFAST LANE      3 files uncommitted$/)
 })
+// Bug it catches: a host file the reader refuses (a bad ssh target) showed as one with no record of this checkout.
+test('the Fast lane line of a host file not understood says so, not that it has no record', () => {
+  expect(fastText(lane('fast\tconfig'))).toBe('not read: the host file is not understood')
+})
 
 // A fresh install sets up no lanes, and /units and the pane each said "no worktree on this machine" of both:
 // a lane with no worktree is not drawn, and with neither there is no lane line at all.
