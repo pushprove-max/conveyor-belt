@@ -197,6 +197,12 @@ test('Suite Reset: the missed past bugs of the replay under the tiles, each file
   seg('b2', 't/r.test.sh', 'keep').click();
   assert.ok(part().querySelector('.tests-reset-bug[data-sha="b2"] .chip-ok'), 'r kept: b2 stays listed, kept now');
   assert.equal(w.document.activeElement, seg('b2', 't/r.test.sh', 'keep'), 'the focus stays on the Keep switch pressed');
+  // Bug it catches too: a new replay kept the bugs listed under the older one, so e5, `not shown` now with no failing
+  // file, stayed as "Kept now" with no test files until the page reloaded (and b2, kept, too).
+  const again = { ...replay, commits: replay.commits.map((c) => (c.sha === 'e5' ? { ...c, class: 'not shown', failing: [] } : c)) };
+  next(w, data({ ...REPORT, replay: again })); await settle();
+  assert.deepEqual(Array.from(part().querySelectorAll('.tests-reset-bug')).map((b) => b.dataset.sha), ['a1b2c3d4e5f6a7', 'f6'],
+    'the new replay lists only its own missed bugs');
 });
 
 // Bug it catches: a project with fewer whole runs than the report needs gets tiles and a plan to save, or no reason.

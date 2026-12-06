@@ -128,3 +128,16 @@ test('missedOf: the bugs this draft would miss, counted from the switches, with 
   assert.deepEqual(plain(api.missedOf(rp, api.draftOf(ROWS, null, new Map()), new Set(['b2']))).bugs.map((b) => [b.sha, b.missed]),
     [['a1', true], ['b2', false], ['c3', true]]);
 });
+
+// Bug it catches: a new replay kept the bugs listed under the older one: one on a new main head with the same commit
+// results kept a bug as "Kept now" that neither the new replay nor the draft misses, and one that found no failing
+// test for a bug kept its row with no test files.
+test('shownOf: the bugs listed before count for the same replay alone', () => {
+  const rp = (head, cls) => api.resetOf({ reset: { rows: [], whole: 3, need: 3, replay: { head, plan: 'p', commits: [
+    { sha: 'b2', subject: 'fix: b', class: cls, failing: cls === 'not shown' ? [] : [{ file: 'r.test.sh', list: 'keep' }] }] } } }).replay;
+  const was = api.shownOf(null, rp('h1', 'caught by the kept set'));
+  was.shas.add('b2');
+  assert.deepEqual([...api.shownOf(was, rp('h1', 'caught by the kept set')).shas], ['b2'], 'the same replay keeps its rows');
+  assert.deepEqual([...api.shownOf(was, rp('h2', 'caught by the kept set')).shas], [], 'a replay on a new head, same results');
+  assert.deepEqual([...api.shownOf(was, rp('h1', 'not shown')).shas], [], 'a replay that found no failing test for b2');
+});

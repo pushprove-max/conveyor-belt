@@ -2850,7 +2850,7 @@ Under the tiles, the view shows the result of the replay of past bugs: "<n> of <
 plan". The count follows the switches: when you move the test file of a missed bug to Keep, the count goes down. Under
 the line, each missed bug shows its commit and subject, and its test files, each with the same switch. A bug that a
 switch makes missed shows the chip "Missed". A bug in the list stays in the list when you keep it with a switch, with
-the chip "Kept now". When no replay was run, the view shows "No replay yet" and the command `conveyor.sh tests reset replay`.
+the chip "Kept now". After a new replay, the list shows only the bugs of the new replay. When no replay was run, the view shows "No replay yet" and the command `conveyor.sh tests reset replay`.
 
 Each file has a switch with three parts: **Spine**, **Keep** and **Remove**. Without a plan file, a Spine candidate
 starts on Spine, a Release-Tier file on Keep and a file that never failed on Remove. A file that another kept test

@@ -53,14 +53,15 @@
       tag: str(r.tag) ? r.tag : null, branch: str(r.branch) ? r.branch : null, file: str(r.file) ? r.file : null, rows, plan: lists(r.plan),
       committed: id ? lists(r.committed) : null, committedId: id, replay: replayOf(r.replay) };
   }
-  // The replay of the report (`tests reset replay`'s file, as resetboard() passes it on): {commits: [{sha, subject,
+  // The replay of the report (`tests reset replay`'s file, as resetboard() passes it on): {head, plan (main's commit
+  // and the plan's blob id it ran on, null when not text: they tell one replay from the next), commits: [{sha, subject,
   // class, failing: [{file, list}]}]}; null with no replay or one of another shape.
   function replayOf(v) {
     if (!isObj(v) || !Array.isArray(v.commits)) return null;
     const commits = v.commits.filter((c) => isObj(c) && str(c.sha) && str(c.subject) && str(c.class) && Array.isArray(c.failing))
       .map((c) => ({ sha: c.sha, subject: c.subject, class: c.class,
         failing: c.failing.filter((x) => isObj(x) && str(x.file)).map((x) => ({ file: x.file, list: str(x.list) ? x.list : null })) }));
-    return { commits };
+    return { head: str(v.head) ? v.head : null, plan: str(v.plan) ? v.plan : null, commits };
   }
   // The past bugs of replay rp against draft d (draftOf()): {n (the bugs this plan would miss: each failing file of the
   // bug on Remove; a file the draft does not hold keeps its list of the replay), m (the commits replayed), bugs: [{sha,
@@ -71,6 +72,12 @@
     const bugs = rp.commits.filter((c) => c.class === 'missed' || now(c) || shown.has(c.sha))
       .map((c) => ({ sha: c.sha, subject: c.subject, files: c.failing.map((x) => x.file), missed: now(c) }));
     return { n: bugs.filter((b) => b.missed).length, m: rp.commits.length, bugs };
+  }
+  // The bugs listed before that count for replay rp: {key (rp's head, plan and commits), shas (was.shas when was, the
+  // last {key, shas}, is of the same replay; none for a new replay, which lists its own bugs alone)}.
+  function shownOf(was, rp) {
+    const key = JSON.stringify(rp);
+    return { key, shas: isObj(was) && was.key === key && was.shas instanceof Set ? was.shas : new Set() };
   }
   // The tiles of rows: [{key, label, rows, sec (the sum of their medians, null with none)}], in TILES' order.
   function tilesOf(rows) {
@@ -190,7 +197,7 @@
     [['spine', 'Spine'], ['keep', 'Keep'], ['remove', 'Remove']].forEach(([k, w]) => {
       // A file can show in the tile's list and in the list of missed bugs, once for each bug: the redraw focuses the
       // switch in the same place (near(): the list's or the bug's data-item), not the first row of the file. That place
-      // is still drawn: the tile's list stays open, and a bug once listed stays listed (missedPart(), S.rsBugs).
+      // is still drawn: the tile's list stays open, and a bug once listed stays listed for that replay (missedPart(), S.rsBugs).
       const b = button(w, `rules-tog${k === 'remove' && now === 'remove' ? ' board-danger' : ''}`, `reset-${k}`, `${w}: ${r.file}`, () => {
         S.rsPicks.set(dk(r.file), k); S.keep = { act: `reset-${k}`, file: r.file, near: near(b) }; draw();
       });
@@ -255,8 +262,8 @@
       el.append(p);
       return el;
     }
-    const shown = S.rsBugs.get(dk('bugs')) || new Set(), mo = missedOf(rep.replay, d, shown), byFile = new Map(rep.rows.map((r) => [r.file, r]));
-    S.rsBugs.set(dk('bugs'), new Set([...shown, ...mo.bugs.map((b) => b.sha)]));
+    const shown = shownOf(S.rsBugs.get(dk('bugs')), rep.replay), mo = missedOf(rep.replay, d, shown.shas), byFile = new Map(rep.rows.map((r) => [r.file, r]));
+    S.rsBugs.set(dk('bugs'), { key: shown.key, shas: new Set([...shown.shas, ...mo.bugs.map((b) => b.sha)]) });
     el.append(h('p', mo.n ? 'warn-note' : 'tests-fact', `${mo.n} of ${mo.m} past bugs would be missed by this plan`));
     if (!mo.bugs.length) return el;
     const ul = h('ul', 'tests-reset-files tests-reset-bugs');
@@ -346,6 +353,6 @@
       h = (...a) => S.ctx.h(...a);
       Object.assign(S, { rsTile: new Map(), rsPicks: new Map(), rsArm: new Map(), rsResult: new Map(), rsBugs: new Map() });
     }
-    return { resetPart, resetOf, tilesOf, draftOf, totalsOf, applyOf, unsaved, reviewWhy, armedFor, missedOf };
+    return { resetPart, resetOf, tilesOf, draftOf, totalsOf, applyOf, unsaved, reviewWhy, armedFor, missedOf, shownOf };
   });
 })();
