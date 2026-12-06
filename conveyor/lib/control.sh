@@ -1994,6 +1994,10 @@ control() { # [action [arguments]]
   case $a in hold | release | now | order | resume | adopt | start) wakeloop ;; esac
   # A resume puts back the cards a sign-in failure blocked, once each (signinback()).
   [ "$a" != resume ] || signinback
+  # The rule Skip the Test step turned on with a Spine set (test.cardSpine lists a file) is saved, not refused, with a
+  # warning: no card runs the Spine then, and spinetext() (lib/spine.sh) gives the cards no Spine text.
+  if [ "$a" = rules ] && [[ " $* " == *' testskip=on '* ]] && packget test.cardSpine x 2>/dev/null \
+    && jq -e 'arrays | length > 0' <<<"${x:-null}" >/dev/null 2>&1; then echo "warning: $SPINESKIPOFF" >&2; fi
   # With no action, the record as it now stands; an action prints its one line: a caller that needs the record reads
   # it with `control` after the action (a whole record of hundreds of held issues filled the Foreman's context).
   if [ -z "$a" ]; then printf '%s\n' "$new"; else printf '%s\n' "$said"; fi

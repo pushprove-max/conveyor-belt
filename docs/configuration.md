@@ -456,7 +456,9 @@ other rule. When a preset would turn on one of the two while the other is on, it
 refused`, and Apply leaves it as it is and applies the others. When the rule is on, the brief of a build or fix
 session says that the Test step does not run the changed tests before the card lands. [Push](cards.md#push)
 tells when tests run before a push. The Rules tab's row in Capacity sets the
-rule, as do `conveyor.sh control rules testskip=on` and `testskip=off`.
+rule, as do `conveyor.sh control rules testskip=on` and `testskip=off`. When `test.cardSpine` lists a file,
+`control rules testskip=on` turns the rule on and shows a warning: "The Spine is set, but the rule Skip the Test step
+is on: cards do not run it, and the rules for fewer tests are off".
 
 The rule **Test step** is On in a new project. Its other choice is **Off with 1 card** (`teststep=solo`). With it, a
 card has no Test step while Cards at once is one. With one card on the belt, no other card lands between the card's

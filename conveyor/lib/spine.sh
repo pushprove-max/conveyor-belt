@@ -39,6 +39,9 @@ SPINETEXT='In this project `test.cardSpine` in `.conveyor/project.json` is set: 
 # `conveyor.sh tests spine` (spineshow()) and doctor (spinedoctor()) print them.
 SPINESKIPPED='The Spine is set, but the rule Skip the Test step is on: cards do not run it, and the rules for fewer tests are off'
 SPINENOCORE='The Spine is set, but pipelineFiles names no core path: the rules for fewer tests are off'
+# The warning `control rules testskip=on` prints on stderr with a Spine set (control(), lib/control.sh): the rule is
+# saved, and spinetext() then gives the cards no Spine text.
+SPINESKIPOFF="$SPINESKIPPED"
 SPINESLOW="The Spine takes <n> s: each card's Test step runs it"
 # `conveyor.sh tests spine` (commands/tests.sh): each file of <spine json> (test.cardSpine, empty or null for none)
 # with its median run time in the record of suite runs ($SUITERUNS, lib/suiterecord.sh), the total, the state line

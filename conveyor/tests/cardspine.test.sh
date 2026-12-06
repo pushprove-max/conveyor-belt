@@ -145,6 +145,19 @@ The Spine is set, but pipelineFiles names no core path: the rules for fewer test
   out=$(loop tests spine) || fail "tests spine with an empty Spine failed: $out"
   [ "$out" = "No Spine is set: a card chooses its test files" ] || fail "tests spine with an empty Spine ([]) printed: $out"
 }
+# Bug it catches: `control rules testskip=on` with a Spine set turned the rule on with no word that no card then runs
+# the Spine and the rules for fewer tests are off (spinetext()), or refused it; or warned with no Spine set.
+t_cardspineskipwarn() {
+  local out w='warning: The Spine is set, but the rule Skip the Test step is on: cards do not run it, and the rules for fewer tests are off'
+  setup '[]'
+  out=$(loop control rules testskip=on 2>&1) || fail "control rules testskip=on with no Spine failed: $out"
+  ! grep -qF 'warning:' <<<"$out" || fail "control rules testskip=on with no Spine set warned: $out"
+  loop control rules testskip=off > /dev/null || fail "control rules testskip=off failed"
+  tune '.test.cardSpine = ["s1.test.sh"]'
+  out=$(loop control rules testskip=on 2>&1) || fail "control rules testskip=on with a Spine set was refused: $out"
+  grep -qxF "$w" <<<"$out" || fail "control rules testskip=on with a Spine set printed no warning: $out"
+  [ "$(loop control | jq -r .rules.testskip)" = true ] || fail "control rules testskip=on with a Spine set did not save the rule: $out"
+}
 # Bug it catches: `tests spine add` left a file out of test.cardSpine or pipelineFiles, took a path git does not track
 # or a file only staged, not committed, or a file that is no test file (a card would then stop at its Test step), wrote the pack on a refusal, or did not end
 # with setup pack-commit's question when --commit was not given.
