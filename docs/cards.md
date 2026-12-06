@@ -1080,6 +1080,12 @@ Sonnet. A fixed entry whose file did not change stays on the list, marked `fixed
 entry stays, marked `open` or `unsure`. An entry that a batch card holds is not checked, and the docs list is not
 checked. The check costs about $0.02 for each entry at list price. `conveyor.sh heals check stop` stops it, and a
 stopped check changes nothing on the list ([Commands](commands.md)).
+`conveyor.sh heals fix` fixes the open `cleanup` entries about a comment, a file header or doc text, with no card, in
+four steps. A small model changes the comment and doc text. Two checks with no model follow: the code of the file must
+be the same, and the project's checks must pass. A judge model then grades each change, and a larger model takes each
+entry that did not pass. The changes that passed land with no review and no Test step, and their entries leave the
+list as fixed. Each other entry stays, with the mark `fix` and its reason. The pack's `heals.fix` sets the three models
+([Self-heals fix](configuration.md#self-heals-fix)).
 Other than an entry that the check marks `fixed-unchanged`, nothing on the list needs you until a batch card is filed: you file it, or the loop files it for `harm` entries when
 the rule below is on. The Foreman's status gives the count and does not report the list as something to do.
 With the rule `rules.harmbatch` on (`conveyor.sh control rules harmbatch=on`), the loop files the parked `harm`

@@ -630,7 +630,8 @@ LINTFIX=$'# Lint findings: fix them and nothing else\nThe pack\'s lint commands 
 # merge onto main moved. Findings of the change's (a merge onto main can bring them) go to one fix session, told them
 # as above, with no run after it: 2, and card() takes the card round to a review, a last review, and back to this gate.
 # There a finding blocks the card while its change is the one that fix left (lfix, card()'s local: its cardpatch()),
-# nothing landing; a change that another session changed since gets one new fix session.
+# nothing landing; a change that another session changed since gets one new fix session. At either gate, a finding of
+# `heals fix`'s landing (LANDHEALSFIX) blocks the card with no fix session.
 # A pass of either gate (issue 2568) stands at the landing gate while lintstands() holds (the change unchanged since, on a
 # main that changed none of the card's files): no command runs and no lint line is written, the last lint line the result.
 # Each run of either gate leaves its reported findings in <worktree>.briefs/lint.found (lintfound), or none, so that
@@ -651,6 +652,9 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
   [ $rc = 1 ] || { rm -f "$o"; lintpassed "$wt" "$base" "$l"; return 0; }
   k=$(jq -s '[.[].reported[]] | length' "$o")
   t=$(jq -rs '[.[] | . as $c | .reported[] | "lint command \($c.n) (\($c.run)): \(.file):\(.line)\(if .column then ":\(.column)" else "" end): \(.text)"] | .[:50][]' "$o")
+  # `heals fix`'s landing (LANDHEALSFIX, landbranch(), lib/lane.sh) lands with no review only the text its proof and
+  # judge passed: a fix session would change that text after them, so a finding blocks it.
+  [ -z "${LANDHEALSFIX:-}" ] || { rm -f "$o"; block "$c" "$n" "$wt" "lint: $k findings in the change that heals fix proved, which no fix session may change; nothing landed"$'\n'"$t"; return 1; }
   if [ -n "$land" ]; then
     [ -z "$p" ] || [ "$p" != "$lfix" ] || { rm -f "$o"; block "$c" "$n" "$wt" "lint: $k findings left after its fix session; nothing landed"$'\n'"$t"; return 1; }
     rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing

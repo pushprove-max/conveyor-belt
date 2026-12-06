@@ -222,6 +222,11 @@ HEALSFIXEDMARK=${STATE%/*}/selfheals.fixedmark HEALSFIXEDTRY=${STATE%/*}/selfhea
 # time), HEALSCHECKLOG its runner's output.
 # shellcheck disable=SC2034 # read by lib/healscheck.sh, which commands/heals.sh sources beside this file
 HEALSCHECK=${STATE%/*}/healscheck.json HEALSCHECKLOCK=${STATE%/*}/healscheck.lock HEALSCHECKLOG=${STATE%/*}/healscheck.log
+# `conveyor.sh heals fix` (healsfix(), lib/healsfix.sh): HEALSFIX the record of the last run (with healsfix-<run
+# id>.jsonl beside it, the snapshot's selfheals.fix, pylib/snapshot/heals.py), HEALSFIXLOG its runner's output. Its
+# runner holds HEALSCHECKLOCK, so one fix or check runs at a time.
+# shellcheck disable=SC2034 # read by lib/healsfix.sh, which commands/heals.sh sources beside this file
+HEALSFIX=${STATE%/*}/healsfix.json HEALSFIXLOG=${STATE%/*}/healsfix.log
 # The one-time mark of the entries the check of 3 Dec 2026 found fixed, which the owner dropped by hand
 # (healscheck1203(), lib/healsrejudge.sh): HEALSCHECK1203 their reasons, a line {id, file, why} each; HEALSCHECK1203DONE
 # an empty file, written once the mark ran, so no later turn reads them again.

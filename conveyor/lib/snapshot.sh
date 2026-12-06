@@ -258,7 +258,10 @@
 #   that move up to harm filed) has ended: true when that card has ended, else false (healsended()); sorted, the last sort of the queued follow-ups (HEALSSORT): {time, ended, items (how many it
 #   sorted), moved (how many went to a list), failed (the judge's failure, when it failed)}, null when none ran; check,
 #   the record of the last `heals check` (HEALSCHECK, lib/healscheck.sh; one that says running whose runner has ended
-#   says failed), null when none ran. An entry the check marked, on the list or dropped, has its check in its line.
+#   says failed), null when none ran. An entry the check marked, on the list or dropped, has its check in its line;
+#   fix, the record of the last `heals fix` (HEALSFIX, lib/healsfix.sh; one that says running whose runner has ended
+#   says failed) with entries, the lines of its run's file healsfix-<run id>.jsonl, null when none ran: those two
+#   files alone. An entry a fix marked, on the list or dropped, has its fix in its line.
 # branches: the cards land-branch made that landed or closed, on any day (landed and cost.cards drop a card after
 #   today and after the 7 days; a lane left as it was still has to be told its change landed): card, issue,
 #   title, step, time. Only the newest of those that share an issue and a title, so a branch landed again is one row;

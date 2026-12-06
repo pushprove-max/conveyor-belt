@@ -1,0 +1,406 @@
+# SPDX-License-Identifier: Apache-2.0
+# `conveyor.sh heals fix [stop [<run id>]]` (docs/commands.md): the fix of the open comment and doc cleanups of the
+# self-heals list (SELFHEALS) outside a card, in the background, as `heals check` runs (lib/healscheck.sh). Its runner
+# holds the list's check lock (HEALSCHECKLOCK) for the whole run, so one fix or one check runs at a time for a project,
+# and it alone writes the run's records, HEALSFIX and HEALSFIX's healsfix-<run id>.jsonl beside it, under that lock.
+# The entries of a run (healsfixentries()): open (no batch card holds them), effect cleanup, a finding that names a file
+# git lists at main's head (fileof(), lib/areas.sh) and holds one of HEALSFIXRE, case ignored; at most HEALSFIXMAX.
+# The models are the pack's heals.fix.fixer, judge and second (second at effort medium), each one of models.allowed.
+# Step 1, fixer: one detached worktree a file at main's head, its entries in sessions of at most HEALSFIXGROUP, one
+# after the other; HEALSFIXAT files at once, each session at most HEALSFIXLIMIT seconds. A verdict line an entry:
+# FIXED, STALE or NOTCOMMENT. Step 2, no model, for each changed file: the proof that its code is unchanged
+# (healsproof(), lib/healsproof.sh), no other file changed, and the project's checks (test.checkCommand: treecheck(),
+# lib/donewhen.sh) in its worktree. Step 3, judge: one read-only session an entry of a file that passed, given the
+# finding and the file's diff, in a clean worktree at main's head; a file passes when each of its entries was FIXED
+# and graded correct. A file that fails step 2 or 3 is put back whole, and each of its entries goes to step 4.
+# Step 4, second: one session an entry, the entries of a file one after the other in its worktree; a FIXED change
+# passes step 2 again or is put back, and its entry stays open. The passed files of step 3 and of step 4 then land as
+# one commit each, on branches heals-fix/<run id>/judge and heals-fix/<run id>/second, through `conveyor.sh land-branch
+# <branch> heals-fix` (landbranch(), lib/lane.sh: its lint, no review and no Test step). After that, under the list's
+# lock, each entry of the run still open gets fix: {run, result, why}: fixed (its file landed) and stale (the second
+# model answered STALE) leave the list as fixed (healsgone(), lib/heals.sh); open stays. When a landing failed, no entry
+# of the run leaves the list (each stays open, its why the landing's reason), and the record's landing keeps the
+# reason. A stop (healsfixstop()) ends the step that runs and lands what passed so far; the other entries stay open. A failed run lands, drops and marks nothing.
+# HEALSFIX: {id, repo, sha, started, ended, state: running | done | stopped | failed, pid and pidStarted while it runs,
+# reason (failed), models: {fixer, judge, second}, steps: [{name: fixer | checks | judge | second, done, of}], usd,
+# landing: [{step: judge | second, branch, landed, sha | reason}], counts: {judgeLanded, secondLanded, staleDropped,
+# open}}. The run's file, a line an entry: {id, file, fixer, proof, judge, second (each {model, verdict or grade, why,
+# usd} or null), result, why, old, new (the changed lines of its file's change, before and after)}.
+HEALSFIXMAX=600 HEALSFIXAT=4 HEALSFIXLIMIT=1500 HEALSFIXGROUP=10 HEALSFIXRE='comment|header says|doc says|docs say|describes'
+HEALSFIXFIXER=claude-haiku-5-5 HEALSFIXJUDGE=claude-haiku-5-5 HEALSFIXSECOND=claude-opus-5-5 HEALSFIXEFFORT=medium HEALSFIXEST=0.10
+# jq, with $e the entries a session was asked about and $w the verdict words it may give, on the lines of its answer:
+# {id, v (the word, upper case), why} for each entry of $e that one line `<id> <WORD>: <sentence>` answers; an entry
+# with no line, two, or one whose sentence has no letter has none. As HEALSCHECKJQ (lib/healscheck.sh) reads: every
+# line that names an entry and a word of $w counts toward "two", malformed or not, and a question mark before the
+# sentence (`STALE ? ...`, `STALE: ? ...`, an uncertain answer) is no verdict.
+HEALSFIXJQ='[$e[].id] as $ids | [inputs | gsub("^([[:space:]`*-]|[0-9]+[.)])+"; "")
+    | capture("^(?<id>h[0-9A-Za-z-]{1,40})`?:?[[:space:]]+(?<v>[A-Za-z]+)\\b(?<rest>.*)$")
+    | .v |= ascii_upcase | select((.id | IN($ids[])) and (.v | IN($w[])))]
+  | group_by(.id) | .[] | select(length == 1) | .[0] | . as {id: $id, v: $v}
+  | .rest | capture("^[*_`]*(:|[[:space:]])[[:space:]]*:?[[:space:]]*(?<why>[^?:[:space:]].*)$")
+  | {id: $id, v: $v, why: (.why | sub("[[:space:]]+$"; ""))} | select(.why | test("[[:alpha:]]"))'
+
+healsfix() { # [stop [<run id>]]
+  case ${1:-}:$# in
+    :0) healsfixstart ;;
+    stop:1) healsfixstop ;;
+    stop:2) [[ $2 =~ ^[0-9a-f]{12}$ ]] || { echo "usage: conveyor.sh heals fix stop [<run id: 12 hex digits>]" >&2; return 2; }
+      healsfixstop "$2" ;;
+    *) echo "usage: conveyor.sh heals fix [stop [<run id>]]" >&2; return 2 ;;
+  esac
+}
+# The pack's heals.fix values in HFFIXER, HFJUDGE, HFSECOND and HFEST, each its default when unset. Refused (2), naming
+# the field and its value, when a model is not one of models.allowed's claude list (modelsallowed(), lib/control.sh):
+# each session runs `claude`, so a model of another CLI's list is refused too.
+healsfixmodels() {
+  local a k v
+  packget heals.fix.fixer HFFIXER heals.fix.judge HFJUDGE heals.fix.second HFSECOND heals.fix.estimate HFEST 2>/dev/null \
+    && modelsallowed a || { echo "conveyor: the project pack could not be read; no fix started" >&2; return 1; }
+  HFFIXER=${HFFIXER:-$HEALSFIXFIXER} HFJUDGE=${HFJUDGE:-$HEALSFIXJUDGE} HFSECOND=${HFSECOND:-$HEALSFIXSECOND} HFEST=${HFEST:-$HEALSFIXEST}
+  for k in fixer judge second; do
+    v=HF${k^^}; v=${!v}
+    jq -e --arg m "$v" '.claude | arrays | index($m) != null' <<<"$a" > /dev/null 2>&1 \
+      || { echo "conveyor: heals.fix.$k is $v, which is not in the pack's models.allowed.claude; no fix started" >&2; return 2; }
+  done
+}
+# The entries of a run against main's commit <sha>, a line each: {id, file, finding}.
+healsfixentries() { # <sha>
+  { cat "$SELFHEALS" 2>/dev/null || :; } | jq -c --argjson m "$(areamap)" --arg re "$HEALSFIXRE" \
+    --rawfile files <(git -C "$MAIN" ls-tree -r --name-only "$1") "$AREAJQ$HEALSONE"'($files | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $f
+    | select(type == "object" and .batched == null and (.id | type) == "string" and .effect == "cleanup" and (.finding | type) == "string")
+    | select(.finding | test($re; "i")) | (.finding | fileof($m; "")) as $p | select($p != null and $f[$p] == true)
+    | {id, file: $p, finding: (.finding | one)}'
+}
+# Why a start is refused while the lock is held: the running fix (its record says running and its runner is alive), else a check.
+healsfixbusy() {
+  local r s
+  if r=$(jq -ce 'objects | select(.state == "running")' "$HEALSFIX" 2>/dev/null) && p_alive "$(jq -r '.pid // 0' <<<"$r")" "$(jq -r '.pidStarted | strings' <<<"$r")"; then
+    echo "conveyor: a self-heals fix is running, started $(jq -r '.started // "at a time not on record"' <<<"$r"); no fix started" >&2
+  else
+    s=$(jq -r '.started | strings' "$HEALSCHECK" 2>/dev/null)
+    echo "conveyor: a self-heals check is running, started ${s:-at a time not on record}; no fix started" >&2
+  fi
+}
+# `heals fix`: the models, the lock, the entries and the record, then the runner in the background, holding the lock.
+healsfixstart() {
+  local fd sha w n id r i rc
+  healsfixmodels || return
+  mkdir -p "${HEALSFIX%/*}" && { exec {fd}>>"$HEALSCHECKLOCK"; } 2>/dev/null \
+    || { echo "conveyor: the lock of the self-heals list's check could not be opened; no fix started" >&2; return 1; }
+  flock -n "$fd" || { healsfixbusy; exec {fd}>&-; return 2; }
+  rc=1
+  if ! sha=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null); then echo "conveyor: $BRANCH has no commit to fix against; no fix started" >&2
+  elif ! w=$(mktemp -d) || ! healsfixentries "$sha" > "$w/entries"; then echo "conveyor: the self-heals list could not be read; no fix started" >&2
+  elif n=$(($(wc -l < "$w/entries"))) && [ "$n" -gt "$HEALSFIXMAX" ]; then rc=2; echo "conveyor: $n comment or doc entries are open, over the $HEALSFIXMAX a run takes; no fix started" >&2
+  elif [ "$n" = 0 ]; then rc=0; echo "conveyor: no comment or doc entry is open; no fix started"
+  else
+    id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
+    r=$(jq -cn --arg id "$id" --arg repo "$REPO" --arg sha "$sha" --arg t "$(clock)" --argjson n "$n" --arg f "$HFFIXER" --arg j "$HFJUDGE" --arg s "$HFSECOND" \
+      '{id: $id, repo: $repo, sha: $sha, started: $t, ended: null, state: "running", pid: null, models: {fixer: $f, judge: $j, second: $s},
+        steps: [{name: "fixer", done: 0, of: $n}, {name: "checks", done: 0, of: 0}, {name: "judge", done: 0, of: 0}, {name: "second", done: 0, of: 0}],
+        usd: 0, landing: [], counts: {judgeLanded: 0, secondLanded: 0, staleDropped: 0, open: 0}}') && taput "$HEALSFIX" "$r" && : > "${HEALSFIX%.json}-$id.jsonl" \
+      || { rm -rf "$w"; exec {fd}>&-; echo "conveyor: the record of the self-heals fix could not be written; no fix started" >&2; return 1; }
+    HFLOCK=$fd
+    # The runner holds no descriptor of this process's but the lock: the Board's ssh ends with this process, not with it.
+    ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; healsfixrun "$w" "$r" ) > "$HEALSFIXLOG" 2>&1 < /dev/null 8>&- &
+    exec {fd}>&-
+    for ((i = 0; i < 100; i++)); do jq -e '.pid != null or .state != "running"' "$HEALSFIX" > /dev/null 2>&1 && break; sleep 0.1; done
+    echo "conveyor: started fix $id of $n comment and doc entries of the self-heals list on $BRANCH ${sha:0:12}, at most \$$(jq -n --argjson n "$n" --argjson e "$HFEST" '$n * $e * 100 | round / 100')"
+    return 0
+  fi
+  rm -rf "${w:-/nonexistent}"; exec {fd}>&-; return $rc
+}
+# `heals fix stop [<run id>]`: TERM to the runner, then a wait (up to 900 s: it lands what passed) for its lock. None
+# running, or with <run id> another run running: refused (exit 2).
+healsfixstop() { # [<run id>]
+  local r p fd
+  r=$(jq -ce 'objects' "$HEALSFIX" 2>/dev/null) && [ "$(jq -r .state <<<"$r")" = running ] && p=$(jq -er '.pid | numbers' <<<"$r") \
+    && p_alive "$p" "$(jq -r '.pidStarted | strings' <<<"$r")" || { echo "conveyor: no self-heals fix is running; nothing stopped" >&2; return 2; }
+  [ -z "${1:-}" ] || [ "$(jq -r '.id | strings' <<<"$r")" = "$1" ] \
+    || { echo "conveyor: the self-heals fix that runs is $(jq -r '.id | strings' <<<"$r"), not $1; nothing stopped" >&2; return 2; }
+  kill -TERM "$p" 2>/dev/null
+  { exec {fd}>>"$HEALSCHECKLOCK"; } 2>/dev/null && flock -w 900 "$fd" || { echo "conveyor: the self-heals fix did not end within 900 s of its stop" >&2; return 1; }
+  exec {fd}>&-
+  echo "conveyor: the self-heals fix started $(jq -r .started <<<"$r") is $(jq -r .state "$HEALSFIX" 2>/dev/null)"
+}
+# land-branch's check of `heals-fix` (commands/land-branch.sh): the branch is one the running fix made.
+healsfixlandok() { # <branch>
+  [[ $1 =~ ^heals-fix/([0-9a-f]{12})/(judge|second)$ ]] && jq -e --arg id "${BASH_REMATCH[1]}" '.id == $id and .state == "running"' "$HEALSFIX" > /dev/null 2>&1 \
+    || { echo "conveyor: land-branch $1 heals-fix: only the running self-heals fix lands its own branch so; nothing landed" >&2; return 2; }
+}
+# The record (HFREC) changed by jq <args> and written.
+healsfixset() { local r; r=$(jq -c "$@" <<<"$HFREC") && taput "$HEALSFIX" "$r" && HFREC=$r; } # [jq options] <filter>
+# The run, in the background (healsfixstart()), in folder <w>: its steps, its landing, its marks and its records' end.
+healsfixrun() { # <w> <the record>
+  local w=$1 rc=0 s me sha id
+  HFSTOP='' HFWHY='' HFREC=$2 sha=$(jq -r .sha <<<"$2") id=$(jq -r .id <<<"$2")
+  trap 'HFSTOP=1' TERM
+  me=$BASHPID
+  healsfixset --argjson p "$me" --arg s "$(p_started "$me")" '.pid = $p | .pidStarted = $s' || { rm -rf "$w"; return 1; }
+  HFACCT=$(ctlacct "$(ctl 2>/dev/null)"); claudedyn
+  # judgeok made empty first: a stop before step 3 leaves no file passed, and the steps after read it.
+  mkdir -p "$w/j" && : > "$w/judgeok" && jq -r .file "$w/entries" | awk '!s[$0]++' > "$w/files" && git -C "$MAIN" worktree add -q --detach "$w/clean" "$sha" > /dev/null 2>&1 \
+    || { HFWHY="the worktrees of the run could not be made"; rc=1; }
+  [ $rc != 0 ] || healsfixstep1 || rc=$?
+  [ $rc != 0 ] || healsfixstep3 || rc=$?
+  [ $rc != 0 ] || healsfixstep4 || rc=$?
+  trap '' TERM # from here the landing and the marks are made whole
+  [ $rc = 1 ] || healsfixland || rc=1
+  [ $rc = 1 ] || healsfixmark || rc=1
+  case $rc in 0) s='done' ;; 2) s=stopped ;; *) s=failed ;; esac
+  healsfixset --arg s "$s" --arg t "$(clock)" --arg why "$HFWHY" '.state = $s | .ended = $t | del(.pid, .pidStarted)
+    | if $s == "failed" then .reason = (if $why == "" then "the fix could not be finished" else $why[0:600] end) else . end'
+  for s in "$w"/wt.* "$w/clean"; do [ ! -d "$s" ] || git -C "$MAIN" worktree remove --force "$s" 2>/dev/null; done
+  git -C "$MAIN" worktree prune 2>/dev/null; rm -rf "$w"
+}
+# <function> run for each <arg>, HEALSFIXAT at once, in the background, the record's step <name> counted after each
+# ends. A stop ends those that run. Returns 2 when stopped.
+healsfixpool() { # <name> <function> <arg>...
+  local name=$1 f=$2 a p
+  shift 2
+  for a in "$@"; do
+    while [ -z "$HFSTOP" ] && jobs -pr > "$w/jobs" && [ "$(wc -l < "$w/jobs")" -ge "$HEALSFIXAT" ]; do wait -n 2>/dev/null; healsfixcount "$name"; done
+    [ -z "$HFSTOP" ] || break
+    "$f" "$a" &
+  done
+  while [ -z "$HFSTOP" ] && jobs -pr > "$w/jobs" && [ -s "$w/jobs" ]; do wait -n 2>/dev/null; healsfixcount "$name"; done
+  if [ -n "$HFSTOP" ]; then
+    jobs -pr > "$w/jobs"; p=$(paste -sd' ' "$w/jobs")
+    # shellcheck disable=SC2086 # the pids, a word each
+    [ -z "$p" ] || { kill -TERM $p 2>/dev/null; wait $p 2>/dev/null; }
+  fi
+  wait; healsfixcount "$name"
+  [ -z "$HFSTOP" ] || return 2
+}
+# The record's step <name> done (the entries of the jobs that ended: a line each in their <name>.*.done files, so a
+# step counts entries as its of does), step checks' done and of (the files a fixer changed: checks.*.of), and the
+# dollars so far.
+healsfixcount() { # <name>
+  local d u c o
+  d=$(cat "$w/j/$1".*.done 2>/dev/null | wc -l) c=$(find "$w/j" -maxdepth 1 -name "checks.*.done" | wc -l) o=$(find "$w/j" -maxdepth 1 -name "checks.*.of" | wc -l)
+  u=$(cat "$w"/j/*.s 2>/dev/null | jq -s 'if any(.[]; .usd == null) then null else (map(.usd) | add // 0) * 10000 | round / 10000 end')
+  healsfixset --arg s "$1" --argjson d "$d" --argjson c "$c" --argjson o "$o" --argjson u "${u:-null}" \
+    '(.steps[] | select(.name == $s)).done = $d | (.steps[] | select(.name == "checks")) |= (.done = $c | .of = $o) | .usd = $u' || :
+}
+# The index (from 0) of <file> in the run's files.
+healsfixk() { awk -v f="$1" '$0 == f { print NR - 1; exit }' "$w/files"; } # <file>
+# A worktree <wt> back at main's commit, with nothing staged or added.
+healsfixreset() { git -C "$1" reset -q --hard "$sha" && git -C "$1" clean -fdq; } # <wt>
+# Step 2 on <worktree>'s change of <file> (its text before: <before>), against its index: no other file changed, the
+# proof (healsproof()) and the project's checks (treecheck()). Prints why when it fails.
+healsfixproof() { # <worktree> <file> <before>
+  local o out
+  o=$({ git -C "$1" diff --name-only; git -C "$1" ls-files -o --exclude-standard; } | grep -vxF -- "$2" | paste -sd' ' -)
+  [ -z "$o" ] || { echo "the session changed other files too: $o"; return 1; }
+  healsproof "$2" "$3" "$1/$2" || return 1
+  out=$(treecheck "$1" {HFLOCK}>&-) || { echo "the project's checks failed: $(head -c 300 <<<"$out" | tr '\n' ' ')"; return 1; }
+}
+# Steps 1 and 2 of file <k>, a job of healsfixpool(): its worktree, its fixer sessions one after the other (verdicts in
+# fixer.<k>.v), then step 2 of its change (checks.<k>.r: {file, pass, why}), a fail put back.
+healsfixfile() { # <k>
+  local k=$1 f wt b n g o why p=false
+  trap 'kill -TERM "${HFCALL:-0}" 2>/dev/null; exit 143' TERM
+  f=$(sed -n "$((k + 1))p" "$w/files") wt=$w/wt.$k b=$w/j/k$k
+  git -C "$MAIN" worktree add -q --detach "$wt" "$sha" > /dev/null 2>&1 && git -C "$MAIN" show "$sha:$f" > "$b.orig" \
+    && jq -c --arg f "$f" 'select(.file == $f)' "$w/entries" > "$b.in" || { jq -r --arg f "$f" 'select(.file == $f) | .id' "$w/entries" > "$w/j/fixer.$k.done"; exit 1; }
+  n=$(($(wc -l < "$b.in")))
+  for ((g = 0; g * HEALSFIXGROUP < n; g++)); do
+    o=$b.f$g
+    sed -n "$((g * HEALSFIXGROUP + 1)),$(((g + 1) * HEALSFIXGROUP))p" "$b.in" > "$o.in" && healsfixprompt fixer "$f" "$o.in" > "$o.ask" || continue
+    ! healsfixcall fixer "$HFFIXER" '' "$wt" Read,Grep,Glob,Edit acceptEdits "$o" "$w/j/fixer.$k" || healsfixread "$o" "$w/j/fixer.$k.v" FIXED STALE NOTCOMMENT
+  done
+  jq -r .id "$b.in" > "$w/j/fixer.$k.done"
+  git -C "$wt" diff --quiet && [ -z "$(git -C "$wt" ls-files -o --exclude-standard)" ] && exit 0 # no change: nothing to check
+  : > "$w/j/checks.$k.of"; git -C "$wt" diff -- "$f" > "$b.diff1"
+  if why=$(healsfixproof "$wt" "$f" "$b.orig"); then p=true; else healsfixreset "$wt"; fi
+  jq -cn --arg f "$f" --argjson p "$p" --arg why "$why" '{file: $f, pass: $p, why: (if $p then null else $why end)}' > "$w/j/checks.$k.r"
+  : > "$w/j/checks.$k.done"
+}
+# Step 1 (and its step 2): a job a file.
+# shellcheck disable=SC2046 # the indexes, a word each
+healsfixstep1() { healsfixpool fixer healsfixfile $(seq 0 $(($(wc -l < "$w/files") - 1))); }
+# Step 3: a judge session an entry of each file whose change passed step 2 and whose entries the fixer all called
+# FIXED; the files whose entries it all graded correct are staged in their worktrees and named in <w>/judgeok, the
+# others put back. Returns 2 when stopped (judgeok holds the files it found passed by then).
+healsfixstep3() {
+  local ids f rc=0
+  ids=$(jq -rn --slurpfile e "$w/entries" --slurpfile v <(cat "$w"/j/fixer.*.v 2>/dev/null) --slurpfile c <(cat "$w"/j/checks.*.r 2>/dev/null) \
+    '[$c[] | select(.pass) | .file] as $ok | $e[] | select(.file | IN($ok[])) | .file as $f
+      | select(all($e[] | select(.file == $f); .id as $i | any($v[]; .id == $i and .v == "FIXED"))) | .id') || { HFWHY="the fixer's verdicts could not be read"; return 1; }
+  : > "$w/judgeok"
+  # shellcheck disable=SC2086 # the ids, a word each
+  [ -z "$ids" ] || { healsfixset --argjson n "$(wc -w <<<"$ids")" '(.steps[] | select(.name == "judge")).of = $n' && healsfixpool judge healsfixjudge $ids; rc=$?; }
+  jq -rn --slurpfile e "$w/entries" --slurpfile g <(cat "$w"/j/judge.*.v 2>/dev/null) --arg ids "$ids" \
+    '($ids | split("\n") | map(select(. != ""))) as $a | [$e[] | select(.id | IN($a[])) | .file] | unique[] as $f
+      | select(all($e[] | select(.file == $f); .id as $i | any($g[]; .id == $i and .v == "CORRECT"))) | $f' > "$w/judgeok" || { HFWHY="the judge's grades could not be read"; return 1; }
+  while IFS= read -r f; do
+    if grep -qxF -- "$f" "$w/judgeok"; then git -C "$w/wt.$(healsfixk "$f")" add -- "$f"; else healsfixreset "$w/wt.$(healsfixk "$f")"; fi || { HFWHY="the worktree of $f could not be set"; return 1; }
+  done < <(jq -rn --slurpfile e "$w/entries" --arg ids "$ids" '($ids | split("\n")) as $a | [$e[] | select(.id | IN($a[])) | .file] | unique[]')
+  return $rc
+}
+# The judge of entry <id>, a job of healsfixpool(): read-only in the clean worktree, its grade in judge.<id>.v.
+healsfixjudge() { # <id>
+  local o=$w/j/judge.$1 f
+  trap 'kill -TERM "${HFCALL:-0}" 2>/dev/null; exit 143' TERM
+  jq -c --arg i "$1" 'select(.id == $i)' "$w/entries" > "$o.in" && f=$(jq -r .file "$o.in") \
+    && healsfixprompt judge "$f" "$o.in" "$w/j/k$(healsfixk "$f").diff1" > "$o.ask" \
+    && healsfixcall judge "$HFJUDGE" '' "$w/clean" Read,Grep,Glob default "$o" "$o" && healsfixread "$o" "$o.v" CORRECT PARTIAL FALSE NEEDLESS MISSED
+  echo "$1" > "$o.done"
+}
+# Step 4: each entry whose file is not in judgeok, a job a file (healsfixsecond()). Returns 2 when stopped.
+healsfixstep4() {
+  local ks
+  ks=$(jq -rn --slurpfile e "$w/entries" --rawfile ok "$w/judgeok" '($ok | split("\n")) as $o | [$e[] | select(.file | IN($o[]) | not)] | length') || return 1
+  [ "$ks" != 0 ] || return 0
+  healsfixset --argjson n "$ks" '(.steps[] | select(.name == "second")).of = $n' || return 1
+  # shellcheck disable=SC2046 # the indexes, a word each
+  healsfixpool second healsfixsecond $(jq -r .file "$w/entries" | awk '!s[$0]++' | grep -vxF -f "$w/judgeok" | while IFS= read -r f; do healsfixk "$f"; done)
+}
+# The second model's sessions of file <k>, a job of healsfixpool(): one an entry, one after the other in the file's
+# worktree. A FIXED change that passes step 2 again is staged; any other change is put back to what is staged. Each
+# entry's verdict in second.<id>.v, and its step 2 in second.<id>.r: {id, pass, why}.
+healsfixsecond() { # <k>
+  local k=$1 f wt i o v p why
+  trap 'kill -TERM "${HFCALL:-0}" 2>/dev/null; exit 143' TERM
+  f=$(sed -n "$((k + 1))p" "$w/files") wt=$w/wt.$k
+  { [ -d "$wt" ] || git -C "$MAIN" worktree add -q --detach "$wt" "$sha" > /dev/null 2>&1; } && healsfixreset "$wt" || exit 1
+  for i in $(jq -r --arg f "$f" 'select(.file == $f) | .id' "$w/entries"); do
+    o=$w/j/second.$i p=false why=''
+    jq -c --arg i "$i" 'select(.id == $i)' "$w/entries" > "$o.in" && cp "$wt/$f" "$o.before" && healsfixprompt second "$f" "$o.in" > "$o.ask" \
+      && healsfixcall second "$HFSECOND" "$HEALSFIXEFFORT" "$wt" Read,Grep,Glob,Edit acceptEdits "$o" "$w/j/second.$k" && healsfixread "$o" "$o.v" FIXED STALE NOTCOMMENT
+    v=$(jq -r .v "$o.v" 2>/dev/null)
+    if [ "$v" = FIXED ]; then
+      if git -C "$wt" diff --quiet && [ -z "$(git -C "$wt" ls-files -o --exclude-standard)" ]; then why='the second model called it fixed but changed nothing'
+      elif why=$(healsfixproof "$wt" "$f" "$o.before"); then p=true; git -C "$wt" add -- "$f" || p=false; fi
+    fi
+    $p || { git -C "$wt" checkout-index -a -f && git -C "$wt" clean -fdq; } || exit 1
+    jq -cn --arg i "$i" --argjson p "$p" --arg why "$why" '{id: $i, pass: $p, why: (if $why == "" then null else $why end)}' > "$o.r"
+    echo "$i" > "$o.done"
+  done
+}
+# One session, in <worktree>, its prompt <out>.ask, its answer <out>.out, its errors <out>.err, its line {step, model,
+# ids, usd} added to <out>'s job file <job>.s. A TERM to the job ends it (the job's trap). Fails with no answer.
+healsfixcall() { # <step> <model> <effort, or ''> <worktree> <tools> <permission mode> <out> <job>
+  local o=$7 u e=()
+  [ -z "$3" ] || e=(--effort "$3")
+  ( exec < "$o.ask" > "$o.out" 2> "$o.err" {HFLOCK}>&-
+    d=$(acctenv "$HFACCT") || { echo "$d" >&2; exit 1; }
+    cd "$4" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$HEALSFIXLIMIT" claude -p --model "$2" "${e[@]}" --permission-mode "$6" \
+      --tools "$5" --setting-sources "" --strict-mcp-config --no-session-persistence --output-format json "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}"
+    exit 1 ) & HFCALL=$!
+  wait "$HFCALL"; HFCALL=''
+  u=null; ! jq -e 'objects | .usage | objects' "$o.out" > /dev/null 2>&1 \
+    || u=$(jq -cRn --arg m "$2" --arg e "" --argjson s 0 "$SESSIONREAD" "$o.out" | tail -n 1 | jq -c --arg t "$(clock)" '{step: "judge", model, usage, stats, time: $t}' | jq -s . | stepsusd)
+  jq -cn --arg s "$1" --arg m "$2" --slurpfile i "$o.in" --argjson u "${u:-null}" '{step: $s, model: $m, ids: [$i[].id], usd: $u}' >> "$8.s"
+  jq -e 'objects | .is_error != true and (.result | type) == "string"' "$o.out" > /dev/null 2>&1
+}
+# The verdicts of session <out> (its entries <out>.in), words <word>..., added to <file>.
+healsfixread() { # <out> <file> <word>...
+  jq -r .result "$1.out" 2>/dev/null | jq -cRn --slurpfile e "$1.in" --argjson w "$(jq -cn '$ARGS.positional' --args "${@:3}")" "$HEALSFIXJQ" >> "$2"
+}
+# The files of step <step> to land: judge, those of judgeok; second, those with an entry whose change passed.
+healsfixfiles() { # <step>
+  if [ "$1" = judge ]; then cat "$w/judgeok"
+  else cat "$w"/j/second.*.r 2>/dev/null | jq -r 'select(.pass) | .id' | while IFS= read -r i; do jq -r --arg i "$i" 'select(.id == $i) | .file' "$w/entries"; done | awk '!s[$0]++'; fi
+}
+# Branch heals-fix/<run id>/<step>: one commit on main's commit of the text its files have staged in their worktrees.
+healsfixcommit() { # <step> <files>
+  local idx=$w/j/$1.index f l t c m
+  m="Self-heals fix $id: comment and doc text $([ "$1" = judge ] && echo 'the judge passed' || echo 'the second model fixed')"
+  GIT_INDEX_FILE=$idx git -C "$MAIN" read-tree "$sha" || return 1
+  while IFS= read -r f; do
+    l=$(git -C "$w/wt.$(healsfixk "$f")" ls-files -s -- "$f") && [ -n "$l" ] || return 1
+    GIT_INDEX_FILE=$idx git -C "$MAIN" update-index --cacheinfo "$(awk '{ print $1 "," $2 }' <<<"$l"),$f" || return 1
+  done <<<"$2"
+  t=$(GIT_INDEX_FILE=$idx git -C "$MAIN" write-tree) && c=$(git -C "$MAIN" commit-tree "$t" -p "$sha" -m "$m") && git -C "$MAIN" update-ref "refs/heads/heals-fix/$id/$1" "$c"
+}
+# The landing: the commit of each step with passed files, landed by `conveyor.sh land-branch <branch> heals-fix`
+# (landbranch(), lib/lane.sh), its branch removed after. The record's landing gets {step, branch, landed, sha | reason}.
+healsfixland() {
+  local s files br out rc l
+  for s in judge second; do
+    files=$(healsfixfiles "$s") && [ -n "$files" ] || continue
+    br=heals-fix/$id/$s
+    if healsfixcommit "$s" "$files"; then
+      out=$(cd "$MAIN" && CONVEYOR_MAIN=$MAIN bash "$HERE/conveyor.sh" land-branch "$br" heals-fix 2>&1 < /dev/null {HFLOCK}>&-); rc=$?
+      printf '%s\n' "$out" > "$w/j/land.$s.out"
+    else rc=1 out="conveyor: the commit of the passed files could not be made"; fi
+    git -C "$MAIN" update-ref -d "refs/heads/$br" 2>/dev/null
+    if [ $rc = 0 ] && l=$(sed -n 's/^conveyor: card [^ ]*, branch [^ ]*: landed \([0-9a-f]\{7,\}\).*/\1/p' <<<"$out") && [ -n "$l" ]; then
+      healsfixset --arg s "$s" --arg b "$br" --arg l "$l" '.landing += [{step: $s, branch: $b, landed: true, sha: $l}]'
+    else
+      l=$(grep '^conveyor: ' <<<"$out" | tail -n 1); l=${l#conveyor: }
+      healsfixset --arg s "$s" --arg b "$br" --arg r "${l:-land-branch ended with exit $rc}" '.landing += [{step: $s, branch: $b, landed: false, reason: $r[0:600]}]'
+    fi || return 1
+  done
+}
+# The run's file: a line an entry (the header's form, with step: judge | second | null, the step whose commit holds
+# its change), in <w>/result.
+healsfixresult() {
+  local f k d
+  d=$(while IFS= read -r f; do k=$(healsfixk "$f")
+    jq -cn --arg f "$f" --rawfile a <(cat "$w/j/k$k.diff1" 2>/dev/null) --rawfile b <(git -C "$w/wt.$k" diff --cached -U0 -- "$f" 2>/dev/null) '{key: $f, value: {d1: $a, d2: $b}}'
+  done < "$w/files" | jq -cs from_entries) || return 1
+  jq -cn --slurpfile e "$w/entries" --slurpfile v1 <(cat "$w"/j/fixer.*.v 2>/dev/null) --slurpfile c <(cat "$w"/j/checks.*.r 2>/dev/null) \
+    --slurpfile g <(cat "$w"/j/judge.*.v 2>/dev/null) --slurpfile v2 <(cat "$w"/j/second.*.v 2>/dev/null) --slurpfile r2 <(cat "$w"/j/second.*.r 2>/dev/null) \
+    --slurpfile s <(cat "$w"/j/*.s 2>/dev/null) --rawfile ok "$w/judgeok" --argjson d "$d" --argjson x "$HFREC" '
+    def lines($t; $c): $t | split("\n") | map(select(startswith($c) and (startswith($c + $c + $c) | not)) | .[1:]);
+    ($x.landing | map({key: .step, value: .}) | from_entries) as $L | ($ok | split("\n") | map(select(. != ""))) as $ok
+    | $e[] | . as $n | .file as $f
+    | def one($a): first($a[] | select(.id == $n.id)) // null; def usd($st): first(($s[] | select(.step == $st and (.ids | index($n.id))) | .usd), null);
+      one($v1) as $a | one($g) as $j | one($v2) as $b | one($r2) as $r | (first($c[] | select(.file == $f)) // null) as $k
+    | (if ($f | IN($ok[])) then "judge" elif $r.pass == true then "second" else null end) as $st | ($L[$st // ""] // null) as $l
+    | (if $st != null and $l.landed == true then {result: "fixed", why: ((if $st == "judge" then "the judge graded the change correct" else "the second model fixed it, and its change passed the checks" end) + "; landed in \($l.sha)")}
+       elif $st != null then {result: "open", why: "the landing failed: \($l.reason // "it did not run")"}
+       elif $b.v == "STALE" then {result: "stale", why: $b.why} elif $b.v == "NOTCOMMENT" then {result: "open", why: $b.why}
+       elif $b.v == "FIXED" then {result: "open", why: ($r.why // "its change failed the checks")}
+       elif $r != null then {result: "open", why: "the second model gave no verdict"}
+       else {result: "open", why: "the run was stopped before the second model took it"} end) as $r0
+    | (first($x.landing[] | select(.landed != true)) // null) as $F
+    | (if $F != null and ($r0.result | IN("fixed", "stale"))
+       then {result: "open", why: "\($r0.why); not dropped, as the landing of the \($F.step) commit failed: \($F.reason // "no reason on record")"} else $r0 end) as $res
+    | (if $st == "judge" or ($d[$f].d2 // "") == "" then $d[$f].d1 // "" else $d[$f].d2 end) as $t
+    | {id, file: $f, fixer: (if $a == null and usd("fixer") == null then null else {model: $x.models.fixer, verdict: $a.v, why: $a.why, usd: usd("fixer")} end),
+       proof: (if $k == null then null else {pass: $k.pass, why: $k.why} end),
+       judge: (if $j == null and usd("judge") == null then null else {model: $x.models.judge, grade: (($j.v | strings | ascii_downcase) // null), why: $j.why, usd: usd("judge")} end),
+       second: (if $r == null then null else {model: $x.models.second, verdict: $b.v, why: $b.why, proof: {pass: $r.pass, why: $r.why}, usd: usd("second")} end),
+       step: $st} + $res + {old: lines($t; "-"), new: lines($t; "+")}' > "$w/result" \
+    && [ "$(wc -l < "$w/result")" = "$(wc -l < "$w/entries")" ] # a line for each entry, or the marks would leave one out
+}
+# The run's file written, then under the list's lock each entry still open gets fix {run, result, why}, and those
+# fixed or stale leave the list as fixed (healsgone()); the record's counts are of the run's file.
+healsfixmark() {
+  local c
+  healsfixresult && jq -c 'del(.step)' "$w/result" > "${HEALSFIX%.json}-$id.jsonl" || { HFWHY="the run's file could not be written"; return 1; }
+  ( exec 9>>"$SELFHEALS.lock" && flock -w 30 9 || exit 1
+    [ -e "$SELFHEALS" ] || exit 0
+    jq -c --slurpfile r "$w/result" --arg run "$id" '(reduce $r[] as $e ({}; .[$e.id] = $e)) as $m
+      | if type == "object" and .batched == null and (.id | type) == "string" and $m[.id] != null then .fix = {run: $run, result: $m[.id].result, why: $m[.id].why} else . end' \
+      "$SELFHEALS" > "$SELFHEALS.new" && mv -f "$SELFHEALS.new" "$SELFHEALS" || { rm -f "$SELFHEALS.new"; exit 1; }
+    c=$(jq -cs --arg run "$id" '[.[] | objects | select(.batched == null and .fix.run == $run and (.fix.result | IN("fixed", "stale"))) | .id]' "$SELFHEALS") || exit 1
+    [ "$c" = '[]' ] || healsgone "$c" fixed ) || { HFWHY="the self-heals list could not be written"; return 1; }
+  # Landed: the entries of a commit that landed, kept open too when the other commit's landing failed (no entry dropped).
+  c=$(jq -cs --argjson x "$HFREC" '[$x.landing[] | select(.landed == true) | .step] as $l | map(. + {landed: (.step != null and (.step | IN($l[])))})
+    | {judgeLanded: map(select(.landed and .step == "judge")) | length, secondLanded: map(select(.landed and .step == "second")) | length,
+    staleDropped: map(select(.result == "stale")) | length, open: map(select(.result == "open" and (.landed | not))) | length}' "$w/result") && healsfixset --argjson c "$c" '.counts = $c'
+}
+# What a session is told: the entries (or the one entry, and the change) follow it.
+healsfixprompt() { # <fixer | judge | second> <file> <entries> [<the change's diff>: judge]
+  case $1 in
+    fixer | second) printf '%s\n' "Each entry at the end of this message is an open finding of this project's self-heals list about the comment, file
+header or doc text of the file $2. This folder is a worktree of the main branch. Fix each entry in $2 by a change of
+comment or doc text alone: never change code, a string, a here-document or a #! first line, and change no other file.
+Find each place by the text the finding quotes, not only by its line number: the file may have moved on since." \
+      'Then answer with exactly one line for each entry, and no other line: `<id> FIXED: <one sentence>` when your change
+fixes it, `<id> STALE: <one sentence>` when the file no longer has the problem, or `<id> NOTCOMMENT: <one sentence>`
+when its fix needs a change of code, not of comment or doc text.' '' '# The entries' ;;
+    judge) printf '%s\n' "The entry at the end of this message is a finding of this project's self-heals list about the comment or doc text
+of the file $2, and the change after it claims to fix it. This folder is main as it was before the change. Grade the
+change for this entry alone. Read only: run nothing and change nothing." \
+      'Answer with exactly one line: `<id> <grade>: <one sentence>`, with grade correct (it fixes the finding and each
+statement it adds is true), partial (it fixes a part), false (a statement it adds is false), needless (the finding
+did not hold, or no change was needed) or missed (it does not fix the finding).' '' '# The entry' ;;
+  esac
+  jq -r '"\(.id): \(.finding)"' "$3"
+  [ -z "${4:-}" ] || { printf '\n%s\n' '# The change'; cat "$4"; }
+}
