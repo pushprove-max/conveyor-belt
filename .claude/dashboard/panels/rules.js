@@ -11,7 +11,7 @@
 // what a release takes when its press names no mode; "needs a newer Conveyor" for a record without it), Release suite runs on (the record's suiteMachine: This machine, a Namespace Devbox or a Linux
 // box over ssh, with Check the box; parts/rules-suite.js), Stop a card's tests at the first failure (the record's rules.failfast: On or Off; parts/rules-suite.js), Run tests in the Test step only (the
 // record's rules.teststeponly: On or Off; parts/rules-suite.js), Run the Test step (the record's rules.testskip: On is testskip off, Off is testskip on;
-// parts/rules-suite.js), Mutation checks (the record's rules.mutwhen and, when not Off, rules.mutmin; no row for a record without them; parts/rules-suite.js), Reserved cores (shown, not set here: the
+// parts/rules-suite.js), Card Spine (the pack's test.cardSpine, from the Tests part; parts/rules-spine.js), Mutation checks (the record's rules.mutwhen and, when not Off, rules.mutmin; no row for a record without them; parts/rules-suite.js), Reserved cores (shown, not set here: the
 // machine's reserveCores, the cores it keeps and the test slots left, or why the machine cannot keep cores; with "Test limits are on the Tests page.", #520), Build issues (P0, P1, P2, P3,
 // Follow-ups), Never build (the labels, each removable, and a field to add one, with the area labels of the open issues to pick from), Your new issues start in and Collaborators' issues start in (Queue
 // or Held), Outside issues (Held), Wait for the issues it depends on (On or Off; drawn disabled, "needs a newer engine", for a project whose control record has no depGuard), Split large issues (Off,
@@ -94,7 +94,7 @@
     ['models', 'Models & AI', 'Three roles work on each card: Builder, Reviewer and Judge.', [['reviews', 'Reviews', 'reviewsmax', 'reviewsmin', 'minorstop', 'reviewstops'], ['seats', 'Card seats', 'builder', 'reviewer', 'judge', 'judge-always'],
       ['routing', 'Automatic model routing', 'pick'], ['accounts', 'Accounts & code search', 'account', 'review-account', 'serena']]],
     ['belt', 'Belt & lanes', 'How many cards run at the same time, and on which cores.', [['concurrency', 'Belt concurrency', 'cap', 'lanes'], ['host', 'Host resources', 'cores']]],
-    ['testing', 'Testing & checks', 'Choose the checks of each card and of a release.', [['checks', 'Card checks', 'lint', 'testskip', 'teststep', 'teststeponly', 'failfast'],
+    ['testing', 'Testing & checks', 'Choose the checks of each card and of a release.', [['checks', 'Card checks', 'lint', 'testskip', 'teststep', 'spine', 'teststeponly', 'failfast'],
       ['mutation', 'Mutation testing', 'mutation'], ['suite', 'Release test suite', 'suite-mode', 'atonce', 'suite', 'nightly']]],
     ['landing', 'Landing & push', 'Decide how finished cards reach the repository.', [['publish', 'Approvals & publishing', 'visible', 'push', 'land-as', 'pr-merge'],
       ['prepush', 'Pre-push verification', 'push-check', 'pushbatch']]],
@@ -635,13 +635,13 @@
     refocus(at, keep, from); if (shared.paintViews) shared.paintViews();  // then the tab's views, counts and preset (parts/rules-studio.js)
   }
   // The control that had the focus (keep) has it again, if it is still in a panel drawn now (at); one in a panel
-  // not drawn now (from is empty) is kept for later.
+  // not drawn now (from is empty) is kept for later. Its action is matched as text: a Card Spine box's names its file.
   function refocus(at, keep, from) {
     const to = keep && at.find(([id]) => id === keep.panel);
     if (to) {
       const el = to[1].el;
       const scope = keep.group !== null && keep.group !== undefined ? Array.from(el.querySelectorAll('[data-group]')).find((g) => g.dataset.group === keep.group) : el;
-      let again = scope && scope.querySelector(keep.issue ? `[data-issue="${keep.issue}"] [data-act="${keep.act}"]` : `[data-act="${keep.act}"]`);
+      let again = (!scope ? [] : keep.issue ? Array.from(scope.querySelectorAll(`[data-issue="${keep.issue}"]`)) : [scope]).flatMap((r) => Array.from(r.querySelectorAll('[data-act]'))).find((x) => x.dataset.act === keep.act) || null;
       // Save and Cancel of Pick settings are off once nothing is left to save: the focus goes to the setting's switch.
       if (scope && (!again || again.disabled) && /^pick-(save|cancel)$/.test(keep.act)) again = scope.querySelector('[data-rule="pick"] [aria-pressed="true"]');
       if (again && !again.disabled) S.ctx.focusQuiet(again);
@@ -659,7 +659,7 @@
   Object.assign(shared, window.DASH_APP.use('rules-prices', shared));
   Object.assign(shared, window.DASH_APP.use('rules-moves', shared));
   const suite = window.DASH_APP.use('rules-suite', shared);
-  Object.assign(shared, suite);
+  Object.assign(shared, suite, window.DASH_APP.use('rules-spine', shared));
   Object.assign(shared, window.DASH_APP.use('rules-lanes', shared));
   Object.assign(shared, window.DASH_APP.use('rules-presets', shared));
   Object.assign(shared, window.DASH_APP.use('rules-rows', shared));
@@ -669,14 +669,14 @@
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, orderBack, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
     onbSet, onbConfirm, onbClose, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead,
-    presetsPanel, lanesLeft, lanesFrom, lanesHeld, lanesStill, usdShut } = shared;
+    presetsPanel, lanesLeft, lanesFrom, lanesHeld, lanesStill, usdShut, spineKey } = shared;
 
-  // The part as text without the readAt of each project's view (the part's own and each of others'), worked out once a part.
+  // The part as text without the readAt of each project's view (the part's own and each of others'), worked out once a part, then the Tests part's Card Spine (spineKey, rules-spine.js).
   const noRead = (p) => (p && typeof p === 'object' && !Array.isArray(p) ? Object.assign({}, p, { readAt: undefined }) : p);
   function bareOf(d) {
     if (S.bareFor && S.bareFor[0] === d) return S.bareFor[1];
     const o = d && d.others && typeof d.others === 'object' ? Object.fromEntries(Object.entries(d.others).map(([k, v]) => [k, noRead(v)])) : undefined;
-    const key = JSON.stringify(Object.assign(noRead(d) || {}, o ? { others: o } : {}));
+    const key = JSON.stringify(Object.assign(noRead(d) || {}, o ? { others: o } : {})) + spineKey();
     S.bareFor = [d, key];
     return key;
   }
@@ -757,7 +757,7 @@
     tab: (at && at.tab) || 'rules',
     order: at && at.order,
     closed: !!(at && at.closed),
-    part: PART,
+    part: PART, reads: id === PART ? ['tests'] : undefined,  // its Card Spine row shows the Tests part's (parts/rules-spine.js)
     // Rules takes the grid's whole width: beside another panel its label columns left a rule's help a word a line
     // (#1038); Presets too, its list and the preset picked side by side. A kept layout's other width is read as full.
     widths: id === PART || id === `${PART}-presets` ? ['full'] : undefined,

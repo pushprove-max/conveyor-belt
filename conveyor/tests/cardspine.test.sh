@@ -183,7 +183,8 @@ t_cardspineadd() {
 }
 # Bug it catches: `tests spine remove` or `clear` left a file in test.cardSpine or the pipelineFiles entry add wrote
 # for it, took out an entry pipelineFiles had before add (s2.test.sh's own entry, the folder t/), or a remove of a file
-# the list does not name changed the pack. Also: add gave no own entry to a file a folder entry holds (t/x.test.sh).
+# the list does not name changed the pack, or `add ... remove ...` wrote its add when its remove was refused. Also: add
+# gave no own entry to a file a folder entry holds (t/x.test.sh).
 t_cardspineremove() {
   local out was p='{s: .test.cardSpine, p: .pipelineFiles, w: .test.spinePipelineFiles}'
   spinefx
@@ -198,6 +199,15 @@ t_cardspineremove() {
   out=$(loop tests spine remove s1.test.sh s2.test.sh --commit no 2>&1) || fail "tests spine remove failed: $out"
   jq -e '.test.cardSpine == ["t/x.test.sh"] and .pipelineFiles == ["s2.test.sh", "t/", "t/x.test.sh"]' "$R/.conveyor/project.json" > /dev/null \
     || fail "remove left s1.test.sh in a list, or took out s2.test.sh's entry from before add: $(jq -c "$p" "$R/.conveyor/project.json")"
+  # The Rules tab's Save sends `add ... remove ...` as one call: a remove refused (the file left the list in another
+  # tab) must not leave the add written.
+  was=$(cat "$R/.conveyor/project.json")
+  out=$(loop tests spine add s1.test.sh remove gone.test.sh --commit no 2>&1) && fail "add with a refused remove passed: $out"
+  grep -qF 'gone.test.sh is not in test.cardSpine' <<<"$out" && [ "$(cat "$R/.conveyor/project.json")" = "$was" ] \
+    || fail "add s1.test.sh remove gone.test.sh wrote the add though the remove was refused: $out $(jq -c "$p" "$R/.conveyor/project.json")"
+  out=$(loop tests spine add s1.test.sh remove t/x.test.sh --commit no 2>&1) || fail "tests spine add ... remove ... failed: $out"
+  jq -e '.test.cardSpine == ["s1.test.sh"] and .pipelineFiles == ["s2.test.sh", "t/", "s1.test.sh"]' "$R/.conveyor/project.json" > /dev/null \
+    || fail "add s1.test.sh remove t/x.test.sh did not do both: $(jq -c "$p" "$R/.conveyor/project.json")"
   out=$(loop tests spine clear --commit no 2>&1) || fail "tests spine clear failed: $out"
   jq -e '.test.cardSpine == [] and .pipelineFiles == ["s2.test.sh", "t/"] and (.test | has("spinePipelineFiles") | not)' "$R/.conveyor/project.json" > /dev/null \
     || fail "clear left t/x.test.sh's entry, or took out an entry from before add: $(jq -c "$p" "$R/.conveyor/project.json")"

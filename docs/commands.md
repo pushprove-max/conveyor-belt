@@ -468,7 +468,9 @@ Tests:
   test patterns. It names the path and changes nothing.
   `tests spine remove <test file>...` takes the files out of the Spine, and `tests spine clear` takes out all of them.
   Each file also leaves `pipelineFiles` when `add` put it there (`test.spinePipelineFiles`). An entry that was in
-  `pipelineFiles` before `add`, and each folder, stays. Each path is from the repository root. Each change is one
+  `pipelineFiles` before `add`, and each folder, stays. `tests spine add <test file>... remove <test file>...` adds
+  and removes in one change: when it refuses a file of either list, it changes nothing. Each path is from the
+  repository root. Each change is one
   write of `.conveyor/project.json`, and then the command asks the question of `setup pack-commit`. Add `--commit yes` to commit the pack at once, or `--commit no` to commit nothing.
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.

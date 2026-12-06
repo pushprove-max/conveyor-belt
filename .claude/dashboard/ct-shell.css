@@ -1330,6 +1330,18 @@ strong.text-pill { font-weight: 700; }
 .rules-suite-kind:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .rules-suite-checks { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-1); }
 .rules-suite-fact { margin: 0; }
+/* The Card Spine's picker (parts/rules-spine.js): a box a test file, its run time at the end of the line, and the
+   total of the files picked, in the warning colour over 120 s. */
+.rules-spine { flex-basis: 100%; display: grid; gap: var(--sp-2); }
+.rules-spine > p { margin: 0; }
+.rules-spine-files { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-1); }
+.rules-spine-files .rules-check { flex-wrap: nowrap; }
+.rules-spine-name { min-width: 0; overflow-wrap: anywhere; }
+.rules-spine-time { margin-left: auto; font-family: var(--mono); white-space: nowrap; }
+.rules-spine-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.rules-spine-total { margin: 0 auto 0 0; }
+.rules-spine-sum { font-family: var(--mono); }
+.rules-spine-total[data-over="true"] .rules-spine-sum { color: var(--warn); }
 .rules-list, .rules-item, .rules-add, .rules-model { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .rules-add { flex: 1 1 22ch; }
 .rules-field { flex: 1 1 12ch; min-height: 32px; }

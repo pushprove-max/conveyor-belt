@@ -107,6 +107,9 @@
   const motion = () => doc.documentElement.dataset.motion !== 'off';
   const parse = (iso) => { const t = typeof iso === 'string' ? Date.parse(iso) : NaN; return Number.isNaN(t) ? null : t; };
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
+  // The median of the numbers xs, or null with none (DASH_APP.median): the Benchmarks' figures (panels/bench.js) and
+  // the run time of a test file in the Rules tab's Card Spine picker (parts/rules-spine.js).
+  const median = (xs) => { const s = xs.slice().sort((a, b) => a - b); return s.length ? (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2 : null; };
   function ago(ms) {
     const s = Math.max(0, Math.floor(ms / 1000));
     if (s < 60) return 'under a minute';
@@ -579,6 +582,9 @@
     if (!mod || typeof mod.id !== 'string' || typeof mod.title !== 'string' || !need.every((k) => typeof mod[k] === 'function')) throw new Error('a panel needs id, title, render, empty, error and isEmpty');
     const helpOk = (x) => Array.isArray(x) && x.length === 3 && typeof x[0] === 'string' && x[0] !== '' && ['afterend', 'beforeend'].includes(x[1]) && typeof x[2] === 'string' && x[2] !== '';
     if (mod.help !== undefined && !(Array.isArray(mod.help) && mod.help.every(helpOk))) throw new Error(`panel ${mod.id}: help is a list of [selector, 'afterend' or 'beforeend', text]`);
+    // reads: the other parts the panel shows a fact of (the Rules panel's Card Spine row, of the Tests part): a change
+    // of one draws the panel again, as its own part does, and its tab asks for them too (readsOf, parts/app-layout.js).
+    if (mod.reads !== undefined && !(Array.isArray(mod.reads) && mod.reads.every((x) => typeof x === 'string' && x !== ''))) throw new Error(`panel ${mod.id}: reads is a list of part names`);
     modules.set(mod.id, Object.assign({}, mod, {
       part: typeof mod.part === 'string' && mod.part ? mod.part : mod.id,
       size: SIZES.includes(mod.size) ? mod.size : 'small',
@@ -739,6 +745,6 @@
     sending(by) { ctlOut += by; },
     get out() { return ctlOut > 0; },
   };
-  window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, heightOnlyWatch, get overlay() { return overlay; },
+  window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, heightOnlyWatch, median, partData: (id) => app.partData(id), get overlay() { return overlay; },
     get tab() { return tab; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());

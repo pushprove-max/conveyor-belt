@@ -1090,7 +1090,7 @@ step is a group of the Rules tab, with the same name, the rules of that group an
    The three review rules start at the value in force. The setup sends nothing for them unless you change one, or
    Step 0 picks a preset or project that sets it.
 3. **Belt & lanes**: Cards at once and Lanes.
-4. **Testing & checks**: Lint check, Run the Test step, Skip Test step at 1 card at once, Run tests in the Test
+4. **Testing & checks**: Lint check, Run the Test step, Skip Test step at 1 card at once, Card Spine, Run tests in the Test
    step only, Stop a card's tests at the first failure, Mutation checks, Release suite mode, Test files at once,
    Release suite runs on and Nightly whole-suite test.
 5. **Landing & push**: Approve visible changes, Auto-push landed cards, Send landed cards to, Merge pull request, Test before a push
@@ -1360,6 +1360,22 @@ one control, and the value in force is the selected part.
      at 1 card at once** is On, the **On** button of **Run tests in the Test step only** is off. The row of such a
      button says which rule stops it, and the pointer on the button shows Conveyor's reason. A project whose Conveyor does not have the rule shows the row with no
      choice selected and both buttons off, with "needs a newer Conveyor".
+     **Card Spine**, under **Skip Test step at 1 card at once**, shows the setting `test.cardSpine` in `.conveyor/project.json`: the
+     test files that the Test step of each card runs ([The Card Spine](configuration.md#the-card-spine)). Its chip
+     shows the number of files and their total run time, such as "28 files, 96 s", or "Not set". A project with no test
+     file shows "No test file found". **Choose files**, or **Change** when the Spine is set, opens the list of the
+     project's test files. Each file has a box and its run time, or "no run on record". The time of a Spine file is its
+     median time in the suite runs. The time of another file is the median of its last runs. The boxes of the Spine
+     files are checked. Type in **Find a test file** to show only the files whose path has that text. The list shows
+     200 files at a time, and **Show more** shows 200 more. Under the list, "Picked" gives the number of files checked
+     and their total time. The total is in the warning colour when it is more than 120 s, because each card waits for
+     these tests. The boxes you change stay as you set them until you click **Save** or **Cancel**. A box you did not
+     change follows the Spine, also when the Spine changes in another tab. **Save** sends only the files you added and
+     the files you removed. Conveyor runs them as one `conveyor.sh tests spine add <test file>... remove <test file>...`,
+     with the same checks as in a terminal, and does not commit the pack. Until Conveyor answers, you cannot change a
+     box or click **Cancel**. The row shows the new list at once. When Conveyor refuses a file, the row shows "Not
+     saved:" with the reason, and the Spine does not change: no file is added and no file is removed. A project
+     whose Conveyor does not give the Spine to the Board shows no Card Spine row.
    - **Mutation testing**: **Mutation checks** sets the rule Mutation
      checks ([Mutation checks](../conveyor/README.md#mutation-checks)): **Off**, **Test step**, **Builder and fixer**
      or **Both**. Each choice adds mutation runs of a card's changed test files to those steps. When the choice is not

@@ -29,9 +29,9 @@
     p.hist = app.histVer;
     // The model names (modelName) and the project choice (pickKey: another part's project list decides it) are part of
     // what a panel shows: a new alias or name, or a choice that changed, draws it again, whole.
-    // The part drawn is known by its rev from the live feed (revOf); a part with none (data.js) by its text.
-    const names = namesKey() + pickKey(p.mod), rev = revOf(p, part);
-    const drawn = rev === null ? `json ${JSON.stringify(part === undefined ? null : part)}` : `rev ${rev}`;
+    // The part drawn, and each part the panel reads (reads, panel()), is known by its rev from the live feed (revOf); one with none (data.js) by its text.
+    const names = namesKey() + pickKey(p.mod), rev = revOf(partOf(p.mod.id), part), known = (x, r) => (r === null ? `json ${JSON.stringify(x === undefined ? null : x)}` : `rev ${r}`);
+    const drawn = [known(part, rev)].concat(app.readsOf(p.mod.id).map((id) => { const x = app.last ? app.last.panels[id] : null; return known(x, revOf(id, x)); })).join('\n');
     if (p.drawn === drawn && p.names === names && !older && !stale) {
       if (p.state === 'ready' && !p.note && typeof p.mod.same === 'function') {
         try { p.mod.same(p.body, shownData(p.mod, part.data), p.ctx); } catch { /* the next part that differs draws the panel whole */ }
@@ -46,11 +46,11 @@
     p.drawn = drawn; p.names = names; p.rev = rev;
     return false;
   }
-  // The rev the live feed gave panel p's part (the server raises it at each change of that part), with the count of
+  // The rev the live feed gave part id (the server raises it at each change of that part), with the count of
   // the feed's snapshots: a server started again counts its revs from 1, so a rev of another snapshot is another part.
-  // null for a part the feed gave no rev (data.js, a server with no revs) or not the part the page holds for p.
-  function revOf(p, part) {
-    const id = partOf(p.mod.id), last = app.last;
+  // null for a part the feed gave no rev (data.js, a server with no revs) or not the part the page holds for id.
+  function revOf(id, part) {
+    const last = app.last;
     if (!last || !(last.revs instanceof Map) || !last.revs.has(id) || last.panels[id] !== part) return null;
     return `${app.feedSeq}:${last.revs.get(id)}`;
   }
@@ -607,7 +607,7 @@
       // panel has (draw leaves one whose part and choice did not change as it is). A second project that joins, or all
       // but one that leave, with the panel's own part sent before, changes the panel the same.
       const watch = (id) => { const p = panels.get(id); return Boolean(p.pick || pickKey(p.mod)); };
-      const ids = idsOf(app.tab).filter((id) => partOf(id) === msg.id || watch(id));
+      const ids = idsOf(app.tab).filter((id) => app.drawsFrom(id, msg.id) || watch(id));
       if (ids.length) {
         const inner = holdInner();
         ids.forEach((id) => draw(panels.get(id), app.last.panels[partOf(id)]));

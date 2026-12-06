@@ -575,6 +575,8 @@ Use `conveyor.sh tests spine` to see and change the list:
   takes out all of them. Each file also leaves `pipelineFiles` when `add` put it there. An entry that was in
   `pipelineFiles` before `add`, and each folder, stays. The setting `test.spinePipelineFiles` lists the entries that
   `add` put there. Only the command writes it.
+- `conveyor.sh tests spine add <test file>... remove <test file>...` adds and removes in one change. When it refuses
+  a file of either list, it changes nothing.
 - After each change, the command asks whether to commit the pack, as `conveyor.sh setup pack-commit` does. Add
   `--commit yes` or `--commit no` to give the answer at once.
 
