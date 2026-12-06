@@ -349,7 +349,7 @@ Cards:
   actions On (Skip GitHub issues for) has no issue too. It shows as "Tests page: <file>". For these cards, use
   `retry <card id>` and `shut <card id>`. `retry 0` lists the blocked ones by card id. `control release <card id>`
   releases such a card that started held.
-- `land-branch <branch>` lands a branch's tip as one card, reviewed and tested as any card. A branch named as a card
+- `land-branch <branch> [--lint-policy yes]` lands a branch's tip as one card, reviewed and tested as any card. A branch named as a card
   id (`c<time>-<project>-<issue>`) lands as that issue. A branch named as the card id of a split part
   (`c<time>-<project>-0`) lands as that part: when its card lands, the part counts as landed, and the umbrella closes
   when each part is landed. This is how to land a part by hand after its card blocked or was shut. The review holds the
@@ -363,7 +363,9 @@ Cards:
   the branch's tip now. When the branch is gone too, they still refuse the card: put the branch back before `--fresh`,
   or shut the card. With no kept patch, the card starts from the branch's tip. A card that lands
   the fast lane's change is given back on the owner's command only, as `land-branch` lands it. When the branch's
-  change is already on main, Needs you says so.
+  change is already on main, Needs you says so. With `--lint-policy yes`, you approve the lint policy files that the
+  branch changes at that call, so the card does not stop for your yes to them ([Lint](cards.md#lint)). Give it only
+  for a change that you asked for.
 - `control [<action>]` changes the control record. `control depends` writes an issue's `Depends on:` line on GitHub.
   `control card <issue> ...` sets an issue's own builder, reviewer and judge, and `control card <issue> pick` asks the
   judge to choose them ([Configuration](configuration.md#settings-for-one-card)).

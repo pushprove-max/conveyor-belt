@@ -1259,8 +1259,9 @@ An entry has `run` or `size`, not both.
 
 `lint.policy` is a list of git pathspecs of the files that are lint policy, for example the config files of your
 linters. The `lint` field itself is always lint policy. With the rule Lint check on, a card that changes lint policy
-stops for your yes after its review, unless its issue names that file ([Lint](cards.md#lint)). Conveyor reads `lint.policy` from the pack of your main
-checkout, not from the card's change.
+stops for your yes after its review. It does not stop when its issue names that file, or when you landed its branch
+with `conveyor.sh land-branch <branch> --lint-policy yes` ([Lint](cards.md#lint)). Conveyor reads `lint.policy` from
+the pack of your main checkout, not from the card's change.
 
 Git matches the pathspecs. A `*` also matches a `/`, and `:(exclude)<pathspec>` leaves files out.
 

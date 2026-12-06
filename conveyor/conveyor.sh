@@ -108,7 +108,7 @@ cmd() { [ "$3" = - ] || CMD_USAGE+=${CMD_USAGE:+ | }$3; [ "$1" != "${CMD_ARG-}" 
 CMD_ARG=${1:-}
 cmd run run.sh 'run [--only <issue>[,<issue>...]] [max-cards]'
 cmd serve serve.sh 'serve'
-cmd land-branch land-branch.sh 'land-branch <branch>'
+cmd land-branch land-branch.sh 'land-branch <branch> [--lint-policy yes]'
 cmd retry retry.sh 'retry <issue | card id> [--fresh] [--no-decision] | retry <issue> --usd <dollars>'
 cmd shut shut.sh 'shut <issue [--closed] | card id [--done]>'
 cmd unblock unblock.sh 'unblock <issue> --hold'

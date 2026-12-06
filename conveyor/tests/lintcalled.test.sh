@@ -3,11 +3,13 @@
 # timeout: 120
 # Engine cases: a change of a lint policy file that the card's issue names (or the issue it comes from) needs no
 # owner's yes (lintcalled(), conveyor/lib/lint.sh), at the landing gate (cardready(), lib/cardland.sh) and after a fast
-# merge (settle(), lib/claim.sh); a policy file it does not name stops as before.
+# merge (settle(), lib/claim.sh); a policy file it does not name stops as before. So too one that the caller of
+# `land-branch --lint-policy yes` approved (landbranch(), lib/lane.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/branch.sh"
 
 # Main with issue #7 whose body is <body> (and the issues <more json>, one object a line), a pack whose lint policy is
 # .conveyor/lint-traps.sh and .lintrc, and card c7's worktree ($FXWT) with <change> staged.
@@ -170,4 +172,24 @@ t_lintcalledfit() {
   [ "$(tail -n 1 "$T/$CASE/run.out")" != 'settle: 1' ] && grep -qxF "$CALLED" "$T/$CASE/run.out" \
     && [ -z "$(st 'select(.card == "c7" and .step == "blocked") | .reason')" ] \
     || fail "the merged change of the named policy file stopped for the yes: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug (#3014): a hand branch the owner ordered had no way to give the yes to its lint policy change, so its card
+# stopped after its review said go. `land-branch <branch> --lint-policy yes` lands it with no stop and the record line,
+# also after a fix round changes the file again; the same call with no flag stops. Through land-branch and the real
+# card(), as the flag is read at the call and must reach the landing gate after the fix round.
+t_lintcalledland() {
+  branchsetup; linkset '{".lintrc": ["a.test.sh"]}' # the change runs the stub test file
+  tune '.lint = {commands: [{files: ["*.txt"], run: "true"}], policy: [".lintrc"]}'
+  echo old > "$R/.lintrc" && git -C "$R" add .lintrc && git -C "$R" commit -qm "main's lint config" || fail "main's .lintrc"
+  lane nolint .lintrc strict && lane yeslint .lintrc strict || fail "the branches that change .lintrc"
+  echo "$GO" > "$STUB/review.1"
+  out=$(loop land-branch nolint 2>&1) && fail "land-branch with no flag landed a lint policy change: $out"
+  [ "$(st 'select(.step == "blocked") | .reason')" = "$STOPPED .lintrc" ] \
+    || fail "land-branch with no flag did not stop for the yes naming .lintrc: $(st 'select(.step == "blocked")') $out"
+  # The flag's card: a NO-GO, a fix session that changes .lintrc again (a new policy hash), then a GO.
+  echo "$NOGO" > "$STUB/review.2"; echo "$GO" > "$STUB/review.3"; echo 'echo stricter >> .lintrc' > "$STUB/build"
+  out=$(loop land-branch yeslint --lint-policy yes 2>&1) || fail "land-branch --lint-policy yes did not land: $out"
+  [ "$(cat "$R/.lintrc")" = $'strict\nstricter' ] && grep -qxF "conveyor: card $(newest): lint policy: approved at land-branch: .lintrc" <<<"$out" \
+    || fail "the flag's card did not land the fix round's .lintrc with the record line: $(cat "$R/.lintrc") $out"
 }

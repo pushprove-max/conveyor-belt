@@ -701,6 +701,15 @@ file again, and its log gets the line `lint policy: called for by the issue: <fi
 policy file that the issue does not name, the card stops, and the reason names only that file. A card with no issue,
 such as a main-red fix card, stops as before.
 
+A branch that you land by hand has no issue to name the file. Give your yes when you land it:
+`conveyor.sh land-branch <branch> --lint-policy yes` approves the policy files that the branch changes at that call
+([Commands](commands.md)). The card then does not stop for those files, also when a fix round changes them again, and
+its log gets the line `lint policy: approved at land-branch: <files>`. A policy file that a fix round adds stops the
+card. Without the flag, the card stops as before.
+
+So a change of lint policy needs no yes when the card's issue names the file, or when you approved it at
+`land-branch`. Any other change of lint policy stops the card for your yes.
+
 To approve, add a `Visible change approved:` line to the issue, as for a visible change. The next turn of the loop
 then gives the card back. Its next card lands the kept patch with no build and no review, unless your yes gives a
 condition (below). A retry with no new
