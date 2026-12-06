@@ -122,7 +122,7 @@ NEEDED = ("mode", "held", "now", "order", "start", "startCollaborator", "startSe
           "judgeAlways", "judgeRare", "depGuard", "forced", "released", "picks", "suiteAtOnce", "suiteMode", "suiteMachine")
 # The rules ctlcheck() needs, each of its type (a field of Rules, which may leave one out).
 RULES = ("never", "P0", "P1", "P2", "P3", "followups", "push", "visible", "lint", "failfast", "teststeponly", "testskip",
-         "pushbatch", "flakyheld", "docsweeps", "harmbatch", "testissues", "foremanissues", "followupissues", "releaseissues",
+         "pushbatch", "flakyheld", "docsweeps", "harmbatch", "nightly", "testissues", "foremanissues", "followupissues", "releaseissues",
          "splitissues", "split", "pick", "pushbatchtests", "teststep", "p2followups", "mutwhen", "serena")
 
 

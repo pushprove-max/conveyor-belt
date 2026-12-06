@@ -66,7 +66,7 @@ test('v2 Rules: Belt & lanes links to Rules › Lanes, and Rules (7 groups) show
 // and Dollar budgets one card, Foreman acts without asking and Skip GitHub issues one card, Reviews the first card of
 // Models & AI), a rule left out of every card, a rule in two, and a rule moved to a card that is not its own (Weekly
 // guard in Host resources).
-test('v2 Rules (7 groups): 60 rules in 17 cards, each rule in its own card', () => {
+test('v2 Rules (7 groups): 61 rules in 17 cards, each rule in its own card', () => {
   // A project whose engine has every rule: full() has no Mutation checks, dollar limits or Split limits, whose rows an
   // older engine does not get.
   const d = full(), r = d.panels.rules.data, lim = { n: 4, from: 'default' };
@@ -81,14 +81,14 @@ test('v2 Rules (7 groups): 60 rules in 17 cards, each rule in its own card', () 
     filter: ['build', 'never', 'dep-guard', 'followupdepth'], start: ['start', 'start-collaborator', 'start-outside', 'flakyheld'],
     split: ['split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars'], reviews: ['reviewsmax', 'reviewsmin', 'minorstop', 'reviewstops'], seats: ['builder', 'reviewer', 'judge', 'judge-always'],
     routing: ['pick'], accounts: ['account', 'review-account', 'serena'], concurrency: ['cap', 'lanes'], host: ['cores'],
-    checks: ['lint', 'testskip', 'teststep', 'teststeponly', 'failfast'], mutation: ['mutation'], suite: ['suite-mode', 'atonce', 'suite'],
+    checks: ['lint', 'testskip', 'teststep', 'teststeponly', 'failfast'], mutation: ['mutation'], suite: ['suite-mode', 'atonce', 'suite', 'nightly'],
     publish: ['visible', 'push', 'land-as', 'pr-merge'], prepush: ['push-check', 'pushbatch'], usage: ['guard', 'cardusd', 'issueusd', 'dayusd'],
     standing: ['standing-asked-fix', 'standing-review-followup', 'standing-release-check', 'standing-fixed-block', 'standing-review-retry',
       'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues'],
     heals: ['healsdays', 'docsweeps', 'harmbatch'],
   }, 'each live rule in the card the issue\'s table gives it');
   const rules = Object.values(each).flat();
-  assert.equal(new Set(rules).size, 60, `60 rules, none twice: ${rules}`);
+  assert.equal(new Set(rules).size, 61, `61 rules, none twice: ${rules}`);
   assert.equal(ruled(w).querySelectorAll('.rules-sets .rules-row:not(.rules-group .rules-row)').length, 0, 'no rule outside a card');
 });
 
@@ -102,7 +102,7 @@ test('v2 Rules (7 groups): a group\'s head counts its rules, cards and project, 
   const heads = () => [set().querySelector(':scope > .rules-set-count').textContent,
     Array.from(set().querySelectorAll(':scope > .rules-group:not([hidden])'), (g) => [g.querySelector('.rules-group-name').textContent, g.querySelector('.rules-group-count').textContent])];
   ruled(w).querySelector('[data-act="rules-set-testing"]').click();
-  assert.deepEqual(heads(), ['9 rules · 3 sections · sample', [['Card checks', '5'], ['Mutation testing', '1'], ['Release test suite', '3']]]);
+  assert.deepEqual(heads(), ['10 rules · 3 sections · sample', [['Card checks', '5'], ['Mutation testing', '1'], ['Release test suite', '4']]]);
   const find = ruled(w).querySelector('[data-act="rules-find"]');
   find.value = 'failfast';  // the rule's key
   find.dispatchEvent(new w.Event('input'));

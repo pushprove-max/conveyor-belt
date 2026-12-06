@@ -40,7 +40,7 @@
 # `control hold` does, before the card lands), and the snapshot lists it in Needs you (pipeline) while it is held.
 # The whole test on main (the pack's test.main; a pack that names none has none): a card's test step runs only the
 # tests of what the card touched, so the whole test is run here instead, by `serve` beside its cards and never by a
-# card: no card waits on it. A run is due when main is at another commit than the last run's and the last try began
+# card: no card waits on it, and only while the rule rules.nightly is on (maintest(), below). A run is due when main is at another commit than the last run's and the last try began
 # MAIN_TEST_EVERY seconds ago or more. With the pack's test.mainAt (HH:MM, the host's local time) it is due once a
 # day instead: when main is at another commit than the last run's, it is that time of the day or later, and the last
 # try began before that time of the same day. One runs at a time (a lock: a loop that restarts on new code leaves the
@@ -73,9 +73,9 @@
 . "$HERE/lib/outsidehold.sh" || exit 1 # outsidenums(), outsideholds(): the issues outsidefacts() gives, and their holds
 MAIN_TEST_EVERY=3600
 mainput() { printf '%s\n' "$1" > "$MAINTEST.new" && mv -f "$MAINTEST.new" "$MAINTEST" || { rm -f "$MAINTEST.new"; return 1; }; } # <the record>
-maintest() {
+maintest() { # [now: the owner's own call, run whatever rules.nightly says]
   local cmd daily due=null sha was at wt=$CARDS/maintest/wt lock rc out f cases='[]' lines='[]' u r x pass n state='' prio title body told=true ran full short='' tail a
-  packget test.main cmd test.mainAt daily && [ -n "$cmd" ] || return 0
+  { [ "${1:-}" = now ] || nightlyon; } && packget test.main cmd test.mainAt daily && [ -n "$cmd" ] || return 0 # serve's call (no argument): none while rules.nightly is off (nightlyon(), lib/control.sh; off by default), before the pack, the lock or the worktree
   mkdir -p "${wt%/*}" && { exec {lock}>>"$MAINTEST.lock"; } 2>/dev/null && flock -n "$lock" || return 0
   sha=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") && at=$(clock) || return 0
   if [ -n "$daily" ]; then

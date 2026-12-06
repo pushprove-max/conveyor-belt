@@ -85,3 +85,13 @@ test('reviewStopChips: one chip a reason, with its count, in order; none with no
     ['Clean review 0', 'Minor findings 0', 'Limit of 12 reached 0', 'Repeat finding 0', 'Conflict or test fix 0']);
   for (const none of [undefined, null, [], 5]) assert.equal(R.reviewStopChips(none, 3), null, `reviewStops ${JSON.stringify(none)}`);
 });
+
+// Bugs it catches (#2993): a record with no rules.nightly (an older engine) or an odd value ('true', 1, null) read as
+// On or as Off, where the Nightly whole-suite test row must draw it disabled; a boolean not read as itself.
+test('nightlyNow: true or false only from a boolean rules.nightly, else null', () => {
+  assert.equal(R.nightlyNow({ nightly: true }), true);
+  assert.equal(R.nightlyNow({ nightly: false, push: true }), false);
+  for (const odd of [undefined, null, {}, { nightly: 'true' }, { nightly: 1 }, { nightly: null }, { nightly: 'off' }]) {
+    assert.equal(R.nightlyNow(odd), null, `rules ${JSON.stringify(odd)}`);
+  }
+});

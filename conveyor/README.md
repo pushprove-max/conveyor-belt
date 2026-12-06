@@ -2506,7 +2506,10 @@ cards that it retried.
 ## The whole test on main
 
 A card's test step runs the tests of what the card touched, each file alone through `test.fileCommand`. The whole test on main runs
-only for a project whose pack names it, as `test.main`; a pack that names none has none. The loop (`serve`) runs it on
+only for a project whose pack names it, as `test.main`; a pack that names none has none. The loop runs it only while the
+control rule `rules.nightly` is on (`conveyor.sh control rules nightly=on|off`, or **Nightly whole-suite test** on the
+Rules tab). That rule is off by default, and a control record without it reads as off. `conveyor.sh main-test` runs it
+whatever the rule says. The loop (`serve`) runs it on
 the default branch, on the same test slots and beside the cards, so no card waits on it: at most once an hour, and
 only when the branch has moved since its last run. With `test.mainAt` set in the pack (a time of day, `"HH:MM"`, in
 the machine's local time), it runs once a day instead: the first time the loop looks after that time, when the branch

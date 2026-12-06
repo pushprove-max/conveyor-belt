@@ -207,6 +207,22 @@
     el.append(row('suite-mode', ...ROWCOPY['suite-mode'],
       seg(ROWCOPY['suite-mode'][0], one, all), known ? null : S.ctx.h('span', 'board-from', 'needs a newer Conveyor')));
   }
+  // Nightly whole-suite test: the record's rules.nightly (`control rules nightly=on|off`), whether the loop runs the
+  // pack's whole test on main (maintest(), lib/followups.sh). Off (the default, and a record with rules but not this
+  // one) runs none; the release check and Run full test suite still run the suite. A record without it is drawn disabled.
+  // nightlyNow: the rule as the row reads it, true or false, or null when the record has no boolean rules.nightly (an
+  // older engine, or an odd value): only a boolean is the rule.
+  const nightlyNow = (r) => (r && typeof r.nightly === 'boolean' ? r.nightly : null);
+  function rulesNightly(el, r) {
+    const h = S.ctx.h, v = nightlyNow(r), on = v === true, known = v !== null, name = 'Nightly whole-suite test';
+    const nOn = choice('On', 'nightly-on', `${name}: on`, on, () => { if (known && !on) send('rules', ['nightly=on'], null, ['rules', ['nightly=off']]); });
+    const nOff = choice('Off', 'nightly-off', `${name}: off`, known && !on, () => { if (on) send('rules', ['nightly=off'], null, ['rules', ['nightly=on']]); });
+    nOn.disabled = nOff.disabled = !known;
+    const line = !known ? h('span', 'board-from', 'needs a newer Conveyor')
+      : on ? null : h('span', 'board-from rules-off', 'off: the loop runs no whole test on main. The release check and Run full test suite still run the suite');
+    el.append(row('nightly', name, "the loop runs the pack's whole test on main beside the cards, once a day at the pack's time or at most once an hour. It is off by default",
+      seg(name, nOn, nOff), line));
+  }
   // Stop a card's tests at the first failure: the record's rules.failfast (`control rules failfast=on|off`). On (the
   // default), a card's test step ends at its first failed case and names the test files it did not run; Off runs every
   // case it selects. A release runs every case either way. A record without it is drawn disabled.
@@ -498,7 +514,7 @@
   window.DASH_APP.part('rules-suite', function (shared) {
     ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg } = shared);
     // MUT_WHEN, MUT_MIN, SERENA_ROLES, the suite machine's kinds and its control: the Presets editor's rows and preview.
-    return { rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, OVERLAP, rulesSerena, rulesPushBatch, rulesReviews, reviewsNow, reviewStopChips, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs,
+    return { rulesSuite, rulesMode, rulesNightly, nightlyNow,rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, OVERLAP, rulesSerena, rulesPushBatch, rulesReviews, reviewsNow, reviewStopChips, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs,
       MUT_WHEN, MUT_MIN, SERENA_ROLES, SUITE_KINDS: KINDS.map(([k, name]) => [k, name]), presetMachine, presetMachineBad };
   });
 })();

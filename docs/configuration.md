@@ -87,7 +87,7 @@ Some pack settings that this site names:
   fix and is tried again) and `review-retry` (a card blocked by its review is tried again, one time for each issue, with no wake
   of the Foreman). Setup writes the list empty, so each kind is off until you turn it on in the Rules tab
   ([Foreman](foreman.md#standing-yes)).
-- `test.full`: the full test suite, which "Push landed" runs. Setup sets it to your test command. `test.main`: the whole test on main. `test.mainAt`: a time of day, `"HH:MM"` in the machine's local time, after which the whole test on main runs once a day; unset, it runs at most once an hour. `test.survey`: the test-speed survey, `"weekly"` or `"monthly"` (`true` is `"monthly"`); unset or `false`, it is off.
+- `test.full`: the full test suite, which "Push landed" runs. Setup sets it to your test command. `test.main`: the whole test on main. The loop runs it only while the control rule `rules.nightly` is on, and that rule is off by default ([The control record](#the-control-record)). `test.mainAt`: a time of day, `"HH:MM"` in the machine's local time, after which the whole test on main runs once a day; unset, it runs at most once an hour. `test.survey`: the test-speed survey, `"weekly"` or `"monthly"` (`true` is `"monthly"`); unset or `false`, it is off.
   `test.firstSurvey`: the answer to setup's survey question.
 - `test.cache`: `"off"` (the default) or `"manifest"`. `test.fullPerFile`: `true` or `false` (the default). With
   `"manifest"`, the full test suite does not run a test file whose inputs did not change. When `main` moves, a card's
@@ -1525,6 +1525,13 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   `conveyor.sh heals docs <area>` (or "File docs sweep card" on the Board) files one.
   `conveyor.sh control rules docsweeps=on|off` sets it
   ([Harm or self-heals](cards.md#harm-or-self-heals)),
+- `rules.nightly`: whether the loop runs the nightly whole-suite test, the pack's `test.main` on main. It is opt-in:
+  it is off at first, and a control record with no `rules.nightly` reads as off. When it is off, `serve` runs no
+  whole test on main, even when the pack sets `test.main` or `test.mainAt`. The suite still runs in the release check
+  (`release-prep`) and in `conveyor.sh full-test` (**Run full test suite** on the Board), and `conveyor.sh main-test`
+  still runs it when you call it. When it is on, the loop runs it on the pack's schedule: once a day after
+  `test.mainAt`, or at most once an hour without it. `conveyor.sh control rules nightly=on|off` sets it, as does
+  **Nightly whole-suite test** on the Rules tab,
 - `rules.harmbatch`: whether the loop files harm batch cards. It is off at first, and a control record with no
   `rules.harmbatch` reads as off. When it is on, the loop files one harm batch card for each area of the self-heals
   list that has parked `harm` or `cleanup` entries and no open harm batch card. A parked entry went on the list in
