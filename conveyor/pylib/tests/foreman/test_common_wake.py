@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """pylib/foreman/common_wake.py, the wake's functions ported from lib.sh and owed.sh, called directly for the cases no
-command run shows at once (watch-setaside.test.sh and watch-landed.test.sh run the watcher). Run by conveyor/unit/unit.sh when
+command run shows at once (watch-setaside.test.sh and watch-landed.test.sh run the watcher); the status tail through
+its callers, `foreman status` (watch_conveyor.status) and `hooks/units-fetch.sh foreman`. Run by conveyor/unit/unit.sh when
 pylib/foreman/common_wake.py changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone, as the Test step runs it:
 python3 conveyor/pylib/tests/foreman/test_common_wake.py."""
 import contextlib
@@ -8,10 +9,12 @@ import importlib
 import io
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 # Run alone (`python3 <file>`, .conveyor/test-file.sh) the file has no PYTHONPATH: put conveyor/ on the path itself.
@@ -19,6 +22,9 @@ if CODE not in sys.path:
     sys.path.insert(0, CODE)
 common = importlib.import_module("pylib.foreman.common")
 common_wake = importlib.import_module("pylib.foreman.common_wake")
+watch_conveyor = importlib.import_module("pylib.foreman.watch_conveyor")
+R = importlib.import_module("pylib.foreman.watch_record")
+ROOT = os.path.dirname(CODE)
 
 N1 = "conveyor: a set-aside record of card c9 passes the record check now, but its lines have left the state"
 N2 = "conveyor: a set-aside record of card c7 passes the record check now; it is back in the state"
@@ -92,35 +98,81 @@ class StatusTail(unittest.TestCase):
         saved = common.FD
         self.addCleanup(setattr, common, "FD", saved)
         common.FD = self.t
+        with open(self.t + "/conveyor-polls.log", "w", encoding="utf-8") as f:
+            f.write("2026-12-06T14:37:09Z 2026-12-06T14:37:11Z 2s alpha ok\n")
+
+    def status(self):
+        """The watcher and waiter lines of `foreman status` (watch_conveyor.status, the real caller of status_tail),
+        with one record whose own lines (status_one, not under test here) print nothing."""
+        saved = (R.RECS, signal.getsignal(signal.SIGTERM))
+        self.addCleanup(signal.signal, signal.SIGTERM, saved[1])
+        self.addCleanup(setattr, R, "RECS", saved[0])
+        R.RECS = [("alpha", self.t)]
+        out = io.StringIO()
+        with mock.patch.object(watch_conveyor, "status_one"), contextlib.redirect_stdout(out):
+            self.assertEqual(watch_conveyor.status(""), 0, f"status of {self.t}")
+        return out.getvalue().splitlines()
+
+    def log(self, *lines):
+        with open(self.t + "/waiter.log", "w", encoding="utf-8") as f:
+            f.write("".join(x + "\n" for x in lines))
+
+    def test_down_since_from_the_move_to_a_new_install(self):
+        # Bug caught: waiter.sh stops the watchers, logs "moves to the install <v>" and clears its EXIT trap before it
+        # runs the new copy; a copy that ends before its own trap is set writes no end line, so the first end line is
+        # the one the status read writes, dated now. The move line cleared the outage start, so both views showed the
+        # time of that read in place of the move's. The Python view (`foreman status`) and the bash one (lib.sh
+        # down_since, read by `hooks/units-fetch.sh foreman` for /units) must both date it from the move.
+        self.log("2026-12-06T14:37:00Z 41 started from /v/a", "2026-12-06T14:37:11Z 41 " + common_wake.MOVES + "b",
+                 "2026-12-06T14:37:41Z 42 " + common_wake.REVIVE_TRY + "/v/b (try 1 of 10)")
+        self.assertEqual(self.status()[0], "watcher: down since 2026-12-06T14:37:11Z; last poll ended "
+                         "2026-12-06T14:37:11Z, took 2 s (alpha ok)", f"status of {self.t}")
+        # One CLI run: lib.sh down_since is bash, and its one reader is units-fetch.sh's foreman line.
+        self.log("2026-12-06T14:37:00Z 41 started from /v/a", "2026-12-06T14:37:11Z 41 " + common_wake.MOVES + "b")
+        os.makedirs(self.t + "/p/.conveyor")
+        for name, text in (("p/.conveyor/project.json", "{}\n"), ("session", "s1 0\n")):
+            with open(f"{self.t}/{name}", "w", encoding="utf-8") as f:
+                f.write(text)
+        run = subprocess.run(["bash", os.path.join(ROOT, "hooks/units-fetch.sh"), "foreman"], cwd=self.t + "/p",
+                             env={**os.environ, "CONVEYOR_FOREMAN_DIR": self.t, "HOME": self.t},
+                             capture_output=True, text=True, timeout=60, check=False)
+        rows = [x.split("\t") for x in run.stdout.splitlines() if x.startswith("foreman\t")]
+        self.assertEqual([r[-1] for r in rows], ["2026-12-06T14:37:11Z"], f"units-fetch.sh foreman: {run.stdout}{run.stderr}")
+        # A new copy that did start (its "started from" line) ends that outage: the move no longer dates one.
+        self.log("2026-12-06T14:37:11Z 41 " + common_wake.MOVES + "b", "2026-12-06T14:37:12Z 43 started from /v/b",
+                 "2026-12-06T15:00:00Z 43 ended: the session ended")
+        self.assertEqual(self.status()[0], "watcher: down since 2026-12-06T15:00:00Z; last poll ended "
+                         "2026-12-06T14:37:11Z, took 2 s (alpha ok)", f"status of {self.t}")
 
     def test_down_since_while_no_poller_runs(self):
         # Bug caught (issue 3015): with no waiter, and so no poller, running, the status gave the last poll alone and no
         # way to tell how long the watcher had been down. Its watcher line now says since when: the waiter's end time.
         # The retry line after it, with no end line last, makes the read write an end line dated now: the time shown
         # must stay the first end of the outage, not move to that read.
-        with open(self.t + "/waiter.log", "w", encoding="utf-8") as f:
-            f.write("2026-12-06T14:37:00Z 41 started\n2026-12-06T14:37:11Z 41 ended: its hook was ended\n"
-                    "2026-12-06T14:37:41Z 42 " + common_wake.REVIVE_TRY + "/v/abc (try 1 of 10)\n")
-        with open(self.t + "/conveyor-polls.log", "w", encoding="utf-8") as f:
-            f.write("2026-12-06T14:37:09Z 2026-12-06T14:37:11Z 2s alpha ok\n")
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            common_wake.status_tail()
-        self.assertEqual(out.getvalue().splitlines(),
+        self.log("2026-12-06T14:37:00Z 41 started", "2026-12-06T14:37:11Z 41 ended: its hook was ended",
+                 "2026-12-06T14:37:41Z 42 " + common_wake.REVIVE_TRY + "/v/abc (try 1 of 10)")
+        self.assertEqual(self.status(),
                          ["watcher: down since 2026-12-06T14:37:11Z; last poll ended 2026-12-06T14:37:11Z, took 2 s (alpha ok)",
                           "waiter: starting again"], f"status of {self.t}")
 
     def test_down_since_while_a_held_waiter_leaves_the_poller_out(self):
         # Bug caught: a waiter that listens with watch-conveyor.sh left out (watchers.down names it) runs no poller, yet
         # the status said nothing of since when; it is down since watchers.down was written. Another watcher left out
-        # does not stop the polls.
+        # does not stop the polls. The listening waiter is a sleep whose args name waiter.sh, as waiter_state reads them.
+        w = subprocess.Popen([self.t + "/conveyor/foreman/waiter.sh", "60"], executable="sleep")
+        self.addCleanup(w.wait)
+        self.addCleanup(w.kill)
+        with open(self.t + "/waiter.pid", "w", encoding="utf-8") as f:
+            f.write(f"{w.pid} abc\n")
         with open(self.t + "/watchers.down", "w", encoding="utf-8") as f:
             f.write("watch-conveyor.sh\n")
         os.utime(self.t + "/watchers.down", (1796567831, 1796567831))
-        self.assertEqual(common_wake.down_since("listening"), "2026-12-06T14:37:11Z", f"down_since of {self.t}")
+        self.assertEqual(self.status(), [("watcher: down since 2026-12-06T14:37:11Z; last poll ended 2026-12-06T14:37:11Z, "
+                                          "took 2 s (alpha ok)"), "waiter: listening"], f"status of {self.t}")
         with open(self.t + "/watchers.down", "w", encoding="utf-8") as f:
             f.write("watch-limit.sh\n")
-        self.assertEqual(common_wake.down_since("listening"), "", f"down_since of {self.t}")
+        self.assertEqual(self.status()[0], "watcher: last poll ended 2026-12-06T14:37:11Z, took 2 s (alpha ok)",
+                         f"status of {self.t}")
 
 
 if __name__ == "__main__":

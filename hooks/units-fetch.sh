@@ -57,7 +57,7 @@ feedf=/dev/null; [ "$mode" != feed ] && [ "$mode" != map ] || feedf=${1:-/dev/nu
 #   out), else name:starting (not started yet, or in its restart's pause; each one while waiter.ending names the
 #   waiter), while the waiter runs> <the waiter's state: listening, starting again
 #   or down: <why>, as lib.sh waiter_state reads it from waiter.pid and waiter.log> <since when the watcher is down,
-#   UTC: while no waiter runs, the first end time of the outage (lib.sh down_since), else the time of watchers.down;
+#   UTC: while no waiter runs, the first end or move time of the outage (lib.sh down_since), else the time of watchers.down;
 #   empty when unknown or none>
 # The waiter writes waiter.pid only once it holds waiter.lock, and holds it while it runs, so a live waiter.sh by that
 # pid holds the lock: the lock is not tried here, as a try that held it while a waiter started would make that waiter
