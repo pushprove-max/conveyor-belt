@@ -290,7 +290,7 @@
     S.ctx.params({ view: 'lanes' });
     if (SH.paintViews) SH.paintViews();
     const to = document.querySelector('#panel-rules .rules-row[data-rule="cap"] button:not([disabled])');
-    if (to) to.focus();
+    S.ctx.focusInto(to);
   }
   // Rules › Lanes (the address's ?view=lanes: parts/rules-studio.js): the Rules panel shows its Belt concurrency card
   // alone, Cards at once and the planner, whatever the search, the group picked or Modified from preset; in every other

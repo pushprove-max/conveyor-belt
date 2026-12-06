@@ -46,8 +46,8 @@ as the commit's author. To sign off commits you made already, run `git rebase --
 - ESLint is the linter of the Board's JavaScript: the pack's `lint` field runs `.conveyor/lint-js.sh` on each changed
   `.js` file under `.claude/dashboard` (not the files under `.claude/dashboard/vendor`), read only, and a warning is a
   finding too. Its config, `eslint.config.js`, keeps ESLint's recommended rules, adds the complexity rules
-  `complexity`, `max-lines-per-function` and `max-depth`, with their limits, and names the globals the Board's files
-  share. ESLint is a dev dependency in `package.json`; with no `node_modules/.bin/eslint` (`npm ci` installs it), the
+  `complexity`, `max-lines-per-function` and `max-depth`, with their limits, names the globals the Board's files
+  share, and refuses a bare `.focus(` call in the Board's files (`no-restricted-syntax`). ESLint is a dev dependency in `package.json`; with no `node_modules/.bin/eslint` (`npm ci` installs it), the
   command is skipped as `missing eslint`. A change to `eslint.config.js` or `.conveyor/lint-js.sh` is lint policy.
 - The engine is bash 5.1 and jq; the Board is Python 3's standard library unless an issue names a pinned library.
   Both run on macOS and Linux (`conveyor/lib/portable.sh`).
@@ -105,6 +105,12 @@ A test says why the behaviour matters and fails when it breaks; an existing test
   `.claude/scripts/__tests__/dashboard-logic.<area>.test.mjs`. A jsdom test checks only a behaviour of the page itself:
   focus, keys, redrawing in place, scroll hold, the address bar and Back, overlays. This applies to new and changed
   Board code; a rule that a change does not touch stays where it is.
+- The Board puts the keyboard on an element only with its two focus helpers (`.claude/dashboard/focus.js`), never
+  with the element's own `focus()`: `focusQuiet(el)` for a draw, a redraw or a refresh, which must not scroll the
+  page; `focusInto(el)` for a move the user asked for (a jump to a row, a link to a section), which lets the page
+  scroll to it. A panel and the machine head have both on their `ctx` (`ctx.focusQuiet`, `ctx.focusInto`), and
+  call them there; code with no `ctx` in reach calls them on `DASH_FOCUS`. Each does nothing for a missing element.
+  The lint (`eslint.config.js`) refuses a bare `.focus(` call in the Board's files.
 
 - An engine test that needs a `claude`, `codex`, `opencode` or `gh` uses the shared stub in `conveyor/tests/stubs/`
   (`conveyor/tests/lib.sh` puts it on `PATH`), set by files in `$STUB`, and does not write its own: the stub answers

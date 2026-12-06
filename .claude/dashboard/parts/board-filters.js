@@ -107,7 +107,7 @@
     a.addEventListener('click', (e) => {
       e.preventDefault();
       const col = elOf(PART).querySelector('.board-col[data-col="held"]');
-      if (col) { col.scrollIntoView({ block: 'nearest' }); const head = col.querySelector('.board-head'); if (head) { head.tabIndex = -1; head.focus({ preventScroll: true }); } }
+      if (col) { col.scrollIntoView({ block: 'nearest' }); const head = col.querySelector('.board-head'); if (head) { head.tabIndex = -1; S.ctx.focusQuiet(head); } }
     });
     li.append(`Nothing queued. Holds keep ${n === 1 ? '1 issue' : `${n} issues`} back: `, a, '.');
     return li;

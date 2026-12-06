@@ -43,7 +43,7 @@
       BEHIND.forEach((id) => { const el = byId(id); if (el) el.removeAttribute('inert'); });
     }
     if (back && typeof s.opener === 'function') s.opener = s.opener();
-    if (back && s.opener && s.opener.isConnected && typeof s.opener.focus === 'function') s.opener.focus();
+    if (back && s.opener && s.opener.isConnected) DASH_FOCUS.focusInto(s.opener);
   }
   function show(kind, el, opener, button) {
     slot = { kind, el, opener, button };
@@ -65,7 +65,7 @@
     if (fill) fill();
     show('popover', el, button, button);
     const f = focusables(el)[0];
-    if (f) f.focus({ preventScroll: true });
+    DASH_FOCUS.focusQuiet(f);
     return true;
   }
   // A popover another part shows and hides itself (app.js's Preferences, from its button): held in the slot while it
@@ -76,7 +76,7 @@
     close(false);
     show('popover', el, opener, button);
     const f = focusables(el)[0];
-    if (f) f.focus({ preventScroll: true });
+    DASH_FOCUS.focusQuiet(f);
   }
   // A followed popover (el) its own part closed (Preferences' Close): the focus goes back to its opener, as on Esc.
   function back(el) { if (slot && slot.el === el) close(true); }
@@ -90,8 +90,8 @@
     close(false);
     show(kind, el, opener, null);
     const f = first || focusables(el)[0];
-    if (f) f.focus();
-    else { el.tabIndex = -1; el.focus(); }
+    if (f) DASH_FOCUS.focusInto(f);
+    else { el.tabIndex = -1; DASH_FOCUS.focusInto(el); }
   }
   const shows = (el) => { const s = current(); return Boolean(s && s.el === el); };
   // Tab and Shift+Tab go round the controls of the modal or the drawer, and into it from outside.
@@ -99,7 +99,7 @@
     const f = focusables(el), at = document.activeElement;
     if (!f.length) { e.preventDefault(); return; }
     const first = f[0], last = f[f.length - 1];
-    if (!el.contains(at)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); } else if (e.shiftKey && at === first) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+    if (!el.contains(at)) { e.preventDefault(); DASH_FOCUS.focusInto(e.shiftKey ? last : first); } else if (e.shiftKey && at === first) { e.preventDefault(); DASH_FOCUS.focusInto(last); } else if (!e.shiftKey && at === last) { e.preventDefault(); DASH_FOCUS.focusInto(first); }
   }
 
   // ---- the keys (before app.js's and the shell's own: capture) ----

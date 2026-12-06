@@ -74,18 +74,18 @@
     pw.hidden = on; code.hidden = !on;
     const step = on ? code : pw;
     step.insertBefore(err, step.querySelector(':scope > .login-go, :scope > .login-foot'));
-    byId(on ? 'login-code-input' : 'login-secret').focus();
+    DASH_FOCUS.focusInto(byId(on ? 'login-code-input' : 'login-secret'));
   }
   pw.addEventListener('submit', (e) => {
     e.preventDefault();
     const user = byId('login-user');
-    if (!user.value || !secret.value) { say('Enter your user name and password.'); (user.value ? secret : user).focus(); return; }
+    if (!user.value || !secret.value) { say('Enter your user name and password.'); DASH_FOCUS.focusInto(user.value ? secret : user); return; }
     const label = byId('login-label').value.trim();
     post({ user: user.value, password: secret.value, trust: trust.checked, label: trust.checked ? label || autoName : '' }, pw).then((r) => {
       if (r.status === 200) { signedIn(); return; }
       secret.value = '';
       if (r.status === 202) { say(''); codeStep(true); return; }
-      say(r.text || `The server answered ${r.status}.`); secret.focus();
+      say(r.text || `The server answered ${r.status}.`); DASH_FOCUS.focusInto(secret);
     });
   });
   code.addEventListener('submit', (e) => {
@@ -93,20 +93,20 @@
     const input = byId('login-code-input');
     // The field shows the app's code as two groups ("000 000"), so a code typed that way is sent without its spaces.
     const typed = input.value.replace(/\s+/g, '');
-    if (!typed) { say('Enter the code.'); input.focus(); return; }
+    if (!typed) { say('Enter the code.'); DASH_FOCUS.focusInto(input); return; }
     post({ code: typed }, code).then((r) => {
       if (r.status === 200) { signedIn(); return; }
       input.value = '';
       say(r.text || `The server answered ${r.status}.`);
       // The code step is gone (expired, or the password changed): back to the password.
-      if (r.status === 401 && /log in again/.test(r.text)) codeStep(false); else input.focus();
+      if (r.status === 401 && /log in again/.test(r.text)) codeStep(false); else DASH_FOCUS.focusInto(input);
     });
   });
   byId('login-back').addEventListener('click', () => { say(''); codeStep(false); });
   // The press takes the focus to the button; it goes back to the field, so a phone opens the keyboard it now asks for.
   byId('login-recovery').addEventListener('click', () => {
     recoveryMode(code.dataset.recovery !== 'on');
-    byId('login-code-input').focus();
+    DASH_FOCUS.focusInto(byId('login-code-input'));
   });
   // A browser the server already lets in (GET /me names a user: a trusted device, a live session, or "this device"
   // on the machine the Board runs on) goes straight to the Board. Otherwise /me is a 401 and the page stays.

@@ -308,7 +308,7 @@
     const at = document.activeElement, sel = 'a[href], button, summary, select, input';
     if (!at || !panel.contains(at)) return () => {};
     const sig = (x) => `${x.tagName}|${x.dataset.act || ''}|${x.className}`, i = Array.from(panel.querySelectorAll(sel)).filter((x) => sig(x) === sig(at)).indexOf(at);
-    return () => { const back = Array.from(panel.querySelectorAll(sel)).filter((x) => sig(x) === sig(at))[i]; if (back) back.focus({ preventScroll: true }); };
+    return () => { const back = Array.from(panel.querySelectorAll(sel)).filter((x) => sig(x) === sig(at))[i]; DASH_FOCUS.focusQuiet(back); };
   }
   // An open judge list (sorted()) drawn into at (a card row's or the Inspector's). A list of the same kind that is drawn
   // stays while the new one reads (a new review asks for the findings again), and the focus in it is found again after

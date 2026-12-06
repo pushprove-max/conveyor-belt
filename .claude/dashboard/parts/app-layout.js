@@ -147,7 +147,7 @@
     drawTabs();
     drawCustomize();
     arrange();
-    if (focused && focused !== doc.activeElement && app.grid.contains(focused) && !focused.disabled) focused.focus({ preventScroll: true });
+    if (focused && focused !== doc.activeElement && app.grid.contains(focused) && !focused.disabled) DASH_FOCUS.focusQuiet(focused);
   }
   // Collapsing with motion on: the body fades and lifts first, then it is taken out and the panels below slide up.
   // The layout already says collapsed; a panel opened again before the fade ends stays open.

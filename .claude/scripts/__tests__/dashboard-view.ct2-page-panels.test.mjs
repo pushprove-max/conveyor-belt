@@ -113,7 +113,14 @@ test('v2 page: a panel whose list uses ctx.more: the step is its length, its foo
   assert.equal(rows(), 3, 'the panel length, 3, is the first page');
   assert.deepEqual(moreText(p), ['Show 3 more', 'Show all (20)'], 'and the step');
   assert.deepEqual(foot(), [false, '3 of 20', true], 'the foot counts the 20 items and has no Show all of its own');
-  act(p, 'list-more').click();
+  // Bug: Show more put the focus on the first new row with no scroll (focusQuiet), so a reader who pressed it was left
+  // at the button and did not see where the new rows start. It is a move the user asked for: focusInto, with no option.
+  const own = w.HTMLElement.prototype.focus, calls = [];
+  w.HTMLElement.prototype.focus = function (...a) { calls.push([this, JSON.stringify(a)]); return own.apply(this, a); };
+  try { act(p, 'list-more').click(); } finally { w.HTMLElement.prototype.focus = own; }
+  const fourth = p.querySelectorAll('.rows > li')[3];
+  assert.equal(w.document.activeElement, fourth, 'the focus is on the first new row');
+  assert.deepEqual(calls.filter(([el]) => el === fourth).map(([, a]) => a), ['[]'], 'focused with no preventScroll');
   assert.equal(rows(), 6);
   assert.equal(p.querySelector('.scrolls'), null, 'the rows the list shows are not cut at the panel length');
   assert.deepEqual(foot(), [false, '6 of 20', true]);

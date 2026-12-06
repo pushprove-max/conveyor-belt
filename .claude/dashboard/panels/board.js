@@ -645,7 +645,7 @@
       // kind, which is another pin's Move up or the other column's Show more.
       const kept = keep.node && keep.node.isConnected && to.contains(keep.node) ? keep.node : null;
       const again = kept || (keep.parent ? inRow : keep.filter ? to.querySelector(`[data-filter="${keep.filter}"]`) : keep.card ? c : (keep.act ? (c || to).querySelector(`[data-act="${keep.act}"]`) : null));
-      if (again && !again.disabled) again.focus({ preventScroll: true });
+      if (again && !again.disabled) S.ctx.focusQuiet(again);
       else if (S.busy) S.keep = keep;
     } else if (keep && !from) S.keep = keep;  // kept for a panel not drawn now
     fit();

@@ -617,7 +617,7 @@ window.DASH_APP.panel({
         if (typeof c.repo !== 'string' || !c.repo) { note.textContent = `Not sent: the Board does not know which repository ${t} is in.`; return; }
         if (acts[k].field && !said(k)) {
           note.textContent = k === 'decline' ? 'Say why first.' : 'Type the condition first.';
-          acts[k].field.focus();
+          ctx.focusInto(acts[k].field);
           return;
         }
         if (armed !== k) {
@@ -780,7 +780,7 @@ window.DASH_APP.panel({
             to.click();
           });
           const to = a && was.contains(a) ? twin(a, was, now) : null;
-          if (to && !to.disabled) to.focus({ preventScroll: true });
+          if (to && !to.disabled) ctx.focusQuiet(to);
         });
       };
       if (key !== 'blocked') { show(items[key]); continue; }

@@ -198,13 +198,13 @@
       keep('pages', scope, key, was + step); paint(true); if (done) done('more');
       // Before the rows, the focus stays on Show more; on the count when that page was the last and the button hid. The
       // count can be above the window (the reader scrolled down to the button's foot): the focus moves with no scroll.
-      if (before) { if (next.hidden) { count.tabIndex = -1; count.focus({ preventScroll: true }); } return; }
+      if (before) { if (next.hidden) { count.tabIndex = -1; DASH_FOCUS.focusQuiet(count); } return; }
       let row = rowsAbove(box)[was];
       for (let g = row && row.parentElement.closest('details:not([open])'); g; g = g.parentElement && g.parentElement.closest('details:not([open])')) {
         const head = g.querySelector(':scope > summary');
         if (head) row = head;
       }
-      if (row) { if (row.matches('li, tr') && !row.hasAttribute('tabindex')) row.tabIndex = -1; row.focus(); }
+      if (row) { if (row.matches('li, tr') && !row.hasAttribute('tabindex')) row.tabIndex = -1; DASH_FOCUS.focusInto(row); }
     };
     if (!again) {
       [[next, 'more'], [all, 'all']].forEach(([b, kind]) => { b.type = 'button'; b.dataset.act = `list-${kind}`; b.addEventListener('click', () => box.go(kind)); });
@@ -304,7 +304,7 @@
     e.preventDefault();
     const v = to >= n ? 'all' : Math.max(1, to);
     setLength(p, v, `${p.mod.title} shows ${v === 'all' ? `all ${n}` : `${v} of ${n}`} rows`);
-    p.grip.focus();
+    DASH_FOCUS.focusQuiet(p.grip);
   }
   // Called each time the counts can change (each snapshot, a project picked, a layout applied). The page has no tab
   // bar: parts/ct-shell.js wraps this name and draws its destinations and their badges then.
@@ -333,7 +333,7 @@
     drag.addEventListener('keydown', (e) => {
       const by = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[e.key];
       if (!by) return;
-      e.preventDefault(); move(id, by); drag.focus();
+      e.preventDefault(); move(id, by); DASH_FOCUS.focusInto(drag);
     });
     drag.addEventListener('dragstart', (e) => {
       dragging = id; el.classList.add('dragging');
@@ -344,8 +344,8 @@
     heading.id = `panel-${id}-title`;
     const count = h('span', 'panel-count');
     const tools = {
-      up: tool('move move-up', `Move ${title} up`, 'up', () => { move(id, -1); (tools.up.disabled ? tools.down : tools.up).focus(); }),
-      down: tool('move move-down', `Move ${title} down`, 'down', () => { move(id, 1); (tools.down.disabled ? tools.up : tools.down).focus(); }),
+      up: tool('move move-up', `Move ${title} up`, 'up', () => { move(id, -1); DASH_FOCUS.focusInto(tools.up.disabled ? tools.down : tools.up); }),
+      down: tool('move move-down', `Move ${title} down`, 'down', () => { move(id, 1); DASH_FOCUS.focusInto(tools.down.disabled ? tools.up : tools.down); }),
       collapse: tool('collapse', '', 'down', () => toggle('collapsed', id, !lay().collapsed.includes(id))),
       // The panel's width, among the widths it can take; applyLayout() shows the one in the layout.
       size: h('select', 'tool size'),
@@ -397,12 +397,12 @@
         Array.from(body.querySelectorAll('.show-more[data-list]')).filter((b) => !inRow(p, b)).forEach((b) => keep('pages', keptScope(mod), b.dataset.list, undefined));
         p.ctx.redraw();
         const next = body.querySelector('.show-more:not([hidden]) [data-act="list-more"]');
-        if (next) next.focus(); else showAll.focus();
+        if (next) DASH_FOCUS.focusInto(next); else DASH_FOCUS.focusQuiet(showAll);
         return;
       }
       const all = showAll.textContent === 'Show all';
       setLength(p, all ? 'all' : mod.rows, all ? `${title} shows all its rows` : `${title} shows its first ${mod.rows} rows`);
-      showAll.focus();
+      DASH_FOCUS.focusQuiet(showAll);
     });
     grip.addEventListener('keydown', (e) => lengthKey(p, e));
     grip.addEventListener('pointerdown', (e) => lengthDrag(p, e));
@@ -413,8 +413,10 @@
       // (no scroll). Focus opens a lint command's tip, so a tip the reader had closed (Escape) is shut again.
       focusKeeper: () => {
         const open = !!app.tipAt && app.tipAt === doc.activeElement;
-        return (el) => { el.focus({ preventScroll: true }); if (!open) app.closeTip(); };
+        return (el) => { DASH_FOCUS.focusQuiet(el); if (!open) app.closeTip(); };
       },
+      // The Board's two ways to focus (focus.js): focusQuiet for a draw, focusInto for a move the user asked for.
+      focusQuiet: DASH_FOCUS.focusQuiet, focusInto: DASH_FOCUS.focusInto,
       get retry() { return retryText(); }, restartButton: restartHere, faults: panelFaults, get machine() { return machineWord(); }, machineState: () => machineState(), get answerer() { return answerer(); }, details, since, parse, clock, when, stamp, dur, took, cap,money, modelName, findings, survived, loopEnd, judged, reviewChip, verdictSaid, output, issueLink, depRef, list, post, fresh, motion, state: stateBlock, track, trackDetail, trackShell, filedOf, earlierTip, testProgress, fixNow,
       param, params, pickRepo, project, askProject: (r, then) => app.askProject(r, then), now, tag, behind, setTab, restart, goTo, panelHref: (id) => panelHref(id), failure, failureLine, failureShort, splitNotBuilt, twice, undoLine, text: findingText,
       pausedSaid, refusal, depPicked, setText: (...a) => app.setText(...a), marked: (...a) => app.marked(...a), renew: (...a) => app.renew(...a), patch: (...a) => app.patch(...a), patchRow: (...a) => app.patchRow(...a),setAttr: (...a) => app.setAttr(...a), setHidden: (...a) => app.setHidden(...a), toggle: (...a) => app.toggleClass(...a), copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts: (...a) => app.textParts(...a),
@@ -473,8 +475,8 @@
     const open = byId('customize-open'), sheet = byId('customize');
     const show = (on) => { sheet.hidden = !on; open.setAttribute('aria-expanded', String(on)); };
     open.addEventListener('click', () => show(sheet.hidden));
-    byId('customize-close').addEventListener('click', () => { show(false); open.focus(); });
-    doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sheet.hidden) { show(false); open.focus(); } });
+    byId('customize-close').addEventListener('click', () => { show(false); DASH_FOCUS.focusInto(open); });
+    doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sheet.hidden) { show(false); DASH_FOCUS.focusInto(open); } });
   }
   // On a phone the head's buttons (Account, the feed's restart, Customize, User Guide) are one Menu button's list
   // (the old Board's .top-actions): a tap opens it, and a second tap, Esc or a tap outside it closes it. A tap on a button
@@ -486,7 +488,7 @@
     const show = (on) => { box.classList.toggle('open', on); btn.setAttribute('aria-expanded', String(on)); };
     btn.addEventListener('click', () => show(!box.classList.contains('open')));
     doc.addEventListener('click', (e) => { if (box.classList.contains('open') && !box.contains(e.target)) show(false); });
-    doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && box.classList.contains('open')) { show(false); btn.focus(); } });
+    doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && box.classList.contains('open')) { show(false); DASH_FOCUS.focusInto(btn); } });
   }
   // The page's keys, one handler: 1 to 5 open the first five tabs in order, n goes to Needs you, / to the Board filter
   // and ? shows the list of keys (#keys; Esc or Close hides it and gives the focus back to where it was). A key typed in
@@ -498,8 +500,8 @@
     const show = (on) => {
       if (on) back = doc.activeElement;
       sheet.hidden = !on;
-      if (on) close.focus();
-      else if (back && back.isConnected && back !== doc.body) back.focus();
+      if (on) DASH_FOCUS.focusInto(close);
+      else if (back && back.isConnected && back !== doc.body) DASH_FOCUS.focusInto(back);
     };
     close.addEventListener('click', () => show(false));
     doc.addEventListener('keydown', (e) => {
@@ -513,7 +515,7 @@
       else if (e.key === '/') {
         goTo('board');  // a collapsed Board is opened, as its filter is in the body the collapse hides
         const f = panels.has('board') && panels.get('board').el.querySelector('[data-filter="text"]');
-        if (f) f.focus();
+        DASH_FOCUS.focusInto(f);
       } else if (e.key === '?') show(sheet.hidden);
       else return;
       e.preventDefault();

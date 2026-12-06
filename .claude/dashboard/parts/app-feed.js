@@ -291,7 +291,7 @@
       choice('Time', CLOCKS, app.prefs.time, (v) => change(() => { app.prefs.time = v; })),
       choice('Date', DATES, app.prefs.date, (v) => change(() => { app.prefs.date = v; })),
       choice('Open at start', ['on', 'off'], openAtStart ? 'on' : 'off', pickOpenAtStart), row);
-    if (held) { const again = byId(held) || box.querySelector(`input[value="${held}"]`); if (again) again.focus({ preventScroll: true }); }
+    if (held) { const again = byId(held) || box.querySelector(`input[value="${held}"]`); DASH_FOCUS.focusQuiet(again); }
     const n = l.hidden.length;
     open.querySelector('.label').textContent = n ? `Customize (${n} hidden)` : 'Customize';
   }
@@ -311,7 +311,7 @@
     if (lay().collapsed.includes(id)) toggle('collapsed', id, false);
     p.el.tabIndex = -1;
     if (typeof p.el.scrollIntoView === 'function') p.el.scrollIntoView({ block: 'start', behavior: motion() ? 'smooth' : 'auto' });
-    p.el.focus({ preventScroll: true });
+    DASH_FOCUS.focusQuiet(p.el);
   }
   function buildHead() {
     const box = byId('stats');
@@ -423,7 +423,7 @@
     if (!d) return;
     try {
       mod.draw(el, d, { h, chip, money, text: app.findingText, post, undoLine, pausedSaid, project: projectOnly, sorted: projectSort, setProject, setProjectSort,
-        updatedAt: () => app.updatedAt, get answerer() { return answerer(); }, panelHref: (id) => app.panelHref(id), goTo: (id) => (modules.has(id) ? (goTo(id), true) : false) });
+        focusQuiet: DASH_FOCUS.focusQuiet, focusInto: DASH_FOCUS.focusInto, updatedAt: () => app.updatedAt, get answerer() { return answerer(); }, panelHref: (id) => app.panelHref(id), goTo: (id) => (modules.has(id) ? (goTo(id), true) : false) });
     } catch { setHidden(el, true); }
   }
   // When the bar is too narrow for every tile, tiles go by their drop, lowest first; one with none always shows, and

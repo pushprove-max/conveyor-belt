@@ -136,7 +136,7 @@
     if (at < 0) return f;
     const b = all(f)[at];
     if (!b || b.tagName !== a.tagName || b.disabled) return f;
-    b.focus({ preventScroll: true });
+    ctx.focusQuiet(b);
     if (typeof a.selectionStart === 'number' && typeof b.selectionStart === 'number') b.setSelectionRange(a.selectionStart, a.selectionEnd, a.selectionDirection);
     return f;
   }

@@ -566,7 +566,7 @@
       const items = Array.from(m.querySelectorAll('[role="menuitem"]')), at = items.indexOf(document.activeElement);
       if (e.key === 'Escape') { e.preventDefault(); S.menu = null; S.keep = { act: 'more', file }; draw(); return; }
       const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
-      if (step && items.length) { e.preventDefault(); items[(at + step + items.length) % items.length].focus(); }
+      if (step && items.length) { e.preventDefault(); S.ctx.focusInto(items[(at + step + items.length) % items.length]); }
     });
     wrap.append(m, ...whys);
     return wrap;
@@ -685,7 +685,7 @@
     const all = scope.flatMap((x) => Array.from(x.querySelectorAll(`[data-act="${keep.act}"]`)));
     const again = all.find((x) => x === keep.node) || (keep.near ? all.find((x) => near(x) === keep.near) : all[0]);
     if (again && !again.disabled) {
-      again.focus({ preventScroll: true });
+      S.ctx.focusQuiet(again);
       // Asked (Optimize with this verdict, #130): the page scrolls to the preview, and the cursor is at the start of its body.
       if (keep.scroll) {
         const to = again.closest('.tests-preview') || again;

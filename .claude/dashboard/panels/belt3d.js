@@ -630,7 +630,7 @@
       if (b.parentNode !== home) {
         const had = document.activeElement === b;
         if (strip) home.append(b); else home.prepend(b);
-        if (had) b.focus({ preventScroll: true });
+        if (had) ctx.focusQuiet(b);
       }
     };
     // The panel's body changed (an error, "empty", or the floor back): the button follows the strip.

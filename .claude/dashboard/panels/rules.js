@@ -419,7 +419,7 @@
       // Drawn again in place: not el, which a later draw leaves off the page.
       draw(`${PART}-issues`);
       const again = document.querySelector('#rules-issues [data-act="iq"]');
-      if (again && again !== document.activeElement) again.focus();
+      if (again && again !== document.activeElement) S.ctx.focusQuiet(again);
       relength();
     });
     const sel = (act, name, opts, cur) => {
@@ -518,7 +518,7 @@
     OB.line.append(h('span', null, 'Conveyor is not set up for this repository yet.'),
       button('Set up', 'btn-primary', 'onboard-open', 'Set up Conveyor for this repository', () => {
         OB.later.delete(OB.repo); drawOnboard(true);
-        if (OB.open) OB.box.querySelector('.onboard-title').focus({ preventScroll: true });
+        if (OB.open) S.ctx.focusQuiet(OB.box.querySelector('.onboard-title'));
       }));
     const grid = document.getElementById('grid');
     OB.box = h('section', 'onboard');
@@ -644,7 +644,7 @@
       let again = scope && scope.querySelector(keep.issue ? `[data-issue="${keep.issue}"] [data-act="${keep.act}"]` : `[data-act="${keep.act}"]`);
       // Save and Cancel of Pick settings are off once nothing is left to save: the focus goes to the setting's switch.
       if (scope && (!again || again.disabled) && /^pick-(save|cancel)$/.test(keep.act)) again = scope.querySelector('[data-rule="pick"] [aria-pressed="true"]');
-      if (again && !again.disabled) again.focus({ preventScroll: true });
+      if (again && !again.disabled) S.ctx.focusQuiet(again);
       else if (S.busy && again) S.keep = keep;
     } else if (keep && !from) S.keep = keep;  // kept for a panel not drawn now
   }

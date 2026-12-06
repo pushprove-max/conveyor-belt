@@ -594,7 +594,7 @@
     B.keep = null;
     if (keep) {
       const k = Array.from(el.querySelectorAll('[data-act]')).find((x) => x.dataset.act === keep);
-      if (k && !k.disabled) k.focus({ preventScroll: true });
+      if (k && !k.disabled) B.ctx.focusQuiet(k);
       else if (B.busy) B.keep = keep;
     }
   }

@@ -617,7 +617,7 @@
       if (g && !g.open) g.open = true;
       if (typeof c.scrollIntoView === 'function') c.scrollIntoView({ block: 'nearest' });
       if (c.tabIndex < 0) c.tabIndex = -1;
-      c.focus({ preventScroll: true });
+      S.ctx.focusQuiet(c);
     });
     return a;
   }

@@ -632,7 +632,7 @@
   // After a redraw, the focus goes to the first of these controls (their actions) in the rules panel root that is on.
   function pickFocus(root, ...acts) {
     const to = root && acts.map((a) => root.querySelector(`[data-act="${a}"]`)).find((x) => x && !x.disabled);
-    if (to) to.focus({ preventScroll: true });
+    S.ctx.focusQuiet(to);
   }
   // The table row of model id of seat k (name: its words): its efforts and a Remove button. cur: the list; keep() keeps it.
   function pickModelRow(k, name, { id, efforts }, cur, keep) {

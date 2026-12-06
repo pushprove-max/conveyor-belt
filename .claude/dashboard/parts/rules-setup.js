@@ -513,7 +513,7 @@
   // The first control of the step shown takes the focus.
   function onbFocusStep() {
     const first = OB.box.querySelector('.onboard-body button:not([disabled]), .onboard-body select:not([disabled]), .onboard-body input:not([disabled])');
-    if (first) first.focus({ preventScroll: true });
+    S.ctx.focusQuiet(first);
   }
   // The rules ks in the order Next sends them. The rules that start work (STARTS: Push on landing, Your issues start
   // in, Collaborators' issues start in) go last, so the rules that govern that work (Send landed cards to, the
@@ -697,8 +697,8 @@
     // on again. A focus elsewhere in the page is not taken.
     const at = document.activeElement, mine = !!a && (!at || at === document.body || dlg.contains(at));
     const again = mine && dlg.querySelector(`[data-act="${a}"]`);
-    if (again && !again.disabled) again.focus({ preventScroll: true });
-    else if (mine && !dlg.contains(at)) dlg.querySelector('.onboard-title').focus({ preventScroll: true });
+    if (again && !again.disabled) S.ctx.focusQuiet(again);
+    else if (mine && !dlg.contains(at)) S.ctx.focusQuiet(dlg.querySelector('.onboard-title'));
   }
   // The focus goes to the heading of the first panel of the page, below the setup (Finish, Later): the Setup view
   // gives way to Rules first, or the first view whose panel shows (leaveSetup), as the view shows no panel; a panel the
@@ -709,7 +709,7 @@
     const head = document.querySelector('#grid .panel:not([hidden]):not([data-view-off]):not(#panel-machine-all) .panel-title');
     if (!head) return;
     if (!head.hasAttribute('tabindex')) head.tabIndex = -1;
-    head.focus({ preventScroll: true });
+    S.ctx.focusQuiet(head);
   }
   // A project set up before (its record confirms at least one rule): rules added later are only listed on the line.
   const onbSetUp = (c) => list(c && c.onboarded && c.onboarded.rules).length > 0;

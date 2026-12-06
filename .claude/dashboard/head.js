@@ -144,7 +144,7 @@
     note.setAttribute('role', 'status');
     parts.push(note);
     el.replaceChildren(...parts);
-    if (held) { const again = el.querySelector(`[data-act="${held}"]`); if (again) again.focus({ preventScroll: true }); }
+    if (held) { const again = el.querySelector(`[data-act="${held}"]`); ctx.focusQuiet(again); }
   }
   // The cards of Needs you's part d that ask: each with a card id, a question, when it asked and 2 to 4 options, all
   // text; an entry of any other shape is left out. The Needs you tile counts them here, and the Needs you panel lists

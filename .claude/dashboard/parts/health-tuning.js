@@ -55,9 +55,9 @@
   // Opens the target's reading when it has none yet.
   const want = (target, ctx) => { const r = R[target]; if (!r.data && !r.error) read(target, ctx); };
   // Gives the keyboard focus to tab `to` of the bar box, after a redraw removed the element that had it.
-  const focusTab = (box, to) => {
+  const focusTab = (ctx, box, to) => {
     const again = box && Array.from(box.querySelectorAll('.metrics-tab')).find((x) => x.dataset.tab === to);
-    if (again) again.focus();
+    ctx.focusQuiet(again);
   };
   // A bar of tabs as the Metrics panel's (.metrics-tabs): pick(id) is called on a click, or an arrow key, Home or End.
   function bar(ctx, label, list, now, pick) {
@@ -74,7 +74,7 @@
       const go = (to, e) => {
         const tabs = e.currentTarget.closest('.metrics-tabs');
         pick(to);
-        focusTab(tabs, to);
+        focusTab(ctx, tabs, to);
       };
       b.addEventListener('click', (e) => go(id, e));
       b.addEventListener('keydown', (e) => {
@@ -101,17 +101,17 @@
   };
   // On index.html the callout opens Telemetry's Machine Tuning view in place (the shell reads the address again at
   // popstate), on the machine read, with the focus on that view's button.
-  function tuneView(target) {
+  function tuneView(ctx, target) {
     S.target = target;
     window.history.pushState(null, '', window.CT_SHELL.addressOf(window.location.href, 'telemetry', 'tuning'));
     window.dispatchEvent(new window.PopStateEvent('popstate'));
     const b = document.getElementById('sub-tuning');
-    if (b) b.focus();
+    ctx.focusInto(b);
   }
   const perf = () => window.DASH_APP.use('health-perf', { bar, button, targets: TARGETS, tune: (ctx, target) => {
-    if (viewTab()) { tuneView(target); return; }
+    if (viewTab()) { tuneView(ctx, target); return; }
     open(ctx, 'tuning', target);
-    focusTab(S.el && S.el.querySelector('.metrics-tabs[aria-label="Health"]'), 'tuning');
+    focusTab(ctx, S.el && S.el.querySelector('.metrics-tabs[aria-label="Health"]'), 'tuning');
   } });
   // Sets the tab (on Machine tuning, of the target given, else of the one picked last); open() then draws the panel
   // again, and the panel's draw on index.html (tabbed) sets the tab of the view with no second draw.
