@@ -17,8 +17,9 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # running, or not the next one; a seat the record names no model for is said to have one; a step's line does not name its
 # model, or is priced at another one; stop blocks its card, or leaves its worktree or its issue out of the queue;
 # the snapshot leaves out the record, the queue, the held and skipped issues, the forecast or the models in force.
-# One case for each part (t_control, t_controlpick, t_controlcap, t_controlmodel, t_controlstop), so they run side by
-# side; each starts from the seeded record (setup) with the pack's models and limit reading below.
+# One case for each part (t_control, t_controlpick, t_controlread, t_controlmodel, t_controlstop), so they run side by
+# side; each starts from the seeded record (setup) with the pack's models and limit reading below. A case checks the
+# record and the pick by direct calls (fx_in); only the facts no direct call shows run a real loop.
 controlsetup() { # <issues json>
   setup "$1"
   S=$ST; C=$S/control.json; for i in $(seq 12); do echo "$GO" > "$STUB/review.$i"; done
@@ -32,33 +33,24 @@ t_control() {
   # The actions. No file: the record the engine reads (ctlread) is the defaults, the plugin project's own settings
   # (#593; bug: a new project started on one card at once, no guard, no judge and no seat set, or pushed every landing
   # with nobody asked: push is off). Each seat names a
-  # model this pack does not list, so it runs on the seed: the first model the pack allows it, at medium.
-  rm "$C"; [ "$(ctl | jq -c '[.mode, .cap, .guard, .held, .order, .model, .reviewer, .judge, .judgeOn, .judgeAlways, .rules, .depGuard, .start]')" \
-    = '["run",6,98,[],[],{"model":"claude-opus-5-5","effort":"medium"},{"model":"gpt-6.1-sol","effort":"medium"},{"model":"claude-opus-5-5","effort":"medium"},true,[],{"P0":true,"P1":true,"P2":true,"P3":true,"followups":true,"push":false,"visible":false,"split":"on","pick":"off","lint":true,"testissues":true,"foremanissues":true,"followupissues":true,"releaseissues":true,"splitissues":true,"healsdays":30,"followupdepth":3,"blockrun":3,"cardusd":10,"issueusd":25,"dayusd":0,"failfast":true,"teststeponly":false,"testskip":false,"teststep":"on","pushbatch":false,"pushbatchwhen":2,"pushbatchtests":"linked","flakyheld":false,"docsweeps":false,"harmbatch":false,"nightly":false,"p2followups":"queue","mutwhen":"off","mutmin":70,"serena":[],"never":[]},true,"queue"]' ] \
-    && [ ! -e "$C" ] || fail "no record does not read as the plugin project's settings: $(ctl)"
-  h=$(loop health)
-  [ "$(jq -c '[.models, .efforts, .builderCap]' <<<"$h")" = '[{"claude":"m","codex":"x"},{"claude":"medium","codex":"medium"},6]' ] || fail "no record does not have the seed's seats and the defaults' cap: $h"
-  [ "$(jq -c '.homes | [.["control.cap"].value, (.["control.model"] | [.value.model, .home])]' <<<"$h")" = '[6,["m","seed"]]' ] \
-    || fail "health does not name the seed as the seat's home: $(jq -c .homes <<<"$h")"
-  # A pack allowing only Sonnet and Astra builds on them with no control command.
-  [ "$(tuned '.models.allowed = {claude: ["claude-sonnet-5-5"], codex: ["gpt-6-astra"], "claude-reviewer": []}' loop health | jq -c .models)" = '{"claude":"claude-sonnet-5-5","codex":"gpt-6-astra"}' ] \
-    || fail "the seed is not the pack's first allowed model: $(loop health)"
-  echo '{"cap":3,"model":null,"reviewer":{"model":"x2"}}' > "$C"
-  [ "$(loop health | jq -c '[.models, .efforts, .builderCap]')" = '[{"claude":"m","codex":"x2"},{"claude":"medium","codex":"medium"},3]' ] || fail "a record with no seat or effort does not have the seed's: $(loop health)"
-  rm "$C"
-  # Bugs (issue 1894): a word other than on or off set the rule Docs sweeps, or the refusal did not name it; a record
-  # written before the rule existed read as on, so the loop filed docs sweep cards nobody turned on.
-  out=$(ctl rules docsweeps=maybe); [ $? = 2 ] && [ ! -e "$C" ] && grep -qF '|flakyheld|docsweeps|' <<<"$out" \
-    || fail "control rules docsweeps=maybe was not refused with the usage line naming docsweeps: $out"
-  echo '{"rules": {"P1": false}}' > "$C"
-  [ "$(ctl | jq -c '[.rules.docsweeps, .rules.harmbatch, .rules.P1]')" = '[false,false,false]' ] || fail "the record {\"rules\": {\"P1\": false}}, with no docsweeps or harmbatch, does not read as both false: $(ctl)"
-  rm "$C"
-  # Bug: a word other than on or off set the rule Harm batches, or the refusal did not name it.
-  out=$(ctl rules harmbatch=maybe); [ $? = 2 ] && [ ! -e "$C" ] && grep -qF '|docsweeps|harmbatch|' <<<"$out" \
-    || fail "control rules harmbatch=maybe was not refused with the usage line naming harmbatch: $out"
-  # The refusals and the valid actions one after another: each a direct call of control() (lib/control.sh) under the
-  # lock, as `loop control` makes it, all in one engine shell (fx_in), as a CLI start for each costs more than the check.
-  # A seat is a CLI and a model: a model alone, a CLI that is none of the three, a model a CLI would read as an option,
+  # model this pack does not list, so it runs on the seed: the first model the pack allows it, at medium. A pack
+  # allowing only Sonnet and Astra builds on them with no control command. A record with no seat or effort has the
+  # seed's. Bugs (issue 1894): a word other than on or off set the rule Docs sweeps or Harm batches, or the refusal did
+  # not name it; a record written before the rule existed read as on, so the loop filed cards nobody turned on.
+  # Each read is a line `<name>: <what it read>` of the engine shell below, and must be the line want names.
+  local w; local -A q=([none]='[.mode, .cap, .guard, .held, .order, .model, .reviewer, .judge, .judgeOn, .judgeAlways, .rules, .depGuard, .start]'
+    [seed]='[.models, .efforts, .builderCap, (.homes | [.["control.cap"].value, (.["control.model"] | [.value.model, .home])])]'
+    [sonnet]='.models.allowed = {claude: ["claude-sonnet-5-5"], codex: ["gpt-6-astra"], "claude-reviewer": []}'
+    [homes]='.homes | [.["tunables.poll"], .["tunables.limitTtl"], .["models.allowed"].home, .["rulings.log"].home, .["checks"].home, .["control.cap"], (.["control.model"] | [.value.model, .home])]'
+    [schema]='.homes | [.["tunables.poll"], .["checks"], .["rulings.log"]]')
+  local want=('no record does not read as the plugin project'\''s settings, or the read wrote it' 'none: ["run",6,98,[],[],{"model":"claude-opus-5-5","effort":"medium"},{"model":"gpt-6.1-sol","effort":"medium"},{"model":"claude-opus-5-5","effort":"medium"},true,[],{"P0":true,"P1":true,"P2":true,"P3":true,"followups":true,"push":false,"visible":false,"split":"on","pick":"off","lint":true,"testissues":true,"foremanissues":true,"followupissues":true,"releaseissues":true,"splitissues":true,"healsdays":30,"followupdepth":3,"blockrun":3,"cardusd":10,"issueusd":25,"dayusd":0,"failfast":true,"teststeponly":false,"testskip":false,"teststep":"on","pushbatch":false,"pushbatchwhen":2,"pushbatchtests":"linked","flakyheld":false,"docsweeps":false,"harmbatch":false,"nightly":false,"p2followups":"queue","mutwhen":"off","mutmin":70,"serena":[],"never":[]},true,"queue"] kept'
+    'no record does not have the seed'\''s seats and the defaults'\'' cap, or health does not name the seed as the seat'\''s home' 'seed: [{"claude":"m","codex":"x"},{"claude":"medium","codex":"medium"},6,[6,["m","seed"]]]'
+    'the seed is not the pack'\''s first allowed model' 'sonnet: {"claude":"claude-sonnet-5-5","codex":"gpt-6-astra"}'
+    'a record with no seat or effort does not have the seed'\''s' 'cap3: [{"claude":"m","codex":"x2"},{"claude":"medium","codex":"medium"},3]'
+    'the record {"rules": {"P1": false}}, with no docsweeps or harmbatch, does not read as both false' 'p1: [false,false,false]')
+  # The reads, the refusals and the valid actions one after another: each a direct call of control() (lib/control.sh),
+  # an action under the lock as `loop control` makes it, or of health(), all in one engine shell (fx_in), as a CLI start
+  # for each costs more than the check. A seat is a CLI and a model: a model alone, a CLI that is none of the three, a model a CLI would read as an option,
   # or an effort its CLI does not take is refused. Bug (the rule Mutation checks): a mutwhen other than off, test, build
   # or both, or a mutmin that is not a whole number from 1 to 100, was set; or build or both was refused.
   local bad=('cap 101' 'cap 0' 'cap 08' 'guard 101' 'hold' 'hold x' 'unpin' 'unpin x' 'rules P4=off' 'rules P1=maybe' 'rules push=maybe' 'rules visible=maybe' 'rules lint=maybe' 'rules wholeSuite=on' 'rules split=maybe' 'rules visible=shadow' 'rules pushbatchwhen=0' 'rules pushbatchwhen=101' 'rules pushbatchwhen=24:00' 'rules pushbatchwhen=2:30' 'rules pushbatchtests=whole' 'rules blockrun=101' 'rules blockrun=-1' 'rules blockrun=03' 'rules mutwhen=all' 'rules mutwhen=Build' 'rules mutwhen=on' 'rules mutwhen=' 'rules mutmin=0' 'rules mutmin=101' 'rules mutmin=07' 'rules mutmin=70.5' 'rules mutmin=off' 'rules cardusd=-1' 'rules cardusd=0' 'rules cardusd=1.5' 'rules cardusd=' 'rules issueusd=100001' 'pause now' 'frob' 'model claude m bogus' 'model m' 'model nosuch m' 'reviewer m' 'model claude --help' 'reviewer codex x max' 'model default high')
@@ -76,9 +68,15 @@ t_control() {
     'rules visible=off' '[.rules.visible, .rules.never]' '[false,[]]' '' .rules.visible false 'rules visible=on' .rules.visible true 'rules split=on' '[.rules.split, .rules.never]' '["on",[]]' '' .rules.split '"on"' 'rules split=off' .rules.split '"off"' 'rules split=shadow' .rules.split '"shadow"'
     'model claude m2 high' .model '{"model":"m2","effort":"high","cli":"claude"}' 'reviewer codex x2 low' .reviewer '{"model":"x2","effort":"low","cli":"codex"}' 'reviewer codex x2 medium' .reviewer '{"model":"x2","effort":"medium","cli":"codex"}' 'model claude m' .model '{"model":"m","effort":null,"cli":"claude"}'
     'model claude m2' .model '{"model":"m2","effort":null,"cli":"claude"}' 'model claude m2 high' .model '{"model":"m2","effort":"high","cli":"claude"}' pause .mode '"pause"' stop .mode '"stop"' resume .mode '"run"')
-  declare -p bad clear mut > "$T/$CASE/actions.sh"
+  declare -p bad clear mut q > "$T/$CASE/actions.sh"
   # Each line it prints names the action that did not do as asked; its last line, the count of actions run, says the batch ran whole.
-  fx_in '. "$T/$CASE/actions.sh" || exit 9; n=0
+  fx_in '. "$T/$CASE/actions.sh" || exit 9; n=0; h() { whole && health | jq -c "$1"; }
+    rm "$CONTROL" || exit 8; echo "none: $(control | jq -c "${q[none]}") $([ -e "$CONTROL" ] && echo written || echo kept)"
+    echo "seed: $(h "${q[seed]}")"; echo "sonnet: $(tuned "${q[sonnet]}" h .models)"
+    echo "{\"cap\":3,\"model\":null,\"reviewer\":{\"model\":\"x2\"}}" > "$CONTROL"; echo "cap3: $(h "[.models, .efforts, .builderCap]")"
+    echo "{\"rules\": {\"P1\": false}}" > "$CONTROL"; echo "p1: $(control | jq -c "[.rules.docsweeps, .rules.harmbatch, .rules.P1]")"; rm "$CONTROL"
+    for r in flakyheld:docsweeps docsweeps:harmbatch; do out=$(locked control rules ${r#*:}=maybe 2>&1); rc=$?
+      [ "$rc" = 2 ] && [ ! -e "$CONTROL" ] && grep -qF "|${r%:*}|${r#*:}|" <<<"$out" || echo "bad: control rules ${r#*:}=maybe, exit $rc, not refused with the usage line naming it: $out"; done
     for a in "${bad[@]}"; do out=$(locked control $a 2>&1); rc=$?; n=$((n + 1))
       [ "$rc" = 2 ] && [ ! -e "$CONTROL" ] || echo "bad: control $a, exit $rc, record $(cat "$CONTROL" 2>&1): $out"; done
     for g in clear mut; do declare -n l=$g; set -- "${l[@]}"; unset -n l
@@ -87,34 +85,37 @@ t_control() {
   [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = "ran $(( ${#bad[@]} + (${#clear[@]} + ${#mut[@]}) / 3 ))" ] || fail "the batch of control actions did not run whole (exit $RC): $(cat "$T/$CASE/run.out")"
   for g in 'bad:an action was not refused with nothing changed' 'clear:a default does not clear the setting' 'mut:an action did not change the record as asked'; do
     ! grep -q "^${g%%:*}:" "$T/$CASE/run.out" || fail "${g#*:}: $(grep "^${g%%:*}:" "$T/$CASE/run.out")"; done
-  # The CLI: an action with its arguments, its exit and the record read after it, as the Board and the Foreman call it.
-  [ "$(ctlrec guard off | jq .guard)" = null ] && [ "$(ctlrec cap 5 | jq .cap)" = 5 ] || fail "an action did not change the record as asked: $(cat "$C")"
-  h=$(loop health)
-  [ "$(jq -c '[.models, .efforts, .builderCap]' <<<"$h")" = '[{"claude":"m2","codex":"x2"},{"claude":"high","codex":"medium"},5]' ] || fail "health does not name the models in force: $h"
-  # Each value in force and its home (plan section 6).
-  [ "$(jq -c '.homes | [.["tunables.poll"], .["tunables.limitTtl"], .["models.allowed"].home, .["rulings.log"].home, .["checks"].home, .["control.cap"], (.["control.model"] | [.value.model, .home])]' <<<"$h")" \
-    = '[{"value":30,"home":"pack"},{"value":0,"home":"pack"},"pack","pack","pack",{"value":5,"home":"control record"},["m2","control record"]]' ] || fail "health does not name each value's home: $(jq -c .homes <<<"$h")"
-  [ "$(tuned 'del(.tunables.poll) | del(.checks) | del(.rulings)' loop health | jq -c '.homes | [.["tunables.poll"], .["checks"], .["rulings.log"]]')" \
-    = '[{"value":30,"home":"schema default"},{"value":[],"home":"schema default"},{"value":null,"home":"none"}]' ] || fail "health does not name a schema default as the home: $(loop health | jq -c .homes)"
+  wants() { for ((w = 0; w < ${#want[@]}; w += 2)); do grep -qxF "${want[w + 1]}" "$T/$CASE/run.out" || fail "${want[w]}: $(grep "^${want[w + 1]%%:*}: " "$T/$CASE/run.out")"; done; }; wants
+  # The CLI: an action with its arguments and its exit, and the record file after it, as the Board and the Foreman call it.
+  loop control guard off >/dev/null && loop control cap 5 >/dev/null && [ "$(jq -c '[.guard, .cap]' "$C")" = '[null,5]' ] || fail "an action did not change the record as asked: $(cat "$C")"
   # The Board's model settings: each in force, where it comes from, and the choices the pack allows.
   settings() { loop snapshot --fresh | jq -c '.modelSettings | [(.builder, .reviewer) | [.model, .effort, .modelFrom, .effortFrom, .choices, (.efforts | length)]]'; }
   [ "$(settings)" = '[["m2","high","control","control",["m","m2"],5],["x2","medium","control","control",["x","x2"],5]]' ] || fail "snapshot model settings set by the record: $(settings)"
-  # A seat the record names no model for, or one the pack no longer allows, has the seed's: health and the Board say so.
-  jq -c '.model = null' "$C" > "$C.new" && mv "$C.new" "$C"
-  [ "$(loop health | jq -c '[.models, .efforts]')" = '[{"claude":"m","codex":"x2"},{"claude":"medium","codex":"medium"}]' ] || fail "a seat with no model does not have the seed's: $(loop health)"
+  # Health: the models in force, each value in force and its home (plan section 6), a schema default as the home of a
+  # pack field left out; a seat the record names no model for, or one the pack no longer allows, has the seed's.
+  declare -p q > "$T/$CASE/actions.sh"
+  fx_in '. "$T/$CASE/actions.sh" || exit 9; h() { whole && health | jq -c "$1"; }
+    echo "force: $(h "[.models, .efforts, .builderCap]")"; echo "homes: $(h "${q[homes]}")"; echo "schema: $(tuned "del(.tunables.poll) | del(.checks) | del(.rulings)" h "${q[schema]}")"
+    jq -c ".model = {model: \"gone\", effort: \"high\"}" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL" || exit 3; echo "gone: $(h "[.models.claude, .efforts.claude]")"
+    jq -c ".model = null" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL" || exit 3; echo "nomodel: $(h "[.models, .efforts]")"'
+  want=('health does not name the models in force' 'force: [{"claude":"m2","codex":"x2"},{"claude":"high","codex":"medium"},5]'
+    'health does not name each value'\''s home' 'homes: [{"value":30,"home":"pack"},{"value":0,"home":"pack"},"pack","pack","pack",{"value":5,"home":"control record"},["m2","control record"]]'
+    'health does not name a schema default as the home' 'schema: [{"value":30,"home":"schema default"},{"value":[],"home":"schema default"},{"value":null,"home":"none"}]'
+    'a model the pack no longer allows is said to be in force' 'gone: ["m","medium"]' 'a seat with no model does not have the seed'\''s' 'nomodel: [{"claude":"m","codex":"x2"},{"claude":"medium","codex":"medium"}]')
+  [ "$RC" = 0 ] || fail "the health reads did not run whole (exit $RC): $(cat "$T/$CASE/run.out")"; wants
   [ "$(settings)" = '[["m","medium","seed","seed",["m","m2"],5],["x2","medium","control","control",["x","x2"],5]]' ] || fail "snapshot model settings with no builder model: $(settings)"
-  jq -c '.model = {model: "gone", effort: "high"}' "$C" > "$C.new" && mv "$C.new" "$C"
-  [ "$(loop health | jq -c '[.models.claude, .efforts.claude]')" = '["m","medium"]' ] || fail "a model the pack no longer allows is said to be in force: $(loop health)"
-  # A record that does not read: nothing is picked, and health says so.
-  echo '{"mode":"sideways"}' > "$C"; loop run >/dev/null 2>&1 && fail "a run went on over a control record that does not read"
+  # A record that does not read: nothing is picked, and health says so. A real run, as only a run shows its own exit.
+  echo '{"mode":"sideways"}' > "$C"; loop run >/dev/null 2>&1 && fail "a run went on over a control record that does not read" # loop: the run's exit over the record
   [ -z "$(picks)" ] && [ "$(loop health | jq -r .state)" = "control record unreadable" ] || fail "an unreadable record: $(picks) $(loop health)"
 }
 t_controlpick() {
   controlsetup "$(jq -cs . <(issue 5 2026-01-01 P2) <(issue 6 2026-02-01 P1 area:billing) <(issue 8 2026-03-01 P2) <(issue 9 2026-04-01 P0))"
-  # Paused: nothing picked. Held #8, P1 off (#6): the run takes #9 (order first), then #5, and never #6 or #8.
-  ctl pause >/dev/null; out=$(loop run 2>&1); [ -z "$(picks)" ] && grep -q 'the loop is paused' <<<"$out" || fail "a paused loop picked, or did not say so: $(picks) $out"
-  [ "$(loop health | jq -r .state)" = paused ] || fail "health of a paused loop: $(loop health)"
-  ctl resume >/dev/null; ctl hold 8 >/dev/null; ctl rules P1=off >/dev/null; ctl order 5 >/dev/null
+  # The pick is the loop's own (drypick(), as `pick --dry`) on the case's records, in one engine shell (fx_in): no card
+  # is built. Paused: nothing picked, and health says so. Then held #8, P1 off (#6) and #5 ordered first.
+  # shellcheck disable=SC2016 # expanded in the engine's shell
+  fx_in 'locked control pause >/dev/null || exit 3; echo "paused: [$(drypick "$STUB/issues.json" "${CONTROL%/*}")] $(whole && health | jq -r .state)"
+    for a in resume "hold 8" "rules P1=off" "order 5"; do locked control $a >/dev/null || exit 4; done'
+  [ "$RC" = 0 ] && grep -qx 'paused: \[\] paused' "$T/$CASE/run.out" || fail "a paused loop picked, or health did not say paused (exit $RC): $(cat "$T/$CASE/run.out")"
   out=$(loop snapshot --fresh) || fail "snapshot exited non-zero"
   [ "$(jq -c '[(.queue.order | map(.issue)), (.queue.holding | map(del(.since))), .queue.skipped, .control.held, (.queue.next | map(.issue))]' <<<"$out")" \
     = '[[5,9],[{"issue":8,"title":"title 8","priority":"P2","followup":false,"retried":false,"created":"2026-03-01","cardKind":"issue","waitsFor":[],"by":{"login":"o","role":"you","pastContributor":false}}],[{"issue":6,"title":"title 6","rule":"P1","by":{"login":"o","role":"you","pastContributor":false}}],[8],[5,9]]' ] || fail "snapshot queue and record: $(jq -c '[.queue, .control]' <<<"$out")"
@@ -124,44 +125,34 @@ t_controlpick() {
   [ "$(jq -c '[.forecast.cards, .forecast.usd, .forecast.pausesAt, .health.models]' <<<"$out")" = '[2,null,null,{"claude":"m","codex":"x"}]' ] \
     || fail "forecast with nothing landed, or the models in force: $(jq -c '[.forecast, .health.models]' <<<"$out")"
   # The guard: a reading at or over it pauses; one under it does not; no reading pauses nothing and health says so.
-  # The run under the guard is the run that checks the pick order, so the case builds two cards, not three. These are
-  # real loop runs, as only one shows what a run does: the guard's "paused by guard" message and exit, the reading the
-  # loop asks for and records, and the picked lines it writes in order. The dry pick reads a reading and writes nothing.
+  # One real loop run, as only a run shows the guard's "paused by guard" message (the line a paused loop's run prints
+  # too) and exit, and the reading it asks for and records, which health reads. It picks nothing and builds no card.
   ctl order 9 >/dev/null; ctl guard 50 >/dev/null
   echo '{"seven_day":{"utilization":50}}' > "$STUB/limit"
-  out=$(loop run 2>&1); [ -z "$(picks)" ] && grep -q 'paused by guard' <<<"$out" || fail "a reading at the guard did not pause the loop: $(picks) $out"
+  out=$(loop run 2>&1); [ -z "$(picks)" ] && grep -q 'the loop is paused by guard' <<<"$out" || fail "a reading at the guard did not pause the loop: $(picks) $out" # loop: the run's own guard message and recorded reading
   [ "$(loop health | jq -c '[.state, .guard.at, .guard.reading, .guard.missing]')" = '["paused by guard",50,50,false]' ] || fail "health under the guard: $(loop health)"
   rm "$S/limit.jsonl"; rm "$STUB/limit"
-  [ "$(loop health | jq -c '[.state, .guard.reading, .guard.missing]')" = '["running",null,true]' ] || fail "no reading paused the loop, or health did not say it is missing: $(loop health)"
-  echo '{"seven_day":{"utilization":49}}' > "$STUB/limit"; loop run >/dev/null 2>&1 || fail "run exited non-zero"
-  [ "$(picks)" = "9 5 " ] || fail "picks under the guard with #9 ordered first, #8 held and P1 off: $(picks)"
-  # Area labels never built: #6 is P1 and billing; P1 on again, billing still off. This is a real loop run, as only
-  # one shows that a run, which asks GitHub (the stub) for the open issues with their labels, writes no picked line
-  # for #6; the dry pick reads a file of issues and writes nothing. Nothing is picked, so it builds no card.
-  ctl rules P1=on area:billing=off >/dev/null; loop run >/dev/null 2>&1; [ "$(picks)" = "9 5 " ] || fail "an issue of an area never built was picked: $(picks)"
+  # No reading: running, and health says it is missing. A reading of 49, asked for as the loop asks (guardread): the
+  # picks in order, each pick's issue then given a picked line as the loop writes it: #9 (ordered first), #5, then
+  # none (#8 held, #6 P1 off). Then P1 on and billing never built: still none, #6 is P1 and billing.
+  # shellcheck disable=SC2016 # expanded in the engine's shell
+  fx_in 'echo "missing: $(whole && health | jq -c "[.state, .guard.reading, .guard.missing]")"
+    echo "{\"seven_day\":{\"utilization\":49}}" > "$STUB/limit"; c=$(ctl) && guardread "$c" ask >/dev/null || exit 3
+    p=""; for k in 1 2 3; do n=$(drypick "$STUB/issues.json" "${CONTROL%/*}") || exit 4; p="$p${n:-none} "; [ -z "$n" ] || jq -cn --argjson n "$n" \
+      "{card: \"c1-\(\$n)\", issue: \$n, step: \"picked\", time: \"2026-12-01T00:00:00Z\", tokens: {claude: 0, codex: 0}, result: \"ok\", sha: \"\", reason: \"\"}" >> "$STATE"; done
+    locked control rules P1=on area:billing=off >/dev/null || exit 5; echo "picks: ${p}area: [$(drypick "$STUB/issues.json" "${CONTROL%/*}")]"'
+  [ "$RC" = 0 ] && grep -qxF 'missing: ["running",null,true]' "$T/$CASE/run.out" || fail "no reading paused the loop, or health did not say it is missing (exit $RC): $(cat "$T/$CASE/run.out")"
+  grep -qxF 'picks: 9 5 none area: []' "$T/$CASE/run.out" || fail "picks under the guard (49 of 50) with #9 ordered first, #8 held and P1 off, then billing never built: $(cat "$T/$CASE/run.out")"
   out=$(loop snapshot --fresh)
   [ "$(jq -c '.queue.skipped | map([.issue, .rule])' <<<"$out")" = '[[6,"area:billing"]]' ] || fail "the skipped rule of #6: $(jq -c .queue <<<"$out")"
-  # billing on again and #8 released: #6 (P1) is the next pick. The dry pick is the loop's own pick (upnext) on the
-  # same records and the run's last reading (49), with no third card built.
+  # billing on again and #8 released: #6 (P1) is the next pick, on the last reading (49).
   ctl rules area:billing=on >/dev/null; ctl release 8 >/dev/null
   [ "$(loop pick --dry --issues "$STUB/issues.json" --state "$S")" = 6 ] || fail "#6 is not picked with billing on again: $(loop pick --dry --issues "$STUB/issues.json" --state "$S" 2>&1)"
-  # The reading at the guard again: the guard pauses at #6, the queue's first, with #8 after it. Two cards have landed,
-  # and the stub's model m has no price: no dollars.
+  # The reading at the guard again: the guard pauses at #6, the queue's first, with #8 after it. #9 and #5 are on the
+  # belt, and the stub's model m has no price: no dollars.
   echo '{"seven_day":{"utilization":50}}' > "$STUB/limit"
   out=$(loop snapshot --fresh)
   [ "$(jq -c '[.forecast.pausesAt, .forecast.cards, .forecast.usd]' <<<"$out")" = '[6,2,null]' ] || fail "the forecast under the guard: $(jq -c .forecast <<<"$out")"
-}
-t_controlcap() {
-  # The cap in force: with cap 1 two cards never run at once. Two issues are enough: a loop that did not keep the cap
-  # picks the second before the first lands.
-  controlsetup "$(jq -cs . <(issue 20 2026-06-01 P2) <(issue 21 2026-06-01 P2))"
-  # A build lasts a whole turn of the loop (two of its waits begun, lib.sh), the turn in which a loop that did not keep
-  # the cap would pick the next card: the record then has a pick before the landing of the card in flight.
-  watchturns
-  echo 'k=$(wc -l < "$TURNS"); while [ -d "$STUB" ] && [ "$(wc -l < "$TURNS")" -lt $((k + 2)) ]; do sleep 0.1; done; echo two >> a.txt' > "$STUB/build"
-  ctl cap 1 >/dev/null; tuned '.tunables.poll = 1' loop run 2 >/dev/null 2>&1
-  [ "$(st 'select(.issue >= 20 and (.step | IN("picked", "landed"))) | .step' | tr '\n' ' ')" = "picked landed picked landed " ] \
-    || fail "cap 1 let two cards run at once, or the two did not land: $(st 'select(.issue >= 20 and (.step | IN("picked", "landed"))) | "\(.issue) \(.step)"' | tr '\n' ,)"
 }
 # `control order` sets the whole pinned list. Bug it catches (#1798): `control order` with no numbers, run to read the
 # list, set it to [] with no word, so every pinned issue lost its place; it is refused as release and unpin are.
@@ -172,9 +163,11 @@ t_controlorderempty() {
   [ "$rc" != 0 ] && [ "$(jq -c .order "$C")" = '[5,6]' ] || fail "control order (no numbers), with order [5,6]: exit $rc, order $(jq -c .order "$C"), said: $out"
   [ "$(ctlrec order 7 | jq -c .order)" = '[7]' ] && [ "$(jq -c .order "$C")" = '[7]' ] || fail "control order 7, with order [5,6], did not set the order to [7]: $(jq -c .order "$C")"
 }
-# The record is read at every use, but checked only when its text is not the one last checked (ctlread). Bugs: it is
-# checked again at every use, one jq run each, though it has not changed (about 37 in one card's run); or the check
-# of the old text is kept after the record changed, so the loop goes on picking once it is paused.
+# The record is read at every use, but checked only when its text is not the one last checked (ctlread), and the cap in
+# force is the record's. Bugs: it is checked again at every use, one jq run each, though it has not changed (about 37 in
+# one card's run); or the check of the old text is kept after the record changed, so the loop goes on picking once it is
+# paused; or the record's cap 1 is not the one in force, so two cards run at once. One real run shows each: only the
+# loop's own turns read the record and the cap, and only a card in flight holds a slot.
 t_controlread() {
   controlsetup "$(jq -cs . <(issue 5 2026-01-01 P2) <(issue 6 2026-01-02 P2))"
   ctl cap 1 >/dev/null
@@ -183,49 +176,44 @@ t_controlread() {
   printf '#!/usr/bin/env bash\ncase "$*" in *"judgeAlways | type"*) echo >> "$STUB/checks" ;; *".cap // \\$d end"*) echo >> "$STUB/turns" ;; esac\nexec %q "$@"\n' \
     "$(type -P jq)" > "$STUB/jq" && chmod +x "$STUB/jq"
   : > "$STUB/checks"; : > "$STUB/turns"
-  # #5's build pauses the loop: the turn after it reads the changed record and picks nothing.
-  echo 'echo two >> a.txt; jq -c ".mode = \"pause\"" "'"$C"'" > "$STUB/c.new" && mv "$STUB/c.new" "'"$C"'"' > "$STUB/build"
-  loop run >/dev/null 2>&1
+  # #5's build lasts a whole turn of the loop (two of its waits begun, lib.sh), the turn in which a loop that did not
+  # keep the cap would pick #6; then it pauses the loop: the turn after it reads the changed record and picks nothing.
+  watchturns
+  echo 'k=$(wc -l < "$TURNS"); while [ -d "$STUB" ] && [ "$(wc -l < "$TURNS")" -lt $((k + 2)) ]; do sleep 0.1; done; echo two >> a.txt
+    jq -c ".mode = \"pause\"" "'"$C"'" > "$STUB/c.new" && mv "$STUB/c.new" "'"$C"'"' > "$STUB/build"
+  tuned '.tunables.poll = 1' loop run >/dev/null 2>&1 # loop: the record and the cap read at each of its turns
   t=$(wc -l < "$STUB/turns"); rm "$STUB/jq"
-  [ "$(picks)" = "5 " ] && [ -n "$(st 'select(.issue == 5 and .step == "landed")')" ] || fail "the loop picked after a card paused it, or #5 did not land: $(picks)"
+  [ "$(st 'select(.issue == 6 or (.issue == 5 and .step == "landed")) | "\(.issue) \(.step)"' | head -n 1)" = "5 landed" ] \
+    || fail "cap 1 let #6 start before #5 landed, or #5 did not land: $(st 'select(.step | IN("picked", "landed")) | "\(.issue) \(.step)"' | tr '\n' ,)"
+  [ "$(picks)" = "5 " ] || fail "the loop picked after a card paused it: $(picks)"
   [ "$t" -ge 4 ] || fail "the loop ran $t turns, not 4 or more"
 }
+# The model: changed while the build runs, the build keeps its model (the seed's, m at medium) and the next session
+# (the fix) and the next review take the new ones; the step lines name each, and each is priced at its own model.
 # The seats in force, the host's CLIs and whether each seat can start (seat, hostclis, seatready) are worked out once
 # for the texts they are read from, in the loop's shell at each turn, and kept for the turn's subshells and the cards
 # it starts. Bugs: each ask works them out again, one to three jq runs each; or what was kept is used after the
-# record changed, so the review runs on the reviewer set before its build.
-t_seatread() {
-  controlsetup "[$(issue 5 2026-01-01 P2)]"
-  ctl cap 1 >/dev/null
+# record changed, so the fix or the review runs on the seat set before. One real run shows each: only a card's
+# sessions started by the loop read the seats in force at their start.
+t_controlmodel() {
+  controlsetup "[$(issue 30 2026-07-01 P0)]"; printf '%s\n' "$NOGO" > "$STUB/review.1"
   # jq, counting the seats worked out (the runs given seatnow's definition), the host's reports read (the runs that
   # take a CLI's models from CLIS's clis), the seats' start checks (missing) and the loop's turns (the cap in force).
   printf '#!/usr/bin/env bash\ncase "$*" in *"def seatnow("*) echo >> "$STUB/seats" ;; *"\\$o.clis["*) echo >> "$STUB/hosts" ;; *"missing(\\$h) // empty"*) echo >> "$STUB/ready" ;; *".cap // \\$d end"*) echo >> "$STUB/turns" ;; esac\nexec %q "$@"\n' \
     "$(type -P jq)" > "$STUB/jq" && chmod +x "$STUB/jq"
   : > "$STUB/seats"; : > "$STUB/hosts"; : > "$STUB/ready"; : > "$STUB/turns"
-  # #5's build sets the reviewer: its review runs on the new one.
-  echo 'echo two >> a.txt; jq -c ".reviewer = {model: \"x2\", effort: \"low\"}" "'"$C"'" > "$STUB/c.new" && mv "$STUB/c.new" "'"$C"'"' > "$STUB/build"
-  loop run 1 >/dev/null 2>&1
+  # The build sets the builder and the reviewer in the record, as `control model` and `control reviewer` write them.
+  echo 'jq -c ".model = {model: \"m2\", effort: \"high\", cli: \"claude\"} | .reviewer = {model: \"x2\", effort: \"low\", cli: \"codex\"}" "'"$C"'" > "$STUB/c.new" && mv "$STUB/c.new" "'"$C"'"
+    echo two >> a.txt' > "$STUB/build"
+  : > "$STUB/sessions"; loop run 1 >/dev/null 2>&1 # loop: a session started by the loop reads the seats in force
   s=$(wc -l < "$STUB/seats") h=$(wc -l < "$STUB/hosts") r=$(wc -l < "$STUB/ready") t=$(wc -l < "$STUB/turns"); rm "$STUB/jq"
-  [ "$(st 'select(.issue == 5 and .step == "review") | "\(.model) \(.effort)"')" = "x2 low" ] && [ -n "$(st 'select(.issue == 5 and .step == "landed")')" ] \
-    || fail "the review did not run on the reviewer its build set, or #5 did not land: $(st 'select(.issue == 5) | [.step, .model, .effort] | tostring' | tr '\n' ' ')"
-  # Each once per text, in the loop's shell and in the card that reads the changed record: 3, 3 and 4 here, where
-  # working them out at each ask is 19, 12 and 12 (in 5 turns; each turn asks again).
-  [ "$t" -ge 2 ] && [ "$s" -le 5 ] && [ "$h" -le 5 ] && [ "$r" -le 5 ] \
-    || fail "the seats or the host's CLIs were worked out again at each ask: $s seats, $h host reports and $r start checks in $t turns"
-}
-t_controlmodel() {
-  # The model: changed while the build runs, the build keeps its model (the seed's, m at medium) and the next session
-  # (the fix) and the next review take the new ones;
-  # the step lines name each, and each is priced at its own model.
-  controlsetup "[$(issue 30 2026-07-01 P0)]"; printf '%s\n' "$NOGO" > "$STUB/review.1"
-  # The build holds until $STUB/go, however long that takes; the stub folder gone (the test's end) ends the hold too.
-  echo 'while [ -d "$STUB" ] && [ ! -e "$STUB/go" ]; do sleep 0.1; done; echo two >> a.txt' > "$STUB/build"
-  : > "$STUB/sessions"; loop run 1 >/dev/null 2>&1 & run=$!
-  until [ -s "$STUB/sessions" ] || ! kill -0 $run 2>/dev/null; do sleep 0.1; done # the build's session, or the run's end
-  ctl model claude m2 high >/dev/null; ctl reviewer codex x2 low >/dev/null; : > "$STUB/go"; wait $run
   [ "$(cut -d' ' -f1-5 "$STUB/sessions" | tr '\n' ,)" = "-p --model m --effort medium,-p --model m2 --effort high," ] || fail "sessions ran on: $(cat "$STUB/sessions")"
   [ "$(st 'select(.issue == 30 and (.step | IN("build", "review", "fix"))) | "\(.step) \(.model) \(.effort)"' | tr '\n' ,)" = "build m medium,review x2 low,fix m2 high,review x2 low," ] \
     || fail "the step lines do not name the model that ran them: $(st 'select(.issue == 30) | [.step, .result, .model, .effort, .reason[0:80]] | tostring' | tr "\n" " ")"
+  # Each once per text, in the loop's shell and in the card's sessions that read the changed record: 3 host reports and
+  # 7 start checks here, where working them out at each ask is 66 and 20 (the seats come from seatpy now: 0 jq runs).
+  [ "$t" -ge 2 ] && [ "$s" -le 10 ] && [ "$h" -le 10 ] && [ "$r" -le 10 ] \
+    || fail "the seats or the host's CLIs were worked out again at each ask: $s seats, $h host reports and $r start checks in $t turns"
   loop check || fail "the record check refuses a line naming its model"
   priced=$(echo '{"cards":[{"models":{"claude":"claude-fable-5-2","codex":"gpt-6.1-sol"},"steps":[{"step":"build","model":"claude-opus-5-5","usage":{"input":1000000,"write":0,"write1h":0,"read":0,"output":0}},{"step":"fix","usage":{"input":1000000,"write":0,"write1h":0,"read":0,"output":0}}]}]}' \
     | python3 "$SRC/../.claude/scripts/dashboard_limit.py" cards | jq -c '.cards[0] | [(.steps | map(.usd | numbers |= round)), .usd, .steps[1].unpriced]')
@@ -255,9 +243,10 @@ t_controlstop() {
   loop check || fail "the stopped build line does not check"
   kill -0 $pid 2>/dev/null || fail "serve ended on a stop"
   [ "$(loop snapshot --fresh | jq -c '[.health.state, (.queue.order | map(.issue) | index(40) != null)]')" = '["stopped",true]' ] || fail "the stopped issue is not back in the queue"
-  echo 'echo two >> a.txt' > "$STUB/build"; ctl resume >/dev/null
-  until [ -n "$(st 'select(.issue == 40 and .step == "landed")')" ] || ! kill -0 $pid 2>/dev/null; do sleep 0.1; done
-  [ -n "$(st 'select(.issue == 40 and .step == "landed")')" ] || fail "resume did not pick the stopped issue again: $(cat "$STUB/serve.out")"
+  # resume: the service picks #40 again and its build starts; the case stops that card too and does not build it whole.
+  rm -f "$STUB/building"; ctl resume >/dev/null
+  wait_until "[ -e '$STUB/building' ] || ! kill -0 $pid" "cat '$STUB/serve.out'"; [ -e "$STUB/building" ] || fail "resume did not pick the stopped issue again: $(cat "$STUB/serve.out")"
+  ctl stop >/dev/null; wait_until "[ -z \"\$(st 'select(.issue == 40) | .card')\" ] || ! kill -0 $pid" || fail "the second stop did not end #40's card"
   kill $pid; wait $pid 2>/dev/null; :
 }
 
@@ -420,7 +409,7 @@ t_controlusd() {
 t_controlatoncerule() {
   local v out
   controlsetup '[]'
-  [ "$(ctlrec atonce 3 | jq .suiteAtOnce)" = 3 ] && [ "$(jq .suiteAtOnce "$C")" = 3 ] && [ "$(loop control | jq .suiteAtOnce)" = 3 ] \
+  [ "$(ctlrec atonce 3 | jq .suiteAtOnce)" = 3 ] && [ "$(jq .suiteAtOnce "$C")" = 3 ] \
     || fail "control atonce 3 did not write suiteAtOnce 3: $(jq -c . "$C")"
   for v in 0 -1 1.5 two 1000 ''; do
     out=$(loop control atonce "$v" 2>&1); [ $? = 2 ] && [[ $out == *"is not a whole number from 1"* ]] && [ "$(jq .suiteAtOnce "$C")" = 3 ] \
@@ -439,7 +428,7 @@ t_controlsuitemode() {
     ! ctlcheck <<<"{\"suiteMode\":$v}" >/dev/null || fail "the record {\"suiteMode\":$v} was read, though $v is no mode"
   done
   controlsetup '[]'
-  [ "$(ctlrec suite-mode parallel | jq -r .suiteMode)" = parallel ] && [ "$(jq -r .suiteMode "$C")" = parallel ] && [ "$(loop control | jq -r .suiteMode)" = parallel ] \
+  [ "$(ctlrec suite-mode parallel | jq -r .suiteMode)" = parallel ] && [ "$(jq -r .suiteMode "$C")" = parallel ] \
     || fail "control suite-mode parallel did not write suiteMode parallel: $(jq -c . "$C")"
   for v in mixed Parallel '' 'serial parallel'; do
     out=$(loop control suite-mode "$v" 2>&1); [ $? = 2 ] && [ "$(jq -r .suiteMode "$C")" = parallel ] \
@@ -462,7 +451,7 @@ t_controlsuitemachine() {
   controlsetup '[]'
   [ "$(ctlrec suite-machine ssh tester@box.example.com | jq -c .suiteMachine)" = '{"kind":"ssh","target":"tester@box.example.com","dir":"~/conveyor-suite"}' ] \
     || fail "control suite-machine ssh tester@box.example.com did not write the rule with the folder ~/conveyor-suite: $(jq -c .suiteMachine "$C")"
-  [ "$(ctlrec suite-machine ssh box --dir /srv/suite | jq -c .suiteMachine)" = '{"kind":"ssh","target":"box","dir":"/srv/suite"}' ] && [ "$(loop control | jq -r .suiteMachine.dir)" = /srv/suite ] \
+  [ "$(ctlrec suite-machine ssh box --dir /srv/suite | jq -c .suiteMachine)" = '{"kind":"ssh","target":"box","dir":"/srv/suite"}' ] \
     || fail "control suite-machine ssh box --dir /srv/suite did not write that folder: $(jq -c .suiteMachine "$C")"
   for a in 'ssh -oProxyCommand=x' 'ssh box --dir rel/path' 'ssh' 'ssh box --dir' 'box' 'local x'; do
     # shellcheck disable=SC2086 # each word an argument
@@ -517,18 +506,20 @@ t_controlsuitemachine() {
 }
 # Bug (issue 1333): a hold sent the running loop nothing, so the loop took the new record only once its turn's timer
 # ended. A hold wakes (URG) the process loop.json names, and only while loop.json's start time is that process's: a
-# pid used again by another process after the loop ended is sent nothing. The stand-in counts each URG it is sent.
+# pid used again by another process after the loop ended is sent nothing. The stand-in logs each URG it is sent, and
+# each WINCH: the test sends one after the first hold, and a URG sent before it is logged first (bash runs the traps
+# of the signals pending by their number, URG 23 before WINCH 28), so the WINCH logged alone shows no URG came.
 t_controlwake() {
   controlsetup "[$(issue 4 2026-01-01)]"
-  bash -c 'trap "echo urg >> \"\$0.urg\"" URG; : > "$0.ready"; sleep 60 & s=$!; while kill -0 "$s" 2>/dev/null; do wait "$s"; done' "$STUB/loop" & e=$! # sleep: the stand-in loop's own wait
+  bash -c 'trap "echo urg >> \"\$0.urg\"" URG; trap "echo winch >> \"\$0.urg\"" WINCH; : > "$0.ready"; sleep 60 & s=$!; while kill -0 "$s" 2>/dev/null; do wait "$s"; done' "$STUB/loop" & e=$! # sleep: the stand-in loop's own wait
   wait_until '[ -e "$STUB/loop.ready" ]' || fail "the stand-in loop did not start"
   jq -cn --argjson p "$e" '{pid: $p, started: "Thu Jan  1 00:00:00 1970"}' > "$S/loop.json"
   ctl hold 4 >/dev/null || fail "hold 4 was refused"
-  sleep 0.5 # sleep: a URG sent would have been counted by now
-  [ ! -e "$STUB/loop.urg" ] || fail "control hold 4 woke pid $e, which loop.json names with another start time: $(cat "$S/loop.json")"
+  kill -WINCH "$e"; wait_until "grep -qx winch '$STUB/loop.urg'" || fail "the stand-in loop did not log the test's WINCH"
+  [ "$(cat "$STUB/loop.urg")" = winch ] || fail "control hold 4 woke pid $e, which loop.json names with another start time: $(cat "$S/loop.json")"
   jq -cn --argjson p "$e" --arg t "$(p_started "$e")" '{pid: $p, started: $t}' > "$S/loop.json"
   ctl hold 4 >/dev/null || fail "hold 4 was refused"
-  WAIT_CEILING=$(loadlimit 10) wait_until '[ -s "$STUB/loop.urg" ]' || fail "control hold 4 did not wake the loop loop.json names: $(cat "$S/loop.json")"
+  WAIT_CEILING=$(loadlimit 10) wait_until "grep -qx urg '$STUB/loop.urg'" || fail "control hold 4 did not wake the loop loop.json names: $(cat "$S/loop.json")"
   kill "$e" 2>/dev/null; wait "$e" 2>/dev/null; return 0
 }
 # Bug (issue 1333): a release sent the running loop nothing, so a loop asleep on its idle timer (the pack's idle, here
@@ -550,14 +541,14 @@ t_controlwakeloop() {
 t_controlreleasenothing() {
   controlsetup "$(jq -cs . <(issue 5 2026-01-01) <(issue 6 2026-02-01))"
   loop control hold 6 >/dev/null || fail "hold 6 was refused"
-  before=$(loop control); rc=0; err=$(loop control release 5 2>&1 >/dev/null) || rc=$?
+  before=$(cat "$C"); rc=0; err=$(loop control release 5 2>&1 >/dev/null) || rc=$?
   [ "$rc" = 0 ] || fail "control release 5, not held, exited $rc: $err"
   [ "$err" = 'conveyor: #5 is not held in this record, so nothing changed; foreman status says what holds it' ] \
     || fail "control release 5, not held, printed on stderr: $err"
-  [ "$(loop control | jq -c .held)" = "$(jq -c .held <<<"$before")" ] || fail "control release 5, not held, changed held: $(loop control)"
+  [ "$(jq -c .held "$C")" = "$(jq -c .held <<<"$before")" ] || fail "control release 5, not held, changed held: $before -> $(cat "$C")"
   err=$(loop control release 6 2>&1 >/dev/null) || fail "control release 6, held, failed: $err"
   [ -z "$err" ] || fail "control release 6, held, printed on stderr: $err"
-  [ "$(loop control | jq -c .held)" = '[]' ] || fail "control release 6 did not release #6: $(loop control)"
+  [ "$(jq -c .held "$C")" = '[]' ] || fail "control release 6 did not release #6: $(cat "$C")"
 }
 # Bug: the Board's Queue, sent from a snapshot read before a split took the hold of its umbrella, released it, as
 # `control release` cleared the hold with no look at the split. An owner's release of an umbrella whose last split
@@ -577,13 +568,13 @@ t_controlreleasesplit() {
     [ "$rc" = 2 ] && [ "$err" = "conveyor: #$n is the umbrella of the split of card ${a##* }: the split holds it until each of its slices lands, is done on main or has its current card shut by you (a slice cut from a grown slice must land), and then Conveyor closes it; queue its slices instead; nothing changed" ] \
       || fail "control release ${a% *}, a split holding #$n, exited $rc: $err"
   done
-  [ "$(cat "$C")" = "$before" ] && [ "$(loop control | jq -c .held)" = '[7,8,9]' ] || fail "a refused release of an umbrella changed the control record: $before -> $(cat "$C")"
+  [ "$(cat "$C")" = "$before" ] && [ "$(jq -c .held "$C")" = '[7,8,9]' ] || fail "a refused release of an umbrella changed the control record: $before -> $(cat "$C")"
   err=$(loop control release 9 2>&1 >/dev/null) || fail "control release 9, whose last split line kept it whole, failed: $err"
   CONVEYOR_RELEASEBY=closed loop control release 8 >/dev/null || fail "the engine's release of #8 (CONVEYOR_RELEASEBY=closed) failed"
-  [ "$(loop control | jq -c .held)" = '[7]' ] || fail "control release 9, then the engine's release of 8, left held: $(loop control)"
+  [ "$(jq -c .held "$C")" = '[7]' ] || fail "control release 9, then the engine's release of 8, left held: $(cat "$C")"
   spl 7 c3-7 '{"verdict":"split","cards":"c3-7-s1"}' >> "$ST/cards.jsonl"; before=$(cat "$C"); rc=0; err=$(loop control release 7 2>&1 >/dev/null) || rc=$?
   [ "$rc" = 1 ] && [ "$err" = 'conveyor: the split line of card c3-7 at 2026-11-01T00:00:07Z for #7 is not one this release reads (its split is not an object, or its filed or cards not a list); nothing changed' ] \
-    && [ "$(cat "$C")" = "$before" ] && [ "$(loop control | jq -c .held)" = '[7]' ] || fail "control release 7, its last split line's cards a string, exited $rc: $err; the control record $before -> $(cat "$C")"
+    && [ "$(cat "$C")" = "$before" ] && [ "$(jq -c .held "$C")" = '[7]' ] || fail "control release 7, its last split line's cards a string, exited $rc: $err; the control record $before -> $(cat "$C")"
 }
 # Bug: `control` with no action (the Foreman's read of the held list, foreman/flaky-fresh.sh, 10 s) waited for the lock
 # that `control start held` holds while GitHub answers, so the read timed out and released #5 was said held. Here
