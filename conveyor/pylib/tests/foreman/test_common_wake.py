@@ -3,7 +3,9 @@
 command run shows at once (watch-setaside.test.sh and watch-landed.test.sh run the watcher). Run by conveyor/unit/unit.sh when
 pylib/foreman/common_wake.py changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone, as the Test step runs it:
 python3 conveyor/pylib/tests/foreman/test_common_wake.py."""
+import contextlib
 import importlib
+import io
 import os
 import shutil
 import subprocess
@@ -81,6 +83,44 @@ class OwedLines(unittest.TestCase):
         for p in (self.t + "/missing.md", self.t + "/empty.md", self.t):
             with self.subTest(state=p):
                 self.assertEqual(common_wake.owed_lines(p, "alpha", self.recs), [])
+
+
+class StatusTail(unittest.TestCase):
+    def setUp(self):
+        self.t = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.t, True)
+        saved = common.FD
+        self.addCleanup(setattr, common, "FD", saved)
+        common.FD = self.t
+
+    def test_down_since_while_no_poller_runs(self):
+        # Bug caught (issue 3015): with no waiter, and so no poller, running, the status gave the last poll alone and no
+        # way to tell how long the watcher had been down. Its watcher line now says since when: the waiter's end time.
+        # The retry line after it, with no end line last, makes the read write an end line dated now: the time shown
+        # must stay the first end of the outage, not move to that read.
+        with open(self.t + "/waiter.log", "w", encoding="utf-8") as f:
+            f.write("2026-12-06T14:37:00Z 41 started\n2026-12-06T14:37:11Z 41 ended: its hook was ended\n"
+                    "2026-12-06T14:37:41Z 42 " + common_wake.REVIVE_TRY + "/v/abc (try 1 of 10)\n")
+        with open(self.t + "/conveyor-polls.log", "w", encoding="utf-8") as f:
+            f.write("2026-12-06T14:37:09Z 2026-12-06T14:37:11Z 2s alpha ok\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            common_wake.status_tail()
+        self.assertEqual(out.getvalue().splitlines(),
+                         ["watcher: down since 2026-12-06T14:37:11Z; last poll ended 2026-12-06T14:37:11Z, took 2 s (alpha ok)",
+                          "waiter: starting again"], f"status of {self.t}")
+
+    def test_down_since_while_a_held_waiter_leaves_the_poller_out(self):
+        # Bug caught: a waiter that listens with watch-conveyor.sh left out (watchers.down names it) runs no poller, yet
+        # the status said nothing of since when; it is down since watchers.down was written. Another watcher left out
+        # does not stop the polls.
+        with open(self.t + "/watchers.down", "w", encoding="utf-8") as f:
+            f.write("watch-conveyor.sh\n")
+        os.utime(self.t + "/watchers.down", (1796567831, 1796567831))
+        self.assertEqual(common_wake.down_since("listening"), "2026-12-06T14:37:11Z", f"down_since of {self.t}")
+        with open(self.t + "/watchers.down", "w", encoding="utf-8") as f:
+            f.write("watch-limit.sh\n")
+        self.assertEqual(common_wake.down_since("listening"), "", f"down_since of {self.t}")
 
 
 if __name__ == "__main__":

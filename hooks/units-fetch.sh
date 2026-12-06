@@ -56,7 +56,9 @@ feedf=/dev/null; [ "$mode" != feed ] && [ "$mode" != map ] || feedf=${1:-/dev/nu
 #   none> <each watcher, name:up, name:down when watchers.down names it (the waiter gave up on it or leaves it
 #   out), else name:starting (not started yet, or in its restart's pause; each one while waiter.ending names the
 #   waiter), while the waiter runs> <the waiter's state: listening, starting again
-#   or down: <why>, as lib.sh waiter_state reads it from waiter.pid and waiter.log>
+#   or down: <why>, as lib.sh waiter_state reads it from waiter.pid and waiter.log> <since when the watcher is down,
+#   UTC: while no waiter runs, the first end time of the outage (lib.sh down_since), else the time of watchers.down;
+#   empty when unknown or none>
 # The waiter writes waiter.pid only once it holds waiter.lock, and holds it while it runs, so a live waiter.sh by that
 # pid holds the lock: the lock is not tried here, as a try that held it while a waiter started would make that waiter
 # stand down. A watcher is up while a child of the waiter runs its watch-<name>.sh, or the Python module
@@ -67,9 +69,9 @@ feedf=/dev/null; [ "$mode" != feed ] && [ "$mode" != map ] || feedf=${1:-/dev/nu
 # whose role mark (session), waiter.pid and watchers.pid the mod looks at each second (hooks/units.tsx foremanTick), so a claim made
 # after a poll that found none is seen at once. Mode `foreman` prints these lines alone.
 foreman_line() {
-  fd='' wstate=''
-  { IFS= read -r fd; IFS= read -r wstate; } < <(export CONVEYOR_MAIN=$here
-    . "${BASH_SOURCE[0]%/*}/../conveyor/foreman/lib.sh" > /dev/null 2>&1 && printf '%s\n%s\n' "$FD" "$(waiter_state)")
+  fd='' wstate='' since=''
+  { IFS= read -r fd; IFS= read -r wstate; IFS= read -r since; } < <(export CONVEYOR_MAIN=$here
+    . "${BASH_SOURCE[0]%/*}/../conveyor/foreman/lib.sh" > /dev/null 2>&1 && printf '%s\n%s\n' "$FD" "$(waiter_state)" && down_since)
   [ -z "$fd" ] || [ ! -f "$here/.conveyor/project.json" ] || printf 'foremandir\t%s\n' "$fd"
   if [ -n "$fd" ] && { [ -s "$fd/session" ] || [ -f "$fd/settings.json" ]; }; then
     mark='' wpid='' wcommit='' wsid='' live=0 watch='' w3=''
@@ -102,9 +104,15 @@ foreman_line() {
         done
       fi
     fi
+    # Since when the watcher is down: with one running, the time watchers.down was last written; with none (so no
+    # poller), the start of the outage lib.sh down_since read above, after waiter_state.
+    if [ "$live" = 1 ]; then
+      since=''; t=''; [ ! -f "$fd/watchers.down" ] || t=$(p_stat "$fd/watchers.down" | cut -d' ' -f2)
+      [ -z "$t" ] || since=$(TZ=UTC0 printf '%(%Y-%m-%dT%H:%M:%SZ)T' "$t")
+    fi
     cur=$(jq -r '.plugin.commit // empty | strings' .conveyor/project.json 2>/dev/null)
     [ -n "$cur" ] || cur=$(jq -r '.commit // empty | strings' .git/conveyor-engine.json 2>/dev/null)
-    printf 'foreman\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$mark" "$wpid" "$wcommit" "$wsid" "$live" "$cur" "$watch" "$wstate"
+    printf 'foreman\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$mark" "$wpid" "$wcommit" "$wsid" "$live" "$cur" "$watch" "$wstate" "$since"
   fi
 }
 [ "$mode" != foreman ] || { foreman_line; exit 0; }
