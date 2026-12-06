@@ -6,7 +6,9 @@ main had fixed stayed held for days with no sign that its file changed. Run by c
 named below changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_fufiles.py."""
 # unit: conveyor/pylib/snapshot/cards.py
 # unit: conveyor/pylib/snapshot/parts.py
+# unit: conveyor/pylib/foreman/watch_jq.py
 import importlib
+import json
 import os
 import shutil
 import subprocess
@@ -21,6 +23,10 @@ if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 cards = importlib.import_module("pylib.snapshot.cards")
 parts = importlib.import_module("pylib.snapshot.parts")
+live = importlib.import_module("pylib.foreman.live")
+watch_jq = importlib.import_module("pylib.foreman.watch_jq")
+watch_record = importlib.import_module("pylib.foreman.watch_record")
+KINDS = os.path.join(os.path.dirname(CONVEYOR), ".claude", "scripts", "dashboard_needs.json")
 
 MADE = "2026-11-30T20:00:00Z"  # each card's time
 FIX = "2026-12-01T09:30:00Z"  # the commit on main after it, to a.sh
@@ -100,6 +106,32 @@ class FuFiles(unittest.TestCase):
     def test_no_branch_no_read(self):
         f = types.SimpleNamespace(main=self.main, o={"branch": "nosuch"})
         self.assertEqual(parts.fufiles(f, [card("f1", "Where: a.sh:12")]), {})
+
+    # Bug it catches: the watcher waking the Foreman, or the status naming a changed file, for a held follow-up with
+    # no `Where:` line or with a path main does not list (gone.sh never was; c.sh main deleted), while the one whose
+    # file changed still wakes once, on its card and commit: fufiles() into the queued cards, then the watcher's
+    # PROBLEMS and the status lines (live.heldcards()) on that snapshot.
+    def test_no_where_or_unlisted_path_no_wake_no_file_part(self):
+        es = [card("nowhere", "Finding: x"), card("gone", "Where: gone.sh:1"), card("deleted", "Where: c.sh:1"),
+              card("fixed", "Where: a.sh:12")]
+        tc = [{"card": x["id"], "kind": x["label"], "cardKind": "followup", "created": MADE, "held": True, "pins": []} for x in es]
+        q = cards.queuecards(tc, None, {}, parts.fufiles(self.f, es))
+        h = {"loop": True, "gh": True, "time": FIX, "pushFailingSince": None, "blocked": [], "waiting": [], "stuck": [], "unpushed": []}
+        v = {"belt": [{"card": "x"}], "queue": {"next": [], "cards": q}, "health": h}
+        old = watch_record.PROBLEMS
+        watch_record.PROBLEMS = watch_jq.problems()
+        try:
+            rc, rows = watch_record.problems(json.dumps(v), "--argjson", "push", "600", "--argjson", "now", "1796338200",
+                                             "--argjson", "poll", "60", "--argjson", "await", "[]", "--argjson", "kept", "[]",
+                                             "--argjson", "owed", "[]", "--argjson", "hist", "[null]", "--slurpfile", "kinds", KINDS)
+        finally:
+            watch_record.PROBLEMS = old
+        self.assertEqual(rc, 0, rows)
+        self.assertEqual([x.split("\t")[0] for x in rows if "\tcheck owed\t" in x], [f"fuchanged:fixed:{self.sha}"], rows)
+        lines = live.heldcards("acme", v, 1796338200)
+        self.assertEqual([x for x in lines if "its file changed" in x],
+                         ["acme held cards: fixed (followup, held 3 d, its file changed on main 2026-12-01)"], lines)
+        self.assertEqual(len(lines), 4, lines)
 
 
 class QueueCards(unittest.TestCase):

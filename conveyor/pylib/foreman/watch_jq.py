@@ -94,6 +94,15 @@ PROBLEMS_BODY = r'''
         ([$await[] | select(.[0] | IN($pushed[])) | "landed:\(.[0]):\(.[1])"] as $fresh
         | $ARGS.named.kept // [] | .[] | select(.key | IN($fresh[]) | not) | [.key, $kind, .issues, .text])),
     owed($pushed), # an owed-check line of state.md whose issue landed (OWED), once a line
+    # A held follow-up card not on the belt whose `Where:` file has a commit on main since the card was made (the
+    # snapshot's queue.cards fileChanged, pylib/snapshot/parts.py fufiles()): once a card and commit, as its key holds
+    # both, so one more commit to the file wakes again. Only a wake: a changed file does not prove the finding fixed,
+    # so the engine shuts and releases nothing.
+    ([$snap.belt | arrays | .[] | objects | .card] as $on | $snap.queue | objects | .cards | arrays | .[] | objects
+      | select(.held == true and (.card | type) == "string") | .card as $c | select($c | IN($on[]) | not)
+      | .fileChanged | objects | .commit | strings | select(test("^[0-9a-f]{7,64}$"))
+      | ["fuchanged:\($c):\(.)", "check owed", $c,
+        "check owed: the file of the held follow-up \($c) changed on main (\(.[0:12])) after the card was made: see if its finding still holds, then release or shut it"]),
     ($snap.suites | arrays | .[] | objects | select(.ended != null)
       | ["suite:\(.kind | tostring | gsub("\\s"; "-")):\(.ended)", "suite ended", "", suiteline($now) | gsub("\\s+"; " ")]),
     # The fix cards of a red release run (the release record's fixes, each {issue, state}, and restarted, which the
