@@ -87,3 +87,44 @@ u_fdisstderr() {
   ! (p_fdis "$c" "$d/err") 2>>"$d/err" || fail "a closed descriptor is read as err"
   [ ! -s "$d/err" ] || fail "p_fdis said lines on stderr: $(cat "$d/err")"
 }
+
+# Bug (#2988): the engine tests' processes take glibc's allocator in 4 KB pages, so each fork copies thousands of page
+# table entries; or the setting is forced on a host or a case where it is off, or replaces the entries the variable had.
+# p_hugetlb (tests/lib.sh) exports GLIBC_TUNABLES to a child process on a Linux whose mode file shows madvise or
+# always, adds the entry to other entries with a colon, keeps a hugetlb entry there already, and sets nothing for the
+# mode never, no mode file, a system that is not Linux, or CONVEYOR_TEST_HUGETLB=0.
+u_hugetlb() {
+  local d m got
+  d=$(mktemp -d) || fail "no folder"; trap 'rm -rf "$d"' EXIT
+  mkdir -p "$d/madvise" "$d/always" "$d/never" "$d/none" "$d/empty" || fail "the fixture could not be made"
+  for m in madvise always never; do
+    mkdir -p "$d/$m/sys/kernel/mm/transparent_hugepage" || fail "the fixture could not be made"
+    printf '%s\n' "always madvise never" | sed "s/$m/[$m]/" > "$d/$m/sys/kernel/mm/transparent_hugepage/enabled"
+  done
+  mkdir -p "$d/empty/sys/kernel/mm/transparent_hugepage" && : > "$d/empty/sys/kernel/mm/transparent_hugepage/enabled"
+  # The value a child process of p_hugetlb gets, or "unset": <os> <host root> <CONVEYOR_TEST_HUGETLB> [<GLIBC_TUNABLES>]
+  hl() {
+    (unset GLIBC_TUNABLES CONVEYOR_TEST_HUGETLB; [ -z "$3" ] || export CONVEYOR_TEST_HUGETLB=$3
+      [ $# -lt 4 ] || export GLIBC_TUNABLES=$4
+      # shellcheck disable=SC2034 # P_OS and P_HOSTROOT are read by p_thpmode: the system and the host's /sys fixture
+      P_OS=$1 P_HOSTROOT=$2; p_hugetlb; bash -c 'printf %s "${GLIBC_TUNABLES-unset}"')
+  }
+  got=$(hl Linux "$d/madvise" '') && [ "$got" = glibc.malloc.hugetlb=1 ] || fail "mode madvise: the child got $got"
+  got=$(hl Linux "$d/always" '') && [ "$got" = glibc.malloc.hugetlb=1 ] || fail "mode always: the child got $got"
+  got=$(hl Linux "$d/never" '') && [ "$got" = unset ] || fail "mode never: the child got $got"
+  got=$(hl Linux "$d/none" '') && [ "$got" = unset ] || fail "no mode file: the child got $got"
+  got=$(hl Linux "$d/empty" '') && [ "$got" = unset ] || fail "an empty mode file: the child got $got"
+  got=$(hl Darwin "$d/madvise" '') && [ "$got" = unset ] || fail "macOS: the child got $got"
+  got=$(hl Linux "$d/madvise" 0) && [ "$got" = unset ] || fail "CONVEYOR_TEST_HUGETLB=0: the child got $got"
+  got=$(hl Linux "$d/madvise" 1) && [ "$got" = glibc.malloc.hugetlb=1 ] || fail "CONVEYOR_TEST_HUGETLB=1: the child got $got"
+  got=$(hl Linux "$d/madvise" '' glibc.malloc.arena_max=2)
+  [ "$got" = glibc.malloc.arena_max=2:glibc.malloc.hugetlb=1 ] || fail "another entry: the child got $got"
+  got=$(hl Linux "$d/madvise" '' glibc.malloc.arena_max=2:glibc.malloc.tcache_count=0)
+  [ "$got" = glibc.malloc.arena_max=2:glibc.malloc.tcache_count=0:glibc.malloc.hugetlb=1 ] || fail "two entries: the child got $got"
+  got=$(hl Linux "$d/madvise" '' glibc.malloc.arena_max=2:glibc.malloc.hugetlb=0)
+  [ "$got" = glibc.malloc.arena_max=2:glibc.malloc.hugetlb=0 ] || fail "a hugetlb entry after another: the child got $got"
+  got=$(hl Linux "$d/madvise" '' glibc.malloc.hugetlb=2)
+  [ "$got" = glibc.malloc.hugetlb=2 ] || fail "a hugetlb entry alone: the child got $got"
+  got=$(hl Linux "$d/madvise" '' '')
+  [ "$got" = glibc.malloc.hugetlb=1 ] || fail "an empty variable: the child got $got"
+}

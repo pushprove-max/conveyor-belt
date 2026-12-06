@@ -146,6 +146,11 @@ A test says why the behaviour matters and fails when it breaks; an existing test
   lock or cards folder makes one card's case fail another's. Its engine calls name its own main under `$T/$CASE` and
   its own cards folder (`loop`, or `CONVEYOR_CARDS=$T/$CASE/cards`); `conveyor/tests/lib.sh` unsets the
   `CONVEYOR_CARDS` and `CONVEYOR_MAIN` the run starts with.
+- On Linux, when the transparent huge page mode in `/sys/kernel/mm/transparent_hugepage/enabled` is `madvise` or
+  `always`, the engine tests (`conveyor/tests/lib.sh`) add `glibc.malloc.hugetlb=1` to `GLIBC_TUNABLES` for the
+  processes of their cases. Each fork then copies fewer page table entries, so the tests use less system time. A
+  `glibc.malloc.hugetlb` entry that `GLIBC_TUNABLES` has already stays as it is. To turn the setting off, set
+  `CONVEYOR_TEST_HUGETLB=0` before the run. On macOS, and with the mode `never`, the tests set nothing.
 - `/units` (`hooks/units.tsx`): `claude plugin test .` and `claude plugin validate .` in the plugin's checkout, and
   `bash hooks/units-fetch.test.sh` for its fetch. A card's test step runs the mod's test files (`hooks/*.test.tsx`)
   through `claude plugin test`, with one `-- ok` or `-- FAIL` line a file.

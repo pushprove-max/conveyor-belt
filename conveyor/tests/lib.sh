@@ -2,8 +2,10 @@
 # The shared setup of the engine cases, sourced once by the runner (../conveyor.test.sh) before the case files
 # (tests/*.test.sh): the scratch folder, the environment, the stubs, setup, loop, st, fail and the case runner.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-# The cases' own sed -i and flock are GNU calls: on macOS they run Homebrew's, as the engine's do (portable.sh).
-. "$SRC/lib/portable.sh"; p_tools
+# The cases' own sed -i and flock are GNU calls: on macOS they run Homebrew's, as the engine's do (portable.sh). The
+# cases' processes ask glibc for huge pages where the host lets them (p_hugetlb; CONVEYOR_TEST_HUGETLB=0 turns it off;
+# CONVEYOR_TEST_HOSTROOT: a case's fixture host, whose /sys is read in place of the host's).
+. "$SRC/lib/portable.sh"; p_tools; P_HOSTROOT=${CONVEYOR_TEST_HOSTROOT:-} p_hugetlb
 # AGYUSE (lib/agy.sh): the jq agyuse that watch() splices in, for the cases that take watch() alone from lib/session.sh.
 eval "$(grep '^AGYUSE=' "$SRC/lib/agy.sh")"
 # wait_until: a case waits for a condition, never a set time (wait.sh).
@@ -536,7 +538,6 @@ caserec() { # <file> <case> <end> <microseconds>
   jsonstr f "$1"; jsonstr c "$2"
   printf '{"file":%s,"case":%s,"result":"%s","sec":%d.%06d}\n' "$f" "$c" "$r" $((u / 1000000)) $((u % 1000000))
 }
-
 # Cases run several at a time, the slowest first (one after another the file ran past its 300 s budget; the runner
 # starts one for each test slot it gets); each has its own $T/$CASE. A
 # case's output, its ok line included, is printed whole under one lock when it ends, so two cases never interleave,
@@ -545,8 +546,7 @@ caserec() { # <file> <case> <end> <microseconds>
 # A process the case leaves that closed the slot's descriptor still keeps the slot: a process started before the case
 # holds it until the case and all it left have ended (slot_watch), so it does whenever and however this process ends.
 # The case runs in a shell of its own, given this one's variables, functions (but the other cases') and options down a
-# pipe.
-# That shell is the case's keeper (case_keep): it starts the case, writes its exit status, and then ends every
+# pipe. That shell is the case's keeper (case_keep): it starts the case, writes its exit status, and then ends every
 # process the case left before the case is reported (case_end): a loop a case started in the background
 # (`conveyor.sh machine`, `serve`, `run`) and did not stop, its exit trap not run, wrote on for hours to a file of the
 # deleted scratch folder, until /tmp was full. On Linux the case's keeper is the child subreaper of all the case
