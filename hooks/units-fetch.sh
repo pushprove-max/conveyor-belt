@@ -412,6 +412,8 @@ fi
 # Actions tab Pause, Resume and Stop now.
 # Of fullTest it keeps command and running, which give it Push landed and Run full test suite. Of release it keeps tag,
 # for Release without tests, and drafts, the release notes drafts in the state folder, which give it Release notes <version>.
+# Of each pushedCards row it keeps the fields of UNITS_PUSHED in dashboard_stream.py, not its landed line (about 35 KB):
+# the pane counts the cards of the open landing pull request by card and pr alone, and every row whole went past /units's size cap.
 view='def win: if type == "object" then del(.costly) | if (.prev | type) == "object" then .prev |= win else . end else . end;
   with_entries(select(.key | IN("health", "needsYou", "belt", "landed", "landedCount", "queue", "cost", "awaitingDeploy", "suites", "snapshotAt", "recordsNow", "open", "declined", "declinedRest", "testSkip", "metrics", "pushedCards", "control", "fullTest", "release")))
   | if (.control | type) == "object" then .control |= with_entries(select(.key | IN("order", "mode"))) else . end
@@ -421,6 +423,7 @@ view='def win: if type == "object" then del(.costly) | if (.prev | type) == "obj
       | if (.rates | type) == "object" then .rates |= (with_entries(select(.key | IN("h24", "d7"))) | map_values(win)) else del(.rates) end) else del(.metrics) end
   | if (.open | type) == "object" then .open |= with_entries(select(.key | IN("umbrellas", "held"))) else . end
   | if (.recordsNow | type) == "object" then .recordsNow |= {building, waitingCount} else . end
+  | if (.pushedCards | type) == "array" then .pushedCards |= map(if type == "object" then {card, issue, pr, day, time, sha, name} else . end) else . end
   | reduce ("declined", "declinedRest") as $k (.; if (.[$k] | type) == "array" then .[$k] |= map(select(type == "object" and .by == "judge") | {id, by, time}) else . end)'
 # Every record's snapshot is cut in one jq run: the records go to it as <repo> US <snapshot, empty when it failed> RS
 # (control characters that JSON text never holds), and it prints <repo> <its cut snapshot> a line. The cut runs in a

@@ -14,8 +14,12 @@ DATA=${XDG_DATA_HOME:-$HOME/.local/share}
 T=$(mktemp -d) || exit 1
 trap 'rm -rf "$T"' EXIT
 fails=0
-same() { # <what> <want> <got>
-  if [ "$2" = "$3" ]; then echo "ok [units-fetch-act]: $1"; else echo "FAIL [units-fetch-act]: $1" >&2; fails=$((fails + 1)); diff <(printf '%s\n' "$2") <(printf '%s\n' "$3") >&2; fi
+# <case>, when given, is a one-word name for the case: its pass prints `ok <case>` and its failure `FAIL [<case>]`, the
+# two lines the engine's test record reads one case by, so a run can show that this case passed.
+same() { # <what> <want> <got> [<case>]
+  local c=${4:-units-fetch-act}
+  if [ "$2" = "$3" ]; then echo "ok [units-fetch-act]: $1"; [ -z "${4:-}" ] || echo "ok $4"
+  else echo "FAIL [$c]: $1" >&2; fails=$((fails + 1)); diff <(printf '%s\n' "$2") <(printf '%s\n' "$3") >&2; fi
 }
 # The machine: the host file names the build machine lab, its main the clone, and one record, bakery; a checkout
 # outside its records (other) asks over ssh. The clone's stub engine logs each call (its CONVEYOR_MAIN, then its
@@ -83,4 +87,15 @@ same 'a feed card of the host file machine and main (a trailing / is the same ma
 same '--from with no action is refused, and nothing is asked' \
   "$(printf '\nERR usage: units-fetch.sh act [--from <ssh target> <main>] <repo> <action> [<arg>...]\nexit 2') 0" \
   "$(act "$M/other" --from lab "$M/bakery" bakery) $(wc -l < "$M/bin/targets" | tr -d ' ')"
+# The fetch with no live feed asks the host for each record's snapshot and cuts it there. Bug it catches: each
+# pushedCards row kept its whole landed line (about 35 KB), so 130 cards of an open landing pull request sent over
+# 4 MiB and /units refused the fetch as over its size cap. The pane counts those cards by card and pr alone.
+printf '%s\n' '#!/usr/bin/env bash' \
+  "jq -cn '{health: {}, pushedCards: [range(130) | {card: \"c\(.)\", issue: ., pr: 12, landed: {line: (\"x\" * 35000)}}]}'" \
+  > "$M/clone/conveyor/conveyor.sh"
+snap=$(cd "$M/bakery" && HOME=$H XDG_CONFIG_HOME=$H/.config XDG_CACHE_HOME=$H/.cache XDG_DATA_HOME=$DATA PATH=$M/bin:$PATH \
+  bash "$FETCH" 2>/dev/null | sed -n 's/^bakery\t//p')
+same 'a fetch with no live feed: each pushedCards row is cut to the fields the pane reads, and the snapshot stays small' \
+  '130 c0 12 null small' \
+  "$(jq -r '[(.pushedCards | length), .pushedCards[0].card, .pushedCards[0].pr, .pushedCards[0].landed] | map(tostring) | join(" ")' <<<"$snap" 2>&1) $([ "${#snap}" -lt 65536 ] && echo small || echo "big: ${#snap} bytes")" pushed-cards-cut
 [ "$fails" = 0 ]
