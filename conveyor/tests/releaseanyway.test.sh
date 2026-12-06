@@ -141,11 +141,12 @@ t_relskip() {
   [ "$(cat "$STUB/body")" = "$(cat "$R/docs/releases/9.9.9.md")" ] \
     || fail "the GitHub release's body of release-run skip 9.9.9 --by owner is not the notes alone: $(cat "$STUB/body" 2>&1)"
 }
-# relskipgate: gh waits at release create: it writes a line to the FIFO at (the caller's fd a reads it), then waits
-# for a line on the FIFO go (the caller's fd g writes it). Sets a and g, which the case declares local.
+# relskipgate [<gh command>]: gh waits at that command, its first two words (release create when not given): it writes
+# a line to the FIFO at (the caller's fd a reads it), then waits for a line on the FIFO go (the caller's fd g writes
+# it). Sets a and g, which the case declares local.
 relskipgate() {
   mv "$STUB/gh" "$STUB/gh.real" && mkfifo "$STUB/at" "$STUB/go" && exec {a}<> "$STUB/at" {g}<> "$STUB/go" || fail "the fixture could not be made"
-  printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != release ] || { echo > "$STUB/at"; read -r _ < "$STUB/go"; }' 'exec "$STUB/gh.real" "$@"' > "$STUB/gh" # stub: gh waits at release create, so the caller ends or is answered while the release is under way
+  printf '%s\n' '#!/usr/bin/env bash' "[ \"\$1 \$2\" != $(printf %q "${1:-release create}") ] || { echo > \"\$STUB/at\"; read -r _ < \"\$STUB/go\"; }" 'exec "$STUB/gh.real" "$@"' > "$STUB/gh" # stub: gh waits at the command, so the caller ends or is answered while the release is under way
   chmod +x "$STUB/gh"
 }
 # relskipask [<env>=<value>...]: `foreman.sh ask alpha release-run skip 9.9.9 --by owner`, the Foreman's real ask of
@@ -177,20 +178,35 @@ t_relskipcallerends() {
     || fail "release-run skip 9.9.9 ended with its caller, not released: $(cat "$RUN" 2>&1)"
 }
 # Bug (issue 2977): the Foreman's ask of release-run skip gave its caller no line when release refused (the checkout
-# not on main at the head of origin/main, as on 2026-12-05). Through the Foreman's real ask (foreman.sh ask, its own
-# session and limit), the release run, in a session of its own, must give the ask's caller the refusal, its reason and
-# exit 1: this fails when relskipgo() drops the run's stderr or exit on the way back.
+# not on main at the head of origin/main, as on 2026-12-05) after the ask's limit: the ask, stopped at its limit, ended
+# the release in its process group before it printed or wrote the refusal. Here gh holds release at repo view (the
+# visibility read, privmode(), after the checkout's check and before its refusal is printed) past CONVEYOR_RELSKIP_WAIT
+# (1 s) and to the end of the ask (ASK_LIMIT 10 s): the ask must end 0 with the line that names the folder of the run's
+# output, and the run, let go after the ask ended, must then refuse, with the refusal in that folder and the record.
+# Without relskipgo() the ask is stopped at its limit with no line, and the run with it.
 t_relskiprefusalsaid() {
-  local O RUN out rc
-  relskipnotes 9.9.9; git -C "$R" checkout -q -b other || fail "the fixture could not be made"
+  local O RUN out rc a g d lk
+  relskipnotes 9.9.9; RUN=$T/$CASE/cards/release/run.json; git -C "$R" checkout -q -b other || fail "the fixture could not be made"
   # A wait that is no whole number of seconds over 0 is refused before a run starts: read -t 0 would answer at once.
   relskipask CONVEYOR_RELSKIP_WAIT=0
   [ "$rc" = 1 ] && grep -qF 'conveyor: release-run: CONVEYOR_RELSKIP_WAIT 0 is not a whole number of seconds over 0; nothing run' "$STUB/ask.err" \
-    && [ ! -e "$T/$CASE/cards/release/run.json" ] \
+    && [ ! -e "$RUN" ] \
     || fail "release-run skip 9.9.9 with CONVEYOR_RELSKIP_WAIT=0 was not refused before its run (exit $rc): $(cat "$STUB/ask.err")"
-  relskipask
-  [ "$rc" = 1 ] && grep -qF 'conveyor: release: refused, nothing tagged or released: the checkout is not on main at the head of origin/main' "$STUB/ask.err" \
-    || fail "foreman.sh ask alpha release-run skip 9.9.9 --by owner, off main, did not end 1 with the refusal and its reason (exit $rc): $out $(cat "$STUB/ask.err")"
+  relskipgate 'repo view'
+  relskipask CONVEYOR_RELSKIP_WAIT=1 ASK_LIMIT=10
+  d=$(sed -n 's/^conveyor: release-run: release 9\.9\.9 is running without the test suite, by owner; its output is in \(.*\) (out and err), and its end shows in foreman status$/\1/p' <<<"$out")
+  [ "$rc" = 0 ] && [ -n "$d" ] && [ -d "$d" ] \
+    || { echo >&"$g"; exec {a}<&- {g}<&-; fail "foreman.sh ask of release-run skip 9.9.9, off main, with its refusal after the ask's limit, did not end 0 with its running line (exit $rc): $out $(cat "$STUB/ask.err")"; }
+  read -r -t 60 -u "$a" _ || { exec {a}<&- {g}<&-; fail "release-run skip 9.9.9 did not reach gh repo view: $(cat "$d/err")"; }
+  # The barrier: the release run holds the release lock (rellock()) to its end; it is free once the run has ended. go
+  # stays open to then: a line in a FIFO that no process has open is lost.
+  echo >&"$g"; exec {lk}>> "$T/$CASE/cards/release/lock"
+  flock -w 60 "$lk"; rc=$?; exec {lk}>&- {a}<&- {g}<&-
+  [ "$rc" = 0 ] || fail "the release run of release-run skip 9.9.9 did not end within 60 s after gh went on"
+  jq -e '.state == "refused" and .ended != null and any(.reasons[]; . == "the checkout is not on main at the head of origin/main")' "$RUN" > /dev/null \
+    && grep -qF 'conveyor: release: refused, nothing tagged or released: the checkout is not on main at the head of origin/main' "$d/err" \
+    && [ -z "$(git -C "$T/$CASE/origin" tag -l v9.9.9)" ] \
+    || fail "release-run skip 9.9.9, off main and answered as running, did not end refused with the refusal in $d and its record: $(cat "$RUN" "$d/err" 2>&1)"
 }
 # Bug (review of issue 2977): release-run skip waited for the whole release (about 2 minutes on 2026-12-05), and the
 # Foreman's ask is stopped at its limit (ASK_LIMIT, 45 s when not set), so its caller got no line. Here gh holds the
