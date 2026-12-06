@@ -609,6 +609,8 @@ behaviour, as with no Spine. A card that starts after you change the rule follow
 `pipelineFiles`, a file under one, or a path that a glob in `areas` maps to an area rule file with the line
 `Core: yes`. The line must be one of the first 10 lines of the file, with no other text on it. An area rule file
 without the line is not core, whatever its words say. A project with no `areas` has only `pipelineFiles` as its core.
+When the project has a Spine and `areas`, and no area rule file has the line, `conveyor doctor` shows the line "No
+area rule file is marked core (Core: yes): only pipelineFiles are core paths" one time.
 The card rules and the review list the core globs. This holds also when the issue does not name the path.
 
 - A card that is not a bug and changes no core path does not need a new test. The review does not report a missing
