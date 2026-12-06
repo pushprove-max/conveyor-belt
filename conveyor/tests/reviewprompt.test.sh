@@ -27,7 +27,7 @@ t_reviewprompt() {
   # loop: the review brief is built inside the run from the card's staged change and the pack's rules; only a real run shows the brief a card's review gets.
   echo "$GO" > "$STUB/review.1"; loop run >/dev/null || fail "run exited non-zero"
   [ "$(git -C "$R" show HEAD:f.test.sh 2>/dev/null)" = 'grep -q "1 \* 2" f.sh' ] || fail "the reviewed change does not hold the source-text-only test"
-  local a=$STUB/asked l
+  local a=$STUB/asked l sq rs
   [ -s "$a" ] || fail "the reviewer was asked nothing"
   for l in '- P0: the change breaks main, loses data or opens a security hole.' \
     '- P1: the change does not do what the issue asks, or breaks behaviour the project uses today.' \
@@ -48,26 +48,29 @@ t_reviewprompt() {
   # unchanged value of a fixed set that now gets a wrong result, a handle used after a call that can make it invalid,
   # a rule that deleted code kept and nothing keeps now, a sibling place that does not use the new helper, and a test
   # that passes on the fallback value, a mock or a fresh schema only.
+  # Bug: `tr ... | grep -q` failed by chance under pipefail: grep ends at its first match and the writer gets a broken
+  # pipe. The text goes to a variable first, so no writer is left to fail.
+  sq=$(tr -s ' ' < "$a.flat")
   for l in '- behaviour: wrong results, edge cases, failure paths and callers the change breaks. Trace each changed branch in the diff before you read what the issue says the change does.' \
     '- a change to some values of a fixed set (a status, an enum, a flag) where an unchanged value now gets a wrong result is a finding.' \
     '- an id or handle the code held, used again after a call that can make it invalid, is a finding.' \
     '- code the change deletes or replaces that kept a rule (an invariant), with no new code that keeps it and no issue line that drops it, is a finding.' \
     '- a sibling place that does the same job and does not use the new helper or rule the change adds, with no test that shows the gap, is a finding.' \
     '- a test whose assertion passes on the fallback value, checks only a mock, or tests a migration only on a fresh schema, is a finding.'; do
-    tr -s ' ' < "$a.flat" | grep -qF -- "$l" || fail "the review prompt lacks: $l"
+    grep -qF -- "$l" <<<"$sq" || fail "the review prompt lacks: $l"
   done
   # A bullet can wrap onto indented lines: read it with runs of spaces made one.
   l='- a test that only finds text in a source file (a regex match on a file it reads, a `grep -q` on a script), where the behaviour could be run, is a finding: it passes when nothing uses that text. One whose one-line comment says no behaviour can be run (a stylesheet rule in a test with no layout) is not.'
-  tr -s ' ' < "$a.flat" | grep -qF -- "$l" || fail "the review prompt lacks: $l"
+  grep -qF -- "$l" <<<"$sq" || fail "the review prompt lacks: $l"
   # Bug (#1953): the review was not told to look for an existing test a card deleted, skipped or weakened to pass.
   # A Delete it or Fix hollow cases issue asks for a test to go or to be fixed in place, and a change that removes or
   # redesigns a behaviour deletes or updates its obsolete tests: neither is a finding.
   l='- An existing test that the change deletes, skips or weakens so that a bug passes is a finding. A test the change deletes or updates because the change removes or redesigns the behaviour it protected, or because the issue asks for that test to change or go, is not.'
-  tr -s ' ' < "$a.flat" | grep -qF -- "$l" || fail "the review prompt lacks: $l"
+  grep -qF -- "$l" <<<"$sq" || fail "the review prompt lacks: $l"
   # Bug (#1964): the review was not told to look for a copy of a helper the project already has, so a card that drew
   # text its own way, in place of the shared part, landed with no finding.
   l='- A change that writes its own copy of a helper, parser, formatter, style or fact the project already has, in place of using it, is a P2 finding that names the existing one by file and line.'
-  tr -s ' ' < "$a.flat" | grep -qF -- "$l" || fail "the review prompt lacks: $l"
+  grep -qF -- "$l" <<<"$sq" || fail "the review prompt lacks: $l"
   ! grep -qF 'as its own finding' "$a.flat" || fail "the review prompt still asks for each place of one mistake as its own finding"
   # The card rules the reviewer is handed come after that introduction.
   grep -qx '# Rules' "$a" || fail "the reviewer was not handed the card rules"
@@ -75,7 +78,9 @@ t_reviewprompt() {
   # comment saying why is a P3 finding, or (#2069) a P2 one when it breaks a Keep tests fast rule, such as a `sleep` poll
   # where a barrier exists. This reads the prompt of the case's one `loop run`, not the rules file: only the
   # prompt the loop hands the reviewer shows the rule reaches the review (the file alone could be left out of it).
-  sed -n '/^# Rules$/,/^# Issue #7:/p' "$a" | grep -qF 'checks the behaviour it protects directly. A test that runs other test files or the suite runner, runs the real loop, or polls a real process until a condition holds says why in a comment beside it: what a direct check cannot show. A reviewer flags one with no such comment as P3, or as P2 when it breaks a Keep tests fast rule below.' \
+  # The section goes to a variable first: a `sed | grep -q` pipe failed by chance under pipefail (a broken pipe).
+  rs=$(sed -n '/^# Rules$/,/^# Issue #7:/p' "$a")
+  grep -qF 'checks the behaviour it protects directly. A test that runs other test files or the suite runner, runs the real loop, or polls a real process until a condition holds says why in a comment beside it: what a direct check cannot show. A reviewer flags one with no such comment as P3, or as P2 when it breaks a Keep tests fast rule below.' <<<"$rs" \
     || fail "the reviewer's card rules lack the direct-check rule"
   # The user-visible and approved-scope lines, word for word as they were (owner and product paths filled in), with
   # the ROLLOUT line between NEW CARD and them.
