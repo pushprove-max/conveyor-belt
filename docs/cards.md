@@ -1436,7 +1436,8 @@ one when its change is later put on main.
 
 Each fit starts with a `start` line with `of` `fit`, before its `fit` line. This is true for a batch's fit too. A lint run after the card's review
 starts with a `start` line with `of` `lint`, before its `lint` line: at the landing gate, at a wait for a batch, and in
-the landing turn. The lint before a review has no such line. These lines name what the card does between its review
+the landing turn. The lint after a fit or a fix round has such a line too, also before a review. The lint just after
+the build has no such line. These lines name what the card does between its review
 and its Test or Land step. The card stays in its step: `stop`, `shut` and the stuck check read past these lines. The
 `start` line of the Test or Land step holds `waits`, the waits since the line before it, as a `review` line holds its
 judge wait.

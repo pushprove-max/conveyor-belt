@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: the start lines of what a card does between its review and its Test or Land step (betweenstart(),
-# lib/records.sh: a fit onto main in settle(), lib/claim.sh, and a lint run after a review in lintgate() and
-# lintwait(), lib/lint.sh), the waits on the start line of the Test or Land step (HOLDSWAITS, line()), and the
+# lib/records.sh: a fit onto main in settle(), lib/claim.sh, and a lint run after a review, a fit or a fix round in
+# lintgate() and lintwait(), lib/lint.sh), the waits on the start line of the Test or Land step (HOLDSWAITS, line()), and the
 # engine's readers of the step a card is in, which read past those start lines (stepline: halt(), stuckcard()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -29,8 +29,8 @@ t_stepstartfit() {
 }
 
 # Bug it catches: a lint run after a review (the landing gate, and the gate of a card that waits at its claim) wrote
-# its lint line with no start line before it, so the Board had no step for its seconds; or the review gate, which
-# runs before a review, wrote one too. c7 changes line 1 of b.txt; the review gate passes, main then changes b.txt, so
+# its lint line with no start line before it, so the Board had no step for its seconds; or the review gate's run right
+# after the build (no lrelint), before any review, wrote one too. c7 changes line 1 of b.txt; the review gate passes, main then changes b.txt, so
 # the landing gate runs lint again, and the waiting card's gate runs it once more.
 t_stepstartlint() {
   gatesetup '[]'
@@ -44,6 +44,32 @@ t_stepstartlint() {
   [ "$(grep '^rc' "$T/$CASE/run.out" | paste -sd' ')" = 'rc1=0 rc2=0 rc3=0' ] && [ "$(stepsof)" = 'lint review,start lint,lint land,start lint,lint wait' ] \
     || fail "the review gate, then the landing gate and the waiting card's gate after main moved, did not write a start line before each lint run after a review alone (3: no refit): $(stepsof); $(cat "$T/$CASE/run.out")"
   recok "$ST/cards.jsonl" "a lint run's start line"
+}
+
+# Bug it catches: the review gate's lint run after its fix session wrote its lint line with no start line, so the Board
+# drew "between steps" for its seconds. c7's change holds a BAD line; the gate finds it, the fix session (a stand-in)
+# takes it out, and the gate runs lint again: a start line of that run, then its lint line.
+t_stepstartlintfix() {
+  gatesetup '[]'
+  fx_wt 'echo BAD >> a.txt' b.txt base
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'checked() { :; }; session() { sed -i "/BAD/d" "$1/a.txt"; echo "{}"; }
+    lintgate c7 7 "$FXWT" "{}" prompt br; echo "rc=$?"'
+  grep -qx 'rc=2' "$T/$CASE/run.out" && [ "$(stepsof)" = 'lint review,start fix,start lint,lint review' ] \
+    || fail "the review gate's lint run after its fix session has no start line before it: $(stepsof); $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: the review gate's run on a later pass of the review loop (lrelint, card()), after a fit onto main
+# that moved, wrote its lint line with no start line, so the Board drew "between steps" for its seconds. c7 adds a
+# line to a.txt; main moved (other.txt): settle() fits the change onto it, then the review gate runs lint.
+t_stepstartlintfit() {
+  gatesetup "[$(issue 7 2026-01-01)]"; fx_wt 'echo seven >> a.txt' a.txt $'one\ntwo'
+  echo other > "$R/other.txt"; git -C "$R" add other.txt; git -C "$R" commit -qm "title 8 (#8)" || fail "main could not move"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 9; caught="" waitsec=0 behind="[]" parsecheck="" trc="" sec="" ph="" vl="" lrelint=1
+    settle c7 7 "$FXWT" "Build the issue." land "{}"; echo "settle: $?"; lintgate c7 7 "$FXWT" "{}" prompt br; echo "rc=$?"'
+  grep -qx 'settle: 0' "$T/$CASE/run.out" && grep -qx 'rc=0' "$T/$CASE/run.out" && [ "$(stepsof)" = 'start fit,fit clean,start lint,lint review' ] \
+    || fail "the review gate's lint run after a fit, on a later pass, has no start line before it: $(stepsof); $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: the waits of a card between its last line and its Test step (here its wait at the claim for its turn

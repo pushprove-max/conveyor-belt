@@ -437,6 +437,11 @@ t_lintgatefix() {
   [ "$(st 'select(.step | IN("lint", "fix", "review")) | "\(.step):\(.result)"' | tr '\n' ' ')" \
     = "$(for i in 1 2 3; do printf 'lint:findings fix:ok lint:pass review:NO-GO '; [ $i = 3 ] || printf 'fix:ok '; done)lint:pass " ] \
     || fail "the steps are not lint, its fix, lint again and the review in each pass: $(st 'select(.step | IN("lint", "fix", "review")) | "\(.step):\(.result)"' | tr '\n' ' ')"
+  # Bug: card() did not mark the review loop's later passes (lrelint), so the review gate's run after a review fix round
+  # had no start line; or it marked the first, and the run right after the build got one. Each lint line, after its line before is a start of=lint.
+  [ "$(jq -sc '. as $a | [range(1; length) | select($a[.].step == "lint") | $a[. - 1] | .step == "start" and .of == "lint"]' "$ST/cards.jsonl")" \
+    = '[false,true,true,true,true,true,true]' ] \
+    || fail "not a start line of lint before each lint run but the first one after the build: $(jq -c 'select(.step | IN("start", "lint")) | [.step, .of, .result]' "$ST/cards.jsonl" | paste -sd' ')"
   [ -n "$(st 'select(.step == "landed") | .sha')" ] && ! grep -q BAD "$R/a.txt" || fail "the card did not land without the findings: $(cat "$R/a.txt")"
   st 'select(.step == "fix") | .reason' | grep -qx 'lint: 1 finding(s) of the change' || fail "the lint fix's line does not say why it ran: $(st 'select(.step == "fix") | .reason')"
   # The sessions' brief has the # Lint section: the command and the engine's own conveyor.sh lint.

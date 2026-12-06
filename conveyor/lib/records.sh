@@ -340,7 +340,7 @@ heldpick() { # <card>
   p=$(stdb ask card "$1" 2>/dev/null | jq -cs '[.[] | objects | .pick | objects] | last // empty' 2>/dev/null)
   [ -z "$p" ] || { PICK=$p; PICKCARD=$1; }
 }
-# The start line of a fit (lib/claim.sh) or a lint run after a review (lib/lint.sh, turnchecks()) names, for the Board, what a card does between its review and
+# The start line of a fit (lib/claim.sh) or a lint run after a review, a fit or a fix round (lib/lint.sh, turnchecks()) names, for the Board, what a card does between its review and
 # its Test or Land step: no step of the engine's, so halt() and stuckcard() (lib/run.sh) read past it (stepline): a landing card is still landing.
 # shellcheck disable=SC2034 # STEPLINE: read in lib/run.sh
 STEPLINE='def stepline: .step != "start" or (.of | IN("fit", "lint") | not);'
