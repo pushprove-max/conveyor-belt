@@ -9,8 +9,7 @@
       "source": {
         "source": "url",
         "url": "https://github.com/pushprove-max/conveyor-belt.git",
-        "ref": "v1.33.0",
-        "sha": "cdd54fb5797a1ee49da3710409c936f607824cc1"
+        "ref": "v1.33.1"
       },
       "description": "Issue-to-merged-commit automation for Claude Code: one issue becomes one card, built in a fresh worktree, reviewed, tested, landed, and pushed when you choose."
     }
