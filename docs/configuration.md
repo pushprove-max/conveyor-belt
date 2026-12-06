@@ -583,7 +583,20 @@ These do not change:
 - Run full test suite, Push landed and `release-prep` run every test file of both tiers. The tests that
   `release-prep` runs on its draft of the release notes are also as before.
 
-When `test.cardSpine` is not set, or is an empty list, a card chooses its test files as the sections above say.
+When the setting lists a file, the card rules and the review also ask for fewer new tests. A core path is a path in
+`pipelineFiles`, a file under one, or a path that a glob in `areas` maps to an area rule file that says the path
+keeps core state or an invariant. This holds also when the issue does not name the path.
+
+- A card that is not a bug and changes no core path does not need a new test. The review does not report a missing
+  test on it.
+- A change to a core path needs a check that runs the changed code through its real caller.
+- A bug card needs one regression case: a new case, or an existing one. It must fail on main's code for the cause
+  that the issue names, and pass with the fix. This applies to each bug card, a heals batch card too.
+- A change with no code that a caller can run needs no such check and no such case. That is a change to only test
+  files, to only test files and pages that no test reads, or to only comments in product files.
+
+When `test.cardSpine` is not set, or is an empty list, a card chooses its test files as the sections above say. The
+card rules and the review then ask for a test of each changed behaviour.
 
 #### The recommended two-tier setup
 
