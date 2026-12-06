@@ -8,6 +8,14 @@
 - bash 5.1 + jq for the engine, Python 3 standard library for the Board unless a card names a pinned library; macOS and
   Linux both supported (lib/portable.sh).
 - A test encodes why the behaviour matters and fails if the behaviour breaks.
+- Tests come in two tiers. The Card Spine (`test.cardSpine` in `.conveyor/project.json`) runs in each card's Test
+  step, unless the rule Skip the Test step is on; every other test file is the Release Tier, which a release runs
+  whole. A feature card that changes no core path adds no new test by default. A change to a core path (a
+  `pipelineFiles` path, or a path whose area rule says it keeps core state, as `.conveyor/rules/records-state.md`
+  does) needs a check that runs the changed code through its real caller. A change with no code a caller can run
+  (test files alone, test files and pages that no test reads, or comments alone in product files) needs no such
+  check. A bug fix outside the core adds one focused case to the Release-Tier file that owns the behaviour, not a
+  Spine file and not a new file.
 - A new engine test case goes in the area file it belongs to under `conveyor/tests/`, or a new file there; never in
   the runner, `conveyor/conveyor.test.sh`. No case file over 600 lines.
 - A new engine test case of one stage's behaviour (a review, a landing, a block) prefers a stage checkpoint
@@ -58,4 +66,4 @@ Your own test runs, in a build or fix session:
   `t_`); a Board test by its own file under `.claude/scripts/__tests__/` (`bash`, `node --test` or `python3` on it).
 - Run `.conveyor/test-changed.sh` at most once in a session, and only when the change touches code shared across areas
   of the engine. Do not run the whole `conveyor/conveyor.test.sh`: the Test step
-  runs what the change touches before the card lands.
+  runs the card's own test files and the Card Spine before the card lands, unless the rule Skip the Test step is on.

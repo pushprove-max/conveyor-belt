@@ -51,8 +51,8 @@ again on main at `ee9e455cb`, with the two new cases added, and passed. The time
 
 ## The layers
 
-- Card Spine: a file of the candidate `test.cardSpine` list below. Once the pack sets that list (issue #3000), each
-  card runs it.
+- Card Spine: a file of the pack's `test.cardSpine`: the candidate list below and the pilot files of issue #3000. A
+  card's Test step runs it, unless the rule Skip the Test step is on.
 - Release Tier: a kept file that the full test and `release-prep` run. A card runs it only when its change selects it.
 - Static check: a check under `.conveyor/checks/` that `bash .conveyor/test-changed.sh --checks` runs. No row of this
   replay is caught by a check of this layer. A test file that the full test selects, such as
@@ -224,7 +224,8 @@ These files have rows of the kind above but fail the time or runner rule, so the
 
 The pilot list of issue #3000 also names `conveyor/tests/readyfirst.test.sh`, `conveyor/tests/landturn.test.sh`,
 `conveyor/tests/control.test.sh`, `conveyor/tests/snapshot.test.sh` and `conveyor/tests/guardhold.test.sh`. No row of
-this replay names them, so they are not in the candidate list. They stay in the Release Tier.
+this replay names them, so they are not in the candidate list. The pack's `test.cardSpine` holds them with the
+candidate list, so they are in the Card Spine.
 
 ## Files the deletion pass must keep
 
