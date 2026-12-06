@@ -39,17 +39,9 @@ sys.exit(main.main(sys.argv[1:]))'
 # arguments>` (PYASK), alpha a record of the host file with its main checkout $R. With lock, another process (as a pick
 # or a snapshot would) holds the record's lock from before the ask until it ends, so the hold after the filing always
 # takes longer than the limit. Sets out and rc; the ask's stderr is in $STUB/ask.err, its limits in $STUB/limits.
-# taengine: the checkout $R's engine, conveyor/conveyor.sh, which an ask runs where the record is.
-taengine() {
-  mkdir -p "$R/conveyor" && printf '#!/usr/bin/env bash\nexec bash %q "$@"\n' "$SRC/conveyor.sh" > "$R/conveyor/conveyor.sh" \
-    || fail "the checkout's engine could not be made"
-}
 taask() {
-  local lim=$1 wait=$2 lock=$3 h=$XDG_CONFIG_HOME/conveyor/host.json; shift 3
-  taengine
-  mkdir -p "${h%/*}" && { cat "$h" 2>/dev/null || echo '{}'; } \
-    | jq --arg r "$R" '.records = [(.records // [])[] | select(.repo != "alpha")] + [{repo: "alpha", main: $r}]' > "$h.new" \
-    && mv "$h.new" "$h" || fail "the host file's record alpha could not be written"
+  local lim=$1 wait=$2 lock=$3; shift 3
+  taalpha
   if [ "$lock" = lock ]; then
     fx_in 'locked bash -c "$(wait_fn); touch \"\$STUB/locked\"; wait_poll [ -e \"\$STUB/free\" ]" &'
     wait_until '[ -e "$STUB/locked" ]' || { touch "$STUB/free"; fail "the record's lock was not taken: $(cat "$T/$CASE/run.out")"; }
