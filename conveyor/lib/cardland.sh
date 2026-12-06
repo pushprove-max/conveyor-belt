@@ -342,6 +342,8 @@ redelse() { # <card> <issue> <branch> <verdicts() json> <testfails() of its run>
     | [$v[0].verdicts[] | select(.verdict == "main") | .case] | select(length > 0 and all(.[]; IN($held[]) and (IN($own[]) | not)))
     | "every case it still fails fails on main too, and each is a case of another entry, none a case it fixes (\(join(", "))): it does not wait for main; their own fix cards fix them"' "$MAINRED" 2>/dev/null || return 2
 }
+# A passing test line's fields (pretest(); settle(), lib/claim.sh): the run's (testrec()), its first run's (firstrun()) and its files' times (slowrec()).
+passrec() { jq -cn --slurpfile x <(testrec "$1" 0 "$2") --slurpfile r <(firstrun "$1" pass) --slurpfile s <(slowrec "$1") '$x[0] + $r[0] + $s[0]'; } # <worktree> <seconds>
 # The card's changed tests, before its first review session (cardreview(), lib/card.sh: after the bug-card check and
 # growcheck()), so a change whose tests fail goes to its test-fix round before a review is paid for. They run as cardtest()
 # runs them for a card alone (tests(), on a test slot), with no lint gate, no push check and no batch, but only the test
@@ -389,8 +391,7 @@ pretest() {
         *) return $sx ;;
       esac
     fi
-    record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --slurpfile r <(firstrun "$wt" pass) --slurpfile s <(slowrec "$wt") --arg why "$repaired" \
-      '$x[0] + $r[0] + $s[0] + {before: "review"} + (if $why == "" then {} else {reason: $why} end)')"
+    record "$c" "$n" test pass "$(passrec "$wt" "$sec" | jq -c --arg why "$repaired" '. + {before: "review"} + (if $why == "" then {} else {reason: $why} end)')"
     : > "$wt.timesrec"; pretold=$(pretestseen "$wt") # its times are on this line: the Test step that keeps this pass carries none of them (tests()); pretold: its counts and uncovered lines, for the review right after it alone (cardreview(), lib/card.sh)
     testrulespass > /dev/null
     tmain=''; go=''; return 0
