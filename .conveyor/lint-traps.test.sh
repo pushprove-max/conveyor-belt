@@ -3,8 +3,8 @@
 # The lint script for three bash traps (lint-traps.sh), each found before only by a model review at P1: a
 # space-joined list given to `jq --argjson` as `"[${x# }]"` (invalid JSON for two or more items), a pipe reader that
 # exits early under pipefail (the writer dies of SIGPIPE and the pipe fails), and `$BASHPID` inside `$(...)` (it names
-# the subshell, which has exited); and four portability traps (raw realpath, sha256sum, GNU stat -c or date -d, and a
-# bashism in sh code), each found before only on a macOS host or under dash. Each bad line must be a finding the engine reads; its good form, and a bad line
+# the subshell, which has exited); and five portability traps (raw realpath, sha256sum, GNU stat -c or date -d, a
+# bashism in sh code, and a newline in an awk -v value), each found before only on a macOS host or under dash. Each bad line must be a finding the engine reads; its good form, and a bad line
 # with `# lint-traps: <why>` above it, must not.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
@@ -51,6 +51,33 @@ PRE='set -u' check conveyor/lib/pipe-sourced pipefail-exit "git show \"\$r\" | a
 # Bug T3: BASHPID inside $(...) passed the lint (it is the PID of the subshell, gone once the value is used).
 check bashpid-bad bashpid-subshell 'me=$(f "$BASHPID")'
 check bashpid-good '' 'p=$BASHPID; me=$(f "$p")'
+# Bug (v1.29.1): a line a time added to a variable reached awk in a -v value, which the awk of macOS refuses (awk:
+# newline in string), and the lint passed it; the finding must name the ENVIRON fix.
+FIX='ENVIRON[' check awkv-var awk-v-newline 'f() {' "  local r='' l" "  for l in a b; do r+=\$l\$'\\n'; done" \
+  "  LC_ALL=C awk -v r=\"\$r\" 'BEGIN { print r }'"
+# Bug: a line added from a $( ) with spaces in it (kc+=$(awk ... <<<"$c")$'\n', lib/testlines.sh) was not marked.
+check awkv-brace awk-v-newline "r+=\$(printf '%s' \"\$a\")\$'\\n'" "awk -v n=1 -v r=\"\${r}\" 'BEGIN { print r }'"
+# Bug: a value of many lines from a command (keep=\$(git diff ...), .conveyor/test-changed.sh) reached awk in a -v
+# value the program splits on "\n", and the lint passed it.
+check awkv-split awk-v-newline "k=\$(git diff)" "awk -F: -v k=\"\$k\" 'BEGIN { n = split(k, a, \"\\n\") }'"
+check awkv-ansi awk-v-newline "awk -v r=\$'a\\nb' 'BEGIN { print r }'"
+# Bug (lib/testlist.sh changecases, lib/tuningdocs.sh tn_codextrust): a value of many lines given through a default
+# (${x:-}) or a $( ), or joined after a quote with $'\n', passed the lint: only a bare "$x" or "${x}" was read.
+check awkv-default awk-v-newline "awk -v off=\"\${NOCASEOFF:-}\" 'BEGIN { n = split(off, a, \"\\n\") }'"
+check awkv-cmdsub awk-v-newline "awk -v d=\"\$(printf '%s\\n' \"\$@\")\" 'BEGIN { n = split(d, a, \"\\n\") }'"
+check awkv-join awk-v-newline "awk -v d=\"\$a\"\$'\\n'\"\$b\" 'BEGIN { print d }'"
+check awkv-mldefault awk-v-newline "r+=\$l\$'\\n'" "awk -v r=\"\${r:-none}\" 'BEGIN { print r }'"
+# lint-traps: the bad line is the fixture's text, never run
+check awkv-open awk-v-newline 'x=$(awk -v r="a'
+# Bug: the ENVIRON form, a value with its newlines changed, a variable of one line, a name another function filled
+# with lines, and -v of a command other than awk must not be findings.
+# An unquoted $r is split into words at the newline by bash, so awk gets no newline; a split on "\n" of a name of
+# another awk call, or not given a quoted expansion, is no finding either.
+check awkv-good '' "r=\"\$a\"\$'\\n'" "R=\$r awk 'BEGIN { print ENVIRON[\"R\"] }'" "awk -v r=\$r 1 x" \
+  "awk -v k=\"\$k\" 1 x" "awk -v m=1 'BEGIN { split(k, a, \"\\n\") }'" "awk -v k=1 'BEGIN { split(k, a, \"\\n\") }'" \
+  "awk -v r=\"\${r//\$'\\n'/ }\" 'BEGIN { print r }'" "grep -v r=\"\$r\" f" 'n=1; awk -v n="$n" -v f="$f" 1 x' \
+  "g() { local r; r=\$(cat f); awk -v r=\"\$r\" 1 x; }"
+check awkv-optout '' "r=\"\$a\"\$'\\n'" '# lint-traps: the awk is GNU awk in the container' "awk -v r=\"\$r\" 1 x"
 # Bug: a line the author kept on purpose, with its why above it, was a finding.
 check optout '' '# lint-traps: the list holds one number, so it is JSON' 'jq -n --argjson ch "[${ch# }]" "\$ch"'
 # Bug: a marker followed only by a form feed or a vertical tab, which is no why, hid the finding.
@@ -99,6 +126,15 @@ PRE='#!/bin/sh' check conveyor/lib/optout-new '' '# lint-traps: runs in a Linux 
   's=$(stat -c %Y f)' '# lint-traps: runs under bash in the container' '[[ -n "$x" ]]'
 
 # Bug: a file that cannot be read looked like a pass.
+# Bug (lib/testlines.sh rerunkeep): two -v values of many lines, which the program splits on "\n" on the lines after
+# the awk call, passed the lint. The awk line splits neither, so a detector that reads only that line finds none; the
+# one finding goes on the -v line, the second split adding none.
+printf '%s\n' 'set -u' "awk -F'\t' -v R=\"\$rd\" -v K=\"\$kc\" 'BEGIN { n = 0" "  n = split(K, x, \"\\n\")" \
+  "  m = split(R, y, \"\\n\") }' f" 'echo done' > "$T/awkv-lines.sh"
+rc=0; out=$(cd "$T" && bash "$HERE/lint-traps.sh" awkv-lines.sh 2>&1) || rc=$?
+[ "$rc" = 1 ] && [ "$(cut -d: -f1-3 <<<"$out")" = "awkv-lines.sh:2: awk-v-newline" ] \
+  && ok "awkv-lines: one awk-v-newline finding on the -v line" || no "awkv-lines: want one finding on line 2, got exit $rc: $out"
+
 rc=0; out=$(cd "$T" && bash "$HERE/lint-traps.sh" gone.sh 2>&1) || rc=$?
 [ "$rc" = 2 ] && ok "a file that cannot be read exits 2" || no "gone.sh: exit $rc: $out"
 

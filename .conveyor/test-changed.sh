@@ -479,7 +479,8 @@ if [ ${#scfiles[@]} -gt 0 ]; then
     keep=$({ git diff -U0 --no-color --no-ext-diff --no-prefix HEAD -- "${scfiles[@]}" | awk '/^\+\+\+ / { f = substr($0, 5) }
         /^@@ / { split($3, a, ","); n = (2 in a) ? a[2] : 1; for (i = 0; i < n; i++) print f ":" substr(a[1], 2) + i }'
       git ls-files -o --exclude-standard -- "${scfiles[@]}" | sed 's/$/:all/'; })
-    new=$(printf '%s\n' "$scout" | awk -F: -v k="$keep" 'BEGIN { n = split(k, a, "\n"); for (i = 1; i <= n; i++) keep[a[i]] = 1 }
+    # keep, a line each, reaches awk through the environment: the awk of macOS refuses a newline in a -v value.
+    new=$(printf '%s\n' "$scout" | SC_KEEP=$keep awk -F: 'BEGIN { n = split(ENVIRON["SC_KEEP"], a, "\n"); for (i = 1; i <= n; i++) keep[a[i]] = 1 }
         ($1 ":" $2) in keep || ($1 ":all") in keep')
     [ -z "$new" ] || { echo "shellcheck: a new warning on a line this change added or changed:"; echo "$new"; rc=1; }
   fi
@@ -1809,10 +1810,11 @@ doctests() {
   while IFS= read -r t; do
     [ -n "$t" ] && [ "$t" != "$d" ] && [ -f "$t" ] || continue
     ! grep -qxF -- $'0\t'"$t" <<<"$tr" || continue
-    c=$(awk -v d="$d" -v g="$g" -v o="$o" -v src="$(varroot "$t" SRC)" -v root="$(varroot "$t" ROOT)" -v here="$(varroot "$t" HERE)" '
+    # o, a path each line, reaches awk through the environment: the awk of macOS refuses a newline in a -v value.
+    c=$(DT_O=$o awk -v d="$d" -v g="$g" -v src="$(varroot "$t" SRC)" -v root="$(varroot "$t" ROOT)" -v here="$(varroot "$t" HERE)" '
       function under(name, pre) { if (pre != "-") gsub("\"?[$][{]?" name "[}]?\"?/", "\001" pre, x) }
       function cut(s,   j) { while (s != "" && (j = index(x, s))) x = substr(x, 1, j - 1) substr(x, j + length(s)) }
-      BEGIN { k = split(o, lp, "\n"); top = (d !~ /\//) }
+      BEGIN { k = split(ENVIRON["DT_O"], lp, "\n"); top = (d !~ /\//) }
       /^t_[a-z0-9]*\(\) \{/ { n = $1; sub(/\(.*/, "", n); sub(/^t_/, "", n) } /^\}/ { n = ""; next }
       /^[ \t]*(#|\/\/)/ { next }
       { x = $0; under("SRC", src); under("ROOT", root); under("HERE", here)

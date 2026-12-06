@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# A lint script for seven bash traps that shellcheck does not see: `bash .conveyor/lint-traps.sh <file>...` prints
+# A lint script for eight bash traps that shellcheck does not see: `bash .conveyor/lint-traps.sh <file>...` prints
 # each line that has one in the lint form (as the engine reads a lint command's findings), `<file>:<line>: <rule>: <why>`:
 # - argjson-list: `--argjson <name> "[${x# }]"` (or `##`, `%`, `%%` with a space), a space-joined list made into a
 #   JSON array: two or more items are not JSON, so jq fails. Build the array with jq (`jq -cn '$ARGS.positional'
@@ -13,6 +13,15 @@
 # - bashpid-subshell: `$BASHPID` or `${BASHPID}` inside `$(...)` on one line: it names the subshell, which has exited
 #   when the value is used. Take it into a variable first (`p=$BASHPID; me=$(f "$p")`). A line that needs the
 #   subshell's own PID while it runs (its CPU affinity, its children) opts out, as below, with that why.
+# - awk-v-newline: an `awk -v name=<value>` whose value can hold a newline, which the awk of macOS refuses (`awk:
+#   newline in string`). The value is read as one shell word: a finding when it has an ANSI-C string with `\n`
+#   (`$'a\nb'`, also after `"$a"`), a quote that does not close on the line, or, in double quotes, `$x`, `${x}`,
+#   `${x:-...}` or `${x-...}` of a variable that an earlier line of the same function (or of the top level before the
+#   first function) set or added to with `$'...\n...'` in its value (`r+=$l$'\n'`); and when it expands anything in
+#   double quotes (a variable, a default, a `$( )`) for a -v name that the program of that awk call splits on "\n"
+#   (`split(k, a, "\n")`), as it does with a value of many lines. An expansion that changes the value
+#   (`"${x//$'\n'/ }"`) is not read, nor an unquoted one (bash splits it into words at a newline). Pass the text in
+#   the environment and read `ENVIRON["NAME"]` (as conveyor/lib/prompts.sh does), or give it on stdin.
 # Four more, each for a call that fails on macOS or under sh; conveyor/lib/portable.sh (which holds the raw calls) and
 # *.test.sh files are not read for them. A word is a call only where a command starts (the line start, after ; | & ( { ` !
 # or a word that runs the next, as then, do, exec or xargs).
@@ -37,7 +46,8 @@ for f in "$@"; do
   case /$f in */conveyor/lib/portable.sh | *.test.sh) ex=1 ;; esac
   case /$f in */conveyor/lib/* | */conveyor/commands/* | */conveyor/bench/* | */conveyor/foreman/* | */conveyor/tools/* | */.claude/hooks/*) gd=1 ;; esac
   awk -v f="$f" -v pf="$pf" -v ex="$ex" -v gd="$gd" '
-    function say(rule, why) { printf "%s:%d: %s: %s\n", f, NR, rule, why; bad = 1 }
+    function say(rule, why) { sayat(NR, rule, why) }
+    function sayat(n, rule, why) { printf "%s:%d: %s: %s\n", f, n, rule, why; bad = 1 }
     # bashism(t): whether the sh code t uses what bash has and sh (dash) does not.
     function bashism(t) {
       return t ~ /\$\{?EPOCH(SECONDS|REALTIME)([^A-Za-z0-9_]|$)/ || t ~ /(^|[;&|({ \t])(\[\[|mapfile)([ \t]|$)/ \
@@ -53,6 +63,74 @@ for f in "$@"; do
         t = substr(rest, k + 1)
       }
       return 0
+    }
+    # mlset(t): marks each variable the code t assigns (x= or x+=, with no space before an ANSI-C string but one in a
+    # $(...)) a value with an ANSI-C string that has a backslash-n in it, in ml, as one that holds a newline.
+    function mlset(t,   a) {
+      while (match(t, /(^|[ \t;&|(])[A-Za-z_][A-Za-z0-9_]*\+?=(\$\([^)]*\)|[^ \t;&|])*\$\047([^\047\\]|\\.)*\\n/)) {
+        a = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH)
+        sub(/^[ \t;&|(]/, "", a); sub(/\+?=.*/, "", a); ml[a] = 1
+      }
+    }
+    # vword(s): reads the shell word at the start of s, a -v value, by its quotes and $( ); returns 1 when the word
+    # holds a newline of its own (an ANSI-C string with \n, or a quote of the word that does not close on the line).
+    # Sets vq to the text of the word inside double quotes (with the $( ) in them) and vlen to the length of the word.
+    function vword(s,   n, i, c, d, k, inq) {
+      n = length(s); d = 0; wst[0] = "w"; inq = 0; vq = ""
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (inq) vq = vq c
+        if (wst[d] == "dq") {
+          if (c == "\\") { if (inq) vq = vq substr(s, i + 1, 1); i++; continue }
+          if (c == "\"") { d--; inq--; continue }
+          if (c == "$" && substr(s, i + 1, 1) == "(") { wst[++d] = "sub"; vq = vq "("; i++ }
+          continue
+        }
+        if (d == 0 && c ~ /[ \t;&|<>)]/) { vlen = i - 1; return 0 }
+        if (c == "\047") { k = index(substr(s, i + 1), "\047"); if (!k) return d == 0; if (inq) vq = vq substr(s, i + 1, k); i += k; continue }
+        if (c == "$" && substr(s, i + 1, 1) == "\047") {
+          if (!match(substr(s, i + 1), /^\047([^\047\\]|\\.)*\047/)) return d == 0
+          if (d == 0 && substr(s, i + 1, RLENGTH) ~ /\\n/) return 1
+          if (inq) vq = vq substr(s, i + 1, RLENGTH); i += RLENGTH; continue
+        }
+        if (c == "\"") { wst[++d] = "dq"; inq++; continue }
+        if (c == "\\") { if (inq) vq = vq substr(s, i + 1, 1); i++; continue }
+        if (c == "$" && substr(s, i + 1, 1) == "(") { wst[++d] = "sub"; if (inq) vq = vq "("; i++; continue }
+        if (c == "(") { wst[++d] = "par"; continue }
+        if (c == ")") { d--; continue }
+      }
+      vlen = n
+      # A double quote of the word itself that is open at the line end holds the newline; a quote open inside a $( )
+      # is the code of that command.
+      return d == 1 && wst[1] == "dq"
+    }
+    # awkv(t): whether an awk call in the code t gives a -v value a newline: one of its own (vword), or a variable in
+    # ml expanded in double quotes (as $x, ${x}, ${x:-...} or ${x-...}). Each other -v name whose value expands
+    # anything in double quotes (a variable, a default, a $( )) goes into pend (its line) for awksplit: the awk call
+    # before it leaves pend.
+    function awkv(t,   nm, x) {
+      if (t !~ awkre) return 0
+      split("", pend)
+      while (match(t, /[ \t]-v[ \t]*[A-Za-z_][A-Za-z0-9_]*=/)) {
+        nm = substr(t, RSTART, RLENGTH); sub(/^[ \t]-v[ \t]*/, "", nm); sub(/=$/, "", nm)
+        t = substr(t, RSTART + RLENGTH)
+        if (vword(t)) return 1
+        t = substr(t, vlen + 1)
+        if (vq !~ /\$[A-Za-z_{(@*0-9]/) continue
+        for (x in ml) if (vq ~ ("\\$(" x "([^A-Za-z0-9_]|$)|\\{" x "(\\}|:?[-=]))")) return 1
+        pend[nm] = NR
+      }
+      return 0
+    }
+    # awksplit(s): whether the line s, of the program of the awk call that filled pend, splits a pend name on "\n":
+    # the program reads that value as lines, so it holds a newline. Says the finding on the line of the -v, once a
+    # line (told).
+    function awksplit(s,   nm) {
+      for (nm in pend)
+        if (s ~ ("split\\(" nm "[ \t]*,[^,()]*,[ \t]*\"\\\\n\"")) {
+          if (!(pend[nm] in told)) sayat(pend[nm], "awk-v-newline", awkwhy)
+          told[pend[nm]] = 1; delete pend[nm]
+        }
     }
     # early(t): whether t, the text after a pipe up to the end of its command, is a reader that exits early.
     function early(t,   u) {
@@ -99,7 +177,11 @@ for f in "$@"; do
     }
     # cmd: a command name starts here (the line start, after ; & | ( { ` ! or a word that runs the next), with any
     # folder before it (/usr/bin/), so the same word in text, a comment or another language is not read as a call.
-    BEGIN { cmd = "(^|[;&|({`!]|(^|[ \t;&|({`!])(then|do|else|exec|command|xargs|env|-exec)[ \t])[ \t]*(/[^ \t;|&()]*/)?" }
+    BEGIN {
+      cmd = "(^|[;&|({`!]|(^|[ \t;&|({`!])(then|do|else|exec|command|xargs|env|-exec)[ \t])[ \t]*(/[^ \t;|&()]*/)?"
+      awkre = "(^|[^A-Za-z0-9_./-])awk[ \t]"
+      awkwhy = "the awk of macOS refuses a newline in a -v value (awk: newline in string); pass the text in the environment and read ENVIRON[\"NAME\"] (as conveyor/lib/prompts.sh does), or read it from stdin"
+    }
     NR == 1 { shf = $0 ~ /^#![ \t]*\/bin\/sh([ \t]|$)/ }
     {
       line = $0; skip = prev ~ /#[[:space:]]*lint-traps:[[:space:]]*[^[:space:]]/ || line ~ /#[[:space:]]*lint-traps:[[:space:]]*[^[:space:]]/; prev = line
@@ -110,14 +192,21 @@ for f in "$@"; do
         bs = !ex && !skip && body !~ /^[ \t]*#/ && bashism(body)
         if (bs) say("sh-bashism", "sh (dash) has no such thing; write it for POSIX sh or run it with bash")
       }
+      # An awk call that opts out leaves no -v name of its own, nor of the call before it, to awksplit.
+      if (skip && line ~ awkre) split("", pend)
       if (skip || line ~ /^[ \t]*#/) next
       if (line ~ /--argjson[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]+"\[\$\{[A-Za-z_][A-Za-z0-9_]*(#|##|%|%%) \}\]"/)
         say("argjson-list", "a space-joined list is not JSON for two or more items; build it with jq")
       hit = 0
       if (scan(line)) say("bashpid-subshell", "BASHPID here names the subshell, which exits")
       if (hit && pf) say("pipefail-exit", "an early exit kills the writer with SIGPIPE under pipefail")
-      if (ex) next
       code = substr(line, 1, cend - 1)
+      # The variables of a function are its own: a name a function before it filled with lines is another variable.
+      if (code ~ /^(function[ \t]+)?[A-Za-z_][A-Za-z0-9_:.-]*[ \t]*\(\)/) { split("", ml); split("", pend) }
+      mlset(code)
+      if (awkv(code)) { say("awk-v-newline", awkwhy); split("", pend) }
+      awksplit(line)
+      if (ex) next
       if (code ~ (cmd "realpath([ \t;|&<>]|$)"))
         say("raw-realpath", "realpath is not on every macOS; use p_realpath from conveyor/lib/portable.sh")
       if (code ~ (cmd "sha256sum([ \t;|&<>]|$)"))

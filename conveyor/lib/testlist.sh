@@ -716,10 +716,10 @@ linkedby() { # <worktree> [all]
 }
 # The cases the links of the staged change in <worktree> name (linksto(), the links linkslive() keeps), as TEST_CASES
 # lines, `<file><TAB><case>`, A to Z: those of each file that no link of the change names whole, and that NOCASEOFF
-# does not name (changelinks()). Bug it fixes: a link could name only a whole file, so each change to an engine case
-# file ran all of testcountrunner.test.sh for its one case t_casefnclash.
+# does not name (changelinks(); in ENVIRON, as macOS awk refuses a newline in a -v value). Bug it fixes: a link could
+# name only a whole file, so each change to an engine case file ran all of testcountrunner.test.sh for t_casefnclash.
 changecases() { # <worktree>
-  linkedby "$1" | awk -v off="${NOCASEOFF:-}" 'BEGIN { n = split(off, a, "\n"); for (i = 1; i <= n; i++) o[a[i]] = 1 }
+  linkedby "$1" | CC_OFF=${NOCASEOFF:-} awk 'BEGIN { n = split(ENVIRON["CC_OFF"], a, "\n"); for (i = 1; i <= n; i++) o[a[i]] = 1 }
     { i = index($0, "#"); if (!i) { w[$0] = 1; next } f = substr($0, 1, i - 1); if (!(f in o)) c[f] = c[f] f "\t" substr($0, i + 1) "\n" }
     END { for (f in c) if (!(f in w)) printf "%s", c[f] }' | LC_ALL=C sort -u
 }
