@@ -21,3 +21,13 @@ test('releaseLine: warns past staleDays and with no whole run, not for a recent 
   assert.deepEqual(releaseLine(RT, null), { files: 5, at: null, warn: true });
   assert.equal(releaseLine(undefined, null), null);
 });
+
+// Bug it catches: the Card Spine warning missing while the Spine is set and Skip the Test step is on (runs false), or
+// drawn when cards do run it, when the Spine is not set (no file to skip), or for an older engine's part with no spine.
+test('spineOff: the warning only for a Spine with a file and runs false', () => {
+  const S = ctx.window.DASH_TESTS_RULES.spineOff, one = [{ file: 'a.test.sh', sec: 3 }];
+  assert.equal(S({ files: one, runs: false }), 'The Spine is set, but cards do not run it: Skip the Test step is on');
+  assert.equal(S({ files: one, runs: true }), null);
+  assert.equal(S({ files: [], runs: false }), null);
+  assert.equal(S(undefined), null);
+});

@@ -110,6 +110,23 @@
   // The median of the numbers xs, or null with none (DASH_APP.median): the Benchmarks' figures (panels/bench.js) and
   // the run time of a test file in the Rules tab's Card Spine picker (parts/rules-spine.js).
   const median = (xs) => { const s = xs.slice().sort((a, b) => a - b); return s.length ? (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2 : null; };
+  // A warning chip of words in a link to the rule rule on the Rules tab (?view=rules&rule=<rule>), with the class cls
+  // and the data-act act (DASH_APP.ruleChip): the Tests page head's nightly and Card Spine notices
+  // (parts/tests-suite.js) and the Rules tab's Card Spine row (parts/rules-spine.js). Opened in a new tab, the link keeps
+  // the project Show picked (?project=) and names repo, the project whose data drew the notice (?repo=, the project
+  // steered with All projects shown), so it opens that project's rule, not another's or the project choice; a plain
+  // click goes there in this tab. ctx: the panel's ctx.
+  function ruleChip(ctx, words, rule, cls, act, repo) {
+    const a = ctx.h('a', cls), only = ctx.param('project'), r = repo || only;
+    const pick = `${only ? `&project=${encodeURIComponent(only)}` : ''}${r ? `&repo=${encodeURIComponent(r)}` : ''}`;
+    a.href = ctx.panelHref('rules').replace('#', `&view=rules&rule=${rule}${pick}#`); a.dataset.act = act;
+    a.append(ctx.chip(words, 'warn'));
+    a.addEventListener('click', (e) => {
+      if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault(); ctx.goTo('rules', { view: 'rules', rule });
+    });
+    return a;
+  }
   function ago(ms) {
     const s = Math.max(0, Math.floor(ms / 1000));
     if (s < 60) return 'under a minute';
@@ -745,6 +762,6 @@
     sending(by) { ctlOut += by; },
     get out() { return ctlOut > 0; },
   };
-  window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, heightOnlyWatch, median, partData: (id) => app.partData(id), get overlay() { return overlay; },
+  window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, heightOnlyWatch, median, ruleChip, partData: (id) => app.partData(id), get overlay() { return overlay; },
     get tab() { return tab; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());

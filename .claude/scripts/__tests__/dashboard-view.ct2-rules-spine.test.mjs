@@ -172,3 +172,33 @@ test('Card Spine row: a project with no test file says "No test file found"', ()
   assert.match(chip(w), /No test file found$/);
   assert.equal(act(row(w), 'spine-open'), null, 'no picker to open');
 });
+
+// Bug it catches: a Spine that no card runs (the rule Skip the Test step on: runs false) looks set and working on its
+// row, or its warning has no way to that rule, or the warning stays once cards run the Spine again.
+test('Card Spine row: a warning chip linked to Skip the Test step while runs is false, none when true', () => {
+  const off = data([[MERGE, 8.4]]);
+  off.panels.tests.data.tests.spine.runs = false;
+  const w = shown(off), a = act(row(w), 'spine-rule');
+  assert.ok(a, `no warning on the row: ${row(w).outerHTML.slice(0, 600)}`);
+  assert.equal(a.textContent, 'The Spine is set, but cards do not run it: Skip the Test step is on');
+  assert.ok(a.querySelector('.chip.chip-warn'), `the warning is not a warning chip: ${a.outerHTML}`);
+  assert.equal(new URL(a.href, 'https://board.example.com/').searchParams.get('rule'), 'testskip', `the link: ${a.href}`);
+  next(w, data([[MERGE, 8.4]]));
+  assert.equal(act(row(w), 'spine-rule'), null, 'a warning while cards run the Spine');
+});
+
+// Bug it catches: with All projects shown and the Rules steered to another project (?repo=b), the warning's link
+// drops that project, so opened in a new tab it shows the main project's rule.
+test('Card Spine row: the warning of a steered project links to that project\'s rule', () => {
+  const d = data([[MERGE, 8.4]]), r = d.panels.rules.data, t = d.panels.tests.data;
+  d.panels.machine.data.repos = ['sample', 'b'];
+  r.repos = ['sample', 'b']; r.others = { b: { ...JSON.parse(JSON.stringify(r)), repo: 'b', repos: undefined, others: undefined } };
+  const bt = JSON.parse(JSON.stringify(t));
+  bt.repo = 'b'; bt.tests.spine.runs = false;
+  t.repos = ['sample', 'b']; t.others = { b: bt };
+  const w = v2({ query: '?tab=rules&group=testing&repo=b' }); deliver(w, d);
+  const a = act(row(w), 'spine-rule');
+  assert.ok(a, `no warning on the row of the steered project b: ${row(w) && row(w).outerHTML.slice(0, 600)}`);
+  const url = new URL(a.href, 'https://board.example.com/');
+  assert.deepEqual(['rule', 'repo', 'project'].map((k) => url.searchParams.get(k)), ['testskip', 'b', null], `the link: ${a.href}`);
+});

@@ -129,9 +129,11 @@
   });
   const noScan = (ctx) => ctx.state('empty', 'No project releases with Conveyor, so no diff scan runs.');
   // The Diff Scan's head notices: chips() builds them from the Tests part (headChips(), parts/tests-suite.js), said is
-  // their words as drawn, ctx the panel's.
+  // their words and links as drawn (a link names the project whose rule it opens, so a change of project with the same
+  // words draws again), ctx the panel's.
   const head = { chips: () => [], said: '', ctx: null };
-  const saidOf = (els) => els.map((x) => x.textContent).join('\n');
+  const hrefs = (x) => [...(x.matches && x.matches('a[href]') ? [x] : []), ...(x.querySelectorAll ? x.querySelectorAll('a[href]') : [])];
+  const saidOf = (els) => els.map((x) => [x.textContent, ...hrefs(x).map((a) => a.getAttribute('href'))].join(' ')).join('\n');
   // Called by each draw of the Tests part (panels/tests.js draw()), and with both Tests panels collapsed by each Tests
   // part they did not draw (parts/tests-suite.js folded), with its notices: the live feed draws only the panels of the
   // part that changed, so the Tests part itself draws Diff Scan again when their words changed.

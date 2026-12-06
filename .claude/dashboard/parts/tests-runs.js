@@ -2,7 +2,8 @@
 // The Tests page's words for what ran a run of a test file (the snapshot's tests part: a file's runs and lastRun),
 // rules that use nothing of the page (window.DASH_TESTS_RULES): panels/tests.js's runBy (the Timeline, the Optimize
 // preview's Last runs) and parts/tests-rows.js (Last run took on hover) read them; parts/tests-suite.js reads
-// releaseLine (the Release Tier's line at the page's head). Tested with no page in dashboard-logic.ct2-tests.test.mjs.
+// releaseLine (the Release Tier's line at the page's head) and spineOff (the Card Spine's warning), which
+// parts/rules-spine.js reads too. Tested with no page in dashboard-logic.ct2-tests.test.mjs.
 (() => {
   'use strict';
   // The kind of a run: "whole suite", "run by hand" (a line of suiteruns.jsonl with how "hand": a run of chosen files),
@@ -25,5 +26,12 @@
     const old = Number.isFinite(rt.staleDays) && at !== null && nowMs - at > rt.staleDays * 86400000;
     return { files: rt.files, at, warn: at === null || old };
   }
-  window.DASH_TESTS_RULES = { runKind, runBy, releaseLine };
+  // The Card Spine's warning (the snapshot's tests.spine, {files, runs}): its words while the Spine holds a file and runs
+  // is false (the rule Skip the Test step is on, so no card's Test step runs it); else null. The Tests page head and
+  // the Rules tab's Card Spine row both draw it.
+  const SPINE_OFF = 'The Spine is set, but cards do not run it: Skip the Test step is on';
+  function spineOff(sp) {
+    return sp && typeof sp === 'object' && Array.isArray(sp.files) && sp.files.length > 0 && sp.runs === false ? SPINE_OFF : null;
+  }
+  window.DASH_TESTS_RULES = { runKind, runBy, releaseLine, spineOff };
 })();

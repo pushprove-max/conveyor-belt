@@ -1341,6 +1341,10 @@ strong.text-pill { font-weight: 700; }
 .rules-spine-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .rules-spine-total { margin: 0 auto 0 0; }
 .rules-spine-sum { font-family: var(--mono); }
+/* The Card Spine's warning (parts/rules-spine.js, parts/tests-suite.js spineChip): its long words wrap in a narrow
+   panel, not run past its edge. */
+.rules-spine-off, .tests-spine-off { max-width: 100%; }
+.rules-spine-off .chip, .tests-spine-off .chip { max-width: 100%; white-space: normal; }
 .rules-spine-total[data-over="true"] .rules-spine-sum { color: var(--warn); }
 .rules-list, .rules-item, .rules-add, .rules-model { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .rules-add { flex: 1 1 22ch; }
@@ -1417,9 +1421,9 @@ strong.text-pill { font-weight: 700; }
 .tests-speed, .tests-speed-plan, .tests-speed-cards, .tests-patterns, .tests-patterns-drawer { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
 .tests-speed-edit, .tests-patterns-edit, .tests-patterns-cards, .tests-patterns-dismiss { margin-left: var(--sp-3); }
 .tests-figs { grid-template-columns: repeat(auto-fit, minmax(16ch, 1fr)); margin: 0; }
-/* The nightly run's notice and the Release Tier's line (parts/tests-suite.js headChips): each a row of
-   its own at the head of each view of the Tests tab. */
-.tests-nightly, .tests-release { justify-self: start; }
+/* The nightly run's notice, the Card Spine's warning and the Release Tier's line (parts/tests-suite.js headChips): each
+   a row of its own at the head of each view of the Tests tab. */
+.tests-nightly, .tests-spine-off, .tests-release { justify-self: start; }
 .tests-filters { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin-bottom: var(--sp-2); }
 .tests-scroll { overflow-x: auto; }
 .tests-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }

@@ -132,8 +132,9 @@
     }
     return box;
   }
-  // The row: the Spine's chip ("<n> files, <s> s", or Not set), and Choose files or Change, which opens the picker. A
-  // project with no test file has the chip "No test file found" alone.
+  // The row: the Spine's chip ("<n> files, <s> s", or Not set); while the Spine is set and the rule Skip the Test step is
+  // on (runs false), the warning chip in a link to that rule (spineOff(), parts/tests-runs.js); and Choose files or
+  // Change, which opens the picker. A project with no test file has the chip "No test file found" alone.
   function rulesSpine(el) {
     const repo = S.d.repo, t = testsOf(repo), sp = spineOf(t);
     if (!sp) return;
@@ -143,7 +144,9 @@
     const chip = now.length ? S.ctx.chip(`${plural(now.length, 'file', 'files')}, ${secs(total)}`, 'info') : S.ctx.chip('Not set', 'quiet');
     const open = OPEN.has(repo) && !S.probe, words = now.length ? 'Change' : 'Choose files';
     const go = open ? null : button(words, 'btn-quiet', 'spine-open', `${NAME}: ${words.toLowerCase()}`, () => { OPEN.add(repo); draw(); });
-    el.append(row('spine', NAME, WHAT, chip, go, open ? picker(repo, t.spine, files, now, secOf) : null));
+    const off = window.DASH_TESTS_RULES.spineOff({ files: now, runs: sp.runs });
+    const warn = off ? window.DASH_APP.ruleChip(S.ctx, off, 'testskip', 'rules-spine-off', 'spine-rule', repo) : null;
+    el.append(row('spine', NAME, WHAT, chip, warn, go, open ? picker(repo, t.spine, files, now, secOf) : null));
   }
   // The Spine and the picker's files with their times, as the Rules panel's bare key holds them (bareOf,
   // panels/rules.js): a new Spine, or a new time of a test file, in the Tests part draws the row again with the next

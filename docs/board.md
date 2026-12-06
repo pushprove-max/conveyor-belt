@@ -1374,8 +1374,10 @@ one control, and the value in force is the selected part.
      the files you removed. Conveyor runs them as one `conveyor.sh tests spine add <test file>... remove <test file>...`,
      with the same checks as in a terminal, and does not commit the pack. Until Conveyor answers, you cannot change a
      box or click **Cancel**. The row shows the new list at once. When Conveyor refuses a file, the row shows "Not
-     saved:" with the reason, and the Spine does not change: no file is added and no file is removed. A project
-     whose Conveyor does not give the Spine to the Board shows no Card Spine row.
+     saved:" with the reason, and the Spine does not change: no file is added and no file is removed. When the Spine
+     is set and **Run the Test step** is Off (the rule Skip the Test step is on), no card runs the Spine, and the row
+     shows the warning chip "The Spine is set, but cards do not run it: Skip the Test step is on". Click it to go to
+     **Run the Test step**. A project whose Conveyor does not give the Spine to the Board shows no Card Spine row.
    - **Mutation testing**: **Mutation checks** sets the rule Mutation
      checks ([Mutation checks](../conveyor/README.md#mutation-checks)): **Off**, **Test step**, **Builder and fixer**
      or **Both**. Each choice adds mutation runs of a card's changed test files to those steps. When the choice is not
@@ -2450,7 +2452,9 @@ the slot wait and run time of the card Test steps of 7 days. No test file has a 
 slower than usual or that wait, and the table shows those files only, as their filter chip does. When the pack sets
 `test.main` and the rule `rules.nightly` is off, a warning chip at the top of each Tests view says "test.main is set, but the
 nightly run is off (rules.nightly): the whole test on main runs only when you start it". Click it to open
-**Nightly whole-suite test** on the Rules tab. When the pack sets a Card Spine (`test.cardSpine`), a chip below it, in each Tests view too,
+**Nightly whole-suite test** on the Rules tab. When the Spine is set and **Run the Test step** is Off on the Rules
+tab, the next warning chip says "The Spine is set, but cards do not run it: Skip the Test step is on". Click it to
+open that rule. When the pack sets a Card Spine (`test.cardSpine`), a chip below them, in each Tests view too,
 says, for example, "Release Tier: 40 files, last whole run 11/16/2026": the number of test files that the Spine does
 not list, and the date of the last whole-suite run. The chip is a warning when that run is more than 14 days old or there is none. The date
 is the last time that every file ran in one run: a card, a run by hand or the nightly run can have run some of the

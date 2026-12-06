@@ -48,3 +48,20 @@ test('Diff Scan on the live feed: the chip goes when one live part of Tests alon
   w.sources[0].emit('panel', { id: 'tests', part: d.panels.tests, updatedAt: '2026-12-06T17:00:00Z' });
   assert.equal(p.querySelector('.tests-nightly'), null, `a chip in Diff Scan after the Tests part alone turned the rule on: ${p.outerHTML.slice(0, 600)}`);
 });
+
+// Bug it catches: heads() drew Diff Scan again only when the notices' words changed, so a Tests draw for another
+// project (same words, a link with another ?repo=) left the old project's link, which opens that project's rule.
+test('Diff Scan draws again when a head notice keeps its words but links to another project', () => {
+  const w = v2({ query: '?tab=tests&view=diffscan' });
+  deliver(w, withRelease(WORDS));
+  const p = panel(w, 'release-diffscan');
+  assert.ok(p.querySelector('.panel-body a.tests-nightly'), `no nightly chip in Diff Scan: ${p.outerHTML.slice(0, 600)}`);
+  const chip = () => {
+    const a = w.document.createElement('a');
+    a.className = 'tests-nightly'; a.href = '?view=rules&rule=nightly&repo=other-project'; a.textContent = WORDS;
+    return [a];
+  };
+  w.DASH_APP.use('release-scan').heads(chip);
+  const a = p.querySelector('.panel-body a.tests-nightly');
+  assert.ok(a && /repo=other-project/.test(a.getAttribute('href')), `Diff Scan kept the old link: ${a && a.getAttribute('href')}`);
+});

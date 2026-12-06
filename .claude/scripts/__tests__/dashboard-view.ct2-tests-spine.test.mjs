@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Tests › File Explorer (index.html): the Card Spine's files (the snapshot's tests.spine) each carry
-// the chip "Spine", and the filters get "Spine <n>", which leaves only those files.
+// the chip "Spine", and the filters get "Spine <n>", which leaves only those files; while no card runs the Spine
+// (runs false), the page head warns.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part's three timed files) and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, cases, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, cases, TA } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -38,6 +39,34 @@ test('Tests: each Spine file has the chip "Spine", and the filter Spine 2 leaves
   assert.equal(b.textContent.trim(), 'Spine 2');
   b.click();
   assert.deepEqual(names(w), [X, MERGE].sort(), 'the rows the Spine filter leaves');
+});
+
+// Bug it catches: a Spine that no card runs (the rule Skip the Test step on: runs false) shows no word of it at the
+// Tests page head, or its warning has no way to that rule, or the warning stays once cards run the Spine again.
+test('Tests page head: a warning chip linked to Skip the Test step while runs is false, none when true', () => {
+  const off = withSpine();
+  off.panels.tests.data.tests.spine.runs = false;
+  const w = show(off), a = tp(w).querySelector('a[data-act="spine-rule"]');
+  assert.ok(a, `no Spine warning in the Tests page head: ${tp(w).outerHTML.slice(0, 600)}`);
+  assert.equal(a.textContent, 'The Spine is set, but cards do not run it: Skip the Test step is on');
+  assert.ok(a.querySelector('.chip.chip-warn'), `the warning is not a warning chip: ${a.outerHTML}`);
+  assert.equal(new URL(a.href, 'https://board.example.com/').searchParams.get('rule'), 'testskip', `the link: ${a.href}`);
+  next(w, withSpine());
+  assert.equal(tp(w).querySelector('[data-act="spine-rule"]'), null, 'a Spine warning while cards run the Spine');
+});
+
+// Bug it catches: with All projects shown and the page steered to another project (?repo=b), the warning's link drops
+// that project, so opened in a new tab it shows the main project's rule.
+test('Tests page head: the Spine warning of a steered project links to that project\'s rule', () => {
+  const d = withSpine(), t = d.panels.tests.data, b = JSON.parse(JSON.stringify(t));
+  b.repo = 'b'; b.tests.spine.runs = false;
+  d.panels.machine.data.repos = ['sample', 'b'];
+  t.repos = ['sample', 'b']; t.others = { b };
+  const w = v2({ query: '?tab=tests&view=explorer&repo=b' }); deliver(w, d);
+  const a = tp(w).querySelector('a[data-act="spine-rule"]');
+  assert.ok(a, `no Spine warning for the steered project b: ${tp(w).outerHTML.slice(0, 600)}`);
+  const url = new URL(a.href, 'https://board.example.com/');
+  assert.deepEqual(['rule', 'repo', 'project'].map((k) => url.searchParams.get(k)), ['testskip', 'b', null], `the link: ${a.href}`);
 });
 
 // Bug it catches: a snapshot from an engine with no spine part (or one with an empty list) breaks the Tests page, or
