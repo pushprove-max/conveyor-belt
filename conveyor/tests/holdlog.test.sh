@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
 # Engine cases: each hold the control record drops is logged with who or what dropped it (ctlput(), lib/control.sh,
-# in holds-dropped.jsonl beside the card records), and only the owner's retry of a held issue drops its hold (again(),
+# in holds-dropped.jsonl beside the card records), and only the owner's retry of a held issue drops its hold (retryagain(),
 # commands/retry.sh; needsask(), lib/needsask.sh, for an answer to a blocked card's decision).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.

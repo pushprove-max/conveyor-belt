@@ -278,6 +278,7 @@ askrun() { # <command>: run where the record is, stopped at the ask limit (exit 
 # A plan's filing (`planissues`, ASKPARTS its number of issues and ASKPLAN set) is the same, in a plan's words, with
 # GHWRITES for each issue (no attach).
 GHWAIT=60 GHWRITES=2 GHWRITES_PART=4
+# fnclash: allow askfiling: the Foreman's own shell: an engine file sources this file only in a bash -c of its own (auto.sh)
 askfiling() { # <repo> <command>
   local out rc u how w=$GHWRITES lim
   [ -z "${ASKPARTS:-}" ] || [ -n "${ASKPLAN:-}" ] || w=$GHWRITES_PART

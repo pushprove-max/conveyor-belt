@@ -156,7 +156,7 @@ HOLDLOG=${STATE%/*}/holds-dropped.jsonl
 # shellcheck disable=SC2034 # read by lib/grow.sh and lib/control.sh, which conveyor.sh sources beside this file
 SPLITHELD=${STATE%/*}/split-held.json
 # The issues held for their card's question that no one held before it, {"<issue>": "<card>"} (askhold(),
-# lib/control.sh): a retry not the owner's, after the owner's decision, releases such a hold (again(),
+# lib/control.sh): a retry not the owner's, after the owner's decision, releases such a hold (retryagain(),
 # commands/retry.sh). Another hold of an issue notes it "" (askother()), and a release takes its note away
 # (askunnote()). An issue with no note was held by none of these since this file came in (an engine before it).
 # shellcheck disable=SC2034 # read by lib/control.sh and commands/retry.sh, which conveyor.sh sources beside this file

@@ -731,7 +731,7 @@ def control_script(action, args, main, today, record=None, user=None):
             return f'{{ if [ "$w" = before ]; then echo {q(done)}; else CONVEYOR_RETRYYES="$w" {conv} retry {n}; fi; }}'
         if action == 'decline':
             why = ' && %s && %s gh-write issue comment %s --body "Visible change declined: $o, "%s >/dev/null' % (owner, conv, n, q('%s (Board user %s): %s' % (today, user, said))) if said else ''
-            # The card is retried before the hold: retry releases an issue it finds held (retry.sh again()), so a hold
+            # The card is retried before the hold: retry releases an issue it finds held (retry.sh retryagain()), so a hold
             # made first was undone and the declined card was built again.
             held = q(f'conveyor: issue #{args[0]} is held; it is not built until it is released')
             return f'cd {q(main)} || exit 1; {gate}{why} && {{ [ "$w" = before ] || {conv} retry {n}; }} && {conv} control hold {n} >/dev/null && echo {held}'

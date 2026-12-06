@@ -1954,7 +1954,7 @@ control() { # [action [arguments]]
   [ "$a" != hold ] || [[ ${CONVEYOR_HOLDBY:-} =~ ^(withdrawal|unblock)$ ]] || splitunnote "$@"
   # So a hold of an issue is not a card's question's (askother()), but the question's own (CONVEYOR_HOLDBY=ask:
   # askhold()), and a release (a now too) takes the note away (askunnote()). Bug it stops: an owner's hold on top of
-  # the question's, or a hold set after a release, was released by a Foreman's retry (again(), commands/retry.sh).
+  # the question's, or a hold set after a release, was released by a Foreman's retry (retryagain(), commands/retry.sh).
   case $a in hold) [ "${CONVEYOR_HOLDBY:-}" = ask ] || askother "$@" ;; release | now) askunnote "$@" ;; esac
   # A release of an issue the record's held does not list changes nothing there: it is held for another reason, or not
   # held. Say so on stderr (exit 0 stays), so the one who ran it does not take the issue for released. The Board's
@@ -2272,12 +2272,12 @@ asknote() { # <jq filter> <card> <what then> <issue>...
     || echo "conveyor: $ASKHELD could not be read or written, so $w" >&2
 }
 # Under the lock: a hold of <issue> not the question's: noted "" in ASKHELD, so a retry not the owner's leaves it held
-# (again(), commands/retry.sh), and does not take it for a question's hold an engine before ASKHELD made.
+# (retryagain(), commands/retry.sh), and does not take it for a question's hold an engine before ASKHELD made.
 askother() { asknote '.[$k] = ""' '' "it may name $(printf '#%s, ' "$@" | sed 's/, $//') as held for a card's question" "$@"; } # <issue>...
 # Under the lock: a release of <issue>: its note goes from ASKHELD.
 askunnote() { asknote 'del(.[$k])' '' "it may still name $(printf '#%s, ' "$@" | sed 's/, $//')" "$@"; } # <issue>...
 # Under the lock: <issue> held for the question of its card <card> (ownerwait(), lib/donewhen.sh), noted in ASKHELD
-# as that question's hold, so a retry after the owner's decision releases it (again(), commands/retry.sh). The hold
+# as that question's hold, so a retry after the owner's decision releases it (retryagain(), commands/retry.sh). The hold
 # keeps the issue's released entry (CONVEYOR_HOLDBY=ask, control()). An issue held already keeps that hold, not
 # noted: it is someone else's, and stays theirs. Fails when the control record cannot be read or the hold fails. A
 # note that cannot be written is said on stderr: the hold then stays until the owner releases it.

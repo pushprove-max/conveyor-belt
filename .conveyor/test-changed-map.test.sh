@@ -291,14 +291,18 @@ p_mchkform() {
 }
 # A case defined twice in one case file, and a helper that defines a case file's function: the map check's own scan
 # reads case files alone and one name a file, so it saw neither; tools/fnclash.sh, run by the checks, names both.
+# A function two engine lib files define is named too, with both lines (issue 2996: bug it catches, the checks read
+# only the files the test runner loads, so a clash in the engine's own files passed).
 p_mchkfnclash() {
   cp "$ROOT/conveyor/tools/fnclash.sh" "$M/conveyor/tools/"
   printf 't_wait() {\n  echo second\n}\n' >> "$M/conveyor/tests/wait.test.sh"
   printf 't_slots() { :; }\n' > "$M/conveyor/tests/helpers/wait.sh"
+  printf 'mdup() { :; }\n' | tee -a "$M/conveyor/lib/pick.sh" >> "$M/conveyor/lib/views.sh"
   mchecks
   [ "$(cat "$T/rc")" = 1 ] && grep -qx 't_wait: wait.test.sh wait.test.sh' "$T/out" && grep -qx 't_slots: wait.sh slots.test.sh' "$T/out" \
-    && ok "--checks fails on a case defined twice in a case file and on a case file's function a helper defines too" \
-    || no "t_wait twice in wait.test.sh, t_slots in helpers/wait.sh: --checks exit $(cat "$T/rc"): $(cat "$T/out")"
+    && grep -qx 'mdup: conveyor/lib/pick.sh:2 conveyor/lib/views.sh:2' "$T/out" \
+    && ok "--checks fails on a case defined twice in a case file, a case file's function a helper defines too and a lib function two lib files define" \
+    || no "t_wait twice in wait.test.sh, t_slots in helpers/wait.sh, mdup in lib/pick.sh and lib/views.sh: --checks exit $(cat "$T/rc"): $(cat "$T/out")"
 }
 # The SPDX line of the files the change adds or changes: a new and a changed source file without it are named; one
 # with it, a page, a deleted file and the unchanged source files without it (each of M's engine files) are not. A

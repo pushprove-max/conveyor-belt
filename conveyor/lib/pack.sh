@@ -101,6 +101,7 @@ packcheck() { # <pack> [<its text> <the schema's text>]
 }
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 
+# fnclash: allow usage: defined only when pack.sh runs as its own script: sourced (commands/tests.sh), it returns above
 usage() { echo "usage: pack.sh check [<pack>] | get <field> [<pack>]" >&2; exit 2; }
 
 cmd=${1:-}; [ $# -gt 0 ] && shift

@@ -20,7 +20,7 @@ cat > "$T/main/conveyor/conveyor.sh" <<EOF
 [ "\$1" != health ] || { printf '%s\n' '{"waiting":[{"issue":12,"card":"c1"},{"issue":0,"card":"$CARD"}],"before":[]}'; exit 0; }
 [ "\$1" != gh-write ] || while read -r _; do :; done
 # The owner's shut lands while the approval line's edit (gh-write, or cardyes for a card with no issue) is in flight:
-# the retry that follows gives back nothing when it is told the approved card (CONVEYOR_RETRYYES), as again() of
+# the retry that follows gives back nothing when it is told the approved card (CONVEYOR_RETRYYES), as retryagain() of
 # retry.sh refuses a card that no longer waits for the yes (its own guard, tested in conveyor/tests/needsyes.test.sh).
 case \$1 in gh-write|cardyes) [ ! -e "$T/shutnow" ] || : > "$T/shut" ;; esac
 [ "\$1" != retry ] || [ ! -e "$T/shut" ] || [ -z "\${CONVEYOR_RETRYYES:-}" ] || { echo "conveyor: card \$CONVEYOR_RETRYYES no longer waits for your yes" >&2; exit 1; }

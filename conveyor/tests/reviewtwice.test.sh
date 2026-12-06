@@ -3,7 +3,7 @@
 # timeout: 120
 # Engine cases (#1601): the standing kind review-retry has two runners, the engine's needsretry() (lib/needsask.sh) and
 # the Foreman's watcher (reviewretry(), foreman/watch-conveyor.sh), each of which reads the card records before its
-# `retry` (again(), commands/retry.sh, under the records' lock). What must stay true: a card blocked by its review is
+# `retry` (retryagain(), commands/retry.sh, under the records' lock). What must stay true: a card blocked by its review is
 # given back once and its act logged once, whichever of the two runs first, and the second reports no failure. Bug it
 # catches: the second retry failed, and the watcher woke the Foreman with "the review-retry of #7 failed" for a card
 # building again. Each case makes the first runner act at the weak point: after the second one's last read of the
@@ -79,7 +79,7 @@ t_reviewtwiceengine() {
   rtonce watcher
 }
 
-# A review-retry that comes late, after the card it names was given back and the issue went on: `retry` (again(),
+# A review-retry that comes late, after the card it names was given back and the issue went on: `retry` (retryagain(),
 # commands/retry.sh) gives back no other card, and reports done (status 3) when review-retry gave that card back
 # before. rtlate: c0-7 of #7 blocked by its review (nainit, nareview: needsask.test.sh). rtblock <card>: a later card
 # of #7 blocked by its review. rtlater <card> <status> <what the refusal says>: the late review-retry of c0-7 exits with

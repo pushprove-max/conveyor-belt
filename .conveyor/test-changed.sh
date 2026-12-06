@@ -415,12 +415,20 @@ scannerhere() {
 # file, so a card could land a clash and a later card found main red): conveyor/tools/fnclash.sh on tests/lib.sh, each
 # case file and each helper, which the engine's test runner loads into one shell; a name two files define, or one file
 # twice, fails it. A repository with no fnclash.sh at HEAD or here has no such check; one the change removes fails it.
+# Then its --production mode on the engine's lib/, commands/ and foreman/ files (issue 2996: a clash there, such as
+# commands/retry.sh's again() over the one of lib/donewhen.sh, ran only as a case of testcountrunner.test.sh).
 fnclashcheck() {
-  local out
+  local out rc=0
   scannerhere conveyor/tools/fnclash.sh || return $(($? - 1))
   caselists
-  [ ${#TF[@]} -gt 0 ] && ! out=$(bash conveyor/tools/fnclash.sh "${TF[@]}" 2>&1) || return 0
-  echo "a function name defined twice in the files the engine's test runner loads (conveyor/tools/fnclash.sh):"; echo "$out"; return 1
+  if [ ${#TF[@]} -gt 0 ] && ! out=$(bash conveyor/tools/fnclash.sh "${TF[@]}" 2>&1); then
+    echo "a function name defined twice in the files the engine's test runner loads (conveyor/tools/fnclash.sh):"; echo "$out"; rc=1
+  fi
+  if ! out=$(bash conveyor/tools/fnclash.sh --production conveyor 2>&1); then
+    echo "a function name defined twice in the engine's lib/, commands/ and foreman/ files (conveyor/tools/fnclash.sh --production; a file that never shares a shell with the other marks its definition \`# fnclash: allow <name>: <why>\`):"
+    echo "$out"; rc=1
+  fi
+  return "$rc"
 }
 # spdxcheck, with the map check in checks() (issue 2173: spdx.test.sh, which reads every tracked file, ran only as a
 # test file): .conveyor/spdx.sh on the files the change adds or changes that are there, which skips the files of other
@@ -435,7 +443,8 @@ spdxcheck() {
   echo "$out"; return 1
 }
 # checks: the checks every run makes (the unit cases of the changed engine files, the map check, the test lint, no browser
-# tests, no records split, no function name the engine's test runner loads twice, the SPDX line of the changed source
+# tests, no records split, no function name the engine's test runner loads twice nor one the engine's files define
+# twice, the SPDX line of the changed source
 # files, the docs checks of .conveyor/checks/, shellcheck, the plugin's validate when the change touches it), printing what they
 # find; exit 1 when one fails. In one-file mode in a test step they run once a tree (below), not on every run.
 checks() {

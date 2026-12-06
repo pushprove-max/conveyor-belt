@@ -138,4 +138,16 @@ rc=0; out=$(cd "$T" && bash "$HERE/lint-traps.sh" awkv-lines.sh 2>&1) || rc=$?
 rc=0; out=$(cd "$T" && bash "$HERE/lint-traps.sh" gone.sh 2>&1) || rc=$?
 [ "$rc" = 2 ] && ok "a file that cannot be read exits 2" || no "gone.sh: exit $rc: $out"
 
+# Bug it catches: one awk reads all the files, so a file could take the state of the file before it. leak-a.sh sets
+# pipefail and fills x with a newline; leak-b.sh, after it, does neither, so its pipe and its -v "$x" are no findings;
+# its realpath is one, on its own line 3, not the line count of both files.
+# lint-traps: the lines are the fixture's text, never run
+printf '%s\n' 'set -o pipefail' "x=\$'a\\nb'" > "$T/leak-a.sh"
+# lint-traps: as above
+printf '%s\n' "seq 3 | head -1" "awk -v v=\"\$x\" '{ print v }' f" 'p=$(realpath x)' > "$T/leak-b.sh"
+rc=0; out=$(cd "$T" && bash "$HERE/lint-traps.sh" leak-a.sh leak-b.sh 2>&1) || rc=$?
+[ "$rc" = 1 ] && [ "$(cut -d: -f1-3 <<<"$out")" = "leak-b.sh:3: raw-realpath" ] \
+  && ok "two files in one call: the second takes none of the state of the first" \
+  || no "leak-a.sh then leak-b.sh: want only leak-b.sh:3: raw-realpath, got exit $rc: $out"
+
 echo "1..$n"; exit $bad

@@ -165,6 +165,37 @@ t_casefnclash() {
     || fail "a function is defined twice in the files the runner loads (the case files and the helpers they source): $out"
 }
 
+# Bug it catches: the scan read only the files the test runner loads, so two engine files that conveyor.sh sources
+# into one shell could define one name (commands/retry.sh's again() replaced the again() of lib/donewhen.sh, which
+# card.sh calls). tools/fnclash.sh --production names both file:line of a clash across two lib files, also below a
+# comment that holds a heredoc sign (such a comment once started a heredoc that hid the rest of its file), and a clash
+# of a foreman/ file with no marker (a scan that skipped foreman/ missed it); a *.test.sh and a definition under
+# `# fnclash: allow <name>: <why>` are not read; a marker with no name, over no definition, or over a definition of
+# another name (it would hide a new clash) exits 2 naming its line. The engine's own files pass it.
+t_prodfnclash() {
+  local d=$T/$CASE/eng out rc
+  mkdir -p "$d/lib" "$d/commands" "$d/foreman" || fail "the fixture could not be made"
+  printf '%s\n' '# a << outside quotes' 'dupfn() { :; }' > "$d/lib/a.sh"
+  printf '%s\n' 'dupfn() { echo b; }' > "$d/lib/b.sh"
+  printf '%s\n' 'dupfn() { :; }' > "$d/lib/b.test.sh"
+  printf '%s\n' '# fnclash: allow dupfn: the Foreman runs in a shell of its own' 'dupfn() { :; }' > "$d/foreman/f.sh"
+  printf '%s\n' 'fmn() { :; }' > "$d/commands/g.sh"
+  printf '%s\n' 'fmn() { :; }' > "$d/foreman/g.sh"
+  out=$(bash "$SRC/tools/fnclash.sh" --production "$d" 2>&1); rc=$?
+  [ $rc = 1 ] && [ "$out" = "dupfn: $d/lib/a.sh:2 $d/lib/b.sh:1"$'\n'"fmn: $d/commands/g.sh:1 $d/foreman/g.sh:1" ] \
+    || fail "dupfn() in lib/a.sh:2 and lib/b.sh:1, and fmn() in commands/g.sh:1 and foreman/g.sh:1, were not named as two clashes of both lines (exit $rc): $out"
+  printf '%s\n' '# fnclash: allow it has no name' 'other() { :; }' > "$d/commands/c.sh"
+  printf '%s\n' '# fnclash: allow other: it is a variable' 'x=1' > "$d/commands/d.sh"
+  printf '%s\n' '# fnclash: allow other: it runs alone' 'fmn() { :; }' > "$d/commands/e.sh"
+  out=$(bash "$SRC/tools/fnclash.sh" --production "$d" 2>&1); rc=$?
+  [ $rc = 2 ] && [[ $out == *"$d/commands/c.sh:1: not the allow marker"* ]] \
+    && [[ $out == *"$d/commands/d.sh:1: the allow marker is not directly above a function definition"* ]] \
+    && [[ $out == *"$d/commands/e.sh:1: the allow marker names other, not the function fmn below it"* ]] \
+    || fail "a marker with no name (c.sh:1), one over no definition (d.sh:1) and one over another name (e.sh:1) were not refused by line (exit $rc): $out"
+  out=$(bash "$SRC/tools/fnclash.sh" --production "$SRC" 2>&1) \
+    || fail "a function is defined twice in the engine's lib/, commands/ and foreman/ files: $out"
+}
+
 # The fixture engine of the two cases below (fxengine()): its tests/ holds the real testcases.test.sh and fx.test.sh,
 # an unrelated case file that marks $T/$CASE/other when it is sourced.
 # Why the real runner, run whole: which case files it sources is seen only in a run of it, from its first line.

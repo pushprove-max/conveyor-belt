@@ -31,7 +31,7 @@
 . "$HERE/lib/lane.sh" || exit 1
 # --usd <dollars>: the issue's raised dollar limit, a whole number from 1 to 100000 (the range of cardusd), of an issue
 # named by its number of up to 9 digits (the keys ctlcheck(), lib/control.sh, reads: a longer one would make the control
-# record unreadable); USDRAISE holds it for again(), FRESH the --fresh of the other form, and NODECISION its
+# record unreadable); USDRAISE holds it for retryagain(), FRESH the --fresh of the other form, and NODECISION its
 # --no-decision (ownerdecided(), below), each given once at most, in either order.
 USDRAISE='' FRESH='' NODECISION=''
 if [ "${3:-}" = --usd ]; then
@@ -205,7 +205,7 @@ usdcheck() { # <issue> <dollars>
     || { echo "conveyor: the cards of issue #$1 spent $(jq -rn --argjson s "$s" "$USDFMT"'$s | usd') already, so a dollar limit of \$$2 lets none of them go on: give more than that; nothing changed" >&2; return 1; }
 }
 # The one writer of the control record's usdraise (usdstop(), lib/records.sh, is the one reader): <dollars> kept for
-# <issue>, in place of the rules cardusd and issueusd for its cards. Called by again() only after retry() gave the card
+# <issue>, in place of the rules cardusd and issueusd for its cards. Called by retryagain() only after retry() gave the card
 # back, under the same lock: a card that retry() refuses (one still open, its session about to read usdstop()) never
 # sees a raised limit, and the issue's next card writes its picked line only after the lock is let go, so its first
 # session reads the raise. Bug: the raise was written before retry() and put back after its refusal, so an open
@@ -246,7 +246,7 @@ landable() { # <issue> [fresh]
   # The open decision is answered RLCLOSED before the card is given back: decision.sh answer writes one answer only, so
   # the owner's answer, when it came first, refuses this retry, and when it comes after, is refused. Bug: the decision
   # stayed open, and needsask() takes no step for an answer to a card no longer blocked, so the card landed over the
-  # owner's "Leave it held". Prints the decision's id for again() to reopen if the retry then fails.
+  # owner's "Leave it held". Prints the decision's id for retryagain() to reopen if the retry then fails.
   jq -e --arg id "blocked-$c" 'any(.[]; .id == $id)' <<<"$rows" >/dev/null || return 0
   r_=$(CONVEYOR_MAIN=$MAIN bash "$HERE/../.claude/scripts/decision.sh" answer "blocked-$c" "$RLCLOSED" 2>&1 >/dev/null) \
     || { echo "decision blocked-$c could not be closed (the owner may have answered it): ${r_//$'\n'/ }"; return 1; }
@@ -291,8 +291,9 @@ relback() { # <issue>
     && new=$(jq -c --arg k "$1" --arg s "$s" --argjson m "$m" '.released[$k] = {at: ($m | todate), sum: $s}' <<<"$c") && ctlput "$c" "$new"
 }
 # A held issue (setup holds every open one) would stay off the belt once its card is given back: the owner's retry
-# releases it too, under the same lock, once the retry is done. A refused retry leaves the hold as it was.
-again() { # <issue | card id> [fresh]
+# releases it too, under the same lock, once the retry is done. A refused retry leaves the hold as it was. Its name is
+# not again(): lib/donewhen.sh, which this command loads, has an again() that card.sh calls (tools/fnclash.sh).
+retryagain() { # <issue | card id> [fresh]
   local held=false c u hs='' ab ah aw # hs: the issue is held and this retry leaves it held (below)
   [[ ! $1 =~ ^[0-9]+$ ]] || held=$(ctl | jq -r --argjson n "$1" '.held | index($n) != null') \
     || { echo "conveyor: cannot read the control record; nothing changed" >&2; return 1; }
@@ -458,7 +459,7 @@ RLDEPTH='' RLLED=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}
 OWNERSAID=unread SAIDCARD=''
 SAIDFILE=$(mktemp) || { echo "conveyor: a temporary file could not be made; nothing changed" >&2; exit 1; }
 [ -n "$NODECISION" ] || [[ ! $2 =~ ^[0-9]+$ ]] || [ -z "$(ownerblock "$2" 2>/dev/null; ownerback "$2" 2>/dev/null)" ] || OWNERSAID=$(ownersaid "$2" 2>/dev/null) || OWNERSAID=unread
-# The two forms of a block for the owner's yes (yesforms(), the pack's owner.name), which again() reads for an
+# The two forms of a block for the owner's yes (yesforms(), the pack's owner.name), which retryagain() reads for an
 # approval's retry (CONVEYOR_RETRYYES).
 [ -z "${CONVEYOR_RETRYYES:-}" ] || { packget owner.name RYOWNER && yesforms "$RYOWNER"; } \
   || { echo "conveyor: the pack's owner.name could not be read; nothing changed" >&2; rm -f "$SAIDFILE"; exit 1; }
@@ -469,4 +470,4 @@ SAIDFILE=$(mktemp) || { echo "conveyor: a temporary file could not be made; noth
 # it, or the issue cannot be read. Bug (#2731): retry named a card's process, not that line.
 DEPSHOLD=''; [[ ! $2 =~ ^[0-9]+$ ]] || DEPSHOLD=$(ghissue "$2" fresh 2>/dev/null | jq -r "$DEPS"'cardbaddeps | badrule // empty' 2>/dev/null) || DEPSHOLD=''
 [ -z "$DEPSHOLD" ] || echo "conveyor: issue #$2 waits on $DEPSHOLD; the pick does not take it while that line stands" >&2
-locked again "$2" ${FRESH:+fresh}; rc=$?; rm -f "$SAIDFILE"; exit "$rc"
+locked retryagain "$2" ${FRESH:+fresh}; rc=$?; rm -f "$SAIDFILE"; exit "$rc"
