@@ -2207,6 +2207,8 @@ issue number, as a link, and the issue title.
   shows as done. The Card Inspector shows a chip such as "Review 3 passed", then a chip that says what the card does:
   "Checking that the change still fits main", "Lint", or "Waiting for" and what it waits for (the landing turn, room
   under the card cap or the release). The Test step stays to come until its tests run.
+- When lint finds problems and the lint fix has not started yet, the row says "Lint: fix starts" on the step that
+  the card is in.
 - When the card's records do not say what it does, as for a card from before these records, the row says "Between
   steps". No step shows as running: each step that ended shows as done. A card that has built never shows Build with
   "Writing the brief".

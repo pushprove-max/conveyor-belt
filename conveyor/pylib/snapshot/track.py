@@ -281,6 +281,11 @@ def betweenof(c, log, kind, after, dec):
     return c.get("result") == "" and after is None and not dec and kind is None and any(y.get("step") == "build" for y in log)
 
 
+def lintwait(c, after, dec, last):
+    """A running card whose last line is a lint with findings (lintline(), lib/lint.sh): its lint fix is to start."""
+    return c.get("result") == "" and after is None and not dec and g(last, "step") == "lint" and g(last, "result") == "findings"
+
+
 def atof(c, t, kind, after, dec, last, between):
     if after == "wait" or between:
         return None
@@ -451,14 +456,16 @@ def track(c, of, perr):
     kind = kindof(c, last, log[-2] if len(log) > 1 else None)
     after = alt(g(c, "x", "after"), None)
     dec = c.get("result") == "" and after is None and g(last, "step") == "decision"
-    between = betweenof(c, log, kind, after, dec)
-    at = atof(c, t, kind, after, dec, last, between)
-    label = labelof(t, kind, after, dec, at, of, last, between)
+    # lw: a lint with findings is the last line, its fix not begun: "Lint: fix starts", on the step the card had reached.
+    lw = lintwait(c, after, dec, last)
+    between = betweenof(c, log, kind, after, dec) and not lw
+    at = alt(t.cur, 4) if lw and kind is None else atof(c, t, kind, after, dec, last, between)
+    label = "Lint: fix starts" if lw else labelof(t, kind, after, dec, at, of, last, between)
     detail = detailof(t, at, kind, label, after, dec, pre)
     u = Six()
     for ln in log:
         u.line(ln)
-    six = sixof(c, u, kind, after, dec, between)
+    six = alt(u.cur, 0) if lw and kind is None else sixof(c, u, kind, after, dec, between)
     s6 = states6(c, u, six, dec, after)
     lit = [k for k, s in enumerate(s6) if s["state"] != "todo"]
     top = max(alt(six, -1), max(lit) if lit else -1)
