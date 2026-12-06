@@ -212,3 +212,16 @@ t_testlistreadcapalso() {
     && jq -e '.why == "the card ran 2 test files that the test command names for the change. Of the 6 test files not on the list yet whose last pass read a file that the change touches, the cap of test.cardFiles chose 4, those that failed most recently first."' "$T/$CASE/list" > /dev/null \
     || fail "doc.md changed, test.cardFiles is 4, the last passes of r1 to r6.test.sh read doc.md, r5 failed and then r6, and the command names r3 and r4 in CONVEYOR_TEST_ALSO: the list is '$(cat "$T/$CASE/got" 2>&1)', want r6, r5, r1, r2, r3 and r4, and .testlist is $(cat "$T/$CASE/list" 2>&1), want files 6, no left and a note that the cap chose 4 of 6: $(head -c 600 "$T/$CASE/run.out")"
 }
+
+# Bug it catches: slowrec() of a worktree with no timing files (its tests not timed, as a landing turn's stand-in
+# tests) printed "echo: write error: Broken pipe" on the step's output where SIGPIPE is ignored, as under the
+# machine's Conveyor: its jq stopped at the missing <worktree>.timed before it read carriedrec()'s pipe. Want {} alone.
+t_testlistslowrecpipe() {
+  setup '[]'
+  # The subshell keeps the ignored SIGPIPE from fx_in's shell; cat ends at EOF, once the pipe's writer, which can
+  # outlive slowrec(), has ended too, so its late error line is read.
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in '( trap "" PIPE; slowrec "$T/$CASE/none" ) 2>&1 | cat'
+  [ "$(cat "$T/$CASE/run.out")" = '{}' ] \
+    || fail "slowrec of a worktree with no .timed, .cpus or .clocks, SIGPIPE ignored, did not print {} alone: $(head -c 600 "$T/$CASE/run.out")"
+}
