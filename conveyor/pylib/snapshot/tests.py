@@ -313,6 +313,7 @@ def testspart(f, lines, ctl, since, defs, refs):
     try:
         p = Part(f, lines, ctl, since, defs, refs)
         out = None if p.tc is None else p.make()
+        rt = None if out is None else releasetier(f, p.tf, p.su)
         rp = f.text("test.report")
         rp = loads(rp) if rp != "" else None
     except (PackError, ValueError, TypeError, JqError):
@@ -328,6 +329,8 @@ def testspart(f, lines, ctl, since, defs, refs):
     w = suitetimed([x for x in p.su if fromstart(hs, x)])
     out["suite"] = None if w is None else {"time": w["time"], "cpu": w["cpu"]}
     out["spine"] = spine(f.get("test.cardSpine"), p.su, ctl)
+    if rt is not None:
+        out["releaseTier"] = rt
     return out
 
 
@@ -346,6 +349,21 @@ def spine(sj, su, ctl):
     rows = [{"file": x, "sec": r3(m)} for x, m in zip(fs, ms)]
     return {"files": rows, "total": alt(add(nums(ms)), 0),
             "runs": opt(opt(ctl, "rules"), "testskip") is not True}
+
+
+def releasetier(f, tf, su):
+    """tests.releaseTier, with test.cardSpine a list of one file or more: files, the count of main's tracked test
+    files (tf, testtracked()) the Spine does not name; lastWhole, the time of the last whole-suite run of su (the lines
+    of suiteruns.jsonl; suitetimed(): the newest with a number in wall, whatever the test history's start, as doctor
+    reads it, releasedoctor() in lib/spine.sh), None with none; and staleDays, the days after which the Board calls
+    that run old (the fact releasestale). None with no Spine: the part then has no releaseTier. The age is judged by
+    the Board, not here: the part is kept between builds (testkeys.py), and the clock is not in its key."""
+    sp = f.get("test.cardSpine")
+    if not isinstance(sp, list) or not sp:
+        return None
+    w, d, s = suitetimed(su), f.o.get("releasestale"), set(sp)
+    return {"files": len([x for x in tf if x not in s]), "lastWhole": None if w is None else w["time"],
+            "staleDays": int(d) if isinstance(d, str) and d.isdigit() else None}
 
 
 def parts(f, ks, ctl, since, defs, refs):

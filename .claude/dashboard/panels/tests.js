@@ -154,7 +154,7 @@
     ['hollow', 'Hollow', 'warn', false], ['proxy', 'Proxy checks', 'info', false],
     ['issue', 'Has an issue', 'info', false], ['purpose', 'Slow on purpose', 'quiet', false],
     ['runner', 'Runs other test files', 'quiet', false], ['whole', 'Whole suite only', 'quiet', false], ['never', 'Never run', 'quiet', false],
-    ['wall', 'Wall only', 'quiet', false]];
+    ['wall', 'Wall only', 'quiet', false], ['spine', 'Spine', 'info', false]];
   const S = { el: null, ctx: null, d: null, read: null, repo: undefined, filter: 'all', open: new Set(), busy: false,
     sort: null,          // the column the table is sorted by, {key, dir: asc | desc}; null: rows that need a look first, then the highest CPU s
     edits: 'weakened',   // the filter of Test edits by cards: weakened (any count above zero) or all
@@ -196,6 +196,7 @@
   const pct = (x) => (num(x) === null ? '—' : `${x > 0 ? '+' : ''}${Math.round(x * 100)}%`);
   const tests = () => obj(S.d && S.d.tests);
   const settings = () => obj(tests() && tests().settings) || {};
+  const inSpine = (spine, file) => list((obj(spine) || {}).files).some((x) => obj(x) && x.file === file);  // the Card Spine spine (tests.spine) holds file
   const own = (file) => obj(obj(settings().files) && settings().files[file]) || {};
   const rules = () => obj(tests() && tests().rules) || {};
   // A setting's key: historyStart, mark:<file> (the project's); dk is the key with the project, so a value typed for
@@ -227,7 +228,7 @@
       fails: notCard(f).length >= FAILS, hollow: hollowOf(f).length > 0, proxy: proxyOf(f).length > 0, issue: f.issue !== null && f.issue !== undefined, purpose: !!f.slowOnPurpose,
       // Never run: no run on record at all. A file whose runs are all before the history start has none since it, but
       // it ran (everRun).
-      runner, whole: runner, never: !list(f.runs).length && f.everRun !== true, wall: wallOnly(f),
+      runner, whole: runner, never: !list(f.runs).length && f.everRun !== true, wall: wallOnly(f), spine: inSpine(tests() && tests().spine, f.file),
     })[k]);
   }
   const look = (f) => marks(f).some((m) => m[3]);
@@ -565,7 +566,7 @@
       const items = Array.from(m.querySelectorAll('[role="menuitem"]')), at = items.indexOf(document.activeElement);
       if (e.key === 'Escape') { e.preventDefault(); S.menu = null; S.keep = { act: 'more', file }; draw(); return; }
       const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
-      if (step && items.length) { e.preventDefault(); items[(at + step + items.length) % items.length].focus(); }
+      if (step && items.length) { e.preventDefault(); S.ctx.focusInto(items[(at + step + items.length) % items.length]); }
     });
     wrap.append(m, ...whys);
     return wrap;
@@ -671,7 +672,7 @@
   // Both panels, each that is drawn (only: tests or set, the one panel; a collapsed one when it opens: S.ctxs, ctx.later); then the
   // control focused before (that node if kept, else the one with its action and key, not All for Waits), or the one asked for (S.keep), has the focus again.
   function draw(only) {
-    window.DASH_APP.use('release-scan').nightly(shared.nightlyChip);  // Diff Scan's nightly chip follows this part
+    window.DASH_APP.use('release-scan').heads(shared.headChips);  // Diff Scan's head notices follow this part
     if (S.ctx.picking()) return;  // Show at every project: the page shows the project choice, a reply that came back draws no project over it
     const els = [S.el, S.setEl].filter(Boolean);
     const keep = S.keep || focusedAction(els); S.keep = null;
@@ -684,7 +685,7 @@
     const all = scope.flatMap((x) => Array.from(x.querySelectorAll(`[data-act="${keep.act}"]`)));
     const again = all.find((x) => x === keep.node) || (keep.near ? all.find((x) => near(x) === keep.near) : all[0]);
     if (again && !again.disabled) {
-      again.focus({ preventScroll: true });
+      S.ctx.focusQuiet(again);
       // Asked (Optimize with this verdict, #130): the page scrolls to the preview, and the cursor is at the start of its body.
       if (keep.scroll) {
         const to = again.closest('.tests-preview') || again;
@@ -770,7 +771,7 @@
     isEmpty: (d) => d.repo === null && !(Array.isArray(d.repos) && d.repos.length),
     empty(el, ctx) { el.append(ctx.state('empty', 'No tests to show', 'Conveyor did not run on this project on the build machine yet, so it has no test figures. Start Conveyor there, and they show here.')); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the tests', message)); },
-    render: render('tests'),
+    render: render('tests'), folded: shared.folded,
     // A value saved here waits for a snapshot begun after its answer, though the part be the same as the last.
     same(el, d, ctx) {
       const read = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
@@ -790,7 +791,7 @@
     isEmpty: (d) => d.repo === null && !(Array.isArray(d.repos) && d.repos.length),
     empty(el, ctx) { el.append(ctx.state('empty', 'No test settings to show', 'Conveyor did not run on this project on the build machine yet, so it has no test settings. Start Conveyor there, and they show here.')); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the test settings', message)); },
-    render: render('set'),
+    render: render('set'), folded: shared.folded,
     same(el, d, ctx) {
       const read = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
       if (S.pending.size && read !== S.read) render('set')(el, d, ctx);

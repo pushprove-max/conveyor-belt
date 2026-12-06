@@ -368,7 +368,7 @@
     out.forEach((n) => { while (at && helpLine(at)) at = at.nextSibling; if (at === n) at = n.nextSibling; else box.insertBefore(n, at); });
     const b = to && to.nodeType === 1 && where >= 0 ? [to, ...to.querySelectorAll('*')][where] : null;
     if (b && b.tagName === a.tagName && !b.disabled && typeof b.focus === 'function') {
-      b.focus({ preventScroll: true });
+      DASH_FOCUS.focusQuiet(b);
       if (caret && b.matches(TYPED) && b.value === caret[0] && caret[1] !== null) b.setSelectionRange(caret[1], caret[2]);
     }
   }

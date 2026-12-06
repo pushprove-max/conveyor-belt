@@ -62,7 +62,7 @@
     else remember(S.sheet);
     S.ctx.redraw();
     const t = root() && root().querySelector('.sh-sheet-title');
-    if (t) t.focus({ preventScroll: true });
+    S.ctx.focusQuiet(t);
   }
   // At each draw, before the page: the sheet the address names. None (Back): the sheet ends. Another (Forward, a
   // reload): the entries its history entry keeps (keptKeys) that are still on the list, those left out still left out; a link: that list's entries of
@@ -138,7 +138,7 @@
     else { R.replaceChildren(fresh); drawn = fresh; drawnFor = S.sheet; }
     if (OV() && !OV().shows(R)) { hold(); R.setAttribute('aria-label', fresh.getAttribute('aria-label')); OV().dialog(R, 'drawer', R.querySelector('.sh-sheet-title')); }
     armed.map(([x, end]) => [R.querySelector(`.sh-sheet [data-act="${x}"]`), end]).filter(([b]) => b && !b.disabled && !b.hasAttribute('data-armed')).forEach(([b, end]) => { if (end) b.dataset.armEnd = end; b.click(); });
-    if (k) Array.from(R.querySelectorAll('[data-focus]')).find((x) => x.dataset.focus === k)?.focus({ preventScroll: true });
+    if (k) S.ctx.focusQuiet(Array.from(R.querySelectorAll('[data-focus]')).find((x) => x.dataset.focus === k));
   }
   // The two filing buttons: off with no entry kept, no title or a filing on its way.
   const fileOff = (v) => S.busy || !v.kept.length || !titleSaid(v);

@@ -414,7 +414,7 @@
         const pick = (repo) => {
           picked = repo; draw(el, d, ctx); ctx.relength();
           const again = [...el.querySelectorAll('.metrics-tab')].find((x) => x.dataset.repo === repo);
-          if (again) again.focus();
+          ctx.focusQuiet(again);
         };
         recs.forEach((r, i) => {
           const b = h('button', 'metrics-tab', r.repo);
@@ -442,7 +442,7 @@
           period = k; draw(el, d, ctx); ctx.relength();
           // The tab stays where it was in the head: the focus moves to it with no scroll.
           const again = [...el.closest('.panel').querySelectorAll('.metrics-period .metrics-tab')].find((x) => x.dataset.period === k);
-          if (again) again.focus({ preventScroll: true });
+          ctx.focusQuiet(again);
         }, ctx));
       } else ctx.headActs();
       if (rec && !rec.today && !rec.week) out.push(h('p', 'warn-note', `${rec.repo}: this host's Conveyor gives no measurements yet.`));

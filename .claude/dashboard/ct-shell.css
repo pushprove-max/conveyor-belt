@@ -1330,6 +1330,22 @@ strong.text-pill { font-weight: 700; }
 .rules-suite-kind:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .rules-suite-checks { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-1); }
 .rules-suite-fact { margin: 0; }
+/* The Card Spine's picker (parts/rules-spine.js): a box a test file, its run time at the end of the line, and the
+   total of the files picked, in the warning colour over 120 s. */
+.rules-spine { flex-basis: 100%; display: grid; gap: var(--sp-2); }
+.rules-spine > p { margin: 0; }
+.rules-spine-files { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-1); }
+.rules-spine-files .rules-check { flex-wrap: nowrap; }
+.rules-spine-name { min-width: 0; overflow-wrap: anywhere; }
+.rules-spine-time { margin-left: auto; font-family: var(--mono); white-space: nowrap; }
+.rules-spine-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.rules-spine-total { margin: 0 auto 0 0; }
+.rules-spine-sum { font-family: var(--mono); }
+/* The Card Spine's warning (parts/rules-spine.js, parts/tests-suite.js spineChip): its long words wrap in a narrow
+   panel, not run past its edge. */
+.rules-spine-off, .tests-spine-off { max-width: 100%; }
+.rules-spine-off .chip, .tests-spine-off .chip { max-width: 100%; white-space: normal; }
+.rules-spine-total[data-over="true"] .rules-spine-sum { color: var(--warn); }
 .rules-list, .rules-item, .rules-add, .rules-model { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .rules-add { flex: 1 1 22ch; }
 .rules-field { flex: 1 1 12ch; min-height: 32px; }
@@ -1405,8 +1421,9 @@ strong.text-pill { font-weight: 700; }
 .tests-speed, .tests-speed-plan, .tests-speed-cards, .tests-patterns, .tests-patterns-drawer { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
 .tests-speed-edit, .tests-patterns-edit, .tests-patterns-cards, .tests-patterns-dismiss { margin-left: var(--sp-3); }
 .tests-figs { grid-template-columns: repeat(auto-fit, minmax(16ch, 1fr)); margin: 0; }
-/* The nightly run's notice (parts/tests-suite.js nightlyChip): a row of its own at the head of the Tests page. */
-.tests-nightly { justify-self: start; }
+/* The nightly run's notice, the Card Spine's warning and the Release Tier's line (parts/tests-suite.js headChips): each
+   a row of its own at the head of each view of the Tests tab. */
+.tests-nightly, .tests-spine-off, .tests-release { justify-self: start; }
 .tests-filters { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin-bottom: var(--sp-2); }
 .tests-scroll { overflow-x: auto; }
 .tests-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }

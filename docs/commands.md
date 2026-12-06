@@ -459,12 +459,18 @@ Tests:
   no core path: the rules for fewer tests are off". When the total is over 120 seconds, it adds "The Spine takes <n>
   s: each card's Test step runs it". It changes no file. `conveyor doctor` shows the same two lines about the rules
   for fewer tests as warnings.
+- `tests spine core` shows the core paths of the Card Spine. It prints each path in `pipelineFiles` with the word
+  `pipelineFiles` beside it. Then it prints each glob in `areas` whose rule file has the line `Core: yes` in its
+  first 10 lines, with that rule file beside it. When no path is core, it prints "No core path: pipelineFiles is
+  empty, and no area rule file has the line Core: yes". It changes no file.
 - `tests spine add <test file>...` adds each file to the Card Spine and to `pipelineFiles`. It refuses a path that git
   does not track, a file that is not yet in a commit of the default branch, or a file that is not a test file by your
   test patterns. It names the path and changes nothing.
   `tests spine remove <test file>...` takes the files out of the Spine, and `tests spine clear` takes out all of them.
   Each file also leaves `pipelineFiles` when `add` put it there (`test.spinePipelineFiles`). An entry that was in
-  `pipelineFiles` before `add`, and each folder, stays. Each path is from the repository root. Each change is one
+  `pipelineFiles` before `add`, and each folder, stays. `tests spine add <test file>... remove <test file>...` adds
+  and removes in one change: when it refuses a file of either list, it changes nothing. Each path is from the
+  repository root. Each change is one
   write of `.conveyor/project.json`, and then the command asks the question of `setup pack-commit`. Add `--commit yes` to commit the pack at once, or `--commit no` to commit nothing.
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.

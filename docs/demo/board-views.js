@@ -28,6 +28,14 @@ export const VIEWS = {
   landed: { dest: 'live', view: 'landed' },
   forecast: { dest: 'queue', view: 'forecast' },
   rulesLanes: { dest: 'rules', view: 'lanes' },
+  declined: { dest: 'live', view: 'declined' },
+  selfheals: { dest: 'selfheals', view: null },
+  metrics: { dest: 'telemetry', view: 'metrics' },
+  rulesModels: { dest: 'rules', view: 'rules', group: 'models' },
+  rulesTesting: { dest: 'rules', view: 'rules', group: 'testing' },
+  rulesLanding: { dest: 'rules', view: 'rules', group: 'landing' },
+  rulesSpend: { dest: 'rules', view: 'rules', group: 'spend' },
+  rulesAutomation: { dest: 'rules', view: 'rules', group: 'automation' },
 };
 
 function viewOf(key) {

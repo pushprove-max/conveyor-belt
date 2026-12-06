@@ -232,27 +232,47 @@
 
   // The Tests page head's chip while the pack names test.main and the rule nightly is off (tests.nightlyOff, the
   // snapshot's words: NIGHTLYOFF, lib/control.sh), in a link to that rule on the Rules tab (?rule=nightly); else none.
-  // Opened in a new tab, the link keeps the project Show picked (?project= and ?repo=, as parts/heals-page.js writes
-  // them), so it opens that project's rule, not the project choice.
-  function nightlyChip() {
-    const t = tests(), words = t && typeof t.nightlyOff === 'string' ? t.nightlyOff : '';
-    if (!words) return null;
-    const ctx = S.ctx, a = ctx.h('a', 'tests-nightly'), only = ctx.param('project');
-    const pick = only ? `&project=${encodeURIComponent(only)}&repo=${encodeURIComponent(only)}` : '';
-    a.href = ctx.panelHref('rules').replace('#', `&view=rules&rule=nightly${pick}#`); a.dataset.act = 'nightly-rule';
-    a.append(ctx.chip(words, 'warn'));
-    a.addEventListener('click', (e) => {
-      if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-      e.preventDefault(); ctx.goTo('rules', { view: 'rules', rule: 'nightly' });
-    });
-    return a;
+  // The link keeps the project Show picked and names repo, so it opens that project's rule (DASH_APP.ruleChip, app.js).
+  // t, ctx and repo: the Tests data, a panel's ctx and the project of t; by default the Tests part last drawn, its ctx
+  // and its project (panels/tests.js folded gives a part that a collapsed panel did not draw).
+  const shownRepo = () => (S.d && typeof S.d.repo === 'string' ? S.d.repo : null);
+  function nightlyChip(t = tests(), ctx = S.ctx, repo = shownRepo()) {
+    const words = t && typeof t.nightlyOff === 'string' ? t.nightlyOff : '';
+    return words ? window.DASH_APP.ruleChip(ctx, words, 'nightly', 'tests-nightly', 'nightly-rule', repo) : null;
   }
+  // The Tests page head's Card Spine warning while the Spine is set and the rule Skip the Test step is on (tests.spine,
+  // spineOff(), parts/tests-runs.js), in a link to that rule (?rule=testskip); else none. t, ctx and repo: as
+  // nightlyChip's.
+  function spineChip(t = tests(), ctx = S.ctx, repo = shownRepo()) {
+    const words = window.DASH_TESTS_RULES.spineOff(t && t.spine);
+    return words ? window.DASH_APP.ruleChip(ctx, words, 'testskip', 'tests-spine-off', 'spine-rule', repo) : null;
+  }
+  // The Tests page head's Release-Tier chip, with a Card Spine (tests.releaseTier): "Release Tier: <n> files, last whole
+  // run <date>", a warning when that run is old or there is none (releaseLine(), parts/tests-runs.js); else none.
+  // t and ctx: as nightlyChip's.
+  function releaseChip(t = tests(), ctx = S.ctx) {
+    const rt = t && t.releaseTier, r = window.DASH_TESTS_RULES.releaseLine(rt, ctx.parse(rt && rt.lastWhole), ctx.now());
+    if (!r) return null;
+    const run = r.at === null ? 'no whole run on record' : `last whole run ${ctx.stamp(r.at, { date: true, time: false })}`;
+    const el = ctx.chip(`Release Tier: ${plural(r.files, 'file', 'files')}, ${run}`, r.warn ? 'warn' : 'quiet');
+    el.classList.add('tests-release');
+    return el;
+  }
+  // The notices that head each view of the Tests tab (the Tests panel's views, Test Settings & Auto-file, and Diff
+  // Scan, parts/release-scan.js): the one list each of them draws, so a view cannot show one notice and not the other.
+  const headChips = (t = tests(), ctx = S.ctx, repo = shownRepo()) => [nightlyChip(t, ctx, repo), spineChip(t, ctx, repo), releaseChip(t, ctx)].filter(Boolean);
+  // Each Tests panel's folded (panels/tests.js; parts/app-feed.js defer): collapsed, it is not drawn and draw() does not
+  // run, so its part gives Diff Scan its head notices here, and they never say what an older part said.
+  const folded = (d, ctx) => window.DASH_APP.use('release-scan').heads(() => {
+    const p = ctx.project(d);
+    return headChips(obj(p.tests), ctx, typeof p.repo === 'string' ? p.repo : null);
+  });
 
   window.DASH_APP.part('tests-suite', function (shared) {
     ({ S, num, list, obj, one, tests, button, say, send, actNow, copy, actions, live, tmodel,
       clockTook, field, plural, NO_SEAT, TITLE_MAX, draw } = shared);
     NAME = shared.ACTS['suite-plan'];
     Object.assign(S, { spTarget: TARGET, spPick: null });
-    return { suitePart, editor, fileCards, filedOf, nightlyChip };
+    return { suitePart, editor, fileCards, filedOf, headChips, folded };
   });
 })();

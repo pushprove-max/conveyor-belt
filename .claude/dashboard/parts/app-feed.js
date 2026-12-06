@@ -29,9 +29,9 @@
     p.hist = app.histVer;
     // The model names (modelName) and the project choice (pickKey: another part's project list decides it) are part of
     // what a panel shows: a new alias or name, or a choice that changed, draws it again, whole.
-    // The part drawn is known by its rev from the live feed (revOf); a part with none (data.js) by its text.
-    const names = namesKey() + pickKey(p.mod), rev = revOf(p, part);
-    const drawn = rev === null ? `json ${JSON.stringify(part === undefined ? null : part)}` : `rev ${rev}`;
+    // The part drawn, and each part the panel reads (reads, panel()), is known by its rev from the live feed (revOf); one with none (data.js) by its text.
+    const names = namesKey() + pickKey(p.mod), rev = revOf(partOf(p.mod.id), part), known = (x, r) => (r === null ? `json ${JSON.stringify(x === undefined ? null : x)}` : `rev ${r}`);
+    const drawn = [known(part, rev)].concat(app.readsOf(p.mod.id).map((id) => { const x = app.last ? app.last.panels[id] : null; return known(x, revOf(id, x)); })).join('\n');
     if (p.drawn === drawn && p.names === names && !older && !stale) {
       if (p.state === 'ready' && !p.note && typeof p.mod.same === 'function') {
         try { p.mod.same(p.body, shownData(p.mod, part.data), p.ctx); } catch { /* the next part that differs draws the panel whole */ }
@@ -46,11 +46,11 @@
     p.drawn = drawn; p.names = names; p.rev = rev;
     return false;
   }
-  // The rev the live feed gave panel p's part (the server raises it at each change of that part), with the count of
+  // The rev the live feed gave part id (the server raises it at each change of that part), with the count of
   // the feed's snapshots: a server started again counts its revs from 1, so a rev of another snapshot is another part.
-  // null for a part the feed gave no rev (data.js, a server with no revs) or not the part the page holds for p.
-  function revOf(p, part) {
-    const id = partOf(p.mod.id), last = app.last;
+  // null for a part the feed gave no rev (data.js, a server with no revs) or not the part the page holds for id.
+  function revOf(id, part) {
+    const last = app.last;
     if (!last || !(last.revs instanceof Map) || !last.revs.has(id) || last.panels[id] !== part) return null;
     return `${app.feedSeq}:${last.revs.get(id)}`;
   }
@@ -217,16 +217,15 @@
   // Its head's actions are taken out: drawn from an older part, they act on lines it no longer names (Declined's
   // "Dismiss all (n)" armed at n); the expand draws them again. So is a project its title named (ctx.title): the
   // project may have changed. Its fault is p.fault (panelFaults reads it in place of the state and the note it was
-  // drawn with), so Health still says a collapsed panel cannot be read.
+  // drawn with), so Health still says a collapsed panel cannot be read. Its folded(data, ctx) gets its render's data.
   function defer(p, part) {
     const fault = partFault(part).state === 'error', was = p.dirty ? p.fault : (p.state === 'error' || !!p.note);
     p.dirty = true; p.later = part; p.fault = fault;
-    let n = null;
+    let n = null, shown;
     if (!fault) {
-      try {
-        const shown = shownOf(p.mod, part);
-        if (!shown.pick && !shown.wait && !shown.empty && p.mod.count) n = p.mod.count(shown.data);
-      } catch { n = null; }
+      try { shown = shownOf(p.mod, part); if (shown.pick || shown.wait) shown = null; } catch { shown = null; }
+      try { if (shown && !shown.empty && p.mod.count) n = p.mod.count(shown.data); } catch { n = null; }
+      try { if (shown && typeof p.mod.folded === 'function') p.mod.folded(shown.data, p.ctx); } catch { /* its expand draws it */ }
     }
     putCount(p, n);
     p.ctx.headActs(); p.ctx.title(null);
@@ -292,7 +291,7 @@
       choice('Time', CLOCKS, app.prefs.time, (v) => change(() => { app.prefs.time = v; })),
       choice('Date', DATES, app.prefs.date, (v) => change(() => { app.prefs.date = v; })),
       choice('Open at start', ['on', 'off'], openAtStart ? 'on' : 'off', pickOpenAtStart), row);
-    if (held) { const again = byId(held) || box.querySelector(`input[value="${held}"]`); if (again) again.focus({ preventScroll: true }); }
+    if (held) { const again = byId(held) || box.querySelector(`input[value="${held}"]`); DASH_FOCUS.focusQuiet(again); }
     const n = l.hidden.length;
     open.querySelector('.label').textContent = n ? `Customize (${n} hidden)` : 'Customize';
   }
@@ -312,7 +311,7 @@
     if (lay().collapsed.includes(id)) toggle('collapsed', id, false);
     p.el.tabIndex = -1;
     if (typeof p.el.scrollIntoView === 'function') p.el.scrollIntoView({ block: 'start', behavior: motion() ? 'smooth' : 'auto' });
-    p.el.focus({ preventScroll: true });
+    DASH_FOCUS.focusQuiet(p.el);
   }
   function buildHead() {
     const box = byId('stats');
@@ -424,7 +423,7 @@
     if (!d) return;
     try {
       mod.draw(el, d, { h, chip, money, text: app.findingText, post, undoLine, pausedSaid, project: projectOnly, sorted: projectSort, setProject, setProjectSort,
-        updatedAt: () => app.updatedAt, get answerer() { return answerer(); }, panelHref: (id) => app.panelHref(id), goTo: (id) => (modules.has(id) ? (goTo(id), true) : false) });
+        focusQuiet: DASH_FOCUS.focusQuiet, focusInto: DASH_FOCUS.focusInto, updatedAt: () => app.updatedAt, get answerer() { return answerer(); }, panelHref: (id) => app.panelHref(id), goTo: (id) => (modules.has(id) ? (goTo(id), true) : false) });
     } catch { setHidden(el, true); }
   }
   // When the bar is too narrow for every tile, tiles go by their drop, lowest first; one with none always shows, and
@@ -608,7 +607,7 @@
       // panel has (draw leaves one whose part and choice did not change as it is). A second project that joins, or all
       // but one that leave, with the panel's own part sent before, changes the panel the same.
       const watch = (id) => { const p = panels.get(id); return Boolean(p.pick || pickKey(p.mod)); };
-      const ids = idsOf(app.tab).filter((id) => partOf(id) === msg.id || watch(id));
+      const ids = idsOf(app.tab).filter((id) => app.drawsFrom(id, msg.id) || watch(id));
       if (ids.length) {
         const inner = holdInner();
         ids.forEach((id) => draw(panels.get(id), app.last.panels[partOf(id)]));

@@ -257,6 +257,9 @@
   // up a project list each one); Self-heals for its list, which holds every project's entries.
   const PART_TABS = { overview: ['overview', ['board', 'rules']], rules: ['rules', ['rules']], tests: ['tests', ['tests']], bench: ['bench', ['bench']], selfheals: ['heals', ['declined']] };
   const PARTS_OF = Object.fromEntries(Object.values(PART_TABS));  // the server's tab -> its parts
+  // The tabs whose parts the panels of tab t read too (reads, panel(): the Rules tab's Card Spine row reads the Tests
+  // part, parts/rules-spine.js): their asks go out with t's own, and their answer draws those panels again (redrawParts).
+  const readTabs = (t) => Object.keys(PART_TABS).filter((k) => k !== t && idsOf(t).some((id) => app.readsOf(id).includes(PART_TABS[k][1][0])));
   const own = (o, k) => Boolean(o) && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
   const partData = (id) => { const p = app.last && app.last.panels[id]; return p && !p.error && p.data && typeof p.data === 'object' ? p.data : null; };
   // Whether part data d holds project r: its own, one of its others, or no project of its list (nothing to ask for).
@@ -281,7 +284,7 @@
     // counts its list, which the snapshot leaves out, so each page asks for it whatever tab is in view. The other tabs
     // count the project in view, which the snapshot holds. A page that shows a panel on every tab (index.html's Action Dock)
     // names its tab in app.alsoAsks: its parts are asked for whatever tab is in view.
-    Array.from(new Set([app.tab, ...(Array.isArray(app.alsoAsks) ? app.alsoAsks : []), 'selfheals'])).flatMap(partsNeeded).forEach(([tab, repo]) => askOne(tab, repo));
+    Array.from(new Set([app.tab, ...readTabs(app.tab), ...(Array.isArray(app.alsoAsks) ? app.alsoAsks : []), 'selfheals'])).flatMap(partsNeeded).forEach(([tab, repo]) => askOne(tab, repo));
     projectWanted.forEach((repo) => askProject(repo));
   }
   // One ask: the server's tab's parts of project repo, once for each snapshot.
@@ -326,8 +329,9 @@
   // that has the focus in place (redrawAll drew every panel whole). The part keeps its rev, so each panel of it on
   // another tab is marked to draw whole when its tab opens.
   function redrawParts(ids) {
-    panels.forEach((p, id) => { if (ids.includes(partOf(id))) p.drawn = undefined; });
-    if (app.last) idsOf(app.tab).filter((id) => ids.includes(partOf(id))).forEach((id) => draw(panels.get(id), app.last.panels[partOf(id)]));
+    const from = (id) => ids.some((x) => app.drawsFrom(id, x));  // drawn from one of the parts, or reads one
+    panels.forEach((p, id) => { if (from(id)) p.drawn = undefined; });
+    if (app.last) idsOf(app.tab).filter(from).forEach((id) => draw(panels.get(id), app.last.panels[partOf(id)]));
     drawTabs();
     drawHead();
     arrangeSoon();

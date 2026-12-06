@@ -16,6 +16,10 @@
   const tabOf = (id) => modules.get(id).tab;
   // The part a panel is drawn from: its own, or the part of the panel file that registered it (part, panel()).
   const partOf = (id) => modules.get(id).part || id;
+  // The other parts a panel shows a fact of (reads, panel()); [] for most.
+  const readsOf = (id) => modules.get(id).reads || [];
+  // Whether a panel is drawn from part (its own, or one it reads): a change of that part draws it again.
+  const drawsFrom = (id, part) => partOf(id) === part || readsOf(id).includes(part);
   // A panel that states alwaysShown (Needs you) has no hide control and no hide box, and a kept layout cannot hide it.
   const hideable = (id) => modules.get(id).alwaysShown !== true;
   const widthsOf = (id) => modules.get(id).widths || SIZES;  // the widths a panel can take (panel(); every size for a missing one)
@@ -147,7 +151,7 @@
     drawTabs();
     drawCustomize();
     arrange();
-    if (focused && focused !== doc.activeElement && app.grid.contains(focused) && !focused.disabled) focused.focus({ preventScroll: true });
+    if (focused && focused !== doc.activeElement && app.grid.contains(focused) && !focused.disabled) DASH_FOCUS.focusQuiet(focused);
   }
   // Collapsing with motion on: the body fades and lifts first, then it is taken out and the panels below slide up.
   // The layout already says collapsed; a panel opened again before the fade ends stays open.
@@ -374,7 +378,7 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { wantOf, setLength, tabOf, partOf, arrangeSoon, arranged, idsOf, say, applyLayout, applyLook, arrange, widthsOf, save, lay,
+    return { wantOf, setLength, tabOf, partOf, readsOf, drawsFrom, arrangeSoon, arranged, idsOf, say, applyLayout, applyLook, arrange, widthsOf, save, lay,
       flip, change, move, toggle, expand, inRow, clip, lengthDrag, hideable, reset, lengthOk, readLayout, sendTime, watchPanel };
   });
 })();

@@ -161,7 +161,7 @@ t_doctorspine() {
 }
 # Issue 3010. Bugs caught: doctor said nothing of a Spine set with pipelineFiles empty, whose cards are not told they
 # need fewer tests (spinetext()); or it said one of the two Spine warnings for a project in order (the Spine set, the
-# rule Skip the Test step off, a core path in pipelineFiles). One fixture: the pack changes between the two runs.
+# rule Skip the Test step off, a core path in pipelineFiles). One fixture: the pack and a rule file change between runs.
 t_doctorspinecore() {
   local X out; doctordone
   jq '.test.cardSpine = ["a.test.sh"] | .pipelineFiles = []' "$S/.conveyor/project.json" > "$T/$CASE/p" && mv "$T/$CASE/p" "$S/.conveyor/project.json" \
@@ -170,10 +170,51 @@ t_doctorspinecore() {
   grep -qx "warning: The Spine is set, but pipelineFiles names no core path: the rules for fewer tests are off; fix: .*" <<<"$out" \
     || fail "doctor did not say the Spine is set with pipelineFiles empty: $out"
   ! grep -q 'Skip the Test step is on' <<<"$out" || fail "doctor said the Test step is skipped with the rule off: $out"
-  jq '.pipelineFiles = ["src/"]' "$S/.conveyor/project.json" > "$T/$CASE/p" && mv "$T/$CASE/p" "$S/.conveyor/project.json" \
-    || fail "pipelineFiles was not set"
+  mkdir -p "$S/rules" && printf '%s\n' '# Lib' 'This area keeps core state.' > "$S/rules/lib.md" && printf '%s\n' '# Docs' > "$S/rules/docs.md" \
+    && jq '.pipelineFiles = ["src/"] | .areas = {"lib/*": "rules/lib.md", "docs/*": "rules/docs.md"}' "$S/.conveyor/project.json" > "$T/$CASE/p" \
+    && mv "$T/$CASE/p" "$S/.conveyor/project.json" || fail "pipelineFiles and the areas were not set"
   out=$(cd "$S" && bash "$X" doctor 2>&1) || fail "doctor failed for a Spine in order: $out"
   ! grep -q 'the rules for fewer tests are off' <<<"$out" || fail "doctor warned of a Spine in order: $out"
+  # Issue 3012. Bug caught: doctor said nothing when no area rule file has the line `Core: yes` (the words "core state"
+  # are no mark), so a user did not know that only pipelineFiles are core; or it said the line once for each area.
+  [ "$(grep -cxF 'note: No area rule file is marked core (Core: yes): only pipelineFiles are core paths' <<<"$out")" = 1 ] \
+    || fail "doctor did not say once that no area rule file is marked core, for two areas with no mark: $out"
+  printf '%s\n' '# Lib' 'Core: yes' > "$S/rules/lib.md" || fail "the mark was not written"
+  out=$(cd "$S" && bash "$X" doctor 2>&1) || fail "doctor failed for a Spine with a marked area: $out"
+  ! grep -q 'No area rule file is marked core' <<<"$out" || fail "doctor said no area is marked core with rules/lib.md marked: $out"
+}
+
+# Issue 3011. Bugs caught: with a Card Spine, doctor said nothing when the last whole-suite run was over 14 days old
+# (RELEASESTALE), so Release-Tier files that no card runs went unrun unseen; it dated that run by a newer run by hand
+# (wall null); it warned of a run 2 days old; or it said the line for a project with no Spine. The real snapshot's
+# tests.releaseTier gives the Board the same count, date and days.
+t_doctorreleasetier() {
+  local X out now r p; doctordone; p=$S/.conveyor/project.json; r=$S/conveyor/state/suiteruns.jsonl
+  now=$(jq -n '"2026-12-06T00:00:00Z" | fromdate')
+  # One test file outside the Spine: the Release Tier counts it, and not the Spine's a.test.sh.
+  echo true > "$S/b.test.sh" && git -C "$S" add b.test.sh && git -C "$S" -c user.name=t -c user.email=t@example.com commit -qm b \
+    && jq '.test.cardSpine = ["a.test.sh"]' "$p" > "$T/$CASE/p" && mv "$T/$CASE/p" "$p" || fail "the Spine or its Release-Tier file was not set"
+  # A whole run 20 days before now, then a newer run of chosen files by hand, which is no whole run.
+  jq -cn '{time: "2026-11-16T00:00:00Z", how: "full", wall: 40, files: {}}, {time: "2026-12-05T00:00:00Z", how: "hand", wall: null, files: {}}' > "$r" \
+    || fail "the suite runs were not written"
+  out=$(cd "$S" && CONVEYOR_MAIN=$S CONVEYOR_NOW=$now bash "$X" snapshot --fresh | jq -c '.tests.releaseTier') \
+    || fail "the snapshot failed: $out"
+  [ "$out" = '{"files":1,"lastWhole":"2026-11-16T00:00:00Z","staleDays":14}' ] || fail "the snapshot's releaseTier: $out"
+  out=$(cd "$S" && CONVEYOR_NOW=$now bash "$X" doctor 2>&1)
+  # Its fix names --no-cache: with test.cache set, a full-test that reuses cached passes records no whole run.
+  grep -qx "warning: Release Tier: 1 file, last whole run 2026-11-16; fix: run every file of the suite (conveyor.sh full-test --no-cache: .*" <<<"$out" \
+    || fail "doctor did not say the Release Tier's line, with the snapshot's count and a fix that makes a whole run, for a whole run 20 days old: $out"
+  # With no test.full, full-test runs nothing: the fix first names the setting it runs.
+  jq 'del(.test.full)' "$p" > "$T/$CASE/p" && mv "$T/$CASE/p" "$p" || fail "test.full was not taken out"
+  out=$(cd "$S" && CONVEYOR_NOW=$now bash "$X" doctor 2>&1)
+  grep -qx "warning: Release Tier: 1 file, last whole run 2026-11-16; fix: set test.full in .conveyor/project.json .*, then run .*full-test --no-cache.*" <<<"$out" \
+    || fail "doctor's Release Tier fix, with no test.full, names a full-test that runs nothing: $out"
+  jq -cn '{time: "2026-12-04T00:00:00Z", how: "full", wall: 40, files: {}}' >> "$r" || fail "the suite run was not written"
+  out=$(cd "$S" && CONVEYOR_NOW=$now bash "$X" doctor 2>&1)
+  ! grep -q "Release Tier" <<<"$out" || fail "doctor said the Release Tier's line for a whole run 2 days old: $out"
+  jq '.test.cardSpine = []' "$p" > "$T/$CASE/p" && mv "$T/$CASE/p" "$p" && : > "$r" || fail "the Spine was not emptied"
+  out=$(cd "$S" && CONVEYOR_NOW=$now bash "$X" doctor 2>&1)
+  ! grep -q "Release Tier" <<<"$out" || fail "doctor said the Release Tier's line with no Spine: $out"
 }
 
 # Bugs: doctor passes an OpenCode 2.x whose run has no --archived (2.0.3), so every OpenCode run then fails on it, or

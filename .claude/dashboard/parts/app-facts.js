@@ -105,7 +105,7 @@
         list.tabIndex = -1;
       });
       const to = rest.map((x) => (x.nodeType !== 1 ? null : x.matches(FOCUSABLE) ? x : x.querySelector(FOCUSABLE))).find(Boolean);
-      (to || list).focus();
+      DASH_FOCUS.focusInto(to || list);
     });
     el.append(more);
     return el;

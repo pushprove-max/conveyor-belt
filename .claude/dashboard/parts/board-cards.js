@@ -525,7 +525,7 @@
     if (!box.firstChild) return;
     li.append(box);
     const to = focus ? sameIn(box, focus[0])[focus[1]] : null;
-    if (to) to.focus({ preventScroll: true });
+    S.ctx.focusQuiet(to);
   }
   // The card c of a row in panel, as its project's part (P) lists it: {k: its column, first in the panel's own, item,
   // repo, landed: it landed (in landed, or on the belt for its push or the close of its issue)}, else null.

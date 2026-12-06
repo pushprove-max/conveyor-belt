@@ -371,7 +371,7 @@
     const was = el.contains(document.activeElement) ? document.activeElement.dataset.sub : null;
     el.replaceChildren(tabs, fleet);
     const again = was ? tabs.querySelector(`[data-sub="${was}"]`) : null;
-    if (again) again.focus({ preventScroll: true });
+    if (again) DASH_FOCUS.focusQuiet(again);
   }
   // On a view with a panel that holds one project, while every project is shown: the project those panels show, picked
   // here (?repo=) apart from Show's filter, which Filter whole Board sets to it.
@@ -630,7 +630,7 @@
     }));
     if (!was) return;
     const again = box.querySelector(`[data-dock-filter="${was}"]`) || box.querySelector('[aria-pressed="true"]');
-    if (again) again.focus({ preventScroll: true }); else { const p = docked(); p.el.tabIndex = -1; p.el.focus({ preventScroll: true }); }
+    if (again) DASH_FOCUS.focusQuiet(again); else { const p = docked(); p.el.tabIndex = -1; DASH_FOCUS.focusQuiet(p.el); }
   }
   // The panel's groups under the mockup's sections (CT.dockSections, M6850-6862): each section's head, its title and
   // count, before its groups. A group's own title shows under System & Queue Alerts alone (ct-shell.css). Each section is
@@ -693,7 +693,7 @@
     const inside = el.contains(document.activeElement);
     dock.open = on;
     drawDock();
-    if (on) { p.el.tabIndex = -1; p.el.focus({ preventScroll: true }); } else if (inside) byId('pill-needs').focus();
+    if (on) { p.el.tabIndex = -1; DASH_FOCUS.focusQuiet(p.el); } else if (inside) DASH_FOCUS.focusInto(byId('pill-needs'));
     app.say(on ? 'Needs you shown' : 'Needs you hidden');
   }
   // ---- the page's clicks and keys ----
@@ -716,7 +716,7 @@
   function pickSub(k) {
     go(cur.dest, k);
     const again = byId(`sub-${k}`);
-    if (again) again.focus();
+    DASH_FOCUS.focusQuiet(again);
   }
   // Before app.js's own keys (capture): 1 to 8 open the destinations, and app.js's 1 to 6 then do nothing. A modal or
   // a drawer stops them (parts/ct-overlays.js prevents the key's default before this runs).

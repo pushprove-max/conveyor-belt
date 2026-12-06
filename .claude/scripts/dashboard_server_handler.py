@@ -59,9 +59,9 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.reply(403, 'only an admin runs a judge replay')
         # A Tests page action on a list of files is answered one result a file; only it may be over MAX_CONTROL_BODY,
         # a suite plan's filing, whose edited texts may be up to SUITE_FILE_BODY (the base part's), and a pattern scan's,
-        # up to PS_FILE_BODY (the patterns part's).
+        # up to PS_FILE_BODY (the patterns part's), and a Card Spine save, up to SPINE_BODY (the spine part's).
         files = None if machine else test_files(body['action'], body['args'])
-        most = {'suite-plan-file': 'SUITE_FILE_BODY', 'pattern-scan-file': 'PS_FILE_BODY'}.get('' if machine else body['action'], 'MAX_CONTROL_BODY')
+        most = {'suite-plan-file': 'SUITE_FILE_BODY', 'pattern-scan-file': 'PS_FILE_BODY', 'spine': 'SPINE_BODY'}.get('' if machine else body['action'], 'MAX_CONTROL_BODY')
         if int(length) > globals()[most] and not files:
             return self.send_error(413)
         if self.authed() != user:  # a logout, revoke or removal while the body was on its way

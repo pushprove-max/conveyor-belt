@@ -117,24 +117,29 @@
     // The heading's count: the warnings of every project's scan together, none when no scan found one. No count is
     // not a pass: a scan that failed or did not run adds 0, and its row says why.
     count: (d) => { const n = scanTotal(d); return n ? warnings(n) : null; },
-    // The nightly run's chip of the Tests part heads the view, as it heads each Tests view (nightly(), below).
+    // The Tests part's head notices (the nightly run's chip, the Release Tier's line) head the view, as they head each
+    // Tests view (heads(), below).
     render(el, d, ctx) {
-      const ul = ctx.h('ul', 'rows'), night = nightChip.chip(), rows = releasing(d);
+      const ul = ctx.h('ul', 'rows'), top = head.chips(), rows = releasing(d);
       ul.append(...rows.map((r) => scanRow(ctx, r)));
-      Object.assign(nightChip, { said: night ? night.textContent : '', ctx });
+      Object.assign(head, { said: saidOf(top), ctx });
       const body = rows.length ? ul : noScan(ctx);
-      ctx.patch(el, night ? [night, body] : [body]);
+      ctx.patch(el, [...top, body]);
     },
   });
   const noScan = (ctx) => ctx.state('empty', 'No project releases with Conveyor, so no diff scan runs.');
-  // The Diff Scan's nightly chip: chip() builds it from the Tests part, said is its words as drawn, ctx the panel's.
-  const nightChip = { chip: () => null, said: '', ctx: null };
-  // Called by each draw of the Tests part (panels/tests.js draw()) with its chip: the live feed draws only the panels
-  // of the part that changed, so the Tests part itself draws Diff Scan again when the chip's words changed.
-  function nightly(chip) {
-    nightChip.chip = chip;
-    const night = chip(), said = night ? night.textContent : '';
-    if (nightChip.ctx && said !== nightChip.said) nightChip.ctx.redraw();
+  // The Diff Scan's head notices: chips() builds them from the Tests part (headChips(), parts/tests-suite.js), said is
+  // their words and links as drawn (a link names the project whose rule it opens, so a change of project with the same
+  // words draws again), ctx the panel's.
+  const head = { chips: () => [], said: '', ctx: null };
+  const hrefs = (x) => [...(x.matches && x.matches('a[href]') ? [x] : []), ...(x.querySelectorAll ? x.querySelectorAll('a[href]') : [])];
+  const saidOf = (els) => els.map((x) => [x.textContent, ...hrefs(x).map((a) => a.getAttribute('href'))].join(' ')).join('\n');
+  // Called by each draw of the Tests part (panels/tests.js draw()), and with both Tests panels collapsed by each Tests
+  // part they did not draw (parts/tests-suite.js folded), with its notices: the live feed draws only the panels of the
+  // part that changed, so the Tests part itself draws Diff Scan again when their words changed.
+  function heads(chips) {
+    head.chips = chips;
+    if (head.ctx && saidOf(chips()) !== head.said) head.ctx.redraw();
   }
-  window.DASH_APP.part('release-scan', () => ({ scanPart, diffPanel, scanTotal, nightly }));
+  window.DASH_APP.part('release-scan', () => ({ scanPart, diffPanel, scanTotal, heads }));
 })();

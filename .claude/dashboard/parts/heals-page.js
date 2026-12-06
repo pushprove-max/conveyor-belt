@@ -433,7 +433,7 @@
   const focusOf = () => { const a = document.activeElement; return a && a.dataset && a.closest('.sh-entries, .sh-about, .sh-tiles, .sh-areas') ? a.dataset.focus || null : null; };
   const refocus = (k) => {
     const el = k && Array.from(S.el.querySelectorAll('[data-focus]')).find((x) => x.dataset.focus === k);
-    if (el && document.activeElement !== el) el.focus({ preventScroll: true });
+    if (el && document.activeElement !== el) S.ctx.focusQuiet(el);
   };
   function drawEntries() {
     const m = S.m, rs = shown(m), p = S.parts, k = focusOf(), ctx = S.ctx;

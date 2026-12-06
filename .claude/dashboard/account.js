@@ -156,7 +156,7 @@
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       send('me', { action: 'mfa-on', code: code.value.trim() }).then((r) => {
-        if (!r.ok) { note(`Authenticator codes not turned on: ${r.text}`); code.value = ''; code.focus(); return; }
+        if (!r.ok) { note(`Authenticator codes not turned on: ${r.text}`); code.value = ''; DASH_FOCUS.focusInto(code); return; }
         note('Authenticator codes are on.');
         turnedOn();
         const list = h('ul', 'mfa-codes');
@@ -167,7 +167,7 @@
     });
     box.replaceChildren(h('p', 'foot', 'Scan this QR code with your authenticator app, then enter the 6-digit code it shows. The codes turn on once it is right.'),
       qr, key, form);
-    code.focus();
+    DASH_FOCUS.focusInto(code);
   }
 
   // ---- Users (admin) ----

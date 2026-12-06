@@ -11,7 +11,7 @@
     failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
     caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions, actionsHead,
     selBar, manyModal, optsOf, gainOf, helpedChip, optParts, optRuns, optRunSaid, recent,
-    removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, headRow, sortPick, draw, placed, viewHas, nightlyChip;
+    removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, headRow, sortPick, draw, placed, viewHas, headChips;
 
   // ---- the figures ----
   // A figure that counts the files of a status is a button that shows that status alone, as its filter chip does
@@ -728,7 +728,7 @@
       return;
     }
     // Drawn inside placed() (a function, not the parts): it keeps the handlers the draw adds to a field (heard).
-    const parts = () => (tests() ? [nightlyChip(), actionsHead(), limits(), history(), surveyPart(), autofile()].filter(Boolean)
+    const parts = () => (tests() ? [...headChips(), actionsHead(), limits(), history(), surveyPart(), autofile()].filter(Boolean)
       : [h('p', 'warn-note', 'Conveyor could not read the test settings of this project. Its pack does not read, or the build machine runs an older Conveyor.')]);
     placed(rootOf(el, 'tests tests-set'), parts, still, S.ctx, PLACE);
   }
@@ -755,7 +755,7 @@
     // Drawn inside placed() (a function, not the parts): it keeps the handlers the draw adds to a field (heard): the
     // search's input and a row's checkbox's change.
     const make = () => {
-      const night = nightlyChip(), parts = night ? [night] : [];  // the nightly run's notice heads each view (parts/tests-suite.js)
+      const parts = headChips();  // the nightly and Release-Tier notices head each view (parts/tests-suite.js)
       // The Suite speed box, beside the Test map (ct-shell.css): parts/tests-suite.js
       if (has('map')) parts.push(...(obj(S.d.testMap) ? [mapPart(S.d.testMap)] : []), suitePart());
       if (has('patterns')) parts.push(patternsPart());  // Commit patterns: parts/tests-patterns.js
@@ -793,7 +793,7 @@
       rowAction, caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions,
       actionsHead, selBar, manyModal, optsOf, gainOf, helpedChip, optParts, optRuns,
       optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl,
-      COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, headRow, sortPick, draw, viewHas, nightlyChip } = shared);
+      COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, headRow, sortPick, draw, viewHas, headChips } = shared);
     ({ placed } = window.DASH_APP.use('rules-place'));
     return { ISSUE_URL, drawSet, drawTests };
   });

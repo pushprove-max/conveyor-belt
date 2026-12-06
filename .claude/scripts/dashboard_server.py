@@ -67,8 +67,8 @@ admin made a member.
 "No login on this device" (the store's noLoginHere; no value reads as on, an admin sets it at /users): a request from
 the machine the Board runs on (a loopback peer, from the socket, and a Host of localhost or a loopback address on this
 port) needs no login and acts as an admin named "this device" (LOCAL), which has no account of its own at /me.
-The login page is login.html of the served folder, with its login.css and login.js and the Board's icon.svg: those
-three are served without a login, as the page is. MFA is each user's choice, never required: TOTP per RFC 6238
+The login page is login.html of the served folder, with its login.css and login.js and the Board's focus.js and
+icon.svg: those four are served without a login, as the page is. MFA is each user's choice, never required: TOTP per RFC 6238
 (SHA-1, 6 digits, 30 s steps), which Google Authenticator and every other authenticator app read; the codes are
 pyotp's and the enrolment QR segno's, from the Board's own virtualenv (requirements.txt). A user turns it on from
 their account (`/me` mfa-setup, the QR at `GET /me/qr`, then mfa-on with one valid code), and gets 10 one-time
@@ -128,7 +128,7 @@ from cryptography.fernet import Fernet
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-# This server is one module in eight files: each part below runs in this module's namespace, in this order, as if its
+# This server is one module in nine files: each part below runs in this module's namespace, in this order, as if its
 # text stood here, so a name is one name wherever it is read (a name replaced on this module, as a test replaces
 # run_script, role_of or SCRYPT, is replaced for every part).
 def run_part(path):
@@ -139,6 +139,7 @@ def run_part(path):
 run_part(os.path.join(HERE, 'dashboard_server_base.py'))
 run_part(os.path.join(HERE, 'dashboard_server_control.py'))
 run_part(os.path.join(HERE, 'dashboard_server_patterns.py'))
+run_part(os.path.join(HERE, 'dashboard_server_spine.py'))
 run_part(os.path.join(HERE, 'dashboard_server_auth.py'))
 run_part(os.path.join(HERE, 'dashboard_server_history.py'))
 run_part(os.path.join(HERE, 'dashboard_server_pages.py'))

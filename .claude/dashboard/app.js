@@ -107,6 +107,26 @@
   const motion = () => doc.documentElement.dataset.motion !== 'off';
   const parse = (iso) => { const t = typeof iso === 'string' ? Date.parse(iso) : NaN; return Number.isNaN(t) ? null : t; };
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
+  // The median of the numbers xs, or null with none (DASH_APP.median): the Benchmarks' figures (panels/bench.js) and
+  // the run time of a test file in the Rules tab's Card Spine picker (parts/rules-spine.js).
+  const median = (xs) => { const s = xs.slice().sort((a, b) => a - b); return s.length ? (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2 : null; };
+  // A warning chip of words in a link to the rule rule on the Rules tab (?view=rules&rule=<rule>), with the class cls
+  // and the data-act act (DASH_APP.ruleChip): the Tests page head's nightly and Card Spine notices
+  // (parts/tests-suite.js) and the Rules tab's Card Spine row (parts/rules-spine.js). Opened in a new tab, the link keeps
+  // the project Show picked (?project=) and names repo, the project whose data drew the notice (?repo=, the project
+  // steered with All projects shown), so it opens that project's rule, not another's or the project choice; a plain
+  // click goes there in this tab. ctx: the panel's ctx.
+  function ruleChip(ctx, words, rule, cls, act, repo) {
+    const a = ctx.h('a', cls), only = ctx.param('project'), r = repo || only;
+    const pick = `${only ? `&project=${encodeURIComponent(only)}` : ''}${r ? `&repo=${encodeURIComponent(r)}` : ''}`;
+    a.href = ctx.panelHref('rules').replace('#', `&view=rules&rule=${rule}${pick}#`); a.dataset.act = act;
+    a.append(ctx.chip(words, 'warn'));
+    a.addEventListener('click', (e) => {
+      if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault(); ctx.goTo('rules', { view: 'rules', rule });
+    });
+    return a;
+  }
   function ago(ms) {
     const s = Math.max(0, Math.floor(ms / 1000));
     if (s < 60) return 'under a minute';
@@ -198,13 +218,13 @@
       keep('pages', scope, key, was + step); paint(true); if (done) done('more');
       // Before the rows, the focus stays on Show more; on the count when that page was the last and the button hid. The
       // count can be above the window (the reader scrolled down to the button's foot): the focus moves with no scroll.
-      if (before) { if (next.hidden) { count.tabIndex = -1; count.focus({ preventScroll: true }); } return; }
+      if (before) { if (next.hidden) { count.tabIndex = -1; DASH_FOCUS.focusQuiet(count); } return; }
       let row = rowsAbove(box)[was];
       for (let g = row && row.parentElement.closest('details:not([open])'); g; g = g.parentElement && g.parentElement.closest('details:not([open])')) {
         const head = g.querySelector(':scope > summary');
         if (head) row = head;
       }
-      if (row) { if (row.matches('li, tr') && !row.hasAttribute('tabindex')) row.tabIndex = -1; row.focus(); }
+      if (row) { if (row.matches('li, tr') && !row.hasAttribute('tabindex')) row.tabIndex = -1; DASH_FOCUS.focusInto(row); }
     };
     if (!again) {
       [[next, 'more'], [all, 'all']].forEach(([b, kind]) => { b.type = 'button'; b.dataset.act = `list-${kind}`; b.addEventListener('click', () => box.go(kind)); });
@@ -304,7 +324,7 @@
     e.preventDefault();
     const v = to >= n ? 'all' : Math.max(1, to);
     setLength(p, v, `${p.mod.title} shows ${v === 'all' ? `all ${n}` : `${v} of ${n}`} rows`);
-    p.grip.focus();
+    DASH_FOCUS.focusQuiet(p.grip);
   }
   // Called each time the counts can change (each snapshot, a project picked, a layout applied). The page has no tab
   // bar: parts/ct-shell.js wraps this name and draws its destinations and their badges then.
@@ -333,7 +353,7 @@
     drag.addEventListener('keydown', (e) => {
       const by = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[e.key];
       if (!by) return;
-      e.preventDefault(); move(id, by); drag.focus();
+      e.preventDefault(); move(id, by); DASH_FOCUS.focusInto(drag);
     });
     drag.addEventListener('dragstart', (e) => {
       dragging = id; el.classList.add('dragging');
@@ -344,8 +364,8 @@
     heading.id = `panel-${id}-title`;
     const count = h('span', 'panel-count');
     const tools = {
-      up: tool('move move-up', `Move ${title} up`, 'up', () => { move(id, -1); (tools.up.disabled ? tools.down : tools.up).focus(); }),
-      down: tool('move move-down', `Move ${title} down`, 'down', () => { move(id, 1); (tools.down.disabled ? tools.up : tools.down).focus(); }),
+      up: tool('move move-up', `Move ${title} up`, 'up', () => { move(id, -1); DASH_FOCUS.focusInto(tools.up.disabled ? tools.down : tools.up); }),
+      down: tool('move move-down', `Move ${title} down`, 'down', () => { move(id, 1); DASH_FOCUS.focusInto(tools.down.disabled ? tools.up : tools.down); }),
       collapse: tool('collapse', '', 'down', () => toggle('collapsed', id, !lay().collapsed.includes(id))),
       // The panel's width, among the widths it can take; applyLayout() shows the one in the layout.
       size: h('select', 'tool size'),
@@ -397,12 +417,12 @@
         Array.from(body.querySelectorAll('.show-more[data-list]')).filter((b) => !inRow(p, b)).forEach((b) => keep('pages', keptScope(mod), b.dataset.list, undefined));
         p.ctx.redraw();
         const next = body.querySelector('.show-more:not([hidden]) [data-act="list-more"]');
-        if (next) next.focus(); else showAll.focus();
+        if (next) DASH_FOCUS.focusInto(next); else DASH_FOCUS.focusQuiet(showAll);
         return;
       }
       const all = showAll.textContent === 'Show all';
       setLength(p, all ? 'all' : mod.rows, all ? `${title} shows all its rows` : `${title} shows its first ${mod.rows} rows`);
-      showAll.focus();
+      DASH_FOCUS.focusQuiet(showAll);
     });
     grip.addEventListener('keydown', (e) => lengthKey(p, e));
     grip.addEventListener('pointerdown', (e) => lengthDrag(p, e));
@@ -413,8 +433,10 @@
       // (no scroll). Focus opens a lint command's tip, so a tip the reader had closed (Escape) is shut again.
       focusKeeper: () => {
         const open = !!app.tipAt && app.tipAt === doc.activeElement;
-        return (el) => { el.focus({ preventScroll: true }); if (!open) app.closeTip(); };
+        return (el) => { DASH_FOCUS.focusQuiet(el); if (!open) app.closeTip(); };
       },
+      // The Board's two ways to focus (focus.js): focusQuiet for a draw, focusInto for a move the user asked for.
+      focusQuiet: DASH_FOCUS.focusQuiet, focusInto: DASH_FOCUS.focusInto,
       get retry() { return retryText(); }, restartButton: restartHere, faults: panelFaults, get machine() { return machineWord(); }, machineState: () => machineState(), get answerer() { return answerer(); }, details, since, parse, clock, when, stamp, dur, took, cap,money, modelName, findings, survived, loopEnd, judged, reviewChip, verdictSaid, output, issueLink, depRef, list, post, fresh, motion, state: stateBlock, track, trackDetail, trackShell, filedOf, earlierTip, testProgress, fixNow,
       param, params, pickRepo, project, askProject: (r, then) => app.askProject(r, then), now, tag, behind, setTab, restart, goTo, panelHref: (id) => panelHref(id), failure, failureLine, failureShort, splitNotBuilt, twice, undoLine, text: findingText,
       pausedSaid, refusal, depPicked, setText: (...a) => app.setText(...a), marked: (...a) => app.marked(...a), renew: (...a) => app.renew(...a), patch: (...a) => app.patch(...a), patchRow: (...a) => app.patchRow(...a),setAttr: (...a) => app.setAttr(...a), setHidden: (...a) => app.setHidden(...a), toggle: (...a) => app.toggleClass(...a), copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts: (...a) => app.textParts(...a),
@@ -473,8 +495,8 @@
     const open = byId('customize-open'), sheet = byId('customize');
     const show = (on) => { sheet.hidden = !on; open.setAttribute('aria-expanded', String(on)); };
     open.addEventListener('click', () => show(sheet.hidden));
-    byId('customize-close').addEventListener('click', () => { show(false); open.focus(); });
-    doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sheet.hidden) { show(false); open.focus(); } });
+    byId('customize-close').addEventListener('click', () => { show(false); DASH_FOCUS.focusInto(open); });
+    doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sheet.hidden) { show(false); DASH_FOCUS.focusInto(open); } });
   }
   // On a phone the head's buttons (Account, the feed's restart, Customize, User Guide) are one Menu button's list
   // (the old Board's .top-actions): a tap opens it, and a second tap, Esc or a tap outside it closes it. A tap on a button
@@ -486,7 +508,7 @@
     const show = (on) => { box.classList.toggle('open', on); btn.setAttribute('aria-expanded', String(on)); };
     btn.addEventListener('click', () => show(!box.classList.contains('open')));
     doc.addEventListener('click', (e) => { if (box.classList.contains('open') && !box.contains(e.target)) show(false); });
-    doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && box.classList.contains('open')) { show(false); btn.focus(); } });
+    doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && box.classList.contains('open')) { show(false); DASH_FOCUS.focusInto(btn); } });
   }
   // The page's keys, one handler: 1 to 5 open the first five tabs in order, n goes to Needs you, / to the Board filter
   // and ? shows the list of keys (#keys; Esc or Close hides it and gives the focus back to where it was). A key typed in
@@ -498,8 +520,8 @@
     const show = (on) => {
       if (on) back = doc.activeElement;
       sheet.hidden = !on;
-      if (on) close.focus();
-      else if (back && back.isConnected && back !== doc.body) back.focus();
+      if (on) DASH_FOCUS.focusInto(close);
+      else if (back && back.isConnected && back !== doc.body) DASH_FOCUS.focusInto(back);
     };
     close.addEventListener('click', () => show(false));
     doc.addEventListener('keydown', (e) => {
@@ -513,7 +535,7 @@
       else if (e.key === '/') {
         goTo('board');  // a collapsed Board is opened, as its filter is in the body the collapse hides
         const f = panels.has('board') && panels.get('board').el.querySelector('[data-filter="text"]');
-        if (f) f.focus();
+        DASH_FOCUS.focusInto(f);
       } else if (e.key === '?') show(sheet.hidden);
       else return;
       e.preventDefault();
@@ -558,7 +580,8 @@
   // (its default length: how many rows it shows, or 'all'), rowSelector (what one of its rows is; default '.rows > li'),
   // rowsOnly (true: with none of its rows it has no rows, and is not measured by the blocks of its body: rowsOf()),
   // render, empty, error, isEmpty, and optionally count, tick, same and attention(data) (how many things on it need
-  // the owner: the count on its tab), and projects (true: it lists rows of every project, each naming its repo, so
+  // the owner: the count on its tab), and folded(data, ctx) (called in place of render while it is collapsed: defer()
+  // in parts/app-feed.js; it draws nothing in its own body), and projects (true: it lists rows of every project, each naming its repo, so
   // the machine head's filter and sort apply to its part: shownData; 'each': it lists a row of each project itself,
   // which no filter cuts; with neither, it holds one project at a time: holdsOne), and declinedOf (the address parameter that cuts
   // it to the declined findings of one card: a review's declined count opens it there, judged()), and phoneFolded
@@ -576,6 +599,9 @@
     if (!mod || typeof mod.id !== 'string' || typeof mod.title !== 'string' || !need.every((k) => typeof mod[k] === 'function')) throw new Error('a panel needs id, title, render, empty, error and isEmpty');
     const helpOk = (x) => Array.isArray(x) && x.length === 3 && typeof x[0] === 'string' && x[0] !== '' && ['afterend', 'beforeend'].includes(x[1]) && typeof x[2] === 'string' && x[2] !== '';
     if (mod.help !== undefined && !(Array.isArray(mod.help) && mod.help.every(helpOk))) throw new Error(`panel ${mod.id}: help is a list of [selector, 'afterend' or 'beforeend', text]`);
+    // reads: the other parts the panel shows a fact of (the Rules panel's Card Spine row, of the Tests part): a change
+    // of one draws the panel again, as its own part does, and its tab asks for them too (readsOf, parts/app-layout.js).
+    if (mod.reads !== undefined && !(Array.isArray(mod.reads) && mod.reads.every((x) => typeof x === 'string' && x !== ''))) throw new Error(`panel ${mod.id}: reads is a list of part names`);
     modules.set(mod.id, Object.assign({}, mod, {
       part: typeof mod.part === 'string' && mod.part ? mod.part : mod.id,
       size: SIZES.includes(mod.size) ? mod.size : 'small',
@@ -736,6 +762,6 @@
     sending(by) { ctlOut += by; },
     get out() { return ctlOut > 0; },
   };
-  window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, heightOnlyWatch, get overlay() { return overlay; },
+  window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, heightOnlyWatch, median, ruleChip, partData: (id) => app.partData(id), get overlay() { return overlay; },
     get tab() { return tab; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());

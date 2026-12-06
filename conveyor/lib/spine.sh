@@ -30,15 +30,34 @@ spineareas() {
 }
 # Of the `<glob><tab><rule file>` lines on stdin (spineareas()), the globs whose rule file, read from main's checkout as
 # cardrules() reads it, has a line that is exactly `Core: yes` among its first 10 lines, one a line. A glob whose rule
-# file is missing or no plain file is not core. Starts no program, so names() can run it each turn.
-spinemarks() {
+# file is missing or no plain file is not core. Starts no program, so names() can run it each turn. With `file`, each
+# line is `<glob>  <rule file>`, as `tests spine core` (spinecoreshow()) prints it.
+spinemarks() { # [file]
   local g f l ls
   while IFS=$'\t' read -r g f; do
     [ -n "$f" ] && [ -f "$MAIN/$f" ] && mapfile -n 10 -t ls 2>/dev/null < "$MAIN/$f" || continue
-    for l in "${ls[@]}"; do [ "$l" != 'Core: yes' ] || { printf '%s\n' "$g"; break; }; done
+    for l in "${ls[@]}"; do
+      [ "$l" != 'Core: yes' ] || { if [ "${1:-}" = file ]; then printf '%s  %s\n' "$g" "$f"; else printf '%s\n' "$g"; fi; break; }
+    done
   done
   return 0
 }
+# `conveyor.sh tests spine core` (commands/tests.sh): the core paths, as spinetext() gives them to the cards. Each path
+# of pipelineFiles as `<path>  pipelineFiles`, then each glob of areas whose rule file has the mark as
+# `<glob>  <rule file>` (spinemarks()), in the pack's order; SPINENOPATH alone when there is none. With or without a
+# Spine. Fails when the pack cannot be read or pipelineFiles is not a list of strings.
+spinecoreshow() {
+  local pf a o
+  packget pipelineFiles pf || return 1
+  o=$(jq -r 'if . == null then empty elif type == "array" and all(.[]; type == "string") then .[] + "  pipelineFiles"
+    else error("pipelineFiles is not a list of paths") end' <<<"${pf:-null}") || return 1
+  a=$(spineareas) || return 1
+  [ -z "$a" ] || a=$(spinemarks file <<<"$a")
+  o=$(printf '%s\n%s' "$o" "$a" | sed '/^$/d')
+  printf '%s\n' "${o:-$SPINENOPATH}"
+}
+# The one line spinecoreshow() prints when no path is core.
+SPINENOPATH='No core path: pipelineFiles is empty, and no area rule file has the line Core: yes'
 # The core globs of the pack's areas (spinemarks() of spineareas()). Fails when the pack cannot be read.
 spinecore() {
   local a
@@ -103,11 +122,13 @@ spineshow() { # <spine json> <testskip> <pipelineFiles json>
 # for each file of the list that git does not track in main's checkout, as each card's Test step stops at it
 # (spinelist(), lib/cardlist.sh); a `warning:` line when the rule Skip the Test step is on, as no card runs the Spine
 # then; a `warning:` line when pipelineFiles is unset or [], as the rules for fewer tests are then off (spinetext());
-# and a `note:` line of SPINESLOW when its total is over 120 s. Fails when it prints a `missing:` line.
+# a `note:` line of SPINESLOW when its total is over 120 s; one `note:` line when the pack's areas map a glob and
+# no area rule file is marked core (spinemarks()); and the Release-Tier line when the last whole-suite run is old or
+# missing (releasedoctor()). Fails when it prints a `missing:` line.
 # With no Spine, after setup's answer later (the file SPINELATER of the state folder), one `note:` line that points
 # to `tests spine`, and the file goes, so the next doctor run says it no more.
 spinedoctor() {
-  local sj pf f s o rc=0
+  local sj pf f s o a rc=0
   packget test.cardSpine sj pipelineFiles pf || return 1
   if ! jq -e 'arrays | length > 0' <<<"${sj:-null}" >/dev/null 2>&1; then
     [ ! -e "${STATE%/*}/$SPINELATER" ] || { echo "note: No Card Spine is set: see tests spine"; rm -f "${STATE%/*}/$SPINELATER"; }
@@ -125,7 +146,33 @@ spinedoctor() {
   ! grep -qxF "$SPINENOCORE" <<<"$o" \
     || echo "warning: $SPINENOCORE; fix: name your core paths in pipelineFiles in .conveyor/project.json, or empty test.cardSpine"
   grep -F "${SPINESLOW%%<n>*}" <<<"$o" | sed 's/^/note: /'
+  a=$(spineareas) || return 1
+  [ -z "$a" ] || [ -n "$(spinemarks <<<"$a")" ] \
+    || echo "note: No area rule file is marked core (Core: yes): only pipelineFiles are core paths"
+  releasedoctor "$sj"
   return $rc
+}
+# The days after which the last whole-suite run is old: doctor's Release-Tier line (releasedoctor()) and the Tests
+# page's (the snapshot's tests.releaseTier.staleDays, releasetier() in pylib/snapshot/tests.py) read this one number.
+RELEASESTALE=14
+# doctor's Release-Tier line, for a project with a Spine (<spine json>, from spinedoctor()): the count of main's test
+# files (testtracked(), lib/issues.sh, as the snapshot's tests.releaseTier counts them) that the Spine does not name,
+# and the date of the last whole-suite run (SPTIMED's suitetimed, lib/testfiles.sh: the newest line of $SUITERUNS with
+# a number in wall; a run by hand, a stopped run or one that reused cached passes has none), when that run is over
+# RELEASESTALE days old or there is none; else nothing. The date says when every file last ran together, not when
+# each file last ran: a card that changes a file, Push landed with its check, a run of chosen files by hand or a
+# cached run can run some of them since. Its fix is a step that makes a whole run: full-test --no-cache, after setting
+# test.full when the pack names none (fulltest(), lib/fulltest.sh, runs nothing then). Starts no run.
+releasedoctor() { # <spine json>
+  local n w f fix='run every file of the suite (conveyor.sh full-test --no-cache: with test.cache set, a run that reuses cached passes is not a whole run)'
+  n=$(testtracked 2>/dev/null | grep -cvxF -f <(jq -r '.[]' <<<"$1")) || n=0
+  packget test.full f 2>/dev/null || f=''
+  [ -n "$f" ] || fix="set test.full in .conveyor/project.json to the command that runs every test file, then $fix"
+  w=$({ cat "$SUITERUNS" 2>/dev/null || :; } | jq -rRn --argjson d "$RELEASESTALE" --arg now "$(clock)" "$SPTIMED"'
+    [inputs | fromjson? | objects] | suitetimed | .time | strings // ""
+    | if . != "" and ($now | fromdate) - (fromdate? // 0) <= $d * 86400 then empty
+      elif . == "" then "no whole run on record" else "last whole run \(.[0:10])" end') || w=''
+  [ -z "$w" ] || echo "warning: Release Tier: $n file$([ "$n" = 1 ] || echo s), $w; fix: $fix"
 }
 # The file of the state folder that setup's answer later to its Spine question writes, and that spinedoctor() reads
 # and takes away.

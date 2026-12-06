@@ -165,7 +165,7 @@
     const had = body.contains(document.activeElement) ? document.activeElement.id : '';
     body.replaceChildren(...content());
     const back = had ? byId(had) : null;
-    if (back) back.focus({ preventScroll: true });
+    DASH_FOCUS.focusQuiet(back);
   }
   function content() {
     if (st.err) return [say(h('p', 'warn-note'), `The account could not be read: ${st.err}`)];
@@ -263,7 +263,7 @@
       draw();
       // Not drawn while the dialog, opened again, waits for /me.
       const f = byId('acc-mfa-code');
-      if (f) f.focus();
+      DASH_FOCUS.focusInto(f);
     });
   }
   // Step 1: the QR of the new secret (GET /me/qr, an image of this host) and the secret as text; one code from the app
@@ -285,13 +285,13 @@
   }
   function mfaOn(code) {
     const v = code.value.replace(/\s+/g, '');
-    if (!/^\d{6}$/.test(v)) { OV.toast('Enter the 6-digit code from your app.', 'bad'); code.focus(); return; }
+    if (!/^\d{6}$/.test(v)) { OV.toast('Enter the 6-digit code from your app.', 'bad'); DASH_FOCUS.focusInto(code); return; }
     const mine = sentAs();
     send('me', { action: 'mfa-on', code: v }).then((r) => {
       if (!mine()) return;
       if (!r.ok || !r.data || !Array.isArray(r.data.recovery)) {
         OV.toast(`Authenticator codes not turned on: ${r.text || 'no recovery codes came back'}`, 'bad');
-        code.value = ''; code.focus();
+        code.value = ''; DASH_FOCUS.focusInto(code);
         return;
       }
       st.wiz = { el: codesStep(r.data.recovery.map(String)) };
@@ -377,7 +377,7 @@
   }
   function addUser(name, role) {
     const who = name.value.trim();
-    if (!nameOk(who)) { OV.toast('A user name has 1 to 40 characters: letters, digits, ., _ or -.', 'bad'); name.focus(); return; }
+    if (!nameOk(who)) { OV.toast('A user name has 1 to 40 characters: letters, digits, ., _ or -.', 'bad'); DASH_FOCUS.focusInto(name); return; }
     act({ action: 'add', user: who, role: role.value }, linkMade(who));
   }
   const linkMade = (who) => (d) => {

@@ -212,7 +212,8 @@
     // busy overlay (parts/ct-overlays.js), and a closing by another overlay ends no preview (the answer ends it).
     const busy = Boolean(S.answers && S.answers.what === 'Optimize' && S.answers.pending);
     if (a && modal.ask === a && modal.hidden) { modal.ask = null; if (!busy) { S.ask = null; say('Closed. Nothing was filed.'); } return; }
-    if (!a) { modal.ask = null; if (OV.shows(modal)) OV.close(true); return; }
+    // A close here is part of a draw (a snapshot that cleared the selection): the page must not scroll to the opener.
+    if (!a) { modal.ask = null; if (OV.shows(modal)) OV.close(true, true); return; }
     if (modal.ask !== a) {
       const h = S.ctx.h, head = h('header', 'sheet-head'), body = h('div', 'sheet-body'), close = button('Close', 'btn-quiet', 'bulk-close', 'Close: file nothing', null);
       close.dataset.closeOverlay = '';
@@ -246,7 +247,7 @@
         a.items = a.items.filter((x) => x !== it);
         const now = manyPreview();
         el.replaceWith(now);
-        now.querySelector('[data-act="many-title"], [data-act="bulk-cancel"]').focus();
+        S.ctx.focusInto(now.querySelector('[data-act="many-title"], [data-act="bulk-cancel"]'));
         say(`The issue about ${it.file} is removed. ${a.items.length} ready to file.`);
       });
       item.append(h('p', 'board-label', it.file), rm,
@@ -266,7 +267,7 @@
         const why = `Left out, as the newest figures run it only with the whole suite: ${runners.map((it) => it.file).join(', ')}. Nothing was filed. Check the preview, then file it.`;
         const again = manyPreview();
         el.replaceWith(again);
-        again.querySelector('[data-act="many-title"], [data-act="bulk-cancel"]').focus();
+        S.ctx.focusInto(again.querySelector('[data-act="many-title"], [data-act="bulk-cancel"]'));
         S.answers = { what: 'Optimize', lines: [], left: [], note: why }; draw(); say(why); return;
       }
       const bad = a.items.find((it) => !it.title.trim() || /[\r\n]/.test(it.title.trim()) || !it.body.trim());

@@ -110,7 +110,8 @@
     "conveyor/tests/snapshot.test.sh",
     "conveyor/tests/splitrevive.test.sh",
     "conveyor/tests/testowners.test.sh",
-    "conveyor/tools/reporters/conveyor_pytest_worker.test.py"
+    "conveyor/tools/reporters/conveyor_pytest_worker.test.py",
+    "conveyor/tests/corestate.test.sh"
   ],
   "test": {
     "command": "bash .conveyor/test-full.sh",
@@ -154,7 +155,11 @@
       "conveyor/tests/snapshot.test.sh",
       "conveyor/tests/splitrevive.test.sh",
       "conveyor/tests/testowners.test.sh",
-      "conveyor/tools/reporters/conveyor_pytest_worker.test.py"
+      "conveyor/tools/reporters/conveyor_pytest_worker.test.py",
+      "conveyor/tests/corestate.test.sh"
+    ],
+    "spinePipelineFiles": [
+      "conveyor/tests/corestate.test.sh"
     ]
   },
   "linkFromMain": [

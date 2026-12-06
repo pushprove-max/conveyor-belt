@@ -226,7 +226,7 @@
     S.json = null;
     draw();
     const b = S.el.querySelector(`.insp-tabs [data-tab="${tab}"]`);
-    if (b) b.focus();
+    S.ctx.focusQuiet(b);
   }
   // The arrow keys, Home and End move between the tabs, as a tab list's keys do.
   function onTabKey(e) {
@@ -268,7 +268,7 @@
       b.setAttribute('aria-selected', String(k === S.tab));
     });
     // The Inspector's first focus when it opens (open: OV.dialog), so the keyboard stays in the Inspector.
-    if (hadTop && !card.contains(document.activeElement)) { const sel = tabs.querySelector('[aria-selected="true"]'); if (sel) sel.focus({ preventScroll: true }); }
+    if (hadTop && !card.contains(document.activeElement)) { const sel = tabs.querySelector('[aria-selected="true"]'); ctx.focusQuiet(sel); }
     const panel = el.querySelector('.insp-body');
     // Reviews keeps each review's block (its folds, Reviewed lines among them, stay open): drawReviews.
     if (S.tab === 'reviews') drawReviews(ctx, c, panel);

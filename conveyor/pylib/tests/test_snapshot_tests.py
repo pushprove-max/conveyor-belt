@@ -276,12 +276,18 @@ class Same(unittest.TestCase):
 class HandRuns(unittest.TestCase):
     """One build on a state folder whose suiteruns.jsonl has a whole-suite run, then two newer lines with wall null: a
     line written by hand in the shape the Foreman wrote (how full, with a note), then a run of chosen files by hand
-    (how hand) of t/b.test.mjs alone, with its result and no times (a results file may give none)."""
+    (how hand) of t/b.test.mjs alone, with its result and no times (a results file may give none). The pack has a Card
+    Spine of t/a.test.sh, and the build is given the fact releasestale."""
 
     @classmethod
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as d:
             main, st = fixture(d, False)
+            pk = os.path.join(main, ".conveyor", "project.json")
+            with open(pk, encoding="utf-8") as fh:
+                pack = json.load(fh)
+            pack["test"]["cardSpine"] = ["t/a.test.sh"]
+            write(pk, json.dumps(pack))
             write(os.path.join(st, "suiteruns.jsonl"), jl(
                 {"time": "2026-11-09T00:00:00Z", "how": "full", "wall": 40, "files": {"t/a.test.sh": {"cpu": 2.0, "sec": 3, "result": "ok"}}},
                 {"time": "2026-11-09T06:00:00Z", "how": "full", "wall": None, "note": "written by hand",
@@ -289,7 +295,7 @@ class HandRuns(unittest.TestCase):
                 {"time": "2026-11-10T00:00:00Z", "how": "hand", "wall": None, "files": {"t/b.test.mjs": {"result": "ok", "sec": None, "cpu": None}}}))
             out, err = io.StringIO(), io.StringIO()
             with mock.patch.object(procs, "ncpu", lambda: 16), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                rc = assemble.run(st, snapfix.snapargs(main, d, LIMITS))
+                rc = assemble.run(st, [*snapfix.snapargs(main, d, LIMITS), "releasestale=14"])
             assert rc == 0, err.getvalue()[-2000:]
             cls.t = jqv.loads(out.getvalue())["tests"]
 
@@ -297,6 +303,13 @@ class HandRuns(unittest.TestCase):
         """Bug caught: the Tests part's suite (the last whole-suite run) was the newest line of suiteruns.jsonl, also a
         line with wall null (a run of chosen files, a line written by hand), in place of the whole-suite run."""
         self.assertEqual(enc(self.t["suite"]), enc({"time": "2026-11-09T00:00:00Z", "cpu": 2}))
+
+    def test_release_tier_counts_files_outside_the_spine(self):
+        """Bug caught: with a Card Spine, the Tests part has no releaseTier, counts the Spine's file among the
+        Release Tier's (main tracks six *.test.* files, one of them in the Spine), or dates the last whole run by a
+        newer run by hand or a line with wall null, so a Release Tier that no whole run reached looks fresh. With no
+        Spine the part has no releaseTier: test_fields compares the whole part to the shell's, which has none."""
+        self.assertEqual(self.t.get("releaseTier"), {"files": 5, "lastWhole": "2026-11-09T00:00:00Z", "staleDays": 14})
 
     def test_hand_run_counts_as_run_with_its_result(self):
         """Bug caught: a file whose only run is a run by hand shows as never run, with no result, or as a whole-suite

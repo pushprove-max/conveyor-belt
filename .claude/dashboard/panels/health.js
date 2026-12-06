@@ -603,7 +603,7 @@ function pluginPreview(n, k, ctx) {
     field('Title', p.title), field('Body', p.body));
   if (p.error) box.append(h('p', 'warn-note', p.error));
   box.append(send, stop);
-  if (on) window.queueMicrotask(() => { if (on.isConnected) { on.focus({ preventScroll: true }); on.setSelectionRange(...caret); } });
+  if (on) window.queueMicrotask(() => { if (on.isConnected) { ctx.focusQuiet(on); on.setSelectionRange(...caret); } });
   return box;
 }
 function pluginPane(bugs, ctx) {

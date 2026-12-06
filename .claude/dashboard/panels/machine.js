@@ -138,7 +138,7 @@
     // Drawn in place (#1940): each project's section and each Foreman's row (by its projects) stays the node it is,
     // with its new text; a button drawn otherwise comes anew, with the focus it had.
     ctx.patch(el, out);
-    if (held) { const again = el.querySelector(`.project[data-project="${String(held[0]).replace(/["\\]/g, '\\$&')}"] [data-act="${held[1]}"]`); if (again) again.focus({ preventScroll: true }); }
+    if (held) { const again = el.querySelector(`.project[data-project="${String(held[0]).replace(/["\\]/g, '\\$&')}"] [data-act="${held[1]}"]`); ctx.focusQuiet(again); }
   }
 
   window.DASH_APP.panel({
@@ -289,7 +289,7 @@
     ctx.textParts(el);  // the build machine's answer in the note: a `name` in it as a code span
     if (held) {
       const one = held[1] === undefined ? '' : `[data-project="${String(held[1]).replace(/["\\]/g, '\\$&')}"]`;
-      const back = el.querySelector(`[data-act="${held[0]}"]${one}`); if (back) back.focus({ preventScroll: true });
+      const back = el.querySelector(`[data-act="${held[0]}"]${one}`); ctx.focusQuiet(back);
     }
   }
 

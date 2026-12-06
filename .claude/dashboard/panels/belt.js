@@ -301,7 +301,7 @@
       // On v2, the List | Stages toggle follows (viewToggle): the list or the Stages board shows (parts/belt-inspect.js).
       const toggle = ct ? viewToggle(ctx) : null;
       ctx.headActs(...(fu ? [ctx.chip(`${fu} ${fu === 1 ? 'follow-up' : 'follow-ups'}`, 'info')] : []), ...(toggle ? [toggle] : []));
-      if (toggled && toggle) toggle.querySelector(`[data-belt-view="${was.dataset.beltView}"]`).focus({ preventScroll: true });
+      if (toggled && toggle) ctx.focusQuiet(toggle.querySelector(`[data-belt-view="${was.dataset.beltView}"]`));
       if (!el.firstChild) el.append(h('ul', 'rows belt'), h('div', 'belt-stages'), ctx.state('empty', 'The belt is empty', 'Conveyor builds no card now.'));
       const board = el.querySelector(':scope > .belt-stages'), idle = board.nextElementSibling;
       el.firstChild.hidden = ct && view === 'stages';

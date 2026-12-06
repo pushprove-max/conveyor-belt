@@ -66,7 +66,7 @@
   // The noise as a share of n tasks, in whole points: rounded up where a gap of it "shows" (rounded down, a gap of it
   // can be under the noise: 6% of 500 is 30 tasks, under 32), rounded down where arms "closer than" it share a tier.
   const noisePct = (n, down) => `${(down ? Math.floor : Math.ceil)(noised(n) * 100 / n)}%`;
-  const median = (xs) => { const s = xs.slice().sort((a, b) => a - b); return s.length ? (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2 : null; };
+  const median = window.DASH_APP.median;
   const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
   // f of each cell, or null (not kept) when one cell has not kept it.
   function kept(cells, f) { const v = cells.map(f); return v.some((x) => x === null || x === undefined) ? null : v; }
@@ -594,7 +594,7 @@
     B.keep = null;
     if (keep) {
       const k = Array.from(el.querySelectorAll('[data-act]')).find((x) => x.dataset.act === keep);
-      if (k && !k.disabled) k.focus({ preventScroll: true });
+      if (k && !k.disabled) B.ctx.focusQuiet(k);
       else if (B.busy) B.keep = keep;
     }
   }

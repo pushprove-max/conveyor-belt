@@ -71,6 +71,11 @@ class Users(unittest.TestCase):
     def status(self, jar, path='/index.html'):
         return dh.get(path, jar).status
 
+    def test_login_page_loads_the_focus_helpers_with_no_login(self):
+        # Bug: login.html loads focus.js (the Board's focus helpers) before login.js; behind the login, the login
+        # page's script stops at its first focus call. The login page's files load with no login; the Board does not.
+        self.assertEqual([self.status(None, p) for p in ('/focus.js', '/login.js', '/index.html')], [200, 200, 302])
+
     def test_users_list_the_live_setup_link(self):
         # Bug: no way for the Board to tell a used setup link from a new one: a user who set a password with it and
         # was reset again by another admin waits for a link again, and the Board offered the used one, which /setup

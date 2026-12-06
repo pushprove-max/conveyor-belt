@@ -565,6 +565,9 @@ Use `conveyor.sh tests spine` to see and change the list:
 
 - `conveyor.sh tests spine` shows the list, the median run time of each file, the total time and whether cards run
   the Spine.
+- `conveyor.sh tests spine core` shows the core paths (below). Each path in `pipelineFiles` shows with the word
+  `pipelineFiles` beside it. Each glob in `areas` whose rule file has the line `Core: yes` shows with that rule file
+  beside it.
 - `conveyor.sh tests spine add <test file>...` adds files to the list and to `pipelineFiles`. It refuses a path that
   git does not track, a file that is not yet in a commit of the default branch, or a file that is not a test file by
   your test patterns, and changes nothing.
@@ -572,6 +575,8 @@ Use `conveyor.sh tests spine` to see and change the list:
   takes out all of them. Each file also leaves `pipelineFiles` when `add` put it there. An entry that was in
   `pipelineFiles` before `add`, and each folder, stays. The setting `test.spinePipelineFiles` lists the entries that
   `add` put there. Only the command writes it.
+- `conveyor.sh tests spine add <test file>... remove <test file>...` adds and removes in one change. When it refuses
+  a file of either list, it changes nothing.
 - After each change, the command asks whether to commit the pack, as `conveyor.sh setup pack-commit` does. Add
   `--commit yes` or `--commit no` to give the answer at once.
 
@@ -579,6 +584,17 @@ The setting is a list of paths from the repository root, one string for each tes
 `.conveyor/project.json`, but then you must also put each file in `pipelineFiles` and commit the file.
 `conveyor.sh doctor` names each file of the list that git does not track, and says when the rule Skip the Test step
 is on.
+
+A Release-Tier file runs in a card that changes it, at Push landed, in a run of chosen files by hand, in the nightly
+run when `rules.nightly` is on, at Run full test suite and at a release. So while the setting lists a file, Conveyor
+tells you when your Release Tier has gone long without a whole run. When the last whole-suite run is more than 14
+days old, or there is none, `conveyor.sh doctor` prints a line such as "Release Tier: 40 files, last whole run
+2026-11-16". The Tests page on the Board shows the same line at its top at all times, as a warning when the run is
+that old. The date is the last time that every file ran in one run. Some files can have run since then: the
+Tests page shows the last run of each file. A run of chosen files by hand is not a whole run. When `test.cache` is
+set, a run that uses passes from the cache is not a whole run either. When `test.full` is set,
+`conveyor.sh full-test --no-cache` runs every file and makes a new whole run. With no `test.full`, `full-test` runs
+nothing, so the line of `conveyor.sh doctor` tells you to set `test.full` first. Neither notice starts a run.
 
 When the setting lists a file, the Test step of each card runs these files and no others:
 
@@ -609,7 +625,11 @@ behaviour, as with no Spine. A card that starts after you change the rule follow
 `pipelineFiles`, a file under one, or a path that a glob in `areas` maps to an area rule file with the line
 `Core: yes`. The line must be one of the first 10 lines of the file, with no other text on it. An area rule file
 without the line is not core, whatever its words say. A project with no `areas` has only `pipelineFiles` as its core.
-The card rules and the review list the core globs. This holds also when the issue does not name the path.
+When the project has a Spine and `areas`, and no area rule file has the line, `conveyor doctor` shows the line "No
+area rule file is marked core (Core: yes): only pipelineFiles are core paths" one time.
+The card rules and the review list the core globs. This holds also when the issue does not name the path. To make an
+area core, put the line `Core: yes` in the first 10 lines of its rule file. To see which paths are core, run
+`conveyor.sh tests spine core`.
 
 - A card that is not a bug and changes no core path does not need a new test. The review does not report a missing
   test on it.

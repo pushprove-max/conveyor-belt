@@ -709,7 +709,7 @@
       const list = row.parentNode;
       row.replaceWith(fresh);
       markNotes(list, ctx);
-      field.focus({ preventScroll: true });
+      ctx.focusQuiet(field);
       if (at !== null) field.setSelectionRange(at, at);
     });
     // A press that runs the suite waits for its mode (modeAsk): each run button, as Draft notes runs the suite once the

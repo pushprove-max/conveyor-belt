@@ -48,8 +48,8 @@ AUDIT = os.path.join(os.path.dirname(AUTH), 'dashboard-audit.jsonl')
 # The only routes a caller without a login may use (the login, and the setup link's page), and POST /logout, which
 # ends only the login its own cookies name. Every other method and path is behind authed().
 PUBLIC = frozenset({(m, p) for p in ('/login', '/setup') for m in ('GET', 'HEAD', 'POST')})
-# The served files the login page loads before there is a login: its own stylesheet and script, and the Board's icon.
-LOGIN_FILES = frozenset({'/login.css', '/icon.svg', '/login.js'})
+# The served files the login page loads before there is a login: its own CSS and script, focus.js and the icon.
+LOGIN_FILES = frozenset({'/login.css', '/icon.svg', '/login.js', '/focus.js'})
 MFA_KEY = os.path.join(os.path.dirname(AUTH), 'dashboard-mfa.key')
 MFA_ISSUER = 'Conveyor'
 MFA_TTL = 300  # seconds a login whose password passed waits for its code
@@ -137,7 +137,7 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 # such as an Optimize issue, "Optimize the test file <file>"); testaction judge, explain or run and test-issue also take a list of
 # files (test-issue: a file, title and body each), one action or issue a file, and answer JSON {results: [{file, id} or
 # {file, refused}]}, one a file in the list's order; suite-plan, suite-plan-apply and suite-plan-file (the suite plan,
-# an admin's alone: suite_plan_ok(), below), pattern-scan, pattern-scan-file and pattern-scan-dismiss (the Commit Pattern Scan, an admin's alone: dashboard_server_patterns.py),
+# an admin's alone: suite_plan_ok(), below), pattern-scan, pattern-scan-file and pattern-scan-dismiss (the Commit Pattern Scan, an admin's alone: dashboard_server_patterns.py), spine (the Rules tab's Card Spine: `conveyor.sh tests spine add|remove`, dashboard_server_spine.py),
 # with its arguments as strings, each checked here before any command is built from it. Every action carries repo:
 # the record of conveyor/host.json it is for (the Board and the Rules tab steer every record on the host, and Needs you
 # lists every record's cards); the command then runs on that record's checkout, so an issue number is never read as
