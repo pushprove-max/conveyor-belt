@@ -9,6 +9,8 @@
 {"outside": "conveyor/pylib/tests/"}
 {"outside": "conveyor/bench/swe_harness.test.py"}
 {"outside": "conveyor/tools/suiteaudit.test.py"}
+{"outside": "conveyor/tools/healsproof.test.py"}
+{"outside": "conveyor/tools/healsproof.test.mjs"}
 {"outside": "conveyor/tools/reporters/conveyor_node_worker.test.mjs"}
 {"outside": "conveyor/tools/reporters/conveyor_pytest_worker.test.py"}
 {"area": "core", "tests": "all"}
@@ -2366,6 +2368,10 @@
 {"area": "heals", "file": "conveyor/lib/healslist.sh"}
 {"area": "heals", "file": "conveyor/lib/healspos.sh"}
 {"area": "heals", "file": "conveyor/lib/healscheck.sh"}
+{"area": "healsproof", "file": "conveyor/lib/healsproof.sh"}
+{"area": "healsproof", "file": "conveyor/tools/healsproof.mjs"}
+{"area": "healsproof", "file": "conveyor/tools/healsproof.py"}
+{"area": "healsproof", "test": "healsproof.test.sh"}
 {"area": "heals", "test": "healscheck.test.sh"}
 {"area": "helper-heals", "test": "healscheck.test.sh"}
 {"area": "areas", "file": "conveyor/lib/areas.sh"}
