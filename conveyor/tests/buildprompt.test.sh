@@ -67,6 +67,9 @@ bplean() { # <name> [teststep]
   # Bug it catches too: a lean session kept the six tools Read, Grep and Glob too in place of Bash, Edit and Write.
   grep -qF -- ' --tools Bash,Edit,Write ' "$T/$CASE/$1.args" && grep -qF -- "--disallowedTools $nt " "$T/$CASE/$1.args" \
     && ! grep -qiE -- '--mcp-config|serena|--resume' "$T/$CASE/$1.args" || fail "the $1 session was not launched lean, with no Serena: $(cat "$T/$CASE/$1.args")"
+  # Bug it catches too: a lean session started without the card's settings file (its guard hooks): the settings
+  # cmp in t_buildpromptlean reads the file cardsettings() made, not the claude call.
+  grep -qF -- ' --settings WT.settings ' "$T/$CASE/$1.args" || fail "the $1 session was not given the card settings file WT.settings: $(cat "$T/$CASE/$1.args")"
   # Bug it catches too: a lean session kept Claude Code's own system prompt in place of lean-system.md's.
   [[ "$(cat "$T/$CASE/$1.args")" == *" --system-prompt $(cat "$SRC/rules/lean-system.md") "* ]] || fail "the $1 session did not get lean-system.md as its system prompt: $(cat "$T/$CASE/$1.args")"
   ! grep -xF -f "$T/$CASE/coreonly" "$T/$CASE/$1.brief" > "$T/$CASE/$1.core" || fail "the $1 prompt holds lines of card-core.md: $(head -n 3 "$T/$CASE/$1.core")"
