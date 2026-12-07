@@ -41,8 +41,10 @@ exit $rc'
 
 # pmsetup: the engine's fixture (setup) with the external project on main: t/a.test.sh (case reads, which reads
 # src/a.txt) and t/b.test.sh (cases steady and flips), both linked to src/a.txt, and its runner (PMRUN) as the pack's
-# test.fileCommand and test.full.
+# test.fileCommand and test.full. Without the file a card's Test step gives this case file (CONVEYOR_TEST_FILE): PMRUN
+# took it as the one file of each full run, which then ran no case (t_pmcache, t_pmflaky failed only in a Test step).
 pmsetup() {
+  unset CONVEYOR_TEST_FILE
   setup '[]'
   mkdir -p "$R/t" "$R/src" && printf '# reads: src/a.txt\nt_reads() { read -r x < src/a.txt; }\n' > "$R/t/a.test.sh" \
     && printf 't_steady() { :; }\nt_flips() { :; }\n' > "$R/t/b.test.sh" && echo one > "$R/src/a.txt" \
