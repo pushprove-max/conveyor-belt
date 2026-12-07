@@ -302,10 +302,13 @@
   }
   const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
   // Whether Board record d has something to push or check: landed commits origin lacks, a push in progress (or stale),
-  // a full test run under way or red, an open Landing PR, or a check run of its own.
+  // a full test run under way or red, a release's suite under way or red as the FULL TEST SUITE line shows it
+  // (releaseRunning, newestRun), an open Landing PR, or a check run of its own.
   function pushBusy(d) {
-    const f = isObj(d.fullTest) ? d.fullTest : null;
+    const f = isObj(d.fullTest) ? d.fullTest : null, rel = isObj(d.releaseRun) && d.releaseRun.kind === 'release' ? d.releaseRun : null;
+    const relRed = () => { const { run } = newestRun(f, rel); return !!run && run.kind === 'release' && run.state === 'failed'; };
     return (Array.isArray(d.unpushed) && d.unpushed.length > 0) || isObj(d.pushing) || !!(f && (isObj(f.running) || (isObj(f.last) && f.last.state === 'failed')))
+      || !!(rel && rel.ended === null && rel.state === 'running') || relRed()
       || (isObj(d.landingPr) && Number.isInteger(d.landingPr.number)) || (Array.isArray(d.checkRuns) && d.checkRuns.some((x) => isObj(x) && x.repo === d.repo));
   }
   // The Board records Push & Checks draws controls for (the mockup's: each project in scope with something to push or
@@ -459,14 +462,21 @@
   // release's record rel when its suite started (since; a record with none, its ended) after the action's run (f.last)
   // ended, else null. Its start, not its end: a release that took release-prep's pass keeps that run's since but ends
   // at the cut. A line with no red (an engine from before it) takes rel's files.failed when rel is that run. last:
-  // f.last when it is the action's record of run (same start and commit: a Push landed that reused the pass has none),
-  // or of no run; else null.
+  // f.last when it is the action's record of run (same start and commit: a Push landed that reused the pass has none;
+  // a record with no started key, from the engine before it, when it ended on run's commit within run's span), or of
+  // no run; else null.
   function newestRun(f, rel) {
     const last = isObj(f) && isObj(f.last) ? f.last : null, runs = isObj(f) && Array.isArray(f.runs) ? f.runs.filter(isObj) : [];
     if (!runs.length) return releaseLine(rel, last);
-    const r = runs[0], own = r.kind === 'full test' && last && last.kind === 'run' && typeof r.started === 'string' && last.started === r.started && last.sha === r.sha;
+    const r = runs[0], own = r.kind === 'full test' && last && last.kind === 'run' && typeof r.started === 'string' && ownRecord(r, last);
     const same = r.kind === 'release' && isObj(rel) && rel.sha === r.sha && rel.version === r.version;
     return { run: Array.isArray(r.red) || !same ? r : { ...r, red: redOf(rel) }, last: own ? last : null };
+  }
+  // Whether the action's record last is run r's own (newestRun()): same commit, and same start, or, with no started key
+  // (the engine before it), an end within r's span.
+  function ownRecord(r, last) {
+    const at = msOf(last.time);
+    return last.sha === r.sha && (Object.hasOwn(last, 'started') ? last.started === r.started : at >= msOf(r.started) && at <= msOf(r.time));
   }
   // The failed files of a release's record x (files.failed), [] with none.
   const redOf = (x) => (isObj(x.files) && Array.isArray(x.files.failed) ? x.files.failed : []);
@@ -483,11 +493,15 @@
       state: done.suiteResult, done: done.done, failed: done.failed, red: redOf(done) }, last: null };
   }
   // The FULL TEST SUITE line of fullTest f (newestRun()): a run cut at its time limit (stopped) with the action's own
-  // record keeps that record's line, its cut chip and reason (lastHead). null with no run.
+  // record keeps that record's line, its cut chip and reason (lastHead). Under a release's run, Push anyway when the
+  // action's last run (f.last) still offers it (anywayButton). null with no run.
   function newestResult(f, rel) {
     const { run, last } = newestRun(f, rel);
     if (!run || (run.state === 'stopped' && last)) return last ? lastResult(last) : null;
-    return wholeResult(run, last);
+    const box = wholeResult(run, last), x = run.kind === 'release' && isObj(f) && isObj(f.last) ? f.last : null;
+    const anyway = x ? anywayButton(x, issues(x.cases)) : null;
+    if (anyway) box.append(anyway);
+    return box;
   }
   // The release's record of the project shown (the Board part's releaseRun: the snapshot's suite of kind release), or null.
   const releaseOf = () => (isObj(rec().releaseRun) && rec().releaseRun.kind === 'release' ? rec().releaseRun : null);
@@ -524,13 +538,16 @@
     if (files.length > RED_SHOWN) p.append(`, and ${files.length - RED_SHOWN} more`);
     return [p];
   }
-  // A link to Live Floor's Release view (the shell's address of it, opened in place as parts/belt-inspect.js's
-  // pushLink is), or to the Release panel on a page with no shell.
+  // A link to Live Floor's Release view of the project drawn (rec(): the shell's address of it, with the project it
+  // steers, ?repo=, set to it, opened in place as parts/belt-inspect.js's pushLink is), or to the Release panel on a
+  // page with no shell.
   function releaseLink() {
     const a = S.ctx.h('a', 'board-push-item', 'Open the Release panel'), CT = window.CT_SHELL;
     a.dataset.figure = 'release-link';
     if (!CT) { a.href = '#panel-release'; return a; }
-    a.href = CT.addressOf(window.location.href, 'live', 'release');
+    const u = new URL(CT.addressOf(window.location.href, 'live', 'release'));
+    if (typeof rec().repo === 'string' && rec().repo) u.searchParams.set('repo', rec().repo);
+    a.href = u.toString();
     a.addEventListener('click', (e) => {
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();

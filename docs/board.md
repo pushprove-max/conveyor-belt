@@ -1974,7 +1974,7 @@ on the belt as "pushing" until Conveyor pushes it.
 **Push landed** and **Run full test suite** are in Push and tests, on the Overview tab, which shows "N landed, not pushed".
 On the Control Tower v2 page, with every project shown, **Push & Checks** shows these controls for each
 project that has something to push or check: landed cards not pushed, a push under way, a full test run under way or
-red, an open Landing PR, or a check run. Each project's name is above its controls, and each button acts on that
+red, a release's suite under way or red, an open Landing PR, or a check run. Each project's name is above its controls, and each button acts on that
 project. A check run shows **Lanes** as a measure, such as 3 of 5 with its bar, and **Left** with the time left. Under
 them, count tiles show the lanes passed, failed, running and queued. Each failed or running lane shows as code. When no project has something to push or check, each project shows its controls. While the Board asks the
 build machine for another project's data, a line says so. Push landed runs
@@ -1999,8 +1999,11 @@ or **Push landed** run, or the suite of a release. It shows the run's chip, "Pas
 what started it ("by release 1.36.0" or "by Run full test suite") and its age at the end, for example "2 h 00 min
 ago". The failed-cases fold and the notes on flaky, declined and not confirmed cases and on the wait for a test slot
 belong to a run of the action: they show only under that very run, not under a later **Push landed** that reused its
-pass. When the newest run is a release's red run, the line names its red files, at most 5, then "and N more", with a
-link **Open the Release panel**; a later release that skips the suite does not remove them. A suite running for a
+pass. A record from the engine before the run's start was kept in it shows under the run it ended within, on the same
+commit. Under a release's run, **Push anyway** still shows while the action's last run is red and landed commits wait.
+When the newest run is a release's red run, the line names its red files, at most 5, then "and N more", with a
+link **Open the Release panel**, which opens that project's Release panel; a later release that skips the suite does
+not remove them. A suite running for a
 release shows "running on <commit> for release <version>", as a run of the action shows "running on <commit>". An
 engine from before this list of runs shows the newer of the action's last run and the release's suite, by when the
 suite started: a release cut on an earlier **release-prep** pass is not newer than a run of the action after that

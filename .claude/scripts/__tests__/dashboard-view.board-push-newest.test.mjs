@@ -71,3 +71,62 @@ test('Push & Checks: the newest action run draws its own failed-cases fold and w
   assert.ok(box.querySelector('[data-figure="yield"]'), 'its test-slot wait');
   assert.doesNotMatch(flat(box), /Release panel/, 'no Release link under the action run');
 });
+
+// Bug (#3062 follow-up F1): the engine before fullTest.last's started (5165ccc5c) wrote the run's line but a record with
+// no started key, so the Board tied no record to its own run: a cut run showed "stopped" with no reason, and a red one
+// lost its failed-cases fold.
+test('Push & Checks: an action record with no started key, from the engine before it, stays under its own run', () => {
+  const reason = 'stopped at its time limit, 600 s, after 2 of 5 cases; 3 not run', end = iso(T0 - H - 2000);
+  const cut = show({ last: actionLast({ time: end, sha: NEW, state: 'cut', reason, cases: [], unconfirmed: [] }), runs: [line({ state: 'stopped', done: 2, failed: 0 })] });
+  assert.match(said(cut), new RegExp(`^cut Cut short on ${NEW}: ${reason}`), said(cut));
+  const red = show({ last: actionLast({ time: end, sha: NEW }), runs: [line()] });
+  assert.ok(red.querySelector('.board-push-fold'), 'the failed-cases fold of its own record');
+  // A record that ended before the run started is another run's.
+  const other = show({ last: actionLast({ time: iso(T0 - 3 * H), sha: NEW }), runs: [line()] });
+  assert.equal(other.querySelector('.board-push-fold'), null, 'the fold of a record of an earlier run');
+});
+
+// The Push & Checks panel with landed commits to push in sample, its fullTest from fullTest, and b's record (others),
+// with nothing to push, changed by fix: both projects on the host, All projects shown.
+const LANDED = [{ issue: 7, card: 'c5-7', name: '#7', since: iso(T0 - 5 * H) }];
+const two = (fullTest, fix) => {
+  const d = full(), b = d.panels.board.data, o = JSON.parse(JSON.stringify(b));
+  b.unpushed = LANDED; b.fullTest = { command: true, why: null, running: null, last: null, ...fullTest };
+  o.repo = 'b'; o.unpushed = []; o.fullTest = { command: true, why: null, running: null, last: null }; o.releaseRun = null; delete o.repos; delete o.others;
+  fix(o);
+  b.repos = ['sample', 'b']; b.others = { b: o }; d.panels.machine.data.repos = ['sample', 'b'];
+  const w = v2({ query: '?tab=overview&view=push' });
+  deliver(w, d);
+  return shown(w, 'board-push');
+};
+const redRelease = (o) => { o.fullTest.runs = [line({ kind: 'release', version: '1.36.0', sha: RED, red: ['a.test.sh'] })]; };
+const anywayIn = (el) => Array.from(el.querySelectorAll('button')).find((x) => x.textContent === 'Push anyway') || null;
+
+// Bug (#3062 follow-up F2): a release suite newer than the action's failed run drew no Push anyway, though the engine
+// still pushes over that failed run: release-prep passed after it, with landed commits waiting.
+test('Push & Checks: a release suite newer than the failed action run keeps Push anyway', () => {
+  const runs = [line({ kind: 'release', version: '1.36.0', state: 'passed', failed: 0 })];
+  const ctl = two({ last: actionLast(), runs }, () => {}).querySelector('section[data-repo="sample"] [data-push="full-test"] .board-push-last');
+  assert.match(said(ctl), /by release 1\.36\.0/, said(ctl));
+  const b = anywayIn(ctl);
+  assert.ok(b, `Push anyway under the release line: ${flat(ctl)}`);
+  assert.equal(b.dataset.run, '0123456789ab', 'it pushes over the action run');
+  assert.equal(anywayIn(show({ last: actionLast(), runs })), null, 'no Push anyway with nothing landed to push');
+});
+
+// Bug (#3062 follow-up F3): the Release link kept the steered project (no ?repo=), so under another project's red
+// release suite in All projects it opened the Release panel of the steered one.
+test('Push & Checks: the Release link under another project red release suite opens that project', () => {
+  const a = two({}, redRelease).querySelector('section[data-repo="b"] a[data-figure="release-link"]');
+  assert.ok(a, 'the link under b');
+  assert.deepEqual(['view', 'repo'].map((k) => new URL(a.href).searchParams.get(k)), ['release', 'b'], a.href);
+});
+
+// Bug (#3062 follow-up F5): in All projects, a project whose only thing to check was a release suite under way or red
+// had no controls, as another project had landed commits to push.
+test('Push & Checks: a project with only a running or red release suite keeps its controls', () => {
+  assert.ok(two({}, redRelease).querySelector('section[data-repo="b"]'), 'the project with a red release suite');
+  const running = two({}, (o) => { o.releaseRun = { kind: 'release', version: '1.37.0', sha: RED, state: 'running', ended: null, suiteStarted: iso(T0 - 600000) }; });
+  assert.ok(running.querySelector('section[data-repo="b"] [data-figure="release-running"]'), 'the project with a release suite under way');
+  assert.equal(two({}, () => {}).querySelector('section[data-repo="b"]'), null, 'a project with nothing to push or check is still left out');
+});

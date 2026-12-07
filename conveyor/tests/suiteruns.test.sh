@@ -71,3 +71,14 @@ t_suiterunsred() {
   [ "$(srlines '.red' | paste -sd' ')" = '["a.test.sh","b.test.sh"] []' ] \
     || fail "the lines do not keep the red files: $(srlines . 2>&1) $(tail -c 300 "$T/$CASE/run.out")"
 }
+
+# Bug (#3062 follow-up F4): t_suiterunsred feeds wholerun() its files itself, so it held when relsuite()
+# (commands/release-prep.sh) stopped passing the red run's files.failed. A release-prep whose suite fails two files
+# adds a line whose red names them.
+t_suiterunsrelred() {
+  local out f=$T/$CASE/cards/suite-runs.jsonl
+  runsetup "$(srcases alpha); printf '%s\n' '-- FAIL a.test.sh' '-- FAIL b.test.sh'; exit 1"
+  out=$(loop release-prep 1.1.0 2>&1) && fail "release-prep 1.1.0 passed on a red suite: $out"
+  [ "$(srlines '[.kind, .state, .red]')" = '["release","failed",["a.test.sh","b.test.sh"]]' ] \
+    || fail "release-prep's red line does not name its red files: $(cat "$f" 2>&1) $(tail -c 400 <<<"$out")"
+}
