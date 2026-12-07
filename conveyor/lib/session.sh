@@ -479,9 +479,7 @@ newtexts() { # <the name of a variable that holds a prompt>
 # The builder program, the one seat() names for the model (its agent: the CLI the control record names, or the one the
 # pack's models.allowed lists the model under): OpenCode, Codex, Antigravity (agyrun(), lib/agy.sh: its guard hook in the worktree's .agents/hooks.json) or Claude Code. Run in the background (watch() follows it), so it
 # execs the program in its own subshell, which a stall's kill ends, behind the words session1 puts it on the cores left for card work with (KEEP).
-# Claude: bypass mode, as any other mode asks before a write under .claude/, and a headless session cannot answer, so
-# a tooling card ended with no change; the card hooks (the settings file) still run in this mode. It has none of the
-# tools that schedule, message or start other agents (BUILDNOTOOLS): a headless run with a wakeup pending waits for
+# Claude: bypass mode, as any other mode asks before a write under .claude/, and a headless session cannot answer, so a tooling card ended with no change; the card hooks (the settings file) still run in this mode. It has none of the tools that schedule, message or start other agents (BUILDNOTOOLS): a headless run with a wakeup pending waits for
 # it, even past its time limit. Nor has it NotebookEdit, which the settings file's edit guards (on Edit, Write and MultiEdit, reading file_path and the edit's text) do not see, so a notebook edit would pass them all. WebFetch and WebSearch stay open. Its one MCP server is Serena, when the rule Serena names the session's role (serenaargs(), lib/serena.sh: SERENA_A, SERENA_NO and SERENA_SAY); a Codex session gets the same Serena by the same rule, its search tools alone (its guard hook refuses every other MCP tool). When a card dollar limit is on, the claude's own --max-budget-usd stops it at the card's dollars left (USDLEFT, usdstop(), lib/records.sh), on a claude that takes the flag (CLAUDE_MB, claudedyn(), lib/control.sh).
 # OpenCode (README.md, OpenCode builder): `opencode run` in the worktree, the prompt on stdin, its events as JSON
 # lines; --auto approves what nothing denies, as bypass mode does; the config file (ocready()) loads the guard plugin,
@@ -499,6 +497,8 @@ newtexts() { # <the name of a variable that holds a prompt>
 # refuses keys sent with it (a Codex without the feature fails to start). It runs on no Claude account.
 RESUMEBRIEF='Your session was cut off (it made no progress for a while, the model API refused it, or it ended with no reply and no change) and is now resumed. The worktree holds what you did so far: go on with the task from where you stopped, and end as the brief asks.' # what a resumed build session is told first, before its brief again (session1())
 BUILDNOTOOLS=Agent,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,SendMessage,ListAgents,Workflow,NotebookEdit
+# shellcheck disable=SC2034 # what a call with no tools disallows (claudebare(), lib/control.sh): every built-in tool of Claude Code 2.1.337 but StructuredOutput (a --json-schema call's answer), the ones a build keeps, then BUILDNOTOOLS
+CLAUDENOTOOLS=Task,Bash,TaskOutput,TaskStop,KillShell,Edit,MultiEdit,Write,Read,Glob,Grep,LS,NotebookRead,WebFetch,WebSearch,TodoWrite,ExitPlanMode,EnterPlanMode,AskUserQuestion,Skill,SlashCommand,ToolSearch,LSP,EnterWorktree,ExitWorktree,TaskCreate,TaskGet,TaskList,TaskUpdate,ListMcpResourcesTool,ReadMcpResourceTool,ReadMcpResourceDirTool,WaitForMcpServers,EndConversation,DesignSync,ReportFindings,PowerShell,Config,$BUILDNOTOOLS
 sq() { local q="'"; printf "'%s'" "${1//$q/$q\\$q$q}"; } # <word>: it single-quoted for a shell
 builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: claude, opencode, codex or antigravity> [Claude or OpenCode session id, Codex thread or agy conversation to resume]
   local h a=() j=(--json)
@@ -520,9 +520,9 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
     opencode) export CLAUDE_PROJECT_DIR=$1 CONVEYOR_GUARD_SETTINGS=$1.settings OPENCODE_CONFIG=$1.opencode.json OPENCODE_DISABLE_PROJECT_CONFIG=1 XDG_CONFIG_HOME=$1.ochome OPENCODE_DISABLE_CLAUDE_CODE=1; unset OPENCODE_CONFIG_DIR OPENCODE_CONFIG_CONTENT OPENCODE_CLI_CONFIG_CONTENT OPENCODE_PERMISSION; [ "${ocv:-}" != 2 ] || a=(--standalone --archived); [ -z "${7:-}" ] || a+=(--session "$7") # the session it resumes (session1())
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" opencode run "${a[@]}" --model "${3#opencode:}" --format json --auto <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
     antigravity) agyrun "$1" "$2" "$3" "$4" "${7:-}" ;; # the conversation it resumes (session1())
-    *) proxyenv && acctrun "$5" || exit 1; claudedyn; [ -z "${7:-}" ] || a=(--resume "$7"); [ -z "${USDLEFT:-}" ] || [ "$CLAUDE_MB" != 1 ] || a+=(--max-budget-usd "$USDLEFT"); [ -z "${BUILDLEAN:-}" ] || a+=(--tools "$LEANTOOLS" --system-prompt "$LEANSYS") # the session it resumes (session1()); CLAUDE_DYN: claudedyn(), lib/control.sh; the cap, above; BUILDLEAN: session1()
+    *) proxyenv && acctrun "$5" || exit 1; claudeargs "$1.settings"; [ -z "${7:-}" ] || a=(--resume "$7"); [ -z "${USDLEFT:-}" ] || [ "$CLAUDE_MB" != 1 ] || a+=(--max-budget-usd "$USDLEFT"); [ -z "${BUILDLEAN:-}" ] || a+=(--tools "$LEANTOOLS" --system-prompt "$LEANSYS") # the session it resumes (session1()); CLAUDE_ARGS: claudeargs(), lib/control.sh; the cap, above; BUILDLEAN: session1()
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" claude -p "${a[@]}" --model "$3" --effort "$4" --permission-mode bypassPermissions --disallowedTools "$BUILDNOTOOLS${SERENA_NO-}" \
-        --setting-sources "" --strict-mcp-config "${SERENA_A[@]}" --settings "$1.settings" --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
+        "${CLAUDE_ARGS[@]}" "${SERENA_A[@]}" --output-format stream-json --verbose <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
   esac
 }
 # A Codex session starts only with every guard in place, else it prints why and fails: a Codex on PATH whose exec runs
@@ -787,8 +787,8 @@ startcheck() { # <{seat, cli, model, account}>
   # On the route its seat's role takes (proxyroute()).
   local PROXY_ROLE; PROXY_ROLE=$(jq -r '.seat // "builder"' <<<"$1"); [ "$PROXY_ROLE" = reviewer ] || PROXY_ROLE=builder
   case $cli in
-    claude) (cd "$d" && a=$(acctenv "$a") && proxyenv && cacheenv && acctrun "$a" \
-      && exec timeout --kill-after=10 120 claude -p --model "$m" --tools "" --setting-sources "" --strict-mcp-config --no-session-persistence <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
+    claude) (cd "$d" && a=$(acctenv "$a") && proxyenv && cacheenv && acctrun "$a" && claudebare "$d" \
+      && exec timeout --kill-after=10 120 claude -p --model "$m" "${CLAUDE_ARGS[@]}" --no-session-persistence <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
     codex) (cd "$d" && codexargs && exec timeout --kill-after=10 120 codex exec --skip-git-repo-check -s read-only "${CODEX_PX[@]}" -m "$m" - <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
     opencode) (REVIEW_TIMEOUT=120 ocrun "$d" "$m" "" <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-); rc=$?; ocpurge "$d"; (exit "$rc") ;;
     antigravity) agyready "$d" readonly >/dev/null && (REVIEW_TIMEOUT=120 agyro "$d" "$m" "" <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;

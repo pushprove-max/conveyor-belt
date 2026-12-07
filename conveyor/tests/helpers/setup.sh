@@ -79,7 +79,7 @@ EOF
   cat > "$G/claude" <<'EOF'
 #!/usr/bin/env bash
 [ "$1" != --version ] || { echo '2.1.400 (Claude Code)'; exit 0; }
-case " $* " in *" --tools  "*) cat > /dev/null; j=$(cat "$G/ask" 2>/dev/null || echo '{"type":"result","is_error":false,"subtype":"success","result":"OK","num_turns":1}')
+case " $* " in *" --tools "*) ;; *" --permission-mode default "*) cat > /dev/null; j=$(cat "$G/ask" 2>/dev/null || echo '{"type":"result","is_error":false,"subtype":"success","result":"OK","num_turns":1}')
   [[ " $* " == *" --output-format json "* ]] && echo "$j" || jq -r .result <<<"$j"; exit 0 ;; esac
 [ "$1 $2" = "plugin install" ] || exit 0
 mkdir -p "$CLAUDE_CONFIG_DIR/plugins" && echo "$3" >> "$G/claude-installs" \

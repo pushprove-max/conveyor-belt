@@ -168,7 +168,11 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   give the seat, each with its effort range (the Board's Pick settings row, or `conveyor.sh pick models <seat>
   <model>[=<min>-<max>]...`). Conveyor fits each choice to that list, or to `models.allowed` for a seat with no list,
   and records it in `pick` as `asked`. The judge's call has its own `seats` line, which counts in
-  the cost of the card. In Shadow, the card builds on its builder as before. In On, the card uses the judge's
+  the cost of the card. On Claude, the judge's call, as each call with no tools (the split check, doctor's call
+  checks, the seat check and the proxy check), starts as a build session does, with the same shared arguments
+  (`claudeargs()`, `lib/control.sh`) on an empty settings file, in permission mode `default` with every built-in
+  tool disallowed (`CLAUDENOTOOLS`, `lib/session.sh`, beside `BUILDNOTOOLS`), never with `--tools ""`: through an API
+  proxy, `--tools ""` with `--setting-sources ""` came back empty. In Shadow, the card builds on its builder as before. In On, the card uses the judge's
   seats, but a seat that you set for the issue keeps your setting. 1 small card in 5 that names no pipeline file is
   a trial on the group's challenger. The challenger is Sonnet 5.5 at first, then the one that `next` puts on trial.
   The card builds at the judge's effort, fitted to its range in the builder's pick list. When the builder has a pick
@@ -804,14 +808,14 @@ date.
 | `--effort` | `builder()`, `claudereview()`, `judgecall()`, `askmodel()`, `tarun()` | 2.1.334 | 2026-12-02 |
 | `--permission-mode bypassPermissions` | `lib/session.sh`: `builder()` | 2.1.334 | 2026-12-02: the call ran a shell command with no prompt |
 | `--permission-mode acceptEdits` | `lib/testaction.sh`: `tarun()`, for a debugger | 2.1.334 | 2026-12-02: the call wrote a file with no prompt |
-| `--permission-mode default` | `lib/review.sh`: `reviewtools()`, for `claudereview()` and `judgecall()`; `lib/testaction.sh`: `tarun()` | 2.1.334 | 2026-12-02: the help does not list `default`, but the calls with it ran |
-| `--tools` (`""` for `askmodel()`, `startcheck()` and `routecall()`; `Read,Grep,Glob` for `reviewtools()` and `tarun()`, with `Bash` when `reviewtools()` finds ast-grep, and `Bash,Edit,Write` for a debugger) | `lib/pick.sh`: `askmodel()`; `lib/session.sh`: `startcheck()`; `lib/control.sh`: `routecall()`; `lib/review.sh`: `reviewtools()`; `lib/testaction.sh`: `tarun()` | 2.1.334 | 2026-12-02 |
+| `--permission-mode default` | `lib/review.sh`: `reviewtools()`, for `claudereview()` and `judgecall()`; `lib/testaction.sh`: `tarun()`; `lib/control.sh`: `claudebare()`, for `askmodel()`, `startcheck()` and `routecall()` | 2.1.334 | 2026-12-02: the help does not list `default`, but the calls with it ran |
+| `--tools` (`Read,Grep,Glob` for `reviewtools()` and `tarun()`, with `Bash` when `reviewtools()` finds ast-grep, and `Bash,Edit,Write` for a debugger) | `lib/review.sh`: `reviewtools()`; `lib/testaction.sh`: `tarun()` | 2.1.334 | 2026-12-02 |
 | `--allowedTools` (`Bash(cb-ast:*)`, and `mcp__serena__<tool>` for each Serena search tool, for a review and a judge) | `lib/review.sh`: `reviewtools()`; `lib/serena.sh`: `serenaargs()` | 2.1.334 | 2026-12-02 |
-| `--disallowedTools` (`BUILDNOTOOLS`, and `mcp__serena__<tool>` for each Serena write tool when the rule Serena names the build) | `lib/session.sh`: `builder()`; `lib/serena.sh`: `serenaargs()` | 2.1.334 | 2026-12-02 |
+| `--disallowedTools` (`BUILDNOTOOLS`, and `mcp__serena__<tool>` for each Serena write tool when the rule Serena names the build; `CLAUDENOTOOLS` for a call with no tools) | `lib/session.sh`: `builder()`; `lib/serena.sh`: `serenaargs()`; `lib/control.sh`: `claudebare()` | 2.1.334 | 2026-12-02 |
 | `--setting-sources ""` | `builder()`, `startcheck()`, `routecall()`, `askmodel()`, `reviewtools()`, `tarun()` | 2.1.334 | 2026-12-02 |
 | `--strict-mcp-config` | `builder()`, `startcheck()`, `routecall()`, `askmodel()`, `reviewtools()`, `tarun()` | 2.1.334 | 2026-12-02 |
 | `--mcp-config` (Serena's `start-mcp-server`) | `lib/serena.sh`: `serenaargs()`, for `builder()`, `claudereview()` and `judgecall()` | 2.1.334 | 2026-12-02: each of the three calls ran `mcp__serena__get_symbols_overview` |
-| `--settings` (the card's settings file) | `lib/session.sh`: `builder()` | 2.1.334 | 2026-12-02: the call ran the `PreToolUse` hook of the settings file |
+| `--settings` (the card's settings file; `{}` in the call's folder for a call with no tools) | `lib/control.sh`: `claudeargs()`, for `builder()`, `askmodel()`, `startcheck()` and `routecall()` | 2.1.334 | 2026-12-02: the call ran the `PreToolUse` hook of the settings file |
 | `--settings` (a debugger's sandbox, from `tadebugbox()`) | `lib/testaction.sh`: `tarun()` | none | not shown: on 2.1.334 the sandbox could not start on the check machine (`apply-seccomp` was refused), so the debugger's shell command stopped before it ran |
 | `--add-dir` | `lib/review.sh`: `claudereview()`, `judgecall()` | 2.1.334 | 2026-12-02: the calls read a file in the added folder |
 | `--no-session-persistence` | `startcheck()`, `routecall()`, `askmodel()`, `claudereview()`, `judgecall()`, `tarun()` | 2.1.334 | 2026-12-02 |
