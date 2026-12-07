@@ -142,6 +142,19 @@ class Read(Base):
                   "suiteMachine": {"kind": "ssh", "target": "u@h", "dir": "~"}, "rules": {"pushbatchwhen": "23:59"}})
         self.assertEqual(self.rec("guard", "off")["guard"], None)
 
+    def test_build_prompt_is_read_as_ctlcheck_reads_it(self):
+        """Bug caught: the reader refused a record that `control build-prompt lean` saved (buildPrompt lean, or null),
+        so the next control action failed; or took a buildPrompt ctlcheck() refuses (half) and wrote over it."""
+        for v in ("lean", "full", None):
+            with self.subTest(value=v):
+                self.put({"buildPrompt": v})
+                self.assertEqual(self.rec("pause")["buildPrompt"], v)
+        self.put('{"buildPrompt": "half"}')
+        rc, out, err = self.act("pause")
+        self.assertEqual((rc, out), (1, ""), err)
+        self.assertIn("field buildPrompt", err)
+        self.assertEqual(self.file(), b'{"buildPrompt": "half"}')
+
     def test_keeps_a_number_with_a_fraction_as_jq_writes_it_back(self):
         """Bug caught: the reader refused a record that `control preset` writes (a guard of 50.0, which jq keeps as
         written), so a pause did not pause; or wrote such a number back otherwise than jq does (50, 5e1 for 5E+1).

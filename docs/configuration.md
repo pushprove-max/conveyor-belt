@@ -1649,6 +1649,9 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   `conveyor.sh control fix-session resume|fresh` sets it, as does Fix session on the Rules tab. Each fix line in the
   card records shows the value it ran with as `fixSession`: `resume`, `fresh`, or `lost` when no session was there to
   resume. `conveyor.sh perf --range <range> --json` compares the values ([Commands](commands.md)),
+- `buildPrompt`: how a Claude Code build session starts, `full` (all card rules and tools) or `lean` (the short rules
+  and the file and shell tools only). A record without it reads as `full`. `conveyor.sh control build-prompt full|lean`
+  sets it, as does Build prompt on the Rules tab ([The lean build start](cards.md#the-lean-build-start)),
 - `rules.flakyheld`: whether a flaky-test issue that Conveyor files or opens again for test files that failed in a
   push's pre-push hook is held. It is off at first, so the loop can pick that issue. A flaky-test issue that Conveyor
   files for a case that failed in runs from many sources is not held by this rule, but while new issues start held

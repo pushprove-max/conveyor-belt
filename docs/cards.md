@@ -179,8 +179,9 @@ card prompt again.
 
 ### The lean build start
 
-The key `buildPrompt` of the control record chooses how a Claude Code build session starts: `full` or `lean`. A
-record with no such key, or with another value, reads as `full`, and a build starts as described above. With `lean`,
+The key `buildPrompt` of the control record chooses how a Claude Code build session starts: `full` or `lean`
+(`conveyor.sh control build-prompt full|lean`, or the Build prompt row on the Board's Rules tab). A record with no
+such key reads as `full`, and a build starts as described above. With `lean`,
 each Claude Code build, fix and rebuild session of the card gets the short rules of `conveyor/rules/card-lean.md` under
 `# Rules` in place of the card rules: not the core rules, not the pack's `.conveyor/card-rules.md`, no area rule file
 and no Card Spine text. The header, the issue and the rest of the brief stay the same. The session gets only the

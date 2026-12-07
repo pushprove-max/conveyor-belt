@@ -3,7 +3,8 @@
 # timeout: 120
 # Engine cases: the rule Build prompt (buildPrompt of the control record the card started on, CARDCTL): how a Claude
 # build or fix session starts with it full, absent or lean (buildlean(), leanprompt() and leanargs(),
-# lib/buildprompt.sh; session1() and builder(), lib/session.sh).
+# lib/buildprompt.sh; session1() and builder(), lib/session.sh), and the command that sets it, `control build-prompt`
+# (lib/control.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -151,4 +152,24 @@ t_buildpromptperf() {
   local got; got=$(cat "$T/$CASE/got")
   [ "$got" = '{"full":{"builds":3,"usdP50":0.8,"aiSecP50":400,"turnsP50":40,"firstNoGo":0.5,"lintFix":0},"lean":{"builds":2,"usdP50":0.4,"aiSecP50":200,"turnsP50":20,"firstNoGo":1,"lintFix":0.5}}' ] \
     || fail "perf's builds by prompt of 2 lean and 3 full builds in range: $got"
+}
+# Bug it catches: `control build-prompt lean` is refused or not saved (the record a card starts on, CARDCTL, still reads
+# full), `control build-prompt full` does not set it back, a word other than full or lean is saved or refused without
+# the usage text, or a record that holds such a word by hand reads as whole (ctlcheck()), so a card would start on it.
+t_buildpromptcmd() {
+  setup '[]'
+  local out rc w
+  loop control build-prompt lean > /dev/null || fail "control build-prompt lean was refused"
+  [ "$(loop control | jq -r .buildPrompt)" = lean ] || fail "control build-prompt lean left: $(jq -c .buildPrompt "$ST/control.json")"
+  loop control build-prompt full > /dev/null || fail "control build-prompt full was refused"
+  [ "$(loop control | jq -r .buildPrompt)" = full ] || fail "control build-prompt full left: $(jq -c .buildPrompt "$ST/control.json")"
+  for w in half 'lean extra' ''; do
+    # shellcheck disable=SC2086 # each word of $w is its own argument: '' gives none, 'lean extra' two
+    out=$(loop control build-prompt $w 2>&1); rc=$?
+    [ "$rc" = 2 ] && [[ $out == *"usage: conveyor.sh control"*"build-prompt <full|lean>"* ]] \
+      || fail "control build-prompt '$w' was not refused with the usage text (exit $rc): $out"
+    [ "$(jq -r .buildPrompt "$ST/control.json")" = full ] || fail "control build-prompt '$w' changed the record: $(jq -c .buildPrompt "$ST/control.json")"
+  done
+  jq -c '.buildPrompt = "half"' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  ! loop control > /dev/null 2>&1 || fail "a record with buildPrompt half reads as whole: $(loop control)"
 }

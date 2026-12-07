@@ -24,6 +24,17 @@ class Setup(unittest.TestCase):
                 self.assertEqual(out.status, 200, f'POST /control fix-session {v} with setup answered {out!r}')
                 self.assertIn(f'control fix-session {v}', calls(), f'POST /control fix-session {v} with setup ran: {calls()!r}')
 
+    def test_build_prompt_is_a_setup_rule(self):
+        # Bug it catches: the Setup box asks Build prompt (its row is in the Rules tab's Reviews part), and a click
+        # there sends build-prompt with setup: true; the host refused it (400, "the setup does not send build-prompt"),
+        # as SETUP_SAME did not name it.
+        for v in ('full', 'lean'):
+            with self.subTest(value=v):
+                fresh_control()
+                out = dh.ctl({**act('build-prompt', v), 'setup': True}, self.ct)
+                self.assertEqual(out.status, 200, f'POST /control build-prompt {v} with setup answered {out!r}')
+                self.assertIn(f'control build-prompt {v}', calls(), f'POST /control build-prompt {v} with setup ran: {calls()!r}')
+
 
 if __name__ == '__main__':
     unittest.main()

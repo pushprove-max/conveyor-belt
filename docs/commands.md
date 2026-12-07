@@ -918,6 +918,10 @@ GitHub and releases:
 - `control fix-session resume` or `control fix-session fresh` sets where a review fix or a test fix runs: in the
   card's build session (`resume`, the default) or in a new session with the same prompt (`fresh`)
   ([The control record](configuration.md#the-control-record)).
+- `control build-prompt full` or `control build-prompt lean` sets how a card's Claude Code build session starts: with
+  all card rules and tools (`full`, the default) or with the short rules and the file and shell tools only (`lean`).
+  A card keeps the value it started with. Any other word is refused with the usage text
+  ([The lean build start](cards.md#the-lean-build-start)).
 - `control suite-machine local` runs the release suite on this machine, the default.
   `control suite-machine ssh <user@host> [--dir <folder>]` runs it on a Linux box over ssh.
   `control suite-machine devbox [--size <size>]` runs it on a Namespace Devbox that each run leases and gives back

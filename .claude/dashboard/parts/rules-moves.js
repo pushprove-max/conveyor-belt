@@ -89,6 +89,7 @@
     atonce: (a) => `parallel suite: ${a[0]} test file${a[0] === '1' ? '' : 's'} at once`,
     'suite-mode': (a) => `release suite ${a[0] === 'parallel' ? 'in parallel' : 'one by one'}`,
     'fix-session': (a) => (a[0] === 'fresh' ? 'fixes start a new session' : 'fixes resume the build session'),
+    'build-prompt': (a) => (a[0] === 'lean' ? 'builds start lean' : 'builds start with all card rules'),
     'suite-machine': (a) => `release suite on ${a[0] === 'ssh' ? `${a[1]} over ssh` : a[0] === 'devbox' ? 'a Namespace Devbox' : 'this machine'}`,
     model: seatWords,
     reviewer: seatWords,
@@ -144,6 +145,7 @@
     atonce: (r, action, a) => { r.suiteAtOnce = Number(a[0]); return [r, action]; },
     'suite-mode': (r, action, a) => { r.suiteMode = a[0]; return [r, action]; },
     'fix-session': (r, action, a) => { r.fixSession = a[0]; return [r, action]; },
+    'build-prompt': (r, action, a) => { r.buildPrompt = a[0]; return [r, action]; },
     'suite-machine': (r, action, a) => {
       const was = r.suiteMachine && typeof r.suiteMachine === 'object' ? r.suiteMachine : {};
       // An Undo of a devbox change sends the set-up time it had (--setup-at): the row drawn before the answer keeps it.

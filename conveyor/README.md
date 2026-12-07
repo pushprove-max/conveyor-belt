@@ -211,6 +211,13 @@ default branch ([Land as](../docs/configuration.md#land-as)).
 `conveyor.sh control pr-merge button|release|idle|default` sets Merge PR (`prMerge` in the record; null, the default, is the
 pack's `push.prMerge`; `default` clears it): who merges that pull request ([Merge PR](../docs/configuration.md#merge-pr)).
 
+`conveyor.sh control build-prompt full|lean` sets Build prompt (`buildPrompt` in the record; a record without it reads
+as `full`). With `full`, a Claude Code build session starts with all card rules and tools. With `lean`, it starts with
+the short rules and the file and shell tools only ([The lean build start](../docs/cards.md#the-lean-build-start)). A
+card reads the value of the record it started on, so a change applies to cards that start after it. Any other word is
+refused (exit 2) with the usage text, and the record does not change. The Rules tab's Build prompt row sends the same
+command.
+
 `conveyor.sh control dep-guard on|off` sets the dependency guard (`depGuard` in the record; a record saved before it
 reads as on). On, an issue is never picked while an issue its `Depends on:` lines name is open, nor while a follow-up
 filed from one is: a release, the order list and a retry do not change that. A review follow-up with no GitHub issue
