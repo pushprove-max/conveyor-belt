@@ -113,8 +113,10 @@ askall() { # <card> <issue> <worktree> <fields>
 # resumes that session with it (ASKRESUME, session1(), lib/session.sh), on the seat it ran on (ASKSEAT: the model its
 # <worktree>.claudelast names, on Claude, at its effort), not the builder's seat of the time of the answer. The answer
 # starts the build step again (began(), lib/card.sh: a start line), so the belt and health show the card building, not
-# waiting. The asking session is not on a line yet, so the dollar limits read it as one more build line (SPENTMORE,
-# spent(), lib/records.sh) before the resumed session starts. Prints the resumed session's fields, the asking session's
+# waiting. Until that line, the answered mark (<worktree>.answered, decideanswer()) keeps the card out of health's and
+# the snapshot's asks; it is removed after the start line and on each failure after the answer. The asking session is
+# not on a line yet, so the dollar limits read it as one more build line (SPENTMORE, spent(), lib/records.sh) before
+# the resumed session starts. Prints the resumed session's fields, the asking session's
 # folded in as its first try (BOTHTRIES, lib/review.sh), so the build line prices both. Before the resume, the answer
 # (who chose which option, a won't-fix one too) is kept for the card's review and fix sessions (answerkeep()). Fails, with
 # the reason the card is blocked with, the file removed and the asking session's fields in <worktree>.spent
@@ -135,7 +137,8 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
       # Its checked question kept, for decide (decidekept()); a keep that fails says decide cannot take a number of it.
       if mkdir -p "${f%/*}" 2>/dev/null && printf '%s\n' "$q" 2>/dev/null > "$f"; then f=''; else rm -f "$f"; f="; its question could not be kept in $f, so decide takes no option number of it"; fi
       echo "it asked the owner a decision, but only a Claude build session can ask, as the answer resumes it$f"; return 1; }
-  rm -f "$wt.decided"; record "$c" "$2" decision ok "$(jq -c '{decision: .}' <<<"$q")"
+  # The answered mark too (decideanswer()): one an earlier answer left must not hide this question from the asks.
+  rm -f "$wt.decided" "$wt.answered"; record "$c" "$2" decision ok "$(jq -c '{decision: .}' <<<"$q")"
   # No time limit: the answer (decideanswer(): the owner's, auto decide's or a Foreman's) or the end of this process (shut) ends the wait. Looked for
   # each LIVE seconds (the pack's tunables.live), as a running step's live record is written.
   until [ -e "$wt.decided" ]; do sleep "$LIVE"; done
@@ -144,16 +147,18 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
   # The resumed session is told who chose (who: empty for the owner), for any option, not only a won't-fix one.
   [[ $a != *$'\n'decision ]] || { a=${a%$'\n'decision}; w=$ASKNOTOWNER; who=$ASKNOTWHO; }
   o=$(jq -r --arg a "$a" '($a | tonumber? // 0) as $n | select($n >= 1) | .options[$n - 1] | strings' <<<"$q") && [ -n "$o" ] \
-    || { askspent "$wt" "$4"; echo "the answer to its decision, $(printf '%q' "${a:0:20}"), is not one of its options"; return 1; }
+    || { rm -f "$wt.answered"; askspent "$wt" "$4"; echo "the answer to its decision, $(printf '%q' "${a:0:20}"), is not one of its options"; return 1; }
   if [[ $o == "$ASKWONTFIX"*[![:space:]]* ]]; then w="${w}option $a: $o"; else w=''; fi
   # ch: who chose which option, in the resumed session's message and in the decision kept for the card's later sessions.
   ch=$(jq -rn --arg a "$a" --arg o "$o" --arg w "$who" '"\(if $w == "" then "The owner" else ($w | .[0:1] | ascii_upcase) + ($w | .[1:]) end) chose option \($a): \($o)"') \
     && f=$(answerkeep "$c" "$2" "$(jq -r '"The build session asked: \(.question)"' <<<"$q")"$'\n'"$ch" 2>&1) \
-    || { askspent "$wt" "$4"; echo "the answer to its decision could not be kept for its review and fix sessions: ${f:0:400}"; return 1; }
-  f=$(askfiling "$c" "$o" "$(jq -r .question <<<"$q")") || { askspent "$wt" "$4"; echo "$f"; return 1; }
+    || { rm -f "$wt.answered"; askspent "$wt" "$4"; echo "the answer to its decision could not be kept for its review and fix sessions: ${f:0:400}"; return 1; }
+  f=$(askfiling "$c" "$o" "$(jq -r .question <<<"$q")") || { rm -f "$wt.answered"; askspent "$wt" "$4"; echo "$f"; return 1; }
   # On stderr, the log's: what began() says (switchcode(): a card that takes a newer commit) is no part of the fields
-  # this prints, which the build line is written from (dwfields(), lib/donewhen.sh).
+  # this prints, which the build line is written from (dwfields(), lib/donewhen.sh). Its start line ends the decision
+  # step, so the answered mark is no longer read.
   began "$c" "$2" build >&2
+  rm -f "$wt.answered"
   m=$(jq -c --arg c "$c" --argjson n "$2" --arg r "$REPO" 'del(.ok) + {card: $c, issue: $n, repo: $r, step: "build", time: (now | todate)}' <<<"$4")
   # Locals, not assignments before the call: those are exported to every process the resumed session starts, and an
   # engine process among them would resume this session in another card's builds (conveyor.sh drops them too).
@@ -227,12 +232,13 @@ askspent() { # <worktree> <the asking session's fields> [reason] [step: build (t
   if [ -s "$1.spent" ] && s=$(jq -ce --argjson f "$f" "$BOTHTRIES" "$1.spent" 2>/dev/null); then printf '%s\n' "$s" > "$1.spent"
   else jq -c --arg s "${4:-build}" '{step: $s} + del(.ok)' <<<"$2" > "$1.spent"; fi
 }
-# A card's own process (CONVEYOR_CARDRUN) is refused, and a card session's Edit or Write of a <card>.decided file is
-# refused by .claude/hooks/decided-write-guard.sh (conveyor/card-settings.json). Neither binds a session's shell: it can
+# A card's own process (CONVEYOR_CARDRUN) is refused, and a card session's Edit or Write of a <card>.decided file, or of
+# its <card>.answered mark, is refused by .claude/hooks/decided-write-guard.sh (conveyor/card-settings.json). Neither binds a session's shell: it can
 # write the file, or run decide with CONVEYOR_CARDRUN unset, as the same user; only isolating the session would stop it.
 # `conveyor.sh decide <card> <option number> [--asked <time>]`: the owner's answer to the decision <card> waits on (its last line a
 # decision step, and ASKFILE still in its worktree), an option number of that step. The number goes to
-# <worktree>.decided, which askowner() waits for, and the file is removed, so a second answer finds no decision. With
+# <worktree>.decided, which askowner() waits for, and the file is removed, so a second answer finds no decision; then
+# <worktree>.answered marks the card answered for health's and the snapshot's asks. With
 # CONVEYOR_DECIDEBY decision (askcards(), lib/needsask.sh: a ledger answer not marked as the owner's) a second line
 # "decision" follows the number, so a won't-fix close does not credit the owner (wontclose()); any other value is refused.
 # <worktree>.decided appears whole or not at all: the number is written to a file of this call's own first, then linked
@@ -277,6 +283,10 @@ decideanswer() { # <card> <option number> [--asked <time>]
   ln "$d" "$wt.decided" 2>/dev/null || { rm -f "$d"; echo "conveyor: card $1 has an answer to its decision already; nothing changed" >&2; return 2; }
   rm -f "$d"
   rm -f "$wt/$ASKFILE"
+  # The answered mark: health and each snapshot read leave the card out of their asks from now (answeredmarks(),
+  # lib/paths.sh: with ASKFILE gone, as here), not from the start line its own process writes when it reads the answer
+  # (askowner(), which removes the mark). Only after the link: a refused second answer writes none.
+  : 2>/dev/null > "$wt.answered" || echo "conveyor: card $1's answered mark could not be written to $wt.answered: it shows as asking until its build starts again" >&2
   echo "conveyor: card $1 goes on with option $2: $o"
 }
 # `conveyor.sh decide <card> <option number | decision>` of a card whose build on another CLI asked a decision and was

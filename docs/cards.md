@@ -534,8 +534,9 @@ slot and its worktree, and it waits for your answer with no time limit. `conveyo
 "waits for your decision". On the Board, Needs you shows the card's question with one button for each option
 ([Needs you](board.md#needs-you)). The **Needs you** tile and the count on the Overview tab include the card, and the
 Foreman is told the card's question. Answer with a button, or with `conveyor.sh decide <card id> <option number>`: the
-same session goes on, on the model it asked from, with the option you chose as its next message, and the card shows
-its build step again and leaves Needs you.
+same session goes on, on the model it asked from, with the option you chose as its next message. The card leaves
+Needs you as soon as `decide` takes the answer. `conveyor.sh foreman status` then shows it as "answered, resumes" until
+it shows its build step again.
 The card's later review and fix sessions also get the answer, with the question and who chose it, under
 `## Owner decisions` after the issue's text. For a
 card of a GitHub issue, the answer is kept in `decided/<issue>.md` in the state folder, so each next card of the issue

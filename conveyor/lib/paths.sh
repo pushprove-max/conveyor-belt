@@ -114,6 +114,17 @@ CARDSNAME=$ST/cards-folder
 # never part of a change: session() and block() (lib/push.sh) remove it.
 # shellcheck disable=SC2034 # read by lib/decision.sh, lib/push.sh and lib/session.sh
 ASKFILE=.conveyor/decision.json
+# The cards whose decision `decide` answered and whose own process has not read the answer yet, a card id a line: each
+# <card>.answered mark of CARDS (decideanswer(), lib/decision.sh) whose worktree no longer holds ASKFILE, as decide
+# leaves it. While the card waits, ASKFILE is there, so a mark that decide did not write (an older answer's, or a
+# session's write) hides no question. Read by health's asks (lib/views.sh) and each snapshot read (commands/snapshot.sh).
+answeredmarks() {
+  local f
+  for f in "$CARDS"/*.answered; do
+    [ -f "$f" ] && [ ! -e "${f%.answered}/$ASKFILE" ] || continue
+    f=${f##*/}; printf '%s\n' "${f%.answered}"
+  done
+}
 # The name kept in the file $1, when it is a cards folder's name: anything else in the file is no name kept.
 keptcards() { local k; IFS= read -r k < "$1" && [[ $k =~ ^conveyor-cards(-[A-Za-z0-9._-]+)?$ ]] && printf '%s\n' "$k"; } 2>/dev/null
 # The name chosen when none is kept. Beside another record's checkout it is never a name that record keeps: a

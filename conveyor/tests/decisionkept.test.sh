@@ -118,3 +118,101 @@ t_decidekeptissue() {
   [ "$rc" = 2 ] && [[ $out == *"card c20261101T000200-belt-7 of issue #7 is in flight"*"nothing changed" ]] && [ "$(cat "$f")" = "$was" ] \
     || fail "decide $DKC 1 while the next card of issue 7 is in flight did not refuse naming it, or changed the kept decisions: exit $rc: $out"
 }
+
+# dkclaude: GitHub issue 7 open and its card's picked line; its worktree holds the decision file of 3 options and a
+# .claudelast of a Claude build session, as a Claude build that asks leaves them. The card id in $DKC, its worktree in $DKW.
+dkclaude() {
+  setup "[$(issue 7 2026-01-01)]"; DKC=c20261101T000000-belt-7 DKW=$T/$CASE/cards/c20261101T000000-belt-7
+  jq -cn --arg c "$DKC" '{card: $c, issue: 7, step: "picked", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}' >> "$ST/cards.jsonl"
+  mkdir -p "$DKW/.conveyor" && printf '%s\n' "$DKASK" > "$DKW/.conveyor/decision.json" \
+    && jq -cn '{id: "s-1", agent: "claude", end: 0, ctx: 1, model: "m", account: "", step: "build"}' > "$DKW.claudelast" \
+    || fail "the asking session's files could not be written"
+}
+# dkstop <health>: the refusal the Foreman's stop hook gives (unreported(), pylib/foreman/unreported.py) with this
+# record's health as `conveyor.sh health` gave it: what it reads outside the turn stubbed (the records it watches, its
+# health call, the slug, the auto log), in an empty Foreman folder; empty when it names no card.
+dkstop() {
+  mkdir -p "$T/$CASE/fd" && PYTHONPATH=$SRC python3 -S -c 'import json, sys
+from pylib.foreman import common, unreported as u
+h = json.load(sys.stdin)
+common.FD, common.PENDING = sys.argv[1], sys.argv[1] + "/pending"
+common.mine = lambda quiet=False: [("belt", "")]
+common.blocked_now = lambda repos, both=False: {"belt": common._health(h)[0]}
+common.recmain = lambda r: None
+u.Cards.autowait = lambda self, r, c: None
+print(u.unreported({"uuid": "u", "opening": "", "meta": False, "owner": False, "asks": [], "reply": "Idle."}, ""))' "$T/$CASE/fd" <<<"$1"
+}
+
+# #3041 D1 and D2. Bug it catches: decide wrote the answer and no line, so health's asks, and with them the Foreman's
+# stop hook ("A card that asks the owner a decision is not yet reported"), held the card until its own process read
+# the answer and wrote the start line: hours in one report. Its last line here stays the decision step, as before that read.
+t_decideanswered() {
+  dkclaude; local out h b=''
+  jq -cn --arg c "$DKC" --argjson d "$DKASK" '{card: $c, issue: 7, step: "decision", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", decision: $d}' >> "$ST/cards.jsonl"
+  h=$(loop health 2>&1) && b=$(dkstop "$h" 2>&1) && jq -e --arg c "$DKC" 'any(.asks[]; .card == $c)' <<<"$h" >/dev/null \
+    && [[ $b == *"A card that asks the owner a decision is not yet reported"*"(card $DKC)"* ]] \
+    || fail "before decide, health or the stop hook names no ask of $DKC: $h $b"
+  # A mark decide did not write (a session's write, an older answer's) hides no question while the card waits.
+  : > "$DKW.answered" && h=$(loop health 2>&1) && jq -e --arg c "$DKC" 'any(.asks[]; .card == $c)' <<<"$h" >/dev/null \
+    || fail "an answered mark beside a card that still waits for its answer hid its ask from health: $h"
+  rm -f "$DKW.answered"
+  out=$(loop decide "$DKC" 2 2>&1) && [[ $out == *"card $DKC goes on with option 2: Put two in a.txt"* ]] && [ -e "$DKW.answered" ] \
+    || fail "decide $DKC 2 did not take the answer, or wrote no answered mark: $out"
+  h=$(loop health 2>&1) && b=$(dkstop "$h" 2>&1) && [ "$(jq -r --arg c "$DKC" '.asks | map(select(.card == $c)) | length' <<<"$h")" = 0 ] \
+    || fail "after decide $DKC 2, before the card's process reads it, health still lists its ask: $h"
+  [ -z "$b" ] || fail "after decide $DKC 2, the stop hook still refuses the stop: $b"
+}
+
+# #3041 E1 and E2 of its review. Bug it catches: a snapshot read gave the kept snapshot, built while the card asked,
+# so the Board's Needs you and `foreman status` held the answered question until the next build. The read after
+# decide prints that kept snapshot (its folder dated back to it: no build is due, none starts) with the ask gone and
+# the card's belt row answered, which status shows as "answered, resumes".
+t_decideansweredsnap() {
+  dkclaude; local s
+  jq -cn --arg c "$DKC" --argjson d "$DKASK" '{card: $c, issue: 7, step: "decision", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", decision: $d}' >> "$ST/cards.jsonl"
+  s=$(loop snapshot --fresh 2>/dev/null) && jq -e --arg c "$DKC" 'any(.needsYou.asks[]; .card == $c) and any(.belt[]; .card == $c and .step == "decision" and .answered == null)' <<<"$s" >/dev/null \
+    || fail "the snapshot built while $DKC asks has no ask of it, or no unanswered decision row: ${s:0:2000}"
+  loop decide "$DKC" 2 > /dev/null 2>&1 && touch -r "$ST/snapshot.json" "$T/$CASE/cards" || fail "decide $DKC 2 did not take the answer"
+  s=$(loop snapshot 2>/dev/null) && jq -e --arg c "$DKC" '(.recordsNewer | not) and ([(.needsYou.asks, .health.asks)[] | select(.card == $c)] == [])
+      and any(.belt[]; .card == $c and .step == "decision" and .answered == true)' <<<"$s" >/dev/null \
+    || fail "the kept snapshot read after decide $DKC 2 still asks it, or has no answered row of it: ${s:0:2000}"
+}
+
+# #3041 D3. Bug it catches: the answered mark outlived the wait it marks, so the card's next question (or a stale
+# read) hid from health's asks; or it went before the start line, and the card showed as asking again between the two.
+# askowner() runs as a build runs it, the answer given by decide right after its decision line (record() wrapped: no
+# wait; the mark is there after it); began() wrapped: the mark is still there when the start line is written; the
+# resumed session stubbed: it sees no mark. With a resumed session that fails, askowner() fails and leaves no mark.
+t_decideansweredclear() {
+  dkclaude; local rc
+  for rc in 0 1; do
+    fx_in 'eval "dk_$(declare -f record)"; record() { dk_record "$@" && { [ "$3" != decision ] || { decideanswer "$1" 2 >&2
+        [ -e '"$(printf '%q' "$DKW.answered")"' ] || echo "no mark after decide" >&2; }; }; }
+      eval "dk_$(declare -f began)"; began() { dk_began "$@"; local r=$?; [ -e '"$(printf '%q' "$DKW.answered")"' ] || echo "no mark at the start line" >&2; return $r; }
+      session() { [ ! -e '"$(printf '%q' "$DKW.answered")"' ] || echo "marked at the session" >&2; echo "{\"model\":\"m\",\"sec\":2}"; return '"$rc"'; }
+      askowner '"$DKC"' 7 '"$(printf '%q' "$DKW")"' "{\"model\":\"m\",\"sec\":1}" > /dev/null; echo "ask: $?"'
+    ! grep -q 'no mark after decide' "$T/$CASE/run.out" || fail "decide in askowner()'s wait wrote no answered mark: $(cat "$T/$CASE/run.out")"
+    ! grep -q 'no mark at the start line' "$T/$CASE/run.out" || fail "askowner() removed the answered mark before began() wrote the start line: $(cat "$T/$CASE/run.out")"
+    if [ "$rc" = 0 ]; then
+      [ "$(tail -n 1 "$T/$CASE/run.out")" = 'ask: 0' ] && ! grep -q 'marked at the session' "$T/$CASE/run.out" && [ ! -e "$DKW.answered" ] \
+        && [ "$(jq -sr --arg c "$DKC" 'map(select(.card == $c)) | last | "\(.step) \(.of)"' "$ST/cards.jsonl")" = 'start build' ] \
+        || fail "askowner() with the answer given did not resume, or the mark was there at the resumed session or after the start line: $(cat "$T/$CASE/run.out") $(tail -n 2 "$ST/cards.jsonl")"
+    else
+      [ "$(tail -n 1 "$T/$CASE/run.out")" = 'ask: 1' ] && [ ! -e "$DKW.answered" ] \
+        || fail "askowner() whose resumed session failed did not fail, or left the answered mark: $(cat "$T/$CASE/run.out")"
+    fi
+    printf '%s\n' "$DKASK" > "$DKW/.conveyor/decision.json"
+  done
+}
+
+# #3041 E3 of its review. Bug it catches: a card session's Write of another card's <card>.answered mark was let
+# through by the card sessions' hook (.claude/hooks/decided-write-guard.sh), as only <card>.decided was refused.
+t_decideansweredhook() {
+  local p out rc h=$SRC/../.claude/hooks/decided-write-guard.sh
+  for p in /x/conveyor-cards/c1-belt-7.answered /x/conveyor-cards/c1-belt-7.ANSWERED /x/conveyor-cards/c1-belt-7.decided; do
+    out=$(jq -cn --arg p "$p" '{tool_name: "Write", tool_input: {file_path: $p, content: ""}}' | bash "$h" 2>&1); rc=$?
+    [ "$rc" = 2 ] && [[ $out == BLOCKED:* ]] || fail "the hook let a Write of $p through: exit $rc: $out"
+  done
+  out=$(jq -cn '{tool_name: "Write", tool_input: {file_path: "/x/conveyor-cards/c1-belt-7/a.answered.txt", content: ""}}' | bash "$h" 2>&1) \
+    || fail "the hook refused a Write of /x/conveyor-cards/c1-belt-7/a.answered.txt, no mark: $out"
+}

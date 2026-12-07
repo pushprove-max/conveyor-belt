@@ -78,6 +78,22 @@ class StatusBehind(unittest.TestCase):
                          ["acme: the snapshot's age limit does not read: snapshot.sh:34: SNAPOLD=x", BEHIND])
 
 
+class StatusAnswered(unittest.TestCase):
+
+    # #3041. Bug it catches: a card whose decision `decide` answered (its belt row answered, snapprint()) still showed
+    # as "waits for your decision" until its own process wrote the start line. A card still asking keeps that text, one
+    # that a kept snapshot's needsYou.asks does not hold too (picked after that build: recordsNow's started).
+    def test_answered_card_resumes(self):
+        s = {"snapshotAt": "2026-12-03T22:45:00Z", "recordsNewer": False,
+             "belt": [{"card": "c7", "issue": 7, "step": "decision", "title": "t", "answered": True},
+                      {"card": "c8", "issue": 8, "step": "decision", "title": "u", "fromRecords": True}],
+             "needsYou": {"asks": []}}
+        with contextlib.redirect_stdout(io.StringIO()) as o:
+            watch_conveyor.status_belt("acme", json.dumps(s), NOW, 0)
+        rows = [x for x in o.getvalue().splitlines() if x.startswith("  #")]
+        self.assertEqual([x.split(" ? ")[0] for x in rows], ["  #7 answered, resumes", "  #8 waits for your decision"], o.getvalue())
+
+
 class StatusKeptSnapshot(unittest.TestCase):
     """status_snap() then status_belt(), as status_one() calls them, with the new read failed or not."""
 

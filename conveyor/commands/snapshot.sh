@@ -418,6 +418,14 @@ PUSHFIXNOW=' | (.health | objects | select(.pushError | objects | .kind == "chec
 # decision came), so it leaves the Board's Needs you at once, not at the next build; a next question shows from the
 # next build, never as the kept one, whose buttons the engine would refuse (decideanswer() --asked, lib/decision.sh).
 ASKSNOW=' | (.needsYou | objects | .asks | arrays) |= map(select(.card | IN($r.lines[]) | not))'
+# snapprint()'s filter, last, of each read (a kept snapshot's too) while a card's decision has its answer from `decide`
+# and its own process has not read it ($am: answeredmarks(), lib/paths.sh): the card leaves needsYou.asks and
+# health.asks, as `conveyor.sh health` leaves it, and its decision row on the belt (one recordsNow started too) gets
+# answered true, which `foreman status` shows as "answered, resumes" (watch_jq.py). Bug (#3041): the ask stayed until
+# the next build, or until the card's own process wrote its start line. One program more, only while a mark holds.
+ANSNOW=' | ($am | split("\n") | map(select(. != ""))) as $am
+    | ((.needsYou | objects | .asks | arrays), (.health | objects | .asks | arrays)) |= map(select(type != "object" or (.card | IN($am[]) | not)))
+    | (.belt | arrays) |= map(if type == "object" and .step == "decision" and (.card | IN($am[])) then . + {answered: true} else . end)'
 # snapprint()'s filter of a kept snapshot when recordsNow names blocked cards that retry gave back since (gone: no line
 # left in the records): each leaves needsYou's waiting and blocked (but for the push item) and the held issues' reasons
 # (open.held: its {kind: "card", step: "blocked"}), whether or not a card of its issue started since. Bug (#2699): after
@@ -506,7 +514,7 @@ snapprint() {
   if [ -n "$lv" ] && { [ "$SAYS" -nt "$KEPT" ] || { [ "$lv" = false ] && LC_ALL=C grep -q '"loop":true' "$KEPT"; }; }; then
     jf+=" | (.health | objects | .loop) = $lv"
   fi
-  local ct=''; snapheld
+  local ct='' am; snapheld; am=$(answeredmarks)
   # The Foreman's notes on blocked cards (NOTES, commands/foreman-note.sh), from nf above: a card of the kept
   # needsYou.blocked gets its note while the records still hold it blocked (recordsNow's blocked, when the records are
   # newer than the build: a retry took its lines out). A card of recordsNow's blocked with a note (blocked after the
@@ -533,9 +541,9 @@ snapprint() {
               | .split |= (.you -= $you | .landed -= $np | .labelOrRule -= (($g | length) - $you - $np - $lo)
                 | if (.landedOpen | type) == "number" then .landedOpen -= $lo else .labelOrRule -= $lo end | .belt += ($g | length)) else . end)
       | ([$r.blocked, $r.waiting | arrays | .[].card | strings]) as $now
-      | (.needsYou | objects | (.waiting, .blocked) | arrays) |= map(select(.push == true or (.issue | IN($n[]) | not) or (.card | IN($now[]))))'
+      | (.needsYou | objects | (.waiting, .blocked) | arrays) |= map(select(.push == true or (.issue | IN($n[]) | not) or (.card | IN($now[]))))'; [ -z "$am" ] || jf+=$ANSNOW
   # recordsNow and the filter go by file (-f) too: either can be more than one argument may be (Linux: 128 KiB). Both are written by printf, a builtin (#2609).
-  if [ "$jf" != . ]; then jq -c --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") --rawfile ctl <(printf '%s' "$ct") -f <(printf '%s' '$rs[0] as $r | '"$na$jf") "$KEPT" | tail -c +2
+  if [ "$jf" != . ]; then jq -c --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") --rawfile am <(printf '%s' "$am") --rawfile ctl <(printf '%s' "$ct") -f <(printf '%s' '$rs[0] as $r | '"$na$jf") "$KEPT" | tail -c +2
   else tail -c +2 "$KEPT"; fi
 }
 # What the card records and loop.json say now, which stay current while a new build takes minutes: the kept snapshot
