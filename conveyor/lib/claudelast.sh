@@ -253,7 +253,8 @@ warmdue() { # <worktree>
 }
 # One ping of the session <worktree>.claudelast names: `claude -p --resume <id> --max-turns 1`, on its model and
 # account folder, with the tools that session had (its record's disallowed as --disallowedTools, and its mcp, when not
-# null, as --mcp-config): the tools are part of the prompt cache's key, so a ping with other tools would not keep the
+# null, as --mcp-config; with the rule Build prompt lean, its --tools and --system-prompt too): the tools and the system
+# prompt are part of the prompt cache's key, so a ping with other ones would not keep the
 # session's cache warm. It runs on the builder's route (PROXY_ROLE builder, and the fallback proxy, PROXY_NOW, when its
 # record's proxyNow is true) and the card's settings with every hook off (disableAllHooks: the Stop hook would run the
 # card's lint again), in --permission-mode default, with the card's restrictions (permissions deny and ask) and none of
@@ -277,6 +278,7 @@ warmping() { # <worktree>
   b=$EPOCHSECONDS
   ( cd "$1" && PROXY_ROLE=builder PROXY_NOW=$pn proxyenv && acctrun "$a" || exit 1; claudedyn; s=(); ! j=$(jq -ce 'objects | .disableAllHooks = true | .permissions = ((.permissions // {}) | objects | {deny: (.deny // []), ask: (.ask // [])})' "$1.settings" 2>/dev/null) || s=(--settings "$j")
     sa=(); [ -z "$mc" ] || sa=(--mcp-config "$mc") # the Serena the session had (serenaargs(), lib/serena.sh: SERENA_A), from its record
+    ! buildlean || { l=$(leansystem) || exit 1; sa+=(--tools "$LEANTOOLS" --system-prompt "$l"); } # the tools and system prompt of a card's Claude session with the rule Build prompt lean (lib/buildprompt.sh), as session1() starts each
     exec timeout --kill-after=5 "$WARMWAIT" claude -p --resume "$id" --max-turns 1 --model "$m" --permission-mode default --disallowedTools "$d" --setting-sources "" --strict-mcp-config "${sa[@]}" "${s[@]}" \
       --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" <<<"$WARMPROMPT" > "$o" 2>/dev/null 8>&- )
   pe=$EPOCHSECONDS # the ping's end, before its output is read: that read may cross a second

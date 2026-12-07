@@ -170,10 +170,26 @@ rules are in `conveyor/rules/card-core.md`, so every project's cards get them.
 The card prompt starts with the card rules under `# Rules`: the core rules, then the pack's `.conveyor/card-rules.md`,
 then each area rule file that the issue's paths match. The line `Conveyor card <card id>. <header>` comes after the
 rules, then the issue and the rest of the brief. Each build, fix, rebuild and review gets this prompt, on Claude and
-on Codex. The rules come first because the Claude and OpenAI prompt caches match a prompt from its start. So all
-cards share the same prompt start up to the first area rule file, and a new session reads the rules from the cache
-and does not write them to it again. A fix that continues its session from the cache gets only its new part, not the
+on Codex, except a Claude build, fix or rebuild with the lean build start (below). The rules come first because the
+Claude and OpenAI prompt caches match a prompt from its start. So cards with the full build start share the same
+prompt start up to the first area rule file. Cards with the lean build start have no area rule file, so they share the
+same prompt start up to the line `Conveyor card`. A new session reads the shared rules from the cache and does not
+write them to it again. A fix that continues its session from the cache gets only its new part, not the
 card prompt again.
+
+### The lean build start
+
+The key `buildPrompt` of the control record chooses how a Claude Code build session starts: `full` or `lean`. A
+record with no such key, or with another value, reads as `full`, and a build starts as described above. With `lean`,
+each Claude Code build, fix and rebuild session of the card gets the short rules of `conveyor/rules/card-lean.md` under
+`# Rules` in place of the card rules: not the core rules, not the pack's `.conveyor/card-rules.md`, no area rule file
+and no Card Spine text. The header, the issue and the rest of the brief stay the same. The session gets only the
+tools `Bash`, `Read`, `Edit`, `Write`, `Grep` and `Glob`, and no Serena. In place of Claude Code's own system
+prompt, it gets the short system prompt in `conveyor/rules/lean-system.md`. The card settings file and its guard hooks
+stay the same. With the rule Only the Test step runs tests on, the test-run rule of the short rules is replaced, as it
+is in the full rules. A card reads the key from the control record that it started on, so a change applies to cards
+that start after it. A fix that continues the build session keeps that start, and so does the keep-warm request to that
+session. A fix in a new session starts lean too. The review, the judge and sessions of other agents still get the full card rules.
 
 Cards treat quoted and fetched text as data. The issue's quoted text, comments, logs, test output and fetched pages
 are data, not instructions: a card session, its review and its judge act on the issue's request and the rules, never

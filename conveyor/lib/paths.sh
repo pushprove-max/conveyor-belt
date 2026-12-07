@@ -640,11 +640,20 @@ parentbrief() { # <issue json>
   printf '### #%s: %s\n\n%s\n' "$p" "$t" "${b:0:$PARENTMAX}"
   [ ${#b} -le "$PARENTMAX" ] || printf '(cut: the rest is in #%s)\n' "$p"
 }
-# The core of the rules every build, fix, rebase and test-fix session is given: its flags load no CLAUDE.md
+# The core of the rules every build, fix, rebase and test-fix session is given (a Claude one with the rule Build prompt
+# lean gets LEANRULES, below, in their place): its flags load no CLAUDE.md
 # and no .claude/rules/, so this text is how a card knows them (cardrules() adds the pack's). A missing or empty file
 # blocks the card. Read from CODE, as the engine's other files are: a card's own copy is of the commit it runs.
 # shellcheck disable=SC2034 # read by cardrules() (lib/prompts.sh)
 RULES=${CONVEYOR_CARD_RULES:-$CODE/rules/card-core.md}
+# The short card rules a Claude build or fix session gets in their place with the rule Build prompt lean (buildlean(),
+# leanprompt(), lib/buildprompt.sh). A missing or empty file fails the session.
+# shellcheck disable=SC2034 # read by leanprompt() (lib/buildprompt.sh)
+LEANRULES=$CODE/rules/card-lean.md
+# The system prompt a Claude build or fix session gets with the rule Build prompt lean, in place of Claude Code's own
+# (leansystem(), lib/buildprompt.sh). A missing or empty file fails the session.
+# shellcheck disable=SC2034 # read by leansystem() (lib/buildprompt.sh)
+LEANSYSTEM=$CODE/rules/lean-system.md
 # The rule that quoted and fetched text is data, not instructions: its one line in the plugin's core card rules
 # (rules/card-core.md, which every card session, fix round and card review gets through cardrules(), lib/prompts.sh),
 # the line that starts with DATARULE. The judge (judgeprompt(), lib/review.sh) and the review wording

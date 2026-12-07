@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# The rule Build prompt (buildPrompt of the control record): full, the default, or lean, the lean start of a Claude
+# Code build or fix session. Sourced by lib/prompts.sh, so each caller that loads the card rules loads it too.
+
+# The only tools of a Claude session with the rule Build prompt lean (builder(), lib/session.sh), and of its keep-warm
+# ping (warmping(), lib/claudelast.sh).
+# shellcheck disable=SC2034 # read by builder() (lib/session.sh) and warmping() (lib/claudelast.sh)
+LEANTOOLS=Bash,Read,Edit,Write,Grep,Glob
+# The rule Build prompt (buildPrompt of the control record the card started on, CARDCTL, else the one in force): lean
+# when it is the word lean; full for each other value, and for a record with no such key or that cannot be read. With
+# lean, session1() (lib/session.sh) starts each Claude session of the card with the short rules (leanargs()),
+# LEANTOOLS, the system prompt of leansystem() and no Serena; a session of another agent, a review and the judge stay
+# as they are.
+buildlean() { [ "$(jq -r '.buildPrompt' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null)" = lean ]; }
+# The text of LEANSYSTEM (lib/paths.sh), the --system-prompt of a Claude session with the rule Build prompt lean
+# (builder(), lib/session.sh) and of its keep-warm ping (warmping(), lib/claudelast.sh). Fails, printing why, when the
+# file is missing or empty.
+leansystem() {
+  local s; s=$(cat "$LEANSYSTEM" 2>/dev/null) && [ -n "${s//[[:space:]]/}" ] || { echo "the lean system prompt file $LEANSYSTEM is missing or empty; a lean build never starts without it"; return 1; }
+  printf '%s' "$s"
+}
+# The first line of a paragraph of card rules that tells a session how to run tests (rules/card-core.md,
+# rules/card-lean.md, and a pack's own in its card-rules.md or an area rule file), and the paragraph given once in place
+# of all of them with the rule Only the Test step runs tests on (cardrulesout()). <worktree>.test is the last Test step's
+# output (testrun.sh).
+TESTRUNS='Your own test runs, in a build or fix session:'
+TESTSTEP='The tests, in a build or fix session:
+- Do not run tests. The Test step selects the test files the change touches and runs them after the session. It also runs a failed file on main to find out whether the failure was there before.
+- To know whether the tests pass, read the last Test step'"'"'s result: the file `<worktree>.test` beside this worktree (for the worktree `<dir>/<card>`, the file `<dir>/<card>.test`). When there is no such file, no Test step has run yet.'
+# The end of cardrules() and leanprompt(): <rules>, with the rule Only the Test step runs tests on (teststeponly(),
+# lib/prompts.sh) each paragraph that starts with the line TESTRUNS (up to its next empty line) left out and TESTSTEP in
+# place of the first. On failure, prints why.
+cardrulesout() { # <rules>
+  local r=$1
+  ! teststeponly || r=$(H=$TESTRUNS T=$TESTSTEP awk '$0 == ENVIRON["H"] { skip = 1; if (!done++) print ENVIRON["T"]; next } skip && !NF { skip = 0 } !skip' <<<"$r") \
+    || { echo "the card rules could not be made for the rule Only the Test step runs tests"; return 1; }
+  printf '%s' "$r"
+}
+# <prompt> as a Claude session of card <card> gets it with the rule Build prompt lean: a card prompt (cardprompt(),
+# lib/card.sh: `# Rules`, the card rules, then the line `Conveyor card <card>. `) gets the short rules (LEANRULES,
+# lib/paths.sh, through cardrulesout() as the card rules go) in place of its card rules; any other prompt (a fix's
+# delta) stays as it is. The card prompt itself stays whole: a review and the judge read it with the full rules.
+# Fails, printing why, when the short rules are missing or empty.
+leanprompt() { # <prompt> <card>
+  local h=$'# Rules\n\n' m=$'\n\nConveyor card '"$2. " r
+  [[ $1 == "$h"*"$m"* ]] || { printf '%s' "$1"; return 0; }
+  r=$(cat "$LEANRULES" 2>/dev/null) && [ -n "${r//[[:space:]]/}" ] || { echo "the lean card rules file $LEANRULES is missing or empty; a lean build never starts without it"; return 1; }
+  r=$(cardrulesout "$r") || { printf '%s\n' "$r"; return 1; }
+  printf '%s' "$h$r$m${1#*"$m"}"
+}
+# session1()'s arguments (lib/session.sh: <worktree> <prompt> [step] [seat] [delta] [card prompt] ...) for a lean
+# Claude session, in LEANA: its prompt <2> and card prompt <6> through leanprompt(), the rest as given, so a fix that
+# resumes the build is told the same card prompt the build was (fixwarm(), lib/claudelast.sh). Fails, printing why.
+leanargs() {
+  local p c=''; p=$(leanprompt "$2" "${1##*/}") || { echo "$p"; return 1; }
+  [ $# -lt 6 ] || { c=$(leanprompt "$6" "${1##*/}") || { echo "$c"; return 1; }; }
+  if [ $# -ge 6 ]; then LEANA=("$1" "$p" "$3" "$4" "$5" "$c" "${@:7}"); else LEANA=("$1" "$p" "${@:3}"); fi
+}
