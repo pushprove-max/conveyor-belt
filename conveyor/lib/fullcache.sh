@@ -18,7 +18,8 @@
 # Spot check: each file the cache would keep off runs as well, by the chance the host file's testCacheSpotCheck gives
 # (a whole number from 0 to 100, in percent, 5 when unset; fullspot()). When one of them fails, the cache kept a pass
 # that does not hold: the run says so in a cache-integrity warning, the file's kept passes are removed, and every file
-# runs again with no cache (tests() of test.full); that run's result is the suite's.
+# runs again with no cache (tests() of test.full); that run's result is the suite's. In a pass stopped at its time limit
+# (124), a spot-checked file with no result did not run, so it is no failure.
 # With no cache: `conveyor.sh full-test --no-cache` (FULLNOCACHE, fulltest()), no tracer (macOS, no gcc), a
 # testCacheSpotCheck that is not one of those numbers, or neither test.fullPerFile nor test.fileCommand set: the run
 # says why and test.full runs every file, as with test.cache "off". A run of failed cases alone (fullalone(), its
@@ -55,7 +56,12 @@ fullcached() { # <worktree> <commit>
       tests "$wt" test.full; rc=$?
   fi
   fullstore "$wt" "${!off[@]}"
-  for f in "${spot[@]}"; do fullresult "$wt" "$f" || bad+=("$f"); done
+  # A pass stopped at its time limit (124) may not have reached a spot-checked file: only a failure it gave is one.
+  # Bug: such a file was read as failed, so the whole suite ran again and its exit took the place of 124.
+  for f in "${spot[@]}"; do
+    if [ "$rc" = 124 ]; then ! fullresults "$wt" | grep -xF -- "$f"$'\tfail' > /dev/null || bad+=("$f")
+    else fullresult "$wt" "$f" || bad+=("$f"); fi
+  done
   if [ ${#bad[@]} -gt 0 ]; then
     echo "conveyor: full-test: cache-integrity warning: the test cache kept ${bad[*]} as passed, and it failed when run again: its kept passes are removed, and every file runs again with no test cache"
     for f in "${bad[@]}"; do rm -f "${ST:?}/testcache/v1/$(tc_key "$f")"-*; done

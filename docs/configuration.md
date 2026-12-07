@@ -2023,6 +2023,8 @@ order, and each next card builds on the last.
 At each push, Conveyor writes the pull request's body again. It lists every card in it, in the order they landed: the
 `Closes #N` line (`Refs #N` for a card that landed with Done-when items not met), the title, the card id, its
 Done-when check (how many items are met, and each `D<n>` line of the reply, met or not met), its fix rounds and the tests it ran (each file, with the cases it ran of a file it ran in part).
+In the title and the `D<n>` lines, an issue after a closing word shows without its `#`: `Fixes #7` shows as
+`Fixes issue 7`. The merge then closes only the issues of the `Closes #N` lines.
 When the repository is public on GitHub, a line of a card's report that the privacy check flags is left out of the
 pull request's body: it shows `(left out: the privacy check flags this line)`, and a title that the check flags shows
 `(no title)`. The card records keep the whole line, and the push does not stop.

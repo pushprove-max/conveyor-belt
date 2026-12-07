@@ -7,10 +7,17 @@
 # fulllimit: 2 times the wall seconds of the last whole run on record in $SUITERUNS (suiterec(), lib/testlist.sh: a line
 # whose wall is a whole number; a run of some files only has wall null and is none), at least FULL_LIMIT_MIN; with no
 # such line (no file, an empty one, none with a wall), FULL_LIMIT_NONE. A line that is not a JSON object is skipped.
+# A full run's line (how full) is no whole run when the first run line of $FULLTEST (fullline(): kind run) on its sha
+# at or after its time ended 124 or over: a pass stopped at its limit that a run before #2719 recorded with a wall
+# (fullwall()). Bug: that line stayed the last whole run, so each next pass had twice its part's time and was cut too.
 FULL_LIMIT_MIN=3600 FULL_LIMIT_NONE=14400
 fulllimit() {
   local w
-  w=$(jq -Rnr '[inputs | fromjson? | objects | .wall | select(type == "number" and . >= 0 and . == floor)] | last // empty' "$SUITERUNS" 2>/dev/null) || w=''
+  w=$(jq -Rnr --slurpfile f <(jq -cR 'fromjson? | objects | select(.kind == "run")' "$FULLTEST" 2>/dev/null) '[inputs | fromjson? | objects
+      | select(.wall | type == "number" and . >= 0 and . == floor) | . as $r
+      | select(($r.how == "full" and ($r.time | type) == "string"
+          and ([$f[] | select(.sha == $r.sha and (.time | type) == "string" and .time >= $r.time)] | first | (.exit | type) == "number" and .exit >= 124)) | not)
+      | .wall] | last // empty' "$SUITERUNS" 2>/dev/null) || w=''
   if [[ $w =~ ^[0-9]{1,9}$ ]]; then w=$((w * 2)); echo $((w < FULL_LIMIT_MIN ? FULL_LIMIT_MIN : w)); else echo "$FULL_LIMIT_NONE"; fi
 }
 # fullwall <start> <exit>: the wall seconds since <start> (an EPOCHSECONDS) of a run of every file that ended with
@@ -37,14 +44,17 @@ fullunits() {
 # scaled by its load factor (<worktree>.limit, testonce()), else <limit>; the cases done and selected are the run's
 # (suiteprog()). reason: "stopped at its time limit, <s> s, after <done> of <of> cases; <of - done> not run", and
 # notRun is <of - done>; with no count of the cases selected, or one under the cases done, the cases not run are not
-# known (notRun null). cases: each failed case as fulljudge() lists one, verdict "cut": no case runs alone and the
+# known (notRun null). cases: each failed case as fulljudge() lists one, those its case records name too (fullrecs()), verdict "cut": no case runs alone and the
 # suite does not run again. Bug (#2719): a pass cut at its limit was judged as a red run, and its judge ran the whole
 # suite again for one case, while nothing said that about 2,250 cases had not run.
 fullcut() {
-  local s p
+  local s p f
   s=$(cat "$1.limit" 2>/dev/null); [[ $s =~ ^[0-9]{1,9}$ ]] || s=$4
   p=$(suiteprog "$1" 2>/dev/null); jq -e objects <<<"$p" > /dev/null 2>&1 || p='{}' # its exit is not read: a mark folder the run made none of fails its find
-  fullunits "$2" "$3" | jq -cs --argjson p "$p" --arg s "$s" '(($p.done | numbers) // 0) as $d | (($p.of | numbers | select(. >= $d)) // null) as $o
+  # The failed cases the run's case records name under files its output does not (fullrecs()): bug, a case file the
+  # limit stopped after a case failed saved that case's record, not its output, and the cut listed no such case.
+  f=$(fullrecs "$1" "$2" "$3") && [ -n "$f" ] || f=$3
+  fullunits "$2" "$f" | jq -cs --argjson p "$p" --arg s "$s" '(($p.done | numbers) // 0) as $d | (($p.of | numbers | select(. >= $d)) // null) as $o
     | {reason: "stopped at its time limit, \($s) s, after \($d)\(if $o != null then " of \($o) cases; \($o - $d) not run" else " cases; the cases not run are not known" end)",
        notRun: (if $o != null then $o - $d else null end),
        cases: map({case: .name, line, runs: [], verdict: "cut", why: "not run again: the pass was stopped at its time limit", issue: null, reused: false})}'
@@ -60,14 +70,21 @@ fullcut() {
 # suite again, for one case.
 fullown() {
   local f k
-  f=$(jq -c --arg cmd "$3" --slurpfile rec <(cat "$1.testlog"/results/* 2>/dev/null | jq -cR 'fromjson? | objects') \
+  f=$(fullrecs "$1" "$3" "$4" | jq -c --arg cmd "$3" '.noFile = {files: [.files[] | select(.file == $cmd or .file == "")]}
+    | .files |= map(select(.file != $cmd and .file != ""))') && [ -n "$f" ] || return 1
+  k='[]'
+  if jq -e '.files != [] or .timeout.file != null' <<<"$f" > /dev/null; then k=$(fulljudge "$1" "$2" "$3" "$(jq -c 'del(.noFile)' <<<"$f")") || return 1; fi
+  fullunits "$3" "$(jq -c '.noFile' <<<"$f")" | jq -cs --slurpfile k <(printf '%s' "$k") '$k[0] + map({case: .name, line, runs: [], verdict: "unconfirmed", why: "file not known: not run again", issue: null, reused: false})'
+}
+# fullrecs <worktree> <command> <testfails() of the run>: that record with each failed case a record of results/ names
+# (as fullown() says) under its own file: a file the record has none of is added with those cases, and a case of no
+# file (the command's, or "") that a record names leaves it; such an entry left with no case goes when any record
+# named one. fullown() and fullcut() read it.
+fullrecs() {
+  jq -c --arg cmd "$2" --slurpfile rec <(cat "$1.testlog"/results/* 2>/dev/null | jq -cR 'fromjson? | objects') \
     --rawfile git <(git -C "$1" ls-files 2>/dev/null) "$RECJQ"'($git | split("\n") - [""]) as $git | [.files[].file] as $had
     | [$rec[] | select(.result == "fail" and (.file | type) == "string" and (.case | type) == "string" and IN(.file; $git[]) and (IN(.file; $had[]) | not))] as $fr
     | ([$fr[].file] | unique) as $new
     | .files += [$new[] | {file: ., cases: []}] | recs($fr; {files: $new}) | del(.oks)
-    | .noFile = {files: [.files[] | select(.file == $cmd or .file == "") | .cases |= map(select(IN(.name; $fr[].case) | not)) | select(.cases != [] or $fr == [])]}
-    | .files |= map(select(.file != $cmd and .file != ""))' <<<"$4") || return 1
-  k='[]'
-  if jq -e '.files != [] or .timeout.file != null' <<<"$f" > /dev/null; then k=$(fulljudge "$1" "$2" "$3" "$(jq -c 'del(.noFile)' <<<"$f")") || return 1; fi
-  fullunits "$3" "$(jq -c '.noFile' <<<"$f")" | jq -cs --slurpfile k <(printf '%s' "$k") '$k[0] + map({case: .name, line, runs: [], verdict: "unconfirmed", why: "file not known: not run again", issue: null, reused: false})'
+    | .files |= map(if .file == $cmd or .file == "" then (.cases |= map(select(IN(.name; $fr[].case) | not)) | select(.cases != [] or $fr == [])) else . end)' <<<"$3"
 }

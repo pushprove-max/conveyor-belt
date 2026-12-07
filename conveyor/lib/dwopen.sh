@@ -36,6 +36,13 @@ DWOPEN='[.[] | objects | select(.doneWhen != null)] | last
 # message, once its own Closes line says Refs, still has one.
 # shellcheck disable=SC2034 # read by landone(), lib/claim.sh
 DWCLOSES='\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b\s*:?\s+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+|\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b\s*:?\s+https?://\S+/issues/[0-9]+'
+# The jq def noclose: the string with each closing word's issue (#N, <owner>/<repo>#N, or a link to an issue or pull
+# request) named without its # or address ("Fixes #7" is "Fixes issue 7"), so GitHub closes none on a push or a merge.
+# A text Conveyor copies from a card into a commit message (cardsubject(), lib/card.sh) or a pull request's body
+# (landpr(), lib/push.sh) goes through it. Bug: a builder's `D2 not met: Fixes #7` in a landing pull request's body
+# closed #7 on the merge.
+# shellcheck disable=SC2034 # read by cardsubject() and landpr()
+DWNOCLOSE='def noclose: gsub("(?i)\\b(?<k>close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?<s>:?\\s+)(?:https?://\\S+/(?:issues|pull)/|(?<r>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#)(?<n>[0-9]+)"; "\(.k)\(.s)issue \(if .r then .r + " " else "" end)\(.n)");'
 # The card whose kept patch a card with no Done-when check of its own carries, from its worktree line's note
 # (resumeplan(), lib/card.sh: "... the kept patch of card <id>: ...", not one built from nothing); empty when it has a
 # check, or carries no kept patch.

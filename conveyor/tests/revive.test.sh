@@ -38,6 +38,24 @@ t_gonebuild() {
     || fail "the kept patch is not the worktree's change, its new file included: $(cat "$ST/kept/$c/$c.patch" 2>&1)"
   p=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST") && [ "$p" = 7 ] || fail "#7 was not given back to the pick (pick: '$p')"
 }
+# Bug it catches: block() removed the worktree (tidy()) with its blocked line appended unsynced and its kept patch and
+# base written with no sync, so a power cut could keep the removal and lose the line or the kept work. Each state
+# database call and tidy() are noted in order: the patch and base are synced, then the blocked line is appended with
+# sync, all before tidy().
+t_gonesync() {
+  local ended c=c20260101T000000-t-7
+  setup "[$(issue 7 2026-01-01)]"
+  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the card's process, ended
+  gonecard $c 7 $ended "$(date)"; wtchange $c
+  # shellcheck disable=SC2016 # expanded in the engine's shell (fx_in)
+  fx_in 'eval "realstdb() $(declare -f stdb | sed 1d)"; eval "realtidy() $(declare -f tidy | sed 1d)"
+    stdb() { local l; if [ "${1:-}" = append ]; then l=$(cat); echo "$*: $(jq -r .step <<<"$l" | paste -sd,)" >> "$STUB/calls"; printf "%s\n" "$l" | realstdb "$@"
+      else { [ "${1:-}" != sync ] || echo "$*" >> "$STUB/calls"; }; realstdb "$@"; fi; }
+    tidy() { echo tidy >> "$STUB/calls"; realtidy "$@"; }
+    revive ""'
+  [ "$(grep -E "^(sync |append cards( sync)?: blocked$|tidy$)" "$STUB/calls" | sed "s|$ST/||")" = "$(printf '%s\n' "sync kept/$c/$c.patch" "sync kept/$c/$c.base" 'append cards sync: blocked' tidy)" ] \
+    || fail "the kept patch and base, then the blocked line, were not synced before the worktree went (exit $RC): $(cat "$STUB/calls" 2>&1) $(cat "$T/$CASE/run.out")"
+}
 
 # The same mid-test, the loop killed over the card as the machine stopping kills it. The card has two test files,
 # setup's a.test.sh and b.test.sh, each run alone through test.fileCommand: a.test.sh passes, and b.test.sh, on the

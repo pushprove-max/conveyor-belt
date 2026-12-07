@@ -80,6 +80,27 @@ t_pmcache() {
   [ "$(pmran full)" = 't/a.test.sh: reads' ] && grep -qxF -- '-- ok t/b.test.sh (cached)' "$T/$CASE/run.out" \
     || fail "after src/a.txt, which t/a.test.sh read, changed: want t/a.test.sh run and t/b.test.sh kept, ran '$(pmran full)': $(cat "$T/$CASE/run.out")"
 }
+# Bug it catches: a pass stopped at its time limit (124) before a spot-checked file gave a result read that file as
+# failed, so fullcached() removed its kept passes, ran the whole suite again and returned that run's exit in place of
+# 124. The first run keeps the files' passes; with every kept file spot-checked, the next pass is cut with no result:
+# it returns 124, test.full runs once, and each kept pass stays.
+t_pmcachecut() {
+  local w=$T/$CASE/cards/full n
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo '{"testCacheSpotCheck": 0}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file"
+  pmsetup; tune '.test.cache = "manifest" | .test.fullPerFile = true'; pmwt full
+  # shellcheck disable=SC2016 # expanded in the engine's shell (fx_in)
+  fx_in 'cachedeps() { echo "$STUB/tracer.so"; }; fullcached "'"$w"'" "$(git -C "'"$w"'" rev-parse HEAD)"'
+  [ "$RC" = 0 ] || fail "the first full run did not pass: $(cat "$T/$CASE/run.out")"
+  # One kept file is enough: the cut pass must not read that spot-checked file, which gave no result, as failed.
+  n=$(find "$ST/testcache/v1" -type f | wc -l); [ "$n" -ge 1 ] || fail "the first full run kept no pass: $(cat "$T/$CASE/run.out")"
+  echo '{"testCacheSpotCheck": 100}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  # shellcheck disable=SC2016 # expanded in the engine's shell (fx_in)
+  fx_in 'cachedeps() { echo "$STUB/tracer.so"; }; eval "realtests() $(declare -f tests | sed 1d)"
+    tests() { echo "$2" >> "$STUB/fullruns"; [ "$(wc -l < "$STUB/fullruns")" = 1 ] || { realtests "$@"; return; }; rm -rf "$1.testlog"; : > "$1.test"; return 124; }
+    fullcached "'"$w"'" "$(git -C "'"$w"'" rev-parse HEAD)"'
+  [ "$RC" = 124 ] && [ "$(cat "$STUB/fullruns")" = test.full ] && [ "$(find "$ST/testcache/v1" -type f | wc -l)" = "$n" ] \
+    || fail "a pass cut at its limit did not return 124 with one run and its kept passes left (exit $RC, runs: $(paste -sd, "$STUB/fullruns"), kept: $(find "$ST/testcache/v1" -type f | wc -l) of $n): $(cat "$T/$CASE/run.out")"
+}
 
 # Contract 2, the flaky-test record: an entry for t/b.test.sh's case flips keeps it off a card's run (flakyoff()), and
 # the full run still runs it. Bugs it catches: a card's run ran the flaky case (its list had no `off` line for it), or

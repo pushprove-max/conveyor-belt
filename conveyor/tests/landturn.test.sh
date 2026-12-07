@@ -163,3 +163,15 @@ t_landturnlate() {
   [ "$(landfits c7)" = "fit ok clean,land refused stale," ] || fail "B's records do not hold its fit, then land refused stale: $(landfits c7)"
   [ "$(git -C "$R" show main:a.txt | tail -n 1)" = six ] || fail "B landed though its checks ran past the limit"
 }
+
+# Bug it catches: releasewait() (lib/push.sh) noted no wait, as landwait() notes its turn, so the land step's start
+# line gave none of the time the card waited for a release. A release holds RELHOLD for the first look and 30 s pass
+# before the next one finds it gone: the card's waits note a release wait of 30 s.
+t_releasewaitnote() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in the engine's shell (fx_in)
+  fx_in 'mkdir -p "$CARDS"; n=0; relheld() { n=$((n + 1)); [ $n = 1 ] && return 0; SECONDS=$((SECONDS + 30)); return 1; }; record() { :; }
+    releasewait c7 7 "$CARDS/c7"; cat "$CARDS/c7.waits"'
+  [ "$(jq -c 'select(.name == "release") | .sec' "$T/$CASE/run.out" 2>/dev/null)" = 30 ] \
+    || fail "the wait for the release was not noted as 30 s (exit $RC): $(cat "$T/$CASE/run.out")"
+}

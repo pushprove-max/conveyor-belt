@@ -22,14 +22,14 @@
 # the commit (mainred(), naming that landing),
 # and the push is held: a push line, result fail, kind check, its check the first file, its reason naming each file
 # with the landing that broke it and the first place its stack traces say it failed, or the scaled time limit it ran
-# past (pushfile()), so the loop pushes again only
+# past (pushfile()), and its excerpt the failed files' output (failexcerpt()), so the loop pushes again only
 # once main moves (checkheld()). It fails then, and when its worktree or the test slots cannot be had (kind
 # transport, tried again later). With the push check off (pushcheck()), it runs nothing and the push goes on.
 # The start of the reason of a push the run before it failed (checkheld() reads it).
 PUSHRAN='the run before the push failed'
 PUSHNOFILE='the test files linked to the landings did not run before the push: the test command cannot be given one test file; set test.fileCommand in .conveyor/project.json'
 pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
-  local c=$1 n=$2 sha=$3 wt=$CARDS/pushtest lands=() fs=() bad=() l f s i tc fc lm by old what why='' all='' took=$SECONDS tested=${PUSHTESTED:-$PUSHED.tested}
+  local c=$1 n=$2 sha=$3 wt=$CARDS/pushtest lands=() fs=() bad=() l f s i tc fc lm by old what why='' all='' x took=$SECONDS tested=${PUSHTESTED:-$PUSHED.tested}
   local -A fat=() hit=() # fat: why each failed file failed (pushfile()), which the reason gives after the landing that broke it; hit: cachehits()
   shift 3
   # Until #395 (the push.check rule): a state folder holding push.check.off runs no test before a push (owner's order),
@@ -118,9 +118,13 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   fi
   pushwt "$wt"; pushwt "$wt.at"
   [ ${#bad[@]} != 0 ] || { echo "$sha$all" > "$tested"; return 0; }
-  record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --argjson t $((SECONDS - took)) --arg f "${bad[0]}" \
+  # Its excerpt is the failed files' output in the run's log (failexcerpt()), which the Foreman's push blocked wake and
+  # status show, as for a failed pre-push hook. Bug: the record had none, so they showed no output of the failure.
+  x=$(failexcerpt "$(sed 's/\x1b\[[0-9;]*m//g' "$wt.log" 2>/dev/null | tr -d '\000\r')" \
+    "$(jq -cn --args '{all: $ARGS.positional}' "${fs[@]}" | jq -c --args '. + {failed: $ARGS.positional}' "${bad[@]}")") || x=''
+  record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --argjson t $((SECONDS - took)) --arg f "${bad[0]}" --arg x "$x" \
     --arg r "$PUSHRAN ${#bad[@]} test file(s) $what: $why. Each goes to the main-fix card of ${sha:0:12}, and main is pushed again once it moves" \
-    '{sha: $s, reason: $r, sec: $t, kind: "check", check: ($f | .[0:100])}')"
+    '{sha: $s, reason: $r, sec: $t, kind: "check", check: ($f | .[0:100])} + (if $x == "" then {} else {excerpt: $x} end)')"
   return 1
 }
 # Whether the run before a push (pushtests()) runs: always while the rule Push after a combined test run is on
@@ -239,15 +243,23 @@ hookfiles() { # <commit> <the hook's output>
 # has such lines (a hook whose runner prints no `== <file>` lines), the end of the whole output: its last 40 lines.
 # Either way, at most its last 2000 characters; nothing for an output with none.
 hookexcerpt() { # <the hook's output>
-  local o j x=''
+  local o j
   o=$(printf '%s\n' "$1" | sed 's/\x1b\[[0-9;]*m//g' | tr -d '\000\r')
   j=$(jq -cRn '[inputs] as $l | {all: ([$l[] | capture("^== (?<f>.*\\S)\\s*$").f] | unique),
     failed: ([$l[] | capture("^-- (FAIL|timeout) (?<f>.*\\S)\\s*$").f] | unique)}' <<<"$o") || j='{"all":[],"failed":[]}'
-  if [ "$(jq '.failed | length' <<<"$j")" != 0 ]; then
-    x=$(failout <(printf '%s\n' "$o") "$(jq -c '{files: [.failed[] | {file: ., cases: []}]}' <<<"$j")" "$(jq -c '{files: .all}' <<<"$j")" 2>/dev/null \
+  failexcerpt "$o" "$j"
+}
+# The excerpt of <output> (colour codes out) that a push block shows for its failed test files: {all, failed} names
+# the files the output has a `== <file>` line of and those that failed. As hookexcerpt() says: each failed file's
+# output under its `== <file>` line (failout()), else the output's last 40 lines; its last 2000 characters at most.
+# The run before a push (pushtests()) gives its own log's, its failed files known.
+failexcerpt() { # <output> <{all, failed} json>
+  local x=''
+  if [ "$(jq '.failed | length' <<<"$2")" != 0 ]; then
+    x=$(failout <(printf '%s\n' "$1") "$(jq -c '{files: [.failed[] | {file: ., cases: []}]}' <<<"$2")" "$(jq -c '{files: .all}' <<<"$2")" 2>/dev/null \
       | jq -r '[.files[] | select(.output) | "== \(.file)\n\(.output)"] | join("\n")' 2>/dev/null) || x=''
   fi
-  [ -n "$x" ] || x=$(tail -n 40 <<<"$o")
+  [ -n "$x" ] || x=$(tail -n 40 <<<"$1")
   jq -rRs 'sub("\\s+$"; "") | .[-2000:]' <<<"$x"
 }
 # Each test file a failed pre-push hook names (hookfiles()) run again alone, once, on <commit>, as the run before the

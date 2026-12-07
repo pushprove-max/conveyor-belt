@@ -238,3 +238,23 @@ t_doctoropencode() {
   grep -qxF 'ok: opencode, for the default models the pack names for it' <<<"$out" && ! grep -q '^missing: OpenCode' <<<"$out" && grep -qE '^ok: the judge \([^)]*, claude\) answers a call with no tools$' <<<"$out" \
     || fail "doctor refused OpenCode v2.4.1 (run --help lists --standalone and --archived), or did not pass its judge: $(grep -i 'opencode\|judge' <<<"$out")"
 }
+# Bug it catches: a project loop killed alone leaves its cards' processes holding its run lock, and doctorloops() still
+# counted the lock as a loop (pid ?) beside the machine's live one, so doctor said a second loop ran. The machine's
+# loop.json names this live shell; the project's names a gone process while a stand-in card holds its run lock: one
+# loop, the machine's.
+t_doctordeadloop() {
+  local gone hp
+  setup '[]'
+  sleep 0 & gone=$!; wait $gone # sleep: a stand-in for the killed loop, ended
+  mkfifo "$STUB/held" || fail "the barrier was not made"
+  ( exec 9>>"$ST/cards.jsonl.run" && flock 9 && echo held > "$STUB/held" && exec sleep 60 ) & hp=$! # sleep: a stand-in card that holds the run lock until killed below
+  read -r _ < "$STUB/held" # the barrier: the stand-in holds the lock
+  # shellcheck disable=SC2016 # expanded in the engine's shell (fx_in)
+  fx_in '. "$HERE/lib/machine.sh" && . "$HERE/lib/setup.sh" || exit 9; mkdir -p "$MACH"
+    jq -cn --argjson p "$$" --arg t "$(p_started "$$")" "{pid: \$p, started: \$t}" > "$MACH/loop.json"
+    jq -cn --argjson p '"$gone"' "{pid: \$p, started: \"Mon Jan  1 00:00:00 2026\"}" > "$ST/loop.json"
+    doctorloops'
+  kill "$hp"; wait "$hp" 2>/dev/null
+  grep -qx "ok: one Conveyor loop on this machine: the machine's Conveyor (pid [0-9]*)" "$T/$CASE/run.out" \
+    || fail "doctor counted the run lock its gone loop's card holds as a second loop (exit $RC): $(cat "$T/$CASE/run.out")"
+}

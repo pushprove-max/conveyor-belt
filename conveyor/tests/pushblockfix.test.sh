@@ -536,3 +536,17 @@ t_pushredlatereplaced() {
   out=$(eng "$PUSHLATE"'; nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
   pushlatekept "nochange on cfix (no change; cases fail on main, held by cnew1 on the belt: redreplaced())" "$out"
 }
+
+# Bug it catches: the run before a push (pushtests(), lib/pushrun.sh) that failed a test file wrote its push record
+# with no excerpt, so the Foreman's push blocked wake and `foreman status` had none of the file's output to show, as
+# they have for a failed pre-push hook (hookexcerpt()). lib/cart.test.js fails on main, printing why: the record's
+# excerpt is that output under the file's `== ` line.
+t_pushtestsexcerpt() {
+  pushfix true
+  # shellcheck disable=SC2016 # expanded by the stand-in runner
+  printf '%s\n' 'echo "$(git rev-parse HEAD) $1" >> "$STUB/ran"; bash "$1" || { echo "cart.js does not hold good"; exit 1; }' > "$STUB/one"
+  pushnow
+  [ "$(jq -r 'select(.step == "push" and .result == "fail" and .kind == "check") | .excerpt' "$ST/cards.jsonl" 2>/dev/null)" \
+    = "$(printf '%s\n' '== lib/cart.test.js' 'cart.js does not hold good')" ] \
+    || fail "the push record of the failed run before the push has no excerpt of lib/cart.test.js's output: $(grep '"step":"push"' "$ST/cards.jsonl") $(cat "$T/$CASE/push.out")"
+}
