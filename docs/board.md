@@ -1086,7 +1086,7 @@ step is a group of the Rules tab, with the same name, the rules of that group an
 1. **Queue & intake**: Build issues, Never build, Wait for the issues it depends on, Follow-up depth, Your new issues start
    in, Collaborators' issues start in, Outside issues, Flaky-test issues start held, and Split large issues and its
    limits.
-2. **Models & AI**: Most reviews per card, Least reviews per card, Minor findings end the reviews, Build prompt, Builder, Reviewer,
+2. **Models & AI**: Most reviews per card, Least reviews per card, Minor findings end the reviews, Builder, Build prompt, Reviewer,
    Judge, Findings the Judge always accepts, Auto-pick models by card group, Card account, Review account and Serena.
    The three review rules start at the value in force. The setup sends nothing for them unless you change one, or
    Step 0 picks a preset or project that sets it.
@@ -1293,11 +1293,16 @@ one control, and the value in force is the selected part.
        cards that ended their reviews for it: **Clean review**, **Minor findings**, **Limit of <n> reached** (n is
        the most reviews in force), **Repeat finding**, and **Conflict or test fix** (a rebase, a test fix, a lint fix
        or a landing ended them).
+   - **Card seats**: the rows **Builder**, **Build prompt**, **Fix session**, **Reviewer** and **Judge**, in that
+     order. The two rules of the Builder's session are directly under the Builder's row:
      - **Build prompt** (`control build-prompt`): **Full** or **Lean**. Lean: a build session gets a short system
        prompt, the short rules and the tools Bash, Read, Edit and Write only. Full: all card rules and tools. The default is Full. A click on the value
        that is not in force sends it. A card keeps the value it started with
        ([The lean build start](cards.md#the-lean-build-start)).
-   - **Card seats**: **Builder**, **Reviewer** and **Judge**, each a CLI installed on the loop's machine, then a
+     - **Fix session** (`control fix-session`): **Resume** or **Fresh**. A review fix or a test fix resumes the
+       card's build session, or starts a new session with the same prompt.
+
+     **Builder**, **Reviewer** and **Judge** are each a CLI installed on the loop's machine, then a
      model, then an effort ([Models](configuration.md#models)). The CLIs are claude, codex, opencode and antigravity
      (`agy`). For antigravity, the model menu lists the models that `agy models` shows, such as the Gemini models, and
      the effort menu lists only the efforts that `agy models` shows for the model you pick or type under **Other…**.
