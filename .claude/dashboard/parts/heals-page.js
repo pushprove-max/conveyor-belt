@@ -134,12 +134,12 @@
   // The moves up to harm of the last HARMED days: the dropped record's harm entries, and the entries (on the list, or
   // dropped again) whose expired mark is a move up to harm, as a review listed them again after it (each with that
   // mark as its dropped record, to draw it the same way). Only the moves whose card has not landed or closed (issue
-  // 2619: the snapshot's ended on the mark): a finished one stays in the Dropped list alone.
+  // 2619: the snapshot's ended on the mark): a finished one stays in the Dropped list alone. again: false, an expired mark.
   const harmMark = (e) => [e.dropped, e.expired].find((x) => x && x.why === 'harm');
   const harmsOf = (m) => m.dropped.concat(m.lists.flatMap((x) => list(x.entries).filter(Boolean)))
     .map((e) => ({ e, mark: harmMark(e) }))
     .filter(({ mark }) => mark && mark.ended !== true && Date.parse(mark.time) >= m.now - HARMED * DAY)
-    .map(({ e, mark }) => ({ ...e, dropped: mark }));
+    .map(({ e, mark }) => ({ ...e, dropped: mark, again: mark === e.dropped }));
   const TILE_SAID = { seen: `seen again, last ${LATELY} days`, leaving: `leave in ${SOON} days`, harm: `moved up to harm, last ${HARMED} days`, unchanged: 'fixed, file unchanged' };
   // A dropped entry's key: its entry and its drop (never an entry key alone, so it is never a list row's key).
   const goneKey = (e) => `${keyOf(e)}|${e.dropped.time}`;
@@ -592,7 +592,12 @@
     const why = h('span', 'sh-gone-why'), f = e.dropped.filed, T = S.ctx.text;
     why.append(S.ctx.chip(WHY[e.dropped.why] || e.dropped.why, { harm: 'bad', fixed: 'ok' }[e.dropped.why]));
     if (f) why.append(` ${e.dropped.why === 'fixed' ? 'by' : 'as'} `, typeof f === 'number' ? T.named('issue', `#${f}`, e.repoUrl ? `${e.repoUrl}/issues/${f}` : undefined) : T.named('card', String(f)));
+    // A move up to harm's card state (healsended(), the snapshot's state on the mark; none from an older engine): a
+    // badge, bad when the card did not land and nothing runs it; Queue again (heals harm --again) only from a dropped harm record.
+    const st = e.dropped.why === 'harm' && typeof e.dropped.state === 'string' ? e.dropped.state : null, bad = st === 'blocked' || st === 'no record', stuck = bad && e.again !== false;
+    if (st) why.append(' ', S.ctx.chip(st, bad ? 'bad' : 'quiet'));
     meta.append(h('code', 'sh-at', placeOf(text(e)) || `file ${NOT_READ}`), h('span', 'sh-from', `from ${fromOf(e)}`), why, S.ctx.since(e.dropped.time, ' ago'));
+    if (stuck) { const b = h('button', 'btn', 'Queue again'); b.type = 'button'; b.dataset.act = 'harm-again'; b.disabled = S.busy; meta.append(' ', S.ctx.twice(b, 'spend', 'Click again to queue its card', () => send([{ e, key: goneKey(e) }], 'again'))); }
     li.append(said(h('span', 'sh-row-title'), titleOf(e), e), meta, ...chk.gone(e, meta), ...fix.gone(e, meta), ...notesOf(e));
     return li;
   }
@@ -603,27 +608,28 @@
   }
   // POST /control heals <harm | drop | fixed> <ids> (fixed: the Last check's Drop as fixed, parts/heals-check.js), a project at a time, at most healsMax (parts/heals-audit.js) ids a
   // request, one after another; the first refusal stops the rest. An entry the host took is gone from the page at once.
+  // again: heals harm --again, an id a request (a harm row's Queue again, goneEl), whose row stays.
   function send(rs, act) {
-    const ctx = S.ctx, steps = [], by = new Map();
+    const ctx = S.ctx, steps = [], by = new Map(), again = act === 'again', WORDS = { harm: ['Not moved up', 'Moved up to harm'], again: ['Not queued', 'Queued again'] }[act] || ['Not dropped', 'Dropped'];
     rs.forEach((r) => by.set(r.e.repo, (by.get(r.e.repo) || []).concat(r)));
-    by.forEach((xs, repo) => { for (let i = 0, max = window.DASH_APP.healsMax[act]; i < xs.length; i += max) steps.push([repo, xs.slice(i, i + max)]); });
+    by.forEach((xs, repo) => { for (let i = 0, max = again ? 1 : window.DASH_APP.healsMax[act]; i < xs.length; i += max) steps.push([repo, xs.slice(i, i + max)]); });
     S.busy = true; S.note = 'Sending…'; drawEntries();
     const said = [];
     const go = (i) => {
       if (i >= steps.length) return Promise.resolve(true);
       const [repo, xs] = steps[i];
-      return ctx.post('control', { action: 'heals', args: [act].concat(xs.map((r) => r.e.id)), repo })
+      return ctx.post('control', { action: 'heals', args: (again ? ['harm', '--again'] : [act]).concat(xs.map((r) => r.e.id)), repo })
         .then((res) => res.text().then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` })),
           () => ({ ok: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' }))
         .then((a) => {
           said.push(a.said);
-          if (!a.ok) { S.note = `${act === 'harm' ? 'Not moved up' : 'Not dropped'}: ${a.said}`; return false; }
-          xs.forEach((r) => { S.gone.add(r.key); S.checked.delete(r.key); if (S.sel === r.key) S.sel = null; });
+          if (!a.ok) { S.note = `${WORDS[0]}: ${a.said}`; return false; }
+          if (!again) xs.forEach((r) => { S.gone.add(r.key); S.checked.delete(r.key); if (S.sel === r.key) S.sel = null; });
           return go(i + 1);
         });
     };
     go(0).then((ok) => {
-      if (ok) S.note = `${act === 'harm' ? 'Moved up to harm' : 'Dropped'}: ${said.join('; ')}`;
+      if (ok) S.note = `${WORDS[1]}: ${said.join('; ')}`;
       S.busy = false;
       ctx.redraw();
     });

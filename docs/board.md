@@ -3198,6 +3198,12 @@ With no entry, the tab says what the list is for.
   pressed, and a line above the rows names the filter. Click **× clear** on that line, or click the tile again, to
   remove the tile filter. The search and the kind chip stay as they are. The tile filter works with the search, the sort and the kind chips. Click **Moved up to harm** to
   show only the entries that the tile counts in the rows, with the same filter line. Each row shows its finding, why it left the list and when. A row has no check box, as these entries are not on the list. The search and the sort apply to them; the kind chips do not.
+  After the card id, a badge shows the card's state: **in flight** or **queued** (grey), or **blocked** or **no
+  record** (red). A blocked card or one with no record gets **Queue again**: click it, then click it again. It runs
+  `conveyor.sh heals harm --again <id>`, which puts a blocked card back in the queue or files a new card, and the
+  line above the rows shows the answer. A snapshot of an older engine has no state: the row shows no badge and no button.
+  A move that a later review listed again keeps its badge but has no **Queue again**: that review took its finding out
+  of the dropped record, so `heals harm --again` has nothing to queue.
   **Fixed, file unchanged**: the entries that the last check calls fixed, but whose file main did not change after
   the entry. Read these. Click the tile to show only them.
 - **Check which are fixed** box: under the tiles, after a check started. It shows the state (**Running** and its
