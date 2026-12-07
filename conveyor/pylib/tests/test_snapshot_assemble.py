@@ -146,6 +146,22 @@ class Assemble(unittest.TestCase):
         self.assertEqual((r["selfheals"]["entries"], r["belt"][0]["acts"], r["prices"]["overrides"], bool(r["prices"]["builtIn"])),
                          ([], ["shut"], {}, True))
 
+    def test_all_projects_daily_limit_in_health(self):
+        """Bug caught: the snapshot's health said "running" under `conveyor.sh machine daylimit 1` with $0.90 spent
+        today and the project's own daily limit off, so the Foreman said no loop is running for a loop the all-projects
+        daily limit paused. The host file's one record is this project, its spend its loop's fresh day file."""
+        host, day = os.path.join(self.dir, "host.json"), os.path.join(self.st, "cards.jsonl.day")
+        write(host, json.dumps({"dayUsd": 1, "records": [{"repo": "ex", "main": os.path.join(self.dir, "main")}]}))
+        write(day, '{"usd":0.9}\n')
+        os.utime(day, (NOW, NOW))
+        for p in (host, day):
+            self.addCleanup(os.remove, p)
+        rc, out, err = self.run_(self.args)
+        self.assertEqual(rc, 0, err)
+        h = json.loads(out)["health"]
+        self.assertEqual((h["state"], h["reason"]), ("paused by all-projects daily limit",
+                         "today's spend of every project, $0.90, is 90% or more of the $1 all-projects daily limit"))
+
     def test_price_table_not_run(self):
         """Bug caught: the snapshot drops the third value of parts.priced() (whether the price table ran) and shows the
         unpriced steps' sum, 0, as the dollars of today, the 7 days and a landed card, where it must show none (null);
