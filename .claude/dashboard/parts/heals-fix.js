@@ -139,7 +139,7 @@
   // ---- the run box ----
   const boxEl = () => { const box = h('section', 'sh-chk sh-fixrun'); box.hidden = true; return box; };
   function drawBox(m) {
-    const ctx = S.ctx, box = S.el.querySelector(':scope > .sh-fixrun'), x = listOf(), rec = recOf(x);
+    const ctx = S.ctx, box = S.el.querySelector(':scope > .sh-pane > .sh-fixrun'), x = listOf(), rec = recOf(x);
     box.hidden = !rec;
     if (!rec) { box.replaceChildren(); return; }
     const [word, tone] = chk.STATE[rec.state], t0 = ctx.parse(rec.started), t1 = ctx.parse(rec.ended);

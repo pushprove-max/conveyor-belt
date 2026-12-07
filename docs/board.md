@@ -3202,6 +3202,11 @@ With no entry, the tab says what the list is for.
   to a follow-up card and which come to this list, why an entry gets no fix round, when an entry leaves the list, and
   why a finding seen in real logs is harm. On Control Tower v2, **Harm or self-heals** opens a help dialog with these
   rules and a link to [Harm or self-heals](cards.md#harm-or-self-heals). On the other Board, it is that link.
+- **Sub-tabs**: under the title block, two tabs: **Self-heals list (N)**, with the entries on the list, and **Docs
+  (N)**, with the entries of the Docs list. **Self-heals list** holds the tiles, the area cards, the search field,
+  **Sort**, the kind chips, the rows, the detail panel and **Dropped entries**. **Docs** holds the Docs list alone (see
+  **Docs** below). The address keeps the sub-tab as `list=docs`; with no `list` in the address the tab opens on
+  **Self-heals list**, so a reload and the Back button keep the sub-tab. The tab's count in the top bar does not change.
 - **Tiles**: **On the list**, with the issues and audits the entries come from. **Ready to batch**: the areas with 10
   entries or more. **Seen again, last 7 days**: a sighting starts the days of an entry again. **Leave in 7 days**: the
   entries that leave the list in 7 days or less. They stay in the dropped entries. **Moved up to harm, 30 days**: the entries moved up in the last 30 days whose card has not landed or closed, also those that a review found again later. An entry whose card landed or closed stays in the dropped entries with its card.
@@ -3289,7 +3294,7 @@ With no entry, the tab says what the list is for.
   **Queue N harm cards**. **Select all shown (N)**, above the rows, checks each
   row on the page now: the rows that the search, the kind chip and the tile show, up to the last **Show more**. Clear
   it to uncheck those rows. Rows that the filter hides, or that come after the page, keep their checks.
-- **Docs**: the Docs list by area. Its entries do not expire, so they have no ring. Each row shows the finding's
+- **Docs**: on the **Docs** sub-tab, with none of the list's controls: its lede, then the Docs list by area. Its entries do not expire, so they have no ring. Each row shows the finding's
   level, its title, its file and line, the issue it was found on, the judge's reason and the proof. **File docs sweep card** on an
   area opens the batch sheet for a docs sweep card of its entries. The Rules setting **Auto-file docs sweeps**, in
   the group Automation & Foreman, is Off by default. When it is On, the loop also files a docs sweep card for each area of the

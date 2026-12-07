@@ -73,7 +73,7 @@
   // ---- the check box ----
   const boxEl = () => { const box = h('section', 'sh-chk'); box.hidden = true; return box; };
   function drawBox(m) {
-    const ctx = S.ctx, box = S.el.querySelector(':scope > .sh-chk'), x = listOf(), rec = recOf(x);
+    const ctx = S.ctx, box = S.el.querySelector(':scope > .sh-pane > .sh-chk'), x = listOf(), rec = recOf(x);
     box.hidden = !rec;
     if (!rec) { box.replaceChildren(); return; }
     const [word, tone] = STATE[rec.state], t0 = ctx.parse(rec.started), t1 = ctx.parse(rec.ended);
