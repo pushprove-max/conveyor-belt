@@ -68,6 +68,15 @@ t_cardspinepretest() {
   spinelistrun 'OWNONLY=1'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/files")" = o.test.sh ] || fail "the run before the review did not list the own file alone: $(cat "$T/$CASE/files" "$T/$CASE/run.out")"
 }
+# Bug it catches: a change to the runner's library tests/lib.sh (no case of its own) counted it as one of the card's
+# own test files, so the zero-case check (nocases()) failed the card's run. tests/lib.test.sh, named as a test, stays one.
+t_cardspinelibhelper() {
+  setup '[]'
+  fx_wt 'mkdir -p tests && echo l > tests/lib.sh && echo t > tests/lib.test.sh && echo o > o.test.sh' m.txt m
+  fx_in "owntests \"\$FXWT\" > \"$T/$CASE/files\""
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/files")" = $'o.test.sh\ntests/lib.test.sh' ] \
+    || fail "owntests of a change adding tests/lib.sh, tests/lib.test.sh and o.test.sh did not list the two test files alone: $(cat "$T/$CASE/files" "$T/$CASE/run.out")"
+}
 # Bug it catches: after a session changed the change, test.changed (runfiles()) took a Spine file that passed before
 # off the run. It still takes off the own file that passed and that it does not select.
 t_cardspinerefit() {

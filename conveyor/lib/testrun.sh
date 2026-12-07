@@ -542,9 +542,11 @@ testcap() { # <file>...
 # A helper, setup, fixture or mock file (or one in a folder of such a name), that many tests may read (shared): no
 # test of its own (testsel(), listcmd()). A file named as a test (<name>.test.<ext>, <name>_spec.<ext>) is a test by
 # its file name, though the name starts with or holds setup or helper (tests/setup.test.sh, setupservice.test.sh).
+# A runner's library, lib.<ext> right in a test folder (conveyor/tests/lib.sh), is shared too: it holds no case.
 # base: a path's file name.
 SHAREDJQ='def base: split("/")[-1];
   def shared: test("(^|/)(__mocks__|__fixtures__|fixtures?|helpers?|support|testdata|mocks?)/"; "i")
+    or test("(^|/)(tests?|__tests__)/lib\\.[^./]+$"; "i")
     or (base | test("[._](test|spec)\\.[^.]+$"; "i") | not) and (base | test("^setup"; "i") or (sub("\\.[^.]*$"; "") | ascii_downcase | split("[._-]"; null)
       | any(IN("helper", "helpers", "setup", "fixture", "fixtures", "mock", "mocks", "conftest", "globals"))));'
 testsel() { # <worktree> [narrow] [<from commit> <to commit>]
