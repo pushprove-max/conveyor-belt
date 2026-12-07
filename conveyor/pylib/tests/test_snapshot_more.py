@@ -315,6 +315,25 @@ class LoopState(unittest.TestCase):
                         w.write(text + "\n")
                 self.assertEqual(healthin.loopruns(f), want, f"run lock held, loop.json {text}")
 
+    def test_loopruns_reads_a_loop_paused_by_the_daily_limit(self):
+        # Issue 3044. Bug it catches: a `serve` loop paused by the daily limit read as no loop, so the Foreman's wake
+        # told the owner to start one. Such a loop keeps its run lock (fd 8, run(), lib/run.sh) and its loop.json
+        # (turnsay()) names it, live, in the state "paused by daily limit": it runs. A `run` that ended on the pause
+        # left the lock free: no loop, though its loop.json says the same.
+        import fcntl
+        with tempfile.TemporaryDirectory() as d:
+            f = mock.Mock(state=os.path.join(d, "cards.jsonl"))
+            says = os.path.join(d, "loop.json")
+            f.path.side_effect = lambda k: says if k == "SAYS" else None
+            with open(says, "w", encoding="utf-8") as w:
+                w.write(json.dumps({"pid": os.getpid(), "started": procs.started(os.getpid()), "state": "paused by daily limit",
+                                    "reason": "today's spend $9.50 is 90% or more of the $10 daily limit"}, separators=(",", ":")) + "\n")
+            self.assertFalse(healthin.loopruns(f), "an ended run: no process holds the run lock")
+            fd = os.open(f.state + ".run", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+            self.addCleanup(os.close, fd)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            self.assertTrue(healthin.loopruns(f), "a paused serve loop holding the run lock")
+
 
 def inputs(cards, waits):
     """The last jq's inputs (Snap's i) of the snapshot of the cards: nothing else known, no GitHub issue but three."""

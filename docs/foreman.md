@@ -311,6 +311,9 @@ seconds again:
 - gh is signed out, GitHub does not answer, or the project gives no snapshot: the wake comes only when three polls in
   a row find it. One or two such polls give no wake. A gap of more than three polls since the last such poll (for
   example, a machine that was asleep) starts the count again at one.
+- No loop runs: the wake is `no loop is running`. When the daily limit also pauses picks (the state is `paused by
+  daily limit` or `paused by all-projects daily limit`), the wake says that a loop that you start now picks no card.
+  A loop that runs while the daily limit pauses it gives no such wake.
 - A release or full-test run that ends: the wake names the result and the failed cases.
 - Each fix card of a failed release suite has landed
   ([Fix cards of a failed suite](releases.md#fix-cards-of-a-failed-suite)): the wake names the version. It says that
