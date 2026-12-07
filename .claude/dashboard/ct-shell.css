@@ -1437,6 +1437,10 @@ strong.text-pill { font-weight: 700; }
 .rules-price-rest > summary { cursor: pointer; font-weight: 700; font-size: var(--fs-sm); min-height: 32px; display: flex; align-items: center; }
 .rules-price-rest[open] { display: grid; gap: var(--sp-2); }
 .rules-price-search { flex: 1 1 20ch; max-width: 40ch; }
+/* A seat's model as a find field (parts/rules-modelfind.js): the field, then the models that hold its text, in one column. */
+.rules-model-find { display: grid; gap: var(--sp-1); flex: 1 1 28ch; max-width: 48ch; min-width: 0; }
+.rules-model-find > .rules-price-search { max-width: none; }
+.rules-model-find > .board-from { margin: 0; }
 .rules-price-fastline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); color: var(--muted); font-size: var(--fs-xs); }
 .rules-price-acts { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
 .rules-price-acts:empty { display: none; }
@@ -1446,6 +1450,7 @@ strong.text-pill { font-weight: 700; }
   .rules-usd-other { flex-basis: 100%; } /* on a phone, the dollar limit's Other field and Set wrap under its choices */
   .rules-price-linebtn, .rules-price-rest > summary, .rules-prices .btn, .rules-prices .field, .rules-prices select { min-height: 44px; }
   .rules-price-search { max-width: none; flex-basis: 100%; }
+  .rules-model-find { max-width: none; flex-basis: 100%; width: 100%; } /* the find field and its list take the row's full width */
   .rules-price-seats { grid-template-columns: 1fr; }
 }
 .rules-price-editform { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-2) 0; }

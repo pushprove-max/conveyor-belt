@@ -660,7 +660,7 @@
   Object.assign(shared, window.DASH_APP.use('rules-moves', shared));
   const suite = window.DASH_APP.use('rules-suite', shared);
   Object.assign(shared, suite, window.DASH_APP.use('rules-spine', shared));
-  Object.assign(shared, window.DASH_APP.use('rules-lanes', shared));
+  Object.assign(shared, window.DASH_APP.use('rules-lanes', shared), window.DASH_APP.use('rules-modelfind', shared));
   Object.assign(shared, window.DASH_APP.use('rules-presets', shared));
   Object.assign(shared, window.DASH_APP.use('rules-rows', shared));
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));

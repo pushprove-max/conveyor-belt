@@ -658,7 +658,8 @@ judge calls (`agy conversations clean <id>`). A conversation that `agy` cannot c
 
 The builder seat (build, fix and rebase sessions) can run any model OpenCode exposes. Choose it with
 `conveyor.sh control model opencode <provider>/<model> [effort]` (the provider and model as `opencode models` names them; one
-it does not list is taken as typed, and fails in the card when OpenCode cannot run it) or in the Board's Builder row on the Rules tab; the pack's `models.allowed.opencode`,
+it does not list is taken as typed, and fails in the card when OpenCode cannot run it) or in the Board's Builder row on the Rules tab, where a list of more
+than 20 models is a find field: type a part of the name, then click the model; the pack's `models.allowed.opencode`,
 as `opencode:<provider>/<model>`, can name one as the seat's default. OpenCode 2.x,
 with `--standalone` and `--archived`, must be on PATH (`npm install -g @opencode/cli`; OpenCode 1.x is no longer
 supported: to upgrade, run that command, then `conveyor.sh doctor`) and signed in to the provider (`opencode auth login`). A step it

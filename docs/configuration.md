@@ -2209,6 +2209,8 @@ To use OpenCode for a seat:
    models it can reach.
 2. Set the seat: `conveyor.sh control reviewer opencode openrouter/<model> high`, or
    `conveyor.sh control judge opencode openrouter/<model>`, or pick OpenCode and then the model on the Rules tab.
+   With more than 20 models, the Rules tab shows a find field in place of the model menu: type a part of the name
+   and click the model ([Rules](board.md#rules)).
 
 For each seat, the builder, fix and test-fix seats too, OpenCode gets the effort as the model's variant
 (`<provider>/<model>#<effort>`); a seat with no effort runs with no variant. A model that has no such variant fails
