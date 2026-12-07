@@ -2665,7 +2665,9 @@ the next `release-prep` or `release`): its end (for a run found gone, the last t
 was found), its start, its kind (`release` or
 `full test`), the release's version (null for a full test), the commit, its state (`passed`, `failed`, or `stopped` for
 a run stopped, lost, or cut at its time limit), the cases done and failed, the failed cases
-judged flaky, its seconds, its mode, the files it ran at once and the machine it ran on. A run that runs no test adds none: a
+judged flaky, the files that failed, its seconds, its mode, the files it ran at once and the machine it ran on. A run of Run
+full test suite also names its start in its own record, so the Board shows its failed cases under its line and not
+under another run's. A run that runs no test adds none: a
 release that takes its suite's pass from the commit's status, and a run that reuses a pass of every file on its very
 commit. The file keeps its last 50 lines, and the snapshot's `fullTest.runs` holds the last 10 by their end, newest first.
 

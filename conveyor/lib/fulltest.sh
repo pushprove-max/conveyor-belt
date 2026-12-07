@@ -50,7 +50,8 @@
 # nothing was to be pushed), by (who pushed anyway), reused (a run's: null for a whole suite, else {sha, time, ran,
 # kept, machine}: the run reused, the files rerun, none when nothing ran, the passes kept, and the reused line's
 # machine: ssh or devbox when that run ran on a box over ssh or a devbox, or kept passes of one (suitekeep()), else
-# local), unconfirmed (a run's: each case neither flaky nor fix, {case, line, why}; none filed an issue) and yieldSec (a run's: the seconds its suite gave way to the cards' test runs, fullyield()).
+# local), unconfirmed (a run's: each case neither flaky nor fix, {case, line, why}; none filed an issue), yieldSec (a run's: the seconds its suite gave way to the cards' test runs, fullyield())
+# and started (a run's: when its tests started, the started of its line of $WHOLERUNS; null when none ran, as a pass reused whole).
 # $FULLTEST.running holds {since, sha, how, pid: the run's process} while the lock is held, once its tests start
 # suiteStarted, mode and atOnce (its line of $WHOLERUNS: wholerun(), fullstop()), and, once a red
 # run's failed cases are run alone, counts: the whole run's suiteprog(). Each run's files, with their results and
@@ -209,8 +210,9 @@ suiteadd() { # <line>
 }
 # Each whole-suite run that ended, of either starter (#3062), one line a run, the newest last: {time (its end), started,
 # kind (release: relsuite(), commands/release-prep.sh; full test: fullrun()), version (a release's, else null), sha,
-# state (passed, failed or stopped), done, failed (suiteprog()), flaky (its failed cases judged flaky), sec, mode
-# (serial or parallel), atOnce, machine (local, ssh or devbox)}. Only a run whose tests started writes one (its
+# state (passed, failed or stopped), done, failed (suiteprog()), flaky (its failed cases judged flaky), red (its failed
+# files, suiteprog()'s files.failed: a later release record may drop them), sec, mode (serial or parallel), atOnce,
+# machine (local, ssh or devbox)}. Only a run whose tests started writes one (its
 # suiteStarted, set as they start: a pass reused whole, suitereuse() 3, runs none and writes none); a run stopped, or
 # whose process is gone, gets a stopped one (wholegone()), as does a pass cut at its time limit. A run has one line: a line of its kind, start and commit is not added again,
 # so a stop as the run writes its own end adds none. The last WHOLERUNS_KEEP lines are kept; the snapshot's
@@ -223,8 +225,8 @@ wholerun() { # <kind> <version or ""> <commit> <state> <started> <suiteprog() of
   l=$(jq -cn --arg t "${11:-$(clock)}" --arg st "$5" --arg k "$1" --arg v "$2" --arg s "$3" --arg r "$4" \
     --slurpfile p <(printf '%s' "$6") --slurpfile j <(printf '%s' "$7") --arg md "$8" --arg at "$9" --arg m "${10:-${SH_KIND:-local}}" \
     '($p[0] // {}) as $p | {time: $t, started: $st, kind: $k, version: (if $v == "" then null else $v end), sha: $s, state: $r, done: ($p.done // 0),
-      failed: ($p.failed // 0), flaky: ([($j[0] // [])[]? | objects | select(.verdict == "flaky")] | length),
-      sec: ([($t | fromdate) - ($st | fromdate), 0] | max), mode: $md, atOnce: ($at | tonumber? // null), machine: $m}') || return 1
+      failed: ($p.failed // 0), flaky: ([($j[0] // [])[]? | objects | select(.verdict == "flaky")] | length), red: [($p.files | objects | .failed)[]? | strings],
+      sec:([($t | fromdate) - ($st | fromdate), 0] | max), mode: $md, atOnce: ($at | tonumber? // null), machine: $m}') || return 1
   ( flock 9 && { [ -z "$(jq -cR --arg k "$1" --arg st "$5" --arg s "$3" 'fromjson? | objects | select(.kind == $k and .started == $st and .sha == $s)' "$WHOLERUNS" 2>/dev/null)" ] || exit 0
     { cat "$WHOLERUNS" 2>/dev/null; printf '%s\n' "$l"; } | tail -n "$WHOLERUNS_KEEP" > "$WHOLERUNS.new" && mv -f "$WHOLERUNS.new" "$WHOLERUNS"; } ) 9>>"$WHOLERUNS.lock"
 }
@@ -420,8 +422,9 @@ fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push und
   un=$(jq -c '[.[] | select(.verdict != "flaky" and .verdict != "fix") | {case, line, why}]' <<<"$cases") || un='[]'
   nu=$(jq length <<<"$un")
   [ "$nu" = 0 ] || echo "conveyor: full-test: $nu $([ "$nu" = 1 ] && echo 'failure not confirmed as a code bug' || echo 'failures not confirmed as code bugs'): no issue filed"
-  fullline "$(jq -cn --arg s "$sha" --argjson p "$([ "$how" = push ] && echo true || echo false)" --arg st "$state" --argjson rc "$rc" --slurpfile c <(printf '%s' "$cases") --argjson pu "$pushed" --slurpfile u <(printf '%s' "$reused") --argjson un "$un" --argjson ys "$ys" --slurpfile cut <(printf '%s' "$cut") \
-    '$c[0] as $c | $u[0] as $u | {kind: "run", push: $p, sha: $s, state: $st, exit: $rc, cases: $c, pushed: $pu, reused: $u, unconfirmed: $un, yieldSec: $ys} + ($cut[0] | if type == "object" then {reason, notRun} else {} end)')"
+  fullline "$(jq -cn --arg s "$sha" --argjson p "$([ "$how" = push ] && echo true || echo false)" --arg st "$state" --argjson rc "$rc" --slurpfile c <(printf '%s' "$cases") --argjson pu "$pushed" --slurpfile u <(printf '%s' "$reused") --argjson un "$un" --argjson ys "$ys" --slurpfile cut <(printf '%s' "$cut") --arg t0 "$st0" \
+    '$c[0] as $c | $u[0] as $u | {kind: "run", push: $p, sha: $s, state: $st, exit: $rc, cases: $c, pushed: $pu, reused: $u, unconfirmed: $un, yieldSec: $ys,
+      started: (if $t0 == "" then null else $t0 end)} +($cut[0] | if type == "object" then {reason, notRun} else {} end)')"
   # Its line of the whole-suite runs, when its tests ran: a red run whose every failed case was judged flaky passed, as a
   # release's does; a pass cut at its time limit (cut) is stopped, not failed, as its cases not run proved nothing.
   [ -z "$st0" ] || wholerun "full test" "" "$sha" "$(case $state in passed | flaky) echo passed ;; cut) echo stopped ;; *) echo failed ;; esac)" "$st0" "$pg" "$cases" \

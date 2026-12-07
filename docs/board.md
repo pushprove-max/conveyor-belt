@@ -1994,7 +1994,18 @@ test file. The files that run go on. A run that waited shows "Waited <time> for 
 its result. A release's suite does not wait for cards. A project with no `test.full` shows both buttons greyed
 (`conveyor/README.md`, The full test suite).
 
-The newest run shows under **Run full test suite**, with its age at the end, for example "2 h 00 min ago". A run that
+The line under **Run full test suite** shows the newest whole-suite run of either starter: a **Run full test suite**
+or **Push landed** run, or the suite of a release. It shows the run's chip, "Passed on <commit>: 1043 done, 0 failed",
+what started it ("by release 1.36.0" or "by Run full test suite") and its age at the end, for example "2 h 00 min
+ago". The failed-cases fold and the notes on flaky, declined and not confirmed cases and on the wait for a test slot
+belong to a run of the action: they show only under that very run, not under a later **Push landed** that reused its
+pass. When the newest run is a release's red run, the line names its red files, at most 5, then "and N more", with a
+link **Open the Release panel**; a later release that skips the suite does not remove them. A suite running for a
+release shows "running on <commit> for release <version>", as a run of the action shows "running on <commit>". An
+engine from before this list of runs shows the newer of the action's last run and the release's suite, by when the
+suite started: a release cut on an earlier **release-prep** pass is not newer than a run of the action after that
+pass.
+A run of the action that
 ended with no result shows an `error` chip for 24 hours. After that, it shows as plain grey text with no chip: "The last
 full test, 18 days ago, ended without a result: <reason>". The Board counts the 24 hours to the time Conveyor read
 the project. A run that its time limit stopped shows a `cut` chip and says how many cases ran: "Cut short on <commit>:

@@ -18,7 +18,7 @@ srlines() { jq -c "${1:-.}" "$T/$CASE/cards/suite-runs.jsonl" 2>/dev/null; }
 # SRKEYS: the fields of a line, sorted, as #3062's Design names them.
 # srcases <case>...: a suite's line that marks each case passed, as a runner does (cases/ok, suiteprog()'s done).
 srcases() { printf 'mkdir -p "$CONVEYOR_TEST_LOG/cases/ok" && for c in %s; do touch "$CONVEYOR_TEST_LOG/cases/ok/$c"; done' "$*"; }
-SRKEYS='["atOnce","done","failed","flaky","kind","machine","mode","sec","sha","started","state","time","version"]'
+SRKEYS='["atOnce","done","failed","flaky","kind","machine","mode","red","sec","sha","started","state","time","version"]'
 
 # Bug (#3062): a run of Run full test suite kept only its own record (fulltest.jsonl, its last run read), so no list of
 # the whole-suite runs held it. Its end adds one line of kind "full test", version null, with every field. Bug: the
@@ -32,6 +32,9 @@ t_suiterunsfull() {
   [ "$(srlines 'keys')" = "$SRKEYS" ] || fail "the full test's line lacks a field, or has another: $(cat "$f")"
   [ "$(srlines '[.kind, .version, .sha, .state, .done, .failed, .flaky, .mode, .atOnce, .machine, (.sec | type), (.started <= .time)]')" \
     = "[\"full test\",null,\"$A\",\"passed\",2,0,0,\"serial\",1,\"local\",\"number\",true]" ] || fail "the full test's line is wrong: $(cat "$f")"
+  # Bug (#3062 review E3, E4): the Board tied the action's record to a run by its commit alone, so a later Push landed
+  # that reused the pass gave its record to the earlier run. The record names its run's start, as its line does.
+  [ "$(ftl '.started')" = "$(srlines '.started')" ] && [ "$(ftl '.started')" != null ] || fail "the run's record names another start: $(ftl .started) $(cat "$f")"
   # 50 lines on file: the next run's line is the 51st, and the oldest goes.
   for i in $(seq 1 50); do echo "{\"n\":$i}"; done > "$f"
   loop full-test > /dev/null || fail "the second full-test did not start"; ftended 2
@@ -54,4 +57,17 @@ t_suiterunsrelease() {
   [ "$(srlines | wc -l)" = 1 ] || fail "the release cut with no suite added a line: $(cat "$f")"
   [ "$(loop snapshot --fresh | jq -c '[.fullTest.runs[] | [.kind, .version]]')" = '[["release","1.1.0"]]' ] \
     || fail "the snapshot's fullTest.runs does not show the release's run: $(loop snapshot --fresh | jq -c .fullTest)"
+}
+
+# Bug (#3062 review E1): a release's red run named its red files only in release/run.json, which `release-run skip`
+# writes over, so the Board showed the run red with no file named. Its line keeps them (red: suiteprog()'s
+# files.failed); a run with no file list (a stop's counts) has red [].
+t_suiterunsred() {
+  setup '[]'; mkdir -p "$T/$CASE/cards"
+  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null \
+      && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names || exit 1
+    wholerun release 1.2.0 abc failed 2026-12-07T10:00:00Z '{"done":9,"failed":2,"files":{"failed":["a.test.sh","b.test.sh"]}}' '[]' serial 1 \
+      && wholerun "full test" "" abd stopped 2026-12-07T11:00:00Z '{"done":1}' '[]' serial 1 ) > "$T/$CASE/run.out" 2>&1
+  [ "$(srlines '.red' | paste -sd' ')" = '["a.test.sh","b.test.sh"] []' ] \
+    || fail "the lines do not keep the red files: $(srlines . 2>&1) $(tail -c 300 "$T/$CASE/run.out")"
 }
