@@ -172,7 +172,10 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   checks, the seat check and the proxy check), starts as a build session does, with the same shared arguments
   (`claudeargs()`, `lib/control.sh`) on an empty settings file, in permission mode `default` with every built-in
   tool disallowed (`CLAUDENOTOOLS`, `lib/session.sh`, beside `BUILDNOTOOLS`), never with `--tools ""`: through an API
-  proxy, `--tools ""` with `--setting-sources ""` came back empty. In Shadow, the card builds on its builder as before. In On, the card uses the judge's
+  proxy, `--tools ""` with `--setting-sources ""` came back empty. Unlike a session, a call with no tools runs with
+  Claude Code's auto memory left on (`acctrun ... bare`, `lib/paths.sh`): through an API proxy, such a call with
+  `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` came back empty too. That is safe: the call has no tool to write a memory with,
+  runs one or two turns, and runs in a new scratch folder with no memory of its own. In Shadow, the card builds on its builder as before. In On, the card uses the judge's
   seats, but a seat that you set for the issue keeps your setting. 1 small card in 5 that names no pipeline file is
   a trial on the group's challenger. The challenger is Sonnet 5.5 at first, then the one that `next` puts on trial.
   The card builds at the judge's effort, fitted to its range in the builder's pick list. When the builder has a pick

@@ -718,7 +718,7 @@ askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt> 
   case $agent in
     claude) acct=$(acctenv "$(ctlacct "$4")") || { echo "$acct"; return 1; }; claudebare "$d" || { echo "no settings file for the call"; return 1; } # CLAUDE_ARGS (lib/control.sh)
       [ -z "${6:-}" ] || [ "$CONVEYOR_CLAUDESCHEMA" != 1 ] || { js=(--json-schema "$6"); so=true; }
-      (cd "$d" && proxyenv && cacheenv && acctrun "$acct" && exec timeout --kill-after=10 "$2" claude -p --model "$model" --effort "$3" "${CLAUDE_ARGS[@]}" \
+      (cd "$d" && proxyenv && cacheenv && acctrun "$acct" bare && exec timeout --kill-after=10 "$2" claude -p --model "$model" --effort "$3" "${CLAUDE_ARGS[@]}" \
         --no-session-persistence --output-format json "${js[@]}" <<<"$p" > "$d/raw" 2> "$d/err" 8>&- 9>&-); rc=$? ;;
     codex) model=$(codexmodel "$model") || { echo "$model"; return 1; }
       # The model id a family name resolved to, for a caller that records the call by the model it ran on (pickcall()); the schema, as the Codex can take it.

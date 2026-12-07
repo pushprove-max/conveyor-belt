@@ -347,7 +347,12 @@ acctenvsh() { # <name>
 # inherited CLAUDE_CONFIG_DIR never runs the cards on an account the guard and the Board do not read for them.
 # Every Claude session a card starts runs through it, so each runs with no auto memory: notes kept under
 # ~/.claude/projects/ would carry from card to card (--setting-sources "" does not turn that off).
-acctrun() { export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1; if [ -n "$1" ]; then export CLAUDE_CONFIG_DIR="$1"; else unset CLAUDE_CONFIG_DIR; fi; }
+# With bare, a call with no tools (claudebare(): askmodel(), startcheck(), routecall()) runs with the variable unset
+# (issue 3063: through an API proxy such a call with it set came back empty); that is safe, as the call has no tool to
+# write a memory with, runs one or two turns, and runs in a new scratch folder with no memory of its own.
+acctrun() { # <folder from acctenv> [bare]
+  if [ "${2:-}" = bare ]; then unset CLAUDE_CODE_DISABLE_AUTO_MEMORY; else export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1; fi
+  if [ -n "$1" ]; then export CLAUDE_CONFIG_DIR="$1"; else unset CLAUDE_CONFIG_DIR; fi; }
 # What of the control record decides the accounts a card started on it uses: its account, reviewAccount and reviewer,
 # and the seats it keeps for an issue (cards: a card of that issue runs on them).
 acctkey() { jq -c '[.account, .reviewAccount, .reviewer, .cards]' <<<"${1:-null}" 2>/dev/null; }
