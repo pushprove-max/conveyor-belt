@@ -94,13 +94,15 @@ def _refused():
 
 def _targets(bad):
     """The records the command files in (records text), no other project's; None once the call is refused, as one
-    whose project cannot be read is (filing-target.sh). Host records not understood go on bad."""
+    whose project cannot be read is (filing-target.sh). Host records not understood, or none (an empty records list),
+    go on bad: with no record, no project's new issues can be set to start held."""
     recs, why = _records()
     if recs is None:
         bad.append(f"every record ({last_line(why)})")
         return ""
     if not recs:
-        return recs
+        bad.append(f"every record (the records of {common.HOSTF} are an empty list)")
+        return ""
     rc, recs = _sh(["bash", common.FHERE + "/filing-target.sh", "targets", recs], run.IN + "\n")
     if rc != 0:
         deny(f"Not run: the project this command files an issue in could not be read ({recs[:400]}), so the hook "

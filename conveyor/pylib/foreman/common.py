@@ -110,9 +110,11 @@ def init():
 
 
 def records(quiet=False):
-    """Every record of the host file, [(repo, main)]; with no records, or no host file (as the engine's projects() in
-    lib/machine.sh reads it), the main checkout this runs for, named for its folder. None, with the reason on stderr,
-    when the records are not understood (or a host file that is there does not read)."""
+    """Every record of the host file, [(repo, main)]; with no records key, or no host file (as the engine's projects() in
+    lib/machine.sh reads it), the main checkout this runs for, named for its folder, its path any that starts with /
+    (a host record's main matches MAIN_RE); [] for an empty records list (the last project removed), which the filing
+    hook refuses (filing._targets). None, with the reason on stderr, when the records are not understood (or a host
+    file that is there does not read)."""
     try:
         recs = _field(_hostjson(), "records")
     except FileNotFoundError:
@@ -123,11 +125,13 @@ def records(quiet=False):
     else:
         read = True
     if read:
-        if recs is None or recs is False:
+        own = recs is None or recs is False
+        if own:
             recs = [{"repo": CONVEYOR_MAIN.split("/")[-1], "main": CONVEYOR_MAIN}]
-        ok = (isinstance(recs, list) and len(recs) > 0
+        ok = (isinstance(recs, list)
               and all(isinstance(r, dict) and isinstance(r.get("repo"), str) and REPO_RE.fullmatch(r["repo"])
-                      and isinstance(r.get("main"), str) and MAIN_RE.fullmatch(r["main"]) for r in recs)
+                      and isinstance(r.get("main"), str)
+                      and (r["main"].startswith("/") if own else MAIN_RE.fullmatch(r["main"])) for r in recs)
               and len({r["repo"] for r in recs}) == len(recs))
     if not ok:
         if not quiet:

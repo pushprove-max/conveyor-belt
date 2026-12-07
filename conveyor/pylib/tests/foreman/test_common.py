@@ -110,11 +110,25 @@ class Records(Base):
         self.assertEqual(common.records(), [("alpha", common.CONVEYOR_MAIN)])
         self.assertEqual(common.mine(), [("alpha", common.CONVEYOR_MAIN)])
 
+    def test_records_empty_list(self):
+        # Bug caught: {"records": []} (the last project's record removed) taken as records not understood, so
+        # `foreman.sh off` (mine, via the claim) failed and left the waiter on, where projects() reads it as no projects.
+        self.host({"records": []})
+        self.assertEqual(common.records(), [])
+        self.assertEqual(common.mine(), [("alpha", common.CONVEYOR_MAIN)], "a checkout no record names is its own")
+
+    def test_records_no_host_file_space_in_path(self):
+        # Bug caught: with no host file, a checkout path with a space refused as if a host record named it, so
+        # `foreman.sh off` failed where projects() takes any path that starts with /.
+        common.CONVEYOR_MAIN = self.main("work projects/alpha")
+        self.assertEqual(common.records(), [("alpha", common.CONVEYOR_MAIN)])
+        self.assertEqual(common.mine(), [("alpha", common.CONVEYOR_MAIN)])
+
     def test_records_not_understood(self):
         # Bug caught: a host file that does not read, or a record of a bad shape, taken as no record (a Foreman of
         # nothing) where lib.sh says the records are not understood.
         for h in ("{broken", {"records": [{"repo": "a b", "main": "/a"}]}, {"records": [{"repo": "a", "main": "/a"}] * 2},
-                  {"records": []}, {"records": [{"repo": "a", "main": "rel"}]}):
+                  {"records": [{"repo": "a", "main": "/a b"}]}, {"records": [{"repo": "a", "main": "rel"}]}):
             with self.subTest(host=h):
                 self.host(h)
                 err = io.StringIO()

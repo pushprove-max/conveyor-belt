@@ -155,6 +155,16 @@ class Hook(Base):
         self.assertIn("Fast lane", common._read(self.t + "/judged"))
         self.assertIn("scripts/fast-lane.sh", common._read(self.t + "/judged"))
 
+    def test_refuses_with_an_empty_records_list(self):
+        # Bug caught: with {"records": []} (the last project removed) the hook found no record to set held and let
+        # `gh issue create` run, so the issue it filed could start unheld and be built before the owner's yes.
+        common.HOSTF = self.t + "/empty-host.json"
+        with open(common.HOSTF, "w") as f:
+            json.dump({"records": []}, f)
+        out, calls = self.filing(MINE)
+        self.assertIn(f"every record (the records of {common.HOSTF} are an empty list)", self.denied(out))
+        self.assertEqual(calls, [], "a record was marked, or the judge asked, for a filing with no record to hold")
+
     def test_files_what_the_judge_says_is_the_project(self):
         # Bug caught: a host's issue about its own pack and scripts was refused.
         out, calls = self.filing(MINE)
