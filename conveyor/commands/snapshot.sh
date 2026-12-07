@@ -9,7 +9,7 @@
 # a minute, with 12 to 35 of them running at once, so no reader got one before it stopped waiting.
 # When an input changed after that build began (a record line, the retried lines, the control record, the files the
 # stream watches beside them (watch.py STATE_FILES, but for foreman-notes: each print reads it), a card's live record or a proof run's, a card begun or ended, the
-# issues list the stream keeps or the loop's, ISSUES, the test map or its run's progress (watch.py MAP_FILES):
+# issues list the stream keeps or the loop's, ISSUES, the read time of an empty one, ISSUESREAD, the test map or its run's progress (watch.py MAP_FILES):
 # snapinputs) or the kept snapshot is SNAPOLD seconds old
 # (what counts on the clock alone, and an issues list asked of GitHub), the reader starts the writer in the background.
 # The writer is one process a project (it holds KEPT.lock while it builds; a second one finds it held and ends): it
@@ -59,7 +59,7 @@ esac
 # the build itself writes (testfiles.sh), so a build would make the next one due.
 snapinputs() {
   local M=$MAIN/.conveyor ta=${STATE%/*}/testactions
-  local f=("$STATE" "$RETRIED" "$CONTROL" "$ST/pushed" "$ST/limit.jsonl" "$ST/maintest.json" "$ST/loop.json" "$ISSUES" "$CARDS" "$CARDS/mainrun" "$M"
+  local f=("$STATE" "$RETRIED" "$CONTROL" "$ST/pushed" "$ST/limit.jsonl" "$ST/maintest.json" "$ST/loop.json" "$ISSUES" "$ISSUESREAD" "$CARDS" "$CARDS/mainrun" "$M"
     "$HOST" "${STATE%/*}/suiteruns.jsonl" "$ta")
   [ -z "$GITHUB" ] || f+=("$GITHUB/issues")
   [ -n "$(find "${f[@]}" -maxdepth 1 \( ! -path "$CARDS/*" ! -path "$M/*" ! -path "$ta" ! -path "$ta/neverloads*" -o -path "$CARDS/mainrun" -o -name '*.live' \

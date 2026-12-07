@@ -563,9 +563,9 @@ class Stream:
         lib/issues.sh) is when the read began, new at every read: kept, each read was a change, a github snapshot came
         every GITHUB_EVERY seconds, and each one took the place of the change a stale kept snapshot still owed."""
         out = {}
-        for name in ('issues', 'labelled', 'gh', 'ghreach', 'cardfar', 'cardparents'):
+        for name in ('issues', 'labelled', 'gh', 'ghreach', 'cardfar', 'cardparents', 'issuesread'):  # issuesread: an empty list's read time, the state folder's issuesread.json (ISSUESREAD, lib/paths.sh), written only by a read that found none, can clear a card's wait (readat, DEPS). Bug: unseen, the Board kept the wait.
             try:
-                with open(os.path.join(self.github, name), 'rb') as f:
+                with open(os.path.join(self.state, 'issuesread.json') if name == 'issuesread' else os.path.join(self.github, name), 'rb') as f:
                     out[name] = f.read()
             except OSError:
                 out[name] = None

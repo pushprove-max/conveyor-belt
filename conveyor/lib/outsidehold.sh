@@ -10,24 +10,37 @@ outsidenums() { # <DONE-OUTSIDE line>
     | awk '!s[$0]++ && ++n <= 50'
 }
 
-# Prints `<issue> TAB <hold>` for each <issue>, read at the review as the snapshot's held list reads its reasons
-# (reasons(), pylib/snapshot/snapopen.py; their text as `foreman status` words them): held with its reasons (your
-# hold, or "changed by @<login> after your yes" when the pick held it again after an edit, edited() in lib/pick.sh;
-# "waits for #n ..." for its open dependencies not landed, waits() of DEPS in lib/prompts.sh), else released at its
-# time, else not in the control record. <control record> empty: the record could not be read, and the hold of each is
-# not known. <open issues> empty: they could not be read, and the line says whether it waits is not known.
-outsideholds() { # <control record> <open issues json> <issues, a number a line>
-  local c=$1 o=$2 n
-  [ -n "$c" ] || { while read -r n; do [ -z "$n" ] || printf '%s\thold not known (the control record could not be read)\n' "$n"; done <<<"$3"; return 0; }
-  jq -r --argjson c "$c" --arg ns "$3" --argjson known "$([ -n "$o" ] && echo true || echo false)" --slurpfile cards <(recs 2>/dev/null) "$DEPS"'
-    map(.number) as $o | (map({key: (.number | tostring), value: .}) | from_entries) as $by
-    | $ns | splits("\n") | select(test("^[0-9]+$")) as $k | ($k | tonumber) as $i | ($c.released // {})[$k] as $r
-    | [if $i | IN(($c.held // [])[]) then (if ($r | type) == "object" and ($r.changed | type) == "string" then "changed by @\($r.changed) after your yes" else "your hold" end) else empty end,
-       ($by[$k] | objects | waits($cards; $o) | select(. != []) | "waits for \(map(if type == "number" then "#\(.)" else . end) | join(" "))")] as $why
-    | "\($k)\t" + (if $why != [] then "held (\($why | join("; ")))" elif $r != null then "released at \($r | if type == "object" then .at else . end)"
-      else "not in the control record" end)
-      + (if $known then "" else "; whether it waits for a dependency is not known (the open issues could not be read)" end)' \
-    <<<"${o:-[]}"
+# The snapshot the Board reads (`conveyor.sh snapshot`, commands/snapshot.sh, the reader `foreman status` asks), at most
+# OUTSIDEAGE seconds old: the kept one, else one built fresh (`snapshot --fresh`); both within OUTSIDEWAIT seconds in
+# all. Fails when none could be read in that time (#3049).
+OUTSIDEAGE=60 OUTSIDEWAIT=90
+outsidesnap() {
+  local s t=$SECONDS
+  s=$(timeout "$OUTSIDEWAIT" bash "$HERE/conveyor.sh" snapshot 2>/dev/null </dev/null) \
+    && jq -e --argjson a "$OUTSIDEAGE" '.snapshotAge | numbers | . <= $a' <<<"$s" >/dev/null 2>&1 \
+    || { t=$((OUTSIDEWAIT - (SECONDS - t))); [ "$t" -gt 0 ] && s=$(timeout "$t" bash "$HERE/conveyor.sh" snapshot --fresh 2>/dev/null </dev/null); } \
+    || return 1
+  printf '%s\n' "$s"
+}
+
+# Prints `<issue> TAB <hold>` for each <issue>, as the snapshot on stdin (outsidesnap()) holds it, its one source
+# (#3049: the review worked the holds out by rules of its own, and said "not in the control record" for an issue
+# the Board showed held by its label): one in its held list (open.held, heldrow() in pylib/snapshot/snapopen.py) is
+# held with the text `foreman status` gives it (heldtext() of HELDWHY, pylib/foreman/watch_jq.py: its reasons and
+# when you released it);
+# any other is not held (queued, on the belt or closed). No snapshot, or one with no held list: "hold not read".
+outsideholds() { # <issues, a number a line> < <snapshot>
+  local w
+  w=$(PYTHONPATH="$HERE" python3 -S -c 'import sys
+if sys.path[:1] == [""]: del sys.path[0]
+from pylib.foreman.watch_jq import HELDWHY; print(HELDWHY)') || w=''
+  jq -rn --arg ns "$1" --argjson w "$([ -n "$w" ] && echo true || echo false)" "${w:-def heldtext(\$h): \"\";}"'
+    ([(try input catch null) | objects | .open | objects | .held | arrays] | first) as $held
+    | $ns | splits("\n") | select(test("^[0-9]+$")) as $k | ($k | tonumber) as $i
+    | "\($k)\t" + if $held == null or ($w | not) then "hold not read"
+      else (first($held[] | objects | select(.issue == $i)) // null) as $h
+        | if $h == null then "not held"
+          else heldtext($h) | if . == "" then "held" else "held (\(.))" end end end'
 }
 
 # The line a no-change reply ends with: its last line that holds more than white space, before a trailing `## Done

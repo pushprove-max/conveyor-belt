@@ -5,7 +5,7 @@
 # The only tools of a Claude session with the rule Build prompt lean (builder(), lib/session.sh), and of its keep-warm
 # ping (warmping(), lib/claudelast.sh).
 # shellcheck disable=SC2034 # read by builder() (lib/session.sh) and warmping() (lib/claudelast.sh)
-LEANTOOLS=Bash,Edit,Write
+LEANTOOLS=Bash,Read,Edit,Write
 # The rule Build prompt (buildPrompt of the control record the card started on, CARDCTL, else the one in force): lean
 # when it is the word lean; full for each other value, and for a record with no such key or that cannot be read. With
 # lean, session1() (lib/session.sh) starts each Claude session of the card with the short rules (leanargs()),

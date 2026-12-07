@@ -185,7 +185,7 @@ such key reads as `full`, and a build starts as described above. With `lean`,
 each Claude Code build, fix and rebuild session of the card gets the short rules of `conveyor/rules/card-lean.md` under
 `# Rules` in place of the card rules: not the core rules, not the pack's `.conveyor/card-rules.md`, no area rule file
 and no Card Spine text. The header, the issue and the rest of the brief stay the same. The session gets only the
-tools `Bash`, `Edit` and `Write`, and no Serena. In place of Claude Code's own system
+tools `Bash`, `Read`, `Edit` and `Write`, and no Serena. In place of Claude Code's own system
 prompt, it gets the short system prompt in `conveyor/rules/lean-system.md`. The card settings file and its guard hooks
 stay the same. With the rule Only the Test step runs tests on, the test-run rule of the short rules is replaced, as it
 is in the full rules. A card reads the key from the control record that it started on, so a change applies to cards
@@ -474,9 +474,12 @@ its reply ends with one of two lines:
   the line names cut at 4000 bytes, and at most 40000 characters in all. The files that the line names come first,
   then its folders; in a folder, the files that the session changed come first, the smallest first. A file that the
   limit leaves out is counted in the evidence, not shown. For each issue that the line names, the reviewer also sees
-  whether Conveyor holds it at the time of the review, with the reasons that the Board's **Held (not built)** column shows for it:
-  `Conveyor: held (your hold)`, `Conveyor: held (waits for #14)`, `Conveyor: released at <time>`,
-  `Conveyor: not in the control record`, or `Conveyor: hold not known (the control record could not be read)`. The
+  whether Conveyor holds it at the time of the review, read from the snapshot's held list, the one that the Board's
+  **Held (not built)** column shows, with its reasons worded as `foreman status` words them: for example
+  `Conveyor: held (your hold: control release)`, `Conveyor: held (label <built label>: remove the label)` or
+  `Conveyor: held (waits for #14)`. An issue that is not in the held list (queued, on the belt, or closed) shows
+  `Conveyor: not held`. The snapshot is at most 60 seconds old: an older one is built again first. When no snapshot
+  can be read or built in 90 seconds, the line is `Conveyor: hold not read`, and the review goes on. The
   session does not have to run `control hold` to prove that an issue it filed is held. Each line of an issue's text
   and of a file starts with `> `, so a line in them cannot pass for the hold line.
 
@@ -1261,8 +1264,11 @@ Foreman's blocked list keep the card blocked, with its reason.
 
 An issue with a `Depends on:` line that names the issue of the card waits while the card files its follow-ups, also
 when a push has closed that issue. It also waits until the next read of the open issues after the filing ends, as a
-read that began before then can show no new follow-up. A read that finds no open issues has no time, so after it the
-issue waits until each follow-up has landed or a later read finds open issues. When the filing fails, the issue waits
+read that began before then can show no new follow-up. A read that finds no open issues has no time of its own, so
+Conveyor keeps the time of the last read of all open issues that finds none in `issuesread.json` in the state folder.
+So a card with no GitHub issue that
+depends on the issue is picked once its last open follow-up closes, also when no open issue is left. Without that file,
+the card waits until each follow-up has landed or a later read finds open issues. When the filing fails, the issue waits
 while the issue of the card is open.
 
 If the machine or the loop stops while a card files its follow-ups, the loop stops that card when it starts again,

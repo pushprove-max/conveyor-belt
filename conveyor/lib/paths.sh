@@ -495,6 +495,16 @@ GITHUB=${CONVEYOR_GITHUB:-}
 # The loop asks GitHub for the open issues before each pick, never under the records' lock (every card's line waits
 # on that lock), and keeps the answer here; the minute's sample takes it while it is younger than SAMPLE.
 ISSUES=${STATE%/*}/issues.json
+# When the last full read of the open issues that found none began, {"readAt": "<UTC ISO 8601>"} (openissues(),
+# lib/issues.sh): readat (DEPS, lib/prompts.sh) reads it for an empty list, which has no readAt of its own. A read that
+# found an open issue does not write it, so an empty list is never given a time when an issue was open: GitHub had none
+# open at that time, as the list says. issuesreadat prints it, nothing when the file is missing or not of that shape (readat is then null: the card waits).
+ISSUESREAD=${STATE%/*}/issuesread.json
+issuesreadat() {
+  local s
+  { s=$(<"$ISSUESREAD"); } 2>/dev/null && [[ $s =~ ^\{\"readAt\":\"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z)\"\}$ ]] && printf '%s' "${BASH_REMATCH[1]}"
+  return 0
+}
 # shellcheck disable=SC2034 # read by lib/issues.sh, lib/run.sh, lib/records.sh and lib/snapshot.sh, sourced beside this file
 FIELDS=number,title,body,labels,milestone,createdAt,authorAssociation,stateReason # what a pick, the sample and the snapshot read of an open issue (stateReason: adopted() holds a REOPENED one)
 # Who opened an issue, openedby($owners) (GitHub's authorAssociation and author login, which openissues() adds;

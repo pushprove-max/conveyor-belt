@@ -520,7 +520,7 @@
     const full = choice('Full', 'build-prompt-full', `${name}: full`, known && now === 'full', to('full'));
     const lean = choice('Lean', 'build-prompt-lean', `${name}: lean`, known && now === 'lean', to('lean'));
     full.disabled = lean.disabled = !known;
-    el.append(row('build-prompt', name, 'Lean: a build session gets a short system prompt, the short rules and the tools Bash, Edit and Write only. Full: all card rules and tools.',
+    el.append(row('build-prompt', name, 'Lean: a build session gets a short system prompt, the short rules and the tools Bash, Read, Edit and Write only. Full: all card rules and tools.',
       seg(name, full, lean)));
   }
   function rulesReviews(el, r, c) {

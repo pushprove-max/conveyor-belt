@@ -64,8 +64,9 @@ bpcoreonly() { grep -vxF -f "$SRC/rules/card-lean.md" "$SRC/rules/card-core.md" 
 # card-lean.md does not have.
 bplean() { # <name> [teststep]
   local nt; nt=$(sed -n 's/^BUILDNOTOOLS=//p' "$SRC/lib/session.sh")
-  # Bug it catches too: a lean session kept the six tools Read, Grep and Glob too in place of Bash, Edit and Write.
-  grep -qF -- ' --tools Bash,Edit,Write ' "$T/$CASE/$1.args" && grep -qF -- "--disallowedTools $nt " "$T/$CASE/$1.args" \
+  # Bugs it catches too: a lean session kept the default tools (Grep, Glob and more), or lost Read, which Edit needs
+  # before it changes a file.
+  grep -qF -- ' --tools Bash,Read,Edit,Write ' "$T/$CASE/$1.args" && grep -qF -- "--disallowedTools $nt " "$T/$CASE/$1.args" \
     && ! grep -qiE -- '--mcp-config|serena|--resume' "$T/$CASE/$1.args" || fail "the $1 session was not launched lean, with no Serena: $(cat "$T/$CASE/$1.args")"
   # Bug it catches too: a lean session started without the card's settings file (its guard hooks): the settings
   # cmp in t_buildpromptlean reads the file cardsettings() made, not the claude call.
@@ -105,7 +106,7 @@ t_buildpromptlean() {
     jq -cn --arg m "$model" --arg d "$dir" --argjson t "$(cltools "$FXWT")" --argjson e "$EPOCHSECONDS" \
       "{id: \"s-lean\", agent: \"claude\", model: \$m, account: \$d, end: \$e, ctx: 1, step: \"build\"} + \$t" > "$FXWT.claudelast" || exit 4
     warmping "$FXWT"; :'
-  grep -qF -- ' --resume ' "$STUB/sessions" && grep -qF -- ' --tools Bash,Edit,Write ' "$STUB/sessions" \
+  grep -qF -- ' --resume ' "$STUB/sessions" && grep -qF -- ' --tools Bash,Read,Edit,Write ' "$STUB/sessions" \
     && [[ "$(cat "$STUB/sessions")" == *" --system-prompt $(cat "$SRC/rules/lean-system.md") "* ]] \
     || fail "the lean session's keep-warm ping did not resume it with its tools and system prompt (exit $RC): $(cat "$STUB/sessions" "$T/$CASE/run.out" 2>/dev/null)"
 }

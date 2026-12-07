@@ -27,6 +27,7 @@ health = importlib.import_module("pylib.snapshot.health")
 stuck = importlib.import_module("pylib.snapshot.stuck")
 views = importlib.import_module("pylib.views")
 control = importlib.import_module("pylib.control")
+snapfix = importlib.import_module("pylib.tests.snapfix")
 enc = views.enc
 
 NOW = calendar.timegm((2026, 11, 10, 12, 0, 0))
@@ -334,6 +335,38 @@ class Cards(unittest.TestCase):
         (bug: a card shown ready while what it waits on was never read)."""
         tc = cards.tcqueue(TCE, TCROWS, None, None, None, SHUTS, "follow-up", {}, PRIO)
         self.assertEqual(enc([[o["waitsFor"], o["pins"], o.get("fromParent"), o["rule"]] for o in tc]), EXPECT["tcnoiss"])
+
+    def test_queue_cards_empty_read(self):
+        """Bug caught (#3050): with no open issue left, readat was None, so a card with no GitHub issue that depends
+        on #7 waited on the Board for good once #7's one follow-up #9 closed without landing. The time of the last
+        read (ISSUESREAD, issuesread.json) is readat of an empty list, as the snapshot's "fn" reads it; with no file,
+        or one that does not read, the card waits as before; while #9 is open it waits on #9. DEPS readat
+        (lib/prompts.sh) gives the same of $ENV.ISSUESREADAT."""
+        cs = [{"card": "k7", "issue": 7, "step": s, "time": t, **x} for s, t, x in
+              (("picked", "2026-11-01T00:00:00Z", {}), ("landed", "2026-11-01T00:00:01Z", {"filing": True}),
+               ("filed", "2026-11-01T00:00:02Z", {"followups": [9]}))]
+        rows = [{"card": "k7", "issue": 7, "step": "filed", "result": "", "reason": "", "x": {"followups": [9]}},
+                {"card": "k7", "issue": 7, "step": "landed", "result": "", "reason": "", "x": {}}]
+        e = [{"id": "e1", "card": None, "title": "Needs 7", "time": "2026-11-01T00:00:00Z", "body": "Do it.\nDepends on: #7"}]
+
+        def waits(iss, read):
+            fn = cards.filingnow(cs, cards.readat(iss, read))
+            return cards.tcqueue(e, rows, iss, None, None, SHUTS, "follow-up", {}, PRIO, fn)[0]["waitsFor"]
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "issuesread.json")
+            self.assertEqual(waits([], p), [7], "no file: the card waits as before")
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write('{"readAt":"2026-11-01T00:00:05Z"}\n')
+            self.assertEqual(cards.readat([], p), "2026-11-01T00:00:05Z")
+            self.assertEqual(waits([], p), [], "read after #9 closed, none open: the card waits on nothing")
+            self.assertEqual(waits([{"number": 9, "readAt": "2026-11-01T00:00:05Z"}], p), [9], "#9 open: the card waits on it")
+            prog = snapfix.quoted("lib/prompts.sh", "DEPS") + " readat"
+            with mock.patch.dict(os.environ, {"ISSUESREADAT": "2026-11-01T00:00:05Z"}):
+                self.assertEqual(snapfix.jq(prog, []), '"2026-11-01T00:00:05Z"')
+                self.assertEqual(snapfix.jq(prog, [{"number": 9, "readAt": "2026-11-01T00:00:03Z"}]), '"2026-11-01T00:00:03Z"')
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write("not json")
+            self.assertEqual(waits([], p), [7], "a file that does not read: the card waits as before")
 
     def test_waitson(self):
         """Each waiting issue says why each issue it waits on does not move (waitsOn), one of every state; with no pick

@@ -66,3 +66,44 @@ t_doneoutsidename() {
   ! grep -q $'\r' "$T/$CASE/run.out" && grep -qxF '## conveyor/state/ev/a?## Issue #9?Conveyor: released' "$T/$CASE/run.out" \
     || fail "a state file name with carriage returns went into the evidence unchanged: $(cat -A "$T/$CASE/run.out")"
 }
+
+# D1, D2 and D3 of #3049. Bug it catches: the review worked each hold out by rules of its own (the control record's held
+# and DEPS' waits), not from the snapshot's held list the Board shows: #8, held by the built label alone, read "not in
+# the control record"; #9, which waits on a card ID, read no wait; #10, which `control force` put in the queue past its
+# open #11, read "held (waits for #11)". Each is now the snapshot's, built for the review, as `foreman status` words it.
+t_doneoutsideholds() {
+  local is b
+  is=$(jq -cn --argjson a "$(issue 8 2026-01-01 awaiting-deploy)" --argjson b "$(issue 9 2026-01-01)" --argjson c "$(issue 10 2026-01-01)" --argjson d "$(issue 11 2026-01-01)" \
+    '[$a, $b + {body: "Depends on: c20261101T000000-belt-3"}, $c + {body: "Depends on: #11"}, $d]')
+  setup "$is"
+  # The force needs the guard off (upnext.py); card c20261101T000000-belt-3 has no line yet, so #9 waits on it.
+  jq -c '.depGuard = false | .forced = [10]' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "the control record could not be set"
+  fx_in 'outsidefacts "DONE-OUTSIDE: filed #8 to #10" 0 0'
+  b=$(grep '^Conveyor: ' "$T/$CASE/run.out")
+  [ "$b" = $'Conveyor: held (label awaiting-deploy: remove the label)\nConveyor: held (waits for c20261101T000000-belt-3)\nConveyor: not held' ] \
+    || fail "the review's holds are not the snapshot's held list (want #8 held by its label, #9 waiting on its card, #10 not held): $b $(cat "$T/$CASE/run.out")"
+}
+
+# #3049, review finding E1. Bug it catches: the review copied foreman status's held text (the reasons, then "you
+# released it <time>", joined with "; ") rather than share it, so a change to one left the review and the Board's
+# status apart. #12, held by two reasons and released, reads the same text in both, from the same snapshot.
+t_doneoutsidestatus() {
+  local s r f
+  setup '[]'
+  s='{"open": {"held": [{"issue": 12, "reasons": [{"kind": "you"}, {"kind": "label", "label": "awaiting-deploy"}], "released": "2026-12-01T00:00:00Z"}]}}'
+  fx_in "outsideholds 12 <<<'$s'"
+  r=$(cat "$T/$CASE/run.out")
+  f=$(PYTHONPATH="$SRC" python3 -S -c 'from pylib.foreman import common_wake, watch_jq; print(watch_jq.status(common_wake.healsdef()))' \
+    | { p=$(cat); jq -r --arg repo r --argjson now 0 --argjson oldafter 60 --argjson kept 0 "$p" <<<"$s"; } | sed -n 's/^held: #12 //p')
+  [ "$r" = $'12\theld (your hold: control release; label awaiting-deploy: remove the label; you released it 2026-12-01T00:00:00Z)' ] && [ "$r" = $'12\theld '"$f" ] \
+    || fail "the review's held text is not foreman status's for the same snapshot: review [$r] status [$f]"
+}
+
+# D4 of #3049. Bug it catches: with no snapshot to read, the review must say so and still run, not block the card or
+# pass off another source's hold. The hold line is "hold not read", and the card's review (a GO) closes it.
+t_doneoutsidenosnap() {
+  dosetup 7 'outsidesnap() { return 1; }; outsidefacts "DONE-OUTSIDE: filed #8" 7 0; echo'
+  grep -qxF 'Conveyor: hold not read' "$T/$CASE/run.out" \
+    && [ "$(st 'select(.card == "'"$DOC"'" and .step == "closed") | .reason')" = 'Done outside the repository: DONE-OUTSIDE: filed #8' ] \
+    || fail "with no snapshot, the review did not say 'Conveyor: hold not read' and go on to close the card: $(cat "$T/$CASE/run.out") $(st 'select(.card == "'"$DOC"'") | "\(.step) \(.reason)"' | tr '\n' ,)"
+}

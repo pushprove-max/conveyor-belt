@@ -254,8 +254,25 @@ def filingnow(rows, at):
                 and (f >= at if isinstance(at, str) else any(x not in d for x in each(alt(o.get("fu"), [])))))]
 
 
-def readat(issues):
-    """readat (DEPS): when the read of the open issues began, the oldest readAt of the list; None for none."""
+ISSUESREADAT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z")
+
+
+def issuesread(path):
+    """issuesreadat (lib/paths.sh): the readAt of the file at path (ISSUESREAD), when the last full read of the open issues
+    that found none began; None when it is missing or does not read."""
+    try:
+        v = g(readjson(path), "readAt") if path else None
+    except (Fails, JqError):
+        return None
+    return v if isinstance(v, str) and ISSUESREADAT.fullmatch(v) else None
+
+
+def readat(issues, read=None):
+    """readat (DEPS): when the read of the open issues began, the oldest readAt of the list; of an empty list, the
+    readAt of the file read (ISSUESREAD: issuesread()); None for none. Bug: an empty list had none, so a card that
+    depends on #7 waited for good on a follow-up of #7 closed without landing."""
+    if isinstance(issues, list) and not issues:
+        return issuesread(read)
     return min((x["readAt"] for x in each(alt(issues, [])) if isinstance(x, dict) and isinstance(x.get("readAt"), str)), default=None)
 
 
