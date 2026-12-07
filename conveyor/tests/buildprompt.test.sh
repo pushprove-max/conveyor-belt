@@ -114,6 +114,22 @@ t_buildpromptfix() {
   bplean fix teststep; bprec fix null
 }
 
+# Bug it catches: a Claude build that `control stop` ended with session output got a stopped build line from stopped()
+# (lib/session.sh) with no buildPrompt, so perf's builds by prompt left it out. stopped() is called as the loop calls
+# it on a stop (run.sh), with no CARDCTL: c7-7 stopped under the rule lean, then c8-8 under full.
+t_buildpromptstop() {
+  setup '[]'
+  for c in c7-7 c8-8; do
+    jq -c --arg c "$c" '{card: $c, issue: 7, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, sha: "", reason: ""} + .' \
+      <<<'{"step":"start","result":"","of":"build"}' >> "$ST/cards.jsonl"
+  done
+  fx_in 'mkdir -p "$CARDS" && for w in "$CARDS/c7-7" "$CARDS/c8-8"; do echo "{\"model\":\"claude-m\"}" > "$w.live"
+    echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s\"}" > "$w.out"; done
+    loop control build-prompt lean > /dev/null && stopped c7-7 7 && loop control build-prompt full > /dev/null && stopped c8-8 7'
+  [ "$(st 'select(.step == "build") | "\(.card) \(.result) \(.buildPrompt)"' | paste -sd ' ')" = 'c7-7 stopped lean c8-8 stopped full' ] \
+    || fail "stopped c7-7 under lean and c8-8 under full: their build lines lack the buildPrompt in force (exit $RC): $(st 'select(.step == "build")') $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: perf --range left out the builds by prompt, counted a build before the range, a build that names no
 # buildPrompt or a review before the build, or mixed the two values' cards; or printed a part for a value with no build.
 t_buildpromptperf() {

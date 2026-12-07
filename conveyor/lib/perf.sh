@@ -446,7 +446,7 @@ PERF_STEPDEFS='
   def usdmed: [.[].usd | numbers] | med | if . == null then null else . * 100 | round / 100 end;
   def aisecmed: [.[] | aisec | numbers] | med | if . == null then null else r1 end;'
 # The builds by prompt, of the card records on stdin: each build line from <since> (a UTC time) on that names the rule
-# Build prompt it started with, buildPrompt (session1(), lib/session.sh: full or lean), as one JSON object {<that
+# Build prompt it started with, buildPrompt (session1() and stopped(), lib/session.sh: full or lean), as one JSON object {<that
 # value>: {builds, usdP50, aiSecP50, turnsP50, firstNoGo, lintFix}}: the count of build lines, their median dollars and
 # seconds with the model (as perf_fixrounds'), their median turns (stats.turns), and of the cards of those lines the
 # share whose first review after that card's first such build is NO-GO (of the cards with such a review; null with
