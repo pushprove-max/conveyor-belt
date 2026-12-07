@@ -352,12 +352,19 @@ src_form() { # $1 = a path word, quotes allowed; $2 = how to resolve it (p_realp
 }
 # image_copy: a plain cp of image files (#3040) passes, as the Edit tool writes no image. An allowlist: the only
 # options are -t/--target-directory; each source is a plain word ending in .png, .jpg, .jpeg, .gif or .webp; the
-# target ends so too (one source) or is an existing folder. No file it writes may exist yet: cp writes through a
-# symlink or a hard link there onto the code it shares. The cp is the command's only segment, so no earlier `ln` in it
-# can make such a link after this check. Any other shape returns 1 and is judged as any cp is.
-# $@ = cp's words after `cp`; reads SH_SEGS.
+# target ends so too (one source) or is an existing folder. A plain cp would write through a symlink or a hard link
+# at the destination onto the code it shares, and a check here cannot bind the file cp opens later. So CMD becomes,
+# for each source S and its destination D, `test -f S && rm -f -- D && ( set -C && cat -- S > D )`, which every later
+# rule reads and the end of the hook runs (updatedInput), as it does the heap cap's. rm unlinks a link at D, never what
+# it leads to; the shell's noclobber creates D with O_EXCL and never truncates a regular file, so a link made after
+# the rm fails the copy. Only rm, cat and the shell, as macOS's cp has no --remove-destination. An existing image is so
+# replaced, as a refresh needs. The
+# rewrite is built from these words, so the cp is the command's only segment and its first word is `cp` itself (no
+# wrapper, no NAME=value); and not for Codex, which drops the rewrite. Any other shape returns 1 and is judged as any
+# cp is. $@ = cp's words after `cp`; reads SH_SEGS and WORDS (the segment's words); sets CMD.
 image_copy() {
   local IMG='^(~/)?[A-Za-z0-9._/+@,:=-]+\.(png|jpg|jpeg|gif|webp)$' W DIR='' HAS_T=0 SKIP=0 OPS=() P N=0
+  [ "${AGENT_KIND-}" != codex ] && [ "${WORDS[0]-}" = cp ] && [ ${#WORDS[@]} = $(($# + 1)) ] || return 1
   for W in "${SH_SEGS[@]}"; do [[ ${W:1} != *[![:space:]]* ]] || N=$((N + 1)); done
   [ "$N" = 1 ] || return 1
   for W in "$@"; do
@@ -374,12 +381,14 @@ image_copy() {
   [ ${#OPS[@]} -ge 1 ] && [[ $DIR =~ ^(~/)?[A-Za-z0-9._/+@,:=-]+$ ]] || return 1
   for W in "${OPS[@]}"; do [[ $W =~ $IMG ]] || return 1; done
   P=$DIR
-  case "$P" in \~/*) P=$HOME/${P#\~/} ;; /*) ;; *) [ -z "${ENV_DIR-}" ] || P=$ENV_DIR/$P ;; esac
-  if [ -d "$P" ]; then
-    for W in "${OPS[@]}"; do [ ! -e "${P%/}/${W##*/}" ] && [ ! -L "${P%/}/${W##*/}" ] || return 1; done
-    return 0
-  fi
-  [ "$HAS_T" = 0 ] && [ ${#OPS[@]} = 1 ] && [[ $DIR =~ $IMG ]] && [ ! -e "$P" ] && [ ! -L "$P" ]
+  case "$P" in \~/*) P=$HOME/${P#\~/} ;; esac
+  [ -d "$P" ] || { [ "$HAS_T" = 0 ] && [ ${#OPS[@]} = 1 ] && [[ $DIR =~ $IMG ]]; } || return 1
+  [ -d "$P" ] && DIR=${DIR%/}/ # each source then goes to <folder>/<its name>
+  CMD=''
+  for W in "${OPS[@]}"; do
+    P=$DIR; [[ $P == */ ]] && P+=${W##*/}
+    CMD+="${CMD:+ && }test -f $W && rm -f -- $P && ( set -C && cat -- $W > $P )"
+  done
 }
 # Serena is off for card sessions by default (the control record's rules.serena), so a card's message names only Edit.
 write_block() {
@@ -1626,7 +1635,7 @@ if [ -n "$HUNT_HINT$SEARCH_WARN" ]; then
   HINT_MSG=$SEARCH_WARN
   [ -z "$HUNT_HINT" ] || HINT_MSG+="${HINT_MSG:+ }$HUNT_HINT"
 fi
-[ -n "${WR_TIMED:-}" ] || [ "$CMD" = "$HEAP_ORIG" ] || WR_TIMED=$CMD # the heap cap's rewrite, above
+[ -n "${WR_TIMED:-}" ] || [ "$CMD" = "$HEAP_ORIG" ] || WR_TIMED=$CMD # the heap cap's or image_copy's rewrite, above
 [ -z "$HINT_MSG${WR_TIMED:-}" ] || jq -cn --arg m "$HINT_MSG" --arg c "${WR_TIMED:-}" --argjson ti "$(jq -c '.tool_input' <<<"$INPUT")" \
   '{hookSpecificOutput: ({hookEventName: "PreToolUse"} + (if $m != "" then {additionalContext: $m} else {} end)
     + (if $c != "" then {updatedInput: ($ti + {command: $c})} else {} end))}'
