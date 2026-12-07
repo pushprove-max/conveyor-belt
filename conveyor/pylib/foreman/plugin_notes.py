@@ -139,24 +139,41 @@ def command_of(text):
     return s[:1].translate(ASCIILOWER) + s[1:]
 
 
-def moved_command(text, what):
-    """True when the note TEXT is the filed line WHAT as the hook before #2693 saved it with a [likely] first clause: that
-    clause moved behind the clauses after it ("it should pass, cause not checked: setup fails" for "setup fails
-    [likely], it should pass"). Its cause part starts with the filed command, and each clause before that part (what
-    the command did) is one of the filed line's other clauses outside its own cause part, but for the last one (what
-    was expected) when there are two or more and the cause part holds the command alone: it may be in other words ("it
-    should finish"). A cause part with more (the older hook moved a tagged expected result there too) leaves the
-    expected result out of the clauses before it, so each of those is checked. A note of another problem
-    whose unchecked cause only names that command ("git push fails, cause not checked: setup fails") stays, and so
-    does one whose first clause the filed line names only in its unchecked cause, or one that saw something the filed
-    line does not say ("exits with status 2" when the filed line says "exits with status 1")."""
-    def cause_at(cs):
-        return next((i for i, c in enumerate(cs) if c.lower().startswith("cause not checked:")), len(cs))
+def same_problem(text, what):
+    """True when the note TEXT is the problem of the filed line WHAT: it names the filed command, and says nothing the
+    filed line does not say but its expected result, which may be in other words ("it should finish").
+
+    The command is the note's first clause, or, in a note the hook before #2693 saved with a [likely] first clause, the
+    start of its "cause not checked:" part: that clause moved behind the clauses after it ("it should pass, cause not
+    checked: setup fails" for "setup fails [likely], it should pass"). Each of the note's clauses before its cause part
+    (but its first when that is the command) must be one of the filed line's clauses outside its own cause part, but for
+    the last one (what was expected) when there are two or more and the cause part holds one clause alone. A cause part
+    with more (the older hook moved a tagged expected result there too) leaves the expected result out of the clauses
+    before it, so each of those is checked. So an older note that starts with what its command did ("setup fails,
+    exits with status 2, cause not checked: make all runs twice, it should pass") stays for a filed line that says
+    "exits with status 1", however many times that line is read. A note of another problem whose unchecked cause only
+    names that command ("git push fails, cause not checked: setup fails") stays, and so does one whose first clause the
+    filed line names only in its unchecked cause. A note or a filed line with no cause part behind its first clause,
+    whose first clause is the command, is the same problem whatever its other words: a note starts with its line's
+    command (plug_cause)."""
     note, line = (x.replace("; ", ", ").split(", ") for x in (text, what))
-    k, own = cause_at(note), {c.strip() for c in line[1:cause_at(line)]}
+    k, m, w = cause_at(note), cause_at(line), command_of(what)
+    if command_of(note[0]) == w:
+        start = 1
+        if not (0 < k < len(note) and 0 < m < len(line)):
+            return True
+    elif 0 < k < len(note) and command_of(note[k]) == w:
+        start = 0
+    else:
+        return False
+    own = {command_of(c) for c in line[1:m]}
     alone = not [c for c in note[k + 1:] if not TAILRE.fullmatch(c.strip())]
-    return 0 < k < len(note) and command_of(note[k]) == command_of(what) \
-        and all(c.strip() in own for c in note[:max(k - 1, 1) if alone else k])
+    return all(command_of(c) in own for c in note[start:max(k - 1, 1) if alone else k])
+
+
+def cause_at(cs):
+    """The index of the "cause not checked:" clause in the clauses CS, len(CS) with none."""
+    return next((i for i, c in enumerate(cs) if c.lower().startswith("cause not checked:")), len(cs))
 
 
 def unnote(notes, card, what):
@@ -164,10 +181,9 @@ def unnote(notes, card, what):
     filed line, WHAT (its text without [likely] and the "filed as" end): that line says the problem is filed. A note
     that already names its issue ("filed as #<n>", saved by the hook before filed lines were left out) goes too, so
     /units does not count it. A note for another card, or another command on the same card, may be a different problem
-    and stays; so does the header. None when no note is removed. A note starts with its line's command (plug_cause),
-    so the rest of the filed line's words may differ; an older note that has it behind its first clause goes too
-    (moved_command)."""
-    lines, kept, w = notes.split("\n"), [], command_of(what)
+    and stays; so does one that saw something the filed line does not say, and the header (same_problem). None when no
+    note is removed."""
+    lines, kept = notes.split("\n"), []
     for x in lines:
         i = x.find(" · card ")
         if x.startswith("- ") and i >= 0:
@@ -175,7 +191,7 @@ def unnote(notes, card, what):
             j = r.find(" · ")
             t = r[j + len(" · "):] if j >= 0 else ""
             e = t.rfind(" · evidence: ")
-            if j >= 0 and e >= 0 and r[:j] == card and (command_of(t[:e]) == w or moved_command(t[:e], what)):
+            if j >= 0 and e >= 0 and r[:j] == card and same_problem(t[:e], what):
                 continue
         kept.append(x)
     return None if len(kept) == len(lines) else "\n".join(kept)

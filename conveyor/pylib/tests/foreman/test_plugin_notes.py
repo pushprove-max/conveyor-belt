@@ -65,6 +65,22 @@ class Notes(unittest.TestCase):
                                 "[likely], card -, evidence -, filed as #5", self.notes)
         self.assertEqual([x for x in self.text().splitlines() if x.startswith("- ")], [old[1]], self.text())
 
+    def test_filing_an_older_note_word_for_word_keeps_the_other_status(self):
+        # Bug caught: filing the status-1 note by repeating its text word for word (as context.py asks) erased the
+        # status-2 note too, as both start with "setup fails", the clause unnote() took as the command; so did the same
+        # filed line read again (the stop hook reads a refused reply again). The same problem's other notes still go:
+        # its legacy copy that names its issue, and a note that words only the expected result differently.
+        cause = "cause not checked: make all runs twice, it should pass, card -, evidence -"
+        note = "- 2026-12-01T00:00:0{} · card - · setup fails, exits with status {} · evidence: -"
+        status2 = note.format(2, f"2, {cause}")
+        old = [note.format(1, f"1, {cause}"), status2, note.format(3, f"1, {cause}, filed as #5"),
+               note.format(4, "1, it should succeed, cause not checked: make all runs twice, card -, evidence -")]
+        with open(self.t + "/plugin-bugs.md", "w", encoding="utf-8") as f:
+            f.write(plugin_notes.NOTE_HEAD + "\n".join(old) + "\n")
+        for _ in range(2):
+            plugin_notes.note_lines(f"{LINE}setup fails, exits with status 1, {cause}, filed as #5", self.notes)
+            self.assertEqual([x for x in self.text().splitlines() if x.startswith("- ")], [status2], self.text())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -669,7 +669,11 @@ the same card and the same command or step (the text before the first comma), an
 already has an issue number. It also removes an older line that has the command after `cause not checked:` and
 starts with another part of the filed line, such as `exits with status 1, it should pass, cause not checked: setup
 fails` for a filed line that says `setup fails, exits with status 1, it should finish`. A part of
-the filed line's own `cause not checked:` part does not count. A line for another card or another command stays. Upper and lower case in a command are
+the filed line's own `cause not checked:` part does not count. A line for another card or another command stays. When
+the line and the filed line both have a `cause not checked:` part after the first part, the line stays if it has a
+part before its `cause not checked:` part that the filed line does not have before its own. The expected result can
+use other words, as above. For example, `setup fails, exits with status 2, cause not checked: make all runs twice`
+stays when the filed line says `exits with status 1`. Upper and lower case in a command are
 different, except for its first letter: `git -C` and `git -c` are two commands. The Board's Health panel and `/units` then show "N plugin problems noted", with
 the path of that file.
 
