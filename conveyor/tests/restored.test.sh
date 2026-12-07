@@ -169,3 +169,18 @@ t_shotsfixround() {
   [ "$RC" = 0 ] && [ ! -e "$FXWT.shots.count" ] \
     || fail "began fix (exit $RC) kept the run count of the build: $(cat "$FXWT.shots.count" "$T/$CASE/run.out" 2>&1)"
 }
+
+# Bug it catches (the follow-up of a mockup card): the check fix after a build (checked() -> checkedrest(),
+# lib/dwwhy.sh) sent CHECKFIX with no shots line (mockupshots(), lib/mockup.sh), though the card has a mockup, so its
+# fix session was never told to compare its page with the mockup. The project's checks fail once, then pass.
+t_checkfixshots() {
+  setup '[]'
+  FXWT=$T/$CASE/cards/c7; git -C "$R" worktree add -q --detach "$FXWT" && echo '<p>mock</p>' > "$FXWT.mockup.html" || fail "the card's worktree and mockup"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'dwchecked() { :; }; lastreply() { :; }; dwsave() { :; }; docschecked() { :; }; began() { :; }; warmon() { :; }; dwagain() { :; }; ownerwait() { :; }
+    treecheck() { [ ! -e "$STUB/fixprompt" ] || return 0; echo "lint: a.sh:1 bad"; return 1; }
+    session() { printf "%s\n" "$2" > "$STUB/fixprompt"; echo "{}"; }
+    checked c7 7 "$FXWT" "{}" "Build it." build "{}" && [[ $(<"$STUB/fixprompt") == *"$MOCKUPSHOTS"* ]] && echo "the shots line"'
+  [ "$RC" = 0 ] && grep -qx 'the shots line' "$T/$CASE/run.out" && grep -qF 'lint: a.sh:1 bad' "$STUB/fixprompt" \
+    || fail "the check fix's prompt (exit $RC) has no shots line for a card with a mockup: $(cat "$STUB/fixprompt" "$T/$CASE/run.out" 2>&1)"
+}

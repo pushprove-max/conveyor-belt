@@ -38,6 +38,15 @@ check 300 s4 '{"command": "git status"}' 2 'this notice comes once' \
   'a session with 300 s left is told to finish and end'
 check 300 s4 '{"command": "git status"}' 0 '' \
   'the notice comes once: the same session then runs the command it needs to end'
+# Bug they catch: the brief's wait loop (conveyor/lib/waittext.sh WAITLOOP, up to 225 s of `sleep 5`) run in the
+# foreground with under 4 minutes left was let through, and the session's timeout stopped it mid-sleep.
+WAIT='i=0; while [ ! -s /tmp/x.rc ] && [ $i -lt 45 ]; do sleep 5; i=$((i + 1)); done'
+check 200 s7 "$(jq -cn --arg c "$WAIT" '{command: $c}')" 2 'this command waits (sleep)' \
+  'the wait loop started with 200 s left can outlast the session'
+check 200 s7 '{"command": "git status | head -n 3 && /usr/bin/sleep 5"}' 2 'this command waits (sleep)' \
+  'a sleep by its path after a pipe and && is a wait too'
+check 300 s4 "$(jq -cn --arg c "$WAIT" '{command: $c}')" 0 '' \
+  'the wait loop started with 300 s left ends before the session does, so it runs (the notice of s4 is spent)'
 check unset s5 '{"command": "bash t/one.sh", "run_in_background": true}' 0 '' \
   'a session with no deadline (outside a card build) is not this rule'
 exit $FAIL

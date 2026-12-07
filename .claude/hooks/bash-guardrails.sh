@@ -88,13 +88,18 @@ Instead: stop and report this: the engine set the session's deadline wrong (conv
 # the notice applies. It sits above every rule that can exit 0 or rewrite the call (the search rewrite keeps the
 # call's run_in_background), so none of them lets a call past it.
 WR_NOTE=600
+# A foreground call that runs `sleep` (the wait loop of the brief, WAITLOOP in conveyor/lib/waittext.sh, which ends
+# within its 4 minutes) with under WR_WAIT seconds left can still sleep when the session's timeout stops it: it is
+# refused then. Any `sleep` word counts, in quotes too, so no form of the loop gets past.
+WR_WAIT=240
 if [ -n "${CONVEYOR_CARD:-}" ] && [ -n "${CONVEYOR_DEADLINE:-}" ]; then
   wr_left 'this command'
   WR_BGMS=$(jq -r '.tool_input | (.run_in_background // false) as $b
     | if $b == false then "fg" elif $b != true then "run_in_background \($b | tojson)"
       else (.timeout // 600000) as $t | if ($t | type) == "number" and $t > 0 and $t == ($t | floor) then $t else "timeout \($t | tojson)" end end' <<<"$INPUT")
   case $WR_BGMS in
-    fg) ;;
+    fg) [ "$WR_LEFT" -ge "$WR_WAIT" ] || ! [[ $CMD =~ (^|[^A-Za-z0-9_.-])sleep($|[^A-Za-z0-9_.-]) ]] || { echo "BLOCKED: this session ends in ${WR_LEFT}s, and this command waits (sleep): a wait of the brief can run up to 4 minutes, so the session's own timeout may stop it, and the card blocks with no result.
+Instead: wait no more. End your turn with your reply, and report a run with no exit-status file as unfinished." >&2; exit 2; } ;;
     *[!0-9]*|'') echo "BLOCKED: the guard cannot read the Bash tool's ${WR_BGMS:-input}, so it cannot tell whether this background run ends before this session does (${WR_LEFT}s left).
 Instead: run it with run_in_background true and a timeout of a whole number of milliseconds under $((WR_LEFT * 1000)), or in the foreground." >&2; exit 2 ;;
     *) [ $((WR_BGMS / 1000)) -lt "$WR_LEFT" ] || { echo "BLOCKED: this background run may go on for $((WR_BGMS / 1000))s (the Bash tool's timeout), until or past the end of this session, which has ${WR_LEFT}s left. A session that ends its turn waits on its background runs, so the session's own timeout stops it there, and the card blocks with no result.
@@ -1378,8 +1383,8 @@ wr_args() {
 # timeout ends at or past it is killed there and its card blocks with no result (one started `timeout 7000` on a run
 # in a 3600 s session). Such a timeout is refused, as is a duration the guard cannot read: an allowlist of a number of
 # seconds, minutes (m), hours (h) or days (d) over 0. A timeout in `$( )` is read, as search_text() puts its commands
-# on their own lines of SEARCH_CMD. Accepted gaps: a command run with no timeout, a wait loop and a timeout in script
-# text are not seen.
+# on their own lines of SEARCH_CMD. Accepted gaps: a command run with no timeout and a timeout in script text are not
+# seen; a wait loop is refused near the deadline (WR_WAIT, above).
 wr_deadline() {
   [ -n "${CONVEYOR_DEADLINE:-}" ] || return 0
   wr_left "\`timeout $1\`"

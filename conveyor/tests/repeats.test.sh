@@ -146,6 +146,24 @@ t_repeatretried() {
     grep -qE -- ", \\${s#*|}\$" <<<"$(grep -F -- "- ${s%%|*}, blocked at " <<<"$body")" || fail "after retry 1, the body does not name the card ${s%%|*} with its cost ${s#*|}: $body"
   done
 }
+# Bug it catches: `history records` dropped a copy only when it was the same JSON, and retry adds retriedAt to the
+# blocked line it moves to the retried file, so an archived card given back printed its blocked line twice. Once
+# here, the copy with retriedAt; the closed line once too.
+t_repeathistory() {
+  setup '[]'
+  local a=c20261101T000000-x-1 out shut
+  echo OPEN > "$STUB/state"
+  mkdir -p "$ST/archive"
+  fx_in 'printf %s "$SHUT"'; shut=$(<"$T/$CASE/run.out") # the reason shut() gives a card whose issue was closed by hand
+  { jq -cn --arg c "$a" '{card: $c, issue: 1, step: "blocked", time: (now - 4 * 86400 | todate), result: "blocked", reason: "build: stopped"}'
+    jq -cn --arg c "$a" --arg r "$shut" '{card: $c, issue: 1, step: "closed", time: (now - 3 * 86400 | todate), result: "ok", reason: $r}'; } > "$ST/archive/ended.jsonl"
+  gzip -c "$ST/archive/ended.jsonl" > "$ST/archive/cards-2026-11.jsonl.gz" || fail "the archive fixture could not be written"
+  out=$(loop retry 1 2>&1); grep -qF "\"card\":\"$a\",\"issue\":1,\"step\":\"blocked\"" "$ST/retried.jsonl" \
+    || fail "retry 1 did not move the archived card's blocked line to the retried file, so the case proves nothing: $out"
+  out=$(loop history records "$a" 2>&1)
+  [ "$(jq -sc 'map([.step, (.retriedAt | type)])' <<<"$out")" = '[["blocked","string"],["closed","null"]]' ] \
+    || fail "history records after retry 1 did not print the blocked line once (its retried copy) and the closed line once: $out"
+}
 
 # Each issue filed for a signature counts, not only its last: an older one closed and then reopened is open. Bugs it
 # catches: with the reopened #100001 open and its replacement #100004 closed, three blocks filed a third issue for the

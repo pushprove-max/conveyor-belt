@@ -171,6 +171,21 @@ t_cxjudgebox() {
   grep -qx 'built.txt' "$T/$CASE/out" && grep -qx 'staged: built.txt' "$T/$CASE/out" \
     || fail "the build's staged built.txt was lost when the worktree was put back after the unsandboxed judge: $(cat "$T/$CASE/out")"
 }
+# Bug it catches: a Codex judge call whose events held no token usage (the fast resolver stalled before Codex counted
+# them) gave {model, effort, sec} with no unread, so fitrec() (lib/claim.sh) recorded a fit line that spent() and the
+# Board count as no call. Its line says why its usage is not read, and has no usage: a call that answered, and one
+# that failed (the CLI exits 1, as a stalled resolver's call ends), whose line fitrec() records too.
+t_cxjudgenousage() {
+  # shellcheck disable=SC2016 # expanded in cread's shell
+  cread 'echo "F1 DECLINE: no" > "$STUB/review.1" && echo "{\"type\":\"thread.started\"}" > "$STUB/codex-usage" && w=$CONVEYOR_CARDS/c7 \
+    && git -C "$R" worktree add -q --detach "$w" && export CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" REVIEW_TIMEOUT=60 \
+    && judgecall "$w" instructions findings > "$T/$CASE/ok" && echo 1 > "$STUB/codex-rc" && ! judgecall "$w" instructions findings > "$T/$CASE/failed"' \
+    || fail "the judge did not answer once and then fail: $(cat "$T/$CASE/out" "$T/$CASE/ok" "$T/$CASE/failed" 2>&1)"
+  jq -se 'last | (.unread | type) == "string" and (.usage | type) != "object" and .model == "x" and .failed == null' "$T/$CASE/ok" >/dev/null \
+    || fail "a Codex judge call with no usage in its events gave no unread: $(cat "$T/$CASE/ok")"
+  jq -se 'last | (.unread | type) == "string" and (.usage | type) != "object" and (.failed | type) == "string"' "$T/$CASE/failed" >/dev/null \
+    || fail "a failed Codex judge call with no usage in its events gave no unread: $(cat "$T/$CASE/failed")"
+}
 # Bug: a review outside a benchmark's container ran without Codex's read-only sandbox.
 t_cxreviewsandbox() {
   cxreview || fail "the review failed: $(cat "$T/$CASE/out")"

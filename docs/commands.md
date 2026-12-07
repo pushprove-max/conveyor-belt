@@ -837,7 +837,8 @@ Reading the belt:
   the seconds that the card used to reload new Conveyor code there, also when it kept its old code. It is 0 when there
   was no reload, and null on a start record that does not have it. It also prints this for a card whose records went
   to the archive. `history records <card id>`, or `history <card id>`, prints each record line of that card, oldest first, one JSON object a
-  line, also when the lines went to the archive: its `land` and `fit` lines among them ([Cards](cards.md)).
+  line, also when the lines went to the archive: its `land` and `fit` lines among them ([Cards](cards.md)). A line
+  that `retry` copied prints once. A blocked line keeps `retriedAt`, the time of the retry.
   `history misses <card id>`
   prints the `misses` field of each step of that card ([Cards](cards.md)), a step that failed and blocked the card
   too: each cause (`prefix`, `tool`, `wait`) with its count, its tokens and its cost in dollars (`usd`). With no card

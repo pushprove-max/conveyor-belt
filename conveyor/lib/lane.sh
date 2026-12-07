@@ -342,6 +342,10 @@ branchrange() { # <tip>
   if mt=$(git merge-tree --write-tree "refs/heads/$BRANCH" "$1" 2>/dev/null); then echo "refs/heads/$BRANCH $(head -n 1 <<<"$mt")"
   else b=$(git merge-base "refs/heads/$BRANCH" "$1") && echo "$b $1"; fi
 }
+# A jq filter: a line less each field retry()'s MOVETAG (lib/issues.sh) can add to a blocked line it moves, as
+# cardrecords() (commands/history.sh) reads a line and its moved copy as one. A field MOVETAG gains goes here too.
+# shellcheck disable=SC2034 # read by cardrecords(), commands/history.sh
+RETRYTAGS='del(.kept, .branchPatch, .retriedAt, .retriedWhy, .retriedBy, .ownerSaid)'
 # The blocked lines of card <card>, given back already (its lines in the retried file), are marked branchPatch, as
 # retry()'s MOVETAG (lib/issues.sh) marks those it moves there when branchback() made the card's patch from its
 # branch: no review of the card, or of a card before it, saw that patch, so its next card counts none of their review

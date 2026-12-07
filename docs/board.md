@@ -734,7 +734,7 @@ its last output. The Card Inspector has four tabs. The arrow keys move between t
   and one red chip for the findings that came back after their fix rounds. Its **Judge** row has four chips:
   **Accepted**, **Declined**, **Outside** and **Self-heals**, each with its count, a zero too. Press a chip with a
   count to see those findings under the row: each one with its severity, its file and line, the reviewer's text and
-  the judge's reason. An outside finding links to its follow-up when it is filed. A self-heals finding links to the
+  the judge's reason. An outside finding names its follow-up when it is filed: an issue as a link, a card by its id. A self-heals finding links to the
   Self-heals list. Press the chip again to close the list. A review shows one list at a time. A chip with 0 is dim
   and does not open. If the Board does not keep the findings of a review, the list says so. The open lists stay while
   the Card Inspector shows the card, and close when you close it. **Fix loop ended** is the last line of the review.
@@ -1799,7 +1799,8 @@ An issue in another repository ("owner/repo#7", or "repo #7" for a repository of
 repository's issue. Each issue that the snapshot
 gives a state for shows that state as a chip after it, for example **blocked** in red. A wait is a yellow chip:
 **waiting for a yes** is one chip, and a state that names what that issue waits for ("waiting for #5, owner/repo#2")
-shows a **waiting for** chip, then each issue as a link and each card by its name. A
+shows a **waiting for** chip, then each issue as a link and each card by its name. An issue name that the Board
+cannot read, such as "tools #0", shows as plain text. A
 card that waits on more than 3 issues shows 3 and an **N more** button that shows the others in the line. A list
 that you opened stays open when the Board updates. Another list with the same issues stays closed. A rule that
 skips an issue shows its name as code. "Why an issue is held, and how to free it", under the Held (not built) heading, says where to change each. Its last line names the rules that skip issues: Build issues and Never build, on the Rules page.

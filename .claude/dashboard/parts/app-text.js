@@ -384,7 +384,7 @@
   }
   // How the judge sorted a finding, one line (findingParts), or null when it did not: declined (no); sent to the
   // self-heals or docs list (heal); found outside the change (out), "filed as a follow-up" and its follow-up (from ups:
-  // an issue number, linked, or a card id), or "to be filed as a follow-up" while ups holds none for it; accepted with
+  // an issue number, linked, or a card id, a card's chip as the Board names a card: named(), parts/app-facts.js), or "to be filed as a follow-up" while ups holds none for it; accepted with
   // a kind (kind).
   function judgeSorted({ heal, no, out }, kind, ups, repoUrl) {
     const p = h('p', 'finding-sorted');
@@ -393,7 +393,7 @@
     else if (out) {
       const up = ups.get(out[1]);
       if (up === undefined) p.append('The judge found it outside the change. To be filed as a follow-up.');
-      else p.append('The judge found it outside the change. Filed as a follow-up: ', typeof up === 'number' ? issueLink({ issue: up, url: repoUrl ? `${repoUrl}/issues/${up}` : null }) : h('span', 'issue', String(up)));
+      else p.append('The judge found it outside the change. Filed as a follow-up: ', typeof up === 'number' ? issueLink({ issue: up, url: repoUrl ? `${repoUrl}/issues/${up}` : null }) : findingText.named('card', String(up)));
     } else if (kind) p.append(`The judge accepted it as ${kind.effect}.`);
     else return null;
     return p;
