@@ -77,6 +77,30 @@ CASES = golden_data.CASES"
   fx_in "tests \"$FXWT\" test.fileCommand alone"
   [ "$RC" = 0 ] && grep -q 'nothing to run' "$FXWT.test" || fail "the one-file runner ran a Python helper file: exit $RC, $(cat "$FXWT.test" 2>&1)"
 }
+# Bug it catches: the one-file runner failed (exit 2, no kind it knows) on the engine's CLI stub
+# conveyor/tests/stubs/claude, which the default tests.patterns (tests/) take for a test file: a card that changed the
+# stub failed its test step, and on main too (main red). Its run now passes with nothing run; any other file of a kind
+# the runner does not know (a stub-like file elsewhere, another file in that folder, a *.test.* file) is still refused.
+t_packfilestub() {
+  setup '[]'
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh
+  tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
+  # Staged with -f: the fixture's .gitignore leaves conveyor/ out.
+  # stub: a file at the stub's path for the runner to classify, never run as a CLI.
+  mkdir -p "$R/conveyor/tests/stubs" && printf '#!/usr/bin/env bash\nexit 1\n' > "$R/conveyor/tests/stubs/claude" \
+    && git -C "$R" add -f conveyor/tests/stubs/claude || fail "main's stub could not be made"
+  fx_wt :
+  printf 'fail\tconveyor/tests/stubs/claude\n' > "$FXWT.rerun"
+  fx_in "tests \"$FXWT\" test.fileCommand alone"
+  [ "$RC" = 0 ] && grep -q 'nothing to run' "$FXWT.test" || fail "the one-file runner failed on a stub of a tests folder: exit $RC, $(cat "$FXWT.test" 2>&1)"
+  local x
+  mkdir -p "$FXWT/t/stubs"
+  for x in t/a.test.rb t/stubs/claude conveyor/tests/stubs/other; do
+    printf 'x\n' > "$FXWT/$x"
+    (cd "$FXWT" && bash .conveyor/test-file.sh "$x") > /dev/null 2>&1
+    [ $? = 2 ] || fail "the one-file runner passed $x, a file of a kind it cannot run"
+  done
+}
 # Bug it catches: the one-file runner started a card's test file with no share of the temp space, so a file started
 # when the space could not hold its share (the host file's testTmpMB), and wrote into what the belt needs. Here the
 # share is larger than any space and the host file's testTmpWaitSec is 0: the file does not start.

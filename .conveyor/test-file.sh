@@ -17,7 +17,8 @@
 # card's change adds or changes); else none, and the file runs every case. A case an `off<TAB><file><TAB><case>` line
 # of the list names (one the loop keeps off as flaky) does not run in an engine case file or a node file, and a file
 # an `off` line names with no case does not run at all. A path that is no file, a runner of the whole suite and a file
-# of another kind run nothing (exit 2).
+# of another kind run nothing (exit 2), but for the engine's CLI stubs (conveyor/tests/stubs/claude, codex, gh,
+# opencode), which run nothing and pass.
 set -u
 [ $# -gt 0 ] || { echo "test-file: no test file given" >&2; exit 2; }
 f=${!#}; f=${f#./}
@@ -78,6 +79,11 @@ case $f in
   *.sh)
     if [ ${#want[@]} != 0 ]; then CONVEYOR_SHELL_TEST_CASE=$(IFS=,; echo "${want[*]}"); export CONVEYOR_SHELL_TEST_CASE; fi
     cmd=(bash "$f") ;;
+  # The engine's CLI stubs (conveyor/tests/stubs/README.md): the default test patterns (tests/) take each for a test
+  # file, but it has no case to run; the test files that use it run it. Before, each failed with exit 2, and main was
+  # red. Only these paths pass: any other file of a kind this runner does not know is still refused.
+  conveyor/tests/stubs/claude|conveyor/tests/stubs/codex|conveyor/tests/stubs/gh|conveyor/tests/stubs/opencode)
+    echo "test-file: $f has no test case of its own (a helper of the test files beside it); nothing to run"; exit 0 ;;
   *) echo "test-file: $f is no test file this runner knows (.sh, .mjs or .py)" >&2; exit 2 ;;
 esac
 # The file runs with its share of the temp space and a TMPDIR of its own, removed when it ends, as the full suite runs

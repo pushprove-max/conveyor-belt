@@ -716,9 +716,10 @@ askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt> 
     || { echo "no ${ASKSEAT:-builder} model"; return 1; }
   [ -n "${ASKSEAT:-}" ] || model=$(jq -r --arg g "$agent" --arg m "$model" "$OKMODELS"'okmodels("builder")[$g] // [] | last // $m' <<<"$a") || model=''
   case $agent in
-    claude) acct=$(acctenv "$(ctlacct "$4")") || { echo "$acct"; return 1; }; claudedyn; [ -z "${6:-}" ] || [ "$CONVEYOR_CLAUDESCHEMA" != 1 ] || { js=(--json-schema "$6"); so=true; } # CLAUDE_HL (lib/control.sh)
-      (cd "$d" && proxyenv && cacheenv && acctrun "$acct" && exec timeout --kill-after=10 "$2" claude -p --model "$model" --effort "$3" --tools "" \
-        --setting-sources "" --strict-mcp-config --no-session-persistence --output-format json "${CLAUDE_HL[@]}" "${js[@]}" <<<"$p" > "$d/raw" 2> "$d/err" 8>&- 9>&-); rc=$? ;;
+    claude) acct=$(acctenv "$(ctlacct "$4")") || { echo "$acct"; return 1; }; claudebare "$d" || { echo "no settings file for the call"; return 1; } # CLAUDE_ARGS (lib/control.sh)
+      [ -z "${6:-}" ] || [ "$CONVEYOR_CLAUDESCHEMA" != 1 ] || { js=(--json-schema "$6"); so=true; }
+      (cd "$d" && proxyenv && cacheenv && acctrun "$acct" && exec timeout --kill-after=10 "$2" claude -p --model "$model" --effort "$3" "${CLAUDE_ARGS[@]}" \
+        --no-session-persistence --output-format json "${js[@]}" <<<"$p" > "$d/raw" 2> "$d/err" 8>&- 9>&-); rc=$? ;;
     codex) model=$(codexmodel "$model") || { echo "$model"; return 1; }
       # The model id a family name resolved to, for a caller that records the call by the model it ran on (pickcall()); the schema, as the Codex can take it.
       printf '%s\n' "$model" > "$d/model"; codexcaps; [ -z "${6:-}" ] || [[ " $CODEX_CAPS " != *" schema "* ]] || { jq -c "$CXSTRICT" <<<"$6" > "$d/schema.json" && js=(--output-schema "$d/schema.json"); } || { echo "the JSON schema could not be written for Codex"; return 1; }

@@ -8,6 +8,7 @@
 . "$HERE/lib/control.sh" || exit 1
 . "$HERE/lib/issues.sh" || exit 1
 . "$HERE/lib/pick.sh" || exit 1
+. "$HERE/lib/session.sh" || exit 1 # CLAUDENOTOOLS, for the proxy check's call with no tools (routecall(), lib/control.sh)
 . "$HERE/lib/survey.sh" || exit 1
 . "$HERE/lib/run.sh" || exit 1
 . "$HERE/lib/machine.sh" || exit 1

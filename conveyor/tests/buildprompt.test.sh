@@ -48,7 +48,7 @@ t_buildpromptfull() {
   fx_in 'printf "%s" "$BUILDNOTOOLS$(printf ",mcp__serena__%s" "${SERENAWRITE[@]}")" > "$T/$CASE/notools"'
   local nt; nt=$(cat "$T/$CASE/notools"); [[ $nt == ?*,mcp__serena__?* ]] || fail "BUILDNOTOOLS or SERENAWRITE could not be read (exit $RC): $nt"
   [ "$(grep -o -- '--disallowedTools [^ ]*' "$T/$CASE/absent.args")" = "--disallowedTools $nt" ] \
-    && [ "$(sed -E 's/--disallowedTools [^ ]+/--disallowedTools D/' "$T/$CASE/absent.args")" = "-p --model m --effort medium --permission-mode bypassPermissions --disallowedTools D --setting-sources  --strict-mcp-config --mcp-config WT.mcp.json --settings WT.settings --output-format stream-json --verbose" ] \
+    && [ "$(sed -E 's/--disallowedTools [^ ]+/--disallowedTools D/' "$T/$CASE/absent.args")" = "-p --model m --effort medium --permission-mode bypassPermissions --disallowedTools D --setting-sources  --strict-mcp-config --settings WT.settings --mcp-config WT.mcp.json --output-format stream-json --verbose" ] \
     || fail "a build with no buildPrompt key was not launched as before: $(cat "$T/$CASE/absent.args")"
   cmp -s "$T/$CASE/absent.args" "$T/$CASE/full.args" && cmp -s "$T/$CASE/absent.settings" "$T/$CASE/full.settings" \
     || fail "buildPrompt full launched otherwise than no key: $(cat "$T/$CASE/full.args")"

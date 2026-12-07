@@ -773,6 +773,24 @@ claudedyn() {
   # shellcheck disable=SC2034
   [ "${CONVEYOR_CLAUDEHEADLESS:3:1}" != 1 ] || CLAUDE_MB=1
 }
+# The arguments every engine `claude -p` shares, a build or fix session's (builder(), lib/session.sh) and each call with
+# no tools' (claudebare()), as the array CLAUDE_ARGS: no settings source but <settings file>, no MCP server it does not
+# name, then CLAUDE_DYN and CLAUDE_HL (claudedyn(), run here, which sets CLAUDE_PP and CLAUDE_MB too).
+claudeargs() { # <settings file>
+  claudedyn
+  CLAUDE_ARGS=(--setting-sources "" --strict-mcp-config --settings "$1" "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}")
+}
+# A call with no tools (askmodel(), lib/pick.sh; startcheck(), lib/session.sh; routecall()) starts as a session does
+# (issue 3059: `--tools ""` with `--setting-sources ""` came back empty through a proxy): CLAUDE_ARGS (claudeargs()) on
+# the settings file <folder>/claude-settings.json, written here as {}, after permission mode default and every built-in
+# tool disallowed (CLAUDENOTOOLS, lib/session.sh, which each command that makes such a call loads; without it, the call
+# fails). A tool the list misses is still refused: mode default has no terminal to ask.
+claudebare() { # <the call's scratch folder>
+  [ -n "${CLAUDENOTOOLS-}" ] || return 1
+  echo '{}' > "$1/claude-settings.json" || return 1
+  claudeargs "$1/claude-settings.json"
+  CLAUDE_ARGS=(--permission-mode default --disallowedTools "$CLAUDENOTOOLS" "${CLAUDE_ARGS[@]}")
+}
 # Models through an API proxy. Claude's: card sessions run with --setting-sources "", so a base URL in the user's
 # settings.json never reaches them; the host file's claudeProxy, else the pack's models.claudeProxy, names it and the
 # NAME of the variable that holds its key (never the key). Prints that object as JSON; nothing when neither names one.
@@ -1091,7 +1109,8 @@ routecall() { # <claude|codex> <model, or "" for the CLI's own default> [<route 
       if [ -n "${3:-}" ]; then export ANTHROPIC_BASE_URL; ANTHROPIC_BASE_URL=$(jq -r '.baseUrl // "https://api.anthropic.com"' <<<"$3")
         if [ -z "$v" ]; then :; elif [ "$(jq -r .kind <<<"$3")" = api ]; then export ANTHROPIC_API_KEY="$v"; else export ANTHROPIC_AUTH_TOKEN="$v"; fi
       fi
-      exec timeout --kill-after=10 120 claude -p ${2:+--model "$2"} --tools "" --setting-sources "" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose <<<"Reply with the one word OK." 2>&1
+      claudebare "$d" || exit 1 # CLAUDE_ARGS
+      exec timeout --kill-after=10 120 claude -p ${2:+--model "$2"} "${CLAUDE_ARGS[@]}" --no-session-persistence --output-format stream-json --verbose <<<"Reply with the one word OK." 2>&1
     fi
     CODEX_PX=()
     if [ -n "${3:-}" ]; then { [ -n "$k" ] && [ -n "$v" ] && export "$k=$v"; } || k=''; codexpx "$(jq -r '.baseUrl | strings' <<<"$3")" "$k"; fi

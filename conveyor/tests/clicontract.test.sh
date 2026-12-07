@@ -246,8 +246,8 @@ t_contractformats() {
   (cd "$d" && STUB=$d ./claude -p --output-format stream-json <<<brief > "$d/s.out" 2>&1); s=$?
   [ "$s" = 1 ] && grep -q 'requires --verbose' "$d/s.out" \
     || fail "claude -p --output-format stream-json with no --verbose did not fail (exit $s): $(cat "$d/s.out")"
-  [ "$(cd "$d" && STUB=$d ./claude -p --tools "" --output-format json <<<q | jq -r .result)" = OK ] \
-    || fail "claude -p --tools '' --output-format json did not give one result object"
+  [ "$(cd "$d" && STUB=$d ./claude -p --permission-mode default --output-format json <<<q | jq -r .result)" = OK ] \
+    || fail "claude -p --permission-mode default --output-format json (a call with no tools) did not give one result object"
 }
 # Bug: with a claude-usage stream (as t_metrics sets one), the stub printed the stream raw for every --output-format,
 # so a session that asked for json --verbose was still read by the stream reader (SESSIONREAD).
@@ -279,4 +279,82 @@ cp "$STUB/brief" "$STUB/read.$ME"' || fail "the fixture could not be made"
   for i in 1 2; do (cd "$d" && STUB=$d ME=$i ./claude -p --output-format stream-json --verbose <<<"prompt $i" > /dev/null) & done; wait
   [ "$(cat "$d/read.1" 2>&1)" = 'prompt 1' ] && [ "$(cat "$d/read.2" 2>&1)" = 'prompt 2' ] \
     || fail "two sessions at once did not each read their own prompt: 1 read '$(cat "$d/read.1" 2>&1)', 2 read '$(cat "$d/read.2" 2>&1)'"
+}
+# Issue 3059. Bug: the judge's call (askmodel()), the seat check (startcheck()) and the proxy check (routecall()) each
+# sent `--tools "" --setting-sources ""` with no --settings file, a request no build session sends, and one a proxy
+# answered with an empty result; each must start as a session does (claudebare(), lib/control.sh): its shared
+# arguments, a --settings file that is there at the call, permission mode default and every built-in tool disallowed.
+t_contractnotools() {
+  # stub: the shared claude, behind a wrapper that keeps each -p call's arguments, after its --settings file's text
+  local w l c
+  w=$(cat <<'STUBEOF'
+#!/usr/bin/env bash
+a=("$@"); s=no-settings
+for i in "${!a[@]}"; do [ "${a[i]}" != --settings ] || { s=settings-missing; [ ! -f "${a[i+1]}" ] || s=settings-file:$(cat "${a[i+1]}"); }; done
+[ "${1:-}" != -p ] || printf '%s %s\n' "$s" "$*" >> "$STUB/calls"
+exec "$STUB/claude.real" "$@"
+STUBEOF
+)
+  cread 'mv "$STUB/claude" "$STUB/claude.real" && printf "%s\n" "$w" > "$STUB/claude" && chmod +x "$STUB/claude"
+    echo "list=$CLAUDENOTOOLS"
+    ASKSEAT=judge askmodel "$(mktemp -d)" 60 low "" question > /dev/null; echo "ask=$?"
+    startcheck "{\"seat\": \"builder\", \"cli\": \"claude\", \"model\": \"m\", \"account\": \"\"}"; echo "start=$?"
+    routecall claude m > /dev/null 2>&1; echo "route=$?"'
+  l=$(sed -n 's/^list=//p' "$T/$CASE/out")
+  # Every built-in tool Claude Code 2.1.337 has but StructuredOutput: its init event's tools, and those its binary names
+  # that it lists in other setups (EndConversation, ReadMcpResourceDirTool, WaitForMcpServers and the rest).
+  local t
+  for t in Agent Task Bash TaskOutput TaskStop KillShell Edit MultiEdit Write Read Glob Grep LS NotebookEdit NotebookRead \
+    WebFetch WebSearch TodoWrite ExitPlanMode EnterPlanMode AskUserQuestion Skill SlashCommand ToolSearch LSP EnterWorktree \
+    ExitWorktree TaskCreate TaskGet TaskList TaskUpdate ListMcpResourcesTool ReadMcpResourceTool ReadMcpResourceDirTool \
+    WaitForMcpServers EndConversation DesignSync ReportFindings PowerShell Config ScheduleWakeup CronCreate CronDelete \
+    CronList Monitor RemoteTrigger PushNotification SendMessage ListAgents Workflow; do
+    [[ ,$l, == *,$t,* ]] || fail "CLAUDENOTOOLS does not disallow the built-in tool $t: $l"
+  done
+  [[ ,$l, != *,StructuredOutput,* ]] || fail "CLAUDENOTOOLS disallows StructuredOutput, a --json-schema call's answer: $l"
+  grep -qx 'ask=0' "$T/$CASE/out" && grep -qx 'start=0' "$T/$CASE/out" && grep -qx 'route=0' "$T/$CASE/out" \
+    || fail "the judge's call, the seat check or the proxy check failed: $(cat "$T/$CASE/out")"
+  [ "$(grep -c . "$STUB/calls" 2>/dev/null)" = 3 ] || fail "not 3 calls (the judge's, the seat check's, the proxy check's): $(cat "$STUB/calls" 2>&1)"
+  while IFS= read -r c; do
+    [[ $c == "settings-file:{} "* && $c == *" --setting-sources  --strict-mcp-config --settings "* && $c == *" --permission-mode default --disallowedTools $l "* && $c != *" --tools "* ]] \
+      || fail "a call with no tools did not start as a session does (shared arguments, a settings file, every tool disallowed, no --tools): $c"
+  done < "$STUB/calls"
+}
+# Issue 3059. Bug: the session start and the judge's call each built the arguments every claude -p shares by itself;
+# both must take them from claudeargs() (lib/control.sh), which a mark added to it here shows.
+t_contractclaudeargs() {
+  cread 'eval "$(declare -f claudeargs | sed "1s/^claudeargs/claudereal/")" && claudeargs() { claudereal "$@"; CLAUDE_ARGS+=(--helper-mark); }
+    ASKSEAT=judge askmodel "$(mktemp -d)" 60 low "" question > /dev/null; echo "ask=$?"
+    w=$CONVEYOR_CARDS/c7 && git -C "$R" worktree add -q --detach "$w" && echo "{}" > "$w.settings" && session1 "$w" brief build > /dev/null; echo "session=$?"'
+  grep -q -- '--helper-mark' "$STUB/ask-args" 2>/dev/null \
+    || fail "the judge's call did not take its shared arguments from claudeargs(): $(cat "$T/$CASE/out" "$STUB/ask-args" 2>&1)"
+  grep -q -- ' --setting-sources  --strict-mcp-config --settings [^ ]*c7.settings .*--helper-mark' "$STUB/sessions" 2>/dev/null \
+    || fail "the session start did not take its shared arguments from claudeargs(): $(cat "$T/$CASE/out" "$STUB/sessions" 2>&1)"
+}
+# Issue 3059. Bug: a call with no tools could run a tool the model asks for. The stub's model calls Bash, which it
+# runs as Claude Code would: not at all when the tool is disallowed or not in --tools, refused in a permission mode
+# other than bypassPermissions (no terminal to ask), else run; its answer after that is empty.
+t_contractnotoolcall() {
+  # stub: a claude whose model calls Bash, then answers nothing
+  local s
+  s=$(cat <<'STUBEOF'
+#!/usr/bin/env bash
+[ "${1:-}" != --help ] || exit 0
+cat > /dev/null; a=("$@"); d='' m=default t=''
+for i in "${!a[@]}"; do case ${a[i]} in --disallowedTools) d=,${a[i+1]}, ;; --permission-mode) m=${a[i+1]} ;; --tools) t=,${a[i+1]}, ;; esac; done
+if [[ $d == *,Bash,* ]] || { [[ " $* " == *" --tools "* ]] && [[ $t != *,Bash,* ]]; }; then echo unavailable >> "$STUB/tool"
+elif [ "$m" != bypassPermissions ]; then echo refused >> "$STUB/tool"
+else echo ran >> "$STUB/tool"; fi
+echo '{"type":"result","is_error":false,"result":"","num_turns":2}'
+STUBEOF
+)
+  cread 'printf "%s\n" "$s" > "$STUB/claude"; ASKSEAT=judge askmodel "$(mktemp -d)" 60 low "" question; echo "ask=$?"'
+  [ "$(cat "$STUB/tool" 2>&1)" = unavailable ] || fail "the judge's call left Bash to the model: $(cat "$STUB/tool" 2>&1)"
+  grep -q '^the judge sent back an empty answer (exit 0, 2 turns)' "$T/$CASE/out" && grep -qx 'ask=1' "$T/$CASE/out" \
+    || fail "askmodel() did not report the failed call: $(cat "$T/$CASE/out")"
+}
+# Issue 3059: askmodel() still fails with "an empty answer" when the claude gives an empty result.
+t_contractclaudeempty() {
+  ctask ': > "$STUB/claude-answer"' && fail "askmodel passed on an empty result: $(cat "$T/$CASE/out")"
+  grep -q '^the builder sent back an empty answer (exit 0, 1 turn)' "$T/$CASE/out" || fail "askmodel did not name the empty answer: $(cat "$T/$CASE/out")"
 }
