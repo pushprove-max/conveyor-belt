@@ -2,7 +2,8 @@
 # A card whose tests prove nothing (issue 2907). A test file the card adds or changes that runs no case, or only
 # skipped ones, fails the run with its own reason and goes to a test-fix round (nocasewhy(), zeromark()), not to a run
 # again. A change of code with no test file linked to it goes back to a fix session once to add or link a test
-# (zerobounce()); a card that then lands with no test still says so on its landed line (zeroextra()). Sourced by lib/testrun.sh.
+# (zerobounce()); a card that then lands with no test still says so on its landed line (zeroextra()). A selected file
+# in which the runner found no test is a selection error, not a red test on main (notests()). Sourced by lib/testrun.sh.
 
 # What the fix session is told, after the brief, when the change's code has no linked test (zerobounce()).
 ZEROFIX='# No test file is linked to your change: add or link a test
@@ -94,4 +95,18 @@ zeroowed() { # <worktree>
 # back once for one (zerobounce(): none), else as given.
 zeroextra() { # <worktree> <extra json>
   [ "$(cat "$1.zerotests" 2>/dev/null)" = none ] && jq -c '. + {zeroTests: true}' <<<"${2:-"{}"}" 2>/dev/null || printf '%s\n' "$2"
+}
+# The lines with which a runner says it found no test in the path it was given, each a whole line: jest's "No tests
+# found, exiting with code 1", vitest's "No test files found, exiting with code 1" and pytest's "==== no tests ran in
+# 0.01s ====".
+NOTESTSRX='^(No tests found, exiting with code [0-9]+|No test files found, exiting with code [0-9]+|=+ no tests ran in [0-9.]+s =+)$'
+# The files of <testfails() json> that failed naming no case, the end of their own output (failout(), lib/failat.sh)
+# holding a NOTESTSRX line, as a json list (issue 3095: a helper module in a test folder, run as a test). Such a file
+# is a selection error of card <card>'s run, never a red test on main (verdicts(), lib/mainred.sh); each is named on
+# stderr. Prints [] when there is none or the json cannot be read.
+notests() { # <card> <testfails() json, or null>
+  local f
+  f=$(jq -c --arg rx "$NOTESTSRX" '[.files[]? | select(.cases == [] and ((.output // "") | split("\n") | any(test($rx)))) | .file] | unique' <<<"${2:-null}" 2>/dev/null) || f='[]'
+  jq -r '.[]' <<<"$f" | while IFS= read -r x; do echo "conveyor: card $1: the runner found no tests in $x: its failure is a selection error of the card's run, not main's" >&2; done
+  printf '%s\n' "$f"
 }

@@ -1391,7 +1391,8 @@ text is the text that review read. When the issue text has changed outside the a
 session and then a review.
 
 A case that fails again runs on main. When it fails there too, Conveyor checks whether main or the machine is at
-fault. Main is at fault only when an input of the case's test file changed since its last recorded pass, and a
+fault. A file in which the test runner found no tests (jest's "No tests found", for example) does not run on main.
+Its failure stays with the card as a selection error, and no "Main is red" card opens for it. Main is at fault only when an input of the case's test file changed since its last recorded pass, and a
 control passed in the same run, no control could run, or a change on main explains the case (below). The controls are the test files that the pack's
 `test.control` names. When all the controls fail, Conveyor checks each case alone. Main is at fault for a case when a
 change on main changed its test file, or a file that the test map links to it, after the last landing whose tests ran that

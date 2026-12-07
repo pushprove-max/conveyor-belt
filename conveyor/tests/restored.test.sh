@@ -77,6 +77,27 @@ t_mainredflakyspec() {
   mrv "$c" '{"files":[{"file":"a.test","cases":[{"name":"one","line":"✖ one (1.2ms)"}]}]}'
   [ "$(mrflentries)" = '[]' ] || fail "card $c, its spec output naming b.txt only under the second ✖ one: an entry was added: $(cat "$ST/flaky.json") $(cat "$STUB/v.$c.err")"
 }
+
+# Bug it catches (#3095): a card's Test step selected a helper module in a test folder, and jest ran it: "No tests
+# found, exiting with code 1". Main's run "failed" the same way, so verdicts() made it a main red, wrote a mainred.json
+# entry and opened a main-red fix card with nothing to fix. The output is jest's from the issue's record (its project
+# name and path made generic). It must be the card's, a selection error, with no main-red entry and no run on main.
+t_mainrednotestsfound() {
+  local c f=infra/test/jobs-baseline.ts; c=$(mrflc 7)
+  mrshared one
+  mkdir -p "$R/infra/test" && echo 'export const baseline = 1;' > "$R/$f" && git -C "$R" add "$f" && git -C "$R" commit -qm helper || fail "main's helper could not be committed"
+  mrflcard 7 "$f"
+  printf '%s\n' "== $f" '' '> infra@0.1.0 test' "> jest test/jobs-baseline.ts" '' 'No tests found, exiting with code 1' \
+    'Run with `--passWithNoTests` to exit with code 0' 'In ~/work/infra' '  38 files checked.' '  testMatch: **/*.test.ts - 32 matches' \
+    '  testPathIgnorePatterns: /node_modules/ - 38 matches' '  testRegex:  - 0 matches' 'Pattern: test/jobs-baseline.ts - 0 matches' \
+    "-- FAIL $f" > "$T/$CASE/cards/$c.test"
+  mkdir -p "$T/$CASE/cards/$c.testlog" && printf '%s\n' "== $f" "-- FAIL $f" > "$T/$CASE/cards/$c.testlog/r" || fail "card $c's test log could not be written"
+  eng 'TEST_WAIT=; TEST_RUN=; TEST_FREE=; w=$CONVEYOR_CARDS/'"$c"'; verdicts '"$c"' "$w" "$(testfails "$w.test" 1)"' > "$STUB/v.$c" 2> "$STUB/v.$c.err"
+  [ "$(jq -c .verdicts "$STUB/v.$c")" = "[{\"case\":\"$f\",\"verdict\":\"card\",\"why\":\"the runner found no tests in it: a selection error\"}]" ] \
+    || fail "card $c, jest finding no tests in $f: not the card's selection error: $(cat "$STUB/v.$c" "$STUB/v.$c.err")"
+  [ "$(jq -c '.reds // []' "$ST/mainred.json" 2>/dev/null || echo '[]')" = '[]' ] || fail "card $c, jest finding no tests in $f: a main-red entry was written: $(cat "$ST/mainred.json")"
+  [ ! -s "$STUB/mainruns" ] || fail "card $c, jest finding no tests in $f: it ran on main: $(cat "$STUB/mainruns")"
+}
 # Bug it catches (#2968, review E3 again): a host runner printed the file's end line (`-- FAIL a.test 7s`) before node's
 # spec details; the file's text ended at that line, so b.txt, named only in the details after it, added an entry.
 t_mainredflakyspecafter() {
