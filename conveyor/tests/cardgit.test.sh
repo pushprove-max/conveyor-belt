@@ -43,7 +43,10 @@ t_cardgitrebuildkept() {
 # runs them) runs three times under a stuck limit of 2 s: the first time its add -A hangs, the second time its
 # write-tree does, the third time the add -A of the proof check it runs again (the real optproof(), lib/speedproof.sh,
 # as the proof functions there stage the change the same way; bug: theirs had no limit either). Each time the review
-# ends blocked, the worktree left (BLOCKLEAVE), with a reason that names the git call.
+# ends blocked, the worktree left (BLOCKLEAVE), with a reason that names the git call. Two more runs hang the
+# `diff --cached --quiet` after an add -A that ended: the review's own (emptychange()) and the proof check's
+# (optproof()). Bug they catch: `! cardgit diff` read that diff's exit 124 as a change, so the review went on
+# (pretest()) and the proof ran on, and cardhung() was never asked.
 t_cardgitreviewhang() {
   local g
   ckpt after_build; g=$(command -v git) || fail "git is not on PATH"; mkdir -p "$T/$CASE/bin"
@@ -58,9 +61,11 @@ t_cardgitreviewhang() {
     block() { echo "block: $4 (${BLOCKLEAVE:+left})" >> "$o"; }
     echo add > "$STUB/hang"; s=$SECONDS; cardreview; echo "rc=$? in $((SECONDS - s))s" >> "$o"
     pt=$(git -C "$wt" write-tree); echo write-tree > "$STUB/hang"; s=$SECONDS; cardreview; echo "rc=$? in $((SECONDS - s))s" >> "$o"
-    optproof() { realoptproof "$@"; }; emptychange() { return 1; }; pt=changed; echo add > "$STUB/hang"; s=$SECONDS; cardreview; echo "rc=$? in $((SECONDS - s))s" >> "$o"'
+    echo diff > "$STUB/hang"; s=$SECONDS; cardreview; echo "rc=$? in $((SECONDS - s))s" >> "$o"
+    optproof() { realoptproof "$@"; }; emptychange() { return 1; }; pt=changed; echo add > "$STUB/hang"; s=$SECONDS; cardreview; echo "rc=$? in $((SECONDS - s))s" >> "$o"
+    echo diff > "$STUB/hang"; s=$SECONDS; cardreview; echo "rc=$? in $((SECONDS - s))s" >> "$o"'
   ! grep -q 'unbound variable' "$T/$CASE/run.out" || fail "the engine read a card() local the case did not set: $(grep 'unbound variable' "$T/$CASE/run.out")"
-  [[ $(paste -sd '|' "$STUB/order" 2>/dev/null) =~ ^'block: review 1: git add -A did not end in 2s, so the engine stopped it (left)|rc=0 in '[0-9]+s\|'block: review 1: git write-tree did not end in 2s, so the engine stopped it (left)|rc=0 in '[0-9]+s\|'block: review 1: git add -A did not end in 2s, so the engine stopped it (left)|rc=0 in '[0-9]+s$ ]] \
+  [[ $(paste -sd '|' "$STUB/order" 2>/dev/null) =~ ^'block: review 1: git add -A did not end in 2s, so the engine stopped it (left)|rc=0 in '[0-9]+s\|'block: review 1: git write-tree did not end in 2s, so the engine stopped it (left)|rc=0 in '[0-9]+s\|'block: review 1: git diff --cached --quiet did not end in 2s, so the engine stopped it (left)|rc=0 in '[0-9]+s\|'block: review 1: git add -A did not end in 2s, so the engine stopped it (left)|rc=0 in '[0-9]+s\|'block: review 1: git diff --cached --quiet HEAD did not end in 2s, so the engine stopped it (left)|rc=0 in '[0-9]+s$ ]] \
     && [ "$(grep -o 'in [0-9]*s' "$STUB/order" | tr -dc '0-9\n' | sort -n | tail -n 1)" -lt 20 ] \
-    || fail "c7's review whose add -A, then whose write-tree, then whose proof check's (optproof()) add -A hung was not blocked within the stuck limit with a reason that names the git call: $(cat "$STUB/order" "$T/$CASE/run.out" 2>&1)"
+    || fail "c7's review whose add -A, then whose write-tree, then whose diff, then whose proof check's (optproof()) add -A, then diff hung was not blocked within the stuck limit with a reason that names the git call: $(cat "$STUB/order" "$T/$CASE/run.out" 2>&1)"
 }

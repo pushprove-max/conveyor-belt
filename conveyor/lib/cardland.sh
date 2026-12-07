@@ -150,6 +150,7 @@ cardlanding() {
     # A Make it run card (#189) holds only when its test step ran its file and the file passed. Not asked of a step
     # that ran no test (the rule Skip the Test step, as cardtest() read it: tskip).
     [ -z "$mk" ] || [ -n "$tskip" ] || t=$(ranproof "$wt" "$mk") || { BLOCKCLASS='proof check' block "$c" "$n" "$wt" "test: $t"; return; }
+    ! cardhung "$c" "$n" "$wt" test || return 0 # cardhung(): ranproof()'s git that did not end (cardchange())
     # A card that gave way claims its files now; a card whose change is not on main as it is now (main moved while it
     # was away or during its tests) is fitted onto it, and its checks run again there, holding its files (its tests
     # too when the fitted change is not the one that passed: testedhere()).

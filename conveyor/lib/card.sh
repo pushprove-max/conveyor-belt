@@ -256,12 +256,12 @@ bugstep() { # <the exit of bugproof.sh bugproof()> [again]
     *) [ -n "${2:-}" ] && echo unproved || echo build ;;
   esac
 }
-# Whether a card's staged change is no change (exit 0), after it stages the whole worktree (git add -A, under cardgit(): one that hung is exit 0 too, its reason for cardhung(), which each caller asks first; bug: it held the card with no reason): nothing is
+# Whether a card's staged change is no change (exit 0), after it stages the whole worktree (cardchange(): a git call that hung is exit 0 too, its reason for cardhung(), which each caller asks first; bug: it held the card with no reason): nothing is
 # staged, or the stage fails, or a main-red fix card (issue 0, no branch) stages only the links the engine staged
 # (mainred.sh linksonly()). The links come with a fix, so with none they are dropped: the worktree is reset to its commit (issue
 # 323). Exit 1: a change to review.
 emptychange() { # <card> <issue number> <worktree> <branch, or ''>
-  cardgit "$3" add -A && ! cardgit "$3" diff --cached --quiet || return 0
+  cardchange "$3" || return 0
   [ "$2" = 0 ] && [ -z "$4" ] && linksonly "$1" "$3" || return 1
   git -C "$3" reset -q --hard HEAD || :
 }
