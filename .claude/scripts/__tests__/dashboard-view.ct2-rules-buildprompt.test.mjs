@@ -19,7 +19,7 @@ const row = (w) => rulesP(w).querySelector('.rules-row[data-rule="build-prompt"]
 const pressed = (w) => ['full', 'lean'].filter((v) => act(row(w), `build-prompt-${v}`).getAttribute('aria-pressed') === 'true');
 // What fn posted, each [route, body].
 const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map((p) => [p.url, p.body]); };
-const HELP = 'Lean: a build session gets the short rules and the file and shell tools only. Full: all card rules and tools.';
+const HELP = 'Lean: a build session gets a short system prompt, the short rules and the tools Bash, Edit and Write only. Full: all card rules and tools.';
 
 // Bug it catches: the Rules tab has no Build prompt row, or it lacks its help text; it does not press the record's
 // value lean; its Full sends no `control build-prompt full` (or a click on Lean, the value in force, sends one more),

@@ -185,7 +185,7 @@ such key reads as `full`, and a build starts as described above. With `lean`,
 each Claude Code build, fix and rebuild session of the card gets the short rules of `conveyor/rules/card-lean.md` under
 `# Rules` in place of the card rules: not the core rules, not the pack's `.conveyor/card-rules.md`, no area rule file
 and no Card Spine text. The header, the issue and the rest of the brief stay the same. The session gets only the
-tools `Bash`, `Read`, `Edit`, `Write`, `Grep` and `Glob`, and no Serena. In place of Claude Code's own system
+tools `Bash`, `Edit` and `Write`, and no Serena. In place of Claude Code's own system
 prompt, it gets the short system prompt in `conveyor/rules/lean-system.md`. The card settings file and its guard hooks
 stay the same. With the rule Only the Test step runs tests on, the test-run rule of the short rules is replaced, as it
 is in the full rules. A card reads the key from the control record that it started on, so a change applies to cards
