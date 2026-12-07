@@ -675,6 +675,16 @@ a.fact-id { text-decoration: underline; }
 .board-push-last .declined-line { display: inline; }
 /* Its failed cases (board-push.js lastResult): one closed fold that counts them by verdict. */
 .board-push-fold > summary { cursor: pointer; }
+/* Earlier runs (board-push.js earlierRuns): a row a run, one line; at 700px and under, two: chip, commit and age, then
+   what started it, its counts and its time. The fold takes a whole line of the flex .board-ctl, so it sits under the
+   newest result, never beside it. */
+.board-push-earlier { flex-basis: 100%; }
+.board-push-run { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); font-size: var(--fs-sm); }
+.board-push-run > code { font-family: var(--mono); }
+.board-push-run > .board-push-age { color: var(--muted); }
+@media (max-width: 700px) {
+  .board-push-run > .board-push-run-rest { order: 1; flex-basis: 100%; }
+}
 .declined-proof { margin-top: var(--sp-1); }
 .declined-proof-label { display: block; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
 .day-totals .foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }

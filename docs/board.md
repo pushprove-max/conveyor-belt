@@ -2008,6 +2008,11 @@ release shows "running on <commit> for release <version>", as a run of the actio
 engine from before this list of runs shows the newer of the action's last run and the release's suite, by when the
 suite started: a release cut on an earlier **release-prep** pass is not newer than a run of the action after that
 pass.
+Under the line, a closed fold **Earlier runs (N) ›** lists the other whole-suite runs that Conveyor keeps, at most 9,
+newest first. Each is a row with the run's chip, its commit, what started it, its done and failed counts, how long it
+took and its age. Between the commit and the age it reads, for example, "by release 1.36.0 · 1041 done, 2 failed ·
+took 1 h 05 min". At 700 px wide and under, each row takes two lines: the chip, the commit and the age, then the rest. With one
+run or none, there is no fold. A fold you open stays open when the Board refreshes.
 A run of the action that
 ended with no result shows an `error` chip for 24 hours. After that, it shows as plain grey text with no chip: "The last
 full test, 18 days ago, ended without a result: <reason>". The Board counts the 24 hours to the time Conveyor read

@@ -433,8 +433,7 @@
   }
   // Run full test suite (pushTest), with the run in progress and the last run's result.
   function fullCtl(f, off) {
-    const h = S.ctx.h, why = cannot;
-    const full = h('div', 'board-ctl');
+    const h = S.ctx.h, why = cannot, full = h('div', 'board-ctl');
     full.dataset.push = 'full-test';
     const runBtn = guarded('full-test', 'spend', 'Run full test suite', 'Click again to run the full suite', 'full-test','Run the full test suite on main; it pushes nothing', (b) => send('full-test', [], null, toOf(b)));
     runBtn.disabled = !!off;
@@ -444,18 +443,31 @@
     full.append(h('span', 'board-label', 'Full test suite'), runBtn, ...(now ? [now] : []), ...(off ? [why(off)] : []));
     const rel = releaseOf(), relNow = releaseRunning(rel);
     if (relNow) full.insertBefore(relNow, runBtn.nextSibling);
-    const result = newestResult(f, rel);
-    if (result) full.append(result);
+    full.append(...[newestResult(f, rel), earlierRuns(f)].filter(Boolean));
     return full;
   }
-  // A release's suite in progress (rel: releaseOf()), drawn as fullCtl draws the action's run in progress; null when
-  // none runs.
+  // Earlier runs, under the line: f.runs[1..9] as rows in one closed fold (kept open over a redraw: S.casesOpen); null
+  // with one run or none. It takes a whole line of .board-ctl, and a row wraps on a phone (ct-shell.css).
+  function earlierRuns(f) {
+    const h = S.ctx.h, runs = isObj(f) && Array.isArray(f.runs) ? f.runs.filter(isObj).slice(1, 10) : [];
+    if (!runs.length) return null;
+    const det = h('details', 'board-push-fold board-push-earlier'), ul = h('ul', 'rows compact'), key = `${rec().repo || ''}:earlier-runs`;
+    det.dataset.figure = 'earlier-runs'; det.open = S.casesOpen.has(key);
+    det.addEventListener('toggle', (e) => { if (e.currentTarget.open) S.casesOpen.add(key); else S.casesOpen.delete(key); });
+    det.append(h('summary', null, `Earlier runs (${runs.length}) ›`), ul);
+    runs.forEach((r) => {
+      const state = String(r.state || ''), li = h('li', 'row board-push-run'), age = h('span', 'board-push-age'), sec = num(r.sec);
+      if (S.ctx.parse(r.time) !== null) age.append(S.ctx.since(r.time, ' ago'));
+      const rest = h('span', 'board-push-run-rest', `${byOf(r)} · ${num(r.done) ?? 0} done, ${num(r.failed) ?? 0} failed${sec > 0 ? ` · took ${S.ctx.dur(sec)}` : ''}`);
+      ul.append(li); li.append(S.ctx.chip(state, state === 'passed' ? 'ok' : 'warn'), h('code', null, short(r.sha)), rest, age);
+    });
+    return det;
+  }
+  // A release's suite in progress (rel: releaseOf()), drawn as fullCtl draws the action's run in progress; null when none runs.
   function releaseRunning(rel) {
     if (!(rel && rel.ended === null && rel.state === 'running' && typeof rel.suiteStarted === 'string')) return null;
     const r = S.ctx.h('span', 'board-from', `running on ${short(rel.sha)} for release ${rel.version || ''}`);
-    r.dataset.figure = 'release-running';
-    r.append(' · ', S.ctx.since(rel.suiteStarted, ' ago'));
-    return r;
+    r.dataset.figure = 'release-running'; r.append(' · ', S.ctx.since(rel.suiteStarted, ' ago')); return r;
   }
   // The run the FULL TEST SUITE line (fullCtl) shows, of fullTest f, as data: {run, last}. run: the newest whole-suite
   // run (f.runs[0], a line of suite-runs.jsonl); with no line yet (an engine from before it), a line made of the
@@ -478,9 +490,9 @@
     const at = msOf(last.time);
     return last.sha === r.sha && (Object.hasOwn(last, 'started') ? last.started === r.started : at >= msOf(r.started) && at <= msOf(r.time));
   }
-  // The failed files of a release's record x (files.failed), [] with none.
+  // redOf: the failed files of a release's record x (files.failed), [] with none. msOf: a time as a number to order by,
+  // -Infinity for none.
   const redOf = (x) => (isObj(x.files) && Array.isArray(x.files.failed) ? x.files.failed : []);
-  // A time as a number to order by, -Infinity for none.
   const msOf = (x) => { const v = typeof x === 'string' ? Date.parse(x) : NaN; return Number.isNaN(v) ? -Infinity : v; };
   // newestRun() with no line of suite-runs.jsonl: the release's suite that ended (rel) as a line when it started after
   // last ended (its shown time: a release-prep's end, or a release's since, as a release's end is the cut's), else last.
@@ -500,40 +512,31 @@
     if (!run || (run.state === 'stopped' && last)) return last ? lastResult(last) : null;
     const box = wholeResult(run, last), x = run.kind === 'release' && isObj(f) && isObj(f.last) ? f.last : null;
     const anyway = x ? anywayButton(x, issues(x.cases)) : null;
-    if (anyway) box.append(anyway);
-    return box;
+    return anyway ? (box.append(anyway), box) : box;
   }
   // The release's record of the project shown (the Board part's releaseRun: the snapshot's suite of kind release), or null.
   const releaseOf = () => (isObj(rec().releaseRun) && rec().releaseRun.kind === 'release' ? rec().releaseRun : null);
   // The newest whole-suite run r (a line of fullTest.runs: suite-runs.jsonl), of either starter: its chip, "<Passed or
   // Failed> on <commit>: <done> done, <failed> failed", what started it and its age. Under the action's run, the
   // action's parts of last (its record, newestRun()); under a release's red run, its red files (the line's red), at
-  // most RED_SHOWN, and a link to the Release panel.
-  const RED_SHOWN = 5;
+  // most RED_SHOWN, and a link to the Release panel. byOf: what started a run r (wholeResult, earlierRuns).
+  const RED_SHOWN = 5, byOf = (r) => (r.kind === 'release' ? `by release ${r.version || ''}` : 'by Run full test suite');
   function wholeResult(r, last) {
     const h = S.ctx.h, box = h('div', 'board-push-last'), at = short(r.sha), state = String(r.state || '');
-    box.dataset.state = state;
-    box.dataset.kind = String(r.kind || '');
+    box.dataset.state = state; box.dataset.kind = String(r.kind || '');
     const word = state ? state[0].toUpperCase() + state.slice(1) : 'Ended';
-    const by = r.kind === 'release' ? `by release ${r.version || ''}` : 'by Run full test suite';
-    const head = h('span', 'board-push-head', `${word} on ${at}: ${num(r.done) ?? 0} done, ${num(r.failed) ?? 0} failed, ${by}`);
+    const head = h('span', 'board-push-head', `${word} on ${at}: ${num(r.done) ?? 0} done, ${num(r.failed) ?? 0} failed, ${byOf(r)}`);
     if (S.ctx.parse(r.time) !== null) { const age = h('span', 'board-push-age', ' '); age.append(S.ctx.since(r.time, ' ago')); head.append(age); }
     box.append(S.ctx.chip(state, state === 'passed' ? 'ok' : 'warn'), head);
-    if (r.kind === 'full test') {
-      if (last) runParts(box, last);
-      return box;
-    }
-    if (r.kind === 'release' && state === 'failed') box.append(...redFiles(r), releaseLink());
+    if (r.kind === 'full test' && last) runParts(box, last);
+    else if (r.kind === 'release' && state === 'failed') box.append(...redFiles(r), releaseLink());
     return box;
   }
-  // The red files of a release's red run r (wholeResult): its line's red, at most RED_SHOWN, then "and N more". []
-  // when it names none.
+  // The red files of a release's red run r (wholeResult): its line's red, at most RED_SHOWN, then "and N more". [] when none.
   function redFiles(r) {
     const h = S.ctx.h, files = Array.isArray(r.red) ? r.red.map(String) : [];
     if (!files.length) return [];
-    const p = h('p', 'board-from');
-    p.dataset.figure = 'release-red';
-    p.append('Red files: ');
+    const p = h('p', 'board-from', 'Red files: '); p.dataset.figure = 'release-red';
     files.slice(0, RED_SHOWN).forEach((x, i) => p.append(...(i ? [', '] : []), h('code', null, x)));
     if (files.length > RED_SHOWN) p.append(`, and ${files.length - RED_SHOWN} more`);
     return [p];
@@ -543,8 +546,7 @@
   // page with no shell.
   function releaseLink() {
     const a = S.ctx.h('a', 'board-push-item', 'Open the Release panel'), CT = window.CT_SHELL;
-    a.dataset.figure = 'release-link';
-    if (!CT) { a.href = '#panel-release'; return a; }
+    a.dataset.figure = 'release-link'; if (!CT) { a.href = '#panel-release'; return a; }
     const u = new URL(CT.addressOf(window.location.href, 'live', 'release'));
     if (typeof rec().repo === 'string' && rec().repo) u.searchParams.set('repo', rec().repo);
     a.href = u.toString();
@@ -561,8 +563,7 @@
   // null with no open pull request, and for the one an ok Merge answered for (S.merged) while the data still names it:
   // a second click on it would send a second merge (#1932, #1998).
   function mergeCtl() {
-    const h = S.ctx.h;
-    const d = rec(), pr =d.landingPr && typeof d.landingPr === 'object' && Number.isInteger(d.landingPr.number) ? d.landingPr : null;
+    const h = S.ctx.h, d = rec(), pr =d.landingPr && typeof d.landingPr === 'object' && Number.isInteger(d.landingPr.number) ? d.landingPr : null;
     if (!pr) return null;
     if (S.merged && S.merged.repo === d.repo && S.merged.number === pr.number) return null;
     const box = h('div', 'board-ctl'), n = Number.isInteger(pr.cards) ? pr.cards : 0, link = h('a', 'board-push-item', `PR #${pr.number}`);
