@@ -3350,8 +3350,8 @@ With no entry, the tab says what the list is for.
   level, the kind, the days left, the area, the review that found it, the file (a link to the line), how often it
   was seen again, the judge's reason (**Why it self-heals**), the guard for an Already guarded entry (**Guarded by**),
   the **Proof** and the entry's history. For a checked entry, **Last check** gives the verdict, who read it ("Haiku,
-  then Sonnet" or "Haiku" with the default readers; "the first reader" and "the second reader" when the last check
-  did not read it; the date and main's commit), why, and for a fixed entry its file with "no change since the
+  then Sonnet" or "Haiku" with the default readers; "the first reader" and "the second reader" when no model of
+  that check is on record; the date and main's commit), why, and for a fixed entry its file with "no change since the
   entry". For an entry that a fix run left open, **Last fix run** gives its chips, the reason and, when there is one,
   the comment before and after. A **Fixed, file unchanged** entry has two buttons. **Drop as fixed** (click it, then click it again) moves
   it to the dropped entries as fixed (`conveyor.sh heals fixed`). **Keep (clear the mark)** keeps it on the list and

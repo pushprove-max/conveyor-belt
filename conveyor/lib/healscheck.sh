@@ -10,8 +10,9 @@
 # names (fileof(), lib/areas.sh) changed when main no longer has it or `git log --since=<the entry's time>` names a
 # commit of it; an entry that names no file, or has no time, counts as unchanged. At the end, under the list's lock,
 # each FIXED entry whose file changed leaves the list as fixed (healsgone(), lib/heals.sh), its dropped line with check
-# {run, time, why}; each other entry still open gets check {run, time, sha, verdict: open | unsure | fixed-unchanged,
-# why, by: first | second, and file for fixed-unchanged}. An entry that left the list, or that a batch card took, during
+# {run, time, why, models}; each other entry still open gets check {run, time, sha, verdict: open | unsure | fixed-unchanged,
+# why, by: first | second, models, and file for fixed-unchanged}; models: {first: {model}, second: {model}}, the record's
+# (the Board names the readers by them once a later check has written over the record). An entry that left the list, or that a batch card took, during
 # the check is skipped; so is one a review listed again during it (healsagain(), lib/healslist.sh: its sightings grew
 # after the check read it; bug: the check marked it on the code before that sighting, and `heals fixed` dropped it on
 # that mark). A stopped or failed check drops nothing and marks nothing.
@@ -382,9 +383,10 @@ healscheckmark() { # <w>
     [ -e "$SELFHEALS" ] || { echo '[{"fixedDropped": 0, "fixedUnchanged": 0, "open": 0, "unsure": 0}, {"first": 0, "second": 0}]'; exit 0; } # no list: nothing to mark
     jq -c --slurpfile r "$w/result" --slurpfile s "$w/entries" --argjson x "$HCREC" --arg t "$t" '(reduce $r[] as $e ({}; .[$e.id] = $e)) as $m
       | (reduce $s[] as $e ({}; .[$e.id] = $e.sightings)) as $n
+      | {first: {model: $x.models.first.model}, second: {model: $x.models.second.model}} as $md
       | if type == "object" and .batched == null and (.id | type) == "string" and $m[.id] != null and (.sightings // 0) == $n[.id] then $m[.id] as $e
-        | .check = (if $e.verdict == "fixed" then {run: $x.id, time: $t, why: $e.why}
-            else {run: $x.id, time: $t, sha: $x.sha, verdict: $e.verdict, why: $e.why, by: $e.by} + (if $e.verdict == "fixed-unchanged" then {file: $e.file} else {} end) end)
+        | .check = (if $e.verdict == "fixed" then {run: $x.id, time: $t, why: $e.why, models: $md}
+            else {run: $x.id, time: $t, sha: $x.sha, verdict: $e.verdict, why: $e.why, by: $e.by, models: $md} + (if $e.verdict == "fixed-unchanged" then {file: $e.file} else {} end) end)
         else . end' "$SELFHEALS" > "$SELFHEALS.new" && mv -f "$SELFHEALS.new" "$SELFHEALS" || { rm -f "$SELFHEALS.new"; exit 1; }
     d=$(jq -cs --arg run "$(jq -r .id <<<"$HCREC")" '[.[] | objects | select(.check.run == $run and (.check | has("verdict") | not)) | .id]' "$SELFHEALS") || exit 1
     [ "$d" = '[]' ] || healsgone "$d" fixed || exit 1

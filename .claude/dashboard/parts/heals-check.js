@@ -61,8 +61,11 @@
   // The reader of an entry's check (check.by), an old name read as first or second.
   const byOf = (c) => (oldStep(c.by) ? OLDSTEP[c.by] : c.by);
   const recOf = (x) => (x && x.check && typeof x.check === 'object' && STATE[x.check.state] ? checkNames(x.check) : null);
-  // The check record of repo that made an entry's check c (c.run: its id), else null: a list keeps the last check alone.
-  const runOf = (repo, c) => { const rec = recOf(listFor(repo)); return rec && c.run && rec.id === c.run ? rec : null; };
+  // The readers' short names (namesOf) of an entry's check c: the models c keeps (models.first.model,
+  // models.second.model; healscheckmark(), lib/healscheck.sh), as a later check writes over the record; else those of
+  // check record rec (recOf's) when it made c (c.run: its id), for a check from before an entry kept them.
+  const checkNamesOf = (c, rec) => { const m = ranOn(c); return namesOf(m.first || m.second ? c : rec && c.run && rec.id === c.run ? rec : null); };
+  const runNames = (repo, c) => checkNamesOf(c, recOf(listFor(repo)));
   const day = (t, time) => { const ms = S.ctx.parse(t); return ms === null ? 'not read' : S.ctx.stamp(ms, { date: true, time }); };
   const read = (rec) => num(obj(obj(rec.models).first).entries);
   // What the page draws of check record rec (recOf's): the title line's count, a step card's done and of, the Still
@@ -194,7 +197,7 @@
     const box = h('div', 'sh-last-check'), dl = h('dl', 'sh-facts'), fact = (k, ...v) => { const dd = h('dd', null); dd.append(...v); dl.append(h('dt', null, k), dd); };
     box.dataset.key = 'check';
     fact('Verdict', ctx.chip(VERDICT[c.verdict][0], VERDICT[c.verdict][1]));
-    fact('Read by', [readBy(c, namesOf(runOf(e.repo, c))), day(c.time, false), typeof c.sha === 'string' ? c.sha.slice(0, 7) : ''].filter(Boolean).join(' · '));
+    fact('Read by', [readBy(c, runNames(e.repo, c)), day(c.time, false), typeof c.sha === 'string' ? c.sha.slice(0, 7) : ''].filter(Boolean).join(' · '));
     fact('Why', said(h('span', null), c.why || 'The check gave no reason.', e));
     if (typeof c.file === 'string' && c.file) fact('File', window.DASH_APP.text.codeEl(e.repoUrl, c.file, new Set(), 'sh-file').el, ' · no change since the entry');
     box.append(h('p', 'sh-label', 'Last check'), dl);
@@ -218,11 +221,11 @@
     if (!e.dropped || e.dropped.why !== 'fixed' || (e.dropped.filed ?? null) !== null || !c || typeof c !== 'object' || !c.run
       || !(c.verdict === undefined || c.verdict === 'fixed-unchanged')) return [];
     meta.append(S.ctx.chip(`Fixed on main · check of ${day(c.time, false)}`, 'ok'));
-    return c.why ? [said(h('p', 'sh-fix sh-check-why'), `${namesOf(runOf(e.repo, c)).second}: ${c.why}`, e)] : [];
+    return c.why ? [said(h('p', 'sh-fix sh-check-why'), `${runNames(e.repo, c).second}: ${c.why}`, e)] : [];
   }
   window.DASH_APP.part('heals-check', (shared) => {
     ({ S, h, said, plural, patch, send, audit, num, seats } = shared);
     // post, day, STATE, short, modelOf, atDefault, seats: Fix comments' too (parts/heals-fix.js)
-    return { seats, atDefault, namesOf, button, readEl, draw, boxEl, drawBox, marked, rowChips, detailEls, gone, post, day, STATE, short, modelOf, recOf, fixedOf, stepOf, splitOf, readBy, estimate, ESTIMATE };
+    return { seats, atDefault, namesOf, checkNamesOf, button, readEl, draw, boxEl, drawBox, marked, rowChips, detailEls, gone, post, day, STATE, short, modelOf, recOf, fixedOf, stepOf, splitOf, readBy, estimate, ESTIMATE };
   });
 })();

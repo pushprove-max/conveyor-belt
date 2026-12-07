@@ -105,3 +105,16 @@ test('namesOf: a check names the models its record ran on, and a reader it keeps
   assert.deepEqual({ ...namesOf({ models: { first: { model: 'claude-haiku-5-5' }, second: { model: 'gpt-6-astra' } } }) }, { first: 'Haiku', second: 'gpt-6-astra' });
   assert.deepEqual({ ...namesOf({ models: { first: { entries: 3 } } }) }, { first: 'the first reader', second: 'the second reader' });
 });
+
+// Bug it catches: a check dropped an entry as fixed, then a second check started and wrote over the project's record; the
+// dropped entry's run id no longer matched it, so its Dropped entries line and Last check said "the second reader".
+test('checkNamesOf: an entry checked by an earlier run keeps its readers\' names once another check is the record', () => {
+  const { checkNamesOf } = parts['heals-check']({ num, seats });
+  const c = { run: 'r1', why: 'gone', models: { first: { model: 'claude-haiku-5-5' }, second: { model: 'claude-sonnet-5-5' } } };
+  const later = { id: 'r2', state: 'running', models: { first: { model: 'gpt-6-astra' }, second: { model: 'gpt-6-astra' } } };
+  assert.deepEqual({ ...checkNamesOf(c, later) }, { first: 'Haiku', second: 'Sonnet' });
+  // An entry checked before entries kept the models: its own run's record while it is still the record, else no names.
+  const old = { run: 'r1', why: 'gone' };
+  assert.deepEqual({ ...checkNamesOf(old, { ...later, id: 'r1' }) }, { first: 'gpt-6-astra', second: 'gpt-6-astra' });
+  assert.deepEqual({ ...checkNamesOf(old, later) }, { first: 'the first reader', second: 'the second reader' });
+});
