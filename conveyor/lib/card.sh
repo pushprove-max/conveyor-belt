@@ -256,12 +256,12 @@ bugstep() { # <the exit of bugproof.sh bugproof()> [again]
     *) [ -n "${2:-}" ] && echo unproved || echo build ;;
   esac
 }
-# Whether a card's staged change is no change (exit 0), after it stages the whole worktree (git add -A): nothing is
+# Whether a card's staged change is no change (exit 0), after it stages the whole worktree (git add -A, under cardgit(): one that hung is exit 0 too, its reason for cardhung(), which each caller asks first; bug: it held the card with no reason): nothing is
 # staged, or the stage fails, or a main-red fix card (issue 0, no branch) stages only the links the engine staged
 # (mainred.sh linksonly()). The links come with a fix, so with none they are dropped: the worktree is reset to its commit (issue
 # 323). Exit 1: a change to review.
 emptychange() { # <card> <issue number> <worktree> <branch, or ''>
-  git -C "$3" add -A && ! git -C "$3" diff --cached --quiet || return 0
+  cardgit "$3" add -A && ! cardgit "$3" diff --cached --quiet || return 0
   [ "$2" = 0 ] && [ -z "$4" ] && linksonly "$1" "$3" || return 1
   git -C "$3" reset -q --hard HEAD || :
 }
@@ -463,17 +463,17 @@ cardbuild() {
     # a fix or rebase session made (pt: the tree it last held on), and Make it run (MAKERUN) by speedproof.sh runproof() now and by speedproof.sh ranproof() once its test step passed (mk).
     if ! jq -e --arg t "$TYPE" 'any(.labels[]?; .name == $t)' <<<"$issue" >/dev/null; then :
     elif sf=$(speedfile "$issue"); then
-      speedproof "$c" "$wt" "$issue" "$sf" || { SPEEDCHECKED=$SPEEDCHECK BLOCKCLASS='proof check' block "$c" "$n" "$wt" "build: $(<"$wt.unfixed")"; return; }
+      speedproof "$c" "$wt" "$issue" "$sf" || { SPEEDCHECKED=$SPEEDCHECK BLOCKCLASS='proof check' block "$c" "$n" "$wt" "build: $(<"$wt.unfixed")"; return; }; ! cardhung "$c" "$n" "$wt" build || return 0 # cardhung(): a proof's git that did not end
     elif sf=$(speedfile "$issue" "$OPTIMIZE") || sf=$(speedfile "$issue" "$REWRITE") || sf=$(speedfile "$issue" "$SPLIT"); then
-      sk=$OPTREVIEW; optproof "$c" "$wt" "$issue" "$sf" || { SPEEDCHECKED=$SPEEDCHECK BLOCKCLASS='proof check' block "$c" "$n" "$wt" "build: $(<"$wt.unfixed")"; return; }; pt=$(cardgit "$wt" add -A && cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" build || return 0; ps=$(stabilised "$wt")
+      sk=$OPTREVIEW; optproof "$c" "$wt" "$issue" "$sf" || { SPEEDCHECKED=$SPEEDCHECK BLOCKCLASS='proof check' block "$c" "$n" "$wt" "build: $(<"$wt.unfixed")"; return; }; ! cardhung "$c" "$n" "$wt" build || return 0; pt=$(cardgit "$wt" add -A && cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" build || return 0; ps=$(stabilised "$wt")
     elif sf=$(speedfile "$issue" "$FIXFAILS"); then
-      sk=$STEADYREVIEW; steadyproof "$c" "$wt" "$sf" || { BLOCKCLASS='proof check' block "$c" "$n" "$wt" "build: $(<"$wt.unfixed")"; return; }
+      sk=$STEADYREVIEW; steadyproof "$c" "$wt" "$sf" || { BLOCKCLASS='proof check' block "$c" "$n" "$wt" "build: $(<"$wt.unfixed")"; return; }; ! cardhung "$c" "$n" "$wt" build || return 0
     elif { pk=$WAITFIX sk=$WAITREVIEW; sf=$(speedfile "$issue" "$pk"); } || { pk=$HOLLOWFIX sk=$HOLLOWREVIEW; sf=$(speedfile "$issue" "$pk"); } \
       || { pk=$DELFILE sk=$DELREVIEW; sf=$(speedfile "$issue" "$pk"); } || { pk=$ALONEFIX sk=$ALONEREVIEW; sf=$(alonefile "$issue"); } || { pk='' sk=''; false; }; then
       fixproof "$c" "$wt" "$issue" "$sf" "$pk" || { BLOCKCLASS='proof check' block "$c" "$n" "$wt" "build: $(<"$wt.unfixed")"; return; }
-      pt=$(cardgit "$wt" add -A && cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" build || return 0
+      ! cardhung "$c" "$n" "$wt" build || return 0; pt=$(cardgit "$wt" add -A && cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" build || return 0
     elif sf=$(speedfile "$issue" "$MAKERUN"); then
-      sk=$RUNREVIEW; mk=$sf; runproof "$wt" "$sf" || { BLOCKCLASS='proof check' block "$c" "$n" "$wt" "build: $(<"$wt.unfixed")"; return; }
+      sk=$RUNREVIEW; mk=$sf; runproof "$wt" "$sf" || { BLOCKCLASS='proof check' block "$c" "$n" "$wt" "build: $(<"$wt.unfixed")"; return; }; ! cardhung "$c" "$n" "$wt" build || return 0
     else
       # A run on main that gave no result for a test file, twice (bugproof.sh bugproof() exit 2), is blocked with that reason: a
       # build session cannot repair the runner. A main-red fix card is proved by main's failing cases (bugproof.sh redproof()):
@@ -503,9 +503,9 @@ cardbuild() {
     if { pk=$WAITFIX sk=$WAITREVIEW; sf=$(speedfile "$issue" "$pk"); } || { pk=$HOLLOWFIX sk=$HOLLOWREVIEW; sf=$(speedfile "$issue" "$pk"); } \
       || { pk=$DELFILE sk=$DELREVIEW; sf=$(speedfile "$issue" "$pk"); } || { pk=$ALONEFIX sk=$ALONEREVIEW; sf=$(alonefile "$issue"); } || { pk='' sk=''; false; }; then
       fixproof "$c" "$wt" "$issue" "$sf" "$pk" || { BLOCKCLASS='proof check' block "$c" "$n" "$wt" "$mode: $(<"$wt.unfixed")"; return; }
-      pt=$(cardgit "$wt" add -A && cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" "$mode" || return 0
+      ! cardhung "$c" "$n" "$wt" "$mode" || return 0; pt=$(cardgit "$wt" add -A && cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" "$mode" || return 0
     elif sf=$(speedfile "$issue" "$MAKERUN"); then
-      sk=$RUNREVIEW; mk=$sf; runproof "$wt" "$sf" || { BLOCKCLASS='proof check' block "$c" "$n" "$wt" "$mode: $(<"$wt.unfixed")"; return; }
+      sk=$RUNREVIEW; mk=$sf; runproof "$wt" "$sf" || { BLOCKCLASS='proof check' block "$c" "$n" "$wt" "$mode: $(<"$wt.unfixed")"; return; }; ! cardhung "$c" "$n" "$wt" "$mode" || return 0
     fi
   fi
   go=''
@@ -518,10 +518,10 @@ reviewlines() { local j; j=$(jq -c '.judge | objects | select(.model | strings |
 cardreview() {
   redbrief "$c" "$n" "$br"
   # A staged change that is no change (emptychange(): a main-red fix card's links alone too) goes to nochange().
-  ! emptychange "$c" "$n" "$wt" "$br" || { nochange "$c" "$n" "$wt" "$sprompt"; return; }
+  ! emptychange "$c" "$n" "$wt" "$br" || { ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; nochange "$c" "$n" "$wt" "$sprompt"; return; }
   # The review gate (lintgate(), lib/lint.sh): a fix of lint findings changed the change, so a kept review, a kept patch's review (land) and a test pass no longer stand for it, and the review of this pass reads all of it; a fix that left no change goes to nochange() as above.
   trialflag "$wt" # a trial card's pick names the pipeline files its change touches (lib/push.sh): on the gate's lines and its fix's, then on what that fix left
-  lintgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br"; case $? in 1) return ;; 2) lintfixed=1; ! emptychange "$c" "$n" "$wt" "$br" || { nochange "$c" "$n" "$wt" "$sprompt"; return; }; trialflag "$wt"; kept=''; docpass=''; refix=''; [ "$mode" != land ] || mode='' ;; esac; bugreproof "$c" "$n" "$wt" "$issue" "review $pass" || return # a bug card's proved test that a fix, test-fix or rebase session changed is proved again before this review or landing (bugcase.sh)
+  lintgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br"; case $? in 1) return ;; 2) lintfixed=1; ! emptychange "$c" "$n" "$wt" "$br" || { ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; nochange "$c" "$n" "$wt" "$sprompt"; return; }; trialflag "$wt"; kept=''; docpass=''; refix=''; [ "$mode" != land ] || mode='' ;; esac; bugreproof "$c" "$n" "$wt" "$issue" "review $pass" || return # a bug card's proved test that a fix, test-fix or rebase session changed is proved again before this review or landing (bugcase.sh)
   if [ "$mode" = land ] || { [ -n "${LANDHEALSFIX:-}" ] && printf '%s\n' 'USER-VISIBLE: no' 'VERDICT: GO' > "$wt.review"; }; then
     # Landing from the kept patch: the kept review is this change's review, and it let the card land (a GO, or a
     # last review's NO-GO), so there is no review here and no review line. A review after this is this card's first. So too `heals fix`'s branch (landbranch() heals-fix, lib/lane.sh): its proof, checks and judge stand for the review, a GO written as its review file (a write that fails leaves it reviewed).
@@ -538,11 +538,11 @@ cardreview() {
     # fix session dropped the slices' parts, so this review reads the whole change, not that fix alone, and the
     # review gate runs again on what that fix left; a change it left empty goes to nochange(), and a trial card's pipeline files are those it left, on the gate's lines too. Once asked (grown), each later review, and the review after a lint fix of the split's pass, first checks the change against the open slices of a stopped grown filing (growbeside(), lib/grow.sh), as growcheck() does: not a split part's (issue 0), which has no GitHub follow-ups. Bug: a fix session added a file of such a slice after the one check, and the change landed beside it.
     if [ -z "$grown" ] && [ -z "$br" ]; then growcheck "$c" "$n" "$wt" "$issue" "$sprompt"; case $? in 1) return ;; 2) refix=''; cardgit "$wt" add -A || ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; trialflag "$wt"
-      lintgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br"; case $? in 1) return ;; 2) [ "$n" = 0 ] || growbeside "$c" "$n" "$wt" || return ;; esac; docpass=''; ! emptychange "$c" "$n" "$wt" "$br" || { nochange "$c" "$n" "$wt" "$sprompt"; return; }; trialflag "$wt" ;; esac; elif [ -z "$br" ] && [ "$n" != 0 ]; then growbeside "$c" "$n" "$wt" || return; fi
+      lintgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br"; case $? in 1) return ;; 2) [ "$n" = 0 ] || growbeside "$c" "$n" "$wt" || return ;; esac; docpass=''; ! emptychange "$c" "$n" "$wt" "$br" || { ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; nochange "$c" "$n" "$wt" "$sprompt"; return; }; trialflag "$wt" ;; esac; elif [ -z "$br" ] && [ "$n" != 0 ]; then growbeside "$c" "$n" "$wt" || return; fi
     # A fix or rebase session changed a Fix the waiting, Fix hollow cases, Delete it or Make it run alone card (pk), or an Optimize, Rewrite or Split one (its STABILISED lines too, ps): its check runs again on what this review reads (speedproof.sh rechecked()), and the card is blocked when it no longer holds.
     if [ -n "$pk$pt" ] && rechecked "$wt" "$pt" "$pk" "$ps"; then
-      if [ -n "$pk" ]; then fixproof "$c" "$wt" "$issue" "$sf" "$pk"; else optproof "$c" "$wt" "$issue" "$sf"; fi || { SPEEDCHECKED=$([ -n "$pk" ] || echo "$SPEEDCHECK") BLOCKCLASS='proof check' block "$c" "$n" "$wt" "review $pass: $(<"$wt.unfixed")"; return; }
-      pt=$(cardgit "$wt" add -A && cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; [ -n "$pk" ] || ps=$(stabilised "$wt")
+      ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; if [ -n "$pk" ]; then fixproof "$c" "$wt" "$issue" "$sf" "$pk"; else optproof "$c" "$wt" "$issue" "$sf"; fi || { SPEEDCHECKED=$([ -n "$pk" ] || echo "$SPEEDCHECK") BLOCKCLASS='proof check' block "$c" "$n" "$wt" "review $pass: $(<"$wt.unfixed")"; return; }
+      ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; pt=$(cardgit "$wt" add -A && cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; [ -n "$pk" ] || ps=$(stabilised "$wt")
     fi
     # The review sees the card's commit trailers beside the diff, the D<n> lines of the last checked reply and its Assumed: lines.
     more=$(reviewseen "$wt" "$(if [ -n "$sk" ]; then echo "$sk"; elif [ -n "$sf" ]; then echo "$SPEEDREVIEW"; else echo "$BUGREVIEW"; fi)") \

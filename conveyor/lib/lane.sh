@@ -307,7 +307,8 @@ DECIDEJQ='def decided($h; $n; $at; $d): sub("\n+\\z"; "") + (if split("\n") | de
 # <the issue json> of GitHub issue <issue> (cardissueof(), lib/card.sh) with the owner's answers that `retry` kept on
 # the issue's blocked lines (ownerSaid: ownerdecided(), commands/retry.sh) added at its body's end, each under
 # DECIDEHEAD with the scope line DECIDECARD (DECIDEJQ), by the time of each answer, oldest first (bug: a body's answer
-# came after the owner's later correction in a comment), a text kept by more than one retry once. Bug:
+# came after the owner's later correction in a comment), an answer (its time and text) kept by more than one retry once,
+# and a later answer with an earlier one's text kept too (bug: the brief then ended with the answer between). Bug:
 # the answer, in a comment or in the body, reached the build with nothing to mark it as the owner's, so the next card
 # asked the same question again. Fails, with a line, when the retried lines cannot be read.
 saidbody() { # <issue> <the issue json>
@@ -316,7 +317,7 @@ saidbody() { # <issue> <the issue json>
   printf '%s\n%s\n' "$2" "$r" | jq -cn --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$DECIDECARD" --argjson i "$1" "$DECIDESEC$DECIDEJQ"'input as $v
     | [inputs | objects | select(.issue == $i and .step == "blocked") | {time, said: (.ownerSaid | arrays)}] | sort_by(.time)
     | reduce ([.[].said[] | objects | select((.at | type) == "string" and (.text | type) == "string")]
-        | to_entries | unique_by(.value.text) | sort_by(.value.at, .key)[].value) as $s ($v; .body = ((.body // "") | decided($h; $n; $s.at; $s.text)))'
+        | to_entries | unique_by([.value.at, .value.text]) | sort_by(.value.at, .key)[].value) as $s ($v; .body = ((.body // "") | decided($h; $n; $s.at; $s.text)))'
 }
 branchrebody() { # <card> <branch> <issue> [non-empty: the patch was made again from <issue>'s tip: its labels too]
   local lock='' rec

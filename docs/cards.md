@@ -951,11 +951,13 @@ after `tunables.reviewPause`. When it stops a second time, the card is blocked w
 twice at review: no progress since" and the time. A judge on Antigravity says "the judge reads the findings" from the
 start, and these limits do not apply to it.
 
-Between its steps, a card runs `git add -A` and `git write-tree` in its worktree. Each of these git calls has the
-pack's `tunables.stuck` as its time limit. A call that does not end in that time is stopped, and the card is blocked
-with a reason that names the call and the limit, for example "fix: git write-tree did not end in", the seconds, and
-"so the engine stopped it". The engine runs no more git in that worktree, so the card's work stays in its worktree.
-`conveyor.sh retry <issue> --fresh` takes the blocked card.
+Between its steps, before each review and in the proof check of a speed card, a card runs `git add -A` and `git
+write-tree` in its worktree. Each of these git calls has the pack's `tunables.stuck` as its time limit. A call that
+does not end in that time is stopped, and the card is blocked with a reason that names the call and the limit, for
+example "fix: git write-tree did not end in", the seconds, and "so the engine stopped it". The engine runs no more git
+in that worktree, so the card's work stays in its worktree. When the card's landing kept its reviewed change as a patch
+beside the worktree, that patch is also the kept work of the blocked card, and `conveyor.sh retry <issue>` builds the
+next card from it. `conveyor.sh retry <issue> --fresh` takes the blocked card.
 
 The judge's cost is a step of its own. Each review that the judge reads leaves a `judge` step in the card's steps, right
 before the review, with the judge's model, effort, seconds and usage. A judge that fails leaves it with the result
@@ -1248,7 +1250,9 @@ while the issue of the card is open.
 
 If the machine or the loop stops while a card files its follow-ups, the loop stops that card when it starts again,
 with the reason "the card landed, but its process was gone before it filed its follow-ups". The review of the card is
-kept, and the issue is not picked again.
+kept, and the issue is not picked again. The follow-ups that the card filed before it stopped are withdrawn, as when
+the filing fails. A card blocked because its filing failed stays on the list of blocked cards, also after its push
+and when it is old, until the card lands again or is closed.
 
 A finding whose fix changes no behaviour, such as a comment, dead code or a redundant check, has the mark `[cleanup]`
 after its level, as `[P3][cleanup] file:line what`. A follow-up of `[cleanup]` findings alone is a cleanup, not a

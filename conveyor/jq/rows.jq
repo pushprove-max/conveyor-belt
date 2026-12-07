@@ -16,6 +16,7 @@
 # the push sent the change, not the follow-ups, so the card stays blocked with its reason and its kept review.
 # filingfail: its filing, or, on a line written before blocked lines had filing, none and the reason each such block
 # gives (revivefiling(), lib/gonewt.sh, too). rowsview.py filingfail and health() in lib/views.sh: the same rule.
+# ARCHPICK (lib/archive.sh) reads this def from here: its first line to the first line that ends with a semicolon.
 def filingfail: .step == "blocked" and (.filing == true or (.filing == null and (.reason | type) == "string"
   and (.reason | startswith("the card landed, but ") and contains("The findings are in the kept review"))));
 # Why the fix loop ended on a review or filed line: its stop, with this card's own reviews (the record's pass, given as

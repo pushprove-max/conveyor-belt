@@ -1247,6 +1247,15 @@ blockcomment() { # <card> <issue> <worktree> <reason as block() was given it, it
   fi
   printf '%s' "$body"
 }
+# block() (below): the landing's reviewed patch beside the worktree (<worktree>.patch and .base) copied to <kept
+# folder> with no git in the worktree, where `retry` takes the kept work from (prior(), lib/issues.sh) and `retry
+# --fresh` moves it. Sets block()'s kept, patch, pfiles and pnote (<note>; bash's dynamic scope). Fails when the copy
+# fails, with no part of it left.
+keeplanding() { # <card> <worktree> <kept folder> <note>
+  if mkdir -p "$3" 2>/dev/null && cp "$2.patch" "$3/$1.patch" 2>/dev/null && cp "$2.base" "$3/$1.base" 2>/dev/null; then
+    kept=$3; patch=$3/$1.patch; pfiles=$(git apply --numstat "$patch" 2>/dev/null | wc -l); pnote=$4
+  else rm -f "$3/$1.patch" "$3/$1.base" 2>/dev/null; return 1; fi
+}
 # The closing line for a card that does not land. Its worktree goes, once its change is kept as a patch (a
 # patch that cannot be written leaves the worktree where it is, and the reason says so); its session output, error
 # output, last review, last test output, the findings of its withdrawn follow-ups, the issue body its last review read, its commit trailers, its fix rounds (donewhen.sh repeats()) and the list of what its tests passed (tests(): a retried card keeps those passes) are moved to a folder beside the cards folder, and the line names that folder. Evidence is never deleted
@@ -1275,10 +1284,11 @@ blockcomment() { # <card> <issue> <worktree> <reason as block() was given it, it
 # or, retried on the same kept patch, those of the card it resumes (keptshots()), and, after its lock goes (the
 # command can run for minutes), the Before screenshots of main that pair with them (beforeshots()).
 # BLOCKLEAVE, when set: a git command in the worktree did not end (endcard(), lib/run.sh; cardhung(), lib/cardgit.sh), so none is run in it here:
-# its work stays in the worktree, which is left where it is, and no patch is kept.
+# its work stays in the worktree, which is left where it is, and no patch of it is made.
 # A worktree left where it is (BLOCKLEAVE, or a change that could not be staged) keeps the reviewed patch beside it
 # (<worktree>.patch and .base, the landing's), as a held one does: after a rebuild that left no change, that patch is
-# the card's only copy of its work. Bug: they were deleted with the worktree's other files.
+# the card's only copy of its work. Bug: they were deleted with the worktree's other files. With BLOCKLEAVE a copy of
+# them is the kept patch too (bug: `retry` looked for it in the kept folder alone, and found none).
 # The worktree goes only after the blocked line, still under the card's lock: bug (#2713), a stop between the two left
 # an open card with no worktree, which the next loop blocked again with no change to keep.
 block() { # <card> <issue> <worktree> <reason> [post the reason on the issue whatever the review holds]
@@ -1322,13 +1332,12 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
     elif [ -s "$3.patch" ] && [ -s "$3.base" ]; then
       # The one rebuild left the worktree with no change (its session did nothing, or took everything back): the
       # reviewed change it was rebuilding is still the card's work, in the patch file the landing made.
-      if mkdir -p "$k" 2>/dev/null && cp "$3.patch" "$k/$1.patch" 2>/dev/null && cp "$3.base" "$k/$1.base" 2>/dev/null && stdb sync "$k/$1.patch" && stdb sync "$k/$1.base"; then
-        kept=$k; patch=$k/$1.patch; pfiles=$(git apply --numstat "$k/$1.patch" 2>/dev/null | wc -l); pnote='the reviewed change from before the rebuild, which left no change of its own'
-      else
-        rm -f "$k/$1.patch" "$k/$1.base" 2>/dev/null; hold=1
-        reason="${reason:0:1100} [the reviewed change from before the rebuild could not be kept as a patch in $k: it is left at $3.patch]"
-      fi
+      keeplanding "$1" "$3" "$k" 'the reviewed change from before the rebuild, which left no change of its own' && stdb sync "$k/$1.patch" && stdb sync "$k/$1.base" || {
+        rm -f "$k/$1.patch" "$k/$1.base" 2>/dev/null; hold=1; reason="${reason:0:1100} [the reviewed change from before the rebuild could not be kept as a patch in $k: it is left at $3.patch]"; }
     fi
+  elif [ -n "${BLOCKLEAVE:-}" ] && [ -s "$3.patch" ] && [ -s "$3.base" ]; then
+    # A copy that fails keeps nothing: the worktree, and the patch beside it, stay where they are.
+    keeplanding "$1" "$3" "$k" 'the reviewed change its landing kept; any later work is left in the worktree' || :
   fi
   # The screenshots go only with a patch of the staged change (d 1): they are tied to that patch.
   [[ $reason != "$YES"* ]] || [ "$d" != 1 ] || [ -z "$kept" ] || keepshots "$3" "$k" "$1"

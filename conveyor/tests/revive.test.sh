@@ -490,3 +490,21 @@ t_retryleft() {
   [ "$(jq -r 'select(.step == "blocked") | .card' "$ST/retried.jsonl" 2>/dev/null)" = "$c" ] || fail "retry 7 did not block $c and give #7 back: $out"
   wait $op 2>/dev/null; return 0
 }
+
+# Self-heals entry h6c51f0708c23. Bug it catches: card c of #7 landed and filed follow-up #9 (its line in <card>.fucards),
+# then the machine stopped before its filed line. revivefiling() blocked the card but left #9 open and named on no
+# card line, so an issue that depends on #7 could start before #9. It withdraws #9 first, as a failed filing does
+# (unfile(), lib/followups.sh): #9 is closed, and the kept folder's withdrawn list names it for #7's next card.
+t_revivefilingunfile() {
+  local ended c=c20260101T000000-t-7
+  setup "[$(issue 7 2026-01-01)]"
+  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the card's process, ended
+  gonecard $c 7 $ended "$(date)" land
+  jq -cn --arg c "$c" '{card: $c, issue: 7, time: "2026-01-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "abc1234", reason: "", step: "landed", filing: true}' >> "$ST/cards.jsonl"
+  mkdir -p "$T/$CASE/cards"; printf '%s\n' '[P2] a.txt:1 wrong word' 'VERDICT: NO-GO' > "$T/$CASE/cards/$c.review"
+  printf '#9\t[P2] a.txt:1 wrong word\n' > "$T/$CASE/cards/$c.fucards"
+  fx_in 'revivefiling ""'
+  [ "$RC" = 0 ] && grep -qxF 9 "$STUB/closed" 2>/dev/null || fail "revivefiling did not withdraw follow-up #9 of the card it blocked (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(st "select(.card == \"$c\" and .step == \"blocked\") | .filing")" = true ] && grep -qF '#9 [P2] a.txt:1 wrong word' "$ST/kept/$c/$c.withdrawn" 2>/dev/null \
+    || fail "the card was not blocked as a failed filing, or its kept folder does not name #9 as withdrawn: $(st "select(.card == \"$c\")") $(ls "$ST/kept/$c" 2>&1)"
+}

@@ -11,7 +11,9 @@
 # each FIXED entry whose file changed leaves the list as fixed (healsgone(), lib/heals.sh), its dropped line with check
 # {run, time, why}; each other entry still open gets check {run, time, sha, verdict: open | unsure | fixed-unchanged,
 # why, by: haiku | sonnet, and file for fixed-unchanged}. An entry that left the list, or that a batch card took, during
-# the check is skipped. A stopped or failed check drops nothing and marks nothing.
+# the check is skipped; so is one a review listed again during it (healsagain(), lib/healslist.sh: its sightings grew
+# after the check read it; bug: the check marked it on the code before that sighting, and `heals fixed` dropped it on
+# that mark). A stopped or failed check drops nothing and marks nothing.
 # Its record, HEALSCHECK: {id, repo, sha (main's commit), started, ended, state: running | done | stopped | failed, pid
 # and pidStarted (p_started(), lib/portable.sh: a pid used again by another process is not the runner) while it runs, reason (failed: why), steps: [{name: haiku | sonnet | files, done, of}], usd, counts: {fixedDropped,
 # fixedUnchanged, open, unsure}, models: {haiku: {entries, usd, open}, sonnet: {entries, usd, open}}} (open, the
@@ -87,7 +89,7 @@ healscheckstart() {
   w=$(mktemp -d) && mkdir "$w/main" && git -C "$MAIN" archive --format=tar "$sha" -- . ':(exclude,glob).claude/settings*.json' | tar -x -C "$w/main" \
     || { rm -rf "${w:-/nonexistent}"; echo "conveyor: the copy of $BRANCH could not be made; no check started" >&2; return 1; }
   { cat "$SELFHEALS" 2>/dev/null || :; } | jq -c "$HEALSONE"'select(type == "object" and .batched == null and (.id | type) == "string")
-    | {id, time: (.time | strings), finding: ((.finding | strings) // "" | one)}' > "$w/entries" \
+    | {id, time: (.time | strings), finding: ((.finding | strings) // "" | one), sightings: (.sightings // 0)}' > "$w/entries" \
     || { rm -rf "$w"; echo "conveyor: the self-heals list could not be read; no check started" >&2; return 1; }
   n=$(($(wc -l < "$w/entries"))) id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
   r=$(jq -cn --arg id "$id" --arg repo "$REPO" --arg sha "$sha" --arg t "$(clock)" --argjson n "$n" '{id: $id, repo: $repo, sha: $sha, started: $t, ended: null,
@@ -256,8 +258,9 @@ healscheckmark() { # <w>
   t=$(clock) || return 1
   c=$( exec 9>>"$SELFHEALS.lock" && flock -w 30 9 || exit 1 # opened in here: a redirection of an assignment alone is not open in its $( )
     [ -e "$SELFHEALS" ] || { echo '[{"fixedDropped": 0, "fixedUnchanged": 0, "open": 0, "unsure": 0}, {"haiku": 0, "sonnet": 0}]'; exit 0; } # no list: nothing to mark
-    jq -c --slurpfile r "$w/result" --argjson x "$HCREC" --arg t "$t" '(reduce $r[] as $e ({}; .[$e.id] = $e)) as $m
-      | if type == "object" and .batched == null and (.id | type) == "string" and $m[.id] != null then $m[.id] as $e
+    jq -c --slurpfile r "$w/result" --slurpfile s "$w/entries" --argjson x "$HCREC" --arg t "$t" '(reduce $r[] as $e ({}; .[$e.id] = $e)) as $m
+      | (reduce $s[] as $e ({}; .[$e.id] = $e.sightings)) as $n
+      | if type == "object" and .batched == null and (.id | type) == "string" and $m[.id] != null and (.sightings // 0) == $n[.id] then $m[.id] as $e
         | .check = (if $e.verdict == "fixed" then {run: $x.id, time: $t, why: $e.why}
             else {run: $x.id, time: $t, sha: $x.sha, verdict: $e.verdict, why: $e.why, by: $e.by} + (if $e.verdict == "fixed-unchanged" then {file: $e.file} else {} end) end)
         else . end' "$SELFHEALS" > "$SELFHEALS.new" && mv -f "$SELFHEALS.new" "$SELFHEALS" || { rm -f "$SELFHEALS.new"; exit 1; }

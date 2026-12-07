@@ -86,7 +86,9 @@ Read the code a finding names, as it stands in this worktree (main), when you ne
 # with no GitHub issue its Tests page id, healsbatch()), or nothing while its entries stay held. Of the card records and
 # the ended list (endedrecs(), lib/records.sh: an archived card's), the last end line (landed, pushed, closed or
 # blocked) of the newest card of the issue, or of the newest card whose picked line names the Tests page entry (entry,
-# pickplan.sh: the Tests page itself drops a landed card's entry, tcput()), ends them when it is pushed or work on main
+# pickplan.sh: the Tests page itself drops a landed card's entry, tcput()), else of the card the Tests page's entry of
+# that id names (TACARDS: a card picked before picked lines named their entry; bug: its entries stayed held for good),
+# ends them when it is pushed or work on main
 # (TADONE, lib/paths.sh: landed, or closed for a reason that is no shut; shut() gives the entries back, healsfree(),
 # lib/followups.sh). A blocked card, an open one, one given back (`retry` moves its lines to the retried file) and one
 # not yet picked hold them still. Fails when the records cannot be read.
@@ -96,6 +98,7 @@ healsbatchcard() { # <batched>
     n=$1; l=$(endedrecs && stdb ask issue cards "$1") || return 1
   else
     c=$({ endedrecs && stdb ask lines cards; } | jq -Rrn --arg b "$1" 'last(inputs | fromjson? | objects | select(.step == "picked" and .entry == $b) | .card | strings)') || return 1
+    [ -n "$c" ] || c=$(jq -r --arg b "$1" 'last(.cards | arrays | .[] | objects | select(.id == $b) | .card | strings) // empty' "$TACARDS" 2>/dev/null) || c=''
     [ -n "$c" ] || return 0
     l=$(cardall "$c") || return 1
   fi

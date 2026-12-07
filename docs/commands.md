@@ -686,7 +686,8 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   change stays on the list, marked `fixed-unchanged`, for you to read. Each other entry stays, marked `open` or
   `unsure`, with the reason of the model. A verdict with no reason counts as no verdict: when Sonnet gives none, the
   entry stays, marked `unsure`. An entry that a batch card holds is not checked, and the docs list is not
-  checked. The check costs about $0.02 for each entry at list price. `healscheck.json` in the state folder gives
+  checked. When a review shows the finding of an entry again while the check runs, the check does not mark or drop that
+  entry. The check costs about $0.02 for each entry at list price. `healscheck.json` in the state folder gives
   main's commit, the state, the progress of each step, the counts, the dollars of each model, failed calls included,
   and, once done, how many entries each model called open (`open` under `models`). One check runs at
   a time: a second `heals check` exits 2 and gives the start time of the check that runs.
@@ -700,7 +701,8 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   and its check says `kept`.
 
   For both commands, when an id is not an open entry with the `fixed-unchanged` mark, nothing changes and the command
-  exits 2.
+  exits 2. When a review or the logs show the finding of an entry again after the check, the entry loses its
+  `fixed-unchanged` mark.
 - `heals fix` fixes the open comment and doc cleanups of the self-heals list, outside a card. It runs in the background
   and returns at once, with the count of entries and the cost estimate: the count times `heals.fix.estimate`. Its
   entries are the open entries of effect `cleanup` whose finding names a file on main and has one of the words

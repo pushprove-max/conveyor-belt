@@ -77,10 +77,10 @@ stabilised() { # <worktree> [<issue json>]
       | if $c == [] then (if $g == [] then "-" else empty end) else $c[] | select(IN($g[]; .) | not) end'
 }
 # Whether a fix or rebase session since a card's last check changed what the check reads, so cardreview() runs it
-# again: the worktree's tree, or, for an Optimize, Rewrite or Split card (no <pk>), the STABILISED lines of its replies
+# again: the worktree's tree (cardgit(): one that hung is a change, its reason for cardhung(), which the caller asks first; bug: no limit), or, for an Optimize, Rewrite or Split card (no <pk>), the STABILISED lines of its replies
 # (stabilised()). Bug: a fix that corrected a STABILISED line alone, its tree unchanged, left the old line for review.
 rechecked() { # <worktree> <its tree at the last check> <pk: the Board fix issue's kind, or empty> <the STABILISED lines then>
-  [ "$(git -C "$1" write-tree)" != "$2" ] || { [ -z "$3" ] && [ "$(stabilised "$1")" != "$4" ]; }
+  [ "$(cardgit "$1" write-tree)" != "$2" ] || { [ -z "$3" ] && [ "$(stabilised "$1")" != "$4" ]; }
 }
 # The target of a speed-up or Optimize card, for its build brief (card()): the file's CPU seconds on record (its median, testspart()); its cases, as
 # its runner names them in a run of the file alone on the commit the card is built on ($CARDS/mainrun/<card>.cases), with their count and their
@@ -236,7 +236,7 @@ speedproof() { # <card> <worktree> <issue json> <test file> [<test file the chan
   local mwt=$CARDS/mainrun/$1.speed f=$4 out='' rc='' sha before after='' why='' run=() l sa='' cpus='[]' over='' al='' alf='' lim='' tl='' cs='' cmd oth own v bw miss='' top='' mrg=() gone=() mi=() mb='' mbt='' ml='' who mc='' mw='' sm=''
   rm -f "$2.unfixed"
   # No change at all (an ALREADY-DONE) is not checked: it goes its own way (nochange()).
-  git -C "$2" add -A 2>/dev/null && ! git -C "$2" diff --cached --quiet HEAD 2>/dev/null || return 0
+  cardgit "$2" add -A && ! cardgit "$2" diff --cached --quiet HEAD || return 0
   v=$(optverdict "$3"); before=$(recentcpu "$3" "$f"); bw=${before#*$'\t'}; before=${before%%$'\t'*}
   # A stabilise card's reply names the cause of each flaky case and how the change removes it (stabilised()).
   [ "$v" != stabilise ] || miss=$(stabilised "$2" "$3")
@@ -340,7 +340,7 @@ speedproof() { # <card> <worktree> <issue json> <test file> [<test file the chan
 optproof() { # <card> <worktree> <issue json> <test file>
   local mwt=$CARDS/mainrun/$1.speed f=$4 sha='' out='' rc='' before bw cs='' add=() into=() gone=() v why='' fix mb='' ma='' lim='' t
   # No change at all (an ALREADY-DONE) is not checked: it goes its own way (nochange()).
-  git -C "$2" add -A 2>/dev/null && ! git -C "$2" diff --cached --quiet HEAD 2>/dev/null || { rm -f "$2.unfixed"; return 0; }
+  cardgit "$2" add -A && ! cardgit "$2" diff --cached --quiet HEAD || { rm -f "$2.unfixed"; return 0; }
   mapfile -t add < <(git -C "$2" diff --cached --name-only --no-renames --diff-filter=A HEAD 2>/dev/null | testpaths \
     | while IFS= read -r x; do [[ $x != "$f" ]] && printf '%s\n' "$x"; done)
   mapfile -t into < <(git -C "$2" diff --cached --name-only --no-renames --diff-filter=M HEAD 2>/dev/null | testpaths)
@@ -436,7 +436,7 @@ steadyproof() { # <card> <worktree> <test file> [<the most clock seconds a run m
   [ -z "$lim" ] || { n=$WAITRUNS; what='Fix the waiting'; }
   rm -f "$2.unfixed"
   # No change at all (an ALREADY-DONE) is not checked: it goes its own way (nochange()).
-  git -C "$2" add -A 2>/dev/null && ! git -C "$2" diff --cached --quiet HEAD 2>/dev/null || return 0
+  cardgit "$2" add -A && ! cardgit "$2" diff --cached --quiet HEAD || return 0
   if [ ! -e "$2/$f" ]; then why="the change removes the test file $f: a $what card keeps it and what it tests"
   elif sha=$(git -C "$2" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) \
     && out=$({ git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; git worktree prune; mkdir -p "${mwt%/*}" \
@@ -622,7 +622,7 @@ hollowproof() { # <card> <worktree> <issue json> <test file>
   local wt=$2 f=$4 c x cs starts='' gone=() uncov=() cov s j why='' found='' old='' sc d
   rm -f "$wt.unfixed"
   # No change at all (an ALREADY-DONE) is not checked: it goes its own way (nochange()).
-  git -C "$wt" add -A 2>/dev/null && ! git -C "$wt" diff --cached --quiet HEAD 2>/dev/null || return 0
+  cardgit "$wt" add -A && ! cardgit "$wt" diff --cached --quiet HEAD || return 0
   cs=$(jq -r '.body // ""' <<<"$3" | tatagged HOLLOW "$TAHOLLOW" /dev/stdin 2>/dev/null | jq -r '.[] | objects | .case | gsub("^[`\"\u0027]+|[`\"\u0027]+$"; "")' 2>/dev/null | awk 'NF && !s[$0]++')
   # The lines of the file that start a case (casestarts()): a case is kept while one of them names it, so its name left
   # in a comment does not keep it, also when no case is left (casesgone()).
@@ -705,7 +705,7 @@ hollowseat() {
 # reason first when it does not hold, and fails then.
 runproof() { # <worktree> <test file>
   rm -f "$1.unfixed"
-  git -C "$1" add -A 2>/dev/null && ! git -C "$1" diff --cached --quiet HEAD 2>/dev/null || return 0
+  cardgit "$1" add -A && ! cardgit "$1" diff --cached --quiet HEAD || return 0
   if [ ! -e "$1/$2" ]; then echo "the change removes the test file $2: a Make it run card keeps it and makes the test command run it" > "$1.unfixed"; return 1; fi
   printf 'This issue makes the test file %s run. After this review, the card'"'"'s test step must run it, and it must pass; else the card is blocked.\n' "$2" > "$1.unfixed"
 }
@@ -720,7 +720,7 @@ ranproof() { # <worktree> <test file>
 # (optproof()): the review is told the cases the file held and asked to name, for each, the test that still covers
 # it on a COVERED-BY line. A change that keeps the file does not hold: <worktree>.unfixed says so, and it fails.
 deleteproof() { # <card> <worktree> <issue json> <test file>
-  git -C "$2" add -A 2>/dev/null && ! git -C "$2" diff --cached --quiet HEAD 2>/dev/null || { rm -f "$2.unfixed"; return 0; }
+  cardgit "$2" add -A && ! cardgit "$2" diff --cached --quiet HEAD || { rm -f "$2.unfixed"; return 0; }
   [ ! -e "$2/$4" ] || { echo "the change keeps the test file $4: a Delete it card deletes it" > "$2.unfixed"; return 1; }
   optproof "$@"
 }
@@ -754,7 +754,7 @@ aloneproof() { # <card> <worktree> <test file>
   local mwt=$CARDS/mainrun/$1.alone f=$3 sha out='' rc=0 why='' x tl='' fs=() ok t tm pp=$2/.conveyor/project.json
   rm -f "$2.unfixed"
   # No change at all (an ALREADY-DONE) is not checked: it goes its own way (nochange()).
-  git -C "$2" add -A 2>/dev/null && ! git -C "$2" diff --cached --quiet HEAD 2>/dev/null || return 0
+  cardgit "$2" add -A && ! cardgit "$2" diff --cached --quiet HEAD || return 0
   if [ -e "$2/$f" ]; then fs=("$f")
   else mapfile -t fs < <(git -C "$2" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM HEAD 2>/dev/null | testpaths); fi
   # The pack the change leaves; main's own when the project does not track it (no card changes it then).

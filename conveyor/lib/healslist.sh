@@ -13,7 +13,9 @@
 # alone: two findings of one card that differ in their line numbers only are two findings; an entry another card saw is that
 # card's now; in the record of expired entries (same(true)) one card's finding may have moved, so its line numbers need not
 # match), and for a sort of the same issue, an entry of a sort alone; and what a sighting at time $t does to such an entry
-# (again): it is seen now, one more time (sightings, which the Board's Self-heals page shows as "seen N×"), and, as no batch card holds it, it is of the card that saw it (and, from a review, of its issue: heals
+# (again): it is seen now, one more time (sightings, which the Board's Self-heals page shows as "seen N×"), loses a
+# check's fixed-unchanged mark (lib/healscheck.sh: the finding came back after that check, so `heals fixed` and `heals
+# check keep` refuse the old mark; bug: they took it), and, as no batch card holds it, it is of the card that saw it (and, from a review, of its issue: heals
 # batch waits for that card to end), takes the area $l gives when it has none (an entry listed before the pack had its
 # path-to-area map, lib/areas.sh; one with an area keeps it), and, when $l gives them, takes its kind, reason, heal (none when $l gives none) and finding (the text the listing has now: a
 # sort counts the findings its issue still holds against the entries' text; an entry of a sort that a review sees again keeps the
@@ -31,7 +33,7 @@ HEALSSAME="$HEALSONE"'def exk: one | sub("(?i)[.:;]* (- how|proof):.*$"; "");
     and (.repo // $l.repo) == $l.repo and ($l.from != "sort" or (.from == "sort" and .issue == $l.issue))));
   def same: same(false);
   def tier($x): if $x == 2 then (.finding | exk) == ($l.finding | exk) elif $x == 1 then (.finding | lkey) == ($l.finding | lkey) else true end;
-  def again: .seen = $t | .sightings = (.sightings // 0) + 1 | if .batched == null then .card = $l.card | (if .from == "review" then .issue = $l.issue else . end)
+  def again: .seen = $t | .sightings = (.sightings // 0) + 1 | (if .check.verdict? == "fixed-unchanged" then del(.check) else . end) | if .batched == null then .card = $l.card | (if .from == "review" then .issue = $l.issue else . end)
     | (if (.area // "") == "" and ($l.area // "") != "" then .area = $l.area else . end)
     | (if $l.effect then .effect = $l.effect | .why = $l.why | (if $l.heal then .heal = $l.heal else del(.heal) end) | (if .from == "sort" and $l.from != "sort" then . else .finding = $l.finding end) else . end) else . end;'
 # jq: a row of HEALSDROPPED that a listing takes back to the self-heals list keeps its dropped mark as expired, with the

@@ -325,3 +325,18 @@ t_answerkeepplain() {
     && [ "$(cat "$ST/testactions/cards.json")" = "$was" ] \
     || fail "askowner() of $DKC whose entry has another card did not block as an answer not kept, or changed the entry: $out"
 }
+
+# Self-heals entry h7561364a4c88. Bug it catches: the brief kept one answer for each text (saidbody(), lib/lane.sh), so
+# the owner's `Use a.txt`, then `Use b.txt`, then `Use a.txt` again ended with `Use b.txt`: the later answer was lost.
+# Two retries that kept the same answer (one time, one text) still give it once.
+t_saidrepeat() {
+  setup "[$(issue 7 2026-01-01)]"; local out
+  { jq -cn '{card: "c1-7", issue: 7, step: "blocked", time: "2026-11-01T00:01:00Z", result: "blocked", reason: "r",
+      ownerSaid: [{at: "2026-11-01T00:02:00Z", text: "Use a.txt"}, {at: "2026-11-01T00:03:00Z", text: "Use b.txt"}]}'
+    jq -cn '{card: "c2-7", issue: 7, step: "blocked", time: "2026-11-01T00:05:00Z", result: "blocked", reason: "r",
+      ownerSaid: [{at: "2026-11-01T00:03:00Z", text: "Use b.txt"}, {at: "2026-11-01T00:04:00Z", text: "Use a.txt"}]}'; } > "$ST/retried.jsonl"
+  fx_in 'saidbody 7 "{\"number\":7,\"body\":\"body of 7\"}" | jq -r .body'; out=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ "$(grep -c "^### The owner's decision of " <<<"$out")" = 3 ] \
+    && [[ $out == *"of 2026-11-01T00:02:00Z"$'\n\n'"> Use a.txt"*"of 2026-11-01T00:03:00Z"$'\n\n'"> Use b.txt"*"of 2026-11-01T00:04:00Z"$'\n\n'"> Use a.txt" ]] \
+    || fail "saidbody 7 (exit $RC) of answers a, b, a (b kept by two retries) did not give each once, in time order, ending with the later a: $out"
+}
