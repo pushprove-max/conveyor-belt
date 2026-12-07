@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Self-heals selection bar's harm button label (parts/heals-cards.js upLabel), called with plain data. The drawn bar
-// is in dashboard-view.ct2-heals-queue.test.mjs.
+// The Self-heals selection bar's harm button label (parts/heals-cards.js upLabel) and the project, area and keys the
+// Self-heals and Docs bars open their sheet with (sheetOf), called with plain data. The drawn bars are in
+// dashboard-view.ct2-heals-queue.test.mjs and dashboard-view.ct2-heals-docs-pick.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -9,7 +10,7 @@ import vm from 'node:vm';
 const src = readFileSync(new URL('../../dashboard/parts/heals-cards.js', import.meta.url), 'utf8');
 const parts = {};
 vm.runInNewContext(src, { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } }, WeakMap });
-const { upLabel } = parts['heals-cards']();
+const { upLabel, sheetOf } = parts['heals-cards']();
 
 // Bug it catches: the bar keeps Move up to harm with only Real bug rows checked, says Queue harm cards for mixed rows,
 // or miscounts (1 harm cards).
@@ -18,4 +19,19 @@ test('upLabel: Queue N harm cards for Real bugs only, Move up to harm for mixed 
   assert.equal(upLabel(['harm']), 'Queue 1 harm card');
   assert.equal(upLabel(['harm', 'cleanup']), 'Move up to harm');
   assert.equal(upLabel(['cleanup']), 'Move up to harm');
+});
+
+const row = (key, repo, area) => ({ key, e: { repo, area } });
+// Bug it catches: a selection bar's sheet named after the first checked area instead of the one with the most entries,
+// or dropping the checked entries of the other areas.
+test('sheetOf: the area of the most entries checked, with every checked key', () => {
+  const s = sheetOf([row('a', 'r', 'one'), row('b', 'r', 'two'), row('c', 'r', 'two')]);
+  assert.deepEqual({ ...s }, { repos: 1, repo: 'r', area: 'two', keys: ['a', 'b', 'c'] });
+});
+// Bug it catches: rows of two projects not counted as two (the bar files a card across projects), an entry with no
+// area named '' instead of null, or a bar with nothing checked opening a sheet.
+test('sheetOf: counts the projects, gives null for no area and for no row', () => {
+  assert.equal(sheetOf([row('a', 'r1', 'x'), row('b', 'r2', 'x')]).repos, 2);
+  assert.equal(sheetOf([row('a', 'r', '')]).area, null);
+  assert.equal(sheetOf([]), null);
 });

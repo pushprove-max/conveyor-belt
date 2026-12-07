@@ -3310,7 +3310,12 @@ With no entry, the tab says what the list is for.
   it to uncheck those rows. Rows that the filter hides, or that come after the page, keep their checks.
 - **Docs**: on the **Docs** sub-tab, with none of the list's controls: its lede, then the Docs list by area. Its entries do not expire, so they have no ring. Each row shows the finding's
   level, its title, its file and line, the issue it was found on, the judge's reason and the proof. **File docs sweep card** on an
-  area opens the batch sheet for a docs sweep card of its entries. The Rules setting **Auto-file docs sweeps**, in
+  area opens the batch sheet for a docs sweep card of its entries. Each row has a check box, and each area's head has
+  one that checks or clears all rows of that area. With one row or more checked, a bar shows "N selected", **File docs
+  sweep card** and **Clear**. Its **File docs sweep card** opens the batch sheet with the checked entries only, named
+  after the area with the most of them; the checked entries of other areas go in too. Rows checked in two projects
+  turn the button off, as a docs sweep card is for one project. **Clear** unchecks every row. On a phone the sub-tabs
+  and the bar wrap, and each check box and button is 44 px high or more. The Rules setting **Auto-file docs sweeps**, in
   the group Automation & Foreman, is Off by default. When it is On, the loop also files a docs sweep card for each area of the
   Docs list with an open entry, at most one card in a day for each area. While a docs sweep card of an area is still
   open, the loop files no other card for that area. Off, the loop files none.

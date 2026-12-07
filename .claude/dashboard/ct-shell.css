@@ -2370,8 +2370,11 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .sh-hint { font-size: var(--fs-xs); color: var(--muted); }
 .sh-docs-area { margin-bottom: var(--sp-3); }
-.sh-docs-head { display: flex; align-items: baseline; gap: var(--sp-2); margin-bottom: var(--sp-1); }
+/* An area head wraps on a phone: its check box, name, count and File docs sweep card. */
+.sh-docs-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-1); }
 .sh-doc { cursor: default; }
+/* A Docs row's and an area head's check box: the tap area of Select all shown (.sh-pick), with no space under it. */
+.sh-doc-pick { display: inline-flex; align-items: center; margin-bottom: 0; }
 .sh-area-batch { align-self: flex-start; }
 .sh-docs-sweep { margin-left: auto; }
 /* The batch sheet: the entries beside the card, as the list beside the detail panel (one column at phone width). */

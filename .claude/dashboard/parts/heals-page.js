@@ -20,7 +20,7 @@
 //     with only those checked) and Drop now (`heals drop`, also confirmed) take an entry off the page at once; the dropped entries are under the list's footer;
 //   the docs list by area, whose entries never expire (no days-left ring), on the Docs sub-tab (parts/heals-docs.js);
 //   the batch sheet (parts/heals-sheet.js), a drawer over the page on index.html, else in its place: an area card's Review batch, the bar's File a
-//     batch card, the detail panel's Add to the <area> batch and a docs area's File docs sweep card open it.
+//     batch card, the detail panel's Add to the <area> batch, a docs area's File docs sweep card and the Docs bar's (its rows checked) open it.
 // A refresh updates the page in place (render): each row, area card, tile and chip stays the node it was.
 // What heals (kindOf): cleanup, already guarded and harm (a real bug) are the judge's kinds; a self-heals entry's way
 // of healing is its heal (healof, conveyor/lib/heals.sh, gives it in the snapshot), "not read" when it is none of the
@@ -495,15 +495,13 @@
   function barEl(rs) {
     const bar = [], batch = h('button', 'btn btn-primary', 'File a batch card'), up = h('button', 'btn', window.DASH_APP.use('heals-cards').upLabel(rs.map((r) => r.kind))), clear = h('button', 'btn btn-quiet', 'Clear');
     // The sheet files for one project and is labelled with one area: that of the most entries checked. The checked
-    // entries of its other areas go in too. Rows checked in two projects file no card: the bar says so. up's label: upLabel (parts/heals-cards.js).
-    const repos = new Set(rs.map((r) => r.e.repo));
-    batch.type = 'button'; batch.dataset.act = 'heals-batch'; batch.disabled = repos.size > 1;
+    // entries of its other areas go in too. Rows checked in two projects file no card: the bar says so. up's label:
+    // upLabel; the project, area and keys: sheetOf (both parts/heals-cards.js).
+    const cards = window.DASH_APP.use('heals-cards'), many = cards.sheetOf(rs).repos > 1;
+    batch.type = 'button'; batch.dataset.act = 'heals-batch'; batch.disabled = many;
     batch.addEventListener('click', () => {
-      const now = checkedNow(), by = new Map();
-      if (!now.length) return;
-      now.forEach((r) => { const k = r.e.area || ''; by.set(k, (by.get(k) || []).concat(r)); });
-      const top = Array.from(by.values()).sort((x, y) => y.length - x.length)[0][0];
-      openSheet('batch', top.e.repo, top.e.area || null, now.map((r) => r.key));
+      const s = cards.sheetOf(checkedNow());
+      if (s) openSheet('batch', s.repo, s.area, s.keys);
     });
     // Its ask names the count: keyed by it, so a refresh that changes the count puts in a button that says it. Each
     // button has its data-focus, so the focus goes to the button put in its place (refocus).
@@ -513,7 +511,7 @@
     clear.type = 'button'; clear.dataset.act = 'clear';
     clear.addEventListener('click', () => { S.checked.clear(); drawEntries(); });
     bar.push(h('strong', 'sh-bar-n', `${rs.length} selected`), batch, up, clear);
-    if (repos.size > 1) bar.push(h('span', 'sh-hint','A batch card is for one project. Check the entries of one project only.'));
+    if (many) bar.push(h('span', 'sh-hint','A batch card is for one project. Check the entries of one project only.'));
     return bar;
   }
   function detailEl(r) {
