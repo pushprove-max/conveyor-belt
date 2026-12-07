@@ -25,5 +25,8 @@
       .then((n) => { if (asked.get(sh) === c && c.n !== n) { c.n = n; redraw(); } });
     return c.n;
   }
-  window.DASH_APP.part('heals-cards', () => ({ countOf }));
+  // The label of the selection bar's harm button for the kinds of the checked rows: Queue N harm cards when each is a
+  // Real bug (kind harm), else Move up to harm. Plain data: no row is drawn to choose it.
+  const upLabel = (kinds) => (kinds.length && kinds.every((k) => k === 'harm') ? `Queue ${kinds.length} ${kinds.length === 1 ? 'harm card' : 'harm cards'}` : 'Move up to harm');
+  window.DASH_APP.part('heals-cards', () => ({ countOf, upLabel }));
 })();

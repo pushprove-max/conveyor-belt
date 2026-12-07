@@ -3281,9 +3281,12 @@ With no entry, the tab says what the list is for.
   clears the mark (`conveyor.sh heals check keep`).
 - **Move up to harm**: use it when the finding shows up in real logs or records. Click it, then click it again. The
   entry gets its own follow-up card at once and leaves the list. A card whose finding names a pipeline file is held
-  for your yes, as a review follow-up is. **Drop now** takes the entry off the list now, and it
+  for your yes, as a review follow-up is. A Real bug entry is already a harm finding, so on its row and in its
+  detail panel the button reads **Queue harm card**: click it, then click it again, and it runs `conveyor.sh heals
+  harm <id>` as **Move up to harm** does. **Drop now** takes the entry off the list now, and it
   stays in the dropped entries. Click it, then click it again. Check rows to act on many: the bar "N selected" has
-  **File a batch card**, **Move up to harm** and **Clear**. **Select all shown (N)**, above the rows, checks each
+  **File a batch card**, **Move up to harm** and **Clear**. With only Real bug rows checked, **Move up to harm** reads
+  **Queue N harm cards**. **Select all shown (N)**, above the rows, checks each
   row on the page now: the rows that the search, the kind chip and the tile show, up to the last **Show more**. Clear
   it to uncheck those rows. Rows that the filter hides, or that come after the page, keep their checks.
 - **Docs**: the Docs list by area. Its entries do not expire, so they have no ring. Each row shows the finding's

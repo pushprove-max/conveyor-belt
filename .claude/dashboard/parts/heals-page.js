@@ -14,8 +14,8 @@
 //     entries of that kind (issue 1692);
 //   the entries, a list beside a detail panel (stacked under it at phone width, ct-shell.css): search, sort and a filter
 //     chip for each kind; a row is picked by a click and shown in the panel; checked rows get a bar with Move up to harm.
-//     Move up to harm (`conveyor.sh heals harm`, a card each: confirmed by a second click) and Drop now (`heals drop`,
-//     also confirmed) take an entry off the page at once; the dropped entries are under the list's footer;
+//     Move up to harm (`conveyor.sh heals harm`, a card each: confirmed by a second click; Queue harm card on a Real bug row and its panel, Queue N harm cards
+//     with only those checked) and Drop now (`heals drop`, also confirmed) take an entry off the page at once; the dropped entries are under the list's footer;
 //   the docs list by area, whose entries never expire (no days-left ring);
 //   the batch sheet (parts/heals-sheet.js), a drawer over the page on index.html, else in its place: an area card's Review batch, the bar's File a
 //     batch card, the detail panel's Add to the <area> batch and a docs area's File docs sweep card open it.
@@ -408,7 +408,7 @@
     open.append(h('span'), h('span'));
     main.append(open, h('p'));
     li.append(box, main, h('span'));
-    li.addEventListener('click', (ev) => { if (ev.target === box) return; S.sel = r.key; drawEntries(); });
+    li.addEventListener('click', (ev) => { if (ev.target === box || ev.target.closest('.sh-row-meta button')) return; S.sel = r.key; drawEntries(); });
     return li;
   }
   function fillRow(li, r, many) {
@@ -421,10 +421,10 @@
     swap(open.firstChild, pTag(r.level));
     swap(open.lastChild, said(h('span', 'sh-row-title'), r.title, r.e, true));
     const meta = h('p', 'sh-row-meta');
-    meta.append(...chk.rowChips(r.e), ...fix.rowChips(r.e), kindPill(r.kind), h('code', 'sh-at', r.place || `file ${NOT_READ}`), h('span', 'sh-row-area', r.e.area || 'No area'), h('span', 'sh-from', `from ${fromOf(r.e)}`));
-    if (many) meta.append(S.ctx.tag(r.e.repo));
+    meta.append(...chk.rowChips(r.e), ...fix.rowChips(r.e), kindPill(r.kind), h('code', 'sh-at', r.place || `file ${NOT_READ}`), h('span', 'sh-row-area', r.e.area || 'No area'), h('span', 'sh-from', `from ${fromOf(r.e)}`), ...(many ? [S.ctx.tag(r.e.repo)] : []));
     if (r.seen) { const seen = S.ctx.text.count(`${r.seen}×`, 'seen', 'ok'); seen.classList.add('sh-seen'); meta.append(seen); } // a count tile
-    swap(main.lastChild, meta);
+    if (r.kind === 'harm') { const b = h('button', 'btn', 'Queue harm card'); b.type = 'button'; b.dataset.act = 'harm'; b.dataset.key = 'queue'; b.disabled = S.busy; meta.append(ctx.twice(b, 'spend', 'Click again to file its own follow-up card', () => { const c = S.m.es.find((x) => x.key === r.key); if (c) send([c], 'harm'); })); } // a Real bug row's Queue harm card (heals harm <id>, as the panel's): its meta is written in place (patch) and it is keyed, so an armed one stays when a chip comes before it
+    if (r.kind === 'harm' && main.lastChild.className === 'sh-row-meta') patch(main.lastChild, Array.from(meta.childNodes)); else swap(main.lastChild, meta);
     swap(left, ring(r));
   }
   // The control that has the focus (its data-focus), and the focus given back to the control drawn in its place: a row,
@@ -491,9 +491,9 @@
     redo(bar, '', () => (rs.length ? barEl(rs) : []));
   }
   function barEl(rs) {
-    const bar = [], batch = h('button', 'btn btn-primary', 'File a batch card'), up = h('button', 'btn', 'Move up to harm'), clear = h('button', 'btn btn-quiet', 'Clear');
+    const bar = [], batch = h('button', 'btn btn-primary', 'File a batch card'), up = h('button', 'btn', window.DASH_APP.use('heals-cards').upLabel(rs.map((r) => r.kind))), clear = h('button', 'btn btn-quiet', 'Clear');
     // The sheet files for one project and is labelled with one area: that of the most entries checked. The checked
-    // entries of its other areas go in too. Rows checked in two projects file no card: the bar says so.
+    // entries of its other areas go in too. Rows checked in two projects file no card: the bar says so. up's label: upLabel (parts/heals-cards.js).
     const repos = new Set(rs.map((r) => r.e.repo));
     batch.type = 'button'; batch.dataset.act = 'heals-batch'; batch.disabled = repos.size > 1;
     batch.addEventListener('click', () => {
@@ -548,7 +548,7 @@
     step(leavesStep(r));
     out.push(h('p', 'sh-label', 'History'), hist);
     const acts = h('div', 'sh-acts'), add = h('button', 'btn btn-primary', `Add to the ${areaOf(e.area).name} batch`);
-    const up = h('button', 'btn', 'Move up to harm'), drop = h('button', 'btn btn-quiet', 'Drop now');
+    const up = h('button', 'btn', r.kind === 'harm' ? 'Queue harm card' : 'Move up to harm'), drop = h('button', 'btn btn-quiet', 'Drop now');
     // A refresh keeps these buttons (the detail is written in place): each reads the entry of its key as it is now.
     const now = () => S.m.es.find((x) => x.key === r.key);
     add.type = 'button'; add.dataset.act = 'heals-batch';
@@ -561,7 +561,7 @@
     ctx.twice(up, 'spend', 'Click again to file its own follow-up card', () => { const c = now(); if (c) send([c], 'harm'); });
     ctx.twice(drop, 'final', 'Click again to drop it now', () => { const c = now(); if (c) send([c], 'drop'); });
     acts.append(add, up, drop);
-    out.push(acts, h('p', 'sh-hint', 'Move up to harm when it shows up in real logs or records. It then gets its own follow-up card at once.'));
+    out.push(acts, h('p', 'sh-hint', `${r.kind === 'harm' ? 'Queue its harm card' : 'Move up to harm'} when it shows up in real logs or records. It then gets its own follow-up card at once.`));
     return out;
   }
   // The footer's parts by their key (the Dropped button, the list it opens), each kept: the list's rows are kept by
