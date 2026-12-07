@@ -177,6 +177,7 @@
   "defaultBranch": "main",
   "models": {
     "allowed": {
+      "opencode": ["opencode:openrouter/deepseek/deepseek-v4.1-flash-1017"],
       "claude": [
         "claude-opus-5-5",
         "claude-fable-5-2",
