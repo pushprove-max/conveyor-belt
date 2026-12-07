@@ -70,6 +70,45 @@ case "$CMD" in
   [ -z "$ODD" ] || { echo "BLOCKED: a here-document's end word is not plain: $ODD -- use one plain word such as EOF (letters, digits, _ . -), bare or in one pair of quotes. Instead: <<'EOF' ... a line holding only EOF." >&2; exit 2; } ;;
 esac
 
+# wr_left <what the guard judges, for the refusal>: WR_LEFT, the seconds left before CONVEYOR_DEADLINE; a deadline that
+# is not a time in epoch seconds is refused.
+wr_left() {
+  [[ $CONVEYOR_DEADLINE =~ ^[0-9]+$ ]] || { echo "BLOCKED: CONVEYOR_DEADLINE=$CONVEYOR_DEADLINE is not a time in epoch seconds, so the guard cannot tell whether $1 ends before this session does.
+Instead: stop and report this: the engine set the session's deadline wrong (conveyor/lib/session.sh builder())." >&2; exit 2; }
+  WR_LEFT=$((CONVEYOR_DEADLINE - $(printf '%(%s)T' -1)))
+}
+# A card session near its deadline. Build sessions blocked on "session failed (exit 124, the 3600s timeout)" in two
+# ways the `timeout` check (wr_deadline) does not see: one ended its turn while a background run it started still ran,
+# and the CLI waited on that run until the session's timeout stopped both; others went on with new work until it
+# stopped them. So a background run (tool_input.run_in_background true) whose Bash-tool limit (tool_input.timeout in
+# ms, else Claude Code's default of 600000 for a background run) reaches the deadline is refused, as is a value of
+# either field that is not one of those shapes. And once the session has under WR_NOTE seconds left, its next Bash call
+# is refused, once for each session and deadline (a resumed session has a new one), with a notice to finish and end:
+# the session runs the call again if it needs it to end. A Codex or OpenCode call has no run_in_background, so only
+# the notice applies. It sits above every rule that can exit 0 or rewrite the call (the search rewrite keeps the
+# call's run_in_background), so none of them lets a call past it.
+WR_NOTE=600
+if [ -n "${CONVEYOR_CARD:-}" ] && [ -n "${CONVEYOR_DEADLINE:-}" ]; then
+  wr_left 'this command'
+  WR_BGMS=$(jq -r '.tool_input | (.run_in_background // false) as $b
+    | if $b == false then "fg" elif $b != true then "run_in_background \($b | tojson)"
+      else (.timeout // 600000) as $t | if ($t | type) == "number" and $t > 0 and $t == ($t | floor) then $t else "timeout \($t | tojson)" end end' <<<"$INPUT")
+  case $WR_BGMS in
+    fg) ;;
+    *[!0-9]*|'') echo "BLOCKED: the guard cannot read the Bash tool's ${WR_BGMS:-input}, so it cannot tell whether this background run ends before this session does (${WR_LEFT}s left).
+Instead: run it with run_in_background true and a timeout of a whole number of milliseconds under $((WR_LEFT * 1000)), or in the foreground." >&2; exit 2 ;;
+    *) [ $((WR_BGMS / 1000)) -lt "$WR_LEFT" ] || { echo "BLOCKED: this background run may go on for $((WR_BGMS / 1000))s (the Bash tool's timeout), until or past the end of this session, which has ${WR_LEFT}s left. A session that ends its turn waits on its background runs, so the session's own timeout stops it there, and the card blocks with no result.
+Instead: give the Bash tool a timeout under $((WR_LEFT * 1000)) ms, or start no more long runs and end with what you know." >&2; exit 2; } ;;
+  esac
+  if [ "$WR_LEFT" -lt "$WR_NOTE" ]; then
+    WR_NDIR=${CONVEYOR_GUARD_STATE:-/tmp/conveyor-deadline-notes-$(id -u)} # under /tmp, as the test budget's ledger: a Codex sandbox writes there
+    WR_NSID=$(jq -r '.session_id // empty' <<<"$INPUT" | tr -c 'A-Za-z0-9_-' '_')
+    mkdir -p "$WR_NDIR" 2>/dev/null
+    ( set -C; : > "$WR_NDIR/${CONVEYOR_CARD//\//_}-$WR_NSID-$CONVEYOR_DEADLINE.note" ) 2>/dev/null && { echo "BLOCKED: this session ends in ${WR_LEFT}s. Its own timeout then stops it, and the card blocks with no result and none of this work.
+Instead: start no new work. Finish the step in hand only if it fits, run the brief's Precheck, and end your turn with your reply, naming each part not done. Run this command again if you need it for that: this notice comes once." >&2; exit 2; }
+  fi
+fi
+
 # The serena-down marker stands the symbols hint down. No session writes it by
 # hand: a hand-made one ran a whole session with the gates off (2026-09-18).
 case "$CMD" in *claude-serena-down*)
@@ -1302,9 +1341,8 @@ wr_args() {
 # text are not seen.
 wr_deadline() {
   [ -n "${CONVEYOR_DEADLINE:-}" ] || return 0
-  [[ $CONVEYOR_DEADLINE =~ ^[0-9]+$ ]] || { echo "BLOCKED: CONVEYOR_DEADLINE=$CONVEYOR_DEADLINE is not a time in epoch seconds, so the guard cannot tell whether \`timeout $1\` ends before this session does.
-Instead: stop and report this: the engine set the session's deadline wrong (conveyor/lib/session.sh builder())." >&2; exit 2; }
-  local left=$((CONVEYOR_DEADLINE - $(printf '%(%s)T' -1)))
+  wr_left "\`timeout $1\`"
+  local left=$WR_LEFT
   [[ $1 =~ ^([0-9]+(\.[0-9]*)?|\.[0-9]+)([smhd]?)$ ]] || { echo "BLOCKED: the guard cannot read the duration \`$1\` of \`timeout $1\`, so it cannot tell whether the command ends before this session does (${left}s left).
 Instead: write the duration as a number of seconds under ${left}, such as \`timeout 600\`." >&2; exit 2; }
   awk -v n="${BASH_REMATCH[1]}" -v u="${BASH_REMATCH[3]}" -v l="$left" \

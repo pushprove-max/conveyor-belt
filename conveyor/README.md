@@ -1595,8 +1595,15 @@ script or `bash -c` text.
 A card's build or fix session runs under the pack's `tunables.buildTimeout`. When that time ends, the session stops
 and the card is blocked with no result. So the guard refuses a command whose `timeout` lets it run until the session
 ends or after it, and the refusal gives the seconds left. It also refuses a `timeout` duration it cannot read, such as
-`timeout $T`, and a duration of 0. The guard does not check a command with no `timeout`, a wait loop, or a `timeout`
-in script text.
+`timeout $T`, and a duration of 0. This check does not see a foreground command with no `timeout`, a wait loop, or a
+`timeout` in script text.
+
+A session that ends its turn waits for each command it runs in the background. So the guard also refuses a background
+command whose Bash tool `timeout` lets it run until the session ends or after it. With no `timeout`, the command gets
+the Bash tool's own limit for background commands. The guard also refuses a `timeout` that is not a whole number of
+milliseconds. When the session has less than 10 minutes left, the guard refuses its next command one time. The refusal
+tells the session to start no new work, run the Precheck, and end with its reply. The session can then run the
+command again.
 
 ### The plan before the first edit
 
