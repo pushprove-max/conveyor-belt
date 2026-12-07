@@ -320,6 +320,22 @@ STUBEOF
       || fail "a call with no tools did not start as a session does (shared arguments, a settings file, every tool disallowed, no --tools): $c"
   done < "$STUB/calls"
 }
+# Issue 3063. Bug: acctrun() set CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 for the three calls with no tools too, and through a
+# proxy such a call came back empty; each must run with it unset (acctrun ... bare), also when the engine's own
+# environment sets it, while a build session keeps it at 1.
+t_contractnoautomemory() {
+  # stub: the shared claude records each call's auto-memory variable in $STUB/memory; the case adds the call's kind.
+  # The build runs with the variable unset in the engine's environment, so its 1 can only come from acctrun().
+  cread 'export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+    d=$T/$CASE/ask && mkdir -p "$d" && ASKSEAT=judge askmodel "$d" 60 low "" question > /dev/null; echo "ask=$?"; echo ask >> "$STUB/memory"
+    startcheck "{\"seat\": \"builder\", \"cli\": \"claude\", \"model\": \"m\", \"account\": \"\"}"; echo "start=$?"; echo start >> "$STUB/memory"
+    routecall claude m > /dev/null 2>&1; echo "route=$?"; echo route >> "$STUB/memory"
+    unset CLAUDE_CODE_DISABLE_AUTO_MEMORY; w=$CONVEYOR_CARDS/c7 && git -C "$R" worktree add -q --detach "$w" && echo "{}" > "$w.settings" && session1 "$w" brief build > /dev/null; echo "session=$?"; echo session >> "$STUB/memory"'
+  grep -qx 'ask=0' "$T/$CASE/out" && grep -qx 'start=0' "$T/$CASE/out" && grep -qx 'route=0' "$T/$CASE/out" && grep -qx 'session=0' "$T/$CASE/out" \
+    || fail "a call failed: $(cat "$T/$CASE/out")"
+  [ "$(paste -sd ' ' "$STUB/memory" 2>&1)" = 'memory:unset ask memory:unset start memory:unset route memory:1 session' ] \
+    || fail "the judge's call, the seat check and the route check did not run with the auto-memory variable unset, or the build session lost it: $(paste -sd ' ' "$STUB/memory" 2>&1)"
+}
 # Issue 3059. Bug: the session start and the judge's call each built the arguments every claude -p shares by itself;
 # both must take them from claudeargs() (lib/control.sh), which a mark added to it here shows.
 t_contractclaudeargs() {
