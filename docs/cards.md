@@ -540,7 +540,9 @@ it shows its build step again.
 The card's later review and fix sessions also get the answer, with the question and who chose it, under
 `## Owner decisions` after the issue's text. For a
 card of a GitHub issue, the answer is kept in `decided/<issue>.md` in the state folder, so each next card of the issue
-gets it too. For a main-red fix card, it is kept on the card's entry in the main-red record. When the answer cannot be
+gets it too. For a main-red fix card, it is kept on the card's entry in the main-red record. For any other card with
+no GitHub issue, such as a review follow-up, it is kept on the card's entry, as `decide` keeps one. The next card of
+that entry gets it and does not ask the same question again. When the answer cannot be
 kept, the card is blocked, and the reason says so.
 An option that starts with `WONT-FIX: ` ends the card with no change. The card's next `build` line keeps your answer
 as `wontfix`. When you choose it and the session changes nothing, the card closes, and Conveyor closes its issue as not planned, with your answer as the comment. The card is

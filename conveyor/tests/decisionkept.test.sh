@@ -216,3 +216,66 @@ t_decideansweredhook() {
   out=$(jq -cn '{tool_name: "Write", tool_input: {file_path: "/x/conveyor-cards/c1-belt-7/a.answered.txt", content: ""}}' | bash "$h" 2>&1) \
     || fail "the hook refused a Write of /x/conveyor-cards/c1-belt-7/a.answered.txt, no mark: $out"
 }
+
+DKFILE='{"question": "Split the change?", "options": ["Keep one card", "Keep it in a.txt", "FILE: three separate cards"]}'
+# dkfollow: tcsetup and a review follow-up of issue 7 with no GitHub issue (the FOLLOWUP label, as fufile() files
+# one), picked; its worktree holds a Claude build's decision file DKFILE, whose option 3 has the FILE: mark, and its
+# .claudelast. The card id in $DKC, its worktree in $DKW.
+dkfollow() {
+  local b=$'Fix the long line.\n\n## Done when\n- a.txt has the line'
+  tcsetup
+  fx_in 'tcadd "" "Fix the long line" '"$(printf '%q' "$b")"' "" "Review follow-up of #7" "$(jq -cn --arg f "$FOLLOWUP" "[\$f]")" 7'
+  [ "$RC" = 0 ] || fail "the follow-up was not filed: $(cat "$T/$CASE/run.out")"
+  fx_in 'locked pick "" "" "[]"'; DKC=$(cut -d' ' -f1 "$T/$CASE/run.out") DKW=$T/$CASE/cards/$DKC
+  [ "$RC" = 0 ] && [[ $DKC =~ -0$ ]] || fail "the pick took no card: $(cat "$T/$CASE/run.out")"
+  mkdir -p "$DKW/.conveyor" && printf '%s\n' "$DKFILE" > "$DKW/.conveyor/decision.json" \
+    && jq -cn '{id: "s-1", agent: "claude", end: 0, ctx: 1, model: "m", account: "", step: "build"}' > "$DKW.claudelast" \
+    || fail "the asking session's files could not be written"
+}
+# dkanswer <option>: askowner() of $DKC as a build runs it, answered <option> by decide right after its decision line
+# (record() wrapped: no wait), its resumed session stubbed to succeed. Its last line of run.out is "ask: <exit>".
+dkanswer() {
+  fx_in 'eval "dk_$(declare -f record)"; record() { dk_record "$@" && { [ "$3" != decision ] || decideanswer "$1" '"$1"' >&2; }; }
+    session() { echo "{\"model\":\"m\",\"sec\":2}"; }
+    askowner '"$DKC"' 0 '"$(printf '%q' "$DKW")"' "{\"model\":\"m\",\"sec\":1}"; echo "ask: $?"'
+}
+dkentry() { jq -r --arg c "$1" '.cards[] | select(.card == $c) | .body' "$ST/testactions/cards.json"; } # <card>: its entry's body
+
+# #3045 D1 and D2. Bug it catches: answerkeep() kept the answer of a card with no GitHub issue nowhere, so a follow-up
+# whose chosen FILE: option got no Needs-you item (the ledger refused it) blocked, was given back, and its next card asked
+# the same question again. The card blocks with askfiling()'s reason, its entry holds the question and the option, and
+# the brief of the entry's next card holds them as the owner's decision, after DECIDENOTE.
+t_answerkeepfile() {
+  dkfollow; local out c2
+  mkdir -p "$T/$CASE/ledger"; export CONVEYOR_LEDGER=$T/$CASE/ledger # a folder: the ledger refuses the Needs-you item
+  dkanswer 3; out=$(cat "$T/$CASE/run.out")
+  [ "$(tail -n 1 <<<"$out")" = 'ask: 1' ] && [[ $out == *"nothing filed the issue or card that the chosen option asks for"* ]] \
+    || fail "askowner() of $DKC answered FILE: with no Needs-you item did not block with askfiling()'s reason: $out"
+  out=$(dkentry "$DKC")
+  [[ $out == *"Fix the long line."*"> The build session asked: Split the change?"*"> The owner chose option 3: FILE: three separate cards"* ]] \
+    || fail "the entry of $DKC does not hold the question and the chosen option after the blocked answer: $out"
+  jq -cn --arg c "$DKC" '{card: $c, issue: 0, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "build: nothing filed"}' >> "$ST/cards.jsonl"
+  out=$(loop retry "$DKC" 2>&1) || fail "retry $DKC failed: $out"
+  fx_in 'locked pick "" "" "[]"'; c2=$(cut -d' ' -f1 "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ -n "$c2" ] && [ "$c2" != "$DKC" ] || fail "the pick after retry $DKC took no new card: $(cat "$T/$CASE/run.out")"
+  fx_in 'brief "'"$c2"'" "$(testcardissue "'"$c2"'")" header; . "$HERE/lib/testcardact.sh" && printf "%s\n" "$DECIDENOTE"'; out=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [[ $out == *"## Owner decisions"*"$(tail -n 1 <<<"$out")"*"> The owner chose option 3: FILE: three separate cards"* ]] \
+    || fail "the brief of $c2, the next card of the entry of $DKC, does not hold the answer after DECIDENOTE: $out"
+}
+
+# #3045 D3. Bug it catches: the answer of a card with no GitHub issue and an option with no FILE: mark was kept
+# nowhere either. askowner() goes on and the entry holds the option. Then, with the entry's card another one (a write
+# that cannot be made), askowner() blocks with its reason for an answer not kept, and the entry is as it was.
+t_answerkeepplain() {
+  dkfollow; local out was
+  dkanswer 2; out=$(cat "$T/$CASE/run.out")
+  [ "$(tail -n 1 <<<"$out")" = 'ask: 0' ] && [[ $(dkentry "$DKC") == *"> The owner chose option 2: Keep it in a.txt"* ]] \
+    || fail "askowner() of $DKC answered 2 did not go on, or its entry does not hold option 2: $out $(dkentry "$DKC")"
+  jq -c --arg c "$DKC" '.cards |= map(if .card == $c then .card = "c20261101T000000-belt-0" else . end)' "$ST/testactions/cards.json" > "$T/$CASE/tc.new" \
+    && mv "$T/$CASE/tc.new" "$ST/testactions/cards.json" && was=$(cat "$ST/testactions/cards.json") \
+    && printf '%s\n' "$DKFILE" > "$DKW/.conveyor/decision.json" || fail "the entry could not be given another card"
+  dkanswer 1; out=$(cat "$T/$CASE/run.out")
+  [ "$(tail -n 1 <<<"$out")" = 'ask: 1' ] && [[ $out == *"the answer to its decision could not be kept for its review and fix sessions"* ]] \
+    && [ "$(cat "$ST/testactions/cards.json")" = "$was" ] \
+    || fail "askowner() of $DKC whose entry has another card did not block as an answer not kept, or changed the entry: $out"
+}

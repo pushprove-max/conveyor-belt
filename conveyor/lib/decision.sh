@@ -175,14 +175,18 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
 # The answer to the question of <card> of <issue>, as <decision> (the question, and who chose which option), kept for
 # the card's later sessions by the writer of its kind: a GitHub issue card's in the kept decisions of its issue
 # (issuedecide(), under the records' lock), which askedbrief() puts in card()'s prompt; a main-red fix card's on its
-# entry of MAINRED (reddecide(), lib/redfix.sh), which redbrief() (lib/card.sh) reads before each session. Any other
-# card keeps none. Bug: the answer went only to the resumed build session, so a fix round could follow a finding that
-# asks for the option the answer did not pick. Fails, with why on stderr, when it is not kept.
+# entry of MAINRED (reddecide(), lib/redfix.sh), which redbrief() (lib/card.sh) reads before each session; any other
+# card's with no GitHub issue on its entry of TACARDS (tcanswer(), lib/testcardact.sh, as decide writes one), which the
+# entry's next card is built from (testcardissue()). Bug: the answer went only to the resumed build session, so a fix
+# round could follow a finding that asks for the option the answer did not pick; and a follow-up card that blocked
+# after the answer (askfiling()) was given back and asked the same question again. Fails, with why on stderr, when it
+# is not kept.
 answerkeep() { # <card> <issue> <decision>
   local at
   at=$(clock)
   if [ "$2" != 0 ]; then locked issuedecide "$2" "$at" "$3"
-  elif jq -e --arg c "$1" 'any(.reds[]?; .card == $c)' "$MAINRED" >/dev/null 2>&1; then reddecide "$1" "$at" "$3"; fi
+  elif jq -e --arg c "$1" 'any(.reds[]?; .card == $c)' "$MAINRED" >/dev/null 2>&1; then reddecide "$1" "$at" "$3"
+  else { declare -F tcanswer >/dev/null || . "$HERE/lib/testcardact.sh"; } && locked tcanswer "$1" "$at" "$3"; fi # sourced on use, as fufile() does
 }
 # card()'s prompt (sprompt) with the decisions kept for its GitHub issue (decidedpart()) as they are now, after the
 # issue's body (ISSUEHEAD, lib/session.sh), in place of those it holds (card()'s asksaid: those it was made with), so a
