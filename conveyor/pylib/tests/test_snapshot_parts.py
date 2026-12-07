@@ -566,5 +566,30 @@ class Priced(unittest.TestCase):
                                 {"card": "c3", "usd": None, "steps": []}], None, False))
 
 
+class WholeRuns(unittest.TestCase):
+    def test_runs_are_the_last_ten_newest_first(self):
+        """Bug (#3062): the snapshot gave no list of whole-suite runs, so the Board could show only one starter's last
+        run. fullTest.runs is the last 10 lines of CARDS/suite-runs.jsonl, newest first: of 12 lines (a bad one among
+        them, left out), runs 12 down to 3; the oldest ones, or the file's order, would fail it."""
+        parts = importlib.import_module("pylib.snapshot.parts")
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "suite-runs.jsonl"), "w", encoding="utf-8") as fh:
+                fh.write("".join(f'{{"n": {i}, "kind": "release"}}\n' for i in range(1, 7)) + "not json\n"
+                         + "".join(f'{{"n": {i}, "kind": "full test"}}\n' for i in range(7, 13)))
+            f = mock.Mock(cards=d, path=lambda k: os.path.join(d, "fulltest.jsonl"), get=lambda k: None)
+            with mock.patch.object(parts, "pk", return_value="true"):
+                runs = parts.fulltest(f)["runs"]
+        self.assertEqual([r["n"] for r in runs], list(range(12, 2, -1)))
+
+    def test_no_file_gives_an_empty_list(self):
+        """Bug (#3062): a project with no suite-runs.jsonl yet (an engine before it) must get [], not None or an error,
+        so the Board falls back to fullTest.last."""
+        parts = importlib.import_module("pylib.snapshot.parts")
+        with tempfile.TemporaryDirectory() as d:
+            f = mock.Mock(cards=d, path=lambda k: os.path.join(d, "fulltest.jsonl"), get=lambda k: None)
+            with mock.patch.object(parts, "pk", return_value=""):
+                self.assertEqual(parts.fulltest(f)["runs"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

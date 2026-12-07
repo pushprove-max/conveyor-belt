@@ -55,7 +55,9 @@
 #   since, exit), null when its last run passed or none ran, when the pack names no test.main, or when its issue is
 #   known closed. fullTest is the full test suite of the Board (fulltest()): command (the pack names test.full), why
 #   (the reason both buttons are off, else null), running ({since, sha, how} while a run or push holds its lock, else
-#   null) and last (the last line of its record, else null). suites is each whole-suite run, the release's and the
+#   null), last (the last line of its record, else null) and runs (the last 10 lines of the cards folder's
+#   suite-runs.jsonl, each whole-suite run of either starter that ended, newest first: wholerun(), lib/fulltest.sh;
+#   [] with no file). suites is each whole-suite run, the release's and the
 #   full test's, in one shape (suites()): {kind ("release" or "full test"), version (a release's), step, sha, since,
 #   ended (null while under way), state, done, failed, cases (the failed cases' names), timedout (a release's: those
 #   of them that timed out, suiteprog()), files ({done, of, failed}),

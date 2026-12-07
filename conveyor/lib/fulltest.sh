@@ -51,7 +51,8 @@
 # kept, machine}: the run reused, the files rerun, none when nothing ran, the passes kept, and the reused line's
 # machine: ssh or devbox when that run ran on a box over ssh or a devbox, or kept passes of one (suitekeep()), else
 # local), unconfirmed (a run's: each case neither flaky nor fix, {case, line, why}; none filed an issue) and yieldSec (a run's: the seconds its suite gave way to the cards' test runs, fullyield()).
-# $FULLTEST.running holds {since, sha, how, pid: the run's process} while the lock is held, and, once a red
+# $FULLTEST.running holds {since, sha, how, pid: the run's process} while the lock is held, once its tests start
+# suiteStarted, mode and atOnce (its line of $WHOLERUNS: wholerun(), fullstop()), and, once a red
 # run's failed cases are run alone, counts: the whole run's suiteprog(). Each run's files, with their results and
 # times, also go to $SUITERUNS (suiterec(), lib/testlist.sh) for the Tests page.
 # A run whose process was killed leaves $FULLTEST.running with the lock free (fulldead()): the loop's next turn (fullreap()) removes
@@ -73,6 +74,14 @@ fulldead() {
     reason: "the run ended without a result: its process\(if .pid then " (\(.pid))" else "" end) is gone, and it left \(if .since then "its running marker of \(.since)" else "an empty running marker" end)",
     exit: null, cases: [], pushed: null}' <<<"$m"
 }
+# fullgone <the line of a run that ended with no end of its own: fulldead()'s, or a stop's>: every place that records
+# such a run (fullreap(), fulltest(), fullstop()). Its line of the whole-suite runs first, stopped when its tests had
+# started (wholegone()), then its line of $FULLTEST, then its marker removed: a step that fails leaves the marker, and
+# the next one records it again (wholerun() adds no line twice). Fails when its line or the marker's removal fails.
+fullgone() {
+  wholegone "full test" "$(cat "$FULLTEST.running" 2>/dev/null)" || echo "conveyor: the full test run's line of $WHOLERUNS could not be written" >&2
+  fullline "$1" && rm -f "$FULLTEST.running"
+}
 # A marker whose run's process is gone, recorded as an error line (as the next ask does, below) and removed, at each turn
 # of the loop: with no ask, a marker left by a killed run, or by an engine older than this one, stayed for days and the
 # status named that run as the one under way. The line keeps the marker's own time (fulldead()), so the Foreman's wake
@@ -88,7 +97,7 @@ fullreap() {
   [ -e "$FULLTEST.running" ] || return 0
   { exec {lk}>>"$FULLTEST.lock"; } 2>/dev/null || return 1
   if flock -n -s "$lk" && dead=$(fulldead 2>/dev/null); then
-    if fullline "$dead" && rm -f "$FULLTEST.running"; then echo "conveyor: $(jq -r .reason <<<"$dead"); it is recorded as an error" >&2
+    if fullgone "$dead"; then echo "conveyor: $(jq -r .reason <<<"$dead"); it is recorded as an error" >&2
     else echo "conveyor: a full test run that ended without a result could not be recorded; its marker is left" >&2; fi
   fi
   exec {lk}>&-; return 0
@@ -197,6 +206,38 @@ suiteadd() { # <line>
   ( flock 9 && { jq -cR --arg s "$(jq -r .sha <<<"$1")" 'fromjson? | objects | select(.sha != $s)' "$SUITES" 2>/dev/null; printf '%s\n' "$1"; } \
       | tail -n "$SUITES_KEEP" > "$SUITES.new" && mv -f "$SUITES.new" "$SUITES" ) 9>>"$SUITES.lock"
 }
+# Each whole-suite run that ended, of either starter (#3062), one line a run, the newest last: {time (its end), started,
+# kind (release: relsuite(), commands/release-prep.sh; full test: fullrun()), version (a release's, else null), sha,
+# state (passed, failed or stopped), done, failed (suiteprog()), flaky (its failed cases judged flaky), sec, mode
+# (serial or parallel), atOnce, machine (local, ssh or devbox)}. Only a run whose tests started writes one (its
+# suiteStarted, set as they start: a pass reused whole, suitereuse() 3, runs none and writes none); a run stopped, or
+# whose process is gone, gets a stopped one (wholegone()), as does a pass cut at its time limit. A run has one line: a line of its kind, start and commit is not added again,
+# so a stop as the run writes its own end adds none. The last WHOLERUNS_KEEP lines are kept; the snapshot's
+# fullTest.runs reads them (fulltest(), pylib/snapshot/parts.py). A line that cannot be written fails no run.
+WHOLERUNS=$CARDS/suite-runs.jsonl
+WHOLERUNS_KEEP=50
+wholerun() { # <kind> <version or ""> <commit> <state> <started> <suiteprog() of the run> <its failed cases judged ([{verdict}])> <mode> <atOnce or "">
+  local l
+  l=$(jq -cn --arg t "$(clock)" --arg st "$5" --arg k "$1" --arg v "$2" --arg s "$3" --arg r "$4" \
+    --slurpfile p <(printf '%s' "$6") --slurpfile j <(printf '%s' "$7") --arg md "$8" --arg at "$9" --arg m "${SH_KIND:-local}" \
+    '($p[0] // {}) as $p | {time: $t, started: $st, kind: $k, version: (if $v == "" then null else $v end), sha: $s, state: $r, done: ($p.done // 0),
+      failed: ($p.failed // 0), flaky: ([($j[0] // [])[]? | objects | select(.verdict == "flaky")] | length),
+      sec: ([($t | fromdate) - ($st | fromdate), 0] | max), mode: $md, atOnce: ($at | tonumber? // null), machine: $m}') || return 1
+  ( flock 9 && { [ -z "$(jq -cR --arg k "$1" --arg st "$5" --arg s "$3" 'fromjson? | objects | select(.kind == $k and .started == $st and .sha == $s)' "$WHOLERUNS" 2>/dev/null)" ] || exit 0
+    { cat "$WHOLERUNS" 2>/dev/null; printf '%s\n' "$l"; } | tail -n "$WHOLERUNS_KEEP" > "$WHOLERUNS.new" && mv -f "$WHOLERUNS.new" "$WHOLERUNS"; } ) 9>>"$WHOLERUNS.lock"
+}
+# wholegone <kind> <the run's record: $FULLTEST.running, or $RELRUN as it was before its end was written>: the stopped
+# line of a run whose tests had started (suiteStarted) and that ended with no end of its own: a stop by the owner or its
+# process gone. Every place that writes such an end calls it (fullgone(); releasestop(), relgone(): lib/pick.sh), so no
+# run that ran tests is left out. Its counts as the record kept them, else those of its worktree's logs. A record with
+# no suiteStarted, or whose end is written (ended), adds none.
+wholegone() {
+  local r
+  r=$(jq -ce 'objects | select((.suiteStarted | type) == "string" and .ended == null)' <<<"$2" 2>/dev/null) || return 0
+  wholerun "$1" "$(jq -r '.version // ""' <<<"$r")" "$(jq -r .sha <<<"$r")" stopped "$(jq -r .suiteStarted <<<"$r")" \
+    "$(jq -ce '.counts | objects' <<<"$r" || suiteprog "$CARDS/$([ "$1" = release ] && echo release || echo fulltest)/wt")" \
+    "$(jq -c '.alone // []' <<<"$r")" "$(jq -r '.mode // ""' <<<"$r")" "$(jq -r '.atOnce // ""' <<<"$r")"
+}
 # The words of the machine, the network or a missing program that put a failure alone outside the code (fulljudge(), through fullonce()).
 # "No such file or directory" counts only on the line where a shell or env starts a program: a test that cannot open
 # its own file fails in the code.
@@ -216,7 +257,7 @@ fulltest() { # [--no-cache] [push | anyway <run id> [--by <who>]]
   mkdir -p "$CARDS/fulltest" && { exec {lk}>>"$FULLTEST.lock"; } 2>/dev/null || { echo "conveyor: the full test's lock could not be made; nothing run" >&2; return 1; }
   flock -n "$lk" || { echo "conveyor: a full test run is already running$(jq -r '" (\(.how), since \(.since), on \(.sha[0:12]))"' "$FULLTEST.running" 2>/dev/null); this one is not started" >&2; return 2; }
   if dead=$(fulldead); then
-    fullline "$dead" && rm -f "$FULLTEST.running" && echo "conveyor: $(jq -r .reason <<<"$dead"); it is recorded as an error" >&2 \
+    fullgone "$dead" && echo "conveyor: $(jq -r .reason <<<"$dead"); it is recorded as an error" >&2 \
       || { echo "conveyor: a full test run that ended without a result could not be recorded; nothing run" >&2; return 1; }
   fi
   if [ "$how" = anyway ]; then
@@ -311,7 +352,7 @@ fullpush() { # <commit> <card> <issue>
 }
 fullwait() { local _o=$CARDS/fulltest/step.out _r; mkdir -p "${_o%/*}" || return 1; "${@:2}" > "$_o" & wait $!; _r=$?; printf -v "$1" '%s' "$(<"$_o")"; rm -f "$_o"; return $_r; } # <var> <command> [args]: $(<command>) into <var>, run in the background and waited on, so a stop's TERM trap (fulltest()) runs at once: a trap waits for a foreground child, as $(...) is, to end. It makes its own folder, as fullrun() runs the worktree's setup through it before the worktree add can make the folder
 fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push under> <who> <the red run's line (anyway)>
-  local how=$1 sha=$2 wt=$CARDS/fulltest/wt rc f out cases='[]' pushed=null state=passed c n l reused=null cm='' t0 wall='' un nu ys sm='' sa='' lim cut=null
+  local how=$1 sha=$2 wt=$CARDS/fulltest/wt rc f out cases='[]' pushed=null state=passed c n l reused=null cm='' t0 wall='' un nu ys sm='' sa='' lim cut=null st0='' ao pg='{}'
   read -r c n <<<"$4"
   if [ "$how" = anyway ]; then
     fullwait pushed fullpush "$sha" "$c" "$n"; fullline "$(jq -cn --arg s "$sha" --argjson p "$pushed" --arg by "$5" --slurpfile r <(printf '%s' "$6") \
@@ -336,6 +377,9 @@ fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push und
     rc=0; reused=$(jq -c '{sha, time, ran: [], kept: (.files | length), machine}' <<<"$l")
     echo "conveyor: full-test: reuses the green run of $(jq -r .time <<<"$l") on ${sha:0:12}; no test runs"
   else
+    # Its tests start: their start, mode and files at once go to the marker, for its line of $WHOLERUNS (wholerun(); a stop's, fullstop()).
+    st0=$(clock) ao=$([ "$CONVEYOR_SUITE_MODE" = parallel ] && echo "${CONVEYOR_SUITE_AT_ONCE:-}" || echo 1)
+    jq -c --arg t "$st0" --arg md "$CONVEYOR_SUITE_MODE" --arg at "$ao" '. + {suiteStarted: $t, mode: $md, atOnce: ($at | tonumber? // null)}' "$FULLTEST.running" > "$FULLTEST.running.new" 2>/dev/null && mv -f "$FULLTEST.running.new" "$FULLTEST.running"
     lim=$(fulllimit) # the first pass's limit, sized from the last whole run, not the card's testTimeout (lib/fulllimit.sh)
     if [ $rc = 0 ]; then echo "conveyor: full-test: reruns the files that failed or changed since the suite run on $(jq -r '.sha[0:12]' <<<"$l") ($(wc -l < "$wt.files") listed) and reuses its other passes"
       CONVEYOR_SUITE_FILES=$wt.files scoped TEST_TIMEOUT "$lim" fullcached "$wt" "$sha"; rc=$?
@@ -345,6 +389,7 @@ fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push und
     reused=$(suitekeep "$wt" "$sha" "$rc" "$([ "$how" = push ] && echo 'push landed' || echo 'full test')" "$l") && [ -n "$reused" ] || reused=null
     # A run of some files only whose results could not be kept proves nothing of the others: it is no pass.
     [ -z "$l" ] || [ "$reused" != null ] || [ $rc != 0 ] || { rc=1; echo "conveyor: full-test: the rerun's results could not be read, so the passes of $(jq -r '.sha[0:12]' <<<"$l") are not reused"; }
+    pg=$(suiteprog "$wt") # the suite's counts, before a failed case's run alone starts a new log folder
   fi
   if [ $rc = 0 ]; then
     [ "$how" != push ] || fullwait pushed fullpush "$sha" "$c" "$n"
@@ -370,6 +415,10 @@ fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push und
   [ "$nu" = 0 ] || echo "conveyor: full-test: $nu $([ "$nu" = 1 ] && echo 'failure not confirmed as a code bug' || echo 'failures not confirmed as code bugs'): no issue filed"
   fullline "$(jq -cn --arg s "$sha" --argjson p "$([ "$how" = push ] && echo true || echo false)" --arg st "$state" --argjson rc "$rc" --slurpfile c <(printf '%s' "$cases") --argjson pu "$pushed" --slurpfile u <(printf '%s' "$reused") --argjson un "$un" --argjson ys "$ys" --slurpfile cut <(printf '%s' "$cut") \
     '$c[0] as $c | $u[0] as $u | {kind: "run", push: $p, sha: $s, state: $st, exit: $rc, cases: $c, pushed: $pu, reused: $u, unconfirmed: $un, yieldSec: $ys} + ($cut[0] | if type == "object" then {reason, notRun} else {} end)')"
+  # Its line of the whole-suite runs, when its tests ran: a red run whose every failed case was judged flaky passed, as a
+  # release's does; a pass cut at its time limit (cut) is stopped, not failed, as its cases not run proved nothing.
+  [ -z "$st0" ] || wholerun "full test" "" "$sha" "$(case $state in passed | flaky) echo passed ;; cut) echo stopped ;; *) echo failed ;; esac)" "$st0" "$pg" "$cases" \
+    "$CONVEYOR_SUITE_MODE" "$ao" || echo "conveyor: full-test: its line of $WHOLERUNS could not be written"
 }
 # One run of a unit ({file, case}) alone in <worktree>: every other file of the run (<testfails()>) listed as passed,
 # and the case as the one to run of its file (a `fail` line; a unit with no case, its file whole), so a command that
@@ -579,6 +628,9 @@ releasestop() { # [<version> | <since>]
   # stop does the same, as the snapshot does for a run that ended with no record of it (lib/snapshot.sh suites()). A run
   # whose end relsuite() wrote before its coverage map (coverage: "running") keeps that end, and its state is the one that
   # end holds (endState: refused when the suite's status could not be posted): only the map is stopped.
+  # A run stopped in its suite gets its line of the whole-suite runs, stopped, before its end is written (wholegone()).
+  [ $rc != 0 ] || wholegone release "$(jq -c --argjson p "$p" --arg s "$s" 'select(.pid == $p and .since == $s)' "$RELRUN" 2>/dev/null)" \
+    || echo "conveyor: release-run stop: its line of $WHOLERUNS could not be written" >&2
   [ $rc != 0 ] || relrec --argjson p "$p" --arg s "$s" --arg t "$(clock)" 'if .pid != $p or .since != $s then .
     elif .ended != null then .state = (.endState // .state) | del(.coverage, .endState) | .reasons += ["the coverage map was stopped by the owner"]
     else . + (.counts // {}) | del(.counts, .coverage) | .state = "stopped" | .ended = $t | .reasons = ["stopped by the owner"] end'

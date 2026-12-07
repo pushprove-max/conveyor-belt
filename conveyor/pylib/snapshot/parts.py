@@ -21,6 +21,7 @@ from . import healthin, testfiles
 from .cards import followup as isfollowup
 from .facts import PackError, readjson, readtext, writeatomic
 from .jqv import fromdate_or, jcmp, loads, sort_by, todate
+from .testhist import jsonl
 
 PARTS = "snapparts"
 
@@ -369,7 +370,13 @@ def fulltest(f):
     except ValueError:
         last = None
     return {"command": ft != "", "why": None if ft else "the pack names no full test suite (test.full)", "running": fr,
-            "last": last if isinstance(last, dict) else None}
+            "last": last if isinstance(last, dict) else None, "runs": wholeruns(f.cards)}
+
+
+def wholeruns(cards, n=10):
+    """The last n whole-suite runs of either starter (CARDS/suite-runs.jsonl, wholerun(), lib/fulltest.sh), newest
+    first; a line that is not an object is left out, and a project with no file gets []."""
+    return jsonl(readtext(os.path.join(cards, "suite-runs.jsonl")))[-n:][::-1]
 
 
 def presetlist(f):
