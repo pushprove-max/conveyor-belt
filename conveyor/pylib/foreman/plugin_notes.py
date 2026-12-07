@@ -141,23 +141,23 @@ def command_of(text):
 
 def same_problem(text, what):
     """True when the note TEXT is the problem of the filed line WHAT: it names the filed command, and says nothing the
-    filed line does not say but its expected result, which may be in other words ("it should finish").
+    filed line does not say in the same words.
 
     The command is the note's first clause, or, in a note the hook before #2693 saved with a [likely] first clause, the
     start of its "cause not checked:" part: that clause moved behind the clauses after it ("it should pass, cause not
     checked: setup fails" for "setup fails [likely], it should pass"). Each of the note's clauses before its cause part
-    (but its first when that is the command) must be one of the filed line's clauses outside its own cause part, but for
-    the last one (what was expected) when there are two or more and the cause part holds one clause alone. A cause part
-    with more (the older hook moved a tagged expected result there too) leaves the expected result out of the clauses
-    before it, so each of those is checked. So an older note that starts with what its command did ("setup fails,
-    exits with status 2, cause not checked: make all runs twice, it should pass") stays for a filed line that says
-    "exits with status 1", however many times that line is read. A note of another problem whose unchecked cause only
-    names that command ("git push fails, cause not checked: setup fails") stays, and so does one whose first clause the
+    (but its first when that is the command) must be one of the filed line's clauses outside its own cause part. No
+    clause is taken as the expected result in other words: neither its place (a tagged expected result moves into the
+    cause part, plug_cause, so the last clause before it may be what the command did) nor its words say so. So a note
+    that saw another status ("setup fails, prints an error, exits with status 2, cause not checked: make all runs
+    twice, it should pass") stays for a filed line that says "exits with status 1", however many times that line is
+    read. The command of both is the text before the first comma (clauses_of). A note of another problem whose
+    unchecked cause only names that command ("git push fails, cause not checked: setup fails") stays, and so does one whose first clause the
     filed line names only in its unchecked cause. A note or a filed line with no cause part behind its first clause,
     whose first clause is the command, is the same problem whatever its other words: a note starts with its line's
     command (plug_cause)."""
-    note, line = (x.replace("; ", ", ").split(", ") for x in (text, what))
-    k, m, w = cause_at(note), cause_at(line), command_of(what)
+    note, line = clauses_of(text), clauses_of(what)
+    k, m, w = cause_at(note), cause_at(line), command_of(line[0])
     if command_of(note[0]) == w:
         start = 1
         if not (0 < k < len(note) and 0 < m < len(line)):
@@ -167,8 +167,15 @@ def same_problem(text, what):
     else:
         return False
     own = {command_of(c) for c in line[1:m]}
-    alone = not [c for c in note[k + 1:] if not TAILRE.fullmatch(c.strip())]
-    return all(command_of(c) in own for c in note[start:max(k - 1, 1) if alone else k])
+    return all(command_of(c) in own for c in note[start:k])
+
+
+def clauses_of(text):
+    """The clauses of a note or a filed line: its command (the text before the first comma, as command_of reads it),
+    then the rest split at ", " and "; ", as plug_cause splits it."""
+    head, _, rest = text.partition(",")
+    rest = rest.strip()
+    return [head] + (rest.replace("; ", ", ").split(", ") if rest else [])
 
 
 def cause_at(cs):

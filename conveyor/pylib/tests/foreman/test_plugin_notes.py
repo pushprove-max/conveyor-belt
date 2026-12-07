@@ -68,18 +68,51 @@ class Notes(unittest.TestCase):
     def test_filing_an_older_note_word_for_word_keeps_the_other_status(self):
         # Bug caught: filing the status-1 note by repeating its text word for word (as context.py asks) erased the
         # status-2 note too, as both start with "setup fails", the clause unnote() took as the command; so did the same
-        # filed line read again (the stop hook reads a refused reply again). The same problem's other notes still go:
-        # its legacy copy that names its issue, and a note that words only the expected result differently.
+        # filed line read again (the stop hook reads a refused reply again). The same problem's legacy copy that names
+        # its issue still goes.
         cause = "cause not checked: make all runs twice, it should pass, card -, evidence -"
         note = "- 2026-12-01T00:00:0{} · card - · setup fails, exits with status {} · evidence: -"
         status2 = note.format(2, f"2, {cause}")
-        old = [note.format(1, f"1, {cause}"), status2, note.format(3, f"1, {cause}, filed as #5"),
-               note.format(4, "1, it should succeed, cause not checked: make all runs twice, card -, evidence -")]
+        old = [note.format(1, f"1, {cause}"), status2, note.format(3, f"1, {cause}, filed as #5")]
         with open(self.t + "/plugin-bugs.md", "w", encoding="utf-8") as f:
             f.write(plugin_notes.NOTE_HEAD + "\n".join(old) + "\n")
         for _ in range(2):
             plugin_notes.note_lines(f"{LINE}setup fails, exits with status 1, {cause}, filed as #5", self.notes)
             self.assertEqual([x for x in self.text().splitlines() if x.startswith("- ")], [status2], self.text())
+
+    def saved_then_filed(self, seen):
+        """(notes, left): the notes of the lines SEEN, and those left after the first one's saved text is filed word for
+        word."""
+        for s in seen:
+            plugin_notes.note_lines(f"{LINE}{s}", self.notes)
+        notes = [x for x in self.text().splitlines() if x.startswith("- ")]
+        # Each line is its own note before the filing; else a lost note would leave both sides of a case's check empty.
+        self.assertEqual(len(notes), len(seen), self.text())
+        saved = notes[0].split(" · ")[2]
+        plugin_notes.note_lines(f"{LINE}{saved}, filed as #5", self.notes)
+        return notes, [x for x in self.text().splitlines() if x.startswith("- ")]
+
+    def test_filing_a_status_1_note_with_a_tagged_expected_result_keeps_status_2(self):
+        # Bug caught: "it should pass [likely]" goes into the cause part, so one clause sits before it; the matcher took
+        # that clause, "exits with status N", as the expected result in other words and the status-2 note went too.
+        notes, left = self.saved_then_filed([f"setup fails, exits with status {n}, it should pass [likely], card -, "
+                                             "evidence -" for n in (1, 2)])
+        self.assertEqual(left, notes[1:], self.text())
+
+    def test_filing_matches_the_expected_result_word_for_word_with_a_two_clause_cause(self):
+        # Bug caught: a matcher that guesses which clause is the expected result in other words removes notes that saw
+        # something else (the F1 case above). Until notes label the expected result, every clause must match word for
+        # word, so the "it should succeed" note stays and only the filed note goes.
+        cause = "cause not checked: make all runs twice, the retry may reuse the old result, card -, evidence -"
+        notes, left = self.saved_then_filed([f"setup fails, exits with status 1, it should {x}, {cause}"
+                                             for x in ("pass", "succeed")])
+        self.assertEqual(left, notes[1:], self.text())
+
+    def test_filing_a_note_word_for_word_with_a_semicolon_after_the_command(self):
+        # Bug caught: the note's command was read as "setup fails" (split on "; ") but the filed line's as "setup fails;
+        # exits with status 1" (split on "," only), so the filed note stayed.
+        _, left = self.saved_then_filed(["setup fails; exits with status 1, it should pass, card -, evidence -"])
+        self.assertEqual(left, [], self.text())
 
 
 if __name__ == "__main__":
