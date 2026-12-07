@@ -318,38 +318,118 @@ presetapplysh() { # <id> [--version <n>] [--skip <rule>]...
     || { echo "conveyor: preset $(jq -r '"\(.id) is at version \(.version)"' <<<"$p") now, not the version $v that was previewed: preview it again; nothing changed" >&2; return 2; }
   presetapply_ "$p" apply "${sk[@]}"
 }
-# Before the lock (commands/preset.sh): each OpenCode builder, fix or test-fix seat that apply <id> would write (a
-# change of its diff it keeps none of, not skipped) checked as `control model|fix|test-fix opencode <model> [effort]`
-# checks it (occheck(), lib/control.sh): a model or an effort OpenCode refuses ends the apply, exit 2, nothing
-# written. A seat is OpenCode as the engine reads it (fixseat(), FIXSEAT of lib/control.sh): its cli, or, with none, a
-# model the pack allows on OpenCode. The checks run at once (each up to 70 s), so three seats take no longer than one
-# and end within the Board's deadline. A preset that is not there is left to the apply, which says why.
-presetoc() { # <id> [--version <n>] [--skip <rule>]...
-  local d id=$1 sk=() m e oc a p ps=() rc=0 r
-  shift
-  while [ $# -ge 2 ]; do [ "$1" != --skip ] || sk+=("$2"); shift 2; done
-  d=$(presetread diff "$id" 2>/dev/null) || return 0
-  modelsallowed a 2>/dev/null || a=null
+# Before the lock (presetapplyrun(), presetputbackrun()): each OpenCode builder, fix or test-fix seat that an apply or
+# putback of <preset> ({id, version, set}) would write (a change of its diff it keeps none of, not skipped) checked as
+# `control model|fix|test-fix opencode <model> [effort]` checks it (occheck(), lib/control.sh): a model or an effort
+# OpenCode refuses ends the action, exit 2, nothing written. A seat is OpenCode as the engine reads it (fixseat(),
+# FIXSEAT of lib/control.sh): its cli, or, with none, a model the pack allows on OpenCode. The checks run at once (each
+# up to 70 s), so three seats take no longer than one and end within the Board's deadline. The diff of the seats alone
+# reads no devbox; the whole diff runs beside the checks, so the account's devboxes, when the preset needs them, are
+# listed once, at the same time, into PYBOTH_ONCE (pyonce()), where the write under the lock reads them. The seats
+# checked go in PRESETOC_SEEN, which the write under the lock holds to (presetocsame()).
+presetoc() { # <preset> [<rule to skip>]...
+  local c m e oc p ps=() rc=0 r
+  PRESETOC_SEEN=''
+  c=$(ctl 2>/dev/null) || return 0
+  presetdiff "$c" "$1" > /dev/null 2>&1 & ps+=("$!")
+  PRESETOC_SEEN=$(presetocseats "$c" "$@")
   oc=$(hostclis 2>/dev/null | jq -c '.opencode' 2>/dev/null)
   while IFS=$'\t' read -r m e; do
-    occheck "$oc" "$m" ${e:+"$e"} & ps+=("$!")
-  done < <(jq -r --argjson d "$d" --args "$SEATNOW$FIXSEAT"'. as $a | [$d.changes[] | select(.kept == null and (.key | IN("model", "fix", "testFix"))
+    [ -z "$m" ] || { occheck "$oc" "$m" ${e:+"$e"} & ps+=("$!"); }
+  done <<<"$PRESETOC_SEEN"
+  # The first is the whole diff, which only reads the devboxes for the write: its end is not the checks'.
+  wait "${ps[0]}"
+  for p in "${ps[@]:1}"; do wait "$p" || { r=$?; [ "$rc" = 2 ] || rc=$r; }; done
+  return "$rc"
+}
+# The OpenCode builder, fix and test-fix seats that an apply or putback of <preset> writes to the record <c> (presetoc()
+# says which): each model and effort, tab-separated, one a line, each once.
+presetocseats() { # <control record> <preset> [<rule to skip>]...
+  local s d a
+  s=$(jq -ce '.set |= with_entries(select(.key | IN("model", "fix", "testFix")))' <<<"$2" 2>/dev/null) || return 0
+  d=$(presetdiff "$1" "$s" 2>/dev/null) || d='{"changes": []}'
+  modelsallowed a 2>/dev/null || a=null
+  jq -r --argjson d "$d" --args "$SEATNOW$FIXSEAT"'. as $a | [$d.changes[] | select(.kept == null and (.key | IN("model", "fix", "testFix"))
     and (.key | IN($ARGS.positional[]) | not) and (.after | type) == "object")
     | {(.key): .after} as $c | .key as $k | $a | fixseat($c; $k; null) | objects | select(.agent == "opencode") | [.model, .effort]] | unique[] | @tsv' \
-    "${sk[@]}" <<<"${a:-null}")
-  for p in "${ps[@]}"; do wait "$p" || { r=$?; [ "$rc" = 2 ] || rc=$r; }; done
+    "${@:3}" <<<"${a:-null}"
+}
+# Under the lock: exit 2, saying so, when an apply or putback (<what>) of <preset> to the record <c> would write an
+# OpenCode seat that is not one of <seen> (presetoc()'s PRESETOC_SEEN): a reset, an undo or another apply during the
+# check changed the record or the preset in force, and the seat it now writes was not checked.
+presetocsame() { # <seen> <control record> <preset> <apply|putback> [<rule to skip>]...
+  local l
+  while IFS= read -r l; do
+    [ -z "$l" ] || grep -qxF -- "$l" <<<"$1" \
+      || { echo "conveyor: preset $4 $(jq -r .id <<<"$3"): a rule or the preset in force changed while its OpenCode seats were checked: run it again; nothing changed" >&2; return 2; }
+  done < <(presetocseats "$2" "$3" "${@:5}")
+}
+# `preset apply`: the preset read once and checked (presetoc()), then written under the lock at the version checked
+# (--version, when the caller gave none): a save since is refused, not written unchecked. A preset that is not there
+# is left to the apply, which says why.
+presetapplyrun() { # <id> [--version <n>] [--skip <rule>]...
+  local -x PYBOTH_ONCE
+  local id=$1 a=("${@:2}") p v='' sk=() rc=0 PRESETOC_SEEN=''
+  shift
+  while [ $# -ge 2 ]; do case $1 in --skip) sk+=("$2") ;; --version) v=$2 ;; esac; shift 2; done
+  PYBOTH_ONCE=$(mktemp -d) || return 1
+  if p=$(presetget "$id" 2>/dev/null); then
+    presetoc "$p" "${sk[@]}" || rc=$?
+    [ -n "$v" ] || ! v=$(jq -e '.version | numbers' <<<"$p") || a+=(--version "$v")
+  fi
+  [ "$rc" != 0 ] || { locked presetapplyheld "$PRESETOC_SEEN" "$id" "${a[@]}"; rc=$?; }
+  rm -rf "$PYBOTH_ONCE"
   return "$rc"
+}
+# Under the lock: the apply, when each OpenCode seat it writes was checked (presetocsame()). A preset at another
+# version than --version is left to the apply, which refuses it and says so.
+presetapplyheld() { # <seen> <id> [--version <n>] [--skip <rule>]...
+  local c p v='' sk=() a=("${@:3}")
+  while [ ${#a[@]} -ge 2 ]; do case ${a[0]} in --skip) sk+=("${a[1]}") ;; --version) v=${a[1]} ;; esac; a=("${a[@]:2}"); done
+  if c=$(ctl 2>/dev/null) && p=$(presetget "$2" 2>/dev/null) && { [ -z "$v" ] || [ "$(jq -r .version <<<"$p")" = "$v" ]; }; then
+    presetocsame "$1" "$c" "$p" apply "${sk[@]}" || return
+  fi
+  presetapply "${@:2}"
+}
+# `preset putback`: the seats it would restore checked (presetoc()), then written under the lock.
+presetputbackrun() { # [<rule>]...
+  local -x PYBOTH_ONCE
+  local c x sk=() rc=0 PRESETOC_SEEN=''
+  PYBOTH_ONCE=$(mktemp -d) || return 1
+  if c=$(ctl 2>/dev/null) && x=$(presetputbackof "$c" "$@" 2>/dev/null); then
+    mapfile -t sk < <(sed 1d <<<"$x")
+    presetoc "${x%%$'\n'*}" "${sk[@]}" || rc=$?
+  fi
+  [ "$rc" != 0 ] || { locked presetputbackheld "$PRESETOC_SEEN" "$@"; rc=$?; }
+  rm -rf "$PYBOTH_ONCE"
+  return "$rc"
+}
+# Under the lock: the putback, when each OpenCode seat it writes was checked (presetocsame()).
+presetputbackheld() { # <seen> [<rule>]...
+  local c x sk=()
+  if c=$(ctl 2>/dev/null) && x=$(presetputbackof "$c" "${@:2}" 2>/dev/null); then
+    mapfile -t sk < <(sed 1d <<<"$x")
+    presetocsame "$1" "$c" "${x%%$'\n'*}" putback "${sk[@]}" || return
+  fi
+  presetputback "${@:2}"
+}
+# The preset in force of the record <c> ({id, version, set}, its preset.set) on the first line, then each rule of that
+# set a putback of <rule>s leaves as it is (none named: none), one a line. Exit 1, saying so, with no preset in force.
+presetputbackof() { # <control record> [<rule>]...
+  local p
+  p=$(jq -ce '.preset | objects | select((.set | type) == "object") | {id, version, set}' <<<"$1") \
+    || { echo "conveyor: no preset in force to put back; nothing changed" >&2; return 1; }
+  printf '%s\n' "$p"
+  [ $# -le 1 ] || jq -r --args "$PRESETJQ"'.set | pflat[] | .key | select(IN($ARGS.positional[]) | not)' "${@:2}" <<<"$p"
 }
 # Under the lock: put back each rule named (none named: every rule) of the set the preset in force applied (the
 # record's preset.set), not of a newer version: that is an apply of the new version, which the owner chooses.
 presetputbacksh() { # [<rule>]...
-  local c p sk=()
+  local c x sk=()
   c=$(ctl) || return 1
-  p=$(jq -ce '.preset | objects | select((.set | type) == "object") | {id, version, set}' <<<"$c") \
-    || { echo "conveyor: no preset in force to put back; nothing changed" >&2; return 1; }
-  mapfile -t sk < <(jq -r --args "$PRESETJQ"'.set | pflat[] | .key | select(IN($ARGS.positional[]) | not)' "$@" <<<"$p")
-  [ $# -gt 0 ] || sk=()
-  presetapply_ "$p" putback "${sk[@]}"
+  x=$(presetputbackof "$c" "$@") || return 1
+  mapfile -t sk < <(sed 1d <<<"$x")
+  presetapply_ "${x%%$'\n'*}" putback "${sk[@]}"
 }
 # When <entries> ([{path, after}]) write the cap or the lanes and the record <c> with them written would have more
 # lanes than its cap (CAP0 when that is null): the words that say so; else nothing. An apply, a putback and an undo

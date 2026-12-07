@@ -680,9 +680,12 @@ prompt "Reply with the one word OK.", 60 seconds at most) and writes nothing whe
 "Variant unavailable" prints "<model> has no effort <effort> on OpenCode. Pick another effort, or Default effort.", and
 "Invalid model reference" prints "OpenCode has no model <name>. A model is <provider>/<model>, as `opencode models`
 lists it." Any other end of the run (a timeout, no sign-in) saves the seat. A listed model with no effort runs nothing.
-`conveyor.sh preset apply <id>` checks each OpenCode builder, fix or test-fix seat that it changes in the same way, all
-at once. A seat with no CLI and a model that `models.allowed.opencode` lists is an OpenCode seat. When OpenCode refuses
-one, it prints the same text and changes no rule.
+`conveyor.sh preset apply <id>` and `preset putback` check each OpenCode builder, fix or test-fix seat that they change
+in the same way, all at once. A seat with no CLI and a model that `models.allowed.opencode` lists is an OpenCode seat.
+When OpenCode refuses one, it prints the same text and changes no rule. An apply with no `--version` writes the version
+that it checked: when a new version is saved during the check, the apply is refused and you preview the preset again.
+When a rule or the preset in force changes during the check (a reset, an undo) so that the apply or the putback would
+write an OpenCode seat it did not check, it is refused and changes no rule: run it again.
 
 Each session runs `opencode run --standalone --archived --model <provider>/<model>[#<effort>] --format json --auto` in the card's
 worktree (`--standalone`, so it does not use the shared `opencode service`), under the build timeout, with the same prompt (the brief and the card rules) on stdin as a Claude session. `--auto` approves

@@ -17,9 +17,9 @@ case $a in
   show) [ $# = 1 ] || presetusage; presetget "$1" ;;
   diff) [ $# = 1 ] || presetusage; presetread diff "$1" ;;
   # An OpenCode seat it sets is checked by one OpenCode run (the runs at once, up to 70 s) before the lock (presetoc()).
-  apply) [ $# -ge 1 ] || presetusage; presetoc "$@" || exit $?; locked presetapply "$@" ;;
+  apply) [ $# -ge 1 ] || presetusage; presetapplyrun "$@" ;;
   undo) [ $# = 0 ] || [ $# = 2 ] || presetusage; locked presetundo "$@" ;;
-  putback) locked presetputback "$@" ;;
+  putback) presetputbackrun "$@" ;;
   save) [ $# -ge 1 ] || presetusage; presetsave "$@" ;;
   export) [ $# -le 1 ] || presetusage; presetexport "$@" ;;
   import) [ $# -ge 1 ] || presetusage; presetimport "$@" ;;
