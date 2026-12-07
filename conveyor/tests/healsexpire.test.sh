@@ -372,7 +372,9 @@ t_healsexpiresnap() {
 # records or the ended list), so the Board's harm tile counts open moves alone. Bug it catches: the marks had no ended,
 # and the tile counted 70 moves up when 64 of their cards had landed or closed. h-1's #100201 landed (true); h-2's
 # #100202 is only picked and h-3 filed none (false); h-4's card of no GitHub issue t-1 closed, and the list entry h-5's
-# #100203 closed in the ended list (true); h-6's mark is no move up (no ended).
+# #100203 closed in the ended list (true); h-6's mark is no move up (no ended). Issue #3052: through snapshot --fresh,
+# each mark has its card's state too: landed, in flight (h-2's card is picked with no worktree line yet: the belt lists
+# it, inFlight does not), no record, closed. Bug it catches: a picked card read no record until its worktree was ready.
 t_healssnapharmended() {
   local got
   setup '[]'; mkdir -p "$ST/archive" "$ST/testactions"
@@ -391,8 +393,8 @@ t_healssnapharmended() {
   jq -cn '{cards: [{id: "t-1", card: "ct1", time: "2026-11-13T00:00:00Z"}]}' > "$ST/testactions/cards.json"
   loop snapshot --fresh > "$T/$CASE/snap" 2> "$T/$CASE/snap.err"; RC=$?
   jq -c .selfheals "$T/$CASE/snap" > "$T/$CASE/run.out" 2>&1 || RC=1
-  got=$(jq -c '[.dropped[] | [.id, .dropped.ended]], [.entries[] | [.id, .expired.ended]]' "$T/$CASE/run.out" 2>&1) || got=$(head -c 2000 "$T/$CASE/run.out")
-  [ "$RC" = 0 ] && [ "$got" = $'[["h-4",true],["h-3",false],["h-2",false],["h-1",true],["h-6",null]]\n[["h-5",true]]' ] \
+  got=$(jq -c '[.dropped[] | [.id, .dropped.ended, .dropped.state]], [.entries[] | [.id, .expired.ended, .expired.state]]' "$T/$CASE/run.out" 2>&1) || got=$(head -c 2000 "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ "$got" = $'[["h-4",true,"closed"],["h-3",false,"no record"],["h-2",false,"in flight"],["h-1",true,"landed"],["h-6",null,null]]\n[["h-5",true,"closed"]]' ] \
     || fail "the snapshot's selfheals of harm marks filed #100201 (landed), #100202 (picked), none, t-1 (its card ct1 closed), #100203 (closed in the ended list) and an expired mark gave (exit $RC): $got"
 }
 

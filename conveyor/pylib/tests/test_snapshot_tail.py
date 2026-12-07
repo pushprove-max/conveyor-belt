@@ -276,16 +276,17 @@ class Heals(unittest.TestCase):
         # The value the bash healssnap() (lib/snapshot.sh) gave: the newest first, each with its file, line, tests and heal.
         none = {"file": None, "line": None, "tests": [], "heal": None}
         self.assertEqual(got, {
-            "entries": [{**es[7], "expired": {**es[7]["expired"], "ended": False}, **none}, {**es[6], **none}, {**es[5], **none},
+            "entries": [{**es[7], "expired": {**es[7]["expired"], "ended": False, "state": "no record"}, **none}, {**es[6], **none}, {**es[5], **none},
                         {**es[4], **none, "file": "hooks/x.ts"}, {**es[2], **none, "file": "src/b.py", "line": 9},
                         {**es[1], "heal": "again", "file": "src/c.py", "line": None, "tests": []},
                         {**es[0], "file": "src/a.py", "line": 12, "tests": ["tests/test_a.py"]}],
             "areas": [{"area": None, "count": 4}, {"area": "area:core", "count": 2}, {"area": "area:docs", "count": 1}],
             "docs": {"entries": [{"time": "b", "area": "d", "why": "fix the guide later", "heal": "wait"}, {"time": "a", "area": "d", "heal": None}],
                      "areas": [{"area": "d", "count": 2}]},
-            "dropped": [{"dropped": {"time": "f", "why": "harm", "filed": 100203, "ended": True}}, {"dropped": {"time": "e", "why": "harm", "ended": False}},
-                        {"dropped": {"time": "d", "why": "harm", "filed": "t-1", "ended": True}},
-                        {"dropped": {"time": "c", "why": "harm", "filed": 100201, "ended": True}}, {"dropped": {"time": "b"}}, {"dropped": {"time": "a"}}, {}],
+            "dropped": [{"dropped": {"time": "f", "why": "harm", "filed": 100203, "ended": True, "state": "closed"}},
+                        {"dropped": {"time": "e", "why": "harm", "ended": False, "state": "no record"}},
+                        {"dropped": {"time": "d", "why": "harm", "filed": "t-1", "ended": True, "state": "closed"}},
+                        {"dropped": {"time": "c", "why": "harm", "filed": 100201, "ended": True, "state": "landed"}},{"dropped": {"time": "b"}}, {"dropped": {"time": "a"}}, {}],
             "sorted": {"time": "t", "ended": "e", "items": 2, "moved": 1, "failed": "why"}, "check": None, "fix": None,
             "fixable": {"ids": [], "estimate": 0.10}})
 
@@ -384,7 +385,29 @@ class Heals(unittest.TestCase):
             write(os.path.join(st, "ended"), ended)
             es = [{"dropped": {"time": "a", "why": "harm", "filed": i}} for i in ("t-1", "t-9", "t-8", "t-6")] + [{"expired": {"time": "a", "why": "harm", "filed": "t-7"}}]
             got = heals.healsended(F(st), es, recs, ended)
-        self.assertEqual(got, {"t-1": True, "t-9": True}, "the value the bash healsended() (lib/snapshot.sh) gave")
+        self.assertEqual(got, {"t-1": "closed", "t-9": "landed", "t-8": "no record", "t-6": "no record", "t-7": "no record"},
+                         "the ones the bash healsended() (lib/snapshot.sh) gave as ended, landed or closed; no snapshot rows: no record")
+
+    def test_harm_state(self):
+        """Issue #3052: healsended() gives each harm mark's card one of six states, so the Board's Moved up to harm
+        rows can say which did not land and offer Queue again. Bug caught: it said only ended or not, so a card that
+        blocked read as one in flight. Issues: #100301 landed, #100302 closed, #100303 on the belt (inFlight),
+        #100304 in the queue's order, #100305 blocked (needsYou), #100306 none of these. Entries of no GitHub issue:
+        t-3's picked card on the belt, t-4 in the queue's cards, t-5's picked card waiting for a yes (needsYou), t-6
+        none; a row of another issue or card, or of issue 0, names none of them."""
+        with tempfile.TemporaryDirectory() as st:
+            line = lambda c, n, s, **k: json.dumps({"card": c, "issue": n, "step": s, **k})
+            recs = [line("c1", 100301, "picked"), line("c1", 100301, "landed"), line("c2", 100302, "picked"), line("c2", 100302, "closed"),
+                    line("c3", 100303, "picked"), line("c5", 100305, "blocked"), line("ct3", None, "picked", entry="t-3"),
+                    line("ct5", None, "picked", entry="t-5")]
+            snap = {"inFlight": [{"card": "c3", "issue": 100303}, {"card": "ct3", "issue": None}, {"card": "c0", "issue": 0}],
+                    "needsYou": {"blocked": [{"card": "c5", "issue": 100305}, {"card": "c9", "issue": 100399}], "waiting": [{"card": "ct5", "issue": None}]},
+                    "queue": {"order": [{"issue": 100304}], "holding": None, "cards": [{"card": "t-4"}, {"card": "t-9"}]}}
+            ids = [100301, 100302, 100303, 100304, 100305, 100306, "t-3", "t-4", "t-5", "t-6"]
+            es = [{"dropped": {"time": "a", "why": "harm", "filed": i}} for i in ids]
+            got = heals.healsended(F(st), es, recs, "", snap)
+        self.assertEqual(got, {"100301": "landed", "100302": "closed", "100303": "in flight", "100304": "queued", "100305": "blocked",
+                               "100306": "no record", "t-3": "in flight", "t-4": "queued", "t-5": "blocked", "t-6": "no record"})
 
     def test_map_read(self):
         """Bug caught: the test map a batch reads is taken otherwise than mapread(): lines of areas give each source
