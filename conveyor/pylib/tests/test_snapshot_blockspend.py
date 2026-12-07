@@ -158,9 +158,10 @@ WANT = ('{"blockedSpend":{"owner-shut":{"blocked":' + ZERO + ',"retried":{"cards
         '"other":{"cards":1,"landed":0,"blocked":0,"usd":2}}}')
 # The history values are the bash snapshot's plus the one declinedRest entry's "review":null (declined.py: the time
 # of the review a declined finding came from; none here), 14 bytes. Each landed card's track has "lastReview":null
-# and "back":null, as jq/track.jq gives them.
-HISTSUM = "2376471883-30556"
-HISTSHA, HISTSIZE = "b410f1abfe2da67b3d201eaf0ce3e26336be8f57b9b0cc20d9d90d087e72ccda", 31908
+# and "back":null, as jq/track.jq gives them, and its Build step model, effort, usd and cli (a journal line from
+# before cli was written: cli null), as jq/track.jq gives them on each step that ran a model.
+HISTSUM = "3937021751-30808"
+HISTSHA, HISTSIZE = "5e547c139b885e90465cc6ba3be762123a49ad9f84e15f152bbc59abdb5fa6b8", 32160
 
 
 class Same(unittest.TestCase):
