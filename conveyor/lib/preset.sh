@@ -318,6 +318,28 @@ presetapplysh() { # <id> [--version <n>] [--skip <rule>]...
     || { echo "conveyor: preset $(jq -r '"\(.id) is at version \(.version)"' <<<"$p") now, not the version $v that was previewed: preview it again; nothing changed" >&2; return 2; }
   presetapply_ "$p" apply "${sk[@]}"
 }
+# Before the lock (commands/preset.sh): each OpenCode builder, fix or test-fix seat that apply <id> would write (a
+# change of its diff it keeps none of, not skipped) checked as `control model|fix|test-fix opencode <model> [effort]`
+# checks it (occheck(), lib/control.sh): a model or an effort OpenCode refuses ends the apply, exit 2, nothing
+# written. A seat is OpenCode as the engine reads it (fixseat(), FIXSEAT of lib/control.sh): its cli, or, with none, a
+# model the pack allows on OpenCode. The checks run at once (each up to 70 s), so three seats take no longer than one
+# and end within the Board's deadline. A preset that is not there is left to the apply, which says why.
+presetoc() { # <id> [--version <n>] [--skip <rule>]...
+  local d id=$1 sk=() m e oc a p ps=() rc=0 r
+  shift
+  while [ $# -ge 2 ]; do [ "$1" != --skip ] || sk+=("$2"); shift 2; done
+  d=$(presetread diff "$id" 2>/dev/null) || return 0
+  modelsallowed a 2>/dev/null || a=null
+  oc=$(hostclis 2>/dev/null | jq -c '.opencode' 2>/dev/null)
+  while IFS=$'\t' read -r m e; do
+    occheck "$oc" "$m" ${e:+"$e"} & ps+=("$!")
+  done < <(jq -r --argjson d "$d" --args "$SEATNOW$FIXSEAT"'. as $a | [$d.changes[] | select(.kept == null and (.key | IN("model", "fix", "testFix"))
+    and (.key | IN($ARGS.positional[]) | not) and (.after | type) == "object")
+    | {(.key): .after} as $c | .key as $k | $a | fixseat($c; $k; null) | objects | select(.agent == "opencode") | [.model, .effort]] | unique[] | @tsv' \
+    "${sk[@]}" <<<"${a:-null}")
+  for p in "${ps[@]}"; do wait "$p" || { r=$?; [ "$rc" = 2 ] || rc=$r; }; done
+  return "$rc"
+}
 # Under the lock: put back each rule named (none named: every rule) of the set the preset in force applied (the
 # record's preset.set), not of a newer version: that is an apply of the new version, which the owner chooses.
 presetputbacksh() { # [<rule>]...
