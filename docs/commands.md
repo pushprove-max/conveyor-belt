@@ -307,7 +307,10 @@ The loop:
 - `perf --json` prints the machine's load now, its readings and the processes that use it most, as one JSON object.
   `perf --sample` adds one line of the same readings to `perf.jsonl` in the state folder: run it once a minute to keep
   a history. `perf --range <5m|1h|24h|7d> --json` adds the readings of that range to the object (`conveyor/README.md`,
-  Why the machine is busy).
+  Why the machine is busy). It also adds `fixRoundsBySession`, the fix rounds by session: for each `fixSession`
+  value of the review and test fixes in the range (`resume`, `fresh` or `lost`), the count of rounds (`rounds`), the
+  median cost in dollars (`usdP50`) and the median seconds with the model (`aiSecP50`). The key is not there when no
+  fix in the range names its session.
 - `tuning --json` reads the settings of this machine that slow down tools, hooks and tests, and prints them as JSON.
   It only reads: it changes no setting and makes no model call. Each item says what it found, what the change gives,
   its risk, its badges (`needs sudo`, `reboot`, `security`, `battery`) and the steps that make the change. A trade-off,
@@ -904,6 +907,9 @@ GitHub and releases:
 - `control suite-mode serial` or `control suite-mode parallel` sets how the release suite runs its test files when a
   run names no mode. The default is `serial`. A `--serial` or `--parallel` flag on one run wins for that run.
   `full-test` runs its suite in this mode too.
+- `control fix-session resume` or `control fix-session fresh` sets where a review fix or a test fix runs: in the
+  card's build session (`resume`, the default) or in a new session with the same prompt (`fresh`)
+  ([The control record](configuration.md#the-control-record)).
 - `control suite-machine local` runs the release suite on this machine, the default.
   `control suite-machine ssh <user@host> [--dir <folder>]` runs it on a Linux box over ssh.
   `control suite-machine devbox [--size <size>]` runs it on a Namespace Devbox that each run leases and gives back

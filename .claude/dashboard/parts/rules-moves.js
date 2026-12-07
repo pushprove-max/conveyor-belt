@@ -88,6 +88,7 @@
     guard: (a) => (a[0] === 'off' ? 'pause at: off' : `pause at ${a[0]}%`),
     atonce: (a) => `parallel suite: ${a[0]} test file${a[0] === '1' ? '' : 's'} at once`,
     'suite-mode': (a) => `release suite ${a[0] === 'parallel' ? 'in parallel' : 'one by one'}`,
+    'fix-session': (a) => (a[0] === 'fresh' ? 'fixes start a new session' : 'fixes resume the build session'),
     'suite-machine': (a) => `release suite on ${a[0] === 'ssh' ? `${a[1]} over ssh` : a[0] === 'devbox' ? 'a Namespace Devbox' : 'this machine'}`,
     model: seatWords,
     reviewer: seatWords,
@@ -142,6 +143,7 @@
     guard: limitGuess,
     atonce: (r, action, a) => { r.suiteAtOnce = Number(a[0]); return [r, action]; },
     'suite-mode': (r, action, a) => { r.suiteMode = a[0]; return [r, action]; },
+    'fix-session': (r, action, a) => { r.fixSession = a[0]; return [r, action]; },
     'suite-machine': (r, action, a) => {
       const was = r.suiteMachine && typeof r.suiteMachine === 'object' ? r.suiteMachine : {};
       // An Undo of a devbox change sends the set-up time it had (--setup-at): the row drawn before the answer keeps it.
@@ -315,7 +317,7 @@
   const R = (...ks) => ks.map((k) => `rules.${k}`);
   const ROWKEYS = {
     build: R('P0', 'P1', 'P2', 'P3', 'followups'), never: R('never'), cap: ['cap'], lanes: [], guard: ['guard'],
-    atonce: ['suiteAtOnce'], 'suite-mode': ['suiteMode'], suite: ['suiteMachine'], failfast: R('failfast'), teststep: R('teststep'),
+    atonce: ['suiteAtOnce'], 'suite-mode': ['suiteMode'], 'fix-session': ['fixSession'], suite: ['suiteMachine'], failfast: R('failfast'), teststep: R('teststep'),
     teststeponly: R('teststeponly'), testskip: R('testskip'), mutation: R('mutwhen', 'mutmin'), cores: [], builder: ['model'], reviewer: ['reviewer'],
     judge: ['judge', 'judgeOn', 'judgeRare'], 'judge-always': ['judgeAlways'], account: ['account'],
     'review-account': ['reviewAccount'], serena: R('serena'), start: ['start'], 'start-collaborator': ['startCollaborator'], 'start-outside': [], 'dep-guard': ['depGuard'],

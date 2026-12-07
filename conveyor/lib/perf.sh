@@ -412,13 +412,33 @@ perf_series() { # <since> <now> <step> <streams> < card records
       | select(.ai != {} or .pipeline != {})]}'
 }
 
+# The fix rounds by session, of the card records on stdin from <since> (a UTC time, as the records write it) on: each
+# review fix and test fix line (step fix) that names the session it ran in, fixSession (session1(), lib/session.sh:
+# resume, fresh, or lost when a resume was wanted and no session was found), as one JSON object {<that value>: {rounds,
+# usdP50, aiSecP50}}: the count of rounds, the median dollars of the priced ones at list price (the Board's pricer,
+# dashboard_limit.py cards, with the pack's prices, as stepswork() of lib/records.sh prices a step; null when none is
+# priced) and the median seconds with the model (a Claude line's apiSec, else its seconds, as perf_pipe's aiWait).
+# Prints nothing when the range has no such line.
+perf_fixrounds() { # <since> < card records
+  local l pp p
+  l=$(jq -cRn --arg since "$1" '[inputs | fromjson? | objects | select(.step == "fix" and (.time | type) == "string" and .time >= $since
+    and (.fixSession | IN("resume", "fresh", "lost")))]') || return 1
+  [ "$l" != '[]' ] || return 0
+  packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
+  p=$(jq -c --argjson p "$pp" '{cards: map({steps: [.]}), prices: $p}' <<<"$l" | python3 "$CODE/../.claude/scripts/dashboard_limit.py" cards 2>/dev/null \
+    | jq -ce '[.cards[] | .steps[0] + {usd}] | select(length > 0)' 2>/dev/null) || p=$l # a pricer that fails leaves each round unpriced
+  jq -c "$PERF_DEFS"'
+    def aisec: ((.stats | objects | .apiSec | numbers) // null) as $a | if perfcli == "claude" and $a != null then $a else (.sec | numbers) // null end;
+    group_by(.fixSession) | map({key: .[0].fixSession, value: {rounds: length, usdP50: ([.[].usd | numbers] | med | if . == null then null else . * 100 | round / 100 end),
+      aiSecP50: ([.[] | aisec | numbers] | med | if . == null then null else r1 end)}}) | from_entries' <<<"$p"
+}
 # conveyor.sh perf --range <range> --json: perf_json's object, with range, since (the UTC time the range starts at),
-# ai (perf_ai), pipeline (perf_pipe), trend (perf_trend of the ring <ring>) and series (perf_series, in the trend's
-# steps), each of the time from since to now. The
+# ai (perf_ai), pipeline (perf_pipe), trend (perf_trend of the ring <ring>), series (perf_series, in the trend's
+# steps) and fixRoundsBySession (perf_fixrounds, left out when the range has no fix round that names its session), each of the time from since to now. The
 # card records are recs()', the sample the loop's newest (stdb ask samples) when it is of the range, and the test slots
 # the pool's (slot_pool and slot_used, lib/slots.sh), null when it cannot be read.
 perf_rangejson() { # <range> <ring>
-  local rs now since iso h d smp slots hook ai pipe tr ser
+  local rs now since iso h d smp slots hook ai pipe tr ser fx
   rs=$(perf_range "$1") || return 2
   now=$EPOCHSECONDS; since=$((now - ${rs% *})); iso=$(jq -rn --argjson s "$since" '$s | todate') || return 1
   h=$(perf_json) && d=$(mktemp -d) || return 1
@@ -428,10 +448,10 @@ perf_rangejson() { # <range> <ring>
   slots=$(slot_pool > /dev/null 2>&1 && printf '{"active":%d,"max":%d}' "$(slot_used)" "$SLOT_N") || slots=null
   hook=$(perf_hookms "$since" "$now") && ai=$(perf_ai "$iso" "$d/streams" < "$d/recs") \
     && pipe=$(perf_pipe "$iso" "${smp:-null}" "$slots" "${hook:-null}" < "$d/recs") && tr=$(perf_trend "$2" "$since" "$now" "${rs#* }") \
-    && ser=$(perf_series "$since" "$now" "${rs#* }" "$d/streams" < "$d/recs") \
+    && ser=$(perf_series "$since" "$now" "${rs#* }" "$d/streams" < "$d/recs") && fx=$(perf_fixrounds "$iso" < "$d/recs") \
     || { rm -rf "$d"; echo "conveyor: perf: the readings of the range $1 could not be made" >&2; return 1; }
   rm -rf "$d"
   # perf_json's object (its top can be over Linux's 128 KiB limit of one argument) goes to jq on stdin.
-  jq -c --arg r "$1" --arg s "$iso" --argjson ai "$ai" --argjson p "$pipe" --argjson t "$tr" --argjson se "$ser" \
-    '. + {range: $r, since: $s, ai: $ai, pipeline: $p, trend: $t, series: $se}' <<<"$h"
+  jq -c --arg r "$1" --arg s "$iso" --argjson ai "$ai" --argjson p "$pipe" --argjson t "$tr" --argjson se "$ser" --argjson fx "${fx:-null}" \
+    '. + {range: $r, since: $s, ai: $ai, pipeline: $p, trend: $t, series: $se} + (if $fx == null then {} else {fixRoundsBySession: $fx} end)' <<<"$h"
 }

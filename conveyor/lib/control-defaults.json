@@ -84,6 +84,7 @@
   "testsFrom": null,
   "suiteAtOnce": 2,
   "suiteMode": "serial",
+  "fixSession": "resume",
   "suiteMachine": {"kind": "local"},
   "preset": null
 }

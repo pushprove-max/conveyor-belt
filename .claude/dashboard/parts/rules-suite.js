@@ -499,7 +499,19 @@
   // sets none.
   const fromLine = (known, shown, from) => (!known ? S.ctx.h('span', 'board-from', 'needs a newer Conveyor')
     : REVIEW_FROM[from] ? S.ctx.h('span', 'board-from', `${shown}: ${REVIEW_FROM[from]}`) : null);
-  function rulesReviews(el, r) {
+  // Fix session: the record's fixSession (`control fix-session resume|fresh`, session1() in lib/session.sh). Resume, the
+  // default, has a review fix or a test fix resume the card's warm session; Fresh starts each one in a new session. A
+  // record without it (an older engine) is drawn disabled, so the setup does not ask it. Undo sends the value it had.
+  function rulesFixSession(el, c) {
+    const known = !!c && (c.fixSession === 'resume' || c.fixSession === 'fresh'), now = known ? c.fixSession : 'resume', name = 'Fix session';
+    const to = (v) => () => { if (known && now !== v) send('fix-session', [v], null, ['fix-session', [now]]); };
+    const res = choice('Resume', 'fix-session-resume', `${name}: resume`, now === 'resume', to('resume'));
+    const fresh = choice('Fresh', 'fix-session-fresh', `${name}: fresh`, now === 'fresh', to('fresh'));
+    res.disabled = fresh.disabled = !known;
+    el.append(row('fix-session', name, 'A review fix or a test fix resumes the card\'s build session, or starts a new session with the same prompt.',
+      seg(name, res, fresh), known ? null : S.ctx.h('span', 'board-from', 'needs a newer Conveyor')));
+  }
+  function rulesReviews(el, r, c) {
     const h = S.ctx.h, v = reviewsNow(r, S.d.packReviews), stopName = ROWCOPY.minorstop[0], known = Object.prototype.hasOwnProperty.call(S.d, 'packReviews');
     el.append(reviewsCount('reviewsmax', v.max, v.from.max, known));
     el.append(reviewsCount('reviewsmin', v.min, v.from.min, known, h('span', 'board-from', `It can be no more than Most reviews per card, ${v.max}.`)));
@@ -510,6 +522,7 @@
     const all = reviewStopChips(S.d.reviewStops, v.max), chips = h('span', 'rules-list');
     if (all) chips.append(...all.map(([words, tone]) => S.ctx.chip(words, tone)));
     el.append(row('reviewstops', ...ROWCOPY.reviewstops, all ? chips : h('span', 'board-from', 'needs a newer Conveyor')));
+    rulesFixSession(el, c);
   }
   window.DASH_APP.part('rules-suite', function (shared) {
     ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg } = shared);

@@ -149,7 +149,7 @@ MAX_CONTROL_BODY = 8192
 CONTROL_KEYS = {'action', 'args', 'repo'}
 # The Setup box's rules (the Rules tab's rows, ROWKEYS in parts/rules-moves.js) that are one action of the same name.
 SETUP_SAME = frozenset({'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'reviewer', 'judge', 'account', 'review-account',
-                        'dep-guard', 'land-as', 'pr-merge', 'push-check'})
+                        'dep-guard', 'land-as', 'pr-merge', 'push-check', 'fix-session'})
 # The named rules of `control rules <name>=<value>` (lib/control.sh), each its own row; any other name is an area of
 # the row Never build.
 SETUP_NAMED = frozenset({'push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'pushbatch', 'flakyheld',

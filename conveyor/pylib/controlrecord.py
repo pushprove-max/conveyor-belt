@@ -192,6 +192,7 @@ class ControlRecord(Shape):
     testsFrom: str | None = ABSENT
     suiteAtOnce: float = ABSENT
     suiteMode: Literal["serial", "parallel"] = ABSENT
+    fixSession: Literal["resume", "fresh"] = ABSENT
     suiteMachine: LocalMachine | DevboxMachine | SshMachine = ABSENT
     preset: Preset | None = ABSENT
     # The keys of a newer engine's record that this schema does not know, as they were.

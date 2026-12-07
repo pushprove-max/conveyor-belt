@@ -95,7 +95,7 @@
     ['judgeOn', 'Judge', 'A judge reads each review finding.', 'models', ON], ['judgeRare', 'May decline as a rare case', 'The levels at which the judge may decline a finding.', 'models', 'levels'], ['judgeAlways', 'Findings the Judge always accepts','The finding kinds the judge always accepts.', 'models', 'kinds'],
     ['testissues', 'Tests page actions file an issue', 'A Tests page action files a GitHub issue for its card.', 'automation', ON], ['foremanissues', 'Foreman orders file an issue', 'A Foreman order files a GitHub issue for its card.', 'automation', ON],
     ['followupissues', 'Review follow-ups file an issue', 'A review follow-up files a GitHub issue for its card.', 'automation', ON], ['releaseissues', 'Release fix cards file an issue', 'A release fix card files a GitHub issue for its card.', 'automation', ON],
-    ['splitissues', 'Split parts file an issue', 'A split part files a GitHub issue for its card.', 'automation', ON], ['reviewsmax', null, null, 'models', { step: [1, 50], from: 3, off: PACK }], ['reviewsmin', null, null, 'models', { step: [1, 50], from: 1, off: PACK }], ['minorstop', null, null, 'models', [[true, 'On'], [false, 'Off'], [null, PACK]]],
+    ['splitissues', 'Split parts file an issue', 'A split part files a GitHub issue for its card.', 'automation', ON], ['reviewsmax', null, null, 'models', { step: [1, 50], from: 3, off: PACK }], ['reviewsmin', null, null, 'models', { step: [1, 50], from: 1, off: PACK }], ['minorstop', null, null, 'models', [[true, 'On'], [false, 'Off'], [null, PACK]]], ['fixSession', 'Fix session', "A review fix or a test fix resumes the card's build session, or starts a new session with the same prompt.", 'models', [['resume', 'Resume'], ['fresh', 'Fresh']]],
   ];
   const RULE = new Map(RULES.map((x) => [x[0], x]));
   // The Rules panel's rows (their data-rule) and the preset rules each shows.
@@ -107,7 +107,7 @@
     testissues: ['testissues'], foremanissues: ['foremanissues'], followupissues: ['followupissues'], releaseissues: ['releaseissues'], splitissues: ['splitissues'],
     lanes: ['lanes', 'laneLend'], suite: ['suiteMachine'], mutation: ['mutwhen', 'mutmin'], never: ['never'], followupdepth: ['followupdepth'],
     'start-collaborator': ['startCollaborator'], flakyheld: ['flakyheld'], account: ['account'], 'review-account': ['reviewAccount'], serena: ['serena'],
-    dayusd: ['dayusd'], docsweeps: ['docsweeps'], harmbatch: ['harmbatch'], reviewsmax: ['reviewsmax'], reviewsmin: ['reviewsmin'], minorstop: ['minorstop'] };
+    dayusd: ['dayusd'], docsweeps: ['docsweeps'], harmbatch: ['harmbatch'], reviewsmax: ['reviewsmax'], reviewsmin: ['reviewsmin'], minorstop: ['minorstop'], 'fix-session': ['fixSession'] };
   // The preset rule k in the editor's groups (SETS): its row (rowOf); its group (groupOf), the one whose parts hold that
   // row, or for a rule no row shows (the Tests and fix seats, Blocked cards in a row) its own in RULES, where it takes
   // the Builder's row (a seat: SEATS, FIXSEATS) or the first row of its group's first part; and placeOf, [the part's heading (partOf, of that row), the row's place in SETS].

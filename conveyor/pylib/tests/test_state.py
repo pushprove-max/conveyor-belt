@@ -70,7 +70,7 @@ GOOD = [
          slices=[{"files": ["a"]}], handed=[{"n": 1, "files": ["a"], "to": [2]}]),
     line("start", of="land", waitFor="turn", reloadSec=1.25),
     line("build", willcheckLockSec=1.25, willcheckSec=2.5),
-    line("fix", willcheckSec=1),
+    line("fix", willcheckSec=1, fixSession="fresh"),
     line("start", of="test", before="review"),
     line("test", "fail", reused=False, brokeMain="c0", skipped="owner", checks=True, ended="failed", before="review",
          refused="refused full run: x", wait=1, slotWait=None, run=2, slotsFree=0, carried=[], partial=[], ran=["a"],
@@ -206,7 +206,7 @@ TAKEN = {f"{s} {f}" for s, fs in {
     "blocked": "-class -retriedAt -retriedWhy -speedcheck -waitsOn",
     "build": "-mutationResumes -willcheckLockSec -willcheckSec -wontfix",
     "filed": "-followups -outside",
-    "fix": "-willcheckSec",
+    "fix": "-fixSession -willcheckSec",
     "grown": "-grown.after -grown.answer -grown.cards -grown.core -grown.filed -grown.slices -grown.withdrawn",
     "landed": "-diff -rollout -testedits -waitSec",
     "lint": "-lint.gate",
@@ -233,13 +233,13 @@ ONECLI = (" -tokens.claude", " -tokens.codex")
 # The schema fields the check refuses as null or as false on a picked line, as check.jq did; it takes each other one so.
 NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust",
            "scope", "portDiff", "caseTotal", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits",
-           "dependsOn", "offService", "filing", "zeroTests"}
+           "dependsOn", "offService", "filing", "zeroTests", "fixSession"}
 FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "pingedAt",
             "sameClass", "trust", "scope", "portDiff", "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "caseTotal", "testFile",
             "noIssue", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "brokeMain", "class", "waitsOn", "port", "misses",
             "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix",
-            "dependsOn", "offService", "excerpt", "fitKind", "filing", "zeroTests"}
+            "dependsOn", "offService", "excerpt", "fitKind", "filing", "zeroTests", "fixSession"}
 
 
 class Folder(unittest.TestCase):

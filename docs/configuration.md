@@ -1635,6 +1635,15 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
 - Merge PR: `button`, `release` or `idle` (`conveyor.sh control pr-merge button|release|idle`, or Merge PR on the
   Rules tab; [Merge PR](#merge-pr)),
 - the test run before a push (`conveyor.sh control push-check on|off`), when you set it over the pack's `push.check`,
+- `fixSession`: where a review fix or a test fix runs. With `resume`, the default, the fix resumes the card's build
+  session while its prompt cache is warm. With `fresh`, each such fix starts a new session with the same prompt, as
+  it does when no session can be resumed. The fixes of the checks that run before a card lands (docs, lint, project
+  checks and the others) and the Mutation checks resume the build session with either value. With `fresh`, the one
+  fix round of a review's `harm` P2 findings does not run, as when the session goes cold: Conveyor files those
+  findings ([Cards](cards.md)).
+  `conveyor.sh control fix-session resume|fresh` sets it, as does Fix session on the Rules tab. Each fix line in the
+  card records shows the value it ran with as `fixSession`: `resume`, `fresh`, or `lost` when no session was there to
+  resume. `conveyor.sh perf --range <range> --json` compares the values ([Commands](commands.md)),
 - `rules.flakyheld`: whether a flaky-test issue that Conveyor files or opens again for test files that failed in a
   push's pre-push hook is held. It is off at first, so the loop can pick that issue. A flaky-test issue that Conveyor
   files for a case that failed in runs from many sources is not held by this rule, but while new issues start held
@@ -1938,7 +1947,8 @@ before a push, the combined test run, the builder, reviewer, judge and Tests sea
 priorities and follow-ups, where new issues start, the dependency guard, Split large issues, Pick settings, the dollar
 limits, Self-heals expiry, push, Land as, Merge PR, lint, visible changes and the five rules of Cards with no GitHub
 issue. It can also set the lanes (`lanes`) and whether they lend themselves (`laneLend`), the Card account and the
-Review account (`account`, `reviewAccount`), the fix and test fix seats (`fix`, `testFix`), where a collaborator's new
+Review account (`account`, `reviewAccount`), the fix and test fix seats (`fix`, `testFix`), Fix session
+(`fixSession`), where a collaborator's new
 issues start (`startCollaborator`), Release suite runs on (`suiteMachine`), and the rules `blockrun`, `dayusd`,
 `docsweeps`, `harmbatch`, `flakyheld`, `followupdepth`, `mutwhen`, `mutmin`, `never` (Never build), `serena`,
 `reviewsmax`, `reviewsmin` and `minorstop`. A preset saved from a project holds each of these at the project's value.

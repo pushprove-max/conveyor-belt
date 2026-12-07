@@ -124,6 +124,8 @@
   // onbDefault of a setting that is not one of the record's rules. role(key): a seat's default model, in words.
   function onbSettingDefault(k, at, role) {
     if (k === 'dep-guard') return ['On', [['dep-guard', ['on']]], at({ depGuard: true })];
+    // Fix session: resume, as control-defaults.json has it.
+    if (k === 'fix-session') return ['Resume', [['fix-session', ['resume']]], at({ fixSession: 'resume' })];
     // Land as and Test before a push: the pack's value, which a record with no setting takes. Each sends its default
     // (`land-as default`, `push-check default`), so the record names no setting and a later change to the pack's
     // push.landAs or push.check takes effect.
@@ -196,7 +198,8 @@
       return [['lanes', [JSON.stringify(list(src.lanes))]], ['lanes', ['lend', src.laneLend ? 'on' : 'off']]];
     }
     const top = { cap: 'cap', guard: 'guard', atonce: 'atonce', 'suite-mode': 'suite-mode', suite: 'suite-machine', builder: 'model',
-      reviewer: 'reviewer', account: 'account', 'review-account': 'review-account', start: 'start', 'push-check': 'push-check', 'dep-guard': 'dep-guard' };
+      reviewer: 'reviewer', account: 'account', 'review-account': 'review-account', start: 'start', 'push-check': 'push-check', 'dep-guard': 'dep-guard',
+      'fix-session': 'fix-session' };
     // undoOf gives the change that puts a record's value back: here, src's value. A seat that names no CLI (the
     // engine's seed, as control-defaults.json has it) is the default.
     const seat = (action) => undoOf(src, action, ['seat']) || [action, ['default']];

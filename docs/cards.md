@@ -791,15 +791,19 @@ A review after a fix gets the findings that the fix was told to fix and the find
 findings again only with a new, concrete reason.
 
 A Claude fix session for review findings or for failed tests continues the card's last Claude session
-(`claude --resume`) while that session is still in the prompt cache. An OpenCode fix session continues the card's last
+(`claude --resume`) while that session is still in the prompt cache. With the rule Fix session at `fresh`
+(`fixSession` in [the control record](configuration.md)), such a fix never continues a session, at any effort: it
+starts a new session with the whole brief. An OpenCode fix session continues the card's last
 OpenCode session in the same way (`opencode run --session`). This happens when the last session ended 280 seconds ago or less, ran on the same
 CLI, model and account as the fix, and had a context under 120,000 tokens. A fix round at a higher effort continues it too.
 A continued fix for review findings gets only its own part of the prompt: the section What the review will check, the
 earlier attempts at the issue, the fix instructions and the findings, not the card's brief again. It gets the whole brief, as a new session does, when the last
 session compacted its context at any time, when the card's brief changed since that session got it (new rules, or a new
 issue text for a main-red card), or when Conveyor cannot tell (OpenCode and `agy`). A continued fix for failed tests gets the same
-brief as a new session. Its line in the card's steps shows `resumedFix: true`.
-A fix session for a mechanical check continues the card's last session in the same way, on the builder's seat. These
+brief as a new session. Its line in the card's steps shows `resumedFix: true`. The line of each fix for review
+findings or failed tests shows `fixSession`: `resume`, `fresh`, or `lost` when no session was there to continue.
+A fix session for a mechanical check continues the card's last session in the same way, on the builder's seat, with
+either value of Fix session. These
 are the fixes for docs lines, the project's checks, lint, the persisted-contract check, a change with no linked test,
 a change split for its size, and missing commit trailers. Some of these checks run before the review, some in the
 Test step, and the trailer check runs before the card lands. When the card's brief is still in that session, the fix

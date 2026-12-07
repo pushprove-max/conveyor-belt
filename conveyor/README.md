@@ -1070,6 +1070,11 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   the length of a step. `points` has one entry for each step that has a reading, the oldest first: `t` (the start of
   the step), `ai` (the `ai` readings of the card records of that step and of the session outputs last written in
   it) and `pipeline` (`hookMs` and `slotWaitSec` of that step).
+- `fixRoundsBySession` compares the fix rounds of the range by the session they ran in. Its keys are the values of
+  the `fixSession` field of the review and test fix lines: `resume`, `fresh` (the rule `control fix-session fresh`),
+  and `lost` (a resume was wanted, and no session was found). Each has `rounds`, `usdP50` (the median cost at list
+  price; null when no round has a price) and `aiSecP50` (the median seconds with the model). The key is not there when
+  no fix line of the range has a `fixSession`.
 
 ## The test step
 

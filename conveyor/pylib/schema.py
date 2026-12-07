@@ -72,8 +72,7 @@ Mode = Literal["shadow", "on"]
 
 
 class Tokens(Shape):
-    # A session runs on one CLI, so its line has that CLI's count alone, or none (lib/agy.sh, lib/session.sh); the
-    # readers take a missing count as 0.
+    # A session runs on one CLI, so its line has that CLI's count alone, or none (lib/agy.sh, lib/session.sh); the readers take a missing count as 0.
     claude: float = ABSENT
     codex: float = ABSENT
 
@@ -631,6 +630,7 @@ class CardRecord(Shape):
     resumedFix: Annotated[bool, ALT] = ABSENT
     resumedEmpty: Annotated[bool, ALT] = ABSENT
     resumeLost: Annotated[bool, ALT] = ABSENT
+    fixSession: Literal["resume", "fresh", "lost"] = ABSENT  # a review or test fix's session (session1(), lib/session.sh)
     port: Literal[True] | None = ABSENT
     alsoUsed: Annotated[list[AlsoUsed], ALT] = ABSENT
     cacheFirst: Annotated[CacheFirst | dict[str, float], ALT, lambda v: sorted(v) in (["read", "write"], ["cached", "input"])] = ABSENT  # a Claude session's first request {read, write}; a Codex review's first turn {input, cached} (REVIEWREAD)

@@ -23,7 +23,7 @@
 PRESETS0=$CODE/lib/presets.json
 PRESETS=${HOST%/*}/presets.json
 PRESETVERSIONS=20 # the versions kept of one preset of yours, the one in force included
-PRESETTOP='["cap","lanes","laneLend","guard","suiteAtOnce","suiteMode","suiteMachine","pushCheck","model","reviewer","judge","tests","fix","testFix","judgeOn","judgeRare","judgeAlways","start","startCollaborator","depGuard","landAs","prMerge","account","reviewAccount"]'
+PRESETTOP='["cap","lanes","laneLend","guard","suiteAtOnce","suiteMode","suiteMachine","pushCheck","model","reviewer","judge","tests","fix","testFix","judgeOn","judgeRare","judgeAlways","start","startCollaborator","depGuard","landAs","prMerge","account","reviewAccount","fixSession"]'
 PRESETRULES='["P0","P1","P2","P3","followups","push","visible","lint","failfast","teststeponly","testskip","teststep","pushbatch","pushbatchwhen","pushbatchtests","split","pick","cardusd","issueusd","dayusd","healsdays","testissues","foremanissues","followupissues","releaseissues","splitissues","blockrun","followupdepth","docsweeps","harmbatch","flakyheld","mutwhen","mutmin","never","serena","reviewsmax","reviewsmin","minorstop"]'
 # pflat: a set as a list of {key, path, value}, one a rule; pset: such a list as a set again; pknown: whether this
 # version knows the rule; pseat: whether it is a seat (a CLI, a model, an effort); pmachine($c; $tag): the entry with
