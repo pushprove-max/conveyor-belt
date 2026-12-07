@@ -1974,7 +1974,7 @@ on the belt as "pushing" until Conveyor pushes it.
 **Push landed** and **Run full test suite** are in Push and tests, on the Overview tab, which shows "N landed, not pushed".
 On the Control Tower v2 page, with every project shown, **Push & Checks** shows these controls for each
 project that has something to push or check: landed cards not pushed, a push under way, a full test run under way or
-red, an open Landing PR, or a check run. Each project's name is above its controls, and each button acts on that
+red, a release's suite under way or red, an open Landing PR, or a check run. Each project's name is above its controls, and each button acts on that
 project. A check run shows **Lanes** as a measure, such as 3 of 5 with its bar, and **Left** with the time left. Under
 them, count tiles show the lanes passed, failed, running and queued. Each failed or running lane shows as code. When no project has something to push or check, each project shows its controls. While the Board asks the
 build machine for another project's data, a line says so. Push landed runs
@@ -1994,7 +1994,26 @@ test file. The files that run go on. A run that waited shows "Waited <time> for 
 its result. A release's suite does not wait for cards. A project with no `test.full` shows both buttons greyed
 (`conveyor/README.md`, The full test suite).
 
-The newest run shows under **Run full test suite**, with its age at the end, for example "2 h 00 min ago". A run that
+The line under **Run full test suite** shows the newest whole-suite run of either starter: a **Run full test suite**
+or **Push landed** run, or the suite of a release. It shows the run's chip, "Passed on <commit>: 1043 done, 0 failed",
+what started it ("by release 1.36.0" or "by Run full test suite") and its age at the end, for example "2 h 00 min
+ago". The failed-cases fold and the notes on flaky, declined and not confirmed cases and on the wait for a test slot
+belong to a run of the action: they show only under that very run, not under a later **Push landed** that reused its
+pass. A record from the engine before the run's start was kept in it shows under the run it ended within, on the same
+commit. Under a release's run, **Push anyway** still shows while the action's last run is red and landed commits wait.
+When the newest run is a release's red run, the line names its red files, at most 5, then "and N more", with a
+link **Open the Release panel**, which opens that project's Release panel; a later release that skips the suite does
+not remove them. A suite running for a
+release shows "running on <commit> for release <version>", as a run of the action shows "running on <commit>". An
+engine from before this list of runs shows the newer of the action's last run and the release's suite, by when the
+suite started: a release cut on an earlier **release-prep** pass is not newer than a run of the action after that
+pass.
+Under the line, a closed fold **Earlier runs (N) ›** lists the other whole-suite runs that Conveyor keeps, at most 9,
+newest first. Each is a row with the run's chip, its commit, what started it, its done and failed counts, how long it
+took and its age. Between the commit and the age it reads, for example, "by release 1.36.0 · 1041 done, 2 failed ·
+took 1 h 05 min". At 700 px wide and under, each row takes two lines: the chip, the commit and the age, then the rest. With one
+run or none, there is no fold. A fold you open stays open when the Board refreshes.
+A run of the action that
 ended with no result shows an `error` chip for 24 hours. After that, it shows as plain grey text with no chip: "The last
 full test, 18 days ago, ended without a result: <reason>". The Board counts the 24 hours to the time Conveyor read
 the project. A run that its time limit stopped shows a `cut` chip and says how many cases ran: "Cut short on <commit>:

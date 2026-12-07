@@ -288,8 +288,8 @@ RELMODE=
 RELRUN=$CARDS/release/run.json
 RELSTARTED=''
 relrec() { jq -c "$@" "$RELRUN" > "$RELRUN.new" 2>/dev/null && mv -f "$RELRUN.new" "$RELRUN"; } # <jq arguments, the filter first>
-relstart() { # <command name> <version>
-  local was=null; relother "$1" "$2" || return 1 # another version's run waits on its notes card (lib/fulltest.sh)
+relstart() { # <command name> <version>. A record it replaces with no end is a dead run's (the lock is held) no pick found (relgone(), lib/pick.sh): its stopped line of the whole-suite runs goes first (wholegone(), lib/fulltest.sh).
+  local was=null; relother "$1" "$2" || return 1; wholegone release "$(cat "$RELRUN" 2>/dev/null)" "$(wholefound "$RELRUN")" || echo "conveyor: $1: the lost release run's line of $WHOLERUNS could not be written" >&2 # relother: another version's run waits on its notes card (lib/fulltest.sh)
   # release keeps the suite's commit, mode and cases from release-prep's pass of its version, or from a release of it
   # refused since (a retry takes the pass from the status and runs no suite). From release-prep's failed suite of its
   # version: that suite, and red, the failed run `release --anyway` may go over, kept through a refused release.
@@ -464,7 +464,7 @@ relatonce() { # <command name>
 }
 # 0: passed and posted; 1: failed (failure posted), or a step could not be done; 2: the pack names no test.full.
 relsuite() { # <command name> <commit>
-  local n=$1 sha=$2 cmd wt=$CARDS/release/wt rc sr sp state desc m0 m1 p l='' u=null f al='[]' fl='' at t0 wall=''
+  local n=$1 sha=$2 cmd wt=$CARDS/release/wt rc sr sp state desc m0 m1 p l='' u=null f al='[]' fl='' at t0 wall='' st0=''
   packget test.full cmd || return 1
   [ -n "$cmd" ] || { echo "conveyor: $n: the pack names no full test suite (test.full); nothing run" >&2; return 2; }
   # The mod on its oldest Claude Code first: its failure stops the release, as a red test file does.
@@ -487,7 +487,7 @@ relsuite() { # <command name> <commit>
     rc=0; u=$(jq -c '{sha, time, ran: [], kept: (.files | length), machine}' <<<"$l")
     echo "conveyor: $n: reuses the green run of $(jq -r .time <<<"$l") on ${sha:0:12}; no test runs"
   else
-    if [ $rc = 0 ]; then
+    st0=$(clock); relrec --arg t "$st0" '.suiteStarted = $t'; if [ $rc = 0 ]; then # its tests start: the record's suiteStarted, for its line of $WHOLERUNS (wholerun(); a stop's, releasestop(): lib/fulltest.sh)
       echo "conveyor: $n: reruns the files that failed or changed since the suite run on $(jq -r '.sha[0:12]' <<<"$l") ($(wc -l < "$wt.files") listed) and reuses its other passes"
       CONVEYOR_SUITE_FILES=$wt.files hosttests "$wt" test.full; rc=$?
     # A whole run here (not a rerun of some files) makes a test map that is due again from its coverage (lib/testmap.sh
@@ -535,7 +535,7 @@ relsuite() { # <command name> <commit>
   fi
   m1=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null); sp=$rc # sp: the suite's result after the cases judged flaky; the coverage map goes by it, not by the status post (rc = 1 when that fails) or the raw result (sr); the record's suiteResult, as the run's end after the map (relrun()) makes the state refused when that fails
   relrec --slurpfile p <(printf '%s' "$p") --argjson mv "$([ "$m0" = "$m1" ] && echo false || echo true)" --arg st "$([ $rc = 0 ] && echo passed || echo failed)" --slurpfile al <(printf '%s' "$al") \
-    '. + $p[0] | .moved = $mv | .state = $st | .suiteResult = $st | .alone = $al[0] | .rerun = null | del(.counts)'
+    '. + $p[0] | .moved = $mv | .state = $st | .suiteResult = $st | .alone = $al[0] | .rerun = null | del(.counts)'; [ -z "$st0" ] || wholerun release "$(jq -r '.version // ""' "$RELRUN" 2>/dev/null)" "$sha" "$([ $sp = 0 ] && echo passed || echo failed)" "$st0" "$p" "$al" "$RELMODE" "$at" || echo "conveyor: $n: its line of $WHOLERUNS could not be written" >&2 # its line of the whole-suite runs (lib/fulltest.sh), when its tests ran: a pass reused whole ran none
   [ "$m0" = "$m1" ] || echo "conveyor: $n: $BRANCH moved while the suite ran, from ${m0:0:12} to ${m1:0:12}: a card landed; the suite tested ${sha:0:12}"
   # The test map is of the suite run alone here: a red one, though its failed cases then passed alone, refreshes none.
   if [ "$SH_KIND" != local ]; then :; elif [ $sr = 0 ]; then maprefresh "$wt" || :; else mapstop "$wt" "the release's whole run failed"; fi

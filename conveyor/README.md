@@ -2658,6 +2658,19 @@ that record before it runs:
 
 Push anyway does not read the record: it pushes over the red run with no new run.
 
+Each whole-suite run whose tests ran, of a release (`release-prep`, or `release` when it runs the suite) or of Run full
+test suite and Push landed, adds one line to `suite-runs.jsonl` in the cards folder as it ends, or as it is stopped
+(`full-test stop`, `release-run stop`) or found with its process gone (by the loop, the next `full-test`, the pick, or
+the next `release-prep` or `release`): its end (for a run found gone, the last time it wrote its record, not when it
+was found), its start, its kind (`release` or
+`full test`), the release's version (null for a full test), the commit, its state (`passed`, `failed`, or `stopped` for
+a run stopped, lost, or cut at its time limit), the cases done and failed, the failed cases
+judged flaky, the files that failed, its seconds, its mode, the files it ran at once and the machine it ran on. A run of Run
+full test suite also names its start in its own record, so the Board shows its failed cases under its line and not
+under another run's. A run that runs no test adds none: a
+release that takes its suite's pass from the commit's status, and a run that reuses a pass of every file on its very
+commit. The file keeps its last 50 lines, and the snapshot's `fullTest.runs` holds the last 10 by their end, newest first.
+
 A red run's failed cases each run again alone one time on the same commit, at once, with no wait for the machine's
 load and no run of the failed cases together (the command is told, in its
 `CONVEYOR_TEST_RERUN` list, that every other file passed and which case of the file to run: a command that ignores the
