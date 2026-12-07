@@ -765,13 +765,13 @@ outsidefacts() { # <DONE-OUTSIDE line> <the card's issue> [<the session's start,
 
 # A card whose session did the issue's work outside the repository, and whose reviewer confirmed it: the issue is
 # closed with the session's report as its comment, then the closed line, its reason saying the work was done
-# outside the repository, is written. Prints the reason when it fails.
+# outside the repository, is written; a card of issue 0 closes no issue. Prints the reason when it fails.
 doneoutside() { # <card> <issue> <DONE-OUTSIDE line> <the session's report>
   local err l
   l=$(line "$1" "$2" closed ok "$(jq -cn --arg r "Done outside the repository: $3" --argjson e "$(ending)" --argjson w "$(waited)" '{reason:$r} + $e + $w')") \
     || { echo "the engine cannot make the closed line, so it did not close the issue"; return 1; }
-  err=$(gh_write issue close "$2" --comment "Conveyor card $1 changed no tracked file: it did this issue's work outside the repository, and the reviewer confirmed it."$'\n\n'"${4:0:60000}" 2>&1 >/dev/null) \
-    || { echo "the reviewer confirmed that the work was done outside the repository. The engine could not close the issue:${err:0:400}"; return 1; }
+  [ "$2" = 0 ] || err=$(gh_write issue close "$2" --comment "Conveyor card $1 changed no tracked file: it did this issue's work outside the repository, and the reviewer confirmed it."$'\n\n'"${4:0:60000}" 2>&1 >/dev/null) \
+    || { echo "the reviewer confirmed that the work was done outside the repository. The engine could not close the issue:${err:0:400}"; return 1; } # issue 0 (a follow-up with no issue): no close
   append "$l" || { echo "the engine closed the issue, but it could not write the closed line"; return 1; }
 }
 
