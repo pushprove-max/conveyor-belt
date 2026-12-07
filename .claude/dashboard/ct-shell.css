@@ -1035,10 +1035,20 @@ strong.text-pill { font-weight: 700; }
 .release-scan-gone-list { margin: var(--sp-1) 0 0; padding: 0; list-style: none; }
 .release-scan-gone { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); padding: var(--sp-1) 0; border-top: 1px solid var(--surface-2); }
 .release-scan-reason { flex: 1 1 20ch; overflow-wrap: anywhere; }
-/* At phone width each warning is a stacked row: kind, Id and severity on line one, then file:line, then the summary,
+/* Above the table, what the warnings mean and the legend of the kinds it holds; each row's check box (sh-pick) or the
+   chip of the card that holds the warning, and the selection bar (sh-bar) above the table. */
+.release-scan-legend { margin: 0 0 var(--sp-2); padding: 0; list-style: none; font-size: var(--fs-sm); }
+.release-scan-legend > li { margin-top: var(--sp-1); }
+.release-scan-pick .sh-pick { margin: 0; }
+.row .chip.release-scan-filed { white-space: nowrap; overflow-wrap: normal; }
+/* At phone width each warning is a stacked row: check box, kind, Id and severity on line one, then file:line, then the summary,
    then Dismiss (its reason field the row's width); each control 44 px high or more. */
 @media (max-width: 700px) {
-  .release-scan-table thead { display: none; }
+  /* The head keeps its check box alone, the one that checks or clears all the rows. */
+  .release-scan-table thead { display: block; }
+  .release-scan-table thead tr { display: flex; }
+  .release-scan-table thead th { display: none; }
+  .release-scan-table thead th.release-scan-pick { display: block; border: 0; padding: 0; }
   .release-scan-table tr.release-scan-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); padding: var(--sp-2) 0; border-top: 1px solid var(--surface-2); }
   .release-scan-table tr.release-scan-row > td { display: block; border: 0; padding: 0; }
   .release-scan-row > .release-scan-at, .release-scan-row > .release-scan-sum, .release-scan-row > .release-scan-acts { flex-basis: 100%; overflow-wrap: anywhere; }

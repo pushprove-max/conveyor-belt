@@ -2915,7 +2915,8 @@ test files", and no tiles and no plan. Run the whole suite, or wait for the next
 The Diff Scan panel, on the Tests tab, shows the last diff scan of `release-prep` for each project that releases with
 Conveyor ([Release](#release)). A row names the project, the tag and the commit of the scan, when `release-prep`
 started and how many warnings the scan found. Under that, a table lists each warning that `release/run.json` keeps: its
-kind, its pattern, its severity when it has one, its file and line, and what it found. When the project is on GitHub,
+kind, its pattern, its severity, its file and line, and what it found. The Severity column shows only when a warning
+in the table has a severity, and a warning with none shows a dash in it. When the project is on GitHub,
 the file and line is a link to that line in the commit of the scan. When the scan found more warnings than the table lists, the last line says how many it does not list. The panel heading shows the number of warnings of all the
 projects together. It shows no number when no scan found a warning: read each row to see if its scan ran.
 
@@ -2923,7 +2924,20 @@ When the scan found no warnings, the row says "no scan warnings". The row also s
 project has no release tag and when the scan failed, with the reason. The **Open the Diff Scan** link in the Release
 panel's **Diff scan warnings** box opens this panel.
 
-A warning does not stop a release. When a warning is a false hit, click **Dismiss** in its row. A field opens in the
+When the scan has a warning, the row says "These warnings do not stop a release. File a fix card for the real ones and
+dismiss the false ones." Under that line, a legend explains each kind that the table holds: a **Trap** is a pattern
+built into `commitaudit.py`, a **Pattern** is one of the patterns file, and a **Cascade** is a file whose review
+findings came in a burst.
+
+When a warning is a real bug, check the box in its row. The box in the table head checks or clears all the rows. With a
+row checked, a bar above the table shows "N selected", **File a fix card** and **Clear**. Click **File a fix card**
+twice: the first click asks "Click again to file 1 fix card", and the second sends `conveyor.sh release-scan file` with
+the checked warnings ([Commands](commands.md)). It files one card for all of them, and the row says the card and
+names each warning it left out because a card already holds it. **Clear** clears the checks. A
+warning that a card holds, while that card has not ended, shows the chip "in card <card>" in place of its check box,
+and it goes in no second card. A cascade warning has no line, so it has no check box.
+
+When a warning is a false hit, click **Dismiss** in its row. A field opens in the
 row: type why the warning is a false hit, on one line of at most 200 characters, and click **Dismiss** beside it. With
 an empty field, nothing is sent. The Board sends `conveyor.sh release-scan dismiss` ([Commands](commands.md)), and the
 row leaves the table at once. The next diff scan leaves the warning out while its line stays the same. A cascade
@@ -2931,7 +2945,7 @@ warning has no line, so it has no **Dismiss**. Under the table, **N dismissed â€
 with its reason and a **Keep** button. **Keep** sends `conveyor.sh release-scan keep`, and the warning goes back in the
 table. When the build machine refuses a dismiss or a keep, the row goes back where it was and the row says why.
 
-On a phone (700 px wide or less), each warning is a stacked row: the kind, the Id and the severity, then the file and
+On a phone (700 px wide or less), each warning is a stacked row: the check box, the kind, the Id and the severity, then the file and
 line, then what it found, then **Dismiss**. The Id is a chip that never breaks inside its word.
 
 ## Benchmarks tab

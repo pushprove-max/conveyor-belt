@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Diff Scan view (index.html, parts/release-scan.js): each warning's Dismiss, which asks a reason
 // and sends release-scan-dismiss, the "N dismissed ›" list with each reason and Keep (release-scan-keep), and the
-// phone layout (stacked rows, the Id a no-wrap chip). The nightly chip at its head: ct2-tests-nightly-noscan.
+// phone layout (stacked rows, the Id a no-wrap chip), the line on what the warnings mean with the kinds legend, and the
+// check boxes with the bar's File a fix card (release-scan-file). The nightly chip at its head: ct2-tests-nightly-noscan.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, cases, panel, cssAt, act, TA } from './dashboard-view.helpers.mjs';
@@ -95,7 +96,6 @@ test('Diff Scan at 390 px: the rows are stacked rows and the Id chip does not wr
   assert.equal(stacked(390), true, 'at 390 px the rows are not stacked');
   assert.equal(stacked(1440), false, 'at 1440 px the rows are stacked');
   assert.match(cssAt(390), /\.release-scan-row > \.release-scan-at, \.release-scan-row > \.release-scan-sum, \.release-scan-row > \.release-scan-acts \{[^}]*flex-basis: 100%;/);
-  assert.match(cssAt(390), /\.release-scan-table thead \{ display: none; \}/);
   assert.match(cssAt(390), /\.release-scan-btn, \.release-scan-dismissed > summary \{ min-height: 44px; \}/);
 });
 
@@ -110,6 +110,46 @@ for (const width of [390, 1440]) {
     chips.forEach((c) => assert.deepEqual([w.getComputedStyle(c).whiteSpace, w.getComputedStyle(c).overflowWrap], ['nowrap', 'normal'], c.outerHTML));
   });
 }
+
+// Bug it catches (review E1): at phone width the whole table head was hidden, and with it the one check box that
+// checks or clears all the rows; the column names stay hidden. The sheet of each width is applied and each one's
+// computed display read up the tree.
+for (const width of [390, 1440]) {
+  test(`Diff Scan at ${width} px: the head's check-all box is shown`, () => {
+    const w = page(scan([SLEEP, REAL]), width);
+    const st = w.document.createElement('style'); st.textContent = cssAt(width); w.document.head.append(st);
+    const shown = (x) => { for (let e = x; e && e !== w.document.body; e = e.parentElement) if (w.getComputedStyle(e).display === 'none') return false; return true; };
+    const all = view(w).querySelector('thead input[data-act="release-scan-pick-all"]');
+    assert.ok(all && shown(all), `the check-all box is hidden at ${width} px: ${all && all.closest('thead').outerHTML}`);
+    const named = Array.from(view(w).querySelectorAll('thead th')).filter((th) => th.textContent === 'Kind');
+    assert.equal(shown(named[0]), width > 700, `the Kind column name at ${width} px`);
+  });
+}
+
+// Bug it catches (review E2, #3054): keeping the last dismissed warning put its row back with no line on what the
+// warnings mean and no legend, as those went by the scan's count (0) and not by the rows the table shows.
+test('Diff Scan: Keep of the only dismissed warning draws its row with the line and the legend', async () => {
+  const w = page(scan([], [{ ...SLEEP, why: 'on purpose' }]));
+  assert.ok(!flat(view(w)).includes(MEANS), 'the line with no warning in the table');
+  await sent(w, () => act(fold(w), 'release-scan-keep').click());
+  assert.deepEqual(ids(w), ['test-sleep']);
+  assert.ok(flat(view(w)).includes(MEANS), `no line on what the warnings mean after Keep: ${flat(view(w)).slice(0, 600)}`);
+  assert.deepEqual(legend(w), ['Pattern one of the patterns file.']);
+});
+
+// Bug it catches (review E3): the Board said it filed every warning checked, when the command left out one that a card
+// filed from another tab already held: the receipt is the command's own answer.
+test('Diff Scan: File a fix card says what the command filed and what it left out', async () => {
+  const w = page(scan([SLEEP, REAL]));
+  w.reply = TA.reply('conveyor: release-scan: filed 42 with 1 warning; already in a card, so left out: test-sleep at conveyor/tests/a.test.sh:12 (in card 41)');
+  const all = view(w).querySelector('input[data-act="release-scan-pick-all"]');
+  all.checked = true; all.dispatchEvent(new w.Event('change')); await settle();
+  act(view(w), 'release-scan-file').click();
+  assert.equal((await sent(w, () => act(view(w), 'release-scan-file').click())).length, 1);
+  const said = flat(view(w));
+  assert.match(said, /Filed 42 with 1 warning; already in a card, so left out: test-sleep at conveyor\/tests\/a\.test\.sh:12 \(in card 41\)/, said.slice(0, 900));
+  assert.ok(!/for 2 warnings/.test(said), `the Board claims both were filed: ${said.slice(0, 900)}`);
+});
 
 // Bug it catches (review E2): Keep on a row dismissed here, after a scan of the same commit moved it to
 // dismissedItems, left it under "1 dismissed ›" once the command succeeded.
@@ -135,4 +175,76 @@ test('Diff Scan: a dismissed reason is drawn by the Board\'s text formatter', ()
   const reason = fold(w).querySelector('.release-scan-reason');
   assert.ok(reason && !reason.textContent.includes('`'), `the backticks show: ${reason && reason.outerHTML}`);
   assert.equal(reason.querySelector('code') && reason.querySelector('code').textContent, 'waitpid', reason.outerHTML);
+});
+
+const MEANS = 'These warnings do not stop a release. File a fix card for the real ones and dismiss the false ones.';
+const heads = (w) => Array.from(view(w).querySelectorAll('table.release-scan-table th')).map((x) => x.textContent);
+const legend = (w) => Array.from(view(w).querySelectorAll('.release-scan-legend > li')).map(flat);
+// Bug it catches (#3054): a view of warnings with no line on what they mean, a legend of every kind (or of none) in place
+// of the kinds the table holds, in other words than lib/relscan.sh's; a row with no check box or no Dismiss; an empty
+// Severity column when no warning has a severity, or no dash in a row with none when one does; the line on no warnings.
+test('Diff Scan: the "do not stop a release" line, the legend of the kinds present, a check box and Dismiss on each row', () => {
+  const w = page(scan([SLEEP, REAL]));
+  assert.ok(flat(view(w)).includes(MEANS), `no line on what the warnings mean: ${flat(view(w)).slice(0, 600)}`);
+  assert.deepEqual(legend(w), ['Trap a pattern built into commitaudit.py.', 'Pattern one of the patterns file.']);
+  view(w).querySelectorAll('.release-scan-legend > li > .chip').forEach((c) => assert.deepEqual([...c.classList].slice(0, 2), ['chip', 'chip-quiet'], c.outerHTML));
+  rows(w).forEach((r) => {
+    const box = r.querySelector('label.sh-pick > input[type="checkbox"][data-act="release-scan-pick"]');
+    assert.ok(box, `no check box: ${r.outerHTML}`);
+    assert.ok(act(r, 'release-scan-dismiss-open'), `no Dismiss: ${r.outerHTML}`);
+  });
+  assert.ok(view(w).querySelector('thead label.sh-pick > input[data-act="release-scan-pick-all"]'), 'no check box in the table head');
+  assert.ok(!heads(w).includes('Severity'), `a Severity column with no severity: ${heads(w)}`);
+  assert.equal(view(w).querySelector('.release-scan-sev'), null, 'a severity cell with no severity');
+});
+
+// Bug it catches (#3054): a legend of every kind in place of those the table holds; no Severity column when a warning
+// has one, or a blank in place of the dash in a row with none.
+test('Diff Scan: with a severity, the Severity column and a dash in a row with none', () => {
+  const casc = { kind: 'cascade', id: null, severity: 'P1', file: 'bin/y.sh', line: null, summary: 'findings in a burst' };
+  const w = page(scan([SLEEP, casc]));
+  assert.deepEqual(legend(w), ['Pattern one of the patterns file.', 'Cascade a file whose review findings came in a burst.']);
+  assert.ok(heads(w).includes('Severity'), `no Severity column with a severity: ${heads(w)}`);
+  assert.deepEqual(rows(w).map((r) => r.querySelector('.release-scan-sev').textContent), ['—', 'P1']);
+});
+
+// Bug it catches (#3054): the line on what the warnings mean drawn for a scan with no warning.
+test('Diff Scan: no "do not stop a release" line with no warning', () => {
+  assert.ok(!flat(view(page(scan([])))).includes(MEANS), 'the line with no warning');
+});
+
+// Bug it catches (#3054): no bar or a wrong count with rows checked; File a fix card that files on the first click
+// (it spends a card), sends nothing on the second, sends another action or not both warnings; a filed warning with a
+// check box (it would go in a second card) or without the chip of its card.
+test('Diff Scan: two rows checked show "2 selected"; File a fix card sends release-scan-file on the second click', async () => {
+  const w = page(scan([SLEEP, REAL, { ...SLEEP, line: 40, filed: 'c20261207T1-sample-3' }]));
+  const pick = (r) => r.querySelector('input[data-act="release-scan-pick"]');
+  assert.equal(pick(rows(w)[2]), null, `a filed warning has a check box: ${rows(w)[2].outerHTML}`);
+  const chip = rows(w)[2].querySelector('.release-scan-filed');
+  assert.equal(chip && chip.textContent, 'in card c20261207T1-sample-3', rows(w)[2].outerHTML);
+  assert.equal(view(w).querySelector('.sh-bar'), null, 'a bar with nothing checked');
+  for (const i of [0, 1]) { const b = pick(rows(w)[i]); b.checked = true; b.dispatchEvent(new w.Event('change')); await settle(); }
+  const bar = view(w).querySelector('.sh-bar');
+  assert.ok(bar, `no bar with two rows checked: ${view(w).innerHTML.slice(0, 600)}`);
+  assert.equal(bar.querySelector('.sh-bar-n').textContent, '2 selected');
+  const file = act(bar, 'release-scan-file');
+  assert.ok(file.classList.contains('btn-primary') && act(bar, 'release-scan-clear'), bar.outerHTML);
+  assert.deepEqual(await sent(w, () => act(view(w), 'release-scan-file').click()), [], 'the first click sent');
+  assert.equal(act(view(w), 'release-scan-file').textContent, 'Click again to file 1 fix card');
+  const posts = await sent(w, () => act(view(w), 'release-scan-file').click());
+  assert.deepEqual(posts, [['control', { action: 'release-scan-file', args: ['test-sleep:conveyor/tests/a.test.sh:12', 'raw-realpath:bin/x.sh:3'], repo: 'sample' }]]);
+  assert.equal(view(w).querySelector('.sh-bar'), null, 'the bar stayed after the card was filed');
+});
+
+// Bug it catches: the head's check box that checks only one row, or clears none; Clear that leaves the rows checked.
+test('Diff Scan: the head check box checks and clears all rows; Clear clears them', async () => {
+  const w = page(scan([SLEEP, REAL]));
+  const all = () => view(w).querySelector('input[data-act="release-scan-pick-all"]');
+  all().checked = true; all().dispatchEvent(new w.Event('change')); await settle();
+  assert.equal(view(w).querySelector('.sh-bar-n').textContent, '2 selected');
+  all().checked = false; all().dispatchEvent(new w.Event('change')); await settle();
+  assert.equal(view(w).querySelector('.sh-bar'), null, 'the head check box cleared no row');
+  all().checked = true; all().dispatchEvent(new w.Event('change')); await settle();
+  act(view(w), 'release-scan-clear').click(); await settle();
+  assert.equal(view(w).querySelector('.sh-bar'), null, 'Clear left rows checked');
 });

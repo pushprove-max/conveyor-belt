@@ -10,7 +10,8 @@
 # pattern-scan-dismiss <id> <pattern id> --why <reason> marks one of its patterns an accepted limit (`pattern-scan dismiss`).
 # The Tests tab's Diff Scan (parts/release-scan.js), any Board user's, as the Release panel's Release is: release-scan-dismiss
 # <pattern id> <file> <line> --why <reason> marks a warning of release-prep's diff scan a false hit (`release-scan
-# dismiss`, commands/release-scan.sh) and release-scan-keep <pattern id> <file> <line> takes that back (`release-scan keep`).
+# dismiss`, commands/release-scan.sh) and release-scan-keep <pattern id> <file> <line> takes that back (`release-scan keep`);
+# release-scan-file <pattern id>:<file>:<line>... (1 to RS_FILE_MAX of them: relscan_max()) files one fix card for those warnings (`release-scan file`).
 import json  # already in the namespace run_part() gives; named here so ruff finds the names the code below uses
 import os  # already in the namespace run_part() gives, as json above
 import re  # likewise
@@ -66,6 +67,24 @@ def plugin_efforts(root):
 PS_EFFORTS = plugin_efforts(globals()['PLUGIN_ROOT'])  # PLUGIN_ROOT: the control part's
 
 
+def relscan_max(root):
+    """release-scan-file's most warnings: the most a diff scan keeps, RELSCANMAX of root's conveyor/lib/relscan.sh, read
+    there so the two never differ. Any other shape than one RELSCANMAX=<N> is a ValueError that names the file, so the
+    server does not start with a limit it cannot read. A Board run from its release folder (no relscan.sh) has no limit
+    here: None, and the host refuses each warning its last scan does not hold."""
+    path = os.path.join(root, 'conveyor', 'lib', 'relscan.sh')
+    if not os.path.lexists(path):
+        return None
+    with open(path, encoding='utf-8') as f:
+        found = re.findall(r'(?<![A-Za-z0-9_])RELSCANMAX=([^\s;]*)', f.read())
+    if len(found) != 1 or not re.fullmatch(r'[1-9][0-9]{0,3}', found[0]):
+        raise ValueError(f'{path}: one RELSCANMAX=<N> expected, found {found}')
+    return int(found[0])
+
+
+RS_FILE_MAX = relscan_max(globals()['PLUGIN_ROOT'])
+
+
 def pattern_scan_model_ok(x):
     """Whether x is <cli>:<model>:<effort>: a CLI of the engine's list, a model as that CLI names it (it may hold :), and
     an effort that CLI takes."""
@@ -99,11 +118,14 @@ PS_FLAGS = {'--since': ps_since_ok, '--area': ps_area_ok, '--diff': ps_diff_ok, 
 
 def pattern_scan_ok(a, v):
     """Whether the args are one pattern scan action's (a: pattern-scan, pattern-scan-file or pattern-scan-dismiss), or
-    one of the Diff Scan's (release-scan-dismiss or release-scan-keep)."""
+    one of the Diff Scan's (release-scan-dismiss, release-scan-keep or release-scan-file)."""
     g = globals()  # RUN_ID, said_ok() and suite_file_rest_ok() are the base part's, run in this namespace
     if a in ('release-scan-dismiss', 'release-scan-keep'):  # <pattern id> <file> <line>, then --why <reason> of 200 characters at most for a dismiss
         return (len(v) == (5 if a == 'release-scan-dismiss' else 3) and PS_PATTERN.fullmatch(v[0]) is not None and g['TEST_FILE'].fullmatch(v[1]) is not None
                 and g['ISSUE'].fullmatch(v[2]) is not None and (len(v) == 3 or (v[3] == '--why' and g['said_ok'](v[4]) and len(v[4]) <= 200)))
+    if a == 'release-scan-file':  # each <pattern id>:<file>:<line> (RSWARN, commands/release-scan.sh); TEST_FILE has no colon
+        return 1 <= len(v) <= (RS_FILE_MAX or len(v)) and all(len(w) == 3 and PS_PATTERN.fullmatch(w[0]) is not None and g['TEST_FILE'].fullmatch(w[1]) is not None
+                                                  and g['ISSUE'].fullmatch(w[2]) is not None for w in (x.split(':') for x in v))
     if a == 'pattern-scan':
         if len(v) == 2 and v[0] == 'stop':
             return g['RUN_ID'].fullmatch(v[1]) is not None
@@ -131,6 +153,6 @@ def pattern_scan_script(action, args, conv, home):
     words = ' '.join(shlex.quote(x) for x in args)
     if action == 'pattern-scan':
         return f'{conv} testaction pattern-scan {words}'.rstrip()
-    if action.startswith('release-scan-'):  # the Diff Scan's Dismiss and Keep
+    if action.startswith('release-scan-'):  # the Diff Scan's Dismiss, Keep and File a fix card
         return f'{conv} release-scan {action.removeprefix("release-scan-")} {words}'
     return f'{conv} pattern-scan dismiss {words}'
