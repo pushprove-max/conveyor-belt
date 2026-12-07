@@ -119,8 +119,10 @@ timewrap() { # <command> <times file>
 }
 # The survey card's measurements, taken by the engine in cardbuild() (lib/card.sh) before the build session, not by
 # the session: a large project's test files take longer in total than the session's time limit, buildTimeout (#2810).
-# Only for a card whose issue's title starts with SURVEYTITLE. Each of the project's test files (git ls-files of
-# <worktree>, testpaths()) runs alone, one after another on one test slot, as mergecpu() (lib/testlist.sh) runs them
+# Only for a card whose issue's title starts with SURVEYTITLE. Each of the project's test files (testtracked() of
+# <worktree>, lib/issues.sh, and each file that testpaths() takes in by a tests.patterns glob of a file's name, as
+# test_*.py, not by a folder glob alone, as tests/: bug: a folder glob took in helpers such as tests/lib.sh, which the
+# runner does not run as a test, and their times were kept) runs alone, one after another on one test slot, as mergecpu() (lib/testlist.sh) runs them
 # (tests() alone, lib/testrun.sh), and the run's limit is testTimeout for each file. The times Conveyor measured
 # (timewrap()), a failed file's too, go to <worktree>/.conveyor/test-times.json as {"files": {"<file>": {"sec", "cpu"}}}:
 # the files of this run alone, any other key of the file kept. The run's own files are then taken away, so the card's
@@ -128,9 +130,10 @@ timewrap() { # <command> <times file>
 # Prints nothing for any other card. Fails, printing why, when the project has no test file, the run gave a time for
 # none of them, or the file cannot be written.
 surveytimes() { # <issue json> <worktree>
-  local w=$2 p=$2/.conveyor/test-times.json fs t n m no tl
+  local w=$2 p=$2/.conveyor/test-times.json fs t n m no tl tp nx=''
   jq -e --arg s "$SURVEYTITLE" '.title | strings | startswith($s)' <<<"$1" > /dev/null 2>&1 || return 0
-  fs=$(git -C "$w" -c core.quotePath=false ls-files 2>/dev/null | testpaths | grep .) \
+  ! packget tests.patterns tp 2>/dev/null || nx=$(jq -r "$GLOBRX"'map(select(endswith("/") | not)) | if . == [] then "" else globsrx end' <<<"$tp" 2>/dev/null) || nx=''
+  fs=$({ testtracked "$w"; [ -z "$nx" ] || git -C "$w" -c core.quotePath=false ls-files | testpaths | grep -E -- "$nx"; } 2>/dev/null | sort -u | grep .) \
     || { echo "the test-speed survey found no test file in the project to measure"; return 1; }
   n=$(wc -l <<<"$fs")
   awk '{ print "fail\t" $0 }' <<<"$fs" > "$w.rerun" || { echo "the test-speed survey could not write its list of test files"; return 1; }

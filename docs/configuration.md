@@ -30,7 +30,7 @@ Some pack settings that this site names:
 - `review.screenshots`: the folder where your project's own run writes screenshots. The Board shows them beside the
   approval of a visible change ([Board](board.md#needs-you)). Conveyor does not take screenshots of the change. To
   get Before screenshots too, set an object in place of the folder: `{"dir": "shots", "command": "npm run shots",
-  "before": true}`. When a card stops for your yes, Conveyor runs `command` in a temporary checkout of the card's
+  "before": true}`. The pack check refuses `before` true with no `command`. When a card stops for your yes, Conveyor runs `command` in a temporary checkout of the card's
   base commit, after it links the dependencies. It reads `command` from the pack on main, never from the card's
   change. Each image that `command` writes at the path of a kept screenshot becomes that screenshot's Before image,
   as `beforeFile` in the card's `shots.json`, with the base commit as `baseCommit`. The time limit is
@@ -1911,7 +1911,7 @@ in the pack's `owners` list. An approval line starts with `Benefit approved:` an
 most 500 characters. For example: `Benefit approved: 2026-12-02, approve and build`. An approval line in a code fence
 does not count, so you can show the form in a fence and the issue stays held. Conveyor does not read code fences in
 text that has a line that starts an HTML block or comment (such as `<!--`, `<details>`, or a tag alone on its
-line), or a carriage return (CR) not in a CRLF line end. So an approval line in such a comment or text
+line), a code fence in a quote (a `>` line that opens a fence), or a carriage return (CR) not in a CRLF line end. So an approval line in such a comment or text
 does not count, and a claim in such an issue holds it, also in a code fence. The loop's log names the line. Use the
 label for a yes there. One of these releases the issue:
 
@@ -2241,7 +2241,8 @@ block does not count as the section. But if its `# Done when` or `## Done when` 
 still counts as a second heading. A fenced code block in the section with a bullet at the indent of the section's own
 bullets, or with a `#` or `##` line before one of them, also makes Conveyor refuse the body. Conveyor also refuses a
 body whose code fences it cannot read, and names the line: a carriage return (CR) not in a CRLF line end, or a line
-that starts an HTML block or comment (such as `<!--`, `<details>`, or a tag alone on its line).
+that starts an HTML block or comment (such as `<!--`, `<details>`, or a tag alone on its line), or a code fence in a
+quote (a `>` line that opens a fence).
 
 The terms file is optional. It holds words that must never reach GitHub, such as people's names, private host names
 and client names, one a line. To use one, name it in the host file as `"terms": "<file>"`. With no terms file, the

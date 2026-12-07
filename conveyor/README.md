@@ -423,8 +423,8 @@ the rule `no live benefit` (`NOBENEFIT`, `lib/pick.sh`). The check reads fixed s
   and a space, has text after that, and has at most 500 characters. An approval line in a code fence does not count:
   `benefitfences()` marks the fences of each comment and each version of the text that has an approval line with
   `unfenced()`. The question goes to gh on stdin, so a long list of issues with a claim does not stop gh.
-  `unfenced()` refuses a text with a line that starts an HTML block or comment (such as `<!--` or `<details>`) or a
-  CR not in a CRLF line end. Such a text gives no yes, and a claim in such an issue text holds it, also in a code
+  `unfenced()` refuses a text with a line that starts an HTML block or comment (such as `<!--` or `<details>`), a
+  code fence in a quote (a `>` line that opens a fence), or a CR not in a CRLF line end. Such a text gives no yes, and a claim in such an issue text holds it, also in a code
   fence. The refusal on stderr names the line.
 - `benefitYes` is true for an owner's comment with an approval line that no one edited, for the label
   `benefit-approved` when the owner added it last, or for an approval line in the text when no version that another
@@ -2160,8 +2160,10 @@ worktree must match the index with no file that git does not track or ignore; el
 put back. After them, also after a time-out, the index tree must be the kept one and the worktree must match it again;
 else the index is read back from the kept tree, the tracked files are written from it and each file that git does not
 track or ignore is deleted. Both are execution errors. The build and fix brief gets a `# Lint` section (`lintbrief`)
-that names the commands and the engine's own `conveyor.sh lint`. With that section, the engine writes the section's
-exact lint command line to `<worktree>.briefs/lint.cmd`; the file is removed when the brief has no `# Lint` section,
+that names the commands and the engine's own `conveyor.sh lint`. With that section, the engine writes the lint
+command line of the engine code that runs the card's hooks (a card's copy of an older commit too) to
+`<worktree>.briefs/lint.cmd`. When the card takes newer engine code before a later step, the engine writes that line
+again for the new code. The file is removed when the brief has no `# Lint` section,
 and goes with the card's briefs folder. Each run of the review or landing gate writes the findings it reported to
 `<worktree>.briefs/lint.found` (`lintfound`), or removes that file when it reported none; `conveyor.sh lint` fails
 each of them still in the tree, so the `Stop` hook keeps a session going for a complexity finding or a finding on a

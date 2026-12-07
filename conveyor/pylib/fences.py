@@ -25,7 +25,8 @@ The reader reads only the shapes above, and refuses a text with any other shape 
 fences (Unparsed, which names the line): a carriage return (GitHub reads it as a line end, this reader does not), and,
 outside a block, a line that starts an HTML block or comment (after its indent and list markers: `<!--`, `<?`, `<!X`,
 `<![CDATA[`, `<script`, `<pre`, `<style`, `<textarea`, a block tag such as `<details>` or `</div>`, or a whole tag alone
-on its line, also after paragraph text), inside which GitHub reads no fence and shows no heading. A `<` that starts no
+on its line, also after paragraph text), inside which GitHub reads no fence and shows no heading; and, outside a block,
+a code fence in a quote (`> ````, after its indent and list markers), which GitHub shows as code. A `<` that starts no
 HTML block (`<5 s`, `<home path>/x`, a tag inside a line of text) is read as text, as GitHub reads it.
 
 Usage: python3 fences.py <inline 0|1> <quote> [<mark 0|1>]: the text on stdin (never in the arguments, which any local
@@ -51,6 +52,11 @@ HTML = re.compile(r"<(?:(?:script|pre|style|textarea)(?:[ \t>]|$)|!--|\?|![A-Za-
                   + r")(?:[ \t]|/?>|$))", re.IGNORECASE)
 ATTR = r"""[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`]+|'[^']*'|"[^"]*"))?"""
 TAG7 = re.compile(r"(?:<[A-Za-z][A-Za-z0-9-]*(?:" + ATTR + r")*[ \t]*/?>|</[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$")
+# A code fence in a quote (`> ````, nested quotes and list markers too), which GitHub shows as code: the reader reads no
+# quote's fences, so it refuses the text. Bug: such a line was read as text, so a path in the quoted block counted as
+# named outside a fence (the lint gate's waiver of the owner's yes).
+QFENCE = re.compile(r" {0,3}>[ \t>]*(?:(?:[-*+]|[0-9]{1,9}[.)])[ \t]+[ \t>]*)*(?:`{3}|~{3})")
+QUOTE = "a code fence in a quote (%s), which GitHub shows as code: the reader does not read a quote's fences. Take the fence out of the quote"
 CR = "a carriage return (CR): the reader reads only LF line ends. Save the text with LF line ends"
 TAG = ("a line that starts an HTML block or comment (%s), inside which GitHub reads no code fence and shows no heading: "
        "the reader does not read HTML. Put the text in backticks or take the HTML out")
@@ -237,6 +243,8 @@ class Reader:
             # the lines before end a paragraph, so a wrong read of them can never hide a block.
             if HTML.match(self.c) or TAG7.match(self.c):
                 raise Unparsed(no, TAG % self.c[:40])
+            if QFENCE.match(self.c):
+                raise Unparsed(no, QUOTE % self.c[:40])
             self.para(rec)
             out.append(line)
             return None

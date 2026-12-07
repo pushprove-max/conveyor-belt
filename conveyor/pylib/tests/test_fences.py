@@ -114,9 +114,6 @@ CORPUS = [
     ("a heading in a fence was read as a heading",
      0, "", 0, "## Cause\n```\n## Cause\n```\nx",
      "## Cause\nx\n"),
-    ("a quoted fence was read as a fence, so the quoted lines after it were taken out",
-     0, "", 0, "> ```\n> ## Cause\n> ```\n## Design",
-     "> ```\n> ## Cause\n> ```\n## Design\n"),
     ("of two headings of one name, the second was lost",
      0, "", 0, "## Cause\nx\n## Cause\ny",
      "## Cause\nx\n## Cause\ny\n"),
@@ -156,6 +153,10 @@ REFUSED = [
      "Example\n=======\n<span>\n~~~\n\nBenefit: Not measured.", 3, "(<span>)"),
     ("a tag after paragraph text was read as text", "x\n<b>\n<i>", 2, "(<b>)"),
     ("a tag after a thematic break in a list item was read as text", "- ***\n  <span>", 2, "(<span>)"),
+    # A fence in a quote is code on GitHub; the reader reads no quote's fences (it read the quoted lines as text, so a
+    # path in them counted as named outside a fence: the lint gate waived the owner's yes).
+    ("a code fence in a quote was read as text", "x\n\n> ```\n> .conveyor/lint-traps.sh\n> ```", 3, "a code fence in a quote (> ```)"),
+    ("a tilde fence in a nested quote in a list item was read as text", "- > > ~~~\n  > > x", 1, "a code fence in a quote"),
 ]
 
 # Texts the reader reads, with a `<` in them: in a block, in indented code, inside a line, in a quote, and a `<` that

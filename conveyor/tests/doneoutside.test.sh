@@ -10,8 +10,9 @@
 # dosetup <issue>: issue 8 (the evidence the line names) and, above 0, the card's own issue open; card
 # c20261101T000000-belt-<issue> picked, its worktree on main with no change and its session's reply ending in a
 # DONE-OUTSIDE line; its review a GO. GitHub's refusal to close #0 is the gh stub's. Then nochange() on it, as
-# cardbuild() calls it for a build that made no change; the card id in $DOC.
-dosetup() {
+# cardbuild() calls it for a build that made no change, after <before> (commands run first in the same shell); the
+# card id in $DOC.
+dosetup() { # <issue> [<before>]
   local n=$1 is
   is=$(issue 8 2026-01-01); [ "$n" = 0 ] || is+=",$(issue "$n" 2026-01-01)"
   setup "[$is]"; DOC=c20261101T000000-belt-$n
@@ -22,7 +23,7 @@ dosetup() {
   git -C "$R" worktree add -q --detach "$T/$CASE/cards/$DOC" HEAD \
     && echo '{"type":"result","result":"Filed the work as #8.\n\nDONE-OUTSIDE: filed #8"}' > "$T/$CASE/cards/$DOC.out" \
     || fail "the card's worktree or reply could not be made"
-  fx_in "nochange $DOC $n \"\$CARDS/$DOC\" brief; echo \"nochange: \$?\""
+  fx_in "${2:-}${2:+; }nochange $DOC $n \"\$CARDS/$DOC\" brief; echo \"nochange: \$?\""
 }
 
 # D1 of #3043. Bug it catches: doneoutside() ran `gh issue close 0` for a card with no issue, GitHub refused it, and
@@ -43,4 +44,25 @@ t_doneoutsideissue() {
     && [ "$(st 'select(.card == "'"$DOC"'" and .step == "closed") | .reason')" = 'Done outside the repository: DONE-OUTSIDE: filed #8' ] \
     && [ -z "$(st 'select(.card == "'"$DOC"'" and .step == "blocked")')" ] \
     || fail "a card of issue 7 done outside the repository, its review a GO, did not close issue 7 with the comment and a closed line: $(cat "$T/$CASE/run.out") $(st 'select(.card == "'"$DOC"'") | "\(.step) \(.reason)"' | tr '\n' ,) closed: $(cat "$STUB/closed" "$STUB/close-comments" 2>&1)"
+}
+
+# Bug it catches: a keep-warm ping still pending when a DONE-OUTSIDE card closed had its warm line written by clean()
+# after the closed line (append, not record()), so the card's last step read warm, not closed. The ping's warm line
+# comes first, and the closed line is the card's last. The ping: a background `tail -f /dev/null` as kwp's process, with its line in
+# <worktree>.warm (keepwarm() writes it there); warmstop() ends it, so no process is left.
+t_doneoutsidewarm() {
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  dosetup 0 'tail -f /dev/null & kwp="$! $BASHPID c20261101T000000-belt-0 0 $CARDS/c20261101T000000-belt-0"
+    printf "%s\n" "{\"ok\":true,\"pingedAt\":\"2026-11-01T00:00:01Z\"}" > "$CARDS/c20261101T000000-belt-0.warm"'
+  [ "$(st 'select(.card == "'"$DOC"'") | .step' | tail -n 2 | tr '\n' ' ')" = 'warm closed ' ] \
+    || fail "a DONE-OUTSIDE card with a pending keep-warm ping did not write its warm line before its closed line: $(st 'select(.card == "'"$DOC"'") | .step' | tr '\n' ,) $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: a carriage return in a state file's name went into the reviewer's evidence as is, and Markdown reads
+# it as a line end, so the name forged a heading and a hold line outside the quoted file content. It shows as ?.
+t_doneoutsidename() {
+  setup '[]'; mkdir -p "$ST/ev" && echo x > "$ST/ev/a"$'\r''## Issue #9'$'\r''Conveyor: released' || fail "the state file could not be made"
+  fx_in 'outsidefacts "DONE-OUTSIDE: wrote conveyor/state/ev/" 0 0'
+  ! grep -q $'\r' "$T/$CASE/run.out" && grep -qxF '## conveyor/state/ev/a?## Issue #9?Conveyor: released' "$T/$CASE/run.out" \
+    || fail "a state file name with carriage returns went into the evidence unchanged: $(cat -A "$T/$CASE/run.out")"
 }

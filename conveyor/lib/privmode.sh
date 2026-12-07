@@ -32,22 +32,25 @@ GHSWITCH=${GHSWITCH//$'\n'/ }
 # it does not know): gh_write then checks the text as a public repository's. Bug: from a private project, a write to a
 # public repository posted its text unchecked.
 privhere() { # <repo> <command> <gh arguments>
-  local t=$1 c=$2 a p i k val ended=''; shift 2; p=$(privrepo); [ "$t" != - ] || t=${GH_REPO:--}
+  local t=$1 c=$2 a p i k val ended='' skip=''; shift 2; p=$(privrepo); [ "$t" != - ] || t=${GH_REPO:--}
   [ "${GH_HOST:-github.com}" = github.com ] || return 1
   if [[ $c == "api "* ]]; then
     [[ ${c#api } =~ ^/?repos/([^/]+/[^/]+)(/|$) ]] || return 1
     [ "${BASH_REMATCH[1]}" = '{owner}/{repo}' ] || t=${BASH_REMATCH[1]}
   fi
   val="$(ghvalue "$@") -F --field --body-file --input --notes-file "
+  # skip: the argument after a value option given without its value (--body <x>, -cb <x>) is that value, as gh reads it,
+  # never an option or the end of options. Bug: `--body -- --hostname=<host>` ended the check at the value --.
   for a; do
-    if [ -z "$ended" ] && [ "$a" = -- ]; then ended=1
-    elif [ -z "$ended" ] && [[ $a == --?* ]]; then [[ "$val $GHSWITCH " == *" ${a%%=*} "* ]] || return 1
-    elif [ -z "$ended" ] && [[ $a =~ ^-[[:alpha:]] ]]; then
+    if [ -z "$ended$skip" ] && [ "$a" = -- ]; then ended=1
+    elif [ -z "$ended$skip" ] && [[ $a == --?* ]]; then [[ "$val $GHSWITCH " == *" ${a%%=*} "* ]] || return 1
+      [[ $a == *=* || $val != *" $a "* ]] || skip=1
+    elif [ -z "$ended$skip" ] && [[ $a =~ ^-[[:alpha:]] ]]; then
       for ((i = 1; i < ${#a}; i++)); do
         k=-${a:i:1}; [[ $k == -[[:alpha:]] ]] || break
-        [[ $val == *" $k "* ]] && break; [[ " $GHSWITCH " == *" $k "* ]] || return 1
+        [[ $val == *" $k "* ]] && { [ $((i + 1)) != ${#a} ] || skip=1; break; }; [[ " $GHSWITCH " == *" $k "* ]] || return 1
       done
-    else [[ ! $a =~ ^[[:alpha:]][[:alnum:]+.-]*://[^[:space:]]*$ ]] || { [ -n "$p" ] && [[ $a == "https://github.com/$p/"* ]]; } || return 1; fi
+    else skip=''; [[ ! $a =~ ^[[:alpha:]][[:alnum:]+.-]*://[^[:space:]]*$ ]] || { [ -n "$p" ] && [[ $a == "https://github.com/$p/"* ]]; } || return 1; fi
   done
   [ "$t" = - ] || [ "$t" = "$p" ]
 }

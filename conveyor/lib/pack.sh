@@ -78,8 +78,12 @@ def reviewrange($s): objects | .review | objects | ($s.properties.review.propert
   | (.minReviews // $d.minReviews.default) as $mn | (.maxReviews // $d.maxReviews.default) as $mx
   | select(($mn | type) == "number" and ($mx | type) == "number" and $mn > $mx)
   | ".review.minReviews: \($mn) is more than review.maxReviews \($mx)";
+# The Before screenshots are taken with review.screenshots.command (shotsetting(), lib/push.sh): before true with no
+# command took none, and said nothing.
+def shotsbefore: objects | .review | objects | .screenshots | objects | select(.before == true and has("command") == false)
+  | ".review.screenshots: before is true but no command is set: set command, which writes main'"'"'s screenshots into dir, or set before to false";
 [$schema[0] | unknown("")] as $bad
-| if $bad != [] then $bad[] elif length != 1 then "\(length) JSON documents, not one" else .[0] | errs($schema[0]; ""), plugin, lintentry, pickrange($schema[0]), reviewrange($schema[0]) end'
+| if $bad != [] then $bad[] elif length != 1 then "\(length) JSON documents, not one" else .[0] | errs($schema[0]; ""), plugin, lintentry, pickrange($schema[0]), reviewrange($schema[0]), shotsbefore end'
 
 # get's field ($f) of the pack ($v) by the schema ($s): the field's schema, walked by its keys, and none means the
 # schema does not name it (exit 2).

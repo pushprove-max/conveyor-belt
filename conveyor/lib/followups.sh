@@ -316,9 +316,9 @@ cleanmark() { grep -qiE '^(\[[^]]*\][[:space:]]*)*\[cleanup\]' <<<"$1"; } # <fin
 # names a trailer or the commit message, and no word of it a file (a "/", ":<line>", ".<ext>") but <card>.trailers. No
 # card can change a commit on main, so followups() and capheals() (lib/fufile.sh) file no card for it and log it on the
 # filed line (commitonly). Bug (#2749): such a follow-up always blocked, also one whose proof cited code. A claim that
-# names any other file is filed as before: one about the engine's trailer code is a bug to fix.
-commitonly() { # <finding>
-  local w c=${1%%Proof:*}; grep -qiE 'trailer|commit message' <<<"$c" || return 1
+# names any other file is filed as before: one about the engine's trailer code is a bug to fix. The leading `<file>:<line>` every finding has (REVIEWT) is left out only when the rest names a landed commit by its id (7 to 40 hex digits): with none, it counts as a file the claim names, so one about the commit message code is filed.
+commitonly() { # <finding>; bug: no finding in the review's form was commitonly
+  local w c=${1%%Proof:*} rx='^((\[[^]]*\][[:space:]]*)*)[^[:space:]]+:[0-9]+([-–][0-9]+)?:?[[:space:]]+'; [[ ! $c =~ $rx ]] || ! grep -qE '(^|[^[:alnum:]])[0-9a-f]{7,40}([^[:alnum:]]|$)' <<<"${c#"${BASH_REMATCH[0]}"}" || c=${BASH_REMATCH[1]}${c#"${BASH_REMATCH[0]}"}; grep -qiE 'trailer|commit message' <<<"$c" || return 1
   w=$(tr -s "[:space:]()<>,;\"'\`" '\n' <<<"$c" | grep -vE '\.trailers(:[0-9]+)?[.:]?$'); ! grep -qE '/|:[0-9]|[A-Za-z0-9_-]\.[A-Za-z]' <<<"$w"
 }
 # <review file>: tofile()'s findings, one a line, but each commitonly() one, which goes to <worktree>.commitonly for the
@@ -721,7 +721,7 @@ nochange() { # <card> <issue> <worktree> <brief>
       ncblock "$c" "$n" "$wt" "${who:-the session} made no change and $claim. The reviewer says that ${t% }." "$kept $said"; return ;;
     *) ncblock "$c" "$n" "$wt" "${who:-the session} made no change and $claim. The review of that claim ended without one clear verdict." "$kept $said"; return ;;
   esac
-  reading fresh >/dev/null 2>&1 # the after reading of the closed line, asked for outside the lock
+  reading fresh >/dev/null 2>&1; [ -z "${kwp:-}" ] || warmoff "$c" # the after reading of the closed line, outside the lock; its warm lines first, as append writes it, not record() (bug: clean() wrote them after it)
   if [ $k = fixed ]; then err=$(locked closed "$c" "$n" "$wt" "$said")
   else err=$(locked doneoutside "$c" "$n" "$said" "$r"); fi || { ncblock "$c" "$n" "$wt" "$err." "$kept $said"; return; }
   clean "$wt"
@@ -737,7 +737,7 @@ nochange() { # <card> <issue> <worktree> <brief>
 # records it wrote come before older files and session logs; the files the limit leaves out are counted. What cannot
 # be read says so. Each issue ends with its hold, as the snapshot gives it, read once at the review (outsideholds()). Each line of an issue's text or a file is quoted (`> `; bug: one forged a `Conveyor:` hold line and an issue heading).
 outsidefacts() { # <DONE-OUTSIDE line> <the card's issue> [<the session's start, epoch seconds>]
-  local w i j f p s m o='' left=40000 more ns hs h q
+  local w i j f p s m o='' left=40000 more ns hs h q nm
   ns=$(outsidenums "$1")
   [ -z "$ns" ] || hs=$(outsideholds "$(ctl 2>/dev/null)" "$(openissues number,body 2>/dev/null)" "$ns" 2>/dev/null) || hs=''
   for i in $ns; do
@@ -753,7 +753,7 @@ outsidefacts() { # <DONE-OUTSIDE line> <the card's issue> [<the session's start,
     while read -r s m f; do
       [ "$left" -gt 0 ] || { more=$((more + 1)); continue; }
       j=$(head -c 4000 "$f" 2>/dev/null) && q=1 || { j="It cannot be read."; q=''; }; j=${j:0:$left}; left=$((left - ${#j})); [ -z "$q" ] || { j=${j//$'\r\n'/$'\n'}; j=${j//$'\r'/$'\n'}; j="> ${j//$'\n'/$'\n'> }"; }
-      o+=$'\n\n## conveyor/state/'"${f#"$ST"/}"$'\n'"$j"
+      nm=${f#"$ST"/}; o+=$'\n\n## conveyor/state/'"${nm//[[:cntrl:]]/?}"$'\n'"$j" # a control character of the name shows as ? (bug: a CR forged a heading)
     done < <(find "$p" -type f 2>/dev/null | while IFS= read -r f; do s=$(p_stat "$f") && echo "$s $f"; done \
       | awk -v t="${3:-0}" '{ print ($2 >= t ? 0 : 1), $0 }' | LC_ALL=C sort -k1,1n -k2,2n -k4 | cut -d' ' -f2-)
     [ "$more" = 0 ] || o+=$'\n\n'"The limit of 40000 characters left out $more more files of $w."

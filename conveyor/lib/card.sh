@@ -48,9 +48,9 @@ switchcode() { # <card> <the step it begins>
       ! grep -qxF "$f () " "$tmp/load" || { why="the new code changes $f(), which the card is running in"; break; }
       [ "$f" != card ] || break
     done; fi
-  [ -n "$why" ] || ( . "$tmp/load" && NAMED='' && names && cardrules "$issue" > "$tmp/rules" && header "$vrule" > "$tmp/hdr" && cardsettings "$tmp/settings" ) >/dev/null 2>&1 \
+  [ -n "$why" ] || ( . "$tmp/load" && NAMED='' && names && cardrules "$issue" > "$tmp/rules" && header "$vrule" > "$tmp/hdr" && cardsettings "$tmp/settings" && lintcmdline > "$tmp/lint" ) >/dev/null 2>&1 \
     || why=${why:-"the new code could not make the card's rules, header and settings"}
-  [ -n "$why" ] || mv -f "$tmp/settings" "$CARDS/$1.settings" 2>/dev/null || why="the new code's settings for the card could not be saved as $CARDS/$1.settings"
+  [ -n "$why" ] || [ ! -e "$CARDS/$1.briefs/lint.cmd" ] || mv -f "$tmp/lint" "$CARDS/$1.briefs/lint.cmd" 2>/dev/null || why="the new code's lint line for the card could not be saved as $CARDS/$1.briefs/lint.cmd"; [ -n "$why" ] || mv -f "$tmp/settings" "$CARDS/$1.settings" 2>/dev/null || { why="the new code's settings for the card could not be saved as $CARDS/$1.settings"; [ ! -e "$CARDS/$1.briefs/lint.cmd" ] || lintcmdline > "$CARDS/$1.briefs/lint.cmd"; } # the Stop hook's lint line (lintbrief(), lib/lint.sh) from the CODE the new settings run their hooks from, or the old one again when the card keeps its old settings. Bug: it kept the old CODE, so the new hook refused it and ran no lint
   if [ -z "$why" ]; then
     # The texts card() made its prompts of, before the switch and after it: its header and rules, and the review
     # texts its rv is made of (KINDS with the kinds judgeon names now). After the next switch, its new ones are old.
@@ -421,7 +421,7 @@ keptrep() {
 # Ends a main-red fix card as closed, its reason the first line of <worktree>.unfixed (bugproof.sh redgreen(), redproof()): main is no
 # longer red for its cases. Its change is dropped: the worktree goes. A closed line that cannot be written (bugproof.sh redclosed(): a case or a push block joined its entry as they ran, too) blocks the card, its reason without the result's "so the card closes" clause.
 greenclose() { # <card> <issue number> <worktree>
-  local t out err=''
+  local t out err=''; [ -z "${kwp:-}" ] || warmoff "$1" # its warm lines before its closed line, which record() does not write (nochange(), lib/followups.sh)
   t=$(head -n 1 "$3.unfixed") && out=$(line "$1" "$2" closed ok "$(jq -cn --arg r "$t" --argjson e "$(ending)" --argjson w "$(waited)" '{reason: $r} + $e + $w')") && err=$(locked redclosed "$1" "$out") \
     || { t=$(head -n 1 "$3.unfixed" 2>/dev/null); t=${t/, so the card closes as already done/}; block "$1" "$2" "$3" "build: ${t%.}. ${err:-The engine could not write the closed line.}"; return; }
   clean "$3"

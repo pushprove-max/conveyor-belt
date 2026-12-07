@@ -156,6 +156,14 @@ t_lintcalledfence() {
   [ "$(readied)" = "$STOPPED .conveyor/lint-traps.sh" ] \
     || fail "a policy file named only in a fenced block freed the change of the yes: $(cat "$T/$CASE/run.out")"
 }
+# Bug it catches: a path only in a fenced block inside a quote (`> ```` lines, code on GitHub) was read as text, so it
+# freed the change of the yes. The fence reader refuses such a body: it names nothing, and the change stops.
+t_lintcalledquote() {
+  calledsetup $'The lint run says:\n\n> ```\n> .conveyor/lint-traps.sh:3: T2\n> ```\n\nFix the code.' 'echo t1 >> .conveyor/lint-traps.sh'
+  readygate
+  [ "$(readied)" = "$STOPPED .conveyor/lint-traps.sh" ] \
+    || fail "a policy file named only in a quoted fenced block freed the change of the yes: $(cat "$T/$CASE/run.out")"
+}
 
 # Bug it catches: after a fast merge with main the policy diff has a new hash, and settle() stopped for the yes even
 # when the issue names the file. It goes on with the record line.

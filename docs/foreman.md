@@ -394,7 +394,7 @@ either: see [Filing a plan](#filing-a-plan). Before it files, it can check the f
 `conveyor.sh foreman check-issue <path> [--kind fix|feat]`. This command reads the file as the checks below read a body
 file. A section in a fenced code block does not count as that section. Conveyor does not read the code fences of a
 body that has a carriage return (CR) not in a CRLF line end, or a line that starts an HTML block or comment (such as
-`<!--`, `<details>`, or a tag alone on its line). The command and the filing hook refuse such a
+`<!--`, `<details>`, or a tag alone on its line), or a code fence in a quote (a `>` line that opens a fence). The command and the filing hook refuse such a
 body and name the line. Put that text in backticks or take it out. But a fenced `## Done when` heading before the
 section counts as a second `Done when` heading. The command names each part that is missing: a `## Cause` section in
 a fix issue (with `--kind fix`, or with a `## What happens now` section), a `## Design` section when the body has a
