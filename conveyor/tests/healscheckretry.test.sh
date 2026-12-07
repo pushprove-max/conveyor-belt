@@ -46,13 +46,16 @@ t_healscheckretryonce() {
   local u3 u4
   hcr_setup
   hcr_check
-  u3=$(jq -r .models.haiku.usd "$ST/healscheck.json")
+  u3=$(jq -r .models.first.usd "$ST/healscheck.json")
   echo 1 > "$STUB/failn"; hcr_fail 'API Error: Connection error.'; echo 'some error' > "$STUB/failerr"
   hcr_check
   [ "$RC" = 0 ] && [ "$(jq -r .state "$ST/healscheck.json")" = "done" ] && [ "$(jq -c '.steps[0] | [.done, .of]' "$ST/healscheck.json")" = '[3,3]' ] \
     || fail "group 2, failed once, did not get its second try, or the check did not end done with all 3 entries: $(cat "$T/$CASE/run.out" "$ST/healscheck.json" 2>&1)"
   [ "$(wc -l < "$STUB/tries-h-2")" = 2 ] || fail "group 2 was not called 2 times: $(wc -l < "$STUB/tries-h-2")"
-  u4=$(jq -r .models.haiku.usd "$ST/healscheck.json")
+  # The record names the readers by their step, first and second, not by a model (the Board reads these names).
+  [ "$(jq -c '[[.steps[].name], (.models | keys)]' "$ST/healscheck.json")" = '[["first","second","files"],["first","second"]]' ] \
+    || fail "the check's record does not name its steps first and second: $(cat "$ST/healscheck.json")"
+  u4=$(jq -r .models.first.usd "$ST/healscheck.json")
   jq -en --argjson a "$u3" --argjson b "$u4" '$a > 0 and ($b - $a * 4 / 3 | fabs) < 0.00001' > /dev/null \
     || fail "the cost does not have both tries of group 2: 3 calls cost $u3, the check with 4 cost $u4"
   [ ! -e "$ST/healscheck-failed" ] && [ "$(jq -r '.failedAt // "none"' "$ST/healscheck.json")" = none ] \
@@ -67,7 +70,7 @@ t_healscheckretrytwice() {
   hcr_fail "API Error: 500 second {\"headers\":{\"Authorization\":\"Bearer $k\"}}" "$STUB/failout.2"; printf 'err two\n' > "$STUB/failerr.2"
   hcr_check
   why=$(jq -r .reason "$ST/healscheck.json")
-  [ "$(jq -r .state "$ST/healscheck.json")" = failed ] && [[ $why == "the haiku call of group 2 of 3 failed 2 times; the last ended with exit 1: API Error: 500 second "* ]] \
+  [ "$(jq -r .state "$ST/healscheck.json")" = failed ] && [[ $why == "the first reader's call of group 2 of 3 failed 2 times; the last ended with exit 1: API Error: 500 second "* ]] \
     || fail "a group that failed 2 times did not fail the check with its second try's result text: $(cat "$ST/healscheck.json")"
   # The reason is shown on the Board: a credential in the call's output is left out of it.
   [[ $why != *"$k"* && $why == *'[left out]'* ]] || fail "the reason shows the credential of the call's output: $why"
@@ -109,7 +112,7 @@ t_healscheckretrysilent() {
   hcr_setup
   echo 2 > "$STUB/failn"; : > "$STUB/failout"; : > "$STUB/failerr"
   hcr_check
-  [ "$(jq -r .reason "$ST/healscheck.json")" = "the haiku call of group 2 of 3 failed 2 times; the last ended with exit 1: it printed nothing" ] \
+  [ "$(jq -r .reason "$ST/healscheck.json")" = "the first reader's call of group 2 of 3 failed 2 times; the last ended with exit 1: it printed nothing" ] \
     || fail "a call that printed nothing is not said so: $(cat "$ST/healscheck.json")"
 }
 
@@ -118,6 +121,6 @@ t_healscheckretrylimit() {
   echo 2 > "$STUB/failn"; hcr_fail 'API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"usage limit"}}'; : > "$STUB/failerr"
   hcr_check
   [ "$(wc -l < "$STUB/tries-h-2")" = 1 ] || fail "a first try that said a usage limit was tried again"
-  [ "$(jq -r .state "$ST/healscheck.json")" = failed ] && [[ $(jq -r .reason "$ST/healscheck.json") == "the haiku call of group 2 of 3 ended with exit 1 and no answer: API Error: 429 "* ]] \
+  [ "$(jq -r .state "$ST/healscheck.json")" = failed ] && [[ $(jq -r .reason "$ST/healscheck.json") == "the first reader's call of group 2 of 3 ended with exit 1 and no answer: API Error: 429 "* ]] \
     || fail "a usage limit did not fail the check as before: $(cat "$ST/healscheck.json")"
 }

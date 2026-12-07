@@ -13,8 +13,8 @@
 //     check dropped (gone).
 (() => {
   const ESTIMATE = 0.02;  // the usd of an entry with no done check to count from (#2741: Haiku and Sonnet at list price)
-  const STEPS = [['haiku', '1. Haiku reads each entry', 'Haiku reads each open entry in a copy of main, read-only.'],
-    ['sonnet', '2. Sonnet reads again', 'Sonnet reads each entry that Haiku did not call open. Its verdict counts.'],
+  const STEPS = [['first', '1. Haiku reads each entry', 'Haiku reads each open entry in a copy of main, read-only.'],
+    ['second', '2. Sonnet reads again', 'Sonnet reads each entry that Haiku did not call open. Its verdict counts.'],
     ['files', '3. Did the file change?', 'For each fixed entry: did main change its file since the entry?']];
   const STATE = { running: ['Running', 'info'], done: ['Done', 'ok'], stopped: ['Stopped', 'quiet'], failed: ['Failed', 'bad'] };
   const VERDICT = { 'fixed-unchanged': ['Fixed, file unchanged', 'warn'], open: ['Open', 'quiet'], unsure: ['Unsure', 'quiet'], kept: ['Kept open', 'quiet'] };
@@ -24,9 +24,33 @@
   // The one project's list (heals-audit's repoOf), else null; and its check record, else null.
   const listOf = () => { const repo = audit.repoOf(); return repo ? S.m.lists.find((x) => x.repo === repo) : null; };
   const entriesOf = (x) => (x && Array.isArray(x.entries) ? x.entries.filter((e) => e && typeof e === 'object') : []);
-  const recOf = (x) => (x && x.check && typeof x.check === 'object' && STATE[x.check.state] ? x.check : null);
+  // A check's step names before they were first and second, as the snapshot reader reads them (checknames and checkby
+  // of conveyor/pylib/snapshot/heals.py): a Board that keeps its last good data.js (dashboard_panels.sh) can serve them.
+  const OLDSTEP = { haiku: 'first', sonnet: 'second' }, oldStep = (k) => typeof k === 'string' && Object.hasOwn(OLDSTEP, k);
+  // Check record rec with old names (steps[].name, models.haiku, models.sonnet) read as first and second; a model key
+  // whose new name is also there is kept as it is. A part of no shape it reads stays as it is.
+  function checkNames(rec) {
+    const s = rec.steps, m = rec.models, out = { ...rec };
+    if (Array.isArray(s)) out.steps = s.map((x) => (x && typeof x === 'object' && oldStep(x.name) ? { ...x, name: OLDSTEP[x.name] } : x));
+    if (m && typeof m === 'object' && !Array.isArray(m)) {
+      out.models = Object.fromEntries(Object.entries(m).map(([k, v]) => [oldStep(k) && !Object.hasOwn(m, OLDSTEP[k]) ? OLDSTEP[k] : k, v]));
+    }
+    return out;
+  }
+  // The reader of an entry's check (check.by), an old name read as first or second.
+  const byOf = (c) => (oldStep(c.by) ? OLDSTEP[c.by] : c.by);
+  const recOf = (x) => (x && x.check && typeof x.check === 'object' && STATE[x.check.state] ? checkNames(x.check) : null);
   const day = (t, time) => { const ms = S.ctx.parse(t); return ms === null ? 'not read' : S.ctx.stamp(ms, { date: true, time }); };
-  const read = (rec) => num(obj(obj(rec.models).haiku).entries);
+  const read = (rec) => num(obj(obj(rec.models).first).entries);
+  // What the page draws of check record rec (recOf's): the title line's count, a step card's done and of, the Still
+  // open tile's split; and who read an entry's check c.
+  const fixedOf = (rec) => { const c = obj(rec.counts); return `${(num(c.fixedDropped) || 0) + (num(c.fixedUnchanged) || 0)} fixed of ${read(rec) || 0}`; };
+  const stepOf = (rec, k) => { const s = obj((Array.isArray(rec.steps) ? rec.steps : []).find((y) => obj(y).name === k)); return { done: num(s.done) || 0, of: num(s.of) || 0 }; };
+  function splitOf(rec) {
+    const open = (k) => num(obj(obj(rec.models)[k]).open);
+    return open('first') !== null && open('second') !== null ? `${open('first')} Haiku · ${open('second')} Sonnet` : '';
+  }
+  const readBy = (c) => (byOf(c) === 'second' ? 'Haiku, then Sonnet' : 'Haiku');
   // What a check of n entries costs: the last done check's usd for each entry it read, else ESTIMATE an entry.
   function estimate(rec, n) {
     const per = rec && rec.state === 'done' && num(rec.usd) !== null && read(rec) ? rec.usd / read(rec) : ESTIMATE;
@@ -67,7 +91,7 @@
     S.ctx.setAttr(b, 'title', x ? 'Checks each open entry against main. Drops the fixed entries whose file changed, and marks the others for you' : audit.ONE);
     const line = head.querySelector('.sh-check-read'), done = rec && rec.state === 'done';
     line.hidden = !done;
-    if (done) { const c = obj(rec.counts); S.ctx.setText(line, `last check ${day(rec.ended, true)}, ${(num(c.fixedDropped) || 0) + (num(c.fixedUnchanged) || 0)} fixed of ${read(rec) || 0}`); }
+    if (done) S.ctx.setText(line, `last check ${day(rec.ended, true)}, ${fixedOf(rec)}`);
   }
 
   // ---- the check box ----
@@ -89,9 +113,9 @@
     patch(box, out);
   }
   function stepsEl(rec) {
-    const box = h('div', 'sh-chk-steps'), steps = Array.isArray(rec.steps) ? rec.steps : [];
+    const box = h('div', 'sh-chk-steps');
     STEPS.forEach(([k, name, what]) => {
-      const s = obj(steps.find((y) => obj(y).name === k)), done = num(s.done) || 0, of = num(s.of) || 0, card = h('div', 'sh-chk-step');
+      const { done, of } = stepOf(rec, k), card = h('div', 'sh-chk-step');
       const bar = h('span', 'meter'), fill = h('span', 'meter-fill');
       fill.style.transform = `scaleX(${of ? Math.min(1, done / of) : 0})`;
       bar.append(fill);
@@ -107,8 +131,7 @@
   // lib/healscheck.sh): an entry it marked open can leave the list since (a batch card takes it, a landing drops it),
   // and the snapshot shows no batched entry. A record with no split (a check before the split was kept) shows none.
   function doneEls(rec) {
-    const ctx = S.ctx, c = obj(rec.counts), open = (k) => num(obj(obj(rec.models)[k]).open);
-    const split = open('haiku') !== null && open('sonnet') !== null ? `${open('haiku')} Haiku · ${open('sonnet')} Sonnet` : '', tiles = h('div', 'sh-tiles sh-chk-tiles');
+    const ctx = S.ctx, c = obj(rec.counts), split = splitOf(rec), tiles = h('div', 'sh-tiles sh-chk-tiles');
     [['dropped', 'Fixed on main, dropped', 'ok', c.fixedDropped, 'left the list as fixed'], ['unchanged', 'Fixed, file unchanged', 'warn', c.fixedUnchanged, 'on the list, marked for you'],
       ['open', 'Still open', '', c.open, split], ['unsure', 'Unsure', '', c.unsure, 'Sonnet could not tell']].forEach(([k, label, tone, n, sub]) => {
       const t = h('div', `sh-tile${tone ? ` is-${tone}` : ''}`);
@@ -118,8 +141,8 @@
     });
     const dl = h('dl', 'sh-facts sh-chk-models'), fact = (k, v) => dl.append(h('dt', null, k), h('dd', null, v));
     const model = (k) => { const v = obj(obj(rec.models)[k]); return `${plural(num(v.entries) || 0, 'entry', 'entries')} · ${ctx.money(v.usd)}`; };
-    fact('Haiku', model('haiku'));
-    fact('Sonnet', model('sonnet'));
+    fact('Haiku', model('first'));
+    fact('Sonnet', model('second'));
     fact('Per entry', read(rec) && num(rec.usd) !== null ? ctx.money(rec.usd / read(rec)) : ctx.money(null));
     return [tiles, dl];
   }
@@ -141,7 +164,7 @@
     const box = h('div', 'sh-last-check'), dl = h('dl', 'sh-facts'), fact = (k, ...v) => { const dd = h('dd', null); dd.append(...v); dl.append(h('dt', null, k), dd); };
     box.dataset.key = 'check';
     fact('Verdict', ctx.chip(VERDICT[c.verdict][0], VERDICT[c.verdict][1]));
-    fact('Read by', [c.by === 'sonnet' ? 'Haiku, then Sonnet' : 'Haiku', day(c.time, false), typeof c.sha === 'string' ? c.sha.slice(0, 7) : ''].filter(Boolean).join(' · '));
+    fact('Read by', [readBy(c), day(c.time, false), typeof c.sha === 'string' ? c.sha.slice(0, 7) : ''].filter(Boolean).join(' · '));
     fact('Why', said(h('span', null), c.why || 'The check gave no reason.', e));
     if (typeof c.file === 'string' && c.file) fact('File', window.DASH_APP.text.codeEl(e.repoUrl, c.file, new Set(), 'sh-file').el, ' · no change since the entry');
     box.append(h('p', 'sh-label', 'Last check'), dl);
@@ -169,6 +192,6 @@
   }
   window.DASH_APP.part('heals-check', (shared) => {
     ({ S, h, said, plural, patch, send, audit, num } = shared);
-    return { button, readEl, draw, boxEl, drawBox, marked, rowChips, detailEls, gone, post, day, STATE };  // post, day, STATE: Fix comments with Haiku's too (parts/heals-fix.js)
+    return { button, readEl, draw, boxEl, drawBox, marked, rowChips, detailEls, gone, post, day, STATE, recOf, fixedOf, stepOf, splitOf, readBy };  // post, day, STATE: Fix comments with Haiku's too (parts/heals-fix.js)
   });
 })();

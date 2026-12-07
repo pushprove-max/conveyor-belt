@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's selfheals (healssnap(), lib/snapshot.sh): the self-heals list and the docs list, each open entry
 newest first with its areas, the dropped entries, the last sort, the record of the last `heals check` (check;
-each entry's own check, as its line holds it) and of the last `heals fix` with its entries (fix), and what a start
+each entry's own check, as its line holds it but an old reader name, checkby()) and of the last `heals fix` with its entries (fix), and what a start
 of `heals fix` takes now (fixable). Each self-heals entry carries where it points, as
 a batch packs it (healspos(), HEALSPOSJQ, lib/healspos.sh): the file its finding names (fileof(), AREAJQ,
 lib/areas.sh), the line of it, and the test files the test map gives that file (healsmap(): mapread(),
@@ -305,7 +305,7 @@ def healssnap(f, cards=(), ended=None, snap=None):
         tm = None
     try:
         nm = healsnamed(tm)
-        es, xs = stream(sh), stream(os.path.join(f.st, "healsdropped.jsonl"))
+        es, xs = [checkby(x) for x in stream(sh)], [checkby(x) for x in stream(os.path.join(f.st, "healsdropped.jsonl"))]
         en = healsended(f, xs + es, cards, ended, snap)
         o = [{**x, **healspos(x, m, f.cards or "", tm, nm)} for x in _open(es)]
         o = harmends([{**x, "heal": healof(x)} for x in o], en)
@@ -347,14 +347,36 @@ def fixable(f, es, m):
 
 
 def checkpart(f):
-    """healssnap's check: the record of the last `heals check` (healscheck.json, lib/healscheck.sh) as it is, None when
+    """healssnap's check: the record of the last `heals check` (healscheck.json, lib/healscheck.sh) as it is, its old step
+    names read as first and second (checknames(); an entry's check.by too, checkby()), None when
     there is none or it is no object. One that says running whose runner (its pid, started at its pidStarted: procs.alive,
     so a pid used again by another process is not it) has ended says failed, with why: the machine or the engine stopped
     it before it could write its end, and the Board would show it running for ever."""
     v = readjson(os.path.join(f.st, "healscheck.json"))
     if not isinstance(v, dict):
         return None
-    return ranout(v)
+    return ranout(checknames(v))
+
+
+# The check's steps as a record written before they were named first and second calls them.
+OLDSTEP = {"haiku": "first", "sonnet": "second"}
+
+
+def checknames(v):
+    """A check's record v with the old step names (steps[].name, models.haiku, models.sonnet) read as first and second;
+    a record with the new names, or a part that is not of the shape it reads, as it is."""
+    s, m = v.get("steps"), v.get("models")
+    if isinstance(s, list):
+        v = {**v, "steps": [{**x, "name": OLDSTEP[x["name"]]} if isinstance(x, dict) and x.get("name") in OLDSTEP else x for x in s]}
+    if isinstance(m, dict):
+        v = {**v, "models": {OLDSTEP.get(k, k) if OLDSTEP.get(k) not in m else k: x for k, x in m.items()}}
+    return v
+
+
+def checkby(x):
+    """Entry x with the reader of its check (check.by) of an old name read as first or second; else as it is."""
+    c = x.get("check")
+    return {**x, "check": {**c, "by": OLDSTEP[c["by"]]}} if isinstance(c, dict) and c.get("by") in OLDSTEP else x
 
 
 def ranout(v):

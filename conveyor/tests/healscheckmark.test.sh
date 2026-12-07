@@ -20,8 +20,8 @@ t_healscheckseen() {
   jq -cn '{card: "c2-8", issue: 8, repo: "r", finding: "F h-1", effect: "self-heals", why: "w", from: "review"}' > "$T/$CASE/seen.json"
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   fx_in '. "$HERE/lib/healscheck.sh" || exit 9 # as commands/heals.sh sources it
-    healscheckstep() { if [ "$1" = haiku ]; then : > "$w/haiku.v" && healsagain "$SELFHEALS" "" "$(cat "'"$T/$CASE/seen.json"'")" 2026-12-01T00:00:00Z 1
-      else echo "{\"id\": \"h-1\", \"v\": \"FIXED\", \"why\": \"main has no such code\"}" > "$w/sonnet.v"; fi; }
+    healscheckstep() { if [ "$1" = first ]; then : > "$w/first.v" && healsagain "$SELFHEALS" "" "$(cat "'"$T/$CASE/seen.json"'")" 2026-12-01T00:00:00Z 1
+      else echo "{\"id\": \"h-1\", \"v\": \"FIXED\", \"why\": \"main has no such code\"}" > "$w/second.v"; fi; }
     healscheckstart && exec {HCLOCK}>&- && flock "$HEALSCHECKLOCK" true # the lock lives on in the runner alone, as when the command ends'
   [ "$RC" = 0 ] && [ "$(jq -r .state "$ST/healscheck.json" 2>&1)" = "done" ] && [ "$(jq -r .sightings "$ST/selfheals.jsonl")" = 1 ] \
     || fail "the check with h-1 listed again during it did not end done, or the listing did not reach the list (rc $RC): $(cat "$T/$CASE/run.out" "$ST/healscheck.json" "$ST/selfheals.jsonl" 2>&1)"

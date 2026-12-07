@@ -2,26 +2,29 @@
 # `conveyor.sh heals check [stop [<run id>]]`, `heals check keep <id>...` and `heals fixed <id>...` (docs/commands.md): a check of each open entry of the self-heals list (SELFHEALS; not
 # the docs list) against main as it is now, in the background, one at a time for each project (HEALSCHECKLOCK, which
 # its runner holds). It reads the open entries (no batch card holds them) and a copy of main at its start: `git archive`
-# of main's head in a temp folder, with no .claude/settings*.json. Step 1: Haiku reads the entries in groups of
-# HEALSCHECKGROUP, HEALSCHECKAT groups at once, each one read-only `claude -p` in the copy (healscheckcall()). Step 2:
-# Sonnet reads, the same way, each entry Haiku did not call OPEN (also one it gave no verdict for); its verdict is the
-# result for those, and Haiku's OPEN the result for the rest. Step 3: for each FIXED entry, the first file its finding
+# of main's head in a temp folder, with no .claude/settings*.json. Step 1, first: the first reader (HEALSCHECKHAIKU)
+# reads the entries in groups of HEALSCHECKGROUP, HEALSCHECKAT groups at once, each one read-only `claude -p` in the copy
+# (healscheckcall()). Step 2, second: the second reader (HEALSCHECKSONNET) reads, the same way, each entry the first did
+# not call OPEN (also one it gave no verdict for); its verdict is the result for those, and the first's OPEN the result
+# for the rest. Step 3: for each FIXED entry, the first file its finding
 # names (fileof(), lib/areas.sh) changed when main no longer has it or `git log --since=<the entry's time>` names a
 # commit of it; an entry that names no file, or has no time, counts as unchanged. At the end, under the list's lock,
 # each FIXED entry whose file changed leaves the list as fixed (healsgone(), lib/heals.sh), its dropped line with check
 # {run, time, why}; each other entry still open gets check {run, time, sha, verdict: open | unsure | fixed-unchanged,
-# why, by: haiku | sonnet, and file for fixed-unchanged}. An entry that left the list, or that a batch card took, during
+# why, by: first | second, and file for fixed-unchanged}. An entry that left the list, or that a batch card took, during
 # the check is skipped; so is one a review listed again during it (healsagain(), lib/healslist.sh: its sightings grew
 # after the check read it; bug: the check marked it on the code before that sighting, and `heals fixed` dropped it on
 # that mark). A stopped or failed check drops nothing and marks nothing.
 # Its record, HEALSCHECK: {id, repo, sha (main's commit), started, ended, state: running | done | stopped | failed, pid
-# and pidStarted (p_started(), lib/portable.sh: a pid used again by another process is not the runner) while it runs, reason (failed: why), steps: [{name: haiku | sonnet | files, done, of}], usd, counts: {fixedDropped,
-# fixedUnchanged, open, unsure}, models: {haiku: {entries, usd, open}, sonnet: {entries, usd, open}}} (open, the
-# entries each model marked open, once done), failedAt (a check failed by a call: HEALSCHECKFAILED, which then holds that
+# and pidStarted (p_started(), lib/portable.sh: a pid used again by another process is not the runner) while it runs, reason (failed: why), steps: [{name: first | second | files, done, of}], usd, counts: {fixedDropped,
+# fixedUnchanged, open, unsure}, models: {first: {entries, usd, open}, second: {entries, usd, open}}} (open, the
+# entries each reader marked open, once done), failedAt (a check failed by a call: HEALSCHECKFAILED, which then holds that
 # call's ask, out and err; a later failed check writes over it, a check that passes leaves it; none when they could
 # not be copied, and the reason says so), written at the start,
 # after each group and at the end; a new check replaces it. Each call's usage is priced at list price (stepsusd(),
-# lib/records.sh); a usd is null while one of its calls has no price.
+# lib/records.sh); a usd is null while one of its calls has no price. A record written before the steps were named
+# first and second has haiku and sonnet in their place (steps[].name, by, models); the snapshot reads it as first and
+# second (checknames(), pylib/snapshot/heals.py).
 HEALSCHECKGROUP=10 HEALSCHECKAT=4 HEALSCHECKLIMIT=1800 HEALSCHECKAGAIN=20 HEALSCHECKHAIKU=claude-haiku-5-5 HEALSCHECKSONNET=claude-sonnet-5-5
 # jq, with $e the entries a call was asked about, on the lines of its answer: {id, v: OPEN | FIXED | UNSURE, why} for
 # each entry of $e that one line `<id> OPEN|FIXED|UNSURE: <sentence>` answers; an entry with no line, two, or one whose
@@ -95,8 +98,8 @@ healscheckstart() {
     || { rm -rf "$w"; echo "conveyor: the self-heals list could not be read; no check started" >&2; return 1; }
   n=$(($(wc -l < "$w/entries"))) id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
   r=$(jq -cn --arg id "$id" --arg repo "$REPO" --arg sha "$sha" --arg t "$(clock)" --argjson n "$n" '{id: $id, repo: $repo, sha: $sha, started: $t, ended: null,
-    state: "running", pid: null, steps: [{name: "haiku", done: 0, of: $n}, {name: "sonnet", done: 0, of: 0}, {name: "files", done: 0, of: 0}], usd: 0,
-    counts: {fixedDropped: 0, fixedUnchanged: 0, open: 0, unsure: 0}, models: {haiku: {entries: $n, usd: 0}, sonnet: {entries: 0, usd: 0}}}') && taput "$HEALSCHECK" "$r" \
+    state: "running", pid: null, steps: [{name: "first", done: 0, of: $n}, {name: "second", done: 0, of: 0}, {name: "files", done: 0, of: 0}], usd: 0,
+    counts: {fixedDropped: 0, fixedUnchanged: 0, open: 0, unsure: 0}, models: {first: {entries: $n, usd: 0}, second: {entries: 0, usd: 0}}}') && taput "$HEALSCHECK" "$r" \
     || { rm -rf "$w"; echo "conveyor: the record of the self-heals check could not be written; no check started" >&2; return 1; }
   HCLOCK=$fd
   # The runner holds no descriptor of this process's but the lock: the Board's ssh ends with this process, not with it.
@@ -130,10 +133,10 @@ healscheckrun() { # <w> <the record>
   me=$BASHPID # the runner: a $( ) is a subshell with a BASHPID of its own
   healscheckset --argjson p "$me" --arg s "$(p_started "$me")" '.pid = $p | .pidStarted = $s' || { rm -rf "$w"; return 1; }
   HCACCT=$(ctlacct "$(ctl 2>/dev/null)"); claudedyn # CLAUDE_DYN, CLAUDE_HL (lib/control.sh)
-  healscheckstep haiku "$HEALSCHECKHAIKU" "$w/entries" || rc=$?
+  healscheckstep first "$HEALSCHECKHAIKU" "$w/entries" || rc=$?
   if [ $rc = 0 ]; then
-    jq -c --slurpfile v "$w/haiku.v" '. as $x | select(any($v[]; .id == $x.id and .v == "OPEN") | not)' "$w/entries" > "$w/sonnet.in" \
-      && healscheckstep sonnet "$HEALSCHECKSONNET" "$w/sonnet.in" || rc=$?
+    jq -c --slurpfile v "$w/first.v" '. as $x | select(any($v[]; .id == $x.id and .v == "OPEN") | not)' "$w/entries" > "$w/second.in" \
+      && healscheckstep second "$HEALSCHECKSONNET" "$w/second.in" || rc=$?
   fi
   [ $rc != 0 ] || healscheckfiles "$w" || rc=$?
   [ $rc != 0 ] || [ -z "$HCSTOP" ] || rc=2
@@ -163,7 +166,7 @@ healscheckstep() { # <name> <model> <entries>
   while :; do
     while [ -z "$HCSTOP" ] && [ ${#job[@]} -lt "$HEALSCHECKAT" ] && [ "$next" -lt "$g" ]; do
       sed -n "$((next * HEALSCHECKGROUP + 1)),$(((next + 1) * HEALSCHECKGROUP))p" "$e" > "$w/$name.$next.in" \
-        && healscheckprompt "$w/$name.$next.in" > "$w/$name.$next.ask" || { HCWHY="the $name prompt could not be written"; healscheckkill "${!job[@]}"; return 1; }
+        && healscheckprompt "$w/$name.$next.in" > "$w/$name.$next.ask" || { HCWHY="the $name reader's prompt could not be written"; healscheckkill "${!job[@]}"; return 1; }
       healscheckcall "$model" "$w" "$w/$name.$next" & job[$!]=$next; next=$((next + 1))
     done
     [ -z "$HCSTOP" ] || { healscheckkill "${!job[@]}"; return 2; }
@@ -194,10 +197,10 @@ healscheckstep() { # <name> <model> <entries>
     fi
     u=$(jq -s . "$w/$name.steps" | stepsusd)
     healscheckset --arg s "$name" --argjson d "$got" --argjson u "${u:-null}" '(.steps[] | select(.name == $s)).done = $d | .models[$s].usd = $u
-      | .usd = (if .models.haiku.usd == null or .models.sonnet.usd == null then null else (.models.haiku.usd + .models.sonnet.usd) * 10000 | round / 10000 end)' || { healscheckkill "${!job[@]}"; return 1; }
+      | .usd = (if .models.first.usd == null or .models.second.usd == null then null else (.models.first.usd + .models.second.usd) * 10000 | round / 10000 end)' || { healscheckkill "${!job[@]}"; return 1; }
     $end || continue
-    if [ -n "${again[$k]:-}" ]; then HCWHY="the $name call of group $((k + 1)) of $g failed 2 times; the last ended with exit $rc: $(healscheckwhy "$w/$name.$k")"
-    else HCWHY="the $name call of group $((k + 1)) of $g ended with exit $rc and no answer: $(healscheckwhy "$w/$name.$k")"; fi
+    if [ -n "${again[$k]:-}" ]; then HCWHY="the $name reader's call of group $((k + 1)) of $g failed 2 times; the last ended with exit $rc: $(healscheckwhy "$w/$name.$k")"
+    else HCWHY="the $name reader's call of group $((k + 1)) of $g ended with exit $rc and no answer: $(healscheckwhy "$w/$name.$k")"; fi
     HCFAILED=$w/$name.$k
     return 1
   done
@@ -266,15 +269,15 @@ or `<id> UNSURE: <one sentence>` when you cannot tell. The sentence names the fi
   jq -r '"\(.id) (listed \(.time // "at a time not on record")): \(.finding)"' "$1"
 }
 # Step 3, in <w>/result, a line for each entry: {id, verdict: open | unsure | fixed (its file changed) |
-# fixed-unchanged, why, by: haiku | sonnet, file (of a FIXED one: the file its finding names, or null)}. An entry
-# Sonnet was asked about and gave no verdict for is unsure. Returns 2 when stopped.
+# fixed-unchanged, why, by: first | second, file (of a FIXED one: the file its finding names, or null)}. An entry
+# the second reader was asked about and gave no verdict for is unsure. Returns 2 when stopped.
 healscheckfiles() { # <w>
   local w=$1 l f t c sha n i=0
   sha=$(jq -r .sha <<<"$HCREC") || return 1
-  jq -c --slurpfile h "$w/haiku.v" --slurpfile s "$w/sonnet.v" --argjson m "$(areamap)" "$AREAJQ"'. as $x | (first($h[] | select(.id == $x.id)) // null) as $hv
+  jq -c --slurpfile h "$w/first.v" --slurpfile s "$w/second.v" --argjson m "$(areamap)" "$AREAJQ"'. as $x | (first($h[] | select(.id == $x.id)) // null) as $hv
     | (first($s[] | select(.id == $x.id)) // null) as $sv
-    | if $hv.v == "OPEN" then {id, verdict: "open", why: $hv.why, by: "haiku"}
-      else {id, by: "sonnet"} + (if $sv == null then {verdict: "unsure", why: "Sonnet gave no verdict"} else {verdict: ($sv.v | ascii_downcase), why: $sv.why} end) end
+    | if $hv.v == "OPEN" then {id, verdict: "open", why: $hv.why, by: "first"}
+      else {id, by: "second"} + (if $sv == null then {verdict: "unsure", why: "the second reader gave no verdict"} else {verdict: ($sv.v | ascii_downcase), why: $sv.why} end) end
     | if .verdict == "fixed" then . + {file: ($x.finding | fileof($m; "")), time: $x.time} else . end' "$w/entries" > "$w/verdicts" || return 1
   n=$(jq -s 'map(select(.verdict == "fixed")) | length' "$w/verdicts") || return 1
   healscheckset --argjson n "$n" '(.steps[] | select(.name == "files")) |= (.of = $n | .done = 0)' || return 1
@@ -298,7 +301,7 @@ healscheckmark() { # <w>
   local w=$1 t c d
   t=$(clock) || return 1
   c=$( exec 9>>"$SELFHEALS.lock" && flock -w 30 9 || exit 1 # opened in here: a redirection of an assignment alone is not open in its $( )
-    [ -e "$SELFHEALS" ] || { echo '[{"fixedDropped": 0, "fixedUnchanged": 0, "open": 0, "unsure": 0}, {"haiku": 0, "sonnet": 0}]'; exit 0; } # no list: nothing to mark
+    [ -e "$SELFHEALS" ] || { echo '[{"fixedDropped": 0, "fixedUnchanged": 0, "open": 0, "unsure": 0}, {"first": 0, "second": 0}]'; exit 0; } # no list: nothing to mark
     jq -c --slurpfile r "$w/result" --slurpfile s "$w/entries" --argjson x "$HCREC" --arg t "$t" '(reduce $r[] as $e ({}; .[$e.id] = $e)) as $m
       | (reduce $s[] as $e ({}; .[$e.id] = $e.sightings)) as $n
       | if type == "object" and .batched == null and (.id | type) == "string" and $m[.id] != null and (.sightings // 0) == $n[.id] then $m[.id] as $e
@@ -309,8 +312,8 @@ healscheckmark() { # <w>
     [ "$d" = '[]' ] || healsgone "$d" fixed || exit 1
     jq -cs --arg run "$(jq -r .id <<<"$HCREC")" --argjson d "$d" '[.[] | objects | select(.check.run == $run) | .check] as $k | [$k[].verdict] as $v
       | [{fixedDropped: ($d | length)} + ({fixedUnchanged: "fixed-unchanged", open: "open", unsure: "unsure"} | map_values(. as $w | $v | map(select(. == $w)) | length)),
-        ({haiku: "haiku", sonnet: "sonnet"} | map_values(. as $m | $k | map(select(.verdict == "open" and .by == $m)) | length))]' "$SELFHEALS"
+        ({first: "first", second: "second"} | map_values(. as $m | $k | map(select(.verdict == "open" and .by == $m)) | length))]' "$SELFHEALS"
   ) || { HCWHY="the self-heals list could not be written"; return 1; }
-  # The open split by model is kept now, with the counts: an entry leaves the list later (a batch card, a landing).
-  healscheckset --argjson c "$c" '.counts = $c[0] | .models.haiku.open = $c[1].haiku | .models.sonnet.open = $c[1].sonnet'
+  # The open split by reader is kept now, with the counts: an entry leaves the list later (a batch card, a landing).
+  healscheckset --argjson c "$c" '.counts = $c[0] | .models.first.open = $c[1].first | .models.second.open = $c[1].second'
 }
