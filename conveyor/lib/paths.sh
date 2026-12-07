@@ -230,9 +230,10 @@ HEALSHEALED=${STATE%/*}/selfheals.healed HEALSHEALTRY=${STATE%/*}/selfheals.heal
 HEALSFIXEDMARK=${STATE%/*}/selfheals.fixedmark HEALSFIXEDTRY=${STATE%/*}/selfheals.fixedtry HEALSFIXEDLOCK=${STATE%/*}/selfheals.fixed.lock
 # `conveyor.sh heals check` (healscheck(), lib/healscheck.sh): HEALSCHECK the record of the last check (the snapshot's
 # selfheals.check, pylib/snapshot/heals.py), HEALSCHECKLOCK the lock its runner holds while it runs (one check at a
-# time), HEALSCHECKLOG its runner's output.
+# time), HEALSCHECKLOG its runner's output, HEALSCHECKFAILED the folder of the last failed check's failed call (its
+# ask, out and err).
 # shellcheck disable=SC2034 # read by lib/healscheck.sh, which commands/heals.sh sources beside this file
-HEALSCHECK=${STATE%/*}/healscheck.json HEALSCHECKLOCK=${STATE%/*}/healscheck.lock HEALSCHECKLOG=${STATE%/*}/healscheck.log
+HEALSCHECK=${STATE%/*}/healscheck.json HEALSCHECKLOCK=${STATE%/*}/healscheck.lock HEALSCHECKLOG=${STATE%/*}/healscheck.log HEALSCHECKFAILED=${STATE%/*}/healscheck-failed
 # `conveyor.sh heals fix` (healsfix(), lib/healsfix.sh): HEALSFIX the record of the last run (with healsfix-<run
 # id>.jsonl beside it, the snapshot's selfheals.fix, pylib/snapshot/heals.py), HEALSFIXLOG its runner's output. Its
 # runner holds HEALSCHECKLOCK, so one fix or check runs at a time.
