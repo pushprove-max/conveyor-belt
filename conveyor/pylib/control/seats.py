@@ -131,14 +131,16 @@ def judgeway(c, args, o):
 
 
 def seat(c, a, args, o):
-    """model, reviewer, judge or tests <cli> <model> [effort], or default: the seat on that CLI, model and effort (one
-    the CLI takes; an OpenCode one's as its model's variant), the CLI installed on this host (o's clis); default clears it."""
+    """model, reviewer, judge, tests, fix or test-fix <cli> <model> [effort], or default: the seat (test-fix's key is
+    testFix) on that CLI, model and effort (one the CLI takes; an OpenCode one's as its model's variant), the CLI
+    installed on this host (o's clis); default clears it."""
     if a == "judge" and args and judgeway(c, args, o):
         return
     if not 1 <= len(args) <= 3 or (args[0] == "default" and len(args) != 1):
         bad(a, args)
+    k = "testFix" if a == "test-fix" else a
     if args[0] == "default":
-        c[a] = None
+        c[k] = None
         return
     names, efforts, clis = need(o, a, "clinames", "efforts", "clis")
     if len(args) < 2 or args[0] not in names or not MODEL.fullmatch(args[1]):
@@ -153,7 +155,7 @@ def seat(c, a, args, o):
         said = ", ".join(takes) if takes else "none: name the model alone"
         who = g if takes in ([], efforts.get(g)) else args[1]
         raise Refused(f"conveyor: {who} takes no effort {args[2]} (it takes {said}); nothing changed", 2)
-    c[a] = {"cli": g, "model": args[1], "effort": args[2] if len(args) == 3 else None}
+    c[k] = {"cli": g, "model": args[1], "effort": args[2] if len(args) == 3 else None}
 
 
 def card(c, a, args, o):

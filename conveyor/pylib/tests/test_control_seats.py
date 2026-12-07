@@ -94,6 +94,15 @@ class Seat(Base):
         self.assertEqual(self.rec("tests", "codex", "gpt-x", keys=SEATKEYS)["tests"], {"cli": "codex", "model": "gpt-x", "effort": None})
         self.assertEqual(self.rec("reviewer", "default")["reviewer"], None)
 
+    def test_fix_and_test_fix_set_the_fix_and_testfix_seats_at_an_effort(self):
+        """Bug caught: `control fix` and `control test-fix` were no actions, so an OpenCode fix or test-fix seat could
+        not be given an effort; or test-fix wrote a key the record does not have (test-fix, not testFix)."""
+        self.assertEqual(self.rec("fix", "opencode", "p/m", "low", keys=SEATKEYS)["fix"], {"cli": "opencode", "model": "p/m", "effort": "low"})
+        r = self.rec("test-fix", "opencode", "p/m", "low", keys=SEATKEYS)
+        self.assertEqual((r["testFix"], "test-fix" in r), ({"cli": "opencode", "model": "p/m", "effort": "low"}, False))
+        self.refused("test-fix", "opencode", "p/m", "high", keys=SEATKEYS, said="opencode takes no effort high (it takes low)")
+        self.assertEqual(self.rec("test-fix", "default")["testFix"], None)
+
     def test_a_cli_not_installed_or_an_effort_it_does_not_take_is_refused(self):
         """Bug caught: a seat was saved on a CLI the host's report (clis) does not have, at an effort its CLI does not
         take, or the OpenCode builder refused an effort OpenCode takes, which the Board offers it (issue 3066)."""

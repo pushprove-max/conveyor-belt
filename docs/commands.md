@@ -376,7 +376,9 @@ Cards:
 - `control [<action>]` changes the control record. `control depends` writes an issue's `Depends on:` line on GitHub.
   `control card <issue> ...` sets an issue's own builder, reviewer and judge, and `control card <issue> pick` asks the
   judge to choose them ([Configuration](configuration.md#settings-for-one-card)).
-  `control model|reviewer|judge|tests <cli> <model> [effort]` sets a seat on claude, codex, opencode or antigravity.
+  `control model|reviewer|judge|tests|fix|test-fix <cli> <model> [effort]` sets a seat on claude, codex, opencode or antigravity.
+  An OpenCode builder, fix or test-fix seat set with an effort is checked by one OpenCode run first, and an effort or
+  model OpenCode refuses is not saved ([OpenCode builder](../conveyor/README.md#opencode-builder)).
   With no effort, `agy` uses its default for the model. An antigravity build runs `agy -p` in the card's worktree.
   A review and its judge run there too. A `testaction judge` or `testaction explain` runs in a copy of main. A
   `control card <issue> pick` call or a split check runs in a scratch folder. A build ends at the pack's

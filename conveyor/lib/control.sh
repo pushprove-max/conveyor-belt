@@ -1580,6 +1580,32 @@ setupkept() { # <c>
     || { echo "conveyor: the setup's rules $SETUPKEYS (CONVEYOR_SETUP_KEYS) are not a JSON array of rule names, or the record's onboarded.rules is not one; nothing changed" >&2; return 1; }
   [ -z "$k" ] || { echo "$k is already set; the setup does not change it" >&2; return 1; }
 }
+# The check of an OpenCode builder, fix or test-fix seat as it is set (`control model|fix|test-fix opencode <model>
+# [effort]`, before the lock: commands/control.sh): one OpenCode run of the model at the effort as its variant
+# (ocmodel(), lib/paths.sh), "Reply with the one word OK.", 60 s at most, --standalone --archived, in a folder of its
+# own with no project config and every tool denied. It runs when an effort is given, or with none when the model is
+# not in the host's OpenCode list (hostclis()); with no effort and a listed model, none runs. OpenCode's "Invalid model
+# reference" and "Variant unavailable" refuse the set (exit 2, nothing written); any other end (a timeout, no sign-in)
+# lets it go on, as a model that cannot run fails in the card. An effort none of EFFORTS.opencode, a model name
+# control() refuses and an OpenCode not on PATH are left to control(), which says why.
+# A model name a seat takes (control(), occheck()): one word that starts with a letter or a digit, so no CLI reads it
+# as an option.
+modelname() { local re='^[A-Za-z0-9][]A-Za-z0-9._:/@[-]{0,191}$'; [[ $1 =~ $re ]]; }
+occheck() { # <the host's OpenCode models, a JSON list, or null> <model> [effort]
+  local d o
+  [ $# -ge 2 ] && [ $# -le 3 ] && modelname "$2" && command -v opencode >/dev/null || return 0
+  if [ $# = 3 ]; then jq -en --argjson e "$EFFORTS" --arg x "$3" '$e.opencode | index($x)' >/dev/null || return 0
+  elif jq -en --argjson l "${1:-null}" --arg m "${2#opencode:}" '$l | arrays | any(.[]; . == $m)' >/dev/null 2>&1; then return 0; fi
+  d=$(mktemp -d) || return 1
+  o=$(cd "$d" && OPENCODE_CONFIG_CONTENT='{"permission": {"*": "deny"}}' OPENCODE_DISABLE_PROJECT_CONFIG=1 \
+    timeout --kill-after=10 60 opencode run --standalone --archived --format json -m "$(ocmodel "$2" "${3:-}")" <<<'Reply with the one word OK.' 2>&1)
+  rm -rf "$d"
+  if [[ $o == *'Invalid model reference'* ]]; then
+    echo "conveyor: OpenCode has no model ${2#opencode:}. A model is <provider>/<model>, as \`opencode models\` lists it." >&2; return 2
+  elif [[ $o == *'Variant unavailable'* ]]; then
+    echo "conveyor: ${2#opencode:} has no effort $3 on OpenCode. Pick another effort, or Default effort." >&2; return 2
+  fi
+}
 # Under the lock: one change to the control record, written whole beside it and moved into place, so a reader finds
 # the old record or the new one. With no action, prints the record as it now stands; an action prints one line,
 # `conveyor: control <action> <arguments>: saved`. A bad action or argument changes nothing: exit 2.
@@ -1590,7 +1616,7 @@ control() { # [action [arguments]]
   [ $# = 0 ] || shift
   # An action's one line on success, its arguments as given (some branches below change $@).
   said="conveyor: control $a${*:+ $*}: saved"
-  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release [--plain] <issue>... | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|nightly|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release [--plain] <issue>... | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|nightly|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -1899,8 +1925,9 @@ control() { # [action [arguments]]
       fi ;;
     # The judge's on or off, the finding kinds it always accepts (no kind clears them) and the levels at which it may
     # decline a finding as a rare case (none clears them) are the record's too. The
-    # Tests seat is set as the others are; default is none, and no test action starts.
-    model | reviewer | judge | tests)
+    # Tests seat is set as the others are; default is none, and no test action starts. fix and test-fix set the fix and
+    # testFix seats (default: the card's builder) as model sets the builder's.
+    model | reviewer | judge | tests | fix | test-fix)
       if [ "$a" = judge ] && [[ ${1:-} =~ ^(on|off)$ ]]; then [ $# = 1 ] || { bad; return; }; f='.judgeOn = ($v[0] == "on")'
       elif [ "$a" = judge ] && [ "${1:-}" = always ]; then
         for x in "${@:2}"; do [[ $x =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$ ]] || { bad; return; }; done
@@ -1921,19 +1948,20 @@ control() { # [action [arguments]]
           f='.judgeLight = {model: $v[1]} + (if $v[2] == null then {} else {effort: $v[2]} end)'
         fi
       else [ $# -ge 1 ] && [ $# -le 3 ] || { bad; return; }
-      if [ "$1" = default ]; then [ $# = 1 ] || { bad; return; }; f='.[$a] = null'; else
+      x=$a; [ "$a" != test-fix ] || x=testFix # the record's key of the seat
+      if [ "$1" = default ]; then [ $# = 1 ] || { bad; return; }; f=".$x = null"; else
       # A CLI installed on this host (hostclis(), which conveyor.sh read afresh for that CLI before the lock) and any
       # model, listed by the CLI or not (the Board's Other…); the pack's models.allowed limits nothing. A model is one
       # word that starts with a letter or a digit, so no CLI reads it as an option. Its effort is one that model takes
       # (modeleffs(): an Antigravity model's are those the host's report lists it with, else its CLI's).
-      ag=$1; x='^[A-Za-z0-9][]A-Za-z0-9._:/@[-]{0,191}$'
-      [ $# -ge 2 ] && [[ " $CLINAMES " == *" $ag "* ]] && [[ $2 =~ $x ]] || { bad; return; }
+      ag=$1; f=".$x = {cli: \$v[0], model: \$v[1], effort: (\$v[2] // null)}"
+      [ $# -ge 2 ] && [[ " $CLINAMES " == *" $ag "* ]] && modelname "$2" || { bad; return; }
       hc=$(hostclis) && x=$(jq -rn --argjson h "$hc" --arg c "$ag" --arg m "$2" "$MISSING"'{model: $m, agent: $c} | missing($h) // empty') || return 1
       [ -z "$x" ] || { echo "conveyor: $x; nothing changed" >&2; return 2; }
       es=$(jq -cn --arg a "$ag" --arg m "$2" --argjson e "$EFFORTS" --argjson h "$hc" "$OKMODELS"'$m | modeleffs($a; $e; $h)') || return 1
       [ $# = 2 ] || jq -en --argjson e "$es" --arg x "$3" '$e | index($x)' >/dev/null \
         || { echo "conveyor: $(jq -r --arg a "$ag" --arg m "$2" --argjson e "$EFFORTS" 'if . == $e[$a] or . == [] then $a else $m end' <<<"$es") takes no effort $3 (it takes $(jq -r 'if length == 0 then "none: name the model alone" else join(", ") end' <<<"$es")); nothing changed" >&2; return 2; }
-      f='.[$a] = {cli: $v[0], model: $v[1], effort: ($v[2] // null)}'; fi; fi ;;
+      fi; fi ;;
     # One issue's own seats (cards, by issue number; percard()): its builder, reviewer or judge set to a model the
     # pack's models.allowed lists for that seat, at an effort its CLI takes (none: the project's); clear takes one seat
     # off, or all of them, so the project's stands again.
@@ -2058,7 +2086,7 @@ collabopen() {
 # record again, makes the change f makes, checks its test rules and writes it as ctljq() does, but its sync, which
 # control() makes (ctlsync()).
 # Part 2 of the port: the seats' and accounts' actions (pylib/control/seats.py and routes.py).
-CTLPY='^(pause|resume|stop|cap|guard|hold|release|now|order|unpin|rules|model|reviewer|judge|tests|card|account|review-account)$'
+CTLPY='^(pause|resume|stop|cap|guard|hold|release|now|order|unpin|rules|model|reviewer|judge|tests|fix|test-fix|card|account|review-account)$'
 # pylib.control (pylib/control/) called with <args> after the state folder. With CONVEYOR_STDB_SOCK set and
 # CONVEYOR_STDB_DIRECT not, as stdb() (lib/records.sh), it asks the daemon on that socket (its module control,
 # pylib/daemon.py), through the stdb_rpc builtin, in place of a python3 of its own. Else it runs the package by its
@@ -2100,7 +2128,7 @@ ctlpy() { # <file> <hold log> <by> [args]
     # The pack's review.maxReviews and minReviews, as reviewrules() reads them, for a rules command that sets reviewsmax or reviewsmin (rules.reviewsbad(): one that does not read refuses it).
     rules) k=("prefix=$p"); [[ ! " ${*:4} " =~ \ reviewsm(ax|in)= ]] || ! rv=$(reviewrules '{"rules": {}}') || k+=("reviews=${rv% *}") ;;
     hold) [[ ! ${CONVEYOR_HOLDBY:-} =~ ^(split|ask)$ ]] || k=("holdby=$CONVEYOR_HOLDBY") ;;
-    model | reviewer | judge | tests) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("allowed=$ma") ;;
+    model | reviewer | judge | tests | fix | test-fix) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("allowed=$ma") ;;
     card) k=("efforts=$EFFORTS"); [ -z "$ma" ] || k+=("allowed=$ma") ;; account | review-account) k=("host=$HOST") ;; esac
   ctlrun apply "$1" "$CODE/lib/control-defaults.json" \
     cap0="$CAP0" nowmax="$NOWMAX" lanesmax="$LANESMAX" lanekinds="$LANEKINDS" cardidre="$CARDIDRE" serena="$SERENAROLES" \

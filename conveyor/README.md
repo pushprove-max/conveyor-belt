@@ -672,6 +672,14 @@ and is blocked as a session that did not start, with that reason. It is not trie
 check session before the card is put back runs at the seat's effort too. A card's own OpenCode builder
 (`control card <issue> builder`) set with no effort runs with no variant, not at the project builder's effort.
 
+`conveyor.sh control model|fix|test-fix opencode <provider>/<model> [effort]` sets the builder, fix or test-fix seat
+(`fix` and `test-fix` default: the card's builder). With an effort, or with none and a model that `opencode models`
+does not list, it first makes one OpenCode run of that model and variant (`opencode run --standalone --archived`, the
+prompt "Reply with the one word OK.", 60 seconds at most) and writes nothing when OpenCode refuses it:
+"Variant unavailable" prints "<model> has no effort <effort> on OpenCode. Pick another effort, or Default effort.", and
+"Invalid model reference" prints "OpenCode has no model <name>. A model is <provider>/<model>, as `opencode models`
+lists it." Any other end of the run (a timeout, no sign-in) saves the seat. A listed model with no effort runs nothing.
+
 Each session runs `opencode run --standalone --archived --model <provider>/<model>[#<effort>] --format json --auto` in the card's
 worktree (`--standalone`, so it does not use the shared `opencode service`), under the build timeout, with the same prompt (the brief and the card rules) on stdin as a Claude session. `--auto` approves
 every permission nothing denies, as a Claude session's bypass mode does; OpenCode's run mode denies its question

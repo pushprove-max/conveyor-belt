@@ -68,6 +68,42 @@ EOF
     || fail "the build is not priced at OpenCode's cost: $(jq -c --arg c "$c" '.metrics.cards[] | select(.card == $c) | .metrics.timeline' <<<"$snap")"
 }
 
+# Bugs (issue 3066): `control model|fix|test-fix opencode <model> <effort>` saved an effort the model has not ("Variant
+# unavailable") or a model name OpenCode refuses (one with no provider), so every card then failed to start; or it ran
+# OpenCode to check a model the host lists, set with no effort.
+t_opencodeeffortset() {
+  ocsetup
+  # stub: each check run is counted (oc-checks); medium is no variant of prov/mod-1, and mod-1 is no model.
+  cat > "$STUB/oc-cmd" <<'EOF'
+echo "$*" >> "$STUB/oc-checks"
+case " $* " in
+  *' -m prov/mod-1#medium '*) echo '{"type":"error","error":{"type":"provider.no-route","message":"Variant unavailable for prov/mod-1: medium"}}'; exit 1 ;;
+  *' -m mod-1 '* | *' -m mod-1#'*) echo '{"type":"error","error":{"type":"unknown","message":"Invalid model reference: mod-1"}}'; exit 1 ;;
+esac
+echo '{"type":"text","part":{"type":"text","text":"OK"}}'
+EOF
+  before=$(cat "$ST/control.json")
+  out=$(loop control model opencode prov/mod-1 medium 2>&1); rc=$?
+  [ "$rc" = 2 ] && grep -qF 'prov/mod-1 has no effort medium on OpenCode. Pick another effort, or Default effort.' <<<"$out" \
+    && [ "$(cat "$ST/control.json")" = "$before" ] || fail "an effort OpenCode refuses (Variant unavailable) was not refused, or the record changed: $rc $out"
+  [ "$(cat "$STUB/oc-checks")" = 'run --standalone --archived --format json -m prov/mod-1#medium' ] && [ "$(cat "$STUB/oc-brief")" = 'Reply with the one word OK.' ] \
+    || fail "the check was not one OpenCode run of the model at the effort: $(cat "$STUB/oc-checks" "$STUB/oc-brief")"
+  # With an effort too (bug: a model OpenCode refuses was saved when an effort came with it): the check runs mod-1#high.
+  for s in model fix test-fix; do for e in '' high; do
+    out=$(loop control "$s" opencode mod-1 ${e:+"$e"} 2>&1); rc=$?
+    [ "$rc" = 2 ] && grep -qF 'OpenCode has no model mod-1. A model is <provider>/<model>, as `opencode models` lists it.' <<<"$out" \
+      && [ "$(cat "$ST/control.json")" = "$before" ] && [ "$(tail -n 1 "$STUB/oc-checks")" = "run --standalone --archived --format json -m mod-1${e:+#$e}" ] \
+      || fail "control $s ${e:-with no effort} took a model OpenCode refuses (Invalid model reference): $rc $out / $(tail -n 1 "$STUB/oc-checks")"
+  done; done
+  rm -f "$STUB/oc-checks"
+  out=$(loop control model opencode prov/mod-1 2>&1) && [ ! -e "$STUB/oc-checks" ] || fail "a listed model with no effort was run to check it: $out $(cat "$STUB/oc-checks" 2>/dev/null)"
+  for s in model:model fix:fix test-fix:testFix; do
+    out=$(loop control "${s%%:*}" opencode prov/mod-1 high 2>&1) && [ "$(jq -c --arg k "${s#*:}" '.[$k]' "$ST/control.json")" = '{"cli":"opencode","model":"prov/mod-1","effort":"high"}' ] \
+      && [ "$(tail -n 1 "$STUB/oc-checks")" = 'run --standalone --archived --format json -m prov/mod-1#high' ] \
+      || fail "control ${s%%:*} did not save the effort OpenCode takes after one check run: $out / $(jq -c . "$ST/control.json") / $(cat "$STUB/oc-checks")"
+  done
+}
+
 # Bugs: an OpenCode build that `control stop` ends is read as a Claude stream, so what it used so far (its tokens,
 # usage and cost) is lost from the records.
 t_opencodestop() {

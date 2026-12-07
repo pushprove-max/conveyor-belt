@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The control record's actions in Python (the port of lib/control.sh's control()): pause, resume, stop, cap, guard,
-hold, release, now, order, unpin and rules (part 1), and the seats' and accounts' model, reviewer, judge, tests, card,
+hold, release, now, order, unpin and rules (part 1), and the seats' and accounts' model, reviewer, judge, tests, fix, test-fix, card,
 account and review-account (part 2). Each one reads the record and checks it whole
 (core.py: its fields' types by load_control(), pylib/controlrecord.py; checks.py the rest), changes it as control()
 does (core.py, rules.py, seats.py, routes.py), refuses a record whose test rules cannot hold
@@ -71,7 +71,7 @@ from .jq import Fails
 ACTIONS = {"pause": core.mode, "resume": core.mode, "stop": core.mode, "cap": core.cap, "guard": core.guard,
            "hold": core.hold, "release": core.release, "now": core.release, "order": core.order, "unpin": core.order,
            "rules": rules.rules, "model": seats.seat, "reviewer": seats.seat, "judge": seats.seat, "tests": seats.seat,
-           "card": seats.card, "account": routes.account, "review-account": routes.account}
+           "fix": seats.seat, "test-fix": seats.seat, "card": seats.card, "account": routes.account, "review-account": routes.account}
 PRESETACTIONS = ("list", "show", "diff", "apply", "putback", "undo")
 NEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "serena", "holdlog", "by")
 PRESETNEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "holdlog", "presets0", "presets", "presettop",

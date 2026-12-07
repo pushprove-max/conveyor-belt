@@ -2090,7 +2090,9 @@ tab, Other… in the model list gives a field for the name, and the model in for
 CLI cannot run fails in the card, and the card shows the error.
 
 `conveyor.sh control model|reviewer|judge <cli> <model> [effort]`, or the Rules tab, sets a seat. `default` clears it.
-`conveyor.sh control tests <cli> <model> [effort]` sets the Tests seat. The effort is one that the CLI takes. The judge can run on the reviewer's CLI, and the Rules tab then says it is of
+`conveyor.sh control tests <cli> <model> [effort]` sets the Tests seat. `conveyor.sh control fix|test-fix <cli> <model> [effort]`
+sets the fix and test fix seats (`default`: the card's builder). The effort is one that the CLI takes; an OpenCode
+builder, fix or test-fix seat's effort is checked by one OpenCode run before it is saved ([OpenCode builder](../conveyor/README.md#opencode-builder)). The judge can run on the reviewer's CLI, and the Rules tab then says it is of
 the same family. Left at default, the judge runs on another CLI than the reviewer's.
 
 ### The rule Serena
