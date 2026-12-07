@@ -391,7 +391,8 @@ Tests:
   `full-test --no-cache push` run each test file, also the files that the test cache or an earlier green run keeps
   ([The test cache of the full test suite](configuration.md#the-test-cache-of-the-full-test-suite)). A run goes on
   when the command that started it ends. `full-test stop` stops the run, its test command too, and records it as
-  stopped by the owner.
+  stopped by the owner. The run's log then names the processes it ended (`told to end: ending <pids>`, or
+  `told to end: no child found`) and says when they have ended.
 - `push-now` pushes what landed as Conveyor pushes each card when the rule is On, with no `test.full` run: the test
   files linked to the landings run first when `push.check` or Push after a combined test run is on, then the project's
   pre-push hook. When Push after a combined test run is on (`pushbatch`) and `pushbatchtests` is `all`, every test file of

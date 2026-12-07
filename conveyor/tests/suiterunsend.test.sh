@@ -42,6 +42,15 @@ t_suiterunsstop() {
 # pid) and then reaped by the loop's fullreap(), a second one killed and then found by the next full-test, which
 # passes, and a release-prep killed (KILL: no trap runs) and then found by the pick's rellimit(), add their lines in
 # that order: stopped, stopped, passed, stopped.
+srleft() { # <the killed run's pid> <lock file>: each process that holds the lock, those of the run's process group, and the run's log
+  local d g h
+  h=$(p_holders "$2" | paste -sd, -)
+  g=$(pgrep -g "$1" | paste -sd, -)
+  for d in "lock held by:$h" "left of the run's group:$g"; do
+    echo "${d%%:*}: $([ -z "${d#*:}" ] && echo none || ps -o pid=,ppid=,pgid=,args= -p "${d#*:}" 2>&1 | paste -sd';' -)"
+  done
+  echo "the run's log:"; cat "$ST/fulltest.jsonl.log" 2>&1
+}
 t_suiterunsgone() {
   local p bg end f=$T/$CASE/cards/suite-runs.jsonl lk=$T/$CASE/cards/release/lock
   runsetup "$(srcases alpha); [ ! -e \"\$STUB/hold\" ] || { touch \"\$STUB/suite-in\"; sleep 600; }" # sleep: the suite runs on until the case kills it
@@ -51,7 +60,13 @@ t_suiterunsgone() {
     loop full-test > /dev/null || fail "full-test ($end) did not start"
     wait_until "[ -e '$STUB/suite-in' ]" 'cat "$ST/fulltest.jsonl.log" 2>&1'
     p=$(jq -r .pid "$ST/fulltest.jsonl.running") && kill -TERM "$p" || fail "the full test's process could not be told to end"
-    wait_until "! kill -0 $p 2>/dev/null && flock -n '$ST/fulltest.jsonl.lock' true && [ -e '$ST/fulltest.jsonl.running' ]" 'cat "$ST/fulltest.jsonl.log" 2>&1'
+    # Bug (#3069): under load the wait timed out (the lock still held by the run's orphaned children) and the case went
+    # on to fullreap, which failed with no text. The wait's time-out fails here, naming who holds the lock and the log.
+    wait_until "! kill -0 $p 2>/dev/null && flock -n '$ST/fulltest.jsonl.lock' true && [ -e '$ST/fulltest.jsonl.running' ]" 'cat "$ST/fulltest.jsonl.log" 2>&1' \
+      || fail "the killed full test ($end, pid $p) left the lock held; $(srleft "$p" "$ST/fulltest.jsonl.lock")"
+    # Bug (#3069): the TERM trap left no trace, so a run whose children outlived it did not show if the trap ran.
+    grep -qx 'conveyor: full-test: told to end: ending [0-9 ]*' "$ST/fulltest.jsonl.log" && grep -qxF 'conveyor: full-test: told to end: its children ended' "$ST/fulltest.jsonl.log" \
+      || fail "the killed full test's log ($end) does not name the children its trap ended: $(cat "$ST/fulltest.jsonl.log")"
     [ "$end" != reap ] || { fx_in fullreap; [ "$RC" = 0 ] && [ ! -e "$ST/fulltest.jsonl.running" ] || fail "fullreap ($RC) did not record the killed run: $(cat "$T/$CASE/run.out")"; }
   done
   rm -f "$STUB/hold"
@@ -67,6 +82,24 @@ t_suiterunsgone() {
   [ "$(srlines '[.kind, .version, .sha, .state, .done]' | paste -sd' ' -)" \
     = "[\"full test\",null,\"$O\",\"stopped\",1] [\"full test\",null,\"$O\",\"stopped\",1] [\"full test\",null,\"$O\",\"passed\",1] [\"release\",\"1.1.0\",\"$O\",\"stopped\",1]" ] \
     || fail "a killed run did not add its stopped line: $(cat "$f" 2>&1)"
+}
+
+# Bug (#3069): the run's TERM trap runs with the IFS of the line it cuts into. A TERM while the run's shell waited in
+# watch()'s first `IFS=$'\t' read` (lib/session.sh; under load its jq answers late) left the children's pids one word,
+# so taend() ended none: the suite's command lived on, held the lock, and fullreap() could not record the run. Here
+# jq (a stand-in that runs the real one) holds that read until the run is killed: its children end and free the lock.
+t_suiterunsifs() {
+  local p
+  runsetup "$(srcases alpha); touch \"\$STUB/suite-in\"; sleep 600" # sleep: the suite runs on until the run's trap ends it
+  printf '#!/usr/bin/env bash\n%s\ncase "$*" in *%q*) [ ! -e "$STUB/jqhold" ] || ! mkdir "$STUB/jq-in" 2>/dev/null || wait_poll [ ! -e "$STUB/jqhold" ] ;; esac\nexec %q "$@"\n' \
+    "$(wait_fn)" 'map(objects | select(.step == "worktree"' "$(type -P jq)" > "$STUB/jq" && chmod +x "$STUB/jq" && touch "$STUB/jqhold"
+  loop full-test > /dev/null || fail "full-test did not start"
+  wait_until "[ -e '$STUB/suite-in' ] && [ -d '$STUB/jq-in' ]" 'cat "$ST/fulltest.jsonl.log" 2>&1'
+  p=$(jq -r .pid "$ST/fulltest.jsonl.running") && kill -TERM "$p" || fail "the full test's process could not be told to end"
+  wait_until "! kill -0 $p 2>/dev/null && flock -n '$ST/fulltest.jsonl.lock' true" 'cat "$ST/fulltest.jsonl.log" 2>&1' \
+    || { rm -f "$STUB/jqhold"; fail "the full test killed in watch()'s read left the lock held; $(srleft "$p" "$ST/fulltest.jsonl.lock")"; }
+  rm -f "$STUB/jqhold" "$STUB/jq"
+  fx_in fullreap; [ "$RC" = 0 ] && [ ! -e "$ST/fulltest.jsonl.running" ] || fail "fullreap ($RC) did not record the killed run: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug (#3062 review E5): a pass of Run full test suite stopped at its time limit (exit 124, state cut) was written as
