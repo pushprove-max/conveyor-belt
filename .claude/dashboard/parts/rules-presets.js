@@ -608,7 +608,7 @@
   // A seat (k: model, reviewer, judge, tests, fix or testFix) with the Rules row's choices: a CLI the build machine has
   // installed that can run that seat (its modelSettings clis; the Tests seat takes the reviewer's, a fix seat the builder's), a
   // model of that CLI's list with the pack's models for it after them, or Other… typed in (a field alone for a CLI with
-  // neither list), and an effort of those that CLI takes there (an OpenCode builder none). Default leaves the seat at
+  // neither list), and an effort of those that CLI takes there. Default leaves the seat at
   // the seed's (null); a fix seat with Default can name a model alone. v: {cli, model, effort}, {model, effort}, or null. A model typed in is kept as it is typed (no redraw), so Save (P.mark) knows it at once.
   const SEATOF = { model: 'builder', reviewer: 'reviewer', judge: 'judge', tests: 'reviewer', fix: 'builder', testFix: 'builder' };
   const obj = (x) => (x && typeof x === 'object' ? x : null);

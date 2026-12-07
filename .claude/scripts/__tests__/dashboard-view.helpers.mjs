@@ -672,7 +672,7 @@ export function trackOf(marks, label, over = {}, now = T0) {
 export const timesOf = (now = T0, priorSec = 0) => ({ start: iso(now - 2400000 - priorSec * 1000), pickedAt: iso(now - 2400000), priorSec, totalSec: null });
 export const counts = (P0, P1, P2, P3) => ({ P0, P1, P2, P3 });
 // The CLIs installed on the loop's host, each with the models it lists (Claude Code lists none: its model is typed in)
-// and the efforts it takes in a role (the OpenCode builder none).
+// and the efforts it takes in a role (OpenCode's six in each role, the builder's too).
 const EFF = { claude: ['low', 'medium', 'high', 'xhigh', 'max'], codex: ['minimal', 'low', 'medium', 'high', 'xhigh'], opencode: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] };
 export const CLIS = { claude: { models: null, efforts: EFF.claude }, codex: { models: ['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6.1-terra'], efforts: EFF.codex },
   opencode: { models: ['openrouter/vendor/m-1', 'prov/m-2'], efforts: EFF.opencode } };
@@ -680,7 +680,7 @@ export const CLIS = { claude: { models: null, efforts: EFF.claude }, codex: { mo
 export const CLAUDE4 = ['claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
 export const MODELS = {
   builder: { model: 'claude-opus-5-5', effort: 'high', agent: 'claude', modelFrom: 'control', effortFrom: 'control', choices: ['claude-fable-5-2', 'claude-opus-5-5'], efforts: EFF.claude,
-    allowed: { claude: CLAUDE4, opencode: [], codex: [] }, clis: { ...CLIS, opencode: { ...CLIS.opencode, efforts: [] } }, missing: null },
+    allowed: { claude: CLAUDE4, opencode: [], codex: [] }, clis: CLIS, missing: null },
   reviewer: { model: 'gpt-6.1-sol', effort: 'medium', agent: 'codex', modelFrom: 'seed', effortFrom: 'seed', choices: ['gpt-6.1-sol', 'gpt-6-astra'], efforts: EFF.codex,
     allowed: { codex: ['gpt-6.1-sol', 'gpt-6-astra'], claude: [], opencode: [] }, clis: CLIS, missing: null },
   // The review's judge: its models are every one the pack allows the review and its CLIs every one installed, the

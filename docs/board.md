@@ -1304,7 +1304,8 @@ one control, and the value in force is the selected part.
 
      **Builder**, **Reviewer** and **Judge** are each a CLI installed on the loop's machine, then a
      model, then an effort ([Models](configuration.md#models)). The CLIs are claude, codex, opencode and antigravity
-     (`agy`). For antigravity, the model menu lists the models that `agy models` shows, such as the Gemini models, and
+     (`agy`). For opencode, the effort menu of each seat, the Builder too (and a preset's Fix seat and Test fix seat),
+     lists minimal, low, medium, high, xhigh and max after **Default effort**. For antigravity, the model menu lists the models that `agy models` shows, such as the Gemini models, and
      the effort menu lists only the efforts that `agy models` shows for the model you pick or type under **Other…**.
      If `agy models` shows no efforts for that model, the menu lists each effort that `agy` takes. If the model you
      pick or type does not take the effort you chose, the effort goes back to the default. The
