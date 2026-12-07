@@ -10,9 +10,10 @@ relwait() {
 }
 # The Board's Release (release-run): cutsetup, with gh keeping each conveyor/release-suite status it is sent, so release
 # takes release-prep's pass, and the suite counting its whole runs in $STUB/runs (not a red run's failed case run alone,
-# CONVEYOR_TEST_RERUN set: release-prep's judging of it, fulljudge()).
-runsetup() {
-  cutsetup "[ -n \"\${CONVEYOR_TEST_RERUN:-}\" ] || echo run >> \"\$STUB/runs\"; $1"
+# CONVEYOR_TEST_RERUN set: release-prep's judging of it, fulljudge()). With <old.txt>, the release tagged has old.txt
+# with that text (cutsetup()).
+runsetup() { # <suite command lines> [<old.txt>]
+  cutsetup "[ -n \"\${CONVEYOR_TEST_RERUN:-}\" ] || echo run >> \"\$STUB/runs\"; $1" "${2:-}"
   printf '%s\n' '#!/usr/bin/env bash' 'if [ "$1" = release ] || [[ " $* " == *" -X POST "* ]]; then printf "%s\n" "$*" >> "$STUB/gh-calls"' \
     '[[ " $* " =~ \ state=([a-z]+)\  ]] && printf "[{\"context\":\"conveyor/release-suite\",\"state\":\"%s\"}]\n" "${BASH_REMATCH[1]}" > "$STUB/statuses" || :' \
     'elif [ "$1 $2" = "repo view" ]; then echo "{\"visibility\": \"$(cat "$STUB/visibility" 2>/dev/null || echo PRIVATE)\"}"' \

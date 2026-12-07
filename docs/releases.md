@@ -31,7 +31,9 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    `eval` runs that text on the line), a sleep in a here-document, and a line with a `# sleep: <why>` comment
    whose reason is not empty. A warning does not stop the release. A warning that you marked as a
    false hit with `conveyor.sh release-scan dismiss` is left out while its line stays the same
-   ([Commands](commands.md)). When the scan
+   ([Commands](commands.md)). `conveyor.sh release-scan file` files one fix card for the warnings you name. While
+   that card has not landed or closed, the scan marks each of its warnings with `filed: <card>`, and the warning
+   goes in no second card. The release does not wait for that card. When the scan
    fails or does not end in 15 seconds, `patternWarnings` keeps the reason and the command continues. A project with
    no release tag gets no scan. A model writes a draft of the release notes in
    the [release notes style](#release-notes). It reads the issues that landed since the last tag, their

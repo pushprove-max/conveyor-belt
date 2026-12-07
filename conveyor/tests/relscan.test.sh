@@ -14,8 +14,8 @@
 # lines 2 and 3 are each a test-sleep trap of commitaudit.py (its built-in patterns). RSW: the pause word, kept out of
 # this file's own lines.
 RSW='sleep'
-rssetup() {
-  runsetup ':'
+rssetup() { # [<old.txt at the tag>]
+  runsetup ':' "${1:-}"
   printf 'echo one\n%s 1\n  %s 3\n' "$RSW" "$RSW" > "$R/a.test.sh" && git -C "$R" add a.test.sh \
     && git -C "$R" commit -qm 'test: a' || fail "the fixture could not be made"
 }
@@ -71,6 +71,112 @@ t_relscandismiss() {
   w=$(rsscan); jq -e '.count == 0 and .dismissed == 21 and (.dismissedItems | length) == 21' <<<"$w" > /dev/null || fail "the scan did not keep all 21 dismissed warnings: $w"
   out=$(loop release-scan keep test-sleep a.test.sh 21 2>&1) || fail "keep of the 21st dismissed warning failed: $out"
   w=$(rsscan); jq -e '.count == 1 and .dismissed == 20 and [.items[].line] == [21]' <<<"$w" > /dev/null || fail "keep did not bring line 21 back: $w"
+}
+
+# Bug caught: `release-scan file` that files a card per warning, a held card for warnings of no pipeline file, a card
+# whose scope does not name each warning's file:line, the area of a file fewer warnings name, a second card for
+# warnings in a card that has not ended, a filed mark the next scan loses, and a warning the scan does not hold filed.
+t_relscanfile() {
+  local w out rc c tc st=$T/$CASE/cards/release/scan-filed.json; rssetup; tc=$ST/testactions/cards.json
+  printf '%s 2\n' "$RSW" > "$R/b.test.sh" && git -C "$R" add b.test.sh && git -C "$R" commit -qm 'test: b' || fail "the fixture could not be made"
+  tune '.labels.areaPaths = {paths: {"a.test.sh": "area:alpha", "b.test.sh": "area:beta"}, other: "area:other"}'
+  loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
+  w=$(rsscan); jq -e '.count == 3' <<<"$w" > /dev/null || fail "the scan did not give the three warnings: $w"
+  out=$(loop release-scan file test-sleep:b.test.sh:1 test-sleep:a.test.sh:2 test-sleep:a.test.sh:3 2>&1) || fail "release-scan file failed: $out"
+  jq -e '.cards | length == 1 and (.[0] | .held == null and (.labels | index("area:alpha") and (index("area:beta") | not))
+      and (.body | contains("test-sleep at a.test.sh:2") and contains("test-sleep at a.test.sh:3") and contains("test-sleep at b.test.sh:1") and (contains("from the Board") | not)))' "$tc" > /dev/null \
+    || fail "the warnings did not make one queued card that names each, with the area of a.test.sh: $(cat "$tc")"
+  c=$(jq -r '.cards[0].id' "$tc")
+  jq -e --arg c "$c" '[.patternWarnings.items[].filed] == [$c, $c, $c]' "$RUN" > /dev/null || fail "the run's record does not mark the warnings filed in $c: $(jq -c .patternWarnings "$RUN")"
+  jq -e --arg c "$c" 'length == 3 and all(.[]; .card == $c)' "$st" > /dev/null || fail "the store does not hold the three warnings: $(cat "$st")"
+  out=$(loop release-scan file test-sleep:a.test.sh:2 test-sleep:b.test.sh:1 2>&1); rc=$?
+  [ $rc = 2 ] && jq -e '.cards | length == 1' "$tc" > /dev/null && grep -q 'in a card that has not ended' <<<"$out" || fail "a second run filed the same warnings again ($rc): $out $(cat "$tc")"
+  w=$(rsscan); jq -e --arg c "$c" '[.items[].filed] == [$c, $c, $c]' <<<"$w" > /dev/null || fail "the next scan lost the filed mark: $w"
+  out=$(loop release-scan file test-sleep:a.test.sh:2 test-sleep:a.test.sh:3 2>&1); [ $? = 2 ] || fail "a warning still filed after a new scan was filed again: $out"
+  out=$(loop release-scan file test-sleep:a.test.sh:1 2>&1); rc=$?
+  [ $rc = 2 ] && jq -e '.cards | length == 1' "$tc" > /dev/null && grep -q 'holds no warning test-sleep at a.test.sh:1; nothing filed' <<<"$out" || fail "a warning the scan does not hold was filed ($rc): $out"
+}
+
+# Bug caught: a warning that names a pipeline file filed in a queued card, which the belt builds with no yes.
+t_relscanfilepipe() {
+  local out tc; rssetup; tc=$ST/testactions/cards.json
+  tune '.pipelineFiles = ["a.test.sh"]'
+  loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
+  rsscan > /dev/null
+  out=$(loop release-scan file test-sleep:a.test.sh:2 2>&1) || fail "release-scan file failed: $out"
+  jq -e '.cards | length == 1 and .[0].held == true and (.[0].body | contains("Cost to every card"))' "$tc" > /dev/null || fail "the card of a pipeline file is not held: $(cat "$tc")"
+}
+
+# Bug caught: a warning of a "del" pattern, whose line the range took out with its file, that cannot be filed (its line
+# read at the commit scanned, which has no such file) or that the next filing files again.
+t_relscanfiledel() {
+  local w out rc tc; rssetup 'keep me'; tc=$ST/testactions/cards.json
+  git -C "$R" rm -q old.txt && git -C "$R" commit -qm 'old.txt gone' || fail "the fixture could not be made"
+  mkdir -p "$ST/testactions" && echo '[{"id": "gone-keep", "regex": "keep me", "side": "del", "reason": "a kept line taken out"}]' > "$ST/testactions/patterns.json" \
+    || fail "the patterns file could not be made"
+  loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
+  w=$(rsscan); jq -e 'any(.items[]; .id == "gone-keep" and .file == "old.txt" and .line == 1)' <<<"$w" > /dev/null || fail "the scan did not give the deleted line: $w"
+  out=$(loop release-scan file gone-keep:old.txt:1 2>&1) || fail "a warning of a deleted file could not be filed: $out"
+  jq -e '.cards | length == 1 and (.[0].body | contains("gone-keep at old.txt:1"))' "$tc" > /dev/null || fail "the deleted line's card does not name it: $(cat "$tc")"
+  w=$(rsscan); jq -e '[.items[] | select(.id == "gone-keep") | .filed] | length == 1 and .[0] != null' <<<"$w" > /dev/null || fail "the next scan did not mark the deleted line filed: $w"
+  out=$(loop release-scan file gone-keep:old.txt:1 2>&1); rc=$?
+  [ $rc = 2 ] && jq -e '.cards | length == 1' "$tc" > /dev/null || fail "the deleted line was filed again ($rc): $out"
+}
+
+# Bug caught: a filed warning that claims another line of the same pattern and text in the same file.
+t_relscanfilesame() {
+  local w out rc tc; rssetup; tc=$ST/testactions/cards.json
+  rsedit "$(printf 'echo one\n%s 1\n%s 1\n' "$RSW" "$RSW")"
+  loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
+  rsscan > /dev/null
+  out=$(loop release-scan file test-sleep:a.test.sh:3 2>&1) || fail "release-scan file of line 3 failed: $out"
+  out=$(loop release-scan file test-sleep:a.test.sh:2 2>&1) || fail "line 2, of the same text as line 3, was taken as filed: $out"
+  w=$(rsscan); jq -e --slurpfile c "$tc" '[.items[].filed] == [$c[0].cards[1].id, $c[0].cards[0].id]' <<<"$w" > /dev/null || fail "the scan did not mark each line with its own card: $w $(cat "$tc")"
+  out=$(loop release-scan file test-sleep:a.test.sh:2 2>&1); rc=$?
+  [ $rc = 2 ] && jq -e '.cards | length == 2' "$tc" > /dev/null || fail "line 2 was filed again ($rc): $out"
+}
+
+# Bug caught: a warning whose card was shut, or whose issue was closed, before its first pick, kept as filed for good.
+t_relscanfileshut() {
+  local w out c tc; rssetup; tc=$ST/testactions/cards.json
+  loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
+  rsscan > /dev/null
+  out=$(loop release-scan file test-sleep:a.test.sh:2 2>&1) || fail "release-scan file failed: $out"
+  c=$(jq -r '.cards[0].id' "$tc")
+  out=$(loop shut "$c" 2>&1) || fail "shut $c failed: $out"
+  jq -e '.cards == []' "$tc" > /dev/null || fail "shut did not take $c off the record: $(cat "$tc")"
+  out=$(loop release-scan file test-sleep:a.test.sh:2 2>&1) && grep -q '^conveyor: release-scan: filed ' <<<"$out" || fail "a warning of a card shut before its pick was not filed again: $out"
+  jq -e '.cards | length == 1' "$tc" > /dev/null || fail "no new card was filed after $c was shut: $(cat "$tc")"
+  # A GitHub issue: the release's gh, which files no issue, with gh issue create and gh issue view --json closed as the
+  # shared gh has them (an issue numbered from 7001; closed when $STUB/gone names it).
+  loop control rules releaseissues=on > /dev/null || fail "control rules did not take releaseissues=on"
+  mv "$STUB/gh" "$STUB/gh.rel" && printf '%s\n' '#!/usr/bin/env bash' \
+    'case "$1 $2" in "issue create") n=$((7001 + $(cat "$STUB/made" 2>/dev/null | wc -l))); echo "$n" >> "$STUB/made"; echo "https://github.com/o/r/issues/$n" ;;' \
+    '  "issue view") grep -qx "$3" "$STUB/gone" 2>/dev/null && echo "{\"closed\": true}" || echo "{\"closed\": false}" ;;' \
+    '  *) exec "$STUB/gh.rel" "$@" ;; esac' > "$STUB/gh" && chmod +x "$STUB/gh" || fail "the gh stub could not be made" # stub: the release's gh (runsetup()) has no issue calls; this adds two
+
+  out=$(loop release-scan file test-sleep:a.test.sh:3 2>&1) || fail "release-scan file of an issue failed: $out"
+  w=$(rsscan); jq -e '.items[1].filed == 7001' <<<"$w" > /dev/null || fail "the scan did not mark line 3 filed in the open issue 7001: $w"
+  echo 7001 > "$STUB/gone"
+  w=$(rsscan); jq -e '.items[1].filed == null' <<<"$w" > /dev/null || fail "the scan kept line 3 filed in issue 7001, closed before its pick: $w"
+  out=$(loop release-scan file test-sleep:a.test.sh:3 2>&1) && grep -q 'filed 7002' <<<"$out" || fail "line 3 of the closed issue 7001 was not filed again: $out"
+}
+
+# Bug caught: the limit of the store of filed warnings that drops the entry of a card that has not ended, so that its
+# warning is filed again.
+t_relscanfilekeep() {
+  local out rc tc st=$T/$CASE/cards/release/scan-filed.json; rssetup; tc=$ST/testactions/cards.json
+  loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
+  rsscan > /dev/null
+  out=$(loop release-scan file test-sleep:a.test.sh:2 2>&1) || fail "release-scan file failed: $out"
+  # 500 entries after it, of a card that has ended: it is in no record.
+  jq -c '. + [range(500) | {id: "x", file: "x.sh", text: "t\(.)", nth: 0, card: "tc-gone", time: "2026-12-01T00:00:00Z"}]' "$st" > "$st.new" && mv "$st.new" "$st" \
+    || fail "the store could not be filled"
+  out=$(loop release-scan file test-sleep:a.test.sh:3 2>&1) || fail "release-scan file of line 3 failed: $out"
+  jq -e --slurpfile c "$tc" 'length == 2 and map(.card) == [$c[0].cards[0].id, $c[0].cards[1].id]' "$st" > /dev/null \
+    || fail "past the limit, the store did not keep the entries of open cards alone: $(jq -c 'length, .[:3]' "$st")"
+  out=$(loop release-scan file test-sleep:a.test.sh:2 2>&1); rc=$?
+  [ $rc = 2 ] && jq -e '.cards | length == 2' "$tc" > /dev/null || fail "a warning of an open card was filed again past the limit ($rc): $out"
 }
 
 # Bug caught: a dismissal or a keep of a warning the last scan does not hold that exits 0 or writes the store.

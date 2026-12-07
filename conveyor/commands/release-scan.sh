@@ -7,8 +7,105 @@
 # RELSCANKEEP entries, the oldest; keep removes the entry. Each refuses with exit 2, and writes nothing, a warning
 # that the last scan does not hold (dismiss: none of its items has that pattern id, file and line; keep: none of its
 # items or dismissedItems has them, or the store has no entry of that line's key). Sourced by conveyor.sh.
+# `conveyor.sh release-scan file <pattern id>:<file>:<line>...` (rsfile()) files one fix card for those warnings of the
+# last scan, the one writer of the store of filed warnings ($CARDS/$RELSCANFILED, lib/relscan.sh).
 . "$HERE/lib/relscan.sh" || exit 1
-RSUSAGE='usage: conveyor.sh release-scan dismiss <pattern id> <file> <line> --why <reason> | release-scan keep <pattern id> <file> <line>'
+RSUSAGE='usage: conveyor.sh release-scan dismiss <pattern id> <file> <line> --why <reason> | release-scan keep <pattern id> <file> <line> | release-scan file <pattern id>:<file>:<line>...'
+RSWARN='^([^:]+):(.+):([1-9][0-9]*)$' # <pattern id>:<file>:<line>, the file up to the last colon
+# One fix card (the Board's Diff Scan view, File a fix card) for the warnings named, each one of the last scan's items:
+# its scope names each one's pattern id, file:line, kind and summary. It has the pack's type label, its last priority and
+# the area label of the file most of them name (the first named of those that tie: filearea(), lib/areas.sh). It is
+# queued, as `heals batch --queue` files one (the owner's second click is the yes), but held, with healsharm()'s "Cost
+# to every card" line, when a warning names one of the pack's pipelineFiles (onpipeline(), lib/followups.sh). With the
+# control record's rules.releaseissues false it is a card with no GitHub issue (tcadd(), lib/testaction.sh); else an
+# issue, held or released once the store's lock is let go (healsholdnow(), lib/heals.sh). A warning whose key
+# (relscankeys(): its line read where the diff has it, at the tag for a "del" pattern) an entry of the store has, with
+# a card that has not ended (relscanfiled()), goes in no second card. The store gets an entry for each warning filed,
+# and, past RELSCANKEEP entries, loses those of cards that have ended; the run's record gets its filed mark. Refused,
+# with nothing filed: a warning the last scan does not hold (exit 2), every warning named already in such a card
+# (exit 2), a store that does not read or a line that does not read (exit 1).
+rsfile() { # <pattern id>:<file>:<line>...
+  local x ws='[]' rc
+  for x; do
+    [[ $x =~ $RSWARN ]] || return 2
+    ws=$(jq -c --arg i "${BASH_REMATCH[1]}" --arg f "${BASH_REMATCH[2]}" --argjson l "${BASH_REMATCH[3]}" '{id: $i, file: $f, line: $l} as $w | if index([$w]) then . else . + [$w] end' <<<"$ws") || return 1
+  done
+  mkdir -p "$CARDS/release" || return 1
+  ( hold=(); queue=(); heldwhy='a warning names a pipeline file'; trap 'healsholdnow "${hold[@]}"' EXIT
+    flock 9 || exit 1
+    run=$CARDS/release/run.json
+    pw=$(jq -ce '.patternWarnings | select(type == "object" and (.sha | type) == "string")' "$run" 2>/dev/null) \
+      || { echo "conveyor: release-scan: there is no diff scan in $run, so no warning to file; nothing filed" >&2; exit 2; }
+    sha=$(jq -r .sha <<<"$pw") base=$(jq -r '.baseTag // ""' <<<"$pw")
+    its=$(jq -c '[.items[]?]' <<<"$pw") || exit 1
+    es=$(jq -c --argjson ws "$ws" '. as $it | [$ws[] | . as $w | (first($it | to_entries[] | select(.value.id == $w.id and .value.file == $w.file and .value.line == $w.line)
+      | .value + {i: .key}) | del(.filed)) // ($w + {missing: true})]' <<<"$its") || exit 1
+    x=$(jq -r 'map(select(.missing) | "\(.id) at \(.file):\(.line)") | join(", ")' <<<"$es")
+    [ -z "$x" ] || { echo "conveyor: release-scan: the last diff scan (${sha:0:12}) holds no warning $x; nothing filed" >&2; exit 2; }
+    s=$(jq -ce 'select(type == "array" and all(.[]; type == "object"))' "$CARDS/$RELSCANFILED" 2>/dev/null) || { [ ! -e "$CARDS/$RELSCANFILED" ] && s='[]'; } \
+      || { echo "conveyor: release-scan: the store of filed warnings, $CARDS/$RELSCANFILED, is not a JSON list that reads; nothing filed" >&2; exit 1; }
+    got=$(relscanfiled "$sha" "$base" "$its") || exit 1
+    left=$(jq -r --argjson got "$got" 'map(select($got[.i | tostring] != null) | "\(.id) at \(.file):\(.line) (in card \($got[.i | tostring]))") | join(", ")' <<<"$es")
+    es=$(jq -c --argjson got "$got" 'map(select($got[.i | tostring] == null))' <<<"$es") || exit 1
+    [ "$es" != '[]' ] || { echo "conveyor: release-scan: each warning named is in a card that has not ended: $left; nothing filed" >&2; exit 2; }
+    ks=$(relscankeys "$sha" "$base" "$its" "$es") || exit 1
+    x=$(jq -r --argjson ks "$ks" 'map(select(.i as $i | any($ks[]; .i == $i) | not) | "line \(.line) of \(.file)") | join(", ")' <<<"$es")
+    [ -z "$x" ] || { echo "conveyor: release-scan: $x cannot be read where the diff of ${base:-no tag}..${sha:0:12} has it; nothing filed" >&2; exit 1; }
+    pipe=''; packget pipelineFiles pipe || { echo "conveyor: release-scan: the pack's pipeline files could not be read; nothing filed" >&2; exit 1; }
+    held=''
+    while IFS= read -r f; do
+      x=$(onpipeline "$f" <<<"$pipe") || { echo "conveyor: release-scan: whether $f is a pipeline file could not be told; nothing filed" >&2; exit 1; }
+      [ -z "$x" ] || held=held
+    done < <(jq -r '.[].file' <<<"$es")
+    n=$(jq length <<<"$es")
+    title="Diff scan: $n warning$([ "$n" = 1 ] || echo s) of ${base:-no tag}..${sha:0:12}"
+    body="Release-prep's diff scan of ${base:-no tag}..${sha:0:12} gave the warnings below, and the owner filed them for a fix. A warning stops no release. Check each one against main first: fix one that still holds, with a test that fails without the fix; name in the reply one that is a false hit or already fixed, and why."
+    body+=$'\n\n## Warnings\n'$(jq -r 'map("- \(.id) at \(.file):\(.line) (\(.kind)): \(.summary)") | join("\n")' <<<"$es")
+    [ -z "$held" ] || body+=$'\nCost to every card: not assessed'
+    body+=$'\n\n## Done when\n- Each warning above that still holds is fixed, with a test that fails without the fix, and the diff scan no longer gives it.'
+    f=$(jq -r '[.[].file] as $fs | $fs | unique | map(. as $x | {f: $x, n: ($fs | map(select(. == $x)) | length), at: ($fs | index($x))}) | sort_by(-.n, .at) | .[0].f' <<<"$es")
+    la=$(filearea "" "$f") || la=''
+    prio=$(jq -r '.[-1] // empty' <<<"$PRIOS")
+    if [ "$(ctl 2>/dev/null | jq -r '.rules.releaseissues' 2>/dev/null)" = false ]; then
+      num=$(tcadd "" "$title" "$body" "$held" "Diff scan fix" "$(jq -cn '$ARGS.positional' --args ${TYPE:+"$TYPE"} ${prio:+"$prio"} ${la:+"$la"})") || exit 1
+      [ -z "$held" ] || echo "conveyor: card $num is held, as $heldwhy: release it (conveyor.sh control release $num) once the owner says yes" >&2
+    else
+      [ "$(privmode)" != public ] || body=$(privmask "$body") || { echo "conveyor: release-scan: the privacy check could not be made; nothing filed" >&2; exit 1; }
+      out=$(gh_write issue create --title "$title" ${TYPE:+--label "$TYPE"} ${prio:+--label "$prio"} ${la:+--label "$la"} ${held:+--label "$BUILT"} --body "$body" 2>&1); rc=$?
+      num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1); num=${num##*/}
+      [ -n "$num" ] || { ghunfiled "the diff scan's fix card" "$rc" "$out"; exit 1; }
+      if [ -n "$held" ]; then hold+=("$num"); else queue+=("$num"); fi
+    fi
+    new=$(jq -c --argjson es "$es" --argjson ks "$ks" --arg c "$num" --arg at "$(clock)" '($c | tonumber? // $c) as $c
+      | [$ks[] | . as $k | select(any($es[]; .i == $k.i)) | {id, file, text, nth, card: $c, time: $at}] as $add
+      | map(. as $e | select(any($add[]; .id == $e.id and .file == $e.file and .text == $e.text and .nth == $e.nth) | not)) + $add' <<<"$s") || new=''
+    # Past RELSCANKEEP entries, those of cards that have ended go: an entry of a card that has not ended stays, so that
+    # its warnings go in no second card.
+    if [ -n "$new" ] && [ "$(jq length <<<"$new")" -gt "$RELSCANKEEP" ]; then
+      ended='[]'
+      while IFS= read -r c; do
+        [ "$c" = "$num" ] || relscanopen "$c" || ended=$(jq -c --arg c "$c" '. + [$c]' <<<"$ended")
+      done < <(jq -r '[.[].card | tostring] | unique[]' <<<"$new")
+      new=$(jq -c --argjson e "$ended" 'map(select(.card | tostring | IN($e[]) | not))' <<<"$new") || new=''
+    fi
+    [ -n "$new" ] && printf '%s\n' "$new" > "$CARDS/$RELSCANFILED.new" && mv -f "$CARDS/$RELSCANFILED.new" "$CARDS/$RELSCANFILED" \
+      || { rm -f "$CARDS/$RELSCANFILED.new"; echo "conveyor: release-scan: $num is filed, but $CARDS/$RELSCANFILED could not be written: its warnings may be filed again" >&2; exit 1; }
+    # The run's record shows the mark at once; the next scan sets it from the store (relscan()).
+    jq -c --argjson es "$es" --arg c "$num" --arg s "$sha" 'if .patternWarnings.sha == $s then .patternWarnings.items |= map(. as $w
+      | if any($es[]; .id == $w.id and .file == $w.file and .line == $w.line) then . + {filed: ($c | tonumber? // $c)} else . end) else . end' "$run" > "$run.new" 2>/dev/null \
+      && mv -f "$run.new" "$run" || { rm -f "$run.new"; echo "conveyor: release-scan: $num is filed, but the run's record could not mark its warnings: the next diff scan marks them" >&2; }
+    echo "conveyor: release-scan: filed $num with $n warning$([ "$n" = 1 ] || echo s)${left:+; already in a card, so left out: $left}"
+  ) 9>>"$CARDS/$RELSCANFILED.lock"
+}
+if [ "${2:-}" = file ]; then
+  [ $# -ge 3 ] || { echo "$RSUSAGE" >&2; exit 2; }
+  for x in "${@:3}"; do [[ $x =~ $RSWARN ]] || { echo "$RSUSAGE" >&2; exit 2; }; done
+  # The files commands/heals.sh sources for its filings, in its order: tcadd(), onpipeline(), healsholdnow(), names().
+  . "$HERE/lib/slots.sh" && . "$HERE/lib/prompts.sh" && . "$HERE/lib/control.sh" && . "$HERE/lib/issues.sh" && . "$HERE/lib/pick.sh" \
+    && . "$HERE/lib/session.sh" && . "$HERE/lib/review.sh" && . "$HERE/lib/followups.sh" && . "$HERE/lib/testaction.sh" \
+    && . "$HERE/lib/redfix.sh" && . "$HERE/lib/heals.sh" && names || exit 1
+  rsfile "${@:3}"; exit
+fi
 case ${2:-}:$# in dismiss:7) [ "$6" = --why ] && [ -n "$7" ] ;; keep:5) ;; *) false ;; esac && [ -n "$3" ] && [ -n "$4" ] && [[ $5 =~ ^[1-9][0-9]*$ ]] \
   || { echo "$RSUSAGE" >&2; exit 2; }
 # <dismiss | keep> <pattern id> <file> <line> [<reason>]: run under the records' lock, so two writes never race.
