@@ -1084,7 +1084,7 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   no fix line of the range has a `fixSession`.
 - `buildsByPrompt`, the builds by prompt, compares the builds of the range by the rule Build prompt they started
   with. Each build line has the field `buildPrompt`: `lean` when the session started lean (the key `buildPrompt` of
-  the control record), else `full`. A fix or rebase line has none. The keys of `buildsByPrompt` are those values.
+  the control record), else `full`. A fix or rebase line has none. A build that `control stop` stopped counts too. The keys of `buildsByPrompt` are those values.
   Each has `builds` (the count of build lines), `usdP50`, `aiSecP50` (as above), `turnsP50` (the median turns),
   `firstNoGo` (the share of their cards whose first review after the build is NO-GO, of the cards with a review; null
   when none has one) and `lintFix` (the share of their cards with a lint fix round). A share is from 0 to 1. A value

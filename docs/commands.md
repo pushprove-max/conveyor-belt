@@ -313,7 +313,8 @@ The loop:
   fix in the range names its session. It also adds `buildsByPrompt`, the builds by prompt: for each `buildPrompt`
   value of the builds in the range (`full` or `lean`), the count of builds (`builds`), `usdP50`, `aiSecP50`, the
   median turns (`turnsP50`), the share of cards whose first review is NO-GO (`firstNoGo`) and the share of cards with
-  a lint fix round (`lintFix`). A value with no build in the range is not there.
+  a lint fix round (`lintFix`). A build that `control stop` stopped counts too. A value with no build in the range is
+  not there.
 - `tuning --json` reads the settings of this machine that slow down tools, hooks and tests, and prints them as JSON.
   It only reads: it changes no setting and makes no model call. Each item says what it found, what the change gives,
   its risk, its badges (`needs sudo`, `reboot`, `security`, `battery`) and the steps that make the change. A trade-off,

@@ -479,7 +479,8 @@ perf_buildprompts() { # <since> < card records
 # steps), fixRoundsBySession (perf_fixrounds, left out when the range has no fix round that names its session) and
 # buildsByPrompt (perf_buildprompts, left out when the range has no build that names its Build prompt), each of the
 # time from since to now. The
-# card records are recs()', the sample the loop's newest (stdb ask samples) when it is of the range, and the test slots
+# card records are recs()' (buildsByPrompt's also the retried lines, olds(): a stopped build's lines are moved there,
+# turnended(), lib/run.sh), the sample the loop's newest (stdb ask samples) when it is of the range, and the test slots
 # the pool's (slot_pool and slot_used, lib/slots.sh), null when it cannot be read.
 perf_rangejson() { # <range> <ring>
   local rs now since iso h d smp slots hook ai pipe tr ser fx bp
@@ -487,13 +488,14 @@ perf_rangejson() { # <range> <ring>
   now=$EPOCHSECONDS; since=$((now - ${rs% *})); iso=$(jq -rn --argjson s "$since" '$s | todate') || return 1
   h=$(perf_json) && d=$(mktemp -d) || return 1
   recs > "$d/recs" || { rm -rf "$d"; echo "conveyor: perf: the card records could not be read" >&2; return 1; }
+  olds > "$d/olds" || { rm -rf "$d"; echo "conveyor: perf: the retried lines could not be read" >&2; return 1; }
   perf_streams "$since" > "$d/streams"
   smp=$(stdb ask samples 2>/dev/null | tail -n 1 | jq -c --arg s "$iso" 'select((.time | type) == "string" and .time >= $s)' 2>/dev/null)
   slots=$(slot_pool > /dev/null 2>&1 && printf '{"active":%d,"max":%d}' "$(slot_used)" "$SLOT_N") || slots=null
   hook=$(perf_hookms "$since" "$now") && ai=$(perf_ai "$iso" "$d/streams" < "$d/recs") \
     && pipe=$(perf_pipe "$iso" "${smp:-null}" "$slots" "${hook:-null}" < "$d/recs") && tr=$(perf_trend "$2" "$since" "$now" "${rs#* }") \
     && ser=$(perf_series "$since" "$now" "${rs#* }" "$d/streams" < "$d/recs") && fx=$(perf_fixrounds "$iso" < "$d/recs") \
-    && bp=$(perf_buildprompts "$iso" < "$d/recs") || { rm -rf "$d"; echo "conveyor: perf: the readings of the range $1 could not be made" >&2; return 1; }
+    && bp=$({ cat -- "$d/olds"; echo; cat -- "$d/recs"; } | perf_buildprompts "$iso") || { rm -rf "$d"; echo "conveyor: perf: the readings of the range $1 could not be made" >&2; return 1; }
   rm -rf "$d"
   # perf_json's object (its top can be over Linux's 128 KiB limit of one argument) goes to jq on stdin.
   jq -c --arg r "$1" --arg s "$iso" --argjson ai "$ai" --argjson p "$pipe" --argjson t "$tr" --argjson se "$ser" --argjson fx "${fx:-null}" --argjson bp "${bp:-null}" \

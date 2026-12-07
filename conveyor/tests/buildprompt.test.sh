@@ -131,6 +131,25 @@ t_buildpromptstop() {
     || fail "stopped c7-7 under lean and c8-8 under full: their build lines lack the buildPrompt in force (exit $RC): $(st 'select(.step == "build")') $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: perf --range left a stopped build out of its builds by prompt. A stop (turnended(), run.sh) writes
+# the build line (stopped()) and then moves the card's lines to the retried file (moveout), and perf read only the card
+# records. c7-7 is stopped under lean and moved out as the loop does; perf_rangejson 24h must count its build.
+t_buildpromptstopperf() {
+  setup '[]'
+  jq -c '{card: "c7-7", issue: 7, time: (now | floor | todate), tokens: {claude: 0, codex: 0}, sha: "", reason: ""} + .' \
+    <<<'{"step":"start","result":"","of":"build"}' >> "$ST/cards.jsonl"
+  : > "$T/$CASE/hooks.jsonl"
+  fx_in '. "$HERE/lib/busy.sh" && . "$HERE/lib/tuning.sh" && . "$HERE/lib/perf.sh" || exit 9
+    mkdir -p "$CARDS" && echo "{\"model\":\"claude-m\"}" > "$CARDS/c7-7.live"
+    echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s\"}" > "$CARDS/c7-7.out"
+    loop control build-prompt lean > /dev/null && stopped c7-7 7 && locked moveout ".card == \$c" --arg c c7-7 || exit 8
+    perf_json() { echo "{}"; }; CONVEYOR_HOOK_FIRE_LOG='"$T/$CASE/hooks.jsonl"' perf_rangejson 24h "$ST/perf.jsonl"'
+  [ "$RC" = 0 ] || fail "the stop, its move or perf_rangejson 24h failed ($RC): $(cat "$T/$CASE/run.out")"
+  [ -z "$(st 'select(.card == "c7-7")')" ] || fail "moveout left c7-7's lines in the card records: $(st 'select(.card == "c7-7")')"
+  local got; got=$(tail -n 1 "$T/$CASE/run.out" | jq -c '.buildsByPrompt // {} | map_values(.builds)' 2>&1)
+  [ "$got" = '{"lean":1}' ] || fail "perf's builds by prompt after a stopped lean build moved to the retried file: $got"
+}
+
 # Bug it catches: perf --range left out the builds by prompt, counted a build before the range, a build that names no
 # buildPrompt or a review before the build, or mixed the two values' cards; or printed a part for a value with no build.
 t_buildpromptperf() {
