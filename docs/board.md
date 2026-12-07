@@ -3350,6 +3350,8 @@ the bar says to check the entries of one project only.
   each time they change, and again each time the Board gets new data, also when the list did not change, because an
   entry's card can land while the sheet is open. Until the first answer comes, or when the build machine refuses, the button shows no number. A new
   answer does not cancel a first click on **File held** or on **File N batch cards and queue**.
+  One card takes at most 400 entries, as the build machine files no more in one go: with more kept, both filing
+  buttons are off and the bar says how many entries to leave out.
   **Cancel** and **Self-heals list** go back to the page.
 - **Entries**: "Entries in this card N of M". Each entry has a checkbox, its id, level, title, kind, file and line,
   days left, for an audit's entry its "Fix:" line, and the judge's reason and the proof. An entry of a docs sweep

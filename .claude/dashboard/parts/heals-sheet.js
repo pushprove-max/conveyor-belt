@@ -140,8 +140,10 @@
     armed.map(([x, end]) => [R.querySelector(`.sh-sheet [data-act="${x}"]`), end]).filter(([b]) => b && !b.disabled && !b.hasAttribute('data-armed')).forEach(([b, end]) => { if (end) b.dataset.armEnd = end; b.click(); });
     if (k) S.ctx.focusQuiet(Array.from(R.querySelectorAll('[data-focus]')).find((x) => x.dataset.focus === k));
   }
-  // The two filing buttons: off with no entry kept, no title or a filing on its way.
-  const fileOff = (v) => S.busy || !v.kept.length || !titleSaid(v);
+  // The two filing buttons: off with no entry kept, more kept than the host takes in one filing (overBy,
+  // parts/heals-cards.js), no title or a filing on its way.
+  const over = (v) => window.DASH_APP.use('heals-cards').overBy(v.kept.length);
+  const fileOff = (v) => S.busy || !v.kept.length || over(v) > 0 || !titleSaid(v);
   // n: the cards it files, as `heals batch --count` gives it (parts/heals-cards.js), null until it comes; a docs sweep is one card. Asked
   // again for each snapshot the Board reads (S.at): by render, and by tick, as a source card that lands changes no entry of this part.
   const countNow = (v) => window.DASH_APP.use('heals-cards').countOf(v.sh, v.kept.map((r) => r.e.id), S.at, S.ctx.post, () => { if (S.sheet === v.sh) drawSheet(); });
@@ -171,6 +173,7 @@
     const T = S.ctx.text, facts = h('p', 'sh-sheet-said fact-row');
     facts.append(T.measure('Project', sh.repo), T.count(v.kept.length, `${v.kept.length === 1 ? 'entry' : 'entries'} kept`), ...(docs || n === null ? [] : [T.count(n, `${n === 1 ? 'card' : 'cards'} estimated`)]));
     foot.append(facts, acts);
+    if (over(v)) foot.append(h('p', 'sh-hint sh-sheet-over', `A card takes at most ${window.DASH_APP.use('heals-cards').MOST} entries. Leave out ${plural(over(v), 'entry', 'entries')} to file it.`));
     const note = h('p', 'sh-note', sh.note);
     note.setAttribute('aria-live', 'polite');
     const split = h('div', 'sh-split sh-sheet-split');

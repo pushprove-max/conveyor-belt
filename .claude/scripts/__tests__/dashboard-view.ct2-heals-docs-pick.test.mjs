@@ -72,6 +72,38 @@ test('Docs multi-select: rows checked in two projects disable File docs sweep ca
   assert.match(bar(w).querySelector('.sh-hint').textContent, /one project/);
 });
 
+// Bug it catches: the issue's proof. Staff check all 412 docs entries of an area, open the sheet and confirm Queue. The
+// Board sends the 412 ids, and the host refuses them (over 400, dashboard_server_control.py). The sheet must turn its
+// filing buttons off and say how many to leave out. With 12 left out, it files the 400.
+test('Docs multi-select: 412 entries checked open a sheet that files none until 12 are left out', async () => {
+  const w = v2({ query: '?tab=selfheals&list=docs' }), d = full();
+  d.panels.declined.data.heals = [LIST('sample', Array.from({ length: 412 }, (_, i) => ENTRY('sample', `d${i}`, 'area:docs')))];
+  deliver(w, d);
+  await click(areaBox(w, 'area:docs'));
+  assert.equal(bar(w).querySelector('.sh-bar-n').textContent, '412 selected');
+  await click(bar(w).querySelector('button[data-act="heals-docs-pick"]'));
+  const sheetBtn = (how) => $(w, `.sh-sheet [data-act="sheet-${how}"]`);
+  assert.equal(sheetBtn('queue').disabled, true, 'Queue is off with 412 kept');
+  assert.equal(sheetBtn('held').disabled, true, 'File held is off with 412 kept');
+  assert.match($(w, '.sh-sheet-over').textContent, /at most 400 entries\. Leave out 12 entries/);
+  w.posts.splice(0);
+  await click(sheetBtn('queue'));
+  await click(sheetBtn('queue'));
+  assert.deepEqual(w.posts.splice(0).filter((p) => p.body.args && p.body.args[0] === 'docs'), [], 'no filing is sent');
+  for (let i = 0; i < 12; i += 1) {
+    const box = $(w, `.sh-sheet-row[data-key="sample:d${i}"] input.sh-check`);
+    box.checked = false; box.dispatchEvent(new w.Event('change'));
+  }
+  await settle();
+  assert.equal($(w, '.sh-sheet-over'), null, 'no hint at 400 kept');
+  assert.equal(sheetBtn('queue').disabled, false, 'Queue is on with 400 kept');
+  await click(sheetBtn('queue'));
+  await click(sheetBtn('queue'));
+  const sent = w.posts.splice(0).filter((p) => p.body.args && p.body.args[0] === 'docs');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].body.args.slice(7).length, 400, 'the 400 kept ids are sent');
+});
+
 // The rules of ct-shell.css at a width, whose selector names sel (a class, not one that only starts with it) and whose
 // declarations hold decl. jsdom lays nothing out, so the rules are read.
 const ruleAt = (width, sel, decl) => cssAt(width).split('}').some((b) => {

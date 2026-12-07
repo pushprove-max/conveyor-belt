@@ -39,5 +39,8 @@
     const top = Array.from(by.values()).sort((x, y) => y.length - x.length)[0][0];
     return { repos: new Set(rs.map((r) => r.e.repo)).size, repo: top.e.repo, area: top.e.area || null, keys: rs.map((r) => r.key) };
   }
-  window.DASH_APP.part('heals-cards', () => ({ countOf, upLabel, sheetOf }));
+  // The most entry ids one filing of the batch sheet may send: the host refuses more (heals batch|docs,
+  // .claude/scripts/dashboard_server_control.py). overBy(n): how many of n kept entries are past it, 0 when none.
+  const MOST = 400, overBy = (n) => Math.max(0, n - MOST);
+  window.DASH_APP.part('heals-cards', () => ({ countOf, upLabel, sheetOf, MOST, overBy }));
 })();

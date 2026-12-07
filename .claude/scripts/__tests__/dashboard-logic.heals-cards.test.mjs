@@ -35,3 +35,13 @@ test('sheetOf: counts the projects, gives null for no area and for no row', () =
   assert.equal(sheetOf([row('a', 'r', '')]).area, null);
   assert.equal(sheetOf([]), null);
 });
+
+const { MOST, overBy } = parts['heals-cards']();
+// Bug it catches: a sheet that keeps more entries than the host takes in one filing (dashboard_server_control.py
+// refuses over 400 ids) still files, or one at the cap is refused.
+test('overBy: 0 up to the host\'s 400 entries, the count past it above', () => {
+  assert.equal(MOST, 400);
+  assert.equal(overBy(400), 0);
+  assert.equal(overBy(1), 0);
+  assert.equal(overBy(412), 12);
+});
