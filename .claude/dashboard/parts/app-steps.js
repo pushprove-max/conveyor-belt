@@ -1,13 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
-// What a card's lint and test steps say under their bar (app-track.js stepSaid), and what a failed test run says in
+// What a card's lint and test steps say under their bar (app-track.js stepSaid), a model step's model, effort and cost
+// pills in its row (metaPills), and what a failed test run says in
 // Needs you (failureShort): a row a lint command and a row a failing test file, a failed one a closed fold that opens
 // to its labelled parts (labelledPart, app-text.js). Part of app.js, which hands it `app` (its names, and its state
 // through getters and setters) as it loads (DASH_APP.core); boot.js loads it before the panels.
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, chip, codeEl, fill, h, labelledPart, num, tip, took;
-  const bindNames = () => ({ chip, codeEl, fill, h, labelledPart, num, tip, took } = app);
+  let app, chip, codeEl, fill, h, labelledPart, money, num, tip, took;
+  const bindNames = () => ({ chip, codeEl, fill, h, labelledPart, money, num, tip, took } = app);
+  // The pills of step s (track.py records: model, effort, usd, cli; none on a step with no model or from an older
+  // snapshot), as data, in order: [{ cls, said, code }] for the model (its id without a leading claude-, coloured by
+  // its CLI), [{ cls, said, text }] for the effort (coloured by its level), [{ cls, said, usd, soFar }] for the cost.
+  // [] for a step with no model. A finished step's cost is its own usd. The running step's is the card's dollars less
+  // the finished dollars that total counts, both the snapshot's (card: { usd, done }, the belt card's usd and done.usd,
+  // snapbelt.py: one sum less the other, so no attempt is subtracted that the total does not count), never below 0;
+  // none when either is no number.
+  const CLI_SAID = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' }, EFF = { low: 'low', medium: 'medium', high: 'high', xhigh: 'max', max: 'max' };
+  function stepPills(s, card) {
+    if (!s || typeof s.model !== 'string' || !s.model) return [];
+    const cli = Object.hasOwn(CLI_SAID, s.cli) ? s.cli : null, { usd, done } = card || {};
+    const out = [{ cls: `tl-model ${cli ? `cli-${cli}` : 'chip-quiet'}`, said: `Model: ${s.model}${cli ? ` (${CLI_SAID[cli]})` : ''}`, code: s.model.replace(/^claude-/, '') }];
+    if (typeof s.effort === 'string' && s.effort) out.push({ cls: `tl-effort ${Object.hasOwn(EFF, s.effort) ? `eff-${EFF[s.effort]}` : 'chip-quiet'}`, said: `Effort: ${s.effort}`, text: s.effort });
+    const cost = s.state !== 'now' ? (num(s.usd) ? { usd: s.usd, soFar: false } : null) : num(usd) && num(done) ? { usd: Math.max(0, usd - done), soFar: true } : null;
+    if (cost) out.push({ cls: 'tl-cost', said: 'Cost of this step', ...cost });
+    return out;
+  }
+  // Bar b's pills (stepPills, of its step that ran a model) drawn in its row's tl-meta. card: as stepPills reads it.
+  function metaPills(b, card) {
+    const meta = h('span', 'tl-meta');
+    for (const p of stepPills(b.parts.find((x) => typeof x.model === 'string' && x.model), card)) {
+      const el = h('span', `chip ${p.cls}`);
+      el.append(p.code !== undefined ? h('code', null, p.code) : p.text !== undefined ? p.text : `${money(p.usd)}${p.soFar ? ' so far' : ''}`);
+      meta.append(tip(el, p.said));
+    }
+    return meta;
+  }
   // The line that sums up a failed test run: of the files run (an "of" of 0 is a run of no test files, as when the
   // project's checks failed before any ran: it is no total to say), n failed, and the timeout when there is one.
   function testSum(total, n, t) {
@@ -192,6 +220,6 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { testFails, lintRows };
+    return { testFails, lintRows, metaPills, stepPills };
   });
 })();

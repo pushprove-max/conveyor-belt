@@ -2249,9 +2249,18 @@ issue number, as a link, and the issue title.
   and, for a failed step, why it failed. Open the line to see the full reason and the attempt's own steps.
 - In Metrics, a step line of 110 characters or more whose parts are joined with " · " or "; " shows one small item for
   each part, the first in bold. The same is true for such a cell in a Metrics or Cost table.
-- Each step is one row: its name, a chip with its state (Done, Running, Failed, To come or Skipped), its bar and its
-  time at the right. A step with no time shows no time and no bar. The time of a running step counts on. On a phone,
-  the name, chip and time are on one line and the bar is under them.
+- Each step is one row: its name, a chip with its state (Done, Running, Failed, To come or Skipped), its pills, its
+  bar and its time at the right. A step with no time shows no time and no bar. The time of a running step counts on.
+  On a phone, the name, chip and time are on one line, the pills are on the next line, and the bar is under them.
+- A step that ran a model (Build, Judge, Review, Fix) has up to three pills, in this order:
+  - The model, without a leading `claude-` (for example `opus-5-5`). Its colour is the colour of the CLI that ran it:
+    orange for Claude Code, magenta for Codex, blue for Gemini, and grey for another CLI or a step recorded before the
+    CLI was recorded.
+  - The effort: grey for low, light blue for medium, amber for high, and red for xhigh and max.
+  - The cost of the step, for example `$1.92`. The running step shows the card's cost less the cost of the finished
+    steps that cost counts, for example `$0.94 so far`, and shows no cost when the card has no cost yet. A step with no known cost has no cost pill.
+  Hover over a pill to see what it is. A model name too long for its pill is cut; hover over it to see it whole. A step that ran no model (Setup, Lint, Tests, Land, Push) has no pills. The
+  rows of an earlier attempt have the same pills.
 - After a review passes, more rows come before the Test or Land step. **Fits main** shows if the change still
   fits `main` ("fits" or "conflict") and its time. **Lint** shows the result of the lint commands ("pass", "findings"
   or "error") and its time. **Between steps** shows how long the card waited for its next step, and each thing it

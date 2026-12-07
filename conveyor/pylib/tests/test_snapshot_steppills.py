@@ -23,6 +23,9 @@ asm = importlib.import_module("pylib.tests.asmfix")
 OPEN, line = asm.OPEN, asm.line
 
 FOUR = ("model", "effort", "usd", "cli")
+# This card's dollars and track records as the snapshot gives them, the Board test's input. Its name holds `fixture`, so
+# the test selector reads it as shared data of the tests, not a test file (SHAREDJQ, lib/testrun.sh).
+CARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "steppills-card.fixture.json")
 
 
 def used(n):
@@ -78,6 +81,10 @@ class StepPills(unittest.TestCase):
         self.assertEqual([got["building"][2], got["judge"][2], got["review 1 (NO-GO)"][2]], [usd["build"], usd["judge"], usd["review"]])
         rows = {r["name"]: r for r in recs}
         self.assertEqual([k for n in ("tests passed", "lint") for k in FOUR if k in rows[n]], [], "a Tests or Lint record given model fields")
+        # The Board's step-pill test (dashboard-view.ct2-step-pills.test.mjs) draws this card from CARD: it must be what
+        # the snapshot gives, or the Board test passes on records the snapshot never writes.
+        with open(CARD, encoding="utf-8") as f:
+            self.assertEqual({"usd": c["usd"], "done": {"usd": c["done"]["usd"]}, "records": recs}, json.load(f), "steppills-card.fixture.json is not the snapshot's card")
 
 
 if __name__ == "__main__":

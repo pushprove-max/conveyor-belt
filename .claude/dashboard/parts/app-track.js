@@ -5,11 +5,11 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, form, h, judged, lintRows, list, markChips, now, num, output,
+  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, form, h, judged, lintRows, list, markChips, metaPills, now, num, output,
     parse, pathsIn, proofAt, rawCopy, refill, repoOf, reviewFold, reviewList, setAttr, setData, setHidden, setText, since, testFails, tip, took,
     when;
   const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, form, h, judged, lintRows, list,
-    markChips, now, num, output, parse, pathsIn, rawCopy, refill, reviewFold, reviewList, proofAt, repoOf, setAttr, setData, setHidden, setText, since,
+    markChips, metaPills, now, num, output, parse, pathsIn, rawCopy, refill, reviewFold, reviewList, proofAt, repoOf, setAttr, setData, setHidden, setText, since,
     testFails, tip, took, when } = app);
   const STEP_WORD = { done: 'done', now: 'in progress', skipped: 'skipped', failed: 'failed', todo: 'to come' };
   const STEP_MARK = { done: '✓', now: '▶', skipped: '–', failed: '✗', todo: '·' };
@@ -272,8 +272,8 @@
   // the judge found outside a card's change (filedOf); an earlier attempt's line is given its later cards' too, as a
   // card that lands from a kept patch files the findings of the review it kept, with no review of its own.
   // testSkip: the card's project skips the Test step (as track() reads it): only true leaves out the test run that
-  // was skipped (its `tests skipped` record, or a `tests` slot skipped), in this card's steps and its earlier attempts'.
-  function trackDetail(t, card, was, earlier, repoUrl, repo, filed, testSkip) {
+  // was skipped (its `tests skipped` record, or a `tests` slot skipped), in this card's steps and its earlier attempts'. cost: the card's dollars and its finished dollars, { usd, done } (stepPills, app-steps.js).
+  function trackDetail(t, card, was, earlier, repoUrl, repo, filed, testSkip, cost) {
     const det = h('details', 'track-detail'), sum = h('summary', null, 'Show the time of every step');
     if (typeof card === 'string') det.dataset.card = card;
     const total = h('p', 'tl-total'), ol = h('ol', 'timeline');
@@ -285,14 +285,14 @@
     const before = earlierLines(was, earlier, repoUrl, repo, ups, testSkip);
     const all = stepsOf(t).filter((s) => !(testSkip === true && (s.name === 'tests skipped' || (s.name === 'tests' && s.state === 'skipped'))));
     const { bars, wait } = barsOf(t, all);
-    bars.forEach((b) => ol.append(barItem(b, { t, card, mine, all, repoUrl, repo, filed: ups })));
+    bars.forEach((b) => ol.append(barItem(b, { t, card, mine, all, repoUrl, repo, filed: ups, cost })));
     placeBars(det, total, bars, t, wait);
     ol.setAttribute('aria-label', 'The time of every step, in order, on one time axis');
     det.append(sum, ...before, total, ol);
     det.hidden = !ol.children.length && !before.length;
     det.open = Boolean(was && was.open);
     det.dataset.form = form();
-    det.redraw = () => trackDetail(t, card, det, earlier, repoUrl, repo, filed, testSkip);
+    det.redraw = () => trackDetail(t, card, det, earlier, repoUrl, repo, filed, testSkip, cost);
     return det;
   }
   // The closed lines of the earlier attempts (trackDetail's earlier), each one's own "Show the time of every step" drawn over the one
@@ -367,7 +367,7 @@
     const bars = groups.map((g) => { const b = barOf(g), i = all.indexOf(g[0]), f = g.length !== 1 ? null : i === all.length - 1 && g[0].state === 'now' ? fixNow(t) : fixOf(all, i); return f ? Object.assign(b, { name: f.name, said: f.why }) : b; });
     return { bars, wait };
   }
-  // The row of bar b in "Show the time of every step": its name, a chip of its state, its time and its lane on the time axis (ct-shell.css,
+  // The row of bar b in "Show the time of every step": its name, a chip of its state, its pills (metaPills), its time and its lane on the time axis (ct-shell.css,
   // .tl-item), then what its steps say. at: the track (t), the card, the timeline drawn before (mine), the steps
   // (all), and the repository for the findings (repoUrl, repo).
   // A step between a review and the landing (Fits main, Lint, Between steps): its result chip (track.py records),
@@ -391,7 +391,7 @@
     lane.append(bar);
     state.classList.add('tl-state');
     Object.assign(b, { lane, bar, dur: h('span', 'tl-dur'), tip: h('span', 'tl-tip') });
-    li.append(label, state, b.dur, lane, b.tip);
+    li.append(label, state, metaPills(b, at.cost), b.dur, lane, b.tip);
     // A review's state chip and a mark a severity count (the review parts, parts/belt-reviews.js parts(), with no judge
     // chips) and what the judge made of it (its declined count opening the card's lines in the Declined panel) are one
     // line under the bar: the label is too narrow for them. A review with findings has that line as the summary of one
