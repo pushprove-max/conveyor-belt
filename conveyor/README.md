@@ -468,7 +468,8 @@ The card gets no fix session for them. It lands, and each harm finding is filed 
 way; a finding of another kind goes to its list. The review's line says `new-p2` as the reason that the loop ended. A
 review with a new P0 or P1, or with a finding that comes back, does not end the loop this way: the other reasons
 apply to it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card at the
-follow-up depth cap, as it files no follow-up. A review with a harm P2 finding also gets one fix round when
+follow-up depth cap, as it files no follow-up, and for a finding in the change that gets its one fix round at the
+first review (below). A review with a harm P2 finding also gets one fix round when
 the fix can continue the warm build session (the session a fix for review findings continues): that fix runs in the build
 session. This can occur at any review, for example the review after a P1 fix round, but only once for each card.
 When that session goes cold before the fix starts (for example during a wait for the model API), no fix runs:
@@ -525,8 +526,10 @@ follow-up as before, and the follow-up's body names its kind and the judge's rea
 another kind outside the change, and on a follow-up card such a finding in the change, goes to the self-heals list
 (`selfheals.jsonl` of the state folder), or to the docs list for `docs drift` (`docsdrift.jsonl`, whose entries never
 expire), also `docs drift` on a line that the card changed: it becomes a `SELFHEALS:` line of the review, with no fix round and no
-follow-up, and the review's record line holds it in `judge.selfheals`. On a card that is not a follow-up, a finding
-in the change that is not `harm` never blocks a review: at any review whose accepted findings in the change are each
+follow-up, and the review's record line holds it in `judge.selfheals`. On a card that is not a follow-up, an accepted finding
+of another kind in the change gets one fix round first: at the card's first review, such a finding makes the review
+give NO-GO, the fix round gets it, and its line of `judge.accepted` holds `round1: true`. After that round, a finding in the change
+that is not `harm` never blocks a review: at each later review whose accepted findings in the change are each
 of another kind, the findings go to their lists in the same way and the review gives GO. When a `harm` finding, or
 a finding with no kind, is beside them, the review gives NO-GO and the fix round fixes all of them, with none on a
 list. A finding that cannot be written to its list has no kind. One still open after the last review goes to its
