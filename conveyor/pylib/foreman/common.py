@@ -110,14 +110,19 @@ def init():
 
 
 def records(quiet=False):
-    """Every record of the host file, [(repo, main)]; with no records, the main checkout this runs for, named for its
-    folder. None, with the reason on stderr, when the records are not understood (or the host file does not read)."""
+    """Every record of the host file, [(repo, main)]; with no records, or no host file (as the engine's projects() in
+    lib/machine.sh reads it), the main checkout this runs for, named for its folder. None, with the reason on stderr,
+    when the records are not understood (or a host file that is there does not read)."""
     try:
         recs = _field(_hostjson(), "records")
+    except FileNotFoundError:
+        recs, read = None, True
     except (OSError, ValueError):
-        recs = False
+        recs, read = False, False
         ok = False
     else:
+        read = True
+    if read:
         if recs is None or recs is False:
             recs = [{"repo": CONVEYOR_MAIN.split("/")[-1], "main": CONVEYOR_MAIN}]
         ok = (isinstance(recs, list) and len(recs) > 0
@@ -243,6 +248,8 @@ def mine(quiet=False):
     n = repo_name()
     try:
         gs = _field(_field(_hostjson(), "foreman"), "groups")
+    except FileNotFoundError:
+        gs = None  # no host file: no groups, as records() reads it
     except (OSError, ValueError):
         gs = 0  # not understood
     gs = [] if gs is None or gs is False else gs
