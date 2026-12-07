@@ -23,7 +23,13 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    ([Harm or self-heals](cards.md#harm-or-self-heals)). Then it scans the changes since the last tag for known bug
    patterns, with no model, and prints how many warnings it found. Each warning is in `patternWarnings` in
    `release/run.json` in the cards folder, with at most 20 items. The Board's Release panel lists them above
-   **Release** ([The Board](board.md#release)). A warning does not stop the release. When the scan
+   **Release** ([The Board](board.md#release)). Two of the patterns read only shell code. `raw-realpath` warns
+   of the shell command `realpath` in a shell script, outside Conveyor's own portable helpers. It leaves out
+   Python's `os.path.realpath`, a word such as `p_realpath`, `realpath` in quoted text (not in a `$(...)` inside
+   it), and the lines of a here-document. `test-sleep` warns of `sleep <number>` in a shell test file. It leaves out
+   `sleep 0`, a sleep in quoted text, also quoted text that starts on an earlier line (unless `bash -c`, `sh -c` or
+   `eval` runs that text on the line), a sleep in a here-document, and a line with a `# sleep: <why>` comment
+   whose reason is not empty. A warning does not stop the release. When the scan
    fails or does not end in 15 seconds, `patternWarnings` keeps the reason and the command continues. A project with
    no release tag gets no scan. A model writes a draft of the release notes in
    the [release notes style](#release-notes). It reads the issues that landed since the last tag, their

@@ -19,7 +19,8 @@ file). It uses Python's standard library only. It reads:
       first, whose line counts this pass replaces); none, no lines, so no diffSignatures, and the line counts of
       --numstat alone, which counts none in a file git takes as binary;
   the patterns: PATTERNS, and those of --patterns <file> (a JSON list of objects of the same keys, pattern()); only a
-      pattern's own files and exclude drop a hit, and raw-fsync's guarded fallback in flushed() (Matches);
+      pattern's own files and exclude drop a hit, raw-fsync's guarded fallback in flushed(), raw-realpath's line of a
+      here-document or quoted block, and what VIEWS leave of a line for raw-realpath and test-sleep (Matches; test-sleep's read with the lines before it);
   the defenses: the core card rules (CONVEYOR_CARD_RULES, else ../rules/card-core.md, as lib/paths.sh RULES), the
       byte limit tests/cardrules.test.sh holds them to, the pack's card rules (<repo>/.conveyor/card-rules.md), its area
       rules (areas) and its lint commands (lint.commands) in <repo>/.conveyor/project.json.
@@ -66,6 +67,7 @@ import tempfile
 # The engine's Python library (../pylib), as `python3 -I -S` puts no PYTHONPATH on the path: its atomic writer.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from pylib.healaudit import healrates, healtimes, selfheals
+from pylib.shellline import shellcode, shelllines, sleepcode, sleeplines
 from pylib.snapshot.facts import writeatomic
 
 MAXCOMMITS = 20000
@@ -93,22 +95,54 @@ GITDIFF = ['-c', 'core.quotePath=false', 'diff', '-U0', '--no-renames', '--no-co
 # The built-in diff traps: bugs this engine fixed more than once. The engine's portable helpers file is their one home,
 # and the records' flush (flushed(), with its F_FULLFSYNC) is os.fsync's: of that file, only its guarded fallback
 # (FALLBACK, at the end of `def flushed(fd):`) is no raw-fsync hit (fallback()); any other os.fsync there is.
-# CODE: a line that is not a comment (a `#` line of shell or Python).
+# CODE: a line that is not a comment (a `#` line of shell or Python). VIEWS: what a built-in trap's regex reads of a
+# line (pylib/shellline.py): raw-realpath, its shell code (quoted text left out but a `$(...)` or a `bash -c` text), on a line of shell only
+# (Matches.shell()); test-sleep, the same, and nothing of a line with a `# sleep: <why>` comment. fixtures: a trap's own lines, [<file>, <line>],
+# that it must match (hit) and must not (safe): the 13 safe lines of raw-realpath and test-sleep are the false hits of the 1.36.0 scan; pylib/tests/test_commitaudit.py runs them.
 PORTABLE = 'conveyor/lib/portable.sh'
 FSYNC = 'conveyor/pylib/tables.py'
 FALLBACK = ['    full = getattr(fcntl, "F_FULLFSYNC", None)', '    if full is None:', '        os.fsync(fd)']
 CODE = r'^(?!\s*#)'
+T = 'conveyor/tests/x.test.sh'
 PATTERNS = [
     {'id': 'raw-fsync', 'regex': CODE + r'.*\bos\.fsync\(',
-     'reason': "os.fsync does not make a macOS drive flush its own cache, so a synced write can still be lost in a power cut"},
-    {'id': 'raw-realpath', 'regex': CODE + r'.*\brealpath\b', 'exclude': [PORTABLE],
-     'reason': 'realpath follows links out of the folder it checks, and stock macOS realpath has no -m: use p_realpath (lib/portable.sh)'},
+     'reason': "os.fsync does not make a macOS drive flush its own cache, so a synced write can still be lost in a power cut",
+     'fixtures': {'hit': [['conveyor/pylib/x.py', '    os.fsync' + '(fd)']],  # split: no hit of this file's own
+                  'safe': [['conveyor/pylib/x.py', '    # os.fsync' + '(fd) alone is not enough']]}},
+    {'id': 'raw-realpath', 'regex': CODE + r'(?:^|.*[\s;|&(\'"])realpath(?:\s|$)', 'files': ['*.sh'], 'exclude': [PORTABLE],
+     'reason': 'realpath follows links out of the folder it checks, and stock macOS realpath has no -m: use p_realpath (lib/portable.sh)',
+     'fixtures': {'hit': [['conveyor/lib/x.sh', 'd=$(realpath -m "$p")'], ['x.sh', 'realpath "$f"'],
+                          ['x.sh', 'x="$(realpath -- "$p")"'], ['x.sh', 'cd /; realpath .'], ['x.sh', "sh -c 'realpath x'"]],
+                  'safe': [
+        ['.claude/hooks/codex-dispatch.sh', '        roots = [os.path.realpath(r) for r in roots]'],
+        ['conveyor/pylib/snapshot/healthin.py', '    return a == b or (os.path.isdir(a) and os.path.isdir(b) and os.path.realpath(a) == os.path.realpath(b))'],
+        ['conveyor/pylib/tests/foreman/test_plugin_notes.py', 'CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))'],
+        ['conveyor/pylib/tests/foreman/test_plugin_notes.py', '        self.t = os.path.realpath(tempfile.mkdtemp())'],
+        ['conveyor/pylib/tests/foreman/test_plugin_notes_status.py', 'CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))'],
+        ['conveyor/pylib/tests/foreman/test_plugin_notes_status.py', '        self.t = os.path.realpath(tempfile.mkdtemp())'],
+        ['x.sh', 'roots = [os.path.realpath(r) for r in roots]'], ['x.sh', 'd=$(p_realpath "$p")'],
+        ['x.sh', 'echo "use realpath here"'], [PORTABLE, '  realpath -m -- "$1"'], ['docs/x.md', 'realpath -m "$p"']]}},
     {'id': 'gnu-only-call', 'regex': CODE + r'.*(\bdate\s+-d\b|\bstat\s+-c\b|-newermt\b)', 'files': ['*.sh'],
-     'exclude': [PORTABLE], 'reason': 'a GNU-only date, stat or find call outside lib/portable.sh fails on macOS'},
-    {'id': 'test-sleep', 'regex': CODE + r'(.*[\s;&|(])?sleep\s+[0-9]', 'files': ['*.test.sh'],
-     'reason': 'a sleep in a test waits its full time and fails under load: wait on an event barrier'},
+     'exclude': [PORTABLE], 'reason': 'a GNU-only date, stat or find call outside lib/portable.sh fails on macOS',
+     'fixtures': {'hit': [['conveyor/lib/x.sh', 't=$(date -d "$d" +%s)']],
+                  'safe': [[PORTABLE, 't=$(date -d "$d" +%s)'], ['x.py', "run(['date', '-d', d])  # date -d"]]}},
+    {'id': 'test-sleep', 'regex': CODE + r'(?:^|.*[\s;&|(\'"])sleep\s+(?:--\s+)?(?!0+(?:\.0*)?(?![0-9.]))[0-9]',
+     'files': ['*.test.sh'], 'reason': 'a sleep in a test waits its full time and fails under load: wait on an event barrier',
+     'fixtures': {'hit': [[T, 'sleep 5'], [T, 'sleep 5 # sleep:'], [T, "echo '# sleep: x'; sleep 5"], [T, 'sleep 0.5'],
+                          [T, 'bash -c "sleep 5"'], [T, "eval 'sleep 1'"], [T, 'x=$(sleep 1; echo)'], [T, 'sleep -- 2']],
+                  'safe': [
+        ['conveyor/tests/revive.test.sh', "  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the card's process, ended"],
+        ['conveyor/tests/revive.test.sh', "  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the cards' processes, ended"],
+        ['conveyor/tests/revive.test.sh', "  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the card's process, ended"],
+        ['conveyor/tests/doctorchecks.test.sh', '  sleep 0 & gone=$!; wait $gone # sleep: a stand-in for the killed loop, ended'],
+        ['conveyor/tests/doctorchecks.test.sh', '  ( exec 9>>"$ST/cards.jsonl.run" && flock 9 && echo held > "$STUB/held" && exec sleep 60 ) & hp=$! # sleep: a stand-in card that holds the run lock until killed below'],
+        ['conveyor/tests/cardgit.test.sh', '    printf \'if [ "$1" = -C ] && [ "$2" = %q ] && [ -s "$STUB/hang" ] && [ "$3" = "$(cat "$STUB/hang")" ]; then rm -f "$STUB/hang"; exec sleep 30; fi\\n\' "$FXWT" # sleep: the stand-in\'s git call that hangs, stopped by cardgit()'],
+        ['.claude/hooks/__tests__/bash-guardrails-deadline.test.sh', "WAIT='i=0; while [ ! -s /tmp/x.rc ] && [ $i -lt 45 ]; do sleep 5; i=$((i + 1)); done'"],
+        [T, 'sleep 0'], [T, 'sleep 0.0'], [T, 'sleep -- 0'], [T, '  # sleep 5'], [T, 'sleep 3 # sleep: time must pass'],
+        ['x.sh', 'sleep 5']]}},
 ]
-PATTERNKEYS = ('id', 'regex', 'side', 'files', 'exclude', 'reason')
+PATTERNKEYS = ('id', 'regex', 'side', 'files', 'exclude', 'reason', 'fixtures')
+VIEWS = {'raw-realpath': shellcode, 'test-sleep': sleepcode}
 SUBJECT = re.compile(r'(\w+)(?:\([^)]*\))?!?:\s*(.*)')
 TAG = re.compile(r'\[P([0-3])\]\s*(?:\[[A-Z]\d+\]\s*)*(\S*)')
 SECTION = re.compile(r'### F\d+\s*')
@@ -143,8 +177,13 @@ def pattern(entry, where):
         globs[k] = v
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError(f'{where} ({pid}): reason must be a non-empty string')
+    fx = entry.get('fixtures', {})
+    if not isinstance(fx, dict) or set(fx) - {'hit', 'safe'} or not all(
+            isinstance(v, list) and all(isinstance(x, list) and len(x) == 2 and all(isinstance(s, str) for s in x)
+                                        for x in v) for v in fx.values()):
+        raise ValueError(f'{where} ({pid}): fixtures must be {{"hit": [[<file>, <line>], ...], "safe": [...]}}')
     return {'id': pid, 'rx': compiled, 'side': side, 'files': globs['files'], 'exclude': globs['exclude'],
-            'reason': reason}
+            'reason': reason, 'view': None}
 
 
 def regex(entry, key, where):
@@ -160,26 +199,37 @@ def regex(entry, key, where):
 
 class Matches:
     """The patterns the changed lines of <rev> (a commit, or a diff's head) in <repo> match. Only a pattern's own file
-    scope (files, exclude) drops a hit, and of raw-fsync's, the guarded fallback of flushed() as <rev> has it
-    (fallback()): no other line of the change can, so a comment or a name added beside a trap never hides it."""
+    scope (files, exclude) drops a hit, of raw-fsync's, the guarded fallback of flushed() as <rev> has it
+    (fallback()), of raw-realpath's and test-sleep's, the line read in its file (shell()), and a built-in's view (VIEWS): no other line of the change can, so a comment or a name added beside a trap never hides it."""
 
     def __init__(self, pats, repo, rev):
         self.pats, self.found, self.repo, self.rev, self.files = pats, [], repo, rev, {}
 
     def line(self, side, path, no, text):
-        self.found += [(p, path, no) for p in self.pats if p['side'] == side and applies(p, path) and p['rx'].search(text)
-                       and not (p['id'] == 'raw-fsync' and path == FSYNC and self.fallback(path, no, text))]
+        self.found += [(p, path, no) for p in self.pats if p['side'] == side and matches(p, path, text)
+                       and not (p['id'] == 'raw-fsync' and path == FSYNC and self.fallback(path, no, text))
+                       and not (p['id'] in VIEWS and not self.shell(p, path, no, text))]
+
+    def shell(self, p, path, no, text):
+        """Whether <p>'s hit on line <no> of <path> stands in the file at the revision (pylib/shellline.py): raw-realpath's on a line of shell (shelllines()), not of a here-document or a quoted block; test-sleep's when its view of the line, read with the quotes and here-documents of the lines before (sleeplines()), still matches. A file it cannot read, or whose line is not <text>, keeps the hit."""
+        lines = self.read(path)
+        if no > len(lines) or lines[no - 1] != text:
+            return True
+        return no in shelllines(lines) if p['id'] == 'raw-realpath' else bool(p['rx'].search(sleeplines(lines).get(no, '')))
+
+    def read(self, path):
+        if path not in self.files:
+            r = subprocess.run(['git', '-C', self.repo, 'cat-file', 'blob', f'{self.rev}:{path}'],
+                               capture_output=True, env=ENV, check=False)
+            self.files[path] = r.stdout.decode('utf-8', 'replace').split('\n') if r.returncode == 0 else []
+        return self.files[path]
 
     def fallback(self, path, no, text):
         """Whether line <no> of <path> at the revision is the hit's own <text> and ends FALLBACK, under
         `def flushed(fd):` as the last line above it that starts in column 1; a file the revision does not have is no
         fallback. Its lines are cut at '\\n' only, as git numbers them: splitlines() also cuts at U+2028 and the like,
         so a docstring could move the fallback's text onto the line number of a raw os.fsync."""
-        if path not in self.files:
-            r = subprocess.run(['git', '-C', self.repo, 'cat-file', 'blob', f'{self.rev}:{path}'],
-                               capture_output=True, env=ENV, check=False)
-            self.files[path] = r.stdout.decode('utf-8', 'replace').split('\n') if r.returncode == 0 else []
-        lines = self.files[path]
+        lines = self.read(path)
         if no < len(FALLBACK) or no > len(lines) or lines[no - 1] != text \
                 or lines[no - len(FALLBACK):no] != FALLBACK:
             return False
@@ -188,7 +238,7 @@ class Matches:
 
 def patterns(path):
     """PATTERNS, then those of the patterns file <path> (a JSON list), each id once."""
-    out = [pattern(p, f'built-in pattern {i}') for i, p in enumerate(PATTERNS, 1)]
+    out = [{**pattern(p, f'built-in pattern {i}'), 'view': VIEWS.get(p['id'])} for i, p in enumerate(PATTERNS, 1)]
     if path:
         try:
             with open(path, encoding='utf-8') as fh:
@@ -206,6 +256,11 @@ def patterns(path):
             raise ValueError(f'the pattern id {p["id"]} is given twice')
         seen.add(p['id'])
     return out
+
+
+def matches(p, path, text):
+    """Whether pattern <p> matches line <text> of <path>: its files, and its regex over the line (or its view of it)."""
+    return applies(p, path) and bool(p['rx'].search(p['view'](text) if p['view'] else text))
 
 
 def applies(p, path):
