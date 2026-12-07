@@ -590,6 +590,17 @@ class WholeRuns(unittest.TestCase):
             with mock.patch.object(parts, "pk", return_value=""):
                 self.assertEqual(parts.fulltest(f)["runs"], [])
 
+    def test_a_run_found_late_goes_by_its_end(self):
+        """Bug (#3062 follow-up review E1): a release killed in its suite, recorded when release-prep ran again after a
+        full test had ended, is appended after that later run; the file's order put the older end first. Newest end
+        first: the full test (12:00), then the recovered release (11:00), then the oldest (10:00)."""
+        parts = importlib.import_module("pylib.snapshot.parts")
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "suite-runs.jsonl"), "w", encoding="utf-8") as fh:
+                fh.write('{"n": 1, "time": "2026-12-07T10:00:00Z"}\n{"n": 2, "time": "2026-12-07T12:00:00Z"}\n'
+                         '{"n": 3, "time": "2026-12-07T11:00:00Z"}\n')
+            self.assertEqual([r["n"] for r in parts.wholeruns(d)], [2, 3, 1])
+
 
 if __name__ == "__main__":
     unittest.main()

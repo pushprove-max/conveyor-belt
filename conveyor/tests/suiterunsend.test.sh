@@ -91,3 +91,41 @@ t_suiterunsreuse() {
   out=$(loop release-prep 1.1.0 2>&1) && grep -q 'reuses the green run' <<<"$out" || fail "release-prep did not reuse the pass: $out"
   [ ! -e "$STUB/runs" ] && [ ! -s "$f" ] || fail "a run that ran no test added a line: $(cat "$f" "$STUB/runs" 2>&1)"
 }
+
+# srgone <file> <jq object>: <file> the record of a run that died in its suite: its process gone, its suite started at
+# 10:00 with one case done, and the file last written at 11:00, when the run died.
+srgone() {
+  local p; sh -c : & p=$!; wait "$p" # a pid whose process has ended
+  mkdir -p "$(dirname "$1")" && jq -cn --arg s "$O" --argjson p "$p" '{since: "2026-12-07T09:59:00Z", sha: $s, pid: $p, ended: null,
+    suiteStarted: "2026-12-07T10:00:00Z", mode: "serial", atOnce: 1, counts: {done: 1, failed: 0}} + '"$2" > "$1" \
+    && touch -d '2026-12-07T11:00:00Z' "$1" || fail "the dead run's record $1 could not be written"
+}
+
+# Bug (#3062 review F1): a release-prep run again after one killed in its suite, with no pick in between, wrote its
+# record over the dead run's (relstart()), so that run never got its stopped line. The retry adds the dead run's
+# stopped line, of its own end (the record's last write: 11:00, 3600 s) and box (ssh), then its own passed line.
+t_suiterunsretry() {
+  local out f=$T/$CASE/cards/suite-runs.jsonl
+  runsetup "$(srcases alpha)"
+  srgone "$RUN" '{kind: "release", step: "release-prep", version: "1.1.0", state: "running", machine: {kind: "ssh", name: "box"}}'
+  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep run again failed: $out"
+  [ "$(srlines '[.version, .state]' | paste -sd' ' -)" = '["1.1.0","stopped"] ["1.1.0","passed"]' ] \
+    && [ "$(srlines '[.time, .sec, .machine]' | sed -n 1p)" = '["2026-12-07T11:00:00Z",3600,"ssh"]' ] \
+    || fail "the run killed in its suite has no stopped line of its own end and box: $(cat "$f" 2>&1)"
+}
+
+# Bug (#3062 review F2, F3): a run found dead long after it died was written as ending when it was found (its sec
+# counting the outage), and a release suite on a box as local (the finder's SH_KIND). A full test marker reaped by
+# fullreap(), and the record of a release suite over ssh found by the pick's relgone(), each last written at 11:00, give
+# lines that end at 11:00 (3600 s after their suite started), the release's on ssh.
+t_suiterunsfound() {
+  local f=$T/$CASE/cards/suite-runs.jsonl
+  runsetup "$(srcases alpha)"; mkdir -p "$T/$CASE/cards" # the cards folder, as a loop's run has made it
+  srgone "$ST/fulltest.jsonl.running" '{how: "run"}'
+  fx_in fullreap; [ "$RC" = 0 ] && [ ! -e "$ST/fulltest.jsonl.running" ] || fail "fullreap ($RC) did not record the dead run: $(cat "$T/$CASE/run.out")"
+  srgone "$RUN" '{kind: "release", step: "release-prep", version: "1.1.0", state: "running", machine: {kind: "ssh", name: "box"}}'
+  fx_in "relgone $(jq .pid "$RUN")"; [ "$RC" = 0 ] || fail "relgone ($RC) failed: $(cat "$T/$CASE/run.out")"
+  [ "$(srlines '[.kind, .state, .time, .sec, .machine]' | paste -sd' ' -)" \
+    = '["full test","stopped","2026-12-07T11:00:00Z",3600,"local"] ["release","stopped","2026-12-07T11:00:00Z",3600,"ssh"]' ] \
+    || fail "a run found dead is not written as ending at its record's last write, on its own machine: $(cat "$f" 2>&1)"
+}

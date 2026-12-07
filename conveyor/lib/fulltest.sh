@@ -78,8 +78,9 @@ fulldead() {
 # such a run (fullreap(), fulltest(), fullstop()). Its line of the whole-suite runs first, stopped when its tests had
 # started (wholegone()), then its line of $FULLTEST, then its marker removed: a step that fails leaves the marker, and
 # the next one records it again (wholerun() adds no line twice). Fails when its line or the marker's removal fails.
-fullgone() {
-  wholegone "full test" "$(cat "$FULLTEST.running" 2>/dev/null)" || echo "conveyor: the full test run's line of $WHOLERUNS could not be written" >&2
+# [end]: a run found dead, the time its marker was last written (fulldead()'s); a stop's, none: it ends now.
+fullgone() { # <line> [end]
+  wholegone "full test" "$(cat "$FULLTEST.running" 2>/dev/null)" "${2:-}" || echo "conveyor: the full test run's line of $WHOLERUNS could not be written" >&2
   fullline "$1" && rm -f "$FULLTEST.running"
 }
 # A marker whose run's process is gone, recorded as an error line (as the next ask does, below) and removed, at each turn
@@ -97,7 +98,7 @@ fullreap() {
   [ -e "$FULLTEST.running" ] || return 0
   { exec {lk}>>"$FULLTEST.lock"; } 2>/dev/null || return 1
   if flock -n -s "$lk" && dead=$(fulldead 2>/dev/null); then
-    if fullgone "$dead"; then echo "conveyor: $(jq -r .reason <<<"$dead"); it is recorded as an error" >&2
+    if fullgone "$dead" "$(jq -r .time <<<"$dead")"; then echo "conveyor: $(jq -r .reason <<<"$dead"); it is recorded as an error" >&2
     else echo "conveyor: a full test run that ended without a result could not be recorded; its marker is left" >&2; fi
   fi
   exec {lk}>&-; return 0
@@ -216,10 +217,11 @@ suiteadd() { # <line>
 # fullTest.runs reads them (fulltest(), pylib/snapshot/parts.py). A line that cannot be written fails no run.
 WHOLERUNS=$CARDS/suite-runs.jsonl
 WHOLERUNS_KEEP=50
-wholerun() { # <kind> <version or ""> <commit> <state> <started> <suiteprog() of the run> <its failed cases judged ([{verdict}])> <mode> <atOnce or "">
+# [machine] and [end] default to this process's SH_KIND and now: a run found ended by another process (wholegone()) gives its record's.
+wholerun() { # <kind> <version or ""> <commit> <state> <started> <suiteprog() of the run> <its failed cases judged ([{verdict}])> <mode> <atOnce or ""> [machine] [end]
   local l
-  l=$(jq -cn --arg t "$(clock)" --arg st "$5" --arg k "$1" --arg v "$2" --arg s "$3" --arg r "$4" \
-    --slurpfile p <(printf '%s' "$6") --slurpfile j <(printf '%s' "$7") --arg md "$8" --arg at "$9" --arg m "${SH_KIND:-local}" \
+  l=$(jq -cn --arg t "${11:-$(clock)}" --arg st "$5" --arg k "$1" --arg v "$2" --arg s "$3" --arg r "$4" \
+    --slurpfile p <(printf '%s' "$6") --slurpfile j <(printf '%s' "$7") --arg md "$8" --arg at "$9" --arg m "${10:-${SH_KIND:-local}}" \
     '($p[0] // {}) as $p | {time: $t, started: $st, kind: $k, version: (if $v == "" then null else $v end), sha: $s, state: $r, done: ($p.done // 0),
       failed: ($p.failed // 0), flaky: ([($j[0] // [])[]? | objects | select(.verdict == "flaky")] | length),
       sec: ([($t | fromdate) - ($st | fromdate), 0] | max), mode: $md, atOnce: ($at | tonumber? // null), machine: $m}') || return 1
@@ -230,14 +232,19 @@ wholerun() { # <kind> <version or ""> <commit> <state> <started> <suiteprog() of
 # line of a run whose tests had started (suiteStarted) and that ended with no end of its own: a stop by the owner or its
 # process gone. Every place that writes such an end calls it (fullgone(); releasestop(), relgone(): lib/pick.sh), so no
 # run that ran tests is left out. Its counts as the record kept them, else those of its worktree's logs. A record with
-# no suiteStarted, or whose end is written (ended), adds none.
-wholegone() {
+# no suiteStarted, or whose end is written (ended), adds none. Its machine is the record's (a release's machine.kind;
+# a full test runs here), not the caller's. [end]: when a run found dead ended (its record's last write: fulldead(),
+# wholefound()), else now, a stop's.
+wholegone() { # <kind> <record> [end]
   local r
   r=$(jq -ce 'objects | select((.suiteStarted | type) == "string" and .ended == null)' <<<"$2" 2>/dev/null) || return 0
   wholerun "$1" "$(jq -r '.version // ""' <<<"$r")" "$(jq -r .sha <<<"$r")" stopped "$(jq -r .suiteStarted <<<"$r")" \
     "$(jq -ce '.counts | objects' <<<"$r" || suiteprog "$CARDS/$([ "$1" = release ] && echo release || echo fulltest)/wt")" \
-    "$(jq -c '.alone // []' <<<"$r")" "$(jq -r '.mode // ""' <<<"$r")" "$(jq -r '.atOnce // ""' <<<"$r")"
+    "$(jq -c '.alone // []' <<<"$r")" "$(jq -r '.mode // ""' <<<"$r")" "$(jq -r '.atOnce // ""' <<<"$r")" \
+    "$(jq -r '(.machine | objects | .kind) // "local"' <<<"$r")" "${3:-}"
 }
+# The time <file> was last written: the end of a run whose record it is, found with its process gone (relgone(), relstart()).
+wholefound() { local t; t=$(p_stat "$1") && jq -rn --argjson t "${t#* }" '$t | todate'; } # <file>
 # The words of the machine, the network or a missing program that put a failure alone outside the code (fulljudge(), through fullonce()).
 # "No such file or directory" counts only on the line where a shell or env starts a program: a test that cannot open
 # its own file fails in the code.
@@ -257,7 +264,7 @@ fulltest() { # [--no-cache] [push | anyway <run id> [--by <who>]]
   mkdir -p "$CARDS/fulltest" && { exec {lk}>>"$FULLTEST.lock"; } 2>/dev/null || { echo "conveyor: the full test's lock could not be made; nothing run" >&2; return 1; }
   flock -n "$lk" || { echo "conveyor: a full test run is already running$(jq -r '" (\(.how), since \(.since), on \(.sha[0:12]))"' "$FULLTEST.running" 2>/dev/null); this one is not started" >&2; return 2; }
   if dead=$(fulldead); then
-    fullgone "$dead" && echo "conveyor: $(jq -r .reason <<<"$dead"); it is recorded as an error" >&2 \
+    fullgone "$dead" "$(jq -r .time <<<"$dead")" && echo "conveyor: $(jq -r .reason <<<"$dead"); it is recorded as an error" >&2 \
       || { echo "conveyor: a full test run that ended without a result could not be recorded; nothing run" >&2; return 1; }
   fi
   if [ "$how" = anyway ]; then

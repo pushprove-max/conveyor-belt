@@ -375,8 +375,10 @@ def fulltest(f):
 
 def wholeruns(cards, n=10):
     """The last n whole-suite runs of either starter (CARDS/suite-runs.jsonl, wholerun(), lib/fulltest.sh), newest
-    first; a line that is not an object is left out, and a project with no file gets []."""
-    return jsonl(readtext(os.path.join(cards, "suite-runs.jsonl")))[-n:][::-1]
+    first by their end (time): a run found dead is added when found, after runs that ended later than it. Lines of one
+    time keep the file's order; a line that is not an object is left out, and a project with no file gets []."""
+    rs = jsonl(readtext(os.path.join(cards, "suite-runs.jsonl")))
+    return sorted(rs, key=lambda r: r.get("time") if isinstance(r.get("time"), str) else "")[-n:][::-1]
 
 
 def presetlist(f):

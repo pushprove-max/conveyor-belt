@@ -288,8 +288,8 @@ RELMODE=
 RELRUN=$CARDS/release/run.json
 RELSTARTED=''
 relrec() { jq -c "$@" "$RELRUN" > "$RELRUN.new" 2>/dev/null && mv -f "$RELRUN.new" "$RELRUN"; } # <jq arguments, the filter first>
-relstart() { # <command name> <version>
-  local was=null; relother "$1" "$2" || return 1 # another version's run waits on its notes card (lib/fulltest.sh)
+relstart() { # <command name> <version>. A record it replaces with no end is a dead run's (the lock is held) no pick found (relgone(), lib/pick.sh): its stopped line of the whole-suite runs goes first (wholegone(), lib/fulltest.sh).
+  local was=null; relother "$1" "$2" || return 1; wholegone release "$(cat "$RELRUN" 2>/dev/null)" "$(wholefound "$RELRUN")" || echo "conveyor: $1: the lost release run's line of $WHOLERUNS could not be written" >&2 # relother: another version's run waits on its notes card (lib/fulltest.sh)
   # release keeps the suite's commit, mode and cases from release-prep's pass of its version, or from a release of it
   # refused since (a retry takes the pass from the status and runs no suite). From release-prep's failed suite of its
   # version: that suite, and red, the failed run `release --anyway` may go over, kept through a refused release.
