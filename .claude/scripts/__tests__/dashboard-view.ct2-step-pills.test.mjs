@@ -6,7 +6,7 @@
 // review, its lint and a running fix). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { cases, cssAt, deliver, full, iso, T0 } from './dashboard-view.helpers.mjs';
+import { cases, cssAt, deliver, full, iso, T0, trackOf } from './dashboard-view.helpers.mjs';
 import { v2, shown, inspectSteps } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -14,10 +14,11 @@ const SNAP = JSON.parse(readFileSync(new URL('../../../conveyor/pylib/tests/step
 const RECORDS = () => structuredClone(SNAP.records);
 
 // The Card Inspector of the belt card, with the snapshot's records edited by edit, its dollars usd, its finished
-// dollars done (done.usd) and its earlier attempts earlier; its step rows by name.
-function rows(edit = (r) => r, usd = SNAP.usd, earlier, done = SNAP.done.usd) {
+// dollars done (done.usd), its earlier attempts earlier and, given marks, its six steps (trackOf); its step rows by name.
+function rows(edit = (r) => r, usd = SNAP.usd, earlier, done = SNAP.done.usd, marks) {
   const w = v2({ query: '?tab=overview', open: ['belt'] }), d = full(), c = d.panels.belt.data.cards[0];
   c.track.records = edit(RECORDS());
+  if (marks) c.track.steps = trackOf(marks, null).steps;
   c.usd = usd;
   c.done = { ...c.done, usd: done };
   if (earlier) c.earlier = earlier;
@@ -103,6 +104,38 @@ test('the rows of an earlier attempt get the same pills, and the running cost su
   const li = det.querySelector(':scope > details.tl-earlier > ol.timeline > li.tl-item');
   assert.deepEqual(pills(li).map((p) => p.textContent), ['opus-5-5', 'medium', '$2.40']);
   assert.equal(costOf(now).textContent, '$0.50 so far');
+});
+
+// The line above the steps (tl-total) of the card drawn by rows(edit, usd), its six steps set from marks (trackOf) when given.
+const totalLine = (edit, usd, marks) => rows(edit, usd, undefined, SNAP.done.usd, marks).det.querySelector(':scope > p.tl-total');
+const noneRuns = (rs) => rs.map((r) => (r.state === 'now' ? { ...r, state: 'done', sec: 60, at: '2026-11-10T02:32:00Z' } : r));
+
+// Bug it catches (slice 3): the line above the steps left out the card's total cost or the "so far" of a card in
+// flight, or kept a tip that differs from its text (the line is cut to one line, so the tip is how the reader sees its end).
+test('the tl-total line of a card in flight ends with its dollars and "so far", its tip the same', () => {
+  const flight = totalLine((r) => r, SNAP.usd);
+  assert.ok(flight.textContent.endsWith(` · $${SNAP.usd.toFixed(2)} so far`), flight.textContent);
+  assert.equal(flight.title, flight.textContent, 'the tip has the same text');
+});
+
+// Bug it catches (E1): a landed card waiting for Push has no running row (track.py adds none for that wait), and the
+// line took "no step runs" for "the card has ended" and dropped "so far" while its Push was still to come.
+test('the tl-total line keeps "so far" for a card with no running step whose Push is to come', () => {
+  const waits = totalLine(noneRuns, SNAP.usd, '+++++.');
+  assert.ok(waits.textContent.endsWith(` · $${SNAP.usd.toFixed(2)} so far`), waits.textContent);
+});
+
+// Bug it catches: the line said "so far" on a card whose six steps have all ended, or its tip differs from its text.
+test('the tl-total line of a card that has ended ends with its dollars and no "so far"', () => {
+  const ended = totalLine(noneRuns, SNAP.usd, '+-+++!');
+  assert.ok(ended.textContent.endsWith(` · $${SNAP.usd.toFixed(2)}`), ended.textContent);
+  assert.equal(ended.title, ended.textContent);
+});
+
+// Bug it catches: a card with no dollars got "not priced", "$0.00" or "so far" on the line.
+test('the tl-total line of a card with no usd has no dollars', () => {
+  const none = totalLine((r) => r, null);
+  assert.doesNotMatch(none.textContent, /\$|so far|not priced/, none.textContent);
 });
 
 // Bug it catches: on a phone the pills squeezed the name and the lane on one line, or the part had no place in the

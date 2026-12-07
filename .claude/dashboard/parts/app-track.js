@@ -5,11 +5,11 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, form, h, judged, lintRows, list, markChips, metaPills, now, num, output,
+  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, form, h, judged, lintRows, list, markChips, metaPills, money, now, num, output,
     parse, pathsIn, proofAt, rawCopy, refill, repoOf, reviewFold, reviewList, setAttr, setData, setHidden, setText, since, testFails, tip, took,
     when;
   const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, form, h, judged, lintRows, list,
-    markChips, metaPills, now, num, output, parse, pathsIn, rawCopy, refill, reviewFold, reviewList, proofAt, repoOf, setAttr, setData, setHidden, setText, since,
+    markChips, metaPills, money, now, num, output, parse, pathsIn, rawCopy, refill, reviewFold, reviewList, proofAt, repoOf, setAttr, setData, setHidden, setText, since,
     testFails, tip, took, when } = app);
   const STEP_WORD = { done: 'done', now: 'in progress', skipped: 'skipped', failed: 'failed', todo: 'to come' };
   const STEP_MARK = { done: '✓', now: '▶', skipped: '–', failed: '✗', todo: '·' };
@@ -272,7 +272,7 @@
   // the judge found outside a card's change (filedOf); an earlier attempt's line is given its later cards' too, as a
   // card that lands from a kept patch files the findings of the review it kept, with no review of its own.
   // testSkip: the card's project skips the Test step (as track() reads it): only true leaves out the test run that
-  // was skipped (its `tests skipped` record, or a `tests` slot skipped), in this card's steps and its earlier attempts'. cost: the card's dollars and its finished dollars, { usd, done } (stepPills, app-steps.js).
+  // was skipped (its `tests skipped` record, or a `tests` slot skipped), in this card's steps and its earlier attempts'. cost: the card's dollars and its finished dollars, { usd, done } (stepPills, app-steps.js), its usd also on the total line (totalSaid).
   function trackDetail(t, card, was, earlier, repoUrl, repo, filed, testSkip, cost) {
     const det = h('details', 'track-detail'), sum = h('summary', null, 'Show the time of every step');
     if (typeof card === 'string') det.dataset.card = card;
@@ -286,7 +286,7 @@
     const all = stepsOf(t).filter((s) => !(testSkip === true && (s.name === 'tests skipped' || (s.name === 'tests' && s.state === 'skipped'))));
     const { bars, wait } = barsOf(t, all);
     bars.forEach((b) => ol.append(barItem(b, { t, card, mine, all, repoUrl, repo, filed: ups, cost })));
-    placeBars(det, total, bars, t, wait);
+    placeBars(det, total, bars, t, wait, cost);
     ol.setAttribute('aria-label', 'The time of every step, in order, on one time axis');
     det.append(sum, ...before, total, ol);
     det.hidden = !ol.children.length && !before.length;
@@ -479,13 +479,20 @@
   }
   // The total line over "Show the time of every step" (total): the axis's length and ends, the time in steps when pauses make it
   // shorter (a judge's bar not added: its seconds are in its review's), and the queue's wait apart. ax: the axis's
-  // bars, its start (from), whether its bars have their times (timed), whether a step runs (open), and the wait.
+  // bars, its start (from), whether its bars have their times (timed), whether a step runs (open), and the wait. cost:
+  // trackDetail's; its usd, the card's dollars, ends the line, and nothing with no number: "· $3.63 so far" while the
+  // card is in flight, "· $3.63" once it has ended (ended). A card with no step running can still be in flight (a
+  // landed card waits for Push, its last step to come: track.py adds no running row for that wait), so it has ended
+  // only when each of its six steps (track.steps) has: none runs or is to come; with no six steps, when no step runs.
   function totalSaid(total, ax) {
-    const { bars, from, timed, open, wait } = ax;
+    const { bars, from, timed, open, wait, cost, t } = ax;
+    const six = t && Array.isArray(t.steps) ? t.steps.filter((s) => s && typeof s === 'object') : [];
+    const ended = !open && (six.length ? six.every((s) => s.state !== 'now' && s.state !== 'todo') : true);
     const to = Math.max(from, ...bars.map((b) => b.from + b.secs * 1000)), span = to - from, work = bars.reduce((a, b) => a + (b.parts[0].name === 'judge' ? 0 : b.secs), 0);
     const at = (ms) => when(new Date(ms).toISOString());
     const text = (timed ? `${took(span / 1000)} from ${at(from)} to ${open ? 'now' : at(to)}${work < span / 1000 - 60 ? `, ${took(work)} of it in steps` : ''}` : `${took(work)} in steps`)
-      + (num(wait) ? ` · waited ${took(wait)} in the queue before` : '');
+      + (num(wait) ? ` · waited ${took(wait)} in the queue before` : '')
+      + (cost && num(cost.usd) ? ` · ${money(cost.usd)}${ended ? '' : ' so far'}` : '');
     // The line is one line high and may be cut (ct-shell.css, .tl-total): its full text is its tip.
     if (total.textContent !== text) { total.textContent = text; tip(total, text); }
   }
@@ -493,14 +500,14 @@
   // runs it has room after now (a tenth of its length, a minute at least) for that bar to grow into each second, and
   // only that bar's length and the time texts change till the next draw. A tick that put the axis again moved every
   // bar under the reader each second.
-  function placeBars(det, total, bars, t, wait) {
+  function placeBars(det, total, bars, t, wait, cost) {
     const open = bars.some((b) => b.state === 'now');
     bars.forEach((b) => measureBar(b, t));
     const timed = bars.length > 0 && bars.every((b) => b.start !== null);
     let off = 0;
     bars.forEach((b) => { b.from = timed ? b.start : off; off = b.from + b.secs * 1000; });
     const from = bars.length ? Math.min(...bars.map((b) => b.from)) : 0;
-    const said = () => totalSaid(total, { bars, from, timed, open, wait });
+    const said = () => totalSaid(total, { bars, from, timed, open, wait, cost, t });
     const span = Math.max(from, ...bars.map((b) => b.from + b.secs * 1000)) - from, axis = span + (open ? Math.max(60000, span / 10) : 0);
     // Left and width are shares of the axis; a step of no measurable time is still drawn, at its least width.
     const share = (ms) => (axis > 0 ? (ms / axis) * 100 : 0);

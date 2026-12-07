@@ -2262,6 +2262,10 @@ issue number, as a link, and the issue title.
     steps that cost counts, for example `$0.94 so far`, and shows no cost when the card has no cost yet. A step with no known cost has no cost pill.
   Hover over a pill to see what it is. A model name too long for its pill is cut; hover over it to see it whole. A step that ran no model (Setup, Lint, Tests, Land, Push) has no pills. The
   rows of an earlier attempt have the same pills.
+- In the Card Inspector, the line above the steps (the card's time on the axis and its wait in the queue) ends with the
+  card's total cost: `· $3.63 so far` while the card is in flight, and `· $3.63` once it has ended (each of its steps
+  is done, skipped or failed). A card with no step running can still be in flight: a landed card that waits for Push
+  shows `so far`. A card with no cost yet shows no cost on the line. The line is one line high and may be cut; hover over it to see it whole.
 - After a review passes, more rows come before the Test or Land step. **Fits main** shows if the change still
   fits `main` ("fits" or "conflict") and its time. **Lint** shows the result of the lint commands ("pass", "findings"
   or "error") and its time. **Between steps** shows how long the card waited for its next step, and each thing it
