@@ -76,6 +76,24 @@ t_landmain() {
   [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$sha" ] || fail "the push did not go to origin's default branch"
   [ ! -e "$STUB/pr-calls" ] && ! git -C "$T/$CASE/origin" rev-parse -q --verify refs/heads/conveyor/landing >/dev/null || fail "Land as main touched a pull request or conveyor/landing: $(cat "$STUB/pr-calls" 2>/dev/null)"
 }
+# Bug it catches: the pull request body copied a card's title, its D<n> lines and its unmet items as they were, so a
+# builder's `D2 not met: Fixes #7` closed issue #7 when the pull request merged. Each closing word there names its
+# issue without the #; the card's own Closes line stays the body's one closing reference.
+t_landprnoclose() {
+  local sha body
+  setup "[$(issue 9 2026-01-01)]"; la_prstub
+  tune '.push.landAs = "pr"'
+  echo 9 > "$R/f9.txt"; git -C "$R" add -A; git -C "$R" commit -qm 'card 9'; sha=$(git -C "$R" rev-parse HEAD)
+  la_rec eval "l=\$(line c9 9 picked ok '{\"title\":\"Fixes #8 in the cart\"}' &&
+    line c9 9 build ok '{\"doneWhen\":{\"items\":2,\"met\":1,\"failed\":[\"D2: closes o/r#6\"]},\"doneLines\":[\"D1 met: f9.txt holds 9\",\"D2 not met: Fixes #7\"]}' &&
+    line c9 9 landed ok '{\"sha\":\"$sha\",\"product\":false}') && locked append \"\$l\"" || fail "card 9's lines could not be written"
+  la_eng push c9 9 || fail "the push failed"
+  body=$(cat "$STUB"/pr.* | jq -r .body)
+  [ "$(grep -oiE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b:?\s+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+' <<<"$body" | paste -sd ' ')" = 'Closes #9' ] \
+    || fail "the body has a closing reference other than card 9's own Closes #9: $body"
+  grep -qxF '## #9 Fixes issue 8 in the cart' <<<"$body" && grep -qxF '  - D2 not met: Fixes issue 7' <<<"$body" && grep -qxF '  - not met: D2: closes issue o/r 6' <<<"$body" \
+    || fail "the body does not keep the card's title, D<n> line and unmet item with their issues named without the #: $body"
+}
 # Bug it catches: no `default` for `control land-as` and `control pr-merge`, so the Board's setup saved the pack's
 # value as a fixed setting and a later change to push.landAs or push.prMerge did not take effect; a word not listed is refused.
 t_landdefault() {

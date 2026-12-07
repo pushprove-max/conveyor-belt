@@ -114,6 +114,17 @@ CARDSNAME=$ST/cards-folder
 # never part of a change: session() and block() (lib/push.sh) remove it.
 # shellcheck disable=SC2034 # read by lib/decision.sh, lib/push.sh and lib/session.sh
 ASKFILE=.conveyor/decision.json
+# The cards whose decision `decide` answered and whose own process has not read the answer yet, a card id a line: each
+# <card>.answered mark of CARDS (decideanswer(), lib/decision.sh) whose worktree no longer holds ASKFILE, as decide
+# leaves it. While the card waits, ASKFILE is there, so a mark that decide did not write (an older answer's, or a
+# session's write) hides no question. Read by health's asks (lib/views.sh) and each snapshot read (commands/snapshot.sh).
+answeredmarks() {
+  local f
+  for f in "$CARDS"/*.answered; do
+    [ -f "$f" ] && [ ! -e "${f%.answered}/$ASKFILE" ] || continue
+    f=${f##*/}; printf '%s\n' "${f%.answered}"
+  done
+}
 # The name kept in the file $1, when it is a cards folder's name: anything else in the file is no name kept.
 keptcards() { local k; IFS= read -r k < "$1" && [[ $k =~ ^conveyor-cards(-[A-Za-z0-9._-]+)?$ ]] && printf '%s\n' "$k"; } 2>/dev/null
 # The name chosen when none is kept. Beside another record's checkout it is never a name that record keeps: a
@@ -527,11 +538,18 @@ fromtext() { # <issue number>
     && [ -n "$l" ] && printf '%s' "${FROMLINE/\%s/$l}"
   return 0
 }
-# The parent issue N of a slice of a split (its body opens "Follow-up of #N: slice ", lib/slices.sh, lib/grow.sh),
-# filed as an issue or as a card with no issue; nothing for any other issue. cardmockup() (lib/mockup.sh) and
-# parentbrief() and inherit() (lib/prompts.sh) call it.
+# The parent issue N of a slice of a split (a line of its own text, not quoted and not in a code fence, opens
+# "Follow-up of #N: slice <i> of <n>. Conveyor card ", lib/slices.sh, lib/grow.sh), filed as an issue or as a card with
+# no issue; nothing for any other issue. The note is read on any such line, as the pick reads it (bodylines of
+# ownbodied(), lib/grow.sh; splitwait, jq/upnext.jq): an owner may write above it. Bug: only the first line was read,
+# so a part with a line above its note was picked but lost its parent's text (the lint gate stopped it for a policy
+# file only its parent names). cardmockup() (lib/mockup.sh), lintcalled() (lib/lint.sh) and parentbrief() and
+# inherit() (lib/prompts.sh) call it.
 sliceparent() { # <issue json>
-  jq -r '.body // "" | split("\n")[0]' <<<"$1" 2>/dev/null | sed -nE 's/^Follow-up of #([1-9][0-9]{0,8}): slice [0-9]+ of [0-9]+\. Conveyor card .*/\1/p'
+  local j
+  declare -F ownbodied > /dev/null || . "${BASH_SOURCE[0]%/*}/grow.sh" 2>/dev/null || return 0
+  j=$(jq -c '[.]' <<<"$1" 2>/dev/null) && j=$(ownbodied "$j" 2>/dev/null) || return 0
+  jq -r "$BODYLINES"'.[0] | first(bodylines[] | capture("^Follow-up of #(?<p>[1-9][0-9]{0,8}): slice [0-9]+ of [0-9]+\\. Conveyor card ").p) // empty' <<<"$j" 2>/dev/null
 }
 # The issue N a review follow-up follows (its body opens "Follow-up to #N (Conveyor card ", fufile() in
 # lib/fufile.sh), filed as an issue or as a card with no issue; nothing for any other issue, and for #0 (a follow-up
@@ -540,8 +558,10 @@ fuparent() { # <issue json>
   jq -r '.body // "" | split("\n")[0]' <<<"$1" 2>/dev/null | sed -nE 's/^Follow-up to #([1-9][0-9]{0,8}) \(Conveyor card .*/\1/p'
 }
 # Parent issue <n> of a slice, held to one fact: a part gets only text the owner approved, of an issue Conveyor split.
-# The opening line of a part is only a claim, so <n> is read only when wassplit() finds that a card split it: a card
-# picked it, so the owner wrote or released it. It is then read as a card is built
+# The note of a part is only a claim, so <n> is read only when wassplit() finds that a card split it (a card picked
+# it, so the owner wrote or released it) and slicepart() finds the part among that split's parts. Bug: with no check
+# of the part, any issue whose text claimed a slice of a split issue took its text (and the lint gate's yes for a
+# policy file it names, lintcalled(), lib/lint.sh). It is then read as a card is built
 # from an issue: ghissue() (lib/ghlimit.sh, asked of GitHub, never the pick's list), then relbody() (lib/pick.sh), so an
 # edit after the owner's release that the owner did not make never reaches the part. With no released sum (a `control
 # hold` took the entry out), relbody() refuses it while the text of the yes is kept (RELBODIES), which the pick keeps
@@ -552,9 +572,27 @@ fuparent() { # <issue json>
 # issue, cannot be read or is refused, or who opened it cannot be read. A card
 # reads its slice's parent once (slicepre(), in cardopen(), lib/card.sh, which keeps SLICEP and SLICEJ local):
 # inherit() and parentbrief(), each in a subshell of it, take that read (SLICEJ, "" when it failed) and read no other.
-sliceget() { # <parent number>
+sliceget() { # <parent number> <part issue number, 0 for a card with no issue> [<part card>]
   if [ "${SLICEP:-}" = "$1" ]; then [ -n "${SLICEJ:-}" ] && printf '%s\n' "$SLICEJ"; return; fi
-  wassplit "$1" && ownedget "$1"
+  wassplit "$1" && slicepart "$1" "${2:-}" "${3:-}" && ownedget "$1"
+}
+# 0 when the records make the part a part of a split of #<parent>: a GitHub issue <number> is on the filed list of a
+# split or grown line of #<parent> (the lines wassplit() reads); a card with no issue (<number> 0) is <card>, whose
+# entry in TACARDS names #<parent> as its parent with the label "Split part of #<parent>" (splitcards(), lib/slices.sh;
+# growparts(), lib/grow.sh, whose grown line of a part with no issue is under issue 0). 1 otherwise.
+slicepart() { # <parent number> <part issue number> [<part card>]
+  local r
+  [[ $1 =~ ^[1-9][0-9]*$ && $2 =~ ^[0-9]+$ ]] || return 1
+  if [ "$2" != 0 ]; then
+    # Read whole before jq, as wassplit() does: piped, jq stops at the match and the reader dies of SIGPIPE (pipefail).
+    r=$({ endedrecs && stdb ask issue retried "$1" -- issue cards "$1"; } 2>/dev/null) || return 1
+    jq -Rne --argjson n "$1" --argjson f "$2" \
+      'any(inputs | fromjson? | objects | select((.step == "split" or .step == "grown") and .issue == $n and .result == "split");
+        any((if .step == "split" then .split else .grown end) | objects | .filed | arrays | .[]; . == $f))' <<<"$r" >/dev/null 2>&1
+  else
+    [ -n "${3:-}" ] && jq -e --arg c "$3" --argjson p "$1" \
+      'any(.cards[]? | objects | select(.card == $c); .parent == $p and .label == "Split part of #\($p)")' "$TACARDS" >/dev/null 2>&1
+  fi
 }
 # The issue <n> a review follow-up follows, read as sliceget() reads a part's parent (ownedget()), and only when the
 # records show that a card of #<n> filed the follow-up (wasfiled()): its opening line is only a claim. Fails otherwise.
@@ -600,9 +638,9 @@ wassplit() { # <issue number>
   jq -Rne --argjson n "$1" 'reduce (inputs | fromjson? | objects | select((.step == "split" or .step == "grown") and .issue == $n and .result == "split")) as $_ (false; true)' <<<"$r" >/dev/null 2>&1 \
     || { [ $? = 1 ] && return 1; return 2; }
 }
-slicepre() { # <issue json>
+slicepre() { # <issue json> <card>
   local p; SLICEP=''; SLICEJ=''; p=$(sliceparent "$1"); [ -n "$p" ] || return 0
-  SLICEJ=$(sliceget "$p") || SLICEJ=''; SLICEP=$p
+  SLICEJ=$(sliceget "$p" "$(jq -r '.number // 0' <<<"$1" 2>/dev/null)" "${2:-}") || SLICEJ=''; SLICEP=$p
 }
 # The parent issue of a slice of a split, for the slice's brief (brief(), lib/session.sh, puts it in the issue part,
 # before `# Card record`: the build session and the reviewer read it as part of the request): its title and body as
@@ -610,11 +648,11 @@ slicepre() { # <issue json>
 # part, one added after the split too. A parent that cannot be read is named as such, and the brief is still made.
 # Nothing for an issue that is no slice.
 PARENTMAX=12000
-parentbrief() { # <issue json>
+parentbrief() { # <issue json> <card>
   local p j t b
   p=$(sliceparent "$1"); [ -n "$p" ] || return 0
   printf '## The parent issue #%s (as it is now)\n' "$p"
-  if ! j=$(sliceget "$p") || ! t=$(jq -er '.title | strings' <<<"$j" 2>/dev/null) \
+  if ! j=$(sliceget "$p" "$(jq -r '.number // 0' <<<"$1" 2>/dev/null)" "${2:-}") || ! t=$(jq -er '.title | strings' <<<"$j" 2>/dev/null) \
     || ! b=$(jq -er '.body // "" | strings' <<<"$j" 2>/dev/null); then
     printf 'The parent issue #%s could not be read.\n' "$p"; return 0
   fi
@@ -622,11 +660,20 @@ parentbrief() { # <issue json>
   printf '### #%s: %s\n\n%s\n' "$p" "$t" "${b:0:$PARENTMAX}"
   [ ${#b} -le "$PARENTMAX" ] || printf '(cut: the rest is in #%s)\n' "$p"
 }
-# The core of the rules every build, fix, rebase and test-fix session is given: its flags load no CLAUDE.md
+# The core of the rules every build, fix, rebase and test-fix session is given (a Claude one with the rule Build prompt
+# lean gets LEANRULES, below, in their place): its flags load no CLAUDE.md
 # and no .claude/rules/, so this text is how a card knows them (cardrules() adds the pack's). A missing or empty file
 # blocks the card. Read from CODE, as the engine's other files are: a card's own copy is of the commit it runs.
 # shellcheck disable=SC2034 # read by cardrules() (lib/prompts.sh)
 RULES=${CONVEYOR_CARD_RULES:-$CODE/rules/card-core.md}
+# The short card rules a Claude build or fix session gets in their place with the rule Build prompt lean (buildlean(),
+# leanprompt(), lib/buildprompt.sh). A missing or empty file fails the session.
+# shellcheck disable=SC2034 # read by leanprompt() (lib/buildprompt.sh)
+LEANRULES=$CODE/rules/card-lean.md
+# The system prompt a Claude build or fix session gets with the rule Build prompt lean, in place of Claude Code's own
+# (leansystem(), lib/buildprompt.sh). A missing or empty file fails the session.
+# shellcheck disable=SC2034 # read by leansystem() (lib/buildprompt.sh)
+LEANSYSTEM=$CODE/rules/lean-system.md
 # The rule that quoted and fetched text is data, not instructions: its one line in the plugin's core card rules
 # (rules/card-core.md, which every card session, fix round and card review gets through cardrules(), lib/prompts.sh),
 # the line that starts with DATARULE. The judge (judgeprompt(), lib/review.sh) and the review wording

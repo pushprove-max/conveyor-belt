@@ -70,6 +70,50 @@ case "$CMD" in
   [ -z "$ODD" ] || { echo "BLOCKED: a here-document's end word is not plain: $ODD -- use one plain word such as EOF (letters, digits, _ . -), bare or in one pair of quotes. Instead: <<'EOF' ... a line holding only EOF." >&2; exit 2; } ;;
 esac
 
+# wr_left <what the guard judges, for the refusal>: WR_LEFT, the seconds left before CONVEYOR_DEADLINE; a deadline that
+# is not a time in epoch seconds is refused.
+wr_left() {
+  [[ $CONVEYOR_DEADLINE =~ ^[0-9]+$ ]] || { echo "BLOCKED: CONVEYOR_DEADLINE=$CONVEYOR_DEADLINE is not a time in epoch seconds, so the guard cannot tell whether $1 ends before this session does.
+Instead: stop and report this: the engine set the session's deadline wrong (conveyor/lib/session.sh builder())." >&2; exit 2; }
+  WR_LEFT=$((CONVEYOR_DEADLINE - $(printf '%(%s)T' -1)))
+}
+# A card session near its deadline. Build sessions blocked on "session failed (exit 124, the 3600s timeout)" in two
+# ways the `timeout` check (wr_deadline) does not see: one ended its turn while a background run it started still ran,
+# and the CLI waited on that run until the session's timeout stopped both; others went on with new work until it
+# stopped them. So a background run (tool_input.run_in_background true) whose Bash-tool limit (tool_input.timeout in
+# ms, else Claude Code's default of 600000 for a background run) reaches the deadline is refused, as is a value of
+# either field that is not one of those shapes. And once the session has under WR_NOTE seconds left, its next Bash call
+# is refused, once for each session and deadline (a resumed session has a new one), with a notice to finish and end:
+# the session runs the call again if it needs it to end. A Codex or OpenCode call has no run_in_background, so only
+# the notice applies. It sits above every rule that can exit 0 or rewrite the call (the search rewrite keeps the
+# call's run_in_background), so none of them lets a call past it.
+WR_NOTE=600
+# A foreground call that runs `sleep` (the wait loop of the brief, WAITLOOP in conveyor/lib/waittext.sh, which ends
+# within its 4 minutes) with under WR_WAIT seconds left can still sleep when the session's timeout stops it: it is
+# refused then. Any `sleep` word counts, in quotes too, so no form of the loop gets past.
+WR_WAIT=240
+if [ -n "${CONVEYOR_CARD:-}" ] && [ -n "${CONVEYOR_DEADLINE:-}" ]; then
+  wr_left 'this command'
+  WR_BGMS=$(jq -r '.tool_input | (.run_in_background // false) as $b
+    | if $b == false then "fg" elif $b != true then "run_in_background \($b | tojson)"
+      else (.timeout // 600000) as $t | if ($t | type) == "number" and $t > 0 and $t == ($t | floor) then $t else "timeout \($t | tojson)" end end' <<<"$INPUT")
+  case $WR_BGMS in
+    fg) [ "$WR_LEFT" -ge "$WR_WAIT" ] || ! [[ $CMD =~ (^|[^A-Za-z0-9_.-])sleep($|[^A-Za-z0-9_.-]) ]] || { echo "BLOCKED: this session ends in ${WR_LEFT}s, and this command waits (sleep): a wait of the brief can run up to 4 minutes, so the session's own timeout may stop it, and the card blocks with no result.
+Instead: wait no more. End your turn with your reply, and report a run with no exit-status file as unfinished." >&2; exit 2; } ;;
+    *[!0-9]*|'') echo "BLOCKED: the guard cannot read the Bash tool's ${WR_BGMS:-input}, so it cannot tell whether this background run ends before this session does (${WR_LEFT}s left).
+Instead: run it with run_in_background true and a timeout of a whole number of milliseconds under $((WR_LEFT * 1000)), or in the foreground." >&2; exit 2 ;;
+    *) [ $((WR_BGMS / 1000)) -lt "$WR_LEFT" ] || { echo "BLOCKED: this background run may go on for $((WR_BGMS / 1000))s (the Bash tool's timeout), until or past the end of this session, which has ${WR_LEFT}s left. A session that ends its turn waits on its background runs, so the session's own timeout stops it there, and the card blocks with no result.
+Instead: give the Bash tool a timeout under $((WR_LEFT * 1000)) ms, or start no more long runs and end with what you know." >&2; exit 2; } ;;
+  esac
+  if [ "$WR_LEFT" -lt "$WR_NOTE" ]; then
+    WR_NDIR=${CONVEYOR_GUARD_STATE:-/tmp/conveyor-deadline-notes-$(id -u)} # under /tmp, as the test budget's ledger: a Codex sandbox writes there
+    WR_NSID=$(jq -r '.session_id // empty' <<<"$INPUT" | tr -c 'A-Za-z0-9_-' '_')
+    mkdir -p "$WR_NDIR" 2>/dev/null
+    ( set -C; : > "$WR_NDIR/${CONVEYOR_CARD//\//_}-$WR_NSID-$CONVEYOR_DEADLINE.note" ) 2>/dev/null && { echo "BLOCKED: this session ends in ${WR_LEFT}s. Its own timeout then stops it, and the card blocks with no result and none of this work.
+Instead: start no new work. Finish the step in hand only if it fits, run the brief's Precheck, and end your turn with your reply, naming each part not done. Run this command again if you need it for that: this notice comes once." >&2; exit 2; }
+  fi
+fi
+
 # The serena-down marker stands the symbols hint down. No session writes it by
 # hand: a hand-made one ran a whole session with the gates off (2026-09-18).
 case "$CMD" in *claude-serena-down*)
@@ -154,7 +198,7 @@ heap_spots() {
 # `"node"` call beside a `node` in quoted prose is refused, not capped in the prose. Any other shape (two uncapped
 # calls, a second `node` word in code, no marked word left) keeps the refusal. Every later rule reads the capped
 # command, and the end of the hook runs it (updatedInput).
-HEAP_ORIG=$CMD
+HEAP_ORIG=$CMD IMG_COPY='' IMG_PAIRS=() # image_copy's pass, whose copy the end of the hook makes itself for Codex
 if [ -n "${HEAP_FIX:-}" ]; then
   HEAP_AT=''
   if [ "$HEAP_FIX" = 1 ]; then
@@ -310,6 +354,84 @@ src_form() { # $1 = a path word, quotes allowed; $2 = how to resolve it (p_realp
     /*) while IFS= read -r D; do [ -n "$D" ] && [[ $R == */"$D"/* ]] && return 0; done <<<"$ROOTS_DIRS"; return 1 ;;
   esac
   is_root "${R%%/*}" && [ "$R" != "${R%%/*}" ] && ! guard_git -C "$ROOTS_TOP" check-ignore -q -- "$R"
+}
+# image_copy: a plain cp of image files (#3040) passes, as the Edit tool writes no image. An allowlist: the only
+# options are -t/--target-directory; each source is a plain word ending in .png, .jpg, .jpeg, .gif or .webp; the
+# target ends so too (one source) or is an existing folder. A plain cp would write through a symlink or a hard link
+# at the destination onto the code it shares, and a check here cannot bind the file cp opens later. So CMD becomes,
+# for each source S and its destination D, `test -f S && <S is not D> && rm -f -- D && ( set -C && cat -- S > D )`,
+# which every later rule reads and the end of the hook runs (updatedInput), as it does the heap cap's. rm unlinks a
+# link at D, never what it leads to; the shell's noclobber creates D with O_EXCL and never truncates a regular file, so
+# a link made after the rm fails the copy. Only rm, cat and the shell, as macOS's cp has no --remove-destination. An
+# existing image is so replaced, as a refresh needs. A copy of a file onto itself fails before the rm, as cp's does:
+# the rm would delete the source and the redirect make it again, empty. The
+# rewrite is built from these words, so the cp is the command's only segment and its first word is `cp` itself (no
+# wrapper, no NAME=value). Codex drops the rewrite, so for Codex the end of the hook copies each pair with img_put,
+# within the run's sandbox, and refuses the cp, saying the copy is done. Any other shape returns 1 and is judged as any
+# cp is. $@ = cp's words after `cp`; reads SH_SEGS, WORDS (the segment's words) and INPUT; sets CMD, IMG_COPY,
+# IMG_PAIRS (source and destination words, in turn) and IMG_DIR (the command's folder).
+image_copy() {
+  local IMG='^(~/)?[A-Za-z0-9._/+@,:=-]+\.(png|jpg|jpeg|gif|webp)$' W DIR='' HAS_T=0 SKIP=0 OPS=() P N=0
+  [ "${WORDS[0]-}" = cp ] && [ ${#WORDS[@]} = $(($# + 1)) ] || return 1
+  for W in "${SH_SEGS[@]}"; do [[ ${W:1} != *[![:space:]]* ]] || N=$((N + 1)); done
+  [ "$N" = 1 ] || return 1
+  for W in "$@"; do
+    [ "$SKIP" = 1 ] && { SKIP=0 DIR=$W; continue; }
+    case "$W" in
+      -t|--target-directory) [ "$HAS_T" = 0 ] || return 1; HAS_T=1 SKIP=1 ;;
+      --target-directory=*) [ "$HAS_T" = 0 ] || return 1; HAS_T=1 DIR=${W#*=} ;;
+      -*|'<'*|'>'*|[0-9\&]'>'*) return 1 ;;
+      *) OPS+=("$W") ;;
+    esac
+  done
+  [ "$SKIP" = 0 ] || return 1
+  if [ "$HAS_T" = 0 ]; then [ ${#OPS[@]} -ge 2 ] || return 1; DIR=${OPS[-1]}; unset 'OPS[-1]'; fi
+  [ ${#OPS[@]} -ge 1 ] && [[ $DIR =~ ^(~/)?[A-Za-z0-9._/+@,:=-]+$ ]] || return 1
+  for W in "${OPS[@]}"; do [[ $W =~ $IMG ]] || return 1; done
+  # The command's own folder: the payload's cwd (else this hook's), and for Codex its tool_input.workdir from there.
+  IMG_DIR=$(jq -r '.cwd // empty | strings' <<<"$INPUT" 2>/dev/null); [ -n "$IMG_DIR" ] || IMG_DIR=$PWD
+  if [ "${AGENT_KIND-}" = codex ]; then
+    W=$(jq -r '.tool_input.workdir // empty | strings' <<<"$INPUT" 2>/dev/null)
+    case "$W" in '') ;; /*) IMG_DIR=$W ;; *) IMG_DIR=$IMG_DIR/$W ;; esac
+  fi
+  [ -d "$IMG_DIR" ] || return 1
+  P=$DIR
+  case "$P" in \~/*) P=$HOME/${P#\~/} ;; /*) ;; *) P=$IMG_DIR/$P ;; esac
+  [ -d "$P" ] || { [ "$HAS_T" = 0 ] && [ ${#OPS[@]} = 1 ] && [[ $DIR =~ $IMG ]]; } || return 1
+  [ -d "$P" ] && DIR=${DIR%/}/ # each source then goes to <folder>/<its name>
+  local NEW=''
+  IMG_PAIRS=()
+  for W in "${OPS[@]}"; do
+    P=$DIR; [[ $P == */ ]] && P+=${W##*/}
+    NEW+="${NEW:+ && }test -f $W && { ! test $W -ef $P || { echo 'cp: $W and $P are the same file' >&2; false; }; }"
+    NEW+=" && rm -f -- $P && ( set -C && cat -- $W > $P )"
+    IMG_PAIRS+=("$W" "$P")
+  done
+  CMD=$NEW IMG_COPY=1
+}
+# img_put: Codex's image copy, made by the hook (see the end of the hook). $1 = the command's folder, $2 = the real
+# folders the write must stay in, one a line ('' = any), $3 = the source word, $4 = the destination word. The source is opened
+# first; the shell then enters the destination's folder with links resolved (cd -P), checks that real folder, and
+# writes by name there, so no link swapped in on the path later moves the write. rm, set -C and cat as in image_copy.
+img_put() {
+  ( S=$3 D=$4
+    case "$S" in \~/*) S=$HOME/${S#\~/} ;; esac
+    case "$D" in \~/*) D=$HOME/${D#\~/} ;; esac
+    cd -- "$1" || exit 1
+    [ -f "$S" ] || { echo "cp: $3: no such file"; exit 1; }
+    ! [ "$S" -ef "$D" ] || { echo "cp: $3 and $4 are the same file"; exit 1; }
+    exec 3< "$S" || exit 1
+    N=${D##*/}
+    if [[ $D == */* ]]; then cd -P -- "${D%/*}/" || exit 1; else cd -P . || exit 1; fi
+    H=$(pwd -P)
+    if [ -n "$2" ]; then
+      IN=0
+      while IFS= read -r R; do case "$H/" in "${R%/}"/*) IN=1 ;; esac; done <<<"$2"
+      [ "$IN" = 1 ] || { echo "cp: $4 is outside the folders this Codex run may write: ${2//$'\n'/, }"; exit 1; }
+      case "$H/" in */.git/*|*/.codex/*) echo "cp: $4 is in a folder Codex's sandbox keeps read-only"; exit 1 ;; esac
+    fi
+    rm -f -- "$N" && ( set -C && cat <&3 > "$N" )
+  )
 }
 # Serena is off for card sessions by default (the control record's rules.serena), so a card's message names only Edit.
 write_block() {
@@ -600,6 +722,7 @@ for i in "${!SH_SEGS[@]}"; do
         *) OPS+=("$W") ;;
       esac
     done
+    [ "$HEAD" = cp ] && image_copy "$@" && continue
     if [ "$HEAD" != tee ]; then
       if [ -n "$DIR" ]; then OPS=("$DIR"); elif [ ${#OPS[@]} -ge 2 ]; then OPS=("${OPS[-1]}"); else OPS=(); fi
     fi
@@ -1298,13 +1421,12 @@ wr_args() {
 # timeout ends at or past it is killed there and its card blocks with no result (one started `timeout 7000` on a run
 # in a 3600 s session). Such a timeout is refused, as is a duration the guard cannot read: an allowlist of a number of
 # seconds, minutes (m), hours (h) or days (d) over 0. A timeout in `$( )` is read, as search_text() puts its commands
-# on their own lines of SEARCH_CMD. Accepted gaps: a command run with no timeout, a wait loop and a timeout in script
-# text are not seen.
+# on their own lines of SEARCH_CMD. Accepted gaps: a command run with no timeout and a timeout in script text are not
+# seen; a wait loop is refused near the deadline (WR_WAIT, above).
 wr_deadline() {
   [ -n "${CONVEYOR_DEADLINE:-}" ] || return 0
-  [[ $CONVEYOR_DEADLINE =~ ^[0-9]+$ ]] || { echo "BLOCKED: CONVEYOR_DEADLINE=$CONVEYOR_DEADLINE is not a time in epoch seconds, so the guard cannot tell whether \`timeout $1\` ends before this session does.
-Instead: stop and report this: the engine set the session's deadline wrong (conveyor/lib/session.sh builder())." >&2; exit 2; }
-  local left=$((CONVEYOR_DEADLINE - $(printf '%(%s)T' -1)))
+  wr_left "\`timeout $1\`"
+  local left=$WR_LEFT
   [[ $1 =~ ^([0-9]+(\.[0-9]*)?|\.[0-9]+)([smhd]?)$ ]] || { echo "BLOCKED: the guard cannot read the duration \`$1\` of \`timeout $1\`, so it cannot tell whether the command ends before this session does (${left}s left).
 Instead: write the duration as a number of seconds under ${left}, such as \`timeout 600\`." >&2; exit 2; }
   awk -v n="${BASH_REMATCH[1]}" -v u="${BASH_REMATCH[3]}" -v l="$left" \
@@ -1547,6 +1669,45 @@ Instead: name the cases or test files you changed since it ran." >&2; exit 2; }
   fi
 fi
 
+# Codex drops updatedInput and would run the plain cp, so the hook makes image_copy's copy itself, in the command's
+# own folder, and refuses the cp: nothing is left to run. The hook runs outside Codex's sandbox, so it writes only what
+# the run's sandbox lets the run write, as the Codex dispatcher read it from the run's session record
+# (CONVEYOR_CODEX_SANDBOX, and CONVEYOR_CODEX_ROOTS, its further writable folders, one a line). An allowlist:
+# danger-full-access writes anywhere; workspace-write writes only under the session's real cwd and those folders
+# (/tmp, $TMPDIR and its writable_roots, as the record allows), outside .git and .codex; any other value, empty
+# included, copies nothing.
+if [ -n "$IMG_COPY" ] && [ "${AGENT_KIND-}" = codex ]; then
+  IMG_ROOT=''
+  case "${CONVEYOR_CODEX_SANDBOX-}" in
+    danger-full-access) ;;
+    workspace-write) IMG_ROOT=$(jq -r '.cwd // empty | strings' <<<"$INPUT" 2>/dev/null)
+      [ -n "$IMG_ROOT" ] && IMG_ROOT=$(cd -P -- "$IMG_ROOT" 2>/dev/null && pwd -P) && [ -n "$IMG_ROOT" ] || {
+        echo "BLOCKED: the call carries no folder this Codex run may write, so the hook copied no image.
+Instead: stop and report this: the Codex hook dispatcher sent no usable cwd." >&2; exit 2; }
+      while IFS= read -r IMG_L; do
+        [ -n "$IMG_L" ] || continue
+        [[ $IMG_L == /* ]] || { echo "BLOCKED: CONVEYOR_CODEX_ROOTS has the line '$IMG_L', not an absolute folder, so the hook copied no image.
+Instead: stop and report this: the Codex hook dispatcher sent a writable folder it may not." >&2; exit 2; }
+        IMG_L=$(cd -P -- "$IMG_L" 2>/dev/null && pwd -P) && IMG_ROOT+=$'\n'$IMG_L
+      done <<<"${CONVEYOR_CODEX_ROOTS-}" ;;
+    *) echo "BLOCKED: this Codex run's sandbox is '${CONVEYOR_CODEX_SANDBOX-}', not one that may write files, so the hook copied no image.
+Instead: leave the images as they are: this run may not change files." >&2; exit 2 ;;
+  esac
+  IMG_ERR='' IMG_RC=0
+  for ((K = 0; K < ${#IMG_PAIRS[@]}; K += 2)); do
+    IMG_ERR=$(img_put "$IMG_DIR" "$IMG_ROOT" "${IMG_PAIRS[K]}" "${IMG_PAIRS[K + 1]}" 2>&1) || { IMG_RC=1; break; }
+  done
+  if [ "$IMG_RC" = 0 ]; then
+    IMG_COPY=$(printf '%s -> %s, ' "${IMG_PAIRS[@]}")
+    echo "BLOCKED: this hook made the copy for you, as Codex cannot run the hook's safe form of it: ${IMG_COPY%, }.
+Instead: nothing. The copy is done and nothing is left to run: do not run this cp again." >&2
+  else
+    echo "BLOCKED: the hook's copy stopped at an error; the files before it are copied: ${IMG_ERR:-no message}
+Instead: fix the cause it names, then run the cp again." >&2
+  fi
+  exit 2
+fi
+
 # Only a call that passed every rule gets the hint, and only then is the
 # session's one hunt hint spent. A timed test command (the session test budget, above) is run rewritten.
 HINT_MSG=""
@@ -1556,7 +1717,7 @@ if [ -n "$HUNT_HINT$SEARCH_WARN" ]; then
   HINT_MSG=$SEARCH_WARN
   [ -z "$HUNT_HINT" ] || HINT_MSG+="${HINT_MSG:+ }$HUNT_HINT"
 fi
-[ -n "${WR_TIMED:-}" ] || [ "$CMD" = "$HEAP_ORIG" ] || WR_TIMED=$CMD # the heap cap's rewrite, above
+[ -n "${WR_TIMED:-}" ] || [ "$CMD" = "$HEAP_ORIG" ] || WR_TIMED=$CMD # the heap cap's or image_copy's rewrite, above
 [ -z "$HINT_MSG${WR_TIMED:-}" ] || jq -cn --arg m "$HINT_MSG" --arg c "${WR_TIMED:-}" --argjson ti "$(jq -c '.tool_input' <<<"$INPUT")" \
   '{hookSpecificOutput: ({hookEventName: "PreToolUse"} + (if $m != "" then {additionalContext: $m} else {} end)
     + (if $c != "" then {updatedInput: ($ti + {command: $c})} else {} end))}'

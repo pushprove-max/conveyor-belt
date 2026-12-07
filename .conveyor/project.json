@@ -70,6 +70,7 @@
     "conveyor/tests/helpers/lintgate.sh",
     "conveyor/tests/helpers/mainred.sh",
     "conveyor/tests/helpers/records.sh",
+    "conveyor/tests/helpers/release.sh",
     "conveyor/tests/helpers/releaseboard.sh",
     "conveyor/tests/helpers/serena.sh",
     "conveyor/tests/helpers/shaccel.sh",

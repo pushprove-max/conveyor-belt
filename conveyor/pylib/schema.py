@@ -14,8 +14,7 @@ The readers of a card line's object:
   load(o)       the line as a CardRecord, its unknown fields (a newer engine's, #2015) kept in extra and an unknown
                 step kept as it is; SchemaError, naming the field, when a known field's value is not of its type.
   check(lines)  each line the record check refuses, as (line number, field, kind).
-load_control(o) reads the control record as load() reads a card line (ControlRecord and its parts are in
-pylib/controlrecord.py, and read from here).
+load_control(o) reads the control record as load() a card line (ControlRecord and its parts: pylib/controlrecord.py).
 """
 from __future__ import annotations
 
@@ -72,8 +71,7 @@ Mode = Literal["shadow", "on"]
 
 
 class Tokens(Shape):
-    # A session runs on one CLI, so its line has that CLI's count alone, or none (lib/agy.sh, lib/session.sh); the
-    # readers take a missing count as 0.
+    # A session runs on one CLI, so its line has that CLI's count alone, or none (lib/agy.sh, lib/session.sh); the readers take a missing count as 0.
     claude: float = ABSENT
     codex: float = ABSENT
 
@@ -598,6 +596,7 @@ class CardRecord(Shape):
     lockSec: Annotated[float, lambda v: v >= 0] = ABSENT
     dependsOn: list[float | str] = ABSENT  # the picked line's: what the issue's Depends on lines named at the pick (depsback(), lib/pick.sh)
     reloadSec: Annotated[float, lambda v: v >= 0] = ABSENT
+    answerAt: Annotated[dict, ALT, lambda v: set(v) == {"decided", "read", "kept"} and all(x is None or (isinstance(x, str) and date(x)) for x in v.values())] = ABSENT  # a build start line's times after a decision, null when not known (anstimes(), lib/decision.sh)
     bookSec: Annotated[float, lambda v: v >= 0] = ABSENT
     willcheckLockSec: Annotated[float, lambda v: v >= 0] = ABSENT
     willcheckSec: Annotated[float, lambda v: v >= 0] = ABSENT
@@ -631,6 +630,8 @@ class CardRecord(Shape):
     resumedFix: Annotated[bool, ALT] = ABSENT
     resumedEmpty: Annotated[bool, ALT] = ABSENT
     resumeLost: Annotated[bool, ALT] = ABSENT
+    fixSession: Literal["resume", "fresh", "lost"] = ABSENT  # a review or test fix's session (session1(), lib/session.sh)
+    buildPrompt: Literal["full", "lean"] = ABSENT  # the rule Build prompt a build session started with (session1())
     port: Literal[True] | None = ABSENT
     alsoUsed: Annotated[list[AlsoUsed], ALT] = ABSENT
     cacheFirst: Annotated[CacheFirst | dict[str, float], ALT, lambda v: sorted(v) in (["read", "write"], ["cached", "input"])] = ABSENT  # a Claude session's first request {read, write}; a Codex review's first turn {input, cached} (REVIEWREAD)
@@ -668,7 +669,7 @@ def card_rules(r):
         or (result in ("ok", "fail") and g("speed") is not None),
         g("speed") is None or step == "bugproof",
         step != "start" or of in ("build", "review", "fix", "test", "file", "land", "rebase", "split", "fit", "lint"),
-        step != "judge" or (of == "review" and result in ("ok", "failed")),
+        step != "judge" or (of in ("review", "split") and result in ("ok", "failed")),  # split: depsback() (lib/pick.sh)
         step != "warm" or result in ("ok", "failed"),
         step != "land" or (result == "refused" and g("reason") in REFUSALS and conform(float, g("sec")) and g("sec") >= 0),
         step != "fit" or (result in ("ok", "failed") and g("fitKind") in FITS and g("kind") is None and conform(float, g("sec")) and g("sec") >= 0),
@@ -685,9 +686,8 @@ def card_rules(r):
         all(g(k) is None or step == "picked" for k in ("tip", "testFile", "noIssue")),
         (g("reused") is None or isinstance(g("reused"), bool)) if step == "test" else g("reused") in (None, False) or isinstance(g("reused"), str),
         "waits" not in r or step != "start" or (of in ("test", "land") and g("waitFor") is None),  # HOLDSWAITS, lib/waits.sh
-        "lockSec" not in r or step == "picked",
-        "dependsOn" not in r or step == "picked",
-        "reloadSec" not in r or step == "start",
+        all(k not in r or step == "picked" for k in ("lockSec", "dependsOn")),
+        "reloadSec" not in r or step == "start", "answerAt" not in r or (step == "start" and of == "build"),
         "bookSec" not in r or step == "review",
         all(k not in r or step in ("build", "fix") for k in ("willcheckLockSec", "willcheckSec")),
         g("brokeMain") is None or step == "test",

@@ -16,8 +16,8 @@
 # $fe (benefitfences()): each text that has an approval line, with its lines as benefitmarked() marks them (a line in a
 # code fence starts \001 or \002, so it is no approval line). Only an approval line with no mark gives a yes: an
 # owner's example of the line in a code fence (in a comment or the text) is no yes. A text the fence reader refuses
-# (pylib/fences.py: a line that starts an HTML block or comment, inside which GitHub reads no fence, or a CR not in a
-# CRLF line end) has each line marked \001, so it gives no yes: a fence line hidden in `<!-- -->` would make a reader
+# (pylib/fences.py: a line that starts an HTML block or comment, inside which GitHub reads no fence, a code fence in a
+# quote, or a CR not in a CRLF line end) has each line marked \001, so it gives no yes: a fence line hidden in `<!-- -->` would make a reader
 # read the real opener as a closer and an approval line in a fence as outside it. Likewise a claim in such a text
 # counts wherever it is (benefitmarked() gives that issue no benefitmarked, so it stays held). Each refusal names its
 # line on stderr.

@@ -353,7 +353,8 @@ def _picks(v, s, out):
 
 
 def _reviews(v, s, out):
-    """review.minReviews over review.maxReviews, each its schema default when left out (null or missing)."""
+    """review.minReviews over review.maxReviews, each its schema default when left out (null or missing); and
+    review.screenshots with before true and no command."""
     r = v.get("review")
     if not isinstance(r, dict):
         return
@@ -361,6 +362,11 @@ def _reviews(v, s, out):
     mn, mx = (r.get(k) if r.get(k) is not None else (d.get(k) or {}).get("default") for k in ("minReviews", "maxReviews"))
     if isnum(mn) and isnum(mx) and mn > mx:
         out.append(f".review.minReviews: {enc(mn)} is more than review.maxReviews {enc(mx)}")
+    # lib/pack.sh's shotsbefore: the Before screenshots need review.screenshots.command.
+    sh = r.get("screenshots")
+    if isinstance(sh, dict) and sh.get("before") is True and "command" not in sh:
+        out.append(".review.screenshots: before is true but no command is set: set command, which writes main's "
+                   "screenshots into dir, or set before to false")
 
 
 def packcheck(v, s):

@@ -40,7 +40,7 @@ PATH = re.compile(r"(?<![A-Za-z0-9._/$~-])[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
 # engine to start where the record is.
 JUDGE_LIMIT = 30
 JUDGE_START = 15
-# ANSWER: the one shape of the judge's answer read: one line, the verdict, a colon and the reason.
+# ANSWER: the one shape of the judge's answer read: one whole line of its output, the verdict, a colon and the reason.
 ANSWER = re.compile(r"(conveyor|project):[ \t]*(\S[^\n]*)")
 REFUSED = ("Not run: {repo} is a project that runs Conveyor, not the plugin's repository, and this issue is about "
            "Conveyor itself ({why}). A card of {repo} would build it in that project's code, where the engine's files "
@@ -129,7 +129,8 @@ def path_check(repo, host, text, root=None):
 
 def judge(record, main, text):
     """The Judge seat's verdict on the issue text, filed in the record (record, main): ("conveyor" or "project", its
-    reason); (None, why the check did not run) when the call fails, or its answer is not one ANSWER line."""
+    reason); (None, why the check did not run) when the call fails, or its output (stderr too) has no ANSWER line or
+    more than one. Its other lines are ignored."""
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", errors="surrogateescape", suffix=".md") as f:
         f.write(text)
         f.flush()
@@ -139,10 +140,10 @@ def judge(record, main, text):
     if rc != 0:
         last = out.rsplit("\n", 1)[-1][:300]
         return None, f"the judge call ended {rc}" + (f": {last}" if last else "")
-    m = ANSWER.fullmatch(out)
-    if not m:
+    found = [m for m in (ANSWER.fullmatch(line.strip()) for line in out.split("\n")) if m]
+    if len(found) != 1:
         return None, f"the judge's answer is not one line `conveyor: <reason>` or `project: <reason>`: {out[:200]!r}"
-    return m.group(1), m.group(2).strip()[:300]
+    return found[0].group(1), found[0].group(2).strip()[:300]
 
 
 def refusal(record, main, repo, text):

@@ -390,6 +390,20 @@ t_rerunkeptcase() {
     || fail "after a fix to the cases two and three (rerunsince \$wt new HEAD tree), the list did not name the tree last tested ($t1) on its tested line: $(cat "$w.rerun")"
 }
 
+# rerunkeep(), the bash twin of pylib.testsel's keep() that CONVEYOR_PY_VERIFY checks it against, called directly: a
+# fix to src/z.sh, which no pass read, keeps c.test.sh's lines but the `ok` line of four, the case flakyoff() kept off
+# (its `off` line). Bug it catches: that `ok` line outlived its `off` line, so four stayed skipped once its flaky entry
+# aged out, and the two copies of keep() gave different lists.
+t_rerunkeepoff() {
+  setup '[]'
+  local w=$T/$CASE/cards/c7
+  mkdir -p "${w%/*}" && printf 'change\told\nok\tc.test.sh\tone\nok\tc.test.sh\tfour\noff\tc.test.sh\tfour\nfail\tc.test.sh\tthree\n' > "$w.rerun" \
+    || fail "the list could not be written"
+  fx_in 'TESTCACHE="" rerunkeep "'"$w"'" "$(printf "M\tsrc/z.sh")" a b'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'ok\tc.test.sh\tone\nfail\tc.test.sh\tthree' ] \
+    || fail "rerunkeep after a fix to src/z.sh kept the ok line of four, the case an off line names, or other lines (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Card c7's last run ended before any test file started (a worker died): its list has the change, base and tree lines
 # alone. A fix edits a.test.sh. Bug it catches: a list with no pass, ok or fail line failed rerunsince() (grep found no
 # line, under pipefail), so the run was a refused full run and the list named no changed file.

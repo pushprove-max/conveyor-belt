@@ -155,6 +155,16 @@ class Hook(Base):
         self.assertIn("Fast lane", common._read(self.t + "/judged"))
         self.assertIn("scripts/fast-lane.sh", common._read(self.t + "/judged"))
 
+    def test_refuses_with_an_empty_records_list(self):
+        # Bug caught: with {"records": []} (the last project removed) the hook found no record to set held and let
+        # `gh issue create` run, so the issue it filed could start unheld and be built before the owner's yes.
+        common.HOSTF = self.t + "/empty-host.json"
+        with open(common.HOSTF, "w") as f:
+            json.dump({"records": []}, f)
+        out, calls = self.filing(MINE)
+        self.assertIn(f"every record (the records of {common.HOSTF} are an empty list)", self.denied(out))
+        self.assertEqual(calls, [], "a record was marked, or the judge asked, for a filing with no record to hold")
+
     def test_files_what_the_judge_says_is_the_project(self):
         # Bug caught: a host's issue about its own pack and scripts was refused.
         out, calls = self.filing(MINE)
@@ -174,6 +184,31 @@ class Hook(Base):
         out, calls = self.filing(ABOUT, self.o)
         self.assertIsNone(out)
         self.assertEqual(calls[:1], ["own control"])
+
+
+class Answer(Base):
+    """judge() through refusal(), the judge's output of several lines (its call's stderr is part of it) from the stub."""
+
+    def test_refuses_a_conveyor_line_after_a_warning(self):
+        # Bug caught: a warning line before `conveyor: <reason>` made the whole answer unread, so an issue about
+        # Conveyor itself was filed in the host project with the UNJUDGED note.
+        os.environ["JUDGE"] = "warning: the model is slow today\nconveyor: a lane command"
+        why, note = plugin_issue.refusal("beta", self.b, "", MINE)
+        self.assertEqual(why, plugin_issue.REFUSED.format(repo="beta", why="the Judge seat's model says so: a lane command"))
+        self.assertEqual(note, "")
+
+    def test_files_one_project_line_among_text_lines(self):
+        # Bug caught: text lines around `project: <reason>` gave the filing a note that the check did not run.
+        os.environ["JUDGE"] = "Reading the issue.\nproject: the host's own script\nDone."
+        self.assertEqual(plugin_issue.refusal("beta", self.b, "", MINE), ("", ""))
+
+    def test_two_verdict_lines_are_unjudged(self):
+        # Bug caught: a reader of the first (or last) answer line would pick one of two verdicts that disagree.
+        os.environ["JUDGE"] = "conveyor: a lane command\nproject: the host's own script"
+        why, note = plugin_issue.refusal("beta", self.b, "", MINE)
+        self.assertEqual(why, "")
+        self.assertIn("The check whether this issue is about Conveyor itself did not run (the judge's answer is not one "
+                      "line `conveyor: <reason>` or `project: <reason>`", note)
 
 
 class Remote(Base):

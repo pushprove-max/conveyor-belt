@@ -7,6 +7,7 @@ SRC=$(cd "$(dirname "$0")" && pwd -P)
 # The helpers and this file's touch -d are GNU calls: on macOS they run Homebrew's, as the engine's do.
 . "$SRC/portable.sh"; p_tools
 . "$SRC/../tests/wait.sh"
+. "$SRC/../tests/helpers/fakebrew.sh"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
 p() { bash -c '. "$0/portable.sh" && "$@"' "$SRC" "$@"; } # <helper> [args]: one helper, in a fresh bash
@@ -29,14 +30,10 @@ t_bash() {
 
 # Bug: on macOS the BSD tools answer GNU calls wrongly (or not at all), or a missing GNU tool or flock goes unsaid.
 t_darwin() {
-  B=$T/darwin; mkdir -p "$B/bin" "$B/os"
+  B=$T/darwin; mkdir -p "$B/os"; fakebrew "$B" || fail "the fake Homebrew was not made"
   printf '#!/bin/sh\necho Darwin\n' > "$B/os/uname"
   for t in timeout date stat find sed grep flock; do printf '#!/bin/sh\necho gnu-%s\n' "$t" > "$B/os/$t"; done
   chmod +x "$B/os"/*
-  for g in coreutils:timeout coreutils:date coreutils:stat findutils:find gnu-sed:sed grep:grep; do
-    mkdir -p "$B/opt/${g%%:*}/libexec/gnubin"; printf '#!/bin/sh\necho brew-%s\n' "${g#*:}" > "$B/opt/${g%%:*}/libexec/gnubin/${g#*:}"
-  done
-  printf '#!/bin/sh\n' > "$B/bin/gtimeout"; chmod +x "$B/bin/gtimeout" "$B"/opt/*/libexec/gnubin/*
   # Bug caught (#110): Apple's jq 1.7.1 in /usr/bin, ahead of Homebrew's bin on PATH, ran in place of Homebrew's jq 1.8,
   # and the engine's code failed. Here the system's folder is first: Homebrew's jq is the one run.
   printf '#!/bin/sh\necho apple-jq\n' > "$B/os/jq"; printf '#!/bin/sh\necho brew-jq\n' > "$B/bin/jq"; chmod +x "$B/os/jq" "$B/bin/jq"

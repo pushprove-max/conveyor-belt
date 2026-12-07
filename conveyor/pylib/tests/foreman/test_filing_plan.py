@@ -526,7 +526,10 @@ class MockupLeft(unittest.TestCase):
                     "cat <<$'E\\x4fF'\nhead < big.html\nEOF",
                     # Bug caught (follow-up F5 of round 3): `case` as a plain argument was taken as a case statement,
                     # so the rest of the double quote, literal text, was read as commands.
-                    "echo \"$(printf '%s' case) head < big.html\""):
+                    "echo \"$(printf '%s' case) head < big.html\"",
+                    # Bug caught (follow-up E1): a here-string's `<<<` in a substitution taken as a here-document read
+                    # the rest of the double quote, literal text, as commands (the open case below passes either way).
+                    "echo \"$(printf '%s' <<< x) head < big.html\""):
             self.transcript(("Bash", {"command": cmd}, (False, "")))
             self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "", cmd)
         # Bash runs a `$(...)` or backquoted command in the body of one whose delimiter has no quote, also next to a

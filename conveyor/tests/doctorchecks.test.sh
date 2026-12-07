@@ -13,6 +13,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/doctor.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/setup.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/fakebrew.sh"
 
 # A pin that is not a full commit id can climb out of the versions folder: doctor never offers a folder it names for
 # removal, here one that exists outside it. Its doctor run is also of bug #17: on Debian or Ubuntu with no python3-venv,
@@ -94,6 +95,18 @@ t_doctornojq() {
   ! grep -qi 'serena\|lean settings\|auto-update\|Conveyor loop' <<<"$out" \
     || fail "doctor with no jq ran a check read with jq (Serena, lean settings, auto-update or loops): $(grep -i 'serena\|lean settings\|auto-update\|Conveyor loop' <<<"$out")"
 }
+# Bug caught: on macOS, conveyor.sh's p_path() takes Homebrew's prefix from the first gtimeout on the PATH that
+# without() gave: the case folder, with no gnubin folders, so p_tools() failed (or Homebrew's bin, with jq, came back),
+# and doctornojq and doctortools never saw a doctor run with no jq. A fake Homebrew (gtimeout, jq, the gnubin folders)
+# and a uname that says Darwin stand in for a Mac; p_path() and p_tools() run as conveyor.sh runs them.
+t_doctorwithoutbrew() {
+  local b=$T/$CASE/brew t out
+  fakebrew "$b" && printf '#!/bin/sh\necho Darwin\n' > "$b/bin/uname" && printf '#!/bin/sh\nexit 0\n' > "$b/bin/jq" \
+    && chmod +x "$b/bin/uname" "$b/bin/jq" || fail "the fake Homebrew, its uname or its jq was not made"
+  t=$(PATH=$b/bin:$PATH without jq) || fail "without jq gave no PATH"
+  out=$(PATH=$t bash -c '. "$1" && p_path && p_tools && echo "jq: $(type -P jq)"' _ "$SRC/lib/portable.sh" 2>&1)
+  [ "$out" = 'jq: ' ] || fail "PATH=\$(without jq) with a Homebrew gtimeout on PATH, after p_path and p_tools, had a jq or failed: $out"
+}
 # Bug caught (#110): a Mac ran Apple's jq 1.7.1, first on PATH, which rejects the engine's code, and doctor said only
 # "ok: jq". It names jq below its minimum, with the version found and where. The stub answers --version as Apple's
 # does and passes the rest to this host's jq, so the engine's own jq calls still run. A whole doctor: its exit is the
@@ -131,7 +144,7 @@ t_doctoraskerror() {
 }
 # Issue 3007. Bugs caught: doctor passed a Card Spine that names a file git does not track (here one in the folder but
 # not in the index), at which each card's Test step stops; it said nothing of a Spine that no card runs, with the rule
-# Skip the Test step on; and gave no advice for a Spine whose total time is over 120 s. A tracked Spine file is not named.
+# Skip the Test step on. A tracked Spine file is not named.
 t_doctorspine() {
   local X out; doctordone
   echo true > "$S/u.test.sh"
@@ -143,7 +156,9 @@ t_doctorspine() {
     || fail "doctor did not name the Spine file git does not track, alone: $out"
   grep -qx "warning: The Spine is set, but the rule Skip the Test step is on: cards do not run it, and the rules for fewer tests are off; fix: .*" <<<"$out" \
     || fail "doctor did not say the Spine is set with the Test step skipped: $out"
-  grep -qx "note: The Spine takes 130 s: each card's Test step runs it" <<<"$out" || fail "doctor gave no advice for a Spine of 130 s: $out"
+  # Bug it catches: with the rule Skip the Test step on, doctor said the Test step runs the Spine just after its
+  # warning that no card runs it. The advice for a Spine over 120 s is t_cardspineshow's, with the rule off.
+  ! grep -q "The Spine takes" <<<"$out" || fail "doctor said each card's Test step runs the Spine while the Test step is skipped: $out"
 }
 # Issue 3010. Bugs caught: doctor said nothing of a Spine set with pipelineFiles empty, whose cards are not told they
 # need fewer tests (spinetext()); or it said one of the two Spine warnings for a project in order (the Spine set, the
@@ -224,4 +239,24 @@ t_doctoropencode() {
   out=$(cd "$S" && OCV='opencode v2.4.1' OCH='  --standalone\n  --archived' PATH=$b:$PATH bash "$X" doctor 2>&1) || fail "doctor failed on the sample with OpenCode v2.4.1: $out"
   grep -qxF 'ok: opencode, for the default models the pack names for it' <<<"$out" && ! grep -q '^missing: OpenCode' <<<"$out" && grep -qE '^ok: the judge \([^)]*, claude\) answers a call with no tools$' <<<"$out" \
     || fail "doctor refused OpenCode v2.4.1 (run --help lists --standalone and --archived), or did not pass its judge: $(grep -i 'opencode\|judge' <<<"$out")"
+}
+# Bug it catches: a project loop killed alone leaves its cards' processes holding its run lock, and doctorloops() still
+# counted the lock as a loop (pid ?) beside the machine's live one, so doctor said a second loop ran. The machine's
+# loop.json names this live shell; the project's names a gone process while a stand-in card holds its run lock: one
+# loop, the machine's.
+t_doctordeadloop() {
+  local gone hp
+  setup '[]'
+  sleep 0 & gone=$!; wait $gone # sleep: a stand-in for the killed loop, ended
+  mkfifo "$STUB/held" || fail "the barrier was not made"
+  ( exec 9>>"$ST/cards.jsonl.run" && flock 9 && echo held > "$STUB/held" && exec sleep 60 ) & hp=$! # sleep: a stand-in card that holds the run lock until killed below
+  read -r _ < "$STUB/held" # the barrier: the stand-in holds the lock
+  # shellcheck disable=SC2016 # expanded in the engine's shell (fx_in)
+  fx_in '. "$HERE/lib/machine.sh" && . "$HERE/lib/setup.sh" || exit 9; mkdir -p "$MACH"
+    jq -cn --argjson p "$$" --arg t "$(p_started "$$")" "{pid: \$p, started: \$t}" > "$MACH/loop.json"
+    jq -cn --argjson p '"$gone"' "{pid: \$p, started: \"Mon Jan  1 00:00:00 2026\"}" > "$ST/loop.json"
+    doctorloops'
+  kill "$hp"; wait "$hp" 2>/dev/null
+  grep -qx "ok: one Conveyor loop on this machine: the machine's Conveyor (pid [0-9]*)" "$T/$CASE/run.out" \
+    || fail "doctor counted the run lock its gone loop's card holds as a second loop (exit $RC): $(cat "$T/$CASE/run.out")"
 }

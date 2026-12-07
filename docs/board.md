@@ -734,7 +734,7 @@ its last output. The Card Inspector has four tabs. The arrow keys move between t
   and one red chip for the findings that came back after their fix rounds. Its **Judge** row has four chips:
   **Accepted**, **Declined**, **Outside** and **Self-heals**, each with its count, a zero too. Press a chip with a
   count to see those findings under the row: each one with its severity, its file and line, the reviewer's text and
-  the judge's reason. An outside finding links to its follow-up when it is filed. A self-heals finding links to the
+  the judge's reason. An outside finding names its follow-up when it is filed: an issue as a link, a card by its id. A self-heals finding links to the
   Self-heals list. Press the chip again to close the list. A review shows one list at a time. A chip with 0 is dim
   and does not open. If the Board does not keep the findings of a review, the list says so. The open lists stay while
   the Card Inspector shows the card, and close when you close it. **Fix loop ended** is the last line of the review.
@@ -1086,7 +1086,7 @@ step is a group of the Rules tab, with the same name, the rules of that group an
 1. **Queue & intake**: Build issues, Never build, Wait for the issues it depends on, Follow-up depth, Your new issues start
    in, Collaborators' issues start in, Outside issues, Flaky-test issues start held, and Split large issues and its
    limits.
-2. **Models & AI**: Most reviews per card, Least reviews per card, Minor findings end the reviews, Builder, Reviewer,
+2. **Models & AI**: Most reviews per card, Least reviews per card, Minor findings end the reviews, Build prompt, Builder, Reviewer,
    Judge, Findings the Judge always accepts, Auto-pick models by card group, Card account, Review account and Serena.
    The three review rules start at the value in force. The setup sends nothing for them unless you change one, or
    Step 0 picks a preset or project that sets it.
@@ -1104,7 +1104,8 @@ step is a group of the Rules tab, with the same name, the rules of that group an
 A step shows only the rules that your Conveyor has. Each rule shows its name, what it does and the controls of the
 Rules tab. The default is already selected. There is one exception: when the project's control record marks no rule
 as set, a rule that has a value other than its default shows its value now, and **Next** keeps that value. In a
-review of new rules, the default is selected also when the rule has another value now. To keep the default, click the
+review of new rules, the default is selected also when the rule has another value now. Build prompt is an exception:
+in a review too, it shows its value now, and **Next** keeps that value. To keep the default, click the
 selected choice or the **default: <value>** button. A rule with no default in the setup shows its value now and a
 **Keep this value** button.
 **Step 0: Starting preset or project** shows a card for **Factory defaults**, a card for each preset of the
@@ -1292,6 +1293,10 @@ one control, and the value in force is the selected part.
        cards that ended their reviews for it: **Clean review**, **Minor findings**, **Limit of <n> reached** (n is
        the most reviews in force), **Repeat finding**, and **Conflict or test fix** (a rebase, a test fix, a lint fix
        or a landing ended them).
+     - **Build prompt** (`control build-prompt`): **Full** or **Lean**. Lean: a build session gets a short system
+       prompt, the short rules and the tools Bash, Edit and Write only. Full: all card rules and tools. The default is Full. A click on the value
+       that is not in force sends it. A card keeps the value it started with
+       ([The lean build start](cards.md#the-lean-build-start)).
    - **Card seats**: **Builder**, **Reviewer** and **Judge**, each a CLI installed on the loop's machine, then a
      model, then an effort ([Models](configuration.md#models)). The CLIs are claude, codex, opencode and antigravity
      (`agy`). For antigravity, the model menu lists the models that `agy models` shows, such as the Gemini models, and
@@ -1799,7 +1804,8 @@ An issue in another repository ("owner/repo#7", or "repo #7" for a repository of
 repository's issue. Each issue that the snapshot
 gives a state for shows that state as a chip after it, for example **blocked** in red. A wait is a yellow chip:
 **waiting for a yes** is one chip, and a state that names what that issue waits for ("waiting for #5, owner/repo#2")
-shows a **waiting for** chip, then each issue as a link and each card by its name. A
+shows a **waiting for** chip, then each issue as a link and each card by its name. An issue name that the Board
+cannot read, such as "tools #0", shows as plain text. A
 card that waits on more than 3 issues shows 3 and an **N more** button that shows the others in the line. A list
 that you opened stays open when the Board updates. Another list with the same issues stays closed. A rule that
 skips an issue shows its name as code. "Why an issue is held, and how to free it", under the Held (not built) heading, says where to change each. Its last line names the rules that skip issues: Build issues and Never build, on the Rules page.
@@ -1986,7 +1992,8 @@ its result. A release's suite does not wait for cards. A project with no `test.f
 The newest run shows under **Run full test suite**, with its age at the end, for example "2 h 00 min ago". A run that
 ended with no result shows an `error` chip for 24 hours. After that, it shows as plain grey text with no chip: "The last
 full test, 18 days ago, ended without a result: <reason>". The Board counts the 24 hours to the time Conveyor read
-the project. A failed run keeps its `failed` chip at any age. Its failed cases are in one closed fold under its line.
+the project. A run that its time limit stopped shows a `cut` chip and says how many cases ran: "Cut short on <commit>:
+<reason>, and Conveyor pushed nothing". A failed run keeps its `failed` chip at any age. Its failed cases are in one closed fold under its line.
 The fold's title shows count tiles: the cases first, then each verdict, for example **113** failed cases, **5**
 confirmed as code bugs and **108** not confirmed as code bugs. The failed cases and the code bugs have red numbers. Open it to see each case and what Conveyor did with it. A fold you open stays open when the
 Board refreshes.
@@ -2224,7 +2231,8 @@ issue number, as a link, and the issue title.
 - After a review passes, more rows come before the Test or Land step. **Fits main** shows if the change still
   fits `main` ("fits" or "conflict") and its time. **Lint** shows the result of the lint commands ("pass", "findings"
   or "error") and its time. **Between steps** shows how long the card waited for its next step, and each thing it
-  waited for with its time. A wait for another card to land comes before **Fits main**. A wait in a step, such as
+  waited for with its time. A wait for another card to land comes before **Fits main**. When a session fits the
+  change onto `main` after that wait, the wait comes before the **Fix** row of that session. A wait in a step, such as
   a wait for a test slot, has no **Between steps** row: its name and time show on the row of that step. When a session fits the change
   onto `main`, its time is on the **Fix** row only. An older card that has no record of its fit check has no **Fits main** row. A card on a
   project whose rule skips lint has no **Lint** row.

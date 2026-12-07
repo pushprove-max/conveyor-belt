@@ -182,8 +182,10 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
   done
   # The Board's page (it loads app.js, which reads data.js) opened from disk has no data.js: its pictures would show
   # the loading page or "could not read" and not the change, so it is refused before it uses a run. The rule is
-  # mockup-diff.mjs's boardPage(), which its compare refuses by too: exit 10 is the Board's page, 0 another page.
-  if [ -z "$data" ]; then
+  # mockup-diff.mjs's boardPage(), which its compare refuses by too: exit 10 is the Board's page, 0 another page. A page
+  # with a data.js beside it (the installed Board, which the Board publishes with its data) reads that file from disk,
+  # so it is not refused. Bug: the installed Board was refused though it shows its data.
+  if [ -z "$data" ] && [ ! -f "$(dirname "${p%%[?#]*}")/data.js" ]; then
     rc=0; node --input-type=module -e "$SHOTS_BOARD" "${p%%[?#]*}" "$HERE/../.claude/scripts/mockup-diff.mjs" < /dev/null || rc=$?
     case $rc in
       0) ;;

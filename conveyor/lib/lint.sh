@@ -581,7 +581,7 @@ lintyes() { # <issue json> <kept body file> <hash>
 lintcalled() { # <issue json> <files, one a line> <card>
   local n p j='' a='' b=''
   n=$(jq -r '.number // 0' <<<"$1") || return 1
-  p=$(sliceparent "$1"); if [ -n "$p" ]; then j=$(sliceget "$p") || j=''; else p=$(fuparent "$1"); [ -z "$p" ] || j=$(fuget "$p" "$n" "${3:-}") || j=''; fi
+  p=$(sliceparent "$1"); if [ -n "$p" ]; then j=$(sliceget "$p" "$n" "${3:-}") || j=''; else p=$(fuparent "$1"); [ -z "$p" ] || j=$(fuget "$p" "$n" "${3:-}") || j=''; fi
   if [ "$n" != 0 ] || [ -n "$j" ]; then a=$(jq -r '.body // "" | strings' <<<"$1") && a=$(unfenced 0 "" "$a") || a=''; fi
   [ -z "$j" ] || { b=$(jq -r '.body // "" | strings' <<<"$j") && b=$(unfenced 0 "" "$b"); } || b=''
   jq -cen --arg a "$a" --arg b "$b" --arg f "$2" --arg y "${LANDLINTYES:-}" '
@@ -601,16 +601,21 @@ visyes() { local l; l=$(vislines "$@") && jq -r 'if . == null then "" else lengt
 lintstopbody() { jq -c --arg p "$2" --argjson l "$3" "def yes: $YESLINES; "'{body, policy: $p, visiblelines: ($l // yes)}' <<<"$1"; } # <issue json> <hash> <vislines() list>: the body a stop for lint policy alone keeps (cardready(); settle(), lib/claim.sh): the issue's, the policy diff's hash, and the list, else every approval line it holds
 visstopbody() { jq -c --arg p "$2" --argjson l "$3" '{body} + (if $p == "" then {} else {policy: $p} end) + (if $l != null then {visiblelines: $l, visible: true} elif $p != "" then {visible: true} else {} end)' <<<"$1"; } # <issue json> <hash> <vislines() list>: the body a stop for a visible change keeps (visgate(), lib/card.sh): the issue's, with the policy diff's hash when set, and the list marked visible (each line after it is a yes to both); with no list, the mark alone where a hash is set. Bug: it kept no list, so the retry after took a lint yes for a visible one.
 # The brief's # Lint section, with the rule Lint check on and a pack that sets lint commands; nothing otherwise. Given
-# the worktree, it writes the section's lint command line to <worktree>.briefs/lint.cmd (lintstop.sh), else removes it,
-# and removes the findings an earlier run of the card's gate left in <worktree>.briefs/lint.found (lintfound).
+# the worktree, it writes to <worktree>.briefs/lint.cmd the one line the Stop hook (lintstop.sh) accepts: `bash
+# <CODE, its physical path>/conveyor.sh lint`, as the hook runs from the engine's code (CODE, cardsettings(),
+# lib/prompts.sh), else removes it; and removes the findings an earlier run of the card's gate left in
+# <worktree>.briefs/lint.found (lintfound). Bug: the line named HERE, so with a card's copy of the engine as CODE the
+# hook refused it and ran no lint. A card that takes new code (switchcode(), lib/card.sh) writes its line again, from
+# the CODE its new settings name.
 lintbrief() { # [<worktree>]
   local l c="bash $HERE/conveyor.sh lint" f=${1:+$1.briefs/lint.cmd}; [ -z "$f" ] || rm -f "$f" "${f%/*}/lint.found" || return 1
   lintrule || return 0; packget lint l || return 1; [ -n "$l" ] || return 0
-  [ -z "$f" ] || { mkdir -p "${f%/*}" && printf '%s\n' "$c" > "$f"; } || return 1
+  [ -z "$f" ] || { mkdir -p "${f%/*}" && lintcmdline > "$f"; } || return 1
   printf '# Lint\n%s\n' "The pack's lint commands, each on the files its pathspecs match. Before you finish, run \`$c\` in this worktree and fix each finding it lists on the lines your change made. Never change lint policy (the pack's \`lint\` field, a linter's config or a suppression) unless the issue asks for it."
   jq -r '.commands // [] | to_entries[] | "- lint command \(.key + 1): \(.value | if .size then "no file over \(.size.file) lines unless the exempt file `\(.size.exempt)` names it"
     else "`\(.run)`" end), on \(.value.files | map("`\(.)`") | join(", "))"' <<<"$l"
 }
+lintcmdline() { local s; s=$(cd "${CODE:-$HERE}" && pwd -P) && printf 'bash %s/conveyor.sh lint\n' "$s"; } # the one line of lint.cmd that the Stop hook of CODE accepts (lintbrief(), lintstop.sh)
 # The lint pass that stands (issue 1148: a card re-fitted onto main four times ran its lint each time, 2 to 3 minutes,
 # while main changed none of its files). <worktree>.linted holds the change the lint of either gate passed on (its
 # cardpatch()), the commit it ran from and the hash of the pack's lint field it ran (lintpassed()). True (lintstands())

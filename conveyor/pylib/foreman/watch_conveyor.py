@@ -601,7 +601,8 @@ def status(want):
     the picks, "picks held by the usage guard: <reading>% of <guard>%; picks resume when ..." (health's guard.said,
     lib/control.sh guardhold()); then, when the snapshot names the engine stopped and ps no longer shows it stopped,
     "the engine (pid <n>) runs" or "has ended"; then a card a line: issue, or a main-red fix card's name, step ("waits
-    for your decision" for step decision, a build session's question to the owner: lib/decision.sh), time in step,
+    for your decision" for step decision, a build session's question to the owner: lib/decision.sh; "answered, resumes"
+    when its belt row is answered, its answer given and not yet read, "answered 2m ago, resumes" with its answeredAt), time in step,
     title cut to 60 characters), the cards waiting on other issues, each queued review follow-up its parent issue's
     `Depends on:` lines hold (queue.cards fromParent: "waiting: <card> on #<n> (from #<parent>)", or "<card> on the
     Depends on: lines of #<parent>, which do not read"), each queued kind no lane takes (queue.unserved: "no lane takes

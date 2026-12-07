@@ -16,6 +16,7 @@ KINDAT = {"build": "build", "review": "review", "fix": "fix", "tests": "test", "
 # What a card does between a passed review and its Test or Land step (the comment above $ready in jq/track.jq).
 READY = ("fit", "lint", "wait")
 WAITFOR = {"turn": "the landing turn", "cap": "room under the card cap", "release": "the release"}
+CARDSWAIT = "cards"  # the name of a card's wait on another card at its claim (settle()'s waitlap, lib/claim.sh)
 
 
 def conflictwhy(ln):
@@ -611,13 +612,20 @@ def records(log, label, after, dec, last, why):
             continue
         # A row "between steps" holds only time outside every step. A fit or lint line's waits ended before its step's start
         # line, which holds none (settle(), lib/claim.sh; HOLDSWAITS, lib/waits.sh): a row before its own, its seconds
-        # the waits', ended at the line before. Every other line's waits are time in its own step (a test's wait for its
+        # the waits', ended at the line before. So does a wait on another card (CARDSWAIT) on any other line but a start
+        # line: settle() ends it before the fit begins, and a fitting session's fix line (written before its fit line) is
+        # the first line to hold it. Every other wait is time in its own line's step (a test's wait for its
         # slot after its start line, tests(), lib/testrun.sh; a review's judge, which has its own row): said on its row,
-        # with no seconds of their own.
+        # with no seconds of their own. A wait on a card ended before the fit's start line when one is among the start
+        # lines just before its line (a fitting session's: fit, then fix), so its row ends there, not at the fix's start.
         between = st in ("fit", "lint")
-        if between and ws:
-            out.append({"name": "between steps", "state": "done", "sec": sum(x["sec"] for x in ws),
-                        "at": alt(log[i - 1].get("time"), None) if i > 0 else None, "chip": ["waiting", "warn"], "waits": ws})
+        pre = ws if between else [] if st == "start" else [x for x in ws if x["name"] == CARDSWAIT]
+        ws = [] if between else [x for x in ws if x not in pre]
+        if pre:
+            b = next((j for j in range(i - 1, -1, -1) if log[j].get("step") != "start"), -1)
+            end = i - 1 if between else next((j for j in range(b + 1, i) if log[j].get("of") == "fit"), i - 1)
+            out.append({"name": "between steps", "state": "done", "sec": sum(x["sec"] for x in pre),
+                        "at": alt(log[end].get("time"), None) if end >= 0 else None, "chip": ["waiting", "warn"], "waits": pre})
         # A fit's seconds are its own (fitrec(), lib/claim.sh), but never past the line before it: a fitting session's fix
         # line comes first and holds the session's time (settle()). An older fit line with none, its time since the line before.
         fs = [x for x in (ln.get("sec"), ln.get("took")) if isnum(x)]

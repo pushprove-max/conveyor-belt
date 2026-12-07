@@ -51,9 +51,8 @@
     # finishes the plan (a kept slice is first made to wait on one filed in place of a withdrawn one it depends on,
     # splitfile()); a plan ended (splitend()) leaves no line, and each of its slices is withdrawn or its card blocked.
     # Bug: after `retry`, a kept slice whose dependency was closed as not planned started before that edit, as nothing
-    # held it.
-    | ([$cards[], $retried[] | select(.step == "split") | .card, (.split.resumed? // empty) | strings] | map({key: ., value: true}) | from_entries) as $recorded
-    | (reduce ($cards[], $retried[] | select(.step == "start" and .plan != null and (.card | type == "string")) | .card | select($recorded[.] | not)) as $c ({}; .[$c] = true)) as $unrecorded
+    # held it. (SPLITUNREC, lib/grow.sh, given with this program by upread(), lib/pick.sh.)
+    | ($cards + $retried | unrecorded) as $unrecorded
     # The issues each card's split keeps, by the card named in a slice's note: those its own split line and the split
     # lines of cards that finished or ended its plan (split.resumed) filed. A slice of a recorded split that it does not
     # keep (a split not filed, a plan ended, or a failed finish: splitfile() withdraws the kept slices filed before the

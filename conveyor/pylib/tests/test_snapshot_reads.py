@@ -420,6 +420,18 @@ class Pack(unittest.TestCase):
         self.assertEqual(facts.packcheck({"review": {"minReviews": 50, "maxReviews": 50}}, s), [])
         self.assertEqual(facts.packcheck({}, s), [])
 
+    def test_packcheck_shots_before(self):
+        # Bug it catches: review.screenshots {before: true} with no command passed the check, and the Before capture
+        # then ran nothing and said nothing. With a command, or before false, it passes.
+        s = {"type": "object", "properties": {"review": {"type": "object", "properties": {"screenshots": {
+            "type": ["string", "object"], "properties": {"dir": {"type": "string"}, "command": {"type": "string"},
+                                                       "before": {"type": "boolean"}}}}}}}
+        self.assertEqual(facts.packcheck({"review": {"screenshots": {"dir": "shots", "before": True}}}, s), [(
+            ".review.screenshots: before is true but no command is set: set command, which writes main's screenshots "
+            "into dir, or set before to false")])
+        self.assertEqual(facts.packcheck({"review": {"screenshots": {"dir": "shots", "before": True, "command": "x"}}}, s), [])
+        self.assertEqual(facts.packcheck({"review": {"screenshots": {"dir": "shots", "before": False}}}, s), [])
+
 
 class Report(unittest.TestCase):
     def test_reportguess(self):

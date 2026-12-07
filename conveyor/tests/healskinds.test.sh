@@ -76,7 +76,7 @@ t_kindsgate() {
   local f='[P1] a.txt:2 the poll waits one turn more. Proof: a.txt:2' e='[P1][E1] a.txt:2 the poll waits one turn more. Proof: a.txt:2' is
   local sec='[P1][security] a.txt:2 the token is logged. Proof: a.txt:2' new='[P1] a.txt:2 the badge shows one turn late. Proof: a.txt:2' g
   is=$(issue 8 2026-01-01 P1 area:engine)
-  judging "[$is]" on security; printf '%s\n' "$is" > "$T/$CASE/issue8"
+  judging "[$is]" on security; printf '%s\n' "$is" > "$T/$CASE/issue8"; jrecord 8 round1 # reviews 1 and 2 gave the one fix round (issue 3037)
   printf '%s\n' "$f" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' 'F1 ACCEPT: self-heals: the next turn picks it up. Cost to every card: none' > "$STUB/judge.1"
   printf '%s\n' 'F1 ACCEPT: harm: the record line is lost. Cost to every card: none' > "$STUB/judge.2"
@@ -111,33 +111,18 @@ t_kindsgate() {
   g=$(kgate 1 1); [ "$(cut -f1,2 <<< "$g")" = "$(printf 'last\trepeat')" ] && [ -n "$(cut -f5 <<< "$g")" ] || fail "a repeated in-scope harm P1 ($e) did not end the loop as a repeat (hard) to land: $g"
 }
 
-# Bug (issue 1576): the first review of a card that is no follow-up, whose one accepted finding inside the change the
-# judge sorts as <kind>, gives NO-GO and a fix round for it, though the finding harms nothing: it must give GO and put
-# the finding on its list (selfheals, in the state folder) with its kind. Docs drift is t_owndrift's.
-kinside() { # <kind> <the judge's reason>
-  local f='[P3] a.txt:2 the name tmp says nothing. Proof: a.txt:2' is l
-  is=$(issue 8 2026-01-01 P1 area:engine)
-  judging "[$is]"; l=$ST/selfheals.jsonl
-  printf '%s\n' "$f" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
-  printf '%s\n' "F1 ACCEPT: $1: $2. Cost to every card: none" > "$STUB/judge.1"
-  JUDGEISSUE=$is judgeone 8 "$STUB/review" fix
-  [ "$(jf 8 .verdict)" = GO ] && [ ! -e "$T/$CASE/cards/c8.fix" ] && grep -qxF "SELFHEALS: $f (judge: $1: $2)" <(jr 8) \
-    && [ "$(jq -cs 'map([.card, .finding, .effect, .from])' "$l" 2>&1)" = "$(jq -cn --arg f "$f" --arg k "$1" '[["c8", $f, $k, "review"]]')" ] \
-    || fail "the first review with one accepted finding '$f' the judge answered 'F1 ACCEPT: $1: $2' did not give GO with the finding on the self-heals list alone: $(jr 8) $(cat "$T/$CASE/cards/c8.fix" "$l" 2>&1)"
-}
-t_insideselfheals() { kinside self-heals 'the next turn picks it up'; }
-t_insidecleanup() { kinside cleanup 'the name changes nothing the code does'; }
-t_insideguarded() { kinside 'already guarded' 'the check at a.txt:1 stops the outcome'; }
+# A first review's inside finding of a kind kept off the belt (one fix round, issue 3037) is healsround.test.sh's.
 
 # Bug (issue 2010): docs drift on the lines a card changed was made harm: it took the card's fix rounds and, still
 # open at the last review, blocked the card. It must be docs drift as on any other line: a review whose only findings
 # are docs drift, on the card's own lines (F1 accepted, F2 ruled OUTSIDE as older than the card) or not (F3), gives GO
-# with no fix round, and each finding is an entry of the docs list of kind docs drift.
+# with no fix round, and each finding is an entry of the docs list of kind docs drift. The card had its one fix round
+# for such a finding at an earlier review (jrecord round1, issue 3037).
 t_owndrift() {
   local own='[P3] a.txt:2 the new release note claims the wrong format. Proof: a.txt:2' old='[P2] a.txt:2 the rewritten line keeps an old flag name. Proof: a.txt:2'
   local far='[P3] b.txt:1 the guide omits the docs list. Proof: b.txt:1' is
   is=$(issue 8 2026-01-01 P1 area:engine)
-  judging "[$is]"; printf '%s\n' "$is" > "$T/$CASE/issue8"
+  judging "[$is]"; printf '%s\n' "$is" > "$T/$CASE/issue8"; jrecord 8 round1
   printf '%s\n' "$own" "$old" "$far" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' 'F1 ACCEPT: docs drift: the line says more than the code does. Cost to every card: none' \
     'F2 OUTSIDE: docs drift: the flag name was wrong before this card' 'F3 OUTSIDE: docs drift: the guide was stale before this card' > "$STUB/judge.1"
@@ -151,11 +136,12 @@ t_owndrift() {
 
 # Card c8 whose last review (3, at the round limit) holds <finding>... and whose judge answers <the judge's lines>:
 # cardfix() runs as card() calls it, its block() real and its fix session stubbed to show it was not started. Sets KOWN
-# to "<after> <go> <res>", tab-separated (a card that goes on to land has go '').
+# to "<after> <go> <res>", tab-separated (a card that goes on to land has go ''). An earlier review gave the card its
+# one fix round for a finding of a kind kept off the belt (jrecord round1, issue 3037).
 kownlast() { # <the judge's lines> <finding>...
   local is
   is=$(issue 8 2026-01-01 P1 area:engine)
-  judging "[$is]"; printf '%s\n' "$is" > "$T/$CASE/issue8"
+  judging "[$is]"; printf '%s\n' "$is" > "$T/$CASE/issue8"; jrecord 8 round1
   printf '%s\n' "${@:2}" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' "$1" > "$STUB/judge.1"
   JUDGEISSUE=$is judgeone 8 "$STUB/review" fix
@@ -193,11 +179,12 @@ t_ownlastharm() {
 # cannot be written, beside a self-heals one, lets the review give GO, or leaves the self-heals one on its list while
 # the fix round fixes it too; a list entry that cannot be written fails the whole judge (healsput() handed jq its file
 # as an argument), so no finding is judged. Each gives NO-GO from a judged review, and both findings go to the fix round alone.
-# F2, as docs drift, is sent to the docs list (t_owndrift), and the list's failure is what is tested.
+# F2, as docs drift, is sent to the docs list (t_owndrift), and the list's failure is what is tested. Each is a later
+# review, after the card's first (jrecord round1, issue 3037), where such findings would go to their lists.
 kblock() { # <the judge's answer for F2> [docs: the docs list cannot be written]
   local slow='[P3] a.txt:2 the poll waits one turn more. Proof: a.txt:2' other='[P3] b.txt:1 the guide omits the docs list. Proof: a.txt:2' is
   is=$(issue 8 2026-01-01 P1 area:engine)
-  judging "[$is]"
+  judging "[$is]"; jrecord 8 round1
   [ -z "${2:-}" ] || mkdir -p "$ST/docsdrift.jsonl"
   printf '%s\n' "$slow" "$other" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' 'F1 ACCEPT: self-heals: the next turn picks it up. Cost to every card: none' "$1" > "$STUB/judge.1"

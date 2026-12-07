@@ -359,7 +359,8 @@ covwhy() { # <why file> <list file>
 # listreasons <worktree>: why each file of the list (fs, listcmd()'s) is on it, the list's reasons, {<file>: <reason>},
 # the first of these that holds: own, a test file of the change's own (own); spine, a file of test.cardSpine
 # (TEST_SPINE, spinelist()); rerun:<case>, the first case of it that
-# failed in the last run (RERUNWHY, testlist.sh failsleft()); link:<key>, the key of
+# failed in the last run, or rerun alone for a file that failed with no case named (RERUNWHY, testlist.sh failsleft());
+# link:<key>, the key of
 # .conveyor/test-links.json that links it, or one of its cases, to a file the change touches (linksto()), or main:<file>
 # to a file main changed (mainlinks(), MAINFROM); reader:<src>, its last pass read <src>, a file the change touches
 # (READADD, readersin()): the first file of the change that selects it as readersin() does (cachereaders()); also, the changed-tests

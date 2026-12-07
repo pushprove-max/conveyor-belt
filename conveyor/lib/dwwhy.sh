@@ -68,7 +68,8 @@ dwheld() { # <worktree> <held> <tree now> <issue json>
   return 0
 }
 # The rest of checked() (lib/donewhen.sh) after its Done-when check, which read <reply> on the tree there now: the docs
-# lines (docschecked()), then the project's checks (treecheck()), a failure going to one CHECKFIX session whose change has
+# lines (docschecked()), then the project's checks (treecheck()), a failure going to one CHECKFIX session (after the card
+# prompt and its shots line, mockupshots(), lib/mockup.sh, as cardtest() puts it, lib/cardland.sh) whose change has
 # the Done-when check run again with <reply> (dwagain()); a second failure blocks the card. Fails when the card blocked.
 checkedrest() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <reply>
   local out t r dwt
@@ -77,7 +78,7 @@ checkedrest() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> 
   [ $r != 2 ] || { block "$1" "$2" "$3" "the engine could not run the project's checks: $out"; return 1; }
   [ $r != 0 ] || { warmon "$1" "$2" "$3"; return 0; }
   began "$1" "$2" fix; dwt=$(treeof "$3") # the tree the last Done-when check read: the first one's, or a DOCSFIX's dwagain()
-  t=$CHECKFIX$'\n'$out; t=$(WARMRESUME=1 session "$3" "$5"$'\n\n'"$t" fix builder "$t" "$5") || { block "$1" "$2" "$3" "fix: $t"; return 1; }
+  t=$(mockupshots "$3"); t=${t:+$t$'\n\n'}$CHECKFIX$'\n'$out; t=$(WARMRESUME=1 session "$3" "$5"$'\n\n'"$t" fix builder "$t" "$5") || { block "$1" "$2" "$3" "fix: $t"; return 1; }
   dwagain "$1" "$2" "$3" "$4" "$dwt" "$6" "$t" "the project's checks failed (test.checkCommand)" || return 1
   ownerwait "$1" "$2" "$3" fix || return 1
   out=$(treecheck "$3"); r=$?

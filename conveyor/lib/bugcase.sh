@@ -10,14 +10,17 @@
 UNPASSED='the new tests that fail without the fix do not pass with it, so they do not prove it'
 
 # jq defs of a run's output, read as its lines $o: upto(f), the lines before the first that f holds for; bugsec($o; $f),
-# the lines of test file $f, from its `== <file>` line up to the next `== ` line or the runner's end line of it, or all
-# of $o when no line of it begins `== `; plugcases, of such lines, the cases the plugin test run (`claude plugin test`,
+# the lines of test file $f, from its `== <file>` line up to the next `== ` line or the runner's end line of another
+# file, or all of $o when no line of it begins `== `: its own end line (`-- FAIL <file>`, or `-- FAIL <file> 7s` as a
+# host's runner writes it) ends nothing, as a runner may print node's spec details of its failures after it;
+# plugcases, of such lines, the cases the plugin test run (`claude plugin test`,
 # .conveyor/test-changed.sh plugintest()) says passed and failed, as its `(pass) <name>` and `(fail) <name>` lines name
 # them as n, a time at the end (` [1.2ms]`) taken off, with the whole line as l.
 BUGSECJQ='def upto(f): (map(f) | index(true)) as $e | if $e == null then . else .[:$e] end;
   def bugsec($o; $f): if ($o | map(startswith("== ")) | any | not) then $o
     else [range($o | length) | select($o[.] == "== " + $f or ($o[.] | endswith("== " + $f)))
-      | . as $s | $o[$s + 1:] | upto(startswith("== ") or test("^-- (ok|FAIL|timeout|notrun) "))[]] end;
+      | . as $s | $o[$s + 1:] | upto(startswith("== ") or ((capture("^-- (ok|FAIL|timeout|notrun) (?<e>.*)").e // null) as $e
+        | $e != null and $e != $f and ($e | startswith($f + " ") | not)))[]] end;
   def plugcases: [.[] | . as $l | capture("^\\((?<r>pass|fail)\\) (?<n>.*\\S)") | .n |= sub(" \\[[0-9.]+ ?m?s\\]$"; "") | .l = $l];'
 # The jq def casetext($o; $c): of a run's output lines $o, the failure output of case $c ({file, case, line}: case ""
 # is the whole file, its lines bugsec(); line, the case's record line, " (at ...)" taken off), as bugcases() reads it

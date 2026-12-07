@@ -7,9 +7,12 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 # The stand-in issue of slice 1 of a split of #<parent>, a card with no GitHub issue, as splitcards() (lib/slices.sh)
-# writes it, to $STUB/slice.<parent>.json, and the split line of card c1 that split #<parent>, unless <nosplit>.
+# writes it, to $STUB/slice.<parent>.json, and, unless <nosplit>, the split line of card c1 that split #<parent> and
+# the entry in the cards record that makes card c2 (brief_parentbrief()'s) one of its parts.
 slice_parentbrief() { # <parent> [nosplit]
-  mkdir -p "$ST" && { [ -n "${2:-}" ] || jq -cn --argjson p "$1" '{card: "c1", issue: $p, step: "split", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: ""}' >> "$ST/cards.jsonl"; } \
+  local tc=$ST/testactions/cards.json
+  mkdir -p "$ST/testactions" && { [ -n "${2:-}" ] || { jq -cn --argjson p "$1" '{card: "c1", issue: $p, step: "split", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: ""}' >> "$ST/cards.jsonl" \
+    && { [ -s "$tc" ] || echo '{"cards": []}' > "$tc"; } && jq --argjson p "$1" '.cards += [{card: "c2", parent: $p, label: "Split part of #\($p)"}]' "$tc" > "$tc.new" && mv "$tc.new" "$tc"; }; } \
     || fail "the split line of #$1 could not be written"
   jq -cn --argjson p "$1" '{number: 0, title: "part of \($p)", labels: [], milestone: null,
     body: "Follow-up of #\($p): slice 1 of 2. Conveyor card c1 split #\($p) under the rule Split large issues.\n\n## Done when\n- the part of \($p) is built"}' \
@@ -64,6 +67,21 @@ t_parentarchived() {
   brief_parentbrief slice.5.json
   b=$(<"$T/$CASE/slice.5.json.brief")
   [[ $b == *'Owner ruling: keep X'* ]] || fail "a part whose parent's split line is in the ended list, with 1.2 MB of #5's records after it, did not get #5's text: $b"
+}
+# Bug it catches (review E1): slicepart() (lib/paths.sh) piped the records into a jq that stops at the match, so with
+# the split line of #5 that filed part #6 in the ended list and more of #5's records after it than a pipe holds, the
+# reader got SIGPIPE, and with pipefail #6, a GitHub issue the split filed, said #5 could not be read (and so lost the
+# lint gate's yes that #5's text gives, lintcalled(), lib/lint.sh, which reads #5 the same way).
+t_parentarchivedfiled() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.body = "Owner ruling: keep X"'))"
+  mkdir -p "$ST/archive" && jq -cn '{card: "c1", issue: 5, step: "split", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "", split: {verdict: "split", filed: [6]}}' > "$ST/archive/ended.jsonl" \
+    && jq -cn 'range(3000) | {card: "c9", issue: 5, step: "retried", time: "2026-11-02T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ("r" * 400)}' >> "$ST/cards.jsonl" \
+    && jq -cn '{number: 6, title: "part of 5", labels: [], milestone: null, body: "Follow-up of #5: slice 1 of 2. Conveyor card c1 split #5 under the rule Split large issues.\n\n## Done when\n- the part of 5 is built"}' > "$STUB/part6.json" \
+    || fail "the archived split line of #5, the later records of #5 or part #6 could not be written"
+  brief_parentbrief part6.json
+  local b; b=$(<"$T/$CASE/part6.json.brief")
+  [[ $b == *$'## The parent issue #5 (as it is now)\nIts rulings'*'Owner ruling: keep X'* ]] \
+    || fail "part #6, filed by a split of #5 in the ended list with 1.2 MB of #5's records after it, did not get #5's text: $b"
 }
 
 # Bug it catches (review of #2605): the part read its parent live from GitHub, so an edit made after the owner released
@@ -172,7 +190,7 @@ t_parentonce() {
   setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.body = "Owner ruling: keep X\nVisible change approved: the owner, 2026-01-02"'))"
   slice_parentbrief 5
   fx_in 'tcadd "" "part of 5" "$(jq -r .body "$STUB/slice.5.json")" "" "Split part of #5" "[]" 5 > /dev/null
-    jq ".cards[0].card = \"cX\"" "$TACARDS" > "$TACARDS.new" && mv "$TACARDS.new" "$TACARDS" || exit 3
+    jq ".cards[-1].card = \"cX\"" "$TACARDS" > "$TACARDS.new" && mv "$TACARDS.new" "$TACARDS" || exit 3
     rm -f "$ISSUES"; gh() { [ "$1 $2 $3" != "issue view 5" ] || echo read >> "$T/$CASE/reads"; command gh "$@"; }
     cardbuild() { printf "%s" "$sprompt" > "$T/$CASE/prompt"; printf "%s" "$inh" > "$T/$CASE/inh"; go=end; return 0; }
     card cX 0'

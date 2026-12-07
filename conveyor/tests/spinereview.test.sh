@@ -24,8 +24,9 @@ spineprompts() { # <name>
 # `# What the review will check` said different things; or the text dropped the real-caller bar on core paths, made a
 # core path depend on the issue naming it, listed a test-hygiene area glob as core, dropped the bug card's failing case
 # (for a heals batch card too), asked a failing case or a real-caller check of a change the bug-card check skips (test
-# files with pages no test reads, comments alone on a core path), or copied the whole text into the brief, where it
-# pushed out the review's findings. With the Spine unset or [], the
+# files with pages no test reads, comments alone on a core path), tied that exception to what the bug-card check finds
+# (it finds only JavaScript comments, so a shell comment cleanup lost it), or copied the whole text into the brief,
+# where it pushed out the review's findings. With the Spine unset or [], the
 # prompts changed at all, so projects without a Spine lost their behaviour-test review.
 t_spinereview() {
   local d f m s SPINEISSUE
@@ -67,7 +68,7 @@ t_spinereview() {
     'or a file under one (engine/core.sh), or a path that a glob of `areas` in `.conveyor/project.json` maps to an area rule file with a line that is exactly `Core: yes` in its first 10 lines (none), whether or not the issue names the path' \
     'A change to a core path needs an executable check that runs the changed code through its real caller, and one with none is a finding' \
     "that fails on main's code for the reason the issue names and passes with the fix; a bug card with none is a finding, a heals batch card too" \
-    'A change with no code a caller can run, as the bug-card check finds it (a change to test files alone, to test files and pages that no test reads, or to comments alone in product files), needs neither an executable check nor a failing case' \
+    'A change with no code a caller can run (a change to test files alone, to test files and pages that no test reads, or to comments alone in product files), needs neither an executable check nor a failing case' \
     'Only the follow-up of a finding marked `[cleanup]` needs no test that must fail'; do
     grep -qF -- "$m" <<<"$s" || fail "the Spine text lacks: $m"
   done

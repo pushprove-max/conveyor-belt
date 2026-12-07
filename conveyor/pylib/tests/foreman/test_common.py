@@ -110,11 +110,40 @@ class Records(Base):
         self.assertEqual(common.records(), [("alpha", common.CONVEYOR_MAIN)])
         self.assertEqual(common.mine(), [("alpha", common.CONVEYOR_MAIN)])
 
+    def test_records_empty_list(self):
+        # Bug caught: {"records": []} (the last project's record removed) taken as records not understood, so
+        # `foreman.sh off` (mine, via the claim) failed and left the waiter on, where projects() reads it as no projects.
+        self.host({"records": []})
+        self.assertEqual(common.records(), [])
+        self.assertEqual(common.mine(), [("alpha", common.CONVEYOR_MAIN)], "a checkout no record names is its own")
+
+    def test_records_no_host_file_space_in_path(self):
+        # Bug caught: with no host file, a checkout path with a space refused as if a host record named it, so
+        # `foreman.sh off` failed where projects() takes any path that starts with /.
+        common.CONVEYOR_MAIN = self.main("work projects/alpha")
+        self.assertEqual(common.records(), [("alpha", common.CONVEYOR_MAIN)])
+        self.assertEqual(common.mine(), [("alpha", common.CONVEYOR_MAIN)])
+
+    def test_records_folder_name_with_a_space(self):
+        # Bug caught: the record a checkout gets with no host file, or one with no records key, was named for its folder
+        # and refused for the space in `alpha project`, by records() and by its bash twin in lib.sh, so `foreman.sh off`
+        # failed and left the waiter on. A host record's name still has no space (test_records_not_understood).
+        common.CONVEYOR_MAIN = self.main("alpha project")
+        self.assertEqual(common.records(), [("alpha project", common.CONVEYOR_MAIN)], "no host file")
+        self.host({})
+        self.assertEqual(common.records(), [("alpha project", common.CONVEYOR_MAIN)], "a host file with no records key")
+        os.makedirs(self.t + "/cfg/conveyor")
+        shutil.copy(common.HOSTF, self.t + "/cfg/conveyor/host.json")
+        lib = os.path.join(os.path.dirname(os.path.dirname(common.__file__)), "..", "foreman", "lib.sh")
+        run = subprocess.run(["bash", "-c", '. "$1" && records', "_", lib], capture_output=True, text=True, timeout=60, check=False,
+                             env={**os.environ, "XDG_CONFIG_HOME": self.t + "/cfg", "CONVEYOR_MAIN": common.CONVEYOR_MAIN})
+        self.assertEqual((run.stdout, run.stderr), (f"alpha project\t{common.CONVEYOR_MAIN}\n", ""), "lib.sh records")
+
     def test_records_not_understood(self):
         # Bug caught: a host file that does not read, or a record of a bad shape, taken as no record (a Foreman of
         # nothing) where lib.sh says the records are not understood.
         for h in ("{broken", {"records": [{"repo": "a b", "main": "/a"}]}, {"records": [{"repo": "a", "main": "/a"}] * 2},
-                  {"records": []}, {"records": [{"repo": "a", "main": "rel"}]}):
+                  {"records": [{"repo": "a", "main": "/a b"}]}, {"records": [{"repo": "a", "main": "rel"}]}):
             with self.subTest(host=h):
                 self.host(h)
                 err = io.StringIO()

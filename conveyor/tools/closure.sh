@@ -21,8 +21,15 @@
 # closure.sh --unreached [<checkout>] prints, in place of the set, each tracked file of the engine and the Board
 # (conveyor/, .claude/dashboard/, .claude/scripts/dashboard*; not a test file, *.test.*, nor what stays in the host
 # project) that the set misses and the left-out list below does not name.
+# closure.sh --from <file> [--from <file> ...] [<checkout>] starts the walk at the files named, in place of the entry
+# points below, and prints the set they reach.
 set -euo pipefail
 UNREACHED=''; [ "${1:-}" != --unreached ] || { UNREACHED=1; shift; }
+FROM=()
+while [ "${1:-}" = --from ]; do
+  [ -n "${2:-}" ] || { echo "closure: --from needs a file" >&2; exit 2; }
+  FROM+=("$2"); shift 2
+done
 ROOT=$(cd "${1:-$(dirname "$0")/../..}" && pwd -P)
 
 # The entry points: the engine, the Board (its scripts and its page), the release-1 card hooks and every test file of
@@ -52,6 +59,7 @@ for h in "${HOOKS[@]}"; do ENTRY+=(".claude/hooks/$h.sh"); done
 # A missing hooks.json is named by the check of the set below; a hook it runs that is missing, by the walk (PLUGIN).
 [ ! -f "$ROOT/hooks/hooks.json" ] || HOOKS+=($(jq -r '.hooks[][].hooks[].command' "$ROOT/hooks/hooks.json" | sed -n 's|.*/shim\.sh \.claude/hooks/\([^ /]*\)\.sh.*|\1|p'))
 for h in "${HOOKS[@]}"; do ENTRY+=(".claude/hooks/__tests__/$h.*" ".claude/hooks/__tests__/$h-*"); done
+[ ${#FROM[@]} = 0 ] || ENTRY=("${FROM[@]}")
 
 # What section 11 keeps in the host project that a release-1 file names (a hook reads the project's rules, the engine the
 # project's pack folder, .conveyor/, a test the project's startup text). The tests read a pack of their own, conveyor/lib/test-pack.json, so

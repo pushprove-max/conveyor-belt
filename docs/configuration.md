@@ -30,7 +30,7 @@ Some pack settings that this site names:
 - `review.screenshots`: the folder where your project's own run writes screenshots. The Board shows them beside the
   approval of a visible change ([Board](board.md#needs-you)). Conveyor does not take screenshots of the change. To
   get Before screenshots too, set an object in place of the folder: `{"dir": "shots", "command": "npm run shots",
-  "before": true}`. When a card stops for your yes, Conveyor runs `command` in a temporary checkout of the card's
+  "before": true}`. The pack check refuses `before` true with no `command`. When a card stops for your yes, Conveyor runs `command` in a temporary checkout of the card's
   base commit, after it links the dependencies. It reads `command` from the pack on main, never from the card's
   change. Each image that `command` writes at the path of a kept screenshot becomes that screenshot's Before image,
   as `beforeFile` in the card's `shots.json`, with the base commit as `baseCommit`. The time limit is
@@ -907,7 +907,8 @@ the number. It is a whole number from 0 to 100. At first it is 3, and `0` turns 
 `conveyor.sh control rules blockrun=<0-100>` sets it.
 
 A card shut by you does not count, and a card that waits for your yes to a visible change or to a lint policy change
-does not count. A split part that waits on a shut part does not count. A card that lands sets the count back to zero. A blocked card that you give back with
+does not count. A split part that waits on a shut part does not count. A card that is blocked because its process
+stopped when the machine or the loop stopped does not count. A card that lands sets the count back to zero. A blocked card that you give back with
 `conveyor.sh retry` leaves the count.
 
 While the pause stands, cards already in flight go on. The loop log says
@@ -971,7 +972,12 @@ them; otherwise it has `unread`, with the reason. The Board counts a priced call
   issue becomes their umbrella: Conveyor holds it and does not build it. The slices become its GitHub sub-issues, and
   Conveyor adds a comment that names the slice for each Done-when item. Held on the Board names its slices. Conveyor
   closes the issue when each of its slices is closed or landed ([Issues](commands.md#issues)). An issue split before its slices
-  were sub-issues closes when the last slice lands, or closes because main already does what it asks. Conveyor files
+  were sub-issues closes when the last slice lands, or closes because main already does what it asks. A slice that
+  landed with Done-when items not met (`Refs #N`) is not done until a later card of it lands with all of them met,
+  or until you close its issue.
+  If the issue gets a `Depends on:` line while its slices are filed, Conveyor gives the card back to the queue and
+  does not record the split. The slices it filed, issues or cards with no GitHub issue, wait until the next card of the issue, which the loop picks when
+  the issue no longer waits, records the split. When the judge was asked, its usage is on a `judge` line of the card. Conveyor files
   no slice, and builds the issue whole, when a slice that an earlier card filed for the issue's grown change is still
   open ([A change that grows while it is built](#a-change-that-grows-while-it-is-built)), or when it cannot read the
   open follow-ups of the issue. The `split` line tells why. If a card stops after it records the split and before it
@@ -1634,6 +1640,18 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
 - Merge PR: `button`, `release` or `idle` (`conveyor.sh control pr-merge button|release|idle`, or Merge PR on the
   Rules tab; [Merge PR](#merge-pr)),
 - the test run before a push (`conveyor.sh control push-check on|off`), when you set it over the pack's `push.check`,
+- `fixSession`: where a review fix or a test fix runs. With `resume`, the default, the fix resumes the card's build
+  session while its prompt cache is warm. With `fresh`, each such fix starts a new session with the same prompt, as
+  it does when no session can be resumed. The fixes of the checks that run before a card lands (docs, lint, project
+  checks and the others) and the Mutation checks resume the build session with either value. With `fresh`, the one
+  fix round of a review's `harm` P2 findings does not run, as when the session goes cold: Conveyor files those
+  findings ([Cards](cards.md)).
+  `conveyor.sh control fix-session resume|fresh` sets it, as does Fix session on the Rules tab. Each fix line in the
+  card records shows the value it ran with as `fixSession`: `resume`, `fresh`, or `lost` when no session was there to
+  resume. `conveyor.sh perf --range <range> --json` compares the values ([Commands](commands.md)),
+- `buildPrompt`: how a Claude Code build session starts, `full` (all card rules and tools) or `lean` (the short rules
+  and the file and shell tools only). A record without it reads as `full`. `conveyor.sh control build-prompt full|lean`
+  sets it, as does Build prompt on the Rules tab ([The lean build start](cards.md#the-lean-build-start)),
 - `rules.flakyheld`: whether a flaky-test issue that Conveyor files or opens again for test files that failed in a
   push's pre-push hook is held. It is off at first, so the loop can pick that issue. A flaky-test issue that Conveyor
   files for a case that failed in runs from many sources is not held by this rule, but while new issues start held
@@ -1896,7 +1914,7 @@ in the pack's `owners` list. An approval line starts with `Benefit approved:` an
 most 500 characters. For example: `Benefit approved: 2026-12-02, approve and build`. An approval line in a code fence
 does not count, so you can show the form in a fence and the issue stays held. Conveyor does not read code fences in
 text that has a line that starts an HTML block or comment (such as `<!--`, `<details>`, or a tag alone on its
-line), or a carriage return (CR) not in a CRLF line end. So an approval line in such a comment or text
+line), a code fence in a quote (a `>` line that opens a fence), or a carriage return (CR) not in a CRLF line end. So an approval line in such a comment or text
 does not count, and a claim in such an issue holds it, also in a code fence. The loop's log names the line. Use the
 label for a yes there. One of these releases the issue:
 
@@ -1937,7 +1955,8 @@ before a push, the combined test run, the builder, reviewer, judge and Tests sea
 priorities and follow-ups, where new issues start, the dependency guard, Split large issues, Pick settings, the dollar
 limits, Self-heals expiry, push, Land as, Merge PR, lint, visible changes and the five rules of Cards with no GitHub
 issue. It can also set the lanes (`lanes`) and whether they lend themselves (`laneLend`), the Card account and the
-Review account (`account`, `reviewAccount`), the fix and test fix seats (`fix`, `testFix`), where a collaborator's new
+Review account (`account`, `reviewAccount`), the fix and test fix seats (`fix`, `testFix`), Fix session
+(`fixSession`), where a collaborator's new
 issues start (`startCollaborator`), Release suite runs on (`suiteMachine`), and the rules `blockrun`, `dayusd`,
 `docsweeps`, `harmbatch`, `flakyheld`, `followupdepth`, `mutwhen`, `mutmin`, `never` (Never build), `serena`,
 `reviewsmax`, `reviewsmin` and `minorstop`. A preset saved from a project holds each of these at the project's value.
@@ -2007,6 +2026,8 @@ order, and each next card builds on the last.
 At each push, Conveyor writes the pull request's body again. It lists every card in it, in the order they landed: the
 `Closes #N` line (`Refs #N` for a card that landed with Done-when items not met), the title, the card id, its
 Done-when check (how many items are met, and each `D<n>` line of the reply, met or not met), its fix rounds and the tests it ran (each file, with the cases it ran of a file it ran in part).
+In the title and the `D<n>` lines, an issue after a closing word shows without its `#`: `Fixes #7` shows as
+`Fixes issue 7`. The merge then closes only the issues of the `Closes #N` lines.
 When the repository is public on GitHub, a line of a card's report that the privacy check flags is left out of the
 pull request's body: it shows `(left out: the privacy check flags this line)`, and a title that the check flags shows
 `(no title)`. The card records keep the whole line, and the push does not stop.
@@ -2223,7 +2244,8 @@ block does not count as the section. But if its `# Done when` or `## Done when` 
 still counts as a second heading. A fenced code block in the section with a bullet at the indent of the section's own
 bullets, or with a `#` or `##` line before one of them, also makes Conveyor refuse the body. Conveyor also refuses a
 body whose code fences it cannot read, and names the line: a carriage return (CR) not in a CRLF line end, or a line
-that starts an HTML block or comment (such as `<!--`, `<details>`, or a tag alone on its line).
+that starts an HTML block or comment (such as `<!--`, `<details>`, or a tag alone on its line), or a code fence in a
+quote (a `>` line that opens a fence).
 
 The terms file is optional. It holds words that must never reach GitHub, such as people's names, private host names
 and client names, one a line. To use one, name it in the host file as `"terms": "<file>"`. With no terms file, the

@@ -24,6 +24,7 @@ FILED = re.compile(r"[,;]?\s*filed as #([1-9][0-9]*)(?:[^0-9]|$)", re.IGNORECASE
 CARDFIELD = re.compile(r"\s*card\s+(-|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*[A-Za-z0-9])\s*", re.IGNORECASE)
 CARDID = re.compile(r"(?:^|[^/])\b(c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*[A-Za-z0-9])")
 EVIDENCE = re.compile(r"""(?:~|\.{1,2})?/[^\s,;()'"`]+|[A-Za-z0-9._-]+/[^\s,;()'"`]+""")
+EVIDFIELD = re.compile(r"(?:^|[,;])\s*evidence\s+([^\s,;]+)\s*(?:[,;]|$)", re.IGNORECASE)  # the line's evidence field
 NOTE_HEAD = "# Plugin problems the Foreman noted (for the conveyor-belt repo)\n\n"
 ASCIILOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")  # awk's tolower in the C locale
 
@@ -138,21 +139,48 @@ def command_of(text):
     return s[:1].translate(ASCIILOWER) + s[1:]
 
 
-def moved_command(text, what):
-    """True when the note TEXT is the filed line WHAT as the hook before #2693 saved it with a [likely] first clause: that
-    clause moved behind the clauses after it ("it should pass, cause not checked: setup fails" for "setup fails
-    [likely], it should pass"). Its cause part starts with the filed command, and each clause before that part (what
-    the command did) is one of the filed line's other clauses outside its own cause part, but for the last one (what
-    was expected) when there are two or more: it may be in other words ("it should finish"). A note of another problem
-    whose unchecked cause only names that command ("git push fails, cause not checked: setup fails") stays, and so
-    does one whose first clause the filed line names only in its unchecked cause, or one that saw something the filed
-    line does not say ("exits with status 2" when the filed line says "exits with status 1")."""
-    def cause_at(cs):
-        return next((i for i, c in enumerate(cs) if c.lower().startswith("cause not checked:")), len(cs))
-    note, line = (x.replace("; ", ", ").split(", ") for x in (text, what))
-    k, own = cause_at(note), {c.strip() for c in line[1:cause_at(line)]}
-    return 0 < k < len(note) and command_of(note[k]) == command_of(what) \
-        and all(c.strip() in own for c in note[:max(k - 1, 1)])
+def same_problem(text, what):
+    """True when the note TEXT is the problem of the filed line WHAT: it names the filed command, and says nothing the
+    filed line does not say in the same words.
+
+    The command is the note's first clause, or, in a note the hook before #2693 saved with a [likely] first clause, the
+    start of its "cause not checked:" part: that clause moved behind the clauses after it ("it should pass, cause not
+    checked: setup fails" for "setup fails [likely], it should pass"). Each of the note's clauses before its cause part
+    (but its first when that is the command) must be one of the filed line's clauses outside its own cause part. No
+    clause is taken as the expected result in other words: neither its place (a tagged expected result moves into the
+    cause part, plug_cause, so the last clause before it may be what the command did) nor its words say so. So a note
+    that saw another status ("setup fails, prints an error, exits with status 2, cause not checked: make all runs
+    twice, it should pass") stays for a filed line that says "exits with status 1", however many times that line is
+    read. The command of both is the text before the first comma (clauses_of). A note of another problem whose
+    unchecked cause only names that command ("git push fails, cause not checked: setup fails") stays, and so does one whose first clause the
+    filed line names only in its unchecked cause. A note or a filed line with no cause part behind its first clause,
+    whose first clause is the command, is the same problem whatever its other words: a note starts with its line's
+    command (plug_cause)."""
+    note, line = clauses_of(text), clauses_of(what)
+    k, m, w = cause_at(note), cause_at(line), command_of(line[0])
+    if command_of(note[0]) == w:
+        start = 1
+        if not (0 < k < len(note) and 0 < m < len(line)):
+            return True
+    elif 0 < k < len(note) and command_of(note[k]) == w:
+        start = 0
+    else:
+        return False
+    own = {command_of(c) for c in line[1:m]}
+    return all(command_of(c) in own for c in note[start:k])
+
+
+def clauses_of(text):
+    """The clauses of a note or a filed line: its command (the text before the first comma, as command_of reads it),
+    then the rest split at ", " and "; ", as plug_cause splits it."""
+    head, _, rest = text.partition(",")
+    rest = rest.strip()
+    return [head] + (rest.replace("; ", ", ").split(", ") if rest else [])
+
+
+def cause_at(cs):
+    """The index of the "cause not checked:" clause in the clauses CS, len(CS) with none."""
+    return next((i for i, c in enumerate(cs) if c.lower().startswith("cause not checked:")), len(cs))
 
 
 def unnote(notes, card, what):
@@ -160,10 +188,9 @@ def unnote(notes, card, what):
     filed line, WHAT (its text without [likely] and the "filed as" end): that line says the problem is filed. A note
     that already names its issue ("filed as #<n>", saved by the hook before filed lines were left out) goes too, so
     /units does not count it. A note for another card, or another command on the same card, may be a different problem
-    and stays; so does the header. None when no note is removed. A note starts with its line's command (plug_cause),
-    so the rest of the filed line's words may differ; an older note that has it behind its first clause goes too
-    (moved_command)."""
-    lines, kept, w = notes.split("\n"), [], command_of(what)
+    and stays; so does one that saw something the filed line does not say, and the header (same_problem). None when no
+    note is removed."""
+    lines, kept = notes.split("\n"), []
     for x in lines:
         i = x.find(" · card ")
         if x.startswith("- ") and i >= 0:
@@ -171,7 +198,7 @@ def unnote(notes, card, what):
             j = r.find(" · ")
             t = r[j + len(" · "):] if j >= 0 else ""
             e = t.rfind(" · evidence: ")
-            if j >= 0 and e >= 0 and r[:j] == card and (command_of(t[:e]) == w or moved_command(t[:e], what)):
+            if j >= 0 and e >= 0 and r[:j] == card and same_problem(t[:e], what):
                 continue
         kept.append(x)
     return None if len(kept) == len(lines) else "\n".join(kept)
@@ -228,11 +255,15 @@ class Notes:
             pass
 
     def put(self, seen, base):
-        """Notes the line once: a reply that says it again (after a refusal) adds no second note."""
+        """Notes the line once: a reply that says it again (after a refusal) adds no second note. Its evidence is the
+        path its own evidence field names; with none ("evidence -"), the first path after the line's first clause (its
+        command: a path there is the program it ran, not what the Foreman read), else the command's own."""
         old = common._read(self.path, whole=True)
         if f" · {seen} · evidence: " in old:
             return
-        m = EVIDENCE.search(base)
+        m = EVIDFIELD.search(base)
+        m = m and EVIDENCE.fullmatch(m.group(1)) or EVIDENCE.search((re.split(r"[,;] ", base, maxsplit=1) + [""])[1]) \
+            or EVIDENCE.search(base)
         ev = (m.group(0) if m else "").removesuffix(".")
         try:
             os.makedirs(common.FD, exist_ok=True)

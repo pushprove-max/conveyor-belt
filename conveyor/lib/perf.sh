@@ -412,26 +412,93 @@ perf_series() { # <since> <now> <step> <streams> < card records
       | select(.ai != {} or .pipeline != {})]}'
 }
 
+# The fix rounds by session, of the card records on stdin from <since> (a UTC time, as the records write it) on: each
+# review fix and test fix line (step fix) that names the session it ran in, fixSession (session1(), lib/session.sh:
+# resume, fresh, or lost when a resume was wanted and no session was found), as one JSON object {<that value>: {rounds,
+# usdP50, aiSecP50}}: the count of rounds, the median dollars of the priced ones at list price (the Board's pricer,
+# dashboard_limit.py cards, with the pack's prices, as stepswork() of lib/records.sh prices a step; null when none is
+# priced) and the median seconds with the model (a Claude line's apiSec, else its seconds, as perf_pipe's aiWait).
+# Prints nothing when the range has no such line.
+perf_fixrounds() { # <since> < card records
+  local l p
+  l=$(jq -cRn --arg since "$1" '[inputs | fromjson? | objects | select(.step == "fix" and (.time | type) == "string" and .time >= $since
+    and (.fixSession | IN("resume", "fresh", "lost")))]') || return 1
+  [ "$l" != '[]' ] || return 0
+  p=$(perf_priced "$l")
+  jq -c "$PERF_DEFS$PERF_STEPDEFS"'
+    group_by(.fixSession) | map({key: .[0].fixSession, value: {rounds: length, usdP50: usdmed, aiSecP50: aisecmed}}) | from_entries' <<<"$p"
+}
+# The JSON array of step lines <lines>, each with usd, its price at list price (the Board's pricer, dashboard_limit.py
+# cards, with the pack's prices, as stepswork() of lib/records.sh prices a step), or <lines> as they are when the
+# pricer fails, each then unpriced.
+perf_priced() { # <lines>
+  local pp p
+  packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
+  p=$(jq -c --argjson p "$pp" '{cards: map({steps: [.]}), prices: $p}' <<<"$1" | python3 "$CODE/../.claude/scripts/dashboard_limit.py" cards 2>/dev/null \
+    | jq -ce '[.cards[] | .steps[0] + {usd}] | select(length > 0)' 2>/dev/null) || p=$1
+  printf '%s\n' "$p"
+}
+# The jq defs of a group of priced step lines (perf_priced) that perf_fixrounds and perf_buildprompts share: usdmed,
+# the median dollars of the priced ones (null when none is priced), and aisecmed, the median seconds with the model (a
+# Claude line's apiSec, else its seconds, as perf_pipe's aiWait).
+PERF_STEPDEFS='
+  def aisec: ((.stats | objects | .apiSec | numbers) // null) as $a | if perfcli == "claude" and $a != null then $a else (.sec | numbers) // null end;
+  def usdmed: [.[].usd | numbers] | med | if . == null then null else . * 100 | round / 100 end;
+  def aisecmed: [.[] | aisec | numbers] | med | if . == null then null else r1 end;'
+# The builds by prompt, of the card records on stdin: each build line from <since> (a UTC time) on that names the rule
+# Build prompt it started with, buildPrompt (session1() and stopped(), lib/session.sh: full or lean), as one JSON object {<that
+# value>: {builds, usdP50, aiSecP50, turnsP50, firstNoGo, lintFix}}: the count of build lines, their median dollars and
+# seconds with the model (as perf_fixrounds'), their median turns (stats.turns), and of the cards of those lines the
+# share whose first review after that card's first such build is NO-GO (of the cards with such a review; null with
+# none) and the share with a lint fix round (a fix line of the card whose reason the lint gate names, `lint: `; lintgate(),
+# lib/lint.sh), each from 0 to 1. A value with no build line is left out; prints nothing when none is left.
+perf_buildprompts() { # <since> < card records
+  local r l k
+  # One read of the records (no argument holds them all: Linux's limit of one argument is 128 KiB): the build lines in
+  # range, then {<value>: {<card>: {nogo, lint}}}, the first review after the card's first build of that value and
+  # whether a lint fix round ran.
+  r=$(jq -cRn --arg since "$1" '[inputs | fromjson? | objects | select((.time | type) == "string" and (.card | type) == "string")]
+    | [.[] | select(.step == "build" and .time >= $since and (.buildPrompt | IN("full", "lean")))] as $l
+    | ([$l[] | {key: (.buildPrompt + " " + .card), value: .time}] | group_by(.key) | map({key: .[0].key, value: (map(.value) | min)}) | from_entries) as $first
+    | (map(select(.step | IN("review", "fix")))) as $rf
+    | $l, ($first | to_entries | map((.key | split(" ")) as [$b, $c] | .value as $t
+        | {b: $b, c: $c, v: {nogo: ([$rf[] | select(.card == $c and .step == "review" and .time >= $t)] | sort_by(.time) | first | if . == null then null else .result == "NO-GO" end),
+          lint: any($rf[]; .card == $c and .step == "fix" and (.reason | type == "string" and startswith("lint: ")))}})
+        | group_by(.b) | map({key: .[0].b, value: (map({key: .c, value: .v}) | from_entries)}) | from_entries)') || return 1
+  { read -r l; read -r k; } <<<"$r"
+  [ "$l" != '[]' ] || return 0
+  jq -c --argjson k "$k" "$PERF_DEFS$PERF_STEPDEFS"'
+    group_by(.buildPrompt) | map(. as $g | [$k[$g[0].buildPrompt][]] as $cs
+      | {key: $g[0].buildPrompt, value: {builds: ($g | length), usdP50: ($g | usdmed), aiSecP50: ($g | aisecmed),
+          turnsP50: ([$g[] | .stats | objects | .turns | numbers] | med),
+          firstNoGo: ([$cs[] | select(.nogo != null)] | share(.nogo)), lintFix: ($cs | share(.lint))}})
+    | from_entries' <<<"$(perf_priced "$l")"
+}
 # conveyor.sh perf --range <range> --json: perf_json's object, with range, since (the UTC time the range starts at),
-# ai (perf_ai), pipeline (perf_pipe), trend (perf_trend of the ring <ring>) and series (perf_series, in the trend's
-# steps), each of the time from since to now. The
-# card records are recs()', the sample the loop's newest (stdb ask samples) when it is of the range, and the test slots
+# ai (perf_ai), pipeline (perf_pipe), trend (perf_trend of the ring <ring>), series (perf_series, in the trend's
+# steps), fixRoundsBySession (perf_fixrounds, left out when the range has no fix round that names its session) and
+# buildsByPrompt (perf_buildprompts, left out when the range has no build that names its Build prompt), each of the
+# time from since to now. The
+# card records are recs()' (buildsByPrompt's also the retried lines, olds(): a stopped build's lines are moved there,
+# turnended(), lib/run.sh), the sample the loop's newest (stdb ask samples) when it is of the range, and the test slots
 # the pool's (slot_pool and slot_used, lib/slots.sh), null when it cannot be read.
 perf_rangejson() { # <range> <ring>
-  local rs now since iso h d smp slots hook ai pipe tr ser
+  local rs now since iso h d smp slots hook ai pipe tr ser fx bp
   rs=$(perf_range "$1") || return 2
   now=$EPOCHSECONDS; since=$((now - ${rs% *})); iso=$(jq -rn --argjson s "$since" '$s | todate') || return 1
   h=$(perf_json) && d=$(mktemp -d) || return 1
   recs > "$d/recs" || { rm -rf "$d"; echo "conveyor: perf: the card records could not be read" >&2; return 1; }
+  olds > "$d/olds" || { rm -rf "$d"; echo "conveyor: perf: the retried lines could not be read" >&2; return 1; }
   perf_streams "$since" > "$d/streams"
   smp=$(stdb ask samples 2>/dev/null | tail -n 1 | jq -c --arg s "$iso" 'select((.time | type) == "string" and .time >= $s)' 2>/dev/null)
   slots=$(slot_pool > /dev/null 2>&1 && printf '{"active":%d,"max":%d}' "$(slot_used)" "$SLOT_N") || slots=null
   hook=$(perf_hookms "$since" "$now") && ai=$(perf_ai "$iso" "$d/streams" < "$d/recs") \
     && pipe=$(perf_pipe "$iso" "${smp:-null}" "$slots" "${hook:-null}" < "$d/recs") && tr=$(perf_trend "$2" "$since" "$now" "${rs#* }") \
-    && ser=$(perf_series "$since" "$now" "${rs#* }" "$d/streams" < "$d/recs") \
-    || { rm -rf "$d"; echo "conveyor: perf: the readings of the range $1 could not be made" >&2; return 1; }
+    && ser=$(perf_series "$since" "$now" "${rs#* }" "$d/streams" < "$d/recs") && fx=$(perf_fixrounds "$iso" < "$d/recs") \
+    && bp=$({ cat -- "$d/olds"; echo; cat -- "$d/recs"; } | perf_buildprompts "$iso") || { rm -rf "$d"; echo "conveyor: perf: the readings of the range $1 could not be made" >&2; return 1; }
   rm -rf "$d"
   # perf_json's object (its top can be over Linux's 128 KiB limit of one argument) goes to jq on stdin.
-  jq -c --arg r "$1" --arg s "$iso" --argjson ai "$ai" --argjson p "$pipe" --argjson t "$tr" --argjson se "$ser" \
-    '. + {range: $r, since: $s, ai: $ai, pipeline: $p, trend: $t, series: $se}' <<<"$h"
+  jq -c --arg r "$1" --arg s "$iso" --argjson ai "$ai" --argjson p "$pipe" --argjson t "$tr" --argjson se "$ser" --argjson fx "${fx:-null}" --argjson bp "${bp:-null}" \
+    '. + {range: $r, since: $s, ai: $ai, pipeline: $p, trend: $t, series: $se} + (if $fx == null then {} else {fixRoundsBySession: $fx} end)
+      + (if $bp == null then {} else {buildsByPrompt: $bp} end)' <<<"$h"
 }

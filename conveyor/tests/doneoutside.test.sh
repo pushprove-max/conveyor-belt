@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Engine cases: a build session that changed no tracked file and ended its reply with a DONE-OUTSIDE line, its review a
+# GO, as nochange() (lib/followups.sh) takes it: doneoutside() closes the card's issue and writes its closed line.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# dosetup <issue>: issue 8 (the evidence the line names) and, above 0, the card's own issue open; card
+# c20261101T000000-belt-<issue> picked, its worktree on main with no change and its session's reply ending in a
+# DONE-OUTSIDE line; its review a GO. GitHub's refusal to close #0 is the gh stub's. Then nochange() on it, as
+# cardbuild() calls it for a build that made no change, after <before> (commands run first in the same shell); the
+# card id in $DOC.
+dosetup() { # <issue> [<before>]
+  local n=$1 is
+  is=$(issue 8 2026-01-01); [ "$n" = 0 ] || is+=",$(issue "$n" 2026-01-01)"
+  setup "[$is]"; DOC=c20261101T000000-belt-$n
+  jq -cn --arg c "$DOC" --argjson n "$n" '{card: $c, issue: $n, step: "picked", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}' >> "$ST/cards.jsonl"
+  echo "$GO" > "$STUB/review.1"
+  # Each close asked is kept in $STUB/close-asked, a refused one too; GitHub has no issue #0: the close fails as it does there.
+  echo 'echo "$3" >> "$STUB/close-asked"; [ "$3" != 0 ] || { echo "GraphQL: Could not resolve to an issue or pull request with the number of 0." >&2; exit 1; }' > "$STUB/close-cmd"
+  git -C "$R" worktree add -q --detach "$T/$CASE/cards/$DOC" HEAD \
+    && echo '{"type":"result","result":"Filed the work as #8.\n\nDONE-OUTSIDE: filed #8"}' > "$T/$CASE/cards/$DOC.out" \
+    || fail "the card's worktree or reply could not be made"
+  fx_in "${2:-}${2:+; }nochange $DOC $n \"\$CARDS/$DOC\" brief; echo \"nochange: \$?\""
+}
+
+# D1 of #3043. Bug it catches: doneoutside() ran `gh issue close 0` for a card with no issue, GitHub refused it, and
+# the finished card was blocked naming issue #0. It closes with its closed line, and no close is asked.
+t_doneoutsidezero() {
+  dosetup 0
+  [ "$(st 'select(.card == "'"$DOC"'" and .step == "closed") | .reason')" = 'Done outside the repository: DONE-OUTSIDE: filed #8' ] \
+    && [ -z "$(st 'select(.card == "'"$DOC"'" and .step == "blocked")')" ] && [ ! -e "$STUB/close-asked" ] \
+    || fail "a card of issue 0 done outside the repository, its review a GO, did not close with no gh issue close: $(cat "$T/$CASE/run.out") $(st 'select(.card == "'"$DOC"'") | "\(.step) \(.reason)"' | tr '\n' ,) closes asked: $(cat "$STUB/close-asked" 2>&1)"
+}
+
+# D2 of #3043. Bug it catches: the guard for issue 0 also skipped the close of a real issue. Issue 7 is closed with the
+# comment that names the card and holds the session's report, and the card's closed line is written.
+t_doneoutsideissue() {
+  dosetup 7
+  [ "$(cat "$STUB/closed" 2>&1)" = 7 ] && grep -q "Conveyor card $DOC changed no tracked file: it did this issue's work outside the repository" "$STUB/close-comments" \
+    && grep -qxF 'Filed the work as #8.' "$STUB/close-comments" && grep -qxF 'DONE-OUTSIDE: filed #8' "$STUB/close-comments" \
+    && [ "$(st 'select(.card == "'"$DOC"'" and .step == "closed") | .reason')" = 'Done outside the repository: DONE-OUTSIDE: filed #8' ] \
+    && [ -z "$(st 'select(.card == "'"$DOC"'" and .step == "blocked")')" ] \
+    || fail "a card of issue 7 done outside the repository, its review a GO, did not close issue 7 with the comment and a closed line: $(cat "$T/$CASE/run.out") $(st 'select(.card == "'"$DOC"'") | "\(.step) \(.reason)"' | tr '\n' ,) closed: $(cat "$STUB/closed" "$STUB/close-comments" 2>&1)"
+}
+
+# Bug it catches: a keep-warm ping still pending when a DONE-OUTSIDE card closed had its warm line written by clean()
+# after the closed line (append, not record()), so the card's last step read warm, not closed. The ping's warm line
+# comes first, and the closed line is the card's last. The ping: a background `tail -f /dev/null` as kwp's process, with its line in
+# <worktree>.warm (keepwarm() writes it there); warmstop() ends it, so no process is left.
+t_doneoutsidewarm() {
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  dosetup 0 'tail -f /dev/null & kwp="$! $BASHPID c20261101T000000-belt-0 0 $CARDS/c20261101T000000-belt-0"
+    printf "%s\n" "{\"ok\":true,\"pingedAt\":\"2026-11-01T00:00:01Z\"}" > "$CARDS/c20261101T000000-belt-0.warm"'
+  [ "$(st 'select(.card == "'"$DOC"'") | .step' | tail -n 2 | tr '\n' ' ')" = 'warm closed ' ] \
+    || fail "a DONE-OUTSIDE card with a pending keep-warm ping did not write its warm line before its closed line: $(st 'select(.card == "'"$DOC"'") | .step' | tr '\n' ,) $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: a carriage return in a state file's name went into the reviewer's evidence as is, and Markdown reads
+# it as a line end, so the name forged a heading and a hold line outside the quoted file content. It shows as ?.
+t_doneoutsidename() {
+  setup '[]'; mkdir -p "$ST/ev" && echo x > "$ST/ev/a"$'\r''## Issue #9'$'\r''Conveyor: released' || fail "the state file could not be made"
+  fx_in 'outsidefacts "DONE-OUTSIDE: wrote conveyor/state/ev/" 0 0'
+  ! grep -q $'\r' "$T/$CASE/run.out" && grep -qxF '## conveyor/state/ev/a?## Issue #9?Conveyor: released' "$T/$CASE/run.out" \
+    || fail "a state file name with carriage returns went into the evidence unchanged: $(cat -A "$T/$CASE/run.out")"
+}

@@ -311,6 +311,9 @@ seconds again:
 - gh is signed out, GitHub does not answer, or the project gives no snapshot: the wake comes only when three polls in
   a row find it. One or two such polls give no wake. A gap of more than three polls since the last such poll (for
   example, a machine that was asleep) starts the count again at one.
+- No loop runs: the wake is `no loop is running`. When the daily limit also pauses picks (the state is `paused by
+  daily limit` or `paused by all-projects daily limit`), the wake says that a loop that you start now picks no card.
+  A loop that runs while the daily limit pauses it gives no such wake.
 - A release or full-test run that ends: the wake names the result and the failed cases.
 - Each fix card of a failed release suite has landed
   ([Fix cards of a failed suite](releases.md#fix-cards-of-a-failed-suite)): the wake names the version. It says that
@@ -391,7 +394,7 @@ either: see [Filing a plan](#filing-a-plan). Before it files, it can check the f
 `conveyor.sh foreman check-issue <path> [--kind fix|feat]`. This command reads the file as the checks below read a body
 file. A section in a fenced code block does not count as that section. Conveyor does not read the code fences of a
 body that has a carriage return (CR) not in a CRLF line end, or a line that starts an HTML block or comment (such as
-`<!--`, `<details>`, or a tag alone on its line). The command and the filing hook refuse such a
+`<!--`, `<details>`, or a tag alone on its line), or a code fence in a quote (a `>` line that opens a fence). The command and the filing hook refuse such a
 body and name the line. Put that text in backticks or take it out. But a fenced `## Done when` heading before the
 section counts as a second `Done when` heading. The command names each part that is missing: a `## Cause` section in
 a fix issue (with `--kind fix`, or with a `## What happens now` section), a `## Design` section when the body has a
@@ -665,8 +668,13 @@ Foreman saw and the evidence path. A line with `filed as #<n>` does not go into 
 the same card and the same command or step (the text before the first comma), and an older line of that problem that
 already has an issue number. It also removes an older line that has the command after `cause not checked:` and
 starts with another part of the filed line, such as `exits with status 1, it should pass, cause not checked: setup
-fails` for a filed line that says `setup fails, exits with status 1, it should finish`. A part of
-the filed line's own `cause not checked:` part does not count. A line for another card or another command stays. Upper and lower case in a command are
+fails` for a filed line that says `setup fails, exits with status 1, it should pass`. A part of
+the filed line's own `cause not checked:` part does not count. A line for another card or another command stays. When
+the line and the filed line both have a `cause not checked:` part after the first part, the line stays if it has a
+part before its `cause not checked:` part that the filed line does not have before its own. Each part must use the
+same words: a line that says `it should succeed` stays when the filed line says `it should pass`. For example,
+`setup fails, exits with status 2, cause not checked: make all runs twice` stays when the filed line says
+`exits with status 1`. Upper and lower case in a command are
 different, except for its first letter: `git -C` and `git -c` are two commands. The Board's Health panel and `/units` then show "N plugin problems noted", with
 the path of that file.
 

@@ -1,0 +1,11 @@
+- Make the smallest change that fully solves the issue, and nothing beyond it: no feature, abstraction or option the issue does not ask for.
+- Add or change a test for each behaviour the change makes or fixes: a test that fails without the change.
+- Before you finish, run the brief's `# Lint` command, if any, and fix its findings on the lines your change made.
+- When the issue is unclear, or two of its lines conflict, build the reading that its Done-when lines support, and name it on one line `Assumed: <the reading>: <why>`.
+- When main already does all that the issue asks, change nothing and end your reply with one line `ALREADY-DONE: <where it is fixed: file and what it does>`.
+- When the change needs the owner's decision, change nothing and write one line `NEEDS-OWNER: <the decision>`. A build session in Claude Code may instead ask the owner a product or design choice that the issue does not settle: write `.conveyor/decision.json`, `{"question": "...", "options": ["...", "..."]}` (2 to 4 options), and end its turn; the answer is the next message. An option that ends the card with no change starts `WONT-FIX: `; on that answer, change nothing. An option that asks for an issue or a card to be filed, in any words, starts `FILE: ` (after `WONT-FIX: ` when it has both), and the question names the work to file: a card cannot file one, so on that answer Conveyor asks the owner to.
+- When the issue's work is all outside the repository (records in the state folder, issues filed), change no tracked file and end with one line `DONE-OUTSIDE: <what you did and where the evidence is: state files, issue numbers>`.
+- When the issue has a `## Done when` section, a build, fix or rebase session's final reply ends with one, a line per issue bullet in order: `D<n> met: <evidence>` or `D<n> not met: <why>`, any [likely] or [uncertain] tag after the colon; an `ALREADY-DONE` or `DONE-OUTSIDE` line, or `NEEDS-OWNER: <the decision>` if the owner must decide (change nothing), comes just before it. Evidence is checkable: a test file and case, a file and line, or a command and result. Name each TODO or [VERIFY] marker your change adds, with its file: Conveyor checks them before review.
+
+Your own test runs, in a build or fix session:
+- Run only the test your change adds or changes, one time.

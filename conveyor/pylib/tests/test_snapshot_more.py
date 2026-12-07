@@ -274,7 +274,7 @@ class LoopState(unittest.TestCase):
     def test_statenow(self):
         # The loop's state as state() words it: the record unread, paused, stopped, the guard, the disk floor and the
         # daily dollar limit, in that order.
-        f = mock.Mock()
+        f = mock.Mock(host=os.path.join(tempfile.gettempdir(), "conveyor-no-host", "host.json"))
         f.get.return_value = 2
         gb = 1048576
         cases = [(None, None, None, "control record unreadable"), ({"mode": "pause"}, None, None, "paused"), ({"mode": "stop"}, None, None, "stopped"),
@@ -285,6 +285,41 @@ class LoopState(unittest.TestCase):
             self.assertEqual(healthin.statenow(f, c, pct, free, lambda: {"usd": 9.5, "unpriced": 0}), want, (c, pct, free))
         self.assertEqual(healthin.daywhy({"rules": {"dayusd": 10}}, {"usd": 9.5}), "today's spend $9.50 is 90% or more of the $10 daily limit")
         self.assertIsNone(healthin.daywhy({"rules": {"dayusd": 10}}, None))
+
+    def test_statenow_reads_the_all_projects_daily_limit(self):
+        # Bug it catches: statenow() left out state()'s last check (lib/control.sh), so under `conveyor.sh machine
+        # daylimit 1` with $0.90 spent today and the project's own limit off, the snapshot said "running" while the
+        # loop was paused by the all-projects daily limit. Two records' fresh day files ($0.50 + $0.40) are summed; the
+        # other record's state folder is what `conveyor.sh state-dir` prints for its main.
+        with tempfile.TemporaryDirectory() as d:
+            own, other = os.path.join(d, "own"), os.path.join(d, "other")
+            for p in (own, other):
+                os.mkdir(p)
+            n = time.time()
+            f = mock.Mock(host=os.path.join(d, "host.json"), main=d + "/main-a", st=own, repo="a", code=CONVEYOR, binpath=os.defpath)
+            f.get.return_value = 2
+            f.clock.return_value = n
+
+            def write(p, v, at=n):
+                with open(os.path.join(p, "cards.jsonl.day"), "w", encoding="utf-8") as w:
+                    w.write(json.dumps(v) + "\n")
+                os.utime(os.path.join(p, "cards.jsonl.day"), (at, at))
+            with open(f.host, "w", encoding="utf-8") as w:
+                json.dump({"dayUsd": 1, "records": [{"repo": "a", "main": d + "/main-a"}, {"repo": "b", "main": d + "/main-b"}]}, w)
+            write(own, {"usd": 0.5})
+            write(other, {"usd": 0.4})
+            sd = subprocess.CompletedProcess([], 0, stdout=other + "\n", stderr="")
+            with mock.patch.object(healthin, "_run", return_value=sd) as run:
+                self.assertEqual(healthin.statenow(f, {}, None, None, lambda: None), "paused by all-projects daily limit")
+                self.assertEqual((run.call_args.args[0][2:], run.call_args.kwargs["env"]["CONVEYOR_MAIN"]), (["state-dir"], d + "/main-b"))
+                self.assertEqual(healthin.machinedaywhy(f, lambda: None),
+                                 "today's spend of every project, $0.90, is 90% or more of the $1 all-projects daily limit")
+                # The own limit's pause and the guard stand over it, as in state().
+                self.assertEqual(healthin.statenow(f, {"mode": "pause"}, None, None, lambda: None), "paused")
+                # A day file over 15 minutes old is read fresh: the own project's spend then comes from spent().
+                write(own, {"usd": 0.5}, n - 901)
+                self.assertEqual(healthin.statenow(f, {}, None, None, lambda: {"usd": 0.1, "unpriced": 0}), "running")
+                self.assertEqual(healthin.statenow(f, {}, None, None, lambda: {"usd": 0.6, "unpriced": 0}), "paused by all-projects daily limit")
 
     def test_loopruns_reads_a_gone_loop(self):
         # Issue 2710. Bug it catches: the snapshot's health read the run lock alone, so a lock held by the cards'
@@ -314,6 +349,25 @@ class LoopState(unittest.TestCase):
                     with open(says, "w", encoding="utf-8") as w:
                         w.write(text + "\n")
                 self.assertEqual(healthin.loopruns(f), want, f"run lock held, loop.json {text}")
+
+    def test_loopruns_reads_a_loop_paused_by_the_daily_limit(self):
+        # Issue 3044. Bug it catches: a `serve` loop paused by the daily limit read as no loop, so the Foreman's wake
+        # told the owner to start one. Such a loop keeps its run lock (fd 8, run(), lib/run.sh) and its loop.json
+        # (turnsay()) names it, live, in the state "paused by daily limit": it runs. A `run` that ended on the pause
+        # left the lock free: no loop, though its loop.json says the same.
+        import fcntl
+        with tempfile.TemporaryDirectory() as d:
+            f = mock.Mock(state=os.path.join(d, "cards.jsonl"))
+            says = os.path.join(d, "loop.json")
+            f.path.side_effect = lambda k: says if k == "SAYS" else None
+            with open(says, "w", encoding="utf-8") as w:
+                w.write(json.dumps({"pid": os.getpid(), "started": procs.started(os.getpid()), "state": "paused by daily limit",
+                                    "reason": "today's spend $9.50 is 90% or more of the $10 daily limit"}, separators=(",", ":")) + "\n")
+            self.assertFalse(healthin.loopruns(f), "an ended run: no process holds the run lock")
+            fd = os.open(f.state + ".run", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+            self.addCleanup(os.close, fd)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            self.assertTrue(healthin.loopruns(f), "a paused serve loop holding the run lock")
 
 
 def inputs(cards, waits):

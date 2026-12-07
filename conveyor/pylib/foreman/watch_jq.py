@@ -143,7 +143,10 @@ PROBLEMS_BODY = r'''
           | ["relfixclosed:\($v):\(.issue)", "release fix closed", "#\(.issue)",
              "fix card #\(.issue) of release \($v)'s failed suite was closed with no landed card: release-prep \($v) does not start again by itself; run `conveyor.sh release-run prep \($v)` when its failure is fixed"]
         end),
-    (select(.loop | not) | ["noloop", "no loop", "", "no loop is running"]),
+    # The daily limit (health.state, statenow()) pauses picks whether a loop runs or not: a loop started now picks no card.
+    (select(.loop | not) | ["noloop", "no loop", "", "no loop is running"
+      + (if (.state | type) == "string" and (.state | startswith("paused by daily limit") or startswith("paused by all-projects daily limit"))
+         then ", and the daily limit pauses picks: a loop started now picks no card" else "" end)]),
     (select(.pushFailingSince != null) | .pushError as $e
       | if ($e | type) == "object" and $e.kind == "check" then ($e.fix | objects // null) as $f | ($f != null and $f.needsYou != true and .loop == true) as $calm | ($calm and ($f.card | type) == "string" and ($f.state | type) == "string" and $f.state != "" and ($f.state | IN("queued", "landed", "blocked", "closed", "gone") | not)) as $fly | select(($calm | not) or $fly) # $calm: the owner need not act, as health says, and only while a loop runs (the loop of a kept snapshot can be newer than its needsYou: snapprint()); $fly: then the fix card in flight, named with its step, once a card (its key leaves the step out), asking for nothing (issue 2061)
           | ["push:\($e.sha)\(if $fly then ":\($f.card):flight" elif $f then ":\($f.card):\($f.state)" else "" end)", (if $fly then "push fix in flight" else "push blocked" end), ($e.name | strings) // ($e.issue | numbers | select(. > 0) | "#\(.)") // "",
@@ -302,7 +305,9 @@ STATUS_BODY = r'''def num: if type == "number" then "#\(.)" else tostring end;
       | "; \($b.building) of the cap \(.builderCap)") // ""), (.health | objects | .state | strings | select(startswith("paused: free disk")) | "loop: \(.)"), (.snapshotFailed | objects | select(.error | strings) | "the snapshot could not be made since \((.since | strings) // "an unknown time"): \(.error)"),
   # While the usage guard holds back the picks: its line, as health gives it (guard.said: guardhold(), lib/control.sh).
   (.health | objects | .guard | objects | .said | strings),
-  (.belt | arrays | .[] | objects | "  \(ref) \(if .step == "decision" then "waits for your decision" else .step end)\((.waitsOn | objects | select(.issue | numbers) | " on \(ref)") // "")"
+  # A decision row the snapshot marks answered (its answer given and not yet read: snapprint(), commands/snapshot.sh) resumes;
+  # with its answeredAt, how long ago decide took the answer, so a slow resume shows apart from a late answer.
+  (.belt | arrays | .[] | objects | "  \(ref) \(if .step != "decision" then .step elif .answered == true then "answered\((.answeredAt | strings | fromdate? | " \($now - . | if . < 0 then 0 else . end | took) ago") // ""), resumes" else "waits for your decision" end)\((.waitsOn | objects | select(.issue | numbers) | " on \(ref)") // "")"
     + " \((.stepAt | fromdate? | $now - .) // null | if . == null then "?" else took end) \(.title // "" | tostring | gsub("\\s+"; " ") | .[0:60] | sub(" $"; ""))"),
   (.queue.waiting | arrays | select(length > 0) | "waiting: " + (map(objects | "\(.issue | num) on \(.waitsFor | arrays | map(num) | join(" "))") | join(", "))),
   ([.queue.cards | arrays | .[] | objects | select(.fromParent | objects | (.waitsFor | arrays | length > 0) or .unread == true)] | select(length > 0) | "waiting: " + (map("\(.card) on " + (.fromParent.parent as $p | if .fromParent.unread == true then "the Depends on: lines of \($p | num), which do not read" else .fromParent.waitsFor | map("\(num) (from \($p | num))") | join(" ") end)) | join(", "))),

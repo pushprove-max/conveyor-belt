@@ -185,7 +185,7 @@ hook_commands() {
 READ_ONLY_KEEP=' bash-guardrails.sh mac-test-refusal.sh suite-rerun-guard.sh '
 
 # Whether THIS run is read-only, decided once per dispatch and only when a
-# guard off the keep-list comes up. Codex's payload names no sandbox (its permission_mode
+# guard off the keep-list comes up, or a Bash call may be a cp (below). Codex's payload names no sandbox (its permission_mode
 # reads bypassPermissions in a read-only run), so the answer is the session
 # record Codex itself writes and names in transcript_path. It counts only when
 # no sandboxed run could have written it:
@@ -200,13 +200,18 @@ READ_ONLY_KEEP=' bash-guardrails.sh mac-test-refusal.sh suite-rerun-guard.sh '
 # HOME is the dispatcher's own, set by whoever started Codex, not by a command.
 # Ceiling: a full-access run can rewrite its own record. It can rewrite
 # hooks.json too, so this gives it nothing it lacked.
-# Emptied here: a READ_ONLY inherited from the environment is not an answer.
-READ_ONLY=
+# RUN_SANDBOX: the sandbox type of the record's last turn row, from a record that
+# passed the same checks, else empty; for workspace-write, the further real
+# folders it may write follow, one a line. bash-guardrails.sh reads them (as
+# CONVEYOR_CODEX_SANDBOX and CONVEYOR_CODEX_ROOTS) to make an image copy only
+# with the rights the run has.
+# Emptied here: a READ_ONLY or RUN_SANDBOX inherited from the environment is not an answer.
+READ_ONLY='' RUN_SANDBOX=''
 read_only_run() {
   if [ -z "${READ_ONLY:-}" ]; then
     READ_ONLY=0
-    python3 -I - "$(printf '%s' "$INPUT" | jq -r '.transcript_path // empty' 2>/dev/null)" \
-      "$CWD" "$ROOT" "${HOME:-/nonexistent}/.codex" "${HOME:-/nonexistent}/.codex-review" <<'PY' 2>/dev/null && READ_ONLY=1
+    RUN_SANDBOX=$(python3 -I - "$(printf '%s' "$INPUT" | jq -r '.transcript_path // empty' 2>/dev/null)" \
+      "$CWD" "$ROOT" "${HOME:-/nonexistent}/.codex" "${HOME:-/nonexistent}/.codex-review" <<'PY' 2>/dev/null
 import json, os, sys
 
 path, cwd, root, *homes = sys.argv[1:]
@@ -221,6 +226,8 @@ def under(folder):
 
 
 rows = 0
+read_only = True
+last = {"type": ""}
 try:
     if not any(under(os.path.join(home, "sessions")) for home in homes):
         sys.exit(1)
@@ -234,13 +241,34 @@ try:
             if row.get("type") != "turn_context":
                 continue
             turn = row.get("payload") or {}
-            if turn.get("sandbox_policy") != {"type": "read-only"} or turn.get("approval_policy") != "never":
-                sys.exit(1)
+            policy = turn.get("sandbox_policy")
+            if policy != {"type": "read-only"} or turn.get("approval_policy") != "never":
+                read_only = False
+            last = policy if isinstance(policy, dict) and isinstance(policy.get("type"), str) else {"type": ""}
             rows += 1
 except Exception:
     sys.exit(1)
-sys.exit(0 if rows else 1)
+# The last row's sandbox type, then, for workspace-write, each further real folder it may write: its writable_roots,
+# /tmp and $TMPDIR unless it excludes them. A shape with any other key or value type names itself, which no reader takes.
+kind, roots = last["type"] if rows else "", []
+if kind == "workspace-write":
+    known = {"type": str, "writable_roots": list, "network_access": bool, "exclude_tmpdir_env_var": bool,
+             "exclude_slash_tmp": bool}
+    odd = sorted(k for k, v in last.items() if k not in known or not isinstance(v, known[k]))
+    odd += ["writable_roots"] if any(not isinstance(r, str) or not os.path.isabs(r) for r in last.get("writable_roots", [])) else []
+    if odd:
+        kind = "workspace-write with an unread " + ", ".join(odd)
+    else:
+        roots = list(last.get("writable_roots", []))
+        roots += [] if last.get("exclude_slash_tmp") else ["/tmp"]
+        tmp = os.environ.get("TMPDIR", "")
+        roots += [tmp] if tmp and os.path.isabs(tmp) and not last.get("exclude_tmpdir_env_var") else []
+        roots = [os.path.realpath(r) for r in roots]
+        roots = [r for r in roots if "\n" not in r]
+print("\n".join([kind] + roots))
+sys.exit(0 if rows and read_only else 1)
 PY
+) && READ_ONLY=1
   fi
   [ "$READ_ONLY" = 1 ]
 }
@@ -337,6 +365,15 @@ case "$TOOL" in
   # use, and a Codex worker without it trips the MCP UNUSED escalation.
   # write_stdin is Codex-only; its settings.json group is the long-poll guard.
   Bash|mcp__*|write_stdin)
+    # bash-guardrails.sh copies images for a Codex cp only within the run's own sandbox (read_only_run, above); empty
+    # unless the record names it, and read only for a call that may be a cp, as the record costs a python start.
+    CONVEYOR_CODEX_SANDBOX='' CONVEYOR_CODEX_ROOTS=''
+    if [ "$TOOL" = Bash ] && [[ $INPUT == *cp* ]]; then
+      read_only_run
+      CONVEYOR_CODEX_SANDBOX=${RUN_SANDBOX%%$'\n'*}
+      [[ $RUN_SANDBOX != *$'\n'* ]] || CONVEYOR_CODEX_ROOTS=${RUN_SANDBOX#*$'\n'}
+    fi
+    export CONVEYOR_CODEX_SANDBOX CONVEYOR_CODEX_ROOTS
     run_matcher "$EVENT" "$TOOL" "$INPUT" || exit 2
     ;;
 

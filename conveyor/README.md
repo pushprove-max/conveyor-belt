@@ -211,6 +211,13 @@ default branch ([Land as](../docs/configuration.md#land-as)).
 `conveyor.sh control pr-merge button|release|idle|default` sets Merge PR (`prMerge` in the record; null, the default, is the
 pack's `push.prMerge`; `default` clears it): who merges that pull request ([Merge PR](../docs/configuration.md#merge-pr)).
 
+`conveyor.sh control build-prompt full|lean` sets Build prompt (`buildPrompt` in the record; a record without it reads
+as `full`). With `full`, a Claude Code build session starts with all card rules and tools. With `lean`, it starts with
+the short rules and the file and shell tools only ([The lean build start](../docs/cards.md#the-lean-build-start)). A
+card reads the value of the record it started on, so a change applies to cards that start after it. Any other word is
+refused (exit 2) with the usage text, and the record does not change. The Rules tab's Build prompt row sends the same
+command.
+
 `conveyor.sh control dep-guard on|off` sets the dependency guard (`depGuard` in the record; a record saved before it
 reads as on). On, an issue is never picked while an issue its `Depends on:` lines name is open, nor while a follow-up
 filed from one is: a release, the order list and a retry do not change that. A review follow-up with no GitHub issue
@@ -423,8 +430,8 @@ the rule `no live benefit` (`NOBENEFIT`, `lib/pick.sh`). The check reads fixed s
   and a space, has text after that, and has at most 500 characters. An approval line in a code fence does not count:
   `benefitfences()` marks the fences of each comment and each version of the text that has an approval line with
   `unfenced()`. The question goes to gh on stdin, so a long list of issues with a claim does not stop gh.
-  `unfenced()` refuses a text with a line that starts an HTML block or comment (such as `<!--` or `<details>`) or a
-  CR not in a CRLF line end. Such a text gives no yes, and a claim in such an issue text holds it, also in a code
+  `unfenced()` refuses a text with a line that starts an HTML block or comment (such as `<!--` or `<details>`), a
+  code fence in a quote (a `>` line that opens a fence), or a CR not in a CRLF line end. Such a text gives no yes, and a claim in such an issue text holds it, also in a code
   fence. The refusal on stderr names the line.
 - `benefitYes` is true for an owner's comment with an approval line that no one edited, for the label
   `benefit-approved` when the owner added it last, or for an approval line in the text when no version that another
@@ -468,7 +475,8 @@ The card gets no fix session for them. It lands, and each harm finding is filed 
 way; a finding of another kind goes to its list. The review's line says `new-p2` as the reason that the loop ended. A
 review with a new P0 or P1, or with a finding that comes back, does not end the loop this way: the other reasons
 apply to it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card at the
-follow-up depth cap, as it files no follow-up. A review with a harm P2 finding also gets one fix round when
+follow-up depth cap, as it files no follow-up, and for a finding in the change that gets its one fix round at the
+first review (below). A review with a harm P2 finding also gets one fix round when
 the fix can continue the warm build session (the session a fix for review findings continues): that fix runs in the build
 session. This can occur at any review, for example the review after a P1 fix round, but only once for each card.
 When that session goes cold before the fix starts (for example during a wait for the model API), no fix runs:
@@ -525,8 +533,10 @@ follow-up as before, and the follow-up's body names its kind and the judge's rea
 another kind outside the change, and on a follow-up card such a finding in the change, goes to the self-heals list
 (`selfheals.jsonl` of the state folder), or to the docs list for `docs drift` (`docsdrift.jsonl`, whose entries never
 expire), also `docs drift` on a line that the card changed: it becomes a `SELFHEALS:` line of the review, with no fix round and no
-follow-up, and the review's record line holds it in `judge.selfheals`. On a card that is not a follow-up, a finding
-in the change that is not `harm` never blocks a review: at any review whose accepted findings in the change are each
+follow-up, and the review's record line holds it in `judge.selfheals`. On a card that is not a follow-up, an accepted finding
+of another kind in the change gets one fix round first: at the card's first review, such a finding makes the review
+give NO-GO, the fix round gets it, and its line of `judge.accepted` holds `round1: true`. After that round, a finding in the change
+that is not `harm` never blocks a review: at each later review whose accepted findings in the change are each
 of another kind, the findings go to their lists in the same way and the review gives GO. When a `harm` finding, or
 a finding with no kind, is beside them, the review gives NO-GO and the fix round fixes all of them, with none on a
 list. A finding that cannot be written to its list has no kind. One still open after the last review goes to its
@@ -1067,6 +1077,19 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   the length of a step. `points` has one entry for each step that has a reading, the oldest first: `t` (the start of
   the step), `ai` (the `ai` readings of the card records of that step and of the session outputs last written in
   it) and `pipeline` (`hookMs` and `slotWaitSec` of that step).
+- `fixRoundsBySession` compares the fix rounds of the range by the session they ran in. Its keys are the values of
+  the `fixSession` field of the review and test fix lines: `resume`, `fresh` (the rule `control fix-session fresh`),
+  and `lost` (a resume was wanted, and no session was found). Each has `rounds`, `usdP50` (the median cost at list
+  price; null when no round has a price) and `aiSecP50` (the median seconds with the model). The key is not there when
+  no fix line of the range has a `fixSession`.
+- `buildsByPrompt`, the builds by prompt, compares the builds of the range by the rule Build prompt they started
+  with. Each build line has the field `buildPrompt`: `lean` when the session started lean (the key `buildPrompt` of
+  the control record), else `full`. A fix or rebase line has none. A build that `control stop` stopped counts too. The keys of `buildsByPrompt` are those values.
+  Each has `builds` (the count of build lines), `usdP50`, `aiSecP50` (as above), `turnsP50` (the median turns),
+  `firstNoGo` (the share of their cards whose first review after the build is NO-GO, of the cards with a review; null
+  when none has one) and `lintFix` (the share of their cards with a lint fix round). A share is from 0 to 1. A value
+  with no build line in the range is not there, and the key is not there when no build line of the range has a
+  `buildPrompt`.
 
 ## The test step
 
@@ -1595,8 +1618,16 @@ script or `bash -c` text.
 A card's build or fix session runs under the pack's `tunables.buildTimeout`. When that time ends, the session stops
 and the card is blocked with no result. So the guard refuses a command whose `timeout` lets it run until the session
 ends or after it, and the refusal gives the seconds left. It also refuses a `timeout` duration it cannot read, such as
-`timeout $T`, and a duration of 0. The guard does not check a command with no `timeout`, a wait loop, or a `timeout`
-in script text.
+`timeout $T`, and a duration of 0. This check does not see a foreground command with no `timeout`, or a `timeout` in
+script text. When the session has less than 4 minutes left, the guard refuses a foreground command that names `sleep`,
+such as the wait loop of the brief: that wait can run until the session ends.
+
+A session that ends its turn waits for each command it runs in the background. So the guard also refuses a background
+command whose Bash tool `timeout` lets it run until the session ends or after it. With no `timeout`, the command gets
+the Bash tool's own limit for background commands. The guard also refuses a `timeout` that is not a whole number of
+milliseconds. When the session has less than 10 minutes left, the guard refuses its next command one time. The refusal
+tells the session to start no new work, run the Precheck, and end with its reply. The session can then run the
+command again.
 
 ### The plan before the first edit
 
@@ -2144,8 +2175,10 @@ worktree must match the index with no file that git does not track or ignore; el
 put back. After them, also after a time-out, the index tree must be the kept one and the worktree must match it again;
 else the index is read back from the kept tree, the tracked files are written from it and each file that git does not
 track or ignore is deleted. Both are execution errors. The build and fix brief gets a `# Lint` section (`lintbrief`)
-that names the commands and the engine's own `conveyor.sh lint`. With that section, the engine writes the section's
-exact lint command line to `<worktree>.briefs/lint.cmd`; the file is removed when the brief has no `# Lint` section,
+that names the commands and the engine's own `conveyor.sh lint`. With that section, the engine writes the lint
+command line of the engine code that runs the card's hooks (a card's copy of an older commit too) to
+`<worktree>.briefs/lint.cmd`. When the card takes newer engine code before a later step, the engine writes that line
+again for the new code. The file is removed when the brief has no `# Lint` section,
 and goes with the card's briefs folder. Each run of the review or landing gate writes the findings it reported to
 `<worktree>.briefs/lint.found` (`lintfound`), or removes that file when it reported none; `conveyor.sh lint` fails
 each of them still in the tree, so the `Stop` hook keeps a session going for a complexity finding or a finding on a
@@ -2384,11 +2417,11 @@ two words are not comment changes. Blank lines can change too. Its result says t
 A change with any other product file, such as a `.css`, `.html`, `.sh` or `.py` file, or with any other change, is
 checked as above.
 
-A change that selects no test of its own is checked another way. This is a change where every changed line is a
-comment, or one that touches no file linked to a test: the test map and the links give it no test file on main's
-code with the whole change staged. The check then runs the test files that the issue's `## Done when` section names, alone, on
-main's code with the fix and without it. At least one must fail without the fix, and they must pass with it. When
-the issue names no test file, the card goes on to review with no check. Its `bugproof` line (result `skipped`) and
+A change that adds or changes no test file is checked another way. The check runs the test files that the issue's
+`## Done when` section names, alone, on main's code with the fix and without it. It runs them even when the test map
+or the links give the change a test file. At least one must fail without the fix, and they must pass with it. When
+the issue names no test file and the change touches no file linked to a test (the test map and the links give it no
+test file on main's code with the whole change staged), the card goes on to review with no check. Its `bugproof` line (result `skipped`) and
 the result the review sees say why. The review reads that change as it reads any other.
 
 A bug card that speeds up one test file is checked another way too. This is an issue whose title starts "Speed up the

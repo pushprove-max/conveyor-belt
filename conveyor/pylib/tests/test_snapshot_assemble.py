@@ -48,7 +48,7 @@ oldhelpers = importlib.import_module("pylib.tests.oldhelpers")
 cardruns = importlib.import_module("pylib.cardruns")
 
 NOW = calendar.timegm((2026, 11, 10, 12, 0, 0))
-LANDED, OPEN = "c20261110T010000-ex-4", "c20261110T020000-ex-5"
+LANDED, OPEN, UNPUSHED = "c20261110T010000-ex-4", "c20261110T020000-ex-5", "c20261110T040000-ex-6"
 PACK = {"owner": {"name": "Dana"}, "remote": "origin", "defaultBranch": "main", "productPaths": ["src/"], "linkFromMain": [],
         "labels": {"built": "built", "followup": "follow-up", "type": "bug", "priorities": ["P0", "P1", "P2"], "areaPrefix": "area:",
                    "nonProductAreas": []},
@@ -146,18 +146,43 @@ class Assemble(unittest.TestCase):
         self.assertEqual((r["selfheals"]["entries"], r["belt"][0]["acts"], r["prices"]["overrides"], bool(r["prices"]["builtIn"])),
                          ([], ["shut"], {}, True))
 
+    def test_all_projects_daily_limit_in_health(self):
+        """Bug caught: the snapshot's health said "running" under `conveyor.sh machine daylimit 1` with $0.90 spent
+        today and the project's own daily limit off, so the Foreman said no loop is running for a loop the all-projects
+        daily limit paused. The host file's one record is this project, its spend its loop's fresh day file."""
+        host, day = os.path.join(self.dir, "host.json"), os.path.join(self.st, "cards.jsonl.day")
+        write(host, json.dumps({"dayUsd": 1, "records": [{"repo": "ex", "main": os.path.join(self.dir, "main")}]}))
+        write(day, '{"usd":0.9}\n')
+        os.utime(day, (NOW, NOW))
+        for p in (host, day):
+            self.addCleanup(os.remove, p)
+        rc, out, err = self.run_(self.args)
+        self.assertEqual(rc, 0, err)
+        h = json.loads(out)["health"]
+        self.assertEqual((h["state"], h["reason"]), ("paused by all-projects daily limit",
+                         "today's spend of every project, $0.90, is 90% or more of the $1 all-projects daily limit"))
+
     def test_price_table_not_run(self):
         """Bug caught: the snapshot drops the third value of parts.priced() (whether the price table ran) and shows the
         unpriced steps' sum, 0, as the dollars of today, the 7 days and a landed card, where it must show none (null);
         or a price table that cannot be loaded loses the cards themselves: the card on the belt, the landed card with
-        its push, each with no dollars."""
+        its push, each with no dollars. Bug caught too: with the price table failing, every landing showed as pushed:
+        UNPUSHED landed main's own commit, which no remote ref holds, so it stays unpushed."""
+        path = os.path.join(self.st, "cards.jsonl")
+        with open(path, encoding="utf-8") as f:
+            was = f.read()
+        self.addCleanup(write, path, was)
+        sha = subprocess.run(["git", "-C", os.path.join(self.dir, "main"), "rev-parse", "HEAD"], check=True, capture_output=True,
+                             text=True).stdout.strip()
+        write(path, was + "".join(x + "\n" for x in (line(UNPUSHED, 6, "picked", "04:00:00", title="six"),
+                                                     line(UNPUSHED, 6, "landed", "05:00:00", sha=sha, product=True))))
         with mock.patch.object(healthin, "dashboard", side_effect=OSError("dashboard_limit.py does not load")):
             rc, out, err = self.run_(self.args)
         self.assertEqual(rc, 0, err)
         r = json.loads(out)
         self.assertEqual(([r["cost"][k] for k in ("today", "week", "perLanded")], r["prices"]), ([None] * 3, None), out[:600])
-        self.assertEqual(([[c["card"], c["usd"]] for c in r["belt"]], [[c["card"], c["usd"], c["pushed"]] for c in r["landed"]]),
-                         ([[OPEN, None]], [[LANDED, None, True]]), out[:600])
+        self.assertEqual(([[c["card"], c["usd"]] for c in r["belt"]], sorted([c["card"], c["usd"], c["pushed"]] for c in r["landed"])),
+                         ([[OPEN, None]], [[LANDED, None, True], [UNPUSHED, None, False]]), out[:600])
 
     def test_build_p95_from_stage_times(self):
         """Bug caught (#2950): the Board's Old limit for the snapshot counted 30 s for a build that takes minutes, so

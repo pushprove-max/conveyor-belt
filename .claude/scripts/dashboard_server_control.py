@@ -155,8 +155,8 @@ def control_ok(body):
         return v in (['queue'], ['held'], ['collaborator', 'queue'], ['collaborator', 'held'])
     if a in ('dep-guard', 'push-check'):  # the dependency guard; the run before a push (default: the pack's holds)
         return v in (['on'], ['off']) or (a == 'push-check' and v == ['default'])
-    if a == 'land-as':  # Land as: the push to main, or to one pull request (default: the pack's holds)
-        return v in (['main'], ['pr'], ['default'])
+    if a in ('land-as', 'fix-session', 'build-prompt'):  # Land as: main, one pull request, or default (the pack's holds); Fix session: a review or test fix resumes the build session, or starts fresh; Build prompt: full or lean
+        return v in {'land-as': (['main'], ['pr'], ['default']), 'fix-session': (['resume'], ['fresh']), 'build-prompt': (['full'], ['lean'])}[a]
     if a == 'pr-merge':  # Merge PR: who merges the pull request of Land as pr (default: the pack's holds)
         return v in (['button'], ['release'], ['idle'], ['default'])
     if a == 'merge-pr':  # Merge: the open pull request of Land as pr, merged now, by the number the confirm showed [--time <zone>]

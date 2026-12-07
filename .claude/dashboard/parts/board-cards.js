@@ -222,10 +222,15 @@
   // repository's ("owner/repo#7") is said as that, a link to it too (refOf). Each one the snapshot gives a state for
   // (waitsOn) says why it does not move, as a chip: "Waiting on #12 held". The snapshot's "waiting for a yes"
   // (snapshot/cards.py depstate) is one warn chip. A state that names what it waits for ("waiting for #5, o/r#2, c…-0")
-  // is a warn "waiting for" chip, each issue in it a link and any other name (a card) a card's name. One that is an
+  // is a warn "waiting for" chip, each issue in it a link, a card a card's name and an issue it cannot read its text
+  // (waitName). One that is an
   // umbrella waits on its slices, and says so: "Waiting on #12 (its slices #20, #21)". Drawn as parts: the state a warn "Waiting" chip, then " on " and
   // the issues, 3 of them and an "N more" button for the others (app-facts.js names, each list in its place on the card).
   const WAIT_YES = 'waiting for a yes';
+  // What a name in "waiting for <names>" is, given what issueRef (parts/app-facts.js) made of it: 'issue' when it read an
+  // issue; else 'text' when the name ends in "#N" (an issue reference it cannot read, such as "tools #0": no card id has
+  // a "#"), drawn as its text; else 'card'.
+  const waitName = (r, ref) => (ref ? 'issue' : /#[0-9]+$/.test(String(r)) ? 'text' : 'card');
   function waitingChip(ns, url, on) {
     const ctx = S.ctx, c = ctx.h('span', 'fact-row board-wait');
     const link = refOf(url);
@@ -236,7 +241,7 @@
       if (st === WAIT_YES) return [' ', ctx.chip(st, 'warn')];
       const m = /^waiting for (.+)$/.exec(st);
       if (m) {
-        const ref = (r) => (ctx.text.issueRef(url, r) ? link(r) : ctx.text.named('card', r));
+        const ref = (r) => { const k = waitName(r, ctx.text.issueRef(url, r)); return k === 'issue' ? link(r) : k === 'card' ? ctx.text.named('card', r) : r; };
         return [' ', ctx.chip('waiting for', 'warn'), ' ', ctx.text.names(m[1].split(', '), null, ref, `${url} waits: ${n} waits for`)];
       }
       return st ? [' ', partChip({ state: st })] : [];
@@ -695,6 +700,6 @@
     ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
       unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
       ownCols, projectOf, seats, seatsNote, draw, guarded, sorted, selKey, selBox } = shared);
-    return { chipsOf, rulesLink, card, foot, footChanged, footNote, pickState, nowSaid, startOn, laneWait, drawn, startable, movesOf, depend, depNumbers };
+    return { chipsOf, rulesLink, card, foot, footChanged, footNote, pickState, nowSaid, startOn, laneWait, drawn, startable, movesOf, depend, depNumbers, waitingChip };
   });
 })();

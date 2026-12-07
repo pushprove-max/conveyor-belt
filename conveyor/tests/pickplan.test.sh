@@ -180,6 +180,7 @@ t_pickplanbackparents() {
     {id: $a, title: "a", body: "Do a.", time: "2026-10-31T00:00:00Z", card: $a, label: "Card"},
     {id: "cX", title: "x", body: "Do x.", time: "2026-11-01T00:00:00Z", card: null, label: "Review follow-up of #7", parent: 7},
     {id: "cZ", title: "z", body: "Do z.", time: "2026-11-03T00:00:00Z", card: null, label: "Review follow-up of #8", parent: 8},
+    {id: "cW", title: "w", body: "Do w.", time: "2026-11-05T00:00:00Z", card: null, label: "Review follow-up of #8", parent: 8},
     {id: "cP", title: "p", body: "Do p.", time: "2026-11-04T00:00:00Z", card: null, label: "Card", pdeps: "Depends on: \($a)"}]}' > "$ST/testactions/cards.json" \
     || fail "the record of the cards with no GitHub issue, or the parents' bodies, were not written"
   fx_in 'append "$(line "'"$a"'" 0 picked ok "{\"noIssue\":\"Card\",\"entry\":\"'"$a"'\"}")" && append "$(line "'"$a"'" 0 closed ok "{\"reason\":\"$OWNSHUT\"}")"'
@@ -187,9 +188,13 @@ t_pickplanbackparents() {
   # stub: a gh that counts each call made in the give-backs (in ghcalls, once inback is there), ahead of the fixture's on the PATH, as the parents' read runs gh under timeout, not a function
   mkdir -p "$T/$CASE/bin" && printf '%s\n' '#!/usr/bin/env bash' "[ ! -e '$T/$CASE/inback' ] || echo \"\$*\" >> '$T/$CASE/ghcalls'" "exec '$STUB/gh' \"\$@\"" > "$T/$CASE/bin/gh" \
     && chmod +x "$T/$CASE/bin/gh" || fail "the counting gh stub was not written"
-  # tcback() wrapped only to file cY as another writer would between the commit and the give-backs; then the real one runs.
+  # tcback() wrapped only to file cY as another writer would between the commit and the give-backs, and to put cP's
+  # stale pdeps back in the record (the commit's tctake() drops it, so tcback() would else never see one); then the
+  # real one runs. cW (parent #8, not picked) and cP stay out of the blocked set only if tcback() drops a stale pdeps
+  # and gives a follow-up its own parent's lines alone.
   fx_in 'PATH=$T/$CASE/bin:$PATH; eval "$(declare -f tcback | sed "1s/^tcback /pptcback /")"
-    tcback() { : > "$T/$CASE/inback"; tcadd "" y "Do y." "" "Review follow-up of #7" "[\"follow-up\"]" 7 > "$T/$CASE/y" && pptcback "$@"; }
+    tcback() { : > "$T/$CASE/inback"; tcadd "" y "Do y." "" "Review follow-up of #7" "[\"follow-up\"]" 7 > "$T/$CASE/y" \
+      && jq -c ".cards |= map(if .id == \"cP\" then .pdeps = \"Depends on: '"$a"'\" else . end)" "$TACARDS" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" && pptcback "$@"; }
     p=$(pick "" "" "[]") && echo "pick: $p"'
   out=$(cat "$T/$CASE/run.out"); y=$(cat "$T/$CASE/y" 2>&1)
   [ "$(grep '^pick: ' <<<"$out")" = 'pick: cZ 0 false' ] && [ -n "$y" ] && [ ! -e "$T/$CASE/ghcalls" ] \

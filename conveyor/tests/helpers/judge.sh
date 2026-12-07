@@ -51,3 +51,11 @@ judgeone() { # <issue> <review file | -> [fix]
 
 jf() { jq -r "$2" "$T/$CASE/cards/c$1.fields"; } # <issue> <jq filter>: of what judged() printed for c<issue> (judgeone)
 jr() { cat "$T/$CASE/cards/c$1.review"; }        # <issue>: the review judged() left for c<issue> (judgeone)
+# Card c<issue>'s review line in the card records, as card() writes it (reviewlines(), lib/card.sh, keeps the judge
+# field whole): from what judged() printed for it (judgeone), or, with round1, an earlier review whose judge gave the
+# card its one fix round for a finding of a kind kept off the belt inside its change. A later judged() reads it (issue 3037).
+jrecord() { # <issue> [round1]
+  { if [ "${2:-}" = round1 ]; then jq -cn '{verdict: "NO-GO", judge: {accepted: [{n: 1, finding: "[P3] a.txt:2 an earlier finding", place: "inside", effect: "self-heals", round1: true}]}}'
+    else cat "$T/$CASE/cards/c$1.fields"; fi; } | jq -c --argjson n "$1" '{card: "c\($n)", issue: $n, step: "review", time: "2026-01-01T00:00:00Z", result: .verdict, judge}' >> "$ST/cards.jsonl" \
+    || fail "the review line of c$1 could not be written to the card records"
+}

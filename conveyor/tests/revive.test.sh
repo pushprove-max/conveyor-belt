@@ -38,6 +38,24 @@ t_gonebuild() {
     || fail "the kept patch is not the worktree's change, its new file included: $(cat "$ST/kept/$c/$c.patch" 2>&1)"
   p=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST") && [ "$p" = 7 ] || fail "#7 was not given back to the pick (pick: '$p')"
 }
+# Bug it catches: block() removed the worktree (tidy()) with its blocked line appended unsynced and its kept patch and
+# base written with no sync, so a power cut could keep the removal and lose the line or the kept work. Each state
+# database call and tidy() are noted in order: the patch and base are synced, then the blocked line is appended with
+# sync, all before tidy().
+t_gonesync() {
+  local ended c=c20260101T000000-t-7
+  setup "[$(issue 7 2026-01-01)]"
+  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the card's process, ended
+  gonecard $c 7 $ended "$(date)"; wtchange $c
+  # shellcheck disable=SC2016 # expanded in the engine's shell (fx_in)
+  fx_in 'eval "realstdb() $(declare -f stdb | sed 1d)"; eval "realtidy() $(declare -f tidy | sed 1d)"
+    stdb() { local l; if [ "${1:-}" = append ]; then l=$(cat); echo "$*: $(jq -r .step <<<"$l" | paste -sd,)" >> "$STUB/calls"; printf "%s\n" "$l" | realstdb "$@"
+      else { [ "${1:-}" != sync ] || echo "$*" >> "$STUB/calls"; }; realstdb "$@"; fi; }
+    tidy() { echo tidy >> "$STUB/calls"; realtidy "$@"; }
+    revive ""'
+  [ "$(grep -E "^(sync |append cards( sync)?: blocked$|tidy$)" "$STUB/calls" | sed "s|$ST/||")" = "$(printf '%s\n' "sync kept/$c/$c.patch" "sync kept/$c/$c.base" 'append cards sync: blocked' tidy)" ] \
+    || fail "the kept patch and base, then the blocked line, were not synced before the worktree went (exit $RC): $(cat "$STUB/calls" 2>&1) $(cat "$T/$CASE/run.out")"
+}
 
 # The same mid-test, the loop killed over the card as the machine stopping kills it. The card has two test files,
 # setup's a.test.sh and b.test.sh, each run alone through test.fileCommand: a.test.sh passes, and b.test.sh, on the
@@ -158,6 +176,36 @@ t_gonealive() {
     = "its process was gone: the machine or the loop stopped"$'\t' ] || fail "#8 was not blocked with nothing kept and given back: $(st 'select(.issue == 8)')"
   c=$(st 'select(.issue == 8 and .step == "landed") | .card')
   [ -n "$c" ] && [ "$(st "select(.card == \"$c\" and .step == \"worktree\") | .reason")" = "" ] || fail "#8 was not built again from the start: $(st 'select(.issue == 8)') $out"
+}
+
+# Bug (#3039): a restart stopped three cards; revive() blocked each with GONE, blockstep() counted the three, and the
+# rule blockrun at 3 paused the picks until `control resume`. With the fix the count stays empty and the pick goes on.
+t_gonenocount() {
+  local ended p n
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03)]"; loop control rules blockrun=3 > /dev/null || fail "rules blockrun=3 was refused"
+  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the cards' processes, ended
+  for n in 7 8 9; do gonecard c20260101T000000-t-$n $n $ended "$(date)"; done
+  fx_in 'revive ""'
+  [ "$(jq -r 'select(.step == "blocked") | [.issue, .reason] | @tsv' "$ST/retried.jsonl" | sort)" \
+    = "$(for n in 7 8 9; do printf '%s\t%s\n' $n "its process was gone: the machine or the loop stopped"; done)" ] \
+    || fail "revive() did not block and give back the three cards: $(cat "$T/$CASE/run.out")"
+  [ "$(jq -c . "$ST/blockrun.json" 2>&1)" = '[]' ] || fail "the three blocks of a restart were counted: $(cat "$ST/blockrun.json" 2>&1)"
+  # blocknow(), with the control record, is the pause pick() reads before it picks (lib/pick.sh).
+  fx_in 'blocknow "$(ctl)"'; [ "$RC" = 0 ] && [ ! -s "$T/$CASE/run.out" ] || fail "the picks were paused after a restart: $(cat "$T/$CASE/run.out")"
+  p=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST") && [ "$p" = 7 ] || fail "#7 was not given back to the pick (pick: '$p')"
+}
+
+# Bug (#3039) bounds: a GONE block neither counts nor starts the count again, and a blocked line written where GONE is
+# not set (a shell that never sourced lib/run.sh) still counts: an empty GONE that matched every reason would count no
+# block, and one read bare would fail the line. Two blocks, one GONE block, then one block in a shell with GONE unset
+# reach the rule blockrun at 3 and pause the picks.
+t_gonerun() {
+  setup "[$(issue 7 2026-01-01)]"; loop control rules blockrun=3 > /dev/null || fail "rules blockrun=3 was refused"
+  fx_in 'b() { append "$(line "c20260101T000000-t-$1" "$1" picked ok)" && append "$(line "c20260101T000000-t-$1" "$1" blocked blocked "$(jq -cn --arg r "$2" "{reason: \$r}")")"; }
+    b 4 "build: it failed" && b 5 "build: it failed" && b 6 "$GONE" && ( unset GONE; b 8 "build: it failed" )'
+  [ "$RC" = 0 ] && ! grep -qF 'could not be written' "$T/$CASE/run.out" || fail "a blocked line was not written or not counted (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(jq -c 'map(.show)' "$ST/blockrun.json" 2>&1)" = '[4,5,8]' ] || fail "the count is not #4, #5 and #8: $(cat "$ST/blockrun.json" 2>&1)"
+  fx_in 'blocknow "$(ctl)"'; [ "$(cat "$T/$CASE/run.out")" = "3 cards in a row blocked: #4, #5, #8" ] || fail "three blocks in a row did not pause the picks: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug (#466): a card whose process is gone, with no loop running to block it, was open for good: `retry` refused it
@@ -441,4 +489,22 @@ t_retryleft() {
   [ ! -e "$STUB/kid-at-block" ] || fail "retry 7: a process $c started still ran when block() took its worktree (session $(sed -n 1p "$STUB/kids"), main run $(sed -n 2p "$STUB/kids")): $(cat "$STUB/kid-at-block") $out"
   [ "$(jq -r 'select(.step == "blocked") | .card' "$ST/retried.jsonl" 2>/dev/null)" = "$c" ] || fail "retry 7 did not block $c and give #7 back: $out"
   wait $op 2>/dev/null; return 0
+}
+
+# Self-heals entry h6c51f0708c23. Bug it catches: card c of #7 landed and filed follow-up #9 (its line in <card>.fucards),
+# then the machine stopped before its filed line. revivefiling() blocked the card but left #9 open and named on no
+# card line, so an issue that depends on #7 could start before #9. It withdraws #9 first, as a failed filing does
+# (unfile(), lib/followups.sh): #9 is closed, and the kept folder's withdrawn list names it for #7's next card.
+t_revivefilingunfile() {
+  local ended c=c20260101T000000-t-7
+  setup "[$(issue 7 2026-01-01)]"
+  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the card's process, ended
+  gonecard $c 7 $ended "$(date)" land
+  jq -cn --arg c "$c" '{card: $c, issue: 7, time: "2026-01-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "abc1234", reason: "", step: "landed", filing: true}' >> "$ST/cards.jsonl"
+  mkdir -p "$T/$CASE/cards"; printf '%s\n' '[P2] a.txt:1 wrong word' 'VERDICT: NO-GO' > "$T/$CASE/cards/$c.review"
+  printf '#9\t[P2] a.txt:1 wrong word\n' > "$T/$CASE/cards/$c.fucards"
+  fx_in 'revivefiling ""'
+  [ "$RC" = 0 ] && grep -qxF 9 "$STUB/closed" 2>/dev/null || fail "revivefiling did not withdraw follow-up #9 of the card it blocked (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(st "select(.card == \"$c\" and .step == \"blocked\") | .filing")" = true ] && grep -qF '#9 [P2] a.txt:1 wrong word' "$ST/kept/$c/$c.withdrawn" 2>/dev/null \
+    || fail "the card was not blocked as a failed filing, or its kept folder does not name #9 as withdrawn: $(st "select(.card == \"$c\")") $(ls "$ST/kept/$c" 2>&1)"
 }

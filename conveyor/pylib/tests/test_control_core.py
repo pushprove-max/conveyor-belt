@@ -142,6 +142,19 @@ class Read(Base):
                   "suiteMachine": {"kind": "ssh", "target": "u@h", "dir": "~"}, "rules": {"pushbatchwhen": "23:59"}})
         self.assertEqual(self.rec("guard", "off")["guard"], None)
 
+    def test_build_prompt_is_read_as_ctlcheck_reads_it(self):
+        """Bug caught: the reader refused a record that `control build-prompt lean` saved (buildPrompt lean, or null),
+        so the next control action failed; or took a buildPrompt ctlcheck() refuses (half) and wrote over it."""
+        for v in ("lean", "full", None):
+            with self.subTest(value=v):
+                self.put({"buildPrompt": v})
+                self.assertEqual(self.rec("pause")["buildPrompt"], v)
+        self.put('{"buildPrompt": "half"}')
+        rc, out, err = self.act("pause")
+        self.assertEqual((rc, out), (1, ""), err)
+        self.assertIn("field buildPrompt", err)
+        self.assertEqual(self.file(), b'{"buildPrompt": "half"}')
+
     def test_keeps_a_number_with_a_fraction_as_jq_writes_it_back(self):
         """Bug caught: the reader refused a record that `control preset` writes (a guard of 50.0, which jq keeps as
         written), so a pause did not pause; or wrote such a number back otherwise than jq does (50, 5e1 for 5E+1).
@@ -376,18 +389,18 @@ class Parity(Base):
         each the sha() of the action's exit, the one line it prints, control.json's bytes and the log of dropped
         holds), each action on the record the actions before it left."""
         self.put(RECORD)
-        actions = [("hold 8 4 5", "bb176b3c881706c1"), ("release 5 3", "88509bfe8afb6d68"),
-                   ("CONVEYOR_RELEASEBY=retry release 4", "45a2afd4fc6f7edb"), ("CONVEYOR_UNLABELED=1 release 9", "1c64a84e67196bf5"),
-                   ("now 7", "579c052b85b56bb9"), ("order 9 c20260101T000000-p-9 9", "e8df20e0488944de"),
-                   ("order --was '[\"9\",\"c20260101T000000-p-9\"]' 4", "952839c0c7f7fcd8"), ("unpin 4 8", "8b48b8c94945614f"),
-                   ("cap 2 keep", "c8164a3c1e891140"), ("cap 2", "a2e1018cd521b305"), ("cap off", "ca813bd0d1744f1e"),
-                   ("guard 40", "f057ae7d6a01e396"), ("guard off", "2e90c4b67e4182fd"), ("pause", "31087d255be7476e"),
-                   ("stop", "f100f63c5000aeaf"), ("resume", "4d1287f00e9a76ba"),
-                   ("rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30 serena=review,build", "46f5e15b50705361"),
-                   ("rules pick=shadow teststeponly=on", "8fcf7a45846a3596"), ("rules teststeponly=on testskip=on", "03c8edd7ba9c2c29"),
-                   ("rules teststep=solo", "03c8edd7ba9c2c29"), ("rules teststeponly=off", "e4de85467499cf93"),
-                   ("CTLSYNC=1 hold 6", "fcc1d768720102d0"), ("order --was '[\"1\"]' 4", "6af34c596d8698f1"), ("cap 0", "6af34c596d8698f1"),
-                   ("hold 0", "6af34c596d8698f1"), ("rules P4=on", "6af34c596d8698f1"), ("order x", "6af34c596d8698f1")]
+        actions = [("hold 8 4 5", "8d894dd402f704ab"), ("release 5 3", "ea491ea688d01b15"),
+                   ("CONVEYOR_RELEASEBY=retry release 4", "5d93164d61ae9a6f"), ("CONVEYOR_UNLABELED=1 release 9", "16ce03625a3a0feb"),
+                   ("now 7", "5660191794e6bc5e"), ("order 9 c20260101T000000-p-9 9", "3b3786861a42c36f"),
+                   ("order --was '[\"9\",\"c20260101T000000-p-9\"]' 4", "14fcfe1ed0423575"), ("unpin 4 8", "ceb3bb015af09efe"),
+                   ("cap 2 keep", "3d0b63b3d4321f3f"), ("cap 2", "ce98980eca479f80"), ("cap off", "09e000d9d7fa5ae1"),
+                   ("guard 40", "07f510d972d7ee5a"), ("guard off", "528d5f47c5cf8065"), ("pause", "fc9411b3a9b1350c"),
+                   ("stop", "16ede543f4461774"), ("resume", "9b83407d1923a976"),
+                   ("rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30 serena=review,build", "c8dff8544e236ccb"),
+                   ("rules pick=shadow teststeponly=on", "a639a0ac443fd228"), ("rules teststeponly=on testskip=on", "e428a11f6a2d738f"),
+                   ("rules teststep=solo", "e428a11f6a2d738f"), ("rules teststeponly=off", "1f2ed0bfb9fc1692"),
+                   ("CTLSYNC=1 hold 6", "31c9a9323f8be716"), ("order --was '[\"1\"]' 4", "445ade2bc8d98d50"), ("cap 0", "445ade2bc8d98d50"),
+                   ("hold 0", "445ade2bc8d98d50"), ("rules P4=on", "445ade2bc8d98d50"), ("order x", "445ade2bc8d98d50")]
         # The refusals (exit 2).
         refused = {"cap 2 keep", "rules teststeponly=on testskip=on", "rules teststep=solo", "order --was '[\"1\"]' 4",
                    "cap 0", "hold 0", "rules P4=on", "order x"}
@@ -405,8 +418,8 @@ class Parity(Base):
         and the log of dropped holds."""
         self.put('{"guard": 50.0, "cap": 6.0, "held": [5.0, 3], "order": [5.0], "nowAsked": 2.0, "startSeen": [-0],'
                  ' "newer": {"n": [5e1, 100e-2, 0.1]}}')
-        actions = [("pause", "ba9f36460d61aea3"), ("hold 5 4", "8141229c907b82d2"), ("order --was '[\"5.0\"]' 5 9", "73fe09702f713b85"),
-                   ("release 5", "349a5e5aae3f3b7d"), ("now 7", "c676e5feabe874f1")]
+        actions = [("pause", "4a893b2efc635350"), ("hold 5 4", "0b17faf44f188852"), ("order --was '[\"5.0\"]' 5 9", "e39fd2414327b652"),
+                   ("release 5", "812a11ee342c6410"), ("now 7", "aa954bc358c0aa3e")]
         self.assertEqual(self.run_actions(actions), [(x, "0", h) for x, h in actions])
         self.assertIn(b'"cap":6.0,"guard":50.0,"held":[3,4],"order":[5,9],"now":[7]', self.file())
 

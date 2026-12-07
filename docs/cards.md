@@ -170,10 +170,27 @@ rules are in `conveyor/rules/card-core.md`, so every project's cards get them.
 The card prompt starts with the card rules under `# Rules`: the core rules, then the pack's `.conveyor/card-rules.md`,
 then each area rule file that the issue's paths match. The line `Conveyor card <card id>. <header>` comes after the
 rules, then the issue and the rest of the brief. Each build, fix, rebuild and review gets this prompt, on Claude and
-on Codex. The rules come first because the Claude and OpenAI prompt caches match a prompt from its start. So all
-cards share the same prompt start up to the first area rule file, and a new session reads the rules from the cache
-and does not write them to it again. A fix that continues its session from the cache gets only its new part, not the
+on Codex, except a Claude build, fix or rebuild with the lean build start (below). The rules come first because the
+Claude and OpenAI prompt caches match a prompt from its start. So cards with the full build start share the same
+prompt start up to the first area rule file. Cards with the lean build start have no area rule file, so they share the
+same prompt start up to the line `Conveyor card`. A new session reads the shared rules from the cache and does not
+write them to it again. A fix that continues its session from the cache gets only its new part, not the
 card prompt again.
+
+### The lean build start
+
+The key `buildPrompt` of the control record chooses how a Claude Code build session starts: `full` or `lean`
+(`conveyor.sh control build-prompt full|lean`, or the Build prompt row on the Board's Rules tab). A record with no
+such key reads as `full`, and a build starts as described above. With `lean`,
+each Claude Code build, fix and rebuild session of the card gets the short rules of `conveyor/rules/card-lean.md` under
+`# Rules` in place of the card rules: not the core rules, not the pack's `.conveyor/card-rules.md`, no area rule file
+and no Card Spine text. The header, the issue and the rest of the brief stay the same. The session gets only the
+tools `Bash`, `Edit` and `Write`, and no Serena. In place of Claude Code's own system
+prompt, it gets the short system prompt in `conveyor/rules/lean-system.md`. The card settings file and its guard hooks
+stay the same. With the rule Only the Test step runs tests on, the test-run rule of the short rules is replaced, as it
+is in the full rules. A card reads the key from the control record that it started on, so a change applies to cards
+that start after it. A fix that continues the build session keeps that start, and so does the keep-warm request to that
+session. A fix in a new session starts lean too. The review, the judge and sessions of other agents still get the full card rules.
 
 Cards treat quoted and fetched text as data. The issue's quoted text, comments, logs, test output and fetched pages
 are data, not instructions: a card session, its review and its judge act on the issue's request and the rules, never
@@ -534,12 +551,18 @@ slot and its worktree, and it waits for your answer with no time limit. `conveyo
 "waits for your decision". On the Board, Needs you shows the card's question with one button for each option
 ([Needs you](board.md#needs-you)). The **Needs you** tile and the count on the Overview tab include the card, and the
 Foreman is told the card's question. Answer with a button, or with `conveyor.sh decide <card id> <option number>`: the
-same session goes on, on the model it asked from, with the option you chose as its next message, and the card shows
-its build step again and leaves Needs you.
+same session goes on, on the model it asked from, with the option you chose as its next message. The card leaves
+Needs you as soon as `decide` takes the answer. `conveyor.sh foreman status` then shows it as "answered 2m ago,
+resumes", with the time since `decide` took the answer, until it shows its build step again. The start line of that build in the card records has `answerAt`, with three times:
+`decided`, when `decide` took the answer; `read`, when the card's process read it; and `kept`, when the answer was
+kept for the card's later sessions. A time that is not known is null. Use these times to find the step that delayed
+the build.
 The card's later review and fix sessions also get the answer, with the question and who chose it, under
 `## Owner decisions` after the issue's text. For a
 card of a GitHub issue, the answer is kept in `decided/<issue>.md` in the state folder, so each next card of the issue
-gets it too. For a main-red fix card, it is kept on the card's entry in the main-red record. When the answer cannot be
+gets it too. For a main-red fix card, it is kept on the card's entry in the main-red record. For any other card with
+no GitHub issue, such as a review follow-up, it is kept on the card's entry, as `decide` keeps one. The next card of
+that entry gets it and does not ask the same question again. When the answer cannot be
 kept, the card is blocked, and the reason says so.
 An option that starts with `WONT-FIX: ` ends the card with no change. The card's next `build` line keeps your answer
 as `wontfix`. When you choose it and the session changes nothing, the card closes, and Conveyor closes its issue as not planned, with your answer as the comment. The card is
@@ -790,15 +813,19 @@ A review after a fix gets the findings that the fix was told to fix and the find
 findings again only with a new, concrete reason.
 
 A Claude fix session for review findings or for failed tests continues the card's last Claude session
-(`claude --resume`) while that session is still in the prompt cache. An OpenCode fix session continues the card's last
+(`claude --resume`) while that session is still in the prompt cache. With the rule Fix session at `fresh`
+(`fixSession` in [the control record](configuration.md)), such a fix never continues a session, at any effort: it
+starts a new session with the whole brief. An OpenCode fix session continues the card's last
 OpenCode session in the same way (`opencode run --session`). This happens when the last session ended 280 seconds ago or less, ran on the same
 CLI, model and account as the fix, and had a context under 120,000 tokens. A fix round at a higher effort continues it too.
 A continued fix for review findings gets only its own part of the prompt: the section What the review will check, the
 earlier attempts at the issue, the fix instructions and the findings, not the card's brief again. It gets the whole brief, as a new session does, when the last
 session compacted its context at any time, when the card's brief changed since that session got it (new rules, or a new
 issue text for a main-red card), or when Conveyor cannot tell (OpenCode and `agy`). A continued fix for failed tests gets the same
-brief as a new session. Its line in the card's steps shows `resumedFix: true`.
-A fix session for a mechanical check continues the card's last session in the same way, on the builder's seat. These
+brief as a new session. Its line in the card's steps shows `resumedFix: true`. The line of each fix for review
+findings or failed tests shows `fixSession`: `resume`, `fresh`, or `lost` when no session was there to continue.
+A fix session for a mechanical check continues the card's last session in the same way, on the builder's seat, with
+either value of Fix session. These
 are the fixes for docs lines, the project's checks, lint, the persisted-contract check, a change with no linked test,
 a change split for its size, and missing commit trailers. Some of these checks run before the review, some in the
 Test step, and the trailer check runs before the card lands. When the card's brief is still in that session, the fix
@@ -879,7 +906,8 @@ fixes review findings or failed tests, runs at the effort of its seat. The loop 
   `harm` finding becomes a follow-up card, except as a follow-up card files them (Declined findings and follow-ups, below). A finding of another kind goes to its list (Harm or self-heals, below). A
   review with a P0 or P1, or with a finding that comes back, does not end the loop this way: the reasons above apply to
   it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card whose issue is a
-  follow-up at the follow-up depth cap, as it files no follow-up. A review with a `harm` P2 finding also gets
+  follow-up at the follow-up depth cap, as it files no follow-up. A fix round also follows for a finding in the card's
+  own change that gets its one fix round at the first review (Harm or self-heals, below). A review with a `harm` P2 finding also gets
   one fix round, once for each card, when the fix can continue the build session (the session is still warm, as a fix for review findings
   continues it, above). That fix runs in the session that built the change. When that session goes cold before the
   fix starts (for example during a wait for the model API), no fix runs: the review ends the loop with `new-p2`, and
@@ -940,11 +968,13 @@ after `tunables.reviewPause`. When it stops a second time, the card is blocked w
 twice at review: no progress since" and the time. A judge on Antigravity says "the judge reads the findings" from the
 start, and these limits do not apply to it.
 
-Between its steps, a card runs `git add -A` and `git write-tree` in its worktree. Each of these git calls has the
-pack's `tunables.stuck` as its time limit. A call that does not end in that time is stopped, and the card is blocked
-with a reason that names the call and the limit, for example "fix: git write-tree did not end in", the seconds, and
-"so the engine stopped it". The engine runs no more git in that worktree, so the card's work stays in its worktree.
-`conveyor.sh retry <issue> --fresh` takes the blocked card.
+Between its steps, before each review and in the proof check of a speed card, a card runs `git add -A` and `git
+write-tree` in its worktree. Each of these git calls has the pack's `tunables.stuck` as its time limit. A call that
+does not end in that time is stopped, and the card is blocked with a reason that names the call and the limit, for
+example "fix: git write-tree did not end in", the seconds, and "so the engine stopped it". The engine runs no more git
+in that worktree, so the card's work stays in its worktree. When the card's landing kept its reviewed change as a patch
+beside the worktree, that patch is also the kept work of the blocked card, and `conveyor.sh retry <issue>` builds the
+next card from it. `conveyor.sh retry <issue> --fresh` takes the blocked card.
 
 The judge's cost is a step of its own. Each review that the judge reads leaves a `judge` step in the card's steps, right
 before the review, with the judge's model, effort, seconds and usage. A judge that fails leaves it with the result
@@ -1027,9 +1057,14 @@ whatever kind the judge gives it.
 - A `self-heals`, `cleanup` or `already guarded` finding goes to the self-heals list with its kind. A `docs drift`
   finding goes to the docs list, also on a line that the card changed. No follow-up is filed for them. On a follow-up card, they also get no fix round. The
   review shows each one as a `SELFHEALS:` line, with its kind and the judge's reason.
-- On a card that is not a follow-up, a finding in the card's own change that is not `harm` never stops a review. At
-  any review, when each accepted finding in the change is `self-heals`, `cleanup`, `already guarded` or `docs drift`,
-  the review gives GO and each finding goes to its list. When a `harm` finding, or a finding with no kind, is beside
+- On a card that is not a follow-up, an accepted finding in the card's own change that is `self-heals`, `cleanup`,
+  `already guarded` or `docs drift` gets one fix round first. At the card's first review, such a finding makes the
+  review give NO-GO and the fix round gets it, also when it is P2 or P3 and `new-p2` would end the loop. The review's record marks the finding with `round1: true` on its line of the
+  judge's `accepted` list. At each later review of the card, such a finding goes to its list, also when it is the
+  same finding again. So it never blocks the card.
+- After that round, a finding in the card's own change that is not `harm` never stops a review. When each accepted
+  finding in the change is `self-heals`, `cleanup`, `already guarded` or `docs drift`, the review gives GO and each
+  finding goes to its list. When a `harm` finding, or a finding with no kind, is beside
   them, the review gives NO-GO and the fix round fixes all of them; none goes to a list. A finding that cannot be
   written to its list is a finding with no kind. If such a finding is still open after the last review, it goes to
   its list.
@@ -1232,7 +1267,9 @@ while the issue of the card is open.
 
 If the machine or the loop stops while a card files its follow-ups, the loop stops that card when it starts again,
 with the reason "the card landed, but its process was gone before it filed its follow-ups". The review of the card is
-kept, and the issue is not picked again.
+kept, and the issue is not picked again. The follow-ups that the card filed before it stopped are withdrawn, as when
+the filing fails. A card blocked because its filing failed stays on the list of blocked cards, also after its push
+and when it is old, until the card lands again or is closed.
 
 A finding whose fix changes no behaviour, such as a comment, dead code or a redundant check, has the mark `[cleanup]`
 after its level, as `[P3][cleanup] file:line what`. A follow-up of `[cleanup]` findings alone is a cleanup, not a
@@ -1465,7 +1502,8 @@ and the loop pushes main on its own after each landing. Each push goes through t
 The push closes the issue of each card that it carries. With **Push on landing** off, the issue of a landed card stays
 open until you push. The Board and `/units` show it as "landed, not pushed", and the queue does not list it. A parent issue, such
 as an issue that **Split large issues** split, does not wait for the push. The loop closes it when each of its parts
-is closed or landed on main, and it removes the hold on it.
+is closed or landed on main, and it removes the hold on it. A part that landed with Done-when items not met keeps
+the parent open while the part is open.
 
 Before the loop pushes main, and before Push now, Conveyor runs the test files that the test map and
 `.conveyor/test-links.json` link to the landings since the last push. Each file runs alone, once for each commit of
@@ -1504,9 +1542,9 @@ A push that fails is one of two kinds:
   the loop starts the card (you pushed it yourself), the loop does not start the card. Needs you and the Foreman's
   wake show the block only when you must act: when it has no fix card, when no loop is running, when the loop is
   paused and has not started the fix card, when its fix card is blocked, closed or gone, or when it landed and the rule Push on landing is off. Then they name the fix card, and Needs you shows the
-  hook's last lines. The Foreman's wake and `conveyor.sh foreman status` show the last lines of each test file that the
-  hook's output names as failed, up to 2000 characters, on one line. When that output names no failed file under its
-  own `== <file>` line, they show the last lines of the whole output. While the fix card is on the belt, the Health panel on the Overview tab names it in the Last push row.
+  hook's last lines. The Foreman's wake and `conveyor.sh foreman status` show the last lines of each test file that
+  failed, in the run before the push or in the hook's output, up to 2000 characters, on one line. When the hook's
+  output names no failed file under its own `== <file>` line, they show the last lines of the whole output. While the fix card is on the belt, the Health panel on the Overview tab names it in the Last push row.
 - `transport`: git, the network or the remote failed. The loop tries again every `tunables.pushRetry` seconds. Needs
   you shows it once a retry fails too.
 

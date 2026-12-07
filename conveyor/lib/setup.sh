@@ -1534,7 +1534,8 @@ doctormerge() {
   esac
 }
 # doctor's line on one Conveyor per machine: the machine's loop (`machine`), and no loop of a project beside it that it
-# did not start (a per-project service left from before, or a `serve` started by hand). Each loop alive names its pid.
+# did not start (a per-project service left from before, or a `serve` started by hand). Each loop alive names its pid;
+# a project's run lock held under a gone loop (its cards', saysloop()) is no loop.
 # Returns 1 when a second loop runs. Needs jq.
 doctorloops() {
   local loops=() mains=() v=() mp='' e t r m s q a is='^([^ ]*/)?bash (.*/)?conveyor\.sh (serve|run( .*)?)$'; local -A up=() loop=()
@@ -1544,6 +1545,9 @@ doctorloops() {
     mains+=("$m")
     s=$(CONVEYOR_MAIN=$m bash "$HERE/conveyor.sh" state-dir 2>/dev/null) && [ -e "$s/cards.jsonl.run" ] || continue
     ! ( flock -n 9 ) 9>>"$s/cards.jsonl.run" 2>/dev/null || continue # no loop holds it
+    # Held while its loop.json names a loop that is gone (saysloop() 1): the cards of a loop killed alone hold it, and
+    # no loop runs. Bug: counted as a loop of pid ?, so doctor said a second loop ran beside the machine's.
+    SAYS=$s/loop.json saysloop; [ $? != 1 ] || continue
     IFS=$'\t' read -r e t < <(jq -r '[.pid, .started] | @tsv' "$s/loop.json" 2>/dev/null) && [ -n "$e" ] && p_alive "$e" "$t" || e='?'
     [ -n "$mp" ] && [ "$(ps -o ppid= -p "$e" 2>/dev/null | tr -d ' ')" = "$mp" ] || loops+=("a loop of $r on its own (pid $e)")
   done < <(projects 2>/dev/null)

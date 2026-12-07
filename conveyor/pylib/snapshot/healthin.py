@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""What health reads beside the card lines (health(), lib/views.sh): the loop's state (state(), daywhy(), ghwait(),
+"""What health reads beside the card lines (health(), lib/views.sh): the loop's state (state(), daywhy(), machinedaywhy(), ghwait(),
 guardhold(), blocknow(), lib/control.sh, lib/records.sh, lib/ghlimit.sh, lib/blockrun.sh), whether the loop runs and
 what it said (SAYS), the push in progress and the last push (PUSHING, PUSHLAST), GitHub's sign-in (ghok(), ghreach(),
 lib/issues.sh), the host's cap (mhost(), lib/pick.sh), another engine's refusal of the pack (machinerefuses(),
@@ -8,13 +8,14 @@ import fcntl
 import importlib.util
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import time
 
 from .. import views
 from . import procs, records
-from .facts import PackError, readjson, readtext, writeatomic
+from .facts import Facts, PackError, readjson, readtext, writeatomic
 from .jqv import floor, fromdate_or, isnum, jround, loads, tostring
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -85,9 +86,96 @@ def daywhy(c, spent):
     return None
 
 
+HOSTREPO = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def hostrecords(h, f):
+    """projects() (lib/machine.sh): [(repo, main)] of the host file h's records, the project alone when it names none;
+    None when they are not understood."""
+    rs = h.get("records") if isinstance(h, dict) else None
+    if rs is None or rs is False:
+        rs = [{"repo": f.repo, "main": f.main}]
+    if not isinstance(h, dict) or not isinstance(rs, list) or not all(
+            isinstance(r, dict) and isinstance(r.get("repo"), str) and HOSTREPO.fullmatch(r["repo"])
+            and isinstance(r.get("main"), str) and r["main"].startswith("/") and r.get("engine") in (None, "checkout")
+            for r in rs) or len({r["repo"] for r in rs}) != len(rs):
+        return None
+    return [(r["repo"], r["main"]) for r in rs]
+
+
+def sameplace(a, b):
+    return a == b or (os.path.isdir(a) and os.path.isdir(b) and os.path.realpath(a) == os.path.realpath(b))
+
+
+def dayfile(st, n):
+    """The spend of <st>/cards.jsonl.day, the loop's file of today's spend: None when it is not one spend, more than 15
+    minutes old or written before today's local midnight."""
+    p = os.path.join(st, "cards.jsonl.day")
+    try:
+        t = int(os.stat(p).st_mtime)
+        v = loads(readtext(p) or "")
+    except (OSError, ValueError):
+        return None
+    if n - t > 900 or time.strftime("%F", time.localtime(t)) != time.strftime("%F", time.localtime(n)):
+        return None
+    u = v.get("usd") if isinstance(v, dict) else None
+    return u if isnum(u) and u >= 0 else None
+
+
+def otherspent(f, repo, m, st):
+    """dayspent() of another record of the host file: its own lines, priced with its own pack; None when it cannot be
+    read."""
+    if not os.path.isdir(st):
+        return None
+    try:
+        c, r = records.ask(st, [("lines", ["cards"]), ("lines", ["retried"])])
+    except (sqlite3.Error, OSError, ValueError):
+        return None
+    return dayspent(Facts(st, {**f.o, "main": m, "repo": repo}), c + r)
+
+
+def machinedaywhy(f, spent):
+    """machinedaywhy() (lib/records.sh): why the all-projects daily limit (the host file's dayUsd) pauses the loop,
+    None when it does not. The spend of each record of the host file is its fresh day file, else read now (this
+    project's with spent()); one that does not read counts as $0."""
+    if nohost(f):
+        return None
+    h = procs.hostjson(f)
+    d = h.get("dayUsd") if isinstance(h, dict) else None
+    if isinstance(d, bool) or not isinstance(d, (int, float)) or d <= 0:
+        return None
+    rs = hostrecords(h, f)
+    if rs is None:
+        return None
+    n, total = f.clock(), 0
+    for r, m in rs:
+        if sameplace(m, f.main):
+            st = f.st
+        else:
+            env = {k: v for k, v in os.environ.items() if k != "CONVEYOR_CARDS"}
+            env.update(CONVEYOR_MAIN=m, PATH=f.binpath)
+            p = _run(["bash", os.path.join(f.code, "conveyor.sh"), "state-dir"], 60, env=env)
+            st = p.stdout.rstrip("\n") if p is not None and p.returncode == 0 else ""
+        s = dayfile(st, n) if st else None
+        if s is None and st:
+            v = spent() if st == f.st else otherspent(f, r, m, st)
+            s = v["usd"] if v is not None else None
+        total += s or 0
+    if total * 100 >= d * 90 - 1e-6:
+        return f"today's spend of every project, {usd(total)}, is 90% or more of the ${tostring(d)} all-projects daily limit"
+    return None
+
+
 def statenow(f, c, pct, free, spent):
     """state(): the loop's state of the control record c, the guard's reading pct and the free KB; spent() gives
-    today's spend when the daily limit asks for it."""
+    today's spend when the daily limit asks for it. A loop that would run is "paused by all-projects daily limit"
+    when machinedaywhy() says so."""
+    s = statefirst(f, c, pct, free, spent)
+    return "paused by all-projects daily limit" if s == "running" and machinedaywhy(f, spent) else s
+
+
+def statefirst(f, c, pct, free, spent):
+    """statenow() before the all-projects daily limit."""
     try:
         fl = f.get("tunables.minFreeDiskGb")
     except PackError:

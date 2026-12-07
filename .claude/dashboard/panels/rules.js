@@ -4,7 +4,7 @@
 // the Overview, each at its place there (order).
 // Rules (the owner chose mockup B, indexed settings, #861): under the head, a search box and an index of seven groups (SETS) as pills, the group picked under them, each in parts (cards) under a heading
 // of their own; with search text, every rule that matches, by group (index()). One row a rule, each with what it does and its control; a choice of two or more is one segmented control (seg). The
-// rows, each in the group and part SETS gives it: the Reviews part's Most and Least reviews per card, Minor findings end the reviews and Why the last 50 cards stopped reviewing (parts/rules-suite.js), Builder and Reviewer (CLI, model and effort), Judge (on or off, CLI, model and effort), Findings the Judge always accepts (the finding kinds the
+// rows, each in the group and part SETS gives it: the Reviews part's Most and Least reviews per card, Minor findings end the reviews, Why the last 50 cards stopped reviewing, Fix session (Resume or Fresh) and Build prompt (Full or Lean) (parts/rules-suite.js), Builder and Reviewer (CLI, model and effort), Judge (on or off, CLI, model and effort), Findings the Judge always accepts (the finding kinds the
 // judge always accepts, with the kinds the review prompt names to pick from), Card account, Review account, Serena (the card sessions that start with Serena, a checkbox a role, with what the build machine
 // found: parts/rules-suite.js). Cards at once, Pause at the weekly Claude limit (Off, 90%, 95%, 98%, beside the weekly limit's use), Test files at once (a stepper for the record's suiteAtOnce, 1 to
 // 999; a note when it is above the machine's test slots, which it runs at; "needs a newer Conveyor" for a record without it), Release suite mode (the record's suiteMode: One by one or In parallel,
@@ -91,7 +91,7 @@
   const SETS = [
     ['queue', 'Queue & intake', 'Choose which issues enter the belt and where they start.', [['filter', 'Issue filtering', 'build', 'never', 'dep-guard', 'followupdepth'],
       ['start', 'Where new issues start', 'start', 'start-collaborator', 'start-outside', 'flakyheld'], ['split', 'Large issue splitting', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars']]],
-    ['models', 'Models & AI', 'Three roles work on each card: Builder, Reviewer and Judge.', [['reviews', 'Reviews', 'reviewsmax', 'reviewsmin', 'minorstop', 'reviewstops'], ['seats', 'Card seats', 'builder', 'reviewer', 'judge', 'judge-always'],
+    ['models', 'Models & AI', 'Three roles work on each card: Builder, Reviewer and Judge.', [['reviews', 'Reviews', 'reviewsmax', 'reviewsmin', 'minorstop', 'reviewstops', 'fix-session', 'build-prompt'], ['seats', 'Card seats', 'builder', 'reviewer', 'judge', 'judge-always'],
       ['routing', 'Automatic model routing', 'pick'], ['accounts', 'Accounts & code search', 'account', 'review-account', 'serena']]],
     ['belt', 'Belt & lanes', 'How many cards run at the same time, and on which cores.', [['concurrency', 'Belt concurrency', 'cap', 'lanes'], ['host', 'Host resources', 'cores']]],
     ['testing', 'Testing & checks', 'Choose the checks of each card and of a release.', [['checks', 'Card checks', 'lint', 'testskip', 'teststep', 'spine', 'teststeponly', 'failfast'],
@@ -203,7 +203,7 @@
       return ['rules', a.map((x) => { const k = String(x).split('=')[0]; if (k === 'reviewsmax' || k === 'reviewsmin') return `${k}=${r[k]}`; if (k === 'healsdays') return `${k}=${num(r.healsdays) === null ? 30 : r.healsdays}`; if (k === 'followupdepth') return `${k}=${num(r.followupdepth) === null ? 3 : r.followupdepth}`; if (k === 'cardusd' || k === 'issueusd' || k === 'dayusd') return `${k}=${r[k] || 'off'}`; if (k === 'teststep') return `${k}=${r[k] === 'solo' ? 'solo' : 'on'}`; return `${k}=${isArea(k) ? (list(r.never).includes(k) ? 'off' : 'on') : r[k] === false ? 'off' : 'on'}`; })];
     }
     if (action === 'atonce') return num(c.suiteAtOnce) === null ? null : ['atonce', [String(c.suiteAtOnce)]];
-    if (action === 'suite-mode') return ['suite-mode', [c.suiteMode === 'parallel' ? 'parallel' : 'serial']];
+    if (action === 'suite-mode') return ['suite-mode', [c.suiteMode === 'parallel' ? 'parallel' : 'serial']]; if (action === 'fix-session') return c.fixSession === 'resume' || c.fixSession === 'fresh' ? ['fix-session', [c.fixSession]] : null; if (action === 'build-prompt') return ['build-prompt', [c.buildPrompt === 'lean' ? 'lean' : 'full']];
     if (action === 'suite-machine') return ['suite-machine', suite.undoArgs(c)];
     if (action === 'cap' || action === 'guard') return [action, [num(c[action]) === null ? 'off' : String(c[action])]];
     if (action === 'judge' && (a[0] === 'on' || a[0] === 'off')) return ['judge', [c.judgeOn === true ? 'on' : 'off']];

@@ -616,12 +616,12 @@ healslog() { # <kind> <card id> <issue> <finding> <effect> <why> <entry> <done> 
     '(if $k == "card" then {card: $id} else {issue: $i} end) + {finding: $f[0:300], effect: $e, why: $why, done: $d}
      + (if $en == "" then {} else {entry: $en} end) + (if $note == "" then {} else {note: $note} end)'
 }
-# Issue <n> as GitHub holds it now ({number, state, title, body, labels}), when it is open and not held
-# (healsheld()); fails otherwise. healssame() and healsmove() read an issue with it just before they close or comment
-# on it, so an edit made before that read is never closed on.
+# Issue <n> as GitHub holds it now ({number, state, title, body, labels, stateReason: a REOPENED one is held}), when it is open and not held
+# (healsheld()); fails otherwise. healssame() and healsmove() read an issue with it just before they close or comment on it, so an
+# edit made before that read is never closed on. Bug: read with no stateReason, an issue reopened as the judge ran was closed.
 healsnow() { # <issue>
   local cur
-  cur=$(timeout 60 gh issue view "$1" --json number,state,title,body,labels 2>/dev/null) \
+  cur=$(timeout 60 gh issue view "$1" --json number,state,title,body,labels,stateReason 2>/dev/null) \
     && jq -e '.state == "OPEN"' <<<"$cur" >/dev/null 2>&1 \
     && jq -e --argjson i "$1" 'index($i) == null' <<<"$(healsheld "[$cur]")" >/dev/null 2>&1 && printf '%s\n' "$cur"
 }

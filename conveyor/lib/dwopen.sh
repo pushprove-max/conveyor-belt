@@ -36,6 +36,13 @@ DWOPEN='[.[] | objects | select(.doneWhen != null)] | last
 # message, once its own Closes line says Refs, still has one.
 # shellcheck disable=SC2034 # read by landone(), lib/claim.sh
 DWCLOSES='\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b\s*:?\s+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+|\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b\s*:?\s+https?://\S+/issues/[0-9]+'
+# The jq def noclose: the string with each closing word's issue (#N, <owner>/<repo>#N, or a link to an issue or pull
+# request) named without its # or address ("Fixes #7" is "Fixes issue 7"), so GitHub closes none on a push or a merge.
+# A text Conveyor copies from a card into a commit message (cardsubject(), lib/card.sh) or a pull request's body
+# (landpr(), lib/push.sh) goes through it. Bug: a builder's `D2 not met: Fixes #7` in a landing pull request's body
+# closed #7 on the merge.
+# shellcheck disable=SC2034 # read by cardsubject() and landpr()
+DWNOCLOSE='def noclose: gsub("(?i)\\b(?<k>close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?<s>:?\\s+)(?:https?://\\S+/(?:issues|pull)/|(?<r>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#)(?<n>[0-9]+)"; "\(.k)\(.s)issue \(if .r then .r + " " else "" end)\(.n)");'
 # The card whose kept patch a card with no Done-when check of its own carries, from its worktree line's note
 # (resumeplan(), lib/card.sh: "... the kept patch of card <id>: ...", not one built from nothing); empty when it has a
 # check, or carries no kept patch.
@@ -60,18 +67,28 @@ DWRULED='([$l[] | objects | select(.step == "test")] | last) as $t
     | [.[] | select(sub("^D[0-9]+: "; "") | sub("^\\*{0,2}[A-Za-z][A-Za-z0-9 -]{0,40}:\\*{0,2}\\s+"; "") as $x
         | any($c[]; . as $k | $x | startswith("`" + $k + "`")
             and (.[($k | length) + 2:] | gsub("^\\s+|[\\s.]+$"; "") | ascii_downcase | IN("passes", "pass", "passes cleanly"))))] end'
+# The archive's lines card <card> can have (archsince(), lib/records.sh, of retried, then of cards): an id that starts
+# with its date (c<YYYYMMDD>T) reads no month older than its own, as a card's lines go to the month of its last line;
+# any other id reads them all. dwopen() below and cardlines() (lib/donewhen.sh) read a card's lines so. Fails when a
+# file cannot be read, both read all the same.
+cardarch() { # <card>
+  local m=0000-00 r=0; [[ $1 =~ ^c([0-9]{4})([0-9]{2})[0-9]{2}T ]] && m=${BASH_REMATCH[1]}-${BASH_REMATCH[2]}
+  archsince retried "$m" || r=1; archsince cards "$m" || r=1; return "$r"
+}
 # The unmet items of card <card>'s last Done-when check, as a JSON list (DWOPEN; [] when every item is met or there is
 # no check), less those the rule Skip the Test step meets for card <card> (DWRULED); with ruled, each item the rule
 # meets, met by the session's line or not, so the closing comment names them all (dwkept()). A retry that lands, or tests, a kept patch with no build has no check of its own: the check of the card
 # whose patch it carries counts, and so on back up the chain (DWFROM, at most 20 cards). A card's lines are those of
-# the ended list and the card records (cardall(), lib/records.sh), then those of the retried file, where retry()
-# (lib/issues.sh) moved the lines of the card whose patch a retry carries. The retried file is read last: a move
-# between the two reads shows a line twice, never loses it. Prints why and fails when its lines cannot be read, or
-# the chain is longer or goes round.
+# the archive (cardarch() above, from the month of its id, as cardlines() in lib/donewhen.sh reads them:
+# the ended list keeps no build, fix nor worktree line of an archived card. Bug: a retry that landed the kept patch of
+# an archived card with an item not met closed its issue), the ended list and the card records (cardall(),
+# lib/records.sh), then those of the retried file, where retry() (lib/issues.sh) moved the lines of the card whose
+# patch a retry carries. The retried file is read last: a move between the reads shows a line twice, never loses it.
+# Prints why and fails when its lines cannot be read, or the chain is longer or goes round.
 dwopen() { # <card> [ruled]
   local l o c=$1 f seen=" $1 " i own='' r tc tm tk
   for ((i = 0; i < 20; i++)); do
-    l=$(cardall "$c" && stdb ask lines retried | jq -Rc --arg c "$c" 'fromjson? | objects | select(.card == $c)') || { echo "the lines of card $c could not be read, so the Done-when check of card $1 is not known"; return 1; }
+    l=$({ cardarch "$c" && cardall "$c" && stdb ask lines retried; } | jq -Rc --arg c "$c" 'fromjson? | objects | select(.card == $c)') || { echo "the lines of card $c could not be read, so the Done-when check of card $1 is not known"; return 1; }
     [ "$i" != 0 ] || own=$l # the test line is the landing card's own, not that of the card whose patch it carries
     f=$(jq -rs "$DWFROM" <<<"$l" 2>&1) || { echo "the worktree line of card $c could not be read, so the Done-when check of card $1 is not known: ${f:0:400}"; return 1; }
     if [ -z "$f" ]; then

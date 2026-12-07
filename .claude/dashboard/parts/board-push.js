@@ -174,6 +174,8 @@
     if (x.state === 'passed') return `Passed on ${at}; ${pushed}`;
     if (x.state === 'flaky') return `Flaky on ${at}: ${cases.length} ${cases.length === 1 ? 'case' : 'cases'} failed in the run and passed their one rerun; ${pushed}`;
     if (x.state === 'failed') return `Failed on ${at}: ${cases.length} ${cases.length === 1 ? 'case' : 'cases'} failed, and Conveyor pushed nothing${x.push ? '. When main is green, press Push landed again.' : ''}`;
+    // A pass its time limit stopped (fulltest.sh, state cut) ran some cases: its reason says how many.
+    if (x.state === 'cut') return `Cut short on ${at}: ${x.reason || 'stopped at its time limit'}, and Conveyor pushed nothing`;
     return `Did not run on ${at}: ${x.reason || 'Conveyor recorded no reason'}`;
   }
   // A run that reused the results of an earlier whole-suite run (a full test's, Push landed's or a release's): the
@@ -674,6 +676,6 @@
         .observe(document.documentElement, { attributes: true, attributeFilter: ['data-ct-dest'] });
     }
     return { caseCounts, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, guarded, split, countMap, counted, colShown, countLine, countPressed: pressed,
-      slicesOf, sliceState, partChip, parents };
+      slicesOf, sliceState, partChip, parents, lastHead };
   });
 })();

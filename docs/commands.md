@@ -215,7 +215,7 @@
   the Board's **Hold**.
 - A parent issue keeps a large piece of work as one issue. Its parts are its GitHub sub-issues, and each part is an
   issue with its own number and its own card. The loop never picks an open issue that has sub-issues. At each turn,
-  the loop closes an open parent when each of its parts is closed or landed on main, with a comment that names them
+  the loop closes an open parent when each of its parts is closed or landed on main with every Done-when item met, with a comment that names them
   and says which landed. This is the same with the rule **Push on landing** on or off. If the rule **Split large
   issues** also split the parent into slices before it got its parts, the parent stays open and held until each of
   those slices has ended too.
@@ -307,7 +307,14 @@ The loop:
 - `perf --json` prints the machine's load now, its readings and the processes that use it most, as one JSON object.
   `perf --sample` adds one line of the same readings to `perf.jsonl` in the state folder: run it once a minute to keep
   a history. `perf --range <5m|1h|24h|7d> --json` adds the readings of that range to the object (`conveyor/README.md`,
-  Why the machine is busy).
+  Why the machine is busy). It also adds `fixRoundsBySession`, the fix rounds by session: for each `fixSession`
+  value of the review and test fixes in the range (`resume`, `fresh` or `lost`), the count of rounds (`rounds`), the
+  median cost in dollars (`usdP50`) and the median seconds with the model (`aiSecP50`). The key is not there when no
+  fix in the range names its session. It also adds `buildsByPrompt`, the builds by prompt: for each `buildPrompt`
+  value of the builds in the range (`full` or `lean`), the count of builds (`builds`), `usdP50`, `aiSecP50`, the
+  median turns (`turnsP50`), the share of cards whose first review is NO-GO (`firstNoGo`) and the share of cards with
+  a lint fix round (`lintFix`). A build that `control stop` stopped counts too. A value with no build in the range is
+  not there.
 - `tuning --json` reads the settings of this machine that slow down tools, hooks and tests, and prints them as JSON.
   It only reads: it changes no setting and makes no model call. Each item says what it found, what the change gives,
   its risk, its badges (`needs sudo`, `reboot`, `security`, `battery`) and the steps that make the change. A trade-off,
@@ -456,8 +463,8 @@ Tests:
   prints the total time and one line of state: "Cards run the Spine", "The Spine is set, but the rule Skip the Test
   step is on: cards do not run it, and the rules for fewer tests are off", or "No Spine is set: a card chooses its
   test files". When the Spine is set and `pipelineFiles` is empty, it adds "The Spine is set, but pipelineFiles names
-  no core path: the rules for fewer tests are off". When the total is over 120 seconds, it adds "The Spine takes <n>
-  s: each card's Test step runs it". It changes no file. `conveyor doctor` shows the same two lines about the rules
+  no core path: the rules for fewer tests are off". When the total is over 120 seconds and the rule Skip the Test step
+  is off, it adds "The Spine takes <n> s: each card's Test step runs it". It changes no file. `conveyor doctor` shows the same two lines about the rules
   for fewer tests as warnings.
 - `tests spine core` shows the core paths of the Card Spine. It prints each path in `pipelineFiles` with the word
   `pipelineFiles` beside it. Then it prints each glob in `areas` whose rule file has the line `Core: yes` in its
@@ -579,7 +586,9 @@ Tests:
   page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
   with a `panels` object. Both commands refuse a file that has no `panels` object, such as the output of
   `conveyor.sh snapshot`, because the page shows nothing from it. Both commands also refuse the Board's page (a page
-  that loads `app.js`) with no `--data`, because that page shows no data from the file alone. The browser is the Chromium that
+  that loads `app.js`) with no `--data`, because that page shows no data from the file alone. `shots` takes that page
+  with no `--data` when a `data.js` file is in the same folder, as with the Board in the state folder, because the
+  page then reads its data from that file. The browser is the Chromium that
   Playwright installed on the host. The machine runs one browser at a time, and the browser holds one test slot while
   it runs. A run that fails takes no pictures, and the card goes on. These exit codes tell why:
   - 3: another card held the browser for 300 seconds (`shots: another card holds the browser; no pictures taken`).
@@ -683,7 +692,8 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   change stays on the list, marked `fixed-unchanged`, for you to read. Each other entry stays, marked `open` or
   `unsure`, with the reason of the model. A verdict with no reason counts as no verdict: when Sonnet gives none, the
   entry stays, marked `unsure`. An entry that a batch card holds is not checked, and the docs list is not
-  checked. The check costs about $0.02 for each entry at list price. `healscheck.json` in the state folder gives
+  checked. When a review shows the finding of an entry again while the check runs, the check does not mark or drop that
+  entry. The check costs about $0.02 for each entry at list price. `healscheck.json` in the state folder gives
   main's commit, the state, the progress of each step, the counts, the dollars of each model, failed calls included,
   and, once done, how many entries each model called open (`open` under `models`). One check runs at
   a time: a second `heals check` exits 2 and gives the start time of the check that runs.
@@ -697,7 +707,8 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   and its check says `kept`.
 
   For both commands, when an id is not an open entry with the `fixed-unchanged` mark, nothing changes and the command
-  exits 2.
+  exits 2. When a review or the logs show the finding of an entry again after the check, the entry loses its
+  `fixed-unchanged` mark.
 - `heals fix` fixes the open comment and doc cleanups of the self-heals list, outside a card. It runs in the background
   and returns at once, with the count of entries and the cost estimate: the count times `heals.fix.estimate`. Its
   entries are the open entries of effect `cleanup` whose finding names a file on main and has one of the words
@@ -784,8 +795,8 @@ Setup and the engine:
   not called) ([Lint](configuration.md#lint)).
   When `test.cardSpine` lists a file, `doctor` shows a `missing` line for each file of the list that git does not
   track, as each card's Test step stops at that file. It shows a `warning` line when the rule Skip the Test step is
-  on, as no card then runs the Spine. When the Spine's total time is over 120 seconds, it shows the note "The Spine
-  takes <n> s: each card's Test step runs it" ([The Card Spine](configuration.md#the-card-spine)).
+  on, as no card then runs the Spine. When the Spine's total time is over 120 seconds and that rule is off, it shows
+  the note "The Spine takes <n> s: each card's Test step runs it" ([The Card Spine](configuration.md#the-card-spine)).
 - `setup pack-commit` shows the pack's change that is not committed. `setup pack-commit yes` commits only the pack on
   the default branch, and `setup pack-commit no` commits nothing ([Setup](setup.md)). When the rule "Push when a card
   lands" is on, `yes` also pushes the commit, through the project's pre-push hook. The push runs in the background,
@@ -834,7 +845,8 @@ Reading the belt:
   the seconds that the card used to reload new Conveyor code there, also when it kept its old code. It is 0 when there
   was no reload, and null on a start record that does not have it. It also prints this for a card whose records went
   to the archive. `history records <card id>`, or `history <card id>`, prints each record line of that card, oldest first, one JSON object a
-  line, also when the lines went to the archive: its `land` and `fit` lines among them ([Cards](cards.md)).
+  line, also when the lines went to the archive: its `land` and `fit` lines among them ([Cards](cards.md)). A line
+  that `retry` copied prints once. A blocked line keeps `retriedAt`, the time of the retry.
   `history misses <card id>`
   prints the `misses` field of each step of that card ([Cards](cards.md)), a step that failed and blocked the card
   too: each cause (`prefix`, `tool`, `wait`) with its count, its tokens and its cost in dollars (`usd`). With no card
@@ -904,6 +916,13 @@ GitHub and releases:
 - `control suite-mode serial` or `control suite-mode parallel` sets how the release suite runs its test files when a
   run names no mode. The default is `serial`. A `--serial` or `--parallel` flag on one run wins for that run.
   `full-test` runs its suite in this mode too.
+- `control fix-session resume` or `control fix-session fresh` sets where a review fix or a test fix runs: in the
+  card's build session (`resume`, the default) or in a new session with the same prompt (`fresh`)
+  ([The control record](configuration.md#the-control-record)).
+- `control build-prompt full` or `control build-prompt lean` sets how a card's Claude Code build session starts: with
+  all card rules and tools (`full`, the default) or with the short rules and the file and shell tools only (`lean`).
+  A card keeps the value it started with. Any other word is refused with the usage text
+  ([The lean build start](cards.md#the-lean-build-start)).
 - `control suite-machine local` runs the release suite on this machine, the default.
   `control suite-machine ssh <user@host> [--dir <folder>]` runs it on a Linux box over ssh.
   `control suite-machine devbox [--size <size>]` runs it on a Namespace Devbox that each run leases and gives back

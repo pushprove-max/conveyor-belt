@@ -15,15 +15,18 @@ const CAREFUL = { id: 'careful', name: 'Careful', from: null, version: 1, set: {
 const FACTORY = { id: 'factory', name: 'Factory default', from: null, version: 1, set: { cap: 6, pushCheck: null, landAs: null, prMerge: null } };
 // sample, not set up, its record control-defaults.json with control over it, the pack's push.check on, push.landAs
 // main and push.prMerge button, the presets
-// given, and the preset picked (null: None); the setup moved on to the step whose name matches at, and the changes
-// sent before it dropped.
-async function setupAt(control, presets, preset, at) {
+// given, and the preset picked (null: None), or with others ({<repo>: its control record}) the other projects of the
+// part and preset the one of them picked; the setup (its Review, opened, for a record that confirms rules) moved on to
+// the step whose name matches at, and the changes sent before it dropped.
+async function setupAt(control, presets, preset, at, others = {}) {
   const w = v2({ query: '?tab=rules&project=sample' }), d = full(), r = d.panels.rules.data;
   r.control = { ...clone(DEFAULTS), onboarded: null, ...control };
   Object.assign(r, { repoUrl: 'https://github.com/example/sample-project', pushCheck: true, packLandAs: 'main', packPrMerge: 'button',
     presets: { file: 'presets.json', unread: null, presets: clone(presets), skipped: [], here: null } });
+  r.others = Object.fromEntries(Object.entries(others).map(([repo, c]) => [repo, { ...clone(r), repo, others: undefined, control: c }]));
   deliver(w, d);
-  if (preset !== null) startFrom(w, `preset:${preset}`);
+  if (box(w).hidden) act(w.document.getElementById('onboard-line'), 'onboard-open').click();
+  if (preset !== null) startFrom(w, Object.hasOwn(others, preset) ? preset : `preset:${preset}`);
   await settle();
   for (let i = 0; i < 6 && !at.test(box(w).querySelector('[aria-current="step"]').textContent); i += 1) {
     act(box(w), 'onboard-next').click();
@@ -123,4 +126,45 @@ test('Setup preset: with None, Next on Landing and push sends push-check default
   const input = 'record pushCheck and landAs null, pack push.check on and main, None picked';
   assert.deepEqual(sends.filter((p) => p.action === 'push-check').map((p) => p.args), [['default']], `Next on Landing and push (${input}) sends push-check default: ${JSON.stringify(sends)}`);
   assert.deepEqual(sends.filter((p) => p.action === 'land-as').map((p) => p.args), [['default']], `Next on Landing and push (${input}) sends land-as default: ${JSON.stringify(sends)}`);
+});
+
+// Bug it catches: a preset or project with Fix session Fresh (fixSession, `control fix-session`) was set up at Resume,
+// as the setup had no copy of the row (onbCopySteps()). The preset's set is one `preset save` keeps and `preset list`
+// gives the snapshot (t_fixsessionpreset, conveyor/tests/fixsession.test.sh).
+test('Setup preset: Next on Models & AI sends a preset\'s Fix session fresh', async () => {
+  const FRESH = { id: 'fresh', name: 'Fresh fixes', from: null, version: 1, set: { fixSession: 'fresh' } };
+  const w = await setupAt({}, [FRESH], 'fresh', /Models/);
+  const sends = await click(w, 'onboard-next');
+  assert.deepEqual(sends.filter((p) => p.action === 'fix-session').map((p) => [p.args, p.setup]), [[['fresh'], true]],
+    `Next on Models & AI (record fixSession resume, preset fresh) sends fix-session fresh: ${JSON.stringify(sends)}`);
+});
+// Bug it catches: a project copied on Step 0 whose record has Fix session Fresh was set up at Resume.
+test('Setup project: Next on Models & AI sends the copied project\'s Fix session fresh', async () => {
+  const w = await setupAt({}, [], 'other', /Models/, { other: { ...clone(DEFAULTS), fixSession: 'fresh' } });
+  const sends = await click(w, 'onboard-next');
+  assert.deepEqual(sends.filter((p) => p.action === 'fix-session').map((p) => [p.args, p.setup]), [[['fresh'], true]],
+    `Next on Models & AI (record fixSession resume, project other fresh) sends fix-session fresh: ${JSON.stringify(sends)}`);
+});
+// Bug it catches: the Setup box had no default for Build prompt, so Next on Models & AI set it to nothing.
+test('Setup: Next on Models & AI sends Build prompt\'s default, full', async () => {
+  const w = await setupAt({}, [], null, /Models/);
+  const sends = await click(w, 'onboard-next');
+  assert.deepEqual(sends.filter((p) => p.action === 'build-prompt').map((p) => [p.args, p.setup]), [[['full'], true]],
+    `Next on Models & AI (record with no buildPrompt) sends build-prompt full: ${JSON.stringify(sends)}`);
+});
+// Bug it catches: a record with buildPrompt lean, not set up yet, was set up at the default, and Next sent
+// build-prompt full over the record's lean.
+test('Setup: Next on Models & AI keeps the record\'s Build prompt lean', async () => {
+  const w = await setupAt({ buildPrompt: 'lean' }, [], null, /Models/);
+  const sends = await click(w, 'onboard-next');
+  assert.deepEqual(sends.filter((p) => p.action === 'build-prompt'), [],
+    `Next on Models & AI (record buildPrompt lean) sends no build-prompt: ${JSON.stringify(sends)}`);
+});
+// Bug it catches: a project set up before Build prompt was added, then set to Lean on the Rules tab, had its Lean
+// put back to Full by Next in the Review of new rules (onbOwn kept no own value for a record that confirms rules).
+test('Setup Review: Next on Models & AI keeps the record\'s Build prompt lean', async () => {
+  const w = await setupAt({ buildPrompt: 'lean', onboarded: { at: '2026-11-01T00:00:00Z', rules: ['cap'] } }, [], null, /Models/);
+  const sends = await click(w, 'onboard-next');
+  assert.deepEqual(sends.filter((p) => p.action === 'build-prompt'), [],
+    `Next on Models & AI in a Review (record buildPrompt lean, onboarded rules [cap]) sends no build-prompt: ${JSON.stringify(sends)}`);
 });

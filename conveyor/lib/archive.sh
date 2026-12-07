@@ -28,8 +28,11 @@ ARCHEVERY=3600
 # issues of the landed list and of the ended list's landed and pushed lines, one a line), and none of its own
 # follow-ups holds ($hold: the follow-ups not ended, and the issues whose lines name one held, through the chain). One
 # with no such card (open, building, blocked, a card shut, or closed on GitHub with no card) holds its parent live.
+# A card blocked as its filing of follow-ups failed (filingfail, read from jq/rows.jq) stays live, pushed or not,
+# until a later landed or closed line of it: the Foreman's blocked list shows that failure (bug: it was moved out).
 # shellcheck disable=SC2016 # jq's own variables
-ARCHPICK='(now - $days * 86400 | todate) as $cut | ($off | split("\n") | map(select(. != "")) | INDEX(.)) as $off
+ARCHPICK=$(sed -n '/^def filingfail:/,/;$/p' "$CODE/jq/rows.jq")'
+(now - $days * 86400 | todate) as $cut | ($off | split("\n") | map(select(. != "")) | INDEX(.)) as $off
   | [inputs | fromjson? | objects | select((.card | type) == "string" and (.time | type) == "string")]
   | ([.[] | select(.step | IN("landed", "pushed")) | .issue | numbers | tostring] + ($gone | split("\n")) | map(select(. != "")) | INDEX(.)) as $fin
   | [.[] | {i: (.issue | numbers | tostring), f: [.followups | arrays | .[] | numbers | tostring]} | select(.f != [])] as $fl
@@ -38,6 +41,7 @@ ARCHPICK='(now - $days * 86400 | todate) as $cut | ($off | split("\n") | map(sel
          . as $h | . + ([$fl[] | select($h[.i] == null and any(.f[]; $h[.] != null)) | .i] | INDEX(.)))) as $hold
   | group_by(.card)
   | map((map(.time) | max) as $t | select($t < $cut and all(.[] | .followups | arrays | .[] | numbers; $hold[tostring] == null)
+      and (. as $l | any(range(length); . as $i | $l[$i] | filingfail and ($l[$i + 1:] | all(.step | IN("landed", "closed") | not))) | not)
       and (if any(.step == "landed" and .done == "main") then true
         elif any(.step == "landed") then any(.step == "pushed") and (.[0].issue == 0 or any(.step == "issue"))
           and ((any(.[]; .step == "pushed" and (.pr | numbers)) | not) or all(.[] | select(.step == "landed"); $off[.sha | tostring] == null))

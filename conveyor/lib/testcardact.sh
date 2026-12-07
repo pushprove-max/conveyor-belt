@@ -4,7 +4,7 @@
 # pick (testpick()) reads that record under the lock of it: a card held here is passed over by the pick that comes
 # after, and a card shut here is not there for it to take. Also the Board's answer to a card with no GitHub issue that
 # waits for the owner's yes (cardyes()), and the owner's decision on a card with no GitHub issue (carddecide()). Sourced by commands/control.sh, commands/shut.sh and commands/testaction.sh,
-# after lib/testaction.sh.
+# after lib/testaction.sh; on use by fufile() (lib/fufile.sh) and answerkeep() (lib/decision.sh: tcanswer()).
 # One lock, one write, all or nothing: with any card id of the list not fit for the action, nothing changes. A card id
 # names an entry by its id or by its card. hold: an entry that waits to be picked; release: an entry that is held; shut:
 # an entry that waits to be picked, which is taken off the record, and its list entries given back to their list
@@ -313,7 +313,7 @@ decideissuekept() { # <card id> <"<issue> <newest card>" the first check printed
 }
 
 carddecideon() { # <card id> <decision>, under TACARDS.lock (carddecide())
-  local rec ent why cur at note
+  local rec ent why cur at
   if [ ! -e "$TACARDS" ]; then rec='[]'; else rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
     || { echo "conveyor: the record of the cards with no GitHub issue could not be read; nothing changed" >&2; return 1; }; fi
   ent=$(tcentry "$1" "$rec") || return 1
@@ -332,19 +332,49 @@ carddecideon() { # <card id> <decision>, under TACARDS.lock (carddecide())
     why=$(tcfixed "$cur") || { echo "conveyor: the lines of card $cur could not be read; nothing changed" >&2; return 1; }
     [ -z "$why" ] || { echo "conveyor: card $1 $why; $DECIDEONLY; nothing changed" >&2; return 2; }
   fi
+  at=$(clock)
+  tcdecidewrite "$1" "$rec" "$ent" "$2" "$at" || return 1
+  decidesaid "$1" "$at"
+}
+# The answer to the question a build session of <card>, a card with no GitHub issue and no main-red fix card, asked
+# (askowner(), answerkeep(), lib/decision.sh), as <decision> at <time>, at the end of the body of its entry, as decide
+# writes one (tcdecidewrite()), so the entry's next card is built with it. Under the records' lock, then TACARDS.lock, as
+# carddecideno() takes them; the card is in flight, which decide refuses. Bug: the answer was kept nowhere, so the card
+# blocked by askfiling() was given back (TCRETRY) and its next card asked the same question again. A card with no entry
+# (a land-branch card not given back yet) keeps none. Fails, with why on stderr, when the record does not read or is not
+# written, or the entry that names the card has another card now.
+tcanswer() { # <card> <time | now> <decision>
+  local lock rc=0 rec ent
+  [ -e "$TACARDS" ] || return 0
+  { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" \
+    || { echo "conveyor: the record of the cards with no GitHub issue could not be locked" >&2; return 1; }
+  # A <time> of now is the clock's once the lock is held, printed when kept (answerkeep(), as reddecide() does).
+  [ "$2" != now ] || set -- "$1" "$(clock)" "$3" now
+  if ! rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null); then echo "conveyor: the record of the cards with no GitHub issue could not be read" >&2; rc=1
+  elif ! ent=$(tcentry "$1" "$rec"); then rc=1
+  elif [ "$ent" = null ]; then :
+  elif ! jq -e --arg c "$1" '.card == $c and (.id | type) == "string" and (.body | type) == "string"' <<<"$ent" >/dev/null; then
+    echo "conveyor: card $1 is no longer the card of its entry, or the entry has no id or no body" >&2; rc=1
+  else tcdecidewrite "$1" "$rec" "$ent" "$3" "$2" || rc=1
+    [ "$rc" != 0 ] || [ "${4:-}" != now ] || printf '%s\n' "$2"; fi
+  exec {lock}>&-
+  return $rc
+}
+# The write of carddecideon() and tcanswer(), under TACARDS.lock: <decision> at <time> at the end of the body of <entry>
+# of <the record's cards json>, after the scope line of the entry's kind. Fails, with why on stderr, when not written.
+tcdecidewrite() { # <card> <the record's cards json> <entry> <decision> <time>
+  local note
   # The scope line of the card's kind: a follow-up's, a split part's or a release notes card's (as filed), else DECIDECARD.
   case $(jq -r --arg fu "$FOLLOWUP" "$CARDKIND"'cardkind($fu) as $k | if $k == "followup" then "followup"
       elif $k == "issue" and (.label // "" | tostring | test("^Split part of #[1-9][0-9]*$")) and (.parent | type) == "number" then "part"
-      elif $k == "issue" and .label == "Release notes" and .parent == null then "notes" else "card" end' <<<"$ent") in
+      elif $k == "issue" and .label == "Release notes" and .parent == null then "notes" else "card" end' <<<"$3") in
     followup) note=$DECIDENOTE ;;
     part) note=$DECIDEPART ;;
     notes) note=$DECIDENOTES ;;
     card) note=$DECIDECARD ;;
     *) echo "conveyor: the kind of card $1 could not be read; nothing changed" >&2; return 1 ;;
   esac
-  at=$(clock)
-  jq -c --arg e "$(jq -r .id <<<"$ent")" --arg at "$at" --arg d "$2" --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$note" "$DECIDESEC$DECIDEJQ"'{cards: map(if .id == $e
-      then .body = (.body | decided($h; $n; $at; $d)) else . end)}' <<<"$rec" > "$TACARDS.new" \
+  jq -c --arg e "$(jq -r .id <<<"$3")" --arg at "$5" --arg d "$4" --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$note" "$DECIDESEC$DECIDEJQ"'{cards: map(if .id == $e
+      then .body = (.body | decided($h; $n; $at; $d)) else . end)}' <<<"$2" > "$TACARDS.new" \
     && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; echo "conveyor: the record of the cards with no GitHub issue could not be written; nothing changed" >&2; return 1; }
-  decidesaid "$1" "$at"
 }

@@ -208,10 +208,14 @@ rerunkeep() { # <worktree> <changes> <tree a> <tree b>
   fi
   # awk alone, not grep: a list with no case line (a run that ended before any test file) is no failure under pipefail.
   # rd and kc, a line each, reach awk through the environment: the awk of macOS refuses a newline in a -v value.
+  # A case an `off` line names (flakyoff()) keeps no `ok` line, as this list keeps no `off` line: once its flaky entry
+  # aged out, that `ok` line alone kept it skipped. flakyoff() adds both again while the entry keeps it off.
   RK_R=$rd RK_K=$kc awk -F'\t' 'BEGIN { n = split(ENVIRON["RK_R"], x, "\n"); for (i = 1; i <= n; i++) d[x[i]] = 1
       n = split(ENVIRON["RK_K"], x, "\n"); for (i = 1; i <= n; i++) { split(x[i], y, "\t"); kf[y[1]] = 1; e[x[i]] = 1 } }
+    FNR == NR { if ($1 == "off" && NF == 3) off[$2 "\t" $3] = 1; next }
     $1 != "pass" && $1 != "ok" && $1 != "fail" { next }
-    { if ($2 in kf) { if (!($1 == "ok" && (($2 "\t" $3) in e))) print } else if (!($2 in d)) print }' "$1.rerun"
+    $1 == "ok" && (($2 "\t" $3) in off) { next }
+    { if ($2 in kf) { if (!($1 == "ok" && (($2 "\t" $3) in e))) print } else if (!($2 in d)) print }' "$1.rerun" "$1.rerun"
 }
 # What rerunsince() (lib/testlist.sh) gives pylib.testsel rerun of the files that differ between <tree a>, the tree last
 # tested, and <tree b>, the tree now (its rd, `<status>\t<file>` lines), into its locals: those whose change is of

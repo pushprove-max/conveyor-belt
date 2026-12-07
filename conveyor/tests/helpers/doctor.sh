@@ -4,10 +4,14 @@
 
 # A PATH holding every program this one does but <name>...: a folder of links, so the machine's own copy is gone too.
 # The first of a name on PATH is the one linked; all are made by one ln, not one ln a program (thousands of them).
-without() { local p=$T/$CASE/without-${*// /-} d f n fs=(); local -A seen; mkdir -p "$p"
+# The links are in <folder>/bin, beside an opt that links to Homebrew's: on macOS conveyor.sh's p_path() takes the
+# prefix from the linked gtimeout, so it finds the gnubin folders there and puts back only <folder>/bin, not
+# Homebrew's own bin with the programs left out.
+without() { local p=$T/$CASE/without-${*// /-} d f n o fs=(); local -A seen; mkdir -p "$p/bin"
+  o=$(p_brewprefix)/opt; [ ! -d "$o" ] || [ -e "$p/opt" ] || ln -s "$o" "$p/opt"
   for d in ${PATH//:/ }; do for f in "$d"/*; do n=${f##*/}
     case " $* " in *" $n "*) ;; *) [ -x "$f" ] && [ -z "${seen["$n"]:-}" ] && seen["$n"]=1 && fs+=("$f") ;; esac
-  done; done; [ ${#fs[@]} = 0 ] || ln -s "${fs[@]}" "$p/"; echo "$p"; }
+  done; done; [ ${#fs[@]} = 0 ] || ln -s "${fs[@]}" "$p/bin/"; echo "$p/bin"; }
 # Each doctor case below is the sample, set up with its pin (doctordone), and the doctor runs it is about. The set-up
 # sample is made once per run (doctormake, lib.sh template) and copied, not set up again in each case. The copy names
 # its own folder where the template's names its: in each text file (the git configs, the host file, the version

@@ -18,6 +18,16 @@ cardgit() { # <worktree> <git subcommand and its arguments>
   [ "$rc" != 124 ] || printf 'git %s did not end in %ss, so the engine stopped it\n' "$*" "$STUCK" > "$w.githung"
   return "$rc"
 }
+# Stages the whole worktree (cardgit() add -A) and says whether a change is staged (`diff --cached --quiet`, with
+# <diff arguments>): exit 0 when one is (or diff failed some other way, as before), 1 when none is, the stage failed,
+# or either call did not end (its reason in <worktree>.githung, which the caller asks cardhung() about).
+# Bug: `add -A && ! cardgit diff` read a diff that did not end (124) as a change, so no caller asked cardhung().
+cardchange() { # <worktree> [<diff arguments>]
+  local rc
+  cardgit "$1" add -A || return 1
+  cardgit "$1" diff --cached --quiet "${@:2}"; rc=$?
+  [ "$rc" != 0 ] && [ "$rc" != 124 ]
+}
 # After a cardgit() call that failed: when it did not end (<worktree>.githung), blocks the card with that reason after
 # <step> and returns 0; else returns 1, and the caller goes on as for any failed git call.
 cardhung() { # <card> <issue> <worktree> <step, as the reason names it: build, review 2, fix>

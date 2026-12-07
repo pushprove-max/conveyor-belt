@@ -246,6 +246,13 @@ t_privrepoother() {
   out=$(loop gh-write api 'repos/{owner}/{repo}/issues/7/comments' -f body="$(cat "$T/$CASE/body")" 2>&1) \
     || fail "gh-write api repos/{owner}/{repo}/issues/7/comments, the private pack remote's own write, was refused: $out"
 }
+# Bug it catches: privhere() read the value -- of a value option (--jq --, which gh takes as the jq text) as the end of
+# options, so the --hostname=<host> after it went unchecked and a private project's home path was posted to that host.
+t_privvaluedash() {
+  privsetup none; echo PRIVATE > "$STUB/visibility"
+  out=$(loop gh-write api 'repos/{owner}/{repo}/issues/7/comments' --jq -- --hostname=ghe.example.com -f body="$(cat "$T/$CASE/body")" 2>&1); [ $? = 3 ] && grep -q 'home path' <<<"$out" \
+    || fail "gh-write api repos/{owner}/{repo}/issues/7/comments --jq -- --hostname=ghe.example.com -f body=<a home path>, from a private project, was posted unchecked: $out"
+}
 
 # Bug (#2814): cliwords() left out each line the privacy check hits in a private repository too, whose words are not
 # published. The credential mask stays in every repository; in a public one the address's line is still left out.

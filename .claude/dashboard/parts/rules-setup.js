@@ -124,6 +124,10 @@
   // onbDefault of a setting that is not one of the record's rules. role(key): a seat's default model, in words.
   function onbSettingDefault(k, at, role) {
     if (k === 'dep-guard') return ['On', [['dep-guard', ['on']]], at({ depGuard: true })];
+    // Fix session: resume, as control-defaults.json has it.
+    if (k === 'fix-session') return ['Resume', [['fix-session', ['resume']]], at({ fixSession: 'resume' })];
+    // Build prompt: full, as a record without buildPrompt reads it (`control build-prompt`).
+    if (k === 'build-prompt') return ['Full', [['build-prompt', ['full']]], at({ buildPrompt: 'full' })];
     // Land as and Test before a push: the pack's value, which a record with no setting takes. Each sends its default
     // (`land-as default`, `push-check default`), so the record names no setting and a later change to the pack's
     // push.landAs or push.check takes effect.
@@ -185,8 +189,11 @@
   // once it is set (control-defaults.json has none: the pack's value counts), so the rows name no data-keys and are
   // asked whatever the record holds; their keys are read here.
   const REVIEW_ROWS = ['reviewsmax', 'reviewsmin', 'minorstop'];
-  // The keys of rule k in a record: its row's (ROWKEYS), Lanes' own, a review rule's, and the Judge's with its always-accepted kinds.
-  const keysOf = (k) => (k === 'lanes' ? ['lanes', 'laneLend'] : REVIEW_ROWS.includes(k) ? [`rules.${k}`] : (ROWKEYS[k] || []).concat(k === 'judge' ? ROWKEYS['judge-always'] : []));
+  // The keys of rule k in a record: its row's (ROWKEYS), Lanes' own, a review rule's, Build prompt's, and the Judge's
+  // with its always-accepted kinds. Build prompt's row names no data-keys: control-defaults.json has no buildPrompt (a
+  // record without it reads as full), and a row with keys is asked only when the record holds one (onbAsked).
+  const keysOf = (k) => (k === 'lanes' ? ['lanes', 'laneLend'] : REVIEW_ROWS.includes(k) ? [`rules.${k}`] : k === 'build-prompt' ? ['buildPrompt']
+    : (ROWKEYS[k] || []).concat(k === 'judge' ? ROWKEYS['judge-always'] : []));
   const valOf = (o, x) => (x.startsWith('rules.') ? o.rules[x.slice(6)] : o[x]);
   // The changes that set rule k to its value in the record src (the record in force is c), as the Rules tab sends
   // them; null when a value is not one the rule's row sends (the rule then keeps its default).
@@ -196,7 +203,8 @@
       return [['lanes', [JSON.stringify(list(src.lanes))]], ['lanes', ['lend', src.laneLend ? 'on' : 'off']]];
     }
     const top = { cap: 'cap', guard: 'guard', atonce: 'atonce', 'suite-mode': 'suite-mode', suite: 'suite-machine', builder: 'model',
-      reviewer: 'reviewer', account: 'account', 'review-account': 'review-account', start: 'start', 'push-check': 'push-check', 'dep-guard': 'dep-guard' };
+      reviewer: 'reviewer', account: 'account', 'review-account': 'review-account', start: 'start', 'push-check': 'push-check', 'dep-guard': 'dep-guard',
+      'fix-session': 'fix-session', 'build-prompt': 'build-prompt' };
     // undoOf gives the change that puts a record's value back: here, src's value. A seat that names no CLI (the
     // engine's seed, as control-defaults.json has it) is the default.
     const seat = (action) => undoOf(src, action, ['seat']) || [action, ['default']];
@@ -259,11 +267,12 @@
   // a record with no onboarded key too, or an object whose rules are missing or an empty list) but holds a setting for
   // k: a value of k's keys (keysOf) other than its default's (onbDefault). The setup then keeps that value, and sends
   // nothing for it, in place of the default. null for a rule at its default (the default is shown), and for a record
-  // that confirms a rule (a Review asks only rules added since).
+  // that confirms a rule (a Review asks only rules added since), but Build prompt: a record holds buildPrompt only once
+  // `control build-prompt` set it (control-defaults.json has none), so a Review keeps its value too.
   function onbOwn(k, c, d) {
     const me = ctl(), ob = me && me.onboarded;
     if (!me || !me.rules || typeof me.rules !== 'object') return null;
-    if (ob != null && (typeof ob !== 'object' || Array.isArray(ob) || list(ob.rules).length)) return null;
+    if (k !== 'build-prompt' && ob != null && (typeof ob !== 'object' || Array.isArray(ob) || list(ob.rules).length)) return null;
     const dflt = onbDefault(k, me)[2];
     if (keysOf(k).every((x) => same(valOf(me, x), valOf(dflt, x)))) return null;
     return onbCopyFrom(k, Object.assign({}, S.d, { control: me }), c, d);

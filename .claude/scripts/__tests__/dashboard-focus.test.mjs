@@ -43,6 +43,33 @@ test('the "N more" button of a list of names moves the focus to the first name i
   assert.deepEqual(calls.map(([el, a]) => [el.textContent, a]), [['d', '[]']], 'focused with no preventScroll');
 });
 
+// Bug it catches: a list's key held the shown text of a list inside one of its names (a card's slices), "3 more"
+// included, so opening that inner list changed the outer key and the next redraw drew the outer list closed.
+test('opening a list inside an open list of names keeps the outer list open at the next redraw', () => {
+  const { w } = page();
+  const app = {
+    h: (tag, cls, text) => { const e = w.document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; },
+    bind: (f) => f(), edited: (_list, f) => f(), findingText: {},
+  };
+  w.DASH_APP = { core: (fn) => fn(app) };
+  w.eval(read('parts/app-facts.js'));
+  // Five waits, each with five slices of its own in a list of its place: the outer list and #4's inner list.
+  const draw = () => app.findingText.names([1, 2, 3, 4, 5], null, (n) => {
+    const s = w.document.createElement('span');
+    s.append(`#${n} `, app.findingText.names([1, 2, 3, 4, 5].map((k) => `#${n}${k}`), null, null, `slices of ${n}`));
+    return s;
+  }, 'waits');
+  const first = draw();
+  w.document.body.append(first);
+  first.querySelector(':scope > .fact-more').click();
+  const four = [...first.children].find((x) => x.textContent.startsWith('#4 '));
+  four.querySelector('.fact-more').click();
+  const again = draw();
+  assert.equal(again.querySelector(':scope > .fact-more'), null, 'the outer list is drawn open');
+  const fourAgain = [...again.children].find((x) => x.textContent.startsWith('#4 '));
+  assert.ok(fourAgain && !fourAgain.querySelector('.fact-more'), "#4's slice list is drawn open too");
+});
+
 // Bug it catches: focusQuiet without preventScroll scrolls the page at a redraw; focusInto with it leaves a move the
 // user asked for (a jump to a row) out of sight. A missing element (a row that a draw took out) must not throw.
 test('focusQuiet focuses with no scroll, focusInto lets the page scroll, and each does nothing for a missing element', () => {

@@ -140,6 +140,11 @@ while [ $# -gt 0 ]; do
 done
 printf '\035\n%s' "$PROBLEMS"
 '''
+# The watcher's arguments to PROBLEMS, for watch_record.problems().
+ARGS = ("--argjson", "push", "600", "--argjson", "now", str(NOW), "--argjson", "poll", "60",
+        "--argjson", "await", '[[7, "a"], [8, "b"]]', "--argjson", "kept", "[]",
+        "--argjson", "owed", '[[7, "OWED: check the list beside #7", "123"]]', "--argjson", "hist", "[null]",
+        "--slurpfile", "kinds", KINDS)
 
 
 class Idle(unittest.TestCase):
@@ -180,19 +185,34 @@ class Idle(unittest.TestCase):
         # Bug it catches: the watcher's own path (watch_record.problems()) passes PROBLEMS an $idle that is not idle.py's
         # verdict of the snapshot (false for each, say), so an idle project never wakes while the rows above, given
         # idle.py's verdict directly, still pass.
-        args = ("--argjson", "push", "600", "--argjson", "now", str(NOW), "--argjson", "poll", "60",
-                "--argjson", "await", '[[7, "a"], [8, "b"]]', "--argjson", "kept", "[]",
-                "--argjson", "owed", '[[7, "OWED: check the list beside #7", "123"]]', "--argjson", "hist", "[null]",
-                "--slurpfile", "kinds", KINDS)
         old = watch_record.PROBLEMS
         watch_record.PROBLEMS = problems
         try:
             for name, s in snaps:
-                rc, got = watch_record.problems(s, *args)
+                rc, got = watch_record.problems(s, *ARGS)
                 with self.subTest(watcher=name):
                     self.assertEqual(rc, 0, f"snapshot {s!r}: watch_record.problems() exit")
                     self.assertEqual(["\t".join(x.split("\t")[:2]) for x in got], rows[name],
                                      f"snapshot {s!r}: watch_record.problems() rows are not those of idle.py's verdict")
+        finally:
+            watch_record.PROBLEMS = old
+
+    def test_noloop_row_names_the_daily_limit(self):
+        # Issue 3044. Bug it catches: with no loop and the daily limit's pause in health.state, the wake said only "no
+        # loop is running", an order to start a loop that would pick no card. A live loop (a paused `serve` reads as
+        # one: test_snapshot_more.py's test_loopruns_reads_a_loop_paused_by_the_daily_limit) gives no noloop row.
+        old = watch_record.PROBLEMS
+        watch_record.PROBLEMS = watch_jq.problems()
+        paused = "no loop is running, and the daily limit pauses picks: a loop started now picks no card"
+        try:
+            for health, want in [({"loop": True, "state": "paused by daily limit"}, []),
+                                 ({"loop": False, "state": "paused by daily limit"}, [paused]),
+                                 ({"loop": False, "state": "paused by all-projects daily limit"}, [paused]),
+                                 ({"loop": False, "state": "running"}, ["no loop is running"])]:
+                rc, got = watch_record.problems(snap(health), *ARGS)
+                with self.subTest(health=health):
+                    self.assertEqual(rc, 0, f"health {health}: watch_record.problems() exit")
+                    self.assertEqual([x.split("\t")[3] for x in got if x.startswith("noloop\t")], want, f"health {health}: rows {got}")
         finally:
             watch_record.PROBLEMS = old
 

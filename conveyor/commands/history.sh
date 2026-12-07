@@ -36,10 +36,13 @@
 . "$HERE/lib/install.sh" || exit 1
 . "$HERE/lib/setup.sh" || exit 1
 names || exit 1
-# A retry copies an archived card's lines to the retried file: each line once, its first copy, ordered by time.
+# A retry copies an archived card's lines to the retried file, its blocked line with the fields MOVETAG (lib/issues.sh)
+# adds: each line once, ordered by time. A blocked line and its copy are one line less those fields (RETRYTAGS, lib/lane.sh); the copy, which
+# holds when and why the card was given back (retriedAt), is the one kept, else the first.
 cardrecords() { # <card>
   cardlines "$1" 2>/dev/null | jq -cRn --arg c "$1" '[inputs | fromjson? | objects | select(.card == $c)] | to_entries
-    | unique_by(.value | tojson) | sort_by(.value.time, .key)[].value'
+    | group_by(.value | if .step == "blocked" then '"$RETRYTAGS"' else . end | tojson)
+    | map(sort_by(.value.retriedAt == null) | .[0]) | sort_by(.value.time, .key)[].value'
 }
 # `history <card id>` is `history records <card id>`; only a word of a card id's form (CARDIDRE, lib/control.sh).
 [ $# = 2 ] && [[ $2 =~ $CARDIDRE ]] && { cardrecords "$2"; exit; }

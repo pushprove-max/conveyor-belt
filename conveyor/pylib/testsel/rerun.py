@@ -74,9 +74,10 @@ def keep(old: Rerun, changes: list[tuple[str, str]], readers: Readers, owncases:
     the tree last tested and the tree now): none of a test file whose last pass read one of them (<readers>). A test
     file the fix edited (M) inside some of its cases alone (<owncases>), of which the list keeps `ok` lines and no
     `pass` line, and whose pass read no other changed file, keeps its `fail` lines and the `ok` lines of each case the
-    fix left: the run again runs the edited cases and the failed ones alone. Of such a file, a case an `off` line names
-    keeps no `ok` line either: flakyoff() kept it off, it did not pass, and this list keeps no `off` line to show that,
-    so its `ok` line would keep it off once its flaky entry has aged out."""
+    fix left: the run again runs the edited cases and the failed ones alone. Of any file, a case an `off` line names
+    keeps no `ok` line: flakyoff() kept it off, it did not pass, and this list keeps no `off` line to show that, so its
+    `ok` line would keep it off once its flaky entry has aged out. flakyoff(), after this, adds both again while the
+    entry keeps the case off."""
     kc: dict[str, set[str]] = {}
     off = {(x[1], x[2]) for x in old.rows if x[0] == "off" and len(x) == 3}
     for st, f in changes:
@@ -89,10 +90,10 @@ def keep(old: Rerun, changes: list[tuple[str, str]], readers: Readers, owncases:
         kc = {f: c for f, c in kc.items() if f not in other}
     out = []
     for x in old.rows:
-        if x[0] not in KEEP:
+        if x[0] not in KEEP or (x[0] == "ok" and (x[1], x[2]) in off):
             continue
         if x[1] in kc:
-            if not (x[0] == "ok" and (x[2] in kc[x[1]] or (x[1], x[2]) in off)):
+            if not (x[0] == "ok" and x[2] in kc[x[1]]):
                 out.append(x)
         elif x[1] not in rd:
             out.append(x)

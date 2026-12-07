@@ -42,6 +42,18 @@ t_cardspineunset() {
   [ "$RC" = 0 ] && grep -qx a.test.sh "$T/$CASE/files" && ! grep -q '^s' "$T/$CASE/files" \
     || fail "with no Spine the linked a.test.sh was not listed, or a Spine file was: $(cat "$T/$CASE/files" "$T/$CASE/run.out")"
 }
+# Bug it catches: with a Spine, a file of a case that failed in the last run (s2.test.sh) was listed only when the
+# change's map and links select it (testsel() narrow), and a file that failed with no case named (s3.test.sh) not at
+# all; the Spine's list promises each file of the last run's failures (docs/configuration.md, The Card Spine).
+t_cardspinefailsleft() {
+  setup '[]'; tune '.test.cardSpine = ["s1.test.sh"]'
+  fx_wt 'echo two >> a.txt && echo o > o.test.sh' s1.test.sh s1 s2.test.sh s2 s3.test.sh s3
+  printf 'fail\ts2.test.sh\tone\nfail\ts3.test.sh\n' > "$FXWT.rerun"
+  spinelistrun 'FAILSLEFT=1'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/files")" = $'o.test.sh\ns1.test.sh\ns2.test.sh\ns3.test.sh' ] \
+    && [ "$(jq -c '{s2: .["s2.test.sh"], s3: .["s3.test.sh"]}' "$T/$CASE/reasons")" = '{"s2":"rerun:one","s3":"rerun"}' ] \
+    || fail "the Spine's list left out a file that failed in the last run: $(cat "$T/$CASE/files" "$T/$CASE/reasons" "$T/$CASE/run.out")"
+}
 # Bug it catches: an empty Spine ([]) was read as a Spine, so the links stopped adding their files.
 t_cardspineempty() {
   spinefx '[]'
@@ -67,6 +79,15 @@ t_cardspinepretest() {
   spinefx '["s1.test.sh"]'
   spinelistrun 'OWNONLY=1'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/files")" = o.test.sh ] || fail "the run before the review did not list the own file alone: $(cat "$T/$CASE/files" "$T/$CASE/run.out")"
+}
+# Bug it catches: a change to the runner's library tests/lib.sh (no case of its own) counted it as one of the card's
+# own test files, so the zero-case check (nocases()) failed the card's run. tests/lib.test.sh, named as a test, stays one.
+t_cardspinelibhelper() {
+  setup '[]'
+  fx_wt 'mkdir -p tests && echo l > tests/lib.sh && echo t > tests/lib.test.sh && echo o > o.test.sh' m.txt m
+  fx_in "owntests \"\$FXWT\" > \"$T/$CASE/files\""
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/files")" = $'o.test.sh\ntests/lib.test.sh' ] \
+    || fail "owntests of a change adding tests/lib.sh, tests/lib.test.sh and o.test.sh did not list the two test files alone: $(cat "$T/$CASE/files" "$T/$CASE/run.out")"
 }
 # Bug it catches: after a session changed the change, test.changed (runfiles()) took a Spine file that passed before
 # off the run. It still takes off the own file that passed and that it does not select.
@@ -233,4 +254,25 @@ lib/state/*  rules/state.md" ] || fail "tests spine core with two pipelineFiles,
   out=$(loop tests spine core 2>&1) || fail "tests spine core with no core path failed: $out"
   [ "$out" = "No core path: pipelineFiles is empty, and no area rule file has the line Core: yes" ] \
     || fail "tests spine core with pipelineFiles [] and no areas printed: $out"
+}
+
+# Bug it catches: a helper that a Spine file of this repository loads, itself or through another helper, was not on
+# pipelineFiles, so a card could weaken the Spine through it with no owner approval: helpers/release.sh, which
+# helpers/releaseboard.sh loads for releaseprivate.test.sh, and foreman/tests/casesreport-helper.sh, which
+# foreman/files.test.sh loads through "$SRC/tests/". The helpers are the files of a tests folder, not test files, that
+# the release closure (tools/closure.sh --from, the reader of file-relative paths and folder variables) reaches from
+# the Spine; each is checked by onpipeline() (lib/followups.sh), the reader the claim and follow-up checks use.
+t_spinehelpers() {
+  local top=$SRC/.. pf f h reach off='' n=0 from=()
+  eval "$(sed -n '/^onpipeline() {/,/^}/p' "$SRC/lib/followups.sh")"
+  pf=$(jq -c '.pipelineFiles' "$top/.conveyor/project.json") \
+    && for f in $(jq -r '.test.cardSpine[]' "$top/.conveyor/project.json"); do from+=(--from "$f"); done \
+    && [ ${#from[@]} -gt 0 ] || fail "the Spine and pipelineFiles could not be read from this checkout's pack"
+  reach=$(bash "$SRC/tools/closure.sh" "${from[@]}" "$top" 2>&1) || fail "closure.sh --from the Spine failed: $reach"
+  while IFS= read -r h; do
+    n=$((n + 1)); [ "$(onpipeline "$h" <<<"$pf")" = 1 ] || off+=" $h"
+  done < <(grep -E '(^|/)(tests|__tests__)/' <<<"$reach" | grep -v '\.test\.')
+  # A walk that found no helper at all (the reader no longer following the files' loads) would pass with nothing checked.
+  [ "$n" -gt 0 ] || fail "no helper of the Spine files was found in: $reach"
+  [ -z "$off" ] || fail "a helper of a Spine file is not on pipelineFiles:$off"
 }

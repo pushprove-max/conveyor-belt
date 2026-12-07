@@ -379,7 +379,8 @@ prtext() { # <text>
 # in it, in landing order (the cards whose pushed line names it, and those still on LANDING of another one closed
 # unmerged, then those this push carries), each with its
 # "Closes #N" (a card of no issue has none; one that landed with unmet Done-when items has "Refs #N": lib/dwopen.sh), title, card id, Done-when check with its D<n> lines (doneLines, each with
-# its state), fix rounds and the tests it ran (each file, with the cases it selected of it; "skipped by the owner" when its Test step ended on skip-tests land). Prints the
+# its state), fix rounds and the tests it ran (each file, with the cases it selected of it; "skipped by the owner" when its Test step ended on skip-tests land); in its
+# title, D<n> lines and unmet items a closing word's issue is named without its # (DWNOCLOSE, lib/dwopen.sh), so the merge closes only the Closes lines' issues. Prints the
 # pull request's number, or why it failed. $LANDPR then names it, with its link, for the Board's Merge (prstate()).
 landpr() { # <"card issue sha" of each card this push carries>...
   local n out text url car
@@ -387,13 +388,13 @@ landpr() { # <"card issue sha" of each card this push carries>...
     || { echo "the open pull request from $LANDING could not be read: ${out:0:600}"; return 1; }
   url=$(jq -r '.[0].url // "" | strings' <<<"$out" 2>/dev/null)
   car=$(prcarried "$n") || { echo "$car"; return 1; }
-  text=$(stdb ask lines cards 2>/dev/null | jq -rs --argjson n "$n" --arg b "$BRANCH" --argjson car "$car" '. as $all | $ARGS.positional as $new
+  text=$(stdb ask lines cards 2>/dev/null | jq -rs --argjson n "$n" --arg b "$BRANCH" --argjson car "$car" "$DWNOCLOSE"'. as $all | $ARGS.positional as $new
     | (map(select(.step == "pushed" and $n != 0 and .pr == $n) | .card) + $car + $new) as $in
     | reduce (.[] | select(.step == "landed" and (.card | IN($in[])))) as $l ([]; if any(.[]; .card == $l.card) then . else . + [$l] end)
     | "Conveyor: \(length) card\(if length == 1 then "" else "s" end) landed on \($b)",
       "Conveyor lands these cards on \($b) through this pull request, in the order they landed. Merging it closes their issues\(if any(.[]; .issue != 0 and (.open // []) != []) then ", except each one an entry names with Refs" else "" end).", "",
       (.[] | . as $l | [$all[] | select(.card == $l.card)] as $c
-        | ([$c[] | .title // empty | strings | select(. != "")] | first // "(no title)" | .[0:200]) as $t
+        | ([$c[] | .title // empty | strings | select(. != "")] | first // "(no title)" | .[0:200] | noclose) as $t
         | ([$c[] | select(.doneWhen)] | last // null) as $dl | ($dl.doneWhen // null) as $d
         # The tests it ran: the outcome of its last test line that ran them (a line that reused an earlier pass names
         # none, and a later run that selected no file or no case ran none of them; a card with no run of a case shows
@@ -405,8 +406,8 @@ landpr() { # <"card issue sha" of each card this push carries>...
           (if $l.issue == 0 then empty elif ($l.open // []) != [] then "Refs #\($l.issue)" else "Closes #\($l.issue)" end),
           "- Card: `\($l.card)`",
           (if $d == null then "- Done when: not checked" else "- Done when: \($d.met) of \($d.items) met" end),
-          ($dl.doneLines // [] | .[] | strings | "  - \(.[0:300])"),
-          ($d.failed // [] | .[] | "  - not met: \(.[0:300])"),
+          ($dl.doneLines // [] | .[] | strings | "  - \(.[0:300] | noclose)"),
+          ($d.failed // [] | .[] | "  - not met: \(.[0:300] | noclose)"),
           "- Fix rounds: \([$c[] | select(.step == "fix")] | length)",
           (if $x == null then "- Tests: none ran"
            elif $x.result == "skipped" and $x.skipped == "owner" then "- Tests: skipped by the owner"
@@ -774,12 +775,13 @@ relheld() {
 # (mainwait(), lib/mainred.sh). It goes on to land once the run has ended. Its wait opens with a start line of the land
 # step marked as this wait (waitFor: release): the snapshot shows a card's live record only after a start line of its
 # step, and stop (halt(), lib/run.sh) ends a card that waits, as nothing of its landing has begun. The landing itself
-# opens with its own start line (began(), card()).
+# opens with its own start line (began(), card()), which holds the wait's seconds (waitnote() release, as landwait()
+# notes its turn).
 releasewait() { # <card> <issue> <worktree>
-  local at v
+  local at v ws
   relheld || return 0
   record "$1" "$2" start ok '{"of":"land","waitFor":"release"}'
-  at=$(date -u +%FT%TZ)
+  at=$(date -u +%FT%TZ) ws=$SECONDS
   while relheld; do
     # No version while run.json's run has ended, or its process has (a run killed before relend() leaves ended null):
     # the run that holds RELHOLD writes its own once it holds RELLANDING too (relstart()), and till then run.json is
@@ -791,6 +793,7 @@ releasewait() { # <card> <issue> <worktree>
     : > "$3.idle"; sleep "$LIVE"
   done
   rm -f "$3.live" "$3.idle"
+  [ $((SECONDS - ws)) = 0 ] || waitnote "$1" release "$((SECONDS - ws))" || :
 }
 # The push that is owed, as "<card> <issue> <sha>" of the last landing: its commit is in main and not at origin.
 # None while the control record's rule "Push when a card lands" is off (rules.push: land only): the landed commits
@@ -925,7 +928,7 @@ shotbasesweep() {
 # tidy() would remove (.covered, .stabilised, .rerun, .keptat, .assumed, .bugproved) stays beside the worktree, as the reason says.
 tidy() { # <worktree> [keep]
   [ -z "${kwp:-}" ] || warmoff "${1##*/}" # the card's keep-warm ping (kwp, lib/claudelast.sh) ends and its warm line is written before its <worktree>.warm goes below
-  local a; a=$(cardacctdir "${1##*/}") && claudepurge "$1" "$a"; ocpurge "$1"; agypurge "$1"; git worktree remove --force "$1" 2>/dev/null; mutclear "$1"; rm -f "$1".events "$1".firsttry "$1".firsttry.new "$1".reviewed "$1".patch "$1".index "$1".msg "$1".review.new "$1".trust "$1".warm "$1".warm.out "$1".carried "$1".base "$1".live "$1".live.tmp "$1".live.act "$1".live.act.tmp "$1".live.act.r "$1".idle "$1".nocap "$1".waitlap "$1".capheld "$1".claim "$1".claim.new "$1".cpatch "$1".cpatch.new "$1".stack "$1".settings "$1".opencode.json "$1".mcp.json "$1".donewhen "$1".dwreply "$1".assumed.new "$1".unfixed "$1".out.unpriced "$1".out.tried "$1".out.resumed "$1".stalled "$1".claudelast "$1".claudelast.new "$1".ready "$1".ready.new "$1".ready.new.[0-9]* "$1".ready.lock "$1".batch "$1".batch.new "$1".bpatch "$1".lent "$1".batchtest "$1".batchfirst "$1".batchuncovered "$1".batchnoresult "$1".batchzerocase "$1".first "$1".rerun.new "$1".keptat.new "$1".linted "$1".whole "$1".fastfit "$1".passed "$1".bpass "$1".oldtimes "$1".timesrec "$1".pretest "$1".times "$1".reported "$1".report "$1".report.[0-9]* "$1".testlist "$1".testfiles "$1".limit "$1".uncovered "$1".tfixbase "$1".tfixafter "$1".tfixcases "$1".tfixpart "$1".tfixseen "$1".fitseen "$1".slow "$1".timed "$1".cpus "$1".clocks "$1".partial "$1".oldfiles "$1".before "$1".skiptests "$1".zerocase "$1".zerotests "$1".ownland "$1".mockup.html "$1".mockup.frames.txt "$1".gitconfig "$1".turnwait; [ "${2:-}" = keep ] || rm -f "$1".covered "$1".stabilised "$1".rerun "$1".keptat "$1".assumed "$1".bugproved; rm -rf "$1".rv "$1".ochome "$1".batchtestlog "$1".covfirst "$1".checks "$1".briefs "$1".deps "$1".excerpts; }
+  local a; a=$(cardacctdir "${1##*/}") && claudepurge "$1" "$a"; ocpurge "$1"; agypurge "$1"; git worktree remove --force "$1" 2>/dev/null; mutclear "$1"; rm -f "$1".events "$1".firsttry "$1".firsttry.new "$1".reviewed "$1".patch "$1".index "$1".msg "$1".review.new "$1".trust "$1".warm "$1".warm.out "$1".carried "$1".base "$1".live "$1".live.tmp "$1".live.act "$1".live.act.tmp "$1".live.act.r "$1".idle "$1".nocap "$1".waitlap "$1".capheld "$1".claim "$1".claim.new "$1".cpatch "$1".cpatch.new "$1".stack "$1".settings "$1".opencode.json "$1".mcp.json "$1".donewhen "$1".dwreply "$1".assumed.new "$1".unfixed "$1".out.unpriced "$1".out.tried "$1".out.resumed "$1".out.prompt "$1".stalled "$1".claudelast "$1".claudelast.new "$1".ready "$1".ready.new "$1".ready.new.[0-9]* "$1".ready.lock "$1".batch "$1".batch.new "$1".bpatch "$1".lent "$1".batchtest "$1".batchfirst "$1".batchuncovered "$1".batchnoresult "$1".batchzerocase "$1".first "$1".rerun.new "$1".keptat.new "$1".linted "$1".whole "$1".fastfit "$1".passed "$1".bpass "$1".oldtimes "$1".timesrec "$1".pretest "$1".times "$1".reported "$1".report "$1".report.[0-9]* "$1".testlist "$1".testfiles "$1".limit "$1".uncovered "$1".tfixbase "$1".tfixafter "$1".tfixcases "$1".tfixpart "$1".tfixseen "$1".fitseen "$1".slow "$1".timed "$1".cpus "$1".clocks "$1".partial "$1".oldfiles "$1".before "$1".skiptests "$1".zerocase "$1".zerotests "$1".ownland "$1".mockup.html "$1".mockup.frames.txt "$1".gitconfig "$1".turnwait; [ "${2:-}" = keep ] || rm -f "$1".covered "$1".stabilised "$1".rerun "$1".keptat "$1".assumed "$1".bugproved; rm -rf "$1".rv "$1".ochome "$1".batchtestlog "$1".covfirst "$1".checks "$1".briefs "$1".deps "$1".excerpts; }
 # The project's own screenshots of a change that waits for the owner's yes, kept local for the Board: the images
 # (PNG, JPEG, GIF, WebP) in the worktree folder the pack's review.screenshots names, which the project's own run
 # writes (Conveyor takes none of these; beforeshots() takes the Before ones). Each is copied to <kept>/shots named by
@@ -1244,6 +1247,15 @@ blockcomment() { # <card> <issue> <worktree> <reason as block() was given it, it
   fi
   printf '%s' "$body"
 }
+# block() (below): the landing's reviewed patch beside the worktree (<worktree>.patch and .base) copied to <kept
+# folder> with no git in the worktree, where `retry` takes the kept work from (prior(), lib/issues.sh) and `retry
+# --fresh` moves it. Sets block()'s kept, patch, pfiles and pnote (<note>; bash's dynamic scope). Fails when the copy
+# fails, with no part of it left.
+keeplanding() { # <card> <worktree> <kept folder> <note>
+  if mkdir -p "$3" 2>/dev/null && cp "$2.patch" "$3/$1.patch" 2>/dev/null && cp "$2.base" "$3/$1.base" 2>/dev/null; then
+    kept=$3; patch=$3/$1.patch; pfiles=$(git apply --numstat "$patch" 2>/dev/null | wc -l); pnote=$4
+  else rm -f "$3/$1.patch" "$3/$1.base" 2>/dev/null; return 1; fi
+}
 # The closing line for a card that does not land. Its worktree goes, once its change is kept as a patch (a
 # patch that cannot be written leaves the worktree where it is, and the reason says so); its session output, error
 # output, last review, last test output, the findings of its withdrawn follow-ups, the issue body its last review read, its commit trailers, its fix rounds (donewhen.sh repeats()) and the list of what its tests passed (tests(): a retried card keeps those passes) are moved to a folder beside the cards folder, and the line names that folder. Evidence is never deleted
@@ -1272,10 +1284,11 @@ blockcomment() { # <card> <issue> <worktree> <reason as block() was given it, it
 # or, retried on the same kept patch, those of the card it resumes (keptshots()), and, after its lock goes (the
 # command can run for minutes), the Before screenshots of main that pair with them (beforeshots()).
 # BLOCKLEAVE, when set: a git command in the worktree did not end (endcard(), lib/run.sh; cardhung(), lib/cardgit.sh), so none is run in it here:
-# its work stays in the worktree, which is left where it is, and no patch is kept.
+# its work stays in the worktree, which is left where it is, and no patch of it is made.
 # A worktree left where it is (BLOCKLEAVE, or a change that could not be staged) keeps the reviewed patch beside it
 # (<worktree>.patch and .base, the landing's), as a held one does: after a rebuild that left no change, that patch is
-# the card's only copy of its work. Bug: they were deleted with the worktree's other files.
+# the card's only copy of its work. Bug: they were deleted with the worktree's other files. With BLOCKLEAVE a copy of
+# them is the kept patch too (bug: `retry` looked for it in the kept folder alone, and found none).
 # The worktree goes only after the blocked line, still under the card's lock: bug (#2713), a stop between the two left
 # an open card with no worktree, which the next loop blocked again with no change to keep.
 block() { # <card> <issue> <worktree> <reason> [post the reason on the issue whatever the review holds]
@@ -1311,7 +1324,7 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
     # The files it changed, the first 200 ("Needs you" lists them on demand; a line stays small, so the
     # snapshot reads the whole list from the kept patch while there is one).
     [ $d != 1 ] || named=$(git -C "$3" diff --cached --name-only --no-renames 2>/dev/null | head -n 200 | jq -Rcs 'split("\n") | map(select(. != "") | .[0:300])' 2>/dev/null) || named=null
-    if [ $d = 1 ] && mkdir -p "$k" 2>/dev/null && git -C "$3" diff --cached --binary --no-renames > "$k/$1.patch" 2>/dev/null && git -C "$3" rev-parse HEAD > "$k/$1.base" 2>/dev/null; then
+    if [ $d = 1 ] && mkdir -p "$k" 2>/dev/null && git -C "$3" diff --cached --binary --no-renames > "$k/$1.patch" 2>/dev/null && git -C "$3" rev-parse HEAD > "$k/$1.base" 2>/dev/null && stdb sync "$k/$1.patch" && stdb sync "$k/$1.base"; then
       kept=$k; patch=$k/$1.patch; pfiles=$(git -C "$3" diff --cached --name-only --no-renames | wc -l)
     elif [ $d != 0 ]; then
       rm -f "$k/$1.patch" "$k/$1.base" 2>/dev/null; stay=1
@@ -1319,13 +1332,12 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
     elif [ -s "$3.patch" ] && [ -s "$3.base" ]; then
       # The one rebuild left the worktree with no change (its session did nothing, or took everything back): the
       # reviewed change it was rebuilding is still the card's work, in the patch file the landing made.
-      if mkdir -p "$k" 2>/dev/null && cp "$3.patch" "$k/$1.patch" 2>/dev/null && cp "$3.base" "$k/$1.base" 2>/dev/null; then
-        kept=$k; patch=$k/$1.patch; pfiles=$(git apply --numstat "$k/$1.patch" 2>/dev/null | wc -l); pnote='the reviewed change from before the rebuild, which left no change of its own'
-      else
-        rm -f "$k/$1.patch" "$k/$1.base" 2>/dev/null; hold=1
-        reason="${reason:0:1100} [the reviewed change from before the rebuild could not be kept as a patch in $k: it is left at $3.patch]"
-      fi
+      keeplanding "$1" "$3" "$k" 'the reviewed change from before the rebuild, which left no change of its own' && stdb sync "$k/$1.patch" && stdb sync "$k/$1.base" || {
+        rm -f "$k/$1.patch" "$k/$1.base" 2>/dev/null; hold=1; reason="${reason:0:1100} [the reviewed change from before the rebuild could not be kept as a patch in $k: it is left at $3.patch]"; }
     fi
+  elif [ -n "${BLOCKLEAVE:-}" ] && [ -s "$3.patch" ] && [ -s "$3.base" ]; then
+    # A copy that fails keeps nothing: the worktree, and the patch beside it, stay where they are.
+    keeplanding "$1" "$3" "$k" 'the reviewed change its landing kept; any later work is left in the worktree' || :
   fi
   # The screenshots go only with a patch of the staged change (d 1): they are tied to that patch.
   [[ $reason != "$YES"* ]] || [ "$d" != 1 ] || [ -z "$kept" ] || keepshots "$3" "$k" "$1"
@@ -1365,8 +1377,8 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
   # The session or review that failed: what it spent is on this line (spent, and its tokens), so it is priced.
   sp=$(jq -ce 'objects' "$3.spent" 2>/dev/null) || sp=null; rm -f "$3.spent"
   reading fresh >/dev/null 2>&1
-  # The tail comes on stdin: it can be more than one argument can hold.
-  record "$1" "$2" blocked blocked "$(printf '%s' "$tail" | jq -cRs --arg r "$reason" --arg k "${kept:+kept/$1}" --argjson d "$size" --argjson e "$(ending)" --argjson sp "$sp" --argjson p "${named:-null}" --arg sc "${SPEEDCHECKED:-}" --argjson ws "$ws" --arg bc "${BLOCKCLASS:-}" --arg bf "${BLOCKFILING:-}" '. as $t | {reason:$r,kept:$k} + (if $t == "" then {} else {tail: $t} end)
+  # The tail comes on stdin: it can be more than one argument can hold. The line is on disk (RECSYNC: a failed sync ends this process in record(), the worktree kept) before the worktree goes, as the kept patch and base are (stdb sync, above): bug, a power cut kept the removal and lost the line or the kept work.
+  RECSYNC=1 record "$1" "$2" blocked blocked "$(printf '%s' "$tail" | jq -cRs --arg r "$reason" --arg k "${kept:+kept/$1}" --argjson d "$size" --argjson e "$(ending)" --argjson sp "$sp" --argjson p "${named:-null}" --arg sc "${SPEEDCHECKED:-}" --argjson ws "$ws" --arg bc "${BLOCKCLASS:-}" --arg bf "${BLOCKFILING:-}" '. as $t | {reason:$r,kept:$k} + (if $t == "" then {} else {tail: $t} end)
     + (if $sc == "" then {} else {speedcheck: ($sc | tonumber)} end) + (if $bc == "" then {} else {class: $bc} end) + (if $bf == "" then {} else {filing: true} end) + (if $ws == null then {} else {waitSec: $ws} end) + (if $d == null then {} else {diff: $d} end) + (if $p == null then {} else {paths: $p} end) + $e
     + (if $sp == null then {} else {spent: $sp, tokens: {claude: ($sp.tokens.claude // 0), codex: ($sp.tokens.codex // 0)}} end)
     + (if ($sp.stalls // 0) > 0 then {stalls: $sp.stalls} else {} end) + (if ($sp.resumed // 0) > 0 then {resumed: $sp.resumed} else {} end)')"

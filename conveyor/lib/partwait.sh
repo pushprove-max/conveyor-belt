@@ -359,7 +359,7 @@ tcfixed() { # <card>
       else "" end'
 }
 # The first entry of <cards> (the cards array of TACARDS) that <card> names, by its id, its card or a card it was
-# (.was), or null. Its callers: partamendon() and carddecideon() (lib/testcardact.sh).
+# (.was), or null. Its callers: partamendon(), carddecideon() and tcanswer() (lib/testcardact.sh).
 tcentry() { # <card> <cards json>
   jq -c --arg c "$1" 'first(.[] | select(. as $e | $c | IN($e.id, $e.card, ($e.was // [])[]))) // null' <<<"$2"
 }

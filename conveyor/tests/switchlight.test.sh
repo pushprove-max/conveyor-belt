@@ -6,6 +6,7 @@
 # and that a loop start sweeps (codesweep()). Its cases call serveeng(), from helpers/serve.sh, and coderepo(), from
 # helpers/install.sh. A card that meets a commit which changes an engine file, and loads it: t_switchcode,
 # t_switchstale and t_switchback (adopt.test.sh). The time a reload takes on the start line (reloadSec): t_reloadsec.
+# The Stop hook's lint line after a switch: t_switchlintcmd.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -292,4 +293,24 @@ t_cardloadnames() {
   # The pack is still the loop's here, so only cardload() clearing NAMED for a commit other than RAN gives the read.
   grep -qxF "other reads 1 built $b code c-7.code/$B/conveyor" <<<"$out" \
     || fail "a card loaded on a commit other than RAN did not read the pack's names with its new code: $out"
+}
+
+# Bug it catches: a card that took new code before its fix step got settings whose Stop hook runs from the new CODE,
+# but kept the lint line (<worktree>.briefs/lint.cmd) its build brief wrote from the old CODE, so the new hook
+# (lintstop.sh) refused it and ran no lint. After the switch the line must be the one the new CODE's hook accepts,
+# and the settings must run their hooks from that same CODE.
+t_switchlintcmd() {
+  local out
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards/c-5.briefs"; coderepo
+  # shellcheck disable=SC2016 # expanded in serveeng's shell
+  out=$(serveeng "$D/conveyor" 'RAN=$A CODESEEN=$A self=x issue=5 vrule=""; sayself "$B" "$D/conveyor" || exit 9
+    lintcmdline > "$CARDS/c-5.briefs/lint.cmd" || exit 9; o=$(cat "$CARDS/c-5.briefs/lint.cmd")
+    began c-5 5 fix && echo "on $RAN"; s=$(cd "$CODE" && pwd -P)
+    [ "$o" != "bash $s/conveyor.sh lint" ] && echo "code moved"
+    [ "$(cat "$CARDS/c-5.briefs/lint.cmd")" = "bash $s/conveyor.sh lint" ] && echo "lint line of new code"
+    grep -qF "$CODE/guardrun.sh" "$CARDS/c-5.settings" && echo "settings of new code"' 2>&1)
+  grep -qxF "on $B" <<<"$out" && grep -qxF "code moved" <<<"$out" || fail "c-5 did not take $B in a CODE other than its old one: $out"
+  grep -qxF "settings of new code" <<<"$out" || fail "c-5's settings after the switch do not run their hooks from its new CODE: $out"
+  grep -qxF "lint line of new code" <<<"$out" \
+    || fail "c-5's lint.cmd after the switch to $B is not the line its new code's Stop hook accepts, so no lint runs: $(cat "$T/$CASE/cards/c-5.briefs/lint.cmd" 2>&1) $out"
 }

@@ -62,12 +62,14 @@ p_path() {
   export PATH
 }
 
+# The GNU tools p_tools() asks for on macOS, <Homebrew package>:<tool> each.
+P_GNUTOOLS='coreutils:timeout coreutils:date coreutils:stat findutils:find gnu-sed:sed grep:grep'
 # flock everywhere; on macOS the GNU tools first on PATH (p_path). Exits with what is missing.
 p_tools() {
   local miss='' pre pkg
   if p_darwin; then
     p_path; pre=$(p_brewprefix)
-    for pkg in coreutils:timeout coreutils:date coreutils:stat findutils:find gnu-sed:sed grep:grep; do
+    for pkg in $P_GNUTOOLS; do
       [ -x "$pre/opt/${pkg%%:*}/libexec/gnubin/${pkg#*:}" ] || miss="$miss g${pkg#*:}"
     done
   fi

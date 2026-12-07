@@ -78,10 +78,12 @@ spinetext() {
   g=${g//$'\n'/, } c=${SPINETEXT//'<core>'/"$c"}
   printf '%s' "${c//'<areas>'/"${g:-none}"}"
 }
-# The bug-card check it names is bugproof() (lib/bugproof.sh). Its skips (test files alone, test files and pages that
-# no test reads: pagesonly(), comments alone in product files: commentsonly()) are the changes with no code a caller
-# can run, so they free a change of both the real-caller check and the failing case.
-SPINETEXT='In this project `test.cardSpine` in `.conveyor/project.json` is set: its Card Spine tests guard the core, and these lines take the place of each rule that asks a changed behaviour for a test. A card that is not a bug and changes no core path needs no new test, and a missing test on it is not a finding. A core path is a file that `pipelineFiles` lists, or a file under one (<core>), or a path that a glob of `areas` in `.conveyor/project.json` maps to an area rule file with a line that is exactly `Core: yes` in its first 10 lines (<areas>), whether or not the issue names the path. A change to a core path needs an executable check that runs the changed code through its real caller, and one with none is a finding. A bug card needs one focused regression case, new or existing, in the file that owns the behaviour, that fails on main'"'"'s code for the reason the issue names and passes with the fix; a bug card with none is a finding, a heals batch card too. A change with no code a caller can run, as the bug-card check finds it (a change to test files alone, to test files and pages that no test reads, or to comments alone in product files), needs neither an executable check nor a failing case. Only the follow-up of a finding marked `[cleanup]` needs no test that must fail.'
+# The bug-card check it names is bugproof() (lib/bugproof.sh). The changes with no code a caller can run (test files
+# alone, test files and pages that no test reads, comments alone in product files) free a change of both the
+# real-caller check and the failing case, as the project's guide says, not only those bugproof() skips: its
+# commentsonly() finds JavaScript comments alone, so a shell comment cleanup lost the exception when the text tied it
+# to that check.
+SPINETEXT='In this project `test.cardSpine` in `.conveyor/project.json` is set: its Card Spine tests guard the core, and these lines take the place of each rule that asks a changed behaviour for a test. A card that is not a bug and changes no core path needs no new test, and a missing test on it is not a finding. A core path is a file that `pipelineFiles` lists, or a file under one (<core>), or a path that a glob of `areas` in `.conveyor/project.json` maps to an area rule file with a line that is exactly `Core: yes` in its first 10 lines (<areas>), whether or not the issue names the path. A change to a core path needs an executable check that runs the changed code through its real caller, and one with none is a finding. A bug card needs one focused regression case, new or existing, in the file that owns the behaviour, that fails on main'"'"'s code for the reason the issue names and passes with the fix; a bug card with none is a finding, a heals batch card too. A change with no code a caller can run (a change to test files alone, to test files and pages that no test reads, or to comments alone in product files), needs neither an executable check nor a failing case. Only the follow-up of a finding marked `[cleanup]` needs no test that must fail.'
 
 # The state line of a Spine that no card runs, the line of a Spine with an empty pipelineFiles (spinetext() gives no
 # Spine text in either state), and the advice for a slow Spine (<n>: its total in seconds), as
@@ -95,7 +97,8 @@ SPINESLOW="The Spine takes <n> s: each card's Test step runs it"
 # `conveyor.sh tests spine` (commands/tests.sh): each file of <spine json> (test.cardSpine, empty or null for none)
 # with its median run time in the record of suite runs ($SUITERUNS, lib/suiterecord.sh), the total, the state line
 # for <testskip> (the control record's rules.testskip), SPINENOCORE when <pipelineFiles json> (the pack's, empty or
-# null for none) is unset or [], and SPINESLOW when the total is over 120 s. A file's time is the
+# null for none) is unset or [], and SPINESLOW when the total is over 120 s and <testskip> is not true (with the rule
+# on, no card runs the Spine, so SPINESLOW's "each card's Test step runs it" is not so). A file's time is the
 # median of its `sec` in the record's lines that give one (a line that is no JSON is skipped); the total sums the files
 # with a time, a file the list names twice once. An empty list or no key is no Spine, as listcmd() (lib/cardlist.sh)
 # reads it.
@@ -116,14 +119,14 @@ spineshow() { # <spine json> <testskip> <pipelineFiles json>
        elif $skip == "true" then $off
        else "Cards run the Spine" end),
       (if ($l | length) > 0 and ($p // []) == [] then $nocore else empty end),
-      (if $t > 120 then $slow | sub("<n>"; "\($t | r)") else empty end)'
+      (if $t > 120 and $skip != "true" then $slow | sub("<n>"; "\($t | r)") else empty end)'
 }
 # doctor's lines for a project with a Spine (test.cardSpine not unset or []), none for one with none: a `missing:` line
 # for each file of the list that git does not track in main's checkout, as each card's Test step stops at it
 # (spinelist(), lib/cardlist.sh); a `warning:` line when the rule Skip the Test step is on, as no card runs the Spine
 # then; a `warning:` line when pipelineFiles is unset or [], as the rules for fewer tests are then off (spinetext());
-# a `note:` line of SPINESLOW when its total is over 120 s; one `note:` line when the pack's areas map a glob and
-# no area rule file is marked core (spinemarks()); and the Release-Tier line when the last whole-suite run is old or
+# a `note:` line of SPINESLOW when its total is over 120 s and the rule is off; one `note:` line when the pack's
+# areas map a glob and no area rule file is marked core (spinemarks()); and the Release-Tier line when the last whole-suite run is old or
 # missing (releasedoctor()). Fails when it prints a `missing:` line.
 # With no Spine, after setup's answer later (the file SPINELATER of the state folder), one `note:` line that points
 # to `tests spine`, and the file goes, so the next doctor run says it no more.

@@ -23,6 +23,13 @@ calledsetup() { # <body> <change> [<more json>]
   echo old > "$R/.conveyor/lint-traps.sh" && git -C "$R" add -f .conveyor/lint-traps.sh .conveyor/project.json || fail "main's .conveyor/lint-traps.sh"
   fx_wt "$2" .lintrc old
 }
+# The split line of card c1 that split #5, filing its part #6, and, given <card>, that card as a part of #5 with no
+# GitHub issue (its entry in the cards record, as splitcards(), lib/slices.sh, writes it).
+splitof5() { # [<card>]
+  jq -cn '{card: "c1", issue: 5, step: "split", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "", split: {verdict: "split", filed: [6]}}' >> "$ST/cards.jsonl" || return 1
+  [ -n "${1:-}" ] || return 0
+  mkdir -p "$ST/testactions" && jq -cn --arg c "$1" '{cards: [{card: $c, parent: 5, label: "Split part of #5"}]}' > "$ST/testactions/cards.json"
+}
 # The landing gates, cardready(), as card() calls them after a GO review of card c7 that shows no visible change, for
 # the issue json in $STUB/<file> (issue #7 of $STUB/issues.json by default; number 0 makes it a card with no issue).
 # block() prints `blocked: <reason>`, a card that passes every gate prints `ready`, in $T/$CASE/run.out.
@@ -75,12 +82,41 @@ t_lintcalledtwo() {
 # body and stopped. It takes the name from the issue it was split from.
 t_lintcalledslice() {
   calledsetup 'body of 7' 'echo t1 >> .conveyor/lint-traps.sh' "$(issue 5 2026-01-01 | jq -c '.body = "Add a check to .conveyor/lint-traps.sh"')"
-  jq -cn '{card: "c1", issue: 5, step: "split", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: ""}' >> "$ST/cards.jsonl" \
-    && jq -cn '{number: 0, title: "part of 5", labels: [], milestone: null, body: "Follow-up of #5: slice 1 of 2. Conveyor card c1 split #5 under the rule Split large issues.\n\n## Done when\n- the check is built"}' > "$STUB/slice.json" \
+  splitof5 c7 && jq -cn '{number: 0, title: "part of 5", labels: [], milestone: null, body: "Follow-up of #5: slice 1 of 2. Conveyor card c1 split #5 under the rule Split large issues.\n\n## Done when\n- the check is built"}' > "$STUB/slice.json" \
     || fail "the split line of #5 or its part could not be written"
   readygate slice.json
   [ "$(readied)" = ready ] && grep -qxF "$CALLED" "$T/$CASE/run.out" \
     || fail "a split part whose parent names the policy file stopped for the yes: $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: the owner wrote a line above a split part's note; the pick reads the note on any line of the part's
+# own text (jq/upnext.jq splitwait), but sliceparent() (lib/paths.sh) read only the first line, so the part lost its
+# parent #5, which names the policy file, and stopped for the yes.
+t_lintcalledsliceprose() {
+  calledsetup 'body of 7' 'echo t1 >> .conveyor/lint-traps.sh' "$(issue 5 2026-01-01 | jq -c '.body = "Add a check to .conveyor/lint-traps.sh"')"
+  splitof5 c7 && jq -cn '{number: 0, title: "part of 5", labels: [], milestone: null, body: "Do this part first.\n\nFollow-up of #5: slice 1 of 2. Conveyor card c1 split #5 under the rule Split large issues.\n\n## Done when\n- the check is built"}' > "$STUB/slice.json" \
+    || fail "the split line of #5 or its part could not be written"
+  readygate slice.json
+  [ "$(readied)" = ready ] && grep -qxF "$CALLED" "$T/$CASE/run.out" \
+    || fail "a split part with a line above its note stopped for the yes its parent's text gives: $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: sliceget() (lib/paths.sh) read the parent #5 once any card had split it, never asking whether the
+# split made this part, so an issue that only claims to be a slice of #5 took #5's name of the policy file and skipped
+# the stop: #9, which the split did not file, and card c7 with no issue and no part entry. #6, which it filed, goes on.
+t_lintcallednotpart() {
+  calledsetup 'body of 7' 'echo t1 >> .conveyor/lint-traps.sh' "$(issue 5 2026-01-01 | jq -c '.body = "Add a check to .conveyor/lint-traps.sh"')"
+  splitof5 || fail "the split line of #5 could not be written"
+  local n
+  for n in 9 0 6; do
+    jq -cn --argjson n "$n" '{number: $n, title: "part of 5", labels: [], milestone: null, body: "Follow-up of #5: slice 1 of 2. Conveyor card c1 split #5 under the rule Split large issues.\n\n## Done when\n- the check is built"}' > "$STUB/slice.json" \
+      || fail "the claimed part #$n could not be written"
+    readygate slice.json
+    if [ "$n" = 6 ]; then
+      [ "$(readied)" = ready ] && grep -qxF "$CALLED" "$T/$CASE/run.out" || fail "part #6, which the split of #5 filed, stopped for the yes: $(cat "$T/$CASE/run.out")"
+    else
+      [ "$(readied)" = "$STOPPED .conveyor/lint-traps.sh" ] \
+        || fail "issue #$n, which only claims to be a slice of #5, took the name from #5 and did not stop for the yes: $(cat "$T/$CASE/run.out")"
+    fi
+  done
 }
 
 # Bug (review E3): the part's body and its parent's were joined before they were read, so a part naming
@@ -89,8 +125,7 @@ t_lintcalledslice() {
 t_lintcalledfield() {
   calledsetup 'body of 7' "jq '.lint.policy += [\"x.cfg\"]' .conveyor/project.json > p.new && mv p.new .conveyor/project.json" \
     "$(issue 5 2026-01-01 | jq -c '.body = "Improve the lint output."')"
-  jq -cn '{card: "c1", issue: 5, step: "split", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: ""}' >> "$ST/cards.jsonl" \
-    && jq -cn '{number: 0, title: "part of 5", labels: [], milestone: null, body: "Follow-up of #5: slice 1 of 2. Conveyor card c1 split #5 under the rule Split large issues.\n\nUpdate .conveyor/project.json settings."}' > "$STUB/slice.json" \
+  splitof5 c7 && jq -cn '{number: 0, title: "part of 5", labels: [], milestone: null, body: "Follow-up of #5: slice 1 of 2. Conveyor card c1 split #5 under the rule Split large issues.\n\nUpdate .conveyor/project.json settings."}' > "$STUB/slice.json" \
     || fail "the split line of #5 or its part could not be written"
   readygate slice.json
   [ "$(readied)" = "$STOPPED .conveyor/project.json" ] \
@@ -155,6 +190,14 @@ t_lintcalledfence() {
   readygate
   [ "$(readied)" = "$STOPPED .conveyor/lint-traps.sh" ] \
     || fail "a policy file named only in a fenced block freed the change of the yes: $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: a path only in a fenced block inside a quote (`> ```` lines, code on GitHub) was read as text, so it
+# freed the change of the yes. The fence reader refuses such a body: it names nothing, and the change stops.
+t_lintcalledquote() {
+  calledsetup $'The lint run says:\n\n> ```\n> .conveyor/lint-traps.sh:3: T2\n> ```\n\nFix the code.' 'echo t1 >> .conveyor/lint-traps.sh'
+  readygate
+  [ "$(readied)" = "$STOPPED .conveyor/lint-traps.sh" ] \
+    || fail "a policy file named only in a quoted fenced block freed the change of the yes: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: after a fast merge with main the policy diff has a new hash, and settle() stopped for the yes even

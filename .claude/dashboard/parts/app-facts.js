@@ -79,6 +79,10 @@
   // place (parts/board-rows.js and app-parts.js renew keep a part drawn the same; app-parts.js edited has the parts
   // over the list hold it as opened).
   const opened = new Set();
+  // Each list's key, by its element. A name that holds a list of its own (a card's slices) gives that list's key in
+  // place of its text, so opening the inner list leaves the key of the list around it, and that list, as it was.
+  const keys = new WeakMap();
+  const keyText = (x) => (keys.has(x) ? keys.get(x) : x.nodeType === 1 ? [...x.childNodes].map(keyText).join('') : x.textContent);
   // What takes the focus in a name (a link, a button).
   const FOCUSABLE = 'a[href], button';
   // The drawn names (nodes or text), sep between them: the first NAMES_SHOWN, then one button "N more" that puts the
@@ -86,7 +90,8 @@
   // goes on through the names it opened.
   function nameList(drawn, sep, at) {
     const nodes = drawn.map((x) => (x instanceof window.Node ? x : document.createTextNode(String(x))));
-    const el = h('span', 'fact-names'), key = JSON.stringify([typeof at === 'string' ? at : '', ...nodes.map((x) => x.textContent)]);
+    const el = h('span', 'fact-names'), key = JSON.stringify([typeof at === 'string' ? at : '', ...nodes.map(keyText)]);
+    keys.set(el, key);
     const add = (to, xs, from) => xs.forEach((x, i) => { if (sep && from + i) to.append(sep); to.append(x); });
     const open = nodes.length > NAMES_SHOWN && opened.has(key);
     add(el, open ? nodes : nodes.slice(0, NAMES_SHOWN), 0);

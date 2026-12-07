@@ -189,6 +189,8 @@ class Machine:
             why = c.get("signin") or ""
         elif st == "paused by daily limit":
             why = healthin.daywhy(c, spent()) or ""
+        elif st == "paused by all-projects daily limit":
+            why = healthin.machinedaywhy(f, spent) or ""
         elif st == "running":
             why = healthin.ghwait(f) or ""
         sy = self.says or {}

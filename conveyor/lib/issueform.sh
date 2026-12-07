@@ -8,7 +8,7 @@
 # unfenced <inline> <quote> <text> [<mark>]: the text without its fenced code blocks, as the one fence reader,
 # pylib/fences.py, reads it (its text says which shapes it reads, and what <inline>, <quote> and <mark> do): each line it
 # keeps, with a \n after it, and 0. A text with a shape the reader does not read (a carriage return not in a CRLF line
-# end, or a line that can open an HTML block) is refused: it prints the refusal, `line <n>: <what is there>`, and
+# end, a line that can open an HTML block, or a code fence in a quote) is refused: it prints the refusal, `line <n>: <what is there>`, and
 # returns 2. With <mark> 1 (the benefit hold, BENEFIT in lib/benefit.sh) each line is kept: a line in a block gets \001
 # before it and its opening fence \002, and a refusal is printed in the hold's line (HELD in pylib/fences.py). The text
 # goes to the reader on stdin, never in its arguments, which any local account can read. issueform() below reads the

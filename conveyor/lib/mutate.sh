@@ -257,7 +257,8 @@ mutsession() { # <card> <issue> <worktree> <the sessions' prompt> <step: build o
     [ $x = 1 ] && [ $r -lt $MUTRESUMES ] || break
     r=$((r + 1))
     t=$(WARMRESUME=1 ASKOK=$ask SPENTMORE=$(line "$1" "$2" "$5" ok "$(jq -c 'del(.ok)' <<<"$f")") session "$3" "$4"$'\n\n'"$MUTFIX"$'\n'"$MUTWHY" "$5" "$6" "$MUTFIX"$'\n'"$MUTWHY" "$4") || { askspent "$3" "$f" "$why" "$5"; printf '%s\n' "$t"; return 1; }
-    f=$(jq -c --argjson f "$(jq -c --arg r "$why" '{reason: $r, spent: del(.ok)}' <<<"$f")" "$BOTHTRIES" <<<"$t")
+    # fixSession: the round's own (session1()), as the resume is a WARMRESUME session that names none.
+    f=$(jq -c --argjson f "$(jq -c --arg r "$why" '{reason: $r, spent: del(.ok)}' <<<"$f")" "$BOTHTRIES"' | if $f.spent.fixSession == null then . else .fixSession = $f.spent.fixSession end' <<<"$t")
     f=$(askall "$1" "$2" "$3" "$f") || { printf '%s\n' "$f"; return 1; } # f folds every session of the step, so the dollar limits and a blocked line read them all
   done
   [ "$MUTLINE" != '[]' ] || [ $r != 0 ] || { printf '%s\n' "$f"; return 0; }

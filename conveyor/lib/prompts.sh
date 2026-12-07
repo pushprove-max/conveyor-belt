@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 . "$HERE/lib/packread.sh" && . "$HERE/lib/waittext.sh" || exit 1 # the pack's fields, checked against the schema (PACK; packok(), packget()); the header's wait text and per-test limit, and a claude session's in their place (WAITLOOP, RUNLOOP, waittext())
-. "$HERE/lib/areas.sh" && . "$HERE/lib/trust.sh" && . "$HERE/lib/spine.sh" || exit 1 # the pack's path-to-area map (AREAPATHS, which names() reads; areafor(), filearea()); the review's security check (TRUSTPATHS, which names() reads; trusted(), trustreview()); the Card Spine's test text (spinetext(), SPINE)
+. "$HERE/lib/areas.sh" && . "$HERE/lib/trust.sh" && . "$HERE/lib/spine.sh" && . "$HERE/lib/buildprompt.sh" || exit 1 # the pack's path-to-area map (AREAPATHS, which names() reads; areafor(), filearea()); the review's security check (TRUSTPATHS, which names() reads; trusted(), trustreview()); the Card Spine's test text (spinetext(), SPINE); the rule Build prompt and the card rules' end (buildlean(), leanargs(), cardrulesout())
 # The pack's names: the remote and branch a card lands on and the loop pushes to (REMOTE, BRANCH), the labels
 # (BUILT, FOLLOWUP, TYPE, PRIOS, AREA, NONPRODUCT, and AREAPATHS: the path-to-area map, lib/areas.sh), the owner whose yes a visible change needs (OWNER), the logins counted as the owner's (PACKOWNERS, openedby(),
 # lib/paths.sh; not OWNERS, the test files' jq in lib/testfiles.sh), and what is
@@ -217,13 +217,6 @@ card after review when it needs the owner'"'"'s yes, and keeps the work.'
 # The rule Only the Test step runs tests (rules.teststeponly of the control record the card started on, CARDCTL, else
 # the one in force): off by default, and off when the record cannot be read.
 teststeponly() { [ "$(jq -r '.rules.teststeponly' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null)" = true ]; }
-# The first line of a paragraph of card rules that tells a session how to run tests (rules/card-core.md, and a pack's
-# own in its card-rules.md or an area rule file), and the paragraph given once in place of all of them with the rule
-# Only the Test step runs tests on (cardrules()). <worktree>.test is the last Test step's output (testrun.sh).
-TESTRUNS='Your own test runs, in a build or fix session:'
-TESTSTEP='The tests, in a build or fix session:
-- Do not run tests. The Test step selects the test files the change touches and runs them after the session. It also runs a failed file on main to find out whether the failure was there before.
-- To know whether the tests pass, read the last Test step'"'"'s result: the file `<worktree>.test` beside this worktree (for the worktree `<dir>/<card>`, the file `<dir>/<card>.test`). When there is no such file, no Test step has run yet.'
 # The card rules (plan section 10): the core rules, then the pack's card-rules.md, then each area rule file the pack's
 # areas map, by path glob, to a path the issue's title or body names (as written, or by its tail: cardrulestail()), in the pack's order, each file once (seen_area)
 # when two globs map to it; then, with test.cardSpine set, its text (spinetext(), lib/spine.sh). The pack's files are read from main's checkout, as the pack is; a pack with no card-rules.md adds none. With the rule Only the Test step runs tests on (teststeponly()), each paragraph that starts with the line TESTRUNS (up to its next empty line) is left out, and TESTSTEP stands in place of the first; off, the rules are the files' text. On failure, prints why.
@@ -241,9 +234,7 @@ cardrules() { # <issue json>
       r+=$'\n\n'$t; seen_area[$f]=1; break
     done
   done < <([ -z "$a" ] || jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<<"$a"); [ -z "$c" ] || r+=$'\n\n'$c
-  ! teststeponly || r=$(H=$TESTRUNS T=$TESTSTEP awk '$0 == ENVIRON["H"] { skip = 1; if (!done++) print ENVIRON["T"]; next } skip && !NF { skip = 0 } !skip' <<<"$r") \
-    || { echo "the card rules could not be made for the rule Only the Test step runs tests"; return 1; }
-  printf '%s' "$r"
+  cardrulesout "$r" # lib/buildprompt.sh
 }
 # shellcheck disable=SC2053 # <named path> <glob>: true when the glob, a pattern, matches the path as written; or, when the path names its folders from below the top (its first folder is none at the top of main's checkout, so hooks/sources.ts never matches .claude/hooks/*), the glob cut after one or more leading folders and still with a / matches it: panels/board.js matches .claude/dashboard/panels/board.js, and a bare file name never matches by its tail.
 cardrulestail() { local x=$1 g=$2; [[ $x == $g ]] && return 0; [[ $x == */* && ! -d $MAIN/${x%%/*} ]] || return 1; while [[ $g == */*/* ]]; do g=${g#*/}; [[ $x == $g ]] && return 0; done; return 1; }
@@ -417,14 +408,14 @@ conditional() { # <issue json>
 # USER-VISIBLE sentence of its last review that gave one (the card records; "" when none is there). Nothing when the
 # issue has its own line, is no follow-up, no issue up its chain has a line, or GitHub does not answer.
 inherit() { # <issue json>
-  local body p i=0 j l s sec
-  body=$(jq -r '.body // ""' <<<"$1")
+  local body p i=0 j l s sec pn
+  body=$(jq -r '.body // ""' <<<"$1") && pn=$(jq -r '.number // 0' <<<"$1") || return 0
   ! grep -q '^Visible change approved:' <<<"$body" || return 0
   while [ $i -le "$FUDEPTHMAX" ]; do
     j=$(jq -cn --arg b "$body" '{body: $b}'); p=$(fuparent "$j"); s=''; [ -n "$p" ] || { p=$(sliceparent "$j"); s=1; }
     [ -n "$p" ] || return 0
-    i=$((i + 1)) # a slice's parent: the card's one read of it (sliceget(), lib/paths.sh)
-    if [ -n "$s" ]; then j=$(sliceget "$p"); else j=$(timeout 60 gh issue view "$p" --json number,body 2>/dev/null); fi && body=$(jq -er '.body // ""' <<<"$j" 2>/dev/null) || return 0
+    i=$((i + 1)) # a slice's parent: the card's one read of it (sliceget(), lib/paths.sh), for the part pn, the issue whose body was read (a card with no issue: as cardopen() read it, SLICEP)
+    if [ -n "$s" ]; then j=$(sliceget "$p" "$pn"); else j=$(timeout 60 gh issue view "$p" --json number,body 2>/dev/null); fi && body=$(jq -er '.body // ""' <<<"$j" 2>/dev/null) && pn=$(jq -r '.number // 0' <<<"$j") || return 0
     l=$(grep '^Visible change approved:' <<<"$body" | tail -n 1 | tr -d '\r')
     [ -z "$l" ] || break
   done
