@@ -539,15 +539,16 @@ testcap() { # <file>...
 # pack's test.map path) selects, with its links' tests, the tests of each source the map changes, those it gave the
 # source before and those it gives now (as the project's selector of the changed tests runs them, whose count the stop
 # on a card's run allows: watch(), lib/session.sh), and a change that selects none prints the first line alone. Given two commits, the change between them stands in for the staged change (a landing's own change, pushtests(), lib/push.sh).
-# A helper, setup, fixture or mock file (or one in a folder of such a name), that many tests may read (shared): no
+# A helper, setup, fixture, mock or stub file (or one in a folder of such a name), that many tests may read (shared): no
 # test of its own (testsel(), listcmd()). A file named as a test (<name>.test.<ext>, <name>_spec.<ext>) is a test by
 # its file name, though the name starts with or holds setup or helper (tests/setup.test.sh, setupservice.test.sh).
 # A runner's library, lib.<ext> right in a test folder (conveyor/tests/lib.sh), is shared too: it holds no case.
-# base: a path's file name.
+# base: a path's file name; testname: a file name named as a test.
 SHAREDJQ='def base: split("/")[-1];
-  def shared: test("(^|/)(__mocks__|__fixtures__|fixtures?|helpers?|support|testdata|mocks?)/"; "i")
+  def testname: base | test("[._](test|spec)\\.[^.]+$"; "i");
+  def shared: test("(^|/)(__mocks__|__fixtures__|fixtures?|helpers?|support|testdata|mocks?|stubs?)/"; "i")
     or test("(^|/)(tests?|__tests__)/lib\\.[^./]+$"; "i")
-    or (base | test("[._](test|spec)\\.[^.]+$"; "i") | not) and (base | test("^setup"; "i") or (sub("\\.[^.]*$"; "") | ascii_downcase | split("[._-]"; null)
+    or (testname | not) and (base | test("^setup"; "i") or (sub("\\.[^.]*$"; "") | ascii_downcase | split("[._-]"; null)
       | any(IN("helper", "helpers", "setup", "fixture", "fixtures", "mock", "mocks", "conftest", "globals"))));'
 testsel() { # <worktree> [narrow] [<from commit> <to commit>]
   local out tm d=(--cached HEAD) rn='' rt='{}' f mp='' om=null

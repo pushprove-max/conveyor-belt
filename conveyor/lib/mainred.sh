@@ -477,8 +477,9 @@ mainred() { # <card> <case> <its file> <main's commit> [<the landing that broke 
   # The test command itself (what testfails() names a run that wrote no log) is no case: it names no test to fix.
   ! { packget test.command cmd 2>/dev/null && [ "$2" = "$cmd" ]; } \
     || { echo "conveyor: main is red: the test command itself is no case, so it goes to no fix card" >&2; return 1; }
-  # Nor is a document (.md, .txt, .rst; #367): no test file (testpaths()), so no fix card could make it pass.
+  # Nor is a document (.md, .txt, .rst; #367), nor a shared helper not named as a test (SHAREDJQ: a stub, mock; #3060): no test file (testpaths()), so no fix card could make it pass.
   [[ ! $3 =~ \.([Mm][Dd]|[Tt][Xx][Tt]|[Rr][Ss][Tt])$ ]] || { echo "conveyor: main is red: $3 is no test file, so it goes to no fix card" >&2; return 1; }
+  ! jq -en --arg f "$3" "$SHAREDJQ"'$f | shared and (testname | not)' >/dev/null 2>&1 || { echo "conveyor: main is red: $3 is a shared test helper, no test file, so it goes to no fix card" >&2; return 1; }
   k=${2#"$3: "}; [ "$k" != "$2" ] || k=''
   # The case's file: a runner names its cases' failures as its own, so the test files at main's commit that define the
   # case (`t_<case>()`, `<case>()` or the name quoted), the named file alone when it is one of them; else the named

@@ -89,6 +89,41 @@ t_cardspinelibhelper() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/files")" = $'o.test.sh\ntests/lib.test.sh' ] \
     || fail "owntests of a change adding tests/lib.sh, tests/lib.test.sh and o.test.sh did not list the two test files alone: $(cat "$T/$CASE/files" "$T/$CASE/run.out")"
 }
+# Issue 3060. Bug it catches: a stand-in CLI in tests/stubs/ (no case of its own, as a mock) was one of the card's own
+# test files (SHAREDJQ named no stubs/ folder), so its Test step ran it, the one-file runner could not, and main was
+# marked red.
+t_cardspinestub() {
+  setup '[]'
+  # The links give the stub a.test.sh, so the list of a card with no own test file (testsel(), not listown()) holds
+  # it: an empty list from a failed listcmd cannot pass.
+  linkset '{"tests/stubs/claude": ["a.test.sh"]}'
+  fx_wt 'mkdir -p tests/stubs && echo s > tests/stubs/claude' m.txt m
+  fx_in "owntests \"\$FXWT\" > \"$T/$CASE/own\""
+  [ "$RC" = 0 ] && [ ! -s "$T/$CASE/own" ] || fail "owntests listed the stub tests/stubs/claude: $(cat "$T/$CASE/own" "$T/$CASE/run.out")"
+  spinelistrun ''
+  [ "$RC" = 0 ] && grep -qxF a.test.sh "$T/$CASE/files" && ! grep -qxF tests/stubs/claude "$T/$CASE/files" \
+    && [ "$(jq -r .by "$FXWT.testlist")" != own ] \
+    || fail "the Test step's list of a stub-only change ran the stub tests/stubs/claude, or was made as own: $(cat "$T/$CASE/files" "$FXWT.testlist" "$T/$CASE/run.out" 2>&1)"
+}
+# Issue 3060. Bug it catches: taking stubs/ for a helper folder took tests/stubs.test.sh, a test named so, off the list.
+t_cardspinestubname() {
+  setup '[]'
+  fx_wt 'mkdir -p tests && echo t > tests/stubs.test.sh' m.txt m
+  fx_in "owntests \"\$FXWT\" > \"$T/$CASE/files\""
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/files")" = tests/stubs.test.sh ] \
+    || fail "owntests did not list the test file tests/stubs.test.sh: $(cat "$T/$CASE/files" "$T/$CASE/run.out")"
+}
+# Issue 3060. Bug it catches: a stub's failed run on main (tests/stubs/claude) was recorded as a red case of main, and
+# a fix card was made for a file that holds no case. A test file's failure (a.test.sh) is still recorded.
+t_cardspinestubred() {
+  setup '[]'
+  fx_wt ':' m.txt m
+  fx_in 's=$(git -C "$R" rev-parse HEAD); mainred c1 tests/stubs/claude tests/stubs/claude "$s"
+    jq -r "[.reds[]?.cases[]?.case] | join(\",\")" "$MAINRED" 2>/dev/null > "'"$T/$CASE"'/stub"
+    mainred c1 a.test.sh a.test.sh "$s"; jq -r "[.reds[]?.cases[]?.case] | join(\",\")" "$MAINRED" > "'"$T/$CASE"'/test"'
+  [ "$(cat "$T/$CASE/stub" 2>/dev/null)" = '' ] || fail "main-red recorded the stub tests/stubs/claude: $(cat "$T/$CASE/stub" "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/test")" = a.test.sh ] || fail "main-red did not record the test file a.test.sh: $(cat "$T/$CASE/test" "$T/$CASE/run.out")"
+}
 # Bug it catches: after a session changed the change, test.changed (runfiles()) took a Spine file that passed before
 # off the run. It still takes off the own file that passed and that it does not select.
 t_cardspinerefit() {

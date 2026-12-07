@@ -364,7 +364,12 @@ test step. A comment change in any other file, such as a `.sh` or `.py` file, is
 project's test files, `conveyor.sh doctor` shows a `warning:` line that names that file.
 
 A card runs the test files that its change adds or changes, as `tests.patterns` finds them. A shared helper or a test
-runner is not a test file here.
+runner is not a test file here. A shared helper is a file in a folder named `__mocks__`, `__fixtures__`, `fixture`,
+`fixtures`, `helper`, `helpers`, `support`, `testdata`, `mock`, `mocks`, `stub` or `stubs`, a `lib.<ext>` right in a
+test folder, or a file whose name holds helper, setup, fixture, mock, `conftest` or `globals`. A file whose name holds
+one of those words but is named as a test, such as `setup.test.<ext>`, stays a test file; a file in one of those
+folders is a shared helper whatever its name. A failure on main of a shared helper's path that is not named as a test
+makes no fix card.
 
 Of a test file that is on main, the card runs only the test cases that the change adds or changes. A case is a
 `t_<case>() {` line, the comment lines above it, and the lines to its closing `}`. Conveyor gives these cases to
