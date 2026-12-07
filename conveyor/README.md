@@ -1075,6 +1075,14 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   and `lost` (a resume was wanted, and no session was found). Each has `rounds`, `usdP50` (the median cost at list
   price; null when no round has a price) and `aiSecP50` (the median seconds with the model). The key is not there when
   no fix line of the range has a `fixSession`.
+- `buildsByPrompt`, the builds by prompt, compares the builds of the range by the rule Build prompt they started
+  with. Each build line has the field `buildPrompt`: `lean` when the session started lean (the key `buildPrompt` of
+  the control record), else `full`. A fix or rebase line has none. The keys of `buildsByPrompt` are those values.
+  Each has `builds` (the count of build lines), `usdP50`, `aiSecP50` (as above), `turnsP50` (the median turns),
+  `firstNoGo` (the share of their cards whose first review after the build is NO-GO, of the cards with a review; null
+  when none has one) and `lintFix` (the share of their cards with a lint fix round). A share is from 0 to 1. A value
+  with no build line in the range is not there, and the key is not there when no build line of the range has a
+  `buildPrompt`.
 
 ## The test step
 

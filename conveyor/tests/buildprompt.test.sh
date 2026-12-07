@@ -26,16 +26,22 @@ bprun() { # <name> <filter> [<step> <seat>]
   fx_in 'CARDCTL=$(ctl | jq -c -f "$T/$CASE/'"$1"'.filter") && [ -n "$CARDCTL" ] || exit 3
     cardsettings "$FXWT.settings" && cp "$FXWT.settings" "$T/$CASE/'"$1"'.settings" || exit 4
     p=$(cardprompt c7 "the header" "$(cardrules "$(cat "$T/$CASE/issue7")")" "the brief") && printf "%s" "$p" > "$T/$CASE/'"$1"'.card" || exit 5
-    session "$FXWT" "$p" '"${3:-build} ${4:-builder}"
-  [ "$RC" = 0 ] || fail "the $1 session exited $RC: $(cat "$T/$CASE/run.out")"
+    t=$(session "$FXWT" "$p" '"${3:-build} ${4:-builder}"') || exit 6
+    record c7 7 '"${3:-build}"' ok "$t"' # the card's step line, as checked() writes it from session()'s fields
+  [ "$RC" = 0 ] || fail "the $1 session or its step line failed ($RC): $(cat "$T/$CASE/run.out")"
   cp "$STUB/brief" "$T/$CASE/$1.brief" && sed "s|$FXWT|WT|g" "$STUB/sessions" > "$T/$CASE/$1.args" || fail "the $1 session did not start claude"
+  # The step line's buildPrompt, or null with none.
+  jq -r --arg s "${3:-build}" 'select(.card == "c7" and .step == $s) | .buildPrompt' "$ST/cards.jsonl" | tail -n 1 > "$T/$CASE/$1.bp"
 }
+# Bug it catches: the step line of the session <name> did not keep buildPrompt <want> (null: none), or the record check
+# refused the line, so perf's builds by prompt could not tell full builds from lean ones, or counted a fix as a build.
+bprec() { [ "$(cat "$T/$CASE/$1.bp")" = "$2" ] || fail "the $1 step line's buildPrompt is '$(cat "$T/$CASE/$1.bp")', not $2"; }
 
 # Bug it catches: a control record with buildPrompt full, or with no such key (each record before the rule), changed
 # a Claude build's start: its prompt (the full card rules), its arguments (all tools, Serena) or its settings.
 t_buildpromptfull() {
   bpsetup
-  bprun absent 'del(.buildPrompt)'; bprun full '.buildPrompt = "full"'
+  bprun absent 'del(.buildPrompt)'; bprun full '.buildPrompt = "full"'; bprec absent full; bprec full full
   # The tools it may not use: BUILDNOTOOLS, then each of Serena's write tools (SERENAWRITE, lib/serena.sh), as before:
   # the whole list, so a full build that lost any Serena restriction fails here.
   fx_in 'printf "%s" "$BUILDNOTOOLS$(printf ",mcp__serena__%s" "${SERENAWRITE[@]}")" > "$T/$CASE/notools"'
@@ -81,7 +87,7 @@ bplean() { # <name> [teststep]
 t_buildpromptlean() {
   bpsetup; bpcoreonly
   bprun full '.buildPrompt = "full"'; bprun lean '.buildPrompt = "lean"'
-  bplean lean
+  bplean lean; bprec lean lean
   cmp -s "$T/$CASE/full.settings" "$T/$CASE/lean.settings" || fail "the card settings file differs with buildPrompt lean: $(diff "$T/$CASE/full.settings" "$T/$CASE/lean.settings" | head -n 5)"
   cmp -s "$T/$CASE/full.card" "$T/$CASE/lean.card" || fail "the card prompt a review reads changed with buildPrompt lean"
   [ "$(wc -c < "$SRC/rules/card-lean.md")" -le 2500 ] || fail "card-lean.md is over 2,500 bytes: $(wc -c < "$SRC/rules/card-lean.md")"
@@ -104,5 +110,45 @@ t_buildpromptfix() {
   bpsetup; bpcoreonly
   loop control fix-session fresh > /dev/null || fail "control fix-session fresh was refused"
   bprun fix '.buildPrompt = "lean" | .rules.teststeponly = true' fix fix
-  bplean fix teststep
+  bplean fix teststep; bprec fix null
+}
+
+# Bug it catches: perf --range left out the builds by prompt, counted a build before the range, a build that names no
+# buildPrompt or a review before the build, or mixed the two values' cards; or printed a part for a value with no build.
+t_buildpromptperf() {
+  setup '[]'
+  # A card line: <card> <seconds ago> <step> <extra fields, JSON>. Output tokens alone (claude-opus-5-5), so a build
+  # of o tokens costs o at the model's output price.
+  bl() { jq -cn --arg c "$1" --argjson ago "$2" --arg s "$3" --argjson x "${4:-{\}}" \
+    '{card: $c, issue: 1, step: $s, time: (now - $ago | floor | todate), tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "",
+      model: "claude-opus-5-5", sec: 900} + $x'; }
+  b() { bl "$1" "$2" build "{\"buildPrompt\": \"$3\", \"tokens\": {\"claude\": $4, \"codex\": 0}, \"usage\": {\"input\": 0, \"write\": 0, \"write1h\": 0, \"read\": 0, \"output\": $4}, \"stats\": {\"apiSec\": $5, \"turns\": $6}}"; }
+  : > "$T/$CASE/hooks.jsonl"
+  # perf --range 24h --json's own function (perf_rangejson(), as commands/perf.sh calls it), with the host's readings
+  # (perf_json(): /proc, ps) stubbed and the hook log an empty file of the case's. Its buildsByPrompt in $T/$CASE/got.
+  bpperf() {
+    fx_in '. "$HERE/lib/busy.sh" && . "$HERE/lib/tuning.sh" && . "$HERE/lib/perf.sh" || exit 9
+      perf_json() { echo "{}"; }; CONVEYOR_HOOK_FIRE_LOG='"$T/$CASE/hooks.jsonl"' perf_rangejson 24h "$ST/perf.jsonl"'
+    [ "$RC" = 0 ] || fail "perf_rangejson 24h failed: $(cat "$T/$CASE/run.out")"
+    jq -c .buildsByPrompt "$T/$CASE/run.out" > "$T/$CASE/got"
+  }
+  # First full builds alone in range: lean's only build is before it, so lean has no part.
+  {
+    b c3 7000 full 20000 200 20; b c4 6000 full 40000 400 40; b c5 5000 full 60000 600 60
+    b c0 172800 lean 90000 900 90 # before the range
+    bl c9 4000 build '{"usage": {"input": 0, "write": 0, "write1h": 0, "read": 0, "output": 90000}}' # names no buildPrompt
+  } >> "$ST/cards.jsonl"
+  bpperf
+  [ "$(jq -c 'keys' "$T/$CASE/got")" = '["full"]' ] || fail "perf's builds by prompt gave a part for a value with no build in range: $(cat "$T/$CASE/got")"
+  {
+    b c1 9000 lean 10000 100 10; b c2 8000 lean 30000 300 30
+    bl c1 8500 review '{"result": "NO-GO"}'; bl c1 8000 review '{"result": "GO"}'
+    bl c2 9500 review '{"result": "GO"}'; bl c2 7500 review '{"result": "NO-GO"}' # c2's GO is before its build
+    bl c3 6500 review '{"result": "GO"}'; bl c4 5500 review '{"result": "NO-GO"}' # c5 has no review
+    bl c2 7000 fix '{"reason": "lint: 2 finding(s) of the change"}'; bl c3 6000 fix '{"reason": "review: P1"}'
+  } >> "$ST/cards.jsonl"
+  bpperf
+  local got; got=$(cat "$T/$CASE/got")
+  [ "$got" = '{"full":{"builds":3,"usdP50":0.8,"aiSecP50":400,"turnsP50":40,"firstNoGo":0.5,"lintFix":0},"lean":{"builds":2,"usdP50":0.4,"aiSecP50":200,"turnsP50":20,"firstNoGo":1,"lintFix":0.5}}' ] \
+    || fail "perf's builds by prompt of 2 lean and 3 full builds in range: $got"
 }

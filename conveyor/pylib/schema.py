@@ -14,8 +14,7 @@ The readers of a card line's object:
   load(o)       the line as a CardRecord, its unknown fields (a newer engine's, #2015) kept in extra and an unknown
                 step kept as it is; SchemaError, naming the field, when a known field's value is not of its type.
   check(lines)  each line the record check refuses, as (line number, field, kind).
-load_control(o) reads the control record as load() reads a card line (ControlRecord and its parts are in
-pylib/controlrecord.py, and read from here).
+load_control(o) reads the control record as load() a card line (ControlRecord and its parts: pylib/controlrecord.py).
 """
 from __future__ import annotations
 
@@ -632,6 +631,7 @@ class CardRecord(Shape):
     resumedEmpty: Annotated[bool, ALT] = ABSENT
     resumeLost: Annotated[bool, ALT] = ABSENT
     fixSession: Literal["resume", "fresh", "lost"] = ABSENT  # a review or test fix's session (session1(), lib/session.sh)
+    buildPrompt: Literal["full", "lean"] = ABSENT  # the rule Build prompt a build session started with (session1())
     port: Literal[True] | None = ABSENT
     alsoUsed: Annotated[list[AlsoUsed], ALT] = ABSENT
     cacheFirst: Annotated[CacheFirst | dict[str, float], ALT, lambda v: sorted(v) in (["read", "write"], ["cached", "input"])] = ABSENT  # a Claude session's first request {read, write}; a Codex review's first turn {input, cached} (REVIEWREAD)
