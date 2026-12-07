@@ -420,10 +420,14 @@
     if (OB.plain) return steps;
     const c = ctl(), word = (a) => String(a).split('=')[0];
     const mine = new Set(steps.filter(([a]) => a === 'rules').flatMap(([, as]) => list(as).map(word)));
+    // A seat's change (model, reviewer) sets its whole seat, so one of the row's own steps makes a copied one of it
+    // useless; sent first, a copied value the host refuses (an OpenCode model with no provider) stops the row's own.
+    const seats = new Set(steps.map(([a]) => a).filter((a) => a === 'model' || a === 'reviewer'));
     const lead = (x) => {
       const cp = OB.keys.includes(x) && !OB.set.has(x) && onbCopy(x, c);
       if (!cp || same(cp[1], steps)) return [];
-      return cp[1].map(([a, as]) => (a === 'rules' ? [a, as.filter((y) => !mine.has(word(y)))] : [a, as])).filter(([a, as]) => a !== 'rules' || as.length);
+      return cp[1].filter(([a]) => !seats.has(a))
+        .map(([a, as]) => (a === 'rules' ? [a, as.filter((y) => !mine.has(word(y)))] : [a, as])).filter(([a, as]) => a !== 'rules' || as.length);
     };
     const ln = k === 'lanes' ? onbCopy('lanes', c) : null, its = lead(k);
     const whole = its.some(([a, as]) => a === 'lanes' && !['lend', 'edit'].includes(list(as)[0]));

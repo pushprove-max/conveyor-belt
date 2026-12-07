@@ -191,7 +191,7 @@ test('Setup, Builder row with 344 OpenCode models: leaving the field saves the t
   type(find, 'newprov/new-model');
   find.blur();
   await settle(); await settle();
-  // Set from the setup, the row sends the preset's value first (onbLead, as a change in any row does), then the text.
+  // Set from the setup, the row sends the text alone: its own seat change leaves the preset's out of the lead (onbLead).
   assert.deepEqual(sent().at(-1), ['opencode', 'newprov/new-model'], 'leaving the field did not save the text typed last');
   act(ob(), 'onboard-next').click();
   await settle(); await settle();
@@ -206,6 +206,28 @@ test('Setup, Builder row with 344 OpenCode models: leaving the field saves the t
   hit.click();
   await settle(); await settle();
   assert.deepEqual(sent(), [['opencode', 'openrouter/deepseek/deepseek-v4.1-3']], 'a click on a row did not save its full name alone');
+});
+
+// Bug it catches: Setup from a preset whose Builder is OpenCode `deepseek-v4.1-flash-1017` (no provider) sent that
+// name ahead of the full name typed in its place (onbLead): OpenCode refuses it, and the typed model was never sent.
+test('Setup, preset Builder with a providerless OpenCode model: leaving the find field sends only the full name typed', async () => {
+  const d = snapOf(MANY.concat('openrouter/deepseek/deepseek-v4.1-flash-1017'), true);
+  d.panels.rules.data.presets.presets[0].set.model = { cli: 'opencode', model: 'deepseek-v4.1-flash-1017', effort: null };
+  const w = v2({ query: '?tab=rules' }), ob = () => w.document.getElementById('onboard');
+  deliver(w, d);
+  const row = () => ob().querySelector('.onboard-body .rules-row[data-rule="builder"]');
+  startFrom(w, 'preset:solo');
+  await settle();
+  act(ob(), 'onboard-step-2').click();
+  await settle(); await settle();
+  w.posts.splice(0);
+  const find = act(row(), 'builder-model-find');
+  find.focus();
+  type(find, 'openrouter/deepseek/deepseek-v4.1-flash-1017');
+  find.blur();
+  await settle(); await settle();
+  const sent = w.posts.splice(0).filter((p) => p.url === 'control' && p.body.action === 'model').map((p) => p.body.args);
+  assert.deepEqual(sent, [['opencode', 'openrouter/deepseek/deepseek-v4.1-flash-1017']], 'the preset\'s Builder model was sent ahead of the one typed');
 });
 
 // Bug it catches: on a 390px phone the find field and its rows keep a desktop width and run past the row, or are cut.
