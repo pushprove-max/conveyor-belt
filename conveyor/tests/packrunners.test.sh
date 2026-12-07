@@ -4,7 +4,8 @@
 # Engine cases (#3001): this repository's pack runners, each run by the engine function that calls it: the checks,
 # .conveyor/checks.sh (test.checkCommand: donewhen.sh treecheck()); the one-file runner, .conveyor/test-file.sh
 # (test.fileCommand: testrun.sh tests()); and the suite runner's list mode, .conveyor/test-full.sh (test.command:
-# fulltest.sh suitereuse()). Each case copies the runner from this checkout into the case's main.
+# fulltest.sh suitereuse()), its runs of the engine's case files and its stop; and the browser guard the checks run,
+# .conveyor/no-browser-tests.sh. Each case copies the runner from this checkout into the case's main.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -149,4 +150,39 @@ t_packfulllist() {
   grep -qx 'one 0' "$T/$CASE/run.out" && [ "$(cat "$T/$CASE/w1.files" 2>&1)" = $'t1.test.sh\nt2.test.sh' ] \
     || fail "a change of a test file alone did not rerun it and the failed file: $(cat "$T/$CASE/w1.files" "$T/$CASE/run.out" 2>&1)"
   grep -qx 'two 1' "$T/$CASE/run.out" || fail "a change of a source file did not run the whole suite: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: the suite runner's filter of the engine's case files (runpfr's ownlines) died on the stop's TERM to
+# the run's process group, so what the engine's runner prints on that TERM (the stopped case's saved output,
+# conveyor/tests/lib.sh) was lost. Here a stub engine runner says it is up through a FIFO, the test stops the suite's
+# process group, and the line the stub prints on its TERM must be in the suite's output. The suite runs as a process
+# of its own: only a real TERM to its group shows which of its pipe's ends live through it.
+t_packfullterm() {
+  local d=$T/$CASE out
+  setup '[]'
+  packcopy .conveyor/test-full.sh .conveyor/test-share.sh
+  mkdir -p "$d" "$R/conveyor/tests" && mkfifo "$d/up" "$d/hold" || fail "the FIFOs could not be made"
+  printf '%s\n' "trap 'echo \"stub: the output of the stopped case\"; exit 143' TERM" "echo up > '$d/up'" "cat '$d/hold' > /dev/null & wait" \
+    > "$R/conveyor/conveyor.test.sh" && printf 't_one() { :; }\n' > "$R/conveyor/tests/fxa.test.sh" && printf 'conveyor/tests/fxa.test.sh\n' > "$d/files" \
+    && git -C "$R" add -f conveyor || fail "the stub runner could not be made"
+  # Read until every writer of the output ends, the filter too: a filter that outlives the stop has written its line.
+  out=$(set -m; (cd "$R" && CONVEYOR_SUITE_FILES=$d/files exec bash .conveyor/test-full.sh) 2>&1 & p=$!; set +m
+    read -t 60 -r _ <> "$d/up"; kill -TERM -- "-$p"; wait "$p")
+  grep -qxF 'stub: the output of the stopped case' <<<"$out" || fail "the engine runner's output on the stop's TERM is not in the suite's output: $out"
+}
+
+# Bug it catches: the browser guard's second pass split a line into words once, so a `$'shots'` inside a command
+# substitution in double quotes stayed one word with its quotes, and a test that runs the shots command that way was
+# not refused; and a second pass that split the words of the first split again read a quoted apostrophe ("'") before
+# the command as a quote mark of its own, so `$'shots'` read `$shots`. The command's word is put together from $s, so
+# this file's own line is not one the guard refuses.
+t_packnobrowser() {
+  local out s=shots
+  setup '[]'
+  packcopy .conveyor/no-browser-tests.sh .claude/hooks/lib/shell-words.sh
+  # Staged: the fixture's .gitignore leaves conveyor/ out, and the guard reads the files git lists.
+  mkdir -p "$R/conveyor/tests" && printf '%s\n' "out=\"\$(printf %s \"'\"; bash conveyor/conveyor.sh \$'$s' a b)\"" > "$R/conveyor/tests/x.test.sh" \
+    && git -C "$R" add -f conveyor/tests/x.test.sh || fail "the test file could not be made"
+  out=$(cd "$R" && bash .conveyor/no-browser-tests.sh 2>&1) && fail "the guard passed a test that runs \$'$s' in \"\$(...)\": $out"
+  grep -qF "conveyor/tests/x.test.sh:1:out=" <<<"$out" || fail "the guard's refusal did not name the line: $out"
 }

@@ -225,9 +225,11 @@ runone() { # <test file> <n>
 PFRT='conveyor/conveyor.test.sh --per-file-report' PFR=()
 # ownlines <res> <file>...: a run of those files' output (stdin), less its `TESTRUN cases=|files=` lines and the
 # `TESTRUN sec` and `-- ok|FAIL` lines of any other file (one a file of the run started itself); each `-- ok|FAIL` line
-# it keeps also goes to the file <res> ('': none).
+# it keeps also goes to the file <res> ('': none). It runs at a pipe's end (a subshell of its own) and ignores a TERM
+# (the run's stop), as runone's filter does: it ends with its input, so what the files print on that TERM is kept.
 ownlines() {
   local o=$1; shift
+  trap '' TERM
   awk -v fs=" $* " -v o="$o" '/^TESTRUN (cases|files)=/ { next }
     /^TESTRUN sec\t/ { split($0, x, "\t"); if (!index(fs, " " x[2] " ")) next }
     /^-- (ok|FAIL) / { f = $0; sub(/^-- [^ ]* /, "", f); if (!index(fs, " " f " ")) next; if (o != "") { print > o; fflush(o) } }
@@ -241,7 +243,8 @@ batch() {
   files=("${out[@]}")
 }
 # The run of PFR, as runone's of one file: one share of the temp space, its output cut at OUTKB, its runner's
-# `TESTRUN cases=|files=` lines and the `TESTRUN sec` and `-- ok|FAIL` lines of no file of PFR left out. A file the
+# `TESTRUN cases=|files=` lines and the `TESTRUN sec` and `-- ok|FAIL` lines of no file of PFR left out, and what the
+# runner prints on a TERM (a stopped case's output: conveyor/tests/lib.sh) kept. A file the
 # runner printed no result line for is printed failed (a run that did not start, was cut or was stopped). A file whose
 # line says ok is failed in the run's log when the runner failed and no file did, as the pool's are (poolrun). With the
 # engine's test log folder, each file is named there by its result when the runner named no case. The run's log lines
