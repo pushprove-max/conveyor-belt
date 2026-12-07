@@ -240,12 +240,12 @@ noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
 # denied, and every folder outside the worktree but <worktree>.rv (noshell()), in the last config read and in its own
 # agent (conveyor-readonly), whose permissions win over the host's agents'. No worktree config is read. It runs
 # --standalone, not in the shared `opencode service`, and --archived, on OpenCode 2.x alone (ocmajor(), lib/paths.sh).
-ocrun() { # <worktree> <opencode:provider/model> <effort>
-  local p v a=(--standalone --archived) m=(-m "$(ocmodel "$2" "${3:-}")"); v=$(ocmajor) || { echo "$v" >&2; return 1; }
-  p=$(jq -cn --arg rv "$1.rv/**" '{"*": "deny", read: "allow", glob: "allow", grep: "allow", list: "allow", external_directory: {"*": "deny", ($rv): "allow"}}') || return 1
-  OPENCODE_CONFIG_CONTENT=$(jq -cn --argjson p "$p" '{permission: $p, default_agent: "conveyor-readonly", agent: {"conveyor-readonly": {mode: "primary", permission: $p}}}') || return 1
+ocrun() { # <worktree> <opencode:provider/model> <effort> [edit: edit allowed too, in the worktree alone, in its own agent conveyor-edit (a Self-heals fix step that changes files, healsrun(), lib/healscheck.sh)]
+  local p v g=conveyor-readonly e=false a=(--standalone --archived) m=(-m "$(ocmodel "$2" "${3:-}")"); v=$(ocmajor) || { echo "$v" >&2; return 1; }; [ "${4:-}" != edit ] || g=conveyor-edit e=true
+  p=$(jq -cn --arg rv "$1.rv/**" --argjson e "$e" '{"*": "deny", read: "allow", glob: "allow", grep: "allow", list: "allow"} + (if $e then {edit: "allow", external_directory: {"*": "deny"}} else {external_directory: {"*": "deny", ($rv): "allow"}} end)') || return 1
+  OPENCODE_CONFIG_CONTENT=$(jq -cn --argjson p "$p" --arg g "$g" '{permission: $p, default_agent: $g, agent: {($g): {mode: "primary", permission: $p}}}') || return 1
   export OPENCODE_CONFIG_CONTENT OPENCODE_DISABLE_PROJECT_CONFIG=1
-  cd "$1" && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" opencode run "${a[@]}" --format json --agent conveyor-readonly "${m[@]}"
+  cd "$1" && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" opencode run "${a[@]}" --format json --agent "$g" "${m[@]}"
 }
 # One OpenCode review, called by review() and ending as it does, run as claudereview() runs one: the same prompt,
 # with no shell (noshell()), and the same answer file, record fields (OCREVIEWREAD's) and spent file. Its answer is the

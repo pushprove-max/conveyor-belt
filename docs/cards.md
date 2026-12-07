@@ -1122,10 +1122,11 @@ stopped check changes nothing on the list ([Commands](commands.md)).
 four steps. A small model changes the comment and doc text. Two checks with no model follow: the code of the file must
 be the same, and the project's checks must pass. A judge model then grades each change, and a larger model takes each
 entry that did not pass. The changes that passed land with no review and no Test step, and their entries leave the
-list as fixed. Each other entry stays, with the mark `fix` and its reason. The pack's `heals.fix` sets the three models
-(`heals.fix.fixer` and `heals.fix.judge`, by default `claude-haiku-5-5`; `heals.fix.second`, by default
-`claude-opus-5-5` at medium effort) and `heals.fix.estimate`, the dollars an entry is estimated to cost
-([Self-heals fix](configuration.md#self-heals-fix)). On the Board, **Fix comments with Haiku** on the Self-heals tab
+list as fixed. Each other entry stays, with the mark `fix` and its reason. The pack's `heals.fix` sets the default of the
+three models (`heals.fix.fixer` and `heals.fix.judge`, by default `claude-haiku-5-5`; `heals.fix.second`, by default
+`claude-opus-5-5`) and `heals.fix.estimate`, the dollars an entry is estimated to cost
+([Self-heals fix](configuration.md#self-heals-fix)). `conveyor.sh control heals fix.fixer|fix.judge|fix.second` sets
+a model on Claude, Codex or OpenCode in its place. On the Board, **Fix comments with Haiku** on the Self-heals tab
 starts it and stops it, and shows each step and the result ([Self-heals tab](board.md#self-heals-tab)).
 Other than an entry that the check marks `fixed-unchanged`, nothing on the list needs you until a batch card is filed: you file it, or the loop files it for `harm` entries when
 the rule below is on. The Foreman's status gives the count and does not report the list as something to do.

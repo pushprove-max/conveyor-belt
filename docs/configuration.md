@@ -853,15 +853,20 @@ when Conveyor first checks the list, so it stays for the whole number of days. C
 
 ## Self-heals fix
 
-The pack's `heals.fix` sets the models of `conveyor.sh heals fix` ([Commands](commands.md)):
+The pack's `heals.fix` sets the default models of `conveyor.sh heals fix` ([Commands](commands.md)).
+`conveyor.sh control heals fix.fixer|fix.judge|fix.second <model> [<effort>]` sets a model in the control record, and
+that setting wins over the pack:
 
 - `fixer`: the model that fixes the entries first. Not set: `claude-haiku-5-5`.
 - `judge`: the model that grades each fixed entry. Not set: `claude-haiku-5-5`.
-- `second`: the model that takes each entry the first steps did not pass, at medium effort. Not set: `claude-opus-5-5`.
+- `second`: the model that takes each entry the first steps did not pass. Not set: `claude-opus-5-5`.
 - `estimate`: the dollars that one entry is estimated to cost. Not set: 0.10.
 
-Each model must be in the `claude` list of the pack's `models.allowed`. When one is not, `heals fix` does not start
-and names it.
+Each step runs on the CLI of its model, at the effort that its `control heals` setting gives. With no such effort, it
+runs at medium effort, and an OpenCode model runs with no variant. The pack's `fixer` and `second` must be models that
+`models.allowed` lists for the builder, and its `judge` a model that it lists for the reviewer, on claude, codex or
+opencode. A model in the `claude` list of `models.allowed` is also taken, and runs on claude. When a model is in no such
+list, `heals fix` does not start and names it.
 
 ## Dollar limits
 

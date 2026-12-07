@@ -70,14 +70,16 @@ def allowedin(o, a):
         raise Refused(f"conveyor: the models.allowed in force (allowed=) is not JSON: {e}; nothing changed") from e
 
 
-def cardok(a, efforts, s, m, f):
+def cardok(a, efforts, s, m, f, kind=None):
     """cardok(), lib/control.sh: why the seat s of one card is refused for the model m at the effort f ("": none),
-    given the models.allowed a and EFFORTS; "" when it is taken."""
-    ok = okmodels(a, "builder" if s == "builder" else "reviewer")
+    given the models.allowed a and EFFORTS; "" when it is taken. kind, the okmodels() list s takes: by default builder
+    for the builder, else reviewer."""
+    kind = kind or ("builder" if s == "builder" else "reviewer")
+    ok = okmodels(a, kind)
     g = next((k for k, v in ok.items() if m in v), None)
     if g is None:
         every = [x for v in ok.values() for x in v]
-        codex = "" if s == "builder" else (", with the Codex models that Codex reports when it sets no list or its codex "
+        codex = "" if kind == "builder" else (", with the Codex models that Codex reports when it sets no list or its codex "
                                            "list has a model in it,")
         listed = "it lists none" if not every else "it allows " + ", ".join(every)
         return f"{m} is not one of the models the pack's models.allowed{codex} lets the {s} run: {listed}"
@@ -158,17 +160,20 @@ def seat(c, a, args, o):
     c[k] = {"cli": g, "model": args[1], "effort": args[2] if len(args) == 3 else None}
 
 
-# The Self-heals steps `control heals` sets (healsmodel(), lib/healscheck.sh): each reads only, so takes a model the
-# pack allows the reviewer.
-HEALSTEPS = ("check.first", "check.second")
+# The Self-heals steps `control heals` sets (healsmodel(), lib/healscheck.sh), each with the okmodels() list it takes:
+# a step that reads only takes a model the pack allows the reviewer, and one that changes files (the fix's fixer and
+# second model) a model it allows the builder.
+HEALSTEPS = {"check.first": "reviewer", "check.second": "reviewer", "fix.fixer": "builder", "fix.judge": "reviewer",
+             "fix.second": "builder"}
 
 
 def heals(c, a, args, o):
     """heals <step> <model> [effort] | heals <step> default: the model of a Self-heals step (heals.check.first or
-    second), a model the pack's models.allowed (o's allowed) lists for the reviewer on Claude, Codex or OpenCode, at an
-    effort its CLI takes (cardok()); default takes it off."""
+    second, heals.fix.fixer, judge or second), a model the pack's models.allowed (o's allowed) lists for the step's
+    kind (HEALSTEPS) on Claude, Codex or OpenCode, at an effort its CLI takes (cardok()); default takes it off."""
     if not 2 <= len(args) <= 3 or args[0] not in HEALSTEPS or (args[1] == "default" and len(args) != 2):
         bad(a, args)
+    ks = HEALSTEPS[args[0]]
     kind, step = args[0].split(".")
     h = dict(c.get("heals") or {})
     part = dict(h.get(kind) or {})
@@ -177,10 +182,10 @@ def heals(c, a, args, o):
     else:
         al = allowedin(o, a)
         f = args[2] if len(args) == 3 else ""
-        why = cardok(al, need(o, a, "efforts")[0], f"Self-heals {args[0]} step", args[1], f)
+        why = cardok(al, need(o, a, "efforts")[0], f"Self-heals {args[0]} step", args[1], f, ks)
         if why:
             raise Refused(f"conveyor: {why}; nothing changed", 2)
-        g = of(okmodels(al, "reviewer"), args[1])
+        g = of(okmodels(al, ks), args[1])
         if g not in ("claude", "codex", "opencode"):
             raise Refused(f"conveyor: {args[1]} runs on {g}, and a Self-heals step runs on claude, codex or opencode; nothing changed", 2)
         part[step] = {"model": args[1], "effort": f or None}

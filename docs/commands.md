@@ -382,6 +382,11 @@ Cards:
   An OpenCode model is checked by one OpenCode run first, as an OpenCode builder seat is, and an effort or model
   OpenCode refuses is not saved. With no effort, the reader runs at medium, and an OpenCode model runs with no variant. `control heals check.first
   default` takes the setting off, and the reader runs on its default model again.
+  `control heals fix.fixer|fix.judge|fix.second <model> [<effort>]` sets the model of a step of `heals fix` in the
+  same way. The judge only reads, so it takes a model that `models.allowed` lists for the reviewer. The fixer and the
+  second model change files, so they take a model that `models.allowed` lists for the builder. `control heals
+  fix.fixer default` takes the setting off, and the step runs on the pack's `heals.fix.fixer` again, or on its default
+  model when the pack sets none.
   `control model|reviewer|judge|tests|fix|test-fix <cli> <model> [effort]` sets a seat on claude, codex, opencode or antigravity.
   An OpenCode builder, fix or test-fix seat set with an effort is checked by one OpenCode run first, and an effort or
   model OpenCode refuses is not saved ([OpenCode builder](../conveyor/README.md#opencode-builder)).
@@ -742,9 +747,14 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   the lint and with no review and no Test step. A lint finding stops that landing: no fix session changes the text that
   passed. An entry whose file landed, and an entry that the second model calls `STALE`, leaves the list as fixed. Each
   other entry of the run stays on the list with the mark `fix` and the reason. When a landing fails, no entry of the
-  run leaves the list, and the record gives the reason. The models are the pack's `heals.fix.fixer`,
-  `heals.fix.judge` and `heals.fix.second` ([Self-heals fix](configuration.md#self-heals-fix)). When one is not in the
-  `claude` list of `models.allowed`, the command exits 2 and names it. One run at a time, and none while a `heals check`
+  run leaves the list, and the record gives the reason. The models are the ones that `control heals fix.fixer`,
+  `fix.judge` and `fix.second` set, else the pack's `heals.fix.fixer`, `heals.fix.judge` and `heals.fix.second`
+  ([Self-heals fix](configuration.md#self-heals-fix)), else `claude-haiku-5-5`, `claude-haiku-5-5` and
+  `claude-opus-5-5`, at medium effort when no effort is set. Each session runs on the CLI of its model: claude, codex or
+  opencode. The fixer and the second model can change files only in their worktree, and the judge only reads. A
+  session that fails or gives no answer is started one more time. A Claude session is not started again when its
+  output says a usage limit or a refused login. When the pack's model is not in a list of `models.allowed` for its
+  step, the command exits 2 and names it. One run at a time, and none while a `heals check`
   runs: a second start exits 2. A run of more than 600 entries exits 2. Four sessions run at once, and a session ends
   after 25 minutes. `healsfix.json` in the state folder gives main's commit, the state, the progress of each step, the
   dollars so far and each landing; `healsfix-<run id>.jsonl` gives a line for each entry of the run: the result of

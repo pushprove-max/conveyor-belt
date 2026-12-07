@@ -175,9 +175,10 @@ t_exshowncites() {
 # whose sentence starts with a code span, must keep its verdict and its backticks.
 t_healsfixverdicts() {
   local o=$T/$CASE/s
+  # The session's answer text, as healsrun() (lib/healscheck.sh) leaves it for each CLI.
   mkdir -p "$T/$CASE" && printf '{"id":"h-%s"}\n' a b c d e f g h i > "$o.in" \
-    && jq -cn --arg r "$(printf '%s\n' 'h-a STALE ? I cannot tell' 'h-b STALE: gone.' 'h-b STALE? maybe' 'h-c FIXED: the comment says so.' 'h-d NOTCOMMENT: ?' \
-      'h-e STALE: **? I cannot tell**' 'h-f STALE probably gone' 'h-g STALE: ~~? I cannot tell~~' 'h-h STALE: (? unsure)' 'h-i FIXED: `x` is gone.')" '{result: $r}' > "$o.out" \
+    && printf '%s\n' 'h-a STALE ? I cannot tell' 'h-b STALE: gone.' 'h-b STALE? maybe' 'h-c FIXED: the comment says so.' 'h-d NOTCOMMENT: ?' \
+      'h-e STALE: **? I cannot tell**' 'h-f STALE probably gone' 'h-g STALE: ~~? I cannot tell~~' 'h-h STALE: (? unsure)' 'h-i FIXED: `x` is gone.' > "$o.ans" \
     || fail "the answer could not be written"
   ( . "$SRC/lib/healsfix.sh" && healsfixread "$o" "$T/$CASE/v" FIXED STALE NOTCOMMENT ) || fail "healsfixread failed"
   [ "$(jq -c '[.id, .v, .why]' "$T/$CASE/v" | paste -sd' ' -)" = '["h-c","FIXED","the comment says so."] ["h-i","FIXED","`x` is gone."]' ] \

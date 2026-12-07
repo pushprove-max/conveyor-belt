@@ -5,7 +5,10 @@
 # and it alone writes the run's records, HEALSFIX and HEALSFIX's healsfix-<run id>.jsonl beside it, under that lock.
 # The entries of a run (healsfixentries()): open (no batch card holds them), effect cleanup, a finding that names a file
 # git lists at main's head (fileof(), lib/areas.sh) and holds one of HEALSFIXRE, case ignored; at most HEALSFIXMAX.
-# The models are the pack's heals.fix.fixer, judge and second (second at effort medium), each one of models.allowed.
+# The steps' models are healsmodel()'s (lib/healscheck.sh): `control heals fix.fixer|fix.judge|fix.second`, else the
+# pack's heals.fix.fixer, judge and second, else claude-haiku-5-5, claude-haiku-5-5 and claude-opus-5-5; each session
+# runs on its model's CLI, claude, codex or opencode (healsrun()), the fixer and the second model in their worktree
+# with write, the judge read-only. A session that fails or gives no answer is started once more (healsfixask()).
 # Step 1, fixer: one detached worktree a file at main's head, its entries in sessions of at most HEALSFIXGROUP, one
 # after the other; HEALSFIXAT files at once, each session at most HEALSFIXLIMIT seconds. A verdict line an entry:
 # FIXED, STALE or NOTCOMMENT. Step 2, no model, for each changed file: the proof that its code is unchanged
@@ -27,7 +30,7 @@
 # open}}. The run's file, a line an entry: {id, file, fixer, proof, judge, second (each {model, verdict or grade, why,
 # usd} or null), result, why, old, new (the changed lines of its file's change, before and after)}.
 HEALSFIXMAX=600 HEALSFIXAT=4 HEALSFIXLIMIT=1500 HEALSFIXGROUP=10 HEALSFIXRE='comment|header says|doc says|docs say|describes'
-HEALSFIXFIXER=claude-haiku-5-5 HEALSFIXJUDGE=claude-haiku-5-5 HEALSFIXSECOND=claude-opus-5-5 HEALSFIXEFFORT=medium HEALSFIXEST=0.10
+HEALSFIXEST=0.10
 # jq, with $e the entries a session was asked about and $w the verdict words it may give, on the lines of its answer:
 # {id, v (the word, upper case), why} for each entry of $e that one line `<id> <WORD>: <sentence>` answers; an entry
 # with no line, two, or one whose sentence has no letter has none. As HEALSCHECKJQ (lib/healscheck.sh) reads, every
@@ -51,19 +54,20 @@ healsfix() { # [stop [<run id>]]
     *) echo "usage: conveyor.sh heals fix [stop [<run id>]]" >&2; return 2 ;;
   esac
 }
-# The pack's heals.fix values in HFFIXER, HFJUDGE, HFSECOND and HFEST, each its default when unset. Refused (2), naming
-# the field and its value, when a model is not one of models.allowed's claude list (modelsallowed(), lib/control.sh):
-# each session runs `claude`, so a model of another CLI's list is refused too.
+# Each step's {agent, model, effort} (healsmodel(), lib/healscheck.sh) in HFSTEP[fixer], [judge] and [second], its
+# model in HFFIXER, HFJUDGE and HFSECOND, and the pack's heals.fix.estimate in HFEST (HEALSFIXEST when unset). Refused
+# (2), with healsmodel()'s reason, when the pack's heals.fix.<step> is a model no list of models.allowed holds for it.
 healsfixmodels() {
-  local a k v
-  packget heals.fix.fixer HFFIXER heals.fix.judge HFJUDGE heals.fix.second HFSECOND heals.fix.estimate HFEST 2>/dev/null \
-    && modelsallowed a || { echo "conveyor: the project pack could not be read; no fix started" >&2; return 1; }
-  HFFIXER=${HFFIXER:-$HEALSFIXFIXER} HFJUDGE=${HFJUDGE:-$HEALSFIXJUDGE} HFSECOND=${HFSECOND:-$HEALSFIXSECOND} HFEST=${HFEST:-$HEALSFIXEST}
+  local k s rc
+  declare -gA HFSTEP=()
+  packget heals.fix.estimate HFEST 2>/dev/null || { echo "conveyor: the project pack could not be read; no fix started" >&2; return 1; }
+  HFEST=${HFEST:-$HEALSFIXEST}
   for k in fixer judge second; do
-    v=HF${k^^}; v=${!v}
-    jq -e --arg m "$v" '.claude | arrays | index($m) != null' <<<"$a" > /dev/null 2>&1 \
-      || { echo "conveyor: heals.fix.$k is $v, which is not in the pack's models.allowed.claude; no fix started" >&2; return 2; }
+    s=$(healsmodel "fix.$k"); rc=$?
+    [ "$rc" = 0 ] || { echo "conveyor: the model of the fix's $k could not be worked out; no fix started" >&2; return "$rc"; }
+    HFSTEP[$k]=$s
   done
+  HFFIXER=$(jq -r .model <<<"${HFSTEP[fixer]}") HFJUDGE=$(jq -r .model <<<"${HFSTEP[judge]}") HFSECOND=$(jq -r .model <<<"${HFSTEP[second]}")
 }
 # The entries of a run against main's commit <sha>, a line each: {id, file, finding}.
 healsfixentries() { # <sha>
@@ -139,7 +143,8 @@ healsfixrun() { # <w> <the record>
   trap 'HFSTOP=1' TERM
   me=$BASHPID
   healsfixset --argjson p "$me" --arg s "$(p_started "$me")" '.pid = $p | .pidStarted = $s' || { rm -rf "$w"; return 1; }
-  HFACCT=$(ctlacct "$(ctl 2>/dev/null)"); claudedyn
+  # shellcheck disable=SC2034 # read by healsrun() (lib/healscheck.sh): the account of each Claude session
+  HCACCT=$(ctlacct "$(ctl 2>/dev/null)"); claudedyn
   # judgeok made empty first: a stop before step 3 leaves no file passed, and the steps after read it.
   mkdir -p "$w/j" && : > "$w/judgeok" && jq -r .file "$w/entries" | awk '!s[$0]++' > "$w/files" && git -C "$MAIN" worktree add -q --detach "$w/clean" "$sha" > /dev/null 2>&1 \
     || { HFWHY="the worktrees of the run could not be made"; rc=1; }
@@ -209,7 +214,7 @@ healsfixfile() { # <k>
   for ((g = 0; g * HEALSFIXGROUP < n; g++)); do
     o=$b.f$g
     sed -n "$((g * HEALSFIXGROUP + 1)),$(((g + 1) * HEALSFIXGROUP))p" "$b.in" > "$o.in" && healsfixprompt fixer "$f" "$o.in" > "$o.ask" || continue
-    ! healsfixcall fixer "$HFFIXER" '' "$wt" Read,Grep,Glob,Edit acceptEdits "$o" "$w/j/fixer.$k" || healsfixread "$o" "$w/j/fixer.$k.v" FIXED STALE NOTCOMMENT
+    ! healsfixask fixer "$wt" "$o" "$w/j/fixer.$k" "$f" ||healsfixread "$o" "$w/j/fixer.$k.v" FIXED STALE NOTCOMMENT
   done
   jq -r .id "$b.in" > "$w/j/fixer.$k.done"
   git -C "$wt" diff --quiet && [ -z "$(git -C "$wt" ls-files -o --exclude-standard)" ] && exit 0 # no change: nothing to check
@@ -246,7 +251,7 @@ healsfixjudge() { # <id>
   trap 'kill -TERM "${HFCALL:-0}" 2>/dev/null; exit 143' TERM
   jq -c --arg i "$1" 'select(.id == $i)' "$w/entries" > "$o.in" && f=$(jq -r .file "$o.in") \
     && healsfixprompt judge "$f" "$o.in" "$w/j/k$(healsfixk "$f").diff1" > "$o.ask" \
-    && healsfixcall judge "$HFJUDGE" '' "$w/clean" Read,Grep,Glob default "$o" "$o" && healsfixread "$o" "$o.v" CORRECT PARTIAL FALSE NEEDLESS MISSED
+    && healsfixask judge "$w/clean" "$o" "$o" && healsfixread "$o" "$o.v" CORRECT PARTIAL FALSE NEEDLESS MISSED
   echo "$1" > "$o.done"
 }
 # Step 4: each entry whose file is not in judgeok, a job a file (healsfixsecond()). Returns 2 when stopped.
@@ -270,7 +275,7 @@ healsfixsecond() { # <k>
   for i in $(jq -r --arg f "$f" 'select(.file == $f) | .id' "$w/entries"); do
     o=$w/j/second.$i p=false c=false why=''
     jq -c --arg i "$i" 'select(.id == $i)' "$w/entries" > "$o.in" && cp "$wt/$f" "$o.before" && healsfixprompt second "$f" "$o.in" > "$o.ask" \
-      && healsfixcall second "$HFSECOND" "$HEALSFIXEFFORT" "$wt" Read,Grep,Glob,Edit acceptEdits "$o" "$w/j/second.$k" && healsfixread "$o" "$o.v" FIXED STALE NOTCOMMENT
+      && healsfixask second "$wt" "$o" "$w/j/second.$k" "$f" && healsfixread "$o" "$o.v" FIXED STALE NOTCOMMENT
     v=$(jq -r .v "$o.v" 2>/dev/null)
     if [ "$v" = FIXED ]; then
       if git -C "$wt" diff --quiet && [ -z "$(git -C "$wt" ls-files -o --exclude-standard)" ]; then why='the second model called it fixed but changed nothing'
@@ -281,25 +286,36 @@ healsfixsecond() { # <k>
     echo "$i" > "$o.done"
   done
 }
-# One session, in <worktree>, its prompt <out>.ask, its answer <out>.out, its errors <out>.err, its line {step, model,
-# ids, usd} added to <out>'s job file <job>.s. A TERM to the job ends it (the job's trap). Fails with no answer.
-healsfixcall() { # <step> <model> <effort, or ''> <worktree> <tools> <permission mode> <out> <job>
-  local o=$7 u e=()
-  [ -z "$3" ] || e=(--effort "$3")
-  ( exec < "$o.ask" > "$o.out" 2> "$o.err" {HFLOCK}>&-
-    d=$(acctenv "$HFACCT") || { echo "$d" >&2; exit 1; }
-    cd "$4" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$HEALSFIXLIMIT" claude -p --model "$2" "${e[@]}" --permission-mode "$6" \
-      --tools "$5" --setting-sources "" --strict-mcp-config --no-session-persistence --output-format json "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}"
-    exit 1 ) & HFCALL=$!
-  wait "$HFCALL"; HFCALL=''
-  u=null; ! jq -e 'objects | .usage | objects' "$o.out" > /dev/null 2>&1 \
-    || u=$(jq -cRn --arg m "$2" --arg e "" --argjson s 0 "$SESSIONREAD" "$o.out" | tail -n 1 | jq -c --arg t "$(clock)" '{step: "judge", model, usage, stats, time: $t}' | jq -s . | stepsusd)
-  jq -cn --arg s "$1" --arg m "$2" --slurpfile i "$o.in" --argjson u "${u:-null}" '{step: $s, model: $m, ids: [$i[].id], usd: $u}' >> "$8.s"
-  jq -e 'objects | .is_error != true and (.result | type) == "string"' "$o.out" > /dev/null 2>&1
+# One session of step <name> (fixer, judge or second) on its CLI (HFSTEP[<name>]) in <folder>, run by healsrun()
+# (lib/healscheck.sh) as a job this one waits for (HFCALL: a TERM to the job ends it, the job's trap), HEALSFIXLIMIT
+# seconds at most, with write for a step that changes files (that of <file>): its prompt <out>.ask, its answer text
+# <out>.ans, its output <out>.out, its errors <out>.err. A session that fails or gives no answer is started once more,
+# HEALSCHECKAGAIN seconds after, and a write step's worktree is first put back to what it held before the session (its
+# index, and <file>'s text), so the second try neither reads nor keeps the first one's edits; nor does a write step's
+# session that fails at the end leave a change. Not a Claude one whose output says a usage limit or a refused login
+# (healschecklimit()): a Codex or OpenCode one gets the second try in each case. Its line {step, model, ids, usd} is
+# added to <job>.s, usd the usage of its tries (<out>.uses), each read by its CLI's own reader, at list price
+# (stepsusd(), lib/records.sh: null when one could not be read). Fails with no answer.
+healsfixask() { # <name> <folder> <out> <job> [<file>: a step that changes files]
+  local o=$3 t=0 rc u ok=false
+  : > "$o.uses" || return 1
+  [ -z "${5:-}" ] || cp -- "$2/$5" "$o.pre" || return 1
+  while :; do
+    healsrun "${HFSTEP[$1]}" "$2" "$o" "$HEALSFIXLIMIT" "$([ "$t" = 0 ] && echo 0 || echo "$HEALSCHECKAGAIN")" "${5:+write}" & HFCALL=$!
+    wait "$HFCALL"; rc=$?; HFCALL=''
+    [ ! -s "$o.use" ] || cat "$o.use" >> "$o.uses"
+    [ "$rc" != 0 ] || [ ! -f "$o.ans" ] || { ok=true; break; }
+    [ -z "${5:-}" ] || { git -C "$2" checkout-index -a -f && git -C "$2" clean -fdq && cp -- "$o.pre" "$2/$5"; } || break
+    [ "$t" = 0 ] && { [ "$(jq -r .agent <<<"${HFSTEP[$1]}")" != claude ] || ! healschecklimit "$o"; } || break
+    t=1
+  done
+  u=$(jq -s . "$o.uses" | stepsusd)
+  jq -cn --arg s "$1" --arg m "$(jq -r .model <<<"${HFSTEP[$1]}")" --slurpfile i "$o.in" --argjson u "${u:-null}" '{step: $s, model: $m, ids: [$i[].id], usd: $u}' >> "$4.s"
+  $ok
 }
-# The verdicts of session <out> (its entries <out>.in), words <word>..., added to <file>.
+# The verdicts of session <out> (its entries <out>.in, its answer text <out>.ans), words <word>..., added to <file>.
 healsfixread() { # <out> <file> <word>...
-  jq -r .result "$1.out" 2>/dev/null | jq -cRn --slurpfile e "$1.in" --argjson w "$(jq -cn '$ARGS.positional' --args "${@:3}")" "$HEALSFIXJQ" >> "$2"
+  jq -cRn --slurpfile e "$1.in" --argjson w "$(jq -cn '$ARGS.positional' --args "${@:3}")" "$HEALSFIXJQ" "$1.ans" >> "$2" 2>/dev/null
 }
 # The files of step <step> to land: judge, those of judgeok; second, those with an entry whose change passed.
 healsfixfiles() { # <step>
