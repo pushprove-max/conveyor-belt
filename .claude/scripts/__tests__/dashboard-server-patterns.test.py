@@ -160,7 +160,9 @@ class PatternScan(unittest.TestCase):
             saved = dh.ds.PS_EFFORTS
             self.addCleanup(setattr, dh.ds, 'PS_EFFORTS', saved)
             dh.ds.PS_EFFORTS = dh.ds.plugin_efforts(d)
-            self.assertTrue(dh.ds.pattern_scan_model_ok('claude:claude-opus-5-5:high'), 'release_folder_efforts: a picked --model refused with no paths.sh')
+            # Codex too, not claude alone: a fallback of claude only refused the codex model the Board offers.
+            for m in ('claude:claude-opus-5-5:high', 'codex:gpt-6.1-sol:minimal'):
+                self.assertTrue(dh.ds.pattern_scan_model_ok(m), f'release_folder_efforts: a picked --model {m} refused with no paths.sh')
             for m in ('gemini:m:high', 'claude:m:ultra', 'claude::high'):
                 self.assertFalse(dh.ds.pattern_scan_model_ok(m), f'release_folder_efforts: --model {m} passed with no paths.sh')
             dh.write(os.path.join(d, 'conveyor', 'lib', 'paths.sh'), 'EFFORTS=\'{"claude":["high"]}\'\n')

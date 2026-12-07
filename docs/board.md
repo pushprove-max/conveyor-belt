@@ -1986,7 +1986,8 @@ its result. A release's suite does not wait for cards. A project with no `test.f
 The newest run shows under **Run full test suite**, with its age at the end, for example "2 h 00 min ago". A run that
 ended with no result shows an `error` chip for 24 hours. After that, it shows as plain grey text with no chip: "The last
 full test, 18 days ago, ended without a result: <reason>". The Board counts the 24 hours to the time Conveyor read
-the project. A failed run keeps its `failed` chip at any age. Its failed cases are in one closed fold under its line.
+the project. A run that its time limit stopped shows a `cut` chip and says how many cases ran: "Cut short on <commit>:
+<reason>, and Conveyor pushed nothing". A failed run keeps its `failed` chip at any age. Its failed cases are in one closed fold under its line.
 The fold's title shows count tiles: the cases first, then each verdict, for example **113** failed cases, **5**
 confirmed as code bugs and **108** not confirmed as code bugs. The failed cases and the code bugs have red numbers. Open it to see each case and what Conveyor did with it. A fold you open stays open when the
 Board refreshes.
