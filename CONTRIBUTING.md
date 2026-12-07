@@ -87,6 +87,12 @@ A test says why the behaviour matters and fails when it breaks; an existing test
   sleeps a set time and then checks, and a full-loop run (`loop run`, `loop serve`, `conveyor.sh run` or
   `conveyor.sh serve`) on a line the change added or changed with no `# loop: <why>` comment on that line or the line
   above. The comment says what only a whole loop run shows. A line the change did not touch is not checked.
+  The test lint also fails a line of a shell test file or of a helper under a tests folder that pipes into a reader
+  that ends early (`grep -q`, `head -1`, `head -n 1`, `sed q`, `sed -n '<n>{p;q}'`, or `awk` with `exit`). Under
+  pipefail the writer can end by SIGPIPE, and the line fails by chance. Read the value first
+  (`v=$(...); grep -q x <<<"$v"`), read the file (`grep -q x file`), or use a reader that reads to the end
+  (`grep -c`, `sed -n 1p`). Where the writer cannot write more than one pipe buffer, put a `# pipe: <why>` comment on
+  that line or the line above.
 - A test waits for a file or a process with `wait_until` (`conveyor/tests/wait.sh`), and a script that an engine
   case writes waits with `wait_poll` (the text that `wait_fn` prints, `conveyor/tests/helpers/wait.sh`). Each has a
   ceiling and says what it waited for. The pack's `lint` field runs `.conveyor/lint-poll.sh` on the test files: a

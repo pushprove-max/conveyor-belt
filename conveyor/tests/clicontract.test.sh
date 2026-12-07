@@ -43,7 +43,7 @@ t_contractclaudeschema() {
     && for x in 1:"{\"type\":\"object\"}" 0:"{\"type\":\"object\"}" 1:; do d=$T/$CASE/ask${x%%:*}${#x} && mkdir -p "$d" && CONVEYOR_CLAUDESCHEMA=${x%%:*} askmodel "$d" 60 low "" question "${x#*:}" && echo "${x%%:*} $(cat "$d/answer")"; done'
   [ "$(cat "$T/$CASE/out")" = $'1 {"ok":1}\n0 text\n1 text' ] \
     || fail "askmodel with a schema (claude takes --json-schema: 1, not: 0), then with none, did not give structured_output, then text, then text: $(cat "$T/$CASE/out")"
-  [ "$(grep -c -- '--json-schema {"type":"object"}' "$STUB/asked")" = 1 ] && head -n 1 "$STUB/asked" | grep -q -- '--json-schema' \
+  [ "$(grep -c -- '--json-schema {"type":"object"}' "$STUB/asked")" = 1 ] && grep -q -- '--json-schema' <<<"$(head -n 1 "$STUB/asked")" \
     || fail "askmodel passed --json-schema other than once, on the call with a schema to a claude that takes it: $(cat "$STUB/asked")"
 }
 # Bug: claudedyn() does not read --json-schema from claude --help, so a claude that takes it never gets a schema; or,

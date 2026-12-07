@@ -98,7 +98,7 @@ EOF
   cat > "$1/board-venv/bin/python3" <<'EOF'
 #!/usr/bin/env bash
 [ "$1 $2" != "-m pip" ] || { echo "$*" >> "$G/pip"; r=${*: -1}
-  for p in pyotp segno cryptography ast-grep-cli; do grep -A1 "^$p==" "$r" | grep -q -- '--hash=sha256:' || exit 1; done
+  for p in pyotp segno cryptography ast-grep-cli; do grep -q -- '--hash=sha256:' <<<"$(grep -A1 "^$p==" "$r")" || exit 1; done
   printf '#!/bin/sh\n' > "${0%/*}/ast-grep" && chmod +x "${0%/*}/ast-grep"; exit; }
 [ ! -s "$G/nopkg" ] || [ "$*" != "-c import $(cat "$G/nopkg")" ]
 EOF

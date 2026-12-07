@@ -189,7 +189,7 @@ t_codexnohooks() {
   cxsetup; echo 'echo two >> a.txt' > "$STUB/cx-cmd"
   # loop: the engine reads CONVEYOR_CODEX_GUARD at its start, and card() records the block: a session() call shows neither
   CONVEYOR_CODEX_GUARD=$T/$CASE/nosuch/guard.mjs loop run > "$STUB/log" 2>&1
-  [ ! -e "$STUB/cx-args" ] && st 'select(.step == "blocked") | .reason' | grep -qF "the Codex guard hook $T/$CASE/nosuch/guard.mjs (or opencode/screen.mjs or opencode/guard.sh beside it) is missing" \
+  [ ! -e "$STUB/cx-args" ] && grep -qF "the Codex guard hook $T/$CASE/nosuch/guard.mjs (or opencode/screen.mjs or opencode/guard.sh beside it) is missing" <<<"$(st 'select(.step == "blocked") | .reason')" \
     || fail "Codex started with the guard hook missing, or the block does not say why: $(st 'select(.step == "blocked") | .reason')"
   fx_wt : b.txt one; echo '{}' > "$FXWT.settings"; : > "$STUB/cx-old"
   engine_once 'session "$FXWT" "Build issue 7."' > "$T/$CASE/old.out" 2>&1; local rc=$?
@@ -250,7 +250,7 @@ t_codexapiwords() {
     'echo "API Error: 429; its events are kept in https://demo:pw123@example.com/" >&2; exit 1' > "$STUB/cx-cmd"
   fx_in 'echo "{}" > "$FXWT.settings"; session "$FXWT" "Build the issue."; echo "rc=$?"'
   [ "$(wc -l < "$STUB/cx-tries")" = 5 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] \
-    && head -n 1 "$T/$CASE/run.out" | grep -q '^the model API refused (429) at each of 5 tries' \
+    && grep -q '^the model API refused (429) at each of 5 tries' <<<"$(head -n 1 "$T/$CASE/run.out")" \
     || fail "a Codex build the API kept refusing did not fail after 5 tries naming the status: $(wc -l < "$STUB/cx-tries") tries, $(cat "$T/$CASE/run.out")"
   ! grep -qE 'pw123|example\.com|exceeded retry limit' "$T/$CASE/run.out" || fail "the refused Codex build's reason holds Codex's words: $(cat "$T/$CASE/run.out")"
 }
@@ -268,7 +268,7 @@ t_codexapiproxy() {
         "token expired at https://demo:pw123@example.com/" "API Error: 429; its events are kept in https://demo:pw123@example.com/"; return 1; }
     apitries "$FXWT" build "$FXWT.out" session1 "$FXWT" "Build the issue." build builder; echo "rc=$?"'
   [ "$(wc -l < "$STUB/cx-tries")" = 5 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] \
-    && head -n 1 "$T/$CASE/run.out" | grep -q '^the model API refused (429) at each of 5 tries, .*, through the proxy; on the subscription login, the Codex sign-in expired (exit 1)' \
+    && grep -q '^the model API refused (429) at each of 5 tries, .*, through the proxy; on the subscription login, the Codex sign-in expired (exit 1)' <<<"$(head -n 1 "$T/$CASE/run.out")" \
     || fail "a Codex build refused through the proxy did not fail after 5 tries naming the status and the login's cause: $(wc -l < "$STUB/cx-tries") tries, $(cat "$T/$CASE/run.out")"
   ! grep -qE 'pw123|example\.com|token expired' "$T/$CASE/run.out" || fail "the Codex build refused through the proxy holds Codex's words in its reason: $(cat "$T/$CASE/run.out")"
 }
@@ -287,7 +287,7 @@ t_codexapiswitch() {
   # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
   fx_in "$moved"'echo "{}" > "$FXWT.settings"; session "$FXWT" "Build the issue."; echo "rc=$?"'
   [ "$(wc -l < "$STUB/cl-tries")" = 4 ] && [ "$(wc -l < "$STUB/cx-tries")" = 1 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] \
-    && head -n 1 "$T/$CASE/run.out" | grep -q '^the model API refused (429) at each of 5 tries' \
+    && grep -q '^the model API refused (429) at each of 5 tries' <<<"$(head -n 1 "$T/$CASE/run.out")" \
     || fail "a Claude build moved to Codex before its fifth refused try did not run 4 Claude tries, 1 Codex try and fail naming the status: $(wc -l < "$STUB/cl-tries") and $(wc -l < "$STUB/cx-tries") tries, $(cat "$T/$CASE/run.out")"
   ! grep -qE 'pw123|example\.com' "$T/$CASE/run.out" || fail "the fifth refusal, on Codex, put Codex's words in the reason: $(cat "$T/$CASE/run.out")"
 }

@@ -228,7 +228,7 @@ lintrat() {
   REP=$(jq -r '[.reported[] | "\(.file):\(.line): \(.text)"] | join("|")' "$T/$CASE/out" 2>/dev/null | paste -sd';' -)
 }
 # The base worktree is gone, and git lists no worktree of it.
-lintgone() { [ ! -e "$T/$CASE/cards/mainrun" ] && ! git -C "$R" worktree list --porcelain | grep -q 'c7\.lint' || fail "the base worktree is left: $(git -C "$R" worktree list)"; }
+lintgone() { [ ! -e "$T/$CASE/cards/mainrun" ] && ! grep -q 'c7\.lint' <<<"$(git -C "$R" worktree list --porcelain)" || fail "the base worktree is left: $(git -C "$R" worktree list)"; }
 
 # Bugs: a new finding on a line the change did not touch is let through (a definition deleted elsewhere in the file), an
 # old one there is reported, a line after a deleted line is compared with the wrong base line, a renamed file's
@@ -538,6 +538,31 @@ t_lintdoctorgit() {
   lintin 'MAIN=$T/$CASE/norepo GIT_CEILING_DIRECTORIES=$T/$CASE lintprobe '"'"'{"files": ["*.txt"], "run": "true"}'"'"' "$T/$CASE/probe"'
   [ "$RC" = 0 ] && [[ $(cat "$T/$CASE/out") == "error: fatal: not a git repository"* ]] \
     || fail "lintprobe on the main checkout $T/$CASE/norepo, no repository, did not give git's error (exit $RC): $(cat "$T/$CASE/out")"
+}
+
+# Bug: a pipe into a reader that ends early (grep -q, head -1, sed q, awk exit) failed a case by chance under the
+# runner's pipefail, when its writer was still writing. The test lint (.conveyor/test-lint.sh) names lines 1 to 7, one
+# for each reader form, and passes the fix forms, a ||, the lines marked "# pipe: <why>" and a comment. Each pipe is
+# built from $p, so this file's own lines hold none.
+t_linttestpipe() {
+  local p='|' f="$T/$CASE/a.test.sh" out rc
+  mkdir -p "$T/$CASE"
+  printf '%s\n' "x $p grep -qF y" "x $p grep -c -q y" "x $p head -1" "x $p head -n 1" "x $p sed q" "x $p sed -n '1{p;q}'" \
+    "x $p awk '/y/ {exit}'" 'grep -q y <<<"$v"' 'grep -q y file' "x $p grep -c y" "x $p sed -n 1p" "x $p$p grep -q y" \
+    "x $p grep -q y # pipe: one short line" '# pipe: one short line' "x $p head -1" "# x $p grep -q y" > "$f"
+  out=$(bash "$SRC/../.conveyor/test-lint.sh" "$f"); rc=$?
+  [ "$rc" = 1 ] && [ "$(grep "^$f:" <<<"$out" | cut -d: -f2 | paste -sd' ')" = '1 2 3 4 5 6 7' ] \
+    || fail "the test lint did not name exactly the seven pipes into an early reader of $f (exit $rc): $out"
+}
+
+# Bug: with no file named, the pipe check skipped hooks/*.test.sh and a helper under a tests folder: name both.
+t_linttestpipedefault() {
+  local p='|' r="$T/$CASE/r" out
+  mkdir -p "$r/.conveyor" "$r/hooks" "$r/a/tests" && cp "$SRC/../.conveyor/test-lint.sh" "$r/.conveyor/" && git -C "$r" init -q
+  printf '%s\n' "x $p grep -q y" | tee "$r/hooks/h.test.sh" > "$r/a/tests/b-helper.sh"
+  out=$(bash "$r/.conveyor/test-lint.sh")
+  [ "$(grep -o '^[a-z/.-]*:1:' <<<"$out" | sort | paste -sd' ')" = 'a/tests/b-helper.sh:1: hooks/h.test.sh:1:' ] \
+    || fail "the default test lint run in $r did not name the pipe of hooks/h.test.sh and a/tests/b-helper.sh: $out"
 }
 
 # Bug: a pack with no lint field gets lint lines from doctor or a lint run, or fails. There is nothing to say.

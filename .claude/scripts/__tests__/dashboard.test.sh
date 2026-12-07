@@ -144,12 +144,12 @@ started() { PARTS+=("$1:$!"); } # <part>, after its ( ... ) &
 # --- the data contract: one part per panel of the page, under the panel's id ---
 quiet
 run
-head -c 14 "$D" | grep -qF 'window.DASH = ' || fail "data.js must assign window.DASH"
+grep -qF 'window.DASH = ' <<<"$(head -c 14 "$D")" || fail "data.js must assign window.DASH"
 q '(.updatedAt | fromdateiso8601) > 0' "the snapshot carries when it was collected"
 PAGE_PANELS=$(node -e 'const window = {}; eval(require("fs").readFileSync(process.argv[1], "utf8")); console.log(JSON.stringify(window.DASH_PANELS.slice().sort()))' "$VIEW/panels/index.js")
 [ "$(json | jq -c '.panels | keys')" = "$PAGE_PANELS" ] || fail "the collector writes one part for each panel on the page's list and no other: $(json | jq -c '.panels | keys') against $PAGE_PANELS"
 q '.panels | all(.[]; has("error") and has("data"))' "every part is {error, data}"
-[ -z "$(find "$OUT" -maxdepth 1 \( -name '.run.*' -o -name '.data.js.*' \) | head -n 1)" ] || fail "a collect leaves no temporary file beside data.js: $(ls -A "$OUT")"
+[ -z "$(find "$OUT" -maxdepth 1 \( -name '.run.*' -o -name '.data.js.*' \) | sed -n 1p)" ] || fail "a collect leaves no temporary file beside data.js: $(ls -A "$OUT")"
 
 # --- a host with nothing on it: every list is a measured empty list, never null ---
 q '.panels.belt == {error: null, data: {cards: [], cap: 6, building: null, behind: [],
@@ -335,7 +335,7 @@ q '.panels.needs.data.decisions == [] and .panels.health.data.limitError != null
 jq -e --argjson d "$(json)" '. == {limit: ($d.panels.health.data.limit | {usedPct, resetsAt}), projection: {ptsPerHour: null, projectedPct: null, hoursToReset: null}}
   and .limit.usedPct == 41.5' "$OUT/limit.json" >/dev/null \
   || fail "limit.json beside data.js holds the health panel's usedPct and resetsAt: $(cat "$OUT/limit.json" 2>&1)"
-[ -z "$(find "$OUT" -maxdepth 1 \( -name '.run.*' -o -name '.data.js.*' -o -name '.publish.lock' \) | head -n 1)" ] || fail "--publish leaves a temporary file or its lock: $(ls -A "$OUT")"
+[ -z "$(find "$OUT" -maxdepth 1 \( -name '.run.*' -o -name '.data.js.*' -o -name '.publish.lock' \) | sed -n 1p)" ] || fail "--publish leaves a temporary file or its lock: $(ls -A "$OUT")"
 # The first start: no cycle has kept its slow parts yet. The feed's card still reaches the page, those parts "not read yet".
 mkdir -p "$T/kept" && mv "$OUT"/cache/part-*.json "$T/kept/" && feed true c-first
 env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" \

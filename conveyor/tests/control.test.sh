@@ -183,7 +183,7 @@ t_controlread() {
     jq -c ".mode = \"pause\"" "'"$C"'" > "$STUB/c.new" && mv "$STUB/c.new" "'"$C"'"' > "$STUB/build"
   tuned '.tunables.poll = 1' loop run >/dev/null 2>&1 # loop: the record and the cap read at each of its turns
   t=$(wc -l < "$STUB/turns"); rm "$STUB/jq"
-  [ "$(st 'select(.issue == 6 or (.issue == 5 and .step == "landed")) | "\(.issue) \(.step)"' | head -n 1)" = "5 landed" ] \
+  [ "$(st 'select(.issue == 6 or (.issue == 5 and .step == "landed")) | "\(.issue) \(.step)"' | sed -n 1p)" = "5 landed" ] \
     || fail "cap 1 let #6 start before #5 landed, or #5 did not land: $(st 'select(.step | IN("picked", "landed")) | "\(.issue) \(.step)"' | tr '\n' ,)"
   [ "$(picks)" = "5 " ] || fail "the loop picked after a card paused it: $(picks)"
   [ "$t" -ge 4 ] || fail "the loop ran $t turns, not 4 or more"

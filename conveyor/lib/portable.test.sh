@@ -66,7 +66,7 @@ t_host() {
   touch -d @1700000000.25 "$T/f"; touch -d @1700000000.75 "$T/g"
   [ "$(p p_mtimens "$T/f" "$T/none" "$T/g")" = $'1700000000250000000\n1700000000750000000' ] || fail "mtimens: $(p p_mtimens "$T/f" "$T/none" "$T/g")"
   # In a locale with a decimal comma stat wrote "1700000000,250000000", not a number, and every screenshot was left out.
-  l=$(locale -a 2>/dev/null | grep -iE '^(de_DE|en_DK|fr_FR|nl_NL)\.utf-?8$' | head -1)
+  l=$(locale -a 2>/dev/null | grep -iE '^(de_DE|en_DK|fr_FR|nl_NL)\.utf-?8$' | sed -n 1p)
   [ -z "$l" ] || [ "$(LC_ALL=$l p p_mtimens "$T/f")" = 1700000000250000000 ] || fail "mtimens in $l: $(LC_ALL=$l p p_mtimens "$T/f")"
   [ "$(TZ=UTC p p_date 2026-11-10 +%s)" = 1794268800 ] || fail "date: $(TZ=UTC p p_date 2026-11-10 +%s)"
   p p_newer "$T/f" 60 && fail "a file changed long ago is new"

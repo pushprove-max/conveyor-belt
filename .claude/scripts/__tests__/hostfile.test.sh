@@ -65,7 +65,7 @@ n=$((n + 1))
 # A call of hostfile.sh: a shell line (not a comment) that runs it with bash, or a Python subprocess.run of it. A
 # comment or docstring that names it is no call (issue 1430: the check passed on those with the real call deleted).
 call="^[^#]*bash \"[^\"]*/hostfile\\.sh\"|subprocess\\.run\\(\\[[^]]*'hostfile\\.sh'"
-! printf '%s\n' '# hostof -- as hostfile.sh (its one reader) says' '    as hostfile.sh, its one reader, gives it' '    """hostfile.sh'"'"'s answer"""' | grep -qE "$call" \
+! grep -qE "$call" <<<"$(printf '%s\n' '# hostof -- as hostfile.sh (its one reader) says' '    as hostfile.sh, its one reader, gives it' '    """hostfile.sh'"'"'s answer"""')" \
   || bad "a comment or docstring that names hostfile.sh is taken for a call of it"
 # The server's reading moved to dashboard_server_control.py (#1134): it must ask hostfile.sh; dashboard_server.py is still scanned for rules.
 for f in .claude/scripts/dashboard.sh .claude/scripts/dashboard_server.py .claude/scripts/dashboard_server_control.py .claude/scripts/dashboard_stream.py hooks/units-fetch.sh; do

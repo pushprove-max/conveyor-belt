@@ -483,7 +483,7 @@ t_healsfixeddiffcalls() {
   fxcount c10-10 2026-12-02T11:00:00Z b.sh; s9=$(git -C "$R" rev-parse HEAD~1) s10=$(git -C "$R" rev-parse HEAD)
   # each call's folder of changes, listed: the folder is the one the call's first Landed card line names; the call's
   # count read with `wc -l | tr -d ' '`, as macOS wc pads it with spaces (landed.1, not landed.      1)
-  fxlanded() { ls "$(sed -n 's/^  Landed card: .* is the file \(.*\)\/[^/]*$/\1/p' "$STUB/judge-asked" | head -1)" > "$STUB/landed.$(wc -l < "$STUB/judges" | tr -d ' ')"; }
+  fxlanded() { ls "$(sed -n 's/^  Landed card: .* is the file \(.*\)\/[^/]*$/\1/p' "$STUB/judge-asked" | sed -n 1p)" > "$STUB/landed.$(wc -l < "$STUB/judges" | tr -d ' ')"; }
   echo "$(declare -f fxjudge fxlanded); fxlanded; fxjudge" > "$STUB/judge-cmd"
   fx_in 'HEALSREJUDGEMAX=1 HEALSFIXEDCALLS=2; healsfixed'
   unset -f fxlanded

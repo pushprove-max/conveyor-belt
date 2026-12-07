@@ -52,7 +52,7 @@ t_branchnolink() {
   git -C "$T/$CASE/lane-nolink" add -f sub; git -C "$T/$CASE/lane-nolink" commit -qm 'fix(tooling): nolink, its package'
   out=$(loop land-branch nolink 2>&1) && fail "a branch card whose dependencies could not be linked exited zero: $out"
   c=$(newest); k=$(st "select(.card == \"$c\" and .step == \"blocked\") | \"\\(\$ENV.ST)/\\(.kept)\"")
-  st "select(.card == \"$c\" and .step == \"blocked\") | .reason" | grep -q "^worktree: the engine could not link the dependencies of the main checkout" \
+  grep -q "^worktree: the engine could not link the dependencies of the main checkout" <<<"$(st "select(.card == \"$c\" and .step == \"blocked\") | .reason")" \
     && [ "$(steps "$c")" = "picked worktree blocked " ] && [ "$(git -C "$R" apply --numstat "$k/$c.patch" 2>&1 | cut -f3 | tr '\n' ' ')" = "g.txt sub/node_modules/node_modules/x sub/package.json " ] && [ "$(cat "$k/$c.base" 2>&1)" = "$(git -C "$R" rev-parse main)" ] \
     || fail "a branch card whose dependencies could not be linked did not keep its merged change as a patch: $(st "select(.card == \"$c\")") $(ls "$k" 2>&1)"
   [ -z "$(ls "$T/$CASE/cards")" ] || fail "that blocked card left files beside its worktree: $(ls "$T/$CASE/cards")"
@@ -121,11 +121,11 @@ t_branchkepttip() {
       t=$(branchkepttip c1-0 "$(lp "${p%|*}")" "${p##*|}" 2>> "$ST/kt.err"); echo "[$t] $?"; done; cat "$ST/kt.err"'
   local want="[$tip] 0"$'\n''[] 1'$'\n''[] 1'$'\n''[] 1'$'\n''[] 1'$'\n''[] 1'$'\n'"[$tip] 0"
   [ "$RC" = 0 ] && [ "$(head -n 7 "$T/$CASE/run.out")" = "$want" ] \
-    && sed -n 8p "$T/$CASE/run.out" | grep -qF "card c1-0 was picked before its picked line named the tip of its branch" \
+    && grep -qF "card c1-0 was picked before its picked line named the tip of its branch" <<<"$(sed -n 8p "$T/$CASE/run.out")" \
     && [ "$(sed -n 9p "$T/$CASE/run.out")" = "conveyor: the picked line of card c1-0 names tip one, which is no commit id; nothing changed" ] \
-    && sed -n 10p "$T/$CASE/run.out" | grep -qF "names tip ${tip//?/0}, which git no longer has" \
-    && sed -n 11p "$T/$CASE/run.out" | grep -F "card c1-0 was picked before its picked line named the tip of its branch" | grep -qF "its branch is gone: put the branch back" \
-    && sed -n 12p "$T/$CASE/run.out" | grep -F "names tip ${tip//?/0}, which git no longer has" | grep -qF "its branch is gone: put the branch back" \
+    && grep -qF "names tip ${tip//?/0}, which git no longer has" <<<"$(sed -n 10p "$T/$CASE/run.out")" \
+    && grep -qF "its branch is gone: put the branch back" <<<"$(sed -n 11p "$T/$CASE/run.out" | grep -F "card c1-0 was picked before its picked line named the tip of its branch")" \
+    && grep -qF "its branch is gone: put the branch back" <<<"$(sed -n 12p "$T/$CASE/run.out" | grep -F "names tip ${tip//?/0}, which git no longer has")" \
     && [ "$(wc -l < "$T/$CASE/run.out")" = 12 ] \
     || fail "branchkepttip c1-0 <tip now> of picked lines (tip now NEW=$new, branch one amended from $tip): tip $tip, no tip, tip 'one', tip ${tip//?/0}, then with the branch gone no tip, tip ${tip//?/0} and tip $tip, gave (want $(tr '\n' ' ' <<<"$want")then the five refusals naming no tip, tip one, tip ${tip//?/0}, then no tip and tip ${tip//?/0} with the branch gone; exit $RC): $(cat "$T/$CASE/run.out")"
 }

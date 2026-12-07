@@ -135,9 +135,9 @@ t_cardmoved() {
   local out
   setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo
   git -C "$D" checkout -q "$A" || fail "the checkout was not moved to $A"
-  out=$(serveeng "$D/conveyor" 'RAN=$A; declare -f ctlcheck | grep -qF ". <= 8 and . == floor" && echo "loop on A"
+  out=$(serveeng "$D/conveyor" 'RAN=$A; grep -qF ". <= 8 and . == floor" <<<"$(declare -f ctlcheck)" && echo "loop on A"
     git -C "$D" checkout -q main && echo "slicemark() { :; }" >> "$D/conveyor/lib/slices.sh" && git -C "$D" commit -qam C || exit 9
-    cardload "$B" c-5 && echo "on $RAN"; declare -f ctlcheck | grep -qF ". >= 1 and . <= 100 and . == floor" && echo "has B code"
+    cardload "$B" c-5 && echo "on $RAN"; grep -qF ". >= 1 and . <= 100 and . == floor" <<<"$(declare -f ctlcheck)" && echo "has B code"
     declare -F slicemark >/dev/null && echo "has C code"' 2>&1)
   grep -qxF "loop on A" <<<"$out" || fail "the loop did not run $A's code before c-5 loaded: $out"
   grep -qxF "on $B" <<<"$out" && grep -qxF "has B code" <<<"$out" || fail "c-5 did not load $B's ctlcheck() once commit C moved the checkout: $out"

@@ -290,7 +290,7 @@ t_fullpushdiverged() {
   git clone -q "$T/$CASE/origin" "$H"; echo hand > "$H/c.txt"; git -C "$H" add c.txt; git -C "$H" commit -qm 'by hand'; git -C "$H" push -q origin main; hand=$(ftorigin)
   loop full-test push > /dev/null || fail "push landed did not start"; ftended 1
   [ "$(ftorigin)" = "$hand" ] && [ "$(ftmain)" = "$A" ] && [ "$(ftl '[.state, .sha, .pushed.ok]')" = "[\"passed\",\"$A\",false]" ] \
-    && ftl '.pushed.reason' | grep -q 'the full test run did not test' \
+    && grep -q 'the full test run did not test' <<<"$(ftl '.pushed.reason')" \
     || fail "a diverged remote got a merge the run did not test, or the push does not say why it failed: origin $(ftorigin), main $(ftmain), $(cat "$ST/fulltest.jsonl")"
 }
 

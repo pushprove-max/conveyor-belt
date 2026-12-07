@@ -69,7 +69,7 @@ ce_run() { # <cli> <stub> <record file> <exit>
   # Any other exit: the step failed, the card was blocked with its reason, and the reason was posted on issue 7.
   [ ! -s "$3" ] || { echo "ce_run: the $CE_STEP of $c succeeded on exit $4: $(head -c 300 "$3")" >&2; : > "$3"; return 1; }
   jq -c --arg c "$c" 'select(.card == $c)' "$ST/cards.jsonl" > "$3"
-  grep -qF "$CE_STEP: " "$3" && head -n 1 "$STUB/comments" 2>/dev/null | grep -q '^7 ' \
+  grep -qF "$CE_STEP: " "$3" && grep -q '^7 ' <<<"$(head -n 1 "$STUB/comments" 2>/dev/null)" \
     || { echo "ce_run: no $CE_STEP reason for $c, or no comment on issue 7: $(head -c 300 "$3"); $(head -c 300 "$STUB/comments" 2>/dev/null)" >&2; : > "$3"; return 1; }
   cat "$STUB/comments" >> "$3"
 }

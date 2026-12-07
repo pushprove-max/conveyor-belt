@@ -236,11 +236,11 @@ t_kindssort() {
   # has no Cleanup: line, under which its review would report the fix of a guard that no longer holds as a change to
   # what the code does; the cleanup one has that line.
   out=$(loop heals batch area:engine 2>&1) && out=$(loop heals batch area:board 2>&1) && [ "$(wc -l < "$STUB/filed")" = 2 ] || fail "heals batch failed: $out"
-  [ "$(sed -n 1p "$STUB/filed" | jq -c '.labels | map(.name)')" = '["P2","area:engine"]' ] && ! sed -n 1p "$STUB/filed" | jq -r .body | grep -q '^Cleanup: ' \
-    && sed -n 1p "$STUB/filed" | jq -r .body | grep -qF -- '- Kind: already guarded. From: card c20261101T000000-main-3' \
-    && sed -n 1p "$STUB/filed" | jq -r .body | grep -qF 'check first that the check its reason names still stops the outcome' \
+  [ "$(sed -n 1p "$STUB/filed" | jq -c '.labels | map(.name)')" = '["P2","area:engine"]' ] && ! grep -q '^Cleanup: ' <<<"$(sed -n 1p "$STUB/filed" | jq -r .body)" \
+    && grep -qF -- '- Kind: already guarded. From: card c20261101T000000-main-3' <<<"$(sed -n 1p "$STUB/filed" | jq -r .body)" \
+    && grep -qF 'check first that the check its reason names still stops the outcome' <<<"$(sed -n 1p "$STUB/filed" | jq -r .body)" \
     || fail "the batch card of a guarded entry has the bug label or a Cleanup: line, or does not name its kind and the guard check: $(sed -n 1p "$STUB/filed")"
-  [ "$(sed -n 2p "$STUB/filed" | jq -c '.labels | map(.name)')" = '["P2","area:board"]' ] && sed -n 2p "$STUB/filed" | jq -r .body | grep -q '^Cleanup: ' \
+  [ "$(sed -n 2p "$STUB/filed" | jq -c '.labels | map(.name)')" = '["P2","area:board"]' ] && grep -q '^Cleanup: ' <<<"$(sed -n 2p "$STUB/filed" | jq -r .body)" \
     || fail "the batch card of a cleanup entry alone has the bug label or no Cleanup: line: $(sed -n 2p "$STUB/filed")"
 }
 
@@ -308,8 +308,8 @@ t_kindssweep() {
   kturn
   [ "$(jq -c '[.cards[] | [.title, (.labels // [] | index("bug")), .label]]' "$ST/testactions/cards.json" 2>&1)" \
     = '[["Docs sweep: 1 finding of area:board",null,"Docs sweep: area:board"],["Docs sweep: 1 finding of area:engine",null,"Docs sweep: area:engine"]]' ] \
-    && jq -r '.cards[0].body' "$ST/testactions/cards.json" | grep -qxF -- "$b" && ! jq -r '.cards[0].body' "$ST/testactions/cards.json" | grep -qF 'docs/cards.md' \
-    && jq -r '.cards[1].body' "$ST/testactions/cards.json" | grep -qxF -- "$e" && ! jq -r '.cards[1].body' "$ST/testactions/cards.json" | grep -qF 'docs/board.md' \
+    && grep -qxF -- "$b" <<<"$(jq -r '.cards[0].body' "$ST/testactions/cards.json")" && ! grep -qF 'docs/cards.md' <<<"$(jq -r '.cards[0].body' "$ST/testactions/cards.json")" \
+    && grep -qxF -- "$e" <<<"$(jq -r '.cards[1].body' "$ST/testactions/cards.json")" && ! grep -qF 'docs/board.md' <<<"$(jq -r '.cards[1].body' "$ST/testactions/cards.json")" \
     || fail "a turn did not file one docs sweep card for each area, with no bug label, each with its own area's open entry alone (rc $RC): $(cat "$ST/testactions/cards.json" "$T/$CASE/run.out" 2>&1)"
   [ "$(kdocs '[.id, .batched] | tojson' | jq -cs .)" = "$(jq -c '[.cards[].id] as $c | [["d00000000000a", $c[0]], ["d00000000000b", $c[1]]]' "$ST/testactions/cards.json")" ] \
     || fail "the docs list does not mark each entry with its docs sweep card: $(cat "$ST/docsdrift.jsonl")"

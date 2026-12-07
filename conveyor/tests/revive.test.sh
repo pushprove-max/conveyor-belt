@@ -228,7 +228,7 @@ t_retryopenprocs() {
     | (. + {step:"picked"}), (. + {step:"start",of:"split",pid:$p,started:$s})' >> "$ST/cards.jsonl"
   out=$(loop retry 7 --fresh 2>&1); rc=$?; out8=$(loop retry 8 --fresh 2>&1); rc8=$?
   kill $g $k $p $p8 2>/dev/null; wait $p $p8 2>/dev/null
-  [ $rc != 0 ] && tail -n 1 <<<"$out" | grep -qF 'issue #7 has a card that health lists as stuck' || fail "retry --fresh of the open #7 was not refused with its reason last: $out"
+  [ $rc != 0 ] && grep -qF 'issue #7 has a card that health lists as stuck' <<<"$(tail -n 1 <<<"$out")" || fail "retry --fresh of the open #7 was not refused with its reason last: $out"
   [ ${#a} -gt 120 ] || fail "the child's command line is not over 120 characters, so the cut is not tested: $a"
   local want="  pid $g: sleep 600" # sleep: the grandchild's command line the refusal must name, no wait
   grep -qxF "card $c: pid $p" <<<"$out" && grep -qxF "  pid $k: ${a:0:120}" <<<"$out" && grep -qxF "$want" <<<"$out" \
@@ -434,9 +434,9 @@ t_retryleft() {
   fx_in 'card() { ( cd "$CARDS/$1" && exec sleep 600 ) & echo $! >> "$STUB/kids"; ( cleanrun "$CARDS/mainrun/$1.unfixed" "echo \$\$ > \"$STUB/run.pid\"; exec sleep 600" ) & wait_until "[ -s \"\$STUB/run.pid\" ]" && cat "$STUB/run.pid" >> "$STUB/kids"; }; cardrun '"$c"' 7' # sleep: the stand-ins run until the case kills them
   ( cd "$T/$CASE/cards/$c" && exec sleep 600 ) & op=$! # sleep: a stand-in for an operator's shell open in the worktree
   [ "$(wc -l < "$STUB/kids" 2>/dev/null)" = 2 ] || fail "the stand-in card did not start its two processes: $(cat "$T/$CASE/run.out")"
-  printf '%s\n' 'for k in $(cat "$STUB/kids"); do ! ps -o stat= -p $k | grep -qv Z || echo $k >> "$STUB/kid-at-block"; done' > "$STUB/comment-cmd"
+  printf '%s\n' 'for k in $(cat "$STUB/kids"); do case $(ps -o stat= -p $k) in ""|*Z*) ;; *) echo $k >> "$STUB/kid-at-block" ;; esac; done' > "$STUB/comment-cmd"
   out=$(loop retry 7 2>&1)
-  ps -o stat= -p $op | grep -qv Z || fail "retry 7 ended the operator's shell open in $c's worktree: $out"
+  case $(ps -o stat= -p $op) in ""|*Z*) fail "retry 7 ended the operator's shell open in $c's worktree: $out" ;; esac
   for k in $(cat "$STUB/kids") $op; do kill $k 2>/dev/null; done
   [ ! -e "$STUB/kid-at-block" ] || fail "retry 7: a process $c started still ran when block() took its worktree (session $(sed -n 1p "$STUB/kids"), main run $(sed -n 2p "$STUB/kids")): $(cat "$STUB/kid-at-block") $out"
   [ "$(jq -r 'select(.step == "blocked") | .card' "$ST/retried.jsonl" 2>/dev/null)" = "$c" ] || fail "retry 7 did not block $c and give #7 back: $out"
