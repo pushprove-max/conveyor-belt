@@ -192,7 +192,7 @@ t_rerunslowoff() {
 # too. Here a.test passes `one` and hangs in `two`: the run again runs `two` and what never began, not `one`.
 t_rerunkilledcase() {
   rerunwt 'echo two >> a.txt' '1 hang two'
-  tuned '.tunables.testTimeout = 2' rerunstep || fail "the test step did not pass on its run again: $(ran 2)"
+  rerunstep 2 || fail "the test step did not pass on its run again: $(ran 2)"
   [ "$(ran 1)" = "one two" ] || fail "the first run was not cut off in a.test's second case: $(ran 1)"
   [ "$(sed 1,3d "$STUB/rerun.2" | tr '\t\n' ':|')" = "ok:a.test:one|" ] || fail "the run again was not told which case of the killed file passed: $(cat "$STUB/rerun.2")"
   [ "$(ran 2)" = "two flaky three" ] || fail "the run again did not run just the cases that had not passed: $(ran 2)"
@@ -205,7 +205,7 @@ t_rerunkilledcase() {
 t_rerunfixtimeoutok() {
   rerunwt 'echo two >> a.txt' '1 fail one' '2 fail one' '3 hang one'
   ! rerunstep || fail "the first test step passed"
-  rerunedit 'echo x >> x.txt'; tuned '.tunables.testTimeout = 2' rerunstep || fail "the step after the fix did not pass on its run again: $(ran 4)"
+  rerunedit 'echo x >> x.txt'; rerunstep 2 || fail "the step after the fix did not pass on its run again: $(ran 4)"
   [ "$(grep $'^changed\t' "$STUB/rerun.3")" = $'changed\tx.txt' ] && [ "$(ran 3)" = one ] \
     || fail "the run after the fix was not of the failed case alone: $(ran 3): $(cat "$STUB/rerun.3" 2>&1)"
   [ "$(sed 1,3d "$STUB/rerun.4" | tr '\t\n' ':|')" = "pass:b.test|pass:c.test|ok:a.test:two|" ] \
@@ -218,7 +218,7 @@ t_rerunfixtimeoutok() {
 t_rerunfixtimeoutpass() {
   rerunwt 'echo two >> a.txt' '1 fail flaky' '2 fail flaky' '3 hang one'
   ! rerunstep || fail "the first test step passed"
-  rerunedit 'echo x >> x.txt'; tuned '.tunables.testTimeout = 2' rerunstep || fail "the step after the fix did not pass on its run again: $(ran 4)"
+  rerunedit 'echo x >> x.txt'; rerunstep 2 || fail "the step after the fix did not pass on its run again: $(ran 4)"
   [ "$(ran 3)" = one ] || fail "the run after the fix was not cut off in a.test's case one: $(ran 3): $(cat "$STUB/rerun.3" 2>&1)"
   [ "$(sed 1,3d "$STUB/rerun.4" | tr '\t\n' ':|')" = "pass:a.test|pass:c.test|fail:a.test:one|" ] \
     || fail "the run again after the timeout was not told a.test passed but for one: $(cat "$STUB/rerun.4" 2>&1)"

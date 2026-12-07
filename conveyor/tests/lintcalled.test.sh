@@ -229,7 +229,7 @@ t_lintyesresume() {
   # loop: the resumed card's whole path from the yes to its landing, which steps it runs and which it does not
   loop run 1 > "$T/$CASE/run2.out" 2>&1 || fail "the run after the yes exited non-zero"
   [[ $(yeslines | sed -n 's/^worktree //p') == "landing from the kept patch of card "*": no build and no review" ]] \
-    && [ "$(yeslines | grep -c '^review ')" = 0 ] && yeslines | grep -q '^landed ' \
+    && [ "$(yeslines | grep -c '^review ')" = 0 ] && grep -q '^landed ' <<<"$(yeslines)" \
     || fail "the approved card did not land from its kept patch with no review: $(yeslines | tr '\n' '|')"
   [ "$(cat "$STUB/n")" = 1 ] || fail "the approved card ran its tests again (run $(cat "$STUB/n"): $(ran 2)) though main changed none of its files"
 }
@@ -242,6 +242,6 @@ t_lintyesmainmoved() {
   sed -i.bak 's/^l1$/main/' "$R/a.test" && rm "$R/a.test.bak" && git -C "$R" commit -qam "main changes a.test" || fail "main's change of a.test"
   # loop: the resumed card's whole path from the yes to its landing, which steps it runs and which it does not
   loop run 1 > "$T/$CASE/run2.out" 2>&1 || fail "the run after the yes exited non-zero"
-  [ "$(ran 2)" = "one two" ] && yeslines | grep -q '^landed ' \
+  [ "$(ran 2)" = "one two" ] && grep -q '^landed ' <<<"$(yeslines)" \
     || fail "the approved card did not run a.test again after main changed it, or did not land: $(ran 2): $(yeslines | tr '\n' '|')"
 }

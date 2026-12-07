@@ -37,7 +37,7 @@ fixture() {
 fail() { echo "FAIL [$CASE]: $*" >&2; kill "$SP" 2>/dev/null; exit 1; }
 wpid() { local p; read -r p _ < "$FD/waiter.pid" && printf '%s' "$p"; }
 # waiting <commit>: the pid waiter.pid names is a held waiter that runs from that version folder.
-waiting() { wait_until "ps -o args= -p \"\$(wpid)\" 2>/dev/null | grep -qF '$V/$1/conveyor/foreman/waiter.sh --held'" 2>/dev/null; }
+waiting() { wait_until "grep -qF '$V/$1/conveyor/foreman/waiter.sh --held' <<<\"\$(ps -o args= -p \"\$(wpid)\" 2>/dev/null)\"" 2>/dev/null; }
 # gone: no process of the case's version folders runs (no waiter, no restarter), and no stand-in watcher (its line
 # names $T/polls.log; it runs in a process group of its own, so a waiter that ends without stopping it leaves it on).
 # lo[g]: the grep's own line, and the wait's, must not match. The list is read whole into l, and each grep reads a
@@ -104,7 +104,7 @@ t_giveup() {
   rm "$V/$NEW/conveyor" && mkdir -p "$V/$NEW/conveyor/foreman" || fail "no stand-in version folder"
   printf '#!/usr/bin/env bash\necho try >> %q\n' "$T/tries" > "$V/$NEW/conveyor/foreman/waiter.sh" # a waiter that starts none
   kill -TERM "$H"
-  wait_until "tail -n 1 $FD/waiter.log | grep -q 'ended: its watchers ended while the session lived, and 10 tries'" \
+  wait_until "grep -q 'ended: its watchers ended while the session lived, and 10 tries' <<<\"\$(tail -n 1 $FD/waiter.log)\"" \
     || fail "no give-up line ends waiter.log: $(cat "$FD/waiter.log")"
   gone || fail "the restarter still runs after its 10 tries"
   [ "$(wc -l < "$T/tries")" = 10 ] || fail "the newest version was tried $(wc -l < "$T/tries") times, not 10"

@@ -74,7 +74,7 @@ t_kindsjudge() {
 # One card's reviews, each judged again (the last ruling of a finding stands), and afterreview() as card() calls it.
 t_kindsgate() {
   local f='[P1] a.txt:2 the poll waits one turn more. Proof: a.txt:2' e='[P1][E1] a.txt:2 the poll waits one turn more. Proof: a.txt:2' is
-  local sec='[P1][security] a.txt:2 the token is logged. Proof: a.txt:2' new='[P1] a.txt:2 the badge shows one turn late. Proof: a.txt:2'
+  local sec='[P1][security] a.txt:2 the token is logged. Proof: a.txt:2' new='[P1] a.txt:2 the badge shows one turn late. Proof: a.txt:2' g
   is=$(issue 8 2026-01-01 P1 area:engine)
   judging "[$is]" on security; printf '%s\n' "$is" > "$T/$CASE/issue8"
   printf '%s\n' "$f" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
@@ -108,7 +108,7 @@ t_kindsgate() {
     || fail "a repeat ended the loop while a new in-scope harm P1 still had its fix round, or the new P1 was outside the change: $(kgate 1 1) $(grep '^F2' "$STUB/judge-asked")"
   printf '%s\n' "$e" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   JUDGEISSUE=$is judgeone 8 "$STUB/review"
-  [ "$(kgate 1 1 | cut -f1,2)" = "$(printf 'last\trepeat')" ] && [ -n "$(kgate 1 1 | cut -f5)" ] || fail "a repeated in-scope harm P1 ($e) did not end the loop as a repeat (hard) to land: $(kgate 1 1)"
+  g=$(kgate 1 1); [ "$(cut -f1,2 <<< "$g")" = "$(printf 'last\trepeat')" ] && [ -n "$(cut -f5 <<< "$g")" ] || fail "a repeated in-scope harm P1 ($e) did not end the loop as a repeat (hard) to land: $g"
 }
 
 # Bug (issue 1576): the first review of a card that is no follow-up, whose one accepted finding inside the change the
@@ -236,11 +236,11 @@ t_kindssort() {
   # has no Cleanup: line, under which its review would report the fix of a guard that no longer holds as a change to
   # what the code does; the cleanup one has that line.
   out=$(loop heals batch area:engine 2>&1) && out=$(loop heals batch area:board 2>&1) && [ "$(wc -l < "$STUB/filed")" = 2 ] || fail "heals batch failed: $out"
-  [ "$(sed -n 1p "$STUB/filed" | jq -c '.labels | map(.name)')" = '["P2","area:engine"]' ] && ! sed -n 1p "$STUB/filed" | jq -r .body | grep -q '^Cleanup: ' \
-    && sed -n 1p "$STUB/filed" | jq -r .body | grep -qF -- '- Kind: already guarded. From: card c20261101T000000-main-3' \
-    && sed -n 1p "$STUB/filed" | jq -r .body | grep -qF 'check first that the check its reason names still stops the outcome' \
+  [ "$(sed -n 1p "$STUB/filed" | jq -c '.labels | map(.name)')" = '["P2","area:engine"]' ] && ! grep -q '^Cleanup: ' <<<"$(sed -n 1p "$STUB/filed" | jq -r .body)" \
+    && grep -qF -- '- Kind: already guarded. From: card c20261101T000000-main-3' <<<"$(sed -n 1p "$STUB/filed" | jq -r .body)" \
+    && grep -qF 'check first that the check its reason names still stops the outcome' <<<"$(sed -n 1p "$STUB/filed" | jq -r .body)" \
     || fail "the batch card of a guarded entry has the bug label or a Cleanup: line, or does not name its kind and the guard check: $(sed -n 1p "$STUB/filed")"
-  [ "$(sed -n 2p "$STUB/filed" | jq -c '.labels | map(.name)')" = '["P2","area:board"]' ] && sed -n 2p "$STUB/filed" | jq -r .body | grep -q '^Cleanup: ' \
+  [ "$(sed -n 2p "$STUB/filed" | jq -c '.labels | map(.name)')" = '["P2","area:board"]' ] && grep -q '^Cleanup: ' <<<"$(sed -n 2p "$STUB/filed" | jq -r .body)" \
     || fail "the batch card of a cleanup entry alone has the bug label or no Cleanup: line: $(sed -n 2p "$STUB/filed")"
 }
 
@@ -308,8 +308,8 @@ t_kindssweep() {
   kturn
   [ "$(jq -c '[.cards[] | [.title, (.labels // [] | index("bug")), .label]]' "$ST/testactions/cards.json" 2>&1)" \
     = '[["Docs sweep: 1 finding of area:board",null,"Docs sweep: area:board"],["Docs sweep: 1 finding of area:engine",null,"Docs sweep: area:engine"]]' ] \
-    && jq -r '.cards[0].body' "$ST/testactions/cards.json" | grep -qxF -- "$b" && ! jq -r '.cards[0].body' "$ST/testactions/cards.json" | grep -qF 'docs/cards.md' \
-    && jq -r '.cards[1].body' "$ST/testactions/cards.json" | grep -qxF -- "$e" && ! jq -r '.cards[1].body' "$ST/testactions/cards.json" | grep -qF 'docs/board.md' \
+    && grep -qxF -- "$b" <<<"$(jq -r '.cards[0].body' "$ST/testactions/cards.json")" && ! grep -qF 'docs/cards.md' <<<"$(jq -r '.cards[0].body' "$ST/testactions/cards.json")" \
+    && grep -qxF -- "$e" <<<"$(jq -r '.cards[1].body' "$ST/testactions/cards.json")" && ! grep -qF 'docs/board.md' <<<"$(jq -r '.cards[1].body' "$ST/testactions/cards.json")" \
     || fail "a turn did not file one docs sweep card for each area, with no bug label, each with its own area's open entry alone (rc $RC): $(cat "$ST/testactions/cards.json" "$T/$CASE/run.out" 2>&1)"
   [ "$(kdocs '[.id, .batched] | tojson' | jq -cs .)" = "$(jq -c '[.cards[].id] as $c | [["d00000000000a", $c[0]], ["d00000000000b", $c[1]]]' "$ST/testactions/cards.json")" ] \
     || fail "the docs list does not mark each entry with its docs sweep card: $(cat "$ST/docsdrift.jsonl")"
@@ -436,18 +436,18 @@ t_kindsdocs() {
 
 # Bug (issue 1563): with no GitHub issue, a docs sweep card (or a batch card) was filed under its list's lock, and
 # tcadd() took the Tests page record's lock after it; the pick holds that lock while it retries a card, which takes the
-# list's (healstake()), so each waited for the other until the pick timed out. The case holds the docs list's lock and
-# polls the running `heals docs` (20 s at most) until it holds the record's: the order a process takes two locks in
-# shows only while it waits on the second, so no call of one function can show it.
+# list's (healstake()), so each waited for the other. The case holds the docs list's lock, waits for the running `heals
+# docs` to wait at it (lockwaits: the event, not a time), then finds the record's lock held: the order a process takes
+# two locks in shows only while it waits on the second, so no call of one function can show it.
 t_kindslock() {
-  local h pid rc held
+  local h pid rc held=1
   setup '[]'
   loop control rules followupissues=off >/dev/null || fail "control rules did not take followupissues=off"
   jq -cn '{id: "d00000000000a", time: "2026-11-20T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:9 an old word. Proof: docs/board.md:9", why: "stale", effect: "docs drift", from: "review"}' > "$ST/docsdrift.jsonl"
   mkdir -p "$ST/testactions"; exec {h}>>"$ST/docsdrift.jsonl.lock"; flock "$h"
   ( exec {h}>&-; loop heals docs area:board ) > "$T/$CASE/docs.out" 2>&1 & pid=$!
-  WAIT_CEILING=20 wait_until '! flock -n "$ST/testactions/cards.json.lock" true'; held=$?
-  flock -u "$h"; exec {h}>&-; wait "$pid"; rc=$?
+  wait_until 'lockwaits "$pid" || ! kill -0 "$pid" 2>/dev/null' && ! flock -n "$ST/testactions/cards.json.lock" true && held=0
+  flock -u "$h"; exec {h}>&-; wait_until '! kill -0 "$pid" 2>/dev/null' || kill "$pid"; wait "$pid"; rc=$?
   [ "$held" = 0 ] || fail "heals docs waited for the docs list's lock before it held the Tests page record's, so a pick that retries a card meanwhile leaves both waiting: $(cat "$T/$CASE/docs.out")"
   [ "$rc" = 0 ] && [ "$(kdocs .batched)" = "$(jq -r '.cards[0].id' "$ST/testactions/cards.json" 2>&1)" ] \
     || fail "heals docs with no GitHub issue did not file the docs sweep card for its entry once the list was free: $(cat "$T/$CASE/docs.out") $(cat "$ST/docsdrift.jsonl")"

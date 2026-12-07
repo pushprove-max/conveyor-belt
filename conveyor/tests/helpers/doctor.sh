@@ -8,9 +8,34 @@ without() { local p=$T/$CASE/without-${*// /-} d f n fs=(); local -A seen; mkdir
   for d in ${PATH//:/ }; do for f in "$d"/*; do n=${f##*/}
     case " $* " in *" $n "*) ;; *) [ -x "$f" ] && [ -z "${seen["$n"]:-}" ] && seen["$n"]=1 && fs+=("$f") ;; esac
   done; done; [ ${#fs[@]} = 0 ] || ln -s "${fs[@]}" "$p/"; echo "$p"; }
-# Each doctor case below is the sample, set up with its pin (doctordone), and the doctor runs it is about: one after
-# another, about 3 s a run, they made one case of 10 s.
-doctordone() { sample; X=$D/conveyor/conveyor.sh; (cd "$S" && bash "$X" setup --fast-lane no --research-lane no --owner Dana --product src/ --test t --spine no --survey no --pin >/dev/null) || fail "setup exited non-zero"; }
+# Each doctor case below is the sample, set up with its pin (doctordone), and the doctor runs it is about. The set-up
+# sample is made once per run (doctormake, lib.sh template) and copied, not set up again in each case. The copy names
+# its own folder where the template's names its: in each text file (the git configs, the host file, the version
+# folder's records), with the read-only files (the installed pin) kept so. Its git indexes still name the template's
+# folder, as the indexes of each template copy do: git reads them again. Its make holds a lock (flock): cases that
+# start at once wait for one setup, not each run one (a loser's read-only pin is one rm -rf cannot take out). The make
+# holds no copy of the lock's descriptor, so a process setup leaves running does not keep the lock.
+doctordone() {
+  local f e ro; { flock 9 && template doctor doctormake 9>&-; } 9>"$FIXTURE.doctor.lock" || fail "the set-up sample was not made"
+  f=$T/$(readlink "$FIXTURE.doctor"); codeenv; sampleenv; mkdir -p "$T/$CASE" && cp -a "$f/." "$T/$CASE/" || fail "the set-up sample was not copied"
+  mapfile -d '' ro < <(find "$T/$CASE" ! -type l ! -perm -200 -print0); [ ${#ro[@]} = 0 ] || printf '%s\0' "${ro[@]}" | xargs -0 chmod u+w
+  e=$(printf '%s' "$f" | sed 's/[][\.*^$#]/\\&/g')
+  grep -rlIZF --exclude-dir=objects -- "$f" "$T/$CASE" | xargs -0 -r sed -i "s#$e#$T/$CASE#g" || fail "the copy's paths were not set"
+  [ ${#ro[@]} = 0 ] || printf '%s\0' "${ro[@]}" | xargs -0 chmod u-w || fail "the copy's read-only files were not kept so"
+  # No serena: the machine's own is no case's, and its --version took about 1 s of each doctor run.
+  PATH=$G:$PATH; X=$D/conveyor/conveyor.sh; ! command -v serena >/dev/null || nocmd serena "$T/$CASE/noserena" || fail "serena was not left out of PATH"
+}
+doctormake() ( # <folder>: the sample, set up with its pin, made as a case whose folder is <folder>
+  CASE=${1#"$T/"}; sample; X=$D/conveyor/conveyor.sh; trap - EXIT # sample's trap would make the pin's read-only files writable
+  cd "$S" && bash "$X" setup --fast-lane no --research-lane no --owner Dana --product src/ --test t --spine no --survey no --pin >/dev/null || fail "setup exited non-zero"
+  # No case reads doctor's line of the Board reading the project, whose run (dashboard.sh --check) took about 2.5 s of
+  # each doctor: with no such file in the code repo's .claude, doctor says "not checked" in its place. That .claude is
+  # a link to this checkout's (codemake): it becomes a folder of links to all but that one file, as a file removed
+  # through the link would be this checkout's own.
+  local c=$SRC/../.claude f; rm "$D/.claude" && mkdir -p "$D/.claude/scripts" || fail "the code repo's .claude was not made"
+  for f in "$c"/*; do [ "${f##*/}" = scripts ] || ln -s "$f" "$D/.claude/" || fail "$f was not linked"; done
+  for f in "$c"/scripts/*; do [ "${f##*/}" = dashboard.sh ] || ln -s "$f" "$D/.claude/scripts/" || fail "$f was not linked"; done
+)
 # The Board running (#108), for a doctor run with $T/$CASE/board first on PATH and CONVEYOR_DASHBOARD_PORT=8791: curl
 # gets its login page, under its own certificate (there, beside the case's login store, sample), on the port the Board
 # is set to.
@@ -19,5 +44,3 @@ boardup() {
   mkdir -p "$T/$CASE/board" "$tls" && : > "$tls/cert.pem" && printf '#!/bin/sh\ncase "$*" in "-q -s --cacert "*/dashboard-tls/cert.pem" --max-time 2 https://127.0.0.1:8791/login") echo "<title>Conveyor Board</title>";; *) exit 7;; esac\n' > "$T/$CASE/board/curl" \
     && chmod +x "$T/$CASE/board/curl" || fail "the curl stub was not made"
 }
-# The pinned commit's install removed, as the fix of a damaged one leaves it.
-uninstalled() { chmod -R u+w "$V/$B" && rm -rf "${V:?}/$B"; }

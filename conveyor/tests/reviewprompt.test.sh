@@ -119,7 +119,7 @@ EOF
 shortrule() { # <prompt file>
   local f
   f=$(tr '\n' ' ' < "$1" | tr -s ' ')
-  ! grep -qi 'ste80' <<<"$f" || fail "the review prompt in $1 still names ste80.md: $(grep -oi '[^ ]*ste80[^ ]*' <<<"$f" | head -n 1)"
+  ! grep -qi 'ste80' <<<"$f" || fail "the review prompt in $1 still names ste80.md: $(grep -oi '[^ ]*ste80[^ ]*' <<<"$f" | sed -n 1p)"
   grep -qF 'Write in plain English: short sentences, one idea in each, active voice, the same word for the same thing each time, no filler and no hedging.' <<<"$f" \
     && grep -qF 'Keep the form these instructions give each line: `[P1] file:line what. Proof: ...` for a finding' <<<"$f" \
     || fail "the review prompt in $1 lacks the short writing rule with the finding form [P1] file:line what. Proof:"
@@ -332,8 +332,8 @@ t_prooflines() {
     'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$T/$CASE/said"
   printf '%s\n' 'F1 DECLINE: claim wrong' 'F2 DECLINE: claim wrong' 'F3 DECLINE: claim wrong' > "$STUB/judge.1"
   jpasses 1
-  [ "$(st 'select(.step == "review") | .proofLines | tojson' | head -n 1)" = '{"match":1,"differs":1,"none":1}' ] \
-    || fail "the first review's line does not count one finding of each proof line: $(st 'select(.step == "review") | .proofLines | tojson' | head -n 1)"
+  [ "$(st 'select(.step == "review") | .proofLines | tojson' | sed -n 1p)" = '{"match":1,"differs":1,"none":1}' ] \
+    || fail "the first review's line does not count one finding of each proof line: $(st 'select(.step == "review") | .proofLines | tojson' | sed -n 1p)"
   # Bug (#2039): the review line's proofLines is checked by the record check as cardfix() writes it.
   recok "$ST/cards.jsonl" "cardreview() and cardfix() with proofLines"
 }

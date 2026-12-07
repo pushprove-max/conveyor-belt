@@ -11,7 +11,7 @@
     failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
     caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions, actionsHead,
     selBar, manyModal, optsOf, gainOf, helpedChip, optParts, optRuns, optRunSaid, recent,
-    removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, headRow, sortPick, draw, placed, viewHas, headChips;
+    removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, resetPart, headRow, sortPick, draw, placed, viewHas, headChips;
 
   // ---- the figures ----
   // A figure that counts the files of a status is a button that shows that status alone, as its filter chip does
@@ -758,7 +758,7 @@
       const parts = headChips();  // the nightly and Release-Tier notices head each view (parts/tests-suite.js)
       // The Suite speed box, beside the Test map (ct-shell.css): parts/tests-suite.js
       if (has('map')) parts.push(...(obj(S.d.testMap) ? [mapPart(S.d.testMap)] : []), suitePart());
-      if (has('patterns')) parts.push(patternsPart());  // Commit patterns: parts/tests-patterns.js
+      parts.push(...(has('patterns') ? [patternsPart()] : []), ...(has('reset') && !has('table') ? [resetPart()] : []));  // Commit patterns: parts/tests-patterns.js; Suite reset (its own view alone): parts/tests-reset.js
       if (!t) {
         // index.html's Commit Patterns view draws its box alone: it reads no test figures.
         if (has('table') || has('map') || has('history')) parts.push(h('p', 'warn-note', 'Conveyor could not read the test figures of this project. Its pack does not read, or the build machine runs an older Conveyor.'));
@@ -793,7 +793,7 @@
       rowAction, caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions,
       actionsHead, selBar, manyModal, optsOf, gainOf, helpedChip, optParts, optRuns,
       optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl,
-      COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, headRow, sortPick, draw, viewHas, headChips } = shared);
+      COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, resetPart, headRow, sortPick, draw, viewHas, headChips } = shared);
     ({ placed } = window.DASH_APP.use('rules-place'));
     return { ISSUE_URL, drawSet, drawTests };
   });

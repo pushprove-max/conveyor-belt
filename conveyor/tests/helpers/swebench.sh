@@ -154,7 +154,7 @@ swe() {
   # The conveyor arm on both engines and Claude alone passed their preflight an hour ago (a case of the preflight runs it),
   # with the logins their seats take (the conveyor arm's builder m is Claude's, its reviewer x Codex's), on the pinned first task's image, swe.json's limits and task set,
   # and the conveyor arm's on the control record its card builds on now (swe_ctlin).
-  local k a img lim set now ci; img=img-$(sweorder | head -n 1); now=$(($(date +%s) - 3600))
+  local k a img lim set now ci; img=img-$(sweorder | sed -n 1p); now=$(($(date +%s) - 3600))
   lim=$(jq -c '{cpus: .limits.cpus, memory: .limits.memory, taskTimeout}' "$SRC/bench/swe.json"); set=$(jq -c '{dataset, revision, seed}' "$SRC/bench/swe.json")
   ci=$(set -- bench; export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; HERE=$SRC; . "$SRC/lib/paths.sh" && . "$SRC/lib/prompts.sh" && . "$SRC/lib/control.sh" \
     && . "$SRC/bench/swe.sh" && swe_ctlin '{"kind":"conveyor"}') && [ -n "$ci" ] || fail "the conveyor arm's control record could not be read"

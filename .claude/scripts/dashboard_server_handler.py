@@ -40,9 +40,10 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         # The test map's build (or update) runs the suite on the build machine: an admin's to start or stop.
         if not machine and body['action'] == 'testmap' and role_of(read_store(), user) != 'admin':
             return self.reply(403, 'only an admin builds the test map')
-        # The suite plan and the pattern scan start a Tests seat session, set the pack, host file, control record or pattern store, or file cards: an admin's.
-        if not machine and body['action'].startswith(('suite-plan', 'pattern-scan')) and not globals()['is_admin'](user):
-            return self.reply(403, 'only an admin plans the suite or scans commit patterns, applies or dismisses their results or files their cards')
+        # The suite plan and the pattern scan start a Tests seat session, set the pack, host file, control record or pattern store, or file cards, and the
+        # suite reset's Save plan and apply write the plan or make the branch that removes test files (its report, at the view's open, reads): an admin's.
+        if not machine and (body['action'].startswith(('suite-plan', 'pattern-scan')) or body['action'] == 'tests-reset' and body['args'] != ['report']) and not globals()['is_admin'](user):
+            return self.reply(403, 'only an admin saves or applies a suite reset plan' if body['action'] == 'tests-reset' else 'only an admin plans the suite or scans commit patterns, applies or dismisses their results or files their cards')
         # Record CPU time and Record test times change the pack's test command or report, or file a card: an admin's.
         if not machine and body['action'] == 'test-settings' and body['args'][0] in ('cpu-time', 'record-times') and not globals()['is_admin'](user):
             return self.reply(403, 'only an admin changes the test command')
@@ -59,9 +60,9 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.reply(403, 'only an admin runs a judge replay')
         # A Tests page action on a list of files is answered one result a file; only it may be over MAX_CONTROL_BODY,
         # a suite plan's filing, whose edited texts may be up to SUITE_FILE_BODY (the base part's), and a pattern scan's,
-        # up to PS_FILE_BODY (the patterns part's), and a Card Spine save, up to SPINE_BODY (the spine part's).
+        # up to PS_FILE_BODY (the patterns part's), a Card Spine save, up to SPINE_BODY (the spine part's), and a suite reset's Save plan, up to RESET_BODY (the tests reset part's).
         files = None if machine else test_files(body['action'], body['args'])
-        most = {'suite-plan-file': 'SUITE_FILE_BODY', 'pattern-scan-file': 'PS_FILE_BODY', 'spine': 'SPINE_BODY'}.get('' if machine else body['action'], 'MAX_CONTROL_BODY')
+        most = {'suite-plan-file': 'SUITE_FILE_BODY', 'pattern-scan-file': 'PS_FILE_BODY', 'spine': 'SPINE_BODY', 'tests-reset': 'RESET_BODY'}.get('' if machine else body['action'], 'MAX_CONTROL_BODY')
         if int(length) > globals()[most] and not files:
             return self.send_error(413)
         if self.authed() != user:  # a logout, revoke or removal while the body was on its way
@@ -137,8 +138,8 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         # Compare's answer is the whole comparison (totals, the tasks, each flipped task's facts); a Start's and a check's
         # is every line of their receipt, or of their end when it came first; so is a batch or docs card's (what it filed,
         # what waits, then its hold: lib/heals.sh); so is a preset's (an export is JSON of many lines), and a suite plan's
-        # apply or filing, or a pattern scan's filing (a line a setting or card); the ruling row keeps its last line.
-        whole = (action == 'bench' and (args[:1] in (['diff'], ['run']) or args[:2] == ['arms', 'check'])) \
+        # apply or filing, a pattern scan's filing (a line a setting or card), or a suite reset's apply (tests-reset.js applyOf()); the ruling row keeps its last line.
+        whole = (action == 'bench' and (args[:1] in (['diff'], ['run']) or args[:2] == ['arms', 'check'])) or (action == 'tests-reset' and args[:1] == ['apply']) \
             or (action == 'heals' and args[:1] in (['batch'], ['docs'])) or action in ('preset', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan-file')
         answer = run.stdout.strip() if results is None and whole and run.stdout.strip() else said
         # The batch sheet's card count (heals batch <area> --count <id>...) changes nothing and is asked each time the

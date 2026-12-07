@@ -5,7 +5,7 @@
 # hand in the checkout. The change is what git shows against HEAD: the tracked files it changes and the new files git
 # does not ignore. Each check prints what it finds; the script exits 1 when one fails.
 # - conveyor/unit/unit.sh: the unit cases of the changed engine files (none when the change touches none).
-# - .conveyor/test-lint.sh: no test sleeps a set time and then checks.
+# - .conveyor/test-lint.sh: no test sleeps a set time and then checks, and no test pipes into a reader that ends early.
 # - .conveyor/no-browser-tests.sh: no test starts a browser.
 # - .conveyor/no-records-split.sh: no engine code splits a whole records file in jq.
 # - conveyor/tools/fnclash.sh: no function name twice in the files the engine's test runner loads into one shell

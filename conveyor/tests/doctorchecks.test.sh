@@ -3,12 +3,10 @@
 # timeout: 300
 # Engine cases: doctor's checks of the pin, the Board's virtualenv, gh, the host file, the pack and the tools. Its own
 # file, to keep setup.test.sh under the 600 lines a case file may have. The helpers are doctor.test.sh's (doctordone,
-# without, uninstalled) and setup.test.sh's (sample). A case that checks only lines no setup run changes (the tools,
-# gh, and the Board, whose pin check reads the pack and, with none, finds no older Board) starts from the sample with
-# no setup run: doctordone's setup --pin added about 5 s of CPU to each and changed none of those lines. The
-# missing-pack case also starts from the sample, as it needs no pack, and setup --pin writes one. A case that checks
-# doctor fails for its one fault
-# keeps doctordone (or proves no other line is missing), as the missing pack alone fails doctor.
+# a copy of the sample set up once a run; without) and setup.test.sh's (sample, with no setup run: for
+# lines no setup run changes, and the missing pack). A case of a line a function of its own prints calls it (engine_once):
+# a doctor run takes seconds. Doctor runs that fail on each such function stay: doctortools, doctorold, doctoraskerror,
+# doctorspine.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -17,21 +15,23 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/setup.sh"
 
 # A pin that is not a full commit id can climb out of the versions folder: doctor never offers a folder it names for
-# removal, here one that exists outside it.
+# removal, here one that exists outside it. Its doctor run is also of bug #17: on Debian or Ubuntu with no python3-venv,
+# setup cannot make the Board's virtualenv, and doctor's fix, "run setup", failed the same way: with no virtualenv, the
+# fix names python3-venv. And of a host file that does not read: doctor names it and goes on to the checks after it
+# (the install's, here of the climbing pin; a private repo, as setup's public read would else ask for a terms file).
+# Each of these faults is a missing line of doctor's own (no()). First in the file, as its doctordone makes the set-up
+# sample the other cases wait for.
 t_doctorclimb() {
-  local X out; doctordone
+  local X out rc; doctordone; rm -r "$XDG_DATA_HOME/conveyor/board-venv"; echo '[' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  echo PRIVATE > "$G/visibility"; find "$T/$CASE" -name privacy-visibility.json -delete # setup's public read is kept for an hour
   mkdir -p "$T/$CASE/outside"; cp "$S/.conveyor/project.json" "$T/$CASE/pin"
   jq --arg c "../../../../../../../../../../../../../..$T/$CASE/outside" '.plugin.commit = $c' "$T/$CASE/pin" > "$S/.conveyor/project.json"
-  out=$(cd "$S" && bash "$X" doctor 2>&1); mv "$T/$CASE/pin" "$S/.conveyor/project.json"
+  out=$(cd "$S" && bash "$X" doctor 2>&1); rc=$?; mv "$T/$CASE/pin" "$S/.conveyor/project.json"
   [ -d "$T/$CASE/outside" ] && ! grep -q 'rm -\|remove it' <<<"$out" || fail "doctor offered to remove a folder outside the versions folder: $out"
-}
-# Bug caught (#17): on Debian or Ubuntu with no python3-venv, setup cannot make the Board's virtualenv, and doctor's
-# fix, "run setup", failed the same way: with no virtualenv, the fix names python3-venv.
-t_doctornovenv() {
-  local X out; doctordone; rm -r "$XDG_DATA_HOME/conveyor/board-venv"
-  out=$(cd "$S" && bash "$X" doctor 2>&1) && fail "doctor passed with no Board virtualenv: $out"
+  [ "$rc" != 0 ] || fail "doctor passed with no Board virtualenv, a host file that does not read and a climbing pin: $out"
   grep -qxF "missing: the Board's virtualenv $XDG_DATA_HOME/conveyor/board-venv; fix: run /conveyor-belt:setup, which makes it (on Debian or Ubuntu, first install python3-venv: sudo apt install python3-venv)" <<<"$out" \
     && ! grep -q 'for the Board, in its virtualenv' <<<"$out" || fail "doctor's fix for a missing Board virtualenv does not name python3-venv: $out"
+  grep -q '^missing: a readable host file .*; fix: make it a JSON object' <<<"$out" && grep -q '^missing: the install' <<<"$out" || fail "doctor stopped at, or passed, a host file that does not read: $out"
 }
 # Bug caught (#20): with no python3-venv, python3 -m venv makes bin/python3 and then fails in ensurepip; doctor took
 # that virtualenv for made and said only to run setup again, and setup's rerun did not make it again.
@@ -58,19 +58,6 @@ t_doctorsnap() {
   grep -qx 'missing: gh signed in; fix: run /conveyor-belt:setup, which starts gh auth login' <<<"$out" || fail "doctor took a snapshot's word that gh is signed in: $out"
   grep -qxF "warning: something answers on https://localhost:8790/ but fails the check of the Board's certificate (curl exit 35); fix: run conveyor.sh board in the project's checkout, which replaces a certificate that does not name its curve and restarts the Board" <<<"$out" \
     || fail "doctor did not name the Board's certificate problem and its fix: $out"
-}
-# A private repo needs no terms file; with no host file, that is named; with no pack, setup is the fix.
-t_doctorprivate() {
-  local X out; doctordone
-  echo PRIVATE > "$G/visibility"; find "$T/$CASE" -name privacy-visibility.json -delete # setup's public read is kept for an hour
-  rm "$XDG_CONFIG_HOME/conveyor/host.json"; out=$(cd "$S" && bash "$X" doctor 2>&1)
-  ! grep -q 'terms file' <<<"$out" && grep -q "^missing: the host file $XDG_CONFIG_HOME/conveyor/host.json; fix: run /conveyor-belt:setup" <<<"$out" || fail "doctor, private and no host file: $out"
-}
-t_doctorhostbad() {
-  local X out; doctordone; uninstalled
-  echo PRIVATE > "$G/visibility"; find "$T/$CASE" -name privacy-visibility.json -delete # setup's public read is kept for an hour
-  echo '[' > "$XDG_CONFIG_HOME/conveyor/host.json"; out=$(cd "$S" && bash "$X" doctor 2>&1)
-  grep -q '^missing: a readable host file .*; fix: make it a JSON object' <<<"$out" && grep -q '^missing: the install' <<<"$out" || fail "doctor stopped at, or passed, a host file that does not read: $out"
 }
 t_doctornopack() {
   local X out; sample; X=$D/conveyor/conveyor.sh
@@ -109,7 +96,8 @@ t_doctornojq() {
 }
 # Bug caught (#110): a Mac ran Apple's jq 1.7.1, first on PATH, which rejects the engine's code, and doctor said only
 # "ok: jq". It names jq below its minimum, with the version found and where. The stub answers --version as Apple's
-# does and passes the rest to this host's jq, so the engine's own jq calls still run.
+# does and passes the rest to this host's jq, so the engine's own jq calls still run. A whole doctor: its exit is the
+# fact, and only this case has jq present but too old.
 t_doctorold() {
   local X out d=$T/$CASE/oldjq; doctordone
   mkdir -p "$d" && printf '#!/bin/sh\n[ "$1" != --version ] || { echo jq-1.7.1-apple; exit 0; }\nexec %s "$@"\n' "$(type -P jq)" > "$d/jq" && chmod +x "$d/jq" || fail "the jq stub was not made"
@@ -119,16 +107,14 @@ t_doctorold() {
 }
 # Issue 800. Bug caught: a Claude judge whose call with no tools exits 0 with an empty result (as on one machine)
 # passed doctor, and every Pick for me then failed on a format complaint about an empty text. Doctor fails, naming the
-# judge seat and the empty answer; with a judge that answers, it passes.
+# judge seat and the empty answer. The run is of the check itself (askcheck()): doctoraskerror's doctor fails on its
+# failure, and doctoropencode's 2.4.1 doctor passes with the judge that answers.
 t_doctoraskempty() {
-  local X out; doctordone
+  local X out; doctordone; local -x R=$S # engine_once's main
   echo '{"is_error":false,"subtype":"success","result":"","num_turns":2}' > "$G/ask"
-  out=$(cd "$S" && bash "$X" doctor 2>&1) && fail "doctor passed with a judge that sends back an empty answer: $out"
+  out=$(cd "$S" && engine_once '. "$HERE/lib/setup.sh" && askcheck' 2>&1) && fail "doctor passed with a judge that sends back an empty answer: $out"
   grep -qE '^missing: an answer from the judge \([^)]*, claude\) to a call with no tools: the judge sent back an empty answer \(exit 0, 2 turns\); no error output; fix: .*move the judge to another CLI' <<<"$out" \
     || fail "doctor did not name the judge and its empty answer: $out"
-  rm "$G/ask"
-  out=$(cd "$S" && bash "$X" doctor 2>&1) || fail "doctor failed with a judge that answers: $out"
-  grep -qE '^ok: the judge \([^)]*, claude\) answers a call with no tools$' <<<"$out" || fail "doctor did not check the judge that answers: $out"
 }
 # Issue 800. Bugs caught: doctor asked only the judge, so a Claude reviewer that sends back nothing passed it; and a
 # Claude answer with is_error true and a result (the error's text) read as an answer. Doctor fails, naming the
@@ -162,34 +148,36 @@ t_doctorspine() {
 # Issue 3010. Bugs caught: doctor said nothing of a Spine set with pipelineFiles empty, whose cards are not told they
 # need fewer tests (spinetext()); or it said one of the two Spine warnings for a project in order (the Spine set, the
 # rule Skip the Test step off, a core path in pipelineFiles). One fixture: the pack and a rule file change between runs.
+# The runs are of the check itself (spinedoctor(), doctor's), not of a whole doctor.
 t_doctorspinecore() {
-  local X out; doctordone
+  local X out; doctordone; local -x R=$S # engine_once's main
   jq '.test.cardSpine = ["a.test.sh"] | .pipelineFiles = []' "$S/.conveyor/project.json" > "$T/$CASE/p" && mv "$T/$CASE/p" "$S/.conveyor/project.json" \
     || fail "the Spine was not set"
-  out=$(cd "$S" && bash "$X" doctor 2>&1) || fail "doctor failed with a Spine set and pipelineFiles empty: $out"
+  out=$(cd "$S" && engine_once spinedoctor 2>&1) || fail "doctor failed with a Spine set and pipelineFiles empty: $out"
   grep -qx "warning: The Spine is set, but pipelineFiles names no core path: the rules for fewer tests are off; fix: .*" <<<"$out" \
     || fail "doctor did not say the Spine is set with pipelineFiles empty: $out"
   ! grep -q 'Skip the Test step is on' <<<"$out" || fail "doctor said the Test step is skipped with the rule off: $out"
   mkdir -p "$S/rules" && printf '%s\n' '# Lib' 'This area keeps core state.' > "$S/rules/lib.md" && printf '%s\n' '# Docs' > "$S/rules/docs.md" \
     && jq '.pipelineFiles = ["src/"] | .areas = {"lib/*": "rules/lib.md", "docs/*": "rules/docs.md"}' "$S/.conveyor/project.json" > "$T/$CASE/p" \
     && mv "$T/$CASE/p" "$S/.conveyor/project.json" || fail "pipelineFiles and the areas were not set"
-  out=$(cd "$S" && bash "$X" doctor 2>&1) || fail "doctor failed for a Spine in order: $out"
+  out=$(cd "$S" && engine_once spinedoctor 2>&1) || fail "doctor failed for a Spine in order: $out"
   ! grep -q 'the rules for fewer tests are off' <<<"$out" || fail "doctor warned of a Spine in order: $out"
   # Issue 3012. Bug caught: doctor said nothing when no area rule file has the line `Core: yes` (the words "core state"
   # are no mark), so a user did not know that only pipelineFiles are core; or it said the line once for each area.
   [ "$(grep -cxF 'note: No area rule file is marked core (Core: yes): only pipelineFiles are core paths' <<<"$out")" = 1 ] \
     || fail "doctor did not say once that no area rule file is marked core, for two areas with no mark: $out"
   printf '%s\n' '# Lib' 'Core: yes' > "$S/rules/lib.md" || fail "the mark was not written"
-  out=$(cd "$S" && bash "$X" doctor 2>&1) || fail "doctor failed for a Spine with a marked area: $out"
+  out=$(cd "$S" && engine_once spinedoctor 2>&1) || fail "doctor failed for a Spine with a marked area: $out"
   ! grep -q 'No area rule file is marked core' <<<"$out" || fail "doctor said no area is marked core with rules/lib.md marked: $out"
 }
 
 # Issue 3011. Bugs caught: with a Card Spine, doctor said nothing when the last whole-suite run was over 14 days old
 # (RELEASESTALE), so Release-Tier files that no card runs went unrun unseen; it dated that run by a newer run by hand
 # (wall null); it warned of a run 2 days old; or it said the line for a project with no Spine. The real snapshot's
-# tests.releaseTier gives the Board the same count, date and days.
+# tests.releaseTier gives the Board the same count, date and days. The runs are of the check itself (spinedoctor(),
+# which calls releasedoctor()), not of a whole doctor: doctorspine runs doctor on spinedoctor's lines.
 t_doctorreleasetier() {
-  local X out now r p; doctordone; p=$S/.conveyor/project.json; r=$S/conveyor/state/suiteruns.jsonl
+  local X out now r p; doctordone; p=$S/.conveyor/project.json; r=$S/conveyor/state/suiteruns.jsonl; local -x R=$S
   now=$(jq -n '"2026-12-06T00:00:00Z" | fromdate')
   # One test file outside the Spine: the Release Tier counts it, and not the Spine's a.test.sh.
   echo true > "$S/b.test.sh" && git -C "$S" add b.test.sh && git -C "$S" -c user.name=t -c user.email=t@example.com commit -qm b \
@@ -200,35 +188,40 @@ t_doctorreleasetier() {
   out=$(cd "$S" && CONVEYOR_MAIN=$S CONVEYOR_NOW=$now bash "$X" snapshot --fresh | jq -c '.tests.releaseTier') \
     || fail "the snapshot failed: $out"
   [ "$out" = '{"files":1,"lastWhole":"2026-11-16T00:00:00Z","staleDays":14}' ] || fail "the snapshot's releaseTier: $out"
-  out=$(cd "$S" && CONVEYOR_NOW=$now bash "$X" doctor 2>&1)
+  out=$(cd "$S" && CONVEYOR_NOW=$now engine_once spinedoctor 2>&1)
   # Its fix names --no-cache: with test.cache set, a full-test that reuses cached passes records no whole run.
   grep -qx "warning: Release Tier: 1 file, last whole run 2026-11-16; fix: run every file of the suite (conveyor.sh full-test --no-cache: .*" <<<"$out" \
     || fail "doctor did not say the Release Tier's line, with the snapshot's count and a fix that makes a whole run, for a whole run 20 days old: $out"
   # With no test.full, full-test runs nothing: the fix first names the setting it runs.
   jq 'del(.test.full)' "$p" > "$T/$CASE/p" && mv "$T/$CASE/p" "$p" || fail "test.full was not taken out"
-  out=$(cd "$S" && CONVEYOR_NOW=$now bash "$X" doctor 2>&1)
+  out=$(cd "$S" && CONVEYOR_NOW=$now engine_once spinedoctor 2>&1)
   grep -qx "warning: Release Tier: 1 file, last whole run 2026-11-16; fix: set test.full in .conveyor/project.json .*, then run .*full-test --no-cache.*" <<<"$out" \
     || fail "doctor's Release Tier fix, with no test.full, names a full-test that runs nothing: $out"
   jq -cn '{time: "2026-12-04T00:00:00Z", how: "full", wall: 40, files: {}}' >> "$r" || fail "the suite run was not written"
-  out=$(cd "$S" && CONVEYOR_NOW=$now bash "$X" doctor 2>&1)
+  out=$(cd "$S" && CONVEYOR_NOW=$now engine_once spinedoctor 2>&1)
   ! grep -q "Release Tier" <<<"$out" || fail "doctor said the Release Tier's line for a whole run 2 days old: $out"
   jq '.test.cardSpine = []' "$p" > "$T/$CASE/p" && mv "$T/$CASE/p" "$p" && : > "$r" || fail "the Spine was not emptied"
-  out=$(cd "$S" && CONVEYOR_NOW=$now bash "$X" doctor 2>&1)
+  out=$(cd "$S" && CONVEYOR_NOW=$now engine_once spinedoctor 2>&1)
   ! grep -q "Release Tier" <<<"$out" || fail "doctor said the Release Tier's line with no Spine: $out"
 }
 
 # Bugs: doctor passes an OpenCode 2.x whose run has no --archived (2.0.3), so every OpenCode run then fails on it, or
 # refuses one that has it; its fix names opencode-ai for 2.x, a package that has no 2.x release (2.x is @opencode/cli).
+# The 2.0.3 run is also of a private repo with no host file: it needs no terms file, and the missing host file is named.
 t_doctoropencode() {
-  local X out b=$T/$CASE/ocbin; doctordone
+  local X out b=$T/$CASE/ocbin h=$XDG_CONFIG_HOME/conveyor/host.json; doctordone
+  echo PRIVATE > "$G/visibility"; find "$T/$CASE" -name privacy-visibility.json -delete # setup's public read is kept for an hour
   jq '.models.allowed = {claude: ["claude-opus-5-5"], codex: [], "claude-reviewer": ["claude-opus-5-5"], opencode: ["opencode:p/m"]}' "$S/.conveyor/project.json" > "$T/$CASE/p" && mv "$T/$CASE/p" "$S/.conveyor/project.json" || fail "the pack was not rewritten"
   # stub: OpenCode is not installed where the tests run; this one prints the version line and run --help the case gives it
   mkdir -p "$b" && printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "$OCV"; exit 0; }' '[ "$*" != "run --help" ] || { printf "%b\n" "$OCH"; exit 0; }' 'exit 1' > "$b/opencode" \
     && chmod +x "$b/opencode" || fail "the opencode stub was not made"
-  out=$(cd "$S" && OCV='opencode v2.0.3' OCH='  --standalone' PATH=$b:$PATH bash "$X" doctor 2>&1)
+  mv "$h" "$T/$CASE/host.json" || fail "the host file was not moved away"
+  out=$(cd "$S" && OCV='opencode v2.0.3' OCH='  --standalone' PATH=$b:$PATH bash "$X" doctor 2>&1); mv "$T/$CASE/host.json" "$h"
+  ! grep -q 'terms file' <<<"$out" && grep -q "^missing: the host file $h; fix: run /conveyor-belt:setup" <<<"$out" || fail "doctor, private and no host file: $out"
   grep -qxF 'missing: OpenCode 1.x or 2.x, for the OpenCode models: OpenCode opencode v2.0.3 lists no --archived for opencode run, which every OpenCode 2.x run passes, so each would fail: install a later 2.x; fix: install a 1.x release (npm install -g opencode-ai@1) or a 2.x one (npm install -g @opencode/cli), or take its models out of models.allowed' <<<"$out" \
     || fail "doctor on OpenCode v2.0.3 (run --help lists --standalone alone) did not name the missing --archived and the 2.x package: $(grep -i opencode <<<"$out")"
-  out=$(cd "$S" && OCV='opencode v2.4.1' OCH='  --standalone\n  --archived' PATH=$b:$PATH bash "$X" doctor 2>&1)
-  grep -qxF 'ok: opencode, for the default models the pack names for it' <<<"$out" && ! grep -q '^missing: OpenCode' <<<"$out" \
-    || fail "doctor refused OpenCode v2.4.1 (run --help lists --standalone and --archived): $(grep -i opencode <<<"$out")"
+  # Its pass is a whole doctor's, with the sample's judge that answers (G/ask unset): doctoraskempty's other half.
+  out=$(cd "$S" && OCV='opencode v2.4.1' OCH='  --standalone\n  --archived' PATH=$b:$PATH bash "$X" doctor 2>&1) || fail "doctor failed on the sample with OpenCode v2.4.1: $out"
+  grep -qxF 'ok: opencode, for the default models the pack names for it' <<<"$out" && ! grep -q '^missing: OpenCode' <<<"$out" && grep -qE '^ok: the judge \([^)]*, claude\) answers a call with no tools$' <<<"$out" \
+    || fail "doctor refused OpenCode v2.4.1 (run --help lists --standalone and --archived), or did not pass its judge: $(grep -i 'opencode\|judge' <<<"$out")"
 }

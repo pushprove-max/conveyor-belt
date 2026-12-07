@@ -12,78 +12,69 @@
 # calls this with what the run showed, so the page and the run cannot disagree. Each case file that calls it defines its own,
 # named after the file: the bug check puts only the card's test files on main's code, where a helper in lib.sh is missing,
 # and the runner sources the case files into one shell, where one name cannot be defined twice.
-pagesays_review() { tr '\n' ' ' < "$SRC/../$1" | tr -s ' ' | grep -qF -- "$2" || fail "$1 does not say \"$2\": $3"; } # <page> <text> <what the run showed>
+pagesays_review() { grep -qF -- "$2" <<<"$(tr '\n' ' ' < "$SRC/../$1" | tr -s ' ')" || fail "$1 does not say \"$2\": $3"; } # <page> <text> <what the run showed>
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# Bugs: a GO card that never reaches main or lands with no record line; cached tokens counted as fresh; a huge issue
-# body cut from the brief; the brief carrying another area's rulings or none.
-t_land() {
-  setup "$(issue 7 2026-01-01 bug area:billing P2 | jq -c '[. + {body: ("x" * 300000 + "END")}]')"
-  echo "$GO" > "$STUB/review.1"; provenbug # a bug card
+# Bugs: a merge after NO-GO; a card given up before its review cap instead of going round fix and review until
+# GO; a finding outside the issue dropped from the record; a GO card that never reaches main or lands with no record
+# line; cached tokens counted as fresh; a huge issue body cut from the brief; the brief carrying another area's
+# rulings or none.
+# Bug it catches too (#1698 D4): a card with a review round still to come started its Test step before that round, so
+# the fix round after the review changed the files the step had tested and the step ran again. The stub test command
+# writes how many review lines the card had when it ran: no test line or start of a test run comes between the first
+# review and the last, and the Test step's come after the last.
+t_nogo() {
+  # Not a bug card (its proof on main adds a step); its build adds a test file (provenbug), so its tests run before the review.
+  setup "$(issue 7 2026-01-01 area:billing P2 | jq -c '[. + {body: ("x" * 300000 + "END")}]')"; provenbug
+  echo "$NOGO" > "$STUB/review.1"; moved 2 "$NOGO" > "$STUB/review.2"; echo "$GO" > "$STUB/review.3"
+  { printf 'a%.0s' {1..1500}; echo; cat "$STUB/review.1"; } > "$STUB/review.0"; mv "$STUB/review.0" "$STUB/review.1"
+  echo 'jq -s "[.[] | select(.issue == 7 and .step == \"review\")] | length" "$ST/cards.jsonl" >> "$STUB/testat"' > "$STUB/test-cmd"
+  # loop: each review's line (its tail, counts, excerpts and reason) is written in cardreview(), and the fix sessions' flags are session()'s: afterreview gives neither;
+  # the order of the pick, build, review rounds, fix rounds, Test step, landing and push, each step's tokens on its line, is card()'s own
   loop run >/dev/null || fail "run exited non-zero"
+  [ -s "$STUB/testat" ] && [ -z "$(grep -vx 3 "$STUB/testat")" ] \
+    || fail "the test command ran with fewer than the card's 3 reviews done (review lines at each run): $(tr '\n' ' ' < "$STUB/testat" 2>&1)"
+  jq -se '[.[] | select(.issue == 7)] | [to_entries[] | select(.value.step == "review") | .key] as $r
+    | [to_entries[] | select(.value.step == "test" or (.value.step == "start" and .value.of == "test"))] as $t
+    | ($r | length) == 3 and ($t | map(select(.value.before == null)) | length > 0 and all(.key > $r[2]))
+      and ($t | all(.key < $r[0] or .key > $r[2]))' "$ST/cards.jsonl" > /dev/null \
+    || fail "a test run started before the card's last review: $(st 'select(.issue == 7) | [.step, .of, .before, .result] | tojson' | tr '\n' ' ')"
   # Bug: a session in any other mode cannot write under .claude/, so a tooling card left no change.
   grep -q -- "--permission-mode bypassPermissions" "$STUB/sessions" || fail "the build session was not started in bypass mode"
-  [ "$(st 'select(.step == "landed") | .sha')" = "$(git -C "$R" rev-parse HEAD)" ] || fail "landed sha is not main's head"
   [ "$(git -C "$T/$CASE/origin" rev-parse refs/heads/main)" = "$(git -C "$R" rev-parse HEAD)" ] && [ -z "$(st 'select(.step == "push")')" ] \
     || fail "run did not push the landing to origin"
-  git -C "$R" log -1 --format=%B | grep -q 'fix(billing): title 7 (#7)' || fail "commit subject: $(git -C "$R" log -1 --format=%s)"
+  # The landing's commit carries the card's subject (cardsubject(), lib/card.sh), whose type is fix for a bug card.
+  grep -q 'feat(billing): title 7 (#7)' <<<"$(git -C "$R" log -1 --format=%B)" || fail "commit subject: $(git -C "$R" log -1 --format=%s)"
+  ISSUE=$(issue 7 2026-01-01 bug area:billing P2) fx_in 'cardsubject c7 "$ISSUE"'
+  grep -qx 'fix(billing): title 7 (#7)' "$T/$CASE/run.out" || fail "a bug card's commit subject: $(cat "$T/$CASE/run.out")"
   grep -qx two "$R/a.txt" && [ -z "$(git -C "$R" status --porcelain)" ] || fail "main lacks the change or is left dirty"
-  [ "$(st 'select(.step == "build") | .tokens.claude')" = 35 ] && [ "$(st 'select(.step == "review") | .tokens.codex')" = 47 ] || fail "fresh tokens wrong"
+  [ "$(st 'select(.step == "build") | .tokens.claude')" = 35 ] && [ "$(st 'select(.step == "review") | .tokens.codex' | sed -n 1p)" = 47 ] || fail "fresh tokens wrong"
   # Bugs: the dashboard's row has no issue title, or no token split to price a step with: the build, the test run
-  # before the review (pretest(), lib/cardland.sh), the review and the Test step, in that order.
+  # before the review (pretest(), lib/cardland.sh), the review and, last, the Test step, in that order.
   [ "$(st 'select(.step == "picked") | .title')" = "title 7" ] || fail "the picked line lacks the issue title"
-  [ "$(st 'select(.usage) | .usage | map(tostring) | join(" ")' | tr '\n' ,)" = "10 20 0 999 5,0 0 0 0 0,40 60 7,0 0 0 0 0," ] \
+  [ "$(st 'select(.usage) | .usage | map(tostring) | join(" ")' | sed -n '1,3p;$p' | tr '\n' ,)" = "10 20 0 999 5,0 0 0 0 0,40 60 7,0 0 0 0 0," ] \
     || fail "token split: $(st 'select(.usage) | [.step, .usage] | tojson')"
-  [ "$(wc -l < "$STUB/reviews")" = 1 ] && [ -z "$(ls "$T/$CASE/cards")" ] || fail "more than one review, or the worktree is left"
   [ "$(wc -c < "$STUB/brief")" -gt 300000 ] && grep -q 'END$' "$STUB/brief" || fail "issue body cut from the brief"
   grep -q '"r-1"' "$STUB/brief" && ! grep -q '"r-2"' "$STUB/brief" || fail "brief rulings are not the billing ones"
-}
-
-# Bugs: a merge after NO-GO; a card given up before its review cap instead of going round fix and review until
-# GO; a finding outside the issue dropped from the record.
-t_nogo() {
-  setup "[$(issue 7 2026-01-01 area:billing)]"; echo "$NOGO" > "$STUB/review.1"; moved 2 "$NOGO" > "$STUB/review.2"; echo "$GO" > "$STUB/review.3"
-  { printf 'a%.0s' {1..1500}; echo; cat "$STUB/review.1"; } > "$STUB/review.0"; mv "$STUB/review.0" "$STUB/review.1"
-  # loop: each review's line (its tail, counts, excerpts and reason) is written in cardreview(), and the fix sessions' flags are session()'s: afterreview gives neither
-  loop run >/dev/null || fail "run exited non-zero"
   # A NO-GO keeps its findings whole in its line's tail (the Board's output of that step): a long line before them in
   # the review does not cut them off, as the reason's length cap would.
-  [ "$(st 'select(.step == "review" and .result == "NO-GO") | .tail | split("\n") | [(.[0] | length), (any(. == "[P1] a.txt:1 wrong word"))] | tojson' | head -1)" = '[1500,true]' ] \
+  [ "$(st 'select(.step == "review" and .result == "NO-GO") | .tail | split("\n") | [(.[0] | length), (any(. == "[P1] a.txt:1 wrong word"))] | tojson' | sed -n 1p)" = '[1500,true]' ] \
     || fail "a NO-GO review's line does not keep its findings whole: $(st 'select(.step == "review") | .tail' | head -c 300)"
   # Its counts are taken from the whole review (card.sh), so the P1 finding past the reason's cut is counted: the
   # line of 1500 a's, which has no mark, is one P1 and that finding the other (the reason alone gives 1).
-  [ "$(st 'select(.step == "review") | .counts.P1' | head -n 1)" = 2 ] || fail "the P1 finding past the reason's cut is not counted: $(st 'select(.step == "review") | .counts | tojson' | head -n 1)"
+  [ "$(st 'select(.step == "review") | .counts.P1' | sed -n 1p)" = 2 ] || fail "the P1 finding past the reason's cut is not counted: $(st 'select(.step == "review") | .counts | tojson' | sed -n 1p)"
   [ "$(wc -l < "$STUB/reviews")" = 3 ] && [ "$(wc -l < "$STUB/sessions")" = 3 ] || fail "not a fix session and a new review after each NO-GO"
   # #307: each review's line keeps the line its finding cites as that review read it, so the Board shows it after the
   # worktree is gone (the case's last check): the first review read a.txt's first line, "one".
-  [ "$(st 'select(.step == "review") | .excerpts // [] | map([.at, .side, .lines]) | tojson' | head -n 1)" = '[["a.txt:1","new",["one"]]]' ] \
+  [ "$(st 'select(.step == "review") | .excerpts // [] | map([.at, .side, .lines]) | tojson' | sed -n 1p)" = '[["a.txt:1","new",["one"]]]' ] \
     || fail "a review's line does not keep the line its finding cites: $(st 'select(.step == "review") | .excerpts | tojson')"
   # Bug: a build or fix session loaded the account's connectors (their instructions and tools), which no card uses.
   [ "$(grep -c -- ' --strict-mcp-config ' "$STUB/sessions")" = 3 ] || fail "a build or fix session started without --strict-mcp-config: $(cat "$STUB/sessions")"
   [ "$(st 'select(.step == "review") | .result' | tr '\n' ' ')" = "NO-GO NO-GO GO " ] || fail "review results: $(st 'select(.step == "review") | .result' | tr '\n' ' ')"
-  st 'select(.step == "review") | .reason' | grep -q 'NEW CARD: b.txt is stale' || fail "out-of-scope finding not recorded"
+  grep -q 'NEW CARD: b.txt is stale' <<<"$(st 'select(.step == "review") | .reason')" || fail "out-of-scope finding not recorded"
   [ "$(st 'select(.step == "landed") | .sha')" = "$(git -C "$R" rev-parse HEAD)" ] && [ -z "$(ls "$T/$CASE/cards")" ] || fail "not landed after the GO, or the worktree is left"
   [ ! -e "$STUB/filed" ] && [ "$(st 'select(.step == "landed") | has("leftover") or has("followups")')" = false ] || fail "a card that landed on a GO filed follow-ups or is recorded as leftover"
-}
-
-# Bug it catches (#1698 D4): a card with a review round still to come started its Test step before that round, so the
-# fix round after the review changed the files the step had tested and the step ran again. Review 1 is a NO-GO (a fix
-# round and review 2 to come), review 2 a GO. The stub test command writes how many review lines the card had when it
-# ran; no test line or start of a test run comes between the two reviews, and the Test step's come after the last one.
-t_testafterreviews() {
-  setup "[$(issue 7 2026-01-01)]"; echo "$NOGO" > "$STUB/review.1"; echo "$GO" > "$STUB/review.2"
-  echo 'jq -s "[.[] | select(.issue == 7 and .step == \"review\")] | length" "$ST/cards.jsonl" >> "$STUB/testat"' > "$STUB/test-cmd"
-  # loop: the order of the review rounds, the fix round and the Test step is card()'s own; no one function makes it
-  loop run > /dev/null || fail "run exited non-zero"
-  [ -n "$(st 'select(.issue == 7 and .step == "landed") | .sha')" ] || fail "the card did not land after review 2's GO: $(st 'select(.issue == 7) | .step' | tr '\n' ' ')"
-  [ -s "$STUB/testat" ] && [ -z "$(grep -vx 2 "$STUB/testat")" ] \
-    || fail "the test command ran with fewer than the card's 2 reviews done (review lines at each run): $(tr '\n' ' ' < "$STUB/testat" 2>&1)"
-  jq -se '[.[] | select(.issue == 7)] | [to_entries[] | select(.value.step == "review") | .key] as $r
-    | [to_entries[] | select(.value.step == "test" or (.value.step == "start" and .value.of == "test"))] as $t
-    | ($r | length) == 2 and ($t | map(select(.value.before == null)) | length > 0 and all(.key > $r[1]))
-      and ($t | all(.key < $r[0] or .key > $r[1]))' "$ST/cards.jsonl" > /dev/null \
-    || fail "a test run started before the card's last review: $(st 'select(.issue == 7) | [.step, .of, .before, .result] | tojson' | tr '\n' ' ')"
 }
 
 # Bug it catches: a last review whose NO-GO holds an UNPROVEN line and no finding (it ends the loop before its
@@ -101,11 +92,10 @@ t_lastnogounproven() {
 # Bug it catches: a card whose issue is a follow-up at the depth cap (isfu) files nothing, so cardland() blocks a last
 # NO-GO with no finding itself; that block said "named no finding to file" with no word of the reviewer's UNPROVEN line.
 t_capnogounproven() {
-  setup "[$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up to #5.\n\nFollow-up depth: 3"')]"
-  fx_wt 'echo two >> a.txt' b.txt base
+  ckpt after_build
   printf '%s\n' 'UNPROVEN: b.txt may be read before it is written' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
-  fx_in 'releasewait() { :; }; landwait() { :; }
-    c=c7 n=7 wt=$FXWT issue=$(jq -c ".[0]" "$STUB/issues.json") last=1 isfu=1 res=NO-GO merged="" earlier="" br="" mates=(); cardland'
+  ISSUE=$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up to #5.\n\nFollow-up depth: 3"') fx_in 'releasewait() { :; }; landwait() { :; }
+    c=c7 n=7 wt=$FXWT issue=$ISSUE last=1 isfu=1 res=NO-GO merged="" earlier="" br="" mates=(); cardland'
   [ "$(st 'select(.issue == 7 and .step == "blocked") | .reason')" = 'the last review said NO-GO and named no finding to file: UNPROVEN: b.txt may be read before it is written' ] \
     && [ ! -e "$STUB/filed" ] || fail "a last NO-GO at the depth cap with only an UNPROVEN line did not block with that line (exit $RC): $(st 'select(.issue == 7)') $(cat "$T/$CASE/run.out")"
 }
@@ -121,9 +111,9 @@ t_unproven() {
     printf "%s\n" "$REVIEW" > "$STUB/asked"'
   [ "$RC" = 0 ] && [ "$(sed -n 1,3p "$T/$CASE/run.out" | tr '\n' ' ')" = 'GO {"P0":0,"P1":0,"P2":0,"P3":0} [] ' ] \
     || fail "a review whose only other line is UNPROVEN is not a GO with no finding counted: $(cat "$T/$CASE/run.out")"
-  [ "$(sed -n '4,/^---$/p' "$T/$CASE/run.out" | head -n 1)" = 'UNPROVEN: b.txt may be read before it is written' ] || fail "the UNPROVEN line is not in the review's record"
+  [ "$(sed -n '4,/^---$/p' "$T/$CASE/run.out" | sed -n 1p)" = 'UNPROVEN: b.txt may be read before it is written' ] || fail "the UNPROVEN line is not in the review's record"
   # The prompt's sentences wrap across lines: the UNPROVEN one is read with its lines joined.
-  grep -q 'Proof: <proof>' "$STUB/asked" && tr '\n' ' ' < "$STUB/asked" | grep -qF 'A problem you cannot prove that way is one line `UNPROVEN: what`' \
+  grep -q 'Proof: <proof>' "$STUB/asked" && grep -qF 'A problem you cannot prove that way is one line `UNPROVEN: what`' <<<"$(tr '\n' ' ' < "$STUB/asked")" \
     && grep -q 'look for the same mistake elsewhere in the staged change' "$STUB/asked" && grep -q '^- bypass and trust:' "$STUB/asked" \
     && grep -q '^- behaviour:' "$STUB/asked" && grep -q '^- tests and words:' "$STUB/asked" && grep -q 'is a P1 finding' "$STUB/asked" \
     && grep -q 'a smaller change that fully solves the issue is a finding' "$STUB/asked" || fail "the reviewer is not asked for proofs, the same mistake elsewhere, the angles or the checks"
@@ -135,16 +125,16 @@ t_unproven() {
 t_proven() {
   # A proven finding beside a GO is a NO-GO, with one P1 counted; the follow-ups of a last NO-GO are the proven
   # finding alone.
-  setup "[$(issue 7 2026-01-02)]"
+  ckpt after_build
   F='[P1] a.txt:1 wrong word. Proof: a.txt line 2 reads "two"'
   printf '%s\n' "$F" 'UNPROVEN: b.txt may be stale' 'USER-VISIBLE: no' 'VERDICT: GO' > "$STUB/r.review"
-  fx_in 'verdict "$STUB/r.review"; counts "$STUB/r.review" | jq .P1; followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
+  fx_once 'verdict "$STUB/r.review"; counts "$STUB/r.review" | jq .P1; followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
   [ "$RC" = 0 ] && [ "$(tr '\n' ' ' < "$T/$CASE/run.out")" = 'NO-GO 1 [100101] ' ] \
     || fail "a proven finding beside a GO did not make it a NO-GO, or the UNPROVEN line was counted or filed: $(cat "$T/$CASE/run.out")"
   [ "$(jq -r .title "$STUB/filed")" = "$F" ] || fail "follow-ups filed after the last NO-GO are not the proven finding alone: $(cat "$STUB/filed")"
   # That review as the card's first goes to a fix round, whose brief (fixprompt() of the findings with their ids,
   # donewhen.sh fixlines(), as card() gives it to session()) has the proven finding, with its id, under the same-mistake instruction.
-  fx_wt 'echo two >> a.txt' b.txt base; cp "$STUB/r.review" "$FXWT.review"
+  cp "$STUB/r.review" "$FXWT.review"
   afterrun "$(jq -c '.[0]' "$STUB/issues.json")" '' 'fixprompt "" "$(fixlines "$wt" "$(numbered "$wt")")" > "$T/$CASE/fix"'
   [ "$AFTER" = '{"res":"NO-GO","after":"fix","last":"","stop":"","hard":"","last0":"","isfu":"","priv":"","why":""}' ] || fail "a proven finding beside a GO on the first review did not go to a fix round: $AFTER"
   grep -qx '# Reviewer findings: fix these findings, and every other place in this change that makes the same mistake; nothing else' "$T/$CASE/fix" \
@@ -154,16 +144,17 @@ t_proven() {
 
 # Bug (#1020): a NO-GO with no finding, only an UNPROVEN line, blocked with "the engine could not give the review's
 # findings their ids", which says nothing of what the reviewer said. It blocks with that line, and starts no fix session.
+# cardfix() runs on c7's first review as card() runs it, the session replaced by one that notes it ran.
 t_nogounproven() {
-  setup "[$(issue 7 2026-01-03)]"
+  ckpt after_build
   U="UNPROVEN: the sandbox could not start git diff $(printf 'x%.0s' {1..300})"
-  printf '%s\n' "$U" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
-  # loop: the block is made in cardfix() (card.sh) after the review, which no engine function returns alone.
-  loop run --only 7 >/dev/null
-  [ "$(wc -l < "$STUB/sessions")" = 1 ] || fail "a fix session was started for a NO-GO with no finding: $(cat "$STUB/sessions")"
+  printf '%s\n' "$U" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
+  fx_in 'wt=$FXWT issue=$(jq -c ".[0]" "$STUB/issues.json") mode="" rounds=0 fin="" finend="{}" c=c7 n=7 rline="" fixed=0 sprompt="" br="" go=end; '"$FIRSTPASS"'
+    session() { echo "$*" >> "$STUB/fixes"; }; res=$(verdict "$wt.review"); cardfix'
+  [ ! -e "$STUB/fixes" ] || fail "a fix session was started for a NO-GO with no finding: $(cat "$STUB/fixes")"
   [ "$(st 'select(.step == "blocked") | .reason')" = "review 1 is NO-GO with no finding to fix: ${U:0:200}" ] \
     || fail "the block does not quote the review's UNPROVEN line: $(st 'select(.step == "blocked") | .reason')"
-  # Bug (#1436): the guide's list of how the fix loop ends had no block for a NO-GO with no finding; the run above blocked on review 1.
+  # Bug (#1436): the guide's list of how the fix loop ends had no block for a NO-GO with no finding; the call above blocked on review 1.
   pagesays_review docs/cards.md 'review <n> is NO-GO with no finding to fix:' "the card blocked with: $(st 'select(.step == "blocked") | .reason' | cut -c1-80)"
   pagesays_review docs/cards.md 'blocks the card when none of the reasons above ends the loop at that review' "a NO-GO of an unproven line alone blocked the card"
 }
@@ -185,7 +176,7 @@ t_leftover() {
     && [ "$(jq -rs '.[0].body | split("\n")[] | select(startswith("Finding: "))' "$STUB/filed" | tr '\n' '|')" = 'Finding: [P0] a.txt:1 wrong word|Finding: b.txt:22 no mark here|Finding: [P2] c.txt:3 a nit|' ] \
     || fail "follow-ups filed: $(cat "$STUB/filed")"
   [ "$(jq -rs --arg c c1-7 '.[:1] | map(select((.body | contains("#7")) and (.body | contains($c)) and (.body | test("(^|\n)Follow-up depth: 1(\n|$)")))) | length' "$STUB/filed")" = 1 ] \
-    && jq -rs '.[0].body' "$STUB/filed" | grep -qx 'Where: b.txt:22' || fail "a follow-up's body lacks the parent, the card, the file:line or the depth line: $(cat "$STUB/filed")"
+    && grep -qx 'Where: b.txt:22' <<<"$(jq -rs '.[0].body' "$STUB/filed")" || fail "a follow-up's body lacks the parent, the card, the file:line or the depth line: $(cat "$STUB/filed")"
   [ "$(jq -rs --arg c c2-100101 '.[1:] | map(select((.body | contains("Follow-up to #100101 (Conveyor card \($c))")) and (.body | test("(^|\n)Follow-up depth: 2(\n|$)")) and (.body | [scan("(?:^|\n)Finding: ")] | length == 2))) | length' "$STUB/filed")" = 1 ] \
     || fail "a depth-1 follow-up's follow-up does not name its parent, hold its two findings, or carry depth 2: $(tail -n 1 "$STUB/filed")"
   [ ! -e "$ST/declined.jsonl" ] || fail "a follow-up's card declined a finding: $(cat "$ST/declined.jsonl")"
@@ -197,22 +188,28 @@ t_leftover() {
 t_chain() {
   setup "$(jq -cs . <(issue 7 2026-01-01 P1) <(issue 8 2026-01-02 P2))"; : > "$STUB/list-filed"
   # The filing of the second follow-up goes on until #8's card has ended and the loop has taken a whole turn after it
-  # (two of its waits begun, lib.sh), the turn in which it would pick #100101.
+  # (two of its waits begun, lib.sh), the turn in which it would pick #100101. Each wait is on an event, a FIFO: #8's
+  # build ends once #100101 is filed (f8), and the loop's turn hook (atturn) tells the filing (turned) at its second
+  # wait after #8's blocked line; the hook stays set (exit 1) until then.
   # #7's review is the same P2 and P3 each time: back after its one fix round, it is the last review (card.sh), filed
   # as a third NO-GO is, in two reviews. The follow-ups need only be picked: their builds change nothing, so each ends
   # after its build (blocked: no change to review), with no review, tests or landing.
-  tune '.tunables.poll = 1'; watchturns
-  cat > "$STUB/create-cmd" <<'EOF'
-[ "$n" != 100102 ] || { while [ -d "$STUB" ]; do jq -e 'select(.issue == 8 and .step == "blocked")' "$ST/cards.jsonl" >/dev/null 2>&1 && break; sleep 0.1; done
-  k=$(wc -l < "$TURNS"); while [ -d "$STUB" ] && [ "$(wc -l < "$TURNS")" -lt $((k + 2)) ]; do sleep 0.1; done; }
-EOF
+  tune '.tunables.poll = 1'; watchturns; mkfifo "$STUB/f8" "$STUB/turned" || fail "the case's FIFOs could not be made"
+  # shellcheck disable=SC2016 # expanded where the loop's turn hook runs
+  # A signal opens its FIFO read-write, so it never waits for a reader; each waiter opens its FIFO before it looks for
+  # the signal's mark, so a signal given before it reads stays in the FIFO, and one given before it opened is the mark.
+  atturn 'jq -e "select(.issue == 8 and .step == \"blocked\")" "$ST/cards.jsonl" > /dev/null || exit 1
+    echo >> "$STUB/after8"; [ "$(wc -l < "$STUB/after8")" -ge 2 ] || exit 1; exec 4<> "$STUB/turned"; echo >&4'
+  echo '[ "$n" != 100102 ] || { exec 5<> "$STUB/turned"; : > "$STUB/f8.done"; exec 4<> "$STUB/f8"; echo >&4; exec 4>&-; read -r -u 5 _; exec 5>&-; }' > "$STUB/create-cmd"
+  # stub: #8's build waits for #100101's filing (f8, or its mark f8.done), then fails; #7's makes its change
   cat > "$STUB/claude" <<'EOF'
 #!/usr/bin/env bash
-case $(cat) in *'# Issue #8:'*) while [ -d "$STUB" ]; do [ -e "$STUB/filed" ] && break; sleep 0.1; done; exit 1 ;; *'# Issue #7:'*) . "$STUB/build" ;; esac
+case $(cat) in *'# Issue #8:'*) exec 3<> "$STUB/f8"; [ -e "$STUB/f8.done" ] || read -r -u 3 _; exit 1 ;; *'# Issue #7:'*) . "$STUB/build" ;; esac
 echo '{"type":"result","is_error":false,"usage":{"input_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":999,"output_tokens":5}}'
 EOF
   # Every review's answer: nine findings, so its follow-ups are two (FUMAX, 8 a follow-up: #1893).
   { for i in 1 2 3 4 5 6 7 8; do printf '[P2] a.txt:%s a nit %s\n' "$i" "$i"; done; printf '[P3] c.txt:3 a style nit\nUSER-VISIBLE: no\nVERDICT: NO-GO\n'; } > "$STUB/codex-answer"
+  # loop: when the loop picks again, across two cards and the follow-ups one files, is run()'s own turn order
   loop run >/dev/null || fail "run exited non-zero"
   steps=$(st 'select(.step | IN("picked", "landed", "filed", "blocked")) | "\(.issue) \(.step)"')
   at() { grep -nx "$1" <<<"$steps" | cut -d: -f1; }
@@ -237,7 +234,7 @@ t_filefail() {
   echo '[ "$n" != 100102 ] || { echo "could not add label" >&2; exit 1; }' > "$STUB/create-cmd"
   # loop: only a whole card run lands, then files a last review's findings, then withdraws them when a filing fails
   loop run >/dev/null || fail "run exited non-zero"
-  st 'select(.step == "blocked") | .reason' | grep -q '^the card landed, but the engine could not file its follow-ups.*follow-up not filed.*b.txt:22.*could not add label' \
+  grep -q '^the card landed, but the engine could not file its follow-ups.*follow-up not filed.*b.txt:22.*could not add label' <<<"$(st 'select(.step == "blocked") | .reason')" \
     || fail "failed filing did not block with its reason: $(st 'select(.step == "blocked") | .reason')"
   # Bug: the blocked line had no filing, so a pushed line after it showed the card landed on the Board (jq/rows.jq).
   [ "$(st 'select(.step == "blocked") | .filing')" = true ] || fail "the blocked line of a failed filing after the landing has no filing: $(st 'select(.step == "blocked")')"
@@ -267,7 +264,7 @@ t_privmask() {
   printf '%s\n' "[P2] b.txt:3 reads $HX/notes, and ${HX//\//\\/} and $KX too" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/r.review"
   fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[100101]' ] || fail "the follow-up was not filed: $(cat "$T/$CASE/run.out")"
-  [ "$(jq -r .title "$STUB/filed")" = '[P2] b.txt:3 reads <home path> and <home path> and <token> too' ] && jq -r .body "$STUB/filed" | grep -q 'Conveyor masked the parts' \
+  [ "$(jq -r .title "$STUB/filed")" = '[P2] b.txt:3 reads <home path> and <home path> and <token> too' ] && grep -q 'Conveyor masked the parts' <<<"$(jq -r .body "$STUB/filed")" \
     && ! grep -qF -e "${HX#/}" -e "${KX#-----}" "$STUB/filed" || fail "the follow-up's text is not masked, or does not say so: $(cat "$STUB/filed")"
 }
 
@@ -275,9 +272,10 @@ t_privmask() {
 # filed as a follow-up, which would land the hit on main, instead of going to a fix round.
 # privown() is what sends the card to that fix round (card.sh); a hit the change does not add (here one on another
 # path) is no hit of the card's own, and goes to a follow-up as before.
+# c7 of the checkpoint after_build (its a.txt: one, two) with the line `cd <home>/bench` added as line 3, staged.
+benchwt() { ckpt after_build; printf 'cd %s/bench\n' "$1" >> "$FXWT/a.txt" && git -C "$FXWT" add a.txt || fail "c7's line 3 could not be staged"; } # <home>
 t_privfix() {
-  setup "[$(issue 7 2026-01-01)]"
-  fx_wt "printf 'two\ncd %s/bench\n' '$HX' >> a.txt" b.txt b
+  benchwt "$HX"
   printf '%s\n' "[P0] a.txt:3 flags $HX/bench" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
   fx_in 'privown "$FXWT"; echo ---; printf "%s\n" "[P0] b.txt:3 flags $HX/other" "VERDICT: NO-GO" > "$FXWT.review"; privown "$FXWT"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "[P0] a.txt:3 flags $HX/bench
@@ -288,7 +286,7 @@ t_privfix() {
 # that round is not told the hit. The third review (the last) of a card whose change adds the line. Bug (#2814): the
 # stop ran in a private repository too, whose main is not published: there the hit lands as a last P0 (its one P0 or P1 fix round spent), with no privacy fix round.
 t_privfixrun() {
-  setup "[$(issue 7 2026-01-01)]"; fx_wt "printf 'two\ncd %s/bench\n' '$HX' >> a.txt" b.txt base
+  benchwt "$HX"
   printf '%s\n' "[P0] a.txt:3 flags $HX/bench" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
   [ ! -e "$STUB/visibility" ] || fail "the case's repository is not the gh stub's default, private"
   afterrun "$(issue 7 2026-01-01)" 'pass=3 p1fix=1' # its one P0 or P1 fix round given, so the P0 lands
@@ -304,9 +302,8 @@ t_privfixrun() {
 # for "the check could not be made" and found nothing: the privacy gate of the card's own change was off for a home path.
 # It still finds the built-in hit now, with a terms file that is missing.
 t_privownterms() {
-  setup "[$(issue 7 2026-01-01)]"; mkdir -p "$XDG_CONFIG_HOME/conveyor"
+  benchwt "$HX"; mkdir -p "$XDG_CONFIG_HOME/conveyor"
   jq -n --arg t "$STUB/none" '{terms: $t}' > "$XDG_CONFIG_HOME/conveyor/host.json"
-  fx_wt "printf 'two\ncd %s/bench\n' '$HX' >> a.txt" b.txt b
   printf '%s\n' "[P0] a.txt:3 flags $HX/bench" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
   fx_in 'privown "$FXWT"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "[P0] a.txt:3 flags $HX/bench" ] \
@@ -315,10 +312,9 @@ t_privownterms() {
 # Bug (#1502): the same with a terms file that passes the readable test but cannot be opened (a socket). The built-in
 # check was handed that file again and failed again, so privown() found nothing: it must not use the terms file at all.
 t_privownsocket() {
-  setup "[$(issue 7 2026-01-01)]"; mkdir -p "$XDG_CONFIG_HOME/conveyor"
+  benchwt "$HX"; mkdir -p "$XDG_CONFIG_HOME/conveyor"
   python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$T/$CASE/sock" || fail "no socket made"
   jq -n --arg t "$T/$CASE/sock" '{terms: $t}' > "$XDG_CONFIG_HOME/conveyor/host.json"
-  fx_wt "printf 'two\ncd %s/bench\n' '$HX' >> a.txt" b.txt b
   printf '%s\n' "[P0] a.txt:3 flags $HX/bench" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
   fx_in 'privown "$FXWT"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "[P0] a.txt:3 flags $HX/bench" ] \
@@ -331,7 +327,7 @@ t_privownsocket() {
 # session blocked the card for the owner; privown() was not asked again after it (#1385), so a hit landed with a follow-up.
 t_privfixagain() {
   local HY=/hom"e"/y # a home path, put together as HX is
-  setup "[$(issue 7 2026-01-01)]"; echo PUBLIC > "$STUB/visibility"; fx_wt "printf 'two\ncd %s/bench\n' '$HY' >> a.txt" b.txt base
+  benchwt "$HY"; echo PUBLIC > "$STUB/visibility"
   printf '%s\n' "[P2] a.txt:3 flags $HY/bench" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
   ISSUE=$(issue 7 2026-01-01) fx_in 'wt=$FXWT issue=$ISSUE mode="" rounds=0 fin="" finend="{}" c=c7 n=7 rline="" fixed=0 sprompt="" br="" go=end; '"$FIRSTPASS"'; privfix=0
     block() { printf "%s\n" "$4" >> "$T/$CASE/blocked"; }; checked() { :; }
@@ -354,9 +350,9 @@ t_privfixagain() {
 # taken for shut() runs it here first) and put the card to the owner; the closed line said the owner shut it.
 t_privshut() {
   local HY=/hom"e"/y # a home path, put together as HX is
-  setup "[$(issue 7 2026-01-01)]"; echo PUBLIC > "$STUB/visibility"; fx_wt "printf 'two\ncd %s/bench\n' '$HY' >> a.txt" b.txt base
+  benchwt "$HY"; echo PUBLIC > "$STUB/visibility" # c7's picked line is the checkpoint's
   printf '%s\n' "[P2] a.txt:3 flags $HY/bench" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
-  kline c7 7 picked ok >> "$ST/cards.jsonl"; export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
+  export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
   ISSUE=$(issue 7 2026-01-01) fx_in 'wt=$FXWT issue=$ISSUE mode="" rounds=0 fin="" finend="{}" c=c7 n=7 rline="" fixed=0 sprompt="" br="" go=end; '"$FIRSTPASS"'; privfix=0
     checked() { :; }; session() { :; }
     eval "real$(declare -f locked)"; locked() { [ "$1" != shut ] || needsask; reallocked "$@"; }
@@ -367,7 +363,7 @@ t_privshut() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/after" 2>/dev/null)" = $'3 fix [next] 1\n4 fix [next] 2\n5 fix [next] 3\n6 priv [end] 3' ] \
     || fail "a privacy hit that no fix session takes out (review: [P2] a.txt:3 flags \$HY/bench; review 6 adds [P1] c.txt:9) did not get exactly 3 fix sessions and then shut the card: $(cat "$T/$CASE/after" "$T/$CASE/run.out" 2>&1)"
   [ "$(st 'select(.card == "c7") | .step' | tail -n 1)" = closed ] && [ "$(st 'select(.card == "c7" and .step == "closed") | .reason')" = 'shut by the engine' ] \
-    && st 'select(.card == "c7" and .step == "blocked") | .reason' | grep -qF "after its 3 fix rounds: review 6 still holds it, so the card is shut with its work kept" \
+    && grep -qF "after its 3 fix rounds: review 6 still holds it, so the card is shut with its work kept" <<<"$(st 'select(.card == "c7" and .step == "blocked") | .reason')" \
     && grep -qF bench "$ST/kept/c7/c7.patch" || fail "the card (review 6: [P2] a.txt:3 flags \$HY/bench) did not end shut by the engine with its patch kept: $(st 'select(.card == "c7")') $(ls "$ST/kept/c7" 2>&1)"
   [ "$(jq -c 'select(.card == "c7") | [.issue, .effect, .finding, (.why | startswith("a possible false hit of the privacy check"))]' "$ST/selfheals.jsonl" 2>&1)" = "[7,\"self-heals\",\"[P2] a.txt:3 flags $HY/bench\",true]" ] \
     || fail "the hit (review 6: [P2] a.txt:3 flags \$HY/bench) is not on the self-heals list as a possible false hit: $(cat "$ST/selfheals.jsonl" 2>&1)"
@@ -380,7 +376,7 @@ t_privshut() {
 # stop); once that round is given (p1fix) a last review that holds a P1 lands with it as a follow-up (issue 1670: it
 # blocked), as one with only a P2 does.
 t_p1lastnew() {
-  setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo fix1 >> a.txt' b.txt base
+  ckpt after_build
   printf '%s\n' '[P1] a.txt:3 drops what the issue asks' '[P2] c.txt:3 a nit' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
   afterrun "$(issue 7 2026-01-01)" 'pass=3'
   [ "$(jq -c '[.after, .stop, .last]' <<<"$AFTER")" = '["fix","",""]' ] || fail "a new P1 on the last review did not go to one fix round: $AFTER"
@@ -399,7 +395,7 @@ t_p1lastnew() {
 # card() calls it). A finding the judge declined (its DECLINED line) is not filed. Bugs: the card blocked for the owner
 # on the P0 ("review 3 is the last review and still holds a P0 finding") and filed nothing; a declined finding was filed.
 t_lastp0() {
-  setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo fix1 >> a.txt' b.txt base
+  ckpt after_build
   printf '%s\n' '[P0] a.txt:3 drops the payment' '[P2] c.txt:3 a nit' 'DECLINED: [P1] b.txt:1 a matter of taste (judge: no defect)' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
   afterrun "$(issue 7 2026-01-01)" 'pass=3' 'c=c7 n=7 rline="" fixed=0 sprompt="" br="" t=0; checked() { :; }; session() { :; }; cardfix; echo "[$go] $p1fix" > "$T/$CASE/go"'
   [ "$AFTER" = '{"res":"NO-GO","after":"fix","last":"","stop":"","hard":"","last0":"","isfu":"","priv":"","why":""}' ] && [ "$(cat "$T/$CASE/go" 2>&1)" = '[next] 1' ] \
@@ -419,7 +415,7 @@ t_lastp0() {
 # own fix round (privfix, p1fix): review 4, which follows a privacy fix round (privfix=1), holds a P1 that is no privacy
 # hit, and it still goes to its own fix round (and a review 5), and does not land first.
 t_privfixthenp1() {
-  setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo fix1 >> a.txt' b.txt base
+  ckpt after_build
   printf '%s\n' '[P1] a.txt:3 drops what the issue asks' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
   afterrun "$(issue 7 2026-01-01)" 'pass=4 privfix=1'
   [ "$(jq -c '[.after, .stop, .last]' <<<"$AFTER")" = '["fix","",""]' ] || fail "a P1 on review 4, after a privacy fix round, did not go to its own fix round: $AFTER"
@@ -433,12 +429,11 @@ t_privfixthenp1() {
 # reviews; card() puts the findings of a card at the cap (isfu) on the self-heals list with capheals(), as called here.
 # Bug it catches too: the parked finding was written as self-heals, so the list hid a harm finding no judge sorted.
 t_deep() {
-  setup "[$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up to #5.\n\nFollow-up depth: 3"')]"
+  ckpt after_build
   # The second review names a.txt:12, where the fix's one appended line moves a.txt:11 (donewhen.sh rounded()), so it is the same
   # finding back; its text differs from the first's, so the listed one is known to come from the last review.
-  fx_wt 'echo two >> a.txt' b.txt base
   for i in 1 2; do printf '%s\n' "[P2] a.txt:1$i wrong word" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.$i"; done; cp "$STUB/review.1" "$FXWT.review"
-  afterrun "$(jq -c '.[0]' "$STUB/issues.json")" 'told 1 "echo two >> a.txt" && cp "$STUB/review.2" "$wt.review" && pass=2' \
+  afterrun "$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up to #5.\n\nFollow-up depth: 3"')" 'told 1 "echo two >> a.txt" && cp "$STUB/review.2" "$wt.review" && pass=2' \
     '[ -z "$isfu" ] || leftovers "$wt.review" | capheals c7 7 "$ISSUE"'
   [ "$AFTER" = '{"res":"NO-GO","after":"last","last":"1","stop":"repeat","hard":"","last0":"","isfu":"1","priv":"","why":""}' ] \
     || fail "a depth-3 card's last review did not land with its findings listed, not filed: $AFTER"
@@ -452,7 +447,7 @@ t_fuknown() {
   setup "[$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up to #5"')]"; echo "$NOGO" > "$STUB/r.review"
   fx_in 'i=$(jq -c ".[0]" "$STUB/issues.json"); fudepth "$i"; followups c1-7 "$i" "$STUB/r.review"'
   [ "$RC" = 0 ] && [ "$(tr '\n' ' ' < "$T/$CASE/run.out")" = '1 [100101] ' ] || fail "a labelled issue with no depth line is not at depth 1: $(cat "$T/$CASE/run.out")"
-  jq -r .body "$STUB/filed" | grep -qx 'Follow-up depth: 2' || fail "a follow-up of a labelled issue with no depth line is not at depth 2: $(cat "$STUB/filed")"
+  grep -qx 'Follow-up depth: 2' <<<"$(jq -r .body "$STUB/filed")" || fail "a follow-up of a labelled issue with no depth line is not at depth 2: $(cat "$STUB/filed")"
 }
 # Bug: a body past a pipe's 64 KiB (#8's, long lines: 6500 short ones took 100 s) hides its depth line (its read ends
 # early), so a card at the cap files another level.
@@ -474,20 +469,20 @@ t_declinefail() {
     || fail "a self-heals list that cannot be written did not fail capheals() saying so: exit $RC, $(cat "$T/$CASE/run.out")"
 }
 # Bug: card() ignores capheals()'s failure after the landing: the depth-capped card ends landed and clean, and its review
-# goes with its worktree. A loop run: the landing, then capheals(), then the block that keeps the review are joined
-# in cardland() (cardland.sh), which no engine function exposes alone.
+# goes with its worktree. The landing, then capheals(), then the block that keeps the review are joined in cardland()
+# (cardland.sh): c7 ready to land with a last NO-GO, its issue a follow-up at the depth cap (isfu), claims again (the
+# checkpoint's claim is of an ended process) and runs cardland() with card()'s variables, as landturn.test.sh does.
 t_declinefailrun() {
-  # Its last NO-GO is a P2 back after its one fix round (the last review, as a third NO-GO is), in two reviews.
-  setup "[$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up depth: 3"')]"; provenbug
-  # Review 2 gives the same finding (its id mark, E1) in words of its own, so the review kept is shown to be the last
-  # one: with the same words in both, a block that kept review 1 only passed.
-  printf '%s\n' '[P2] a.txt:1 wrong word' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
-  printf '%s\n' '[P2] [E1] a.txt:1 wrong word, seen again in review 2' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.2"
-  mkdir -p "$ST/selfheals.jsonl"
-  # loop: the order of the landing, capheals() and the block that keeps the review is card()'s own, after afterreview
-  loop run >/dev/null 2>&1 || fail "run exited non-zero"
+  ckpt ready_to_land; mkdir -p "$ST/selfheals.jsonl"
+  # Review 2 gives the same finding (its id mark, E1) in words of its own: the review the card holds as it lands, so the
+  # kept one is shown to be the card's last.
+  printf '%s\n' '[P2] [E1] a.txt:1 wrong word, seen again in review 2' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
+  ISSUE=$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up depth: 3"') fx_in 'releasewait() { :; }; landwait() { :; }
+    claim c7 "$FXWT" "$BASHPID" > /dev/null || exit 3
+    c=c7 n=7 wt=$FXWT issue=$ISSUE last=1 isfu=1 res=NO-GO merged="" earlier="" br="" sprompt="" go="" ups="" left="" dec="" yesfrom="" ro="[]" mates=() tskip="" cland="" parsecheck="" fileup="" cwaived=""
+    cmsg=$(jq -r .msg "$wt.ready"); cardland'
   [ "$(st 'select(.step | IN("landed", "blocked")) | .step' | tr '\n' ' ')" = 'landed blocked ' ] \
-    && st 'select(.step == "blocked") | .reason' | grep -q 'could not write its leftover findings to the self-heals list' || fail "a card whose findings could not be listed did not end landed, then blocked saying so: $(st 'select(.step | IN("landed", "blocked"))')"
+    && grep -q 'could not write its leftover findings to the self-heals list' <<<"$(st 'select(.step == "blocked") | .reason')" || fail "a card whose findings could not be listed did not end landed, then blocked saying so: $(st 'select(.step | IN("landed", "blocked"))')"
   k=$ST/$(st 'select(.step == "blocked") | .kept'); grep -q 'seen again in review 2' "$k"/*.review || fail "the last review, of the findings that could not be listed, was not kept: $(ls "$k" 2>&1)"
 }
 
@@ -496,10 +491,12 @@ t_declinefailrun() {
 # cardreview() is called in the state card() holds after fix round 1 (told(); refix and fixtree both set, as card()
 # sets them), with the real judged(); the review session and the judge's call are stubbed, the judge's call keeping
 # the message it is given.
+# c7 of the checkpoint after_build with the new file f.txt (f1, f2, f3) added to its change, staged.
+fwt() { ckpt after_build; printf '%s\n' f1 f2 f3 > "$FXWT/f.txt" && git -C "$FXWT" add f.txt || fail "c7's f.txt could not be staged"; }
 t_judgedfixtree() {
-  setup "[$(issue 17 2026-01-01)]"; fx_wt 'printf "%s\n" f1 f2 f3 > f.txt' b.txt base
+  fwt
   printf '%s\n' '[P1] f.txt:2 f2 is wrong' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
-  fx_in 'c=c7 n=17 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pretold="" vmode="" pass=2 rounds=0 rv=$REVIEW prv=""
+  fx_in 'c=c7 n=7 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pretold="" vmode="" pass=2 rounds=0 rv=$REVIEW prv=""
     issue=$(jq -c ".[0]" "$STUB/issues.json"); fixtree=$(git -C "$wt" write-tree) && told 1 "printf \"%s\n\" f1 f3 > f.txt" && refix=1 || exit 3
     redbrief() { :; }; trialflag() { :; }; lintgate() { return 0; }; began() { :; }; reusable() { return 1; }; minor() { :; }; judgeon() { echo "[]"; }
     reviewed() { printf "%s\n" "[P1] f.txt:2 the fix deleted f2" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$1.review"; printf "%s\n" "$2" > "$T/$CASE/brief"; echo "{}"; }
@@ -520,8 +517,8 @@ t_judgedfixtree() {
 # cardfix() sets them). The third review's judge has no answer: its message is kept, $T/$CASE/judged. card() keeps in
 # ftree the tree of the first review whose judge ruled a finding.
 judgedthree() { # <review 1> <review 2> <review 3> <judge 1> <judge 2> <fix 1> <fix 2>
-  setup "[$(issue 17 2026-01-01)]"; fx_wt 'printf "%s\n" f1 f2 f3 > f.txt' b.txt base
-  RV1=$1 RV2=$2 RV3=$3 JA1=$4 JA2=$5 FX1=$6 FX2=$7 fx_in 'c=c7 n=17 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pretold="" vmode="" pass=1 rounds=0 rv=$REVIEW prv="" refix="" fixtree=""
+  fwt
+  RV1=$1 RV2=$2 RV3=$3 JA1=$4 JA2=$5 FX1=$6 FX2=$7 fx_in 'c=c7 n=7 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pretold="" vmode="" pass=1 rounds=0 rv=$REVIEW prv="" refix="" fixtree=""
     issue=$(jq -c ".[0]" "$STUB/issues.json")
     redbrief() { :; }; trialflag() { :; }; lintgate() { return 0; }; began() { :; }; reusable() { return 1; }; minor() { :; }; judgeon() { echo "[]"; }
     reviewed() { local k=RV$pass; printf "%s\n" "${!k}" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$1.review"; echo "{}"; }
@@ -580,13 +577,13 @@ t_reviewseatfail() {
     'seatpy() { printf "%s\0" a b c d e; }|seat is not one this engine reads: b|' \
     'modelsallowed() { echo "packget broke" >&2; return 1; }|modelsallowed() failed|packget broke'; do
     IFS='|' read -r stub step err <<<"$f"
-    fx_in "$stub"'; review "$CARDS/c7" brief'
-    [ "$RC" != 0 ] && [ "$(wc -l < "$T/$CASE/run.out")" = 1 ] && grep -F -- "$step" "$T/$CASE/run.out" | grep -qF -- "$err" \
+    fx_once "$stub"'; review "$CARDS/c7" brief'
+    [ "$RC" != 0 ] && [ "$(wc -l < "$T/$CASE/run.out")" = 1 ] && grep -qF -- "$err" <<<"$(grep -F -- "$step" "$T/$CASE/run.out")" \
       && ! grep -q 'lists no reviewer model' "$T/$CASE/run.out" \
       || fail "review() with the lookup stand-in '$stub' gave no one-line reason naming the step ('$step') and its error ('$err'): exit $RC, $(cat "$T/$CASE/run.out")"
   done
   tune '.models.allowed = {claude: ["m"], "claude-reviewer": [], codex: []}'
-  fx_in 'review "$CARDS/c7" brief'
+  fx_once 'review "$CARDS/c7" brief'
   [ "$RC" != 0 ] && [ "$(cat "$T/$CASE/run.out")" = "the pack's models.allowed lists no reviewer model" ] \
     || fail "review() on a pack whose models.allowed is {claude: [m], claude-reviewer: [], codex: []} did not say it lists no reviewer model: exit $RC, $(cat "$T/$CASE/run.out")"
 }

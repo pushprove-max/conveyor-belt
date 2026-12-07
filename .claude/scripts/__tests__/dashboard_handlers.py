@@ -349,6 +349,17 @@ case $1 in
   testaction|testissue) [[ "$*" != *gone* ]] || { echo "conveyor: the file is not a file of main" >&2; exit 2; }
     [ "$1" != testissue ] || echo "${CONVEYOR_FOREMAN-unset}:${CLAUDE_CODE_SESSION_ID-unset}" >> "F/testissue-mark"
     if [ "$1" = testaction ]; then l=${*: -1}; echo "id-${l##*/}"; else l=${2##*/}; echo "https://github.com/o/r/issues/${l%%.*}"; fi ;;
+  # tests reset save <plan json> writes the plan file in main's checkout, as commands/tests-reset.sh resetsave() does;
+  # tests reset apply prints the lines of a made branch, as its resetapply() does, the rule line last.
+  tests) [ "$2" = reset ] || exit 0
+    case $3 in
+      save) printf '%s\n' "$4" > "$CONVEYOR_MAIN/.conveyor/tests-reset.plan.json" ;;
+      apply) printf '%s\n' 'conveyor: tests reset apply: tagged main'"'"'s head 0123456789ab as archive/pre-test-reset' \
+        'conveyor: tests reset apply: made the branch tests-reset: 2 test file(s) removed, 1 file(s) in test.cardSpine and pipelineFiles' \
+        'Lines of the branch that still name a removed file (1): correct each on the branch' 'README.md:3: see t/old.test.mjs' \
+        'conveyor: tests reset apply: nothing landed and main is unchanged: land the branch with conveyor.sh land-branch tests-reset' \
+        'The two tiers expect the rule Skip the Test step off; this command changed no rule.' ;;
+    esac ;;
 esac
 '''
 GH_STUB = '''#!/usr/bin/env bash

@@ -472,6 +472,63 @@ Tests:
   and removes in one change: when it refuses a file of either list, it changes nothing. Each path is from the
   repository root. Each change is one
   write of `.conveyor/project.json`, and then the command asks the question of `setup pack-commit`. Add `--commit yes` to commit the pack at once, or `--commit no` to commit nothing.
+- `tests reset report` helps you move a large test suite to the Card Spine and the Release Tier. It prints one line
+  for each test file that git tracks: its median run time, its runs and failures, the number of cards that changed it
+  in the last 90 days, the date of its last change in git, and a class. It reads the newest 400 lines of
+  `suiteruns.jsonl` in the state folder, and it changes nothing. The classes:
+  - `spine candidate`: a failure in the last 90 days, a median under 20 seconds, and a path that `pipelineFiles`
+    holds or that 3 or more cards changed.
+  - `release tier`: any other file with a failure.
+  - `never failed`: 10 runs or more and no failure.
+  - `no run on record`: no run.
+  - `too few runs`: 1 to 9 runs and no failure.
+- `tests reset plan` writes `.conveyor/tests-reset.plan.json` with four lists. `spine` holds the spine candidates,
+  fastest first, 12 at most. `keep` holds the other candidates, the `release tier` files, the files of `test.control`,
+  and each file that a kept test file loads (a shell `.` or `source` line, an import or require, or a Python import).
+  `remove` holds the `never failed` files. `undecided` holds the files with no run or too few runs, which stay. A file
+  that a kept file loads, or that `pipelineFiles` or `test.cardSpine` names, never goes in `remove`. You can change
+  the lists in the file. With fewer than 3 runs of the whole suite on record, the command writes nothing and says
+  "not enough runs on record to judge the test files".
+- `tests reset report --board` writes the same report, with the test files that load each file, the plan file and
+  the plan file as committed on main with its git blob id and the results of the replay file, to `testsreset.json` in the state folder, for the Board's Suite reset view ([Tests page](board.md#suite-reset)).
+  The Board runs it when you open the view, and again when the report is more than one hour old.
+- `tests reset save <plan json>` writes the plan file from a JSON object with the four lists `spine`, `keep`, `remove`
+  and `undecided`, and no other key. The Board's **Save plan** uses it. It refuses, and writes nothing, a `spine` or
+  `remove` path that is not a test file that git tracks, a `keep` or `undecided` path that git does not track, a path
+  in two lists, and a `remove` path that a kept test file loads.
+- `tests reset replay [--last <n>]` checks the plan against past bugs. It takes the newest commits of main whose
+  subject starts with `fix` and that change a test file and another file: 30, or `--last <n>`, from 1 to 50. For each
+  commit, in a copy of main's head, it reverses the change outside the test files, then runs each test file of the
+  commit alone with `test.fileCommand`, 2 at once and 300 seconds at most each. A test file counts only when it
+  passes alone on the unchanged head. Each commit gets one class:
+  - `caught by the kept set`: a test file fails, and the plan keeps one of the failing files.
+  - `missed`: each failing test file is in `remove`.
+  - `not shown`: no test file that counts fails.
+  - `not replayable`: the change does not reverse cleanly.
+
+  The command writes `.conveyor/tests-reset.replay.json` and prints each missed bug with its test files. It runs only
+  the test files of each commit, not the whole suite, so it does not see a catch by another kept file. It does not
+  change the plan: to keep the test file of a missed bug, move that file to `keep` in the plan file, then run
+  the replay again, as `apply` refuses a plan that changed after the replay. The command needs the plan file and
+  `test.fileCommand`.
+- `tests reset apply [--large] [--no-replay] [--plan <blob id>]` makes a branch that applies the plan. It uses the plan
+  file committed on main: commit the plan to approve it. With `--plan`, it applies the plan only when the committed
+  plan file has that git blob id. The Board's apply gives the id of the plan that it shows. It puts the tag `archive/pre-test-reset` on main's head. Then it makes the
+  branch `tests-reset` from main's head. On that branch, the `remove` files are gone, and the pack's
+  `test.cardSpine` holds the `spine` files, each also in `pipelineFiles`. When the pack already sets
+  `test.cardSpine`, the command keeps that Spine and adds no file to it. The command prints each line of the branch
+  that still names a removed file, so that you can correct it on the branch. It lands nothing and does not change
+  main or the control rules. Land the branch with `land-branch tests-reset`. Its last line names the rules that the
+  two tiers expect: Skip the Test step off and `rules.nightly` off.
+
+  The command changes nothing, and says why, when:
+  - main has no committed plan file, or the tag or the branch exists.
+  - `--plan` names a plan that is not the committed plan file: "the plan committed on main is not the plan
+    reviewed".
+  - `remove` holds more than 80% of the test files. Give `--large` to go on.
+  - `remove` holds a file that `test.cardSpine`, `pipelineFiles` or `test.control` names.
+  - there is no replay file, or the plan changed after the replay: "run tests reset replay first, or give
+    --no-replay". With the replay file, the command first prints the number of past bugs that the plan misses.
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.
   `testaction debug <test file> <case> <cli>:<model>:<effort> [...]` starts 1 to 3 debuggers that look for the root

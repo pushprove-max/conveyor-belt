@@ -9,12 +9,7 @@
 # under any case. The case's own host file names a readable terms file. All but the host file is made once per run
 # (samplemake, lib.sh template) and copied.
 sample() {
-  coderepo; trap 'chmod -R u+w "$T/$CASE"' EXIT
-  # CLAUDE_CONFIG_DIR: Claude Code's folder, the case's own, whose record of installed plugins has Matt Pocock's skills,
-  # so setup does not ask --matt-skills (a case of that question, setupskills.test.sh, takes the record out).
-  export S=$T/$CASE/sample G=$T/$CASE/gh XDG_CONFIG_HOME=$T/$CASE/config CLAUDE_CONFIG_DIR=$T/$CASE/claude
-  # The Board's login store, the case's own: its certificate is beside it (boardup), never in ~/.claude/rulings.
-  export CONVEYOR_DASHBOARD_AUTH=$T/$CASE/rulings/dashboard-auth.json
+  coderepo; sampleenv
   template sample samplemake && mkdir -p "$XDG_CONFIG_HOME/conveyor" "$XDG_DATA_HOME/conveyor" && cp -a "$FIXTURE.sample/sample" "$S" \
     && cp -a "$FIXTURE.sample/origin.git" "$T/$CASE/origin.git" && git -C "$S" remote set-url origin "$T/$CASE/origin.git" \
     && cp -a "$FIXTURE.sample/gh" "$G" && cp -a "$FIXTURE.sample/board-venv" "$XDG_DATA_HOME/conveyor/board-venv" \
@@ -28,6 +23,15 @@ sample() {
   echo 'case:Zed' > "$T/$CASE/terms"
   jq -n --arg t "$T/$CASE/terms" '{terms: $t, claudeProxy: {kind: "subscription"}, codexProxy: {kind: "subscription"}}' > "$XDG_CONFIG_HOME/conveyor/host.json"
   mkdir -p "$CLAUDE_CONFIG_DIR/plugins" && echo '{"version": 2, "plugins": {"mattpocock-skills@claude-plugins-official": [{"scope": "user"}]}}' > "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"
+}
+# The names sample sets for the case's folder, and its trap, also for a case whose sample comes copied in a template (doctordone).
+sampleenv() {
+  trap 'chmod -R u+w "$T/$CASE"' EXIT
+  # CLAUDE_CONFIG_DIR: Claude Code's folder, the case's own, whose record of installed plugins has Matt Pocock's skills,
+  # so setup does not ask --matt-skills (a case of that question, setupskills.test.sh, takes the record out).
+  export S=$T/$CASE/sample G=$T/$CASE/gh XDG_CONFIG_HOME=$T/$CASE/config CLAUDE_CONFIG_DIR=$T/$CASE/claude
+  # The Board's login store, the case's own: its certificate is beside it (boardup), never in ~/.claude/rulings.
+  export CONVEYOR_DASHBOARD_AUTH=$T/$CASE/rulings/dashboard-auth.json
 }
 samplemake() { # <folder>: what sample copies, in <folder>: sample, origin.git, gh (G) and board-venv
   local S=$1/sample G=$1/gh
@@ -94,7 +98,7 @@ EOF
   cat > "$1/board-venv/bin/python3" <<'EOF'
 #!/usr/bin/env bash
 [ "$1 $2" != "-m pip" ] || { echo "$*" >> "$G/pip"; r=${*: -1}
-  for p in pyotp segno cryptography ast-grep-cli; do grep -A1 "^$p==" "$r" | grep -q -- '--hash=sha256:' || exit 1; done
+  for p in pyotp segno cryptography ast-grep-cli; do grep -q -- '--hash=sha256:' <<<"$(grep -A1 "^$p==" "$r")" || exit 1; done
   printf '#!/bin/sh\n' > "${0%/*}/ast-grep" && chmod +x "${0%/*}/ast-grep"; exit; }
 [ ! -s "$G/nopkg" ] || [ "$*" != "-c import $(cat "$G/nopkg")" ]
 EOF

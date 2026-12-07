@@ -114,7 +114,7 @@ t_repeatarchived() {
   [ "$(rpfiled)" = 1 ] || fail "an archived block four days ago and two new ones did not file a repeat issue: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
   body=$(jq -r .body "$STUB/filed")
   for s in "$a (issue #1)|\$1" "$b (issue #2)|\$2" "$c (issue #3)|\$4"; do
-    grep -F -- "- ${s%%|*}, blocked at " <<<"$body" | grep -qE -- ", \\${s#*|}\$" || fail "the body does not name the card ${s%%|*} with its cost ${s#*|}: $body"
+    grep -qE -- ", \\${s#*|}\$" <<<"$(grep -F -- "- ${s%%|*}, blocked at " <<<"$body")" || fail "the body does not name the card ${s%%|*} with its cost ${s#*|}: $body"
   done
 }
 
@@ -143,7 +143,7 @@ t_repeatretried() {
   [ "$(rpfiled)" = 1 ] || fail "a given-back archived block and two new ones did not file a repeat issue: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
   body=$(jq -r .body "$STUB/filed")
   for s in "$a (issue #1)|\$2" "$b (issue #2)|\$2" "$c (issue #3)|\$4"; do
-    grep -F -- "- ${s%%|*}, blocked at " <<<"$body" | grep -qE -- ", \\${s#*|}\$" || fail "after retry 1, the body does not name the card ${s%%|*} with its cost ${s#*|}: $body"
+    grep -qE -- ", \\${s#*|}\$" <<<"$(grep -F -- "- ${s%%|*}, blocked at " <<<"$body")" || fail "after retry 1, the body does not name the card ${s%%|*} with its cost ${s#*|}: $body"
   done
 }
 
@@ -276,16 +276,16 @@ t_repeatnochange() {
       for i in 8 9; do nochange "c20261101T000000-x-$i" 0 "$CARDS/c20261101T000000-x-$i" brief || exit 1; wait; done ) || exit 1' > "$T/$CASE/block.out" 2>&1 \
     || fail "nochange() on card 7 and on main-red fix cards 8 and 9, all with no reply: $(cat "$T/$CASE/block.out")"
   for c in 8 9; do
-    jq -r --arg c "c20261101T000000-x-$c" 'select(.card == $c and .step == "blocked") | .reason' "$ST/cards.jsonl" | head -n 1 | grep -qF "\`tests/case$c.test.sh\` still fails on main." \
+    grep -qF "\`tests/case$c.test.sh\` still fails on main." <<<"$(jq -r --arg c "c20261101T000000-x-$c" 'select(.card == $c and .step == "blocked") | .reason' "$ST/cards.jsonl" | sed -n 1p)" \
       || fail "nochange() did not block main-red fix card $c for its cases on main: $(jq -c 'select(.step == "blocked")' "$ST/cards.jsonl") $(cat "$T/$CASE/block.out")"
   done
   for c in 1 3; do
-    jq -r --arg c "c20261101T000000-x-$c" 'select(.card == $c and .step == "blocked") | .reason' "$ST/cards.jsonl" | grep -qF "Its last reply: I changed nothing. Cause $c:" \
+    grep -qF "Its last reply: I changed nothing. Cause $c:" <<<"$(jq -r --arg c "c20261101T000000-x-$c" 'select(.card == $c and .step == "blocked") | .reason' "$ST/cards.jsonl")" \
       || fail "card $c was not blocked with its reply: $(jq -c 'select(.step == "blocked")' "$ST/cards.jsonl")"
   done
-  [ "$(rpfiled)" = 1 ] && jq -r .title "$STUB/filed" | grep -qF '(3 cards in 30 days)' && jq -r .body "$STUB/filed" | grep -qF -- '- c20261101T000000-x-7 (issue #7)' \
-    && jq -r .body "$STUB/filed" | grep -qF -- '- c20261101T000000-x-8 ' && jq -r .body "$STUB/filed" | grep -qF -- '- c20261101T000000-x-9 ' \
-    && ! jq -r .body "$STUB/filed" | grep -qE -- '- c20261101T000000-x-[1-6] ' \
+  [ "$(rpfiled)" = 1 ] && grep -qF '(3 cards in 30 days)' <<<"$(jq -r .title "$STUB/filed")" && grep -qF -- '- c20261101T000000-x-7 (issue #7)' <<<"$(jq -r .body "$STUB/filed")" \
+    && grep -qF -- '- c20261101T000000-x-8 ' <<<"$(jq -r .body "$STUB/filed")" && grep -qF -- '- c20261101T000000-x-9 ' <<<"$(jq -r .body "$STUB/filed")" \
+    && ! grep -qE -- '- c20261101T000000-x-[1-6] ' <<<"$(jq -r .body "$STUB/filed")" \
     || fail "three no-change blocks with no reply did not file one issue that names them alone, after six with a reply: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
 }
 # In t_repeatnochange a main-red block is the third, so it is the one that files. Bug it catches: a repeatfile() that
@@ -299,7 +299,7 @@ t_repeatnochangeplain() {
   for i in 7 8 9; do : > "$T/$CASE/cards/c20261101T000000-x-$i.out"; done
   engine_once 'for i in 7 8 9; do nochange "c20261101T000000-x-$i" "$i" "$CARDS/c20261101T000000-x-$i" brief || exit 1; wait; done' > "$T/$CASE/block.out" 2>&1 \
     || fail "nochange() on cards 7 to 9, all with no reply: $(cat "$T/$CASE/block.out")"
-  [ "$(rpfiled)" = 1 ] && jq -r .title "$STUB/filed" | grep -qF '(3 cards in 30 days)' && jq -r .body "$STUB/filed" | grep -qF -- '- c20261101T000000-x-9 (issue #9)' \
+  [ "$(rpfiled)" = 1 ] && grep -qF '(3 cards in 30 days)' <<<"$(jq -r .title "$STUB/filed")" && grep -qF -- '- c20261101T000000-x-9 (issue #9)' <<<"$(jq -r .body "$STUB/filed")" \
     || fail "three no-change blocks with no reply, none a main-red one, did not file one issue: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
 }
 
@@ -334,9 +334,9 @@ t_repeatclosed() {
   [ "$(rpfiled)" = 1 ] || fail "one block after the close filed again, counting the blocks before it: $(cat "$STUB/filed")"
   rpblocks c20261101T000000-x-5 "$r" c20261101T000000-x-6 "$r"
   [ "$(rpfiled)" = 2 ] || fail "three blocks after the close did not file a new issue: $(cat "$STUB/filed") $(cat "$T/$CASE/block.out")"
-  jq -rs '.[-1].body' "$STUB/filed" | grep -qF "#100101 was closed on ${at:0:10}, and this reason came back on 3 cards since." \
+  grep -qF "#100101 was closed on ${at:0:10}, and this reason came back on 3 cards since." <<<"$(jq -rs '.[-1].body' "$STUB/filed")" \
     || fail "the new issue does not name the closed one: $(jq -rs '.[-1].body' "$STUB/filed")"
-  ! jq -rs '.[-1].body' "$STUB/filed" | grep -q 'c20261101T000000-x-[123] ' || fail "the new issue names the cards from before the close: $(jq -rs '.[-1].body' "$STUB/filed")"
+  ! grep -q 'c20261101T000000-x-[123] ' <<<"$(jq -rs '.[-1].body' "$STUB/filed")" || fail "the new issue names the cards from before the close: $(jq -rs '.[-1].body' "$STUB/filed")"
 }
 
 # Of two closed issues of one signature, the newest closing counts, not the highest number. Bug it catches (self-heals
@@ -354,7 +354,7 @@ t_repeatclosedlast() {
   rpblocks c20261101T000000-x-4 "$r"
   [ "$(rpfiled)" = 0 ] || fail "with #100001 closed at $at and #100004 two hours before, one block after three of an hour ago filed, counting from #100004's close: $(cat "$STUB/filed")"
   rpblocks c20261101T000000-x-5 "$r" c20261101T000000-x-6 "$r"
-  [ "$(rpfiled)" = 1 ] && jq -rs '.[-1].body' "$STUB/filed" | grep -qF "#100001 was closed on ${at:0:10}, and this reason came back on 3 cards since." \
+  [ "$(rpfiled)" = 1 ] && grep -qF "#100001 was closed on ${at:0:10}, and this reason came back on 3 cards since." <<<"$(jq -rs '.[-1].body' "$STUB/filed")" \
     || fail "with #100001 closed at $at and #100004 two hours before, three blocks after the close did not file one issue that names #100001: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
 }
 
@@ -374,7 +374,7 @@ t_repeatnote() {
   n=$(rpnotes)
   [[ $n == "- "????-??-??T??:??:??Z" · card c20261101T000000-x-3 · Repeated block: $s (3 cards in 30 days): build: the process was gone (pid 4242) in ~/w/a.log · evidence: repeats.json in the state folder" ]] \
     || fail "three blocks in a host project did not write one note of the form, with \$HOME as ~ and no path as its evidence: $n $(cat "$T/$CASE/block.out")"
-  head -n 1 "$ST/foreman/plugin-bugs.md" | grep -qxF '# Plugin problems the Foreman noted (for the conveyor-belt repo)' || fail "the notes file has no header: $(cat "$ST/foreman/plugin-bugs.md")"
+  grep -qxF '# Plugin problems the Foreman noted (for the conveyor-belt repo)' <<<"$(head -n 1 "$ST/foreman/plugin-bugs.md")" || fail "the notes file has no header: $(cat "$ST/foreman/plugin-bugs.md")"
   # Three blocks after the note's time, with the note still there: without its check they reach the count again.
   rpage 3600 1800
   rpblocks c20261101T000000-x-4 "$r" c20261101T000000-x-5 "$r" c20261101T000000-x-6 "$r"

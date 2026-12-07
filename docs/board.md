@@ -592,7 +592,8 @@ panel, with no tab bar of the panel's own. Performance and Machine Tuning read t
 no reading. **Open Machine tuning** on Performance opens the **Machine Tuning** view. Each view of Tests shows its
 own part of the Tests panel: **File Explorer** shows the figures and the table of test files, **Commit Patterns** the
 [Commit patterns box](#tests-page) alone, **Test Map & Suite Speed** the Test map and the Suite speed box, and the
-view of the edits shows Test edits by cards, Removed by Optimize and Recent actions. The **Diff Scan** view shows the
+view of the edits shows Test edits by cards, Removed by Optimize and Recent actions. **Suite Reset** shows the
+[Suite reset](#suite-reset) view alone. The **Diff Scan** view shows the
 [Diff Scan](#diff-scan) panel. The address keeps the destination and its view, so a reload or a link opens the same view.
 
 On the right of the strip:
@@ -2826,6 +2827,56 @@ settings are saved:
   pack file. The preview of what the rules matched is under the switch, and the log of what they filed is at the end.
   Each log line shows its time, the chip "Filed" with the issue link or the chip "Stopped" with the measure By (the
   guard), the measure Rule and the file, with the rule and the file as code, then the reason. Each is in a box of its own (`conveyor/README.md`, Test actions).
+
+### Suite reset
+
+The **Suite Reset** view of Tests helps you move a large test suite to the Card Spine and the Release Tier. It does
+what the `tests reset` commands do ([Commands](commands.md)), and it uses the same plan file,
+`.conveyor/tests-reset.plan.json`. A plan that you make with `tests reset plan` opens here, and a plan that you save
+here is the one the commands read. The view changes nothing on main. The view has no replay step: run
+`conveyor.sh tests reset replay` from a shell before you apply. The view shows the result of the last replay.
+
+When you open the view, it asks the build machine for a new report. The report shows with the next update of the page.
+The Board also makes the report again when it is more than one hour old. The head of the view gives the number of test
+files and of whole-suite runs on record. Under it, three steps show where you are: **1. Report**, **2. Your plan** and
+**3. Apply**.
+
+Four tiles count the test files of each class: **Spine candidates** (with their total run time), **Release Tier**,
+**Never failed** and **No run on record**. A file with too few runs counts with no run on record, and the plan keeps
+it. Press a tile to see its files, 100 at a time, with **Show 100 more** and **Show all**. Press it again to close the
+list. Each file shows its run time, its runs and failures, the cards that changed it and the date of its last change.
+
+Under the tiles, the view shows the result of the replay of past bugs: "<n> of <m> past bugs would be missed by this
+plan". The count follows the switches: when you move the test file of a missed bug to Keep, the count goes down. Under
+the line, each missed bug shows its commit and subject, and its test files, each with the same switch. A bug that a
+switch makes missed shows the chip "Missed". A bug in the list stays in the list when you keep it with a switch, with
+the chip "Kept now". After a new replay, the list shows only the bugs of the new replay. When no replay was run, the view shows "No replay yet" and the command `conveyor.sh tests reset replay`.
+
+Each file has a switch with three parts: **Spine**, **Keep** and **Remove**. Without a plan file, a Spine candidate
+starts on Spine, a Release-Tier file on Keep and a file that never failed on Remove. A file that another kept test
+file loads cannot go to Remove: its **Remove** is not active, and the row names the kept files that load it. When you
+move a file that loads it to Remove, its Remove becomes active again. Under the list, the plan's totals show the
+Spine's files and run time, the files you keep and the files you remove, with their share of all the test files.
+
+**Save plan** writes the plan file in main's checkout on the build machine. The build machine refuses a plan that
+removes a file a kept test file loads, that removes a file the pack names in `test.cardSpine`, `pipelineFiles` or
+`test.control`, or that names a file twice. Only an admin can save the plan.
+
+**Review and apply** shows what the apply does: the tag `archive/pre-test-reset` on main's head, then a new branch
+`tests-reset` with the files to remove taken out and the Spine set. While the switches differ from the saved plan
+file, **Review and apply** is not active and the view says "Save the plan first". The apply reads the plan file as it
+is committed on main, so while the saved plan differs from the committed plan, **Review and apply** is not active and
+the view says "Commit the plan file". After you commit it, open the view again to get a new report. A second press,
+**Click again to make the branch**, starts `tests reset apply`. **Back** closes the review and does nothing. Only an admin can apply the plan. After the apply, the
+view shows the chip "Branch made", the branch, the number of files removed and the command that lands the branch.
+It also lists each line of the branch that still names a removed file, so that you can correct it on the branch. When
+the build machine refuses the apply, the view shows the reason. For example, the apply needs a replay of past bugs
+against this plan (`tests reset replay`) and refuses a plan that removes most of the test files. The apply also
+refuses when the plan committed on main is not the plan that the review shows, for example after a commit that
+changes or reverts the plan file. Then open the view again to get a new report.
+
+When fewer than 3 whole-suite runs are on record, the view shows the reason, "Not enough runs on record to judge the
+test files", and no tiles and no plan. Run the whole suite, or wait for the next release.
 
 ### Diff Scan
 

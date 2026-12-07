@@ -656,6 +656,29 @@ Use this setup for a new project, and for a project that moves from a large test
    it on only when you also want `serve` to run the whole test on main (`test.main`) by itself. While the rule is
    on, `test.mainAt` sets the time of day of its daily run. Without `test.mainAt`, it can run once an hour.
 
+##### A project with an existing test suite
+
+Use the `tests reset` commands ([Commands](commands.md)) to move a large suite to the two tiers:
+
+1. `conveyor.sh tests reset report` shows each test file with its run time, its failures and a class. It changes
+   nothing.
+2. `conveyor.sh tests reset plan` writes `.conveyor/tests-reset.plan.json` with the lists `spine`, `keep`, `remove`
+   and `undecided`. Change the lists if necessary.
+3. `conveyor.sh tests reset replay` runs the test files of past fix commits against the plan and shows the bugs that
+   the plan misses. Move the test file of each such bug to `keep`. After you change the plan, run `tests reset
+   replay` again: `apply` refuses a plan that changed after the replay.
+4. Commit the plan file on main. This is your approval.
+5. `conveyor.sh tests reset apply` tags main's head `archive/pre-test-reset` and makes the branch `tests-reset`:
+   the `remove` files are gone, and the Spine is set from `spine`. When the pack already sets a Spine, `apply` keeps
+   that Spine. Correct each line that it prints, then land the
+   branch with `conveyor.sh land-branch tests-reset`.
+6. Set the control rules as the last line of `apply` says: Skip the Test step off and `rules.nightly` off.
+
+The Board's Tests page has the report, plan and apply steps in its **Suite Reset** view
+([Suite reset](board.md#suite-reset)). The view has no replay step: run `conveyor.sh tests reset replay` from a shell
+before you apply. The view then shows the past bugs that the plan would miss. The view and the commands use the same
+plan file.
+
 #### Setup's Spine question
 
 When the pack sets no Spine and the project has a test file, setup asks "Run a short list of core tests on each card

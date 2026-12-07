@@ -52,7 +52,7 @@ t_parentunsplit() {
 t_parentarchived() {
   setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.body = "Owner ruling: keep X"'))"
   slice_parentbrief 5
-  fx_in 'mkdir -p "$ARCHIVE" && jq -cR "fromjson? | objects | select($ENDSEL)" "$ST/cards.jsonl" > "$ENDED" && : > "$ST/cards.jsonl" && ! stdb ask issue retried 5 -- issue cards 5 | grep -qF "\"step\":\"split\""'
+  fx_in 'mkdir -p "$ARCHIVE" && jq -cR "fromjson? | objects | select($ENDSEL)" "$ST/cards.jsonl" > "$ENDED" && : > "$ST/cards.jsonl" && ! grep -qF "\"step\":\"split\"" <<<"$(stdb ask issue retried 5 -- issue cards 5)"'
   [ "$RC" = 0 ] && grep -qF '"step":"split"' "$ST/archive/ended.jsonl" || fail "the split line of #5 was not moved from the live records to the ended list: $(cat "$T/$CASE/run.out")"
   brief_parentbrief slice.5.json
   local b; b=$(<"$T/$CASE/slice.5.json.brief")

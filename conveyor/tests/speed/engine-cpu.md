@@ -108,4 +108,5 @@ to 2.
 
 - New: `t_seatread` (control.test.sh) counts the seats worked out, the host's reports read and the start checks in one
   card's run whose build sets the reviewer: 3, 3 and 4 with this change, 19, 12 and 12 on main (5 turns); it requires
-  at most 5 each, and the review to run on the reviewer the build set.
+  at most 5 each, and the review to run on the reviewer the build set. `t_controlmodel` now holds this check, in a
+  run with a fix as well: 3 host reports and 7 start checks, 66 and 20 with nothing kept; it requires at most 10 each.

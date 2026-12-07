@@ -25,7 +25,7 @@ t_privacy() {
   # loop: only a card run blocks with its last review's findings in the comment that the privacy check holds
   loop run >/dev/null 2>&1
   [ ! -e "$STUB/comments" ] && [ ! -e "$STUB/filed" ] || fail "a public repo's issue got the home path: $(cat "$STUB/comments" "$STUB/filed" 2>&1)"
-  st 'select(.step == "blocked") | .reason' | grep -q '^review 2: .*not posted on the issue: conveyor: privacy: nothing posted; the text is kept at <state>/privacy/[^:]*: line [0-9]*: home path' \
+  grep -q '^review 2: .*not posted on the issue: conveyor: privacy: nothing posted; the text is kept at <state>/privacy/[^:]*: line [0-9]*: home path' <<<"$(st 'select(.step == "blocked") | .reason')" \
     || fail "the blocked reason does not say the privacy check held the comment: $(st 'select(.step == "blocked") | .reason')"
   [ "$(ls "$S/privacy" | wc -l)" = 1 ] && grep -q "reads $H/user/notes.txt" "$S/privacy"/* && grep -q '<state>/kept/' "$S/privacy"/* \
     && ! grep -q "$T" "$S/privacy"/* || fail "the held comment is not kept locally, or names an absolute path: $(ls "$S/privacy"; cat "$S/privacy"/*)"

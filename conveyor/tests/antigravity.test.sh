@@ -116,7 +116,7 @@ EOF
   grep -qF "write_to_file	{\"decision\":\"deny\",\"reason\":\"BLOCKED: adding a new dependency ('leftpad' in NEW file $wt/package.json) requires the owner's explicit approval first." <<<"$g" \
     || fail "the call write_to_file {TargetFile: package.json, a new dependency} was not refused with the guard's message: $g"
   # The hooks file is never part of the change: git's exclude file names it.
-  ! git -C "$R" show --stat --format= main | grep -q '\.agents' || fail "the change carries the agy hooks file: $(git -C "$R" show --stat --format= main)"
+  ! grep -q '\.agents' <<<"$(git -C "$R" show --stat --format= main)" || fail "the change carries the agy hooks file: $(git -C "$R" show --stat --format= main)"
   # The answer: the response of agy's result, read as a session's last reply is (a question to the owner, a block).
   fx_in 'lastreply "$STUB/agy-out" whole'
   [ "$(cat "$T/$CASE/run.out")" = $'Added the line.\n\n## Done when\nD1 met: a.txt:2 holds the line' ] || fail "the answer of agy's output was not read: $(cat "$T/$CASE/run.out")"
@@ -143,7 +143,7 @@ t_agytimeout() {
   [ $((SECONDS - start)) -lt "$lim" ] || fail "the agy session that never answers was not ended at its 3s time limit (it took $((SECONDS - start)) s; limit $lim s: 25 s times the load factor $CASE_LOAD)"
   grep -qx -- '--print-timeout' "$STUB/agy-args" && grep -qx 3s "$STUB/agy-args" || fail "agy was not given the step's time limit: $(cat "$STUB/agy-args")"
   ! grep -qx -- '--effort' "$STUB/agy-args" || fail "control model antigravity gem-1 (no effort): agy was given an --effort: $(cat "$STUB/agy-args")"
-  st 'select(.issue == 8 and .step == "blocked") | .reason' | grep -q '^build: agy ended at the step time limit, buildTimeout (3s), with no answer (exit 124, the 3s timeout)' \
+  grep -q '^build: agy ended at the step time limit, buildTimeout (3s), with no answer (exit 124, the 3s timeout)' <<<"$(st 'select(.issue == 8 and .step == "blocked") | .reason')" \
     || fail "the agy session that never answered (stuck 1s, buildTimeout 3s) is not blocked at its time limit with a reason that names agy: $(st 'select(.issue == 8 and .step == "blocked") | .reason') $(cat "$T/$CASE/run.out")"
 }
 

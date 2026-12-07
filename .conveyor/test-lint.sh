@@ -41,6 +41,12 @@
 # --kill-after=<n> or the like, with a literal number (quoted or not), and no `# fixed limit: <why>` comment, read as
 # `# loop:` is, is on that line or on the line above: on a busy machine a fixed limit fails a case whose code is
 # right. `timeout "$(loadlimit <n>)"` scales it with the run's load factor. A comment line is not read.
+# It also exits 1, naming each line, when a line of any file above, or of a *.sh under a tests or __tests__ folder
+# (by default; every file named), read as the sleep check reads it, pipes
+# (| or |&) into a reader that ends early: grep with -q, --quiet or --silent, head -1 or head -n 1, sed q, sed <n>q or
+# sed -n '<n>{p;q}', or awk with exit, and no `# pipe: <why>` comment, read as `# loop:` is, is on that line or on the
+# line above. The runner sets pipefail: when the reader ends first, the writer ends by SIGPIPE and the line fails by
+# chance.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 if [ $# = 0 ]; then
@@ -51,8 +57,13 @@ if [ $# = 0 ]; then
   mapfile -t more < <(git ls-files -co --exclude-standard '.conveyor/*.test.sh' '.claude/hooks/__tests__/*.sh' 'hooks/*.test.sh' \
     | while read -r f; do [ ! -f "$f" ] || echo "$f"; done)
   files+=("${more[@]}")
+  # The helpers under a tests folder that the two lists miss, read by the pipe check alone: they run under the
+  # runner's pipefail too.
+  declare -A seen; for f in "${files[@]}"; do seen[$f]=1; done
+  mapfile -t extra < <(git ls-files -co --exclude-standard '*/tests/*.sh' '*/__tests__/*.sh' \
+    | while read -r f; do [ ! -f "$f" ] || [ -n "${seen[$f]-}" ] || echo "$f"; done)
   named=0
-else files=("$@"); more=(); named=1; fi
+else files=("$@"); more=(); extra=(); named=1; fi
 [ ${#files[@]} != 0 ] || exit 0
 # The lines the change added or changed, <file>:<line> one a line, for the loop and stub checks: of each hunk of the diff from
 # the merge base with main to the worktree, +<start>[,<count>] (count 1 when left out); of a file git does not track,
@@ -63,10 +74,17 @@ if base=$(git merge-base HEAD main 2>/dev/null); then
       /^@@ / { split($3, a, ","); n = (2 in a) ? a[2] : 1; for (i = 0; i < n; i++) print f ":" substr(a[1], 2) + i }'
     git ls-files -o --exclude-standard -- "${files[@]}" | sed 's/$/:all/'; } 2>/dev/null)
 fi
+# After the diff: the loop and stub checks do not read the helpers of extra, and the sleep check skips them (more).
+files+=("${extra[@]}"); more+=("${extra[@]}")
 # The keys go to awk by a file, not as an argument: one argument holds at most 128 KiB on Linux, and a big diff has more.
 bad=$(awk -v kf=<(printf '%s\n' "$chg") -v mf=<(printf '%s\n' "${more[@]}") -v named="$named" '
   BEGIN { while ((getline x < kf) > 0) if (x != "") keep[x] = 1; close(kf)
-    while ((getline x < mf) > 0) if (x != "") nosleep[x] = 1; close(mf) }
+    while ((getline x < mf) > 0) if (x != "") nosleep[x] = 1; close(mf)
+    # A pipe (| or |&, not ||) into a reader that ends early: grep with -q (in a group of flags too), --quiet or
+    # --silent; head -1, head -n 1; sed q, sed <n>q, sed -n <n>{p;q}; awk with exit in the rest of its stage.
+    early = "(^|[^|])[|]&?[ \t]*(grep([ \t]+-[^ \t]+)*[ \t]+(-[A-Za-z]*q[A-Za-z]*|--quiet|--silent)([ \t]|$)" \
+      "|head[ \t]+(-1|-n[ \t]*1)([^0-9]|$)|sed[ \t]+(-n[ \t]+)?[\"\047]?[0-9]*q[\"\047]?([ \t;&|)]|$)" \
+      "|sed[ \t]+-n[ \t]+[\"\047]?[0-9]*[{][ \t]*p[ \t]*;[ \t]*q[ \t]*;?[ \t]*[}]|awk[ \t][^|]*[^A-Za-z0-9_]exit([^A-Za-z0-9_]|$))" }
   function code(l) { return l !~ /^[ \t]*(#|$)/ }
   # stubname(w): whether the word w (its quotes dropped) names a file claude, codex, opencode or gh.
   function stubname(w) { gsub(/["\047]/, "", w); sub(/.*\//, "", w); return w ~ /^(claude|codex|opencode|gh)$/ }
@@ -122,6 +140,11 @@ bad=$(awk -v kf=<(printf '%s\n' "$chg") -v mf=<(printf '%s\n' "${more[@]}") -v n
     if (t ~ /[ \t]-[A-Za-z]+[ \t]/) return 1
     # One over variables alone checks only when the loop sets one from a command.
     return body ~ /=["]?([$][(]|`)/ || body ~ /(^|[^A-Za-z0-9_])read[ \t]/
+  }
+  # pipecode(l, c): the line l without the comment that ends it (the last of its comments c, as reason gives them).
+  function pipecode(l, c) {
+    sub(/.*\001/, "", c)
+    return (c != "" && substr(l, length(l) - length(c) + 1) == c) ? substr(l, 1, length(l) - length(c)) : l
   }
   # says(c, t): whether one of the comments c (as reason gives them) is "# <t>: <why>".
   function says(c, t) { return c ~ ("(^|\001)#[ \t]*" t ":[ \t]*[^ \t\001]") }
@@ -202,6 +225,11 @@ bad=$(awk -v kf=<(printf '%s\n' "$chg") -v mf=<(printf '%s\n' "${more[@]}") -v n
             && line[i] ~ ("(^|[^A-Za-z0-9_.-]|\\\\n)timeout[ \t]+((-[ks][^ \t]+|(-k|-s|--kill-after|--signal)([ \t]+|=)[^ \t]+)[ \t]+" \
               "|--(preserve-status|foreground|verbose)[ \t]+|-v[ \t]+)*[\"\047]?[.]?[0-9]"))
           printf "limit\t%s:%d: %s\n", name, i, line[i]
+    # A pipe into a reader that ends early, on any code line of any file read, with no "# pipe: <why>" on it or on the
+    # line above.
+    for (i = 1; i <= n; i++)
+      if (code(line[i]) && !says(cm[i], "pipe") && !(i > 1 && says(cm[i - 1], "pipe")) && pipecode(line[i], cm[i]) ~ early)
+        printf "pipe\t%s:%d: %s\n", name, i, line[i]
     # The sleep check reads every line of a file, so not those of the loop and stub checks alone (more, above).
     for (i = 1; i <= n && !(name in nosleep); i++) {
       l = line[i]
@@ -225,7 +253,8 @@ bad=$(awk -v kf=<(printf '%s\n' "$chg") -v mf=<(printf '%s\n' "${more[@]}") -v n
   END { flush() }' "${files[@]}") || { echo "test lint: the files could not be read"; exit 1; }
 [ -z "$bad" ] && exit 0
 loops=$(grep $'^loop\t' <<<"$bad" | cut -f2-); stubs=$(grep $'^stub\t' <<<"$bad" | cut -f2-); limits=$(grep $'^limit\t' <<<"$bad" | cut -f2-)
-bad=$(grep -v -e $'^loop\t' -e $'^stub\t' -e $'^limit\t' <<<"$bad")
+pipes=$(grep $'^pipe\t' <<<"$bad" | cut -f2-)
+bad=$(grep -v -e $'^loop\t' -e $'^stub\t' -e $'^limit\t' -e $'^pipe\t' <<<"$bad")
 if [ -n "$bad" ]; then
   echo "test lint failed: a sleep with a check after it. Wait for the condition (wait_until, conveyor/tests/wait.sh), or say"
   echo "why time must pass in a \"# sleep: <why>\" comment on the same line:"
@@ -248,5 +277,12 @@ if [ -n "$limits" ]; then
   echo "\$(loadlimit <n>) (conveyor/tests/lib.sh, .conveyor/tests/loadlimit-helper.sh), which scales <n> with the run's load factor,"
   echo "or say why the case checks that exact number in a \"# fixed limit: <why>\" comment on the line or on the line above:"
   echo "$limits"
+fi
+if [ -n "$pipes" ]; then
+  echo "test lint failed: a pipe into a reader that ends early (grep -q, head -1, sed q, awk exit). Under pipefail the"
+  echo "writer can end by SIGPIPE and fail the line by chance. Read the value first (v=\$(...); grep -q x <<<\"\$v\"), read"
+  echo "the file (grep -q x file), or use a reader that reads to the end (grep -c, sed -n 1p); or, where the writer"
+  echo "cannot write more than one pipe buffer, say so in a \"# pipe: <why>\" comment on the line or on the line above:"
+  echo "$pipes"
 fi
 exit 1

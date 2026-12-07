@@ -131,7 +131,7 @@ t_emptyfarrun() {
   tune '.worktree.setup = "exit 3"'
   out=$(loop run 1 2>&1) || fail "the run exited non-zero: $out"
   [ "$(st 'select(.step == "picked" or .step == "worktree") | .issue' | paste -sd' ' -)" = '1001 1001' ] \
-    && st 'select(.step == "blocked") | .reason' | grep -q '^worktree: the engine could not link the dependencies of the main checkout: worktree.setup (exit 3) failed' \
+    && grep -q '^worktree: the engine could not link the dependencies of the main checkout: worktree.setup (exit 3) failed' <<<"$(st 'select(.step == "blocked") | .reason')" \
     || fail "the loop did not record #1001, past the first 1,000 open issues, or did not stop at the worktree setup: $out $(st tojson)"
 }
 
@@ -314,7 +314,7 @@ t_pickjson() {
     || fail "the issue skipped is not named with the step in the log: $err"
   # Catches a commit that skips #5x with the line above but still checks it against its plan (planissue()), so #5x
   # counts as one of the 3 plan failures: planfail() names each failure in the log.
-  ! grep -F '#5x' <<<"$err" | grep -qF "since the pick's plan" || fail "#5x was counted as one of the plan's failures: $err"
+  ! grep -qF "since the pick's plan" <<<"$(grep -F '#5x' <<<"$err")" || fail "#5x was counted as one of the plan's failures: $err"
 }
 
 # Bug: the snapshot's pick order ran jq on every line of the card records (32 s of a minute's build, #398). Given the

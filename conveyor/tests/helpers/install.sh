@@ -7,11 +7,14 @@
 # cap of 1 to 8 only, $B is this code. The installs go under $XDG_DATA_HOME, in $V. Made once per run (codemake,
 # lib.sh template) and copied: made afresh, with its copy of the engine, it cost each case about 0.35 s; copied, 0.03 s.
 coderepo() {
-  # CLAUDE_CONFIG_DIR: the case's own, as an install writes auto-update in Claude Code's settings (autoupdate(), lib/lean.sh).
-  export XDG_DATA_HOME=$T/$CASE/data CLAUDE_CONFIG_DIR=$T/$CASE/claude; V=$T/$CASE/data/conveyor/versions; D=$T/$CASE/code
-  template code codemake && mkdir -p "$T/$CASE" && cp -a "$FIXTURE.code/code" "$D" && cp -a "$FIXTURE.code/code.git" "$D.git" \
+  codeenv; template code codemake && mkdir -p "$T/$CASE" && cp -a "$FIXTURE.code/code" "$D" && cp -a "$FIXTURE.code/code.git" "$D.git" \
     && git -C "$D" remote set-url origin "$D.git" && A=$(git -C "$D" rev-parse HEAD~1) && B=$(git -C "$D" rev-parse HEAD) \
     || fail "the code repo was not made"
+}
+# The names coderepo sets for the case's folder, also for a case whose code repo comes copied in a template (doctordone).
+codeenv() {
+  # CLAUDE_CONFIG_DIR: the case's own, as an install writes auto-update in Claude Code's settings (autoupdate(), lib/lean.sh).
+  export XDG_DATA_HOME=$T/$CASE/data CLAUDE_CONFIG_DIR=$T/$CASE/claude; V=$T/$CASE/data/conveyor/versions; D=$T/$CASE/code
 }
 # capbound <control.sh> <n>: the record check in <control.sh> takes a cap of 1 to <n>, in place of 1 to 100. Only the
 # cap's bound changes: other fields have the same bound (mutmin, whose default is 70), and one cut below its value makes

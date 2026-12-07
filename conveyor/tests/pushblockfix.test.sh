@@ -388,7 +388,7 @@ t_pushrednochangefails() {
   [ "$(cat "$STUB/hookin" 2>&1)" = "$sha $sha refs/heads/conveyor/landing $land"$'\n'"$sha $sha refs/heads/conveyor/landing ${sha//?/0}" ] \
     && [ "$(cat "$STUB/hookat" 2>&1)" = "$wt"$'\n'"$sha"$'\n'"origin ../../pushed.git"$'\n'live$'\n'"$wt"$'\n'"$sha"$'\n'"origin ../../second.git"$'\n'live ] \
     && [ ! -e "$T/$CASE/cards/cfix.live" ] \
-    && [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason' | head -n 1) == *"The push check typecheck-web still fails on main at ${sha:0:12} (exit 1), failing \`tests/b_test.py::test_two\`, \`tests/d_test.py::test_four\`."* ]] \
+    && [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason' | sed -n 1p) == *"The push check typecheck-web still fails on main at ${sha:0:12} (exit 1), failing \`tests/b_test.py::test_two\`, \`tests/d_test.py::test_four\`."* ]] \
     && [ -z "$(st 'select(.card == "cfix" and (.step | IN("closed", "review")))')" ] \
     && [ "$(jq -r '.reds[0] | "\(.card) \(.push.check)"' "$ST/mainred.json")" = "cfix typecheck-web" ] \
     || fail "nochange on cfix (no change, ALREADY-DONE; the hook fails 2 of 4 tests on main at $sha for the second push URL, given $(cat "$STUB/hookin" 2>&1), run as $(cat "$STUB/hookat" 2>&1), live record left: $(ls "$T/$CASE/cards/cfix.live" 2>&1)) did not run the hook as git does, did not block it naming the 2 tests, went to review, or the entry lost the block: $out: $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,) $(cat "$ST/mainred.json")"
@@ -410,7 +410,7 @@ t_pushrednochangelimit() {
   local out sha land track
   pushnochangeset; echo 1.2 > "$STUB/hook-sleep"; tune '.tunables.pushTimeout = 2'
   out=$(eng 'nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
-  [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason' | head -n 1) == *"The push check typecheck-web ran past its time limit of "*"s on main at ${sha:0:12}"* ]] \
+  [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason' | sed -n 1p) == *"The push check typecheck-web ran past its time limit of "*"s on main at ${sha:0:12}"* ]] \
     && [ "$(grep -c '^origin ' "$STUB/hookat" 2>&1)" = 2 ] && [ -z "$(st 'select(.card == "cfix" and .step == "closed")')" ] \
     || fail "nochange on cfix (pushTimeout 2; the hook takes 1.2 s for each of 2 push URLs) was not blocked as past its time limit after both runs began: $out: $(cat "$STUB/hookat" 2>&1) $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
 }
@@ -423,7 +423,7 @@ t_pushrednochangerefused() {
   o=$(git -C "$R" commit-tree 'HEAD^{tree}' -m other) && git -C "$R" push -q --no-verify "$T/$CASE/second.git" "$o:refs/heads/conveyor/landing" \
     || fail "the second push URL's LANDING could not be made"
   out=$(eng 'nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
-  [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason' | head -n 1) == *"The push check typecheck-web did not show it passes on main at ${sha:0:12}: the dry run of the push failed with no pre-push hook failing"* ]] \
+  [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason' | sed -n 1p) == *"The push check typecheck-web did not show it passes on main at ${sha:0:12}: the dry run of the push failed with no pre-push hook failing"* ]] \
     && [ -z "$(st 'select(.card == "cfix" and .step == "closed")')" ] \
     || fail "nochange on cfix (the hook passes; the second push URL refuses the push) was not blocked saying the dry run failed with no hook failing: $out: $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
 }

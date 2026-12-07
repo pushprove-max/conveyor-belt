@@ -11,6 +11,7 @@ below changes, or from the repository's root: python3 -S -m unittest conveyor/py
 # unit: conveyor/pylib/snapshot/testproxy.py
 # unit: conveyor/pylib/snapshot/testmap.py
 # unit: conveyor/pylib/snapshot/testkeys.py
+# unit: conveyor/pylib/snapshot/testsreset.py
 import calendar
 import contextlib
 import importlib
@@ -20,6 +21,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -410,6 +412,44 @@ class Spine(unittest.TestCase):
                                         "total": 120, "runs": True}))
         over = tests.spine(["a.test.sh", "b.test.sh"], [{"files": {"a.test.sh": {"sec": 60.0006}, "b.test.sh": {"sec": 59.9998}}}], None)
         self.assertGreater(over["total"], 120, over)
+
+
+class Reset(unittest.TestCase):
+    """tests.reset (testsreset.py), the Board's Suite reset view, through a real build. The engine's run of `tests reset
+    report --board` is replaced by one that writes the file as the engine would (testsreset.build): the engine's own
+    case t_testsresetboard (conveyor/tests/testsreset.test.sh) tests what it writes."""
+
+    def build(self, main, st, d, then):
+        runs = []
+
+        def engine(f):
+            runs.append(f.st)
+            write(os.path.join(st, "testsreset.json"), json.dumps(then))
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(procs, "ncpu", lambda: 16), mock.patch.object(tests.testsreset, "build", engine), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = assemble.run(st, snapfix.snapargs(main, d, LIMITS))
+        self.assertEqual(rc, 0, err.getvalue()[-2000:])
+        return jqv.loads(out.getvalue())["tests"], runs
+
+    def test_reset_read_fresh_built_again_after_an_hour_none_unopened(self):
+        """Bug caught: the Tests part has no reset for the Board's view, runs the engine on every build (the report
+        takes seconds, and the build runs every few seconds) or on a project whose view was never opened, keeps a
+        report over an hour old, or keeps the reset in the kept part, so a later build shows an old one."""
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, False)
+            def iso(t):
+                return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+            new = {"at": iso(NOW), "whole": 4, "need": 3, "rows": [], "plan": None}
+            t, runs = self.build(main, st, d, new)
+            self.assertEqual((t.get("reset"), runs), (None, []), "no file: the view was never opened")
+            fresh = dict(new, at=iso(NOW - 3500), whole=5)
+            write(os.path.join(st, "testsreset.json"), json.dumps(fresh))
+            t, runs = self.build(main, st, d, new)
+            self.assertEqual((t.get("reset"), runs), (fresh, []), "a report under an hour old is read as it is")
+            write(os.path.join(st, "testsreset.json"), json.dumps(dict(fresh, at=iso(NOW - 3700))))
+            t, runs = self.build(main, st, d, new)
+            self.assertEqual((t.get("reset"), runs), (new, [st]), "a report over an hour old is built again, then read")
 
 
 if __name__ == "__main__":
