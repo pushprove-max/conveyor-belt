@@ -183,7 +183,7 @@ tcput() { local rec id drop; rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/nu
     else [.[] | objects | select((.card | type) == "string")] | group_by(.card)
       | map(select(any(.[]; '"$TADONE"') and (any(.[]; .step == "bugproof" and (.speed.fix? | IN("deleted", "merged"))) | not)) | {key: .[0].card, value: true}) | from_entries end' 2>/dev/null) || drop='{}'
   # The record goes to jq on its input, and the body as a file: Linux refuses an argument over 128 KiB.
-  jq -c --arg f "$1" --arg t "${2:0:200}" --rawfile b <(printf '%s' "$3") --arg at "$(clock)" --arg id "$id" --arg held "${4:-}" --arg label "${5:-}" --arg labels "${6:-}" --arg parent "${7:-}" --argjson drop "$drop" \
+  jq -c --arg f "$1" --arg t "${2:0:200}" --rawfile b <(printf '%s' "$3") --arg at "$(clock)" --arg id "$id" --arg held "${4:-}" --arg label "${5:-}" --arg labels "${6:-}" --arg parent "${7:-}" --slurpfile drop <(printf '%s' "$drop") \
     --arg area "$(filearea "" "${1:-$3}" 2>/dev/null)" --arg ap "${AREA:-}" --arg ty "${TYPE:-}" --argjson pr "${PRIOS:-[]}" \
     "$DEPS"'. + [{file: (if $f == "" then null else $f end), title: $t, body: $b, time: $at, id: $id, card: null}
       + (if $held == "held" then {held: true} else {} end) + (if $label == "" then {} else {label: $label} end)
@@ -191,7 +191,7 @@ tcput() { local rec id drop; rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/nu
          else {labels: (($l // [$ty, $pr[-1]]) + [$area])} end)
       + (if $parent == "" then {} else {parent: ($parent | tonumber)} end)]
     | ([to_entries[] | select(.value.card != null) | .key] | .[:-200]) as $old | ([.[] | select(.body // "" | type == "string") | carddeps[]] | INDEX(.)) as $need
-    | {cards: [to_entries[] | select((.key | IN($old[])) and $drop[.value.card] == true and ((.value.label | strings) // "" | test("^Split part of #[1-9][0-9]*$") | not) and (any(.value.id, .value.card, (.value.was // [])[] | strings; $need[.] != null) | not) | not) | .value]}' <<<"$rec" > "$TACARDS.new" \
+    | {cards: [to_entries[] | select((.key | IN($old[])) and $drop[0][.value.card] == true and ((.value.label | strings) // "" | test("^Split part of #[1-9][0-9]*$") | not) and (any(.value.id, .value.card, (.value.was // [])[] | strings; $need[.] != null) | not) | not) | .value]}' <<<"$rec" > "$TACARDS.new" \
     && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; echo "conveyor: the record of the Tests page's cards could not be written; no card started" >&2; return 1; }
   echo "$id"
 }
