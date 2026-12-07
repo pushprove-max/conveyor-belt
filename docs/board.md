@@ -3165,7 +3165,12 @@ With no entry, the tab says what the list is for.
   to check N entries (about $X)". The cost is that of the last check for each entry it read, or $0.02 for each entry
   when no check ran yet. Click again to start the check. While a check runs, the button is **Stop check**: click it,
   then click it again. It stops only the check that the tab shows: when another check started since, it stops nothing
-  and the note says why. A stopped check drops nothing and marks nothing. When the tab shows more than one project, the
+  and the note says why. A stopped check drops nothing and marks nothing. A model call of the check that fails is
+  tried one more time, 20 seconds later, while the other calls go on. It is not tried again when its output says a
+  usage limit or a refused login. When a call fails for good, the check is **Failed**, and its reason gives the call's
+  own words, with what looks like a credential left out. That call's prompt, output and error output are kept, readable
+  by the build machine's user alone, in `healscheck-failed/` (`ask`, `out` and `err`) beside `healscheck.json` in the
+  state folder, until a later check fails. When they cannot be kept, the reason says so. When the tab shows more than one project, the
   button is off, as **Audit self-heal patterns** is. When the build machine refuses, the note above the rows says why.
   After a check, the line "last check <date> <time>, N fixed of M" shows under the button.
   **Fix comments with Haiku** fixes the open `cleanup` entries about a comment, a file header or doc text, with no

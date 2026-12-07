@@ -17,10 +17,12 @@
 # Its record, HEALSCHECK: {id, repo, sha (main's commit), started, ended, state: running | done | stopped | failed, pid
 # and pidStarted (p_started(), lib/portable.sh: a pid used again by another process is not the runner) while it runs, reason (failed: why), steps: [{name: haiku | sonnet | files, done, of}], usd, counts: {fixedDropped,
 # fixedUnchanged, open, unsure}, models: {haiku: {entries, usd, open}, sonnet: {entries, usd, open}}} (open, the
-# entries each model marked open, once done), written at the start, after
-# each group and at the end; a new check replaces it. Each call's usage is priced at list price (stepsusd(),
+# entries each model marked open, once done), failedAt (a check failed by a call: HEALSCHECKFAILED, which then holds that
+# call's ask, out and err; a later failed check writes over it, a check that passes leaves it; none when they could
+# not be copied, and the reason says so), written at the start,
+# after each group and at the end; a new check replaces it. Each call's usage is priced at list price (stepsusd(),
 # lib/records.sh); a usd is null while one of its calls has no price.
-HEALSCHECKGROUP=10 HEALSCHECKAT=4 HEALSCHECKLIMIT=1800 HEALSCHECKHAIKU=claude-haiku-5-5 HEALSCHECKSONNET=claude-sonnet-5-5
+HEALSCHECKGROUP=10 HEALSCHECKAT=4 HEALSCHECKLIMIT=1800 HEALSCHECKAGAIN=20 HEALSCHECKHAIKU=claude-haiku-5-5 HEALSCHECKSONNET=claude-sonnet-5-5
 # jq, with $e the entries a call was asked about, on the lines of its answer: {id, v: OPEN | FIXED | UNSURE, why} for
 # each entry of $e that one line `<id> OPEN|FIXED|UNSURE: <sentence>` answers; an entry with no line, two, or one whose
 # sentence has no word (none, or only marks such as a bold verdict's closing `**`: no evidence) has none. Every line
@@ -122,8 +124,8 @@ healscheckset() { local r; r=$(jq -c "$@" <<<"$HCREC") && taput "$HEALSCHECK" "$
 # The check, in the background (healscheckstart()), in folder <w>: its steps, its marks and its record's end. A TERM
 # (healscheckstop()) before the marks stops it: its calls end and it marks nothing.
 healscheckrun() { # <w> <the record>
-  local w=$1 rc=0 s me
-  HCSTOP='' HCWHY='' HCREC=$2
+  local w=$1 rc=0 s me kept
+  HCSTOP='' HCWHY='' HCFAILED='' HCREC=$2
   trap 'HCSTOP=1' TERM
   me=$BASHPID # the runner: a $( ) is a subshell with a BASHPID of its own
   healscheckset --argjson p "$me" --arg s "$(p_started "$me")" '.pid = $p | .pidStarted = $s' || { rm -rf "$w"; return 1; }
@@ -138,15 +140,24 @@ healscheckrun() { # <w> <the record>
   trap '' TERM # from here the marks are made whole
   [ $rc != 0 ] || healscheckmark "$w" || rc=1
   case $rc in 0) s='done' ;; 2) s=stopped ;; *) s=failed ;; esac
-  healscheckset --arg s "$s" --arg t "$(clock)" --arg why "$HCWHY" '.state = $s | .ended = $t | del(.pid, .pidStarted)
-    | if $s == "failed" then .reason = (if $why == "" then "the check could not be finished" else $why[0:600] end) else . end'
+  # A failed call's files that could not be kept (a full disk): no part of them is left, and the reason says so.
+  kept=''
+  if [ "$s" = failed ] && [ -n "$HCFAILED" ]; then
+    healscheckkept "$HCFAILED" || { rm -rf "${HEALSCHECKFAILED:?}"; HCFAILED='' kept="; its output could not be kept in $HEALSCHECKFAILED"; }
+  else HCFAILED=''; fi
+  healscheckset --arg s "$s" --arg t "$(clock)" --arg why "$HCWHY" --arg k "$kept" --arg f "${HCFAILED:+$HEALSCHECKFAILED}" '.state = $s | .ended = $t | del(.pid, .pidStarted)
+    | if $s == "failed" then .reason = (if $why == "" then "the check could not be finished" else $why[0:600] end) + $k else . end
+    | if $f != "" then .failedAt = $f else . end'
   rm -rf "$w"
 }
 # One step's calls: the entries of file <entries> in groups, HEALSCHECKAT calls at once, each group's verdicts added to
-# <w>/<name>.v and the record written after each. Returns 0; 2 when stopped; 1 when a call failed (HCWHY says which).
+# <w>/<name>.v and the record written after each. A group whose call fails (or gives no answer) is started once more,
+# HEALSCHECKAGAIN seconds after, while the other calls go on; not when its output says a usage limit or a refused login
+# (healschecklimit()). Returns 0; 2 when stopped; 1 when a group's last try failed (HCWHY says which, HCFAILED is the
+# base path of its files), the other calls stopped.
 healscheckstep() { # <name> <model> <entries>
-  local name=$1 model=$2 e=$3 n g next=0 got=0 k p rc u j ok
-  local -A job=()
+  local name=$1 model=$2 e=$3 n g next=0 got=0 k p rc u j ok end
+  local -A job=() again=()
   n=$(($(wc -l < "$e"))) && g=$(((n + HEALSCHECKGROUP - 1) / HEALSCHECKGROUP)) && : > "$w/$name.v" && : > "$w/$name.steps" || return 1
   healscheckset --arg s "$name" --argjson n "$n" '(.steps[] | select(.name == $s)) |= (.of = $n | .done = 0) | .models[$s].entries = $n' || return 1
   while :; do
@@ -172,28 +183,58 @@ healscheckstep() { # <name> <model> <entries>
     # Its usage counts whether or not it answered: a call that failed (a limit) can still have cost.
     ok=true; healscheckusage "$w" "$name" "$k" "$model" && [ "$rc" = 0 ] && healscheckread "$w" "$name" "$k" || ok=false
     ! $ok || got=$((got + $(wc -l < "$w/$name.$k.in")))
-    if ! $ok; then
+    end=false
+    if ! $ok && { [ -n "${again[$k]:-}" ] || healschecklimit "$w/$name.$k"; }; then
       # The other calls, ended: each one's usage counts too, as calls at once often reach a limit together.
-      healscheckkill "${!job[@]}"
+      end=true; healscheckkill "${!job[@]}"
       for j in "${job[@]}"; do healscheckusage "$w" "$name" "$j" "$model" || :; done
       job=()
+    elif ! $ok; then
+      again[$k]=1; healscheckcall "$model" "$w" "$w/$name.$k" "$HEALSCHECKAGAIN" & job[$!]=$k
     fi
     u=$(jq -s . "$w/$name.steps" | stepsusd)
     healscheckset --arg s "$name" --argjson d "$got" --argjson u "${u:-null}" '(.steps[] | select(.name == $s)).done = $d | .models[$s].usd = $u
       | .usd = (if .models.haiku.usd == null or .models.sonnet.usd == null then null else (.models.haiku.usd + .models.sonnet.usd) * 10000 | round / 10000 end)' || { healscheckkill "${!job[@]}"; return 1; }
-    $ok || {
-      HCWHY="the $name call of group $((k + 1)) of $g ended with exit $rc and no answer: $(tail -c 300 "$w/$name.$k.err" 2>/dev/null)"
-      return 1
-    }
+    $end || continue
+    if [ -n "${again[$k]:-}" ]; then HCWHY="the $name call of group $((k + 1)) of $g failed 2 times; the last ended with exit $rc: $(healscheckwhy "$w/$name.$k")"
+    else HCWHY="the $name call of group $((k + 1)) of $g ended with exit $rc and no answer: $(healscheckwhy "$w/$name.$k")"; fi
+    HCFAILED=$w/$name.$k
+    return 1
   done
+}
+# Whether a failed call's output (<base>.out, its errors <base>.err) says a usage limit (API Error 429) or a refused
+# login: the readings apitries() (APIERROR) and nostart() (LOGINSAID) of lib/session.sh make of a Claude call's.
+healschecklimit() { # <base>
+  local s
+  [ "$(jq -rRn --argjson codex false --rawfile e "$1.err" "$APIERROR" "$1.out" 2>/dev/null)" != 429 ] || return 0
+  s=$(jq -rRn --argjson codex false --rawfile e "$1.err" "$APISAID" "$1.out" 2>/dev/null) && grep -Eqi "$LOGINSAID" <<<"$s"
+}
+# Why a failed call failed, the first that is not empty: the result text of its JSON output, its subtype, the last 300
+# bytes of its errors, of its output, else "it printed nothing"; as cliwords() (lib/session.sh) keeps it (a credential
+# left out, as the reason is shown on the Board), its lines joined with "; ".
+healscheckwhy() { # <base>
+  local s
+  s=$(jq -rs 'map(objects) | last | [.result, .subtype] | map(strings | select(test("\\S"))) | first // empty' "$1.out" 2>/dev/null)
+  [[ $s =~ [^[:space:]] ]] || s=$(tail -c 300 "$1.err" 2>/dev/null)
+  [[ $s =~ [^[:space:]] ]] || s=$(tail -c 300 "$1.out" 2>/dev/null)
+  [[ $s =~ [^[:space:]] ]] || { echo 'it printed nothing'; return 0; }
+  cliwords "$s" | jq -Rrs 'split("\n") | map(select(. != "")) | join("; ")'
+}
+# The failed call <base>'s ask, out and err, copied into HEALSCHECKFAILED in place of what it held; the folder and its
+# files readable by the user alone, as the work folder (mktemp -d) was. Fails when one of them could not be copied.
+healscheckkept() { # <base>
+  rm -rf "${HEALSCHECKFAILED:?}" && (umask 077 && mkdir -p "$HEALSCHECKFAILED" && chmod 700 "$HEALSCHECKFAILED" \
+    && cp "$1.ask" "$HEALSCHECKFAILED/ask" && cp "$1.out" "$HEALSCHECKFAILED/out" && cp "$1.err" "$HEALSCHECKFAILED/err" \
+    && chmod 600 "$HEALSCHECKFAILED/ask" "$HEALSCHECKFAILED/out" "$HEALSCHECKFAILED/err")
 }
 # The calls still running, ended: TERM to each (its timeout passes it to its claude), then waited for.
 healscheckkill() { [ $# = 0 ] || { trap '' TERM; kill -TERM "$@" 2>/dev/null; wait "$@" 2>/dev/null; }; return 0; } # <pid>...
 # One call, as a background job of healscheckstep() that becomes its timeout: <out>.ask on its input, its answer in
-# <out>.out, its errors in <out>.err, in the copy of main, with the lock's descriptor closed.
-healscheckcall() { # <model> <w> <out>
+# <out>.out, its errors in <out>.err, in the copy of main, with the lock's descriptor closed; after <delay> seconds.
+healscheckcall() { # <model> <w> <out> [<delay>]
   local d
   exec < "$3.ask" > "$3.out" 2> "$3.err" {HCLOCK}>&-
+  [ "${4:-0}" = 0 ] || sleep "$4"
   d=$(acctenv "$HCACCT") || { echo "$d" >&2; exit 1; }
   cd "$2/main" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$HEALSCHECKLIMIT" claude -p --model "$1" --permission-mode default \
     --tools Read,Grep,Glob --setting-sources "" --strict-mcp-config --no-session-persistence --output-format json "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}"

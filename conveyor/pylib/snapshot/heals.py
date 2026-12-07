@@ -224,11 +224,21 @@ def cardsended(ls):
     return len(gs) > 0 and all(any(jin(x.get("step"), ("landed", "closed")) for x in grp) for grp in gs)
 
 
-def healsended(f, es, cards, ended):
-    """healsended(): {<filed, as text>: True} of the harm marks of es (the dropped record's and the list's lines) whose
-    card has ended, in the card lines cards or the ended list's text ended; {} when no mark names a card. An entry with
-    no GitHub issue has ended when its card in testactions/cards.json, or a card whose picked line names it as its
-    entry (tcput() trims a picked entry out of the queue), has a landed or closed line."""
+def _rows(r, *ks):
+    """The objects of the snapshot record r's list at ks (none where r has none, or no object on the way)."""
+    for k in ks:
+        r = r.get(k) if isinstance(r, dict) else None
+    return [x for x in each(r, True) if isinstance(x, dict)]
+
+
+def healsended(f, es, cards, ended, snap=None):
+    """healsended(): {<filed, as text>: state} of the harm marks of es (the dropped record's and the list's lines) that
+    name a card; {} when none does. The state is landed or closed when the card has ended, in the card lines cards or
+    the ended list's text ended (landed when one of its cards landed); else, by the snapshot record snap's rows, in
+    flight (inFlight, or belt's open cards not landed: a picked card before its worktree line), blocked (needsYou's blocked or waiting), queued (queue's next, order, holding, skipped, waiting,
+    or its cards of no GitHub issue), in that order; else no record. An entry with no GitHub issue has ended when its
+    card in testactions/cards.json, or a card whose picked line names it as its entry (tcput() trims a picked entry out
+    of the queue), has a landed or closed line; its cards are those, and its queue row is the one of its id."""
     ids = unique([tostring(x[k]["filed"]) for x in es for k in _harms(x) if isnum(x[k].get("filed")) or isinstance(x[k].get("filed"), str)])
     if not ids:
         return {}
@@ -249,29 +259,44 @@ def healsended(f, es, cards, ended):
                 jin(o.get("step"), ("landed", "closed")) or (o.get("step") == "picked" and isinstance(o.get("entry"), str) and o["entry"] in no)))):
             ls.append(o)
     over = {x["card"] for x in ls if isinstance(x.get("card"), str) and jin(x.get("step"), ("landed", "closed"))}
+    landed = {x["card"] for x in ls if isinstance(x.get("card"), str) and x.get("step") == "landed"}
+    fly = _rows(snap, "inFlight") + [x for x in _rows(snap, "belt") if x.get("landed") is not True]
+    stop = _rows(snap, "needsYou", "blocked") + _rows(snap, "needsYou", "waiting")
+    wait = [x for k in ("next", "order", "holding", "skipped", "waiting") for x in _rows(snap, "queue", k)]
 
-    def done(i):
+    def state(i):
         if test(i, "^[0-9]+$"):
             n = tonumber(i)
-            return cardsended([x for x in ls if jcmp(x.get("issue"), n) == 0])
-        cs = ([tc[i]] if i in tc else []) + [x["card"] for x in ls if x.get("step") == "picked" and x.get("entry") == i and isinstance(x.get("card"), str)]
-        return any(c in over for c in cs)
-    return {i: True for i in ids if done(i)}
+            mine = [x for x in ls if jcmp(x.get("issue"), n) == 0]
+            if cardsended(mine):
+                return "landed" if any(x.get("step") == "landed" for x in mine) else "closed"
+            hit = [n != 0 and any(jcmp(x.get("issue"), n) == 0 for x in rs) for rs in (fly, stop, wait)]
+        else:
+            cs = ([tc[i]] if i in tc else []) + [x["card"] for x in ls if x.get("step") == "picked" and x.get("entry") == i and isinstance(x.get("card"), str)]
+            if any(c in over for c in cs):
+                return "landed" if any(c in landed for c in cs) else "closed"
+            hit = [any(isinstance(x.get("card"), str) and x["card"] in cs for x in rs) for rs in (fly, stop)]
+            hit.append(any(x.get("card") == i for x in _rows(snap, "queue", "cards")))
+        return next((s for s, h in zip(("in flight", "blocked", "queued"), hit) if h), "no record")
+    return {i: state(i) for i in ids}
 
 
 def harmends(es, en):
-    """healssnap's harmends: each harm mark of es with ended, whether en (healsended()) names its filed."""
+    """healssnap's harmends: each harm mark of es with ended, whether en (healsended()) says its filed landed or closed,
+    and state, the state en gives its filed (no record when it gives none: no card filed)."""
     out = []
     for x in es:
         for k in _harms(x):
-            x = {**x, k: {**x[k], "ended": en.get(tostring(x[k].get("filed"))) is True}}
+            s = en.get(tostring(x[k].get("filed")), "no record")
+            x = {**x, k: {**x[k], "ended": s in ("landed", "closed"), "state": s}}
         out.append(x)
     return out
 
 
-def healssnap(f, cards=(), ended=None):
+def healssnap(f, cards=(), ended=None, snap=None):
     """healssnap(): the selfheals part, with the card lines cards and the ended list's text ended (the snapshot's copy
-    of each) for whether each move up to harm's card has ended; None where the shell's jq stops."""
+    of each) for whether each move up to harm's card has ended, and the snapshot record snap ($d/out: its inFlight,
+    needsYou and queue) for where it is now; None where the shell's jq stops."""
     sh = os.path.join(f.st, "selfheals.jsonl")
     try:
         m = areamap(f)
@@ -281,7 +306,7 @@ def healssnap(f, cards=(), ended=None):
     try:
         nm = healsnamed(tm)
         es, xs = stream(sh), stream(os.path.join(f.st, "healsdropped.jsonl"))
-        en = healsended(f, xs + es, cards, ended)
+        en = healsended(f, xs + es, cards, ended, snap)
         o = [{**x, **healspos(x, m, f.cards or "", tm, nm)} for x in _open(es)]
         o = harmends([{**x, "heal": healof(x)} for x in o], en)
         do = [{**x, "heal": healof(x)} for x in _open(stream(os.path.join(f.st, "docsdrift.jsonl")))]

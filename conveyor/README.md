@@ -560,6 +560,12 @@ it lands gives its entries back, and `retry` of it takes them again, or is refus
 `conveyor.sh heals harm <id>...` (the Board's "Move up to harm") files each entry as its own follow-up at once, and
 `conveyor.sh heals drop <id>...` (the Board's "Drop now") takes entries off the list. Either way the entry goes to
 the record of dropped entries with why it left, and each entry counts its sightings.
+`conveyor.sh heals check` (the Board's "Check which are fixed") checks the open entries against main with Haiku and
+Sonnet calls. A call that fails is tried one more time, 20 seconds later, but not when its output says a usage limit
+or a refused login. When a call fails for good, the check fails and its reason quotes the call's own words, with
+what looks like a credential left out. The call's prompt, output and error output go to `healscheck-failed/` (`ask`,
+`out` and `err`, readable by the user alone) beside `healscheck.json` in the state folder, and the record's
+`failedAt` names that folder. A later failed check writes over it. When they cannot be copied, the reason says so.
 When the judge fails, the review stays as the reviewer wrote it, and its findings keep no kind from an earlier round. `conveyor.sh heals sort` sorts the queued follow-up cards and the open finding issues by the same rule
 (docs/cards.md, Harm or self-heals). The loop (`run` or `serve`) runs it by itself and picks no card until
 `healssort.jsonl` of the state folder logs a sort. That file logs each run with each item, its kind and the judge's
