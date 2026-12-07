@@ -2,7 +2,7 @@
 # Case helpers of opencode.test.sh: the builder seat on OpenCode, with a stub `opencode`.
 
 # One issue, #7, its builder an OpenCode model the pack allows, its review a GO, and a stub `opencode`: it says its
-# version ($STUB/oc-version, else 1.19.5), the options of `run --help` ($STUB/oc-help, else --standalone and
+# version ($STUB/oc-version, else the 2.x line `opencode v2.4.4`), the options of `run --help` ($STUB/oc-help, else --standalone and
 # --archived) and its one model (`opencode models`), adds the arguments of `opencode session delete` (the engine's
 # cleanup, ocpurge()) to $STUB/oc-deleted and records nothing else for it; for a run, it keeps the prompt it was
 # given on stdin (oc-brief), its arguments and folder (oc-run), the environment the engine gave it (oc-env) and its config file (oc-config), then runs $STUB/oc-cmd.
@@ -12,7 +12,7 @@ ocsetup() {
   # stub: an OpenCode that records how the engine started it and what it was given
   cat > "$STUB/opencode" <<'EOF'
 #!/usr/bin/env bash
-[ "$1" != --version ] || { cat "$STUB/oc-version" 2>/dev/null || echo 1.19.5; exit 0; }
+[ "$1" != --version ] || { cat "$STUB/oc-version" 2>/dev/null || echo 'opencode v2.4.4'; exit 0; }
 [ "$*" != 'run --help' ] || { cat "$STUB/oc-help" 2>/dev/null || printf '%s\n' '  --archived' '  --standalone'; exit 0; }
 [ "$1" != models ] || { echo prov/mod-1; exit 0; }
 [ "$1" != session ] || { echo "$*" >> "$STUB/oc-deleted"; exit 0; }

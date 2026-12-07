@@ -1,6 +1,6 @@
 # CLI adapter rules
 
-The exit-path table is `conveyor/tests/helpers/cliredact.sh`: rows `CR_CLIS` (claude, codex, opencode v1 and v2,
+The exit-path table is `conveyor/tests/helpers/cliredact.sh`: rows `CR_CLIS` (claude, codex, opencode v2,
 agy), columns `CR_CODES` (success, failure, timeout, SIGTERM, crash). `cr_check` runs engine code at each cell with a
 token in the CLI's words, failing when the token shows in its log or record. Its runners are in
 `conveyor/tests/cliexits.test.sh`.

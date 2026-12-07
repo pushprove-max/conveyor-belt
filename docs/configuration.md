@@ -2195,7 +2195,8 @@ that OpenCode reports.
 
 To use OpenCode for a seat:
 
-1. Install OpenCode on the machine that runs the loop (`npm install -g opencode-ai`). Sign in to each provider with
+1. Install OpenCode 2.x on the machine that runs the loop (`npm install -g @opencode/cli`). Conveyor refuses OpenCode
+   1.x, and `conveyor.sh doctor` names this install command. Sign in to each provider with
    `opencode auth login`, or set the provider's key in `~/.config/opencode/opencode.json`. `opencode models` lists the
    models it can reach.
 2. Set the seat: `conveyor.sh control reviewer opencode openrouter/<model> high`, or

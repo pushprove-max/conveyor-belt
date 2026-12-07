@@ -67,22 +67,16 @@ t_contractcodex() {
   [ "$(cat "$T/$CASE/out")" = '{"ok":1}' ] || fail "askmodel did not give the codex stub's answer: $(cat "$T/$CASE/out")"
 }
 # Bug: askmodel() reads an OpenCode seat's answer from the text of the last step of `opencode run --format json`; a stub
-# that cannot answer a run (the shared one exited 1) leaves every OpenCode seat case failing.
+# that cannot answer a run (the shared one exited 1) leaves every OpenCode seat case failing. Bugs too: on OpenCode 2.x
+# (the stand-in's default) a read-only run (ocrun()) is given --pure and --variant, which 2.x does not have, so every
+# OpenCode review, judge call and ask fails; or it runs without --standalone and joins the shared `opencode service`,
+# whose config holds none of the read-only permissions the run gives it.
 t_contractopencode() {
   ctask 'echo "{\"ok\":1}" > "$STUB/opencode-answer"; tune ".models.allowed.opencode = [\"opencode:p/m\"]"; seatset model opencode:p/m' \
     || fail "askmodel failed: $(cat "$T/$CASE/out")"
   [ "$(cat "$T/$CASE/out")" = '{"ok":1}' ] || fail "askmodel did not give the opencode stub's answer: $(cat "$T/$CASE/out")"
-  [ "$(cat "$STUB/sessions")" = 'run --pure --format json --agent conveyor-readonly -m p/m --variant low' ] \
-    || fail "an OpenCode 1.x read-only run did not keep its 1.x options (--pure, --variant): $(cat "$STUB/sessions")"
-}
-# Bugs: on OpenCode 2.x a read-only run (ocrun()) is given --pure and --variant, which 2.x does not have, so every
-# OpenCode review, judge call and ask fails; or it runs without --standalone and joins the shared `opencode service`,
-# whose config holds none of the read-only permissions the run gives it.
-t_contractopencodev2() {
-  ctask 'echo "{\"ok\":1}" > "$STUB/opencode-answer"; echo 2.3.0 > "$STUB/opencode-version"; tune ".models.allowed.opencode = [\"opencode:p/m\"]"; seatset model opencode:p/m' \
-    || fail "askmodel failed on OpenCode 2.3.0: $(cat "$T/$CASE/out")"
-  [ "$(cat "$T/$CASE/out")" = '{"ok":1}' ] && [ "$(cat "$STUB/sessions")" = 'run --standalone --archived --format json --agent conveyor-readonly -m p/m#low' ] \
-    || fail "askmodel on OpenCode 2.3.0 did not run standalone with the effort as the model's variant: $(cat "$T/$CASE/out") $(cat "$STUB/sessions" 2>&1)"
+  [ "$(cat "$STUB/sessions")" = 'run --standalone --archived --format json --agent conveyor-readonly -m p/m#low' ] \
+    || fail "an OpenCode read-only run on the stand-in's default 2.x did not run standalone with the effort as the model's variant: $(cat "$STUB/sessions")"
 }
 # Bug: an OpenCode 2.x with no --standalone runs a read-only run (ocrun()) in the shared service, without its permissions.
 t_contractopencodenostandalone() {
@@ -192,15 +186,9 @@ t_cxreviewsandbox() {
   grep -q -- '^exec --json -s read-only ' "$T/$CASE/out" && ! grep -q -- 'dangerously-bypass-approvals' "$T/$CASE/out" \
     || fail "the review lost Codex's read-only sandbox: $(cat "$T/$CASE/out")"
 }
-# Bug: an OpenCode build session starts only past ocready() (`opencode --version` is 1.x) and its usage is read from
+# Bugs: an OpenCode build session starts only past ocready() (`opencode --version` is 2.x) and its usage is read from
 # the events `opencode run --format json` prints (OPENCODEREAD); out of step, an OpenCode card is unbuilt or unread.
-t_contractusageopencode() {
-  csession 'echo ok > "$STUB/opencode-answer"; tune ".models.allowed.opencode = [\"opencode:p/m\"]"; seatset model opencode:p/m' \
-    || fail "the session failed: $(cat "$T/$CASE/out")"
-  [ "$(jq -c '{input, write, read, output}' "$T/$CASE/out" 2>&1)" = '{"input":100,"write":50,"read":1000,"output":20}' ] \
-    || fail "the session's usage is not the opencode stub's: $(cat "$T/$CASE/out")"
-}
-# Bugs: on OpenCode 2.x a build session (ocready(), builder()) is refused, as 1.x alone was let start; or it runs
+# On OpenCode 2.x a build session (ocready(), builder()) is refused, as 1.x alone was let start; or it runs
 # without --standalone, in the shared `opencode service`, whose config does not load the card's guard plugin, so the
 # session runs unguarded; or it is not given its config file, or that file names the 1.x plugin file, which 2.x drops
 # (it loads a configured plugin only as a folder): t_opencodeguardv2 (opencode.test.sh) loads the folder named here.
@@ -221,7 +209,7 @@ t_contractusageopencodev2() {
 t_contractresumeopencode() {
   csession 'echo ok > "$STUB/opencode-answer"; tune ".models.allowed.opencode = [\"opencode:p/m\"]"; seatset model opencode:p/m' \
     'session1 "$w" "the fix brief" fix fix > /dev/null && cat "$w.ocids"' || fail "the build or the fix failed: $(cat "$T/$CASE/out")"
-  [ "$(sed -n 2p "$STUB/sessions")" = 'run --session s1 --model p/m --format json --auto' ] && [ "$(tail -n 1 "$T/$CASE/out")" = s1 ] \
+  [ "$(sed -n 2p "$STUB/sessions")" = 'run --standalone --archived --session s1 --model p/m --format json --auto' ] && [ "$(tail -n 1 "$T/$CASE/out")" = s1 ] \
     || fail "the OpenCode fix did not resume the stub's session s1, or the card did not keep its id: $(cat "$STUB/sessions") / $(cat "$T/$CASE/out")"
 }
 # Bug: openissues() reads the open issues from `gh issue list --json`; a gh stub that answers in another form leaves

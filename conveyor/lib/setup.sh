@@ -1814,12 +1814,12 @@ doctor() {
       "this belt never reads them; for each blocked issue you want built, run \`conveyor.sh control release <issue>\` if it is held, then move $f away"
   done < <(strays)
   for p in $(progs); do
-    # OpenCode's runs start only on 1.x, or on 2.x with --standalone and --archived (ocmajor(), lib/paths.sh).
+    # OpenCode's runs start only on 2.x with --standalone and --archived (ocmajor(), lib/paths.sh); a 1.x is refused.
     if [ "$p" = opencode ] && command -v opencode >/dev/null && ! v=$(ocmajor); then
-      no "OpenCode 1.x or 2.x, for the OpenCode models: $v" "install a 1.x release (npm install -g opencode-ai@1) or a 2.x one (npm install -g @opencode/cli), or take its models out of models.allowed"
+      no "OpenCode 2.x, for the OpenCode models: $v" "install a 2.x release (npm install -g @opencode/cli), or take its models out of models.allowed"
     elif command -v "$p" >/dev/null; then ok "$p, for the default models the pack names for it"
     else no "$p, for the models the pack's models.allowed lists for it" "install it ($(case $p in claude) echo "npm install -g @anthropic-ai/claude-code" ;;
-      codex) echo "npm install -g @openai/codex" ;; *) echo "npm install -g opencode-ai@1 for 1.x, or npm install -g @opencode/cli for 2.x, then opencode auth login for each provider its models name" ;; esac)), or take its models out of models.allowed"; fi
+      codex) echo "npm install -g @openai/codex" ;; *) echo "npm install -g @opencode/cli (OpenCode 2.x), then opencode auth login for each provider its models name" ;; esac)), or take its models out of models.allowed"; fi
   done
   # agy on PATH: every seat can run on antigravity (control model, reviewer, judge or tests), so its sign-in is checked
   # (agysignin(), lib/agy.sh). One that is missing is a missing line only while a seat runs on antigravity (the

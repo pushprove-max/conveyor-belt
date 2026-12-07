@@ -253,7 +253,7 @@ ocrun() { # <worktree> <opencode:provider/model> <effort>
 # the same, the worktree is put back to the change review() was given. With no opencode on PATH it fails, saying so.
 opencodereview() { # <worktree> <brief> <instructions> <model> <effort>
   local rc sec f s p no='' kn=''
-  command -v opencode >/dev/null || { echo "the reviewer is the OpenCode model $4, and OpenCode (opencode) is not on PATH: install it (npm install -g opencode-ai) and sign in to its providers (opencode auth login), or set another reviewer (conveyor.sh control reviewer)"; return 1; }
+  command -v opencode >/dev/null || { echo "the reviewer is the OpenCode model $4, and OpenCode (opencode) is not on PATH: install OpenCode 2.x (npm install -g @opencode/cli) and sign in to its providers (opencode auth login), or set another reviewer (conveyor.sh control reviewer)"; return 1; }
   p=$(noshell "$1" "$2" "$3") || { echo "$p"; return 1; }
   sec=$SECONDS
   (ocrun "$1" "$4" "$5" <<<"$p"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) &

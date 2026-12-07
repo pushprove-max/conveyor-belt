@@ -25,8 +25,7 @@ ce_row() {
       jq -cn '{type: "result", is_error: false, result: "VERDICT: GO", usage: {input_tokens: 10, output_tokens: 5}}' > "$STUB/claude-usage"; } ;;
     codex) export CODEX_HOME=$T/$CASE/codex-home; mkdir -p "$CODEX_HOME"; echo 'VERDICT: GO' > "$STUB/codex-answer"
       tune '.models.allowed["codex-builder"] = ["cx-1"] | .models.allowed.codex += ["cx-1"]'; seatset "$2" cx-1 ;;
-    opencode-v1 | opencode-v2) n=opencode; echo 'VERDICT: GO' > "$STUB/opencode-answer"
-      [ "$1" = opencode-v1 ] || echo 'opencode v2.4.1' > "$STUB/opencode-version"
+    opencode-v2) n=opencode; echo 'VERDICT: GO' > "$STUB/opencode-answer"; echo 'opencode v2.4.1' > "$STUB/opencode-version"
       tune '.models.allowed.opencode = ["opencode:p/m"]'; seatset "$2" opencode:p/m ;;
     agy) jq -c --arg k "$2" '.[$k] = {cli: "antigravity", model: "gem-1"}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
       # stub: agy is not installed where the tests run, and a real one would call Google's API; it lists gem-1, cleans
@@ -86,7 +85,6 @@ ce_table() {
 # the comment on its issue. A case for each CLI of the table.
 t_cliexitclaude() { ce_table build claude; }
 t_cliexitcodex() { ce_table build codex; }
-t_cliexitopencodev1() { ce_table build opencode-v1; }
 t_cliexitopencodev2() { ce_table build opencode-v2; }
 t_cliexitagy() { ce_table build agy; }
 
@@ -108,7 +106,7 @@ ce_noout() {
   case $1 in
     claude) : > "$STUB/build"; jq -cn '{type: "result", is_error: false, result: "", usage: {input_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0}}' > "$STUB/claude-usage" ;;
     codex) echo '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":0}}' > "$STUB/codex-usage" ;;
-    opencode-v1 | opencode-v2) : > "$STUB/opencode-answer"; echo '{"input":100,"output":0,"reasoning":0,"cache":{"read":0,"write":0}}' > "$STUB/opencode-usage" ;;
+    opencode-v2) : > "$STUB/opencode-answer"; echo '{"input":100,"output":0,"reasoning":0,"cache":{"read":0,"write":0}}' > "$STUB/opencode-usage" ;;
     # stub: agy is not installed where the tests run; this one ends a run with a SUCCESS result of no reply and 0 output tokens
     agy) printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != models ] || { echo "gem-1                Gem 1"; exit 0; }' '[ "$1" != conversations ] || exit 0' \
         'cat > /dev/null; echo "{\"event\":\"init\",\"conversation_id\":\"cv-1\",\"init\":{\"model\":\"gem-1\"}}"' \
@@ -122,7 +120,6 @@ ce_noout() {
 # reason of the new end must not show the CLI's words, with their bearer token. A case for each CLI of the table.
 t_cliexitnooutclaude() { ce_noout claude; }
 t_cliexitnooutcodex() { ce_noout codex; }
-t_cliexitnooutopencodev1() { ce_noout opencode-v1; }
 t_cliexitnooutopencodev2() { ce_noout opencode-v2; }
 t_cliexitnooutagy() { ce_noout agy; }
 # Bug: a build the model API refused with a 429 at each of 5 tries (apitries(), lib/session.sh) put the API's words
@@ -142,7 +139,6 @@ ce_api() { # <cli>
 }
 t_cliexitapiclaude() { ce_api claude; }
 t_cliexitapicodex() { ce_api codex; }
-t_cliexitapiopencodev1() { ce_api opencode-v1; }
 t_cliexitapiopencodev2() { ce_api opencode-v2; }
 t_cliexitapiagy() { ce_api agy; }
 # Bug: a Claude review (claudereview()) or an agy review (antigravityreview(), lib/agy.sh) that failed put the CLI's
@@ -150,6 +146,5 @@ t_cliexitapiagy() { ce_api agy; }
 # CLI of the table, as each has a review of its own.
 t_cliexitrevclaude() { ce_table review claude; }
 t_cliexitrevcodex() { ce_table review codex; }
-t_cliexitrevopencodev1() { ce_table review opencode-v1; }
 t_cliexitrevopencodev2() { ce_table review opencode-v2; }
 t_cliexitrevagy() { ce_table review agy; }

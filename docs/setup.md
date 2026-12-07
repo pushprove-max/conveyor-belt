@@ -39,8 +39,9 @@ found and where.
   is on, a Claude Code session runs it as `ast-grep`. When the project tracks a file in a language that ast-grep
   reads, the session starts with a line that tells how to call it. Without ast-grep, the session gets no such
   line, and `conveyor.sh doctor` shows a warning with the command that installs it.
-- OpenCode 1.x or 2.x, only for OpenCode models (`npm install -g opencode-ai@1` for 1.x, `npm install -g @opencode/cli`
-  for 2.x). On 2.x, `opencode run --help` must show `--standalone` and `--archived`. Setup does not install it. See
+- OpenCode 2.x, only for OpenCode models (`npm install -g @opencode/cli`). `opencode run --help` must show
+  `--standalone` and `--archived`. OpenCode 1.x is no longer supported: a 1.x is refused, and `conveyor.sh doctor`
+  names the 2.x install command. Setup does not install it. See
   [Models](configuration.md#models).
 - The Antigravity CLI (`agy`), only for a seat on antigravity (`conveyor.sh control model|reviewer|judge|tests
   antigravity <model>`).

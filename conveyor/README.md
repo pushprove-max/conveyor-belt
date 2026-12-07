@@ -651,9 +651,9 @@ judge calls (`agy conversations clean <id>`). A conversation that `agy` cannot c
 The builder seat (build, fix and rebase sessions) can run any model OpenCode exposes. Choose it with
 `conveyor.sh control model opencode <provider>/<model>` (the provider and model as `opencode models` names them; one
 it does not list is taken as typed, and fails in the card when OpenCode cannot run it) or in the Board's Builder row on the Rules tab; the pack's `models.allowed.opencode`,
-as `opencode:<provider>/<model>`, can name one as the seat's default. OpenCode 1.x,
-or 2.x with `--standalone` and `--archived`, must be on PATH (`npm install -g opencode-ai@1` for 1.x,
-`npm install -g @opencode/cli` for 2.x) and signed in to the provider (`opencode auth login`). OpenCode is
+as `opencode:<provider>/<model>`, can name one as the seat's default. OpenCode 2.x,
+with `--standalone` and `--archived`, must be on PATH (`npm install -g @opencode/cli`; OpenCode 1.x is no longer
+supported) and signed in to the provider (`opencode auth login`). OpenCode is
 given no effort: name the model alone. A step it runs names its model `opencode:<provider>/<model>`.
 
 Each session runs `opencode run --model <provider>/<model> --format json --auto` in the card's worktree (on 2.x with
@@ -711,8 +711,8 @@ indent, and a line after the closing `*** End Patch`. A context line ` *** End P
 patch. A hook marked `onFailure: block` that
 crashes or runs past its timeout refuses the call, as for Claude; guards that cannot run at all (no settings file, a
 runner that fails) refuse every call. No guard of a Claude session goes unenforced in an OpenCode one, so the card's
-report names none. The seat refuses to start, and the card blocks saying why, when OpenCode is not 1.x or 2.x (the plugin
-APIs the guard plugins are written for), when `opencode run --help` of a 2.x does not show `--standalone` and
+report names none. The seat refuses to start, and the card blocks saying why, when OpenCode is not 2.x (a 1.x is refused
+with the 2.x install command), when `opencode run --help` of a 2.x does not show `--standalone` and
 `--archived`, when the guard plugin of that version or `guard.sh` is missing, or when the card's settings file is.
 Plugins you installed for OpenCode (`~/.config/opencode`) do not load in a builder session (OpenCode builder, above).
 

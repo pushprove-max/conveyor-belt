@@ -6,8 +6,8 @@
 # the folder the caller names.
 
 CR_MARK='Bearer sk-test-marker-0000' # a made-up token: no provider issues it, and the privacy check does not match it
-# The rows: each CLI the engine runs, OpenCode once for each major version it runs differently (ocmajor(), lib/paths.sh).
-CR_CLIS='claude codex opencode-v1 opencode-v2 agy'
+# The rows: each CLI the engine runs; OpenCode is 2.x alone, as ocmajor() (lib/paths.sh) refuses a 1.x (issue 3067).
+CR_CLIS='claude codex opencode-v2 agy'
 # The columns, each the exit the engine sees: success (0), a failure (1), the timeout's kill (124), SIGTERM (143) and a
 # crash (137: the CLI killed by SIGKILL, as the kernel's out-of-memory killer ends it; a SIGSEGV or SIGABRT would leave
 # a core file on the host). A signal column's stub really dies of that signal.
@@ -23,7 +23,6 @@ cr_payload() {
   case $1 in
     claude) jq -cn --arg m "$m" '{type:"result",subtype:"error_during_execution",is_error:true,result:$m}' ;;
     codex) jq -cn --arg m "$m" '{type:"error",message:$m}' ;;
-    opencode-v1) jq -cn --arg m "$m" --argjson c "$c" '{type:"error",error:{name:"APIError",data:{message:$m,statusCode:$c}}}' ;;
     opencode-v2) jq -cn --arg m "$m" --argjson c "$c" '{type:"error",error:{type:"provider.auth",message:$m,status:$c}}' ;; # 2.x's error (APISAID, lib/session.sh)
     agy) jq -cn --arg m "$m" --argjson c "$c" '{event:"result",result:{status:"ERROR",error:{code:$c,message:$m}}}' ;; # the error result agy.sh reads
     *) echo "cr_payload: no CLI $1; one of: $CR_CLIS" >&2; return 1 ;;

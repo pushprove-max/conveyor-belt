@@ -718,9 +718,10 @@ bashcap() { case $1 in 5m) jq -r '.env.BASH_MAX_TIMEOUT_MS // empty' "$CARD_SETT
 # a 2.x session loads the plugin folder v2/ beside it.
 # shellcheck disable=SC2034 # read by lib/session.sh, which conveyor.sh sources beside this file
 OC_GUARD=${CONVEYOR_OPENCODE_GUARD:-$CODE/opencode/guard.mjs}
-# The major version of the OpenCode on PATH, 1 or 2, for its sessions (ocready()), its read-only runs (ocrun(),
+# The major version of the OpenCode on PATH, 2, for its sessions (ocready()), its read-only runs (ocrun(),
 # lib/review.sh) and doctor (lib/setup.sh); else why no OpenCode run may start, and it fails. Only a version line of the
-# form [opencode ][v]<major>.<minor>.<patch>[-<tag>] is read (2.x prints `opencode v2.4.1`). A 2.x is taken only when
+# form [opencode ][v]<major>.<minor>.<patch>[-<tag>] is read (2.x prints `opencode v2.4.1`). A 1.x is refused with the
+# 2.x install command: Conveyor runs OpenCode 2.x only (issue 3067). A 2.x is taken only when
 # `opencode run --help` lists --standalone and --archived: without --standalone, a 2.x run joins the shared background
 # `opencode service`, which holds its own config, so the guard plugin and the read-only permissions this run gives it
 # would not hold; every 2.x run passes --archived, which an early 2.x does not have, so each of its runs would fail.
@@ -729,7 +730,7 @@ ocmajor() {
   v=$(timeout 60 opencode --version </dev/null 2>/dev/null); v=${v%%$'\n'*}
   [[ $v =~ ^(opencode )?v?([12])\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
     || { echo "OpenCode ${v:-of no version it would say} is not 1.x or 2.x, whose plugin API the guard plugin is written for: an OpenCode session would run without the command guards, so it does not start"; return 1; }
-  [ "${BASH_REMATCH[2]}" = 1 ] && { echo 1; return 0; }
+  [ "${BASH_REMATCH[2]}" = 1 ] && { echo "OpenCode $v is 1.x, and Conveyor runs OpenCode 2.x: install a 2.x release (npm install -g @opencode/cli), or take the OpenCode models out of models.allowed"; return 1; }
   h=$(timeout 60 opencode run --help </dev/null 2>&1)
   for f in --standalone --archived; do
     grep -E -- "(^|[^-[:alnum:]])$f([^-[:alnum:]]|\$)" >/dev/null <<<"$h" && continue
