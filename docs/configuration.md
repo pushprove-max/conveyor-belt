@@ -907,7 +907,8 @@ the number. It is a whole number from 0 to 100. At first it is 3, and `0` turns 
 `conveyor.sh control rules blockrun=<0-100>` sets it.
 
 A card shut by you does not count, and a card that waits for your yes to a visible change or to a lint policy change
-does not count. A split part that waits on a shut part does not count. A card that lands sets the count back to zero. A blocked card that you give back with
+does not count. A split part that waits on a shut part does not count. A card that is blocked because its process
+stopped when the machine or the loop stopped does not count. A card that lands sets the count back to zero. A blocked card that you give back with
 `conveyor.sh retry` leaves the count.
 
 While the pause stands, cards already in flight go on. The loop log says

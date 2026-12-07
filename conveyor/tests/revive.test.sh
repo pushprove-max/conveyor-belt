@@ -160,6 +160,36 @@ t_gonealive() {
   [ -n "$c" ] && [ "$(st "select(.card == \"$c\" and .step == \"worktree\") | .reason")" = "" ] || fail "#8 was not built again from the start: $(st 'select(.issue == 8)') $out"
 }
 
+# Bug (#3039): a restart stopped three cards; revive() blocked each with GONE, blockstep() counted the three, and the
+# rule blockrun at 3 paused the picks until `control resume`. With the fix the count stays empty and the pick goes on.
+t_gonenocount() {
+  local ended p n
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03)]"; loop control rules blockrun=3 > /dev/null || fail "rules blockrun=3 was refused"
+  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the cards' processes, ended
+  for n in 7 8 9; do gonecard c20260101T000000-t-$n $n $ended "$(date)"; done
+  fx_in 'revive ""'
+  [ "$(jq -r 'select(.step == "blocked") | [.issue, .reason] | @tsv' "$ST/retried.jsonl" | sort)" \
+    = "$(for n in 7 8 9; do printf '%s\t%s\n' $n "its process was gone: the machine or the loop stopped"; done)" ] \
+    || fail "revive() did not block and give back the three cards: $(cat "$T/$CASE/run.out")"
+  [ "$(jq -c . "$ST/blockrun.json" 2>&1)" = '[]' ] || fail "the three blocks of a restart were counted: $(cat "$ST/blockrun.json" 2>&1)"
+  # blocknow(), with the control record, is the pause pick() reads before it picks (lib/pick.sh).
+  fx_in 'blocknow "$(ctl)"'; [ "$RC" = 0 ] && [ ! -s "$T/$CASE/run.out" ] || fail "the picks were paused after a restart: $(cat "$T/$CASE/run.out")"
+  p=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST") && [ "$p" = 7 ] || fail "#7 was not given back to the pick (pick: '$p')"
+}
+
+# Bug (#3039) bounds: a GONE block neither counts nor starts the count again, and a blocked line written where GONE is
+# not set (a shell that never sourced lib/run.sh) still counts: an empty GONE that matched every reason would count no
+# block, and one read bare would fail the line. Two blocks, one GONE block, then one block in a shell with GONE unset
+# reach the rule blockrun at 3 and pause the picks.
+t_gonerun() {
+  setup "[$(issue 7 2026-01-01)]"; loop control rules blockrun=3 > /dev/null || fail "rules blockrun=3 was refused"
+  fx_in 'b() { append "$(line "c20260101T000000-t-$1" "$1" picked ok)" && append "$(line "c20260101T000000-t-$1" "$1" blocked blocked "$(jq -cn --arg r "$2" "{reason: \$r}")")"; }
+    b 4 "build: it failed" && b 5 "build: it failed" && b 6 "$GONE" && ( unset GONE; b 8 "build: it failed" )'
+  [ "$RC" = 0 ] && ! grep -qF 'could not be written' "$T/$CASE/run.out" || fail "a blocked line was not written or not counted (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(jq -c 'map(.show)' "$ST/blockrun.json" 2>&1)" = '[4,5,8]' ] || fail "the count is not #4, #5 and #8: $(cat "$ST/blockrun.json" 2>&1)"
+  fx_in 'blocknow "$(ctl)"'; [ "$(cat "$T/$CASE/run.out")" = "3 cards in a row blocked: #4, #5, #8" ] || fail "three blocks in a row did not pause the picks: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug (#466): a card whose process is gone, with no loop running to block it, was open for good: `retry` refused it
 # ("still open") and nothing on the owner's side freed it. retry ends it as a block does, its change kept, then gives
 # the issue back, and the next card of #7, stopped in its review, is built from that kept work.

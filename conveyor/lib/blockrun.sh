@@ -24,7 +24,9 @@ blockledger() {
 # change, YES, or to a lint policy change, LINTYES: health lists it as waiting) or the owner shut it (OWNSHUT, or
 # while `shut` holds its mark, <card>.shut: shutopen(), lib/run.sh, writes it before it kills the card, so a block the
 # loop writes for the killed card first does not count), or it is a split part that waits on a sibling shut without
-# landing (waitsOn: partshut(), lib/partwait.sh, which partfree() gives back once the sibling lands). So no block that
+# landing (waitsOn: partshut(), lib/partwait.sh, which partfree() gives back once the sibling lands), or its process
+# was gone (GONE, lib/run.sh: revive() after a restart of the machine or the loop, and `retry` of a stuck card whose
+# process is gone, stuckwhy() and unstick(); bug #3039: three cards a restart stopped paused the picks). GONE is read only where it is set: unset or empty, it matches no line. So no block that
 # counts is written by a pick itself: pick() reads the count under the records' lock before it picks, and every other
 # writer appends under that lock, so no card starts after the block that reaches the rule. A count that does not read
 # starts again from this line. A count that cannot be written returns 1, its temp file removed, and append() says it;
@@ -36,16 +38,16 @@ blockledger() {
 # line failed too. A blocked line in a shell where they are not set fails, saying so: an empty form would let no
 # blocked line count.
 blockstep() { # <card> <issue> <step> <the line>
-  local sh='' tmp="$BLOCKRUNF.$BASHPID" yes=${YES-} lintyes=${LINTYES-} own=${OWNSHUT-}
+  local sh='' tmp="$BLOCKRUNF.$BASHPID" yes=${YES-} lintyes=${LINTYES-} own=${OWNSHUT-} gone=${GONE-}
   [ "$3" != blocked ] || { [ -n "$yes" ] && [ -n "$lintyes" ] && [ -n "$own" ]; } || { echo "conveyor: card $1: its blocked line has no YES, LINTYES or OWNSHUT to read (names() did not run, or lib/issues.sh was not sourced)" >&2; return 1; }
   [ ! -e "$CARDS/$1.shut" ] || sh=1
   ( flock 7 || exit 1
     find -H "${BLOCKRUNF%/*}" -maxdepth 1 -type f -name "${BLOCKRUNF##*/}.*" ! -name "${BLOCKRUNF##*/}.lock" -mmin +60 -exec rm -f {} + 2>/dev/null
     b=$(blockledger) || b='[]'
-    jq -c --argjson b "$b" --arg c "$1" --argjson n "$2" --arg s "$3" --arg sh "$sh" --arg yes "$yes" --arg lintyes "$lintyes" --arg shut "$own" \
+    jq -c --argjson b "$b" --arg c "$1" --argjson n "$2" --arg s "$3" --arg sh "$sh" --arg yes "$yes" --arg lintyes "$lintyes" --arg shut "$own" --arg gone "$gone" \
       '((.reason | strings) // "") as $r | ((.waitsOn | type) == "string") as $w
        | if $s == "landed" then [] else $b | map(select(.card != $c))
-         + (if $s == "blocked" and $sh == "" and ($w | not) and ($r | startswith($yes) or startswith($lintyes) or startswith($shut) | not)
+         + (if $s == "blocked" and $sh == "" and ($w | not) and ($r | startswith($yes) or startswith($lintyes) or startswith($shut) or ($gone != "" and startswith($gone)) | not)
             then [{card: $c, show: (if $n > 0 then $n else $c end)}] else [] end) end' <<<"$4" > "$tmp" \
       && mv -f "$tmp" "$BLOCKRUNF" ) 7>>"$BLOCKRUNF.lock" \
     || { rm -f "$tmp"; return 1; }
