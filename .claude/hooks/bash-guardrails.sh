@@ -198,7 +198,7 @@ heap_spots() {
 # `"node"` call beside a `node` in quoted prose is refused, not capped in the prose. Any other shape (two uncapped
 # calls, a second `node` word in code, no marked word left) keeps the refusal. Every later rule reads the capped
 # command, and the end of the hook runs it (updatedInput).
-HEAP_ORIG=$CMD
+HEAP_ORIG=$CMD IMG_COPY='' IMG_PAIRS=() # image_copy's pass, whose copy the end of the hook makes itself for Codex
 if [ -n "${HEAP_FIX:-}" ]; then
   HEAP_AT=''
   if [ "$HEAP_FIX" = 1 ]; then
@@ -359,17 +359,20 @@ src_form() { # $1 = a path word, quotes allowed; $2 = how to resolve it (p_realp
 # options are -t/--target-directory; each source is a plain word ending in .png, .jpg, .jpeg, .gif or .webp; the
 # target ends so too (one source) or is an existing folder. A plain cp would write through a symlink or a hard link
 # at the destination onto the code it shares, and a check here cannot bind the file cp opens later. So CMD becomes,
-# for each source S and its destination D, `test -f S && rm -f -- D && ( set -C && cat -- S > D )`, which every later
-# rule reads and the end of the hook runs (updatedInput), as it does the heap cap's. rm unlinks a link at D, never what
-# it leads to; the shell's noclobber creates D with O_EXCL and never truncates a regular file, so a link made after
-# the rm fails the copy. Only rm, cat and the shell, as macOS's cp has no --remove-destination. An existing image is so
-# replaced, as a refresh needs. The
+# for each source S and its destination D, `test -f S && <S is not D> && rm -f -- D && ( set -C && cat -- S > D )`,
+# which every later rule reads and the end of the hook runs (updatedInput), as it does the heap cap's. rm unlinks a
+# link at D, never what it leads to; the shell's noclobber creates D with O_EXCL and never truncates a regular file, so
+# a link made after the rm fails the copy. Only rm, cat and the shell, as macOS's cp has no --remove-destination. An
+# existing image is so replaced, as a refresh needs. A copy of a file onto itself fails before the rm, as cp's does:
+# the rm would delete the source and the redirect make it again, empty. The
 # rewrite is built from these words, so the cp is the command's only segment and its first word is `cp` itself (no
-# wrapper, no NAME=value); and not for Codex, which drops the rewrite. Any other shape returns 1 and is judged as any
-# cp is. $@ = cp's words after `cp`; reads SH_SEGS and WORDS (the segment's words); sets CMD.
+# wrapper, no NAME=value). Codex drops the rewrite, so for Codex the end of the hook copies each pair with img_put,
+# within the run's sandbox, and refuses the cp, saying the copy is done. Any other shape returns 1 and is judged as any
+# cp is. $@ = cp's words after `cp`; reads SH_SEGS, WORDS (the segment's words) and INPUT; sets CMD, IMG_COPY,
+# IMG_PAIRS (source and destination words, in turn) and IMG_DIR (the command's folder).
 image_copy() {
   local IMG='^(~/)?[A-Za-z0-9._/+@,:=-]+\.(png|jpg|jpeg|gif|webp)$' W DIR='' HAS_T=0 SKIP=0 OPS=() P N=0
-  [ "${AGENT_KIND-}" != codex ] && [ "${WORDS[0]-}" = cp ] && [ ${#WORDS[@]} = $(($# + 1)) ] || return 1
+  [ "${WORDS[0]-}" = cp ] && [ ${#WORDS[@]} = $(($# + 1)) ] || return 1
   for W in "${SH_SEGS[@]}"; do [[ ${W:1} != *[![:space:]]* ]] || N=$((N + 1)); done
   [ "$N" = 1 ] || return 1
   for W in "$@"; do
@@ -385,15 +388,50 @@ image_copy() {
   if [ "$HAS_T" = 0 ]; then [ ${#OPS[@]} -ge 2 ] || return 1; DIR=${OPS[-1]}; unset 'OPS[-1]'; fi
   [ ${#OPS[@]} -ge 1 ] && [[ $DIR =~ ^(~/)?[A-Za-z0-9._/+@,:=-]+$ ]] || return 1
   for W in "${OPS[@]}"; do [[ $W =~ $IMG ]] || return 1; done
+  # The command's own folder: the payload's cwd (else this hook's), and for Codex its tool_input.workdir from there.
+  IMG_DIR=$(jq -r '.cwd // empty | strings' <<<"$INPUT" 2>/dev/null); [ -n "$IMG_DIR" ] || IMG_DIR=$PWD
+  if [ "${AGENT_KIND-}" = codex ]; then
+    W=$(jq -r '.tool_input.workdir // empty | strings' <<<"$INPUT" 2>/dev/null)
+    case "$W" in '') ;; /*) IMG_DIR=$W ;; *) IMG_DIR=$IMG_DIR/$W ;; esac
+  fi
+  [ -d "$IMG_DIR" ] || return 1
   P=$DIR
-  case "$P" in \~/*) P=$HOME/${P#\~/} ;; esac
+  case "$P" in \~/*) P=$HOME/${P#\~/} ;; /*) ;; *) P=$IMG_DIR/$P ;; esac
   [ -d "$P" ] || { [ "$HAS_T" = 0 ] && [ ${#OPS[@]} = 1 ] && [[ $DIR =~ $IMG ]]; } || return 1
   [ -d "$P" ] && DIR=${DIR%/}/ # each source then goes to <folder>/<its name>
-  CMD=''
+  local NEW=''
+  IMG_PAIRS=()
   for W in "${OPS[@]}"; do
     P=$DIR; [[ $P == */ ]] && P+=${W##*/}
-    CMD+="${CMD:+ && }test -f $W && rm -f -- $P && ( set -C && cat -- $W > $P )"
+    NEW+="${NEW:+ && }test -f $W && { ! test $W -ef $P || { echo 'cp: $W and $P are the same file' >&2; false; }; }"
+    NEW+=" && rm -f -- $P && ( set -C && cat -- $W > $P )"
+    IMG_PAIRS+=("$W" "$P")
   done
+  CMD=$NEW IMG_COPY=1
+}
+# img_put: Codex's image copy, made by the hook (see the end of the hook). $1 = the command's folder, $2 = the real
+# folders the write must stay in, one a line ('' = any), $3 = the source word, $4 = the destination word. The source is opened
+# first; the shell then enters the destination's folder with links resolved (cd -P), checks that real folder, and
+# writes by name there, so no link swapped in on the path later moves the write. rm, set -C and cat as in image_copy.
+img_put() {
+  ( S=$3 D=$4
+    case "$S" in \~/*) S=$HOME/${S#\~/} ;; esac
+    case "$D" in \~/*) D=$HOME/${D#\~/} ;; esac
+    cd -- "$1" || exit 1
+    [ -f "$S" ] || { echo "cp: $3: no such file"; exit 1; }
+    ! [ "$S" -ef "$D" ] || { echo "cp: $3 and $4 are the same file"; exit 1; }
+    exec 3< "$S" || exit 1
+    N=${D##*/}
+    if [[ $D == */* ]]; then cd -P -- "${D%/*}/" || exit 1; else cd -P . || exit 1; fi
+    H=$(pwd -P)
+    if [ -n "$2" ]; then
+      IN=0
+      while IFS= read -r R; do case "$H/" in "${R%/}"/*) IN=1 ;; esac; done <<<"$2"
+      [ "$IN" = 1 ] || { echo "cp: $4 is outside the folders this Codex run may write: ${2//$'\n'/, }"; exit 1; }
+      case "$H/" in */.git/*|*/.codex/*) echo "cp: $4 is in a folder Codex's sandbox keeps read-only"; exit 1 ;; esac
+    fi
+    rm -f -- "$N" && ( set -C && cat <&3 > "$N" )
+  )
 }
 # Serena is off for card sessions by default (the control record's rules.serena), so a card's message names only Edit.
 write_block() {
@@ -1629,6 +1667,45 @@ EOF
     ( set -C; : > "$WR_DIR/${CONVEYOR_CARD//\//_}-$WR_SID" ) 2>/dev/null || { echo "BLOCKED: $WR_CHANGED already ran in this session; it runs once a session. The loop's Test step runs what the change touches before the card lands.
 Instead: name the cases or test files you changed since it ran." >&2; exit 2; }
   fi
+fi
+
+# Codex drops updatedInput and would run the plain cp, so the hook makes image_copy's copy itself, in the command's
+# own folder, and refuses the cp: nothing is left to run. The hook runs outside Codex's sandbox, so it writes only what
+# the run's sandbox lets the run write, as the Codex dispatcher read it from the run's session record
+# (CONVEYOR_CODEX_SANDBOX, and CONVEYOR_CODEX_ROOTS, its further writable folders, one a line). An allowlist:
+# danger-full-access writes anywhere; workspace-write writes only under the session's real cwd and those folders
+# (/tmp, $TMPDIR and its writable_roots, as the record allows), outside .git and .codex; any other value, empty
+# included, copies nothing.
+if [ -n "$IMG_COPY" ] && [ "${AGENT_KIND-}" = codex ]; then
+  IMG_ROOT=''
+  case "${CONVEYOR_CODEX_SANDBOX-}" in
+    danger-full-access) ;;
+    workspace-write) IMG_ROOT=$(jq -r '.cwd // empty | strings' <<<"$INPUT" 2>/dev/null)
+      [ -n "$IMG_ROOT" ] && IMG_ROOT=$(cd -P -- "$IMG_ROOT" 2>/dev/null && pwd -P) && [ -n "$IMG_ROOT" ] || {
+        echo "BLOCKED: the call carries no folder this Codex run may write, so the hook copied no image.
+Instead: stop and report this: the Codex hook dispatcher sent no usable cwd." >&2; exit 2; }
+      while IFS= read -r IMG_L; do
+        [ -n "$IMG_L" ] || continue
+        [[ $IMG_L == /* ]] || { echo "BLOCKED: CONVEYOR_CODEX_ROOTS has the line '$IMG_L', not an absolute folder, so the hook copied no image.
+Instead: stop and report this: the Codex hook dispatcher sent a writable folder it may not." >&2; exit 2; }
+        IMG_L=$(cd -P -- "$IMG_L" 2>/dev/null && pwd -P) && IMG_ROOT+=$'\n'$IMG_L
+      done <<<"${CONVEYOR_CODEX_ROOTS-}" ;;
+    *) echo "BLOCKED: this Codex run's sandbox is '${CONVEYOR_CODEX_SANDBOX-}', not one that may write files, so the hook copied no image.
+Instead: leave the images as they are: this run may not change files." >&2; exit 2 ;;
+  esac
+  IMG_ERR='' IMG_RC=0
+  for ((K = 0; K < ${#IMG_PAIRS[@]}; K += 2)); do
+    IMG_ERR=$(img_put "$IMG_DIR" "$IMG_ROOT" "${IMG_PAIRS[K]}" "${IMG_PAIRS[K + 1]}" 2>&1) || { IMG_RC=1; break; }
+  done
+  if [ "$IMG_RC" = 0 ]; then
+    IMG_COPY=$(printf '%s -> %s, ' "${IMG_PAIRS[@]}")
+    echo "BLOCKED: this hook made the copy for you, as Codex cannot run the hook's safe form of it: ${IMG_COPY%, }.
+Instead: nothing. The copy is done and nothing is left to run: do not run this cp again." >&2
+  else
+    echo "BLOCKED: the hook's copy stopped at an error; the files before it are copied: ${IMG_ERR:-no message}
+Instead: fix the cause it names, then run the cp again." >&2
+  fi
+  exit 2
 fi
 
 # Only a call that passed every rule gets the hint, and only then is the

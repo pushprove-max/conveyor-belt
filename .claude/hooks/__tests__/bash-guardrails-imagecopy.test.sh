@@ -50,7 +50,19 @@ check 2 "cp *.png $EV/" 'a glob can match any file, so it is no image name'
 check 2 "ln -s ../../../conveyor/conveyor.sh $EV/n.png; cp n.png $EV/" \
   'an earlier segment of the same command makes the link after the check, so the cp is not the only segment'
 check 2 "timeout 9 cp a.png $EV/" 'the run form is built from the cp words, so a wrapper keeps the refusal'
-check 2 "cp a.png $EV/" 'Codex drops the hook rewrite, so the plain cp that would run is refused' codex
+# F2 of the same review: the rewrite removed the destination before reading the source, so a copy of a file onto
+# itself deleted it and the redirect made it again, empty. <path under p>: the hook's command fails as cp does and the
+# image keeps its content (the message can come on stdout, as the hook may wrap the command).
+kept_self() {
+  local rc=0 was; was=$(cat "$T/p/$1")
+  (cd "$T/p" && bash -c "$OUT") > "$T/cperr" 2>&1 || rc=$?
+  if [ "$rc" != 0 ] && grep -q 'same file' "$T/cperr" && [ -s "$T/p/$1" ] && [ "$(cat "$T/p/$1")" = "$was" ]; then echo "ok   a copy of $1 onto itself left it as it was"
+  else echo "FAIL ran $OUT (exit $rc): $1 holds '$(cat "$T/p/$1" 2>&1)'$(said)"; sed 's/^/     /' "$T/cperr"; FAIL=1; fi
+}
+check 0 "cp $EV/a.png $EV/" 'a copy of an image into its own folder is judged as any image cp'
+kept_self "$EV/a.png"
+check 0 "cp $EV/a.png $EV/a.png" 'the same file named as the destination'
+kept_self "$EV/a.png"
 # The pass runs cp in a form that unlinks the destination and creates the file anew, never a write through a link.
 check 0 'cp a.png conveyor/x.png' 'a symlink named as an image is replaced, not written through'
 ran_safe conveyor/x.png 'new a.png'
@@ -60,4 +72,39 @@ ran_safe "$EV/h.png" 'new h.png'
 check 0 "cp n.png $EV/" 'no file is at the destination when the hook checks'
 ln -s ../../../conveyor/conveyor.sh "$T/p/$EV/n.png"
 ran_safe "$EV/n.png" 'new n.png'
+# F1 of the review of #3040's fix: Codex got the shell-write refusal for every image cp, which points to the Edit tool,
+# and a pass of its plain cp could write through a link made after the hook checked. Codex drops updatedInput, so the
+# hook makes the copy itself and refuses the cp, saying it is done. <command> <words the refusal must hold> <why>
+# [folder the hook runs in, else the payload's cwd]: the hook exited 2 with those words. The run is workspace-write, as
+# a Codex build's is: the hook copies only what the run's sandbox may write (bash-guardrails-imagesandbox.test.sh).
+codex() {
+  local rc=0; N=$((N + 1))
+  jq -cn --arg c "$1" --arg d "$T/p" --arg s "s$N" '{tool_input: {command: $c}, cwd: $d, session_id: $s}' | said_tee \
+    | (cd "${4:-$T/p}" && AGENT_KIND=codex CONVEYOR_CODEX_SANDBOX=workspace-write CONVEYOR_CODEX_ROOTS='' CONVEYOR_DEADLINE='' CONVEYOR_CARD=c1 CLAUDE_PROJECT_DIR=$T/p CONVEYOR_GUARD_STATE=$T/state bash "$HOOK") > "$T/out" 2> "$T/err" || rc=$?
+  if [ "$rc" = 2 ] && grep -qF "$2" "$T/err"; then echo "ok   codex: $1"
+  else echo "FAIL codex: $1 (exit $rc, wanted 2 and '$2'): $3$(said)"; sed 's/^/     /' "$T/err"; FAIL=1; fi
+}
+# <path under p> <want>: after the hook's own copy, the code is unchanged and the destination is a file with the image.
+copied() {
+  if [ "$(cat "$T/p/conveyor/conveyor.sh")" = code ] && [ ! -L "$T/p/$1" ] && [ "$(cat "$T/p/$1")" = "$2" ]; then echo "ok   the hook's copy left the code as it was and wrote $1"
+  else echo "FAIL after the hook's copy: conveyor/conveyor.sh holds '$(cat "$T/p/conveyor/conveyor.sh")', $1 holds '$(cat "$T/p/$1" 2>&1)'$(said)"; FAIL=1; fi
+}
+for F in a.png b.jpg h.png n.png; do echo "codex $F" > "$T/p/$F"; done
+codex "cp a.png b.jpg $EV/" 'The copy is done' 'Codex refreshes ordinary images in a tracked folder'
+copied "$EV/a.png" 'codex a.png'
+copied "$EV/b.jpg" 'codex b.jpg'
+rm -f "$T/p/$EV/n.png"
+codex "cp n.png $EV/" 'The copy is done' 'Codex makes the first copy of an image into a tracked folder'
+copied "$EV/n.png" 'codex n.png'
+codex "cp a.png $EV/c.png" 'The copy is done' 'the copy runs in the payload cwd, not the folder the hook runs in' "$T/state"
+copied "$EV/c.png" 'codex a.png'
+rm -f "$T/p/$EV/h.png" "$T/p/conveyor/x.png"
+ln "$T/p/conveyor/conveyor.sh" "$T/p/$EV/h.png"; ln -s conveyor.sh "$T/p/conveyor/x.png"
+codex "cp h.png $EV/" 'The copy is done' 'a hard link at the destination is replaced, not the code it shares'
+copied "$EV/h.png" 'codex h.png'
+codex 'cp a.png conveyor/x.png' 'The copy is done' 'a symlink at the destination is replaced, not written through'
+copied conveyor/x.png 'codex a.png'
+# F2 for Codex: a copy of a file onto itself is refused before the rm, so the image keeps its content.
+codex "cp $EV/a.png $EV/" 'same file' 'the copy onto itself fails as cp does'
+copied "$EV/a.png" 'codex a.png'
 exit $FAIL
