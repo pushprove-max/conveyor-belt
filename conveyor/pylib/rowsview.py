@@ -340,6 +340,8 @@ LOG = [(k, lambda x, c, k=k: x.get(k)) for k in ("step", "of", "result", "time",
     ("sec", _when(_is("pushed", "fit", *CALLS), "sec")),
     ("judgedAt", _when(_is("judge"), "judgedAt")),
     ("pingedAt", _when(_is("warm"), "pingedAt")),
+    # A ping's model (warmstop()), for the track when the ping has no usage and so no priced step (track.py lmodel()).
+    ("model", _when(_is("warm"), "model")),
     ("pr", _when(_is("pushed"), "pr")),
     ("flaky", _when(_is("pushed"), "flaky")),
     ("failed", lambda x, c: g(x.get("spent"), "step") if _step(x) == "blocked" else None),

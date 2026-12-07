@@ -20,7 +20,8 @@
     def lkey: (if .step == "blocked" then .failed else .step end) | if type == "string" then . else null end;
     # Line $i of $log's model, effort and dollars (as the metrics' timeline gives them) from card $c's priced step of
     # that line, and the line's own cli (the CLI its seat ran it on, as the engine wrote it; null on an older line): {}
-    # for a line that ran no model. The n-th line of one step and time gets the n-th priced step of them, a blocked
+    # for a line that ran no model; a line with no priced step that names its model (a keep-warm ping with no usage)
+    # keeps its model and cli, with no effort or dollars. The n-th line of one step and time gets the n-th priced step of them, a blocked
     # line's counted from their end (track.py lpriced() and lmodel()).
     def lmodel($c; $log; $i): $log[$i] as $ln | ($ln | lkey) as $k | $ln.time as $t | ($ln.step == "blocked") as $bl
       | if $k == null or ($t | type) != "string" then {} else
@@ -30,7 +31,8 @@
           | (if $bl then ($cs | length) - ($same | length) + $n else $n end) as $x
           | (if $x >= 0 and $x < ($cs | length) then $cs[$x] else null end) as $s
           | ($s | if . == null then null else .pricedAs // .model end) as $m
-          | if ($m | type) == "string" and $m != "" then {model: $m, effort: $s.effort, usd: $s.usd, cli: ($ln.cli | if type == "string" and . != "" then . else null end)} else {} end end;
+          | if ($m | type) == "string" and $m != "" then {model: $m, effort: $s.effort, usd: $s.usd} else {model: $ln.model, effort: null, usd: null} end
+          | if (.model | type) == "string" and .model != "" then . + {cli: ($ln.cli | if type == "string" and . != "" then . else null end)} else {} end end;
     # The same four of the step in progress, from the card's live record when it names a model; cli its seatCli, the CLI
     # its seat runs it on (watch() writes it; null on an older record) (track.py lmodelnow()).
     def lmodelnow($c): $c.live.model as $m

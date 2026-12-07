@@ -627,8 +627,11 @@ def lmodel(ln, s):
     """The model, effort and dollars (as timeline() gives them) and the CLI of the step a journal line ln recorded, from
     its priced step s (lpriced()): {} for a line that ran no model (a lint, a test run, a set-up step). cli is the
     line's own field, the CLI its seat ran it on (the engine writes it, never worked out here): null on a line from
-    before the engine wrote it."""
+    before the engine wrote it. A line with no priced step that names its model (a keep-warm ping with no usage) keeps
+    its model and cli, with no effort or dollars."""
     t = {} if s is None else timeline(s)
+    if not isinstance(t.get("model"), str) or t["model"] == "":
+        t = {"model": ln.get("model")}
     if not isinstance(t.get("model"), str) or t["model"] == "":
         return {}
     cli = ln.get("cli")
