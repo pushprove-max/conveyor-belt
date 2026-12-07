@@ -398,9 +398,9 @@ agypurge() { # <worktree>
   rm -f "$1.agyids"; return 0
 }
 # An OpenCode session (builder(), lib/session.sh) starts only with every guard in place, else it prints why and fails:
-# OpenCode 1.x, or 2.x with --standalone (ocmajor(), lib/paths.sh); its guard plugin (1.x OC_GUARD, 2.x the folder v2/
-# beside it), guard.sh and screen.mjs beside OC_GUARD; the card's settings file. Writes <worktree>.opencode.json, which
-# loads it; prints 1 or 2. The user's own OpenCode config (its MCP servers, plugins, skills, instructions) stays out of
+# OpenCode 2.x with --standalone and --archived (ocmajor(), lib/paths.sh); its guard plugin folder (OC_PLUGIN), guard.sh
+# and screen.mjs in the folder above it; the card's settings file. Writes <worktree>.opencode.json, which loads it,
+# and prints nothing. The user's own OpenCode config (its MCP servers, plugins, skills, instructions) stays out of
 # the session: builder() gives it the config folder <worktree>.ochome (XDG_CONFIG_HOME), which links each entry of the
 # user's config folder but opencode, so the commands it runs still find their own config; the card's config denies
 # every skill (one in ~/.agents, which no setting hides), and carries the user's providers (provider, providers),
@@ -409,7 +409,7 @@ agypurge() { # <worktree>
 # made absolute from the folder of its file, as OpenCode resolves it, its {env:<name>} parts read first as OpenCode
 # reads them (one that is absolute after that is left for OpenCode to read); the file is written readable by its owner alone.
 ocready() { # <worktree>
-  local v p u=${XDG_CONFIG_HOME:-$HOME/.config} fs=() f j
+  local v p=$OC_PLUGIN u=${XDG_CONFIG_HOME:-$HOME/.config} fs=() f j
   # The text of JSON with comments, as plain JSON: // (to a CR or an LF, as OpenCode ends it) and /* */ comments outside
   # strings, and a comma before } or ], dropped.
   local jc='def jsonc: explode as $c | reduce range(0; $c | length) as $i ({o: [], s: 0, k: 0, l: -1};
@@ -434,9 +434,9 @@ ocready() { # <worktree>
     | {"$schema": "https://opencode.ai/config.json", plugin: [$p], autoupdate: false, permission: {skill: "deny"}} + .'
   command -v opencode >/dev/null || { echo "opencode is not on PATH, for the OpenCode builder model"; return 1; }
   v=$(ocmajor) || { echo "$v"; return 1; }
-  if [ "$v" = 1 ]; then p=$OC_GUARD; [ -f "$p" ]; else p=${OC_GUARD%/*}/v2; [ -f "$p/package.json" ] && [ -f "$p/server.mjs" ]; fi && [ -x "${OC_GUARD%/*}/guard.sh" ] \
+  [ -f "$p/package.json" ] && [ -f "$p/server.mjs" ] && [ -x "${p%/*}/guard.sh" ] \
     || { echo "the OpenCode guard plugin $p (or guard.sh beside it) is missing: an OpenCode session would run without the command guards, so it does not start"; return 1; }
-  [ -f "${OC_GUARD%/*}/screen.mjs" ] \
+  [ -f "${p%/*}/screen.mjs" ] \
     || { echo "screen.mjs, which the OpenCode guard plugin $p imports, is missing beside it: an OpenCode session would run without the command guards, so it does not start"; return 1; }
   [ -s "$1.settings" ] || { echo "the card's settings file $1.settings is missing: an OpenCode session would run without the command guards, so it does not start"; return 1; }
   for f in "$u/opencode/config.json" "$u/opencode/opencode.json" "$u/opencode/opencode.jsonc"; do [ ! -f "$f" ] || fs+=("$f"); done # OpenCode's order: a later one wins
@@ -447,7 +447,6 @@ ocready() { # <worktree>
   for f in "$u"/* "$u"/.[!.]* "$u"/..?*; do
     [ -e "$f" ] || [ -L "$f" ] || continue; [ "${f##*/}" = opencode ] || ln -s "$f" "$1.ochome/" || { echo "the OpenCode config folder $1.ochome could not link $f"; return 1; }
   done
-  echo "$v"
 }
 # Deletes the card's OpenCode sessions that <worktree>.ocids names (ocidkeep()), as claudepurge() removes its Claude
 # transcripts, so that they do not pile up on the host: `opencode session delete <id>` for each line of OCIDRE's form

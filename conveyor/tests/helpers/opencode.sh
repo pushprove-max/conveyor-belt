@@ -23,14 +23,14 @@ EOF
   chmod +x "$STUB/opencode"
 }
 
-# For a direct call of ocready() (lib/claudelast.sh): in <dir>, a stub `opencode` in bin/, the guard plugin files in g/
-# (OC_GUARD g/guard.mjs, the folder g/v2 is the case's own) and the settings file of the worktree <dir>/wt; and
+# For a direct call of ocready() (lib/claudelast.sh): in <dir>, a stub `opencode` in bin/, guard.sh and screen.mjs in g/
+# (OC_PLUGIN g/v2, a folder the case makes itself) and the settings file of the worktree <dir>/wt; and
 # ocmajor() and ocready() loaded.
 ocreadyfx() { # <dir>
   mkdir -p "$1/bin" "$1/g"; echo '{"hooks": {}}' > "$1/wt.settings"
   # stub: an OpenCode that prints the version line the case gives it (OCV), and lists both 2.x options
   printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != --version ] || { echo "$OCV"; exit 0; }' 'printf "%s\n" "  --standalone" "  --archived"' > "$1/bin/opencode"
-  chmod +x "$1/bin/opencode"; : > "$1/g/guard.mjs"; : > "$1/g/screen.mjs"; printf '#!/usr/bin/env bash\n' > "$1/g/guard.sh"; chmod +x "$1/g/guard.sh"
+  chmod +x "$1/bin/opencode"; : > "$1/g/screen.mjs"; printf '#!/usr/bin/env bash\n' > "$1/g/guard.sh"; chmod +x "$1/g/guard.sh"
   eval "$(sed -n '/^ocmajor() {/,/^}/p' "$SRC/lib/paths.sh")"; eval "$(sed -n '/^ocready() {/,/^}/p' "$SRC/lib/claudelast.sh")"
 }
 

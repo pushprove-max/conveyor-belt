@@ -10,7 +10,6 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh" # ocsetup(), ocwarm(), OCLOST
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/guardspawn.sh" # gsprep(), gshook()
 
 # Bugs: an OpenCode model is run on Claude Code, or OpenCode runs outside the worktree, on another model, without the
 # card's prompt, or without the guard plugin and the card's settings; its events leave the live record empty (no
@@ -54,7 +53,7 @@ EOF
   snap=$(loop snapshot --fresh)
   [ "$(jq -c '.modelSettings.builder | [.model, .effort, .agent, .efforts]' <<<"$snap")" = '["opencode:prov/mod-1",null,"opencode",[]]' ] \
     || fail "the Board's builder settings name an effort OpenCode is not given: $(jq -c .modelSettings.builder <<<"$snap")"
-  # The OpenCode builder takes no effort, though an OpenCode reviewer takes one (its --variant, models.test.sh).
+  # The OpenCode builder takes no effort, though an OpenCode reviewer takes one (its model variant, <provider>/<model>#<variant>).
   out=$(loop control model opencode prov/mod-1 high 2>&1); [ $? = 2 ] && grep -qF 'opencode takes no effort high (it takes none: name the model alone)' <<<"$out" \
     || fail "the OpenCode builder was given an effort: $out"
   # The Board prices the step at the dollars OpenCode reported.
@@ -79,7 +78,7 @@ t_opencodestop() {
   kill $pid 2>/dev/null; wait $pid 2>/dev/null; trap - EXIT
 }
 
-# Bugs: an OpenCode 2.x build runs unguarded: its config names the 1.x plugin file (2.x drops a plugin that is a file),
+# Bugs: an OpenCode 2.x build runs unguarded: its config names a plugin file (2.x drops a plugin that is a file),
 # or a plugin 2.x does not load (no "./server" export, no default {id, setup}, no execute.before hook), or it runs
 # without --standalone in the shared service; a command the card guards refuse runs, or is refused without the guard's
 # message; a rewritten command runs as written; a 2.x tool name (shell, write's path, patch) is not screened as the
@@ -205,59 +204,12 @@ t_opencodeguardrules() {
   grep -qz 'cannot be read, so no guard can run on this call: it is refused.*rc=2' <<<"$(g Glob '{"pattern":"*"}' "$d/nosuch.json")" || fail "with no settings file a call was allowed"
 }
 
-# The 1.x plugin's fast path (unguarded, screen.mjs): a read, search or todo call no hook and no deny rule covers runs
-# with no spawn of guard.sh. Bugs: such a call still spawns guard.sh (no fast path); a read the deny rules cover (Grep(private):
-# by its worktree path alone), or a tool a hook's matcher names, runs on the fast path unrefused; a settings shape the fast path does not know (a regex
-# matcher, a bracket glob, hooks that are no object, a missing file) runs on it in place of guard.sh's refusal. The
-# plugin is called directly, as OpenCode calls it; a `bash` first on PATH counts each spawn of guard.sh.
-t_opencodefastread() {
-  command -v node >/dev/null || fail "node is needed to load the guard plugin as OpenCode would"
-  d=$T/$CASE; w=$d/wt; mkdir -p "$w/sub" "$d/bin"
-  gsprep "$d" || fail "the refusing hook and the bash that counts guard.sh's runs could not be made in $d"
-  jq -n --argjson e "$(gshook "$d" 'Edit|Write')" --argjson b "$(gshook "$d" Bash)" \
-    '{permissions: {deny: ["Read(**/secret.txt)", "Grep(private)"]}, hooks: {PreToolUse: [$e, $b]}}' > "$d/s.json"
-  jq -n --argjson r "$(gshook "$d" 'Edit|Read')" '{hooks: {PreToolUse: [$r]}}' > "$d/read.json"
-  jq -n --argjson r "$(gshook "$d" '.*')" '{hooks: {PreToolUse: [$r]}}' > "$d/regex.json"
-  jq -n '{permissions: {deny: ["Read(**/[s]ecret.txt)"]}}' > "$d/bracket.json"
-  jq -n '{hooks: []}' > "$d/list.json"
-  out=$(cd "$w" && PATH=$d/bin:$PATH CLAUDE_PROJECT_DIR=$w node --input-type=module -e '
-import { readFileSync } from "node:fs"
-const [p, d] = process.argv.slice(1)
-const h = await (await import(p)).default.server({ directory: process.cwd() })
-const spawns = () => readFileSync(d + "/spawns", "utf8").split("\n").length - 1
-const calls = [["s", "read", { filePath: "a.txt" }], ["s", "glob", { pattern: "*" }], ["s", "list", { path: "sub" }],
-  ["s", "grep", { pattern: "x", path: "sub" }], ["s", "todowrite", { todos: [] }], ["s", "todoread", {}],
-  ["s", "read", { filePath: "sub/secret.txt" }], ["s", "grep", { pattern: "x", path: "private" }], ["s", "bash", { command: "ls" }],
-  ["read", "read", { filePath: "a.txt" }], ["regex", "glob", { pattern: "*" }], ["bracket", "read", { filePath: "sub/secret.txt" }],
-  ["list", "read", { filePath: "a.txt" }], ["nosuch", "read", { filePath: "a.txt" }]]
-for (const [s, tool, args] of calls) {
-  process.env.CONVEYOR_GUARD_SETTINGS = d + "/" + s + ".json"
-  const n = spawns(); let r = "allowed"
-  try { await h["tool.execute.before"]({ tool, sessionID: "s1", callID: "c1" }, { args }) } catch (e) { r = "refused: " + e.message.split("\n")[0] }
-  console.log(s + " " + tool + " " + JSON.stringify(args) + " spawns " + (spawns() - n) + " " + r)
-}' "$SRC/opencode/guard.mjs" "$d" 2>&1) || fail "node failed: $out"
-  for c in 'read {"filePath":"a.txt"}' 'glob {"pattern":"*"}' 'list {"path":"sub"}' 'grep {"pattern":"x","path":"sub"}' 'todowrite {"todos":[]}' 'todoread {}'; do
-    grep -qxF "s $c spawns 0 allowed" <<<"$out" || fail "the call $c, which no hook and no deny rule of s.json covers, was refused or spawned guard.sh: $out"
-  done
-  grep -qxF "s read {\"filePath\":\"sub/secret.txt\"} spawns 1 refused: conveyor: the card's settings deny Read(**/secret.txt): $w/sub/secret.txt is not to be read or written in a card session" <<<"$out" \
-    && grep -qxF "s grep {\"pattern\":\"x\",\"path\":\"private\"} spawns 1 refused: conveyor: the card's settings deny Grep(private): $w/private is not to be read or written in a card session" <<<"$out" \
-    || fail "read {filePath: sub/secret.txt} or grep {path: private} (denied by its worktree path alone), which s.json denies, was not refused through guard.sh: $out"
-  grep -qxF 's bash {"command":"ls"} spawns 1 refused: hooked' <<<"$out" \
-    && grep -qxF 'read read {"filePath":"a.txt"} spawns 1 refused: hooked' <<<"$out" \
-    || fail "bash {command: ls} under s.json, or read {filePath: a.txt} under read.json's Edit|Read hook, was not refused by the hook through guard.sh: $out"
-  grep -qxF 'regex glob {"pattern":"*"} spawns 1 refused: hooked' <<<"$out" \
-    && grep -qxF "bracket read {\"filePath\":\"sub/secret.txt\"} spawns 1 refused: conveyor: the card's settings deny Read(**/[s]ecret.txt): $w/sub/secret.txt is not to be read or written in a card session" <<<"$out" \
-    && grep -qF 'list read {"filePath":"a.txt"} spawns 1 refused: conveyor: the PreToolUse hooks of the card' <<<"$out" \
-    && grep -qF 'nosuch read {"filePath":"a.txt"} spawns 1 refused: conveyor: the card'"'"'s settings file '"$d"'/nosuch.json cannot be read' <<<"$out" \
-    || fail "glob under the .* matcher, read sub/secret.txt under Read(**/[s]ecret.txt), or read a.txt under hooks [] or no settings file, ran on the fast path: $out"
-}
-
 # Bugs: an OpenCode build starts with the guard plugin missing and runs unguarded; the card is blocked without saying
 # why. It runs the loop: a direct ocready() call shows the refusal text, but not that the loop starts no OpenCode
 # session and records that text as the card's block reason.
 t_opencodenoguard() {
   ocsetup; echo 'echo two >> a.txt' > "$STUB/oc-cmd"
-  CONVEYOR_OPENCODE_GUARD=$T/$CASE/nosuch/guard.mjs loop run > "$STUB/log" 2>&1
+  CONVEYOR_OPENCODE_PLUGIN=$T/$CASE/nosuch/v2 loop run > "$STUB/log" 2>&1 # loop: the block reason a card records, which a direct ocready() call does not write
   [ ! -e "$STUB/oc-run" ] || fail "OpenCode started with the guard plugin missing"
   grep -qF "the OpenCode guard plugin $T/$CASE/nosuch/v2 (or guard.sh beside it) is missing: an OpenCode session would run without the command guards, so it does not start" <<<"$(st 'select(.step == "blocked") | .reason')" \
     || fail "the card was not blocked saying the plugin is missing: $(st 'select(.step == "blocked") | .reason')"
@@ -324,19 +276,19 @@ EOF
 }
 
 # ocready() (lib/claudelast.sh) on each OpenCode major, called directly. Bugs: a 2.x session starts with its plugin folder
-# v2/ missing, or with only its package.json there (no server.mjs), and runs unguarded; a 2.x config names the 1.x
-# plugin file, which 2.x drops; a 1.x is taken, not refused with ocmajor()'s 2.x install line; the major version it
-# prints is not the one read.
+# v2/ missing, or with only its package.json there (no server.mjs), and runs unguarded; a 2.x config names a plugin
+# file, which 2.x drops; a 1.x is taken, not refused with ocmajor()'s 2.x install line; it still prints a major
+# version, which no caller reads now that OpenCode 2.x is the only one.
 t_ocreadyversions() {
   local d=$T/$CASE w=$T/$CASE/wt got
   ocreadyfx "$d"
-  r() { OCV=$1 OC_GUARD=$d/g/guard.mjs PATH=$d/bin:$PATH ocready "$w"; }
+  r() { OCV=$1 OC_PLUGIN=$d/g/v2 PATH=$d/bin:$PATH ocready "$w"; }
   got=$(r 'opencode v2.4.1') && fail "ocready on 2.4.1 with no $d/g/v2 folder started: $got"
   [[ $got == "the OpenCode guard plugin $d/g/v2 (or guard.sh beside it) is missing"* ]] || fail "ocready on 2.4.1 with no v2 folder: $got"
   mkdir "$d/g/v2"; echo '{}' > "$d/g/v2/package.json"
   got=$(r 'opencode v2.4.1') && fail "ocready on 2.4.1 with a v2 folder holding no server.mjs started: $got"
   : > "$d/g/v2/server.mjs"; got=$(r 'opencode v2.4.1') || fail "ocready on 2.4.1 with its v2 folder refused: $got"
-  [ "$got" = 2 ] && [ "$(jq -c .plugin "$w.opencode.json")" = "[\"file://$d/g/v2\"]" ] || fail "ocready on 2.4.1 printed '$got', config $(cat "$w.opencode.json")"
+  [ -z "$got" ] && [ "$(jq -c .plugin "$w.opencode.json")" = "[\"file://$d/g/v2\"]" ] || fail "ocready on 2.4.1 printed '$got', config $(cat "$w.opencode.json")"
   got=$(r 1.19.5) && fail "ocready on 1.19.5 started: $got"
   [[ $got == 'OpenCode 1.19.5 is 1.x, and Conveyor runs OpenCode 2.x: install a 2.x release (npm install -g @opencode/cli)'* ]] || fail "ocready on 1.19.5 was not refused with the 2.x install line: $got"
 }
@@ -392,11 +344,11 @@ ocrefused() { # <error event> ...
 # "Connection lost while reading the response") failed its card at once, as its words match no retry pattern. The build session is called alone
 # (session()), as the build step calls it: no card run is needed for its tries.
 t_opencodeapierror() {
-  # A 429 in OpenCode 2.x's shape (status, as 2.4.1 writes it), a 502 in 1.x's (error.data), then an overload and a
+  # A 429 and a 502 in OpenCode 2.x's shape (status, as 2.4.1 writes it), then an overload and a
   # lost connection that name no status (2.x's provider.internal and provider.transport; the transport one's words,
   # as 2.4.1 writes them when the connection drops in a response, name no reset or socket error: its type says it).
   ocrefused '{"type":"error","error":{"type":"provider.rate-limit","message":"Too Many Requests","status":429}}' \
-    '{"type":"error","error":{"name":"APIError","data":{"message":"Bad Gateway","statusCode":502}}}' \
+    '{"type":"error","error":{"type":"provider.internal","message":"Bad Gateway","status":502}}' \
     '{"type":"error","error":{"type":"provider.internal","message":"The model is overloaded. Try again later."}}' \
     '{"type":"error","error":{"type":"provider.transport","message":"Connection lost while reading the response"}}'
   # Each of apitries()'s sleeps adds its length and the live record it sleeps on to $STUB/waits.
@@ -412,10 +364,16 @@ t_opencodeapierror() {
   jq -en --argjson first "$(sed -n 1p "$STUB/calls")" --slurpfile u "$STUB/marked" '($u[0] | numbers) > $first' >/dev/null \
     || fail "the OpenCode refusal marked no API error: first try at $(sed -n 1p "$STUB/calls"), marked $(cat "$STUB/marked" 2>&1)"
   # A 400 is the card's own failure: one try, no wait, and the mark left as it was.
-  echo '{"type":"error","error":{"name":"APIError","data":{"message":"Invalid request","statusCode":400}}}' > "$STUB/refusals"; : > "$STUB/calls"; : > "$STUB/waits"
+  echo '{"type":"error","error":{"type":"provider.bad-request","message":"Invalid request","status":400}}' > "$STUB/refusals"; : > "$STUB/calls"; : > "$STUB/waits"
   fx_in "$held"'session "$FXWT" "Build the issue."; echo "rc=$?"'
   [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] && [ "$(wc -l < "$STUB/calls")" = 1 ] && [ ! -s "$STUB/waits" ] && cmp -s "$STUB/marked" "$ST/apierror" \
     && ! grep -q 'the model API refused' "$T/$CASE/run.out" || fail "an OpenCode 400 was tried again or marked as an API error: $(wc -l < "$STUB/calls") sessions, $(cat "$T/$CASE/run.out")"
+  # Issue 3067: OpenCode 1.x's error shape (error.data.statusCode) is no longer read: its 502 is the card's own
+  # failure too. Bug: APISAID still read 1.x's error.data, a reading no OpenCode Conveyor runs writes.
+  echo '{"type":"error","error":{"name":"APIError","data":{"message":"Bad Gateway","statusCode":502}}}' > "$STUB/refusals"; : > "$STUB/calls"; : > "$STUB/waits"
+  fx_in "$held"'session "$FXWT" "Build the issue."; echo "rc=$?"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] && [ "$(wc -l < "$STUB/calls")" = 1 ] && [ ! -s "$STUB/waits" ] && cmp -s "$STUB/marked" "$ST/apierror" \
+    && ! grep -q 'the model API refused' "$T/$CASE/run.out" || fail "an error event in OpenCode 1.x's shape (error.data.statusCode 502) was still read as an API error: $(wc -l < "$STUB/calls") sessions, $(cat "$T/$CASE/run.out")"
 }
 
 # Bug: the reason of an OpenCode build the API refused at each of 5 tries held its last error event's message, and a

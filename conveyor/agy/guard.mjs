@@ -10,7 +10,7 @@
 // {"decision": "auto_approve"}, with no guard.sh started. A command a hook rewrote runs as rewritten:
 // {"decision": "auto_approve", "overwrite": {"CommandLine": <the rewrite>}}, which agy merges into the call's
 // arguments. Any other rewrite is
-// refused: only a command's is put back, as in ../opencode/guard.mjs. A tool this file does not
+// refused: only a command's is put back, as in ../opencode/v2/server.mjs. A tool this file does not
 // map to one of Claude's is refused, as is a call on the hooks file itself and any call when the guards cannot run:
 // never run unguarded.
 // With --readonly in place of the settings file (a review, a judge call, a test action or an ask: agyro(), lib/agy.sh),

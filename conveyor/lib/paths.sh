@@ -414,7 +414,7 @@ guardaccts() { # <control record>
 # shellcheck disable=SC2034 # read by lib/control.sh, lib/run.sh and lib/views.sh, which conveyor.sh sources beside this file
 CAP0=6
 # The efforts each agent takes: claude --effort, codex's model_reasoning_effort (a Codex reviewer's and builder's),
-# and opencode's --variant for the reviewer and the judge (each provider's own: a model that has no such variant runs
+# and opencode's model variant (<provider>/<model>#<variant>) for the reviewer and the judge (each provider's own: a model that has no such variant runs
 # without one). The OpenCode builder is given none (seatnow(), and `control model` and the Board's settings offer it none).
 # agy's --effort (an Antigravity builder's) takes those its model offers, from low to max.
 # shellcheck disable=SC2034 # read by lib/control.sh and lib/modelpick.sh, which conveyor.sh sources beside this file
@@ -714,10 +714,10 @@ cardttl() { jq -r '.env.CLAUDE_CODE_PROMPT_CACHE_TTL // empty' "$CARD_SETTINGS" 
 # brief's `timeout 240`, lib/waittext.sh), for 1h 3300000 (55 minutes). Prints nothing for another lifetime or none, or
 # for 5m when the card settings set no cap, and the session keeps the cap it has.
 bashcap() { case $1 in 5m) jq -r '.env.BASH_MAX_TIMEOUT_MS // empty' "$CARD_SETTINGS" 2>/dev/null ;; 1h) echo 3300000 ;; esac; }
-# The guard plugin every OpenCode 1.x session loads (ocready(), README.md OpenCode builder), with guard.sh beside it;
-# a 2.x session loads the plugin folder v2/ beside it.
-# shellcheck disable=SC2034 # read by lib/session.sh, which conveyor.sh sources beside this file
-OC_GUARD=${CONVEYOR_OPENCODE_GUARD:-$CODE/opencode/guard.mjs}
+# The guard plugin folder every OpenCode session loads (ocready(), README.md OpenCode builder), with guard.sh and
+# screen.mjs in the folder above it.
+# shellcheck disable=SC2034 # read by lib/claudelast.sh, which conveyor.sh sources beside this file
+OC_PLUGIN=${CONVEYOR_OPENCODE_PLUGIN:-$CODE/opencode/v2}
 # The major version of the OpenCode on PATH, 2, for its sessions (ocready()), its read-only runs (ocrun(),
 # lib/review.sh) and doctor (lib/setup.sh); else why no OpenCode run may start, and it fails. Only a version line of the
 # form [opencode ][v]<major>.<minor>.<patch>[-<tag>] is read (2.x prints `opencode v2.4.1`). A 1.x is refused with the

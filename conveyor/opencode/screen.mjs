@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // What the guards of a card session that is not Claude's share (README.md, OpenCode builder and Codex builder): the
-// OpenCode guard plugin (guard.mjs) and the Codex guard hook (../codex/guard.mjs) each give a call here, in the shape
+// OpenCode guard plugin (v2/server.mjs) and the Codex guard hook (../codex/guard.mjs) each give a call here, in the shape
 // Claude Code gives a PreToolUse hook, and guard.sh beside this file runs the card's guards on it.
 import { spawnSync } from "node:child_process"
 import { readFileSync, statSync } from "node:fs"

@@ -68,15 +68,26 @@ t_contractcodex() {
 }
 # Bug: askmodel() reads an OpenCode seat's answer from the text of the last step of `opencode run --format json`; a stub
 # that cannot answer a run (the shared one exited 1) leaves every OpenCode seat case failing. Bugs too: on OpenCode 2.x
-# (the stand-in's default) a read-only run (ocrun()) is given --pure and --variant, which 2.x does not have, so every
-# OpenCode review, judge call and ask fails; or it runs without --standalone and joins the shared `opencode service`,
-# whose config holds none of the read-only permissions the run gives it.
+# (the stand-in's default) a read-only run (ocrun()) is given arguments 2.x does not have, so every OpenCode review,
+# judge call and ask fails; or it runs without --standalone and joins the shared `opencode service`, whose config
+# holds none of the read-only permissions the run gives it.
 t_contractopencode() {
   ctask 'echo "{\"ok\":1}" > "$STUB/opencode-answer"; tune ".models.allowed.opencode = [\"opencode:p/m\"]"; seatset model opencode:p/m' \
     || fail "askmodel failed: $(cat "$T/$CASE/out")"
   [ "$(cat "$T/$CASE/out")" = '{"ok":1}' ] || fail "askmodel did not give the opencode stub's answer: $(cat "$T/$CASE/out")"
   [ "$(cat "$STUB/sessions")" = 'run --standalone --archived --format json --agent conveyor-readonly -m p/m#low' ] \
     || fail "an OpenCode read-only run on the stand-in's default 2.x did not run standalone with the effort as the model's variant: $(cat "$STUB/sessions")"
+}
+# Issue 3067: Conveyor runs OpenCode 2.x alone. Bugs: an OpenCode review (opencodereview()) or judge call (judgecall(),
+# judgeoc()) on the stand-in's default 2.x starts without --standalone --archived, so it joins the shared service
+# without its read-only permissions, or with the effort given otherwise than as the model's variant. Each is called
+# alone, as review() and the review step call them, on a worktree with a staged change for the judge to read.
+t_contractocreviewjudge() {
+  cread 'echo "VERDICT: GO" > "$STUB/opencode-answer"; w=$CONVEYOR_CARDS/c7 && git -C "$R" worktree add -q --detach "$w" \
+    && echo built > "$w/built.txt" && git -C "$w" add built.txt && export REVIEW_TIMEOUT=60 \
+    && { opencodereview "$w" brief instructions opencode:p/m high; CALLSEAT="{\"agent\":\"opencode\",\"model\":\"opencode:p/m\",\"effort\":\"low\"}" judgecall "$w" instructions findings; } > /dev/null 2>&1; cat "$STUB/sessions"'
+  [ "$(cat "$T/$CASE/out")" = "$(printf '%s\n' 'run --standalone --archived --format json --agent conveyor-readonly -m p/m#high' 'run --standalone --archived --format json --agent conveyor-readonly -m p/m#low')" ] \
+    || fail "the OpenCode review (effort high), then the judge call (effort low), did not each start once with --standalone --archived and the effort as the model's variant: $(cat "$T/$CASE/out")"
 }
 # Bug: an OpenCode 2.x with no --standalone runs a read-only run (ocrun()) in the shared service, without its permissions.
 t_contractopencodenostandalone() {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The guard plugin of an OpenCode 2.x card session (README.md, OpenCode builder): ../guard.mjs for OpenCode 2.x's
+// The guard plugin of an OpenCode 2.x card session (README.md, OpenCode builder), written for OpenCode 2.x's
 // plugin API. OpenCode 2.x loads a configured plugin only as a folder, from the "./server" export of its package.json;
 // session.sh names this folder as the one `plugin` of the config file OPENCODE_CONFIG names (ocready()) and starts no
 // 2.x session without it. Its setup() hooks each tool call (ctx.tool.hook("execute.before")) and gives the call to
