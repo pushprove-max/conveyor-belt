@@ -315,7 +315,8 @@ button, input { font: inherit; color: inherit; }
 
 /* ---- words a phone can open (app.js, tip): a tap on an item with hover words opens them under it ---- */
 [data-tip] { cursor: help; }
-.tip-pop { position: absolute; z-index: 30; max-width: min(320px, calc(100vw - 16px)); padding: var(--sp-2) var(--sp-3);
+/* Above the overlays (#overlay-bg, 70: a tip tapped in the Card Inspector) and below the toasts (90). */
+.tip-pop { position: absolute; z-index: 80; max-width: min(320px, calc(100vw - 16px)); padding: var(--sp-2) var(--sp-3);
   background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow);
   font-size: var(--fs-sm); font-weight: 400; white-space: normal; overflow-wrap: anywhere; }
 /* What a control does, printed under it at each width (issue 1883: no hover text shows on a phone, and the words help

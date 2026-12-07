@@ -117,3 +117,22 @@ test('at 390 px the tl-meta part is on its own grid line', () => {
   // (max-content) moved that row's lane off the shared time axis.
   assert.match(cssAt(1280), /\.tl-item \{[^}]*grid-template-columns: minmax\(10ch, 16ch\) 11ch 27ch minmax\(0, 1fr\) 9ch; grid-template-areas: "name state meta lane time";/);
 });
+
+// Bug it catches (#3053 F1): a tapped pill's tip opened behind the Card Inspector, as the shared tip box (#tip, on
+// body) had z-index 30 and the Inspector's #overlay-bg 70. jsdom paints nothing, so the test taps each pill, checks
+// the tip opens with the pill's words as a child of body (the root stacking context #overlay-bg is in too), and
+// reads both z-indexes from the rules that apply at 390 px.
+test('at 390 px a tapped model, effort or cost pill opens its tip above the Card Inspector', () => {
+  const { det, row } = rows(), doc = det.ownerDocument, bg = doc.getElementById('overlay-bg');
+  assert.ok(bg && !bg.hidden && bg.contains(det), 'the Inspector is open in #overlay-bg');
+  for (const pill of pills(row('Build'))) {
+    pill.click();
+    const box = doc.getElementById('tip');
+    assert.ok(box && !box.hidden, `the tip of ${pill.className} opens`);
+    assert.equal(box.textContent, pill.title);
+    assert.equal(box.parentElement, doc.body, 'the tip box is on body');
+    pill.click();
+  }
+  const z = (sel) => Number([...cssAt(390).matchAll(new RegExp(`(?:^|\\})\\s*\\${sel} \\{[^}]*z-index: (\\d+)`, 'g'))].pop()[1]);
+  assert.ok(z('.tip-pop') > z('.overlay-bg'), `tip z-index ${z('.tip-pop')} above the overlay's ${z('.overlay-bg')}`);
+});
