@@ -350,6 +350,37 @@ src_form() { # $1 = a path word, quotes allowed; $2 = how to resolve it (p_realp
   esac
   is_root "${R%%/*}" && [ "$R" != "${R%%/*}" ] && ! guard_git -C "$ROOTS_TOP" check-ignore -q -- "$R"
 }
+# image_copy: a plain cp of image files (#3040) passes, as the Edit tool writes no image. An allowlist: the only
+# options are -t/--target-directory; each source is a plain word ending in .png, .jpg, .jpeg, .gif or .webp; the
+# target ends so too (one source) or is an existing folder. No file it writes may exist yet: cp writes through a
+# symlink or a hard link there onto the code it shares. The cp is the command's only segment, so no earlier `ln` in it
+# can make such a link after this check. Any other shape returns 1 and is judged as any cp is.
+# $@ = cp's words after `cp`; reads SH_SEGS.
+image_copy() {
+  local IMG='^(~/)?[A-Za-z0-9._/+@,:=-]+\.(png|jpg|jpeg|gif|webp)$' W DIR='' HAS_T=0 SKIP=0 OPS=() P N=0
+  for W in "${SH_SEGS[@]}"; do [[ ${W:1} != *[![:space:]]* ]] || N=$((N + 1)); done
+  [ "$N" = 1 ] || return 1
+  for W in "$@"; do
+    [ "$SKIP" = 1 ] && { SKIP=0 DIR=$W; continue; }
+    case "$W" in
+      -t|--target-directory) [ "$HAS_T" = 0 ] || return 1; HAS_T=1 SKIP=1 ;;
+      --target-directory=*) [ "$HAS_T" = 0 ] || return 1; HAS_T=1 DIR=${W#*=} ;;
+      -*|'<'*|'>'*|[0-9\&]'>'*) return 1 ;;
+      *) OPS+=("$W") ;;
+    esac
+  done
+  [ "$SKIP" = 0 ] || return 1
+  if [ "$HAS_T" = 0 ]; then [ ${#OPS[@]} -ge 2 ] || return 1; DIR=${OPS[-1]}; unset 'OPS[-1]'; fi
+  [ ${#OPS[@]} -ge 1 ] && [[ $DIR =~ ^(~/)?[A-Za-z0-9._/+@,:=-]+$ ]] || return 1
+  for W in "${OPS[@]}"; do [[ $W =~ $IMG ]] || return 1; done
+  P=$DIR
+  case "$P" in \~/*) P=$HOME/${P#\~/} ;; /*) ;; *) [ -z "${ENV_DIR-}" ] || P=$ENV_DIR/$P ;; esac
+  if [ -d "$P" ]; then
+    for W in "${OPS[@]}"; do [ ! -e "${P%/}/${W##*/}" ] && [ ! -L "${P%/}/${W##*/}" ] || return 1; done
+    return 0
+  fi
+  [ "$HAS_T" = 0 ] && [ ${#OPS[@]} = 1 ] && [[ $DIR =~ $IMG ]] && [ ! -e "$P" ] && [ ! -L "$P" ]
+}
 # Serena is off for card sessions by default (the control record's rules.serena), so a card's message names only Edit.
 write_block() {
   local USE='Use Edit -- parallel Edit calls in one turn for many files -- or serena replace_content / replace_symbol_body.'
@@ -639,6 +670,7 @@ for i in "${!SH_SEGS[@]}"; do
         *) OPS+=("$W") ;;
       esac
     done
+    [ "$HEAD" = cp ] && image_copy "$@" && continue
     if [ "$HEAD" != tee ]; then
       if [ -n "$DIR" ]; then OPS=("$DIR"); elif [ ${#OPS[@]} -ge 2 ]; then OPS=("${OPS[-1]}"); else OPS=(); fi
     fi
