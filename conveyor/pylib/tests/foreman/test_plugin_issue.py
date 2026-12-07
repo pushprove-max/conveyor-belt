@@ -186,6 +186,31 @@ class Hook(Base):
         self.assertEqual(calls[:1], ["own control"])
 
 
+class Answer(Base):
+    """judge() through refusal(), the judge's output of several lines (its call's stderr is part of it) from the stub."""
+
+    def test_refuses_a_conveyor_line_after_a_warning(self):
+        # Bug caught: a warning line before `conveyor: <reason>` made the whole answer unread, so an issue about
+        # Conveyor itself was filed in the host project with the UNJUDGED note.
+        os.environ["JUDGE"] = "warning: the model is slow today\nconveyor: a lane command"
+        why, note = plugin_issue.refusal("beta", self.b, "", MINE)
+        self.assertEqual(why, plugin_issue.REFUSED.format(repo="beta", why="the Judge seat's model says so: a lane command"))
+        self.assertEqual(note, "")
+
+    def test_files_one_project_line_among_text_lines(self):
+        # Bug caught: text lines around `project: <reason>` gave the filing a note that the check did not run.
+        os.environ["JUDGE"] = "Reading the issue.\nproject: the host's own script\nDone."
+        self.assertEqual(plugin_issue.refusal("beta", self.b, "", MINE), ("", ""))
+
+    def test_two_verdict_lines_are_unjudged(self):
+        # Bug caught: a reader of the first (or last) answer line would pick one of two verdicts that disagree.
+        os.environ["JUDGE"] = "conveyor: a lane command\nproject: the host's own script"
+        why, note = plugin_issue.refusal("beta", self.b, "", MINE)
+        self.assertEqual(why, "")
+        self.assertIn("The check whether this issue is about Conveyor itself did not run (the judge's answer is not one "
+                      "line `conveyor: <reason>` or `project: <reason>`", note)
+
+
 class Remote(Base):
     def remote(self):
         """A host file whose ssh target is the build host, with the checkout far/beta there (build/beta here, through
