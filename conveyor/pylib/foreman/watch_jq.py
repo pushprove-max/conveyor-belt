@@ -269,7 +269,9 @@ ENGPID = r'''.health.engineStopped | objects | select(.pid | numbers) | [.pid, .
 # arguments: repo, now, oldafter (the age in seconds past which the snapshot is behind: facts.old_after()) and kept (the
 # seconds since a kept snapshot the status falls back to was read, 0 for one read now, null when not known).
 # common_wake.py HEALSDEF comes between REF and this (status()).
-STATUS_BODY = r'''def num: if type == "number" then "#\(.)" else tostring end;
+# HELDWHY, its first part, is the text of each held issue's reasons (open.held), which the review of a DONE-OUTSIDE
+# line words the same way (outsideholds(), lib/outsidehold.sh).
+HELDWHY = r'''def num: if type == "number" then "#\(.)" else tostring end;
   # A split issue (its parts, or its slices made cards with no GitHub issue: sliceCards; and its last card closed) is held by Conveyor until they finish; a release of it would
   # build nothing (the Board gives it no Queue), so its own hold adds no text and the split reason says what it waits for: the slice cards it still waits for, a shut one as shut (a landed one and one a plain shut ended are not: each so, umbrellas() closes it at the next turn).
   # A parent with parts and no closed card is not split: its hold is the owner's, and shows as such. One the pick held again after an edit (its you reason's changed, edited() in lib/pick.sh) names who changed it. The benefit hold (standing: NOBENEFIT, a rule of Conveyor's own that no rule change releases) shows by the name the procedures give it.
@@ -284,6 +286,10 @@ STATUS_BODY = r'''def num: if type == "number" then "#\(.)" else tostring end;
     elif .kind == "card" then "card \(.step)\(if .notPushed == true then ", not pushed" else "" end)"
     elif .kind == "parent" then "follow-up of a held issue"
     else .kind end;
+  # The whole text of a held issue <h> (an open.held row): each reason (heldwhy), then when the owner released it
+  # (released, #1627), joined with "; "; "" for none. foreman status and the review of a DONE-OUTSIDE line both use it.
+  def heldtext($h): [($h.reasons | arrays | .[] | objects | heldwhy($h)), ($h.released | strings | "you released it \(.)")] | join("; ");'''
+STATUS_BODY = HELDWHY + r'''
   (.belt | if type == "array" then length else 0 end) as $n
   # While the snapshot is behind the card records and the loop runs, the count on the belt is the one of now: loop.json's
   # cards in progress (running: every card in any step), and the landed cards still on the
@@ -318,7 +324,7 @@ STATUS_BODY = r'''def num: if type == "number" then "#\(.)" else tostring end;
   # An issue whose landed card is all that holds it and that stays open for unmet Done-when items (landedOpen, a whole number of 1 or more:
   # snapopen.py) waits for no one: it is on a line of its own, not in the held line.
   def lopen: [.landedOpen | numbers | select(. >= 1 and . == floor)] != [];
-  ([.open.held | arrays | .[] | objects | select(lopen | not)] | select(length > 0) | "held: " + (map(. as $h | ([($h.reasons | arrays | .[] | objects | heldwhy($h)), ($h.released | strings | "you released it \(.)")] | join("; ")) as $w | ($h.issue | num) + (if $w == "" then "" else " (\($w))" end)) | join(" "))),
+  ([.open.held | arrays | .[] | objects | select(lopen | not)] | select(length > 0) | "held: " + (map(. as $h | heldtext($h) as $w | ($h.issue | num) + (if $w == "" then "" else " (\($w))" end)) | join(" "))),
   ([.open.held | arrays | .[] | objects | select(lopen)] | select(length > 0) | "landed, open: " + (map("\(.issue | num) (landed, open for \(.landedOpen) item(s))") | join(" "))),
   ([.open.held | arrays | .[] | objects | .issue] as $hn | [.open.issues | arrays | .[] | objects | .issue] as $on | [.control.released | objects | to_entries[] | (.key | tonumber?) as $n | select(($n | IN($on[])) and ($n | IN($hn[]) | not)) | {n: $n, at: (.value | if type == "object" then .at else . end)}] | sort_by(.n) | select(length > 0) | "released by you: " + (map("\(.n | num) at \(.at)") | join(", "))),
   (.selfheals | objects | healsline), # never a "needs you" (common_wake.py HEALSDEF)

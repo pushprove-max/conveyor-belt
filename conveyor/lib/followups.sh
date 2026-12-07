@@ -70,7 +70,7 @@
 . "$HERE/lib/standing.sh" || exit 1
 . "$HERE/lib/fufile.sh" || exit 1 # fufile(): one follow-up of followups()
 . "$HERE/lib/alreadyfix.sh" || exit 1 # alreadyfix(): the one rebuild of an ALREADY-DONE line the reviewer refused (nochange())
-. "$HERE/lib/outsidehold.sh" || exit 1 # outsidenums(), outsideholds(): the issues outsidefacts() gives, and their holds
+. "$HERE/lib/outsidehold.sh" || exit 1 # outsidenums(), outsidesnap(), outsideholds(): the issues outsidefacts() gives, and their holds
 MAIN_TEST_EVERY=3600
 mainput() { printf '%s\n' "$1" > "$MAINTEST.new" && mv -f "$MAINTEST.new" "$MAINTEST" || { rm -f "$MAINTEST.new"; return 1; }; } # <the record>
 maintest() { # [now: the owner's own call, run whatever rules.nightly says]
@@ -735,16 +735,16 @@ nochange() { # <card> <issue> <worktree> <brief>
 # before a file does not leave the file out, then the folders. In a folder, the files the session changed (at or after
 # its start, the time of the <worktree>.before that session() writes as it begins) first, the smallest first, so the
 # records it wrote come before older files and session logs; the files the limit leaves out are counted. What cannot
-# be read says so. Each issue ends with its hold, as the snapshot gives it, read once at the review (outsideholds()). Each line of an issue's text or a file is quoted (`> `; bug: one forged a `Conveyor:` hold line and an issue heading).
+# be read says so. Each issue ends with its hold, as the snapshot's held list gives it, read once at the review (outsidesnap(), outsideholds()); "hold not read" when no snapshot read, and the review goes on. Each line of an issue's text or a file is quoted (`> `; bug: one forged a `Conveyor:` hold line and an issue heading).
 outsidefacts() { # <DONE-OUTSIDE line> <the card's issue> [<the session's start, epoch seconds>]
   local w i j f p s m o='' left=40000 more ns hs h q nm
   ns=$(outsidenums "$1")
-  [ -z "$ns" ] || hs=$(outsideholds "$(ctl 2>/dev/null)" "$(openissues number,body 2>/dev/null)" "$ns" 2>/dev/null) || hs=''
+  [ -z "$ns" ] || hs=$(outsidesnap | outsideholds "$ns" 2>/dev/null) || hs=''
   for i in $ns; do
     [ "$i" != "$2" ] || continue
     j=$(timeout 20 gh issue view "$i" --json number,title,state,body 2>/dev/null </dev/null \
       | jq -er 'objects | select(.number) | "\(.title) (\(.state))\n\(.body // "" | .[0:2000])" | [splits("\r\n|\r|\n") | "> " + .] | join("\n")' 2>/dev/null) || j="GitHub did not give this issue."
-    h=$(awk -F'\t' -v i="$i" '$1 == i { print $2; exit }' <<<"${hs:-}"); o+=$'\n\n## Issue #'"$i"$'\n'"$j"$'\n'"Conveyor: ${h:-hold not known (the control record could not be read)}"
+    h=$(awk -F'\t' -v i="$i" '$1 == i { print $2; exit }' <<<"${hs:-}"); o+=$'\n\n## Issue #'"$i"$'\n'"$j"$'\n'"Conveyor: ${h:-hold not read}"
   done
   while IFS= read -r w; do
     p=$ST/${w#conveyor/state/}; p=${p%/}
