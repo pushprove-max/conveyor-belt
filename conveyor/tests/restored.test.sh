@@ -77,6 +77,31 @@ t_mainredflakyspec() {
   mrv "$c" '{"files":[{"file":"a.test","cases":[{"name":"one","line":"✖ one (1.2ms)"}]}]}'
   [ "$(mrflentries)" = '[]' ] || fail "card $c, its spec output naming b.txt only under the second ✖ one: an entry was added: $(cat "$ST/flaky.json") $(cat "$STUB/v.$c.err")"
 }
+# Bug it catches (#2968, review E3 again): a host runner printed the file's end line (`-- FAIL a.test 7s`) before node's
+# spec details; the file's text ended at that line, so b.txt, named only in the details after it, added an entry.
+t_mainredflakyspecafter() {
+  local c; c=$(mrflc 7)
+  mrshared one; mrflcard 7 b.txt
+  printf '%s\n' '== a.test' '✖ one (1.2ms)' '-- FAIL a.test 7s' '✖ failing tests:' '' 'test at a.test:2:1' '✖ one (1.2ms)' \
+    '  b.txt: value 7 is not in the inventory' > "$T/$CASE/cards/$c.test"
+  mrv "$c" '{"files":[{"file":"a.test","cases":[{"name":"one","line":"✖ one (1.2ms)"}]}]}'
+  [ "$(mrflentries)" = '[]' ] || fail "card $c, its spec details naming b.txt after its -- FAIL line: an entry was added: $(cat "$ST/flaky.json") $(cat "$STUB/v.$c.err")"
+}
+
+# Bug it catches (#2992 review): a bug card with no test file of its own, whose issue's Done-when names its proof
+# w.test.sh, changes s.sh, which main's links tie to l.test.sh. The link made testsel() select a file, so bugnamed()
+# (lib/bugproof.sh) never ran w.test.sh and the card failed as having no test. w.test.sh runs alone with the fix
+# (passes) and without it (fails), and the check holds.
+t_bugnamedlinked() {
+  setup '[]'; linkset '{"s.sh": ["l.test.sh"]}'
+  jq -cn '{number: 7, body: "body\n\n## Done when\nw.test.sh fails on main and passes with the fix."}' > "$T/$CASE/issue.json" || fail "the issue"
+  printf '%s\n' 'while IFS=$'"'\\t'"' read -r k f; do [ "$k" = fail ] || continue; echo "$f" >> "$STUB/mainran"; bash "$f" || exit 1; done < "${CONVEYOR_TEST_RERUN:-/dev/null}"' \
+    > "$STUB/mainrun-cmd" || fail "the run on main" # stub: each file of the run's list, as test.fileCommand runs it, noted
+  fx_wt "echo new > s.sh" s.sh old w.test.sh '! grep -q old s.sh' l.test.sh true
+  fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/mainran" 2>&1)" = $'w.test.sh\nw.test.sh' ] \
+    || fail "the Done-when's w.test.sh was not the proof of a change a link ties to l.test.sh (exit $RC): $(cat "$STUB/mainran" "$FXWT.unfixed" "$T/$CASE/run.out" 2>&1)"
+}
 
 # Bug it catches (#2709, fix 135bbe4109): the first plugin update to the stop's guard had install-service's restart cut
 # the old machine's stop short after its freeze, so its loop stayed stopped (T) and held its project's run lock, and

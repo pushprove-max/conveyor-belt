@@ -270,14 +270,15 @@ mapadd() { # <worktree> <main worktree>
 # says it is test-only, and the review judges its tests. So is a change to product files whose part in them is comments
 # only (commentsonly()), with or without test files: no test of a comment can fail without it. The result says it is
 # comments only, and the review judges it.
-# A change that selects no test of its own (the test map and the links give it no test file: testsel() narrow, on
-# main's code with the whole change staged) is proved by the test
-# files the issue's `## Done when` section names that are test files of that commit (testpaths()): each named in the
+# A change with no test file of its own is proved by the test
+# files the issue's `## Done when` section names that are test files of that commit (testpaths()), whatever the test
+# map and the links select for it: each named in the
 # run's list (CONVEYOR_TEST_RERUN) as `fail<TAB><file>`, so test.fileCommand runs them
 # alone, with the fix and then without it. At least one must fail without it, and they must pass with it. When the
-# issue names none, the check is skipped and holds: the result and the card's `bugproof` line (result skipped) say why.
+# issue names none and the change selects no test (testsel() narrow, on main's code with the whole change staged), the
+# check is skipped and holds: the result and the card's `bugproof` line (result skipped) say why; when it names none and
+# the change selects a test, the card has no test (NOTEST).
 # A main-red fix card is not checked so: its proof is main's own failing cases (redproof(), its exits too).
-# That selection is read only when the change adds or changes no test file.
 bugproof() { # <card> <worktree> <issue json>
   local mwt=$CARDS/mainrun/$1.unfixed fs=() tf=() ta=() ins=() iks=() nf=() f k out rc fx held='' sha='' why nr='' sh='' stop='' cn pg=''
   rm -f "$2.unfixed"; BUGWHY=$UNFIXED; buglock "$2"; bugkeep "$2"
@@ -350,13 +351,14 @@ bugproof() { # <card> <worktree> <issue json>
     else
       bugmain "$@"
     fi
-    # Does the change select any test of its own? Asked only when it has no test file of its own. It selects none
-    # when the test map and the links give it no test file (testsel() narrow, on main's code with the whole change
-    # staged, as its card's run reads it).
+    # With no test file of its own, the test files the issue's Done-when names are its proof (bugnf()), before what the
+    # test map and the links select; with none named, the change is proved so only when it selects no test (testsel()
+    # narrow, on main's code with the whole change staged, as its card's run reads it). Bug: a link that selected a
+    # test kept the named proof from running, and the card failed as having no test.
     if [ -z "$held" ] && [ -z "$nr" ] && [ -z "$stop" ] && [ ${#fs[@]} = 0 ] \
       && git -C "$mwt" reset -q --hard && rm -f "$mwt.rerun" \
       && git -C "$2" diff --cached --binary --no-renames HEAD | git -C "$mwt" apply --index 2>/dev/null \
-      && out=$(testsel "$mwt" narrow) && [[ $out != *$'\n'* ]]; then
+      && { bugnf "$3"; [ ${#nf[@]} != 0 ] || { out=$(testsel "$mwt" narrow) && [[ $out != *$'\n'* ]]; }; }; then
       bugnamed "$@"
     fi
   else
@@ -433,21 +435,26 @@ bugmain() { # <card> <worktree> <issue json>
   # Locked only once the same cases pass with the fix (bugwith()).
   [ -z "$held" ] || bugwith "$@" "$rc"
 }
-# The part of bugproof() for a change that selects no test of its own: the test files the issue's Done-when names
-# run in bugproof()'s worktree (its mwt, with the whole change staged), with the fix and then without it, and the
-# result goes in <worktree>.unfixed. It is called by bugproof() alone, and reads and sets bugproof()'s own locals
-# (nf, held, stop, rc, fx, cn) and the global BUGWHY, which card() reads.
+# bugproof()'s nf, the test files of its commit (its mwt at its sha) that the issue's `## Done when` section names
+# (testpaths()), one each. Called by bugproof() alone.
+bugnf() { # <issue json>
+  mapfile -t nf < <(jq -r '[.body // "" | splits("\r?\n")] as $l
+    | ([range($l | length) | select($l[.] | test("^#{1,2}\\s+Done when\\s*$"; "i"))] | first) as $i | select($i != null)
+    | $l[($i + 1):] | ((map(test("^#{1,2}\\s")) | index(true)) as $e | if $e == null then . else .[:$e] end)[]
+    | scan("[^\\s`\"'"'"'(),;<>]+") | sub("::.*$"; "") | sub("(:[0-9]+(-[0-9]+)?)?[.,:;]*$"; "")' <<<"$1" 2>/dev/null \
+    | LC_ALL=C sort -u | testpaths | while IFS= read -r f; do
+        [[ $f != *$'\t'* ]] && [ "$(git -C "$mwt" cat-file -t "$sha:$f" 2>/dev/null)" = blob ] && printf '%s\n' "$f"
+      done)
+}
+# The part of bugproof() for a change with no test file of its own: the test files the issue's Done-when names (its
+# nf, bugnf()), when it names any, else none as the change selects no test, run in bugproof()'s worktree (its mwt,
+# with the whole change staged), with the fix and then without it, and the result goes in <worktree>.unfixed. It is
+# called by bugproof() alone, and reads and sets bugproof()'s own locals (nf, held, stop, rc, fx, cn) and the global
+# BUGWHY, which card() reads.
 bugnamed() { # <card> <worktree> <issue json>
   local u='' p='' ftf
   # The files the issue names are the proof now.
   BUGWHY=$UNFIXED
-  mapfile -t nf < <(jq -r '[.body // "" | splits("\r?\n")] as $l
-    | ([range($l | length) | select($l[.] | test("^#{1,2}\\s+Done when\\s*$"; "i"))] | first) as $i | select($i != null)
-    | $l[($i + 1):] | ((map(test("^#{1,2}\\s")) | index(true)) as $e | if $e == null then . else .[:$e] end)[]
-    | scan("[^\\s`\"'"'"'(),;<>]+") | sub("::.*$"; "") | sub("(:[0-9]+(-[0-9]+)?)?[.,:;]*$"; "")' <<<"$3" 2>/dev/null \
-    | LC_ALL=C sort -u | testpaths | while IFS= read -r f; do
-        [[ $f != *$'\t'* ]] && [ "$(git -C "$mwt" cat-file -t "$sha:$f" 2>/dev/null)" = blob ] && printf '%s\n' "$f"
-      done)
   if [ ${#nf[@]} = 0 ]; then
     why='the change selects no test (no test file is linked to the files it touches), and the issue'"'"'s Done-when names no test file'
     printf 'The bug-card check was skipped: %s.\n' "$why" > "$2.unfixed"; held=1

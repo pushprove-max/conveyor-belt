@@ -42,6 +42,18 @@ t_cardspineunset() {
   [ "$RC" = 0 ] && grep -qx a.test.sh "$T/$CASE/files" && ! grep -q '^s' "$T/$CASE/files" \
     || fail "with no Spine the linked a.test.sh was not listed, or a Spine file was: $(cat "$T/$CASE/files" "$T/$CASE/run.out")"
 }
+# Bug it catches: with a Spine, a file of a case that failed in the last run (s2.test.sh) was listed only when the
+# change's map and links select it (testsel() narrow), and a file that failed with no case named (s3.test.sh) not at
+# all; the Spine's list promises each file of the last run's failures (docs/configuration.md, The Card Spine).
+t_cardspinefailsleft() {
+  setup '[]'; tune '.test.cardSpine = ["s1.test.sh"]'
+  fx_wt 'echo two >> a.txt && echo o > o.test.sh' s1.test.sh s1 s2.test.sh s2 s3.test.sh s3
+  printf 'fail\ts2.test.sh\tone\nfail\ts3.test.sh\n' > "$FXWT.rerun"
+  spinelistrun 'FAILSLEFT=1'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/files")" = $'o.test.sh\ns1.test.sh\ns2.test.sh\ns3.test.sh' ] \
+    && [ "$(jq -c '{s2: .["s2.test.sh"], s3: .["s3.test.sh"]}' "$T/$CASE/reasons")" = '{"s2":"rerun:one","s3":"rerun"}' ] \
+    || fail "the Spine's list left out a file that failed in the last run: $(cat "$T/$CASE/files" "$T/$CASE/reasons" "$T/$CASE/run.out")"
+}
 # Bug it catches: an empty Spine ([]) was read as a Spine, so the links stopped adding their files.
 t_cardspineempty() {
   spinefx '[]'

@@ -90,6 +90,20 @@ t_packfileshare() {
   fx_in "tests \"$FXWT\" test.fileCommand alone"
   [ "$RC" != 0 ] && [ ! -e "$T/$CASE/ran" ] || fail "the file started with no room for its temp-space share: exit $RC, $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
 }
+# Bug it catches: the one-file runner refused the host file's settings (testTmpWaitSec -1) and ran nothing, but logged
+# no host line, so voidrun() (as `tests run`, suiterecord.sh suiterun(), reads it) took fileeach's `-- FAIL` for a
+# failed test and the file was recorded as failed.
+t_packfilehostbad() {
+  setup '[]'
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh
+  tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
+  pyfx
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && printf '{"testTmpWaitSec": -1}\n' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    || fail "the host file could not be written"
+  fx_in "tests \"$FXWT\" test.fileCommand alone; voidrun \"$FXWT\" \$? > \"$T/$CASE/void\""
+  [ ! -e "$T/$CASE/ran" ] && grep -q "^exit [0-9]*: a problem of the host, not of a test: the host file's testTmpWaitSec" "$T/$CASE/void" \
+    || fail "a file the host file kept from starting was read as a test result: $(cat "$T/$CASE/void" "$FXWT.test" "$T/$CASE/run.out" 2>&1)"
+}
 # Bug it catches: the split check (speedproof.sh) times an engine case file's start-up by a `fail` line naming the case
 # conveyor-no-case, which no file has; the one-file runner passed that name on, the engine's runner refused it as an
 # unknown case (exit 2), and the check fell back to test.splitAllowance. The file must get a case list of one space,

@@ -82,6 +82,18 @@ t_lintcalledslice() {
   [ "$(readied)" = ready ] && grep -qxF "$CALLED" "$T/$CASE/run.out" \
     || fail "a split part whose parent names the policy file stopped for the yes: $(cat "$T/$CASE/run.out")"
 }
+# Bug it catches: the owner wrote a line above a split part's note; the pick reads the note on any line of the part's
+# own text (jq/upnext.jq splitwait), but sliceparent() (lib/paths.sh) read only the first line, so the part lost its
+# parent #5, which names the policy file, and stopped for the yes.
+t_lintcalledsliceprose() {
+  calledsetup 'body of 7' 'echo t1 >> .conveyor/lint-traps.sh' "$(issue 5 2026-01-01 | jq -c '.body = "Add a check to .conveyor/lint-traps.sh"')"
+  jq -cn '{card: "c1", issue: 5, step: "split", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: ""}' >> "$ST/cards.jsonl" \
+    && jq -cn '{number: 0, title: "part of 5", labels: [], milestone: null, body: "Do this part first.\n\nFollow-up of #5: slice 1 of 2. Conveyor card c1 split #5 under the rule Split large issues.\n\n## Done when\n- the check is built"}' > "$STUB/slice.json" \
+    || fail "the split line of #5 or its part could not be written"
+  readygate slice.json
+  [ "$(readied)" = ready ] && grep -qxF "$CALLED" "$T/$CASE/run.out" \
+    || fail "a split part with a line above its note stopped for the yes its parent's text gives: $(cat "$T/$CASE/run.out")"
+}
 
 # Bug (review E3): the part's body and its parent's were joined before they were read, so a part naming
 # .conveyor/project.json and a parent with the word lint freed a change of the pack's lint field. One body must name

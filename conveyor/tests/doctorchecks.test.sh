@@ -144,7 +144,7 @@ t_doctoraskerror() {
 }
 # Issue 3007. Bugs caught: doctor passed a Card Spine that names a file git does not track (here one in the folder but
 # not in the index), at which each card's Test step stops; it said nothing of a Spine that no card runs, with the rule
-# Skip the Test step on; and gave no advice for a Spine whose total time is over 120 s. A tracked Spine file is not named.
+# Skip the Test step on. A tracked Spine file is not named.
 t_doctorspine() {
   local X out; doctordone
   echo true > "$S/u.test.sh"
@@ -156,7 +156,9 @@ t_doctorspine() {
     || fail "doctor did not name the Spine file git does not track, alone: $out"
   grep -qx "warning: The Spine is set, but the rule Skip the Test step is on: cards do not run it, and the rules for fewer tests are off; fix: .*" <<<"$out" \
     || fail "doctor did not say the Spine is set with the Test step skipped: $out"
-  grep -qx "note: The Spine takes 130 s: each card's Test step runs it" <<<"$out" || fail "doctor gave no advice for a Spine of 130 s: $out"
+  # Bug it catches: with the rule Skip the Test step on, doctor said the Test step runs the Spine just after its
+  # warning that no card runs it. The advice for a Spine over 120 s is t_cardspineshow's, with the rule off.
+  ! grep -q "The Spine takes" <<<"$out" || fail "doctor said each card's Test step runs the Spine while the Test step is skipped: $out"
 }
 # Issue 3010. Bugs caught: doctor said nothing of a Spine set with pipelineFiles empty, whose cards are not told they
 # need fewer tests (spinetext()); or it said one of the two Spine warnings for a project in order (the Spine set, the

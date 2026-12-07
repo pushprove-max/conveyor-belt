@@ -538,11 +538,18 @@ fromtext() { # <issue number>
     && [ -n "$l" ] && printf '%s' "${FROMLINE/\%s/$l}"
   return 0
 }
-# The parent issue N of a slice of a split (its body opens "Follow-up of #N: slice ", lib/slices.sh, lib/grow.sh),
-# filed as an issue or as a card with no issue; nothing for any other issue. cardmockup() (lib/mockup.sh) and
-# parentbrief() and inherit() (lib/prompts.sh) call it.
+# The parent issue N of a slice of a split (a line of its own text, not quoted and not in a code fence, opens
+# "Follow-up of #N: slice <i> of <n>. Conveyor card ", lib/slices.sh, lib/grow.sh), filed as an issue or as a card with
+# no issue; nothing for any other issue. The note is read on any such line, as the pick reads it (bodylines of
+# ownbodied(), lib/grow.sh; splitwait, jq/upnext.jq): an owner may write above it. Bug: only the first line was read,
+# so a part with a line above its note was picked but lost its parent's text (the lint gate stopped it for a policy
+# file only its parent names). cardmockup() (lib/mockup.sh), lintcalled() (lib/lint.sh) and parentbrief() and
+# inherit() (lib/prompts.sh) call it.
 sliceparent() { # <issue json>
-  jq -r '.body // "" | split("\n")[0]' <<<"$1" 2>/dev/null | sed -nE 's/^Follow-up of #([1-9][0-9]{0,8}): slice [0-9]+ of [0-9]+\. Conveyor card .*/\1/p'
+  local j
+  declare -F ownbodied > /dev/null || . "${BASH_SOURCE[0]%/*}/grow.sh" 2>/dev/null || return 0
+  j=$(jq -c '[.]' <<<"$1" 2>/dev/null) && j=$(ownbodied "$j" 2>/dev/null) || return 0
+  jq -r "$BODYLINES"'.[0] | first(bodylines[] | capture("^Follow-up of #(?<p>[1-9][0-9]{0,8}): slice [0-9]+ of [0-9]+\\. Conveyor card ").p) // empty' <<<"$j" 2>/dev/null
 }
 # The issue N a review follow-up follows (its body opens "Follow-up to #N (Conveyor card ", fufile() in
 # lib/fufile.sh), filed as an issue or as a card with no issue; nothing for any other issue, and for #0 (a follow-up

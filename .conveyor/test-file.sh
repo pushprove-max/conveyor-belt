@@ -83,7 +83,15 @@ esac
 # The file runs with its share of the temp space and a TMPDIR of its own, removed when it ends, as the full suite runs
 # each file (share_run, .conveyor/test-share.sh): it waits for room for its share, or does not start, with the reason;
 # one that writes past its share fails alone.
-tmp=$(mktemp -d "$(share_tmpbase)/test-file.XXXXXXXXXX") || { echo "test-file: its temp folder could not be made; $f not run" >&2; exit 2; }
+# nostart <why>: the file is not started for a problem of the host (no temp folder, or host file settings the share
+# refuses): it is logged `TESTRUN host<TAB><file><TAB><why>` in the run's log folder (CONVEYOR_TEST_LOG), which the
+# engine's voidrun() (hostonly(), lib/testlist.sh) reads as no result, and the runner exits 2. Bug: with no such line
+# the run's `-- FAIL` line was taken for a failed test, and `tests run` recorded the file as failed.
+nostart() {
+  [ ! -d "${CONVEYOR_TEST_LOG:-}" ] || printf 'TESTRUN host\t%s\t%s\n' "$f" "$1" >> "$CONVEYOR_TEST_LOG/test-file.log"
+  echo "test-file: $1; $f not run" >&2; exit 2
+}
+tmp=$(mktemp -d "$(share_tmpbase)/test-file.XXXXXXXXXX") || nostart "its temp folder could not be made"
 trap 'chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
-share_init "$tmp" > "$tmp/why" || { echo "test-file: $(cat "$tmp/why"); $f not run" >&2; exit 2; }
+share_init "$tmp" > "$tmp/why" || nostart "$(cat "$tmp/why")"
 share_run "test-file: $f" "$tmp/f" "${cmd[@]}"

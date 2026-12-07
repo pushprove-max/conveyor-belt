@@ -459,8 +459,8 @@ Tests:
   prints the total time and one line of state: "Cards run the Spine", "The Spine is set, but the rule Skip the Test
   step is on: cards do not run it, and the rules for fewer tests are off", or "No Spine is set: a card chooses its
   test files". When the Spine is set and `pipelineFiles` is empty, it adds "The Spine is set, but pipelineFiles names
-  no core path: the rules for fewer tests are off". When the total is over 120 seconds, it adds "The Spine takes <n>
-  s: each card's Test step runs it". It changes no file. `conveyor doctor` shows the same two lines about the rules
+  no core path: the rules for fewer tests are off". When the total is over 120 seconds and the rule Skip the Test step
+  is off, it adds "The Spine takes <n> s: each card's Test step runs it". It changes no file. `conveyor doctor` shows the same two lines about the rules
   for fewer tests as warnings.
 - `tests spine core` shows the core paths of the Card Spine. It prints each path in `pipelineFiles` with the word
   `pipelineFiles` beside it. Then it prints each glob in `areas` whose rule file has the line `Core: yes` in its
@@ -582,7 +582,9 @@ Tests:
   page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
   with a `panels` object. Both commands refuse a file that has no `panels` object, such as the output of
   `conveyor.sh snapshot`, because the page shows nothing from it. Both commands also refuse the Board's page (a page
-  that loads `app.js`) with no `--data`, because that page shows no data from the file alone. The browser is the Chromium that
+  that loads `app.js`) with no `--data`, because that page shows no data from the file alone. `shots` takes that page
+  with no `--data` when a `data.js` file is in the same folder, as with the Board in the state folder, because the
+  page then reads its data from that file. The browser is the Chromium that
   Playwright installed on the host. The machine runs one browser at a time, and the browser holds one test slot while
   it runs. A run that fails takes no pictures, and the card goes on. These exit codes tell why:
   - 3: another card held the browser for 300 seconds (`shots: another card holds the browser; no pictures taken`).
@@ -789,8 +791,8 @@ Setup and the engine:
   not called) ([Lint](configuration.md#lint)).
   When `test.cardSpine` lists a file, `doctor` shows a `missing` line for each file of the list that git does not
   track, as each card's Test step stops at that file. It shows a `warning` line when the rule Skip the Test step is
-  on, as no card then runs the Spine. When the Spine's total time is over 120 seconds, it shows the note "The Spine
-  takes <n> s: each card's Test step runs it" ([The Card Spine](configuration.md#the-card-spine)).
+  on, as no card then runs the Spine. When the Spine's total time is over 120 seconds and that rule is off, it shows
+  the note "The Spine takes <n> s: each card's Test step runs it" ([The Card Spine](configuration.md#the-card-spine)).
 - `setup pack-commit` shows the pack's change that is not committed. `setup pack-commit yes` commits only the pack on
   the default branch, and `setup pack-commit no` commits nothing ([Setup](setup.md)). When the rule "Push when a card
   lands" is on, `yes` also pushes the commit, through the project's pre-push hook. The push runs in the background,

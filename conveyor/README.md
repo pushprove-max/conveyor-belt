@@ -2402,11 +2402,11 @@ two words are not comment changes. Blank lines can change too. Its result says t
 A change with any other product file, such as a `.css`, `.html`, `.sh` or `.py` file, or with any other change, is
 checked as above.
 
-A change that selects no test of its own is checked another way. This is a change where every changed line is a
-comment, or one that touches no file linked to a test: the test map and the links give it no test file on main's
-code with the whole change staged. The check then runs the test files that the issue's `## Done when` section names, alone, on
-main's code with the fix and without it. At least one must fail without the fix, and they must pass with it. When
-the issue names no test file, the card goes on to review with no check. Its `bugproof` line (result `skipped`) and
+A change that adds or changes no test file is checked another way. The check runs the test files that the issue's
+`## Done when` section names, alone, on main's code with the fix and without it. It runs them even when the test map
+or the links give the change a test file. At least one must fail without the fix, and they must pass with it. When
+the issue names no test file and the change touches no file linked to a test (the test map and the links give it no
+test file on main's code with the whole change staged), the card goes on to review with no check. Its `bugproof` line (result `skipped`) and
 the result the review sees say why. The review reads that change as it reads any other.
 
 A bug card that speeds up one test file is checked another way too. This is an issue whose title starts "Speed up the
