@@ -46,6 +46,8 @@ EOF
   [ "$(st 'select(.step == "build") | [.model, .effort, .tokens.claude, .usage, .stats.turns, .stats.tools] | tojson')" \
     = '["opencode:prov/mod-1",null,188,{"input":110,"write":50,"write1h":0,"read":2100,"output":28,"cost":0.025},2,{"bash":1}]' ] \
     || fail "the build line: $(st 'select(.step == "build")')"
+  # Bug (#3053): the line named no CLI, and its tokens under claude read as a Claude Code session: cli names the seat's.
+  [ "$(st 'select(.step == "build") | .cli')" = opencode ] || fail "the OpenCode build line's cli is not opencode: $(st 'select(.step == "build")')"
   [ ! -e "$STUB/sessions" ] || fail "Claude Code ran for an OpenCode model: $(cat "$STUB/sessions")"
   [ "$(st 'select(.step == "landed") | .issue')" = 7 ] || fail "the card did not land: $(st '"\(.step) \(.reason)"')"
   # The Rules panel names no effort for the OpenCode builder (it is given none), not the seed's medium. One snapshot
@@ -305,7 +307,7 @@ t_opencodeclaude() {
   [ "$(cat "$STUB/sessions")" = "-p --model m --effort medium --permission-mode bypassPermissions --disallowedTools $nt --setting-sources  --strict-mcp-config --settings $T/$CASE/cards/$c.settings --output-format stream-json --verbose" ] \
     || fail "the Claude build was not launched as before: $(cat "$STUB/sessions")"
   [ "$(cat "$STUB/claude-env")" = 'none none' ] && [ ! -e "$STUB/oc-run" ] || fail "the Claude build was given OpenCode's environment, or OpenCode ran: $(cat "$STUB/claude-env")"
-  [ "$(st 'select(.step == "build") | [.model, .effort, .tokens.claude, .usage] | tojson')" = '["m","medium",35,{"input":10,"write":20,"write1h":0,"read":999,"output":5}]' ] \
+  [ "$(st 'select(.step == "build") | [.model, .effort, .tokens.claude, .usage, .cli] | tojson')" = '["m","medium",35,{"input":10,"write":20,"write1h":0,"read":999,"output":5},"claude"]' ] \
     || fail "the Claude build's line: $(st 'select(.step == "build")')"
   [ "$(st 'select(.step == "landed") | .issue')" = 7 ] || fail "the card did not land: $(st '"\(.step) \(.reason)"')"
 }

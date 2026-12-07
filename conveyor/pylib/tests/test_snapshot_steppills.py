@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The model, effort, dollars and CLI of each step the Card Inspector's rows read (#3053): a whole snapshot, assembled
+from a state folder and a cards folder (asmfix.py, the fixture it shares with test_snapshot_assemble.py), gives them on the track's records of a
+belt card. Run by conveyor/unit/unit.sh when a module named below changes, or from the repository's root:
+python3 -S -m unittest conveyor/pylib/tests/test_snapshot_steppills.py."""
+# unit: conveyor/pylib/snapshot/track.py
+# unit: conveyor/pylib/snapshot/metrics.py
+# unit: conveyor/pylib/snapshot/assemble.py
+# unit: conveyor/pylib/cardruns.py
+# unit: conveyor/pylib/snapshot/rowsio.py
+import importlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if CONVEYOR not in sys.path:
+    sys.path.insert(0, CONVEYOR)
+asm = importlib.import_module("pylib.tests.asmfix")
+OPEN, line = asm.OPEN, asm.line
+
+FOUR = ("model", "effort", "usd", "cli")
+
+
+def used(n):
+    """A session's tokens and usage of n input and n output tokens."""
+    return {"tokens": {"claude": 2 * n, "codex": 0}, "usage": {"input": n, "write": 0, "write1h": 0, "read": 0, "output": n}}
+
+
+# The open card's lines after its worktree: a Claude build, the tests, a Claude judge and a Codex review of the
+# review, its lint, and a fix that runs now (its start line; its live record below).
+LINES = [line(OPEN, 5, "brief", "02:02:00"), line(OPEN, 5, "start", "02:02:01", of="build"),
+         line(OPEN, 5, "build", "02:20:00", model="claude-opus-5-5", effort="medium", cli="claude", **used(100000)),
+         line(OPEN, 5, "test", "02:25:00", result="pass", before="review"), line(OPEN, 5, "start", "02:25:01", of="review"),
+         line(OPEN, 5, "judge", "02:29:50", of="review", sec=19, judgedAt="2026-11-10T02:29:40Z", model="claude-opus-5-5",
+              effort="medium", cli="claude", **used(1000)),
+         line(OPEN, 5, "review", "02:30:00", result="NO-GO", model="gpt-5.6-terra", effort="high", cli="codex",
+              tokens={"claude": 0, "codex": 9000}, usage={"input": 8000, "write": 0, "write1h": 0, "read": 0, "output": 1000}),
+         line(OPEN, 5, "lint", "02:31:00", result="findings", lint={"asInstalled": True, "commands": [], "gate": "review"}),
+         line(OPEN, 5, "start", "02:31:01", of="fix")]
+LIVE = {"step": "fix", "at": "2026-11-10T02:31:01Z", "last": "2026-11-10T02:40:00Z", "turns": 3, "model": "claude-opus-5-5",
+        "effort": "medium", "seatCli": "claude", "usage": {"input": 5000, "write": 0, "write1h": 0, "read": 0, "output": 500}}
+
+
+class StepPills(unittest.TestCase):
+    def setUp(self):
+        asm.putback(self)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        self.st, self.args = asm.fixture(d)
+        self.cards = os.path.join(d, "cards")
+
+    def test_model_steps_reach_the_track_through_the_snapshot(self):
+        """Bug caught (#3053): the Inspector's step rows had no model, effort, dollars or CLI, or had them only when the
+        track was called on a hand-made card: here the journal lines, the card's priced steps (cardruns) and its live
+        record go through the whole snapshot. The build, judge and review records each carry the line's model, its
+        effort, the step's dollars and the CLI the line names (the review's codex, from its cli field, though its model
+        is gpt); the running fix carries the live record's model, effort, dollars so far and CLI (its seatCli, which
+        watch() writes), so a running row that drops cli reads None and fails; the Tests and Lint records carry none of
+        the four."""
+        asm.write(os.path.join(self.st, "cards.jsonl"), "".join(x + "\n" for x in asm.CARDS + LINES))
+        asm.write(os.path.join(self.cards, OPEN + ".live"), json.dumps(LIVE) + "\n")
+        rc, out, err = asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        c = next(c for c in json.loads(out)["belt"] if c["card"] == OPEN)
+        recs = c["track"]["records"]
+        got = {("running" if r["state"] == "now" else r["name"]): [r.get(k) for k in FOUR] for r in recs if any(k in r for k in FOUR)}
+        self.assertEqual(list(got), ["building", "judge", "review 1 (NO-GO)", "running"], recs)
+        self.assertEqual([v[0:2] + [v[3]] for v in got.values()],
+                         [["claude-opus-5-5", "medium", "claude"], ["claude-opus-5-5", "medium", "claude"], ["gpt-5.6-terra", "high", "codex"],
+                          ["claude-opus-5-5", "medium", "claude"]], recs)
+        # Each priced: the dollars timeline() gives the step (the card's metrics), the running fix's its live dollars so far.
+        usd = {s["step"]: s["usd"] for s in c["metrics"]["timeline"]}
+        self.assertTrue(all(isinstance(v[2], float) and v[2] > 0 for v in got.values()), got)
+        self.assertEqual([got["building"][2], got["judge"][2], got["review 1 (NO-GO)"][2]], [usd["build"], usd["judge"], usd["review"]])
+        rows = {r["name"]: r for r in recs}
+        self.assertEqual([k for n in ("tests passed", "lint") for k in FOUR if k in rows[n]], [], "a Tests or Lint record given model fields")
+
+
+if __name__ == "__main__":
+    unittest.main()

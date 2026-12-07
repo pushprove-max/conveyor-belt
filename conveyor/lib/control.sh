@@ -1428,6 +1428,7 @@ askuse() { # <agent> <folder> <model> <effort> <seconds>
        // {unread: "the judge'"'"'s answer holds no token usage"})' "$2/raw" 2>/dev/null) ;;
   esac
   [ -n "$u" ] || u=$(jq -cn --arg m "$3" --arg e "$4" --argjson s "$5" '{model: $m, effort: $e, sec: $s, unread: "the judge'"'"'s answer holds no token usage"}')
+  [ -z "$1" ] || u=$(jq -c --arg a "$1" '. + {cli: $a}' <<<"$u" 2>/dev/null || printf '%s\n' "$u") # cli: the CLI the seat ran it on (the Card Inspector's model pill)
   printf '%s\n' "$u"
 }
 # The judge's call of Pick for me (cardpick()) and of the rule Pick settings (pickjudge(), lib/modelpick.sh), on the

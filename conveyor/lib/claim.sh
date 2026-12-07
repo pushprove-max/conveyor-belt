@@ -249,14 +249,14 @@ conflictof() { # <worktree> <base commit, or ""> <why>
 # ok or failed, fitKind clean, threeway, judge or session (union on older records), and sec, the seconds since the fit began. With no
 # start, no line. A fast resolver's judge call that ran (<judge>: fastfit()'s fj)
 # puts its model, effort, tokens, usage (or unread) and stats (the models that ran it: stats.byModel, which a Claude
-# judge can name apart from the model asked) on the line, as a split line holds its judge's, so spent()
+# judge can name apart from the model asked) and cli (the CLI its seat ran it on, judgecall()) on the line, as a split line holds its judge's, so spent()
 # (lib/records.sh) and the Board (jq/rows.jq) price it at the models that ran; with no start, the paid call still gets a line, its sec the call's.
 fitrec() { # <card> <issue> <ok|failed> <kind> <SECONDS at the fit's start, or ""> [<judge>]
   local s=null
   [ -n "$5" ] || [ -n "${6:-}" ] || return 0
   [ -z "$5" ] || s=$((SECONDS - $5))
   record "$1" "$2" fit "$3" "$(jq -cn --arg k "$4" --argjson s "$s" --argjson j "${6:-null}" '{fitKind: $k, sec: ($s // $j.sec)}
-    + ($j // {} | {model, effort, tokens, usage, stats, unread} | with_entries(select(.value != null)))')"
+    + ($j // {} | {model, effort, tokens, usage, stats, unread, cli} | with_entries(select(.value != null)))')"
 }
 # After a merge at landing (settle(): a clean three-way merge, the fast resolver's or the session that brings the card onto
 # main; card(): the rebuild and the port), before any test runs: every file the staged change at <worktree> changes

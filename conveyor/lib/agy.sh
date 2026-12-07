@@ -127,7 +127,7 @@ antigravityreview() { # <worktree> <brief> <instructions> <model> <effort>
   serenaargs "$1" review antigravity # Serena by the rule Serena (lib/serena.sh): its .agents/mcp_config.json and SERENA_SAY
   sec=$SECONDS
   (agyro "$1" "$4" "$5" --add-dir "$1.rv" <<<"$p$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) &
-  watch $! "$1.events" "$1.live" review "$4" antigravity "$5"; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"; agyidkeep "$1" "$1.events" # its conversation, which tidy() cleans (lib/claudelast.sh)
+  watch $! "$1.events" "$1.live" review "$4" antigravity "$5" antigravity; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"; agyidkeep "$1" "$1.events" # its conversation, which tidy() cleans (lib/claudelast.sh)
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || { echo "the worktree could not be put back after the review"; return 1; }
   f=$(jq -cRn --arg m "$4" --arg e "$5" --argjson s "$sec" "$AGYREAD" "$1.events" 2>/dev/null | tail -n 1)
   jq -e 'objects | has("ok")' <<<"$f" >/dev/null 2>&1 \

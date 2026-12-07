@@ -16,6 +16,26 @@
     # in <files> with <issue or card>" (conflictof(), lib/claim.sh); "The change conflicts with main" for a line
     # with no reason, as an older card's or one whose conflict named no file (track.py conflictwhy).
     def conflictwhy: if (.reason | type) == "string" and .reason != "" then .reason else "The change conflicts with main" end;
+    # The step of the priced step a journal line makes: a blocked line's, its spent session's (track.py lkey()).
+    def lkey: (if .step == "blocked" then .failed else .step end) | if type == "string" then . else null end;
+    # Line $i of $log's model, effort and dollars (as the metrics' timeline gives them) from card $c's priced step of
+    # that line, and the line's own cli (the CLI its seat ran it on, as the engine wrote it; null on an older line): {}
+    # for a line that ran no model. The n-th line of one step and time gets the n-th priced step of them, a blocked
+    # line's counted from their end (track.py lpriced() and lmodel()).
+    def lmodel($c; $log; $i): $log[$i] as $ln | ($ln | lkey) as $k | $ln.time as $t | ($ln.step == "blocked") as $bl
+      | if $k == null or ($t | type) != "string" then {} else
+          [range(0; $log | length) as $j | select($log[$j] | lkey == $k and .time == $t and (.step == "blocked") == $bl) | $j] as $same
+          | [$c.steps[]? | objects | select(.step == $k and .time == $t)] as $cs
+          | ([$same[] | select(. < $i)] | length) as $n
+          | (if $bl then ($cs | length) - ($same | length) + $n else $n end) as $x
+          | (if $x >= 0 and $x < ($cs | length) then $cs[$x] else null end) as $s
+          | ($s | if . == null then null else .pricedAs // .model end) as $m
+          | if ($m | type) == "string" and $m != "" then {model: $m, effort: $s.effort, usd: $s.usd, cli: ($ln.cli | if type == "string" and . != "" then . else null end)} else {} end end;
+    # The same four of the step in progress, from the card's live record when it names a model; cli its seatCli, the CLI
+    # its seat runs it on (watch() writes it; null on an older record) (track.py lmodelnow()).
+    def lmodelnow($c): $c.live.model as $m
+      | if ($m | type) == "string" and $m != "" then {model: $m, effort: ($c.live.effort // null), usd: ($c.live.usd // null),
+          cli: ($c.live.seatCli | if type == "string" and . != "" then . else null end)} else {} end;
     def track($of; $perr): . as $c | .x.log as $log
       | ["queued", "picked", "worktree ready", "dependencies linked", "brief written", "building", "review 1", "fix 1", "review 2", "fix 2", "review 3",
          "tests", "rebuild", "landing", "pushed", "issue closed", "follow-ups filed"] as $names
@@ -319,12 +339,14 @@
                     # A lint line's commands, {n, run, result, sec, findings}: the Board shows a row a command in place of the reason.
                     lint: (if $l.step == "lint" and ($l.lintCommands | length) > 0 then $l.lintCommands else null end)}
                    + (if $ws != [] and $l.step != "start" and ($between | not) then {waits: $ws} else {} end)
-                   | with_entries(select(.value != null and .value != ""))),
+                   | with_entries(select(.value != null and .value != "")))
+                # A step that ran a model: its model, effort, dollars and CLI (the Card Inspector's pills).
+                + lmodel($c; $log; $k),
                 # The rebuild or port after a landing conflict: a row "back to Build" with its reason, once a rebuild (a
                 # wait for room under the cap writes a start line of the rebase before began()'s, caphold(), lib/cardland.sh).
                 (if $l.step == "start" and $l.of == "rebase" and ($k > 0 and $log[$k - 1].step == "start" and $log[$k - 1].of == "rebase" | not)
                  then {name: "back to Build", state: "done", sec: null, at: $l.time, chip: [($l | conflictwhy), "warn"]} else empty end)]
            + (if $label == "" or $after == "wait" then [] else [{name: $label, sec: null} + (if $after | IN("pushfail", "pushheld", "issuefail")
                # A failed push or close of the issue: when it was last seen (the last line's time) and why, as the push step says.
-               then {state: "failed", at: $last.time, why: $why} | with_entries(select(.value != null and .value != "")) elif $dec then {state: "todo"} else {state: "now"} end)] end))};
+               then {state: "failed", at: $last.time, why: $why} | with_entries(select(.value != null and .value != "")) elif $dec then {state: "todo"} else {state: "now"} + lmodelnow($c) end)] end))};
 

@@ -191,6 +191,18 @@ t_cxjudgenousage() {
   jq -se 'last | (.unread | type) == "string" and (.usage | type) != "object" and (.failed | type) == "string"' "$T/$CASE/failed" >/dev/null \
     || fail "a failed Codex judge call with no usage in its events gave no unread: $(cat "$T/$CASE/failed")"
 }
+# Bug (#3053): a judge call outside the review named no CLI on its line: fitrec() (lib/claim.sh) dropped the cli the
+# fast resolver's judge call gives (judgecall()), and askuse() (lib/control.sh: the split, grown and seat-picker
+# calls' lines) gave none, so the Card Inspector's model pill of those steps read null. Each names its seat's, codex.
+t_judgecallcli() {
+  # shellcheck disable=SC2016 # expanded in cread's shell
+  cread 'echo "F1 DECLINE: no" > "$STUB/review.1" && w=$CONVEYOR_CARDS/c7 && git -C "$R" worktree add -q --detach "$w" \
+    && export CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" REVIEW_TIMEOUT=60 && j=$(judgecall "$w" instructions findings) \
+    && record() { printf "%s\n" "$5"; } && fitrec c7 7 ok judge "" "$j" > "$T/$CASE/fit" && mkdir "$T/$CASE/ask" && askuse codex "$T/$CASE/ask" x low 3 > "$T/$CASE/ask.out"' \
+    || fail "the judge call, the fit line or the call's usage failed: $(cat "$T/$CASE/out")"
+  [ "$(jq -r '"\(.fitKind) \(.model) \(.cli)"' "$T/$CASE/fit")" = 'judge x codex' ] || fail "the fit line of a Codex judge call does not name codex: $(cat "$T/$CASE/fit")"
+  [ "$(jq -r .cli "$T/$CASE/ask.out")" = codex ] || fail "a Codex call's usage does not name codex: $(cat "$T/$CASE/ask.out")"
+}
 # Bug: a review outside a benchmark's container ran without Codex's read-only sandbox.
 t_cxreviewsandbox() {
   cxreview || fail "the review failed: $(cat "$T/$CASE/out")"

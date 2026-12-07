@@ -343,6 +343,8 @@ LOG = [(k, lambda x, c, k=k: x.get(k)) for k in ("step", "of", "result", "time",
     ("pr", _when(_is("pushed"), "pr")),
     ("flaky", _when(_is("pushed"), "flaky")),
     ("failed", lambda x, c: g(x.get("spent"), "step") if _step(x) == "blocked" else None),
+    # The CLI the seat ran the line's session, review or judge on (a blocked line's: its spent session's), for the track's records.
+    ("cli", lambda x, c: g(x.get("spent"), "cli") if _step(x) == "blocked" else x.get("cli")),
     ("n", lambda x, c: jlen(x.get("followups")) if _step(x) == "filed" else None),
     ("reason", _when(_reasonkept, "reason")),
     ("gate", lambda x, c: g(x.get("lint"), "gate") if _step(x) == "lint" else None),

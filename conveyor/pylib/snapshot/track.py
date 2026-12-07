@@ -3,6 +3,7 @@
 and track(of, perr), its six steps, the 17 steps of its detail and every line it recorded."""
 from .jqv import alt, each, fromdate, g, isnum, jcmp, jin, jlen, test
 from .jqv import tostring as tstr
+from .metrics import timeline
 
 NAMES = ["queued", "picked", "worktree ready", "dependencies linked", "brief written", "building", "review 1", "fix 1", "review 2", "fix 2",
          "review 3", "tests", "rebuild", "landing", "pushed", "issue closed", "follow-ups filed"]
@@ -487,7 +488,7 @@ def track(c, of, perr):
             "files": None if src is None else (alt(src.get("files"), None) if kind == "test" else src.get("files")),
             "tests": None if src is None else (alt(src.get("tests"), None) if kind == "test" else src.get("tests")),
             "list": None if src is None else (alt(src.get("list"), None) if kind == "test" else src.get("list")),
-            "detail": detail, "detailAt": at, "records": records(log, label, after, dec, last, why)}
+            "detail": detail, "detailAt": at, "records": records(log, label, after, dec, last, why, c)}
 
 
 def grownname(ln, r):
@@ -593,14 +594,66 @@ def lmore(ln):
     return {k: v for k, v in d.items() if v is not None and v != ""}
 
 
-def records(log, label, after, dec, last, why):
+def lkey(ln):
+    """The step of the priced step a journal line ln makes: a blocked line's, its spent session's (failed)."""
+    k = ln.get("failed") if ln.get("step") == "blocked" else ln.get("step")
+    return k if isinstance(k, str) else None
+
+
+def lpriced(log, c):
+    """Card c's priced step of each line of its log (None for a line with none), by place: the n-th line of one step
+    and time is given the n-th priced step of that step and time, so two calls written in one second (warmstop()'s two
+    pings) each get their own price, not the first's. The card's steps hold its session lines' steps, in line order,
+    then its blocked lines' (rowsview: s1, then s2): a blocked line is counted from the end of its step and time's."""
+    by, grp = {}, {}
+    for s in each(g(c, "steps"), True):
+        if isinstance(s, dict) and isinstance(s.get("step"), str) and isinstance(s.get("time"), str):
+            by.setdefault((s["step"], s["time"]), []).append(s)
+    for i, ln in enumerate(log):
+        t = ln.get("time")
+        if lkey(ln) is not None and isinstance(t, str):
+            grp.setdefault((lkey(ln), t, ln.get("step") == "blocked"), []).append(i)
+    out = [None] * len(log)
+    for (k, t, bl), ix in grp.items():
+        cs = by.get((k, t), [])
+        off = len(cs) - len(ix) if bl else 0
+        for n, i in enumerate(ix):
+            if 0 <= off + n < len(cs):
+                out[i] = cs[off + n]
+    return out
+
+
+def lmodel(ln, s):
+    """The model, effort and dollars (as timeline() gives them) and the CLI of the step a journal line ln recorded, from
+    its priced step s (lpriced()): {} for a line that ran no model (a lint, a test run, a set-up step). cli is the
+    line's own field, the CLI its seat ran it on (the engine writes it, never worked out here): null on a line from
+    before the engine wrote it."""
+    t = {} if s is None else timeline(s)
+    if not isinstance(t.get("model"), str) or t["model"] == "":
+        return {}
+    cli = ln.get("cli")
+    return {"model": t["model"], "effort": t.get("effort"), "usd": t.get("usd"), "cli": cli if isinstance(cli, str) and cli != "" else None}
+
+
+def lmodelnow(c):
+    """The same four of the step in progress, from card c's live record when it names a model (usd: its dollars so far;
+    cli: its seatCli, the CLI its seat runs it on, as watch() writes it; null on a record from before it did)."""
+    m = g(c, "live", "model")
+    if not isinstance(m, str) or m == "":
+        return {}
+    cli = g(c, "live", "seatCli")
+    return {"model": m, "effort": alt(g(c, "live", "effort"), None), "usd": alt(g(c, "live", "usd"), None),
+            "cli": cli if isinstance(cli, str) and cli != "" else None}
+
+
+def records(log, label, after, dec, last, why, c):
     p = log[0] if log else {}
     try:
         sec = fromdate(g(p, "time")) - fromdate(g(p, "created"))
     except ValueError:
         sec = None
     out = [{"name": "queued", "state": "done", "sec": sec, "at": alt(g(p, "time"), None) if log else None}]
-    seen = {}
+    seen, pr = {}, lpriced(log, c)
     for i, ln in enumerate(log):
         st = ln.get("step")
         nth = seen.get(st, 0) + 1
@@ -634,7 +687,7 @@ def records(log, label, after, dec, last, why):
         # A judge's step ends when its call ended, a keep-warm ping's when the ping ended: not when their lines were written.
         at = alt(ln.get("judgedAt"), ln.get("time")) if st == "judge" else alt(ln.get("pingedAt"), ln.get("time")) if st == "warm" else ln.get("time")
         out.append({"name": lname(ln, nth), "state": lstate(ln), "sec": sec, "at": at, **lextra(ln), **lmore(ln),
-                    **({"waits": ws} if ws and st != "start" and not between else {})})
+                    **({"waits": ws} if ws and st != "start" and not between else {}), **lmodel(ln, pr[i])})
         # The rebuild or port after a landing conflict: a row "back to Build" with its reason, once a rebuild (a wait
         # for room under the cap writes a start line of the rebase before began()'s, caphold(), lib/cardland.sh).
         if st == "start" and ln.get("of") == "rebase" and not (i > 0 and g(log[i - 1], "step") == "start" and g(log[i - 1], "of") == "rebase"):
@@ -643,6 +696,6 @@ def records(log, label, after, dec, last, why):
         if after in FAILS:
             x = {k: v for k, v in {"state": "failed", "at": g(last, "time"), "why": why}.items() if v is not None and v != ""}
         else:
-            x = {"state": "todo" if dec else "now"}
+            x = {"state": "todo"} if dec else {"state": "now", **lmodelnow(c)}
         out.append({"name": label, "sec": None, **x})
     return out

@@ -590,8 +590,13 @@ so on), at medium effort. The Board's Judge row offers every installed CLI, says
 the judge runs on the reviewer's CLI, and shows the model the judge runs on when it is left at default. When the judge cannot run, fails
 or gives an answer that cannot be read, every finding is accepted: no card is blocked by the judge. An answer with some lines that cannot be read keeps the decisions of the lines that can: a finding with no such line, or with two decision lines, is accepted. A line that starts with the finding's number but is not a decision, such as `F1 is a real problem`, does not cancel the finding's one decision line. The `judge` field of the review's line then keeps the last 2,000 characters of the answer and the number of findings decided.
 A review that the judge reads also leaves a line of step `judge` in the card's records, written right before the review's
-line. Its fields are `of` (`review`), `model`, `effort`, `sec`, `tokens`, `usage` and `stats` of the judge, and `judgedAt`,
-the time the judge's call ended. Its result is `ok`, or `failed` with `reason`, the text of why. The card's track draws the
+line. Its fields are `of` (`review`), `model`, `effort`, `sec`, `tokens`, `usage` and `stats` of the judge, `cli` (the CLI
+its seat ran it on), and `judgedAt`, the time the judge's call ended. A build, fix, rebase or review line has `cli` too, and
+so does a stopped one, a fit line with a judge call, a split, grown or seats line and a keep-warm ping's line:
+`claude`, `codex`, `opencode` or `antigravity`, from the seat that ran it, never worked out from its tokens; a line written
+before this field has none. A running step's live record names it as `seatCli`. The snapshot gives each record of the
+card's track that ran a model its `model`, `effort`, `usd` and that `cli` (null with none on its line), the step that runs
+now its live record's. The judge line's result is `ok`, or `failed` with `reason`, the text of why. The card's track draws the
 judge's bar to end at `judgedAt`, not at the line's `time`. A sum of `usage` by step holds the judge's tokens under step `judge`, and a sum by model holds them under the judge's model.
 The review's own line keeps the `judge` field as before. A review with no finding, and a review that reuses the last one,
 leave no `judge` line.

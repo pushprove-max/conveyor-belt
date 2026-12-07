@@ -96,6 +96,9 @@ t_clisseat() {
   [ "$(cut -d' ' -f1-5 "$STUB/sessions")" = '-p --model gpt-b --effort high' ] || fail "the builder did not run Claude on gpt-b at high: $(cat "$STUB/sessions")"
   grep -q -- '-m gpt-a -c model_reasoning_effort="low"' "$STUB/codex-args" && [ "$(st 'select(.issue == 7 and .step == "review") | .model')" = gpt-a ] \
     && [ -n "$(st 'select(.issue == 7 and .step == "landed") | .sha')" ] || fail "the reviewer did not run Codex on gpt-a at low, or the card did not land: $(cat "$STUB/codex-args") $(st 'select(.issue == 7) | .step' | tr '\n' ' ')"
+  # Bug (#3053): no line named the CLI that ran it. Each names its seat's, not one its model's name suggests (gpt-b ran on Claude).
+  [ "$(st 'select(.issue == 7 and (.step | IN("build", "review"))) | "\(.step) \(.cli)"' | tr '\n' ' ')" = 'build claude review codex ' ] \
+    || fail "the build and review lines do not name the CLI of their seat: $(st 'select(.issue == 7 and (.step | IN("build", "review"))) | [.step, .model, .cli]' | tr '\n' ' ')"
   # OpenCode set, then gone: the loop starts no card and names the seat, its CLI and why.
   loop control reviewer opencode prov/m-1 >/dev/null || fail "the reviewer was not set to OpenCode"
   out=$(PATH=$(on claude codex) loop run --only 8 2>&1) && fail "a run with the reviewer's CLI gone exited zero"

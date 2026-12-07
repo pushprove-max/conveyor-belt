@@ -195,6 +195,25 @@ class Rows(unittest.TestCase):
                                 input=data, capture_output=True, text=True, check=True)
             self.assertEqual(json.loads(jq.stdout)[0]["x"]["open"], want, f"rows.jq's open count of the card that ended {name}")
 
+    def test_log_keeps_the_cli_of_each_line(self):
+        """Bug caught (#3053): the card's log (x.log, the track's records read it) dropped the cli the engine writes on a
+        session, review or judge line, so the Card Inspector could not tell the CLI that ran a step. Each line keeps its
+        own cli, a blocked line its spent session's, a line with none (an older engine's, a test run) none; rows.jq
+        gives the same."""
+        data = "\n".join([line("picked", time="2026-11-01T06:00:00Z", title="t"),
+                          line("build", time="2026-11-01T06:01:00Z", model="opencode:p/m", cli="opencode"),
+                          line("test", time="2026-11-01T06:02:00Z", result="pass"),
+                          line("review", time="2026-11-01T06:03:00Z", result="NO-GO", model="gpt-5.5"),
+                          line("blocked", time="2026-11-01T06:04:00Z", reason="fix: x", spent={"step": "fix", "model": "m", "cli": "codex"})]) + "\n"
+        code, out, err = run("rows", *ROWARGS, data=data)
+        self.assertEqual((code, err), (0, ""))
+        want = [None, "opencode", None, None, "codex"]
+        self.assertEqual([x.get("cli") for x in json.loads(out)[0]["x"]["log"]], want, "the view's log")
+        jq = subprocess.run(["jq", "-cs", "--argjson", "max", ROWARGS[0], *[a for n, v in zip(("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut"), ROWARGS[1:])
+                                                                          for a in ("--arg", n, v)], "-f", os.path.join(CONVEYOR, "jq", "rows.jq")],
+                            input=data, capture_output=True, text=True, check=True)
+        self.assertEqual([x.get("cli") for x in json.loads(jq.stdout)[0]["x"]["log"]], want, "rows.jq's log")
+
     def test_grown_and_fit_judge_calls_are_billed_steps(self):
         """Bug caught (#2942): the Board billed a split line's judge call (sec) but not a grown line's (growcheck(),
         lib/slices.sh), nor the fast resolver's on a fit line (fitrec(), lib/claim.sh). A grown line with sec and a fit

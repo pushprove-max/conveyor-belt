@@ -8,9 +8,8 @@ its own. card_rules() holds the rules that join fields (a landed line's product,
 record check of the card records (`state.py <folder> check`, and reccheck() in lib/records.sh).
 
 The readers of a card line's object:
-  refused(o)    why an append must not write it (state.py append): a field this schema does not know (a misspelled
-                name), or a known field whose value is not of its type; None when it may be written. A field left
-                out, and a rule that joins fields, are check()'s to report.
+  refused(o)    why an append must not write it (state.py append): an unknown field (a misspelled name), or a known
+                field not of its type; None when it may be written. A field left out, and a rule that joins fields, are check()'s.
   load(o)       the line as a CardRecord, its unknown fields (a newer engine's, #2015) kept in extra and an unknown
                 step kept as it is; SchemaError, naming the field, when a known field's value is not of its type.
   check(lines)  each line the record check refuses, as (line number, field, kind).
@@ -502,6 +501,7 @@ class CardRecord(Shape):
     counts: Annotated[Counts, ALT] = ABSENT
     model: AStr = ABSENT
     effort: AStr = ABSENT
+    cli: Annotated[Literal["claude", "codex", "opencode", "antigravity"], ALT] = ABSENT  # the seat's CLI of a session, review or judge (session1(), review(), judgecall())
     stats: ADict = ABSENT
     tests: Annotated[dict[str, float | None], ALT] = ABSENT
     diff: Annotated[Diff, ALT] = ABSENT
