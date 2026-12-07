@@ -147,13 +147,31 @@ t_cardspinestubfolder() {
 }
 # Issue 3084. Bug it catches: taking the name words stub and stubs for a shared helper took files named as tests
 # (tests/stub.test.sh, tests/stubs_spec.js) off the list; a word that only holds the letters (tests/stubborn.sh) is
-# still a test, since the split is at ., _ and - and the match is on the whole word.
+# still a test, since the split is at ., _ and - and the match is on the whole word. (tests/w/stubborn.sh is in a
+# folder with no file named as a test: beside tests/stub.test.sh it would be a helper module, nothelpers().)
 t_cardspinestubwords() {
   setup '[]'
-  fx_wt 'mkdir -p tests && echo t > tests/stub.test.sh && echo s > tests/stubs_spec.js && echo w > tests/stubborn.sh' m.txt m
+  fx_wt 'mkdir -p tests/w && echo t > tests/stub.test.sh && echo s > tests/stubs_spec.js && echo w > tests/w/stubborn.sh' m.txt m
   fx_in "owntests \"\$FXWT\" > \"$T/$CASE/files\""
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/files")" = $'tests/stub.test.sh\ntests/stubborn.sh\ntests/stubs_spec.js' ] \
-    || fail "owntests did not list the test files tests/stub.test.sh, tests/stubs_spec.js and tests/stubborn.sh, and no other: $(cat "$T/$CASE/files" "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/files")" = $'tests/stub.test.sh\ntests/stubs_spec.js\ntests/w/stubborn.sh' ] \
+    || fail "owntests did not list the test files tests/stub.test.sh, tests/stubs_spec.js and tests/w/stubborn.sh, and no other: $(cat "$T/$CASE/files" "$T/$CASE/run.out")"
+}
+# Issue 3095. Bug it catches: a card that changed a helper module in a test folder (infra/test/jobs-baseline.ts, which
+# the default glob test/ matches, beside infra/test/stack-split.test.ts that imports it) ran the helper as its own
+# test: the runner found no tests in it, the step failed and main was marked red. The test that reads it, as the links
+# give it, runs in its place. A test file in that folder the change touches (infra/test/other.test.ts) still runs.
+t_cardspinehelpermodule() {
+  setup '[]'
+  mkdir -p "$R/infra/test"
+  linkset '{"infra/test/jobs-baseline.ts": ["infra/test/stack-split.test.ts"]}'
+  fx_wt 'echo two >> infra/test/jobs-baseline.ts' infra/test/jobs-baseline.ts b infra/test/stack-split.test.ts s
+  fx_in "owntests \"\$FXWT\" > \"$T/$CASE/own\"
+    printf '%s\n' infra/test/jobs-baseline.ts infra/test/other.test.ts | nothelpers \"\$FXWT\" > \"$T/$CASE/more\""
+  [ "$RC" = 0 ] && [ ! -s "$T/$CASE/own" ] && [ "$(cat "$T/$CASE/more")" = infra/test/other.test.ts ] \
+    || fail "owntests listed the helper infra/test/jobs-baseline.ts, or nothelpers dropped infra/test/other.test.ts: $(cat "$T/$CASE/own" "$T/$CASE/more" "$T/$CASE/run.out")"
+  spinelistrun ''
+  [ "$RC" = 0 ] && grep -qxF infra/test/stack-split.test.ts "$T/$CASE/files" && ! grep -qxF infra/test/jobs-baseline.ts "$T/$CASE/files" \
+    || fail "the Test step's list of a change to infra/test/jobs-baseline.ts did not run infra/test/stack-split.test.ts alone of the two: $(cat "$T/$CASE/files" "$FXWT.testlist" "$T/$CASE/run.out" 2>&1)"
 }
 # Issue 3086. Bug it catches: a helper word in a project folder above the test folder (mock-server/, setup-tools/,
 # helper-lib/) made SHAREDJQ take each test file under it for a shared helper, so a card that changed one had no own

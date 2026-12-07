@@ -377,6 +377,14 @@ stays a test file. A file whose name or folder holds one of those words but is n
 `setup.test.<ext>`, stays a test file; a file in a folder named exactly as one of those folder names is a shared helper
 whatever its name. A failure on main of a shared helper's path that is not named as a test makes no fix card.
 
+A helper module in a test folder is not a test file here either. This is a file in a `test`, `tests` or `__tests__`
+folder whose name matches none of the name globs of `tests.patterns` (such as `*.test.*` or `test_*.py`, not a
+folder glob such as `test/`), in a folder that also holds a file named as a test. A file in a folder below such a
+test folder is a helper module too when a file of the test folder names it, as a test imports a file of
+`tests/lib/`. Such a file holds no test: the tests import it. The card does not run the helper. It
+runs the test files that `.conveyor/test-links.json` links to the helper, and the test files that name it without
+its extension, as an import does.
+
 Of a test file that is on main, the card runs only the test cases that the change adds or changes. A case is a
 `t_<case>() {` line, the comment lines above it, and the lines to its closing `}`. Conveyor gives these cases to
 your command ([conveyor/README.md](../conveyor/README.md)). A command that does not read them runs each file whole. A

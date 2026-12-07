@@ -187,9 +187,60 @@ listown() { # <worktree>
     ownnote
 }
 # The test files the card's staged change adds or changes (listcmd()'s own files), one a line: the pack's test patterns
-# (testpaths()), no shared helper. cardland.sh pretest() asks it too: a change with none runs no test before its review.
+# (testpaths()), no shared helper and no helper module of a test folder (nothelpers()). cardland.sh pretest() asks it
+# too: a change with none runs no test before its review.
 owntests() { # <worktree>
-  git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM HEAD -- 2>/dev/null | testonly
+  git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM HEAD -- 2>/dev/null | testonly | nothelpers "$1"
+}
+# Of the test files on stdin (testpaths()), one a line, those that are no helper module of a test folder: a file in a
+# test folder (test, tests, __tests__) whose name no name glob of the pack's tests.patterns matches, nor is named as a
+# test (SHAREDJQ testname), in a folder of <worktree>'s index that holds a file named so; or one in a folder below its
+# first test folder, when that test folder, or a folder between it and the file, holds a file named so and a file of
+# that test folder names it by its name without its extension, as a word. Such a project names its tests, so the file
+# is one they import (infra/test/jobs-baseline.ts beside infra/test/stack-split.test.ts, __tests__/lib/said.sh that
+# __tests__/guard.test.sh sources): it holds no test, the tests that name it select it (testsel()), and run alone, as
+# a test, it fails as "no tests found" (#3095). A file below such a folder that no file names (tests/w/stubborn.sh)
+# stays a test. A folder glob (tests/) matches no file name, so it names no test here. When the list cannot be made,
+# each file on stdin is printed.
+nothelpers() { # <worktree>
+  local in out k p s t
+  in=$(cat); [ -n "$in" ] || return 0
+  [ -n "${TESTRX:-}" ] || names > /dev/null 2>&1 || { printf '%s\n' "$in"; return 0; }
+  # keep: a test; ask: below a test folder (t) that holds a test, kept unless a file of t names its stem (s).
+  out=$(jq -nRr --arg rx "$TESTRX" --rawfile all <(git -C "$1" -c core.quotePath=false ls-files 2>/dev/null) "$SHAREDJQ"'
+    def named: testname or (base | test($rx));
+    def folder: split("/")[:-1] | join("/");
+    # The file'"'"'s first test folder and each folder between that one and the file.
+    def tfolders: split("/")[:-1] as $p | ([range(0; $p | length) | select($p[.] | testdir)] | first) as $i
+      | if $i == null then [] else [range($i + 1; ($p | length) + 1) | $p[:.] | join("/")] end;
+    ([$all | split("\n")[] | select(. != "" and named) | folder] | INDEX(.)) as $d
+    | inputs | select(. != "") | . as $f | tfolders as $t
+    | if named or ($t | any($d[.] != null) | not) then "keep\t\($f)"
+      elif $d[$f | folder] != null then empty
+      else "ask\t\($f)\t\($f | base | sub("\\.[^.]*$"; ""))\t\($t[0])" end' <<<"$in") \
+    || { printf '%s\n' "$in"; return 0; }
+  while IFS=$'\t' read -r k p s t; do
+    case $k in
+      keep) printf '%s\n' "$p" ;;
+      ask) [ -n "$s" ] && git -C "$1" grep -qwF -e "$s" -- ":(literal)$t" ":(exclude,literal)$p" 2>/dev/null || printf '%s\n' "$p" ;;
+    esac
+  done <<<"$out"
+}
+# For testsel() (lib/testrun.sh), in its rn, rt and hp: of the change (<diff args>, as git diff takes them), the
+# helper modules of a test folder (nothelpers()) in hp, one a line, each added to rn, the test runners, and in rt, the
+# test files that name it, by its name without its extension (an import leaves that out) as a word, and are no such
+# helper. Each selects as a runner does: those tests, never itself (#3095).
+helperset() { # <worktree> <diff args>...
+  local w=$1 f s t; shift
+  t=$(git -C "$w" -c core.quotePath=false diff --name-only --no-renames "$@" -- 2>/dev/null | testpaths) || t=''
+  [ -n "$t" ] || return 0
+  hp=$(grep -vxF -f <(nothelpers "$w" <<<"$t"; echo) <<<"$t") || return 0
+  rt=$({ printf '%s\n' "$rt"
+         while IFS= read -r f; do
+           s=${f##*/}
+           git -C "$w" -c core.quotePath=false grep -lwF -e "${s%.*}" 2>/dev/null | testpaths | nothelpers "$w" | jq -cRn --arg f "$f" '{($f): [inputs]}'
+         done <<<"$hp"; } | jq -cs 'add // {}') || rt='{}'
+  rn=$(printf '%s\n' "$rn" "$hp" | grep .) || rn=''
 }
 # Of the paths on stdin, one a line, the test files: the pack's test patterns (testpaths(): no runner, no document) and
 # no shared helper (SHAREDJQ). owntests() and spinelist() read them so.
