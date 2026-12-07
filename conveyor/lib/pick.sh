@@ -85,9 +85,8 @@ upread() { # <open issues json> [retried] [all] [the control record, when the ca
   # The landed commits of the cards with no GitHub issue that main does not hold (offmain(), lib/lane.sh): such a card
   # is not done (upnext.jq). Main unread, or a read that fails: none, and each landed line is done, as slicetake() reads it.
   # A command that did not load lib/lane.sh is refused, not read as none: its pick counted every landing done.
-  declare -F offmain >/dev/null || { echo "conveyor: the pick needs offmain() (lib/lane.sh), which this command did not load" >&2; return 1; }
-  off=$(b=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") \
-    && jq -rR 'fromjson? | objects | select(.issue == 0 and .step == "landed") | .sha | strings' <<<"$cards" | offmain "$b") || off=''
+  declare -F offlanded >/dev/null || { echo "conveyor: the pick needs offlanded() (lib/lane.sh), which this command did not load" >&2; return 1; }
+  off=$(offlanded <<<"$cards") || off=''
   jq -c --slurpfile cards <(printf '%s' "$cards") --slurpfile retried <(printf '%s' "$old") --rawfile off <(printf '%s' "$off") --arg mode "${2:-}" --arg built "$BUILT" --argjson only "${ONLY:-null}" --argjson sh "$sh" \
     --argjson ctl "$c" --argjson ow "${PACKOWNERS:-[]}" --arg all "${3:-}" --arg fu "$FOLLOWUP" --argjson prio "$PRIOS" --arg area "$AREA" --argjson np "$NONPRODUCT" --argjson guarded "$gd" --arg nobenefit "$NOBENEFIT" \
     --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$DEPS$SEE$BENEFIT$BODYLINES$SPLITUNREC$LEVEL$OPENEDBY def tadone: $TADONE; ($prog"$'\n'") | map(del(.benefitmarked, .ownbody))" <<<"$is" || { rc=$?; [ "$rc" != 3 ] || { echo "conveyor: the pick's program $CODE/jq/upnext.jq does not compile on this loop's commit ${RAN:-(not known)}" >&2; [ -z "${PICKJQ:-}" ] || : > "$PICKJQ"; }; return "$rc"; }

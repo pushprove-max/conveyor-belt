@@ -7,6 +7,7 @@ python3 conveyor/pylib/tests/foreman/test_common_wake.py."""
 import contextlib
 import importlib
 import io
+import json
 import os
 import shutil
 import signal
@@ -26,6 +27,17 @@ watch_conveyor = importlib.import_module("pylib.foreman.watch_conveyor")
 R = importlib.import_module("pylib.foreman.watch_record")
 ROOT = os.path.dirname(CODE)
 
+# foremanOf(<the fields of a units-fetch.sh foreman row>, <session>) of hooks/sources.ts, printed as JSON: node -e
+# <this> <sources.ts> <the fields as JSON> <session>.
+FOREMAN_OF = r"""
+import { register } from 'node:module';
+import { pathToFileURL } from 'node:url';
+register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
+  if (/^[.][.]?[/]/.test(s) && !/[.][a-z]+$/.test(s)) { try { return await next(s + '.ts', c) } catch {} }
+  return next(s, c) }`));
+const { foremanOf } = await import(pathToFileURL(process.argv[1]).href);
+console.log(JSON.stringify(foremanOf(JSON.parse(process.argv[2]), process.argv[3])));
+"""
 N1 = "conveyor: a set-aside record of card c9 passes the record check now, but its lines have left the state"
 N2 = "conveyor: a set-aside record of card c7 passes the record check now; it is back in the state"
 N3 = N2.replace("c7", "c6")
@@ -138,6 +150,13 @@ class StatusTail(unittest.TestCase):
                              capture_output=True, text=True, timeout=60, check=False)
         rows = [x.split("\t") for x in run.stdout.splitlines() if x.startswith("foreman\t")]
         self.assertEqual([r[-1] for r in rows], ["2026-12-06T14:37:11Z"], f"units-fetch.sh foreman: {run.stdout}{run.stderr}")
+        # Bug caught (self-heals list, D2): /units (hooks/units.tsx) shows that row through foremanOf (hooks/sources.ts),
+        # which could drop its last field and say only why no waiter runs. One node run of the real function: Node
+        # strips the module's types, and a resolve hook gives its extensionless imports their .ts.
+        shown = subprocess.run(["node", "--max-old-space-size=4096", "--no-warnings", "--input-type=module", "-e", FOREMAN_OF,
+                                os.path.join(ROOT, "hooks/sources.ts"), json.dumps(rows[0][1:]), rows[0][1]],
+                               capture_output=True, text=True, timeout=60, check=False)
+        self.assertIn("watcher: down since 2026-12-06T14:37:11Z (", shown.stdout, f"foremanOf of {rows[0][1:]}: {shown.stderr}")
         # A new copy that did start (its "started from" line) ends that outage: the move no longer dates one.
         self.log("2026-12-06T14:37:11Z 41 " + common_wake.MOVES + "b", "2026-12-06T14:37:12Z 43 started from /v/b",
                  "2026-12-06T15:00:00Z 43 ended: the session ended")

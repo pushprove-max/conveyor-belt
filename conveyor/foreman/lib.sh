@@ -59,14 +59,15 @@ EOF
 export CONVEYOR_MAIN=${CONVEYOR_MAIN:-$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null | sed 's|/\.git$||')}
 
 # records: every record of the host file, "<repo> TAB <main>" one per line; a host file with no records has one, the
-# main checkout this runs for, named for its folder, its path any that starts with / (as the engine's projects() in
+# main checkout this runs for, named for its folder (any name with no tab or line break, a space too; a host record's
+# name is letters, digits, ., _ and - alone), its path any that starts with / (as the engine's projects() in
 # lib/machine.sh reads it); an empty records list (the last project removed) has none. Nonzero, with the reason, when
 # the records are not understood.
 # The Board and doctor read every record; a Foreman watches only its own (mine), and reads every record only to
 # hold an issue it files wherever it lands (foreman.sh filing and filed).
 records() {
-  jq -r --arg m "$CONVEYOR_MAIN" '(if .records then [.records, "^/[A-Za-z0-9._/-]+$"] else [[{repo: ($m | split("/") | last), main: $m}], "^/"] end) as [$r, $p]
-    | $r | if type == "array" and all(type == "object" and (.repo | type == "string" and test("^[A-Za-z0-9._-]+$"))
+  jq -r --arg m "$CONVEYOR_MAIN" '(if .records then [.records, "^/[A-Za-z0-9._/-]+$", "^[A-Za-z0-9._-]+$"] else [[{repo: ($m | split("/") | last), main: $m}], "^/", "^[^\t\n]+$"] end) as [$r, $p, $n]
+    | $r | if type == "array" and all(type == "object" and (.repo | type == "string" and test($n))
         and (.main | type == "string" and test($p))) and (map(.repo) | unique | length) == length then .[] else error("records") end
     | "\(.repo)\t\(.main)"' "$HOSTF" 2>/dev/null || { echo "the records of $HOSTF are not understood" >&2; return 1; }
 }

@@ -418,6 +418,26 @@ t_branchprivmsg() {
     || fail "land-branch $a (slice title 'Slice for Zed in <home>/x') in a public repository landed a commit message that is not the masked one: $(git -C "$R" log -1 --format=%B main)"
 }
 
+# Push off: split part A landed a commit of the branch side, which main does not hold (as after the pack's defaultBranch
+# was set to a branch from before A landed), and part C landed main's own commit. Cards B and D, not picked yet, depend
+# on A and on C by their card ids. Bug caught: the pick of the cards with no GitHub issue (testpick()) counted A's
+# landed line done whatever its commit, so B could start while the Board and umbrellas() still showed A waiting. D,
+# whose dependency is on main, can still be picked (so the probe itself reads a dependency that is done).
+t_testpickoffmain() {
+  local h sd a=c20261201T000000-ex-1 c=c20261201T000000-ex-3
+  setup "[]"
+  h=$(git -C "$R" rev-parse HEAD) && git -C "$R" switch -qc side && git -C "$R" commit -q --allow-empty -m 'part a' \
+    && sd=$(git -C "$R" rev-parse HEAD) && git -C "$R" switch -q main || fail "the side branch's commit could not be made"
+  mkdir -p "$ST/testactions" && jq -cn --arg a "$a" --arg c "$c" '{cards: [{id: $a, card: $a, title: "a", body: "Do a."}, {id: $c, card: $c, title: "c", body: "Do c."},
+    {id: "B", title: "b", body: "Do b.\n\nDepends on: \($a)"}, {id: "D", title: "d", body: "Do d.\n\nDepends on: \($c)"}]}' > "$(nicards)" \
+    || fail "the record of the cards with no GitHub issue could not be written"
+  fx_in 'append "$(line '"$a"' 0 picked ok "{}")"; append "$(line '"$a"' 0 landed ok "{\"sha\":\"'"$sd"'\"}")"
+    append "$(line '"$c"' 0 picked ok "{}")"; append "$(line '"$c"' 0 landed ok "{\"sha\":\"'"$h"'\"}")"
+    LOCKHELD="" TCPROBE=id testpick "[]"; echo "rc $?"'
+  grep -qx 'rc 0' "$T/$CASE/run.out" && grep -q '^c:D ' "$T/$CASE/run.out" && ! grep -q '^c:B ' "$T/$CASE/run.out" \
+    || fail "testpick took B, whose dependency $a landed $sd, which main does not hold, or did not take D, whose dependency landed main's $h: $(cat "$T/$CASE/run.out")"
+}
+
 # Push off: slice cOff landed a commit of the branch side, which main does not hold (as after the pack's defaultBranch
 # was set to a branch from before the slice landed), and slice cOn landed main's own commit. Bug caught: slicetake()
 # counted any landed line done (TADONE), so land-branch of cOff was refused as done already, though umbrellas() and

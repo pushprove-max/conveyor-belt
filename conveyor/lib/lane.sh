@@ -53,6 +53,14 @@ offmain() { # <main's commit>
   off=$([ ${#ids[@]} = 0 ] || printf '%s\n' "${!ids[@]}" | git rev-list --stdin "^$1") || return 1
   printf '%s\n%s' "$miss" "$off"
 }
+# Of the card records on stdin (JSON lines), the landed commits of the cards with no GitHub issue that main ($BRANCH)
+# does not hold (offmain()): the pick (upread(), lib/pick.sh) and the Tests page's pick (testpick(), lib/testaction.sh)
+# count such a card not done. Main unread, or a read that fails: a status other than 0, and the caller reads none.
+offlanded() {
+  local b
+  b=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || return 1
+  jq -rR 'fromjson? | objects | select(.issue == 0 and .step == "landed") | .sha | strings' | offmain "$b"
+}
 # Under the lock and the record's lock (TACARDS.lock), from pickbranch(): the entry of a split's slice (the one whose id, card or one of whose was is <slice>,
 # in the record of the cards with no GitHub issue) takes <card> as its card, the card it had going to its was, as
 # testpick() does for a card given back. So the slice is done once <card> lands: its umbrella closes (umbrellas(),

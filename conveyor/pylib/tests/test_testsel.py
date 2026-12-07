@@ -363,6 +363,15 @@ class Rerun(unittest.TestCase):
         self.assertEqual([x for x in rows if x[1] == "t/c.test.sh" and x[0] != "changed"],
                          [["ok", "t/c.test.sh", "one"], ["fail", "t/c.test.sh", "three"]])
 
+    def test_a_fix_elsewhere_keeps_no_ok_line_of_a_case_flakyoff_kept_off(self):
+        # Bug caught (self-heals list, E1): a fix to another file (src/z.sh, which no pass read) dropped the `off` line of
+        # case four and kept its `ok` line, so once four's flaky entry aged out, a later fix to case two alone (no `off`
+        # line left to clear it) still skipped four. flakyoff() adds both lines again while the entry keeps it off.
+        text = OLD.replace("off\tt/c.test.sh\tfour\n", "ok\tt/c.test.sh\tfour\noff\tt/c.test.sh\tfour\n")
+        rows = since(facts(changed=["src/z.sh"], same=[], owncases={}, status=[("M", "src/z.sh")]), text=text)[1].rows
+        self.assertEqual([x for x in rows if x[1] == "t/c.test.sh"],
+                         [["ok", "t/c.test.sh", "one"], ["ok", "t/c.test.sh", "two"], ["fail", "t/c.test.sh", "three"]])
+
     def test_a_case_file_edited_outside_its_cases_or_reading_another_change_keeps_nothing(self):
         for f, last in ((facts(owncases={}), None), (facts(), PASSES | {"t/c.test.sh": ["t/c.test.sh", "src/x.sh"]})):
             with self.subTest(owncases=f.owncases, last=last):

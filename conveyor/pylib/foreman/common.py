@@ -38,6 +38,7 @@ ENGINE = os.path.join(CODE, "conveyor.sh")
 CONVEYOR_MAIN = HOSTF = FD = NAME = MARK = PENDING = ""
 
 REPO_RE = re.compile(r"[A-Za-z0-9._-]+")
+OWNREPO_RE = re.compile(r"[^\t\n]+")  # the folder name records() gives a checkout no host record names: a record line holds it
 MAIN_RE = re.compile(r"/[A-Za-z0-9._/-]+")
 SSH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]*")
 PIN = '.commit | select(type == "string" and test("^[0-9a-f]{40}$"))'
@@ -111,8 +112,9 @@ def init():
 
 def records(quiet=False):
     """Every record of the host file, [(repo, main)]; with no records key, or no host file (as the engine's projects() in
-    lib/machine.sh reads it), the main checkout this runs for, named for its folder, its path any that starts with /
-    (a host record's main matches MAIN_RE); [] for an empty records list (the last project removed), which the filing
+    lib/machine.sh reads it), the main checkout this runs for, named for its folder, any name with no tab or line break
+    (OWNREPO_RE: a space too; a host record's name matches REPO_RE), its path any that starts with / (a host record's
+    main matches MAIN_RE); [] for an empty records list (the last project removed), which the filing
     hook refuses (filing._targets). None, with the reason on stderr, when the records are not understood (or a host
     file that is there does not read)."""
     try:
@@ -129,7 +131,7 @@ def records(quiet=False):
         if own:
             recs = [{"repo": CONVEYOR_MAIN.split("/")[-1], "main": CONVEYOR_MAIN}]
         ok = (isinstance(recs, list)
-              and all(isinstance(r, dict) and isinstance(r.get("repo"), str) and REPO_RE.fullmatch(r["repo"])
+              and all(isinstance(r, dict) and isinstance(r.get("repo"), str) and (OWNREPO_RE if own else REPO_RE).fullmatch(r["repo"])
                       and isinstance(r.get("main"), str)
                       and (r["main"].startswith("/") if own else MAIN_RE.fullmatch(r["main"])) for r in recs)
               and len({r["repo"] for r in recs}) == len(recs))

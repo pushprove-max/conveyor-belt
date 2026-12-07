@@ -239,11 +239,18 @@
               | select($l.step != "start" or $l.of == "rebase" or (($l.of | IN("test", "land")) and $ws != []))
               | ([$log[:$k][] | select(.step == $l.step)] | length + 1) as $nth
               # A row "between steps" holds only time outside every step (track.py records()): a fit or lint line's waits
-              # ended before its step's start line, which holds none, a row before its own; every other line's waits
-              # are time in its own step, said on its row with no seconds of their own.
+              # ended before its step's start line, which holds none, a row before its own; so does a wait on another
+              # card (`cards`, track.py CARDSWAIT) on any other line but a start line, as settle() ends it before the fit
+              # begins (a fitting session's fix line holds it); every other wait is time in its own line's step, said on
+              # its row with no seconds of their own. A wait on a card ends at the fit's start line when one is among the
+              # start lines just before its line (a fitting session's: fit, then fix), not at the fix's start.
               | ($l.step | IN("fit", "lint")) as $between
-              | (if $between and $ws != [] then {name: "between steps", state: "done", sec: ($ws | map(.sec) | add),
-                  at: (if $k > 0 then $log[$k - 1].time // null else null end), chip: ["waiting", "warn"], waits: $ws} else empty end),
+              | (if $between then $ws elif $l.step == "start" then [] else [$ws[] | select(.name == "cards")] end) as $pre
+              | ($ws - $pre) as $ws
+              | (if $between then $k - 1 else (first(range($k - 1; -1; -1) | select($log[.].step != "start")) // -1) as $b
+                  | [range($b + 1; $k) | select($log[.].of == "fit")] | first // ($k - 1) end) as $end
+              | (if $pre != [] then {name: "between steps", state: "done", sec: ($pre | map(.sec) | add),
+                  at: (if $end >= 0 then $log[$end].time // null else null end), chip: ["waiting", "warn"], waits: $pre} else empty end),
                 {name: (if $l.step == "picked" then "picked" elif $l.step == "worktree" then "worktree ready" elif $l.step == "deps" then "dependencies linked"
                   elif $l.step == "brief" then "brief written" elif $l.step == "build" then "building"
                   elif $l.step == "review" then "review \($nth)" + (if ($l.result // "") == "" then "" else " (\($l.result))" end)

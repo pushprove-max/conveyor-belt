@@ -24,6 +24,7 @@ FILED = re.compile(r"[,;]?\s*filed as #([1-9][0-9]*)(?:[^0-9]|$)", re.IGNORECASE
 CARDFIELD = re.compile(r"\s*card\s+(-|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*[A-Za-z0-9])\s*", re.IGNORECASE)
 CARDID = re.compile(r"(?:^|[^/])\b(c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*[A-Za-z0-9])")
 EVIDENCE = re.compile(r"""(?:~|\.{1,2})?/[^\s,;()'"`]+|[A-Za-z0-9._-]+/[^\s,;()'"`]+""")
+EVIDFIELD = re.compile(r"(?:^|[,;])\s*evidence\s+([^\s,;]+)\s*(?:[,;]|$)", re.IGNORECASE)  # the line's evidence field
 NOTE_HEAD = "# Plugin problems the Foreman noted (for the conveyor-belt repo)\n\n"
 ASCIILOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")  # awk's tolower in the C locale
 
@@ -143,7 +144,9 @@ def moved_command(text, what):
     clause moved behind the clauses after it ("it should pass, cause not checked: setup fails" for "setup fails
     [likely], it should pass"). Its cause part starts with the filed command, and each clause before that part (what
     the command did) is one of the filed line's other clauses outside its own cause part, but for the last one (what
-    was expected) when there are two or more: it may be in other words ("it should finish"). A note of another problem
+    was expected) when there are two or more and the cause part holds the command alone: it may be in other words ("it
+    should finish"). A cause part with more (the older hook moved a tagged expected result there too) leaves the
+    expected result out of the clauses before it, so each of those is checked. A note of another problem
     whose unchecked cause only names that command ("git push fails, cause not checked: setup fails") stays, and so
     does one whose first clause the filed line names only in its unchecked cause, or one that saw something the filed
     line does not say ("exits with status 2" when the filed line says "exits with status 1")."""
@@ -151,8 +154,9 @@ def moved_command(text, what):
         return next((i for i, c in enumerate(cs) if c.lower().startswith("cause not checked:")), len(cs))
     note, line = (x.replace("; ", ", ").split(", ") for x in (text, what))
     k, own = cause_at(note), {c.strip() for c in line[1:cause_at(line)]}
+    alone = not [c for c in note[k + 1:] if not TAILRE.fullmatch(c.strip())]
     return 0 < k < len(note) and command_of(note[k]) == command_of(what) \
-        and all(c.strip() in own for c in note[:max(k - 1, 1)])
+        and all(c.strip() in own for c in note[:max(k - 1, 1) if alone else k])
 
 
 def unnote(notes, card, what):
@@ -228,11 +232,15 @@ class Notes:
             pass
 
     def put(self, seen, base):
-        """Notes the line once: a reply that says it again (after a refusal) adds no second note."""
+        """Notes the line once: a reply that says it again (after a refusal) adds no second note. Its evidence is the
+        path its own evidence field names; with none ("evidence -"), the first path after the line's first clause (its
+        command: a path there is the program it ran, not what the Foreman read), else the command's own."""
         old = common._read(self.path, whole=True)
         if f" · {seen} · evidence: " in old:
             return
-        m = EVIDENCE.search(base)
+        m = EVIDFIELD.search(base)
+        m = m and EVIDENCE.fullmatch(m.group(1)) or EVIDENCE.search((re.split(r"[,;] ", base, maxsplit=1) + [""])[1]) \
+            or EVIDENCE.search(base)
         ev = (m.group(0) if m else "").removesuffix(".")
         try:
             os.makedirs(common.FD, exist_ok=True)

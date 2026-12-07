@@ -2225,7 +2225,8 @@ issue number, as a link, and the issue title.
 - After a review passes, more rows come before the Test or Land step. **Fits main** shows if the change still
   fits `main` ("fits" or "conflict") and its time. **Lint** shows the result of the lint commands ("pass", "findings"
   or "error") and its time. **Between steps** shows how long the card waited for its next step, and each thing it
-  waited for with its time. A wait for another card to land comes before **Fits main**. A wait in a step, such as
+  waited for with its time. A wait for another card to land comes before **Fits main**. When a session fits the
+  change onto `main` after that wait, the wait comes before the **Fix** row of that session. A wait in a step, such as
   a wait for a test slot, has no **Between steps** row: its name and time show on the row of that step. When a session fits the change
   onto `main`, its time is on the **Fix** row only. An older card that has no record of its fit check has no **Fits main** row. A card on a
   project whose rule skips lint has no **Lint** row.

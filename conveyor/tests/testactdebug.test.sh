@@ -3,7 +3,7 @@
 # timeout: 300
 # Engine cases: the test actions' debug run (lib/testdebug.sh): `testaction debug <test file> <case> <cli>:<model>:<effort>...`
 # starts 1 to 3 root-cause debuggers of one case, each in a writable worktree of main of its own. Their fixture is
-# tdsetup here, on testaction.test.sh's tasetup and tarec.
+# tdsetup here, on testaction.test.sh's tasetup and tarec. And what the Tests page's Judge is told of a run by hand.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -300,6 +300,19 @@ t_tadebugacts() {
   out=$( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^SNAPLIBS=' "$SRC/commands/snapshot.sh")" && for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || exit 1; done && TATEXT_SHOWN=1 TADEBUGKEPT=1 testacts | jq -c '[.[].id]')
   [ "$out" = '["aa0000000001","cc0000000001","aa0000000002"]' ] \
     || fail "with TATEXT_SHOWN=1 and TADEBUGKEPT=1, testacts does not list round aa0000000001 whole and each file's newest round alone: $out"
+}
+# What the Tests page's Judge is told of a test file (testfacts(), lib/testaction.sh) after one run of it by hand
+# (`tests record`, how "hand"). Bug it catches: the brief named that run "the full test suite's run" and marked it
+# whole: true, as a run of every file.
+t_tahandrun() {
+  local sha out
+  setup '[]'
+  mkdir -p "$R/tests" && echo 'echo ok' > "$R/tests/x.test.sh" && git -C "$R" add tests && git -C "$R" commit -qm 'a test file' \
+    && sha=$(git -C "$R" rev-parse HEAD) && printf 'tests/x.test.sh\tok\t3\t2\n' > "$STUB/results" || fail "the test file could not be committed"
+  loop tests record "$STUB/results" > /dev/null || fail "tests record of tests/x.test.sh was refused"
+  out=$(tanewest '[.newest.run, (.runs | map([.whole, .hand]))]')
+  [ "$out" = "[\"the run of chosen test files by hand on ${sha:0:12}\",[[false,true]]]" ] \
+    || fail "the Judge's facts of a run by hand do not name it so, or mark it whole: $out"
 }
 tdrefused() { # <the reason> <the words of testaction debug>...
   local why=$1 out; shift

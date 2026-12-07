@@ -390,6 +390,33 @@ class Rows(unittest.TestCase):
         want = jq(source("jq/track.jq") + " map(track(null; null) | .records)", [jrows[c["card"]] for c in cards])
         self.assertEqual(jqv.enc([track.track(c, None, None)["records"] for c in cards]), want, "rows.jq and jq/track.jq's records")
 
+    def test_wait_on_a_card_before_a_fitting_session_is_between_steps(self):
+        """Bug caught (self-heals list, D1): a card that waited on another card and then needed a fitting session (the
+        fast resolver did not run: settle(), lib/claim.sh) holds that wait, `cards`, on the session's fix line, the
+        first line after it that holds waits, and the timeline drew it as time in the Fix step. It is a "between steps"
+        row before the fix row; a wait in the fix itself (`machine`) stays on the fix row. track.py and jq/track.jq.
+        Bug caught too: that row ended at the fix's start line (00:20:42Z), one second into the fit that began at
+        00:20:41Z; the wait ended before the fit's start line, so its row ends there."""
+        lines = [line(s, time=f"2026-11-01T00:{t}Z", **kw) for s, t, kw in
+                 (("picked", "00:00", {"title": "t"}), ("build", "10:00", {}), ("review", "20:00", {"result": "GO"}),
+                  ("start", "20:41", {"of": "fit"}), ("start", "20:42", {"of": "fix"}),
+                  ("fix", "21:31", {"waits": [{"name": "cards", "sec": 38}, {"name": "machine", "sec": 7}]}),
+                  ("fit", "21:33", {"sec": 92, "fitKind": "session"}),
+                  ("landed", "22:30", {"sha": "a" * 40, "waits": [{"name": "cards", "sec": 25}]}))]
+        code, out, err = run("rows", *ROWARGS, data="\n".join(lines) + "\n")
+        self.assertEqual((code, err), (0, ""))
+        row = json.loads(out)[0]
+        recs = track.track(row, None, None)["records"]
+        # Bug caught too: a batch landing (landone(), lib/claim.sh) holds the member's wait on another card on its landed
+        # line, and the timeline drew it as time in the Land step: it is a "between steps" row before the landed row.
+        self.assertEqual([{k: r.get(k) for k in ("name", "sec", "at", "waits")} for r in recs[recs.index(next(r for r in recs if r["name"] == "fix 1")) - 1:]], [
+            {"name": "between steps", "sec": 38, "at": "2026-11-01T00:20:41Z", "waits": [{"name": "cards", "sec": 38}]},
+            {"name": "fix 1", "sec": 49, "at": "2026-11-01T00:21:31Z", "waits": [{"name": "machine", "sec": 7}]},
+            {"name": "fits main", "sec": 2, "at": "2026-11-01T00:21:33Z", "waits": None},
+            {"name": "between steps", "sec": 25, "at": "2026-11-01T00:21:33Z", "waits": [{"name": "cards", "sec": 25}]},
+            {"name": "landing", "sec": 57, "at": "2026-11-01T00:22:30Z", "waits": None}], recs)
+        self.assertEqual(jqv.enc([recs]), jq(source("jq/track.jq") + " map(track(null; null) | .records)", [row]), "jq/track.jq's records")
+
     def test_kept_states_give_the_rows_of_the_whole_lines(self):
         """Bug caught: a card's row from its kept state (snaprows(), lib/snapshot.sh) and the lines past it is not
         the row of all its lines, or the state given back (folded on a kept state) is not the state of all its lines,

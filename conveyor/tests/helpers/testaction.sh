@@ -39,5 +39,6 @@ taalpha() {
     | jq --arg r "$R" '.records = [(.records // [])[] | select(.repo != "alpha")] + [{repo: "alpha", main: $r}]' > "$h.new" \
     && mv "$h.new" "$h" || fail "the host file's record alpha could not be written"
 }
-# The newest run the judge is told of (testfacts(), called as the session's start calls it).
-tanewest() { ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/testaction.sh")" && testfacts tests/x.test.sh | jq -c .newest ); }
+# The newest run the judge is told of (testfacts(), called as the session's start calls it), or what <jq filter> reads
+# of all it is told.
+tanewest() { ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/testaction.sh")" && testfacts tests/x.test.sh | jq -c "${1:-.newest}" ); } # [jq filter]
