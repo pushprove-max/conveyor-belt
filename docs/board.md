@@ -1104,7 +1104,8 @@ step is a group of the Rules tab, with the same name, the rules of that group an
 A step shows only the rules that your Conveyor has. Each rule shows its name, what it does and the controls of the
 Rules tab. The default is already selected. There is one exception: when the project's control record marks no rule
 as set, a rule that has a value other than its default shows its value now, and **Next** keeps that value. In a
-review of new rules, the default is selected also when the rule has another value now. To keep the default, click the
+review of new rules, the default is selected also when the rule has another value now. Build prompt is an exception:
+in a review too, it shows its value now, and **Next** keeps that value. To keep the default, click the
 selected choice or the **default: <value>** button. A rule with no default in the setup shows its value now and a
 **Keep this value** button.
 **Step 0: Starting preset or project** shows a card for **Factory defaults**, a card for each preset of the

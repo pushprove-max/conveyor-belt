@@ -35,6 +35,17 @@ class Setup(unittest.TestCase):
                 self.assertEqual(out.status, 200, f'POST /control build-prompt {v} with setup answered {out!r}')
                 self.assertIn(f'control build-prompt {v}', calls(), f'POST /control build-prompt {v} with setup ran: {calls()!r}')
 
+    def test_build_prompt_setup_refuses_another_word(self):
+        # Bug it catches: a setup send of build-prompt with a value `control build-prompt` does not take reaching the
+        # engine (its usage error after a run) in place of the host's 400 with no command run: the host's value check
+        # (dashboard_server_control.py) must refuse it before the setup's rule check (SETUP_SAME) lets it through.
+        for args in (['bare'], [], ['full', 'lean']):
+            with self.subTest(args=args):
+                fresh_control()
+                out = dh.ctl({**act('build-prompt', *args), 'setup': True}, self.ct)
+                self.assertEqual(out.status, 400, f'POST /control build-prompt {args} with setup answered {out!r}')
+                self.assertNotIn('build-prompt', calls(), f'POST /control build-prompt {args} with setup ran: {calls()!r}')
+
 
 if __name__ == '__main__':
     unittest.main()
