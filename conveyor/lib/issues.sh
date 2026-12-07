@@ -742,7 +742,7 @@ openissues() { # <json fields> [gh issue list arguments]
     out=$(jq -c --argjson a "$a" 'map($a[.number | tostring] as $x | .authorAssociation = $x.authorAssociation | .author = $x.author
       | if $x.editor != null then .editor = $x.editor else . end | if $x.umbrella != null then .umbrella = $x.umbrella else . end | if ($x.parts // []) != [] then .parts = $x.parts else . end)' <<<"$out") && out=$(benefityes "$out") || return 1
   fi
-  out=$(farstates "$out") && jq -c --arg t "$t" 'map(. + {readAt: $t})' <<<"$out"
+  out=$(farstates "$out") && out=$(jq -c --arg t "$t" 'map(. + {readAt: $t})' <<<"$out") || return 1; [ $# -gt 0 ] || [ "$out" != '[]' ] || { printf '{"readAt":"%s"}\n' "$t" > "$ISSUESREAD.new" && mv -f "$ISSUESREAD.new" "$ISSUESREAD"; } 2>/dev/null; printf '%s\n' "$out" # ISSUESREAD (lib/paths.sh): the time of a full read (no gh arguments) that found none; bug: a filtered read's, or one that found #9 open, was given to an empty list read before #9 was filed
 }
 # The open issues given, each whose `Depends on:` lines name an issue of another repository (owner/repo#N, farneeds
 # in DEPS) with far: {"owner/repo#N": {open}}, its state asked with `gh issue view --repo`. One that cannot be read (no

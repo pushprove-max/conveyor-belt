@@ -70,7 +70,7 @@ JSONS = ("efforts", "lanekinds", "clibin", "bwhy")
 # The one shape of bwhy: each of its keys a text or a list of texts, as blockwhy() (lib/snapshot.sh) prints it.
 BWHY = {"ownshut": str, "gone": list, "stall": str, "asks": list}
 # The state folder's files the snapshot reads or writes, by the shell's name (lib/paths.sh and the files beside it).
-FILES = {"STATE": "cards.jsonl", "RETRIED": "retried.jsonl", "QUARANTINE": "quarantined.jsonl", "ISSUES": "issues.json",
+FILES = {"STATE": "cards.jsonl", "RETRIED": "retried.jsonl", "QUARANTINE": "quarantined.jsonl", "ISSUES": "issues.json", "ISSUESREAD": "issuesread.json",
          "MAINRED": "mainred.json", "REPLAYS": "replays.jsonl", "MAINTEST": "maintest.json", "FLAKY": "flaky.json",
          "TESTRULES": "testrules.json", "NOPRICE": "noprice.json", "FULLTEST": "fulltest.jsonl", "DECLINED": "declined.jsonl",
          "HISTORY": "history.json", "MOVED": "moved.json", "SAYS": "loop.json", "PUSHING": "pushing", "PUSHLAST": "pushlast",

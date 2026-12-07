@@ -396,7 +396,7 @@ def inputs(f, err):
             "prio": parts.pk(f, "labels.priorities", []), "next": nx, "ua": ua, "cf": cf, "cp": cp, "q": q,
             # The issues still filing follow-ups as the open issues were read (filingnow(), DEPS), from the card lines
             # health read (health_() read them above): the queue's cards with no GitHub issue wait on them.
-            "fn": cards.filingnow(healthrun.recs(f, k)[0], cards.readat(iss)),
+            "fn": cards.filingnow(healthrun.recs(f, k)[0], cards.readat(iss, f.path("ISSUESREAD"))),
             "rb": release.relbodies(f, c), "rq": release.redqueued(f, k.cards, k.ended, pushedto(f, c)), "rw": rw,
             "mt": parts.maintest(f, iss), "ft": parts.fulltest(f), "su": alt(release.suites(f), []), "rl": release.releasemain(f),
             "dr": release.driftof(f, k.cards, k.retried), "fl": parts.flaky(f, ht, iss, defs, refs), "eng": parts.engrefused(f),

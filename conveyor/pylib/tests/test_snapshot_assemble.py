@@ -463,6 +463,32 @@ class Reads(unittest.TestCase):
             self.assertEqual(assemble.tacards(f)["tid"], {})
 
 
+class EmptyRead(unittest.TestCase):
+    def setUp(self):
+        putback(self)
+
+    def test_board_clears_wait_after_last_followup_closed(self):
+        """Bug caught (#3050): #7 landed and filed its one follow-up #9, which then closed without landing, and no open
+        issue was left: an empty list has no readAt, so the Board kept the card with no GitHub issue that depends on
+        #7 waiting on it. The snapshot reads the empty read's time from issuesread.json (inputs() gives ISSUESREAD to
+        cards.readat()); with no file the card waits as before."""
+        for read, want in ((None, [7]), ('{"readAt":"2026-11-10T07:00:00Z"}\n', [])):
+            with tempfile.TemporaryDirectory() as d:
+                st, args = fixture(d)
+                with open(os.path.join(st, "cards.jsonl"), "a", encoding="utf-8") as f:
+                    f.writelines(line("c20261110T050000-ex-7", 7, s, t, **kw) + "\n" for s, t, kw in (
+                        ("picked", "05:00:00", {"title": "seven"}), ("landed", "05:00:01", {"sha": "b" * 40, "product": True, "filing": True}),
+                        ("filed", "05:00:02", {"followups": [9]})))
+                write(os.path.join(st, "testactions", "cards.json"), json.dumps({"cards": [
+                    {"id": "e1", "card": None, "title": "Needs 7", "time": "2026-11-10T06:00:00Z", "body": "Do it.\nDepends on: #7", "released": True}]}))
+                write(os.path.join(d, "github", "issues"), "[]")
+                if read:
+                    write(os.path.join(st, "issuesread.json"), read)
+                rc, out, err = run_in(st, args)
+                self.assertEqual(rc, 0, err)
+                self.assertEqual([c["waitsFor"] for c in json.loads(out)["queue"]["cards"]], [want], f"issuesread.json: {read}")
+
+
 class Turn(unittest.TestCase):
     # A fixture for each case (each appends to its records), and the same patches as Assemble's cases.
     def setUp(self):

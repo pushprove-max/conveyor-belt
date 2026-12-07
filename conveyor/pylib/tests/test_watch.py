@@ -119,6 +119,26 @@ class ChangeOnly(Base):
         s.send_snapshot('record', began, snap('2026-12-01T00:00:00Z', 0))
         self.assertEqual([w for w, _ in self.lines()], ['start', 'record'], f'the pushed file made and the lines sent were {self.lines()}')
 
+    # Bug it catches (#3050): an empty issues list read again after a follow-up closed had a new read time only in
+    # issuesread.json; the feed saw no change, asked no github snapshot, and the Board kept the card's old wait. A new
+    # readAt of the same open issue is still no change.
+    def test_an_empty_issues_list_with_a_new_read_time_is_a_change(self):
+        s = self.stream()
+        os.makedirs(s.github, exist_ok=True)
+
+        def put(name, text):
+            with open(os.path.join(self.state if name == 'issuesread.json' else s.github, name), 'w') as f:
+                f.write(text)
+        put('issues', '[{"number":9,"readAt":"2026-11-01T00:00:01Z"}]')
+        before = s.github_files()
+        put('issues', '[{"number":9,"readAt":"2026-11-01T00:00:03Z"}]')
+        self.assertEqual(s.github_files(), before, 'a new readAt alone of the same open issue was a change')
+        put('issues', '[]')
+        put('issuesread.json', '{"readAt":"2026-11-01T00:00:04Z"}\n')
+        before = s.github_files()
+        put('issuesread.json', '{"readAt":"2026-11-01T00:00:05Z"}\n')
+        self.assertNotEqual(s.github_files(), before, 'an empty list read again later was no change')
+
 
 class Refresh(Base):
     # Bug it catches: the host read and sent the snapshot every 30 s with an empty belt; and a card in flight must

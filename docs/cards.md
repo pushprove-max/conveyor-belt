@@ -1264,8 +1264,11 @@ Foreman's blocked list keep the card blocked, with its reason.
 
 An issue with a `Depends on:` line that names the issue of the card waits while the card files its follow-ups, also
 when a push has closed that issue. It also waits until the next read of the open issues after the filing ends, as a
-read that began before then can show no new follow-up. A read that finds no open issues has no time, so after it the
-issue waits until each follow-up has landed or a later read finds open issues. When the filing fails, the issue waits
+read that began before then can show no new follow-up. A read that finds no open issues has no time of its own, so
+Conveyor keeps the time of the last read of all open issues that finds none in `issuesread.json` in the state folder.
+So a card with no GitHub issue that
+depends on the issue is picked once its last open follow-up closes, also when no open issue is left. Without that file,
+the card waits until each follow-up has landed or a later read finds open issues. When the filing fails, the issue waits
 while the issue of the card is open.
 
 If the machine or the loop stops while a card files its follow-ups, the loop stops that card when it starts again,
