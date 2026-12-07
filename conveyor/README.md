@@ -2956,8 +2956,8 @@ text and the reason. A scan keeps at most 25 patterns and 15 cards. A card is no
 
 A scan that ended done writes its patterns to `testactions/patterns.json`: `watermarkSha`, `lastScanId`,
 `lastScanAt` and `patterns` (`[{id, tier, severity, summary, target, signature, area, baselinePerWeek, status,
-dismissReason, filedIssue, filedIssues, filedEvidence, landedSha, afterPerWeek, healIds, baselineHealsPerWeek,
-afterHealsPerWeek}]`). A new pattern is `proposed`. A pattern that is filed, landed or
+dismissReason, filedIssue, filedIssues, filedEvidence, landedSha, before, after, outcome, healIds, baselineHealsPerWeek,
+afterHealsPerWeek}]`). A store that an older scan wrote can also hold `afterPerWeek`, an old rate a week. A new pattern is `proposed`. A pattern that is filed, landed or
 dismissed keeps its status. `watermarkSha` moves forward to the newest commit scanned, but only after a scan with no
 `--diff` and no `--area` that read each commit after it: `--since all`, or `--since` the `watermarkSha` or an older
 commit. A scan with `--since <N>d`, or from a newer commit, or from a commit when the store has no `watermarkSha`,
@@ -2973,7 +2973,7 @@ The snapshot gives the scans in `tests.patternScan`:
 - `watermarkSha`, `lastScanId`, `lastScanAt` and `patterns`: as in the store.
 - `commitsSinceWatermark`: the number of commits on main after `watermarkSha`. It is `null` when the store has no
   watermark or main does not hold it.
-- `tracked`: the rates of the landed patterns (see below).
+- `tracked`: the counts of the landed patterns (see below).
 
 With no store, `patterns` and `tracked` are empty lists, and `latest`, `watermarkSha`, `lastScanId`, `lastScanAt`
 and `commitsSinceWatermark` are `null`. When the store does not read, each key but `running` is `null`.
@@ -2981,15 +2981,23 @@ and `commitsSinceWatermark` are `null`. When the store does not read, each key b
 The scan gives `commitaudit.py` the ids of the dismissed patterns, and its prompt tells the model not to propose them
 again. When the model proposes one again, the scan leaves out that `PATTERN` line and its cards, and names the line in
 `skipped`. When a scan starts, each `filed` pattern whose card landed becomes `landed`, and `landedSha` is the commit
-of that landing. A scan with no `--diff` also measures each `landed` pattern: it counts the commits after `landedSha`
-that the signature finds, for each week since then (one week at the least). When the scan ends done, `afterPerWeek`
-holds that rate. A pattern whose `landedSha` is not on main is not measured. A pattern whose signature is `none`, or
-names no known signature, is not measured either: the count of all bug commits is not a count of that pattern. Its
-`afterPerWeek` is set back to null, so it has no `delta`. The scan also counts the self-heals on the files of the
+of that landing. A scan with no `--diff` also counts each `landed` pattern. The after side is the commits after
+`landedSha` up to the head. The before side is the same number of commits before `landedSha`, or fewer when the
+history is shorter. `landedSha` is on neither side. When the card's `filedEvidence` keeps an area, both sides count
+only the commits and lines of that area. The log is read with rename detection, so the lines of a moved file are not
+new lines. On each side, `exposed` is the commits that add or remove a line of a file that the signature reads, and
+`hits` is the exposed commits with a line that the signature finds. When the scan ends done, `before` and `after` hold
+`{hits, exposed}`, and `outcome` holds one state: `Not enough commits` (a side has under 30 exposed commits),
+`No hits before or after`, `Lower after` (the share of hits after is lower) or `Not lower after`. The count of each
+pattern runs in a child process that is stopped after 10 seconds. Then `before` and `after` are null, `outcome` is
+`Rate not available: time limit`, and the scan goes on. A pattern whose `landedSha` is not on main is not counted. A
+pattern whose signature is `none`, or names no known signature, is not counted either: its `before`, `after` and
+`outcome` are set to null. The scan also counts the self-heals on the files of the
 pattern's `healIds`, for each week before `landedSha` and for as many weeks after it. `baselineHealsPerWeek` and
-`afterHealsPerWeek` hold those rates. They are null for a pattern with no `healIds`. The snapshot's `tests.patternScan.tracked` gives each landed pattern that has both rates:
-`{id, landedSha, baselinePerWeek, afterPerWeek, delta}`, where `delta` is `afterPerWeek` less `baselinePerWeek`. A
-negative `delta` means the pattern comes back less often since its prevention landed.
+`afterHealsPerWeek` hold those rates. They are null for a pattern with no `healIds`. The snapshot's
+`tests.patternScan.tracked` gives `{id, landedSha, before, after, outcome, estimate}` for each landed pattern that a
+scan counted (`estimate` null), and for each landed pattern that has only the old rates a week (`before`, `after` and
+`outcome` null, `estimate` `{baselinePerWeek, afterPerWeek}`).
 
 `conveyor.sh pattern-scan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of the
 pattern scan `<id>`, as `suite-plan file` files the cards of a suite plan, with the same rule, records, refusals and
@@ -2999,7 +3007,7 @@ files sets the `status` of its pattern to `filed` in `patterns.json`, and `filed
 card id of a card with no GitHub issue. `filedIssues` keeps each card filed for the pattern, and the pattern becomes
 `landed` when any of them lands on main (the pack's `defaultBranch`), also after the archive run moved its records
 out. `filedEvidence` keeps the `signature`, `baselinePerWeek`, `healIds` and `area` of the scan of each filed card.
-When a card lands, the pattern takes the values of that card, and its rates measure that card in that area. A `landed` or `dismissed` pattern keeps its status. When the owner dismisses a
+When a card lands, the pattern takes the values of that card, and its counts measure that card in that area. A `landed` or `dismissed` pattern keeps its status. When the owner dismisses a
 pattern while the command files the cards before its card, that card and the cards after it are not filed (exit 1). A card with no GitHub
 issue is shown as Pattern scan. The command refuses (exit 2), and files nothing, when a card is for a dismissed
 pattern, or when an edited title or text names a person, an email, a link or a handle, or holds an item that the

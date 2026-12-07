@@ -315,7 +315,7 @@
 #   toggles, cards, the accelerators' status, its filed cards, the newest timed full-suite run at its start, when its
 #   filed cards landed (lib/suiteplan.sh spsnap()), and suiteNow, the newest timed full-suite run, this machine's cores and accelerators now
 #   (lib/suiteplan.sh spnow()), and patternScan, the pattern scan running now (else the first queued one), the
-#   newest that ended done, the patterns store and its watermark, the commits since it and the rates of the landed
+#   newest that ended done, the patterns store and its watermark, the commits since it and the counts of the landed
 #   patterns (lib/patternscan.sh pssnap()), and nightlyOff, NIGHTLYOFF (lib/control.sh) while the pack names test.main
 #   and the rule nightly is off, else left out, and releaseTier, with test.cardSpine set, {files, lastWhole, staleDays}
 #   (releasetier(), pylib/snapshot/tests.py), else left out; null when the pack cannot be read.

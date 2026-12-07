@@ -1,12 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """tools/commitaudit.py, the diff scan: each built-in trap (PATTERNS) over its own fixture lines, its hit lines
 warned and its safe lines not (issue 3058: the 1.36.0 scan's 13 warnings were all false hits of raw-realpath and
-test-sleep), and pylib/shellline.py's here-documents.
-Run by conveyor/unit/unit.sh when either file changes: PYTHONPATH=conveyor python3 -S -m unittest."""
+test-sleep), pylib/shellline.py's here-documents, and landed()'s count of a landed pattern before and after it.
+Run by conveyor/unit/unit.sh when a file below changes: PYTHONPATH=conveyor python3 -S -m unittest."""
 # unit: conveyor/tools/commitaudit.py
 # unit: conveyor/pylib/shellline.py
+# unit: conveyor/pylib/landrate.py
 import importlib.util
+import json
 import os
+import subprocess
+import tempfile
 import unittest
 from unittest import mock
 
@@ -114,6 +118,123 @@ class Lines(unittest.TestCase):
     def test_the_comment_of_a_line_is_never_quoted_text(self):
         self.assertEqual(shellline.Shell().line("echo '# sleep: x'; sleep 5"), ("echo '           ; sleep 5", ''))
         self.assertEqual(shellline.sleepcode('sleep 5 # sleep: why'), '')
+
+
+HIT = 't=$(date -d "x" +%s)'  # a line of gnu-only-call
+SLOW = {'id': 'slow-line', 'regex': '^(a|aa)+$', 'files': ['*.sh'], 'reason': 'its search of a long line never ends'}
+
+
+def history(repo):
+    """A repository made with git fast-import (one process for 300 commits), and the marks of its commits. main: a
+    root; 70 commits of src/notes.txt (in the area src, no .sh file: no exposure); a hit in other/b.sh (outside src);
+    50 commits of src/a.sh, 2 of them hits; L, a hit in src/a.sh; 120 commits of src/a.sh with no hit (M1..M120, M100
+    a line the SLOW search never ends on) and a hit in other/b.sh after M50. short, from L: 100 commits of
+    src/notes.txt, then 20 of src/a.sh with no hit (S1..S120). moved, from M120: MV, other/b.sh (a hit) moved to src/c.sh
+    with no line changed. out, from M120: O1 adds src/d.sh of 10 lines; OUT moves it to other/d.sh and removes a line."""
+    out, marks = [], {}
+
+    def commit(ref, files, name=None, parent=None):
+        n = len(marks) + 1
+        marks[name or n] = n
+        out.append(f'commit refs/heads/{ref}\nmark :{n}\ncommitter t <t@example.com> {1700000000 + n * 60} +0000\n'
+                   f'data 2\nc\n' + (f'from :{parent}\n' if parent else ''))
+        out.extend(f'M 100644 inline {p}\ndata {len(t) + 1}\n{t}\n\n' for p, t in files.items())
+    commit('main', {'src/a.sh': 'echo 0', 'src/notes.txt': 'n0', 'other/b.sh': 'echo 0'})
+    for i in range(70):
+        commit('main', {'src/notes.txt': f'n{i + 1}'})
+    commit('main', {'other/b.sh': HIT})
+    for i in range(50):
+        commit('main', {'src/a.sh': HIT.replace('x', str(i)) if i in (10, 30) else f'echo {i + 1}'})
+    commit('main', {'src/a.sh': HIT}, 'L')
+    for i in range(1, 121):
+        commit('main', {'src/a.sh': 'a' * 60 + '!' if i == 100 else f'echo m{i}'}, f'M{i}')
+        if i == 50:
+            commit('main', {'other/b.sh': HIT + ' # after'})
+    for i in range(120):
+        commit('short', {'src/notes.txt' if i < 100 else 'src/a.sh': f's{i}'}, f'S{i + 1}', marks['L'] if i == 0 else None)
+    commit('moved', {}, 'MV', marks['M120'])
+    out.append('R other/b.sh src/c.sh\n\n')
+    body = [f'echo d{i}' for i in range(10)]
+    commit('out', {'src/d.sh': '\n'.join(body)}, 'O1', marks['M120'])
+    commit('out', {'other/d.sh': '\n'.join(body[1:])}, 'OUT')
+    out.append('D src/d.sh\n\n')
+    mf = os.path.join(repo, 'marks')
+    subprocess.run(['git', 'init', '-q', '-b', 'main', repo], check=True)
+    subprocess.run(['git', '-C', repo, 'fast-import', '--quiet', f'--export-marks={mf}'], input=''.join(out).encode(),
+                   check=True)
+    with open(mf, encoding='utf-8') as fh:
+        sha = dict(x.split() for x in fh.read().splitlines())
+    return {k: sha[f':{v}'] for k, v in marks.items()}
+
+
+class Landed(unittest.TestCase):
+    """landed(): the hits and exposed commits of a landed pattern's detector over as many commits before landedSha as
+    after it, in its area, and their state (issue 3094: the before rate was the model's own number a week)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.repo = os.path.join(cls.tmp.name, 'r')
+        cls.sha = history(cls.repo)
+        cls.pats = ca.patterns(None)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def entry(self, at, area='src', sig='gnu-only-call'):
+        return {'id': f'p-{at.lower()}', 'landedSha': self.sha[at], 'signature': sig, 'area': area}
+
+    def counts(self, head, *entries):
+        out = ca.landed(self.repo, head, 0, self.pats, None, list(entries), [])
+        return [(x['before'], x['after'], x['outcome']) for x in out]
+
+    def test_two_of_50_before_and_0_of_120_after_is_lower_after(self):
+        # Bugs caught: no count before landedSha (the model's own rate), a side of another number of commits, landedSha
+        # (a hit) on a side ({3, 51} before or {1, 121} after), and a commit outside the card's area (other/b.sh, a hit
+        # on each side) counted: with no area, both sides take it. With 0 hits on both sides (M70: 50 commits each way
+        # of src/a.sh), the state says so.
+        head = self.sha['M120']
+        got = self.counts(head, self.entry('L'), self.entry('L', area=None), self.entry('M70'))
+        self.assertEqual(got, [({'hits': 2, 'exposed': 50}, {'hits': 0, 'exposed': 120}, 'Lower after'),
+                               ({'hits': 3, 'exposed': 51}, {'hits': 1, 'exposed': 121}, 'Lower after'),
+                               ({'hits': 0, 'exposed': 50}, {'hits': 0, 'exposed': 50}, 'No hits before or after')])
+
+    def test_twenty_exposed_commits_after_is_not_enough_commits(self):
+        # Bug caught: a share of 0 in 20 exposed commits after read as Lower after: too few commits to compare.
+        got = self.counts(self.sha['S120'], self.entry('L'))
+        self.assertEqual(got, [({'hits': 2, 'exposed': 50}, {'hits': 0, 'exposed': 20}, 'Not enough commits')])
+
+    def test_a_file_moved_into_the_area_from_outside_it_is_no_exposure(self):
+        # Bug caught: the log read with -M but only the area's paths does not see a move's source outside the area, so
+        # MV (other/b.sh, a hit, moved to src/c.sh) read as a new file of src: one more exposed commit and a hit after.
+        got = self.counts(self.sha['MV'], self.entry('M119'))
+        self.assertEqual(got, [({'hits': 0, 'exposed': 2}, {'hits': 0, 'exposed': 1}, 'Not enough commits')])
+
+    def test_a_file_moved_out_of_the_area_with_a_line_removed_is_exposure(self):
+        # Bug caught: a moved file's removed lines were filed under its new path, so OUT (src/d.sh moved to other/d.sh,
+        # a line removed) was outside src and gave no exposure: after was M120 and O1 alone.
+        got = self.counts(self.sha['OUT'], self.entry('M119'))
+        self.assertEqual(got, [({'hits': 0, 'exposed': 3}, {'hits': 0, 'exposed': 3}, 'Not enough commits')])
+
+    def test_a_count_over_the_time_limit_gives_no_rate_and_the_dossier_is_made(self):
+        # Bug caught: a count that never ends (SLOW on M100's line) holds the scan until its own limit fails it, or
+        # one that is ended fails the dossier or gives numbers. The limit is cut to 1 second: the count runs that long.
+        # That the scan then ends done with such a dossier is t_patternstorecount (conveyor/tests/patternstore.test.sh).
+        d = self.tmp.name
+        pf, lf, out = (os.path.join(d, x) for x in ('pats.json', 'landed.json', 'out.json'))
+        with open(pf, 'w', encoding='utf-8') as fh:
+            json.dump([SLOW], fh)
+        with open(lf, 'w', encoding='utf-8') as fh:
+            json.dump([self.entry('L', sig='slow-line')], fh)
+        with mock.patch.object(ca, 'COUNTSEC', 1):
+            rc = ca.main(['--repo', self.repo, '--since', 'all', '--diffs', 'none', '--patterns', pf, '--landed', lf,
+                          '--out', out])
+        self.assertEqual(rc, 0)
+        with open(out, encoding='utf-8') as fh:
+            got = json.load(fh)['landed']
+        self.assertEqual([(x['before'], x['after'], x['outcome']) for x in got],
+                         [(None, None, 'Rate not available: time limit')])
 
 
 if __name__ == '__main__':

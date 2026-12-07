@@ -23,7 +23,8 @@ PSTIERS='["LINT", "AREA-RULE", "BRIEF-HINT", "TEST-INVARIANT", "REFACTOR", "RULE
 PSMAXPATTERNS=25 PSMAXCARDS=15 PSCARDCORE=conveyor/rules/card-core.md PSCARDCOREMAX=1600
 # The patterns store: {watermarkSha, lastScanId, lastScanAt, patterns: [{id, tier, severity, summary, target,
 # signature, area, baselinePerWeek, status, dismissReason, filedIssue, filedIssues, filedEvidence: [{ref, signature,
-# baselinePerWeek, healIds, area}], landedSha, afterPerWeek, signatureKnown, healIds, baselineHealsPerWeek, afterHealsPerWeek}]}, written whole under
+# baselinePerWeek, healIds, area}], landedSha, afterPerWeek (the old rate, which no scan writes now), before, after
+# ({hits, exposed}), outcome, signatureKnown, healIds, baselineHealsPerWeek, afterHealsPerWeek}]}, written whole under
 # its lock (psstore()). PSSTOREOK, of the file read whole (jq -s): the store when it reads, one object whose patterns
 # are objects, each with an id; else nothing (psstore() and pssnap() read it so). PSSTOREONE, its first part: one
 # object with a list of patterns, else nothing (willcheck(), lib/willcheck.sh, checks each pattern itself).
@@ -139,7 +140,7 @@ psfacts() { # <id>
   # The filed patterns whose cards landed since the last scan are set landed first (psland()).
   psland
   # The store's dismissed patterns (`pattern-scan dismiss`, psgone()), which no scan proposes again; and, to a history
-  # scan, its landed ones, whose rate since landedSha the dossier measures (psstore() keeps it as afterPerWeek). A store
+  # scan, its landed ones, whose hits before and after landedSha the dossier counts (psstore() keeps them). A store
   # that does not read gives none.
   st=$(jq -cs "$PSSTOREOK" "$TESTACTS/$PSSTORE" 2>/dev/null) || st=''
   dis=$(psgone 2>/dev/null | jq -r 'map(select(test("^[a-z0-9][a-z0-9-]{0,63}$"))) | join(",")' 2>/dev/null) || dis=''
@@ -169,13 +170,13 @@ psgone() {
 # its filedIssue, in a store written before filedIssues), each an issue's number; or, for a card with no GitHub issue,
 # of the Tests page's card it names ($TESTACTS/cards.json: its id, the card it started as, or one it was before). The
 # pattern takes the signature, baselinePerWeek, healIds and area (the scan's) that filedEvidence keeps for the link of
-# that landed line, so its rates measure the card that landed over the area of the scan that gave that baseline
+# that landed line, so its counts before and after landedSha measure the card that landed over the area of that scan
 # (evidence kept before it held the area keeps the pattern's). A pattern of a card that has not landed stays filed.
 # The landed lines are those of the ended list (endedrecs(), lib/records.sh: a card the archive run moved out) and of
 # the card records, each only while main (refs/heads/$BRANCH, which commitaudit.py measures) holds its commit
 # (offmain(), lib/lane.sh): a landing off main sets nothing, and a pattern set landed at a commit main does not hold
 # (by an engine before this rule) takes a landing on main as a filed one does. Bugs: a landing archived before the next scan was never
-# seen, so its pattern stayed filed; a landing off main set the pattern landed at a commit no rate is measured from,
+# seen, so its pattern stayed filed; a landing off main set the pattern landed at a commit no count is measured from,
 # and its later landing on main was never read; a pattern filed by two scans of other areas paired one's baseline
 # with the other's area; the landed lines, which grow with each archive run, went to jq as an argument, which Linux
 # refuses over 128 KiB, so no pattern was set landed again (they go as files now). Card records, main or a store that
@@ -388,8 +389,9 @@ psend() { # <text file> <the record> <state>
 # read: its dossier's range is all, or <from>..<head> where from is the watermark or a commit before it (a range of
 # the last N days, or from a later commit, or one from a commit with no watermark to hold it to, leaves it). And only
 # forward: never to a commit that does not hold the one it names (one that is no longer a commit is passed). Each
-# landed pattern that the dossier measured (its landed list, psfacts()) takes its afterPerWeek, while it is still landed
-# at that landedSha (null for one with no known signature, which clears a rate kept from before), signatureKnown
+# landed pattern that the dossier measured (its landed list, psfacts()) takes its before, after and outcome (the hits
+# and exposed commits before and after landedSha, and their state, commitaudit.py landed()), while it is still landed
+# at that landedSha (each null for one with no known signature, which clears a count kept from before), signatureKnown
 # (false when the dossier counts no commits of its signature: none, or one no scan counts, which no later scan
 # measures, so the Board shows it Not measured, not Waiting for commits; true when it counts them), and its
 # baselineHealsPerWeek and afterHealsPerWeek (the self-heals a week on the files of its healIds, before and after
@@ -402,7 +404,8 @@ psstore() { # <the record> <its proposals>
     if [ "$rng" = all ]; then adv=$head; elif [[ $rng == *"..$head" && ${rng%..*} =~ ^[0-9a-f]{40,64}$ ]]; then adv=$head from=${rng%..*}; fi
   fi
   { exec {lock}>>"$TESTACTS/$PSLOCK"; } 2>/dev/null && flock "$lock" || return 1
-  # The rate since its landing of each landed pattern that the dossier measured (psfacts(); none when it measured none).
+  # The hits and exposed commits before and after landedSha, and their outcome, of each landed pattern that the dossier
+  # has (psfacts()): one a count the time limit ended keeps its outcome and no numbers; none when it has none.
   eff=$(jq -c '.landed // [] | arrays' "$TESTACTS/$id.facts" 2>/dev/null) && [ -n "$eff" ] || eff='[]'
   if [ ! -e "$f" ]; then cur=$PSEMPTY
   else cur=$(jq -cse "$PSSTOREOK" "$f" 2>/dev/null) || cur=''; fi
@@ -417,8 +420,8 @@ psstore() { # <the record> <its proposals>
       | reduce $p.patterns[] as $n (.; (.patterns | map(.id) | index($n.id)) as $i
           | ($n | psentry($area)) as $x
           | if $i == null then .patterns += [$x] elif .patterns[$i].status == "proposed" then .patterns[$i] = $x else . end)
-      | reduce $eff[] as $e (.; .patterns |= map(if .id == $e.id and .status == "landed" and .landedSha == $e.landedSha then .afterPerWeek = $e.afterPerWeek
-        | .signatureKnown = (($e.commits | type) == "number") | .baselineHealsPerWeek = $e.baselineHealsPerWeek | .afterHealsPerWeek = $e.afterHealsPerWeek else . end))' <<<"$cur") \
+      | reduce $eff[] as $e (.; .patterns |= map(if .id == $e.id and .status == "landed" and .landedSha == $e.landedSha then .before = $e.before | .after = $e.after
+        | .outcome = $e.outcome | .signatureKnown = (($e.outcome | type) == "string") | .baselineHealsPerWeek = $e.baselineHealsPerWeek | .afterHealsPerWeek = $e.afterHealsPerWeek else . end))' <<<"$cur") \
       && taput "$f" "$new" && rc=0
   fi
   exec {lock}>&-
@@ -493,9 +496,11 @@ psdismiss() { # dismiss <id> <pattern id> --why <reason>
 # selfHeals (of its dossier, $TESTACTS/<id>.facts: {promoteHarm, dropStale, escalationRadar, clusters} of its selfHeals;
 # null when the dossier has none or does not read as one object)}, else null: not the store's lastScanId, which a scan writes before its record says done; then from the
 # store (psstore()): watermarkSha; commitsSinceWatermark, the commits on main after the watermark (null with no
-# watermark, or one main does not hold); lastScanId, lastScanAt and patterns; tracked, the effectiveness of each
-# landed pattern with both rates: [{id, landedSha, baselinePerWeek, afterPerWeek, delta: afterPerWeek -
-# baselinePerWeek}]}. With no store, those of the empty store (PSEMPTY); with a store that does not read, each null.
+# watermark, or one main does not hold); lastScanId, lastScanAt and patterns; tracked, the count of each landed
+# pattern: [{id, landedSha, before, after, outcome, estimate}], of a pattern a scan counted (it has before, and an
+# outcome: a timed-out one's before and after are null) with estimate null, or of a pattern kept with only the old rates
+# a week (baselinePerWeek and afterPerWeek numbers, no before) with before, after and outcome null and estimate
+# {baselinePerWeek, afterPerWeek}}. With no store, those of the empty store (PSEMPTY); with a store that does not read, each null.
 # The records are each $TESTACTS/*.json but the store: when one of them does not read, none do, as in testacts().
 pssnap() {
   local s=null w h m n=null a=[] r=null p i hs=null dead=() fs=()
@@ -522,6 +527,8 @@ pssnap() {
     n=$(git -C "$MAIN" rev-list --count "$h..$m" 2>/dev/null) && [[ $n =~ ^[0-9]+$ ]] || n=null
   fi
   jq -cn --argjson r "$r" --argjson s "$s" --argjson n "$n" --argjson w "$w" '$w | {running: $r, latest: $s, watermarkSha, commitsSinceWatermark: $n, lastScanId, lastScanAt, patterns,
-    tracked: (.patterns | if . == null then null else [.[] | select(.status == "landed" and (.baselinePerWeek | type) == "number" and (.afterPerWeek | type) == "number")
-      | {id, landedSha, baselinePerWeek, afterPerWeek, delta: (.afterPerWeek - .baselinePerWeek)}] end)}'
+    tracked: (.patterns | if . == null then null else [.[] | select(.status == "landed")
+      | if has("before") then select((.outcome | type) == "string") | {id, landedSha, before, after, outcome, estimate: null}
+        elif (.baselinePerWeek | type) == "number" and (.afterPerWeek | type) == "number" then {id, landedSha, before: null, after: null, outcome: null, estimate: {baselinePerWeek, afterPerWeek}}
+        else empty end] end)}'
 }

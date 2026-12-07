@@ -29,10 +29,11 @@ unpackedFindings, severityCounts {P0..P3}, fixOnFixRate (the bug commits of dept
 depthCounts {<depth>: <bug commits>}, cascades, diffSignatures, patternHits, defenses, hotspots, dismissed, landed}:
   dismissed: the pattern ids of --dismissed (the owner's accepted limits, lib/patternscan.sh), sorted, which a scan
       does not propose again;
-  landed [{id, landedSha, commits, weeks, afterPerWeek, baselineHealsPerWeek, afterHealsPerWeek}]: for each entry of
-      --landed <file> (a JSON list of {id, landedSha, signature, area, and healIds if any}, landedlist()) whose
-      landedSha the head holds, the commits after it up to the head that its signature matches, and their rate a
-      week; each null for a signature of no pattern; and, with --state, the self-heals a week on the files of its
+  landed [{id, landedSha, before, after, outcome, baselineHealsPerWeek, afterHealsPerWeek}]: for each entry of
+      --landed <file> (a JSON list of {id, landedSha, signature, area, and healIds if any}, landedlist() of pylib/landrate.py) whose
+      landedSha the head holds, the {hits, exposed} commits of its signature in its area, as many commits before
+      landedSha as after it (sides(), in a child process ended after COUNTSEC seconds), and their state (pylib/landrate.py);
+      each null for a signature of no pattern; and, with --state, the self-heals a week on the files of its
       healIds before and after landedSha (null with none, healrates() of pylib/healaudit.py) (landed());
   cascades [{file, findings, p0, p1, days (first to last finding), diffChurn (the lines its bug commits changed in
       it), stillRate (the share of its findings that say the bug is still there), sampleShas}]: each file with
@@ -67,6 +68,7 @@ import tempfile
 # The engine's Python library (../pylib), as `python3 -I -S` puts no PYTHONPATH on the path: its atomic writer.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from pylib.healaudit import healrates, healtimes, selfheals
+from pylib.landrate import COUNTSEC, TIMELIMIT, landedlist, limited, outcome
 from pylib.shellline import shellcode, shelllines, sleepcode, sleeplines
 from pylib.snapshot.facts import writeatomic
 
@@ -82,14 +84,13 @@ DEEPCOMMITS = 3
 RECENTDAYS = 30
 DAY = 86400
 WEEKDAYS = 7
-LANDEDKEYS = ('id', 'landedSha', 'signature', 'area')
-HEALID = re.compile(r'[hd][0-9a-f]{12}')
 HEADER, FIELD = '\x1e', '\x1f'
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENV = {**os.environ, 'GIT_OPTIONAL_LOCKS': '0', 'LC_ALL': 'C'}
 # --text: a file the change's own .gitattributes marks binary (`-diff`) still gives its lines, so it hides no trap.
 GITLOG = ['-c', 'core.quotePath=false', 'log', '--no-merges', '--no-renames', '--no-color', '--no-ext-diff',
           '--no-textconv', '--text', f'--max-count={MAXCOMMITS}', f'--format={HEADER}%H{FIELD}%ct{FIELD}%B{FIELD}']
+GITLOGM = ['-M' if x == '--no-renames' else x for x in GITLOG]  # sides(): a moved file is no new lines
 GITDIFF = ['-c', 'core.quotePath=false', 'diff', '-U0', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv',
            '--text']
 # The built-in diff traps: bugs this engine fixed more than once. The engine's portable helpers file is their one home,
@@ -334,12 +335,12 @@ def diffpath(rest):
 
 class Stream:
     """The reader of a git log or diff stream, a line at a time (feed()): its events are ('commit', header),
-    ('file', path), ('stat', path, added, removed) and ('add'|'del', path, line, text). A hunk's lines are read by
-    its counts, so an added line that looks like a header is still a line."""
+    ('file', path), ('stat', path, added, removed) and ('add'|'del', path, line, text), a 'del' path a moved file's old
+    one. A hunk's lines are read by its counts, so an added line that looks like a header is still a line."""
 
     def __init__(self):
         self.head: list[str] | None = None
-        self.path = ''
+        self.path = self.old = ''
         self.left = [0, 0]
         self.no = [0, 0]
 
@@ -370,7 +371,7 @@ class Stream:
         if side is not None and self.left[side]:
             self.left[side] -= 1
             self.no[side] += 1
-            return [('del' if side == 0 else 'add', self.path, self.no[side] - 1, line[1:])]
+            return [('del' if side == 0 else 'add', self.old if side == 0 else self.path, self.no[side] - 1, line[1:])]
         if line.startswith('\\'):
             return []
         self.left = [0, 0]
@@ -378,10 +379,10 @@ class Stream:
 
     def meta(self, line):
         if line.startswith('diff --git '):
-            self.path = diffpath(line[len('diff --git '):])
+            self.path = self.old = diffpath(line[len('diff --git '):])
             return [('file', self.path)]
-        if line.startswith('+++ b/'):
-            self.path = line[len('+++ b/'):]
+        if line.startswith(('--- a/', '+++ b/')):
+            setattr(self, 'old' if line[0] == '-' else 'path', line[len('--- a/'):])
         elif m := HUNK.match(line):
             self.no = [int(m[1]), int(m[3])]
             self.left = [1 if m[2] is None else int(m[2]), 1 if m[4] is None else int(m[4])]
@@ -421,15 +422,17 @@ def git(repo, *args, data=None):
     return r.stdout.decode('utf-8', 'replace').strip()
 
 
-def scan(repo, revs, paths, diffs, pats):
-    """The commits of `git log <revs> -- <paths>`, newest first, with their files and the patterns they match."""
-    commits, cur = [], None
-    for ev in events(gitlines(repo, GITLOG + (['-p', '-U0'] if diffs else ['--numstat']) + revs + ['--', *paths])):
+def scan(repo, revs, paths, diffs, pats, renames=False, inside=None):
+    """The commits of `git log <revs> -- <paths>`, newest first, with their files and the patterns they match; a moved
+    file is a file removed and one added, or with renames a move (-M over each commit's whole diff, --full-diff, so one
+    moved in from outside <paths> too), and inside(path), when given, keeps only the files and lines it holds."""
+    commits, cur, log = [], None, GITLOGM + ['--full-diff'] if renames else GITLOG
+    for ev in events(gitlines(repo, log + (['-p', '-U0'] if diffs else ['--numstat']) + revs + ['--', *paths])):
         if ev[0] == 'commit':
             cur = commit(ev[1])
             cur['m'] = Matches(pats, repo, cur['sha'])
             commits.append(cur)
-        elif cur is None:
+        elif cur is None or (inside and not inside(ev[1])):
             continue
         elif ev[0] == 'file':
             cur['files'].setdefault(ev[1], [0, 0])
@@ -646,50 +649,32 @@ def dismissed(text):
     return sorted(set(ids))
 
 
-def landedlist(path):
-    """The entries of --landed <file>: a JSON list of {id, landedSha, signature, area} (LANDEDKEYS, each given), an id
-    and a full SHA, a signature and an area each a string or null, and healIds, a list of self-heal ids (HEALID), if
-    given; a ValueError that names the first entry of another
-    shape."""
-    try:
-        with open(path, encoding='utf-8') as fh:
-            data = json.load(fh)
-    except OSError as e:
-        raise ValueError(f'the landed file {path} cannot be read: {e.strerror}') from None
-    except json.JSONDecodeError as e:
-        raise ValueError(f'the landed file {path} is not JSON at line {e.lineno}: {e.msg}') from None
-    if not isinstance(data, list):
-        raise TypeError(f'the landed file {path} is not a JSON list')
-    for i, e in enumerate(data, 1):
-        landedentry(f'the landed file {path} entry {i}', e)
-    return data
+def sides(repo, head, sha, area, p):
+    """{before, after}, each {hits, exposed}, of pattern p around landedSha sha, which is on neither side: after, the
+    non-merge commits of sha..head; before, as many before sha (fewer when the history is shorter). Both keep only the
+    commits and lines of area, when given. The log is read with -M over each commit's whole diff, so a moved file's
+    lines are no hits, a file moved into area from outside it too. A commit is exposed when it adds or removes a line of
+    a file p counts (applies()), and a hit when such a line matches p."""
+    a = area.rstrip('/') if area else ''
+    paths, inside = ([f':(top,literal){a}'], lambda f: f == a or f.startswith(a + '/')) if a else ([], None)
+    parents = git(repo, 'rev-list', '--parents', '--max-count=1', sha).split()[1:]
+    after = scan(repo, [f'{sha}..{head}'], paths, True, [p], renames=True, inside=inside)
+    before = scan(repo, parents + [f'--max-count={len(after)}'], paths, True, [p], True, inside) if parents and after else []
+
+    def side(cs):
+        ex = [c for c in cs if any((a or d) and applies(p, f) for f, (a, d) in c['files'].items())]
+        return {'hits': sum(p['id'] in c['sigs'] for c in ex), 'exposed': len(ex)}
+    return {'before': side(before), 'after': side(after)}
 
 
-def landedentry(where, e):
-    """None when e is one entry of the shape landedlist() takes; a ValueError that starts with where otherwise."""
-    if not isinstance(e, dict) or set(e) - {'healIds'} != set(LANDEDKEYS):
-        raise ValueError(f'{where}: not an object of the keys {", ".join(LANDEDKEYS)} (and healIds)')
-    if not isinstance(e.get('healIds', []), list) or not all(isinstance(x, str) and HEALID.fullmatch(x) for x in e.get('healIds', [])):
-        raise ValueError(f'{where}: healIds {e["healIds"]!r} is not a list of self-heal ids')
-    if not isinstance(e['id'], str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}', e['id']):
-        raise ValueError(f'{where}: id {e["id"]!r} is not a pattern id')
-    if not isinstance(e['landedSha'], str) or not re.fullmatch(r'[0-9a-f]{40,64}', e['landedSha']):
-        raise ValueError(f'{where}: landedSha {e["landedSha"]!r} is not a full SHA')
-    for k in ('signature', 'area'):
-        if e[k] is not None and (not isinstance(e[k], str) or not e[k] or e[k].startswith(('-', '/'))
-                                 or '..' in e[k].split('/')):
-            raise ValueError(f'{where}: {k} {e[k]!r} is not a string of a name or path, or null')
-
-
-def landed(repo, head, headtime, pats, entries, heals):
-    """[{id, landedSha, commits, weeks, afterPerWeek, baselineHealsPerWeek, afterHealsPerWeek}] of each entry whose
-    landedSha is a commit that head holds: the commits after landedSha up to head (in its area) whose diff its signature
-    matches, as diffSignatures counts them, a week (WEEKDAYS days, at least 1 week, so a pattern landed an hour ago is not
-    given 168 times its count). An entry whose landedSha head does not hold is not measured: it is left out. One with no
-    signature or a signature of no pattern has no measure (all bug commits are not a count of its baselinePerWeek, so
-    its delta would compare two different counts): it is given with commits, weeks and afterPerWeek null, so that
-    psstore() clears a rate kept from before. The heal rates are those of the self-heals heals (healtimes()) on the
-    files of its healIds, in as many weeks before landedSha as after it (healrates()); null with none."""
+def landed(repo, head, headtime, pats, patfile, entries, heals):
+    """[{id, landedSha, before, after, outcome, baselineHealsPerWeek, afterHealsPerWeek}] of each entry whose
+    landedSha is a commit that head holds (any other is left out): sides() of its signature in its area, counted in a
+    child process of its own (`--count`, pylib/landrate.py limited()) that is ended after COUNTSEC seconds, and its
+    outcome() of the two; one that is ended has before and after null and the outcome TIMELIMIT, and the scan goes on.
+    One with no signature or a signature of no pattern is not counted: before, after and outcome null. The heal rates
+    are those of the self-heals heals (healtimes()) on the files of its healIds, in as many weeks (at least 1) before
+    landedSha as after it (healrates()); null with none."""
     ids, out = {p['id'] for p in pats}, []
     for e in entries:
         sha, sig = e['landedSha'], e['signature']
@@ -697,18 +682,30 @@ def landed(repo, head, headtime, pats, entries, heals):
                           capture_output=True, env=ENV, check=False).returncode:
             continue
         at = int(git(repo, 'log', '-1', '--format=%ct', sha))
-        weeks = max((headtime - at) / (WEEKDAYS * DAY), 1)
-        b, f = healrates(heals, set(e.get('healIds', [])), at, weeks, WEEKDAYS * DAY)
-        rates = {'baselineHealsPerWeek': b, 'afterHealsPerWeek': f}
-        if sig not in ids:
-            out.append({'id': e['id'], 'landedSha': sha, 'commits': None, 'weeks': None, 'afterPerWeek': None, **rates})
-            continue
-        paths = [f':(top,literal){e["area"].rstrip("/")}'] if e['area'] else []
-        cs = scan(repo, [f'{sha}..{head}'], paths, True, pats)
-        n = sum(sig in c['sigs'] for c in cs)
-        out.append({'id': e['id'], 'landedSha': sha, 'commits': n, 'weeks': round(weeks, 2),
-                    'afterPerWeek': round(n / weeks, 2), **rates})
+        b, f = healrates(heals, set(e.get('healIds', [])), at, max((headtime - at) / (WEEKDAYS * DAY), 1), WEEKDAYS * DAY)
+        s, state = None, None
+        if sig in ids:
+            r = limited([sys.executable, '-I', '-S', os.path.abspath(__file__), '--count',
+                         json.dumps([repo, head, sha, e['area'], sig, patfile])], COUNTSEC)
+            if r is not None and r[0]:
+                raise ValueError(f'the count of {e["id"]} failed: {r[2].strip()}')
+            s = None if r is None else json.loads(r[1])
+            state = TIMELIMIT if s is None else outcome(s)
+        out.append({'id': e['id'], 'landedSha': sha, 'before': s and s['before'], 'after': s and s['after'],
+                    'outcome': state, 'baselineHealsPerWeek': b, 'afterHealsPerWeek': f})
     return out
+
+
+def count(job):
+    """`commitaudit.py --count <job>`, the child of landed(): sides() of [repo, head, sha, area, signature, patterns
+    file], as JSON on stdout."""
+    try:
+        repo, head, sha, area, sig, patfile = json.loads(job)
+        print(json.dumps(sides(repo, head, sha, area, next(p for p in patterns(patfile) if p['id'] == sig))))
+    except (ValueError, TypeError, OSError, StopIteration) as e:
+        print(f'commitaudit.py --count: {e}', file=sys.stderr)
+        return 1
+    return 0
 
 
 def run(a):
@@ -736,7 +733,7 @@ def run(a):
     doc['patternHits'] = hits(repo, base, head, paths, pats) if mode == 'diff' else []
     doc['defenses'] = defenses(repo)
     heals = healtimes(a.state, TAG) if a.state and any(e.get('healIds') for e in entries) else []
-    doc['dismissed'], doc['landed'] = gone, landed(repo, head, headtime, pats, entries, heals)
+    doc['dismissed'], doc['landed'] = gone, landed(repo, head, headtime, pats, a.patterns, entries, heals)
     keys = ('repo', 'headSha', 'mode', 'range', 'scannedCommits', 'nonMergeCommits', 'bugCommits', 'unpackedFindings',
             'severityCounts', 'fixOnFixRate', 'depthCounts', 'cascades', 'diffSignatures', 'patternHits', 'defenses',
             'hotspots', 'dismissed', 'landed')
@@ -757,6 +754,9 @@ def healsof(repo, state, commits):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) == 2 and argv[0] == '--count':
+        return count(argv[1])
     p = argparse.ArgumentParser(prog='commitaudit.py', description=__doc__.split('\n', 1)[0])
     p.add_argument('--repo', default='.')
     g = p.add_mutually_exclusive_group()
