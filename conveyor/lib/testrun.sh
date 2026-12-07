@@ -539,17 +539,21 @@ testcap() { # <file>...
 # pack's test.map path) selects, with its links' tests, the tests of each source the map changes, those it gave the
 # source before and those it gives now (as the project's selector of the changed tests runs them, whose count the stop
 # on a card's run allows: watch(), lib/session.sh), and a change that selects none prints the first line alone. Given two commits, the change between them stands in for the staged change (a landing's own change, pushtests(), lib/push.sh).
-# A helper, setup, fixture, mock or stub file (or one in a folder whose name holds such a word, usage-stub/), that many
+# A helper, setup, fixture, mock or stub file (or one in a folder inside a test folder whose name holds such a word,
+# tests/usage-stub/; a folder above the test folder, as mock-server/tests/, counts only by its whole name), that many
 # tests may read (shared): no test of its own (testsel(), listcmd()). A file named as a test (<name>.test.<ext>,
 # <name>_spec.<ext>) is a test by its file name, though its name or folder holds setup or helper (tests/setup.test.sh,
 # setupservice.test.sh, usage-stub/stub.test.sh). A runner's library, lib.<ext> right in a test folder
 # (conveyor/tests/lib.sh), is shared too: it holds no case.
-# base: a path's file name; testname: a file name named as a test; words: each path part in ., _ and -.
-SHAREDJQ='def base: split("/")[-1];
+# base: a file name; testname: one named as a test; testdir: a test folder's name (test, tests, __tests__), for words and
+# lib.<ext>; words: the file name and each folder after the first test folder, in ., _ and -.
+SHAREDJQ='def base: split("/")[-1]; def testdir: test("^(tests?|__tests__)$"; "i");
   def testname: base | test("[._](test|spec)\\.[^.]+$"; "i");
-  def words: split("/") | map(ascii_downcase | split("[._-]"; null)) | add;
+  def words: split("/") | . as $p
+    | ([range(0; length - 1) | select($p[.] | testdir)] | first) as $i
+    | (if $i == null then [] else $p[$i + 1:-1] end) + [$p[-1]] | map(ascii_downcase | split("[._-]"; null)) | add;
   def shared: test("(^|/)(__mocks__|__fixtures__|fixtures?|helpers?|support|testdata|mocks?|stubs?)/"; "i")
-    or test("(^|/)(tests?|__tests__)/lib\\.[^./]+$"; "i")
+    or (split("/") | length > 1 and (.[-2] | testdir) and (.[-1] | test("^lib\\.[^./]+$"; "i")))
     or (testname | not) and ((base | test("^setup"; "i")) or (words
       | any(IN("helper", "helpers", "setup", "fixture", "fixtures", "mock", "mocks", "stub", "stubs", "conftest", "globals"))));'
 testsel() { # <worktree> [narrow] [<from commit> <to commit>]

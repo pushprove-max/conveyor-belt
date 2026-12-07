@@ -370,11 +370,12 @@ project's test files, `conveyor.sh doctor` shows a `warning:` line that names th
 A card runs the test files that its change adds or changes, as `tests.patterns` finds them. A shared helper or a test
 runner is not a test file here. A shared helper is a file in a folder named `__mocks__`, `__fixtures__`, `fixture`,
 `fixtures`, `helper`, `helpers`, `support`, `testdata`, `mock`, `mocks`, `stub` or `stubs`, a `lib.<ext>` right in a
-test folder, or a file whose name or a folder in its path holds helper, helpers, setup, fixture, fixtures, mock,
-mocks, stub, stubs, `conftest` or `globals` as a word (split at `.`, `_` and `-`). A file whose name or folder holds
-one of those words but is named as a test, such as `setup.test.<ext>`, stays a test file; a file in a folder named
-exactly as one of those folder names is a shared helper whatever its name. A failure on main of a shared helper's
-path that is not named as a test makes no fix card.
+test folder, or a file whose name holds helper, helpers, setup, fixture, fixtures, mock, mocks, stub, stubs,
+`conftest` or `globals` as a word (split at `.`, `_` and `-`). A folder's name words count only inside a test folder
+(`test`, `tests` or `__tests__`): `tests/usage-stub/` makes its files shared helpers, but `mock-server/tests/test_api.py`
+stays a test file. A file whose name or folder holds one of those words but is named as a test, such as
+`setup.test.<ext>`, stays a test file; a file in a folder named exactly as one of those folder names is a shared helper
+whatever its name. A failure on main of a shared helper's path that is not named as a test makes no fix card.
 
 Of a test file that is on main, the card runs only the test cases that the change adds or changes. A case is a
 `t_<case>() {` line, the comment lines above it, and the lines to its closing `}`. Conveyor gives these cases to

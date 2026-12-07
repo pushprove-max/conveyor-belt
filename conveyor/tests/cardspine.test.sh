@@ -155,6 +155,19 @@ t_cardspinestubwords() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/files")" = $'tests/stub.test.sh\ntests/stubborn.sh\ntests/stubs_spec.js' ] \
     || fail "owntests did not list the test files tests/stub.test.sh, tests/stubs_spec.js and tests/stubborn.sh, and no other: $(cat "$T/$CASE/files" "$T/$CASE/run.out")"
 }
+# Issue 3086. Bug it catches: a helper word in a project folder above the test folder (mock-server/, setup-tools/,
+# helper-lib/) made SHAREDJQ take each test file under it for a shared helper, so a card that changed one had no own
+# test file and its Test step did not run it.
+t_cardspinemockfolder() {
+  setup '[]'; tune '.tests.patterns = ["**/test_*.py"]'
+  fx_wt 'mkdir -p mock-server/tests && echo t > mock-server/tests/test_api.py' m.txt m
+  fx_in "owntests \"\$FXWT\" > \"$T/$CASE/own\"
+    printf '%s\n' setup-tools/tests/test_cli.py helper-lib/tests/test_x.py | testonly > \"$T/$CASE/more\""
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/own")" = mock-server/tests/test_api.py ] \
+    || fail "owntests of a change to mock-server/tests/test_api.py did not list it: $(cat "$T/$CASE/own" "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/more")" = $'setup-tools/tests/test_cli.py\nhelper-lib/tests/test_x.py' ] \
+    || fail "testonly of setup-tools/tests/test_cli.py and helper-lib/tests/test_x.py did not list both: $(cat "$T/$CASE/more" "$T/$CASE/run.out")"
+}
 # Issue 3060. Bug it catches: a stub's failed run on main (tests/stubs/claude) was recorded as a red case of main, and
 # a fix card was made for a file that holds no case. A test file's failure (a.test.sh) is still recorded.
 t_cardspinestubred() {
