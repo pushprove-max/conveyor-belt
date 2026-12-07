@@ -166,16 +166,22 @@ t_decideanswered() {
 # #3041 E1 and E2 of its review. Bug it catches: a snapshot read gave the kept snapshot, built while the card asked,
 # so the Board's Needs you and `foreman status` held the answered question until the next build. The read after
 # decide prints that kept snapshot (its folder dated back to it: no build is due, none starts) with the ask gone and
-# the card's belt row answered, which status shows as "answered, resumes".
+# the card's belt row answered, which status shows as "answered 3m ago, resumes".
 t_decideansweredsnap() {
   dkclaude; local s
   jq -cn --arg c "$DKC" --argjson d "$DKASK" '{card: $c, issue: 7, step: "decision", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", decision: $d}' >> "$ST/cards.jsonl"
   s=$(loop snapshot --fresh 2>/dev/null) && jq -e --arg c "$DKC" 'any(.needsYou.asks[]; .card == $c) and any(.belt[]; .card == $c and .step == "decision" and .answered == null)' <<<"$s" >/dev/null \
     || fail "the snapshot built while $DKC asks has no ask of it, or no unanswered decision row: ${s:0:2000}"
-  loop decide "$DKC" 2 > /dev/null 2>&1 && touch -r "$ST/snapshot.json" "$T/$CASE/cards" || fail "decide $DKC 2 did not take the answer"
+  CONVEYOR_NOW=1793498400 loop decide "$DKC" 2 > /dev/null 2>&1 && touch -r "$ST/snapshot.json" "$T/$CASE/cards" || fail "decide $DKC 2 did not take the answer"
   s=$(loop snapshot 2>/dev/null) && jq -e --arg c "$DKC" '(.recordsNewer | not) and ([(.needsYou.asks, .health.asks)[] | select(.card == $c)] == [])
-      and any(.belt[]; .card == $c and .step == "decision" and .answered == true)' <<<"$s" >/dev/null \
-    || fail "the kept snapshot read after decide $DKC 2 still asks it, or has no answered row of it: ${s:0:2000}"
+      and any(.belt[]; .card == $c and .step == "decision" and .answered == true and .answeredAt == "2026-11-01T02:00:00Z")' <<<"$s" >/dev/null \
+    || fail "the kept snapshot read after decide $DKC 2 (02:00) still asks it, or has no answered row of it with that time: ${s:0:2000}"
+  # Review follow-up of #3041 (E1). Bug it catches: foreman status gave the answered row only its age in the decision
+  # step, so a status read showed no time since decide took the answer. Its read at 02:03 of this snapshot says 3m.
+  s=$(PYTHONPATH=$SRC python3 -S -c 'import sys
+from pylib.foreman import watch_conveyor
+watch_conveyor.status_belt("belt", sys.stdin.read(), 1793498580, 0)' <<<"$s" 2>&1) && [[ $s == *"#7 answered 3m ago, resumes"* ]] \
+    || fail "foreman status of the snapshot read after decide $DKC 2 at 02:00, at 02:03, does not say answered 3m ago: $s"
 }
 
 # #3041 D3. Bug it catches: the answered mark outlived the wait it marks, so the card's next question (or a stale
@@ -203,6 +209,46 @@ t_decideansweredclear() {
     fi
     printf '%s\n' "$DKASK" > "$DKW/.conveyor/decision.json"
   done
+}
+
+# DKHOLD: fx_in code, with $dkf the case's folder (no name askowner() keeps local): clock() reads its time from $dkf/now, and dkhold <lock file> has another
+# writer take that lock (flock on it, as locked() and reddecide() take theirs) and hold it until the next flock call
+# waits for it (the file $dkf/armed, which that call removes: locked() takes its lock in a subshell); only then the clock moves on to 04:00 and the writer lets the lock go. FIFOs order each step: no sleep.
+DKHOLD='mkfifo "$dkf/held" "$dkf/waits" "$dkf/free"; clock() { jq -rn --argjson t "$(<"$dkf/now")" "\$t | todate"; }
+  dkhold() { ( flock 9 && echo > "$dkf/held" && read -r _ < "$dkf/free" ) 9>>"$1" & read -r _ < "$dkf/held"
+    ( read -r _ < "$dkf/waits"; echo 1793505600 > "$dkf/now"; echo > "$dkf/free" ) & : > "$dkf/armed"; }
+  flock() { ! rm "$dkf/armed" 2>/dev/null || echo > "$dkf/waits"; command flock "$@"; }
+'
+
+# Review follow-up of #3041 (the step that delays the status after decide). Bugs it catches: answerkeep() took the
+# kept answer's time before it waited for the records' lock, so the kept time left that wait out; the start line had
+# no time of decide, of the wait's read or of the keep, so the delay could not be put on one step; and decide's time
+# was only in the answered mark, written after the answer, so a wait that read the answer first had none (the mark is
+# removed here, as such a read finds it). Decide takes the answer at 02:00, the wait reads it at 03:00, and another
+# writer holds the records' lock until askowner() waits for it, when the clock is at 04:00.
+t_decideansweredtimes() {
+  dkclaude; local want='{"decided":"2026-11-01T02:00:00Z","read":"2026-11-01T03:00:00Z","kept":"2026-11-01T04:00:00Z"}'
+  fx_in 'dkf='"$(printf '%q' "$T/$CASE")"'; '"$DKHOLD"'
+    eval "dk_$(declare -f record)"; record() { dk_record "$@" && { [ "$3" != decision ] || { echo 1793498400 > "$dkf/now"; decideanswer "$1" 2 >&2
+      rm -f '"$(printf '%q' "$DKW.answered")"'; echo 1793502000 > "$dkf/now"; dkhold "$STATE"; }; }; }
+    session() { echo "{\"model\":\"m\",\"sec\":2}"; }
+    askowner '"$DKC"' 7 '"$(printf '%q' "$DKW")"' "{\"model\":\"m\",\"sec\":1}" > /dev/null; echo "ask: $?"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = 'ask: 0' ] && grep -qF "### The owner's decision of 2026-11-01T04:00:00Z" "$ST/decided/7.md" \
+    || fail "askowner() did not keep the answer with the time it had the records' lock (04:00): $(cat "$T/$CASE/run.out") $(cat "$ST/decided/7.md" 2>&1)"
+  [ "$(jq -sc --arg c "$DKC" 'map(select(.card == $c and .step == "start")) | last | .answerAt' "$ST/cards.jsonl")" = "$want" ] \
+    || fail "the start line after the answer has not the times of decide, of the read and of the keep ($want): $(tail -n 2 "$ST/cards.jsonl")"
+}
+
+# The same for a main-red fix card's answer (answerkeep(): reddecide() now). Bug it catches: its time was taken before
+# the main-red record's lock, so the kept time left out the wait for it. Another writer holds that lock at 03:00 until
+# answerkeep() waits for it, when the clock is at 04:00.
+t_decideansweredredtime() {
+  setup "[]"
+  fx_in 'dkf='"$(printf '%q' "$T/$CASE")"'; '"$DKHOLD"'
+    printf "%s\n" "{\"reds\":[{\"card\":\"c1-belt-0\"}]}" > "$MAINRED"; echo 1793502000 > "$dkf/now"; dkhold "$MAINRED.lock"
+    answerkeep c1-belt-0 0 "The owner chose option 2"; jq -r ".reds[0].decided" "$MAINRED"'
+  [ "$RC" = 0 ] && [ "$(head -n 1 "$T/$CASE/run.out")" = 2026-11-01T04:00:00Z ] && grep -qF "### The owner's decision of 2026-11-01T04:00:00Z" "$T/$CASE/run.out" \
+    || fail "answerkeep() of a main-red fix card did not keep and print the time it had the record's lock (04:00): $(cat "$T/$CASE/run.out")"
 }
 
 # #3041 E3 of its review. Bug it catches: a card session's Write of another card's <card>.answered mark was let

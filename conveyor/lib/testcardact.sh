@@ -343,17 +343,20 @@ carddecideon() { # <card id> <decision>, under TACARDS.lock (carddecide())
 # blocked by askfiling() was given back (TCRETRY) and its next card asked the same question again. A card with no entry
 # (a land-branch card not given back yet) keeps none. Fails, with why on stderr, when the record does not read or is not
 # written, or the entry that names the card has another card now.
-tcanswer() { # <card> <time> <decision>
+tcanswer() { # <card> <time | now> <decision>
   local lock rc=0 rec ent
   [ -e "$TACARDS" ] || return 0
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" \
     || { echo "conveyor: the record of the cards with no GitHub issue could not be locked" >&2; return 1; }
+  # A <time> of now is the clock's once the lock is held, printed when kept (answerkeep(), as reddecide() does).
+  [ "$2" != now ] || set -- "$1" "$(clock)" "$3" now
   if ! rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null); then echo "conveyor: the record of the cards with no GitHub issue could not be read" >&2; rc=1
   elif ! ent=$(tcentry "$1" "$rec"); then rc=1
   elif [ "$ent" = null ]; then :
   elif ! jq -e --arg c "$1" '.card == $c and (.id | type) == "string" and (.body | type) == "string"' <<<"$ent" >/dev/null; then
     echo "conveyor: card $1 is no longer the card of its entry, or the entry has no id or no body" >&2; rc=1
-  else tcdecidewrite "$1" "$rec" "$ent" "$3" "$2" || rc=1; fi
+  else tcdecidewrite "$1" "$rec" "$ent" "$3" "$2" || rc=1
+    [ "$rc" != 0 ] || [ "${4:-}" != now ] || printf '%s\n' "$2"; fi
   exec {lock}>&-
   return $rc
 }

@@ -305,8 +305,9 @@ STATUS_BODY = r'''def num: if type == "number" then "#\(.)" else tostring end;
       | "; \($b.building) of the cap \(.builderCap)") // ""), (.health | objects | .state | strings | select(startswith("paused: free disk")) | "loop: \(.)"), (.snapshotFailed | objects | select(.error | strings) | "the snapshot could not be made since \((.since | strings) // "an unknown time"): \(.error)"),
   # While the usage guard holds back the picks: its line, as health gives it (guard.said: guardhold(), lib/control.sh).
   (.health | objects | .guard | objects | .said | strings),
-  # A decision row the snapshot marks answered (its answer given and not yet read: snapprint(), commands/snapshot.sh) resumes.
-  (.belt | arrays | .[] | objects | "  \(ref) \(if .step != "decision" then .step elif .answered == true then "answered, resumes" else "waits for your decision" end)\((.waitsOn | objects | select(.issue | numbers) | " on \(ref)") // "")"
+  # A decision row the snapshot marks answered (its answer given and not yet read: snapprint(), commands/snapshot.sh) resumes;
+  # with its answeredAt, how long ago decide took the answer, so a slow resume shows apart from a late answer.
+  (.belt | arrays | .[] | objects | "  \(ref) \(if .step != "decision" then .step elif .answered == true then "answered\((.answeredAt | strings | fromdate? | " \($now - . | if . < 0 then 0 else . end | took) ago") // ""), resumes" else "waits for your decision" end)\((.waitsOn | objects | select(.issue | numbers) | " on \(ref)") // "")"
     + " \((.stepAt | fromdate? | $now - .) // null | if . == null then "?" else took end) \(.title // "" | tostring | gsub("\\s+"; " ") | .[0:60] | sub(" $"; ""))"),
   (.queue.waiting | arrays | select(length > 0) | "waiting: " + (map(objects | "\(.issue | num) on \(.waitsFor | arrays | map(num) | join(" "))") | join(", "))),
   ([.queue.cards | arrays | .[] | objects | select(.fromParent | objects | (.waitsFor | arrays | length > 0) or .unread == true)] | select(length > 0) | "waiting: " + (map("\(.card) on " + (.fromParent.parent as $p | if .fromParent.unread == true then "the Depends on: lines of \($p | num), which do not read" else .fromParent.waitsFor | map("\(num) (from \($p | num))") | join(" ") end)) | join(", "))),

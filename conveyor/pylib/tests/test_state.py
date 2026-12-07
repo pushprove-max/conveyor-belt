@@ -27,6 +27,7 @@ daemon = importlib.import_module("pylib.daemon")
 rpchelp = importlib.import_module("pylib.tests.rpchelp")
 
 T ="2026-03-01T00:00:00Z"
+ANSWER = {"decided": T, "read": T, "kept": None}  # a build start line's answerAt, a time not known as null
 
 
 def line(step, result="ok", **kw):
@@ -69,6 +70,7 @@ GOOD = [
     line("start", of="file", plan={"cards": True, "split": {"verdict": "split", "slices": []}}, replaces=[{"n": 1, "files": ["a"], "open": True}],
          slices=[{"files": ["a"]}], handed=[{"n": 1, "files": ["a"], "to": [2]}]),
     line("start", of="land", waitFor="turn", reloadSec=1.25),
+    line("start", of="build", answerAt=ANSWER),
     line("build", willcheckLockSec=1.25, willcheckSec=2.5),
     line("fix", willcheckSec=1, fixSession="fresh"),
     line("start", of="test", before="review"),
@@ -128,6 +130,10 @@ LOOPBAD = [json.dumps(line("loopend")), json.dumps(line("loopend", stop="go", ro
 # The pick's dependsOn (depsback(), lib/pick.sh) as the pick never writes it: an item that is no #N, repository issue or
 # card id, a lone value, or off a picked line.
 DEPSBAD = [json.dumps(line("picked", dependsOn=[True])), json.dumps(line("picked", dependsOn="#6")), json.dumps(line("worktree", dependsOn=[6]))]
+# A build start line's answerAt (anstimes(), lib/decision.sh) as askowner() never writes it: a time that is no date, one
+# left out, or on another line than a build's start.
+ANSBAD = [json.dumps(line("start", of="build", answerAt={**ANSWER, "read": "03:00"})), json.dumps(line("start", of="build", answerAt={"decided": T})),
+          json.dumps(line("start", of="fix", answerAt=ANSWER)), json.dumps(line("build", answerAt=ANSWER))]
 
 
 def generated():
@@ -165,7 +171,7 @@ def fixtures():
                     # mutationResumes on a test line (0 is no false in jq), with no mutation, or not whole (mutsession()).
                     json.dumps(line("test", mutation=[], mutationResumes=0)), json.dumps(line("build", mutationResumes=1)),
                     json.dumps(line("fix", mutation=[], mutationResumes=1.5)), json.dumps(line("picked", tip="a" * 40 + "\n")), json.dumps({"": 1, **GOOD[0]}),
-                    *WILLBAD, *FITBAD, *DEPSBAD,
+                    *WILLBAD, *FITBAD, *DEPSBAD, *ANSBAD,
                     json.dumps(line("start", of="build", reloadSec=-1)), json.dumps(line("start", of="build", reloadSec="1")), json.dumps(line("picked", reloadSec=1)),
                     json.dumps(line("review", bookSec=-1)), json.dumps(line("review", bookSec="1")), json.dumps(line("picked", bookSec=1)),
                     json.dumps(line("picked", lockSec=-1)), json.dumps(line("picked", lockSec="1")), json.dumps(line("worktree", lockSec=1))]
@@ -192,7 +198,7 @@ EXTRA = ["", "not json", "[]", "1", '{"a":1}{"b":2}', json.dumps(line("future"))
          # mutationResumes on a test line (0 is no false in jq), with no mutation, or not whole (mutsession()).
          json.dumps(line("test", mutation=[], mutationResumes=0)), json.dumps(line("build", mutationResumes=1)),
          json.dumps(line("fix", mutation=[], mutationResumes=1.5)), json.dumps(line("picked", tip="a" * 40 + "\n")), json.dumps({"": 1, **GOOD[0]}),
-         *WILLBAD, *FITBAD, *LOOPBAD,
+         *WILLBAD, *FITBAD, *LOOPBAD, *ANSBAD,
          json.dumps(line("start", of="build", reloadSec=-1)), json.dumps(line("start", of="build", reloadSec="1")), json.dumps(line("picked", reloadSec=1)),
          json.dumps(line("review", bookSec=-1)), json.dumps(line("review", bookSec="1")), json.dumps(line("picked", bookSec=1)),
          json.dumps(line("picked", lockSec=-1)), json.dumps(line("picked", lockSec="1")), json.dumps(line("worktree", lockSec=1))]
@@ -221,7 +227,7 @@ TAKEN = {f"{s} {f}" for s, fs in {
               " -sameClass -scope -spent -spent.usd -survived -trust -waits alsoUsed.stats=odd alsoUsed.usage=odd answers.first=odd"
               " judge.sec=odd judge=odd spent.usd=odd",
     "split": "-split.answer -split.cards -split.filed -split.forced -split.held -split.labels -split.resumed -split.slices",
-    "start": "-before -handed -handed.to -plan -reloadSec -replaces.open -slices -waitFor",
+    "start": "-answerAt -before -handed -handed.to -plan -reloadSec -replaces.open -slices -waitFor",
     "test": "-before -brokeMain -carried -caseTotal -checks -clocks -clocks.a -coverage -ended -failures -failures.notRun"
             " -failures.ownLimit -failures.stopped -list -list.age -mainRun -partial -ran -ranCases -ranCases.a -ranWhole -refused"
             " -rerun -rerun.tail -reused -run -selected -selected.kept -skipped -slotWait -slotsFree -slow -slow.cpu -slow.from -timed"
@@ -233,11 +239,11 @@ TAKEN = {f"{s} {f}" for s, fs in {
 ONECLI = (" -tokens.claude", " -tokens.codex")
 # The schema fields the check refuses as null or as false on a picked line, as check.jq did; it takes each other one so.
 NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust",
-           "scope", "portDiff", "caseTotal", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits",
+           "scope", "portDiff", "caseTotal", "lockSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits",
            "dependsOn", "offService", "filing", "zeroTests", "fixSession"}
 FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "pingedAt",
             "sameClass", "trust", "scope", "portDiff", "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "caseTotal", "testFile",
-            "noIssue", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
+            "noIssue", "lockSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "brokeMain", "class", "waitsOn", "port", "misses",
             "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix",
             "dependsOn", "offService", "excerpt", "fitKind", "filing", "zeroTests", "fixSession"}
@@ -351,6 +357,8 @@ class Check(Folder):
         # which depsback() would block the card on at its build, taken by the check).
         deps = {texts.index(t) + 1 for t in DEPSBAD}
         self.assertEqual(deps - refused, set(), f"the check tooka bad dependsOn fixture line: {[texts[i - 1] for i in sorted(deps - refused)]}")
+        # A build start line's answerAt of the wrong shape, or off that line (bug: times anstimes() never writes taken).
+        self.assertEqual([t for t in ANSBAD if texts.index(t) + 1 not in refused], [], "the check took a bad answerAt fixture line")
         # The last three fixture lines carry a lockSec of -1 and of "1" on a picked line, and one on a worktree line:
         # each must be refused (bug: a lockSec off a picked line).
         lock = set(range(len(texts) - 2, len(texts) + 1))

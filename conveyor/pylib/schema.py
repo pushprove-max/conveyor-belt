@@ -597,6 +597,7 @@ class CardRecord(Shape):
     lockSec: Annotated[float, lambda v: v >= 0] = ABSENT
     dependsOn: list[float | str] = ABSENT  # the picked line's: what the issue's Depends on lines named at the pick (depsback(), lib/pick.sh)
     reloadSec: Annotated[float, lambda v: v >= 0] = ABSENT
+    answerAt: Annotated[dict, ALT, lambda v: set(v) == {"decided", "read", "kept"} and all(x is None or (isinstance(x, str) and date(x)) for x in v.values())] = ABSENT  # a build start line's times after a decision, null when not known (anstimes(), lib/decision.sh)
     bookSec: Annotated[float, lambda v: v >= 0] = ABSENT
     willcheckLockSec: Annotated[float, lambda v: v >= 0] = ABSENT
     willcheckSec: Annotated[float, lambda v: v >= 0] = ABSENT
@@ -685,9 +686,8 @@ def card_rules(r):
         all(g(k) is None or step == "picked" for k in ("tip", "testFile", "noIssue")),
         (g("reused") is None or isinstance(g("reused"), bool)) if step == "test" else g("reused") in (None, False) or isinstance(g("reused"), str),
         "waits" not in r or step != "start" or (of in ("test", "land") and g("waitFor") is None),  # HOLDSWAITS, lib/waits.sh
-        "lockSec" not in r or step == "picked",
-        "dependsOn" not in r or step == "picked",
-        "reloadSec" not in r or step == "start",
+        all(k not in r or step == "picked" for k in ("lockSec", "dependsOn")),
+        "reloadSec" not in r or step == "start", "answerAt" not in r or (step == "start" and of == "build"),
         "bookSec" not in r or step == "review",
         all(k not in r or step in ("build", "fix") for k in ("willcheckLockSec", "willcheckSec")),
         g("brokeMain") is None or step == "test",
