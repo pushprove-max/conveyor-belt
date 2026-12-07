@@ -71,7 +71,7 @@ GOOD = [
          slices=[{"files": ["a"]}], handed=[{"n": 1, "files": ["a"], "to": [2]}]),
     line("start", of="land", waitFor="turn", reloadSec=1.25),
     line("start", of="build", answerAt=ANSWER),
-    line("build", willcheckLockSec=1.25, willcheckSec=2.5),
+    line("build", willcheckLockSec=1.25, willcheckSec=2.5, buildPrompt="lean"),
     line("fix", willcheckSec=1, fixSession="fresh"),
     line("start", of="test", before="review"),
     line("test", "fail", reused=False, brokeMain="c0", skipped="owner", checks=True, ended="failed", before="review",
@@ -211,7 +211,7 @@ EXTRATAKEN = {json.dumps(line("picked", time=" 2026-3-1T0:0:0Z")), json.dumps(li
 # schema fields of no fixed type; a field added since (picked's dependsOn) is held the same way. Each other '<step> ...' and 'odd ...' line is refused, and each line on step future.
 TAKEN = {f"{s} {f}" for s, fs in {
     "blocked": "-class -retriedAt -retriedWhy -speedcheck -waitsOn",
-    "build": "-mutationResumes -willcheckLockSec -willcheckSec -wontfix",
+    "build": "-buildPrompt -mutationResumes -willcheckLockSec -willcheckSec -wontfix",
     "filed": "-followups -outside",
     "fix": "-fixSession -willcheckSec",
     "grown": "-grown.after -grown.answer -grown.cards -grown.core -grown.filed -grown.slices -grown.withdrawn",
@@ -240,13 +240,13 @@ ONECLI = (" -tokens.claude", " -tokens.codex")
 # The schema fields the check refuses as null or as false on a picked line, as check.jq did; it takes each other one so.
 NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust",
            "scope", "portDiff", "caseTotal", "lockSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits",
-           "dependsOn", "offService", "filing", "zeroTests", "fixSession"}
+           "dependsOn", "offService", "filing", "zeroTests", "fixSession", "buildPrompt"}
 FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "pingedAt",
             "sameClass", "trust", "scope", "portDiff", "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "caseTotal", "testFile",
             "noIssue", "lockSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "brokeMain", "class", "waitsOn", "port", "misses",
             "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix",
-            "dependsOn", "offService", "excerpt", "fitKind", "filing", "zeroTests", "fixSession"}
+            "dependsOn", "offService", "excerpt", "fitKind", "filing", "zeroTests", "fixSession", "buildPrompt"}
 
 
 class Folder(unittest.TestCase):
