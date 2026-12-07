@@ -76,6 +76,24 @@ class CardSeats(Shape):
     judge: CardSeat = ABSENT
 
 
+class HealsCheck(Shape):
+    """The Self-heals check's steps (`control heals check.<step>`): each a model with its effort (null: the default)."""
+    first: CardSeat = ABSENT
+    second: CardSeat = ABSENT
+
+
+class HealsFix(Shape):
+    """The Self-heals fix run's steps, as the check's."""
+    fixer: CardSeat = ABSENT
+    judge: CardSeat = ABSENT
+    second: CardSeat = ABSENT
+
+
+class Heals(Shape):
+    check: HealsCheck = ABSENT
+    fix: HealsFix = ABSENT
+
+
 class HeldSpan(Shape):
     from_: float = key("from")
     to: float | None
@@ -163,6 +181,7 @@ class ControlRecord(Shape):
     reviewer: SeatRecord | None = ABSENT
     judge: SeatRecord | None = ABSENT
     judgeLight: CardSeat | None = ABSENT
+    heals: Heals | None = ABSENT
     fix: SeatRecord | None = ABSENT
     testFix: SeatRecord | None = ABSENT
     tests: SeatRecord | None = ABSENT

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The control record's actions in Python (the port of lib/control.sh's control()): pause, resume, stop, cap, guard,
 hold, release, now, order, unpin and rules (part 1), and the seats' and accounts' model, reviewer, judge, tests, fix, test-fix, card,
-account and review-account (part 2). Each one reads the record and checks it whole
+heals, account and review-account (part 2). Each one reads the record and checks it whole
 (core.py: its fields' types by load_control(), pylib/controlrecord.py; checks.py the rest), changes it as control()
 does (core.py, rules.py, seats.py, routes.py), refuses a record whose test rules cannot hold
 together (rules.testrulesbad()), and writes it as ctlput() does when it changed, each hold it drops logged. It prints
@@ -28,11 +28,13 @@ The keys, each a value the caller has (the daemon has not the caller's environme
   prefix                                               for rules: the pack's area prefix (labels.areaPrefix)
   reviews                                              for rules: the pack's review.maxReviews and review.minReviews,
                                                        as `<max> <min>` (rules.reviewsbad())
-  clinames, efforts                                    for a seat set to a CLI, and a card's seat or the light
-                                                       judge set to a model: CLINAMES (words) and EFFORTS (lib/paths.sh)
+  clinames, efforts                                    for a seat set to a CLI, and a card's seat, the light judge
+                                                       or a Self-heals step set to a model: CLINAMES (words) and
+                                                       EFFORTS (lib/paths.sh)
   clis                                                 for a seat set to a CLI: the host's report (hostclis())
-  allowed                                              for a card's seat or the light judge set to a model: the
-                                                       models.allowed in force (modelsallowed()), as JSON text
+  allowed                                              for a card's seat, the light judge or a Self-heals step set
+                                                       to a model: the models.allowed in force (modelsallowed()), as
+                                                       JSON text
   host                                                 for an account named, and each preset action: the host
                                                        file (HOST, lib/paths.sh)
 
@@ -71,7 +73,8 @@ from .jq import Fails
 ACTIONS = {"pause": core.mode, "resume": core.mode, "stop": core.mode, "cap": core.cap, "guard": core.guard,
            "hold": core.hold, "release": core.release, "now": core.release, "order": core.order, "unpin": core.order,
            "rules": rules.rules, "model": seats.seat, "reviewer": seats.seat, "judge": seats.seat, "tests": seats.seat,
-           "fix": seats.seat, "test-fix": seats.seat, "card": seats.card, "account": routes.account, "review-account": routes.account}
+           "fix": seats.seat, "test-fix": seats.seat, "card": seats.card, "heals": seats.heals, "account": routes.account,
+           "review-account": routes.account}
 PRESETACTIONS = ("list", "show", "diff", "apply", "putback", "undo")
 NEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "serena", "holdlog", "by")
 PRESETNEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "holdlog", "presets0", "presets", "presettop",

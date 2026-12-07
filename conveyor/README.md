@@ -563,9 +563,11 @@ the record of dropped entries with why it left, and each entry counts its sighti
 `conveyor.sh heals harm --again <id>` gives back the blocked card of an entry moved up to harm, as `retry` does, or
 files a new card when its card has no record, and the dropped entry names it; a card in flight, queued, landed or
 closed files nothing (exit 2).
-`conveyor.sh heals check` (the Board's "Check which are fixed") checks the open entries against main with Haiku and
-Sonnet calls. A call that fails is tried one more time, 20 seconds later, but not when its output says a usage limit
-or a refused login. When a call fails for good, the check fails and its reason quotes the call's own words, with
+`conveyor.sh heals check` (the Board's "Check which are fixed") checks the open entries against main with calls of a
+first and a second reader: Haiku and Sonnet on Claude by default, or the models that
+`conveyor.sh control heals check.first|check.second <model> [<effort>]` sets, on Claude, Codex or OpenCode. Each call
+can only read the copy of main. A call that fails is tried one more time, 20 seconds later. A Claude call is not
+tried again when its output says a usage limit or a refused login. When a call fails for good, the check fails and its reason quotes the call's own words, with
 what looks like a credential left out. The call's prompt, output and error output go to `healscheck-failed/` (`ask`,
 `out` and `err`, readable by the user alone) beside `healscheck.json` in the state folder, and the record's
 `failedAt` names that folder. A later failed check writes over it. When they cannot be copied, the reason says so.

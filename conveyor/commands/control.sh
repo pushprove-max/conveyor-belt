@@ -32,8 +32,10 @@ elif [ "${1:-}" = card ] && [ "${3:-}" = pick ]; then
   . "$HERE/lib/review.sh" || exit 1
   cardpick "$2"
 else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | fix:* | test-fix:*) [[ " $CLINAMES " != *" ${2:-} "* ]] || hostclis "$2" >/dev/null ;; esac
-  # An OpenCode builder, fix or test-fix seat is checked by one OpenCode run (up to 60 s) before the lock (occheck()).
+  # An OpenCode builder, fix or test-fix seat, and a Self-heals step set to an OpenCode model, are checked by one
+  # OpenCode run (up to 60 s) before the lock (occheck()).
   case ${1:-}:${2:-} in model:opencode | fix:opencode | test-fix:opencode) occheck "$(hostclis 2>/dev/null | jq -c '.opencode' 2>/dev/null)" "${@:3}" || exit $? ;; esac
+  [ "${1:-}" != heals ] || [[ ${3:-} != opencode:* ]] || occheck "$(hostclis 2>/dev/null | jq -c '.opencode' 2>/dev/null)" "${@:3}" || exit $?
   # A builder seat is not refreshed: its Codex list is codex-builder's (lib/paths.sh), which this refresh does not read.
   case ${1:-}:${3:-}:${4:-} in card:reviewer:?* | card:judge:?*) [ "$4" = clear ] || cardclis ;; esac
   # `hold` and `release` of card ids of cards with no GitHub issue, alone or with issue numbers (testcardact(),

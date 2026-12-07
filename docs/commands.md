@@ -376,6 +376,12 @@ Cards:
 - `control [<action>]` changes the control record. `control depends` writes an issue's `Depends on:` line on GitHub.
   `control card <issue> ...` sets an issue's own builder, reviewer and judge, and `control card <issue> pick` asks the
   judge to choose them ([Configuration](configuration.md#settings-for-one-card)).
+  `control heals check.first|check.second <model> [<effort>]` sets the model of the first or second reader of
+  `heals check`: a model that the pack's `models.allowed` lists for the reviewer on claude, codex or opencode. A model
+  the pack does not allow, or an effort that its CLI does not take, is refused with the reason, and nothing changes.
+  An OpenCode model is checked by one OpenCode run first, as an OpenCode builder seat is, and an effort or model
+  OpenCode refuses is not saved. With no effort, the reader runs at medium, and an OpenCode model runs with no variant. `control heals check.first
+  default` takes the setting off, and the reader runs on its default model again.
   `control model|reviewer|judge|tests|fix|test-fix <cli> <model> [effort]` sets a seat on claude, codex, opencode or antigravity.
   An OpenCode builder, fix or test-fix seat set with an effort is checked by one OpenCode run first, and an effort or
   model OpenCode refuses is not saved ([OpenCode builder](../conveyor/README.md#opencode-builder)).
@@ -693,13 +699,14 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   a label. Each open issue with no area label gets the area of the file that its body names, else the map's area for
   all other files. With no map in the pack, it changes nothing and exits 2.
 - `heals check` checks each open entry of the self-heals list against main as it is now, and drops the entries that
-  main fixed. It runs in the background and returns at once. Haiku (`claude-haiku-5-5`) reads the entries in a
-  read-only copy of main, 10 entries to a call and 4 calls at once. It calls each entry open, fixed or unsure. Sonnet
-  (`claude-sonnet-5-5`) then reads each entry that Haiku did not call open, and the verdict of Sonnet counts for it.
-  Haiku alone never drops an entry. A fixed entry leaves the list as fixed when main changed the first file that its
+  main fixed. It runs in the background and returns at once. The first reader reads the entries in a read-only copy
+  of main, 10 entries to a call and 4 calls at once. It calls each entry open, fixed or unsure. The second reader then
+  reads each entry that the first reader did not call open, and the verdict of the second reader counts for it. The
+  first reader alone never drops an entry. By default the first reader is Haiku (`claude-haiku-5-5`) and the second
+  reader is Sonnet (`claude-sonnet-5-5`), both on Claude at medium effort. `control heals` sets another model for each. A fixed entry leaves the list as fixed when main changed the first file that its
   finding names after the entry was listed, or when main no longer has that file. A fixed entry whose file did not
   change stays on the list, marked `fixed-unchanged`, for you to read. Each other entry stays, marked `open` or
-  `unsure`, with the reason of the model. A verdict with no reason counts as no verdict: when Sonnet gives none, the
+  `unsure`, with the reason of the model. A verdict with no reason counts as no verdict: when the second reader gives none, the
   entry stays, marked `unsure`. An entry that a batch card holds is not checked, and the docs list is not
   checked. When a review shows the finding of an entry again while the check runs, the check does not mark or drop that
   entry. The check costs about $0.02 for each entry at list price. `healscheck.json` in the state folder gives

@@ -2,9 +2,9 @@
 # `conveyor.sh heals check [stop [<run id>]]`, `heals check keep <id>...` and `heals fixed <id>...` (docs/commands.md): a check of each open entry of the self-heals list (SELFHEALS; not
 # the docs list) against main as it is now, in the background, one at a time for each project (HEALSCHECKLOCK, which
 # its runner holds). It reads the open entries (no batch card holds them) and a copy of main at its start: `git archive`
-# of main's head in a temp folder, with no .claude/settings*.json. Step 1, first: the first reader (HEALSCHECKHAIKU)
-# reads the entries in groups of HEALSCHECKGROUP, HEALSCHECKAT groups at once, each one read-only `claude -p` in the copy
-# (healscheckcall()). Step 2, second: the second reader (HEALSCHECKSONNET) reads, the same way, each entry the first did
+# of main's head in a temp folder, with no .claude/settings*.json, made read-only. Step 1, first: the first reader
+# (healsmodel check.first) reads the entries in groups of HEALSCHECKGROUP, HEALSCHECKAT groups at once, each one
+# read-only call on its CLI in the copy (healsrun()). Step 2, second: the second reader (healsmodel check.second) reads, the same way, each entry the first did
 # not call OPEN (also one it gave no verdict for); its verdict is the result for those, and the first's OPEN the result
 # for the rest. Step 3: for each FIXED entry, the first file its finding
 # names (fileof(), lib/areas.sh) changed when main no longer has it or `git log --since=<the entry's time>` names a
@@ -21,11 +21,26 @@
 # entries each reader marked open, once done), failedAt (a check failed by a call: HEALSCHECKFAILED, which then holds that
 # call's ask, out and err; a later failed check writes over it, a check that passes leaves it; none when they could
 # not be copied, and the reason says so), written at the start,
-# after each group and at the end; a new check replaces it. Each call's usage is priced at list price (stepsusd(),
-# lib/records.sh); a usd is null while one of its calls has no price. A record written before the steps were named
+# after each group and at the end; a new check replaces it. Each call's usage, read by its CLI's own reader, is priced
+# at list price (stepsusd(), lib/records.sh); a usd is null while one of its calls has no price. A record written before the steps were named
 # first and second has haiku and sonnet in their place (steps[].name, by, models); the snapshot reads it as first and
 # second (checknames(), pylib/snapshot/heals.py).
-HEALSCHECKGROUP=10 HEALSCHECKAT=4 HEALSCHECKLIMIT=1800 HEALSCHECKAGAIN=20 HEALSCHECKHAIKU=claude-haiku-5-5 HEALSCHECKSONNET=claude-sonnet-5-5
+HEALSCHECKGROUP=10 HEALSCHECKAT=4 HEALSCHECKLIMIT=1800 HEALSCHECKAGAIN=20
+# The default model of each Self-heals step that healsmodel() reads, run on claude at medium effort.
+HEALSDEFAULT='{"check.first": "claude-haiku-5-5", "check.second": "claude-sonnet-5-5"}'
+# A Self-heals step's model, {agent, model, effort}: the control record's heals.<kind>.<step> (`control heals`) when
+# the pack's models.allowed still lists its model for the reviewer on claude, codex or opencode, at its effort, else
+# medium (an OpenCode one at none, no variant, as the builder seat takes it); else the step's HEALSDEFAULT model on
+# claude at medium. Fails for a step it does not know.
+healsmodel() { # <check.first | check.second>
+  local c a
+  c=$(ctl 2>/dev/null) || c=null; modelsallowed a 2>/dev/null && [ -n "$a" ] || a='{}'
+  jq -ce --argjson c "$c" --arg s "$1" --argjson d "$HEALSDEFAULT" "$SEATNOW"'($d[$s] // error("no Self-heals step \($s)")) as $def
+    | ($s | split(".")) as [$k, $n] | (try $c.heals[$k][$n] catch null) as $o | okmodels("reviewer") as $ok
+    | (if ($o | type) == "object" and ($o.model | type) == "string" then [$ok | to_entries[] | select(.value | index($o.model)) | .key] | first else null end) as $g
+    | if $g != null and ($g | IN("claude", "codex", "opencode")) then {agent: $g, model: $o.model, effort: ($o.effort // (if $g == "opencode" then "" else "medium" end))} | ocmark
+      else {agent: "claude", model: $def, effort: "medium"} end' <<<"$a"
+}
 # jq, with $e the entries a call was asked about, on the lines of its answer: {id, v: OPEN | FIXED | UNSURE, why} for
 # each entry of $e that one line `<id> OPEN|FIXED|UNSURE: <sentence>` answers; an entry with no line, two, or one whose
 # sentence has no word (none, or only marks such as a bold verdict's closing `**`: no evidence) has none. Every line
@@ -90,17 +105,18 @@ healscheckstart() {
   flock -n "$fd" || { s=$(jq -r '.started | strings' "$HEALSCHECK" 2>/dev/null); echo "conveyor: a self-heals check is running, started ${s:-at a time not on record}; no check started" >&2; return 2; }
   sha=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || { echo "conveyor: $BRANCH has no commit to check against; no check started" >&2; return 1; }
   # The settings files are left out of the archive, not removed from the copy: a .claude main holds as a link would take
-  # a removal to the folder it names, outside the copy.
+  # a removal to the folder it names, outside the copy. The copy is read-only (a link in it is not followed), so a
+  # call whose CLI lets a write through still changes nothing of it.
   w=$(mktemp -d) && mkdir "$w/main" && git -C "$MAIN" archive --format=tar "$sha" -- . ':(exclude,glob).claude/settings*.json' | tar -x -C "$w/main" \
-    || { rm -rf "${w:-/nonexistent}"; echo "conveyor: the copy of $BRANCH could not be made; no check started" >&2; return 1; }
+    && chmod -R a-w "$w/main" || { healscheckrm "${w:-/nonexistent}"; echo "conveyor: the copy of $BRANCH could not be made; no check started" >&2; return 1; }
   { cat "$SELFHEALS" 2>/dev/null || :; } | jq -c "$HEALSONE"'select(type == "object" and .batched == null and (.id | type) == "string")
     | {id, time: (.time | strings), finding: ((.finding | strings) // "" | one), sightings: (.sightings // 0)}' > "$w/entries" \
-    || { rm -rf "$w"; echo "conveyor: the self-heals list could not be read; no check started" >&2; return 1; }
+    || { healscheckrm "$w"; echo "conveyor: the self-heals list could not be read; no check started" >&2; return 1; }
   n=$(($(wc -l < "$w/entries"))) id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
   r=$(jq -cn --arg id "$id" --arg repo "$REPO" --arg sha "$sha" --arg t "$(clock)" --argjson n "$n" '{id: $id, repo: $repo, sha: $sha, started: $t, ended: null,
     state: "running", pid: null, steps: [{name: "first", done: 0, of: $n}, {name: "second", done: 0, of: 0}, {name: "files", done: 0, of: 0}], usd: 0,
     counts: {fixedDropped: 0, fixedUnchanged: 0, open: 0, unsure: 0}, models: {first: {entries: $n, usd: 0}, second: {entries: 0, usd: 0}}}') && taput "$HEALSCHECK" "$r" \
-    || { rm -rf "$w"; echo "conveyor: the record of the self-heals check could not be written; no check started" >&2; return 1; }
+    || { healscheckrm "$w"; echo "conveyor: the record of the self-heals check could not be written; no check started" >&2; return 1; }
   HCLOCK=$fd
   # The runner holds no descriptor of this process's but the lock: the Board's ssh ends with this process, not with it.
   ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; healscheckrun "$w" "$r" ) > "$HEALSCHECKLOG" 2>&1 < /dev/null 8>&- &
@@ -127,16 +143,18 @@ healscheckset() { local r; r=$(jq -c "$@" <<<"$HCREC") && taput "$HEALSCHECK" "$
 # The check, in the background (healscheckstart()), in folder <w>: its steps, its marks and its record's end. A TERM
 # (healscheckstop()) before the marks stops it: its calls end and it marks nothing.
 healscheckrun() { # <w> <the record>
-  local w=$1 rc=0 s me kept
+  local w=$1 rc=0 s me kept m1 m2
   HCSTOP='' HCWHY='' HCFAILED='' HCREC=$2
   trap 'HCSTOP=1' TERM
   me=$BASHPID # the runner: a $( ) is a subshell with a BASHPID of its own
-  healscheckset --argjson p "$me" --arg s "$(p_started "$me")" '.pid = $p | .pidStarted = $s' || { rm -rf "$w"; return 1; }
+  healscheckset --argjson p "$me" --arg s "$(p_started "$me")" '.pid = $p | .pidStarted = $s' || { healscheckrm "$w"; return 1; }
   HCACCT=$(ctlacct "$(ctl 2>/dev/null)"); claudedyn # CLAUDE_DYN, CLAUDE_HL (lib/control.sh)
-  healscheckstep first "$HEALSCHECKHAIKU" "$w/entries" || rc=$?
+  # Each step's model, read at the start: a `control heals` while the check runs is for the next one.
+  m1=$(healsmodel check.first) && m2=$(healsmodel check.second) || { HCWHY="the models of the check's steps could not be read"; rc=1; }
+  [ $rc != 0 ] || healscheckstep first "$m1" "$w/entries" || rc=$?
   if [ $rc = 0 ]; then
     jq -c --slurpfile v "$w/first.v" '. as $x | select(any($v[]; .id == $x.id and .v == "OPEN") | not)' "$w/entries" > "$w/second.in" \
-      && healscheckstep second "$HEALSCHECKSONNET" "$w/second.in" || rc=$?
+      && healscheckstep second "$m2" "$w/second.in" || rc=$?
   fi
   [ $rc != 0 ] || healscheckfiles "$w" || rc=$?
   [ $rc != 0 ] || [ -z "$HCSTOP" ] || rc=2
@@ -151,23 +169,27 @@ healscheckrun() { # <w> <the record>
   healscheckset --arg s "$s" --arg t "$(clock)" --arg why "$HCWHY" --arg k "$kept" --arg f "${HCFAILED:+$HEALSCHECKFAILED}" '.state = $s | .ended = $t | del(.pid, .pidStarted)
     | if $s == "failed" then .reason = (if $why == "" then "the check could not be finished" else $why[0:600] end) + $k else . end
     | if $f != "" then .failedAt = $f else . end'
-  rm -rf "$w"
+  healscheckrm "$w"
 }
+# The work folder <w> removed, its copy of main made writable first (it is read-only while the check runs).
+healscheckrm() { chmod -R u+w "$1" 2>/dev/null; rm -rf "$1"; } # <w>
 # One step's calls: the entries of file <entries> in groups, HEALSCHECKAT calls at once, each group's verdicts added to
 # <w>/<name>.v and the record written after each. A group whose call fails (or gives no answer) is started once more,
-# HEALSCHECKAGAIN seconds after, while the other calls go on; not when its output says a usage limit or a refused login
-# (healschecklimit()). Returns 0; 2 when stopped; 1 when a group's last try failed (HCWHY says which, HCFAILED is the
-# base path of its files), the other calls stopped.
-healscheckstep() { # <name> <model> <entries>
-  local name=$1 model=$2 e=$3 n g next=0 got=0 k p rc u j ok end
+# HEALSCHECKAGAIN seconds after, while the other calls go on; not a Claude call whose output says a usage limit or a
+# refused login (healschecklimit()): a Codex or OpenCode call gets the second try in each case. Each call runs on
+# <step>'s CLI ({agent, model, effort}, healsmodel()) in the copy of main (healsrun()). Returns 0; 2 when stopped; 1 when
+# a group's last try failed (HCWHY says which, HCFAILED is the base path of its files), the other calls stopped.
+healscheckstep() { # <name> <step> <entries>
+  local name=$1 step=$2 e=$3 n g next=0 got=0 k p rc u j ok end agent
   local -A job=() again=()
+  agent=$(jq -r .agent <<<"$step") || return 1
   n=$(($(wc -l < "$e"))) && g=$(((n + HEALSCHECKGROUP - 1) / HEALSCHECKGROUP)) && : > "$w/$name.v" && : > "$w/$name.steps" || return 1
   healscheckset --arg s "$name" --argjson n "$n" '(.steps[] | select(.name == $s)) |= (.of = $n | .done = 0) | .models[$s].entries = $n' || return 1
   while :; do
     while [ -z "$HCSTOP" ] && [ ${#job[@]} -lt "$HEALSCHECKAT" ] && [ "$next" -lt "$g" ]; do
       sed -n "$((next * HEALSCHECKGROUP + 1)),$(((next + 1) * HEALSCHECKGROUP))p" "$e" > "$w/$name.$next.in" \
         && healscheckprompt "$w/$name.$next.in" > "$w/$name.$next.ask" || { HCWHY="the $name reader's prompt could not be written"; healscheckkill "${!job[@]}"; return 1; }
-      healscheckcall "$model" "$w" "$w/$name.$next" & job[$!]=$next; next=$((next + 1))
+      healsrun "$step" "$w/main" "$w/$name.$next" & job[$!]=$next; next=$((next + 1))
     done
     [ -z "$HCSTOP" ] || { healscheckkill "${!job[@]}"; return 2; }
     [ ${#job[@]} -gt 0 ] || return 0
@@ -184,16 +206,16 @@ healscheckstep() { # <name> <model> <entries>
     fi
     k=${job[$p]}; unset "job[$p]"
     # Its usage counts whether or not it answered: a call that failed (a limit) can still have cost.
-    ok=true; healscheckusage "$w" "$name" "$k" "$model" && [ "$rc" = 0 ] && healscheckread "$w" "$name" "$k" || ok=false
+    ok=true; healscheckusage "$w" "$name" "$k" && [ "$rc" = 0 ] && healscheckread "$w" "$name" "$k" || ok=false
     ! $ok || got=$((got + $(wc -l < "$w/$name.$k.in")))
     end=false
-    if ! $ok && { [ -n "${again[$k]:-}" ] || healschecklimit "$w/$name.$k"; }; then
+    if ! $ok && { [ -n "${again[$k]:-}" ] || { [ "$agent" = claude ] && healschecklimit "$w/$name.$k"; }; }; then
       # The other calls, ended: each one's usage counts too, as calls at once often reach a limit together.
       end=true; healscheckkill "${!job[@]}"
-      for j in "${job[@]}"; do healscheckusage "$w" "$name" "$j" "$model" || :; done
+      for j in "${job[@]}"; do healscheckusage "$w" "$name" "$j" || :; done
       job=()
     elif ! $ok; then
-      again[$k]=1; healscheckcall "$model" "$w" "$w/$name.$k" "$HEALSCHECKAGAIN" & job[$!]=$k
+      again[$k]=1; healsrun "$step" "$w/main" "$w/$name.$k" "$HEALSCHECKAGAIN" & job[$!]=$k
     fi
     u=$(jq -s . "$w/$name.steps" | stepsusd)
     healscheckset --arg s "$name" --argjson d "$got" --argjson u "${u:-null}" '(.steps[] | select(.name == $s)).done = $d | .models[$s].usd = $u
@@ -230,32 +252,68 @@ healscheckkept() { # <base>
     && cp "$1.ask" "$HEALSCHECKFAILED/ask" && cp "$1.out" "$HEALSCHECKFAILED/out" && cp "$1.err" "$HEALSCHECKFAILED/err" \
     && chmod 600 "$HEALSCHECKFAILED/ask" "$HEALSCHECKFAILED/out" "$HEALSCHECKFAILED/err")
 }
-# The calls still running, ended: TERM to each (its timeout passes it to its claude), then waited for.
+# The calls still running, ended: TERM to each (healsrun() passes it to its CLI's timeout), then waited for.
 healscheckkill() { [ $# = 0 ] || { trap '' TERM; kill -TERM "$@" 2>/dev/null; wait "$@" 2>/dev/null; }; return 0; } # <pid>...
-# One call, as a background job of healscheckstep() that becomes its timeout: <out>.ask on its input, its answer in
-# <out>.out, its errors in <out>.err, in the copy of main, with the lock's descriptor closed; after <delay> seconds.
-healscheckcall() { # <model> <w> <out> [<delay>]
-  local d
-  exec < "$3.ask" > "$3.out" 2> "$3.err" {HCLOCK}>&-
+# One call of a Self-heals step, as a background job: <step>'s CLI ({agent, model, effort}, healsmodel()) run in
+# <folder> on <base>.ask, after <delay> seconds, with the check's lock descriptor (HCLOCK) closed, HEALSCHECKLIMIT
+# seconds at most. It reads only: Claude with the tools Read, Grep and Glob and no settings or MCP servers, Codex in
+# its read-only sandbox, OpenCode as the review's read-only run (ocrun(), lib/review.sh). It leaves the same three
+# files for each CLI: <base>.ans, the answer text (none when it gave no answer), <base>.use, the call's usage as a step
+# line {step, model, usage, tokens or stats, time, cli}, read by its CLI's own reader (SESSIONREAD, CODEXREAD and
+# OPENCODEREAD, lib/session.sh), with unread (why) when its usage could not be read, or only in part, so the run's cost
+# is unknown (stepsusd(), lib/records.sh), and <base>.err, its errors; <base>.out keeps the
+# CLI's own output. A TERM (healscheckkill()) is passed to the CLI, and the files are still left. Exits with the CLI's
+# exit (124: its timeout).
+healsrun() { # <step> <folder> <base> [<delay>]
+  local agent model effort d p='' term='' rc
+  exec > "$3.out" 2> "$3.err" < /dev/null
+  [ -z "${HCLOCK:-}" ] || exec {HCLOCK}>&-
+  rm -f "$3.ans" "$3.use"
+  jqget "$1" agent agent model model effort effort || exit 1
   [ "${4:-0}" = 0 ] || sleep "$4"
-  d=$(acctenv "$HCACCT") || { echo "$d" >&2; exit 1; }
-  cd "$2/main" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$HEALSCHECKLIMIT" claude -p --model "$1" --permission-mode default \
-    --tools Read,Grep,Glob --setting-sources "" --strict-mcp-config --no-session-persistence --output-format json "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}"
-  exit 1
+  trap 'term=1; [ -z "$p" ] || kill -TERM "$p" 2>/dev/null' TERM
+  case $agent in
+    claude) d=$(acctenv "$HCACCT") || { echo "$d" >&2; exit 1; }
+      (cd "$2" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$HEALSCHECKLIMIT" claude -p --model "$model" --effort "$effort" \
+        --permission-mode default --tools Read,Grep,Glob --setting-sources "" --strict-mcp-config --no-session-persistence --output-format json \
+        "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}") < "$3.ask" & p=$! ;;
+    codex) model=$(codexmodel "$model") || { echo "$model" >&2; exit 1; }
+      (cd "$2" && codexargs && exec timeout --kill-after=30 "$HEALSCHECKLIMIT" codex exec --json --skip-git-repo-check -s read-only "${CODEX_PX[@]}" \
+        -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -o "$3.ans" -) < "$3.ask" & p=$! ;;
+    opencode) (REVIEW_TIMEOUT=$HEALSCHECKLIMIT ocrun "$2" "$model" "$effort") < "$3.ask" & p=$! ;;
+    *) echo "a Self-heals step runs on claude, codex or opencode, not ${agent:-none}" >&2; exit 1 ;;
+  esac
+  [ -z "$term" ] || kill -TERM "$p" 2>/dev/null
+  wait "$p"; rc=$?
+  while kill -0 "$p" 2>/dev/null; do wait "$p"; rc=$?; done
+  trap '' TERM
+  case $agent in
+    claude) ! jq -e 'objects | .is_error != true and (.result | type) == "string"' "$3.out" > /dev/null 2>&1 || jq -j .result "$3.out" > "$3.ans"
+      jq -cRn --arg m "$model" --arg e "$effort" --argjson s 0 "$SESSIONREAD" "$3.out" | tail -n 1 \
+        | jq -c --arg t "$(clock)" '{step: "judge", model, usage, stats, time: $t, cli: "claude"} + (if (.unread | type) == "string" then {unread} else {} end)' > "$3.use" ;;
+    # A Codex call cut off before its turn completed (a timeout, a TERM) is read at the running total of the session
+    # file Codex keeps (rollout(), cxtotal(), lib/claudelast.sh), as a Codex review's is (codexreview(), lib/review.sh).
+    codex) [ "$rc" = 0 ] || rm -f "$3.ans"
+      d=$(rollout "$3.out"); [ -z "$d" ] || d=$(cxtotal "$d")
+      jq -Rcn --arg m "$model" --arg e "$effort" --argjson s 0 --argjson run "${d:-null}" --arg now "$(clock)" "$CODEXREAD"' | {step: "judge", model, time: $now, cli: "codex"}
+        + if .tokens != null then {usage, tokens} else {unread: "the call output holds no token usage"} end' "$3.out" > "$3.use" ;;
+    opencode) [ "$rc" != 0 ] || jq -Rrn "$OPENCODEANSWER" "$3.out" > "$3.ans" || rm -f "$3.ans"
+      jq -Rcn --arg m "$model" --argjson s 0 --arg now "$(clock)" "$OPENCODEREAD"' | {step: "judge", model, time: $now, cli: "opencode"}
+        + (if .tokens != null then {usage, tokens} else {} end) + (if (.unread | type) == "string" then {unread} else {} end)' "$3.out" > "$3.use" ;;
+  esac
+  exit "$rc"
 }
-# Group <k> of step <name>'s answer read: its verdicts added to <w>/<name>.v. Fails when the call's output is no answer
-# (no result text, or is_error).
+# Group <k> of step <name>'s answer (healsrun()'s <base>.ans) read: its verdicts added to <w>/<name>.v. Fails when the
+# call gave no answer.
 healscheckread() { # <w> <name> <k>
   local b=$1/$2.$3
-  jq -e 'objects | .is_error != true and (.result | type) == "string"' "$b.out" > /dev/null 2>&1 \
-    && jq -r .result "$b.out" | jq -cRn --slurpfile e "$b.in" "$HEALSCHECKJQ" >> "$1/$2.v"
+  [ -f "$b.ans" ] && jq -cRn --slurpfile e "$b.in" "$HEALSCHECKJQ" "$b.ans" >> "$1/$2.v"
 }
-# Group <k> of step <name>'s usage (read as a session's is, SESSIONREAD, lib/session.sh) added to <w>/<name>.steps,
-# when its output has one (an answer or an error result); none, nothing. Fails only when it cannot be written.
-healscheckusage() { # <w> <name> <k> <model>
+# Group <k> of step <name>'s usage (healsrun()'s <base>.use, unread when it could not be read) added to
+# <w>/<name>.steps; a call that left no such file, nothing. Fails only when it cannot be written.
+healscheckusage() { # <w> <name> <k>
   local b=$1/$2.$3
-  jq -e 'objects | .usage | objects' "$b.out" > /dev/null 2>&1 || return 0
-  jq -cRn --arg m "$4" --arg e "" --argjson s 0 "$SESSIONREAD" "$b.out" | tail -n 1 | jq -c --arg t "$(clock)" '{step: "judge", model, usage, stats, time: $t}' >> "$1/$2.steps"
+  [ ! -s "$b.use" ] || cat "$b.use" >> "$1/$2.steps"
 }
 # What a group's call is told: the entries follow it.
 healscheckprompt() { # <entries>

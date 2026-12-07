@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The control record's seat actions in Python (part 2 of the port of lib/control.sh's control()): model, reviewer,
-judge and tests (the project's seats, and the judge's on, always, rare and light), and card (one issue's own seats,
-checked as cardok() checks them, as is the light judge). Each changes the record as control() does, or is Refused with 2 and changes nothing.
+judge and tests (the project's seats, and the judge's on, always, rare and light), card (one issue's own seats,
+checked as cardok() checks them, as are the light judge and heals) and heals (the Self-heals steps' models). Each changes the record as control() does, or is Refused with 2 and changes nothing.
 
 What the record cannot tell is the caller's, given as keys (pylib/control/__init__.py): clinames (CLINAMES) and
 efforts (EFFORTS, lib/paths.sh), the engine's; clis, the host's report (hostclis(), lib/control.sh), for a seat set to
@@ -156,6 +156,42 @@ def seat(c, a, args, o):
         who = g if takes in ([], efforts.get(g)) else args[1]
         raise Refused(f"conveyor: {who} takes no effort {args[2]} (it takes {said}); nothing changed", 2)
     c[k] = {"cli": g, "model": args[1], "effort": args[2] if len(args) == 3 else None}
+
+
+# The Self-heals steps `control heals` sets (healsmodel(), lib/healscheck.sh): each reads only, so takes a model the
+# pack allows the reviewer.
+HEALSTEPS = ("check.first", "check.second")
+
+
+def heals(c, a, args, o):
+    """heals <step> <model> [effort] | heals <step> default: the model of a Self-heals step (heals.check.first or
+    second), a model the pack's models.allowed (o's allowed) lists for the reviewer on Claude, Codex or OpenCode, at an
+    effort its CLI takes (cardok()); default takes it off."""
+    if not 2 <= len(args) <= 3 or args[0] not in HEALSTEPS or (args[1] == "default" and len(args) != 2):
+        bad(a, args)
+    kind, step = args[0].split(".")
+    h = dict(c.get("heals") or {})
+    part = dict(h.get(kind) or {})
+    if args[1] == "default":
+        part.pop(step, None)
+    else:
+        al = allowedin(o, a)
+        f = args[2] if len(args) == 3 else ""
+        why = cardok(al, need(o, a, "efforts")[0], f"Self-heals {args[0]} step", args[1], f)
+        if why:
+            raise Refused(f"conveyor: {why}; nothing changed", 2)
+        g = of(okmodels(al, "reviewer"), args[1])
+        if g not in ("claude", "codex", "opencode"):
+            raise Refused(f"conveyor: {args[1]} runs on {g}, and a Self-heals step runs on claude, codex or opencode; nothing changed", 2)
+        part[step] = {"model": args[1], "effort": f or None}
+    if part:
+        h[kind] = part
+    else:
+        h.pop(kind, None)
+    if h:
+        c["heals"] = h
+    else:
+        c.pop("heals", None)
 
 
 def card(c, a, args, o):
