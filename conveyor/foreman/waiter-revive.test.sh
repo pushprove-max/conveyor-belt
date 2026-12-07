@@ -19,10 +19,11 @@ unset CONVEYOR_FOREMAN_ASK CONVEYOR_FOREMAN_LAUNCH CONVEYOR_MAIN CLAUDE_PROJECT_
 OLD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa NEW=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 # fixture <case>: a Foreman of its own in $B/<case> (T), its folder FD, no session marked (CONVEYOR_FOREMAN=1, as the
 # launcher's); two version folders, OLD and the newer NEW; a stand-in session's process SP; the stand-in watcher W,
-# which writes a poll line to polls.log every 0.2 s until it is stopped. A held waiter is started from OLD.
+# which writes a poll line to polls.log every 0.2 s until it is stopped. A held waiter is started from OLD. Its config
+# folder has no host file, as a machine with no host file yet; the owner's own host file is never read.
 fixture() {
   CASE=$1 T=$B/$1
-  export XDG_DATA_HOME=$T/data HOME=$T/home CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_FOREMAN_LOOK=1 CONVEYOR_FOREMAN_PAUSE=0.2 CONVEYOR_FOREMAN_REVIVE=0.3
+  export XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data HOME=$T/home CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_FOREMAN_LOOK=1 CONVEYOR_FOREMAN_PAUSE=0.2 CONVEYOR_FOREMAN_REVIVE=0.3
   FD=$CONVEYOR_FOREMAN_DIR V=$XDG_DATA_HOME/conveyor/versions
   mkdir -p "$HOME" "$FD" "$V/$OLD" "$V/$NEW" && ln -s "$ROOT/conveyor" "$V/$OLD/conveyor" && ln -s "$ROOT/conveyor" "$V/$NEW/conveyor" || exit 1
   touch -d '1 hour ago' "$V/$OLD" || exit 1
@@ -79,10 +80,12 @@ t_stderr() {
   endsession; gone || fail "a waiter still runs after the session's process ended"
 }
 
-# D2: the Foreman's own stop (the real `foreman.sh off`) ends the watchers with no restart.
+# D2: the Foreman's own stop (the real `foreman.sh off`) ends the watchers with no restart. Bug: with no host file, off
+# took the records as not understood and ended with an error before it stopped the waiter. CONVEYOR_MAIN: the
+# checkout the launcher names, as off never runs for no checkout.
 t_off() {
   fixture off
-  bash "$V/$OLD/conveyor/foreman/foreman.sh" off < /dev/null > "$T/off.out" 2>&1 || fail "off failed: $(cat "$T/off.out")"
+  CONVEYOR_MAIN=$T/main bash "$V/$OLD/conveyor/foreman/foreman.sh" off < /dev/null > "$T/off.out" 2>&1 || fail "off failed: $(cat "$T/off.out")"
   wait_until "! kill -0 $H 2>/dev/null" || fail "off left the waiter $H running: $(cat "$T/off.out")"
   gone || fail "a waiter or a restarter still runs after off: $(cat "$FD/waiter.log")"
   ! grep -q 'starts them again' "$FD/waiter.log" || fail "the watchers were started again after off: $(cat "$FD/waiter.log")"

@@ -103,16 +103,20 @@ class Records(Base):
         self.host({})
         self.assertEqual(common.records(), [("alpha", common.CONVEYOR_MAIN)], "no records: this checkout, named for its folder")
 
+    def test_records_no_host_file(self):
+        # Bug caught: no host file taken as records not understood, so `foreman.sh off` (mine, via the claim) failed and
+        # left the waiter on, where the engine's projects() (lib/machine.sh) reads it as this checkout alone.
+        self.assertFalse(os.path.exists(common.HOSTF))
+        self.assertEqual(common.records(), [("alpha", common.CONVEYOR_MAIN)])
+        self.assertEqual(common.mine(), [("alpha", common.CONVEYOR_MAIN)])
+
     def test_records_not_understood(self):
         # Bug caught: a host file that does not read, or a record of a bad shape, taken as no record (a Foreman of
         # nothing) where lib.sh says the records are not understood.
-        for h in (None, "{broken", {"records": [{"repo": "a b", "main": "/a"}]}, {"records": [{"repo": "a", "main": "/a"}] * 2},
+        for h in ("{broken", {"records": [{"repo": "a b", "main": "/a"}]}, {"records": [{"repo": "a", "main": "/a"}] * 2},
                   {"records": []}, {"records": [{"repo": "a", "main": "rel"}]}):
             with self.subTest(host=h):
-                if h is None:
-                    self.assertFalse(os.path.exists(common.HOSTF))
-                else:
-                    self.host(h)
+                self.host(h)
                 err = io.StringIO()
                 with redirect_stderr(err):
                     self.assertIsNone(common.records())
