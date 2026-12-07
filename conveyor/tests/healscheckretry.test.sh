@@ -40,7 +40,9 @@ hcr_write() { # <cli>
 # is asked about, h-1 OPEN and the rest FIXED. With $STUB/cxfail, its first call of h-2 fails with a usage limit, in
 # the words a Claude call's errors say it (healschecklimit() reads them as one). With $STUB/cxcut, its first call of h-2
 # is cut off before its turn completed (exit 124), after the session file Codex keeps under $CODEX_HOME had a running
-# total of 100000 input and 1000 output tokens; with "nofile" in $STUB/cxcut, with no such file.
+# total of 100000 input and 1000 output tokens; with "nofile" in $STUB/cxcut, with no such file. With $STUB/occut, the
+# first OpenCode call of h-2 adds a line to $STUB/octries-h-2 and is cut off (exit 124) after one whole step and the
+# start of a second, which never finishes.
 hcr_clis() {
   local s
   tune '.models.allowed.opencode = ["opencode:prov/mod-1"]'
@@ -60,7 +62,10 @@ hcr_clis() {
   printf '%s\n' "$s" > "$STUB/codex" && chmod +x "$STUB/codex" || fail "no stand-in codex"
   # shellcheck disable=SC2016 # run by the stand-in opencode
   s=$(printf '%s\n' '#!/usr/bin/env bash' 'in=$(cat); [[ $in != *"open finding of the self-heals list"* ]] || {'; hcr_write opencode
-    printf '%s\n' '}' 'case " $* " in *"#medium "*) echo "{\"type\":\"error\",\"error\":{\"message\":\"Variant unavailable for prov/mod-1: medium\"}}"; exit 1 ;; esac' \
+    printf '%s\n' '}' 'if [ -e "$STUB/occut" ]; then id=$(grep -oE "^h-[0-9]+" <<<"$in" | sed -n 1p); echo x >> "$STUB/octries-$id"' \
+      '  if [ "$id" = h-2 ] && [ "$(wc -l < "$STUB/octries-$id")" = 1 ]; then echo "{\"type\":\"step_start\",\"part\":{}}"' \
+      '    echo "{\"type\":\"step_finish\",\"part\":{\"cost\":0.01,\"tokens\":{\"input\":100,\"output\":20,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}}}"' \
+      '    echo "{\"type\":\"step_start\",\"part\":{}}"; exit 124; fi; fi' 'case " $* " in *"#medium "*) echo "{\"type\":\"error\",\"error\":{\"message\":\"Variant unavailable for prov/mod-1: medium\"}}"; exit 1 ;; esac' \
       "exec \"$SRC/tests/stubs/opencode\" \"\$@\""' <<<"$in"')
   # The model has no variant medium (occheck() runs it so).
   # stub: the shared opencode, after a call of the check tried a write (the shared one has no hook to run before it answers)
@@ -192,6 +197,17 @@ t_healscheckcodexusage() {
   hcr_check
   [ "$(jq -c '[.state, .models.first.usd, .usd]' "$ST/healscheck.json")" = '["done",null,null]' ] \
     || fail "a call whose usage could not be read left the check a known cost: $(cat "$ST/healscheck.json")"
+}
+
+# Bug it catches: an OpenCode call cut off after one step finished and before the next step finished was read
+# (OPENCODEREAD) as the finished step alone, with no unread, so the check gave a known cost that left out the
+# unfinished step.
+t_healscheckocusage() {
+  hcr_setup; hcr_clis; : > "$STUB/occut"
+  loop control heals check.first opencode:prov/mod-1 > /dev/null || fail "control heals check.first opencode:prov/mod-1 was refused"
+  hcr_check
+  [ "$(wc -l < "$STUB/octries-h-2")" = 2 ] && [ "$(jq -c '[.state, .models.first.usd, .usd]' "$ST/healscheck.json")" = '["done",null,null]' ] \
+    || fail "a cut OpenCode call with a step that did not finish left the check a known cost: $(cat "$ST/healscheck.json")"
 }
 
 # Bug it catches: the check's two steps ran on claude with fixed models, whatever the owner set, and a step's call
