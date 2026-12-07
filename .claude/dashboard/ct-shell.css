@@ -1024,6 +1024,29 @@ strong.text-pill { font-weight: 700; }
 /* The diff scan's warnings above the version and Release (parts/release-scan.js): a reason block with the warn rule. */
 .why-block.release-scan { --why: var(--warn); margin: var(--sp-2) 0; }
 .release-scan-items { margin: var(--sp-1) 0 0 var(--sp-4); padding: 0; overflow-wrap: anywhere; }
+/* The Diff Scan's table (parts/release-scan.js): the Id a quiet chip that never breaks inside its word; Dismiss's reason
+   field beside its button; under the table, "N dismissed ›" with each dismissed warning's reason and Keep. The Id's
+   rule outranks .row .chip, which lets a chip in a row wrap anywhere. */
+.row .chip.release-scan-id { white-space: nowrap; overflow-wrap: normal; }
+.release-scan-acts { white-space: nowrap; }
+.release-scan-acts .release-scan-why { width: 24ch; max-width: 100%; margin-right: var(--sp-1); }
+.release-scan-dismissed { margin-top: var(--sp-2); }
+.release-scan-dismissed > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-sm); }
+.release-scan-gone-list { margin: var(--sp-1) 0 0; padding: 0; list-style: none; }
+.release-scan-gone { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); padding: var(--sp-1) 0; border-top: 1px solid var(--surface-2); }
+.release-scan-reason { flex: 1 1 20ch; overflow-wrap: anywhere; }
+/* At phone width each warning is a stacked row: kind, Id and severity on line one, then file:line, then the summary,
+   then Dismiss (its reason field the row's width); each control 44 px high or more. */
+@media (max-width: 700px) {
+  .release-scan-table thead { display: none; }
+  .release-scan-table tr.release-scan-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); padding: var(--sp-2) 0; border-top: 1px solid var(--surface-2); }
+  .release-scan-table tr.release-scan-row > td { display: block; border: 0; padding: 0; }
+  .release-scan-row > .release-scan-at, .release-scan-row > .release-scan-sum, .release-scan-row > .release-scan-acts { flex-basis: 100%; overflow-wrap: anywhere; }
+  .release-scan-row > .release-scan-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); white-space: normal; }
+  .release-scan-acts .release-scan-why { flex: 1 1 100%; width: auto; margin: 0; min-height: 44px; font-size: 16px; }
+  .release-scan-btn, .release-scan-dismissed > summary { min-height: 44px; }
+  .release-scan-dismissed > summary { display: flex; align-items: center; }
+}
 /* The release notes under step 1 (#release-notes, parts/release-notes.js): the notes as text at a reading width, Edit,
    and in their place the text box, as wide as the step, with Save and Cancel; the style check's findings under it.
    A desktop gives the box the most lines, a tablet fewer; a phone fewer again, in a font no phone zooms in on, with

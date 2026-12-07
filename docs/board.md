@@ -2923,6 +2923,17 @@ When the scan found no warnings, the row says "no scan warnings". The row also s
 project has no release tag and when the scan failed, with the reason. The **Open the Diff Scan** link in the Release
 panel's **Diff scan warnings** box opens this panel.
 
+A warning does not stop a release. When a warning is a false hit, click **Dismiss** in its row. A field opens in the
+row: type why the warning is a false hit, on one line of at most 200 characters, and click **Dismiss** beside it. With
+an empty field, nothing is sent. The Board sends `conveyor.sh release-scan dismiss` ([Commands](commands.md)), and the
+row leaves the table at once. The next diff scan leaves the warning out while its line stays the same. A cascade
+warning has no line, so it has no **Dismiss**. Under the table, **N dismissed ›** lists the dismissed warnings, each
+with its reason and a **Keep** button. **Keep** sends `conveyor.sh release-scan keep`, and the warning goes back in the
+table. When the build machine refuses a dismiss or a keep, the row goes back where it was and the row says why.
+
+On a phone (700 px wide or less), each warning is a stacked row: the kind, the Id and the severity, then the file and
+line, then what it found, then **Dismiss**. The Id is a chip that never breaks inside its word.
+
 ## Benchmarks tab
 
 The Benchmarks tab shows the [SWE-bench Verified](benchmarks.md) runs of the project and their arms. A row of buttons

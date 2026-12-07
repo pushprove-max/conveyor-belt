@@ -40,6 +40,13 @@ t_relscandismiss() {
   jq -e --arg t "$RSW 1" 'length == 1 and (.[0] | .id == "test-sleep" and .file == "a.test.sh" and .text == $t and .why == "it waits on purpose" and (.time | test("^[0-9]{4}-")))' "$st" > /dev/null \
     || fail "the store does not hold the dismissal: $(cat "$st")"
   w=$(rsscan); jq -e '.count == 1 and .dismissed == 1 and .dismissError == null and [.items[].line] == [3]' <<<"$w" > /dev/null || fail "the next scan did not leave the warning out: $w"
+  # Bug caught: dismissedItems with no reason, so the Board's "1 dismissed" list could not say why after a reload.
+  jq -e '[.dismissedItems[] | .line, .why] == [2, "it waits on purpose"]' <<<"$w" > /dev/null || fail "the dismissed warning does not carry its reason: $w"
+  # Bug (review E3): dismiss refused a warning of the scan's dismissedItems, so the Board's Dismiss after a Keep with
+  # no scan between them exited 2.
+  out=$(loop release-scan keep test-sleep a.test.sh 2 2>&1) || fail "keep of a dismissed warning failed: $out"
+  out=$(loop release-scan dismiss test-sleep a.test.sh 2 --why 'it waits on purpose' 2>&1) || fail "dismiss after keep, with no scan between, failed: $out"
+  jq -e 'length == 1 and .[0].why == "it waits on purpose"' "$st" > /dev/null || fail "the store does not hold the dismissal again: $(cat "$st")"
   rsedit "$(printf 'echo zero\necho one\n%s 1\n  %s 3\n' "$RSW" "$RSW")"
   w=$(rsscan); jq -e '.count == 1 and .dismissed == 1 and [.items[].line] == [4]' <<<"$w" > /dev/null || fail "a line added above ended the dismissal: $w"
   rsedit "$(printf 'echo zero\necho one\n%s 2\n  %s 3\n' "$RSW" "$RSW")"

@@ -8,6 +8,9 @@
 # pattern-scan stop <id> stops it (`testaction pattern-scan stop`); pattern-scan-file <id> [--cards <n>,...] [--edit <n>
 # <title> <body>]... files its cards (`pattern-scan file`, as suite-plan-file: suite_plan_script()); and
 # pattern-scan-dismiss <id> <pattern id> --why <reason> marks one of its patterns an accepted limit (`pattern-scan dismiss`).
+# The Tests tab's Diff Scan (parts/release-scan.js), any Board user's, as the Release panel's Release is: release-scan-dismiss
+# <pattern id> <file> <line> --why <reason> marks a warning of release-prep's diff scan a false hit (`release-scan
+# dismiss`, commands/release-scan.sh) and release-scan-keep <pattern id> <file> <line> takes that back (`release-scan keep`).
 import json  # already in the namespace run_part() gives; named here so ruff finds the names the code below uses
 import os  # already in the namespace run_part() gives, as json above
 import re  # likewise
@@ -95,8 +98,12 @@ PS_FLAGS = {'--since': ps_since_ok, '--area': ps_area_ok, '--diff': ps_diff_ok, 
 
 
 def pattern_scan_ok(a, v):
-    """Whether the args are one pattern scan action's (a: pattern-scan, pattern-scan-file or pattern-scan-dismiss)."""
+    """Whether the args are one pattern scan action's (a: pattern-scan, pattern-scan-file or pattern-scan-dismiss), or
+    one of the Diff Scan's (release-scan-dismiss or release-scan-keep)."""
     g = globals()  # RUN_ID, said_ok() and suite_file_rest_ok() are the base part's, run in this namespace
+    if a in ('release-scan-dismiss', 'release-scan-keep'):  # <pattern id> <file> <line>, then --why <reason> of 200 characters at most for a dismiss
+        return (len(v) == (5 if a == 'release-scan-dismiss' else 3) and PS_PATTERN.fullmatch(v[0]) is not None and g['TEST_FILE'].fullmatch(v[1]) is not None
+                and g['ISSUE'].fullmatch(v[2]) is not None and (len(v) == 3 or (v[3] == '--why' and g['said_ok'](v[4]) and len(v[4]) <= 200)))
     if a == 'pattern-scan':
         if len(v) == 2 and v[0] == 'stop':
             return g['RUN_ID'].fullmatch(v[1]) is not None
@@ -124,4 +131,6 @@ def pattern_scan_script(action, args, conv, home):
     words = ' '.join(shlex.quote(x) for x in args)
     if action == 'pattern-scan':
         return f'{conv} testaction pattern-scan {words}'.rstrip()
+    if action.startswith('release-scan-'):  # the Diff Scan's Dismiss and Keep
+        return f'{conv} release-scan {action.removeprefix("release-scan-")} {words}'
     return f'{conv} pattern-scan dismiss {words}'

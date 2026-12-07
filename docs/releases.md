@@ -33,7 +33,9 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    false hit with `conveyor.sh release-scan dismiss` is left out while its line stays the same
    ([Commands](commands.md)). `conveyor.sh release-scan file` files one fix card for the warnings you name. While
    that card has not landed or closed, the scan marks each of its warnings with `filed: <card>`, and the warning
-   goes in no second card. The release does not wait for that card. When the scan
+   goes in no second card. The release does not wait for that card. On the Board, the Tests tab's Diff Scan has **Dismiss** on each trap and pattern warning (a cascade has no line to dismiss), which asks
+   for the reason, and **Keep** on each dismissed one, which brings it back
+   ([The Board](board.md#diff-scan)). When the scan
    fails or does not end in 15 seconds, `patternWarnings` keeps the reason and the command continues. A project with
    no release tag gets no scan. A model writes a draft of the release notes in
    the [release notes style](#release-notes). It reads the issues that landed since the last tag, their

@@ -132,6 +132,32 @@ class PatternScan(unittest.TestCase):
                 self.assertEqual((self.ctl(b, member), calls()), (403, ''), f'pattern_scan_member_refused: POST /control {b} answered {self.out!r}')
                 self.assertIn('only an admin', self.out.text, f'pattern_scan_member_refused: {b}')
 
+    def test_diff_scan_dismiss_and_keep(self):
+        # Bug it catches: the Diff Scan's Dismiss or Keep refused as no action (400), sent as another command or with
+        # its arguments changed, or a member refused (they are any Board user's, as Release is); and a value the host
+        # refuses sent to it: a reason empty, over 200 characters, of two lines or with spaces at an end, a line that
+        # is not a whole number from 1, a file or pattern id read as a flag, or a shape of another action.
+        self.assertIsNone(dh.cli_add('quinn', PW), 'diff_scan_member: quinn could not be added')
+        member = dh.login(trust=True, label='member', user='quinn')[1]
+        for body, want, jar in ((act('release-scan-dismiss', 'test-sleep', 'conveyor/tests/a.test.sh', '12', '--why', 'w' * 200),
+                                 ['release-scan', 'dismiss', 'test-sleep', 'conveyor/tests/a.test.sh', '12', '--why', 'w' * 200], None),
+                                (act('release-scan-keep', 'raw-realpath', 'bin/x.sh', '3'), ['release-scan', 'keep', 'raw-realpath', 'bin/x.sh', '3'], None),
+                                (act('release-scan-dismiss', 'test-sleep', 'a.sh', '1', '--why', WHY), ['release-scan', 'dismiss', 'test-sleep', 'a.sh', '1', '--why', WHY], member)):
+            with self.subTest(body=body):
+                fresh_control()
+                self.assertEqual((self.ctl(body, jar), self.ran(), calls().split(' ', 1)[0]), (200, want, f'CONVEYOR_MAIN={HM}'),
+                                 f'diff_scan_accepted: POST /control {body} answered {self.out!r}')
+        f = 'a.test.sh'
+        for b in (act('release-scan-dismiss', 'test-sleep', f, '2', '--why', ''), act('release-scan-dismiss', 'test-sleep', f, '2', '--why', 'w' * 201),
+                  act('release-scan-dismiss', 'test-sleep', f, '2', '--why', 'two\nlines'), act('release-scan-dismiss', 'test-sleep', f, '2', '--why', ' lead'),
+                  act('release-scan-dismiss', 'test-sleep', f, '2'), act('release-scan-dismiss', 'test-sleep', f, '2', '--reason', WHY),
+                  act('release-scan-dismiss', 'test-sleep', f, '0', '--why', WHY), act('release-scan-dismiss', 'test-sleep', f, '2x', '--why', WHY),
+                  act('release-scan-dismiss', '-x', f, '2', '--why', WHY), act('release-scan-dismiss', 'test-sleep', '-f', '2', '--why', WHY),
+                  act('release-scan-keep', 'test-sleep', f), act('release-scan-keep', 'test-sleep', f, '2', '--why', WHY), act('release-scan-open')):
+            with self.subTest(body=b):
+                fresh_control()
+                self.assertEqual((self.ctl(b), calls()), (400, ''), f'diff_scan_refused: POST /control {b} answered {self.out!r}')
+
     def test_efforts_reader_takes_one_shape(self):
         # Bug it catches: the --model check built from an EFFORTS line of paths.sh it cannot read (each CLI's efforts
         # lost, so every effort passes or none does) in silence: each other shape is a ValueError naming the file and line.

@@ -9,7 +9,8 @@
 # pattern's id; null for a cascade), severity (a cascade's P0 or P1 when it has findings of that severity, else null),
 # file, line (null for a cascade), summary, and filed: the card that holds it, only while that card has not ended:
 # relscanfiled()}), dismissed (how many warnings the store of dismissals left out),
-# dismissedItems (every one of those, in the shape of items, so that keep finds any of them), dismissError (null, or why that store could not be read, so that none was left out), error (null, or why the scan
+# dismissedItems (every one of those, in the shape of items with why, the reason of its dismissal, so that keep finds
+# any of them and the Board's Diff Scan shows why), dismissError (null, or why that store could not be read, so that none was left out), error (null, or why the scan
 # gave no warnings, on one line)}. A warning stops nothing, and a scan that fails, or runs over RELSCANSECS seconds,
 # stops nothing either: it gives its error, with count 0.
 # The patterns file is $TESTACTS/patterns.json (lib/testaction.sh, which release-prep does not load: the same path
@@ -55,7 +56,7 @@ relscan() { # <commit> <newest vX.Y.Z tag, or empty>
     gone=$(relscangone "$sha" "$w"); fl=$(relscanfiled "$sha" "$base" "$w") || fl='{}'
     w=$(printf '%s\n%s\n%s\n' "$gone" "$fl" "$w" | jq -cs --arg s "$sha" --arg b "$base" --argjson max "$RELSCANMAX" '.[0] as $g | .[1] as $fl | .[2] | to_entries
       | map(.value += ($fl[.key | tostring] | if . == null then {} else {filed: .} end))
-      | [.[] | select(.key | IN($g.gone[]) | not) | .value] as $kept | [.[] | select(.key | IN($g.gone[])) | .value] as $out
+      | [.[] | select(.key | IN($g.gone[]) | not) | .value] as $kept | [.[] | select(.key | IN($g.gone[])) | .value + {why: ($g.why[.key | tostring] // null)}] as $out
       | {sha: $s, baseTag: $b, count: ($kept | length), items: $kept[:$max], dismissed: ($out | length), dismissedItems: $out, dismissError: $g.error, error: null}')
   fi
   printf '%s\n' "$w"
@@ -75,7 +76,7 @@ relscanstore() {
   [ -e "$f" ] || { echo '[]'; return 0; }
   jq -ce 'select(type == "array" and all(.[]; type == "object"))' "$f" 2>/dev/null || { echo "the store of dismissed warnings, $f, is not a JSON list that reads"; return 1; }
 }
-# {gone: [the indexes in <warnings> of the dismissed ones], error: null, or why the store could not be read, which
+# {gone: [the indexes in <warnings> of the dismissed ones], why: {<index>: the reason of its dismissal}, error: null, or why the store could not be read, which
 # dismisses nothing}. The store (up to RELSCANKEEP entries) and the warnings go to jq on its input, never as an
 # argument, whose size the system limits.
 relscangone() { # <commit> <warnings list>
@@ -86,7 +87,8 @@ relscangone() { # <commit> <warnings list>
   done < <(printf '%s\n%s\n' "$s" "$2" | jq -rs '.[0] as $s | .[1] | to_entries[] | select(.value.id != null and (.value.line | type) == "number")
     | select(.value as $v | any($s[]; .id == $v.id and .file == $v.file)) | [.key, .value.file, .value.line] | @tsv')
   printf '%s\n%s\n%s' "$s" "$2" "$texts" | jq -cs '.[0] as $s | .[1] as $w
-    | {gone: [.[2:][] | select(.i as $i | .t as $t | any($s[]; .id == $w[$i].id and .file == $w[$i].file and .text == $t)) | .i], error: null}'
+    | [.[2:][] | .i as $i | .t as $t | first($s[] | select(.id == $w[$i].id and .file == $w[$i].file and .text == $t)) | {i: $i, why}] as $hit
+    | {gone: [$hit[].i], why: ([$hit[] | {key: (.i | tostring), value: .why}] | from_entries), error: null}'
 }
 # The text of a warning's line (relscanline()) where the diff of <base>..<commit> has it: at <base> for a pattern of
 # the patterns file whose side is "del" (a line the range took out, numbered in the old file, which <commit> may no

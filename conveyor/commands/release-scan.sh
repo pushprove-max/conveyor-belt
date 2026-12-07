@@ -5,8 +5,9 @@
 # ($CARDS/release/run.json); the key of a dismissal is the pattern id, the file and the text of the line at the
 # commit that scan read (relscanline()). dismiss adds one entry, after it drops one of the same key and, past
 # RELSCANKEEP entries, the oldest; keep removes the entry. Each refuses with exit 2, and writes nothing, a warning
-# that the last scan does not hold (dismiss: none of its items has that pattern id, file and line; keep: none of its
-# items or dismissedItems has them, or the store has no entry of that line's key). Sourced by conveyor.sh.
+# that the last scan does not hold (none of its items or dismissedItems has that pattern id, file and line; keep also:
+# the store has no entry of that line's key). A dismiss of one in dismissedItems redoes a dismissal that a keep took
+# back after that scan. Sourced by conveyor.sh.
 # `conveyor.sh release-scan file <pattern id>:<file>:<line>...` (rsfile()) files one fix card for those warnings of the
 # last scan, the one writer of the store of filed warnings ($CARDS/$RELSCANFILED, lib/relscan.sh).
 . "$HERE/lib/relscan.sh" || exit 1
@@ -113,7 +114,7 @@ rswrite() {
   local sha t s new run=$CARDS/release/run.json
   sha=$(jq -er '.patternWarnings | select(type == "object") | .sha | strings' "$run" 2>/dev/null) \
     || { echo "conveyor: release-scan: there is no diff scan in $run, so no warning $2 at $3:$4 to $1; nothing changed" >&2; return 2; }
-  if ! jq -e --arg i "$2" --arg f "$3" --argjson l "$4" --arg k "$1" '.patternWarnings | [.items[]?, (if $k == "keep" then .dismissedItems[]? else empty end)]
+  if ! jq -e --arg i "$2" --arg f "$3" --argjson l "$4" '.patternWarnings | [.items[]?, .dismissedItems[]?]
       | any(.[]; .id == $i and .file == $f and .line == $l)' "$run" > /dev/null 2>&1; then
     echo "conveyor: release-scan: the last diff scan (${sha:0:12}) holds no warning $2 at $3:$4; nothing changed" >&2; return 2
   fi
