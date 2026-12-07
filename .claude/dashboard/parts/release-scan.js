@@ -14,10 +14,12 @@
 // the summary, then Dismiss, each control 44 px high or more.
 // Dismiss and Keep (#3054): a warning with a pattern id and a line has a quiet Dismiss, whose first click opens a
 // reason field in the row (one line, 200 characters at most, not empty); its Dismiss sends release-scan-dismiss
-// [<pattern id>, <file>, <line>, --why, <reason>] (`conveyor.sh release-scan dismiss`) and the row leaves the table at
+// [<pattern id>, <file>, <line>, --why, <reason>, --sha, <the scan's commit>, --base, <its tag>] (`conveyor.sh
+// release-scan dismiss`, which refuses it once a scan of another commit or tag ran) and the row leaves the table at
 // once. Under the table, "N dismissed ›" lists the scan's dismissedItems (each with why, its reason) and the warnings
-// dismissed here, with a Keep each (release-scan-keep [<pattern id>, <file>, <line>]), which puts the warning back in
-// the table. The scan reads the store of dismissals when release-prep runs it, so the page keeps what was sent (S) until then.
+// dismissed here, with a Keep each (release-scan-keep [<pattern id>, <file>, <line>, --sha, <the scan's commit>,
+// --base, <its tag>]), which puts the warning back in the table. Each moves the warning in the last scan's record too,
+// so the page keeps what was sent (S) until a scan's record puts the warning where it was sent (split()).
 // What the warnings mean (#3054): with one warning or more, the line "These warnings do not stop a release..." under the
 // range, then a legend of each kind the table holds (a quiet chip, then the words of lib/relscan.sh's comment: LEGEND).
 // The Severity column is drawn only when a warning in the table has one; a row with none in it shows a dash.
@@ -96,27 +98,32 @@
   // What was sent from this page, kept from draw to draw: mark, each warning dismissed or kept here, the last one sent
   // ({gone: true, why: the reason} or {gone: false}); open, the warnings whose reason field is open (each key: the
   // words typed); said, a project's last answer; fold, the projects whose dismissed list is open. A key: the project,
-  // the scan's commit, the pattern id, the file and the line. W: each key's warning as last drawn ({ctx, repo, pw, p}): a
-  // draw that keeps a node (ctx.patch) keeps the listeners of its first draw, so a control reads its key from its data-warn at the click.
+  // the scan's commit and tag (a "del" pattern's line is read at the tag), the pattern id, the file and the line, so a
+  // scan of another commit or tag closes a form drawn on the last. W: each
+  // key's warning as last drawn ({ctx, repo, pw, p}): a draw that keeps a node (ctx.patch) keeps the listeners of its
+  // first draw, so a control reads its key from its data-warn at the click.
   // pick: the keys of the warnings checked; P: each project's warnings that have a check box, as last drawn ([key]).
   const S = { mark: new Map(), open: new Map(), said: new Map(), fold: new Set(), pick: new Set() }, W = new Map(), P = new Map();
   // Where the warnings of pw (a scan's patternWarnings) go: shown, the table's ({kind, id, sev, at, sum, x}, itemParts());
   // gone, "N dismissed ›"'s ({p, why}). Each warning once by key(x), first in the scan's items, then in its
-  // dismissedItems; its mark (marks.get(key), what was last sent from this page) wins over where the scan put it, as a
-  // scan of the same commit may run before or after the store changed.
+  // dismissedItems; its mark (marks.get(key), what was last sent from this page) wins over where the scan put it until
+  // a scan puts it there too, and is then dropped: release-scan dismiss and keep move the warning in the last scan's
+  // record as they write the store (commands/release-scan.sh), so a record that disagrees was read before the write,
+  // and one that agrees is the store's from then on, as another tab or a new scan changes it.
   function split(pw, marks, key) {
     const all = new Map(), why = (x) => (typeof x.why === 'string' ? line(x.why) : '');
     list(pw.items).forEach((x) => { const p = itemParts(x), k = p && key(x); if (p && !all.has(k)) all.set(k, { p, gone: false, why: '' }); });
     list(pw.dismissedItems).forEach((x) => { const p = itemParts(x), k = p && key(x); if (p && !all.has(k)) all.set(k, { p, gone: true, why: why(x) }); });
     const out = { shown: [], gone: [] };
     all.forEach((e, k) => {
+      if (marks.has(k) && marks.get(k).gone === e.gone) marks.delete(k);
       const m = marks.get(k), gone = m ? m.gone : e.gone;
       if (gone) out.gone.push({ p: e.p, why: m ? m.why : e.why }); else out.shown.push(e.p);
     });
     return out;
   }
   const WHY_MAX = 200;  // a reason's most characters, as the Board server takes it
-  const keyOf = (repo, pw, x) => JSON.stringify([repo, pw.sha, x.id, x.file, x.line]);
+  const keyOf = (repo, pw, x) => JSON.stringify([repo, pw.sha, pw.baseTag, x.id, x.file, x.line]);
   // A warning release-scan dismiss takes: a pattern id and a line (a cascade has neither).
   const dismissable = (x) => typeof x.id === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(x.id) && Number.isInteger(x.line) && x.line > 0;
   const idChip = (ctx, id) => ctx.h('span', 'chip chip-quiet release-scan-id', id);
@@ -142,7 +149,7 @@
   const what = (p) => `${p.id} at ${p.at}`;
   function dismissEls(ctx, repo, pw, p) {
     const k = keyOf(repo, pw, p.x);
-    W.set(k, { ctx, repo, p });
+    W.set(k, { ctx, repo, pw, p });
     if (!S.open.has(k)) return [button(ctx, 'Dismiss', 'release-scan-dismiss-open', `Dismiss ${what(p)}`, k, (key, w) => { S.open.set(key, ''); w.ctx.redraw(); })];
     const f = ctx.h('input', 'release-scan-why');
     f.type = 'text'; f.maxLength = WHY_MAX; f.placeholder = 'Why it is a false hit, one line'; f.value = S.open.get(k); f.dataset.warn = k;
@@ -156,11 +163,13 @@
     if (!why) { S.said.set(w.repo, `Not dismissed: give the reason ${what(w.p)} is a false hit.`); w.ctx.redraw(); return; }
     S.open.delete(k);
     const undo = mark(k, { gone: true, why });
-    send(w.ctx, w.repo, 'release-scan-dismiss', [x.id, x.file, String(x.line), '--why', why],
+    send(w.ctx, w.repo, 'release-scan-dismiss', [x.id, x.file, String(x.line), '--why', why, ...drawn(w.pw)],
       () => { undo(); S.open.set(k, why); },
       `Dismissed ${what(w.p)}: the next diff scan leaves it out while that line stays as it is.`);
     w.ctx.redraw();
   }
+  // The scan the page drew, as Dismiss and Keep send it: its commit and its tag (a warning's line is read at one of them).
+  const drawn = (pw) => ['--sha', String(pw.sha), '--base', String(pw.baseTag)];
   // Warning k marked m; gives the undo, which puts its mark before back.
   function mark(k, m) {
     const had = S.mark.has(k), was = S.mark.get(k);
@@ -170,10 +179,10 @@
   // A dismissed warning's Keep: it goes back in the table at once, and back in the dismissed list on a refusal.
   function keepEl(ctx, repo, pw, p) {
     const k = keyOf(repo, pw, p.x);
-    W.set(k, { ctx, repo, p });
+    W.set(k, { ctx, repo, pw, p });
     return button(ctx, 'Keep', 'release-scan-keep', `Keep ${what(p)}: the diff scan gives it again`, k, (key, w) => {
       const x = w.p.x, undo = mark(key, { gone: false });
-      send(w.ctx, w.repo, 'release-scan-keep', [x.id, x.file, String(x.line)], undo,
+      send(w.ctx, w.repo, 'release-scan-keep', [x.id, x.file, String(x.line), ...drawn(w.pw)], undo,
         `Kept ${what(w.p)}: the next diff scan gives it again.`);
       w.ctx.redraw();
     });

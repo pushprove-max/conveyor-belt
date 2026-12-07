@@ -1,17 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh release-scan dismiss <pattern id> <file> <line> --why <reason>` and `conveyor.sh release-scan keep
-# <pattern id> <file> <line>`: the one writer of the diff scan's store of dismissals ($CARDS/$RELSCANSTORE,
-# lib/relscan.sh), which relscan() reads. The last scan is the patternWarnings of the release run's record
-# ($CARDS/release/run.json); the key of a dismissal is the pattern id, the file and the text of the line at the
-# commit that scan read (relscanline()). dismiss adds one entry, after it drops one of the same key and, past
-# RELSCANKEEP entries, the oldest; keep removes the entry. Each refuses with exit 2, and writes nothing, a warning
+# `conveyor.sh release-scan dismiss <pattern id> <file> <line> --why <reason> [--sha <commit>] [--base <tag>]` and
+# `conveyor.sh release-scan keep <pattern id> <file> <line> [--sha <commit>] [--base <tag>]`: the one writer of the diff scan's store of dismissals
+# ($CARDS/$RELSCANSTORE, lib/relscan.sh), which relscan() reads. The last scan is the patternWarnings of the release
+# run's record ($CARDS/release/run.json); the key of a dismissal is the pattern id, the file and the text of the line
+# where the diff of that scan has it (relscanwline(): at the tag for a "del" pattern). dismiss adds one entry and, past
+# RELSCANKEEP entries, drops the oldest; keep removes the entry. Each refuses with exit 2, and writes nothing, a warning
 # that the last scan does not hold (none of its items or dismissedItems has that pattern id, file and line; keep also:
-# the store has no entry of that line's key). A dismiss of one in dismissedItems redoes a dismissal that a keep took
-# back after that scan. Sourced by conveyor.sh.
+# the store has no entry of that line's key; dismiss also: the store has one, so a stale Board tab never replaces the
+# reason saved first), and, with --sha or --base (the Board sends the scan it drew), a last scan whose commit or tag
+# is another. A dismiss of one in dismissedItems redoes a dismissal that a keep took back after that scan. Each also
+# moves the warning in the last scan's record (to dismissedItems with its reason, or back to items) under the same
+# lock, so that record always agrees with the store, even when its scan read the store before the write: the Board
+# keeps what a page sent only until a scan's record agrees with it (parts/release-scan.js). Sourced by conveyor.sh.
 # `conveyor.sh release-scan file <pattern id>:<file>:<line>...` (rsfile()) files one fix card for those warnings of the
 # last scan, the one writer of the store of filed warnings ($CARDS/$RELSCANFILED, lib/relscan.sh).
 . "$HERE/lib/relscan.sh" || exit 1
-RSUSAGE='usage: conveyor.sh release-scan dismiss <pattern id> <file> <line> --why <reason> | release-scan keep <pattern id> <file> <line> | release-scan file <pattern id>:<file>:<line>...'
+RSUSAGE='usage: conveyor.sh release-scan dismiss <pattern id> <file> <line> --why <reason> [--sha <commit>] [--base <tag>] | release-scan keep <pattern id> <file> <line> [--sha <commit>] [--base <tag>] | release-scan file <pattern id>:<file>:<line>...'
 RSWARN='^([^:]+):(.+):([1-9][0-9]*)$' # <pattern id>:<file>:<line>, the file up to the last colon
 # One fix card (the Board's Diff Scan view, File a fix card) for the warnings named, each one of the last scan's items:
 # its scope names each one's pattern id, file:line, kind and summary. It has the pack's type label, its last priority and
@@ -107,30 +111,64 @@ if [ "${2:-}" = file ]; then
     && . "$HERE/lib/redfix.sh" && . "$HERE/lib/heals.sh" && names || exit 1
   rsfile "${@:3}"; exit
 fi
-case ${2:-}:$# in dismiss:7) [ "$6" = --why ] && [ -n "$7" ] ;; keep:5) ;; *) false ;; esac && [ -n "$3" ] && [ -n "$4" ] && [[ $5 =~ ^[1-9][0-9]*$ ]] \
-  || { echo "$RSUSAGE" >&2; exit 2; }
-# <dismiss | keep> <pattern id> <file> <line> [<reason>]: run under the records' lock, so two writes never race.
+# [--sha <commit>] [--base <tag>], each at most once: sets rsat and rsbase ("=<tag>" when given, so an empty tag counts).
+rsopts() {
+  while [ $# -ge 2 ]; do
+    case $1 in
+      --sha) [ -z "$rsat" ] && [[ $2 =~ ^[0-9a-f]{7,64}$ ]] && rsat=$2 ;;
+      --base) [ -z "$rsbase" ] && rsbase="=$2" ;;
+      *) false ;;
+    esac || return 1
+    shift 2
+  done
+  [ $# = 0 ]
+}
+rswhy='' rsat='' rsbase=''
+[ $# -ge 5 ] && case $2 in
+  dismiss) [ "${6:-}" = --why ] && [ -n "${7:-}" ] && rswhy=$7 && rsopts "${@:8}" ;;
+  keep) rsopts "${@:6}" ;;
+  *) false ;;
+esac && [ -n "$3" ] && [ -n "$4" ] && [[ $5 =~ ^[1-9][0-9]*$ ]] || { echo "$RSUSAGE" >&2; exit 2; }
+# <dismiss | keep> <pattern id> <file> <line> <reason, or empty> <the scan's commit, or empty> <"=" and the scan's tag,
+# or empty>: run under the records' lock, so two writes never race.
 rswrite() {
-  local sha t s new run=$CARDS/release/run.json
+  local sha base t s new run=$CARDS/release/run.json
   sha=$(jq -er '.patternWarnings | select(type == "object") | .sha | strings' "$run" 2>/dev/null) \
     || { echo "conveyor: release-scan: there is no diff scan in $run, so no warning $2 at $3:$4 to $1; nothing changed" >&2; return 2; }
+  base=$(jq -r '.patternWarnings.baseTag // ""' "$run")
+  # A form drawn on an older scan names a line whose text may have changed since: the Board sends the scan it drew,
+  # its commit and its tag (a "del" pattern's line is read at the tag, so a newer tag of the same commit changes it).
+  { [ -z "$6" ] || [[ $sha == "$6"* ]]; } && { [ -z "$7" ] || [ "=$base" = "$7" ]; } \
+    || { echo "conveyor: release-scan: the last diff scan is ${base:-no tag}..${sha:0:12}, not ${7:+${7#=}..}${6:0:12}: reload the Diff Scan and try again; nothing changed" >&2; return 2; }
   if ! jq -e --arg i "$2" --arg f "$3" --argjson l "$4" '.patternWarnings | [.items[]?, .dismissedItems[]?]
       | any(.[]; .id == $i and .file == $f and .line == $l)' "$run" > /dev/null 2>&1; then
     echo "conveyor: release-scan: the last diff scan (${sha:0:12}) holds no warning $2 at $3:$4; nothing changed" >&2; return 2
   fi
-  t=$(relscanline "$sha" "$3" "$4") || { echo "conveyor: release-scan: line $4 of $3 at ${sha:0:12} cannot be read; nothing changed" >&2; return 1; }
+  t=$(relscanwline "$sha" "$base" "$2" "$3" "$4") || { echo "conveyor: release-scan: line $4 of $3 where the diff of ${base:-no tag}..${sha:0:12} has it cannot be read; nothing changed" >&2; return 1; }
   s=$(relscanstore) || { echo "conveyor: release-scan: $s; nothing changed" >&2; return 1; }
   if [ "$1" = keep ]; then
     jq -e --arg i "$2" --arg f "$3" --arg t "$t" 'any(.[]; .id == $i and .file == $f and .text == $t)' <<<"$s" > /dev/null \
       || { echo "conveyor: release-scan: no dismissal of $2 at $3:$4 is kept; nothing changed" >&2; return 2; }
     new=$(jq -c --arg i "$2" --arg f "$3" --arg t "$t" 'map(select((.id == $i and .file == $f and .text == $t) | not))' <<<"$s")
   else
+    # A second dismiss (a stale tab's) never replaces the reason saved first: keep takes it back, then dismiss again.
+    ! jq -e --arg i "$2" --arg f "$3" --arg t "$t" 'any(.[]; .id == $i and .file == $f and .text == $t)' <<<"$s" > /dev/null \
+      || { echo "conveyor: release-scan: $2 at $3:$4 is already dismissed: keep it first to give another reason; nothing changed" >&2; return 2; }
     new=$(jq -c --arg i "$2" --arg f "$3" --arg t "$t" --arg w "$5" --argjson k "$RELSCANKEEP" \
-      'map(select((.id == $i and .file == $f and .text == $t) | not)) + [{id: $i, file: $f, text: $t, why: $w, time: (now | todate)}] | .[-$k:]' <<<"$s")
+      '. + [{id: $i, file: $f, text: $t, why: $w, time: (now | todate)}] | .[-$k:]' <<<"$s")
   fi
   mkdir -p "$CARDS/release" && printf '%s\n' "$new" > "$CARDS/$RELSCANSTORE.new" && mv -f "$CARDS/$RELSCANSTORE.new" "$CARDS/$RELSCANSTORE" \
     || { echo "conveyor: release-scan: $CARDS/$RELSCANSTORE could not be written" >&2; return 1; }
+  # The last scan's record shows the write at once: the warning moves to dismissedItems with its reason, or back to items.
+  jq -c --arg s "$sha" --arg b "$base" --arg k "$1" --arg i "$2" --arg f "$3" --argjson l "$4" --arg w "$5" \
+    'if .patternWarnings.sha == $s and (.patternWarnings.baseTag // "") == $b then .patternWarnings |= (($k == "keep") as $back
+      | (if $back then "dismissedItems" else "items" end) as $from | (if $back then "items" else "dismissedItems" end) as $to
+      | [.[$from][]? | select(.id == $i and .file == $f and .line == $l)] as $m | (($m | length) * (if $back then 1 else -1 end)) as $n
+      | .[$from] |= map(select((.id == $i and .file == $f and .line == $l) | not))
+      | .[$to] += [$m[] | if $back then del(.why) else . + {why: $w} end] | .count += $n | .dismissed -= $n) else . end' \
+    "$run" > "$run.new" 2>/dev/null && mv -f "$run.new" "$run" \
+    || { rm -f "$run.new"; echo "conveyor: release-scan: the run's record could not show it: the next diff scan does" >&2; }
   if [ "$1" = keep ]; then echo "conveyor: release-scan: $2 at $3:$4 is no longer dismissed: the next diff scan gives it again"
   else echo "conveyor: release-scan: dismissed $2 at $3:$4: the diff scan leaves it out while that line stays as it is"; fi
 }
-locked rswrite "$2" "$3" "$4" "$5" "${7:-}"
+locked rswrite "$2" "$3" "$4" "$5" "$rswhy" "$rsat" "$rsbase"

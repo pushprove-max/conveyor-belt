@@ -11,11 +11,14 @@ import { v2, flat } from './dashboard-view.ct2-helpers.mjs';
 const test = cases(import.meta.url);
 const SLEEP = { kind: 'pattern', id: 'test-sleep', severity: null, file: 'conveyor/tests/a.test.sh', line: 12, summary: 'sleep 2 in a test file' };
 const REAL = { kind: 'trap', id: 'raw-realpath', severity: null, file: 'bin/x.sh', line: 3, summary: 'realpath in a shell script' };
-// The snapshot whose project (sample) has a diff scan with the warnings items and the dismissed ones gone.
-function scan(items, gone = []) {
-  const d = TA.snap();
-  d.panels.release.data.records[0].release.patternWarnings = { sha: 'c'.repeat(40), baseTag: 'v1.2.0', count: items.length, items,
+const SHA = 'c'.repeat(40);
+// The snapshot whose project (sample) has a diff scan with the warnings items and the dismissed ones gone; since: the
+// time its release-prep run began (the run record in suites), none for no run record; base: the tag it scanned from.
+function scan(items, gone = [], since = null, base = 'v1.2.0') {
+  const d = TA.snap(), rec = d.panels.release.data.records[0];
+  rec.release.patternWarnings = { sha: SHA, baseTag: base, count: items.length, items,
     dismissed: gone.length, dismissedItems: gone, dismissError: null, error: null };
+  if (since) rec.suites = [{ kind: 'release', since, patternWarnings: rec.release.patternWarnings }];
   return d;
 }
 function page(d, width = 1440) {
@@ -47,7 +50,9 @@ test('Diff Scan: Dismiss asks a reason, sends release-scan-dismiss, and the row 
   const f = rows(w)[0].querySelector('input.release-scan-why');
   f.value = '  it waits on purpose '; f.dispatchEvent(new w.Event('input'));
   const posts = await sent(w, () => act(rows(w)[0], 'release-scan-dismiss').click());
-  assert.deepEqual(posts, [['control', { action: 'release-scan-dismiss', args: ['test-sleep', 'conveyor/tests/a.test.sh', '12', '--why', 'it waits on purpose'], repo: 'sample' }]]);
+  // Review of #3054 (F2, F5; review E3): --sha and --base name the scan the form was drawn on, so the host refuses it
+  // once a scan of another commit or tag ran.
+  assert.deepEqual(posts, [['control', { action: 'release-scan-dismiss', args: ['test-sleep', 'conveyor/tests/a.test.sh', '12', '--why', 'it waits on purpose', '--sha', SHA, '--base', 'v1.2.0'], repo: 'sample' }]]);
   assert.deepEqual(ids(w), ['raw-realpath'], 'the dismissed row stayed in the table');
   const det = fold(w);
   assert.ok(det, `no dismissed list: ${view(w).innerHTML.slice(0, 800)}`);
@@ -56,7 +61,7 @@ test('Diff Scan: Dismiss asks a reason, sends release-scan-dismiss, and the row 
   assert.match(flat(li), /test-sleep.*conveyor\/tests\/a\.test\.sh:12.*Reason: it waits on purpose/);
   const keep = act(li, 'release-scan-keep');
   assert.ok(keep && keep.textContent === 'Keep', `no Keep: ${li.outerHTML}`);
-  assert.deepEqual(await sent(w, () => keep.click()), [['control', { action: 'release-scan-keep', args: ['test-sleep', 'conveyor/tests/a.test.sh', '12'], repo: 'sample' }]]);
+  assert.deepEqual(await sent(w, () => keep.click()), [['control', { action: 'release-scan-keep', args: ['test-sleep', 'conveyor/tests/a.test.sh', '12', '--sha', SHA, '--base', 'v1.2.0'], repo: 'sample' }]]);
   assert.deepEqual(ids(w).sort(), ['raw-realpath', 'test-sleep'], 'Keep did not put the row back');
   assert.equal(fold(w), null, 'the dismissed list stayed after Keep');
 });
@@ -166,6 +171,67 @@ test('Diff Scan: Keep after a scan of the same commit lists the dismissed warnin
   assert.equal(posts[0][1].action, 'release-scan-keep');
   assert.deepEqual(ids(w).sort(), ['raw-realpath', 'test-sleep'], 'Keep did not put the row back');
   assert.equal(fold(w), null, 'the kept warning stayed in the dismissed list');
+});
+
+// Bug it catches (review of #3054, F1): the page's own Dismiss won over every later scan, so after another tab's Keep
+// and a new scan of the same commit (a new release-prep run) the warning stayed hidden here until a reload.
+test('Diff Scan: a new scan of the same commit wins over what this page sent', async () => {
+  const w = page(scan([SLEEP, REAL], [], '2026-12-07T10:00:00Z'));
+  act(rows(w)[0], 'release-scan-dismiss-open').click();
+  const f = rows(w)[0].querySelector('input.release-scan-why');
+  f.value = 'on purpose'; f.dispatchEvent(new w.Event('input'));
+  assert.equal((await sent(w, () => act(rows(w)[0], 'release-scan-dismiss').click())).length, 1);
+  assert.deepEqual(ids(w), ['raw-realpath']);
+  next(w, scan([REAL], [{ ...SLEEP, why: 'on purpose' }], '2026-12-07T11:00:00Z'));
+  await settle();
+  assert.deepEqual(ids(w), ['raw-realpath'], 'the scan that lists the dismissal showed the row');
+  // Another tab kept it, and release-prep scanned the same commit again: the warning is back in its items.
+  next(w, scan([SLEEP, REAL], [], '2026-12-07T12:00:00Z'));
+  await settle();
+  assert.deepEqual(ids(w), ['test-sleep', 'raw-realpath'], 'the page kept hiding a warning the new scan gives');
+  assert.equal(fold(w), null, 'the warning the new scan gives stayed in the dismissed list');
+});
+
+// Bug it catches (review E5): a scan recorded before this page's Dismiss (or Keep), which read the store before it,
+// undid the page's display once it arrived: the page dropped its marks on any new scan. A mark now holds until a
+// scan's record agrees with it (the command moves the warning in the record), and then the record wins.
+test('Diff Scan: a scan recorded before this page\'s Dismiss or Keep does not undo it', async () => {
+  const w = page(scan([SLEEP, REAL], [], '2026-12-07T10:00:00Z'));
+  act(rows(w)[0], 'release-scan-dismiss-open').click();
+  const f = rows(w)[0].querySelector('input.release-scan-why');
+  f.value = 'on purpose'; f.dispatchEvent(new w.Event('input'));
+  assert.equal((await sent(w, () => act(rows(w)[0], 'release-scan-dismiss').click())).length, 1);
+  next(w, scan([SLEEP, REAL], [], '2026-12-07T11:00:00Z'));
+  await settle();
+  assert.deepEqual(ids(w), ['raw-realpath'], 'the scan recorded before the dismiss showed the dismissed row again');
+  next(w, scan([REAL], [{ ...SLEEP, why: 'on purpose' }], '2026-12-07T11:00:00Z'));
+  await settle();
+  assert.deepEqual(ids(w), ['raw-realpath']);
+  // Another tab kept it: the record the page agreed with now wins over the page's old Dismiss.
+  next(w, scan([REAL, SLEEP], [], '2026-12-07T11:00:00Z'));
+  await settle();
+  assert.deepEqual(ids(w), ['raw-realpath', 'test-sleep'], 'the page kept hiding a warning another tab kept');
+  // Keep: a scan recorded before it, still listing the warning dismissed, leaves it in the table.
+  const k = page(scan([REAL], [{ ...SLEEP, why: 'on purpose' }], '2026-12-07T10:00:00Z'));
+  assert.equal((await sent(k, () => act(fold(k), 'release-scan-keep').click())).length, 1);
+  next(k, scan([REAL], [{ ...SLEEP, why: 'on purpose' }], '2026-12-07T11:00:00Z'));
+  await settle();
+  assert.deepEqual(ids(k).sort(), ['raw-realpath', 'test-sleep'], 'the scan recorded before the keep hid the kept row');
+  assert.equal(fold(k), null);
+});
+
+// Bug it catches (review E4): a scan of the same commit from a new tag kept an open Dismiss form open, whose reason,
+// typed for the line the old tag had, was then sent with the new tag, so the command saved it against another line.
+test('Diff Scan: a scan from another tag closes an open Dismiss form', async () => {
+  const w = page(scan([SLEEP], [], '2026-12-07T10:00:00Z', 'v1.0.0'));
+  act(rows(w)[0], 'release-scan-dismiss-open').click();
+  const f = rows(w)[0].querySelector('input.release-scan-why');
+  f.value = 'for the old line'; f.dispatchEvent(new w.Event('input'));
+  next(w, scan([SLEEP], [], '2026-12-07T11:00:00Z', 'v1.0.1'));
+  await settle();
+  assert.equal(rows(w)[0].querySelector('input.release-scan-why'), null, 'the form of the scan from v1.0.0 stayed open');
+  act(rows(w)[0], 'release-scan-dismiss-open').click();
+  assert.equal(rows(w)[0].querySelector('input.release-scan-why').value, '', 'the old reason carried over to the new scan');
 });
 
 // Bug it catches (review E4): a dismissed warning's reason drawn as raw text, not by the Board's text formatter, so a

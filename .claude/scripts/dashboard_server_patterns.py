@@ -9,9 +9,11 @@
 # <title> <body>]... files its cards (`pattern-scan file`, as suite-plan-file: suite_plan_script()); and
 # pattern-scan-dismiss <id> <pattern id> --why <reason> marks one of its patterns an accepted limit (`pattern-scan dismiss`).
 # The Tests tab's Diff Scan (parts/release-scan.js), any Board user's, as the Release panel's Release is: release-scan-dismiss
-# <pattern id> <file> <line> --why <reason> marks a warning of release-prep's diff scan a false hit (`release-scan
-# dismiss`, commands/release-scan.sh) and release-scan-keep <pattern id> <file> <line> takes that back (`release-scan keep`);
-# release-scan-file <pattern id>:<file>:<line>... (1 to RS_FILE_MAX of them: relscan_max()) files one fix card for those warnings (`release-scan file`).
+# <pattern id> <file> <line> --why <reason> --sha <commit> --base <tag> marks a warning of release-prep's diff scan a
+# false hit (`release-scan dismiss`, commands/release-scan.sh) and release-scan-keep <pattern id> <file> <line> --sha
+# <commit> --base <tag> takes that back (`release-scan keep`); the commit and tag are the scan's the Board drew, which
+# the command checks are the last's; release-scan-file <pattern id>:<file>:<line>... (1 to RS_FILE_MAX of them:
+# relscan_max()) files one fix card for those warnings (`release-scan file`).
 import json  # already in the namespace run_part() gives; named here so ruff finds the names the code below uses
 import os  # already in the namespace run_part() gives, as json above
 import re  # likewise
@@ -22,6 +24,8 @@ import shlex  # likewise
 # title of up to 200 characters and a text of up to TEST_ISSUE_BODY (the Board's BODY_MAX), each character 3 bytes at
 # most in the JSON (121,500 bytes), and room for the rest of the request.
 PS_FILE_BODY = 15 * (200 + globals()['TEST_ISSUE_BODY']) * 3 + globals()['MAX_CONTROL_BODY']
+RS_SHA = re.compile(r'[0-9a-f]{40,64}')  # the commit a diff scan read (release-scan's --sha), as the Board draws it
+RS_TAG = re.compile(r'v[0-9]+\.[0-9]+\.[0-9]+')  # the tag it read from (release-scan's --base), a vX.Y.Z as release-prep's lasttag()
 PS_PATH = re.compile(r'[A-Za-z0-9_./-]{1,200}')  # --area: a path of the project, 1 to 200 characters (ps_area_ok())
 PS_SIDE = re.compile(r'(?!-)[A-Za-z0-9_./^~:-]+')  # one side of --diff: a commit's name, never from - (a flag of git)
 # --since: a SHA or tag (the host takes a tag under refs/tags alone), never from - or with `..` in it; all and <N>d
@@ -120,9 +124,10 @@ def pattern_scan_ok(a, v):
     """Whether the args are one pattern scan action's (a: pattern-scan, pattern-scan-file or pattern-scan-dismiss), or
     one of the Diff Scan's (release-scan-dismiss, release-scan-keep or release-scan-file)."""
     g = globals()  # RUN_ID, said_ok() and suite_file_rest_ok() are the base part's, run in this namespace
-    if a in ('release-scan-dismiss', 'release-scan-keep'):  # <pattern id> <file> <line>, then --why <reason> of 200 characters at most for a dismiss
-        return (len(v) == (5 if a == 'release-scan-dismiss' else 3) and PS_PATTERN.fullmatch(v[0]) is not None and g['TEST_FILE'].fullmatch(v[1]) is not None
-                and g['ISSUE'].fullmatch(v[2]) is not None and (len(v) == 3 or (v[3] == '--why' and g['said_ok'](v[4]) and len(v[4]) <= 200)))
+    if a in ('release-scan-dismiss', 'release-scan-keep'):  # <pattern id> <file> <line>, then --why <reason> of 200 characters at most for a dismiss, then --sha <the scan's commit> --base <its tag>
+        return (len(v) == (9 if a == 'release-scan-dismiss' else 7) and PS_PATTERN.fullmatch(v[0]) is not None and g['TEST_FILE'].fullmatch(v[1]) is not None
+                and g['ISSUE'].fullmatch(v[2]) is not None and (len(v) == 7 or (v[3] == '--why' and g['said_ok'](v[4]) and len(v[4]) <= 200))
+                and v[-4] == '--sha' and RS_SHA.fullmatch(v[-3]) is not None and v[-2] == '--base' and RS_TAG.fullmatch(v[-1]) is not None)
     if a == 'release-scan-file':  # each <pattern id>:<file>:<line> (RSWARN, commands/release-scan.sh); TEST_FILE has no colon
         return 1 <= len(v) <= (RS_FILE_MAX or len(v)) and all(len(w) == 3 and PS_PATTERN.fullmatch(w[0]) is not None and g['TEST_FILE'].fullmatch(w[1]) is not None
                                                   and g['ISSUE'].fullmatch(w[2]) is not None for w in (x.split(':') for x in v))

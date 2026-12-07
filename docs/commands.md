@@ -922,15 +922,20 @@ GitHub and releases:
   `release-run atonce` prints the most test files a parallel suite runs at once on the machine it runs on.
   `release-run atonce --machine local` prints that number for a run on this machine.
   Add `--machine local` at the end to run that one suite on this machine, whatever `control suite-machine` chose.
-- `release-scan dismiss <pattern id> <file> <line> --why <reason>` marks one warning of the last diff scan of
-  `release-prep` as a false hit. It keeps `{id, file, text, why, time}` in `release/scan-dismissed.json` in the cards
-  folder, where `text` is that line at the commit the scan read. Later scans leave the warning out of `count` and
+- `release-scan dismiss <pattern id> <file> <line> --why <reason> [--sha <commit>] [--base <tag>]` marks one
+  warning of the last diff scan of `release-prep` as a false hit. It keeps `{id, file, text, why, time}` in `release/scan-dismissed.json`
+  in the cards folder, where `text` is that line at the commit the scan read (at the tag, for a pattern whose `side`
+  is `del`: a line the range took out). Later scans leave the warning out of `count` and
   `items` and give how many they left out as `dismissed`. The dismissal holds when the line moves and ends when the
   line's text changes. The file keeps the newest 500 dismissals. A file that cannot be read dismisses nothing, and
   the scan says so. The scan also lists every warning it left out as `dismissedItems`.
-  `release-scan keep <pattern id> <file> <line>` takes a dismissal back, so the next scan gives the warning again.
-  Each exits 2 and writes nothing when the last scan holds no such warning: for `keep`, none that it gave or left
-  out at that line ([Releases](releases.md)).
+  `release-scan keep <pattern id> <file> <line> [--sha <commit>] [--base <tag>]` takes a dismissal back, so the next
+  scan gives the warning again. Each exits 2 and writes nothing when the last scan holds no such warning: for `keep`,
+  none that it gave or left out at that line ([Releases](releases.md)). Each also exits 2 and writes nothing when
+  `--sha` names a commit other than the last scan's, or `--base` a tag other than the one it scanned from, as the
+  Board's controls send the scan they show. `dismiss` also exits 2 when
+  the warning is already dismissed: run `keep` first to give another reason. Each also moves the warning in the last
+  scan's record in `release/run.json`: `dismiss` to `dismissedItems` with its reason, `keep` back to `items`.
 - `release-scan file <pattern id>:<file>:<line>...` files one fix card for those warnings of the last diff scan. The
   card's text names each warning's id, file:line, kind and summary. It has the type label, the last priority and the
   area label of the file that most of the warnings name. The card is queued. It is held when a warning names a file

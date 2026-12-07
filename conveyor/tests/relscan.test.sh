@@ -130,6 +130,43 @@ t_relscanfiledel() {
   [ $rc = 2 ] && jq -e '.cards | length == 1' "$tc" > /dev/null || fail "the deleted line was filed again ($rc): $out"
 }
 
+# Bug caught (review of #3054, F4): dismiss and keep of a "del" pattern's warning read its line at the commit scanned,
+# which no longer has old.txt, so dismiss exited 1; and the scan read the dismissal's line there too, so kept it.
+t_relscandismissdel() {
+  local w out st=$T/$CASE/cards/release/scan-dismissed.json; rssetup 'keep me'
+  git -C "$R" rm -q old.txt && git -C "$R" commit -qm 'old.txt gone' || fail "the fixture could not be made"
+  mkdir -p "$ST/testactions" && echo '[{"id": "gone-keep", "regex": "keep me", "side": "del", "reason": "a kept line taken out"}]' > "$ST/testactions/patterns.json" \
+    || fail "the patterns file could not be made"
+  w=$(rsscan); jq -e 'any(.items[]; .id == "gone-keep" and .file == "old.txt" and .line == 1)' <<<"$w" > /dev/null || fail "the scan did not give the deleted line: $w"
+  out=$(loop release-scan dismiss gone-keep old.txt 1 --why 'taken out on purpose' 2>&1) || fail "dismiss of a deleted line failed: $out"
+  jq -e 'length == 1 and .[0].text == "keep me"' "$st" > /dev/null || fail "the store does not hold the deleted line's text: $(cat "$st")"
+  w=$(rsscan); jq -e '([.items[] | select(.id == "gone-keep")] | length) == 0 and [.dismissedItems[] | .id, .why] == ["gone-keep", "taken out on purpose"]' <<<"$w" > /dev/null \
+    || fail "the next scan did not leave the deleted line out: $w"
+  out=$(loop release-scan keep gone-keep old.txt 1 2>&1) || fail "keep of a deleted line failed: $out"
+  w=$(rsscan); jq -e 'any(.items[]; .id == "gone-keep") and .dismissed == 0' <<<"$w" > /dev/null || fail "keep did not bring the deleted line back: $w"
+}
+
+# Bug caught (review of #3054, F2, F3, F5): a Board form drawn on an older scan that dismisses or keeps the text of
+# another line at the same file and line in the newest scan (--sha names the scan the form was drawn on), and a stale
+# tab's second dismiss that replaces the reason saved first.
+t_relscanstale() {
+  local w out rc s1 st=$T/$CASE/cards/release/scan-dismissed.json; rssetup
+  w=$(rsscan); s1=$(jq -r .sha <<<"$w")
+  out=$(loop release-scan dismiss test-sleep a.test.sh 2 --why 'first reason' --sha "$s1" 2>&1) || fail "dismiss with the scan's sha failed: $out"
+  rsscan > /dev/null
+  out=$(loop release-scan dismiss test-sleep a.test.sh 2 --why 'second reason' --sha "$s1" 2>&1); rc=$?
+  [ $rc = 2 ] && jq -e 'length == 1 and .[0].why == "first reason"' "$st" > /dev/null && grep -q 'already dismissed' <<<"$out" \
+    || fail "a second dismiss replaced the saved reason ($rc): $out $(cat "$st")"
+  # Line 3 changes from "sleep 3" to "sleep 5" and a new scan runs: the form of the first scan is refused.
+  rsedit "$(printf 'echo one\n%s 1\n  %s 5\n' "$RSW" "$RSW")"
+  rsscan > /dev/null; cp "$st" "$STUB/store-before"
+  out=$(loop release-scan dismiss test-sleep a.test.sh 3 --why 'on purpose' --sha "$s1" 2>&1); rc=$?
+  [ $rc = 2 ] && cmp -s "$st" "$STUB/store-before" && grep -q "not ${s1:0:12}" <<<"$out" || fail "dismiss of an older scan's form dismissed the new line ($rc): $out $(cat "$st")"
+  out=$(loop release-scan keep test-sleep a.test.sh 2 --sha "$s1" 2>&1); rc=$?
+  [ $rc = 2 ] && cmp -s "$st" "$STUB/store-before" || fail "keep of an older scan's form changed the store ($rc): $out $(cat "$st")"
+  out=$(loop release-scan keep test-sleep a.test.sh 2 --sha "$(jq -r .patternWarnings.sha "$RUN")" 2>&1) || fail "keep with the newest scan's sha failed: $out"
+}
+
 # Bug caught: a filed warning that claims another line of the same pattern and text in the same file.
 t_relscanfilesame() {
   local w out rc tc; rssetup; tc=$ST/testactions/cards.json

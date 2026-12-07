@@ -2953,7 +2953,12 @@ an empty field, nothing is sent. The Board sends `conveyor.sh release-scan dismi
 row leaves the table at once. The next diff scan leaves the warning out while its line stays the same. A cascade
 warning has no line, so it has no **Dismiss**. Under the table, **N dismissed ›** lists the dismissed warnings, each
 with its reason and a **Keep** button. **Keep** sends `conveyor.sh release-scan keep`, and the warning goes back in the
-table. When the build machine refuses a dismiss or a keep, the row goes back where it was and the row says why.
+table. When the build machine refuses a dismiss or a keep, the row goes back where it was and the row says why. Each
+sends the commit and the tag of the scan the page shows, so the build machine refuses it once a scan of another
+commit or tag has run: reload and check the warning again. A dismiss of a warning that is already dismissed is refused too, so it never replaces the
+reason given first. A dismiss or a keep also moves the warning in the last scan's record, so every tab shows it once
+the Board refreshes. A page keeps showing its own dismiss or keep until a refresh shows it too; after that, the table
+shows what the last scan's record holds, so a keep from another tab, or a new scan, shows on this page as well.
 
 On a phone (700 px wide or less), each warning is a stacked row: the check box, the kind, the Id and the severity, then the file and
 line, then what it found, then **Dismiss**. The Id is a chip that never breaks inside its word.

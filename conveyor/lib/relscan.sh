@@ -18,8 +18,8 @@
 # (lib/patternscan.sh) is an object, so the built-in patterns alone run then.
 # The store of dismissals is $CARDS/$RELSCANSTORE, a JSON list of {id, file, text, why, time}, oldest first, at most
 # RELSCANKEEP of them; its one writer is `conveyor.sh release-scan dismiss | keep` (commands/release-scan.sh). A
-# warning is dismissed while an entry has its pattern id, its file and the text of its line at the commit scanned
-# (relscanline()): the dismissal holds when the line moves and ends when the line changes. A cascade has no line, so
+# warning is dismissed while an entry has its pattern id, its file and the text of its line where the diff has it
+# (relscanwline(): at the tag for a "del" pattern): the dismissal holds when the line moves and ends when the line changes. A cascade has no line, so
 # none is dismissed.
 # The store of filed warnings is $CARDS/$RELSCANFILED, a JSON list of {id, file, text, nth, card (an issue number, or
 # the id of a card with no GitHub issue), time}, oldest first; its one writer is `conveyor.sh release-scan file`
@@ -53,7 +53,7 @@ relscan() { # <commit> <newest vX.Y.Z tag, or empty>
   if [ -n "$why" ]; then
     w=$(jq -cn --arg s "$sha" --arg b "$base" --arg e "${why:0:300}" '{sha: $s, baseTag: $b, count: 0, items: [], dismissed: 0, dismissedItems: [], dismissError: null, error: ($e | gsub("[\\r\\n\\t]"; " "))}')
   else
-    gone=$(relscangone "$sha" "$w"); fl=$(relscanfiled "$sha" "$base" "$w") || fl='{}'
+    gone=$(relscangone "$sha" "$base" "$w"); fl=$(relscanfiled "$sha" "$base" "$w") || fl='{}'
     w=$(printf '%s\n%s\n%s\n' "$gone" "$fl" "$w" | jq -cs --arg s "$sha" --arg b "$base" --argjson max "$RELSCANMAX" '.[0] as $g | .[1] as $fl | .[2] | to_entries
       | map(.value += ($fl[.key | tostring] | if . == null then {} else {filed: .} end))
       | [.[] | select(.key | IN($g.gone[]) | not) | .value] as $kept | [.[] | select(.key | IN($g.gone[])) | .value + {why: ($g.why[.key | tostring] // null)}] as $out
@@ -79,14 +79,14 @@ relscanstore() {
 # {gone: [the indexes in <warnings> of the dismissed ones], why: {<index>: the reason of its dismissal}, error: null, or why the store could not be read, which
 # dismisses nothing}. The store (up to RELSCANKEEP entries) and the warnings go to jq on its input, never as an
 # argument, whose size the system limits.
-relscangone() { # <commit> <warnings list>
-  local s i f l t texts=''
+relscangone() { # <commit> <base> <warnings list>
+  local s i d f l t texts=''
   s=$(relscanstore) || { jq -cn --arg e "$s, so no warning is left out" '{gone: [], error: $e}'; return 0; }
-  while IFS=$'\t' read -r i f l; do
-    t=$(relscanline "$1" "$f" "$l") && texts+=$(jq -cn --argjson i "$i" --arg t "$t" '{i: $i, t: $t}')$'\n'
-  done < <(printf '%s\n%s\n' "$s" "$2" | jq -rs '.[0] as $s | .[1] | to_entries[] | select(.value.id != null and (.value.line | type) == "number")
-    | select(.value as $v | any($s[]; .id == $v.id and .file == $v.file)) | [.key, .value.file, .value.line] | @tsv')
-  printf '%s\n%s\n%s' "$s" "$2" "$texts" | jq -cs '.[0] as $s | .[1] as $w
+  while IFS=$'\t' read -r i d f l; do
+    t=$(relscanwline "$1" "$2" "$d" "$f" "$l") && texts+=$(jq -cn --argjson i "$i" --arg t "$t" '{i: $i, t: $t}')$'\n'
+  done < <(printf '%s\n%s\n' "$s" "$3" | jq -rs '.[0] as $s | .[1] | to_entries[] | select(.value.id != null and (.value.line | type) == "number")
+    | select(.value as $v | any($s[]; .id == $v.id and .file == $v.file)) | [.key, .value.id, .value.file, .value.line] | @tsv')
+  printf '%s\n%s\n%s' "$s" "$3" "$texts" | jq -cs '.[0] as $s | .[1] as $w
     | [.[2:][] | .i as $i | .t as $t | first($s[] | select(.id == $w[$i].id and .file == $w[$i].file and .text == $t)) | {i: $i, why}] as $hit
     | {gone: [$hit[].i], why: ([$hit[] | {key: (.i | tostring), value: .why}] | from_entries), error: null}'
 }
