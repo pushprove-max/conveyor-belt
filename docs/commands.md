@@ -215,7 +215,7 @@
   the Board's **Hold**.
 - A parent issue keeps a large piece of work as one issue. Its parts are its GitHub sub-issues, and each part is an
   issue with its own number and its own card. The loop never picks an open issue that has sub-issues. At each turn,
-  the loop closes an open parent when each of its parts is closed or landed on main, with a comment that names them
+  the loop closes an open parent when each of its parts is closed or landed on main with every Done-when item met, with a comment that names them
   and says which landed. This is the same with the rule **Push on landing** on or off. If the rule **Split large
   issues** also split the parent into slices before it got its parts, the parent stays open and held until each of
   those slices has ended too.

@@ -100,6 +100,7 @@ GOOD = [
     line("pushed", flaky={"files": ["a"], "issues": []}, pr=4, kind="check", check="c", log="l"),
     line("blocked", "fail", waitsOn="c0", retriedAt=T, retriedWhy="w", speedcheck=2, **{"class": "build"}),
     line("judge", of="review"),
+    line("judge", of="split"),  # the split judge's usage of a card depsback() gave back (lib/pick.sh): refused, the line was lost
     line("warm", pingedAt=T),
     line("rebase", port=True),
     line("land", "refused", reason="stale", sec=3),

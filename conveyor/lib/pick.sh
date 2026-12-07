@@ -90,7 +90,7 @@ upread() { # <open issues json> [retried] [all] [the control record, when the ca
     && jq -rR 'fromjson? | objects | select(.issue == 0 and .step == "landed") | .sha | strings' <<<"$cards" | offmain "$b") || off=''
   jq -c --slurpfile cards <(printf '%s' "$cards") --slurpfile retried <(printf '%s' "$old") --rawfile off <(printf '%s' "$off") --arg mode "${2:-}" --arg built "$BUILT" --argjson only "${ONLY:-null}" --argjson sh "$sh" \
     --argjson ctl "$c" --argjson ow "${PACKOWNERS:-[]}" --arg all "${3:-}" --arg fu "$FOLLOWUP" --argjson prio "$PRIOS" --arg area "$AREA" --argjson np "$NONPRODUCT" --argjson guarded "$gd" --arg nobenefit "$NOBENEFIT" \
-    --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$DEPS$SEE$BENEFIT$BODYLINES$LEVEL$OPENEDBY def tadone: $TADONE; ($prog"$'\n'") | map(del(.benefitmarked, .ownbody))" <<<"$is" || { rc=$?; [ "$rc" != 3 ] || { echo "conveyor: the pick's program $CODE/jq/upnext.jq does not compile on this loop's commit ${RAN:-(not known)}" >&2; [ -z "${PICKJQ:-}" ] || : > "$PICKJQ"; }; return "$rc"; }
+    --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$DEPS$SEE$BENEFIT$BODYLINES$SPLITUNREC$LEVEL$OPENEDBY def tadone: $TADONE; ($prog"$'\n'") | map(del(.benefitmarked, .ownbody))" <<<"$is" || { rc=$?; [ "$rc" != 3 ] || { echo "conveyor: the pick's program $CODE/jq/upnext.jq does not compile on this loop's commit ${RAN:-(not known)}" >&2; [ -z "${PICKJQ:-}" ] || : > "$PICKJQ"; }; return "$rc"; }
 }
 # One Conveyor per machine (docs/setup.md, Run): the machine's settings are the host file's, over every project's loop.
 # cap is the most cards building, reviewing or testing at once on this machine across every project (each project's
@@ -427,23 +427,32 @@ DEPSON='[needs[], farneeds[], carddeps[], cardbaddeps[]]'
 # and a card given back for it would be picked again for ever. A picked line with no dependsOn (a card with no GitHub
 # issue, a branch's, one an older engine picked) is not checked. Returns 1 when the card ended: given back (ghback() when
 # GitHub's limit refused the read), or blocked when its lines or the issue cannot be read, or dependsOn is not a list of numbers and strings.
-depsback() { # <card> <issue> <worktree>
-  local p v e rc nw
-  p=$(stdb ask card "$1" 2>&1) && p=$(jq -cn --arg c "$1" 'first(inputs | objects | select(.card == $c and .step == "picked")) | select(has("dependsOn")) | .dependsOn' 2>&1 <<<"$p") \
-    || { block "$1" "$2" "$3" "the engine could not read the picked line of card $1 to check for a dependency added after the pick: ${p:0:300}"; return 1; }
-  [ -n "$p" ] || return 0
-  jq -e 'type == "array" and all(.[]; type == "number" or type == "string")' <<<"$p" >/dev/null 2>&1 \
-    || { block "$1" "$2" "$3" "the picked line of card $1 has dependsOn ${p:0:300}, not a list of the issues and cards its Depends on lines name"; return 1; }
-  e=$(mktemp) || { block "$1" "$2" "$3" "the engine could not make a temporary file to read #$2 again"; return 1; }
-  v=$(ghissue "$2" fresh 2>"$e"); rc=$?; v=${v:-$(<"$e")}; rm -f "$e"
-  [ "$rc" != 3 ] || { ghback "$1" "$2" "$3" && return 1; block "$1" "$2" "$3" "GitHub's limit refused to read #$2 again to check for a dependency added after the pick, and the card could not be given back"; return 1; }
-  nw=$([ "$rc" = 0 ] && jq -r --argjson p "$p" "$DEPS"'('"$DEPSON"' | unique) - $p | map(if type == "number" then "#\(.)" else . end) | join(", ")' <<<"$v" 2>&1) \
-    || { block "$1" "$2" "$3" "the engine could not read #$2 again to check for a dependency added after the pick: ${v:0:300}"; return 1; }
-  [ -n "$nw" ] || return 0
-  locked moveout '.card == $c' --arg c "$1" || { block "$1" "$2" "$3" "#$2 got a Depends on line for $nw after the pick, and the card could not be given back"; return 1; }
-  clean "$3"
-  echo "conveyor: card $1: #$2 got a Depends on line for $nw after the pick; the card is given back to the queue, and the pick takes #$2 again once it no longer waits"
-  return 1
+# <judge>, when given (splitcheck(), lib/slices.sh: the split judge's usage, with of split), is recorded as a judge line
+# just before the card ends, so its lines, the retried ones too, keep the call's price. Bug: it was on no line.
+depsback() { # <card> <issue> <worktree> [<judge line fields>]
+  local p v e rc nw why='' how=block
+  if ! { p=$(stdb ask card "$1" 2>&1) && p=$(jq -cn --arg c "$1" 'first(inputs | objects | select(.card == $c and .step == "picked")) | select(has("dependsOn")) | .dependsOn' 2>&1 <<<"$p"); }; then
+    why="the engine could not read the picked line of card $1 to check for a dependency added after the pick: ${p:0:300}"
+  elif [ -z "$p" ]; then return 0
+  elif ! jq -e 'type == "array" and all(.[]; type == "number" or type == "string")' <<<"$p" >/dev/null 2>&1; then
+    why="the picked line of card $1 has dependsOn ${p:0:300}, not a list of the issues and cards its Depends on lines name"
+  elif ! e=$(mktemp); then why="the engine could not make a temporary file to read #$2 again"
+  else
+    v=$(ghissue "$2" fresh 2>"$e"); rc=$?; v=${v:-$(<"$e")}; rm -f "$e"
+    if [ "$rc" = 3 ]; then how=gh why="GitHub's limit refused to read #$2 again to check for a dependency added after the pick, and the card could not be given back"
+    elif ! nw=$([ "$rc" = 0 ] && jq -r --argjson p "$p" "$DEPS"'('"$DEPSON"' | unique) - $p | map(if type == "number" then "#\(.)" else . end) | join(", ")' <<<"$v" 2>&1); then
+      why="the engine could not read #$2 again to check for a dependency added after the pick: ${v:0:300}"
+    elif [ -z "$nw" ]; then return 0
+    else how=back why="#$2 got a Depends on line for $nw after the pick, and the card could not be given back"; fi
+  fi
+  [ -z "${4:-}" ] || record "$1" "$2" judge ok "$4"
+  if [ "$how" = gh ] && ghback "$1" "$2" "$3"; then return 1
+  elif [ "$how" = back ] && locked moveout '.card == $c' --arg c "$1"; then
+    clean "$3"
+    echo "conveyor: card $1: #$2 got a Depends on line for $nw after the pick; the card is given back to the queue, and the pick takes #$2 again once it no longer waits"
+    return 1
+  fi
+  block "$1" "$2" "$3" "$why"; return 1
 }
 # The release limit's fix list reads each issue the owner released by the text of the yes: relfixtexts() and relkept(). relyes() there adds the owner's `Visible change approved:` lines since the release to relbody()'s kept text.
 . "${BASH_SOURCE[0]%/*}/relfix.sh" && . "${BASH_SOURCE[0]%/*}/benefit.sh" || return 1 # BENEFIT and benefitmarked(), which upread() gives benefitwait the issues through

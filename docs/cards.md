@@ -1476,7 +1476,8 @@ and the loop pushes main on its own after each landing. Each push goes through t
 The push closes the issue of each card that it carries. With **Push on landing** off, the issue of a landed card stays
 open until you push. The Board and `/units` show it as "landed, not pushed", and the queue does not list it. A parent issue, such
 as an issue that **Split large issues** split, does not wait for the push. The loop closes it when each of its parts
-is closed or landed on main, and it removes the hold on it.
+is closed or landed on main, and it removes the hold on it. A part that landed with Done-when items not met keeps
+the parent open while the part is open.
 
 Before the loop pushes main, and before Push now, Conveyor runs the test files that the test map and
 `.conveyor/test-links.json` link to the landings since the last push. Each file runs alone, once for each commit of

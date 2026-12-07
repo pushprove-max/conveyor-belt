@@ -972,7 +972,12 @@ them; otherwise it has `unread`, with the reason. The Board counts a priced call
   issue becomes their umbrella: Conveyor holds it and does not build it. The slices become its GitHub sub-issues, and
   Conveyor adds a comment that names the slice for each Done-when item. Held on the Board names its slices. Conveyor
   closes the issue when each of its slices is closed or landed ([Issues](commands.md#issues)). An issue split before its slices
-  were sub-issues closes when the last slice lands, or closes because main already does what it asks. Conveyor files
+  were sub-issues closes when the last slice lands, or closes because main already does what it asks. A slice that
+  landed with Done-when items not met (`Refs #N`) is not done until a later card of it lands with all of them met,
+  or until you close its issue.
+  If the issue gets a `Depends on:` line while its slices are filed, Conveyor gives the card back to the queue and
+  does not record the split. The slices it filed, issues or cards with no GitHub issue, wait until the next card of the issue, which the loop picks when
+  the issue no longer waits, records the split. When the judge was asked, its usage is on a `judge` line of the card. Conveyor files
   no slice, and builds the issue whole, when a slice that an earlier card filed for the issue's grown change is still
   open ([A change that grows while it is built](#a-change-that-grows-while-it-is-built)), or when it cannot read the
   open follow-ups of the issue. The `split` line tells why. If a card stops after it records the split and before it

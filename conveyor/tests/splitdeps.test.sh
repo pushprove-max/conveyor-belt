@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases: the split before the build (splitcheck(), lib/slices.sh) of an issue that gets a `Depends on:` line
+# after its pick (depsback(), lib/pick.sh), and the close of a split's umbrella or a parent once its parts are done
+# (umbrellas(), lib/slices.sh). What must stay true: no slice is freed to build while its parent waits on an open
+# dependency, the split judge's usage stays on a line when the card is given back, and a parent closes only when each
+# part is closed or landed with all its Done-when items met. The helpers (slices, big, SPLIT2) are slices.test.sh's.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
+
+# The edit that adds `Depends on: #6` to #7 on GitHub (the stub's issues), once.
+DEPS6='grep -q "Depends on: #6" "$STUB/issues.json" || { jq -c "map(if .number == 7 then .body += \"\nDepends on: #6\" else . end)" "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json"; }'
+
+# Bug caught (self-heals): #7 got `Depends on: #6` while the judge split it; depsback() gave the card back, and the
+# judge's usage, which only the split line carries, was on no line, so the Board priced the call at $0. The judge
+# (splitcall(), stubbed with a usage) adds the line as it answers: the card is given back, and its lines in the retried
+# file hold a judge line of the split with the call's tokens.
+t_splitdepsjudge() {
+  slices on "$SPLIT2" "[$(big 7)]"
+  fx_in 'splitcall() { ans=$(cat "$STUB/answer"); model=m1; use="{\"model\":\"m1\",\"effort\":\"medium\",\"sec\":3,\"tokens\":{\"claude\":10,\"codex\":0}}"; '"$DEPS6"'; }
+    read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && echo "$c" > "$STUB/card" || exit 8; splitcheck "$c" 7'
+  local c; c=$(cat "$STUB/card" 2>/dev/null)
+  [ "$RC" = 1 ] && grep -qF "conveyor: card $c: #7 got a Depends on line for #6 after the pick; the card is given back" "$T/$CASE/run.out" \
+    || fail "splitcheck of card '$c' of #7, with Depends on: #6 added as the judge split it, did not give the card back (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(jq -c --arg c "$c" 'select(.card == $c and .step == "judge") | {of, result, model, sec, tokens}' "$ST/retried.jsonl" 2>/dev/null)" \
+    = '{"of":"split","result":"ok","model":"m1","sec":3,"tokens":{"claude":10,"codex":0}}' ] \
+    || fail "card $c, given back after the split judge answered, kept no judge line with the call's usage: retried $(cat "$ST/retried.jsonl" 2>&1)"
+}
+
+# The card of #7 picked and its split check run, the slices filed or made by <how> (issues or cards); the check is to
+# give the card back after the filing: no split line, #7 not held, its plan unrecorded in the retried file.
+givenback() { # <how>
+  fx_in 'read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && echo "$c" > "$STUB/card" || exit 8; splitcheck "$c" 7'
+  local c; c=$(cat "$STUB/card" 2>/dev/null)
+  [ "$RC" = 1 ] && grep -qF "conveyor: card $c: #7 got a Depends on line for #6 after the pick; the card is given back" "$T/$CASE/run.out" \
+    || fail "splitcheck of card '$c' of #7, with Depends on: #6 added as its first slice was made ($1), did not give the card back (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(jq -c '.held // []' "$ST/control.json")" = '[]' ] && ! grep -qs '"step":"split"' "$ST/cards.jsonl" "$ST/retried.jsonl" \
+    || fail "splitcheck $c 7 ($1), with Depends on: #6 added during the filing, recorded the split or held #7: held $(jq -c .held "$ST/control.json"); cards $(cat "$ST/cards.jsonl")"
+  [ -n "$(jq -c --arg c "$c" 'select(.card == $c and .step == "start" and .plan != null)' "$ST/retried.jsonl" 2>/dev/null)" ] && [ -z "$(st "select(.card == \"$c\") | .step")" ] \
+    || fail "card $c of #7 ($1) was not given back with its plan unrecorded: cards $(st "select(.card == \"$c\") | .step" | tr '\n' ' '); retried $(cat "$ST/retried.jsonl" 2>&1)"
+}
+# The next pick, as the loop's: the open issues are #7 (with its `Depends on: #6`), #6 (held by the owner, so it is not
+# picked itself, and open, so #7 waits on it) and the slices the stub filed. Prints the issues of the picked lines.
+repick() {
+  jq -c '.held = ((.held // []) + [6] | unique)' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "#6 could not be held"
+  { cat "$STUB/issues.json"; jq -cs 'map(.authorAssociation = "OWNER")' "$STUB/filed" 2>/dev/null || echo '[]'
+    jq -cn '[{number: 6, title: "six", body: "x", milestone: null, createdAt: "2026-11-01", labels: [], authorAssociation: "OWNER"}]'; } | jq -cs 'add' > "$STUB/pick.json"
+  fx_in 'locked pick "" "" "$(cat "$STUB/pick.json")" > /dev/null; true'
+  st 'select(.step == "picked") | .issue' | tr '\n' ' '
+}
+# The split line #7's next card writes as it records the plan (here, the plan of card <card> itself, from its start
+# line in the retried file) with the slices <split json> names.
+recorded() { # <card> <split json>
+  jq -c --arg c "$1" --argjson s "$2" 'select(.card == $c and .step == "start" and .plan != null) | {card: $c, issue: 7, step: "split", time: "2026-11-01T00:00:09Z",
+    tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "", split: (.plan.split + $s)}' "$ST/retried.jsonl" >> "$ST/cards.jsonl"
+}
+
+# Bug caught (self-heals): #7 got `Depends on: #6` after its first slice was filed; splitcheck() read the dependency
+# only before the filing, recorded the split and held #7, so the first slice, which names no dependency of #7, could
+# build while #6 was open. The stub's issue create adds the line as the first slice is filed: the card is given back
+# after the filing, and the next pick (upnext.jq's splitwait) takes no slice while #6 is open. Once a card of #7 records
+# the plan, the pick takes the first slice: the hold was the unrecorded plan's.
+t_splitdepsfiling() {
+  slices on "$SPLIT2" "[$(big 7)]"
+  printf '%s\n' "$DEPS6" > "$STUB/create-cmd"
+  givenback issues
+  [ "$(jq -s length "$STUB/filed" 2>/dev/null)" = 2 ] || fail "the split of #7 did not file its two slices: $(cat "$STUB/filed" 2>&1)"
+  local p; p=$(repick)
+  [ -z "$p" ] || fail "the pick after card $(cat "$STUB/card") of #7 was given back took issue(s) $p, a slice of #7 while #6, #7's new dependency, is open: $(cat "$T/$CASE/run.out")"
+  recorded "$(cat "$STUB/card")" '{"filed": [100101, 100102]}'; p=$(repick)
+  [ "$p" = '100101 ' ] || fail "the pick after #7's plan was recorded did not take its first slice #100101: picked '$p' $(cat "$T/$CASE/run.out")"
+}
+
+# Bug caught (self-heals): the same with Split parts' Cards with no GitHub issue (rules.splitissues false): the parts are
+# cards, which testpick() (lib/testaction.sh) picks, and it read no unrecorded plan, so the first part card built while
+# #6 was open. tcadd() adds the line as the first part card is made; the next pick takes no part card until a card of #7
+# records the plan.
+t_splitdepscards() {
+  slices on "$SPLIT2" "[$(big 7)]"
+  jq -c '.rules.splitissues = false' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "the rule could not be set"
+  export SPLITDEPS6=$DEPS6
+  fx_in 'eval "$(declare -f tcadd | sed "1s/^tcadd /sdtcadd /")"; tcadd() { sdtcadd "$@" || return; eval "$SPLITDEPS6"; }
+    read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && echo "$c" > "$STUB/card" || exit 8; splitcheck "$c" 7'
+  unset SPLITDEPS6
+  local c ids p; c=$(cat "$STUB/card" 2>/dev/null); ids=$(jq -c '[.cards[]? | .id]' "$ST/testactions/cards.json" 2>/dev/null)
+  [ "$RC" = 1 ] && [ "$(jq length <<<"$ids")" = 2 ] && grep -qF "conveyor: card $c: #7 got a Depends on line for #6 after the pick; the card is given back" "$T/$CASE/run.out" \
+    || fail "splitcheck of card '$c' of #7 ($ids), with Depends on: #6 added as its first part card was made, did not make both and give the card back (exit $RC): $(cat "$T/$CASE/run.out")"
+  p=$(repick)
+  [ -z "$p" ] || fail "the pick after card $c of #7 was given back took issue(s) $p, a part card of #7 while #6, #7's new dependency, is open: $(cat "$T/$CASE/run.out")"
+  recorded "$c" "$(jq -c '{filed: [], cards: .}' <<<"$ids")"; p=$(repick)
+  [ "$p" = '0 ' ] || fail "the pick after #7's plan was recorded did not take its first part card: picked '$p' $(cat "$T/$CASE/run.out")"
+}
+
+# Bug caught (self-heals): a part (#8) landed with D2 not met keeps its issue open (Refs, the landed line's open), but
+# umbrellas() read any landed line as done and closed the parent #7; so too for a split whose filed slices were never
+# attached as parts. A later card of #8 that lands with every item met closes #7, so the fixture can close it.
+t_splitdepsunmet() {
+  setup '[]'
+  landed 8 | jq -c '.open = ["D2: second"]' >> "$ST/cards.jsonl"
+  fx_in "umbrellas '[{\"number\":7,\"parts\":[{\"number\":8,\"open\":true,\"ref\":\"#8\"}]}]'"
+  [ ! -e "$STUB/closed" ] || fail "umbrellas closed parent #7 while its part #8 landed with D2 not met (exit $RC): $(cat "$STUB/closed") $(cat "$T/$CASE/run.out")"
+  jq -cn '{card: "c1-7", issue: 7, step: "split", time: "2026-11-01T00:00:01Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "",
+    split: {verdict: "split", why: "two parts", filed: [8]}}' >> "$ST/cards.jsonl"
+  fx_in "umbrellas '[{\"number\":7}]'"
+  [ ! -e "$STUB/closed" ] || fail "umbrellas closed umbrella #7 while its slice #8 landed with D2 not met (exit $RC): $(cat "$STUB/closed") $(cat "$T/$CASE/run.out")"
+  landed 8 | jq -c '.card = "c2-8" | .time = "2026-11-02T00:00:00Z"' >> "$ST/cards.jsonl"
+  fx_in "umbrellas '[{\"number\":7}]'"
+  [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] || fail "umbrellas did not close #7 once a later card of #8 landed with every item met (exit $RC): $(cat "$T/$CASE/run.out")"
+}

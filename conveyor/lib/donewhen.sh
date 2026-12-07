@@ -126,6 +126,7 @@ trailerview() { # <worktree>
 . "${BASH_SOURCE[0]%/*}/dwwhy.sh" || return 1 # dwkeep() and dwwhy(), the block reason of a Done-when check that could not run (dwchecked()); checkedrest(), checkedgate()
 . "${BASH_SOURCE[0]%/*}/setgone.sh" || return 1 # setgone() and setnamed(), the pack settings docdrift() finds removed and the page lines naming one
 . "${BASH_SOURCE[0]%/*}/dwgone.sh" || return 1 # dwgone, withdrawnpart(): the items the rule Mutation checks off withdraws
+. "${BASH_SOURCE[0]%/*}/dwopen.sh" || return 1 # cardarch(), the archive's lines cardlines() reads
 DWITEMS="$DWINLINE$DWSECT$DWLINE"'def dwtexts: (.body // "") as $b
     | dwbullets($b) | if . == [] then $b | dwinline else . end;
   def mutitem: test("\\bmut(ants?|ations?)\\b"; "i")
@@ -370,7 +371,7 @@ dwdetail() { # <card>
 }
 # The record lines <card> can have (exdetail(), revdetail()): the archive's (archsince(), lib/records.sh: a finished card's lines move there), then the retried
 # and live ones. A card's lines go to the month of its last line, so an id that starts with its date (c<YYYYMMDD>T) reads no older month.
-cardlines() { local m=0000-00; [[ $1 =~ ^c([0-9]{4})([0-9]{2})[0-9]{2}T ]] && m=${BASH_REMATCH[1]}-${BASH_REMATCH[2]}; archsince retried "$m"; archsince cards "$m"; olds; recs; } # <card>
+cardlines() { cardarch "$1"; olds; recs; } # <card>: cardarch(), lib/dwopen.sh
 # A card's excerpts, which the snapshot leaves out: the lines each of its reviews' findings cites, as its review lines
 # keep them (excerpts(), lib/excerpts.sh), oldest review first, each with the time of the review line that kept it (the
 # time the Board's review step has, at), so a review shows its own lines and not a later one's at the same place:

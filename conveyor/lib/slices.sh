@@ -234,13 +234,13 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
       # stop (halt(), lib/run.sh) leaves the card to finish from here: its slices are being filed. Its start line holds
       # the plan (the split and whether its slices are cards) before the first slice is filed, for splitplan(), on disk
       # (RECSYNC, append(), lib/records.sh: a line that is not ends the card). Bug: a power cut after a slice was
-      # filed could lose the plan, and the next card filed that slice again. First, a `Depends on:` line the issue got after the pick gives the card back (depsback(), lib/pick.sh, as cardbuild() does): a slice names only the slices before it. Bug: with #6 added as the judge split the issue, the first slice built while #6 was open.
-      depsback "$1" "$2" "$CARDS/$1" || return 1; x=''; [ -n "$res" ] || x=$(jq -c --arg sf "$sf" '{plan: {split: ., cards: ($sf == "splitcards")}}' <<<"$split")
+      # filed could lose the plan, and the next card filed that slice again. First, a `Depends on:` line the issue got after the pick gives the card back (depsback(), lib/pick.sh, as cardbuild() does): a slice names only the slices before it. Bug: with #6 added as the judge split the issue, the first slice built while #6 was open. Again once they are filed, before the split line: a card given back leaves its plan unrecorded, which holds its slices until the issue's next card (jq/upnext.jq). Bug: #6 added as the first slice was filed let it build. The judge's usage (w) goes on a judge line then. Bug: it was on no line.
+      w=''; [ -z "$use" ] || w=$(jq -c --arg m "$model" '{of: "split"} + del(.model) + (if $m != "" then {model: $m} else {} end)' <<<"$use") || w=''; depsback "$1" "$2" "$CARDS/$1" "$w" || return 1; x=''; [ -n "$res" ] || x=$(jq -c --arg sf "$sf" '{plan: {split: ., cards: ($sf == "splitcards")}}' <<<"$split")
       RECSYNC=1 began "$1" "$2" file "$x" || { made='' nums='the plan of the split could not be recorded'; }
       if [ -z "$made" ]; then :
       elif nums=$($sf "$by" "$issue" "$(jq -c .slices <<<"$split")" 1 "$made"); then split=$(jq -c --argjson f "$nums" '. + $f' <<<"$split") nums=''
       elif [ $? = 2 ]; then splitstop "$1" "$2" "the slices of the split could not be filed whole: $nums"; return 1; fi # some may stay in the queue
-      [ -z "$nums" ] || split=$(jq -c --arg r "$nums" '.why += "; the slices could not be filed, so the issue is built whole: \($r)"' <<<"$split")
+      [ -z "$nums" ] || split=$(jq -c --arg r "$nums" '.why += "; the slices could not be filed, so the issue is built whole: \($r)"' <<<"$split"); ! jq -e '.filed' <<<"$split" >/dev/null || depsback "$1" "$2" "$CARDS/$1" "$w" || return 1
     fi
   fi
   # The split line ends the plan: with slices filed, on disk (RECSYNC) before the hold; revive() holds the umbrella of a card stopped between the two. Bugs: held first, a stop between left it held with its plan unrecorded, which no card took up; held after a line a power cut could lose, or not held by revive(), it was built whole beside its slices. A judge asked (splitcall()) puts its call's usage on the line, which the Board prices as the step split. Bug: its tokens were on no line, priced at $0.
@@ -727,11 +727,10 @@ growstop() { # <card> <issue> <worktree> <grown json> <why>
 }
 # At a turn of the loop, outside the lock: each open issue of the list that is a parent (it has GitHub sub-issues,
 # parts: openissues()) whose parts are each closed, or landed (its newest card has a landed or pushed line: landed()
-# in DEPS, so a part built again after a landing waits for its new card), is closed, with a comment that names them
-# and says which landed, and released from held, once the slice cards of its split line (below), if it has one, have each ended too (one plainly shut is named in the comment and read again, as for a split; one landed off main is named on stderr). Push on or off alike: with push off (rules.push), a landed part stays
+# in DEPS, so a part built again after a landing waits for its new card; not one landed with items not met, $dwo), is closed, with a comment that names them and says which landed, and released from held, once the slice cards of its split line (below), if it has one, have each ended too (one plainly shut is named in the comment and read again, as for a split; one landed off main is named on stderr). Push on or off alike: with push off (rules.push), a landed part stays
 # open until the owner's push, and a split's slices are its parts, so its umbrella waited for that push.
 # So is each open issue of the list with no parts (its slices were never attached as its sub-issues) that is the
-# umbrella of a split (a split line with filed slices) whose slices each have a landed line, or a closed line (main
+# umbrella of a split (a split line with filed slices) whose slices each have a landed line with no item not met, or a closed line (main
 # already does it: ALREADY-DONE) that is not a shut one (SHUT: the owner closed it by hand; OWNSHUT: the owner shut the card).
 # The slices that are cards with no GitHub issue (the split line's cards) count the same, by their card's records (TADONE):
 # the slice's own card id (its entry can be gone: tcput(), lib/testaction.sh, trims done entries; the status reader,
@@ -769,7 +768,8 @@ umbrellas() { # <open issues, a json list>
     | ([.[] | select('"$TADONE"') | .card] | unique) as $lc0
     | map(select((.step | IN("landed", "pushed")) and (.card | IN($offc[])) | not))
     | landed(.) as $done
-    | ([.[] | select(.step == "landed" or (.step == "closed" and (.reason | IN($shut, $own, $eng) | not))) | .issue] | unique) as $landed
+    | ([.[] | select(.step == "landed" or (.step == "closed" and (.reason | IN($shut, $own, $eng) | not)))] | group_by(.issue) | map(last | select(.step == "landed" and ((.open | arrays) // []) != []) | .issue)) as $dwo # $dwo: each issue whose last landed (or not shut closed) line names Done-when items not met (open, lib/dwopen.sh: it landed with Refs and stays open), no done part nor slice. Bug: its parent closed.
+    | ([.[] | select(.step == "landed" or (.step == "closed" and (.reason | IN($shut, $own, $eng) | not))) | .issue] | unique - $dwo) as $landed
     | ([.[] | select('"$TADONE"') | .card] | unique) as $lc | ([.[] | select(plainshut($shut; $own)) | .card] | unique) as $psh | [.[] | select(.step == "grown" and (.grown.cards | type) == "array") | {card, cards: .grown.cards}] as $grown | ([.[] | select(.step == "picked" and (.entry | type) == "string" and (.card | type) == "string") | {e: .entry, c: .card}] | group_by(.e) | map({key: .[0].e, value: map(.c)}) | from_entries) as $pk # the cards picked for each entry: a retried part that landed, its entry trimmed by an older engine
     | [[.[] | select(.step == "split" and (.split.cards | type) == "array" and .split.cards != [] and (.issue | IN($open[].number)))] # $sc: each open issue whose last split line has slice cards, {n: the issue, l: its line, null while a slice is open}. Read for an issue with parts too (#2620): one split into slices and then given parts (`ask parts`) closed once its parts landed, a slice still open.
       | group_by(.issue)[] | last | {n: .issue, l: (splitgrown(.split.cards; $grown; . as $d | ., ($tac[0][]? | select(.id == $d) | .card, (.was // [])[] | strings), ($pk[$d] // [])[]) as $all
@@ -777,7 +777,7 @@ umbrellas() { # <open issues, a json list>
       | .split.cards as $lst | [$ids[] | select(any(.ids[]; IN($lc[])) | not)] as $not | [$not[] | select((.d | IN($lst[])) and (.cur | IN($psh[])))] as $cut | ($not - $cut) as $not # $cut: a slice the split line lists whose current card (.cur: the card of its entry, which land-branch can make a new one) was plainly shut (PLAINSHUT): not waited for
       | if $not == [] then "split\t\(.issue)\t\($all | join(", "))\(if $cut == [] then "" else "\t\($cut | map(.d) | join(", "))\t\($cut | map(.cur) | join(" "))" end)"
         elif all($not[]; any(.ids[]; IN($lc0[]))) then "unlanded\t\(.issue)\t\($not | map(.d) | join(", "))" else null end)}] as $sc
-    | ($open[] | select((.parts // []) != [] and all(.parts[]; (.open | not) or (.number | IN($done[]))) and (.number | IN($sc[] | select(.l // "" | startswith("split\t") | not) | .n) | not)) # not while a slice is open or landed off main
+    | ($open[] | select((.parts // []) != [] and all(.parts[]; (.open | not) or (.number | IN($done[]) and (IN($dwo[]) | not))) and (.number | IN($sc[] | select(.l // "" | startswith("split\t") | not) | .n) | not)) # not while a slice is open or landed off main
       | [.parts[] | select(.open and (.number | IN($done[]))) | .ref] as $l | .number as $pn | ([$sc[] | select(.n == $pn) | .l | strings | split("\t")] | first // []) as $sl # $sl: its split line, whose plainly shut slices ($sl[3], their cards $sl[4]) the close comment names and umbrellagate reads again
       | "parts\t\(.number)\t\(.parts | map(.ref) | join(", "))\(if $l == [] then "" else "; landed, not closed yet: \($l | join(", "))" end)\(if ($sl | length) > 4 then "\t\($sl[3])\t\($sl[4])" else "" end)"),
       ([.[] | select(.step == "split" and (.split.filed | type) == "array" and .split.filed != [] and (.issue | IN($open[] | select((.parts // []) == []) | .number)))]

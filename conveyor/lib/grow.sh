@@ -62,6 +62,15 @@ ownunfenced() {
 GROWSLICE='def sliceby($n): first(.[] | capture("^\\s*Follow-up of #\($n): slice [0-9]+ of [0-9]+\\. Conveyor card (?<c>[^ ]+) ")?.c) // null;
   def slicefiles: index("## The files of that change this slice builds again") as $i | if $i == null then null else .[$i + 1:] | map(select(. != ""))
     | (first(range(length) as $j | select(.[$j] | startswith("- ") | not) | $j) // length) as $e | .[:$e] | map(.[2:] | sub("^\\s+"; "") | ltrimstr("`") | rtrimstr("`")) end;'
+# A jq def on a list of card lines (the live and the retried records): unrecorded, {<card>: true} for each card whose
+# plan of a split (on the start line of its filing, splitcheck(), lib/slices.sh) no split line records, neither its own
+# nor that of a card that finished it (split.resumed), as splitplan() reads them. The slices such a card filed or made
+# wait until the parent's next card records the plan or ends it: splitwait (jq/upnext.jq) for issues, testpick()
+# (lib/testaction.sh) for cards with no GitHub issue. Bug: a card given back after it made its slices (depsback(),
+# lib/pick.sh) left its slice cards free to build while the parent waited on an open dependency.
+# shellcheck disable=SC2034 # used in lib/pick.sh (upread()) and lib/testaction.sh (testpick())
+SPLITUNREC='def unrecorded: ([.[] | select(.step == "split") | .card, (.split.resumed? // empty) | strings] | map({key: ., value: true}) | from_entries) as $recorded
+  | reduce (.[] | select(.step == "start" and .plan != null and (.card | type == "string")) | .card | select($recorded[.] | not)) as $c ({}; .[$c] = true);'
 # A jq def, given BODYLINES, OPENEDBY (lib/paths.sh) and GROWSLICE: growto($al; $iss; $ow) is, for each handed item
 # with no to (a start line an engine wrote before growresume() recorded to), the open slices of $iss (the open issues,
 # with body and authorAssociation) that were filed in its place, each {p: the issue, n: the slice, f: the item's
