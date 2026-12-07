@@ -13,6 +13,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/doctor.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/setup.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/fakebrew.sh"
 
 # A pin that is not a full commit id can climb out of the versions folder: doctor never offers a folder it names for
 # removal, here one that exists outside it. Its doctor run is also of bug #17: on Debian or Ubuntu with no python3-venv,
@@ -93,6 +94,18 @@ t_doctornojq() {
     || fail "doctor with no jq but git checked the pack: $out"
   ! grep -qi 'serena\|lean settings\|auto-update\|Conveyor loop' <<<"$out" \
     || fail "doctor with no jq ran a check read with jq (Serena, lean settings, auto-update or loops): $(grep -i 'serena\|lean settings\|auto-update\|Conveyor loop' <<<"$out")"
+}
+# Bug caught: on macOS, conveyor.sh's p_path() takes Homebrew's prefix from the first gtimeout on the PATH that
+# without() gave: the case folder, with no gnubin folders, so p_tools() failed (or Homebrew's bin, with jq, came back),
+# and doctornojq and doctortools never saw a doctor run with no jq. A fake Homebrew (gtimeout, jq, the gnubin folders)
+# and a uname that says Darwin stand in for a Mac; p_path() and p_tools() run as conveyor.sh runs them.
+t_doctorwithoutbrew() {
+  local b=$T/$CASE/brew t out
+  fakebrew "$b" && printf '#!/bin/sh\necho Darwin\n' > "$b/bin/uname" && printf '#!/bin/sh\nexit 0\n' > "$b/bin/jq" \
+    && chmod +x "$b/bin/uname" "$b/bin/jq" || fail "the fake Homebrew, its uname or its jq was not made"
+  t=$(PATH=$b/bin:$PATH without jq) || fail "without jq gave no PATH"
+  out=$(PATH=$t bash -c '. "$1" && p_path && p_tools && echo "jq: $(type -P jq)"' _ "$SRC/lib/portable.sh" 2>&1)
+  [ "$out" = 'jq: ' ] || fail "PATH=\$(without jq) with a Homebrew gtimeout on PATH, after p_path and p_tools, had a jq or failed: $out"
 }
 # Bug caught (#110): a Mac ran Apple's jq 1.7.1, first on PATH, which rejects the engine's code, and doctor said only
 # "ok: jq". It names jq below its minimum, with the version found and where. The stub answers --version as Apple's
