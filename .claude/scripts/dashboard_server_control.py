@@ -176,8 +176,8 @@ def control_ok(body):
     if a == 'dismiss':  # declined findings, by their lines' ids ("Dismiss", "Dismiss all shown"); as many as fit the body
         return 1 <= n <= 400 and all(DECLINED_ID.fullmatch(x) for x in v)
     if a == 'heals':  # the Self-heals list's "File a batch card" (batch), the Docs list's "File a docs sweep card" (docs): an area's label, or - for the entries with none
-        if n >= 2 and v[0] in ('harm', 'drop', 'fixed', 'keep'):  # the Self-heals page's "Move up to harm" (one card each: at most HEALS_HARM_MAX), "Drop now", and the Last check's "Drop as fixed" and "Keep (clear the mark)": entry ids
-            return n - 1 <= (globals()['HEALS_HARM_MAX'] if v[0] == 'harm' else 400) and all(globals()['HEALS_ID'].fullmatch(x) for x in v[1:])  # the base part's
+        if n >= 2 and v[0] in ('harm', 'drop', 'fixed', 'keep'):  # the Self-heals page's "Move up to harm" (one card each: at most HEALS_HARM_MAX), "Drop now", and the Last check's "Drop as fixed" and "Keep (clear the mark)": entry ids; Moved up to harm's "Queue again": harm --again and one dropped entry's id
+            return (n == 3 and globals()['HEALS_ID'].fullmatch(v[2]) is not None) if v[:2] == ['harm', '--again'] else n - 1 <= (globals()['HEALS_HARM_MAX'] if v[0] == 'harm' else 400) and all(globals()['HEALS_ID'].fullmatch(x) for x in v[1:])  # the base part's
         if not (n >= 2 and v[0] in ('batch', 'docs') and (v[1] == '-' or globals()['LABEL'].fullmatch(v[1]) is not None)):  # the base part's
             return False
         # The batch sheet's: --held or --queue, --prio P2|P3, --title <text>, in that order, then the entries it keeps (of its list).
@@ -590,7 +590,7 @@ def control_script(action, args, main, today, record=None, user=None):
     cards of at most 10 entries each, grouped by file, with an area's entries of the self-heals list as their scope (conveyor.sh heals batch), and heals docs one docs
     sweep card with an area's entries of the docs list (conveyor.sh heals docs); heals harm files each entry of the
     self-heals list named as its own follow-up and takes it off the list, heals drop takes them off (conveyor.sh heals
-    harm, heals drop), heals fixed takes entries a check marked fixed-unchanged off as fixed and heals keep keeps them open (conveyor.sh heals fixed, heals check keep); heals-check starts a check of the self-heals list against main and heals-check-stop stops it (conveyor.sh heals check, heals check stop); heals-fix starts a fix of the open comment and doc cleanups and heals-fix-stop stops it (conveyor.sh heals fix, heals fix stop).record is the checkout of the record the action
+    harm, heals drop), heals harm --again gives back a dropped harm entry's blocked card or files its card with no record again (conveyor.sh heals harm --again), heals fixed takes entries a check marked fixed-unchanged off as fixed and heals keep keeps them open (conveyor.sh heals fixed, heals check keep); heals-check starts a check of the self-heals list against main and heals-check-stop stops it (conveyor.sh heals check, heals check stop); heals-fix starts a fix of the open comment and doc cleanups and heals-fix-stop stops it (conveyor.sh heals fix, heals fix stop).record is the checkout of the record the action
     is for: every action runs on its Conveyor record (and approve, decline and unlabel in its GitHub repository), never
     main's unless it is main's.
     The script itself is always main's, as dashboard.sh runs it for every record. Every GitHub write goes through its

@@ -4,7 +4,7 @@
 # is built at once, as a follow-up; a self-heals, cleanup or already guarded one goes to the self-heals list, and a docs drift one to the docs
 # list (healsadd(), lib/followups.sh). Each list is fixed one area at a time: healsbatch() files cards with an area's entries as their scope
 # (the self-heals list's at most HEALSBATCHMAX a card; the docs list's in one card).
-. "${BASH_SOURCE[0]%/*}/healspos.sh" || return 1 # healsmap(), HEALSPOSJQ: where an entry points (healsgroups())
+. "${BASH_SOURCE[0]%/*}/healspos.sh" && . "${BASH_SOURCE[0]%/*}/healsharmagain.sh" || return 1 # healsmap(), HEALSPOSJQ: where an entry points (healsgroups()); healsharmone(): healsharm()'s card of one entry; healsharmagain(): `heals harm --again`
 . "${BASH_SOURCE[0]%/*}/healsharmbatch.sh" && . "${BASH_SOURCE[0]%/*}/healsrejudge.sh" || return 1 # healsharmbatch(): the loop's harm batch cards; healsrejudge(): the one-time fill of heal; healsfixed(): the close of entries main fixes; healsbatchgone(): the close of an ended batch card's entries
 # shellcheck disable=SC2034 # jq: healof, an entry's way of healing (the Board's kind of a self-heals entry, read by healssnap(), lib/snapshot.sh): its heal when that is one of the five ways, else the first way whose words its why (a string) holds, else null.
 HEALOFJQ='def healof: if .heal | IN("wait", "again", "text", "extra", "docs") then .heal else ((.why | strings) // "") as $w | first(["wait", "\\b(waits?|waited|waiting|longer|later|delay(?:ed|s)?|slow(?:er)?|time ?outs?|time limit)\\b"],
@@ -303,38 +303,8 @@ healsharm() { # <id>...
     pm=''; [ "$noissue" = 1 ] || pm=$(privmode)
     pipe=''; packget pipelineFiles pipe || { echo "conveyor: the pack's pipeline files could not be read; nothing filed" >&2; exit 1; }
     for id; do
-      e=$(jq -cn --arg id "$id" 'first(inputs | select(type == "object" and .id == $id))' "$SELFHEALS") && f=$(jq -r .finding <<<"$e") && f=${harmcap:-$f} && g=$f \
-        || { echo "conveyor: entry $id could not be read; it is not filed" >&2; exit 1; }
-      [ "$pm" != public ] || g=$(privmask "$f") || { echo "conveyor: the privacy check could not be made; entry $id is not filed" >&2; exit 1; }
-      mark=$(grep -oE '\[P[0-3]\]' <<<"$f" | head -n 1 | tr -d '[]P'); where=$(grep -oE '[^[:space:]]+:[0-9]+' <<<"$g" | head -n 1)
-      mark=$(jq -r --argjson i "${mark:-1}" 'if $i == 3 and length < 4 then "" else .[[$i, length - 1] | min] end' <<<"$PRIOS")
-      t=$TYPE; [ "$(jq -r .effect <<<"$e")" != cleanup ] || t=''
-      n=$(jq -r .issue <<<"$e")
-      if [ "$n" != 0 ]; then
-        par=$(timeout 20 gh issue view "$n" --json labels 2>/dev/null) || { echo "conveyor: the labels of #$n, the issue of entry $id, could not be read; it is not filed" >&2; exit 1; }
-      else # a card with no GitHub issue: a main-red fix card (healsred()), else one of the record, under the id it has now or had before it was given back (was)
-        c=$(jq -r .card <<<"$e")
-        par=$(healsred "$c") || par=$(jq -c --arg c "$c" 'first(.cards[]? | select(.card == $c or any(.was[]?; . == $c))) | {labels: [.labels[]? | {name: .}]}' "$TACARDS" 2>/dev/null) || par=''
-      fi
-      pa=$(jq -r --arg p "$AREA" 'first(.labels[]?.name | select(startswith($p)))' <<<"$par") || pa=''
-      a=$(filearea "$pa" "$f") || a=$pa
-      [ -n "$a" ] || a=$(jq -r '.area // empty' <<<"$e")
-      cost=$(onpipeline "$f" <<<"$pipe") || { echo "conveyor: whether entry $id names a pipeline file could not be told; it is not filed" >&2; exit 1; }
-      body=$(jq -r --arg w "${where:-the finding names no file:line}" --arg cap "${harmcap:-}" 'if $cap == "" then "Conveyor'"'"'s self-heals list held the finding below. The owner moved it up to harm on the Board: it shows up in real logs or records, so it is fixed in a card of its own.\n\nFinding: \(.finding)\nWhere: \($w)\nKind: harm (moved up from the self-heals list, where the judge had sorted it as \(.effect // "self-heals"): \(.why))\nFrom: card \(.card), issue #\(.issue) (list entry \(.id))"
-        else "The review of a card at the follow-up depth cap found the P0 or P1 harm finding below. That card files no deeper follow-up, so the finding is fixed in a card of its own.\n\nFinding: \($cap)\nWhere: \($w)\nKind: harm (\(.why))\nFrom: card \(.card), issue #\(.issue)" end' <<<"$e") \
-        || { echo "conveyor: entry $id could not be read; it is not filed" >&2; exit 1; }
-      [ "$pm" != public ] || body=$(privmask "$body") || { echo "conveyor: the privacy check could not be made; entry $id is not filed" >&2; exit 1; }
-      [ -z "$cost" ] || body+=$'\nCost to every card: not assessed'
-      # Its Done-when item (gh_write files no issue without one): a cleanup entry (no type label, above) has no fault to test.
-      if [ -n "$t" ]; then body+=$'\n\n## Done when\n- The fault this self-heal mended cannot come back, and a test shows it.'
-      else body+=$'\n\n## Done when\n- The finding no longer holds, and the code does what it did before.'; fi
-      if [ "$noissue" = 1 ]; then
-        num=$(tcput "" "$(futitle "$g")" "$body" "${cost:+held}" "Self-heals moved up to harm" "$(jq -cn '$ARGS.positional' --args "$FOLLOWUP" ${t:+"$t"} ${mark:+"$mark"} ${a:+"$a"})") || exit 1
-      else
-        out=$(gh_write issue create --title "$(futitle "$g")" --label "$FOLLOWUP" ${t:+--label "$t"} ${mark:+--label "$mark"} ${a:+--label "$a"} ${cost:+--label "$BUILT"} --body "$body" 2>&1) \
-          && num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && num=${num##*/} && [ -n "$num" ] || { echo "conveyor: entry $id was not filed: ${out:0:400}" >&2; exit 1; }
-        [ -z "$cost" ] || hold+=("$num")
-      fi
+      e=$(jq -cn --arg id "$id" 'first(inputs | select(type == "object" and .id == $id))' "$SELFHEALS") || { echo "conveyor: entry $id could not be read; it is not filed" >&2; exit 1; }
+      healsharmone "$pipe" # files it (lib/healsharmagain.sh): num
       if [ -n "${harmcap:-}" ]; then # no new dropped record: the Board would count it under Moved up to harm and list it in Dropped entries
         # One that healsagain() took back from the dropped record (expired) goes back there with its mark as it was, so an
         # earlier move up to harm stays counted. The dropped line is written first, as healsgone() writes it.

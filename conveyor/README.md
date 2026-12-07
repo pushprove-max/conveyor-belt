@@ -560,6 +560,9 @@ it lands gives its entries back, and `retry` of it takes them again, or is refus
 `conveyor.sh heals harm <id>...` (the Board's "Move up to harm") files each entry as its own follow-up at once, and
 `conveyor.sh heals drop <id>...` (the Board's "Drop now") takes entries off the list. Either way the entry goes to
 the record of dropped entries with why it left, and each entry counts its sightings.
+`conveyor.sh heals harm --again <id>` gives back the blocked card of an entry moved up to harm, as `retry` does, or
+files a new card when its card has no record, and the dropped entry names it; a card in flight, queued, landed or
+closed files nothing (exit 2).
 `conveyor.sh heals check` (the Board's "Check which are fixed") checks the open entries against main with Haiku and
 Sonnet calls. A call that fails is tried one more time, 20 seconds later, but not when its output says a usage limit
 or a refused login. When a call fails for good, the check fails and its reason quotes the call's own words, with

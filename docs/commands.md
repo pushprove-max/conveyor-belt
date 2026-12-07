@@ -673,6 +673,12 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   card gets the area of the file that the finding names, else the map's `other` area, else the entry's own area
   ([The pack](configuration.md#the-pack)).
   When GitHub does not give the labels of the entry's issue, the command stops and that entry stays on the list.
+- `heals harm --again <id>` queues the card of one entry that you moved up to harm, when that card did not land.
+  The id is the dropped entry's. When its card is blocked, the command gives it back, as `retry <card>` does. When
+  its card has no record any more, the command files a new card from the entry's finding, as `heals harm` does,
+  and the dropped entry then names the new card. When the card is in flight, queued, landed or closed, the command
+  files nothing, says why and exits 2, so a second run right after the first files no second card. A card whose
+  issue is closed on GitHub counts as closed, even when the card blocked before the issue was closed.
 - `heals drop <id>...` takes entries off the self-heals list now. Each is kept with the dropped entries, and comes
   back when a review finds it again.
 - `heals sort` sorts the queued follow-up cards and the open finding issues: `harm` stays, `docs drift` goes to the
