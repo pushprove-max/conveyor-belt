@@ -216,8 +216,10 @@ t_cxreviewsandbox() {
 # session runs unguarded; or it is not given its config file, or that file names the 1.x plugin file, which 2.x drops
 # (it loads a configured plugin only as a folder): t_opencodeguardv2 (opencode.test.sh) loads the folder named here.
 # The version line is the one OpenCode 2.x prints (`opencode v2.4.1`).
+# The builder seat opencode:p/m with no effort, as `control model opencode p/m` sets it: the seed's medium would be its variant.
+ocnoeffort() { seatset model opencode:p/m && jq -c '.model.effort = null' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"; }
 t_contractusageopencodev2() {
-  csession 'echo ok > "$STUB/opencode-answer"; echo opencode v2.4.1 > "$STUB/opencode-version"; tune ".models.allowed.opencode = [\"opencode:p/m\"]"; seatset model opencode:p/m' \
+  csession 'echo ok > "$STUB/opencode-answer"; echo opencode v2.4.1 > "$STUB/opencode-version"; tune ".models.allowed.opencode = [\"opencode:p/m\"]"; ocnoeffort' \
     || fail "the session failed on OpenCode v2.4.1: $(cat "$T/$CASE/out")"
   w=$T/$CASE/cards/c7
   [ "$(jq -c '{input, write, read, output}' "$T/$CASE/out" 2>&1)" = '{"input":100,"write":50,"read":1000,"output":20}' ] \
@@ -230,7 +232,7 @@ t_contractusageopencodev2() {
 # (OCSESSID, claudelast()), with `opencode run --session <id>` (builder()), and the card keeps that id for tidy()
 # (<worktree>.ocids); a reader or a builder out of step with the stub leaves every OpenCode fix cold.
 t_contractresumeopencode() {
-  csession 'echo ok > "$STUB/opencode-answer"; tune ".models.allowed.opencode = [\"opencode:p/m\"]"; seatset model opencode:p/m' \
+  csession 'echo ok > "$STUB/opencode-answer"; tune ".models.allowed.opencode = [\"opencode:p/m\"]"; ocnoeffort' \
     'session1 "$w" "the fix brief" fix fix > /dev/null && cat "$w.ocids"' || fail "the build or the fix failed: $(cat "$T/$CASE/out")"
   [ "$(sed -n 2p "$STUB/sessions")" = 'run --standalone --archived --session s1 --model p/m --format json --auto' ] && [ "$(tail -n 1 "$T/$CASE/out")" = s1 ] \
     || fail "the OpenCode fix did not resume the stub's session s1, or the card did not keep its id: $(cat "$STUB/sessions") / $(cat "$T/$CASE/out")"

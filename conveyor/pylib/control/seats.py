@@ -83,8 +83,6 @@ def cardok(a, efforts, s, m, f):
         return f"{m} is not one of the models the pack's models.allowed{codex} lets the {s} run: {listed}"
     if f == "":
         return ""
-    if s == "builder" and g == "opencode":
-        return "an OpenCode builder takes no effort: name the model alone"
     takes = efforts.get(g)
     if takes is None:
         raise Refused(f"conveyor: the efforts (efforts=) name none for {g}; nothing changed")
@@ -134,7 +132,7 @@ def judgeway(c, args, o):
 
 def seat(c, a, args, o):
     """model, reviewer, judge or tests <cli> <model> [effort], or default: the seat on that CLI, model and effort (one
-    the CLI takes; an OpenCode builder none), the CLI installed on this host (o's clis); default clears it."""
+    the CLI takes; an OpenCode one's as its model's variant), the CLI installed on this host (o's clis); default clears it."""
     if a == "judge" and args and judgeway(c, args, o):
         return
     if not 1 <= len(args) <= 3 or (args[0] == "default" and len(args) != 1):
@@ -150,7 +148,7 @@ def seat(c, a, args, o):
         name = "antigravity (agy)" if g == "antigravity" else g
         raise Refused(f"conveyor: {name} is not installed on this host (not on PATH); nothing changed", 2)
     # The model's own efforts (modeleffs(): an Antigravity model's are those the host's report lists it with).
-    takes = [] if a == "model" and g == "opencode" else (modeleffs(args[1], g, efforts, clis) if g in efforts else None) or []
+    takes = (modeleffs(args[1], g, efforts, clis) if g in efforts else None) or []
     if len(args) == 3 and args[2] not in takes:
         said = ", ".join(takes) if takes else "none: name the model alone"
         who = g if takes in ([], efforts.get(g)) else args[1]
@@ -224,12 +222,9 @@ def seatnow(a, s, c):
         o = {}
     m = alt(dot(o, "model"), first(flat(ok)))
     x = ocmark({"model": m, "effort": alt(dot(o, "effort"), "medium"), "agent": alt(dot(o, "cli"), of(ok, m))})
-    if x["agent"] == "antigravity":
+    if x["agent"] == "antigravity" or (s == "builder" and x["agent"] == "opencode"):
         x["effort"] = alt(dot(o, "effort"), "")
-    none = s == "builder" and x["agent"] == "opencode"
-    if none:
-        x["effort"] = None
-    return x if isinstance(x["model"], str) and (none or isinstance(x["effort"], str)) and x["agent"] is not None else None
+    return x if isinstance(x["model"], str) and isinstance(x["effort"], str) and x["agent"] is not None else None
 
 
 def judgenow(a, c, r):
@@ -268,11 +263,14 @@ def percard(a, c, n):
 
 def cardfit(x, c, n, e, k):
     """PERCARD's cardfit(c; n; e; k) of the seat x: medium (an Antigravity one "") for a card's seat k that took the
-    project's effort and whose CLI does not take it."""
+    project's effort and whose CLI does not take it. A card's OpenCode builder takes none of the project's ("": no
+    variant): OpenCode's variants differ by model, so another model's effort may be one it refuses (issue 3066)."""
     o = dot(cardset(c, n), k)
     if x is None or dot(o, "model") is None or dot(o, "effort") is not None or x["effort"] is None \
-            or (x["agent"] == "antigravity" and x["effort"] == ""):
+            or (x["agent"] in ("antigravity", "opencode") and x["effort"] == ""):
         return x
+    if k == "builder" and x["agent"] == "opencode":
+        return {**x, "effort": ""}
     if index(alt(dot(e, alt(x["agent"], "")), []), x["effort"]) is None:
         return {**x, "effort": "" if x["agent"] == "antigravity" else "medium"}
     return x
@@ -365,7 +363,7 @@ def offer(s, e, h):
         return {}
     if not isinstance(h, dict):
         raise Fails("the host's report is not an object")
-    return {k: {"models": v, "efforts": [] if s == "builder" and k == "opencode" else dot(e, k)} for k, v in h.items()}
+    return {k: {"models": v, "efforts": dot(e, k)} for k, v in h.items()}
 
 
 def agylisted(h):
@@ -409,7 +407,7 @@ def one(a, c, e, h, s, now):
     return {"model": alt(dot(now, "model"), None), "effort": alt(dot(now, "effort"), None),
             "modelFrom": "control" if put else "seed", "effortFrom": "control" if put and dot(o, "effort") is not None else "seed",
             "choices": flat(ok), "allowed": bycli(ok),
-            "efforts": [] if s == "builder" and g == "opencode" else dot(e, alt(g, {"builder": "claude", "reviewer": "codex"}[s])),
+            "efforts": dot(e, alt(g, {"builder": "claude", "reviewer": "codex"}[s])),
             "agent": alt(g, None), "modelEfforts": byagy(ok, e, h), "clis": offer(s, e, h), "missing": missing(now, h)}
 
 

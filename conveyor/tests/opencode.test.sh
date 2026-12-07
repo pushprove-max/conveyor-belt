@@ -50,14 +50,19 @@ EOF
   [ "$(st 'select(.step == "build") | .cli')" = opencode ] || fail "the OpenCode build line's cli is not opencode: $(st 'select(.step == "build")')"
   [ ! -e "$STUB/sessions" ] || fail "Claude Code ran for an OpenCode model: $(cat "$STUB/sessions")"
   [ "$(st 'select(.step == "landed") | .issue')" = 7 ] || fail "the card did not land: $(st '"\(.step) \(.reason)"')"
-  # The Rules panel names no effort for the OpenCode builder (it is given none), not the seed's medium. One snapshot
-  # serves this check and the price check below: each fresh one is made from the whole card records.
+  # The Rules panel names Default effort ("") for an OpenCode builder set with none, not the seed's medium, and offers
+  # it OpenCode's six efforts (its model variants), as an OpenCode reviewer. Bug: the builder seat was offered none.
+  # One snapshot serves this check and the price check below: each fresh one is made from the whole card records.
   snap=$(loop snapshot --fresh)
-  [ "$(jq -c '.modelSettings.builder | [.model, .effort, .agent, .efforts]' <<<"$snap")" = '["opencode:prov/mod-1",null,"opencode",[]]' ] \
-    || fail "the Board's builder settings name an effort OpenCode is not given: $(jq -c .modelSettings.builder <<<"$snap")"
-  # The OpenCode builder takes no effort, though an OpenCode reviewer takes one (its model variant, <provider>/<model>#<variant>).
-  out=$(loop control model opencode prov/mod-1 high 2>&1); [ $? = 2 ] && grep -qF 'opencode takes no effort high (it takes none: name the model alone)' <<<"$out" \
-    || fail "the OpenCode builder was given an effort: $out"
+  [ "$(jq -c '.modelSettings.builder | [.model, .effort, .agent, .efforts, .clis.opencode.efforts]' <<<"$snap")" \
+    = '["opencode:prov/mod-1","","opencode",["minimal","low","medium","high","xhigh","max"],["minimal","low","medium","high","xhigh","max"]]' ] \
+    || fail "the Board's builder settings do not offer the OpenCode builder its six efforts at Default effort: $(jq -c .modelSettings.builder <<<"$snap")"
+  # Bug: `control model` refused the OpenCode builder the efforts the Board offers it, so the Board could not save one;
+  # or it took a name that is none of OpenCode's efforts.
+  out=$(loop control model opencode prov/mod-1 turbo 2>&1); [ $? = 2 ] && grep -qF 'opencode takes no effort turbo (it takes minimal, low, medium, high, xhigh, max)' <<<"$out" \
+    || fail "the OpenCode builder took an effort OpenCode has not: $out"
+  out=$(loop control model opencode prov/mod-1 high 2>&1) && [ "$(jq -c .model "$ST/control.json")" = '{"cli":"opencode","model":"prov/mod-1","effort":"high"}' ] \
+    || fail "the OpenCode builder's effort high, offered on the Board, was not saved: $out / $(jq -c .model "$ST/control.json")"
   # The Board prices the step at the dollars OpenCode reported.
   [ "$(jq -c --arg c "$c" '.metrics.cards[] | select(.card == $c) | [.metrics.timeline[] | select(.step == "build") | .usd]' <<<"$snap")" = '[0.025]' ] \
     || fail "the build is not priced at OpenCode's cost: $(jq -c --arg c "$c" '.metrics.cards[] | select(.card == $c) | .metrics.timeline' <<<"$snap")"
@@ -415,6 +420,58 @@ t_ocwarmfix() {
   # <worktree>.out.
   [ "$(cat "$STUB/oc-deleted")" = "$(printf '%s\n' 'session delete ses_1' 'session delete ses_9' 'session delete ses_7')" ] && ! grep -q 'ocids left' "$T/$CASE/run.out" \
     || fail "tidy() given <worktree>.ocids $(paste -sd '|' "$STUB/ocids") and an output naming ses_7 did not delete ses_1, ses_9 and ses_7 alone and remove the file: $(cat "$STUB/oc-deleted" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
+# Issue 3066. Bugs: an OpenCode builder seat set to effort high starts its build, or the fix round that resumes it,
+# with no variant (--model <provider>/<model> alone: session1() dropped the effort), its line keeps no effort, or a
+# seat with no effort passes a variant all the same (the seed's medium) or names an effort on its line.
+t_ocbuildeffort() {
+  ocwarm; jq -c '.model.effort = "high"' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  fx_in 'session1 "$FXWT" brief build > "$T/$CASE/build" || exit 4; session1 "$FXWT" "the fix brief" fix fix > "$T/$CASE/fix" || exit 6'
+  [ "$RC" = 0 ] || fail "the OpenCode build or fix at effort high exited $RC: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/oc-calls")" = "$(printf '%s\n' 'run --standalone --archived --model prov/mod-1#high --format json --auto' \
+    'run --standalone --archived --session ses_1 --model prov/mod-1#high --format json --auto')" ] \
+    || fail "the OpenCode build and its fix round did not run at the seat's effort high (#high): $(cat "$STUB/oc-calls")"
+  [ "$(jq -r .effort "$T/$CASE/build")/$(jq -r .effort "$T/$CASE/fix")" = high/high ] \
+    || fail "the OpenCode build and fix lines do not keep the effort high: $(cat "$T/$CASE/build" "$T/$CASE/fix")"
+  jq -c '.model.effort = null' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"; : > "$STUB/oc-calls"
+  fx_in 'session1 "$FXWT" brief build > "$T/$CASE/build" || exit 4'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/oc-calls")" = 'run --standalone --archived --model prov/mod-1 --format json --auto' ] && [ "$(jq -c 'has("effort")' "$T/$CASE/build")" = false ] \
+    || fail "an OpenCode builder seat with no effort passed a variant, or its line names an effort: $RC $(cat "$STUB/oc-calls") $(cat "$T/$CASE/build")"
+}
+
+# Issue 3066. Bug: an OpenCode build whose model has no variant of the seat's effort (OpenCode's provider.no-route
+# "Variant unavailable" error event, exit 1) is not read as a session that did not start (nostart()) with that
+# reason, or is run again (at another effort, or as an API error) so a second session starts.
+t_ocvariantgone() {
+  ocwarm; jq -c '.model.effort = "medium"' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  printf 'echo %q; exit 1\n' '{"type":"error","error":{"type":"provider.no-route","message":"Variant unavailable for prov/mod-1: medium"}}' > "$STUB/oc-1"
+  fx_in 'session "$FXWT" "Build the issue."; echo "rc=$?"; cp "$FXWT.spent" "$STUB/spent"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] && [ "$(cat "$STUB/oc-calls")" = 'run --standalone --archived --model prov/mod-1#medium --format json --auto' ] \
+    || fail "an OpenCode build refused with Variant unavailable did not fail after its one session: $(cat "$STUB/oc-calls") / $(cat "$T/$CASE/run.out")"
+  grep -qF "OpenCode has no effort of the builder's for the model opencode:prov/mod-1 (Variant unavailable) (exit 1): set the builder to another effort, or Default effort" "$T/$CASE/run.out" \
+    && grep -qF 'Variant unavailable for prov/mod-1: medium' "$T/$CASE/run.out" && [ "$(jq -c '.start | [.seat, .cli, .model]' "$STUB/spent")" = '["builder","opencode","opencode:prov/mod-1"]' ] \
+    || fail "the Variant unavailable build was not read as not started with that reason: $(cat "$T/$CASE/run.out") / $(cat "$STUB/spent" 2>&1)"
+  # Bug: the check session that puts the card back (startagain(): startnow(), then startcheck()) ran the model with no
+  # variant, which answers, so the card was put back to meet "Variant unavailable" again at the same effort. Run 2 is
+  # the check at medium, which OpenCode refuses again; run 3, after the seat is set to no effort, runs with none.
+  printf 'echo %q; exit 1\n' '{"type":"error","error":{"type":"provider.no-route","message":"Variant unavailable for prov/mod-1: medium"}}' > "$STUB/oc-2"
+  fx_in 's=$(startnow "$(jq -c .start "$STUB/spent")") || exit 4; startcheck "$s"; echo "check=$?"
+    jq -c ".model.effort = null" "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"; s=$(startnow "$(jq -c .start "$STUB/spent")") || exit 5; startcheck "$s"; echo "check=$?"'
+  [ "$RC" = 0 ] && [ "$(paste -sd ' ' "$T/$CASE/run.out")" = 'check=1 check=0' ] && [[ $(sed -n 2p "$STUB/oc-calls") == *' -m prov/mod-1#medium'* ]] && [[ $(sed -n 3p "$STUB/oc-calls") == *' -m prov/mod-1' ]] \
+    || fail "the check session after Variant unavailable did not run at the seat's effort (medium, then none): $RC $(cat "$T/$CASE/run.out") / $(cat "$STUB/oc-calls")"
+}
+
+# Issue 3066. Bug: a warm OpenCode fix whose resumed session OpenCode refused at the seat's effort ("Variant
+# unavailable", no answer, exit 1) was taken for a lost session (fixlost()) and run once more fresh at the same variant,
+# so a second session started; it is a session that did not start (nostart()) with that reason.
+t_ocwarmfixvariant() {
+  ocwarm; jq -c '.model.effort = "medium"' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  printf 'echo %q; exit 1\n' '{"type":"error","error":{"type":"provider.no-route","message":"Variant unavailable for prov/mod-1: medium"}}' > "$STUB/oc-2"
+  fx_in 'session1 "$FXWT" brief build > /dev/null || exit 4; session "$FXWT" "the fix brief" fix fix; echo "rc=$?"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] && [ "$(wc -l < "$STUB/oc-calls")" = 2 ] && [[ $(sed -n 2p "$STUB/oc-calls") == *'--session ses_1 --model prov/mod-1#medium '* ]] \
+    && grep -qF "OpenCode has no effort of the fix's for the model opencode:prov/mod-1 (Variant unavailable)" "$T/$CASE/run.out" && ! grep -q 'found no such session' "$T/$CASE/run.out" \
+    || fail "a warm OpenCode fix refused with Variant unavailable started a second session, or was not read as not started: $(cat "$STUB/oc-calls") / $(cat "$T/$CASE/run.out")"
 }
 
 # Bug: an OpenCode fix whose --session OpenCode no longer finds (an error event, no step, exit 1) failed the step, ran

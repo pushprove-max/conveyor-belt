@@ -236,12 +236,12 @@ noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
 }
 # One OpenCode run, a review's or the judge's, read-only, in the worktree under REVIEW_TIMEOUT: prompt on stdin, events
 # (--format json) on stdout; the model OpenCode's <provider>/<model>, the effort its variant
-# (<provider>/<model>#<variant>), which a model without it, or an empty effort, runs without. Every tool but read, glob, grep and list is
+# (<provider>/<model>#<variant>, ocmodel(), lib/paths.sh), which an empty effort runs without. Every tool but read, glob, grep and list is
 # denied, and every folder outside the worktree but <worktree>.rv (noshell()), in the last config read and in its own
 # agent (conveyor-readonly), whose permissions win over the host's agents'. No worktree config is read. It runs
 # --standalone, not in the shared `opencode service`, and --archived, on OpenCode 2.x alone (ocmajor(), lib/paths.sh).
 ocrun() { # <worktree> <opencode:provider/model> <effort>
-  local p v a=(--standalone --archived) m=(-m "${2#opencode:}${3:+#$3}"); v=$(ocmajor) || { echo "$v" >&2; return 1; }
+  local p v a=(--standalone --archived) m=(-m "$(ocmodel "$2" "${3:-}")"); v=$(ocmajor) || { echo "$v" >&2; return 1; }
   p=$(jq -cn --arg rv "$1.rv/**" '{"*": "deny", read: "allow", glob: "allow", grep: "allow", list: "allow", external_directory: {"*": "deny", ($rv): "allow"}}') || return 1
   OPENCODE_CONFIG_CONTENT=$(jq -cn --argjson p "$p" '{permission: $p, default_agent: "conveyor-readonly", agent: {"conveyor-readonly": {mode: "primary", permission: $p}}}') || return 1
   export OPENCODE_CONFIG_CONTENT OPENCODE_DISABLE_PROJECT_CONFIG=1

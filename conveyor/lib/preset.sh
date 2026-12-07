@@ -62,7 +62,6 @@ presetcheck() { # <set json>
             (if .model | type == "string" and test("^[A-Za-z0-9][]A-Za-z0-9._:/@[-]{0,191}$") then null else "not a model name" end)
           elif type != "object" or ((keys - ["effort"]) != ["cli", "model"]) or (.cli | type != "string" or (IN($cl | split(" ")[]) | not)) then "not a seat: it names a CLI Conveyor runs, a model and an effort"
           elif (.model | type != "string" or (test("^[A-Za-z0-9][]A-Za-z0-9._:/@[-]{0,191}$") | not)) then "not a model name"
-          elif .effort != null and .cli == "opencode" and $e.key == "model" then "an OpenCode builder takes no effort: name the model alone"
           elif .effort != null and (($ef[.cli] // []) | index([$e.value.effort]) | not) then "\(.cli) takes no effort \(.effort)"
           else null end)
         elif .key == "start" then (if .value | IN("queue", "held") then null else "not queue or held" end)

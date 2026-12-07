@@ -414,8 +414,8 @@ guardaccts() { # <control record>
 # shellcheck disable=SC2034 # read by lib/control.sh, lib/run.sh and lib/views.sh, which conveyor.sh sources beside this file
 CAP0=6
 # The efforts each agent takes: claude --effort, codex's model_reasoning_effort (a Codex reviewer's and builder's),
-# and opencode's model variant (<provider>/<model>#<variant>) for the reviewer and the judge (each provider's own: a model that has no such variant runs
-# without one). The OpenCode builder is given none (seatnow(), and `control model` and the Board's settings offer it none).
+# and opencode's model variant (<provider>/<model>#<variant>, ocmodel()) for every seat, the builder, fix and test-fix seats too (none when the seat has none, seatnow();
+# each provider's own: OpenCode refuses one the model has not, "Variant unavailable", read as a session that did not start, nostart()).
 # agy's --effort (an Antigravity builder's) takes those its model offers, from low to max.
 # shellcheck disable=SC2034 # read by lib/control.sh and lib/modelpick.sh, which conveyor.sh sources beside this file
 EFFORTS='{"claude":["low","medium","high","xhigh","max"],"codex":["minimal","low","medium","high","xhigh"],"opencode":["minimal","low","medium","high","xhigh","max"],"antigravity":["low","medium","high","xhigh","max"]}'
@@ -739,6 +739,8 @@ ocmajor() {
   done
   echo 2
 }
+# The --model (-m) of an OpenCode run (builder(), lib/session.sh; ocrun(), lib/review.sh): <provider>/<model>, then #<effort> when the seat has one.
+ocmodel() { printf '%s\n' "${1#opencode:}${2:+#$2}"; } # <opencode:provider/model> [effort]
 # The guard hook every Codex build, fix and rebase session runs (cxready(), README.md Codex builder).
 # shellcheck disable=SC2034 # read by lib/session.sh, which conveyor.sh sources beside this file
 CX_GUARD=${CONVEYOR_CODEX_GUARD:-$CODE/codex/guard.mjs}

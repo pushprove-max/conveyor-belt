@@ -96,10 +96,11 @@ class Seat(Base):
 
     def test_a_cli_not_installed_or_an_effort_it_does_not_take_is_refused(self):
         """Bug caught: a seat was saved on a CLI the host's report (clis) does not have, at an effort its CLI does not
-        take, or with an effort for the OpenCode builder, which is given none."""
+        take, or the OpenCode builder refused an effort OpenCode takes, which the Board offers it (issue 3066)."""
         self.refused("judge", "antigravity", "gem-1", keys=SEATKEYS, said="antigravity (agy) is not installed on this host")
         self.refused("reviewer", "codex", "gpt-x", "high", keys=SEATKEYS, said="codex takes no effort high (it takes low, medium)")
-        self.refused("model", "opencode", "p/m", "low", keys=SEATKEYS, said="(it takes none: name the model alone)")
+        self.refused("model", "opencode", "p/m", "high", keys=SEATKEYS, said="opencode takes no effort high (it takes low)")
+        self.assertEqual(self.rec("model", "opencode", "p/m", "low", keys=SEATKEYS)["model"], {"cli": "opencode", "model": "p/m", "effort": "low"})
         self.refused("model", "cursor", "m", keys=SEATKEYS)
         self.refused("model", "claude", "-x", keys=SEATKEYS)
         self.refused("model", "claude", "m", keys=SEATKEYS[:2], said="needs clis=")
@@ -160,7 +161,9 @@ class Card(Base):
                           "in it, lets the reviewer run: it allows gpt-x, claude-a, opencode:p/m, gem-1")
         self.refused("card", "5", "judge", "bad slug", keys=CARDKEYS)
         self.refused("card", "5", "judge", "m", keys=["efforts={}", "allowed={}"], said="it lists none")
-        self.refused("card", "5", "builder", "opencode:p/m", "low", keys=CARDKEYS, said="an OpenCode builder takes no effort")
+        # Issue 3066: a card's OpenCode builder takes OpenCode's efforts, as the project's does.
+        self.refused("card", "5", "builder", "opencode:p/m", "high", keys=CARDKEYS, said="opencode takes no effort high (it takes low)")
+        self.assertEqual(self.rec("card", "5", "builder", "opencode:p/m", "low", keys=CARDKEYS)["cards"]["5"]["builder"], {"model": "opencode:p/m", "effort": "low"})
         self.refused("card", "5", "judge", "gem-1", "low", keys=CARDKEYS, said="antigravity takes no effort low (it takes high)")
         self.refused("card", "0", "clear")
         self.refused("card", "5", "fix", "claude-a", keys=CARDKEYS)
@@ -217,15 +220,26 @@ class SeatsInForce(unittest.TestCase):
 
     def test_a_card_seat_takes_the_project_effort_only_when_its_cli_takes_it(self):
         """Bug caught: a card's own seat with no effort kept the project's xhigh on a CLI that does not take it
-        (cardfit()), an OpenCode builder was given an effort, or the record's fix seat was not used."""
+        (cardfit()), an OpenCode fix seat lost the effort it was set to (issue 3066), or the record's fix seat was not used."""
         c = {"model": {"cli": "claude", "model": "claude-b", "effort": "high"},
              "cards": {"7": {"builder": {"model": "gpt-b"}, "reviewer": {"model": "opencode:p/m"}}},
              "fix": {"cli": "opencode", "model": "p/m", "effort": "low"}}
         s = seatsof(c, "7")
         self.assertEqual(s["builder"], {"model": "gpt-b", "effort": "medium", "agent": "codex"})
         self.assertEqual(s["reviewer"], {"model": "opencode:p/m", "effort": "medium", "agent": "opencode"})
-        self.assertEqual(s["fix"], {"model": "opencode:p/m", "effort": None, "agent": "opencode"})
+        self.assertEqual(s["fix"], {"model": "opencode:p/m", "effort": "low", "agent": "opencode"})
+        # An OpenCode builder set with no effort runs with no variant (""), not the seed's medium.
+        self.assertEqual(seatsof({"model": {"cli": "opencode", "model": "p/m", "effort": None}})["builder"],
+                         {"model": "opencode:p/m", "effort": "", "agent": "opencode"})
         self.assertEqual(seatsof(c, "8")["builder"], {"model": "claude-b", "effort": "high", "agent": "claude"})
+
+    def test_a_card_opencode_builder_takes_no_effort_of_the_project(self):
+        """Bug caught: a card's OpenCode builder set with no effort took the project's Claude builder's effort ("low",
+        one EFFORTS.opencode names), so the build sent a variant its model may refuse (issue 3066)."""
+        c = {"model": {"cli": "claude", "model": "claude-b", "effort": "low"},
+             "cards": {"7": {"builder": {"model": "opencode:p/m"}}, "8": {"builder": {"model": "opencode:p/m", "effort": "low"}}}}
+        self.assertEqual(seatsof(c, "7")["builder"], {"model": "opencode:p/m", "effort": "", "agent": "opencode"})
+        self.assertEqual(seatsof(c, "8")["builder"], {"model": "opencode:p/m", "effort": "low", "agent": "opencode"})
 
     def test_a_pick_seat_gives_way_only_to_the_owner_seat_the_pack_allows(self):
         """Bug caught: PICKSEAT replaced an owner's card seat the pack allows, or kept one the pack no longer allows."""
@@ -254,13 +268,13 @@ class SeatsInForce(unittest.TestCase):
 
     def test_settings_say_where_each_seat_comes_from_and_what_is_missing(self):
         """Bug caught: the seats' settings (once modelsettings() of lib/control.sh, now hostcli.modelsettings() of the
-        snapshot) named a seed seat as the record's, offered the OpenCode builder an
-        effort, missed a CLI that is not installed, or gave the judge another default than the first model of
+        snapshot) named a seed seat as the record's, offered the OpenCode builder none of OpenCode's
+        efforts (issue 3066), missed a CLI that is not installed, or gave the judge another default than the first model of
         another CLI; one it cannot work out was not null."""
         c = {"model": {"cli": "opencode", "model": "p/m", "effort": None}}
         s = json.loads(seats.settings(json.dumps(MODELS), json.dumps(c), json.dumps(EFFORTS), '{"claude": null, "codex": ["gpt-x"]}'))
         self.assertEqual((s["builder"]["modelFrom"], s["builder"]["efforts"], s["builder"]["missing"]),
-                         ("control", [], "opencode is not installed on this host (not on PATH)"))
+                         ("control", ["low"], "opencode is not installed on this host (not on PATH)"))
         self.assertEqual((s["reviewer"]["modelFrom"], s["reviewer"]["agent"], s["judge"]["default"]), ("seed", "codex", "claude-r"))
         self.assertEqual(control.settings({"a": "{}", "c": "{", "e": "{}", "h": "{}"}), "null\n")
 

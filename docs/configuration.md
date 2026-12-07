@@ -2202,7 +2202,9 @@ To use OpenCode for a seat:
 2. Set the seat: `conveyor.sh control reviewer opencode openrouter/<model> high`, or
    `conveyor.sh control judge opencode openrouter/<model>`, or pick OpenCode and then the model on the Rules tab.
 
-For the reviewer and the judge, OpenCode gets the effort as the model's variant. OpenCode reviews are read-only: it can
+For each seat, the builder, fix and test-fix seats too, OpenCode gets the effort as the model's variant
+(`<provider>/<model>#<effort>`); a seat with no effort runs with no variant. A model that has no such variant fails
+with "Variant unavailable", and the card is blocked as a session that did not start. OpenCode reviews are read-only: it can
 read and search, but it cannot edit files or run commands. On OpenCode 2.x, each OpenCode run starts with
 `--standalone`, so it does not use the shared `opencode service`, which does not have the read-only settings. Plugins
 that you installed for OpenCode load on 2.x. For the OpenCode and Codex builders, see OpenCode builder

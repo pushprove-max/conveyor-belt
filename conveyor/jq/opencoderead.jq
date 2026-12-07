@@ -1,11 +1,12 @@
 # OPENCODEREAD in session.sh: the fields of an OpenCode session's line, from its output (`opencode run --format json`:
 # one event a line, each {type, timestamp, sessionID, part | error}), as SESSIONREAD gives a Claude session's.
-# Arguments: $m, $s. A step (a step_finish event: one call of the model) holds that call's tokens, {input, output,
+# Arguments: $m, $s, and $e (by name, optional): the seat's effort, the model's variant, kept as effort where a Claude
+# session's is, none when it is "" or not given. A step (a step_finish event: one call of the model) holds that call's tokens, {input, output,
 # reasoning, cache: {read, write}}, input without the cache, and its cost in dollars as OpenCode prices it. tokens is
 # the fresh ones (input, cache writes, output and reasoning), under claude: the key of the sessions' tokens, whichever
 # program runs them. usage is the split as a Claude session's (reasoning is output), with cost: OpenCode's dollars,
 # left out when a step reports none, so the step is unpriced, never guessed. OpenCode reports no 1-hour cache writes
-# (write1h 0) and no effort. ok: some step finished and no error event came.
+# (write1h 0). ok: some step finished and no error event came.
 [inputs | fromjson? // empty | objects] as $all
   | def n: if type == "number" then . else null end;
   [$all[] | select(.type == "step_finish") | .part | objects] as $st
@@ -15,7 +16,7 @@
   | ([$tk[] | select(.input == null or .output == null)] | length + ($k - ($tk | length))) as $bad
   | ($tk | map(select(.input != null and .output != null))) as $ok
   | {input: ($ok | map(.input) | add // 0), write: ($ok | map(.write) | add // 0), read: ($ok | map(.read) | add // 0), output: ($ok | map(.output) | add // 0)} as $u
-  | {model: $m, sec: $s}
+  | {model: $m} + (($ARGS.named.e // "") as $e | if $e == "" then {} else {effort: $e} end) + {sec: $s}
     + (if ($ok | length) == 0 then {unread: (if ($all | length) == 0 then "the session output holds no event" else "the session output holds no token usage" end)}
        else {tokens: {claude: ($u.input + $u.write + $u.output)},
          usage: ({input: $u.input, write: $u.write, write1h: 0, read: $u.read, output: $u.output}

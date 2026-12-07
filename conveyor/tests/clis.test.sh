@@ -43,7 +43,7 @@ on() { local c p=''; for c; do p+=$CLIDIR/$c:; done; echo "$p$NOCLI"; } # <cli>.
 # models were written into the pack, and one that was not installed was offered all the same. Here the report names
 # exactly the CLIs on PATH and the models each one lists (Codex's hidden one and OpenCode's line that is no model left
 # out; Claude Code, which lists none, with null, so the Board takes a typed name); each seat is offered them with the
-# efforts its CLI takes there (the OpenCode builder none), the judge the reviewer's CLI too; a CLI taken off PATH
+# efforts its CLI takes there (the OpenCode builder OpenCode's six too: bug, it was offered none), the judge the reviewer's CLI too; a CLI taken off PATH
 # is gone from the snapshot at once, though the report read before still names it; and the snapshot runs no CLI while
 # that report is younger than CLI_TTL (Codex, asked then, would list none: its catalog is gone).
 # Bug: a snapshot never read the CLIs' models, so on a host where the loop had never run (no host's report) the Board's
@@ -59,7 +59,7 @@ t_clislist() {
   [ ! -e "$ST/clis.json" ] || fail "the case did not start with no host's report"
   out=$(loop snapshot --fresh | jq -c --slurpfile p "$R/.conveyor/project.json" '.modelSettings | [.builder.clis, .reviewer.clis.opencode, .judge.clis],
     [.builder.allowed.claude == $p[0].models.allowed.claude, (.builder.allowed.claude | length > 0), (.judge.allowed | has("codex"))]') || fail "snapshot exited non-zero"
-  [ "$(sed -n 1p <<<"$out")" = '[{"claude":{"models":null,"efforts":["low","medium","high","xhigh","max"]},"codex":{"models":["gpt-a","gpt-b"],"efforts":["minimal","low","medium","high","xhigh"]},"opencode":{"models":["prov/m-1","other/vendor/m-2"],"efforts":[]}},{"models":["prov/m-1","other/vendor/m-2"],"efforts":["minimal","low","medium","high","xhigh","max"]},{"claude":{"models":null,"efforts":["low","medium","high","xhigh","max"]},"codex":{"models":["gpt-a","gpt-b"],"efforts":["minimal","low","medium","high","xhigh"]},"opencode":{"models":["prov/m-1","other/vendor/m-2"],"efforts":["minimal","low","medium","high","xhigh","max"]}}]' ] \
+  [ "$(sed -n 1p <<<"$out")" = '[{"claude":{"models":null,"efforts":["low","medium","high","xhigh","max"]},"codex":{"models":["gpt-a","gpt-b"],"efforts":["minimal","low","medium","high","xhigh"]},"opencode":{"models":["prov/m-1","other/vendor/m-2"],"efforts":["minimal","low","medium","high","xhigh","max"]}},{"models":["prov/m-1","other/vendor/m-2"],"efforts":["minimal","low","medium","high","xhigh","max"]},{"claude":{"models":null,"efforts":["low","medium","high","xhigh","max"]},"codex":{"models":["gpt-a","gpt-b"],"efforts":["minimal","low","medium","high","xhigh"]},"opencode":{"models":["prov/m-1","other/vendor/m-2"],"efforts":["minimal","low","medium","high","xhigh","max"]}}]' ] \
     || fail "a snapshot on a host with no report does not offer each seat the installed CLIs and the models they list (the judge the reviewer's Codex too): $out"
   [ "$(sed -n 2p <<<"$out")" = '[true,true,true]' ] || fail "the seats are not given the pack's models by CLI, or the judge is not offered the reviewer's: $out"
   [ "$(jq -c .clis.codex "$ST/clis.json" 2>/dev/null)" = '["gpt-a","gpt-b"]' ] || fail "the snapshot did not keep the host's report: $(cat "$ST/clis.json" 2>&1)"

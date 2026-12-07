@@ -470,7 +470,8 @@ ocpurge() { # <worktree>
 # that ended with no result event, or with only results that are not SUCCESS and of no turns. Then it runs once more
 # fresh, and lost (session1()'s) is set so the step's line says so. Not an OpenCode or agy one whose output names an API
 # error (APIERROR, lib/session.sh: a 429, a 5xx, an overload or a lost connection): the session was found, and
-# apitries() waits and tries it again.
+# apitries() waits and tries it again. Nor an OpenCode one whose output holds the "Variant unavailable" error: OpenCode
+# refused the seat's effort, which a fresh try would meet again (nostart() blocks the card).
 # Not a try that was ended: one that stalled (it runs again fresh as it is), one a guard failure ended or that has a
 # guard failure on record (<worktree>.guardfail: session1() blocks the card on a guard that failed twice, and a fresh
 # try would start with none), or one that ran into BUILD_TIMEOUT or was killed (<exit> 124 or over: the step fails, its
@@ -486,6 +487,8 @@ fixlost() { # <worktree> <resumed: 1 or ""> <exit> [agent: claude (the default),
   if [ "${4:-claude}" = opencode ]; then
     ! jq -enR "$OCANSWERED" "$1.out" >/dev/null 2>&1 || return 1
     [ -z "$(jq -rRn --argjson codex false --arg e '' "$APIERROR" "$1.out" 2>/dev/null)" ] || return 1
+    # OpenCode found the session and refused the seat's effort (its model has no such variant): a session that did not start (nostart()), not run again.
+    ! jq -enR 'any(inputs | fromjson? | objects; .type == "error" and ((.error | objects | .message | strings | contains("Variant unavailable")) // false))' "$1.out" >/dev/null 2>&1 || return 1
     # shellcheck disable=SC2034 # lost is session1()'s, read there
     lost=1; echo "conveyor: card ${1##*/}: its try resumed an OpenCode session (--session) and gave no answer (OpenCode found no such session): run once more fresh" >&2; return 0
   fi

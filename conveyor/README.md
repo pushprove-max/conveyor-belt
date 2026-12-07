@@ -657,14 +657,22 @@ judge calls (`agy conversations clean <id>`). A conversation that `agy` cannot c
 ## OpenCode builder
 
 The builder seat (build, fix and rebase sessions) can run any model OpenCode exposes. Choose it with
-`conveyor.sh control model opencode <provider>/<model>` (the provider and model as `opencode models` names them; one
+`conveyor.sh control model opencode <provider>/<model> [effort]` (the provider and model as `opencode models` names them; one
 it does not list is taken as typed, and fails in the card when OpenCode cannot run it) or in the Board's Builder row on the Rules tab; the pack's `models.allowed.opencode`,
 as `opencode:<provider>/<model>`, can name one as the seat's default. OpenCode 2.x,
 with `--standalone` and `--archived`, must be on PATH (`npm install -g @opencode/cli`; OpenCode 1.x is no longer
-supported: to upgrade, run that command, then `conveyor.sh doctor`) and signed in to the provider (`opencode auth login`). OpenCode is
-given no effort: name the model alone. A step it runs names its model `opencode:<provider>/<model>`.
+supported: to upgrade, run that command, then `conveyor.sh doctor`) and signed in to the provider (`opencode auth login`). A step it
+runs names its model `opencode:<provider>/<model>`.
 
-Each session runs `opencode run --standalone --archived --model <provider>/<model> --format json --auto` in the card's
+The builder, fix and test-fix seats run at the seat's effort (the control record's `effort` for the seat: minimal, low,
+medium, high, xhigh or max), which OpenCode takes as the model's variant: `--model <provider>/<model>#<effort>`. A seat
+with no effort passes no variant. The step's line keeps the effort, as a Claude step's does. The variants differ by
+model and OpenCode lists none: a build whose model has no such variant ends on OpenCode's "Variant unavailable" error,
+and is blocked as a session that did not start, with that reason. It is not tried again at another effort, and its
+check session before the card is put back runs at the seat's effort too. A card's own OpenCode builder
+(`control card <issue> builder`) set with no effort runs with no variant, not at the project builder's effort.
+
+Each session runs `opencode run --standalone --archived --model <provider>/<model>[#<effort>] --format json --auto` in the card's
 worktree (`--standalone`, so it does not use the shared `opencode service`), under the build timeout, with the same prompt (the brief and the card rules) on stdin as a Claude session. `--auto` approves
 every permission nothing denies, as a Claude session's bypass mode does; OpenCode's run mode denies its question
 tool itself. The project's own OpenCode config is not read (`OPENCODE_DISABLE_PROJECT_CONFIG`), as a Claude session

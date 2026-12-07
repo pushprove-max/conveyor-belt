@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Case helpers of opencode.test.sh: the builder seat on OpenCode, with a stub `opencode`.
 
-# One issue, #7, its builder an OpenCode model the pack allows, its review a GO, and a stub `opencode`: it says its
+# One issue, #7, its builder an OpenCode model the pack allows at no effort (no variant), its review a GO, and a stub `opencode`: it says its
 # version ($STUB/oc-version, else the 2.x line `opencode v2.4.4`), the options of `run --help` ($STUB/oc-help, else --standalone and
 # --archived) and its one model (`opencode models`), adds the arguments of `opencode session delete` (the engine's
 # cleanup, ocpurge()) to $STUB/oc-deleted and records nothing else for it; for a run, it keeps the prompt it was
@@ -9,6 +9,7 @@
 ocsetup() {
   setup "[$(issue 7 2026-01-01)]"; echo "$GO" > "$STUB/review.1"
   tune '.models.allowed.opencode = ["opencode:prov/mod-1"]'; seatset model opencode:prov/mod-1
+  jq -c '.model.effort = null' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" # no effort, as `control model opencode prov/mod-1` sets it (the seed's medium would be its variant)
   # stub: an OpenCode that records how the engine started it and what it was given
   cat > "$STUB/opencode" <<'EOF'
 #!/usr/bin/env bash

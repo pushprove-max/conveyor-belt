@@ -518,7 +518,7 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
         -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" \
         --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c "hooks.PreToolUse=$h" - <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
     opencode) export CLAUDE_PROJECT_DIR=$1 CONVEYOR_GUARD_SETTINGS=$1.settings OPENCODE_CONFIG=$1.opencode.json OPENCODE_DISABLE_PROJECT_CONFIG=1 XDG_CONFIG_HOME=$1.ochome OPENCODE_DISABLE_CLAUDE_CODE=1; unset OPENCODE_CONFIG_DIR OPENCODE_CONFIG_CONTENT OPENCODE_CLI_CONFIG_CONTENT OPENCODE_PERMISSION; a=(--standalone --archived); [ -z "${7:-}" ] || a+=(--session "$7") # the session it resumes (session1())
-      exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" opencode run "${a[@]}" --model "${3#opencode:}" --format json --auto <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
+      exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" opencode run "${a[@]}" --model "$(ocmodel "$3" "$4")" --format json --auto <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
     antigravity) agyrun "$1" "$2" "$3" "$4" "${7:-}" ;; # the conversation it resumes (session1())
     *) proxyenv && acctrun "$5" || exit 1; claudeargs "$1.settings"; [ -z "${7:-}" ] || a=(--resume "$7"); [ -z "${USDLEFT:-}" ] || [ "$CLAUDE_MB" != 1 ] || a+=(--max-budget-usd "$USDLEFT"); [ -z "${BUILDLEAN:-}" ] || a+=(--tools "$LEANTOOLS" --system-prompt "$LEANSYS") # the session it resumes (session1()); CLAUDE_ARGS: claudeargs(), lib/control.sh; the cap, above; BUILDLEAN: session1()
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" claude -p "${a[@]}" --model "$3" --effort "$4" --permission-mode bypassPermissions --disallowedTools "$BUILDNOTOOLS${SERENA_NO-}" \
@@ -547,13 +547,12 @@ session1() {
   rm -f "$1.out.codex" "$1.out.noout" # this try's own CLI marks it below: a try before it on Codex says nothing of this one (`control model` in a wait)
   s=${ASKSEAT:-$(seat "$role")} && jqget "$s" model model effort effort agent agent || { echo "the pack's models.allowed lists no builder model"; return 1; } # ASKSEAT: the seat a build session that asked the owner ran on, which its answer resumes on (askowner(), lib/decision.sh)
   # The CLI the seat names, never another: one that is gone starts no session; one gone for a moment is waited for (seatwait()).
-  # Every session, each fix round too, runs at the effort of its seat.
   f=$(seatwait "$role" "$s" "$1" "${3:-build}") || { echo "$f"; return 1; }
-  # OpenCode takes no effort here; OpenCode, Codex and agy run on no Claude account. A Codex model named by its family is the newest of it (codexmodel()).
+  # Every session, each fix round too, runs at the effort of its seat: OpenCode's as its model's variant (builder(): none when the seat has none); OpenCode, Codex and agy run on no Claude account. A Codex model named by its family is the newest of it (codexmodel()).
   local fxok='' fxa; f=$(seatroute "$agent" "$model") || { echo "$f"; return 1; }; { read -r model; read -r dir; read -r fxa; } <<<"$f" # fxok: resume the warm session (fixresume()): a review or test fix, or a session its caller sets WARMRESUME for (a Mutation checks resume, mutsession(), lib/mutate.sh; a mechanical gate fix on the builder seat, told its delta <5> and card prompt <6>: docschecked(), lib/donewhen.sh; checkedrest(), lib/dwwhy.sh; lintgate(), lib/lint.sh; the contract, zero-tests, size-split, project checks and trailer fixes); model, dir and fxa (fixresume()'s agent): seatroute(), lib/claudelast.sh
   local fxs=''; [ -n "${WARMRESUME:-}" ] || [ "${3:-build}" != fix ] || [[ ! $role =~ ^(fix|testFix)$ ]] || { fxs=resume; [ "$(ctl 2>/dev/null | jq -r .fixSession 2>/dev/null)" != fresh ] || fxs=fresh; }; { [ -n "${WARMRESUME:-}" ] || [ "$fxs" = resume ]; } && fxok=1 # fxs: a review or test fix's rule Fix session (the control record's fixSession, `control fix-session`; a record that cannot be read is resume): fresh starts it with no resume, as one with no warm session starts; a WARMRESUME session resumes with either
   case $agent in
-    opencode) effort=''; read=$OPENCODEREAD; f=$(ocready "$1") || { echo "$f"; return 1; } ;;
+    opencode) [ "$effort" != null ] || effort=''; read=$OPENCODEREAD; f=$(ocready "$1") || { echo "$f"; return 1; } ;;
     antigravity) read=$AGYREAD; f=$(agyready "$1") || { echo "$f"; return 1; } ;;
     codex) read=$CODEXREAD; f=$(cxready "$1") || { echo "$f"; return 1; } ;;
   esac
@@ -727,6 +726,7 @@ nostart() { # <exit> <the step's fields> <output file> <stderr file> <cli> <mode
     cause+=", not by the proxy or the API"; todo="check for an out-of-memory kill or a stop"
   elif [ "$1" = 127 ] || grep -Eqi "(^|[^a-z])$5: (command )?not found" <<<"$raw"; then
     cause="the $5 CLI is not installed"; todo="install it, or set the $7 to a CLI this host has (conveyor.sh control, or Rules on the Board)"
+  elif [ "$5" = opencode ] && grep -qF 'Variant unavailable' <<<"$raw"; then cause="OpenCode has no effort of the $7's for the model $6 (Variant unavailable)"; todo="set the $7 to another effort, or Default effort (conveyor.sh control, or Rules on the Board)" # OpenCode's provider.no-route error: the model has no variant of the seat's effort (its words below name it); not tried at another effort
   elif grep -Eqi "$LOGINSAID" <<<"$raw"; then
     NOSTART_LOGIN='not set'; ! grep -Eqi 'expired|refresh|revoked|refused' <<<"$raw" || NOSTART_LOGIN=expired
     if grep -Eqi 'expired|refresh' <<<"$raw"; then cause=expired
@@ -769,20 +769,20 @@ startonce() { # <issue, or the card id of a main-red fix card>
 }
 # What a check session runs on (startcheck()) for a session that never began its work (nostart()): the CLI and model
 # its seat is set to now, so one the owner changed after the block is the one checked, on the account it ran on (none
-# for a CLI that is not claude). Fails when the seat is set to none.
+# for a CLI that is not claude), with an OpenCode seat's effort (its variant: one OpenCode refused stays blocked). Fails when the seat is set to none.
 startnow() { # <{seat, cli, model, account}>
-  local r s m a
+  local r s m a e
   r=$(jq -r '.seat // empty' <<<"$1" 2>/dev/null); [ -n "$r" ] || return 1
-  s=$(seat "$r") && jqget "$s" model m agent a || return 1
+  s=$(seat "$r") && jqget "$s" model m agent a effort e || return 1
   # A fix or testFix seat takes the builder's route, as its session does.
   local p=$r; case $r in fix | testFix) p=builder ;; esac
   [ "$a" != codex ] || m=$(PROXY_ROLE=$p codexmodel "$m") || return 1
-  jq -c --arg c "$a" --arg m "$m" '{seat, cli: $c, model: $m, account: (if $c == "claude" then .account // "" else "" end)}' <<<"$1"
+  jq -c --arg c "$a" --arg m "$m" --arg e "$e" '{seat, cli: $c, model: $m, account: (if $c == "claude" then .account // "" else "" end)} + (if $c == "opencode" and $e != "" and $e != "null" then {effort: $e} else {} end)' <<<"$1"
 }
-# A check session: the CLI, model and account startnow() gives, asked for one word in an empty folder, under 120 s, with no project settings, on its seat's route. Succeeds when it ends well (exit 0). OpenCode and agy run read-only as an ask does (askmodel()): ocrun(), its session then deleted (ocpurge()); agy's agyro() after agyready <folder> readonly, whose failure fails the check.
-startcheck() { # <{seat, cli, model, account}>
-  local cli m a d rc
-  jqget "$1" cli cli model m account a || return 1
+# A check session: the CLI, model and account startnow() gives, asked for one word in an empty folder, under 120 s, with no project settings, on its seat's route. Succeeds when it ends well (exit 0). OpenCode and agy run read-only as an ask does (askmodel()): ocrun() at the effort startnow() gives (none without one), its session then deleted (ocpurge()); agy's agyro() after agyready <folder> readonly, whose failure fails the check.
+startcheck() { # <{seat, cli, model, account[, effort]}>
+  local cli m a d rc e
+  jqget "$1" cli cli model m account a effort e || return 1; [ "$e" != null ] || e=''
   d=$(mktemp -d) || return 1
   # On the route its seat's role takes (proxyroute()).
   local PROXY_ROLE; PROXY_ROLE=$(jq -r '.seat // "builder"' <<<"$1"); [ "$PROXY_ROLE" = reviewer ] || PROXY_ROLE=builder
@@ -790,7 +790,7 @@ startcheck() { # <{seat, cli, model, account}>
     claude) (cd "$d" && a=$(acctenv "$a") && proxyenv && cacheenv && acctrun "$a" bare && claudebare "$d" \
       && exec timeout --kill-after=10 120 claude -p --model "$m" "${CLAUDE_ARGS[@]}" --no-session-persistence <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
     codex) (cd "$d" && codexargs && exec timeout --kill-after=10 120 codex exec --skip-git-repo-check -s read-only "${CODEX_PX[@]}" -m "$m" - <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
-    opencode) (REVIEW_TIMEOUT=120 ocrun "$d" "$m" "" <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-); rc=$?; ocpurge "$d"; (exit "$rc") ;;
+    opencode) (REVIEW_TIMEOUT=120 ocrun "$d" "$m" "$e" <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-); rc=$?; ocpurge "$d"; (exit "$rc") ;;
     antigravity) agyready "$d" readonly >/dev/null && (REVIEW_TIMEOUT=120 agyro "$d" "$m" "" <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
     *) false ;;
   esac; rc=$?
