@@ -855,12 +855,14 @@ when Conveyor first checks the list, so it stays for the whole number of days. C
 
 The pack's `heals.fix` sets the default models of `conveyor.sh heals fix` ([Commands](commands.md)).
 `conveyor.sh control heals fix.fixer|fix.judge|fix.second <model> [<effort>]` sets a model in the control record, and
-that setting wins over the pack:
+that setting wins over the pack. The rows **Fix: fixer**, **Fix: judge** and **Fix: larger model** of **Self-heals**
+on the Rules tab set it too, and their **Default** entry names the pack's model ([Board](board.md)):
 
 - `fixer`: the model that fixes the entries first. Not set: `claude-haiku-5-5`.
 - `judge`: the model that grades each fixed entry. Not set: `claude-haiku-5-5`.
 - `second`: the model that takes each entry the first steps did not pass. Not set: `claude-opus-5-5`.
-- `estimate`: the dollars that one entry is estimated to cost. Not set: 0.10.
+- `estimate`: the dollars that one entry is estimated to cost, with the three steps on these models. Not set: 0.10.
+  With a `control heals fix.*` setting, the Board gives no estimate until a run on it is done.
 
 Each step runs on the CLI of its model, at the effort that its `control heals` setting gives. With no such effort, it
 runs at medium effort, and an OpenCode model runs with no variant. The pack's `fixer` and `second` must be models that

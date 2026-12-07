@@ -66,7 +66,7 @@
 #           back to the list), file (the file its finding names, as the batch groups it; null for none), check and fix (the marks of the last
 #           `heals check` and `heals fix`, else null); docs entries without the last seven), docs (its docs list, {areas, entries} alike), dropped (the
 #           entries that left the list, each with dropped {time, why}, expired as above, left, the time it left, and check and fix as above),
-#           check and fix (the records of the last `heals check` and `heals fix`, else null) and fixable ({ids, estimate} of a start of `heals fix`, else null)}.
+#           check and fix (the records of the last `heals check` and `heals fix`, else null) fixable ({ids, estimate} of a start of `heals fix`, else null), stepModels (the default model of each step, else null), settings (the control record's heals, else null) and seats (the project's modelSettings reviewer and builder, whose models a step takes, else null)}.
 #   health  host {name, reachable, error}, records (each record's steered (the host answer's), repoUrl (its repository's https
 #           address, else null), snapshotAt (when the build of its kept snapshot began, by this machine's clock: the
 #           record's readAt; null from a snapshot without it), snapshotEvery (the stream's seconds to its next read, else null), snapshotFailed ({since, error} while the builds since it fail, else null), snapshotBuildP95 (health's p95 of a snapshot build's seconds, else null), loop, state (running, paused, stopped, as
@@ -137,7 +137,7 @@
 #           without it), packLandAs (the pack's push.landAs, Land as while the record's landAs is null; null from a snapshot
 #           without it), packPick (the models Pick settings may give each seat, each with its effort range, and the
 #           efforts each program takes; null from a snapshot without it), packSplit (the four limits of Split large
-#           issues in force, each {n, from}; null from a snapshot without it), presets (the machine's Rules presets and
+#           issues in force, each {n, from}; null from a snapshot without it), healsModels (the default model of each Self-heals step, selfheals.stepModels; null from a snapshot without it), presets (the machine's Rules presets and
 #           this record's preset in force, as `conveyor.sh preset list` gives them; null from a snapshot without them), held, queue (each with its areas), skipped and waits (the snapshot's queue.waiting and, after it,
 #           the held, skipped or yes-gated issues that wait too (keptWaits), each with waitsFor; each null,
 #           with issuesError, when GitHub did not list the issues), cards (the snapshot's queue.cards, the waiting cards
@@ -348,7 +348,7 @@ PANELS_JQ='
   # machine only from a record on the same one). packReviews and reviewStops only when the snapshot has them (none: an older engine).
   def rulesOf($r): $r.snap as $s
     | {repo: $r.repo, repoUrl: ($r.repoUrl // null), host: ($conv.host // null), state: $s.health.state, control: $s.control, cap: $s.health.builderCap, guard: $s.health.guard,
-       modelSettings: ($s.modelSettings // null), accounts: ($s.accounts // null), areaPrefix: ($s.areaPrefix // null), packLandAs: ($s.packLandAs // null), packPrMerge: ($s.packPrMerge // null), packPick: ($s.packPick // null), packSplit: ($s.packSplit // null), presets: ($s.presets // null), limit: limitOf($s),
+       modelSettings: ($s.modelSettings // null), accounts: ($s.accounts // null), areaPrefix: ($s.areaPrefix // null), packLandAs: ($s.packLandAs // null), packPrMerge: ($s.packPrMerge // null), packPick: ($s.packPick // null), packSplit: ($s.packSplit // null), healsModels: ($s.selfheals.stepModels // null), presets: ($s.presets // null), limit: limitOf($s),
        held: ($s.queue.holding | if . == null then null else few($r) end),
        queue: ($s.queue.order | if . == null then null else few($r) end),
        skipped: ($s.queue.skipped | if . == null then null else few($r) end),
@@ -472,7 +472,7 @@ PANELS_JQ='
         # days: the rules.healsdays of the record, the days an entry stays unseen before it leaves the list (null when it has none).
         # dropped: the entries that left the list (its dropped record), each with its issue link (url) and left, the time it left.
         + {heals: [$R[] | . as $r | .snap.selfheals | objects | {repo: $r.repo, repoUrl: ($r.repoUrl // null), sorted: (.sorted // null), areas: (.areas // []),
-            days: ($r.snap.control.rules.healsdays // null), check: (.check // null), fix: (.fix // null), fixable: (.fixable // null),
+            days: ($r.snap.control.rules.healsdays // null), check: (.check // null), fix: (.fix // null), fixable: (.fixable // null), stepModels: (.stepModels // null), settings: ($r.snap.control.heals // null), seats: (($r.snap.modelSettings | objects | {reviewer, builder}) // null),
             entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null),
               from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null), file: (.file // null), check: (.check // null), fix: (.fix // null)}],
             docs: (.docs | objects | {areas: (.areas // []), entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null)}]}) // {areas: [], entries: []},

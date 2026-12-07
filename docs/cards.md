@@ -1126,7 +1126,8 @@ list as fixed. Each other entry stays, with the mark `fix` and its reason. The p
 three models (`heals.fix.fixer` and `heals.fix.judge`, by default `claude-haiku-5-5`; `heals.fix.second`, by default
 `claude-opus-5-5`) and `heals.fix.estimate`, the dollars an entry is estimated to cost
 ([Self-heals fix](configuration.md#self-heals-fix)). `conveyor.sh control heals fix.fixer|fix.judge|fix.second` sets
-a model on Claude, Codex or OpenCode in its place. On the Board, **Fix comments with Haiku** on the Self-heals tab
+a model on Claude, Codex or OpenCode in its place, and so do the **Self-heals** rows of the Rules tab. On the Board,
+**Fix comments with <fixer>** (the fixer's model, such as Haiku) on the Self-heals tab
 starts it and stops it, and shows each step and the result ([Self-heals tab](board.md#self-heals-tab)).
 Other than an entry that the check marks `fixed-unchanged`, nothing on the list needs you until a batch card is filed: you file it, or the loop files it for `harm` entries when
 the rule below is on. The Foreman's status gives the count and does not report the list as something to do.

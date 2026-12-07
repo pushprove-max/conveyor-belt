@@ -302,6 +302,18 @@ class Same(unittest.TestCase):
         with self.assertRaisesRegex(facts.Refused, "needed: bwhy$"):
             facts.parse(base)
 
+    def test_healsdefault_of_another_shape_refused(self):
+        """Bug caught: a healsdefault fact not of HEALSDEFAULT's one shape (a step missing, one more, a model that is no
+        text or is "") was taken, and the Board named a default model of a Self-heals step that the engine does not run
+        on, where the snapshot must refuse the call and name the arg."""
+        base = snapfix.snapargs("/nonexistent/main", "/nonexistent", {"fd": 7, "tam": 1, "tdx": 1, "tdl": 1})
+        ok = {k: f"m-{k}" for k in facts.HEALSSTEPS}
+        for bad in ({k: v for k, v in ok.items() if k != "fix.second"}, {**ok, "check.third": "m"}, {**ok, "fix.judge": ""}, {**ok, "fix.judge": 1}, []):
+            arg = f"healsdefault={json.dumps(bad)}"
+            with self.subTest(arg=arg), self.assertRaisesRegex(facts.Refused, "^pylib.snapshot: healsdefault is not .*: healsdefault="):
+                facts.parse([*base, arg])
+        self.assertEqual(facts.parse([*base, f"healsdefault={json.dumps(ok)}"])["healsdefault"], ok)
+
     def test_quiet_of_another_value_refused(self):
         """Bug caught: a quiet fact (snapkeep's caller's stderr is /dev/null) of any value but 1 or empty was taken,
         and records.qsay() read it as not quiet with no word of why; the snapshot refuses the call and names the arg."""

@@ -566,7 +566,11 @@ closed files nothing (exit 2).
 `conveyor.sh heals check` (the Board's "Check which are fixed") checks the open entries against main with calls of a
 first and a second reader: Haiku and Sonnet on Claude by default, or the models that
 `conveyor.sh control heals check.first|check.second <model> [<effort>]` sets, on Claude, Codex or OpenCode. Each call
-can only read the copy of main. A call that fails is tried one more time, 20 seconds later. A Claude call is not
+can only read the copy of main. `conveyor.sh heals fix` (the Board's "Fix comments with <fixer>") runs its fixer,
+judge and larger model on the models that `conveyor.sh control heals fix.fixer|fix.judge|fix.second` sets, else on the
+pack's `heals.fix.*` (docs/configuration.md, Self-heals fix). The Board's Rules tab sets all five in its **Self-heals**
+rows, under **Models & AI**. Before a run, the Board shows the cost of the last done run on the same models, else its
+estimate for the default models while each step is at its default, else "no estimate for this model". A call that fails is tried one more time, 20 seconds later. A Claude call is not
 tried again when its output says a usage limit or a refused login. When a call fails for good, the check fails and its reason quotes the call's own words, with
 what looks like a credential left out. The call's prompt, output and error output go to `healscheck-failed/` (`ask`,
 `out` and `err`, readable by the user alone) beside `healscheck.json` in the state folder, and the record's

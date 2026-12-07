@@ -386,7 +386,8 @@ Cards:
   same way. The judge only reads, so it takes a model that `models.allowed` lists for the reviewer. The fixer and the
   second model change files, so they take a model that `models.allowed` lists for the builder. `control heals
   fix.fixer default` takes the setting off, and the step runs on the pack's `heals.fix.fixer` again, or on its default
-  model when the pack sets none.
+  model when the pack sets none. On the Board, the **Self-heals** rows of the Rules tab (**Models & AI**) send
+  `control heals` for each of the five steps ([Board](board.md)).
   `control model|reviewer|judge|tests|fix|test-fix <cli> <model> [effort]` sets a seat on claude, codex, opencode or antigravity.
   An OpenCode builder, fix or test-fix seat set with an effort is checked by one OpenCode run first, and an effort or
   model OpenCode refuses is not saved ([OpenCode builder](../conveyor/README.md#opencode-builder)).
@@ -762,7 +763,7 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
 - `heals fix stop` stops the fix that runs. It lands what passed so far and leaves the other entries open. When no fix
   runs, it exits 2. `heals fix stop <run id>` stops the fix only when its `id` in `healsfix.json` is `<run id>`.
 
-  On the Board, **Fix comments with Haiku** on the Self-heals tab runs `heals fix`, and **Stop the fix run** runs
+  On the Board, **Fix comments with <fixer>** on the Self-heals tab runs `heals fix`, and **Stop the fix run** runs
   `heals fix stop <run id>` ([Self-heals tab](board.md#self-heals-tab)).
 
 Findings that repeat:

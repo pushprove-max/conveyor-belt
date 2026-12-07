@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's selfheals (healssnap(), lib/snapshot.sh): the self-heals list and the docs list, each open entry
 newest first with its areas, the dropped entries, the last sort, the record of the last `heals check` (check;
-each entry's own check, as its line holds it but an old reader name, checkby()) and of the last `heals fix` with its entries (fix), and what a start
-of `heals fix` takes now (fixable). Each self-heals entry carries where it points, as
+each entry's own check, as its line holds it but an old reader name, checkby()) and of the last `heals fix` with its entries (fix), what a start
+of `heals fix` takes now (fixable), and the default model of each step (stepModels). Each self-heals entry carries where it points, as
 a batch packs it (healspos(), HEALSPOSJQ, lib/healspos.sh): the file its finding names (fileof(), AREAJQ,
 lib/areas.sh), the line of it, and the test files the test map gives that file (healsmap(): mapread(),
 lib/testmap.sh, read only while the list has a line). Each entry of both lists carries its way of healing (healof(),
@@ -313,9 +313,26 @@ def healssnap(f, cards=(), ended=None, snap=None):
         dropped = harmends(sort_by(xs, lambda x: g(x, "dropped", "time") if g(x, "dropped", "time") not in (None, False) else "")[::-1], en)
         return {"entries": o, "areas": _areas(o), "docs": {"entries": do, "areas": _areas(do)}, "dropped": dropped,
                 "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl"))), "check": checkpart(f), "fix": fixpart(f),
-                "fixable": fixable(f, es, m)}
+                "fixable": fixable(f, es, m), "stepModels": stepmodels(f)}
     except JqError:
         return None
+
+
+def stepmodels(f):
+    """healssnap's stepModels: the model each Self-heals step runs on when the control record's heals sets none, as
+    healsmodel() (lib/healscheck.sh) reads it: a fix step's pack heals.fix.<step> when it names one, else the step's
+    model of the fact healsdefault (HEALSDEFAULT, lib/control.sh); None when the snapshot is not given that fact. The
+    Board's Models page and Self-heals page name it for a step left at the default."""
+    if f.healsdefault is None:
+        return None
+    out = {}
+    for k, d in f.healsdefault.items():
+        try:
+            v = f.get(f"heals.{k}") if k.startswith("fix.") else None
+        except PackError:
+            v = None
+        out[k] = v if isinstance(v, str) and v else d
+    return out
 
 
 # HEALSFIXRE and HEALSFIXEST of lib/healsfix.sh.

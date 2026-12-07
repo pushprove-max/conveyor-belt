@@ -2,7 +2,8 @@
 """POST /control's heals action (dashboard_server_control.py) for the Self-heals tab's Queue again on a row of Moved up
 to harm: `heals harm --again <id>` runs `conveyor.sh heals harm --again <id>` (healsharmagain(), lib/healsharmagain.sh),
 through dashboard_server.py's handler in this process (dashboard_handlers.py). Each case checks the command the host
-would run (the conveyor.sh stub records it), and that a refused request runs nothing."""
+would run (the conveyor.sh stub records it), and that a refused request runs nothing. A Self-heals row of the Rules
+tab's Models & AI (heals <step> <model> [<effort>] | default) runs `conveyor.sh control heals`."""
 import os
 import unittest
 
@@ -43,6 +44,21 @@ class HealsHarmAgain(unittest.TestCase):
                 fresh_control()
                 body = act('heals', *args)
                 self.assertEqual((self.ctl(body), calls()), (400, ''), f'heals_harm_again_refused: POST /control {body} answered {self.out!r}')
+
+    def test_step_model_runs_control_heals(self):
+        # Bug it catches: a Self-heals row of the Rules tab (heals <step> <model> [<effort>] | default) runs
+        # `conveyor.sh heals batch ...` or is refused, so the step's model never changes; other shapes run nothing.
+        for args in (('check.first', 'gpt-5.5-mini', 'high'), ('fix.second', 'default')):
+            with self.subTest(args=args):
+                fresh_control()
+                body = act('heals', *args)
+                self.assertEqual((self.ctl(body), calls().split('\n')[0].split(' ', 1)[1]), (200, ' '.join(('control', 'heals') + args)),
+                                 f'heals_step_model: POST /control {body} answered {self.out!r}')
+        for args in (('check.third', 'm'), ('fix.judge', 'default', 'high'), ('fix.judge', 'm', 'loud'), ('fix.judge',)):
+            with self.subTest(args=args):
+                fresh_control()
+                body = act('heals', *args)
+                self.assertEqual((self.ctl(body), calls()), (400, ''), f'heals_step_model_refused: POST /control {body} answered {self.out!r}')
 
 
 if __name__ == '__main__':

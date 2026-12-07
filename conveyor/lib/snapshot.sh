@@ -261,7 +261,9 @@
 #   files alone. An entry a fix marked, on the list or dropped, has its fix in its line;
 #   fixable, what a start of `heals fix` takes now: {ids (the entries healsfixentries() gives against main's head;
 #   null when git cannot list main's files), estimate (the pack's heals.fix.estimate, HEALSFIXEST when not set, null
-#   when it is no number)}.
+#   when it is no number)}; stepModels, the model each Self-heals step runs on when the control record's heals sets
+#   none ({check.first, check.second, fix.fixer, fix.judge, fix.second}: a fix step's pack heals.fix.<step>, else
+#   HEALSDEFAULT, lib/control.sh, which the snapshot is given as its fact healsdefault; null when it is not given).
 # branches: the cards land-branch made that landed or closed, on any day (landed and cost.cards drop a card after
 #   today and after the 7 days; a lane left as it was still has to be told its change landed): card, issue,
 #   title, step, time. Only the newest of those that share an issue and a title, so a branch landed again is one row;
@@ -513,7 +515,7 @@ snapfacts() {
     "cache=${XDG_CACHE_HOME:-}" "testpool=${CONVEYOR_TEST_POOL:-}" "benchsource=${CONVEYOR_BENCH_SOURCE:-}"
     "presets0=$PRESETS0" "presets=$PRESETS" "presettop=$PRESETTOP" "presetrules=$PRESETRULES" "suitetag=$(suitetag)"
     "snaphook=${CONVEYOR_SNAP_HOOK:-}" "path=$PATH" "quiet=${SNAPQUIET:-}"
-    "nightlyoff=$NIGHTLYOFF" "releasestale=$RELEASESTALE")
+    "nightlyoff=$NIGHTLYOFF" "releasestale=$RELEASESTALE" "healsdefault=$HEALSDEFAULT")
 }
 # history -- the lists the snapshot cuts, whole, and the card origins (HISTORY); a state with none yet has a snapshot
 # built first to write it (`conveyor.sh snapshot --fresh`, pylib.snapshot's build).

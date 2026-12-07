@@ -1327,6 +1327,16 @@ one control, and the value in force is the selected part.
      Under the boxes, a line says what the build machine has: `Installed: <version> at <path>`, or `Not installed on
      the build machine: setup can install it`. When Serena is not installed, you cannot check a box, and a rule that
      is on says `Serena rule on, but serena is not installed`. You can still clear a box that is checked.
+   - **Self-heals**: the models of the two buttons of the Self-heals tab, **Check which are fixed** and **Fix
+     comments**, one row for each step: **Check: first reader**, **Check: second reader**, **Fix: fixer**, **Fix:
+     judge** and **Fix: larger model**. Each row has a model menu and an effort menu. The first entry of the model menu
+     is **Default** with the model that the step uses when you set none: Haiku and Sonnet for the check, and for the
+     fix the pack's `heals.fix.fixer`, `heals.fix.judge` and `heals.fix.second`, or Haiku, Haiku and Opus
+     ([Self-heals fix](configuration.md#self-heals-fix)). The other entries are the models that the pack allows on
+     claude, codex or opencode: the reviewer's models for the two readers and the judge, which only read, and the
+     builder's models for the fixer and the larger model, which change files. The effort menu shows when a model is
+     picked. A change of a menu sends it at once (`conveyor.sh control heals <step> <model> [<effort>]`, or `default`,
+     [Commands](commands.md)). The setup does not ask these rows.
 3. **Belt & lanes**
    - **Belt concurrency**: **Cards at once**. It counts every card on the belt, in any step, a card that waits too. A
      card that lands or pushes, or has landed or pushed, does not count. The machine's test slots limit tests. The
@@ -3211,8 +3221,13 @@ With no entry, the tab says what the list is for.
   **Check which are fixed** checks each open entry against main as it is now, and drops the fixed entries whose file
   main changed (`conveyor.sh heals check`, [Harm or self-heals](cards.md#harm-or-self-heals)). A fixed entry whose
   file did not change stays on the list, marked for you to read. Click it, and it says "Click again
-  to check N entries (about $X)". The cost is that of the last check for each entry it read, or $0.02 for each entry
-  when no check ran yet. Click again to start the check. While a check runs, the button is **Stop check**: click it,
+  to check N entries (about $X)". The cost is that of the last check for each entry it read, when that check ran on
+  the models that a check uses now. Otherwise, with both readers at the default, it is an estimate for the default
+  models. When a reader is set to another model on the Rules tab (**Self-heals**, under **Models & AI**), the ask says
+  "no estimate for this model" until a check on that model is done. A reader set to its default model, at no effort
+  or at medium, counts as the default. A model that the pack no longer allows counts as not set, as the check then
+  uses the default. Click
+  again to start the check. While a check runs, the button is **Stop check**: click it,
   then click it again. It stops only the check that the tab shows: when another check started since, it stops nothing
   and the note says why. A stopped check drops nothing and marks nothing. A model call of the check that fails is
   tried one more time, 20 seconds later, while the other calls go on. A call on Claude is not tried again when its
@@ -3222,11 +3237,14 @@ With no entry, the tab says what the list is for.
   state folder, until a later check fails. When they cannot be kept, the reason says so. When the tab shows more than one project, the
   button is off, as **Audit self-heal patterns** is. When the build machine refuses, the note above the rows says why.
   After a check, the line "last check <date> <time>, N fixed of M" shows under the button.
-  **Fix comments with Haiku** fixes the open `cleanup` entries about a comment, a file header or doc text, with no
-  card (`conveyor.sh heals fix`, [Commands](commands.md)). Click it, and it says "Click again to fix N comment entries
+  **Fix comments with <fixer>** fixes the open `cleanup` entries about a comment, a file header or doc text, with no
+  card (`conveyor.sh heals fix`, [Commands](commands.md)). The button names the fixer's model, such as **Fix comments
+  with Haiku**. Click it, and it says "Click again to fix N comment entries
   (about $X)". N counts the entries that a run takes now: the entries of kind cleanup that name a file on main and
   have one of the words "comment", "header says", "doc says", "docs say" or "describes". The cost is N times the
-  pack's `heals.fix.estimate`. When the Board cannot read the files on main, the button is off. Click again to start
+  pack's `heals.fix.estimate`. When a step of the run is set to another model on the Rules tab, the cost is that of
+  the last done run for each entry when that run used the same three models, and before such a run the ask says "no
+  estimate for this model". When the Board cannot read the files on main, the button is off. Click again to start
   the run. While a run is on, the button is **Stop the fix
   run**: click it, then click it again. It stops only the run that the tab shows, and it lands what passed so far.
   When no entry is open for it, the button is off and says "No comment or doc entry is open". When the tab shows more
@@ -3267,12 +3285,14 @@ With no entry, the tab says what the list is for.
   file change?** (for each fixed entry). When it is done, four tiles give the result: **Fixed on main, dropped**,
   **Fixed, file unchanged**, **Still open** (how many Haiku and how many Sonnet called open, also the entries that
   left the list since or went to a batch card) and **Unsure**. Under
-  them, the entries that Haiku and Sonnet read with their cost, and the cost for each entry.
-- **Fix comments with Haiku** box: under the check's box, after a run started. It shows the state, main's commit
+  them, the entries that Haiku and Sonnet read with their cost, and the cost for each entry. Haiku and Sonnet are the
+  default readers: the texts name the models that this check ran on, also when you set other models since. A check
+  that does not record its models names them "the first reader" and "the second reader".
+- **Fix comments with <fixer>** box: under the check's box, after a run started. It shows the state, main's commit
   ("main" and the commit) and the cost (so far, while it runs). While the run is on, or when it failed, four step
   cards show "done / of" and a bar: **1. Haiku fixes** (a session for each file), **2. No code changed?** (the files
   that the proof and the check step read), **3. Haiku judges** (each fixed entry) and **4. Opus takes the rest** (each
-  entry that did not pass). The step names give the models of the pack. When the run is done or stopped, four tiles
+  entry that did not pass). The step names give the models that the run uses. When the run is done or stopped, four tiles
   give the result: **Landed after the Haiku judge**, **Landed, fixed by Opus**, **Already fixed, dropped** and **Still
   open**. **Still open** says why the entries stay open: a landing failed, not a comment job, a check failed, the
   second model changed nothing, the second model gave no verdict, or the run stopped before the second model took
@@ -3302,7 +3322,8 @@ With no entry, the tab says what the list is for.
   file and line, why it left as a chip (expired, dropped by you, moved up to harm in red, or fixed on main in green)
   with the card it was filed as or the card that fixed it, such as "fixed on main by #77": an issue number is a link chip,
   and a card ID (a card filed with no issue) is a chip with no link. Then come the judge's reason
-  and the proof. An entry that a check dropped shows "Fixed on main · check of <date>" and Sonnet's reason.
+  and the proof. An entry that a check dropped shows "Fixed on main · check of <date>" and the second reader's reason,
+  such as Sonnet's.
   An entry that a landed card fixed does not, also when a check marked it before.
   Before the kind of a checked entry, a chip gives the check's mark: "Check: fixed, file unchanged", or "Check: open"
   or "Check: unsure" with the date of the check.
@@ -3317,7 +3338,8 @@ With no entry, the tab says what the list is for.
   level, the kind, the days left, the area, the review that found it, the file (a link to the line), how often it
   was seen again, the judge's reason (**Why it self-heals**), the guard for an Already guarded entry (**Guarded by**),
   the **Proof** and the entry's history. For a checked entry, **Last check** gives the verdict, who read it ("Haiku,
-  then Sonnet" or "Haiku", the date and main's commit), why, and for a fixed entry its file with "no change since the
+  then Sonnet" or "Haiku" with the default readers; "the first reader" and "the second reader" when the last check
+  did not read it; the date and main's commit), why, and for a fixed entry its file with "no change since the
   entry". For an entry that a fix run left open, **Last fix run** gives its chips, the reason and, when there is one,
   the comment before and after. A **Fixed, file unchanged** entry has two buttons. **Drop as fixed** (click it, then click it again) moves
   it to the dropped entries as fixed (`conveyor.sh heals fixed`). **Keep (clear the mark)** keeps it on the list and

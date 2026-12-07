@@ -17,8 +17,8 @@
 # that mark). A stopped or failed check drops nothing and marks nothing.
 # Its record, HEALSCHECK: {id, repo, sha (main's commit), started, ended, state: running | done | stopped | failed, pid
 # and pidStarted (p_started(), lib/portable.sh: a pid used again by another process is not the runner) while it runs, reason (failed: why), steps: [{name: first | second | files, done, of}], usd, counts: {fixedDropped,
-# fixedUnchanged, open, unsure}, models: {first: {entries, usd, open}, second: {entries, usd, open}}} (open, the
-# entries each reader marked open, once done), failedAt (a check failed by a call: HEALSCHECKFAILED, which then holds that
+# fixedUnchanged, open, unsure}, models: {first: {model, entries, usd, open}, second: {model, entries, usd, open}}} (model,
+# the model healsmodel() gave the reader as the run started; open, the entries each reader marked open, once done), failedAt (a check failed by a call: HEALSCHECKFAILED, which then holds that
 # call's ask, out and err; a later failed check writes over it, a check that passes leaves it; none when they could
 # not be copied, and the reason says so), written at the start,
 # after each group and at the end; a new check replaces it. Each call's usage, read by its CLI's own reader, is priced
@@ -26,14 +26,12 @@
 # first and second has haiku and sonnet in their place (steps[].name, by, models); the snapshot reads it as first and
 # second (checknames(), pylib/snapshot/heals.py).
 HEALSCHECKGROUP=10 HEALSCHECKAT=4 HEALSCHECKLIMIT=1800 HEALSCHECKAGAIN=20
-# The default model of each Self-heals step that healsmodel() reads, run on claude at medium effort.
-HEALSDEFAULT='{"check.first": "claude-haiku-5-5", "check.second": "claude-sonnet-5-5", "fix.fixer": "claude-haiku-5-5", "fix.judge": "claude-haiku-5-5", "fix.second": "claude-opus-5-5"}'
 # A Self-heals step's model, {agent, model, effort}. Its kind is the okmodels() list it takes: builder for a step that
 # changes files (fix.fixer, fix.second), else reviewer. The control record's heals.<kind>.<step> (`control heals`) when
 # the pack's models.allowed still lists its model for the step's kind on claude, codex or opencode, at its effort,
 # else medium (an OpenCode one at none, no variant, as the builder seat takes it); else, for a fix step, the pack's
 # heals.fix.<step>, on the CLI whose list of that kind holds it, or on claude when models.allowed.claude holds it, at
-# medium (OpenCode: none); else the step's HEALSDEFAULT model on claude at medium. Fails for a step it does not know,
+# medium (OpenCode: none); else the step's HEALSDEFAULT model (lib/control.sh) on claude at medium. Fails for a step it does not know,
 # and with 2, saying why, for a pack's heals.fix.<step> that no such list holds.
 healsmodel() { # <check.first | check.second | fix.fixer | fix.judge | fix.second>
   local c a p='' r w
@@ -163,6 +161,8 @@ healscheckrun() { # <w> <the record>
   HCACCT=$(ctlacct "$(ctl 2>/dev/null)"); claudedyn # CLAUDE_DYN, CLAUDE_HL (lib/control.sh)
   # Each step's model, read at the start: a `control heals` while the check runs is for the next one.
   m1=$(healsmodel check.first) && m2=$(healsmodel check.second) || { HCWHY="the models of the check's steps could not be read"; rc=1; }
+  # The record keeps the model of each reader: the Board names it, and prices the next check from this one only on it.
+  [ $rc != 0 ] || healscheckset --argjson a "$m1" --argjson b "$m2" '.models.first.model = $a.model | .models.second.model = $b.model' || rc=1
   [ $rc != 0 ] || healscheckstep first "$m1" "$w/entries" || rc=$?
   if [ $rc = 0 ]; then
     jq -c --slurpfile v "$w/first.v" '. as $x | select(any($v[]; .id == $x.id and .v == "OPEN") | not)' "$w/entries" > "$w/second.in" \

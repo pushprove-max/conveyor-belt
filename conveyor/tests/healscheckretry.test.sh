@@ -240,6 +240,10 @@ t_healscheckclis() {
     || fail "opencode was not called 2 times with prov/mod-1, or claude was called: $(cat "$STUB/sessions")"
   jq -e '[.models.first.usd, .models.second.usd] | all(type == "number" and . > 0)' "$ST/healscheck.json" > /dev/null \
     || fail "the record has not both steps' usage: $(cat "$ST/healscheck.json")"
+  # Bug it catches (#3087 review): the record kept no reader's model, so the Board named the readers chosen since and
+  # priced the next check from a check on other models.
+  [ "$(jq -c '[.models.first.model, .models.second.model]' "$ST/healscheck.json")" = '["gpt-6.1-sol","opencode:prov/mod-1"]' ] \
+    || fail "the record does not keep the model each reader ran on: $(jq -c .models "$ST/healscheck.json")"
   # With both settings absent, the same check calls claude with claude-haiku-5-5, then claude-sonnet-5-5.
   loop control heals check.first default > /dev/null && loop control heals check.second default > /dev/null || fail "default was refused"
   echo FIXED > "$STUB/clverdict"; : > "$STUB/sessions"
