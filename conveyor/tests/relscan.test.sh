@@ -98,3 +98,20 @@ t_relscanrefuse() {
   [ $rc = 2 ] && cmp -s "$st" "$STUB/store-before" && grep -q 'holds no warning test-sleep at a.test.sh:2; nothing changed' <<<"$out" \
     || fail "keep of a line the scan did not warn about did not exit 2 alone ($rc): $out $(cat "$st")"
 }
+
+# Bug caught (review of #3054, F1): release-prep gave the scan to jq as one argument, so a scan whose dismissed list
+# ran over the 131072 bytes one argument may have kept no patternWarnings in the record, and keep exited 2. A file
+# with a 100-byte path holds 500 lines of one warning, all dismissed by one entry.
+t_relscanbig() {
+  local w out p st=$T/$CASE/cards/release/scan-dismissed.json; rssetup
+  p="$(printf 'd%.0s' $(seq 40))/$(printf 'f%.0s' $(seq 51)).test.sh"
+  mkdir -p "$R/${p%/*}" && for i in $(seq 500); do printf '%s %s\n' "$RSW" 1; done > "$R/$p" && git -C "$R" add "$p" \
+    && git -C "$R" commit -qm 'test: big' && mkdir -p "${st%/*}" \
+    && jq -n --arg w "$RSW 1" --arg f "$p" '[{id: "test-sleep", file: $f, text: $w, why: "on purpose", time: "2026-01-01T00:00:00Z"}]' > "$st" \
+    && [ ${#p} = 100 ] || fail "the fixture could not be made"
+  # BASH_ENV empty: the runner's (tools/sh-accel/load.sh) loads a jq builtin, which takes an argument of any size; the
+  # engine run by hand runs the jq program, which Linux starts only with each argument under 128 KiB.
+  w=$(BASH_ENV='' rsscan); [ ${#w} -gt 131072 ] && jq -e '.dismissed == 500 and (.dismissedItems | length) == 500' <<<"$w" > /dev/null \
+    || fail "the scan did not keep all 500 dismissed warnings in a record over 131072 bytes (${#w} bytes): ${w:0:300}"
+  out=$(loop release-scan keep test-sleep "$p" 1 2>&1) || fail "keep of a dismissed warning in a large scan failed: $out"
+}
