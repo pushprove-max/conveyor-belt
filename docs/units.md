@@ -403,42 +403,10 @@ A section with nothing to show has one dim line: `nothing on the belt`, `nothing
 The pane and `/units` write times of day in the form that the Board's **Time** setting gives, or the `time` setting
 ([Settings](#settings)).
 
-### Links to the evidence
-
-Under a card that needs you, the pane shows one line of links to the files that tell why. In `/units` it is the
-same line as text.
-
-```text
-test tests/test_cart.py:212 · log c4-3850.test
-```
-
-- `test`: each test file that failed at the card's last Test step, with its first failing line when the test log
-  names one. At most 3.
-- `log`: the log of the step the card stopped at.
-- `changed`: for a card that waits for your yes to a visible change, the files of its change. At most 3.
-- `finding`: each open finding of the card's last review, with its file and line. At most 3.
-
-Click a link to open the file in your computer's default app (`open` on macOS, `xdg-open` on Linux). It does not
-open in Claude Code's file view. When the cards build on this computer, the file opens as it is. When they build on
-another computer (the `ssh` of the host file), the pane first copies the last 2 MB of the file to
-`~/.cache/conveyor/units/<card>/<file name>` on this computer, then opens the copy. Only your user can read the copy.
-When the copy fails, a line
-under the links tells why, and nothing opens:
-
-```text
-units: could not copy c4-3850.test from buildbox: buildbox did not answer
-```
-
-When the board comes from the Board's live feed, the file comes from the computer and main checkout where the feed
-read the card. When the host file reads that project on another computer or in another checkout, nothing is copied,
-and the line under the links names the two places.
-
-The links work the same way in the Code tab of Claude Desktop.
-
 ### The Needs you tab
 
 Each card that needs you is one card that you can press. The card shows the same lines as under `NEEDS YOU` on
-Board. Its links show under the card. Press the card to open its buttons under it. Press it again to close them. The
+Board. Press the card to open its buttons under it. Press it again to close them. The
 buttons are the same as in [The actions tab](#the-actions-tab), and a button that asks for two presses asks for two
 here too.
 
@@ -470,7 +438,7 @@ its place: `Before: 4958fb6` (the base commit) or `After: the card's change`. `B
 snapshot gives no base commit. When the card kept no pictures, as in a project that takes no screenshots, the two
 texts show. That text shows when the picture is not there, while it is copied, when it is not a PNG file, when it is over 4096 pixels on a side, and when the
 pictures on the tab are over 2 MiB together. When the snapshots come from a build machine, each picture is copied
-first to `~/.cache/conveyor/units/<card>/`, as a file of a link is. A picture that did not come is asked for again
+first to `~/.cache/conveyor/units/<card>/`. Only your user can read the copy. A picture that did not come is asked for again
 a minute later.
 
 ### The actions tab
@@ -647,11 +615,6 @@ shows:
   `Before: 4958fb6`, `Before: none taken` or `After: the card's change`. The text shows when the picture is not
   there, is not a PNG file or is over 400 KB. When the snapshots come from a build machine, each picture is copied
   first to `~/.cache/conveyor/units/<card>/`. A picture that did not come is asked for again a minute later.
-- Under a card that needs you, the paths of its [links to the evidence](#links-to-the-evidence), one a line: the
-  label, then the path in a fixed-width font, for example `test tests/test_cart.py:212`, and a **Copy**
-  button. Copy puts the path, with its line, on your clipboard, and the button then says `Copied`. When Claude
-  Desktop does not let the card use the clipboard, the button says `Not copied`: select the path and copy it. The
-  card does not open the file.
 - Two buttons. Open the board shows the whole board in a large view, with the belt, the queue and the waiting issues.
   Read again reads the board again. The card also reads it again every 30 seconds while you can see it.
 - In the large view, each card on the belt has a thin bar of its steps done, with the text `Review · step 2 of 6`, and

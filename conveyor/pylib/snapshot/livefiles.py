@@ -95,7 +95,7 @@ def steplog(cards, st, main, c, step):
         if p != ".." and not p.startswith(("../", "/")):
             return p
         if hascards:
-            # A path with a slash that does not start with ../ is read from the checkout (hooks/units-fetch.sh file), so
+            # A path with a slash that does not start with ../ reads as one from the checkout, so
             # a state folder inside the cards folder is named through the cards folder's own name.
             p = os.path.relpath(k, cards)
             return p if p.startswith("../") else os.path.join("..", os.path.basename(os.path.normpath(cards)), p)

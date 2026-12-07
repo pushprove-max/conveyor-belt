@@ -31,8 +31,8 @@
 # ssh, else why nothing was asked: nofile (no host file; the line then names the two paths looked at) or config (it
 # is not understood).
 # Usage: units-fetch.sh [feed <units-feed.json> | map <units-feed.json> | fresh <repo>... | stamp | foreman
-# | act [--from <ssh target> <main>] <repo> <action> [<arg>...] | file <repo> <card> <label> <path>]. act: one of the Board's actions, run on the
-# host (below). file: a file a card that needs you names, found or copied to open (below). foreman:
+# | act [--from <ssh target> <main>] <repo> <action> [<arg>...] | file <repo> <card> shot <name>]. act: one of the Board's actions, run on the
+# host (below). file: a picture of a card waiting for a yes, found or copied to read (below). foreman:
 # the Foreman's lines alone, nothing else read. map: as feed, but it ends after the testmap, maprec and maphost lines,
 # with no engine and no host line. /units runs the plugin's own fetch in this mode when the project's engine is older
 # and prints no maphost line (hooks/units.tsx mapOfOwn).
@@ -231,39 +231,27 @@ if [ "$mode" = act ]; then
   [ "$rc" != 124 ] || out="$host did not finish in time; the change may or may not have been made"
   printf '%s\n' "${out:-$host refused it (exit $rc)}" >&2; exit "$rc"
 fi
-# file <repo> <card> <label> <path>: a file that a card in the snapshot's needsYou names (its paths), for the /units
-# pane to open (hooks/units.tsx openPath). path is from the record's main checkout, or, for a log named alone
-# (<card>.<log>) or kept away (below), from the record's cards folder, named as the stamp reads it (below). The file is
+# file <repo> <card> shot <name>: a picture of a card waiting for a yes, for the /units pane's Needs you tab and the
+# Chat card (units-actions.tsx readPic, desktop/units-mcp/server.py): name is a PNG screenshot the card kept (the
+# snapshot's needsYou.waiting shots, named by its content), in kept/<card>/shots/ of the record's state folder
+# (keepshots(), conveyor/lib/push.sh); one over 2 MiB, more than the pane can draw, is refused (exit 3). The file is
 # found where the snapshots are asked. Here, it prints the file's path. With a build machine (over ssh by rssh), it
-# copies the last 2 MB of the file to <cache folder>/conveyor/units/<card>/<its name> here, readable by this user only
-# (a build log can hold what other users of this computer must not read), and prints that copy's path. Any other exit:
-# nothing to open, with the reason on stderr. With <ssh target> <main> (a live feed's card: the machine, empty for this
-# one, and the main its snapshot was read at), the file is found only when those are the host file's for that record.
-# Label shot: path is the name of a PNG screenshot the card waiting for a yes kept (the snapshot's needsYou.waiting
-# shots, named by its content), in kept/<card>/shots/ of the record's state folder (keepshots(), conveyor/lib/push.sh);
-# one over 2 MiB, more than the pane can draw, is refused (exit 3).
+# copies the file to <cache folder>/conveyor/units/<card>/<its name> here, readable by this user only, and prints that
+# copy's path. Any other exit: nothing to read, with the reason on stderr. With <ssh target> <main> (a live feed's
+# card: the machine, empty for this one, and the main its snapshot was read at), the file is found only when those are
+# the host file's for that record.
 if [ "$mode" = file ]; then
-  [ $# = 4 ] || [ $# = 6 ] || { echo 'usage: units-fetch.sh file <repo> <card> <label> <path> [<ssh target> <main>]' >&2; exit 2; }
+  [ $# = 4 ] || [ $# = 6 ] || { echo 'usage: units-fetch.sh file <repo> <card> shot <name> [<ssh target> <main>]' >&2; exit 2; }
   repo=$1 card=$2 label=$3 p=$4
   [[ $card =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "not a card id: $card" >&2; exit 2; }
-  [[ $label =~ ^(test|log|changed|finding|shot)$ ]] || { echo "not a path label: $label" >&2; exit 2; }
-  [ "$label" != shot ] || [[ $p =~ ^[0-9a-f]{40,64}\.png$ ]] || { echo "not a kept PNG screenshot name: $p" >&2; exit 2; }
-  # away: a blocked card's log kept in a state folder outside the checkout, named from the cards folder as the snapshot
-  # names it (steplog(), conveyor/pylib/snapshot/livefiles.py): one or more ../, then no . or .. part, then
-  # kept/<card>/<card>.<log>. It is the one path out of the checkout that is read.
-  away=0 r=$p x=${p##*/}
-  while [[ $r == ../* ]]; do r=${r#../}; done
-  [ "$label" != log ] || [ "$r" = "$p" ] || [[ /$r/ == */../* || /$r/ == */./* || $r == /* || $r == *//* || $r == *[[:cntrl:]]* ]] \
-    || [[ ! ${x#"$card".} =~ ^(out|review|test)$ || $x != "$card".* ]] || [[ $r != kept/"$card/$x" && $r != */kept/"$card/$x" ]] || away=1
-  [[ -n $p && $p != /* && ( /$p/ != */../* || $away = 1 ) && $p != *[[:cntrl:]]* ]] || { echo "not a path in the checkout: $p" >&2; exit 2; }
+  [ "$label" = shot ] || { echo "not a picture label: $label" >&2; exit 2; }
+  [[ $p =~ ^[0-9a-f]{40,64}\.png$ ]] || { echo "not a kept PNG screenshot name: $p" >&2; exit 2; }
   [ -e "$cfg" ] && [ "$ok" = 0 ] || { echo 'conveyor/host.json is missing or not understood' >&2; exit 1; }
   recat "$repo" "${@:5}" || exit 1
-  c="m=$(printf %q "$m") p=$(printf %q "$p"); f=\$m/\$p"
-  [ "$label" != log ] || { [[ $p == */* ]] && [ "$away" = 0 ]; } \
-    || c="$c; d=\$(CONVEYOR_MAIN=\$m bash $(printf %q "$engine/conveyor/conveyor.sh") state-dir 2>/dev/null); k=\$(head -n 1 \"\$d/cards-folder\" 2>/dev/null); case \$k in conveyor-cards|conveyor-cards-*) ;; *) k=conveyor-cards ;; esac; f=\${m%/*}/\$k/\$p"
-  [ "$label" != shot ] || c="$c; d=\$(CONVEYOR_MAIN=\$m bash $(printf %q "$engine/conveyor/conveyor.sh") state-dir 2>/dev/null) && [ -n \"\$d\" ] || { echo \"no state folder there\"; exit 3; }; f=\$d/kept/$(printf %q "$card")/shots/\$p"
+  c="m=$(printf %q "$m") p=$(printf %q "$p")"
+  c="$c; d=\$(CONVEYOR_MAIN=\$m bash $(printf %q "$engine/conveyor/conveyor.sh") state-dir 2>/dev/null) && [ -n \"\$d\" ] || { echo \"no state folder there\"; exit 3; }; f=\$d/kept/$(printf %q "$card")/shots/\$p"
   c="$c; [ -f \"\$f\" ] || { echo \"no such file there\"; exit 3; }"
-  [ "$label" != shot ] || c="$c; [ \"\$(wc -c < \"\$f\")\" -le 2097152 ] || { echo \"the screenshot is over 2 MiB\"; exit 3; }"
+  c="$c; [ \"\$(wc -c < \"\$f\")\" -le 2097152 ] || { echo \"the screenshot is over 2 MiB\"; exit 3; }"
   if [ "$remote" = 0 ]; then
     out=$(timeout -k 2 15 bash -c "$c; printf '%s\n' \"\$f\""); rc=$?
     [ "$rc" != 0 ] || { printf '%s\n' "$out"; exit 0; }

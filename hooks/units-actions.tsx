@@ -5,7 +5,7 @@ import { CARD_KEYS, actionsOf, parseActions, parseFixes } from './actions'
 import type { Act, Def, Fix, Row } from './actions'
 import { C, cols, fitWidth, plain } from './elements'
 import type { Line as Drawn } from './elements'
-import { linkLines, needLinesOf, noteLines } from './sources'
+import { needLinesOf, noteLines } from './sources'
 import type { Need, Snap, State } from './sources'
 
 // The /units pane's five tabs, Board, Actions, On the belt, Needs you and Landed (hooks/units.tsx draws them under the
@@ -653,12 +653,12 @@ export const pngOf = (b64: string): Png | null => {
   const bytes = Math.floor(b64.replace(/=+$/, '').length * 3 / 4), width = at(16), height = at(20)
   return bytes <= PIC_BYTES && width > 0 && height > 0 && width <= PIC_SIDE && height <= PIC_SIDE ? { png: b64, bytes, width, height } : null
 }
-// A file card n names (label: its path's label, or shot for a picture), found by the fetch's file mode: here as it is,
+// A picture card n names (label shot), found by the fetch's file mode: here as it is,
 // or copied from a build machine to ~/.cache/conveyor/units/<card>/ (units-fetch.sh file), with the path it printed;
 // else why there is none. A fetch with no file mode is not run (it would take `file` for a whole fetch), nor is one for
 // a live feed's card that does not name where it was read: the fetch finds the file only when the host file reads that
 // record there (n.from). The session's own project's cards carry no project name: repo is the own one, as the fetch
-// names it. Used by a press on a card's link (units.tsx openPath) and by the Needs you tab's pictures (readPic).
+// names it. Used by the Needs you tab's pictures (readPic).
 export async function fileOf($: EngineInterface, fetch: string, cwd: string, n: Need, repo: string, label: string, path: string): Promise<{ path: string } | { why: string }> {
   const text = await $.fs.read(fetch).catch(() => undefined)
   if (typeof text !== 'string' || !text.includes('"$mode" = file')) return { why: `${fetch} has no file mode (the project's engine is older)` }
@@ -684,8 +684,7 @@ async function readPic($: EngineInterface, ctx: Ctx, n: Need, repo: string, file
 // Button keyed need:<card>, a card: a Box of its NEEDS YOU lines and, for a card waiting for a yes to a visible change
 // (Need yes; its pictures: Need shots), its Before and After Images, side by side where each is 16 columns or more, as png bytes. alt: `Before:
 // <base commit>` (`Before: none taken` when the snapshot names no base commit) and `After: the card's change`, drawn in
-// place of a picture that is missing, over 4096 px a side, or over what the tree's Images may still hold. Its links go
-// after it, as a card holds no Markdown. A press opens its actions under it: its NEEDS YOU row of the Actions tab
+// place of a picture that is missing, over 4096 px a side, or over what the tree's Images may still hold. A press opens its actions under it: its NEEDS YOU row of the Actions tab
 // (actionsOf), drawn by rowElOf with no lead, so the same buttons and two-press confirms; the card in focus has the
 // letters of CARD_KEYS on them. After the cards, each answer of a card the snapshot no longer lists, with its Undo
 // (goneRows). lines: units.tsx's drawing of Lines; board: the Board's address (State boardUrl).
@@ -724,8 +723,7 @@ export async function needsEl($: EngineInterface, ui: { Box: El; Text: El; Butto
       </Box>
     ), tall + 1]
   }
-  // The map of screen rows to cards: each part adds the rows its drawing takes, as it is drawn, a blank Line a row (a
-  // Line of links, a Markdown run, is given whole: units.tsx's rowAt counts the rows it wraps to).
+  // The map of screen rows to cards: each part adds the rows its drawing takes, as it is drawn, a blank Line a row.
   const errors = [got, fx].flatMap(x => ('error' in x ? [x.error] : []))
   const drawn: Drawn[] = [], of: (string | null)[] = []
   const add = (ls: Drawn[], card: string | null) => { drawn.push(...ls); of.push(...ls.map(() => card)) }
@@ -751,9 +749,9 @@ export async function needsEl($: EngineInterface, ui: { Box: El; Text: El; Butto
     const pair = n.yes ? [picEl(repo, n, 'Before', shots?.before ?? null, shots?.base ? `Before: ${shots.base.slice(0, 7)}` : 'Before: none taken'),
       picEl(repo, n, 'After', shots?.after ?? null, 'After: the card\'s change')] : []
     const act = open === n.card && r ? rowOf($, { ui, defs, p, own, w, ctx, keyOf: a => (mine ? CARD_KEYS[a.id] : undefined), bare: true })(NEEDS)(r) : null
-    const body = needLinesOf(s, n, cw, true, []), links = linkLines(s, n, w)
+    const body = needLinesOf(s, n, cw, true)
     const tall = pair.length ? side ? Math.max(...pair.map(x => x[1])) : pair.reduce((x, y) => x + y[1], 0) : 0
-    add([[], ...body, ...blank(tall), ...links, ...blank(act?.rows ?? 0)], n.card)
+    add([[], ...body, ...blank(tall), ...blank(act?.rows ?? 0)], n.card)
     return (
       <Box key={`card:${n.card}`} flexDirection="column">
         <Text key="gap"> </Text>
@@ -763,7 +761,6 @@ export async function needsEl($: EngineInterface, ui: { Box: El; Text: El; Butto
             {pair.length ? <Box key="pics" flexDirection={side ? 'row' : 'column'}>{side ? [pair[0]?.[0], <Text key="sp"> </Text>, pair[1]?.[0]] : pair.map(x => x[0])}</Box> : null}
           </Box>
         </Button>
-        {lines(links, `l${i}-`)}
         {act?.el ?? null}
       </Box>
     )
