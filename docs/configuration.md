@@ -345,8 +345,12 @@ the last of their cases ends. Their results can show in a different order from t
 A test file can set its own time limit with a line `# timeout: <seconds>` among the comments at its top. Words after
 the number are a note. Past that limit, Conveyor stops the file and every process that it started, and the output says
 that the file timed out. A file without that line has the time limit of the card's test run (`testTimeout`). On a
-busy machine, the limit of the line is longer ([The load factor](#the-load-factor)). For a file of `conveyor/tests/`,
-the limit counts only the time that its cases run. The time that its cases wait for a free test slot does not count.
+busy machine, the limit of the line is longer ([The load factor](#the-load-factor)). The limit counts only the time
+that the file's cases run. Two waits do not count: the wait of its cases for a free test slot (a file of
+`conveyor/tests/`), and the wait of its runner for room in the temp folder before its cases start (the host file's
+`testTmpWaitSec`, [setup.md](setup.md)). Your own runner can tell Conveyor its waits in the same way
+([conveyor/README.md](../conveyor/README.md)). A wait for room that reaches `testTmpWaitSec` still ends as before: the
+file does not start, and its output says how long it waited for room, not that it timed out.
 
 If the pack has no `test.fileCommand`, Conveyor runs each test file with the runner of its language, from the folder
 of the package that holds the file: `node --test`, vitest, jest or `bun test` under a `package.json`, `pytest`, `go

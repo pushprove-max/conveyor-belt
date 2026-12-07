@@ -111,20 +111,48 @@ share_noroom() {
 # the descriptor, so the share is held until the last of them ends. The room, beside the shares the other files hold
 # there, of this run or of another, is checked and the share taken under the folder's lock, so two runs never both
 # take the last room. While there is no room and a file holds a share there, it waits for one to end (up to half the
-# time left under a file's own time limit, below); with none, it waits for room (share_roomwait) up to SHARE_WAIT
-# seconds (less under that limit too), or not at all once a file of the same run did not start
+# time left under a file's own time limit, share_room); with none, it waits for room (share_roomwait) up to SHARE_WAIT
+# seconds, or not at all once a file of the same run did not start
 # for want of room (a <folder>.noroom beside <temp folder>: share_run), as the room did not come back for that one. It
 # fails when there is still none, and SHARE_WHY says why. With no shares folder it only checks the room, and waits for
 # it the same way. A wait is logged (share_waitlog).
+# Its wait goes to the wait file CONVEYOR_TEST_SLOTWAIT names (a file's run of its own, conveyor/lib/fileeach.sh), in
+# the form of the runner's wait for a test slot (conveyor/conveyor.test.sh), the seconds already there added:
+# `<seconds> <epoch second it began>` while it waits (share_waitbegin), `<seconds>` once it ends. The file's time limit
+# leaves it out (fe_clock: the owner, 2026-12-07: the limit counts only the time the cases run). Bug #3085: the wait
+# was written nowhere, and a file that waited for room timed out with no case failed. With no such variable (a file
+# run by hand), nothing is written. A file refused for want of room after a wait has `; it waited <n> s for room`
+# at the end of SHARE_WHY: the result names the wait.
 share_take() {
+  local r
+  SHARE_WAITAT=''; SHARE_WAITBASE=0
+  [ -z "${CONVEYOR_TEST_SLOTWAIT:-}" ] || { read -r SHARE_WAITBASE _ < "$CONVEYOR_TEST_SLOTWAIT"; } 2>/dev/null
+  [[ $SHARE_WAITBASE =~ ^(0|[1-9][0-9]{0,8})$ ]] || SHARE_WAITBASE=0
+  share_room "$@"; r=$?
+  [ -n "$SHARE_WAITAT" ] || return "$r"
+  [ -z "${CONVEYOR_TEST_SLOTWAIT:-}" ] || { echo "$((SHARE_WAITBASE + EPOCHSECONDS - SHARE_WAITAT))" > "$CONVEYOR_TEST_SLOTWAIT"; } 2>/dev/null
+  [ "$r" = 0 ] || [ -z "$SHARE_NOROOM" ] || SHARE_WHY+="; it waited $((EPOCHSECONDS - SHARE_WAITAT)) s for room"
+  return "$r"
+}
+
+# share_waitbegin: the start of share_take's wait, once for each share_take (SHARE_WAITAT), written to the wait file.
+share_waitbegin() {
+  [ -z "$SHARE_WAITAT" ] || return 0
+  SHARE_WAITAT=$EPOCHSECONDS
+  [ -z "${CONVEYOR_TEST_SLOTWAIT:-}" ] || { echo "$SHARE_WAITBASE $SHARE_WAITAT" > "$CONVEYOR_TEST_SLOTWAIT"; } 2>/dev/null
+}
+
+# share_room <temp folder>: share_take's own wait and take of the share, as share_take describes them.
+share_room() {
   local d=${SHARE_DIR:-} l f o w=${SHARE_WAIT:-0} end note=1 left fend=''
   SHARE_RES=''; SHARE_NOROOM=''; SHARE_WAITED=''
   ! compgen -G "${1%/*}/*.noroom" > /dev/null || { w=0; note=''; }
-  # Under a time limit of the file's own (CONVEYOR_TEST_END: the engine's fileeach()), each wait takes at most half the
-  # time left (fend), so the file ends as a host problem, not at that limit as a test that ran out of time: the wait
-  # for the shares of other files too (Bug #1662: another run held its share past the limit of a file that waited).
+  # Under a time limit of the file's own (CONVEYOR_TEST_END: the engine's fileeach()), the wait for the shares of other
+  # files takes at most half the time left (fend), so the file ends as a host problem (Bug #1662: another run held its
+  # share past the limit of a file that waited). The wait for room alone is not cut by that limit: the limit leaves
+  # it out (share_take), and testTmpWaitSec bounds it.
   if [[ ${CONVEYOR_TEST_END:-} =~ ^[0-9]+$ ]]; then
-    left=$(((CONVEYOR_TEST_END - EPOCHSECONDS) / 2)); [ "$left" -ge 0 ] || left=0; [ "$left" -ge "$w" ] || w=$left
+    left=$(((CONVEYOR_TEST_END - EPOCHSECONDS) / 2)); [ "$left" -ge 0 ] || left=0
     fend=$((SECONDS + left))
   fi
   end=$((SECONDS + w))
@@ -148,7 +176,7 @@ share_take() {
     if [ "$o" = 0 ]; then share_roomwait "$1" "$end" "$note" || return 1
     elif [ -n "$fend" ] && [ "$SECONDS" -ge "$fend" ]; then
       SHARE_NOROOM=1; [ -n "$note" ] || share_waitlog; [ -z "$note" ] || SHARE_WHY+=$(share_quotanote "$1"); return 1
-    else share_waitlog; sleep 0.5; fi
+    else share_waitlog; share_waitbegin; sleep 0.5; fi
   done
 }
 
@@ -161,7 +189,7 @@ share_take() {
 # read (SHARE_WHY says so), with no SHARE_NOROOM.
 share_roomwait() {
   share_free "$1" > /dev/null || return 1
-  [ "$SECONDS" -ge "$2" ] || { share_waitlog; sleep 1; return 0; }
+  [ "$SECONDS" -ge "$2" ] || { share_waitlog; share_waitbegin; sleep 1; return 0; }
   SHARE_NOROOM=1; [ -n "$3" ] || share_waitlog; [ -z "$3" ] || SHARE_WHY+=$(share_quotanote "$1"); return 1
 }
 

@@ -1509,8 +1509,14 @@ Make it run alone and the speed-up cards, the mutation check and `testaction run
 `test.poolCommand`, the card's test step and its run again after a failure run their files on the workers of that command in place of one process a file
 ([Which tests a card runs](../docs/configuration.md#which-tests-a-card-runs)). Each process has the file's own
 time limit, its `# timeout: <seconds>` line, if it has one. When the file runs past it, Conveyor stops the file
-and every process it started, and the file fails. For a file of `conveyor/tests/`, the limit counts only the time
-that its cases run, not the time that they wait for a free test slot. A file with no such line has no limit of its own: the `testTimeout`
+and every process it started, and the file fails. The limit counts only the time that the file's cases run: not the
+time that they wait for a free test slot, and not the time that the file's runner waits for room in the temp folder
+before they start (`share_take` in `.conveyor/test-share.sh`, up to the host file's `testTmpWaitSec`). Each file's
+command gets the path of a wait file in `CONVEYOR_TEST_SLOTWAIT`, and its runner writes its waits there, so another
+project's runner can write its own waits the same way. The file holds one line: `<seconds>`, the seconds waited so
+far, or, while a wait goes on, `<seconds> <epoch second the wait began>`, for example `12 1796659200`; Conveyor adds the
+seconds since that epoch second. A runner adds to the seconds already in the file. With no such variable (a file run
+by hand), nothing is written. A file with no `# timeout:` line has no limit of its own: the `testTimeout`
 setting limits the whole run, shared by all its files. The `# timeout:` limit is multiplied by the run's load factor, the
 1-minute load average per core, never less than 1 and never more than 3, rounded up to whole seconds. Each run gets
 the factor in `CONVEYOR_LOAD_FACTOR`, and the line that says a file timed out gives the factor when it is over 1
