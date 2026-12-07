@@ -558,8 +558,10 @@ fuparent() { # <issue json>
   jq -r '.body // "" | split("\n")[0]' <<<"$1" 2>/dev/null | sed -nE 's/^Follow-up to #([1-9][0-9]{0,8}) \(Conveyor card .*/\1/p'
 }
 # Parent issue <n> of a slice, held to one fact: a part gets only text the owner approved, of an issue Conveyor split.
-# The opening line of a part is only a claim, so <n> is read only when wassplit() finds that a card split it: a card
-# picked it, so the owner wrote or released it. It is then read as a card is built
+# The note of a part is only a claim, so <n> is read only when wassplit() finds that a card split it (a card picked
+# it, so the owner wrote or released it) and slicepart() finds the part among that split's parts. Bug: with no check
+# of the part, any issue whose text claimed a slice of a split issue took its text (and the lint gate's yes for a
+# policy file it names, lintcalled(), lib/lint.sh). It is then read as a card is built
 # from an issue: ghissue() (lib/ghlimit.sh, asked of GitHub, never the pick's list), then relbody() (lib/pick.sh), so an
 # edit after the owner's release that the owner did not make never reaches the part. With no released sum (a `control
 # hold` took the entry out), relbody() refuses it while the text of the yes is kept (RELBODIES), which the pick keeps
@@ -570,9 +572,27 @@ fuparent() { # <issue json>
 # issue, cannot be read or is refused, or who opened it cannot be read. A card
 # reads its slice's parent once (slicepre(), in cardopen(), lib/card.sh, which keeps SLICEP and SLICEJ local):
 # inherit() and parentbrief(), each in a subshell of it, take that read (SLICEJ, "" when it failed) and read no other.
-sliceget() { # <parent number>
+sliceget() { # <parent number> <part issue number, 0 for a card with no issue> [<part card>]
   if [ "${SLICEP:-}" = "$1" ]; then [ -n "${SLICEJ:-}" ] && printf '%s\n' "$SLICEJ"; return; fi
-  wassplit "$1" && ownedget "$1"
+  wassplit "$1" && slicepart "$1" "${2:-}" "${3:-}" && ownedget "$1"
+}
+# 0 when the records make the part a part of a split of #<parent>: a GitHub issue <number> is on the filed list of a
+# split or grown line of #<parent> (the lines wassplit() reads); a card with no issue (<number> 0) is <card>, whose
+# entry in TACARDS names #<parent> as its parent with the label "Split part of #<parent>" (splitcards(), lib/slices.sh;
+# growparts(), lib/grow.sh, whose grown line of a part with no issue is under issue 0). 1 otherwise.
+slicepart() { # <parent number> <part issue number> [<part card>]
+  local r
+  [[ $1 =~ ^[1-9][0-9]*$ && $2 =~ ^[0-9]+$ ]] || return 1
+  if [ "$2" != 0 ]; then
+    # Read whole before jq, as wassplit() does: piped, jq stops at the match and the reader dies of SIGPIPE (pipefail).
+    r=$({ endedrecs && stdb ask issue retried "$1" -- issue cards "$1"; } 2>/dev/null) || return 1
+    jq -Rne --argjson n "$1" --argjson f "$2" \
+      'any(inputs | fromjson? | objects | select((.step == "split" or .step == "grown") and .issue == $n and .result == "split");
+        any((if .step == "split" then .split else .grown end) | objects | .filed | arrays | .[]; . == $f))' <<<"$r" >/dev/null 2>&1
+  else
+    [ -n "${3:-}" ] && jq -e --arg c "$3" --argjson p "$1" \
+      'any(.cards[]? | objects | select(.card == $c); .parent == $p and .label == "Split part of #\($p)")' "$TACARDS" >/dev/null 2>&1
+  fi
 }
 # The issue <n> a review follow-up follows, read as sliceget() reads a part's parent (ownedget()), and only when the
 # records show that a card of #<n> filed the follow-up (wasfiled()): its opening line is only a claim. Fails otherwise.
@@ -618,9 +638,9 @@ wassplit() { # <issue number>
   jq -Rne --argjson n "$1" 'reduce (inputs | fromjson? | objects | select((.step == "split" or .step == "grown") and .issue == $n and .result == "split")) as $_ (false; true)' <<<"$r" >/dev/null 2>&1 \
     || { [ $? = 1 ] && return 1; return 2; }
 }
-slicepre() { # <issue json>
+slicepre() { # <issue json> <card>
   local p; SLICEP=''; SLICEJ=''; p=$(sliceparent "$1"); [ -n "$p" ] || return 0
-  SLICEJ=$(sliceget "$p") || SLICEJ=''; SLICEP=$p
+  SLICEJ=$(sliceget "$p" "$(jq -r '.number // 0' <<<"$1" 2>/dev/null)" "${2:-}") || SLICEJ=''; SLICEP=$p
 }
 # The parent issue of a slice of a split, for the slice's brief (brief(), lib/session.sh, puts it in the issue part,
 # before `# Card record`: the build session and the reviewer read it as part of the request): its title and body as
@@ -628,11 +648,11 @@ slicepre() { # <issue json>
 # part, one added after the split too. A parent that cannot be read is named as such, and the brief is still made.
 # Nothing for an issue that is no slice.
 PARENTMAX=12000
-parentbrief() { # <issue json>
+parentbrief() { # <issue json> <card>
   local p j t b
   p=$(sliceparent "$1"); [ -n "$p" ] || return 0
   printf '## The parent issue #%s (as it is now)\n' "$p"
-  if ! j=$(sliceget "$p") || ! t=$(jq -er '.title | strings' <<<"$j" 2>/dev/null) \
+  if ! j=$(sliceget "$p" "$(jq -r '.number // 0' <<<"$1" 2>/dev/null)" "${2:-}") || ! t=$(jq -er '.title | strings' <<<"$j" 2>/dev/null) \
     || ! b=$(jq -er '.body // "" | strings' <<<"$j" 2>/dev/null); then
     printf 'The parent issue #%s could not be read.\n' "$p"; return 0
   fi

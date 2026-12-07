@@ -10,7 +10,7 @@ brief() { # <card> <issue json> <header>
   packget rulings.log log || return 1
   [[ $log != "~/"* ]] || log=$HOME/${log#"~/"}
   printf 'Conveyor card %s. %s\n\n' "$1" "$3"
-  issuepart "$2" "$(parentbrief "$2")" || return 1 # parentbrief(): a split slice's parent issue, inside the request (lib/paths.sh)
+  issuepart "$2" "$(parentbrief "$2" "$1")" || return 1 # parentbrief(): a split slice's parent issue, inside the request (lib/paths.sh)
   stdb ask card "$1" || return 1
   [ -n "$log" ] || return 0
   printf '\n# Decision records for this area\n'

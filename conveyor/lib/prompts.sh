@@ -408,14 +408,14 @@ conditional() { # <issue json>
 # USER-VISIBLE sentence of its last review that gave one (the card records; "" when none is there). Nothing when the
 # issue has its own line, is no follow-up, no issue up its chain has a line, or GitHub does not answer.
 inherit() { # <issue json>
-  local body p i=0 j l s sec
-  body=$(jq -r '.body // ""' <<<"$1")
+  local body p i=0 j l s sec pn
+  body=$(jq -r '.body // ""' <<<"$1") && pn=$(jq -r '.number // 0' <<<"$1") || return 0
   ! grep -q '^Visible change approved:' <<<"$body" || return 0
   while [ $i -le "$FUDEPTHMAX" ]; do
     j=$(jq -cn --arg b "$body" '{body: $b}'); p=$(fuparent "$j"); s=''; [ -n "$p" ] || { p=$(sliceparent "$j"); s=1; }
     [ -n "$p" ] || return 0
-    i=$((i + 1)) # a slice's parent: the card's one read of it (sliceget(), lib/paths.sh)
-    if [ -n "$s" ]; then j=$(sliceget "$p"); else j=$(timeout 60 gh issue view "$p" --json number,body 2>/dev/null); fi && body=$(jq -er '.body // ""' <<<"$j" 2>/dev/null) || return 0
+    i=$((i + 1)) # a slice's parent: the card's one read of it (sliceget(), lib/paths.sh), for the part pn, the issue whose body was read (a card with no issue: as cardopen() read it, SLICEP)
+    if [ -n "$s" ]; then j=$(sliceget "$p" "$pn"); else j=$(timeout 60 gh issue view "$p" --json number,body 2>/dev/null); fi && body=$(jq -er '.body // ""' <<<"$j" 2>/dev/null) && pn=$(jq -r '.number // 0' <<<"$j") || return 0
     l=$(grep '^Visible change approved:' <<<"$body" | tail -n 1 | tr -d '\r')
     [ -z "$l" ] || break
   done

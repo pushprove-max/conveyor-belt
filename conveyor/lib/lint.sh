@@ -581,7 +581,7 @@ lintyes() { # <issue json> <kept body file> <hash>
 lintcalled() { # <issue json> <files, one a line> <card>
   local n p j='' a='' b=''
   n=$(jq -r '.number // 0' <<<"$1") || return 1
-  p=$(sliceparent "$1"); if [ -n "$p" ]; then j=$(sliceget "$p") || j=''; else p=$(fuparent "$1"); [ -z "$p" ] || j=$(fuget "$p" "$n" "${3:-}") || j=''; fi
+  p=$(sliceparent "$1"); if [ -n "$p" ]; then j=$(sliceget "$p" "$n" "${3:-}") || j=''; else p=$(fuparent "$1"); [ -z "$p" ] || j=$(fuget "$p" "$n" "${3:-}") || j=''; fi
   if [ "$n" != 0 ] || [ -n "$j" ]; then a=$(jq -r '.body // "" | strings' <<<"$1") && a=$(unfenced 0 "" "$a") || a=''; fi
   [ -z "$j" ] || { b=$(jq -r '.body // "" | strings' <<<"$j") && b=$(unfenced 0 "" "$b"); } || b=''
   jq -cen --arg a "$a" --arg b "$b" --arg f "$2" --arg y "${LANDLINTYES:-}" '
