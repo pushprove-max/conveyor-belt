@@ -348,6 +348,19 @@ class Similar(unittest.TestCase):
         self.assertEqual(got, {})
         self.assertNotIn('zebra', json.dumps(got))
 
+    def test_the_scan_dossier_counts_no_words_of_an_area_rule_linked_outside_the_repository(self):
+        # Bug caught: defenses() follows the linked.md link out of the repository and puts the outside file's word
+        # count in the dossier's defenses.areaRules.
+        out = os.path.join(self.tmp.name, 'dossier.json')
+        with mock.patch.dict(os.environ, {'CONVEYOR_CARD_RULES': self.core}):
+            self.assertEqual(ca.main(['--repo', self.repo, '--since', 'all', '--diffs', 'none', '--out', out]), 0)
+        with open(out, encoding='utf-8') as fh:
+            got = json.load(fh)['defenses']
+        self.assertEqual({r['file']: r['words'] for r in got['areaRules']},
+                         {'.conveyor/rules/src.md': len(SRCRULE.split()), '.conveyor/rules/web.md': len(WEBRULE.split()) + len(WEBHEAD.split()) + 2,
+                          'linked.md': None})
+        self.assertIsInstance(got['cardRulesWords'], int)
+
 
 if __name__ == '__main__':
     unittest.main()

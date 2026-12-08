@@ -79,10 +79,19 @@ def defenses(repo):
             scripts.append(f'size, limit {c["size"]["file"]} lines')
         else:
             raise TypeError(f'the pack {os.path.join(repo, ".conveyor", "project.json")}: lint command {i} has neither a run command nor a size limit')
-    return {'cardCoreWords': words(corerules()),
-            'cardCoreLimit': limit, 'cardRulesWords': words(os.path.join(repo, '.conveyor', 'card-rules.md')),
-            'areaRules': [{'glob': g, 'file': f, 'words': words(os.path.join(repo, f))} for g, f in areas.items()],
-            'lintScripts': scripts}
+    # The pack's rule files are counted only inside the repository (repotext()): a link out of it counts as None.
+    root = os.path.realpath(repo)
+    top = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        def count(path):
+            got = repotext(top, root, path)
+            return None if got is None else len(got[1].split())
+        rules = count(os.path.join(repo, '.conveyor', 'card-rules.md'))
+        arearules = [{'glob': g, 'file': f, 'words': count(os.path.join(repo, f))} for g, f in areas.items()]
+    finally:
+        os.close(top)
+    return {'cardCoreWords': words(corerules()), 'cardCoreLimit': limit, 'cardRulesWords': rules,
+            'areaRules': arearules, 'lintScripts': scripts}
 
 
 def paragraphs(text):
@@ -118,22 +127,26 @@ def contents(text):
     return {stem(w) for w in re.findall(r'[a-z0-9]+', re.sub(r"n't\b", ' not', text.lower())) if w not in STOPWORDS}
 
 
-def readrule(top, root, path, core=False):
-    """(<name>, [(<paragraph>, <its content words>)]) of a rule file, or None when it is not read: only a file whose
-    real path is inside the repository <root> (its real path, open as the folder <top>), or the core card rules, is
-    read. The real path is read below <top> with no link followed (nofollow.read(), which refuses a .. part), so a link
-    put in place after the realpath is not followed out of the repository. A file outside the repository is named by
-    its file name alone."""
+def repotext(top, root, path, core=False):
+    """(<name>, <text>) of a rule file, or None when it is not read: only a file whose real path is inside the
+    repository <root> (its real path, open as the folder <top>), or the core card rules, is read. The real path is read
+    below <top> with no link followed (nofollow.read(), which refuses a .. part), so a link put in place after the
+    realpath is not followed out of the repository. A file outside the repository is named by its file name alone."""
     rel = os.path.relpath(os.path.realpath(path), root)
     raw, name = nofollowread(top, os.fsencode(rel)), rel
     try:
         if raw is None and core:
             with open(path, 'rb') as fh:
                 raw, name = fh.read(), os.path.basename(path)
-        text = None if raw is None else raw.decode('utf-8')
+        return None if raw is None else (name, raw.decode('utf-8'))
     except (OSError, UnicodeDecodeError):
         return None
-    return None if text is None else (name, [(p, contents(p)) for p in paragraphs(text)])
+
+
+def readrule(top, root, path, core=False):
+    """(<name>, [(<paragraph>, <its content words>)]) of a rule file read by repotext(), or None when it is not read."""
+    got = repotext(top, root, path, core)
+    return None if got is None else (got[0], [(p, contents(p)) for p in paragraphs(got[1])])
 
 
 def notes(repo, cards, changed, similar):
