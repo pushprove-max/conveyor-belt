@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Commit patterns box's rules that use no page (parts/tests-patterns.js landedRow() and effLine()): the Recurrence
-// text and the Outcome chip of a landed pattern from its tracked entry (pssnap(), lib/patternscan.sh), and the box's
-// line of how many counted landed patterns are Lower after. The part is run in a bare
-// context that gives it only DASH_APP.part, so no page is built.
+// The Commit patterns box's rules that use no page (parts/tests-patterns.js landedRow(), effLine() and patternRow()):
+// the Recurrence text and the Outcome chip of a landed pattern from its tracked entry (pssnap(), lib/patternscan.sh),
+// the box's line of how many counted landed patterns are Lower after, and the drawer's Matches chip of a matched
+// pattern. The part is run in a bare context that gives it only DASH_APP.part, so no page is built.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 let api = null;
-// num, obj, list and plural as panels/tests.js gives them to the part.
+// num, obj, list and plural as panels/tests.js gives them to the part; tests(), field() and button() as stubs, with
+// no pattern in the store, for patternRow().
 const shared = {
   S: {}, ACTS: {},
+  tests: () => ({ patternScan: { patterns: [] } }),
+  field: () => ({}), button: () => ({}),
   plural: (k, one, many) => `${k} ${k === 1 ? one : many}`,
   num: (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null),
   obj: (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null),
@@ -49,4 +52,18 @@ test('effLine: a count the time limit ended is not a counted landed pattern', ()
   assert.equal(api.effLine([ended]), 'No landed pattern has a count after it yet.');
   assert.equal(api.effLine([ended, { id: 'p', before: { hits: 2, exposed: 50 }, after: { hits: 0, exposed: 120 }, outcome: 'Lower after' }]),
     'Lower after: 1 of 1 counted landed pattern.');
+});
+
+// Bug it catches (issue 3094): the drawer's row of a pattern whose MATCH line the scan tested on its proof commits
+// has no Matches chip (or one that says "proven"), or a pattern with no matchProof (not matched, or no MATCH line)
+// gets one anyway. patternRow() is run with a ctx of plain objects: chip() gives {chip, tone}, so the row's chips are
+// read with no page.
+test('patternRow: a matched pattern has the Matches chip of its proof commits, another pattern none', () => {
+  const node = (tag, cls, text) => ({ tag, cls, text, dataset: {}, kids: [], append(...k) { this.kids.push(...k); } });
+  shared.S.ctx = { h: node, chip: (chip, tone) => ({ chip, tone }), text: { fill: (el) => el } };
+  const chips = (p) => api.patternRow({ id: 's' }, { severity: 'P2', target: 'a.sh', summary: 's', ...p }, [], { why: new Map() }, '')
+    .kids.filter((k) => k && k.chip && k.chip.startsWith('Matches'));
+  assert.deepEqual(chips({ id: 'm', match: 'x', matchGlob: '*.sh', matchProof: { shows: 2, of: 3 } }),
+    [{ chip: 'Matches 2 of 3 proof commits', tone: 'ok' }]);
+  assert.deepEqual(chips({ id: 'n', match: null, matchProof: null }), []);
 });

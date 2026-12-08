@@ -562,10 +562,15 @@ Tests:
   [--source <commits|selfheals|both>] [--model <cli>:<model>:<effort>]` asks the Tests seat, or the model of
   `--model`, in a read-only session, for the bug classes that come back in the git history and for cards that stop
   them. For a `LINT` pattern with no signature, the model can give a `MATCH: <glob> | <regular expression>` line.
-  The scan tests the match on the commits that the pattern's cards cite: it must find a line that a fix removed, or
-  that another commit added, in 2 or more of them, and 5% or less of the lines of its files now. Lines under a
+  The scan tests the match on the commits that the pattern's cards cite. A fix shows the pattern when the match finds
+  a line that the fix removed and no line that it added. Another commit shows it when the match finds a line that the
+  commit added and no line that it removed. The match must show in 2 or more of these commits, and find 5% or less of
+  the lines of its files now. Lines under a
   `fixtures` folder, lines of a moved file, and test files (unless the glob fits only test files) do not count. A
-  matched pattern is counted with its match before and after its card lands. A match that is not matched is named in
+  matched pattern is counted with its match before and after its card lands: the commits after the landing commit,
+  and the same number of commits before it. The landing commit is on neither side. On each side, the count gives the
+  commits that change a file of the match (exposed) and, of these, the commits that add a line that the match finds
+  (hits). A removed line is not a hit. A match that is not matched is named in
   the scan's skipped lines with the reason. `--source` sets what the scan reads: the commits, the self-heals lists, or both (the default; `commits` with
   `--diff`). A scan of the self-heals can also propose self-heals to move up to harm, to drop, or to fix as a batch.
   It never changes the self-heals lists. The Board's Commit patterns drawer shows these proposals. Its buttons run

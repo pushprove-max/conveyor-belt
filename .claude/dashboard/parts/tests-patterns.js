@@ -16,7 +16,8 @@
 // a refusal shows under Run scan (#2680). While a
 // scan runs, the box shows a bar of its time used, its text as it comes, Stop (pattern-scan [stop, <id>]) and Copy.
 // The newest scan that ended done (latest) opens in a drawer: its patterns by tier, each with its severity, how often
-// it recurs a week, its status in the store and Dismiss (pattern-scan-dismiss [<id>, <pattern>, --why, <reason>]); under
+// it recurs a week, its status in the store, Matches <n> of <m> proof commits when its MATCH line was matched
+// (matchText()) and Dismiss (pattern-scan-dismiss [<id>, <pattern>, --why, <reason>]); under
 // each pattern its cards, each with a checkbox, the commits that prove it (linked in the project's repoUrl), its text and
 // a fold to edit its title and text (none for a card filed: the scan's filed), and File N selected cards
 // (pattern-scan-file [<id>, --cards <n>,..., --edit <n> <title> <text>...], as the Suite speed box files: fileCards(),
@@ -251,6 +252,12 @@
       }));
     return row;
   }
+  // The chip text of a pattern of the scan whose MATCH line was matched (matchProof {shows, of}, lib/patternscan.sh
+  // psmatches()): "Matches <n> of <m> proof commits"; null for any other pattern or a matchProof it does not read.
+  function matchText(p) {
+    const m = obj(p.matchProof), n = m && num(m.shows), of = m && num(m.of);
+    return n === null || of === null ? null : `Matches ${n} of ${of} proof commits`;
+  }
   function patternRow(l, p, cs, pk, repo) {
     const h = S.ctx.h, li = h('li', 'tests-patterns-pattern'), per = num(p.baselinePerWeek), st = statusEls(p, repo);
     li.dataset.item = `pattern:${p.id}`;
@@ -258,6 +265,8 @@
     S.ctx.text.fill(said, `\`${p.target}\`: ${p.summary}`, repo, new Set(), 'notes');
     li.append(S.ctx.chip(String(p.severity), TONE[p.severity] || 'quiet'), ' ', S.ctx.chip(per === null ? 'Recurs: not known' : `Recurs ${per} a week`, 'info'), ' ', said);
     if (st.length) li.append(' ', ...st);
+    const m = matchText(p);
+    if (m) li.append(' ', S.ctx.chip(m, 'ok'));
     if (!gone(p.id)) li.append(dismissRow(l, p, pk));
     const mine = cs.filter((c) => c.pattern === p.id);
     if (mine.length) { const ul = h('ul', 'tests-list tests-patterns-cards'); mine.forEach((c) => ul.append(cardRow(l, c, pk, repo))); li.append(ul); }
@@ -472,6 +481,6 @@
       modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME } = shared);
     NAME = shared.ACTS['pattern-scan'];
     Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: null });
-    return { patternsPart, landedRow, effLine };
+    return { patternsPart, landedRow, effLine, patternRow };
   });
 })();

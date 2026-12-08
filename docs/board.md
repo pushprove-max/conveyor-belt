@@ -2461,7 +2461,15 @@ scan.
 When a scan is done, its drawer opens in the box. The patterns are in groups by tier: Lint checks, Test invariants,
 Area rules, Brief hints, Refactors and Ignored rules. Each tier shows, and a tier with no pattern says "No patterns in
 this tier." Each pattern shows its severity, how many times a week it comes
-back, and its status when it is filed, landed or dismissed, with the reason of a dismissal. Under each pattern are its
+back, and its status when it is filed, landed or dismissed, with the reason of a dismissal. A `LINT` pattern with no
+signature can have a match: a line `MATCH: <glob> | <regular expression>` under its PATTERN line, which the scan
+tests on the commits that the pattern's cards cite. A fix shows the pattern when the match finds a line that the fix
+removed and no line that it added. Another commit shows it when the match finds a line that the commit added and no
+line that it removed. The match must show in 2 or more of these commits, and find 5% or less of the lines of its
+files now. Lines under a `fixtures`
+folder, lines of a moved file, and test files (unless the glob fits only test files) do not count. A pattern whose
+match passes shows "Matches <n> of <m> proof commits". A match that does not pass is in the scan's skipped lines, with
+the reason, and its pattern stays. Under each pattern are its
 cards. Each card has a checkbox, the commits that prove it (each a link to the commit on GitHub, when the project's
 origin is on GitHub), its text, and a fold where you can edit its title and text. **File N selected cards** files the
 cards that you checked, with your edits (`conveyor.sh pattern-scan file`). The build machine checks all the cards
@@ -2499,7 +2507,7 @@ When no pattern has landed, the table says "No landed patterns measured yet." A 
 landing commit, and the same number of commits before it. The landing commit is on neither side. When the card was
 filed from a scan of one area, the scan counts only the commits and lines of that area. On each side, an exposed
 commit is one that changes a file that the pattern's signature or match reads, and a hit is an exposed commit with a
-line that the signature or match finds. The recurrence shows `<hits> of <exposed> commits before, <hits> of <exposed> after`. The outcome is a
+line that the signature or match finds. For a match, only an added line is a hit: a removed line is not. The recurrence shows `<hits> of <exposed> commits before, <hits> of <exposed> after`. The outcome is a
 chip with one state:
 
 - "Not enough commits": a side has fewer than 30 exposed commits.
