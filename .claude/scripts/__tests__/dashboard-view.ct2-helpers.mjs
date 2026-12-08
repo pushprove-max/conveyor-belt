@@ -59,6 +59,22 @@ export function live(o, data) {
   return w;
 }
 export const $ = (w, sel) => w.document.querySelector(sel);
+// GET plan/mockup-seen as the server answers it, for a page with the Mockup lab (parts/plan-mockup.js, frameServed()).
+// jsdom loads no frame, so each lab frame's token is kept in w.frameGot once drawn, with status(q) of its src's query
+// then (200: its version served). Returns seen(url, opt): the answer, 200 for a token served with 200 and 404 for any
+// other, of a GET of plan/mockup-seen, or null for any other request.
+export function frameSeen(w, status) {
+  w.frameGot = {};
+  new w.MutationObserver((recs) => recs.forEach((r) => r.addedNodes.forEach((n) => (n.querySelectorAll ? [n, ...n.querySelectorAll('iframe')] : []).forEach((f) => {
+    const q = f.tagName === 'IFRAME' && new URLSearchParams((f.getAttribute('src') || '').split('?')[1]), t = q && q.get('frame');
+    if (t && !(t in w.frameGot)) w.frameGot[t] = status(q);
+  })))).observe(w.document, { childList: true, subtree: true });
+  return (url, opt) => {
+    const hit = !opt && /^plan\/mockup-seen\?frame=([0-9a-f]{32})$/.exec(url);
+    if (!hit) return null;
+    return Promise.resolve(w.frameGot[hit[1]] === 200 ? { ok: true, status: 200 } : { ok: false, status: 404 });
+  };
+}
 // A belt card's every recorded step on v2: its row has no "Show the time of every step", so its Inspect button opens
 // its Card Inspector, whose Steps & Timeline tab holds the timeline, open (parts/belt-inspect.js, steps()). Throws when
 // the row has no Inspect button or the Inspector draws no timeline, so a check never reads a missing one.
