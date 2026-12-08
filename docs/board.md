@@ -698,6 +698,33 @@ the bar asks you to confirm, with the plan's revision. **Confirm and run** reads
 the plan changed its revision, the bar sends nothing and tells you to ask again. Only an admin can start, resume or
 stop a plan.
 
+**Decisions** is the second stage. The list on the left has the plan's decisions, with a tick on each decision that
+has an option picked. The decision you are on has 2 to 4 option cards, each with a small picture of its layout and its pros and cons, and a table that
+compares the options. Click a card, or press `Alt+1` to `Alt+4`, to pick an option. The keys use the place of the
+key, so they are the same on each keyboard layout. They do nothing while you type in a field or while a window is
+open over the page. The table marks the column of the option you picked. Type a change to the option in the field
+below the table. A new pick or a change shows **Review stale**, because the last review did not see it. **Next
+decision** goes to the next decision. On the last decision, **Send choices** sends your picks and changes to the
+planner. **+ More options** asks the planner for 2 more options. A decision of the plan that the Board cannot read is
+not shown, and the stage tells you how many it left out.
+
+Each stage has the plan chat below it. Type a question and press Enter: it goes to the planner of the newest plan at
+once. The answer comes into the chat while the planner writes it, with **Stop**. **Stop** asks you to confirm in the
+bar, as **Stop run** does, a stop of the plan that writes the answer. The chat takes these commands. Type `/help` to
+see them. A command button below the chat keeps the text that you typed and did not send:
+
+- `Option A` to `Option D` picks that option of the decision on the Decisions stage, as a click on its card does.
+- `more options`, `/review`, `/mockup` and `/file` do not run at once. Each asks you to confirm in the bar, with the
+  plan's revision, as the button of the same action does. `more options`, `/review` and `/mockup` send the request to
+  the planner. `/file` files the plan's held issues.
+- `/stop` asks you to confirm a stop of the run that writes the answer in the chat. With no such run, it stops the
+  run of the newest plan.
+- `/model <cli> <model> <effort>` sets the **Planner** seat that **Start plan** uses. The CLI, model and effort must
+  each be one that the seat's lists have, in full. Otherwise the chat says what is wrong and changes nothing. A new
+  seat cancels the action that waits for you to confirm it.
+
+The chat refuses a command that starts with `/` and is not in this list, and sends nothing.
+
 With **Show** at all projects, a view with a panel of one project has the steering bar. Pick a project there to show
 it in those panels. The rest of the page still shows every project. **Filter whole Board to** sets **Show** to that
 project.

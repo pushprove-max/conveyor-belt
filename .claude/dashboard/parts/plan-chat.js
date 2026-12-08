@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: Apache-2.0
+// Plan's chat console, on every stage of the stepper (parts/plan-page.js draws it below the stage): the project's chat
+// log, the quick commands and the line to type in. parse() reads a line; plan-page.js does what it asks with the same
+// dispatcher as its buttons, so a command arms the same confirmation, bound to the plan's planRev, as its button.
+// Other text goes to the planner as a turn, whose answer comes into the log as it is written, with Stop. Every text is
+// set by textContent or .value. It loads before plan-page.js (panels/index.js DASH_PARTS), which reads
+// window.PLAN_CHAT at each draw.
+(() => {
+  'use strict';
+  // The commands that arm an action (plan-page.js ACTS), by what is typed.
+  const ACTS = { 'more options': 'more', '/review': 'review', '/mockup': 'mockup', '/file': 'file', '/stop': 'stop' };
+  const USAGE = 'Type /model <cli> <model> <effort>, for example /model codex gpt-6.2-sol low.';
+  const HELP = 'Commands: `Option A` to `Option D` | `more options` | `/model <cli> <model> <effort>` | `/review` | `/mockup` | `/file` | `/stop` | `/help`. Other text goes to the planner.';
+  const QUICK = ['/help', 'more options', '/review', '/mockup', '/file', '/stop'];
+  const list = (a) => (a.length ? a.join(', ') : 'none');
+  // /model's seat, from words (the line split at its spaces), the Planner's Rules role and planModels (the Rules
+  // part's), each word as typed: {seat}, or {error} for a CLI, model or effort the roster (CT_SHELL.planRoster) does
+  // not list whole, or a seat that cannot start. No part of a word is matched, and nothing is put in for one.
+  function model(words, role, planModels) {
+    const CT = window.CT_SHELL;
+    if (words.length !== 4) return { error: USAGE };
+    if (!role) return { error: 'The build machine names no models yet.' };
+    const [, cli, m, effort] = words, clis = CT.planRoster(role, { cli }, planModels).clis;
+    if (!clis.includes(cli)) return { error: `Unknown CLI "${cli}". The CLIs here: ${list(clis)}.` };
+    const ro = CT.planRoster(role, { cli, model: m }, planModels);
+    if (!ro.models.includes(m)) return { error: `Model "${m}" is not listed for ${cli}. Listed: ${list(ro.models)}.` };
+    if (!ro.efforts.includes(effort)) return { error: `Effort "${effort}" is not one that ${m} takes. It takes: ${list(ro.efforts)}.` };
+    if (ro.cannot) return { error: `The Planner cannot start: ${ro.cannot}.` };
+    return { seat: { cli, model: m, effort, other: false } };
+  }
+  // What line asks for: {kind: 'none'} (blank), 'help', 'act' {act}, 'option' {id} (Option A to D), 'model' {seat},
+  // 'turn' {text} (any other text, for the planner), or 'error' {text} (a /model that is not whole, or a slash command
+  // that is not one of the list).
+  function parse(line, role, planModels) {
+    const t = typeof line === 'string' ? line.trim() : '', low = t.toLowerCase(), words = t.split(/\s+/);
+    if (!t) return { kind: 'none' };
+    if (low === '/help') return { kind: 'help' };
+    if (Object.hasOwn(ACTS, low)) return { kind: 'act', act: ACTS[low] };
+    const o = /^option ([a-d])$/i.exec(t);
+    if (o) return { kind: 'option', id: o[1].toUpperCase() };
+    if (words[0].toLowerCase() === '/model') {
+      const got = model(words, role, planModels);
+      return got.error ? { kind: 'error', text: got.error } : { kind: 'model', seat: got.seat };
+    }
+    if (t.startsWith('/')) return { kind: 'error', text: `Unknown command ${words[0]}. Type /help for the commands.` };
+    return { kind: 'turn', text: t };
+  }
+  function msgEl(h, ctx, m, stop) {
+    const box = h('div', `cli-msg ${m.role}`), meta = h('div', 'cli-msg-meta');
+    meta.append(h('strong', null, m.actor));
+    if (m.live) {
+      meta.append(ctx.chip('writing', 'info'));
+      const b = h('button', 'btn btn-quiet', 'Stop');
+      b.type = 'button'; b.id = 'plan-chat-stop';
+      b.addEventListener('click', stop);
+      meta.append(b);
+    }
+    box.append(meta, m.text ? ctx.text.fill(h('div', 'cli-msg-body'), m.text, '', new Set(), 'why') : h('div', 'cli-msg-body', 'No text yet.'));
+    return box;
+  }
+  // The log of chat ([{role: you, planner, system or error; actor; text; live}]); stop: Stop of the answer written now.
+  function logEl(h, ctx, chat, stop) {
+    const log = h('div', 'cli-log');
+    log.id = 'plan-chat-log';
+    log.setAttribute('role', 'log');
+    if (!chat.length) log.append(h('p', 'board-from', 'Ask the planner a question, or type /help for the commands.'));
+    chat.forEach((m) => log.append(msgEl(h, ctx, m, stop)));
+    return log;
+  }
+  // The console from api: {title, seat (the planner's, in words), chat, line (the text typed and not sent), busy,
+  // send(line, typed: true from the line field, which a quick command leaves as it is), stop(), typed(line)}
+  // (plan-page.js's).
+  function el(h, ctx, api) {
+    const sec = h('section', 'cli-console'), head = h('header', 'cli-head'), quick = h('div', 'cli-quick');
+    sec.id = 'plan-chat';
+    sec.setAttribute('aria-label', 'Plan chat');
+    head.append(h('strong', 'cli-title', `conveyor plan > ${api.title}`));
+    if (api.seat) head.append(ctx.chip(api.seat, 'info'));
+    head.append(ctx.text.fill(h('span', 'board-from'), 'Type a question or a command (`/help`).', '', new Set(), 'why'));
+    quick.append(h('span', 'board-from', 'Commands:'));
+    QUICK.forEach((c) => {
+      const b = h('button', 'cli-chip', c);
+      b.type = 'button'; b.dataset.cliCmd = c; b.disabled = api.busy;
+      b.addEventListener('click', () => api.send(c));
+      quick.append(b);
+    });
+    const form = h('form', 'cli-input-bar'), input = h('textarea', 'field cli-input'), go = h('button', 'btn btn-primary', 'Send');
+    form.id = 'plan-chat-form';
+    input.id = 'plan-chat-input'; input.rows = 1; input.maxLength = 20000; input.value = api.line;
+    input.placeholder = 'Type a question, Option B, /model codex gpt-6.2-sol low, /review…';
+    input.setAttribute('aria-label', 'Message or command for the plan');
+    input.addEventListener('input', () => api.typed(input.value));
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
+    go.type = 'submit'; go.disabled = api.busy;
+    form.addEventListener('submit', (e) => { e.preventDefault(); if (!api.busy) api.send(input.value, true); });
+    form.append(h('span', 'cli-sigil', '>'), input, go);
+    sec.append(head, logEl(h, ctx, api.chat, api.stop), quick, form);
+    return sec;
+  }
+  window.PLAN_CHAT = { HELP, parse, el, logEl };
+})();

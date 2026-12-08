@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: Apache-2.0
+// Plan's chat console (parts/plan-chat.js) on every stage of parts/plan-page.js, and its stage 2, Decisions
+// (parts/plan-decisions.js): a chat command arms the same confirmation as its button, /model takes only a whole
+// listed seat, other text is a planner turn read into the chat with Stop, and Alt+1 to Alt+4 (by e.code) pick an
+// option as a click does. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
+import assert from 'node:assert/strict';
+import { deliver, settle, later, full, cases, $ } from './dashboard-view.helpers.mjs';
+import { v2, key } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+// Two decisions as a plan record holds them (parts/plan-decisions.js decisionsOf): D-01, of 4 options, with A chosen
+// and B advised.
+const DECISIONS = [
+  { id: 'D-01', title: 'Store', summary: 'Where the queue is kept.', recommended: 'B', chosen: 'A',
+    options: [{ id: 'A', name: 'Files', summary: 'One file a card.', pros: 'simple', cons: 'no locks', visual: 'table' }, { id: 'B', name: 'SQLite', pros: 'WAL', visual: 'split' },
+      { id: 'C', name: 'Postgres' }, { id: 'D', name: 'Cloud', visual: 'sqlite' }],
+    comparison: [['Setup', 'none', 'one file', 'a server', 'an account']] },
+  { id: 'D-02', title: 'Layout', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] },
+];
+const NONE = { decision: false, filed: false, mockup: false, review: false };
+// A plan record as `conveyor.sh plan list` gives it (lib/planrun.sh plan.json, with spent and saved), with decisions.
+const PLAN = { id: '0123456789ab', planRev: 1, cli: 'claude', model: 'claude-opus-5-5', effort: 'high', planusd: 5, state: 'done', run: 1,
+  created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12, saved: NONE, decisions: DECISIONS };
+// The page on Plan with the plan list plans. A POST to api/plans… is kept in w.planPosts and answered 202 with run 2
+// of the plan it names (PLAN for a start); a read of a run's log is the shared fake server's (w.logReply, w.logAsks).
+async function page(plans = [PLAN]) {
+  const d = full();
+  d.panels.rules.data.planModels = { claude: ['claude-opus-5-5'], codex: ['gpt-6.2-sol'] };
+  const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(plans) });
+  w.planPosts = [];
+  w.fetch = (url, opt) => {
+    if (!opt || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
+    w.planPosts.push({ url, body: JSON.parse(opt.body) });
+    const id = (/^api\/plans\/([0-9a-f]{12})\//.exec(url) || [null, PLAN.id])[1];
+    return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve(`{"plan":"${id}","run":2,"runId":"${id}.2"}`) });
+  };
+  deliver(w, d);
+  await settle(); await settle();
+  return w;
+}
+// Line v typed in the chat and sent with Enter.
+async function chat(w, v) {
+  const f = $(w, '#plan-chat-input');
+  f.value = v; f.dispatchEvent(new w.Event('input', { bubbles: true }));
+  key(w, 'Enter', $(w, '#plan-chat-input'));
+  await settle(); await settle();
+}
+const lastLine = (w) => Array.from(w.document.querySelectorAll('#plan-chat-log .cli-msg')).pop();
+const barText = (w) => $(w, '#plan-bar').textContent;
+const seat = (w) => ['cli', 'model', 'effort'].map((k) => $(w, `#plan-planner-${k}`).value).join(' ');
+const pressed = (w) => Array.from(w.document.querySelectorAll('.opt-card[aria-pressed="true"]'), (b) => b.dataset.opt);
+const chosenCol = (w) => Array.from(w.document.querySelectorAll('.cmp-table .chosen-cell'), (c) => c.textContent);
+const alt = (w, n, target = w.document.body) => key(w, '¡', target, { altKey: true, code: `Digit${n}` });  // key: what a layout types; code: the place
+const stale = (w) => /Review stale/.test($(w, '.plan-decisions').textContent);
+
+// Bug it catches: /model matching a CLI, model or effort by its start (cod, gpt-6.2, lo), or putting a default in
+// for one, so the Planner runs a model the owner never named; and an armed start kept on the seat it was armed on.
+test('/model takes only a whole listed CLI, model and effort, and clears the armed action', async () => {
+  const w = await page([]);
+  const was = seat(w);
+  for (const [line, why] of [['/model codex gpt-6.2-sol', /Type \/model <cli> <model> <effort>/], ['/model cod gpt-6.2-sol low', /Unknown CLI "cod"/],
+    ['/model codex gpt-6.2 low', /Model "gpt-6.2" is not listed for codex\. Listed: gpt-6\.2-sol/], ['/model codex gpt-6.2-sol lo', /Effort "lo" is not one/]]) {
+    await chat(w, line);
+    assert.ok(lastLine(w).classList.contains('error'), `${line}: refused`);
+    assert.match(lastLine(w).textContent, why, line);
+    assert.equal(seat(w), was, `${line}: the seat is not changed`);
+  }
+  const f = $(w, '#plan-brief');
+  f.value = 'Plan it'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
+  $(w, '#plan-start').click();
+  assert.ok($(w, '#plan-confirm'), 'a start is armed');
+  await chat(w, '/model codex gpt-6.2-sol low');
+  assert.equal(seat(w), 'codex gpt-6.2-sol low');
+  assert.ok(!$(w, '#plan-confirm'), 'the start armed on the old seat is gone');
+});
+
+// Bug it catches: a slash command the console does not know sent to the planner as a turn (or a /model look-alike
+// read as /model), where it costs a run and answers nothing.
+test('an unknown slash command is refused in the chat and nothing is sent', async () => {
+  const w = await page();
+  for (const line of ['/modelx codex gpt-6.2-sol low', '/foo']) {
+    await chat(w, line);
+    assert.ok(lastLine(w).classList.contains('error'));
+    assert.match(lastLine(w).textContent, new RegExp(`Unknown command ${line.split(' ')[0]}\\. Type /help`));
+  }
+  assert.deepEqual(w.planPosts, []);
+  assert.ok(!$(w, '#plan-confirm'));
+});
+
+// Bug it catches: a question that waits on a confirmation, an answer that never comes into the chat (or comes as
+// markup), no Stop while it is written, or a Stop that stops at once and not by the shared confirmation; and a chat
+// line that names a file and line (conveyor/lib/planrun.sh:29) throwing in the shared text part, so the page is not
+// drawn again.
+test('plain text is a planner turn sent at once, its answer read into the chat as text, with Stop until its end', async () => {
+  const w = await page();
+  const q = 'What does conveyor/lib/planrun.sh:29 do?';
+  w.logReply = { events: [{ run: 1, kind: 'text', text: 'an older run' }, { run: 2, kind: 'text', text: 'Pick <b>B</b> at `conveyor/lib/planrun.sh:30`' }], cursor: 9, more: false };
+  await chat(w, q);
+  assert.deepEqual(w.planPosts, [{ url: `api/plans/${PLAN.id}/step`, body: { repo: 'sample', message: q } }]);
+  assert.ok(!$(w, '#plan-confirm'), 'a turn is not armed');
+  const you = Array.from(w.document.querySelectorAll('#plan-chat-log .cli-msg.you')).pop();
+  assert.deepEqual(Array.from(you.querySelectorAll('code'), (c) => c.textContent), ['conveyor/lib/planrun.sh:29'], 'the question is drawn, its path as code');
+  const ans = lastLine(w);
+  assert.ok(ans.classList.contains('planner'));
+  assert.match(ans.textContent, /Pick <b>B<\/b> at conveyor\/lib\/planrun\.sh:30/);
+  assert.ok(!ans.querySelector('b') && !/older run/.test(ans.textContent), 'only run 2\'s text, as text');
+  $(w, '#plan-chat-stop').click();
+  assert.match(barText(w), /Confirm \(plan 0123456789ab at rev 1\):Stop plan 0123456789ab, run 2/);
+  assert.equal(w.planPosts.length, 1, 'Stop only arms');
+  $(w, '#plan-cancel').click();
+  w.logReply = { events: [{ run: 2, kind: 'end', state: 'done', reason: null }], cursor: 10, more: false };
+  later(w); await settle(); await settle();
+  assert.match(w.logAsks.pop(), /cursor=9$/, 'the next read starts where the last ended');
+  assert.ok(!$(w, '#plan-chat-stop'), 'Stop goes once the run ends');
+});
+
+// Bug it catches: the Stop beside an answer armed on the newest plan, not on the older plan that writes the answer (a
+// resumed plan): the Board then says no run is active, or stops another plan's run.
+test('Stop beside a resumed older plan\'s answer arms a stop of that plan', async () => {
+  const old = { ...PLAN, id: 'aaaaaaaaaaaa', planRev: 3, state: 'stopped', created: '2026-12-07T05:00:00Z' };
+  const w = await page([PLAN, old]);
+  $(w, `#plan-resume-${old.id}`).click();
+  $(w, '#plan-confirm').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${old.id}/resume`]);
+  $(w, '#plan-chat-stop').click();
+  assert.match(barText(w), /Confirm \(plan aaaaaaaaaaaa at rev 3\):Stop plan aaaaaaaaaaaa, run 2/);
+});
+
+// Bug it catches: a quick command that clears the question typed and not sent yet.
+test('a quick command keeps the text typed in the chat', async () => {
+  const w = await page();
+  const f = $(w, '#plan-chat-input');
+  f.value = 'Half a question'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
+  $(w, '[data-cli-cmd="/help"]').click();
+  assert.match(lastLine(w).textContent, /Commands:/);
+  assert.equal($(w, '#plan-chat-input').value, 'Half a question');
+});
+
+// Bug it catches: a chat command that runs at once, or arms another action than its button (a review, a mockup,
+// more options or a filing sent with no confirmation bound to the plan's revision).
+test('more options, /review, /mockup and /file arm the same revision-bound confirmation as the buttons', async () => {
+  const w = await page();
+  $(w, '#plan-stage-2').click();
+  $(w, '#plan-more').click();
+  const button = barText(w);
+  $(w, '#plan-cancel').click();
+  await chat(w, 'more options');
+  assert.equal(barText(w), button, 'more options arms what + More options arms');
+  assert.match(button, /Confirm \(plan 0123456789ab at rev 1\):Ask the planner for 2 more options of D-01/);
+  for (const [line, what] of [['/review', /for Review plan/], ['/mockup', /to update its mockup/], ['/file', /File the held issues of plan 0123456789ab/]]) {
+    await chat(w, line);
+    assert.match(barText(w), new RegExp(`Confirm \\(plan 0123456789ab at rev 1\\):.*${what.source}`), line);
+  }
+  assert.deepEqual(w.planPosts, [], 'nothing is sent before Confirm and run');
+  $(w, '#plan-confirm').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(w.planPosts, [{ url: `api/plans/${PLAN.id}/file`, body: { repo: 'sample' } }]);
+});
+
+// Bug it catches: Alt+n read by e.key (a layout's own character, here ¡), a key of the 4 that picks no card or
+// another card's option, or one let through from a field or an overlay; a pick that leaves the comparison table's
+// column on the old option, or a review not marked stale by a new pick (or marked stale by a click on the option
+// already chosen); and a card with no picture of its option's layout (the mockup's, between its head and its summary).
+test('stage 2 picks an option by a click or Alt+1 to Alt+4, moves the table\'s column and marks the review stale', async () => {
+  const w = await page();
+  $(w, '#plan-stage-2').click();
+  assert.deepEqual([pressed(w), chosenCol(w)], [['A'], ['A: Files', 'none']], 'the record\'s choice');
+  assert.deepEqual(Array.from(w.document.querySelectorAll('.opt-card'), (c) => c.children[1].dataset.visual), ['table', 'split', 'grid', 'grid']);
+  assert.ok($(w, '#plan-opt-A .opt-preview + .opt-what'), 'the picture sits before the summary');
+  $(w, '#plan-opt-A').click();
+  assert.ok(!stale(w), 'the option already chosen changes nothing');
+  $(w, '#plan-opt-B').click();
+  assert.deepEqual([pressed(w), chosenCol(w)], [['B'], ['B: SQLite', 'one file']]);
+  assert.ok(stale(w), 'a new pick marks the review stale');
+  const cols = { 1: 'A: Files', 2: 'B: SQLite', 3: 'C: Postgres', 4: 'D: Cloud' };
+  for (const n of [1, 4, 2, 3]) {
+    alt(w, n);
+    assert.deepEqual([pressed(w), chosenCol(w)[0]], [['ABCD'[n - 1]], cols[n]], `Alt+${n} picks card ${n}`);
+  }
+  alt(w, 1, $(w, '#plan-chat-input'));
+  assert.deepEqual(pressed(w), ['C'], 'not from a field');
+  $(w, '#overlay-bg').hidden = false;
+  alt(w, 1);
+  assert.deepEqual(pressed(w), ['C'], 'not with an overlay open');
+});
+
+// Bug it catches: a change typed to the option picked that leaves the last review shown as current.
+test('a change typed to a decision marks the review stale', async () => {
+  const w = await page();
+  $(w, '#plan-stage-2').click();
+  assert.ok(!stale(w));
+  const f = $(w, '#plan-dec-custom');
+  f.value = 'keep the old name'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.ok(stale(w));
+});
+
+// Bug it catches: the console missing on a stage, an inline style, or user or model text drawn as markup.
+test('the chat console shows on stages 1 to 5 with no inline style, and draws typed text as text', async () => {
+  const all = { decision: true, filed: true, mockup: true, review: true };
+  const w = await page([{ ...PLAN, model: '<img src=x>', saved: all }]);
+  for (const n of [1, 2, 3, 4, 5]) {
+    $(w, `#plan-stage-${n}`).click();
+    assert.ok($(w, `.plan-stage[data-stage="${n}"]`) && $(w, '#plan-chat #plan-chat-input'), `stage ${n}`);
+  }
+  await chat(w, '/<i>x</i>');
+  const p = $(w, '#panel-plan');
+  assert.ok(!p.querySelector('#plan-chat img, #plan-chat i'));
+  assert.match($(w, '#plan-chat').textContent, /<img src=x>[\s\S]*\/<i>x<\/i>/);
+  assert.deepEqual(Array.from(p.querySelectorAll('[style]'), (e) => e.outerHTML.slice(0, 80)), []);
+});
