@@ -849,7 +849,8 @@ Plans:
   with three fields apart. `quoteMatch` says if its quotes are true for the commit and the copy of the artifacts,
   `verdict` is the Judge's and `disposition` is yours. The consensus of a finding counts each reviewer seat, the
   failed ones too. A review does not start while a turn runs, or when the plan has spent its cap. Its seats are not
-  stopped at the cap. Their costs go into `plans/spend.jsonl`.
+  stopped at the cap. Their costs go into `plans/spend.jsonl`. The costs of the reviewers go there before the Judge
+  starts, so a stop while the Judge runs keeps them.
 - `plan decide <id> <finding> accept|defer|decline [<reason file | ->]` records what you do with a finding of the last
   review, for example `F1`. `decline` needs a reason with some text, and the decline goes into
   `reviews/exceptions.jsonl`. `accept` makes the review stale: change the plan, then review it again.

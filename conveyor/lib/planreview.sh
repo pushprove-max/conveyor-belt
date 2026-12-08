@@ -211,12 +211,13 @@ prvwhy() {
   if [ "$1" = 124 ]; then echo "the seat took more than $PLANLIMIT seconds"
   elif [ "$1" != 0 ]; then echo "exit $1: $(tail -n 5 <<<"$2" | cut -c1-300)"; fi
 }
-# <id> <round> <seat json>: the seat's spend, from its output in seats/<seat>.out, added to the ledger.
+# <id> <round> <seat json> [<output file>]: the seat's spend, from its output (seats/<seat>.out when no file is
+# given), added to the ledger.
 prvspend() {
   local k c m e
   jqget "$3" seat k cli c model m effort e || return 1
   planspend "$(jq -cn --arg p "$1" --argjson n "$2" --argjson k "$k" --arg now "$(clock)" --arg c "$c" --arg m "$m" --arg e "$e" \
-    '{plan: $p, review: $n, seat: $k, time: $now, cli: $c, model: $m, effort: $e}')" "$c" "$m" "$e" "$PLANS/$1/reviews/$2/seats/$k.out"
+    '{plan: $p, review: $n, seat: $k, time: $now, cli: $c, model: $m, effort: $e}')" "$c" "$m" "$e" "${4:-$PLANS/$1/reviews/$2/seats/$k.out}"
 }
 # <seats> <seat> <why, or "" when ok>: the seats with that one's status set.
 prvstatus() {
@@ -235,10 +236,11 @@ prvquotes() {
     if jq -e 'has("file")' <<<"$q" > /dev/null; then
       jqget "$q" file a line l text t || return 1
       t=${t#"${t%%[![:space:]]*}"}; t=${t%"${t##*[![:space:]]}"}
-      # Only a file's text: the tree entry of that very path, a blob of a plain or an executable file (a folder's
-      # listing or a link's target is no line of the project).
+      # Only a file's text: the tree entry of that very path, a blob of a plain or an executable file, and the object
+      # git resolves the path to (a folder's listing, whose path is a tree, or a link's target is no line of the
+      # project). git prints the entry's path in its own form (./docs/a as docs/a), so the objects are compared.
       x=''; IFS= read -rd '' x < <(git --literal-pathspecs -C "$MAIN" ls-tree -z "$2" -- "$a" 2> /dev/null)
-      if [[ $x =~ ^100(644|755)\ blob\ ([0-9a-f]+)$'\t'(.*)$ && ${BASH_REMATCH[3]} == "$a" ]] \
+      if [[ $x =~ ^100(644|755)\ blob\ ([0-9a-f]+)$'\t' ]] && [ "$(git -C "$MAIN" rev-parse -q --verify "$2:$a" 2> /dev/null)" = "${BASH_REMATCH[2]}" ] \
         && x=$(awk -v n="$l" 'NR == n { print; f = 1 } END { exit !f }' < <(git -C "$MAIN" cat-file blob "${BASH_REMATCH[2]}")); then
         if [[ $x == *"$t"* ]]; then m=match; else m=mismatch; fi
       fi
@@ -309,6 +311,13 @@ prvreview() {
     prvask "$d/packet" "$k" "$l" "$sha" > "$s/$k.prompt" || return 1
   done
   prvblind "$s" "$wt" "${ss[@]}" || return 1
+  # Each reviewer's spend goes to the ledger now, before the Judge, so a stop while the Judge runs keeps it: from a
+  # temporary file of its output, deleted at once, as the seats folder gets the outputs only after the Judge.
+  for x in "${ss[@]}"; do
+    k=$(jq .seat <<<"$x") && y=$(mktemp "${TMPDIR:-/tmp}/conveyor-seat.XXXXXX") || return 1
+    printf '%s' "${prvo[k]}${prvo[k]:+$'\n'}" > "$y" && prvspend "$id" "$n" "$x" "$y" || { rm -f "$y"; return 1; }
+    rm -f "$y"
+  done
   for x in "${ss[@]}"; do
     k=$(jq .seat <<<"$x") || return 1
     why=$(prvwhy "${prvrc[k]}" "${prve[k]}")
@@ -323,14 +332,15 @@ prvreview() {
   fs=$(jq -c 'to_entries | map({id: "F\(.key + 1)"} + .value)' <<<"$fs") && fs=$(prvquotes "$d" "$sha" "$fs") || return 1
   x=$(prvjudge "$id" "$n" "$seats" "$fs" "$sha" "$wt") || return 1
   [ ! -e "$wt" ] || tadrop "$wt"
-  # Each seat has ended: the reviewers' work is written to the seats folder only now, then each seat's spend.
+  # Each seat has ended: the reviewers' work is written to the seats folder only now, then the Judge's spend (the
+  # reviewers' is in the ledger already).
   for y in "${ss[@]}"; do
     k=$(jq .seat <<<"$y") || return 1
     printf '%s' "${prvo[k]}${prvo[k]:+$'\n'}" > "$s/$k.out" && printf '%s' "${prve[k]}${prve[k]:+$'\n'}" > "$s/$k.err" || return 1
   done
   while IFS= read -r y; do
     k=$(jq .seat <<<"$y") && { [ ! -f "$s/$k.out" ] || prvspend "$id" "$n" "$y"; } || return 1
-  done < <(jq -c '.[]' <<<"$seats")
+  done < <(jq -c '.[] | select(.role == "judge")' <<<"$seats")
   planlocked "$id" prvsave "$id" "$n" "$PRVEND" --argjson j "$x" --argjson f "$fs" || return 1
   jq -r --arg id "$id" '"conveyor: plan \($id): review round \(.round): \(.consensus.ok) of \(.consensus.of) reviewer seats answered and \(.consensus.failed) failed"
     + ((first(.seats[] | select(.role == "judge")) | ", the Judge \(.status)") // "")

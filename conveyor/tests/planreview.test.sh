@@ -73,9 +73,10 @@ t_planreviewseats() {
   for l in arch csp scope data tests ops more; do a+=(--seat "codex,gpt-6.1-sol,low,$l"); done
   ! loop plan review "$PRID" "${a[@]}" 2> "$T/$CASE/err" && grep -q 'takes 1 to 6 --seat, not 7' "$T/$CASE/err" || fail "a seventh reviewer seat was not refused: $(cat "$T/$CASE/err")"
   [ ! -e "$ST/plans/$PRID/reviews" ] || fail "a refused review made a round"
-  # F1: a P0 whose two quotes match; F2: a P1 whose first quote is not on its line and whose second quotes line 3 of
+  # F1: a P0 whose three quotes match, the third by the path ./docs/notes.txt, which git prints as docs/notes.txt (bug:
+  # it was missing); F2: a P1 whose first quote is not on its line and whose second quotes line 3 of
   # `git show HEAD:docs`, the folder's listing, which is no file's line; F3: the P0 of F1 again.
-  echo '{"findings": [{"severity": "P0", "title": "gate key", "quotes": [{"file": "docs/notes.txt", "line": 2, "text": "the gate reads the key"}, {"artifact": "decision/csp", "anchor": "script-src none"}]}]}' > "$STUB/pr-ans-arch"
+  echo '{"findings": [{"severity": "P0", "title": "gate key", "quotes": [{"file": "docs/notes.txt", "line": 2, "text": "the gate reads the key"}, {"artifact": "decision/csp", "anchor": "script-src none"}, {"file": "./docs/notes.txt", "line": 2, "text": "the gate reads"}]}]}' > "$STUB/pr-ans-arch"
   printf 'my notes\n```json\n%s\n```\n' '{"findings": [{"severity": "P1", "title": "csp", "quotes": [{"file": "docs/notes.txt", "line": 1, "text": "beta"}, {"file": "docs", "line": 3, "text": "notes.txt"}]}]}' > "$STUB/pr-ans-csp"
   echo '{"findings": [{"severity": "P0", "title": "the key again"}]}' > "$STUB/pr-ans-scope"
   echo '{"verdicts": [{"finding": "F1", "verdict": "invalid", "same": ["F3"], "why": "not a flaw"}, {"finding": "F2", "verdict": "valid"}, {"finding": "F3", "verdict": "valid"}]}' > "$STUB/pr-ans-judge"
@@ -102,10 +103,29 @@ t_planreviewseats() {
   # The Judge runs after each reviewer has ended, so a reviewer's output kept in the review folder by then is there.
   [ ! -s "$STUB/pr-seen-judge" ] || fail "the Judge could read the reviewers' outputs: $(cat "$STUB/pr-seen-judge")"
   [ "$(pr_round 1 '[.findings[] | [.id, .seat, .quoteMatch, [.quotes[].match], .verdict, .disposition, .consensus]]')" \
-    = '[["F1",1,"verified",["match","match"],"invalid",null,{"raised":2,"of":6}],["F2",2,"failed",["mismatch","missing"],"valid",null,{"raised":1,"of":6}],["F3",3,"none",[],"valid",null,{"raised":2,"of":6}]]' ] \
+    = '[["F1",1,"verified",["match","match","match"],"invalid",null,{"raised":2,"of":6}],["F2",2,"failed",["mismatch","missing"],"valid",null,{"raised":1,"of":6}],["F3",3,"none",[],"valid",null,{"raised":2,"of":6}]]' ] \
     || fail "the quote check, verdict, disposition or consensus of the findings are wrong: $(pr_round 1 .findings)"
   [ "$(jq -s 'map(select(.review == 1)) | length' "$ST/plans/spend.jsonl")" = 7 ] || fail "each seat's spend is not in the ledger: $(cat "$ST/plans/spend.jsonl")"
   ! (: > "$ST/plans/$PRID/reviews/1/packet/key.json") 2> /dev/null || fail "the packet can be written"
+}
+# Bug it catches: a review stopped (TERM) while the Judge ran lost the spend of its reviewers, written only after the
+# Judge, so the next round checked the cap against too small a total.
+t_planreviewstop() {
+  local rp fd
+  pr_setup
+  echo '{"findings": [{"severity": "P2", "title": "a name"}]}' > "$STUB/pr-ans-arch"
+  mkfifo "$STUB/pr-go-judge" || fail "mkfifo"
+  # The review's own process, not a subshell of loop(), so the TERM reaches it.
+  CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" plan review "$PRID" --seat codex,gpt-6.1-sol,low,arch \
+    --judge claude,claude-sonnet-5-5,high > "$T/$CASE/out" 2>&1 & rp=$!
+  # The open of the Judge's FIFO for write ends only when the Judge opens it to read: the Judge runs. Then the TERM;
+  # the FIFO closes with no line, so the Judge ends too.
+  timeout "$(loadlimit 30)" bash -c 'exec 3> "$1" && kill -TERM "$2"' _ "$STUB/pr-go-judge" "$rp" \
+    || { kill -TERM "$rp"; exec {fd}<> "$STUB/pr-go-judge" && echo go >&"$fd"; wait "$rp"; exec {fd}>&-; fail "the Judge did not run: $(cat "$T/$CASE/out")"; }
+  wait "$rp"; [ $? = 143 ] || fail "the review was not stopped while the Judge ran: $(cat "$T/$CASE/out")"
+  # The row keeps the seat's paid run: the stand-in's 100 input and 10 output tokens, priced above 0.
+  [ "$(jq -sc 'map(select(.review == 1) | [.seat, .cli, .step.usage.input, .step.usage.output, .usd > 0])' "$ST/plans/spend.jsonl" 2>/dev/null)" = '[[1,"codex",100,10,true]]' ] \
+    || fail "the reviewer's spend is not in the ledger after the stop: $(cat "$ST/plans/spend.jsonl" 2>/dev/null)"
 }
 # Bug it catches: a P0 that was deferred or accepted with no new review let the plan be filed; a decline with a blank
 # reason was taken; or a decline with a reason was not recorded as an exception.
