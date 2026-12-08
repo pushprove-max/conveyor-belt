@@ -1,20 +1,23 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: Apache-2.0
 // mockup-diff.mjs <mockup.html> <page.html>: the differences between an approved mockup and a Board page, read in
-// jsdom with no browser. It loads both local files (each page's own scripts run, its local files only: a page asks
-// nothing of the network) and prints, for each of the two in page order, the headings, the button and link labels,
+// jsdom with no browser. It reads the mockup inert (inert(): none of its code runs and it loads no file, as its HTML
+// is not trusted) and loads the page (its own scripts run, its local files only: it asks nothing of the network); it
+// prints, for each of the two in page order, the headings, the button and link labels,
 // the tab names, the panel titles (<summary>) and the text of each chip; then each item that is in one page and not
 // the other (`only in mockup: <kind> <text>`, `only in page: <kind> <text>`) and each item in both whose place in the
-// page order differs (`order: <kind> <text>`). Exit 0 with no difference, 1 with any, 2 when a file cannot be read.
+// page order differs (`order: <kind> <text>`). When the mockup has a script or an event attribute (scripted()), a last
+// line (UNRUN) says that a control its scripts draw is not in the mockup's list.
+// Exit 0 with no difference, 1 with any, 2 when a file cannot be read.
 // The page argument may carry an address part, which the page reads as a browser would, to show one view
 // (`index.html?tab=rules&group=models`); --data <snapshot.json> gives the page that snapshot as its data.js, and the page
 // is read once it drew it. With no --data, the page is read as it loads, with no data; the Board's page (one that
 // loads app.js, boardPage()) is then refused with exit 2, as it would show only its loading view.
 // Text in <script>, <style>, <template> and in an element with `hidden` or aria-hidden="true" is left out. jsdom has no
 // layout: spacing, colours and wrapping are not compared.
-// mockup-diff.mjs --inert <mockup.html> <page.html>: the same report of two pages read inert (inert()): no script of
-// either page runs and no file or address is loaded, local files included. Use it for a generated plan mockup, whose
-// HTML is not trusted. It takes no --data, as a page reads its data only through its scripts.
+// mockup-diff.mjs --inert <mockup.html> <page.html>: the same report with the page read inert too: no script of
+// either page runs and no file or address is loaded, local files included. It takes no --data, as a page reads its
+// data only through its scripts.
 // mockup-diff.mjs --frames <mockup.html>: the mockup's <pre> frames (a terminal view drawn as fixed-width text) as
 // text, each under its heading and width line, each styled run kept as a mark `{<class>}...{/}` and what each class
 // means listed first under `## Styles` (frames()); nothing, and exit 0, for a mockup with no <pre>.
@@ -302,6 +305,16 @@ export function inert(arg) {
   return new JSDOM(readCapped(address(arg).file), { virtualConsole: new VirtualConsole() });
 }
 
+// scripted(doc): true when the document has code that an inert read does not run: a <script> element or an `on...`
+// event attribute. A control such code draws is not in the inert list.
+export function scripted(doc) {
+  return !!doc.querySelector('script') || [...doc.querySelectorAll('*')].some((el) => [...el.attributes].some((a) => /^on/i.test(a.name)));
+}
+
+// The line main() adds when the mockup is scripted(): a control its scripts draw is not in the mockup's list (it shows
+// as `only in page` when the page draws it, and nowhere with --inert, where the page's scripts do not run either).
+export const UNRUN = "note: the mockup's scripts did not run; a control they draw is not in the mockup's list: compare it with the mockup's source";
+
 // main(args): {code, out}; the command prints out and ends with code.
 export async function main(args) {
   const usage = { code: 2, out: 'usage: mockup-diff.mjs <mockup.html> <page.html>[?<address>] [--data <snapshot.json>] | --inert <mockup.html> <page.html> | --frames [--plain] <mockup.html>' };
@@ -333,14 +346,20 @@ export async function main(args) {
     if (boardPage(html)) return { code: 2, out: `mockup-diff: ${args[1]} is the Board's page, which shows no data with no --data <snapshot.json>` };
   }
   const lists = [];
+  let unrun = false;
   for (const [n, file] of args.entries()) {
     let dom;
-    try { dom = isInert ? inert(file) : await load(file, n === 1 ? data : null); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${file}: ${e.message}` }; }
-    try { lists.push(items(dom.window.document)); } finally { dom.window.close(); }
+    // The mockup (n 0) is always read inert: a stored mockup is HTML from outside the repository, so none of its code runs.
+    try { dom = isInert || n === 0 ? inert(file) : await load(file, data); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${file}: ${e.message}` }; }
+    try {
+      lists.push(items(dom.window.document));
+      if (n === 0) unrun = scripted(dom.window.document);
+    } finally { dom.window.close(); }
   }
   const [mock, page] = lists;
   const diff = compare(mock, page);
   const out = [`mockup ${args[0]}:`, ...mock.map((x) => `  ${key(x)}`), `page ${args[1]}:`, ...page.map((x) => `  ${key(x)}`), ...diff];
+  if (unrun) out.push(UNRUN);
   return { code: diff.length ? 1 : 0, out: out.join('\n') };
 }
 

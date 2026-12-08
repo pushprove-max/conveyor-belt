@@ -249,6 +249,11 @@ A retried card gets a new copy. The copy goes when the card ends. With no mockup
 card that blocks keeps its copy with its kept patch. A retried card that would land that patch with no review gets a
 review first, with no build, when the mockup you stored since is not the one the kept review read.
 
+`node .claude/scripts/mockup-diff.mjs <mockup.html> <page.html>` lists the headings, buttons, links, tabs, panels and
+chips that are in one page only or in a different order. It runs no script of the mockup. When the mockup has a
+script, the output ends with `note: the mockup's scripts did not run`. A control that those scripts draw is not in the
+mockup's list. Compare those controls with the mockup's lines.
+
 A mockup can draw a terminal view as fixed-width text in `<pre>` elements. Then the card also gets
 `<worktree>.mockup.frames.txt` beside the copy. It holds the text of each `<pre>`, with tags removed and entities
 decoded. Above each frame are a line `## <the nearest heading before it>` and a line `width <the longest line's
