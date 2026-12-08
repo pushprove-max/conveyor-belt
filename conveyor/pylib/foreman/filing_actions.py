@@ -10,7 +10,8 @@ refused, not skipped (a `*`, `+` or numbered marker, or an indent, too). For eac
 `no action`, a bullet of the `## Done when` section must hold the exact `"<label>"`, case and all, and one of the words
 clicks, presses, types, selects or submits outside the label.
 It reads the sections by the filing checks' one reader, common.sections(), and the Done-when items as the card gets
-them (filing_donewhen._dwbullets: the bullets at the least indent), and keeps no data."""
+them (filing_donewhen._dwbullets: the bullets at the least indent), and keeps no data. planissues --mockup reads a body's
+Controls bullets by _controls() too (mockup_labels)."""
 import re
 
 from . import common, filing_donewhen
@@ -26,18 +27,24 @@ _ACTION = re.compile(r'-[ \t]+"([^"]+)":[ \t]+(.*[^ \t])[ \t]*')  # a Controls b
 _OPERATE = re.compile(r"\b(?:clicks|presses|types|selects|submits)\b")
 
 
+def _controls(text):
+    """The `- "<label>": <text>` matches of text's one `## Controls` section, in order; None when it has no such
+    section, two, one with no bullet, or a bullet in another form."""
+    acts = [ls for n, ls in common.sections(text) if n == "Controls"]
+    if len(acts) != 1:
+        return None
+    items = [ln for ln in acts[0] if _ITEM.match(ln)]
+    got = [m for m in map(_ACTION.fullmatch, items) if m]
+    return got if got and len(got) == len(items) else None
+
+
 def issue_no_actions(text):
     """The refusal text of text (a body with its fenced code out, common.unfenced), NO_ACTIONS or NO_OPERATE with its
     label; None when it passes, or builds no mockup lines."""
     if not any(ln.startswith("Mockup lines:") for ln in text.split("\n")):
         return None
-    secs = common.sections(text)
-    acts = [ls for n, ls in secs if n == "Controls"]
-    if len(acts) != 1:
-        return NO_ACTIONS
-    items = [ln for ln in acts[0] if _ITEM.match(ln)]
-    got = [m for m in map(_ACTION.fullmatch, items) if m]
-    if not got or len(got) != len(items):
+    got = _controls(text)
+    if got is None:
         return NO_ACTIONS
     # The Done-when items the card gets, as DONEWHEN reads them: a nested bullet is not one.
     dw = filing_donewhen._dwbullets(text)

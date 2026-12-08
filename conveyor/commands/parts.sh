@@ -175,12 +175,15 @@ mockupranges() { # <where> <last line of the mockup> <line>
   printf '%s' "$out"
 }
 # mockupcover <mockup file> <plan, fences marked (unfenced with <mark> 1)> <body>...: the check of planissues --mockup.
-# The mockup has the limits of `conveyor.sh mockup` (mockupnot(), commands/mockup.sh); a body has at most one line that
-# starts with `Mockup lines:`, and the plan any number outside fenced blocks that start with `Mockup not built:`, each
+# The mockup has the limits of `conveyor.sh mockup` (mockupnot(), commands/mockup.sh); a body has at most one line outside
+# fenced blocks (unfenced()) that starts with `Mockup lines:`, and the plan any number outside fenced blocks that start with `Mockup not built:`, each
 # read by mockupranges. Each mockup line that draws a control (MOCKUPCTL) must be in a range of one of them. Prints each
 # `Mockup not built:` line of the plan when all are; else prints the first 50 lines that are not, each with its line
 # number and its first 100 characters with each run of white space made one space, and the count, on stderr, and
-# returns 1. A mockup or a range it refuses, or a check whose awk fails, returns 2. Nothing is filed by it. A mockup
+# returns 1. Then each control drawn in an issue's `Mockup lines:` ranges must have its label on a bullet
+# of that issue's `## Controls` section (mockuplabels), and a label a script makes when it runs never has: else it
+# prints the first 50 that are not, each with its mockup line and issue, and the count, on stderr, and returns 1.
+# A mockup or a range it refuses, or a check whose awk fails, returns 2. Nothing is filed by it. A mockup
 # file `-` is read from stdin, as `conveyor.sh mockup <issue> -` reads it: the Foreman's ask sends its own file so
 # (pylib/foreman/main.py ask_cmd), which reaches the build machine over ssh too.
 mockupcover() { # <mockup file | -> <plan> <body>...
@@ -194,15 +197,18 @@ mockupcover() { # <mockup file | -> <plan> <body>...
   return "$rc"
 }
 mockupfile() { # <mockup file> <its name in a reason> <plan> <body>...: mockupcover of a file
-  local mk=$1 name=${2//[[:cntrl:]]/?} plan=$3 why last k=0 n l r ranges='' nb='' miss err rc
+  local mk=$1 name=${2//[[:cntrl:]]/?} plan=$3 why last k=0 n l u r ranges='' nb='' miss err rc
+  local irs=()
   shift 3
   [ -f "$mk" ] && [ -r "$mk" ] || { echo "conveyor: planissues: the mockup $name is not a file that can be read; nothing filed" >&2; return 2; }
   why=$(mockupnot "$mk") || { echo "conveyor: planissues: the mockup $name $why; nothing filed" >&2; return 2; }
   last=$(LC_ALL=C awk 'END { print NR }' "$mk")
   for l; do
-    k=$((k + 1)) n=$(grep -c '^Mockup lines:' <<<"$l")
+    # A `Mockup lines:` line in a fenced block is an example, not a range of the body (the Foreman's check reads it so).
+    k=$((k + 1)) u=$(unfenced 0 "" "$l") || { printf -v u "$UNFENCED_WHY" "$u"; echo "conveyor: planissues: issue $k: $u Nothing filed." >&2; return 2; }
+    n=$(grep -c '^Mockup lines:' <<<"$u")
     [ "$n" -le 1 ] || { echo "conveyor: planissues: issue $k has $n lines that start with \"Mockup lines:\", not one; nothing filed" >&2; return 2; }
-    [ "$n" = 0 ] || { r=$(mockupranges "issue $k" "$last" "$(grep -m 1 '^Mockup lines:' <<<"$l")") && ranges+=$r$'\n'; } || return 2
+    [ "$n" = 0 ] || { r=$(mockupranges "issue $k" "$last" "$(grep -m 1 '^Mockup lines:' <<<"$u")") && ranges+=$r$'\n' irs[$k]=$r; } || return 2
   done
   while IFS=$'\t' read -r n l; do
     r=$(mockupranges "plan line $n" "$last" "$l") && ranges+=$r$'\n' nb+=$l$'\n' || return 2
@@ -219,10 +225,37 @@ mockupfile() { # <mockup file> <its name in a reason> <plan> <body>...: mockupco
     echo "conveyor: planissues: the mockup check failed: ${why:-awk exited $rc with no message}; nothing filed" >&2; return 2
   }
   rm -f "$err"
-  [ "${miss##*$'\n'}" != 0 ] || { printf '%s' "$nb"; return 0; }
-  while IFS=$'\t' read -r n l; do echo "conveyor: mockup line $n: ${l:0:100}" >&2; done <<<"${miss%$'\n'*}"
-  echo "conveyor: planissues: ${miss##*$'\n'} line(s) of the mockup $name draw a control and are in no body's \"Mockup lines:\" range and not on the plan's \"Mockup not built:\" line; nothing filed. Add each to the \"Mockup lines:\" line of the issue that builds it, or ask the owner to put it on a \"Mockup not built:\" line of the plan" >&2
+  if [ "${miss##*$'\n'}" != 0 ]; then
+    while IFS=$'\t' read -r n l; do echo "conveyor: mockup line $n: ${l:0:100}" >&2; done <<<"${miss%$'\n'*}"
+    echo "conveyor: planissues: ${miss##*$'\n'} line(s) of the mockup $name draw a control and are in no body's \"Mockup lines:\" range and not on the plan's \"Mockup not built:\" line; nothing filed. Add each to the \"Mockup lines:\" line of the issue that builds it, or ask the owner to put it on a \"Mockup not built:\" line of the plan" >&2
+    return 1
+  fi
+  miss=''
+  for k in "${!irs[@]}"; do
+    r=$(mockuplabels "$mk" "${irs[k]}" "${!k}") || { echo "conveyor: planissues: issue $k: ${r:-the check of the labels of its controls failed}; nothing filed" >&2; return 2; }
+    [ -z "$r" ] || miss+=$(sed "s/^/$k"$'\t/' <<<"$r")$'\n'
+  done
+  [ -n "$miss" ] || { printf '%s' "$nb"; return 0; }
+  head -n 50 <<<"${miss%$'\n'}" | while IFS=$'\t' read -r k n l u; do
+    if [ "$u" = script ]; then
+      echo "conveyor: mockup line $n: \"${l:0:100}\" is a label that a script makes when it runs, so no \"## Controls\" bullet of issue $k can be shown to have it" >&2
+    else
+      echo "conveyor: mockup line $n: \"${l:0:100}\" is the label of no \"## Controls\" bullet of issue $k" >&2
+    fi
+  done
+  echo "conveyor: planissues: $(grep -c . <<<"$miss") control(s) that the mockup $name draws in an issue's \"Mockup lines:\" range are the label of no \"## Controls\" bullet of that issue; nothing filed. Add to that issue's \"## Controls\" section a bullet - \"<label>\": <what it sends or changes, and what the user then sees>, or - \"<label>\": no action. Write a label that a script makes when it runs as text in the mockup" >&2
   return 1
+}
+# mockuplabels <mockup file> <ranges, `<a> <b>` a line each> <body>: each control that the mockup draws on a line in
+# the ranges whose label no bullet of the body's `## Controls` section gives, `<line number>\t<label>\t<why>` a line
+# (why `script` for a label a script makes when it runs, which no bullet can be shown to give, else `label`), read by
+# pylib/foreman/mockup_labels.py (the HTML parser of Python, so a label is the text a browser shows); returns 1, saying
+# why on stdout, when the body or the mockup cannot be read.
+mockuplabels() { # <mockup file> <ranges> <body>
+  local out
+  out=$(printf '%s' "$3" | PYTHONPATH=${FENCES_PY%/pylib/*} python3 -S -c "$PYMOD" pylib.foreman.mockup_labels "$1" "$2" 2>&1) \
+    || { printf '%s' "${out//$'\n'/; }" | cut -c1-300; return 1; }
+  printf '%s' "$out"
 }
 # planissues <plan file> <title> <body> [<title> <body>]...: the issues of an approved plan, filed by heldissues (held,
 # in the order given, each `@<k>` of a `Depends on:` line as its number), each body ending with the line

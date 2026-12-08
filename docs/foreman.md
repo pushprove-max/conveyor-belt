@@ -572,7 +572,16 @@ of the mockup names its mockup lines on one line, `Mockup lines: M<a>-<b>, M<c>`
 of the mockup draws a control when it holds `<button`, `<h1` to `<h6`, `<a`, `<select`, `<summary`, `<nav` or
 `role="tab"`, in any letter case, also in a script. When such a line is in no body's range, the command files nothing
 and ends with exit 1. It shows each of those lines with its line number and its first 100 characters (at most 50
-lines), then how many there are. A part that you agreed not to build goes on a line of the plan that starts with
+lines), then how many there are. Each control in a body's range must also have a bullet in that body's `## Controls`
+section, with the control's text as its exact label. The text is the text that a browser shows in the control, also
+on the next lines, with each run of white space made one space. For a `<select`, it is the option that the select
+shows: the last one marked `selected`, or else the first one that is not `disabled`. Its text is its `label` attribute
+when that is not empty, or else the option's text. A `<nav` has no label, because each of its links and buttons has its
+own. A control in a `<script` counts too. When its label has a `${...}` part, or code between two strings joined with
+`+`, the script makes the label when it runs, so no bullet can match it: the command refuses it. Write such a label as
+text in the mockup. A `Mockup lines:` line in a fenced code block is an example and gives no range.
+When a label has no bullet, the command files nothing and ends with exit 1. It shows each such mockup line
+with its label and issue (at most 50), then how many there are. A part that you agreed not to build goes on a line of the plan that starts with
 `Mockup not built:`, with the same ranges. When the command files the issues, it shows each of these lines, so the
 Foreman tells you about them. A range past the mockup's last line, and a mockup over 5 MB or not an HTML document,
 stop the command before it files an issue. Without `--mockup`, the command refuses a plan that names a `.html` file,
