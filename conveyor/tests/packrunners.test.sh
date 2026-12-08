@@ -5,7 +5,8 @@
 # .conveyor/checks.sh (test.checkCommand: donewhen.sh treecheck()); the one-file runner, .conveyor/test-file.sh
 # (test.fileCommand: testrun.sh tests()); and the suite runner's list mode, .conveyor/test-full.sh (test.command:
 # fulltest.sh suitereuse()), its runs of the engine's case files and its stop; and the browser guard the checks run,
-# .conveyor/no-browser-tests.sh. Each case copies the runner from this checkout into the case's main.
+# .conveyor/no-browser-tests.sh. Each case copies the runner from this checkout into the case's main. A pool worker
+# (test.poolCommand: fileeach.sh fe_pool) is a stand-in that prints what docs/configuration.md tells a worker to print.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -301,4 +302,44 @@ t_packnobrowser() {
     && git -C "$R" add -f conveyor/tests/x.test.sh || fail "the test file could not be made"
   out=$(cd "$R" && bash .conveyor/no-browser-tests.sh 2>&1) && fail "the guard passed a test that runs \$'$s' in \"\$(...)\": $out"
   grep -qF "conveyor/tests/x.test.sh:1:out=" <<<"$out" || fail "the guard's refusal did not name the line: $out"
+}
+
+# The run of a.test.sh and b.test.sh through a stand-in pool worker (CONVEYOR_TEST_POOLCMD), by the engine's fileeach()
+# as a card's Test step runs it (side, no slots: one worker), its output in $T/$CASE/out; then timed() on the run, as
+# the step reads the run's times, its output in $T/$CASE/timed. The worker prints, for each file, `== <file>`, a line
+# of output, <time> (a shell line, $f the file it runs) and `-- ok <file>`. RC: the exit of the two.
+poolrun() { # <time>
+  local wt=$T/$CASE/wt
+  setup '[]'
+  mkdir -p "$wt" "$wt.testlog" && printf ':\n' > "$wt/a.test.sh" && printf ':\n' > "$wt/b.test.sh" \
+    && printf '%s\n' 'while IFS= read -r f; do' '  echo "== $f"; echo "ran $f"' "  $1" '  echo "-- ok $f"' 'done' > "$T/$CASE/pool.sh" \
+    || fail "the stand-in pool worker or its files could not be made"
+  # The subshell: fileeach() ends its shell with its exit, as the command filecmd() makes runs it.
+  fx_in "(cd \"$wt\" && unset CONVEYOR_TEST_SLOTS && CONVEYOR_TEST_POOLCMD=\"bash $T/$CASE/pool.sh\" fileeach side bash '' '' \"$wt.testlog/files\" a.test.sh b.test.sh) > \"$T/$CASE/out\" 2>&1 && timed \"$wt\" > \"$T/$CASE/timed\""
+}
+# Bug it catches (#3105): fileeach() logged a pool worker's file with its end line alone, and its `TESTRUN sec` line
+# went only to the step's output, which timed() does not read: a project that set test.poolCommand and followed the
+# manual got no test times from its card runs, and Health said "Test times: Not recorded". Both files are timed now,
+# and the line still shows in the file's output.
+t_packpooltimes() {
+  poolrun 'case $f in a.test.sh) printf "TESTRUN sec\t%s\t1.5\t0.75\n" "$f" ;; *) printf "TESTRUN sec\t%s\t2.25\t1.5\n" "$f" ;; esac'
+  [ "$RC" = 0 ] && [ "$(jq -c . "$T/$CASE/timed" 2>&1)" = '{"a.test.sh":{"sec":1.5,"cpu":0.75},"b.test.sh":{"sec":2.25,"cpu":1.5}}' ] \
+    || fail "timed() did not give the pool worker's times of both files (exit $RC): $(cat "$T/$CASE/timed" "$T/$CASE/wt.testlog/files")"
+  grep -qxF "TESTRUN sec"$'\t'"a.test.sh"$'\t1.5\t0.75' "$T/$CASE/out" || fail "a.test.sh's time line left the run's output: $(cat "$T/$CASE/out")"
+}
+# Bug it would catch: a worker that prints no time line made the copy fail the file or the run. It gives no time, and
+# no error, as before the copy.
+t_packpoolnotime() {
+  poolrun ':'
+  # The run's whole output, so an error it printed (a stderr line of fileeach() or the worker) fails the case too.
+  [ "$RC" = 0 ] && [ "$(jq -c . "$T/$CASE/timed" 2>&1)" = '{}' ] && grep -qxF -- '-- ok b.test.sh' "$T/$CASE/wt.testlog/files" \
+    && [ "$(cat "$T/$CASE/out")" = "$(printf '%s\n' '== a.test.sh' 'ran a.test.sh' '-- ok a.test.sh' '== b.test.sh' 'ran b.test.sh' '-- ok b.test.sh')" ] \
+    || fail "a pool worker with no time line did not pass with no time and no error (exit $RC): $(cat "$T/$CASE/timed" "$T/$CASE/out")"
+}
+# Bug it would catch: a time line that names another file than the one the worker runs was copied, so a worker's stray
+# line timed a file it did not run then.
+t_packpoolother() {
+  poolrun 'printf "TESTRUN sec\tz.test.sh\t3\t1\n"'
+  [ "$RC" = 0 ] && [ "$(jq -c . "$T/$CASE/timed" 2>&1)" = '{}' ] && ! grep -q 'z.test.sh' "$T/$CASE/wt.testlog/files" \
+    || fail "a time line of another file was copied to the run's log (exit $RC): $(cat "$T/$CASE/timed" "$T/$CASE/wt.testlog/files")"
 }

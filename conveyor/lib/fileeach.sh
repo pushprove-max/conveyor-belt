@@ -225,7 +225,7 @@ fe_clock() { # <timeout's pid> <seconds> <wait file>
 # free: fp_idle), up to CONVEYOR_TEST_POOLMAX workers when set. With no slots one worker runs them all. The worker's
 # output (<log>.out/w<k>.out) is cut at each end line: the lines since the one before, but the worker's own
 # `== <file>`, are the file's output (<log>.out/<n>), which fe_shown prints as it prints a file run alone, and its end
-# line goes to <log>. A file past its time limit (fe_begin) is logged `-- timeout <file>` as a file run alone is, and
+# line goes to <log>, after the file's `TESTRUN sec` line (fp_done). A file past its time limit (fe_begin) is logged `-- timeout <file>` as a file run alone is, and
 # its worker alone is ended, its group with it; a worker that ends before a file's end line fails that file, its
 # output says so. Either worker is gone, so the next file starts a new one. Once every file has ended, or the run
 # stops at its first failure (fe_halt ends each busy worker but one whose file made its failed mark), each idle worker
@@ -240,10 +240,13 @@ fe_pool() {
     awk -v a="${wl[$w]}" -v b="$b" -v f="${fs[j - 1]}" 'NR > a && NR < b && $0 != "== " f' "$o/w$w.out" > "$o/$j"
   }
   # Worker <k>'s file ended, its exit <x>: 0 or 1 by its end line (on line <b>), 124 past its limit, D its worker ended.
+  # Each `TESTRUN sec` line of the file's output that names this file goes to <log> before its end line, as the
+  # worker printed it: the worker prints it on its stdout, and timed() (lib/testlist.sh) reads times from the logs.
   fp_done() { # <k> <x> [b]
     local w=$1 x=$2 j=${wi[$1]} b=${3:-}
     [ -n "$b" ] || b=$(awk 'END { print NR + 1 }' "$o/w$w.out")
     fp_cut "$w" "$b"
+    awk -v f="${fs[j - 1]}" 'index($0, "TESTRUN sec\t" f "\t") == 1' "$o/$j" >> "$l"
     [ "$x" != D ] || { echo "conveyor: the pool worker ended while it ran ${fs[j - 1]}, so the file failed"; x=1; } >> "$o/$j"
     case $x in 0) echo "-- ok ${fs[j - 1]}" ;; 124) echo "-- timeout ${fs[j - 1]}" ;; *) echo "-- FAIL ${fs[j - 1]}" ;; esac >> "$l"
     wl[$w]=$b; wi[$w]=''; unset "job[${wp[$w]}]"; ex[j]=$x

@@ -2587,7 +2587,8 @@ that you open stays in the table, also when it comes after the first rows.
 
 A Wall only file has no CPU seconds because no test runner's report gives CPU time. The status says why and names the
 runner from the pack's `test.report`. With no `test.report`, the clock time came from a `TESTRUN sec` line of your test
-command with no CPU seconds. CPU seconds come from a `TESTRUN sec` line that `conveyor/tools/testtime.sh` prints.
+command with no CPU seconds. CPU seconds come from a `TESTRUN sec` line that `conveyor/tools/testtime.sh` prints, or
+that the pool worker of `test.poolCommand` prints for each file.
 When your test command runs only this one test file, is one plain command and gets no test list (`test.list` not set,
 or `none`), the row has **Record CPU time**. It shows your test command now and the same command wrapped in the
 helper. Click **Save the test command** to save it in the pack's `test.command`. Conveyor also wraps the pack's
