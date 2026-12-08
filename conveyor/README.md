@@ -1196,6 +1196,9 @@ Each run of a card's changed tests writes one `test` line to the card records, `
   whole selection with no pass kept (below, When a full test run is allowed).
 - `mutation`: the Test step's mutation check of the card's changed test files, when the rule Mutation checks is at
   `test` or `both` and the check ran (below, Mutation checks).
+- `hidden`: the run of the hidden test files of the card's issue, when the issue has some (`docs/cards.md`, Tests):
+  `commit` (the card's commit that ran them), `patchId` (the `git patch-id` of the card's change), `files` (for each
+  file, `path`, `rc` and `seconds`) and `pass`.
 - `tests`: the counts a host's runner prints; a failed run also has `failures`, `reason` and `tail`. In `failures`, a
   file that failed with no case line has `output`: the last lines that the file printed, up to 1500 characters. Only
   the first 20 such files of a run can have it, and a file that printed nothing has none.

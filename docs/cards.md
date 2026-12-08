@@ -1358,6 +1358,24 @@ cases again, but it runs the other cases that its list gives that file, such as 
 When a fix after a `NO-GO` changed the card's files, or a merge onto main put the pass in doubt, the Test step runs
 the tests again.
 
+An issue can have hidden test files: test files that you store with `conveyor.sh hidden put`
+([Commands](commands.md)), apart from the card's builder. When the card's own tests pass and its issue has such files,
+also when the repair lane passes them, the Test step makes a separate worktree of the card's commit. It puts each file at its path there and runs it with the
+pack's `test.fileCommand`. The builder's worktree gets none of the files, and the brief and the card rules do not
+name them. The card's test line gets `hidden`: the commit that ran them, the `git patch-id` of the change, each
+file's path, exit and seconds, and whether all passed. The full output of the run goes to
+`hidden/<issue>/runs/<card>.log` in the state folder. When the step cannot write that output, the card stops and
+nothing lands. A hidden file that fails is a failure of the Test step, with the
+same fix rounds and the same limit. When a fix round leaves the change as it was and the same file fails the same way
+on the same `main`, the card stops at once, as it does for its own tests. A file that `put` replaced is a new file
+here, and it gets the next fix round. The fix session gets only the line "A hidden
+test failed. It checks: " and the sentence stored with the file: no file name, no test name and no output. The step
+runs each file as it was when the step started, with its own sentence, even when a `put` replaces it during the run.
+A part of a split issue runs no hidden file, and an issue with no hidden file sees no change.
+
+Hidden files are a pilot and not a security boundary. Conveyor does not stop the builder from reading the state
+folder, so a builder that looks for the files can find them.
+
 Each failing case shows where it failed when the output has a stack trace after its failure line. Its line ends with
 `(at <file>:<line>: <that line's text>)`. For a JavaScript stack, this is the first frame of the stack that is in a
 file of the checkout. For a Python traceback, it is the last such frame. So an assertion with no message of its own,

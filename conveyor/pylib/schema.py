@@ -24,6 +24,7 @@ from dataclasses import field
 from typing import Annotated, Any, Literal, get_args
 
 from .controlrecord import ControlRecord, SeatRecord, load_control
+from .hiddenrec import Hidden
 from .jsontype import (
     ABSENT,
     ALT,
@@ -49,15 +50,12 @@ WS = "[ \t\n\v\f\r]*"
 # and 2 of each other number, each in its range, and spaces after.
 DATE = re.compile(f"{WS}([0-9]{{1,4}})-{WS}([0-9]{{1,2}})-{WS}([0-9]{{1,2}})T{WS}([0-9]{{1,2}}):{WS}([0-9]{{1,2}}):{WS}([0-9]{{1,2}})Z{WS}")
 
-
 def date(v):
     m = DATE.fullmatch(v)
     return bool(m) and 1 <= int(m[2]) <= 12 and 1 <= int(m[3]) <= 31 and int(m[4]) <= 23 and int(m[5]) <= 59 and int(m[6]) <= 61
 
-
 def commit(v):
     return re.search(r"^([0-9a-f]{40}|[0-9a-f]{64})$", v) is not None
-
 
 Date = Annotated[str, date]
 Strs = list[str]
@@ -532,6 +530,7 @@ class CardRecord(Shape):
     failures: Annotated[Failures, ALT] = ABSENT
     mutation: Annotated[list[MutationFile], ALT, mutscored] = ABSENT
     mutationResumes: ANum = ABSENT
+    hidden: Hidden = ABSENT
     rerun: Annotated[Rerun, ALT] = ABSENT
     repo: AStr = ABSENT
     account: AStr = ABSENT
@@ -706,6 +705,7 @@ def card_rules(r):
         (step != "loopend" or (result == "ok" and g("stop") == "new-p2")) and (g("stop") is None or (step in ("review", "filed", "loopend") and all(conform(float, g(k)) and g(k) >= 0 for k in ("pass", "rounds")))),  # loopend: new-p2 alone (cardfix(), lib/card.sh)
         g("skipped") is None or (step == "test" and result in ("skipped", "fail")),
         g("mutation") in (None, False) or step in ("test", "build", "fix"),
+        "hidden" not in r or step == "test",
         g("mutationResumes") is None or g("mutationResumes") is False or (step in ("build", "fix") and g("mutation") not in (None, False)
                                          and g("mutationResumes") >= 0 and g("mutationResumes") == int(g("mutationResumes"))),
         g("proofLines") is None or step == "review",

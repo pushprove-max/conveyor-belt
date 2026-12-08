@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: the hidden test store, `conveyor.sh hidden put|list|drop` (commands/hidden.sh): an issue's test files
-# written apart from the card's builder, each stored only when it fails on main.
+# written apart from the card's builder, each stored only when it fails on main; and their run in a card's Test step
+# (hiddentest(), hiddenfailed(), lib/hidden.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -104,3 +105,192 @@ t_hiddenput() {
     || fail "hidden put of tests/q.test.sh after a failed write did not store it as a file: $out; $(ls -lR "$d/files" 2>&1)"
   out=$(cd "$R" && loop hidden drop 7 2>&1) || fail "hidden drop 7 failed: $out"
 }
+
+# Stores <content> for issue 7 at <path> by hand, as put stores it, with <says>: the file in files/<path>, its entry
+# added to hidden.json.
+hiddenkeep() { # <path> <says> <content>
+  local d=$ST/hidden/7 j
+  j=$(cat "$d/hidden.json" 2>/dev/null) || j='{"files": []}'
+  mkdir -p "$(dirname "$d/files/$1")" && printf '%s\n' "$3" > "$d/files/$1" \
+    && jq -c --arg p "$1" --arg s "$2" --arg h "$(p_sha256 < "$d/files/$1")" '.files += [{path: $p, says: $s, sha256: $h}]' <<<"$j" > "$d/hidden.json" \
+    || fail "issue 7's hidden test file $1 could not be stored"
+}
+# hiddencard()'s default store: one hidden test file, tests/h.test.sh, that prints HIDDENOUT, then passes only when
+# s.txt holds "seven".
+HIDDENOUT=hidden-output-line-of-h
+hiddenh() { hiddenkeep tests/h.test.sh 's.txt holds seven.' "echo $HIDDENOUT"$'\n''grep -qx seven s.txt'; }
+# Card c7 of issue 7 with s.txt changed to <its content> (main holds "six"), and issue 7's hidden test files stored by
+# <store> (hiddenh when not given). Then the real cardlanding() and cardtest() as card() calls them, with real tests()
+# for the hidden run; its own tests count as passed on this tree (testedhere()), and its gates, its landing, block()
+# (its reason goes to $T/$CASE/block) and the fix session are stand-ins (the session keeps its prompt and its warm part
+# in $T/$CASE/prompt and delta, and changes nothing). With again, the step runs once more after it. After the step,
+# brief() and cardrules() of the issue go to $T/$CASE/brief. Prints go and tfix in run.out after each step. <code>, when
+# given, runs after the stand-ins, so it can replace one.
+hiddencard() { # <s.txt's content in the card's change> [again|''] [<store>] [<code>]
+  setup "[$(issue 7 2026-01-01)]"
+  tune '.test.fileCommand = "bash"'
+  fx_wt "echo $1 > s.txt" s.txt six
+  "${3:-hiddenh}"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue=$(issue 7 2026-01-01) sprompt="Build the issue." br="" parsecheck="" tmain="" away="" docpass="" mk=""
+    tfix="" fixed=0 voids=0 mainsec=0 waitsec=0 lintfixed=""
+    settle() { return 0; }; redbrief() { :; }; lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; treecheck() { :; }
+    ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; testedhere() { return 0; }; mutstep() { return 0; }
+    orderfix() { :; }; giveway() { :; }; turnfree() { :; }; cardland() { go=end; return 0; }; testrulespass() { :; }; checked() { return 0; }; mutsession() { printf "%s" "$7"; }
+    session() { printf "%s" "$2" > "$T/$CASE/prompt"; printf "%s" "$5" > "$T/$CASE/delta"; echo "{}"; }
+    block() { printf "%s" "$4" > "$T/$CASE/block"; go=end; }; keepbody() { :; }
+    '"${4:-}"'
+    go=end; cardlanding; echo "go=$go tfix=$tfix"
+    [ "'"${2:-}"'" != again ] || { go=end; cardlanding; echo "go=$go tfix=$tfix"; }
+    { brief c7 "$issue" "$(header)"; cardrules "$issue"; } > "$T/$CASE/brief" 2>&1'
+}
+# The builder's worktree after the step holds no stored file, by path or by its text, and no hidden run's worktree is
+# left; the brief and the card rules name neither the store nor its command.
+hiddenapart() {
+  local o
+  [ ! -e "$FXWT/tests/h.test.sh" ] && [ -z "$(grep -rlF "$HIDDENOUT" "$FXWT" 2>/dev/null)" ] \
+    || fail "the builder's worktree holds the hidden test file after the Test step: $(grep -rlF "$HIDDENOUT" "$FXWT" 2>&1)"
+  o=$(git -C "$R" worktree list) && [[ $o != *hiddenrun* ]] || fail "the hidden run left its worktree: $o"
+  [ -s "$T/$CASE/brief" ] && ! grep -qE 'hidden/|hidden (put|list|drop)' "$T/$CASE/brief" \
+    || fail "the brief or the card rules name the hidden store or its command: $(grep -E 'hidden/|hidden (put|list|drop)' "$T/$CASE/brief" 2>&1 | head -n 3)"
+}
+
+# Bugs it catches: the Test step that does not run the issue's hidden test file, so a card lands with no proof the
+# file passes (no hidden record), or a record with no commit, patch-id or exit of each file; a patch-id that is not
+# the one of the card's change (its s.txt) in that commit; the run's output not kept; the stored file copied into the
+# builder's worktree, or the brief that names the store.
+t_hiddenpass() {
+  local l cm
+  hiddencard seven
+  [ "$RC" = 0 ] && grep -qx 'go=end tfix=' "$T/$CASE/run.out" || fail "the Test step of a change that makes the hidden file pass did not go on to land: $(cat "$T/$CASE/run.out")"
+  l=$(jq -c 'select(.step == "test")' "$ST/cards.jsonl") cm=$(jq -r '.hidden.commit // ""' <<<"$l" 2>/dev/null)
+  jq -e 'select(.result == "pass") | .hidden | .pass == true and (.commit | test("^[0-9a-f]{40}$"))
+    and .files == [{path: "tests/h.test.sh", rc: 0, seconds: .files[0].seconds}]' <<<"$l" > /dev/null \
+    && [ "$(git -C "$R" rev-parse "$cm^")" = "$(git -C "$FXWT" rev-parse HEAD)" ] \
+    && [ "$(git -C "$R" diff --name-only "$cm^" "$cm")" = s.txt ] && [ "$(git -C "$R" show "$cm:s.txt")" = seven ] \
+    || fail "the passing test line has no hidden record of pass true, the card's commit of its change (on its HEAD) and the file's exit 0: $l"
+  [ "$(jq -r .hidden.patchId <<<"$l")" = "$(git -C "$R" diff "$cm^" "$cm" | git -C "$R" patch-id --stable | cut -d ' ' -f 1)" ] \
+    || fail "the hidden record's patchId is not the git patch-id of the card's change: $l"
+  grep -qF "$HIDDENOUT" "$ST/hidden/7/runs/c7.log" || fail "the hidden run's output is not in the issue's runs/c7.log: $(cat "$ST/hidden/7/runs/c7.log" 2>&1)"
+  hiddenapart
+}
+
+# Bugs it catches: a hidden file that fails and the card goes on to land; a failure that is no Test step failure (no
+# fail line, no fix round counted in tfix); a fixer told the file's path or a line of its output, so the builder sees
+# the hidden test; the says sentence left out of what the fixer is told.
+t_hiddenfail() {
+  local p
+  hiddencard six
+  [ "$RC" = 0 ] && grep -qx 'go=next tfix=1' "$T/$CASE/run.out" || fail "a hidden file that fails did not give the card a test-fix round: $(cat "$T/$CASE/run.out")"
+  jq -e 'select(.step == "test") | .result == "fail" and .hidden.pass == false and .hidden.files[0].rc != 0' "$ST/cards.jsonl" > /dev/null \
+    || fail "the failed hidden file did not give a failed test line with its hidden record: $(grep '"step":"test"' "$ST/cards.jsonl")"
+  for p in prompt delta; do
+    grep -qxF 'A hidden test failed. It checks: s.txt holds seven.' "$T/$CASE/$p" && ! grep -qF -e tests/h.test.sh -e "$HIDDENOUT" -e hidden/ "$T/$CASE/$p" \
+      || fail "the fixer's $p does not have the says line, or names the hidden file's path or output: $(cat "$T/$CASE/$p" 2>&1)"
+  done
+  [ "$(cat "$T/$CASE/delta")" = 'A hidden test failed. It checks: s.txt holds seven.' ] || fail "the fixer's warm text is more than the says line: $(cat "$T/$CASE/delta")"
+  hiddenapart
+}
+
+# Bug it catches: a fix round that leaves the card's tree as it was, with the hidden file failing the same way on the
+# same main, gets the next fix round up to the limit, where a failed run of the card's own tests blocks at once
+# (testroute(), lib/mainred.sh).
+t_hiddenrepeat() {
+  hiddencard six again
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'go=next tfix=1\ngo=end tfix=1' ] \
+    || fail "the Test step after a fix round that changed nothing did not block at once: $(cat "$T/$CASE/run.out")"
+  [[ $(cat "$T/$CASE/block" 2>&1) == "a hidden test failed again the same way as before an earlier test-fix round"*$'\nA hidden test failed. It checks: s.txt holds seven.' ]] \
+    || fail "the block's reason is not the repeat with the says line: $(cat "$T/$CASE/block" 2>&1)"
+}
+
+# Issue 7's store of two hidden files, where the first, as it runs, replaces the second as put does: new bytes, which
+# print new-bytes-of-b, with the says "new says.". The stored second prints old-bytes-of-b; both fail.
+hiddenswap() {
+  local d=$ST/hidden/7 n=$T/$CASE/newb nj=$T/$CASE/newjson
+  hiddenkeep tests/a.test.sh 'a runs.' "cp $(printf %q "$n") $(printf %q "$d/files/tests/b.test.sh") && cp $(printf %q "$nj") $(printf %q "$d/hidden.json")"
+  hiddenkeep tests/b.test.sh 'old says.' $'echo old-bytes-of-b\nexit 1'
+  printf '%s\n' 'echo new-bytes-of-b' 'exit 1' > "$n" \
+    && jq -c --arg h "$(p_sha256 < "$n")" '.files[1] += {says: "new says.", sha256: $h}' "$d/hidden.json" > "$nj" || fail "the replacement could not be made"
+}
+# Bug it catches: put replacing a stored file while the Test step runs the files before it, so the step runs the new
+# bytes, which it never checked against their sha256, and tells the fixer the old file's says.
+t_hiddenswap() {
+  local log
+  hiddencard seven '' hiddenswap
+  log=$ST/hidden/7/runs/c7.log
+  jq -e '.files[1].says == "new says."' "$ST/hidden/7/hidden.json" > /dev/null || fail "the first hidden file did not replace the second in the store: $(cat "$ST/hidden/7/hidden.json")"
+  [ "$RC" = 0 ] && grep -qx 'go=next tfix=1' "$T/$CASE/run.out" || fail "the failed second hidden file did not give the card a test-fix round: $(cat "$T/$CASE/run.out")"
+  grep -qx old-bytes-of-b "$log" && ! grep -q new-bytes-of-b "$log" \
+    || fail "the Test step did not run the second file as it was when the step read the store: $(cat "$log" 2>&1)"
+  [ "$(cat "$T/$CASE/delta")" = 'A hidden test failed. It checks: old says.' ] || fail "the fixer was not told the says of the file that ran: $(cat "$T/$CASE/delta")"
+}
+
+# Bug it catches: a card whose own run failed on a case that is the machine's, which the repair lane then passes
+# (cardfailed(): repairlane()), goes on to land with no run of its issue's hidden test files, though one fails.
+t_hiddenrepair() {
+  # Its own run (tests() and voidrun() on its worktree alone) fails with a result; the hidden run is the real one.
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  hiddencard six '' '' 'testedhere() { return 1; }; depsmissing() { :; }; carriedrec() { echo "{}"; }; testfails() { echo null; }
+    eval "$(declare -f tests | sed "1s/^tests /realtests /")"; eval "$(declare -f voidrun | sed "1s/^voidrun /realvoidrun /")"
+    tests() { [ "$1" != "$wt" ] || return 1; realtests "$@"; }; voidrun() { [ "$1" != "$wt" ] || return 1; realvoidrun "$@"; }
+    verdicts() { echo "{\"verdicts\":[]}"; }; testroute() { echo machine; }; failline() { echo "{}"; }
+    repairlane() { REPAIRED="the repair lane passed it"; return 0; }'
+  [ "$RC" = 0 ] && grep -qx 'go=next tfix=1' "$T/$CASE/run.out" \
+    || fail "a card the repair lane passed, whose hidden file fails, did not get a test-fix round: $(cat "$T/$CASE/run.out")"
+  jq -e 'select(.step == "test" and .result == "pass")' "$ST/cards.jsonl" > /dev/null && fail "the card the repair lane passed has a passing test line, though its hidden file failed"
+  [ "$(cat "$T/$CASE/delta")" = 'A hidden test failed. It checks: s.txt holds seven.' ] || fail "the fixer was not told the says line: $(cat "$T/$CASE/delta" 2>&1)"
+}
+
+# Bug it catches: a fix round after which `hidden put` replaced the failing file with another that fails with the same
+# exit and output, taken as the same failure, so the card blocks where the new file should get the next fix round.
+t_hiddenreplaced() {
+  # The session of the fix round replaces the stored file, as put does: its bytes and its sha256 in hidden.json.
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  hiddencard six again hiddenreplace 'session() { cp "$T/$CASE/newb" "$ST/hidden/7/files/tests/h.test.sh" && cp "$T/$CASE/newjson" "$ST/hidden/7/hidden.json"; echo "{}"; }'
+  cmp -s "$T/$CASE/newb" "$ST/hidden/7/files/tests/h.test.sh" || fail "the fix round did not replace the stored file"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'go=next tfix=1\ngo=next tfix=2' ] \
+    || fail "the replaced hidden file did not get the next fix round: $(cat "$T/$CASE/run.out"; cat "$T/$CASE/block" 2>&1)"
+}
+# hiddenh's store, and the replacement of its file that the case's session puts: the same lines and a comment line.
+hiddenreplace() {
+  hiddenh
+  { cat "$ST/hidden/7/files/tests/h.test.sh" && echo '# the second version'; } > "$T/$CASE/newb" \
+    && jq -c --arg h "$(p_sha256 < "$T/$CASE/newb")" '.files[0].sha256 = $h' "$ST/hidden/7/hidden.json" > "$T/$CASE/newjson" \
+    || fail "the replacement could not be made"
+}
+
+# A put stand-in that holds the store's lock as put holds it: it writes the new file (new-bytes-of-h, says "new says.",
+# which passes when s.txt holds seven), says so on the FIFO ready, and writes hidden.json once told on the FIFO go.
+hiddenputting() {
+  local d=$ST/hidden/7 n=$T/$CASE/newh nj=$T/$CASE/newjson
+  hiddenh
+  printf '%s\n' 'echo new-bytes-of-h' 'grep -qx seven s.txt' > "$n" && mkfifo "$T/$CASE/ready" "$T/$CASE/go" \
+    && jq -c --arg h "$(p_sha256 < "$n")" '.files[0] += {says: "new says.", sha256: $h}' "$d/hidden.json" > "$nj" || fail "the new file could not be made"
+  ( flock 9 || exit 1; cp -- "$n" "$d/files/tests/h.test.sh"; echo mixed > "$T/$CASE/ready"; read -r _ < "$T/$CASE/go"; cp -- "$nj" "$d/hidden.json" ) 9>>"$ST/hidden/.lock" &
+  HIDDENPUTPID=$!
+  read -r _ < "$T/$CASE/ready"
+}
+# Bug it catches: the Test step that copies the store while a put is between its file's write and its hidden.json's,
+# so the copy has the new file and the old entry, and the card is blocked on a sha256 that both versions meet. The
+# step's first take of a lock in its hidden run tells the writer to finish, so a step that copies with no lock copies
+# the store halfway written.
+t_hiddenputlock() {
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  hiddencard seven '' hiddenputting 'flock() { [[ " ${FUNCNAME[*]} " != *" hiddentest "* || -e "$T/$CASE/went" ]] || { : > "$T/$CASE/went"; echo go > "$T/$CASE/go"; }; command flock "$@"; }'
+  kill "$HIDDENPUTPID" 2>/dev/null; wait "$HIDDENPUTPID" 2>/dev/null
+  [ "$RC" = 0 ] && grep -qx 'go=end tfix=' "$T/$CASE/run.out" && [ ! -e "$T/$CASE/block" ] \
+    || fail "the Test step during a put did not run the put's whole store: $(cat "$T/$CASE/run.out" "$T/$CASE/block" 2>&1)"
+  grep -qx new-bytes-of-h "$ST/hidden/7/runs/c7.log" || fail "the Test step did not run the put's new file: $(cat "$ST/hidden/7/runs/c7.log" 2>&1)"
+}
+
+# Bug it catches: a hidden run whose output could not be added to the issue's runs/<card>.log (here the file run
+# makes that log a folder, as a full disk fails the write) recorded as a pass, so the card lands with no kept output.
+t_hiddenlog() {
+  hiddencard seven '' hiddenlogfolder
+  [ "$RC" = 0 ] && grep -qx 'go=end tfix=' "$T/$CASE/run.out" \
+    && [ "$(cat "$T/$CASE/block" 2>&1)" = "test: a hidden test file of the issue could not run: the output of entry 1 could not be kept in the log of the issue's hidden test runs; nothing landed." ] \
+    || fail "a hidden run whose output could not be kept did not block the card with why: $(cat "$T/$CASE/run.out" "$T/$CASE/block" 2>&1)"
+  jq -e 'select(.step == "test" and .result == "pass")' "$ST/cards.jsonl" > /dev/null && fail "the hidden run whose output was lost has a passing test line"
+  return 0
+}
+hiddenlogfolder() { local l=$ST/hidden/7/runs/c7.log; hiddenkeep tests/h.test.sh 'It passes.' "rm -f $(printf %q "$l") && mkdir $(printf %q "$l")"; }

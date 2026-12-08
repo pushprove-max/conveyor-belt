@@ -14,7 +14,7 @@
 # main; a failure that an empty file at the path gives too. list prints each stored file as `<path>: <says>`; drop
 # deletes the issue's store. The store's
 # writes (put's write, drop) hold the lock $HIDDEN/.lock, so two puts at once cannot pass HIDDENFILES.
-HIDDEN=$ST/hidden          # the store, one folder an issue, in the state folder (lib/paths.sh)
+. "$HERE/lib/hidden.sh" || exit 1 # HIDDEN, the store's folder, and the parts the Test step's run shares: hiddenpath(), hiddenlinked(), hiddenone()
 HIDDENMAX=$((1024 * 1024)) # the largest file put stores, in bytes (1 MB)
 HIDDENFILES=5              # the most files one issue's store holds
 HIDDENSAYS=200             # the longest --says text, in characters
@@ -40,13 +40,6 @@ hiddenonmain() { # <sha> <path>
   git -C "$MAIN" ls-tree -r -t -z "$1" | jq -Rrse --arg p "$2" "$HIDDENCLASH"' first(split("\u0000")[] | select(. != "")
     | capture("^[0-7]+ (?<t>[a-z]+) [0-9a-f]+\t(?<path>.*)$"; "s") | {path, file: (.t != "tree")} | select(clash($p)) | .path)'
 }
-# The first part of <path> (a folder or the file itself) that is a link in <worktree>, as deps() makes node_modules a
-# link to the main checkout's: a file copied there is written outside the worktree. Fails when there is none.
-hiddenlinked() { # <worktree> <path>
-  local q=$1 c parts=(); IFS=/ read -ra parts <<<"$2"
-  for c in "${parts[@]}"; do q=$q/$c; [ ! -L "$q" ] || { printf '%s\n' "${q#"$1"/}"; return 0; }; done
-  return 1
-}
 # Clears what a failed or stopped write left on <path> in the files folder <files>: put moves a file in before it
 # writes hidden.json, so a write that fails there leaves a file and its folders with no entry. Run under the store's
 # lock once hiddenroom() has passed, so no stored path is on it (HIDDENCLASH): a file or link at a folder of <path> and
@@ -55,19 +48,6 @@ hiddenclear() { # <files> <path>
   local q=$1 c parts=(); IFS=/ read -ra parts <<<"$2"
   for c in "${parts[@]::${#parts[@]}-1}"; do q=$q/$c; [ ! -L "$q" ] && { [ ! -e "$q" ] || [ -d "$q" ]; } || rm -f -- "$q" || return; done
   [ -L "$1/$2" ] || [ ! -d "$1/$2" ] || rm -rf -- "${1:?}/$2"
-}
-# One run of <worktree>/<path> through the pack's test.fileCommand alone, as `tests run` runs a file (suiterun(),
-# lib/suiterecord.sh), each run's files (<worktree>.*) new. Sets hr_rc to its exit and hr_out to the file's output in
-# its log (the lines from `== <path>` to its end line); when it gave no result (voidrun(), lib/testrun.sh: no command
-# ran, a signal, logs that name no test), sets hr_why to why and fails.
-hiddenone() { # <worktree> <path>
-  local o l=()
-  hr_out=''; rm -rf "$1".*; printf 'fail\t%s\n' "$2" > "$1.rerun"
-  TEST_RUN=''; tests "$1" test.fileCommand alone > /dev/null 2>&1; hr_rc=$?
-  mapfile -t l < <(testlogs "$1")
-  [ ${#l[@]} = 0 ] || hr_out=$(awk -v p="$2" 'on && ($0 == "-- FAIL " p || $0 == "-- ok " p) { exit } on { print } $0 == "== " p { on = 1 }' "${l[@]}")
-  if [ -z "$TEST_RUN" ]; then hr_why="it did not run on $BRANCH: $(tail -n 3 "$1.test" 2>/dev/null | tr '\n' ' ')"; return 1; fi
-  ! o=$(voidrun "$1" "$hr_rc") || { hr_why="its run on $BRANCH gave no result: $o"; return 1; }
 }
 # The run of <file> (a copy put has read) as <path> on main's commit <sha>, in a worktree of its own ($CARDS/hiddenrun/,
 # removed at the end). Exit 0 when it failed there; 1, printing why, when it passed, gave no result or could not run.
@@ -82,7 +62,7 @@ hiddenrun() { # <issue> <path> <file> <sha>
   fi
   if o=$(hiddenlinked "$wt" "$2"); then o="$o is a link in a copy of $BRANCH, to a place outside it, so a file put there is not the copy's own"
   elif ! o=$({ mkdir -p "$(dirname "$wt/$2")" && cp -- "$3" "$wt/$2"; } 2>&1); then o="it could not be put in a copy of $BRANCH: ${o:0:300}"
-  elif ! hiddenone "$wt" "$2"; then o=$hr_why
+  elif ! hiddenone "$wt" "$2"; then o="on $BRANCH, $hr_why"
   elif [ "$hr_rc" = 0 ]; then o="it passes on $BRANCH at ${4:0:12}; a hidden test file must fail there, so that it checks what the issue changes"
   else
     out=$hr_out
@@ -107,9 +87,7 @@ hiddenput() { # <issue> <path> <file> --says <sentence>
   [ -n "${says//[[:space:]]/}" ] || { hiddenno "the --says text is empty"; return; }
   [ "${#says}" -le "$HIDDENSAYS" ] || { hiddenno "the --says text is ${#says} characters, over $HIDDENSAYS"; return; }
   [[ $says != *$'\n'* ]] || { hiddenno "the --says text is more than one line"; return; }
-  [[ -n $p && $p != /* && /$p/ != */../* && /$p/ != */./* && /$p/ != *//* && $p != *$'\n'* && /$p/ != /.git/* ]] \
-    && [ -z "$(printf '%s' "$p" | LC_ALL=C tr -d ' -~')" ] \
-    || { hiddenno "$p is not a path inside the repository (relative, of ASCII characters, with no . or .. part)"; return; }
+  hiddenpath "$p" || { hiddenno "$p is not a path inside the repository (relative, of ASCII characters, with no . or .. part)"; return; }
   o=$(printf '%s\n' "$p" | testpaths) || { hiddenno "the pack's test patterns could not be read"; return; }
   [ "$o" = "$p" ] || { hiddenno "$p is outside the pack's test patterns (tests.patterns), so no test run takes it as a test file"; return; }
   sha=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || { hiddenno "$BRANCH has no commit"; return; }

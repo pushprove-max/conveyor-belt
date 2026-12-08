@@ -623,7 +623,8 @@ Tests:
   `tests.patterns` do not fit, a sixth file for one issue, a file over 1 MB, and a `--says` text over 200 characters
   or of more than one line. A path also cannot clash with a path on `main` or with a stored path: two paths clash
   when they differ only in upper and lower case, or when one is a file and the other is in a folder with its name.
-  A second `put` of a stored path replaces that file.
+  A second `put` of a stored path replaces that file. A card of the issue runs the stored files in its Test step
+  ([How a card goes](cards.md#tests)). A part of a split issue runs none of them.
 - `hidden list <issue>` prints each stored file of the issue as `<path>: <says>`.
 - `hidden drop <issue>` deletes the issue's hidden test files.
 - `shots <mockup.html> <page.html> [--data <snapshot.json>]` takes pictures of a mockup and of a page in a browser,
