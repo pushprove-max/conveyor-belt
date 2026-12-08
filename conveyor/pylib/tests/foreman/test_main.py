@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """pylib/foreman/main.py: foreman.sh procedures "<section>" (issue 2751), and ask planissues --mockup (AskPlanMockup,
-issue 2771), and launch's MCP flags (McpConfig, issue 3133). The Foreman read all of procedures.md (12.7K
+issue 2771), launch's MCP flags (McpConfig, issue 3133), and the subagents' model (SubagentModel, issue 3134). The Foreman read all of procedures.md (12.7K
 characters) at each step that needed one section of it, and each read stayed in its context. Each case calls
 main.procedures on the plugin's own procedures.md, with stdout and stderr caught, and puts them back. Run by
 conveyor/unit/unit.sh when pylib/foreman/main.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
@@ -226,6 +226,94 @@ class McpConfig(unittest.TestCase):
         self.assertIn("foreman.mcpConfig in /host.json is false", err.getvalue())
         self.assertFalse(os.path.exists(self.fd + "/settings.json"))
         self.assertFalse(os.path.exists(self.tmp.name + "/.claude"))
+
+
+class SubagentModel(unittest.TestCase):
+    """foreman.subagentModel and CLAUDE_CODE_SUBAGENT_MODEL (issue 3134): the Foreman's subagents ran on its own top
+    model. Each case runs main.setup or main.launch (os.execvp caught) on a scratch Foreman folder and main checkout,
+    with the host file's value given."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.fd, self.sl = os.path.join(self.tmp.name, "fd"), os.path.join(self.tmp.name, ".claude/settings.local.json")
+        self.addCleanup(os.chdir, os.getcwd())  # launch goes to the main checkout
+        for p in (mock.patch.dict(os.environ), mock.patch.object(common, "FD", self.fd),
+                  mock.patch.object(common, "HOSTF", "/host.json"), mock.patch.object(run, "MAIN", self.tmp.name),
+                  mock.patch.object(common, "marked", return_value=""),
+                  mock.patch.object(common, "mine", return_value=[("alpha", self.tmp.name)]),
+                  mock.patch.object(main, "_pinned", return_value=True)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def setup(self, value):
+        """(rc, stderr, the env of $FD/settings.json or None, the env of settings.local.json or None) of a setup with
+        foreman.subagentModel <value> (... for none)."""
+        host = {"foreman": {} if value is ... else {"subagentModel": value}}
+        err = io.StringIO()
+        with mock.patch.object(common, "_hostjson", return_value=host), mock.patch("sys.stderr", err), \
+                mock.patch("sys.stdout", io.TextIOWrapper(io.BytesIO(), encoding="utf-8")):
+            rc = main.setup([])
+        got = []
+        for p in (self.fd + "/settings.json", self.sl):
+            with open(p, encoding="utf-8") if os.path.exists(p) else io.StringIO("null") as f:
+                d = json.loads(f.read())
+            got.append(d["env"] if d else None)
+        return rc, err.getvalue(), *got
+
+    def test_default_sonnet(self):
+        # Bug it catches: a setup with no setting leaving the subagents on the Foreman's own top model.
+        for v in (..., None):
+            rc, _, fs, ls = self.setup(v)
+            self.assertEqual((rc, fs.get("CLAUDE_CODE_SUBAGENT_MODEL"), ls.get("CLAUDE_CODE_SUBAGENT_MODEL")),
+                             (0, "claude-sonnet-5-5", "claude-sonnet-5-5"), f"foreman.subagentModel {v!r}")
+
+    def test_custom_model(self):
+        # Bug it catches: the host file's model ignored for the default one.
+        rc, _, fs, ls = self.setup("claude-haiku-5-5")
+        self.assertEqual((rc, fs["CLAUDE_CODE_SUBAGENT_MODEL"], ls["CLAUDE_CODE_SUBAGENT_MODEL"]),
+                         (0, "claude-haiku-5-5", "claude-haiku-5-5"))
+
+    def test_inherit_removes_prior_key(self):
+        # Bug it catches: "inherit" leaving an earlier setup's model in settings.local.json, or dropping its other keys.
+        os.makedirs(os.path.dirname(self.sl))
+        with open(self.sl, "w", encoding="utf-8") as f:
+            f.write('{"model": "x", "env": {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet", "OTHER": "1"}}')
+        rc, _, fs, ls = self.setup("inherit")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("CLAUDE_CODE_SUBAGENT_MODEL", fs)
+        self.assertEqual(ls, {"OTHER": "1", "CLAUDE_CODE_PROMPT_CACHE_TTL": "1h"})
+        with open(self.sl, encoding="utf-8") as f:
+            self.assertEqual(json.loads(f.read())["model"], "x")
+
+    def test_bad_values_fail_setup_with_no_file_changed(self):
+        # Bug it catches: a bad value written into the settings, so claude gets a model name it cannot use.
+        os.makedirs(os.path.dirname(self.sl))
+        before = '{"env": {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"}}'
+        for v in (True, 3, [], {}, "", "claude sonnet", "a/b"):
+            with open(self.sl, "w", encoding="utf-8") as f:
+                f.write(before)
+            rc, err, fs, _ = self.setup(v)
+            self.assertEqual((rc, fs), (1, None), f"foreman.subagentModel {v!r}")
+            self.assertIn("foreman.subagentModel in /host.json is " + json.dumps(v, separators=(",", ":")), err)
+            with open(self.sl, encoding="utf-8") as f:
+                self.assertEqual(f.read(), before, f"foreman.subagentModel {v!r} changed settings.local.json")
+
+    def test_launch_exports_setup_model(self):
+        # Bug it catches: a claude started by conveyor.sh foreman without the model setup chose, as when the
+        # settings.json env does not reach it; and "inherit" (no key) setting one.
+        for env, want in (({"CLAUDE_CODE_SUBAGENT_MODEL": "claude-haiku-5-5"}, "claude-haiku-5-5"), ({}, None)):
+            os.environ.pop("CLAUDE_CODE_SUBAGENT_MODEL", None)
+            os.makedirs(self.fd, exist_ok=True)
+            with open(self.fd + "/settings.json", "w", encoding="utf-8") as f:
+                f.write(json.dumps({"env": env}))
+            seen = []
+            with mock.patch.object(common, "_hostjson", return_value={}), \
+                    mock.patch.object(main, "_strict_ok", return_value=True), \
+                    mock.patch("os.execvp", side_effect=lambda f, a, s=seen: s.append(os.environ.get(
+                        "CLAUDE_CODE_SUBAGENT_MODEL"))):
+                main.launch([])
+            self.assertEqual(seen, [want], f"settings.json env {env}")
 
 
 if __name__ == "__main__":

@@ -1664,6 +1664,22 @@ When you take the key out of the host file, the next setup takes the variable ou
 whole number from 1 to 100 makes setup fail with a line that names `foreman.compactAt` and the value, and it changes
 neither file. After a compact, the start text and the rules reach the session again.
 
+## The Foreman's subagent model
+
+The host file's `foreman.subagentModel` sets the model of the subagents that the Foreman starts. The Foreman's own
+model does not change. A less costly model for the subagents makes the Foreman cost less.
+
+- Not set, or `null`: the subagents use `claude-sonnet-5-5`.
+- `"inherit"`: the subagents use the Foreman's own model.
+- A model name, such as `"claude-haiku-5-5"` or `"sonnet"`: the subagents use that model. A name has only letters,
+  digits and the characters `.`, `_`, `:` and `-`.
+
+`/conveyor-belt:setup --foreman` writes the model as `CLAUDE_CODE_SUBAGENT_MODEL` in the `env` of the Foreman's
+settings and of `.claude/settings.local.json` in the main checkout, and `conveyor.sh foreman` starts the session with
+it. With `"inherit"`, the next setup takes the variable out of both files. A value of another kind, an empty text, or a
+text with a different character makes setup fail with a line that names `foreman.subagentModel` and the value, and it
+changes neither file. Run setup again after you change the setting.
+
 ## The Foreman's MCP servers
 
 `conveyor.sh foreman` starts the Foreman's session with no MCP server from your own Claude Code settings. The tools of

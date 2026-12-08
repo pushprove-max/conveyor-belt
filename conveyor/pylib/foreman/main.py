@@ -146,11 +146,11 @@ def setup(_args):
     if not _pinned(main):
         _err(f"foreman: the pack of {main} pins no Conveyor commit and follows no main; run /conveyor-belt:setup first")
         return 1
-    # foreman.compactAt, read before any file is written: a bad value changes none.
-    pct = _compact()
-    if pct is None or _mcp_config() is None:
+    # foreman.compactAt and foreman.subagentModel, read before any file is written: a bad value changes none.
+    pct, sub = _compact(), _subagent_model()
+    if pct is None or sub is None or _mcp_config() is None:
         return 1
-    if not _settings(fd, pct) or _local(main, pct) != 0:
+    if not _settings(fd, pct, sub) or _local(main, pct, sub) != 0:
         return 1
     run.out(f"foreman: wrote the launcher's settings {fd}/settings.json, for {common.NAME}, watching {len(m)} record(s) "
             f"of {common.HOSTF}, this project's own or its group's ({n}), and no other; start it with /conveyor-belt:foreman "
@@ -185,6 +185,27 @@ def _compact():
         return str(int(v)) if isinstance(v, int) else json.dumps(v)
     _err(f"foreman: foreman.compactAt in {common.HOSTF} is {json.dumps(v, ensure_ascii=False, separators=(',', ':'))}, "
          "not a whole number from 1 to 100")
+    return None
+
+
+def _subagent_model():
+    """foreman.subagentModel of the host file, the model of the Foreman's subagents: "claude-sonnet-5-5" with none (or
+    null), "" for "inherit" (subagents take the Foreman's own model), else the model name; None, said, for any other
+    value: one not a text, an empty text, or a text with a character outside A-Z a-z 0-9 . _ : -."""
+    try:
+        fm = common._hostjson().get("foreman")
+    except (OSError, ValueError, AttributeError):
+        fm = None
+    v = common._field(fm, "subagentModel")
+    if v is None:
+        return "claude-sonnet-5-5"
+    if v == "inherit":
+        return ""
+    if isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9._:-]+", v):
+        return v
+    _err(f"foreman: foreman.subagentModel in {common.HOSTF} is "
+         f"{json.dumps(v, ensure_ascii=False, separators=(',', ':'))}, not \"inherit\", null or a model name of the "
+         "characters A-Z a-z 0-9 . _ : -")
     return None
 
 
@@ -235,8 +256,9 @@ def _strict_ok():
     return re.search(r"(^|[\s,])--strict-mcp-config([\s,=]|$)", h.decode("utf-8", "replace"), re.MULTILINE) is not None
 
 
-def _settings(fd, pct):
-    """The Foreman's folder, its state file (once) and the launcher's settings.json: whether they were written."""
+def _settings(fd, pct, sub):
+    """The Foreman's folder, its state file (once) and the launcher's settings.json: whether they were written. <pct> is
+    _compact()'s, <sub> _subagent_model()'s: each key left out when it is empty."""
     try:
         os.makedirs(fd, exist_ok=True)
         if not os.path.exists(fd + "/state.md"):
@@ -246,6 +268,8 @@ def _settings(fd, pct):
         env = {"CONVEYOR_FOREMAN": "1", "CONVEYOR_FOREMAN_DIR": fd, "CLAUDE_CODE_PROMPT_CACHE_TTL": "1h"}
         if pct:
             env["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] = pct
+        if sub:
+            env["CLAUDE_CODE_SUBAGENT_MODEL"] = sub
         with open(fd + "/settings.json.new", "w", encoding="utf-8") as f:
             f.write(_pretty({"env": env}))
         os.replace(fd + "/settings.json.new", fd + "/settings.json")
@@ -254,9 +278,10 @@ def _settings(fd, pct):
     return True
 
 
-def _local(main, pct):
-    """A Foreman claimed in an ordinary session gets the 1-hour cache from the main checkout's local settings, every
-    other key kept; a file that is not a JSON object is not ours to rewrite. 1 when it could not be written."""
+def _local(main, pct, sub):
+    """A Foreman claimed in an ordinary session gets the 1-hour cache, the compact point <pct> and the subagent model
+    <sub> from the main checkout's local settings (each of the last two taken out when empty), every other key kept; a
+    file that is not a JSON object is not ours to rewrite. 1 when it could not be written."""
     sl = main + "/.claude/settings.local.json"
     try:
         cur = json.loads(run.cat(sl)) if os.path.exists(sl) else {}
@@ -270,6 +295,10 @@ def _local(main, pct):
             e["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] = pct
         else:
             e.pop("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", None)
+        if sub:
+            e["CLAUDE_CODE_SUBAGENT_MODEL"] = sub
+        else:
+            e.pop("CLAUDE_CODE_SUBAGENT_MODEL", None)
         cur["env"] = e
         try:
             os.makedirs(main + "/.claude", exist_ok=True)
@@ -318,11 +347,14 @@ def launch(args):
     os.environ.update(CONVEYOR_FOREMAN="1", CONVEYOR_FOREMAN_DIR=fd, CONVEYOR_MAIN=main, CLAUDE_CODE_PROMPT_CACHE_TTL="1h",
                       CONVEYOR_FOREMAN_LAUNCH=str(os.getpid()))
     try:
-        pct = json.loads(run.cat(fd + "/settings.json"))["env"].get("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE")
+        env = json.loads(run.cat(fd + "/settings.json"))["env"]
+        pct, sub = env.get("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"), env.get("CLAUDE_CODE_SUBAGENT_MODEL")
     except (ValueError, KeyError, TypeError, AttributeError):
-        pct = None
+        pct, sub = None, None
     if pct:  # setup's, from foreman.compactAt
         os.environ["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] = pct if isinstance(pct, str) else json.dumps(pct)
+    if sub and isinstance(sub, str):  # setup's, from foreman.subagentModel
+        os.environ["CLAUDE_CODE_SUBAGENT_MODEL"] = sub
     sid, enc = common.marked(), re.sub(r"[^A-Za-z0-9]", "-", main)
     enc = enc if len(enc) <= 200 else enc[:200] + "-*"
     argv = ["claude", "--settings", fd + "/settings.json", *mcp]

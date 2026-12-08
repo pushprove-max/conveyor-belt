@@ -150,6 +150,12 @@ costs less. To keep your servers, set `foreman.mcpConfig` in the host file to `"
 some servers, set it to the path of an MCP config file. A bad value stops setup and the launch with an error line
 that names `foreman.mcpConfig` ([Configuration](configuration.md#the-foremans-mcp-servers)).
 
+The Foreman's subagents use `claude-sonnet-5-5` by default, and the Foreman keeps its own model. Set
+`foreman.subagentModel` in the host file to choose a different model for them, or to `"inherit"` to give them the
+Foreman's own model. Run `/conveyor-belt:setup --foreman` again
+after you change it. A bad value stops setup with an error line that names `foreman.subagentModel`
+([Configuration](configuration.md#the-foremans-subagent-model)).
+
 While the Foreman is idle, the waiter sends it a short keepalive turn every 50 minutes, so the cache stays warm. It sends
 at most 10 keepalive turns in one idle spell: the count starts again when you use the Foreman. Before
 the next one, it reads the usage of the last keepalive turn. When the turn wrote the cache again and read none of it,
