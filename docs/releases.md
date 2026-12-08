@@ -420,6 +420,13 @@ While the limit is on, the loop starts only these cards:
 - their review follow-ups, and the follow-ups of those follow-ups,
 - the fix card for a red `main`.
 
+The pause (`conveyor.sh control pause`) does not stop the fix cards of a failed run. While the belt is paused and the
+run waits on its fix cards, the loop starts each released fix issue and fix card with the line
+`Release fix: <version>` of the run's version, such as one from `conveyor.sh card --release <version>`. The cards at
+once setting, the usage guard and the machine's slots still apply, as on a running belt. Their review follow-ups, a
+land-branch card and every other card wait for `conveyor.sh control resume`. A pause that the loop set itself after a
+failed sign-in holds the fix cards too. `conveyor.sh pick --dry` names the fix issue that the paused loop would start.
+
 Other issues and cards stay in the queue. Each issue that waits shows `waits for release <version>` on its line in
 the Queue on the Board, in /units and in `conveyor.sh foreman status`. A fix that you file holds the queue at the next loop turn, also before the
 run's `fixes` list shows it. When you remove the line `Release fix: <version>` from an open issue or card, the next

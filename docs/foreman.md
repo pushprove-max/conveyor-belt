@@ -248,6 +248,9 @@ see only that project. It shows:
   release's notes card is still in the queue 2 minutes after `release-prep` added it. Only an older version of
   Conveyor adds a notes card: this one keeps the notes draft in the state folder. The paused belt does not start the
   card. To let the card start, run `conveyor.sh control resume`, or run `conveyor.sh release-run stop` to end the wait.
+  The pause does not stop the fix cards of a failed release run: the paused belt starts each released fix issue and
+  fix card that has the line `Release fix: <version>` of that run's version. A pause after a failed sign-in holds them
+  too ([Which cards start while a release waits](releases.md#which-cards-start-while-a-release-waits)).
 - each item that needs you, one a line: a blocked card with its reason, a change that waits for your yes, a push
   error, an issue that waits on a shut issue (`dependency cannot land`, with the reason; not for a parent issue while
   the loop can pick one of its parts now or builds one) and a problem of the engine.

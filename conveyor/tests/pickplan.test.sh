@@ -5,6 +5,9 @@
 # on the records read there, with the plan's GitHub answers, and append the picked line (pick(), lib/pickplan.sh).
 # Each case runs the loop's pick turn (turnpick, lib/run.sh), the real caller, but t_pickplanpause, which calls pick()
 # as a paused loop's turn does: turnpick() needs the turn's lanes and cap, which a pause does not read; and
+# t_pickplanpausefix and t_pickplanpauseheld, which call the turn's ask (turnask()) and then pick() (with the lanes it
+# holds given, LANESHELD, in the first), as the pause's gate is under test, not the cap or the same-file check that
+# turnpick() adds; and
 # t_pickplanbackparents, which calls pick() and its give-backs (tcback()), as only their lines are under test; and
 # t_pickplannoissue, which calls pick() twice on one turn's plan, as turnpick() would need the same-file check to run.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -530,4 +533,62 @@ t_pickplanpause() {
     || fail "paused, the notes card cN, blocked once, was not picked again under a new card: $(jq -c . "$ST/testactions/cards.json"): $out"
   [ "$(cat "$T/$CASE/atretry" 2>&1)" = 2 ] && [ "$(jq -s '[.[] | select(.card == "cN")] | length' "$ST/cards.jsonl")" = 0 ] \
     || fail "cN's lines did not move out after the new card's picked line (picked lines at its retry: $(cat "$T/$CASE/atretry" 2>&1)): $out"
+}
+
+# Bug it catches: a paused belt (`control pause`) picked no fix of a failed release, a card with no GitHub issue or a
+# GitHub issue (the default way `card --release` files one), so the release the Foreman paused the belt for did not go
+# on until `control resume`; and a pause that lets a fix through must let nothing else through: not a land-branch card
+# (kind hand) whose text has the fix line. Here release-prep 1.1.0 failed. These wait: issue #21 and card cX
+# (`Release fix: 1.1.0`), #22 and cO (`Release fix: 1.0.0`, another version's), #5 and cP (no such line) and cH (a
+# land-branch card with `Release fix: 1.1.0`). The dry pick (`pick --dry`) names #21, as the pick takes it. The paused
+# turn asks for the open issues (turnask(), lib/run.sh, in run()'s variables as t_redfixarchived sets them, PPTURN;
+# asked() gives the stub's list), and its picks take cX, then #21, then nothing. Both lanes start main-red fixes, lend
+# on, and a main-red fix is ready: the pause starts no main-red fix, so no lane is kept for one (lanequeue()), and the
+# free lane lends itself to the release's fix cards.
+PPTURN='asked() { cat "$STUB/issues.json"; }
+    declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 cap=2 left=5 pct="" now=paused inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    '
+ppfixes() { # the fixture above: release 1.1.0 failed, the belt paused
+  setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(issue 21 2026-11-30T04:00:03Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0"') \
+    <(issue 22 2026-11-30T04:00:04Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.0.0"'))"
+  printf '%s\n' 'cO 2026-11-30T04:00:00Z Release fix: 1.0.0' 'cP 2026-11-30T04:00:01Z Do it.' 'cH 2026-11-30T04:00:01Z Release fix: 1.1.0' 'cX 2026-11-30T04:00:02Z Release fix: 1.1.0' | ppcards
+  jq -c '(.cards[] | select(.id == "cH")).label = "Branch: fix-it"' "$ST/testactions/cards.json" > "$T/$CASE/cards.new" && mv "$T/$CASE/cards.new" "$ST/testactions/cards.json" \
+    && mkdir -p "$T/$CASE/cards/release" && jq -cn '{kind: "release", step: "release-prep", version: "1.1.0", ended: "2026-11-30T03:51:31Z", state: "failed", restarted: null, pid: 1}' > "$T/$CASE/cards/release/run.json" \
+    && loop control pause > /dev/null || fail "the cards, the release record or control pause was refused"
+}
+t_pickplanpausefix() {
+  ppfixes
+  local dry; dry=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST" 2>&1) && [ "$dry" = 21 ] || fail "paused, with release 1.1.0 failed, the dry pick printed '$dry', not 21"
+  jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "x.test.sh: t_x", file: "x.test.sh"}]}]}' > "$ST/mainred.json"
+  loop control cap 2 > /dev/null && loop control lanes '[["red"],["red"]]' > /dev/null && loop control lanes lend on > /dev/null || fail "cap 2, two lanes of main-red fixes or lend on was refused"
+  fx_in "$PPTURN"'turnask > /dev/null 2>&1; echo "asked: [$asking] $(jq -c "map(.number)" <<<"${issues:-[]}")"
+    for h in "[]" "[1]" "[2]"; do LANESHELD=$h pick "" "" "$issues"; done'
+  local out; out=$(cat "$T/$CASE/run.out")
+  grep -qxF 'asked: [1] [5,21,22]' <<<"$out" || fail "paused, with release 1.1.0 failed, the turn did not ask for the open issues: $out"
+  [ "$(jq -sc '[.[] | select(.step == "picked") | if .issue == 0 then .entry else .issue end]' "$ST/cards.jsonl")" = '["cX",21]' ] \
+    || fail "paused, with release 1.1.0 failed, the picks did not take fix card cX, then fix issue #21, and nothing else: $(jq -sc '[.[] | select(.step == "picked")]' "$ST/cards.jsonl"): $out"
+}
+
+# Bug it catches: the pause a red release lifts let its fix cards past the holds of a running belt. Same fixture, with
+# guard 90 and #21's own seat (`control card`) read at 95%. A pause after a failed sign-in (signinpause()) lifts for
+# no card: the pick took cX. The project's reading at 95% holds the turn, as a running belt's: it asked for no issue
+# and gave up its place in the machine's slot queue (its slot file, wants true before, says false). #21's seat at the guard holds #21: the pick took it, as a pause read as no seat's guard. And once no fix
+# of the run waits (here the run is 1.2.0's), the release limit, which the same-file check reads, takes nothing: it
+# was off, so the check judged ordinary issues it cannot pick.
+t_pickplanpauseheld() {
+  ppfixes
+  loop control guard 90 > /dev/null && loop control card 21 builder claude-sonnet-5-5 high > /dev/null || fail "guard 90 or #21's seat was refused"
+  fx_in "$PPTURN"'guardread() { [ "${SEATCARD:-}" != 21 ] || echo "{\"pct\": 95}"; }; guard=90; i=$(cat "$STUB/issues.json")
+    signinpause "the sign-in failed" && pick "" "" "$i" && echo "signin: $(jq -sc "map(select(.step == \"picked\")) | length" "$ST/cards.jsonl")"
+    mkdir -p "${HOST%/*}" && echo "{}" > "$HOST" && mlocked slotput 0 true
+    c=$(ctl) && ctlput "$c" "$(jq -c ".signin = null" <<<"$c")" && ctl=$(ctl) && pct=95 && turnask > /dev/null 2>&1; echo "guarded: [$asking] [${issues:-}] $(jq -c .wants "$MSLOT")"; rm -f "$HOST"
+    pct="" && turnask > /dev/null 2>&1; for n in 1 2 3; do pick "" "" "$issues"; done
+    jq -c ".version = \"1.2.0\"" "$T/$CASE/cards/release/run.json" > "$T/$CASE/run.new" && mv "$T/$CASE/run.new" "$T/$CASE/cards/release/run.json" && echo "limit: $(rellimit "$issues" 2> /dev/null)"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  grep -qxF 'signin: 0' <<<"$out" || fail "paused after a failed sign-in, the pick took a card: $out"
+  grep -qxF 'guarded: [1] [] false' <<<"$out" || fail "paused, with the reading over the guard, the turn asked for the open issues, or its machine slot file still wants a slot (it keeps its place in the machine's queue): $out"
+  [ "$(jq -sc '[.[] | select(.step == "picked") | if .issue == 0 then .entry else .issue end]' "$ST/cards.jsonl")" = '["cX"]' ] \
+    || fail "paused, #21's seat at the guard, the picks did not take cX alone: $(jq -sc '[.[] | select(.step == "picked")]' "$ST/cards.jsonl"): $out"
+  ! grep -qF '#21: held by the weekly limit guard' <<<"$out" || fail "paused, the plan's queue (upnext()) did not leave out #21, its seat at the guard, as its commit does: $out"
+  grep -qxF 'limit: {"issues": [], "cards": []}' <<<"$out" || fail "paused, with no fix of the run waiting, the release limit was not one of no card: $out"
 }
