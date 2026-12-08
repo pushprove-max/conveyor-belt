@@ -585,7 +585,7 @@ Tests:
   `heals harm`, `heals drop` and `heals batch` on the entries that you pick, and **Audit self-heal patterns** on the
   Self-heals tab starts a scan with `--source selfheals` ([Tests page](board.md#tests-page)).
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
-  one.
+  one. A scan that you stop while it reads the model's text keeps no patterns.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off
   (`conveyor/README.md`, Test actions).
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
@@ -1013,7 +1013,8 @@ GitHub and releases:
   `--sha` names a commit other than the last scan's, or `--base` a tag other than the one it scanned from, as the
   Board's controls send the scan they show. `dismiss` also exits 2 when
   the warning is already dismissed: run `keep` first to give another reason. Each also moves the warning in the last
-  scan's record in `release/run.json`: `dismiss` to `dismissedItems` with its reason, `keep` back to `items`.
+  scan's record in `release/run.json`: `dismiss` to `dismissedItems` with its reason, `keep` back to `items`. A
+  dismissal covers each line of that file with the same pattern id and text, so these lines move with it.
 - `release-scan file <pattern id>:<file>:<line>...` files one fix card for those warnings of the last diff scan. The
   card's text names each warning's id, file:line, kind and summary. It has the type label, the last priority and the
   area label of the file that most of the warnings name. The card is queued. It is held when a warning names a file

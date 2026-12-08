@@ -3017,7 +3017,8 @@ table. When the build machine refuses a dismiss or a keep, the row goes back whe
 sends the commit and the tag of the scan the page shows, so the build machine refuses it once a scan of another
 commit or tag has run: reload and check the warning again. A dismiss of a warning that is already dismissed is refused too, so it never replaces the
 reason given first. A dismiss or a keep also moves the warning in the last scan's record, so every tab shows it once
-the Board refreshes. A page keeps showing its own dismiss or keep until a refresh shows it too; after that, the table
+the Board refreshes. A page keeps showing its own dismiss or keep until a refresh shows it too, or shows a later dismiss
+or keep from another tab; after that, the table
 shows what the last scan's record holds, so a keep from another tab, or a new scan, shows on this page as well.
 
 On a phone (700 px wide or less), each warning is a stacked row: the check box, the kind, the Id and the severity, then the file and

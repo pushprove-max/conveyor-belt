@@ -33,13 +33,17 @@ rsscan() {
 # Bug caught: a dismissed warning still counted, a dismissal lost when a line is added above it or kept when its own
 # line changes, keep that does not bring it back, a store past 500 entries, and an unreadable store that fails the scan.
 t_relscandismiss() {
-  local w out st=$T/$CASE/cards/release/scan-dismissed.json; rssetup
+  local w out r st=$T/$CASE/cards/release/scan-dismissed.json; rssetup
   w=$(rsscan); jq -e '.count == 2 and .dismissed == 0 and [.items[] | .id, .line] == ["test-sleep", 2, "test-sleep", 3]' <<<"$w" > /dev/null \
     || fail "the scan did not give the two warnings: $w"
   out=$(loop release-scan dismiss test-sleep a.test.sh 2 --why 'it waits on purpose' 2>&1) || fail "dismiss failed: $out"
   jq -e --arg t "$RSW 1" 'length == 1 and (.[0] | .id == "test-sleep" and .file == "a.test.sh" and .text == $t and .why == "it waits on purpose" and (.time | test("^[0-9]{4}-")))' "$st" > /dev/null \
     || fail "the store does not hold the dismissal: $(cat "$st")"
+  r=$(jq -c .rev <<<"$w"),$(jq -c .patternWarnings.rev "$RUN")
   w=$(rsscan); jq -e '.count == 1 and .dismissed == 1 and .dismissError == null and [.items[].line] == [3]' <<<"$w" > /dev/null || fail "the next scan did not leave the warning out: $w"
+  # Bug (self-heals entry h7bd44ba30890, review E2): a scan had no rev, so the next scan of one commit and tag had the
+  # same rev as the last, and a Board tab kept a mark it sent from the last one though the store changed since.
+  jq -e --argjson r "[$r]" '.rev | numbers | IN($r[]) | not' <<<"$w" > /dev/null || fail "the scan's rev ($(jq -c .rev <<<"$w")) is one of the last scan's and dismiss's ($r)"
   # Bug caught: dismissedItems with no reason, so the Board's "1 dismissed" list could not say why after a reload.
   jq -e '[.dismissedItems[] | .line, .why] == [2, "it waits on purpose"]' <<<"$w" > /dev/null || fail "the dismissed warning does not carry its reason: $w"
   # Bug (review E3): dismiss refused a warning of the scan's dismissedItems, so the Board's Dismiss after a Keep with
@@ -249,9 +253,55 @@ t_relscanrefuse() {
     || fail "keep of a line the scan did not warn about did not exit 2 alone ($rc): $out $(cat "$st")"
 }
 
+# Self-heals entry h17efa4f76bfe. Bug it catches: dismiss and keep moved only the line asked for in the last scan's
+# record, though the store's one entry holds every line of that pattern id, file and text: after a dismiss of line 2,
+# line 3 (the same text) stayed in the table, and after a keep of line 3, line 2 stayed in the dismissed list, where
+# its own keep found no dismissal.
+t_relscansametext() {
+  local out; rssetup; rsedit "$(printf 'echo one\n%s 1\n%s 1' "$RSW" "$RSW")"$'\n'
+  out=$(rsscan); jq -e '.count == 2 and [.items[].line] == [2, 3]' <<<"$out" > /dev/null || fail "the scan did not give lines 2 and 3: $out"
+  out=$(loop release-scan dismiss test-sleep a.test.sh 2 --why 'it waits on purpose' 2>&1) || fail "dismiss failed: $out"
+  jq -e '.patternWarnings | .count == 0 and .items == [] and .dismissed == 2 and ([.dismissedItems[].line] | sort) == [2, 3]' "$RUN" > /dev/null \
+    || fail "dismiss of line 2 did not move line 3, of the same text, to the dismissed list too: $(jq -c .patternWarnings "$RUN")"
+  out=$(loop release-scan keep test-sleep a.test.sh 3 2>&1) || fail "keep failed: $out"
+  jq -e '.patternWarnings | .count == 2 and ([.items[].line] | sort) == [2, 3] and .dismissed == 0 and .dismissedItems == []' "$RUN" > /dev/null \
+    || fail "keep of line 3 did not bring line 2, of the same text, back too: $(jq -c .patternWarnings "$RUN")"
+}
+
+# Self-heals entry ha100ca17780c. Bug it catches: dismiss wrote the run's record under the records' lock, release-prep
+# (relrec()) under none and file under a third, all through one release/run.json.new, so a dismiss between release-prep's
+# read and its rename lost the suite's result, or failed its rename. Each writer now holds release/run.json.lock from
+# its read to its rename. A jq stand-in on PATH holds dismiss's record write after it read the record, at the weak point,
+# until the test lets it go; then `release-scan file` (rsfile(), a writer of its own lock, as relrec() is) marks line 3
+# filed. A flock stand-in on file's PATH says when file waits on the record's lock; file's end says it did not wait.
+# Both updates must be in the record at the end. BASH_ENV is empty so the engine runs the jq and flock on PATH, not
+# the runner's built-in ones (tools/sh-accel/load.sh).
+t_relscanlock() {
+  local d=$T/$CASE/hold out jq fl fd x lk=$T/$CASE/cards/release/run.json.lock; rssetup
+  loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
+  out=$(rsscan) || fail "the scan failed: $out"
+  jq=$(type -P jq) && fl=$(type -P flock) && mkdir -p "$d/bin" "$d/fbin" && mkfifo "$d/at" "$d/go" "$d/second" && printf '%s\n' '#!/usr/bin/env bash' \
+    "case \"\$*\" in *dismissedItems*'\$back'*) \"$jq\" \"\$@\" > '$d/held'; r=\$?; echo at > '$d/at'; read -r _ < '$d/go'; cat '$d/held'; exit \$r ;; esac" \
+    "exec \"$jq\" \"\$@\"" > "$d/bin/jq" && chmod +x "$d/bin/jq" \
+    && printf '%s\n' '#!/usr/bin/env bash' "[ /dev/fd/\"\$1\" -ef '$lk' ] && echo lock > '$d/second'" "exec \"$fl\" \"\$@\"" > "$d/fbin/flock" \
+    && chmod +x "$d/fbin/flock" || fail "the jq and flock stand-ins could not be made"
+  exec {fd}<>"$d/second"
+  (BASH_ENV='' PATH=$d/bin:$PATH loop release-scan dismiss test-sleep a.test.sh 2 --why 'it waits on purpose' > "$d/out" 2>&1; echo $? > "$d/rc") &
+  read -t 60 -r _ <> "$d/at" || fail "dismiss did not reach its write of the run's record"
+  (BASH_ENV='' PATH=$d/fbin:$PATH loop release-scan file test-sleep:a.test.sh:3 > "$d/out2" 2>&1; echo $? > "$d/rc2"; echo ended > "$d/second") &
+  read -t 60 -r x <&"$fd" || x=none
+  echo go > "$d/go"; wait; exec {fd}>&-
+  [ "$x" = lock ] || fail "file did not wait on the record's lock while dismiss held its write of the record ($x): $(cat "$d/out2")"
+  [ "$(cat "$d/rc")" = 0 ] && [ "$(cat "$d/rc2")" = 0 ] || fail "dismiss or file failed: $(cat "$d/out" "$d/out2")"
+  jq -e '.patternWarnings | [.dismissedItems[].line] == [2] and ([.items[] | select(.line == 3) | .filed] | length == 1 and .[0] != null)' "$RUN" > /dev/null \
+    || fail "the record lost dismiss's or file's update, written at once: $(jq -c .patternWarnings "$RUN")"
+}
+
 # Bug caught (review of #3054, F1): release-prep gave the scan to jq as one argument, so a scan whose dismissed list
 # ran over the 131072 bytes one argument may have kept no patternWarnings in the record, and keep exited 2. A file
 # with a 100-byte path holds 500 lines of one warning, all dismissed by one entry.
+# Also caught: the record kept only the first 20 warnings not dismissed, so a dismiss of one entry that covers all 500
+# moved and counted those 20 alone, and left 480 of them found and 20 dismissed.
 t_relscanbig() {
   local w out p st=$T/$CASE/cards/release/scan-dismissed.json; rssetup
   p="$(printf 'd%.0s' $(seq 40))/$(printf 'f%.0s' $(seq 51)).test.sh"
@@ -264,4 +314,9 @@ t_relscanbig() {
   w=$(BASH_ENV='' rsscan); [ ${#w} -gt 131072 ] && jq -e '.dismissed == 500 and (.dismissedItems | length) == 500' <<<"$w" > /dev/null \
     || fail "the scan did not keep all 500 dismissed warnings in a record over 131072 bytes (${#w} bytes): ${w:0:300}"
   out=$(loop release-scan keep test-sleep "$p" 1 2>&1) || fail "keep of a dismissed warning in a large scan failed: $out"
+  jq -e '.patternWarnings | .count == 502 and (.items | length) == 20 and .dismissed == 0' "$RUN" > /dev/null \
+    || fail "keep did not bring all 500 back beside a.test.sh's 2: $(jq -c '.patternWarnings | del(.items, .more)' "$RUN")"
+  out=$(loop release-scan dismiss test-sleep "$p" 1 --why 'on purpose' 2>&1) || fail "dismiss of a warning in a large scan failed: $out"
+  jq -e '.patternWarnings | .count == 2 and ([.items[].file] | unique) == ["a.test.sh"] and .dismissed == 500 and (.dismissedItems | length) == 500' "$RUN" > /dev/null \
+    || fail "dismiss of one entry that covers 500 warnings did not move and count each: $(jq -c '.patternWarnings | del(.items, .more, .dismissedItems)' "$RUN")"
 }

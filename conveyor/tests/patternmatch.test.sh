@@ -119,3 +119,26 @@ t_patternrulenote() {
   jq -e '[.skipped[].why] | index("CARD 3 names a person, an email, a link or a handle")' "$T/$CASE/run.out" > /dev/null \
     || fail "the card whose RULE names an email was not refused by the privacy check: $(jq -c .skipped "$T/$CASE/run.out")"
 }
+
+# Self-heals entry hace3cd129347. Bug it catches: psparse() had a fence reader of its own, which took any ``` line for
+# the end of a block, so a ``` line inside a ```` block closed it there and the RULE: example after it read as a second
+# RULE line: the card was dropped. The text now goes through the one fence reader, pylib/fences.py. The proof commits
+# are two SHAs of the range file alone: no git commit is read.
+t_patternfence() {
+  setup '[]'
+  local ta=$ST/testactions a b out
+  a=$(printf 'a%.0s' {1..40}) b=$(printf 'b%.0s' {1..40})
+  mkdir -p "$ta" && printf '%s\n' "$a" "$b" > "$ta/0000000000e2.shas" && echo '{}' > "$ta/0000000000e2.facts" || fail "the dossier could not be written"
+  # Review E5: a fenced END CARD, CARD or PATTERN example in a card ended it, or began another; one outside a card was
+  # read as a PATTERN of the scan.
+  { echo 'PATTERN: test-names | LINT | P2 | mx/a.sh | none | 1 | tests that name no bug'
+    printf '%s\n' '```' 'PATTERN: an-example | LINT | P2 | mx/b.sh | none | 1 | an example' '```' \
+      'CARD: Lint test names' 'FOR: test-names' "PROOF: $a, $b" 'RULE: Each test names the bug it catches.' \
+      'Add a lint.' '````' '```' 'RULE: <one sentence>' 'END CARD' 'CARD: <title>' '````' '## Done when' '- [ ] The lint fails a test that names no bug.' 'END CARD'
+  } > "$ta/0000000000e2.txt"
+  fx_in 'psparse "$TESTACTS/0000000000e2.txt" "{\"id\": \"0000000000e2\", \"mode\": \"diff\"}"'
+  out=$(jq -c '[.patterns[].id], [.cards[] | {title, rule, body}]' "$T/$CASE/run.out" 2>&1)
+  [ "$RC" = 0 ] && [ "$out" = "$(jq -cn '["test-names"], [{title: "Lint test names", rule: "Each test names the bug it catches.",
+      body: "Add a lint.\n````\n```\nRULE: <one sentence>\nEND CARD\nCARD: <title>\n````\n## Done when\n- [ ] The lint fails a test that names no bug."}]')" ] \
+    || fail "the card with RULE:, END CARD and CARD: examples after a \`\`\` line in a \`\`\`\` block was not kept whole, or a fenced PATTERN example was kept (exit $RC): $out $(jq -c .skipped "$T/$CASE/run.out" 2>&1)"
+}

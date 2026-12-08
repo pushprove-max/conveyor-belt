@@ -240,8 +240,10 @@ psmin() { if jq -e '.mode == "diff" and (.diffSpec | strings | contains("..") | 
 # target it takes), one PROOF line of commit SHAs and self-heal ids of which at least psmin() are commits of the range
 # ($TESTACTS/<id>.shas; a SHA of none, or of more than one, does not count) or known self-heal ids (an id of PSHEALID
 # that is neither refuses the card), at most one RULE line with a sentence (rule, null with none; not part of the text,
-# and its note: psnotes()), and a text (a line inside a ``` or ~~~ fence is text, as an example of a FOR, PROOF or
-# RULE line); when its target is
+# and its note: psnotes()), and a text (a line in a code block, as the one fence reader, pylib/fences.py, reads it, is
+# text, as an example of a FOR, PROOF, RULE, CARD, END CARD, PATTERN, MATCH or triage line; outside a card it is left
+# out; a scan's text that reader refuses keeps no card, each skipped with
+# the refusal, which names the line); when its target is
 # PSCARDCORE (in any case: a file system of macOS names the same file so), the dossier's defenses.cardCoreWords is under
 # PSCARDCOREMAX (a dossier with none refuses it); its title and text pass psprivate() (no person, email, link, handle,
 # home path or token), as does its RULE, and its text passes issueform(). The first PSMAXCARDS cards that read are kept. Each line or block that does not read is left out and named in skipped by
@@ -256,15 +258,15 @@ PSPARSE='def lead: sub("^[\\s*`_>#-]+"; ""); def tag: lead | sub("[\\s*`_]+$"; "
   def bad($l; $w): if .cur.bad == null then .cur.bad = {line: $l, why: $w} else . end;
   def unended: skip(.cur.line; "CARD \(.cur.n) has no END CARD line") | .cur = null;
   def ended: .cur as $c | .cur = null
-    | if $c.bad != null then skip($c.bad.line; "CARD \($c.n): \($c.bad.why)")
+    | if $fr != "" then skip($c.line; "CARD \($c.n): the fence reader cannot read the text of the scan (\($fr))")
+      elif $c.bad != null then skip($c.bad.line; "CARD \($c.n): \($c.bad.why)")
       elif $c.title == "" then skip($c.line; "CARD \($c.n) has no title")
       elif $c.for == null then skip($c.line; "CARD \($c.n) has no FOR line")
       elif $c.proof == null then skip($c.line; "CARD \($c.n) has no PROOF line")
       elif ($c.body | trimmed) == [] then skip($c.line; "CARD \($c.n) has no text")
       else .cards += [$c | {n, line, title, for, proof, proofLine, rule, body: (.body | trimmed | join("\n"))}] end;
-  def field($s; $l; $raw):
-    ($raw | test("^\\s*(```|~~~)")) as $fence
-    | if .cur.fence or $fence then .cur.body += [$raw] | (if $fence then .cur.fence = (.cur.fence | not) else . end)
+  def field($s; $l; $raw; $in):
+    if $in then .cur.body += [$raw]
     elif ($s | startswith("FOR:")) then
       if .cur.for != null then bad($l; "a second FOR line")
       else ([$s | capture("^FOR:\\s*(?<p>[a-z0-9][a-z0-9-]{0,63})$")][0]) as $m
@@ -331,17 +333,18 @@ PSPARSE='def lead: sub("^[\\s*`_>#-]+"; ""); def tag: lead | sub("[\\s*`_]+$"; "
       elif any(.dropStale[]; .id == $f[0]) then skip($l; "a second DROP-STALE \($f[0])")
       else .dropStale += [{id: $f[0], kind: $f[1], reason: $f[2]}] end;
   [inputs] | to_entries
-  | reduce .[] as {key: $i, value: $raw} ({patterns: [], cards: [], skipped: [], promoteHarm: [], dropStale: [], clusterBatches: [], cur: null, n: 0, last: null};
-      ($i + 1) as $l | ($raw | tag) as $s | (.patterns | length) as $np
-      | if .cur != null and ($s | test("^(CARD|PATTERN|PROMOTE-HARM|DROP-STALE|CLUSTER-BATCH):")) then unended else . end
-      | if .cur != null then (if ($s | test("^END CARD$"; "i")) then ended else field($s; $l; $raw) end)
+  | reduce .[] as {key: $i, value: $mk} ({patterns: [], cards: [], skipped: [], promoteHarm: [], dropStale: [], clusterBatches: [], cur: null, n: 0, last: null};
+      ($i + 1) as $l | ($mk | test("^[\u0001\u0002]")) as $in | ($mk | sub("^[\u0001\u0002]"; "")) as $raw | ($raw | tag) as $s | (.patterns | length) as $np
+      | if .cur != null and ($in | not) and ($s | test("^(CARD|PATTERN|PROMOTE-HARM|DROP-STALE|CLUSTER-BATCH):")) then unended else . end
+      | if .cur != null then (if ($in | not) and ($s | test("^END CARD$"; "i")) then ended else field($s; $l; $raw; $in) end)
+        elif $in then .
         elif ($s | startswith("PATTERN:")) then pattern($s; $l)
         elif ($s | startswith("MATCH:")) then match($raw; $l)
         elif ($s | test("^(PROMOTE-HARM|DROP-STALE|CLUSTER-BATCH):")) then triage($s; $l)
-        elif ($s | startswith("CARD:")) then .n += 1 | .cur = {n: .n, line: $l, title: ($s | sub("^CARD:\\s*"; "")), for: null, proof: null, proofLine: null, rule: null, body: [], bad: null, fence: false}
+        elif ($s | startswith("CARD:")) then .n += 1 | .cur = {n: .n, line: $l, title: ($s | sub("^CARD:\\s*"; "")), for: null, proof: null, proofLine: null, rule: null, body: [], bad: null}
         elif ($s | test("^(FOR|PROOF|RULE):")) or ($s | test("^END CARD$"; "i")) then skip($l; "\($s | sub(":.*"; "")) is outside a CARD block")
         else . end
-      | .last = (if ($s | startswith("PATTERN:")) then (if (.patterns | length) > $np then .patterns[-1].id else false end)
+      | .last = (if $in then null elif ($s | startswith("PATTERN:")) then (if (.patterns | length) > $np then .patterns[-1].id else false end)
           elif .cur == null and ($s == "" or ($s | startswith("MATCH:"))) then .last else null end))
   | if .cur != null then unended else . end
   # Each card that read, held to its pattern, the commits of the range and the cap of the core card rules.
@@ -360,7 +363,7 @@ PSPARSE='def lead: sub("^[\\s*`_>#-]+"; ""); def tag: lead | sub("[\\s*`_]+$"; "
         else .cards += [$c | {n, line, title, pattern: $p.id, tier: $p.tier, target: $p.target, proof: ($ok + $hs), rule, body}] end)
   | {patterns, cards, skipped, promoteHarm, dropStale, clusterBatches}'
 psparse() { # <text file> <the record>
-  local id f plan ccw gone heals sigs n t b why x bad='{}'
+  local id f plan ccw gone heals sigs n t b why x bad='{}' mk fr
   id=$(jq -r '.id | strings' <<<"$2") && [[ $id =~ ^[0-9a-f]{12}$ ]] || return 1
   f=$TESTACTS/$id
   ccw=$(jq -c '.defenses.cardCoreWords | numbers' "$f.facts" 2>/dev/null) && [ -n "$ccw" ] || ccw=null
@@ -373,8 +376,14 @@ psparse() { # <text file> <the record>
   # The patterns dismissed when the scan ends (psgone()); none from a store that does not read, which psstore() then
   # does not write.
   gone=$(psgone) && [ -n "$gone" ] || gone='[]'
-  plan=$(jq -Rnc --argjson tiers "$PSTIERS" --argjson min "$(psmin "$2")" --argjson ccw "$ccw" --argjson maxp "$PSMAXPATTERNS" --arg core "$PSCARDCORE" --argjson coremax "$PSCARDCOREMAX" \
-    --argjson gone "$gone" --argjson heals "$heals" --argjson sigs "$sigs" --arg hid "$PSHEALID" --argjson maxb "$PSMAXBATCH" --slurpfile shas <(jq -Rc 'select(test("^[0-9a-f]{40,64}$"))' "$f.shas" 2>/dev/null) "$PSPARSE" "$1") || return
+  # The text's code blocks as the one fence reader reads them (unfenced(), lib/issueform.sh): \001 before each line in
+  # a block, \002 before its opening fence. A text it refuses keeps its lines unmarked, and fr holds the refusal.
+  t=$(cat -- "$1") || return 1
+  if mk=$(unfenced 0 "" "$t" 1 2> /dev/null); then fr=''
+  elif [ $? = 2 ]; then mk=$t fr=$(unfenced 0 "" "$t" 2> /dev/null); [ -n "$fr" ] || fr='a shape it does not read'
+  else return 1; fi
+  plan=$(jq -Rnc --arg fr "$fr" --argjson tiers "$PSTIERS" --argjson min "$(psmin "$2")" --argjson ccw "$ccw" --argjson maxp "$PSMAXPATTERNS" --arg core "$PSCARDCORE" --argjson coremax "$PSCARDCOREMAX" \
+    --argjson gone "$gone" --argjson heals "$heals" --argjson sigs "$sigs" --arg hid "$PSHEALID" --argjson maxb "$PSMAXBATCH" --slurpfile shas <(jq -Rc 'select(test("^[0-9a-f]{40,64}$"))' "$f.shas" 2>/dev/null) "$PSPARSE" <<<"$mk") || return
   # A card whose text issueform() refuses (gh_write() files no such issue), or that psprivate() refuses, is left out,
   # named by its CARD line.
   while IFS=$'\t' read -r n x t b r; do
@@ -452,11 +461,15 @@ psprivate() { # <title> <text>
 # A scan's end (tarun()): its proposals (psparse()), and, when it ended done, its patterns kept in the store
 # (psstore()). A scan that ended another way keeps what its text gives, or none when it does not read. A done one
 # whose text does not read, or whose store cannot be written, prints why and fails: tarun() fails it, and the
-# watermark does not pass commits that no scan read.
+# watermark does not pass commits that no scan read. tarun() runs it in its own shell, so a stop (its TERM trap sets
+# its stopped) that came while psparse() read and counted the text is seen before the store is written: then nothing
+# is kept, and it prints what the text gives (none when it does not read) and returns 3, so tarun() saves the scan stopped.
 psend() { # <text file> <the record> <state>
-  local hv
-  if ! hv=$(psparse "$1" "$2"); then
-    [ "$3" = "done" ] || { echo '{"patterns": [], "cards": [], "skipped": [], "promoteHarm": [], "dropStale": [], "clusterBatches": []}'; return 0; }
+  local hv ok=1 none='{"patterns": [], "cards": [], "skipped": [], "promoteHarm": [], "dropStale": [], "clusterBatches": []}'
+  hv=$(psparse "$1" "$2") || ok=''
+  [ -z "${stopped:-}" ] || { printf '%s\n' "${ok:+$hv}${ok:-$none}"; return 3; }
+  if [ -z "$ok" ]; then
+    [ "$3" = "done" ] || { echo "$none"; return 0; }
     echo "the text of the scan could not be read"; return 1
   fi
   [ "$3" != "done" ] || psstore "$2" "$hv" || { echo "the patterns of the scan could not be kept in $TESTACTS/$PSSTORE"; return 1; }

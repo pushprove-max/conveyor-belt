@@ -29,7 +29,8 @@ bad=$(grep -n -I -E "$pat" "${files[@]}" 2>/dev/null; [ ${#tests[@]} = 0 ] || CM
 # is one word to seg_words, its quotes left as they are, but bash runs its text as a command of its own: the text
 # after each `$(` or backquote of the line, as written, is split and matched again, until none is left. It is cut from
 # the line and not from the split words: the split takes out the quotes around a quote mark (`"'"`), which a second
-# split would then read as a quote of its own.
+# split would then read as a quote of its own. After a backquote, a backslash before a `$`, a backquote or a backslash
+# is taken out first, as bash takes it out before it runs that text (`\$'shots'` runs `shots`).
 ansi=$([ ${#tests[@]} = 0 ] || awk '/\$["'\'']/ { print FILENAME ":" FNR ":" $0 }' "${tests[@]}" 2>/dev/null)
 if [ -n "$ansi" ]; then
   . .claude/hooks/lib/shell-words.sh || exit 1
@@ -38,7 +39,9 @@ if [ -n "$ansi" ]; then
     while [ -n "$text" ]; do
       mapfile -d '' -t words < <(seg_words "$text")
       [[ " ${words[*]}" =~ $cmdpat ]] && { bad+=${bad:+$'\n'}$line; break; }
-      [[ $text =~ (\$\(|\`)(.*) ]] && text=${BASH_REMATCH[2]} || text=
+      if [[ $text =~ (\$\(|\`)(.*) ]]; then
+        text=${BASH_REMATCH[2]}; [ "${BASH_REMATCH[1]}" != '`' ] || text=$(sed -E 's/\\([$`\\])/\1/g' <<<"$text")
+      else text=; fi
     done
   done <<<"$ansi"
 fi

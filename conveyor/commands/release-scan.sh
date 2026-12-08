@@ -5,12 +5,13 @@
 # run's record ($CARDS/release/run.json); the key of a dismissal is the pattern id, the file and the text of the line
 # where the diff of that scan has it (relscanwline(): at the tag for a "del" pattern). dismiss adds one entry and, past
 # RELSCANKEEP entries, drops the oldest; keep removes the entry. Each refuses with exit 2, and writes nothing, a warning
-# that the last scan does not hold (none of its items or dismissedItems has that pattern id, file and line; keep also:
+# that the last scan does not hold (none of its items, more or dismissedItems has that pattern id, file and line; keep also:
 # the store has no entry of that line's key; dismiss also: the store has one, so a stale Board tab never replaces the
 # reason saved first), and, with --sha or --base (the Board sends the scan it drew), a last scan whose commit or tag
 # is another. A dismiss of one in dismissedItems redoes a dismissal that a keep took back after that scan. Each also
-# moves the warning in the last scan's record (to dismissedItems with its reason, or back to items) under the same
-# lock, so that record always agrees with the store, even when its scan read the store before the write: the Board
+# moves the warning, with each other warning of that key, in the last scan's record (to dismissedItems with its reason,
+# or back to items), under the records' lock and the record's own (relrunjq(), lib/relrun.sh), so that record always
+# agrees with the store, even when its scan read the store before the write: the Board
 # keeps what a page sent only until a scan's record agrees with it (parts/release-scan.js). Sourced by conveyor.sh.
 # `conveyor.sh release-scan file <pattern id>:<file>:<line>...` (rsfile()) files one fix card for those warnings of the
 # last scan, the one writer of the store of filed warnings ($CARDS/$RELSCANFILED, lib/relscan.sh).
@@ -96,9 +97,9 @@ rsfile() { # <pattern id>:<file>:<line>...
     [ -n "$new" ] && printf '%s\n' "$new" > "$CARDS/$RELSCANFILED.new" && mv -f "$CARDS/$RELSCANFILED.new" "$CARDS/$RELSCANFILED" \
       || { rm -f "$CARDS/$RELSCANFILED.new"; echo "conveyor: release-scan: $num is filed, but $CARDS/$RELSCANFILED could not be written: its warnings may be filed again" >&2; exit 1; }
     # The run's record shows the mark at once; the next scan sets it from the store (relscan()).
-    jq -c --argjson es "$es" --arg c "$num" --arg s "$sha" 'if .patternWarnings.sha == $s then .patternWarnings.items |= map(. as $w
-      | if any($es[]; .id == $w.id and .file == $w.file and .line == $w.line) then . + {filed: ($c | tonumber? // $c)} else . end) else . end' "$run" > "$run.new" 2>/dev/null \
-      && mv -f "$run.new" "$run" || { rm -f "$run.new"; echo "conveyor: release-scan: $num is filed, but the run's record could not mark its warnings: the next diff scan marks them" >&2; }
+    relrunjq --argjson es "$es" --arg c "$num" --arg s "$sha" 'if .patternWarnings.sha == $s then .patternWarnings.items |= map(. as $w
+      | if any($es[]; .id == $w.id and .file == $w.file and .line == $w.line) then . + {filed: ($c | tonumber? // $c)} else . end) else . end' \
+      || echo "conveyor: release-scan: $num is filed, but the run's record could not mark its warnings: the next diff scan marks them" >&2
     echo "conveyor: release-scan: filed $num with $n warning$([ "$n" = 1 ] || echo s)${left:+; already in a card, so left out: $left}"
   ) 9>>"$CARDS/$RELSCANFILED.lock"
 }
@@ -132,7 +133,7 @@ esac && [ -n "$3" ] && [ -n "$4" ] && [[ $5 =~ ^[1-9][0-9]*$ ]] || { echo "$RSUS
 # <dismiss | keep> <pattern id> <file> <line> <reason, or empty> <the scan's commit, or empty> <"=" and the scan's tag,
 # or empty>: run under the records' lock, so two writes never race.
 rswrite() {
-  local sha base t s new run=$CARDS/release/run.json
+  local sha base t s new ls run=$CARDS/release/run.json
   sha=$(jq -er '.patternWarnings | select(type == "object") | .sha | strings' "$run" 2>/dev/null) \
     || { echo "conveyor: release-scan: there is no diff scan in $run, so no warning $2 at $3:$4 to $1; nothing changed" >&2; return 2; }
   base=$(jq -r '.patternWarnings.baseTag // ""' "$run")
@@ -140,7 +141,7 @@ rswrite() {
   # its commit and its tag (a "del" pattern's line is read at the tag, so a newer tag of the same commit changes it).
   { [ -z "$6" ] || [[ $sha == "$6"* ]]; } && { [ -z "$7" ] || [ "=$base" = "$7" ]; } \
     || { echo "conveyor: release-scan: the last diff scan is ${base:-no tag}..${sha:0:12}, not ${7:+${7#=}..}${6:0:12}: reload the Diff Scan and try again; nothing changed" >&2; return 2; }
-  if ! jq -e --arg i "$2" --arg f "$3" --argjson l "$4" '.patternWarnings | [.items[]?, .dismissedItems[]?]
+  if ! jq -e --arg i "$2" --arg f "$3" --argjson l "$4" '.patternWarnings | [.items[]?, .more[]?, .dismissedItems[]?]
       | any(.[]; .id == $i and .file == $f and .line == $l)' "$run" > /dev/null 2>&1; then
     echo "conveyor: release-scan: the last diff scan (${sha:0:12}) holds no warning $2 at $3:$4; nothing changed" >&2; return 2
   fi
@@ -159,15 +160,24 @@ rswrite() {
   fi
   mkdir -p "$CARDS/release" && printf '%s\n' "$new" > "$CARDS/$RELSCANSTORE.new" && mv -f "$CARDS/$RELSCANSTORE.new" "$CARDS/$RELSCANSTORE" \
     || { echo "conveyor: release-scan: $CARDS/$RELSCANSTORE could not be written" >&2; return 1; }
-  # The last scan's record shows the write at once: the warning moves to dismissedItems with its reason, or back to items.
-  jq -c --arg s "$sha" --arg b "$base" --arg k "$1" --arg i "$2" --arg f "$3" --argjson l "$4" --arg w "$5" \
-    'if .patternWarnings.sha == $s and (.patternWarnings.baseTag // "") == $b then .patternWarnings |= (($k == "keep") as $back
-      | (if $back then "dismissedItems" else "items" end) as $from | (if $back then "items" else "dismissedItems" end) as $to
-      | [.[$from][]? | select(.id == $i and .file == $f and .line == $l)] as $m | (($m | length) * (if $back then 1 else -1 end)) as $n
-      | .[$from] |= map(select((.id == $i and .file == $f and .line == $l) | not))
-      | .[$to] += [$m[] | if $back then del(.why) else . + {why: $w} end] | .count += $n | .dismissed -= $n) else . end' \
-    "$run" > "$run.new" 2>/dev/null && mv -f "$run.new" "$run" \
-    || { rm -f "$run.new"; echo "conveyor: release-scan: the run's record could not show it: the next diff scan does" >&2; }
+  # The last scan's record shows the write at once: each warning the store's entry holds (that pattern id and file, and
+  # a line of the same text, relscankeys(); this line alone when they cannot be read) moves to dismissedItems with its
+  # reason, or back to the warnings not dismissed (items, the first RELSCANMAX of them, and more, the rest: a dismiss
+  # moves and counts each one of both), under the record's lock (relrunjq(), lib/relrun.sh).
+  # rev counts these writes: the Board keeps what a page sent until the record agrees, or has another rev.
+  ls=$(jq -c "$([ "$1" = keep ] && echo '[.patternWarnings.dismissedItems[]?]' || echo '[.patternWarnings | .items[]?, .more[]?]')" "$run" 2>/dev/null) \
+    && ls=$(relscankeys "$sha" "$base" "$ls" "$(jq -cn --arg i "$2" --arg f "$3" '[{id: $i, file: $f}]')") \
+    && ls=$(jq -c --arg t "$t" --argjson l "$4" '[.[] | select(.text == $t) | .line] + [$l] | unique' <<<"$ls") || ls="[$4]"
+  relrunjq --arg s "$sha" --arg b "$base" --arg k "$1" --arg i "$2" --arg f "$3" --slurpfile ls <(printf '%s\n' "$ls") --arg w "$5" --argjson max "$RELSCANMAX" \
+    "$RELREV"' if .patternWarnings.sha == $s and (.patternWarnings.baseTag // "") == $b then .patternWarnings |= (($k == "keep") as $back
+      | def hit: .id == $i and .file == $f and (.line | IN($ls[0][]));
+      [.items[]?, .more[]?] as $kept | (if $back then [.dismissedItems[]?] else $kept end) as $src | [$src[] | select(hit)] as $m
+      | (if $back then {k: ($kept + [$m[] | del(.why)]), d: [$src[] | select(hit | not)]}
+         else {k: [$src[] | select(hit | not)], d: ([.dismissedItems[]?] + [$m[] | . + {why: $w}])} end) as $o
+      | (($o.k | length) - ($kept | length)) as $n
+      | .items = $o.k[:$max] | .more = $o.k[$max:] | .dismissedItems = $o.d | .count += $n | .dismissed -= $n
+      | .rev = rev(.rev)) else . end' \
+    || echo "conveyor: release-scan: the run's record could not show it: the next diff scan does" >&2
   if [ "$1" = keep ]; then echo "conveyor: release-scan: $2 at $3:$4 is no longer dismissed: the next diff scan gives it again"
   else echo "conveyor: release-scan: dismissed $2 at $3:$4: the diff scan leaves it out while that line stays as it is"; fi
 }

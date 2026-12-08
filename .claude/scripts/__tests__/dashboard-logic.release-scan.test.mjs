@@ -37,6 +37,17 @@ test('split: a Dismiss sent wins over a scan that lists the warning in items', (
   assert.deepEqual(where({ items: [A, B] }, new Map([[key(A), { gone: true, why: 'waits' }]])), { shown: ['raw-realpath'], gone: [['test-sleep', 'waits']] });
 });
 
+// Bug it catches (self-heals entry h7bd44ba30890): tab A sent a Dismiss from the record of rev 0 and never drew the
+// record of rev 1 with it dismissed; tab B's Keep took it back (rev 2). A's mark never agreed with the record, so A hid
+// the warning for good and its Keep found no dismissal. A record of a rev other than the mark's drops the mark; one of
+// the same rev (read before the write) keeps it.
+test('split: a mark is dropped at a record written since it was sent, even one that disagrees', () => {
+  const marks = new Map([[key(A), { gone: true, why: 'waits', rev: 0 }]]);
+  assert.deepEqual(where({ items: [A], rev: 0 }, marks), { shown: [], gone: [['test-sleep', 'waits']] });
+  assert.deepEqual(where({ items: [A], rev: 2 }, marks), { shown: ['test-sleep'], gone: [] });
+  assert.equal(marks.size, 0);
+});
+
 // Bug it catches (review E2): a warning kept here that a later scan of the same commit lists in items drawn twice, or
 // one the scan lists in both lists drawn in both.
 test('split: each warning once, in items first', () => {

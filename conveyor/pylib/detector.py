@@ -12,7 +12,8 @@ import fnmatch
 import re
 
 MAXMATCH = 200
-GLOB = re.compile(r'(?![/-])[A-Za-z0-9_.*?/\[\]!-]{1,200}')
+# A [...] set holds any printable character but ] and white space, as fnmatch reads it (`[!@]`).
+GLOB = re.compile(r'(?=.{1,200}\Z)(?![/-])(?:\[!?[^\]\s\x00-\x1f\x7f]+\]|[A-Za-z0-9_.*?/\[\]!-])+')
 FIXTURES = re.compile(r'(^|/)fixtures/')
 
 
@@ -27,7 +28,7 @@ def limits(match, glob):
     except re.error as e:
         return f'the regular expression does not compile: {e}'
     if not isinstance(glob, str) or not GLOB.fullmatch(glob):
-        return f'the glob {glob!r} is not a file glob of A-Z, a-z, 0-9, _, ., *, ?, [, ], !, / and -'
+        return f'the glob {glob!r} is not a file glob of A-Z, a-z, 0-9, _, ., *, ?, [, ], !, / and -, with any other printable character only in a [...] set'
     return None
 
 

@@ -173,6 +173,23 @@ t_packsharewaitclock() {
   (cd "$R" && unset CONVEYOR_TEST_SLOTWAIT && PATH="$T/$CASE/bin:$PATH" CONVEYOR_TEST_SLOTS=/nonexistent bash .conveyor/test-file.sh t/s.sh) > "$T/$CASE/hand.out" 2>&1 \
     || fail "the file run by hand after a wait for room failed: $(cat "$T/$CASE/hand.out")"
 }
+# Self-heals entry h8789b63cb58c. Bug it catches (#3085): the engine's runner began its slot wait at 0, so its first
+# write to the wait file erased the wait for temp-space room that the file's runner had written there. The cases above
+# run t/s.sh through plain bash, so no case ran the engine's runner with a wait file: here it runs one short case of
+# this file (packnobrowser) as a file's run of its own, nested, since that runner is what is under test. The wait file
+# is a FIFO this case holds open, so each write the runner makes stays in it, in order: it holds 7 s before, and
+# each write, the first (as the slot wait begins) too, must hold 7 s or more.
+t_packslotwaitkeep() {
+  local d=$T/$CASE w fd ws=()
+  mkdir -p "$d" && mkfifo "$d/wait" && exec {fd}<>"$d/wait" && echo 7 >&"$fd" || fail "the wait file could not be made"
+  CONVEYOR_SHELL_TEST_FILE=$SRC/tests/packrunners.test.sh CONVEYOR_SHELL_TEST_CASE=packnobrowser CONVEYOR_TEST_SLOTWAIT=$d/wait \
+    bash "$SRC/conveyor.test.sh" > "$d/out" 2>&1 || { exec {fd}>&-; fail "the engine's runner of packnobrowser failed: $(cat "$d/out")"; }
+  echo end >&"$fd"
+  while read -r w _ <&"$fd" && [ "$w" != end ]; do ws+=("$w"); done
+  exec {fd}>&-
+  [ ${#ws[@]} -ge 2 ] || fail "the runner wrote the wait file ${#ws[@]} times, not at the slot wait's start and end: ${ws[*]}"
+  for w in "${ws[@]}"; do [[ $w =~ ^[0-9]+$ ]] && [ "$w" -ge 7 ] || fail "the wait file held 7 s before the engine's runner, and its writes held ${ws[*]} s"; done
+}
 # Bug it would catch: a wait for room that moved the limit's end on for the cases' own time too, so a file whose cases
 # run past the limit after the wait never timed out. Here they sleep 30 s after an 8 s wait: exit 124, timed out.
 # The cases leave a mark as they begin: a timeout before it (the wait counted in the limit) does not pass.
@@ -342,4 +359,16 @@ t_packpoolother() {
   poolrun 'printf "TESTRUN sec\tz.test.sh\t3\t1\n"'
   [ "$RC" = 0 ] && [ "$(jq -c . "$T/$CASE/timed" 2>&1)" = '{}' ] && ! grep -q 'z.test.sh' "$T/$CASE/wt.testlog/files" \
     || fail "a time line of another file was copied to the run's log (exit $RC): $(cat "$T/$CASE/timed" "$T/$CASE/wt.testlog/files")"
+}
+# Bug it catches (self-heals entry ha606ad006499): in a backquote substitution bash takes out the backslash before a
+# `$`, so `\$'shots'` there runs the shots command; the guard's second pass read the text as written, `$shots`, and
+# passed the line.
+t_packnobrowserbq() {
+  local out s=shots
+  setup '[]'
+  packcopy .conveyor/no-browser-tests.sh .claude/hooks/lib/shell-words.sh
+  mkdir -p "$R/conveyor/tests" && printf '%s\n' "out=\"\`bash conveyor/conveyor.sh \\\$'$s' a b\`\"" > "$R/conveyor/tests/x.test.sh" \
+    && git -C "$R" add -f conveyor/tests/x.test.sh || fail "the test file could not be made"
+  out=$(cd "$R" && bash .conveyor/no-browser-tests.sh 2>&1) && fail "the guard passed the line $(cat "$R/conveyor/tests/x.test.sh"): $out"
+  grep -qF "conveyor/tests/x.test.sh:1:out=" <<<"$out" || fail "the guard's refusal did not name the line $(cat "$R/conveyor/tests/x.test.sh"): $out"
 }

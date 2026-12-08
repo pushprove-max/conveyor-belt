@@ -96,7 +96,7 @@
   const scanTotal = (d) => releasing(d).reduce((a, r) => a + found(r.release.patternWarnings), 0);
   // ---- Dismiss and Keep ----
   // What was sent from this page, kept from draw to draw: mark, each warning dismissed or kept here, the last one sent
-  // ({gone: true, why: the reason} or {gone: false}); open, the warnings whose reason field is open (each key: the
+  // ({gone: true, why: the reason} or {gone: false}, with rev: the drawn record's rev, split()); open, the warnings whose reason field is open (each key: the
   // words typed); said, a project's last answer; fold, the projects whose dismissed list is open. A key: the project,
   // the scan's commit and tag (a "del" pattern's line is read at the tag), the pattern id, the file and the line, so a
   // scan of another commit or tag closes a form drawn on the last. W: each
@@ -109,14 +109,17 @@
   // dismissedItems; its mark (marks.get(key), what was last sent from this page) wins over where the scan put it until
   // a scan puts it there too, and is then dropped: release-scan dismiss and keep move the warning in the last scan's
   // record as they write the store (commands/release-scan.sh), so a record that disagrees was read before the write,
-  // and one that agrees is the store's from then on, as another tab or a new scan changes it.
+  // and one that agrees is the store's from then on, as another tab or a new scan changes it. Each such write, and each
+  // scan, gives the record a new rev (RELREV, lib/relrun.sh), and a mark keeps the rev of the record drawn when it was sent: a record of another rev was
+  // written since, so it is the store's too, and the mark is dropped even when it disagrees (another tab took the
+  // write back before this one drew it).
   function split(pw, marks, key) {
     const all = new Map(), why = (x) => (typeof x.why === 'string' ? line(x.why) : '');
     list(pw.items).forEach((x) => { const p = itemParts(x), k = p && key(x); if (p && !all.has(k)) all.set(k, { p, gone: false, why: '' }); });
     list(pw.dismissedItems).forEach((x) => { const p = itemParts(x), k = p && key(x); if (p && !all.has(k)) all.set(k, { p, gone: true, why: why(x) }); });
     const out = { shown: [], gone: [] };
     all.forEach((e, k) => {
-      if (marks.has(k) && marks.get(k).gone === e.gone) marks.delete(k);
+      if (marks.has(k) && (marks.get(k).gone === e.gone || marks.get(k).rev !== pw.rev)) marks.delete(k);
       const m = marks.get(k), gone = m ? m.gone : e.gone;
       if (gone) out.gone.push({ p: e.p, why: m ? m.why : e.why }); else out.shown.push(e.p);
     });
@@ -162,7 +165,7 @@
     const why = line(S.open.get(k) || '').slice(0, WHY_MAX).trim(), x = w.p.x;
     if (!why) { S.said.set(w.repo, `Not dismissed: give the reason ${what(w.p)} is a false hit.`); w.ctx.redraw(); return; }
     S.open.delete(k);
-    const undo = mark(k, { gone: true, why });
+    const undo = mark(k, { gone: true, why, rev: w.pw.rev });
     send(w.ctx, w.repo, 'release-scan-dismiss', [x.id, x.file, String(x.line), '--why', why, ...drawn(w.pw)],
       () => { undo(); S.open.set(k, why); },
       `Dismissed ${what(w.p)}: the next diff scan leaves it out while that line stays as it is.`);
@@ -181,7 +184,7 @@
     const k = keyOf(repo, pw, p.x);
     W.set(k, { ctx, repo, pw, p });
     return button(ctx, 'Keep', 'release-scan-keep', `Keep ${what(p)}: the diff scan gives it again`, k, (key, w) => {
-      const x = w.p.x, undo = mark(key, { gone: false });
+      const x = w.p.x, undo = mark(key, { gone: false, rev: w.pw.rev });
       send(w.ctx, w.repo, 'release-scan-keep', [x.id, x.file, String(x.line), ...drawn(w.pw)], undo,
         `Kept ${what(w.p)}: the next diff scan gives it again.`);
       w.ctx.redraw();
