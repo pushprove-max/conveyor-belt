@@ -198,3 +198,23 @@ t_healsfixsizeover() {
   [ "$(cat "$T/$CASE/run.out")" = $'same: 0 \nlonger: 1 src/a.sh:4: size 5 lines, limit 3' ] \
     || fail "a fix of a file over the limit on main passed when longer or failed when no longer: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches: the run's file was not written when the diffs of the run's files were large: the map of the diffs went
+# to jq as one argument, over Linux's 128 KB limit of one argument, so jq did not start (Argument list too long).
+t_healsfixbigdiff() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in '. "$HERE/lib/healsfix.sh" || exit 9
+    # The jq program, as the failed run had (/usr/bin/jq): the loaded jq builtin (tools/sh-accel) starts no process, so
+    # it has no argument-size limit.
+    enable -n jq 2> /dev/null || :
+    w=$T/$CASE/w id=r1 HFWHY="" HFREC="{\"id\": \"r1\", \"models\": {}, \"landing\": []}"; rm -f "$SELFHEALS"; mkdir -p "$w/j" && : > "$w/judgeok"
+    for k in 0 1 2; do
+      jq -cn --arg f "src/f$k.sh" --arg i "h-$k" "{id: \$i, file: \$f, finding: \"x\"}" >> "$w/entries"; echo "src/f$k.sh" >> "$w/files"
+      { echo "@@ -1 +1 @@"; printf "%s\n" "-# old $k" "+# $(head -c 90000 /dev/zero | tr "\0" n)"; } > "$w/j/k$k.diff1"
+    done
+    healsfixmark; echo "mark: $? $HFWHY"
+    jq -c "[.id, (.new[0] | length)]" "${HEALSFIX%.json}-r1.jsonl"'
+  [ "$(cat "$T/$CASE/run.out")" = $'mark: 0 \n["h-0",90002]\n["h-1",90002]\n["h-2",90002]' ] \
+    || fail "a run whose diff map is over 200 KB did not write a line for each entry with its diff: $(head -c 600 "$T/$CASE/run.out")"
+}
