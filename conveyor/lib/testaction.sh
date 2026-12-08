@@ -313,12 +313,12 @@ testpick() { # <the open issues json> [the first ready issue]
 }
 # The rows of testpick()'s reading ("<index> <place in the order, or null> <kind>", of <the record's cards json>) that
 # may be picked, as "<index> <kind>" lines: given the order's first ready issue, only a card placed before it in <the
-# order>; with NOWCARDS, only a card whose entry it names. False when the issue's place cannot be read.
+# order>; with NOWCARDS, only a card whose entry it names; else, in a pick (not a look: TCPROBE) with OVLCARDS, only a card whose entry id it lists (overlap(), lib/pick.sh). False when the issue's place cannot be read.
 tcready() { # <rows> <the record's cards json> <the order> [the first ready issue]
   local below=null i pl k
   [ -z "${4:-}" ] || below=$(jq -n --argjson o "$3" --argjson f "$4" '$o | index($f)') || return 1
   while read -r i pl k; do
-    [ -n "$i" ] && { [ "$below" = null ] || { [ "$pl" != null ] && [ "$pl" -lt "$below" ]; }; } || continue; [ -z "${NOWCARDS:-}" ] || jq -e --argjson i "$i" --argjson w "$NOWCARDS" '.[$i] | [.id, .card, (.was // [])[]] | any(.[]; strings | IN($w[]))' <<<"$2" >/dev/null || continue
+    [ -n "$i" ] && { [ "$below" = null ] || { [ "$pl" != null ] && [ "$pl" -lt "$below" ]; }; } || continue; [ -z "${NOWCARDS:-}" ] || jq -e --argjson i "$i" --argjson w "$NOWCARDS" '.[$i] | [.id, .card, (.was // [])[]] | any(.[]; strings | IN($w[]))' <<<"$2" >/dev/null || continue; [ -z "${OVLCARDS:-}" ] || [ -n "${NOWCARDS:-}${TCPROBE:-}" ] || jq -e --argjson i "$i" --argjson w "$OVLCARDS" '.[$i].id | IN($w[])' <<<"$2" >/dev/null || continue
     echo "$i $k"
   done <<<"$1"
 }

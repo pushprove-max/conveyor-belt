@@ -79,6 +79,13 @@
   the check runs, your yes stays on that text with the line added. Until its next turn, the loop then starts only an
   issue that a card on the belt waits on. To remove a wrong
   dependency, use the Board's **Depends on…** ×, or `conveyor.sh control depends <issue> remove <N>`.
+- The same check also covers cards with no GitHub issue, such as split parts and review follow-ups. It sees each such
+  card on the belt by its card id, and it asks about the ready cards with no GitHub issue that the free slots can
+  start. Such a card waits only on a card on the belt. The check then adds `Depends on: <card id>` or
+  `Depends on: #N` to the card's entry, with no comment, and the card waits until that card lands. In that turn, the
+  loop starts only the cards that the check asked about, and the next turn asks about the others first. If that card
+  or issue ends blocked, closed or shut, the next turn removes the line, also after a `retry` of that card, and the
+  card is picked as before. An issue does not wait on a card with no GitHub issue.
 - Just before the build, a card reads its issue on GitHub again. If the issue has a `Depends on:` line that its pick did
   not read, the card goes back to the queue with no block. The card's log names the new dependencies, and the issue
   waits on them like any other.

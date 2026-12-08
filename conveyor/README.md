@@ -361,7 +361,11 @@ seconds that the pick held the lock. The pick writes that line last, just before
 A pick reads the card queue once: the queue of issues, and the queue of cards with no GitHub issue with the cards
 their `Depends on:` lines name. With the lanes on, the lanes' plan and the pick use that one reading. The pick asks
 for the cards that the `Depends on:` lines name all at once, and only for cards that it can start: a held card and a
-card on the belt are not read. When no issue is queued, the same-file check does not read the card queue.
+card on the belt are not read. The same-file check also covers cards with no GitHub issue: it reads the ready cards
+of the card queue that the free slots can start, beside the cards on the belt, with or without a queued issue. Such a
+card waits only on a card on the belt, by a `Depends on:` line in its entry. When the check adds such a line, that
+turn starts only the cards the check read, and the next turn checks the others first. The next turn removes that line
+when the card or issue it names ends blocked, closed or shut, also after a `retry` of that card.
 
 A finished card stays in the live card records (`cards.jsonl` in the state folder) for 2 days after its last line.
 A finished card is one that was closed or shut, or one that landed and was pushed. If the card has a GitHub issue, the

@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Engine cases: the same-file check (overlap(), lib/pick.sh) sees the cards with no GitHub issue on the belt and judges
+# the ready cards with no GitHub issue before they start (#3113). Each case runs the loop's pick turn (turnpick(),
+# lib/run.sh), the real caller, with the check's answer given by CONVEYOR_OVERLAP_CMD.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+OVB=c20261101T000000-p-0 # the card with no GitHub issue on the belt (a split part), of entry eB
+# No issue queued; card OVB on the belt, picked from entry eB (blocked before as c20261031T000000-p-0, so a block now
+# is not tried again by itself); entry cQ ready, which changes the same function. The check's answer is <answer>,
+# after it keeps its prompt in asked.
+ovlcsetup() { # <answer>
+  setup '[]'
+  jq -cn --arg c "$OVB" '{card: $c, issue: 0, step: "picked", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", title: "Split part B", noIssue: "Card", entry: "eB"}' > "$ST/cards.jsonl"
+  mkdir -p "$ST/testactions" && jq -cn --arg c "$OVB" '{cards: [
+    {id: "eB", card: $c, was: ["c20261031T000000-p-0"], title: "Split part B", body: "Change ovlpick() in conveyor/lib/pick.sh.", time: "2026-11-01T00:00:00Z", label: "Card"},
+    {id: "cQ", card: null, title: "Split part Q", body: "Change ovlpick() in conveyor/lib/pick.sh too.", time: "2026-11-01T00:00:01Z", label: "Card"}]}' > "$ST/testactions/cards.json" \
+    || fail "the record of the cards with no GitHub issue was not written"
+  printf '%s\n' 'cat > "$STUB/asked"' "$1" > "$STUB/judge"
+  export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+}
+# Two turns of the loop's pick (turnpick(), as run() calls it, cap 4 and <building> cards building, 1 when not given:
+# 3 leaves one free slot; cardrun() stubbed, as the card's run is not under test), with <between> run between them in
+# the turn's shell.
+ovlcturns() { # <between> [<building>]
+  fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $1"; }
+    asking=1 urgent= red= building='"${2:-1}"' cap=4 left=-1 pct= running=0 serve=1 pusher= started=0
+    ctl=$(ctl) issues=$(asked) waits= picked=; turnpick; echo "turn 1: $?"; '"$1"'
+    ctl=$(ctl) issues=$(asked) waits= picked=; turnpick; echo "turn 2: $?"; wait'
+}
+# The count of entry <id>'s picked lines in the card records, cQ when not given (each turn echoes it as q1 after the
+# first turn).
+ovlcq() { jq -s --arg e "${1:-cQ}" '[.[] | select(.step == "picked" and .entry == $e)] | length' "$ST/cards.jsonl"; }
+# One more ready entry <id>, <title>, of <time>, in the record of the cards with no GitHub issue; <fields> (a jq
+# object) merged into it.
+ovlcadd() { # <id> <title> <time> [<fields>]
+  jq -c --arg e "$1" --arg t "$2" --arg at "$3" --argjson f "${4:-null}" '.cards += [{id: $e, card: null, title: $t, body: "Change ovlpick() in conveyor/lib/pick.sh as well.", time: $at, label: "Card"} + ($f // {})]' \
+    "$ST/testactions/cards.json" > "$ST/testactions/cards.new" && mv "$ST/testactions/cards.new" "$ST/testactions/cards.json" || fail "entry $1 was not added"
+}
+# cQ's entry, as the check left it.
+ovlcentry() { jq -c '.cards[] | select(.id == "cQ") | {body, ovlDeps}' "$ST/testactions/cards.json"; }
+
+# Bug it catches: the check read only GitHub issues, so cQ started beside OVB, which changes the same function, and the
+# clash showed only at landing. The check now names both in its prompt, cQ gets Depends on: OVB and waits while OVB is
+# in flight, and starts in the turn after OVB lands.
+t_ovlcardswait() {
+  ovlcsetup "echo 'cQ DEPENDS $OVB: conveyor/lib/pick.sh'"
+  ovlcturns 'echo "q1 $(jq -s "[.[] | select(.step == \"picked\" and .entry == \"cQ\")] | length" "$ST/cards.jsonl")"; cp "$ST/testactions/cards.json" "$STUB/after1"
+    jq -cn --arg c "'"$OVB"'" --arg s "$(git -C "$R" rev-parse HEAD)" "{card: \$c, issue: 0, step: \"landed\", time: \"2026-11-01T00:05:00Z\", tokens: {claude: 0, codex: 0}, result: \"ok\", sha: \$s, reason: \"\", product: false}" >> "$ST/cards.jsonl"'
+  grep -qx 'q1 0' "$T/$CASE/run.out" || fail "cQ started in the first turn, while $OVB, which the check paired it with, was in flight: $(cat "$T/$CASE/run.out")"
+  jq -e --arg c "$OVB" '.cards[] | select(.id == "cQ") | .body == "Change ovlpick() in conveyor/lib/pick.sh too.\nDepends on: \($c)" and .ovlDeps == [$c]' "$STUB/after1" >/dev/null \
+    || fail "after the first turn cQ's entry does not hold Depends on: $OVB and its ovlDeps: $(cat "$STUB/after1")"
+  local qpart bpart
+  qpart=$(sed -n '/^# The queued cards with no GitHub issue$/,/^# The cards on the belt$/p' "$STUB/asked"); bpart=$(sed -n '/^# The cards on the belt$/,$p' "$STUB/asked")
+  grep -qx 'cQ Split part Q' <<<"$qpart" || fail "the check's prompt does not name the queued card cQ: $(cat "$STUB/asked")"
+  grep -qx "$OVB Split part B" <<<"$bpart" \
+    || fail "the check's prompt does not name the belt card $OVB: $(cat "$STUB/asked")"
+  [ "$RC" = 0 ] && [ "$(ovlcq)" = 1 ] || fail "cQ did not start in the turn after $OVB landed (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: the line named a card that never lands, so cQ waited with no end. OVB ends blocked after the first
+# turn: the next turn's check takes out the line and its ovlDeps item, and cQ starts.
+t_ovlcardsblocked() {
+  ovlcsetup "echo 'cQ DEPENDS $OVB: conveyor/lib/pick.sh'"
+  ovlcturns 'echo "q1 $(jq -s "[.[] | select(.step == \"picked\" and .entry == \"cQ\")] | length" "$ST/cards.jsonl")"
+    jq -cn --arg c "'"$OVB"'" "{card: \$c, issue: 0, step: \"blocked\", time: \"2026-11-01T00:05:00Z\", tokens: {claude: 0, codex: 0}, result: \"blocked\", sha: \"\", reason: \"tests: failed\"}" >> "$ST/cards.jsonl"'
+  grep -qx 'q1 0' "$T/$CASE/run.out" || fail "cQ started in the first turn, while $OVB was in flight: $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ "$(ovlcq)" = 1 ] && [ "$(ovlcentry)" = '{"body":"Change ovlpick() in conveyor/lib/pick.sh too.","ovlDeps":null}' ] \
+    || fail "after $OVB ended blocked, the next turn did not take out the check's line and start cQ (exit $RC): entry $(ovlcentry), picked $(ovlcq); $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: a NONE answer must leave cQ to be picked as before: it starts in the first turn with no line added.
+t_ovlcardsnone() {
+  ovlcsetup 'echo NONE'
+  ovlcturns 'echo "q1 $(jq -s "[.[] | select(.step == \"picked\" and .entry == \"cQ\")] | length" "$ST/cards.jsonl")"'
+  [ -s "$STUB/asked" ] || fail "the check was not asked about cQ beside $OVB: $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && grep -qx 'q1 1' "$T/$CASE/run.out" && [ "$(ovlcentry)" = '{"body":"Change ovlpick() in conveyor/lib/pick.sh too.","ovlDeps":null}' ] \
+    || fail "with the answer NONE cQ did not start in the first turn as it does without the check (exit $RC): entry $(ovlcentry); $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: the check judged the first ready cards of the queue, not those the pick starts. With every lane for
+# issues only and one free slot, the older test card tT (no lane takes its kind) was sent, cQ was not, and the pick
+# then started cQ beside OVB unjudged. The check now judges cQ, which waits; tT is not in the prompt.
+t_ovlcardslane() {
+  ovlcsetup "echo 'cQ DEPENDS $OVB: conveyor/lib/pick.sh'"
+  ovlcadd tT 'Split a.test.sh' 2026-10-31T00:00:00Z '{"file": "a.test.sh"}'
+  jq -c '.cap = 4 | .lanes = [["issue"], ["issue"], ["issue"], ["issue"]]' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the lanes were not set"
+  ovlcturns 'echo "q1 $(jq -s "[.[] | select(.step == \"picked\" and .entry == \"cQ\")] | length" "$ST/cards.jsonl")"' 3
+  grep -qx 'q1 0' "$T/$CASE/run.out" || fail "cQ started in the first turn beside $OVB, which the check would pair it with: $(cat "$T/$CASE/run.out")"
+  grep -qx 'cQ Split part Q' "$STUB/asked" && ! grep -q '^tT ' "$STUB/asked" \
+    || fail "the check did not send cQ, the card the free lane starts, alone: $(cat "$STUB/asked" 2>/dev/null)"
+}
+# Bug it catches: with one free slot the check judged only cQ; its wait freed the slot, and the same turn started cR,
+# never judged, beside OVB. Now the first turn starts neither, and the next judges cR before it starts.
+t_ovlcardsnext() {
+  ovlcsetup "echo 'cQ DEPENDS $OVB: conveyor/lib/pick.sh'"
+  ovlcadd cR 'Split part R' 2026-11-01T00:00:02Z
+  ovlcturns 'echo "r1 $(jq -s "[.[] | select(.step == \"picked\" and .entry == \"cR\")] | length" "$ST/cards.jsonl")"' 3
+  grep -qx 'r1 0' "$T/$CASE/run.out" || fail "cR started unjudged in the turn its slot was freed by cQ's wait: $(cat "$T/$CASE/run.out")"
+  grep -qx 'cR Split part R' "$STUB/asked" || fail "the next turn did not judge cR: $(cat "$STUB/asked" 2>/dev/null)"
+}
+# Bug it catches: a retry (`conveyor.sh retry`) moves blocked OVB's lines to the retried records, which the check did
+# not read, so cQ kept its line and waited on OVB with no end. The next turn now takes out the line and its ovlDeps item.
+t_ovlcardsretried() {
+  ovlcsetup "echo 'cQ DEPENDS $OVB: conveyor/lib/pick.sh'"
+  ovlcturns 'jq -cn --arg c "'"$OVB"'" "{card: \$c, issue: 0, step: \"blocked\", time: \"2026-11-01T00:05:00Z\", tokens: {claude: 0, codex: 0}, result: \"blocked\", sha: \"\", reason: \"tests: failed\"}" >> "$ST/cards.jsonl"
+    grep -F "\"card\":\"'"$OVB"'\"" "$ST/cards.jsonl" > "$ST/retried.jsonl"; grep -vF "\"card\":\"'"$OVB"'\"" "$ST/cards.jsonl" > "$ST/cards.rest"; mv "$ST/cards.rest" "$ST/cards.jsonl"'
+  [ "$RC" = 0 ] && [ "$(ovlcentry)" = '{"body":"Change ovlpick() in conveyor/lib/pick.sh too.","ovlDeps":null}' ] \
+    || fail "after $OVB was blocked and retried, the next turn did not take out the check's line (exit $RC): entry $(ovlcentry); $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: a new ready card made the check send cQ again, judged NONE against the same belt, so a second answer
+# could make it wait. The second check sends cR alone.
+t_ovlcardsseen() {
+  ovlcsetup 'echo NONE'
+  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && overlap "$is" "" "$c" 2 && mv "$STUB/asked" "$STUB/asked1" \
+    && jq -c ".cards += [{id: \"cR\", card: null, title: \"Split part R\", body: \"Change ovlpick().\", time: \"2026-11-01T00:00:02Z\", label: \"Card\"}]" "$TACARDS" > "$TACARDS.new" && mv "$TACARDS.new" "$TACARDS" \
+    && overlap "$is" "" "$c" 2'
+  grep -qx 'cQ Split part Q' "$STUB/asked1" || fail "the first check did not judge cQ (exit $RC): $(cat "$T/$CASE/run.out")"
+  grep -qx 'cR Split part R' "$STUB/asked" && ! grep -q '^cQ ' "$STUB/asked" \
+    || fail "the second check against the same belt did not send cR alone (exit $RC): $(cat "$STUB/asked" 2>/dev/null)"
+}
+# Bug it catches: one queued issue and only a card with no GitHub issue on the belt: no answer line can be valid (an
+# issue never waits on a card id), but the model was still asked, up to its time limit. No call is made now.
+t_ovlcardsnocall() {
+  ovlcsetup 'echo NONE'
+  jq -c '.cards |= map(select(.id != "cQ"))' "$ST/testactions/cards.json" > "$ST/testactions/cards.new" && mv "$ST/testactions/cards.new" "$ST/testactions/cards.json" || fail "cQ was not taken out"
+  printf '[%s]\n' "$(issue 5 2000-01-01T00:00:00Z P1)" > "$STUB/issues.json"
+  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && overlap "$is" "" "$c" 1 && echo "ovln ${OVLN:-}"'
+  [ "$RC" = 0 ] && grep -qx 'ovln 1' "$T/$CASE/run.out" || fail "the check failed or did not queue #5 (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ ! -e "$STUB/asked" ] || fail "the check asked the model with #5 queued and only $OVB on the belt: $(cat "$STUB/asked")"
+}
