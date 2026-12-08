@@ -163,7 +163,8 @@ t_cliexitlimitclaude() {
   jq -cn --arg d "$d" '{type: "result", subtype: "success", is_error: true, num_turns: 23, result: "You'"'"'ve hit your weekly limit · resets \($d), 1am (America/New_York)"}' > "$STUB/limit.json"
   # The first session prints the limit's result and ends on exit 1, as Claude Code does; the next one ends well.
   echo '[ -e "$STUB/limited" ] || { : > "$STUB/limited"; cat "$STUB/limit.json"; exit 1; }' > "$STUB/build"
-  # sleep: a virtual clock. In the retry's backoff, another card's 429 marks the API error through the same writer;
+  # sleep: a virtual clock. In the retry's backoff, another card's 429 marks the API error through the same writer
+  # (after the first write ends: this checks the max of the marks; t_cliexitlimitlock checks two writes at once);
   # each wait is recorded with the marks and whether the queue is held, and apihold()'s wait for the reset ends it
   # (the marks moved into the past), as two days pass without a real wait.
   local clock='sleep() { case ${FUNCNAME[1]} in apitries) apimark 0 ;; apihold) ;; *) false ;; esac || { clocked "$@"; return; }
@@ -176,6 +177,25 @@ t_cliexitlimitclaude() {
   jq -se 'length == 2 and .[0].f == "apitries" and .[1].f == "apihold" and .[1].s > 86400 and .[1].q
     and (.[1].u[0] >= .[1].u[1]) and (.[1].u[1] - now > 86400)' "$STUB/waits" >/dev/null \
     || fail "a fix session that hit a weekly limit two days from its reset did not wait for it, or another card's 429 ended the queue's wait: $(cat "$STUB/waits" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+# Bug: two cards' refusals at the same time, one a usage limit, each read APIERR before the other wrote it, and the
+# later write (an ordinary 429's) dropped the reset, so the queue went on into the limit. What must stay true: apimark()
+# reads, takes the max and writes under APIERR's lock. The weak point: the first writer (the reset's) has read the file
+# and not yet written it. mv holds it there and starts the other writer (apimark 0, as apitries() of another card calls
+# it), and lets it go once that one waits at the lock (flock: marks `blocked`, then waits) or, with no lock, has read
+# the old file (its own mv marks `read` and waits for the first's write). 7>&-: the other writer keeps no copy of the
+# first's lock. Without the lock the second write is last and its reset, 0, is the one kept.
+t_cliexitlimitlock() {
+  local r
+  setup '[]'; r=$(($(date +%s) + 2 * 86400))
+  fx_in 'flock() { command flock -n "$@" || { : > "$STUB/blocked"; command flock "$@"; }; }
+    mv() { case $who in
+      first) ( who=second; apimark 0 ) 7>&- & wait_until "[ -e \"\$STUB/blocked\" ] || [ -e \"\$STUB/read\" ]" || return 1 ;;
+      second) : > "$STUB/read"; wait_until "[ -e \"\$STUB/first.done\" ]" || return 1 ;;
+    esac; command mv "$@" && : > "$STUB/$who.done"; }
+    who=first apimark '"$r"'; wait_until "[ -e \"\$STUB/second.done\" ]"; jq -c . "$APIERR"'
+  [ -e "$STUB/blocked" ] && [ "$(jq -s '.[1]' "$T/$CASE/run.out" 2>/dev/null)" = "$r" ] \
+    || fail "an ordinary 429 written at the same time as a usage limit's reset ($r) dropped the reset, or did not wait at the lock: $(cat "$T/$CASE/run.out")"
 }
 # Bug: on Dec 31 a reset of "Jan 2" read as Jan 2 of the year that ends, a time long past, so the try did not wait for
 # it (limitreset()). date: a clock fixed at Dec 31, the real date command for each time it is asked to read.
