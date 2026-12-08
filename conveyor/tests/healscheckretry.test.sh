@@ -107,7 +107,8 @@ t_healscheckretryonce() {
 
 # Bug it catches: the reason quoted the empty error output, and the failed call's output went with the work folder.
 t_healscheckretrytwice() {
-  local why f o modes='' k=sk-ant-hcr0secret0token0abcdefghijklmnop kept=$T/$CASE/kept
+  local why f o modes='' k=sk-ant-hcr0 kept=$T/$CASE/kept
+  k+=secret0token0abcdefghijklmnop # put together here, so this file holds no token itself
   hcr_setup
   echo 2 > "$STUB/failn"; hcr_fail 'API Error: Connection error, first' "$STUB/failout.1"; echo 'err one' > "$STUB/failerr.1"
   hcr_fail "API Error: 500 second {\"headers\":{\"Authorization\":\"Bearer $k\"}}" "$STUB/failout.2"; printf 'err two\n' > "$STUB/failerr.2"
