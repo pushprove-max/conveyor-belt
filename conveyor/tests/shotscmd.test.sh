@@ -4,7 +4,8 @@
 # Engine cases: `conveyor.sh shots <mockup> <page>` (commands/shots.sh), a card's one browser step. No case starts a
 # browser (the owner's order of 2026-11-14): a case of the whole command has an empty browsers folder
 # (SHOTS_BROWSERS), so a run that passes the command's checks ends 6, "no browser on this host", before any browser
-# step; a case of the browser step (shotsbrowse) runs it on a stub DevTools endpoint in place of the browser.
+# step; a case of the browser step (shotsbrowse) runs it on a stub DevTools endpoint in place of the browser, and
+# t_shotscmdpageinert installs that stub as the browser of the whole command.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -38,12 +39,21 @@ t_shotscmdboarddata() {
 # decides whether the mockup's code can run. Prints the step's stderr; returns its exit code.
 shotsstubrun() { # <case folder> <refused method or ''>
   local d=$1 b=$1/dashboard
-  mkdir -p "$b" "$d/out" && printf '<html><body onload="x()"><h1>Plan</h1><script>alert(1)</script></body></html>' > "$d/mock.html" \
-    && printf '<p>other</p>\n' > "$d/other.html" \
-    && printf '<script src="data.js"></script><script src="app.js"></script>\n' > "$b/index.html" \
+  mkdir -p "$b" "$d/out" && printf '<script src="data.js"></script><script src="app.js"></script>\n' > "$b/index.html" \
     && printf '{"panels": {}}\n' > "$d/snap.json" || fail "the case's pages"
+  shotsstub "$d" "$d/stub"
+  # shellcheck disable=SC2034 # HERE is read by shotsbrowse, in the sourced file.
+  ( HERE=$SRC; . "$SRC/commands/shots.sh" || exit 1
+    STUB_LOG=$d/cdp.log STUB_FAIL=$2 shotsbrowse "$d/stub" "$d/out" "$d/profile" "$d/mock.html" "$b/index.html?tab=rules&dock=closed" "$d/snap.json" 1 2>&1 )
+}
+# The stub browser at <program path>, and in <case folder> the mockup (mock.html, with a script payload) and an
+# other.html beside it: see shotsstubrun.
+shotsstub() { # <case folder> <program path>
+  local d=$1
+  mkdir -p "${2%/*}" && printf '<html><body onload="x()"><h1>Plan</h1><script>alert(1)</script></body></html>' > "$d/mock.html" \
+    && printf '<p>other</p>\n' > "$d/other.html" || fail "the case's pages"
   # stub: a DevTools endpoint in place of the browser, which no test may start (see above).
-  cat > "$d/stub" <<'EOF' || fail "the stub browser"
+  cat > "$2" <<'EOF' || fail "the stub browser"
 #!/usr/bin/env node
 const http = require('http'); const crypto = require('crypto'); const fs = require('fs');
 const log = (o) => fs.appendFileSync(process.env.STUB_LOG, JSON.stringify(o) + '\n');
@@ -99,10 +109,20 @@ srv.on('upgrade', (req, sock) => {
 });
 srv.listen(0, '127.0.0.1', () => process.stderr.write(`DevTools listening on ws://127.0.0.1:${srv.address().port}/devtools/browser/stub\n`));
 EOF
-  chmod +x "$d/stub" || fail "the stub browser"
-  # shellcheck disable=SC2034 # HERE is read by shotsbrowse, in the sourced file.
-  ( HERE=$SRC; . "$SRC/commands/shots.sh" || exit 1
-    STUB_LOG=$d/cdp.log STUB_FAIL=$2 shotsbrowse "$d/stub" "$d/out" "$d/profile" "$d/mock.html" "$b/index.html?tab=rules&dock=closed" "$d/snap.json" 2>&1 )
+  chmod +x "$2" || fail "the stub browser"
+}
+# Each tab of <cdp.log>, in the order it was asked to load a page: its address, the log positions of its script
+# switch (off), Fetch.enable (fetch) and Page.navigate (nav), its Runtime.evaluate count, and the paused requests it
+# let through (go) and failed (stop).
+shotstabs() { # <cdp.log>
+  jq -sc 'def pos($m; $s): [to_entries[] | select(.value.method == $m and .value.session == $s) | .key] | first;
+    . as $a | [.[] | select(.method == "Page.navigate")] | map(.session as $s | {url: .params.url,
+      off: ($a | [to_entries[] | select(.value.method == "Emulation.setScriptExecutionDisabled" and .value.session == $s
+        and .value.params.value == true) | .key] | first),
+      fetch: ($a | pos("Fetch.enable"; $s)), nav: ($a | pos("Page.navigate"; $s)),
+      evals: ([$a[] | select(.method == "Runtime.evaluate" and .session == $s)] | length),
+      go: [$a[] | select(.method == "Fetch.continueRequest" and .session == $s) | .params.requestId],
+      stop: [$a[] | select(.method == "Fetch.failRequest" and .session == $s) | .params.requestId]})' "$1"
 }
 
 # Bug it catches: the mockup, an untrusted generated page, was opened from disk (file://) with its scripts on, or with
@@ -111,18 +131,10 @@ EOF
 t_shotscmdmockupsafe() {
   command -v node >/dev/null || fail "node is needed for the browser step"
   local d=$T/$CASE out rc tabs
-  local sum='def pos($m; $s): [to_entries[] | select(.value.method == $m and .value.session == $s) | .key] | first;
-    . as $a | [.[] | select(.method == "Page.navigate")] | map(.session as $s | {url: .params.url,
-      off: ($a | [to_entries[] | select(.value.method == "Emulation.setScriptExecutionDisabled" and .value.session == $s
-        and .value.params.value == true) | .key] | first),
-      fetch: ($a | pos("Fetch.enable"; $s)), nav: ($a | pos("Page.navigate"; $s)),
-      evals: ([$a[] | select(.method == "Runtime.evaluate" and .session == $s)] | length),
-      go: [$a[] | select(.method == "Fetch.continueRequest" and .session == $s) | .params.requestId],
-      stop: [$a[] | select(.method == "Fetch.failRequest" and .session == $s) | .params.requestId]})'
   rc=0; out=$(shotsstubrun "$d" '') || rc=$?
   [ "$rc" = 0 ] && [ -s "$d/out/mockup-1280.png" ] && [ -s "$d/out/mockup-390.png" ] && [ -s "$d/out/page-1280.png" ] \
     && [ -s "$d/out/page-390.png" ] || fail "the browser step on the stub took no four pictures (exit $rc): $out"
-  tabs=$(jq -sc "$sum" "$d/cdp.log") || fail "cdp.log cannot be read: $(head -c 600 "$d/cdp.log")"
+  tabs=$(shotstabs "$d/cdp.log") || fail "cdp.log cannot be read: $(head -c 600 "$d/cdp.log")"
   jq -e 'length == 4 and (.[0:2] | all(.url | test("^http://127\\.0\\.0\\.1:[0-9]+/mockup\\.html$")))
     and (.[0:2] | all(.off != null and .fetch != null and .off < .nav and .fetch < .nav and .evals == 0
       and .go == ["own"] and .stop == ["away"]))' <<<"$tabs" >/dev/null \
@@ -135,6 +147,83 @@ t_shotscmdmockupsafe() {
     | ($m | length) == 2 and ($m | all(.status == 200 and .csp == "script-src '\''none'\''; sandbox" and .body == $body))
     and ([.[] | select(.fetched // "" | test("/other\\.html$")) | .status] | length > 0 and all(. == 404))' "$d/cdp.log" >/dev/null \
     || fail "the mockup's origin did not serve the mockup alone under its CSP: $(grep -F fetched "$d/cdp.log")"
+}
+
+# Bug it catches: a generated page from outside the card's checkout, given as both the mockup and the page with no
+# --data (the finding's proof), was opened from disk (file://) with its scripts on. Every tab must be the mockup's:
+# over 127.0.0.1 under the CSP, scripts off and other hosts blocked before it loads, with no script run in it. The
+# whole command runs, its stub browser installed as Playwright's: shots() decides from where the page is whether it
+# runs its scripts, so a call of the browser step alone cannot show that decision.
+t_shotscmdpageinert() {
+  command -v node >/dev/null || fail "node is needed for the browser step"
+  local d=$T/$CASE out rc tabs
+  setup '[]'
+  shotsstub "$d" "$d/browsers/chromium-1/chrome-linux/chrome" && : > "$d/browsers/chromium-1/INSTALLATION_COMPLETE" || fail "the stub's browsers folder"
+  rc=0; out=$(cd "$R" && SHOTS_BROWSERS=$d/browsers STUB_LOG=$d/cdp.log loop shots "$d/mock.html" "$d/mock.html" 2>&1) || rc=$?
+  [ "$rc" = 0 ] && [ -s "$R.shots/page-1280.png" ] && [ -s "$R.shots/page-390.png" ] \
+    || fail "shots on a generated page given twice took no page pictures (exit $rc): $out"
+  tabs=$(shotstabs "$d/cdp.log") || fail "cdp.log cannot be read: $(head -c 600 "$d/cdp.log")"
+  jq -e 'length == 4 and (.[2:4] | all(.url | test("^http://127\\.0\\.0\\.1:[0-9]+/page\\.html$")))
+    and all(.off != null and .fetch != null and .off < .nav and .fetch < .nav and .evals == 0
+      and .go == ["own"] and .stop == ["away"])' <<<"$tabs" >/dev/null \
+    || fail "a generated page given as the page was not shot inert, as the mockup is: $tabs"
+  ! grep -qF -e 'file://' "$d/cdp.log" || fail "the generated page's file reached the browser: $(grep -F 'file://' "$d/cdp.log")"
+  jq -se --arg body "$(cat "$d/mock.html")" '[.[] | select(.fetched // "" | test("/page\\.html$"))]
+    | length == 2 and all(.status == 200 and .csp == "script-src '\''none'\''; sandbox" and .body == $body)' "$d/cdp.log" >/dev/null \
+    || fail "the page's origin did not serve the page alone under its CSP: $(grep -F fetched "$d/cdp.log")"
+  # Bug it catches: the installed Board in a folder of its own (CONVEYOR_DASHBOARD_DIR, outside the checkout and the
+  # state folder) lost its scripts, or shots() did not pass its trust result to the browser step. Its page, a copy of a
+  # committed page with data.js beside it, must run its scripts: no script switch, no Fetch, one settle evaluated.
+  mkdir -p "$R/docs" "$d/board" && printf '<script src="data.js"></script><script src="app.js"></script>\n' > "$R/docs/board.html" \
+    && git -C "$R" add docs/board.html && git -C "$R" commit -qm board && cp "$R/docs/board.html" "$d/board/index.html" \
+    && echo 'window.DASH = {"panels": {}};' > "$d/board/data.js" && rm -f "$d/cdp.log" || fail "the installed Board's folder"
+  rc=0; out=$(cd "$R" && SHOTS_BROWSERS=$d/browsers STUB_LOG=$d/cdp.log loop shots "$d/mock.html" "$d/board/index.html" 2>&1) || rc=$?
+  [ "$rc" = 0 ] || fail "shots on the installed Board outside the checkout took no pictures (exit $rc): $out"
+  tabs=$(shotstabs "$d/cdp.log") || fail "cdp.log cannot be read: $(head -c 600 "$d/cdp.log")"
+  jq -e 'length == 4 and (.[2:4] | all(.url | startswith("file://") and endswith("/board/index.html?dock=closed"))
+    and all(.off == null and .fetch == null and .evals == 1))' <<<"$tabs" >/dev/null \
+    || fail "the installed Board outside the checkout was not shot with its scripts on: $tabs"
+}
+
+# Bug it catches: the page's own text decided whether its scripts run, so a generated page with the Board's script
+# tag in a comment ran its code, and a checked-in page that loads no app.js (the demo) lost its scripts. A page of the
+# checkout runs, and so does a copy of a committed page (the installed Board, in the state folder or a folder of its
+# own); a page from anywhere else (beside the checkout, a stored mockup, a link out of the checkout, a generated file
+# in the Board's folder) does not.
+t_shotscmdtrusted() {
+  local d=$T/$CASE out
+  setup '[]'
+  mkdir -p "$R/docs/demo" "$ST/dashboard" "$ST/mockups" "$d/board" && printf '<script>fill()</script>\n' > "$R/docs/demo/index.html" \
+    && printf '<!-- <script src="app.js"></script> --><script>alert(1)</script>\n' > "$d/gen.html" \
+    && cp "$d/gen.html" "$R.mockup.html" && cp "$d/gen.html" "$ST/mockups/7.html" && ln -s "$d/gen.html" "$R/docs/gen.html" \
+    && cp "$d/gen.html" "$d/board/gen.html" && printf '<script src="app.js"></script>\n' > "$R/docs/board.html" \
+    && git -C "$R" add docs/board.html && git -C "$R" commit -qm board \
+    && cp "$R/docs/board.html" "$ST/dashboard/index.html" && cp "$R/docs/board.html" "$d/board/index.html" || fail "the case's pages"
+  # shellcheck disable=SC2034 # MAIN is read by shotstrusted, in the sourced file.
+  out=$(MAIN=$R; . "$SRC/lib/portable.sh" && . "$SRC/commands/shots.sh" || exit 9
+    for f in "$R/docs/demo/index.html" "$ST/dashboard/index.html" "$d/board/index.html" "$d/gen.html" "$R.mockup.html" \
+      "$ST/mockups/7.html" "$R/docs/gen.html" "$d/board/gen.html"; do
+      if shotstrusted "$f" "$R"; then echo "runs ${f#"$T/$CASE/"}"; else echo "inert ${f#"$T/$CASE/"}"; fi
+    done)
+  [ "$out" = "runs main/docs/demo/index.html
+runs main/conveyor/state/dashboard/index.html
+runs board/index.html
+inert gen.html
+inert main.mockup.html
+inert main/conveyor/state/mockups/7.html
+inert main/docs/gen.html
+inert board/gen.html" ] || fail "shotstrusted took the wrong pages as trusted: $out"
+}
+
+# Bug it catches: a page shot with no scripts skipped the snapshot's check, so the output of conveyor.sh snapshot (no
+# panels object) was taken as --data. It is refused (exit 2) before the run, whatever the page is.
+t_shotscmdbadsnap() {
+  local d=$T/$CASE out rc
+  setup '[]'
+  mkdir -p "$d/none" && printf '<p>m</p>\n' > "$d/m.html" && printf '{"cards": []}\n' > "$d/snap.json" || fail "the case's files"
+  out=$(cd "$R" && SHOTS_BROWSERS=$d/none loop shots "$d/m.html" "$d/m.html" --data "$d/snap.json" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == "shots: $d/snap.json: a snapshot has a panels object"*"; no pictures taken" ]] \
+    || fail "shots on a page that is not the Board's took a snapshot with no panels object (exit $rc, not 2): $out"
 }
 
 # Bug it catches: a browser that refuses to turn scripts off still had the mockup loaded (fail open). The step must end
