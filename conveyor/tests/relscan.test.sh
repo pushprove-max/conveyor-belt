@@ -272,12 +272,12 @@ t_relscansametext() {
 # (relrec()) under none and file under a third, all through one release/run.json.new, so a dismiss between release-prep's
 # read and its rename lost the suite's result, or failed its rename. Each writer now holds release/run.json.lock from
 # its read to its rename. A jq stand-in on PATH holds dismiss's record write after it read the record, at the weak point,
-# until the test lets it go; then `release-scan file` (rsfile(), a writer of its own lock, as relrec() is) marks line 3
-# filed. A flock stand-in on file's PATH says when file waits on the record's lock; file's end says it did not wait.
-# Both updates must be in the record at the end. BASH_ENV is empty so the engine runs the jq and flock on PATH, not
+# until the test lets it go; then `release-scan file` (rsfile()) marks line 3 filed, and relrec() sets the record's main.
+# A flock stand-in on their PATH says when each waits on the record's lock; an end before that says it did not wait.
+# All three updates must be in the record at the end. BASH_ENV is empty so the engine runs the jq and flock on PATH, not
 # the runner's built-in ones (tools/sh-accel/load.sh).
 t_relscanlock() {
-  local d=$T/$CASE/hold out jq fl fd x lk=$T/$CASE/cards/release/run.json.lock; rssetup
+  local d=$T/$CASE/hold out jq fl fd x y lk=$T/$CASE/cards/release/run.json.lock; rssetup
   loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
   out=$(rsscan) || fail "the scan failed: $out"
   jq=$(type -P jq) && fl=$(type -P flock) && mkdir -p "$d/bin" "$d/fbin" && mkfifo "$d/at" "$d/go" "$d/second" && printf '%s\n' '#!/usr/bin/env bash' \
@@ -290,11 +290,17 @@ t_relscanlock() {
   read -t 60 -r _ <> "$d/at" || fail "dismiss did not reach its write of the run's record"
   (BASH_ENV='' PATH=$d/fbin:$PATH loop release-scan file test-sleep:a.test.sh:3 > "$d/out2" 2>&1; echo $? > "$d/rc2"; echo ended > "$d/second") &
   read -t 60 -r x <&"$fd" || x=none
+  # Review of ha100ca17780c's card: release-prep ends before dismiss starts, so it never wrote while dismiss held the
+  # record. relrec() is called here: its own text and RELRUN's line, as sourcing release-prep.sh runs its main.
+  (BASH_ENV='' PATH=$d/fbin:$PATH CARDS=$T/$CASE/cards bash -c '. "$1/lib/relrun.sh" && eval "$(grep -E "^(RELRUN=|relrec\(\))" "$1/commands/release-prep.sh")" \
+    && declare -F relrec > /dev/null && relrec --arg m "relrec ran" ".main = \$m"' _ "$SRC" > "$d/out3" 2>&1; echo $? > "$d/rc3"; echo ended > "$d/second") &
+  read -t 60 -r y <&"$fd" || y=none
   echo go > "$d/go"; wait; exec {fd}>&-
   [ "$x" = lock ] || fail "file did not wait on the record's lock while dismiss held its write of the record ($x): $(cat "$d/out2")"
-  [ "$(cat "$d/rc")" = 0 ] && [ "$(cat "$d/rc2")" = 0 ] || fail "dismiss or file failed: $(cat "$d/out" "$d/out2")"
-  jq -e '.patternWarnings | [.dismissedItems[].line] == [2] and ([.items[] | select(.line == 3) | .filed] | length == 1 and .[0] != null)' "$RUN" > /dev/null \
-    || fail "the record lost dismiss's or file's update, written at once: $(jq -c .patternWarnings "$RUN")"
+  [ "$y" = lock ] || fail "relrec() did not wait on the record's lock while dismiss held its write of the record ($y): $(cat "$d/out3")"
+  [ "$(cat "$d/rc")" = 0 ] && [ "$(cat "$d/rc2")" = 0 ] && [ "$(cat "$d/rc3")" = 0 ] || fail "dismiss, file or relrec() failed: $(cat "$d/out" "$d/out2" "$d/out3")"
+  jq -e '.main == "relrec ran" and (.patternWarnings | [.dismissedItems[].line] == [2] and ([.items[] | select(.line == 3) | .filed] | length == 1 and .[0] != null))' "$RUN" > /dev/null \
+    || fail "the record lost dismiss's, file's or relrec()'s update, written at once: $(jq -c '{main, patternWarnings}' "$RUN")"
 }
 
 # Bug caught (review of #3054, F1): release-prep gave the scan to jq as one argument, so a scan whose dismissed list
