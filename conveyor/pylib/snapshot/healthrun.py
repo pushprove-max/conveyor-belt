@@ -14,7 +14,7 @@ from .linesum import HEALTH, linesum
 from .timesplan import timesadd
 
 SECTION = re.compile(r"^##[ \t\r\n\f\v]+What customers or staff will see[ \t\r\n\f\v]*:?[ \t\r\n\f\v]*$", re.IGNORECASE)
-ENDS = re.compile(r"^#{1,2}[ \t\r\n\f\v]|^Visible change approved:")
+ENDS = re.compile(r"^#{1,2}[ \t\r\n\f\v]")
 PLANLINE = re.compile(r"^Plan: [A-Za-z0-9][A-Za-z0-9._-]{0,63} [0-9a-f]{12}$")  # a plan's filing's line, no wording as the body's last (SEE)
 
 
@@ -33,7 +33,7 @@ def section(body):
     i = next((k for k, y in enumerate(ls) if SECTION.search(y)), None)
     if i is None:
         return None
-    ls = [y for y in ls[i + 1:] if not y.startswith("Benefit approved:")]  # before the last line is read: see SEE
+    ls = [y for y in ls[i + 1:] if not y.startswith(("Benefit approved:", "Visible change approved:"))]  # they end nothing: see SEE
     e = next((k for k, y in enumerate(ls) if ENDS.search(y)), None)
     if e is None:
         z = next((k for k in range(len(ls) - 1, -1, -1) if re.search(r"\S", ls[k])), None)

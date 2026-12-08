@@ -191,7 +191,7 @@ t_planfiletimeout() {
   # this batch. --found took #100150 as @2 with no look at it, then held it and took its built label off.
   local pl
   pl=$(jq -r '.plan | "Plan: \(.name) \(.sha256[0:12])"' "$ST/plans/$PFID/filing/batch.json") || fail "the frozen batch names no plan"
-  jq -cn --arg b "$PFB2"$'\n\n'"$pl" '[{number: 100102, title: "Plan batch store", body: $b, labels: [{name: "awaiting-deploy"}]},
+  jq -cn --arg b "$PFB2"$'\n\n'"$pl" --arg c "$(jq -r .created "$ST/plans/$PFID/filing/journal.json")" '[{number: 100102, title: "Plan batch store", body: $b, labels: [{name: "awaiting-deploy"}], createdAt: $c},
     {number: 100150, title: "Another issue", body: "Not of this plan.", labels: [{name: "awaiting-deploy"}]}]' > "$STUB/issues.json"
   ! loop plan file "$PFID" --found https://github.com/o/r/issues/100150 > "$T/$CASE/out3" 2>&1 && grep -q '#100150 is not @2' "$T/$CASE/out3" \
     && [ "$(pf_journal '[.issues[] | .state]')" = '["filed","ambiguous","unfiled"]' ] && ! jq -e '.held | index(100150)' "$ST/control.json" > /dev/null \
@@ -226,11 +226,18 @@ t_planfilerepo() {
   echo '[ "$n" = 100103 ] || { jq -cn --argjson n "$n" '"'"'{number: $n, title: "", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
   ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
     || fail "a filing whose first create timed out did not stop with @1 ambiguous: $(cat "$T/$CASE/out"; pf_journal .)"
-  # GitHub holds @1 and @2 as plan file filed them, as --found checks each link against its issue.
+  # GitHub holds @1 and @2 as plan file filed them, opened after its journal was made, as --found checks each link
+  # against its issue; and #100090, the umbrella of an earlier filing of this plan in x/y (its journal since removed):
+  # the same title and body, opened an hour before this filing began.
   local pl
   pl=$(jq -r '.plan | "Plan: \(.name) \(.sha256[0:12])"' "$ST/plans/$PFID/filing/batch.json") || fail "the frozen batch names no plan"
-  jq -cn --arg b1 "$PFB1"$'\n\n'"$pl" --arg b2 "$PFB2"$'\n\n'"$pl" '[{number: 100101, title: "Plan stepper", body: $b1, labels: []},
-    {number: 100102, title: "Plan batch store", body: $b2, labels: []}]' > "$STUB/issues.json"
+  jq -cn --arg b1 "$PFB1"$'\n\n'"$pl" --arg b2 "$PFB2"$'\n\n'"$pl" --arg c "$(jq -r .created "$ST/plans/$PFID/filing/journal.json")" '[{number: 100101, title: "Plan stepper", body: $b1, labels: [], createdAt: $c},
+    {number: 100102, title: "Plan batch store", body: $b2, labels: [], createdAt: $c},
+    {number: 100090, title: "Plan stepper", body: $b1, labels: [], createdAt: ($c | fromdateiso8601 - 3600 | todate)}]' > "$STUB/issues.json"
+  # Bug it catches: --found took the earlier filing's umbrella as @1, as its title and body are the same, then held it.
+  ! loop plan file "$PFID" --found https://github.com/x/y/issues/100090 > "$T/$CASE/out2" 2>&1 && grep -q '#100090 is not @1: it was opened at .*, before this filing began' "$T/$CASE/out2" \
+    && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] && ! jq -e '.held | index(100090)' "$ST/control.json" > /dev/null 2>&1 \
+    || fail "--found took an issue of an earlier filing, opened before this one began, as @1: $(cat "$T/$CASE/out2"; pf_journal .)"
   ! loop plan file "$PFID" --found https://github.com/x/y/issues/100101 > "$T/$CASE/out2" 2>&1 \
     && [ "$(pf_journal '[.issues[] | .state, .url]')" = '["filed","https://github.com/x/y/issues/100101","ambiguous",null,"unfiled",null]' ] \
     || fail "--found refused the link of the repository gh filed @1 in (x/y, its default), or did not stop at @2: $(cat "$T/$CASE/out2"; pf_journal .)"

@@ -741,6 +741,15 @@ class SeenPlanLine(unittest.TestCase):
         self.assertEqual(snapfix.jq(snapfix.quoted("lib/prompts.sh", "SEE") + ' before("area:"; [])', {"body": body}), "false", "SEE (lib/prompts.sh)")
         self.assertFalse(importlib.import_module("pylib.snapshot.healthrun").before({"body": body}, "area:", []), "its mirror, healthrun.before")
 
+    def test_wording_after_approval_line_is_wording(self):
+        # Bug it catches: the section ended at a carried `Visible change approved:` line, so a sentence added below it
+        # was never read: the Board's yes to the old wording (kept on the section text) still turned File on.
+        body = ("## Cause\nx\n\n## What customers or staff will see\nThe list shows the batch.\nVisible change approved: as shown\n"
+                "The list also shows a price.\n\nPlan: plain 0123456789ab\nVisible change approved: owner")
+        want = "The list shows the batch.\nThe list also shows a price."
+        self.assertEqual(snapfix.jq(snapfix.quoted("lib/prompts.sh", "SEE") + " section", {"body": body}), json.dumps(want), "SEE (lib/prompts.sh)")
+        self.assertEqual(importlib.import_module("pylib.snapshot.healthrun").section(body), want, "its mirror, healthrun.section")
+
 
 if __name__ == "__main__":
     unittest.main()
