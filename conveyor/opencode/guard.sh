@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # The command guards of a card session, for one tool call of an OpenCode or Codex session (screen.mjs calls this
-# before each call, for guard.mjs and for ../codex/guard.mjs; README.md, OpenCode builder and Codex builder). The guards are the PreToolUse hooks of the card's settings file, the same file a
+# before each call, for v2/server.mjs and for ../codex/guard.mjs; README.md, OpenCode builder and Codex builder). The guards are the PreToolUse hooks of the card's settings file, the same file a
 # Claude session of the card is given with --settings (cardsettings(): the engine's card-settings.json and the pack's
 # hooks.json), and its permissions' deny rules. Each hook whose matcher matches the call's tool (a regex over Claude's
 # tool names, as Claude Code matches it) runs in file order, from the worktree, with CLAUDE_PROJECT_DIR set to it and

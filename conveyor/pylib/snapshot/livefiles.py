@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """What the snapshot reads of the cards folder (CARDS) beside the records: each card's live record (live(),
 lib/views.sh), each bug-card check's (proofs()), the output times of the test runs (testouts()), the cards off the cap
-(offcaps()), the cards that gave way (aways()), the main-red fix cards' titles (redtitles(), lib/redfix.sh) and where
-a card's step log is (steplog()).
+(offcaps()), the cards that gave way (aways()), and the main-red fix cards' titles (redtitles(), lib/redfix.sh).
 Each is one object by card; a file that is gone or does not read gives no entry, as its jq gives none."""
 import glob
 import os
@@ -72,36 +71,6 @@ def testouts(cards):
             continue
     return {c: todate(max(v)) for c, v in sorted(acc.items())}
 
-
-# The log a step leaves beside a card's worktree, <card>.<log>, by the step of its record line: a session's output
-# (build, fix, rebase, and the build that asked a decision), a review's findings and a test run's output.
-STEPLOGS = {"build": "out", "fix": "out", "rebase": "out", "decision": "out", "review": "review", "test": "test"}
-
-
-def steplog(cards, st, main, c, step):
-    """The log of card c's step (STEPLOGS) where it is now, as the snapshot's paths name it, a path from the checkout
-    main or from the cards folder: kept/<card>/<card>.<log> in the state folder st, where block() (lib/push.sh) moves a
-    blocked card's logs, as a path from main when st is inside the checkout, else as a path from the cards folder (a
-    state folder outside the checkout, the host file's stateDir), always with a leading ../ (one inside the cards folder
-    as ../<cards folder name>/...); else <card>.<log> from the cards folder.
-    None for a step with no log, or a log at neither place."""
-    x = STEPLOGS.get(step)
-    if x is None or not isinstance(c, str) or "/" in c or c in ("", ".", ".."):
-        return None
-    n = f"{c}.{x}"
-    hascards = isinstance(cards, str) and cards != ""
-    if isinstance(st, str) and st != "" and os.path.isfile(k := os.path.join(st, "kept", c, n)):
-        p = os.path.relpath(k, main) if isinstance(main, str) and main != "" else ".."
-        if p != ".." and not p.startswith(("../", "/")):
-            return p
-        if hascards:
-            # A path with a slash that does not start with ../ is read from the checkout (hooks/units-fetch.sh file), so
-            # a state folder inside the cards folder is named through the cards folder's own name.
-            p = os.path.relpath(k, cards)
-            return p if p.startswith("../") else os.path.join("..", os.path.basename(os.path.normpath(cards)), p)
-    if hascards and os.path.isfile(os.path.join(cards, n)):
-        return n
-    return None
 
 
 def offcaps(cards):

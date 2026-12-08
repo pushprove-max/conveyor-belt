@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: Apache-2.0
+// The pills of a step in the Card Inspector's step rows (parts/app-steps.js stepPills, issue 3053): the model's label
+// and colour by CLI, the effort's colour by level and the cost's dollars, run as plain data: no page is needed.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const app = { bind: (f) => f(), num: (v) => typeof v === 'number' && Number.isFinite(v) };
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-steps.js', import.meta.url), 'utf8'),
+  { window: { DASH_APP: { core: (fn) => Object.assign(app, fn(app)) } } });
+const plain = (x) => JSON.parse(JSON.stringify(x));
+const card = { usd: 3.1, done: 2.6 };
+
+// Bug it catches: the model pill kept the claude- prefix, took one colour for every CLI, named no CLI in its tip, or
+// coloured an unknown CLI as one it is not.
+test('stepPills: the model pill is the id without claude-, coloured and named by its CLI, chip-quiet for an unknown one', () => {
+  assert.deepEqual(plain(app.stepPills({ state: 'done', model: 'claude-opus-5-5', cli: 'claude' }, card)[0]),
+    { cls: 'tl-model cli-claude', said: 'Model: claude-opus-5-5 (Claude Code)', code: 'opus-5-5' });
+  assert.equal(app.stepPills({ state: 'done', model: 'gpt-5.5', cli: 'codex' }, card)[0].cls, 'tl-model cli-codex');
+  assert.equal(app.stepPills({ state: 'done', model: 'gemini-3', cli: 'gemini' }, card)[0].cls, 'tl-model cli-gemini');
+  assert.deepEqual(plain(app.stepPills({ state: 'done', model: 'm-1', cli: 'other' }, card)[0]), { cls: 'tl-model chip-quiet', said: 'Model: m-1', code: 'm-1' });
+});
+
+// Bug it catches: an effort level took the wrong colour (xhigh not drawn as max), an unknown one drew an eff- class
+// that has no rule, or a step with no effort drew an empty pill.
+test('stepPills: the effort pill is coloured by its level, none with no effort', () => {
+  const eff = (effort) => app.stepPills({ state: 'done', model: 'm', effort }, card).find((p) => p.cls.startsWith('tl-effort'));
+  assert.deepEqual([eff('low'), eff('medium'), eff('high'), eff('xhigh'), eff('max'), eff('odd')].map((p) => p.cls),
+    ['tl-effort eff-low', 'tl-effort eff-medium', 'tl-effort eff-high', 'tl-effort eff-max', 'tl-effort eff-max', 'tl-effort chip-quiet']);
+  assert.deepEqual(plain(eff('medium')), { cls: 'tl-effort eff-medium', said: 'Effort: medium', text: 'medium' });
+  assert.equal(eff(undefined), undefined);
+});
+
+// Bug it catches: a finished step drew the card's dollars or "so far", a step with no known dollars drew $0.00, or a
+// step with no model (or an older snapshot's) drew pills.
+test('stepPills: a finished step\'s cost is its own dollars, none when it has none; no model, no pill', () => {
+  assert.deepEqual(plain(app.stepPills({ state: 'done', model: 'm', usd: 1.92 }, card).at(-1)), { cls: 'tl-cost', said: 'Cost of this step', usd: 1.92, soFar: false });
+  assert.deepEqual(plain(app.stepPills({ state: 'done', model: 'm' }, card).map((p) => p.cls)), ['tl-model chip-quiet']);
+  assert.deepEqual(plain(app.stepPills({ state: 'done', usd: 1 }, card)), []);
+  assert.deepEqual(plain(app.stepPills(undefined, card)), []);
+});
+
+// Bug it catches (E9, E10): the running step's cost was its live record's dollars, or the card's dollars less a sum of
+// steps the card's dollars do not all count (an earlier attempt's), not the card's dollars less its finished dollars
+// (done); or it went below $0.00, or drew a pill when either was no number.
+test('stepPills: the running step\'s cost is the card\'s dollars less its finished dollars, never below 0', () => {
+  const run = (c) => app.stepPills({ state: 'now', model: 'm', usd: 0.03 }, c).find((p) => p.cls === 'tl-cost');
+  const got = run(card);
+  assert.equal(got.soFar, true);
+  assert.equal(got.usd.toFixed(2), '0.50');
+  assert.equal(run({ usd: 1, done: 2.6 }).usd, 0);
+  assert.equal(run({ usd: null, done: 2.6 }), undefined);
+  assert.equal(run({ usd: 3.1 }), undefined);
+  assert.equal(run(undefined), undefined);
+});

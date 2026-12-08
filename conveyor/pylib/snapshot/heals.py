@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's selfheals (healssnap(), lib/snapshot.sh): the self-heals list and the docs list, each open entry
 newest first with its areas, the dropped entries, the last sort, the record of the last `heals check` (check;
-each entry's own check, as its line holds it) and of the last `heals fix` with its entries (fix), and what a start
-of `heals fix` takes now (fixable). Each self-heals entry carries where it points, as
+each entry's own check, as its line holds it but an old reader name, checkby()) and of the last `heals fix` with its entries (fix), what a start
+of `heals fix` takes now (fixable), and the default model of each step (stepModels). Each self-heals entry carries where it points, as
 a batch packs it (healspos(), HEALSPOSJQ, lib/healspos.sh): the file its finding names (fileof(), AREAJQ,
 lib/areas.sh), the line of it, and the test files the test map gives that file (healsmap(): mapread(),
 lib/testmap.sh, read only while the list has a line). Each entry of both lists carries its way of healing (healof(),
@@ -305,7 +305,7 @@ def healssnap(f, cards=(), ended=None, snap=None):
         tm = None
     try:
         nm = healsnamed(tm)
-        es, xs = stream(sh), stream(os.path.join(f.st, "healsdropped.jsonl"))
+        es, xs = [checkby(x) for x in stream(sh)], [checkby(x) for x in stream(os.path.join(f.st, "healsdropped.jsonl"))]
         en = healsended(f, xs + es, cards, ended, snap)
         o = [{**x, **healspos(x, m, f.cards or "", tm, nm)} for x in _open(es)]
         o = harmends([{**x, "heal": healof(x)} for x in o], en)
@@ -313,9 +313,26 @@ def healssnap(f, cards=(), ended=None, snap=None):
         dropped = harmends(sort_by(xs, lambda x: g(x, "dropped", "time") if g(x, "dropped", "time") not in (None, False) else "")[::-1], en)
         return {"entries": o, "areas": _areas(o), "docs": {"entries": do, "areas": _areas(do)}, "dropped": dropped,
                 "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl"))), "check": checkpart(f), "fix": fixpart(f),
-                "fixable": fixable(f, es, m)}
+                "fixable": fixable(f, es, m), "stepModels": stepmodels(f)}
     except JqError:
         return None
+
+
+def stepmodels(f):
+    """healssnap's stepModels: the model each Self-heals step runs on when the control record's heals sets none, as
+    healsmodel() (lib/healscheck.sh) reads it: a fix step's pack heals.fix.<step> when it names one, else the step's
+    model of the fact healsdefault (HEALSDEFAULT, lib/control.sh); None when the snapshot is not given that fact. The
+    Board's Models page and Self-heals page name it for a step left at the default."""
+    if f.healsdefault is None:
+        return None
+    out = {}
+    for k, d in f.healsdefault.items():
+        try:
+            v = f.get(f"heals.{k}") if k.startswith("fix.") else None
+        except PackError:
+            v = None
+        out[k] = v if isinstance(v, str) and v else d
+    return out
 
 
 # HEALSFIXRE and HEALSFIXEST of lib/healsfix.sh.
@@ -347,14 +364,36 @@ def fixable(f, es, m):
 
 
 def checkpart(f):
-    """healssnap's check: the record of the last `heals check` (healscheck.json, lib/healscheck.sh) as it is, None when
+    """healssnap's check: the record of the last `heals check` (healscheck.json, lib/healscheck.sh) as it is, its old step
+    names read as first and second (checknames(); an entry's check.by too, checkby()), None when
     there is none or it is no object. One that says running whose runner (its pid, started at its pidStarted: procs.alive,
     so a pid used again by another process is not it) has ended says failed, with why: the machine or the engine stopped
     it before it could write its end, and the Board would show it running for ever."""
     v = readjson(os.path.join(f.st, "healscheck.json"))
     if not isinstance(v, dict):
         return None
-    return ranout(v)
+    return ranout(checknames(v))
+
+
+# The check's steps as a record written before they were named first and second calls them.
+OLDSTEP = {"haiku": "first", "sonnet": "second"}
+
+
+def checknames(v):
+    """A check's record v with the old step names (steps[].name, models.haiku, models.sonnet) read as first and second;
+    a record with the new names, or a part that is not of the shape it reads, as it is."""
+    s, m = v.get("steps"), v.get("models")
+    if isinstance(s, list):
+        v = {**v, "steps": [{**x, "name": OLDSTEP[x["name"]]} if isinstance(x, dict) and x.get("name") in OLDSTEP else x for x in s]}
+    if isinstance(m, dict):
+        v = {**v, "models": {OLDSTEP.get(k, k) if OLDSTEP.get(k) not in m else k: x for k, x in m.items()}}
+    return v
+
+
+def checkby(x):
+    """Entry x with the reader of its check (check.by) of an old name read as first or second; else as it is."""
+    c = x.get("check")
+    return {**x, "check": {**c, "by": OLDSTEP[c["by"]]}} if isinstance(c, dict) and c.get("by") in OLDSTEP else x
 
 
 def ranout(v):

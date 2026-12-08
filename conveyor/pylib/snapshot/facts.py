@@ -45,7 +45,10 @@ The keys, each <key>=<value>, as the shell has them:
   nightlyoff                  NIGHTLYOFF (lib/control.sh), the nightly run's notice: the words of tests.nightlyOff
                               (snaptail.testsin()); empty or left out for none
   releasestale                RELEASESTALE (lib/spine.sh), the days after which the last whole-suite run is old: the
-                              staleDays of tests.releaseTier (tests.releasetier()); left out: null there"""
+                              staleDays of tests.releaseTier (tests.releasetier()); left out: null there
+  healsdefault                HEALSDEFAULT (lib/control.sh), the default model of each Self-heals step: {check.first,
+                              check.second, fix.fixer, fix.judge, fix.second}, each a model name; left out: selfheals'
+                              stepModels is null (heals.stepmodels())"""
 import json
 import os
 import re
@@ -61,12 +64,14 @@ NEEDED = ("main", "cards", "repo", "host", "shut", "ownshut", "engshut", "nobene
           "lanekinds", "nowmax", "cardidre", "models0", "clinames", "clibin", "clittl", "limitcmd", "bwhy")
 KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "remote", "branch", "owner",
         "claudesettings", "codexhome", "cache", "testpool", "benchsource", "presets0", "presets", "presettop", "presetrules",
-        "suitetag", "snaphook", "path", "quiet", "times", "stages", "notfinding", "nightlyoff", "releasestale")
+        "suitetag", "snaphook", "path", "quiet", "times", "stages", "nightlyoff", "releasestale", "healsdefault")
 # What the Rules presets need beside presets0 (presetlist(), parts.py): with presets0 given, each one of these.
 PRESETKEYS = ("presets", "presettop", "presetrules", "suitetag")
 NUMBERS = ("cap0", "lanesmax", "maxreviews", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax",
            "tadebuglimit", "nowmax", "clittl")
-JSONS = ("efforts", "lanekinds", "clibin", "bwhy")
+JSONS = ("efforts", "lanekinds", "clibin", "bwhy", "healsdefault")
+# The steps of healsdefault, each a model name (HEALSDEFAULT, lib/control.sh).
+HEALSSTEPS = ("check.first", "check.second", "fix.fixer", "fix.judge", "fix.second")
 # The one shape of bwhy: each of its keys a text or a list of texts, as blockwhy() (lib/snapshot.sh) prints it.
 BWHY = {"ownshut": str, "gone": list, "stall": str, "asks": list}
 # The state folder's files the snapshot reads or writes, by the shell's name (lib/paths.sh and the files beside it).
@@ -112,6 +117,8 @@ def value(k, v, a):
             raise Refused(f"pylib.snapshot: {k} is not JSON: {v}") from None
         if k == "bwhy" and not bwhyok(v):
             raise Refused(f"pylib.snapshot: bwhy is not {{ownshut, gone, stall, asks}} of texts not empty (blockwhy(), lib/snapshot.sh): {a}")
+        if k == "healsdefault" and not (isinstance(v, dict) and sorted(v) == sorted(HEALSSTEPS) and all(isinstance(x, str) and x for x in v.values())):
+            raise Refused(f"pylib.snapshot: healsdefault is not {{{', '.join(HEALSSTEPS)}}} of model names (HEALSDEFAULT, lib/control.sh): {a}")
     return v
 
 
@@ -151,6 +158,7 @@ class Facts:
         self.schemafile = os.path.join(CODE, "schema", "pack.schema.json")
         self.engine = os.path.join(self.main, ".git", "conveyor-engine.json")
         self._pack = None
+        self.healsdefault = o.get("healsdefault")
         for k in NEEDED[4:]:
             setattr(self, k, o[k])
 

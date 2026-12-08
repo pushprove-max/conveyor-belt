@@ -39,8 +39,9 @@ found and where.
   is on, a Claude Code session runs it as `ast-grep`. When the project tracks a file in a language that ast-grep
   reads, the session starts with a line that tells how to call it. Without ast-grep, the session gets no such
   line, and `conveyor.sh doctor` shows a warning with the command that installs it.
-- OpenCode 1.x or 2.x, only for OpenCode models (`npm install -g opencode-ai@1` for 1.x, `npm install -g @opencode/cli`
-  for 2.x). On 2.x, `opencode run --help` must show `--standalone` and `--archived`. Setup does not install it. See
+- OpenCode 2.x, only for OpenCode models (`npm install -g @opencode/cli`). `opencode run --help` must show
+  `--standalone` and `--archived`. OpenCode 1.x is no longer supported: a 1.x is refused, and `conveyor.sh doctor`
+  names the 2.x install command. Setup does not install it. See
   [Models](configuration.md#models).
 - The Antigravity CLI (`agy`), only for a seat on antigravity (`conveyor.sh control model|reviewer|judge|tests
   antigravity <model>`).
@@ -598,9 +599,9 @@ The host file holds the machine's settings. Each is unset by default:
   a cache-integrity warning and runs each file again with no cache. Any other value turns the cache off, and the
   run gives the value ([The test cache of the full test suite](configuration.md#the-test-cache-of-the-full-test-suite)).
 - `testTmpWaitSec`: 300 when unset. When the temp space has no room for a share and no other test file holds one, a
-  card's test step waits this many seconds for room. For a test file that has its own time limit, each wait for room,
-  also a wait for the shares of other test files, uses half of the time that is left at most. If there is still no
-  room, the file does not run and is not a failed file: main does not become red, and a test step with no other
+  card's test step waits this many seconds for room. The wait does not count in a test file's own time limit. For a
+  test file that has its own time limit, a wait for the shares of other test files uses half of the time that is left
+  at most. If there is still no room, the file does not run and is not a failed file: main does not become red, and a test step with no other
   failure gives no result. The reason gives the free space and the space that the share needs. If Conveyor cannot
   write those numbers to its temp folder, the reason says only that its temp folder, output file or pipe could not be
   made. When your quota on

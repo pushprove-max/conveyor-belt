@@ -54,7 +54,7 @@ CASE_RED=${CONVEYOR_TEST_RED:-}; unset CONVEYOR_TEST_RED
 # TEST_STILL, TEST_PACKONLY, TEST_HARD, TEST_GIVEN, PACK and MUT_RUN are the engine's own settings. An engine before
 # testonce() cleared them passed them to every test file it started: a case's own engine then ran the loop's check,
 # found its fixture's main red and ran no test (mainredreplaced.test.sh failed in every pre-review run).
-unset CARDCTL CONVEYOR_CARD_SETTINGS CONVEYOR_OPENCODE_GUARD CONVEYOR_CODEX_GUARD CONVEYOR_CARD_RULES CONVEYOR_CARD CONVEYOR_FOREMAN CLAUDE_CODE_SESSION_ID CONVEYOR_TEST_SLOTS \
+unset CARDCTL CONVEYOR_CARD_SETTINGS CONVEYOR_OPENCODE_PLUGIN CONVEYOR_CODEX_GUARD CONVEYOR_CARD_RULES CONVEYOR_CARD CONVEYOR_FOREMAN CLAUDE_CODE_SESSION_ID CONVEYOR_TEST_SLOTS \
   CONVEYOR_MAIN CONVEYOR_FOREMAN_DIR CLAUDE_PROJECT_DIR CONVEYOR_CARDS TEST_STILL TEST_PACKONLY TEST_HARD TEST_GIVEN PACK MUT_RUN
 # `release-run ... --machine local` exports CONVEYOR_RELEASE_MACHINE to the suite it runs, this one included: a case
 # that reads the suiteMachine rule (hostrule) would take this machine, whatever its fixture's rule says. A case that

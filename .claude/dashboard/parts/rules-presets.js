@@ -608,7 +608,7 @@
   // A seat (k: model, reviewer, judge, tests, fix or testFix) with the Rules row's choices: a CLI the build machine has
   // installed that can run that seat (its modelSettings clis; the Tests seat takes the reviewer's, a fix seat the builder's), a
   // model of that CLI's list with the pack's models for it after them, or Other… typed in (a field alone for a CLI with
-  // neither list), and an effort of those that CLI takes there (an OpenCode builder none). Default leaves the seat at
+  // neither list), and an effort of those that CLI takes there. Default leaves the seat at
   // the seed's (null); a fix seat with Default can name a model alone. v: {cli, model, effort}, {model, effort}, or null. A model typed in is kept as it is typed (no redraw), so Save (P.mark) knows it at once.
   const SEATOF = { model: 'builder', reviewer: 'reviewer', judge: 'judge', tests: 'reviewer', fix: 'builder', testFix: 'builder' };
   const obj = (x) => (x && typeof x === 'object' ? x : null);
@@ -636,10 +636,11 @@
     cli.addEventListener('change', () => { P.edit.other.delete(k); put(cli.value ? { cli: cli.value, model: '', effort: null } : null); });
     return [cli, ...seatModel(k, name, f, put), seatEffort(k, name, f, put)];
   }
-  // The model menu of a seat (none for a CLI with no list: its field alone), and the field of a model typed in. A fix
+  // The model menu of a seat (none for a CLI with no list: its field alone; a find field for over 20, parts/rules-modelfind.js), and the field of a model typed in. A fix
   // seat with no CLI (alone) picks Default model (the card's builder: null) or a model alone ({model, effort}).
   function seatModel(k, name, { cur, of, listed, alone, typed }, put) {
-    const out = [];
+    const out = [], typeIn = (x) => { P.edit.set[k] = { ...cur, model: x.trim() }; P.edit.on.add(k); P.mark(); };
+    if (of && SH.findsModel(listed)) return [SH.modelFind({ cli: cur.cli, listed, value: cur.model, act: `preset-seat-${k}-model`, label: `${name} model`, pick: (m) => { P.edit.other.delete(k); put({ ...cur, model: m }); }, type: typeIn })];
     if (!of || listed.length) {
       const model = seatSel(k, name, 'model');
       if (!cur.cli) seatOpt(model, '', 'Default model', !cur.model);
@@ -651,13 +652,12 @@
       }
       model.disabled = !cur.cli && !alone;
       const pick = (m) => (!alone ? { ...cur, model: m } : !m ? null : cur.effort ? { model: m, effort: cur.effort } : { model: m });
-      model.addEventListener('change', () => { if (model.value === OTHER) P.edit.other.add(k); else P.edit.other.delete(k); put(pick(model.value === OTHER ? '' : model.value)); });
-      out.push(model);
+      model.addEventListener('change', () => { if (model.value === OTHER) P.edit.other.add(k); else P.edit.other.delete(k); put(pick(model.value === OTHER ? '' : model.value)); }); out.push(model);
     }
     if (typed) {
       const t = S.ctx.h('input', 'field rules-field');
       t.type = 'text'; t.value = cur.model; t.placeholder = `a ${cur.cli} model`; t.dataset.act = `preset-seat-${k}-typed`; t.setAttribute('aria-label', `${name} model, typed in`);
-      t.addEventListener('input', () => { P.edit.set[k] = { ...cur, model: t.value.trim() }; P.edit.on.add(k); P.mark(); });
+      t.addEventListener('input', () => typeIn(t.value));
       out.push(t);
     }
     return out;

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# timeout: 60
+# timeout: 180
 # The Foreman's filing hook (foreman.sh filing, which reads files.jq) lets through a command that files no issue: an edit
 # of an issue or a comment, a read, and a search whose quoted pattern holds filing words (#2034). Bug caught: a chain
 # of `gh issue edit` commands ending in a `gh api -X PATCH .../issues/comments/<id> -F body=@<file>`, an
@@ -219,8 +219,25 @@ cases=(edit api settings search comment curl stderr)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"
+times > "$B/cpu"
 for c in "${cases[@]}"; do (t_"$c" && : > "$B/$c.passed") > "$B/$c.out" 2>&1 & done
 wait
+times >> "$B/cpu"
 . "$SRC/tests/casesreport-helper.sh"
 casesreport "$B" '' "${cases[@]}" || exit 1
+# Bug caught (#3096): the `# timeout:` limit is wall time, but the cases' hook calls (two Python starts each) cost some
+# 25 CPU seconds, so at a limit of 60 a loaded Test step ran the file past it at random (exit 124). The CPU time
+# of the cases, all waited for above, does not change with load: it must stay within a quarter of the file's limit
+# (read as the runner reads it, FILELIMIT in lib/testrun.sh), so a file that grows near its limit fails on every run.
+# The CPU time is the runner's own reading of two `times` outputs (case_cpu in tests/lib.sh). Its failures print
+# `FAIL: `, the line of a file that names no case (testfails, lib/testrun.sh), so a rerun runs the whole file: a
+# `FAIL [<name>]: ` line would queue a case this file does not have.
+eval "$(sed -n '/^FILELIMIT=/p' "$SRC/../lib/testrun.sh")"
+eval "$(sed -n '/^case_cpu() {/,/^}/p' "$SRC/../tests/lib.sh")"
+lim=$(awk "${FILELIMIT:-}" "$SRC/files.test.sh")
+[[ $lim =~ ^[1-9][0-9]*$ ]] || { echo "FAIL: files.test.sh:no time limit was read from the file's # timeout: line (FILELIMIT, lib/testrun.sh): '$lim'" >&2; exit 1; }
+CASE_CPU=''; case_cpu "$B/cpu" || { echo "FAIL: files.test.sh:times gave no children's CPU time (case_cpu, tests/lib.sh): $(cat "$B/cpu")" >&2; exit 1; }
+ms=$CASE_CPU
+[ $((ms * 4)) -le $((lim * 1000)) ] \
+  || { echo "FAIL: files.test.sh:the cases took ${ms} ms of CPU, over a quarter of the file's limit of ${lim} s, so a loaded run can pass that limit: raise the # timeout: line, or make the cases cheaper" >&2; exit 1; }
 echo "ok [files]"

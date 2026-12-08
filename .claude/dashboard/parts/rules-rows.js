@@ -8,11 +8,11 @@
   let KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
     num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
     draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
-    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend;
+    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind;
 
   // ---- left: one row a rule ----
   // A role: its CLI (one of those installed on the loop's host, s.clis; the judge's the reviewer's too), then a model
-  // from that CLI's list with the pack's models for it added, each once, then Other… for a name typed in (a
+  // from that CLI's list with the pack's models for it added, each once (a find field for over 20), then Other… for a name typed in (a
   // text box alone for a CLI with neither list), then an effort of those the CLI takes there. A model in force that
   // the list does not have is said to be "(not listed)". A pick sends nothing: the row says Unsaved, and Save sends
   // the CLI, model and effort as one action (Default clears the role); Cancel puts back what is in force. In the setup a
@@ -108,13 +108,14 @@
     pick.addEventListener('change', () => modelEdit(M, pick.value === setCli ? now : { cli: pick.value, model: '', effort: '', other: false }, true));
     return pick;
   }
-  // The model menu of M's role, or its field when the CLI lists no model, and the field of Other… (field, or null).
+  // The model menu of M's role, or its field when the CLI lists no model, and the field of Other… (field, or null). A list of over 20 models is a find field (parts/rules-modelfind.js): a pick there is as the menu's, a text typed as Other…'s. In the setup a text typed there is saved when the focus leaves the field and its rows (leave), not at its change: that came before a click on a row, whose redraw took the row out. A focus that leaves is no event the setup marks its row from (OB.rule, panels/rules.js), so leave marks it: the row saved is set, and Next does not send the preset's model over it.
   function modelPick(M) {
-    const h = S.ctx.h, { name, key, v, cli, of, listed, allowed, typed } = M;
+    const h = S.ctx.h, { name, key, v, cli, of, listed, allowed, typed } = M, chosen = (m) => { const own = ownEfforts(M.s, cli, m); return { other: false, model: m, ...(own && !own.includes(v.effort) ? { effort: '' } : {}) }; };
     let model, field = null;
-    if (of && !Array.isArray(of.models) && !allowed.length) {
-      // This CLI lists no models and the pack none for it: its model is typed in.
-      model = h('input', 'field rules-field');
+    if (of && findsModel(listed)) {
+      model = modelFind({ cli, listed, value: v.model, act: `${key}-model`, label: `${name} model`, pick: (m) => modelEdit(M, chosen(m), true), type: (t) => { modelEdit(M, { model: t, other: false }, false); M.refill(t.trim()); }, leave: () => { if (S.from !== ONB || !draftOf(M.key)) return; const r = model.closest('.rules-row'); OB.rule = r ? r.dataset.rule : null; try { modelSaveNow(M); } finally { OB.rule = null; } } });
+    } else if (of && !Array.isArray(of.models) && !allowed.length) {
+      model = h('input', 'field rules-field');  // This CLI lists no models and the pack none for it: its model is typed in.
       model.type = 'text'; model.value = v.model; model.placeholder = `a ${cli} model`;
       model.addEventListener('input', () => { modelEdit(M, { model: model.value }, false); M.refill(model.value.trim()); });
       typedSave(M, model);
@@ -129,10 +130,9 @@
         else if (v.model) opt(model, v.model, `${v.model} (not listed)`, true);
       }
       model.disabled = !cli;
-      model.addEventListener('change', () => { const own = ownEfforts(M.s, cli, model.value); modelEdit(M, model.value === OTHER ? { other: true, model: typed ? v.model : '' } : { other: false, model: model.value, ...(own && !own.includes(v.effort) ? { effort: '' } : {}) }, true); });
+      model.addEventListener('change', () => modelEdit(M, model.value === OTHER ? { other: true, model: typed ? v.model : '' } : chosen(model.value), true));
       if (typed) {
-        // Other…: a name the list does not have, typed in beside it.
-        field = h('input', 'field rules-field');
+        field = h('input', 'field rules-field');  // Other…: a name the list does not have, typed in beside it.
         field.type = 'text'; field.value = v.model; field.placeholder = `a ${cli} model`;
         field.dataset.act = `${key}-model-other`; field.setAttribute('aria-label', `${name} model, not listed`);
         field.addEventListener('input', () => { modelEdit(M, { model: field.value, other: true }, false); M.refill(field.value.trim()); });
@@ -227,7 +227,7 @@
     }
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
     rulesBuild(el, r); rulesFollowupDepth(el, r); rulesNever(el, d, r); rulesCap(el, d, c); rulesGuard(el, d, c); rulesAtOnce(el, c); rulesMode(el, c); rulesSuite(el, c); rulesNightly(el, r); rulesFailFast(el, r); rulesTestStepOnly(el, r); rulesTestSkip(el, r); rulesTestStep(el, c, r); rulesSpine(el); rulesMutation(el, r); rulesSeats(el, d); rulesJudge(el, c, d);
-    rulesAccounts(el, c); rulesSerena(el, r); rulesGates(el, c, r); rulesLand(el, c); rulesCheck(el, c, r); rulesPushBatch(el, r); rulesLint(el, r); rulesSplit(el, r); rulesSplitLimits(el); rulesHeals(el, r); rulesDollars(el, r); rulesTestIssues(el, r);
+    rulesAccounts(el, c); rulesSerena(el, r); rulesHealsModels(el, d); rulesGates(el, c, r); rulesLand(el, c); rulesCheck(el, c, r); rulesPushBatch(el, r); rulesLint(el, r); rulesSplit(el, r); rulesSplitLimits(el); rulesHeals(el, r); rulesDollars(el, r); rulesTestIssues(el, r);
     rulesPick(el, d, r); rulesReviews(el, r, c); rulesCores(el); rulesStanding(el); nested(el, c, r); presetMarks(el); rulesIndexed(el);
     return el;
   }
@@ -792,7 +792,7 @@
       num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
-      relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend } = shared);
+      relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind } = shared);
     // capOf, roleInForce: the summary strip (rules-studio.js); pickModels: Copy from a project (rules-setup.js) copies only
     // the models allowed here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js).
     return { rules, index, pickModels, capOf, roleInForce, accountCtl, ACCOUNT_DFLT, neverCtl };

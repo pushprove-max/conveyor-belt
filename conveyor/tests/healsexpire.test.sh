@@ -366,6 +366,11 @@ t_healsexpiresnap() {
   out=$(loop snapshot --fresh) || fail "snapshot exited non-zero"
   [ "$(jq -c '.selfheals | [(.entries | map(.id)), (.dropped | map([.id, .dropped.why]))]' <<<"$out")" = '[["h-live"],[["h-2","expired"],["h-1","expired"]]]' ] \
     || fail "the snapshot does not give the expired entries, the latest first, apart from the list: $(jq -c '.selfheals' <<<"$out")"
+  # Bug it catches (#3087 review): the snapshot named the default model of each Self-heals step from a copy of its own,
+  # not the engine's HEALSDEFAULT that healsmodel() runs on (a pack with no heals.fix.* keys has those alone).
+  fx_in 'jq -c . <<<"$HEALSDEFAULT"'
+  [ "$RC" = 0 ] && [ "$(jq -c '.selfheals.stepModels' <<<"$out")" = "$(cat "$T/$CASE/run.out")" ] \
+    || fail "the snapshot's stepModels are not the engine's HEALSDEFAULT: $(jq -c '.selfheals.stepModels' <<<"$out") / $(cat "$T/$CASE/run.out")"
 }
 
 # Issue 2619: each harm mark has ended, whether the card its move up to harm filed has landed or closed (in the card

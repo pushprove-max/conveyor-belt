@@ -29,9 +29,10 @@
 # Each file runs in a process group of its own (timeout's), with the file's own time limit, its `# timeout: <seconds>`
 # line (FILELIMIT), times the run's load factor (CONVEYOR_LOAD_FACTOR: loadfactor(), LOADSCALE, rounded up), and the
 # file's command gets the epoch second that limit ends at in CONVEYOR_TEST_END (empty with no such line), so a wait of
-# its own (as a runner's wait for room in the temp space) can end before it. The limit counts only the time the file's
+# its own can end before it. The limit counts only the time the file's
 # cases run (the owner, 2026-12-01): the seconds its runner of cases waits for a test slot, which it writes to the
-# file CONVEYOR_TEST_SLOTWAIT names (conveyor/conveyor.test.sh), move its end on (fe_clock; a pool worker's file,
+# file CONVEYOR_TEST_SLOTWAIT names (conveyor/conveyor.test.sh), and the seconds its runner waits for room in the temp
+# space, which it writes there too (share_take, .conveyor/test-share.sh: the owner, 2026-12-07), move its end on (fe_clock; a pool worker's file,
 # fe_pool, the same), so CONVEYOR_TEST_END is its end with no such wait. Past it,
 # timeout ends the file and everything it started, and the output says it timed out, and with a factor over 1, the
 # line's own seconds and the factor. Its log keeps it begun with no `-- ok|FAIL` line, and a `-- timeout <file>` line
@@ -186,8 +187,9 @@ fe_end() {
   fe_shown; [ -z "$pc" ] || rm -f "$o"/w*.in "$o"/w*.out "$o"/w*.wait "$o"/w*.red; [ -z "$sl$pc" ] || rmdir "$o" 2>/dev/null
   [ -z "$ff" ] || [ -n "$to" ] || r=1; exit "${to:-$r}" # a stopped run fails, though a marked file passed
 }
-# The seconds a file's runner of cases waited for test slots, in FE_W, read from <wait file> (the file's
-# CONVEYOR_TEST_SLOTWAIT, written by the runner, conveyor/conveyor.test.sh): `<seconds>`, or `<seconds> <epoch second>`
+# The seconds a file's runner of cases waited for test slots, and its runner for room in the temp space, in FE_W, read
+# from <wait file> (the file's CONVEYOR_TEST_SLOTWAIT, written by the runner, conveyor/conveyor.test.sh, and by
+# share_take, .conveyor/test-share.sh): `<seconds>`, or `<seconds> <epoch second>`
 # while a wait that began at that second goes on, its seconds so far added. No such file is 0. False, FE_W 0, for any
 # other shape, as the file is while the runner writes it (empty): the reader reads it again later.
 fe_waited() { # <wait file>

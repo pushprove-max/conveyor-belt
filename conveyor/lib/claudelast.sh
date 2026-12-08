@@ -294,7 +294,7 @@ warmping() { # <worktree>
   cb=$(jq -c 'if (.mu | type) == "object" then {id, total: .mu} else null end' "$1.claudelast" 2>/dev/null) && [ -n "$cb" ] || cb=null
   f=$(jq -cRn --arg m "$m" --arg e "" --argjson s "$((pe - b))" --argjson clb "$cb" "$SESSIONREAD" "$o" 2>/dev/null | tail -n 1)
   jq -e 'objects' <<<"$f" >/dev/null 2>&1 || f=$(jq -cn --arg m "$m" --argjson s "$((pe - b))" '{model: $m, sec: $s, unread: "the ping output could not be read"}')
-  jq -c --argjson ok "$ok" --arg why "$why" --argjson e "$pe" 'del(.ok, .cause, .effort) + {ok: $ok, pingedAt: ($e | todate)} + (if $ok then {} else {reason: $why} end)' <<<"$f" >> "$1.warm" 2>/dev/null
+  jq -c --argjson ok "$ok" --arg why "$why" --argjson e "$pe" 'del(.ok, .cause, .effort) + {ok: $ok, pingedAt: ($e | todate), cli: "claude"} + (if $ok then {} else {reason: $why} end)' <<<"$f" >> "$1.warm" 2>/dev/null # cli: a ping resumes a Claude Code session, on claude
   # mu: the session's totals with the ping's (the last result of that session's modelUsage), for the next resume
   # (clbase()), recorded when the ping failed too: a fix may still resume the session (fixresume()), and its totals then
   # count the ping's tokens.
@@ -398,9 +398,9 @@ agypurge() { # <worktree>
   rm -f "$1.agyids"; return 0
 }
 # An OpenCode session (builder(), lib/session.sh) starts only with every guard in place, else it prints why and fails:
-# OpenCode 1.x, or 2.x with --standalone (ocmajor(), lib/paths.sh); its guard plugin (1.x OC_GUARD, 2.x the folder v2/
-# beside it), guard.sh and screen.mjs beside OC_GUARD; the card's settings file. Writes <worktree>.opencode.json, which
-# loads it; prints 1 or 2. The user's own OpenCode config (its MCP servers, plugins, skills, instructions) stays out of
+# OpenCode 2.x with --standalone and --archived (ocmajor(), lib/paths.sh); its guard plugin folder (OC_PLUGIN), guard.sh
+# and screen.mjs in the folder above it; the card's settings file. Writes <worktree>.opencode.json, which loads it,
+# and prints nothing. The user's own OpenCode config (its MCP servers, plugins, skills, instructions) stays out of
 # the session: builder() gives it the config folder <worktree>.ochome (XDG_CONFIG_HOME), which links each entry of the
 # user's config folder but opencode, so the commands it runs still find their own config; the card's config denies
 # every skill (one in ~/.agents, which no setting hides), and carries the user's providers (provider, providers),
@@ -409,7 +409,7 @@ agypurge() { # <worktree>
 # made absolute from the folder of its file, as OpenCode resolves it, its {env:<name>} parts read first as OpenCode
 # reads them (one that is absolute after that is left for OpenCode to read); the file is written readable by its owner alone.
 ocready() { # <worktree>
-  local v p u=${XDG_CONFIG_HOME:-$HOME/.config} fs=() f j
+  local v p=$OC_PLUGIN u=${XDG_CONFIG_HOME:-$HOME/.config} fs=() f j
   # The text of JSON with comments, as plain JSON: // (to a CR or an LF, as OpenCode ends it) and /* */ comments outside
   # strings, and a comma before } or ], dropped.
   local jc='def jsonc: explode as $c | reduce range(0; $c | length) as $i ({o: [], s: 0, k: 0, l: -1};
@@ -434,9 +434,9 @@ ocready() { # <worktree>
     | {"$schema": "https://opencode.ai/config.json", plugin: [$p], autoupdate: false, permission: {skill: "deny"}} + .'
   command -v opencode >/dev/null || { echo "opencode is not on PATH, for the OpenCode builder model"; return 1; }
   v=$(ocmajor) || { echo "$v"; return 1; }
-  if [ "$v" = 1 ]; then p=$OC_GUARD; [ -f "$p" ]; else p=${OC_GUARD%/*}/v2; [ -f "$p/package.json" ] && [ -f "$p/server.mjs" ]; fi && [ -x "${OC_GUARD%/*}/guard.sh" ] \
+  [ -f "$p/package.json" ] && [ -f "$p/server.mjs" ] && [ -x "${p%/*}/guard.sh" ] \
     || { echo "the OpenCode guard plugin $p (or guard.sh beside it) is missing: an OpenCode session would run without the command guards, so it does not start"; return 1; }
-  [ -f "${OC_GUARD%/*}/screen.mjs" ] \
+  [ -f "${p%/*}/screen.mjs" ] \
     || { echo "screen.mjs, which the OpenCode guard plugin $p imports, is missing beside it: an OpenCode session would run without the command guards, so it does not start"; return 1; }
   [ -s "$1.settings" ] || { echo "the card's settings file $1.settings is missing: an OpenCode session would run without the command guards, so it does not start"; return 1; }
   for f in "$u/opencode/config.json" "$u/opencode/opencode.json" "$u/opencode/opencode.jsonc"; do [ ! -f "$f" ] || fs+=("$f"); done # OpenCode's order: a later one wins
@@ -447,7 +447,6 @@ ocready() { # <worktree>
   for f in "$u"/* "$u"/.[!.]* "$u"/..?*; do
     [ -e "$f" ] || [ -L "$f" ] || continue; [ "${f##*/}" = opencode ] || ln -s "$f" "$1.ochome/" || { echo "the OpenCode config folder $1.ochome could not link $f"; return 1; }
   done
-  echo "$v"
 }
 # Deletes the card's OpenCode sessions that <worktree>.ocids names (ocidkeep()), as claudepurge() removes its Claude
 # transcripts, so that they do not pile up on the host: `opencode session delete <id>` for each line of OCIDRE's form
@@ -471,7 +470,8 @@ ocpurge() { # <worktree>
 # that ended with no result event, or with only results that are not SUCCESS and of no turns. Then it runs once more
 # fresh, and lost (session1()'s) is set so the step's line says so. Not an OpenCode or agy one whose output names an API
 # error (APIERROR, lib/session.sh: a 429, a 5xx, an overload or a lost connection): the session was found, and
-# apitries() waits and tries it again.
+# apitries() waits and tries it again. Nor an OpenCode one whose output holds the "Variant unavailable" error: OpenCode
+# refused the seat's effort, which a fresh try would meet again (nostart() blocks the card).
 # Not a try that was ended: one that stalled (it runs again fresh as it is), one a guard failure ended or that has a
 # guard failure on record (<worktree>.guardfail: session1() blocks the card on a guard that failed twice, and a fresh
 # try would start with none), or one that ran into BUILD_TIMEOUT or was killed (<exit> 124 or over: the step fails, its
@@ -487,6 +487,8 @@ fixlost() { # <worktree> <resumed: 1 or ""> <exit> [agent: claude (the default),
   if [ "${4:-claude}" = opencode ]; then
     ! jq -enR "$OCANSWERED" "$1.out" >/dev/null 2>&1 || return 1
     [ -z "$(jq -rRn --argjson codex false --arg e '' "$APIERROR" "$1.out" 2>/dev/null)" ] || return 1
+    # OpenCode found the session and refused the seat's effort (its model has no such variant): a session that did not start (nostart()), not run again.
+    ! jq -enR 'any(inputs | fromjson? | objects; .type == "error" and ((.error | objects | .message | strings | contains("Variant unavailable")) // false))' "$1.out" >/dev/null 2>&1 || return 1
     # shellcheck disable=SC2034 # lost is session1()'s, read there
     lost=1; echo "conveyor: card ${1##*/}: its try resumed an OpenCode session (--session) and gave no answer (OpenCode found no such session): run once more fresh" >&2; return 0
   fi

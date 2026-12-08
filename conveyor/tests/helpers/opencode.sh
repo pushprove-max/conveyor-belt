@@ -1,18 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # Case helpers of opencode.test.sh: the builder seat on OpenCode, with a stub `opencode`.
 
-# One issue, #7, its builder an OpenCode model the pack allows, its review a GO, and a stub `opencode`: it says its
-# version ($STUB/oc-version, else 1.19.5), the options of `run --help` ($STUB/oc-help, else --standalone and
+# One issue, #7, its builder an OpenCode model the pack allows at no effort (no variant), its review a GO, and a stub `opencode`: it says its
+# version ($STUB/oc-version, else the 2.x line `opencode v2.4.4`), the options of `run --help` ($STUB/oc-help, else --standalone and
 # --archived) and its one model (`opencode models`), adds the arguments of `opencode session delete` (the engine's
 # cleanup, ocpurge()) to $STUB/oc-deleted and records nothing else for it; for a run, it keeps the prompt it was
 # given on stdin (oc-brief), its arguments and folder (oc-run), the environment the engine gave it (oc-env) and its config file (oc-config), then runs $STUB/oc-cmd.
 ocsetup() {
   setup "[$(issue 7 2026-01-01)]"; echo "$GO" > "$STUB/review.1"
   tune '.models.allowed.opencode = ["opencode:prov/mod-1"]'; seatset model opencode:prov/mod-1
+  jq -c '.model.effort = null' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" # no effort, as `control model opencode prov/mod-1` sets it (the seed's medium would be its variant)
   # stub: an OpenCode that records how the engine started it and what it was given
   cat > "$STUB/opencode" <<'EOF'
 #!/usr/bin/env bash
-[ "$1" != --version ] || { cat "$STUB/oc-version" 2>/dev/null || echo 1.19.5; exit 0; }
+[ "$1" != --version ] || { cat "$STUB/oc-version" 2>/dev/null || echo 'opencode v2.4.4'; exit 0; }
 [ "$*" != 'run --help' ] || { cat "$STUB/oc-help" 2>/dev/null || printf '%s\n' '  --archived' '  --standalone'; exit 0; }
 [ "$1" != models ] || { echo prov/mod-1; exit 0; }
 [ "$1" != session ] || { echo "$*" >> "$STUB/oc-deleted"; exit 0; }
@@ -23,14 +24,14 @@ EOF
   chmod +x "$STUB/opencode"
 }
 
-# For a direct call of ocready() (lib/claudelast.sh): in <dir>, a stub `opencode` in bin/, the guard plugin files in g/
-# (OC_GUARD g/guard.mjs, the folder g/v2 is the case's own) and the settings file of the worktree <dir>/wt; and
+# For a direct call of ocready() (lib/claudelast.sh): in <dir>, a stub `opencode` in bin/, guard.sh and screen.mjs in g/
+# (OC_PLUGIN g/v2, a folder the case makes itself) and the settings file of the worktree <dir>/wt; and
 # ocmajor() and ocready() loaded.
 ocreadyfx() { # <dir>
   mkdir -p "$1/bin" "$1/g"; echo '{"hooks": {}}' > "$1/wt.settings"
   # stub: an OpenCode that prints the version line the case gives it (OCV), and lists both 2.x options
   printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != --version ] || { echo "$OCV"; exit 0; }' 'printf "%s\n" "  --standalone" "  --archived"' > "$1/bin/opencode"
-  chmod +x "$1/bin/opencode"; : > "$1/g/guard.mjs"; : > "$1/g/screen.mjs"; printf '#!/usr/bin/env bash\n' > "$1/g/guard.sh"; chmod +x "$1/g/guard.sh"
+  chmod +x "$1/bin/opencode"; : > "$1/g/screen.mjs"; printf '#!/usr/bin/env bash\n' > "$1/g/guard.sh"; chmod +x "$1/g/guard.sh"
   eval "$(sed -n '/^ocmajor() {/,/^}/p' "$SRC/lib/paths.sh")"; eval "$(sed -n '/^ocready() {/,/^}/p' "$SRC/lib/claudelast.sh")"
 }
 

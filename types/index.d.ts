@@ -25,8 +25,6 @@ declare module 'claude-code' {
       needOpen: string | null
       needFocus: string | null
       pics: number
-      // The last press on a card's path link that opened nothing: the card (`<repo>/<card>`) and the line it draws.
-      linkFail: { card: string; text: string } | null
     }
   }
 }

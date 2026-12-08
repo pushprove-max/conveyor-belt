@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The control record's seat actions in Python (part 2 of the port of lib/control.sh's control()): model, reviewer,
-judge and tests (the project's seats, and the judge's on, always, rare and light), and card (one issue's own seats,
-checked as cardok() checks them, as is the light judge). Each changes the record as control() does, or is Refused with 2 and changes nothing.
+judge and tests (the project's seats, and the judge's on, always, rare and light), card (one issue's own seats,
+checked as cardok() checks them, as are the light judge and heals) and heals (the Self-heals steps' models). Each changes the record as control() does, or is Refused with 2 and changes nothing.
 
 What the record cannot tell is the caller's, given as keys (pylib/control/__init__.py): clinames (CLINAMES) and
 efforts (EFFORTS, lib/paths.sh), the engine's; clis, the host's report (hostclis(), lib/control.sh), for a seat set to
@@ -70,21 +70,21 @@ def allowedin(o, a):
         raise Refused(f"conveyor: the models.allowed in force (allowed=) is not JSON: {e}; nothing changed") from e
 
 
-def cardok(a, efforts, s, m, f):
+def cardok(a, efforts, s, m, f, kind=None):
     """cardok(), lib/control.sh: why the seat s of one card is refused for the model m at the effort f ("": none),
-    given the models.allowed a and EFFORTS; "" when it is taken."""
-    ok = okmodels(a, "builder" if s == "builder" else "reviewer")
+    given the models.allowed a and EFFORTS; "" when it is taken. kind, the okmodels() list s takes: by default builder
+    for the builder, else reviewer."""
+    kind = kind or ("builder" if s == "builder" else "reviewer")
+    ok = okmodels(a, kind)
     g = next((k for k, v in ok.items() if m in v), None)
     if g is None:
         every = [x for v in ok.values() for x in v]
-        codex = "" if s == "builder" else (", with the Codex models that Codex reports when it sets no list or its codex "
+        codex = "" if kind == "builder" else (", with the Codex models that Codex reports when it sets no list or its codex "
                                            "list has a model in it,")
         listed = "it lists none" if not every else "it allows " + ", ".join(every)
         return f"{m} is not one of the models the pack's models.allowed{codex} lets the {s} run: {listed}"
     if f == "":
         return ""
-    if s == "builder" and g == "opencode":
-        return "an OpenCode builder takes no effort: name the model alone"
     takes = efforts.get(g)
     if takes is None:
         raise Refused(f"conveyor: the efforts (efforts=) name none for {g}; nothing changed")
@@ -133,14 +133,16 @@ def judgeway(c, args, o):
 
 
 def seat(c, a, args, o):
-    """model, reviewer, judge or tests <cli> <model> [effort], or default: the seat on that CLI, model and effort (one
-    the CLI takes; an OpenCode builder none), the CLI installed on this host (o's clis); default clears it."""
+    """model, reviewer, judge, tests, fix or test-fix <cli> <model> [effort], or default: the seat (test-fix's key is
+    testFix) on that CLI, model and effort (one the CLI takes; an OpenCode one's as its model's variant), the CLI
+    installed on this host (o's clis); default clears it."""
     if a == "judge" and args and judgeway(c, args, o):
         return
     if not 1 <= len(args) <= 3 or (args[0] == "default" and len(args) != 1):
         bad(a, args)
+    k = "testFix" if a == "test-fix" else a
     if args[0] == "default":
-        c[a] = None
+        c[k] = None
         return
     names, efforts, clis = need(o, a, "clinames", "efforts", "clis")
     if len(args) < 2 or args[0] not in names or not MODEL.fullmatch(args[1]):
@@ -150,12 +152,51 @@ def seat(c, a, args, o):
         name = "antigravity (agy)" if g == "antigravity" else g
         raise Refused(f"conveyor: {name} is not installed on this host (not on PATH); nothing changed", 2)
     # The model's own efforts (modeleffs(): an Antigravity model's are those the host's report lists it with).
-    takes = [] if a == "model" and g == "opencode" else (modeleffs(args[1], g, efforts, clis) if g in efforts else None) or []
+    takes = (modeleffs(args[1], g, efforts, clis) if g in efforts else None) or []
     if len(args) == 3 and args[2] not in takes:
         said = ", ".join(takes) if takes else "none: name the model alone"
         who = g if takes in ([], efforts.get(g)) else args[1]
         raise Refused(f"conveyor: {who} takes no effort {args[2]} (it takes {said}); nothing changed", 2)
-    c[a] = {"cli": g, "model": args[1], "effort": args[2] if len(args) == 3 else None}
+    c[k] = {"cli": g, "model": args[1], "effort": args[2] if len(args) == 3 else None}
+
+
+# The Self-heals steps `control heals` sets (healsmodel(), lib/healscheck.sh), each with the okmodels() list it takes:
+# a step that reads only takes a model the pack allows the reviewer, and one that changes files (the fix's fixer and
+# second model) a model it allows the builder.
+HEALSTEPS = {"check.first": "reviewer", "check.second": "reviewer", "fix.fixer": "builder", "fix.judge": "reviewer",
+             "fix.second": "builder"}
+
+
+def heals(c, a, args, o):
+    """heals <step> <model> [effort] | heals <step> default: the model of a Self-heals step (heals.check.first or
+    second, heals.fix.fixer, judge or second), a model the pack's models.allowed (o's allowed) lists for the step's
+    kind (HEALSTEPS) on Claude, Codex or OpenCode, at an effort its CLI takes (cardok()); default takes it off."""
+    if not 2 <= len(args) <= 3 or args[0] not in HEALSTEPS or (args[1] == "default" and len(args) != 2):
+        bad(a, args)
+    ks = HEALSTEPS[args[0]]
+    kind, step = args[0].split(".")
+    h = dict(c.get("heals") or {})
+    part = dict(h.get(kind) or {})
+    if args[1] == "default":
+        part.pop(step, None)
+    else:
+        al = allowedin(o, a)
+        f = args[2] if len(args) == 3 else ""
+        why = cardok(al, need(o, a, "efforts")[0], f"Self-heals {args[0]} step", args[1], f, ks)
+        if why:
+            raise Refused(f"conveyor: {why}; nothing changed", 2)
+        g = of(okmodels(al, ks), args[1])
+        if g not in ("claude", "codex", "opencode"):
+            raise Refused(f"conveyor: {args[1]} runs on {g}, and a Self-heals step runs on claude, codex or opencode; nothing changed", 2)
+        part[step] = {"model": args[1], "effort": f or None}
+    if part:
+        h[kind] = part
+    else:
+        h.pop(kind, None)
+    if h:
+        c["heals"] = h
+    else:
+        c.pop("heals", None)
 
 
 def card(c, a, args, o):
@@ -224,12 +265,9 @@ def seatnow(a, s, c):
         o = {}
     m = alt(dot(o, "model"), first(flat(ok)))
     x = ocmark({"model": m, "effort": alt(dot(o, "effort"), "medium"), "agent": alt(dot(o, "cli"), of(ok, m))})
-    if x["agent"] == "antigravity":
+    if x["agent"] == "antigravity" or (s == "builder" and x["agent"] == "opencode"):
         x["effort"] = alt(dot(o, "effort"), "")
-    none = s == "builder" and x["agent"] == "opencode"
-    if none:
-        x["effort"] = None
-    return x if isinstance(x["model"], str) and (none or isinstance(x["effort"], str)) and x["agent"] is not None else None
+    return x if isinstance(x["model"], str) and isinstance(x["effort"], str) and x["agent"] is not None else None
 
 
 def judgenow(a, c, r):
@@ -268,11 +306,14 @@ def percard(a, c, n):
 
 def cardfit(x, c, n, e, k):
     """PERCARD's cardfit(c; n; e; k) of the seat x: medium (an Antigravity one "") for a card's seat k that took the
-    project's effort and whose CLI does not take it."""
+    project's effort and whose CLI does not take it. A card's OpenCode builder takes none of the project's ("": no
+    variant): OpenCode's variants differ by model, so another model's effort may be one it refuses (issue 3066)."""
     o = dot(cardset(c, n), k)
     if x is None or dot(o, "model") is None or dot(o, "effort") is not None or x["effort"] is None \
-            or (x["agent"] == "antigravity" and x["effort"] == ""):
+            or (x["agent"] in ("antigravity", "opencode") and x["effort"] == ""):
         return x
+    if k == "builder" and x["agent"] == "opencode":
+        return {**x, "effort": ""}
     if index(alt(dot(e, alt(x["agent"], "")), []), x["effort"]) is None:
         return {**x, "effort": "" if x["agent"] == "antigravity" else "medium"}
     return x
@@ -365,7 +406,7 @@ def offer(s, e, h):
         return {}
     if not isinstance(h, dict):
         raise Fails("the host's report is not an object")
-    return {k: {"models": v, "efforts": [] if s == "builder" and k == "opencode" else dot(e, k)} for k, v in h.items()}
+    return {k: {"models": v, "efforts": dot(e, k)} for k, v in h.items()}
 
 
 def agylisted(h):
@@ -409,7 +450,7 @@ def one(a, c, e, h, s, now):
     return {"model": alt(dot(now, "model"), None), "effort": alt(dot(now, "effort"), None),
             "modelFrom": "control" if put else "seed", "effortFrom": "control" if put and dot(o, "effort") is not None else "seed",
             "choices": flat(ok), "allowed": bycli(ok),
-            "efforts": [] if s == "builder" and g == "opencode" else dot(e, alt(g, {"builder": "claude", "reviewer": "codex"}[s])),
+            "efforts": dot(e, alt(g, {"builder": "claude", "reviewer": "codex"}[s])),
             "agent": alt(g, None), "modelEfforts": byagy(ok, e, h), "clis": offer(s, e, h), "missing": missing(now, h)}
 
 

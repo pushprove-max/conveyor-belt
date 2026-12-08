@@ -20,7 +20,7 @@ judgerun() { # <worktree> <model> <effort> <function> <worktree> <instructions> 
   local jw=$1 jm=$2 je=$3; shift 3
   judgeact "$jw" "$JUDGEGIT"
   ( j=''; trap '[ -z "$j" ] || endall "$j"; exit 143' TERM; "$@" & j=$!; wait "$j" ) 8>&- &
-  watch $! "$jw.judge.events" "$jw.live" "${CALLSTEP:-review}" "$jm" "" "$je"
+  watch $! "$jw.judge.events" "$jw.live" "${CALLSTEP:-review}" "$jm" "" "$je" "${agent:-}" # agent: judgecall()'s, the judge seat's CLI
 }
 # An input a judge's subshell could not write (<worktree>.rv/failed, why): prints judgecall()'s failed line and removes
 # <worktree>.rv. Fails when there is none.

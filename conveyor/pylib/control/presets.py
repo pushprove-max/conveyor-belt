@@ -79,8 +79,6 @@ def seatwhy(e, o):
     if not isinstance(v["model"], str) or not re.search(f"^{MODEL.pattern}$", v["model"]):
         return "not a model name"
     ef = v.get("effort")
-    if ef is not None and v["cli"] == "opencode" and e["key"] == "model":
-        return "an OpenCode builder takes no effort: name the model alone"
     if ef is not None and index(alt(dot(o["efforts"], v["cli"]), []), ef) is None:
         return f"{v['cli']} takes no effort {text(ef, dump)}"
     return None

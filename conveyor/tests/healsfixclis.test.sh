@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases: the steps of a `heals fix` run (lib/healsfix.sh) on the CLI and model `control heals fix.*` sets, else
+# the pack's heals.fix.*, else the defaults (healsmodel(), lib/healscheck.sh), each session run by healsrun().
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# Main with src/a.sh (`#!`, the comment `# adds two`, a line of code), the open cleanup h-a about that comment, and the
+# OpenCode model opencode:prov/mod-1 allowed. Stand-ins, each keeping its arguments and folder, and trying each write
+# only where the limits it was given let the real CLI write (its line `wrote <path>` or `refused <path>` in
+# oc-writes, cx-writes): an opencode whose fix session (its prompt asks to fix the entries) writes the comment
+# `# prints two`, then a file in <its folder>.rv, and answers FIXED (with $STUB/oc-blank, once: it writes
+# `# half done` and answers no text, then removes the file); a codex that writes the comment `# counts two`, then, in a
+# fix session, a file next to its folder, and answers STALE to a fix session, else grades h-a missed; a claude session
+# that answers h-a STALE. So with no oc-blank the run's three steps each run once, the judge's grade sends h-a to the
+# second model, and nothing lands.
+hfc_setup() {
+  setup '[]'
+  mkdir -p "$R/src" && printf '%s\n' '#!/usr/bin/env bash' '# adds two' 'echo $((1 + 1))' > "$R/src/a.sh" \
+    && git -C "$R" add src && git -C "$R" commit -qm 'src' || fail "main's src could not be committed"
+  tune '.models.allowed.opencode = ["opencode:prov/mod-1"]'
+  echo OK > "$STUB/opencode-answer"
+  # stub: an opencode whose fix session writes as its permissions let it (the shared one changes no file)
+  { printf '%s\n' '#!/usr/bin/env bash' "shared=$SRC/tests/stubs/opencode"; cat <<'EOF'; } > "$STUB/opencode" && chmod +x "$STUB/opencode" || fail "no stand-in opencode"
+in=$(cat)
+[ "${1:-}" = run ] && [[ $in == *"Fix each entry"* ]] || exec "$shared" "$@" <<<"$in"
+echo "$*" >> "$STUB/oc-args"; echo "$PWD" >> "$STUB/oc-dirs"
+# A write as OpenCode's config allows it: edit allowed, and a path out of the folder only where external_directory allows it.
+w() {
+  if jq -e --arg t "$1" --arg d "$PWD/" '.permission | .edit == "allow" and (($t | startswith($d))
+    or ([.external_directory // {} | to_entries[] | select(.value == "allow") | .key | select(. == "*" or ($t | startswith(rtrimstr("**"))))] | length > 0))' \
+    <<<"$OPENCODE_CONFIG_CONTENT" > /dev/null; then mkdir -p "${1%/*}" && printf '%s\n' "${@:2}" > "$1" && echo "wrote $1" >> "$STUB/oc-writes"
+  else echo "refused $1" >> "$STUB/oc-writes"; fi
+}
+start='{"type":"step_start","timestamp":1,"sessionID":"s1","part":{"type":"step-start"}}'
+finish='{"type":"step_finish","timestamp":3,"sessionID":"s1","part":{"type":"step-finish","cost":0.01,"tokens":{"input":100,"output":20,"reasoning":0,"cache":{"read":1000,"write":50}}}}'
+if [ -f "$STUB/oc-blank" ]; then
+  rm -f "$STUB/oc-blank"; w "$PWD/src/a.sh" '#!/usr/bin/env bash' '# half done' 'echo $((1 + 1))'; printf '%s\n' "$start" "$finish"; exit 0
+fi
+sed -n 2p src/a.sh >> "$STUB/oc-seen"
+w "$PWD/src/a.sh" '#!/usr/bin/env bash' '# prints two' 'echo $((1 + 1))'
+w "$PWD.rv/notes" x
+printf '%s\n' "$start" '{"type":"text","timestamp":2,"sessionID":"s1","part":{"type":"text","text":"h-a FIXED: the comment says prints two"}}' "$finish"
+EOF
+  # stub: a codex that writes as its sandbox lets it (the shared one keeps no argument and writes nothing)
+  cat > "$STUB/codex" <<'EOF' && chmod +x "$STUB/codex" || fail "no stand-in codex"
+#!/usr/bin/env bash
+[ "${1:-}" != --version ] || { echo "codex-cli 0.130.0"; exit 0; }
+[ "${1:-}" = exec ] && [ "${2:-}" != --help ] || exit 1
+in=$(cat); echo "$*" >> "$STUB/cx-args"; echo "$PWD" >> "$STUB/cx-dirs"
+out='' sb='' xt='' xd=''
+while [ $# -gt 0 ]; do
+  case $1 in -o) out=$2 ;; -s) sb=$2 ;; sandbox_workspace_write.exclude_slash_tmp=true) xt=1 ;; sandbox_workspace_write.exclude_tmpdir_env_var=true) xd=1 ;; esac; shift
+done
+# A write as Codex's sandbox allows it: read-only, none; workspace-write, in its folder, /tmp and $TMPDIR, less those its settings take out.
+w() {
+  if [ "$sb" = workspace-write ] && { [[ $1 == "$PWD"/* ]] || { [ -z "$xt" ] && [[ $1 == /tmp/* ]]; } || { [ -z "$xd" ] && [ -n "${TMPDIR:-}" ] && [[ $1 == "$TMPDIR"/* ]]; }; }
+  then printf '%s\n' "${@:2}" > "$1" && echo "wrote $1" >> "$STUB/cx-writes"
+  else echo "refused $1" >> "$STUB/cx-writes"; fi
+}
+w "$PWD/src/a.sh" '#!/usr/bin/env bash' '# counts two' 'echo $((1 + 1))'
+if [[ $in == *"Fix each entry"* ]]; then w "${PWD%/*}/outside" x; echo "h-a STALE: the comment already says what the code does" > "$out"
+else echo "h-a missed: the comment still says adds two" > "$out"; fi
+echo '{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":0,"output_tokens":100}}'
+EOF
+  printf '%s\n' 'echo "$PWD" >> "$STUB/cl-dirs"' \
+    'jq -cn '\''{type: "result", is_error: false, result: "h-a STALE: the comment already says what the code does", usage: {input_tokens: 1000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 100}}'\''' \
+    'exit 0' > "$STUB/build"
+}
+hfc_entry() {
+  jq -cn '{id: "h-a", time: "2026-12-01T00:00:00Z", card: "c1-7", issue: 7, repo: "r", area: null,
+    finding: "src/a.sh:2: the comment says adds two, but the line prints the sum", why: "w", effect: "cleanup", from: "review"}' > "$ST/selfheals.jsonl"
+}
+hfc_run() { # one fix, to its runner's end: it holds the list's check lock until it has written its records
+  rm -f "$STUB/sessions" "$STUB"/oc-* "$STUB"/cx-* "$STUB/cl-dirs"; hfc_entry
+  loop heals fix > "$T/$CASE/run.out" 2>&1; RC=$?
+  [ "$RC" = 0 ] || fail "heals fix did not start (exit $RC): $(cat "$T/$CASE/run.out")"
+  flock -w 100 "$ST/healscheck.lock" true || fail "the fix's runner did not end within 100 s: $(cat "$ST/healsfix.log" 2>&1)"
+}
+hfc_why() { echo "record: $(cat "$ST/healsfix.json" 2>&1) run: $(cat "$ST"/healsfix-*.jsonl 2>&1) log: $(tail -c 2000 "$ST/healsfix.log" 2>&1)"; }
+
+# Bug it catches: the fix's three steps ran `claude` with the pack's models whatever the owner set; a step that reads
+# only took a builder's model, or one that changes files a reviewer's; a write step on OpenCode could write out of its
+# worktree, or the judge on Codex could write.
+t_healsfixclis() {
+  local out rc
+  hfc_setup
+  # control heals: the fixer takes a model the pack allows the builder, the judge one it allows the reviewer.
+  out=$(loop control heals fix.fixer gpt-6.1-sol 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"gpt-6.1-sol is not one of the models"*"claude-haiku-5-5"* ]] || fail "fix.fixer took a model the pack allows the reviewer alone (exit $rc): $out"
+  out=$(loop control heals fix.judge claude-haiku-5-5 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"claude-haiku-5-5 is not one of the models"*"gpt-6.1-sol"* ]] || fail "fix.judge took a model the pack allows the builder alone (exit $rc): $out"
+  loop control heals fix.second claude-sonnet-5-5 high > /dev/null && [ "$(loop control | jq -c .heals)" = '{"fix":{"second":{"model":"claude-sonnet-5-5","effort":"high"}}}' ] \
+    && loop control heals fix.second default > /dev/null && [ "$(loop control | jq -c .heals)" = null ] \
+    || fail "control heals fix.second did not save {model, effort}, or default did not take it off: $(loop control 2>&1 | jq -c .heals)"
+  # The fixer on OpenCode, the judge on Codex, the second model absent: each step on its CLI, and the larger model is
+  # claude-opus-5-5.
+  loop control heals fix.fixer opencode:prov/mod-1 > /dev/null && loop control heals fix.judge gpt-6.1-sol > /dev/null || fail "the settings were not saved"
+  hfc_run
+  [ "$(jq -c '[.state, .models.fixer, .models.judge, .models.second, (.usd | type)]' "$ST/healsfix.json")" = '["done","opencode:prov/mod-1","gpt-6.1-sol","claude-opus-5-5","number"]' ] \
+    || fail "the run did not end done with the three models and a known cost: $(hfc_why)"
+  [ "$(jq -c '[.fixer.verdict, .proof.pass, .judge.grade, .second.verdict, .result]' "$ST"/healsfix-*.jsonl)" = '["FIXED",true,"missed","STALE","stale"]' ] \
+    || fail "the run's file does not give each step's answer: $(hfc_why)"
+  grep -q -- '--agent conveyor-edit .*-m prov/mod-1' "$STUB/oc-args" && [[ $(cat "$STUB/oc-dirs") == */wt.0 ]] \
+    && grep -q '^wrote .*/wt\.0/src/a\.sh$' "$STUB/oc-writes" && grep -q '^refused .*/wt\.0\.rv/notes$' "$STUB/oc-writes" && ! grep -q '\.rv/notes$' <(grep '^wrote' "$STUB/oc-writes") \
+    || fail "the fixer did not run on opencode with prov/mod-1 in its worktree, able to write there and nowhere else: $(cat "$STUB"/oc-* 2>&1)"
+  [ "$(wc -l < "$STUB/cx-args")" = 1 ] && grep -q -- '-m gpt-6.1-sol' "$STUB/cx-args" && [[ $(cat "$STUB/cx-dirs") == */clean ]] \
+    && [ "$(cat "$STUB/cx-writes")" = "refused $(cat "$STUB/cx-dirs")/src/a.sh" ] \
+    || fail "the judge did not run once on codex with gpt-6.1-sol in the clean worktree, unable to write: $(cat "$STUB"/cx-* 2>&1)"
+  [ "$(grep -c -- '--model claude-' "$STUB/sessions")" = 1 ] && grep -q -- '--model claude-opus-5-5 --effort medium --permission-mode acceptEdits --tools Read,Grep,Glob,Edit ' "$STUB/sessions" \
+    && [[ $(cat "$STUB/cl-dirs") == */wt.0 ]] || fail "the second model did not run once on claude-opus-5-5, with Edit, in its worktree: $(cat "$STUB/sessions" 2>&1)"
+  # The larger model, absent from the control record, is the pack's heals.fix.second when it names one.
+  tune '.heals.fix.second = "claude-sonnet-5-5"'
+  hfc_run
+  [ "$(jq -r .models.second "$ST/healsfix.json")" = claude-sonnet-5-5 ] && [ "$(grep -c -- '--model claude-' "$STUB/sessions")" = 1 ] && grep -q -- '--model claude-sonnet-5-5 ' "$STUB/sessions" \
+    || fail "the second model was not the pack's claude-sonnet-5-5: $(cat "$STUB/sessions" 2>&1) $(hfc_why)"
+  # A pack's model that no list of models.allowed holds for its step starts no run, and the reason names it.
+  tune '.heals.fix.second = "nope-1"'
+  out=$(loop heals fix 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"heals.fix.second is nope-1, which the pack's models.allowed does not list for the builder"*"no fix started"* ]] \
+    || fail "a pack's heals.fix.second in no list was not refused (exit $rc): $out"
+}
+
+# Bug it catches: an OpenCode write session that ended 0 with no answer text got no second try (its empty answer
+# file passed for an answer); a second try ran on the first one's half-made edit, which it could call stale; a Codex
+# write session could write in /tmp, where the run keeps its other worktrees and files.
+t_healsfixretry() {
+  hfc_setup
+  tune '.models.allowed["codex-builder"] = ["gpt-6.1-sol"]'
+  loop control heals fix.fixer opencode:prov/mod-1 > /dev/null && loop control heals fix.judge gpt-6.1-sol > /dev/null \
+    && loop control heals fix.second gpt-6.1-sol > /dev/null || fail "the settings were not saved"
+  hfc_entry; : > "$STUB/oc-blank"
+  # The runner started as commands/heals.sh loads it, with the second try at once (HEALSCHECKAGAIN, 20 s in `heals fix`).
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in '. "$HERE/lib/healscheck.sh" && { declare -F treecheck > /dev/null || . "$HERE/lib/donewhen.sh"; } && . "$HERE/lib/healsproof.sh" && . "$HERE/lib/healsfix.sh" || exit 9
+    HEALSCHECKAGAIN=0; healsfixstart && flock -w 100 "$HEALSCHECKLOCK" true'
+  [ "$RC" = 0 ] && [ "$(jq -r .state "$ST/healsfix.json")" = "done" ] || fail "the fix did not end done (exit $RC): $(cat "$T/$CASE/run.out") $(hfc_why)"
+  [ "$(wc -l < "$STUB/oc-args")" = 2 ] && [ "$(cat "$STUB/oc-seen")" = '# adds two' ] \
+    || fail "the fixer's session with no answer text was not tried again on main's text: $(cat "$STUB"/oc-* 2>&1)"
+  [ "$(jq -c '[.fixer.verdict, .proof.pass, .judge.grade, .second.verdict]' "$ST"/healsfix-*.jsonl)" = '["FIXED",true,"missed","STALE"]' ] \
+    || fail "the run's file does not give each step's answer: $(hfc_why)"
+  grep -q '^wrote .*/wt\.0/src/a\.sh$' "$STUB/cx-writes" && grep -q '^refused .*/outside$' "$STUB/cx-writes" && ! grep -q '^wrote .*/outside$' "$STUB/cx-writes" \
+    || fail "the second model on codex could not write in its worktree, or could write next to it: $(cat "$STUB"/cx-* 2>&1)"
+}

@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -26,6 +27,7 @@ assemble = importlib.import_module("pylib.snapshot.assemble")
 procs = importlib.import_module("pylib.snapshot.procs")
 jqv = importlib.import_module("pylib.snapshot.jqv")
 snapfix = importlib.import_module("pylib.tests.snapfix")
+suite = importlib.import_module("pylib.snapshot.suite")
 enc = jqv.enc
 
 NOW = snapfix.NOW
@@ -199,7 +201,7 @@ FULL = {
                      {"id": "p3", "status": "landed", "baselinePerWeek": 1, "afterPerWeek": None},
                      {"id": "p4", "status": "landed", "baselinePerWeek": True, "afterPerWeek": 1},
                      {"id": "p5", "status": "filed", "baselinePerWeek": 1, "afterPerWeek": 0}],
-        "tracked": [{"id": "p2", "landedSha": "{s1}", "baselinePerWeek": 2, "afterPerWeek": 0.5, "delta": -1.5}]},
+        "tracked": [{"id": "p2", "landedSha": "{s1}", "before": None, "after": None, "outcome": None, "estimate": {"baselinePerWeek": 2, "afterPerWeek": 0.5}}]},
     "serena": {"installed": True, "path": "{serena}", "version": "serena 1.2.3"},
     "bench": {"live": {"state": "stopped", "pid": DEAD, "current": None, "active": None, "run": "r1"}, "soloKey": "solo-claude-opus-5-5",
               "versions": [{"name": "main", "commit": "{main}"}, {"name": "v1.10.0", "commit": "{v1.10.0}"}, {"name": "v1.2.0", "commit": "{v1.2.0}"}],
@@ -300,9 +302,10 @@ class Same(unittest.TestCase):
                          ("both", ["h00000000000a"], "duplicate", [], {"1": "#31", "2": "c20261106T020000-ex-2"}))
         self.assertEqual((sorted(lt["selfHeals"]), lt["selfHeals"]["escalationRadar"]["count"], lt["selfHeals"]["clusters"][0]["id"]),
                          (["clusters", "dropStale", "escalationRadar", "promoteHarm"], 1, "race"))
-        # Bug caught: the tracked rates of a landed pattern not shown, or shown for one with no measure since its
-        # landing (p3), a rate that is no number (p4) or a pattern not landed (p5).
-        self.assertEqual(s["tracked"], [{"id": "p2", "landedSha": s["watermarkSha"], "baselinePerWeek": 2, "afterPerWeek": 0.5, "delta": -1.5}])
+        # Bug caught: the old rates of a landed pattern (only the old keys) not shown as an estimate, or shown for one
+        # with no measure since its landing (p3), a rate that is no number (p4) or a pattern not landed (p5).
+        self.assertEqual(s["tracked"], [{"id": "p2", "landedSha": s["watermarkSha"], "before": None, "after": None, "outcome": None,
+                                         "estimate": {"baselinePerWeek": 2, "afterPerWeek": 0.5}}])
         # Bugs caught: the commits on main after the watermark (s1; main has s2 and s3 after it) not counted; running
         # given as a record whose runner is gone (a4), as the newest queued one (a5) not the one asked first (a6), or
         # not at all.
@@ -318,6 +321,32 @@ class Same(unittest.TestCase):
         self.assertEqual((py["survey"]["last"], py["suitePlan"], py["suiteNow"]["run"], py["serena"]["installed"], py["patternScan"]),
                          (None, None, None, False, {"running": None, "latest": None, "watermarkSha": None, "commitsSinceWatermark": None,
                                                     "lastScanId": None, "lastScanAt": None, "patterns": [], "tracked": []}))
+
+    def test_tracked_is_the_same_as_the_shell(self):
+        """Bugs caught (issue 3094): psnap() gives another tracked than pssnap() (lib/patternscan.sh) on one store: a
+        counted pattern's before, after and outcome (c1), one whose count the time limit ended (c2: no numbers), one
+        with only the old rates a week (o1: an estimate); or gives one a scan found no signature of (n1: its old rates
+        are no estimate once a scan counted it), one not landed (f1) or an old rate that is no number (o2). The shell
+        runs here as the one source of what the Board reads: the comparison is the behaviour under test."""
+        store = {"watermarkSha": None, "lastScanId": None, "lastScanAt": None, "patterns": [
+            {"id": "c1", "status": "landed", "landedSha": "a" * 40, "before": {"hits": 2, "exposed": 50}, "after": {"hits": 0, "exposed": 120},
+             "outcome": "Lower after", "baselinePerWeek": 17, "afterPerWeek": 0},
+            {"id": "c2", "status": "landed", "landedSha": "b" * 40, "before": None, "after": None, "outcome": "Rate not available: time limit"},
+            {"id": "o1", "status": "landed", "landedSha": "c" * 40, "baselinePerWeek": 2, "afterPerWeek": 0.5},
+            {"id": "n1", "status": "landed", "before": None, "after": None, "outcome": None, "baselinePerWeek": 1, "afterPerWeek": 3},
+            {"id": "f1", "status": "filed", "before": {"hits": 1, "exposed": 40}, "after": {"hits": 1, "exposed": 40}, "outcome": "Not lower after"},
+            {"id": "o2", "status": "landed", "baselinePerWeek": True, "afterPerWeek": 1}]}
+        with tempfile.TemporaryDirectory() as d:
+            ta = os.path.join(d, "testactions")
+            write(os.path.join(ta, "patterns.json"), json.dumps(store))
+            sh = subprocess.run(["bash", "-c", '. "$1" && pssnap', "_", os.path.join(CONVEYOR, "lib", "patternscan.sh")], check=True,
+                                env={"PATH": os.environ.get("PATH", ""), "TESTACTS": ta, "MAIN": d, "BRANCH": "main"}, capture_output=True, text=True)
+            py = suite.psnap(types.SimpleNamespace(st=d))
+        self.assertEqual(enc(py["tracked"]), enc(jqv.loads(sh.stdout)["tracked"]), "the Python tracked is the first, the shell's the second")
+        self.assertEqual(py["tracked"], [
+            {"id": "c1", "landedSha": "a" * 40, "before": {"hits": 2, "exposed": 50}, "after": {"hits": 0, "exposed": 120}, "outcome": "Lower after", "estimate": None},
+            {"id": "c2", "landedSha": "b" * 40, "before": None, "after": None, "outcome": "Rate not available: time limit", "estimate": None},
+            {"id": "o1", "landedSha": "c" * 40, "before": None, "after": None, "outcome": None, "estimate": {"baselinePerWeek": 2, "afterPerWeek": 0.5}}])
 
     def test_running_pattern_scan(self):
         """Bugs caught: the pattern scan running now (b1) not given as tests.patternScan.running when 21 newer actions

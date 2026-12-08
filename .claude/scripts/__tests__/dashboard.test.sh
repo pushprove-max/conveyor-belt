@@ -299,7 +299,7 @@ q '.panels.board.data.limit == {pct: 3, from: "loop"} and .panels.board.data.oth
 # --- the live feed: a fresh stream.json is Conveyor's part, and no host is asked; --publish builds data.js
 # again from it and the parts the last cycle kept, with no slow read at all ---
 feed() { # <live true|false> <belt card> -- stream.json as dashboard_stream.py writes it
-  jq -cn --argjson s "$(snap "{\"selfheals\":{\"entries\":[],\"fixable\":{\"ids\":[\"h0123456789ab\"],\"estimate\":0.25}},\"belt\":[{\"card\":\"$2\",\"issue\":5,\"title\":\"T5\",\"step\":\"build\",\"stepAt\":\"$NOWISO\",\"landed\":false,\"tokens\":{\"claude\":0,\"codex\":0},\"usd\":null,\"reading\":false,\"atEnd\":true,\"reviews\":[],\"track\":null}]}")" \
+  jq -cn --argjson s "$(snap "{\"selfheals\":{\"entries\":[],\"fixable\":{\"ids\":[\"h0123456789ab\"],\"estimate\":0.25},\"stepModels\":{\"fix.fixer\":\"m1\"}},\"modelSettings\":{\"builder\":{\"choices\":[\"m1\"]},\"judge\":{}},\"belt\":[{\"card\":\"$2\",\"issue\":5,\"title\":\"T5\",\"step\":\"build\",\"stepAt\":\"$NOWISO\",\"landed\":false,\"tokens\":{\"claude\":0,\"codex\":0},\"usd\":null,\"reading\":false,\"atEnd\":true,\"reviews\":[],\"track\":null}]}")" \
     --argjson live "$1" --arg at "$NOWISO" '{host: "devbox", reachable: true, error: null,
       records: [{repo: "sample", snap: $s, steered: true, repoUrl: "https://github.com/o/r", lastPushAt: null}],
       stream: {live: $live, heardAt: $at, since: (if $live then null else $at end), error: (if $live then null else "devbox: no line in 30 s" end)}}' > "$OUT/stream.json"
@@ -326,6 +326,13 @@ rm "$BIN/jq" "$BIN/sleep"
 # Bug caught (fix ca8583b91e, review follow-ups of #2973): the publisher left out the snapshot's selfheals.fixable, so
 # the live Board's Fix comments button of the self-heals list was always off, with no price.
 q '.panels.declined.data.heals | map(.fixable) == [{ids: ["h0123456789ab"], estimate: 0.25}]' "--publish keeps the self-heals ids and the price a start of heals fix takes"
+# Bug caught (#3087): the publisher left out selfheals.stepModels, so Fix comments named no fixer and the Rules tab's
+# Self-heals rows named no default model.
+q '(.panels.declined.data.heals | map(.stepModels)) == [{"fix.fixer": "m1"}] and .panels.rules.data.healsModels == {"fix.fixer": "m1"}' \
+  "--publish keeps the default model of each Self-heals step, on the Self-heals tab and the Rules tab"
+# Bug caught (#3087): the Self-heals tab had no models a step may take, so it named a saved fixer the pack no longer
+# allows, which the engine passes over.
+q '(.panels.declined.data.heals | map(.seats)) == [{"builder": {"choices": ["m1"]}, "reviewer": null}]' "--publish gives the Self-heals tab the builder's and reviewer's models"
 q '(.panels.belt.data.cards | map(.card)) == ["c-later"] and (.panels.health.data.stream | .live == false and .error == "devbox: no line in 30 s")' \
   "--publish puts the feed's newest part on the page, stale marker and all"
 q '.panels.needs.data.decisions == [] and .panels.health.data.limitError != null' "--publish keeps the slower parts the cycle read"

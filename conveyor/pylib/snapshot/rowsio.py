@@ -203,6 +203,9 @@ def livepart(v):
         lv["effort"] = v["effort"]
     if isinstance(g(v, "stalled"), str):
         lv["stalled"] = v["stalled"]
+    # The CLI the step's seat runs it on (watch(), lib/session.sh): the running step's model pill (track.py lmodelnow()).
+    if isinstance(g(v, "seatCli"), str) and v["seatCli"] != "":
+        lv["seatCli"] = v["seatCli"]
     if isinstance(g(v, "stats", "byModel"), dict):
         lv["stats"] = {"byModel": v["stats"]["byModel"]}
     return lv

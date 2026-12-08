@@ -309,7 +309,7 @@
     const h = ctx.h, t = c.track && typeof c.track === 'object' ? c.track : null, ol = h('ol', 'track6');
     const was = S.el.querySelector('.insp-body > details.track-detail');
     const shownTrack = ctx.track(ol, t, c.testSkip);
-    const det = ctx.trackDetail(t, c.card, was, c.earlier, ctx.text.repoOf(c), c.repo, undefined, c.testSkip);
+    const det = ctx.trackDetail(t, c.card, was, c.earlier, ctx.text.repoOf(c), c.repo, undefined, c.testSkip, { usd: c.usd, done: c.done && c.done.usd });
     det.open = true;
     const out = shownTrack ? [ol, det] : [det];
     if (!t) out.unshift(h('p', 'board-from', 'No step of this card is on record yet.'));

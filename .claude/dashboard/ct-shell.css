@@ -28,6 +28,10 @@
   --lk-issue: #2a4fcf; --lk-issue-bg: #e5ebfd; --lk-followup: #5b3cc4; --lk-followup-bg: #ece6fd; --lk-test: #0b5f6b; --lk-test-bg: #ddf3f6;
   --lk-red: #a8201a; --lk-red-bg: #fde6e4; --lk-release: #804400; --lk-release-bg: #fcefd6; --lk-hand: #3d4555; --lk-hand-bg: #e8ebf0;
   --lk-heal: #0e6537; --lk-heal-bg: #e0f3e8;
+  /* A step's model pill by the CLI that ran it, its line the CLI's own colour (Claude Code, Codex's magenta, Gemini's
+     first theme colour), and the medium effort pill (.tl-meta). */
+  --cli-claude: #8a3416; --cli-claude-bg: #fbeae3; --cli-claude-line: #d77757; --cli-codex: #7d1f7d; --cli-codex-bg: #f9e7f9;
+  --cli-codex-line: #d670d6; --cli-gemini: #1b4f88; --cli-gemini-bg: #e4effc; --cli-gemini-line: #4796e4; --eff-med: #075985; --eff-med-bg: #e0f2fe;
   /* The charts' series, in this order, never cycled; each mark has a legend or a label beside it. */
   --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; --series-4: #eda100; --series-5: #e87ba4; --series-6: #7a5cd6; --series-7: #5d6b82;
   /* Belt 3D's floor is in the Board's dark colours in both themes. */
@@ -54,6 +58,8 @@
     --lk-issue: #93abff; --lk-issue-bg: #1a2547; --lk-followup: #d2c2ff; --lk-followup-bg: #2a2147; --lk-test: #7fd4e0; --lk-test-bg: #10303a;
     --lk-red: #ff9d95; --lk-red-bg: #3a1614; --lk-release: #f3c46c; --lk-release-bg: #33270d; --lk-hand: #c3cad8; --lk-hand-bg: #232a38;
     --lk-heal: #74dfa3; --lk-heal-bg: #12301f;
+    --cli-claude: #e8906f; --cli-claude-bg: #3a2016; --cli-codex: #e28ae2; --cli-codex-bg: #33173a; --cli-gemini: #7db6ee; --cli-gemini-bg: #14263d;
+    --eff-med: #7dd3fc; --eff-med-bg: #0f2a38;
   }
 }
 :root[data-theme="dark"] {
@@ -69,6 +75,8 @@
   --lk-issue: #93abff; --lk-issue-bg: #1a2547; --lk-followup: #d2c2ff; --lk-followup-bg: #2a2147; --lk-test: #7fd4e0; --lk-test-bg: #10303a;
   --lk-red: #ff9d95; --lk-red-bg: #3a1614; --lk-release: #f3c46c; --lk-release-bg: #33270d; --lk-hand: #c3cad8; --lk-hand-bg: #232a38;
   --lk-heal: #74dfa3; --lk-heal-bg: #12301f;
+  --cli-claude: #e8906f; --cli-claude-bg: #3a2016; --cli-codex: #e28ae2; --cli-codex-bg: #33173a; --cli-gemini: #7db6ee; --cli-gemini-bg: #14263d;
+  --eff-med: #7dd3fc; --eff-med-bg: #0f2a38;
 }
 :root[data-theme="dark"] { color-scheme: dark; }
 :root[data-theme="light"] { color-scheme: light; }
@@ -217,10 +225,10 @@ button, input { font: inherit; color: inherit; }
 
 .chip { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 2px var(--sp-2); border-radius: 999px; font-size: var(--fs-xs); font-weight: 650; white-space: nowrap; }
 .chip-ok { background: var(--ok-bg); color: var(--ok); }
-.chip-warn { background: var(--warn-bg); color: var(--warn); }
-.chip-bad { background: var(--bad-bg); color: var(--bad); }
+.chip-warn, .chip.eff-high { background: var(--warn-bg); color: var(--warn); }
+.chip-bad, .chip.eff-max { background: var(--bad-bg); color: var(--bad); }
 .chip-info { background: var(--info-bg); color: var(--info); }
-.chip-quiet { background: var(--quiet-bg); color: var(--quiet); }
+.chip-quiet, .chip.eff-low { background: var(--quiet-bg); color: var(--quiet); }
 
 /* ---- Customize (its box is the Preferences popover, .ct-pop.ct-prefs below) ---- */
 .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-2); }
@@ -307,7 +315,8 @@ button, input { font: inherit; color: inherit; }
 
 /* ---- words a phone can open (app.js, tip): a tap on an item with hover words opens them under it ---- */
 [data-tip] { cursor: help; }
-.tip-pop { position: absolute; z-index: 30; max-width: min(320px, calc(100vw - 16px)); padding: var(--sp-2) var(--sp-3);
+/* Above the overlays (#overlay-bg, 70: a tip tapped in the Card Inspector) and below the toasts (90). */
+.tip-pop { position: absolute; z-index: 80; max-width: min(320px, calc(100vw - 16px)); padding: var(--sp-2) var(--sp-3);
   background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow);
   font-size: var(--fs-sm); font-weight: 400; white-space: normal; overflow-wrap: anywhere; }
 /* What a control does, printed under it at each width (issue 1883: no hover text shows on a phone, and the words help
@@ -572,25 +581,37 @@ button, input { font: inherit; color: inherit; }
 .insp-live > button.live-action { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: start; }
 .track-detail { margin-top: var(--sp-2); font-size: var(--fs-sm); }
 .track-detail > summary { cursor: pointer; color: var(--muted); }
-/* Every step as a timeline: a row a step, a 1px line between rows. Four columns: its name, a chip of its state, its
-   8px bar on the card's one time axis (left and width set from its time), and its time at the right, never on the bar.
-   The chip and time columns have a fixed width, so the lane is as wide in each row and the axis is one. On a phone the
-   name, chip and time are one line and the bar is under them. Done green, in progress the accent (it pulses now and
+/* Every step as a timeline: a row a step, a 1px line between rows. Five columns: its name, a chip of its state, its
+   pills (tl-meta), its 8px bar on the card's one time axis (left and width set from its time), and its time at the
+   right, never on the bar. The chip, pills and time columns have a fixed width, so the lane is as wide in each row and
+   the axis is one. On a phone the name, chip and time are one line, the pills a line under them and the bar under
+   those. Done green, in progress the accent (it pulses now and
    then, belt.js), failed red; a step with no time has no time and no bar. Its state, clock times and a failure's
    reason show on hover or focus. */
 /* The total line is written again each second while a step runs: one line high, cut to the card's width (contain:
    inline-size: its width never grows the card), its full text on hover and tap (app.js, said()). */
 .track-detail .tl-total { margin: var(--sp-1) 0 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; contain: inline-size; }
 .track-detail .timeline { margin: var(--sp-1) 0 0; padding: 0; display: grid; gap: 2px; list-style: none; font-variant-numeric: tabular-nums; }
-.tl-item { position: relative; display: grid; grid-template-columns: minmax(10ch, 16ch) 11ch minmax(0, 1fr) 9ch; grid-template-areas: "name state lane time";
+.tl-item { position: relative; display: grid; grid-template-columns: minmax(10ch, 16ch) 11ch 27ch minmax(0, 1fr) 9ch; grid-template-areas: "name state meta lane time";
   align-items: center; gap: 2px var(--sp-2); padding: 2px var(--sp-1); border-radius: var(--radius-sm); }
 .tl-item + .tl-item { border-top: 1px solid var(--border); }
 .tl-item > .tl-label { grid-area: name; }
 .tl-item > .tl-state { grid-area: state; justify-self: start; }
 .tl-item > .tl-lane { grid-area: lane; }
 .tl-item > .tl-dur { grid-area: time; justify-self: end; }
+/* A model step's pills: model by its CLI, effort by its level (eff-low, eff-high and eff-max share the chip-quiet,
+   chip-warn and chip-bad rules), cost (app-steps.js metaPills). The part is 27ch on every row, an empty one too, never
+   wider, so the lanes stay aligned: the pills wrap in it and a model id too long for it is cut, whole in its tip. */
+.tl-item > .tl-meta { grid-area: meta; display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-1); min-width: 0; }
+.tl-meta > .chip { max-width: 100%; }
+.tl-meta code { font: inherit; font-family: var(--mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chip.cli-claude { background: var(--cli-claude-bg); color: var(--cli-claude); border: 1px solid var(--cli-claude-line); }
+.chip.cli-codex { background: var(--cli-codex-bg); color: var(--cli-codex); border: 1px solid var(--cli-codex-line); }
+.chip.cli-gemini { background: var(--cli-gemini-bg); color: var(--cli-gemini); border: 1px solid var(--cli-gemini-line); }
+.chip.eff-medium { background: var(--eff-med-bg); color: var(--eff-med); }
+.chip.tl-cost { background: none; color: var(--text); border: 1px solid var(--border); }
 @media (max-width: 700px) {
-  .tl-item { grid-template-columns: minmax(0, 1fr) max-content 9ch; grid-template-areas: "name state time" "lane lane lane"; }
+  .tl-item { grid-template-columns: minmax(0, 1fr) max-content 9ch; grid-template-areas: "name state time" "meta meta meta" "lane lane lane"; }
 }
 .tl-item:hover, .tl-item:focus-visible { background: var(--surface-2); }
 .tl-item:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
@@ -1024,6 +1045,39 @@ strong.text-pill { font-weight: 700; }
 /* The diff scan's warnings above the version and Release (parts/release-scan.js): a reason block with the warn rule. */
 .why-block.release-scan { --why: var(--warn); margin: var(--sp-2) 0; }
 .release-scan-items { margin: var(--sp-1) 0 0 var(--sp-4); padding: 0; overflow-wrap: anywhere; }
+/* The Diff Scan's table (parts/release-scan.js): the Id a quiet chip that never breaks inside its word; Dismiss's reason
+   field beside its button; under the table, "N dismissed ›" with each dismissed warning's reason and Keep. The Id's
+   rule outranks .row .chip, which lets a chip in a row wrap anywhere. */
+.row .chip.release-scan-id { white-space: nowrap; overflow-wrap: normal; }
+.release-scan-acts { white-space: nowrap; }
+.release-scan-acts .release-scan-why { width: 24ch; max-width: 100%; margin-right: var(--sp-1); }
+.release-scan-dismissed { margin-top: var(--sp-2); }
+.release-scan-dismissed > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-sm); }
+.release-scan-gone-list { margin: var(--sp-1) 0 0; padding: 0; list-style: none; }
+.release-scan-gone { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); padding: var(--sp-1) 0; border-top: 1px solid var(--surface-2); }
+.release-scan-reason { flex: 1 1 20ch; overflow-wrap: anywhere; }
+/* Above the table, what the warnings mean and the legend of the kinds it holds; each row's check box (sh-pick) or the
+   chip of the card that holds the warning, and the selection bar (sh-bar) above the table. */
+.release-scan-legend { margin: 0 0 var(--sp-2); padding: 0; list-style: none; font-size: var(--fs-sm); }
+.release-scan-legend > li { margin-top: var(--sp-1); }
+.release-scan-pick .sh-pick { margin: 0; }
+.row .chip.release-scan-filed { white-space: nowrap; overflow-wrap: normal; }
+/* At phone width each warning is a stacked row: check box, kind, Id and severity on line one, then file:line, then the summary,
+   then Dismiss (its reason field the row's width); each control 44 px high or more. */
+@media (max-width: 700px) {
+  /* The head keeps its check box alone, the one that checks or clears all the rows. */
+  .release-scan-table thead { display: block; }
+  .release-scan-table thead tr { display: flex; }
+  .release-scan-table thead th { display: none; }
+  .release-scan-table thead th.release-scan-pick { display: block; border: 0; padding: 0; }
+  .release-scan-table tr.release-scan-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); padding: var(--sp-2) 0; border-top: 1px solid var(--surface-2); }
+  .release-scan-table tr.release-scan-row > td { display: block; border: 0; padding: 0; }
+  .release-scan-row > .release-scan-at, .release-scan-row > .release-scan-sum, .release-scan-row > .release-scan-acts { flex-basis: 100%; overflow-wrap: anywhere; }
+  .release-scan-row > .release-scan-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); white-space: normal; }
+  .release-scan-acts .release-scan-why { flex: 1 1 100%; width: auto; margin: 0; min-height: 44px; font-size: 16px; }
+  .release-scan-btn, .release-scan-dismissed > summary { min-height: 44px; }
+  .release-scan-dismissed > summary { display: flex; align-items: center; }
+}
 /* The release notes under step 1 (#release-notes, parts/release-notes.js): the notes as text at a reading width, Edit,
    and in their place the text box, as wide as the step, with Save and Cancel; the style check's findings under it.
    A desktop gives the box the most lines, a tablet fewer; a phone fewer again, in a font no phone zooms in on, with
@@ -1383,6 +1437,10 @@ strong.text-pill { font-weight: 700; }
 .rules-price-rest > summary { cursor: pointer; font-weight: 700; font-size: var(--fs-sm); min-height: 32px; display: flex; align-items: center; }
 .rules-price-rest[open] { display: grid; gap: var(--sp-2); }
 .rules-price-search { flex: 1 1 20ch; max-width: 40ch; }
+/* A seat's model as a find field (parts/rules-modelfind.js): the field, then the models that hold its text, in one column. */
+.rules-model-find { display: grid; gap: var(--sp-1); flex: 1 1 28ch; max-width: 48ch; min-width: 0; }
+.rules-model-find > .rules-price-search { max-width: none; }
+.rules-model-find > .board-from { margin: 0; }
 .rules-price-fastline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); color: var(--muted); font-size: var(--fs-xs); }
 .rules-price-acts { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
 .rules-price-acts:empty { display: none; }
@@ -1392,6 +1450,7 @@ strong.text-pill { font-weight: 700; }
   .rules-usd-other { flex-basis: 100%; } /* on a phone, the dollar limit's Other field and Set wrap under its choices */
   .rules-price-linebtn, .rules-price-rest > summary, .rules-prices .btn, .rules-prices .field, .rules-prices select { min-height: 44px; }
   .rules-price-search { max-width: none; flex-basis: 100%; }
+  .rules-model-find { max-width: none; flex-basis: 100%; width: 100%; } /* the find field and its list take the row's full width */
   .rules-price-seats { grid-template-columns: 1fr; }
 }
 .rules-price-editform { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-2) 0; }
@@ -2337,8 +2396,11 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .sh-hint { font-size: var(--fs-xs); color: var(--muted); }
 .sh-docs-area { margin-bottom: var(--sp-3); }
-.sh-docs-head { display: flex; align-items: baseline; gap: var(--sp-2); margin-bottom: var(--sp-1); }
+/* An area head wraps on a phone: its check box, name, count and File docs sweep card. */
+.sh-docs-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-1); }
 .sh-doc { cursor: default; }
+/* A Docs row's and an area head's check box: the tap area of Select all shown (.sh-pick), with no space under it. */
+.sh-doc-pick { display: inline-flex; align-items: center; margin-bottom: 0; }
 .sh-area-batch { align-self: flex-start; }
 .sh-docs-sweep { margin-left: auto; }
 /* The batch sheet: the entries beside the card, as the list beside the detail panel (one column at phone width). */

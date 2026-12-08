@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """commitaudit.py [--repo <checkout>] (--since <sha|tag|Nd|all> [--head <sha>] | --diff <base>..<head> | --diff <sha>)
 [--area <path>] [--diffs none|hotspots|all] [--patterns <file>] [--shas <file>] [--dismissed <id>[,<id>...]]
-[--landed <file>] [--state <dir> [--source commits|selfheals|both]] --out <file>: the bug classes of a
+[--landed <file> [--tests <regex>]] [--state <dir> [--source commits|selfheals|both]] --out <file>: the bug classes of a
 project's git history, as one compact JSON object of at most MAXBYTES bytes, written to <file> through a temporary
 file beside it. It runs git only to read: it changes no repository and writes no file but <file> (and the --shas
 file). It uses Python's standard library only. It reads:
@@ -19,7 +19,8 @@ file). It uses Python's standard library only. It reads:
       first, whose line counts this pass replaces); none, no lines, so no diffSignatures, and the line counts of
       --numstat alone, which counts none in a file git takes as binary;
   the patterns: PATTERNS, and those of --patterns <file> (a JSON list of objects of the same keys, pattern()); only a
-      pattern's own files and exclude drop a hit, and raw-fsync's guarded fallback in flushed() (Matches);
+      pattern's own files and exclude drop a hit, raw-fsync's guarded fallback in flushed(), raw-realpath's line of a
+      here-document or quoted block, and what VIEWS leave of a line for raw-realpath and test-sleep (Matches; test-sleep's read with the lines before it);
   the defenses: the core card rules (CONVEYOR_CARD_RULES, else ../rules/card-core.md, as lib/paths.sh RULES), the
       byte limit tests/cardrules.test.sh holds them to, the pack's card rules (<repo>/.conveyor/card-rules.md), its area
       rules (areas) and its lint commands (lint.commands) in <repo>/.conveyor/project.json.
@@ -28,10 +29,12 @@ unpackedFindings, severityCounts {P0..P3}, fixOnFixRate (the bug commits of dept
 depthCounts {<depth>: <bug commits>}, cascades, diffSignatures, patternHits, defenses, hotspots, dismissed, landed}:
   dismissed: the pattern ids of --dismissed (the owner's accepted limits, lib/patternscan.sh), sorted, which a scan
       does not propose again;
-  landed [{id, landedSha, commits, weeks, afterPerWeek, baselineHealsPerWeek, afterHealsPerWeek}]: for each entry of
-      --landed <file> (a JSON list of {id, landedSha, signature, area, and healIds if any}, landedlist()) whose
-      landedSha the head holds, the commits after it up to the head that its signature matches, and their rate a
-      week; each null for a signature of no pattern; and, with --state, the self-heals a week on the files of its
+  landed [{id, landedSha, before, after, outcome, baselineHealsPerWeek, afterHealsPerWeek}]: for each entry of
+      --landed <file> (a JSON list of {id, landedSha, signature, area, and healIds, match and matchGlob if any}, landedlist() of pylib/landrate.py) whose
+      landedSha the head holds, the {hits, exposed} commits of its signature, else of its match (whose test files
+      are those --tests finds), in its area, as many commits before landedSha as after it (sides(), in a child process
+      ended after COUNTSEC seconds), and their state (pylib/landrate.py);
+      each null for neither a signature of a pattern nor a match; and, with --state, the self-heals a week on the files of its
       healIds before and after landedSha (null with none, healrates() of pylib/healaudit.py) (landed());
   cascades [{file, findings, p0, p1, days (first to last finding), diffChurn (the lines its bug commits changed in
       it), stillRate (the share of its findings that say the bug is still there), sampleShas}]: each file with
@@ -66,6 +69,8 @@ import tempfile
 # The engine's Python library (../pylib), as `python3 -I -S` puts no PYTHONPATH on the path: its atomic writer.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from pylib.healaudit import healrates, healtimes, selfheals
+from pylib.landrate import COUNTSEC, TIMELIMIT, landedlist, limited, outcome
+from pylib.shellline import shellcode, shelllines, sleepcode, sleeplines
 from pylib.snapshot.facts import writeatomic
 
 MAXCOMMITS = 20000
@@ -80,35 +85,66 @@ DEEPCOMMITS = 3
 RECENTDAYS = 30
 DAY = 86400
 WEEKDAYS = 7
-LANDEDKEYS = ('id', 'landedSha', 'signature', 'area')
-HEALID = re.compile(r'[hd][0-9a-f]{12}')
 HEADER, FIELD = '\x1e', '\x1f'
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENV = {**os.environ, 'GIT_OPTIONAL_LOCKS': '0', 'LC_ALL': 'C'}
 # --text: a file the change's own .gitattributes marks binary (`-diff`) still gives its lines, so it hides no trap.
 GITLOG = ['-c', 'core.quotePath=false', 'log', '--no-merges', '--no-renames', '--no-color', '--no-ext-diff',
           '--no-textconv', '--text', f'--max-count={MAXCOMMITS}', f'--format={HEADER}%H{FIELD}%ct{FIELD}%B{FIELD}']
+GITLOGM = ['-M' if x == '--no-renames' else x for x in GITLOG]  # sides(): a moved file is no new lines
 GITDIFF = ['-c', 'core.quotePath=false', 'diff', '-U0', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv',
            '--text']
 # The built-in diff traps: bugs this engine fixed more than once. The engine's portable helpers file is their one home,
 # and the records' flush (flushed(), with its F_FULLFSYNC) is os.fsync's: of that file, only its guarded fallback
 # (FALLBACK, at the end of `def flushed(fd):`) is no raw-fsync hit (fallback()); any other os.fsync there is.
-# CODE: a line that is not a comment (a `#` line of shell or Python).
+# CODE: a line that is not a comment (a `#` line of shell or Python). VIEWS: what a built-in trap's regex reads of a
+# line (pylib/shellline.py): raw-realpath, its shell code (quoted text left out but a `$(...)` or a `bash -c` text), on a line of shell only
+# (Matches.shell()); test-sleep, the same, and nothing of a line with a `# sleep: <why>` comment. fixtures: a trap's own lines, [<file>, <line>],
+# that it must match (hit) and must not (safe): the 13 safe lines of raw-realpath and test-sleep are the false hits of the 1.36.0 scan; pylib/tests/test_commitaudit.py runs them.
 PORTABLE = 'conveyor/lib/portable.sh'
 FSYNC = 'conveyor/pylib/tables.py'
 FALLBACK = ['    full = getattr(fcntl, "F_FULLFSYNC", None)', '    if full is None:', '        os.fsync(fd)']
 CODE = r'^(?!\s*#)'
+T = 'conveyor/tests/x.test.sh'
 PATTERNS = [
     {'id': 'raw-fsync', 'regex': CODE + r'.*\bos\.fsync\(',
-     'reason': "os.fsync does not make a macOS drive flush its own cache, so a synced write can still be lost in a power cut"},
-    {'id': 'raw-realpath', 'regex': CODE + r'.*\brealpath\b', 'exclude': [PORTABLE],
-     'reason': 'realpath follows links out of the folder it checks, and stock macOS realpath has no -m: use p_realpath (lib/portable.sh)'},
+     'reason': "os.fsync does not make a macOS drive flush its own cache, so a synced write can still be lost in a power cut",
+     'fixtures': {'hit': [['conveyor/pylib/x.py', '    os.fsync' + '(fd)']],  # split: no hit of this file's own
+                  'safe': [['conveyor/pylib/x.py', '    # os.fsync' + '(fd) alone is not enough']]}},
+    {'id': 'raw-realpath', 'regex': CODE + r'(?:^|.*[\s;|&(\'"])realpath(?:\s|$)', 'files': ['*.sh'], 'exclude': [PORTABLE],
+     'reason': 'realpath follows links out of the folder it checks, and stock macOS realpath has no -m: use p_realpath (lib/portable.sh)',
+     'fixtures': {'hit': [['conveyor/lib/x.sh', 'd=$(realpath -m "$p")'], ['x.sh', 'realpath "$f"'],
+                          ['x.sh', 'x="$(realpath -- "$p")"'], ['x.sh', 'cd /; realpath .'], ['x.sh', "sh -c 'realpath x'"]],
+                  'safe': [
+        ['.claude/hooks/codex-dispatch.sh', '        roots = [os.path.realpath(r) for r in roots]'],
+        ['conveyor/pylib/snapshot/healthin.py', '    return a == b or (os.path.isdir(a) and os.path.isdir(b) and os.path.realpath(a) == os.path.realpath(b))'],
+        ['conveyor/pylib/tests/foreman/test_plugin_notes.py', 'CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))'],
+        ['conveyor/pylib/tests/foreman/test_plugin_notes.py', '        self.t = os.path.realpath(tempfile.mkdtemp())'],
+        ['conveyor/pylib/tests/foreman/test_plugin_notes_status.py', 'CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))'],
+        ['conveyor/pylib/tests/foreman/test_plugin_notes_status.py', '        self.t = os.path.realpath(tempfile.mkdtemp())'],
+        ['x.sh', 'roots = [os.path.realpath(r) for r in roots]'], ['x.sh', 'd=$(p_realpath "$p")'],
+        ['x.sh', 'echo "use realpath here"'], [PORTABLE, '  realpath -m -- "$1"'], ['docs/x.md', 'realpath -m "$p"']]}},
     {'id': 'gnu-only-call', 'regex': CODE + r'.*(\bdate\s+-d\b|\bstat\s+-c\b|-newermt\b)', 'files': ['*.sh'],
-     'exclude': [PORTABLE], 'reason': 'a GNU-only date, stat or find call outside lib/portable.sh fails on macOS'},
-    {'id': 'test-sleep', 'regex': CODE + r'(.*[\s;&|(])?sleep\s+[0-9]', 'files': ['*.test.sh'],
-     'reason': 'a sleep in a test waits its full time and fails under load: wait on an event barrier'},
+     'exclude': [PORTABLE], 'reason': 'a GNU-only date, stat or find call outside lib/portable.sh fails on macOS',
+     'fixtures': {'hit': [['conveyor/lib/x.sh', 't=$(date -d "$d" +%s)']],
+                  'safe': [[PORTABLE, 't=$(date -d "$d" +%s)'], ['x.py', "run(['date', '-d', d])  # date -d"]]}},
+    {'id': 'test-sleep', 'regex': CODE + r'(?:^|.*[\s;&|(\'"])sleep\s+(?:--\s+)?(?!0+(?:\.0*)?(?![0-9.]))[0-9]',
+     'files': ['*.test.sh'], 'reason': 'a sleep in a test waits its full time and fails under load: wait on an event barrier',
+     'fixtures': {'hit': [[T, 'sleep 5'], [T, 'sleep 5 # sleep:'], [T, "echo '# sleep: x'; sleep 5"], [T, 'sleep 0.5'],
+                          [T, 'bash -c "sleep 5"'], [T, "eval 'sleep 1'"], [T, 'x=$(sleep 1; echo)'], [T, 'sleep -- 2']],
+                  'safe': [
+        ['conveyor/tests/revive.test.sh', "  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the card's process, ended"],
+        ['conveyor/tests/revive.test.sh', "  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the cards' processes, ended"],
+        ['conveyor/tests/revive.test.sh', "  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the card's process, ended"],
+        ['conveyor/tests/doctorchecks.test.sh', '  sleep 0 & gone=$!; wait $gone # sleep: a stand-in for the killed loop, ended'],
+        ['conveyor/tests/doctorchecks.test.sh', '  ( exec 9>>"$ST/cards.jsonl.run" && flock 9 && echo held > "$STUB/held" && exec sleep 60 ) & hp=$! # sleep: a stand-in card that holds the run lock until killed below'],
+        ['conveyor/tests/cardgit.test.sh', '    printf \'if [ "$1" = -C ] && [ "$2" = %q ] && [ -s "$STUB/hang" ] && [ "$3" = "$(cat "$STUB/hang")" ]; then rm -f "$STUB/hang"; exec sleep 30; fi\\n\' "$FXWT" # sleep: the stand-in\'s git call that hangs, stopped by cardgit()'],
+        ['.claude/hooks/__tests__/bash-guardrails-deadline.test.sh', "WAIT='i=0; while [ ! -s /tmp/x.rc ] && [ $i -lt 45 ]; do sleep 5; i=$((i + 1)); done'"],
+        [T, 'sleep 0'], [T, 'sleep 0.0'], [T, 'sleep -- 0'], [T, '  # sleep 5'], [T, 'sleep 3 # sleep: time must pass'],
+        ['x.sh', 'sleep 5']]}},
 ]
-PATTERNKEYS = ('id', 'regex', 'side', 'files', 'exclude', 'reason')
+PATTERNKEYS = ('id', 'regex', 'side', 'files', 'exclude', 'reason', 'fixtures')
+VIEWS = {'raw-realpath': shellcode, 'test-sleep': sleepcode}
 SUBJECT = re.compile(r'(\w+)(?:\([^)]*\))?!?:\s*(.*)')
 TAG = re.compile(r'\[P([0-3])\]\s*(?:\[[A-Z]\d+\]\s*)*(\S*)')
 SECTION = re.compile(r'### F\d+\s*')
@@ -143,8 +179,13 @@ def pattern(entry, where):
         globs[k] = v
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError(f'{where} ({pid}): reason must be a non-empty string')
+    fx = entry.get('fixtures', {})
+    if not isinstance(fx, dict) or set(fx) - {'hit', 'safe'} or not all(
+            isinstance(v, list) and all(isinstance(x, list) and len(x) == 2 and all(isinstance(s, str) for s in x)
+                                        for x in v) for v in fx.values()):
+        raise ValueError(f'{where} ({pid}): fixtures must be {{"hit": [[<file>, <line>], ...], "safe": [...]}}')
     return {'id': pid, 'rx': compiled, 'side': side, 'files': globs['files'], 'exclude': globs['exclude'],
-            'reason': reason}
+            'reason': reason, 'view': None}
 
 
 def regex(entry, key, where):
@@ -160,26 +201,37 @@ def regex(entry, key, where):
 
 class Matches:
     """The patterns the changed lines of <rev> (a commit, or a diff's head) in <repo> match. Only a pattern's own file
-    scope (files, exclude) drops a hit, and of raw-fsync's, the guarded fallback of flushed() as <rev> has it
-    (fallback()): no other line of the change can, so a comment or a name added beside a trap never hides it."""
+    scope (files, exclude) drops a hit, of raw-fsync's, the guarded fallback of flushed() as <rev> has it
+    (fallback()), of raw-realpath's and test-sleep's, the line read in its file (shell()), and a built-in's view (VIEWS): no other line of the change can, so a comment or a name added beside a trap never hides it."""
 
     def __init__(self, pats, repo, rev):
         self.pats, self.found, self.repo, self.rev, self.files = pats, [], repo, rev, {}
 
     def line(self, side, path, no, text):
-        self.found += [(p, path, no) for p in self.pats if p['side'] == side and applies(p, path) and p['rx'].search(text)
-                       and not (p['id'] == 'raw-fsync' and path == FSYNC and self.fallback(path, no, text))]
+        self.found += [(p, path, no) for p in self.pats if p['side'] == side and matches(p, path, text)
+                       and not (p['id'] == 'raw-fsync' and path == FSYNC and self.fallback(path, no, text))
+                       and not (p['id'] in VIEWS and not self.shell(p, path, no, text))]
+
+    def shell(self, p, path, no, text):
+        """Whether <p>'s hit on line <no> of <path> stands in the file at the revision (pylib/shellline.py): raw-realpath's on a line of shell (shelllines()), not of a here-document or a quoted block; test-sleep's when its view of the line, read with the quotes and here-documents of the lines before (sleeplines()), still matches. A file it cannot read, or whose line is not <text>, keeps the hit."""
+        lines = self.read(path)
+        if no > len(lines) or lines[no - 1] != text:
+            return True
+        return no in shelllines(lines) if p['id'] == 'raw-realpath' else bool(p['rx'].search(sleeplines(lines).get(no, '')))
+
+    def read(self, path):
+        if path not in self.files:
+            r = subprocess.run(['git', '-C', self.repo, 'cat-file', 'blob', f'{self.rev}:{path}'],
+                               capture_output=True, env=ENV, check=False)
+            self.files[path] = r.stdout.decode('utf-8', 'replace').split('\n') if r.returncode == 0 else []
+        return self.files[path]
 
     def fallback(self, path, no, text):
         """Whether line <no> of <path> at the revision is the hit's own <text> and ends FALLBACK, under
         `def flushed(fd):` as the last line above it that starts in column 1; a file the revision does not have is no
         fallback. Its lines are cut at '\\n' only, as git numbers them: splitlines() also cuts at U+2028 and the like,
         so a docstring could move the fallback's text onto the line number of a raw os.fsync."""
-        if path not in self.files:
-            r = subprocess.run(['git', '-C', self.repo, 'cat-file', 'blob', f'{self.rev}:{path}'],
-                               capture_output=True, env=ENV, check=False)
-            self.files[path] = r.stdout.decode('utf-8', 'replace').split('\n') if r.returncode == 0 else []
-        lines = self.files[path]
+        lines = self.read(path)
         if no < len(FALLBACK) or no > len(lines) or lines[no - 1] != text \
                 or lines[no - len(FALLBACK):no] != FALLBACK:
             return False
@@ -188,7 +240,7 @@ class Matches:
 
 def patterns(path):
     """PATTERNS, then those of the patterns file <path> (a JSON list), each id once."""
-    out = [pattern(p, f'built-in pattern {i}') for i, p in enumerate(PATTERNS, 1)]
+    out = [{**pattern(p, f'built-in pattern {i}'), 'view': VIEWS.get(p['id'])} for i, p in enumerate(PATTERNS, 1)]
     if path:
         try:
             with open(path, encoding='utf-8') as fh:
@@ -208,9 +260,14 @@ def patterns(path):
     return out
 
 
+def matches(p, path, text):
+    """Whether pattern <p> matches line <text> of <path>: its files, and its regex over the line (or its view of it)."""
+    return applies(p, path) and bool(p['rx'].search(p['view'](text) if p['view'] else text))
+
+
 def applies(p, path):
     return (not p['files'] or any(fnmatch.fnmatchcase(path, g) for g in p['files'])) \
-        and not any(fnmatch.fnmatchcase(path, g) for g in p['exclude'])
+        and not any(fnmatch.fnmatchcase(path, g) for g in p['exclude']) and not (p.get('skip') and p['skip'](path))
 
 
 def strip(lines):
@@ -279,12 +336,12 @@ def diffpath(rest):
 
 class Stream:
     """The reader of a git log or diff stream, a line at a time (feed()): its events are ('commit', header),
-    ('file', path), ('stat', path, added, removed) and ('add'|'del', path, line, text). A hunk's lines are read by
-    its counts, so an added line that looks like a header is still a line."""
+    ('file', path), ('stat', path, added, removed) and ('add'|'del', path, line, text), a 'del' path a moved file's old
+    one. A hunk's lines are read by its counts, so an added line that looks like a header is still a line."""
 
     def __init__(self):
         self.head: list[str] | None = None
-        self.path = ''
+        self.path = self.old = ''
         self.left = [0, 0]
         self.no = [0, 0]
 
@@ -315,7 +372,7 @@ class Stream:
         if side is not None and self.left[side]:
             self.left[side] -= 1
             self.no[side] += 1
-            return [('del' if side == 0 else 'add', self.path, self.no[side] - 1, line[1:])]
+            return [('del' if side == 0 else 'add', self.old if side == 0 else self.path, self.no[side] - 1, line[1:])]
         if line.startswith('\\'):
             return []
         self.left = [0, 0]
@@ -323,10 +380,10 @@ class Stream:
 
     def meta(self, line):
         if line.startswith('diff --git '):
-            self.path = diffpath(line[len('diff --git '):])
+            self.path = self.old = diffpath(line[len('diff --git '):])
             return [('file', self.path)]
-        if line.startswith('+++ b/'):
-            self.path = line[len('+++ b/'):]
+        if line.startswith(('--- a/', '+++ b/')):
+            setattr(self, 'old' if line[0] == '-' else 'path', line[len('--- a/'):])
         elif m := HUNK.match(line):
             self.no = [int(m[1]), int(m[3])]
             self.left = [1 if m[2] is None else int(m[2]), 1 if m[4] is None else int(m[4])]
@@ -366,15 +423,17 @@ def git(repo, *args, data=None):
     return r.stdout.decode('utf-8', 'replace').strip()
 
 
-def scan(repo, revs, paths, diffs, pats):
-    """The commits of `git log <revs> -- <paths>`, newest first, with their files and the patterns they match."""
-    commits, cur = [], None
-    for ev in events(gitlines(repo, GITLOG + (['-p', '-U0'] if diffs else ['--numstat']) + revs + ['--', *paths])):
+def scan(repo, revs, paths, diffs, pats, renames=False, inside=None):
+    """The commits of `git log <revs> -- <paths>`, newest first, with their files and the patterns they match; a moved
+    file is a file removed and one added, or with renames a move (-M over each commit's whole diff, --full-diff, so one
+    moved in from outside <paths> too), and inside(path), when given, keeps only the files and lines it holds."""
+    commits, cur, log = [], None, GITLOGM + ['--full-diff'] if renames else GITLOG
+    for ev in events(gitlines(repo, log + (['-p', '-U0'] if diffs else ['--numstat']) + revs + ['--', *paths])):
         if ev[0] == 'commit':
             cur = commit(ev[1])
             cur['m'] = Matches(pats, repo, cur['sha'])
             commits.append(cur)
-        elif cur is None:
+        elif cur is None or (inside and not inside(ev[1])):
             continue
         elif ev[0] == 'file':
             cur['files'].setdefault(ev[1], [0, 0])
@@ -591,50 +650,34 @@ def dismissed(text):
     return sorted(set(ids))
 
 
-def landedlist(path):
-    """The entries of --landed <file>: a JSON list of {id, landedSha, signature, area} (LANDEDKEYS, each given), an id
-    and a full SHA, a signature and an area each a string or null, and healIds, a list of self-heal ids (HEALID), if
-    given; a ValueError that names the first entry of another
-    shape."""
-    try:
-        with open(path, encoding='utf-8') as fh:
-            data = json.load(fh)
-    except OSError as e:
-        raise ValueError(f'the landed file {path} cannot be read: {e.strerror}') from None
-    except json.JSONDecodeError as e:
-        raise ValueError(f'the landed file {path} is not JSON at line {e.lineno}: {e.msg}') from None
-    if not isinstance(data, list):
-        raise TypeError(f'the landed file {path} is not a JSON list')
-    for i, e in enumerate(data, 1):
-        landedentry(f'the landed file {path} entry {i}', e)
-    return data
+def sides(repo, head, sha, area, p):
+    """{before, after}, each {hits, exposed}, of pattern p around landedSha sha, which is on neither side: after, the
+    non-merge commits of sha..head; before, as many before sha (fewer when the history is shorter). Both keep only the
+    commits and lines of area, when given. The log is read with -M over each commit's whole diff, so a moved file's
+    lines are no hits, a file moved into area from outside it too. A commit is exposed when it adds or removes a line of
+    a file p counts (applies()), and a hit when such a line matches p."""
+    a = area.rstrip('/') if area else ''
+    paths, inside = ([f':(top,literal){a}'], lambda f: f == a or f.startswith(a + '/')) if a else ([], None)
+    parents = git(repo, 'rev-list', '--parents', '--max-count=1', sha).split()[1:]
+    after = scan(repo, [f'{sha}..{head}'], paths, True, [p], renames=True, inside=inside)
+    before = scan(repo, parents + [f'--max-count={len(after)}'], paths, True, [p], True, inside) if parents and after else []
+
+    def side(cs):
+        ex = [c for c in cs if any((a or d) and applies(p, f) for f, (a, d) in c['files'].items())]
+        return {'hits': sum(p['id'] in c['sigs'] for c in ex), 'exposed': len(ex)}
+    return {'before': side(before), 'after': side(after)}
 
 
-def landedentry(where, e):
-    """None when e is one entry of the shape landedlist() takes; a ValueError that starts with where otherwise."""
-    if not isinstance(e, dict) or set(e) - {'healIds'} != set(LANDEDKEYS):
-        raise ValueError(f'{where}: not an object of the keys {", ".join(LANDEDKEYS)} (and healIds)')
-    if not isinstance(e.get('healIds', []), list) or not all(isinstance(x, str) and HEALID.fullmatch(x) for x in e.get('healIds', [])):
-        raise ValueError(f'{where}: healIds {e["healIds"]!r} is not a list of self-heal ids')
-    if not isinstance(e['id'], str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}', e['id']):
-        raise ValueError(f'{where}: id {e["id"]!r} is not a pattern id')
-    if not isinstance(e['landedSha'], str) or not re.fullmatch(r'[0-9a-f]{40,64}', e['landedSha']):
-        raise ValueError(f'{where}: landedSha {e["landedSha"]!r} is not a full SHA')
-    for k in ('signature', 'area'):
-        if e[k] is not None and (not isinstance(e[k], str) or not e[k] or e[k].startswith(('-', '/'))
-                                 or '..' in e[k].split('/')):
-            raise ValueError(f'{where}: {k} {e[k]!r} is not a string of a name or path, or null')
-
-
-def landed(repo, head, headtime, pats, entries, heals):
-    """[{id, landedSha, commits, weeks, afterPerWeek, baselineHealsPerWeek, afterHealsPerWeek}] of each entry whose
-    landedSha is a commit that head holds: the commits after landedSha up to head (in its area) whose diff its signature
-    matches, as diffSignatures counts them, a week (WEEKDAYS days, at least 1 week, so a pattern landed an hour ago is not
-    given 168 times its count). An entry whose landedSha head does not hold is not measured: it is left out. One with no
-    signature or a signature of no pattern has no measure (all bug commits are not a count of its baselinePerWeek, so
-    its delta would compare two different counts): it is given with commits, weeks and afterPerWeek null, so that
-    psstore() clears a rate kept from before. The heal rates are those of the self-heals heals (healtimes()) on the
-    files of its healIds, in as many weeks before landedSha as after it (healrates()); null with none."""
+def landed(repo, head, headtime, pats, patfile, entries, heals, tests=''):
+    """[{id, landedSha, before, after, outcome, baselineHealsPerWeek, afterHealsPerWeek}] of each entry whose
+    landedSha is a commit that head holds (any other is left out): sides() of its signature, else of its match, each
+    less the fixtures and test files that pylib/detector.py skipper() leaves out (with the test files' expression
+    tests), in its area, counted in a child process of its own
+    (tools/detectors.py --count, pylib/landrate.py limited()) that is ended after COUNTSEC seconds, and its outcome() of
+    the two; one that is ended has before and after null and the outcome TIMELIMIT, and the scan goes on. One with
+    neither a signature of a pattern nor a match is not counted: before, after and outcome null. The heal rates
+    are those of the self-heals heals (healtimes()) on the files of its healIds, in as many weeks (at least 1) before
+    landedSha as after it (healrates()); null with none."""
     ids, out = {p['id'] for p in pats}, []
     for e in entries:
         sha, sig = e['landedSha'], e['signature']
@@ -642,17 +685,18 @@ def landed(repo, head, headtime, pats, entries, heals):
                           capture_output=True, env=ENV, check=False).returncode:
             continue
         at = int(git(repo, 'log', '-1', '--format=%ct', sha))
-        weeks = max((headtime - at) / (WEEKDAYS * DAY), 1)
-        b, f = healrates(heals, set(e.get('healIds', [])), at, weeks, WEEKDAYS * DAY)
-        rates = {'baselineHealsPerWeek': b, 'afterHealsPerWeek': f}
-        if sig not in ids:
-            out.append({'id': e['id'], 'landedSha': sha, 'commits': None, 'weeks': None, 'afterPerWeek': None, **rates})
-            continue
-        paths = [f':(top,literal){e["area"].rstrip("/")}'] if e['area'] else []
-        cs = scan(repo, [f'{sha}..{head}'], paths, True, pats)
-        n = sum(sig in c['sigs'] for c in cs)
-        out.append({'id': e['id'], 'landedSha': sha, 'commits': n, 'weeks': round(weeks, 2),
-                    'afterPerWeek': round(n / weeks, 2), **rates})
+        b, f = healrates(heals, set(e.get('healIds', [])), at, max((headtime - at) / (WEEKDAYS * DAY), 1), WEEKDAYS * DAY)
+        s, state = None, None
+        det = sig if sig in ids else e.get('match') and {'match': e['match'], 'glob': e['matchGlob']}
+        if det:
+            r = limited([sys.executable, '-I', '-S', os.path.join(HERE, 'detectors.py'), '--count',
+                         json.dumps([repo, head, sha, e['area'], det, patfile, tests])], COUNTSEC)
+            if r is not None and r[0]:
+                raise ValueError(f'the count of {e["id"]} failed: {r[2].strip()}')
+            s = None if r is None else json.loads(r[1])
+            state = TIMELIMIT if s is None else outcome(s)
+        out.append({'id': e['id'], 'landedSha': sha, 'before': s and s['before'], 'after': s and s['after'],
+                    'outcome': state, 'baselineHealsPerWeek': b, 'afterHealsPerWeek': f})
     return out
 
 
@@ -681,7 +725,7 @@ def run(a):
     doc['patternHits'] = hits(repo, base, head, paths, pats) if mode == 'diff' else []
     doc['defenses'] = defenses(repo)
     heals = healtimes(a.state, TAG) if a.state and any(e.get('healIds') for e in entries) else []
-    doc['dismissed'], doc['landed'] = gone, landed(repo, head, headtime, pats, entries, heals)
+    doc['dismissed'], doc['landed'] = gone, landed(repo, head, headtime, pats, a.patterns, entries, heals, a.tests)
     keys = ('repo', 'headSha', 'mode', 'range', 'scannedCommits', 'nonMergeCommits', 'bugCommits', 'unpackedFindings',
             'severityCounts', 'fixOnFixRate', 'depthCounts', 'cascades', 'diffSignatures', 'patternHits', 'defenses',
             'hotspots', 'dismissed', 'landed')
@@ -702,6 +746,7 @@ def healsof(repo, state, commits):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
     p = argparse.ArgumentParser(prog='commitaudit.py', description=__doc__.split('\n', 1)[0])
     p.add_argument('--repo', default='.')
     g = p.add_mutually_exclusive_group()
@@ -713,6 +758,7 @@ def main(argv=None):
     p.add_argument('--shas')
     p.add_argument('--dismissed', default='')
     p.add_argument('--landed')
+    p.add_argument('--tests', default='')
     p.add_argument('--head')
     p.add_argument('--state')
     p.add_argument('--source', choices=('commits', 'selfheals', 'both'))
@@ -731,6 +777,10 @@ def main(argv=None):
         p.error(f'--area {a.area!r} is not a path in the repository')
     if a.area:
         a.area = a.area.rstrip('/')
+    try:
+        re.compile(a.tests)
+    except re.error as e:
+        p.error(f'--tests {a.tests!r} is not a regular expression: {e}')
     try:
         text = run(a)
         if not writeatomic(a.out, text):

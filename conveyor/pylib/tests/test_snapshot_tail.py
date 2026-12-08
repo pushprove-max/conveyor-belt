@@ -35,6 +35,8 @@ T = "2026-11-10T12:00:00Z"
 class F:
     """The facts the tail reads: the state folder, the clock, the lists' cuts and the pack (pack: field -> value)."""
 
+    healsdefault = None  # the fact healsdefault left out, unless a case gives it
+
     def __init__(self, st, pack=None, **kw):
         self.st, self.cards, self.snapkeep, self.pushkeep, self.pack_ = st, os.path.join(st, "cards"), 1, 1, pack or {}
         self.__dict__.update(kw)
@@ -288,7 +290,7 @@ class Heals(unittest.TestCase):
                         {"dropped": {"time": "d", "why": "harm", "filed": "t-1", "ended": True, "state": "closed"}},
                         {"dropped": {"time": "c", "why": "harm", "filed": 100201, "ended": True, "state": "landed"}},{"dropped": {"time": "b"}}, {"dropped": {"time": "a"}}, {}],
             "sorted": {"time": "t", "ended": "e", "items": 2, "moved": 1, "failed": "why"}, "check": None, "fix": None,
-            "fixable": {"ids": [], "estimate": 0.10}})
+            "fixable": {"ids": [], "estimate": 0.10}, "stepModels": None})
 
     def test_check(self):
         """Bug caught: the snapshot did not give the last `heals check`'s record (selfheals.check) or an entry's own
@@ -297,7 +299,7 @@ class Heals(unittest.TestCase):
         check running for ever, also when its pid now names another process (one whose start is not pidStarted). A
         record that is no object gives None."""
         with tempfile.TemporaryDirectory() as st:
-            mark = {"run": "r1", "time": T, "sha": "abc", "verdict": "fixed-unchanged", "why": "w", "by": "sonnet", "file": "a.sh"}
+            mark = {"run": "r1", "time": T, "sha": "abc", "verdict": "fixed-unchanged", "why": "w", "by": "second", "file": "a.sh"}
             write(os.path.join(st, "selfheals.jsonl"), json.dumps({"time": T, "finding": "f", "check": mark}) + "\n")
             write(os.path.join(st, "healsdropped.jsonl"), json.dumps({"finding": "g", "check": {"run": "r1", "time": T, "why": "x"},
                                                                       "dropped": {"time": T, "why": "fixed"}}) + "\n")
@@ -315,6 +317,25 @@ class Heals(unittest.TestCase):
         why = "its runner ended with no record of how: the machine or the engine stopped it"
         self.assertEqual([g["check"] for g in got], [rec, me, {**reused, "state": "failed", "reason": why},
                                                      {**rec, "state": "failed", "pid": p.pid, "reason": why}, None])
+
+    def test_check_old_names(self):
+        """Bug caught: a check record written before its steps were named first and second (steps[].name, models and an
+        entry's check.by of haiku and sonnet) lost its steps, its split and its reader on the Board, which reads only
+        first and second; its counts must stay as they were."""
+        with tempfile.TemporaryDirectory() as st:
+            old = {"id": "r1", "state": "done", "sha": "abc", "usd": 0.06,
+                   "steps": [{"name": "haiku", "done": 9, "of": 9}, {"name": "sonnet", "done": 4, "of": 4}, {"name": "files", "done": 2, "of": 2}],
+                   "counts": {"fixedDropped": 1, "fixedUnchanged": 1, "open": 6, "unsure": 1},
+                   "models": {"haiku": {"entries": 9, "usd": 0.02, "open": 5}, "sonnet": {"entries": 4, "usd": 0.04, "open": 1}}}
+            mark = {"run": "r1", "time": T, "sha": "abc", "verdict": "open", "why": "w"}
+            write(os.path.join(st, "selfheals.jsonl"), "".join(json.dumps({"time": T, "finding": "f", "check": {**mark, "by": b}}) + "\n" for b in ("haiku", "sonnet")))
+            write(os.path.join(st, "healscheck.json"), json.dumps(old))
+            with mock.patch.object(heals, "areamap", lambda f: None), mock.patch.object(heals, "healsmap", lambda f: None):
+                got = heals.healssnap(F(st))
+        new = {**old, "steps": [{"name": "first", "done": 9, "of": 9}, {"name": "second", "done": 4, "of": 4}, {"name": "files", "done": 2, "of": 2}],
+               "models": {"first": old["models"]["haiku"], "second": old["models"]["sonnet"]}}
+        self.assertEqual(got["check"], new)
+        self.assertEqual(sorted(x["check"]["by"] for x in got["entries"]), ["first", "second"])
 
     def test_fix(self):
         """Bug caught: the snapshot did not give the last `heals fix`'s record with the lines of its run's file
@@ -365,6 +386,16 @@ class Heals(unittest.TestCase):
                 got.append(heals.fixable(F(d, main=d, o={"branch": "main"}), es[3:], None))
         self.assertEqual(got, [{"ids": ["h-2", "h-1"], "estimate": 0.10}, {"ids": ["h-2", "h-1"], "estimate": 0.25},
                                {"ids": ["h-2", "h-1"], "estimate": None}, {"ids": None, "estimate": 0.10}, {"ids": [], "estimate": 0.10}])
+
+    def test_stepmodels(self):
+        """Bug caught: the Board names the default fixer, judge or larger model of Fix comments as claude-haiku-5-5 or
+        claude-opus-5-5 when the pack's heals.fix.<step> names another, which healsmodel() runs on; or takes a pack
+        key the check does not read (heals.check.first) or one that names no model (an empty text, a number); or names
+        defaults of its own in place of the engine's (the fact healsdefault, HEALSDEFAULT of lib/control.sh)."""
+        pack = {"heals.fix.fixer": "gpt-5.5-mini", "heals.fix.judge": "", "heals.fix.second": 3, "heals.check.first": "x-model"}
+        hd = {"check.first": "m-1", "check.second": "m-2", "fix.fixer": "m-3", "fix.judge": "m-4", "fix.second": "m-5"}
+        self.assertEqual(heals.stepmodels(F("/nonexistent", pack=pack, healsdefault=hd)), {**hd, "fix.fixer": "gpt-5.5-mini"})
+        self.assertIsNone(heals.stepmodels(F("/nonexistent", pack=pack)))
 
     def test_harm_ended_after_the_queue_trim(self):
         """Bug caught: a move up to harm of an entry with no GitHub issue whose card landed read as not ended once

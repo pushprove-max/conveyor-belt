@@ -113,6 +113,79 @@ t_cardspinestubname() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/files")" = tests/stubs.test.sh ] \
     || fail "owntests did not list the test file tests/stubs.test.sh: $(cat "$T/$CASE/files" "$T/$CASE/run.out")"
 }
+# Issue 3084. Bug it catches: a stand-in in a test folder whose name holds `stub` (tests/usage-stub, no case of its
+# own, as usage-mock) was one of the card's own test files (SHAREDJQ's name words did not take stub), so its Test
+# step ran it, the one-file runner could not, and main was marked red.
+t_cardspinestubfile() {
+  setup '[]'
+  # The links give the stub a.test.sh, so the list of a card with no own test file (testsel(), not listown()) holds
+  # it: an empty list from a failed listcmd cannot pass.
+  linkset '{"tests/usage-stub": ["a.test.sh"]}'
+  fx_wt 'mkdir -p tests && echo s > tests/usage-stub' m.txt m
+  fx_in "owntests \"\$FXWT\" > \"$T/$CASE/own\""
+  [ "$RC" = 0 ] && [ ! -s "$T/$CASE/own" ] || fail "owntests listed the stub tests/usage-stub: $(cat "$T/$CASE/own" "$T/$CASE/run.out")"
+  spinelistrun ''
+  [ "$RC" = 0 ] && grep -qxF a.test.sh "$T/$CASE/files" && ! grep -qxF tests/usage-stub "$T/$CASE/files" \
+    && [ "$(jq -r .by "$FXWT.testlist")" != own ] \
+    || fail "the Test step's list of a stub-only change ran the stub tests/usage-stub, or was made as own: $(cat "$T/$CASE/files" "$FXWT.testlist" "$T/$CASE/run.out" 2>&1)"
+}
+# Issue 3084. Bug it catches: the Board's usage stub, .claude/scripts/__tests__/usage-stub/sitecustomize.py (a stand-in
+# in a folder named usage-stub, no case of its own), was one of the card's own test files: SHAREDJQ split the file name
+# alone into words, so the folder's `stub` did not make it shared, and its Test step ran it, as in t_cardspinestubfile.
+t_cardspinestubfolder() {
+  setup '[]'
+  # The links give the stub a.test.sh, so the list of a card with no own test file (testsel(), not listown()) holds
+  # it: an empty list from a failed listcmd cannot pass.
+  linkset '{".claude/scripts/__tests__/usage-stub/sitecustomize.py": ["a.test.sh"]}'
+  fx_wt 'mkdir -p .claude/scripts/__tests__/usage-stub && echo s > .claude/scripts/__tests__/usage-stub/sitecustomize.py' m.txt m
+  fx_in "owntests \"\$FXWT\" > \"$T/$CASE/own\""
+  [ "$RC" = 0 ] && [ ! -s "$T/$CASE/own" ] || fail "owntests listed the Board's usage stub .claude/scripts/__tests__/usage-stub/sitecustomize.py: $(cat "$T/$CASE/own" "$T/$CASE/run.out")"
+  spinelistrun ''
+  [ "$RC" = 0 ] && grep -qxF a.test.sh "$T/$CASE/files" && ! grep -qxF .claude/scripts/__tests__/usage-stub/sitecustomize.py "$T/$CASE/files" \
+    && [ "$(jq -r .by "$FXWT.testlist")" != own ] \
+    || fail "the Test step's list of a usage-stub-only change ran .claude/scripts/__tests__/usage-stub/sitecustomize.py, or was made as own: $(cat "$T/$CASE/files" "$FXWT.testlist" "$T/$CASE/run.out" 2>&1)"
+}
+# Issue 3084. Bug it catches: taking the name words stub and stubs for a shared helper took files named as tests
+# (tests/stub.test.sh, tests/stubs_spec.js) off the list; a word that only holds the letters (tests/stubborn.sh) is
+# still a test, since the split is at ., _ and - and the match is on the whole word. (tests/w/stubborn.sh is in a
+# folder with no file named as a test: beside tests/stub.test.sh it would be a helper module, nothelpers().)
+t_cardspinestubwords() {
+  setup '[]'
+  fx_wt 'mkdir -p tests/w && echo t > tests/stub.test.sh && echo s > tests/stubs_spec.js && echo w > tests/w/stubborn.sh' m.txt m
+  fx_in "owntests \"\$FXWT\" > \"$T/$CASE/files\""
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/files")" = $'tests/stub.test.sh\ntests/stubs_spec.js\ntests/w/stubborn.sh' ] \
+    || fail "owntests did not list the test files tests/stub.test.sh, tests/stubs_spec.js and tests/w/stubborn.sh, and no other: $(cat "$T/$CASE/files" "$T/$CASE/run.out")"
+}
+# Issue 3095. Bug it catches: a card that changed a helper module in a test folder (infra/test/jobs-baseline.ts, which
+# the default glob test/ matches, beside infra/test/stack-split.test.ts that imports it) ran the helper as its own
+# test: the runner found no tests in it, the step failed and main was marked red. The test that reads it, as the links
+# give it, runs in its place. A test file in that folder the change touches (infra/test/other.test.ts) still runs.
+t_cardspinehelpermodule() {
+  setup '[]'
+  mkdir -p "$R/infra/test"
+  linkset '{"infra/test/jobs-baseline.ts": ["infra/test/stack-split.test.ts"]}'
+  fx_wt 'echo two >> infra/test/jobs-baseline.ts' infra/test/jobs-baseline.ts b infra/test/stack-split.test.ts s
+  fx_in "owntests \"\$FXWT\" > \"$T/$CASE/own\"
+    printf '%s\n' infra/test/jobs-baseline.ts infra/test/other.test.ts | nothelpers \"\$FXWT\" > \"$T/$CASE/more\""
+  [ "$RC" = 0 ] && [ ! -s "$T/$CASE/own" ] && [ "$(cat "$T/$CASE/more")" = infra/test/other.test.ts ] \
+    || fail "owntests listed the helper infra/test/jobs-baseline.ts, or nothelpers dropped infra/test/other.test.ts: $(cat "$T/$CASE/own" "$T/$CASE/more" "$T/$CASE/run.out")"
+  spinelistrun ''
+  [ "$RC" = 0 ] && grep -qxF infra/test/stack-split.test.ts "$T/$CASE/files" && ! grep -qxF infra/test/jobs-baseline.ts "$T/$CASE/files" \
+    || fail "the Test step's list of a change to infra/test/jobs-baseline.ts did not run infra/test/stack-split.test.ts alone of the two: $(cat "$T/$CASE/files" "$FXWT.testlist" "$T/$CASE/run.out" 2>&1)"
+}
+# Issue 3086. Bug it catches: a helper word in a project folder above the test folder (mock-server/, setup-tools/,
+# helper-lib/) made SHAREDJQ take each test file under it for a shared helper, so a card that changed one had no own
+# test file and its Test step did not run it.
+t_cardspinemockfolder() {
+  setup '[]'; tune '.tests.patterns = ["**/test_*.py"]'
+  fx_wt 'mkdir -p mock-server/tests && echo t > mock-server/tests/test_api.py' m.txt m
+  fx_in "owntests \"\$FXWT\" > \"$T/$CASE/own\"
+    printf '%s\n' setup-tools/tests/test_cli.py helper-lib/tests/test_x.py | testonly > \"$T/$CASE/more\""
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/own")" = mock-server/tests/test_api.py ] \
+    || fail "owntests of a change to mock-server/tests/test_api.py did not list it: $(cat "$T/$CASE/own" "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/more")" = $'setup-tools/tests/test_cli.py\nhelper-lib/tests/test_x.py' ] \
+    || fail "testonly of setup-tools/tests/test_cli.py and helper-lib/tests/test_x.py did not list both: $(cat "$T/$CASE/more" "$T/$CASE/run.out")"
+}
 # Issue 3060. Bug it catches: a stub's failed run on main (tests/stubs/claude) was recorded as a red case of main, and
 # a fix card was made for a file that holds no case. A test file's failure (a.test.sh) is still recorded.
 t_cardspinestubred() {

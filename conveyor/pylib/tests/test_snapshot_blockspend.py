@@ -158,9 +158,10 @@ WANT = ('{"blockedSpend":{"owner-shut":{"blocked":' + ZERO + ',"retried":{"cards
         '"other":{"cards":1,"landed":0,"blocked":0,"usd":2}}}')
 # The history values are the bash snapshot's plus the one declinedRest entry's "review":null (declined.py: the time
 # of the review a declined finding came from; none here), 14 bytes. Each landed card's track has "lastReview":null
-# and "back":null, as jq/track.jq gives them.
-HISTSUM = "2376471883-30556"
-HISTSHA, HISTSIZE = "b410f1abfe2da67b3d201eaf0ce3e26336be8f57b9b0cc20d9d90d087e72ccda", 31908
+# and "back":null, as jq/track.jq gives them, and its Build step model, effort, usd and cli (a journal line from
+# before cli was written: cli null), as jq/track.jq gives them on each step that ran a model.
+HISTSUM = "3937021751-30808"
+HISTSHA, HISTSIZE = "5e547c139b885e90465cc6ba3be762123a49ad9f84e15f152bbc59abdb5fa6b8", 32160
 
 
 class Same(unittest.TestCase):
@@ -300,6 +301,18 @@ class Same(unittest.TestCase):
         self.assertEqual(facts.parse([*base, f"bwhy={json.dumps(ok)}"])["bwhy"], ok)
         with self.assertRaisesRegex(facts.Refused, "needed: bwhy$"):
             facts.parse(base)
+
+    def test_healsdefault_of_another_shape_refused(self):
+        """Bug caught: a healsdefault fact not of HEALSDEFAULT's one shape (a step missing, one more, a model that is no
+        text or is "") was taken, and the Board named a default model of a Self-heals step that the engine does not run
+        on, where the snapshot must refuse the call and name the arg."""
+        base = snapfix.snapargs("/nonexistent/main", "/nonexistent", {"fd": 7, "tam": 1, "tdx": 1, "tdl": 1})
+        ok = {k: f"m-{k}" for k in facts.HEALSSTEPS}
+        for bad in ({k: v for k, v in ok.items() if k != "fix.second"}, {**ok, "check.third": "m"}, {**ok, "fix.judge": ""}, {**ok, "fix.judge": 1}, []):
+            arg = f"healsdefault={json.dumps(bad)}"
+            with self.subTest(arg=arg), self.assertRaisesRegex(facts.Refused, "^pylib.snapshot: healsdefault is not .*: healsdefault="):
+                facts.parse([*base, arg])
+        self.assertEqual(facts.parse([*base, f"healsdefault={json.dumps(ok)}"])["healsdefault"], ok)
 
     def test_quiet_of_another_value_refused(self):
         """Bug caught: a quiet fact (snapkeep's caller's stderr is /dev/null) of any value but 1 or empty was taken,

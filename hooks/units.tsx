@@ -2,12 +2,12 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import { refresh as refreshAutoBand } from './auto'
-import { actionsEl, fileOf, menuEl, namedChords, namedErrors, namedKey, needsEl, noTabs, tabKeys, tabsRow } from './units-actions'
+import { actionsEl, menuEl, namedChords, namedErrors, namedKey, needsEl, noTabs, tabKeys, tabsRow } from './units-actions'
 import type { Load, Tab } from './units-actions'
-import { boardOf, boardOfFeed, foremanOf, noteLines, paneParts, parseFetch, parseLimit, parseStream, pathHref, rowAt, rowEnd, seatFromGit, seenOf, tableText, toasts } from './sources'
+import { boardOf, boardOfFeed, foremanOf, noteLines, paneParts, parseFetch, parseLimit, parseStream, rowAt, seatFromGit, seenOf, tableText, toasts } from './sources'
 import { clockOf, onDesktop, setClock } from './elements'
 import type { Line } from './elements'
-import type { EvPath, Fetched, Need, OwnAt, Research, Seen, State } from './sources'
+import type { Fetched, OwnAt, Research, Seen, State } from './sources'
 
 // Conveyor's board: what needs you, the cards on the belt, the queue, what landed today and the two lanes, as
 // `/units` and a side pane; with the pane on, a toast for a card that newly needs you or lands. One fetch a minute
@@ -24,8 +24,6 @@ const tab = atom({ plugin: 'conveyor-belt', key: 'tab' } as const, 'board' as Ta
 // The time the views count from while the board stands still: the second's clock writes it alone, so a running
 // step's seconds count on with no new state or toast check. A newer state's own `now` wins.
 const clockNow = atom({ plugin: 'conveyor-belt', key: 'now' } as const, 0)
-// The last press on a path link under a card that needs you that opened nothing (openPath): the card and its line.
-const linkFail = atom({ plugin: 'conveyor-belt', key: 'linkFail' } as const, null)
 const drawnAt = async ($: EngineInterface, s: State): Promise<State> => {
   // The engine's clock at the draw: a snapshot's age note counts to it, not to the time of the last fetch.
   const n = Math.max(await read($, clockNow), await $.clock.now().catch(() => 0))
@@ -146,8 +144,8 @@ let paneUp = false
 let prevSeen: Seen | null = null
 // Each tab's own scroll place in the terminal pane: the line (keyed Box) at the window's top. Claude Code keeps one offset for the
 // pane's one scroll Box, so a tab switch saves the row of the tab it leaves and asks for the place of the tab it opens
-// (pick, in the Pane's ui.render). tabEnd: with the top inside a line that wraps, the line at the window's end (rowEnd).
-let tabAt: Partial<Record<Tab, number>> = {}, tabEnd: Partial<Record<Tab, number>> = {}
+// (pick, in the Pane's ui.render).
+let tabAt: Partial<Record<Tab, number>> = {}
 // The Needs you tab's place: the card at the window's top (its Box, card:<card>, needsEl), null for the tab's top.
 let needAt: string | null = null
 let option: Record<Views, string> = { pane: 'auto' }
@@ -650,23 +648,6 @@ const failed = async ($: EngineInterface) => {
   retryAt = (await $.clock.now().catch(() => 0)) + POLL_MS
   begun = undefined
 }
-// A press on a path link under a card that needs you (sources.ts pathsText): the fetch finds the file where the
-// snapshots are asked, here as it is or copied from a build machine to the cache folder (units-fetch.sh file), and
-// this computer's opener (open on macOS, xdg-open elsewhere) opens what it printed. One that opens nothing says why
-// under the card's links (linkFail) and opens nothing; one that opens takes that line away.
-const openPath = async ($: EngineInterface, n: Need, p: EvPath, host: string) => {
-  const cwd = main ?? '', at = `${n.repo}/${n.card}`
-  const f = await fileOf($, await fetchPath($, cwd), cwd, n, n.repo || own, p.label, p.path)
-  let why = 'why' in f ? `units: could not copy ${p.path} from ${host}: ${f.why}` : ''
-  const path = 'path' in f ? f.path : ''
-  if (!why) {
-    const platform = (await $.session.info().catch(() => undefined))?.platform
-    const o = await $.process.run([platform === 'macos' ? 'open' : 'xdg-open', path], { cwd, timeoutMs: 15_000 }).catch(() => undefined)
-    if (!o || o.exitCode !== 0) why = `units: could not open ${path}: ${(o?.stderr ?? '').replace(/\s+/g, ' ').trim() || (o ? `exit ${o.exitCode}` : 'the opener did not run')}`
-  }
-  await update($, linkFail, cur => (why ? { card: at, text: why } : cur?.card === at ? null : cur))
-}
-
 const ensureBegun = ($: EngineInterface) => (begun ??= (async () => {
   if ((await $.clock.now()) < retryAt) begun = undefined
   else await begin($)
@@ -678,7 +659,7 @@ export const register: Register = (on, options) => {
   option = { pane: String(options.pane ?? 'auto') }
   // A changed option reloads the plugin and runs register again, so `motion` is read once here.
   motion = options.motion === 'on'
-  tabAt = {}, tabEnd = {}
+  tabAt = {}
   needAt = null
   // Until a poll reads the Board's Time (readTime).
   optionTime = options.time
@@ -723,7 +704,7 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     void ensureBegun($)
     const s = (await read($, state)) as State | null
-    const { Box, Text, Button, Progress, Link, Markdown, Image } = $.ui.resolve(e)
+    const { Box, Text, Button, Progress, Link, Image } = $.ui.resolve(e)
     // The pane's own width, with no upper or lower limit: the terminal gives it as `bodyColumns` (a dock can be as
     // narrow as 24 columns); a surface that leaves that out gives the pane's size as `viewport`. 56 only when neither
     // is given: a width wider than the dock's wraps every row.
@@ -733,37 +714,31 @@ export const register: Register = (on, options) => {
     const f = await read($, frame)
     const open = (await read($, details)) === true
     const flip = () => { void update($, details, v => !v).catch(() => undefined) }
-    const now = { ...(await drawnAt($, s)), linkFail: await read($, linkFail) }
+    const now = await drawnAt($, s)
     const { top, rest, belt, needs, landed } = paneParts(now, w, f, open)
-    // A press on a card's path link (its Markdown is keyed paths:<card>): the path whose link it is opens (openPath).
-    const link = (key: string, href: string) => {
-      const n = now.snap?.needs.find(x => `paths:${x.card}` === key), p = n?.paths?.find(x => pathHref(x) === href)
-      return n && p ? openPath($, n, p, now.host).catch(() => undefined) : undefined
-    }
     // On Desktop a run with a Desktop form takes it (onDesktop): a belt card's step line is one native bar.
     const desktop = e.surface === 'desktop'
-    const lines = (ls: Line[], k: string) => ls.map((l, i) => <Box key={`${k}${i}`} flexDirection="row">{l.length ? draw(Text, desktop ? onDesktop(l) : l, `${k}${i}`, Button, flip, Progress, Link, Markdown, link) : <Text> </Text>}</Box>)
+    const lines = (ls: Line[], k: string) => ls.map((l, i) => <Box key={`${k}${i}`} flexDirection="row">{l.length ? draw(Text, desktop ? onDesktop(l) : l, `${k}${i}`, Button, flip, Progress, Link) : <Text> </Text>}</Box>)
     // The tabs, under the count band, only with a board: with no snapshot there is no count band and nothing to act on.
     const snap = now.snap
     const cur = snap ? await read($, tab) : 'board', terminal = e.surface === 'terminal'
     // On the terminal a switch saves the row of the tab it leaves (tabAt) and asks for the place of the tab it opens.
     // Each tab but Actions and Needs you draws a keyed Box a line (`p<row>`, lines below): Claude Code moves to a key not drawn yet
     // after the tab's own layout, but clamps an offset to the layout on screen at the request (Actions, often 0).
-    // The offset counts screen rows; a card's paths (with URLs if FORCE_HYPERLINK=0) wrap: rowAt finds the top line.
+    // The offset counts screen rows, one a line: rowAt finds the top line.
     // Needs you (needsEl) goes back to the card whose row was at the window's top (needAt), while the snapshot lists it.
-    // Actions, and a tab with no saved row, open at the top; a saved row past the last goes to it. A top inside a line: rowEnd.
+    // Actions, and a tab with no saved row, open at the top; a saved row past the last goes to it.
     const at = Number(e.props.scroll?.offset) || 0
     const ctx = { main: main ?? '', fetch: () => fetchPath($, main ?? '') }
     const needsTab = snap && cur === 'needs' ? await needsEl($, { Box, Text, Button, Image }, now, snap, w, ctx, needs.slice(0, 1), lines, now.boardUrl ?? '') : null
     const body: Record<Tab, Line[]> = { board: rest, actions: [], belt, needs: needsTab?.rows.lines ?? [], landed }
-    const urls = terminal && (await Promise.resolve().then(() => $.env.get('FORCE_HYPERLINK')).catch(() => undefined)) === '0'
     const pick = (t: Tab) => {
       if (!terminal || t === cur) return void update($, tab, () => t).catch(() => undefined)
-      tabAt[cur] = rowAt(body[cur], w, at, urls), tabEnd[cur] = cur === 'needs' ? -1 : rowEnd(body[cur], w, at, Number(e.props.scroll?.bodyRows) || 0, urls)
+      tabAt[cur] = rowAt(body[cur], at)
       if (cur === 'needs') needAt = needsTab?.rows.cards[tabAt[cur] ?? 0] ?? null
-      const row = Math.min(tabAt[t] ?? 0, body[t].length - 1), end = tabEnd[t] ?? -1
+      const row = Math.min(tabAt[t] ?? 0, body[t].length - 1)
       const card = t === 'needs' && needAt && snap?.needs.some(n => n.card === needAt) ? needAt : null
-      const to = card ? { to: { key: `card:${card}` }, block: 'start' as const } : end >= 0 && end < body[t].length ? { to: { key: `p${end}` }, block: 'end' as const } : row > 0 ? { to: { key: `p${row}` }, block: 'start' as const } : { to: 'start' as const }
+      const to = card ? { to: { key: `card:${card}` }, block: 'start' as const } : row > 0 ? { to: { key: `p${row}` }, block: 'start' as const } : { to: 'start' as const }
       // A move Claude Code refuses leaves the window where it was: the log names the move asked for, as asked.
       void update($, tab, () => t).then(() => $.ui.scroll({ in: PANE, ...to }))
         .catch(err => $.ui.log(`units: the ${t} tab did not move to its place (${JSON.stringify(to)}): ${err instanceof Error ? err.message : String(err)}`))
@@ -790,10 +765,7 @@ export const register: Register = (on, options) => {
 // Each styled run is its own Text, so one line carries several colours. A run with an address (k) is a Button: the
 // terminal draws its label as `[ label ]`, the run's own text. A run with Progress props (p) is a Progress: the
 // terminal draws a spinner or a bar, Desktop its running mark or a native bar; a surface with no Progress gets its text.
-// A run with a Markdown form (md) is that Markdown, a press on one of its links given to link with its key.
-export const draw = (Text: any, line: Line, key: string, Button?: any, press?: () => void, Progress?: any, Link?: any, Markdown?: any, link?: (key: string, href: string) => unknown) => line.map((x, i) => (x.md && Markdown
-  ? <Markdown key={x.md.key} text={x.md.text} onLinkPress={(l: { href: string }) => link?.(x.md?.key ?? '', l.href)} />
-  : x.k && Button
+export const draw = (Text: any, line: Line, key: string, Button?: any, press?: () => void, Progress?: any, Link?: any) => line.map((x, i) => (x.k && Button
   ? <Button key={x.k} label={x.t.replace(/^\[ | \]$/g, '')} hotkey="m" onPress={press} />
   : x.u && Link ? <Link key={`${key}-${i}`} href={x.u} />
   : x.p && Progress ? <Progress key={`${key}-${i}`} {...x.p} {...(x.c ? { color: x.c } : {})} />

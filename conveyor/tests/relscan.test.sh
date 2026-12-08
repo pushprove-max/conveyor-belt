@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases: the diff scan's dismissals (lib/relscan.sh, commands/release-scan.sh). `release-scan dismiss` keeps a
+# warning of the last scan in release/scan-dismissed.json, keyed by pattern id, file and line text; relscan() leaves it
+# out of count and items and counts it in dismissed; `release-scan keep` takes it back.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseboard.sh"
+
+# rssetup: a release to cut (runsetup(): main tagged v1.0.0, a suite that passes), then a commit adds a.test.sh, whose
+# lines 2 and 3 are each a test-sleep trap of commitaudit.py (its built-in patterns). RSW: the pause word, kept out of
+# this file's own lines.
+RSW='sleep'
+rssetup() { # [<old.txt at the tag>]
+  runsetup ':' "${1:-}"
+  printf 'echo one\n%s 1\n  %s 3\n' "$RSW" "$RSW" > "$R/a.test.sh" && git -C "$R" add a.test.sh \
+    && git -C "$R" commit -qm 'test: a' || fail "the fixture could not be made"
+}
+# rsedit <file content>: main's a.test.sh changed to it, committed.
+rsedit() { printf '%s' "$1" > "$R/a.test.sh" && git -C "$R" commit -qam 'test: a changed' || fail "the fixture could not be made"; }
+# rsscan: main pushed and `release-prep 1.1.0` run on it, the diff scan's real caller; prints the patternWarnings it
+# kept in the release run's record.
+rsscan() {
+  local out
+  git -C "$R" push -q origin main || fail "main could not be pushed"
+  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep 1.1.0 failed: $out"
+  jq -ce '.patternWarnings | objects' "$RUN" || fail "release-prep kept no diff scan in its record: $(cat "$RUN" 2>&1)"
+}
+
+# Bug caught: a dismissed warning still counted, a dismissal lost when a line is added above it or kept when its own
+# line changes, keep that does not bring it back, a store past 500 entries, and an unreadable store that fails the scan.
+t_relscandismiss() {
+  local w out st=$T/$CASE/cards/release/scan-dismissed.json; rssetup
+  w=$(rsscan); jq -e '.count == 2 and .dismissed == 0 and [.items[] | .id, .line] == ["test-sleep", 2, "test-sleep", 3]' <<<"$w" > /dev/null \
+    || fail "the scan did not give the two warnings: $w"
+  out=$(loop release-scan dismiss test-sleep a.test.sh 2 --why 'it waits on purpose' 2>&1) || fail "dismiss failed: $out"
+  jq -e --arg t "$RSW 1" 'length == 1 and (.[0] | .id == "test-sleep" and .file == "a.test.sh" and .text == $t and .why == "it waits on purpose" and (.time | test("^[0-9]{4}-")))' "$st" > /dev/null \
+    || fail "the store does not hold the dismissal: $(cat "$st")"
+  w=$(rsscan); jq -e '.count == 1 and .dismissed == 1 and .dismissError == null and [.items[].line] == [3]' <<<"$w" > /dev/null || fail "the next scan did not leave the warning out: $w"
+  # Bug caught: dismissedItems with no reason, so the Board's "1 dismissed" list could not say why after a reload.
+  jq -e '[.dismissedItems[] | .line, .why] == [2, "it waits on purpose"]' <<<"$w" > /dev/null || fail "the dismissed warning does not carry its reason: $w"
+  # Bug (review E3): dismiss refused a warning of the scan's dismissedItems, so the Board's Dismiss after a Keep with
+  # no scan between them exited 2.
+  out=$(loop release-scan keep test-sleep a.test.sh 2 2>&1) || fail "keep of a dismissed warning failed: $out"
+  out=$(loop release-scan dismiss test-sleep a.test.sh 2 --why 'it waits on purpose' 2>&1) || fail "dismiss after keep, with no scan between, failed: $out"
+  jq -e 'length == 1 and .[0].why == "it waits on purpose"' "$st" > /dev/null || fail "the store does not hold the dismissal again: $(cat "$st")"
+  rsedit "$(printf 'echo zero\necho one\n%s 1\n  %s 3\n' "$RSW" "$RSW")"
+  w=$(rsscan); jq -e '.count == 1 and .dismissed == 1 and [.items[].line] == [4]' <<<"$w" > /dev/null || fail "a line added above ended the dismissal: $w"
+  rsedit "$(printf 'echo zero\necho one\n%s 2\n  %s 3\n' "$RSW" "$RSW")"
+  w=$(rsscan); jq -e '.count == 2 and .dismissed == 0 and [.items[].line] == [3, 4]' <<<"$w" > /dev/null || fail "the warning's own line changed and it did not come back: $w"
+  out=$(loop release-scan dismiss test-sleep a.test.sh 4 --why 'also on purpose' 2>&1) || fail "dismiss failed: $out"
+  w=$(rsscan); jq -e '.count == 1 and .dismissed == 1 and [.items[].line] == [3]' <<<"$w" > /dev/null || fail "the indented line was not dismissed: $w"
+  out=$(loop release-scan keep test-sleep a.test.sh 4 2>&1) || fail "keep failed: $out"
+  w=$(rsscan); jq -e '.count == 2 and .dismissed == 0' <<<"$w" > /dev/null || fail "keep did not bring the warning back: $w"
+  # 500 entries, each with a 200-character reason and a 100-character line: a store over the size one argument may have
+  # (review E2: the scan passed it as one, so it dismissed nothing and said nothing).
+  jq -n '[range(500) | {id: "test-sleep", file: "a.test.sh", text: "\(.) \("t" * 100)", why: ("w" * 200), time: "2026-01-01T00:00:00Z"}]' > "$st" \
+    && [ "$(wc -c < "$st")" -gt 131072 ] || fail "the fixture could not be made"
+  out=$(loop release-scan dismiss test-sleep a.test.sh 3 --why 'a third' 2>&1) || fail "dismiss failed: $out"
+  jq -e 'length == 500 and (.[0].text | startswith("1 ")) and .[-1].why == "a third"' "$st" > /dev/null || fail "the store did not drop its oldest entry past 500: $(jq -c '.[0], .[-1], length' "$st")"
+  w=$(rsscan); jq -e '.count == 1 and .dismissed == 1 and .dismissError == null and [.items[].line] == [4] and [.dismissedItems[].line] == [3]' <<<"$w" > /dev/null \
+    || fail "a full store of long entries did not leave the dismissed warning out: $w"
+  echo 'not json' > "$st"
+  w=$(rsscan); jq -e '.count == 2 and .dismissed == 0 and (.dismissError | test("scan-dismissed.json.*no warning is left out"))' <<<"$w" > /dev/null \
+    || fail "an unreadable store did not dismiss nothing and say so: $w"
+  out=$(. "$SRC/lib/relscan.sh" && relscansaid "$w") && grep -q 'found 2 warnings.*is not a JSON list that reads' <<<"$out" || fail "release-prep's line does not say the store cannot be read: $out"
+  out=$(loop release-scan dismiss test-sleep a.test.sh 3 --why 'again' 2>&1); [ $? = 1 ] && [ "$(cat "$st")" = 'not json' ] || fail "dismiss wrote over an unreadable store: $out"
+  # Bug (review E5): the record kept only the first 20 dismissed warnings, so keep refused the 21st. Lines 1 to 20
+  # are dismissed in the store; line 21 shows, is dismissed, and keep takes it back.
+  rsedit "$(for i in $(seq 21); do printf '%s %s\n' "$RSW" "$i"; done)"
+  jq -n --arg w "$RSW" '[range(1; 21) | {id: "test-sleep", file: "a.test.sh", text: "\($w) \(.)", why: "on purpose", time: "2026-01-01T00:00:00Z"}]' > "$st" \
+    || fail "the fixture could not be made"
+  w=$(rsscan); jq -e '.count == 1 and .dismissed == 20 and [.items[].line] == [21]' <<<"$w" > /dev/null || fail "the scan did not leave lines 1 to 20 out: $w"
+  out=$(loop release-scan dismiss test-sleep a.test.sh 21 --why 'on purpose' 2>&1) || fail "dismiss of line 21 failed: $out"
+  w=$(rsscan); jq -e '.count == 0 and .dismissed == 21 and (.dismissedItems | length) == 21' <<<"$w" > /dev/null || fail "the scan did not keep all 21 dismissed warnings: $w"
+  out=$(loop release-scan keep test-sleep a.test.sh 21 2>&1) || fail "keep of the 21st dismissed warning failed: $out"
+  w=$(rsscan); jq -e '.count == 1 and .dismissed == 20 and [.items[].line] == [21]' <<<"$w" > /dev/null || fail "keep did not bring line 21 back: $w"
+}
+
+# Bug caught: `release-scan file` that files a card per warning, a held card for warnings of no pipeline file, a card
+# whose scope does not name each warning's file:line, the area of a file fewer warnings name, a second card for
+# warnings in a card that has not ended, a filed mark the next scan loses, and a warning the scan does not hold filed.
+t_relscanfile() {
+  local w out rc c tc st=$T/$CASE/cards/release/scan-filed.json; rssetup; tc=$ST/testactions/cards.json
+  printf '%s 2\n' "$RSW" > "$R/b.test.sh" && git -C "$R" add b.test.sh && git -C "$R" commit -qm 'test: b' || fail "the fixture could not be made"
+  tune '.labels.areaPaths = {paths: {"a.test.sh": "area:alpha", "b.test.sh": "area:beta"}, other: "area:other"}'
+  loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
+  w=$(rsscan); jq -e '.count == 3' <<<"$w" > /dev/null || fail "the scan did not give the three warnings: $w"
+  out=$(loop release-scan file test-sleep:b.test.sh:1 test-sleep:a.test.sh:2 test-sleep:a.test.sh:3 2>&1) || fail "release-scan file failed: $out"
+  jq -e '.cards | length == 1 and (.[0] | .held == null and (.labels | index("area:alpha") and (index("area:beta") | not))
+      and (.body | contains("test-sleep at a.test.sh:2") and contains("test-sleep at a.test.sh:3") and contains("test-sleep at b.test.sh:1") and (contains("from the Board") | not)))' "$tc" > /dev/null \
+    || fail "the warnings did not make one queued card that names each, with the area of a.test.sh: $(cat "$tc")"
+  c=$(jq -r '.cards[0].id' "$tc")
+  jq -e --arg c "$c" '[.patternWarnings.items[].filed] == [$c, $c, $c]' "$RUN" > /dev/null || fail "the run's record does not mark the warnings filed in $c: $(jq -c .patternWarnings "$RUN")"
+  jq -e --arg c "$c" 'length == 3 and all(.[]; .card == $c)' "$st" > /dev/null || fail "the store does not hold the three warnings: $(cat "$st")"
+  out=$(loop release-scan file test-sleep:a.test.sh:2 test-sleep:b.test.sh:1 2>&1); rc=$?
+  [ $rc = 2 ] && jq -e '.cards | length == 1' "$tc" > /dev/null && grep -q 'in a card that has not ended' <<<"$out" || fail "a second run filed the same warnings again ($rc): $out $(cat "$tc")"
+  w=$(rsscan); jq -e --arg c "$c" '[.items[].filed] == [$c, $c, $c]' <<<"$w" > /dev/null || fail "the next scan lost the filed mark: $w"
+  out=$(loop release-scan file test-sleep:a.test.sh:2 test-sleep:a.test.sh:3 2>&1); [ $? = 2 ] || fail "a warning still filed after a new scan was filed again: $out"
+  out=$(loop release-scan file test-sleep:a.test.sh:1 2>&1); rc=$?
+  [ $rc = 2 ] && jq -e '.cards | length == 1' "$tc" > /dev/null && grep -q 'holds no warning test-sleep at a.test.sh:1; nothing filed' <<<"$out" || fail "a warning the scan does not hold was filed ($rc): $out"
+}
+
+# Bug caught: a warning that names a pipeline file filed in a queued card, which the belt builds with no yes.
+t_relscanfilepipe() {
+  local out tc; rssetup; tc=$ST/testactions/cards.json
+  tune '.pipelineFiles = ["a.test.sh"]'
+  loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
+  rsscan > /dev/null
+  out=$(loop release-scan file test-sleep:a.test.sh:2 2>&1) || fail "release-scan file failed: $out"
+  jq -e '.cards | length == 1 and .[0].held == true and (.[0].body | contains("Cost to every card"))' "$tc" > /dev/null || fail "the card of a pipeline file is not held: $(cat "$tc")"
+}
+
+# Bug caught: a warning of a "del" pattern, whose line the range took out with its file, that cannot be filed (its line
+# read at the commit scanned, which has no such file) or that the next filing files again.
+t_relscanfiledel() {
+  local w out rc tc; rssetup 'keep me'; tc=$ST/testactions/cards.json
+  git -C "$R" rm -q old.txt && git -C "$R" commit -qm 'old.txt gone' || fail "the fixture could not be made"
+  mkdir -p "$ST/testactions" && echo '[{"id": "gone-keep", "regex": "keep me", "side": "del", "reason": "a kept line taken out"}]' > "$ST/testactions/patterns.json" \
+    || fail "the patterns file could not be made"
+  loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
+  w=$(rsscan); jq -e 'any(.items[]; .id == "gone-keep" and .file == "old.txt" and .line == 1)' <<<"$w" > /dev/null || fail "the scan did not give the deleted line: $w"
+  out=$(loop release-scan file gone-keep:old.txt:1 2>&1) || fail "a warning of a deleted file could not be filed: $out"
+  jq -e '.cards | length == 1 and (.[0].body | contains("gone-keep at old.txt:1"))' "$tc" > /dev/null || fail "the deleted line's card does not name it: $(cat "$tc")"
+  w=$(rsscan); jq -e '[.items[] | select(.id == "gone-keep") | .filed] | length == 1 and .[0] != null' <<<"$w" > /dev/null || fail "the next scan did not mark the deleted line filed: $w"
+  out=$(loop release-scan file gone-keep:old.txt:1 2>&1); rc=$?
+  [ $rc = 2 ] && jq -e '.cards | length == 1' "$tc" > /dev/null || fail "the deleted line was filed again ($rc): $out"
+}
+
+# Bug caught (review of #3054, F4): dismiss and keep of a "del" pattern's warning read its line at the commit scanned,
+# which no longer has old.txt, so dismiss exited 1; and the scan read the dismissal's line there too, so kept it.
+t_relscandismissdel() {
+  local w out st=$T/$CASE/cards/release/scan-dismissed.json; rssetup 'keep me'
+  git -C "$R" rm -q old.txt && git -C "$R" commit -qm 'old.txt gone' || fail "the fixture could not be made"
+  mkdir -p "$ST/testactions" && echo '[{"id": "gone-keep", "regex": "keep me", "side": "del", "reason": "a kept line taken out"}]' > "$ST/testactions/patterns.json" \
+    || fail "the patterns file could not be made"
+  w=$(rsscan); jq -e 'any(.items[]; .id == "gone-keep" and .file == "old.txt" and .line == 1)' <<<"$w" > /dev/null || fail "the scan did not give the deleted line: $w"
+  out=$(loop release-scan dismiss gone-keep old.txt 1 --why 'taken out on purpose' 2>&1) || fail "dismiss of a deleted line failed: $out"
+  jq -e 'length == 1 and .[0].text == "keep me"' "$st" > /dev/null || fail "the store does not hold the deleted line's text: $(cat "$st")"
+  w=$(rsscan); jq -e '([.items[] | select(.id == "gone-keep")] | length) == 0 and [.dismissedItems[] | .id, .why] == ["gone-keep", "taken out on purpose"]' <<<"$w" > /dev/null \
+    || fail "the next scan did not leave the deleted line out: $w"
+  out=$(loop release-scan keep gone-keep old.txt 1 2>&1) || fail "keep of a deleted line failed: $out"
+  w=$(rsscan); jq -e 'any(.items[]; .id == "gone-keep") and .dismissed == 0' <<<"$w" > /dev/null || fail "keep did not bring the deleted line back: $w"
+}
+
+# Bug caught (review of #3054, F2, F3, F5): a Board form drawn on an older scan that dismisses or keeps the text of
+# another line at the same file and line in the newest scan (--sha names the scan the form was drawn on), and a stale
+# tab's second dismiss that replaces the reason saved first.
+t_relscanstale() {
+  local w out rc s1 st=$T/$CASE/cards/release/scan-dismissed.json; rssetup
+  w=$(rsscan); s1=$(jq -r .sha <<<"$w")
+  out=$(loop release-scan dismiss test-sleep a.test.sh 2 --why 'first reason' --sha "$s1" 2>&1) || fail "dismiss with the scan's sha failed: $out"
+  rsscan > /dev/null
+  out=$(loop release-scan dismiss test-sleep a.test.sh 2 --why 'second reason' --sha "$s1" 2>&1); rc=$?
+  [ $rc = 2 ] && jq -e 'length == 1 and .[0].why == "first reason"' "$st" > /dev/null && grep -q 'already dismissed' <<<"$out" \
+    || fail "a second dismiss replaced the saved reason ($rc): $out $(cat "$st")"
+  # Line 3 changes from "sleep 3" to "sleep 5" and a new scan runs: the form of the first scan is refused.
+  rsedit "$(printf 'echo one\n%s 1\n  %s 5\n' "$RSW" "$RSW")"
+  rsscan > /dev/null; cp "$st" "$STUB/store-before"
+  out=$(loop release-scan dismiss test-sleep a.test.sh 3 --why 'on purpose' --sha "$s1" 2>&1); rc=$?
+  [ $rc = 2 ] && cmp -s "$st" "$STUB/store-before" && grep -q "not ${s1:0:12}" <<<"$out" || fail "dismiss of an older scan's form dismissed the new line ($rc): $out $(cat "$st")"
+  out=$(loop release-scan keep test-sleep a.test.sh 2 --sha "$s1" 2>&1); rc=$?
+  [ $rc = 2 ] && cmp -s "$st" "$STUB/store-before" || fail "keep of an older scan's form changed the store ($rc): $out $(cat "$st")"
+  out=$(loop release-scan keep test-sleep a.test.sh 2 --sha "$(jq -r .patternWarnings.sha "$RUN")" 2>&1) || fail "keep with the newest scan's sha failed: $out"
+}
+
+# Bug caught: a filed warning that claims another line of the same pattern and text in the same file.
+t_relscanfilesame() {
+  local w out rc tc; rssetup; tc=$ST/testactions/cards.json
+  rsedit "$(printf 'echo one\n%s 1\n%s 1\n' "$RSW" "$RSW")"
+  loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
+  rsscan > /dev/null
+  out=$(loop release-scan file test-sleep:a.test.sh:3 2>&1) || fail "release-scan file of line 3 failed: $out"
+  out=$(loop release-scan file test-sleep:a.test.sh:2 2>&1) || fail "line 2, of the same text as line 3, was taken as filed: $out"
+  w=$(rsscan); jq -e --slurpfile c "$tc" '[.items[].filed] == [$c[0].cards[1].id, $c[0].cards[0].id]' <<<"$w" > /dev/null || fail "the scan did not mark each line with its own card: $w $(cat "$tc")"
+  out=$(loop release-scan file test-sleep:a.test.sh:2 2>&1); rc=$?
+  [ $rc = 2 ] && jq -e '.cards | length == 2' "$tc" > /dev/null || fail "line 2 was filed again ($rc): $out"
+}
+
+# Bug caught: a warning whose card was shut, or whose issue was closed, before its first pick, kept as filed for good.
+t_relscanfileshut() {
+  local w out c tc; rssetup; tc=$ST/testactions/cards.json
+  loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
+  rsscan > /dev/null
+  out=$(loop release-scan file test-sleep:a.test.sh:2 2>&1) || fail "release-scan file failed: $out"
+  c=$(jq -r '.cards[0].id' "$tc")
+  out=$(loop shut "$c" 2>&1) || fail "shut $c failed: $out"
+  jq -e '.cards == []' "$tc" > /dev/null || fail "shut did not take $c off the record: $(cat "$tc")"
+  out=$(loop release-scan file test-sleep:a.test.sh:2 2>&1) && grep -q '^conveyor: release-scan: filed ' <<<"$out" || fail "a warning of a card shut before its pick was not filed again: $out"
+  jq -e '.cards | length == 1' "$tc" > /dev/null || fail "no new card was filed after $c was shut: $(cat "$tc")"
+  # A GitHub issue: the release's gh, which files no issue, with gh issue create and gh issue view --json closed as the
+  # shared gh has them (an issue numbered from 7001; closed when $STUB/gone names it).
+  loop control rules releaseissues=on > /dev/null || fail "control rules did not take releaseissues=on"
+  mv "$STUB/gh" "$STUB/gh.rel" && printf '%s\n' '#!/usr/bin/env bash' \
+    'case "$1 $2" in "issue create") n=$((7001 + $(cat "$STUB/made" 2>/dev/null | wc -l))); echo "$n" >> "$STUB/made"; echo "https://github.com/o/r/issues/$n" ;;' \
+    '  "issue view") grep -qx "$3" "$STUB/gone" 2>/dev/null && echo "{\"closed\": true}" || echo "{\"closed\": false}" ;;' \
+    '  *) exec "$STUB/gh.rel" "$@" ;; esac' > "$STUB/gh" && chmod +x "$STUB/gh" || fail "the gh stub could not be made" # stub: the release's gh (runsetup()) has no issue calls; this adds two
+
+  out=$(loop release-scan file test-sleep:a.test.sh:3 2>&1) || fail "release-scan file of an issue failed: $out"
+  w=$(rsscan); jq -e '.items[1].filed == 7001' <<<"$w" > /dev/null || fail "the scan did not mark line 3 filed in the open issue 7001: $w"
+  echo 7001 > "$STUB/gone"
+  w=$(rsscan); jq -e '.items[1].filed == null' <<<"$w" > /dev/null || fail "the scan kept line 3 filed in issue 7001, closed before its pick: $w"
+  out=$(loop release-scan file test-sleep:a.test.sh:3 2>&1) && grep -q 'filed 7002' <<<"$out" || fail "line 3 of the closed issue 7001 was not filed again: $out"
+}
+
+# Bug caught: the limit of the store of filed warnings that drops the entry of a card that has not ended, so that its
+# warning is filed again.
+t_relscanfilekeep() {
+  local out rc tc st=$T/$CASE/cards/release/scan-filed.json; rssetup; tc=$ST/testactions/cards.json
+  loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
+  rsscan > /dev/null
+  out=$(loop release-scan file test-sleep:a.test.sh:2 2>&1) || fail "release-scan file failed: $out"
+  # 500 entries after it, of a card that has ended: it is in no record.
+  jq -c '. + [range(500) | {id: "x", file: "x.sh", text: "t\(.)", nth: 0, card: "tc-gone", time: "2026-12-01T00:00:00Z"}]' "$st" > "$st.new" && mv "$st.new" "$st" \
+    || fail "the store could not be filled"
+  out=$(loop release-scan file test-sleep:a.test.sh:3 2>&1) || fail "release-scan file of line 3 failed: $out"
+  jq -e --slurpfile c "$tc" 'length == 2 and map(.card) == [$c[0].cards[0].id, $c[0].cards[1].id]' "$st" > /dev/null \
+    || fail "past the limit, the store did not keep the entries of open cards alone: $(jq -c 'length, .[:3]' "$st")"
+  out=$(loop release-scan file test-sleep:a.test.sh:2 2>&1); rc=$?
+  [ $rc = 2 ] && jq -e '.cards | length == 2' "$tc" > /dev/null || fail "a warning of an open card was filed again past the limit ($rc): $out"
+}
+
+# Bug caught: a dismissal or a keep of a warning the last scan does not hold that exits 0 or writes the store.
+t_relscanrefuse() {
+  local w out rc st=$T/$CASE/cards/release/scan-dismissed.json; rssetup
+  out=$(loop release-scan dismiss test-sleep a.test.sh 2 --why 'no scan yet' 2>&1); rc=$?
+  [ $rc = 2 ] && [ ! -e "$st" ] || fail "dismiss with no scan did not exit 2 alone ($rc): $out"
+  rsscan > /dev/null
+  out=$(loop release-scan dismiss test-sleep a.test.sh 1 --why 'not a warning' 2>&1); rc=$?
+  [ $rc = 2 ] && [ ! -e "$st" ] && grep -q 'holds no warning test-sleep at a.test.sh:1; nothing changed' <<<"$out" || fail "dismiss of a line with no warning did not exit 2 alone ($rc): $out"
+  out=$(loop release-scan dismiss raw-fsync a.test.sh 2 --why 'another pattern' 2>&1); rc=$?
+  [ $rc = 2 ] && [ ! -e "$st" ] || fail "dismiss of another pattern's id did not exit 2 alone ($rc): $out"
+  out=$(loop release-scan keep test-sleep a.test.sh 2 2>&1); rc=$?
+  [ $rc = 2 ] && [ ! -e "$st" ] || fail "keep of a warning not dismissed did not exit 2 alone ($rc): $out"
+  out=$(loop release-scan dismiss test-sleep a.test.sh 2 2>&1); rc=$?
+  [ $rc = 2 ] && [ ! -e "$st" ] || fail "dismiss with no reason did not exit 2 alone ($rc): $out"
+  # Bug (review E1): keep took back the dismissal of a line of the same text that the scan never warned about. Line 2
+  # comes before the newest tag; the same text added as line 4 is the one warning of that text.
+  git -C "$R" tag v1.0.1 && git -C "$R" push -q origin v1.0.1 && rsedit "$(printf 'echo one\n%s 1\n  %s 3\n%s 1\n' "$RSW" "$RSW" "$RSW")" \
+    || fail "the fixture could not be made"
+  w=$(rsscan); jq -e '[.items[].line] == [4]' <<<"$w" > /dev/null || fail "the scan since v1.0.1 did not give line 4 alone: $w"
+  out=$(loop release-scan dismiss test-sleep a.test.sh 4 --why 'on purpose' 2>&1) || fail "dismiss failed: $out"
+  cp "$st" "$STUB/store-before"
+  out=$(loop release-scan keep test-sleep a.test.sh 2 2>&1); rc=$?
+  [ $rc = 2 ] && cmp -s "$st" "$STUB/store-before" && grep -q 'holds no warning test-sleep at a.test.sh:2; nothing changed' <<<"$out" \
+    || fail "keep of a line the scan did not warn about did not exit 2 alone ($rc): $out $(cat "$st")"
+}
+
+# Bug caught (review of #3054, F1): release-prep gave the scan to jq as one argument, so a scan whose dismissed list
+# ran over the 131072 bytes one argument may have kept no patternWarnings in the record, and keep exited 2. A file
+# with a 100-byte path holds 500 lines of one warning, all dismissed by one entry.
+t_relscanbig() {
+  local w out p st=$T/$CASE/cards/release/scan-dismissed.json; rssetup
+  p="$(printf 'd%.0s' $(seq 40))/$(printf 'f%.0s' $(seq 51)).test.sh"
+  mkdir -p "$R/${p%/*}" && for i in $(seq 500); do printf '%s %s\n' "$RSW" 1; done > "$R/$p" && git -C "$R" add "$p" \
+    && git -C "$R" commit -qm 'test: big' && mkdir -p "${st%/*}" \
+    && jq -n --arg w "$RSW 1" --arg f "$p" '[{id: "test-sleep", file: $f, text: $w, why: "on purpose", time: "2026-01-01T00:00:00Z"}]' > "$st" \
+    && [ ${#p} = 100 ] || fail "the fixture could not be made"
+  # BASH_ENV empty: the runner's (tools/sh-accel/load.sh) loads a jq builtin, which takes an argument of any size; the
+  # engine run by hand runs the jq program, which Linux starts only with each argument under 128 KiB.
+  w=$(BASH_ENV='' rsscan); [ ${#w} -gt 131072 ] && jq -e '.dismissed == 500 and (.dismissedItems | length) == 500' <<<"$w" > /dev/null \
+    || fail "the scan did not keep all 500 dismissed warnings in a record over 131072 bytes (${#w} bytes): ${w:0:300}"
+  out=$(loop release-scan keep test-sleep "$p" 1 2>&1) || fail "keep of a dismissed warning in a large scan failed: $out"
+}

@@ -25,5 +25,22 @@
       .then((n) => { if (asked.get(sh) === c && c.n !== n) { c.n = n; redraw(); } });
     return c.n;
   }
-  window.DASH_APP.part('heals-cards', () => ({ countOf }));
+  // The label of the selection bar's harm button for the kinds of the checked rows: Queue N harm cards when each is a
+  // Real bug (kind harm), else Move up to harm. Plain data: no row is drawn to choose it.
+  const upLabel = (kinds) => (kinds.length && kinds.every((k) => k === 'harm') ? `Queue ${kinds.length} ${kinds.length === 1 ? 'harm card' : 'harm cards'}` : 'Move up to harm');
+  // What a selection bar's sheet opens with, for the checked rows rs ({ key, e: { repo, area } }): one project (repos
+  // is how many projects they are in; a bar with more than one files no card), the area with the most entries checked
+  // (null for no area; the first of a tie, by order of rs) and every key checked, those of other areas too. Plain data,
+  // used by the Self-heals bar (parts/heals-page.js) and the Docs bar (parts/heals-docs.js). No row: null.
+  function sheetOf(rs) {
+    if (!rs.length) return null;
+    const by = new Map();
+    rs.forEach((r) => { const k = r.e.area || ''; by.set(k, (by.get(k) || []).concat(r)); });
+    const top = Array.from(by.values()).sort((x, y) => y.length - x.length)[0][0];
+    return { repos: new Set(rs.map((r) => r.e.repo)).size, repo: top.e.repo, area: top.e.area || null, keys: rs.map((r) => r.key) };
+  }
+  // The most entry ids one filing of the batch sheet may send: the host refuses more (heals batch|docs,
+  // .claude/scripts/dashboard_server_control.py). overBy(n): how many of n kept entries are past it, 0 when none.
+  const MOST = 400, overBy = (n) => Math.max(0, n - MOST);
+  window.DASH_APP.part('heals-cards', () => ({ countOf, upLabel, sheetOf, MOST, overBy }));
 })();

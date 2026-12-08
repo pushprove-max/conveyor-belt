@@ -560,9 +560,18 @@ it lands gives its entries back, and `retry` of it takes them again, or is refus
 `conveyor.sh heals harm <id>...` (the Board's "Move up to harm") files each entry as its own follow-up at once, and
 `conveyor.sh heals drop <id>...` (the Board's "Drop now") takes entries off the list. Either way the entry goes to
 the record of dropped entries with why it left, and each entry counts its sightings.
-`conveyor.sh heals check` (the Board's "Check which are fixed") checks the open entries against main with Haiku and
-Sonnet calls. A call that fails is tried one more time, 20 seconds later, but not when its output says a usage limit
-or a refused login. When a call fails for good, the check fails and its reason quotes the call's own words, with
+`conveyor.sh heals harm --again <id>` gives back the blocked card of an entry moved up to harm, as `retry` does, or
+files a new card when its card has no record, and the dropped entry names it; a card in flight, queued, landed or
+closed files nothing (exit 2).
+`conveyor.sh heals check` (the Board's "Check which are fixed") checks the open entries against main with calls of a
+first and a second reader: Haiku and Sonnet on Claude by default, or the models that
+`conveyor.sh control heals check.first|check.second <model> [<effort>]` sets, on Claude, Codex or OpenCode. Each call
+can only read the copy of main. `conveyor.sh heals fix` (the Board's "Fix comments with <fixer>") runs its fixer,
+judge and larger model on the models that `conveyor.sh control heals fix.fixer|fix.judge|fix.second` sets, else on the
+pack's `heals.fix.*` (docs/configuration.md, Self-heals fix). The Board's Rules tab sets all five in its **Self-heals**
+rows, under **Models & AI**. Before a run, the Board shows the cost of the last done run on the same models, else its
+estimate for the default models while each step is at its default, else "no estimate for this model". A call that fails is tried one more time, 20 seconds later. A Claude call is not
+tried again when its output says a usage limit or a refused login. When a call fails for good, the check fails and its reason quotes the call's own words, with
 what looks like a credential left out. The call's prompt, output and error output go to `healscheck-failed/` (`ask`,
 `out` and `err`, readable by the user alone) beside `healscheck.json` in the state folder, and the record's
 `failedAt` names that folder. A later failed check writes over it. When they cannot be copied, the reason says so.
@@ -587,8 +596,13 @@ so on), at medium effort. The Board's Judge row offers every installed CLI, says
 the judge runs on the reviewer's CLI, and shows the model the judge runs on when it is left at default. When the judge cannot run, fails
 or gives an answer that cannot be read, every finding is accepted: no card is blocked by the judge. An answer with some lines that cannot be read keeps the decisions of the lines that can: a finding with no such line, or with two decision lines, is accepted. A line that starts with the finding's number but is not a decision, such as `F1 is a real problem`, does not cancel the finding's one decision line. The `judge` field of the review's line then keeps the last 2,000 characters of the answer and the number of findings decided.
 A review that the judge reads also leaves a line of step `judge` in the card's records, written right before the review's
-line. Its fields are `of` (`review`), `model`, `effort`, `sec`, `tokens`, `usage` and `stats` of the judge, and `judgedAt`,
-the time the judge's call ended. Its result is `ok`, or `failed` with `reason`, the text of why. The card's track draws the
+line. Its fields are `of` (`review`), `model`, `effort`, `sec`, `tokens`, `usage` and `stats` of the judge, `cli` (the CLI
+its seat ran it on), and `judgedAt`, the time the judge's call ended. A build, fix, rebase or review line has `cli` too, and
+so does a stopped one, a fit line with a judge call, a split, grown or seats line and a keep-warm ping's line:
+`claude`, `codex`, `opencode` or `antigravity`, from the seat that ran it, never worked out from its tokens; a line written
+before this field has none. A running step's live record names it as `seatCli`. The snapshot gives each record of the
+card's track that ran a model its `model`, `effort`, `usd` and that `cli` (null with none on its line), the step that runs
+now its live record's. The judge line's result is `ok`, or `failed` with `reason`, the text of why. The card's track draws the
 judge's bar to end at `judgedAt`, not at the line's `time`. A sum of `usage` by step holds the judge's tokens under step `judge`, and a sum by model holds them under the judge's model.
 The review's own line keeps the `judge` field as before. A review with no finding, and a review that reuses the last one,
 leave no `judge` line.
@@ -649,15 +663,38 @@ judge calls (`agy conversations clean <id>`). A conversation that `agy` cannot c
 ## OpenCode builder
 
 The builder seat (build, fix and rebase sessions) can run any model OpenCode exposes. Choose it with
-`conveyor.sh control model opencode <provider>/<model>` (the provider and model as `opencode models` names them; one
-it does not list is taken as typed, and fails in the card when OpenCode cannot run it) or in the Board's Builder row on the Rules tab; the pack's `models.allowed.opencode`,
-as `opencode:<provider>/<model>`, can name one as the seat's default. OpenCode 1.x,
-or 2.x with `--standalone` and `--archived`, must be on PATH (`npm install -g opencode-ai@1` for 1.x,
-`npm install -g @opencode/cli` for 2.x) and signed in to the provider (`opencode auth login`). OpenCode is
-given no effort: name the model alone. A step it runs names its model `opencode:<provider>/<model>`.
+`conveyor.sh control model opencode <provider>/<model> [effort]` (the provider and model as `opencode models` names them; one
+it does not list is taken as typed, and fails in the card when OpenCode cannot run it) or in the Board's Builder row on the Rules tab, where a list of more
+than 20 models is a find field: type a part of the name, then click the model; the pack's `models.allowed.opencode`,
+as `opencode:<provider>/<model>`, can name one as the seat's default. OpenCode 2.x,
+with `--standalone` and `--archived`, must be on PATH (`npm install -g @opencode/cli`; OpenCode 1.x is no longer
+supported: to upgrade, run that command, then `conveyor.sh doctor`) and signed in to the provider (`opencode auth login`). A step it
+runs names its model `opencode:<provider>/<model>`.
 
-Each session runs `opencode run --model <provider>/<model> --format json --auto` in the card's worktree (on 2.x with
-`--standalone`, so it does not use the shared `opencode service`, and `--archived`), under the build timeout, with the same prompt (the brief and the card rules) on stdin as a Claude session. `--auto` approves
+The builder, fix and test-fix seats run at the seat's effort (the control record's `effort` for the seat: minimal, low,
+medium, high, xhigh or max), which OpenCode takes as the model's variant: `--model <provider>/<model>#<effort>`. A seat
+with no effort passes no variant. The step's line keeps the effort, as a Claude step's does. The variants differ by
+model and OpenCode lists none: a build whose model has no such variant ends on OpenCode's "Variant unavailable" error,
+and is blocked as a session that did not start, with that reason. It is not tried again at another effort, and its
+check session before the card is put back runs at the seat's effort too. A card's own OpenCode builder
+(`control card <issue> builder`) set with no effort runs with no variant, not at the project builder's effort.
+
+`conveyor.sh control model|fix|test-fix opencode <provider>/<model> [effort]` sets the builder, fix or test-fix seat
+(`fix` and `test-fix` default: the card's builder). With an effort, or with none and a model that `opencode models`
+does not list, it first makes one OpenCode run of that model and variant (`opencode run --standalone --archived`, the
+prompt "Reply with the one word OK.", 60 seconds at most) and writes nothing when OpenCode refuses it:
+"Variant unavailable" prints "<model> has no effort <effort> on OpenCode. Pick another effort, or Default effort.", and
+"Invalid model reference" prints "OpenCode has no model <name>. A model is <provider>/<model>, as `opencode models`
+lists it." Any other end of the run (a timeout, no sign-in) saves the seat. A listed model with no effort runs nothing.
+`conveyor.sh preset apply <id>` and `preset putback` check each OpenCode builder, fix or test-fix seat that they change
+in the same way, all at once. A seat with no CLI and a model that `models.allowed.opencode` lists is an OpenCode seat.
+When OpenCode refuses one, it prints the same text and changes no rule. An apply with no `--version` writes the version
+that it checked: when a new version is saved during the check, the apply is refused and you preview the preset again.
+When a rule or the preset in force changes during the check (a reset, an undo) so that the apply or the putback would
+write an OpenCode seat it did not check, it is refused and changes no rule: run it again.
+
+Each session runs `opencode run --standalone --archived --model <provider>/<model>[#<effort>] --format json --auto` in the card's
+worktree (`--standalone`, so it does not use the shared `opencode service`), under the build timeout, with the same prompt (the brief and the card rules) on stdin as a Claude session. `--auto` approves
 every permission nothing denies, as a Claude session's bypass mode does; OpenCode's run mode denies its question
 tool itself. The project's own OpenCode config is not read (`OPENCODE_DISABLE_PROJECT_CONFIG`), as a Claude session
 reads no project settings; the config file the engine writes for the card (`<worktree>.opencode.json`, named by
@@ -688,32 +725,29 @@ a Codex reviewer it reads none, and Claude's limit holds no card back).
 
 Every command guard of a Claude card session applies to an OpenCode one. A Claude session runs the PreToolUse hooks of
 the card's settings file (`<worktree>.settings`: `card-settings.json` and the pack's `hooks.json`); an OpenCode
-session loads the guard plugin (on 1.x `opencode/guard.mjs`, with OpenCode's `tool.execute.before`; on 2.x the
-plugin folder `opencode/v2/`, with OpenCode's `execute.before` tool hook), which before each tool call gives the call,
-in the shape Claude Code gives a hook, to `opencode/guard.sh`, and that runs the same hooks of the same file and
-refuses the call as Claude Code does, with the hook's message, as the table shows. On 1.x, a `read`, `grep`, `glob`,
-`list`, `todowrite` or `todoread` call that no hook of the file and no deny rule of that tool covers runs without
-`opencode/guard.sh`.
+session loads the guard plugin (the plugin folder `opencode/v2/`, with OpenCode's `execute.before` tool hook), which
+before each tool call gives the call, in the shape Claude Code gives a hook, to `opencode/guard.sh`, and that runs the
+same hooks of the same file and refuses the call as Claude Code does, with the hook's message, as the table shows.
 
 | Guard | Claude session | OpenCode session |
 | --- | --- | --- |
-| Bash hooks: `git-safety.sh`, `bash-guardrails.sh` (the 4 GB heap cap on test runs, where a `node --test` call with no heap flag runs with `--max-old-space-size=4096` when it is the only `node` call in the command and its `node` is not in quotes, and an uncapped call beside a second `node` call or with a quoted `"node"`, a larger heap or a call with no test file named is refused; no search over an unbounded path; no shell write into a code file, whose message in a card session names the Edit tool and `replace_all`; an `aws` call with no profile name for it (`AWS_PROFILE` or `--profile`) is refused, also when `NAME=VALUE` or `NAME+=VALUE` words come before it, with a path in a value or not (`X=/tmp aws s3 ls`, `env -C /tmp X=/tmp AWS_PROFILE= aws s3 ls`); and the rest), `adversarial-review-gate.sh`, `dependency-addition-guard.sh`, `machine-service-guard.sh` (no `systemctl` restart or stop of `conveyor-machine.service`), and the pack's Bash hooks (its privacy egress guard among them, when it has one) | PreToolUse hooks, matcher `Bash` | the plugin runs them on each `bash` call (`shell` on 2.x); a call a hook rewrites (an unbounded search run over the checkout instead) runs as rewritten |
-| Edit and write hooks: `dependency-addition-guard.sh`, `ruling-cite-gate.sh`, `bugfix-test-lock.sh`, `decided-write-guard.sh`, `plan-before-edit.sh`, the pack's `Edit\|Write\|MultiEdit` hooks | PreToolUse hooks | the plugin runs them on each `edit`, `multiedit` and `write` call, given as Claude's Edit, MultiEdit and Write, and on each file of an `apply_patch` call (the file tool OpenCode gives GPT models in place of `edit` and `write`; `patch` on 2.x): an added file as a Write of its contents, each chunk of an updated one as an Edit, a moved or deleted one as a Write to its path; one file refused refuses the patch |
+| Bash hooks: `git-safety.sh`, `bash-guardrails.sh` (the 4 GB heap cap on test runs, where a `node --test` call with no heap flag runs with `--max-old-space-size=4096` when it is the only `node` call in the command and its `node` is not in quotes, and an uncapped call beside a second `node` call or with a quoted `"node"`, a larger heap or a call with no test file named is refused; no search over an unbounded path; no shell write into a code file, whose message in a card session names the Edit tool and `replace_all`; an `aws` call with no profile name for it (`AWS_PROFILE` or `--profile`) is refused, also when `NAME=VALUE` or `NAME+=VALUE` words come before it, with a path in a value or not (`X=/tmp aws s3 ls`, `env -C /tmp X=/tmp AWS_PROFILE= aws s3 ls`); and the rest), `adversarial-review-gate.sh`, `dependency-addition-guard.sh`, `machine-service-guard.sh` (no `systemctl` restart or stop of `conveyor-machine.service`), and the pack's Bash hooks (its privacy egress guard among them, when it has one) | PreToolUse hooks, matcher `Bash` | the plugin runs them on each `shell` call; a call a hook rewrites (an unbounded search run over the checkout instead) runs as rewritten |
+| Edit and write hooks: `dependency-addition-guard.sh`, `ruling-cite-gate.sh`, `bugfix-test-lock.sh`, `decided-write-guard.sh`, `plan-before-edit.sh`, the pack's `Edit\|Write\|MultiEdit` hooks | PreToolUse hooks | the plugin runs them on each `edit` and `write` call, given as Claude's Edit and Write, and on each file of a `patch` call (the file tool OpenCode gives GPT models in place of `edit` and `write`): an added file as a Write of its contents, each chunk of an updated one as an Edit, a moved or deleted one as a Write to its path; one file refused refuses the patch |
 | Denied reads (`permissions.deny`, `Read(**/package-lock.json)`) | permission rule | `guard.sh` refuses a call of that tool on a matching path |
 | `worker-ask-guard.sh`: a card session asks nobody | PreToolUse hook on AskUserQuestion | `opencode run` denies its question tool, and the plugin refuses it |
-| No subagent (`--disallowedTools Agent`) | flag | the plugin refuses `task` (`subagent` on 2.x) |
+| No subagent (`--disallowedTools Agent`) | flag | the plugin refuses `subagent` |
 | No MCP server (`--strict-mcp-config`) | flag | the plugin refuses every tool it does not map to a Claude tool, each MCP tool among them |
 
-An `apply_patch` call that does not read as a patch (no `*** Begin Patch` ... `*** End Patch`) or names no file is
-refused, as are `patch` and `batch` on 1.x. A patch with a line the plugin cannot read is refused, and the message
+A `patch` call that does not read as a patch (no `*** Begin Patch` ... `*** End Patch`) or names no file is
+refused. A patch with a line the plugin cannot read is refused, and the message
 gives the line number. This includes a change line before the first `@@` line of its file, a file header with an
 indent, and a line after the closing `*** End Patch`. A context line ` *** End Patch` in a hunk does not close the
 patch. A hook marked `onFailure: block` that
 crashes or runs past its timeout refuses the call, as for Claude; guards that cannot run at all (no settings file, a
 runner that fails) refuse every call. No guard of a Claude session goes unenforced in an OpenCode one, so the card's
-report names none. The seat refuses to start, and the card blocks saying why, when OpenCode is not 1.x or 2.x (the plugin
-APIs the guard plugins are written for), when `opencode run --help` of a 2.x does not show `--standalone` and
-`--archived`, when the guard plugin of that version or `guard.sh` is missing, or when the card's settings file is.
+report names none. The seat refuses to start, and the card blocks saying why, when OpenCode is not 2.x (a 1.x is refused
+with the 2.x install command), when `opencode run --help` of a 2.x does not show `--standalone` and
+`--archived`, when the guard plugin or `guard.sh` is missing, or when the card's settings file is.
 Plugins you installed for OpenCode (`~/.config/opencode`) do not load in a builder session (OpenCode builder, above).
 
 ## Codex builder
@@ -915,7 +949,6 @@ date.
 | `sessionID` on each event | `lib/claudelast.sh`: `OCSESSID`, for `claudelast()`, `resumeid()` and `ocidkeep()` | none | not run on a real OpenCode |
 | `--auto` | `lib/session.sh`: `builder()` | 2.4.1 | 2026-12-02: the call ran a shell command with no prompt |
 | `--standalone`, `--archived` (2.x) | `builder()`, `ocrun()`; `lib/paths.sh`: `ocmajor()` finds them in `opencode run --help` | 2.4.1 | 2026-12-02 |
-| `--pure`, `-m <provider>/<model>` with `--variant` (1.x) | `lib/review.sh`: `ocrun()` | none | not run: no OpenCode 1.x is on the check machine |
 | `opencode --version`, `opencode run --help` | `lib/paths.sh`: `ocmajor()` | 2.4.1 | 2026-12-02 |
 | `opencode models`, one `<provider>/<model>` a line | `lib/control.sh`: `climodels()` | 2.4.1 | 2026-12-02 |
 | `step_start`, and `text` with `part.text` | `lib/session.sh`: `OPENCODEANSWER` (both); `lib/testaction.sh`: `TATEXT` (`part.text`); `watch()` reads only the `text` type, and shows "writing" | 2.4.1 | 2026-12-02 |
@@ -925,10 +958,7 @@ date.
 | `part.state.input` `filePath`, `pattern`, `description`, `url` of a `tool_use` | `watch()` | none | not seen: on 2.4.1 the `read` tool named its file in `path`, which `watch()` does not read, and no other tool was called |
 | `reasoning` events | `watch()` | none | not seen: on 2.4.1, `ocrun()`'s call with `#high` reported reasoning tokens in `step_finish` but gave no `reasoning` event |
 | `error` events (any one is a failed run for `jq/opencoderead.jq`), with `error.message` (2.x), for a model that does not exist | `lib/session.sh`: `NOSTARTSAID`, `APISAID`; `jq/opencoderead.jq` | 2.4.1 | 2026-12-02 |
-| `error` events, with `error.data.message` or `error.name` (1.x) | `NOSTARTSAID`, `APISAID` | none | not run: no OpenCode 1.x is on the check machine |
 | `error` events with the provider's HTTP status as a number in `error.status`, with `error.type` and `error.message` (2.x), for a 429 or a 5xx of the model API, and `error.type` `provider.transport` for a lost connection | `APISAID` | 2.4.1 | 2026-12-02: read in the CLI's own code, which writes `status` from the provider's HTTP status; no rate limit or outage was met on the check machine |
-| `error` events with a number `statusCode` in `error.data` (1.x), for a 429 or a 5xx of the model API | `APISAID` | none | not run: no OpenCode 1.x is on the check machine |
-
 ## Research lane
 
 `conveyor.sh lane research create`, run in the project's checkout, makes the research lane: a worktree at the host
@@ -1492,8 +1522,14 @@ Make it run alone and the speed-up cards, the mutation check and `testaction run
 `test.poolCommand`, the card's test step and its run again after a failure run their files on the workers of that command in place of one process a file
 ([Which tests a card runs](../docs/configuration.md#which-tests-a-card-runs)). Each process has the file's own
 time limit, its `# timeout: <seconds>` line, if it has one. When the file runs past it, Conveyor stops the file
-and every process it started, and the file fails. For a file of `conveyor/tests/`, the limit counts only the time
-that its cases run, not the time that they wait for a free test slot. A file with no such line has no limit of its own: the `testTimeout`
+and every process it started, and the file fails. The limit counts only the time that the file's cases run: not the
+time that they wait for a free test slot, and not the time that the file's runner waits for room in the temp folder
+before they start (`share_take` in `.conveyor/test-share.sh`, up to the host file's `testTmpWaitSec`). Each file's
+command gets the path of a wait file in `CONVEYOR_TEST_SLOTWAIT`, and its runner writes its waits there, so another
+project's runner can write its own waits the same way. The file holds one line: `<seconds>`, the seconds waited so
+far, or, while a wait goes on, `<seconds> <epoch second the wait began>`, for example `12 1796659200`; Conveyor adds the
+seconds since that epoch second. A runner adds to the seconds already in the file. With no such variable (a file run
+by hand), nothing is written. A file with no `# timeout:` line has no limit of its own: the `testTimeout`
 setting limits the whole run, shared by all its files. The `# timeout:` limit is multiplied by the run's load factor, the
 1-minute load average per core, never less than 1 and never more than 3, rounded up to whole seconds. Each run gets
 the factor in `CONVEYOR_LOAD_FACTOR`, and the line that says a file timed out gives the factor when it is over 1
@@ -2888,6 +2924,20 @@ of the repository with no `.` or `..` part, no `//` and no `/` at its end. The s
 diff signature that the dossier gives. Then a block for each card: a
 `CARD: <title>` line, `FOR: <pattern id>`, `PROOF: <sha>, <sha>...`, the text of the issue and an `END CARD` line.
 
+On the line under a `PATTERN` line of the tier `LINT` with the signature `none`, the model can give a match:
+`MATCH: <a file glob, or *> | <a Python regular expression>`. The line is cut at its first `|`, so the expression can
+hold `|`. A `MATCH` line under a pattern of another tier, or of a signature, goes in `skipped` with the reason, and
+its pattern keeps what it has. When the session ends, `conveyor/tools/detectors.py` tests each match on the distinct
+commits that the `PROOF` lines of its pattern's cards cite. A fix commit shows the pattern when the match finds a line
+that it removed and no line that it added. Any other commit shows it when the match finds a line that it added and
+no line that it removed. The match reads the files that its glob fits, but not a file under a folder named
+`fixtures`, and not a test file (the pack's `tests.patterns`) unless the glob fits only test files. A moved file gives
+no lines. The match is matched when 2 or more of its proof commits show it and it finds 5% or less of the lines of
+its files at the head. It must have at most 200 characters, compile with Python `re`, and have a glob that fits a
+file. Each test runs in a child process that is stopped after 10 seconds. A match that is not matched goes in
+`skipped` with one reason, such as `shows in 1 of 3 proof commits` or `fits 100% of the lines`, and its pattern and
+cards stay. A matched pattern keeps `match`, `matchGlob` and `matchProof` (`{shows, of}`).
+
 A scan of the self-heals also gives the model the dossier's `selfHeals.escalationRadar`, and tells it to put the
 patterns of those areas, files and families before P3 cleanup. A `PROOF` line can also cite self-heal ids. A self-heal
 id is `h` or `d` and 12 hexadecimal digits, and the dossier's `selfHeals` must give it. The model can then give these
@@ -2919,9 +2969,9 @@ text and the reason. A scan keeps at most 25 patterns and 15 cards. A card is no
 - its `FOR` names no pattern that was kept, or the block has no `END CARD`, a bad field or no text.
 
 A scan that ended done writes its patterns to `testactions/patterns.json`: `watermarkSha`, `lastScanId`,
-`lastScanAt` and `patterns` (`[{id, tier, severity, summary, target, signature, area, baselinePerWeek, status,
-dismissReason, filedIssue, filedIssues, filedEvidence, landedSha, afterPerWeek, healIds, baselineHealsPerWeek,
-afterHealsPerWeek}]`). A new pattern is `proposed`. A pattern that is filed, landed or
+`lastScanAt` and `patterns` (`[{id, tier, severity, summary, target, signature, match, matchGlob, area,
+baselinePerWeek, status, dismissReason, filedIssue, filedIssues, filedEvidence, landedSha, before, after, outcome,
+signatureKnown, healIds, baselineHealsPerWeek, afterHealsPerWeek}]`). A matched pattern has `signatureKnown` true. A store that an older scan wrote can also hold `afterPerWeek`, an old rate a week. A new pattern is `proposed`. A pattern that is filed, landed or
 dismissed keeps its status. `watermarkSha` moves forward to the newest commit scanned, but only after a scan with no
 `--diff` and no `--area` that read each commit after it: `--since all`, or `--since` the `watermarkSha` or an older
 commit. A scan with `--since <N>d`, or from a newer commit, or from a commit when the store has no `watermarkSha`,
@@ -2937,7 +2987,7 @@ The snapshot gives the scans in `tests.patternScan`:
 - `watermarkSha`, `lastScanId`, `lastScanAt` and `patterns`: as in the store.
 - `commitsSinceWatermark`: the number of commits on main after `watermarkSha`. It is `null` when the store has no
   watermark or main does not hold it.
-- `tracked`: the rates of the landed patterns (see below).
+- `tracked`: the counts of the landed patterns (see below).
 
 With no store, `patterns` and `tracked` are empty lists, and `latest`, `watermarkSha`, `lastScanId`, `lastScanAt`
 and `commitsSinceWatermark` are `null`. When the store does not read, each key but `running` is `null`.
@@ -2945,15 +2995,25 @@ and `commitsSinceWatermark` are `null`. When the store does not read, each key b
 The scan gives `commitaudit.py` the ids of the dismissed patterns, and its prompt tells the model not to propose them
 again. When the model proposes one again, the scan leaves out that `PATTERN` line and its cards, and names the line in
 `skipped`. When a scan starts, each `filed` pattern whose card landed becomes `landed`, and `landedSha` is the commit
-of that landing. A scan with no `--diff` also measures each `landed` pattern: it counts the commits after `landedSha`
-that the signature finds, for each week since then (one week at the least). When the scan ends done, `afterPerWeek`
-holds that rate. A pattern whose `landedSha` is not on main is not measured. A pattern whose signature is `none`, or
-names no known signature, is not measured either: the count of all bug commits is not a count of that pattern. Its
-`afterPerWeek` is set back to null, so it has no `delta`. The scan also counts the self-heals on the files of the
+of that landing. A scan with no `--diff` also counts each `landed` pattern. The after side is the commits after
+`landedSha` up to the head. The before side is the same number of commits before `landedSha`, or fewer when the
+history is shorter. `landedSha` is on neither side. When the card's `filedEvidence` keeps an area, both sides count
+only the commits and lines of that area. The log is read with rename detection, so the lines of a moved file are not
+new lines. On each side, `exposed` is the commits that add or remove a line of a file that the signature reads, and
+`hits` is the exposed commits with a line that the signature finds. A signature does not read a file under a folder
+named `fixtures`, or a test file unless its files are only test files (`test-sleep`). A pattern with a `match` and no
+signature is counted with its match, which reads the files that the match test reads. When the scan ends done, `before` and `after` hold
+`{hits, exposed}`, and `outcome` holds one state: `Not enough commits` (a side has under 30 exposed commits),
+`No hits before or after`, `Lower after` (the share of hits after is lower) or `Not lower after`. The count of each
+pattern runs in a child process that is stopped after 10 seconds. Then `before` and `after` are null, `outcome` is
+`Rate not available: time limit`, and the scan goes on. A pattern whose `landedSha` is not on main is not counted. A
+pattern with no `match` whose signature is `none`, or names no known signature, is not counted either: its `before`, `after` and
+`outcome` are set to null. The scan also counts the self-heals on the files of the
 pattern's `healIds`, for each week before `landedSha` and for as many weeks after it. `baselineHealsPerWeek` and
-`afterHealsPerWeek` hold those rates. They are null for a pattern with no `healIds`. The snapshot's `tests.patternScan.tracked` gives each landed pattern that has both rates:
-`{id, landedSha, baselinePerWeek, afterPerWeek, delta}`, where `delta` is `afterPerWeek` less `baselinePerWeek`. A
-negative `delta` means the pattern comes back less often since its prevention landed.
+`afterHealsPerWeek` hold those rates. They are null for a pattern with no `healIds`. The snapshot's
+`tests.patternScan.tracked` gives `{id, landedSha, before, after, outcome, estimate}` for each landed pattern that a
+scan counted (`estimate` null), and for each landed pattern that has only the old rates a week (`before`, `after` and
+`outcome` null, `estimate` `{baselinePerWeek, afterPerWeek}`).
 
 `conveyor.sh pattern-scan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of the
 pattern scan `<id>`, as `suite-plan file` files the cards of a suite plan, with the same rule, records, refusals and
@@ -2962,8 +3022,9 @@ pattern scan `<id>`, as `suite-plan file` files the cards of a suite plan, with 
 files sets the `status` of its pattern to `filed` in `patterns.json`, and `filedIssue` to the issue number, or to the
 card id of a card with no GitHub issue. `filedIssues` keeps each card filed for the pattern, and the pattern becomes
 `landed` when any of them lands on main (the pack's `defaultBranch`), also after the archive run moved its records
-out. `filedEvidence` keeps the `signature`, `baselinePerWeek`, `healIds` and `area` of the scan of each filed card.
-When a card lands, the pattern takes the values of that card, and its rates measure that card in that area. A `landed` or `dismissed` pattern keeps its status. When the owner dismisses a
+out. `filedEvidence` keeps the `signature`, `match`, `matchGlob`, `baselinePerWeek`, `healIds` and `area` of the scan
+of each filed card.
+When a card lands, the pattern takes the values of that card, and its counts measure that card in that area. A `landed` or `dismissed` pattern keeps its status. When the owner dismisses a
 pattern while the command files the cards before its card, that card and the cards after it are not filed (exit 1). A card with no GitHub
 issue is shown as Pattern scan. The command refuses (exit 2), and files nothing, when a card is for a dismissed
 pattern, or when an edited title or text names a person, an email, a link or a handle, or holds an item that the

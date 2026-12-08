@@ -1,13 +1,79 @@
 // SPDX-License-Identifier: Apache-2.0
 // A card's own builder, reviewer and judge on the Board, of the project steered or of another one. Part of
 // panels/board.js, which asks for it by name (DASH_APP.use) and gives it what it uses; boot.js loads it before the
-// panels. parts/board-cards.js draws them under a card (seats, seatsNote) for the project projectOf() gives.
+// panels. parts/board-cards.js draws them under a card (seats, seatsNote) for the project projectOf() gives. Its second
+// part, seat-menus, holds no state: the row of a seat's menus (seatMenus) and the Self-heals steps (HEALS, healsOf), which
+// the Rules tab's Self-heals rows (parts/rules-moves.js) and the Self-heals tab (parts/heals-page.js) use too.
 (() => {
   'use strict';
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end). later:
   // the Board's shared names, read when called: drawn is of parts/board-cards.js, a later part.
   let S, num, issues, ctl, say, send, button, later;
   const drawn = () => later.drawn();
+
+  // ---- a seat's row of menus, of data alone: the part seat-menus gives it to other panels too ----
+  const listOf = (v) => (Array.isArray(v) ? v : []);
+  // The efforts model's CLI takes in seat s (a seat of modelSettings): the CLI that the pack lists the model under
+  // (allowed); none with no seat or no model.
+  function seatEfforts(s, model) {
+    if (!s || !model) return [];
+    const cli = cliOf(s, model), e = cli && s.clis && s.clis[cli] ? s.clis[cli].efforts : null;
+    return listOf(e).filter((x) => typeof x === 'string');
+  }
+  const cliOf = (s, model) => Object.keys((s && s.allowed) || {}).find((c) => listOf(s.allowed[c]).includes(model.replace(/^opencode:/, ''))) || null;
+  // One seat's row (key): its name, a model menu (first: the entry of no model of its own, value '') of the models
+  // choices, each as modelName names it, and an effort menu (effortFirst, then efforts(model)) shown only while a model
+  // is picked, with same in its place. d: {model, effort}, the row's choice, which a change sets; a model no longer in
+  // choices shows as the first entry and marks d stale until the model menu changes. change(what), when given, is
+  // called after a change of the model or the effort menu. act and aria name the menus (data-act, aria-label).
+  function seatMenus(h, { key, act, name, aria, first, choices, modelName, efforts, effortFirst, same, d, change }) {
+    const row = h('div', 'board-seat-row');
+    row.dataset.seat = key;
+    const m = h('select', null), e = h('select', null), eff = h('label', 'board-seat-effort'), quiet = h('span', 'board-seat-same', same);
+    m.dataset.act = `${act}-model-${key}`; e.dataset.act = `${act}-effort-${key}`;
+    m.setAttribute('aria-label', aria('model')); e.setAttribute('aria-label', aria('effort'));
+    const opt = (v, text) => { const o = h('option', null, text); o.value = v; return o; };
+    m.append(opt('', first), ...choices.map((c) => opt(c, modelName(c))));
+    m.value = d.model;
+    if (m.selectedIndex < 0) { m.value = ''; d.model = ''; d.stale = true; }
+    m.title = m.options[m.selectedIndex].textContent;
+    const fill = () => {
+      e.replaceChildren(opt('', effortFirst), ...efforts(d.model).map((x) => opt(x, x)));
+      // With no model of its own there is no effort to pick: say so, in place of a greyed menu with no reason.
+      eff.hidden = !d.model; quiet.hidden = !!d.model;
+      if (!efforts(d.model).includes(d.effort)) d.effort = '';
+      e.value = d.effort;
+    };
+    fill();
+    m.addEventListener('change', () => { d.model = m.value; d.stale = false; m.title = m.options[m.selectedIndex].textContent; fill(); if (change) change('model'); });
+    e.addEventListener('change', () => { d.effort = e.value; if (change) change('effort'); });
+    eff.append(h('span', 'board-label', 'Effort'), e);
+    row.append(h('span', 'board-label', name), m, eff, quiet);
+    return row;
+  }
+  // The five steps of the Self-heals buttons (`conveyor.sh control heals <key>`): [key, row name, the seat of
+  // modelSettings whose models it takes]. A step that only reads takes the reviewer's, one that changes files the builder's.
+  const HEALS = [['check.first', 'Check: first reader', 'reviewer'], ['check.second', 'Check: second reader', 'reviewer'],
+    ['fix.fixer', 'Fix: fixer', 'builder'], ['fix.judge', 'Fix: judge', 'reviewer'], ['fix.second', 'Fix: larger model', 'builder']];
+  // The models a Self-heals step takes from seat s: those the pack allows the seat on claude, codex or opencode.
+  const healsChoices = (s) => listOf(s && s.choices).filter((c) => typeof c === 'string' && ['claude', 'codex', 'opencode'].includes(cliOf(s, c)));
+  // The model step key runs on: {model, effort, set}. set: the control record's heals (heals) names a model for it
+  // that the pack still allows the step's seat (ms: modelSettings, or its reviewer and builder; with none given, any
+  // model), as healsmodel() (lib/healscheck.sh) passes over one it no longer allows; else the model is the step's
+  // default (defaults: the snapshot's selfheals.stepModels; null when it has none).
+  function healsOf(heals, defaults, key, ms) {
+    const [g, k] = key.split('.'), grp = heals && typeof heals === 'object' ? heals[g] : null, o = grp && typeof grp === 'object' ? grp[k] : null;
+    const seat = (HEALS.find(([x]) => x === key) || [])[2], allowed = (m) => !ms || healsChoices(ms[seat]).includes(m);
+    if (o && typeof o === 'object' && typeof o.model === 'string' && o.model && allowed(o.model)) return { model: o.model, effort: typeof o.effort === 'string' && o.effort ? o.effort : null, set: true };
+    return { model: defaults && typeof defaults === 'object' && typeof defaults[key] === 'string' ? defaults[key] : null, effort: null, set: false };
+  }
+  // Whether every step of run g (check or fix) runs on its default model at the default effort (medium, or none named),
+  // as healsOf reads it: the Board's estimates are for those alone. A step set to its default model is at the default.
+  const healsAtDefault = (heals, defaults, g, ms) => HEALS.every(([key]) => {
+    const x = healsOf(heals, defaults, key, ms);
+    return !key.startsWith(`${g}.`) || !x.set || (x.model === healsOf(null, defaults, key).model && (x.effort === null || x.effort === 'medium'));
+  });
+  window.DASH_APP.part('seat-menus', () => ({ seatMenus, seatEfforts, HEALS, healsChoices, healsOf, healsAtDefault }));
 
   // Settings: the card's (or queued issue's) builder, reviewer and judge, each its own (the control record's cards,
   // `conveyor.sh control card`) or the project's (modelSettings); one of its own is marked. Opened, each seat has a
@@ -43,15 +109,7 @@
   const seatKey = (P, n) => `${P.repo}#${n}`;
   const ownSeats = (n, P) => { const c = P.ctl, o = c && c.cards && typeof c.cards === 'object' ? c.cards[String(n)] : null; return o && typeof o === 'object' ? o : {}; };
   const projSeat = (k, P) => { const m = P.d.modelSettings, s = m && typeof m === 'object' ? m[k] : null; return s && typeof s === 'object' ? s : null; };
-  // The efforts a model's CLI takes in the seat: the CLI that the pack lists the model under (allowed).
-  function effortsOf(k, model, P) {
-    const s = projSeat(k, P);
-    if (!s || !model) return [];
-    const bare = model.replace(/^opencode:/, '');
-    const cli = Object.keys(s.allowed || {}).find((c) => issues(s.allowed[c]).includes(bare));
-    const e = cli && s.clis && s.clis[cli] ? s.clis[cli].efforts : null;
-    return issues(e).filter((x) => typeof x === 'string');
-  }
+  const effortsOf = (k, model, P) => seatEfforts(projSeat(k, P), model);
   // The effort a card's own seat with no effort of its own runs at, as the engine works it out (cardfit, lib/control.sh):
   // the project's, else medium when the model's CLI does not take it; none when the CLI takes none (an OpenCode builder).
   function ownEffort(k, model, pe, P) {
@@ -155,35 +213,16 @@
     const h = S.ctx.h, n = item.issue, d = S.seats.draft, f = h('div', 'board-seats-form');
     const s = item.seats && typeof item.seats === 'object' ? item.seats : null, run = s && s.run && typeof s.run === 'object' ? s.run : {};
     SEATS.forEach(([k, name]) => {
-      const p = projSeat(k, P), row = h('div', 'board-seat-row');
+      const p = projSeat(k, P);
       // What the seat runs on with no seat of the card's own: the seat the rule set (the Judge's pick, a trial or a
       // promoted one: seats.run), else the project's (seatRun with no own seat).
       const { x, by } = seatRun(k, P, {}, run), whose = by ? `${SEATBY[by].charAt(0).toUpperCase()}${SEATBY[by].slice(1)}` : 'Project\'s';
-      row.dataset.seat = k;
-      const m = h('select', null), e = h('select', null), eff = h('label', 'board-seat-effort'), same = h('span', 'board-seat-same', by ? 'the effort it names' : 'the project\'s effort');
-      m.dataset.act = `seat-model-${k}`; e.dataset.act = `seat-effort-${k}`;
-      m.setAttribute('aria-label', `${name} model of #${n}`); e.setAttribute('aria-label', `${name} effort of #${n}`);
-      const opt = (v, text) => { const o = h('option', null, text); o.value = v; return o; };
-      m.append(opt('', `${whose}: ${x && x.model ? seatText(x) : 'not set'}`), ...issues(p && p.choices).map((c) => opt(c, S.ctx.modelName(c))));
-      m.value = d[k].model;
-      // A saved model no longer in the allowed list matches no option: show the project's. The seat is marked stale
-      // until the model menu changes, so Save does not read this as an edit and clear the saved setting; the base keeps
-      // the saved model, so a later explicit choice of Project's still clears it.
-      if (m.selectedIndex < 0) { m.value = ''; d[k].model = ''; d[k].stale = true; }
-      m.title = m.options[m.selectedIndex].textContent;
-      const fill = () => {
-        e.replaceChildren(opt('', 'Project\'s effort'), ...effortsOf(k, d[k].model, P).map((x) => opt(x, x)));
-        // With the project's model there is no effort to pick: say so, in place of a greyed menu with no reason.
-        eff.hidden = !d[k].model; same.hidden = !!d[k].model;
-        if (!effortsOf(k, d[k].model, P).includes(d[k].effort)) d[k].effort = '';
-        e.value = d[k].effort;
-      };
-      fill();
-      m.addEventListener('change', () => { d[k].model = m.value; d[k].stale = false; m.title = m.options[m.selectedIndex].textContent; fill(); });
-      e.addEventListener('change', () => { d[k].effort = e.value; });
-      eff.append(h('span', 'board-label', 'Effort'), e);
-      row.append(h('span', 'board-label', name), m, eff, same);
-      f.append(row);
+      // A saved model no longer in the allowed list is marked stale (seatMenus) until the model menu changes, so Save
+      // does not read it as an edit and clear the saved setting; the base keeps the saved model, so a later explicit
+      // choice of Project's still clears it.
+      f.append(seatMenus(h, { key: k, act: 'seat', name, aria: (w) => `${name} ${w} of #${n}`, first: `${whose}: ${x && x.model ? seatText(x) : 'not set'}`,
+        choices: issues(p && p.choices), modelName: S.ctx.modelName, efforts: (m) => effortsOf(k, m, P), effortFirst: 'Project\'s effort',
+        same: by ? 'the effort it names' : 'the project\'s effort', d: d[k] }));
     });
     f.append(button('Save', 'btn-quiet', 'seats-save', `Save the settings of #${n}`, () => {
       const was = S.seats.base;

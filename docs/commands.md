@@ -376,7 +376,21 @@ Cards:
 - `control [<action>]` changes the control record. `control depends` writes an issue's `Depends on:` line on GitHub.
   `control card <issue> ...` sets an issue's own builder, reviewer and judge, and `control card <issue> pick` asks the
   judge to choose them ([Configuration](configuration.md#settings-for-one-card)).
-  `control model|reviewer|judge|tests <cli> <model> [effort]` sets a seat on claude, codex, opencode or antigravity.
+  `control heals check.first|check.second <model> [<effort>]` sets the model of the first or second reader of
+  `heals check`: a model that the pack's `models.allowed` lists for the reviewer on claude, codex or opencode. A model
+  the pack does not allow, or an effort that its CLI does not take, is refused with the reason, and nothing changes.
+  An OpenCode model is checked by one OpenCode run first, as an OpenCode builder seat is, and an effort or model
+  OpenCode refuses is not saved. With no effort, the reader runs at medium, and an OpenCode model runs with no variant. `control heals check.first
+  default` takes the setting off, and the reader runs on its default model again.
+  `control heals fix.fixer|fix.judge|fix.second <model> [<effort>]` sets the model of a step of `heals fix` in the
+  same way. The judge only reads, so it takes a model that `models.allowed` lists for the reviewer. The fixer and the
+  second model change files, so they take a model that `models.allowed` lists for the builder. `control heals
+  fix.fixer default` takes the setting off, and the step runs on the pack's `heals.fix.fixer` again, or on its default
+  model when the pack sets none. On the Board, the **Self-heals** rows of the Rules tab (**Models & AI**) send
+  `control heals` for each of the five steps ([Board](board.md)).
+  `control model|reviewer|judge|tests|fix|test-fix <cli> <model> [effort]` sets a seat on claude, codex, opencode or antigravity.
+  An OpenCode builder, fix or test-fix seat set with an effort is checked by one OpenCode run first, and an effort or
+  model OpenCode refuses is not saved ([OpenCode builder](../conveyor/README.md#opencode-builder)).
   With no effort, `agy` uses its default for the model. An antigravity build runs `agy -p` in the card's worktree.
   A review and its judge run there too. A `testaction judge` or `testaction explain` runs in a copy of main. A
   `control card <issue> pick` call or a split check runs in a scratch folder. A build ends at the pack's
@@ -391,7 +405,8 @@ Tests:
   `full-test --no-cache push` run each test file, also the files that the test cache or an earlier green run keeps
   ([The test cache of the full test suite](configuration.md#the-test-cache-of-the-full-test-suite)). A run goes on
   when the command that started it ends. `full-test stop` stops the run, its test command too, and records it as
-  stopped by the owner.
+  stopped by the owner. The run's log then names the processes it ended (`told to end: ending <pids>`, or
+  `told to end: no child found`) and says when they have ended.
 - `push-now` pushes what landed as Conveyor pushes each card when the rule is On, with no `test.full` run: the test
   files linked to the landings run first when `push.check` or Push after a combined test run is on, then the project's
   pre-push hook. When Push after a combined test run is on (`pushbatch`) and `pushbatchtests` is `all`, every test file of
@@ -546,7 +561,17 @@ Tests:
   `testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>]
   [--source <commits|selfheals|both>] [--model <cli>:<model>:<effort>]` asks the Tests seat, or the model of
   `--model`, in a read-only session, for the bug classes that come back in the git history and for cards that stop
-  them. `--source` sets what the scan reads: the commits, the self-heals lists, or both (the default; `commits` with
+  them. For a `LINT` pattern with no signature, the model can give a `MATCH: <glob> | <regular expression>` line.
+  The scan tests the match on the commits that the pattern's cards cite. A fix shows the pattern when the match finds
+  a line that the fix removed and no line that it added. Another commit shows it when the match finds a line that the
+  commit added and no line that it removed. The match must show in 2 or more of these commits, and find 5% or less of
+  the lines of its files now. Lines under a
+  `fixtures` folder, lines of a moved file, and test files (unless the glob fits only test files) do not count. A
+  matched pattern is counted with its match before and after its card lands: the commits after the landing commit,
+  and the same number of commits before it. The landing commit is on neither side. On each side, the count gives the
+  commits that change a file of the match (exposed) and, of these, the commits that add a line that the match finds
+  (hits). A removed line is not a hit. A match that is not matched is named in
+  the scan's skipped lines with the reason. `--source` sets what the scan reads: the commits, the self-heals lists, or both (the default; `commits` with
   `--diff`). A scan of the self-heals can also propose self-heals to move up to harm, to drop, or to fix as a batch.
   It never changes the self-heals lists. The Board's Commit patterns drawer shows these proposals. Its buttons run
   `heals harm`, `heals drop` and `heals batch` on the entries that you pick, and **Audit self-heal patterns** on the
@@ -673,6 +698,12 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   card gets the area of the file that the finding names, else the map's `other` area, else the entry's own area
   ([The pack](configuration.md#the-pack)).
   When GitHub does not give the labels of the entry's issue, the command stops and that entry stays on the list.
+- `heals harm --again <id>` queues the card of one entry that you moved up to harm, when that card did not land.
+  The id is the dropped entry's. When its card is blocked, the command gives it back, as `retry <card>` does. When
+  its card has no record any more, the command files a new card from the entry's finding, as `heals harm` does,
+  and the dropped entry then names the new card. When the card is in flight, queued, landed or closed, the command
+  files nothing, says why and exits 2, so a second run right after the first files no second card. A card whose
+  issue is closed on GitHub counts as closed, even when the card blocked before the issue was closed.
 - `heals drop <id>...` takes entries off the self-heals list now. Each is kept with the dropped entries, and comes
   back when a review finds it again.
 - `heals sort` sorts the queued follow-up cards and the open finding issues: `harm` stays, `docs drift` goes to the
@@ -684,13 +715,14 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   a label. Each open issue with no area label gets the area of the file that its body names, else the map's area for
   all other files. With no map in the pack, it changes nothing and exits 2.
 - `heals check` checks each open entry of the self-heals list against main as it is now, and drops the entries that
-  main fixed. It runs in the background and returns at once. Haiku (`claude-haiku-5-5`) reads the entries in a
-  read-only copy of main, 10 entries to a call and 4 calls at once. It calls each entry open, fixed or unsure. Sonnet
-  (`claude-sonnet-5-5`) then reads each entry that Haiku did not call open, and the verdict of Sonnet counts for it.
-  Haiku alone never drops an entry. A fixed entry leaves the list as fixed when main changed the first file that its
+  main fixed. It runs in the background and returns at once. The first reader reads the entries in a read-only copy
+  of main, 10 entries to a call and 4 calls at once. It calls each entry open, fixed or unsure. The second reader then
+  reads each entry that the first reader did not call open, and the verdict of the second reader counts for it. The
+  first reader alone never drops an entry. By default the first reader is Haiku (`claude-haiku-5-5`) and the second
+  reader is Sonnet (`claude-sonnet-5-5`), both on Claude at medium effort. `control heals` sets another model for each. A fixed entry leaves the list as fixed when main changed the first file that its
   finding names after the entry was listed, or when main no longer has that file. A fixed entry whose file did not
   change stays on the list, marked `fixed-unchanged`, for you to read. Each other entry stays, marked `open` or
-  `unsure`, with the reason of the model. A verdict with no reason counts as no verdict: when Sonnet gives none, the
+  `unsure`, with the reason of the model. A verdict with no reason counts as no verdict: when the second reader gives none, the
   entry stays, marked `unsure`. An entry that a batch card holds is not checked, and the docs list is not
   checked. When a review shows the finding of an entry again while the check runs, the check does not mark or drop that
   entry. The check costs about $0.02 for each entry at list price. `healscheck.json` in the state folder gives
@@ -726,9 +758,14 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   the lint and with no review and no Test step. A lint finding stops that landing: no fix session changes the text that
   passed. An entry whose file landed, and an entry that the second model calls `STALE`, leaves the list as fixed. Each
   other entry of the run stays on the list with the mark `fix` and the reason. When a landing fails, no entry of the
-  run leaves the list, and the record gives the reason. The models are the pack's `heals.fix.fixer`,
-  `heals.fix.judge` and `heals.fix.second` ([Self-heals fix](configuration.md#self-heals-fix)). When one is not in the
-  `claude` list of `models.allowed`, the command exits 2 and names it. One run at a time, and none while a `heals check`
+  run leaves the list, and the record gives the reason. The models are the ones that `control heals fix.fixer`,
+  `fix.judge` and `fix.second` set, else the pack's `heals.fix.fixer`, `heals.fix.judge` and `heals.fix.second`
+  ([Self-heals fix](configuration.md#self-heals-fix)), else `claude-haiku-5-5`, `claude-haiku-5-5` and
+  `claude-opus-5-5`, at medium effort when no effort is set. Each session runs on the CLI of its model: claude, codex or
+  opencode. The fixer and the second model can change files only in their worktree, and the judge only reads. A
+  session that fails or gives no answer is started one more time. A Claude session is not started again when its
+  output says a usage limit or a refused login. When the pack's model is not in a list of `models.allowed` for its
+  step, the command exits 2 and names it. One run at a time, and none while a `heals check`
   runs: a second start exits 2. A run of more than 600 entries exits 2. Four sessions run at once, and a session ends
   after 25 minutes. `healsfix.json` in the state folder gives main's commit, the state, the progress of each step, the
   dollars so far and each landing; `healsfix-<run id>.jsonl` gives a line for each entry of the run: the result of
@@ -736,7 +773,7 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
 - `heals fix stop` stops the fix that runs. It lands what passed so far and leaves the other entries open. When no fix
   runs, it exits 2. `heals fix stop <run id>` stops the fix only when its `id` in `healsfix.json` is `<run id>`.
 
-  On the Board, **Fix comments with Haiku** on the Self-heals tab runs `heals fix`, and **Stop the fix run** runs
+  On the Board, **Fix comments with <fixer>** on the Self-heals tab runs `heals fix`, and **Stop the fix run** runs
   `heals fix stop <run id>` ([Self-heals tab](board.md#self-heals-tab)).
 
 Findings that repeat:
@@ -913,6 +950,30 @@ GitHub and releases:
   `release-run atonce` prints the most test files a parallel suite runs at once on the machine it runs on.
   `release-run atonce --machine local` prints that number for a run on this machine.
   Add `--machine local` at the end to run that one suite on this machine, whatever `control suite-machine` chose.
+- `release-scan dismiss <pattern id> <file> <line> --why <reason> [--sha <commit>] [--base <tag>]` marks one
+  warning of the last diff scan of `release-prep` as a false hit. It keeps `{id, file, text, why, time}` in `release/scan-dismissed.json`
+  in the cards folder, where `text` is that line at the commit the scan read (at the tag, for a pattern whose `side`
+  is `del`: a line the range took out). Later scans leave the warning out of `count` and
+  `items` and give how many they left out as `dismissed`. The dismissal holds when the line moves and ends when the
+  line's text changes. The file keeps the newest 500 dismissals. A file that cannot be read dismisses nothing, and
+  the scan says so. The scan also lists every warning it left out as `dismissedItems`.
+  `release-scan keep <pattern id> <file> <line> [--sha <commit>] [--base <tag>]` takes a dismissal back, so the next
+  scan gives the warning again. Each exits 2 and writes nothing when the last scan holds no such warning: for `keep`,
+  none that it gave or left out at that line ([Releases](releases.md)). Each also exits 2 and writes nothing when
+  `--sha` names a commit other than the last scan's, or `--base` a tag other than the one it scanned from, as the
+  Board's controls send the scan they show. `dismiss` also exits 2 when
+  the warning is already dismissed: run `keep` first to give another reason. Each also moves the warning in the last
+  scan's record in `release/run.json`: `dismiss` to `dismissedItems` with its reason, `keep` back to `items`.
+- `release-scan file <pattern id>:<file>:<line>...` files one fix card for those warnings of the last diff scan. The
+  card's text names each warning's id, file:line, kind and summary. It has the type label, the last priority and the
+  area label of the file that most of the warnings name. The card is queued. It is held when a warning names a file
+  in `pipelineFiles`. With `rules.releaseissues` off it is a card with no GitHub issue. The command keeps
+  `{id, file, text, nth, card, time}` for each warning in `release/scan-filed.json` in the cards folder. The key is a
+  dismissal's, with the line read at the tag for a pattern whose `side` is `del`, and `nth`: which of the warnings
+  with the same id, file and text it is, in line order. While that card has not landed or closed, and was not shut
+  or closed before its first pick, the scan gives the warning with `filed: <card>`, and the command does not file it
+  in a second card. Past 500 entries, the command drops those of cards that have ended. It exits 2 and files nothing when the last scan holds no such warning,
+  or when each warning is in such a card already. `release-prep` and `release` do not wait for the card.
 - `control suite-mode serial` or `control suite-mode parallel` sets how the release suite runs its test files when a
   run names no mode. The default is `serial`. A `--serial` or `--parallel` flag on one run wins for that run.
   `full-test` runs its suite in this mode too.

@@ -6,7 +6,7 @@
 // of their own; with search text, every rule that matches, by group (index()). One row a rule, each with what it does and its control; a choice of two or more is one segmented control (seg). The
 // rows, each in the group and part SETS gives it: the Reviews part's Most and Least reviews per card, Minor findings end the reviews, Why the last 50 cards stopped reviewing; the Card seats part's Builder, then Build prompt (Full or Lean) and Fix session (Resume or Fresh) (parts/rules-suite.js), then Reviewer (Builder and Reviewer: CLI, model and effort), Judge (on or off, CLI, model and effort), Findings the Judge always accepts (the finding kinds the
 // judge always accepts, with the kinds the review prompt names to pick from), Card account, Review account, Serena (the card sessions that start with Serena, a checkbox a role, with what the build machine
-// found: parts/rules-suite.js). Cards at once, Pause at the weekly Claude limit (Off, 90%, 95%, 98%, beside the weekly limit's use), Test files at once (a stepper for the record's suiteAtOnce, 1 to
+// found: parts/rules-suite.js), the Self-heals part's one row of five (the model and effort of each step of Check which are fixed and Fix comments: parts/rules-moves.js). Cards at once, Pause at the weekly Claude limit (Off, 90%, 95%, 98%, beside the weekly limit's use), Test files at once (a stepper for the record's suiteAtOnce, 1 to
 // 999; a note when it is above the machine's test slots, which it runs at; "needs a newer Conveyor" for a record without it), Release suite mode (the record's suiteMode: One by one or In parallel,
 // what a release takes when its press names no mode; "needs a newer Conveyor" for a record without it), Release suite runs on (the record's suiteMachine: This machine, a Namespace Devbox or a Linux
 // box over ssh, with Check the box; parts/rules-suite.js), Stop a card's tests at the first failure (the record's rules.failfast: On or Off; parts/rules-suite.js), Run tests in the Test step only (the
@@ -92,7 +92,7 @@
     ['queue', 'Queue & intake', 'Choose which issues enter the belt and where they start.', [['filter', 'Issue filtering', 'build', 'never', 'dep-guard', 'followupdepth'],
       ['start', 'Where new issues start', 'start', 'start-collaborator', 'start-outside', 'flakyheld'], ['split', 'Large issue splitting', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars']]],
     ['models', 'Models & AI', 'Three roles work on each card: Builder, Reviewer and Judge.', [['reviews', 'Reviews', 'reviewsmax', 'reviewsmin', 'minorstop', 'reviewstops'], ['seats', 'Card seats', 'builder', 'build-prompt', 'fix-session', 'reviewer', 'judge', 'judge-always'],
-      ['routing', 'Automatic model routing', 'pick'], ['accounts', 'Accounts & code search', 'account', 'review-account', 'serena']]],
+      ['routing', 'Automatic model routing', 'pick'], ['accounts', 'Accounts & code search', 'account', 'review-account', 'serena'], ['healsmodels', 'Self-heals', 'heals-models']]],
     ['belt', 'Belt & lanes', 'How many cards run at the same time, and on which cores.', [['concurrency', 'Belt concurrency', 'cap', 'lanes'], ['host', 'Host resources', 'cores']]],
     ['testing', 'Testing & checks', 'Choose the checks of each card and of a release.', [['checks', 'Card checks', 'lint', 'testskip', 'teststep', 'spine', 'teststeponly', 'failfast'],
       ['mutation', 'Mutation testing', 'mutation'], ['suite', 'Release test suite', 'suite-mode', 'atonce', 'suite', 'nightly']]],
@@ -656,11 +656,11 @@
     KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, BAR, OB, num, list, ctl, same, plural, prio, pre,
     isArea, areaName, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn, why, undoOf, draftOf,
     draftPut, draftDrop, say, run, button, lastRead, lastLine, HELD, IFILTERS, limitsLine, CAP0, onbMake, lock, draw, relength, PANELS, placed };
-  Object.assign(shared, window.DASH_APP.use('rules-prices', shared));
+  Object.assign(shared, window.DASH_APP.use('rules-prices', shared), window.DASH_APP.use('seat-menus'));  // seat-menus: of parts/board-seats.js, with no state
   Object.assign(shared, window.DASH_APP.use('rules-moves', shared));
   const suite = window.DASH_APP.use('rules-suite', shared);
   Object.assign(shared, suite, window.DASH_APP.use('rules-spine', shared));
-  Object.assign(shared, window.DASH_APP.use('rules-lanes', shared));
+  Object.assign(shared, window.DASH_APP.use('rules-lanes', shared), window.DASH_APP.use('rules-modelfind', shared));
   Object.assign(shared, window.DASH_APP.use('rules-presets', shared));
   Object.assign(shared, window.DASH_APP.use('rules-rows', shared));
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));

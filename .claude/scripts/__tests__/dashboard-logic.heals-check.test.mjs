@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Self-heals check's record as the Board reads and draws it (parts/heals-check.js recOf, fixedOf, stepOf, splitOf,
+// readBy), called with plain data.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const src = readFileSync(new URL('../../dashboard/parts/heals-check.js', import.meta.url), 'utf8');
+const parts = {};
+vm.runInNewContext(src, { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } } });
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const { recOf, fixedOf, stepOf, splitOf, readBy } = parts['heals-check']({ num });
+
+// Bug it catches: a Board that serves its last good data.js from before the steps were named first and second reads
+// models.first and finds none, so it shows "2 fixed of 0", progress at zero, no open split, and credits the first
+// reader alone for a second reader's verdict.
+test('recOf: a project check with haiku and sonnet names draws the same counts, progress, split and readers', () => {
+  const old = {
+    state: 'done', usd: 0.18, counts: { fixedDropped: 2, open: 7 },
+    steps: [{ name: 'haiku', done: 9, of: 9 }, { name: 'sonnet', done: 2, of: 2 }, { name: 'files', done: 2, of: 2 }],
+    models: { haiku: { entries: 9, open: 7, usd: 0.03 }, sonnet: { entries: 2, open: 0, usd: 0.15 } },
+  };
+  const rec = recOf({ repo: 'r', check: old });
+  assert.equal(fixedOf(rec), '2 fixed of 9');
+  assert.deepEqual({ ...stepOf(rec, 'first') }, { done: 9, of: 9 });
+  assert.deepEqual({ ...stepOf(rec, 'second') }, { done: 2, of: 2 });
+  const n = { first: 'Haiku', second: 'Sonnet' };
+  assert.equal(splitOf(rec, n), '7 Haiku · 0 Sonnet');
+  assert.equal(readBy({ by: 'sonnet' }, n), 'Haiku, then Sonnet');
+  assert.equal(readBy({ by: 'haiku' }, n), 'Haiku');
+  assert.equal(readBy({ by: 'second' }, n), 'Haiku, then Sonnet');
+  // A record with both names keeps the new one's counts.
+  assert.equal(fixedOf(recOf({ check: { state: 'done', models: { haiku: { entries: 1 }, first: { entries: 3 } } } })), '0 fixed of 3');
+});
+
+// The Self-heals steps of the control record and the two runs' estimates, of parts/board-seats.js's seat-menus part
+// and parts/heals-fix.js, with plain data.
+const seatSrc = readFileSync(new URL('../../dashboard/parts/board-seats.js', import.meta.url), 'utf8');
+const fixSrc = readFileSync(new URL('../../dashboard/parts/heals-fix.js', import.meta.url), 'utf8');
+vm.runInNewContext(seatSrc + fixSrc, { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } } });
+const seats = parts['seat-menus']();
+const { estimate, ESTIMATE } = parts['heals-check']({ num, seats });
+const fix = parts['heals-fix']({ num, chk: parts['heals-check']({ num, seats }) });
+const DEFAULTS = { 'check.first': 'claude-haiku-5-5', 'check.second': 'claude-sonnet-5-5', 'fix.fixer': 'claude-haiku-5-5', 'fix.judge': 'claude-haiku-5-5', 'fix.second': 'claude-opus-5-5' };
+
+// Bug it catches: the control record's heals is read in the wrong place (heals.check.first is one step, not a flat
+// key), a setting with no model counts as set, or a step with none loses the pack's or the engine's default.
+test('healsOf: a step set in the control record runs on its model and effort; another on its default', () => {
+  const heals = { check: { first: { model: 'gpt-5.5-mini', effort: null } }, fix: { fixer: { model: 'opencode:p/m', effort: 'high' }, judge: { effort: 'low' } } };
+  assert.deepEqual({ ...seats.healsOf(heals, DEFAULTS, 'check.first') }, { model: 'gpt-5.5-mini', effort: null, set: true });
+  assert.deepEqual({ ...seats.healsOf(heals, DEFAULTS, 'fix.fixer') }, { model: 'opencode:p/m', effort: 'high', set: true });
+  assert.deepEqual({ ...seats.healsOf(heals, DEFAULTS, 'fix.judge') }, { model: 'claude-haiku-5-5', effort: null, set: false });
+  assert.deepEqual({ ...seats.healsOf(null, null, 'check.second') }, { model: null, effort: null, set: false });
+  assert.equal(seats.healsAtDefault(heals, DEFAULTS, 'check'), false);
+  assert.equal(seats.healsAtDefault({ fix: heals.fix }, DEFAULTS, 'check'), true);
+});
+
+// Bug it catches (#3087 review): a step set to its own default model, at no effort or medium, read as off the
+// default, so the Board said "no estimate for this model" for a check that runs on the default readers.
+test('healsAtDefault: a step set to its default model at the default effort is at the default; another effort is not', () => {
+  const at = (o) => seats.healsAtDefault({ check: { second: { model: 'claude-sonnet-5-5', ...o } } }, DEFAULTS, 'check');
+  assert.equal(at({}), true);
+  assert.equal(at({ effort: 'medium' }), true);
+  assert.equal(at({ effort: 'high' }), false);
+});
+
+// Bug it catches (#3087 review): a saved fixer the pack no longer allows the builder read as the fixer, so the button
+// named it and the estimate was withheld, while healsmodel() passes over it and runs the step on its default.
+test('healsOf: a saved model the pack no longer allows the step\'s seat runs on the default', () => {
+  const ms = { builder: { choices: ['claude-haiku-5-5'], allowed: { claude: ['claude-haiku-5-5'] } }, reviewer: { choices: [], allowed: {} } };
+  const heals = { fix: { fixer: { model: 'claude-fable-5-2' } } };
+  assert.deepEqual({ ...seats.healsOf(heals, DEFAULTS, 'fix.fixer', ms) }, { model: 'claude-haiku-5-5', effort: null, set: false });
+  assert.equal(seats.healsAtDefault(heals, DEFAULTS, 'fix', ms), true);
+  const kept = { ...ms, builder: { choices: ['claude-fable-5-2'], allowed: { claude: ['claude-fable-5-2'] } } };
+  assert.equal(seats.healsOf(heals, DEFAULTS, 'fix.fixer', kept).model, 'claude-fable-5-2');
+});
+
+// Bug it catches (#3087): with a reader set to another model, the check's ask prices it at ESTIMATE, the price of the
+// default readers, before any check with it is done; and Fix comments prices a run on another fixer at the pack's
+// heals.fix.estimate. Each is null ("no estimate for this model") until a run on those models is done, whose usd an
+// entry counts then; a done run on other models (the defaults, before the change) gives no price for the new ones.
+test('estimate: the default price only with every step at its default; with another model none until a run on it is done', () => {
+  const now = { first: 'gpt-5.5-mini', second: 'claude-sonnet-5-5' }, models = { first: { model: 'gpt-5.5-mini', entries: 4 }, second: { model: 'claude-sonnet-5-5' } };
+  assert.equal(estimate(null, 10, true, now), ESTIMATE * 10);
+  assert.equal(estimate(null, 10, false, now), null);
+  assert.equal(estimate({ state: 'running', usd: 1, models }, 10, false, now), null);
+  assert.equal(estimate({ state: 'done', usd: 0.4, models }, 10, false, now), 1);
+  const old = { state: 'done', usd: 0.4, models: { first: { model: 'claude-haiku-5-5', entries: 4 }, second: { model: 'claude-sonnet-5-5' } } };
+  assert.equal(estimate(old, 10, false, now), null);
+  // Back at the default after a run on another model: the default price, not that run's.
+  assert.equal(estimate({ state: 'done', usd: 0.4, models }, 10, true, { first: 'claude-haiku-5-5', second: 'claude-sonnet-5-5' }), ESTIMATE * 10);
+  const part = { estimate: 0.1 }, fnow = { fixer: 'opencode:p/m', judge: 'claude-haiku-5-5', second: 'claude-opus-5-5' };
+  assert.equal(fix.estimate(part, 3, true, null), 0.1 * 3);
+  assert.equal(fix.estimate(part, 3, false, null, fnow), null);
+  const run = { state: 'done', usd: 0.5, models: fnow, entries: [{ id: 'a' }, { id: 'b' }] };
+  assert.equal(fix.estimate(part, 3, false, run, fnow), 0.75);
+  assert.equal(fix.estimate(part, 3, false, { ...run, state: 'stopped' }, fnow), null);
+  assert.equal(fix.estimate(part, 3, false, { ...run, models: { ...fnow, fixer: 'claude-haiku-5-5' } }, fnow), null);
+});
+
+// Bug it catches (#3087 review): the check's results named the readers chosen since, not the ones that did the work.
+test('namesOf: a check names the models its record ran on, and a reader it keeps none of as the first or second reader', () => {
+  const { namesOf } = parts['heals-check']({ num, seats });
+  assert.deepEqual({ ...namesOf({ models: { first: { model: 'claude-haiku-5-5' }, second: { model: 'gpt-6-astra' } } }) }, { first: 'Haiku', second: 'gpt-6-astra' });
+  assert.deepEqual({ ...namesOf({ models: { first: { entries: 3 } } }) }, { first: 'the first reader', second: 'the second reader' });
+});
+
+// Bug it catches: a check dropped an entry as fixed, then a second check started and wrote over the project's record; the
+// dropped entry's run id no longer matched it, so its Dropped entries line and Last check said "the second reader".
+test('checkNamesOf: an entry checked by an earlier run keeps its readers\' names once another check is the record', () => {
+  const { checkNamesOf } = parts['heals-check']({ num, seats });
+  const c = { run: 'r1', why: 'gone', models: { first: { model: 'claude-haiku-5-5' }, second: { model: 'claude-sonnet-5-5' } } };
+  const later = { id: 'r2', state: 'running', models: { first: { model: 'gpt-6-astra' }, second: { model: 'gpt-6-astra' } } };
+  assert.deepEqual({ ...checkNamesOf(c, later) }, { first: 'Haiku', second: 'Sonnet' });
+  // An entry checked before entries kept the models: its own run's record while it is still the record, else no names.
+  const old = { run: 'r1', why: 'gone' };
+  assert.deepEqual({ ...checkNamesOf(old, { ...later, id: 'r1' }) }, { first: 'gpt-6-astra', second: 'gpt-6-astra' });
+  assert.deepEqual({ ...checkNamesOf(old, later) }, { first: 'the first reader', second: 'the second reader' });
+});

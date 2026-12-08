@@ -180,6 +180,51 @@ class Track(unittest.TestCase):
             self.assertEqual(rows, [{"name": "back to Build", "state": "done", "sec": None, "at": "2026-11-10T01:46:00Z",
                                      "chip": [why, "warn"]}], "one row a rebuild, at its first start line")
 
+    def test_model_steps_carry_model_effort_usd_and_cli(self):
+        """Bug caught (#3053): the track's records (the Card Inspector's step rows) held no model, effort, dollars or CLI.
+        Each record of a line with a priced model step has model (the priced one), effort, usd (timeline()'s) and cli
+        from the line's own field alone: an OpenCode build whose tokens are under claude is opencode, not claude, and a
+        review line from before the engine wrote cli is null, never guessed from its gpt model or Codex tokens. A blocked
+        line takes its spent session's step; the running fix takes model, effort, usd and cli (its seatCli) from its live
+        record, so a running record with no cli is caught. Two keep-warm pings written in one second (warmstop()) each
+        get their own dollars, not the first's twice. The test and lint records have none of the four. jq's track gives
+        the same."""
+        four = ("model", "effort", "usd", "cli")
+        log = [ln("picked", "01:00:00"), ln("start", "01:02:01", of="build"), ln("build", "01:20:00", took=900, cli="opencode"),
+               ln("test", "01:25:00", took=60, result="pass", before="review"), ln("start", "01:25:01", of="review"),
+               ln("judge", "01:29:50", of="review", sec=19, judgedAt="2026-11-10T01:29:40Z", cli="claude"),
+               ln("review", "01:30:00", took=280, result="NO-GO"), ln("lint", "01:31:00", result="findings", gate="review"),
+               ln("warm", "01:31:30", sec=2, pingedAt="2026-11-10T01:31:10Z", cli="claude"),
+               ln("warm", "01:31:30", sec=2, pingedAt="2026-11-10T01:31:20Z", cli="claude"),
+               ln("blocked", "01:32:00", failed="fix", cli="codex", reason="fix: session failed"), ln("start", "01:40:01", of="fix")]
+        warm = [{"step": "warm", "time": "2026-11-10T01:31:30Z", "model": "claude-haiku-5-5", "usd": u, "tokens": {"claude": 5, "codex": 0}}
+                for u in (0.01, 0.03)]
+        steps = [{"step": "build", "time": "2026-11-10T01:20:00Z", "model": "opencode:prov/m", "effort": None, "usd": 0.4,
+                  "tokens": {"claude": 1000, "codex": 0}},
+                 {"step": "test", "time": "2026-11-10T01:25:00Z", "tokens": {"claude": 0, "codex": 0}, "usd": None},
+                 {"step": "judge", "time": "2026-11-10T01:29:50Z", "model": "opus", "pricedAs": "claude-opus-5-5", "effort": "medium",
+                  "usd": 0.12, "tokens": {"claude": 40, "codex": 0}},
+                 {"step": "review", "time": "2026-11-10T01:30:00Z", "model": "gpt-5.5", "effort": "high", "usd": 0.65,
+                  "tokens": {"claude": 0, "codex": 900}}, *warm,
+                 {"step": "fix", "time": "2026-11-10T01:32:00Z", "model": "gpt-5.5", "effort": "high", "usd": 0.2, "tokens": {"codex": 9}}]
+        card = {"card": "c-m", "issue": 7, "step": "start", "result": "", "title": "t", "steps": steps,
+                "live": {"step": "fix", "at": "2026-11-10T01:40:01Z", "model": "claude-opus-5-5", "effort": "medium", "usd": 0.94,
+                         "seatCli": "claude"},
+                "x": {"at": "fix", "log": log}}
+        t = track.track(card, 3, None)
+        self.assertEqual(enc([t]), jq(source("jq/track.jq") + " map(track(3; null))", [card]), "jq's track and its port")
+        recs = t["records"]
+        self.assertEqual([[r.get(k) for k in four] for r in recs if r.get("model") == "claude-haiku-5-5"],
+                         [["claude-haiku-5-5", None, 0.01, "claude"], ["claude-haiku-5-5", None, 0.03, "claude"]], recs)
+        got = {r["name"] if r["state"] != "now" else "running": [r.get(k) for k in four] for r in recs
+               if any(k in r for k in four) and r.get("model") != "claude-haiku-5-5"}
+        self.assertEqual(got, {"building": ["opencode:prov/m", None, 0.4, "opencode"],
+                               "judge": ["claude-opus-5-5", "medium", 0.12, "claude"],
+                               "review 1 (NO-GO)": ["gpt-5.5", "high", 0.65, None],
+                               "stopped": ["gpt-5.5", "high", 0.2, "codex"],
+                               "running": ["claude-opus-5-5", "medium", 0.94, "claude"]}, recs)
+        self.assertEqual(len([r for r in recs if r["name"] in ("tests passed", "lint") and not any(k in r for k in four)]), 2, recs)
+
     def test_conflictwhy_is_jq_conflictwhy(self):
         """Bug caught (#2958): the reason of a return to Build was one fixed text, the same for every conflict, in place of
         the reason its start line gives; or odd data on that line (no reason, as on an older card; an empty one; one that

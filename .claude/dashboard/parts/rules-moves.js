@@ -6,7 +6,7 @@
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
   let AREA, STANDING, ROWCOPY, ARM_MS, BUILDS, S, ONB, BAR, OB, num, list, ctl, plural, prio, pre, isArea,
-    PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw;
+    PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw, HEALS, healsOf, healsChoices, seatMenus, seatEfforts;
 
   // ---- the issues an action here moved (Queue, Hold, a label removed, and their Undo) ----
   // By project and issue: {repo, issue, action ('release', 'hold' or 'unlabel'), labels (those unlabel removes), out (sent,
@@ -117,6 +117,7 @@
     'pick-models': (a) => (a[1] === 'clear' ? `${a[0]}: all models, any effort` : `${a[0]}: ${a.slice(1).join(', ')}`),
     'split-limits': (a) => `split limit ${a.map((w) => w.replace('=', ': ')).join(', ')}`,
     standing: (a) => `${(STANDING.find(([k]) => k === a[0]) || [a[0], a[0]])[1]} without asking: ${a[1]}`,
+    heals: (a) => `Self-heals ${a[0]}: ${a[1] === 'default' ? 'the default model' : a.slice(1).join(' at ')}`,
   };
   // A change in words, for the head.
   function words(action, args) {
@@ -475,6 +476,23 @@
     el.append(row('harmbatch', hb, 'the loop files a harm batch card of up to 10 parked harm entries for each area of the Self-heals list with no open harm batch card',
       seg(hb, hOn, hOff), hbLine));
   }
+  // Self-heals: the model and effort of each step of the Self-heals tab's two runs (HEALS, parts/board-seats.js), each a
+  // row of menus (seatMenus): first "Default: <model>", the model the step runs on when the record names none (the
+  // snapshot's healsModels), then the models the pack allows the step's seat on claude, codex or opencode. A change of a
+  // menu sends `control heals <key> <model> [<effort>]`, or `control heals <key> default`.
+  function rulesHealsModels(el, d) {
+    const h = S.ctx.h, ms = d.modelSettings, name = 'Self-heals', what = 'the models of Check which are fixed and Fix comments, on the Self-heals tab';
+    if (!ms) { el.append(row('heals-models', name, what, h('span', 'board-from', 'The build machine names no models yet.'))); return; }
+    const box = h('div', 'board-seats-form rules-heals-models'), heals = (ctl() || {}).heals;
+    HEALS.forEach(([key, label, seat]) => {
+      const now = healsOf(heals, d.healsModels, key), dflt = healsOf(null, d.healsModels, key).model, s = ms[seat];
+      const v = { model: now.set ? now.model : '', effort: now.effort || '' };
+      box.append(seatMenus(h, { key, act: 'heals', name: label, aria: (w) => `${label} ${w}`, first: dflt ? `Default: ${S.ctx.modelName(dflt)}` : 'Default',
+        choices: healsChoices(s), modelName: S.ctx.modelName, efforts: (m) => seatEfforts(s, m), effortFirst: 'Default effort', same: 'the default effort', d: v,
+        change: () => send('heals', [key].concat(v.model ? [v.model].concat(v.effort ? [v.effort] : []) : ['default'])) }));
+    });
+    el.append(row('heals-models', name, what, box));
+  }
   // The dollar limits of a card, of an issue and of the project's day (the record's rules.cardusd, rules.issueusd and
   // rules.dayusd, 0 for off): Off and the row's presets, the limit in force when it is another (set with the command or
   // here), and Other. Other opens a field and Set in the row; Set sends a whole number of dollars from 1 to 100000, as
@@ -564,9 +582,9 @@
   }
   window.DASH_APP.part('rules-moves', function (shared) {
     ({ AREA, STANDING, ROWCOPY, ARM_MS, BUILDS, S, ONB, BAR, OB, num, list, ctl, plural, prio, pre, isArea,
-      PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw } = shared);
+      PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw, HEALS, healsOf, healsChoices, seatMenus, seatEfforts } = shared);
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, guessed, tabLine, post, send, undoSkips,
       undoLabel, undoAsk, guarded, choice, seg, judgeRare, pickList, stepper, ROWKEYS, row, wouldSkip, skipWords, fieldLabel, areaWould,
-      held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, usdCtl, usdShut, USD_STEPS };
+      held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels, rulesDollars, rulesSplitLimits, usdCtl, usdShut, USD_STEPS };
   });
 })();

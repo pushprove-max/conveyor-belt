@@ -414,8 +414,8 @@ guardaccts() { # <control record>
 # shellcheck disable=SC2034 # read by lib/control.sh, lib/run.sh and lib/views.sh, which conveyor.sh sources beside this file
 CAP0=6
 # The efforts each agent takes: claude --effort, codex's model_reasoning_effort (a Codex reviewer's and builder's),
-# and opencode's --variant for the reviewer and the judge (each provider's own: a model that has no such variant runs
-# without one). The OpenCode builder is given none (seatnow(), and `control model` and the Board's settings offer it none).
+# and opencode's model variant (<provider>/<model>#<variant>, ocmodel()) for every seat, the builder, fix and test-fix seats too (none when the seat has none, seatnow();
+# each provider's own: OpenCode refuses one the model has not, "Variant unavailable", read as a session that did not start, nostart()).
 # agy's --effort (an Antigravity builder's) takes those its model offers, from low to max.
 # shellcheck disable=SC2034 # read by lib/control.sh and lib/modelpick.sh, which conveyor.sh sources beside this file
 EFFORTS='{"claude":["low","medium","high","xhigh","max"],"codex":["minimal","low","medium","high","xhigh"],"opencode":["minimal","low","medium","high","xhigh","max"],"antigravity":["low","medium","high","xhigh","max"]}'
@@ -714,13 +714,14 @@ cardttl() { jq -r '.env.CLAUDE_CODE_PROMPT_CACHE_TTL // empty' "$CARD_SETTINGS" 
 # brief's `timeout 240`, lib/waittext.sh), for 1h 3300000 (55 minutes). Prints nothing for another lifetime or none, or
 # for 5m when the card settings set no cap, and the session keeps the cap it has.
 bashcap() { case $1 in 5m) jq -r '.env.BASH_MAX_TIMEOUT_MS // empty' "$CARD_SETTINGS" 2>/dev/null ;; 1h) echo 3300000 ;; esac; }
-# The guard plugin every OpenCode 1.x session loads (ocready(), README.md OpenCode builder), with guard.sh beside it;
-# a 2.x session loads the plugin folder v2/ beside it.
-# shellcheck disable=SC2034 # read by lib/session.sh, which conveyor.sh sources beside this file
-OC_GUARD=${CONVEYOR_OPENCODE_GUARD:-$CODE/opencode/guard.mjs}
-# The major version of the OpenCode on PATH, 1 or 2, for its sessions (ocready()), its read-only runs (ocrun(),
+# The guard plugin folder every OpenCode session loads (ocready(), README.md OpenCode builder), with guard.sh and
+# screen.mjs in the folder above it.
+# shellcheck disable=SC2034 # read by lib/claudelast.sh, which conveyor.sh sources beside this file
+OC_PLUGIN=${CONVEYOR_OPENCODE_PLUGIN:-$CODE/opencode/v2}
+# The major version of the OpenCode on PATH, 2, for its sessions (ocready()), its read-only runs (ocrun(),
 # lib/review.sh) and doctor (lib/setup.sh); else why no OpenCode run may start, and it fails. Only a version line of the
-# form [opencode ][v]<major>.<minor>.<patch>[-<tag>] is read (2.x prints `opencode v2.4.1`). A 2.x is taken only when
+# form [opencode ][v]<major>.<minor>.<patch>[-<tag>] is read (2.x prints `opencode v2.4.1`). A 1.x is refused with the
+# 2.x install command: Conveyor runs OpenCode 2.x only (issue 3067). A 2.x is taken only when
 # `opencode run --help` lists --standalone and --archived: without --standalone, a 2.x run joins the shared background
 # `opencode service`, which holds its own config, so the guard plugin and the read-only permissions this run gives it
 # would not hold; every 2.x run passes --archived, which an early 2.x does not have, so each of its runs would fail.
@@ -729,7 +730,7 @@ ocmajor() {
   v=$(timeout 60 opencode --version </dev/null 2>/dev/null); v=${v%%$'\n'*}
   [[ $v =~ ^(opencode )?v?([12])\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
     || { echo "OpenCode ${v:-of no version it would say} is not 1.x or 2.x, whose plugin API the guard plugin is written for: an OpenCode session would run without the command guards, so it does not start"; return 1; }
-  [ "${BASH_REMATCH[2]}" = 1 ] && { echo 1; return 0; }
+  [ "${BASH_REMATCH[2]}" = 1 ] && { echo "OpenCode $v is 1.x, and Conveyor runs OpenCode 2.x: install a 2.x release (npm install -g @opencode/cli), or take the OpenCode models out of models.allowed"; return 1; }
   h=$(timeout 60 opencode run --help </dev/null 2>&1)
   for f in --standalone --archived; do
     grep -E -- "(^|[^-[:alnum:]])$f([^-[:alnum:]]|\$)" >/dev/null <<<"$h" && continue
@@ -738,6 +739,8 @@ ocmajor() {
   done
   echo 2
 }
+# The --model (-m) of an OpenCode run (builder(), lib/session.sh; ocrun(), lib/review.sh): <provider>/<model>, then #<effort> when the seat has one.
+ocmodel() { printf '%s\n' "${1#opencode:}${2:+#$2}"; } # <opencode:provider/model> [effort]
 # The guard hook every Codex build, fix and rebase session runs (cxready(), README.md Codex builder).
 # shellcheck disable=SC2034 # read by lib/session.sh, which conveyor.sh sources beside this file
 CX_GUARD=${CONVEYOR_CODEX_GUARD:-$CODE/codex/guard.mjs}
@@ -764,6 +767,11 @@ PRIVSHUT="a privacy hit in the card's own change is still there after its $PRIVF
 # OWNSHUT is (its issue still open, nothing landed), but it names no owner.
 # shellcheck disable=SC2034 # read by lib/issues.sh, lib/views.sh, lib/snapshot.sh, lib/slices.sh, lib/testaction.sh and commands/shut.sh
 ENGSHUT='shut by the engine'
+# The end line of one card's lines (a jq def, cardend, on a json array), for retry() (lib/issues.sh) and healsharmstate()
+# (lib/healsharmagain.sh): its last landed, closed or blocked line, a blocked line a later end line supersedes left out; null if none.
+# shellcheck disable=SC2034 # read by lib/issues.sh and lib/healsharmagain.sh
+CARDEND='def cardend: map(select(.step | IN("landed", "closed", "blocked"))) | . as $e
+  | [range(length) as $i | $e[$i] | select(.step != "blocked" or ($e[$i + 1:] | all(.step == "blocked")))] | last;'
 # A card record line (a jq filter, with $shut, $own and $eng the SHUT, OWNSHUT and ENGSHUT reasons) that ends a card whose work is on main: it
 # landed, or it ended closed because main already did what it asks (closed(), lib/followups.sh: ALREADY-DONE), as umbrellas() reads
 # an issue's slice. A card shut by hand is not one. A card or an issue that depends on it by its id, or an umbrella it is a part of,

@@ -563,7 +563,7 @@ releaseprep() { # <version>
   sha=$(relhead) || { echo "conveyor: release-prep: $REMOTE/$BRANCH could not be read; nothing run" >&2; return 1; }
   [ "$sha" = "$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}")" ] \
     || echo "conveyor: release-prep: the suite runs on $REMOTE/$LANDING (${sha:0:12}), which release merges before it tags"
-  last=$(lasttag); out=$(relscan "$sha" "$last") && relrec --argjson w "$out" '.patternWarnings = $w' && relscansaid "$out" # the diff scan since the tag (lib/relscan.sh): it never fails the run
+  last=$(lasttag); out=$(relscan "$sha" "$last") && relrec --slurpfile w <(printf '%s' "$out") '.patternWarnings = $w[0]' && relscansaid "$out" # the diff scan since the tag (lib/relscan.sh): it never fails the run; on jq's input, not as an argument, whose size the system limits
   d=$( . "$HERE/lib/heals.sh" && healsdocsopen ) || d=''; echo "conveyor: release-prep: open entries of the docs list, by area: ${d:-none}" # only counted: the loop (with rules.docsweeps on) or `heals docs` files their docs sweep cards between releases (healssweep(), lib/heals.sh), so main holds still here
   d=$(relnotesfile "$v") # the notes release writes into its commit: kept when saved; none drafted for a head that holds them (committed by hand), which must keep to the style
   local from="from the issues and commits since $last"; [ -n "$last" ] || from='an overview from the README and docs, as no release is tagged yet'

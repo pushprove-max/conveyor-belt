@@ -16,12 +16,14 @@
 // a refusal shows under Run scan (#2680). While a
 // scan runs, the box shows a bar of its time used, its text as it comes, Stop (pattern-scan [stop, <id>]) and Copy.
 // The newest scan that ended done (latest) opens in a drawer: its patterns by tier, each with its severity, how often
-// it recurs a week, its status in the store and Dismiss (pattern-scan-dismiss [<id>, <pattern>, --why, <reason>]); under
+// it recurs a week, its status in the store, Matches <n> of <m> proof commits when its MATCH line was matched
+// (matchText()) and Dismiss (pattern-scan-dismiss [<id>, <pattern>, --why, <reason>]); under
 // each pattern its cards, each with a checkbox, the commits that prove it (linked in the project's repoUrl), its text and
 // a fold to edit its title and text (none for a card filed: the scan's filed), and File N selected cards
 // (pattern-scan-file [<id>, --cards <n>,..., --edit <n> <title> <text>...], as the Suite speed box files: fileCards(),
-// parts/tests-suite.js). Each landed pattern shows its rate a week before → after its card landed: Helped (lower),
-// Still recurring, Waiting for commits (no rate after yet), or Not measured (no signature to count).
+// parts/tests-suite.js). Each landed pattern shows the hits and exposed commits before and after its card landed and
+// their state (landedRow()), the time limit of a count that was ended, the old rates a week as an estimate, Waiting for
+// commits (no count yet), or Not measured (no signature to count).
 // A scan that read the self-heals (latest.selfHeals: its dossier's, or a triage line of its text) has four more parts in
 // its drawer (triage()): Promote to harm (its PROMOTE-HARM lines, then the dossier's promoteHarm), whose checked entries
 // Move N up to harm sends as heals [harm, <id>...]; Drop stale / duplicate (DROP-STALE, then dropStale; an entry both
@@ -55,7 +57,9 @@
   const latest = () => { const l = obj(ps().latest); return l && typeof l.id === 'string' ? l : null; };
   const patternsOf = (l) => list(l.patterns).filter((p) => obj(p) && typeof p.id === 'string' && typeof p.summary === 'string' && typeof p.target === 'string');
   const cardsOf = (l) => list(l.cards).filter((c) => obj(c) && num(c.n) !== null && typeof c.title === 'string' && typeof c.body === 'string' && typeof c.pattern === 'string');
-  const tracked = () => list(ps().tracked).filter((t) => obj(t) && typeof t.id === 'string' && num(t.baselinePerWeek) !== null && num(t.afterPerWeek) !== null);
+  // The tracked entries the Board reads (pssnap()): a count with its outcome, or the old rates a week as an estimate.
+  const tracked = () => list(ps().tracked).filter((t) => obj(t) && typeof t.id === 'string'
+    && (typeof t.outcome === 'string' || (obj(t.estimate) && num(t.estimate.baselinePerWeek) !== null && num(t.estimate.afterPerWeek) !== null)));
   // A pattern's entry in the store (proposed, filed, landed or dismissed); null when the store has none.
   const stored = (id) => list(ps().patterns).find((x) => obj(x) && x.id === id) || null;
   const gone = (id) => (stored(id) || {}).status === 'dismissed';
@@ -95,8 +99,19 @@
     const h = S.ctx.h, p = ps(), n = num(p.commitsSinceWatermark), t = tracked();
     const mark = typeof p.watermarkSha !== 'string' ? 'Not scanned yet.'
       : n === null ? 'The commits since the last scan are not known: main does not hold its commit.' : `${plural(n, 'commit', 'commits')} since last scan.`;
-    const eff = t.length ? `${t.filter((x) => x.afterPerWeek < x.baselinePerWeek).length} of ${t.length} landed patterns reduced recurrence.` : 'No landed pattern has a rate after it yet.';
-    return [h('p', 'tests-fact tests-patterns-mark', mark), h('p', 'tests-fact tests-patterns-eff', eff)];
+    return [h('p', 'tests-fact tests-patterns-mark', mark), h('p', 'tests-fact tests-patterns-eff', effLine(t))];
+  }
+  // What the landed patterns did, in words, from the tracked entries t: of those counted (numbers on both sides,
+  // sidesOf(): a count the time limit ended is not one), how many are Lower after.
+  function effLine(t) {
+    const c = t.filter((x) => typeof x.outcome === 'string' && sidesOf(x));
+    return c.length ? `Lower after: ${c.filter((x) => x.outcome === 'Lower after').length} of ${plural(c.length, 'counted landed pattern', 'counted landed patterns')}.` : 'No landed pattern has a count after it yet.';
+  }
+  // The sides {b, a} of the tracked entry t, each {hits, exposed}; null when either has no numbers.
+  function sidesOf(t) {
+    const side = (s) => (obj(s) && num(s.hits) !== null && num(s.exposed) !== null ? s : null);
+    const b = side(t.before), a = side(t.after);
+    return b && a ? { b, a } : null;
   }
   // The mode, with its path or range typed, and the model of this run.
   function form() {
@@ -237,6 +252,12 @@
       }));
     return row;
   }
+  // The chip text of a pattern of the scan whose MATCH line was matched (matchProof {shows, of}, lib/patternscan.sh
+  // psmatches()): "Matches <n> of <m> proof commits"; null for any other pattern or a matchProof it does not read.
+  function matchText(p) {
+    const m = obj(p.matchProof), n = m && num(m.shows), of = m && num(m.of);
+    return n === null || of === null ? null : `Matches ${n} of ${of} proof commits`;
+  }
   function patternRow(l, p, cs, pk, repo) {
     const h = S.ctx.h, li = h('li', 'tests-patterns-pattern'), per = num(p.baselinePerWeek), st = statusEls(p, repo);
     li.dataset.item = `pattern:${p.id}`;
@@ -244,6 +265,8 @@
     S.ctx.text.fill(said, `\`${p.target}\`: ${p.summary}`, repo, new Set(), 'notes');
     li.append(S.ctx.chip(String(p.severity), TONE[p.severity] || 'quiet'), ' ', S.ctx.chip(per === null ? 'Recurs: not known' : `Recurs ${per} a week`, 'info'), ' ', said);
     if (st.length) li.append(' ', ...st);
+    const m = matchText(p);
+    if (m) li.append(' ', S.ctx.chip(m, 'ok'));
     if (!gone(p.id)) li.append(dismissRow(l, p, pk));
     const mine = cs.filter((c) => c.pattern === p.id);
     if (mine.length) { const ul = h('ul', 'tests-list tests-patterns-cards'); mine.forEach((c) => ul.append(cardRow(l, c, pk, repo))); li.append(ul); }
@@ -401,11 +424,25 @@
     d.append(file, ...triage(l, cs, pk, repo));
     return d;
   }
-  // Each landed pattern of the store: its rate a week before → after its card landed, and whether that helped. One with
-  // no signature is never measured (commitaudit.py landed() counts the commits of a signature only): Not measured. So
-  // is one whose signature a scan found it counts no commits of (signatureKnown false, psstore()): a typo such as
-  // raw-fsyn, which no later scan rates. A table of Pattern, Summary, Recurrence and Outcome, which says so when no
-  // pattern has landed.
+  // The Recurrence text and the Outcome chip {rate, word, tone} of the landed pattern x of the store, from its tracked
+  // entry t (pssnap()), or none: a count gives "<hits> of <exposed> commits before, <hits> of <exposed> after" and its
+  // outcome (commitaudit.py landed()); a count the time limit ended, that state and no numbers; a record kept with only
+  // the old rates a week, those rates as an estimate. With no t: Waiting for commits while a scan can count its
+  // signature, else Not measured (no signature, or one a scan found it counts no commits of: signatureKnown false,
+  // psstore(), such as the typo raw-fsyn).
+  function landedRow(t, x) {
+    const named = typeof x.signature === 'string' && x.signature !== '', sig = named && x.signatureKnown !== false;
+    if (t && typeof t.outcome === 'string') {
+      const s = sidesOf(t);
+      return { rate: s ? `${s.b.hits} of ${s.b.exposed} commits before, ${s.a.hits} of ${s.a.exposed} after` : 'No numbers: the count was ended',
+        word: t.outcome, tone: { 'Lower after': 'ok', 'Not lower after': 'warn' }[t.outcome] || 'quiet' };
+    }
+    if (t && obj(t.estimate)) return { rate: `Before → After: ${t.estimate.baselinePerWeek} → ${t.estimate.afterPerWeek} a week, estimate`, word: 'Estimate', tone: 'quiet' };
+    if (sig) return { rate: 'Before → After: no count yet', word: 'Waiting for commits', tone: 'quiet' };
+    return { rate: named ? 'Before → After: no scan counts its signature' : 'Before → After: no signature to count', word: 'Not measured', tone: 'quiet' };
+  }
+  // Each landed pattern of the store (landedRow()): a table of Pattern, Summary, Recurrence and Outcome, which says so
+  // when no pattern has landed.
   function landed() {
     const h = S.ctx.h, xs = list(ps().patterns).filter((x) => obj(x) && typeof x.id === 'string' && x.status === 'landed');
     const box = h('div', 'tests-patterns-landed'), tbl = h('table', 'tests-table'), head = h('tr'), thead = h('thead'), body = h('tbody');
@@ -417,10 +454,8 @@
       body.appendChild(h('tr')).append(td);
     }
     xs.forEach((x) => {
-      const t = tracked().find((y) => y.id === x.id), tr = h('tr', 'tests-patterns-after'), out = h('td');
-      const named = typeof x.signature === 'string' && x.signature !== '', sig = named && x.signatureKnown !== false;
-      const [word, tone] = t ? (t.afterPerWeek < t.baselinePerWeek ? ['Helped', 'ok'] : ['Still recurring', 'warn']) : sig ? ['Waiting for commits', 'quiet'] : ['Not measured', 'quiet'];
-      const rate = t ? `Before → After: ${t.baselinePerWeek} → ${t.afterPerWeek} a week` : sig ? 'Before → After: no rate after yet' : named ? 'Before → After: no scan counts its signature' : 'Before → After: no signature to count';
+      const tr = h('tr', 'tests-patterns-after'), out = h('td');
+      const { rate, word, tone } = landedRow(tracked().find((y) => y.id === x.id), x);
       tr.dataset.item = `landed:${x.id}`;
       out.append(S.ctx.chip(word, tone));
       tr.append(filled('td', null, `\`${x.id}\``, null), filled('td', 'tests-patterns-summary', typeof x.summary === 'string' ? x.summary : '', null), h('td', null, rate), out);
@@ -446,6 +481,6 @@
       modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME } = shared);
     NAME = shared.ACTS['pattern-scan'];
     Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: null });
-    return { patternsPart };
+    return { patternsPart, landedRow, effLine, patternRow };
   });
 })();

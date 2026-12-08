@@ -1108,11 +1108,13 @@ Proof quotes. Otherwise the judge says whether main still has the problem. A fix
 When a batch card lands, or closes for a reason other than a shut, its entries leave the list at the next loop turn.
 They show under "Dropped entries" as "fixed on main by" and the id of that batch card. An entry of a blocked batch card
 stays on the list.
-`conveyor.sh heals check` checks all the open entries against main as it is now, in the background. Haiku reads each
-entry in a read-only copy of main. Sonnet reads again each entry that Haiku did not call open, and its verdict counts:
-Haiku alone never drops an entry. When Sonnet calls an entry fixed, and main changed the first file of its finding
-after the entry was listed, the entry leaves the list as fixed. It shows under "Dropped entries" with the reason of
-Sonnet. A fixed entry whose file did not change stays on the list, marked `fixed-unchanged`, for you to read. Each other
+`conveyor.sh heals check` checks all the open entries against main as it is now, in the background. The first reader
+reads each entry in a read-only copy of main. The second reader reads again each entry that the first reader did not
+call open, and its verdict counts: the first reader alone never drops an entry. By default the first reader is Haiku
+and the second reader is Sonnet, on Claude. `conveyor.sh control heals` sets another model for each, on Claude, Codex
+or OpenCode ([Commands](commands.md)). When the second reader calls an entry fixed, and main changed the first file of
+its finding after the entry was listed, the entry leaves the list as fixed. It shows under "Dropped entries" with the
+reason of the second reader. A fixed entry whose file did not change stays on the list, marked `fixed-unchanged`, for you to read. Each other
 entry stays, marked `open` or `unsure`. An entry that a batch card holds is not checked, and the docs list is not
 checked. The check costs about $0.02 for each entry at list price. `conveyor.sh heals check stop` stops it, and a
 stopped check changes nothing on the list ([Commands](commands.md)).
@@ -1120,10 +1122,12 @@ stopped check changes nothing on the list ([Commands](commands.md)).
 four steps. A small model changes the comment and doc text. Two checks with no model follow: the code of the file must
 be the same, and the project's checks must pass. A judge model then grades each change, and a larger model takes each
 entry that did not pass. The changes that passed land with no review and no Test step, and their entries leave the
-list as fixed. Each other entry stays, with the mark `fix` and its reason. The pack's `heals.fix` sets the three models
-(`heals.fix.fixer` and `heals.fix.judge`, by default `claude-haiku-5-5`; `heals.fix.second`, by default
-`claude-opus-5-5` at medium effort) and `heals.fix.estimate`, the dollars an entry is estimated to cost
-([Self-heals fix](configuration.md#self-heals-fix)). On the Board, **Fix comments with Haiku** on the Self-heals tab
+list as fixed. Each other entry stays, with the mark `fix` and its reason. The pack's `heals.fix` sets the default of the
+three models (`heals.fix.fixer` and `heals.fix.judge`, by default `claude-haiku-5-5`; `heals.fix.second`, by default
+`claude-opus-5-5`) and `heals.fix.estimate`, the dollars an entry is estimated to cost
+([Self-heals fix](configuration.md#self-heals-fix)). `conveyor.sh control heals fix.fixer|fix.judge|fix.second` sets
+a model on Claude, Codex or OpenCode in its place, and so do the **Self-heals** rows of the Rules tab. On the Board,
+**Fix comments with <fixer>** (the fixer's model, such as Haiku) on the Self-heals tab
 starts it and stops it, and shows each step and the result ([Self-heals tab](board.md#self-heals-tab)).
 Other than an entry that the check marks `fixed-unchanged`, nothing on the list needs you until a batch card is filed: you file it, or the loop files it for `harm` entries when
 the rule below is on. The Foreman's status gives the count and does not report the list as something to do.
@@ -1387,7 +1391,8 @@ text is the text that review read. When the issue text has changed outside the a
 session and then a review.
 
 A case that fails again runs on main. When it fails there too, Conveyor checks whether main or the machine is at
-fault. Main is at fault only when an input of the case's test file changed since its last recorded pass, and a
+fault. A file in which the test runner found no tests (jest's "No tests found", for example) does not run on main.
+Its failure stays with the card as a selection error, and no "Main is red" card opens for it. Main is at fault only when an input of the case's test file changed since its last recorded pass, and a
 control passed in the same run, no control could run, or a change on main explains the case (below). The controls are the test files that the pack's
 `test.control` names. When all the controls fail, Conveyor checks each case alone. Main is at fault for a case when a
 change on main changed its test file, or a file that the test map links to it, after the last landing whose tests ran that

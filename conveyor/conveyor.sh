@@ -156,6 +156,7 @@ cmd pr pr.sh 'pr merge [<pull request number>]'
 cmd release-prep release-prep.sh 'release-prep <version> [--parallel | --serial]'
 cmd release release-prep.sh 'release <version> [--anyway] [--allow-commit <sha>]... [--by <who>]'
 cmd release-run release-prep.sh 'release-run [prep] <version> [--parallel | --serial] [--machine local] | release-run anyway <version> --by <who> | release-run skip <version> --by <who> [--allow-commit <sha>]... | release-run stop [<version> | <since>] | release-run atonce [--machine local]'
+cmd release-scan release-scan.sh 'release-scan dismiss <pattern id> <file> <line> --why <reason> [--sha <commit>] [--base <tag>] | release-scan keep <pattern id> <file> <line> [--sha <commit>] [--base <tag>] | release-scan file <pattern id>:<file>:<line>...'
 cmd suite-machine suite-machine.sh 'suite-machine check [--json]'
 cmd testaction testaction.sh 'testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction suite-plan [--target <min>] | testaction suite-plan stop <id> | testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>] [--model <cli>:<model>:<effort>] | testaction pattern-scan stop <id> | testaction stop <id>'
 cmd testissue testaction.sh 'testissue <test file> <title> <body>'
@@ -181,7 +182,7 @@ cmd github github.sh -
 cmd main-test main-test.sh -
 cmd survey survey.sh -
 cmd declined declined.sh -
-cmd heals heals.sh 'heals sort | heals batch <area | -> [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | -> [the same] | heals harm <id>... | heals drop <id>... | heals areas | heals check [stop [<run id>]] | heals check keep <id>... | heals fixed <id>... | heals fix [stop [<run id>]]'
+cmd heals heals.sh 'heals sort | heals batch <area | -> [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | -> [the same] | heals harm <id>... | heals harm --again <id> | heals drop <id>... | heals areas | heals check [stop [<run id>]] | heals check keep <id>... | heals fixed <id>... | heals fix [stop [<run id>]]'
 cmd testmap testmap.sh 'testmap [build | update | stop]'
 cmd pitfalls pitfalls.sh 'pitfalls'
 cmd tuning tuning.sh 'tuning --json'

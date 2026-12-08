@@ -238,8 +238,10 @@ t_controlstop() {
     && [ -z "$(jq -r --arg c "$card" 'select(.card == $c and .step == "blocked")' "$S/retried.jsonl")" ] && [ ! -e "$T/$CASE/cards/$card" ] \
     && ! pgrep -f "$STUB/claude" >/dev/null && ! kill -0 "$(cat "$STUB/sleeper")" 2>/dev/null && grep -q "stopped card $card" "$STUB/serve.out" \
     || fail "stop did not end card $card as asked: $(st 'select(.issue == 40)') $(cat "$STUB/serve.out")"
-  [ "$(jq -c --arg c "$card" 'select(.card == $c and .step == "build") | [.result, .tokens.claude, .usage.input, .usage.output, .model]' "$S/retried.jsonl")" = '["stopped",705,700,5,"m"]' ] \
-    || fail "the stopped build's spend is not recorded: $(jq -c --arg c "$card" 'select(.card == $c)' "$S/retried.jsonl")"
+  # Bug (#3053): the stopped line named no CLI (cli), so the Card Inspector's model pill of the step read null: it
+  # names the seat's, claude, from the build's live record (seatCli).
+  [ "$(jq -c --arg c "$card" 'select(.card == $c and .step == "build") | [.result, .tokens.claude, .usage.input, .usage.output, .model, .cli]' "$S/retried.jsonl")" = '["stopped",705,700,5,"m","claude"]' ] \
+    || fail "the stopped build's spend or CLI is not recorded: $(jq -c --arg c "$card" 'select(.card == $c)' "$S/retried.jsonl")"
   loop check || fail "the stopped build line does not check"
   kill -0 $pid 2>/dev/null || fail "serve ended on a stop"
   [ "$(loop snapshot --fresh | jq -c '[.health.state, (.queue.order | map(.issue) | index(40) != null)]')" = '["stopped",true]' ] || fail "the stopped issue is not back in the queue"

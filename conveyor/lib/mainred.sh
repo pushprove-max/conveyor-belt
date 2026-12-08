@@ -29,16 +29,16 @@
 #   select it, the pack sets no test.fileCommand and its test command cannot be given one file (#1275), or its file
 #   is one the card's own change adds, which main does not have: issue 323): the card's to fix, as before. A file the change edits runs on main in main's version: failing there too, it is main's. A
 #   document (#367) is no test file and does not run on main: its failure is the card's, with why "no test file: a
-#   selection error". One that passed on main, in a file the card does not change and reads none it changes, is a flaky sighting (flakycard(), cardread()).
+#   selection error"; a file its runner found no tests in (#3095, notests()), with why "the runner found no tests in it: a selection error". One that passed on main, in a file the card does not change and reads none it changes, is a flaky sighting (flakycard(), cardread()).
 # - flaky: it failed on the first run and passed on the run again (PASSEDAGAIN; flakyrun() records it).
-# Prints the test line's part: {verdicts: [{case, verdict, why (a document's alone)}]} and, when the cases ran on main, mainRun: {sha, sec (the
+# Prints the test line's part: {verdicts: [{case, verdict, why (a selection error's alone)}]} and, when the cases ran on main, mainRun: {sha, sec (the
 # seconds the card's own run on main took, its wait for a slot included: 0 when it read every result from another
 # card's run, mainprobe()), exit}, and brokeMain, the card whose landing turned main red, when the main-red
 # record knows it for a case of verdict main. Each case whose verdict is main goes to the fix card of main's commit (mainred());
 # each whose verdict is machine to the machine hold (machinehold()), and to no fix card.
 # The card's own TEST_WAIT, TEST_RUN and TEST_FREE are kept (testrec()).
 verdicts() { # <card> <worktree> <testfails() of the card's last run, or null>
-  local sha='' u um nt m=null mf=null mp='[]' k fst v c f b ls lc tf tk bb bc cmd='' hits='[]' ctl='[]' cf='[]' chg mc=() PROBEHOLD=''
+  local sha='' u um nt nf m=null mf=null mp='[]' k fst v c f b ls lc tf tk bb bc cmd='' hits='[]' ctl='[]' cf='[]' chg mc=() PROBEHOLD=''
   packget test.command cmd test.control ctl 2>/dev/null || { cmd=''; ctl='[]'; }
   # The units that still did not pass, each {file, case}: case null for a file that failed naming no case or ran out of
   # time (each file the time limit stopped: testfails() stopped; timeout names only the last). The test command itself
@@ -50,12 +50,12 @@ verdicts() { # <card> <worktree> <testfails() of the card's last run, or null>
   # the card's.
   chg=$(git -C "$2" diff --cached --name-only --no-renames --diff-filter=A HEAD 2>/dev/null) && chg=$(jq -cRn '[inputs | select(. != "")]' <<<"$chg") || chg=null
   # A document (.md, .txt, .rst: #367) is no test file, and was on the run by a selection error. Its failure is the
-  # card's (card, its why saying so), never main's: it does not run on main and goes to no main-red entry. (A file
+  # card's (card, its why saying so), never main's: it does not run on main and goes to no main-red entry. So is a file whose runner found no tests in it (nf: #3095, notests(), lib/zerotests.sh). (A file
   # the test command names is not held to tests.patterns here: a pack whose patterns miss its test files keeps its
   # main-red record.)
-  nt=$(jq -c '[.[].file | select(test("\\.(md|txt|rst)$"; "i"))] | unique' <<<"$u") || nt='[]'
+  nt=$(jq -c '[.[].file | select(test("\\.(md|txt|rst)$"; "i"))] | unique' <<<"$u") || nt='[]'; nf=$(notests "$1" "${3:-null}") || nf='[]'
   jq -r '.[]' <<<"$nt" | while IFS= read -r f; do echo "conveyor: card $1: $f is no test file: its failure is a selection error of the card's run, not main's" >&2; done
-  um=$(jq -c --slurpfile c <(printf '%s' "$chg") --argjson nt "$nt" '$c[0] as $c | if $c == null then [] else map(select(.file | IN($c[], $nt[]) | not)) end' <<<"$u") || um='[]'
+  um=$(jq -c --slurpfile c <(printf '%s' "$chg") --argjson nt "$nt" --argjson nf "$nf" '$c[0] as $c | if $c == null then [] else map(select(.file | IN($c[], $nt[], $nf[]) | not)) end' <<<"$u") || um='[]'
   if [ "$um" != '[]' ]; then
     # The other files of the card's runs (those of its last run, and those its own list names): main's run names them passed.
     k=$(jq -c --rawfile k <(awk -F'\t' '$1 == "pass" || $1 == "ok" || $1 == "fail" {print $2}' "$2.rerun" 2>/dev/null) \
@@ -64,7 +64,7 @@ verdicts() { # <card> <worktree> <testfails() of the card's last run, or null>
   fi
   fst=$(jq -ce objects "$2.first" 2>/dev/null) || fst=null
   v=$(jq -cn --slurpfile u <(printf '%s' "$u") --slurpfile um <(printf '%s' "$um") --slurpfile m <(printf '%s' "${mf:-null}") --slurpfile l <(printf '%s' "${3:-null}") \
-    --slurpfile fst <(printf '%s' "$fst") --slurpfile h <(printf '%s' "$hits") --slurpfile ctl <(printf '%s' "${ctl:-[]}") --slurpfile cf <(printf '%s' "$cf") --argjson nt "$nt" \
+    --slurpfile fst <(printf '%s' "$fst") --slurpfile h <(printf '%s' "$hits") --slurpfile ctl <(printf '%s' "${ctl:-[]}") --slurpfile cf <(printf '%s' "$cf") --argjson nt "$nt" --argjson nf "$nf" \
     '$u[0] as $u | $um[0] as $um | $m[0] as $m | $l[0] as $l | $fst[0] as $fst | $h[0] as $h | $ctl[0] as $ctl | $cf[0] as $cf
     | [($l.stopped? // [])[], ($l.timeout.file? // empty)] as $lt | '"$NOTPASSED$PASSEDAGAIN"'
     [($fst | select(. != null) | passedagain($l)[] | {case: ., verdict: "flaky"}),
@@ -74,7 +74,7 @@ verdicts() { # <card> <worktree> <testfails() of the card's last run, or null>
        verdict: (if $m != null and ($x | IN($um[])) and any($m.files[]?; .file == $x.file and (if $x.case == null then .cases == [] or ($x.file | IN($lt[]))
            else any(.cases[]; .name == $x.case) end))
          then (if $x.file | IN($h[]) then "machine" elif $ctl == [] or $ctl - $cf != [] then "main" else "controls" end) else "card" end)}
-       + if $x.file | IN($nt[]) then {why: "no test file: a selection error"} else {} end)]') || v='[]'
+       + if $x.file | IN($nt[]) then {why: "no test file: a selection error"} elif $x.file | IN($nf[]) then {why: "the runner found no tests in it: a selection error"} else {} end)]') || v='[]'
   # A case that failed beside controls that all failed is judged by itself (issue 1613): main's when a change to main
   # explains it (mainchanged()), else the machine's. Bug: every such case was the machine's, so a control that failed
   # once turned a real main red into a machine hold that no card could end.

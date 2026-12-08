@@ -27,7 +27,7 @@ def setup_at_ok(x):
             and all(c in digits for c in x[:4] + x[5:7] + x[8:10]) and all(c in digits + ':' for c in x[11:19]))
 
 
-LANE_KINDS = ('issue', 'followup', 'test', 'red', 'release', 'hand', 'heal')  # LANEKINDS, conveyor/lib/control.sh
+LANE_KINDS, HEALS_STEPS = ('issue', 'followup', 'test', 'red', 'release', 'hand', 'heal'), ('check.first', 'check.second', 'fix.fixer', 'fix.judge', 'fix.second')  # LANEKINDS and the steps of `control heals`, conveyor/lib/control.sh
 
 
 def lanes_ok(x, edit=False):
@@ -95,7 +95,7 @@ def control_ok(body):
     a, v = body['action'], body['args']
     n = len(v := v[1:] if a == 'release' and v[:1] == ['--plain'] else v)  # Order first's release --plain <issue>...: as release
     issues = lambda lo, hi: lo <= n <= hi and all(ISSUE.fullmatch(x) for x in v)
-    if a in ('pause', 'resume', 'stop', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop'):  # the Self-heals tab's "Check which are fixed" and "Fix comments with Haiku", and their stops of the run the first click confirmed (healscheckstart()'s and healsfixstart()'s id: 12 hex digits)
+    if a in ('pause', 'resume', 'stop', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop'):  # the Self-heals tab's "Check which are fixed" and "Fix comments", and their stops of the run the first click confirmed (healscheckstart()'s and healsfixstart()'s id: 12 hex digits)
         return n == 0 if a not in ('heals-check-stop', 'heals-fix-stop') else n == 1 and re.fullmatch(r'[0-9a-f]{12}', v[0]) is not None
     if a == 'cap':  # cap <n|off> [keep]: keep refuses a cap that would cut a lane with kinds (the setup's Next)
         return (n == 1 or (n == 2 and v[1] == 'keep')) and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
@@ -176,10 +176,10 @@ def control_ok(body):
     if a == 'dismiss':  # declined findings, by their lines' ids ("Dismiss", "Dismiss all shown"); as many as fit the body
         return 1 <= n <= 400 and all(DECLINED_ID.fullmatch(x) for x in v)
     if a == 'heals':  # the Self-heals list's "File a batch card" (batch), the Docs list's "File a docs sweep card" (docs): an area's label, or - for the entries with none
-        if n >= 2 and v[0] in ('harm', 'drop', 'fixed', 'keep'):  # the Self-heals page's "Move up to harm" (one card each: at most HEALS_HARM_MAX), "Drop now", and the Last check's "Drop as fixed" and "Keep (clear the mark)": entry ids
-            return n - 1 <= (globals()['HEALS_HARM_MAX'] if v[0] == 'harm' else 400) and all(globals()['HEALS_ID'].fullmatch(x) for x in v[1:])  # the base part's
+        if n >= 2 and v[0] in ('harm', 'drop', 'fixed', 'keep'):  # the Self-heals page's "Move up to harm" (one card each: at most HEALS_HARM_MAX), "Drop now", and the Last check's "Drop as fixed" and "Keep (clear the mark)": entry ids; Moved up to harm's "Queue again": harm --again and one dropped entry's id
+            return (n == 3 and globals()['HEALS_ID'].fullmatch(v[2]) is not None) if v[:2] == ['harm', '--again'] else n - 1 <= (globals()['HEALS_HARM_MAX'] if v[0] == 'harm' else 400) and all(globals()['HEALS_ID'].fullmatch(x) for x in v[1:])  # the base part's
         if not (n >= 2 and v[0] in ('batch', 'docs') and (v[1] == '-' or globals()['LABEL'].fullmatch(v[1]) is not None)):  # the base part's
-            return False
+            return n in (2, 3) and v[0] in HEALS_STEPS and globals()['MODEL'].fullmatch(v[1]) is not None and (n == 2 or (v[1] != 'default' and v[2] in globals()['EFFORTS']))  # the Rules tab's Self-heals rows: one step's model [effort], or default
         # The batch sheet's: --held or --queue, --prio P2|P3, --title <text>, in that order, then the entries it keeps (of its list).
         rest = v[2:]
         if rest[:1] == ['--count']:  # the batch sheet's card count (it files nothing): --count, then the 1 to 400 entries it keeps
@@ -313,7 +313,7 @@ def control_ok(body):
     if a == 'card-issue':  # Landed today's File on GitHub on a landed card with no GitHub issue, by its card id
         # (REDCARD comes from the base part, run in this namespace: globals() names it where a linter reads this file alone.)
         return n == 1 and globals()['REDCARD'].fullmatch(v[0]) is not None
-    if a in ('part', 'spine', 'tests-reset') or a.startswith(('suite-plan', 'pattern-scan')):  # Needs you's Change Done-when on a blocked split part, the Tests page's suite plan (part_ok(), suite_plan_ok(), the base part), pattern scan (pattern_scan_ok(), the patterns part) and the Rules tab's Card Spine (spine_ok(), the spine part)
+    if a in ('part', 'spine', 'tests-reset') or a.startswith(('suite-plan', 'pattern-scan', 'release-scan-')):  # Needs you's Change Done-when on a blocked split part, the Tests page's suite plan (part_ok(), suite_plan_ok(), the base part), pattern scan and the Diff Scan's Dismiss and Keep, release-scan-dismiss and release-scan-keep (pattern_scan_ok(), the patterns part) and the Rules tab's Card Spine (spine_ok(), the spine part)
         return globals()[a.replace('-', '_') + '_ok'](v) if a in ('part', 'spine', 'tests-reset') else globals()['suite_plan_ok' if a.startswith('suite-plan') else 'pattern_scan_ok'](a, v)
     return a in globals()['CARD_ACTS'] and n == 1 and globals()['BELTCARD'].fullmatch(v[0]) is not None  # a card's button on the belt, by its card id (the base part's)
 
@@ -590,7 +590,7 @@ def control_script(action, args, main, today, record=None, user=None):
     cards of at most 10 entries each, grouped by file, with an area's entries of the self-heals list as their scope (conveyor.sh heals batch), and heals docs one docs
     sweep card with an area's entries of the docs list (conveyor.sh heals docs); heals harm files each entry of the
     self-heals list named as its own follow-up and takes it off the list, heals drop takes them off (conveyor.sh heals
-    harm, heals drop), heals fixed takes entries a check marked fixed-unchanged off as fixed and heals keep keeps them open (conveyor.sh heals fixed, heals check keep); heals-check starts a check of the self-heals list against main and heals-check-stop stops it (conveyor.sh heals check, heals check stop); heals-fix starts a fix of the open comment and doc cleanups and heals-fix-stop stops it (conveyor.sh heals fix, heals fix stop).record is the checkout of the record the action
+    harm, heals drop), heals harm --again gives back a dropped harm entry's blocked card or files its card with no record again (conveyor.sh heals harm --again), heals fixed takes entries a check marked fixed-unchanged off as fixed and heals keep keeps them open (conveyor.sh heals fixed, heals check keep); heals-check starts a check of the self-heals list against main and heals-check-stop stops it (conveyor.sh heals check, heals check stop); heals-fix starts a fix of the open comment and doc cleanups and heals-fix-stop stops it (conveyor.sh heals fix, heals fix stop).record is the checkout of the record the action
     is for: every action runs on its Conveyor record (and approve, decline and unlabel in its GitHub repository), never
     main's unless it is main's.
     The script itself is always main's, as dashboard.sh runs it for every record. Every GitHub write goes through its
@@ -623,13 +623,13 @@ def control_script(action, args, main, today, record=None, user=None):
         # A devbox's check asks the account for a box, which can create one: only an admin's check does; a member's reads.
         return (f'o=$({conv} suite-machine check --json{"" if user and globals()["is_admin"](user) else " --no-create"})'
                 ' || [ $? = 1 ]; [ -n "$o" ] || exit 1; printf "%s\\n" "$o"')
-    if action in ('preset', 'part', 'spine', 'tests-reset', 'suite-plan', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan', 'pattern-scan-file', 'pattern-scan-dismiss'):  # preset_script(), part_script() or suite_plan_script(), the base part's, pattern_scan_script(), the patterns part's, spine_script(), the spine part's, or tests_reset_script(), the tests reset part's, run in this namespace; a member's preset action is marked (CONVEYOR_PRESET_MEMBER, lib/preset.sh): where a release's suite runs is an admin's choice, so its apply, putback and Undo keep it
+    if action in ('preset', 'part', 'spine', 'tests-reset', 'suite-plan', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan', 'pattern-scan-file', 'pattern-scan-dismiss', 'release-scan-dismiss', 'release-scan-keep', 'release-scan-file'):  # preset_script(), part_script() or suite_plan_script(), the base part's, pattern_scan_script(), the patterns part's (the Diff Scan's Dismiss, Keep and File a fix card too: `conveyor.sh release-scan dismiss | keep | file`), spine_script(), the spine part's, or tests_reset_script(), the tests reset part's, run in this namespace; a member's preset action is marked (CONVEYOR_PRESET_MEMBER, lib/preset.sh): where a release's suite runs is an admin's choice, so its apply, putback and Undo keep it
         return globals()[action.replace('-', '_') + '_script'](args, ('CONVEYOR_PRESET_MEMBER=1 ' if action == 'preset' and not (user and globals()['is_admin'](user)) else '') + conv) if action in ('preset', 'part', 'spine', 'tests-reset') else globals()['suite_plan_script' if action.startswith('suite-plan') else 'pattern_scan_script'](action, args, conv, record or main)
     if action == 'build':
         return '%s declined build %s' % (conv, q(args[0]))
     if action == 'dismiss':
         return '%s declined dismiss --by %s %s' % (conv, q('Board user %s' % user), ' '.join(q(x) for x in args))
-    if action in ('heals', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop'):  # heals check and heals fix run on in the background on the host: each starts its run and returns
+    if action in ('heals', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop') and not (action == 'heals' and args[0] in HEALS_STEPS):  # heals check and heals fix run on in the background on the host: each starts its run and returns; a step's model is `control heals`, below
         sub = {'heals-check': 'check', 'heals-check-stop': 'check stop', 'heals-fix': 'fix', 'heals-fix-stop': 'fix stop'}.get(action) or ('check keep' if args[0] == 'keep' else args[0] if args[0] in ('docs', 'harm', 'drop', 'fixed') else 'batch')
         return f'{conv} heals {sub}' + ''.join(' ' + q(x) for x in (args if action.startswith('heals-') else args[1:]))
     if action == 'full-test':

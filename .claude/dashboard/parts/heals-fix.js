@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Self-heals tab's Fix comments with Haiku (parts/heals-page.js asks for it by name, DASH_APP.use, with what it
+// The Self-heals tab's Fix comments with <the fixer> (parts/heals-page.js asks for it by name, DASH_APP.use, with what it
 // shares): `conveyor.sh heals fix` (lib/healsfix.sh) of the one project the page shows, and what the snapshot gives of
 // it (the project's fix: its record healsfix.json with entries, the lines of its run's file; its fixable: the ids a
-// start takes now and the pack's heals.fix.estimate; and each entry's own fix mark). Its parts:
-//   the title line's button, after Check which are fixed: on a second click (twice(), app.js: a run costs model time)
-//     it posts control {action: heals-fix}; its ask names the entries it takes (fixable()) and the cost (estimate()).
+// start takes now and the pack's heals.fix.estimate; the model of each step; and each entry's own fix mark). Its parts:
+//   the title line's button, after Check which are fixed, named by the fixer a start runs on (fixerOf()): on a second
+//     click (twice(), app.js: a run costs model time) it posts control {action: heals-fix}; its ask names the entries
+//     it takes (fixable()) and the cost (estimate(); "no estimate for this model" with a step off its default).
 //     While a run is on it is Stop the fix run (heals-fix-stop of its run id). With no entry to take it is off and
 //     says "No comment or doc entry is open"; with more than one project shown, or with no ids to count, it is off.
 //     Under it, the last run's line, or the count of the entries it takes;
@@ -27,11 +28,16 @@
     const ids = part && Array.isArray(part.ids) ? new Set(part.ids) : null;
     return ids ? rows.filter((r) => r && r.e && ids.has(r.e.id)) : null;
   };
-  // The name of model id m a label gives: "Haiku" for claude-haiku-5-5; another id as it is.
-  const short = (m) => { const x = /^claude-([a-z]+)/i.exec(String(m || '')); return x ? x[1].charAt(0).toUpperCase() + x[1].slice(1).toLowerCase() : String(m || 'the model'); };
-  // What a run of n entries costs, in usd: n times the pack's heals.fix.estimate (the fixable part's estimate, the
-  // engine's default when not set), as `heals fix` gives it; null when the part gives no number.
-  const estimate = (part, n) => (part && n0(part.estimate) !== null ? part.estimate * n : null);
+  // The name of model id m a label gives (heals-check.js's short): "Haiku" for claude-haiku-5-5; another id as it is.
+  const short = (m) => chk.short(m);
+  // What a run of n entries costs, in usd. With each step at its default (atDefault: healsAtDefault, parts/board-seats.js):
+  // n times the pack's heals.fix.estimate (the fixable part's estimate, the engine's default when not set), as `heals
+  // fix` gives it; null when the part gives no number. With another model: the usd an entry of the last run (rec)
+  // once it is done on the models a run takes now (now: {fixer, judge, second}, as its record's models), else null:
+  // the Board has no estimate for that model.
+  const sameModels = (rec, now) => !!now && ['fixer', 'judge', 'second'].every((k) => typeof now[k] === 'string' && obj(rec.models)[k] === now[k]);
+  const estimate = (part, n, atDefault = true, rec = null, now = null) => (atDefault ? (part && n0(part.estimate) !== null ? part.estimate * n : null)
+    : rec && rec.state === 'done' && sameModels(rec, now) && costsOf(rec).perEntry !== null ? costsOf(rec).perEntry * n : null);
   // The chips of an entry marked by a run (mark: its fix {run, result, why}; line: its run's line, or null), each
   // [label, tone]: the result, then the second model's yes to an already fixed entry or the judge's grade when not correct.
   // A landed entry names the step that landed it only from its line: a mark of an older run (no line) says Landed alone.
@@ -94,8 +100,10 @@
   // ---- the title line ----
   // A button for what the run is now (sig: the project, and start with its ask, stop with the run, or none), made anew
   // when that changes, as heals-check.js's make(): the second click acts on the project and the run the first confirmed.
-  function make(sig, mode, ask, repo, run) {
-    const label = mode === 'stop' ? 'Stop the fix run' : mode === 'none' ? 'No comment or doc entry is open' : 'Fix comments with Haiku';
+  // fixer: the short name of the fixer a start runs on (fixerOf), null when the list names none.
+  const fixerOf = (x) => { const m = x ? chk.modelOf(x, 'fix.fixer').model : null; return m ? short(m) : null; };
+  function make(sig, mode, ask, repo, run, fixer) {
+    const label = mode === 'stop' ? 'Stop the fix run' : mode === 'none' ? 'No comment or doc entry is open' : `Fix comments${fixer ? ` with ${fixer}` : ''}`;
     const b = S.ctx.text.fill(h('button', 'btn btn-quiet sh-fixrun-btn'), label, null, new Set(), 'notes');
     b.type = 'button'; b.dataset.act = mode === 'stop' ? 'heals-fix-stop' : 'heals-fix'; b.dataset.focus = 'heals-fix'; b.dataset.sig = sig;
     if (!sig || mode === 'none') return b;
@@ -106,23 +114,28 @@
   }
   const button = () => make('', 'start', '', null);
   const readEl = () => h('p', 'sh-read sh-fixrun-read');
-  // The ask of a start of n entries at usd (null: no price to give).
-  const askOf = (n, usd) => `Click again to fix ${plural(n, 'comment entry', 'comment entries')}${usd === null ? '' : ` (about ${S.ctx.money(usd)})`}`;
+  // The price of a start at usd (estimate's): none when the pack gives no number, and "no estimate for this model"
+  // with a step off its default (atDefault false).
+  const priceOf = (usd, atDefault, about) => (usd !== null ? `about ${S.ctx.money(usd)}${about}` : atDefault ? '' : 'no estimate for this model');
+  // The ask of a start of n entries at usd.
+  const askOf = (n, usd, atDefault) => { const p = priceOf(usd, atDefault, ''); return `Click again to fix ${plural(n, 'comment entry', 'comment entries')}${p ? ` (${p})` : ''}`; };
   // The button's title: one project to show, the ids to count (unknown: n null on a start), else what a run does at per an entry.
-  function titleOf(x, rec, unknown, per) {
+  function titleOf(x, unknown, per, atDefault) {
     if (!x) return audit.ONE;
     if (unknown) return 'The entries a run takes could not be read: main\'s files were not listed';
-    return `${short(obj(rec && rec.models).fixer || 'claude-haiku')} fixes, a judge reads each change, a larger model takes the rest${per === null ? '' : `: about ${S.ctx.money(per)} an entry`}`;
+    const p = priceOf(per, atDefault, ' an entry');
+    return `${fixerOf(x) || 'The fixer'} fixes, a judge reads each change, a larger model takes the rest${p ? `: ${p}` : ''}`;
   }
   function draw(head) {
     const x = listOf(), rec = recOf(x), part = x && x.fixable, rs = fixable(rowsOf(x), part), n = rs ? rs.length : null;
-    const ask = askOf(n || 0, estimate(part, n || 0));
+    const now = Object.fromEntries(['fixer', 'judge', 'second'].map((k) => [k, chk.modelOf(x, `fix.${k}`).model]));
+    const at = chk.atDefault(x, 'fix'), ask = askOf(n || 0, estimate(part, n || 0, at, rec, now), at), fixer = fixerOf(x);
     const mode = rec && rec.state === 'running' ? 'stop' : x && n === 0 ? 'none' : 'start', repo = x ? x.repo : null, unknown = mode === 'start' && n === null;
-    const sig = JSON.stringify([repo, mode === 'stop' ? `stop|${rec.id}` : `${mode}|${ask}`]);
+    const sig = JSON.stringify([repo, mode === 'stop' ? `stop|${rec.id}` : `${mode}|${ask}|${fixer}`]);
     let b = head.querySelector('.sh-fixrun-btn');
-    if (b.dataset.sig !== sig) { const f = make(sig, mode, ask, repo, mode === 'stop' ? rec.id : null); b.replaceWith(f); b = f; }
+    if (b.dataset.sig !== sig) { const f = make(sig, mode, ask, repo, mode === 'stop' ? rec.id : null, fixer); b.replaceWith(f); b = f; }
     b.disabled = !x || S.busy || mode === 'none' || unknown;
-    S.ctx.setAttr(b, 'title', titleOf(x, rec, unknown, estimate(part, 1)));
+    S.ctx.setAttr(b, 'title', titleOf(x, unknown, estimate(part, 1, at, rec, now), at));
     const line = head.querySelector('.sh-fixrun-read'), said1 = readSaid(rec, mode === 'start' ? n || 0 : 0);
     line.hidden = !said1;
     S.ctx.setText(line, said1);
@@ -139,14 +152,16 @@
   // ---- the run box ----
   const boxEl = () => { const box = h('section', 'sh-chk sh-fixrun'); box.hidden = true; return box; };
   function drawBox(m) {
-    const ctx = S.ctx, box = S.el.querySelector(':scope > .sh-fixrun'), x = listOf(), rec = recOf(x);
+    const ctx = S.ctx, box = S.el.querySelector(':scope > .sh-pane > .sh-fixrun'), x = listOf(), rec = recOf(x);
     box.hidden = !rec;
     if (!rec) { box.replaceChildren(); return; }
     const [word, tone] = chk.STATE[rec.state], t0 = ctx.parse(rec.started), t1 = ctx.parse(rec.ended);
     const when = rec.state === 'running' ? (t0 === null ? '' : ` · ${ctx.dur(Math.max(0, m.now - t0) / 1000)}`)
       : rec.state === 'done' ? ` · ${chk.day(rec.ended, true)}${t0 !== null && t1 !== null ? ` · ${ctx.dur(Math.max(0, t1 - t0) / 1000)}` : ''}` : '';
     const head = h('div', 'sh-chk-head');
-    head.append(h('h3', 'sh-sub', 'Fix comments with Haiku'), ctx.chip(`${word}${when}`, tone));
+    // The run's own fixer (its record's models), not one chosen since; none named when the record keeps none.
+    const fixer = obj(rec.models).fixer ? short(rec.models.fixer) : null;
+    head.append(h('h3', 'sh-sub', `Fix comments${fixer ? ` with ${fixer}` : ''}`), ctx.chip(`${word}${when}`, tone));
     if (typeof rec.sha === 'string' && rec.sha) head.append(ctx.chip(`main ${rec.sha.slice(0, 7)}`, 'quiet'));
     head.append(ctx.chip(`${ctx.money(rec.usd)}${rec.state === 'running' ? ' so far' : ''}`, 'quiet'));
     const out = [head];

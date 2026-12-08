@@ -10,7 +10,6 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh" # ocsetup(), ocwarm(), OCLOST
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/guardspawn.sh" # gsprep(), gshook()
 
 # Bugs: an OpenCode model is run on Claude Code, or OpenCode runs outside the worktree, on another model, without the
 # card's prompt, or without the guard plugin and the card's settings; its events leave the live record empty (no
@@ -36,30 +35,73 @@ EOF
   c=$(st 'select(.step == "picked") | .card'); wt=$T/$CASE/cards/$c
   [ "$live" = '{"step":"build","model":"opencode:prov/mod-1","turns":1,"action":"bash: echo two >> a.txt","usage":{"input":100,"write":50,"write1h":0,"read":1000,"output":25,"cost":0.02},"last":"string"}' ] \
     || fail "the live record of the OpenCode build: $live"
-  [ "$(head -n 1 "$STUB/oc-run")" = 'run --model prov/mod-1 --format json --auto' ] && [ "$(sed -n 2p "$STUB/oc-run")" = "$wt" ] \
+  [ "$(head -n 1 "$STUB/oc-run")" = 'run --standalone --archived --model prov/mod-1 --format json --auto' ] && [ "$(sed -n 2p "$STUB/oc-run")" = "$wt" ] \
     || fail "OpenCode was not run on the model in the worktree: $(cat "$STUB/oc-run")"
   [ "$(head -n 1 "$STUB/oc-brief")" = '# Rules' ] && grep -q "^Conveyor card $c\. " "$STUB/oc-brief" && grep -qF 'body of 7' "$STUB/oc-brief" || fail "OpenCode was not given the card's prompt: $(head -c 300 "$STUB/oc-brief")"
   # The plugin is from the code the card runs: its copy of its commit (<worktree>.code/<commit>/conveyor, cardload())
   # when the stub saw one, the engine folder when it saw none.
   code=$(cat "$STUB/oc-code" 2>/dev/null)
   [ "$(cat "$STUB/oc-env")" = "$(printf '%s\n' "CLAUDE_PROJECT_DIR=$wt" "CONVEYOR_GUARD_SETTINGS=$wt.settings" "OPENCODE_CONFIG=$wt.opencode.json" OPENCODE_DISABLE_PROJECT_CONFIG=1)" ] \
-    && [ "$(jq -c .plugin "$STUB/oc-config")" = "[\"file://${code:-$SRC}/opencode/guard.mjs\"]" ] || fail "OpenCode was not given the guard plugin and the card's settings: $(cat "$STUB/oc-env" "$STUB/oc-config")"
+    && [ "$(jq -c .plugin "$STUB/oc-config")" = "[\"file://${code:-$SRC}/opencode/v2\"]" ] || fail "OpenCode was not given the guard plugin and the card's settings: $(cat "$STUB/oc-env" "$STUB/oc-config")"
   [ "$(st 'select(.step == "build") | [.model, .effort, .tokens.claude, .usage, .stats.turns, .stats.tools] | tojson')" \
     = '["opencode:prov/mod-1",null,188,{"input":110,"write":50,"write1h":0,"read":2100,"output":28,"cost":0.025},2,{"bash":1}]' ] \
     || fail "the build line: $(st 'select(.step == "build")')"
+  # Bug (#3053): the line named no CLI, and its tokens under claude read as a Claude Code session: cli names the seat's.
+  [ "$(st 'select(.step == "build") | .cli')" = opencode ] || fail "the OpenCode build line's cli is not opencode: $(st 'select(.step == "build")')"
   [ ! -e "$STUB/sessions" ] || fail "Claude Code ran for an OpenCode model: $(cat "$STUB/sessions")"
   [ "$(st 'select(.step == "landed") | .issue')" = 7 ] || fail "the card did not land: $(st '"\(.step) \(.reason)"')"
-  # The Rules panel names no effort for the OpenCode builder (it is given none), not the seed's medium. One snapshot
-  # serves this check and the price check below: each fresh one is made from the whole card records.
+  # The Rules panel names Default effort ("") for an OpenCode builder set with none, not the seed's medium, and offers
+  # it OpenCode's six efforts (its model variants), as an OpenCode reviewer. Bug: the builder seat was offered none.
+  # One snapshot serves this check and the price check below: each fresh one is made from the whole card records.
   snap=$(loop snapshot --fresh)
-  [ "$(jq -c '.modelSettings.builder | [.model, .effort, .agent, .efforts]' <<<"$snap")" = '["opencode:prov/mod-1",null,"opencode",[]]' ] \
-    || fail "the Board's builder settings name an effort OpenCode is not given: $(jq -c .modelSettings.builder <<<"$snap")"
-  # The OpenCode builder takes no effort, though an OpenCode reviewer takes one (its --variant, models.test.sh).
-  out=$(loop control model opencode prov/mod-1 high 2>&1); [ $? = 2 ] && grep -qF 'opencode takes no effort high (it takes none: name the model alone)' <<<"$out" \
-    || fail "the OpenCode builder was given an effort: $out"
+  [ "$(jq -c '.modelSettings.builder | [.model, .effort, .agent, .efforts, .clis.opencode.efforts]' <<<"$snap")" \
+    = '["opencode:prov/mod-1","","opencode",["minimal","low","medium","high","xhigh","max"],["minimal","low","medium","high","xhigh","max"]]' ] \
+    || fail "the Board's builder settings do not offer the OpenCode builder its six efforts at Default effort: $(jq -c .modelSettings.builder <<<"$snap")"
+  # Bug: `control model` refused the OpenCode builder the efforts the Board offers it, so the Board could not save one;
+  # or it took a name that is none of OpenCode's efforts.
+  out=$(loop control model opencode prov/mod-1 turbo 2>&1); [ $? = 2 ] && grep -qF 'opencode takes no effort turbo (it takes minimal, low, medium, high, xhigh, max)' <<<"$out" \
+    || fail "the OpenCode builder took an effort OpenCode has not: $out"
+  out=$(loop control model opencode prov/mod-1 high 2>&1) && [ "$(jq -c .model "$ST/control.json")" = '{"cli":"opencode","model":"prov/mod-1","effort":"high"}' ] \
+    || fail "the OpenCode builder's effort high, offered on the Board, was not saved: $out / $(jq -c .model "$ST/control.json")"
   # The Board prices the step at the dollars OpenCode reported.
   [ "$(jq -c --arg c "$c" '.metrics.cards[] | select(.card == $c) | [.metrics.timeline[] | select(.step == "build") | .usd]' <<<"$snap")" = '[0.025]' ] \
     || fail "the build is not priced at OpenCode's cost: $(jq -c --arg c "$c" '.metrics.cards[] | select(.card == $c) | .metrics.timeline' <<<"$snap")"
+}
+
+# Bugs (issue 3066): `control model|fix|test-fix opencode <model> <effort>` saved an effort the model has not ("Variant
+# unavailable") or a model name OpenCode refuses (one with no provider), so every card then failed to start; or it ran
+# OpenCode to check a model the host lists, set with no effort.
+t_opencodeeffortset() {
+  ocsetup
+  # stub: each check run is counted (oc-checks); medium is no variant of prov/mod-1, and mod-1 is no model.
+  cat > "$STUB/oc-cmd" <<'EOF'
+echo "$*" >> "$STUB/oc-checks"
+case " $* " in
+  *' -m prov/mod-1#medium '*) echo '{"type":"error","error":{"type":"provider.no-route","message":"Variant unavailable for prov/mod-1: medium"}}'; exit 1 ;;
+  *' -m mod-1 '* | *' -m mod-1#'*) echo '{"type":"error","error":{"type":"unknown","message":"Invalid model reference: mod-1"}}'; exit 1 ;;
+esac
+echo '{"type":"text","part":{"type":"text","text":"OK"}}'
+EOF
+  before=$(cat "$ST/control.json")
+  out=$(loop control model opencode prov/mod-1 medium 2>&1); rc=$?
+  [ "$rc" = 2 ] && grep -qF 'prov/mod-1 has no effort medium on OpenCode. Pick another effort, or Default effort.' <<<"$out" \
+    && [ "$(cat "$ST/control.json")" = "$before" ] || fail "an effort OpenCode refuses (Variant unavailable) was not refused, or the record changed: $rc $out"
+  [ "$(cat "$STUB/oc-checks")" = 'run --standalone --archived --format json -m prov/mod-1#medium' ] && [ "$(cat "$STUB/oc-brief")" = 'Reply with the one word OK.' ] \
+    || fail "the check was not one OpenCode run of the model at the effort: $(cat "$STUB/oc-checks" "$STUB/oc-brief")"
+  # With an effort too (bug: a model OpenCode refuses was saved when an effort came with it): the check runs mod-1#high.
+  for s in model fix test-fix; do for e in '' high; do
+    out=$(loop control "$s" opencode mod-1 ${e:+"$e"} 2>&1); rc=$?
+    [ "$rc" = 2 ] && grep -qF 'OpenCode has no model mod-1. A model is <provider>/<model>, as `opencode models` lists it.' <<<"$out" \
+      && [ "$(cat "$ST/control.json")" = "$before" ] && [ "$(tail -n 1 "$STUB/oc-checks")" = "run --standalone --archived --format json -m mod-1${e:+#$e}" ] \
+      || fail "control $s ${e:-with no effort} took a model OpenCode refuses (Invalid model reference): $rc $out / $(tail -n 1 "$STUB/oc-checks")"
+  done; done
+  rm -f "$STUB/oc-checks"
+  out=$(loop control model opencode prov/mod-1 2>&1) && [ ! -e "$STUB/oc-checks" ] || fail "a listed model with no effort was run to check it: $out $(cat "$STUB/oc-checks" 2>/dev/null)"
+  for s in model:model fix:fix test-fix:testFix; do
+    out=$(loop control "${s%%:*}" opencode prov/mod-1 high 2>&1) && [ "$(jq -c --arg k "${s#*:}" '.[$k]' "$ST/control.json")" = '{"cli":"opencode","model":"prov/mod-1","effort":"high"}' ] \
+      && [ "$(tail -n 1 "$STUB/oc-checks")" = 'run --standalone --archived --format json -m prov/mod-1#high' ] \
+      || fail "control ${s%%:*} did not save the effort OpenCode takes after one check run: $out / $(jq -c . "$ST/control.json") / $(cat "$STUB/oc-checks")"
+  done
 }
 
 # Bugs: an OpenCode build that `control stop` ends is read as a Claude stream, so what it used so far (its tokens,
@@ -79,61 +121,15 @@ t_opencodestop() {
   kill $pid 2>/dev/null; wait $pid 2>/dev/null; trap - EXIT
 }
 
-# Bugs: a command the Bash guardrails refuse runs in an OpenCode session, or is refused without the guard's message; a
-# command they rewrite (an unbounded search) runs as written; a command they allow is refused; a tool with no Claude
-# guard (a subagent) is let through; apply_patch, the file tool GPT models get, is refused outright, or a file of it
-# goes unscreened. The stub loads the plugin as OpenCode does, from the config file the engine
-# wrote, and calls its tool.execute.before hook. The session changes nothing and ends with a reply (with none, the
-# engine resumes it once, lib/session.sh), so its card ends after the build: the
-# hook's answers are all the case reads, and a landing would add its time and prove no more. The case runs the loop
-# because t_opencodeguardrules calls guard.sh directly with settings it writes itself: only a run shows the plugin as
-# the engine wires it for a session (the config file, its settings and the session's environment) screens the calls.
-t_opencodeguard() {
-  command -v node >/dev/null || fail "node is needed to load the guard plugin as OpenCode would"
-  ocsetup
-  cat > "$STUB/oc-cmd" <<'EOF'
-p=$(jq -r '.plugin[0]' "$OPENCODE_CONFIG"); p=${p#file://}
-node --input-type=module -e '
-const h = await (await import(process.argv[1])).default.server({ directory: process.cwd(), worktree: process.cwd() })
-const patch = (f, body) => ({ patchText: "*** Begin Patch\n*** Update File: " + f + "\n@@\n-one\n+" + body + "\n*** End Patch" })
-const calls = [["bash", { command: "node --max-old-space-size=8192 --test a.test.js" }], ["bash", { command: "rg two" }], ["bash", { command: "cat a.txt" }], ["task", { prompt: "x" }],
-  ["apply_patch", patch("a.txt", "three")],
-  ["apply_patch", { patchText: "*** Begin Patch\n*** Add File: b.txt\n+x\n*** Add File: package.json\n+{\"dependencies\": {\"leftpad\": \"1.0.0\"}}\n*** End Patch" }],
-  ["apply_patch", { patchText: "*** Update File: package.json\n@@\n+x" }]]
-for (const [tool, args] of calls) {
-  const out = { args }
-  try { await h["tool.execute.before"]({ tool, sessionID: "s1", callID: "c1" }, out); console.log("allowed " + tool + ": " + (out.args.command ?? out.args.patchText.split("\n")[1])) }
-  catch (e) { console.log("refused " + tool + ": " + e.message.split("\n")[0]) }
-}' "$p" > "$STUB/oc-guard" 2>&1
-echo '{"type":"text","timestamp":1,"sessionID":"s1","part":{"type":"text","text":"Done."}}'
-echo '{"type":"step_finish","timestamp":1,"sessionID":"s1","part":{"type":"step-finish","cost":0.01,"tokens":{"input":1,"output":1,"reasoning":0,"cache":{"read":0,"write":0}}}}'
-EOF
-  out=$(loop run 2>&1) || fail "run exited non-zero: $out"
-  g=$(cat "$STUB/oc-guard")
-  grep -qx 'refused bash: BLOCKED: bare node --test without --max-old-space-size=4096, or with a larger heap flag beside it. Use the npm script (npm run test:unit / test:guards) or add the flag and drop any larger one. .claude/rules/tests.md, Heap cap.' <<<"$g" \
-    || fail "the call bash {command: node --max-old-space-size=8192 --test a.test.js} was not refused with the guard's message: $g"
-  c=$(st 'select(.step == "picked") | .card')
-  grep -qxF "allowed bash: ( set -o pipefail; { 'rg' 'two' '$T/$CASE/cards/$c'; } 2>&1 | { head -n 200; cat >/dev/null; } )" <<<"$g" \
-    || fail "an unbounded search was not run as the guard rewrote it: $g"
-  grep -qx 'allowed bash: cat a.txt' <<<"$g" && grep -q '^refused task: conveyor: the tool task is not one a card session may use' <<<"$g" \
-    || fail "an allowed command was refused, or a subagent let through: $g"
-  # apply_patch (GPT models' file tool) is screened file by file: an allowed edit runs; a patch whose second file adds
-  # a dependency is refused with that guard's message; one with no Begin/End markers, whose files cannot be read, too.
-  grep -qx 'allowed apply_patch: \*\*\* Update File: a.txt' <<<"$g" \
-    && grep -qx "refused apply_patch: BLOCKED: adding a new dependency ('leftpad' in NEW file $T/$CASE/cards/$c/package.json) requires the owner's explicit approval first." <<<"$g" \
-    && grep -q '^refused apply_patch: conveyor: this apply_patch call has no \*\*\* Begin Patch' <<<"$g" \
-    || fail "apply_patch was not screened file by file: $g"
-}
-
-# Bugs: an OpenCode 2.x build runs unguarded: its config names the 1.x plugin file (2.x drops a plugin that is a file),
+# Bugs: an OpenCode 2.x build runs unguarded: its config names a plugin file (2.x drops a plugin that is a file),
 # or a plugin 2.x does not load (no "./server" export, no default {id, setup}, no execute.before hook), or it runs
 # without --standalone in the shared service; a command the card guards refuse runs, or is refused without the guard's
 # message; a rewritten command runs as written; a 2.x tool name (shell, write's path, patch) is not screened as the
 # Claude tool it is; a tool with no Claude guard (subagent) is let through. The stub loads the plugin as OpenCode 2.x
 # does (v2.4.1, checked by hand against a real one: the folder's package.json "./server" export, its default export's
 # setup(), the hook it gives ctx.tool.hook("execute.before"), a throw as the call's error) from the config file the
-# engine wrote. It runs the loop for the reason t_opencodeguard does: only a run shows the plugin as the engine wires
-# it for a 2.x session (the config file, its settings and the session's environment and options) screens the calls.
+# engine wrote. It runs the loop because t_opencodeguardrules calls guard.sh directly: only a run shows the plugin as
+# the engine wires it for a 2.x session (the config file, its settings and the session's environment and options) screens the calls.
 t_opencodeguardv2() {
   command -v node >/dev/null || fail "node is needed to load the guard plugin as OpenCode would"
   ocsetup; echo 'opencode v2.4.1' > "$STUB/oc-version"
@@ -251,61 +247,14 @@ t_opencodeguardrules() {
   grep -qz 'cannot be read, so no guard can run on this call: it is refused.*rc=2' <<<"$(g Glob '{"pattern":"*"}' "$d/nosuch.json")" || fail "with no settings file a call was allowed"
 }
 
-# The 1.x plugin's fast path (unguarded, screen.mjs): a read, search or todo call no hook and no deny rule covers runs
-# with no spawn of guard.sh. Bugs: such a call still spawns guard.sh (no fast path); a read the deny rules cover (Grep(private):
-# by its worktree path alone), or a tool a hook's matcher names, runs on the fast path unrefused; a settings shape the fast path does not know (a regex
-# matcher, a bracket glob, hooks that are no object, a missing file) runs on it in place of guard.sh's refusal. The
-# plugin is called directly, as OpenCode calls it; a `bash` first on PATH counts each spawn of guard.sh.
-t_opencodefastread() {
-  command -v node >/dev/null || fail "node is needed to load the guard plugin as OpenCode would"
-  d=$T/$CASE; w=$d/wt; mkdir -p "$w/sub" "$d/bin"
-  gsprep "$d" || fail "the refusing hook and the bash that counts guard.sh's runs could not be made in $d"
-  jq -n --argjson e "$(gshook "$d" 'Edit|Write')" --argjson b "$(gshook "$d" Bash)" \
-    '{permissions: {deny: ["Read(**/secret.txt)", "Grep(private)"]}, hooks: {PreToolUse: [$e, $b]}}' > "$d/s.json"
-  jq -n --argjson r "$(gshook "$d" 'Edit|Read')" '{hooks: {PreToolUse: [$r]}}' > "$d/read.json"
-  jq -n --argjson r "$(gshook "$d" '.*')" '{hooks: {PreToolUse: [$r]}}' > "$d/regex.json"
-  jq -n '{permissions: {deny: ["Read(**/[s]ecret.txt)"]}}' > "$d/bracket.json"
-  jq -n '{hooks: []}' > "$d/list.json"
-  out=$(cd "$w" && PATH=$d/bin:$PATH CLAUDE_PROJECT_DIR=$w node --input-type=module -e '
-import { readFileSync } from "node:fs"
-const [p, d] = process.argv.slice(1)
-const h = await (await import(p)).default.server({ directory: process.cwd() })
-const spawns = () => readFileSync(d + "/spawns", "utf8").split("\n").length - 1
-const calls = [["s", "read", { filePath: "a.txt" }], ["s", "glob", { pattern: "*" }], ["s", "list", { path: "sub" }],
-  ["s", "grep", { pattern: "x", path: "sub" }], ["s", "todowrite", { todos: [] }], ["s", "todoread", {}],
-  ["s", "read", { filePath: "sub/secret.txt" }], ["s", "grep", { pattern: "x", path: "private" }], ["s", "bash", { command: "ls" }],
-  ["read", "read", { filePath: "a.txt" }], ["regex", "glob", { pattern: "*" }], ["bracket", "read", { filePath: "sub/secret.txt" }],
-  ["list", "read", { filePath: "a.txt" }], ["nosuch", "read", { filePath: "a.txt" }]]
-for (const [s, tool, args] of calls) {
-  process.env.CONVEYOR_GUARD_SETTINGS = d + "/" + s + ".json"
-  const n = spawns(); let r = "allowed"
-  try { await h["tool.execute.before"]({ tool, sessionID: "s1", callID: "c1" }, { args }) } catch (e) { r = "refused: " + e.message.split("\n")[0] }
-  console.log(s + " " + tool + " " + JSON.stringify(args) + " spawns " + (spawns() - n) + " " + r)
-}' "$SRC/opencode/guard.mjs" "$d" 2>&1) || fail "node failed: $out"
-  for c in 'read {"filePath":"a.txt"}' 'glob {"pattern":"*"}' 'list {"path":"sub"}' 'grep {"pattern":"x","path":"sub"}' 'todowrite {"todos":[]}' 'todoread {}'; do
-    grep -qxF "s $c spawns 0 allowed" <<<"$out" || fail "the call $c, which no hook and no deny rule of s.json covers, was refused or spawned guard.sh: $out"
-  done
-  grep -qxF "s read {\"filePath\":\"sub/secret.txt\"} spawns 1 refused: conveyor: the card's settings deny Read(**/secret.txt): $w/sub/secret.txt is not to be read or written in a card session" <<<"$out" \
-    && grep -qxF "s grep {\"pattern\":\"x\",\"path\":\"private\"} spawns 1 refused: conveyor: the card's settings deny Grep(private): $w/private is not to be read or written in a card session" <<<"$out" \
-    || fail "read {filePath: sub/secret.txt} or grep {path: private} (denied by its worktree path alone), which s.json denies, was not refused through guard.sh: $out"
-  grep -qxF 's bash {"command":"ls"} spawns 1 refused: hooked' <<<"$out" \
-    && grep -qxF 'read read {"filePath":"a.txt"} spawns 1 refused: hooked' <<<"$out" \
-    || fail "bash {command: ls} under s.json, or read {filePath: a.txt} under read.json's Edit|Read hook, was not refused by the hook through guard.sh: $out"
-  grep -qxF 'regex glob {"pattern":"*"} spawns 1 refused: hooked' <<<"$out" \
-    && grep -qxF "bracket read {\"filePath\":\"sub/secret.txt\"} spawns 1 refused: conveyor: the card's settings deny Read(**/[s]ecret.txt): $w/sub/secret.txt is not to be read or written in a card session" <<<"$out" \
-    && grep -qF 'list read {"filePath":"a.txt"} spawns 1 refused: conveyor: the PreToolUse hooks of the card' <<<"$out" \
-    && grep -qF 'nosuch read {"filePath":"a.txt"} spawns 1 refused: conveyor: the card'"'"'s settings file '"$d"'/nosuch.json cannot be read' <<<"$out" \
-    || fail "glob under the .* matcher, read sub/secret.txt under Read(**/[s]ecret.txt), or read a.txt under hooks [] or no settings file, ran on the fast path: $out"
-}
-
 # Bugs: an OpenCode build starts with the guard plugin missing and runs unguarded; the card is blocked without saying
 # why. It runs the loop: a direct ocready() call shows the refusal text, but not that the loop starts no OpenCode
 # session and records that text as the card's block reason.
 t_opencodenoguard() {
   ocsetup; echo 'echo two >> a.txt' > "$STUB/oc-cmd"
-  CONVEYOR_OPENCODE_GUARD=$T/$CASE/nosuch/guard.mjs loop run > "$STUB/log" 2>&1
+  CONVEYOR_OPENCODE_PLUGIN=$T/$CASE/nosuch/v2 loop run > "$STUB/log" 2>&1 # loop: the block reason a card records, which a direct ocready() call does not write
   [ ! -e "$STUB/oc-run" ] || fail "OpenCode started with the guard plugin missing"
-  grep -qF "the OpenCode guard plugin $T/$CASE/nosuch/guard.mjs (or guard.sh beside it) is missing: an OpenCode session would run without the command guards, so it does not start" <<<"$(st 'select(.step == "blocked") | .reason')" \
+  grep -qF "the OpenCode guard plugin $T/$CASE/nosuch/v2 (or guard.sh beside it) is missing: an OpenCode session would run without the command guards, so it does not start" <<<"$(st 'select(.step == "blocked") | .reason')" \
     || fail "the card was not blocked saying the plugin is missing: $(st 'select(.step == "blocked") | .reason')"
 }
 
@@ -319,8 +268,24 @@ t_opencodenov2() {
     || fail "an OpenCode 2.3.0 with no --standalone started, or the block does not say why: $(st 'select(.step == "blocked") | .reason')"
 }
 
+# Issue 3067: Conveyor runs OpenCode 2.x only. Bugs: an OpenCode 1.x is still taken (ocmajor() prints 1), so a 1.x
+# session starts on the 1.x paths no check machine runs; or it is refused without the line that says to install 2.x;
+# or the build blocks without that line as its reason. The shared stand-in (stubs/opencode) in its 1.x mode. It runs the
+# loop for the reason t_opencodenoguard does.
+t_opencodev1refused() {
+  local want='OpenCode 1.4.0 is 1.x, and Conveyor runs OpenCode 2.x: install a 2.x release (npm install -g @opencode/cli), or take the OpenCode models out of models.allowed'
+  setup "[$(issue 7 2026-01-01)]"; echo ok > "$STUB/opencode-answer"; echo 1.4.0 > "$STUB/opencode-version"
+  tune '.models.allowed.opencode = ["opencode:p/m"]'; seatset model opencode:p/m
+  fx_in 'ocmajor; echo "rc=$?"'
+  [ "$(cat "$T/$CASE/run.out")" = "$want"$'\nrc=1' ] || fail "ocmajor on the stand-in's 1.4.0 did not fail with the 2.x install line: $(cat "$T/$CASE/run.out")"
+  loop run > "$STUB/log" 2>&1 # loop: the block reason a card records, which a direct ocready() call does not write
+  ! grep -q '^run ' "$STUB/sessions" 2>/dev/null && [[ $(st 'select(.step == "blocked") | .reason') == *"$want"* ]] \
+    || fail "a build on OpenCode 1.4.0 started, or its block does not give the 2.x install line: $(cat "$STUB/sessions" 2>&1) / $(st 'select(.step == "blocked") | .reason')"
+}
+
 # ocmajor() (lib/paths.sh), the version gate of every OpenCode run, on each version line OpenCode could print. Bugs: a
-# 2.x is refused (only 1.x was let start), or the line 2.x prints (`opencode v2.4.1`) is; a 2.x whose run has no
+# 1.x is taken (Conveyor runs 2.x only), or refused without the 2.x install line; a 2.x is refused, or the line 2.x
+# prints (`opencode v2.4.1`) is; a 2.x whose run has no
 # --standalone (or only an option that starts so) is taken, and its runs join the shared service unguarded; a 2.x with
 # no --archived (2.0.3) is taken, and each of its runs fails on that option; a version of another major, a malformed
 # one or none is taken, and runs with a plugin API the guard plugin is not written for; a refusal does not name the
@@ -335,8 +300,8 @@ t_ocmajor() {
     got=$(OCV=$v OCH=$h PATH=$d/bin:$PATH ocmajor); [ $? = 0 ] || got="refused: $got"
     [[ $got == "$want"* ]] || fail "ocmajor on --version '$v' and run --help '$h': got '$got', not '$want'"
   done <<'EOF'
-1.19.5|none|1
-v1.0.150\nmore|none|1
+1.19.5|none|refused: OpenCode 1.19.5 is 1.x, and Conveyor runs OpenCode 2.x: install a 2.x release (npm install -g @opencode/cli), or take the OpenCode models out of models.allowed
+v1.0.150\nmore|none|refused: OpenCode v1.0.150 is 1.x, and Conveyor runs OpenCode 2.x: install a 2.x release
 2.3.0|  --standalone  run alone\n  --archived  keep it out of lists|2
 v2.3.0-beta.1|  --archived\n  --standalone|2
 opencode v2.4.1|  --archived\n  --standalone|2
@@ -354,20 +319,21 @@ EOF
 }
 
 # ocready() (lib/claudelast.sh) on each OpenCode major, called directly. Bugs: a 2.x session starts with its plugin folder
-# v2/ missing, or with only its package.json there (no server.mjs), and runs unguarded; a 2.x config names the 1.x
-# plugin file, which 2.x drops; a 1.x config names the 2.x folder; the major version it prints is not the one read.
+# v2/ missing, or with only its package.json there (no server.mjs), and runs unguarded; a 2.x config names a plugin
+# file, which 2.x drops; a 1.x is taken, not refused with ocmajor()'s 2.x install line; it still prints a major
+# version, which no caller reads now that OpenCode 2.x is the only one.
 t_ocreadyversions() {
   local d=$T/$CASE w=$T/$CASE/wt got
   ocreadyfx "$d"
-  r() { OCV=$1 OC_GUARD=$d/g/guard.mjs PATH=$d/bin:$PATH ocready "$w"; }
+  r() { OCV=$1 OC_PLUGIN=$d/g/v2 PATH=$d/bin:$PATH ocready "$w"; }
   got=$(r 'opencode v2.4.1') && fail "ocready on 2.4.1 with no $d/g/v2 folder started: $got"
   [[ $got == "the OpenCode guard plugin $d/g/v2 (or guard.sh beside it) is missing"* ]] || fail "ocready on 2.4.1 with no v2 folder: $got"
   mkdir "$d/g/v2"; echo '{}' > "$d/g/v2/package.json"
   got=$(r 'opencode v2.4.1') && fail "ocready on 2.4.1 with a v2 folder holding no server.mjs started: $got"
   : > "$d/g/v2/server.mjs"; got=$(r 'opencode v2.4.1') || fail "ocready on 2.4.1 with its v2 folder refused: $got"
-  [ "$got" = 2 ] && [ "$(jq -c .plugin "$w.opencode.json")" = "[\"file://$d/g/v2\"]" ] || fail "ocready on 2.4.1 printed '$got', config $(cat "$w.opencode.json")"
-  got=$(r 1.19.5) || fail "ocready on 1.19.5 refused: $got"
-  [ "$got" = 1 ] && [ "$(jq -c .plugin "$w.opencode.json")" = "[\"file://$d/g/guard.mjs\"]" ] || fail "ocready on 1.19.5 printed '$got', config $(cat "$w.opencode.json")"
+  [ -z "$got" ] && [ "$(jq -c .plugin "$w.opencode.json")" = "[\"file://$d/g/v2\"]" ] || fail "ocready on 2.4.1 printed '$got', config $(cat "$w.opencode.json")"
+  got=$(r 1.19.5) && fail "ocready on 1.19.5 started: $got"
+  [[ $got == 'OpenCode 1.19.5 is 1.x, and Conveyor runs OpenCode 2.x: install a 2.x release (npm install -g @opencode/cli)'* ]] || fail "ocready on 1.19.5 was not refused with the 2.x install line: $got"
 }
 
 # Bugs: with OpenCode models allowed, a Claude build is launched otherwise than before (its arguments, its settings,
@@ -382,7 +348,7 @@ t_opencodeclaude() {
   [ "$(cat "$STUB/sessions")" = "-p --model m --effort medium --permission-mode bypassPermissions --disallowedTools $nt --setting-sources  --strict-mcp-config --settings $T/$CASE/cards/$c.settings --output-format stream-json --verbose" ] \
     || fail "the Claude build was not launched as before: $(cat "$STUB/sessions")"
   [ "$(cat "$STUB/claude-env")" = 'none none' ] && [ ! -e "$STUB/oc-run" ] || fail "the Claude build was given OpenCode's environment, or OpenCode ran: $(cat "$STUB/claude-env")"
-  [ "$(st 'select(.step == "build") | [.model, .effort, .tokens.claude, .usage] | tojson')" = '["m","medium",35,{"input":10,"write":20,"write1h":0,"read":999,"output":5}]' ] \
+  [ "$(st 'select(.step == "build") | [.model, .effort, .tokens.claude, .usage, .cli] | tojson')" = '["m","medium",35,{"input":10,"write":20,"write1h":0,"read":999,"output":5},"claude"]' ] \
     || fail "the Claude build's line: $(st 'select(.step == "build")')"
   [ "$(st 'select(.step == "landed") | .issue')" = 7 ] || fail "the card did not land: $(st '"\(.step) \(.reason)"')"
 }
@@ -421,11 +387,11 @@ ocrefused() { # <error event> ...
 # "Connection lost while reading the response") failed its card at once, as its words match no retry pattern. The build session is called alone
 # (session()), as the build step calls it: no card run is needed for its tries.
 t_opencodeapierror() {
-  # A 429 in OpenCode 2.x's shape (status, as 2.4.1 writes it), a 502 in 1.x's (error.data), then an overload and a
+  # A 429 and a 502 in OpenCode 2.x's shape (status, as 2.4.1 writes it), then an overload and a
   # lost connection that name no status (2.x's provider.internal and provider.transport; the transport one's words,
   # as 2.4.1 writes them when the connection drops in a response, name no reset or socket error: its type says it).
   ocrefused '{"type":"error","error":{"type":"provider.rate-limit","message":"Too Many Requests","status":429}}' \
-    '{"type":"error","error":{"name":"APIError","data":{"message":"Bad Gateway","statusCode":502}}}' \
+    '{"type":"error","error":{"type":"provider.internal","message":"Bad Gateway","status":502}}' \
     '{"type":"error","error":{"type":"provider.internal","message":"The model is overloaded. Try again later."}}' \
     '{"type":"error","error":{"type":"provider.transport","message":"Connection lost while reading the response"}}'
   # Each of apitries()'s sleeps adds its length and the live record it sleeps on to $STUB/waits.
@@ -441,10 +407,16 @@ t_opencodeapierror() {
   jq -en --argjson first "$(sed -n 1p "$STUB/calls")" --slurpfile u "$STUB/marked" '($u[0] | numbers) > $first' >/dev/null \
     || fail "the OpenCode refusal marked no API error: first try at $(sed -n 1p "$STUB/calls"), marked $(cat "$STUB/marked" 2>&1)"
   # A 400 is the card's own failure: one try, no wait, and the mark left as it was.
-  echo '{"type":"error","error":{"name":"APIError","data":{"message":"Invalid request","statusCode":400}}}' > "$STUB/refusals"; : > "$STUB/calls"; : > "$STUB/waits"
+  echo '{"type":"error","error":{"type":"provider.bad-request","message":"Invalid request","status":400}}' > "$STUB/refusals"; : > "$STUB/calls"; : > "$STUB/waits"
   fx_in "$held"'session "$FXWT" "Build the issue."; echo "rc=$?"'
   [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] && [ "$(wc -l < "$STUB/calls")" = 1 ] && [ ! -s "$STUB/waits" ] && cmp -s "$STUB/marked" "$ST/apierror" \
     && ! grep -q 'the model API refused' "$T/$CASE/run.out" || fail "an OpenCode 400 was tried again or marked as an API error: $(wc -l < "$STUB/calls") sessions, $(cat "$T/$CASE/run.out")"
+  # Issue 3067: OpenCode 1.x's error shape (error.data.statusCode) is no longer read: its 502 is the card's own
+  # failure too. Bug: APISAID still read 1.x's error.data, a reading no OpenCode Conveyor runs writes.
+  echo '{"type":"error","error":{"name":"APIError","data":{"message":"Bad Gateway","statusCode":502}}}' > "$STUB/refusals"; : > "$STUB/calls"; : > "$STUB/waits"
+  fx_in "$held"'session "$FXWT" "Build the issue."; echo "rc=$?"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] && [ "$(wc -l < "$STUB/calls")" = 1 ] && [ ! -s "$STUB/waits" ] && cmp -s "$STUB/marked" "$ST/apierror" \
+    && ! grep -q 'the model API refused' "$T/$CASE/run.out" || fail "an error event in OpenCode 1.x's shape (error.data.statusCode 502) was still read as an API error: $(wc -l < "$STUB/calls") sessions, $(cat "$T/$CASE/run.out")"
 }
 
 # Bug: the reason of an OpenCode build the API refused at each of 5 tries held its last error event's message, and a
@@ -476,7 +448,7 @@ t_ocwarmfix() {
   [ "$RC" = 0 ] || fail "the OpenCode build or fix exited $RC: $(cat "$T/$CASE/run.out")"
   jq -e '.id == "ses_1" and .agent == "opencode" and .ctx == 60000 and .model == "opencode:prov/mod-1" and .account == "" and .step == "build" and (.end | type) == "number"' "$STUB/last" >/dev/null \
     || fail "the OpenCode build's <worktree>.claudelast does not name its session, agent, model and last context: $(cat "$STUB/last")"
-  [ "$(sed -n 2p "$STUB/oc-calls")" = 'run --session ses_1 --model prov/mod-1 --format json --auto' ] && [ "$(cat "$STUB/fixbrief")" = 'the fix brief' ] \
+  [ "$(sed -n 2p "$STUB/oc-calls")" = 'run --standalone --archived --session ses_1 --model prov/mod-1 --format json --auto' ] && [ "$(cat "$STUB/fixbrief")" = 'the fix brief' ] \
     || fail "the OpenCode fix did not resume the build's session with the fix brief: $(cat "$STUB/oc-calls") / $(cat "$STUB/fixbrief")"
   [ "$(jq -c '[.resumedFix, .resumeLost]' "$T/$CASE/fix")" = '[true,null]' ] || fail "the resumed OpenCode fix's line has no resumedFix true: $(cat "$T/$CASE/fix")"
   [ "$(head -n 1 "$STUB/ocids")" = ses_1 ] && [ "$(wc -l < "$STUB/ocids")" = 4 ] || fail "<worktree>.ocids does not hold the build's and the fix's one session once: $(cat "$STUB/ocids")"
@@ -484,6 +456,58 @@ t_ocwarmfix() {
   # <worktree>.out.
   [ "$(cat "$STUB/oc-deleted")" = "$(printf '%s\n' 'session delete ses_1' 'session delete ses_9' 'session delete ses_7')" ] && ! grep -q 'ocids left' "$T/$CASE/run.out" \
     || fail "tidy() given <worktree>.ocids $(paste -sd '|' "$STUB/ocids") and an output naming ses_7 did not delete ses_1, ses_9 and ses_7 alone and remove the file: $(cat "$STUB/oc-deleted" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
+# Issue 3066. Bugs: an OpenCode builder seat set to effort high starts its build, or the fix round that resumes it,
+# with no variant (--model <provider>/<model> alone: session1() dropped the effort), its line keeps no effort, or a
+# seat with no effort passes a variant all the same (the seed's medium) or names an effort on its line.
+t_ocbuildeffort() {
+  ocwarm; jq -c '.model.effort = "high"' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  fx_in 'session1 "$FXWT" brief build > "$T/$CASE/build" || exit 4; session1 "$FXWT" "the fix brief" fix fix > "$T/$CASE/fix" || exit 6'
+  [ "$RC" = 0 ] || fail "the OpenCode build or fix at effort high exited $RC: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/oc-calls")" = "$(printf '%s\n' 'run --standalone --archived --model prov/mod-1#high --format json --auto' \
+    'run --standalone --archived --session ses_1 --model prov/mod-1#high --format json --auto')" ] \
+    || fail "the OpenCode build and its fix round did not run at the seat's effort high (#high): $(cat "$STUB/oc-calls")"
+  [ "$(jq -r .effort "$T/$CASE/build")/$(jq -r .effort "$T/$CASE/fix")" = high/high ] \
+    || fail "the OpenCode build and fix lines do not keep the effort high: $(cat "$T/$CASE/build" "$T/$CASE/fix")"
+  jq -c '.model.effort = null' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"; : > "$STUB/oc-calls"
+  fx_in 'session1 "$FXWT" brief build > "$T/$CASE/build" || exit 4'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/oc-calls")" = 'run --standalone --archived --model prov/mod-1 --format json --auto' ] && [ "$(jq -c 'has("effort")' "$T/$CASE/build")" = false ] \
+    || fail "an OpenCode builder seat with no effort passed a variant, or its line names an effort: $RC $(cat "$STUB/oc-calls") $(cat "$T/$CASE/build")"
+}
+
+# Issue 3066. Bug: an OpenCode build whose model has no variant of the seat's effort (OpenCode's provider.no-route
+# "Variant unavailable" error event, exit 1) is not read as a session that did not start (nostart()) with that
+# reason, or is run again (at another effort, or as an API error) so a second session starts.
+t_ocvariantgone() {
+  ocwarm; jq -c '.model.effort = "medium"' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  printf 'echo %q; exit 1\n' '{"type":"error","error":{"type":"provider.no-route","message":"Variant unavailable for prov/mod-1: medium"}}' > "$STUB/oc-1"
+  fx_in 'session "$FXWT" "Build the issue."; echo "rc=$?"; cp "$FXWT.spent" "$STUB/spent"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] && [ "$(cat "$STUB/oc-calls")" = 'run --standalone --archived --model prov/mod-1#medium --format json --auto' ] \
+    || fail "an OpenCode build refused with Variant unavailable did not fail after its one session: $(cat "$STUB/oc-calls") / $(cat "$T/$CASE/run.out")"
+  grep -qF "OpenCode has no effort of the builder's for the model opencode:prov/mod-1 (Variant unavailable) (exit 1): set the builder to another effort, or Default effort" "$T/$CASE/run.out" \
+    && grep -qF 'Variant unavailable for prov/mod-1: medium' "$T/$CASE/run.out" && [ "$(jq -c '.start | [.seat, .cli, .model]' "$STUB/spent")" = '["builder","opencode","opencode:prov/mod-1"]' ] \
+    || fail "the Variant unavailable build was not read as not started with that reason: $(cat "$T/$CASE/run.out") / $(cat "$STUB/spent" 2>&1)"
+  # Bug: the check session that puts the card back (startagain(): startnow(), then startcheck()) ran the model with no
+  # variant, which answers, so the card was put back to meet "Variant unavailable" again at the same effort. Run 2 is
+  # the check at medium, which OpenCode refuses again; run 3, after the seat is set to no effort, runs with none.
+  printf 'echo %q; exit 1\n' '{"type":"error","error":{"type":"provider.no-route","message":"Variant unavailable for prov/mod-1: medium"}}' > "$STUB/oc-2"
+  fx_in 's=$(startnow "$(jq -c .start "$STUB/spent")") || exit 4; startcheck "$s"; echo "check=$?"
+    jq -c ".model.effort = null" "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"; s=$(startnow "$(jq -c .start "$STUB/spent")") || exit 5; startcheck "$s"; echo "check=$?"'
+  [ "$RC" = 0 ] && [ "$(paste -sd ' ' "$T/$CASE/run.out")" = 'check=1 check=0' ] && [[ $(sed -n 2p "$STUB/oc-calls") == *' -m prov/mod-1#medium'* ]] && [[ $(sed -n 3p "$STUB/oc-calls") == *' -m prov/mod-1' ]] \
+    || fail "the check session after Variant unavailable did not run at the seat's effort (medium, then none): $RC $(cat "$T/$CASE/run.out") / $(cat "$STUB/oc-calls")"
+}
+
+# Issue 3066. Bug: a warm OpenCode fix whose resumed session OpenCode refused at the seat's effort ("Variant
+# unavailable", no answer, exit 1) was taken for a lost session (fixlost()) and run once more fresh at the same variant,
+# so a second session started; it is a session that did not start (nostart()) with that reason.
+t_ocwarmfixvariant() {
+  ocwarm; jq -c '.model.effort = "medium"' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  printf 'echo %q; exit 1\n' '{"type":"error","error":{"type":"provider.no-route","message":"Variant unavailable for prov/mod-1: medium"}}' > "$STUB/oc-2"
+  fx_in 'session1 "$FXWT" brief build > /dev/null || exit 4; session "$FXWT" "the fix brief" fix fix; echo "rc=$?"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] && [ "$(wc -l < "$STUB/oc-calls")" = 2 ] && [[ $(sed -n 2p "$STUB/oc-calls") == *'--session ses_1 --model prov/mod-1#medium '* ]] \
+    && grep -qF "OpenCode has no effort of the fix's for the model opencode:prov/mod-1 (Variant unavailable)" "$T/$CASE/run.out" && ! grep -q 'found no such session' "$T/$CASE/run.out" \
+    || fail "a warm OpenCode fix refused with Variant unavailable started a second session, or was not read as not started: $(cat "$STUB/oc-calls") / $(cat "$T/$CASE/run.out")"
 }
 
 # Bug: an OpenCode fix whose --session OpenCode no longer finds (an error event, no step, exit 1) failed the step, ran
@@ -558,16 +582,16 @@ t_ocfixresume() {
   [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 'ok=[ses_1]' 'old=[]' 'big=[]' 'noagent=[]' 'claude=[]' 'badid=[]' 'two=[]' 'empty=[]' 'model=[]' 'claudeold=[b1-2]' 'codex=[]' 'missing=[]' noid=gone)" ] \
     || fail "fixresume() or claudelast() on odd records: $(cat "$T/$CASE/run.out")"
 }
-# Issue 2602. Bugs: the start check (startcheck()) runs OpenCode bare, not read-only as ocrun() does (1.x --pure; 2.x
-# --standalone --archived, the read-only agent, no project config), on another model, or loses OpenCode's exit.
+# Issue 2602. Bugs: the start check (startcheck()) runs OpenCode bare, not read-only as ocrun() does (--standalone
+# --archived, the read-only agent, no project config), on another model, or loses OpenCode's exit.
 t_ocstartcheck() {
   ocsetup; echo 'head -n 1 "$STUB/oc-run" >> "$STUB/runs"; printf "%s\n" "${OPENCODE_CONFIG_CONTENT:-none}" >> "$STUB/oc-perms"; exit "${OCRC:-0}"' > "$STUB/oc-cmd"
-  fx_in 'c="{\"seat\": \"builder\", \"cli\": \"opencode\", \"model\": \"opencode:prov/mod-1\", \"account\": \"\"}"; startcheck "$c"; echo "rc=$?"; echo 2.3.0 > "$STUB/oc-version"; startcheck "$c"; echo "rc=$?"; OCRC=3 startcheck "$c"; echo "rc=$?"'
-  [ "$(paste -sd ' ' "$T/$CASE/run.out")" = 'rc=0 rc=0 rc=3' ] && grep -qx OPENCODE_DISABLE_PROJECT_CONFIG=1 "$STUB/oc-env" && [ "$(cat "$STUB/runs")" = "$(printf '%s\n' 'run --pure --format json --agent conveyor-readonly -m prov/mod-1' 'run --standalone --archived --format json --agent conveyor-readonly -m prov/mod-1' 'run --standalone --archived --format json --agent conveyor-readonly -m prov/mod-1')" ] \
-    || fail "startcheck on OpenCode 1.19.5, then 2.3.0, then 2.3.0 exiting 3, did not run read-only (ocrun()) on prov/mod-1 and keep its exit: $(cat "$T/$CASE/run.out" "$STUB/runs" "$STUB/oc-env" 2>&1)"
+  fx_in 'c="{\"seat\": \"builder\", \"cli\": \"opencode\", \"model\": \"opencode:prov/mod-1\", \"account\": \"\"}"; startcheck "$c"; echo "rc=$?"; OCRC=3 startcheck "$c"; echo "rc=$?"'
+  [ "$(paste -sd ' ' "$T/$CASE/run.out")" = 'rc=0 rc=3' ] && grep -qx OPENCODE_DISABLE_PROJECT_CONFIG=1 "$STUB/oc-env" && [ "$(cat "$STUB/runs")" = "$(printf '%s\n' 'run --standalone --archived --format json --agent conveyor-readonly -m prov/mod-1' 'run --standalone --archived --format json --agent conveyor-readonly -m prov/mod-1')" ] \
+    || fail "startcheck on OpenCode v2.4.4, then on it exiting 3, did not run read-only (ocrun()) on prov/mod-1 and keep its exit: $(cat "$T/$CASE/run.out" "$STUB/runs" "$STUB/oc-env" 2>&1)"
   # Bug: the probe copies ocrun()'s flags but not its deny-all OPENCODE_CONFIG_CONTENT, so OpenCode may write and run
-  # shell tools. Each of the three runs must deny every tool but read, glob, grep and list, in its own agent too.
-  [ "$(wc -l < "$STUB/oc-perms")" = 3 ] && jq -se 'length == 3 and all(.[]; .permission as $p | .default_agent == "conveyor-readonly"
+  # shell tools. Each of the two runs must deny every tool but read, glob, grep and list, in its own agent too.
+  [ "$(wc -l < "$STUB/oc-perms")" = 2 ] && jq -se 'length == 2 and all(.[]; .permission as $p | .default_agent == "conveyor-readonly"
       and .agent["conveyor-readonly"] == {mode: "primary", permission: $p}
       and ($p | keys_unsorted) == ["*", "read", "glob", "grep", "list", "external_directory"] and ($p | del(.external_directory) | .["*"] == "deny" and ([.[]] - ["deny"] | all(. == "allow")))
       and $p.external_directory["*"] == "deny")' "$STUB/oc-perms" >/dev/null \

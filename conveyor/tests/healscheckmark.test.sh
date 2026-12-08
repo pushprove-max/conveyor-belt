@@ -20,12 +20,36 @@ t_healscheckseen() {
   jq -cn '{card: "c2-8", issue: 8, repo: "r", finding: "F h-1", effect: "self-heals", why: "w", from: "review"}' > "$T/$CASE/seen.json"
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   fx_in '. "$HERE/lib/healscheck.sh" || exit 9 # as commands/heals.sh sources it
-    healscheckstep() { if [ "$1" = haiku ]; then : > "$w/haiku.v" && healsagain "$SELFHEALS" "" "$(cat "'"$T/$CASE/seen.json"'")" 2026-12-01T00:00:00Z 1
-      else echo "{\"id\": \"h-1\", \"v\": \"FIXED\", \"why\": \"main has no such code\"}" > "$w/sonnet.v"; fi; }
+    healscheckstep() { if [ "$1" = first ]; then : > "$w/first.v" && healsagain "$SELFHEALS" "" "$(cat "'"$T/$CASE/seen.json"'")" 2026-12-01T00:00:00Z 1
+      else echo "{\"id\": \"h-1\", \"v\": \"FIXED\", \"why\": \"main has no such code\"}" > "$w/second.v"; fi; }
     healscheckstart && exec {HCLOCK}>&- && flock "$HEALSCHECKLOCK" true # the lock lives on in the runner alone, as when the command ends'
   [ "$RC" = 0 ] && [ "$(jq -r .state "$ST/healscheck.json" 2>&1)" = "done" ] && [ "$(jq -r .sightings "$ST/selfheals.jsonl")" = 1 ] \
     || fail "the check with h-1 listed again during it did not end done, or the listing did not reach the list (rc $RC): $(cat "$T/$CASE/run.out" "$ST/healscheck.json" "$ST/selfheals.jsonl" 2>&1)"
   [ "$(jq -c .check "$ST/selfheals.jsonl")" = null ] || fail "the check marked h-1 on the code before the review listed it again: $(cat "$ST/selfheals.jsonl")"
   out=$(loop heals check keep h-1 2>&1); rc=$?
   [ "$rc" = 2 ] || fail "heals check keep h-1 took the mark the check made before the review listed it again (exit $rc): $out"
+}
+
+# Bug it catches: a check dropped h-1 as fixed and marked h-2 open, and each entry's check kept only the run's id; the
+# next check writes over the record (healscheck.json), so the Board could no longer name the readers that did the work
+# and said "the second reader". Each check must keep the models of its run. The check runs for real
+# (healscheckstart()); its reads and its file step stand in with the result they give.
+t_healscheckmarkmodels() {
+  local want
+  setup '[]'
+  jq -cn '{id: "h-1", card: "c1-7", issue: 7, repo: "r", area: "area:engine", finding: "F h-1", why: "w", effect: "self-heals",
+    from: "review", time: "2026-11-30T00:00:00Z", batched: null} | ., (.id = "h-2" | .finding = "F h-2")' > "$ST/selfheals.jsonl"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in '. "$HERE/lib/healscheck.sh" || exit 9 # as commands/heals.sh sources it
+    healscheckstep() { : > "$w/$1.v"; }
+    healscheckfiles() { printf "%s\n" "{\"id\": \"h-1\", \"verdict\": \"fixed\", \"why\": \"main has no such code\", \"by\": \"second\", \"file\": null}" \
+      "{\"id\": \"h-2\", \"verdict\": \"open\", \"why\": \"still there\", \"by\": \"first\"}" > "$1/result"; }
+    healscheckstart && exec {HCLOCK}>&- && flock "$HEALSCHECKLOCK" true # the lock lives on in the runner alone, as when the command ends'
+  want=$(jq -c '.models | {first: {model: .first.model}, second: {model: .second.model}}' "$ST/healscheck.json" 2>&1)
+  [ "$RC" = 0 ] && [ "$(jq -r .state "$ST/healscheck.json" 2>&1)" = "done" ] && [ "$(jq -r '.first.model | type' <<<"$want" 2>&1)" = string ] \
+    || fail "the check did not end done with the model of each reader (rc $RC): $(cat "$T/$CASE/run.out" "$ST/healscheck.json" 2>&1)"
+  [ "$(jq -c 'select(.id == "h-1") | .check.models' "$ST/healsdropped.jsonl" 2>&1)" = "$want" ] \
+    || fail "h-1, dropped as fixed, does not keep the models of the readers ($want): $(cat "$ST/healsdropped.jsonl" 2>&1)"
+  [ "$(jq -c 'select(.id == "h-2") | .check.models' "$ST/selfheals.jsonl" 2>&1)" = "$want" ] \
+    || fail "h-2, marked open, does not keep the models of the readers ($want): $(cat "$ST/selfheals.jsonl" 2>&1)"
 }

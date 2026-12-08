@@ -43,9 +43,8 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
     c=$(partsib "$l") && [ -n "$c" ] && { retry "$c" "${@:2}"; return; } # a part blocked on a sibling shut without landing: the sibling is retried, which gives the part back (lib/partwait.sh)
   fi
   # A card with a pushed line has landed, whatever line follows it and whatever their times: its commit is on main. So has a split part shut as done on main (done "main", partdone(), lib/partwait.sh): its archived shut line is read after it here.
-  ends=$(jq -rs "${a[@]}" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "map(select($k))"' | group_by(.card)
-    | map(if any(.step == "pushed" or (.step == "landed" and .done == "main")) then "landed" else map(select(.step | IN("landed", "closed", "blocked"))) | . as $e
-        | [range(length) as $i | $e[$i] | select(.step != "blocked" or ($e[$i + 1:] | all(.step == "blocked")))] | last
+  ends=$(jq -rs "${a[@]}" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$CARDEND map(select($k))"' | group_by(.card)
+    | map(if any(.step == "pushed" or (.step == "landed" and .done == "main")) then "landed" else cardend
         | if . == null then "open" elif .step == "closed" and (.reason | IN($shut, $own, $eng)) then "blocked" else .step end end)
     | if length == 0 then "none" elif index("open") then "open" elif index("landed") or index("closed") then "landed" else "blocked" end' <<<"$l") || return 1
   case $ends in

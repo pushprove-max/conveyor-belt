@@ -77,7 +77,7 @@ reviewed() { # <worktree> <brief> [instructions]: prints and fails as review() d
   r=$(jq -r .reason <<<"$x"); printf '%s\n' "${r%%$'\n'*}; run again after ${REVIEW_PAUSE}s: $u"; return 1
 }
 review() { # <worktree> <brief> [instructions, in place of REVIEW]
-  local model effort agent s e rc ins=${3:-$REVIEW} br=$2 PROXY_ROLE=reviewer # the reviewer's route (proxyroute())
+  local model effort agent s e rc t ins=${3:-$REVIEW} br=$2 PROXY_ROLE=reviewer # the reviewer's route (proxyroute())
   newtexts ins; newtexts br # the new code's texts in place of the old code's, for a card that switched (newtexts(), lib/session.sh)
   e=$(mktemp) || { echo "the reviewer's seat could not be looked up: no temporary file for its errors"; return 1; }; s=$(seat reviewer 2>"$e") || { s=$(tr -s '\n' ' ' < "$e"); rm -f "$e"; if [ -n "$s" ]; then echo "the reviewer's seat could not be worked out: ${s% }"; else echo "the pack's models.allowed lists no reviewer model"; fi; return 1; }; rm -f "$e"; jqget "$s" model model effort effort agent agent || { echo "the reviewer's seat is not one this engine reads: $s"; return 1; } # a failed lookup (seat()'s stderr, in $e) is named with its error, never taken for an empty seat
   rc=$(seatwait reviewer "$s" "$1" review) || { echo "$rc"; return 1; } # the CLI the seat names, never another; one gone for a moment is waited for
@@ -86,12 +86,12 @@ review() { # <worktree> <brief> [instructions, in place of REVIEW]
   # alone) is told what not to raise, and gets the security check when its staged change touches a trust boundary
   # (trustreview(), lib/trust.sh); the check of an ALREADY-DONE claim (CONFIRM) lists what the issue still lacks, and is not.
   [[ $ins != "$REVIEW"* && $ins != "$REVIEWOFF"* && $ins != "$FIXREVIEW"* ]] || { trustreview ins "$1"; ins+=$(donotraise); }
-  if [ "$agent" = claude ]; then apitries "$1" review "$1.events" claudereview "$1" "$br" "$ins" "$model" "$effort"
-  elif [[ $agent =~ ^(opencode|antigravity)$ ]]; then apitries "$1" review "$1.events" "${agent}review" "$1" "$br" "$ins" "$model" "$effort"
+  if [ "$agent" = claude ]; then t=$(apitries "$1" review "$1.events" claudereview "$1" "$br" "$ins" "$model" "$effort")
+  elif [[ $agent =~ ^(opencode|antigravity)$ ]]; then t=$(apitries "$1" review "$1.events" "${agent}review" "$1" "$br" "$ins" "$model" "$effort")
   else
     model=$(codexmodel "$model") || { echo "$model"; return 1; } # a family name, as the proxy lists it now
-    apitries "$1" review "$1.events" codexreview "$1" "$br" "$ins" "$model" "$effort"
-  fi; rc=$?
+    t=$(apitries "$1" review "$1.events" codexreview "$1" "$br" "$ins" "$model" "$effort")
+  fi; rc=$?; [ $rc != 0 ] || t=$(jq -c --arg a "$agent" '. + {cli: $a}' <<<"$t" 2>/dev/null || printf '%s\n' "$t"); printf '%s\n' "$t"; [ ! -s "$1.spent" ] || { jq -c --arg a "$agent" 'if type == "object" then . + {cli: $a} else . end' "$1.spent" > "$1.spent.new" 2>/dev/null && mv -f "$1.spent.new" "$1.spent"; } || rm -f "$1.spent.new" # cli: the CLI the seat ran it on (the Card Inspector's model pill), on the fields it prints and on the spent ones a failed review leaves
   # A `DECLINED:`, `MINOR:`, `OUTSIDE:` or `SELFHEALS:` line is the engine's alone to write (NOTFINDING): one the reviewer wrote is a finding, as
   # any line is.
   [ $rc != 0 ] || ! grep -Eq '^(DECLINED|MINOR|OUTSIDE|SELFHEALS):' "$1.review" 2>/dev/null \
@@ -173,7 +173,7 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
   [ "${CODEX_SB[0]}" = -s ] || t=$(git -C "$1" write-tree) || { echo "the staged change could not be read before the review"; return 1; }
   (cd "$1" && codexargs && serenaargs "$1" review codex && reviewbin && reviewpath && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$model" \
     -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" -o "$1.review.new" - <<<"$3$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) & # Serena by the rule Serena (lib/serena.sh)
-  watch $! "$1.events" "$1.live" review "$model" "" "$effort"; rc=$?; sec=$((SECONDS - sec))
+  watch $! "$1.events" "$1.live" review "$model" "" "$effort" codex; rc=$?; sec=$((SECONDS - sec))
   # With no Codex sandbox (codexsb()), a write the review made is undone: the worktree is put back to the change it was given.
   [ "${CODEX_SB[0]}" = -s ] || cxputback "$1" "$t" || { echo "the worktree could not be put back after the review"; return 1; }
   # The running total its session file holds: the tokens of a review that ended before its turn did. With none there,
@@ -235,17 +235,17 @@ noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
     || { [ -z "$fd" ] || exec {fd}<&-; echo "the worktree's AGENTS.md could not be read, is a link to ${a:-a file} out of the worktree, or changed while it was read: it is not given to the review"; return 1; }; [ -z "$fd" ] || exec {fd}<&-; printf '%s' "$p"
 }
 # One OpenCode run, a review's or the judge's, read-only, in the worktree under REVIEW_TIMEOUT: prompt on stdin, events
-# (--format json) on stdout; the model OpenCode's <provider>/<model>, the effort its variant (1.x --variant; 2.x
-# <provider>/<model>#<variant>), which a model without it, or an empty effort, runs without. Every tool but read, glob, grep and list is
+# (--format json) on stdout; the model OpenCode's <provider>/<model>, the effort its variant
+# (<provider>/<model>#<variant>, ocmodel(), lib/paths.sh), which an empty effort runs without. Every tool but read, glob, grep and list is
 # denied, and every folder outside the worktree but <worktree>.rv (noshell()), in the last config read and in its own
-# agent (conveyor-readonly), whose permissions win over the host's agents'. No worktree config is read, nor on 1.x any
-# plugin (--pure); 2.x runs --standalone, not in the shared `opencode service`, and --archived (ocmajor(), lib/paths.sh).
-ocrun() { # <worktree> <opencode:provider/model> <effort>
-  local p v a=(--pure) m=(-m "${2#opencode:}"); [ -z "$3" ] || m+=(--variant "$3"); v=$(ocmajor) || { echo "$v" >&2; return 1; }; [ "$v" = 1 ] || a=(--standalone --archived) m=(-m "${2#opencode:}${3:+#$3}")
-  p=$(jq -cn --arg rv "$1.rv/**" '{"*": "deny", read: "allow", glob: "allow", grep: "allow", list: "allow", external_directory: {"*": "deny", ($rv): "allow"}}') || return 1
-  OPENCODE_CONFIG_CONTENT=$(jq -cn --argjson p "$p" '{permission: $p, default_agent: "conveyor-readonly", agent: {"conveyor-readonly": {mode: "primary", permission: $p}}}') || return 1
+# agent (conveyor-readonly), whose permissions win over the host's agents'. No worktree config is read. It runs
+# --standalone, not in the shared `opencode service`, and --archived, on OpenCode 2.x alone (ocmajor(), lib/paths.sh).
+ocrun() { # <worktree> <opencode:provider/model> <effort> [edit: edit allowed too, in the worktree alone, in its own agent conveyor-edit (a Self-heals fix step that changes files, healsrun(), lib/healscheck.sh)]
+  local p v g=conveyor-readonly e=false a=(--standalone --archived) m=(-m "$(ocmodel "$2" "${3:-}")"); v=$(ocmajor) || { echo "$v" >&2; return 1; }; [ "${4:-}" != edit ] || g=conveyor-edit e=true
+  p=$(jq -cn --arg rv "$1.rv/**" --argjson e "$e" '{"*": "deny", read: "allow", glob: "allow", grep: "allow", list: "allow"} + (if $e then {edit: "allow", external_directory: {"*": "deny"}} else {external_directory: {"*": "deny", ($rv): "allow"}} end)') || return 1
+  OPENCODE_CONFIG_CONTENT=$(jq -cn --argjson p "$p" --arg g "$g" '{permission: $p, default_agent: $g, agent: {($g): {mode: "primary", permission: $p}}}') || return 1
   export OPENCODE_CONFIG_CONTENT OPENCODE_DISABLE_PROJECT_CONFIG=1
-  cd "$1" && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" opencode run "${a[@]}" --format json --agent conveyor-readonly "${m[@]}"
+  cd "$1" && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" opencode run "${a[@]}" --format json --agent "$g" "${m[@]}"
 }
 # One OpenCode review, called by review() and ending as it does, run as claudereview() runs one: the same prompt,
 # with no shell (noshell()), and the same answer file, record fields (OCREVIEWREAD's) and spent file. Its answer is the
@@ -253,11 +253,11 @@ ocrun() { # <worktree> <opencode:provider/model> <effort>
 # the same, the worktree is put back to the change review() was given. With no opencode on PATH it fails, saying so.
 opencodereview() { # <worktree> <brief> <instructions> <model> <effort>
   local rc sec f s p no='' kn=''
-  command -v opencode >/dev/null || { echo "the reviewer is the OpenCode model $4, and OpenCode (opencode) is not on PATH: install it (npm install -g opencode-ai) and sign in to its providers (opencode auth login), or set another reviewer (conveyor.sh control reviewer)"; return 1; }
+  command -v opencode >/dev/null || { echo "the reviewer is the OpenCode model $4, and OpenCode (opencode) is not on PATH: install OpenCode 2.x (npm install -g @opencode/cli) and sign in to its providers (opencode auth login), or set another reviewer (conveyor.sh control reviewer)"; return 1; }
   p=$(noshell "$1" "$2" "$3") || { echo "$p"; return 1; }
   sec=$SECONDS
   (ocrun "$1" "$4" "$5" <<<"$p"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) &
-  watch $! "$1.events" "$1.live" review "$4" "" "$5"; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
+  watch $! "$1.events" "$1.live" review "$4" "" "$5" opencode; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
   ocidkeep "$1" "$1.events" # its session, kept (--archived) as a build's is, for tidy() to delete (ocpurge(), lib/claudelast.sh)
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || { echo "the worktree could not be put back after the review"; return 1; }
   f=$(jq -cRn --arg m "$4" --arg e "$5" --argjson s "$sec" "$OCREVIEWREAD" "$1.events" 2>/dev/null | tail -n 1)
@@ -309,7 +309,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
   (cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$4" --effort "$5" "${REVIEW_TOOLS[@]}" "${SERENA_A[@]}" \
     --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" \
     <<<"$p$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) &
-  watch $! "$1.events" "$1.live" review "$4" "" "$5"; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
+  watch $! "$1.events" "$1.live" review "$4" "" "$5" claude; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || { echo "the worktree could not be put back after the review"; return 1; }
   f=$(jq -cRn --arg m "$4" --arg e "$5" --argjson s "$sec" "$SESSIONREAD" "$1.events" 2>/dev/null | tail -n 1)
   jq -e 'objects | has("ok")' <<<"$f" >/dev/null 2>&1 \
@@ -518,7 +518,7 @@ judgecall() { # <worktree> <instructions> <the brief and the findings>
     n=1; echo "conveyor: card ${1##*/}: its judge made no progress for ${STUCK}s: ended, and run once more after ${REVIEW_PAUSE}s" >&2; sleep "$REVIEW_PAUSE"
   done
   [ -z "$mid" ] || model=$mid
-  f=$(jq -c --arg m "$model" --arg e "$effort" --argjson s "$sec" '(. // {model: $m, effort: $e, sec: $s}) | if (.usage | type) == "object" or (.unread | type) == "string" then . else . + {unread: "the judge output holds no token usage"} end' <<<"${f:-null}" 2>/dev/null || printf '%s\n' "$f") # f, else {model, effort, sec}, with unread when no usage was read, as a review's: spent() (lib/records.sh) and jq/rows.jq count a fit line with neither as no call (fitrec(), lib/claim.sh)
+  f=$(jq -c --arg m "$model" --arg e "$effort" --argjson s "$sec" --arg a "$agent" '(. // {model: $m, effort: $e, sec: $s}) | if (.usage | type) == "object" or (.unread | type) == "string" then . else . + {unread: "the judge output holds no token usage"} end | if $a == "" then . else . + {cli: $a} end' <<<"${f:-null}" 2>/dev/null || printf '%s\n' "$f") # f, else {model, effort, sec}, with unread when no usage was read, as a review's: spent() (lib/records.sh) and jq/rows.jq count a fit line with neither as no call (fitrec(), lib/claim.sh); cli: the CLI its seat ran it on (the Card Inspector's model pill)
   # A second stall fails it, with when its progress stopped (stalled), which card() blocks the card on.
   [ ! -e "$1.stalled" ] || { d=$(<"$1.stalled"); rm -f "$1.stalled"; jq -c --arg t "$d" --arg s "${CALLSTEP:-review}" '. + {failed: "the judge stalled twice at \($s): no progress since \($t)", stalled: $t}' <<<"$f"; return 1; }
   [ $rc = 0 ] && [ -s "$1.judge" ] && { printf '%s\n' "$f"; return 0; }

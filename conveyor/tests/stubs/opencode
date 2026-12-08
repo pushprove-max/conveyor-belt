@@ -5,11 +5,12 @@
 # askmodel) answers with the events the engine reads, when $STUB/opencode-answer is there: a step_start, the answer as
 # the step's text, and a step_finish with the usage in $STUB/opencode-usage (its `tokens` object), else 100/20/0 tokens
 # with 1000 read and 50 written; a run with no --format json prints the answer as text, as OpenCode does. Without that
-# file a run exits 1, as an OpenCode that runs nothing does. --version is $STUB/opencode-version, else 1.4.0, an
-# OpenCode a run may start on (ocmajor(), lib/paths.sh); `run --help` is $STUB/opencode-help, else the options of a 2.x
-# run that the engine reads (--standalone and --archived). Each run also writes the path of its config file
-# ($OPENCODE_CONFIG), else none, to $STUB/opencode-config.
-[ "${1:-}" != --version ] || { cat "$STUB/opencode-version" 2>/dev/null || echo '1.4.0'; exit 0; }
+# file a run exits 1, as an OpenCode that runs nothing does. --version is $STUB/opencode-version, else `opencode v2.4.4`,
+# the line an OpenCode 2.x prints (ocmajor(), lib/paths.sh); its 1.x mode, a 1.x line in that file (1.4.0), is only for
+# the case of the 1.x refusal (t_opencodev1refused, opencode.test.sh). `run --help` is $STUB/opencode-help, else the
+# options of a 2.x run that the engine reads (--standalone and --archived). Each run also writes the path of its
+# config file ($OPENCODE_CONFIG), else none, to $STUB/opencode-config.
+[ "${1:-}" != --version ] || { cat "$STUB/opencode-version" 2>/dev/null || echo 'opencode v2.4.4'; exit 0; }
 [ "$*" != 'run --help' ] || { cat "$STUB/opencode-help" 2>/dev/null || printf '%s\n' '  --standalone  run without the shared service' '  --archived  archive the session when it ends'; exit 0; }
 [ "${1:-}" = run ] && [ -f "$STUB/opencode-answer" ] || exit 1
 cat > "$STUB/brief"; echo "$*" >> "$STUB/sessions"; echo "${OPENCODE_CONFIG:-none}" > "$STUB/opencode-config"

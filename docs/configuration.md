@@ -345,8 +345,12 @@ the last of their cases ends. Their results can show in a different order from t
 A test file can set its own time limit with a line `# timeout: <seconds>` among the comments at its top. Words after
 the number are a note. Past that limit, Conveyor stops the file and every process that it started, and the output says
 that the file timed out. A file without that line has the time limit of the card's test run (`testTimeout`). On a
-busy machine, the limit of the line is longer ([The load factor](#the-load-factor)). For a file of `conveyor/tests/`,
-the limit counts only the time that its cases run. The time that its cases wait for a free test slot does not count.
+busy machine, the limit of the line is longer ([The load factor](#the-load-factor)). The limit counts only the time
+that the file's cases run. Two waits do not count: the wait of its cases for a free test slot (a file of
+`conveyor/tests/`), and the wait of its runner for room in the temp folder before its cases start (the host file's
+`testTmpWaitSec`, [setup.md](setup.md)). Your own runner can tell Conveyor its waits in the same way
+([conveyor/README.md](../conveyor/README.md)). A wait for room that reaches `testTmpWaitSec` still ends as before: the
+file does not start, and its output says how long it waited for room, not that it timed out.
 
 If the pack has no `test.fileCommand`, Conveyor runs each test file with the runner of its language, from the folder
 of the package that holds the file: `node --test`, vitest, jest or `bun test` under a `package.json`, `pytest`, `go
@@ -366,10 +370,20 @@ project's test files, `conveyor.sh doctor` shows a `warning:` line that names th
 A card runs the test files that its change adds or changes, as `tests.patterns` finds them. A shared helper or a test
 runner is not a test file here. A shared helper is a file in a folder named `__mocks__`, `__fixtures__`, `fixture`,
 `fixtures`, `helper`, `helpers`, `support`, `testdata`, `mock`, `mocks`, `stub` or `stubs`, a `lib.<ext>` right in a
-test folder, or a file whose name holds helper, setup, fixture, mock, `conftest` or `globals`. A file whose name holds
-one of those words but is named as a test, such as `setup.test.<ext>`, stays a test file; a file in one of those
-folders is a shared helper whatever its name. A failure on main of a shared helper's path that is not named as a test
-makes no fix card.
+test folder, or a file whose name holds helper, helpers, setup, fixture, fixtures, mock, mocks, stub, stubs,
+`conftest` or `globals` as a word (split at `.`, `_` and `-`). A folder's name words count only inside a test folder
+(`test`, `tests` or `__tests__`): `tests/usage-stub/` makes its files shared helpers, but `mock-server/tests/test_api.py`
+stays a test file. A file whose name or folder holds one of those words but is named as a test, such as
+`setup.test.<ext>`, stays a test file; a file in a folder named exactly as one of those folder names is a shared helper
+whatever its name. A failure on main of a shared helper's path that is not named as a test makes no fix card.
+
+A helper module in a test folder is not a test file here either. This is a file in a `test`, `tests` or `__tests__`
+folder whose name matches none of the name globs of `tests.patterns` (such as `*.test.*` or `test_*.py`, not a
+folder glob such as `test/`), in a folder that also holds a file named as a test. A file in a folder below such a
+test folder is a helper module too when a file of the test folder names it, as a test imports a file of
+`tests/lib/`. Such a file holds no test: the tests import it. The card does not run the helper. It
+runs the test files that `.conveyor/test-links.json` links to the helper, and the test files that name it without
+its extension, as an import does.
 
 Of a test file that is on main, the card runs only the test cases that the change adds or changes. A case is a
 `t_<case>() {` line, the comment lines above it, and the lines to its closing `}`. Conveyor gives these cases to
@@ -847,15 +861,22 @@ when Conveyor first checks the list, so it stays for the whole number of days. C
 
 ## Self-heals fix
 
-The pack's `heals.fix` sets the models of `conveyor.sh heals fix` ([Commands](commands.md)):
+The pack's `heals.fix` sets the default models of `conveyor.sh heals fix` ([Commands](commands.md)).
+`conveyor.sh control heals fix.fixer|fix.judge|fix.second <model> [<effort>]` sets a model in the control record, and
+that setting wins over the pack. The rows **Fix: fixer**, **Fix: judge** and **Fix: larger model** of **Self-heals**
+on the Rules tab set it too, and their **Default** entry names the pack's model ([Board](board.md)):
 
 - `fixer`: the model that fixes the entries first. Not set: `claude-haiku-5-5`.
 - `judge`: the model that grades each fixed entry. Not set: `claude-haiku-5-5`.
-- `second`: the model that takes each entry the first steps did not pass, at medium effort. Not set: `claude-opus-5-5`.
-- `estimate`: the dollars that one entry is estimated to cost. Not set: 0.10.
+- `second`: the model that takes each entry the first steps did not pass. Not set: `claude-opus-5-5`.
+- `estimate`: the dollars that one entry is estimated to cost, with the three steps on these models. Not set: 0.10.
+  With a `control heals fix.*` setting, the Board gives no estimate until a run on it is done.
 
-Each model must be in the `claude` list of the pack's `models.allowed`. When one is not, `heals fix` does not start
-and names it.
+Each step runs on the CLI of its model, at the effort that its `control heals` setting gives. With no such effort, it
+runs at medium effort, and an OpenCode model runs with no variant. The pack's `fixer` and `second` must be models that
+`models.allowed` lists for the builder, and its `judge` a model that it lists for the reviewer, on claude, codex or
+opencode. A model in the `claude` list of `models.allowed` is also taken, and runs on claude. When a model is in no such
+list, `heals fix` does not start and names it.
 
 ## Dollar limits
 
@@ -2090,7 +2111,9 @@ tab, Other… in the model list gives a field for the name, and the model in for
 CLI cannot run fails in the card, and the card shows the error.
 
 `conveyor.sh control model|reviewer|judge <cli> <model> [effort]`, or the Rules tab, sets a seat. `default` clears it.
-`conveyor.sh control tests <cli> <model> [effort]` sets the Tests seat. The effort is one that the CLI takes. The judge can run on the reviewer's CLI, and the Rules tab then says it is of
+`conveyor.sh control tests <cli> <model> [effort]` sets the Tests seat. `conveyor.sh control fix|test-fix <cli> <model> [effort]`
+sets the fix and test fix seats (`default`: the card's builder). The effort is one that the CLI takes; an OpenCode
+builder, fix or test-fix seat's effort is checked by one OpenCode run before it is saved ([OpenCode builder](../conveyor/README.md#opencode-builder)). The judge can run on the reviewer's CLI, and the Rules tab then says it is of
 the same family. Left at default, the judge runs on another CLI than the reviewer's.
 
 ### The rule Serena
@@ -2195,13 +2218,18 @@ that OpenCode reports.
 
 To use OpenCode for a seat:
 
-1. Install OpenCode on the machine that runs the loop (`npm install -g opencode-ai`). Sign in to each provider with
+1. Install OpenCode 2.x on the machine that runs the loop (`npm install -g @opencode/cli`). Conveyor refuses OpenCode
+   1.x, and `conveyor.sh doctor` names this install command. Sign in to each provider with
    `opencode auth login`, or set the provider's key in `~/.config/opencode/opencode.json`. `opencode models` lists the
    models it can reach.
 2. Set the seat: `conveyor.sh control reviewer opencode openrouter/<model> high`, or
    `conveyor.sh control judge opencode openrouter/<model>`, or pick OpenCode and then the model on the Rules tab.
+   With more than 20 models, the Rules tab shows a find field in place of the model menu: type a part of the name
+   and click the model ([Rules](board.md#rules)).
 
-For the reviewer and the judge, OpenCode gets the effort as the model's variant. OpenCode reviews are read-only: it can
+For each seat, the builder, fix and test-fix seats too, OpenCode gets the effort as the model's variant
+(`<provider>/<model>#<effort>`); a seat with no effort runs with no variant. A model that has no such variant fails
+with "Variant unavailable", and the card is blocked as a session that did not start. OpenCode reviews are read-only: it can
 read and search, but it cannot edit files or run commands. On OpenCode 2.x, each OpenCode run starts with
 `--standalone`, so it does not use the shared `opencode service`, which does not have the read-only settings. Plugins
 that you installed for OpenCode load on 2.x. For the OpenCode and Codex builders, see OpenCode builder

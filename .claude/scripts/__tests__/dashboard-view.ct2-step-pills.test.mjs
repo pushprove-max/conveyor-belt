@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Card Inspector's step rows (Steps & Timeline, "Show the time of every step"): a model, an effort and a cost pill
+// on each step that ran a model (issue 3053, slice 2; app-steps.js metaPills, ct-shell.css .tl-meta). The card's
+// dollars and records are the snapshot's own (conveyor/pylib/tests/steppills-card.fixture.json, which
+// test_snapshot_steppills.py checks against the whole snapshot: a Claude build, the tests, a Claude judge, a Codex
+// review, its lint and a running fix). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { cases, cssAt, deliver, full, iso, T0, trackOf } from './dashboard-view.helpers.mjs';
+import { v2, shown, inspectSteps } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+const SNAP = JSON.parse(readFileSync(new URL('../../../conveyor/pylib/tests/steppills-card.fixture.json', import.meta.url), 'utf8'));
+const RECORDS = () => structuredClone(SNAP.records);
+
+// The Card Inspector of the belt card, with the snapshot's records edited by edit, its dollars usd, its finished
+// dollars done (done.usd), its earlier attempts earlier and, given marks, its six steps (trackOf); its step rows by name.
+function rows(edit = (r) => r, usd = SNAP.usd, earlier, done = SNAP.done.usd, marks) {
+  const w = v2({ query: '?tab=overview', open: ['belt'] }), d = full(), c = d.panels.belt.data.cards[0];
+  c.track.records = edit(RECORDS());
+  if (marks) c.track.steps = trackOf(marks, null).steps;
+  c.usd = usd;
+  c.done = { ...c.done, usd: done };
+  if (earlier) c.earlier = earlier;
+  deliver(w, d);
+  const det = inspectSteps(w, shown(w, 'belt').querySelector(`li[data-key*="${c.card}"]`));
+  const items = Array.from(det.querySelectorAll(':scope > ol.timeline > li.tl-item'));
+  return { det, items, row: (name) => items.find((li) => li.querySelector('.tl-label').firstChild.textContent === name), now: items.find((li) => li.dataset.state === 'now') };
+}
+const pills = (li) => Array.from(li.querySelector(':scope > .tl-meta').children);
+const costOf = (li) => pills(li).find((p) => p.classList.contains('tl-cost'));
+
+// Bug it catches: the row named no model, effort or cost (#3050: 9 rows and one model in the footer), or drew them in
+// another order or outside the part between the state chip and the lane.
+test('Build row: a cli-claude model pill opus-5-5, an eff-medium effort pill and a cost pill, in order, between its state and its lane', () => {
+  const { row } = rows(), li = row('Build'), parts = Array.from(li.children, (e) => e.className.split(' ')[0]);
+  assert.ok(parts.indexOf('tl-meta') > parts.indexOf('chip') && parts.indexOf('tl-meta') < parts.indexOf('tl-lane'), `meta between state and lane: ${parts}`);
+  const [model, effort, cost, more] = pills(li);
+  assert.equal(more, undefined, 'three pills');
+  assert.ok(model.classList.contains('cli-claude') && model.classList.contains('tl-model'), model.className);
+  assert.equal(model.querySelector('code').textContent, 'opus-5-5', 'the id without claude-');
+  assert.equal(model.title, 'Model: claude-opus-5-5 (Claude Code)');
+  assert.ok(effort.classList.contains('eff-medium'), effort.className);
+  assert.equal(effort.textContent, 'medium');
+  assert.equal(effort.title, 'Effort: medium');
+  assert.ok(cost.classList.contains('tl-cost'), cost.className);
+  assert.equal(cost.textContent, '$2.40');
+  assert.equal(cost.title, 'Cost of this step');
+});
+
+// Bug it catches: the model pill took one colour for every CLI (the Codex review drawn in Claude's), or a step that ran
+// no model (Lint, Tests) got pills, or no tl-meta, which shifted its lane out of line with the others.
+test('Review row: a cli-codex model pill; Lint and Tests rows: an empty tl-meta', () => {
+  const { row } = rows();
+  const [model, effort] = pills(row('Review 1'));
+  assert.ok(model.classList.contains('cli-codex'), model.className);
+  assert.equal(model.textContent, 'gpt-5.6-terra');
+  assert.ok(effort.classList.contains('eff-high'), effort.className);
+  for (const name of ['Lint', 'Tests']) {
+    const meta = row(name).querySelector(':scope > .tl-meta');
+    assert.ok(meta, `${name} has a tl-meta`);
+    assert.equal(meta.childNodes.length, 0, `${name}'s tl-meta is empty`);
+  }
+});
+
+// Bug it catches: the running step showed its live record's dollars ($0.03), the card's whole dollars, or the card's
+// dollars less only the finished steps drawn in its rows ($0.65), not the card's dollars less the finished dollars the
+// snapshot counts in them (done.usd: $0.50), or a cost with no "so far". The three differ in the second case.
+test('running Fix row: its cost is the card\'s dollars less the finished steps\', "so far"', () => {
+  assert.equal(costOf(rows().now).textContent, `$${(SNAP.usd - SNAP.done.usd).toFixed(2)} so far`, 'the snapshot card as it is');
+  assert.equal(costOf(rows((r) => r, 3.1, undefined, 2.6).now).textContent, '$0.50 so far');
+});
+
+// Bug it catches: with no dollars on the card, the running row drew a $0.00 or "not priced" pill.
+test('running Fix row: with no card usd, no cost pill', () => {
+  assert.deepEqual(pills(rows((r) => r, null).now).map((p) => p.classList[1]), ['tl-model', 'tl-effort'], 'no cost pill');
+});
+
+// Bug it catches: the card's dollars older than its finished steps' gave the running step a negative cost.
+test('running Fix row: never below $0.00', () => {
+  assert.equal(costOf(rows((r) => r, 1).now).textContent, '$0.00 so far');
+});
+
+// Bug it catches: a step with a model and no known dollars drew "not priced" or "$0.00".
+test('a step with a model and no usd has two pills', () => {
+  const { row } = rows((rs) => rs.map((r) => (r.name === 'building' ? { ...r, usd: null } : r)));
+  assert.deepEqual(pills(row('Build')).map((p) => p.textContent), ['opus-5-5', 'medium']);
+});
+
+// Bug it catches: an older snapshot with none of the fields threw or drew empty pills.
+test('a snapshot with none of the fields draws every row with no pill', () => {
+  const old = rows((rs) => rs.map(({ model, effort, usd, cli, ...r }) => r));
+  assert.ok(old.items.length >= 6, `every row is drawn: ${old.items.length}`);
+  for (const li of old.items) assert.equal(pills(li).length, 0, `no pill on ${li.querySelector('.tl-label').textContent}`);
+});
+
+// Bug it catches: an earlier attempt's rows (drawn by the same trackDetail, inside its closed line) lost their pills;
+// and (E9) an earlier attempt the card's dollars do not count (a split part's kept patch: metrics.py runsof leaves
+// issue 0 out) had its $2.40 subtracted, so the running Fix read $0.00 so far, not its $0.50.
+test('the rows of an earlier attempt get the same pills, and the running cost subtracts only what the card total counts', () => {
+  const build = SNAP.records.find((r) => r.name === 'building');
+  const earlier = [{ card: 'c2-63', start: iso(T0 - 7200000), end: iso(T0 - 3600000), sec: 3600, reason: 'timed out', track: { records: [structuredClone(build)] } }];
+  const { det, now } = rows((r) => r, SNAP.done.usd + 0.5, earlier);
+  const li = det.querySelector(':scope > details.tl-earlier > ol.timeline > li.tl-item');
+  assert.deepEqual(pills(li).map((p) => p.textContent), ['opus-5-5', 'medium', '$2.40']);
+  assert.equal(costOf(now).textContent, '$0.50 so far');
+});
+
+// The line above the steps (tl-total) of the card drawn by rows(edit, usd), its six steps set from marks (trackOf) when given.
+const totalLine = (edit, usd, marks) => rows(edit, usd, undefined, SNAP.done.usd, marks).det.querySelector(':scope > p.tl-total');
+const noneRuns = (rs) => rs.map((r) => (r.state === 'now' ? { ...r, state: 'done', sec: 60, at: '2026-11-10T02:32:00Z' } : r));
+
+// Bug it catches (slice 3): the line above the steps left out the card's total cost or the "so far" of a card in
+// flight, or kept a tip that differs from its text (the line is cut to one line, so the tip is how the reader sees its end).
+test('the tl-total line of a card in flight ends with its dollars and "so far", its tip the same', () => {
+  const flight = totalLine((r) => r, SNAP.usd);
+  assert.ok(flight.textContent.endsWith(` · $${SNAP.usd.toFixed(2)} so far`), flight.textContent);
+  assert.equal(flight.title, flight.textContent, 'the tip has the same text');
+});
+
+// Bug it catches (E1): a landed card waiting for Push has no running row (track.py adds none for that wait), and the
+// line took "no step runs" for "the card has ended" and dropped "so far" while its Push was still to come.
+test('the tl-total line keeps "so far" for a card with no running step whose Push is to come', () => {
+  const waits = totalLine(noneRuns, SNAP.usd, '+++++.');
+  assert.ok(waits.textContent.endsWith(` · $${SNAP.usd.toFixed(2)} so far`), waits.textContent);
+});
+
+// Bug it catches: the line said "so far" on a card whose six steps have all ended, or its tip differs from its text.
+test('the tl-total line of a card that has ended ends with its dollars and no "so far"', () => {
+  const ended = totalLine(noneRuns, SNAP.usd, '+-+++!');
+  assert.ok(ended.textContent.endsWith(` · $${SNAP.usd.toFixed(2)}`), ended.textContent);
+  assert.equal(ended.title, ended.textContent);
+});
+
+// Bug it catches: a card with no dollars got "not priced", "$0.00" or "so far" on the line.
+test('the tl-total line of a card with no usd has no dollars', () => {
+  const none = totalLine((r) => r, null);
+  assert.doesNotMatch(none.textContent, /\$|so far|not priced/, none.textContent);
+});
+
+// Bug it catches: on a phone the pills squeezed the name and the lane on one line, or the part had no place in the
+// phone's grid and was laid over the name. jsdom lays out no grid (it computes no track or row of a grid item), so
+// the test reads the rules that apply at 390 px from the stylesheet (cssAt) instead of a measured layout.
+test('at 390 px the tl-meta part is on its own grid line', () => {
+  const at = cssAt(390), m = [...at.matchAll(/\.tl-item \{[^}]*grid-template-areas: ([^;]+);/g)].pop();
+  assert.ok(m, 'a .tl-item grid at 390 px');
+  assert.deepEqual(m[1].match(/"[^"]+"/g), ['"name state time"', '"meta meta meta"', '"lane lane lane"']);
+  assert.match(at, /\.tl-item > \.tl-meta \{ grid-area: meta;/, 'the part takes the meta area');
+  // The wide grid keeps meta between state and lane, in a fixed 27ch column: a column sized by its own row's pills
+  // (max-content) moved that row's lane off the shared time axis.
+  assert.match(cssAt(1280), /\.tl-item \{[^}]*grid-template-columns: minmax\(10ch, 16ch\) 11ch 27ch minmax\(0, 1fr\) 9ch; grid-template-areas: "name state meta lane time";/);
+});
+
+// Bug it catches (#3053 F1): a tapped pill's tip opened behind the Card Inspector, as the shared tip box (#tip, on
+// body) had z-index 30 and the Inspector's #overlay-bg 70. jsdom paints nothing, so the test taps each pill, checks
+// the tip opens with the pill's words as a child of body (the root stacking context #overlay-bg is in too), and
+// reads both z-indexes from the rules that apply at 390 px.
+test('at 390 px a tapped model, effort or cost pill opens its tip above the Card Inspector', () => {
+  const { det, row } = rows(), doc = det.ownerDocument, bg = doc.getElementById('overlay-bg');
+  assert.ok(bg && !bg.hidden && bg.contains(det), 'the Inspector is open in #overlay-bg');
+  for (const pill of pills(row('Build'))) {
+    pill.click();
+    const box = doc.getElementById('tip');
+    assert.ok(box && !box.hidden, `the tip of ${pill.className} opens`);
+    assert.equal(box.textContent, pill.title);
+    assert.equal(box.parentElement, doc.body, 'the tip box is on body');
+    pill.click();
+  }
+  const z = (sel) => Number([...cssAt(390).matchAll(new RegExp(`(?:^|\\})\\s*\\${sel} \\{[^}]*z-index: (\\d+)`, 'g'))].pop()[1]);
+  assert.ok(z('.tip-pop') > z('.overlay-bg'), `tip z-index ${z('.tip-pop')} above the overlay's ${z('.overlay-bg')}`);
+});

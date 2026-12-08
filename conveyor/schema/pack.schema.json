@@ -400,13 +400,13 @@
       "additionalProperties": false,
       "properties": {
         "fix": {
-          "description": "`conveyor.sh heals fix`, the fix of the open comment and doc cleanups: its models, each one of models.allowed.claude, and its cost estimate.",
+          "description": "`conveyor.sh heals fix`, the fix of the open comment and doc cleanups: the default of its models (`conveyor.sh control heals fix.*` wins over them), each one models.allowed lists for its step on claude, codex or opencode (the fixer and second for the builder, the judge for the reviewer) or one of models.allowed.claude, and its cost estimate.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
             "fixer": { "description": "The model that fixes each file's entries first. Not set: claude-haiku-5-5.", "type": "string", "minLength": 1 },
             "judge": { "description": "The model that grades each fixed entry, reading the finding and the change alone. Not set: claude-haiku-5-5.", "type": "string", "minLength": 1 },
-            "second": { "description": "The model, at medium effort, that takes each entry the fixer, the checks or the judge did not pass. Not set: claude-opus-5-5.", "type": "string", "minLength": 1 },
+            "second": { "description": "The model that takes each entry the fixer, the checks or the judge did not pass. Not set: claude-opus-5-5.", "type": "string", "minLength": 1 },
             "estimate": { "description": "The dollars an entry is estimated to cost, for the estimate a start shows. Not set: 0.10.", "type": "number", "minimum": 0 }
           }
         }

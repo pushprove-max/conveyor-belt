@@ -1304,10 +1304,16 @@ one control, and the value in force is the selected part.
 
      **Builder**, **Reviewer** and **Judge** are each a CLI installed on the loop's machine, then a
      model, then an effort ([Models](configuration.md#models)). The CLIs are claude, codex, opencode and antigravity
-     (`agy`). For antigravity, the model menu lists the models that `agy models` shows, such as the Gemini models, and
+     (`agy`). For opencode, the effort menu of each seat, the Builder too (and a preset's Fix seat and Test fix seat),
+     lists minimal, low, medium, high, xhigh and max after **Default effort**. For antigravity, the model menu lists the models that `agy models` shows, such as the Gemini models, and
      the effort menu lists only the efforts that `agy models` shows for the model you pick or type under **Other…**.
      If `agy models` shows no efforts for that model, the menu lists each effort that `agy` takes. If the model you
-     pick or type does not take the effort you chose, the effort goes back to the default. The
+     pick or type does not take the effort you chose, the effort goes back to the default. When a CLI lists more than
+     20 models (OpenCode can list hundreds), the model menu is a find field, "Find a <cli> model". Type a part of the
+     name, in any case: the first 12 models that hold it show under the field, then "and N more: type more" when more
+     match. Click a model, or press Enter for the first one, to pick it. To set a model that the list does not have,
+     type its full name and press **Save**: the field then shows "(not listed)" under it. A Fix seat and a Test fix
+     seat of a preset work the same way. On a phone, the field and its list take the full width of the row. The
      Judge is also On or Off. **May decline as a rare case** has one switch for each level, P0 to P3. Turn a level on
      to let the Judge decline a finding at that level as a rare case. **Findings the Judge always accepts** lists the
      finding kinds the Judge accepts every time. A seat is saved only when you press its **Save**. While a seat has a
@@ -1321,6 +1327,16 @@ one control, and the value in force is the selected part.
      Under the boxes, a line says what the build machine has: `Installed: <version> at <path>`, or `Not installed on
      the build machine: setup can install it`. When Serena is not installed, you cannot check a box, and a rule that
      is on says `Serena rule on, but serena is not installed`. You can still clear a box that is checked.
+   - **Self-heals**: the models of the two buttons of the Self-heals tab, **Check which are fixed** and **Fix
+     comments**, one row for each step: **Check: first reader**, **Check: second reader**, **Fix: fixer**, **Fix:
+     judge** and **Fix: larger model**. Each row has a model menu and an effort menu. The first entry of the model menu
+     is **Default** with the model that the step uses when you set none: Haiku and Sonnet for the check, and for the
+     fix the pack's `heals.fix.fixer`, `heals.fix.judge` and `heals.fix.second`, or Haiku, Haiku and Opus
+     ([Self-heals fix](configuration.md#self-heals-fix)). The other entries are the models that the pack allows on
+     claude, codex or opencode: the reviewer's models for the two readers and the judge, which only read, and the
+     builder's models for the fixer and the larger model, which change files. The effort menu shows when a model is
+     picked. A change of a menu sends it at once (`conveyor.sh control heals <step> <model> [<effort>]`, or `default`,
+     [Commands](commands.md)). The setup does not ask these rows.
 3. **Belt & lanes**
    - **Belt concurrency**: **Cards at once**. It counts every card on the belt, in any step, a card that waits too. A
      card that lands or pushes, or has landed or pushed, does not count. The machine's test slots limit tests. The
@@ -2249,9 +2265,22 @@ issue number, as a link, and the issue title.
   and, for a failed step, why it failed. Open the line to see the full reason and the attempt's own steps.
 - In Metrics, a step line of 110 characters or more whose parts are joined with " · " or "; " shows one small item for
   each part, the first in bold. The same is true for such a cell in a Metrics or Cost table.
-- Each step is one row: its name, a chip with its state (Done, Running, Failed, To come or Skipped), its bar and its
-  time at the right. A step with no time shows no time and no bar. The time of a running step counts on. On a phone,
-  the name, chip and time are on one line and the bar is under them.
+- Each step is one row: its name, a chip with its state (Done, Running, Failed, To come or Skipped), its pills, its
+  bar and its time at the right. A step with no time shows no time and no bar. The time of a running step counts on.
+  On a phone, the name, chip and time are on one line, the pills are on the next line, and the bar is under them.
+- A step that ran a model (Build, Judge, Review, Fix) has up to three pills, in this order:
+  - The model, without a leading `claude-` (for example `opus-5-5`). Its colour is the colour of the CLI that ran it:
+    orange for Claude Code, magenta for Codex, blue for Gemini, and grey for another CLI or a step recorded before the
+    CLI was recorded.
+  - The effort: grey for low, light blue for medium, amber for high, and red for xhigh and max.
+  - The cost of the step, for example `$1.92`. The running step shows the card's cost less the cost of the finished
+    steps that cost counts, for example `$0.94 so far`, and shows no cost when the card has no cost yet. A step with no known cost has no cost pill.
+  Hover over a pill to see what it is. A model name too long for its pill is cut; hover over it to see it whole. A step that ran no model (Setup, Lint, Tests, Land, Push) has no pills. The
+  rows of an earlier attempt have the same pills.
+- In the Card Inspector, the line above the steps (the card's time on the axis and its wait in the queue) ends with the
+  card's total cost: `· $3.63 so far` while the card is in flight, and `· $3.63` once it has ended (each of its steps
+  is done, skipped or failed). A card with no step running can still be in flight: a landed card that waits for Push
+  shows `so far`. A card with no cost yet shows no cost on the line. The line is one line high and may be cut; hover over it to see it whole.
 - After a review passes, more rows come before the Test or Land step. **Fits main** shows if the change still
   fits `main` ("fits" or "conflict") and its time. **Lint** shows the result of the lint commands ("pass", "findings"
   or "error") and its time. **Between steps** shows how long the card waited for its next step, and each thing it
@@ -2404,7 +2433,7 @@ are no times to compare.
 
 The Commit patterns box (Commit Pattern Scan) finds the kinds of bugs that come back in your git history, and proposes cards to stop them.
 The box shows how many commits main has had since the last scan, or "Not scanned yet". It also shows how many of the
-landed patterns now come back less often than before, as "X of Y landed patterns reduced recurrence".
+counted landed patterns have the state "Lower after", as "Lower after: X of Y counted landed patterns".
 
 Pick the commits to scan in **Scan**:
 
@@ -2432,7 +2461,15 @@ scan.
 When a scan is done, its drawer opens in the box. The patterns are in groups by tier: Lint checks, Test invariants,
 Area rules, Brief hints, Refactors and Ignored rules. Each tier shows, and a tier with no pattern says "No patterns in
 this tier." Each pattern shows its severity, how many times a week it comes
-back, and its status when it is filed, landed or dismissed, with the reason of a dismissal. Under each pattern are its
+back, and its status when it is filed, landed or dismissed, with the reason of a dismissal. A `LINT` pattern with no
+signature can have a match: a line `MATCH: <glob> | <regular expression>` under its PATTERN line, which the scan
+tests on the commits that the pattern's cards cite. A fix shows the pattern when the match finds a line that the fix
+removed and no line that it added. Another commit shows it when the match finds a line that the commit added and no
+line that it removed. The match must show in 2 or more of these commits, and find 5% or less of the lines of its
+files now. Lines under a `fixtures`
+folder, lines of a moved file, and test files (unless the glob fits only test files) do not count. A pattern whose
+match passes shows "Matches <n> of <m> proof commits". A match that does not pass is in the scan's skipped lines, with
+the reason, and its pattern stays. Under each pattern are its
 cards. Each card has a checkbox, the commits that prove it (each a link to the commit on GitHub, when the project's
 origin is on GitHub), its text, and a fold where you can edit its title and text. **File N selected cards** files the
 cards that you checked, with your edits (`conveyor.sh pattern-scan file`). The build machine checks all the cards
@@ -2466,11 +2503,24 @@ again. To start a scan of the self-heals alone from the Self-heals tab, use **Au
 ([Self-heals tab](#self-heals-tab)).
 
 The **Landed patterns** table has a row for each landed pattern: its id, its summary, its recurrence and its outcome.
-When no pattern has landed, the table says "No landed patterns measured yet." The recurrence is how many times a week
-the pattern came back before its card landed and after: Before → After. The outcome is a chip. It says "Helped" when
-it comes back less often now, "Still recurring" when it does not, and "Waiting for commits" until a scan counts the
-commits after the landing. A pattern with no signature shows "Not measured": a scan cannot
-count it. A pattern whose signature a scan does not know shows "Not measured" too, with "no scan counts its signature".
+When no pattern has landed, the table says "No landed patterns measured yet." A scan counts the commits after the
+landing commit, and the same number of commits before it. The landing commit is on neither side. When the card was
+filed from a scan of one area, the scan counts only the commits and lines of that area. On each side, an exposed
+commit is one that changes a file that the pattern's signature or match reads, and a hit is an exposed commit with a
+line that the signature or match finds. For a match, only an added line is a hit: a removed line is not. The recurrence shows `<hits> of <exposed> commits before, <hits> of <exposed> after`. The outcome is a
+chip with one state:
+
+- "Not enough commits": a side has fewer than 30 exposed commits.
+- "No hits before or after": both sides have 0 hits.
+- "Lower after": the share of hits after the landing is lower than before.
+- "Not lower after": it is not lower.
+
+The words say what the scan counted, not what caused it. A count that runs for more than 10 seconds is stopped. Its
+pattern shows "Rate not available: time limit" and no numbers, and the scan goes on. A pattern whose record keeps
+only the old rates a week shows them with the word "estimate". The outcome says "Waiting for
+commits" until a scan counts the pattern. A pattern with no signature shows "Not measured" until a scan counts it with
+its match. A pattern with no signature and no match stays "Not measured": a scan cannot count it. A
+pattern whose signature a scan does not know shows "Not measured" too, with "no scan counts its signature".
 
 "Test history starts at" in the Test settings sets a UTC time, such as `2026-11-21T00:00:00Z`. The page counts only the
 runs, failed steps and flaky entries on or after it: the table, the figures (with the slot wait and run time of the
@@ -2915,13 +2965,43 @@ test files", and no tiles and no plan. Run the whole suite, or wait for the next
 The Diff Scan panel, on the Tests tab, shows the last diff scan of `release-prep` for each project that releases with
 Conveyor ([Release](#release)). A row names the project, the tag and the commit of the scan, when `release-prep`
 started and how many warnings the scan found. Under that, a table lists each warning that `release/run.json` keeps: its
-kind, its pattern, its severity when it has one, its file and line, and what it found. When the project is on GitHub,
+kind, its pattern, its severity, its file and line, and what it found. The Severity column shows only when a warning
+in the table has a severity, and a warning with none shows a dash in it. When the project is on GitHub,
 the file and line is a link to that line in the commit of the scan. When the scan found more warnings than the table lists, the last line says how many it does not list. The panel heading shows the number of warnings of all the
 projects together. It shows no number when no scan found a warning: read each row to see if its scan ran.
 
 When the scan found no warnings, the row says "no scan warnings". The row also says when no scan ran yet, when the
 project has no release tag and when the scan failed, with the reason. The **Open the Diff Scan** link in the Release
 panel's **Diff scan warnings** box opens this panel.
+
+When the scan has a warning, the row says "These warnings do not stop a release. File a fix card for the real ones and
+dismiss the false ones." Under that line, a legend explains each kind that the table holds: a **Trap** is a pattern
+built into `commitaudit.py`, a **Pattern** is one of the patterns file, and a **Cascade** is a file whose review
+findings came in a burst.
+
+When a warning is a real bug, check the box in its row. The box in the table head checks or clears all the rows. With a
+row checked, a bar above the table shows "N selected", **File a fix card** and **Clear**. Click **File a fix card**
+twice: the first click asks "Click again to file 1 fix card", and the second sends `conveyor.sh release-scan file` with
+the checked warnings ([Commands](commands.md)). It files one card for all of them, and the row says the card and
+names each warning it left out because a card already holds it. **Clear** clears the checks. A
+warning that a card holds, while that card has not ended, shows the chip "in card <card>" in place of its check box,
+and it goes in no second card. A cascade warning has no line, so it has no check box.
+
+When a warning is a false hit, click **Dismiss** in its row. A field opens in the
+row: type why the warning is a false hit, on one line of at most 200 characters, and click **Dismiss** beside it. With
+an empty field, nothing is sent. The Board sends `conveyor.sh release-scan dismiss` ([Commands](commands.md)), and the
+row leaves the table at once. The next diff scan leaves the warning out while its line stays the same. A cascade
+warning has no line, so it has no **Dismiss**. Under the table, **N dismissed ›** lists the dismissed warnings, each
+with its reason and a **Keep** button. **Keep** sends `conveyor.sh release-scan keep`, and the warning goes back in the
+table. When the build machine refuses a dismiss or a keep, the row goes back where it was and the row says why. Each
+sends the commit and the tag of the scan the page shows, so the build machine refuses it once a scan of another
+commit or tag has run: reload and check the warning again. A dismiss of a warning that is already dismissed is refused too, so it never replaces the
+reason given first. A dismiss or a keep also moves the warning in the last scan's record, so every tab shows it once
+the Board refreshes. A page keeps showing its own dismiss or keep until a refresh shows it too; after that, the table
+shows what the last scan's record holds, so a keep from another tab, or a new scan, shows on this page as well.
+
+On a phone (700 px wide or less), each warning is a stacked row: the check box, the kind, the Id and the severity, then the file and
+line, then what it found, then **Dismiss**. The Id is a chip that never breaks inside its word.
 
 ## Benchmarks tab
 
@@ -3162,22 +3242,30 @@ With no entry, the tab says what the list is for.
   **Check which are fixed** checks each open entry against main as it is now, and drops the fixed entries whose file
   main changed (`conveyor.sh heals check`, [Harm or self-heals](cards.md#harm-or-self-heals)). A fixed entry whose
   file did not change stays on the list, marked for you to read. Click it, and it says "Click again
-  to check N entries (about $X)". The cost is that of the last check for each entry it read, or $0.02 for each entry
-  when no check ran yet. Click again to start the check. While a check runs, the button is **Stop check**: click it,
+  to check N entries (about $X)". The cost is that of the last check for each entry it read, when that check ran on
+  the models that a check uses now. Otherwise, with both readers at the default, it is an estimate for the default
+  models. When a reader is set to another model on the Rules tab (**Self-heals**, under **Models & AI**), the ask says
+  "no estimate for this model" until a check on that model is done. A reader set to its default model, at no effort
+  or at medium, counts as the default. A model that the pack no longer allows counts as not set, as the check then
+  uses the default. Click
+  again to start the check. While a check runs, the button is **Stop check**: click it,
   then click it again. It stops only the check that the tab shows: when another check started since, it stops nothing
   and the note says why. A stopped check drops nothing and marks nothing. A model call of the check that fails is
-  tried one more time, 20 seconds later, while the other calls go on. It is not tried again when its output says a
-  usage limit or a refused login. When a call fails for good, the check is **Failed**, and its reason gives the call's
+  tried one more time, 20 seconds later, while the other calls go on. A call on Claude is not tried again when its
+  output says a usage limit or a refused login. When a call fails for good, the check is **Failed**, and its reason gives the call's
   own words, with what looks like a credential left out. That call's prompt, output and error output are kept, readable
   by the build machine's user alone, in `healscheck-failed/` (`ask`, `out` and `err`) beside `healscheck.json` in the
   state folder, until a later check fails. When they cannot be kept, the reason says so. When the tab shows more than one project, the
   button is off, as **Audit self-heal patterns** is. When the build machine refuses, the note above the rows says why.
   After a check, the line "last check <date> <time>, N fixed of M" shows under the button.
-  **Fix comments with Haiku** fixes the open `cleanup` entries about a comment, a file header or doc text, with no
-  card (`conveyor.sh heals fix`, [Commands](commands.md)). Click it, and it says "Click again to fix N comment entries
+  **Fix comments with <fixer>** fixes the open `cleanup` entries about a comment, a file header or doc text, with no
+  card (`conveyor.sh heals fix`, [Commands](commands.md)). The button names the fixer's model, such as **Fix comments
+  with Haiku**. Click it, and it says "Click again to fix N comment entries
   (about $X)". N counts the entries that a run takes now: the entries of kind cleanup that name a file on main and
   have one of the words "comment", "header says", "doc says", "docs say" or "describes". The cost is N times the
-  pack's `heals.fix.estimate`. When the Board cannot read the files on main, the button is off. Click again to start
+  pack's `heals.fix.estimate`. When a step of the run is set to another model on the Rules tab, the cost is that of
+  the last done run for each entry when that run used the same three models, and before such a run the ask says "no
+  estimate for this model". When the Board cannot read the files on main, the button is off. Click again to start
   the run. While a run is on, the button is **Stop the fix
   run**: click it, then click it again. It stops only the run that the tab shows, and it lands what passed so far.
   When no entry is open for it, the button is off and says "No comment or doc entry is open". When the tab shows more
@@ -3191,6 +3279,11 @@ With no entry, the tab says what the list is for.
   to a follow-up card and which come to this list, why an entry gets no fix round, when an entry leaves the list, and
   why a finding seen in real logs is harm. On Control Tower v2, **Harm or self-heals** opens a help dialog with these
   rules and a link to [Harm or self-heals](cards.md#harm-or-self-heals). On the other Board, it is that link.
+- **Sub-tabs**: under the title block, two tabs: **Self-heals list (N)**, with the entries on the list, and **Docs
+  (N)**, with the entries of the Docs list. **Self-heals list** holds the tiles, the area cards, the search field,
+  **Sort**, the kind chips, the rows, the detail panel and **Dropped entries**. **Docs** holds the Docs list alone (see
+  **Docs** below). The address keeps the sub-tab as `list=docs`; with no `list` in the address the tab opens on
+  **Self-heals list**, so a reload and the Back button keep the sub-tab. The tab's count in the top bar does not change.
 - **Tiles**: **On the list**, with the issues and audits the entries come from. **Ready to batch**: the areas with 10
   entries or more. **Seen again, last 7 days**: a sighting starts the days of an entry again. **Leave in 7 days**: the
   entries that leave the list in 7 days or less. They stay in the dropped entries. **Moved up to harm, 30 days**: the entries moved up in the last 30 days whose card has not landed or closed, also those that a review found again later. An entry whose card landed or closed stays in the dropped entries with its card.
@@ -3198,6 +3291,12 @@ With no entry, the tab says what the list is for.
   pressed, and a line above the rows names the filter. Click **× clear** on that line, or click the tile again, to
   remove the tile filter. The search and the kind chip stay as they are. The tile filter works with the search, the sort and the kind chips. Click **Moved up to harm** to
   show only the entries that the tile counts in the rows, with the same filter line. Each row shows its finding, why it left the list and when. A row has no check box, as these entries are not on the list. The search and the sort apply to them; the kind chips do not.
+  After the card id, a badge shows the card's state: **in flight** or **queued** (grey), or **blocked** or **no
+  record** (red). A blocked card or one with no record gets **Queue again**: click it, then click it again. It runs
+  `conveyor.sh heals harm --again <id>`, which puts a blocked card back in the queue or files a new card, and the
+  line above the rows shows the answer. A snapshot of an older engine has no state: the row shows no badge and no button.
+  A move that a later review listed again keeps its badge but has no **Queue again**: that review took its finding out
+  of the dropped record, so `heals harm --again` has nothing to queue.
   **Fixed, file unchanged**: the entries that the last check calls fixed, but whose file main did not change after
   the entry. Read these. Click the tile to show only them.
 - **Check which are fixed** box: under the tiles, after a check started. It shows the state (**Running** and its
@@ -3207,12 +3306,14 @@ With no entry, the tab says what the list is for.
   file change?** (for each fixed entry). When it is done, four tiles give the result: **Fixed on main, dropped**,
   **Fixed, file unchanged**, **Still open** (how many Haiku and how many Sonnet called open, also the entries that
   left the list since or went to a batch card) and **Unsure**. Under
-  them, the entries that Haiku and Sonnet read with their cost, and the cost for each entry.
-- **Fix comments with Haiku** box: under the check's box, after a run started. It shows the state, main's commit
+  them, the entries that Haiku and Sonnet read with their cost, and the cost for each entry. Haiku and Sonnet are the
+  default readers: the texts name the models that this check ran on, also when you set other models since. A check
+  that does not record its models names them "the first reader" and "the second reader".
+- **Fix comments with <fixer>** box: under the check's box, after a run started. It shows the state, main's commit
   ("main" and the commit) and the cost (so far, while it runs). While the run is on, or when it failed, four step
   cards show "done / of" and a bar: **1. Haiku fixes** (a session for each file), **2. No code changed?** (the files
   that the proof and the check step read), **3. Haiku judges** (each fixed entry) and **4. Opus takes the rest** (each
-  entry that did not pass). The step names give the models of the pack. When the run is done or stopped, four tiles
+  entry that did not pass). The step names give the models that the run uses. When the run is done or stopped, four tiles
   give the result: **Landed after the Haiku judge**, **Landed, fixed by Opus**, **Already fixed, dropped** and **Still
   open**. **Still open** says why the entries stay open: a landing failed, not a comment job, a check failed, the
   second model changed nothing, the second model gave no verdict, or the run stopped before the second model took
@@ -3242,7 +3343,8 @@ With no entry, the tab says what the list is for.
   file and line, why it left as a chip (expired, dropped by you, moved up to harm in red, or fixed on main in green)
   with the card it was filed as or the card that fixed it, such as "fixed on main by #77": an issue number is a link chip,
   and a card ID (a card filed with no issue) is a chip with no link. Then come the judge's reason
-  and the proof. An entry that a check dropped shows "Fixed on main · check of <date>" and Sonnet's reason.
+  and the proof. An entry that a check dropped shows "Fixed on main · check of <date>" and the second reader's reason,
+  such as Sonnet's.
   An entry that a landed card fixed does not, also when a check marked it before.
   Before the kind of a checked entry, a chip gives the check's mark: "Check: fixed, file unchanged", or "Check: open"
   or "Check: unsure" with the date of the check.
@@ -3257,21 +3359,30 @@ With no entry, the tab says what the list is for.
   level, the kind, the days left, the area, the review that found it, the file (a link to the line), how often it
   was seen again, the judge's reason (**Why it self-heals**), the guard for an Already guarded entry (**Guarded by**),
   the **Proof** and the entry's history. For a checked entry, **Last check** gives the verdict, who read it ("Haiku,
-  then Sonnet" or "Haiku", the date and main's commit), why, and for a fixed entry its file with "no change since the
+  then Sonnet" or "Haiku" with the default readers; "the first reader" and "the second reader" when no model of
+  that check is on record; the date and main's commit), why, and for a fixed entry its file with "no change since the
   entry". For an entry that a fix run left open, **Last fix run** gives its chips, the reason and, when there is one,
   the comment before and after. A **Fixed, file unchanged** entry has two buttons. **Drop as fixed** (click it, then click it again) moves
   it to the dropped entries as fixed (`conveyor.sh heals fixed`). **Keep (clear the mark)** keeps it on the list and
   clears the mark (`conveyor.sh heals check keep`).
 - **Move up to harm**: use it when the finding shows up in real logs or records. Click it, then click it again. The
   entry gets its own follow-up card at once and leaves the list. A card whose finding names a pipeline file is held
-  for your yes, as a review follow-up is. **Drop now** takes the entry off the list now, and it
+  for your yes, as a review follow-up is. A Real bug entry is already a harm finding, so on its row and in its
+  detail panel the button reads **Queue harm card**: click it, then click it again, and it runs `conveyor.sh heals
+  harm <id>` as **Move up to harm** does. **Drop now** takes the entry off the list now, and it
   stays in the dropped entries. Click it, then click it again. Check rows to act on many: the bar "N selected" has
-  **File a batch card**, **Move up to harm** and **Clear**. **Select all shown (N)**, above the rows, checks each
+  **File a batch card**, **Move up to harm** and **Clear**. With only Real bug rows checked, **Move up to harm** reads
+  **Queue N harm cards**. **Select all shown (N)**, above the rows, checks each
   row on the page now: the rows that the search, the kind chip and the tile show, up to the last **Show more**. Clear
   it to uncheck those rows. Rows that the filter hides, or that come after the page, keep their checks.
-- **Docs**: the Docs list by area. Its entries do not expire, so they have no ring. Each row shows the finding's
+- **Docs**: on the **Docs** sub-tab, with none of the list's controls: its lede, then the Docs list by area. Its entries do not expire, so they have no ring. Each row shows the finding's
   level, its title, its file and line, the issue it was found on, the judge's reason and the proof. **File docs sweep card** on an
-  area opens the batch sheet for a docs sweep card of its entries. The Rules setting **Auto-file docs sweeps**, in
+  area opens the batch sheet for a docs sweep card of its entries. Each row has a check box, and each area's head has
+  one that checks or clears all rows of that area. With one row or more checked, a bar shows "N selected", **File docs
+  sweep card** and **Clear**. Its **File docs sweep card** opens the batch sheet with the checked entries only, named
+  after the area with the most of them; the checked entries of other areas go in too. Rows checked in two projects
+  turn the button off, as a docs sweep card is for one project. **Clear** unchecks every row. On a phone the sub-tabs
+  and the bar wrap, and each check box and button is 44 px high or more. The Rules setting **Auto-file docs sweeps**, in
   the group Automation & Foreman, is Off by default. When it is On, the loop also files a docs sweep card for each area of the
   Docs list with an open entry, at most one card in a day for each area. While a docs sweep card of an area is still
   open, the loop files no other card for that area. Off, the loop files none.
@@ -3297,6 +3408,8 @@ the bar says to check the entries of one project only.
   each time they change, and again each time the Board gets new data, also when the list did not change, because an
   entry's card can land while the sheet is open. Until the first answer comes, or when the build machine refuses, the button shows no number. A new
   answer does not cancel a first click on **File held** or on **File N batch cards and queue**.
+  One card takes at most 400 entries, as the build machine files no more in one go: with more kept, both filing
+  buttons are off and the bar says how many entries to leave out.
   **Cancel** and **Self-heals list** go back to the page.
 - **Entries**: "Entries in this card N of M". Each entry has a checkbox, its id, level, title, kind, file and line,
   days left, for an audit's entry its "Fix:" line, and the judge's reason and the proof. An entry of a docs sweep

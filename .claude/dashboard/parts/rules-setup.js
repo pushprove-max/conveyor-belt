@@ -17,7 +17,7 @@
   // The steps as [name, its rules], from SETS, in its order.
   const onbGroups = () => SETS.map(([, name, , parts]) => [name, parts.flatMap((x) => x.slice(2))]);
   // Each key of control-defaults.json that no Rules tab row sets (a row's data-keys: ROWKEYS, rules-moves.js), with why it is not asked;
-  // and the row not asked: cores. The pack's own setup
+  // and the rows not asked: cores and heals-models (Self-heals). The pack's own setup
   // answers stay with /conveyor-belt:setup.
   const NOT_ASKED = {
     mode: 'the loop\'s state: run, pause or stop',
@@ -44,6 +44,7 @@
     'rules.blockrun': 'no row sets it: conveyor.sh control rules blockrun=<0-100> sets how many cards blocked in a row pause the picks',
     'rules.p2followups': 'no row sets it: conveyor.sh control rules p2followups=queue|hold|batch sets what Conveyor does with the follow-ups of a review with no P0 or P1 finding',
     judgeLight: 'no row sets it: conveyor.sh control judge light <model> [effort] sets the light judge, and default takes it off',
+    'heals-models': 'a row of no key of control-defaults.json: each step of the Self-heals tab\'s two runs starts on its default model',
   };
   const GUARD0 = 98;  // the guard of control-defaults.json
   const own = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
@@ -420,10 +421,14 @@
     if (OB.plain) return steps;
     const c = ctl(), word = (a) => String(a).split('=')[0];
     const mine = new Set(steps.filter(([a]) => a === 'rules').flatMap(([, as]) => list(as).map(word)));
+    // A seat's change (model, reviewer) sets its whole seat, so one of the row's own steps makes a copied one of it
+    // useless; sent first, a copied value the host refuses (an OpenCode model with no provider) stops the row's own.
+    const seats = new Set(steps.map(([a]) => a).filter((a) => a === 'model' || a === 'reviewer'));
     const lead = (x) => {
       const cp = OB.keys.includes(x) && !OB.set.has(x) && onbCopy(x, c);
       if (!cp || same(cp[1], steps)) return [];
-      return cp[1].map(([a, as]) => (a === 'rules' ? [a, as.filter((y) => !mine.has(word(y)))] : [a, as])).filter(([a, as]) => a !== 'rules' || as.length);
+      return cp[1].filter(([a]) => !seats.has(a))
+        .map(([a, as]) => (a === 'rules' ? [a, as.filter((y) => !mine.has(word(y)))] : [a, as])).filter(([a, as]) => a !== 'rules' || as.length);
     };
     const ln = k === 'lanes' ? onbCopy('lanes', c) : null, its = lead(k);
     const whole = its.some(([a, as]) => a === 'lanes' && !['lend', 'edit'].includes(list(as)[0]));

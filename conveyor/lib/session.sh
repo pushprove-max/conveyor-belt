@@ -113,16 +113,16 @@ holds() { # <worktree>: when it last changed, epoch seconds: the newest of its f
   { find "$1" ${g:+"$g/HEAD" "$g/logs/HEAD"} -printf '%T@\n%C@\n' 2>/dev/null; git -C "$1" log -1 --format=%ct 2>/dev/null; } \
     | awk -v n="$EPOCHSECONDS" '{t = int($1)} t <= n && t > m {m = t} END {print m + 0}' # a time after now is a wrong clock, not progress
 }
-watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the program that runs it: codex for a Codex build, fix or rebase, antigravity for an agy one] [the effort it runs at]
+watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the program that runs it: codex for a Codex build, fix or rebase, antigravity for an agy one] [the effort it runs at] [the CLI its seat runs it on: the live record's seatCli, which stopped() puts on its line as cli and the Card Inspector's running step reads]
   local pid=$1 f=$2 out=$3 st='' new who rc=0 timer n have=0 size=0 now logs outs roll='' rsize=0 wt=${3%.live} was='' seen=$EPOCHSECONDS at lines=0 rhave=0 rn cs dn cx=false ag=false wn wb wk=0 gk='' cpu=0 cpt=0 pin='' tp='' tt='' tk=0 me=$BASHPID
   [ "${6:-}" != codex ] || cx=true; [ "${6:-}" != antigravity ] || ag=true; IFS=$'\t' read -r tp tt < <(stdb ask card "${wt##*/}" 2>/dev/null | jq -rs 'map(objects | select(.step == "worktree" and (.pid | type) == "number")) | last | select(.) | "\(.pid)\t\(.started // "")"' 2>/dev/null); p_alive "$tp" "$tt" || tp='' # tp: the card's own process, the pid and start of its last worktree line (as health and retry read it), while it runs; none for a live file that is not a card's (a run on main, a snapshot)
   # rm only when there is a file to remove (#532: most steps have none).
   [ "$4" = test ] || { [ ! -e "$wt.stalled" ] && [ ! -L "$wt.stalled" ]; } || { [ ! -s "$wt.stalled" ] || was=$(<"$wt.stalled"); rm -f "$wt.stalled"; }; [ ! -e "$f.wait" ] || rm -f "$f.wait" # <output file>.wait: one an earlier watch left (a stop between its wait and its read) is not this step's
   while :; do # each look: first the action the step names itself (<live file>.act, one line, judgeact() in lib/judgerun.sh: a judge's, while its input is written and as its CLI starts), taken whole by a rename so a write after it is the next look's; it holds (pin) from the first record on, over the actions its output names later in the look, so a running judge keeps it
-    [ ! -e "$out.act" ] || ! mv -f "$out.act" "$out.act.r" 2>/dev/null || { pin=$(<"$out.act.r"); rm -f "$out.act.r"; [ -z "$st" ] || { new=$(jq -c --arg a "$pin" '.action = $a' <<<"$st" 2>/dev/null) && [ -n "$new" ] && st=$new && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"; }; }; [ -n "$st" ] || { st=$(jq -cn --arg s "$4" --argjson p "$pid" --arg m "${5:-}" --arg e "${7:-}" --arg w "$was" --arg a "$pin" --slurpfile tl <([ "$4" != test ] || cat "$wt.testlist" 2>/dev/null) --arg b "${TEST_BEFORE:-}" '{step: $s, at: (now | todate), last: null, turns: 0, pid: $p}
+    [ ! -e "$out.act" ] || ! mv -f "$out.act" "$out.act.r" 2>/dev/null || { pin=$(<"$out.act.r"); rm -f "$out.act.r"; [ -z "$st" ] || { new=$(jq -c --arg a "$pin" '.action = $a' <<<"$st" 2>/dev/null) && [ -n "$new" ] && st=$new && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"; }; }; [ -n "$st" ] || { st=$(jq -cn --arg s "$4" --argjson p "$pid" --arg m "${5:-}" --arg e "${7:-}" --arg sc "${8:-}" --arg w "$was" --arg a "$pin" --slurpfile tl <([ "$4" != test ] || cat "$wt.testlist" 2>/dev/null) --arg b "${TEST_BEFORE:-}" '{step: $s, at: (now | todate), last: null, turns: 0, pid: $p}
       + (if $s == "test" then {progress: (now | todate), files: {run: 0, of: null}, tests: null} + (if $tl[0] | type == "object" then {list: $tl[0]} else {} end)
           + (if $b == "" then {} else {before: ($b | tonumber)} end) else {} end)
-      + (if $m == "" then {} else {model: $m} end) + (if $e == "" then {} else {effort: $e} end) + (if $w == "" then {} else {stalled: $w} end) + (if $a == "" then {} else {action: $a} end)') \
+      + (if $m == "" then {} else {model: $m} end) + (if $e == "" then {} else {effort: $e} end) + (if $sc == "" then {} else {seatCli: $sc} end) + (if $w == "" then {} else {stalled: $w} end) + (if $a == "" then {} else {action: $a} end)') \
       && [ -n "$st" ] && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"; } || st='' # the live record, made at the first look and at each look until it is: a first jq that failed left the state empty, each later look failed on it, and the session had no live record (issue 1524); pid: the process watched (health: a session whose record names none runs no session now)
     sleep "$LIVE" > /dev/null 8>&- & timer=$!
     # A bash before 5.3 takes a step that ended off its job table as a job starts (the timer): `wait -n` says "no such
@@ -323,12 +323,12 @@ OPENCODEANSWER='[inputs | fromjson? // empty | objects | select(.type == "step_s
 # it is priced and counted when the card's lines move to the retried file. Called by the loop before the worktree
 # goes; a line that cannot be written is said, and the stop goes on. A Claude build, fix or rebase gets its prompt-cache misses from its transcript (cachemisses(), lib/claudelast.sh), as a session's own line does, with those of the step's tries before the running one (<worktree>.out.tried, session1(): their misses, requests and readBands) added. A build, fix or rebase whose output holds no usage yet is read from its transcript (transcribed()), unless the running try is a fix that resumed the card's last session warm (<worktree>.out.resumed warm: its transcript holds the answers of the step that ran it; bug: a warm fix stopped before its first answer counted the build's requests), on the account its worktree line names (the loop's own ACCT is the default), and one still with no price keeps its output (outkeep()), as a session's line does; a review still with no price keeps its events and err (reviewkeep()), and one stopped before its first event (its first attempt or one that runs again) keeps them when its err holds anything (clean() removes them next). A line with no usage read still names the model, so the Board can price it at that model's median (estimate_rest()). A review that got the security check (its <worktree>.trust, trustreview() in lib/trust.sh) has "trust": true, as its card's review line would.
 stopped() { # <card> <issue>
-  local wt=$CARDS/$1 last of o f m e s x y rs tx roll run='' kn='' cl='' ft=$CARDS/$1.firsttry # cl: the session is Claude Code's
+  local wt=$CARDS/$1 last of o f m e s x y rs tx roll run='' kn='' cl='' sc ft=$CARDS/$1.firsttry # cl: the session is Claude Code's; sc: the CLI its seat ran it on (the live record's seatCli, watch()), the line's cli
   last=$(stdb ask last "$1" 2>/dev/null)
   [ "$(jq -r '.step' <<<"${last:-null}" 2>/dev/null)" = start ] || return 0
   # shellcheck disable=SC2034 # PICK and PICKCARD are read by line() in lib/records.sh
   local PICK='' PICKCARD=''; heldpick "$1" # the stopped line carries the card's pick (heldpick(), lib/records.sh)
-  of=$(jq -r .of <<<"$last"); m=$(jq -r '.model // ""' "$wt.live" 2>/dev/null); e=''
+  of=$(jq -r .of <<<"$last"); m=$(jq -r '.model // ""' "$wt.live" 2>/dev/null); sc=$(jq -r '.seatCli | strings' "$wt.live" 2>/dev/null); e=''
   s=$(jq -r '(now - (.time | fromdate)) | floor' <<<"$last" 2>/dev/null) || s=0
   # Stopped in the pause before a review ran again (no live file then), or before its second attempt wrote anything:
   # the first attempt (below) is all it used, on its model. While it is still .firsttry.new, the events are the first
@@ -336,7 +336,7 @@ stopped() { # <card> <issue>
   # can be equal. A Claude, OpenCode or Codex review stopped before its first event keeps the err it wrote (reviewkeep()) here, before a branch below returns or reads the first attempt, whose price would skip the keep at the end.
   [ ! -s "$wt.firsttry.new" ] || ft=$wt.firsttry.new; [ "$of" != review ] || [ -s "$wt.events" ] || [ ! -s "$wt.err" ] || kn=$(reviewkeep "$wt" "")
   if [ "$of" = review ] && [ -s "$ft" ] && { [ ! -s "$wt.events" ] || [ "$ft" = "$wt.firsttry.new" ]; }; then
-    [ -n "$m" ] || m=$(jq -r '.spent.model // ""' "$ft" 2>/dev/null); f=$(jq -cn --argjson s "${s:-0}" --arg m "$m" '{tokens: {}, usage: {}, model: $m, sec: $s}')
+    [ -n "$m" ] || m=$(jq -r '.spent.model // ""' "$ft" 2>/dev/null); [ -n "$sc" ] || sc=$(jq -r '.spent.cli | strings' "$ft" 2>/dev/null); f=$(jq -cn --argjson s "${s:-0}" --arg m "$m" '{tokens: {}, usage: {}, model: $m, sec: $s}')
   # A Codex build, fix or rebase: its output opens as Codex's does. Its usage is its session file's running total.
   elif [ "$of" != review ] && head -n 1 "$wt.out" 2>/dev/null | grep -q '"thread.started"'; then
     roll=$(rollout "$wt.out"); [ -z "$roll" ] || run=$(cxtry "$wt.out" "$roll" "$(cxtotal "$roll")") # a resumed fix's less the build's total (cxtry())
@@ -364,7 +364,7 @@ stopped() { # <card> <issue>
   [ -n "$m" ] || f=$(jq -c 'if (.model | type) == "string" and .model != "" then . else del(.model) end' <<<"$f"); [ "$of" != build ] || f=$(jq -c --arg b "$(x=$(cat "$wt.out.prompt" 2>/dev/null); [[ $x =~ ^(full|lean)$ ]] || { [ -n "$cl" ] && buildlean && x=lean || x=full; }; echo "$x")" '.buildPrompt = $b' <<<"$f") # no live file (stopped in session1()'s wait before a stalled step runs again): the model its output names stays; a build line names the Build prompt its session started with, as session1()'s does: the one session1() wrote for it (<worktree>.out.prompt, from the card's CARDCTL, kept after the session ends, through the checks before its line, until the next session() or tidy(): the loop calls this with none, and the record may have changed since), else, with no such file (a card on code before it), lean for a Claude session under the record in force (buildlean()), else full
   # Stopped while a review ran again: the failed first attempt (reviewed()) is on the line, its tokens counted. A review still with no price then keeps its events and err, which clean() removes next (reviewkeep(); outkeep() keeps no review's): its reason names them.
   [ "$of" != review ] || { { ! x=$(jq -ce objects "$ft" 2>/dev/null) || f=$(jq -c --argjson f "$x" "$BOTHTRIES" <<<"$f"); }; [ -n "$kn" ] || [ ! -e "$wt.events" ] || ! jq -e '(.usage | type) != "object" or (.unread | type) == "string"' <<<"$f" >/dev/null 2>&1 || kn=$(reviewkeep "$wt" ""); }
-  f=$(line "$1" "$2" "$of" stopped "$(jq -c --arg k "$kn" --arg tr "$([ "$of" != review ] || [ ! -e "$wt.trust" ] || echo y)" '. + {reason: ("stopped by control stop while it ran" + $k)} + (if $tr == "y" then {trust: true} else {} end)' <<<"$f")") && locked append "$f" && { outkeep "$1" "$of" "$f" || :; } \
+  f=$(line "$1" "$2" "$of" stopped "$(jq -c --arg k "$kn" --arg sc "$sc" --arg tr "$([ "$of" != review ] || [ ! -e "$wt.trust" ] || echo y)" '. + {reason: ("stopped by control stop while it ran" + $k)} + (if $tr == "y" then {trust: true} else {} end) + (if $sc == "" then {} else {cli: $sc} end)' <<<"$f")") && locked append "$f" && { outkeep "$1" "$of" "$f" || :; } \
     || echo "conveyor: card $1 was stopped, but what its $of used could not be written to the card records" >&2
 }
 # One headless session with the safety hooks only and no subagents; model and effort are read at each launch (seat(): the control record's).
@@ -387,11 +387,11 @@ stopped() { # <card> <issue>
 # APISAID: the words a failed session's output ends with ($codex: whether it is Codex's, a review's or a build's). A Claude session's are
 # its error result. Codex's are its error event, or a line that is no JSON at all: Codex can say
 # "API Error: 429" in plain words, and that is an error as an event is. Only Codex's words name a status after the
-# word "status": a Claude session's result is the card's own words too, and "expected status 500, got 200" is a failed test, not an outage. An OpenCode session's or review's (codex false) are its last error event, {type: "error", error: {name, data: {message, statusCode}}} (1.x), or {type: "error", error: {type, message, status}} (2.x, status the provider's HTTP status): its message (else its name or type), after "API Error: Connection error: " when its type is provider.transport (2.x: the connection was lost, timed out or never made, as in "Connection lost while reading the response", whatever status it names: one lost after a 200 came names that 200), else after "API Error: <status>" when the event names a status as a number, so a 429, a 5xx or a lost connection is read as Claude's is, and an overloaded or connection-reset message as Claude's words are; the status is the event's own field, never the model's words. An agy session's or review's (codex false) are its last result event's, {event: "result", result: {status, error}}, read as a Claude result, an error one when its status is ERROR: its error (a text, or the message of an object). That error is agy's own words, never the model's answer, so a 429 or a 5xx it names (a number code, status or statusCode of an object, else a word of the text) comes after "API Error: <status>", as an OpenCode status does.
+# word "status": a Claude session's result is the card's own words too, and "expected status 500, got 200" is a failed test, not an outage. An OpenCode session's or review's (codex false) are its last error event, {type: "error", error: {type, message, status}} (status the provider's HTTP status): its message (else its type), after "API Error: Connection error: " when its type is provider.transport (the connection was lost, timed out or never made, as in "Connection lost while reading the response", whatever status it names: one lost after a 200 came names that 200), else after "API Error: <status>" when the event names a status as a number, so a 429, a 5xx or a lost connection is read as Claude's is, and an overloaded or connection-reset message as Claude's words are; the status is the event's own field, never the model's words. An agy session's or review's (codex false) are its last result event's, {event: "result", result: {status, error}}, read as a Claude result, an error one when its status is ERROR: its error (a text, or the message of an object). That error is agy's own words, never the model's answer, so a 429 or a 5xx it names (a number code, status or statusCode of an object, else a word of the text) comes after "API Error: <status>", as an OpenCode status does.
 APISAID='([inputs | select(test("\\S")) | (fromjson? // {type: "plain", message: .}) | objects | if .event == "result" and (.result | type) == "object" then .result.error as $x | ((if ($x | type) == "object" then $x.message else $x end | strings) // "") as $t | ((if ($x | type) == "object" then [$x.code, $x.status, $x.statusCode] | map(numbers | tostring) | first else null end) // ($t | capture("\\b(?<c>429|5[0-9][0-9])\\b") | .c) // null) as $c | {type: "result", is_error: (.result.status == "ERROR"), result: (if $c != null and ($c | test("^(429|5[0-9][0-9])$")) then "API Error: " + (if $t | startswith($c) then $t else "\($c) \($t)" end) else $t end)} else . end
     | select(.type | if $codex then IN("error", "turn.failed", "plain") else IN("result", "error") end)] | last) as $r
   | if $r == null then (if $codex then empty else $e end) elif $r.type == "result" then $r | select(.is_error == true) | .result
-    elif $r.type == "turn.failed" then $r.error.message elif $r.type == "plain" then $r.message else $r.message // ($r.error | objects | (.data | objects // {}) as $d | ($d.message // .message // .name // .type | strings) as $m | ([$d.statusCode, .status] | map(numbers) | first) as $c | if .type == "provider.transport" then "API Error: Connection error: \($m)" elif $c != null then "API Error: \($c) \($m)" else $m end) end | strings'
+    elif $r.type == "turn.failed" then $r.error.message elif $r.type == "plain" then $r.message else $r.message // ($r.error | objects | (.message // .type | strings) as $m | ([.status] | map(numbers) | first) as $c | if .type == "provider.transport" then "API Error: Connection error: \($m)" elif $c != null then "API Error: \($c) \($m)" else $m end) end | strings'
 APISTATUS='def apistatus($codex): if test("API Error\\W{1,3}403\\b") then (if test("cloudflare|attention required"; "i") then "403 Cloudflare" else empty end)
     else ((capture("(API Error" + (if $codex then "|\\bstatus" else "" end) + ")\\W{1,3}(?<c>429|5[0-9][0-9])\\b") | .c)
       // (if test("overloaded"; "i") then "overloaded" elif test("ECONNRESET|connection (reset|error)|socket hang up"; "i") then "connection reset" else empty end)) end;'
@@ -484,7 +484,7 @@ newtexts() { # <the name of a variable that holds a prompt>
 # OpenCode (README.md, OpenCode builder): `opencode run` in the worktree, the prompt on stdin, its events as JSON
 # lines; --auto approves what nothing denies, as bypass mode does; the config file (ocready()) loads the guard plugin,
 # which runs the same settings file's hooks before each call; the project's own OpenCode config is not read, as a
-# Claude session reads no project settings, nor the user's own (ocready()). It runs on no Claude account. On 2.x (ocv: session1()) it runs --standalone,
+# Claude session reads no project settings, nor the user's own (ocready()). It runs on no Claude account. It runs --standalone (OpenCode 2.x, ocmajor()),
 # with that config, not the shared `opencode service`'s, and --archived. Codex (README.md, Codex builder): `codex exec --json` in the worktree, the prompt on stdin, its events as JSON lines,
 # on the model and effort as a Codex review is; its sandbox lets it write in the worktree, /tmp and $TMPDIR (where the
 # brief's background runs and a test run's own scratch folder go) and the machine's test slots folder (slot_pool; the
@@ -517,8 +517,8 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" codex exec "${j[@]}" "${CODEX_SB[@]}" -C "$1" "${a[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$3" -c "model_reasoning_effort=\"$4\"" \
         -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" \
         --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c "hooks.PreToolUse=$h" - <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
-    opencode) export CLAUDE_PROJECT_DIR=$1 CONVEYOR_GUARD_SETTINGS=$1.settings OPENCODE_CONFIG=$1.opencode.json OPENCODE_DISABLE_PROJECT_CONFIG=1 XDG_CONFIG_HOME=$1.ochome OPENCODE_DISABLE_CLAUDE_CODE=1; unset OPENCODE_CONFIG_DIR OPENCODE_CONFIG_CONTENT OPENCODE_CLI_CONFIG_CONTENT OPENCODE_PERMISSION; [ "${ocv:-}" != 2 ] || a=(--standalone --archived); [ -z "${7:-}" ] || a+=(--session "$7") # the session it resumes (session1())
-      exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" opencode run "${a[@]}" --model "${3#opencode:}" --format json --auto <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
+    opencode) export CLAUDE_PROJECT_DIR=$1 CONVEYOR_GUARD_SETTINGS=$1.settings OPENCODE_CONFIG=$1.opencode.json OPENCODE_DISABLE_PROJECT_CONFIG=1 XDG_CONFIG_HOME=$1.ochome OPENCODE_DISABLE_CLAUDE_CODE=1; unset OPENCODE_CONFIG_DIR OPENCODE_CONFIG_CONTENT OPENCODE_CLI_CONFIG_CONTENT OPENCODE_PERMISSION; a=(--standalone --archived); [ -z "${7:-}" ] || a+=(--session "$7") # the session it resumes (session1())
+      exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" opencode run "${a[@]}" --model "$(ocmodel "$3" "$4")" --format json --auto <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
     antigravity) agyrun "$1" "$2" "$3" "$4" "${7:-}" ;; # the conversation it resumes (session1())
     *) proxyenv && acctrun "$5" || exit 1; claudeargs "$1.settings"; [ -z "${7:-}" ] || a=(--resume "$7"); [ -z "${USDLEFT:-}" ] || [ "$CLAUDE_MB" != 1 ] || a+=(--max-budget-usd "$USDLEFT"); [ -z "${BUILDLEAN:-}" ] || a+=(--tools "$LEANTOOLS" --system-prompt "$LEANSYS") # the session it resumes (session1()); CLAUDE_ARGS: claudeargs(), lib/control.sh; the cap, above; BUILDLEAN: session1()
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" claude -p "${a[@]}" --model "$3" --effort "$4" --permission-mode bypassPermissions --disallowedTools "$BUILDNOTOOLS${SERENA_NO-}" \
@@ -543,17 +543,16 @@ cxready() { # <worktree>
   [ -s "$1.settings" ] || { echo "the card's settings file $1.settings is missing: a Codex session would run without the command guards, so it does not start"; return 1; }
 }
 session1() {
-  local model effort agent rc s sec f dir='' x='' read=$SESSIONREAD roll run role=${4:-builder} fx='' rf='' lost='' ocv='' tc
+  local model effort agent rc s sec f dir='' x='' read=$SESSIONREAD roll run role=${4:-builder} fx='' rf='' lost='' tc
   rm -f "$1.out.codex" "$1.out.noout" # this try's own CLI marks it below: a try before it on Codex says nothing of this one (`control model` in a wait)
   s=${ASKSEAT:-$(seat "$role")} && jqget "$s" model model effort effort agent agent || { echo "the pack's models.allowed lists no builder model"; return 1; } # ASKSEAT: the seat a build session that asked the owner ran on, which its answer resumes on (askowner(), lib/decision.sh)
   # The CLI the seat names, never another: one that is gone starts no session; one gone for a moment is waited for (seatwait()).
-  # Every session, each fix round too, runs at the effort of its seat.
   f=$(seatwait "$role" "$s" "$1" "${3:-build}") || { echo "$f"; return 1; }
-  # OpenCode takes no effort here; OpenCode, Codex and agy run on no Claude account. A Codex model named by its family is the newest of it (codexmodel()).
+  # Every session, each fix round too, runs at the effort of its seat: OpenCode's as its model's variant (builder(): none when the seat has none); OpenCode, Codex and agy run on no Claude account. A Codex model named by its family is the newest of it (codexmodel()).
   local fxok='' fxa; f=$(seatroute "$agent" "$model") || { echo "$f"; return 1; }; { read -r model; read -r dir; read -r fxa; } <<<"$f" # fxok: resume the warm session (fixresume()): a review or test fix, or a session its caller sets WARMRESUME for (a Mutation checks resume, mutsession(), lib/mutate.sh; a mechanical gate fix on the builder seat, told its delta <5> and card prompt <6>: docschecked(), lib/donewhen.sh; checkedrest(), lib/dwwhy.sh; lintgate(), lib/lint.sh; the contract, zero-tests, size-split, project checks and trailer fixes); model, dir and fxa (fixresume()'s agent): seatroute(), lib/claudelast.sh
   local fxs=''; [ -n "${WARMRESUME:-}" ] || [ "${3:-build}" != fix ] || [[ ! $role =~ ^(fix|testFix)$ ]] || { fxs=resume; [ "$(ctl 2>/dev/null | jq -r .fixSession 2>/dev/null)" != fresh ] || fxs=fresh; }; { [ -n "${WARMRESUME:-}" ] || [ "$fxs" = resume ]; } && fxok=1 # fxs: a review or test fix's rule Fix session (the control record's fixSession, `control fix-session`; a record that cannot be read is resume): fresh starts it with no resume, as one with no warm session starts; a WARMRESUME session resumes with either
   case $agent in
-    opencode) effort=''; read=$OPENCODEREAD; ocv=$(ocready "$1") || { echo "$ocv"; return 1; } ;; # ocv: OpenCode's major version, for builder()
+    opencode) [ "$effort" != null ] || effort=''; read=$OPENCODEREAD; f=$(ocready "$1") || { echo "$f"; return 1; } ;;
     antigravity) read=$AGYREAD; f=$(agyready "$1") || { echo "$f"; return 1; } ;;
     codex) read=$CODEXREAD; f=$(cxready "$1") || { echo "$f"; return 1; } ;;
   esac
@@ -574,7 +573,7 @@ session1() {
     if [ "$agent" = claude ]; then clbase "$1" "$rid"; else clbase "$1"; fi; : > "$1.out"; mt=$(jq -cn --argjson a "${APIUSED:-null}" --argjson x "${x:-null}" --argjson e "${es:-null}" "$TRYFOLD"' {} | reduce ($a, $x.spent, $e | objects) as $p (.; addmisses($p) | addreqs($p)) | select(.misses or .stats.requests)' 2>/dev/null); if [ -n "$mt" ]; then printf '%s\n' "$mt" > "$1.out.tried"; else rm -f "$1.out.tried"; fi; if [ "$agent" = claude ] && [ -n "$rid" ]; then echo "${rz:-retry}" > "$1.out.resumed"; else rm -f "$1.out.resumed"; fi
     [ -z "${PLANREQ:-}" ] || [ -n "$rid" ] || rm -f -- "$1.briefs/plan" || { echo "the plan an earlier build session left, $1.briefs/plan, could not be removed"; return 1; }; rb='' rbt=''; [ "$agent" != codex ] || [ -z "$rid" ] || { rb=$(cxroll "$rid"); [ -z "$rb" ] || rbt=$(cxtotal "$rb"); } # PLANREQ: a build session of buildsession() (lib/decision.sh), whose fresh try (no rid) starts with no plan an earlier try or session left, and whose resumed one keeps it
     if [ -n "$rbt" ]; then jq -cn --arg f "$rb" --argjson t "$rbt" '{file: $f, total: $t}' > "$1.out.cxbase"; else rm -f "$1.out.cxbase"; fi; SERENA_SAY=$sy builder "$1" "$p" "$model" "$effort" "$dir" "$agent" "$rid" & bp=$! # rb, rbt: the session file of the Codex thread this try resumes, and the running total it held before the try, in <worktree>.out.cxbase for cxtry() (lib/claudelast.sh)
-    watch $bp "$1.out" "$1.live" "${3:-build}" "$model" "$agent" "$effort"; rc=$?; sec=$((SECONDS - sec)); wl=$WAITLOST ws=$WAITSAID; tc=$(jq -r 'objects | .treeCpuAt | strings' <<<"${WATCHED:-null}" 2>/dev/null) && [ -n "$tc" ] && printf '%s\n' "$tc" > "$1.treecpu" # watch()'s own wait: lost the exit status, and what it said; tc: the try's last treeCpuAt, for apitries()'s record of a wait after a refusal, as this shell's WATCHED does not reach it
+    watch $bp "$1.out" "$1.live" "${3:-build}" "$model" "$agent" "$effort" "$agent"; rc=$?; sec=$((SECONDS - sec)); wl=$WAITLOST ws=$WAITSAID; tc=$(jq -r 'objects | .treeCpuAt | strings' <<<"${WATCHED:-null}" 2>/dev/null) && [ -n "$tc" ] && printf '%s\n' "$tc" > "$1.treecpu" # watch()'s own wait: lost the exit status, and what it said; tc: the try's last treeCpuAt, for apitries()'s record of a wait after a refusal, as this shell's WATCHED does not reach it
     ! declare -F leftin >/dev/null || { k=$(for p in $(leftin "${1##*/}"); do freeze "$p"; done); [ -z "$k" ] || kill -KILL $k 2>/dev/null; }; [ "$agent" != opencode ] || ocidkeep "$1"; [ "$agent" != antigravity ] || agyidkeep "$1" "$1.out" # the card's OpenCode sessions and agy conversations, which tidy() deletes (ocpurge(), agypurge(), lib/claudelast.sh)
     # A Codex session cut off before its turn completed: its running total, from the session file Codex keeps (a resumed try's less rbt: cxtry(),
     # lib/claudelast.sh). The last try's file stays (rk) for a resume (claudelast() keeps or removes it); an earlier try's of another thread goes.
@@ -596,7 +595,7 @@ session1() {
     sleep "$REVIEW_PAUSE"; [ ! -e "$1.out.unpriced" ] || outfirst "$1" # after the pause, as apitries() does: a stop in it keeps <worktree>.out once
   done
   [ -z "$es" ] || f=$(jq -c --argjson p "$es" "$APIFOLD"' | .resumedEmpty = true' <<<"$f"); [ -z "$x" ] || f=$(jq -c --argjson f "$x" --argjson n "$([ -e "$1.stalled" ] && echo 2 || echo 1)" "$BOTHTRIES"' | .stalls = $n' <<<"$f"); [ -z "$rd" ] || f=$(jq -c '.resumed = 1' <<<"$f"); [ -z "$rf" ] || f=$(jq -c '.resumedFix = true' <<<"$f"); [ -z "$lost" ] || f=$(jq -c '.resumeLost = true' <<<"$f"); [ -z "$fxs" ] || f=$(jq -c --arg s "$([ "$fxs" = fresh ] && echo fresh || { [ -n "$rf" ] && echo resume; } || echo lost)" '.fixSession = $s' <<<"$f"); [ "${3:-build}" != build ] || f=$(jq -c --arg b "$([ -n "$BUILDLEAN" ] && echo lean || echo full)" '.buildPrompt = $b' <<<"$f"); claudelast "$1" "$agent" "$model" "$dir" "${3:-build}" "$p" "$cz"; [ -z "$rk" ] || { [ -e "$1.claudelast" ] && [ "$(cxroll "$(cxthread "$1.out")")" = "$rk" ]; } || rm -f "$rk" # claudelast: the session a fix after this one resumes (lib/claudelast.sh); rk: the last Codex session file this step kept, removed unless the record names it
-  [ "$agent" != claude ] || proxypack
+  [ "$agent" != claude ] || proxypack; f=$(jq -c --arg a "$agent" '. + {cli: $a}' <<<"$f" 2>/dev/null || printf '%s\n' "$f") # cli: the CLI the seat ran it on (the Card Inspector's model pill), on its line and its spent one
   [[ $agent =~ ^(opencode|antigravity)$ ]] || f=$(routed "$f" "$agent"); [ ! -s "$1.refusals" ] || f=$(jq -c --rawfile r "$1.refusals" '([$r | splits("\n") | select(test("^[A-Za-z0-9_.-]+$"))] | group_by(.) | map({key: .[0], value: length}) | from_entries) as $b | if $b == {} then . else .stats = ((.stats | objects) // {}) + {refusedBy: $b} end' <<<"$f" 2>/dev/null || printf '%s\n' "$f"); rm -f "$1.refusals" # the last try's guard refusals by guard (guardrefused(), lib/guardfail.sh): stats.refusedBy, {<guard name>: <count>}, beside stats.refused; a line that is not one name alone is not counted
   s=$(awk -F'\t' '++n[$1] == 2 { print "guard " $1 " is failing: " $2; exit }' "$1.guardfail" 2>/dev/null); rm -f "$1.guardfail" # guard-dispatch.sh, guardrun.sh: blocks the card
   [ -z "$s" ] || { [ "$agent" != claude ] || routedone 1; jq -c --arg st "${3:-build}" '{step: $st} + del(.ok, .cause)' <<<"$f" > "$1.spent"; printf '%s\n' "$s"; return 1; }
@@ -660,7 +659,7 @@ bothsaid() { # <the subscription try's reason> <the proxy try's reason>
 # JSON, the last 5 of them.
 NOSTARTSAID='[inputs | select(test("\\S")) | (fromjson? // {type: "plain", message: .}) | objects
   | if .event == "result" then .result | objects | select(.status == "ERROR") | .error | if type == "object" then .message? else . end elif .type == "result" then select(.is_error == true) | (.error?, .result) elif .type == "turn.failed" then .error.message?
-    elif .type == "error" then (.message? // .error.data.message? // .error.message? // .error.name?) elif .type == "plain" then .message else empty end
+    elif .type == "error" then (.message? // .error.message?) elif .type == "plain" then .message else empty end
   | strings] | .[-5:][]'
 # The words of a CLI whose login failed (nostart(), loginfallback()).
 LOGINSAID='not logged in|log ?in|invalid api key|authenticat|unauthori[sz]ed|oauth|credentials'
@@ -727,6 +726,7 @@ nostart() { # <exit> <the step's fields> <output file> <stderr file> <cli> <mode
     cause+=", not by the proxy or the API"; todo="check for an out-of-memory kill or a stop"
   elif [ "$1" = 127 ] || grep -Eqi "(^|[^a-z])$5: (command )?not found" <<<"$raw"; then
     cause="the $5 CLI is not installed"; todo="install it, or set the $7 to a CLI this host has (conveyor.sh control, or Rules on the Board)"
+  elif [ "$5" = opencode ] && grep -qF 'Variant unavailable' <<<"$raw"; then cause="OpenCode has no effort of the $7's for the model $6 (Variant unavailable)"; todo="set the $7 to another effort, or Default effort (conveyor.sh control, or Rules on the Board)" # OpenCode's provider.no-route error: the model has no variant of the seat's effort (its words below name it); not tried at another effort
   elif grep -Eqi "$LOGINSAID" <<<"$raw"; then
     NOSTART_LOGIN='not set'; ! grep -Eqi 'expired|refresh|revoked|refused' <<<"$raw" || NOSTART_LOGIN=expired
     if grep -Eqi 'expired|refresh' <<<"$raw"; then cause=expired
@@ -769,20 +769,20 @@ startonce() { # <issue, or the card id of a main-red fix card>
 }
 # What a check session runs on (startcheck()) for a session that never began its work (nostart()): the CLI and model
 # its seat is set to now, so one the owner changed after the block is the one checked, on the account it ran on (none
-# for a CLI that is not claude). Fails when the seat is set to none.
+# for a CLI that is not claude), with an OpenCode seat's effort (its variant: one OpenCode refused stays blocked). Fails when the seat is set to none.
 startnow() { # <{seat, cli, model, account}>
-  local r s m a
+  local r s m a e
   r=$(jq -r '.seat // empty' <<<"$1" 2>/dev/null); [ -n "$r" ] || return 1
-  s=$(seat "$r") && jqget "$s" model m agent a || return 1
+  s=$(seat "$r") && jqget "$s" model m agent a effort e || return 1
   # A fix or testFix seat takes the builder's route, as its session does.
   local p=$r; case $r in fix | testFix) p=builder ;; esac
   [ "$a" != codex ] || m=$(PROXY_ROLE=$p codexmodel "$m") || return 1
-  jq -c --arg c "$a" --arg m "$m" '{seat, cli: $c, model: $m, account: (if $c == "claude" then .account // "" else "" end)}' <<<"$1"
+  jq -c --arg c "$a" --arg m "$m" --arg e "$e" '{seat, cli: $c, model: $m, account: (if $c == "claude" then .account // "" else "" end)} + (if $c == "opencode" and $e != "" and $e != "null" then {effort: $e} else {} end)' <<<"$1"
 }
-# A check session: the CLI, model and account startnow() gives, asked for one word in an empty folder, under 120 s, with no project settings, on its seat's route. Succeeds when it ends well (exit 0). OpenCode and agy run read-only as an ask does (askmodel()): ocrun(), its session then deleted (ocpurge()); agy's agyro() after agyready <folder> readonly, whose failure fails the check.
-startcheck() { # <{seat, cli, model, account}>
-  local cli m a d rc
-  jqget "$1" cli cli model m account a || return 1
+# A check session: the CLI, model and account startnow() gives, asked for one word in an empty folder, under 120 s, with no project settings, on its seat's route. Succeeds when it ends well (exit 0). OpenCode and agy run read-only as an ask does (askmodel()): ocrun() at the effort startnow() gives (none without one), its session then deleted (ocpurge()); agy's agyro() after agyready <folder> readonly, whose failure fails the check.
+startcheck() { # <{seat, cli, model, account[, effort]}>
+  local cli m a d rc e
+  jqget "$1" cli cli model m account a effort e || return 1; [ "$e" != null ] || e=''
   d=$(mktemp -d) || return 1
   # On the route its seat's role takes (proxyroute()).
   local PROXY_ROLE; PROXY_ROLE=$(jq -r '.seat // "builder"' <<<"$1"); [ "$PROXY_ROLE" = reviewer ] || PROXY_ROLE=builder
@@ -790,7 +790,7 @@ startcheck() { # <{seat, cli, model, account}>
     claude) (cd "$d" && a=$(acctenv "$a") && proxyenv && cacheenv && acctrun "$a" bare && claudebare "$d" \
       && exec timeout --kill-after=10 120 claude -p --model "$m" "${CLAUDE_ARGS[@]}" --no-session-persistence <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
     codex) (cd "$d" && codexargs && exec timeout --kill-after=10 120 codex exec --skip-git-repo-check -s read-only "${CODEX_PX[@]}" -m "$m" - <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
-    opencode) (REVIEW_TIMEOUT=120 ocrun "$d" "$m" "" <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-); rc=$?; ocpurge "$d"; (exit "$rc") ;;
+    opencode) (REVIEW_TIMEOUT=120 ocrun "$d" "$m" "$e" <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-); rc=$?; ocpurge "$d"; (exit "$rc") ;;
     antigravity) agyready "$d" readonly >/dev/null && (REVIEW_TIMEOUT=120 agyro "$d" "$m" "" <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
     *) false ;;
   esac; rc=$?

@@ -101,8 +101,12 @@ FAST=${CONVEYOR_TEST_FAILFAST:-}
 # CONVEYOR_TEST_SLOTWAIT (a file's run of its own, lib/fileeach.sh) names a file where the runner keeps the seconds it
 # waited for a test slot for its cases: `<seconds>`, and while a wait goes on, ` <epoch second it began>` after them.
 # The file's own `# timeout:` limit does not count them (fe_clock). The run's own, not its cases': a runner a case
-# starts writes no wait of its own there. WAITUS: the microseconds waited so far.
+# starts writes no wait of its own there. WAITUS: the microseconds waited so far, from the seconds already in the file:
+# the file's runner's wait for room in the temp space (share_take, .conveyor/test-share.sh) before this run began.
+# Bug #3085: it began at 0, and its first write erased that wait.
 SLOTWAIT=${CONVEYOR_TEST_SLOTWAIT:-}; WAITUS=0
+[ -z "$SLOTWAIT" ] || { read -r WAITUS _ < "$SLOTWAIT"; } 2>/dev/null
+[[ $WAITUS =~ ^(0|[1-9][0-9]{0,8})$ ]] && WAITUS=$((WAITUS * 1000000)) || WAITUS=0
 unset CONVEYOR_SHELL_TEST_CASE CONVEYOR_SHELL_TEST_FILE CONVEYOR_TEST_TIMES CONVEYOR_TEST_FAILFAST CONVEYOR_TEST_SLOTWAIT
 for CASE in $SEL; do case " $ALL " in *" $CASE "*) ;; *) echo "unknown case $CASE" >&2; exit 2 ;; esac; done
 # As many cases at once as it gets of the machine's test slots (lib/slots.sh), never a number of its own: a case

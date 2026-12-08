@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases: the MATCH line of a pattern scan's text (psparse() and psmatches(), lib/patternscan.sh), which a LINT
+# pattern with no fixed signature may give, tested on the commits its cards cite (tools/detectors.py), and what the
+# store keeps of a matched one (psmark()).
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# Bugs (issue 3094): a pattern with no fixed signature had no detector, so nobody could tell if its card helped. A
+# MATCH line cut at its last | (or by the tag strip) lost a part of a regular expression that holds | (date-calls); a
+# MATCH line under a TEST-INVARIANT pattern (inv) or one with a fixed signature (fixed) was kept, or dropped its
+# pattern's signature; a match its proof commits do not show (weak) was kept, or took its pattern or card with it; and
+# the store's record and its filedEvidence entry lost the match and its glob, so the counter could not count with them.
+# And a match that never ends on a proof commit's long line (slow) held the scan, or did not let it end done: the case
+# runs the scan's real end, psend() with the state done, and so waits out the real 10-second limit of its test (a
+# shorter limit would test a seam, not the limit the scan has).
+t_patternmatchline() {
+  setup '[]'
+  local ta=$ST/testactions a b c i rx='(\bdate\s+-d\b|\bstat\s+-c\b)' out
+  mkdir -p "$ta" "$R/mx" || fail "the test actions' folder could not be made"
+  printf 'a%.0s' {1..60} > "$R/mx/s.sh" && echo '!' >> "$R/mx/s.sh"
+  git -C "$R" add mx && git -C "$R" commit -qm 'feat: a long line' && c=$(git -C "$R" rev-parse HEAD) || fail "the long line's commit"
+  { for i in $(seq 1 60); do echo "echo $i"; done; echo 't=$(date -d now)'; } > "$R/mx/a.sh"
+  git -C "$R" add mx && git -C "$R" commit -qm 'feat: a GNU date call' && a=$(git -C "$R" rev-parse HEAD) || fail "the first proof commit"
+  { for i in $(seq 1 60); do echo "echo $i"; done; echo 't=$(p_date now)'; } > "$R/mx/a.sh"
+  git -C "$R" commit -qam 'fix: p_date' && b=$(git -C "$R" rev-parse HEAD) || fail "the second proof commit"
+  printf '%s\n' "$c" "$a" "$b" > "$ta/0000000000d1.shas"
+  jq -n --arg h "$b" '{headSha: $h, diffSignatures: [{id: "gnu-only-call"}]}' > "$ta/0000000000d1.facts" || fail "the dossier"
+  { printf '%s\n' 'PATTERN: date-calls | LINT | P2 | mx/a.sh | none | 1 | GNU date calls' "MATCH: *.sh | $rx" \
+      'PATTERN: weak | LINT | P2 | mx/a.sh | none | 1 | a match of the fix' '- MATCH: *.sh | \bp_date\b' \
+      'PATTERN: inv | TEST-INVARIANT | P2 | mx/a.sh | none | 1 | an invariant' 'MATCH: *.sh | date' \
+      'PATTERN: fixed | LINT | P2 | mx/a.sh | gnu-only-call | 1 | a fixed one' 'MATCH: *.sh | date' \
+      'PATTERN: slow | LINT | P2 | mx/s.sh | none | 1 | a match that never ends' 'MATCH: *.sh | ^(a|aa)+$'
+    for i in date-calls weak; do printf '%s\n' "CARD: Lint $i" "FOR: $i" "PROOF: $a, $b" 'Add a lint.' '## Done when' '- The lint fails the call.' 'END CARD'; done
+    printf '%s\n' 'CARD: Lint slow' 'FOR: slow' "PROOF: $c, $a" 'Add a lint.' '## Done when' '- The lint fails the line.' 'END CARD'
+  } > "$ta/0000000000d1.txt"
+  fx_in 'out=$(psend "$TESTACTS/0000000000d1.txt" "{\"id\": \"0000000000d1\", \"mode\": \"history\"}" done) && printf "%s\n" "$out" \
+    && jq "{id: \"0000000000d1\", action: \"pattern-scan\", area: null, patterns}" <<<"$out" > "$TESTACTS/0000000000d1.json" \
+    && psmark 0000000000d1 date-calls filed "#5"'
+  [ "$RC" = 0 ] || fail "the scan did not end done (psend), or psmark failed: $(cat "$T/$CASE/run.out")"
+  out=$(head -n 1 "$T/$CASE/run.out")
+  jq -e --arg rx "$rx" '[.patterns[] | {id, signature, match, matchGlob, matchProof}] == [
+      {id: "date-calls", signature: null, match: $rx, matchGlob: "*.sh", matchProof: {shows: 2, of: 2}},
+      {id: "weak", signature: null, match: null, matchGlob: null, matchProof: null},
+      {id: "inv", signature: null, match: null, matchGlob: null, matchProof: null},
+      {id: "fixed", signature: "gnu-only-call", match: null, matchGlob: null, matchProof: null},
+      {id: "slow", signature: null, match: null, matchGlob: null, matchProof: null}]' <<<"$out" > /dev/null \
+    || fail "the MATCH lines were not read so (date-calls matched with its whole expression, the others none, fixed keeping its signature): $out"
+  [ "$(jq -c '[.cards[].pattern]' <<<"$out")" = '["date-calls","weak","slow"]' ] || fail "a card of a pattern whose match was not matched was dropped: $out"
+  jq -e '.skipped == [{line: 4, why: "MATCH of PATTERN weak is not matched: shows in 0 of 2 proof commits"},
+      {line: 6, why: "MATCH of PATTERN inv is skipped: only a LINT pattern takes one, not one of the tier TEST-INVARIANT"},
+      {line: 8, why: "MATCH of PATTERN fixed is skipped: the pattern has the fixed signature gnu-only-call"},
+      {line: 10, why: "MATCH of PATTERN slow is not matched: its test ran over the 10-second time limit"}]' <<<"$out" > /dev/null \
+    || fail "each MATCH line left out was not named with why: $(jq -c .skipped <<<"$out")"
+  [ "$(jq -c '[.patterns[].id]' "$ta/patterns.json")" = '["date-calls","weak","inv","fixed","slow"]' ] \
+    || fail "the scan that ended done did not keep its patterns, slow's too, in the store: $(jq -c . "$ta/patterns.json")"
+  out=$(jq -c '.patterns[] | select(.id == "date-calls") | {match, matchGlob, signatureKnown, e: [.filedEvidence[] | {match, matchGlob}]}' "$ta/patterns.json")
+  [ "$out" = "$(jq -cn --arg rx "$rx" '{match: $rx, matchGlob: "*.sh", signatureKnown: true, e: [{match: $rx, matchGlob: "*.sh"}]}')" ] \
+    || fail "the store's record of the matched pattern, or its filedEvidence entry, did not keep the match and its glob: $out"
+  # The record as an earlier scan that gave no match filed it (match and signatureKnown null); its filedEvidence entry,
+  # of the card that lands, keeps the match. Bug: psland() took the entry's match but left signatureKnown null.
+  jq '.patterns |= map(if .id == "date-calls" then .match = null | .matchGlob = null | .signatureKnown = null else . end)' "$ta/patterns.json" > "$ta/p.json" \
+    && mv "$ta/p.json" "$ta/patterns.json" || fail "the store could not be set as filed with no match"
+  echo "{\"card\":\"c5-5\",\"issue\":5,\"step\":\"landed\",\"result\":\"ok\",\"sha\":\"$a\",\"time\":\"2026-12-07T00:00:00Z\"}" >> "$ST/cards.jsonl"
+  # Landed at a (psland(), which psfacts() runs first), the next scan's dossier counts it with its match: after a, b
+  # changes mx/a.sh (exposed) and adds no `date -d` line (no hit). With no match passed to commitaudit.py, a pattern of
+  # no signature is not counted (null).
+  # psfacts() runs under tastart()'s queue lock (TALOCK), whose descriptor it keeps from commitaudit.py: one is opened.
+  fx_in 'r="{\"since\": \"all\", \"area\": null, \"diffSpec\": null, \"diffs\": \"none\", \"commit\": \"'"$b"'\", \"source\": \"commits\"}"
+    exec {TALOCK}>>"$TESTACTS/queue.lock" && psfacts 0000000000d2 && jq -c "[.landed[] | {id, after}]" "$TESTACTS/0000000000d2.facts"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = '[{"id":"date-calls","after":{"hits":0,"exposed":1}}]' ] \
+    || fail "the dossier did not count the landed pattern with its match: $(cat "$T/$CASE/run.out")"
+  out=$(jq -c '.patterns[] | select(.id == "date-calls") | {status, landedSha, match, signatureKnown}' "$ta/patterns.json")
+  [ "$out" = "$(jq -cn --arg a "$a" --arg rx "$rx" '{status: "landed", landedSha: $a, match: $rx, signatureKnown: true}')" ] \
+    || fail "psland() did not land the pattern with its card's match and signatureKnown true: $out"
+}

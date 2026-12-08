@@ -165,6 +165,14 @@ class Preset(unittest.TestCase):
         self.assertEqual(self.run_("apply", "f")[0], 0)
         self.assertEqual(self.record()["fix"], {"model": "m2", "effort": "high"})
 
+    def test_an_opencode_builder_seat_keeps_its_effort(self):
+        """Bug caught: a preset whose OpenCode builder names an effort OpenCode takes was skipped ("an OpenCode builder
+        takes no effort"), though the Board's preset editor offers those efforts (issue 3066)."""
+        seat = {"cli": "opencode", "model": "p/m", "effort": "low"}
+        self.put({"conveyorPreset": 1, "presets": [{"id": "o", "name": "O", "version": 1, "set": {"model": seat}}]}, self.mine)
+        ls = json.loads(self.run_("list")[1])
+        self.assertEqual((ls["presets"][-1]["set"], ls["skipped"]), ({"model": seat}, []))
+
     def test_putback_writes_only_the_rules_named_of_the_set_in_force(self):
         """Bug caught: preset putback's port put back a rule not named, or one with no preset in force."""
         self.assertEqual(self.run_("putback")[0], 1)

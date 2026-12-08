@@ -132,6 +132,84 @@ class PatternScan(unittest.TestCase):
                 self.assertEqual((self.ctl(b, member), calls()), (403, ''), f'pattern_scan_member_refused: POST /control {b} answered {self.out!r}')
                 self.assertIn('only an admin', self.out.text, f'pattern_scan_member_refused: {b}')
 
+    def test_diff_scan_dismiss_and_keep(self):
+        # Bug it catches: the Diff Scan's Dismiss or Keep refused as no action (400), sent as another command or with
+        # its arguments changed, or a member refused (they are any Board user's, as Release is); and a value the host
+        # refuses sent to it: a reason empty, over 200 characters, of two lines or with spaces at an end, a line that
+        # is not a whole number from 1, a file or pattern id read as a flag, or a shape of another action. Review of
+        # #3054 (F2, F5; review E1): a Dismiss or Keep with no --sha and --base of the scan the Board drew, which the
+        # host then applied to whatever line a newer scan (of another commit, or from another tag) has at that file and line.
+        self.assertIsNone(dh.cli_add('quinn', PW), 'diff_scan_member: quinn could not be added')
+        member = dh.login(trust=True, label='member', user='quinn')[1]
+        sha = ('--sha', 'c' * 40, '--base', 'v1.0.0')
+        for body, want, jar in ((act('release-scan-dismiss', 'test-sleep', 'conveyor/tests/a.test.sh', '12', '--why', 'w' * 200, *sha),
+                                 ['release-scan', 'dismiss', 'test-sleep', 'conveyor/tests/a.test.sh', '12', '--why', 'w' * 200, *sha], None),
+                                (act('release-scan-keep', 'raw-realpath', 'bin/x.sh', '3', *sha), ['release-scan', 'keep', 'raw-realpath', 'bin/x.sh', '3', *sha], None),
+                                (act('release-scan-dismiss', 'test-sleep', 'a.sh', '1', '--why', WHY, *sha), ['release-scan', 'dismiss', 'test-sleep', 'a.sh', '1', '--why', WHY, *sha], member)):
+            with self.subTest(body=body):
+                fresh_control()
+                self.assertEqual((self.ctl(body, jar), self.ran(), calls().split(' ', 1)[0]), (200, want, f'CONVEYOR_MAIN={HM}'),
+                                 f'diff_scan_accepted: POST /control {body} answered {self.out!r}')
+        # Review E2: each refused body but those of a missing or bad --sha or --base carries a good scan (sha), so its
+        # one bad value is what the server must refuse: none is refused for its argument count alone.
+        f, c = 'a.test.sh', 'c' * 40
+        for b in (act('release-scan-dismiss', 'test-sleep', f, '2', '--why', '', *sha), act('release-scan-dismiss', 'test-sleep', f, '2', '--why', 'w' * 201, *sha),
+                  act('release-scan-dismiss', 'test-sleep', f, '2', '--why', 'two\nlines', *sha), act('release-scan-dismiss', 'test-sleep', f, '2', '--why', ' lead', *sha),
+                  act('release-scan-dismiss', 'test-sleep', f, '2', *sha), act('release-scan-dismiss', 'test-sleep', f, '2', '--reason', WHY, *sha),
+                  act('release-scan-dismiss', 'test-sleep', f, '0', '--why', WHY, *sha), act('release-scan-dismiss', 'test-sleep', f, '2x', '--why', WHY, *sha),
+                  act('release-scan-dismiss', '-x', f, '2', '--why', WHY, *sha), act('release-scan-dismiss', 'test-sleep', '-f', '2', '--why', WHY, *sha),
+                  act('release-scan-keep', 'test-sleep', f, *sha), act('release-scan-keep', 'test-sleep', f, '2', '--why', WHY, *sha),
+                  act('release-scan-keep', '-x', f, '2', *sha), act('release-scan-keep', 'test-sleep', '-f', '2', *sha),
+                  act('release-scan-keep', 'test-sleep', f, '0', *sha), act('release-scan-open'),
+                  act('release-scan-dismiss', 'test-sleep', f, '2', '--why', WHY), act('release-scan-keep', 'test-sleep', f, '2'),
+                  act('release-scan-dismiss', 'test-sleep', f, '2', '--why', WHY, '--sha', c), act('release-scan-keep', 'test-sleep', f, '2', '--sha', c),
+                  act('release-scan-dismiss', 'test-sleep', f, '2', '--why', WHY, '--sha', 'c' * 12, '--base', 'v1.0.0'),
+                  act('release-scan-keep', 'test-sleep', f, '2', '--sha', '-x', '--base', 'v1.0.0'),
+                  act('release-scan-keep', 'test-sleep', f, '2', '--sha', c, '--base', '-x'), act('release-scan-keep', 'test-sleep', f, '2', '--sha', c, '--base', 'main'),
+                  act('release-scan-keep', 'test-sleep', f, '2', '--at', c, '--base', 'v1.0.0'), act('release-scan-keep', 'test-sleep', f, '2', '--sha', c, '--tag', 'v1.0.0')):
+            with self.subTest(body=b):
+                fresh_control()
+                self.assertEqual((self.ctl(b), calls()), (400, ''), f'diff_scan_refused: POST /control {b} answered {self.out!r}')
+
+    def test_diff_scan_file(self):
+        # Bug it catches: the Diff Scan's File a fix card refused as no action (400), so the Board's button files nothing,
+        # sent as another command or with its warnings changed, or a member refused (any Board user's, as Dismiss is);
+        # and a value the host refuses sent to it: no warning, over 20, one with no line, a line of 0, a file or pattern
+        # id read as a flag, or one with a colon too many.
+        self.assertIsNone(dh.cli_add('quinn', PW), 'diff_scan_file_member: quinn could not be added')
+        member = dh.login(trust=True, label='member', user='quinn')[1]
+        two = ['test-sleep:conveyor/tests/a.test.sh:12', 'raw-realpath:bin/x.sh:3']
+        for body, want, jar in ((act('release-scan-file', *two), ['release-scan', 'file', *two], None),
+                                (act('release-scan-file', *[f'p{i}:a.sh:{i + 1}' for i in range(20)]), ['release-scan', 'file', *[f'p{i}:a.sh:{i + 1}' for i in range(20)]], member)):
+            with self.subTest(body=body):
+                fresh_control()
+                self.assertEqual((self.ctl(body, jar), self.ran(), calls().split(' ', 1)[0]), (200, want, f'CONVEYOR_MAIN={HM}'),
+                                 f'diff_scan_file_accepted: POST /control {body} answered {self.out!r}')
+        for b in (act('release-scan-file'), act('release-scan-file', *[f'p{i}:a.sh:{i + 1}' for i in range(21)]),
+                  act('release-scan-file', 'test-sleep:a.sh'), act('release-scan-file', 'test-sleep:a.sh:0'),
+                  act('release-scan-file', '-x:a.sh:2'), act('release-scan-file', 'test-sleep:-f:2'),
+                  act('release-scan-file', 'test-sleep:a:b.sh:2'), act('release-scan-file', 'test-sleep:a.sh:2x')):
+            with self.subTest(body=b):
+                fresh_control()
+                self.assertEqual((self.ctl(b), calls()), (400, ''), f'diff_scan_file_refused: POST /control {b} answered {self.out!r}')
+
+    def test_diff_scan_file_limit_is_relscans(self):
+        # Bug it catches (review E4): the server kept its own copy of the diff scan's limit, so a change of RELSCANMAX in
+        # lib/relscan.sh left the Board refusing (or passing) another count: the limit is read from relscan.sh, a shape
+        # it cannot read is a ValueError naming the file, and a release folder with no relscan.sh has none here.
+        self.assertEqual(dh.ds.RS_FILE_MAX, dh.ds.relscan_max(dh.ds.PLUGIN_ROOT), 'relscan_max: the server\'s limit is not relscan.sh\'s')
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(dh.ds.relscan_max(d), 'relscan_max: a release folder with no relscan.sh has a limit')
+            p = os.path.join(d, 'conveyor', 'lib', 'relscan.sh')
+            dh.write(p, 'RELSCANSECS=15 RELSCANMAX=7 RELSCANKEEP=500\n')
+            self.assertEqual(dh.ds.relscan_max(d), 7, 'relscan_max: RELSCANMAX of relscan.sh was not read')
+            for text in ('X=1\n', 'RELSCANMAX=7\nRELSCANMAX=8\n', 'RELSCANMAX=$N\n'):
+                with self.subTest(text=text):
+                    dh.write(p, text)
+                    with self.assertRaises(ValueError, msg=f'relscan_max_refuses: relscan.sh {text!r} was read') as e:
+                        dh.ds.relscan_max(d)
+                    self.assertIn(p, str(e.exception))
+
     def test_efforts_reader_takes_one_shape(self):
         # Bug it catches: the --model check built from an EFFORTS line of paths.sh it cannot read (each CLI's efforts
         # lost, so every effort passes or none does) in silence: each other shape is a ValueError naming the file and line.

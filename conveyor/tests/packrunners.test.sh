@@ -114,6 +114,61 @@ t_packfileshare() {
   fx_in "tests \"$FXWT\" test.fileCommand alone"
   [ "$RC" != 0 ] && [ ! -e "$T/$CASE/ran" ] || fail "the file started with no room for its temp-space share: exit $RC, $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
 }
+# Main ($R) with the one-file runner and a stand-in file t/s.sh, its `# timeout: 5` line, then <body>; the host file's
+# testTmpMB 1 and testTmpWaitSec <wait>; and stubs on $T/$CASE/bin: df shows no free room until <room> seconds from
+# the run's start (0: never), and python3 fails, so no quota is read (share_quota). The run, sharerun, is the engine's
+# fileeach() of that file through the runner, as a card's test step runs it, with no shares folder and load factor 1.
+sharefx() { # <wait> <room> <body>
+  setup '[]'
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh
+  mkdir -p "$T/$CASE/bin" "$R/t" "$XDG_CONFIG_HOME/conveyor" \
+    && printf '{"testTmpMB": 1, "testTmpWaitSec": %s}\n' "$1" > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    && printf '# timeout: 5\n%s\n' "$3" > "$R/t/s.sh" \
+    && printf '%s\n' '#!/usr/bin/env bash' "a=0; [ \"\$EPOCHSECONDS\" -lt \"\$(cat '$T/$CASE/room')\" ] || a=99999999" \
+      "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nstub 99999999 0 %s 0%% /stub\\n' \"\$a\"" > "$T/$CASE/bin/df" \
+    && printf '#!/usr/bin/env bash\nexit 1\n' > "$T/$CASE/bin/python3" && chmod +x "$T/$CASE/bin/df" "$T/$CASE/bin/python3" \
+    || fail "the stand-in file or the stubs could not be made"
+  SHAREROOM=$2; [ "$2" != 0 ] || SHAREROOM=999999999
+}
+# fileeach() of t/s.sh as sharefx made it; SEC: the seconds it took.
+sharerun() {
+  SEC=$SECONDS; echo $((EPOCHSECONDS + SHAREROOM)) > "$T/$CASE/room"
+  fx_in "cd \"$R\" && export PATH=\"$T/$CASE/bin:\$PATH\" CONVEYOR_LOAD_FACTOR=1 CONVEYOR_TEST_SLOTS=/nonexistent && fileeach one 'bash .conveyor/test-file.sh' \"\$FILELIMIT\" \"\$LOADSCALE\" \"$T/$CASE/files.log\" t/s.sh"
+  SEC=$((SECONDS - SEC))
+}
+# Bug it catches (#3085): the runner's wait for room in the temp space was written nowhere, so the file's time limit
+# counted it: a file with a 5 s limit that waited 8 s for room, then ran 2 s of cases, timed out with no case failed.
+# Its wait now goes to the wait file (share_take) and the limit leaves it out. Run by hand (no wait file named), the
+# same file waits and passes, nothing written.
+t_packsharewaitclock() {
+  sharefx 30 8 'sleep 2' # sleep: the stand-in's cases must take run time under the limit
+  sharerun
+  [ "$RC" = 0 ] && grep -qx -- '-- ok t/s.sh' "$T/$CASE/run.out" && [ "$SEC" -ge 8 ] \
+    || fail "the file that waited 8 s for room and ran 2 s did not pass under its 5 s limit (exit $RC, $SEC s): $(cat "$T/$CASE/run.out")"
+  echo $((EPOCHSECONDS + 2)) > "$T/$CASE/room"
+  (cd "$R" && unset CONVEYOR_TEST_SLOTWAIT && PATH="$T/$CASE/bin:$PATH" CONVEYOR_TEST_SLOTS=/nonexistent bash .conveyor/test-file.sh t/s.sh) > "$T/$CASE/hand.out" 2>&1 \
+    || fail "the file run by hand after a wait for room failed: $(cat "$T/$CASE/hand.out")"
+}
+# Bug it would catch: a wait for room that moved the limit's end on for the cases' own time too, so a file whose cases
+# run past the limit after the wait never timed out. Here they sleep 30 s after an 8 s wait: exit 124, timed out.
+# The cases leave a mark as they begin: a timeout before it (the wait counted in the limit) does not pass.
+t_packsharewaitlate() {
+  sharefx 30 8 "touch '$T/$CASE/began'; sleep 30" # sleep: the stand-in's cases must run past the limit
+  sharerun
+  [ "$RC" = 124 ] && grep -q 'conveyor: t/s.sh timed out' "$T/$CASE/run.out" && [ -e "$T/$CASE/began" ] \
+    && [ "$SEC" -ge 8 ] && [ "$SEC" -lt 30 ] \
+    || fail "the file whose cases ran past their limit after a wait for room did not time out (exit $RC, $SEC s): $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: a wait for room was cut at half the file's limit, as the limit counted it, not at testTmpWaitSec.
+# Now it runs to testTmpWaitSec (7 s, past the 5 s limit) and the file does not start, for want of room: its output
+# names the wait, and the file did not time out.
+t_packsharewaitcap() {
+  sharefx 7 0 'sleep 1' # sleep: a body the refused file never runs
+  sharerun
+  [ "$RC" != 0 ] && [ "$RC" != 124 ] && [ "$SEC" -ge 7 ] && ! grep -q 'timed out' "$T/$CASE/run.out" \
+    && grep -Eq 'test-file: t/s.sh did not start: .*; it waited [0-9]+ s for room' "$T/$CASE/run.out" \
+    || fail "the wait for room did not end at testTmpWaitSec with the file refused and the wait named (exit $RC, $SEC s): $(cat "$T/$CASE/run.out")"
+}
 # Bug it catches: the one-file runner refused the host file's settings (testTmpWaitSec -1) and ran nothing, but logged
 # no host line, so voidrun() (as `tests run`, suiterecord.sh suiterun(), reads it) took fileeach's `-- FAIL` for a
 # failed test and the file was recorded as failed.

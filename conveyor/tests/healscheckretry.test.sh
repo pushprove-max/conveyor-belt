@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: a failed group call of a `heals check` (healscheckstep(), lib/healscheck.sh) gets one more try, a
-# reason with the call's own words, and its output kept in healscheck-failed/ of the state folder.
+# reason with the call's own words, and its output kept in healscheck-failed/ of the state folder; and the check's
+# steps run on the CLI and model `control heals` sets (healsmodel(), healsrun()), read-only.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -11,7 +12,7 @@
 # The list h-1, h-2, h-3 and the stand-in claude's session ($STUB/build): each call (one entry a group) answers OPEN,
 # but the call of h-2, for its first $STUB/failn tries, prints $STUB/failout (a JSON line, or nothing) and
 # $STUB/failerr on stderr and exits 1; at its try n, $STUB/failout.n and $STUB/failerr.n in their place when they are
-# there. Each call adds a line to $STUB/tries-<id>.
+# there. Each call adds a line to $STUB/tries-<id>. With $STUB/clverdict, each answers that verdict in place of OPEN.
 hcr_setup() {
   local i
   setup '[]'
@@ -21,12 +22,54 @@ hcr_setup() {
       effect: "self-heals", from: "review", time: "2026-11-30T00:00:00Z", batched: null}' >> "$ST/selfheals.jsonl"
   done
   # shellcheck disable=SC2016 # run by the stand-in claude
-  printf '%s\n' 'id=$(grep -oE "^h-[0-9]+" "$STUB/brief" | sed -n 1p); echo x >> "$STUB/tries-$id"
+  { hcr_write claude; printf '%s\n' 'id=$(grep -oE "^h-[0-9]+" "$STUB/brief" | sed -n 1p); echo x >> "$STUB/tries-$id"
 u="{\"input_tokens\":100000,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":1000}"
 if [ "$id" = h-2 ] && [ "$(wc -l < "$STUB/tries-$id")" -le "$(cat "$STUB/failn" 2>/dev/null || echo 0)" ]; then
   n=$(wc -l < "$STUB/tries-$id"); o=$STUB/failout; e=$STUB/failerr; [ ! -e "$o.$n" ] || o=$o.$n; [ ! -e "$e.$n" ] || e=$e.$n
   cat "$o" 2>/dev/null; cat "$e" >&2 2>/dev/null; exit 1; fi
-jq -cn --arg r "$id OPEN: main still has it at a.sh:1" --argjson u "$u" "{type: \"result\", is_error: false, subtype: \"success\", result: \$r, usage: \$u}"; exit 0' > "$STUB/build"
+jq -cn --arg r "$id $(cat "$STUB/clverdict" 2>/dev/null || echo OPEN): main still has it at a.sh:1" --argjson u "$u" "{type: \"result\", is_error: false, subtype: \"success\", result: \$r, usage: \$u}"; exit 0'; } > "$STUB/build"
+}
+# The stand-in's try of a write in its working folder (the copy of main), when $STUB/trywrite is there: a line
+# "changed <folder>" or "unchanged <folder>" added to $STUB/write-<cli>.
+hcr_write() { # <cli>
+  # shellcheck disable=SC2016 # run by the stand-in
+  printf '%s\n' '[ ! -e "$STUB/trywrite" ] || { f=$(find . -type f -print -quit); if { echo x >> "$f" || : > hcr-new; } 2>/dev/null; then echo "changed $PWD"; else echo "unchanged $PWD"; fi >> "$STUB/write-'"$1"'"; }'
+}
+# The OpenCode model opencode:prov/mod-1 allowed, its stand-in answering OPEN for each entry, and a stand-in codex:
+# each call adds its arguments to $STUB/codex-args and a line to $STUB/cxtries-<id>, and answers for the one entry it
+# is asked about, h-1 OPEN and the rest FIXED. With $STUB/cxfail, its first call of h-2 fails with a usage limit, in
+# the words a Claude call's errors say it (healschecklimit() reads them as one). With $STUB/cxcut, its first call of h-2
+# is cut off before its turn completed (exit 124), after the session file Codex keeps under $CODEX_HOME had a running
+# total of 100000 input and 1000 output tokens; with "nofile" in $STUB/cxcut, with no such file. With $STUB/occut, the
+# first OpenCode call of h-2 adds a line to $STUB/octries-h-2 and is cut off (exit 124) after one whole step and the
+# start of a second, which never finishes.
+hcr_clis() {
+  local s
+  tune '.models.allowed.opencode = ["opencode:prov/mod-1"]'
+  printf 'h-%s OPEN: main still has it at a.sh:1\n' 1 2 3 > "$STUB/opencode-answer"
+  # shellcheck disable=SC2016 # run by the stand-in codex
+  s=$(printf '%s\n' '#!/usr/bin/env bash' '[ "${1:-}" != --version ] || { echo "codex-cli 0.130.0"; exit 0; }' '[ "${1:-}" = exec ] && [ "${2:-}" != --help ] || exit 1' \
+    'printf "%s\n" "$*" >> "$STUB/codex-args"; id=$(grep -oE "^h-[0-9]+" | sed -n 1p); echo x >> "$STUB/cxtries-$id"'
+    hcr_write codex
+    printf '%s\n' 'out=; while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done' \
+      'if [ -e "$STUB/cxfail" ] && [ "$id" = h-2 ] && [ "$(wc -l < "$STUB/cxtries-$id")" = 1 ]; then echo "API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"usage limit\"}}" >&2; exit 1; fi' \
+      'if [ -e "$STUB/cxcut" ] && [ "$id" = h-2 ] && [ "$(wc -l < "$STUB/cxtries-$id")" = 1 ]; then echo "{\"type\":\"thread.started\",\"thread_id\":\"th-cut\"}"' \
+      '  [ "$(cat "$STUB/cxcut")" = nofile ] || echo "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":100000,\"cached_input_tokens\":0,\"output_tokens\":1000}}}}" > "$CODEX_HOME/sessions/2026/rollout-2026-01-01T00-00-00-th-cut.jsonl"' \
+      '  exit 124; fi' \
+      'v=FIXED; [ "$id" != h-1 ] || v=OPEN; echo "$id $v: main shows it at a.sh:1" > "$out"' \
+      'echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":100000,\"cached_input_tokens\":0,\"output_tokens\":1000}}"')
+  # stub: a codex whose answer names the entry of its call (the shared one answers the same text to every call)
+  printf '%s\n' "$s" > "$STUB/codex" && chmod +x "$STUB/codex" || fail "no stand-in codex"
+  # shellcheck disable=SC2016 # run by the stand-in opencode
+  s=$(printf '%s\n' '#!/usr/bin/env bash' 'in=$(cat); [[ $in != *"open finding of the self-heals list"* ]] || {'; hcr_write opencode
+    printf '%s\n' '}' 'if [ -e "$STUB/occut" ]; then id=$(grep -oE "^h-[0-9]+" <<<"$in" | sed -n 1p); echo x >> "$STUB/octries-$id"' \
+      '  if [ "$id" = h-2 ] && [ "$(wc -l < "$STUB/octries-$id")" = 1 ]; then echo "{\"type\":\"step_start\",\"part\":{}}"' \
+      '    echo "{\"type\":\"step_finish\",\"part\":{\"cost\":0.01,\"tokens\":{\"input\":100,\"output\":20,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}}}"' \
+      '    echo "{\"type\":\"step_start\",\"part\":{}}"; exit 124; fi; fi' 'case " $* " in *"#medium "*) echo "{\"type\":\"error\",\"error\":{\"message\":\"Variant unavailable for prov/mod-1: medium\"}}"; exit 1 ;; esac' \
+      "exec \"$SRC/tests/stubs/opencode\" \"\$@\""' <<<"$in"')
+  # The model has no variant medium (occheck() runs it so).
+  # stub: the shared opencode, after a call of the check tried a write (the shared one has no hook to run before it answers)
+  printf '%s\n' "$s" > "$STUB/opencode" && chmod +x "$STUB/opencode" || fail "no stand-in opencode"
 }
 # One check, run to its end with umask 022: groups of one entry, the second try at once; <commands> run before it.
 hcr_check() { # [<commands>]
@@ -46,13 +89,16 @@ t_healscheckretryonce() {
   local u3 u4
   hcr_setup
   hcr_check
-  u3=$(jq -r .models.haiku.usd "$ST/healscheck.json")
+  u3=$(jq -r .models.first.usd "$ST/healscheck.json")
   echo 1 > "$STUB/failn"; hcr_fail 'API Error: Connection error.'; echo 'some error' > "$STUB/failerr"
   hcr_check
   [ "$RC" = 0 ] && [ "$(jq -r .state "$ST/healscheck.json")" = "done" ] && [ "$(jq -c '.steps[0] | [.done, .of]' "$ST/healscheck.json")" = '[3,3]' ] \
     || fail "group 2, failed once, did not get its second try, or the check did not end done with all 3 entries: $(cat "$T/$CASE/run.out" "$ST/healscheck.json" 2>&1)"
   [ "$(wc -l < "$STUB/tries-h-2")" = 2 ] || fail "group 2 was not called 2 times: $(wc -l < "$STUB/tries-h-2")"
-  u4=$(jq -r .models.haiku.usd "$ST/healscheck.json")
+  # The record names the readers by their step, first and second, not by a model (the Board reads these names).
+  [ "$(jq -c '[[.steps[].name], (.models | keys)]' "$ST/healscheck.json")" = '[["first","second","files"],["first","second"]]' ] \
+    || fail "the check's record does not name its steps first and second: $(cat "$ST/healscheck.json")"
+  u4=$(jq -r .models.first.usd "$ST/healscheck.json")
   jq -en --argjson a "$u3" --argjson b "$u4" '$a > 0 and ($b - $a * 4 / 3 | fabs) < 0.00001' > /dev/null \
     || fail "the cost does not have both tries of group 2: 3 calls cost $u3, the check with 4 cost $u4"
   [ ! -e "$ST/healscheck-failed" ] && [ "$(jq -r '.failedAt // "none"' "$ST/healscheck.json")" = none ] \
@@ -67,7 +113,7 @@ t_healscheckretrytwice() {
   hcr_fail "API Error: 500 second {\"headers\":{\"Authorization\":\"Bearer $k\"}}" "$STUB/failout.2"; printf 'err two\n' > "$STUB/failerr.2"
   hcr_check
   why=$(jq -r .reason "$ST/healscheck.json")
-  [ "$(jq -r .state "$ST/healscheck.json")" = failed ] && [[ $why == "the haiku call of group 2 of 3 failed 2 times; the last ended with exit 1: API Error: 500 second "* ]] \
+  [ "$(jq -r .state "$ST/healscheck.json")" = failed ] && [[ $why == "the first reader's call of group 2 of 3 failed 2 times; the last ended with exit 1: API Error: 500 second "* ]] \
     || fail "a group that failed 2 times did not fail the check with its second try's result text: $(cat "$ST/healscheck.json")"
   # The reason is shown on the Board: a credential in the call's output is left out of it.
   [[ $why != *"$k"* && $why == *'[left out]'* ]] || fail "the reason shows the credential of the call's output: $why"
@@ -109,7 +155,7 @@ t_healscheckretrysilent() {
   hcr_setup
   echo 2 > "$STUB/failn"; : > "$STUB/failout"; : > "$STUB/failerr"
   hcr_check
-  [ "$(jq -r .reason "$ST/healscheck.json")" = "the haiku call of group 2 of 3 failed 2 times; the last ended with exit 1: it printed nothing" ] \
+  [ "$(jq -r .reason "$ST/healscheck.json")" = "the first reader's call of group 2 of 3 failed 2 times; the last ended with exit 1: it printed nothing" ] \
     || fail "a call that printed nothing is not said so: $(cat "$ST/healscheck.json")"
 }
 
@@ -118,6 +164,95 @@ t_healscheckretrylimit() {
   echo 2 > "$STUB/failn"; hcr_fail 'API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"usage limit"}}'; : > "$STUB/failerr"
   hcr_check
   [ "$(wc -l < "$STUB/tries-h-2")" = 1 ] || fail "a first try that said a usage limit was tried again"
-  [ "$(jq -r .state "$ST/healscheck.json")" = failed ] && [[ $(jq -r .reason "$ST/healscheck.json") == "the haiku call of group 2 of 3 ended with exit 1 and no answer: API Error: 429 "* ]] \
+  [ "$(jq -r .state "$ST/healscheck.json")" = failed ] && [[ $(jq -r .reason "$ST/healscheck.json") == "the first reader's call of group 2 of 3 ended with exit 1 and no answer: API Error: 429 "* ]] \
     || fail "a usage limit did not fail the check as before: $(cat "$ST/healscheck.json")"
+}
+
+# Bug it catches: a Codex call that failed with a usage-limit text was read as a Claude call's limit and not tried
+# again (t_healscheckretrylimit keeps a Claude call's limit with no second try).
+t_healscheckretrycodex() {
+  hcr_setup; hcr_clis
+  loop control heals check.first gpt-6.1-sol > /dev/null || fail "control heals check.first gpt-6.1-sol was refused"
+  touch "$STUB/cxfail"
+  hcr_check
+  [ "$(wc -l < "$STUB/cxtries-h-2")" = 2 ] && [ "$(jq -r .state "$ST/healscheck.json")" = "done" ] \
+    || fail "a failed Codex call was not tried one more time: $(cat "$STUB/cxtries-h-2" "$ST/healscheck.json" 2>&1)"
+}
+
+# Bug it catches: a Codex call cut off before its turn completed was left out of the cost, though its session file held
+# what it used, and one whose usage could not be read at all left the check a known cost.
+t_healscheckcodexusage() {
+  local u3 u4
+  hcr_setup; hcr_clis
+  export CODEX_HOME=$T/$CASE/codex-home; mkdir -p "$CODEX_HOME/sessions/2026"
+  loop control heals check.first gpt-6.1-sol > /dev/null || fail "control heals check.first gpt-6.1-sol was refused"
+  hcr_check
+  u3=$(jq -r .models.first.usd "$ST/healscheck.json")
+  rm -f "$STUB"/cxtries-*; echo file > "$STUB/cxcut"
+  hcr_check
+  u4=$(jq -r .models.first.usd "$ST/healscheck.json")
+  [ "$(wc -l < "$STUB/cxtries-h-2")" = 2 ] && jq -en --argjson a "$u3" --argjson b "$u4" '$a > 0 and ($b - $a * 4 / 3 | fabs) < 0.00001' > /dev/null \
+    || fail "the cost does not have the cut call's usage from its session file: 3 calls cost $u3, the check with 4 cost $u4"
+  rm -f "$STUB"/cxtries-* "$CODEX_HOME"/sessions/2026/*; echo nofile > "$STUB/cxcut"
+  hcr_check
+  [ "$(jq -c '[.state, .models.first.usd, .usd]' "$ST/healscheck.json")" = '["done",null,null]' ] \
+    || fail "a call whose usage could not be read left the check a known cost: $(cat "$ST/healscheck.json")"
+}
+
+# Bug it catches: an OpenCode call cut off after one step finished and before the next step finished was read
+# (OPENCODEREAD) as the finished step alone, with no unread, so the check gave a known cost that left out the
+# unfinished step.
+t_healscheckocusage() {
+  hcr_setup; hcr_clis; : > "$STUB/occut"
+  loop control heals check.first opencode:prov/mod-1 > /dev/null || fail "control heals check.first opencode:prov/mod-1 was refused"
+  hcr_check
+  [ "$(wc -l < "$STUB/octries-h-2")" = 2 ] && [ "$(jq -c '[.state, .models.first.usd, .usd]' "$ST/healscheck.json")" = '["done",null,null]' ] \
+    || fail "a cut OpenCode call with a step that did not finish left the check a known cost: $(cat "$ST/healscheck.json")"
+}
+
+# Bug it catches: the check's two steps ran on claude with fixed models, whatever the owner set, and a step's call
+# could change the copy of main it reads.
+t_healscheckclis() {
+  local out rc
+  hcr_setup; hcr_clis
+  # control heals: a model the pack does not allow the reviewer, and an OpenCode effort its CLI does not take, are
+  # refused, naming the model and the list; a model is saved with its effort; default takes it off.
+  out=$(loop control heals check.first nope-1 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"nope-1 is not one of the models"*"gpt-6.1-sol"* ]] || fail "a model the pack does not allow was not refused with the list (exit $rc): $out"
+  out=$(loop control heals check.second opencode:prov/mod-1 turbo 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"opencode takes no effort turbo"* ]] || fail "an OpenCode effort it does not take was not refused (exit $rc): $out"
+  # An effort OpenCode takes but this model does not (Variant unavailable), refused as the builder seat refuses it.
+  out=$(loop control heals check.second opencode:prov/mod-1 medium 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"prov/mod-1 has no effort medium on OpenCode"* ]] && [ "$(loop control | jq -c .heals)" = null ] \
+    || fail "an effort the OpenCode model does not take was saved (exit $rc): $out / $(loop control 2>&1 | jq -c .heals)"
+  loop control heals check.first gpt-6.1-sol high > /dev/null && [ "$(loop control | jq -c .heals)" = '{"check":{"first":{"model":"gpt-6.1-sol","effort":"high"}}}' ] \
+    || fail "control heals check.first did not save {model, effort}: $(loop control 2>&1 | jq -c .heals)"
+  loop control heals check.first default > /dev/null && [ "$(loop control | jq -c .heals)" = null ] || fail "default did not take the setting off: $(loop control 2>&1 | jq -c .heals)"
+  # The first reader on Codex, the second on OpenCode: each CLI called with its model, read-only, and its verdicts read.
+  loop control heals check.first gpt-6.1-sol > /dev/null && loop control heals check.second opencode:prov/mod-1 > /dev/null || fail "the settings were not saved"
+  touch "$STUB/trywrite"; : > "$STUB/sessions"
+  hcr_check
+  [ "$(jq -c '[.state, .counts.open, .models.first.open, .models.second.entries, .models.second.open]' "$ST/healscheck.json")" = '["done",3,1,2,2]' ] \
+    || fail "the Codex and OpenCode verdicts were not read (h-1 open by the first, h-2 and h-3 by the second): $(cat "$ST/healscheck.json")"
+  [ "$(grep -c -- '-s read-only .*-m gpt-6.1-sol -c model_reasoning_effort="medium"' "$STUB/codex-args")" = 3 ] \
+    || fail "codex was not called 3 times, read-only, with gpt-6.1-sol at medium: $(cat "$STUB/codex-args")"
+  [ "$(grep -c '^run .*-m prov/mod-1$' "$STUB/sessions")" = 2 ] && ! grep -q -- '--model' "$STUB/sessions" \
+    || fail "opencode was not called 2 times with prov/mod-1, or claude was called: $(cat "$STUB/sessions")"
+  jq -e '[.models.first.usd, .models.second.usd] | all(type == "number" and . > 0)' "$ST/healscheck.json" > /dev/null \
+    || fail "the record has not both steps' usage: $(cat "$ST/healscheck.json")"
+  # Bug it catches (#3087 review): the record kept no reader's model, so the Board named the readers chosen since and
+  # priced the next check from a check on other models.
+  [ "$(jq -c '[.models.first.model, .models.second.model]' "$ST/healscheck.json")" = '["gpt-6.1-sol","opencode:prov/mod-1"]' ] \
+    || fail "the record does not keep the model each reader ran on: $(jq -c .models "$ST/healscheck.json")"
+  # With both settings absent, the same check calls claude with claude-haiku-5-5, then claude-sonnet-5-5.
+  loop control heals check.first default > /dev/null && loop control heals check.second default > /dev/null || fail "default was refused"
+  echo FIXED > "$STUB/clverdict"; : > "$STUB/sessions"
+  hcr_check
+  [ "$(grep -c -- '--model claude-haiku-5-5 ' "$STUB/sessions")" = 3 ] && [ "$(grep -c -- '--model claude-sonnet-5-5 ' "$STUB/sessions")" = 3 ] \
+    && grep -q -- '--tools Read,Grep,Glob' "$STUB/sessions" || fail "claude was not called with the two default models: $(cat "$STUB/sessions")"
+  # A read-only step on each CLI tried a write in the copy of main, and the copy is unchanged.
+  for out in claude codex opencode; do
+    [ -s "$STUB/write-$out" ] && ! grep -v "^unchanged .*/main$" "$STUB/write-$out" > /dev/null \
+      || fail "the $out step changed the copy of main, or tried no write: $(cat "$STUB/write-$out" 2>&1)"
+  done
 }

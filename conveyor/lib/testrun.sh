@@ -523,7 +523,8 @@ testcap() { # <file>...
 # each changed file, a document selects none; a test runner (TESTRUNNERS,
 # no test file: #350) selects its own tests, never itself and never the whole suite: those the map and its links give
 # it, the test files whose text names its file name (those that import or run it) and those named after it (as
-# below), the whole suite only without narrow and none found; a test file (testpaths())
+# below), the whole suite only without narrow and none found, as does a helper module of a test folder (nothelpers(),
+# by the test files that name it without its extension); a test file (testpaths(), no such helper)
 # selects itself, while it is there, and the test files .conveyor/test-links.json links to it (the project's own
 # links, those still there); else a source the test map marks as shared by most tests selects the whole suite, links
 # or not; else the tests the map says cover it and those its links name (those still there) are its tests (by map,
@@ -539,19 +540,25 @@ testcap() { # <file>...
 # pack's test.map path) selects, with its links' tests, the tests of each source the map changes, those it gave the
 # source before and those it gives now (as the project's selector of the changed tests runs them, whose count the stop
 # on a card's run allows: watch(), lib/session.sh), and a change that selects none prints the first line alone. Given two commits, the change between them stands in for the staged change (a landing's own change, pushtests(), lib/push.sh).
-# A helper, setup, fixture, mock or stub file (or one in a folder of such a name), that many tests may read (shared): no
-# test of its own (testsel(), listcmd()). A file named as a test (<name>.test.<ext>, <name>_spec.<ext>) is a test by
-# its file name, though the name starts with or holds setup or helper (tests/setup.test.sh, setupservice.test.sh).
-# A runner's library, lib.<ext> right in a test folder (conveyor/tests/lib.sh), is shared too: it holds no case.
-# base: a path's file name; testname: a file name named as a test.
-SHAREDJQ='def base: split("/")[-1];
+# A helper, setup, fixture, mock or stub file (or one in a folder inside a test folder whose name holds such a word,
+# tests/usage-stub/; a folder above the test folder, as mock-server/tests/, counts only by its whole name), that many
+# tests may read (shared): no test of its own (testsel(), listcmd()). A file named as a test (<name>.test.<ext>,
+# <name>_spec.<ext>) is a test by its file name, though its name or folder holds setup or helper (tests/setup.test.sh,
+# setupservice.test.sh, usage-stub/stub.test.sh). A runner's library, lib.<ext> right in a test folder
+# (conveyor/tests/lib.sh), is shared too: it holds no case.
+# base: a file name; testname: one named as a test; testdir: a test folder's name (test, tests, __tests__), for words and
+# lib.<ext>; words: the file name and each folder after the first test folder, in ., _ and -.
+SHAREDJQ='def base: split("/")[-1]; def testdir: test("^(tests?|__tests__)$"; "i");
   def testname: base | test("[._](test|spec)\\.[^.]+$"; "i");
+  def words: split("/") | . as $p
+    | ([range(0; length - 1) | select($p[.] | testdir)] | first) as $i
+    | (if $i == null then [] else $p[$i + 1:-1] end) + [$p[-1]] | map(ascii_downcase | split("[._-]"; null)) | add;
   def shared: test("(^|/)(__mocks__|__fixtures__|fixtures?|helpers?|support|testdata|mocks?|stubs?)/"; "i")
-    or test("(^|/)(tests?|__tests__)/lib\\.[^./]+$"; "i")
-    or (testname | not) and (base | test("^setup"; "i") or (sub("\\.[^.]*$"; "") | ascii_downcase | split("[._-]"; null)
-      | any(IN("helper", "helpers", "setup", "fixture", "fixtures", "mock", "mocks", "conftest", "globals"))));'
+    or (split("/") | length > 1 and (.[-2] | testdir) and (.[-1] | test("^lib\\.[^./]+$"; "i")))
+    or (testname | not) and ((base | test("^setup"; "i")) or (words
+      | any(IN("helper", "helpers", "setup", "fixture", "fixtures", "mock", "mocks", "stub", "stubs", "conftest", "globals"))));'
 testsel() { # <worktree> [narrow] [<from commit> <to commit>]
-  local out tm d=(--cached HEAD) rn='' rt='{}' f mp='' om=null
+  local out tm d=(--cached HEAD) rn='' rt='{}' f mp='' om=null hp=''
   [ -z "${3:-}" ] || d=("$3" "$4")
   tm=$(mapread "$1") || { [ "${2:-}" = narrow ] || { printf '%s\n' "$tm"; return 1; }; tm=null; }
   # With narrow, a change to the project's own test map (the pack's test.map path): the map at the change's base (om),
@@ -564,11 +571,10 @@ testsel() { # <worktree> [narrow] [<from commit> <to commit>]
   # (by its file name: those that import or run it).
   names > /dev/null 2>&1 || :
   [ -z "${TESTRUNNERS:-}" ] || rn=$(git -C "$1" -c core.quotePath=false diff --name-only --no-renames "${d[@]}" -- 2>/dev/null | grep -xF -f <(printf '%s\n' "$TESTRUNNERS")) || rn=''
-  if [ -n "$rn" ]; then
-    rt=$(while IFS= read -r f; do
+  [ -z "$rn" ] || rt=$(while IFS= read -r f; do
            git -C "$1" -c core.quotePath=false grep -lF -e "${f##*/}" 2>/dev/null | testpaths | jq -cRn --arg f "$f" '{($f): [inputs]}'
          done <<<"$rn" | jq -cs 'add // {}') || rt='{}'
-  fi
+  helperset "$1" "${d[@]}" # the helper modules of a test folder the change touches (hp), each a runner (rn, rt): #3095
   out=$(jq -rn '$tm[0] as $tm | $om[0] as $om | '"$RX$SHAREDJQ"'def ls: split("\n") | map(select(. != ""));
       def dir: split("/")[:-1];
       def stem: base | sub("\\.[^.]*$"; "");
@@ -605,8 +611,8 @@ testsel() { # <worktree> [narrow] [<from commit> <to commit>]
           else {by: (if any($l[]; type == "object" and (.map // []) != []) then "map" else "name" end), age: $tm.age} as $b
           | ($b | tojson), .[] end end' --slurpfile tm <(printf '%s' "${tm:-null}") --argjson nw "$([ "${2:-}" = narrow ] && echo true || echo false)" \
     --rawfile ch <(git -C "$1" -c core.quotePath=false diff --name-only --no-renames "${d[@]}" -- 2>/dev/null) \
-    --rawfile ct <(git -C "$1" -c core.quotePath=false diff --name-only --no-renames "${d[@]}" -- 2>/dev/null | testpaths) \
-    --rawfile all <(git -C "$1" -c core.quotePath=false ls-files 2>/dev/null | testpaths) \
+    --rawfile ct <(git -C "$1" -c core.quotePath=false diff --name-only --no-renames "${d[@]}" -- 2>/dev/null | testpaths | grep -vxF -f <(printf '%s\n' "$hp")) \
+    --rawfile all <(git -C "$1" -c core.quotePath=false ls-files 2>/dev/null | testpaths | grep -vxF -f <(printf '%s\n' "$hp")) \
     --slurpfile map <(linkslive "$1") --arg rn "$rn" --argjson rt "$rt" --arg mp "$mp" --slurpfile om <(printf '%s' "$om") 2>&1) \
     || { out=${out#jq: error (at <unknown>): }; printf '%s\n' "${out:-the list of tests could not be made}"; return 1; }
   printf '%s\n' "$out"

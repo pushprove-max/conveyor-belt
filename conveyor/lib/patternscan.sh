@@ -22,8 +22,10 @@ PSTIERS='["LINT", "AREA-RULE", "BRIEF-HINT", "TEST-INVARIANT", "REFACTOR", "RULE
 # The most patterns and cards one scan keeps; the word cap of the core card rules a card may not add to.
 PSMAXPATTERNS=25 PSMAXCARDS=15 PSCARDCORE=conveyor/rules/card-core.md PSCARDCOREMAX=1600
 # The patterns store: {watermarkSha, lastScanId, lastScanAt, patterns: [{id, tier, severity, summary, target,
-# signature, area, baselinePerWeek, status, dismissReason, filedIssue, filedIssues, filedEvidence: [{ref, signature,
-# baselinePerWeek, healIds, area}], landedSha, afterPerWeek, signatureKnown, healIds, baselineHealsPerWeek, afterHealsPerWeek}]}, written whole under
+# signature, match, matchGlob (a LINT pattern's MATCH that its test matched, psmatches()), area, baselinePerWeek,
+# status, dismissReason, filedIssue, filedIssues, filedEvidence: [{ref, signature, match, matchGlob, baselinePerWeek,
+# healIds, area}], landedSha, afterPerWeek (the old rate, which no scan writes now), before, after
+# ({hits, exposed}), outcome, signatureKnown (true for a matched match), healIds, baselineHealsPerWeek, afterHealsPerWeek}]}, written whole under
 # its lock (psstore()). PSSTOREOK, of the file read whole (jq -s): the store when it reads, one object whose patterns
 # are objects, each with an id; else nothing (psstore() and pssnap() read it so). PSSTOREONE, its first part: one
 # object with a list of patterns, else nothing (willcheck(), lib/willcheck.sh, checks each pattern itself).
@@ -32,13 +34,15 @@ PSSTOREONE='if length == 1 then .[0] else null end | objects | select(.patterns 
 PSSTOREOK="$PSSTOREONE"' | select(.patterns | all(.[]; type == "object" and (.id | type) == "string"))'
 # The store before any scan wrote it; a pattern of a scan's proposals as the store first keeps it, proposed.
 PSEMPTY='{"watermarkSha": null, "lastScanId": null, "lastScanAt": null, "patterns": []}'
-PSENTRY='def psentry($area): {id, tier, severity, summary, target, signature, area: $area, baselinePerWeek, status: "proposed", dismissReason: null, filedIssue: null, filedIssues: [], filedEvidence: [], landedSha: null, afterPerWeek: null, signatureKnown: null,
+PSENTRY='def psentry($area): {id, tier, severity, summary, target, signature, match: ((.match | strings) // null), matchGlob: ((.matchGlob | strings) // null), area: $area, baselinePerWeek, status: "proposed", dismissReason: null, filedIssue: null, filedIssues: [], filedEvidence: [], landedSha: null, afterPerWeek: null, signatureKnown: (if (.match | type) == "string" then true else null end),
   healIds: ((.healIds | arrays) // []), baselineHealsPerWeek: null, afterHealsPerWeek: null};'
 
 # What the session is asked. The proposals are read from its PATTERN lines and CARD blocks (psparse()).
 PSASK="You find the classes of bugs that come back in this project, and propose how to stop each one. Below is the dossier of the commits you scan, read from the git history (no test was run): the review findings and their severity, the files where findings come in bursts (cascades), the diff signatures that bug commits share, the hotspot files and the rules and lint commands the project has now (defenses). Read the repository as you need. Change nothing: do not write or edit a file, do not file an issue, do not change any state. Give your answer in two parts. First, each pattern on a line of its own:
 PATTERN: <id> | <tier> | <severity> | <target> | <signature> | <per week> | <one-line summary>
-The id is lower-case letters, digits and hyphens. The tier is one of LINT (a lint rule), AREA-RULE (a rule of one area), BRIEF-HINT (a hint in the build brief), TEST-INVARIANT (a test that holds an invariant), REFACTOR (a change of the code that removes the cause) or RULE-AUDIT (a rule to change or remove). The severity is P0, P1, P2 or P3. The target is the path in the repository of the file that the prevention changes. The signature is the id of the diff signature of the dossier that finds it, or none. The per week is how many bug commits of the pattern come each week, a number. The fields hold no |. Give at most 25 patterns. Then each card that adds a prevention, as a block of its own lines:
+The id is lower-case letters, digits and hyphens. The tier is one of LINT (a lint rule), AREA-RULE (a rule of one area), BRIEF-HINT (a hint in the build brief), TEST-INVARIANT (a test that holds an invariant), REFACTOR (a change of the code that removes the cause) or RULE-AUDIT (a rule to change or remove). The severity is P0, P1, P2 or P3. The target is the path in the repository of the file that the prevention changes. The signature is the id of the diff signature of the dossier that finds it, or none. The per week is how many bug commits of the pattern come each week, a number. The fields hold no |. Give at most 25 patterns. On the line under a PATTERN line of the tier LINT whose signature is none, you may give the code that the lint must find:
+MATCH: <a file glob, or *> | <a Python regular expression>
+The line is cut at its first |, so the expression may hold |. It is at most 200 characters. It is tested on the commits that the pattern's cards cite in PROOF: it must fit a line that a fix commit removed, or a line that another commit added, in 2 or more of them, and 5% or less of the lines of its files now. Files under a folder named fixtures, and test files (unless the glob fits only test files), are not read. Then each card that adds a prevention, as a block of its own lines:
 CARD: <the title, one line>
 FOR: <the id of its pattern>
 PROOF: <the SHAs of the commits of the range that show the pattern, comma-separated>
@@ -139,16 +143,19 @@ psfacts() { # <id>
   # The filed patterns whose cards landed since the last scan are set landed first (psland()).
   psland
   # The store's dismissed patterns (`pattern-scan dismiss`, psgone()), which no scan proposes again; and, to a history
-  # scan, its landed ones, whose rate since landedSha the dossier measures (psstore() keeps it as afterPerWeek). A store
+  # scan, its landed ones, whose hits before and after landedSha the dossier counts (psstore() keeps them). A store
   # that does not read gives none.
   st=$(jq -cs "$PSSTOREOK" "$TESTACTS/$PSSTORE" 2>/dev/null) || st=''
   dis=$(psgone 2>/dev/null | jq -r 'map(select(test("^[a-z0-9][a-z0-9-]{0,63}$"))) | join(",")' 2>/dev/null) || dis=''
   [ -z "$dis" ] || args+=(--dismissed "$dis")
   if [ "$diff" = null ] && [ -n "$st" ]; then
     jq -c --arg hid "$PSHEALID" '[.patterns[] | select(.status == "landed" and (.landedSha | type) == "string")
-      | {id, landedSha, signature, area, healIds: [.healIds | arrays | .[] | strings | select(test($hid))]}]' <<<"$st" > "$f.landed" \
+      | {id, landedSha, signature, area, healIds: [.healIds | arrays | .[] | strings | select(test($hid))]}
+        + if (.match | type) == "string" and (.matchGlob | type) == "string" then {match, matchGlob} else {} end]' <<<"$st" > "$f.landed" \
       || { tafail "$1" "the landed patterns could not be written to $f.landed"; return 1; }
-    args+=(--landed "$f.landed")
+    # A landed pattern's match counts no test file unless its glob fits test files only (TESTRX, names()).
+    [ -n "${TESTRX:-}" ] || names > /dev/null 2>&1 || :
+    args+=(--landed "$f.landed" --tests "${TESTRX:-}")
   fi
   out=$(python3 "$CODE/tools/commitaudit.py" --repo "$MAIN" "${args[@]}" --diffs "$diffs" --shas "$f.shas" --out "$f.facts" 2>&1 < /dev/null 8>&- {TALOCK}>&-) \
     || { tafail "$1" "the dossier of the commits could not be made: ${out:0:300}"; return 1; }
@@ -168,14 +175,15 @@ psgone() {
 # SHA of the newest landed line (by its time, then its card: step landed, result ok, a full SHA) of the card records of any of its filedIssues (or
 # its filedIssue, in a store written before filedIssues), each an issue's number; or, for a card with no GitHub issue,
 # of the Tests page's card it names ($TESTACTS/cards.json: its id, the card it started as, or one it was before). The
-# pattern takes the signature, baselinePerWeek, healIds and area (the scan's) that filedEvidence keeps for the link of
-# that landed line, so its rates measure the card that landed over the area of the scan that gave that baseline
-# (evidence kept before it held the area keeps the pattern's). A pattern of a card that has not landed stays filed.
+# pattern takes the signature, baselinePerWeek, healIds, area and match (the scan's) that filedEvidence keeps for the link of
+# that landed line, so its counts before and after landedSha measure the card that landed over the area of that scan
+# (evidence kept before it held the area keeps the pattern's), and with a match signatureKnown true (null with none, as
+# psentry() sets it, which the next history scan sets). A pattern of a card that has not landed stays filed.
 # The landed lines are those of the ended list (endedrecs(), lib/records.sh: a card the archive run moved out) and of
 # the card records, each only while main (refs/heads/$BRANCH, which commitaudit.py measures) holds its commit
 # (offmain(), lib/lane.sh): a landing off main sets nothing, and a pattern set landed at a commit main does not hold
 # (by an engine before this rule) takes a landing on main as a filed one does. Bugs: a landing archived before the next scan was never
-# seen, so its pattern stayed filed; a landing off main set the pattern landed at a commit no rate is measured from,
+# seen, so its pattern stayed filed; a landing off main set the pattern landed at a commit no count is measured from,
 # and its later landing on main was never read; a pattern filed by two scans of other areas paired one's baseline
 # with the other's area; the landed lines, which grow with each archive run, went to jq as an argument, which Linux
 # refuses over 128 KiB, so no pattern was set landed again (they go as files now). Card records, main or a store that
@@ -202,7 +210,9 @@ psland() {
             or ((.ref | type) == "string" and (.ref as $v | (first($tc[] | select(.id == $v) | .ids) // [$v]) | any(.[]; . == $x.card))))] | .[-1]) as $e
         | .status = "landed" | .landedSha = $x.sha
         | if $e == null then . else .signature = $e.signature | .baselinePerWeek = $e.baselinePerWeek | .healIds = $e.healIds
-          | if $e | has("area") then .area = $e.area else . end end end end)' <<<"$cur") && [ "$new" != "$cur" ]; then
+          | if $e | has("area") then .area = $e.area else . end
+          | if $e | has("match") then .match = $e.match | .matchGlob = $e.matchGlob
+            | .signatureKnown = (if ($e.match | type) == "string" then true else null end) else . end end end end)' <<<"$cur") && [ "$new" != "$cur" ]; then
     taput "$f" "$new"
   fi
   exec {lock}>&-
@@ -212,7 +222,7 @@ psland() {
 psmin() { if jq -e '.mode == "diff" and (.diffSpec | strings | contains("..") | not)' <<<"$1" > /dev/null 2>&1; then echo 1; else echo 2; fi; } # <the record>
 
 # The proposals of a scan's text (tarun(), at its end, through psend()): {patterns: [{id, tier, severity, summary,
-# target, signature, baselinePerWeek, healIds}], cards: [{n, title, pattern, tier, target, proof, body}], skipped:
+# target, signature, baselinePerWeek, healIds, and match, matchGlob and matchProof when matched}], cards: [{n, title, pattern, tier, target, proof, body}], skipped:
 # [{line, why}], promoteHarm: [{id, severity, reason}], dropStale: [{id, kind, reason}], clusterBatches: [{id, area,
 # count, ids, cause}]}, read as an allowlist. A known self-heal id is one of PSHEALID that the dossier's selfHeals
 # gives (in promoteHarm, dropStale or a cluster's sampleIds). A PROMOTE-HARM line (<id> | <severity P0 to P3> |
@@ -233,8 +243,11 @@ psmin() { if jq -e '.mode == "diff" and (.diffSpec | strings | contains("..") | 
 # PSCARDCOREMAX (a dossier with none refuses it); its title and text pass psprivate() (no person, email, link, handle,
 # home path or token), and its text passes issueform(). The first PSMAXCARDS cards that read are kept. Each line or block that does not read is left out and named in skipped by
 # its line in the text (a PROOF that cites too few commits, by its PROOF line), with why. A line may start with the
-# marks of a list, quote, heading or emphasis.
-PSPARSE='def tag: sub("^[\\s*`_>#-]+"; "") | sub("[\\s*`_]+$"; "");
+# marks of a list, quote, heading or emphasis. A MATCH line (`MATCH: <glob> | <regular expression>`, cut at its first |)
+# reads on the line under a kept PATTERN line (blank lines between) of the tier LINT with no signature, one a pattern;
+# one under another tier or a signature is skipped with why, and its pattern keeps what it has. Its match is tested
+# then (psmatches()).
+PSPARSE='def lead: sub("^[\\s*`_>#-]+"; ""); def tag: lead | sub("[\\s*`_]+$"; "");
   def skip($l; $w): .skipped += [{line: $l, why: $w}];
   def trimmed: until(length == 0 or (.[0] | test("\\S")); .[1:]) | until(length == 0 or (.[-1] | test("\\S")); .[:-1]);
   def bad($l; $w): if .cur.bad == null then .cur.bad = {line: $l, why: $w} else . end;
@@ -273,6 +286,19 @@ PSPARSE='def tag: sub("^[\\s*`_>#-]+"; "") | sub("[\\s*`_]+$"; "");
       elif (.patterns | length) >= $maxp then skip($l; "PATTERN \($m.id) is over the limit of \($maxp) patterns a scan")
       else .patterns += [{id: $m.id, tier: $m.tier, severity: $m.severity, summary: $m.summary, target: $m.target,
         signature: (if $m.signature == "none" then null else $m.signature end), baselinePerWeek: ($m.per | tonumber)}] end;
+  # A MATCH line, read from the raw line less its leading marks (tag would cut a regular expression that ends in * or
+  # _), cut at its first |; .last is the id of the pattern of the PATTERN line above it, false when that line was not
+  # kept, null when there is none.
+  def match($r; $l):
+    ([$r | lead | sub("\\s+$"; "") | capture("^MATCH:\\s*(?<glob>[^|]*?)\\s*\\|\\s*(?<rx>.*)$")][0]) as $m | .last as $p
+    | (if ($p | type) == "string" then first(.patterns[] | select(.id == $p)) else null end) as $q
+    | if $p == null then skip($l; "MATCH is not on the line under a PATTERN line")
+      elif $p == false then skip($l; "MATCH is under a PATTERN line that was not kept")
+      elif $m == null or $m.glob == "" or $m.rx == "" then skip($l; "MATCH of PATTERN \($p) does not read as MATCH: <glob> | <regular expression>")
+      elif $q.tier != "LINT" then skip($l; "MATCH of PATTERN \($p) is skipped: only a LINT pattern takes one, not one of the tier \($q.tier)")
+      elif $q.signature != null then skip($l; "MATCH of PATTERN \($p) is skipped: the pattern has the fixed signature \($q.signature)")
+      elif $q.match != null then skip($l; "a second MATCH of PATTERN \($p)")
+      else .patterns |= map(if .id == $p then . + {match: $m.rx, matchGlob: $m.glob, matchLine: $l} else . end) end;
   def count($w): "\(.) \($w)\(if . == 1 then "" else "s" end)";
   def known($x): ($x | test($hid)) and ($heals | index($x)) != null;
   def triage($s; $l):
@@ -297,15 +323,18 @@ PSPARSE='def tag: sub("^[\\s*`_>#-]+"; "") | sub("[\\s*`_]+$"; "");
       elif any(.dropStale[]; .id == $f[0]) then skip($l; "a second DROP-STALE \($f[0])")
       else .dropStale += [{id: $f[0], kind: $f[1], reason: $f[2]}] end;
   [inputs] | to_entries
-  | reduce .[] as {key: $i, value: $raw} ({patterns: [], cards: [], skipped: [], promoteHarm: [], dropStale: [], clusterBatches: [], cur: null, n: 0};
-      ($i + 1) as $l | ($raw | tag) as $s
+  | reduce .[] as {key: $i, value: $raw} ({patterns: [], cards: [], skipped: [], promoteHarm: [], dropStale: [], clusterBatches: [], cur: null, n: 0, last: null};
+      ($i + 1) as $l | ($raw | tag) as $s | (.patterns | length) as $np
       | if .cur != null and ($s | test("^(CARD|PATTERN|PROMOTE-HARM|DROP-STALE|CLUSTER-BATCH):")) then unended else . end
       | if .cur != null then (if ($s | test("^END CARD$"; "i")) then ended else field($s; $l; $raw) end)
         elif ($s | startswith("PATTERN:")) then pattern($s; $l)
+        elif ($s | startswith("MATCH:")) then match($raw; $l)
         elif ($s | test("^(PROMOTE-HARM|DROP-STALE|CLUSTER-BATCH):")) then triage($s; $l)
         elif ($s | startswith("CARD:")) then .n += 1 | .cur = {n: .n, line: $l, title: ($s | sub("^CARD:\\s*"; "")), for: null, proof: null, proofLine: null, body: [], bad: null}
         elif ($s | test("^(FOR|PROOF):")) or ($s | test("^END CARD$"; "i")) then skip($l; "\($s | sub(":.*"; "")) is outside a CARD block")
-        else . end)
+        else . end
+      | .last = (if ($s | startswith("PATTERN:")) then (if (.patterns | length) > $np then .patterns[-1].id else false end)
+          elif .cur == null and ($s == "" or ($s | startswith("MATCH:"))) then .last else null end))
   | if .cur != null then unended else . end
   # Each card that read, held to its pattern, the commits of the range and the cap of the core card rules.
   | .patterns as $ps
@@ -348,11 +377,39 @@ psparse() { # <text file> <the record>
     bad=$(jq -c --arg n "$n" --argjson l "$x" --arg w "$why" '.[$n] = {line: $l, why: $w}' <<<"$bad")
   done < <(jq -r '.cards[] | "\(.n)\t\(.line)\t\(.title | tojson)\t\(.body | tojson)"' <<<"$plan")
   # Each pattern keeps the self-heal ids that its kept cards cite (healIds), whose rate psstore() keeps once it lands.
-  jq -c --argjson bad "$bad" --argjson maxc "$PSMAXCARDS" --arg hid "$PSHEALID" '.skipped += [.cards[] | $bad[.n | tostring] // empty]
+  plan=$(jq -c --argjson bad "$bad" --argjson maxc "$PSMAXCARDS" --arg hid "$PSHEALID" '.skipped += [.cards[] | $bad[.n | tostring] // empty]
     | .cards |= map(select($bad[.n | tostring] == null))
     | .skipped += [.cards[$maxc:][] | {line, why: "CARD \(.n) is over the limit of \($maxc) cards a scan"}]
     | .cards |= (.[:$maxc] | map(del(.line))) | .skipped |= sort_by(.line)
-    | .cards as $cs | .patterns |= map(.id as $p | .healIds = ([$cs[] | select(.pattern == $p) | .proof[] | select(test($hid))] | unique))' <<<"$plan"
+    | .cards as $cs | .patterns |= map(.id as $p | .healIds = ([$cs[] | select(.pattern == $p) | .proof[] | select(test($hid))] | unique))' <<<"$plan") || return
+  psmatches "$plan" "$f"
+}
+# The MATCH of each pattern of a scan's proposals <plan>, tested (tools/detectors.py) on the commits that the pattern's
+# kept cards cite in PROOF (its self-heal ids are no commits), at the dossier's head (<facts file prefix>.facts
+# headSha), with the pack's test files' expression (TESTRX, names(), lib/prompts.sh). A matched pattern keeps match and
+# matchGlob, and matchProof {shows, of}: how many of its proof commits show it; any other drops them, and skipped
+# names its MATCH line with why it is not matched. A test that cannot be run, or whose answer does not read, gives each
+# match not matched with why, and the scan goes on. A plan with no MATCH runs no test.
+psmatches() { # <plan> <facts file prefix>
+  local in head out='' err
+  in=$(jq -c --arg hid "$PSHEALID" '.cards as $cs | [.patterns[] | select(.match != null) | .id as $p
+    | {id, match, glob: .matchGlob, proofs: ([$cs[] | select(.pattern == $p) | .proof[] | select(test($hid) | not)] | unique)}]' <<<"$1") || return
+  if [ "$in" != '[]' ]; then
+    head=$(jq -r '.headSha | strings' "$2.facts" 2>/dev/null)
+    [ -n "${TESTRX:-}" ] || names > /dev/null 2>&1 || :
+    if err=$(python3 "$CODE/tools/detectors.py" --repo "$MAIN" --head "$head" --tests "${TESTRX:-}" <<<"$in" 2>&1 > "$2.matches"); then
+      out=$(jq -ce 'select(type == "array" and all(.[]; type == "object" and (.id | type) == "string" and (.matched | type) == "boolean"
+        and (.shows | type | IN("number", "null")) and (.proofs | type) == "number" and (.why | type | IN("string", "null"))))' "$2.matches" 2>/dev/null) || err="its answer does not read"
+    fi
+    rm -f "$2.matches"
+    [ -n "$out" ] || out=$(jq -c --arg w "the match could not be tested: ${err:0:200}" 'map({id, matched: false, shows: null, proofs: (.proofs | length), why: $w})' <<<"$in") || return
+  fi
+  jq -c --argjson r "${out:-[]}" '($r | map({key: .id, value: .}) | from_entries) as $r
+    | .skipped += [.patterns[] | select(.match != null) | select($r[.id].matched != true)
+      | {line: .matchLine, why: "MATCH of PATTERN \(.id) is not matched: \($r[.id].why // "it was not tested")"}]
+    | .patterns |= map(if .match == null then . elif $r[.id].matched == true then .matchProof = {shows: $r[.id].shows, of: $r[.id].proofs}
+        else del(.match, .matchGlob) end | del(.matchLine))
+    | .skipped |= sort_by(.line)' <<<"$1"
 }
 # Why a card's title and text may not be filed (nothing when they may): they name a person, an email, a link or a
 # handle (pitfallnamed()), or hold what the privacy check refuses (privwords(), lib/issues.sh: the name of its first
@@ -388,8 +445,9 @@ psend() { # <text file> <the record> <state>
 # read: its dossier's range is all, or <from>..<head> where from is the watermark or a commit before it (a range of
 # the last N days, or from a later commit, or one from a commit with no watermark to hold it to, leaves it). And only
 # forward: never to a commit that does not hold the one it names (one that is no longer a commit is passed). Each
-# landed pattern that the dossier measured (its landed list, psfacts()) takes its afterPerWeek, while it is still landed
-# at that landedSha (null for one with no known signature, which clears a rate kept from before), signatureKnown
+# landed pattern that the dossier measured (its landed list, psfacts()) takes its before, after and outcome (the hits
+# and exposed commits before and after landedSha, and their state, commitaudit.py landed()), while it is still landed
+# at that landedSha (each null for one with no known signature, which clears a count kept from before), signatureKnown
 # (false when the dossier counts no commits of its signature: none, or one no scan counts, which no later scan
 # measures, so the Board shows it Not measured, not Waiting for commits; true when it counts them), and its
 # baselineHealsPerWeek and afterHealsPerWeek (the self-heals a week on the files of its healIds, before and after
@@ -402,7 +460,8 @@ psstore() { # <the record> <its proposals>
     if [ "$rng" = all ]; then adv=$head; elif [[ $rng == *"..$head" && ${rng%..*} =~ ^[0-9a-f]{40,64}$ ]]; then adv=$head from=${rng%..*}; fi
   fi
   { exec {lock}>>"$TESTACTS/$PSLOCK"; } 2>/dev/null && flock "$lock" || return 1
-  # The rate since its landing of each landed pattern that the dossier measured (psfacts(); none when it measured none).
+  # The hits and exposed commits before and after landedSha, and their outcome, of each landed pattern that the dossier
+  # has (psfacts()): one a count the time limit ended keeps its outcome and no numbers; none when it has none.
   eff=$(jq -c '.landed // [] | arrays' "$TESTACTS/$id.facts" 2>/dev/null) && [ -n "$eff" ] || eff='[]'
   if [ ! -e "$f" ]; then cur=$PSEMPTY
   else cur=$(jq -cse "$PSSTOREOK" "$f" 2>/dev/null) || cur=''; fi
@@ -417,8 +476,8 @@ psstore() { # <the record> <its proposals>
       | reduce $p.patterns[] as $n (.; (.patterns | map(.id) | index($n.id)) as $i
           | ($n | psentry($area)) as $x
           | if $i == null then .patterns += [$x] elif .patterns[$i].status == "proposed" then .patterns[$i] = $x else . end)
-      | reduce $eff[] as $e (.; .patterns |= map(if .id == $e.id and .status == "landed" and .landedSha == $e.landedSha then .afterPerWeek = $e.afterPerWeek
-        | .signatureKnown = (($e.commits | type) == "number") | .baselineHealsPerWeek = $e.baselineHealsPerWeek | .afterHealsPerWeek = $e.afterHealsPerWeek else . end))' <<<"$cur") \
+      | reduce $eff[] as $e (.; .patterns |= map(if .id == $e.id and .status == "landed" and .landedSha == $e.landedSha then .before = $e.before | .after = $e.after
+        | .outcome = $e.outcome | .signatureKnown = (($e.outcome | type) == "string") | .baselineHealsPerWeek = $e.baselineHealsPerWeek | .afterHealsPerWeek = $e.afterHealsPerWeek else . end))' <<<"$cur") \
       && taput "$f" "$new" && rc=0
   fi
   exec {lock}>&-
@@ -435,7 +494,7 @@ psstopok() { # <id>
 # One pattern's status set in the store, under its lock, as psstore() writes it: filed, with filedIssue the issue's
 # number of a ref #<n>, else the card id of a card with no GitHub issue, added to filedIssues, which keeps each card
 # filed for the pattern so that psland() finds the landing of any of them, and to filedEvidence, which keeps the
-# signature, baselinePerWeek, healIds and area of the scan <id> for that link (a landed pattern keeps its status, and its
+# signature, match, matchGlob, baselinePerWeek, healIds and area of the scan <id> for that link (a landed pattern keeps its status, and its
 # measure; a dismissed one, dismissed while its card was filed, keeps the owner's dismissal and its reason); or
 # dismissed, with dismissReason. A pattern the store lacks is added from the record of the scan <id>, and a proposed
 # one set filed takes that record's entry (a later scan's proposal held there would drop this card's evidence). A
@@ -454,7 +513,7 @@ psmark() { # <id> <pattern id> filed|dismissed <ref | reason>
         | (if .status == "landed" or .status == "dismissed" then . else .status = "filed" end)
         | .filedIssues = reduce (((.filedIssues | arrays) // [])[], (.filedIssue | values), $r) as $x ([]; if any(.[]; . == $x) then . else . + [$x] end)
         | .filedEvidence = ((.filedEvidence | arrays) // [])
-        | (if any(.filedEvidence[]; .ref == $r) then . else .filedEvidence += [{ref: $r} + (if $p == null then . else $p.p + {area: $p.a} end | {signature, baselinePerWeek, healIds: ((.healIds | arrays) // []), area})] end)
+        | (if any(.filedEvidence[]; .ref == $r) then . else .filedEvidence += [{ref: $r} + (if $p == null then . else $p.p + {area: $p.a} end | {signature, match, matchGlob, baselinePerWeek, healIds: ((.healIds | arrays) // []), area})] end)
         | .filedIssue = $r end)' <<<"$cur"); then
     taput "$f" "$new" && rc=0
   fi
@@ -493,9 +552,11 @@ psdismiss() { # dismiss <id> <pattern id> --why <reason>
 # selfHeals (of its dossier, $TESTACTS/<id>.facts: {promoteHarm, dropStale, escalationRadar, clusters} of its selfHeals;
 # null when the dossier has none or does not read as one object)}, else null: not the store's lastScanId, which a scan writes before its record says done; then from the
 # store (psstore()): watermarkSha; commitsSinceWatermark, the commits on main after the watermark (null with no
-# watermark, or one main does not hold); lastScanId, lastScanAt and patterns; tracked, the effectiveness of each
-# landed pattern with both rates: [{id, landedSha, baselinePerWeek, afterPerWeek, delta: afterPerWeek -
-# baselinePerWeek}]}. With no store, those of the empty store (PSEMPTY); with a store that does not read, each null.
+# watermark, or one main does not hold); lastScanId, lastScanAt and patterns; tracked, the count of each landed
+# pattern: [{id, landedSha, before, after, outcome, estimate}], of a pattern a scan counted (it has before, and an
+# outcome: a timed-out one's before and after are null) with estimate null, or of a pattern kept with only the old rates
+# a week (baselinePerWeek and afterPerWeek numbers, no before) with before, after and outcome null and estimate
+# {baselinePerWeek, afterPerWeek}}. With no store, those of the empty store (PSEMPTY); with a store that does not read, each null.
 # The records are each $TESTACTS/*.json but the store: when one of them does not read, none do, as in testacts().
 pssnap() {
   local s=null w h m n=null a=[] r=null p i hs=null dead=() fs=()
@@ -522,6 +583,8 @@ pssnap() {
     n=$(git -C "$MAIN" rev-list --count "$h..$m" 2>/dev/null) && [[ $n =~ ^[0-9]+$ ]] || n=null
   fi
   jq -cn --argjson r "$r" --argjson s "$s" --argjson n "$n" --argjson w "$w" '$w | {running: $r, latest: $s, watermarkSha, commitsSinceWatermark: $n, lastScanId, lastScanAt, patterns,
-    tracked: (.patterns | if . == null then null else [.[] | select(.status == "landed" and (.baselinePerWeek | type) == "number" and (.afterPerWeek | type) == "number")
-      | {id, landedSha, baselinePerWeek, afterPerWeek, delta: (.afterPerWeek - .baselinePerWeek)}] end)}'
+    tracked: (.patterns | if . == null then null else [.[] | select(.status == "landed")
+      | if has("before") then select((.outcome | type) == "string") | {id, landedSha, before, after, outcome, estimate: null}
+        elif (.baselinePerWeek | type) == "number" and (.afterPerWeek | type) == "number" then {id, landedSha, before: null, after: null, outcome: null, estimate: {baselinePerWeek, afterPerWeek}}
+        else empty end] end)}'
 }

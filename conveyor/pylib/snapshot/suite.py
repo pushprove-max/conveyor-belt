@@ -302,8 +302,7 @@ def psnap(f):
     last (the greatest end), with its selfHeals (psheals()) and filed, each card filed ({"<n>": its issue or card}, the text
     values alone; {} with none), else None}, then from the patterns store: watermarkSha, commitsSinceWatermark (the
     commits on main after it, None with no watermark or one main does not hold), lastScanId, lastScanAt and patterns,
-    and tracked (each landed pattern with a number in baselinePerWeek and afterPerWeek, with delta, the second less the
-    first). With no store, those of the empty store; with a store that does not read (PSSTOREOK: one object whose
+    and tracked (the count of each landed pattern, pstracked()). With no store, those of the empty store; with a store that does not read (PSSTOREOK: one object whose
     patterns are objects with an id), each of them None."""
     acts = os.path.join(f.st, "testactions")
     ps = psrecords(acts)
@@ -340,11 +339,22 @@ def psnap(f):
     p = w.get("patterns")
     return {"running": r[0] if r else None, "latest": s, "watermarkSha": h, "commitsSinceWatermark": n,
             "lastScanId": w.get("lastScanId"), "lastScanAt": w.get("lastScanAt"),
-            "patterns": p, "tracked": None if p is None else [
-                {"id": q["id"], "landedSha": q.get("landedSha"), "baselinePerWeek": q["baselinePerWeek"],
-                 "afterPerWeek": q["afterPerWeek"], "delta": q["afterPerWeek"] - q["baselinePerWeek"]}
-                for q in p if q.get("status") == "landed" and all(
-                    isinstance(q.get(k), (int, float)) and not isinstance(q.get(k), bool) for k in ("baselinePerWeek", "afterPerWeek"))]}
+            "patterns": p, "tracked": None if p is None else [t for t in map(pstracked, p) if t is not None]}
+
+
+def pstracked(q):
+    """The tracked entry of the stored pattern q (pssnap()), or None: a landed one a scan counted (it has before, and an
+    outcome that is a string) with estimate None; one with only the old rates a week (both numbers, no before) with
+    before, after and outcome None and estimate {baselinePerWeek, afterPerWeek}."""
+    if q.get("status") != "landed":
+        return None
+    if "before" in q:
+        return {"id": q["id"], "landedSha": q.get("landedSha"), "before": q["before"], "after": q.get("after"),
+                "outcome": q["outcome"], "estimate": None} if isinstance(q.get("outcome"), str) else None
+    if all(isnum(q.get(k)) for k in ("baselinePerWeek", "afterPerWeek")):
+        return {"id": q["id"], "landedSha": q.get("landedSha"), "before": None, "after": None, "outcome": None,
+                "estimate": {"baselinePerWeek": q["baselinePerWeek"], "afterPerWeek": q["afterPerWeek"]}}
+    return None
 
 
 def parts(f, k, c, pool):
