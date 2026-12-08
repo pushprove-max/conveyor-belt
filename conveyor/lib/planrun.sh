@@ -302,16 +302,34 @@ planmockups() {
   done) || return 1
   jq -cs 'sort_by(.t, .name) | map(del(.t))' <<<"$m"
 }
-# The plans, newest first, as one JSON array of their records, each with spent (planspent()), saved (plansaved()) and
-# mockups (planmockups()); [] with none.
+# <id>: the plan's latest review round as the Board's Review plan reads it (parts/plan-review.js roundOf), its
+# round.json whole (lib/planreview.sh); null with no round, or one that is no JSON object.
+planround() {
+  local n
+  n=$(prvlast "$1")
+  [ "$n" -gt 0 ] && jq -ce 'objects' "$PLANS/$1/reviews/$n/round.json" 2> /dev/null || echo null
+}
+# The mean cost of one review seat on this host by its CLI, model and effort, as the Board's Review plan estimates the
+# next round's seats: a JSON array of {cli, model, effort, usd, n (the seats it is the mean of)}, from the ledger's
+# review seat lines (prvspend()) with a price above 0 (a seat whose output reached no model costs 0); [] with none.
+planseatusd() {
+  [ -s "$PLANS/spend.jsonl" ] || { echo '[]'; return 0; }
+  jq -sc '[.[] | objects | select(.review != null and (.usd | type) == "number" and .usd > 0) | {cli, model, effort, usd}]
+    | group_by([.cli, .model, .effort]) | map(.[0] + {usd: (map(.usd) | add / length), n: length})' "$PLANS/spend.jsonl"
+}
+# The plans, newest first, as one JSON array of their records, each with spent (planspent()), saved (plansaved()),
+# mockups (planmockups()), round (planround()), seatsMax (PRVSEATS, the most reviewers a review takes) and seatUsd
+# (planseatusd()), the last three for the Board's Review plan; [] with none. The round goes to jq as a file, not an
+# argument: its findings and reasons have no bound, and an argument does.
 planlist() {
-  local f id out=()
+  local f id u out=()
   [ -d "$PLANS" ] || { echo '[]'; return 0; }
+  u=$(planseatusd) || return 1
   for f in "$PLANS"/*/plan.json; do
     [ -f "$f" ] || continue
     id=${f%/plan.json}; id=${id##*/}
-    out+=("$(jq -c --argjson s "$(planspent "$id")" --argjson v "$(plansaved "$id")" --argjson k "$(planmockups "$id")" \
-      '. + {spent: $s, saved: $v, mockups: $k}' "$f")") || return 1
+    out+=("$(jq -c --argjson s "$(planspent "$id")" --argjson v "$(plansaved "$id")" --argjson k "$(planmockups "$id")" --slurpfile r <(planround "$id") \
+      --argjson x "$PRVSEATS" --argjson u "$u" '. + {spent: $s, saved: $v, mockups: $k, round: $r[0], seatsMax: $x, seatUsd: $u}' "$f")") || return 1
   done
   [ ${#out[@]} -gt 0 ] || { echo '[]'; return 0; }
   printf '%s\n' "${out[@]}" | jq -cs 'sort_by(.created) | reverse'

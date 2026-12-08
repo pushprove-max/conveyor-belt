@@ -16,7 +16,10 @@
 // saved plan whose last turn has no answer (CT_SHELL.planResumable). The bar above the stage has Stop run (POST
 // api/plans/<id>/stop) for each running plan. Each of the three arms the bar first, bound to the plan's planRev
 // (CT_SHELL.planArmedLive): Confirm and run reads the plan list again, and sends it only while that rev holds there.
-// Stage 2, Decisions, is parts/plan-decisions.js's, and stage 3, Mockup lab, parts/plan-mockup.js's. Each stage has the chat console of parts/plan-chat.js below it:
+// Stage 2, Decisions, is parts/plan-decisions.js's, stage 3, Mockup lab, parts/plan-mockup.js's, and stage 4, Review
+// plan, parts/plan-review.js's (each reviewer's seat its own, the Judge's Start plan's): its Review plan arms `plan
+// review` (POST api/plans/<id>/review), and Send dispositions records each with `plan decide` (POST
+// api/plans/<id>/decide). Each stage has the chat console of parts/plan-chat.js below it:
 // its commands and the page's buttons go through one dispatcher (run()), so a command arms the same confirmation as
 // its button. Other text is a planner turn (POST api/plans/<id>/step) sent at once, whose answer is read into the
 // chat as it is written (GET api/plans/<id>/log), with Stop.
@@ -27,7 +30,7 @@
   const LOG_MS = 2000;  // a planner turn's log is read again this often while it has no end
   // repo -> the project's own draft: {stage, source, record, brief, planner, reviewer, judge, armed, note, busy, chat
   // (the chat log), line (the chat text typed and not sent), live (the turn whose answer is read now), dec (stage 2's,
-  // by plan: parts/plan-decisions.js stateOf)}
+  // by plan: parts/plan-decisions.js stateOf), rev (stage 4's, by plan: parts/plan-review.js stateOf)}
   const drafts = new Map();
   const reads = new Map();  // repo -> {list, failed, busy, again, at}: its plan list as last read
   let view = null;  // {el, ctx, repo, d}: the page as drawn last, d the project's Rules part
@@ -197,10 +200,10 @@
   // What the bar says of a launch the server took (start, resume, step: each a run of the planner), and its word.
   const SAID = { start: 'Started', resume: 'Resumed', step: 'Sent a turn to' };
   const WORD = { stop: 'stopped', file: 'filed', step: 'sent' };
-  // Action a ({act: start, resume, step, stop or file; id, the plan's (none for a start); body; chat, true for a chat
-  // turn, whose answer is told in the chat and not the bar}) sent to the server for project repo. A start that the
+  // Action a ({act: start, resume, step, stop, file or review; id, the plan's (none for a start); body; chat, true for a
+  // chat turn, whose answer is told in the chat and not the bar}) sent to the server for project repo. A start that the
   // server takes clears the brief and the record: the next plan starts from a fresh draft. A launch's answer is read
-  // into the chat (follow()).
+  // into the chat (follow()); a review's, the host's line of its round, goes to the bar.
   function send(repo, a) {
     const { ctx } = view, dr = draftOf(repo);
     const path = a.act === 'start' ? 'api/plans' : `api/plans/${encodeURIComponent(a.id)}/${a.act}`;
@@ -226,7 +229,8 @@
   }
   // ---- the one dispatcher of the page's actions: a button and its chat command arm the same confirmation ----
   // Each action on the plan in view: the route Confirm and run sends (act), a planner turn's message, and the bar's
-  // words. The server runs no review or mockup of its own (dashboard_server_plans.py): a turn asks the planner for it.
+  // words. The chat's /review and /mockup are planner turns; stage 4's Review plan runs `plan review` on its own seats
+  // (parts/plan-review.js).
   const ACTS = {
     more: { act: 'step', label: (p, d) => `Ask the planner for 2 more options of ${d.id}`, message: (p, d) => `Give 2 more options for decision ${d.id}: ${d.title}.` },
     review: { act: 'step', label: (p) => `Ask the planner of plan ${p.id} for Review plan`, message: () => 'Review the plan as it is now, with its decisions and its mockup, and save the review.' },
@@ -359,12 +363,53 @@
     say(x.dr, 'you', `Send choices:\n${said}`);
     turn(`The choices made on the Board:\n${said}`);
   }
-  // ---- stage 3, Mockup lab (parts/plan-mockup.js) ----
-  // Update mockup from the open pins: a planner turn with message, armed in the bar on the newest plan's planRev.
-  function pinsTurn(message, n) {
+  // ---- stage 3, Mockup lab (parts/plan-mockup.js), and stage 4, Review plan (parts/plan-review.js) ----
+  // Action act with body, armed in the bar with label on the newest plan's planRev.
+  function armNewest(act, body, label) {
     const r = readOf(view.repo), p = planOf(plansIn(r));
     if (!p) return;
-    arm({ act: 'step', id: p.id, rev: CT().planRevOf(r.list, p.id), words: revWords(r.list, p.id), label: `Ask the planner of plan ${p.id} to update its mockup from ${n} open pin${n === 1 ? '' : 's'}`, body: { message } });
+    arm({ act, id: p.id, rev: CT().planRevOf(r.list, p.id), words: revWords(r.list, p.id), label, body });
+  }
+  // Update mockup from the n open pins: a planner turn.
+  function pinsTurn(message, n) {
+    const p = planOf(plansIn(readOf(view.repo)));
+    if (p) armNewest('step', { message }, `Ask the planner of plan ${p.id} to update its mockup from ${n} open pin${n === 1 ? '' : 's'}`);
+  }
+  // Send dispositions: each of list ({id, how, reason?}, in the order given) recorded on the newest plan with `plan
+  // decide` (POST api/plans/<id>/decide), one after another, up to the first the server refuses; then done(the ids
+  // recorded), and the plan list read again. The bar says what was recorded, and why the rest was not.
+  function sendDispositions(list, done) {
+    const { repo, ctx } = view, dr = draftOf(repo), p = planOf(plansIn(readOf(repo))), ok = [];
+    if (!p || !list.length || dr.busy) return;
+    dr.busy = true; dr.note = null;
+    redraw(repo);
+    const one = (k) => (k >= list.length ? null : ctx.post(`api/plans/${encodeURIComponent(p.id)}/decide`, Object.assign({ repo, finding: list[k].id, how: list[k].how }, list[k].how === 'decline' ? { reason: list[k].reason } : {}))
+      .then((res) => res.text().then((t) => {
+        if (!res.ok) throw new Error(`${list[k].id}: ${String(t || '').trim() || `the server answered ${res.status}`}`);
+        ok.push(list[k].id);
+        return one(k + 1);
+      })));
+    const said = () => (ok.length ? `Recorded ${ok.join(', ')}.` : 'Recorded none.');
+    Promise.resolve(one(0))
+      .then(() => { dr.note = { word: 'recorded', tone: 'ok', text: said() }; },
+        (e) => { dr.note = { word: 'refused', tone: 'bad', text: `${said()} Not recorded: ${(e && e.message) || e}` }; })
+      .finally(() => { done(ok); dr.busy = false; reread(repo); redraw(repo); });
+  }
+  // A finding's link to decision id: stage 2, with that decision in view.
+  function toDecision(id) {
+    const p = planOf(plansIn(readOf(view.repo)));
+    if (!p) return;
+    window.PLAN_DEC.stateOf(draftOf(view.repo), p.id).active = id;
+    pick(2);
+  }
+  // A finding's link to pin: stage 3, on the version (by its digest), width and theme the pin was put on, with it active.
+  function toPin(pin) {
+    const p = planOf(plansIn(readOf(view.repo))), M = window.PLAN_MOCKUP;
+    if (!p) return;
+    const st = M.stateOf(draftOf(view.repo), p.id), v = M.versionsOf(p).list.find((x) => x.digest === pin.digest);
+    if (v) st.version = v.name;
+    Object.assign(st, { viewport: pin.viewport, theme: pin.theme, active: pin.id, draft: null, reply: null });
+    pick(3);
   }
   // Alt+1 to Alt+4, by e.code (the same key on every layout): the option of that place picked on the decision in view,
   // as a click of its card. Only while Plan shows stage 2, and never from a field or with an overlay open.
@@ -379,16 +424,25 @@
     b.click();
   });
   // ---- stage 1, Start plan ----
-  // Seat key of the draft, picked from its Rules role and the models a plan runs: CLI, model (its list, a set model it
-  // lacks "(not listed)", then Other… with its field for a CLI that takes a name typed in) and effort; a seat that cannot
+  // The seat holder[prop] ({seat, cannot: why it cannot start, or ''}), its Rules role's (role, a SEATS seat) at first;
+  // null when the build machine names no models for that role. The draft's own seats are dr[key]; a Review plan
+  // reviewer's is its own (parts/plan-review.js).
+  function seatFor(holder, prop, role = prop) {
+    const r = roleOf(role), pm = planModels();
+    if (!r) return null;
+    if (!holder[prop]) holder[prop] = CT().planSeatMove(r, CT().planSeatOf(r), {}, pm);
+    return { seat: holder[prop], cannot: CT().planRoster(r, holder[prop], pm).cannot || '' };
+  }
+  // Seat at.holder[at.prop] (the draft's dr[key] unless at names another), picked from its Rules role at.role and the
+  // models a plan runs: CLI, model (its list, a set model it lacks "(not listed)", then Other… with its field for a CLI
+  // that takes a name typed in) and effort, with ids plan-<key>-cli, -model, -other and -effort; a seat that cannot
   // start says why.
-  function seatEl(h, ctx, dr, key, name) {
-    const role = roleOf(key), box = h('div', 'plan-seat'), pm = planModels();
+  function seatEl(h, ctx, dr, key, name, at = { holder: dr, prop: key, role: key }) {
+    const role = roleOf(at.role), box = h('div', 'plan-seat'), pm = planModels(), { holder, prop } = at;
     box.append(h('strong', 'plan-seat-name', name));
-    if (!role) { box.append(h('span', 'board-from', 'The build machine names no models yet.')); return box; }
-    if (!dr[key]) dr[key] = CT().planSeatMove(role, CT().planSeatOf(role), {}, pm);
-    const seat = dr[key], ro = CT().planRoster(role, seat, pm), on = seat.cli && ro.clis.includes(seat.cli);
-    const move = (change) => { dr[key] = CT().planSeatMove(role, dr[key], change, pm); dr.armed = null; dr.note = null; paint(); };
+    if (!seatFor(holder, prop, at.role)) { box.append(h('span', 'board-from', 'The build machine names no models yet.')); return box; }
+    const seat = holder[prop], ro = CT().planRoster(role, seat, pm), on = seat.cli && ro.clis.includes(seat.cli);
+    const move = (change) => { holder[prop] = CT().planSeatMove(role, holder[prop], change, pm); dr.armed = null; dr.note = null; paint(); };
     const cli = select(h, `plan-${key}-cli`, `${name} CLI`, [['', 'Pick a CLI']].concat(ro.clis.map((c) => [c, c]),
       seat.cli && !on ? [[seat.cli, `${seat.cli} (not installed)`]] : []), seat.cli);
     cli.addEventListener('change', () => move({ cli: cli.value }));
@@ -401,7 +455,7 @@
       const f = h('input', 'field plan-seat-other');
       f.type = 'text'; f.id = `plan-${key}-other`; f.value = seat.model; f.placeholder = `a ${seat.cli} model`;
       f.setAttribute('aria-label', `${name} model, not listed`);
-      f.addEventListener('input', () => { dr[key] = Object.assign({}, dr[key], { model: f.value }); edited(); });
+      f.addEventListener('input', () => { holder[prop] = Object.assign({}, holder[prop], { model: f.value }); edited(); });
       f.addEventListener('change', () => move({}));
       box.append(f);
     }
@@ -477,6 +531,10 @@
         go: (id) => { window.PLAN_DEC.stateOf(dr, plan.id).active = id; paint(); } })];
     } else if (s.n === 3) {
       body = [window.PLAN_MOCKUP.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy, paint: () => redraw(view.repo), iterate: pinsTurn })];
+    } else if (s.n === 4) {
+      body = [window.PLAN_REVIEW.el(h, ctx, { plan, dr, busy: dr.busy, seat: seatFor,
+        seatEl: (hh, c, key, name, holder, prop, role) => seatEl(hh, c, dr, key, name, { holder, prop, role }),
+        paint: () => redraw(view.repo), review: (b, label) => armNewest('review', b, label), send: sendDispositions, decision: toDecision, pin: toPin })];
     } else {
       const card = h('section', 'plan-stage');
       card.dataset.stage = String(s.n);

@@ -731,6 +731,32 @@ the two. **Curtain slider** shows the version before on the left of the slider a
 versions, and makes the list again each time you pick a different pair. If it cannot read a version, it tries again
 after the Board reads the plan again.
 
+**Review plan** is the fourth stage. Pick 1 to 6 reviewers, and a lens for each one. **+ Add reviewer** stops at 6,
+and **Remove** stops at 1. Each reviewer has its own CLI, model and effort. A new reviewer starts on the model of the
+Reviewer role in **Rules**. The **Judge** uses the Judge seat of **Start plan**, and you can change it here. The Judge
+is not one of the reviewers, and you can turn it off. The stage shows the estimate for the reviewers and the estimate
+for the Judge apart. Each seat costs about what a review seat on its CLI, model and effort cost on this host until
+now. A seat on a model that this host has not used for a review yet has no estimate. **Review plan** asks you to
+confirm in the bar, then runs `plan review` on these seats. The bar shows the number of the review round that
+started. A change to the seats clears the confirmation, so press **Review plan** again.
+
+The stage then shows the last review of the plan. Each seat shows **completed**, **failed**, **rate-limited** (a
+failure from a rate limit), **skipped** or **running**. The count of reviewers that returned is shown, and the
+consensus of each finding counts only those reviewers. Each finding shows its quotes: the file and line, or the
+decision or mockup, with the quoted words and if they match. Each open finding has **Accept into plan**, **Decline
+with reason** and **Defer**. **Decline with reason** opens a form below the finding. **Record decline** keeps the
+decline only when you type a reason. **Accept into plan** marks the review stale: change the plan, then review it
+again. The review is also stale when the plan changed after it, for example after a planner turn. A finding you
+marked shows **not sent** until you send it, and **Reopen** opens it again. A finding that names a decision (for
+example `D-01`) has a button that opens that decision in **Decisions**. A finding that names a pin (for example
+`pin #2`) has a button that opens that pin in the **Mockup lab**, on the version, width and theme of the pin. A pin on
+a mockup version that was saved again since has no button. **Send dispositions** records each finding you marked with
+`plan decide`, the declines and defers first and the accepts last. The filing gate then reads each decline and its
+reason. If Conveyor refuses one, the bar tells you which findings it recorded and why it stopped. A stale review
+takes no more dispositions. When a new review round starts, the marks you did not send are cleared. If the Board
+cannot read the review, the stage tells you why. If it cannot read some findings, the stage tells you how many it did
+not show.
+
 Each stage has the plan chat below it. Type a question and press Enter: it goes to the planner of the newest plan at
 once. The answer comes into the chat while the planner writes it, with **Stop**. **Stop** asks you to confirm in the
 bar, as **Stop run** does, a stop of the plan that writes the answer. The chat takes these commands. Type `/help` to

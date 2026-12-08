@@ -215,3 +215,34 @@ t_planlistmockups() {
   [ "$s2" != "$s1" ] && [ "$m" = "[{\"name\":\"a-copy\",\"sha256\":\"$s1\"},{\"name\":\"stage1\",\"sha256\":\"$s2\"}]" ] \
     || fail "plan list kept the changed mockup's old sha256 ($s1, now $s2), or not at the end: $m"
 }
+# Bug it catches: plan list gave no review round, so the Board's Review plan (parts/plan-review.js roundOf) showed no
+# seat status or finding of a review that ended; or it gave an older round than the latest; or it gave no seatsMax (or
+# one that is not PRVSEATS), so the Board could arm more reviewers than `plan review` takes.
+t_planlistround() {
+  local r x
+  pr_setup
+  x=$(sed -n 's/^PRVSEATS=\([0-9][0-9]*\).*/\1/p' "$SRC/lib/planreview.sh")
+  r=$(loop plan list | jq -c '.[0] | [.round, .seatsMax]')
+  [ -n "$x" ] && [ "$r" = "[null,$x]" ] || fail "a plan with no review listed a round, or no seatsMax of $x: $r"
+  pr_review '{"findings": []}'
+  pr_review '{"findings": [{"severity": "P0", "title": "No undo"}]}'
+  r=$(loop plan list | jq -c '.[0].round | [.round, .state, [.seats[] | .lens, .status], [.findings[] | .severity, .title]]')
+  [ "$r" = '[2,"done",["arch","ok"],["P0","No undo"]]' ] || fail "plan list did not give the latest round, its seats and findings: $r"
+}
+# Bug it catches: plan list put the round into one jq argument, so a round over Linux's 128 KiB argument limit (long
+# decline reasons) broke the list of every plan; or it gave no seatUsd, or one not the mean of the ledger's priced
+# review seat lines of that CLI, model and effort, so the Board's estimates could not follow the seats picked.
+t_planlistbig() {
+  local r u f
+  pr_setup
+  pr_review '{"findings": [{"severity": "P0", "title": "No undo"}]}'
+  pr_review '{"findings": [{"severity": "P1", "title": "No redo"}]}'
+  u=$(jq -sc '[.[] | select(.review != null and .usd > 0) | .usd] | [length, add / length]' "$ST/plans/spend.jsonl")
+  r=$(loop plan list | jq -c '.[0].seatUsd | map([.cli, .model, .effort, .n, .usd])')
+  [ "$r" = "$(jq -c '[["codex", "gpt-6.1-sol", "low", .[0], .[1]]]' <<<"$u")" ] && jq -e '.[0] == 2' <<<"$u" > /dev/null || fail "plan list gave no seatUsd of the 2 priced seats ($u): $r"
+  f=$ST/plans/$PRID/reviews/2/round.json
+  printf '%*s' 200000 '' | tr ' ' x > "$T/$CASE/why" && jq -c --rawfile w "$T/$CASE/why" '.findings[0].disposition = {state: "decline", reason: $w}' "$f" > "$f.new" \
+    && mv "$f.new" "$f" || fail "the round's long reason could not be written"
+  r=$(loop plan list | jq -c '.[0].round.findings[0].disposition.reason | length') || true
+  [ "$r" = 200000 ] || fail "plan list broke on a round over 128 KiB: $r"
+}

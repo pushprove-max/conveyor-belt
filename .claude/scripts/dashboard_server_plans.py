@@ -3,7 +3,7 @@
 # planner's routes, `conveyor.sh plan` (commands/plan.sh) of one record of conveyor/host.json, run on the Conveyor host
 # over ssh, or here on one machine. Handler (dashboard_server_handler.py) takes them from Plans. Every route needs a
 # login (401 with none). A POST is taken from the Board's own page only (own_page(), 403), and only from an admin (403
-# for a member): each starts a model's run, stops one or files cards. A GET (the list, a run's log by its cursor, a
+# for a member): each starts a model's run or a review, stops one, records a finding's disposition or files cards. A GET (the list, a run's log by its cursor, a
 # mockup) is any logged-in user's, and needs no own_page(): a browser sends it with no JSON type.
 #   GET  /api/plans?repo=<repo>                          the plans, newest first (`plan list`)
 #   GET  /api/plans/<id>/log?repo=<repo>&cursor=<n>      the plan's events after its first n lines (events.jsonl)
@@ -12,6 +12,9 @@
 #   POST /api/plans/<id>/resume {repo}                   `plan resume`
 #   POST /api/plans/<id>/stop {repo}                     `plan stop`
 #   POST /api/plans/<id>/file {repo}                     `plan file`
+#   POST /api/plans/<id>/review {repo, seats[, judge]}   `plan review`, each seat {cli, model, effort, lens} a --seat,
+#                                                        the judge {cli, model, effort} the --judge (plan_review_script())
+#   POST /api/plans/<id>/decide {repo, finding, how[, reason]}   `plan decide`, the reason on stdin
 #   GET  /plan/mockup?repo=<repo>&id=<id>&name=<name>&sha256=<sha256>
 #                                                        the plan's mockup <name> (`plan artifact <id> mockup`) while
 #                                                        its sha256 is <sha256>, for the page's iframe: rewritten by
@@ -32,8 +35,11 @@ PLAN_ID = re.compile(r'[0-9a-f]{12}')  # a plan's id, as planok() (lib/planrun.s
 PLAN_CURSOR = re.compile(r'0|[1-9][0-9]{0,8}')  # the count of events.jsonl lines the page has read
 PLAN_USD = re.compile(r'[0-9]{1,6}(\.[0-9]{1,6})?')  # a plan's cap in dollars, as planstart() takes --usd
 PLAN_LOG = re.compile(r'/api/plans/([^/]*)/log')
-PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|resume|stop|file)')
-PLAN_LAUNCH_LIMIT = 20  # seconds a start, step or resume may take on the host: under the handler's timeout of 30
+PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|resume|stop|file|review|decide)')
+PLAN_LAUNCH_LIMIT = 20  # seconds a start, step, resume or review may take on the host: under the handler's timeout of 30
+PLAN_REVIEW_WAIT = 75  # the most checks, 0.2 s apart, a review's launch makes for its round: 15 s, under PLAN_LAUNCH_LIMIT
+PLAN_LENS = re.compile(r'[a-z][a-z0-9-]{0,31}')  # a reviewer's lens, as prvseats() (lib/planreview.sh) takes it
+PLAN_FINDING = re.compile(r'F[1-9][0-9]{0,5}')  # a finding's id, as prvreview() names it
 PLAN_READ_LIMIT = 20  # seconds a list or a log read may take
 PLAN_STOP_LIMIT = 60  # a stop ends the run's CLI and drops its worktree
 PLAN_FILE_LIMIT = 300  # a filing makes each issue of the plan on GitHub
@@ -45,23 +51,41 @@ PLAN_MOCKUP_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:
 PLAN_MESSAGE_MAX = 20000  # the most characters of one message to the planner
 PLAN_BODY = 4 * PLAN_MESSAGE_MAX  # a message's characters may be up to 3 bytes each, with the rest of the body
 PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd'}), 'step': ({'repo', 'message'}, set()),
-             'resume': ({'repo'}, set()), 'stop': ({'repo'}, set()), 'file': ({'repo'}, set())}
+             'resume': ({'repo'}, set()), 'stop': ({'repo'}, set()), 'file': ({'repo'}, set()),
+             'review': ({'repo', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how'}, {'reason'})}
 PLAN_LIMITS = {'start': PLAN_LAUNCH_LIMIT, 'step': PLAN_LAUNCH_LIMIT, 'resume': PLAN_LAUNCH_LIMIT,
-               'stop': PLAN_STOP_LIMIT, 'file': PLAN_FILE_LIMIT}
+               'stop': PLAN_STOP_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT, 'decide': PLAN_READ_LIMIT}
 
 
 def plan_message_ok(x):
     return isinstance(x, str) and 1 <= len(x) <= PLAN_MESSAGE_MAX and not x.isspace() and '\x00' not in x
 
 
+def plan_seat_ok(s, keys):
+    """Whether s is a seat of exactly keys ({cli, model, effort}, and lens for a reviewer), each of its shape."""
+    g = globals()  # SEAT_CLIS, MODEL and EFFORTS: the base part's, run in this namespace
+    return (isinstance(s, dict) and set(s) == keys and all(isinstance(v, str) for v in s.values()) and s['cli'] in g['SEAT_CLIS']
+            and g['MODEL'].fullmatch(s['model']) is not None and s['effort'] in g['EFFORTS']
+            and ('lens' not in keys or PLAN_LENS.fullmatch(s['lens']) is not None))
+
+
 def plan_body_ok(act, body):
-    """Whether body is the JSON object act takes (PLAN_KEYS): each key it needs, no other, each value of its shape."""
+    """Whether body is the JSON object act takes (PLAN_KEYS): each key it needs, no other, each value of its shape. A
+    review's count of seats is the host's to check (prvseats()): the cap is its PRVSEATS."""
     need, may = PLAN_KEYS[act]
     g = globals()  # REPO, SEAT_CLIS, MODEL and EFFORTS: the base part's, run in this namespace
     if not (need <= set(body) <= need | may) or not isinstance(body['repo'], str) or not g['REPO'].fullmatch(body['repo']):
         return False
     if 'message' in need and not plan_message_ok(body['message']):
         return False
+    if act == 'review':
+        seats, judge = body['seats'], body.get('judge')
+        return (isinstance(seats, list) and len(seats) >= 1 and all(plan_seat_ok(s, {'cli', 'model', 'effort', 'lens'}) for s in seats)
+                and (judge is None or plan_seat_ok(judge, {'cli', 'model', 'effort'})))
+    if act == 'decide':
+        f, how, why = body['finding'], body['how'], body.get('reason')
+        return (isinstance(f, str) and PLAN_FINDING.fullmatch(f) is not None and how in ('accept', 'defer', 'decline')
+                and (why is None if how != 'decline' else plan_message_ok(why)))
     if act != 'start':
         return True
     usd, cli, model, effort = body.get('usd', 1), body['cli'], body['model'], body['effort']
@@ -76,6 +100,10 @@ def plan_script(act, conv, plan, body):
     q = shlex.quote
     if act in ('stop', 'file'):
         return f'{conv} plan {act} {q(plan)}'
+    if act == 'decide':
+        return f'{conv} plan decide {q(plan)} {q(body["finding"])} {q(body["how"])}{" -" if "reason" in body else ""}'
+    if act == 'review':
+        return plan_review_script(conv, plan, body)
     if act == 'start':
         usd = f' --usd {q(str(body["usd"]))}' if 'usd' in body else ''
         head = f'id=$({conv} plan start --cli {q(body["cli"])} --model {q(body["model"])} --effort {q(body["effort"])}{usd} -) || exit'
@@ -83,6 +111,26 @@ def plan_script(act, conv, plan, body):
         head = f'{conv} plan {act} {q(plan)}{" -" if act == "step" else ""} || exit; id={q(plan)}'
     return (head + f'; [[ $id =~ ^[0-9a-f]{{12}}$ ]] || {{ echo "the host gave no plan id" >&2; exit 1; }}; '
             f'd=$({conv} state-dir) && printf "%s\\n" "$id" && jq -r .run "$d/plans/$id/plan.json"')
+
+
+def plan_review_script(conv, plan, body):
+    """The host's command for a checked review: `plan review` started in the background, as its round runs to its end
+    (prvreview(), minutes), with HUP ignored so it outlives the ssh session. The command waits, at most
+    PLAN_REVIEW_WAIT checks, for the round.json that names the review's pid (prvfreeze() writes it, as the round
+    starts) and prints that round's number; a review that ends before it has one was refused: its errors are given and
+    its exit kept."""
+    q = shlex.quote
+    seats = ' '.join(f'--seat {q(",".join((s["cli"], s["model"], s["effort"], s["lens"])))}' for s in body['seats'])
+    j = body.get('judge')
+    judge = f' --judge {q(",".join((j["cli"], j["model"], j["effort"])))}' if j else ''
+    return (f'trap "" HUP; d=$({conv} state-dir) && [ -n "$d" ] || {{ echo "the state folder could not be named" >&2; exit 1; }}; '
+            f'p="$d/plans/"{q(plan)}; e=$(mktemp) || exit 1; '
+            f'{conv} plan review {q(plan)} {seats}{judge} > /dev/null 2> "$e" < /dev/null & k=$!; '
+            f'for _ in $(seq {PLAN_REVIEW_WAIT}); do kill -0 "$k" 2> /dev/null; a=$?; '
+            'n=$(jq -r --argjson k "$k" \'select(.pid == $k) | .round\' "$p"/reviews/*/round.json 2> /dev/null | head -n 1); '
+            f'[ -z "$n" ] || {{ rm -f "$e"; echo "conveyor: plan "{q(plan)}": review round $n started"; exit 0; }}; '
+            '[ "$a" = 0 ] || { wait "$k"; r=$?; cat "$e" >&2; rm -f "$e"; exit $((r ? r : 1)); }; sleep 0.2; done; '
+            f'rm -f "$e"; echo "conveyor: plan "{q(plan)}": the review has no round after {PLAN_REVIEW_WAIT // 5} s; it may start yet" >&2; exit 1')
 
 
 def plan_log_script(conv, plan, cursor):
@@ -508,7 +556,8 @@ class Plans:
         self.wfile.write(body)
 
     def plans_post(self, path):
-        """POST /api/plans (a start) and /api/plans/<id>/<step|resume|stop|file>: an admin's, from the Board's page."""
+        """POST /api/plans (a start) and /api/plans/<id>/<step|resume|stop|file|review|decide>: an admin's, from the
+        Board's page."""
         if not self.own_page():
             return self.send_error(403)
         user = self.authed()
@@ -534,17 +583,19 @@ class Plans:
         return self.plan_act(act, plan, body, user)
 
     def plan_act(self, act, plan, body, user):
-        """The checked act run on the host: a launch's 202 {plan, run, runId}; a stop's or a filing's 200 with the
-        host's answer."""
+        """The checked act run on the host: a launch's 202 {plan, run, runId}; a review's 202 with the host's line of its
+        round; a stop's, a decision's or a filing's 200 with the host's answer."""
         rec = self.plan_record(body['repo'])
         if rec is None:
             return None
         print(f'dashboard: plan {act} {plan or "new"} by {user} from {self.client_address[0]}', file=sys.stderr, flush=True)
-        run = self.plan_host(rec[0], rec[1], plan_script(act, rec[2], plan, body), PLAN_LIMITS[act], body.get('message'))
+        run = self.plan_host(rec[0], rec[1], plan_script(act, rec[2], plan, body), PLAN_LIMITS[act], body.get('message', body.get('reason')))
         if run is None:
             return None
-        if act in ('stop', 'file'):
+        if act in ('stop', 'file', 'decide'):
             return self.reply(200, run.stdout.strip() or 'done')
+        if act == 'review':
+            return self.reply(202, run.stdout.strip() or 'started')
         got = run.stdout.split()
         if len(got) != 2 or not PLAN_ID.fullmatch(got[0]) or not got[1].isdigit():
             return self.reply(502, 'the host gave no plan id and run')

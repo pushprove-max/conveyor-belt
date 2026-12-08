@@ -18,7 +18,8 @@ ID = '0123456789ab'
 PW2 = 'ana horse battery'
 # stub: the host's conveyor.sh for `plan` and `state-dir`: it records each call, keeps a start's or step's message (its
 # stdin), and starts a run as plango() (lib/planrun.sh) does, a child that outlives the command and holds none of its
-# descriptors; plan-hang makes a launch hang, as a host that never answers.
+# descriptors; plan-hang makes a launch hang, as a host that never answers. A review writes its round.json with its own
+# pid, as prvfreeze() does, then lives on as its round runs; review-refuse makes it refuse, as prvfreeze() does.
 PLAN_STUB = r'''#!/usr/bin/env bash
 printf '%s %s\n' "CONVEYOR_MAIN=$CONVEYOR_MAIN" "$*" >> "F/conveyor-calls"
 [ "$1" != state-dir ] || { echo "F/state"; exit 0; }
@@ -32,6 +33,11 @@ case $2 in
     ( exec sleep 30 ) > /dev/null 2>&1 < /dev/null &
     echo $! >> "F/runner-pid"
     [ "$2" != start ] || echo "$id" ;;
+  review)
+    [ ! -e "F/review-refuse" ] || { echo "conveyor: plan $3 has a live run: review it when the run ends; nothing started" >&2; exit 2; }
+    r="F/state/plans/$3/reviews/1"; mkdir -p "$r"; echo "{\"round\":1,\"state\":\"running\",\"pid\":$$}" > "$r/round.json"
+    echo $$ >> "F/runner-pid"; exec sleep 30 ;;
+  decide) [ "$6" != - ] || cat > "F/plan-stdin"; echo "conveyor: plan $3: finding $4 of review round 1: $5" ;;
   stop) echo "conveyor: plan $3: run 1 stopped" ;;
   file) echo "conveyor: plan $3 is filed" ;;
   list) echo '[{"id":"0123456789ab","run":1}]' ;;
@@ -41,6 +47,10 @@ START = {'repo': 'sample', 'cli': 'claude', 'model': 'claude-opus-5-5', 'effort'
 POSTS = (('/api/plans', START), (f'/api/plans/{ID}/step', {'repo': 'sample', 'message': 'And the logout.'}),
          (f'/api/plans/{ID}/resume', {'repo': 'sample'}), (f'/api/plans/{ID}/stop', {'repo': 'sample'}),
          (f'/api/plans/{ID}/file', {'repo': 'sample'}))
+SEAT = {'cli': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high'}
+REVIEW = {'repo': 'sample', 'seats': [dict(SEAT, lens='security'), dict(SEAT, model='claude-sonnet-5-5', lens='ux')], 'judge': dict(SEAT, effort='max')}
+DECLINE = {'repo': 'sample', 'finding': 'F2', 'how': 'decline', 'reason': 'Out of scope: the logout is its own issue.'}
+POSTS += ((f'/api/plans/{ID}/review', REVIEW), (f'/api/plans/{ID}/decide', DECLINE))
 LOG = f'/api/plans/{ID}/log?repo=sample&cursor=0'
 EVENTS = os.path.join(F, 'state', 'plans', ID, 'events.jsonl')
 MOCKUP = os.path.join(F, 'state', 'plans', ID, 'artifacts', 'mockup', 'page.html')
@@ -181,6 +191,42 @@ class PlanRoutes(unittest.TestCase):
         r = dh.post('/api/plans', START, self.adm)
         self.assertEqual(r.status, 504, f'hang_504: POST /api/plans on a host that hangs answered {r!r}')
         self.assert_under_handler_timeout(asked, 'hang_limit')
+
+    def test_a_review_runs_plan_review_and_answers_once_its_round_starts(self):
+        # Bug it catches: Review plan sent as a planner turn (no reviewer or Judge runs, no round.json), each reviewer
+        # put on one seat, the Judge left out, or a review whose round runs for minutes held until it ends (past the
+        # handler's timeout) or ended with the request.
+        asked = self.launch_limits()
+        r = dh.post(f'/api/plans/{ID}/review', REVIEW, self.adm)
+        self.assertEqual((r.status, r.text), (202, f'conveyor: plan {ID}: review round 1 started'), f'review_202: POST review {REVIEW} answered {r!r}')
+        os.kill(int(dh.lines(os.path.join(F, 'runner-pid'))[-1]), 0)  # ProcessLookupError: the review ended with the request
+        self.assertIn(f'plan review {ID} --seat claude,claude-opus-5-5,high,security --seat claude,claude-sonnet-5-5,high,ux '
+                      '--judge claude,claude-opus-5-5,max', calls(), 'review_command')
+        self.assert_under_handler_timeout(asked, 'review_limit')
+
+    def test_a_review_the_host_refuses_answers_its_reason(self):
+        # Bug it catches: a review that prvfreeze() refused (a live run, a spent cap) told as started, or with no reason.
+        dh.write(os.path.join(F, 'review-refuse'), '')
+        r = dh.post(f'/api/plans/{ID}/review', REVIEW, self.adm)
+        self.assertEqual((r.status, r.text), (409, f'conveyor: plan {ID} has a live run: review it when the run ends; nothing started'),
+                         f'review_refused: POST review on a host that refuses it answered {r!r}')
+
+    def test_a_decision_runs_plan_decide_with_its_reason_on_stdin(self):
+        # Bug it catches: a decline kept only on the Board (the filing gate still sees the P0 open), its reason lost on
+        # its way to `plan decide`, or a body of another shape (a decline with no reason, a seat with a comma) run.
+        r = dh.post(f'/api/plans/{ID}/decide', DECLINE, self.adm)
+        self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: finding F2 of review round 1: decline'), f'decide_200: POST decide {DECLINE} answered {r!r}')
+        self.assertIn(f'plan decide {ID} F2 decline -', calls(), 'decide_command')
+        self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), DECLINE['reason'], 'decide_reason_on_stdin')
+        dh.write(os.path.join(F, 'conveyor-calls'), '')
+        bad = ({'repo': 'sample', 'finding': 'F2', 'how': 'decline'}, dict(DECLINE, how='accept'), dict(DECLINE, finding='F0'),
+               dict(DECLINE, how='reopen'), dict(REVIEW, seats=[]), dict(REVIEW, seats=[dict(SEAT, lens='a,b')]),
+               dict(REVIEW, seats=[SEAT]), dict(REVIEW, judge=dict(SEAT, lens='ux')))
+        for body in bad:
+            path = f'/api/plans/{ID}/{"review" if "seats" in body else "decide"}'
+            r = dh.post(path, body, self.adm)
+            self.assertEqual(r.status, 400, f'bad_body_refused: POST {path} {body} answered {r!r}')
+        self.assert_nothing_ran('bad_body_runs_nothing')
 
     def test_an_admin_made_a_member_mid_request_runs_nothing(self):
         # Bug it catches: is_admin() read only before the body, so a user on a trusted device (whose cookie a role change

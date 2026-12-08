@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: Apache-2.0
+// Plan's stage 4, Review plan (parts/plan-review.js, drawn by parts/plan-page.js): 1 to 6 reviewers each with its own
+// seat and lens and the Judge apart, each with its own estimate; Review plan runs `plan review`; the latest round's seat
+// status and its findings' quotes and consensus over the reviewers that returned; Decline only with a reason; Send
+// dispositions runs `plan decide`; an accept marks the review stale; a new round drops the last one's draft; and a
+// finding's links to its Decision (stage 2) and Mockup pin (stage 3). Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs (index.html's page).
+import assert from 'node:assert/strict';
+import { deliver, settle, full, cases } from './dashboard-view.helpers.mjs';
+import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+const SHA = 'a'.repeat(64);
+const seat = (n, role, lens, status, reason = null) => ({ seat: n, role, cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', lens, status, reason });
+// The latest round as `plan list` gives it (lib/planreview.sh round.json): 3 reviewers, one returned, one stopped by a
+// rate limit and one skipped, and the Judge, all of the plan's planRev now; F1 names decision D-02 (not the first, which
+// stage 2 shows anyway) and pin #1, and F2 nothing to link, with a quote of an artifact and one of a file.
+const ROUND = { round: 1, state: 'done', key: { commitSha: 'b'.repeat(40), planRev: 3, artifactManifestSha: SHA }, stale: false, staleWhy: null, reason: null,
+  seats: [seat(1, 'reviewer', 'architecture', 'ok'), seat(2, 'reviewer', 'security', 'failed', 'exit 1: 429 Too Many Requests'), seat(3, 'reviewer', 'ux', 'skipped', 'no lens'),
+    seat(4, 'judge', null, 'ok')],
+  findings: [{ id: 'F1', seat: 1, severity: 'P0', title: 'Decline keeps no reason', detail: 'D-02 picks tabs, and pin #1 asks for undo.', quotes: [], quoteMatch: 'none',
+    verdict: 'valid', judgeWhy: null, consensus: { raised: 1, of: 3 }, disposition: null },
+  { id: 'F2', seat: 1, severity: 'P1', title: 'The rail has no count', quotes: [{ artifact: 'mockup/v1', anchor: 'Stage 1 of 5', match: 'match' },
+    { file: 'docs/board.md', line: 12, text: 'the rail', match: 'mismatch' }], quoteMatch: 'failed', verdict: 'valid', judgeWhy: null, consensus: { raised: 1, of: 3 }, disposition: null }] };
+// A plan record as `conveyor.sh plan list` gives it, with stages 1 to 3 saved (stage 4 open), a decision, a mockup,
+// the engine's cap of 6 reviewers (PRVSEATS), the host's review seat costs (planseatusd(): $0.30 a Codex seat at
+// medium, $1.20 a Claude Opus one at high, the Reviewer and Judge roles' first seats), and ROUND.
+const PLAN = { id: '0123456789ab', planRev: 3, cli: 'claude', model: 'claude-opus-5-5', effort: 'high', planusd: 5, state: 'done', run: 2,
+  created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.6, saved: { decision: true, mockup: true, review: false, filed: false },
+  decisions: [{ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] }, { id: 'D-02', title: 'Layout', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] }],
+  mockups: [{ name: 'v1', sha256: SHA }], seatsMax: 6, round: ROUND,
+  seatUsd: [{ cli: 'codex', model: 'gpt-6.1-sol', effort: 'medium', usd: 0.3, n: 2 }, { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', usd: 1.2, n: 1 }] };
+// The page on Plan's stage 4, with the models a plan runs (the Reviewer and Judge seats' own). A POST to api/plans… is
+// kept in w.planPosts and answered as the server does: a review's 202 with the host's line, a decision's 200 (a 409
+// for the finding named in w.refuse), else a launch's 202; a GET of plan/mockup gets a page with a Save button; the
+// pin layer is 1000 by 500 at (0, 0), as jsdom lays nothing out.
+async function page() {
+  const d = full();
+  d.panels.rules.data.planModels = { claude: ['claude-opus-5-5'], codex: ['gpt-6.1-sol'] };
+  const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([PLAN]) });
+  w.planPosts = [];
+  const answer = (ok, status, t) => Promise.resolve({ ok, status, text: () => Promise.resolve(t) });
+  w.fetch = (url, opt) => {
+    if (!opt && /^plan\/mockup\?/.test(url)) return answer(true, 200, '<main><button>Save</button></main>');
+    if (!opt || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
+    const body = JSON.parse(opt.body);
+    w.planPosts.push({ url, body });
+    if (/\/review$/.test(url)) return answer(true, 202, `conveyor: plan ${PLAN.id}: review round 2 started`);
+    if (/\/decide$/.test(url)) return body.finding === w.refuse ? answer(false, 409, `review round 1 of plan ${PLAN.id} is stale`) : answer(true, 200, `finding ${body.finding}: ${body.how}`);
+    return answer(true, 202, `{"plan":"${PLAN.id}","run":3,"runId":"${PLAN.id}.3"}`);
+  };
+  const box = w.HTMLElement.prototype.getBoundingClientRect;
+  w.HTMLElement.prototype.getBoundingClientRect = function () {
+    return this.id === 'plan-mock-layer' ? { left: 0, top: 0, width: 1000, height: 500, right: 1000, bottom: 500 } : box.call(this);
+  };
+  deliver(w, d);
+  await settle(); await settle();
+  $(w, '#plan-stage-4').click();
+  await settle();
+  return w;
+}
+const lenses = (w) => Array.from(w.document.querySelectorAll('[id^="plan-rv-lens-"]'), (s) => s.value);
+const findingText = (w, id) => $(w, `.plan-rv-finding[data-finding="${id}"]`).textContent;
+const typeIn = (w, sel, v) => { const f = $(w, sel); f.value = v; f.dispatchEvent(new w.Event('input', { bubbles: true })); };
+const pickIn = (w, sel, v) => { const s = $(w, sel); s.value = v; s.dispatchEvent(new w.Event('change')); };
+// Review plan armed and confirmed: Confirm and run reads the plan list (w.plansReply) again, then sends the review.
+async function review(w) {
+  $(w, '#plan-rv-run').click();
+  await settle();
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+}
+
+// Bug it catches: a 7th reviewer seat armed (`plan review` refuses more than 6, so the run is lost), or the last one
+// removed (a round needs 1); or a seat changed after Review plan was armed while the bar keeps the old seats to send.
+test('the reviewers are 1 to 6, each with its own lens', async () => {
+  const w = await page();
+  assert.deepEqual(lenses(w), ['architecture']);
+  assert.ok($(w, '#plan-rv-del-1').disabled, 'the one reviewer cannot be removed');
+  $(w, '#plan-rv-run').click();
+  await settle();
+  assert.ok($(w, '#plan-confirm'), 'Review plan is armed in the bar');
+  $(w, '#plan-rv-add').click();
+  assert.ok(!w.document.getElementById('plan-confirm'), 'a seat added drops the armed review');
+  for (let n = 3; n <= 6; n += 1) $(w, '#plan-rv-add').click();
+  assert.equal(lenses(w).length, 6);
+  assert.ok($(w, '#plan-rv-add').disabled, '+ Add reviewer stops at 6');
+  assert.match($(w, '#plan-rv-add').textContent, /\(6\/6\)/);
+  $(w, '#plan-rv-add').click();
+  assert.equal(lenses(w).length, 6, 'a click on the stopped button adds none');
+  pickIn(w, '#plan-rv-lens-2', 'scope');
+  assert.equal(lenses(w)[1], 'scope');
+  for (let n = 6; n > 1; n -= 1) $(w, `#plan-rv-del-${n}`).click();
+  assert.deepEqual(lenses(w), ['architecture']);
+  assert.ok($(w, '#plan-rv-del-1').disabled);
+});
+
+// Bug it catches: Review plan sent as a planner turn (no reviewer or Judge runs, no round is saved); every reviewer put
+// on one seat; the estimates kept when a seat's model changes, or the Judge's folded into the reviewers' (or left out);
+// or a review with no --judge, or with the Judge as one more reviewer.
+test('each reviewer and the Judge have their own seat and estimate, and Review plan runs plan review', async () => {
+  const w = await page();
+  $(w, '#plan-rv-add').click(); $(w, '#plan-rv-add').click();
+  assert.equal($(w, '#plan-rv-est-reviewers').textContent, 'Reviewers ~$0.90', '3 Codex reviewers at $0.30 a seat');
+  assert.equal($(w, '#plan-rv-est-judge').textContent, 'Judge ~$1.20', 'the Claude Judge at its own model\'s cost');
+  pickIn(w, '#plan-rv2-cli', 'claude');
+  assert.equal($(w, '#plan-rv2-model').value, 'claude-opus-5-5', 'reviewer 2 on its own seat');
+  assert.equal($(w, '#plan-rv1-cli').value, 'codex', 'reviewer 1 keeps its seat');
+  assert.equal($(w, '#plan-rv-est-reviewers').textContent, 'Reviewers ~$1.80', 'reviewer 2 at the Claude seat\'s cost');
+  pickIn(w, '#plan-rvjudge-cli', 'codex');
+  assert.equal($(w, '#plan-rv-est-judge').textContent, 'Judge ~$0.30', 'the Judge at its new model\'s cost');
+  await review(w);
+  const effort = (k) => $(w, `#plan-${k}-effort`).value, post = w.planPosts.at(-1);
+  assert.equal(post.url, `api/plans/${PLAN.id}/review`);
+  assert.deepEqual(post.body, { repo: post.body.repo, seats: [{ cli: 'codex', model: 'gpt-6.1-sol', effort: effort('rv1'), lens: 'architecture' },
+    { cli: 'claude', model: 'claude-opus-5-5', effort: effort('rv2'), lens: 'security' }, { cli: 'codex', model: 'gpt-6.1-sol', effort: effort('rv3'), lens: 'ux' }],
+  judge: { cli: 'codex', model: 'gpt-6.1-sol', effort: effort('rvjudge') } });
+  assert.match($(w, '#plan-bar').textContent, /review round 2 started/);
+  $(w, '#plan-rv-judge').click();
+  await settle();
+  assert.equal($(w, '#plan-rv-est-judge').textContent, 'Judge ~$0.00', 'no Judge, no Judge cost');
+  assert.equal($(w, '#plan-rv-est-reviewers').textContent, 'Reviewers ~$1.80', 'the reviewers\' estimate does not change with the Judge');
+});
+
+// Bug it catches: a seat stopped by a rate limit shown as a plain failure; a finding's consensus over every seat
+// (failed and skipped ones too), which makes a finding of the one reviewer that returned look weak; or a quote status
+// shown with no quote, so the owner cannot check the evidence.
+test('each seat shows its status, consensus counts the reviewers that returned, and a finding shows its quotes', async () => {
+  const w = await page();
+  const words = Array.from(w.document.querySelectorAll('.plan-rv-round [data-seat] .chip'), (c) => c.textContent);
+  assert.deepEqual(words, ['completed', 'rate-limited', 'skipped', 'completed']);
+  assert.equal($(w, '#plan-rv-returned').textContent, '1 of 3 reviewers returned');
+  assert.match(findingText(w, 'F1'), /1 of 1 returned/);
+  const quotes = Array.from(w.document.querySelectorAll('.plan-rv-finding[data-finding="F2"] .plan-rv-quote'));
+  assert.deepEqual(quotes.map((q) => q.textContent), ['mockup/v1 Stage 1 of 5 (match)', 'docs/board.md:12 the rail (mismatch)']);
+  assert.deepEqual(quotes.map((q) => (q.querySelector('code') || {}).textContent), ['mockup/v1', 'docs/board.md:12'], 'where each quote is from is a code span');
+});
+
+// Bug it catches: a P0 declined with no reason (the filing gate needs one), a reason drawn as plain text past the
+// Board's text part, an accept that leaves the review current though the plan must change, or Send dispositions sent as
+// a planner turn (no `plan decide`, so the gate still sees the P0 open), or with the accept first, which marks the round
+// stale so `plan decide` refuses the decline after it.
+test('a P0 is declined only with a reason, an accept marks the review stale, and Send dispositions runs plan decide', async () => {
+  const w = await page();
+  $(w, '#plan-rv-decline-0').click();
+  await settle();
+  assert.equal(w.document.activeElement.id, 'plan-rv-reason', 'the inline form takes the focus');
+  $(w, '#plan-rv-decline-save').click();
+  await settle();
+  assert.match($(w, '#plan-rv-decline-form').textContent, /F1 is declined only with a recorded reason/);
+  assert.ok($(w, '#plan-rv-send').disabled, 'nothing to send: the decline was not kept');
+  typeIn(w, '#plan-rv-reason', 'The gate reads it from `plan decide`');
+  $(w, '#plan-rv-decline-save').click();
+  await settle();
+  assert.match(findingText(w, 'F1'), /declined, not sent/);
+  // The reason goes through the Board's text part: its backticks show as a code span, not as plain text.
+  const why = $(w, '.plan-rv-finding[data-finding="F1"] .plan-rv-reason');
+  assert.equal(why.querySelector('code').textContent, 'plan decide');
+  assert.doesNotMatch(why.textContent, /`/);
+  assert.doesNotMatch($(w, '.plan-rv-round').textContent, /Review stale/);
+  $(w, '#plan-rv-accept-1').click();
+  await settle();
+  assert.match($(w, '.plan-rv-round').textContent, /Review stale: F2 accepted: change the plan, then review it again/);
+  $(w, '#plan-rv-send').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(w.planPosts.map((p) => [p.url, p.body.finding, p.body.how, p.body.reason]),
+    [[`api/plans/${PLAN.id}/decide`, 'F1', 'decline', 'The gate reads it from `plan decide`'], [`api/plans/${PLAN.id}/decide`, 'F2', 'accept', undefined]]);
+  assert.match($(w, '#plan-bar').textContent, /Recorded F1, F2\./);
+});
+
+// Bug it catches: a disposition, or an open Decline form, of F1 in one round carried over to the F1 of the next round,
+// which `plan review` numbers from F1 again: the new finding shown as declined with the old reason.
+test('a new round drops the dispositions made on the last one', async () => {
+  const w = await page();
+  $(w, '#plan-rv-defer-0').click();
+  $(w, '#plan-rv-decline-1').click();
+  typeIn(w, '#plan-rv-reason', 'Out of scope');
+  await settle();
+  const next = { ...ROUND, round: 2, findings: [{ ...ROUND.findings[1], id: 'F1', title: 'Another finding' }, { ...ROUND.findings[0], id: 'F2' }] };
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, round: next }]) });
+  await review(w);
+  assert.match($(w, '.plan-rv-round').textContent, /Review round 2/);
+  assert.doesNotMatch(findingText(w, 'F1'), /deferred/, 'round 2\'s F1 is open');
+  assert.ok($(w, '#plan-rv-accept-0') && $(w, '#plan-rv-accept-1'), 'both findings of round 2 are open');
+  assert.ok(!w.document.getElementById('plan-rv-decline-form'), 'no Decline form of round 1 is left open');
+  assert.ok($(w, '#plan-rv-send').disabled, 'nothing of round 1 to send');
+});
+
+// Bug it catches: a finding that names a decision or a pin with no way to it, a link that opens the stage on another
+// decision, or on a version, width or theme where the pin is not drawn; or a link to a pin of a version saved over
+// since, which stage 3 draws on no version.
+test('a finding links to the Decision and the Mockup pin it names', async () => {
+  const w = await page();
+  assert.equal(w.document.querySelectorAll('.plan-rv-finding[data-finding="F2"] .plan-rv-link').length, 0, 'F2 names no decision or pin');
+  assert.equal($(w, '#plan-rv-dec-0-0').textContent, 'Open D-02');
+  $(w, '#plan-rv-dec-0-0').click();
+  await settle();
+  assert.equal($(w, '.plan-decisions [aria-current="step"]').textContent, '○ D-02 · Layout', 'stage 2 on D-02, not the first decision');
+  $(w, '#plan-stage-3').click();
+  await settle(); await settle();
+  $(w, '#plan-mock-layer').dispatchEvent(new w.MouseEvent('click', { bubbles: true, clientX: 500, clientY: 250 }));
+  typeIn(w, '#plan-pin-text', 'Add undo');
+  $(w, '#plan-pin-save').click();
+  await settle(); await settle();  // a new pin is kept once its version is read again
+  $(w, '#plan-mock-vp-mobile').click();
+  $(w, '#plan-stage-4').click();
+  await settle();
+  assert.ok(!w.document.getElementById('plan-rv-pin-0-2'), 'no link to a pin that is not there');
+  $(w, '#plan-rv-pin-0-1').click();
+  await settle();
+  assert.ok($(w, '.plan-mockup'), 'stage 3');
+  assert.equal($(w, '#plan-mock-vp-desktop').getAttribute('aria-pressed'), 'true', 'on the width the pin was put on');
+  assert.ok($(w, '#plan-mock-layer [data-pin="pin-1"]').classList.contains('active'), 'the pin is drawn and active');
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, mockups: [{ name: 'v1', sha256: 'c'.repeat(64) }] }]) });
+  $(w, '#plan-stage-4').click();
+  await review(w);
+  assert.ok($(w, '#plan-rv-dec-0-0'), 'the decision link stays');
+  assert.ok(!w.document.getElementById('plan-rv-pin-0-1'), 'no link to pin #1 once v1 is saved over');
+});
