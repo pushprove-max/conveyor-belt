@@ -335,7 +335,10 @@ seconds again:
   wake, because release-prep starts when it ends. If the Rules tab's **Push on landing** rule is off, a push
   that is owed gives the wake, because the push waits for you. If the rule **Land as** is pr and the rule **Merge
   PR** is button, the wake also asks you to merge the landing pull request, and a pull request that is not merged
-  after the push gives one more wake.
+  after the push gives one more wake. The fixes can be in more than one landing pull request. When the landing pull
+  request that holds each fix is merged, the wake names it and says that release-prep starts again at the loop's next
+  look at its fixes. When no loop runs, it also tells you to start the loop. When the fixes are in more than one
+  landing pull request, the wake names the last one merged.
 - A fix card of a failed release suite was closed with no landed card: the wake names the issue. The release then
   waits for the Foreman, because release-prep does not start again by itself.
 - A card that waits for main to change, or waits on another card, for the minutes of the pack setting
@@ -787,8 +790,10 @@ keep a waiter running, and `/units` shows `waiter down` with that reason.
 
 The file `waiter.log` in the
 Foreman's folder (`foreman` in the folder that `conveyor.sh state-dir` prints) has a line each time a waiter starts and each time
-one stops, with the reason. A waiter that was killed has no time to write its reason. Its start line is then the last
-line. The file `conveyor-polls.log` in the same folder has a line for each poll of the Conveyor watcher: when it
+one stops, with the reason. A waiter that was killed has no time to write its reason. When a stop, a session's
+start or a check hook takes over from it, a line names the take-over and why. When that take-over kills it, the next
+line says so: `the waiter <pid> did not stop in 10 s: killed`. When something
+else kills it, its start line is the last line. The file `conveyor-polls.log` in the same folder has a line for each poll of the Conveyor watcher: when it
 started and ended, how long it took, what it read for each project (the snapshot, health or nothing) and if it woke
 the Foreman. It keeps only its newest lines. Use it to find why a wake came late.
 

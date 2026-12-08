@@ -343,7 +343,9 @@ answer it before:
 
 - `settings`: in the `env` of Claude Code's settings file, `~/.claude/settings.json`.
 - The path of a key file. The file holds the key as its first line. It must be yours, and only you may read or
-  write it (mode 600). Setup refuses a file with a looser mode. `/conveyor-belt:setup` can make the file for you: it
+  write it (mode 600). Setup refuses a file with a looser mode. Setup also refuses a key file when the `env` of
+  `~/.claude/settings.json` holds another key in the same variable, as sessions read the settings first: remove the
+  key there, or answer `settings`. `/conveyor-belt:setup` can make the file for you: it
   asks for the key and writes it.
 
 For a CLI that takes a proxy, setup asks where the proxy's key is kept (`--claude-proxy-key`, `--codex-proxy-key`),
@@ -542,7 +544,9 @@ commit, use `install-service`, as above. To move it and stop no card:
 5. Move the project to the new commit. When its pack follows `main` or the releases, run `conveyor.sh take wait` in
    its checkout: it waits for a take that runs now, then takes the newest commit. When its pack pins a commit, run
    `conveyor.sh install <commit>` for the new commit, then set the pack's `plugin` to it. If `take wait` or `install`
-   fails, do not run `install-service`: go to step 6. Then run `conveyor.sh install-service` in its checkout. A paused
+   fails, do not run `install-service`: go to step 6. If `take wait` printed `the machine's Conveyor runs Conveyor
+   commit <commit> now` for the new commit, it already moved the service: go to step 6. Else run
+   `conveyor.sh install-service` in its checkout. A paused
    machine still starts the release run of a failed release whose fixes have landed, but not while `install-service`
    or `machine-restart` restarts the service: that run starts after the restart. If `install-service` says that a
    release run is in progress, it did not change or restart the service: go to step 6 and try again when the run ends.

@@ -2070,7 +2070,8 @@ control() { # [action [arguments]]
   # A hold, a release, a now, an order, a resume and the filing hooks' own actions (adopt, start: foreman/foreman.sh filing and filed)
   # wake the running loop, so it picks from the new record now, not once its turn's timer or its slot fill ends.
   case $a in hold | release | now | order | resume | adopt | start) wakeloop ;; esac
-  # A resume puts back the cards a sign-in failure blocked, once each (signinback()).
+  # A resume puts back the cards a sign-in failure blocked (signinback()): once an issue, once a red main commit for
+  # its main-red fix cards (startonce(), lib/session.sh), and never a Tests page card.
   [ "$a" != resume ] || signinback
   # The rule Skip the Test step turned on with a Spine set (test.cardSpine lists a file) is saved, not refused, with a
   # warning: no card runs the Spine then, and spinetext() (lib/spine.sh) gives the cards no Spine text.

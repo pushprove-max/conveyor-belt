@@ -2284,7 +2284,7 @@ Under the top row are three numbered steps. Each step has a mark: done, failed, 
 3. **Release**: the tag and the GitHub release.
 
 When a run stops, each reason that it gave shows under its step: a notes reason under step 1, a suite reason under
-step 2, other reasons under step 3.
+step 2, other reasons under step 3. The reasons show only while the version field has the version of that run.
 
 The version field has the version to release. This is the newest `docs/releases/<version>.md` on `main` that is higher
 than the newest tag. If there is none, it is the next minor version after the newest tag. When you type another
@@ -3571,7 +3571,7 @@ With no entry, the tab says what the list is for.
   and the bar wrap, and each check box and button is 44 px high or more. The Rules setting **Auto-file docs sweeps**, in
   the group Automation & Foreman, is Off by default. When it is On, the loop also files a docs sweep card for each area of the
   Docs list with an open entry, at most one card in a day for each area. While a docs sweep card of an area is still
-  open, the loop files no other card for that area. Off, the loop files none.
+  open, the loop files no other docs sweep card for that area. Off, the loop files none.
 
 ### Batch sheet
 

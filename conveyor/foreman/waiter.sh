@@ -27,7 +27,8 @@
 # cannot wake), or when its session's process has ended; a waiter of a session's process that lives and can wake is
 # left running, and this hook ends.
 # waiter.log, in the Foreman's folder, has a line when a waiter starts and when it ends, with why (lib.sh
-# waiter_state reads it); a waiter killed with no chance to write leaves its start line last.
+# waiter_state reads it); a waiter killed with no chance to write leaves its start line last, but for a take-over,
+# which writes a line that names it and why, then its own line for the KILL.
 # The watchers: watch-conveyor.sh, watch-limit.sh, watch-alerts.sh, watch-idle.sh. Each exits 0 only once it put a
 # wake (a held waiter tells a wake by that exit alone; a stop's waiter by that exit and a wake the freshness check took
 # out as stale, which is not counted); one that exits with nothing put died: it is started again
@@ -235,7 +236,8 @@ downfile() { if [ -n "$1" ]; then printf '%s\n' "$1" > "$FD/watchers.down"; else
 # handoff [<watcher left out>]: starts the waiter that listens until the next stop, on this one's lock (its fd 7), in
 # a process group of its own, its output nowhere (a hook's stderr open would hold the wake back), and names it in
 # waiter.pid before this one ends, so a stop that comes next finds it. The signals deliver ignores are set back first:
-# a shell started with one ignored cannot trap it, and a held waiter that ignores TERM is never taken over.
+# a shell started with one ignored cannot trap it, and a held waiter that ignores TERM is taken over only by the
+# KILL 10 s after it.
 handoff() {
   local p g
   (trap - TERM HUP INT; export CONVEYOR_FOREMAN_DOWN=${1:-}; p_execsid bash "$SELF" --held <<<"$(jq -cn --arg s "$SID" '{session_id: $s}')" > /dev/null 2>&1) & p=$!

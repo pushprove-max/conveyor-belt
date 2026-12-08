@@ -8,8 +8,8 @@
 . "$HERE/lib/prompts.sh" || exit 1
 . "$HERE/lib/control.sh" || exit 1
 . "$HERE/lib/issues.sh" || exit 1
-# A resume puts back the cards a sign-in failure blocked (signinback()): retry reads the records (check()), once
-# (startonce()), and gives a shut self-heals batch card its entries back (healstake(), lib/followups.sh).
+# A resume puts back the cards a sign-in failure blocked (signinback()), but a Tests page card, which startonce()
+# refuses: retry reads the records (check()), once (startonce()), and gives a shut self-heals batch card its entries back (healstake(), lib/followups.sh).
 . "$HERE/lib/followups.sh" || exit 1
 . "$HERE/lib/views.sh" || exit 1
 . "$HERE/lib/session.sh" || exit 1

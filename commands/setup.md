@@ -117,8 +117,8 @@ First install the requirements, then sign in, before step 1:
      `--claude-proxy` or `--codex-proxy` each the base URL chosen, and `--claude-key` or `--codex-key` each `none`,
      `settings` or the key file's path, `--claude-proxy-key` or `--codex-proxy-key` each `settings` or the key
      file's path, every value quoted for the shell.
-   - When it exits 1 naming a key file (a mode that lets others read it, or no file there), or a key that is not in
-     the settings file, show its message and ask the same question again.
+   - When it exits 1 naming a key file (a mode that lets others read it, no file there, or another key in the env of
+     the settings file than the file's), or a key that is not in the settings file, show its message and ask the same question again.
    - When it ends 0 and says the project has no `.conveyor/test-machine.sh`, ask the user "Write a
      `.conveyor/test-machine.sh` from the pack's test commands, for a release suite that runs on an ssh box or a
      Namespace devbox?" (yes / no), then run setup again with `--test-machine yes` or `--test-machine no` and the same
