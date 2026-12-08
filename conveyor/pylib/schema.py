@@ -241,13 +241,13 @@ class MutationFile(Shape):
     score: float | None
     why: str = ABSENT
 
-
 def mutscored(v):
     return all((m["score"] is None) == ("why" in m) for m in v)
 
 class Verdict(Shape):
     case: str
     verdict: Literal["card", "main", "machine", "flaky"]
+    why: AStr = ABSENT  # a selection error's (verdicts(), lib/mainred.sh): #3109, a test line with one was refused and its card blocked
 
 class MainRun(Shape):
     exit: float

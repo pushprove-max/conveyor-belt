@@ -497,23 +497,23 @@ outkeep() { # <card> <step> <the line>
     i=$((i + 1)); o=$CARDS/$1.out.first-$i; [ -e "$o" ] || o=$CARDS/$1.out
   done
 }
-# A step's line is always written: one whose extra fields are not one JSON object is written without them,
-# and says so (unread, with the start of what they were), so the card goes on. A line that cannot be written at all
-# (twice, a second apart), or that RECSYNC asks on disk and that is written and not synced (append's 3: written once,
-# never again, as the file holds it), ends the card as blocked (block keeps its change as a patch and removes its worktree), so
-# a card is never left open with its worktree behind; then this process stops. A build, fix or rebase line with no
-# price to read keeps its session's output (outkeep).
+# A step's line is always written: one whose extra fields are not one JSON object is written without them, and says so
+# (unread, with the start of what they were), so the card goes on. A line that cannot be built, or appended (twice, a second apart), or that RECSYNC
+# asks on disk and that is written and not synced (append's 3: written once, never again, as the file holds it), ends the card as blocked (block keeps its change as a patch and removes its worktree), so a card is never left open with its worktree behind; then this process stops.
+# The block's reason names the part that failed and why (recwhy(); #3109: it named none). A build, fix or rebase line with no price to read keeps its session's output (outkeep).
 record() { # <card> <issue> <step> <result> [extra json]
-  local l
-  case $3 in landed | closed | blocked) [ -z "${kwp:-}" ] || warmoff "$1" ;; esac # the card's keep-warm pings (kwp: card()'s, lib/card.sh) end first, so their warm lines come before its end line (warmoff(), lib/claudelast.sh)
-  l=$(line "$@" 2>/dev/null) || l=$(line "$1" "$2" "$3" "$4" "$(jq -cn --arg x "${5:0:300}" '{unread: ("the fields of this line were not one JSON object, so they were left out: " + $x)}')" 2>/dev/null) || l=''
-  [ -n "$l" ] && { locked append "$l" || { [ $? != 3 ] && sleep 1 && locked append "$l"; }; } && {
-    case $3 in landed | closed | blocked) codeoff "$1" ;; esac # append() ran in locked's subshell: CODE is this shell's
-    outkeep "$1" "$3" "$l"; return 0; }
-  echo "conveyor: cannot record $1 $3" >&2
-  [ "$3" = blocked ] || [ ! -d "$CARDS/$1" ] || block "$1" "$2" "$CARDS/$1" "conveyor: the engine could not write the $3 line of this card to the card records"
+  local l u why rc; case $3 in landed | closed | blocked) [ -z "${kwp:-}" ] || warmoff "$1" ;; esac # the card's keep-warm pings (kwp: card()'s, lib/card.sh) end first, so their warm lines come before its end line (warmoff(), lib/claudelast.sh)
+  l=$(line "$@" 2>/dev/null) || { u=$(jq -cn --arg x "${5:0:300}" '{unread: ("the fields of this line were not one JSON object, so they were left out: " + $x)}'); l=$(line "$1" "$2" "$3" "$4" "$u" 2>/dev/null) \
+    || { l=''; why="building the line failed: $(recwhy "$(line "$1" "$2" "$3" "$4" "$u" 2>&1 >/dev/null)")"; }; } # its error read by building it again, on this failure alone
+  [ -z "$l" ] || { rc=0; recappend "$l" || rc=$?; [ "$rc" = 0 ] || [ "$rc" = 3 ] || { sleep 1; rc=0; recappend "$l" || rc=$?; }
+    [ "$rc" != 0 ] || { case $3 in landed | closed | blocked) codeoff "$1" ;; esac; outkeep "$1" "$3" "$l"; return 0; } # codeoff: append() ran in locked's subshell, CODE is this shell's
+    why="the append failed twice, a second apart (exit $rc): $(recwhy "$RECERR")"; [ "$rc" != 3 ] || why="the line was written, but the sync to disk failed: $(recwhy "$RECERR" 'synced')"; } # the sync's own line (ondisk(), pylib/tables.py), not a cache warning state.py prints after it
+  echo "conveyor: cannot record $1 $3: ${why:=building the line gave no line}" >&2
+  [ "$3" = blocked ] || [ ! -d "$CARDS/$1" ] || block "$1" "$2" "$CARDS/$1" "conveyor: the engine could not write the $3 line of this card to the card records: $why"
   exit 1
 }
+recappend() { { RECERR=$(locked append "$1" 2>&1 >&3); } 3>&1; local rc=$?; [ -z "$RECERR" ] || printf '%s\n' "$RECERR" >&2; return "$rc"; } # <line>: record()'s append; RECERR its stderr, which still goes to stderr (the log)
+recwhy() { local w; w=$(awk -v p="${2:-.}" 'NF { l = $0; if ($0 ~ p) m = $0 } END { print (m != "" ? m : l) }' <<<"$1"); w=${w:-it gave no message}; printf '%s' "${w:0:300}"; } # <text> [regex]: its last line that is not blank and matches the regex (else its last line that is not blank), cut at 300 characters
 # The dollars of steps at list price (dashboard_limit.py work, the Board's price table with the pack's prices over it):
 # steps [{step, model, usage, tokens, ...}] as a JSON array on stdin; null when one of them has no price, or the price
 # could not be read. spent() and replayusd() (lib/replay.sh) price with it. stepswork prints the pricer's whole answer,
