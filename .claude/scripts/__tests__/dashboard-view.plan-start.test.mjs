@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Plan destination (index.html): destination 9 of the strip (parts/ct-shell-rules.js DESTS), the
 // Action Dock's fold on it (parts/ct-shell.js apply(), CT_SHELL.dockMove) and the Guided Stepper of parts/plan-page.js,
-// whose stages open only once the stage before has its saved artifact. Shared setup: dashboard-view.helpers.mjs and
+// whose stages open only once the stage before has its saved artifact, and its stage 1, Start plan, with its seats and
+// the one confirmation bar bound to the plan's planRev. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, cases, cssAt, $ } from './dashboard-view.helpers.mjs';
@@ -13,11 +14,22 @@ const dest = (w) => w.document.documentElement.dataset.ctDest;
 const dockShown = (w) => !$(w, '#action-dock').hidden;
 // A plan record as `conveyor.sh plan list` gives it (lib/planrun.sh plan.json, with spent).
 const PLAN = { id: '0123456789ab', planRev: 1, cli: 'claude', model: 'claude-opus-5-5', effort: 'high', planusd: 5, state: 'done', run: 1, created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12 };
+// A plan whose last run failed before it answered: one Resume plan may run again (CT_SHELL.planResumable).
+const FAILED = { ...PLAN, state: 'failed', reason: 'exit 1' };
 const reply = (list) => () => ({ ok: true, status: 200, json: () => Promise.resolve(list) });
 // The page at query with the snapshot d, each project's plan list from plans ({repo: [records]}; none: no plan).
+// A POST to api/plans… (start, resume, stop) is kept in w.planPosts and answered 202 with a new plan's id. The Rules
+// part's planModels (MODELS0) lists a Codex model the host's list lacks, so a seat shows which list it reads.
 async function page(query, plans = {}, d = full()) {
-  const w = v2({ query });
+  d.panels.rules.data.planModels = { claude: ['claude-opus-5-5', 'claude-sonnet-5-5'], codex: ['gpt-6.2-sol', 'gpt-6.1-sol'] };
+  const w = v2({ query }), fetch = w.fetch;
   w.plansReply = (url) => reply(plans[new URLSearchParams(url.split('?')[1]).get('repo')] || [])();
+  w.planPosts = [];
+  w.fetch = (url, opt) => {
+    if (!opt || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
+    w.planPosts.push({ url, body: JSON.parse(opt.body) });
+    return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve('{"plan":"fedcba987654","run":1,"runId":"fedcba987654.1"}') });
+  };
   deliver(w, d);
   await settle(); await settle();
   return w;
@@ -146,4 +158,117 @@ test('the same Rules part again reads the plan list once it is 30 s old', async 
   w.clock += 31000;
   next(w, d); await settle(); await settle();
   assert.ok(!$(w, '#plan-next').disabled, 'the plan started since opens Decisions');
+});
+
+// ---- Stage 1, Start plan ----
+const type = (w, sel, v) => { const f = $(w, sel); f.value = v; f.dispatchEvent(new w.Event('input', { bubbles: true })); };
+const choose = (w, sel, v) => { const f = $(w, sel); f.value = v; f.dispatchEvent(new w.Event('change', { bubbles: true })); };
+const barText = (w) => $(w, '#plan-bar').textContent;
+
+// Bug it catches: a brief of spaces sent to the planner (a paid run on no task), or armed for confirmation.
+test('Start plan refuses a blank brief: the bar says why and nothing is armed or sent', async () => {
+  const w = await page('?tab=plan');
+  type(w, '#plan-brief', '   \n ');
+  $(w, '#plan-start').click();
+  assert.match(barText(w), /Write a brief before you start a plan/);
+  assert.ok(!$(w, '#plan-confirm'), 'no confirmation is armed');
+  assert.deepEqual(w.planPosts, []);
+});
+
+// Bug it catches: Start plan sent as a resume of the open plan (its old state), or Resume sent as a new plan; and the
+// brief kept after a start, so the next plan starts from the last one's draft.
+test('Start plan makes a new plan from a fresh draft, apart from Resume plan of a saved one', async () => {
+  const w = await page('?tab=plan', { sample: [FAILED] });
+  type(w, '#plan-brief', 'Add a retry list');
+  $(w, '#plan-start').click();
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.deepEqual(w.planPosts.map((p) => JSON.parse(JSON.stringify(p))), [{ url: 'api/plans',
+    body: { repo: 'sample', cli: 'claude', model: 'claude-opus-5-5', effort: 'high', message: 'Add a retry list' } }]);
+  assert.equal($(w, '#plan-brief').value, '', 'the draft is fresh after the start');
+  assert.match(barText(w), /Started plan fedcba987654, run 1/);
+  $(w, `#plan-resume-${PLAN.id}`).click();
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts[1])), { url: `api/plans/${PLAN.id}/resume`, body: { repo: 'sample' } });
+});
+
+// Bug it catches: a CLI switch that resets the effort the owner picked, though the new CLI takes it.
+test('a Planner CLI switch keeps an effort the new CLI takes', async () => {
+  const w = await page('?tab=plan');
+  choose(w, '#plan-planner-effort', 'low');
+  choose(w, '#plan-planner-cli', 'codex');
+  assert.equal($(w, '#plan-planner-model').value, 'gpt-6.2-sol', 'the new CLI starts on the first model a plan runs on it');
+  assert.equal($(w, '#plan-planner-effort').value, 'low');
+});
+
+// Bug it catches: a confirmation armed on one revision of the plan run after the plan changed under it.
+test('an armed confirmation ends when the plan\'s planRev changes, and nothing is sent', async () => {
+  const d = full();
+  const w = await page('?tab=plan', { sample: [FAILED] }, d);
+  $(w, `#plan-resume-${PLAN.id}`).click();
+  assert.match(barText(w), /Confirm \(plan 0123456789ab at rev 1\)/);
+  w.plansReply = () => reply([{ ...FAILED, planRev: 2 }])();
+  w.clock += 31000;
+  next(w, d); await settle(); await settle();
+  assert.ok(!$(w, '#plan-confirm'), 'the armed confirmation is gone');
+  assert.match(barText(w), /The plan changed since you armed "Resume plan 0123456789ab" \(now plan 0123456789ab at rev 2\)/);
+  assert.deepEqual(w.planPosts, []);
+});
+
+// Bug it catches: Confirm and run checked the rev against the list the Board keeps for up to 30 s, so a start armed
+// while a run was live still started a paid run once that run had ended (a new planRev) inside that window.
+test('Confirm and run reads the plan list again and sends nothing once the rev changed there', async () => {
+  const w = await page('?tab=plan', { sample: [{ ...PLAN, state: 'running', planRev: 2 }] });
+  type(w, '#plan-brief', 'Add a retry list');
+  $(w, '#plan-start').click();
+  assert.match(barText(w), /Confirm \(plan 0123456789ab at rev 2\)/);
+  w.plansReply = () => reply([{ ...PLAN, planRev: 3 }])();  // the run ended: no list refresh, no clock move
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.deepEqual(w.planPosts, []);
+  assert.match(barText(w), /The plan changed since you armed "Start a new plan on claude · claude-opus-5-5 · high" \(now plan 0123456789ab at rev 3\)/);
+});
+
+// Bug it catches: Resume plan offered on a plan whose last turn has its answer, which `plan resume` refuses.
+test('a plan that answered has no Resume plan', async () => {
+  const w = await page('?tab=plan', { sample: [PLAN] });
+  assert.ok($(w, '.plan-resume-row'), 'the plan is listed');
+  assert.ok(!$(w, `#plan-resume-${PLAN.id}`));
+});
+
+// Bug it catches: the bar showed Stop run for the newest running plan alone, and its stop named only the plan, so a
+// stale Stop run stopped the run the plan had started since.
+test('each running plan has its own Stop run, armed on its rev, and a run started since is not stopped', async () => {
+  const other = { ...PLAN, id: 'ba9876543210', state: 'running', planRev: 4, run: 2 };
+  const w = await page('?tab=plan', { sample: [other, { ...PLAN, state: 'running', planRev: 2 }] });
+  $(w, `#plan-stop-${PLAN.id}`).click();
+  assert.match(barText(w), /Confirm \(plan 0123456789ab at rev 2\):Stop plan 0123456789ab, run 1/);
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts)), [{ url: `api/plans/${PLAN.id}/stop`, body: { repo: 'sample' } }]);
+  $(w, `#plan-stop-${other.id}`).click();
+  w.plansReply = () => reply([{ ...other, planRev: 6, run: 3 }])();  // stopped and resumed from the CLI since
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.equal(w.planPosts.length, 1, 'run 3 is not stopped by run 2\'s Stop run');
+});
+
+// Bug it catches: a style attribute in Stage 1 (the mockup's inline styles copied), or a server's text drawn as HTML;
+// and a record typed for one source kept for the next (an issue number sent as a research report).
+test('Stage 1 draws no inline style, and a plan\'s text shows as text', async () => {
+  const w = await page('?tab=plan', { sample: [{ ...PLAN, state: '<img src=x>' }] });
+  $(w, '#plan-src-issue').click();
+  type(w, '#plan-record', '#12');
+  $(w, '#plan-src-report').click();
+  assert.equal($(w, '#plan-record').value, '', 'a new source starts with no record');
+  type(w, '#plan-record', 'notes/r.md');
+  type(w, '#plan-brief', 'Plan it');
+  choose(w, '#plan-reviewer-cli', 'opencode');  // a CLI that takes a model typed in (Other…)
+  choose(w, '#plan-reviewer-model', '*other');
+  $(w, '#plan-start').click();
+  const p = $(w, '#panel-plan');
+  assert.ok($(w, '#plan-record') && $(w, '#plan-reviewer-other') && $(w, '#plan-confirm'), 'the record, Other… field and bar are drawn');
+  assert.deepEqual(Array.from(p.querySelectorAll('[style]'), (e) => e.outerHTML.slice(0, 80)), []);
+  assert.ok(!p.querySelector('img') && p.textContent.includes('<img src=x>'));
 });

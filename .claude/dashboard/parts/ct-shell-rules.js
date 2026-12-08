@@ -3,7 +3,7 @@
 // destination's address, the panels each view shows, the parts of the Tests panel each Tests view draws, the
 // destinations' badges, the views' figures, the weekly meter, the project the steering bar steers, the KPI tiles'
 // links, the Needs you count in Scope, the command palette's entries and matches, the Action Dock's filters and
-// sections and its fold on Plan, the destination each key opens, the Plan stepper's stages, and the strip's scroll to its active destination. Each takes data and gives data, with no page: window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
+// sections and its fold on Plan, the destination each key opens, the Plan stepper's stages, Start plan's sources, seats, body and armed confirmation, a role's model roster (the Rules picker's too), and the strip's scroll to its active destination. Each takes data and gives data, with no page: window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
 (() => {
   'use strict';
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -310,6 +310,90 @@
     const ok = Boolean(s) && !Array.isArray(s) && Object.keys(s).sort().join() === SAVED_KEYS.join() && SAVED_KEYS.every((k) => typeof s[k] === 'boolean');
     return Object.assign({ plan }, ...SAVED_KEYS.map((k) => ({ [k]: ok && s[k] })));
   }
+  // ---- Plan's stage 1, Start plan (parts/plan-page.js) ----
+  // The sources a plan starts from (the mockup's M1762-1766), each [key, label, what its record is]: a new prompt has
+  // no record; an issue, a report or a note is named, and comes before the brief in the message the planner gets.
+  const PLAN_SOURCES = Object.freeze([['prompt', 'New prompt', null], ['issue', 'GitHub issue', 'Issue number, as #123'],
+    ['report', 'Research report', 'Report path'], ['note', 'Foreman note', 'Note number or title']]);
+  const strs = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x) : []);
+  const PLAN_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,191}$/;  // a model name, as dashboard_server.py's MODEL takes it
+  // A role's model roster, the Rules tab's role picker's (parts/rules-rows.js) and Start plan's seats': bareModel, an
+  // OpenCode model as OpenCode lists it and the record holds it, without the opencode: mark it is in force with;
+  // roleModels, what an installed CLI c offers (o: its models) with the pack's models for it (role s's allowed) after
+  // them, each once; ownEfforts, the efforts the Antigravity model m takes, from role s's modelEfforts (modeleffs() of
+  // lib/paths.sh: agy refuses another), else null: its CLI's.
+  const bareModel = (c, m) => (c === 'opencode' && typeof m === 'string' ? m.replace(/^opencode:/, '') : m);
+  const roleModels = (s, c, o) => (!o ? [] : Array.from(new Set(strs(o.models).concat(strs(obj(s) && obj(s.allowed) ? s.allowed[c] : null)))));
+  const ownEfforts = (s, cli, m) => (cli === 'antigravity' && obj(s) && obj(s.modelEfforts) && Array.isArray(s.modelEfforts[m]) ? s.modelEfforts[m] : null);
+  // A seat ({cli, model, effort, other}) from a role of the Rules part (modelSettings.<role>: agent, model, effort in
+  // force; an OpenCode model bare, as its roster lists it). A role on the default names no CLI: its seat starts empty.
+  function planSeatOf(role) {
+    const r = obj(role) || {}, cli = typeof r.agent === 'string' ? r.agent : '';
+    const model = cli && typeof r.model === 'string' ? bareModel(cli, r.model) : '';
+    return { cli, model, effort: model && typeof r.effort === 'string' ? r.effort : '', other: false };
+  }
+  // The CLIs a plan runs only on the planner's own models: planModels, the Rules part's (MODELS0 of lib/paths.sh, as
+  // planseat() of lib/planrun.sh takes them). Another CLI's model is one of its role's roster, or a name typed in.
+  const PLAN_FIXED = ['claude', 'codex'];
+  // Why the seat on cli (of: what the host's CLI offers) cannot start, from its role r, else null.
+  const seatCannot = (r, cli, of) => (!cli ? null : !of ? `${cli} is not installed here` : (cli === r.agent && typeof r.missing === 'string' && r.missing) || null);
+  // Why an installed Claude or Codex seat cannot start on model, from models, the planModels of its cli, else null.
+  const fixedCannot = (cli, models, model, unlisted) => (!models.length ? `the build machine names no ${cli} models a plan runs on`
+    : unlisted ? `a plan runs ${cli} on ${models.join(', ')}, not ${model}` : null);
+  // What seat may pick, from its role (the Rules part's modelSettings.<role>: the host's CLIs and EFFORTS) and
+  // planModels: clis, those installed; models, a Claude or Codex CLI's planModels, another's roleModels; efforts, those
+  // the CLI takes (an Antigravity model's own when the host lists them); typed, whether the CLI takes a name typed in
+  // (Other…); other, Other… picked; unlisted, a model set that the list lacks; cannot, why the seat cannot start (its
+  // CLI not installed, the role's CLI missing on the host, or a Claude or Codex model the planner does not run), else
+  // null.
+  function planRoster(role, seat, planModels) {
+    const r = obj(role) || {}, s = obj(seat) || {}, clis = obj(r.clis) || {}, pm = obj(planModels);
+    const cli = typeof s.cli === 'string' ? s.cli : '', of = cli ? obj(clis[cli]) : null, fixed = PLAN_FIXED.includes(cli);
+    const models = !of ? [] : fixed ? strs(pm && pm[cli]) : roleModels(r, cli, of);
+    const model = typeof s.model === 'string' ? s.model.trim() : '', own = ownEfforts(r, cli, model);
+    const unlisted = !(s.other && !fixed) && model !== '' && !models.includes(model);
+    const cannot = seatCannot(r, cli, of) || (fixed && of ? fixedCannot(cli, models, model, unlisted) : null);
+    return { clis: Object.keys(clis).filter((c) => obj(clis[c])), models, efforts: own ? strs(own) : of ? strs(of.efforts) : [],
+      typed: !fixed, other: !fixed && Boolean(s.other), unlisted, cannot };
+  }
+  // The seat after change ({cli}, {model, other} or {effort}). A new CLI starts on its first model. The effort is kept
+  // when the new seat takes it, else it is high, else the last one the seat takes ('' when it takes none).
+  function planSeatMove(role, seat, change, planModels) {
+    const s = Object.assign({ cli: '', model: '', effort: '', other: false }, obj(seat), obj(change));
+    if (obj(change) && 'cli' in change) Object.assign(s, { model: planRoster(role, { cli: s.cli }, planModels).models[0] || '', other: false });
+    const es = planRoster(role, s, planModels).efforts;
+    s.effort = es.includes(s.effort) ? s.effort : es.includes('high') ? 'high' : es[es.length - 1] || '';
+    return s;
+  }
+  // The body of POST api/plans (with no repo) from draft ({source, record, brief, planner}), the planner's role and
+  // planModels: {body: {cli, model, effort, message}}, or {error} when the brief is blank, a source's record is not
+  // named, or the planner seat is not whole or cannot start. An OpenCode model is sent as opencode:<provider>/<model>.
+  function planStartBody(draft, role, planModels) {
+    const d = obj(draft) || {}, src = PLAN_SOURCES.find(([k]) => k === d.source) || PLAN_SOURCES[0];
+    const brief = typeof d.brief === 'string' ? d.brief.trim() : '', rec = typeof d.record === 'string' ? d.record.trim() : '';
+    if (!brief) return { error: 'Write a brief before you start a plan.' };
+    if (src[2] && !rec) return { error: `Name the ${src[1]} before you start a plan.` };
+    const seat = obj(d.planner) || {}, ro = planRoster(role, seat, planModels), model = typeof seat.model === 'string' ? seat.model.trim() : '';
+    if (!seat.cli || !model) return { error: 'Pick the Planner\'s CLI and model before you start a plan.' };
+    if (ro.cannot) return { error: `The Planner cannot start: ${ro.cannot}.` };
+    if (!PLAN_MODEL.test(model)) return { error: 'A model is one word of letters, digits and . _ : / @ [ ] -, starting with a letter or a digit.' };
+    if (!ro.efforts.includes(seat.effort)) return { error: 'Pick the Planner\'s effort before you start a plan.' };
+    const sent = seat.cli === 'opencode' && !model.startsWith('opencode:') ? `opencode:${model}` : model;
+    return { body: { cli: seat.cli, model: sent, effort: seat.effort, message: src[2] ? `From ${src[1]} ${rec}:\n\n${brief}` : brief } };
+  }
+  // The revision an action is armed on, from the plan list (GET api/plans, newest first): the plan id's (a resume), or
+  // the newest plan's (a start, id null), as "<id>@<planRev>"; '' when there is no such plan.
+  function planRevOf(list, id) {
+    const p = (Array.isArray(list) ? list : []).find((x) => obj(x) && (id ? x.id === id : true));
+    return p ? `${p.id}@${p.planRev}` : '';
+  }
+  // The armed confirmation ({act, id, rev, ...}) while the plan it was armed on is at the same revision in list, else
+  // null: a planRev change (or a newer plan, for a start) ends it.
+  const planArmedLive = (armed, list) => (obj(armed) && armed.rev === planRevOf(list, armed.id) ? armed : null);
+  // Whether a plan record (GET api/plans) may be resumed: its last turn has no answer (plango(), lib/planrun.sh). A
+  // run that ended done saved its answer (planfinish()); a running one is live. Only these states end with none.
+  const PLAN_RESUMABLE = ['new', 'failed', 'stopped', 'timed out'];
+  const planResumable = (p) => Boolean(obj(p)) && PLAN_RESUMABLE.includes(p.state);
   // The strip's scroll (its scrollLeft now: left) that puts the active button in its middle, where there is room: nav
   // and btn are their boxes on the page ({left, width}). A box that is not read leaves the scroll as it is.
   function navLeft(nav, btn, left) {
@@ -318,5 +402,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, PLAN_STAGES, planStages, planSaved };
+    destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, planRevOf, planArmedLive, planResumable,
+    bareModel, roleModels, ownEfforts };
 })();

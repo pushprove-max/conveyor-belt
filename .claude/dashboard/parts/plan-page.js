@@ -4,34 +4,71 @@
 // Previous and Next. A stage is done when the plan has saved its artifact, and is open only when each stage before it
 // is done (CT_SHELL.planStages): a click never marks one done. The plans are the project's, from GET api/plans?repo=
 // (`conveyor.sh plan list`, dashboard_server_plans.py); the plan in view is its newest. It holds one project at a
-// time (no `projects`: the steering bar picks it), and each project keeps its own draft (the stage in view) while
-// another is steered. It is drawn from the Rules part, as parts/heals-page.js is from the Declined part, and is no
-// entry of the panel list (panels/index.js), which names the server's parts: this file registers it as it loads. Its
-// tab asks for the steered project's Rules part, and waits for it (app-tabs.js PART_TABS). CT_SHELL is read at each
-// draw, as index.html loads parts/ct-shell-rules.js after panels/index.js.
+// time (no `projects`: the steering bar picks it), and each project keeps its own draft (the stage in view, and stage
+// 1's source, record, brief, seats and armed action) while another is steered. It is drawn from the Rules part, as
+// parts/heals-page.js is from the Declined part, and is no entry of the panel list (panels/index.js), which names the
+// server's parts: this file registers it as it loads. Its tab asks for the steered project's Rules part, and waits for
+// it (app-tabs.js PART_TABS). CT_SHELL is read at each draw, as index.html loads parts/ct-shell-rules.js after
+// panels/index.js.
+// Stage 1, Start plan: a source (CT_SHELL.PLAN_SOURCES), the brief, and the Planner, Reviewer and Judge seats, each
+// from its Rules role's CLIs and efforts and the models a plan runs (CT_SHELL.planRoster, the Rules part's
+// planModels); Start plan (POST api/plans, a new plan) apart from Resume plan (POST api/plans/<id>/resume) of each
+// saved plan whose last turn has no answer (CT_SHELL.planResumable). The bar above the stage has Stop run (POST
+// api/plans/<id>/stop) for each running plan. Each of the three arms the bar first, bound to the plan's planRev
+// (CT_SHELL.planArmedLive): Confirm and run reads the plan list again, and sends it only while that rev holds there.
+// Every text is set by textContent or .value.
 (() => {
   'use strict';
   const READ_MS = 30000;  // a project's plan list is read again on a draw at most this often
-  const drafts = new Map();  // repo -> {stage}: the project's own draft
-  const reads = new Map();  // repo -> {list, failed, busy, at}: its plan list as last read
-  let view = null;  // {el, ctx, repo}: the page as drawn last
+  const drafts = new Map();  // repo -> the project's own draft: {stage, source, record, brief, planner, reviewer, judge, armed, note, busy}
+  const reads = new Map();  // repo -> {list, failed, busy, again, at}: its plan list as last read
+  let view = null;  // {el, ctx, repo, d}: the page as drawn last, d the project's Rules part
   const CT = () => window.CT_SHELL;
-  const draftOf = (repo) => { if (!drafts.has(repo)) drafts.set(repo, { stage: 1 }); return drafts.get(repo); };
-  const readOf = (repo) => { if (!reads.has(repo)) reads.set(repo, { list: null, failed: null, busy: false, at: 0 }); return reads.get(repo); };
+  const OTHER = '*other';  // the model menu's Other…: a name it does not list, typed in (no model starts with *)
+  const SEATS = [['planner', 'Planner', 'builder'], ['reviewer', 'Reviewer', 'reviewer'], ['judge', 'Judge', 'judge']];  // [seat, name, its Rules role]
+  const draftOf = (repo) => {
+    if (!drafts.has(repo)) drafts.set(repo, { stage: 1, source: 'prompt', record: '', brief: '', planner: null, reviewer: null, judge: null, armed: null, note: null, busy: false });
+    return drafts.get(repo);
+  };
+  const readOf = (repo) => { if (!reads.has(repo)) reads.set(repo, { list: null, failed: null, busy: false, again: false, at: 0 }); return reads.get(repo); };
   const planOf = (list) => (Array.isArray(list) ? list[0] || null : null);
   const stagesOf = (repo, want) => CT().planStages(CT().planSaved(planOf(readOf(repo).list)), want);
+  // The Rules role of seat key (modelSettings.<role>), or null when the build machine names none.
+  const roleOf = (key) => {
+    const m = view && view.d && view.d.modelSettings, r = m && typeof m === 'object' ? m[SEATS.find(([s]) => s === key)[2]] : null;
+    return r && typeof r === 'object' ? r : null;
+  };
+  const planModels = () => (view && view.d ? view.d.planModels : null);  // the models a plan runs on Claude and Codex
   // Whether el shows the stepper of project repo now (not a wait, an error or another project's).
   const shows = (el, repo) => Boolean(el.firstChild && el.firstChild.dataset && el.firstChild.dataset.repo === repo);
-  // The project's plan list, read when it has none or is READ_MS old; the page is drawn again once it comes, if it
-  // still shows that project's stepper.
-  function load(repo) {
+  // The page drawn again, if it still shows project repo's stepper.
+  const redraw = (repo) => { if (view && view.repo === repo && shows(view.el, repo)) paint(); };
+  // Project repo's plan list read now into its read: a promise that ends once it is kept, or its failure is.
+  function readNow(repo) {
     const r = readOf(repo);
-    if (r.busy || (r.at && Date.now() - r.at < READ_MS) || typeof window.fetch !== 'function') return;
-    r.busy = true;
-    window.fetch(`api/plans?repo=${encodeURIComponent(repo)}`)  // the server answers with Cache-Control: no-store
+    return window.fetch(`api/plans?repo=${encodeURIComponent(repo)}`)  // the server answers with Cache-Control: no-store
       .then((res) => (res.ok ? res.json() : res.text().then((t) => Promise.reject(new Error(String(t).trim() || `the server answered ${res.status}`)))))
       .then((list) => { r.list = Array.isArray(list) ? list : []; r.failed = null; }, (e) => { r.failed = (e && e.message) || String(e); })
-      .finally(() => { r.busy = false; r.at = Date.now(); if (view && view.repo === repo && shows(view.el, repo)) paint(); });
+      .finally(() => { r.at = Date.now(); });
+  }
+  // The project's plan list, read when it has none or is READ_MS old; the page is drawn again once it comes, if it
+  // still shows that project's stepper. A read asked for again while one runs (after a start) runs once it ends.
+  function load(repo) {
+    const r = readOf(repo);
+    if (r.busy) return;
+    if ((r.at && Date.now() - r.at < READ_MS) || typeof window.fetch !== 'function') return;
+    r.busy = true;
+    readNow(repo).finally(() => {
+      r.busy = false;
+      if (r.again) { r.again = false; r.at = 0; load(repo); }
+      redraw(repo);
+    });
+  }
+  // The plan list read now, not at its next READ_MS: after a start, a resume or a stop.
+  function reread(repo) {
+    const r = readOf(repo);
+    if (r.busy) { r.again = true; return; }
+    r.at = 0; load(repo);
   }
   // Stage n picked (a step of the rail, Previous or Next): kept only when it is open (planStages cuts it).
   function pick(n) {
@@ -44,6 +81,13 @@
     b.type = 'button'; b.id = id; b.disabled = off;
     b.addEventListener('click', fn);
     return b;
+  }
+  // A menu of opts ([value, text]) with value picked.
+  function select(h, id, label, opts, value) {
+    const s = h('select', 'field board-select');
+    s.id = id; s.setAttribute('aria-label', label);
+    opts.forEach(([v, t]) => { const o = h('option', null, t); o.value = v; o.selected = v === value; s.append(o); });
+    return s;
   }
   function rail(h, st) {
     const nav = h('nav', 'onboard-rail'), list = h('ol', 'onboard-steps'), bar = h('progress', 'onboard-bar');
@@ -70,21 +114,216 @@
     else if (!Array.isArray(r.list)) row.append(h('span', 'board-from', 'Reading the plans'));
     return row;
   }
+  // ---- the one bar of the page: the armed action's confirmation, Stop run of each running plan, and the last answer ----
+  const plansIn = (r) => (Array.isArray(r.list) ? r.list.filter((p) => p && typeof p === 'object' && typeof p.id === 'string') : []);
+  // The plan an action is armed on, in words: a resume's or a stop's own plan, a start's newest plan.
+  function revWords(list, id) {
+    const p = (Array.isArray(list) ? list : []).find((x) => x && typeof x === 'object' && (id ? x.id === id : true));
+    return p ? `plan ${p.id} at rev ${p.planRev}` : 'no plan yet';
+  }
+  // Action act ('resume' or 'stop') of the saved plan p armed, bound to p's planRev in list: a stop names the run shown,
+  // and a run started since changes the rev, so Confirm and run never stops another run.
+  const armOn = (act, p, list, label) => arm({ act, id: p.id, rev: CT().planRevOf(list, p.id), words: revWords(list, p.id), label, body: {} });
+  function bar(h, ctx, dr, r) {
+    const box = h('div', 'plan-bar');
+    box.id = 'plan-bar';
+    if (dr.armed) {
+      const row = h('div', 'plan-bar-row plan-bar-confirm');
+      row.append(h('strong', null, `Confirm (${dr.armed.words}):`), h('span', 'plan-bar-what', dr.armed.label),
+        button(h, 'Confirm and run', 'btn btn-primary', 'plan-confirm', dr.busy, confirm), button(h, 'Cancel', 'btn btn-quiet', 'plan-cancel', false, disarm));
+      box.append(row);
+    }
+    plansIn(r).filter((p) => p.state === 'running').forEach((run) => {
+      const row = h('div', 'plan-bar-row plan-bar-run');
+      row.append(ctx.chip('running', 'info'), h('span', 'plan-bar-what', `Plan ${run.id}, run ${run.run}, is running.`),
+        button(h, 'Stop run', 'btn', `plan-stop-${run.id}`, dr.busy, () => armOn('stop', run, r.list, `Stop plan ${run.id}, run ${run.run}`)));
+      box.append(row);
+    });
+    if (dr.note) {
+      const row = h('div', 'plan-bar-row');
+      row.append(ctx.chip(dr.note.word, dr.note.tone), ctx.text.fill(h('span', 'plan-bar-what'), dr.note.text, '', null, 'why'));
+      box.append(row);
+    }
+    box.hidden = !box.childElementCount;
+    return box;
+  }
+  // The bar drawn again in place: an edit of the brief or a field keeps its caret.
+  function rebar() {
+    const old = document.getElementById('plan-bar'), { ctx, repo } = view;
+    if (old && view.el.contains(old)) old.replaceWith(bar(ctx.h, ctx, draftOf(repo), readOf(repo)));
+  }
+  // An edit of the draft: the action armed on what it was, and the answer to the last one, go.
+  function edited() {
+    const dr = draftOf(view.repo);
+    if (!dr.armed && !dr.note) return;
+    dr.armed = null; dr.note = null; rebar();
+  }
+  function disarm() {
+    draftOf(view.repo).armed = null;
+    paint();
+    view.ctx.focusQuiet(document.getElementById('plan-start'));
+  }
+  function arm(a) {
+    const dr = draftOf(view.repo);
+    dr.armed = a; dr.note = null;
+    paint();
+    view.ctx.focusQuiet(document.getElementById('plan-confirm'));
+  }
+  // Confirm and run: the plan list read again first (the one kept may be up to READ_MS old), then the armed action sent
+  // only while the plan it was armed on keeps its rev there (paint drops it, and says why, when it does not). An action
+  // disarmed or armed anew while the list is read is not sent.
+  function confirm() {
+    const { repo } = view, dr = draftOf(repo), r = readOf(repo), a = dr.armed;
+    if (!a || dr.busy) return;
+    dr.busy = true; dr.note = null;
+    paint();
+    readNow(repo).then(() => {
+      dr.busy = false;
+      if (dr.armed !== a) return redraw(repo);
+      if (r.failed) { dr.armed = null; dr.note = { word: 'not sent', tone: 'bad', text: `The Board could not read the plans again, so it sent nothing: ${r.failed}` }; return redraw(repo); }
+      if (!CT().planArmedLive(a, r.list)) return redraw(repo);
+      dr.armed = null;
+      send(repo, a);
+    });
+  }
+  // Action a ({act: start, resume or stop; id, the plan's (none for a start); body}) sent to the server for project
+  // repo. A start that the server takes clears the brief and the record: the next plan starts from a fresh draft.
+  function send(repo, a) {
+    const { ctx } = view, dr = draftOf(repo);
+    const path = a.act === 'start' ? 'api/plans' : `api/plans/${encodeURIComponent(a.id)}/${a.act}`;
+    dr.busy = true; dr.note = null;
+    redraw(repo);
+    ctx.post(path, Object.assign({ repo }, a.body))
+      .then((res) => res.text().then((t) => ({ ok: res.ok, status: res.status, t: String(t || '').trim() })))
+      .then(({ ok, status, t }) => {
+        if (!ok) { dr.note = { word: 'refused', tone: 'bad', text: t || `The server answered ${status}.` }; return; }
+        let j;
+        try { j = JSON.parse(t); } catch { j = null; }
+        if (a.act === 'start') { dr.brief = ''; dr.record = ''; }
+        const said = j && typeof j.plan === 'string' ? `${a.act === 'start' ? 'Started' : 'Resumed'} plan ${j.plan}, run ${j.run}.` : t || 'Done.';
+        dr.note = { word: a.act === 'stop' ? 'stopped' : 'started', tone: 'ok', text: said };
+      }, (e) => { dr.note = { word: 'not sent', tone: 'bad', text: `The Board could not reach the server: ${(e && e.message) || e}` }; })
+      .finally(() => {
+        dr.busy = false;
+        reread(repo);
+        redraw(repo);
+      });
+  }
+  // ---- stage 1, Start plan ----
+  // Seat key of the draft, picked from its Rules role and the models a plan runs: CLI, model (its list, a set model it
+  // lacks "(not listed)", then Other… with its field for a CLI that takes a name typed in) and effort; a seat that cannot
+  // start says why.
+  function seatEl(h, ctx, dr, key, name) {
+    const role = roleOf(key), box = h('div', 'plan-seat'), pm = planModels();
+    box.append(h('strong', 'plan-seat-name', name));
+    if (!role) { box.append(h('span', 'board-from', 'The build machine names no models yet.')); return box; }
+    if (!dr[key]) dr[key] = CT().planSeatMove(role, CT().planSeatOf(role), {}, pm);
+    const seat = dr[key], ro = CT().planRoster(role, seat, pm), on = seat.cli && ro.clis.includes(seat.cli);
+    const move = (change) => { dr[key] = CT().planSeatMove(role, dr[key], change, pm); dr.armed = null; dr.note = null; paint(); };
+    const cli = select(h, `plan-${key}-cli`, `${name} CLI`, [['', 'Pick a CLI']].concat(ro.clis.map((c) => [c, c]),
+      seat.cli && !on ? [[seat.cli, `${seat.cli} (not installed)`]] : []), seat.cli);
+    cli.addEventListener('change', () => move({ cli: cli.value }));
+    const model = select(h, `plan-${key}-model`, `${name} model`, [['', 'Pick a model']].concat(ro.models.map((m) => [m, m]),
+      ro.unlisted ? [[seat.model, `${seat.model} (not listed)`]] : [], on && ro.typed ? [[OTHER, 'Other…']] : []), ro.other ? OTHER : seat.model);
+    model.disabled = !seat.cli;
+    model.addEventListener('change', () => move(model.value === OTHER ? { other: true, model: '' } : { other: false, model: model.value }));
+    box.append(cli, model);
+    if (ro.other) {
+      const f = h('input', 'field plan-seat-other');
+      f.type = 'text'; f.id = `plan-${key}-other`; f.value = seat.model; f.placeholder = `a ${seat.cli} model`;
+      f.setAttribute('aria-label', `${name} model, not listed`);
+      f.addEventListener('input', () => { dr[key] = Object.assign({}, dr[key], { model: f.value }); edited(); });
+      f.addEventListener('change', () => move({}));
+      box.append(f);
+    }
+    const effort = select(h, `plan-${key}-effort`, `${name} effort`, ro.efforts.length ? ro.efforts.map((e) => [e, e]) : [['', 'No effort']], seat.effort);
+    effort.disabled = !ro.efforts.length;
+    effort.addEventListener('change', () => move({ effort: effort.value }));
+    box.append(effort);
+    if (ro.cannot) box.append(ctx.chip(`Cannot start: ${ro.cannot}`, 'bad'));
+    return box;
+  }
+  function startEl(h, ctx, dr) {
+    const card = h('section', 'plan-stage plan-start'), srcs = h('div', 'plan-sources');
+    const src = CT().PLAN_SOURCES.find(([k]) => k === dr.source) || CT().PLAN_SOURCES[0];
+    card.dataset.stage = '1';
+    card.append(h('h3', 'board-head', '1. Start plan'), h('p', 'board-from', 'Write what to build, or name a record to plan from. Start plan makes a new plan; Resume plan below runs a saved one again.'));
+    srcs.setAttribute('role', 'group'); srcs.setAttribute('aria-label', 'Starting source');
+    CT().PLAN_SOURCES.forEach(([k, label]) => {
+      // A new source starts with no record: the last source's (an issue number) is no report or note.
+      const b = button(h, label, 'btn plan-source', `plan-src-${k}`, false, () => {
+        if (dr.source !== k) dr.record = '';
+        dr.source = k; dr.armed = null; dr.note = null; paint();
+      });
+      b.setAttribute('aria-pressed', String(k === src[0]));
+      srcs.append(b);
+    });
+    card.append(h('span', 'plan-label', 'Starting source'), srcs);
+    if (src[2]) {
+      const lab = h('label', 'plan-label', src[1]), f = h('input', 'field plan-record');
+      lab.htmlFor = 'plan-record'; f.id = 'plan-record'; f.type = 'text'; f.value = dr.record; f.placeholder = src[2];
+      f.addEventListener('input', () => { dr.record = f.value; edited(); });
+      card.append(lab, f);
+    }
+    const lab = h('label', 'plan-label', 'Brief (needed to start)'), brief = h('textarea', 'field plan-brief');
+    lab.htmlFor = 'plan-brief'; brief.id = 'plan-brief'; brief.rows = 4; brief.maxLength = 20000; brief.value = dr.brief;
+    brief.placeholder = 'What the plan is for';
+    brief.addEventListener('input', () => { dr.brief = brief.value; edited(); });
+    const seats = h('div', 'plan-seats');
+    SEATS.forEach(([key, name]) => seats.append(seatEl(h, ctx, dr, key, name)));
+    const foot = h('div', 'plan-start-foot');
+    foot.append(h('span', 'board-from', 'The Planner seat runs the plan. The Reviewer and Judge seats are kept for Review plan.'),
+      button(h, 'Start plan', 'btn btn-primary', 'plan-start', dr.busy, start));
+    card.append(lab, brief, seats, foot);
+    return card;
+  }
+  // Start plan: a blank brief or an unnamed record is refused in the bar; else the new plan is armed.
+  function start() {
+    const { repo } = view, dr = draftOf(repo), got = CT().planStartBody(dr, roleOf('planner'), planModels()), list = readOf(repo).list;
+    if (got.error) { dr.armed = null; dr.note = { word: 'not started', tone: 'bad', text: got.error }; paint(); return; }
+    const b = got.body;
+    arm({ act: 'start', id: null, rev: CT().planRevOf(list, null), words: revWords(list, null), label: `Start a new plan on ${b.cli} · ${b.model} · ${b.effort}`, body: b });
+  }
+  // The saved plans, each with Resume plan while its last turn has no answer (none once it answered, or while it runs):
+  // a resume runs that turn again, with no new plan.
+  function resumeEl(h, ctx, dr, r) {
+    const sec = h('section', 'plan-stage plan-resume'), list = plansIn(r);
+    sec.append(h('h3', 'board-head', 'Saved plans'));
+    if (!list.length) sec.append(h('p', 'board-from', Array.isArray(r.list) ? 'No saved plan yet.' : r.failed ? 'The Board could not read the plans.' : 'Reading the plans'));
+    list.forEach((p) => {
+      const row = h('div', 'plan-resume-row');
+      row.append(h('strong', null, `Plan ${p.id}`), ctx.chip(`rev ${p.planRev}`, 'info'), ctx.chip(typeof p.state === 'string' && p.state ? p.state : 'saved', p.state === 'running' ? 'info' : null));
+      if (CT().planResumable(p)) row.append(button(h, 'Resume plan', 'btn', `plan-resume-${p.id}`, dr.busy, () => armOn('resume', p, r.list, `Resume plan ${p.id}`)));
+      sec.append(row);
+    });
+    return sec;
+  }
   function work(h, ctx, st, plan, r) {
-    const s = st.stages[st.at - 1], next = st.stages[st.at];
-    const card = h('section', 'plan-stage'), foot = h('div', 'onboard-foot plan-foot'), right = h('div', 'onboard-work');
-    card.dataset.stage = String(s.n);
-    card.append(h('h3', 'board-head', `${s.n}. ${s.name}`), h('p', 'board-from', s.line),
-      h('p', null, s.done ? 'Its artifact is saved.' : 'Its artifact is not saved yet.'));
+    const s = st.stages[st.at - 1], next = st.stages[st.at], dr = draftOf(view.repo);
+    const foot = h('div', 'onboard-foot plan-foot'), right = h('div', 'onboard-work');
+    let body;
+    if (s.n === 1) body = [startEl(h, ctx, dr), resumeEl(h, ctx, dr, r)];
+    else {
+      const card = h('section', 'plan-stage');
+      card.dataset.stage = String(s.n);
+      card.append(h('h3', 'board-head', `${s.n}. ${s.name}`), h('p', 'board-from', s.line),
+        h('p', null, s.done ? 'Its artifact is saved.' : 'Its artifact is not saved yet.'));
+      body = [card];
+    }
     foot.append(button(h, 'Previous stage', 'btn', 'plan-prev', st.at === 1, () => pick(st.at - 1)),
       h('span', 'board-from', `Stage ${st.at} of ${st.stages.length} · Progress comes from saved artifacts, not clicks`),
       button(h, 'Next stage', 'btn btn-primary', 'plan-next', !next || !next.open, () => pick(st.at + 1)));
-    right.append(head(h, ctx, plan, r), card, foot);
+    right.append(head(h, ctx, plan, r), bar(h, ctx, dr, r), ...body, foot);
     return right;
   }
-  // The stepper drawn again from the draft and the plan list: the focus stays on the control it was on.
+  // The stepper drawn again from the draft and the plan list: the focus stays on the control it was on. An armed
+  // action whose plan has changed its rev since is dropped here, and the bar says so.
   function paint() {
     const { el, ctx, repo } = view, h = ctx.h, dr = draftOf(repo), r = readOf(repo), plan = planOf(r.list);
+    if (dr.armed && !CT().planArmedLive(dr.armed, r.list)) {
+      dr.note = { word: 'not armed', tone: 'warn', text: `The plan changed since you armed "${dr.armed.label}" (now ${revWords(r.list, dr.armed.id)}). Arm it again.` };
+      dr.armed = null;
+    }
     const st = stagesOf(repo, dr.stage);
     dr.stage = st.at;
     const was = el.contains(document.activeElement) && document.activeElement.id ? document.activeElement.id : null;
@@ -100,7 +339,7 @@
   function show(el, data, ctx) {
     const d = ctx.project(data), repo = d && typeof d.repo === 'string' ? d.repo : '';
     if (!CT() || !repo) return;
-    view = { el, ctx, repo };
+    view = { el, ctx, repo, d };
     load(repo);
     if (!shows(el, repo)) paint();
   }

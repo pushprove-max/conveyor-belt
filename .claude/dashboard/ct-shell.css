@@ -298,6 +298,21 @@ button, input { font: inherit; color: inherit; }
 .onboard-steps .onboard-step:disabled { opacity: .5; cursor: not-allowed; }
 .plan-studio .onboard-line { margin: 0; }
 .plan-stage { display: flex; flex-direction: column; gap: var(--sp-2); }
+/* Plan's Start plan (stage 1): the source buttons in a row of 4 (2 on a narrow window), the seats one a row, and the
+   one bar of the page (#plan-bar: the armed confirmation, Stop run, the last answer) as the mockup's confirm bar. */
+.plan-label { font-size: var(--fs-xs); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.plan-sources { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-2); }
+.plan-source[aria-pressed="true"] { background: var(--surface-2); border-color: var(--accent); font-weight: 700; }
+.plan-brief { min-height: 6rem; resize: vertical; font-family: var(--mono); }
+.plan-seats { display: flex; flex-direction: column; gap: var(--sp-2); }
+.plan-seat, .plan-resume-row, .plan-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.plan-seat-name { min-width: 6rem; }
+.plan-seat .field.plan-seat-other { flex: 1 1 14ch; }
+.plan-start-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.plan-bar { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border: 1.5px solid var(--warn);
+  border-radius: var(--radius-sm); background: var(--warn-bg); }
+.plan-bar-what { flex: 1 1 20ch; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 900px) { .plan-sources { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .onboard-bar { width: 100%; height: 8px; accent-color: var(--accent); }
 @media (max-width: 900px) {
   .onboard-studio { grid-template-columns: minmax(0, 1fr); }

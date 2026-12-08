@@ -679,7 +679,24 @@ hides it there. When you leave **Plan**, the dock is open or closed again as it 
 **Review plan** and **File held issues**. The stage you are on is on the right, with **Previous stage** and **Next
 stage**. A stage gets a tick only when the plan has saved its result. You can open a stage only when each stage
 before it has a tick. Clicks do not change the ticks. Plan shows one project at a time. Use the steering bar to pick
-the project. Each project keeps its own stage when you change to another project.
+the project. Each project keeps its own stage and Start plan draft when you change to another project.
+
+**Start plan** is the first stage. Pick the source: **New prompt**, **GitHub issue**, **Research report** or
+**Foreman note**. For a source other than **New prompt**, type the issue, report or note. When you change the source,
+the field is empty again. Then write the brief. Pick the CLI, model and effort of the **Planner**, **Reviewer** and
+**Judge** seats. For Claude and Codex, the list has only the models that a plan can run on. For another CLI, the list
+has the models of the CLI from the Rules tab, then **Other…** to type a name. A model that the list does not have
+shows "(not listed)". A seat that cannot start shows **Cannot start** and the reason, for example a Claude or Codex
+model that a plan does not run on. When you change the CLI, the seat keeps its effort if the new CLI takes it. The
+**Planner** seat runs the plan. The **Reviewer** and **Judge** seats are kept for **Review plan**.
+
+**Start plan** makes a new plan. It refuses a blank brief, and a source with no issue, report or note typed. After a
+start, the brief is empty again. **Saved plans** lists the project's plans. **Resume plan** shows only for a plan
+whose last run stopped or failed before it answered. It runs that turn again and makes no new plan. The bar above the
+stage has **Stop run** for each plan that runs. **Start plan**, **Resume plan** and **Stop run** do not run at once:
+the bar asks you to confirm, with the plan's revision. **Confirm and run** reads the plans again and then sends it. If
+the plan changed its revision, the bar sends nothing and tells you to ask again. Only an admin can start, resume or
+stop a plan.
 
 With **Show** at all projects, a view with a panel of one project has the steering bar. Pick a project there to show
 it in those panels. The rest of the page still shows every project. **Filter whole Board to** sets **Show** to that

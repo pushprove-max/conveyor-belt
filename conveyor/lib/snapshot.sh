@@ -183,6 +183,8 @@
 #   not read); forecast: below, at forecast.
 # modelSettings: the build and review models and efforts in force, where each comes from and the choices: the CLIs
 #   installed on this host with the models each has registered, and why a seat cannot start (modelsettings()).
+# planModels: the models a plan runs on Claude and Codex ({claude, codex}, MODELS0's lists: planseat(),
+#   lib/planrun.sh), for the Board's Start plan; null when MODELS0 does not read as that.
 # accounts: the names of the host file's accounts, the choices of the control record's account and reviewAccount.
 # inFlight: each open card on the belt with the accounts it started on, whatever the control record names now:
 #   {card, issue, step (its step on the record: rows.jq x.at), account, reviewAccount}, the accounts as its worktree
