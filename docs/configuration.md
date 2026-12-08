@@ -385,6 +385,13 @@ test folder is a helper module too when a file of the test folder names it, as a
 runs the test files that `.conveyor/test-links.json` links to the helper, and the test files that name it without
 its extension, as an import does.
 
+A card never runs a helper module, a shared helper or a data file (`.json`, `.yaml`, `.yml`, `.toml`, `.ini`, `.cfg`,
+`.conf` or `.lock`) as a test, though `tests.patterns` matches it. This is true when the change does not touch the
+file and the test map, a link or a name match finds it for a changed file, as `__tests__/fixtures/<name>.json` for a
+change to `<name>.ts`. In its place, the card runs the test files that name it without its extension, as an import
+or a file read does. When no test names it, the card skips it, and that is not a failure. Its list of tests names
+each such file under `notTests`, with the reason.
+
 Of a test file that is on main, the card runs only the test cases that the change adds or changes. A case is a
 `t_<case>() {` line, the comment lines above it, and the lines to its closing `}`. Conveyor gives these cases to
 your command ([conveyor/README.md](../conveyor/README.md)). A command that does not read them runs each file whole. A

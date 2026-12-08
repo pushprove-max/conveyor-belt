@@ -70,13 +70,13 @@ names() {
 # shell script among those files (a .sh file, or one whose first line names sh or bash) the file each of its commands
 # starts by a path written in it (its first word after env settings, exec, env, timeout and the shell, node or python
 # that runs it; a word with a $ in it, as the test file of `bash "$t"`, and a script's other words, such as the test
-# files a selector names, are no runner), up to three files or scripts deep; and each
-# of test.wholeCommands, the pack's runners of the whole suite. Such a file is the runner, not a test: given no list,
-# it runs every test. A test file (tests.patterns, as testpaths() reads them) that a runner shell script starts
-# is a test, not a runner (#1872: a word list in a runner script named a test file, and no
-# card's test run could run that file).
+# files a selector names, are no runner), up to three files or scripts deep; and each of test.wholeCommands, the pack's runners of the whole suite.
+# Such a file is the runner, not a test: given no list, it runs every test. A test file (tests.patterns, as testpaths() reads them) that a runner shell script starts
+# is a test, not a runner (#1872: a word list in a runner script named a test file, and no card's test run could run that file).
 # shellcheck disable=SC2034 # used in lib/testrun.sh and lib/testmap.sh
 RUNNERFIX='the test runner, not a test'
+# shellcheck disable=SC2034 # used in lib/cardlist.sh notTests: why a file testsel() selected is on no card's list (#3116)
+SELOFFFIX='a data file or a helper of a test folder, not a test: the tests that read it run'
 # runnerfiles()'s words, in one awk pass (#1650: a bash loop over each word took about 5 s of every snapshot): each word
 # a line, once. Reads the commands from ENVIRON (RF_W1 to RF_W4), main's checkout (RF_MAIN), whether it has a package.json
 # (RF_PJ), and on stdin that file's scripts, "<name>\t<text>" a line, each line of a text joined by ";", and main's

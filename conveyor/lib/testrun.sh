@@ -532,7 +532,7 @@ testcap() { # <file>...
 # below) selects the whole suite, as does any other file at the root, shared or with a config extension; else the
 # test files whose name holds its name (no extension) as a word, the nearest by folder (those that share the most leading folders with it). A file of which none of these finds a test,
 # a change that selects none, or a test map that cannot be read, runs the whole suite: it fails then, and prints why
-# in place of the list.
+# in place of the list. A file these select that is no test (a shared or data file, a helper module) is off it: seloff().
 # With narrow (a card's list, listcmd(), and every other caller), nothing selects the whole suite: a file that would
 # selects the tests the test map and its links give it (none for a file they give none), a document selects the test
 # files the test map and its links name (without narrow, a change of documents alone runs the whole suite), a map that cannot be read
@@ -547,8 +547,8 @@ testcap() { # <file>...
 # setupservice.test.sh, usage-stub/stub.test.sh). A runner's library, lib.<ext> right in a test folder
 # (conveyor/tests/lib.sh), is shared too: it holds no case.
 # base: a file name; testname: one named as a test; testdir: a test folder's name (test, tests, __tests__), for words and
-# lib.<ext>; words: the file name and each folder after the first test folder, in ., _ and -.
-SHAREDJQ='def base: split("/")[-1]; def testdir: test("^(tests?|__tests__)$"; "i");
+# lib.<ext>; words: the file name and each folder after the first test folder, in ., _ and -; notest: a shared file, or a data file (data) not named as a test: no test, though a test folder holds it (#3116).
+SHAREDJQ='def base: split("/")[-1]; def testdir: test("^(tests?|__tests__)$"; "i"); def data: test("\\.(json|ya?ml|toml|ini|cfg|conf|lock)$"; "i");
   def testname: base | test("[._](test|spec)\\.[^.]+$"; "i");
   def words: split("/") | . as $p
     | ([range(0; length - 1) | select($p[.] | testdir)] | first) as $i
@@ -556,7 +556,7 @@ SHAREDJQ='def base: split("/")[-1]; def testdir: test("^(tests?|__tests__)$"; "i
   def shared: test("(^|/)(__mocks__|__fixtures__|fixtures?|helpers?|support|testdata|mocks?|stubs?)/"; "i")
     or (split("/") | length > 1 and (.[-2] | testdir) and (.[-1] | test("^lib\\.[^./]+$"; "i")))
     or (testname | not) and ((base | test("^setup"; "i")) or (words
-      | any(IN("helper", "helpers", "setup", "fixture", "fixtures", "mock", "mocks", "stub", "stubs", "conftest", "globals"))));'
+      | any(IN("helper", "helpers", "setup", "fixture", "fixtures", "mock", "mocks", "stub", "stubs", "conftest", "globals")))); def notest: shared or (data and (testname | not));'
 testsel() { # <worktree> [narrow] [<from commit> <to commit>]
   local out tm d=(--cached HEAD) rn='' rt='{}' f mp='' om=null hp=''
   [ -z "${3:-}" ] || d=("$3" "$4")
@@ -580,7 +580,7 @@ testsel() { # <worktree> [narrow] [<from commit> <to commit>]
       def stem: base | sub("\\.[^.]*$"; "");
       # A document (.md, .txt, .rst): no test to run, though a test folder holds it (tests/speed/<page>.md, #367).
       def doc: test("\\.(md|txt|rst)$"; "i");
-      def config: test("\\.(json|ya?ml|toml|ini|cfg|conf|lock)$"; "i") or (base | test("(^|[._-])config([._-]|$)"; "i"));
+      def config: data or (base | test("(^|[._-])config([._-]|$)"; "i"));
       def common($a; $b): [range([$a, $b] | map(length) | min) | select($a[.] != $b[.])] | first // ([$a, $b] | map(length) | min);
       # The test files whose name holds the file'"'"'s name (no extension) as a word, the nearest by folder.
       def named($all): (stem | rx) as $s | dir as $d
@@ -615,7 +615,7 @@ testsel() { # <worktree> [narrow] [<from commit> <to commit>]
     --rawfile all <(git -C "$1" -c core.quotePath=false ls-files 2>/dev/null | testpaths | grep -vxF -f <(printf '%s\n' "$hp")) \
     --slurpfile map <(linkslive "$1") --arg rn "$rn" --argjson rt "$rt" --arg mp "$mp" --slurpfile om <(printf '%s' "$om") 2>&1) \
     || { out=${out#jq: error (at <unknown>): }; printf '%s\n' "${out:-the list of tests could not be made}"; return 1; }
-  printf '%s\n' "$out"
+  seloff "$1" "$out" "${2:-}"
 }
 # The part of a test line that says the run went again (tests()): {rerun: {exit, failures, tail}} of the first run, else {};
 # on a pass line, with the reason "passed on re-run: " and what had not passed (each case as <file>: <case>, and the
