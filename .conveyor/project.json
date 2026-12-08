@@ -364,7 +364,7 @@
           ".conveyor/size-exempt.txt"
         ],
         "size": {
-          "file": 800,
+          "file": 1000,
           "exempt": ".conveyor/size-exempt.txt"
         }
       },

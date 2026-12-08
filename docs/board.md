@@ -2511,7 +2511,8 @@ issue number, as a link, and the issue title.
   no new review runs.
 - Each lint check shows in the card's steps as **lint**, closed under its bar, on one line: "5 lint commands · 3 pass
   · 2 with no file or no finding of this change". Open it to see a row for each command: a short name (the
-  script's file name, such as `lint-shell.sh`; the size check as "Size, limit 800 lines"; for an inline command, its
+  script's file name, such as `lint-shell.sh`; the size check as "Size, limit <n> lines", with the limit of that
+  lint run; for an inline command, its
   first program after a guard, such as `ruff`), a chip for its result (Pass, No files, "Findings: 2 of this change",
   Error, or "Skipped: missing <tool>" when its tool is missing) and its time. On a phone the name is on one line, and
   the chip and the time are under it. "Findings: 0 of this change" is grey,
