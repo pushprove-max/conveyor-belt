@@ -2922,7 +2922,19 @@ First, a line for each pattern:
 `AREA-RULE`, `BRIEF-HINT`, `TEST-INVARIANT`, `REFACTOR` and `RULE-AUDIT`. No field holds a `|`. The target is a path
 of the repository with no `.` or `..` part, no `//` and no `/` at its end. The signature is `none` or the id of a
 diff signature that the dossier gives. Then a block for each card: a
-`CARD: <title>` line, `FOR: <pattern id>`, `PROOF: <sha>, <sha>...`, the text of the issue and an `END CARD` line.
+`CARD: <title>` line, `FOR: <pattern id>`, `PROOF: <sha>, <sha>...`, `RULE: <one sentence>`, the text of the issue and
+an `END CARD` line. The `RULE` line says what the card makes sessions do or not do. It is not part of the issue's text.
+
+When the session ends, `conveyor/tools/commitaudit.py --similar` compares each card's `RULE` with each paragraph and
+list item of the core card rules, `.conveyor/card-rules.md` and the area rule files of the pack's `areas`. An area rule
+file is compared only with a card whose target is that file, or whose `PROOF` commit changed a file of that area. A
+`RULE-AUDIT` card, a card with no `RULE` line and a `RULE` of fewer than 5 content words are not compared. The share is
+the `RULE`'s content words that the paragraph also has, of all the `RULE`'s content words. When the best share is 0.6
+(`SIMILAR` in `commitaudit.py`) or more, the card gets a note: `Similar to a rule you have, in <file>: <the first 100
+characters of the rule>`. When that cut ends in a code span, the note stops before the span. The note of a `LINT`, `TEST-INVARIANT` or `REFACTOR` card also says to tell in the card's
+text if the check replaces that rule. A rule file outside the repository is named by its file name alone. An area rule
+path whose real path is outside the repository is not read. The note changes no card: no card is left out, and its
+checkbox and text stay as they are.
 
 On the line under a `PATTERN` line of the tier `LINT` with the signature `none`, the model can give a match:
 `MATCH: <a file glob, or *> | <a Python regular expression>`. The line is cut at its first `|`, so the expression can
@@ -2937,6 +2949,16 @@ its files at the head. It must have at most 200 characters, compile with Python 
 file. Each test runs in a child process that is stopped after 10 seconds. A match that is not matched goes in
 `skipped` with one reason, such as `shows in 1 of 3 proof commits` or `fits 100% of the lines`, and its pattern and
 cards stay. A matched pattern keeps `match`, `matchGlob` and `matchProof` (`{shows, of}`).
+
+Each pattern of the scan's record also has `alsoFits`: the recent commits that its detector fits outside its proof
+commits. The detector is its fixed signature or its matched match, with the same rules of files and lines. The tool
+reads the newest 500 commits of the head, without merges and without the proof commits. A hit is a commit with a line
+that the detector fits. The value is `{hits, commits, days, partial, head, sample}`: `commits` is the number of
+commits read in full, `days` is the days from the oldest of them to the head, `head` is the scan's head commit and
+`sample` gives the first hit (`{sha, file, line}`) of each of the 3 newest hit commits. Each pass runs in a child
+process of its own after the match test, and stops after 10 seconds. A pass that stops keeps what it read, with
+`partial` true, and a match that passed its test stays matched. `alsoFits` is null for a pattern with no detector, and
+for a pass that read no commit.
 
 A scan of the self-heals also gives the model the dossier's `selfHeals.escalationRadar`, and tells it to put the
 patterns of those areas, files and families before P3 cleanup. A `PROOF` line can also cite self-heal ids. A self-heal
@@ -2954,7 +2976,7 @@ one.
 
 When the session ends, its record (`action` pattern-scan, `file` null) holds `mode` (`history`, or `diff` with
 `--diff`), `since`, `area`, `diffSpec`, `diffs`, `source`, `patterns`, `cards` (`[{n, title, pattern, tier, target,
-proof, body}]`), `skipped` (`[{line, why}]`), `promoteHarm` (`[{id, severity, reason}]`), `dropStale` (`[{id, kind,
+proof, rule, body, note}]`, `rule` and `note` null when there is none), `skipped` (`[{line, why}]`), `promoteHarm` (`[{id, severity, reason}]`), `dropStale` (`[{id, kind,
 reason}]`) and `clusterBatches` (`[{id, area, count, ids, cause}]`). Each pattern has `healIds`: the self-heal ids
 that its cards cite. A line or block that cannot be read goes in `skipped`, with its line in the
 text and the reason. A scan keeps at most 25 patterns and 15 cards. A card is not kept when:

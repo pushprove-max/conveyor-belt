@@ -46,6 +46,7 @@ The line is cut at its first |, so the expression may hold |. It is at most 200 
 CARD: <the title, one line>
 FOR: <the id of its pattern>
 PROOF: <the SHAs of the commits of the range that show the pattern, comma-separated>
+RULE: <what the card makes sessions do or not do, as one sentence>
 <the text of the issue: what to change and why, and a ## Done when section>
 END CARD
 Give at most 15 cards. Cite in PROOF only commits of the scanned range. Name no person, email address, link or home path in a card. Do not add to conveyor/rules/card-core.md when the dossier gives defenses.cardCoreWords of 1600 or more."
@@ -222,7 +223,7 @@ psland() {
 psmin() { if jq -e '.mode == "diff" and (.diffSpec | strings | contains("..") | not)' <<<"$1" > /dev/null 2>&1; then echo 1; else echo 2; fi; } # <the record>
 
 # The proposals of a scan's text (tarun(), at its end, through psend()): {patterns: [{id, tier, severity, summary,
-# target, signature, baselinePerWeek, healIds, and match, matchGlob and matchProof when matched}], cards: [{n, title, pattern, tier, target, proof, body}], skipped:
+# target, signature, baselinePerWeek, healIds, alsoFits (psmatches()), and match, matchGlob and matchProof when matched}], cards: [{n, title, pattern, tier, target, proof, rule, body, note}], skipped:
 # [{line, why}], promoteHarm: [{id, severity, reason}], dropStale: [{id, kind, reason}], clusterBatches: [{id, area,
 # count, ids, cause}]}, read as an allowlist. A known self-heal id is one of PSHEALID that the dossier's selfHeals
 # gives (in promoteHarm, dropStale or a cluster's sampleIds). A PROMOTE-HARM line (<id> | <severity P0 to P3> |
@@ -238,10 +239,12 @@ psmin() { if jq -e '.mode == "diff" and (.diffSpec | strings | contains("..") | 
 # CARD lines) reads when it ends with END CARD and has a title, one FOR line that names a kept pattern (whose tier and
 # target it takes), one PROOF line of commit SHAs and self-heal ids of which at least psmin() are commits of the range
 # ($TESTACTS/<id>.shas; a SHA of none, or of more than one, does not count) or known self-heal ids (an id of PSHEALID
-# that is neither refuses the card), and a text; when its target is
+# that is neither refuses the card), at most one RULE line with a sentence (rule, null with none; not part of the text,
+# and its note: psnotes()), and a text (a line inside a ``` or ~~~ fence is text, as an example of a FOR, PROOF or
+# RULE line); when its target is
 # PSCARDCORE (in any case: a file system of macOS names the same file so), the dossier's defenses.cardCoreWords is under
 # PSCARDCOREMAX (a dossier with none refuses it); its title and text pass psprivate() (no person, email, link, handle,
-# home path or token), and its text passes issueform(). The first PSMAXCARDS cards that read are kept. Each line or block that does not read is left out and named in skipped by
+# home path or token), as does its RULE, and its text passes issueform(). The first PSMAXCARDS cards that read are kept. Each line or block that does not read is left out and named in skipped by
 # its line in the text (a PROOF that cites too few commits, by its PROOF line), with why. A line may start with the
 # marks of a list, quote, heading or emphasis. A MATCH line (`MATCH: <glob> | <regular expression>`, cut at its first |)
 # reads on the line under a kept PATTERN line (blank lines between) of the tier LINT with no signature, one a pattern;
@@ -258,9 +261,11 @@ PSPARSE='def lead: sub("^[\\s*`_>#-]+"; ""); def tag: lead | sub("[\\s*`_]+$"; "
       elif $c.for == null then skip($c.line; "CARD \($c.n) has no FOR line")
       elif $c.proof == null then skip($c.line; "CARD \($c.n) has no PROOF line")
       elif ($c.body | trimmed) == [] then skip($c.line; "CARD \($c.n) has no text")
-      else .cards += [$c | {n, line, title, for, proof, proofLine, body: (.body | trimmed | join("\n"))}] end;
+      else .cards += [$c | {n, line, title, for, proof, proofLine, rule, body: (.body | trimmed | join("\n"))}] end;
   def field($s; $l; $raw):
-    if ($s | startswith("FOR:")) then
+    ($raw | test("^\\s*(```|~~~)")) as $fence
+    | if .cur.fence or $fence then .cur.body += [$raw] | (if $fence then .cur.fence = (.cur.fence | not) else . end)
+    elif ($s | startswith("FOR:")) then
       if .cur.for != null then bad($l; "a second FOR line")
       else ([$s | capture("^FOR:\\s*(?<p>[a-z0-9][a-z0-9-]{0,63})$")][0]) as $m
         | if $m == null then bad($l; "FOR is not the id of a pattern") else .cur.for = $m.p end end
@@ -269,6 +274,9 @@ PSPARSE='def lead: sub("^[\\s*`_>#-]+"; ""); def tag: lead | sub("[\\s*`_]+$"; "
       else [$s | sub("^PROOF:"; "") | splits("[\\s,]+") | select(. != "") | ascii_downcase] as $t
         | if $t == [] or any($t[]; test("^[0-9a-f]{7,64}$") or test($hid) | not) then bad($l; "PROOF is not commit SHAs or self-heal ids, comma-separated")
           else .cur.proof = $t | .cur.proofLine = $l end end
+    elif ($s | startswith("RULE:")) then
+      if .cur.rule != null then bad($l; "a second RULE line")
+      else ($s | sub("^RULE:\\s*"; "")) as $r | if $r == "" then bad($l; "RULE has no sentence") else .cur.rule = $r end end
     else .cur.body += [$raw] end;
   def pattern($s; $l):
     ([$s | capture("^PATTERN:\\s*(?<id>[^|]*?)\\s*\\|\\s*(?<tier>[^|]*?)\\s*\\|\\s*(?<severity>[^|]*?)\\s*\\|\\s*(?<target>[^|]*?)\\s*\\|\\s*(?<signature>[^|]*?)\\s*\\|\\s*(?<per>[^|]*?)\\s*\\|\\s*(?<summary>[^|]*?)$")][0]
@@ -330,8 +338,8 @@ PSPARSE='def lead: sub("^[\\s*`_>#-]+"; ""); def tag: lead | sub("[\\s*`_]+$"; "
         elif ($s | startswith("PATTERN:")) then pattern($s; $l)
         elif ($s | startswith("MATCH:")) then match($raw; $l)
         elif ($s | test("^(PROMOTE-HARM|DROP-STALE|CLUSTER-BATCH):")) then triage($s; $l)
-        elif ($s | startswith("CARD:")) then .n += 1 | .cur = {n: .n, line: $l, title: ($s | sub("^CARD:\\s*"; "")), for: null, proof: null, proofLine: null, body: [], bad: null}
-        elif ($s | test("^(FOR|PROOF):")) or ($s | test("^END CARD$"; "i")) then skip($l; "\($s | sub(":.*"; "")) is outside a CARD block")
+        elif ($s | startswith("CARD:")) then .n += 1 | .cur = {n: .n, line: $l, title: ($s | sub("^CARD:\\s*"; "")), for: null, proof: null, proofLine: null, rule: null, body: [], bad: null, fence: false}
+        elif ($s | test("^(FOR|PROOF|RULE):")) or ($s | test("^END CARD$"; "i")) then skip($l; "\($s | sub(":.*"; "")) is outside a CARD block")
         else . end
       | .last = (if ($s | startswith("PATTERN:")) then (if (.patterns | length) > $np then .patterns[-1].id else false end)
           elif .cur == null and ($s == "" or ($s | startswith("MATCH:"))) then .last else null end))
@@ -349,7 +357,7 @@ PSPARSE='def lead: sub("^[\\s*`_>#-]+"; ""); def tag: lead | sub("[\\s*`_]+$"; "
         elif $u != null then skip($c.proofLine; "CARD \($c.n) cites \"\($u)\" in PROOF, not a self-heal id that the dossier gives")
         elif $k < $min then skip($c.proofLine; "CARD \($c.n) cites \($ok | length | count("commit"))\(if $hs == [] then "" else " and \($hs | length | count("self-heal"))" end) of the scanned range in PROOF, fewer than \($min)")
         elif ($p.target | ascii_downcase) == ($core | ascii_downcase) and (($ccw | type) != "number" or $ccw >= $coremax) then skip($c.line; "CARD \($c.n) adds to \($core), which has \($ccw // "an unknown number of") words: \($coremax) or more")
-        else .cards += [$c | {n, line, title, pattern: $p.id, tier: $p.tier, target: $p.target, proof: ($ok + $hs), body}] end)
+        else .cards += [$c | {n, line, title, pattern: $p.id, tier: $p.tier, target: $p.target, proof: ($ok + $hs), rule, body}] end)
   | {patterns, cards, skipped, promoteHarm, dropStale, clusterBatches}'
 psparse() { # <text file> <the record>
   local id f plan ccw gone heals sigs n t b why x bad='{}'
@@ -369,37 +377,55 @@ psparse() { # <text file> <the record>
     --argjson gone "$gone" --argjson heals "$heals" --argjson sigs "$sigs" --arg hid "$PSHEALID" --argjson maxb "$PSMAXBATCH" --slurpfile shas <(jq -Rc 'select(test("^[0-9a-f]{40,64}$"))' "$f.shas" 2>/dev/null) "$PSPARSE" "$1") || return
   # A card whose text issueform() refuses (gh_write() files no such issue), or that psprivate() refuses, is left out,
   # named by its CARD line.
-  while IFS=$'\t' read -r n x t b; do
-    t=$(jq -r . <<<"$t") b=$(jq -r . <<<"$b")
+  while IFS=$'\t' read -r n x t b r; do
+    t=$(jq -r . <<<"$t") b=$(jq -r . <<<"$b") r=$(jq -r . <<<"$r")
     if ! why=$(issueform "$b"); then
       [ "$why" = "$ISSUEFORM_WHY" ] && why="CARD $n has no ## Done when section with an item" || why="CARD $n: ${why#Not run: }"
-    else why=$(psprivate "$t" "$b"); [ -n "$why" ] || continue; why="CARD $n $why"; fi
+    else why=$(psprivate "$t" "$b"$'\n'"$r"); [ -n "$why" ] || continue; why="CARD $n $why"; fi
     bad=$(jq -c --arg n "$n" --argjson l "$x" --arg w "$why" '.[$n] = {line: $l, why: $w}' <<<"$bad")
-  done < <(jq -r '.cards[] | "\(.n)\t\(.line)\t\(.title | tojson)\t\(.body | tojson)"' <<<"$plan")
+  done < <(jq -r '.cards[] | "\(.n)\t\(.line)\t\(.title | tojson)\t\(.body | tojson)\t\(.rule // "" | tojson)"' <<<"$plan")
   # Each pattern keeps the self-heal ids that its kept cards cite (healIds), whose rate psstore() keeps once it lands.
   plan=$(jq -c --argjson bad "$bad" --argjson maxc "$PSMAXCARDS" --arg hid "$PSHEALID" '.skipped += [.cards[] | $bad[.n | tostring] // empty]
     | .cards |= map(select($bad[.n | tostring] == null))
     | .skipped += [.cards[$maxc:][] | {line, why: "CARD \(.n) is over the limit of \($maxc) cards a scan"}]
     | .cards |= (.[:$maxc] | map(del(.line))) | .skipped |= sort_by(.line)
     | .cards as $cs | .patterns |= map(.id as $p | .healIds = ([$cs[] | select(.pattern == $p) | .proof[] | select(test($hid))] | unique))' <<<"$plan") || return
+  plan=$(psnotes "$plan") || return
   psmatches "$plan" "$f"
+}
+# The note of each card of a scan's proposals <plan> whose RULE is like a rule of the project's rule files
+# (tools/commitaudit.py --similar, read on $MAIN): note, the text, or null. A comparison that cannot be run, or whose
+# answer does not read, gives each card null, and the scan goes on: the note leaves out no card and changes no text.
+psnotes() { # <plan>
+  local in out
+  in=$(jq -c '[.cards[] | {n, tier, target, proof, rule}]' <<<"$1") || return
+  out=$(python3 "$CODE/tools/commitaudit.py" --similar --repo "$MAIN" <<<"$in" 2>/dev/null) \
+    && jq -e 'objects | all(.[]; type == "string")' <<<"$out" > /dev/null 2>&1 || out='{}'
+  jq -c --argjson s "$out" '.cards |= map(.note = ($s[.n | tostring] // null))' <<<"$1"
 }
 # The MATCH of each pattern of a scan's proposals <plan>, tested (tools/detectors.py) on the commits that the pattern's
 # kept cards cite in PROOF (its self-heal ids are no commits), at the dossier's head (<facts file prefix>.facts
 # headSha), with the pack's test files' expression (TESTRX, names(), lib/prompts.sh). A matched pattern keeps match and
 # matchGlob, and matchProof {shows, of}: how many of its proof commits show it; any other drops them, and skipped
-# names its MATCH line with why it is not matched. A test that cannot be run, or whose answer does not read, gives each
-# match not matched with why, and the scan goes on. A plan with no MATCH runs no test.
+# names its MATCH line with why it is not matched. Each pattern takes alsoFits (issue 3093): for a matched match or a
+# fixed signature, the recent commits outside its proof commits that it fits, {hits, commits, days, partial, head,
+# sample: [{sha, file, line}]} (tools/detectors.py also()); null for a pattern with neither, or a pass that read no
+# commit. A test that cannot be run, or whose answer does not read, gives each match not matched with why and each
+# alsoFits null, and the scan goes on. A plan with neither a MATCH nor a signature runs no test.
 psmatches() { # <plan> <facts file prefix>
   local in head out='' err
-  in=$(jq -c --arg hid "$PSHEALID" '.cards as $cs | [.patterns[] | select(.match != null) | .id as $p
-    | {id, match, glob: .matchGlob, proofs: ([$cs[] | select(.pattern == $p) | .proof[] | select(test($hid) | not)] | unique)}]' <<<"$1") || return
+  in=$(jq -c --arg hid "$PSHEALID" '.cards as $cs | [.patterns[] | select(.match != null or (.signature | type) == "string") | .id as $p
+    | {id, proofs: ([$cs[] | select(.pattern == $p) | .proof[] | select(test($hid) | not)] | unique)}
+      + if .match != null then {match, glob: .matchGlob} else {signature} end]' <<<"$1") || return
   if [ "$in" != '[]' ]; then
     head=$(jq -r '.headSha | strings' "$2.facts" 2>/dev/null)
     [ -n "${TESTRX:-}" ] || names > /dev/null 2>&1 || :
     if err=$(python3 "$CODE/tools/detectors.py" --repo "$MAIN" --head "$head" --tests "${TESTRX:-}" <<<"$in" 2>&1 > "$2.matches"); then
-      out=$(jq -ce 'select(type == "array" and all(.[]; type == "object" and (.id | type) == "string" and (.matched | type) == "boolean"
-        and (.shows | type | IN("number", "null")) and (.proofs | type) == "number" and (.why | type | IN("string", "null"))))' "$2.matches" 2>/dev/null) || err="its answer does not read"
+      out=$(jq -ce 'def fits: . == null or (type == "object" and keys == ["commits", "days", "head", "hits", "partial", "sample"]
+          and all(.hits, .commits, .days; type == "number") and (.partial | type) == "boolean" and (.head | type) == "string"
+          and (.sample | type == "array" and all(.[]; type == "object" and all(.sha, .file; type == "string") and (.line | type) == "number")));
+        select(type == "array" and all(.[]; type == "object" and (.id | type) == "string" and (.alsoFits | fits) and ((has("matched") | not) or ((.matched | type) == "boolean"
+        and (.shows | type | IN("number", "null")) and (.proofs | type) == "number" and (.why | type | IN("string", "null"))))))' "$2.matches" 2>/dev/null) || err="its answer does not read"
     fi
     rm -f "$2.matches"
     [ -n "$out" ] || out=$(jq -c --arg w "the match could not be tested: ${err:0:200}" 'map({id, matched: false, shows: null, proofs: (.proofs | length), why: $w})' <<<"$in") || return
@@ -407,7 +433,7 @@ psmatches() { # <plan> <facts file prefix>
   jq -c --argjson r "${out:-[]}" '($r | map({key: .id, value: .}) | from_entries) as $r
     | .skipped += [.patterns[] | select(.match != null) | select($r[.id].matched != true)
       | {line: .matchLine, why: "MATCH of PATTERN \(.id) is not matched: \($r[.id].why // "it was not tested")"}]
-    | .patterns |= map(if .match == null then . elif $r[.id].matched == true then .matchProof = {shows: $r[.id].shows, of: $r[.id].proofs}
+    | .patterns |= map(.alsoFits = ($r[.id].alsoFits // null) | if .match == null then . elif $r[.id].matched == true then .matchProof = {shows: $r[.id].shows, of: $r[.id].proofs}
         else del(.match, .matchGlob) end | del(.matchLine))
     | .skipped |= sort_by(.line)' <<<"$1"
 }

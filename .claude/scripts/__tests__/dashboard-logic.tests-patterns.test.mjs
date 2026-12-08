@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Commit patterns box's rules that use no page (parts/tests-patterns.js landedRow(), effLine() and patternRow()):
 // the Recurrence text and the Outcome chip of a landed pattern from its tracked entry (pssnap(), lib/patternscan.sh),
-// the box's line of how many counted landed patterns are Lower after, and the drawer's Matches chip of a matched
-// pattern. The part is run in a bare context that gives it only DASH_APP.part, so no page is built.
+// the box's line of how many counted landed patterns are Lower after, the drawer's Matches chip of a matched
+// pattern, a card's similar-rule note under its title, and the pattern's Also fits line with the sample commits. The part is run in a bare context that gives it only DASH_APP.part, so no page is built.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 let api = null;
-// num, obj, list and plural as panels/tests.js gives them to the part; tests(), field() and button() as stubs, with
-// no pattern in the store, for patternRow().
+// num, obj, list and plural as panels/tests.js gives them to the part; tests(), field(), button(), filedOf() (no card
+// filed) and editor() as stubs, with no pattern in the store, for patternRow().
 const shared = {
   S: {}, ACTS: {},
   tests: () => ({ patternScan: { patterns: [] } }),
-  field: () => ({}), button: () => ({}),
+  field: () => ({}), button: () => ({}), filedOf: () => null, editor: () => ({ cls: 'editor' }),
   plural: (k, one, many) => `${k} ${k === 1 ? one : many}`,
   num: (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null),
   obj: (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null),
@@ -66,4 +66,58 @@ test('patternRow: a matched pattern has the Matches chip of its proof commits, a
   assert.deepEqual(chips({ id: 'm', match: 'x', matchGlob: '*.sh', matchProof: { shows: 2, of: 3 } }),
     [{ chip: 'Matches 2 of 3 proof commits', tone: 'ok' }]);
   assert.deepEqual(chips({ id: 'n', match: null, matchProof: null }), []);
+});
+
+// Bug it catches (issue 3093): the drawer shows no recent commit that a pattern's detector also fits, shows a wrong
+// count or head, leaves out the time-limit ending or the sample's file and line, draws a sample commit with no link to
+// it, links a sample's file and line to HEAD (where the line may have moved or gone) and not to the sample's own
+// commit, or draws an Also fits line for a pattern with alsoFits null. fill() keeps its text on the plain object; the
+// links are the real text part's (parts/app-text.js codeEl() and linkTo(), on plain-data nodes), so no page is built.
+test('patternRow: the Also fits line and its linked sample commits, the 0-hit line, the time-limit ending, none for null', () => {
+  const node = (tag, cls, text) => ({ tag, cls, text, dataset: {}, kids: [], append(...k) { this.kids.push(...k); } });
+  const app = { h: node, bind: (f) => f() };
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-text.js', import.meta.url), 'utf8'),
+    { window: { DASH_APP: { core: (fn) => Object.assign(app, fn(app)) } } });
+  shared.S.ctx = { h: node, chip: (chip, tone) => ({ chip, tone }), text: { ...app.findingText, fill: (el, s) => Object.assign(el, { said: s }) } };
+  const head = 'abcdef0123456789abcdef0123456789abcdef01', repo = 'https://github.com/example/repo';
+  const sha = (d) => d.repeat(40), sample = [['1', 'a.sh', 4], ['2', 'src/b.sh', 9], ['3', 'c.sh', 12]].map(([d, file, line]) => ({ sha: sha(d), file, line }));
+  const also = (alsoFits) => api.patternRow({ id: 's' }, { id: 'p', severity: 'P2', target: 'a.sh', summary: 's', alsoFits }, [], { why: new Map() }, repo)
+    .kids.find((k) => k && k.dataset && k.dataset.item === 'also');
+  const ul = also({ hits: 3, commits: 500, days: 3, partial: false, head, sample });
+  assert.equal(ul.kids[0].said, 'Also fits 3 of the 500 commits through abcdef0 (3 days)');
+  assert.deepEqual(ul.kids.slice(1).map((li) => [li.kids[0].href, li.kids[0].kids[0].text, li.kids[2].href, li.kids[2].kids[0].text]), [
+    [`${repo}/commit/${sha('1')}`, '1111111', `${repo}/blob/${sha('1')}/a.sh#L4`, 'a.sh:4'],
+    [`${repo}/commit/${sha('2')}`, '2222222', `${repo}/blob/${sha('2')}/src/b.sh#L9`, 'src/b.sh:9'],
+    [`${repo}/commit/${sha('3')}`, '3333333', `${repo}/blob/${sha('3')}/c.sh#L12`, 'c.sh:12']]);
+  const none = also({ hits: 0, commits: 500, days: 3, partial: false, head, sample: [] });
+  assert.deepEqual(none.kids.map((k) => k.said), ['Fits no other commit of the 500 through abcdef0 (3 days)']);
+  assert.equal(also({ hits: 1, commits: 40, days: 0.5, partial: true, head, sample: sample.slice(0, 1) }).kids[0].said,
+    'Also fits 1 of the 40 commits through abcdef0 (0.5 days), stopped at the time limit');
+  assert.equal(also(null), undefined);
+});
+
+// Bug it catches (issue 3092): a card whose RULE is like a rule the project has (its note, psnotes(),
+// lib/patternscan.sh) shows no note in the drawer, or shows it somewhere other than under its title (after the body,
+// or on another card, or not at all on a card that has proof commits, as each scanned card has), or a card with no
+// note gets an empty line. The card's row is drawn by patternRow() with a ctx of plain nodes; fill() keeps its text,
+// so the row's parts are read in order with no page.
+test('patternRow: a card\'s similar-rule note shows under its title, a card with no note has none', () => {
+  const node = (tag, cls, text) => ({ tag, cls, text, dataset: {}, kids: [], setAttribute() {}, addEventListener() {},
+    append(...k) { this.kids.push(...k); } });
+  shared.S.ctx = { h: node, chip: (chip, tone) => ({ chip, tone }), textRows: (s, cls) => node('div', cls, s),
+    text: { fill: (el, s) => { el.text = s; return el; } } };
+  const NOTE = 'Similar to a rule you have, in `.conveyor/rules/a.md`: Never call sed -i.';
+  const SHA = 'abc1234def5678abc1234def5678abc1234def56';
+  const cards = [{ n: 1, title: 'Lint sed', pattern: 'p', proof: [SHA], body: 'B1', note: NOTE },
+    { n: 2, title: 'Other', pattern: 'p', proof: [], body: 'B2', note: null }];
+  const ul = api.patternRow({ id: 's' }, { id: 'p', severity: 'P2', target: 'a.sh', summary: 's' }, cards,
+    { why: new Map(), edits: new Map(), cards: new Set() }, '').kids.find((k) => k && k.cls === 'tests-list tests-patterns-cards');
+  const parts = (li) => li.kids.filter((k) => k && typeof k === 'object').map((k) => [k.cls, k.text]);
+  const [one, two] = ul.kids.map(parts);
+  const at = (xs, cls) => xs.findIndex(([c]) => c === cls);
+  // From the title to the body: the title, the proof line and then the note, nothing else between.
+  assert.deepEqual(one.slice(at(one, 'tests-patterns-title'), at(one, 'why-block tests-patterns-body')), [
+    ['tests-patterns-title', '1. Lint sed'], ['board-from', 'Proof:'], ['why-code', SHA.slice(0, 7)],
+    ['tests-fact tests-patterns-note', NOTE]]);
+  assert.equal(at(two, 'tests-fact tests-patterns-note'), -1);
 });

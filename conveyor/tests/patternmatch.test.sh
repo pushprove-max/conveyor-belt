@@ -3,7 +3,7 @@
 # timeout: 120
 # Engine cases: the MATCH line of a pattern scan's text (psparse() and psmatches(), lib/patternscan.sh), which a LINT
 # pattern with no fixed signature may give, tested on the commits its cards cite (tools/detectors.py), and what the
-# store keeps of a matched one (psmark()).
+# store keeps of a matched one (psmark()); and the note on a card whose RULE line is like a rule of the project (psnotes()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -50,6 +50,14 @@ t_patternmatchline() {
       {id: "slow", signature: null, match: null, matchGlob: null, matchProof: null}]' <<<"$out" > /dev/null \
     || fail "the MATCH lines were not read so (date-calls matched with its whole expression, the others none, fixed keeping its signature): $out"
   [ "$(jq -c '[.cards[].pattern]' <<<"$out")" = '["date-calls","weak","slow"]' ] || fail "a card of a pattern whose match was not matched was dropped: $out"
+  # Bug (issue 3093): the record had no alsoFits, so the drawer could not show what a detector fits beyond its proof
+  # commits. Of the 5 commits (setup's 2, c, a, b), date-calls (matched) reads the 3 that are not its proofs a and b,
+  # and fits none; fixed (the signature gnu-only-call, with no card and so no proof) reads all 5 and fits a's
+  # `date -d` line; the others have no detector.
+  jq -e --arg h "$b" --arg a "$a" '[.patterns[] | [.id, (.alsoFits | if . then {hits, commits, head, partial, s: [.sample[].sha]} else . end)]] == [
+      ["date-calls", {hits: 0, commits: 3, head: $h, partial: false, s: []}], ["weak", null], ["inv", null],
+      ["fixed", {hits: 1, commits: 5, head: $h, partial: false, s: [$a]}], ["slow", null]]' <<<"$out" > /dev/null \
+    || fail "the record's alsoFits was not the pass of each pattern's detector (null with none): $(jq -c '[.patterns[] | {id, alsoFits}]' <<<"$out")"
   jq -e '.skipped == [{line: 4, why: "MATCH of PATTERN weak is not matched: shows in 0 of 2 proof commits"},
       {line: 6, why: "MATCH of PATTERN inv is skipped: only a LINT pattern takes one, not one of the tier TEST-INVARIANT"},
       {line: 8, why: "MATCH of PATTERN fixed is skipped: the pattern has the fixed signature gnu-only-call"},
@@ -76,4 +84,38 @@ t_patternmatchline() {
   out=$(jq -c '.patterns[] | select(.id == "date-calls") | {status, landedSha, match, signatureKnown}' "$ta/patterns.json")
   [ "$out" = "$(jq -cn --arg a "$a" --arg rx "$rx" '{status: "landed", landedSha: $a, match: $rx, signatureKnown: true}')" ] \
     || fail "psland() did not land the pattern with its card's match and signatureKnown true: $out"
+}
+
+# Bug (issue 3092): no code compared a card's RULE line with the project's rule files, so a card that repeats a rule
+# had no note. psparse() runs the comparison (tools/commitaudit.py --similar) on main's checkout: the card whose RULE
+# says the pack's card rule in other words gets the note, with the added sentence of a LINT card, and keeps its title
+# and text (the RULE line is no part of the text; a fenced RULE example in the text stays text, where it once
+# skipped the card as a second RULE line); a card with no RULE line is kept with note null; a card whose RULE names an
+# email is refused by psprivate(), where the RULE once went to the record unchecked. The core card
+# rules are a file of the case, so the engine's own rules give no note.
+t_patternrulenote() {
+  setup '[]'
+  local ta=$ST/testactions a b out want
+  mkdir -p "$ta" "$R/mx" "$R/.conveyor" || fail "the test actions' folder could not be made"
+  echo a > "$R/mx/a.sh" && git -C "$R" add mx && git -C "$R" commit -qm 'feat: a' && a=$(git -C "$R" rev-parse HEAD) || fail "the first proof commit"
+  echo b > "$R/mx/a.sh" && git -C "$R" commit -qam 'fix: b' && b=$(git -C "$R" rev-parse HEAD) || fail "the second proof commit"
+  printf '%s\n' "$a" "$b" > "$ta/0000000000e1.shas" && jq -n --arg h "$b" '{headSha: $h}' > "$ta/0000000000e1.facts" || fail "the dossier"
+  echo 'A test names the bug it catches in its name or in a comment beside it.' > "$R/.conveyor/card-rules.md"
+  echo 'A card writes no secret into a file.' > "$T/$CASE/core.md"
+  { echo 'PATTERN: test-names | LINT | P2 | mx/a.sh | none | 1 | tests that name no bug'
+    printf '%s\n' 'CARD: Lint test names' 'FOR: test-names' "PROOF: $a, $b" 'RULE: Each test names in its name or a comment the bug it catches.' \
+      'Add a lint.' '```' 'RULE: <one sentence>' '```' '## Done when' '- [ ] The lint fails a test that names no bug.' 'END CARD'
+    printf '%s\n' 'CARD: Lint test names again' 'FOR: test-names' "PROOF: $a, $b" 'Add a lint.' '## Done when' '- [ ] The lint fails it.' 'END CARD'
+    printf '%s\n' 'CARD: Send reports' 'FOR: test-names' "PROOF: $a, $b" 'RULE: Send failure reports to qa@example.com.' 'Add a lint.' '## Done when' '- [ ] It holds.' 'END CARD'
+  } > "$ta/0000000000e1.txt"
+  fx_in 'export CONVEYOR_CARD_RULES="$T/$CASE/core.md"; psparse "$TESTACTS/0000000000e1.txt" "{\"id\": \"0000000000e1\", \"mode\": \"history\"}"'
+  [ "$RC" = 0 ] || fail "psparse failed: $(cat "$T/$CASE/run.out")"
+  out=$(jq -c '[.cards[] | {title, rule, note, body}]' "$T/$CASE/run.out")
+  want=$(jq -cn '[{title: "Lint test names", rule: "Each test names in its name or a comment the bug it catches.",
+      note: "Similar to a rule you have, in .conveyor/card-rules.md: A test names the bug it catches in its name or in a comment beside it. If this check replaces that rule, say so in the card'"'"'s text before you file it.",
+      body: "Add a lint.\n```\nRULE: <one sentence>\n```\n## Done when\n- [ ] The lint fails a test that names no bug."},
+    {title: "Lint test names again", rule: null, note: null, body: "Add a lint.\n## Done when\n- [ ] The lint fails it."}]')
+  [ "$out" = "$want" ] || fail "the card that repeats the pack's rule did not get the note with its title and text kept (a fenced RULE example is text, not a second RULE line), or the card with no RULE line was not kept with no note, or the card whose RULE names an email was kept: $out"
+  jq -e '[.skipped[].why] | index("CARD 3 names a person, an email, a link or a handle")' "$T/$CASE/run.out" > /dev/null \
+    || fail "the card whose RULE names an email was not refused by the privacy check: $(jq -c .skipped "$T/$CASE/run.out")"
 }

@@ -6,6 +6,7 @@ Run by conveyor/unit/unit.sh when a file below changes: PYTHONPATH=conveyor pyth
 # unit: conveyor/tools/commitaudit.py
 # unit: conveyor/pylib/shellline.py
 # unit: conveyor/pylib/landrate.py
+# unit: conveyor/pylib/ruletext.py
 import importlib.util
 import json
 import os
@@ -235,6 +236,139 @@ class Landed(unittest.TestCase):
             got = json.load(fh)['landed']
         self.assertEqual([(x['before'], x['after'], x['outcome']) for x in got],
                          [(None, None, 'Rate not available: time limit')])
+
+
+# The rules of the fixture repository of Similar: each paragraph is over 100 characters, so a note cuts it.
+SRCRULE = ('Each shell script quotes every variable expansion before it passes the value to a command, so a path '
+           'with spaces stays one word.')
+TESTRULE = ('A test names the bug it catches in its name or in a comment beside it, and its assertion fails when that '
+            'bug comes back.')
+WEBHEAD = 'Web pages stop idle drawer views safely'
+WEBRULE = 'A page escapes each value it draws from a record before it puts the value into the markup of the drawer view.'
+SECRET = 'An outside rule file holds private words that the scan never reads: zebra quokka narwhal okapi tapir.'
+CORERULE = 'A card never writes a code file from the shell with a redirect, a heredoc or a script that opens it.'
+
+
+class Similar(unittest.TestCase):
+    """similar() (pylib/ruletext.py notes()): the note on a card whose RULE line is like a rule the project has
+    (issue 3092: no code compared a card's rule with the rule files, so a card that repeats a rule cost a build)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.repo, out = os.path.join(cls.tmp.name, 'r'), os.path.join(cls.tmp.name, 'outside')
+        files = {'.conveyor/project.json': json.dumps({'areas': {'src/*.sh': '.conveyor/rules/src.md', 'web/*.js': '.conveyor/rules/web.md',
+                                                                 'lib/*': 'linked.md'}}),
+                 '.conveyor/card-rules.md': '# Card rules\n\nIntro text of the pack.\n\n- {}\n  comment {}\n'.format(*TESTRULE.split(' comment ')),
+                 '.conveyor/rules/src.md': f'{SRCRULE}\n', '.conveyor/rules/web.md': f'# {WEBHEAD}\n\n- {WEBRULE}\n',
+                 'src/a.sh': 'echo a\n', 'web/a.js': 'x\n', 'doc/a.txt': 'y\n'}
+        os.makedirs(out)
+        with open(os.path.join(out, 'secret.md'), 'w', encoding='utf-8') as fh:
+            fh.write(SECRET + '\n')
+        with open(os.path.join(out, 'card-core.md'), 'w', encoding='utf-8') as fh:
+            fh.write(CORERULE + '\n')
+        g = ['git', '-C', cls.repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com']
+        subprocess.run(['git', 'init', '-q', cls.repo], check=True)
+        cls.sha = {}
+        for name, paths in (('base', [p for p in files if not p.startswith(('src/', 'web/', 'doc/'))]),
+                            ('src', ['src/a.sh']), ('web', ['web/a.js']), ('doc', ['doc/a.txt'])):
+            for p in paths:
+                os.makedirs(os.path.dirname(os.path.join(cls.repo, p)), exist_ok=True)
+                with open(os.path.join(cls.repo, p), 'w', encoding='utf-8') as fh:
+                    fh.write(files[p])
+            subprocess.run([*g, 'add', '-A'], check=True)
+            subprocess.run([*g, 'commit', '-qm', name], check=True)
+            cls.sha[name] = subprocess.run([*g, 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
+        # An area rule path in the repository that is a link to a file outside it.
+        os.symlink(os.path.join(out, 'secret.md'), os.path.join(cls.repo, 'linked.md'))
+        cls.core = os.path.join(out, 'card-core.md')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def notes(self, *cards):
+        with mock.patch.dict(os.environ, {'CONVEYOR_CARD_RULES': self.core}):
+            return ca.similar(self.repo, list(cards))
+
+    @staticmethod
+    def card(n, tier, rule, target='x/y.md', proof=()):
+        return {'n': n, 'tier': tier, 'target': target, 'proof': list(proof), 'rule': rule,
+                'title': f'Card {n}', 'body': 'Text.\n## Done when\n- [ ] It holds.'}
+
+    def test_an_area_rule_card_that_says_a_rule_in_another_word_order_gets_the_note(self):
+        # Bug caught: a card that repeats an area rule in other words gets no note (no comparison, or the order counts),
+        # or the note changes the card (its checkbox or text).
+        c = self.card(1, 'AREA-RULE', 'Before a value passes to a command, every variable expansion of each shell script is quoted.',
+                      target='.conveyor/rules/src.md')
+        kept = json.loads(json.dumps(c))
+        self.assertEqual(self.notes(c), {'1': f'Similar to a rule you have, in .conveyor/rules/src.md: {SRCRULE[:100]}'})
+        self.assertEqual(c, kept)
+
+    def test_a_lint_card_that_says_a_text_rule_gets_the_note_with_the_added_sentence(self):
+        # Bug caught: a check card that repeats a rule of the pack's card rules (a list item over two lines) gets no
+        # note, or a note with no word on whether the check replaces the rule.
+        c = self.card(2, 'LINT', 'Each test names in its name or a comment the bug it catches.')
+        self.assertEqual(self.notes(c), {'2': f'Similar to a rule you have, in .conveyor/card-rules.md: {TESTRULE[:100]} '
+                                              "If this check replaces that rule, say so in the card's text before you file it."})
+
+    def test_a_rule_under_the_share_and_a_card_with_no_rule_get_no_note(self):
+        # Bug caught: a rule that shares under 0.6 of its words with each paragraph (3 of 8 here) gets a note, or a
+        # card with no RULE line is compared, or fails the comparison.
+        low = self.card(3, 'BRIEF-HINT', 'A test names its bug before the build starts the deploy pipeline.')
+        self.assertEqual(self.notes(low, self.card(4, 'AREA-RULE', None, target='.conveyor/rules/src.md')), {})
+
+    def test_an_excerpt_cut_inside_a_code_span_drops_the_open_backtick(self):
+        # Bug caught: the 100-character cut of the core rule on event barriers ends inside its `sleep` code span, so the
+        # note holds an unmatched backtick that the Board's drawer shows raw.
+        core = os.path.join(os.path.dirname(os.path.dirname(TOOL)), 'rules', 'card-core.md')
+        with mock.patch.dict(os.environ, {'CONVEYOR_CARD_RULES': core}):
+            got = ca.similar(self.repo, [self.card(12, 'BRIEF-HINT', 'Never poll with sleep when an event barrier exists.')])
+        self.assertEqual(got, {'12': 'Similar to a rule you have, in card-core.md: Wait on an event barrier (FIFO, promise, '
+                                     'channel) or a virtual clock where one exists, never a'})
+
+    def test_a_heading_is_not_a_rule(self):
+        # Bug caught: a Markdown heading that shares the card's words (all 5 here) gives a note that quotes the
+        # heading, though no paragraph or list item of the file reaches the share.
+        c = self.card(11, 'AREA-RULE', 'Stop idle drawer views safely.', target='.conveyor/rules/web.md')
+        self.assertEqual(self.notes(c), {})
+
+    def test_an_area_rule_file_is_compared_only_with_a_card_of_its_target_or_of_a_proof_commit_in_its_area(self):
+        # Bug caught: an area rule file compared with every card (a note from a rule the card's area does not have),
+        # or with none, or a RULE-AUDIT card (whose subject is the rule files) compared.
+        rule = 'A page escapes each value from a record before it goes into the markup of the drawer view.'
+        got = self.notes(self.card(5, 'AREA-RULE', rule, target='.conveyor/rules/web.md'),
+                         self.card(6, 'TEST-INVARIANT', rule, proof=[self.sha['web'], 'h0123456789ab']),
+                         self.card(7, 'AREA-RULE', rule, target='.conveyor/rules/src.md', proof=[self.sha['src'], self.sha['doc']]),
+                         self.card(8, 'RULE-AUDIT', rule, target='.conveyor/rules/web.md'))
+        self.assertEqual(sorted(got), ['5', '6'])
+        self.assertTrue(got['5'].startswith('Similar to a rule you have, in .conveyor/rules/web.md: '), got)
+
+    def test_a_rule_file_outside_the_repository_is_named_by_its_file_name_alone(self):
+        # Bug caught: the core card rules of the engine, outside the project's repository, named by a folder of the
+        # host (a home path in a card).
+        got = self.notes(self.card(9, 'BRIEF-HINT', 'A card never writes a code file from the shell with a heredoc or a redirect.'))
+        self.assertEqual(got, {'9': f'Similar to a rule you have, in card-core.md: {CORERULE[:100]}'})
+
+    def test_an_area_rule_path_linked_outside_the_repository_is_not_read(self):
+        # Bug caught: an area rule path of the pack that is a link out of the repository is read, and its text goes
+        # into the scan's record in a note.
+        got = self.notes(self.card(10, 'AREA-RULE', 'The scan never reads private words: zebra quokka narwhal okapi tapir.', target='linked.md'))
+        self.assertEqual(got, {})
+        self.assertNotIn('zebra', json.dumps(got))
+
+    def test_the_scan_dossier_counts_no_words_of_an_area_rule_linked_outside_the_repository(self):
+        # Bug caught: defenses() follows the linked.md link out of the repository and puts the outside file's word
+        # count in the dossier's defenses.areaRules.
+        out = os.path.join(self.tmp.name, 'dossier.json')
+        with mock.patch.dict(os.environ, {'CONVEYOR_CARD_RULES': self.core}):
+            self.assertEqual(ca.main(['--repo', self.repo, '--since', 'all', '--diffs', 'none', '--out', out]), 0)
+        with open(out, encoding='utf-8') as fh:
+            got = json.load(fh)['defenses']
+        self.assertEqual({r['file']: r['words'] for r in got['areaRules']},
+                         {'.conveyor/rules/src.md': len(SRCRULE.split()), '.conveyor/rules/web.md': len(WEBRULE.split()) + len(WEBHEAD.split()) + 2,
+                          'linked.md': None})
+        self.assertIsInstance(got['cardRulesWords'], int)
 
 
 if __name__ == '__main__':

@@ -56,9 +56,13 @@ sampleShas are newest first, at most MAXSAMPLES. When the JSON is over MAXBYTES,
 the longest list, until it fits. With --shas <file>, the SHAs of the commits it read (the range's, as above: at most
 MAXCOMMITS, newest first) go to <file>, one a line, written as <file> is: lib/patternscan.sh checks a card's PROOF
 against them. A bad argument, a git failure or a patterns file it cannot read exits 1 with why.
+commitaudit.py --similar [--repo <checkout>] reads a scan's cards ([{n, tier, target, proof, rule}], lib/patternscan.sh
+psnotes()) on stdin and prints {<n>: <note>} for each card whose RULE is like a rule of the project's rule files
+(similar()); cards it cannot read, or a git failure, exit 1 with why.
 """
 import argparse
 import fnmatch
+import itertools
 import json
 import os
 import re
@@ -70,6 +74,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from pylib.healaudit import healrates, healtimes, selfheals
 from pylib.landrate import COUNTSEC, TIMELIMIT, landedlist, limited, outcome
+from pylib.ruletext import defenses, notes
 from pylib.shellline import shellcode, shelllines, sleepcode, sleeplines
 from pylib.snapshot.facts import writeatomic
 
@@ -154,7 +159,8 @@ TRAILER = re.compile(r'(Conveyor card \S+|Co-Authored-By:.*|Closes #\d+.*|Follow
 STILL = re.compile(r'\bstill\b', re.IGNORECASE)
 HUNK = re.compile(r'@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
 NUMSTAT = re.compile(r'(\d+|-)\t(\d+|-)\t(.+)')
-LIMIT = re.compile(r'wc -c < "\$f"\)" -le (\d+)')
+# The share of a card's RULE words a rule must have for the card's note (similar()): a first value; it changes the note alone.
+SIMILAR = 0.6
 
 
 def pattern(entry, where):
@@ -424,15 +430,21 @@ def git(repo, *args, data=None):
 
 
 def scan(repo, revs, paths, diffs, pats, renames=False, inside=None):
-    """The commits of `git log <revs> -- <paths>`, newest first, with their files and the patterns they match; a moved
-    file is a file removed and one added, or with renames a move (-M over each commit's whole diff, --full-diff, so one
-    moved in from outside <paths> too), and inside(path), when given, keeps only the files and lines it holds."""
-    commits, cur, log = [], None, GITLOGM + ['--full-diff'] if renames else GITLOG
-    for ev in events(gitlines(repo, log + (['-p', '-U0'] if diffs else ['--numstat']) + revs + ['--', *paths])):
+    return list(walk(repo, revs, paths, diffs, pats, renames, inside))
+
+
+def walk(repo, revs, paths, diffs, pats, renames=False, inside=None):
+    """The commits of `git log <revs> -- <paths>`, newest first, each once its diff is read, with their files, sigs and
+    hits (found: [(pattern, path, line)]); a moved file is a file removed and one added, or with renames a move (-M over
+    each commit's whole diff, --full-diff, so one moved in from outside <paths> too); inside(path) keeps its files."""
+    cur, log = None, GITLOGM + ['--full-diff'] if renames else GITLOG
+    stream = events(gitlines(repo, log + (['-p', '-U0'] if diffs else ['--numstat']) + revs + ['--', *paths]))
+    for ev in itertools.chain(stream, [('commit', None)]):  # the last commit ends at the stream's end
         if ev[0] == 'commit':
-            cur = commit(ev[1])
-            cur['m'] = Matches(pats, repo, cur['sha'])
-            commits.append(cur)
+            if cur is not None:
+                cur['sigs'] = {p['id'] for p, _, _ in cur.setdefault('found', cur.pop('m').found)}
+                yield cur
+            cur = None if ev[1] is None else {**(c := commit(ev[1])), 'm': Matches(pats, repo, c['sha'])}
         elif cur is None or (inside and not inside(ev[1])):
             continue
         elif ev[0] == 'file':
@@ -445,9 +457,6 @@ def scan(repo, revs, paths, diffs, pats, renames=False, inside=None):
             f = cur['files'].setdefault(ev[1], [0, 0])
             f[0 if ev[0] == 'add' else 1] += 1
             cur['m'].line(*ev)
-    for c in commits:
-        c['sigs'] = {p['id'] for p, _, _ in c.pop('m').found}
-    return commits
 
 
 def samples(commits):
@@ -517,50 +526,11 @@ def history(commits, headtime):
             'diffSignatures': signatures(commits, recent), 'hotspots': hotspots(commits, recent)}
 
 
-def words(path):
-    try:
-        with open(path, encoding='utf-8') as fh:
-            return len(fh.read().split())
-    except (OSError, UnicodeDecodeError):
-        return None
-
-
-def defenses(repo):
-    """The rules and lint commands a card works under; a pack of a shape it does not know is a ValueError."""
-    limit = None
-    try:
-        with open(os.path.join(HERE, '..', 'tests', 'cardrules.test.sh'), encoding='utf-8') as fh:
-            m = LIMIT.search(fh.read())
-            limit = int(m[1]) if m else None
-    except OSError:
-        pass
-    packfile = os.path.join(repo, '.conveyor', 'project.json')
-    try:
-        with open(packfile, encoding='utf-8') as fh:
-            pack = json.load(fh)
-    except FileNotFoundError:
-        pack = {}
-    except (OSError, json.JSONDecodeError) as e:
-        raise ValueError(f'the pack {packfile} cannot be read: {e}') from None
-    areas, lint = (pack.get('areas') or {}, pack.get('lint') or {}) if isinstance(pack, dict) else (None, None)
-    if not isinstance(areas, dict) or not all(isinstance(v, str) for v in areas.values()):
-        raise ValueError(f'the pack {packfile}: areas is not an object of <glob>: <rule file>')
-    cmds = lint.get('commands', []) if isinstance(lint, dict) else None
-    if not isinstance(cmds, list):
-        raise TypeError(f'the pack {packfile}: lint.commands is not a list')
-    scripts = []
-    for i, c in enumerate(cmds, 1):
-        # The two kinds of lint command lib/lint.sh runs: a run command, or the size check (its LINTRUN label).
-        if isinstance(c, dict) and isinstance(c.get('run'), str):
-            scripts.append(c['run'])
-        elif isinstance(c, dict) and isinstance(c.get('size'), dict) and isinstance(c['size'].get('file'), int):
-            scripts.append(f'size, limit {c["size"]["file"]} lines')
-        else:
-            raise TypeError(f'the pack {packfile}: lint command {i} has neither a run command nor a size limit')
-    return {'cardCoreWords': words(os.environ.get('CONVEYOR_CARD_RULES') or os.path.join(HERE, '..', 'rules', 'card-core.md')),
-            'cardCoreLimit': limit, 'cardRulesWords': words(os.path.join(repo, '.conveyor', 'card-rules.md')),
-            'areaRules': [{'glob': g, 'file': f, 'words': words(os.path.join(repo, f))} for g, f in areas.items()],
-            'lintScripts': scripts}
+def similar(repo, cards):
+    """The note of each card of <cards> whose RULE is like a rule of the project's rule files, SIMILAR or more of its
+    words (notes(), pylib/ruletext.py), with the files each proof commit changed read from <repo>."""
+    return notes(repo, cards, lambda s: [p for p in git(repo, 'diff-tree', '-r', '--root', '--no-commit-id', '--no-renames',
+                                                         '--name-only', '-z', s).split('\0') if p], SIMILAR)
 
 
 def revision(repo, rev, what):
@@ -745,6 +715,19 @@ def healsof(repo, state, commits):
     return selfheals(state, tree, lambda p: git(repo, 'cat-file', 'blob', f'{head}:{p}'), churn, TAG, STILL)
 
 
+def similarmain(argv):
+    """commitaudit.py --similar [--repo <checkout>]: the cards on stdin, their notes (similar()) on stdout."""
+    p = argparse.ArgumentParser(prog='commitaudit.py --similar')
+    p.add_argument('--repo', default='.')
+    a = p.parse_args(argv)
+    try:
+        print(json.dumps(similar(git(a.repo, 'rev-parse', '--show-toplevel'), json.load(sys.stdin))))
+    except (ValueError, TypeError, OSError) as e:
+        print(f'commitaudit.py: {e}', file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     p = argparse.ArgumentParser(prog='commitaudit.py', description=__doc__.split('\n', 1)[0])
@@ -792,4 +775,4 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(similarmain(sys.argv[2:]) if sys.argv[1:2] == ['--similar'] else main())
