@@ -39,6 +39,21 @@ t_stoppedjudgecli() {
     || fail "a review stopped while its judge ran did not keep the reviewer's CLI and model, or the judge's mark stayed (exit $RC): $(st 'select(.step == "review")') $(ls "$FXWT".live*) $(cat "$T/$CASE/run.out")"
 }
 
+# Review finding F2. Bug it catches: a Claude review stopped after its judge returned, while judged() wrote the
+# decisions and before the review line: the judge's watch had removed .live and judgecall() its .live.judge mark, so
+# the stopped line had no model and no cli. The real judgecall() runs; its call, judgecall1(), removes .live as the
+# judge's watch does, and the stop comes once judgecall() has returned.
+t_stoppedafterjudge() {
+  setup '[]'; fx_wt : b.txt one
+  echo '{"model":"opencode:j/m","seatCli":"opencode"}' > "$FXWT.live"
+  echo '{"model":"claude-sonnet-5-5","cli":"claude","tokens":{"claude":5}}' > "$FXWT.reviewed"
+  echo '{"type":"system","subtype":"init","session_id":"s","model":"claude-sonnet-5-5"}' > "$FXWT.events"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'record c7 7 start ok "{\"of\":\"review\"}" || exit 8; judgecall1() { rm -f "$FXWT.live"; }; judgecall "$FXWT" i b; stopped c7 7'
+  [ "$RC" = 0 ] && [ "$(st 'select(.step == "review" and .result == "stopped") | [.cli, .model] | @json')" = '["claude","claude-sonnet-5-5"]' ] \
+    || fail "a review stopped after its judge returned did not keep the reviewer's CLI and model (exit $RC): $(st 'select(.step == "review")') $(cat "$T/$CASE/run.out")"
+}
+
 # Self-heals entry h4de3a8cb1b32. Bug it catches: while an OpenCode build waited to try again after the API refused it,
 # apitries() wrote a live record with its model but no seatCli, so a stop in the wait wrote a build line with no cli.
 # The refused try is a stand-in session1() (no output, <worktree>.out.noout); sleep, the wait itself, is where

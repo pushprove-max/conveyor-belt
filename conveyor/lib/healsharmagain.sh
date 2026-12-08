@@ -37,6 +37,7 @@ healsharmone() { # <pipe>
       if [ "$noissue" = 1 ]; then
         num=$(tcput "" "$(futitle "$g")" "$body" "${cost:+held}" "Self-heals moved up to harm" "$(jq -cn '$ARGS.positional' --args "$FOLLOWUP" ${t:+"$t"} ${mark:+"$mark"} ${a:+"$a"})") || exit 1
       else
+        [ -z "${FUPEND:-}" ] || fupend "$FUPEND" "$(futitle "$g")" "$f" || { echo "conveyor: entry $id was not filed: its pending line could not be written" >&2; exit 1; }
         out=$(gh_write issue create --title "$(futitle "$g")" --label "$FOLLOWUP" ${t:+--label "$t"} ${mark:+--label "$mark"} ${a:+--label "$a"} ${cost:+--label "$BUILT"} --body "$body" 2>&1) \
           && num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && num=${num##*/} && [ -n "$num" ] || { echo "conveyor: entry $id was not filed: ${out:0:400}" >&2; exit 1; }
         [ -z "$cost" ] || hold+=("$num")

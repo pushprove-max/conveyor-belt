@@ -42,6 +42,31 @@ capheals() { # <card> <issue number> <issue json>
   [ "$rc" = 0 ] || { echo "conveyor: card $1: its findings at the follow-up depth cap could not be written to $SELFHEALS, or a P0 or P1 of them filed as its own card, or its filed line written" >&2; return 1; }
 }
 
+# Before GitHub files a follow-up issue (fufile(); healsharmone(), lib/healsharmagain.sh, when healscap() sets FUPEND),
+# a pending line `?<title>\t<finding>` goes to <card>.fucards, so a stop after the create and before its number is noted
+# leaves unfile() (lib/followups.sh, fulost()) one to find and close. Bug: the number was noted only after the create
+# returned, and a stop in between left the issue open and named nowhere.
+fupend() { printf '?%s\t%s\n' "${2//$'\t'/ }" "$3" >> "$1"; } # <fucards> <title> <finding>
+# A pending line of <review>.fucards, for unfile() (lib/followups.sh): each open follow-up issue GitHub made from it, by
+# its <title> and a body that names the card (<card>.review), is closed (fushut()) and its <finding> goes to
+# <review>.withdrawn; one that a #<issue> line of the file names is that line's. No such issue: none was made. A
+# <finding> that a card or #<issue> line of the file has was noted once made: that line is its, and nothing is looked
+# up. Bug: two follow-ups of one group (FUMAX each) have one title, so each pending line of the first matched the
+# second issue, and all their findings went to .withdrawn under it. Fails when the open issues cannot be read (asked
+# once a call, kept in open) or one is not closed.
+# shellcheck disable=SC2154 # r and open are unfile()'s
+fulost() { # <title> <finding>
+  local c=${r##*/} ks k rc=0
+  F=$2 awk -F'\t' 'substr($0, 1, 1) != "?" && substr($0, length($1) + 2) == ENVIRON["F"] { f = 1 } END { exit !f }' "${r%.review}.fucards" && return 0
+  { [ -n "$open" ] || open=$(timeout 60 gh issue list --state open --limit 500 --label "$FOLLOWUP" --json number,title,body 2>/dev/null); } && jq -e 'arrays' <<<"$open" >/dev/null 2>&1 \
+    && ks=$(jq -r --arg t "$1" --arg c "${c%.review}" 'def tr: gsub("\t"; " ") | gsub("^\\s+|\\s+$"; "");
+      .[] | select((.title | tr) == ($t | tr) and (.body // "" | test("card " + $c + "([^A-Za-z0-9-]|$)"))) | .number' <<<"$open") || { open=''; return 1; }
+  for k in $ks; do
+    grep -q "^#$k"$'\t' "${r%.review}.fucards" || { fushut "$k" && printf '#%s %s\n' "$k" "$2" >> "${r%.review}.withdrawn"; } || rc=1
+  done
+  return $rc
+}
+
 # One follow-up of followups() (it reads that function's locals): the card or issue for the findings at <index>... of
 # its lists (ff, fx and the others), all of group <group>: held (filed held), rl (released) or plain. One finding has its
 # own title; more have "Review follow-ups of <parent>: <N> findings". The type label when one of them is no cleanup, the
@@ -87,6 +112,7 @@ Follow-up depth: $((depth + 1))$(fuattempts "$c" "$j" "$pn" "$pm")${from:+$'\n'$
       || { unfile "$n" "$r"; echo "follow-up not filed (finding: ${ff[$1]:0:200}): its card could not be started"; return 1; }
     id=$num ia=--arg
   else
+    for k; do fupend "$fc" "$title" "${ff[k]}" || { unfile "$n" "$r"; echo "follow-up not filed (finding: ${ff[$1]:0:200}): its pending line could not be written"; return 1; }; done
     out=$(gh_write issue create --title "$title" --label "$FOLLOWUP" ${kind:+--label "$kind"} ${mark:+--label "$mark"} ${fa:+--label "$fa"} "${more[@]}" --body "$body" 2>&1) && num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && num=${num##*/} && [ -n "$num" ] \
       || { unfile "$n" "$r"; echo "follow-up not filed (finding: ${ff[$1]:0:200}): ${out:0:400}"; return 1; }
     nums+=("$num") id="#$num"

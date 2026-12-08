@@ -13,7 +13,7 @@
 # With the control record's rules.followupissues false (the Rules tab's Cards with no GitHub issue: Review follow-ups On)
 # each follow-up is a card with no GitHub issue instead (tcadd(), lib/testaction.sh), its body the issue's, naming its
 # parent, and a `Depends on:` line with the parent card's id, so it is picked only once the parent has landed. A held card is held as the issue is (`control release <card id>`). None is
-# an issue, so the array is empty. Each finding's card id, or #<issue>, and the finding go to <worktree>.fucards, one
+# an issue, so the array is empty. Each finding's card id, or #<issue> (a pending line before its create: fupend()), and the finding go to <worktree>.fucards, one
 # a line, so unfile() can take them back out of the record. When a filing fails it prints the reason instead, and withdraws (closes) the ones
 # it had already filed: the card ends blocked, landed, its review kept, so its findings stay in one place.
 # A withdrawn follow-up is closed as "not planned", never "completed": nothing fixed its finding. The finding
@@ -279,15 +279,14 @@ futitle() { # <text> [<cut>]
   [ -z "$o" ] || { t=${t%"${t##*[![:space:]]}"}; if [[ $in == *[![:space:]]* ]]; then t+=$o; else t=${t%"$o"}; t=${t%"${t##*[![:space:]]}"}; fi; }
   [ ${#t} -le 200 ] || { futitle "$1" $((n - ${#t} + 200)); return; }; printf '%s' "$t"
 }
-# Withdraws the follow-ups followups() filed: each <follow-up issue> and each card or #<issue> of <review>.fucards (one
-# line a finding: one follow-up holds several), each once. An issue is closed; a card with no GitHub issue is taken
-# out of the record while no card has picked it. Each finding goes to <review>.withdrawn, so the next brief carries it.
-# Fails when one is not withdrawn (GitHub refused the close, a record not written): its line alone stays in <review>.fucards, so revivefiling() (lib/gonewt.sh) tries again. Bug: the file went whatever the close did, and the filing ended with the follow-up open.
+# Withdraws the follow-ups followups() filed: each <follow-up issue> and each card, #<issue> or pending ?<title> (fulost(), lib/fufile.sh) of <review>.fucards (one line a finding: one follow-up holds several), each once.
+# An issue is closed; a card with no GitHub issue is taken out of the record while no card has picked it. Each finding goes to <review>.withdrawn, so the next brief carries it. Fails when one is not withdrawn (GitHub refused the close, a record not written): its line alone stays in <review>.fucards, so revivefiling() (lib/gonewt.sh) tries again. Bug: the file went whatever the close did, and the filing ended with the follow-up open.
 unfile() { # <parent issue> <review file> <follow-up issue>...
-  local n=$1 r=$2 i j rc=0 left=''; local -A shut=(); shift 2
+  # shellcheck disable=SC2034 # open: the open issues fulost() (lib/fufile.sh) read, once a call
+  local n=$1 r=$2 i j rc=0 left='' open=''; local -A shut=(); shift 2
   for i; do fushut "$i" || rc=1; done
   [ ! -s "${r%.review}.fucards" ] || while IFS=$'\t' read -r i j; do
-    if [[ $i == '#'* ]]; then fushut "${i#'#'}"; else [ -n "${shut[$i]:-}" ] || { tcdrop "$i" && shut[$i]=1 || shut[$i]=0; }; [ "${shut[$i]}" = 1 ]; fi && printf '%s %s\n' "$i" "$j" >> "${r%.review}.withdrawn" || { left+=$i$'\t'$j$'\n'; rc=1; }
+    if [[ $i == '?'* ]]; then fulost "${i#'?'}" "$j" || { left+=$i$'\t'$j$'\n'; rc=1; }; continue; elif [[ $i == '#'* ]]; then fushut "${i#'#'}"; else [ -n "${shut[$i]:-}" ] || { tcdrop "$i" && shut[$i]=1 || shut[$i]=0; }; [ "${shut[$i]}" = 1 ]; fi && printf '%s %s\n' "$i" "$j" >> "${r%.review}.withdrawn" || { left+=$i$'\t'$j$'\n'; rc=1; }
   done < "${r%.review}.fucards"
   if [ -n "$left" ]; then printf '%s' "$left" > "${r%.review}.fucards.new" && mv -f "${r%.review}.fucards.new" "${r%.review}.fucards"; else rm -f "${r%.review}.fucards"; fi; return $rc
 }
