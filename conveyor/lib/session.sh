@@ -375,7 +375,9 @@ stopped() { # <card> <issue>
 # is no card failure: four cards blocked within three minutes of one Cloudflare outage, and the same host's sessions
 # worked minutes later. APIERROR reads it from a session's output: the name of the error its last result ends with,
 # nothing when that result is anything else (an overloaded or a connection-reset result is one with or without the
-# words "API Error" before it); a session that ended with no result at all said it on stderr, if anywhere, so there it
+# words "API Error" before it; a line that starts "You've hit your ... limit", the usage limit of the account, is a
+# 429: Claude Code ends such a session on exit 1 with no status in its words, and the next try and the queue wait
+# for the reset it names, limitreset()); a session that ended with no result at all said it on stderr, if anywhere, so there it
 # is read from what the session wrote there ($e). A Codex review says it in its stream's last error or turn.failed
 # event, the status there after the word "status" when Codex names it its own way, or, when its stream names no such
 # error, in the last line of what it wrote to stderr. The same session, a build's, a fix's or a review's
@@ -394,10 +396,37 @@ APISAID='([inputs | select(test("\\S")) | (fromjson? // {type: "plain", message:
     elif $r.type == "turn.failed" then $r.error.message elif $r.type == "plain" then $r.message else $r.message // ($r.error | objects | (.message // .type | strings) as $m | ([.status] | map(numbers) | first) as $c | if .type == "provider.transport" then "API Error: Connection error: \($m)" elif $c != null then "API Error: \($c) \($m)" else $m end) end | strings'
 APISTATUS='def apistatus($codex): if test("API Error\\W{1,3}403\\b") then (if test("cloudflare|attention required"; "i") then "403 Cloudflare" else empty end)
     else ((capture("(API Error" + (if $codex then "|\\bstatus" else "" end) + ")\\W{1,3}(?<c>429|5[0-9][0-9])\\b") | .c)
-      // (if test("overloaded"; "i") then "overloaded" elif test("ECONNRESET|connection (reset|error)|socket hang up"; "i") then "connection reset" else empty end)) end;'
+      // (if test("overloaded"; "i") then "overloaded" elif test("ECONNRESET|connection (reset|error)|socket hang up"; "i") then "connection reset"
+        elif test("(^|\\n)You.ve hit your\\b[^\\n]{0,40}\\blimit\\b") then "429" else empty end)) end;'
 APIERROR=$APISTATUS$APISAID' | apistatus($codex)' # apistatus: the API error one such text names (APIERROR's; each refusal's in perf_streamread, lib/perf.sh)
 APIERR=${STATE%/*}/apierror
 apifresh() { [ -e "$APIERR" ] && jq -en --slurpfile u "$APIERR" '($u[0] | numbers) > now' >/dev/null 2>&1; }
+# Mark an API error in APIERR, two numbers: the time until which the queue waits, then the time until which no try
+# starts (a usage limit's reset, limitreset(); 0 when none). Neither ever moves earlier: each is the max of the old one
+# and the new, under APIERR's lock, so an ordinary 429 of another card does not end a usage limit's wait before its
+# reset. Bug: such a 429 wrote its five-minute mark over a weekly limit's, and the queue went on into the limit.
+apimark() { # <reset, seconds since the epoch, or 0>
+  ( flock 7 || exit 1
+    jq -n --argjson p "$API_PAUSE" --argjson r "$1" --slurpfile u "$APIERR" \
+      '[now + 5 * $p, $r, ($u[0] | numbers) // 0] | max, ([$r, ($u[1] | numbers) // 0] | max)' \
+      > "$APIERR.$BASHPID" 2>/dev/null \
+      || jq -n --argjson p "$API_PAUSE" --argjson r "$1" '[now + 5 * $p, $r] | max, $r' > "$APIERR.$BASHPID" # no old mark, or one that is no JSON
+    mv -f "$APIERR.$BASHPID" "$APIERR" ) 7>>"$APIERR.lock" || rm -f "$APIERR.$BASHPID"
+}
+# The time, in seconds since the epoch, at which the usage limit that <words> (a refused session's, APISAID) names
+# resets, from "You've hit your <kind> limit · resets <Mon D, >?<h[:mm]am|pm> (<zone>)"; nothing when they name no such
+# time. A time with no day that has passed today is tomorrow's. Bug: a card that hit its weekly limit waited the API
+# retries' few minutes, two days before the reset, and blocked.
+limitreset() { # <words>
+  local re='You.ve hit your [^(]{0,80}resets (([A-Z][a-z]{2}) ([0-9]{1,2}), )?([0-9]{1,2}(:[0-9]{2})?[ap]m) \(([^)]+)\)' t m y
+  [[ $1 =~ $re ]] || return 0
+  m=("${BASH_REMATCH[@]}"); p_zone "${m[6]}" || return 0 # m: the matches, kept before p_zone's own match clears them
+  y=$(TZ=${m[6]} date +%Y) # y: the year in the reset's zone; a day over half a year past is next year's (Jan 2, said on Dec 31)
+  t=$(TZ=${m[6]} LC_ALL=C p_date "${m[2]:+${m[2]} ${m[3]} $y }${m[4]}" +%s 2>/dev/null) || return 0
+  [ -z "${m[1]}" ] || [ "$t" -ge $(($(date +%s) - 183 * 86400)) ] || t=$(TZ=${m[6]} LC_ALL=C p_date "${m[2]} ${m[3]} $((y + 1)) ${m[4]}" +%s 2>/dev/null) || return 0
+  [ -n "${m[1]}" ] || [ "$t" -gt "$(date +%s)" ] || t=$((t + 86400))
+  echo "$t"
+}
 TRYFOLD=$(<"$CODE/jq/tryfold.jq") # the jq defs the two folds of a step's tries share: APIFOLD, below, and BOTHTRIES (lib/review.sh, sourced after this file)
 # A step's fields with those of the tries the API refused before it ($p) folded in. As with a review's two attempts
 # (BOTHTRIES): when a refused try's usage is unknown or only part of it, or it ran on another model, unread says so,
@@ -413,17 +442,19 @@ APIFOLD="$TRYFOLD"'
 # <output file>, what a failed one used in <worktree>.spent), run again while the API refuses it, as said above.
 # apihold: a card picked before the error starts no session, Claude's or Codex's, while it is fresh either: it waits
 # here, its live record saying so, with no output of an earlier step left for stopped() to read as this one's.
-apihold() { # <worktree> <step> <output file>
-  local at
-  while apifresh; do
-    rm -f "$3"; at=$(jq -r floor "$APIERR" 2>/dev/null) || break
+# With <mark> 1 (a retry's, after its own wait) it waits only for APIERR's second number, a usage limit's reset
+# (apimark()), so a reset that another card marked meanwhile holds this try too, and its output is kept ("" as <output file>).
+apihold() { # <worktree> <step> <output file> [<mark>: 0, the queue's, or 1]
+  local at i=${4:-0}
+  while [ -e "$APIERR" ] && jq -en --slurpfile u "$APIERR" --argjson i "$i" '($u[$i] | numbers) > now' >/dev/null 2>&1; do
+    rm -f "$3"; at=$(jq -rs --argjson i "$i" '.[$i] | floor' "$APIERR" 2>/dev/null) || break
     jq -cn --arg s "$2" --arg a "waiting: the model API refused a session; starting at $(p_date "@$at" +%H:%M)" \
       '{step: $s, at: (now | todate), last: null, turns: 0, action: $a}' > "$1.live.tmp" && mv -f "$1.live.tmp" "$1.live"
-    sleep "$(jq -n --slurpfile u "$APIERR" '[$u[0] - now, 0.1] | max' 2>/dev/null || echo 1)"
+    sleep "$(jq -n --slurpfile u "$APIERR" --argjson i "$i" '[$u[$i] - now, 0.1] | max' 2>/dev/null || echo 1)"
   done
 }
 apitries() { # <worktree> <step> <output file> <command ...>
-  local wt=$1 st=$2 o=$3 t rc api how try=0 w at used=null s codex=false oc said tc='' APIRESUME='' APIRESUMED='' APIUSED=null; shift 3
+  local wt=$1 st=$2 o=$3 t rc api how try=0 w at rs used=null s codex=false oc said tc='' APIRESUME='' APIRESUMED='' APIUSED=null; shift 3
   # Codex's words are read as Codex's (APISAID) for a Codex review and for a session's try that ran on Codex
   # (<worktree>.out.codex, which session1() writes or removes at each try): read again at each try, never the seat
   # before the first try, as `control model` can move it to another CLI in a wait, and that try's words are its own.
@@ -447,7 +478,9 @@ apitries() { # <worktree> <step> <output file> <command ...>
     how="the model API refused ($api)"; [ -n "$api" ] || [ "$1" != session1 ] || [ $rc = 0 ] || [ ! -e "$wt.out.noout" ] || { api=noout how=${t%%$'\n'*}; }; [ -n "$api" ] || { printf '%s\n' "$t"; return $rc; } # how: a build try with no output (<worktree>.out.noout, session1()) is retried as a refusal is, under session1()'s own reason
     # The API refused it: not a CLI that stopped before any work (nostart()), so no check session puts the card back. A try that failed on the subscription login and then through the proxy (bothsaid()) keeps the login's cause on the reason of the fifth. The reason of a Codex review or of a session on a Codex builder model holds none of Codex's words, nor that of an OpenCode review or of a try on an OpenCode model any of its error event's words (a provider can echo a credential in them) (a URL in them can hold a credential, and a reason goes to a GitHub comment): a review's names the events file kept for its last try (keptnote(), reviewkeep(), lib/review.sh), and a blocked session's output and errors are kept in the card's kept folder (block(), lib/push.sh). Nor does the login's cause kept from a proxy try: only its first line, never the words below it.
     jq -c 'del(.start)' "$wt.spent" > "$wt.spent.new" 2>/dev/null && mv -f "$wt.spent.new" "$wt.spent" || rm -f "$wt.spent.new"
-    s=$APIERR.$BASHPID; jq -n --argjson p "$API_PAUSE" 'now + 5 * $p' > "$s" 2>/dev/null && mv -f "$s" "$APIERR" || rm -f "$s"
+    # rs: the reset of a usage limit the refusal names (limitreset()): the queue and each card's next try wait for it (apimark(), apihold()).
+    rs=0; [ "$api" != 429 ] || rs=$(limitreset "$(jq -rRn --argjson codex "$codex" --rawfile e "$wt.err" "$APISAID" "$said" 2>/dev/null)"); rs=${rs:-0}
+    apimark "$rs"
     # A review that wrote its verdict and then failed (1, not 2) answered: its API error is marked as any is, so the
     # queue pauses, but it is never run again.
     [ "$st" != review ] || [ $rc = 2 ] || { printf '%s\n' "$t"; return $rc; }
@@ -457,7 +490,7 @@ apitries() { # <worktree> <step> <output file> <command ...>
     try=$((try + 1)); used=$(jq -c 'del(.step)' "$wt.spent"); APIUSED=$used APIRESUME=1; APIRESUMED=''; jq -e '.resumed' <<<"$used" >/dev/null 2>&1 && APIRESUMED=1; [ "$1" != session1 ] || usdleft "$(jq -cs . "$wt.spent" 2>/dev/null | stepswork floor | jq -r '.usd // 0' 2>/dev/null)" # the next try's cap, less what the tries before it spent (usdleft(), lib/records.sh); each retry of a Claude, OpenCode, Codex or agy build resumes the refused session by the id its output names, only when that output also holds an answer of the model (resumeid(), lib/claudelast.sh; session1(); other agents and steps run again from nothing), so a try refused before its first answer, even one that named a session id, runs again fresh and leaves the resume to the next; a resumed try is the step's one resume, so no later try resumes (APIRESUMED)
     jq -cn --arg s "$st" --arg a "waiting: $how; trying again at $(p_date "@$at" +%H:%M)" --slurpfile u "$wt.spent" --arg tc "$tc" --arg fn "$1" \
       '{step: $s, at: (now | todate), last: null, turns: 0, model: $u[0].model, action: $a} + (if ($u[0].effort | type) == "string" and $u[0].effort != "" then {effort: $u[0].effort} else {} end) + (if $tc == "" then {} else {treeCpuAt: $tc} end) + (if ($u[0].cli | type) == "string" and $u[0].cli != "" then {seatCli: $u[0].cli} elif ($fn | test("^[a-z]+review$")) then {seatCli: ($fn | rtrimstr("review"))} else {} end)' > "$wt.live.tmp" && mv -f "$wt.live.tmp" "$wt.live" # seatCli: the refused try's CLI (its spent cli, session1()), else a review's (codexreview...), as watch() writes it, for a stop in the wait (stopped()). Bug: none
-    sleep "$w"; [ "$o" != "$wt.out" ] || [ ! -e "$wt.out.unpriced" ] || outfirst "$wt" # the refused try's output, when its own fields (session1(), not $wt.spent, which holds the tries before it too) have no price to read, before the next try writes over it: after the wait, as a stop in it (stopped()) keeps <worktree>.out itself, and a copy made before would be kept twice (outkeep(), lib/records.sh)
+    sleep "$w"; apihold "$wt" "$st" "" 1; [ "$o" != "$wt.out" ] || [ ! -e "$wt.out.unpriced" ] || outfirst "$wt" # the refused try's output, when its own fields (session1(), not $wt.spent, which holds the tries before it too) have no price to read, before the next try writes over it: after the wait, as a stop in it (stopped()) keeps <worktree>.out itself, and a copy made before would be kept twice (outkeep(), lib/records.sh)
   done
 }
 # The worktree's tree before the session is kept in <worktree>.before (treeof(), lib/donewhen.sh), so donewhen.sh asks() can tell a

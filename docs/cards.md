@@ -311,6 +311,11 @@ it again as it does a session that the model API refuses, with the same number o
 try ends the same way, the card blocks with the class `api error` and a reason such as `build: the model call returned
 no output (claude, exit 0, 0 output tokens, no reply) at each of 5 tries`.
 
+A Claude session can stop at the account's usage limit, with a reply such as `You've hit your weekly limit · resets
+Dec 10, 6am (America/New_York)`. Conveyor reads this as a refusal by the model API. The next try waits until the
+reset time in the reply, and no other card starts a session before then. A refusal of another card in that time does
+not make the wait shorter. The card does not block while the limit is in force.
+
 The card's guard hooks check each Bash, Edit, Write and AskUserQuestion call of a build or fix session. Each guard
 hook that `onFailure: block` marks (all the guards of Conveyor, and each guard of `.conveyor/hooks.json` with that
 field) runs behind Conveyor's guard dispatcher (`guard-dispatch.sh`). The guards of one tool run one after another, and the first guard that

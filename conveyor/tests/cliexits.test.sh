@@ -6,6 +6,7 @@
 # with a bearer token in its words; a step that fails is then blocked with its reason by block() (lib/push.sh), as the
 # card's steps do. The token must show in neither the engine's log (what it prints) nor the record (the step's fields,
 # the card's lines and the comment on its issue). One case for each step and CLI of the table, as cases run side by side.
+# A last case runs a Claude fix session that hits the account's usage limit.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -148,3 +149,40 @@ t_cliexitrevclaude() { ce_table review claude; }
 t_cliexitrevcodex() { ce_table review codex; }
 t_cliexitrevopencodev2() { ce_table review opencode-v2; }
 t_cliexitrevagy() { ce_table review agy; }
+
+# Bug: a Claude fix session that hit the account's usage limit ended on exit 1 with the result "You've hit your weekly
+# limit · resets ..." (the CLI's rate_limit error, no "API Error: 429" in its words), which APIERROR (lib/session.sh)
+# did not read as a refusal: the card blocked at once with "fix: session failed (exit 1)", and the loop went on
+# starting sessions into the same limit. The try that hit the limit must wait for the reset it names, and the queue
+# too. Bug 2: another card's ordinary 429, in that wait, wrote its five-minute mark over the reset's (apimark()), so
+# the queue and the retry went on before the reset.
+t_cliexitlimitclaude() {
+  local d
+  setup '[]'; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one; echo '{}' > "$FXWT.settings"
+  d=$(TZ=America/New_York date -d '+2 days' '+%b %-d') # d: a reset two days ahead, so the try must wait for it, not its backoff
+  jq -cn --arg d "$d" '{type: "result", subtype: "success", is_error: true, num_turns: 23, result: "You'"'"'ve hit your weekly limit · resets \($d), 1am (America/New_York)"}' > "$STUB/limit.json"
+  # The first session prints the limit's result and ends on exit 1, as Claude Code does; the next one ends well.
+  echo '[ -e "$STUB/limited" ] || { : > "$STUB/limited"; cat "$STUB/limit.json"; exit 1; }' > "$STUB/build"
+  # sleep: a virtual clock. In the retry's backoff, another card's 429 marks the API error through the same writer;
+  # each wait is recorded with the marks and whether the queue is held, and apihold()'s wait for the reset ends it
+  # (the marks moved into the past), as two days pass without a real wait.
+  local clock='sleep() { case ${FUNCNAME[1]} in apitries) apimark 0 ;; apihold) ;; *) false ;; esac || { clocked "$@"; return; }
+    jq -cn --arg f "${FUNCNAME[1]}" --arg s "$1" --slurpfile u "$APIERR" --argjson q "$(apifresh && echo true || echo false)" "{f: \$f, s: (\$s | tonumber), u: \$u, q: \$q}" >> "$STUB/waits"
+    [ "${FUNCNAME[1]}" != apihold ] || printf "0\n0\n" > "$APIERR"; }; clocked() { command sleep "$@"; }; ' # sleep: the virtual clock above; any other wait is the engine's own, passed on
+  fx_in "$clock"'session "$FXWT" "Fix the findings." fix fix; echo "rc=$?"'
+  [ "$(wc -l < "$STUB/sessions")" = 2 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=0 ] \
+    || fail "a fix session that hit the usage limit was not run again: $(wc -l < "$STUB/sessions") sessions, $(cat "$T/$CASE/run.out")"
+  # The waits: the backoff, then apihold() for the reset, over a day ahead, still the queue's mark after the other 429.
+  jq -se 'length == 2 and .[0].f == "apitries" and .[1].f == "apihold" and .[1].s > 86400 and .[1].q
+    and (.[1].u[0] >= .[1].u[1]) and (.[1].u[1] - now > 86400)' "$STUB/waits" >/dev/null \
+    || fail "a fix session that hit a weekly limit two days from its reset did not wait for it, or another card's 429 ended the queue's wait: $(cat "$STUB/waits" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+# Bug: on Dec 31 a reset of "Jan 2" read as Jan 2 of the year that ends, a time long past, so the try did not wait for
+# it (limitreset()). date: a clock fixed at Dec 31, the real date command for each time it is asked to read.
+t_cliexitlimityear() {
+  local want
+  setup '[]'; want=$(date -d 'TZ="America/New_York" 2027-01-02 06:00' +%s)
+  fx_in 'date() { case $1 in -d) command date "$@" ;; *) command date -d @1798718400 "$@" ;; esac; }
+    limitreset "You'"'"'ve hit your weekly limit · resets Jan 2, 6am (America/New_York)"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = "$want" ] || fail "on Dec 31, a reset of Jan 2 was not read as next year's ($want): $(cat "$T/$CASE/run.out")"
+}
