@@ -245,6 +245,27 @@ class Idle(unittest.TestCase):
         finally:
             watch_record.PROBLEMS = old
 
+    def test_relfix_reads_fix_cards_with_no_issue(self):
+        # Bug it catches: the watcher kept only fixes with an issue number, so a Tests page fix card (relfixes() writes
+        # issue null and its card) was dropped: held twice with only such a fix woke nothing, a landed numbered fix hid
+        # an open one with no issue, and a closed one with no issue gave no relfixclosed row.
+        old = watch_record.PROBLEMS
+        watch_record.PROBLEMS = watch_jq.problems()
+        held = {"reason": "commit", "head": "1234567890abcdef1234", "missing": ["fedcba0987654321fedc"], "looks": 2}
+        card = {"issue": None, "card": "c20261208T1-belt-1", "ids": ["c20261208T1-belt-1"]}
+        try:
+            for fixes, want in [([dict(card, state="landed")], [f"relfix:1.0.0:{T}:wait"]),
+                                ([{"issue": 9, "state": "landed"}, dict(card, state="open")], []),
+                                ([{"issue": 9, "state": "landed"}, dict(card, state="closed")], ["relfixclosed:1.0.0:c20261208T1-belt-1"])]:
+                rc, got = watch_record.problems(snap(suites=[dict(REL, fixes=fixes, held=held)]), *ARGS)
+                rows = [x.split("\t") for x in got if x.startswith("relfix")]
+                with self.subTest(fixes=fixes):
+                    self.assertEqual(rc, 0, f"fixes {fixes}: watch_record.problems() exit")
+                    self.assertEqual([r[0] for r in rows], want, f"fixes {fixes}: rows {got}")
+                    self.assertTrue(all("c20261208T1-belt-1" in r[3] for r in rows), f"fixes {fixes}: a row names not the card: {rows}")
+        finally:
+            watch_record.PROBLEMS = old
+
 
 if __name__ == "__main__":
     unittest.main()

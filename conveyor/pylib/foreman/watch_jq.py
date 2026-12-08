@@ -105,11 +105,16 @@ PROBLEMS_BODY = r'''
         "check owed: the file of the held follow-up \($c) changed on main (\(.[0:12])) after the card was made: see if its finding still holds, then release or shut it"]),
     ($snap.suites | arrays | .[] | objects | select(.ended != null)
       | ["suite:\(.kind | tostring | gsub("\\s"; "-")):\(.ended)", "suite ended", "", suiteline($now) | gsub("\\s+"; " ")]),
-    # The fix cards of a red release run (the release record's fixes, each {issue, state}, and restarted, which the
+    # The fix cards of a red release run (the release record's fixes, each {issue, state} or {issue: null, card, state}, and restarted, which the
     # engine's relfixes() writes, conveyor/lib/fulltest.sh; a run it started has by "fixes landed"): once a run. A started
     # run that ends red is read for its own fixes as any red run is; one whose wait the owner stopped (waitStopped) not.
     ($snap.suites | arrays | .[] | objects | select(.kind == "release") | (.version | tostring) as $v
-      | [.fixes | arrays | .[] | objects | select(.issue | numbers)] as $fx | ($fx | map("#\(.issue)") | join(", ")) as $all
+      # A fix is an issue's ({issue: <number>}) or a Tests page fix card's with no issue ({issue: null, card}): key is
+      # its number or card, name "#<number>" or the card. Any other shape is left out.
+      | [.fixes | arrays | .[] | objects
+          | if (.issue | type) == "number" then . + {key: .issue, name: "#\(.issue)"}
+            elif .issue == null and (.card | type) == "string" and .card != "" then . + {key: .card, name: .card} else empty end] as $fx
+      | ($fx | map(.name) | join(", ")) as $all
       | if .by == "fixes landed" and .ended == null then ["relfix:\($v):\(.since)", "release started again", "",
           "every fix card of release \($v)'s failed suite has landed: release-prep \($v) started again at \(.since)"]
         elif .step != "release-prep" or .state != "failed" or .waitStopped != null or $fx == [] then empty
@@ -149,8 +154,8 @@ PROBLEMS_BODY = r'''
               " after \(.looks) looks"] end) as [$tag, $why, $after]
           | ["relfix:\($v):\(.since):\($tag)", "release fixes landed", "", "every fix card of release \($v)'s failed suite has landed (\($all)), but release-prep \($v) did not start again\($after // ""): \($why)"]
         else $fx[] | select(.state == "closed")
-          | ["relfixclosed:\($v):\(.issue)", "release fix closed", "#\(.issue)",
-             "fix card #\(.issue) of release \($v)'s failed suite was closed with no landed card: release-prep \($v) does not start again by itself; run `conveyor.sh release-run prep \($v)` when its failure is fixed"]
+          | ["relfixclosed:\($v):\(.key)", "release fix closed", .name,
+             "fix card \(.name) of release \($v)'s failed suite was closed with no landed card: release-prep \($v) does not start again by itself; run `conveyor.sh release-run prep \($v)` when its failure is fixed"]
         end),
     # The daily limit (health.state, statenow()) pauses picks whether a loop runs or not: a loop started now picks no card.
     (select(.loop | not) | ["noloop", "no loop", "", "no loop is running"
