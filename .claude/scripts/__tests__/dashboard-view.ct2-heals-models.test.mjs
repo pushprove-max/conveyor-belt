@@ -7,7 +7,7 @@
 // Shared setup: dashboard-view.helpers.mjs (the snapshot, the posts) and dashboard-view.ct2-helpers.mjs (the page).
 import assert from 'node:assert/strict';
 import { T0, full, deliver, settle, act, rulesP, cases, TA } from './dashboard-view.helpers.mjs';
-import { v2 } from './dashboard-view.ct2-helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // The snapshot's selfheals.stepModels: the model of each step that the control record leaves at its default.
@@ -43,6 +43,24 @@ test('Rules, Models & AI: the Self-heals part draws the five steps with the chos
   await settle(); await settle();
   assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => p.body), [{ action: 'heals', args: ['fix.judge', 'gpt-6.1-sol'], repo: 'sample' },
     { action: 'heals', args: ['check.first', 'default'], repo: 'sample' }]);
+});
+
+// Bug it catches (#3098): the Rules parts keep the setup overlay's ctx (parts/app-feed.js drawOverlays) until the next
+// snapshot, and that ctx had no modelName, so a Board opened on the Belt tab threw "modelName is not a function" in the
+// Self-heals row when the reader went to Rules: the whole Rules panel showed "The Board could not draw Rules". The
+// snapshot sets no Self-heals model (no healsModels, no heals in the control record).
+test('Rules opened from the Belt tab, with no Self-heals model set, draws its rules and the Self-heals row', () => {
+  const d = full();
+  delete d.panels.rules.data.healsModels;
+  delete d.panels.rules.data.control.heals;
+  const w = v2();
+  deliver(w, d);
+  shown(w, 'rules');
+  assert.equal(rulesP(w).querySelector('.state-error'), null, `Rules draws no error block: ${rulesP(w).textContent.slice(0, 200)}`);
+  const row = rulesP(w).querySelector('.rules-row[data-rule="heals-models"]');
+  assert.ok(row, 'the Models & AI group has its Self-heals row');
+  assert.equal(row.querySelectorAll('.board-seat-row').length, 5, 'the row draws the menus of the five steps');
+  assert.ok(rulesP(w).querySelectorAll('.rules-tog').length > 0, 'Rules draws its rules\' toggles');
 });
 
 // Bug it catches: Fix comments still says Haiku with another fixer chosen, or a check or a fix run with a step off its
