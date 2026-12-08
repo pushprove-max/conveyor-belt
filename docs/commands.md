@@ -788,8 +788,13 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   `comment`, `header says`, `doc says`, `docs say` or `describes`. It has four steps:
   1. The fixer model changes the comment and doc text of each file, at most 10 entries to a session, in a worktree of
      main. It calls each entry `FIXED`, `STALE` or `NOTCOMMENT`.
-  2. Two checks with no model: the code of the file must be the same before and after (only comments and docs changed,
-     no other file changed), and the project's checks (`test.checkCommand`) must pass.
+  2. Three checks with no model: the code of the file must be the same before and after (only comments and docs
+     changed, no other file changed), the file must pass the size entries of the pack's `lint.commands`, and the
+     project's checks (`test.checkCommand`) must pass. A fix that puts a file over its size limit, or makes a file
+     longer that was over it already, is left out, and the file's entries stay open with the size finding as the
+     reason. This is because the lint of the landing would find the file too long, and no fix session may change a
+     proved fix, so one long file would stop all the files of the run. A file on the size entry's exempt list is not
+     checked.
   3. The judge model reads each fixed entry and the change of its file, with no words of the fixer. A file passes only
      when the fixer called each of its entries fixed and the judge graded each one `correct`.
   4. The second model takes each entry that did not pass, one entry to a session. Its change must pass the checks of

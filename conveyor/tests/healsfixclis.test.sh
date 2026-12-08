@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: the steps of a `heals fix` run (lib/healsfix.sh) on the CLI and model `control heals fix.*` sets, else
-# the pack's heals.fix.*, else the defaults (healsmodel(), lib/healscheck.sh), each session run by healsrun().
+# the pack's heals.fix.*, else the defaults (healsmodel(), lib/healscheck.sh), each session run by healsrun(); and
+# step 2's size check (healsfixsize()), which leaves out a file that the fix puts over the pack's size limit.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -144,4 +145,56 @@ t_healsfixretry() {
     || fail "the run's file does not give each step's answer: $(hfc_why)"
   grep -q '^wrote .*/wt\.0/src/a\.sh$' "$STUB/cx-writes" && grep -q '^refused .*/outside$' "$STUB/cx-writes" && ! grep -q '^wrote .*/outside$' "$STUB/cx-writes" \
     || fail "the second model on codex could not write in its worktree, or could write next to it: $(cat "$STUB"/cx-* 2>&1)"
+}
+
+# Main with src/a.sh at the size limit of the pack's size entry (3 lines), src/b.sh below it, and the open cleanups
+# h-a and h-b about their comments.
+hfc_sizesetup() {
+  setup '[]'
+  mkdir -p "$R/src" && printf '%s\n' '#!/usr/bin/env bash' '# adds two' 'echo $((1 + 1))' > "$R/src/a.sh" && printf '%s\n' '# adds one' 'echo 1' > "$R/src/b.sh" \
+    && git -C "$R" add src && git -C "$R" commit -qm 'src' || fail "main's src could not be committed"
+  tune '.lint = {commands: [{files: ["src/*.sh"], size: {file: 3, exempt: ".size-exempt"}}]}'
+}
+
+# Bug it catches: step 2 of `heals fix` did not run the pack's size entry, so a comment fix that put src/a.sh over the
+# limit went into the run's branch, the lint of its landing failed on it, and src/b.sh's fix did not land either.
+t_healsfixsize() {
+  hfc_sizesetup
+  jq -cn '{id: "h-a", time: "2026-12-01T00:00:00Z", card: "c1-7", issue: 7, repo: "r", area: null, finding: "src/a.sh:2: the comment says adds two, but the line prints the sum", why: "w", effect: "cleanup", from: "review"},
+    {id: "h-b", time: "2026-12-01T00:00:00Z", card: "c1-7", issue: 7, repo: "r", area: null, finding: "src/b.sh:1: the comment says adds one, but the line prints one", why: "w", effect: "cleanup", from: "review"}' > "$ST/selfheals.jsonl"
+  # Each step on claude: a fix of src/a.sh adds a comment line, a fix of src/b.sh keeps its count, the judge grades correct.
+  # shellcheck disable=SC2016 # expanded where the stub runs it
+  printf '%s\n' 'b=$(cat "$STUB/brief")' \
+    'case $b in *"claims to fix it"*) a="$(grep -o "h-[ab]" <<<"$b" | sed -n 1p) correct: the comment says what the line does" ;;' \
+    '  *"of the file src/a.sh"*) printf "%s\n" "#!/usr/bin/env bash" "# prints the sum" "# of one and one" "echo \$((1 + 1))" > src/a.sh; a="h-a FIXED: the comment says prints the sum" ;;' \
+    '  *) printf "%s\n" "# prints one" "echo 1" > src/b.sh; a="h-b FIXED: the comment says prints one" ;; esac' \
+    'jq -cn --arg a "$a" '\''{type: "result", is_error: false, result: $a, usage: {input_tokens: 1000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 100}}'\''' \
+    'exit 0' > "$STUB/build"
+  loop heals fix > "$T/$CASE/run.out" 2>&1 || fail "heals fix did not start: $(cat "$T/$CASE/run.out")"
+  flock -w 100 "$ST/healscheck.lock" true || fail "the fix's runner did not end within 100 s: $(cat "$ST/healsfix.log" 2>&1)"
+  [ "$(jq -c '[.state, [.landing[] | [.step, .landed]]]' "$ST/healsfix.json")" = '["done",[["judge",true]]]' ] \
+    || fail "the run did not land the judge's commit, its lint passed: $(hfc_why)"
+  [ "$(git -C "$R" show main:src/b.sh | sed -n 1p)" = '# prints one' ] && [ "$(git -C "$R" show main:src/a.sh | sed -n 2p)" = '# adds two' ] \
+    || fail "main does not hold src/b.sh's fix alone: $(git -C "$R" show main:src/a.sh main:src/b.sh 2>&1)"
+  [ "$(jq -r 'select(.id == "h-a") | .fix.result' "$ST/selfheals.jsonl")" = open ] && ! jq -e 'select(.id == "h-b")' "$ST/selfheals.jsonl" > /dev/null \
+    || fail "h-a is not open, or h-b did not leave the list: $(cat "$ST/selfheals.jsonl")"
+  [ "$(jq -r 'select(.id == "h-a") | .proof.why' "$ST"/healsfix-*.jsonl)" = 'src/a.sh:4: size 4 lines, limit 3' ] \
+    || fail "the run's file does not give the size line as h-a's reason: $(hfc_why)"
+}
+
+# Bug it catches: step 2 failed a fix of a file that main already had over the size limit, though the fix made it no
+# longer, so such a file could never get its comments fixed; a fix that makes it longer still fails.
+t_healsfixsizeover() {
+  hfc_sizesetup
+  printf '%s\n' '#!/usr/bin/env bash' '# adds two' 'echo $((1 + 1))' 'echo 3' > "$R/src/a.sh" && git -C "$R" commit -qam 'a.sh over the limit' \
+    && git -C "$R" worktree add -q --detach "$T/$CASE/wt" main && cp "$R/src/a.sh" "$T/$CASE/before" || fail "the worktree could not be made"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in '. "$HERE/lib/healscheck.sh" && { declare -F treecheck > /dev/null || . "$HERE/lib/donewhen.sh"; } && { declare -F lintsize > /dev/null || . "$HERE/lib/lint.sh"; } \
+      && . "$HERE/lib/healsproof.sh" && . "$HERE/lib/healsfix.sh" || exit 9
+    sha=$(git -C "$R" rev-parse main) wt=$T/$CASE/wt; exec {HFLOCK}> /dev/null
+    printf "%s\n" "#!/usr/bin/env bash" "# prints the sum" "echo \$((1 + 1))" "echo 3" > "$wt/src/a.sh"; r=$(healsfixproof "$wt" src/a.sh "$T/$CASE/before"); echo "same: $? $r"
+    printf "%s\n" "#!/usr/bin/env bash" "# prints" "# the sum" "echo \$((1 + 1))" "echo 3" > "$wt/src/a.sh"; r=$(healsfixproof "$wt" src/a.sh "$T/$CASE/before"); echo "longer: $? $r"'
+  # The exit status is step 2's pass or fail: a fail that printed no reason must not read as a pass.
+  [ "$(cat "$T/$CASE/run.out")" = $'same: 0 \nlonger: 1 src/a.sh:4: size 5 lines, limit 3' ] \
+    || fail "a fix of a file over the limit on main passed when longer or failed when no longer: $(cat "$T/$CASE/run.out")"
 }

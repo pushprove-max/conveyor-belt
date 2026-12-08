@@ -12,10 +12,10 @@
 # Step 1, fixer: one detached worktree a file at main's head, its entries in sessions of at most HEALSFIXGROUP, one
 # after the other; HEALSFIXAT files at once, each session at most HEALSFIXLIMIT seconds. A verdict line an entry:
 # FIXED, STALE or NOTCOMMENT. Step 2, no model, for each changed file: the proof that its code is unchanged
-# (healsproof(), lib/healsproof.sh), no other file changed, and the project's checks (test.checkCommand: treecheck(),
-# lib/donewhen.sh) in its worktree. Step 3, judge: one read-only session an entry of a file that passed, given the
-# finding and the file's diff, in a clean worktree at main's head; a file passes when each of its entries was FIXED
-# and graded correct. A file that fails step 2 or 3 is put back whole, and each of its entries goes to step 4.
+# (healsproof(), lib/healsproof.sh), no other file changed, the pack's size entries (healsfixsize()), and the project's
+# checks (test.checkCommand: treecheck(), lib/donewhen.sh) in its worktree. Step 3, judge: one read-only session an
+# entry of a file that passed, given the finding and the file's diff, in a clean worktree at main's head; a file
+# passes when each of its entries was FIXED and graded correct. A file that fails step 2 or 3 is put back whole, and each of its entries goes to step 4.
 # Step 4, second: one session an entry, the entries of a file one after the other in its worktree; a FIXED change
 # passes step 2 again or is put back, and its entry stays open. The passed files of step 3 and of step 4 then land as
 # one commit each, on branches heals-fix/<run id>/judge and heals-fix/<run id>/second, through `conveyor.sh land-branch
@@ -194,13 +194,35 @@ healsfixk() { awk -v f="$1" '$0 == f { print NR - 1; exit }' "$w/files"; } # <fi
 # A worktree <wt> back at main's commit, with nothing staged or added.
 healsfixreset() { git -C "$1" reset -q --hard "$sha" && git -C "$1" clean -fdq; } # <wt>
 # Step 2 on <worktree>'s change of <file> (its text before: <before>), against its index: no other file changed, the
-# proof (healsproof()) and the project's checks (treecheck()). Prints why when it fails.
+# proof (healsproof()), the pack's size entries (healsfixsize()) and the project's checks (treecheck()). Prints why
+# when it fails.
 healsfixproof() { # <worktree> <file> <before>
   local o out
   o=$({ git -C "$1" diff --name-only; git -C "$1" ls-files -o --exclude-standard; } | grep -vxF -- "$2" | paste -sd' ' -)
   [ -z "$o" ] || { echo "the session changed other files too: $o"; return 1; }
   healsproof "$2" "$3" "$1/$2" || return 1
+  healsfixsize "$1" "$2" || return 1
   out=$(treecheck "$1" {HFLOCK}>&-) || { echo "the project's checks failed: $(head -c 300 <<<"$out" | tr '\n' ' ')"; return 1; }
+}
+# Step 2's size check of <worktree>'s <file>: each size entry of the pack whose files match it, run as lint runs it
+# (lintsize(), lib/lint.sh, with the entry's limit and exempt file), so that the lint of the run's landing finds no file
+# over the limit. Fails, printing lintsize()'s line, when the change puts the file over the limit or makes it longer
+# while it was over at main's commit (sha); a file over the limit at main's commit that is not longer passes.
+healsfixsize() { # <worktree> <file>
+  local e c lim ex out rc g n old
+  e=$(lintsizeentries) || { echo "the pack's lint field could not be read"; return 1; }
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    g=''; while IFS= read -r -d '' g; do [ "$g" != "$2" ] || break; done < <(lintsizefiles "$1" "$c")
+    [ "$g" = "$2" ] || continue
+    lim=$(jq -r '.limit' <<<"$c") ex=$(jq -r '.exempt' <<<"$c")
+    rc=0; out=$(lintsize "$1" "$lim" "$ex" "$2" 2>&1) || rc=$?
+    [ "$rc" != 0 ] || continue
+    [ "$rc" = 1 ] || { echo "the size check failed: ${out:-the lines could not be counted}"; return 1; }
+    n=${out##*: size } n=${n%% *}
+    old=$(git -C "$1" cat-file blob "$sha:$2" | awk 'END { print NR }')
+    [[ $old =~ ^[0-9]+$ ]] && [ "$old" -gt "$lim" ] && [ "$n" -le "$old" ] || { echo "$out"; return 1; }
+  done <<<"$e"
 }
 # Steps 1 and 2 of file <k>, a job of healsfixpool(): its worktree, its fixer sessions one after the other (verdicts in
 # fixer.<k>.v), then step 2 of its change (checks.<k>.r: {file, pass, why}), a fail put back.

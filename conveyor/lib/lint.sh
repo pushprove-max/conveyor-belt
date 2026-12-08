@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # The lint check (docs/configuration.md, Lint): the pack's lint.commands, each run on the files of a change it reads,
-# and its result. Sourced, never run: by commands/lint.sh (conveyor.sh lint), commands/size.sh (lintsizelist),
+# and its result. Sourced, never run: by commands/lint.sh (conveyor.sh lint), commands/size.sh (lintsizelist), commands/heals.sh (lintsize, lintsizeentries and lintsizefiles, in healsfixsize()),
 # commands/doctor.sh (lintdoctor), commands/setup.sh (lintprobe), commands/retry.sh (lintrule) and lib/card.sh (the review and landing gates,
 # lintgate; turnchecks(), lib/claim.sh, runs lintrun() in a card's landing turn). It uses packget (lib/packread.sh) and the
 # test slots (lib/slots.sh), sourced before it; lintratchet also uses depdirs (lib/push.sh) and CARDS (lib/paths.sh); lintgate
@@ -175,20 +175,35 @@ lintsize() { # <worktree> <limit> <exempt file> <file>...
   return $rc
 }
 
+# The pack's size entries, one JSON line each: {limit: its file limit, exempt: its exempt file or "", files: its
+# pathspecs}. Fails, with no output, when the pack's lint field cannot be read.
+lintsizeentries() {
+  local l
+  packget lint l || return 1
+  jq -c '.commands // [] | .[] | select(.size) | {limit: (.size.file | floor), exempt: (.size.exempt // ""), files}' <<<"${l:-null}"
+}
+# The files that size entry <entry> (a line of lintsizeentries()) matches in <worktree>'s tree, a tracked file or one
+# not tracked and not ignored, as `git add -A` would stage it: each path from the top, NUL-ended. Fails as git does.
+lintsizefiles() { # <worktree> <entry>
+  local -a fs
+  mapfile -d '' -t fs < <(jq -j '.files[] + "\u0000"' <<<"$2")
+  git -C "$1" ls-files -z --cached --others --exclude-standard -- "${fs[@]}"
+}
+
 # `conveyor.sh size --list`: the paths, from <worktree>'s top, one a line, sorted, of the files that the pack's size
 # entries match in <worktree>'s tree (a tracked file, or one not tracked and not ignored, as `git add -A` would stage
 # it) and that have more lines than their entry's limit. The exempt file is not read: the list is what it names. Fails,
 # saying why, when the pack or the tree cannot be read or a file cannot be counted.
 lintsizelist() { # <worktree>
-  local l c sz rc out t
-  local -a fs one
-  packget lint l || { echo "conveyor size: the pack's lint field could not be read" >&2; return 1; }
+  local e c sz rc out t
+  local -a one
+  e=$(lintsizeentries) || { echo "conveyor size: the pack's lint field could not be read" >&2; return 1; }
   t=$(mktemp -d) || return 1
   : > "$t/list"
   while IFS= read -r c; do
-    sz=$(jq -r '.size.file | floor' <<<"$c")
-    mapfile -d '' -t fs < <(jq -j '.files[] + "\u0000"' <<<"$c")
-    git -C "$1" ls-files -z --cached --others --exclude-standard -- "${fs[@]}" > "$t/m" \
+    [ -n "$c" ] || continue
+    sz=$(jq -r '.limit' <<<"$c")
+    lintsizefiles "$1" "$c" > "$t/m" \
       || { rm -rf "$t"; echo "conveyor size: the files of $1 could not be listed" >&2; return 1; }
     mapfile -d '' -t one < "$t/m"
     [ ${#one[@]} != 0 ] || continue
@@ -196,7 +211,7 @@ lintsizelist() { # <worktree>
     rc=0; out=$(lintsize "$1" "$sz" '' "${one[@]}" 2>&1) || rc=$?
     [ "$rc" -le 1 ] || { rm -rf "$t"; echo "conveyor size: ${out:-the lines could not be counted}" >&2; return 1; }
     [ -z "$out" ] || sed 's/:[0-9]*: size [0-9]* lines, limit [0-9]*$//' <<<"$out" >> "$t/list"
-  done < <(jq -c '.commands // [] | .[] | select(.size)' <<<"${l:-null}")
+  done <<<"$e"
   # The list's write fails the command (a full disk, a closed output): its status is sort's.
   LC_ALL=C sort -u "$t/list"; rc=$?; rm -rf "$t"; return $rc
 }
