@@ -185,8 +185,9 @@ t_planpreflightmore() {
   pf_batch "$PFB2"$'\n\nSeen in '"$H/user/notes.txt." "$PFB3"
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'privacy: issue 2: the check flags home path' "$T/$CASE/out" \
     || fail "a home path in a public repository did not refuse the preflight: $(cat "$T/$CASE/out")"
-  # A title of 201 characters is filed cut to 200: its example.com address ends as user@example.co, which gh_write
-  # flags after @1 is on GitHub, so the preflight checks the title as it is filed.
+  # A title of 201 characters is filed cut to 200: the cut drops the last "m" of its example.com address, so the
+  # domain left is no longer an example domain and gh_write flags it after @1 is on GitHub, so the preflight checks
+  # the title as it is filed.
   pf_batch "$PFB2" "$PFB3" ".issues[1].title = \"$(printf 'x%.0s' {1..184}) user@example.com\""
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'privacy: issue 2: the check flags email' "$T/$CASE/out" \
     || fail "a title whose cut to 200 characters leaves an address did not refuse the preflight: $(cat "$T/$CASE/out")"
