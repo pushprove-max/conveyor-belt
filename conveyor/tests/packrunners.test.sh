@@ -44,6 +44,29 @@ t_packfilepycase() {
   fx_in "tests \"$FXWT\" test.fileCommand alone"
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/ran" 2>&1)" = one ] || fail "the run of case test_one alone ran other cases, or failed: $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
 }
+# Bug it catches (#3103): the one-file runner logged no `TESTRUN sec` line, so no card test line had times and Health
+# warned "Test times: Not recorded" though the test command had no fault. Five test lines of the fixture's own
+# test.fileCommand, which prints no time and has no runner report, keep untimed at 5: that warning stays true. Then one
+# run of the Python file through .conveyor/test-file.sh, its line written as the Test step writes it (tests(),
+# slowtests(), slowrec(): cardtest() and passrec(), lib/cardland.sh), has the file's times, and untimed is 0.
+t_packfiletimes() {
+  local run
+  setup '[]'
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh conveyor/tools/testtime.sh
+  pyfx
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  run='printf "fail\tt/x.test.py\ttest_one\n" > "'"$FXWT"'.rerun" && tests "'"$FXWT"'" test.fileCommand alone && slowtests "'"$FXWT"'" \
+    && record c7 7 test pass "$(slowrec "'"$FXWT"'")"'
+  fx_in "for i in 1 2 3 4 5; do $run || exit 1; done; jq -s \"\$UNTIMED untimed\" \"\$ST/cards.jsonl\""
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = 5 ] \
+    || fail "5 test lines of runs that timed no file did not give untimed 5: exit $RC, $(tail -n 3 "$T/$CASE/run.out")"
+  tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
+  fx_in "$run && jq -s \"\$UNTIMED untimed\" \"\$ST/cards.jsonl\""
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = 0 ] \
+    || fail "a run of the one-file runner gave a test line with no times (untimed not 0): exit $RC, $(tail -n 3 "$T/$CASE/run.out"), line $(tail -n 1 "$ST/cards.jsonl")"
+  jq -e 'select(.step == "test") | .clocks | has("t/x.test.py")' <<<"$(tail -n 1 "$ST/cards.jsonl")" > /dev/null \
+    || fail "the test line has no time of t/x.test.py: $(tail -n 1 "$ST/cards.jsonl")"
+}
 # Bug it catches: a Python test file run alone had no path to the engine code, so its `from pylib import ...` failed
 # (as conveyor/pylib/tests/test_watchloop.py did); the suite's unit runner gives that path, the one-file runner did not.
 t_packfilepypath() {

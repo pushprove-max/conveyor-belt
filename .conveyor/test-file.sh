@@ -100,4 +100,26 @@ nostart() {
 tmp=$(mktemp -d "$(share_tmpbase)/test-file.XXXXXXXXXX") || nostart "its temp folder could not be made"
 trap 'chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 share_init "$tmp" > "$tmp/why" || nostart "$(cat "$tmp/why")"
-share_run "test-file: $f" "$tmp/f" "${cmd[@]}"
+# In a run of the engine's Test step (CONVEYOR_TEST_LOG, a folder), the file's time goes to the run's log as
+# `TESTRUN sec<TAB><file><TAB><seconds><TAB><CPU seconds>`, for the times its test line records (conveyor/README.md,
+# Test file times). An engine case file's is its runner's (CONVEYOR_TEST_TIMES, case_times() of conveyor/tests/lib.sh),
+# read as .conveyor/test-full.sh reads it; none when the run left a case of the file out, as some cases are no time of
+# the file. Any other file's is conveyor/tools/testtime.sh's: its line, the last of the output, goes to the log, not to
+# the output; with no such file (a checkout that has this runner alone), it is not timed. Bug: with no such line, no
+# card test line had times, and Health warned that the test command prints none.
+[ -d "${CONVEYOR_TEST_LOG:-}" ] && { share_casefile "$f" || [ -f conveyor/tools/testtime.sh ]; } \
+  || { share_run "test-file: $f" "$tmp/f" "${cmd[@]}"; exit; }
+if share_casefile "$f"; then
+  export CONVEYOR_TEST_TIMES=$tmp/ctimes
+  share_run "test-file: $f" "$tmp/f" "${cmd[@]}"; st=$?
+  x=$(share_casetime "$f" "$tmp/ctimes")
+  [ -z "$x" ] || printf 'TESTRUN sec\t%s\t%s\n' "$f" "$x" >> "$CONVEYOR_TEST_LOG/test-file.log"
+  exit "$st"
+fi
+# The output, one line behind: the last line is held, and testtime.sh's line, at its end (after output with no last
+# newline too), goes to the log.
+share_run "test-file: $f" "$tmp/f" bash conveyor/tools/testtime.sh "$f" -- "${cmd[@]}" \
+  | awk -v k="TESTRUN sec\t$f\t" -v l="$CONVEYOR_TEST_LOG/test-file.log" 'NR > 1 { print p; fflush() } { p = $0 }
+    END { if (NR == 0) exit; i = index(p, k)
+      if (i && substr(p, i + length(k)) ~ /^[0-9]+\.[0-9]\t[0-9]+\.[0-9]$/) { if (i > 1) print substr(p, 1, i - 1); print substr(p, i) >> l } else print p }'
+exit "${PIPESTATUS[0]}"

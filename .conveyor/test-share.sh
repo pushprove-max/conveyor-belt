@@ -23,6 +23,16 @@ share_tmpbase() {
 # (.conveyor/test-file.sh) both use it.
 casepat() { printf '^%s$' "$(sed 's/[][\\.*+?^${}()|/]/\\&/g' <<<"$1")"; }
 
+# share_casefile <file>: whether <file> is an engine case file, whose runner, run on it alone, writes its time to the
+# file CONVEYOR_TEST_TIMES names (case_times(), conveyor/tests/lib.sh). Both runners above time such a file so.
+share_casefile() { [[ $1 =~ ^conveyor/tests/[a-z0-9]+(-[a-z0-9]+)*\.test\.sh$ ]]; }
+# share_casetime <file> <times file>: the runner's time of the engine case file <file> in <times file>, printed as
+# `<seconds><TAB><CPU seconds>`, only from a line in the form case_times() writes; nothing when there is none (a case
+# of the file not run or not timed) or the file is missing.
+share_casetime() {
+  awk -F'\t' -v n="${1##*/}" 'NF == 3 && $1 == n && $2 ~ /^[0-9]+\.[0-9]$/ && $3 ~ /^[0-9]+\.[0-9]$/ { print $2 "\t" $3; exit }' "$2" 2>/dev/null
+}
+
 # share_init <folder>: SHARE (the share in MB), LIMKB (in KB), SHARE_WAIT (the host file's testTmpWaitSec, 300 when
 # unset: share_take), SPACE (the mount point of the space <folder> is in) and SHARE_DIR (below); when the host file's
 # testTmpMB is not a whole number of MB from 1, or its testTmpWaitSec not a whole number of seconds, it prints why and

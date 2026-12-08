@@ -190,7 +190,7 @@ runone() { # <test file> <n>
   # An engine case file run alone: the runner writes its time to the file CONVEYOR_TEST_TIMES names (case_times(),
   # conveyor/tests/lib.sh: its cases' own, with the CPU its slot's Zygote spent on them), which is its time here, as
   # runpfr's runner prints it. The shell's own `times` has no CPU of the Zygote, which the runner does not wait for.
-  [[ ! $t =~ ^conveyor/tests/[a-z0-9]+(-[a-z0-9]+)*\.test\.sh$ ]] || { ct=$tmp/$2.ctimes; rm -f "$ct"; }
+  ! share_casefile "$t" || { ct=$tmp/$2.ctimes; rm -f "$ct"; }
   # Under the tracer the program is named by its full path: bash, node or python3 started by name looks for itself in
   # each PATH folder, and a folder outside the repository (one under the home folder) made each manifest impure.
   [ -z "$DEPSDIR" ] || c=(env LD_PRELOAD="$DEPSLIB" CONVEYOR_DEPS_ROOT="$PWD" CONVEYOR_DEPS_OUT="$DEPSDIR/${t//\//:}" "$(type -P "${c[0]}" || echo "${c[0]}")" "${c[@]:1}")
@@ -210,7 +210,7 @@ runone() { # <test file> <n>
     [ -z "$OUTKB" ] || [ "$a" = 0 ] \
       || { echo "test-full: $t printed $OUTKB KB or more, or its output could not be written, and its output's share of the space under $SPACE is $OUTKB KB (the host file's testTmpMB, $SHARE MB): its output is cut there, and it fails"; st=1; }
     # The runner's line of the file, only in the form case_times() writes; else (no line: a case not timed) the shell's.
-    x=; [ -z "$ct" ] || x=$(awk -F'\t' -v n="${t##*/}" 'NF == 3 && $1 == n && $2 ~ /^[0-9]+\.[0-9]$/ && $3 ~ /^[0-9]+\.[0-9]$/ { print $2 "\t" $3; exit }' "$ct" 2>/dev/null)
+    x=; [ -z "$ct" ] || x=$(share_casetime "$t" "$ct")
     if [ -n "$x" ]; then printf 'TESTRUN sec\t%s\t%s\n' "$t" "$x"; else
     awk -v f="$t" -v a="$s" -v b="$e" 'function c(x, a) { sub(/s$/, "", x); split(x, a, "m"); return a[1] * 60 + a[2] } { gsub(/,/, ".") }
       NR == 2 || NR == 4 { n[NR] = c($1) + c($2) } END { printf "TESTRUN sec\t%s\t%.1f\t%.1f\n", f, b - a, n[4] - n[2] }' "$tt"; fi
