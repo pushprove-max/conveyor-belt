@@ -34,7 +34,16 @@ async function page() {
   // list is read again.
   w.served = Object.fromEntries(MOCKUPS.map((m) => [m.name, m.sha256]));
   w.planPosts = [];  // each POST to api/plans/<id>/…, answered 202 with run 2
+  // What the server gave each lab frame by its token, as the frame reads it once drawn (jsdom loads no frame): the
+  // status of its version by w.served then. GET plan/mockup-seen answers from it, 404 for a token not served.
+  w.frameGot = {};
+  new w.MutationObserver((recs) => recs.forEach((r) => r.addedNodes.forEach((n) => (n.querySelectorAll ? [n, ...n.querySelectorAll('iframe')] : []).forEach((f) => {
+    const q = f.tagName === 'IFRAME' && new URLSearchParams((f.getAttribute('src') || '').split('?')[1]), t = q && q.get('frame');
+    if (t && !(t in w.frameGot)) w.frameGot[t] = w.served[q.get('name')] === q.get('sha256') ? 200 : 409;
+  })))).observe(w.document, { childList: true, subtree: true });
   w.fetch = (url, opt) => {
+    const seen = !opt && /^plan\/mockup-seen\?frame=([0-9a-f]{32})$/.exec(url);
+    if (seen) return Promise.resolve(w.frameGot[seen[1]] === 200 ? { ok: true, status: 200 } : { ok: false, status: 404 });
     if (opt && /^api\/plans\/[0-9a-f]{12}\//.test(url)) {
       w.planPosts.push({ url, body: JSON.parse(opt.body) });
       return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve(`{"plan":"${PLAN.id}","run":2,"runId":"${PLAN.id}.2"}`) });
@@ -70,12 +79,13 @@ async function pin(w, x, y, note) {
   await settle();
 }
 // Every frame's sandbox: there, empty, so it holds no allow-scripts nor allow-same-origin; and its page asked for by
-// the version's name and its own sha256 (by name alone, a version saved again would show under the old pins).
+// the version's name and its own sha256 (by name alone, a version saved again would show under the old pins), and a
+// lab frame's by its own frame token.
 const sandboxed = (list, where) => {
   assert.ok(list.length, `${where} has frames`);
   list.forEach((f) => {
     assert.equal(f.getAttribute('sandbox'), '', `${where}: ${f.title} is sandboxed with no allowance`);
-    const m = /^plan\/mockup\?repo=[^&]+&id=0123456789ab&name=(v\d)&sha256=([0-9a-f]{64})$/.exec(f.getAttribute('src'));
+    const m = /^plan\/mockup\?repo=[^&]+&id=0123456789ab&name=(v\d)&sha256=([0-9a-f]{64})(&frame=[0-9a-f]{32})?$/.exec(f.getAttribute('src'));
     assert.ok(m, `${where}: ${f.title} shows the plan's mockup route, not ${f.getAttribute('src')}`);
     assert.equal(m[2], MOCKUPS.find((v) => v.name === m[1]).sha256, `${where}: ${f.title} asks for its own version's sha256`);
   });
@@ -142,7 +152,7 @@ test('a pin and a box show only on the version digest, width and theme they were
   await settle(); await settle();
   assert.equal($(w, '#plan-mock-ver').value, 'v3');
   assert.deepEqual(pins(w), [], 'not on the new text of v3');
-  assert.match(frames($(w, '.plan-mockup'))[0].getAttribute('src'), new RegExp(`&name=v3&sha256=${sha('d')}$`), 'the frame asks for the new text by its own sha256');
+  assert.match(frames($(w, '.plan-mockup'))[0].getAttribute('src'), new RegExp(`&name=v3&sha256=${sha('d')}&frame=[0-9a-f]{32}$`), 'the frame asks for the new text by its own sha256');
 });
 
 // Bug it catches: Update mockup from open pins armed as a plain planner turn (POST …/step), so the planner's revised
@@ -236,17 +246,36 @@ test('no pin or box is saved, or placed, on a version the server no longer serve
 });
 
 // Bug it catches: the frame and its check are two requests, so the check could read v3 while the frame got the 409 of
-// v3 saved again (here: saved again once the draw's check read it, before the frame's own read, which jsdom does not
-// make); Save trusted that check and kept the pin's points of the error page. Save now reads v3 again before it keeps.
-test('a pin is not saved when its version is saved again between the frame\'s check and Save', async () => {
+// v3 saved again; Save then read v3 once more, apart from the frame, so v3 restored to its sha256 (`plan artifact`)
+// passed both reads and the pin's points of the error page were kept. Save now asks what that frame was served.
+test('a pin put on the 409 page is not saved when its version is restored before Save', async () => {
   const w = await page();
+  $(w, '#plan-mock-vp-mobile').click();  // a new frame: its check reads v3 now, at the draw
+  w.served.v3 = sha('e');  // v3 saved again before the frame's own read
+  await settle();
+  w.served.v3 = sha('c');  // v3 restored under the same name
   clickAt(w, 350, 300);
   await settle();
-  w.served.v3 = sha('e');
   typeIn(w, '#plan-pin-text', 'Make the header shorter');
   $(w, '#plan-pin-save').click();
-  await settle();
+  await settle(); await settle();
   assert.deepEqual([pins(w), cards(w)], [[], []], 'no pin kept on the page the frame showed');
+  assert.match($(w, '#plan-pin-composer').textContent, /not saved.*the frame was not served v3/, 'the composer says why');
+});
+
+// Bug it catches: Save asked only what the frame was served, so a pin put on a good frame of v3, with v3 saved again
+// while the form was open (before the plan list is read again), was kept on the old text. Save reads v3 again too.
+test('a pin put on a good frame is not saved when its version is replaced while the form is open', async () => {
+  const w = await page();
+  $(w, '#plan-mock-vp-mobile').click();  // a new frame, served v3 at its sha256
+  await settle();
+  clickAt(w, 350, 300);
+  await settle();
+  w.served.v3 = sha('e');  // v3 saved again while the form is open
+  typeIn(w, '#plan-pin-text', 'Make the header shorter');
+  $(w, '#plan-pin-save').click();
+  await settle(); await settle();
+  assert.deepEqual([pins(w), cards(w)], [[], []], 'no pin kept on the replaced version');
   assert.match($(w, '#plan-pin-composer').textContent, /not saved.*409/, 'the composer says why');
 });
 

@@ -72,6 +72,9 @@ fulost() { # <title> <finding> [card]
     for k in $ks; do
       grep -q "^$k"$'\t' "${r%.review}.fucards" || { tcdrop "$k" && printf '%s %s\n' "$k" "$2" >> "${r%.review}.withdrawn"; } || rc=1
     done
+    # bug: with no card left to drop, an earlier tcdrop() whose sync failed was never retried, so a power cut could
+    # bring the card back once the parent's blocked line was synced
+    [ -n "$ks" ] || [ ! -e "$TACARDS" ] || stdb sync "$TACARDS" || rc=1
     return $rc
   fi
   { [ -n "$open" ] || open=$(timeout 60 gh issue list --state open --limit 500 --label "$FOLLOWUP" --json number,title,body 2>/dev/null); } && jq -e 'arrays' <<<"$open" >/dev/null 2>&1 \

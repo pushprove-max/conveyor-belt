@@ -378,6 +378,28 @@ class PlanRoutes(unittest.TestCase):
         r = dh.get(mockup_get('<p>new</p>'), self.adm)
         self.assertEqual((r.status, r.text), (200, '<p>new</p>'), f'mockup_new_sha_served: GET by the new sha256 answered {r!r}')
 
+    def test_mockup_frame_token_is_noted_only_when_served(self):
+        # Bug it catches: Save of a pin put on a frame that got the 409 of a version saved again, kept once the version
+        # was restored to its sha256, as only reads apart from the frame were asked; plan/mockup-seen must answer by the
+        # frame's own GET: 200 only when that user's frame of the token was served, 404 for a 409 or another user's.
+        dh.write(MOCKUP, '<p>old</p>')
+        old = mockup_get('<p>old</p>')
+        dh.write(MOCKUP, '<p>new</p>')
+        refused, served = old + '&frame=' + 'a' * 32, mockup_get('<p>new</p>') + '&frame=' + 'b' * 32
+        self.assertEqual(dh.get(refused, self.adm).status, 409, f'frame_409: GET {refused} after page.html was saved again')
+        self.assertEqual(dh.get(served, self.adm).status, 200, f'frame_200: GET {served}')
+        dh.write(MOCKUP, '<p>old</p>')  # restored: a read of old now passes, but the frame of token a got the 409
+        r = dh.get('/plan/mockup-seen?frame=' + 'a' * 32, self.adm)
+        self.assertEqual(r.status, 404, f'seen_409_frame: GET plan/mockup-seen of the refused frame answered {r!r}')
+        r = dh.get('/plan/mockup-seen?frame=' + 'b' * 32, self.adm)
+        self.assertEqual((r.status, r.json()), (200, {'served': True}), f'seen_served_frame: GET plan/mockup-seen of the served frame answered {r!r}')
+        dh.cli_add('ana', PW2)
+        r = dh.get('/plan/mockup-seen?frame=' + 'b' * 32, dh.login(user='ana', password=PW2)[1])
+        self.assertEqual(r.status, 404, f'seen_other_user: GET plan/mockup-seen of another user\'s frame answered {r!r}')
+        for bad in (old + '&frame=' + 'A' * 32, old + '&frame=x', '/plan/mockup-seen?frame=x', '/plan/mockup-seen'):
+            r = dh.get(bad, self.adm)
+            self.assertEqual(r.status, 400, f'frame_bad_shape: GET {bad} answered {r!r}')
+
     def test_mockup_goes_out_cleaned_under_the_sandbox_csp(self):
         # Bug it catches: the model-written mockup served as it is, so its script, event handler or outside URL runs or
         # loads in the Board's origin, or served with any CSP but the exact sandbox one, a sniffable type or a Referer.

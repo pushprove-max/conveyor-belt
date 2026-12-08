@@ -736,7 +736,8 @@ a version again with the same name, the frame shows an error until the Board rea
 do not show on the new version. Each time the Board shows the mockup, it reads the version again before you can
 put a pin or a box on it. If the frame shows that error, you cannot put a pin or a box on that version until the
 Board reads the plan again. If the version changes while the form is open, **Save** does not keep the new pin or
-box: click **Cancel** and put it again. At 768px you cannot
+box: click **Cancel** and put it again. **Save** also keeps a pin or a box only if the frame you put it on showed that
+version, not the error. At 768px you cannot
 put pins. Each pin has **Edit**, **Delete**, **Reply** and **Mark addressed**. **Undo** cancels the last change.
 **Update mockup from open pins** asks you to confirm in the bar, then sends the open pins to the planner. Its
 answer becomes the plan's new mockup (`conveyor.sh plan mockup`). The pins stay in this browser tab only.

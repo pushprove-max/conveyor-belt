@@ -24,7 +24,11 @@
 #   GET  /plan/mockup?repo=<repo>&id=<id>&name=<name>&sha256=<sha256>
 #                                                        the plan's mockup <name> (`plan artifact <id> mockup`) while
 #                                                        its sha256 is <sha256>, for the page's iframe: rewritten by
-#                                                        mockup_clean(), with PLAN_MOCKUP_CSP
+#                                                        mockup_clean(), with PLAN_MOCKUP_CSP; with &frame=<token>
+#                                                        (PLAN_FRAME), the token is noted once the version is served
+#   GET  /plan/mockup-seen?frame=<token>                 200 when the same user's GET of /plan/mockup with that token
+#                                                        was served the version, 404 if not (or not yet), for Save of a
+#                                                        pin or box put on that frame (plan-mockup.js)
 # A start, step, mockup or resume starts the run in the background on the host and returns: the reply is 202 {plan, run,
 # runId} once the host has the run, within PLAN_LAUNCH_LIMIT, before the handler's own timeout. The page then reads
 # the run's output by its log route, from the cursor each reply gives.
@@ -35,6 +39,7 @@ import re  # already in the namespace run_part() gives, as json above
 import shlex  # already in the namespace run_part() gives, as json above
 import subprocess  # already in the namespace run_part() gives, as json above
 import sys  # already in the namespace run_part() gives, as json above
+import threading  # PLAN_FRAMES is written by each request's thread
 import urllib.parse  # already in the namespace run_part() gives, as json above
 
 PLAN_ID = re.compile(r'[0-9a-f]{12}')  # a plan's id, as planok() (lib/planrun.sh) takes it
@@ -55,6 +60,8 @@ PLAN_FILE_LIMIT = 300  # a filing makes each issue of the plan on GitHub
 PLAN_LOG_LINES = 200  # the most events one log read gives; the page reads on from the cursor it is given
 PLAN_ARTIFACT = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')  # an artifact's name, as prvartifact() (lib/planreview.sh) takes it
 PLAN_SHA = re.compile(r'[0-9a-f]{64}')  # a mockup version's sha256, as planmockups() (lib/planrun.sh) gives it
+PLAN_FRAME = re.compile(r'[0-9a-f]{32}')  # a lab frame's token, as plan-mockup.js makes one for each frame it draws
+PLAN_FRAMES, PLAN_FRAMES_LOCK, PLAN_FRAMES_MAX = {}, threading.Lock(), 4096  # (user, token) of each frame served, oldest first
 PLAN_MOCKUP_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; script-src 'none'; "
                    "connect-src 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'self'; sandbox")
 PLAN_MESSAGE_MAX = 20000  # the most characters of one message to the planner
@@ -507,6 +514,8 @@ class Plans:
             return self.plans_get(path)
         if path == '/plan/mockup':
             return self.plan_mockup()
+        if path == '/plan/mockup-seen':
+            return self.plan_mockup_seen()
         return super().do_GET()
 
     def do_POST(self):
@@ -586,13 +595,15 @@ class Plans:
         as an iframe sends it; the version's text only while its sha256 is the one asked for (plan_mockup_script()).
         The mockup is model-written HTML: it goes out only as mockup_clean() writes it, under PLAN_MOCKUP_CSP
         (no script, no fetch, a sandbox of its own), and the page's address goes to no other site."""
-        if not self.authed():
+        user = self.authed()
+        if not user:
             return self.reply(401, 'log in to see the plan\'s mockup')
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         repo, plan, name, sha = ((query.get(k) or [''])[0] for k in ('repo', 'id', 'name', 'sha256'))
+        frame = query.get('frame')
         if not (globals()['REPO'].fullmatch(repo) and PLAN_ID.fullmatch(plan) and PLAN_ARTIFACT.fullmatch(name)
-                and PLAN_SHA.fullmatch(sha)):
-            return self.reply(400, 'no repo, plan id, mockup name or sha256 of the shape the Board names')
+                and PLAN_SHA.fullmatch(sha) and (frame is None or len(frame) == 1 and PLAN_FRAME.fullmatch(frame[0]))):
+            return self.reply(400, 'no repo, plan id, mockup name, sha256 or frame token of the shape the Board names')
         rec = self.plan_record(repo)
         if rec is None:
             return None
@@ -607,6 +618,28 @@ class Plans:
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
+        if frame:  # noted only once served: a frame refused (409) or cut off is never taken as showing the version
+            with PLAN_FRAMES_LOCK:
+                PLAN_FRAMES[(user, frame[0])] = True
+                while len(PLAN_FRAMES) > PLAN_FRAMES_MAX:
+                    del PLAN_FRAMES[next(iter(PLAN_FRAMES))]
+
+    def plan_mockup_seen(self):
+        """GET /plan/mockup-seen?frame=<token>: 200 when this user's lab frame of that token was served its version
+        (plan_mockup()), 404 when not or not yet. The Board cannot read a sandboxed frame, and a read of the version
+        apart from it can see the version back at its sha256 after the frame got the 409 of another; so Save of a pin
+        asks this of the frame the pin was put on. Bug: Save kept a pin put on the 409 page."""
+        user = self.authed()
+        if not user:
+            return self.reply(401, 'log in to see the plan\'s mockup')
+        frame = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('frame')
+        if not (frame and len(frame) == 1 and PLAN_FRAME.fullmatch(frame[0])):
+            return self.reply(400, 'no frame token of the shape the Board names')
+        with PLAN_FRAMES_LOCK:
+            seen = (user, frame[0]) in PLAN_FRAMES
+        if not seen:
+            return self.reply(404, 'that frame was not served its version')
+        return self.json_reply(200, {'served': True}, {'Cache-Control': 'no-store'})
 
     def plans_post(self, path):
         """POST /api/plans (a start) and /api/plans/<id>/<step|mockup|resume|stop|preflight|file|review|decide>: an admin's,

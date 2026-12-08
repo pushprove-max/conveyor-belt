@@ -99,6 +99,28 @@ t_revivefilingcapqueued() {
     || fail "after the power cuts, the card capheals() queued is still queued, or $c not blocked (exit $RC): $(cat "$q") $(st "select(.card == \"$c\")") $(cat "$T/$CASE/run.out")"
 }
 
+# Review finding (fufile.sh:72, F1). Bug it catches: with rules.followupissues off and only a pending `~` line,
+# tcdrop() took the card out of the record but its sync failed; on the next turn fulost() found no card of the title
+# in the record and returned 0 with no sync, so the parent's blocked line was synced and a power cut brought the card
+# back queued under a blocked parent. fulost() now syncs the record on that path too.
+t_revivefilingsyncretry() {
+  local c=c20260101T000000-t-7 q
+  landedgone $c '[P1] a.txt:1 wrong word'; q=$ST/testactions/cards.json
+  loop control rules followupissues=off > /dev/null || fail "control rules did not take followupissues=off"
+  fx_in "$(stopqueue after)"'echo "[P1] a.txt:1 wrong word" | capheals '"$c"' 7 "{}"'
+  [ "$RC" = 137 ] && grep -q '^~' "$T/$CASE/cards/$c.fucards" && jq -e '[.cards[] | select(.card == null)] | length == 1' "$q" > /dev/null \
+    || fail "capheals() did not leave a pending ~ line and a queued card (exit $RC): $(cat "$T/$CASE/cards/$c.fucards" "$q" 2>&1)"
+  cp "$q" "$q.disk"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'eval "$(declare -f stdb | sed "1s/stdb/stdb0/")"; stdb() { [ "$1:$2" != "sync:$TACARDS" ] || return 1; stdb0 "$@"; }; revivefiling ""'
+  [ -z "$(st "select(.card == \"$c\" and .step == \"blocked\")")" ] && jq -e '.cards | length == 0' "$q" > /dev/null \
+    || fail "the first revivefiling did not take the card out of the record unsynced and keep $c unblocked (exit $RC): $(cat "$q") $(st "select(.card == \"$c\")")"
+  fx_in "$(ondisk)"'revivefiling ""'
+  powercut "$q"
+  [ "$RC" = 0 ] && jq -e '.cards | length == 0' "$q" > /dev/null && [ "$(st "select(.card == \"$c\" and .step == \"blocked\") | .filing")" = true ] \
+    || fail "after the failed sync and a power cut, the withdrawn card is queued again, or $c not blocked (exit $RC): $(cat "$q") $(st "select(.card == \"$c\")") $(cat "$T/$CASE/run.out")"
+}
+
 # Review finding E2. Bug it catches: with rules.followupissues off, a stop after the pending line of the P1 finding's
 # card was on disk and before tcput() queued it left a line that revivefiling() looked up on GitHub too, so a GitHub
 # that could not be read kept the filing open, and each dependent waiting, though no follow-up was made. Now the line
