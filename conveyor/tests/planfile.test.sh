@@ -226,3 +226,40 @@ t_planfilerepo() {
     && grep -q '^x/y api' "$STUB/repo-used" && ! grep -qv '^x/y ' "$STUB/repo-used" \
     || fail "the resumed filing wrote to a repository other than its journal's (x/y): $(cat "$STUB/repo-used"; pf_journal .)"
 }
+
+# Bug it catches: a journal made before its repo was recorded, stopped with @1 ambiguous (no link filed), records no
+# repository; once gh's default moved from x/y to o/r, --found checked o/r and refused @1's right link in x/y.
+t_planfileoldrepo() {
+  pf_setup
+  pf_plain
+  pf_batch "$PFB2" "${PFB3/$'Mockup lines: M1-5\n\n'/}" 'del(.mockup) | .plan = "plain"'
+  echo x/y > "$STUB/default-repo"
+  : > "$STUB/repo-used"
+  # stub: the first create reaches GitHub, then ends as a gh stopped at its time limit (exit 124), with no link
+  echo '[ "$n" != 100101 ] || { jq -cn --argjson n "$n" '"'"'{number: $n, title: "", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
+  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
+    || fail "a filing whose first create timed out did not stop with @1 ambiguous: $(cat "$T/$CASE/out"; pf_journal .)"
+  # The journal as one made before the upgrade (no repo); gh's default is now o/r. #100101 on GitHub has @1's title.
+  jq -c 'del(.repo)' "$ST/plans/$PFID/filing/journal.json" > "$T/$CASE/j" && mv -f "$T/$CASE/j" "$ST/plans/$PFID/filing/journal.json"
+  rm -f "$STUB/create-cmd" "$STUB/default-repo"
+  # The plan line heldissues() puts last in each body it files, from the frozen batch.
+  local pl
+  pl=$(jq -r '.plan | "Plan: \(.name) \(.sha256[0:12])"' "$ST/plans/$PFID/filing/batch.json") && [[ $pl =~ ^Plan:\ plain\ [0-9a-f]{12}$ ]] \
+    || fail "the frozen batch names no plan: $pl"
+  # Bug: an issue with @1's plan line but another title (another item of the plan) was taken as @1. Bug: an issue
+  # with @1's title and body but no plan line (an issue of no plan) was taken as @1.
+  jq -cn --arg b "$PFB1"$'\n\n'"$pl" '[{number: 100101, title: "Start button", body: $b, labels: []}]' > "$STUB/issues.json"
+  ! loop plan file "$PFID" --found https://github.com/x/y/issues/100101 > "$T/$CASE/out2" 2>&1 \
+    && grep -q 'does not have the title of @1, "Plan stepper"' "$T/$CASE/out2" && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
+    || fail "--found took a link whose issue has another title than @1: $(cat "$T/$CASE/out2"; pf_journal .)"
+  jq -cn --arg b "$PFB1" '[{number: 100101, title: "Plan stepper", body: $b, labels: []}]' > "$STUB/issues.json"
+  ! loop plan file "$PFID" --found https://github.com/x/y/issues/100101 > "$T/$CASE/out2" 2>&1 \
+    && grep -q 'does not end with this plan' "$T/$CASE/out2" && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
+    || fail "--found took a link whose issue has @1's title but not this plan's line: $(cat "$T/$CASE/out2"; pf_journal .)"
+  # Bug: @1 as gh_write() posted it (a folder of the body named <cards>) differs from the frozen body, and was refused.
+  jq -cn --arg b $'See <cards>/notes.\n\n'"$PFB1"$'\n\n'"$pl" '[{number: 100101, title: "Plan stepper", body: $b, labels: []}]' > "$STUB/issues.json"
+  loop plan file "$PFID" --found https://github.com/x/y/issues/100101 > "$T/$CASE/out3" 2>&1 \
+    || fail "--found refused @1's link in x/y, the repository gh filed it in: $(cat "$T/$CASE/out3"; pf_journal .)"
+  [ "$(pf_journal '[.state, .repo, [.issues[] | .url]]')" = '["done","https://github.com/x/y",["https://github.com/x/y/issues/100101","https://github.com/x/y/issues/100102","https://github.com/x/y/issues/100103"]]' ] \
+    && ! grep -qv '^x/y ' "$STUB/repo-used" || fail "the resumed filing did not go on in x/y, @1's repository: $(cat "$STUB/repo-used"; pf_journal .)"
+}
