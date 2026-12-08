@@ -292,15 +292,26 @@ plansaved() {
   if jq -e '.state == "done"' "$d/filing/journal.json" > /dev/null 2>&1; then fl=true; fi
   jq -cn --argjson a "$dec" --argjson b "$mk" --argjson c "$rv" --argjson e "$fl" '{decision: $a, mockup: $b, review: $c, filed: $e}'
 }
-# The plans, newest first, as one JSON array of their records, each with spent (planspent()) and saved (plansaved());
-# [] with none.
+# <id>: the plan's mockup artifacts as the Board's Mockup lab reads them (parts/plan-mockup.js versionsOf), a JSON
+# array of {name, sha256}, the one written last at the end (by mtime, then name); [] with none.
+planmockups() {
+  local f s t m
+  m=$(for f in "$PLANS/$1"/artifacts/mockup/*; do
+    [ -f "$f" ] || continue
+    t=$(p_mtimens "$f") && s=$(p_sha256 < "$f") && jq -cn --arg n "${f##*/}" --arg s "$s" --arg t "$t" '{name: $n, sha256: $s, t: $t}' || exit 1
+  done) || return 1
+  jq -cs 'sort_by(.t, .name) | map(del(.t))' <<<"$m"
+}
+# The plans, newest first, as one JSON array of their records, each with spent (planspent()), saved (plansaved()) and
+# mockups (planmockups()); [] with none.
 planlist() {
   local f id out=()
   [ -d "$PLANS" ] || { echo '[]'; return 0; }
   for f in "$PLANS"/*/plan.json; do
     [ -f "$f" ] || continue
     id=${f%/plan.json}; id=${id##*/}
-    out+=("$(jq -c --argjson s "$(planspent "$id")" --argjson v "$(plansaved "$id")" '. + {spent: $s, saved: $v}' "$f")") || return 1
+    out+=("$(jq -c --argjson s "$(planspent "$id")" --argjson v "$(plansaved "$id")" --argjson k "$(planmockups "$id")" \
+      '. + {spent: $s, saved: $v, mockups: $k}' "$f")") || return 1
   done
   [ ${#out[@]} -gt 0 ] || { echo '[]'; return 0; }
   printf '%s\n' "${out[@]}" | jq -cs 'sort_by(.created) | reverse'

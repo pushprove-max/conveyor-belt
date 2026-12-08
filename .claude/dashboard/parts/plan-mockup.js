@@ -1,0 +1,411 @@
+// SPDX-License-Identifier: Apache-2.0
+// Plan's stage 3, Mockup lab (parts/plan-page.js draws it): the plan's mockup (GET plan/mockup, which the server
+// serves with its own CSP and a sandbox, dashboard_server_plans.py) in an <iframe sandbox=""> (no allow-scripts, no
+// allow-same-origin) of a fixed height in a scroll box of the page's own, at 1280px or 390px, or 768px as a preview
+// only (no pins), at its own size or scaled to fit. Pins and boxes are kept in the project's draft, each on one
+// (artifactDigest, viewport, theme): one shows only on the version (by its sha256, not its name), the width and the
+// theme it was put on. A click (Pin), a drag (Box), or Enter on the mockup after the arrow keys moved its mark opens
+// an inline composer (no prompt dialog) with Save and Cancel; each pin has Edit, Delete, Reply and Mark addressed, and
+// the last change has Undo. A pin is put on a control of the mockup only when the version's controls, read inert
+// (DOMParser, no script runs), have one of the name typed. Compare opens a modal (CT_OVERLAYS.dialog) for a pair of
+// versions: Side by side and Curtain slider show each in an <iframe sandbox="">, and Control diff lists the controls
+// one version has more of than the other, worked out again for each pair picked. The versions are the plan record's
+// mockups (GET api/plans, which `plan list` fills from planmockups() in lib/planrun.sh), each {name, sha256} read
+// whole or left out (versionsOf). Every text is set by textContent, .value or the Board's text part. It loads before
+// plan-page.js (panels/index.js DASH_PARTS), which reads window.PLAN_MOCKUP at each draw.
+(() => {
+  'use strict';
+  const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, SHA = /^[0-9a-f]{64}$/;  // an artifact's name, as lib/planreview.sh takes it
+  // The widths, each [key, label, px, whether pins are kept on it]: 768px is a preview only.
+  const VIEWPORTS = [['desktop', '1280px', 1280, true], ['mobile', '390px', 390, true], ['tablet', '768px (preview)', 768, false]];
+  const THEMES = [['dark', 'Dark'], ['light', 'Light']];
+  const TOOLS = [['pin', 'Pin (Click)'], ['box', 'Box (Drag)'], ['browse', 'Browse']];
+  const MODES = [['side', 'Side by side'], ['curtain', 'Curtain slider'], ['diff', 'Control diff']];
+  const STEP = 2, BIG = 10;  // a move of the keyboard mark, in percent of the mockup (with Shift: BIG)
+  const KEY_BOX = [20, 10];  // a box placed from the keyboard: its width and height, in percent
+  const MIN_BOX = 1;  // a drag shorter than this (percent) both ways is no box
+  // What a control of a mockup is, for a pin's control and Control diff.
+  const CONTROL = 'button, a[href], input, select, textarea, label, [role="button"], [role="tab"], [role="link"], [role="checkbox"], [role="switch"]';
+  const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+  const clamp = (n) => Math.min(100, Math.max(0, Math.round(n * 10) / 10));
+  const byId = (id) => document.getElementById(id);
+  const quiet = (id) => window.DASH_FOCUS.focusQuiet(byId(id));
+  const vpOf = (k) => VIEWPORTS.find(([x]) => x === k) || VIEWPORTS[0];
+  // The mockups of plan record p: list ({name, digest}, the record's order, the last the newest), those read whole (a
+  // second one of a name is left out), and bad, the count left out.
+  function versionsOf(p) {
+    const raw = obj(p) && Array.isArray(p.mockups) ? p.mockups : [], seen = new Set(), list = [];
+    raw.forEach((v) => {
+      if (!obj(v) || typeof v.name !== 'string' || !NAME.test(v.name) || typeof v.sha256 !== 'string' || !SHA.test(v.sha256) || seen.has(v.name)) return;
+      seen.add(v.name); list.push({ name: v.name, digest: v.sha256 });
+    });
+    return { list, bad: raw.length - list.length };
+  }
+  // The draft's lab of plan id: the version, width, theme and tool in view, the pins, the open composer (draft) or
+  // reply, the last change's Undo, the keyboard mark and Compare's pair and mode.
+  function stateOf(dr, id) {
+    if (!obj(dr.mock)) dr.mock = {};
+    if (!dr.mock[id]) {
+      dr.mock[id] = { version: '', viewport: 'desktop', theme: 'dark', tool: 'pin', fit: false, pins: [], seq: 0, draft: null, reply: null,
+        undo: null, said: '', active: '', mark: { x: 50, y: 50 }, drag: null, cmp: { a: '', b: '', mode: 'side', split: 50 } };
+    }
+    return dr.mock[id];
+  }
+  // The pins of one (artifactDigest, viewport, theme): the only ones drawn on it.
+  const pinsOn = (st, digest, viewport, theme) => st.pins.filter((p) => p.digest === digest && p.viewport === viewport && p.theme === theme);
+  // Version v's page, asked for by its name and digest: the server gives it only while the file has that digest, so a
+  // frame or a Control diff never shows other text under v's pins (a version saved again before the plan list is read).
+  const mockUrl = (repo, id, v) => `plan/mockup?repo=${encodeURIComponent(repo)}&id=${encodeURIComponent(id)}&name=${encodeURIComponent(v.name)}&sha256=${v.digest}`;
+  // A version's frame: sandbox="" lets it run no script and gives it an origin of its own; the theme is its
+  // color-scheme (ct-shell.css), which the mockup's prefers-color-scheme follows.
+  function frame(h, src, title, theme) {
+    const f = h('iframe', 'mock-frame');
+    f.setAttribute('sandbox', '');
+    f.src = src; f.title = title; f.dataset.theme = theme;
+    return f;
+  }
+  // ---- a version's controls, read inert ----
+  // The controls of document doc, each {tag, text} in its order: text, its accessible name as written.
+  function controlsOf(doc) {
+    return Array.from(doc.querySelectorAll(CONTROL), (c) => {
+      const t = (c.getAttribute('aria-label') || c.textContent || c.getAttribute('placeholder') || c.getAttribute('value') || c.getAttribute('name') || '').replace(/\s+/g, ' ').trim();
+      return t ? { tag: c.tagName.toLowerCase(), text: t } : null;
+    }).filter(Boolean);
+  }
+  const said = (c) => `${c.tag} "${c.text}"`;
+  // Control diff of versions a and b (their controls): what b has more of than a (Added) and a more than b
+  // (Removed), each once a copy, in its version's order.
+  function controlDiff(a, b) {
+    const more = (x, y) => {
+      const left = new Map();
+      y.forEach((c) => left.set(said(c), (left.get(said(c)) || 0) + 1));
+      return x.filter((c) => { const n = left.get(said(c)) || 0; left.set(said(c), n - 1); return n <= 0; });
+    };
+    return more(a, b).map((c) => ({ kind: 'Removed', tone: 'bad', text: said(c) })).concat(more(b, a).map((c) => ({ kind: 'Added', tone: 'ok', text: said(c) })));
+  }
+  // The control a pin is put on: {anchor (its words), control (its text), why (why there is none)}: the control of the
+  // version whose text is typed (any case), or none.
+  function anchorOf(controls, typed) {
+    const t = String(typed || '').trim(), none = (why) => ({ anchor: '', control: '', why });
+    if (!t) return none('');
+    if (!controls) return none(`Not put on "${t}": the Board has not read the controls of this version.`);
+    const c = controls.find((x) => x.text.toLowerCase() === t.toLowerCase());
+    return c ? { anchor: said(c), control: c.text, why: '' } : none(`Not put on "${t}": this version has no control of that name.`);
+  }
+  const docs = new Map();  // repo, plan, name and digest -> {busy, controls, failed}: a version's controls as read
+  // The controls of version v of plan id, read once (done: called when the read ends); null until read.
+  function readDoc(repo, id, v, done) {
+    const k = [repo, id, v.name, v.digest].join('\n');
+    if (docs.has(k)) return docs.get(k);
+    const r = { busy: true, controls: null, failed: '' };
+    docs.set(k, r);
+    if (typeof window.fetch !== 'function') { r.busy = false; r.failed = 'this browser cannot read it'; return r; }
+    window.fetch(mockUrl(repo, id, v))
+      .then((res) => (res.ok ? res.text() : Promise.reject(new Error(`the server answered ${res.status}`))))
+      .then((t) => { r.controls = controlsOf(new window.DOMParser().parseFromString(String(t), 'text/html')); }, (e) => { r.failed = (e && e.message) || String(e); })
+      .finally(() => { r.busy = false; done(); });
+    return r;
+  }
+  // ---- the lab ----
+  function seg(h, label, opts, on, id, pick, off = () => false) {
+    const g = h('div', 'rules-seg');
+    g.setAttribute('role', 'group'); g.setAttribute('aria-label', label);
+    opts.forEach(([k, text]) => {
+      const b = h('button', 'btn rules-tog', text);
+      b.type = 'button'; b.id = `${id}-${k}`; b.disabled = off(k);
+      b.setAttribute('aria-pressed', String(k === on));
+      b.addEventListener('click', () => pick(k));
+      g.append(b);
+    });
+    return g;
+  }
+  const btn = (h, text, cls, id, fn, off = false) => {
+    const b = h('button', cls, text);
+    b.type = 'button'; b.id = id; b.disabled = off;
+    b.addEventListener('click', fn);
+    return b;
+  };
+  const clone = (pins) => pins.map((p) => Object.assign({}, p, { replies: p.replies.slice() }));
+  // A change of the pins, with Undo back to them as they were.
+  function change(st, words, fn) { st.undo = { pins: clone(st.pins), words }; fn(); }
+  const where = (p) => p.anchor || `${p.kind} (${Math.round(p.x)}%, ${Math.round(p.y)}%)`;
+  // Stage 3 drawn from api: {plan, repo, dr, busy, paint() (the page drawn again, the focus kept on the control of
+  // its id), iterate(message, count) (a planner turn armed in the bar)} (plan-page.js's).
+  function el(h, ctx, api) {
+    const sec = h('section', 'plan-stage plan-mockup'), { list, bad } = versionsOf(api.plan), st = stateOf(api.dr, api.plan.id);
+    sec.dataset.stage = '3';
+    sec.append(h('h3', 'board-head', '3. Mockup lab'));
+    if (bad) sec.append(h('p', 'board-from', `${bad} mockup${bad === 1 ? '' : 's'} of the plan could not be read, so ${bad === 1 ? 'it is' : 'they are'} not shown.`));
+    const v = list.find((x) => x.name === st.version) || list[list.length - 1];
+    if (!v) { sec.append(h('p', 'board-from', 'The plan has no mockup to show yet. Ask the planner in the chat below.')); return sec; }
+    st.version = v.name;
+    const vp = vpOf(st.viewport), tool = vp[3] ? st.tool : 'browse', doc = readDoc(api.repo, api.plan.id, v, api.paint);
+    const here = vp[3] ? pinsOn(st, v.digest, vp[0], st.theme) : [], open = here.filter((p) => p.status === 'open');
+    // A change of version, width or theme closes the composer: what it holds is of the one it was opened on.
+    const scope = (fn) => () => { fn(); st.draft = null; st.reply = null; st.active = ''; api.paint(); };
+    const bar = h('div', 'mock-toolbar'), pick = h('div', 'mock-pick');
+    bar.append(seg(h, 'Annotation tool', TOOLS, tool, 'plan-mock-tool', (k) => { st.tool = k; st.draft = null; api.paint(); }, () => !vp[3]),
+      seg(h, 'Viewport', VIEWPORTS.map(([k, label]) => [k, label]), vp[0], 'plan-mock-vp', (k) => scope(() => { st.viewport = k; })()),
+      seg(h, 'Mockup theme', THEMES, st.theme, 'plan-mock-theme', (k) => scope(() => { st.theme = k; })()),
+      btn(h, st.fit ? 'Fit: on' : 'Exact px', 'btn btn-quiet', 'plan-mock-fit', () => { st.fit = !st.fit; api.paint(); }));
+    const ver = h('select', 'field board-select');
+    ver.id = 'plan-mock-ver'; ver.setAttribute('aria-label', 'Mockup version');
+    list.forEach((x) => { const o = h('option', null, x.name); o.value = x.name; o.selected = x === v; ver.append(o); });
+    ver.addEventListener('change', scope(() => { st.version = ver.value; }));
+    pick.append(ver, btn(h, 'Compare', 'btn', 'plan-compare', () => compare(h, ctx, api), list.length < 2));
+    bar.append(pick);
+    sec.append(bar);
+    if (st.draft) sec.append(composer(h, ctx, st, api, v, doc));
+    if (st.said) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), st.said, '', new Set(), 'why'));
+    const grid = h('div', 'mock-grid'), side = h('div', 'mock-pins');
+    grid.append(canvas(h, ctx, st, api, v, vp, tool, here), side);
+    side.append(h('strong', null, `Pins on ${v.name} (${vp[1]}, ${st.theme})`));
+    if (!vp[3]) side.append(h('p', 'board-from', '768px is a preview: pins are kept at 1280px and 390px.'));
+    else if (!here.length) side.append(h('p', 'board-from', 'No pins on this version, width and theme.'));
+    here.forEach((p) => side.append(pinCard(h, ctx, st, api, p)));
+    if (st.undo) {
+      const row = h('div', 'plan-bar-row mock-undo');
+      row.append(h('span', 'plan-bar-what', st.undo.words), btn(h, 'Undo', 'btn btn-quiet', 'plan-pin-undo', () => {
+        st.pins = st.undo.pins; st.undo = null; st.draft = null; st.reply = null; api.paint(); quiet('plan-mock-layer');
+      }));
+      side.append(row);
+    }
+    const n = open.length, msg = open.map((p) => `#${p.num} ${where(p)}${p.kind === 'box' ? ` ${Math.round(p.w)}% x ${Math.round(p.h)}%` : ''}: ${p.note}${p.replies.map((r) => `\n  Reply: ${r}`).join('')}`).join('\n');
+    side.append(btn(h, `Update mockup from ${n} open pin${n === 1 ? '' : 's'}`, 'btn btn-primary', 'plan-pins-send',
+      () => api.iterate(`Update mockup ${v.name} (${vp[1]}, ${st.theme} theme) from these open pins:\n${msg}`, n), api.busy || !n));
+    sec.append(grid);
+    return sec;
+  }
+  // The mockup in its scroll box, with the layer the pins are put on over it.
+  function canvas(h, ctx, st, api, v, vp, tool, here) {
+    const box = h('div', 'mock-canvas'), scroll = h('div', `mock-scroll${st.fit ? ' fit' : ''}`), stage = h('div', 'mock-stage'), layer = h('div', 'mock-layer');
+    stage.dataset.vp = vp[0]; stage.dataset.px = String(vp[2]);
+    layer.id = 'plan-mock-layer'; layer.dataset.tool = tool;
+    if (tool !== 'browse') {
+      layer.tabIndex = 0;
+      layer.setAttribute('role', 'application');
+      layer.setAttribute('aria-label', `The mockup, to put a ${tool} on: the arrow keys move the mark, Enter puts it there`);
+    }
+    here.forEach((p) => {
+      const m = h('button', `mock-${p.kind}${st.active === p.id ? ' active' : ''}`, String(p.num));
+      m.type = 'button'; m.dataset.pin = p.id; m.setAttribute('aria-label', `Pin ${p.num}: ${p.note}`);
+      at(m, p);
+      m.addEventListener('click', (e) => { e.stopPropagation(); st.active = p.id; api.paint(); });
+      layer.append(m);
+    });
+    if (st.draft && !st.draft.editId) { const d = h('span', `mock-${st.draft.kind} draft`); at(d, st.draft); layer.append(d); }
+    const mark = h('span', 'mock-mark');
+    mark.style.left = `${st.mark.x}%`; mark.style.top = `${st.mark.y}%`;
+    layer.append(mark);
+    placing(layer, mark, st, api, tool);
+    stage.append(frame(h, mockUrl(api.repo, api.plan.id, v), `Mockup ${v.name}, ${vp[1]}, sandboxed`, st.theme), layer);
+    if (st.fit) { stage.classList.add('fit'); after(() => fit(stage)); }
+    scroll.append(stage);
+    const foot = h('div', 'mock-foot');
+    foot.append(ctx.text.fill(h('span', 'board-from'), `Isolated \`<iframe sandbox="">\` · ${v.name} · ${vp[1]} · ${st.theme} · ${here.length} pin${here.length === 1 ? '' : 's'} of this version, width and theme.`, '', new Set(), 'why'),
+      h('span', 'board-from', vp[3] ? 'Keyboard: focus the mockup, move the mark with the arrow keys, Enter to put it there.' : 'Preview only: no pins at this width.'));
+    box.append(scroll, foot);
+    return box;
+  }
+  // The layer's ways to open a composer with tool: a click (pin), a drag (box), or Enter at the mark the arrow keys move.
+  function placing(layer, mark, st, api, tool) {
+    const open = (kind, x, y, w, hh) => { st.draft = { kind, x, y, w, h: hh, editId: '', text: '', anchor: '', why: '' }; st.reply = null; api.paint(); quiet('plan-pin-text'); };
+    const pct = (e) => { const r = layer.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? { x: clamp(((e.clientX - r.left) / r.width) * 100), y: clamp(((e.clientY - r.top) / r.height) * 100) } : null; };
+    layer.addEventListener('click', (e) => { const p = tool === 'pin' && !e.target.closest('[data-pin]') ? pct(e) : null; if (p) open('pin', p.x, p.y, 0, 0); });
+    layer.addEventListener('mousedown', (e) => { if (tool === 'box' && !e.target.closest('[data-pin]')) st.drag = pct(e); });
+    layer.addEventListener('mouseup', (e) => {
+      const a = st.drag, b = tool === 'box' ? pct(e) : null;
+      st.drag = null;
+      if (!a || !b || (Math.abs(b.x - a.x) < MIN_BOX && Math.abs(b.y - a.y) < MIN_BOX)) return;
+      open('box', Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+    });
+    layer.addEventListener('keydown', (e) => {
+      const mv = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (tool === 'browse' || e.target !== layer || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (mv) {
+        e.preventDefault();
+        const s = e.shiftKey ? BIG : STEP;
+        st.mark = { x: clamp(st.mark.x + mv[0] * s), y: clamp(st.mark.y + mv[1] * s) };
+        mark.style.left = `${st.mark.x}%`; mark.style.top = `${st.mark.y}%`;
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        const { x, y } = st.mark;
+        if (tool === 'pin') open('pin', x, y, 0, 0);
+        else open('box', Math.min(x, 100 - KEY_BOX[0]), Math.min(y, 100 - KEY_BOX[1]), KEY_BOX[0], KEY_BOX[1]);
+      }
+    });
+  }
+  function at(m, p) {
+    m.style.left = `${p.x}%`; m.style.top = `${p.y}%`;
+    if (p.kind === 'box') { m.style.width = `${p.w}%`; m.style.height = `${p.h}%`; }
+  }
+  const after = (fn) => (typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame(fn) : fn());
+  // A stage scaled to fit its scroll box's width, never above its own size.
+  function fit(stage) {
+    const w = stage.parentElement ? stage.parentElement.clientWidth : 0, px = Number(stage.dataset.px);
+    stage.style.transform = w > 0 && w < px ? `scale(${w / px})` : '';
+  }
+  window.addEventListener('resize', () => document.querySelectorAll('.mock-stage.fit').forEach(fit));
+  // The composer of a new pin or box (draft d), or of an edit of one: Save, Cancel, and the control it is on.
+  function composer(h, ctx, st, api, v, doc) {
+    const d = st.draft, box = h('div', 'mock-composer'), was = d.editId ? st.pins.find((p) => p.id === d.editId) : null;
+    box.id = 'plan-pin-composer';
+    box.append(h('strong', null, was ? `Edit pin #${was.num}` : `New ${d.kind === 'box' ? 'region box' : 'pin'} at (${Math.round(d.x)}%, ${Math.round(d.y)}%)`));
+    const t = h('textarea', 'field mock-text'), lab = h('label', 'plan-label', 'Control it is on (not needed)'), a = h('input', 'field mock-anchor');
+    t.id = 'plan-pin-text'; t.rows = 2; t.value = d.text; t.placeholder = 'The change to make here'; t.setAttribute('aria-label', 'The change to make here');
+    a.id = 'plan-pin-anchor'; a.type = 'text'; a.value = d.anchor; a.placeholder = 'For example: Save';
+    lab.htmlFor = 'plan-pin-anchor';
+    t.addEventListener('input', () => { d.text = t.value; });
+    a.addEventListener('input', () => { d.anchor = a.value; });
+    const cancel = () => { st.draft = null; api.paint(); quiet(was ? `plan-pin-edit-${was.id}` : 'plan-mock-layer'); };
+    const save = () => {
+      const note = d.text.trim();
+      if (!note) { d.why = 'Write the change first: an empty pin is not saved.'; api.paint(); quiet('plan-pin-text'); return; }
+      const got = anchorOf(doc.controls, d.anchor);
+      if (was) change(st, `Edited pin #${was.num}.`, () => Object.assign(was, { note, anchor: got.anchor, control: got.control }));
+      else {
+        const num = st.seq + 1;
+        change(st, `Added pin #${num}.`, () => {
+          st.seq = num;
+          st.pins.push({ id: `pin-${num}`, num, digest: v.digest, viewport: st.viewport, theme: st.theme, kind: d.kind, x: d.x, y: d.y, w: d.w, h: d.h, note, anchor: got.anchor, control: got.control, status: 'open', replies: [] });
+        });
+      }
+      st.said = got.why; st.draft = null;
+      api.paint(); quiet('plan-mock-layer');
+    };
+    [t, a].forEach((f) => f.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); cancel(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+    }));
+    box.append(t, lab, a);
+    if (d.why) box.append(h('p', 'board-from mock-why', d.why));
+    const row = h('div', 'plan-dec-btns');
+    row.append(btn(h, 'Cancel', 'btn btn-quiet', 'plan-pin-cancel', cancel), btn(h, was ? 'Save changes' : 'Save', 'btn btn-primary', 'plan-pin-save', save));
+    box.append(row);
+    return box;
+  }
+  // Pin p's card: where it is, its note and replies, Edit, Delete, Reply and Mark addressed (or Reopen).
+  function pinCard(h, ctx, st, api, p) {
+    const card = h('div', `mock-pin-card${st.active === p.id ? ' active' : ''}`), top = h('div', 'onboard-line');
+    card.dataset.pin = p.id;
+    top.append(h('span', 'chip chip-info', `#${p.num}`), h('strong', null, where(p)), ctx.chip(p.status, p.status === 'open' ? 'warn' : 'ok'));
+    card.append(top, ctx.text.fill(h('div', 'mock-note'), p.note, '', new Set(), 'why'));
+    p.replies.forEach((r) => card.append(ctx.text.fill(h('div', 'mock-reply'), r, '', new Set(), 'why')));
+    const row = h('div', 'plan-dec-btns');
+    row.append(btn(h, 'Edit', 'btn btn-quiet', `plan-pin-edit-${p.id}`, () => {
+      st.draft = { kind: p.kind, x: p.x, y: p.y, w: p.w, h: p.h, editId: p.id, text: p.note, anchor: p.control, why: '' };
+      st.reply = null; api.paint(); quiet('plan-pin-text');
+    }), btn(h, 'Delete', 'btn btn-quiet', `plan-pin-del-${p.id}`, () => {
+      change(st, `Deleted pin #${p.num}.`, () => { st.pins = st.pins.filter((x) => x.id !== p.id); });
+      if (st.draft && st.draft.editId === p.id) st.draft = null;
+      api.paint(); quiet('plan-pin-undo');
+    }), btn(h, 'Reply', 'btn btn-quiet', `plan-pin-reply-${p.id}`, () => { st.reply = { id: p.id, text: '' }; api.paint(); quiet('plan-reply-text'); }),
+    btn(h, p.status === 'open' ? 'Mark addressed' : 'Reopen', 'btn btn-quiet', `plan-pin-stat-${p.id}`, () => {
+      change(st, `${p.status === 'open' ? 'Marked addressed' : 'Reopened'} pin #${p.num}.`, () => { st.pins.find((x) => x.id === p.id).status = p.status === 'open' ? 'addressed' : 'open'; });
+      api.paint();
+    }));
+    card.append(row);
+    if (st.reply && st.reply.id === p.id) card.append(replyEl(h, st, api, p));
+    return card;
+  }
+  function replyEl(h, st, api, p) {
+    const box = h('div', 'mock-composer'), t = h('textarea', 'field mock-text'), r = st.reply;
+    t.id = 'plan-reply-text'; t.rows = 2; t.value = r.text; t.setAttribute('aria-label', `Reply to pin #${p.num}`);
+    t.addEventListener('input', () => { r.text = t.value; });
+    const cancel = () => { st.reply = null; api.paint(); quiet(`plan-pin-reply-${p.id}`); };
+    const save = () => {
+      const text = r.text.trim();
+      if (!text) return;
+      change(st, `Replied to pin #${p.num}.`, () => { st.pins.find((x) => x.id === p.id).replies.push(text); });
+      st.reply = null; api.paint(); quiet(`plan-pin-reply-${p.id}`);
+    };
+    t.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); cancel(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } });
+    const row = h('div', 'plan-dec-btns');
+    row.append(btn(h, 'Cancel', 'btn btn-quiet', 'plan-reply-cancel', cancel), btn(h, 'Save reply', 'btn btn-primary', 'plan-reply-save', save));
+    box.append(t, row);
+    return box;
+  }
+  // ---- Compare: a modal of CT_OVERLAYS, drawn anew for each pair and mode picked ----
+  function compare(h, ctx, api) {
+    const OV = window.CT_OVERLAYS, { list } = versionsOf(api.plan), st = stateOf(api.dr, api.plan.id), c = st.cmp;
+    if (!OV || list.length < 2) return;
+    const was = byId('plan-compare-modal');
+    if (was) was.remove();
+    const names = list.map((x) => x.name);
+    if (!names.includes(c.b)) c.b = st.version;
+    // Before: the version before After in the list, else the first other one.
+    if (!names.includes(c.a) || c.a === c.b) c.a = names[names.indexOf(c.b) - 1] || names.find((x) => x !== c.b);
+    const card = h('div', 'modal-card wide mock-compare');
+    card.id = 'plan-compare-modal';
+    card.setAttribute('role', 'dialog'); card.setAttribute('aria-modal', 'true'); card.setAttribute('aria-label', 'Compare mockup');
+    const vp = vpOf(st.viewport);
+    // The modal drawn again: the focus stays on the control of the same id, and the page does not scroll.
+    const draw = () => {
+      const had = card.contains(document.activeElement) ? document.activeElement.id : '';
+      const A = list.find((x) => x.name === c.a), B = list.find((x) => x.name === c.b), head = h('header', 'sheet-head'), body = h('div', 'sheet-body'), foot = h('footer', 'sheet-foot');
+      const sel = (id, label, value, set) => {
+        const s = h('select', 'field board-select');
+        s.id = id; s.setAttribute('aria-label', label);
+        list.forEach((x) => { const o = h('option', null, x.name); o.value = x.name; o.selected = x.name === value; s.append(o); });
+        s.addEventListener('change', () => { set(s.value); draw(); });
+        return s;
+      };
+      head.append(h('h2', null, 'Compare mockup'), sel('plan-cmp-a', 'Before version', c.a, (x) => { c.a = x; }), h('span', null, '→'), sel('plan-cmp-b', 'After version', c.b, (x) => { c.b = x; }),
+        seg(h, 'Compare mode', MODES, c.mode, 'plan-cmp-mode', (k) => { c.mode = k; draw(); }));
+      const src = (x) => mockUrl(api.repo, api.plan.id, x);
+      if (c.mode === 'side') {
+        const two = h('div', 'mock-two');
+        [['Before', A], ['After', B]].forEach(([w, x]) => {
+          const pane = h('div', 'mock-pane'), s = h('div', 'mock-scroll'), stage = h('div', 'mock-stage');
+          stage.dataset.vp = vp[0];
+          stage.append(frame(h, src(x), `${w}: mockup ${x.name}, sandboxed`, st.theme));
+          s.append(stage); pane.append(h('span', 'board-from', `${w} (${x.name})`), s); two.append(pane);
+        });
+        body.append(two);
+      } else if (c.mode === 'curtain') body.append(...curtain(h, c, frame(h, src(A), `Before: mockup ${A.name}, sandboxed`, st.theme), frame(h, src(B), `After: mockup ${B.name}, sandboxed`, st.theme), vp));
+      else body.append(diffEl(h, ctx, api, A, B, () => { if (OV.shows(card) && c.mode === 'diff') draw(); }));
+      foot.append(ctx.text.fill(h('span', 'board-from'), `Plan ${api.plan.id} · each pane is an \`<iframe sandbox="">\``, '', new Set(), 'why'), btn(h, 'Done', 'btn btn-primary', 'plan-cmp-done', () => OV.close(true)));
+      card.replaceChildren(head, body, foot);
+      if (had) quiet(had);
+    };
+    draw();
+    // Esc and Done give the focus back to Compare (drawn again since, so found by its id), with the page left where it is.
+    OV.dialog(card, 'modal', null, () => { quiet('plan-compare'); return null; }, true);
+  }
+  // The curtain of the pair (needs-shots.js's curtain): the After frame under the Before one, which shows left of the
+  // place the Curtain slider names.
+  function curtain(h, c, before, after, vp) {
+    const s = h('div', 'mock-scroll'), stage = h('div', 'mock-stage mock-curtain'), clip = h('div', 'mock-clip'), line = h('span', 'shot-line'), range = h('input'), out = h('span', 'shot-pct');
+    stage.dataset.vp = vp[0];
+    clip.append(before); stage.append(after, clip, line); s.append(stage);
+    Object.assign(range, { type: 'range', min: '0', max: '100', value: String(c.split) });
+    range.id = 'plan-cmp-range'; range.setAttribute('aria-label', 'Curtain slider');
+    const cut = () => {
+      const p = Number(range.value);
+      c.split = p;
+      clip.style.clipPath = `inset(0 ${100 - p}% 0 0)`; line.style.left = `${p}%`;
+      out.textContent = `Before (${p}%)`; range.setAttribute('aria-valuetext', `Before ${p}%`);
+    };
+    range.addEventListener('input', cut); cut();
+    const bar = h('div', 'shot-range');
+    bar.append(h('span', null, 'After'), range, out);
+    return [s, bar];
+  }
+  // Control diff of versions A and B, from their controls read inert; again: the modal drawn again when a read ends.
+  function diffEl(h, ctx, api, A, B, again) {
+    const box = h('div', 'mock-diff');
+    box.append(h('p', 'board-from', `Worked out for ${A.name} → ${B.name} from their controls, with no script run.`));
+    if (A.digest === B.digest) { box.append(h('p', null, 'The two versions are the same mockup.')); return box; }
+    const a = readDoc(api.repo, api.plan.id, A, again), b = readDoc(api.repo, api.plan.id, B, again);
+    if (a.busy || b.busy) { box.append(h('p', 'board-from', 'Reading the two versions')); return box; }
+    if (!a.controls || !b.controls) { box.append(h('p', 'board-from', `The Board could not read a version: ${a.failed || b.failed}`)); return box; }
+    const diff = controlDiff(a.controls, b.controls);
+    if (!diff.length) box.append(h('p', null, 'No control was added or removed.'));
+    diff.forEach((d) => {
+      const row = h('div', 'mock-diff-row');
+      row.append(ctx.chip(d.kind, d.tone), ctx.text.fill(h('span', null), d.text, '', new Set(), 'why'));
+      box.append(row);
+    });
+    return box;
+  }
+  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, stateOf, pinsOn, controlsOf, controlDiff, anchorOf, el };
+})();

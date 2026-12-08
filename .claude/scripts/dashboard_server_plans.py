@@ -12,8 +12,10 @@
 #   POST /api/plans/<id>/resume {repo}                   `plan resume`
 #   POST /api/plans/<id>/stop {repo}                     `plan stop`
 #   POST /api/plans/<id>/file {repo}                     `plan file`
-#   GET  /plan/mockup?repo=<repo>&id=<id>&name=<name>    the plan's mockup <name> (`plan artifact <id> mockup`), for
-#                                                        the page's iframe: rewritten by mockup_clean(), with PLAN_MOCKUP_CSP
+#   GET  /plan/mockup?repo=<repo>&id=<id>&name=<name>&sha256=<sha256>
+#                                                        the plan's mockup <name> (`plan artifact <id> mockup`) while
+#                                                        its sha256 is <sha256>, for the page's iframe: rewritten by
+#                                                        mockup_clean(), with PLAN_MOCKUP_CSP
 # A start, step or resume starts the run in the background on the host and returns: the reply is 202 {plan, run,
 # runId} once the host has the run, within PLAN_LAUNCH_LIMIT, before the handler's own timeout. The page then reads
 # the run's output by its log route, from the cursor each reply gives.
@@ -37,6 +39,7 @@ PLAN_STOP_LIMIT = 60  # a stop ends the run's CLI and drops its worktree
 PLAN_FILE_LIMIT = 300  # a filing makes each issue of the plan on GitHub
 PLAN_LOG_LINES = 200  # the most events one log read gives; the page reads on from the cursor it is given
 PLAN_ARTIFACT = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')  # an artifact's name, as prvartifact() (lib/planreview.sh) takes it
+PLAN_SHA = re.compile(r'[0-9a-f]{64}')  # a mockup version's sha256, as planmockups() (lib/planrun.sh) gives it
 PLAN_MOCKUP_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; script-src 'none'; "
                    "connect-src 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'self'; sandbox")
 PLAN_MESSAGE_MAX = 20000  # the most characters of one message to the planner
@@ -105,15 +108,18 @@ def plan_events(out, cursor):
     return {'events': events, 'cursor': cursor + len(whole), 'more': len(whole) >= PLAN_LOG_LINES}
 
 
-def plan_mockup_script(conv, main, plan, name):
+def plan_mockup_script(conv, main, plan, name, sha):
     """The host's command for a mockup read: the file artifacts/mockup/<name> of the plan, only when it is a file and
     no link, in a folder under the state folder's plans/, and at most MOCKUP_MAX bytes, the limit by which
     `conveyor.sh mockup` stores an issue's mockup (a plan's mockup is not held to it as it is stored, so the Board
     holds it to it here): read from its one line `MOCKUP_MAX=$((<n> * <n> ...))` (or `MOCKUP_MAX=<n>`) of main's
     conveyor/commands/mockup.sh, as mockup-diff.mjs's limitOf() reads it; any other shape, or no line, or two, is
-    refused with the line. Exit 4 when there is no such mockup."""
+    refused with the line. Exit 4 when there is no such mockup. The file is read once, to a temp file, and given only
+    when its sha256 (p_sha256(), as planmockups() in lib/planrun.sh names a version) is sha: the Mockup lab keys its
+    pins by that digest, so a version saved again under the same name is refused, never shown under the old pins."""
     p, n, s = shlex.quote(plan), shlex.quote(name), shlex.quote(main + '/conveyor/commands/mockup.sh')
-    return (f's={s}; l=$(grep -n "^MOCKUP_MAX=" "$s"); '
+    return (f'. {shlex.quote(main + "/conveyor/lib/portable.sh")} || exit 1; '
+            f's={s}; l=$(grep -n "^MOCKUP_MAX=" "$s"); '
             r"re='^[0-9]+:MOCKUP_MAX=(\$\(\(([0-9]+( \* [0-9]+)*)\)\)|([0-9]+))$'; [[ $l =~ $re ]] "
             '|| { echo "$s: one MOCKUP_MAX line of a known shape expected, not: ${l:-no line}" >&2; exit 1; }; '
             'max=$((${BASH_REMATCH[2]:-${BASH_REMATCH[4]}})); '
@@ -123,7 +129,9 @@ def plan_mockup_script(conv, main, plan, name):
             '&& [[ $a == "$r"/* ]] && [ -f "$f" ] && [ ! -L "$f" ] '
             f'|| {{ echo "conveyor: plan "{p}" has no mockup "{n}" on this host" >&2; exit 4; }}; '
             '[ "$(($(wc -c < "$f")))" -le "$max" ] || { echo "the mockup is over $max bytes" >&2; exit 1; }; '
-            'head -c "$max" "$f"')
+            't=$(mktemp) || exit 1; trap \'rm -f "$t"\' EXIT; head -c "$max" "$f" > "$t" && h=$(p_sha256 < "$t") || exit 1; '
+            f'[ "$h" = {shlex.quote(sha)} ] || {{ echo "conveyor: mockup "{n}" of plan "{p}" was saved again; '
+            'read the plan again to see it" >&2; exit 1; }; cat "$t"')
 
 
 # The mockup's HTML is parsed and written out again (mockup_clean()), so only what these lists name reaches the page:
@@ -473,19 +481,21 @@ class Plans:
         return self.json_reply(200, plans, {'Cache-Control': 'no-store'})
 
     def plan_mockup(self):
-        """GET /plan/mockup?repo=<repo>&id=<id>&name=<name>: any logged-in user's, and no own_page(), as an iframe
-        sends it. The mockup is model-written HTML: it goes out only as mockup_clean() writes it, under PLAN_MOCKUP_CSP
+        """GET /plan/mockup?repo=<repo>&id=<id>&name=<name>&sha256=<sha256>: any logged-in user's, and no own_page(),
+        as an iframe sends it; the version's text only while its sha256 is the one asked for (plan_mockup_script()).
+        The mockup is model-written HTML: it goes out only as mockup_clean() writes it, under PLAN_MOCKUP_CSP
         (no script, no fetch, a sandbox of its own), and the page's address goes to no other site."""
         if not self.authed():
             return self.reply(401, 'log in to see the plan\'s mockup')
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-        repo, plan, name = ((query.get(k) or [''])[0] for k in ('repo', 'id', 'name'))
-        if not (globals()['REPO'].fullmatch(repo) and PLAN_ID.fullmatch(plan) and PLAN_ARTIFACT.fullmatch(name)):
-            return self.reply(400, 'no repo, plan id or mockup name of the shape the Board names')
+        repo, plan, name, sha = ((query.get(k) or [''])[0] for k in ('repo', 'id', 'name', 'sha256'))
+        if not (globals()['REPO'].fullmatch(repo) and PLAN_ID.fullmatch(plan) and PLAN_ARTIFACT.fullmatch(name)
+                and PLAN_SHA.fullmatch(sha)):
+            return self.reply(400, 'no repo, plan id, mockup name or sha256 of the shape the Board names')
         rec = self.plan_record(repo)
         if rec is None:
             return None
-        run = self.plan_host(rec[0], rec[1], plan_mockup_script(rec[2], rec[3], plan, name), PLAN_READ_LIMIT)
+        run = self.plan_host(rec[0], rec[1], plan_mockup_script(rec[2], rec[3], plan, name, sha), PLAN_READ_LIMIT)
         if run is None:
             return None
         body = mockup_clean(run.stdout).encode()

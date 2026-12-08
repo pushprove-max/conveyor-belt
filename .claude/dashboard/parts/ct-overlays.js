@@ -85,14 +85,15 @@
   // first (else its first control). Esc gives the focus back to from (the control pressed to open it), else to what had
   // the focus, but for a control in the popover it closes (a Menu item, hidden): then to that popover's opener. from
   // can be a function that gives that control when Esc is pressed: for a control a live update can draw again.
-  function dialog(el, kind = 'modal', first = null, from = null) {
-    const was = current(), had = document.activeElement;
+  // quiet: the focus goes in with the page left where it is (focusQuiet), not scrolled to it.
+  function dialog(el, kind = 'modal', first = null, from = null, quiet = false) {
+    const was = current(), had = document.activeElement, into = quiet ? DASH_FOCUS.focusQuiet : DASH_FOCUS.focusInto;
     const opener = from instanceof window.Element || typeof from === 'function' ? from : (was && (!had || had === document.body || was.el.contains(had)) ? was.opener : had);
     close(false);
     show(kind, el, opener, null);
     const f = first || focusables(el)[0];
-    if (f) DASH_FOCUS.focusInto(f);
-    else { el.tabIndex = -1; DASH_FOCUS.focusInto(el); }
+    if (f) into(f);
+    else { el.tabIndex = -1; into(el); }
   }
   const shows = (el) => { const s = current(); return Boolean(s && s.el === el); };
   // Tab and Shift+Tab go round the controls of the modal or the drawer, and into it from outside.

@@ -194,3 +194,24 @@ t_planlistsaved() {
   s=$(loop plan list | jq -c '.[0].saved')
   [ "$s" = '{"decision":true,"mockup":true,"review":false,"filed":true}' ] || fail "plan list kept a stale review as done, or missed the filing: $s"
 }
+# Bug it catches: plan list gave no mockups, so the Board's Mockup lab (parts/plan-mockup.js versionsOf) found no
+# version and never showed a saved mockup; or it kept a changed mockup's old sha256 (its pins stayed on the new text),
+# or did not put the one changed last at the end (the lab shows the last).
+t_planlistmockups() {
+  local m d s1 s2
+  pr_setup
+  d=$ST/plans/$PRID/artifacts/mockup
+  m=$(loop plan list | jq -c '.[0].mockups')
+  [ "$m" = '[]' ] || fail "a plan with no mockup listed some: $m"
+  echo 'stepper' > "$T/$CASE/m" && loop plan artifact "$PRID" mockup stage1 "$T/$CASE/m" > /dev/null \
+    && loop plan artifact "$PRID" mockup a-copy "$T/$CASE/m" > /dev/null || fail "the mockups could not be stored"
+  s1=$({ sha256sum 2> /dev/null || shasum -a 256; } < "$d/stage1" | cut -d' ' -f1)
+  m=$(loop plan list | jq -c '.[0].mockups')
+  [ "$m" = "[{\"name\":\"stage1\",\"sha256\":\"$s1\"},{\"name\":\"a-copy\",\"sha256\":\"$s1\"}]" ] \
+    || fail "plan list did not give each mockup's name and sha256 ($s1), the one written last at the end: $m"
+  echo 'stepper with a pin' > "$T/$CASE/m" && loop plan artifact "$PRID" mockup stage1 "$T/$CASE/m" > /dev/null || fail "the mockup could not be changed"
+  s2=$({ sha256sum 2> /dev/null || shasum -a 256; } < "$d/stage1" | cut -d' ' -f1)
+  m=$(loop plan list | jq -c '.[0].mockups')
+  [ "$s2" != "$s1" ] && [ "$m" = "[{\"name\":\"a-copy\",\"sha256\":\"$s1\"},{\"name\":\"stage1\",\"sha256\":\"$s2\"}]" ] \
+    || fail "plan list kept the changed mockup's old sha256 ($s1, now $s2), or not at the end: $m"
+}

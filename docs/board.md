@@ -708,6 +708,25 @@ decision** goes to the next decision. On the last decision, **Send choices** sen
 planner. **+ More options** asks the planner for 2 more options. A decision of the plan that the Board cannot read is
 not shown, and the stage tells you how many it left out.
 
+**Mockup lab** is the third stage. It shows the plan's mockup in a frame that runs no script and cannot read the
+Board. Pick the version, the width (**1280px**, **390px**, or **768px (preview)**) and the theme (**Dark** or
+**Light**). **Exact px** shows the mockup at its own size, and **Fit: on** makes it smaller to fit the page. With
+**Pin (Click)**, click the mockup to put a pin there. With **Box (Drag)**, drag to put a box. **Browse** lets you use
+the mockup with no pin. You can also click the mockup, move the mark with the arrow keys (`Shift` moves it more), and
+press `Enter`. A form opens below the toolbar. Type the change and click **Save**, or **Cancel**. In **Control it is
+on**, you can type the name of a button or a field of the mockup. The pin gets that control only if this version has
+it; if not, the stage tells you. A pin shows only on the version, width and theme you put it on. If the planner saves
+a version again with the same name, the frame shows an error until the Board reads the plan again, and the old pins
+do not show on the new version. At 768px you cannot
+put pins. Each pin has **Edit**, **Delete**, **Reply** and **Mark addressed**. **Undo** cancels the last change.
+**Update mockup from open pins** asks you to confirm in the bar, then sends the open pins to the planner. The pins
+stay in this browser tab only.
+
+**Compare** opens a window with two versions: pick the version before and the version after. **Side by side** shows
+the two. **Curtain slider** shows the version before on the left of the slider and the version after on the right.
+**Control diff** lists the buttons, links and fields that one version has and the other does not. It reads the two
+versions, and makes the list again each time you pick a different pair.
+
 Each stage has the plan chat below it. Type a question and press Enter: it goes to the planner of the newest plan at
 once. The answer comes into the chat while the planner writes it, with **Stop**. **Stop** asks you to confirm in the
 bar, as **Stop run** does, a stop of the plan that writes the answer. The chat takes these commands. Type `/help` to

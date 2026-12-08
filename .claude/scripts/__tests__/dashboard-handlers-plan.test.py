@@ -4,6 +4,7 @@
 Board's own page, a cursor GET is any user's from anywhere, an id of another shape runs nothing, a log read gives the
 whole lines after its cursor, and a launch answers 202 while its run goes on."""
 import contextlib
+import hashlib
 import json
 import os
 import signal
@@ -44,6 +45,11 @@ LOG = f'/api/plans/{ID}/log?repo=sample&cursor=0'
 EVENTS = os.path.join(F, 'state', 'plans', ID, 'events.jsonl')
 MOCKUP = os.path.join(F, 'state', 'plans', ID, 'artifacts', 'mockup', 'page.html')
 MOCKUP_GET = f'/plan/mockup?repo=sample&id={ID}&name=page.html'
+
+
+def mockup_get(text):
+    """The GET of page.html as the Mockup lab asks for it: by its name and the sha256 of text, its version's bytes."""
+    return f'{MOCKUP_GET}&sha256={hashlib.sha256(text.encode()).hexdigest()}'
 
 
 class PlanRoutes(unittest.TestCase):
@@ -193,14 +199,19 @@ class PlanRoutes(unittest.TestCase):
 
     def test_mockup_needs_a_login_and_a_checked_id_and_name(self):
         # Bug it catches: a mockup served with no login, refused to an iframe's GET (own_page() applied to it), or an
-        # id or name of another shape (../ out of the plan's mockups) or a link out of the plans folder read on the host.
+        # id or name of another shape (../ out of the plan's mockups) or a link out of the plans folder read on the host;
+        # or one asked for with no sha256 of the shape planmockups() gives (by name alone, any version of that name).
         dh.write(MOCKUP, '<p>ok</p>')
-        r = dh.get(MOCKUP_GET)
-        self.assertEqual(r.status, 401, f'mockup_needs_login: GET {MOCKUP_GET} with no login answered {r!r}')
-        bad = ('/plan/mockup?repo=sample&id=0123456789ab&name=../../plan.json', '/plan/mockup?repo=sample&id=0123456789ab&name=..',
-               '/plan/mockup?repo=sample&id=0123456789ab&name=.hidden', '/plan/mockup?repo=sample&id=0123456789ab',
-               '/plan/mockup?repo=sample&id=..%2F..&name=page.html', '/plan/mockup?repo=sample&id=0123456789AB&name=page.html',
-               '/plan/mockup?repo=../x&id=0123456789ab&name=page.html', '/plan/mockup?repo=sample&id=0123456789ab&name=a%2Fb')
+        ok = mockup_get('<p>ok</p>')
+        r = dh.get(ok)
+        self.assertEqual(r.status, 401, f'mockup_needs_login: GET {ok} with no login answered {r!r}')
+        sha = '&sha256=' + 'a' * 64
+        bad = tuple(p + sha for p in (
+            '/plan/mockup?repo=sample&id=0123456789ab&name=../../plan.json', '/plan/mockup?repo=sample&id=0123456789ab&name=..',
+            '/plan/mockup?repo=sample&id=0123456789ab&name=.hidden', '/plan/mockup?repo=sample&id=0123456789ab',
+            '/plan/mockup?repo=sample&id=..%2F..&name=page.html', '/plan/mockup?repo=sample&id=0123456789AB&name=page.html',
+            '/plan/mockup?repo=../x&id=0123456789ab&name=page.html', '/plan/mockup?repo=sample&id=0123456789ab&name=a%2Fb')) + (
+            MOCKUP_GET, MOCKUP_GET + '&sha256=' + 'A' * 64, MOCKUP_GET + '&sha256=' + 'a' * 63)
         for path in bad:
             r = dh.get(path, self.adm)
             self.assertEqual(r.status, 400, f'mockup_bad_refused: GET {path} answered {r!r}')
@@ -208,20 +219,33 @@ class PlanRoutes(unittest.TestCase):
         os.makedirs(os.path.join(F, 'outside'), exist_ok=True)
         dh.write(os.path.join(F, 'outside', 'secret.html'), '<p>secret</p>')
         os.symlink(os.path.join(F, 'outside', 'secret.html'), os.path.join(os.path.dirname(MOCKUP), 'link.html'))
-        r = dh.get(MOCKUP_GET.replace('page.html', 'link.html'), self.adm)
+        r = dh.get(mockup_get('<p>secret</p>').replace('page.html', 'link.html'), self.adm)
         self.assertEqual(r.status, 404, f'mockup_link_refused: GET of a mockup that links out of the plans folder answered {r!r}')
-        r = dh.get(MOCKUP_GET.replace('page.html', 'none.html'), self.adm)
+        r = dh.get(ok.replace('page.html', 'none.html'), self.adm)
         self.assertEqual(r.status, 404, f'mockup_missing: GET of a mockup the plan has not answered {r!r}')
         dh.cli_add('ana', PW2)
-        r = dh.get(MOCKUP_GET, dh.login(user='ana', password=PW2)[1], headers=[('Origin', 'https://evil.example.com')])
-        self.assertEqual((r.status, r.text), (200, '<p>ok</p>'), f'mockup_no_own_page: GET {MOCKUP_GET} by a member with a foreign Origin answered {r!r}')
+        r = dh.get(ok, dh.login(user='ana', password=PW2)[1], headers=[('Origin', 'https://evil.example.com')])
+        self.assertEqual((r.status, r.text), (200, '<p>ok</p>'), f'mockup_no_own_page: GET {ok} by a member with a foreign Origin answered {r!r}')
+
+    def test_mockup_saved_again_is_refused_under_the_old_sha256(self):
+        # Bug it catches: a version saved again under the same name served to a page that asks for the old sha256, so
+        # the Mockup lab shows the new text under the pins and boxes keyed by the old digest.
+        dh.write(MOCKUP, '<p>old</p>')
+        old = mockup_get('<p>old</p>')
+        dh.write(MOCKUP, '<p>new</p>')
+        r = dh.get(old, self.adm)
+        self.assertEqual((r.status, r.text), (409, f'conveyor: mockup page.html of plan {ID} was saved again; read the plan again to see it'),
+                         f'mockup_stale_sha_refused: GET {old} after page.html was saved again answered {r!r}')
+        r = dh.get(mockup_get('<p>new</p>'), self.adm)
+        self.assertEqual((r.status, r.text), (200, '<p>new</p>'), f'mockup_new_sha_served: GET by the new sha256 answered {r!r}')
 
     def test_mockup_goes_out_cleaned_under_the_sandbox_csp(self):
         # Bug it catches: the model-written mockup served as it is, so its script, event handler or outside URL runs or
         # loads in the Board's origin, or served with any CSP but the exact sandbox one, a sniffable type or a Referer.
-        dh.write(MOCKUP, '<html><body onload="steal()"><script>steal()</script><div class="c" onclick="steal()">Hi</div>'
-                         '<img src="https://e.example.com/t.png"><a href="javascript:steal()">j</a></body></html>')
-        r = dh.get(MOCKUP_GET, self.adm)
+        page = ('<html><body onload="steal()"><script>steal()</script><div class="c" onclick="steal()">Hi</div>'
+                '<img src="https://e.example.com/t.png"><a href="javascript:steal()">j</a></body></html>')
+        dh.write(MOCKUP, page)
+        r = dh.get(mockup_get(page), self.adm)
         self.assertEqual(r.status, 200, f'mockup_served: GET {MOCKUP_GET} answered {r!r}')
         self.assertEqual(r.text, '<html><body><div class="c">Hi</div><img><a>j</a></body></html>', f'mockup_cleaned: GET {MOCKUP_GET} answered {r!r}')
         want = {'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; "
@@ -279,10 +303,10 @@ class PlanRoutes(unittest.TestCase):
         sh = os.path.join(HM, 'conveyor', 'commands', 'mockup.sh')
         dh.write(MOCKUP, '<p>ninebytes</p>')
         dh.write(sh, 'MOCKUP_MAX=$((2 * 4))\n')
-        r = dh.get(MOCKUP_GET, self.adm)
+        r = dh.get(mockup_get('<p>ninebytes</p>'), self.adm)
         self.assertEqual((r.status, r.text), (409, 'the mockup is over 8 bytes'), f'mockup_over_host_max: GET {MOCKUP_GET} answered {r!r}')
         dh.write(sh, 'MOCKUP_MAX=$(( 8 ))\n')
-        r = dh.get(MOCKUP_GET, self.adm)
+        r = dh.get(mockup_get('<p>ninebytes</p>'), self.adm)
         self.assertEqual((r.status, r.text), (409, f'{sh}: one MOCKUP_MAX line of a known shape expected, not: 1:MOCKUP_MAX=$(( 8 ))'),
                          f'mockup_max_shape_refused: GET {MOCKUP_GET} answered {r!r}')
 

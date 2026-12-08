@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: Apache-2.0
+// Plan's stage 3, Mockup lab (parts/plan-mockup.js, drawn by parts/plan-page.js): each frame of a mockup, in the lab
+// and in Compare, is an <iframe sandbox=""> of its own; pins and boxes show only on the (version digest, width, theme)
+// they were put on, with inline composers and no prompt dialog; Compare works out its Control diff for the pair
+// picked, and moves the focus with the page left where it is. Shared setup: dashboard-view.helpers.mjs and
+// dashboard-view.ct2-helpers.mjs (index.html's page).
+import assert from 'node:assert/strict';
+import { deliver, next, settle, full, cases } from './dashboard-view.helpers.mjs';
+import { v2, key, $ } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+const sha = (c) => c.repeat(64);
+// The mockups of the plan record: three versions, then one with no sha256 (not read: left out).
+const MOCKUPS = [{ name: 'v1', sha256: sha('a') }, { name: 'v2', sha256: sha('b') }, { name: 'v3', sha256: sha('c') }, { name: 'v4' }];
+// Each version's page as GET plan/mockup serves it: by name, and only for the sha256 MOCKUPS gives that name (the
+// server refuses any other with 409, as a version saved again under the name has another).
+const DOCS = {
+  v1: '<main><button>Save</button><button>Cancel</button><a href="#h">Help</a></main>',
+  v2: '<main><button>Save</button><button>Delete</button></main>',
+  v3: '<main><button>Save</button><input placeholder="Search"></main>',
+};
+const SAVED = { decision: true, filed: false, mockup: true, review: false };
+// A plan record as `conveyor.sh plan list` gives it, with its decision saved (stage 3 is open) and its mockups.
+const PLAN = { id: '0123456789ab', planRev: 1, cli: 'claude', model: 'claude-opus-5-5', effort: 'high', planusd: 5, state: 'done', run: 1,
+  created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12, saved: SAVED, mockups: MOCKUPS };
+// The page on Plan's stage 3. A GET of plan/mockup is answered with DOCS (kept in w.mockAsks); a prompt, alert or
+// confirm dialog is kept in w.blocking. The pin layer is 1000 by 500 at (100, 50), as jsdom lays nothing out.
+async function page() {
+  const d = full();
+  const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([PLAN]) });
+  w.mockAsks = [];
+  w.fetch = (url, opt) => {
+    if (opt || !/^plan\/mockup\?/.test(url)) return fetch(url, opt);
+    w.mockAsks.push(url);
+    const q = new URLSearchParams(url.split('?')[1]), name = q.get('name');
+    if (!MOCKUPS.some((m) => m.name === name && m.sha256 === q.get('sha256'))) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('saved again') });
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(DOCS[name]) });
+  };
+  w.blocking = [];
+  ['prompt', 'alert', 'confirm'].forEach((k) => { w[k] = (...a) => { w.blocking.push([k, ...a]); return null; }; });
+  const box = w.HTMLElement.prototype.getBoundingClientRect;
+  w.HTMLElement.prototype.getBoundingClientRect = function () {
+    return this.id === 'plan-mock-layer' ? { left: 100, top: 50, width: 1000, height: 500, right: 1100, bottom: 550 } : box.call(this);
+  };
+  deliver(w, d);
+  await settle(); await settle();
+  $(w, '#plan-stage-3').click();
+  await settle(); await settle();
+  return w;
+}
+const frames = (el) => Array.from(el.querySelectorAll('iframe'));
+const pins = (w) => Array.from(w.document.querySelectorAll('#plan-mock-layer [data-pin]'), (p) => p.textContent);
+const cards = (w) => Array.from(w.document.querySelectorAll('.mock-pin-card'), (c) => c.textContent);
+const typeIn = (w, sel, v) => { const f = $(w, sel); f.value = v; f.dispatchEvent(new w.Event('input', { bubbles: true })); };
+const clickAt = (w, x, y) => $(w, '#plan-mock-layer').dispatchEvent(new w.MouseEvent('click', { bubbles: true, clientX: x, clientY: y }));
+// A pin put at (x, y) of the page with note, saved.
+async function pin(w, x, y, note) {
+  clickAt(w, x, y);
+  typeIn(w, '#plan-pin-text', note);
+  $(w, '#plan-pin-save').click();
+  await settle();
+}
+// Every frame's sandbox: there, empty, so it holds no allow-scripts nor allow-same-origin; and its page asked for by
+// the version's name and its own sha256 (by name alone, a version saved again would show under the old pins).
+const sandboxed = (list, where) => {
+  assert.ok(list.length, `${where} has frames`);
+  list.forEach((f) => {
+    assert.equal(f.getAttribute('sandbox'), '', `${where}: ${f.title} is sandboxed with no allowance`);
+    const m = /^plan\/mockup\?repo=[^&]+&id=0123456789ab&name=(v\d)&sha256=([0-9a-f]{64})$/.exec(f.getAttribute('src'));
+    assert.ok(m, `${where}: ${f.title} shows the plan's mockup route, not ${f.getAttribute('src')}`);
+    assert.equal(m[2], MOCKUPS.find((v) => v.name === m[1]).sha256, `${where}: ${f.title} asks for its own version's sha256`);
+  });
+};
+
+// Bug it catches: a mockup frame let run its scripts or read the Board's origin (allow-scripts, allow-same-origin, or
+// no sandbox), and a CSP change beyond the frame-src the lab needs (the Board's own page let load more).
+test('every mockup frame is sandbox="" in the lab and in Compare, and the CSP only gains frame-src self', async () => {
+  const w = await page();
+  assert.equal($(w, 'meta[http-equiv="Content-Security-Policy"]').content,
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'none'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'self'");
+  for (const vp of ['desktop', 'mobile', 'tablet']) {
+    $(w, `#plan-mock-vp-${vp}`).click();
+    sandboxed(frames($(w, '.plan-mockup')), `the lab at ${vp}`);
+  }
+  $(w, '#plan-compare').click();
+  for (const mode of ['side', 'curtain']) {
+    $(w, `#plan-cmp-mode-${mode}`).click();
+    const list = frames($(w, '#plan-compare-modal'));
+    assert.equal(list.length, 2, `${mode} shows Before and After`);
+    sandboxed(list, `Compare's ${mode}`);
+  }
+  assert.match($(w, '.plan-mockup').textContent, /1 mockup of the plan could not be read/, 'a version with no sha256 is left out, and said');
+});
+
+// Bug it catches: a pin or a box keyed by the version's name, or not by width or theme, so it shows on a mockup it was
+// not put on (the 390px layout, the light theme, another version, or new text saved under the same name); or a drag
+// with the Box tool that puts no box.
+test('a pin and a box show only on the version digest, width and theme they were put on', async () => {
+  const w = await page();
+  await pin(w, 350, 300, 'Make the header shorter');
+  assert.deepEqual(pins(w), ['1']);
+  assert.equal($(w, '#plan-mock-layer [data-pin]').style.left, '25%', 'placed at the point clicked, by the layer\'s box');
+  $(w, '#plan-mock-tool-box').click();
+  const drag = (type, x, y) => $(w, '#plan-mock-layer').dispatchEvent(new w.MouseEvent(type, { bubbles: true, clientX: x, clientY: y }));
+  drag('mousedown', 600, 100); drag('mouseup', 800, 200);
+  typeIn(w, '#plan-pin-text', 'Group these two buttons');
+  $(w, '#plan-pin-save').click();
+  await settle();
+  assert.deepEqual(pins(w), ['1', '2']);
+  const b = w.document.querySelectorAll('#plan-mock-layer [data-pin]')[1].style;
+  assert.deepEqual([b.left, b.top, b.width, b.height], ['50%', '10%', '20%', '20%'], 'the box spans the drag, by the layer\'s box');
+  $(w, '#plan-mock-vp-mobile').click();
+  assert.deepEqual([pins(w), cards(w)], [[], []], 'not at 390px');
+  $(w, '#plan-mock-vp-desktop').click();
+  $(w, '#plan-mock-theme-light').click();
+  assert.deepEqual(pins(w), [], 'not on the light theme');
+  $(w, '#plan-mock-theme-dark').click();
+  const ver = $(w, '#plan-mock-ver');
+  ver.value = 'v2'; ver.dispatchEvent(new w.Event('change'));
+  assert.deepEqual(pins(w), [], 'not on another version');
+  assert.ok($(w, '#plan-pins-send').disabled, 'no open pin to send on v2');
+  ver.value = 'v3'; ver.dispatchEvent(new w.Event('change'));
+  assert.deepEqual(pins(w), ['1', '2'], 'back on its own version, width and theme');
+  $(w, '#plan-mock-vp-tablet').click();
+  assert.ok($(w, '#plan-mock-tool-pin').disabled, '768px is a preview: no pin tool');
+  assert.deepEqual(pins(w), []);
+  $(w, '#plan-mock-vp-desktop').click();
+  // v3 saved again with new text: the same name, another sha256, read once the plan list is read again.
+  const again = MOCKUPS.map((m) => (m.name === 'v3' ? { ...m, sha256: sha('d') } : m));
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, mockups: again }]) });
+  w.clock += 60000;
+  next(w, full());
+  await settle(); await settle();
+  assert.equal($(w, '#plan-mock-ver').value, 'v3');
+  assert.deepEqual(pins(w), [], 'not on the new text of v3');
+  assert.match(frames($(w, '.plan-mockup'))[0].getAttribute('src'), new RegExp(`&name=v3&sha256=${sha('d')}$`), 'the frame asks for the new text by its own sha256');
+});
+
+// Bug it catches: placing, editing, replying or deleting through a blocking prompt, an edit or a delete with no way
+// back, a pin put on a control the version does not have, and a pin that cannot be placed with no mouse.
+test('pins are placed from the keyboard and edited, replied to, deleted and undone inline, with no prompt', async () => {
+  const w = await page();
+  const layer = $(w, '#plan-mock-layer');
+  for (let i = 0; i < 5; i += 1) key(w, 'ArrowRight', layer);
+  key(w, 'ArrowDown', $(w, '#plan-mock-layer'), { shiftKey: true });
+  key(w, 'Enter', $(w, '#plan-mock-layer'));
+  assert.match($(w, '#plan-pin-composer').textContent, /New pin at \(60%, 60%\)/);
+  $(w, '#plan-pin-save').click();
+  assert.match($(w, '#plan-pin-composer').textContent, /an empty pin is not saved/, 'a blank pin is refused in place');
+  typeIn(w, '#plan-pin-text', 'Bigger Save');
+  typeIn(w, '#plan-pin-anchor', 'save');
+  $(w, '#plan-pin-save').click();
+  assert.match(cards(w)[0], /button "Save"/, 'put on the control the version has');
+  $(w, '#plan-pin-edit-pin-1').click();
+  typeIn(w, '#plan-pin-text', 'Bigger Save, in green');
+  typeIn(w, '#plan-pin-anchor', 'Cancel');
+  $(w, '#plan-pin-save').click();
+  assert.match(cards(w)[0], /Bigger Save, in green/);
+  assert.doesNotMatch(cards(w)[0], /button "/, 'v3 has no Cancel: no control is named');
+  assert.match($(w, '.mock-said').textContent, /this version has no control of that name/);
+  $(w, '#plan-pin-reply-pin-1').click();
+  typeIn(w, '#plan-reply-text', 'Use the brand green');
+  $(w, '#plan-reply-save').click();
+  assert.match(cards(w)[0], /Use the brand green/);
+  $(w, '#plan-pin-del-pin-1').click();
+  assert.deepEqual([pins(w), cards(w)], [[], []]);
+  assert.equal(w.document.activeElement.id, 'plan-pin-undo', 'the focus goes to Undo');
+  $(w, '#plan-pin-undo').click();
+  assert.deepEqual(pins(w), ['1']);
+  assert.match(cards(w)[0], /Use the brand green/, 'Undo gives the pin back with its reply');
+  assert.deepEqual(w.blocking, [], 'no prompt, alert or confirm opened');
+});
+
+// Bug it catches: a Control diff worked out once (or for another pair) and kept when the pair changes, and a
+// Compare that scrolls the page as it moves the focus.
+test('Compare works out its Control diff for the pair picked, and moves the focus without a scroll', async () => {
+  const w = await page();
+  const calls = [], focus = w.HTMLElement.prototype.focus;
+  w.HTMLElement.prototype.focus = function (o) { calls.push([this.id, o]); return focus.call(this, o); };
+  $(w, '#plan-compare').click();
+  assert.deepEqual([$(w, '#plan-cmp-a').value, $(w, '#plan-cmp-b').value], ['v2', 'v3'], 'the version before the one in view, then it');
+  $(w, '#plan-cmp-mode-diff').click();
+  await settle(); await settle();
+  const rows = () => Array.from(w.document.querySelectorAll('.mock-diff-row'), (r) => r.textContent);
+  assert.deepEqual(rows(), ['Removedbutton "Delete"', 'Addedinput "Search"']);
+  const a = $(w, '#plan-cmp-a');
+  a.value = 'v1'; a.dispatchEvent(new w.Event('change'));
+  await settle(); await settle();
+  assert.deepEqual(rows(), ['Removedbutton "Cancel"', 'Removeda "Help"', 'Addedinput "Search"'], 'worked out again for v1 → v3');
+  assert.equal(w.document.activeElement.id, 'plan-cmp-a', 'the focus stays on the field changed');
+  $(w, '#plan-cmp-done').click();
+  assert.equal(w.document.activeElement.id, 'plan-compare', 'Done gives the focus back to Compare');
+  assert.ok(calls.length >= 3, 'the focus moved as the modal opened, was drawn again and closed');
+  calls.forEach(([id, o]) => assert.equal(o && o.preventScroll, true, `the focus on #${id} left the page where it was`));
+});

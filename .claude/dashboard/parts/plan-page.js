@@ -16,7 +16,7 @@
 // saved plan whose last turn has no answer (CT_SHELL.planResumable). The bar above the stage has Stop run (POST
 // api/plans/<id>/stop) for each running plan. Each of the three arms the bar first, bound to the plan's planRev
 // (CT_SHELL.planArmedLive): Confirm and run reads the plan list again, and sends it only while that rev holds there.
-// Stage 2, Decisions, is parts/plan-decisions.js's. Each stage has the chat console of parts/plan-chat.js below it:
+// Stage 2, Decisions, is parts/plan-decisions.js's, and stage 3, Mockup lab, parts/plan-mockup.js's. Each stage has the chat console of parts/plan-chat.js below it:
 // its commands and the page's buttons go through one dispatcher (run()), so a command arms the same confirmation as
 // its button. Other text is a planner turn (POST api/plans/<id>/step) sent at once, whose answer is read into the
 // chat as it is written (GET api/plans/<id>/log), with Stop.
@@ -359,6 +359,13 @@
     say(x.dr, 'you', `Send choices:\n${said}`);
     turn(`The choices made on the Board:\n${said}`);
   }
+  // ---- stage 3, Mockup lab (parts/plan-mockup.js) ----
+  // Update mockup from the open pins: a planner turn with message, armed in the bar on the newest plan's planRev.
+  function pinsTurn(message, n) {
+    const r = readOf(view.repo), p = planOf(plansIn(r));
+    if (!p) return;
+    arm({ act: 'step', id: p.id, rev: CT().planRevOf(r.list, p.id), words: revWords(r.list, p.id), label: `Ask the planner of plan ${p.id} to update its mockup from ${n} open pin${n === 1 ? '' : 's'}`, body: { message } });
+  }
   // Alt+1 to Alt+4, by e.code (the same key on every layout): the option of that place picked on the decision in view,
   // as a click of its card. Only while Plan shows stage 2, and never from a field or with an overlay open.
   document.addEventListener('keydown', (e) => {
@@ -468,6 +475,8 @@
     else if (s.n === 2) {
       body = [window.PLAN_DEC.el(h, ctx, { plan, dr, busy: dr.busy, run: (name) => run(name, false), pick: decide, custom: customize, send: sendChoices,
         go: (id) => { window.PLAN_DEC.stateOf(dr, plan.id).active = id; paint(); } })];
+    } else if (s.n === 3) {
+      body = [window.PLAN_MOCKUP.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy, paint: () => redraw(view.repo), iterate: pinsTurn })];
     } else {
       const card = h('section', 'plan-stage');
       card.dataset.stage = String(s.n);
