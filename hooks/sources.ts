@@ -124,9 +124,10 @@ export type Queued = Ref & { priority: string; followup: boolean; retried: boole
 // An open issue that depends on one still open: not picked until each of waitsFor has closed. states: why each of
 // them does not move (the snapshot's waitsOn: held, blocked, building, queued, ...), by its number; none from an older engine.
 export type Waiting = Ref & { waitsFor: number[]; states: Record<number, string>; umbrella: number | null }
-// An open parent issue (one with GitHub sub-issues, its parts): done of all its parts are closed, and inFlight are
-// those on the belt. A card, queued issue or waiting issue that is a part has umbrella: its parent's number.
-export type Umbrella = Ref & { done: number; all: number; inFlight: number[] }
+// An open parent issue (one with GitHub sub-issues, its parts): done of all its parts are closed or built (landed with
+// no card of them open: the snapshot counts them), notClosed of the done ones are still open on GitHub, and inFlight
+// are those on the belt. A card, queued issue or waiting issue that is a part has umbrella: its parent's number.
+export type Umbrella = Ref & { done: number; all: number; notClosed: number; inFlight: number[] }
 // An open issue labelled awaiting-deploy: built and merged, waiting for your PROD deploy. since: when it got the label.
 export type Deploy = Ref & { since: number | null }
 // push: the state of its Push step (now while the push runs, failed when it failed or GitHub left the issue open).
@@ -573,7 +574,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
           failed: Array.isArray(x.rerun.files?.failed) ? x.rerun.files.failed.length : 0, at: time(x.rerun.at) } : null })),
     // Each open parent issue (open.umbrellas); none when GitHub did not list the issues, or from an older engine.
     umbrellas: (Array.isArray(j.open?.umbrellas) ? j.open.umbrellas : []).filter((x: any) => x && typeof x === 'object' && num(x.issue) !== null)
-      .map((x: any): Umbrella => ({ repo, issue: x.issue, title: one(x.title), done: num(x.done) ?? 0, all: num(x.all) ?? 0,
+      .map((x: any): Umbrella => ({ repo, issue: x.issue, title: one(x.title), done: num(x.done) ?? 0, all: num(x.all) ?? 0, notClosed: num(x.notClosed) ?? 0,
         inFlight: Array.isArray(x.inFlight) ? x.inFlight.filter((n: unknown): n is number => num(n) !== null) : [] })),
     // The open issues whose card landed while push is off, not pushed yet (open.held, a card reason notPushed): on any
     // day, as landed holds only today's landings.
@@ -2106,7 +2107,7 @@ export const pickModel = (snap: Snap, w: number): Line[] => {
     ...(snap.umbrellas.length ? [fitWidth([{ t: stack ? 'Parent' : `${padR('Parent', idW)}  Parts`, d: true }], w)] : []),
     // The title goes under Parts, on lines of its own, when the row's counts leave it no room on theirs.
     ...snap.umbrellas.flatMap((u): Line[] => {
-      const counts = `${u.done} of ${u.all} done`, flight = u.inFlight.length ? ` · ${u.inFlight.map(n => `#${n}`).join(', ')} in flight` : ''
+      const counts = `${u.done} of ${u.all} done${u.notClosed ? `, ${u.notClosed} not closed yet` : ''}`, flight = u.inFlight.length ? ` · ${u.inFlight.map(n => `#${n}`).join(', ')} in flight` : ''
       const title = u.title ? shortTitle(u.title) : ''
       if (stack) return [fitWidth([{ t: pidOf(u), c: C.name, b: true }], w), ...pieces(`${counts}${flight}`, w - 2).map((p): Line => [{ t: `  ${p}` }]),
         ...(title ? pieces(title, w - 2) : []).map((p): Line => [{ t: `  ${p}`, c: C.name }])]

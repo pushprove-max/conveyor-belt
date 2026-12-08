@@ -9,7 +9,18 @@ const src = readFileSync(new URL('../../dashboard/parts/board-push.js', import.m
 const parts = {};
 const ctx = { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } } };
 vm.runInNewContext(src, ctx);
-const { lastHead, newestRun } = parts['board-push']({ S: {} });
+// num: panels/board.js's, which partsDone reads.
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const { lastHead, newestRun, partsDone } = parts['board-push']({ S: {}, num });
+
+// Bug it catches (#3111): the Board's parent row said "3 of 9 done" for a parent of 9 parts, 3 closed, 5 landed and
+// still open, 1 in work. It draws the snapshot's open.umbrellas counts (the entry /units reads in
+// hooks/units-needs-paths.test.mjs), with the parts landed and not closed named; an older snapshot keeps the plain line.
+test('partsDone: the snapshot\'s done of all, and how many done parts are not closed yet', () => {
+  const refs = ['#3075', '#3076', '#3077', '#3078', '#3079', '#3080', '#3081', '#3082', '#3083'], closed = ['#3078', '#3079', '#3080'];
+  assert.deepEqual({ ...partsDone({ done: 8, all: 9, notClosed: 5 }, refs, closed) }, { done: 8, all: 9, text: '8 of 9 done, 5 not closed yet' });
+  assert.deepEqual({ ...partsDone({ done: 3, all: 9 }, refs, closed) }, { done: 3, all: 9, text: '3 of 9 done' });
+});
 
 // Bug it catches: a pass its time limit stopped (state cut, fulltest.sh) fell through to "Did not run", though its
 // reason says 2 of 5 cases ran.

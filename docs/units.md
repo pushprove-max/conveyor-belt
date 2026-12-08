@@ -368,7 +368,12 @@ A word wider than the pane breaks between whole characters.
   each with its issue (and project when the pane shows more than one), its title cut to fit and its priority
   right-aligned (`P0` and `P1` in the needs-you colour), then `follow-up` or `retried` when it is one. An issue the
   machine holds back says why on a line under it (`waiting for a machine slot: …`). An issue that waits for a
-  release ([Releases](releases.md)) says `waits for release <version>` on a line under it. Then two columns, `Waiting` and
+  release ([Releases](releases.md)) says `waits for release <version>` on a line under it. Then, under `Parent` and
+  `Parts`, one row for each open parent issue: its number, its parts done of all (`8 of 9 done`), the parts in flight
+  and its title. A part is done when its issue is closed, or when its card landed and no card of it (a follow-up or a
+  slice) is still open. When some done parts are still open on GitHub, the row says how many: `8 of 9 done, 5 not
+  closed yet`. With the rule Land as `pr`, such a part closes when its pull request is merged. The Board shows the
+  same count. Then two columns, `Waiting` and
   `Requires`: each issue that waits on other issues and is not forced, and the issues it waits for (`#489  #485  #486  #487  #488`), in
   the order that the loop picks them. When the issues it waits for do not fit on one line, they go on to more lines
   under `Requires`, so none is lost. An issue that its `Depends on` line holds ([Issues](commands.md)) is a row too,
