@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's shell rules that use no page (parts/ct-shell-rules.js, window.CT_SHELL), called with plain data:
-// the destination each key opens, the Action Dock's fold on Plan, and the Plan stepper's stages and saved artifacts.
+// the destination each key opens, the Action Dock's fold on Plan, and the Plan record's saved artifacts. The stepper's
+// stages (planStages) are in dashboard-logic.plan.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -32,20 +33,6 @@ test('dockMove: entry to Plan folds and keeps the state, a move in Plan keeps n\
   assert.deepEqual(plain(CT.dockMove(into, 'queue')), { open: true, kept: null, at: 'queue' });
   assert.deepEqual(plain(CT.dockMove({ open: false, kept: false, at: 'plan' }, 'rules')), { open: false, kept: null, at: 'rules' });
   assert.deepEqual(plain(CT.dockMove({ open: false, kept: null, at: 'live' }, 'tests')), { open: false, kept: null, at: 'tests' });
-});
-
-// Bug it catches: a stage marked done or opened from the stage asked for rather than from the saved artifacts, or a
-// stage opened while one before it has no artifact.
-test('planStages: done from saved alone, each stage open only after the ones before are done, at cut to the last open', () => {
-  const none = plain(CT.planStages({}, 4));
-  assert.deepEqual(none.stages.map((s) => [s.done, s.open]), [[false, true], [false, false], [false, false], [false, false], [false, false]]);
-  assert.equal(none.at, 1);
-  assert.equal(none.met, 0);
-  const two = plain(CT.planStages({ plan: true, decision: true, review: true }, 5));
-  assert.deepEqual(two.stages.map((s) => s.open), [true, true, true, false, false], 'a saved review does not open stage 4 with no mockup');
-  assert.equal(two.at, 3);
-  assert.equal(two.met, 3);
-  assert.equal(CT.planStages({ plan: true }, 'x').at, 1, 'an unknown stage is 1');
 });
 
 // Bug it catches: the Board ignored what `plan list` reports saved (Decisions never done after a decision is stored),
