@@ -254,8 +254,10 @@
   // project the Board steers when it asked for none, or for one the server does not hold): the Board's, the Rules', the Tests' and the
   // Benchmarks' others are empty, and the declined part has no heals. Data.js holds them all (app.last.cut is false).
   // Each tab, with the server's name of it and the parts it asks for. Rules asks for every project's (Presets and Set
-  // up a project list each one); Self-heals for its list, which holds every project's entries.
-  const PART_TABS = { overview: ['overview', ['board', 'rules']], rules: ['rules', ['rules']], tests: ['tests', ['tests']], bench: ['bench', ['bench']], selfheals: ['heals', ['declined']] };
+  // up a project list each one); Self-heals for its list, which holds every project's entries. Plan (parts/plan-page.js)
+  // asks for the Rules part of the steered project alone, and waits for it.
+  const PART_TABS = { overview: ['overview', ['board', 'rules']], rules: ['rules', ['rules']], tests: ['tests', ['tests']], bench: ['bench', ['bench']], selfheals: ['heals', ['declined']],
+    plan: ['rules', ['rules']] };
   const PARTS_OF = Object.fromEntries(Object.values(PART_TABS));  // the server's tab -> its parts
   // The tabs whose parts the panels of tab t read too (reads, panel(): the Rules tab's Card Spine row reads the Tests
   // part, parts/rules-spine.js): their asks go out with t's own, and their answer draws those panels again (redrawParts).

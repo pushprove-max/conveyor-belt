@@ -3,14 +3,18 @@
 // destination's address, the panels each view shows, the parts of the Tests panel each Tests view draws, the
 // destinations' badges, the views' figures, the weekly meter, the project the steering bar steers, the KPI tiles'
 // links, the Needs you count in Scope, the command palette's entries and matches, the Action Dock's filters and
-// sections, and the strip's scroll to its active destination. Each takes data and gives data, with no page: window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
+// sections and its fold on Plan, the destination each key opens, the Plan stepper's stages, and the strip's scroll to its active destination. Each takes data and gives data, with no page: window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
 (() => {
   'use strict';
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const obj = (v) => (v && typeof v === 'object' ? v : null);
   // Each destination: its key, its name and the app.js tab it shows (the server's PART_TABS name that tab's parts).
+  // The keys 1 to 9 open them in this order (destByKey): a new destination goes last, so no key moves.
   const DESTS = [['live', 'Live Floor', 'overview'], ['queue', 'Queue', 'overview'], ['belt3d', '3D View', 'belt3d'], ['tests', 'Tests', 'tests'],
-    ['selfheals', 'Self-heals', 'selfheals'], ['benchmarks', 'Benchmarks', 'bench'], ['telemetry', 'Telemetry', 'overview'], ['rules', 'Rules', 'rules']];
+    ['selfheals', 'Self-heals', 'selfheals'], ['benchmarks', 'Benchmarks', 'bench'], ['telemetry', 'Telemetry', 'overview'], ['rules', 'Rules', 'rules'],
+    ['plan', 'Plan', 'plan']];
+  // The destination one key opens ('1' to '9', in DESTS' order), or null.
+  const destByKey = (key) => (typeof key === 'string' && /^[1-9]$/.test(key) ? DESTS[Number(key) - 1] || null : null);
   // Each destination's views, its ?view=: [key, label, the panels it shows (null: each panel of its tab)]. Projects &
   // Foremen shows the machine's projects panel, which index.html puts on the Overview tab (parts/ct-shell.js). Rules'
   // views are parts/rules-studio.js's own: it shows their panels, and picks the view when the address names none.
@@ -196,7 +200,7 @@
   }
   // The command palette's entries (parts/ct-overlays.js): each view of each destination ("Tests › Diff Scan"; a
   // destination with no views by its name), and the actions. Group: the chip.
-  const GROUPS = { live: 'Operate', queue: 'Operate', belt3d: 'Operate', tests: 'Verify', selfheals: 'Verify', benchmarks: 'Verify', telemetry: 'Observe', rules: 'Configure' };
+  const GROUPS = { live: 'Operate', queue: 'Operate', belt3d: 'Operate', tests: 'Verify', selfheals: 'Verify', benchmarks: 'Verify', telemetry: 'Observe', rules: 'Configure', plan: 'Plan' };
   const PALETTE = Object.freeze([
     ...DESTS.flatMap(([k, name]) => (subsOf(k).length ? subsOf(k).map(([s, label]) => ({ label: `${name} › ${label}`, group: GROUPS[k], dest: k, sub: s })) : [{ label: name, group: GROUPS[k], dest: k, sub: null }])),
     { label: 'Toggle Dark / Light Theme', group: 'Prefs', act: 'theme' },
@@ -265,6 +269,47 @@
       return { key, title, tone, n: own.reduce((s, g) => s + (Number.isInteger(c[g]) && c[g] > 0 ? c[g] : 0), 0), groups: own };
     }).filter((s) => s.groups.length);
   }
+  // The destinations that fold the Action Dock away on entry (Plan: its stepper takes the page's width).
+  const DOCK_FOLDS = new Set(['plan']);
+  // The dock after a move to destination to: dock is {open, kept, at} (at: the destination it was last set for; kept:
+  // whether it was open on the entry to a folding destination, else null). The entry closes it and keeps its state, a
+  // move out puts that state back, and every other move leaves it as it is, so n still shows or hides it there.
+  function dockMove(dock, to) {
+    const from = DOCK_FOLDS.has(dock.at), into = DOCK_FOLDS.has(to);
+    if (!from && into) return { open: false, kept: dock.open, at: to };
+    if (from && !into) return { open: typeof dock.kept === 'boolean' ? dock.kept : dock.open, kept: null, at: to };
+    return { open: dock.open, kept: dock.kept, at: to };
+  }
+  // The Plan stepper's stages (the mockup's M2291-2297), each [number, name, line, the artifact that completes it]:
+  // plan (the plan's saved record, plan.json), decision and mockup (its artifacts), review (a review round done and
+  // not stale) and filed (its held issues filed).
+  const PLAN_STAGES = Object.freeze([[1, 'Start plan', 'Brief and seats', 'plan'], [2, 'Decisions', 'Choose options', 'decision'],
+    [3, 'Mockup lab', 'Pin and compare', 'mockup'], [4, 'Review plan', 'Reviewers and judge', 'review'], [5, 'File held issues', 'Preflight and batch', 'filed']]);
+  // The stages from saved ({artifact: true} for each artifact the plan has saved) at stage at: each {n, name, line,
+  // done, open}. Done comes from the saved artifact alone, never from a click; a stage is open when each stage before it
+  // is done, so the way forward stays shut until the stage before has its artifact. at: the stage asked for, cut to the
+  // last open stage (an unknown one is 1). met: the count done.
+  function planStages(saved, want) {
+    const s = obj(saved) || {};
+    let open = true;
+    const stages = PLAN_STAGES.map(([n, name, line, art]) => {
+      const st = { n, name, line, done: s[art] === true, open };
+      open = open && st.done;
+      return st;
+    });
+    const asked = Number.isInteger(want) && want >= 1 && want <= stages.length ? want : 1;
+    const at = stages.filter((x) => x.open && x.n <= asked).pop().n;
+    return { stages, at, met: stages.filter((x) => x.done).length };
+  }
+  // The artifacts a plan record of GET api/plans (`conveyor.sh plan list`) shows saved: plan, for a record with its id;
+  // decision, mockup, review and filed from its saved ({decision, mockup, review, filed}, lib/planrun.sh plansaved()),
+  // each only when it is true. A record with no id, or no saved of that shape (an older engine's), saves none of them.
+  const SAVED_KEYS = ['decision', 'filed', 'mockup', 'review'];
+  function planSaved(rec) {
+    const plan = Boolean(obj(rec) && typeof rec.id === 'string' && /^[0-9a-f]{12}$/.test(rec.id)), s = plan ? obj(rec.saved) : null;
+    const ok = Boolean(s) && !Array.isArray(s) && Object.keys(s).sort().join() === SAVED_KEYS.join() && SAVED_KEYS.every((k) => typeof s[k] === 'boolean');
+    return Object.assign({ plan }, ...SAVED_KEYS.map((k) => ({ [k]: ok && s[k] })));
+  }
   // The strip's scroll (its scrollLeft now: left) that puts the active button in its middle, where there is room: nav
   // and btn are their boxes on the page ({left, width}). A box that is not read leaves the scroll as it is.
   function navLeft(nav, btn, left) {
@@ -272,5 +317,6 @@
     return Math.max(0, Math.round(left + btn.left + btn.width / 2 - (nav.left + nav.width / 2)));
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, steered,
-    needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections };
+    needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
+    destByKey, dockMove, PLAN_STAGES, planStages, planSaved };
 })();

@@ -570,8 +570,8 @@ The top left shows the Conveyor logo and the name **Conveyor** on its moving bel
 to open **Live Floor**. On a phone, only the name and its belt show. When your system asks for less motion, the belt
 stands still.
 
-The top strip has eight destinations: **Live Floor**, **Queue**, **3D View**, **Tests**, **Self-heals**,
-**Benchmarks**, **Telemetry** and **Rules**. The keys `1` to `8` open them in this order. A badge on a
+The top strip has nine destinations: **Live Floor**, **Queue**, **3D View**, **Tests**, **Self-heals**,
+**Benchmarks**, **Telemetry**, **Rules** and **Plan**. The keys `1` to `9` open them in this order. A badge on a
 destination counts what to look at there:
 
 - **Live Floor**: the projects that are not running, and one more while the machine is paused.
@@ -620,7 +620,7 @@ On the right of the strip:
   shows a warning: click it again to turn it off.
 - **Preferences** holds the theme, the density, the time, the date and **Open at start**. The panels have a fixed
   order and width.
-- **Keys** lists the keys of the page: `1` to `8`, `n` (show or hide the Needs you dock), `/` (the Queue filter), `⌘K`, `t` (Dark or Light
+- **Keys** lists the keys of the page: `1` to `9`, `n` (show or hide the Needs you dock), `/` (the Queue filter), `⌘K`, `t` (Dark or Light
   theme), `d` (Comfortable or Compact density), `?` (this list) and `Esc`. A note at the bottom right says what `t` or
   `d` changed.
 
@@ -672,7 +672,14 @@ wider, and **Compact** makes it narrow again. **Close**, the **Needs you** butto
 Decisions**, **Approvals**, **Blocked**, **External** and **Alerts** each show their count and the groups of that
 kind. A filter shows only when it has something. On a phone or a narrow window, the dock is over the page, at most 440
 pixels wide. Under 560 pixels wide, it starts under the line of tiles while that line is in view, so **Show** stays
-in view. In **3D View** full screen, the dock is hidden.
+in view. In **3D View** full screen, the dock is hidden. When you open **Plan**, the dock closes. `n` still shows and
+hides it there. When you leave **Plan**, the dock is open or closed again as it was before you opened **Plan**.
+
+**Plan** shows the planner's five stages in a list on the left: **Start plan**, **Decisions**, **Mockup lab**,
+**Review plan** and **File held issues**. The stage you are on is on the right, with **Previous stage** and **Next
+stage**. A stage gets a tick only when the plan has saved its result. You can open a stage only when each stage
+before it has a tick. Clicks do not change the ticks. Plan shows one project at a time. Use the steering bar to pick
+the project. Each project keeps its own stage when you change to another project.
 
 With **Show** at all projects, a view with a panel of one project has the steering bar. Pick a project there to show
 it in those panels. The rest of the page still shows every project. **Filter whole Board to** sets **Show** to that

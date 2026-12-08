@@ -176,3 +176,21 @@ t_planreviewstale() {
     && [ "$(pr_round 2 .stale)" = true ] && ! pr_gate && grep -q 'review round 2 is stale: the decision lanes changed' "$T/$CASE/gate" \
     || fail "a new decision did not bump planRev and make the review stale: $(pr_round 2 .) $(cat "$T/$CASE/gate")"
 }
+# Bug it catches: plan list gave the plan's record alone, so the Board's Plan stepper (parts/ct-shell-rules.js
+# planSaved) read no saved decision, mockup, review or filing and kept Decisions and each stage after it shut; or a
+# stale review still read as done.
+t_planlistsaved() {
+  local s
+  pr_setup
+  s=$(loop plan list | jq -c '.[0].saved')
+  [ "$s" = '{"decision":false,"mockup":false,"review":false,"filed":false}' ] || fail "a new plan listed something saved: $s"
+  echo 'two lanes' > "$T/$CASE/d" && loop plan artifact "$PRID" decision lanes "$T/$CASE/d" > /dev/null || fail "the decision could not be stored"
+  echo 'stepper' > "$T/$CASE/m" && loop plan artifact "$PRID" mockup stage1 "$T/$CASE/m" > /dev/null || fail "the mockup could not be stored"
+  pr_review '{"findings": []}'
+  s=$(loop plan list | jq -c '.[0].saved')
+  [ "$s" = '{"decision":true,"mockup":true,"review":true,"filed":false}' ] || fail "plan list did not show the decision, mockup and review saved: $s"
+  echo 'stepper with a pin' > "$T/$CASE/m" && loop plan artifact "$PRID" mockup stage1 "$T/$CASE/m" > /dev/null || fail "the mockup could not be changed"
+  mkdir -p "$ST/plans/$PRID/filing" && echo '{"state":"done","issues":[]}' > "$ST/plans/$PRID/filing/journal.json" || fail "the journal could not be written"
+  s=$(loop plan list | jq -c '.[0].saved')
+  [ "$s" = '{"decision":true,"mockup":true,"review":false,"filed":true}' ] || fail "plan list kept a stale review as done, or missed the filing: $s"
+}

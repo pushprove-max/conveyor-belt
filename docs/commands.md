@@ -844,7 +844,8 @@ Plans:
 - `plan resume <id>` runs the last turn again when it ended with no answer: it was stopped, it failed or it timed out.
 - `plan stop <id>` stops the turn that runs, with each process that it started. The messages, the events and the
   output of the earlier turns stay. If the turn ended before the stop got to it, the command says how it ended.
-- `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent.
+- `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent. Its `saved` tells
+  if the plan has a decision, a mockup, a review that is done and not stale, and its issues filed.
 - `plan artifact <id> decision|mockup <name> <file | ->` keeps a decision or a mockup of the plan, in
   `artifacts/` of its folder. A changed text adds 1 to the plan's `planRev` and makes the last review stale. The same
   text again changes nothing.

@@ -278,14 +278,29 @@ planstart() {
   planlocked "$id" plango "$id" "$m" || return
   echo "$id"
 }
-# The plans, newest first, as one JSON array of their records, each with spent (planspent()); [] with none.
+# <id>: what the plan has saved after its record, as the Board's Plan stepper reads it (parts/ct-shell-rules.js
+# planSaved): {decision, mockup, review, filed}, each true when the plan has a decision artifact, a mockup artifact,
+# a latest review round done, not stale and of the plan's planRev now (prvlast(), lib/planreview.sh), and a filing
+# journal done (commands/plan-file.sh).
+plansaved() {
+  local d=$PLANS/$1 f n dec=false mk=false rv=false fl=false
+  for f in "$d"/artifacts/decision/*; do if [ -f "$f" ]; then dec=true; break; fi; done
+  for f in "$d"/artifacts/mockup/*; do if [ -f "$f" ]; then mk=true; break; fi; done
+  n=$(prvlast "$1")
+  if [ "$n" -gt 0 ] && jq -e --argjson rev "$(jq '.planRev // null' "$d/plan.json")" '.state == "done" and .stale != true and .key.planRev == $rev' \
+    "$d/reviews/$n/round.json" > /dev/null 2>&1; then rv=true; fi
+  if jq -e '.state == "done"' "$d/filing/journal.json" > /dev/null 2>&1; then fl=true; fi
+  jq -cn --argjson a "$dec" --argjson b "$mk" --argjson c "$rv" --argjson e "$fl" '{decision: $a, mockup: $b, review: $c, filed: $e}'
+}
+# The plans, newest first, as one JSON array of their records, each with spent (planspent()) and saved (plansaved());
+# [] with none.
 planlist() {
   local f id out=()
   [ -d "$PLANS" ] || { echo '[]'; return 0; }
   for f in "$PLANS"/*/plan.json; do
     [ -f "$f" ] || continue
     id=${f%/plan.json}; id=${id##*/}
-    out+=("$(jq -c --argjson s "$(planspent "$id")" '. + {spent: $s}' "$f")") || return 1
+    out+=("$(jq -c --argjson s "$(planspent "$id")" --argjson v "$(plansaved "$id")" '. + {spent: $s, saved: $v}' "$f")") || return 1
   done
   [ ${#out[@]} -gt 0 ] || { echo '[]'; return 0; }
   printf '%s\n' "${out[@]}" | jq -cs 'sort_by(.created) | reverse'
