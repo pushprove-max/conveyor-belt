@@ -119,16 +119,16 @@ run_part(PARTS[0])
 
 # List prices in $ per million tokens: (input, output, cache read). Cache writes
 # are 1.25x input for the 5-minute TTL and 2x for 1 hour. Source:
-# https://platform.claude.com/docs/en/about-claude/pricing, read 2026-11-16.
+# https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-08.
 # The ":fast" Claude rows are that page's "Fast mode pricing" table, read
-# 2026-11-16; the cache multipliers stack on the fast input price. The gpt-*
+# 2026-12-08; the cache multipliers stack on the fast input price. The gpt-*
 # rows are Codex's models, from the Standard and Fast tables of
-# https://developers.openai.com/api/docs/pricing, read 2026-11-19 (a cache
+# https://developers.openai.com/api/docs/pricing, read 2026-12-08 (a cache
 # write is 1.25x input there too; "priority" in a Codex log is its fast mode).
 # The gemini-* rows are the Gemini models antigravity (agy) runs, as its model
 # page https://antigravity.google/docs/models lists them, read 2026-11-29, at
 # the Standard paid tier of https://aistudio.google.com/docs/pricing, read
-# 2026-11-29 (gemini-3.1-pro is that page's gemini-3.1-pro-preview). That
+# 2026-12-08 (gemini-3.1-pro is that page's gemini-3.1-pro-preview). That
 # page doubles Gemini 4 Argon and Gemini 4 Carbon from 2026-12-01, and Gemini
 # 3.8 Flash and Gemini 3.6 Flash from 2027-01-01 (PRICES_FROM). agy's Gemini
 # 3.7 Flash has no price there, so it stays unpriced. An agy slug names its
@@ -177,8 +177,8 @@ PRICES = {
     "gpt-6-sol:fast": (4.0, 20.0, 0.40),
     "gpt-6-luna": (0.10, 0.50, 0.01),
     "gpt-6-luna:fast": (0.20, 1.00, 0.02),
-    "gpt-5.6-sol": (4.0, 20.0, 0.40),
-    "gpt-5.6-sol:fast": (8.0, 40.0, 0.80),
+    "gpt-5.6-sol": (5.0, 30.0, 0.50),
+    "gpt-5.6-sol:fast": (10.0, 60.0, 1.00),
     "gpt-5.6-terra": (2.0, 12.0, 0.20),
     "gpt-5.6-terra:fast": (4.0, 24.0, 0.40),
     "gpt-5.6-luna": (0.20, 1.20, 0.02),
@@ -205,7 +205,7 @@ LONG_PRICES = {"claude-haiku-5-5": (0.50, 2.50, 0.05),
                "gpt-6.1-terra": (2.0, 7.50, 0.10), "gpt-6.1-terra:fast": (4.0, 15.0, 0.20),
                "gpt-6-sol": (4.0, 15.0, 0.40), "gpt-6-sol:fast": (8.0, 30.0, 0.80),
                "gpt-6-luna": (0.20, 0.75, 0.02), "gpt-6-luna:fast": (0.40, 1.50, 0.04),
-               "gpt-5.6-sol": (8.0, 30.0, 0.80), "gpt-5.6-sol:fast": (16.0, 60.0, 1.60),
+               "gpt-5.6-sol": (10.0, 45.0, 1.00), "gpt-5.6-sol:fast": (20.0, 90.0, 2.00),
                "gpt-5.6-terra": (4.0, 18.0, 0.40), "gpt-5.6-terra:fast": (8.0, 36.0, 0.80),
                "gpt-5.6-luna": (0.40, 1.80, 0.04), "gpt-5.6-luna:fast": (0.80, 3.60, 0.08)}
 LONG_PROMPT = 100_000
