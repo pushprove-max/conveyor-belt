@@ -10,7 +10,7 @@
 # from that same folder takes RAN from it and starts no git; one from any other folder (an install, a case's copy)
 # reads its own HEAD. FOLLOW is set for a `serve` run from a checkout (run()).
 VERSIONS=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions; OWN=''; RAN=''; FOLLOW=''
-up=${HERE%/*}; [ "$(cd "$VERSIONS" 2>/dev/null && pwd -P)" != "${up%/*}" ] || [ -z "${up%/*}" ] || OWN=${up##*/}
+vat=$(cd "$VERSIONS" 2>/dev/null && pwd -P); up=${HERE%/*}; [ "$vat" != "${up%/*}" ] || [ -z "${up%/*}" ] || OWN=${up##*/}
 RAN=$OWN; [ -n "$OWN" ] || { [ -n "${CONVEYOR_HERE_DIR:-}" ] && [ "$HERE" = "$CONVEYOR_HERE_DIR" ] && RAN=${CONVEYOR_HERE_HEAD:-}; } \
   || RAN=$(git -C "$HERE" rev-parse -q --verify HEAD 2>/dev/null) || RAN=''
 # The main checkout is CONVEYOR_MAIN when it is set. If not, it is the checkout of the folder the command is called in
@@ -22,12 +22,15 @@ RAN=$OWN; [ -n "$OWN" ] || { [ -n "${CONVEYOR_HERE_DIR:-}" ] && [ "$HERE" = "$CO
 # `wording`, which the plugin's commands run. It is that checkout for every command too when the engine runs from an
 # install, or from a folder in no git checkout (RAN empty), such as the plugin copy that Claude Code installs from a
 # marketplace. Any other command is for the checkout the engine is in. When the folder looked in is in no git
-# checkout, the command stops and names that folder: no path is made from an empty name.
+# checkout, the command stops and names that folder: no path is made from an empty name. So too when the checkout found
+# is an install folder (VERSIONS/<commit>, a clone of its own, read-only): it is never a project.
 mainat=$HERE
 [[ ${1:-} =~ ^(setup|doctor|foreman|lane|take|board|lint|size|auto|wording)$ ]] || [ -n "$OWN" ] || [ -z "$RAN" ] && mainat=$(pwd)
 MAIN=${CONVEYOR_MAIN:-}
 [ -n "$MAIN" ] || { MAIN=$(git -C "$mainat" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [ -n "$MAIN" ] && MAIN=$(cd "$MAIN/.." && pwd -P) && [ -n "$MAIN" ]; } \
   || { echo "conveyor: the project's main checkout cannot be found: $mainat is in no git checkout; run conveyor.sh in the project's checkout, or name it in CONVEYOR_MAIN" >&2; exit 1; }
+[ -n "${CONVEYOR_MAIN:-}" ] || [ -z "$vat" ] || [ "${MAIN%/*}" != "$vat" ] \
+  || { echo "conveyor: the project's main checkout cannot be found: $MAIN is an install folder; run conveyor.sh in the project's checkout, or name it in CONVEYOR_MAIN" >&2; exit 1; }
 # A project whose pack follows the plugin's main or its releases (plugin.follow) has its current engine on this machine
 # in ENGINE, in the main checkout's git folder, so no worktree, card or commit carries it: {commit: the newest commit
 # taken, release: its tag (following releases), taken: the commits taken here, oldest first, refused: {commit,

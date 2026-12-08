@@ -3,6 +3,7 @@
 conveyor/unit/unit.sh when idle_fresh.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
 import contextlib
 import io
+import json
 import locale
 import os
 import shutil
@@ -11,7 +12,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from pylib.foreman import idle_fresh
+from pylib.foreman import idle, idle_fresh
 
 # Repos whose code-point order (upper case first) differs from a language locale's collation.
 REPOS = ["alpha", "Zeta", "beta", "a-b", "_x", "9z", "Beta"]
@@ -83,7 +84,7 @@ class Collated(unittest.TestCase):
         self.addCleanup(shutil.rmtree, pend, True)
         wakes = [pend + "/a.wake", pend + "/B.wake"]
         self.assertNotEqual(self.sort_u(wakes), sorted(wakes), f"LC_ALL={name}: the wake order cannot fail")
-        tail = idle_fresh.TAIL
+        tail = ": " + idle.IDLETEXT
         with open(wakes[0], "w", encoding="utf-8") as f:
             f.write(f"Conveyor: alpha: idle | Zeta: idle\nalpha{tail}\nZeta{tail}\n")
         with open(wakes[1], "w", encoding="utf-8") as f:
@@ -98,7 +99,7 @@ class Collated(unittest.TestCase):
         out = io.StringIO()
         with mock.patch.object(idle_fresh.common, "PENDING", pend), \
                 mock.patch.object(idle_fresh.common, "init", lambda: None), \
-                mock.patch.object(idle_fresh, "busy", lambda r, held: 1), contextlib.redirect_stdout(out):
+                mock.patch.object(idle_fresh, "busy", lambda r, held: (1, idle.IDLETEXT)), contextlib.redirect_stdout(out):
             self.assertEqual(idle_fresh.main(), 0)
         self.assertEqual(out.getvalue().splitlines(), self.sort_u(wakes) + ["0"], f"LC_ALL={name}: wakes listed")
         with open(wakes[0], encoding="utf-8") as f:
@@ -110,6 +111,43 @@ class Collated(unittest.TestCase):
         # Bash's `sort -u` reads Zeta last: its line goes now, alpha's is held back.
         self.assertEqual(kept, f"Conveyor: {repos[1]}: idle\n{repos[1]}{tail}\n", f"LC_ALL={name}: the wake relayed")
         self.assertEqual(held, f"Conveyor: {repos[0]}: idle\n{repos[0]}{tail}\n", f"LC_ALL={name}: the line held back")
+
+
+class Paused(unittest.TestCase):
+    def test_a_paused_line_no_longer_true_is_taken_out(self):
+        # Issue 3131. Bug it catches: only "Conveyor is idle: ..." read as an idle line, so a pending "paused: 1
+        # released card(s) wait" went to the Foreman after `control resume` had put the card on the belt, or after a
+        # second card was released; the same pause read now keeps it.
+        card = {"held": False, "rule": None, "waitsFor": []}
+
+        def now(**top):
+            return json.dumps({"belt": [], "queue": {"next": [], "order": [], "cards": [dict(card, card="r1")]}, "control": {"mode": "pause"},
+                               "recordsNewer": False, "controlNewer": False, **top})
+        line = "acme: " + idle.PAUSED.format(1)
+        pend = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, pend, True)
+        for name, snap, kept in [("the same pause", now(), True),
+                                 ("a second card released since", now(queue={"next": [], "order": [], "cards": [dict(card, card="r1"), dict(card, card="r2")]}), False),
+                                 ("resumed, the card on the belt", now(belt=[{"card": "r1"}], control={"mode": "run"}), False)]:
+            w = f"{pend}/w.wake"
+            with open(w, "w", encoding="utf-8") as f:
+                f.write(f"Conveyor: acme: idle\n{line}\n")
+            with mock.patch.object(idle_fresh.common, "recmain", lambda r: "/m"), \
+                    mock.patch.object(idle_fresh.common, "ask", lambda *a, snap=snap, **k: (0, snap)):
+                gone, later = idle_fresh.readall(idle_fresh.idlerepos([w]), set())
+                n = idle_fresh.takeout([w], gone)
+            with self.subTest(snapshot=name):
+                self.assertEqual((os.path.exists(w), n, later), (kept, 0 if kept else 1, []), f"{name}: gone {gone}")
+
+    def test_the_waiter_pattern_matches_both_forms(self):
+        # Issue 3131. Bug it catches: pending_run (lib.sh) reads IDLERE with grep -E; a pattern that grep does not
+        # read as idle.py's re does would relay a paused line that no fresh check read, or hold back other wakes.
+        lines = ["acme: " + idle.IDLETEXT, "acme: " + idle.PAUSED.format(12), "acme: paused: x released card(s) wait",
+                 "acme: a card is ready"]
+        r = subprocess.run(["grep", "-E", "--", idle.IDLERE], input="".join(x + "\n" for x in lines), capture_output=True,
+                           text=True, check=False)
+        self.assertEqual((r.stdout.splitlines(), r.stderr), (lines[:2], ""), f"grep -E {idle.IDLERE!r} of {lines}")
+        self.assertEqual([idle_fresh.lineof(x) for x in lines], [("acme", lines[0][6:]), ("acme", lines[1][6:]), None, None])
 
 
 def fd_open(fd):

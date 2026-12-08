@@ -50,7 +50,8 @@ is still to be read wakes at once, in a wake of its own (poll()). The problems, 
     its finding: "pipeline change held: #615 (follow-up of #597): <finding>"
   no loop running, a push failing for over 10 minutes or listed under the Board's blocked cards (needsYou.blocked:
   it failed twice), a control record the loop cannot read, the loop's picks paused after cards blocked in a row (health blockPause: once a reason), a dependency cycle among open issues, Conveyor idle
-  (nothing on the belt and nothing to pick, in a snapshot made after the last change to the card records and to the control record: idle.py) on two
+  (nothing on the belt and nothing to pick, in a snapshot made after the last change to the card records and to the control record: idle.py;
+  or paused with released cards that wait on the pause alone, a key of its own with their count) on two
   polls in a row (with two records or more, its snapshot asked for again just before its own wake: reidle()), and,
   each on three polls in a row, gh signed out (no token: `gh auth token`; the wake gives health's ghWhy) and GitHub
   not reached (gh signed in, but `gh auth status` failed or timed out)
@@ -309,20 +310,21 @@ class Poll:
         record comes between that read and the wake. The reads of the records after a record can take minutes, and so
         can the reads made here, in which a `control release` or a `shut --done` can make an issue ready to pick: a wake
         sent at the poll's end, after the other records were read again, was stale. Not idle when read again, or not
-        read, the row leaves cur. Its idle marker (conveyor-idle-<repo>.txt) stays, so the next poll that reads it idle
-        wakes. Returns as putnow()."""
+        read, the row leaves cur; so does a row whose text the snapshot read again does not give (idle.idleline()): a
+        pause, a resume or a new count of released cards that wait on the pause since. Its idle marker
+        (conveyor-idle-<repo>.txt) stays, so the next poll that reads it idle wakes. Returns as putnow()."""
         for repo, main in R.RECS:
             s = common_wake.lines_of(R.SEEN)
-            row = [x for x in self.cur if f(x, 0) == repo and f(x, 1) == "idle" and f(x, 4) != "" and f"{repo}/idle" not in s]
+            row = [x for x in self.cur if f(x, 0) == repo and idle.iskey(f(x, 1)) and f(x, 4) != "" and f"{repo}/{f(x, 1)}" not in s]
             if not row:
                 continue
             rc, snap = R.ask(repo, main, "snapshot")
-            if rc == 0 and idle.idle(snap):
+            if rc == 0 and idle.idleline(snap) == f(row[0], 4):
                 r = self.putnow(row)
                 if r:
                     return r
             else:
-                self.cur = [x for x in self.cur if not (f(x, 0) == repo and f(x, 1) == "idle")]
+                self.cur = [x for x in self.cur if not (f(x, 0) == repo and idle.iskey(f(x, 1)))]
         return 0
 
     def holdlandings(self):

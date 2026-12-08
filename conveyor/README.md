@@ -891,6 +891,7 @@ date.
 | the transcript `projects/<the worktree's real path, each character but a letter or digit made ->/<session id>.jsonl` in the account folder, its `assistant` events with `message.id`, `message.model` and `message.usage` | `lib/claudelast.sh`: `claudeprojdir()`; `lib/session.sh`: `transcribed()`, read with `jq/sessionread.jq` | 2.1.334 | 2026-12-02: `builder()`'s call in `/tmp/cli1985/v5/wt-cl2` wrote `projects/-tmp-cli1985-v5-wt-cl2/<session id>.jsonl` |
 | `type: "result"` with `is_error` and `result` | `lib/session.sh`: `APISAID`, `NOSTARTSAID`; `lib/pick.sh`: `askmodel()`; `lib/control.sh`: `routecall()`; `jq/sessionread.jq` (`ok` from the last result's `is_error`), for `session1()` (a Claude build, fix or rebase), `claudereview()` and `judgecall()`; `lib/review.sh`: `claudereview()` (the last result's `result` is the review); `jq/judgelines.jq`, for `judgecall()` | 2.1.334 | 2026-12-02 |
 | `result` event with `is_error: true` and the reason in `result`, for a model that does not exist | `NOSTARTSAID`, `APISAID` | 2.1.334 | 2026-12-02 |
+| `result` text that starts `You've hit your ... limit` and exit 1, when the account's usage limit is reached: a 429; the next try waits for the time after `resets` | `APISAID`, `APISTATUS`, `limitreset()` | 2.1.331 | 2026-11-24: two fix sessions ended with `You've hit your weekly limit` |
 | `result` event's `error`, read when it is a string | `NOSTARTSAID` | none | not seen: on 2.1.334 the result for a model that does not exist had no `error` field |
 | `result` event's `structured_output` | `lib/pick.sh`: `askmodel()`; `jq/judgelines.jq`, for `judgecall()` | 2.1.334 | 2026-12-02 |
 | `result` event's `num_turns` | `jq/sessionread.jq`; `lib/claudelast.sh`: `fixlost()` (with `is_error`: an error result of no turns is a resumed fix that found no session); `lib/pick.sh`: `askmodel()` (the turns of an answer that failed) | 2.1.334 | 2026-12-02: `builder()`'s call with `--resume` of a session that is not there exited 1 with an error result of `num_turns` 0 |
@@ -3523,6 +3524,19 @@ gives the seconds of each part of the turn: `open`, `ended`, `side`, `count`, `a
 (the same-file check, not in `picks`) and `wait`. A part that the turn did not get to is 0.
 `conveyor.sh history turns --last <n>` prints the median and the p90 seconds of each part over the last `<n>` turns.
 With no `--last`, it uses the last 100 turns. A part that no line has shows `-`.
+
+## One card's state
+
+`conveyor.sh diag <card id | issue> [--full]` prints the state of one card in one call, and changes no file. With an
+issue number, its first line `cards:` lists the cards of that issue, oldest first, and the rest is about the newest
+card. The parts are `card:` (id, issue, state, base commit, seconds and cost), `steps:` (one line for each record
+line but the start lines), `live:` (while the worktree is there: the live record, the process, the context of the
+last session and the change, 10 lines at most), `review:` (the last review's verdict and counts, and the Done-when
+items that the builder says are met and that the review holds) and `failure:` (when the card blocked or its last step
+failed: the reason, the kept folder and its files, and the last 15 lines of the newest error or test log). The output
+is 2,500 characters at most: the log lines go first, then the older steps, and a last line says how many lines were
+left out. `--full` prints all of it. A missing or wrong argument exits 2, and a card or an issue with no record exits
+1. The Foreman runs it with `foreman.sh ask <project> diag <card id | issue>`.
 
 ## Belt 3D
 

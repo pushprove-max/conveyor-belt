@@ -75,6 +75,16 @@ cardarch() { # <card>
   local m=0000-00 r=0; [[ $1 =~ ^c([0-9]{4})([0-9]{2})[0-9]{2}T ]] && m=${BASH_REMATCH[1]}-${BASH_REMATCH[2]}
   archsince retried "$m" || r=1; archsince cards "$m" || r=1; return "$r"
 }
+# Every record line of <card>, as `history records` and `diag` (commands/history.sh, commands/diag.sh) print them, from
+# cardlines() (lib/donewhen.sh). A retry copies an archived card's lines to the retried file, its blocked line with the
+# fields MOVETAG (lib/issues.sh) adds: each line once, ordered by time. A blocked line and its copy are one line less
+# those fields (RETRYTAGS, lib/lane.sh, which the caller loads); the copy, which holds when and why the card was given
+# back (retriedAt), is the one kept, else the first.
+cardrecords() { # <card>
+  cardlines "$1" 2>/dev/null | jq -cRn --arg c "$1" '[inputs | fromjson? | objects | select(.card == $c)] | to_entries
+    | group_by(.value | if .step == "blocked" then '"$RETRYTAGS"' else . end | tojson)
+    | map(sort_by(.value.retriedAt == null) | .[0]) | sort_by(.value.time, .key)[].value'
+}
 # The unmet items of card <card>'s last Done-when check, as a JSON list (DWOPEN; [] when every item is met or there is
 # no check), less those the rule Skip the Test step meets for card <card> (DWRULED); with ruled, each item the rule
 # meets, met by the session's line or not, so the closing comment names them all (dwkept()). A retry that lands, or tests, a kept patch with no build has no check of its own: the check of the card

@@ -626,13 +626,15 @@ turnask() {
   urgent=''; [ "$cap" -le 0 ] || urgent=$(urgent) || urgent=''
   red='' redtc=''; [ "$cap" -le 0 ] || [ "$building" -lt "$cap" ] || { t=$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done); red=$(redfix "$t") || red=''; [ -n "$red" ] || redtc=$(redtests "$t") || redtc=''; } # pick.sh redtests()
   # No card is picked while a session's API-side error is fresh (session(): its session would meet the same outage), nor before the sort (healsonce()), nor in a running loop before GitHub's limit for the account resets (ghwait(), lib/ghlimit.sh): the issues are not asked for then, as a refused ask would end a `run` before the reset.
+  # A paused belt (`control pause`) asks as a running one, for the issues, the seats and a machine slot, while a red release lifts the pause for its fix cards and no other hold stands (pauselift(), lib/relfix.sh; pickrun(), lib/pick.sh).
+  local ask=$now; [ "$now" != paused ] || ask=$(DAYSPENT=${dayspend:-} state "$(pauselift "${ctl:-}")" "$pct") || ask=$now
   asking=''; if { [ "$building" -lt "$cap" ] || [ -n "$urgent" ] || [ -n "$red" ] || [ -n "$redtc" ] || nowroom "${ctl:-}" "$building" "$cap" "$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)"; } && { [ -z "$old" ] || [ -n "$due" ]; } && [ -z "$nopack" ] && [ -z "$nocli" ] && [ -z "$mhold" ] && [ -z "$bhold" ]; then
     # shellcheck disable=SC2034 # ISSUESWOKE (the wakes before the issues' read began) is read by turnpicks() in lib/pick.sh
-    if apifresh || ! healsonce || { [ "$now" = running ] && ghwait > /dev/null; }; then waits=1; else asking=1; [ "$now" != running ] || ISSUESWOKE=${nudged:-} issues=$(asked) || asking=failed; fi
+    if apifresh || ! healsonce || { [ "$ask" = running ] && ghwait > /dev/null; }; then waits=1; else asking=1; [ "$ask" != running ] || ISSUESWOKE=${nudged:-} issues=$(asked) || asking=failed; fi
     [ "$asking" != 1 ] || [ "$now" != running ] || [ -z "${ONLYNAMED:-}" ] || ! t=$(onlyparts "$ONLYNAMED") || ONLY=$t; fi; [ "$asking" = 1 ] || [ "$now" != running ] || [ -n "$nopack" ] || nowclosed "${ctl:-}" # --only's closed parts, read again as they close or move; a turn with no pick drops the closed issues of now (nowclosed(), lib/control.sh)
   # The accounts of the seats the record keeps for an open issue (`control card`) are asked for too, outside the lock:
   # pick holds that issue's card alone while one is at the guard (cardheld(), lib/pick.sh); the queue goes on.
-  [ "$asking" != 1 ] || [ "$now" != running ] || [ -z "$guard" ] || [ -z "$issues" ] \
+  [ "$asking" != 1 ] || [ "$ask" != running ] || [ -z "$guard" ] || [ -z "$issues" ] \
     || for n in $(seatissues "$ctl" "$issues"); do
       SEATCARD=$n guardread "$ctl" ask >/dev/null
     done
@@ -640,7 +642,7 @@ turnask() {
   # machine's cap is over every card that builds, reviews or tests; the waiting ones are left out as here, and no card
   # of it waits for a slot when it asks for none.
   # shellcheck disable=SC2034 # RUNNING is read by room() and slotput, from lib/pick.sh
-  RUNNING=$inuse; slotturn "$inuse" "$([ "$asking" = 1 ] && [ "$now" = running ] && echo 1)"
+  RUNNING=$inuse; slotturn "$inuse" "$([ "$asking" = 1 ] && [ "$ask" = running ] && echo 1)"
   # A blocked card whose issue was closed leaves the blocked lists (shut), and the issue leaves the open list this
   # turn's pick reads. Closed is decided from the issue's own state on GitHub, never from its absence in the open
   # list (a filter or --only narrows that): each blocked card's issue that is not in the open list read this turn is

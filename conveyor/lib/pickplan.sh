@@ -86,7 +86,7 @@ ghplanned() { # <gh arguments>; in the gh ghplan() writes: GHREAL, GHPLAN (the f
 ghmissed() { [ "${GHPLANMODE:-}" = replay ] && [ -e "$GHPLAN/missed" ]; }
 # The plan's readings for its commit, in the plan's folder (GHPLAN: <folder>/reads, made again for each plan), each by
 # its name: ctl, issues and lines (planstamp()), up (the queue, upnext()), tc (testpick()'s reading, TCKEEP; tcpause under a
-# pause, PAUSEONLY: pausepick(), lib/relfix.sh), kinds and upkinds (lanequeue(), lib/cardlanes.sh), onlywait
+# pause, PAUSEONLY: pausepick(), lib/relfix.sh, and pickrun()'s pick of a red release's fix cards, lib/pick.sh), kinds and upkinds (lanequeue(), lib/cardlanes.sh), onlywait
 # (pickonly()) and took (plantook()). planput keeps one in the plan alone.
 planput() { [ "${PICKPASS:-}" != plan ] || [ -z "${GHPLAN:-}" ] || printf '%s\n' "$2" > "$GHPLAN/reads/pick.$1"; } # <name> <text>
 # The commit's read of the plan's reading <name>. One the plan did not keep (the commit went another way than the plan)

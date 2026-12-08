@@ -283,10 +283,50 @@ pausenotes() {
     || { echo "conveyor: the release record $f could not be read as a release that waits on its notes card; the pause holds every card" >&2; return 1; }
   printf '%s' "$r"
 }
+# The one place a pause lets a red release's fix cards through. Prints <control record> with its pause lifted (no
+# mode) when the owner paused the belt (`control pause`: mode pause, no signin) and the project's release record is a
+# run that failed and waits on its fix cards (ended, not started again, its wait not stopped), as the release limit
+# reads it (rellimit(), lib/pick.sh); else prints the record as it is. Each reader that would let those cards start
+# judges the lifted record as a running belt's, with every other hold of it: the pick (pickrun()) and the dry pick
+# (drypick(), lib/pick.sh), the seats' guard (cardheld(), lib/pick.sh), the same-file check's lanes (overlap(),
+# lib/pick.sh: no lane kept for a main-red fix, as pickstate() below) and the loop's turn, which asks for the issues
+# and a machine slot (turnask(), lib/run.sh). The release limit, which reads the record's mode itself, then takes the
+# fix cards alone (pausefixes(), below), or nothing. A pause after a failed sign-in (signinpause(), lib/control.sh)
+# is never lifted: each card would meet the same failure.
+pauselift() { # <control record>
+  if jq -e 'objects | .mode == "pause" and .signin == null' <<<"${1:-null}" > /dev/null 2>&1 \
+    && jq -e 'objects | .state == "failed" and (.ended | type) == "string" and .restarted == null and .waitStopped == null' "$CARDS/release/run.json" > /dev/null 2>&1; then
+    jq -c 'del(.mode)' <<<"$1"
+  else printf '%s\n' "${1:-}"; fi
+}
+# pickrun()'s state of its control record c (lib/pick.sh), in s. A pause a red release lifts (pauselift(), above) is
+# picked as a running belt, with all its holds, under the release limit (pickrel(), lib/pick.sh), which then takes the
+# fix cards alone: an empty MAINRED leaves the main-red fix card out of the whole pick (its pick, redpick(), and the
+# kinds the lanes keep a place for, lanequeue(), lib/cardlanes.sh), and PAUSEONLY gives no other card back and blocks
+# no part (testpick(), lib/testaction.sh). Not in a `pick retried`, beyond the cap or in the now pick.
+# shellcheck disable=SC2034 # c, s, MAINRED and PAUSEONLY are pickrun()'s locals (lib/pick.sh)
+pickstate() { # <the reading's percent> <retried or "">
+  local k
+  [ -n "${2:-}${BEYOND:-}${NOWONLY:-}" ] || { k=$(pauselift "$c") && [ "$k" != "$c" ] && c=$k MAINRED='' PAUSEONLY=1; } || :
+  s=$(state "$c" "${1:-}")
+}
+# The release limit under a pause (rellimit(), lib/pick.sh, with the control record's mode pause) of a red run whose
+# fix cards hold it: those fix cards alone, with none of their follow-ups. They are those relfixlist() (lib/fulltest.sh) counts and that are still
+# open: the open issues, by the text of the owner's yes (relfixtexts()), and the cards with no GitHub issue, each not
+# held and of kind release (cardkind(), lib/cardlanes.sh). So a land-branch card (kind hand) whose commit message has
+# the line `Release fix: <version>` waits. Prints {issues, cards} as rellimit() does.
+pausefixes() { # <the release record file> <the open issues, by the text of the yes> <the cards with no GitHub issue> <the held issues> <the card records' lines>
+  jq -ce --arg fu "$FOLLOWUP" --argjson held "$4" --slurpfile ys <(printf '%s' "$2") --slurpfile ta <(printf '%s' "$3") --slurpfile lines <(printf '%s' "$5") "$RELFIXJQ$CARDKIND"'
+    def fix: (.held | not) and cardkind($fu) == "release";
+    .version as $v | .ended as $e
+    | ($ys[0] | map(select(fix and (.number | IN($held[]) | not)) | .state = "OPEN") | relfixlist($v; $e; ""; $lines; [$ta[0][] | select(fix)]))
+    | map(select(.state == "open")) | {issues: ([.[].issue | numbers] | unique), cards: ([.[] | (.ids // [])[] | strings] | unique)}' "$1"
+}
 # pick()'s pick (lib/pick.sh) while the control record says paused (`control pause`; a stop, a guard or a full disk
 # holds every card): the notes card of the release under way (pausenotes()) alone, by the pick of the cards with no
 # GitHub issue (testpick(), lib/testaction.sh) under a release limit of that one card. Every other card waits, so a
-# release started on a paused belt gets its notes with no resume (#1986). A `pick retried` takes none, as it takes no
+# release started on a paused belt gets its notes with no resume (#1986). The fix cards of a red release pass the pause
+# by the pick's own path (pauselift(), above; pickrun(), lib/pick.sh), not here. A `pick retried` takes none, as it takes no
 # card with no issue when the loop runs. The guard and the disk floor hold it as they hold a running loop's pick: the
 # record read as if it ran (state(), lib/control.sh). The lanes hold it too: below the cap (LANESHELD), with lanes that
 # have kinds, it starts only on a free lane that takes its kind (lanejq(), lib/cardlanes.sh). PAUSEONLY tells testpick()

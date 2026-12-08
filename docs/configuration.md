@@ -897,6 +897,12 @@ runs at medium effort, and an OpenCode model runs with no variant. The pack's `f
 opencode. A model in the `claude` list of `models.allowed` is also taken, and runs on claude. When a model is in no such
 list, `heals fix` does not start and names it.
 
+A run lands the passed changes of its judge and of its second model on the branches `heals-fix/<run id>/judge` and
+`heals-fix/<run id>/second`. When a landing passes, Conveyor removes its branch. When a landing fails, the branch stays,
+and the reason of its entries on the Board names it. To land it, rebase the branch on main, then run
+`conveyor.sh land-branch <branch>`. Conveyor does not land it again itself. The branches of the 3 newest runs with a
+failed landing stay: the start of a run removes the older ones.
+
 ## Dollar limits
 
 The rules `cardusd` and `issueusd` set the most a card can spend, and the most all the cards of one issue can spend
@@ -1657,6 +1663,42 @@ settings and of `.claude/settings.local.json` in the main checkout, and `conveyo
 When you take the key out of the host file, the next setup takes the variable out of both files. A value that is not a
 whole number from 1 to 100 makes setup fail with a line that names `foreman.compactAt` and the value, and it changes
 neither file. After a compact, the start text and the rules reach the session again.
+
+## The Foreman's subagent model
+
+The host file's `foreman.subagentModel` sets the model of the subagents that the Foreman starts. The Foreman's own
+model does not change. A less costly model for the subagents makes the Foreman cost less.
+
+- Not set, or `null`: the subagents use `claude-sonnet-5-5`.
+- `"inherit"`: the subagents use the Foreman's own model.
+- A model name, such as `"claude-haiku-5-5"` or `"sonnet"`: the subagents use that model. A name has only letters,
+  digits and the characters `.`, `_`, `:` and `-`.
+
+`/conveyor-belt:setup --foreman` writes the model as `CLAUDE_CODE_SUBAGENT_MODEL` in the `env` of the Foreman's
+settings and of `.claude/settings.local.json` in the main checkout, and `conveyor.sh foreman` starts the session with
+it. With `"inherit"`, the next setup takes the variable out of both files. A value of another kind, an empty text, or a
+text with a different character makes setup fail with a line that names `foreman.subagentModel` and the value, and it
+changes neither file. Run setup again after you change the setting.
+
+## The Foreman's MCP servers
+
+`conveyor.sh foreman` starts the Foreman's session with no MCP server from your own Claude Code settings. The tools of
+those servers go into each request of the session, so a session without them costs less. The host file's
+`foreman.mcpConfig` changes this:
+
+- Not set, or `null`: the session starts with `--strict-mcp-config`, and no MCP server loads.
+- `"inherit"`: the session loads the MCP servers of your Claude Code settings.
+- The path of an MCP config file, such as `"~/.config/conveyor/foreman-mcp.json"`: the session loads only the servers
+  of that file. A path that starts with `~` starts in your home folder. Another relative path, such as `"mcp.json"`,
+  starts in the main checkout of the project.
+
+When `claude --help` does not list `--strict-mcp-config`, the session starts without that flag, and Claude Code loads
+your own servers. When you give `conveyor.sh foreman` your own `--mcp-config` or `--strict-mcp-config`, the session
+uses yours, and the setting adds no flag.
+
+A value of another kind, an empty text, or a path of a file that is not there or that cannot be read
+makes `/conveyor-belt:setup --foreman` and `conveyor.sh foreman` fail. The error line names `foreman.mcpConfig` and
+the value. Setup then changes no file, and `conveyor.sh foreman` starts no session.
 
 ## The control record
 

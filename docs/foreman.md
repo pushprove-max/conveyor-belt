@@ -145,6 +145,17 @@ To keep the Foreman's session short, set `foreman.compactAt` in the host file to
 the percent of the model's context at which Claude Code compacts the session. Run `/conveyor-belt:setup --foreman`
 again after you change it. With the key not set, nothing changes ([Configuration](configuration.md#the-foremans-compact-point)).
 
+`conveyor.sh foreman` starts the session with no MCP server from your own Claude Code settings, so each request
+costs less. To keep your servers, set `foreman.mcpConfig` in the host file to `"inherit"`. To give the Foreman only
+some servers, set it to the path of an MCP config file. A bad value stops setup and the launch with an error line
+that names `foreman.mcpConfig` ([Configuration](configuration.md#the-foremans-mcp-servers)).
+
+The Foreman's subagents use `claude-sonnet-5-5` by default, and the Foreman keeps its own model. Set
+`foreman.subagentModel` in the host file to choose a different model for them, or to `"inherit"` to give them the
+Foreman's own model. Run `/conveyor-belt:setup --foreman` again
+after you change it. A bad value stops setup with an error line that names `foreman.subagentModel`
+([Configuration](configuration.md#the-foremans-subagent-model)).
+
 While the Foreman is idle, the waiter sends it a short keepalive turn every 50 minutes, so the cache stays warm. It sends
 at most 10 keepalive turns in one idle spell: the count starts again when you use the Foreman. Before
 the next one, it reads the usage of the last keepalive turn. When the turn wrote the cache again and read none of it,
@@ -237,6 +248,9 @@ see only that project. It shows:
   release's notes card is still in the queue 2 minutes after `release-prep` added it. Only an older version of
   Conveyor adds a notes card: this one keeps the notes draft in the state folder. The paused belt does not start the
   card. To let the card start, run `conveyor.sh control resume`, or run `conveyor.sh release-run stop` to end the wait.
+  The pause does not stop the fix cards of a failed release run: the paused belt starts each released fix issue and
+  fix card that has the line `Release fix: <version>` of that run's version. A pause after a failed sign-in holds them
+  too ([Which cards start while a release waits](releases.md#which-cards-start-while-a-release-waits)).
 - each item that needs you, one a line: a blocked card with its reason, a change that waits for your yes, a push
   error, an issue that waits on a shut issue (`dependency cannot land`, with the reason; not for a parent issue while
   the loop can pick one of its parts now or builds one) and a problem of the engine.
@@ -347,6 +361,11 @@ seconds again:
   one of them at a time: the others come at the next stops, each checked again then. An idle line whose project
   cannot be shown idle now, for example while its snapshot is built again after a `control release`, waits for the
   next stop too.
+  While the belt is paused (`control pause`), nothing is on the belt, and released issues or cards wait only on the
+  pause, the idle line says "paused: <n> released card(s) wait" in place of "Conveyor is idle: nothing in flight and
+  nothing to pick". `foreman status` shows the same line. This line wakes the Foreman also after an idle wake, and
+  again when the count changes. It is checked again in the same way as the idle line: if the belt runs again, or the
+  count is not the same, the Foreman does not get the old line.
 
 On a wake for a waiting card, the Foreman does more than report it. It finds why the card waits: it reads the log of
 the card it waits on, the main-red record and the test log. Then it fixes the cause. If the belt is blocked and your
@@ -704,6 +723,13 @@ The watchers run from the Conveyor version that the project uses. When the proje
 it follows the plugin's main and a new commit lands, the watchers stop within a minute and start again from the new
 version. A card that lands while the version changes still wakes the Foreman. An update does not delete a version
 that the Foreman's watchers still use. A later update deletes it, after those watchers stop.
+
+### One card's state
+
+`foreman.sh ask <project> diag <card id | issue>` shows one card in one call: its steps, what it runs now, its last
+review and, when it blocked or failed, the reason and the end of its newest error or test log. With an issue number,
+it lists the cards of the issue and shows the newest. It changes nothing. The output is 2,500 characters at most. Add
+`--full` to get all of it ([Commands](commands.md)).
 
 ## Is the Foreman listening?
 

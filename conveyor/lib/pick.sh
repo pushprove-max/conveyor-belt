@@ -186,7 +186,7 @@ roomed() { # <machine settings>; under the machine lock: prints why not, else ta
 # the loop's guard reads the project's seats.
 cardheld() { # <control record> <issue>
   jq -e --arg n "$2" '.guard != null and (.cards // {} | has($n))' <<<"${1:-null}" >/dev/null 2>&1 || return 1
-  [ "$(state "$1" "$(SEATCARD=$2 guardread "$1" | jq -r '.pct // empty')")" = "paused by guard" ]
+  [ "$(state "$(pauselift "$1")" "$(SEATCARD=$2 guardread "$1" | jq -r '.pct // empty')")" = "paused by guard" ] # a pause a red release lifts (pauselift(), lib/relfix.sh) holds its fix cards to their seats' guard
 }
 # With the cap reached and no commit from run.sh redfix(): the test files the loop's own cards that wait for main (live
 # mainWait, its cases `<file>: <name>` or a file) fail on, as a json list, when a card with no GitHub issue about one of
@@ -225,6 +225,9 @@ redtests() { # <the loop's own cards in progress, card ids one a line>
 # reads them, and read again when the limit would go off just after a pick that saw an open fix, or while the record
 # lists a fix open that is missing from the open issues the pick was given (it closed since that read). A read that fails stops the pick. The loop log says why each time the limit changes (the last reason is
 # in RELLIMITF). A card on the belt is never stopped. A dry pick (DRYPICK) reads only: no `relfixes record`, no log.
+# While the control record says pause (`control pause`), the limit is never off: the fix cards of a red run that wait
+# (pausefixes(), lib/relfix.sh) or nothing, so a pick the pause let through (pauselift(), lib/relfix.sh), and the
+# same-file check that judges its queue (overlap()), take no other card, also when the run moved on since.
 RELLIMITF=${STATE%/*}/release-limit.txt
 # Whether a release run is under way: a process of it holds the release lock (CARDS/release/lock), which release-run
 # takes before its release-prep and keeps to the end of its release (releasego(), commands/release-prep.sh).
@@ -255,7 +258,8 @@ relgone() {
   exec {lk}>&-; return $rc
 }
 rellimit() { # <the open issues json, as the pick was given them>
-  local f=$CARDS/release/run.json r k p v why set='' fc ta hd rd='' ys
+  local f=$CARDS/release/run.json r k p v why set='' fc ta hd rd='' ys pm
+  pm=$(ctl) && pm=$(jq -r '.mode // "" | tostring' <<<"$pm") || { echo "conveyor: the release limit: the control record could not be read; nothing is picked this turn" >&2; return 1; }
   if [ -z "${DRYPICK:-}" ] && jq -e --argjson idle "${IDLE:-0}" 'objects | (.ended | type) == "string" and .restarted == null and .waitStopped == null and (.state | IN("failed", "waiting"))
     and (.fixesRead | numbers // 0) + $idle <= now' "$f" > /dev/null 2>&1; then
     rd=1; relfixes record || { echo "conveyor: the release limit: the fix cards of the red release could not be read; nothing is picked this turn" >&2; return 1; }
@@ -312,16 +316,22 @@ rellimit() { # <the open issues json, as the pick was given them>
       # An issue the owner released is read by the text of the yes (relfixtexts(), lib/relfix.sh), open or closed: a
       # `Release fix: <version>` line added to it after the yes holds nothing, and an edit that keeps the line keeps the fix.
       case $set in '') ;; '"wait"') set=''; k='wait' ;; *) k=fix ;; esac
+      # Under a pause (`control pause`) the limit takes the fix cards alone (pausefixes(), lib/relfix.sh): no follow-up
+      # of them, no other kind of card.
+      [ "$k" != fix ] || [ "$pm" != pause ] || set=$(pausefixes "$f" "$ys" "${ta:-[]}" "$hd" "$fc") \
+        || { echo "conveyor: the release limit: the fix cards of $v that pass the pause could not be read; nothing is picked this turn" >&2; return 1; }
     fi
     case $k in
       run) set='{"issues": [], "cards": []}'; why="the release limit is on: $v is under way; pick takes only a main-red fix card until it ends" ;;
       held) set='{"issues": [], "cards": []}'; why="the release limit is on: a release run holds the release hold ($v $r, the next command not yet started); pick takes only a main-red fix card until it ends" ;;
       wait) set='{"issues": [], "cards": []}'; why="the release limit is on: $v waits to run again after its fix cards; pick takes only a main-red fix card" ;;
-      fix) why="the release limit is on: $v waits on its fix cards; pick takes only them, their review follow-ups and a main-red fix card" ;;
+      fix) why="the release limit is on: $v waits on its fix cards; pick takes only them, their review follow-ups and a main-red fix card"
+        [ "$pm" != pause ] || why="the release limit is on: $v waits on its fix cards; the belt is paused, so pick takes only them" ;;
       *) why="the release limit is off: $v ${r:-ended}; pick takes the queue in its order" ;;
     esac
   fi
   [ -n "${DRYPICK:-}" ] || [ "$(cat "$RELLIMITF" 2>/dev/null)" = "$why" ] || { echo "conveyor: $why" >&2; printf '%s\n' "$why" > "$RELLIMITF"; }
+  [ "$pm" != pause ] || [ -n "$set" ] || set='{"issues": [], "cards": []}' # paused: never off (above)
   [ -z "$set" ] || printf '%s\n' "$set"
 }
 # pick()'s read of the release limit: sets RELONLY (pick()'s) from rellimit(); 3 when it is not the limit the same-file
@@ -462,10 +472,10 @@ depsback() { # <card> <issue> <worktree> [<judge line fields>]
 # below the cap, turnpick(), lib/run.sh), a card starts only on a free lane that starts its kind (laneplan()), and its picked line names its kind and lane. A pick with no LANESHELD (past the cap, outside the loop, a dry pick) names none.
 . "${BASH_SOURCE[0]%/*}/cardlanes.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/pickplan.sh" || return 1 # pick() runs pickrun() in two passes, PICKPASS: its plan outside the records' lock (plan), then its commit under it (commit). With no PICKPASS (the caller holds the lock), all of it at once.
-pickread() { UPKEPT=$(upnext "$1" "$2") || return 1; upkey UPKEY "$1" "$2"; planput up "$UPKEPT" || return 1; [ -n "$2" ] || [ ! -s "${TACARDS:-}" ] || { [ -n "${NOWONLY:-}" ] && [[ $(nowof "$3") != *'"'* ]]; } || { TCKEPT=$(TCKEEP=1 testpick "$1") || TCKEPT=''; planput tc "$TCKEPT"; }; } # <open issues json> <retried or ""> <the control record>: the readings pickrun() chooses from, once in the plan, in its variables: the queue (upnext(): UPKEPT, and UPKEY, upkey() of its call) and, when it may take a card with no GitHub issue, those cards (testpick() with TCKEEP: TCKEPT; none when the read fails). The plan's end: it keeps both for its commit (planput(), lib/pickplan.sh), which reads neither again
+pickread() { UPKEPT=$(upnext "$1" "$2") || return 1; upkey UPKEY "$1" "$2"; planput up "$UPKEPT" || return 1; [ -n "$2" ] || [ ! -s "${TACARDS:-}" ] || { [ -n "${NOWONLY:-}" ] && [[ $(nowof "$3") != *'"'* ]]; } || { TCKEPT=$(TCKEEP=1 testpick "$1") || TCKEPT=''; planput "tc${PAUSEONLY:+pause}" "$TCKEPT"; }; } # <open issues json> <retried or ""> <the control record>: the readings pickrun() chooses from, once in the plan, in its variables: the queue (upnext(): UPKEPT, and UPKEY, upkey() of its call) and, when it may take a card with no GitHub issue, those cards (testpick() with TCKEEP: TCKEPT; none when the read fails). The plan's end: it keeps both for its commit (planput(), lib/pickplan.sh), which reads neither again
 pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open issues, as asked() gives them] [the control record the reading was taken for]
   # shellcheck disable=SC2034 # TCKEPT: set by pickread(), read by tckept() (lib/pickplan.sh) through testpick() (lib/testaction.sh)
-  local issues=${3:-} n card l again c u m f s RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY='' TCKEPT='' jd=''
+  local issues=${3:-} n card l again c u m f s RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY='' TCKEPT='' jd='' MAINRED=${MAINRED:-} PAUSEONLY=${PAUSEONLY:-}
   local -A ik=()
   m=''
   check && c=$(ctl) || return 1
@@ -476,7 +486,7 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   # judges the guard with it; the next turn reads again. The same record is not read again: no jq for it (#1542).
   [ -z "${4:-}" ] || [ "$c" = "$4" ] || [ "$(acctkey "$c")" = "$(acctkey "$4")" ] || { echo wait; return 0; }
   [ -z "${4:-}" ] || [ "$c" = "$4" ] || [ -n "${BEYOND:-}" ] || jq -en --argjson a "$4" --argjson b "$c" --argjson d "$CAP0" --arg n "${TURNBUILDING:-}" '($b.cap // $d) as $k | $k >= ($a.cap // $d) or ($n != "" and $k > ($n | tonumber))' > /dev/null 2>&1 || { echo wait; return 0; } # the turn picks below the cap it read in <the control record> (cap, CAP0 when none: turnpick(), lib/run.sh); a lower one read here (`control cap` since) waits for the next turn's count, unless it still has a slot free for the turn's cards on the belt (TURNBUILDING, turnpick()). Not a pick beyond the cap (BEYOND)
-  s=$(state "$c" "${2:-}"); [ "$s" = running ] || { [ "$s" != paused ] || [ -n "${NOWONLY:-}" ] || [ -n "$(blocknow "$c")" ] || pausepick "$c" "${2:-}" "${1:-}"; return; } # a pause lets the release's notes card alone through (pausepick(), lib/relfix.sh), never by the now pick (NOWONLY: it has no lanes), nor while the pause after cards blocked in a row stands (blocknow(), below)
+  pickstate "${2:-}" "${1:-}"; [ "$s" = running ] || { [ "$s" != paused ] || [ -n "${NOWONLY:-}" ] || [ -n "$(blocknow "$c")" ] || pausepick "$c" "${2:-}" "${1:-}"; return; } # a pause lets the release's notes card alone through (pausepick(), lib/relfix.sh), never by the now pick (NOWONLY: it has no lanes), nor while the pause after cards blocked in a row stands (blocknow(), below)
   [ -n "$issues" ] || { echo wait; return 0; } # no list: the loop asked for none, the record not saying running a moment ago. It asks at its next turn.
   ! ghwait > /dev/null && ! nowjoined "$c" && [ -z "$(blocknow "$c")" ] || { echo wait; return 0; } # GitHub's limit for the account used up (lib/ghlimit.sh): no card before it resets, nor while an issue joined now after the loop's turn read the record (nowjoined(), lib/control.sh), nor while the pause after cards blocked in a row stands, read again here under the records' lock (lib/blockrun.sh: a card that wrote its block after the turn read the count, blockhold(), holds this pick too); the next turn asks again
   # The lanes (above). With a free lane that has kinds, what it starts hangs on the kinds queued: the release limit is
@@ -584,7 +594,7 @@ drypick() { # <open issues file> <state folder>
   w=$(($(wc -l < "$READ"))) || return 1
   bad=$(head -n "$w" "$READ" | reccheck) || return 1
   c=$(ctl) && c=$(adopted "$c" "$issues") && c=$(edited "$c" "$issues") && [ -n "$c" ] || return 1
-  [ "$(state "$c" "$(guardread "$c" | jq -r '.pct // empty')")" = running ] || return 0
+  c=$(pauselift "$c") && [ "$(state "$c" "$(guardread "$c" | jq -r '.pct // empty')")" = running ] || return 0 # as pickrun() lifts a pause for a red release's fix cards
   RELONLY=$(READ=<(head -n "$w" "$READ" | awk -F'\t' 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") -) rellimit "$issues") || return 1
   READ=<(head -n "$w" "$READ" | awk -F'\t' 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") -) upnext "$issues" '' '' "$c" | jq -r '.[0].number // empty'
 }
@@ -646,8 +656,9 @@ turnpicked() { local r; turnpick; r=$?; [ "$r" = 2 ] && [ -z "${due:-}" ] || ret
 declare -gA OVL_SEEN=()
 # shellcheck disable=SC2034 # waits is run()'s (lib/run.sh)
 overlap() { # <open issues json> <retried or ""> <the control record> [<free slots>, 1 when not given]: sets OVL to the open issues, with the lines it added, OVLREL, OVLN and OVLCARDS
-  local all n belt bc bk ans d f r ln c q qc qa='[]' tk='' nq=() k=${4:-1} todo='' w b m l=() o=$3
+  local all n belt bc bk ans d f r ln c q qc qa='[]' tk='' nq=() k=${4:-1} todo='' w b m l=() o=$3 MAINRED=${MAINRED:-}
   OVL=$1 OVLREL=- OVLN='' OVLCARDS=''
+  [ "$(pauselift "$3")" = "$3" ] || MAINRED='' # a pause a red release lifts starts no main-red fix card, as in pickrun() (pickstate(), lib/relfix.sh): no lane is kept for one
   [ -n "$1" ] && all=$(turncards 2>/dev/null) || return 0
   ovlended "$1" "$all"
   # The record with the hold after an edit applied (edited()), as the pick applies it from the same issues before it

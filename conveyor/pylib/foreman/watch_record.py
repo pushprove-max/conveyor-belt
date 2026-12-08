@@ -134,7 +134,8 @@ def ask(repo, main, *args, limit=None, err=None, merge=False, envs=None):
 
 
 def problems(text, *args, err=None, health=False, nowblocked=False):
-    """jq PROBLEMS of a snapshot's text, with args, each value's $idle idle.py's verdict of it: (exit, rows). health:
+    """jq PROBLEMS of a snapshot's text, with args, each value's $idle whether it has an idle row (idle.idlerow(): idle,
+    or paused with released cards that wait), $idlekey and $idletext that row's: (exit, rows). health:
     of a health text, as {health: .}; nowblocked: NOWBLOCKED first (the status)."""
     prog = ("{health: .} | " if health else "") + PROBLEMS
     prog = (common_wake.NOWBLOCKED if nowblocked else "") + prog
@@ -143,13 +144,15 @@ def problems(text, *args, err=None, health=False, nowblocked=False):
     out = []
     for t, v in [(text, (vs or [None])[0])] if one else [(json.dumps(v), v) for v in vs]:
         try:
-            i = bool(vs) and idle.idle_of({"health": v} if health else v)
+            row = idle.idlerow({"health": v} if health else v) if vs else None
         except JqError as x:
             if err is not None:
                 with open(err, "a", encoding="utf-8") as fh:
                     fh.write(f"jq: error (at <stdin>:0): {x}\n")
             return 5, out
-        rc, o = common_wake.jq(prog, t, "-r", *args, "--argjson", "idle", json.dumps(i), "--arg", "idletext", idle.IDLETEXT, err=err)
+        k, it = row or ("idle", idle.IDLETEXT)
+        rc, o = common_wake.jq(prog, t, "-r", *args, "--argjson", "idle", json.dumps(row is not None), "--arg", "idlekey", k,
+                               "--arg", "idletext", it, err=err)
         out += o.split("\n") if o else []
         if rc != 0:
             return rc, out
@@ -444,11 +447,12 @@ class Record:
         p = self.repo + "/"
         if keep:
             self.cur += [x[len(p):] + "\t\t\t" for x in seen_list() if x.startswith(p) and re.match(f"({keep})", x[len(p):])]
-        if not any(x.startswith("idle\t") for x in self.cur):
+        # Either form of the idle row (idle.idlerow(): idle, or paused with released cards that wait) needs this marker.
+        if not any(idle.iskey(f(x, 0)) for x in self.cur):
             rm(self.idle)
         elif not os.path.exists(self.idle):
             touch(self.idle)
-            self.cur = [x for x in self.cur if not x.startswith("idle\t")]
+            self.cur = [x for x in self.cur if not idle.iskey(f(x, 0))]
         hread = ghread(self.rec)
         self.thirdpoll("ghreach", self.ghreach, hread)
         self.thirdpoll("gh", self.ghout, hread)
@@ -460,10 +464,10 @@ class Record:
     def notread(self):
         """The rows of a record that did not read: its reported keys stay reported, health's rows are this poll's."""
         s = common_wake.lines_of(SEEN)
-        for k, path in (("idle", self.idle), ("ghreach", self.ghreach), ("gh", self.ghout)):
-            if f"{self.repo}/{k}" not in s:
-                rm(path)
         p = self.repo + "/"
+        for k, path in (("idle", self.idle), ("ghreach", self.ghreach), ("gh", self.ghout)):
+            if not any(x.startswith(p) and (idle.iskey(x[len(p):]) if k == "idle" else x[len(p):] == k) for x in s):
+                rm(path)
         health = self.used == "health"
         self.cur = [x[len(p):] + "\t\t\t" for x in seen_list() if x.startswith(p)
                     and (x != p + "unreachable" or (not self.tried and self.goes))

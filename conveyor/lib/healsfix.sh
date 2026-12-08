@@ -23,12 +23,13 @@
 # lock, each entry of the run still open gets fix: {run, result, why}: fixed (its file landed) and stale (the second
 # model answered STALE) leave the list as fixed (healsgone(), lib/heals.sh); open stays. When a landing failed, no entry
 # of the run leaves the list (each stays open, its why the landing's reason), and the record's landing keeps the
-# reason. A stop (healsfixstop()) ends the step that runs and lands what passed so far; the other entries stay open. A failed run lands, drops and marks nothing.
+# reason; the failed step's branch stays, and the reason names it (healsfixprune() keeps those of 3 runs at most).
+# A stop (healsfixstop()) ends the step that runs and lands what passed so far; the other entries stay open. A failed run lands, drops and marks nothing.
 # HEALSFIX: {id, repo, sha, started, ended, state: running | done | stopped | failed, pid and pidStarted while it runs,
 # reason (failed), models: {fixer, judge, second}, steps: [{name: fixer | checks | judge | second, done, of}], usd,
-# landing: [{step: judge | second, branch, landed, sha | reason}], counts: {judgeLanded, secondLanded, staleDropped,
+# landing: [{step: judge | second, branch, landed, sha | nothing | reason}], counts: {judgeLanded, secondLanded, staleDropped,
 # open}}. The run's file, a line an entry: {id, file, fixer, proof, judge, second (each {model, verdict or grade, why,
-# usd} or null), result, why, old, new (the changed lines of its file's change, before and after)}.
+# usd} or null), result, why, nothing (true on an entry whose step had nothing to land, else absent), old, new (the changed lines of its file's change, before and after)}.
 HEALSFIXMAX=600 HEALSFIXAT=4 HEALSFIXLIMIT=1500 HEALSFIXGROUP=10 HEALSFIXRE='comment|header says|doc says|docs say|describes'
 HEALSFIXEST=0.10
 # jq, with $e the entries a session was asked about and $w the verdict words it may give, on the lines of its answer:
@@ -136,6 +137,14 @@ healsfixlandok() { # <branch>
 }
 # The record (HFREC) changed by jq <args> and written.
 healsfixset() { local r; r=$(jq -c "$@" <<<"$HFREC") && taput "$HEALSFIX" "$r" && HFREC=$r; } # [jq options] <filter>
+# At a run's start, the kept branches of failed landings (healsfixland()) of all but the 2 newest runs, newest by the
+# commit's author date (the run's end: a rebase of the branch keeps it, and changes the committer date), removed: with
+# the run that starts, those of at most 3 runs stay. Only names of the run's form count.
+healsfixprune() {
+  git -C "$MAIN" for-each-ref --sort=-authordate --format='%(refname)' refs/heads/heals-fix/ \
+    | awk -F/ 'NF == 5 && length($4) == 12 && $4 ~ /^[0-9a-f]+$/ &&$5 ~ /^(judge|second)$/ { if (!($4 in s)) s[$4] = ++n; if (s[$4] > 2) print }' \
+    | while IFS= read -r b; do git -C "$MAIN" update-ref -d "$b" 2>/dev/null; done
+}
 # The run, in the background (healsfixstart()), in folder <w>: its steps, its landing, its marks and its records' end.
 healsfixrun() { # <w> <the record>
   local w=$1 rc=0 s me sha id
@@ -145,6 +154,7 @@ healsfixrun() { # <w> <the record>
   healsfixset --argjson p "$me" --arg s "$(p_started "$me")" '.pid = $p | .pidStarted = $s' || { rm -rf "$w"; return 1; }
   # shellcheck disable=SC2034 # read by healsrun() (lib/healscheck.sh): the account of each Claude session
   HCACCT=$(ctlacct "$(ctl 2>/dev/null)"); claudedyn
+  healsfixprune
   # judgeok made empty first: a stop before step 3 leaves no file passed, and the steps after read it.
   mkdir -p "$w/j" && : > "$w/judgeok" && jq -r .file "$w/entries" | awk '!s[$0]++' > "$w/files" && git -C "$MAIN" worktree add -q --detach "$w/clean" "$sha" > /dev/null 2>&1 \
     || { HFWHY="the worktrees of the run could not be made"; rc=1; }
@@ -356,7 +366,10 @@ healsfixcommit() { # <step> <files>
   t=$(GIT_INDEX_FILE=$idx git -C "$MAIN" write-tree) && c=$(git -C "$MAIN" commit-tree "$t" -p "$sha" -m "$m") && git -C "$MAIN" update-ref "refs/heads/heals-fix/$id/$1" "$c"
 }
 # The landing: the commit of each step with passed files, landed by `conveyor.sh land-branch <branch> heals-fix`
-# (landbranch(), lib/lane.sh), its branch removed after. The record's landing gets {step, branch, landed, sha | reason}.
+# (landbranch(), lib/lane.sh). A landing that passed has its branch removed after, as has one with nothing to land (main
+# holds the change already: it is landed, with nothing: true and no sha, as this run made no commit); one that failed
+# keeps it, for a person or the Foreman to land with `conveyor.sh land-branch <branch>` (healsfixprune() limits how many
+# stay), and its reason names it. The record's landing gets {step, branch, landed, sha | nothing | reason}.
 healsfixland() {
   local s files br out rc l
   for s in judge second; do
@@ -366,17 +379,19 @@ healsfixland() {
       out=$(cd "$MAIN" && CONVEYOR_MAIN=$MAIN bash "$HERE/conveyor.sh" land-branch "$br" heals-fix 2>&1 < /dev/null {HFLOCK}>&-); rc=$?
       printf '%s\n' "$out" > "$w/j/land.$s.out"
     else rc=1 out="conveyor: the commit of the passed files could not be made"; fi
-    git -C "$MAIN" update-ref -d "refs/heads/$br" 2>/dev/null
-    if [ $rc = 0 ] && l=$(sed -n 's/^conveyor: card [^ ]*, branch [^ ]*: landed \([0-9a-f]\{7,\}\).*/\1/p' <<<"$out") && [ -n "$l" ]; then
-      healsfixset --arg s "$s" --arg b "$br" --arg l "$l" '.landing += [{step: $s, branch: $b, landed: true, sha: $l}]'
+    if [ $rc = 0 ] && { l=$(sed -n 's/^conveyor: card [^ ]*, branch [^ ]*: landed \([0-9a-f]\{7,\}\).*/\1/p' <<<"$out") && [ -n "$l" ] \
+      || { grep -q '^conveyor: nothing to land: ' <<<"$out" && l=; }; }; then
+      git -C "$MAIN" update-ref -d "refs/heads/$br" 2>/dev/null
+      healsfixset --arg s "$s" --arg b "$br" --arg l "$l" '.landing += [{step: $s, branch: $b, landed: true} + (if $l == "" then {nothing: true} else {sha: $l} end)]'
     else
-      l=$(grep '^conveyor: ' <<<"$out" | tail -n 1); l=${l#conveyor: }
-      healsfixset --arg s "$s" --arg b "$br" --arg r "${l:-land-branch ended with exit $rc}" '.landing += [{step: $s, branch: $b, landed: false, reason: $r[0:600]}]'
+      l=$(grep '^conveyor: ' <<<"$out" | tail -n 1); l=${l#conveyor: }; l=${l:-land-branch ended with exit $rc}; l=${l:0:500}
+      ! git -C "$MAIN" show-ref -q --verify "refs/heads/$br" || l+="; its branch $br is kept"
+      healsfixset --arg s "$s" --arg b "$br" --arg r "$l" '.landing += [{step: $s, branch: $b, landed: false, reason: $r[0:600]}]'
     fi || return 1
   done
 }
 # The run's file: a line an entry (the header's form, with step: judge | second | null, the step whose commit holds
-# its change), in <w>/result. The map of each file's two diffs goes to jq by file (<w>/diffs), not by argument: one
+# its change, and nothing: true on one whose step had nothing to land, fixed or kept open), in <w>/result. The map of each file's two diffs goes to jq by file (<w>/diffs), not by argument: one
 # argument over 128 KB would stop jq from starting.
 healsfixresult() {
   local f k
@@ -392,7 +407,7 @@ healsfixresult() {
     | def one($a): first($a[] | select(.id == $n.id)) // null; def usd($st): first(($s[] | select(.step == $st and (.ids | index($n.id))) | .usd), null);
       one($v1) as $a | one($g) as $j | one($v2) as $b | one($r2) as $r | (first($c[] | select(.file == $f)) // null) as $k
     | (if ($f | IN($ok[])) then "judge" elif $r.pass == true then "second" else null end) as $st | ($L[$st // ""] // null) as $l
-    | (if $st != null and $l.landed == true then {result: "fixed", why: ((if $st == "judge" then "the judge graded the change correct" else "the second model fixed it, and its change passed the checks" end) + "; landed in \($l.sha)")}
+    | (if $st != null and $l.landed == true then {result: "fixed", why: ((if $st == "judge" then "the judge graded the change correct" else "the second model fixed it, and its change passed the checks" end) + (if $l.nothing == true then "; main held this change already, so this run landed no commit" else "; landed in \($l.sha)" end))}
        elif $st != null then {result: "open", why: "the landing failed: \($l.reason // "it did not run")"}
        elif $b.v == "STALE" then {result: "stale", why: $b.why} elif $b.v == "NOTCOMMENT" then {result: "open", why: $b.why}
        elif $b.v == "FIXED" then {result: "open", why: ($r.why // "its change failed the checks")}
@@ -406,10 +421,10 @@ healsfixresult() {
        proof: (if $k == null then null else {pass: $k.pass, why: $k.why} end),
        judge: (if $j == null and usd("judge") == null then null else {model: $x.models.judge, grade: (($j.v | strings | ascii_downcase) // null), why: $j.why, usd: usd("judge")} end),
        second: (if $r == null then null else {model: $x.models.second, verdict: $b.v, why: $b.why, proof: (if $r.checked then {pass: $r.pass, why: $r.why} else null end), usd: usd("second")} end),
-       step: $st} + $res + {old: lines($t; "-"), new: lines($t; "+")}' > "$w/result" \
+       step: $st} + $res + (if $st != null and $l.landed == true and $l.nothing == true then {nothing: true} else {} end) + {old: lines($t; "-"), new: lines($t; "+")}' > "$w/result" \
     && [ "$(wc -l < "$w/result")" = "$(wc -l < "$w/entries")" ] # a line for each entry, or the marks would leave one out
 }
-# The run's file written, then under the list's lock each entry still open gets fix {run, result, why}, and those
+# The run's file written, then under the list's lock each entry still open gets fix {run, result, why, nothing?}, and those
 # fixed or stale leave the list as fixed (healsgone()); the record's counts are of the run's file.
 healsfixmark() {
   local c
@@ -417,13 +432,15 @@ healsfixmark() {
   ( exec 9>>"$SELFHEALS.lock" && flock -w 30 9 || exit 1
     [ -e "$SELFHEALS" ] || exit 0
     jq -c --slurpfile r "$w/result" --arg run "$id" '(reduce $r[] as $e ({}; .[$e.id] = $e)) as $m
-      | if type == "object" and .batched == null and (.id | type) == "string" and $m[.id] != null then .fix = {run: $run, result: $m[.id].result, why: $m[.id].why} else . end' \
+      | if type == "object" and .batched == null and (.id | type) == "string" and $m[.id] != null
+        then .fix = {run: $run, result: $m[.id].result, why: $m[.id].why} + (if $m[.id].nothing == true then {nothing: true} else {} end) else . end' \
       "$SELFHEALS" > "$SELFHEALS.new" && mv -f "$SELFHEALS.new" "$SELFHEALS" || { rm -f "$SELFHEALS.new"; exit 1; }
     c=$(jq -cs --arg run "$id" '[.[] | objects | select(.batched == null and .fix.run == $run and (.fix.result | IN("fixed", "stale"))) | .id]' "$SELFHEALS") || exit 1
     [ "$c" = '[]' ] || healsgone "$c" fixed ) || { HFWHY="the self-heals list could not be written"; return 1; }
   # Landed: the entries of a commit that landed, kept open too when the other commit's landing failed (no entry
-  # dropped); open counts each entry whose result is open, landed or not.
-  c=$(jq -cs --argjson x "$HFREC" '[$x.landing[] | select(.landed == true) | .step] as $l | map(. + {landed: (.step != null and (.step | IN($l[])))})
+  # dropped), but not one with nothing: true (main held its change: this run landed no commit); open counts each entry
+  # whose result is open, landed or not.
+  c=$(jq -cs --argjson x "$HFREC" '[$x.landing[] | select(.landed == true) | .step] as $l | map(. + {landed: (.step != null and .nothing != true and (.step | IN($l[])))})
     | {judgeLanded: map(select(.landed and .step == "judge")) | length, secondLanded: map(select(.landed and .step == "second")) | length,
     staleDropped: map(select(.result == "stale")) | length, open: map(select(.result == "open")) | length}' "$w/result") && healsfixset --argjson c "$c" '.counts = $c'
 }
