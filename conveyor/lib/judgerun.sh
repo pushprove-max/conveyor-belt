@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # shellcheck shell=bash
-# shellcheck disable=SC2154 # d, model, effort and js are judgecall()'s locals (lib/review.sh), read in its subshell
+# shellcheck disable=SC2154 # d, model, effort and js are judgecall1()'s locals (lib/review.sh), read in its subshell
 # A judge call's run under the step watch (judgecall() and judgetry(), lib/review.sh): its input (the staged change,
 # Codex's model id) and its CLI in one background subshell that watch() (lib/session.sh) watches, so a git command or
 # CLI that hangs is ended after STUCK seconds, as a review's CLI is; and the review's section on the card's tests
@@ -20,7 +20,7 @@ judgerun() { # <worktree> <model> <effort> <function> <worktree> <instructions> 
   local jw=$1 jm=$2 je=$3; shift 3
   judgeact "$jw" "$JUDGEGIT"
   ( j=''; trap '[ -z "$j" ] || endall "$j"; exit 143' TERM; "$@" & j=$!; wait "$j" ) 8>&- &
-  watch $! "$jw.judge.events" "$jw.live" "${CALLSTEP:-review}" "$jm" "" "$je" "${agent:-}" # agent: judgecall()'s, the judge seat's CLI
+  watch $! "$jw.judge.events" "$jw.live" "${CALLSTEP:-review}" "$jm" "" "$je" "${agent:-}" # agent: judgecall1()'s, the judge seat's CLI
 }
 # An input a judge's subshell could not write (<worktree>.rv/failed, why): prints judgecall()'s failed line and removes
 # <worktree>.rv. Fails when there is none.
@@ -43,7 +43,7 @@ judgeinlined() { [[ $1 != "$JUDGEDIFFHEAD"$'\n'* ]] || echo 1; } # <the findings
 judgediffsay() { # <worktree> <lead>
   [ -n "${JUDGEINLINE:-}" ] || printf '\n\n%s' "$2: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
 }
-# The input and CLI of a Claude, OpenCode or Codex judge, each run by judgerun() in its subshell, with judgecall()'s
+# The input and CLI of a Claude, OpenCode or Codex judge, each run by judgerun() in its subshell, with judgecall1()'s
 # locals (model, effort, js; d, the Claude account acctenv() gave). A Codex one writes the model id codexmodel() resolves
 # to <worktree>.rv/model, its answer form (codexcaps() schema) to <worktree>.rv/judge.schema.json and, with no Codex
 # sandbox (codexsb()), the tree of the staged change to <worktree>.rv/tree, which judgetry() reads after it.
@@ -73,9 +73,10 @@ judgecodex() { # <worktree> <instructions> <the brief and the findings>
   codexcaps; [[ " $CODEX_CAPS " != *" schema "* ]] || [[ ${CALLSTEP:-review} != @(review|replay) ]] || { jq -c "$CXSTRICT" "$CODE/schema/judge.schema.json" > "$1.rv/judge.schema.json" && js=(--output-schema "$1.rv/judge.schema.json"); } \
     || { rm -f "$1.rv/judge.schema.json"; echo "the answer form of the judge (schema/judge.schema.json) could not be written for Codex" > "$1.rv/failed"; return 1; }
   [ "${CODEX_SB[0]}" = -s ] || { t=$(git -C "$1" write-tree) && printf '%s\n' "$t" > "$1.rv/tree"; } || { echo "the staged change could not be read before the judge" > "$1.rv/failed"; return 1; }
+  # The answer file (-o) by its real path, as a review's is (codexreview(), lib/review.sh): Codex refuses a symlink in it.
   cd "$1" && codexargs && serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" codex && reviewbin && reviewpath && slot_keepwords && judgeact "$1" "${CALLACT:-the judge reads the findings}" \
     && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$m" \
-      -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" "${js[@]}" -o "$1.judge" - <<<"$2$SERENA_SAY"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err"
+      -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" "${js[@]}" -o "$(p_realpath "$1.judge")" - <<<"$2$SERENA_SAY"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err"
 }
 # The section the review right after the card's test run before its first review (pretest(), lib/cardland.sh: pretold)
 # reads after the trailers and D<n> lines, never part of what a reused review compares (cardreview()'s cseen, lib/card.sh):

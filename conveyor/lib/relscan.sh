@@ -8,7 +8,8 @@
 # commitaudit.py; pattern: one of the patterns file; cascade: a file whose review findings came in a burst), id (the
 # pattern's id; null for a cascade), severity (a cascade's P0 or P1 when it has findings of that severity, else null),
 # file, line (null for a cascade), summary, and filed: the card that holds it, only while that card has not ended:
-# relscanfiled()}), dismissed (how many warnings the store of dismissals left out),
+# relscanfiled()}), more (the rest of them, past the first RELSCANMAX, so that a dismiss finds and counts each one its
+# dismissal covers), dismissed (how many warnings the store of dismissals left out),
 # dismissedItems (every one of those, in the shape of items with why, the reason of its dismissal, so that keep finds
 # any of them and the Board's Diff Scan shows why), dismissError (null, or why that store could not be read, so that none was left out), error (null, or why the scan
 # gave no warnings, on one line)}. A warning stops nothing, and a scan that fails, or runs over RELSCANSECS seconds,
@@ -27,7 +28,7 @@
 # dismissal's, with the text read where the diff has the line (relscanwline()), and nth: which of the warnings of that
 # pattern id, file and text, in line order, it is (relscankeys()), so that a filed warning claims no other line of the
 # same text. Release-prep and release never wait on its cards.
-. "${BASH_SOURCE[0]%/*}/testdebug.sh" || return 1 # tadebugline(): a line of a file at a commit
+. "${BASH_SOURCE[0]%/*}/testdebug.sh" && . "${BASH_SOURCE[0]%/*}/relrun.sh" || return 1 # tadebugline(): a line of a file at a commit; relrunjq(): the release run's record written under its lock
 # shellcheck disable=SC2034 # RELSCANKEEP is read by commands/release-scan.sh
 RELSCANSECS=15 RELSCANMAX=20 RELSCANSTORE=release/scan-dismissed.json RELSCANKEEP=500 RELSCANFILED=release/scan-filed.json
 relscan() { # <commit> <newest vX.Y.Z tag, or empty>
@@ -57,7 +58,7 @@ relscan() { # <commit> <newest vX.Y.Z tag, or empty>
     w=$(printf '%s\n%s\n%s\n' "$gone" "$fl" "$w" | jq -cs --arg s "$sha" --arg b "$base" --argjson max "$RELSCANMAX" '.[0] as $g | .[1] as $fl | .[2] | to_entries
       | map(.value += ($fl[.key | tostring] | if . == null then {} else {filed: .} end))
       | [.[] | select(.key | IN($g.gone[]) | not) | .value] as $kept | [.[] | select(.key | IN($g.gone[])) | .value + {why: ($g.why[.key | tostring] // null)}] as $out
-      | {sha: $s, baseTag: $b, count: ($kept | length), items: $kept[:$max], dismissed: ($out | length), dismissedItems: $out, dismissError: $g.error, error: null}')
+      | {sha: $s, baseTag: $b, count: ($kept | length), items: $kept[:$max], more: $kept[$max:], dismissed: ($out | length), dismissedItems: $out, dismissError: $g.error, error: null}')
   fi
   printf '%s\n' "$w"
 }

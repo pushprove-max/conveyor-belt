@@ -35,3 +35,18 @@ t_patternstorecount() {
     {id: "o1", landedSha: $l, before: null, after: null, outcome: null, estimate: {baselinePerWeek: 3, afterPerWeek: 1}}]' "$T/$CASE/run.out" > /dev/null \
     || fail "pssnap's tracked is not each count, and o1's old rates as an estimate: $(cat "$T/$CASE/run.out")"
 }
+
+# Self-heals entry he96665f67fe8. Bug it catches: a stop (tastop()'s TERM) that came while the scan's text was read and
+# counted (psparse(), after its session ended done) set tarun()'s stopped only once that read ended, so psend() still
+# kept the scan's patterns and tarun() saved the scan done. The session is a stand-in (ocrun()) that reads its prompt
+# and ends; psparse() sends the TERM to tarun()'s shell as it starts, at the weak point. The scan must end stopped,
+# with the store not written.
+t_patternstorestop() {
+  setup '[]'
+  local ta=$ST/testactions r='{"id": "0000000000c3", "action": "pattern-scan", "cli": "opencode", "model": "m", "effort": "low", "mode": "diff", "state": "running"}'
+  mkdir -p "$ta" "$T/$CASE/wt" || fail "the test actions' folder could not be made"
+  fx_in 'ocrun() { cat > /dev/null; }; eval "ps_$(declare -f psparse)"; psparse() { kill -TERM "$me"; ps_psparse "$@"; }
+    tarun '"$(printf '%q' "$r")"' "'"$T/$CASE/wt"'" prompt; jq -r .state "$TESTACTS/0000000000c3.json"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = stopped ] && [ ! -e "$ta/patterns.json" ] \
+    || fail "the scan stopped while its text was read did not end stopped with no patterns kept (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$ta/patterns.json" 2>&1)"
+}

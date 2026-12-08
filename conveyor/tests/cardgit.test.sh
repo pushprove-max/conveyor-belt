@@ -37,6 +37,21 @@ t_cardgitrebuildkept() {
     || fail "block() after a rebuild that left no change did not keep the reviewed patch in kept/c7 (exit $RC): $(cat "$T/$CASE/run.out") $(st 'select(.card == "c7")') $(ls "$ST/kept/c7" 2>&1)"
 }
 
+# Self-heals entry h95468f41db70. Bug it catches: after a rebuild that left no change, the sync of the copied patch
+# failed, block() removed the copy, but keeplanding() had set kept and patch already: the issue comment told the owner
+# `retry` builds from kept/c7/c7.patch, which is not there. The sync of the base fails here.
+t_cardgitrebuildsyncfail() {
+  ckpt after_build
+  git -C "$FXWT" diff --cached --binary > "$FXWT.patch" && git -C "$FXWT" rev-parse HEAD > "$FXWT.base" \
+    && git -C "$FXWT" reset -q --hard HEAD || fail "c7's landing patch could not be written, or its worktree emptied"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'eval "real_$(declare -f stdb)"; stdb() { [ "$1 ${2##*/}" != "sync c7.base" ] || return 3; real_stdb "$@"; }
+    block c7 7 "$FXWT" "rebase: the rebuild left no change"'
+  [ "$RC" = 0 ] && [ ! -e "$ST/kept/c7/c7.patch" ] && [ -s "$FXWT.patch" ] && grep -q 'could not be kept as a patch' <<<"$(st 'select(.card == "c7" and .step == "blocked") | .reason')" \
+    && ! grep -q 'kept/c7/c7\.patch\|from the kept work' "$STUB/comments" 2>/dev/null \
+    || fail "block() whose patch sync failed after a rebuild still named the removed kept patch (exit $RC): $(cat "$STUB/comments" 2>&1) $(st 'select(.card == "c7")') $(ls "$ST/kept/c7" 2>&1)"
+}
+
 # Self-heals entry h0b17e0dc8349. Bug it catches: the review's `git add -A` (emptychange(), lib/card.sh) and the
 # write-tree that asks whether a fix changed a Fix the waiting card (rechecked(), lib/speedproof.sh) ran with no time
 # limit, so one that hung held the card with no reason. c7's review (cardreview(), its steps around it stubbed as card()

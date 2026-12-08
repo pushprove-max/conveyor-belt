@@ -6,7 +6,7 @@
 # These steps declare no variable of their own: each one they read or set is card()'s, or a global, which card() and
 # its steps in lib/card.sh set and read too.
 # shellcheck disable=SC2154,SC2034
-. "$HERE/lib/contract.sh" && . "$HERE/lib/cardtrail.sh" || exit 1
+. "$HERE/lib/contract.sh" && . "$HERE/lib/cardtrail.sh" && . "$HERE/lib/hidden.sh" || exit 1
 # The gates after a review that lets the card land: the owner's yes, the trailers, the rollout actions and the commit
 # message, then its ready file. go: '' (on to land) or next (a trailer session changed the change: review it again).
 cardready() {
@@ -135,6 +135,15 @@ cardlanding() {
       go=end; cardfailed; sx=$?
       case $go in '') go=end ;; again) go=end; continue ;; end) return $sx ;; *) return ;; esac
     fi
+    # Its tests passed, by its own run, the repair lane or redelse() (cardfailed()): this is the one way on to land, so
+    # the hidden test files of its issue run here (hiddentest(), lib/hidden.sh), in a worktree of their own, unless no
+    # test ran (tskip). One that could not run blocks; a failed one is a failed run of the step (hiddenfailed()). A split
+    # part runs them only when it was the last part as its step started (hiddenbegin(), in cardtest()).
+    if [ -z "$tskip" ]; then
+      hiddentest "$c" "$n" "$wt" "$issue"; rc=$?
+      [ $rc != 2 ] || { block "$c" "$n" "$wt" "test: $HIDDENWHY; nothing landed."; return; }
+      if [ $rc != 0 ]; then locked turnfree "$c"; go=end; hiddenfailed; sx=$?; [ "$go" = end ] && return $sx; return; fi
+    fi
     # Not run again when they passed on what its worktree still holds (that run has its own line): this line says it
     # reused that pass, and names each file that pass kept and the commit of the run that passed it (testcache.sh reusedrec()).
     # A card the repair lane passed (mainred.sh repairlane()): its line says so, with the clean run of its changed tests;
@@ -142,9 +151,9 @@ cardlanding() {
     # With the rule Skip the Test step on (cardtest()) no test ran: the line's result is skipped, and its reason says so.
     # The rule is as cardtest() read it before the run (tskip), not as it is now: one changed during a run that passed is no skip. The owner's skip-tests land (TESTSKIPOWNER) adds skipped: "owner" and the seconds its run took (skiprec(), lib/skiptests.sh).
     if [ -n "$tskip" ]; then record "$c" "$n" test skipped "$(skiprec "$tskip" "${sec:-0}")"
-    elif [ -n "$repaired" ]; then record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --arg r "$repaired" '$x[0] + {reason: $r}' | mutmark)"
-    elif [ -n "$ran" ]; then record "$c" "$n" test pass "$(passrec "$wt" "$sec" "$own" | mutmark)"
-    else record "$c" "$n" test pass "$(reusedrec "$wt" "$sec" | mutmark)"; fi # mutmark: the mutation check's field (mutgate(), lib/mutate.sh)
+    elif [ -n "$repaired" ]; then record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --arg r "$repaired" '$x[0] + {reason: $r}' | mutmark | hiddenmark)"
+    elif [ -n "$ran" ]; then record "$c" "$n" test pass "$(passrec "$wt" "$sec" "$own" | mutmark | hiddenmark)"
+    else record "$c" "$n" test pass "$(reusedrec "$wt" "$sec" | mutmark | hiddenmark)"; fi # mutmark: the mutation check's field (mutgate(), lib/mutate.sh)
     # The test rules read the line just recorded (lib/testrules.sh): with their switch off, they file nothing.
     [ -z "$ran" ] || testrulespass > /dev/null
     # A Make it run card (#189) holds only when its test step ran its file and the file passed. Not asked of a step
@@ -213,6 +222,7 @@ cardtest() {
   # The changed tests, before the follow-ups are filed: a card that fails them twice files nothing. The order of the
   # cards that wait on its files is fixed now (orderfix(), lib/claim.sh): each lands after the card its claim names.
   began "$c" "$n" test
+  hiddenbegin "$c" "$n" "$issue" # whether a split part is the last part as its step starts (lib/hidden.sh)
   locked orderfix "$c" || echo "conveyor: card $c: the engine could not fix the order of the cards that wait on its files: they wait by the claim rules alone"
   # The project's checks first (donewhen.sh treecheck(): kept for the tree the last session's check ran on, so not run again
   # there). When they fail, the step ends before any test file runs, its line holding one failure that names

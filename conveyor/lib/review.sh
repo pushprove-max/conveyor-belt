@@ -168,11 +168,11 @@ retrysec() { # <worktree> <sec> <exit> <line>
   [ -s "$1.spent" ] && x=$(plussec "$2" "$(<"$1.spent")") && printf '%s\n' "$x" > "$1.spent"; printf '%s\n' "$4"
 }
 codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex review, ending as review() says
-  local model=$4 effort=$5 rc roll s sec f run='' no='' kn='' t=''
-  rm -f "$1.review.new"; sec=$SECONDS; codexsb read-only
+  local model=$4 effort=$5 rc roll s sec f run='' no='' kn='' t='' o
+  o=$(p_realpath "$1.review.new"); rm -f "$1.review.new"; sec=$SECONDS; codexsb read-only # o: the answer file (-o) by its real path, as Codex refuses one with a symlink in it ("Not a directory"): a main checkout named through a symlink (`lane fast land`) puts one in the cards folder's path
   [ "${CODEX_SB[0]}" = -s ] || t=$(git -C "$1" write-tree) || { echo "the staged change could not be read before the review"; return 1; }
   (cd "$1" && codexargs && serenaargs "$1" review codex && reviewbin && reviewpath && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$model" \
-    -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" -o "$1.review.new" - <<<"$3$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) & # Serena by the rule Serena (lib/serena.sh)
+    -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" -o "$o" - <<<"$3$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) & # Serena by the rule Serena (lib/serena.sh)
   watch $! "$1.events" "$1.live" review "$model" "" "$effort" codex; rc=$?; sec=$((SECONDS - sec))
   # With no Codex sandbox (codexsb()), a write the review made is undone: the worktree is put back to the change it was given.
   [ "${CODEX_SB[0]}" = -s ] || cxputback "$1" "$t" || { echo "the worktree could not be put back after the review"; return 1; }
@@ -500,13 +500,13 @@ judgemarks() { # <worktree> <the always-accepted kinds, a JSON array>
 # <worktree>.judge. Prints its fields as one JSON object, {model, effort, sec} and, when they can be read, tokens,
 # usage and stats (turns, tool calls by name, models, as the review's line has them), and unread (why) when the usage
 # read is missing or only part of what it used (an OpenCode judge's holding its cost, usage.cost, when it reports one); one that fails prints them with failed (why) and fails.
-# The check of a Fix hollow cases card (hollowproof(), lib/speedproof.sh) runs it on another seat: CALLSEAT, a seat as
-# seat() prints it, with CALLSTEP and CALLACT the step and action its live record shows.
-# A Claude, OpenCode or Codex judge runs under watch() from its input on (judgerun()): one that makes no progress for
-# STUCK seconds (a git command or its CLI that hangs) is ended and runs once more after REVIEW_PAUSE; a second such
+# The check of a Fix hollow cases card (hollowproof(), lib/speedproof.sh) runs it on another seat: CALLSEAT, a seat as seat() prints it, with CALLSTEP and CALLACT the step and action its live record shows.
+# A Claude, OpenCode or Codex judge runs under watch() from its input on (judgerun()): one that makes no progress for STUCK seconds (a git command or its CLI that hangs) is ended and runs once more after REVIEW_PAUSE; a second such
 # end fails it with stalled (the time <worktree>.stalled held), and card() blocks the card on it. An agy one (agyjudge()) does not run under watch().
 # The review's judge and its replay on a claude that takes --json-schema (claudedyn(), lib/control.sh) get schema/judge.schema.json, read by jq/judgelines.jq; on a codex that takes --output-schema (codexcaps() schema), that schema made strict (CXSTRICT) as a file in <worktree>.rv for the call alone, its JSON answer read by jq/judgelines.jq too and an answer that is not such JSON kept as it is; on agy, the schema by --json-schema (agyjudge(), lib/agy.sh).
-judgecall() { # <worktree> <instructions> <the brief and the findings>
+# While it runs, <worktree>.live.judge marks the live record as the judge's: a stop then (stopped(), lib/session.sh) puts the review's own model and CLI on its line.
+judgecall() { local jrc; : > "$1.live.judge" 2>/dev/null; judgecall1 "$@"; jrc=$?; rm -f "$1.live.judge"; return $jrc; } # <worktree> <instructions> <the brief and the findings>
+judgecall1() { # <worktree> <instructions> <the brief and the findings>: judgecall()'s call
   # shellcheck disable=SC2034 # PROXY_ROLE is read by proxyroute() in lib/control.sh
   local s=${CALLSEAT:-} model effort agent d p rc sec s0 f='' roll run='' t='' js=() n=0 mid='' PROXY_ROLE=reviewer # the review's route (proxyroute())
   [ -n "$s" ] || s=$(judgeseat) || { jq -cn '{failed: "the control record names no judge, and the pack allows the review no model of another family than the reviewer runs on"}'; return 1; }
@@ -528,7 +528,7 @@ judgecall() { # <worktree> <instructions> <the brief and the findings>
     || { f=$(PROXY_NOW=1 judgecall "$@"); rc=$?; plussec "$sec" "$f"; return $rc; }
   jq -c --arg r "the judge call failed ($(exitsaid "$rc" "$REVIEW_TIMEOUT")), or gave no answer" '. + {failed: $r}' <<<"$f"; return 1
 }
-# One try of judgecall(), in its shell: it sets judgecall()'s rc, sec (from s0, so a second try's holds the first's
+# One try of judgecall(), in its shell: it sets judgecall1()'s rc, sec (from s0, so a second try's holds the first's
 # too), f, mid and t; one that cannot start prints judgecall()'s failed line and fails.
 judgetry() { # <worktree> <instructions> <the brief and the findings>
   local jl; rm -f "$1.judge" "$1.judge.events"

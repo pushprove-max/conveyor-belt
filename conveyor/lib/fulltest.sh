@@ -773,15 +773,14 @@ relfixes() { # [record]
   else mlocked relfixgo "$f" "$r" "$s" "$v" "$fx" "$own" "$busy" "$rec"; fi
 }
 relfixgo() { # <record file> <record> <since> <version> <fixes> <fixesOwn> <busy> <record mode>
-  local f=$1 r=$2 s=$3 v=$4 fx=$5 own=$6 busy=$7 rec=$8 lk go=''
+  local f=$1 r=$2 s=$3 v=$4 fx=$5 own=$6 busy=$7 rec=$8 lk go=''; { declare -F relrunjq > /dev/null || . "${BASH_SOURCE[0]%/*}/relrun.sh"; } || return 1 # relrunjq(): the record <f> written under its own lock
   if [ -z "$rec" ] && ! nohost && restarting > /dev/null; then
     echo "conveyor: a restart of the machine's Conveyor waits: release $v's failed suite is looked at again after it" >&2; return 0
   fi
   { exec {lk}>>"$CARDS/release/lock"; } 2>/dev/null || return 1
   if [ -n "$rec" ]; then flock -w 10 "$lk" || { exec {lk}>&-; return 1; }; else flock -n "$lk" || { exec {lk}>&-; return 0; }; fi
-  go=$(jq -c --arg s "$s" --arg st "$(jq -r .state <<<"$r")" --argjson x "$fx" --argjson o "$own" --argjson b "$busy" --arg t "$(clock)" --arg rec "$rec" 'select(.since == $s and .state == $st and .restarted == null)
-    | .fixes = $x | .fixesOwn = $o | .fixesRead = (now | floor) | if $rec == "" and .waitStopped == null and $x != [] and all($x[]; .state == "landed") and ($b | not) then .restarted = $t else . end' "$f" 2>/dev/null) \
-    && [ -n "$go" ] && printf '%s\n' "$go" > "$f.new" && mv -f "$f.new" "$f" || go=''
+  go=$(relrunjq --print --arg s "$s" --arg st "$(jq -r .state <<<"$r")" --argjson x "$fx" --argjson o "$own" --argjson b "$busy" --arg t "$(clock)" --arg rec "$rec" 'select(.since == $s and .state == $st and .restarted == null)
+    | .fixes = $x | .fixesOwn = $o | .fixesRead = (now | floor) | if $rec == "" and .waitStopped == null and $x != [] and all($x[]; .state == "landed") and ($b | not) then .restarted = $t else . end') || go=''
   exec {lk}>&-
   [ -z "$rec" ] || return 0
   [ -n "$(jq -r '.restarted // empty' <<<"${go:-null}")" ] || return 0
@@ -792,8 +791,7 @@ relfixgo() { # <record file> <record> <since> <version> <fixes> <fixesOwn> <busy
   # is taken off the record it left as it was, so the next pass starts the run again and a stop can end its wait;
   # marked, the run would never start.
   { exec {lk}>>"$CARDS/release/lock"; } 2>/dev/null && flock -w 10 "$lk" \
-    && go=$(jq -c --arg s "$s" --arg t "$(jq -r .restarted <<<"$go")" 'if .since == $s and .restarted == $t then .restarted = null else . end' "$f" 2>/dev/null) \
-    && printf '%s\n' "$go" > "$f.new" && mv -f "$f.new" "$f"
+    && relrunjq --arg s "$s" --arg t "$(jq -r .restarted <<<"$go")" 'if .since == $s and .restarted == $t then .restarted = null else . end'
   [ -z "$lk" ] || exec {lk}>&-
   return 1
 }

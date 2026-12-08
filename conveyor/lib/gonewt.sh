@@ -39,7 +39,9 @@ revivefiling() { # <the loop's own cards, one a line>
   while IFS=$'\t' read -r c n p t; do
     [ -n "$c" ] && ! grep -qxF "$c" <<<"$1" && ! p_alive "$p" "$t" || continue
     ( set -o pipefail; stdb ask card "$c" 2>/dev/null | jq -se 'any(.[]; .step | IN("filed", "closed", "blocked")) | not' ) >/dev/null || continue
-    unfile "$n" "$CARDS/$c.review" # the follow-ups it filed before it stopped (<card>.fucards), withdrawn as a failed filing's are
+    # The follow-ups it filed before it stopped (<card>.fucards), withdrawn as a failed filing's are. One not withdrawn
+    # (GitHub down) leaves the card as it is, its filing open, so its dependents still wait; the next turn tries again.
+    unfile "$n" "$CARDS/$c.review" || { echo "conveyor: card $c landed, and its process was gone before it filed its follow-ups; a follow-up it filed could not be withdrawn, so its filing stays open until it is" >&2; continue; }
     ( BLOCKFILING=1 block "$c" "$n" "$CARDS/$c" "$FILINGGONE" ) || continue
     echo "conveyor: card $c landed, and its process was gone before it filed its follow-ups; it is blocked, its review kept"
     stdbkeeps

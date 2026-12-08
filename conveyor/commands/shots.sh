@@ -6,6 +6,12 @@
 # worktree it is run in (not in it), and prints their paths. The page argument takes an address part and --data as
 # mockup-diff.mjs does (its address(), snapshot() and boardPage(), reused); with no dock part, dock=closed is added (shotsdock). The folder and the run count go when the card ends
 # (mutclear(), lib/push.sh).
+# The mockup can be a generated page, so it is untrusted: the browser never opens it from disk. Its bytes, read once,
+# are served alone over an ephemeral 127.0.0.1 port with a `script-src 'none'; sandbox` CSP, the tab's scripts are
+# off (DevTools) and each request to another origin fails; a browser that refuses either takes no picture (exit 1).
+# The page argument runs its scripts only when it is a file of the checkout shots runs in or a copy of a file the
+# primary checkout's HEAD or the Board folder of the plugin the Board service runs holds, as the installed Board's page is (shotstrusted(), never by its text); any other page, such as a generated mockup given as the
+# page, is shot as the mockup is.
 # The owner's order of 2026-11-14 keeps every browser out of the tests: the Board's layout tests ran a Chromium a case,
 # side by side across cards with no limit, and blocked cards for hours. The owner allowed this one browser step of a
 # card on 2026-12-05. So it is limited, and this is the one file .conveyor/no-browser-tests.sh lets name a browser:
@@ -21,7 +27,7 @@
 #   next ends 5. The start of each fix round (began(), lib/card.sh) removes the count.
 # - The browser is the newest Chromium that Playwright installed on the host (shotsbin); with none the run ends 6, and
 #   `conveyor.sh doctor` names it as a note (shotsnote).
-# Any other failure (a file that cannot be read, or the Board's page with no --data: 2; a browser that took fewer than four pictures: 1) takes no picture
+# Any other failure (a file that cannot be read, a snapshot with no panels object, or the Board's page with no --data: 2; a browser that took fewer than four pictures: 1) takes no picture
 # either. A card never blocks on a failed run. Sourced by conveyor.sh, and by doctor() (lib/setup.sh) for shotsnote
 # alone: only `conveyor.sh shots` takes pictures.
 SHOTS_WAIT=300 SHOTS_LIMIT=120 SHOTS_MAX=3 SHOTS_HIGH=6000 SHOTS_WIDTHS='1280 390'
@@ -45,8 +51,8 @@ shotsnote() {
 
 # The browser step: <program> started with no window, its DevTools protocol driven by node, one tab a picture. Writes
 # mockup-<width>.png and page-<width>.png to <out>; <profile> is its own profile folder. Exit 0 once all are written.
-shotsbrowse() { # <program> <out> <profile> <mockup> <page[?address]> <snapshot or ''>
-  node --input-type=module -e "$SHOTS_JS" "$1" "$2" "$3" "$4" "$5" "$6" "$HERE/../.claude/scripts/mockup-diff.mjs" "$SHOTS_WIDTHS" "$SHOTS_HIGH" < /dev/null
+shotsbrowse() { # <program> <out> <profile> <mockup> <page[?address]> <snapshot or ''> <1: the page may run scripts, or ''>
+  node --input-type=module -e "$SHOTS_JS" "$1" "$2" "$3" "$4" "$5" "$6" "$HERE/../.claude/scripts/mockup-diff.mjs" "$SHOTS_WIDTHS" "$SHOTS_HIGH" "$7" < /dev/null
 }
 read -r -d '' SHOTS_JS <<'EOF' || : # read ends 1 at the text's end, which has no NUL
 import { spawn } from 'node:child_process';
@@ -55,7 +61,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const [bin, out, profile, mockup, page, data, diffjs, widths, high] = process.argv.slice(1);
+const [bin, out, profile, mockup, page, data, diffjs, widths, high, trusted] = process.argv.slice(1);
 const W = widths.split(' ').map(Number);
 const H = Number(high);
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
@@ -69,18 +75,21 @@ function listening(child) {
     child.on('exit', (c) => rej(new Error(`the browser ended (exit ${c}) before it listened: ${buf.slice(-300)}`)));
   });
 }
-// One DevTools connection: send(method, params, session) and once(event, session).
+// One DevTools connection: send(method, params, session), once(event, session), and on(event, session, fn) for each
+// time the event comes.
 function connect(url) {
   const ws = new WebSocket(url);
-  const asked = new Map(); const waits = []; let id = 0;
+  const asked = new Map(); const waits = []; const hears = []; let id = 0;
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.id && asked.has(m.id)) { const [res, rej] = asked.get(m.id); asked.delete(m.id); if (m.error) rej(new Error(m.error.message)); else res(m.result); return; }
+    for (const h of hears) if (h.method === m.method && h.session === m.sessionId) h.fn(m.params);
     for (const w of waits.splice(0)) if (w.method === m.method && w.session === m.sessionId) w.res(m.params); else waits.push(w);
   };
   const send = (method, params = {}, sessionId) => new Promise((res, rej) => { id += 1; asked.set(id, [res, rej]); ws.send(JSON.stringify({ id, method, params, sessionId })); });
   const once = (method, session) => new Promise((res) => waits.push({ method, session, res }));
-  return new Promise((res, rej) => { ws.onopen = () => res({ send, once }); ws.onerror = () => rej(new Error('the browser refused its DevTools connection')); });
+  const on = (method, session, fn) => hears.push({ method, session, fn });
+  return new Promise((res, rej) => { ws.onopen = () => res({ send, once, on }); ws.onerror = () => rej(new Error('the browser refused its DevTools connection')); });
 }
 // The page's folder over 127.0.0.1, its data.js the snapshot's text: a file outside the folder is a 404.
 async function serve(dir, text) {
@@ -96,6 +105,19 @@ async function serve(dir, text) {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   return srv;
 }
+// An untrusted page (the mockup, or a page from outside the checkout and the Board): its bytes as read once before the browser
+// started, alone at /<name> over 127.0.0.1, under a CSP that runs no script and sandboxes the page. Any other path is
+// a 404, so the page reads no other file of the host.
+const INERT_CSP = "script-src 'none'; sandbox";
+async function serveInert(body, name) {
+  const srv = http.createServer((req, res) => {
+    if (req.method !== 'GET' || req.url !== `/${name}`) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': INERT_CSP, 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' });
+    res.end(body);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  return srv;
+}
 // Once the page loaded (and, with a snapshot, read its data.js, which sets window.DASH), its full height after two
 // frames. A page given a snapshot has no EventSource, as in mockup-diff.mjs's jsdom: the Board reads data.js then,
 // not its live feed.
@@ -107,18 +129,34 @@ const settle = (wait) => `(async () => {
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   return Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
 })()`;
-async function shoot(b, url, name, width, wait) {
+// One picture in a tab of its own. With inert (an untrusted page), scripts are off in the tab and each request to another
+// origin than the page's own loopback one fails, both set before the page is asked for; a call the browser refuses
+// throws before Page.navigate, so the mockup is never shown with less, and its height is read from the layout, so
+// nothing runs in its page. Else (the page) its scripts run, and with wait it reads its snapshot as settle() says.
+async function shoot(b, url, name, width, { wait = false, inert = false } = {}) {
   const { targetId } = await b.send('Target.createTarget', { url: 'about:blank' });
   const { sessionId: s } = await b.send('Target.attachToTarget', { targetId, flatten: true });
   await b.send('Page.enable', {}, s);
+  if (inert) {
+    const own = new URL(url).origin;
+    await b.send('Emulation.setScriptExecutionDisabled', { value: true }, s);
+    b.on('Fetch.requestPaused', s, ({ requestId, request }) => {
+      let ok = false;
+      try { ok = new URL(request.url).origin === own; } catch { ok = false; }
+      (ok ? b.send('Fetch.continueRequest', { requestId }, s) : b.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }, s)).catch(() => {});
+    });
+    await b.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] }, s);
+  }
   if (wait) await b.send('Page.addScriptToEvaluateOnNewDocument', { source: NOFEED }, s);
   await b.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }, s);
   const loaded = b.once('Page.loadEventFired', s);
   const nav = await b.send('Page.navigate', { url }, s);
   if (nav.errorText) throw new Error(`${url} did not load: ${nav.errorText}`);
   await loaded;
-  const { result } = await b.send('Runtime.evaluate', { expression: settle(wait), awaitPromise: true, returnByValue: true }, s);
-  const h = Math.max(1, Math.min(H, Math.ceil(Number(result.value) || 1)));
+  let tall;
+  if (inert) { const m = await b.send('Page.getLayoutMetrics', {}, s); tall = (m.cssContentSize || m.contentSize || {}).height; }
+  else tall = (await b.send('Runtime.evaluate', { expression: settle(wait), awaitPromise: true, returnByValue: true }, s)).result.value;
+  const h = Math.max(1, Math.min(H, Math.ceil(Number(tall) || 1)));
   await b.send('Emulation.setDeviceMetricsOverride', { width, height: h, deviceScaleFactor: 1, mobile: false }, s);
   const shot = await b.send('Page.captureScreenshot', { format: 'png' }, s);
   fs.writeFileSync(path.join(out, `${name}-${width}.png`), Buffer.from(shot.data, 'base64'));
@@ -127,36 +165,82 @@ async function shoot(b, url, name, width, wait) {
 
 // Playwright's own flags where they matter: --password-store=basic and --use-mock-keychain, or the first page over
 // http waits about 25 s for the desktop's keyring; srgb, so a colour is the same on every host.
+// The page runs its scripts only when shots() found it trusted (shotstrusted()). Any other page, such as a generated
+// mockup given as the page, is shot as the mockup is.
+const run = trusted === '1';
+const frozen = fs.readFileSync(mockup);
+const { file, at } = address(page);
+const pageBody = fs.readFileSync(file);
 const child = spawn(bin, ['--headless', '--no-sandbox', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
   '--no-default-browser-check', '--password-store=basic', '--use-mock-keychain', '--disable-background-networking',
   '--disable-component-update', '--disable-extensions', '--disable-dev-shm-usage', '--force-color-profile=srgb',
   '--disable-gpu', '--hide-scrollbars', '--mute-audio', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-let srv = null;
+let srv = null; let msrv = null;
 try {
   const b = await connect(await listening(child));
-  const { file, at } = address(page);
   let url = pathToFileURL(file).href + at;
-  if (data) {
+  if (!run) {
+    srv = await serveInert(pageBody, 'page.html');
+    url = `http://127.0.0.1:${srv.address().port}/page.html`;
+  } else if (data) {
     srv = await serve(path.dirname(file), snapshot(data));
     url = `http://127.0.0.1:${srv.address().port}/${encodeURIComponent(path.basename(file))}${at}`;
   }
-  for (const w of W) await shoot(b, pathToFileURL(mockup).href, 'mockup', w, false);
-  for (const w of W) await shoot(b, url, 'page', w, Boolean(data));
+  msrv = await serveInert(frozen, 'mockup.html');
+  for (const w of W) await shoot(b, `http://127.0.0.1:${msrv.address().port}/mockup.html`, 'mockup', w, { inert: true });
+  for (const w of W) await shoot(b, url, 'page', w, run ? { wait: Boolean(data) } : { inert: true });
   await b.send('Browser.close').catch(() => {});
 } catch (e) {
   process.stderr.write(`shots: ${e.message}\n`);
   process.exitCode = 1;
 } finally {
-  srv?.close();
+  srv?.close(); msrv?.close();
   child.kill('SIGKILL');
 }
 process.exit(process.exitCode ?? 0);
 EOF
-# The Board-page check: <page file> <mockup-diff.mjs>; exit 10 when boardPage() takes the page, 0 when not, else 1.
-SHOTS_BOARD='import fs from "node:fs"; import { pathToFileURL } from "node:url";
-const [page, diffjs] = process.argv.slice(1);
-const { boardPage } = await import(pathToFileURL(diffjs).href);
-process.exit(boardPage(fs.readFileSync(page, "utf8")) ? 10 : 0);'
+# The checks before a run: <page file> <mockup-diff.mjs> <snapshot or ''> <1: refuse the Board's page, or ''>. Exit 11
+# with the fault on stderr when snapshot() refuses the snapshot, 10 when boardPage() takes the page, 0 when neither,
+# else 1.
+SHOTS_CHECK='import fs from "node:fs"; import { pathToFileURL } from "node:url";
+const [page, diffjs, data, board] = process.argv.slice(1);
+const { boardPage, snapshot } = await import(pathToFileURL(diffjs).href);
+if (data) try { snapshot(data); } catch (e) { process.stderr.write(e.message); process.exit(11); }
+process.exit(board && boardPage(fs.readFileSync(page, "utf8")) ? 10 : 0);'
+
+# 0 when <page file> may run its scripts in the browser: it is a file of the project, either by where it is (its real
+# path, links followed, is in the checkout shots runs in, <worktree>, and outside the state folder) or by its bytes
+# (they are a file that the primary checkout's HEAD holds, or a file of a Board folder that shotsboards names, as each
+# page of the installed Board is, in whatever folder the Board was installed, whether the project carries the Board or
+# not). Never by what its text says, which a generated page can make say anything. Any other page,
+# such as a card's mockup copy (<worktree>.mockup.html) or a stored mockup ($MOCKUPS, in the state folder), may be
+# generated, so it is shot as the mockup is. Else 1.
+shotstrusted() { # <page file> <worktree>
+  local f w s b d n g
+  f=$(p_realpath "$1") && w=$(p_realpath "$2") && s=$(p_realpath "$ST") && [ -n "$f" ] && [ -n "$w" ] && [ -n "$s" ] || return 1
+  [[ $f == "$w/"* ]] && [[ $f != "$s/"* ]] && return 0
+  b=$(git -C "$MAIN" hash-object --no-filters -- "$f" 2>/dev/null) && [ -n "$b" ] || return 1
+  git -C "$MAIN" ls-tree -r HEAD 2>/dev/null | awk -v b="$b" '$2 == "blob" && $3 == b { f = 1 } END { exit !f }' && return 0
+  n=$(wc -c < "$f") || return 1
+  while IFS= read -r d; do
+    [ -d "$d" ] || continue
+    while IFS= read -r -d '' g; do cmp -s -- "$f" "$g" && return 0; done < <(find "$d" -type f -size "${n// /}c" -print0 2>/dev/null)
+  done < <(shotsboards)
+  return 1
+}
+# The Board folders a project with no Board of its own installs its page from (dashboard.sh), one a line: the one of
+# the plugin that the Board's user service runs, which may be another plugin version than this engine's (the
+# dashboard.sh that dashboard_service.sh writes into the systemd unit or the launchd agent, its &lt; &gt; &amp; undone),
+# then the one beside this engine. A service file that is missing or names no dashboard.sh adds no line.
+shotsboards() {
+  local s
+  s=$(sed -nE 's/^ExecStart="[^"]*" "([^"]*\/dashboard\.sh)" --loop$/\1/p' "$HOME/.config/systemd/user/dashboard.service" 2>/dev/null)
+  [ -n "$s" ] || s=$(sed -n '/<string>[^<]*\/dashboard\.sh<\/string>/{s/.*<string>\([^<]*\/dashboard\.sh\)<\/string>.*/\1/;s/&lt;/</g;s/&gt;/>/g;s/&amp;/\&/g;p;}' \
+    "$HOME/Library/LaunchAgents/com.conveyor.dashboard.plist" 2>/dev/null)
+  s=${s%%$'\n'*}
+  [ -z "$s" ] || printf '%s\n' "${s%/*/*}/dashboard"
+  [ -z "${HERE:-}" ] || printf '%s\n' "$HERE/../.claude/dashboard"
+}
 
 # The page argument with dock=closed added to its address part when that part has no dock part, so the Board's
 # pictures show the page, not the Needs you dock drawn over it at 390 px (parts/ct-shell.js); a caller's dock part
@@ -173,7 +257,7 @@ shotsusage() { echo "usage: conveyor.sh shots <mockup.html> <page.html>[?<addres
 # The run: see the head of this file. Exit 0 with the four paths printed, else 1 to 6, each with a line that says no
 # pictures were taken.
 shots() { # <mockup> <page[?address]> [--data <snapshot>]
-  local m p data='' wt bin n f lk lfd='' cfd='' sm='' rc pg w out
+  local m p data='' wt bin n f lk lfd='' cfd='' sm='' rc pg w out nb why run=''
   case $# in 2) ;; 4) [ "$3" = --data ] || { shotsusage; return 2; }; data=$4 ;; *) shotsusage; return 2 ;; esac
   # conveyor.sh has moved to the main checkout by now: a relative path is of the folder it was called from (CALLED).
   m=$1 p=$2; [[ $m == /* ]] || m=$CALLED/$m; [[ $p == /* ]] || p=$CALLED/$p; [ -z "$data" ] || [[ $data == /* ]] || data=$CALLED/$data
@@ -184,17 +268,21 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
   # the loading page or "could not read" and not the change, so it is refused before it uses a run. The rule is
   # mockup-diff.mjs's boardPage(), which its compare refuses by too: exit 10 is the Board's page, 0 another page. A page
   # with a data.js beside it (the installed Board, which the Board publishes with its data) reads that file from disk,
-  # so it is not refused. Bug: the installed Board was refused though it shows its data.
-  if [ -z "$data" ] && [ ! -f "$(dirname "${p%%[?#]*}")/data.js" ]; then
-    rc=0; node --input-type=module -e "$SHOTS_BOARD" "${p%%[?#]*}" "$HERE/../.claude/scripts/mockup-diff.mjs" < /dev/null || rc=$?
+  # so it is not refused. Bug: the installed Board was refused though it shows its data. A snapshot is read with
+  # snapshot() whatever the page is (exit 11). Bug: a page shot with no scripts took a snapshot with no panels object.
+  nb=''; [ -n "$data" ] || [ -f "$(dirname "${p%%[?#]*}")/data.js" ] || nb=1
+  if [ -n "$data$nb" ]; then
+    rc=0; why=$(node --input-type=module -e "$SHOTS_CHECK" "${p%%[?#]*}" "$HERE/../.claude/scripts/mockup-diff.mjs" "$data" "$nb" 2>&1 >/dev/null < /dev/null) || rc=$?
     case $rc in
       0) ;;
+      11) echo "shots: ${why:0:300}; no pictures taken" >&2; return 2 ;;
       10) echo "shots: ${p%%[?#]*} is the Board's page, which shows no data with no --data <snapshot.json>; no pictures taken" >&2; return 2 ;;
       *) echo "shots: ${p%%[?#]*} cannot be read as a page (exit $rc); no pictures taken" >&2; return 2 ;;
     esac
   fi
   p=$(shotsdock "$p")
   wt=$(git -C "$CALLED" rev-parse --show-toplevel 2>/dev/null) && [ -n "$wt" ] || { echo "shots: $CALLED is in no worktree; no pictures taken" >&2; return 2; }
+  ! shotstrusted "${p%%[?#]*}" "$wt" || run=1
   bin=$(shotsbin) || { echo "shots: no browser on this host" >&2; return 6; }
   # The card's run count, read and raised under an flock on the count file itself, so two runs of one card at once
   # never both read the same count and both run. An empty file (none, or made by this open) is none; any other line
@@ -223,7 +311,7 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
   # The browser step and its time limit's watcher, each a process group of its own (set -m), so the watcher ends the
   # step's whole group, and the watcher, holding neither the lock nor the slot, goes with its own.
   set -m
-  ( { [ -z "$sm" ] || slot_mine; } && shotsbrowse "$bin" "$out" "$wt.shots.profile" "$m" "$p" "$data" ) & pg=$!
+  ( { [ -z "$sm" ] || slot_mine; } && shotsbrowse "$bin" "$out" "$wt.shots.profile" "$m" "$p" "$data" "$run" ) & pg=$!
   ( exec {lfd}>&- </dev/null >/dev/null 2>&1; [ -z "${SLOT_FD:-}" ] || exec {SLOT_FD}>&-; [ -z "${SLOT_CAPFD:-}" ] || exec {SLOT_CAPFD}>&-
     sleep "$SHOTS_LIMIT"; : > "$out.late"; kill -TERM -- -"$pg"; sleep 5; kill -KILL -- -"$pg" ) & w=$!
   set +m

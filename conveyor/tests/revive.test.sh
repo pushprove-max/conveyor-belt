@@ -40,8 +40,8 @@ t_gonebuild() {
 }
 # Bug it catches: block() removed the worktree (tidy()) with its blocked line appended unsynced and its kept patch and
 # base written with no sync, so a power cut could keep the removal and lose the line or the kept work. Each state
-# database call and tidy() are noted in order: the patch and base are synced, then the blocked line is appended with
-# sync, all before tidy().
+# database call and tidy() are noted in order: the patch, the base and the kept folder kept/<card> itself (its entry in
+# kept/, keptsync()) are synced, then the blocked line is appended with sync, all before tidy().
 t_gonesync() {
   local ended c=c20260101T000000-t-7
   setup "[$(issue 7 2026-01-01)]"
@@ -53,8 +53,8 @@ t_gonesync() {
       else { [ "${1:-}" != sync ] || echo "$*" >> "$STUB/calls"; }; realstdb "$@"; fi; }
     tidy() { echo tidy >> "$STUB/calls"; realtidy "$@"; }
     revive ""'
-  [ "$(grep -E "^(sync |append cards( sync)?: blocked$|tidy$)" "$STUB/calls" | sed "s|$ST/||")" = "$(printf '%s\n' "sync kept/$c/$c.patch" "sync kept/$c/$c.base" 'append cards sync: blocked' tidy)" ] \
-    || fail "the kept patch and base, then the blocked line, were not synced before the worktree went (exit $RC): $(cat "$STUB/calls" 2>&1) $(cat "$T/$CASE/run.out")"
+  [ "$(grep -E "^(sync |append cards( sync)?: blocked$|tidy$)" "$STUB/calls" | sed "s|$ST/||")" = "$(printf '%s\n' "sync kept/$c/$c.patch" "sync kept/$c/$c.base" "sync kept/$c" 'append cards sync: blocked' tidy)" ] \
+    || fail "the kept patch, base and folder, then the blocked line, were not synced before the worktree went (exit $RC): $(cat "$STUB/calls" 2>&1) $(cat "$T/$CASE/run.out")"
 }
 
 # The same mid-test, the loop killed over the card as the machine stopping kills it. The card has two test files,
@@ -507,4 +507,43 @@ t_revivefilingunfile() {
   [ "$RC" = 0 ] && grep -qxF 9 "$STUB/closed" 2>/dev/null || fail "revivefiling did not withdraw follow-up #9 of the card it blocked (exit $RC): $(cat "$T/$CASE/run.out")"
   [ "$(st "select(.card == \"$c\" and .step == \"blocked\") | .filing")" = true ] && grep -qF '#9 [P2] a.txt:1 wrong word' "$ST/kept/$c/$c.withdrawn" 2>/dev/null \
     || fail "the card was not blocked as a failed filing, or its kept folder does not name #9 as withdrawn: $(st "select(.card == \"$c\")") $(ls "$ST/kept/$c" 2>&1)"
+}
+
+# Self-heals entries h27e0468d3e1c and h8bf09aa8745c. Bug it catches: GitHub refused to close follow-up #9, but
+# unfile() took no notice and removed <card>.fucards, and revivefiling() blocked the card, which ended its filing: an
+# issue that depends on #7 could start while #9 was still open, and nothing named #9 to close it again. Now the card
+# stays as it was, its .fucards line kept; once GitHub closes #9, the next revivefiling() blocks it.
+t_revivefilingclosefail() {
+  local ended c=c20260101T000000-t-7
+  setup "[$(issue 7 2026-01-01)]"
+  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the card's process, ended
+  gonecard $c 7 $ended "$(date)" land
+  jq -cn --arg c "$c" '{card: $c, issue: 7, time: "2026-01-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "abc1234", reason: "", step: "landed", filing: true}' >> "$ST/cards.jsonl"
+  mkdir -p "$T/$CASE/cards"; printf '%s\n' '[P2] a.txt:1 wrong word' 'VERDICT: NO-GO' > "$T/$CASE/cards/$c.review"
+  printf '#9\t[P2] a.txt:1 wrong word\n' > "$T/$CASE/cards/$c.fucards"
+  # stub: the gh stand-in sources this before a close, so GitHub refuses to close #9
+  echo 'exit 1' > "$STUB/close-cmd"
+  fx_in 'revivefiling ""'
+  [ "$RC" = 0 ] && [ -z "$(st "select(.card == \"$c\" and .step == \"blocked\")")" ] && [ "$(cat "$T/$CASE/cards/$c.fucards" 2>&1)" = $'#9\t[P2] a.txt:1 wrong word' ] \
+    || fail "revivefiling ended the filing of $c though #9 could not be closed (exit $RC): $(st "select(.card == \"$c\")") $(cat "$T/$CASE/cards/$c.fucards" 2>&1) $(cat "$T/$CASE/run.out")"
+  rm -f "$STUB/close-cmd"; fx_in 'revivefiling ""'
+  [ "$RC" = 0 ] && grep -qxF 9 "$STUB/closed" 2>/dev/null && [ "$(st "select(.card == \"$c\" and .step == \"blocked\") | .filing")" = true ] && [ ! -e "$T/$CASE/cards/$c.fucards" ] \
+    || fail "once GitHub closed #9, revivefiling did not block $c (exit $RC): $(st "select(.card == \"$c\")") $(cat "$T/$CASE/run.out")"
+}
+
+# Self-heals entry hd9ea4518fdef. Bug it catches: at the follow-up depth cap, capheals() filed a P1 finding of landed
+# card c as its own issue #9 and kept the number in memory alone; the process stopped before its filed line (here
+# record() ends the shell), so revivefiling() found nothing to withdraw, blocked c, and an issue that depends on #7
+# could start while #9 was open. capheals() now notes #9 in <card>.fucards as it is filed.
+t_revivefilingcapheals() {
+  local ended c=c20260101T000000-t-7
+  setup "[$(issue 7 2026-01-01)]"
+  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the card's process, ended
+  gonecard $c 7 $ended "$(date)" land
+  jq -cn --arg c "$c" '{card: $c, issue: 7, time: "2026-01-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "abc1234", reason: "", step: "landed", filing: true}' >> "$ST/cards.jsonl"
+  mkdir -p "$T/$CASE/cards"; printf '%s\n' '[P1] a.txt:1 wrong word' 'VERDICT: NO-GO' > "$T/$CASE/cards/$c.review"
+  fx_in "healscap() { echo '#9'; }; record() { exit 7; }; printf '%s\n' '[P1] a.txt:1 wrong word' | capheals $c 7 '{}'"
+  fx_in 'revivefiling ""'
+  [ "$RC" = 0 ] && grep -qxF 9 "$STUB/closed" 2>/dev/null && [ "$(st "select(.card == \"$c\" and .step == \"blocked\") | .filing")" = true ] \
+    || fail "revivefiling did not withdraw #9, which capheals() filed before the process stopped (exit $RC): $(st "select(.card == \"$c\")") $(cat "$T/$CASE/run.out")"
 }

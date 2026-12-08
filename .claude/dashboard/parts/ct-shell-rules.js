@@ -3,14 +3,18 @@
 // destination's address, the panels each view shows, the parts of the Tests panel each Tests view draws, the
 // destinations' badges, the views' figures, the weekly meter, the project the steering bar steers, the KPI tiles'
 // links, the Needs you count in Scope, the command palette's entries and matches, the Action Dock's filters and
-// sections, and the strip's scroll to its active destination. Each takes data and gives data, with no page: window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
+// sections and its fold on Plan, the destination each key opens, the Plan stepper's stages, Start plan's sources, seats, body and armed confirmation, a role's model roster (the Rules picker's too), and the strip's scroll to its active destination. Each takes data and gives data, with no page: window.CT_SHELL holds them. parts/ct-shell.js draws from them; dashboard-logic.ct2-shell.test.mjs tests them.
 (() => {
   'use strict';
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const obj = (v) => (v && typeof v === 'object' ? v : null);
   // Each destination: its key, its name and the app.js tab it shows (the server's PART_TABS name that tab's parts).
+  // The keys 1 to 9 open them in this order (destByKey): a new destination goes last, so no key moves.
   const DESTS = [['live', 'Live Floor', 'overview'], ['queue', 'Queue', 'overview'], ['belt3d', '3D View', 'belt3d'], ['tests', 'Tests', 'tests'],
-    ['selfheals', 'Self-heals', 'selfheals'], ['benchmarks', 'Benchmarks', 'bench'], ['telemetry', 'Telemetry', 'overview'], ['rules', 'Rules', 'rules']];
+    ['selfheals', 'Self-heals', 'selfheals'], ['benchmarks', 'Benchmarks', 'bench'], ['telemetry', 'Telemetry', 'overview'], ['rules', 'Rules', 'rules'],
+    ['plan', 'Plan', 'plan']];
+  // The destination one key opens ('1' to '9', in DESTS' order), or null.
+  const destByKey = (key) => (typeof key === 'string' && /^[1-9]$/.test(key) ? DESTS[Number(key) - 1] || null : null);
   // Each destination's views, its ?view=: [key, label, the panels it shows (null: each panel of its tab)]. Projects &
   // Foremen shows the machine's projects panel, which index.html puts on the Overview tab (parts/ct-shell.js). Rules'
   // views are parts/rules-studio.js's own: it shows their panels, and picks the view when the address names none.
@@ -196,7 +200,7 @@
   }
   // The command palette's entries (parts/ct-overlays.js): each view of each destination ("Tests › Diff Scan"; a
   // destination with no views by its name), and the actions. Group: the chip.
-  const GROUPS = { live: 'Operate', queue: 'Operate', belt3d: 'Operate', tests: 'Verify', selfheals: 'Verify', benchmarks: 'Verify', telemetry: 'Observe', rules: 'Configure' };
+  const GROUPS = { live: 'Operate', queue: 'Operate', belt3d: 'Operate', tests: 'Verify', selfheals: 'Verify', benchmarks: 'Verify', telemetry: 'Observe', rules: 'Configure', plan: 'Plan' };
   const PALETTE = Object.freeze([
     ...DESTS.flatMap(([k, name]) => (subsOf(k).length ? subsOf(k).map(([s, label]) => ({ label: `${name} › ${label}`, group: GROUPS[k], dest: k, sub: s })) : [{ label: name, group: GROUPS[k], dest: k, sub: null }])),
     { label: 'Toggle Dark / Light Theme', group: 'Prefs', act: 'theme' },
@@ -265,6 +269,195 @@
       return { key, title, tone, n: own.reduce((s, g) => s + (Number.isInteger(c[g]) && c[g] > 0 ? c[g] : 0), 0), groups: own };
     }).filter((s) => s.groups.length);
   }
+  // The destinations that fold the Action Dock away on entry (Plan: its stepper takes the page's width).
+  const DOCK_FOLDS = new Set(['plan']);
+  // The dock after a move to destination to: dock is {open, kept, at} (at: the destination it was last set for; kept:
+  // whether it was open on the entry to a folding destination, else null). The entry closes it and keeps its state, a
+  // move out puts that state back, and every other move leaves it as it is, so n still shows or hides it there.
+  function dockMove(dock, to) {
+    const from = DOCK_FOLDS.has(dock.at), into = DOCK_FOLDS.has(to);
+    if (!from && into) return { open: false, kept: dock.open, at: to };
+    if (from && !into) return { open: typeof dock.kept === 'boolean' ? dock.kept : dock.open, kept: null, at: to };
+    return { open: dock.open, kept: dock.kept, at: to };
+  }
+  // The Plan stepper's stages (the mockup's M2291-2297), each [number, name, line, the artifact that completes it]:
+  // plan (the plan's saved record, plan.json), decision and mockup (its artifacts), review (a review round done and
+  // not stale) and filed (its held issues filed).
+  const PLAN_STAGES = Object.freeze([[1, 'Start plan', 'Brief and seats', 'plan'], [2, 'Decisions', 'Choose options', 'decision'],
+    [3, 'Mockup lab', 'Pin and compare', 'mockup'], [4, 'Review plan', 'Reviewers and judge', 'review'], [5, 'File held issues', 'Preflight and batch', 'filed']]);
+  // The stages from saved ({artifact: true} for each artifact the plan has saved) at stage at: each {n, name, line,
+  // done, open}. Done comes from the saved artifact alone, never from a click; a stage is open when each stage before it
+  // is done, so the way forward stays shut until the stage before has its artifact. at: the stage asked for, cut to the
+  // last open stage (an unknown one is 1). met: the count done.
+  function planStages(saved, want) {
+    const s = obj(saved) || {};
+    let open = true;
+    const stages = PLAN_STAGES.map(([n, name, line, art]) => {
+      const st = { n, name, line, done: s[art] === true, open };
+      open = open && st.done;
+      return st;
+    });
+    const asked = Number.isInteger(want) && want >= 1 && want <= stages.length ? want : 1;
+    const at = stages.filter((x) => x.open && x.n <= asked).pop().n;
+    return { stages, at, met: stages.filter((x) => x.done).length };
+  }
+  // The artifacts a plan record of GET api/plans (`conveyor.sh plan list`) shows saved: plan, for a record with its id;
+  // decision, mockup, review and filed from its saved ({decision, mockup, review, filed}, lib/planrun.sh plansaved()),
+  // each only when it is true. A record with no id, or no saved of that shape (an older engine's), saves none of them.
+  const SAVED_KEYS = ['decision', 'filed', 'mockup', 'review'];
+  function planSaved(rec) {
+    const plan = Boolean(obj(rec) && typeof rec.id === 'string' && /^[0-9a-f]{12}$/.test(rec.id)), s = plan ? obj(rec.saved) : null;
+    const ok = Boolean(s) && !Array.isArray(s) && Object.keys(s).sort().join() === SAVED_KEYS.join() && SAVED_KEYS.every((k) => typeof s[k] === 'boolean');
+    return Object.assign({ plan }, ...SAVED_KEYS.map((k) => ({ [k]: ok && s[k] })));
+  }
+  // ---- Plan's stage 1, Start plan (parts/plan-page.js) ----
+  // The sources a plan starts from (the mockup's M1762-1766), each [key, label, what one record of it is called]: a new
+  // prompt has no record; an issue, a report or a note is picked from its list (planRecords), and comes before the
+  // brief in the message the planner gets.
+  const PLAN_SOURCES = Object.freeze([['prompt', 'New prompt', null], ['issue', 'GitHub issue', 'open issue'],
+    ['report', 'Research report', 'research report'], ['note', 'Foreman note', 'Foreman note']]);
+  const RECORD_LABEL = 160;  // the most characters of a record's text in its menu entry
+  const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+  const text = (v) => (typeof v === 'string' ? v.trim() : '');
+  // Part data d's own record of project repo: d itself, or its others' entry (the Board and Rules parts); else null.
+  const partOf = (d, repo) => (obj(d) && d.repo === repo ? d : obj(d) && obj(d.others) && Object.prototype.hasOwnProperty.call(d.others, repo) ? obj(d.others[repo]) : null);
+  // The records Start plan's source key lists for project repo (the mockup's M1773-1779), each {id, label, brief}, the
+  // brief a pick puts in the brief box (M1862-1865), with what the planner cannot read in its worktree of main: an
+  // issue, each open issue of the Board part's open.issues, its brief with the issue's lead (the first paragraph of
+  // its body); a report, each of the Rules part's researchReports (the snapshot's: the research lane's reports/), its
+  // brief with what the report found (its line of reports/INDEX.md); a note, each
+  // note of the Health part's pluginBugs of repo (the Foreman's plugin-bugs.md). parts is {board, health, rules}, each
+  // a part's data or null. null when the part that lists them is not read, or its list is not there.
+  function planRecords(key, parts, repo) {
+    const p = obj(parts) || {};
+    if (key === 'issue') {
+      const b = partOf(p.board, repo), op = b && obj(b.open), xs = op && Array.isArray(op.issues) ? op.issues : null;
+      return xs && xs.filter((x) => obj(x) && Number.isInteger(x.issue) && x.issue > 0).map((x) => {
+        const t = text(x.title), id = `#${x.issue}`, lead = text(x.lead);
+        return { id, label: cut(t ? `${id} ${t}` : id, RECORD_LABEL), brief: `${t ? `Plan GitHub issue ${id}: ${t}` : `Plan GitHub issue ${id}.`}${lead ? `\n\n${lead}` : ''}` };
+      });
+    }
+    if (key === 'report') {
+      const r = partOf(p.rules, repo), xs = r && Array.isArray(r.researchReports) ? r.researchReports : null;
+      return xs && xs.filter((x) => obj(x) && text(x.path)).map((x) => {
+        const t = text(x.title), id = text(x.path), found = text(x.found);
+        return { id, label: cut(t && t !== id ? `${t} (${id})` : id, RECORD_LABEL), brief: `Plan from research report ${id}${t ? `: ${t}` : '.'}${found ? `\n\nIt found: ${found}` : ''}` };
+      });
+    }
+    if (key === 'note') {
+      const h = obj(p.health), bugs = h && Array.isArray(h.pluginBugs) ? h.pluginBugs : null;
+      if (!bugs) return null;
+      const seen = new Map();  // a note's id given again (two notes of one time and card) is told apart by its count
+      return bugs.filter((b) => obj(b) && b.repo === repo && Array.isArray(b.notes)).flatMap((b) => b.notes
+        .filter((n) => obj(n) && text(n.text)).map((n) => {
+          const at = text(n.at), card = text(n.card) && n.card !== '-' ? text(n.card) : '';
+          const one = [at, card && `card ${card}`].filter(Boolean).join(' · ') || cut(text(n.text), 60), k = (seen.get(one) || 0) + 1;
+          seen.set(one, k);
+          return { id: k > 1 ? `${one} (${k})` : one, label: cut(`${at ? `${at} · ` : ''}${text(n.text)}`, RECORD_LABEL), brief: text(n.text) };
+        }));
+    }
+    return null;
+  }
+  // The plan the stepper shows from the plan list (GET api/plans, newest first): the one of id open picked in Saved
+  // plans while the list holds it, else the newest; null with none.
+  function planInView(list, open) {
+    const xs = Array.isArray(list) ? list.filter((x) => obj(x) && typeof x.id === 'string') : [];
+    return (open && xs.find((x) => x.id === open)) || xs[0] || null;
+  }
+  const strs = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x) : []);
+  const PLAN_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,191}$/;  // a model name, as dashboard_server.py's MODEL takes it
+  // A role's model roster, the Rules tab's role picker's (parts/rules-rows.js) and Start plan's seats': bareModel, an
+  // OpenCode model as OpenCode lists it and the record holds it, without the opencode: mark it is in force with;
+  // roleModels, what an installed CLI c offers (o: its models) with the pack's models for it (role s's allowed) after
+  // them, each once; ownEfforts, the efforts the Antigravity model m takes, from role s's modelEfforts (modeleffs() of
+  // lib/paths.sh: agy refuses another), else null: its CLI's.
+  const bareModel = (c, m) => (c === 'opencode' && typeof m === 'string' ? m.replace(/^opencode:/, '') : m);
+  const roleModels = (s, c, o) => (!o ? [] : Array.from(new Set(strs(o.models).concat(strs(obj(s) && obj(s.allowed) ? s.allowed[c] : null)))));
+  const ownEfforts = (s, cli, m) => (cli === 'antigravity' && obj(s) && obj(s.modelEfforts) && Array.isArray(s.modelEfforts[m]) ? s.modelEfforts[m] : null);
+  // A seat ({cli, model, effort, other}) from a role of the Rules part (modelSettings.<role>: agent, model, effort in
+  // force; an OpenCode model bare, as its roster lists it). A role on the default names no CLI: its seat starts empty.
+  function planSeatOf(role) {
+    const r = obj(role) || {}, cli = typeof r.agent === 'string' ? r.agent : '';
+    const model = cli && typeof r.model === 'string' ? bareModel(cli, r.model) : '';
+    return { cli, model, effort: model && typeof r.effort === 'string' ? r.effort : '', other: false };
+  }
+  // The CLIs a plan runs only on the planner's own models: planModels, the Rules part's (MODELS0 of lib/paths.sh, as
+  // planseat() of lib/planrun.sh takes them). Another CLI's model is one of its role's roster, or a name typed in.
+  const PLAN_FIXED = ['claude', 'codex'];
+  // Why the seat on cli (of: what the host's CLI offers) cannot start, from its role r, else null.
+  const seatCannot = (r, cli, of) => (!cli ? null : !of ? `${cli} is not installed here` : (cli === r.agent && typeof r.missing === 'string' && r.missing) || null);
+  // Why an installed Claude or Codex seat cannot start on model, from models, the planModels of its cli, else null.
+  const fixedCannot = (cli, models, model, unlisted) => (!models.length ? `the build machine names no ${cli} models a plan runs on`
+    : unlisted ? `a plan runs ${cli} on ${models.join(', ')}, not ${model}` : null);
+  // What seat may pick, from its role (the Rules part's modelSettings.<role>: the host's CLIs and EFFORTS) and
+  // planModels: clis, those installed; models, a Claude or Codex CLI's planModels, another's roleModels; efforts, those
+  // the CLI takes (an Antigravity model's own when the host lists them); typed, whether the CLI takes a name typed in
+  // (Other…); other, Other… picked; unlisted, a model set that the list lacks; cannot, why the seat cannot start (its
+  // CLI not installed, the role's CLI missing on the host, or a Claude or Codex model the planner does not run), else
+  // null.
+  function planRoster(role, seat, planModels) {
+    const r = obj(role) || {}, s = obj(seat) || {}, clis = obj(r.clis) || {}, pm = obj(planModels);
+    const cli = typeof s.cli === 'string' ? s.cli : '', of = cli ? obj(clis[cli]) : null, fixed = PLAN_FIXED.includes(cli);
+    const models = !of ? [] : fixed ? strs(pm && pm[cli]) : roleModels(r, cli, of);
+    const model = typeof s.model === 'string' ? s.model.trim() : '', own = ownEfforts(r, cli, model);
+    const unlisted = !(s.other && !fixed) && model !== '' && !models.includes(model);
+    const cannot = seatCannot(r, cli, of) || (fixed && of ? fixedCannot(cli, models, model, unlisted) : null);
+    return { clis: Object.keys(clis).filter((c) => obj(clis[c])), models, efforts: own ? strs(own) : of ? strs(of.efforts) : [],
+      typed: !fixed, other: !fixed && Boolean(s.other), unlisted, cannot };
+  }
+  // The seat after change ({cli}, {model, other} or {effort}). A new CLI starts on its first model. The effort is kept
+  // when the new seat takes it, else it is high, else the last one the seat takes ('' when it takes none).
+  function planSeatMove(role, seat, change, planModels) {
+    const s = Object.assign({ cli: '', model: '', effort: '', other: false }, obj(seat), obj(change));
+    if (obj(change) && 'cli' in change) Object.assign(s, { model: planRoster(role, { cli: s.cli }, planModels).models[0] || '', other: false });
+    const es = planRoster(role, s, planModels).efforts;
+    s.effort = es.includes(s.effort) ? s.effort : es.includes('high') ? 'high' : es[es.length - 1] || '';
+    return s;
+  }
+  // The body of POST api/plans (with no repo) from draft ({source, record, brief, planner}), the planner's role and
+  // planModels: {body: {cli, model, effort, message}}, or {error} when the brief is blank, a source's record is not
+  // named, or the planner seat is not whole or cannot start. An OpenCode model is sent as opencode:<provider>/<model>.
+  function planStartBody(draft, role, planModels) {
+    const d = obj(draft) || {}, src = PLAN_SOURCES.find(([k]) => k === d.source) || PLAN_SOURCES[0];
+    const brief = typeof d.brief === 'string' ? d.brief.trim() : '', rec = typeof d.record === 'string' ? d.record.trim() : '';
+    if (!brief) return { error: 'Write a brief before you start a plan.' };
+    if (src[2] && !rec) return { error: `Name the ${src[1]} before you start a plan.` };
+    const got = planSeatSent(d.planner, role, planModels, 'Planner', 'start a plan');
+    return got.error ? got : { body: Object.assign(got.seat, { message: src[2] ? `From ${src[1]} ${rec}:\n\n${brief}` : brief }) };
+  }
+  // Seat (of the draft) as a request sends it, {seat: {cli, model, effort}}, or {error} naming the seat (name) and what
+  // it is for (doing) when it is not whole or cannot start. An OpenCode model is sent as opencode:<provider>/<model>.
+  function planSeatSent(seat0, role, planModels, name, doing) {
+    const seat = obj(seat0) || {}, ro = planRoster(role, seat, planModels), model = typeof seat.model === 'string' ? seat.model.trim() : '';
+    if (!seat.cli || !model) return { error: `Pick the ${name}'s CLI and model before you ${doing}.` };
+    if (ro.cannot) return { error: `The ${name} cannot start: ${ro.cannot}.` };
+    if (!PLAN_MODEL.test(model)) return { error: 'A model is one word of letters, digits and . _ : / @ [ ] -, starting with a letter or a digit.' };
+    if (!ro.efforts.includes(seat.effort)) return { error: `Pick the ${name}'s effort before you ${doing}.` };
+    return { seat: { cli: seat.cli, model: seat.cli === 'opencode' && !model.startsWith('opencode:') ? `opencode:${model}` : model, effort: seat.effort } };
+  }
+  // The body of POST api/plans/<id>/review (with no repo) from the Reviewer and Judge seats of Start plan (seats:
+  // {reviewer, judge}), their roles (roles: {reviewer, judge}) and planModels: {body: {reviewer, judge}}, or {error}
+  // when a seat is not whole or cannot start.
+  function planReviewBody(seats, roles, planModels) {
+    const s = obj(seats) || {}, r = obj(roles) || {};
+    const rv = planSeatSent(s.reviewer, r.reviewer, planModels, 'Reviewer', 'review the plan');
+    if (rv.error) return rv;
+    const j = planSeatSent(s.judge, r.judge, planModels, 'Judge', 'review the plan');
+    return j.error ? j : { body: { reviewer: rv.seat, judge: j.seat } };
+  }
+  // The revision an action is armed on, from the plan list (GET api/plans, newest first): the plan id's (a resume), or
+  // the newest plan's (a start, id null), as "<id>@<planRev>"; '' when there is no such plan.
+  function planRevOf(list, id) {
+    const p = (Array.isArray(list) ? list : []).find((x) => obj(x) && (id ? x.id === id : true));
+    return p ? `${p.id}@${p.planRev}` : '';
+  }
+  // The armed confirmation ({act, id, rev, ...}) while the plan it was armed on is at the same revision in list, else
+  // null: a planRev change (or a newer plan, for a start) ends it.
+  const planArmedLive = (armed, list) => (obj(armed) && armed.rev === planRevOf(list, armed.id) ? armed : null);
+  // Whether a plan record (GET api/plans) may be resumed: its last turn has no answer (plango(), lib/planrun.sh). A
+  // run that ended done saved its answer (planfinish()); a running one is live. Only these states end with none.
+  const PLAN_RESUMABLE = ['new', 'failed', 'stopped', 'timed out'];
+  const planResumable = (p) => Boolean(obj(p)) && PLAN_RESUMABLE.includes(p.state);
   // The strip's scroll (its scrollLeft now: left) that puts the active button in its middle, where there is room: nav
   // and btn are their boxes on the page ({left, width}). A box that is not read leaves the scroll as it is.
   function navLeft(nav, btn, left) {
@@ -272,5 +465,7 @@
     return Math.max(0, Math.round(left + btn.left + btn.width / 2 - (nav.left + nav.width / 2)));
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, steered,
-    needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections };
+    needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
+    destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, planReviewBody, planRevOf, planArmedLive, planResumable,
+    planRecords, planInView, bareModel, roleModels, ownEfforts };
 })();

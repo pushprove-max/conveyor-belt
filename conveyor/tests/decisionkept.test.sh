@@ -326,6 +326,21 @@ t_answerkeepplain() {
     || fail "askowner() of $DKC whose entry has another card did not block as an answer not kept, or changed the entry: $out"
 }
 
+# Self-heals entry h7ec6081f2042. Bug it catches: redbrief() read only the main-red record for a card with no GitHub
+# issue and no branch, so a follow-up's prompt made before its build's answer kept no answer: the answer kept on its
+# entry (tcanswer()) never reached its later review and fix sessions. The prompt is made as card() makes it, the
+# answer kept, then redbrief() runs as card() runs it before each of them.
+t_answerkeepbrief() {
+  dkfollow; local out d=$T/$CASE
+  fx_in 'testcardissue "'"$DKC"'" > "'"$d"'/issue" && brief "'"$DKC"'" "$(cat "'"$d"'/issue")" header > "'"$d"'/prompt"'
+  [ "$RC" = 0 ] || fail "the brief of $DKC could not be made: $(cat "$d/run.out")"
+  dkanswer 2; [ "$(tail -n 1 "$d/run.out")" = 'ask: 0' ] || fail "askowner() of $DKC answered 2 did not go on: $(cat "$d/run.out")"
+  fx_in 'issue=$(cat "'"$d"'/issue") sprompt=$(cat "'"$d"'/prompt") wt="'"$DKW"'"; redbrief "'"$DKC"'" 0 "" 2> /dev/null; printf "%s\n" "$sprompt"'
+  out=$(cat "$d/run.out")
+  [ "$RC" = 0 ] && [[ $out == "Conveyor card $DKC. header"*"Fix the long line."*"> The owner chose option 2: Keep it in a.txt"*"# Card record"* ]] \
+    || fail "the prompt of $DKC after redbrief() does not hold the answer kept on its entry, in its issue part: $out"
+}
+
 # Self-heals entry h7561364a4c88. Bug it catches: the brief kept one answer for each text (saidbody(), lib/lane.sh), so
 # the owner's `Use a.txt`, then `Use b.txt`, then `Use a.txt` again ended with `Use b.txt`: the later answer was lost.
 # Two retries that kept the same answer (one time, one text) still give it once.

@@ -5,7 +5,8 @@
 # .conveyor/checks.sh (test.checkCommand: donewhen.sh treecheck()); the one-file runner, .conveyor/test-file.sh
 # (test.fileCommand: testrun.sh tests()); and the suite runner's list mode, .conveyor/test-full.sh (test.command:
 # fulltest.sh suitereuse()), its runs of the engine's case files and its stop; and the browser guard the checks run,
-# .conveyor/no-browser-tests.sh. Each case copies the runner from this checkout into the case's main.
+# .conveyor/no-browser-tests.sh. Each case copies the runner from this checkout into the case's main. A pool worker
+# (test.poolCommand: fileeach.sh fe_pool) is a stand-in that prints what docs/configuration.md tells a worker to print.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -43,6 +44,29 @@ t_packfilepycase() {
   pyfx
   fx_in "tests \"$FXWT\" test.fileCommand alone"
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/ran" 2>&1)" = one ] || fail "the run of case test_one alone ran other cases, or failed: $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
+}
+# Bug it catches (#3103): the one-file runner logged no `TESTRUN sec` line, so no card test line had times and Health
+# warned "Test times: Not recorded" though the test command had no fault. Five test lines of the fixture's own
+# test.fileCommand, which prints no time and has no runner report, keep untimed at 5: that warning stays true. Then one
+# run of the Python file through .conveyor/test-file.sh, its line written as the Test step writes it (tests(),
+# slowtests(), slowrec(): cardtest() and passrec(), lib/cardland.sh), has the file's times, and untimed is 0.
+t_packfiletimes() {
+  local run
+  setup '[]'
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh conveyor/tools/testtime.sh
+  pyfx
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  run='printf "fail\tt/x.test.py\ttest_one\n" > "'"$FXWT"'.rerun" && tests "'"$FXWT"'" test.fileCommand alone && slowtests "'"$FXWT"'" \
+    && record c7 7 test pass "$(slowrec "'"$FXWT"'")"'
+  fx_in "for i in 1 2 3 4 5; do $run || exit 1; done; jq -s \"\$UNTIMED untimed\" \"\$ST/cards.jsonl\""
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = 5 ] \
+    || fail "5 test lines of runs that timed no file did not give untimed 5: exit $RC, $(tail -n 3 "$T/$CASE/run.out")"
+  tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
+  fx_in "$run && jq -s \"\$UNTIMED untimed\" \"\$ST/cards.jsonl\""
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = 0 ] \
+    || fail "a run of the one-file runner gave a test line with no times (untimed not 0): exit $RC, $(tail -n 3 "$T/$CASE/run.out"), line $(tail -n 1 "$ST/cards.jsonl")"
+  jq -e 'select(.step == "test") | .clocks | has("t/x.test.py")' <<<"$(tail -n 1 "$ST/cards.jsonl")" > /dev/null \
+    || fail "the test line has no time of t/x.test.py: $(tail -n 1 "$ST/cards.jsonl")"
 }
 # Bug it catches: a Python test file run alone had no path to the engine code, so its `from pylib import ...` failed
 # (as conveyor/pylib/tests/test_watchloop.py did); the suite's unit runner gives that path, the one-file runner did not.
@@ -148,6 +172,23 @@ t_packsharewaitclock() {
   echo $((EPOCHSECONDS + 2)) > "$T/$CASE/room"
   (cd "$R" && unset CONVEYOR_TEST_SLOTWAIT && PATH="$T/$CASE/bin:$PATH" CONVEYOR_TEST_SLOTS=/nonexistent bash .conveyor/test-file.sh t/s.sh) > "$T/$CASE/hand.out" 2>&1 \
     || fail "the file run by hand after a wait for room failed: $(cat "$T/$CASE/hand.out")"
+}
+# Self-heals entry h8789b63cb58c. Bug it catches (#3085): the engine's runner began its slot wait at 0, so its first
+# write to the wait file erased the wait for temp-space room that the file's runner had written there. The cases above
+# run t/s.sh through plain bash, so no case ran the engine's runner with a wait file: here it runs one short case of
+# this file (packnobrowser) as a file's run of its own, nested, since that runner is what is under test. The wait file
+# is a FIFO this case holds open, so each write the runner makes stays in it, in order: it holds 7 s before, and
+# each write, the first (as the slot wait begins) too, must hold 7 s or more.
+t_packslotwaitkeep() {
+  local d=$T/$CASE w fd ws=()
+  mkdir -p "$d" && mkfifo "$d/wait" && exec {fd}<>"$d/wait" && echo 7 >&"$fd" || fail "the wait file could not be made"
+  CONVEYOR_SHELL_TEST_FILE=$SRC/tests/packrunners.test.sh CONVEYOR_SHELL_TEST_CASE=packnobrowser CONVEYOR_TEST_SLOTWAIT=$d/wait \
+    bash "$SRC/conveyor.test.sh" > "$d/out" 2>&1 || { exec {fd}>&-; fail "the engine's runner of packnobrowser failed: $(cat "$d/out")"; }
+  echo end >&"$fd"
+  while read -r w _ <&"$fd" && [ "$w" != end ]; do ws+=("$w"); done
+  exec {fd}>&-
+  [ ${#ws[@]} -ge 2 ] || fail "the runner wrote the wait file ${#ws[@]} times, not at the slot wait's start and end: ${ws[*]}"
+  for w in "${ws[@]}"; do [[ $w =~ ^[0-9]+$ ]] && [ "$w" -ge 7 ] || fail "the wait file held 7 s before the engine's runner, and its writes held ${ws[*]} s"; done
 }
 # Bug it would catch: a wait for room that moved the limit's end on for the cases' own time too, so a file whose cases
 # run past the limit after the wait never timed out. Here they sleep 30 s after an 8 s wait: exit 124, timed out.
@@ -278,4 +319,56 @@ t_packnobrowser() {
     && git -C "$R" add -f conveyor/tests/x.test.sh || fail "the test file could not be made"
   out=$(cd "$R" && bash .conveyor/no-browser-tests.sh 2>&1) && fail "the guard passed a test that runs \$'$s' in \"\$(...)\": $out"
   grep -qF "conveyor/tests/x.test.sh:1:out=" <<<"$out" || fail "the guard's refusal did not name the line: $out"
+}
+
+# The run of a.test.sh and b.test.sh through a stand-in pool worker (CONVEYOR_TEST_POOLCMD), by the engine's fileeach()
+# as a card's Test step runs it (side, no slots: one worker), its output in $T/$CASE/out; then timed() on the run, as
+# the step reads the run's times, its output in $T/$CASE/timed. The worker prints, for each file, `== <file>`, a line
+# of output, <time> (a shell line, $f the file it runs) and `-- ok <file>`. RC: the exit of the two.
+poolrun() { # <time>
+  local wt=$T/$CASE/wt
+  setup '[]'
+  mkdir -p "$wt" "$wt.testlog" && printf ':\n' > "$wt/a.test.sh" && printf ':\n' > "$wt/b.test.sh" \
+    && printf '%s\n' 'while IFS= read -r f; do' '  echo "== $f"; echo "ran $f"' "  $1" '  echo "-- ok $f"' 'done' > "$T/$CASE/pool.sh" \
+    || fail "the stand-in pool worker or its files could not be made"
+  # The subshell: fileeach() ends its shell with its exit, as the command filecmd() makes runs it.
+  fx_in "(cd \"$wt\" && unset CONVEYOR_TEST_SLOTS && CONVEYOR_TEST_POOLCMD=\"bash $T/$CASE/pool.sh\" fileeach side bash '' '' \"$wt.testlog/files\" a.test.sh b.test.sh) > \"$T/$CASE/out\" 2>&1 && timed \"$wt\" > \"$T/$CASE/timed\""
+}
+# Bug it catches (#3105): fileeach() logged a pool worker's file with its end line alone, and its `TESTRUN sec` line
+# went only to the step's output, which timed() does not read: a project that set test.poolCommand and followed the
+# manual got no test times from its card runs, and Health said "Test times: Not recorded". Both files are timed now,
+# and the line still shows in the file's output.
+t_packpooltimes() {
+  poolrun 'case $f in a.test.sh) printf "TESTRUN sec\t%s\t1.5\t0.75\n" "$f" ;; *) printf "TESTRUN sec\t%s\t2.25\t1.5\n" "$f" ;; esac'
+  [ "$RC" = 0 ] && [ "$(jq -c . "$T/$CASE/timed" 2>&1)" = '{"a.test.sh":{"sec":1.5,"cpu":0.75},"b.test.sh":{"sec":2.25,"cpu":1.5}}' ] \
+    || fail "timed() did not give the pool worker's times of both files (exit $RC): $(cat "$T/$CASE/timed" "$T/$CASE/wt.testlog/files")"
+  grep -qxF "TESTRUN sec"$'\t'"a.test.sh"$'\t1.5\t0.75' "$T/$CASE/out" || fail "a.test.sh's time line left the run's output: $(cat "$T/$CASE/out")"
+}
+# Bug it would catch: a worker that prints no time line made the copy fail the file or the run. It gives no time, and
+# no error, as before the copy.
+t_packpoolnotime() {
+  poolrun ':'
+  # The run's whole output, so an error it printed (a stderr line of fileeach() or the worker) fails the case too.
+  [ "$RC" = 0 ] && [ "$(jq -c . "$T/$CASE/timed" 2>&1)" = '{}' ] && grep -qxF -- '-- ok b.test.sh' "$T/$CASE/wt.testlog/files" \
+    && [ "$(cat "$T/$CASE/out")" = "$(printf '%s\n' '== a.test.sh' 'ran a.test.sh' '-- ok a.test.sh' '== b.test.sh' 'ran b.test.sh' '-- ok b.test.sh')" ] \
+    || fail "a pool worker with no time line did not pass with no time and no error (exit $RC): $(cat "$T/$CASE/timed" "$T/$CASE/out")"
+}
+# Bug it would catch: a time line that names another file than the one the worker runs was copied, so a worker's stray
+# line timed a file it did not run then.
+t_packpoolother() {
+  poolrun 'printf "TESTRUN sec\tz.test.sh\t3\t1\n"'
+  [ "$RC" = 0 ] && [ "$(jq -c . "$T/$CASE/timed" 2>&1)" = '{}' ] && ! grep -q 'z.test.sh' "$T/$CASE/wt.testlog/files" \
+    || fail "a time line of another file was copied to the run's log (exit $RC): $(cat "$T/$CASE/timed" "$T/$CASE/wt.testlog/files")"
+}
+# Bug it catches (self-heals entry ha606ad006499): in a backquote substitution bash takes out the backslash before a
+# `$`, so `\$'shots'` there runs the shots command; the guard's second pass read the text as written, `$shots`, and
+# passed the line.
+t_packnobrowserbq() {
+  local out s=shots
+  setup '[]'
+  packcopy .conveyor/no-browser-tests.sh .claude/hooks/lib/shell-words.sh
+  mkdir -p "$R/conveyor/tests" && printf '%s\n' "out=\"\`bash conveyor/conveyor.sh \\\$'$s' a b\`\"" > "$R/conveyor/tests/x.test.sh" \
+    && git -C "$R" add -f conveyor/tests/x.test.sh || fail "the test file could not be made"
+  out=$(cd "$R" && bash .conveyor/no-browser-tests.sh 2>&1) && fail "the guard passed the line $(cat "$R/conveyor/tests/x.test.sh"): $out"
+  grep -qF "conveyor/tests/x.test.sh:1:out=" <<<"$out" || fail "the guard's refusal did not name the line $(cat "$R/conveyor/tests/x.test.sh"): $out"
 }

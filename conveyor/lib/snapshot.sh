@@ -177,12 +177,19 @@
 #   unserved: each kind of the queued issues (order), cards (cards, less the held and those a rule skips) and main-red
 #   fixes (red, kind red) that no lane takes, while laneLend is off (unserved(), lib/cardlanes.sh), as {kind, count,
 #   cards: the issue numbers, card ids and main-red commits}; [] when every queued kind has a lane, or the control record does not read.
-# open: every open issue and where it is (issues: each with its labels), below at open; umbrellas: each open parent
+# open: every open issue and where it is (issues: each with its labels and lead, the first paragraph of its body,
+#   for the Board's Start plan: snapopen.lead()), below at open; umbrellas: each open parent
 #   (an issue with GitHub sub-issues) as one entry {issue, title, parts, done, all, inFlight, closed}; null when gh cannot list the issues.
 # control: the whole control record as it stands, start (where new issues start) among it (null when it does
 #   not read); forecast: below, at forecast.
 # modelSettings: the build and review models and efforts in force, where each comes from and the choices: the CLIs
 #   installed on this host with the models each has registered, and why a seat cannot start (modelsettings()).
+# planModels: the models a plan runs on Claude and Codex ({claude, codex}, MODELS0's lists: planseat(),
+#   lib/planrun.sh), for the Board's Start plan; null when MODELS0 does not read as that.
+# researchReports: the research lane's reports, for the Board's Start plan: each .md file under reports/ of the lane's
+#   worktree but its index, reports/INDEX.md, newest first, every one, as {path, title, found: what it found,
+#   from its index line, only with one} (parts.reports(), pylib/snapshot/parts.py); null with no
+#   research lane or no reports/ folder.
 # accounts: the names of the host file's accounts, the choices of the control record's account and reviewAccount.
 # inFlight: each open card on the belt with the accounts it started on, whatever the control record names now:
 #   {card, issue, step (its step on the record: rows.jq x.at), account, reviewAccount}, the accounts as its worktree

@@ -374,6 +374,10 @@ LOG = [(k, lambda x, c, k=k: x.get(k)) for k in ("step", "of", "result", "time",
     ("stop", _stop),
     ("judge", lambda x, c: _judge(x)),
     ("survived", _when(_is("review"), "survived")),
+    # A Test step's run of the issue's hidden test files (hiddentest(), lib/hidden.sh), a blocked line's copy of it marked
+    # seen (hiddenblocked()), and a landed line's landedDiffers (hiddenlanded()): the Board's Hidden tests pill.
+    ("hidden", _when(_is("test", "blocked"), "hidden")),
+    ("landedDiffers", _when(_is("landed"), "landedDiffers")),
     ("loopEnd", lambda x, c: loopend(x) if _is("review", "filed", "loopend")(x) else None),
     ("grown", lambda x, c: _grown(x)),
     ("took", _took),

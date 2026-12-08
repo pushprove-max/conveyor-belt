@@ -391,7 +391,7 @@
     lane.append(bar);
     state.classList.add('tl-state');
     Object.assign(b, { lane, bar, dur: h('span', 'tl-dur'), tip: h('span', 'tl-tip') });
-    li.append(label, state, metaPills(b, at.cost), b.dur, lane, b.tip);
+    li.append(label, state, metaPills(b, at.cost, at.all), b.dur, lane, b.tip);
     // A review's state chip and a mark a severity count (the review parts, parts/belt-reviews.js parts(), with no judge
     // chips) and what the judge made of it (its declined count opening the card's lines in the Declined panel) are one
     // line under the bar: the label is too narrow for them. A review with findings has that line as the summary of one

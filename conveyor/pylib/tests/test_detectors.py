@@ -148,6 +148,13 @@ class Detectors(unittest.TestCase):
         # src/[ab].sh (2 `date -d` lines of the 105 of a.sh and b.sh) was never tested on its proof commits.
         self.assertEqual(self.prove(DATE, 'src/[ab].sh', 'P1', 'P2'), (True, None))
 
+    def test_a_set_with_any_printable_character_is_tested(self):
+        # Bug caught (self-heals entry h44ea71d4415b): the glob check refused an `@` inside a [...] set, which fnmatch
+        # reads, so src/[!@].sh, which fits src/b.sh, was never tested on its proof commits. A set with a space in it,
+        # and an @ outside a set, are still refused.
+        self.assertEqual(self.prove(DATE, 'src/[!@].sh', 'P1', 'P2'), (True, None))
+        self.assertEqual([dt.limits(DATE, g) is None for g in ('src/[!@].sh', 'src/[a b].sh', 'a@b.sh')], [True, False, False])
+
 
 if __name__ == '__main__':
     unittest.main()

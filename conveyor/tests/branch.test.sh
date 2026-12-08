@@ -41,6 +41,36 @@ t_branch() {
   # Landed already: the same branch holds no change against main now, and no card is made for it.
   out=$(loop land-branch fast-lane) && grep -q 'nothing to land' <<<"$out" && [ "$(newest)" = "$c" ] || fail "a branch main already holds made a card or failed: $out"
 }
+# #3110. Bug it catches: `lane fast land` called with the main checkout named through a symlink (a home folder's
+# repos link) gave the reviewer a last-message path (-o) with that symlink in it, which codex 0.173 refuses ("Not a
+# directory"), so the card blocked at review 1 before any work. An ordinary card's review (t_branch) still passes.
+t_lanelandlink() {
+  local v out c
+  branchsetup; v=$T/$CASE/via; ln -s . "$v"
+  # stub: codex refuses an -o path with a symlink in it, as codex 0.173 does
+  printf '%s\n' '[ "$(cd "${out%/*}" && pwd -P)/${out##*/}" = "$out" ] || { echo "Error: Failed to open last message file \"$out\": Not a directory (os error 20)" >&2; exit 1; }' > "$STUB/review-cmd"
+  lv() { (cd "$v/main" && CONVEYOR_MAIN=$v/main CONVEYOR_CARDS=$v/cards bash "$SRC/conveyor.sh" lane fast "$@"); }
+  out=$(lv create 2>&1) || fail "lane fast create failed: $out"
+  echo bee > "$v/main-fast-lane/b.txt" && git -C "$v/main-fast-lane" add b.txt && git -C "$v/main-fast-lane" commit -qm 'fix(tooling): lane change' \
+    || fail "the lane's change could not be committed"
+  echo "$GO" > "$STUB/review.1"
+  out=$(lv land 2>&1) || fail "lane fast land through a symlinked main did not land: $out $(cat "$T/$CASE/cards"/*.err 2>/dev/null)"
+  c=$(newest); [[ $(steps "$c") == *" review "*" landed " ]] && grep -q "card $c, branch fast-lane: landed" <<<"$out" && [ "$(cat "$R/b.txt")" = bee ] \
+    || fail "the lane card was not reviewed and landed, or main lacks the change: $(steps "$c") $out"
+}
+# #3110, the judge of that review step. Bug it catches: judgecodex() gave codex its answer file (-o) by the worktree's
+# path through the symlink, which codex refuses as it refuses the review's.
+t_lanejudgelink() {
+  local w
+  branchsetup; ln -s . "$T/$CASE/via"; w=$T/$CASE/via/cards/c7-7
+  # stub: codex refuses an -o path with a symlink in it, as codex 0.173 does
+  printf '%s\n' '[ "$(cd "${out%/*}" && pwd -P)/${out##*/}" = "$out" ] || { echo "Error: Failed to open last message file \"$out\": Not a directory (os error 20)" >&2; exit 1; }' > "$STUB/review-cmd"
+  echo '{"ok":1}' > "$STUB/review.1"
+  fx_in "w=$w && git -C \"\$MAIN\" worktree add -q --detach \"\$w\" && CALLSEAT='{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}' judgecall \"\$w\" instructions findings"
+  # The call succeeds and its answer reaches <worktree>.judge, the file judgecall reads (not only a path codex took).
+  [ "$RC" = 0 ] && [ "$(cat "$w.judge" 2>/dev/null)" = '{"ok":1}' ] && [ "$(wc -l < "$STUB/reviews")" = 1 ] && ! grep -qs 'Not a directory' "$w.judge.err" \
+    || fail "judgecall on a worktree named through a symlink failed (exit $RC) or gave codex an answer file it refuses or judgecall does not read: $(cat"$w.judge.err" 2>&1) $(cat "$T/$CASE/run.out" 2>&1)"
+}
 t_branchnolink() {
   branchsetup
   # Bug: a branch merged into the card's worktree, then the dependencies could not be linked

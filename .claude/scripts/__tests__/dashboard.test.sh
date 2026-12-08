@@ -299,7 +299,7 @@ q '.panels.board.data.limit == {pct: 3, from: "loop"} and .panels.board.data.oth
 # --- the live feed: a fresh stream.json is Conveyor's part, and no host is asked; --publish builds data.js
 # again from it and the parts the last cycle kept, with no slow read at all ---
 feed() { # <live true|false> <belt card> -- stream.json as dashboard_stream.py writes it
-  jq -cn --argjson s "$(snap "{\"selfheals\":{\"entries\":[],\"fixable\":{\"ids\":[\"h0123456789ab\"],\"estimate\":0.25},\"stepModels\":{\"fix.fixer\":\"m1\"}},\"modelSettings\":{\"builder\":{\"choices\":[\"m1\"]},\"judge\":{}},\"belt\":[{\"card\":\"$2\",\"issue\":5,\"title\":\"T5\",\"step\":\"build\",\"stepAt\":\"$NOWISO\",\"landed\":false,\"tokens\":{\"claude\":0,\"codex\":0},\"usd\":null,\"reading\":false,\"atEnd\":true,\"reviews\":[],\"track\":null}]}")" \
+  jq -cn --argjson s "$(snap "{\"selfheals\":{\"entries\":[],\"fixable\":{\"ids\":[\"h0123456789ab\"],\"estimate\":0.25},\"stepModels\":{\"fix.fixer\":\"m1\"}},\"modelSettings\":{\"builder\":{\"choices\":[\"m1\"]},\"judge\":{}},\"planModels\":{\"claude\":[\"c1\"],\"codex\":[\"g1\"]},\"researchReports\":[{\"path\":\"reports/a.md\",\"title\":\"A\"}],\"belt\":[{\"card\":\"$2\",\"issue\":5,\"title\":\"T5\",\"step\":\"build\",\"stepAt\":\"$NOWISO\",\"landed\":false,\"tokens\":{\"claude\":0,\"codex\":0},\"usd\":null,\"reading\":false,\"atEnd\":true,\"reviews\":[],\"track\":null}]}")" \
     --argjson live "$1" --arg at "$NOWISO" '{host: "devbox", reachable: true, error: null,
       records: [{repo: "sample", snap: $s, steered: true, repoUrl: "https://github.com/o/r", lastPushAt: null}],
       stream: {live: $live, heardAt: $at, since: (if $live then null else $at end), error: (if $live then null else "devbox: no line in 30 s" end)}}' > "$OUT/stream.json"
@@ -330,6 +330,11 @@ q '.panels.declined.data.heals | map(.fixable) == [{ids: ["h0123456789ab"], esti
 # Self-heals rows named no default model.
 q '(.panels.declined.data.heals | map(.stepModels)) == [{"fix.fixer": "m1"}] and .panels.rules.data.healsModels == {"fix.fixer": "m1"}' \
   "--publish keeps the default model of each Self-heals step, on the Self-heals tab and the Rules tab"
+# Bug caught: the publisher left out the snapshot's planModels, so the Plan tab's Start plan offered no Claude or Codex
+# model a plan runs, and said each such seat cannot start.
+q '.panels.rules.data.planModels == {"claude": ["c1"], "codex": ["g1"]}' "--publish gives the Rules tab the models a plan runs"
+# Bug caught: the publisher left out the snapshot's researchReports, so Start plan's Research report listed no report.
+q '.panels.rules.data.researchReports == [{"path": "reports/a.md", "title": "A"}]' "--publish gives the Rules tab the research lane's reports"
 # Bug caught (#3087): the Self-heals tab had no models a step may take, so it named a saved fixer the pack no longer
 # allows, which the engine passes over.
 q '(.panels.declined.data.heals | map(.seats)) == [{"builder": {"choices": ["m1"]}, "reviewer": null}]' "--publish gives the Self-heals tab the builder's and reviewer's models"

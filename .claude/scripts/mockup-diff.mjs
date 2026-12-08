@@ -1,17 +1,23 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: Apache-2.0
 // mockup-diff.mjs <mockup.html> <page.html>: the differences between an approved mockup and a Board page, read in
-// jsdom with no browser. It loads both local files (each page's own scripts run, its local files only: a page asks
-// nothing of the network) and prints, for each of the two in page order, the headings, the button and link labels,
+// jsdom with no browser. It reads the mockup inert (inert(): none of its code runs and it loads no file, as its HTML
+// is not trusted) and loads the page (its own scripts run, its local files only: it asks nothing of the network); it
+// prints, for each of the two in page order, the headings, the button and link labels,
 // the tab names, the panel titles (<summary>) and the text of each chip; then each item that is in one page and not
 // the other (`only in mockup: <kind> <text>`, `only in page: <kind> <text>`) and each item in both whose place in the
-// page order differs (`order: <kind> <text>`). Exit 0 with no difference, 1 with any, 2 when a file cannot be read.
+// page order differs (`order: <kind> <text>`). When the mockup has a script or an event attribute (scripted()), a last
+// line (UNRUN) says that a control its scripts draw is not in the mockup's list.
+// Exit 0 with no difference, 1 with any, 2 when a file cannot be read.
 // The page argument may carry an address part, which the page reads as a browser would, to show one view
 // (`index.html?tab=rules&group=models`); --data <snapshot.json> gives the page that snapshot as its data.js, and the page
 // is read once it drew it. With no --data, the page is read as it loads, with no data; the Board's page (one that
 // loads app.js, boardPage()) is then refused with exit 2, as it would show only its loading view.
 // Text in <script>, <style>, <template> and in an element with `hidden` or aria-hidden="true" is left out. jsdom has no
 // layout: spacing, colours and wrapping are not compared.
+// mockup-diff.mjs --inert <mockup.html> <page.html>: the same report with the page read inert too: no script of
+// either page runs and no file or address is loaded, local files included. It takes no --data, as a page reads its
+// data only through its scripts.
 // mockup-diff.mjs --frames <mockup.html>: the mockup's <pre> frames (a terminal view drawn as fixed-width text) as
 // text, each under its heading and width line, each styled run kept as a mark `{<class>}...{/}` and what each class
 // means listed first under `## Styles` (frames()); nothing, and exit 0, for a mockup with no <pre>.
@@ -23,7 +29,10 @@ import { createRequire } from 'node:module';
 // The terminal-cell width rule /units counts with (frames()): it sets CONVEYOR_CELLS.
 import '../../hooks/cells.js';
 
-const { JSDOM, VirtualConsole, requestInterceptor } = createRequire(import.meta.url)('jsdom');
+// jsdom, loaded at its first use, not on import: conveyor.sh shots imports address(), snapshot() and boardPage() alone,
+// from a plugin copy that may have no jsdom it can resolve. Bug: the import itself failed there on `Cannot find module`.
+let lib = null;
+const jsdom = () => lib || (lib = createRequire(import.meta.url)('jsdom'));
 
 // The most a file may hold: the size a stored mockup may have, read from its one source, the line
 // `MOCKUP_MAX=$((<n> * <n> ...))` (or `MOCKUP_MAX=<n>`) of conveyor/commands/mockup.sh.
@@ -40,7 +49,7 @@ export function limitOf(text) {
 const LEFT_OUT = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT']);
 
 // A page's own files load; any other address (a CDN, a server) is not asked: its load fails as a 404 would.
-const LOCAL_ONLY = { interceptors: [requestInterceptor((req) => (req.url.startsWith('file:') ? undefined : new Response('', { status: 404 })))] };
+const localOnly = () => ({ interceptors: [jsdom().requestInterceptor((req) => (req.url.startsWith('file:') ? undefined : new Response('', { status: 404 })))] });
 
 const flat = (s) => s.replace(/\s+/g, ' ').trim();
 const shown = (el) => !(LEFT_OUT.has(el.tagName) || el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true');
@@ -163,7 +172,7 @@ function served(file, data, opts, at) {
   const dir = path.dirname(path.resolve(file));
   const reply = (body, status = 200) => new Response(body, { status, headers: { 'content-type': 'text/javascript' } });
   opts.url = HOST + encodeURIComponent(path.basename(file)) + at;
-  opts.resources = { interceptors: [requestInterceptor((req) => {
+  opts.resources = { interceptors: [jsdom().requestInterceptor((req) => {
     const u = new URL(req.url);
     if (u.origin !== new URL(HOST).origin) return reply('', 404);
     let rel;
@@ -243,7 +252,7 @@ export function styles(css, classes) {
 // class the frames use (styles(), of the mockup's <style> elements), a blank line after it.
 export function frames(html, plain = false) {
   const { cols } = globalThis.CONVEYOR_CELLS;
-  const dom = new JSDOM(html);
+  const dom = new (jsdom().JSDOM)(html);
   try {
     const doc = dom.window.document;
     const out = [], classes = new Set();
@@ -271,9 +280,10 @@ export function frames(html, plain = false) {
 export async function load(arg, data = null, wait = DATA_WAIT_MS) {
   const { file, at } = address(arg);
   const html = readCapped(file);
+  const { JSDOM, VirtualConsole } = jsdom();
   const opts = { runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: new VirtualConsole() };
   let drawn = null;
-  if (data === null) Object.assign(opts, { url: pathToFileURL(path.resolve(file)).href + at, resources: LOCAL_ONLY });
+  if (data === null) Object.assign(opts, { url: pathToFileURL(path.resolve(file)).href + at, resources: localOnly() });
   else drawn = served(file, data, opts, at);
   const dom = new JSDOM(html, opts);
   const w = dom.window;
@@ -291,9 +301,34 @@ export async function load(arg, data = null, wait = DATA_WAIT_MS) {
   return dom;
 }
 
+// inert(arg): the document of page argument arg (address(): the address part is left out, as no script reads it) as
+// its HTML is, parsed with no script run (no runScripts, so no <script> and no on* attribute runs) and no resource
+// loaded (no resources option: no script, style, frame or image is asked of disk or network). The page has no file:
+// address, so nothing it names resolves to the host's files. Throws as readCapped() does.
+export function inert(arg) {
+  const { JSDOM, VirtualConsole } = jsdom();
+  return new JSDOM(readCapped(address(arg).file), { virtualConsole: new VirtualConsole() });
+}
+
+// scripted(doc): true when the document has code that an inert read does not run: a <script> element or an `on...`
+// event attribute. A control such code draws is not in the inert list.
+export function scripted(doc) {
+  return !!doc.querySelector('script') || [...doc.querySelectorAll('*')].some((el) => [...el.attributes].some((a) => /^on/i.test(a.name)));
+}
+
+// The line main() adds when the mockup is scripted(): a control its scripts draw is not in the mockup's list (it shows
+// as `only in page` when the page draws it, and nowhere with --inert, where the page's scripts do not run either).
+export const UNRUN = "note: the mockup's scripts did not run; a control they draw is not in the mockup's list: compare it with the mockup's source";
+
 // main(args): {code, out}; the command prints out and ends with code.
 export async function main(args) {
-  const usage = { code: 2, out: 'usage: mockup-diff.mjs <mockup.html> <page.html>[?<address>] [--data <snapshot.json>] | --frames [--plain] <mockup.html>' };
+  const usage = { code: 2, out: 'usage: mockup-diff.mjs <mockup.html> <page.html>[?<address>] [--data <snapshot.json>] | --inert <mockup.html> <page.html> | --frames [--plain] <mockup.html>' };
+  // --inert comes first and takes the two pages alone: no --data, --frames or --plain with it.
+  const isInert = args[0] === '--inert';
+  if (isInert) {
+    if (args.length !== 3 || args.slice(1).some((a) => a.startsWith('--'))) return usage;
+    args = args.slice(1);
+  } else if (args.includes('--inert')) return usage;
   if (args.includes('--frames')) {
     const plain = args[1] === '--plain';
     if (args.length !== (plain ? 3 : 2) || args[0] !== '--frames') return usage;
@@ -316,14 +351,20 @@ export async function main(args) {
     if (boardPage(html)) return { code: 2, out: `mockup-diff: ${args[1]} is the Board's page, which shows no data with no --data <snapshot.json>` };
   }
   const lists = [];
+  let unrun = false;
   for (const [n, file] of args.entries()) {
     let dom;
-    try { dom = await load(file, n === 1 ? data : null); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${file}: ${e.message}` }; }
-    try { lists.push(items(dom.window.document)); } finally { dom.window.close(); }
+    // The mockup (n 0) is always read inert: a stored mockup is HTML from outside the repository, so none of its code runs.
+    try { dom = isInert || n === 0 ? inert(file) : await load(file, data); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${file}: ${e.message}` }; }
+    try {
+      lists.push(items(dom.window.document));
+      if (n === 0) unrun = scripted(dom.window.document);
+    } finally { dom.window.close(); }
   }
   const [mock, page] = lists;
   const diff = compare(mock, page);
   const out = [`mockup ${args[0]}:`, ...mock.map((x) => `  ${key(x)}`), `page ${args[1]}:`, ...page.map((x) => `  ${key(x)}`), ...diff];
+  if (unrun) out.push(UNRUN);
   return { code: diff.length ? 1 : 0, out: out.join('\n') };
 }
 

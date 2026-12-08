@@ -225,12 +225,12 @@ cardnew() { # [--release <version>] <title> <body>
   tahold "$n" 'it was filed for a Foreman session'
 }
 # Takes the entry of <card id> out of the record while no card has picked it (a follow-up withdrawn: unfile()). A picked
-# one stays: its card is on the belt. One writer at a time, as tcadd() is.
+# one stays: its card is on the belt. One writer at a time, as tcadd() is. Fails when the record cannot be locked, read or written.
 tcdrop() { # <card id>
   local lock rec
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || return 1
   rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || { exec {lock}>&-; return 1; }
-  jq -c --arg c "$1" '{cards: map(select(.id != $c or .card != null))}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" || rm -f "$TACARDS.new"
+  jq -c --arg c "$1" '{cards: map(select(.id != $c or .card != null))}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; exec {lock}>&-; return 1; } # bug: a write that failed returned 0, and unfile() counted the card withdrawn
   exec {lock}>&-
 }
 # A card id no card has yet: its second, its project and its issue 0, as every card of issue 0 is named. One that a
@@ -652,7 +652,7 @@ tarun() { # <the record> <worktree> <prompt>
   elif [ $rc = 0 ]; then state=done
   else state=failed; why=$(jq -cn --arg r "exit $rc: $(tail -n 5 "$f.err" 2>/dev/null)" '$r[0:600]'); fi
   if [ "$how" = suite-plan ]; then hv=$(spparse "$f.txt" "$r") || hv='{"toggles": [], "cards": [], "skipped": []}'; elif [ "$how" = pattern-scan ]; then # spparse(): lib/suiteplan.sh
-    hv=$(psend "$f.txt" "$r" "$state") || { state=failed why=$(jq -cn --arg r "$hv" '$r[0:600]'); hv='{}'; } # psend(): lib/patternscan.sh, which keeps a done one's patterns
+    psend "$f.txt" "$r" "$state" > "$f.hv"; k=$?; hv=$(cat "$f.hv"); rm -f "$f.hv"; [ "$k" != 3 ] || state=stopped; [[ $k = [03] ]] || { state=failed why=$(jq -cn --arg r "$hv" '$r[0:600]'); hv='{}'; } # psend(): lib/patternscan.sh, which keeps a done one's patterns; run in this shell, so it sees a stop that came while it read the text (3)
   elif [ "$how" = judge ]; then
     hv=$(tajudged "$f.txt" "$wt" "$(jq -r .file <<<"$r")") || hv='{"verdict": "no verdict"}'
   elif [ "$how" = debug ] && ! k=$(tadebugkeep "$wt" "$f" "$(jq -r .commit <<<"$r")"); then state=failed why=${k:-null} keep=1; fi # its fix in the worktree alone

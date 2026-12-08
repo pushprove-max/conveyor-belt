@@ -24,6 +24,7 @@ from dataclasses import field
 from typing import Annotated, Any, Literal, get_args
 
 from .controlrecord import ControlRecord, SeatRecord, load_control
+from .hiddenrec import Hidden
 from .jsontype import (
     ABSENT,
     ALT,
@@ -49,15 +50,12 @@ WS = "[ \t\n\v\f\r]*"
 # and 2 of each other number, each in its range, and spaces after.
 DATE = re.compile(f"{WS}([0-9]{{1,4}})-{WS}([0-9]{{1,2}})-{WS}([0-9]{{1,2}})T{WS}([0-9]{{1,2}}):{WS}([0-9]{{1,2}}):{WS}([0-9]{{1,2}})Z{WS}")
 
-
 def date(v):
     m = DATE.fullmatch(v)
     return bool(m) and 1 <= int(m[2]) <= 12 and 1 <= int(m[3]) <= 31 and int(m[4]) <= 23 and int(m[5]) <= 59 and int(m[6]) <= 61
 
-
 def commit(v):
     return re.search(r"^([0-9a-f]{40}|[0-9a-f]{64})$", v) is not None
-
 
 Date = Annotated[str, date]
 Strs = list[str]
@@ -243,13 +241,13 @@ class MutationFile(Shape):
     score: float | None
     why: str = ABSENT
 
-
 def mutscored(v):
     return all((m["score"] is None) == ("why" in m) for m in v)
 
 class Verdict(Shape):
     case: str
     verdict: Literal["card", "main", "machine", "flaky"]
+    why: AStr = ABSENT  # a selection error's (verdicts(), lib/mainred.sh): #3109, a test line with one was refused and its card blocked
 
 class MainRun(Shape):
     exit: float
@@ -516,6 +514,7 @@ class CardRecord(Shape):
     yesFrom: ANum = ABSENT
     contractWaived: AStr = ABSENT  # landed: the owner's reason to let it past the persisted-contract check (landone())
     zeroTests: Literal[True] = ABSENT  # landed: with no linked test after it went back once for one (lib/zerotests.sh)
+    landedDiffers: Literal[True] = ABSENT  # landed: its change is not the one its hidden tests ran on (hiddenlanded(), lib/hidden.sh)
     open: AStrs = ABSENT  # the unmet Done-when items a landed card keeps its issue open for, on its landed and issue lines (lib/dwopen.sh)
     paths: AStrs = ABSENT
     pid: ANum = ABSENT
@@ -532,6 +531,7 @@ class CardRecord(Shape):
     failures: Annotated[Failures, ALT] = ABSENT
     mutation: Annotated[list[MutationFile], ALT, mutscored] = ABSENT
     mutationResumes: ANum = ABSENT
+    hidden: Hidden = ABSENT
     rerun: Annotated[Rerun, ALT] = ABSENT
     repo: AStr = ABSENT
     account: AStr = ABSENT
@@ -706,8 +706,8 @@ def card_rules(r):
         (step != "loopend" or (result == "ok" and g("stop") == "new-p2")) and (g("stop") is None or (step in ("review", "filed", "loopend") and all(conform(float, g(k)) and g(k) >= 0 for k in ("pass", "rounds")))),  # loopend: new-p2 alone (cardfix(), lib/card.sh)
         g("skipped") is None or (step == "test" and result in ("skipped", "fail")),
         g("mutation") in (None, False) or step in ("test", "build", "fix"),
-        g("mutationResumes") is None or g("mutationResumes") is False or (step in ("build", "fix") and g("mutation") not in (None, False)
-                                         and g("mutationResumes") >= 0 and g("mutationResumes") == int(g("mutationResumes"))),
+        "hidden" not in r or step == "test" or (step == "blocked" and isinstance(g("hidden"), dict) and g("hidden").get("seen") is True), "landedDiffers" not in r or step == "landed",
+        g("mutationResumes") is None or g("mutationResumes") is False or (step in ("build", "fix") and g("mutation") not in (None, False) and g("mutationResumes") >= 0 and g("mutationResumes") == int(g("mutationResumes"))),
         g("proofLines") is None or step == "review",
         g("split") is None or (result in ("kept", "split") and (g("split")["verdict"] == "split") == (result == "split")),
         g("amend") is None or result == "ok",

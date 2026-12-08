@@ -249,6 +249,11 @@ A retried card gets a new copy. The copy goes when the card ends. With no mockup
 card that blocks keeps its copy with its kept patch. A retried card that would land that patch with no review gets a
 review first, with no build, when the mockup you stored since is not the one the kept review read.
 
+`node .claude/scripts/mockup-diff.mjs <mockup.html> <page.html>` lists the headings, buttons, links, tabs, panels and
+chips that are in one page only or in a different order. It runs no script of the mockup. When the mockup has a
+script, the output ends with `note: the mockup's scripts did not run`. A control that those scripts draw is not in the
+mockup's list. Compare those controls with the mockup's lines.
+
 A mockup can draw a terminal view as fixed-width text in `<pre>` elements. Then the card also gets
 `<worktree>.mockup.frames.txt` beside the copy. It holds the text of each `<pre>`, with tags removed and entities
 decoded. Above each frame are a line `## <the nearest heading before it>` and a line `width <the longest line's
@@ -1357,6 +1362,38 @@ command give the change. When that run gave a test file only its changed cases, 
 cases again, but it runs the other cases that its list gives that file, such as a case that a link names.
 When a fix after a `NO-GO` changed the card's files, or a merge onto main put the pass in doubt, the Test step runs
 the tests again.
+
+An issue can have hidden test files: test files that you store with `conveyor.sh hidden put`
+([Commands](commands.md)), apart from the card's builder. When the card's own tests pass and its issue has such files,
+also when the repair lane passes them, the Test step makes a separate worktree of the card's commit. It puts each file at its path there and runs it with the
+pack's `test.fileCommand`. The builder's worktree gets none of the files, and the brief and the card rules do not
+name them. The card's test line gets `hidden`: the commit that ran them, the `git patch-id` of the change, each
+file's path, sentence, exit and seconds, and whether all passed. The full output of the run goes to
+`hidden/<issue>/runs/<card>.log` in the state folder. When the step cannot write that output, the card stops and
+nothing lands. A hidden file that fails is a failure of the Test step, with the
+same fix rounds and the same limit. When a fix round leaves the change as it was and the same file fails the same way
+on the same `main`, the card stops at once, as it does for its own tests. A file that `put` replaced is a new file
+here, and it gets the next fix round. The fix session gets only the line "A hidden
+test failed. It checks: " and the sentence stored with the file: no file name, no test name and no output. The step
+runs each file as it was when the step started, with its own sentence, even when a `put` replaces it during the run.
+An issue with no hidden file sees no change.
+
+When Conveyor splits an issue into parts, the hidden files of that issue run only in the Test step of the last part.
+That is the part whose Test step starts when each other part has landed, is already done on `main` or was shut. A
+part whose Test step starts while another part is still open runs no hidden file. The last part runs them on its own
+commit, which has the landed parts under it, and a failure there is a failure of that part's Test step. When a slice
+is cut from the last part after its hidden run, the slice runs the hidden files again. Each part keeps its own run in
+its test line and in `hidden/<issue>/runs/<card>.log`, under the number of the issue that was split.
+
+Hidden files are a pilot and not a security boundary. Conveyor does not stop the builder from reading the state
+folder, so a builder that looks for the files can find them. The pilot does not block that read: it only marks it.
+After each build or fix session, Conveyor searches the session's output for `hidden/<issue>/`. When it finds that
+text, the `hidden` record of the next Test step has `seen: true`. When the card is blocked before that step and
+had a hidden run before, its `blocked` line gets the card's last `hidden` record with `seen: true`. At landing, Conveyor compares the `git patch-id` of
+the change that lands with the `patchId` of the card's last hidden run. When they differ, the `landed` line gets
+`landedDiffers: true`. A rebase onto a newer `main` that leaves the change as it was keeps the same patch-id. The
+Board shows each run in the Card Inspector's Tests row as a **Hidden tests** pill
+([The Board](board.md)).
 
 Each failing case shows where it failed when the output has a stack trace after its failure line. Its line ends with
 `(at <file>:<line>: <that line's text>)`. For a JavaScript stack, this is the first frame of the stack that is in a

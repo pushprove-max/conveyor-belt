@@ -590,7 +590,13 @@ def lmore(ln):
          "output": ln.get("tail") if out or (st == "review" and test(alt(ln.get("tail"), ""), "(^|\n)(OUTSIDE|SELFHEALS): ")) else None,
          "failures": ln.get("failures") if st == "test" and r != "pass" else None, "coverage": ln.get("coverage") if st == "test" else None,
          "reason": ln.get("reason") if st == "fix" else None, "checkFailed": ln.get("checkFailed"), "gate": ln.get("gate") if st == "lint" else None,
-         "lint": lc if st == "lint" and jlen(lc) > 0 else None}
+         "lint": lc if st == "lint" and jlen(lc) > 0 else None,
+         # The Board's Hidden tests pill (app-steps.js hiddenPill): a Test step's hidden run, a blocked line's mark that a
+         # session read the store (its copy of the last run, seen true: hiddenblocked(), lib/hidden.sh), and a landed
+         # change that is not the one the run checked (hiddenlanded()).
+         "hidden": ln.get("hidden") if st == "test" and isinstance(ln.get("hidden"), dict) else None,
+         "hiddenSeen": True if st == "blocked" and isinstance(ln.get("hidden"), dict) and ln["hidden"].get("seen") is True else None,
+         "landedDiffers": True if st == "landed" and ln.get("landedDiffers") is True else None}
     return {k: v for k, v in d.items() if v is not None and v != ""}
 
 

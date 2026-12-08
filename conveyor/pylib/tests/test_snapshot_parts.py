@@ -10,6 +10,7 @@ module named below changes, or from the repository's root: python3 -S -m unittes
 # unit: conveyor/pylib/snapshot/stuck.py
 import calendar
 import importlib
+import json
 import os
 import shutil
 import subprocess
@@ -564,6 +565,49 @@ class Priced(unittest.TestCase):
         self.assertEqual(got, ([{"card": "c1", "usd": None, "steps": [{"step": "build", "usd": None}, {"step": "review", "usd": None}]},
                                 {"card": "c2", "usd": None, "steps": [], "live": {"step": "build", "usd": None}},
                                 {"card": "c3", "usd": None, "steps": []}], None, False))
+
+
+class Reports(unittest.TestCase):
+    def test_index_is_no_report_and_gives_what_each_found(self):
+        """Bugs: the research lane's reports/INDEX.md, which each session adds its report to, listed as a report, so
+        Start plan's Research report could fill the brief from the index; and a report with no word of what it found,
+        so its brief carried only a path the planner's worktree of main has not. found is the report's index line; a
+        report the index has no line for, or a line of another shape, has none."""
+        parts = importlib.import_module("pylib.snapshot.parts")
+        index = ("2026-12-05 reports/2026-12-05/queue.md Reduce queue snapshot latency on 500-issue repos.\n"
+                 "2026-12-05 2026-12-05/plain.md\nnot a line of the index\n")
+        with tempfile.TemporaryDirectory() as d:
+            rw = os.path.join(d, "research")
+            os.makedirs(os.path.join(rw, "reports", "2026-12-05"))
+            for rel, text, t in (("2026-12-05/queue.md", "# Queue latency\n", NOW - 60), ("2026-12-05/plain.md", "x\n", NOW - 30),
+                                 ("INDEX.md", index, NOW)):
+                with open(os.path.join(rw, "reports", rel), "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                os.utime(os.path.join(rw, "reports", rel), (t, t))
+            with open(os.path.join(d, "host.json"), "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"records": [{"repo": "ex", "main": d, "lanes": {"research": {"worktree": rw}}}]}))
+            got = parts.reports(mock.Mock(host=os.path.join(d, "host.json"), main=d, home=d))
+        self.assertEqual(got, [{"path": "reports/2026-12-05/plain.md", "title": ""},
+                               {"path": "reports/2026-12-05/queue.md", "title": "Queue latency",
+                                "found": "Reduce queue snapshot latency on 500-issue repos."}])
+
+    def test_every_report_is_listed(self):
+        """Bug: the list was cut to the newest 50, so after the lane wrote 51 reports in its dated folders the oldest
+        could not be picked in Start plan's Research report (the old text field took its path)."""
+        parts = importlib.import_module("pylib.snapshot.parts")
+        with tempfile.TemporaryDirectory() as d:
+            rw = os.path.join(d, "research")
+            for i in range(51):
+                p = os.path.join(rw, "reports", f"2026-11-{1 + i % 30:02d}", f"r{i:02d}.md")
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p, "w", encoding="utf-8") as fh:
+                    fh.write(f"# Report {i}\n")
+                os.utime(p, (NOW - 1000 + i, NOW - 1000 + i))
+            with open(os.path.join(d, "host.json"), "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"records": [{"repo": "ex", "main": d, "lanes": {"research": {"worktree": rw}}}]}))
+            got = parts.reports(mock.Mock(host=os.path.join(d, "host.json"), main=d, home=d))
+        self.assertEqual(len(got), 51)
+        self.assertEqual(got[-1], {"path": "reports/2026-11-01/r00.md", "title": "Report 0"})
 
 
 class WholeRuns(unittest.TestCase):

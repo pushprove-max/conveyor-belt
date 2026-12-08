@@ -14,8 +14,8 @@
   const FIELD = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
   // What a modal or a drawer makes inert (the mockup's): the Top Telemetry Strip stays, as its controls open popovers.
   const BEHIND = ['workspace', 'kpi-strip', 'subribbon'];
-  // The page's one-key shortcuts: the shell's 1 to 8 and n, app.js's /, and ?, t and d here.
-  const KEYS = new Set(['1', '2', '3', '4', '5', '6', '7', '8', 'n', '/', '?', 't', 'd']);
+  // The page's one-key shortcuts: the shell's 1 to 9 and n, app.js's /, and ?, t and d here.
+  const KEYS = new Set(['1', '2', '3', '4', '5', '6', '7', '8', '9', 'n', '/', '?', 't', 'd']);
   // How long a toast stays (the mockup's): one with Undo stays for the time to press it.
   const TOAST_MS = 4200, UNDO_MS = 7000;
   const byId = (id) => document.getElementById(id);
@@ -85,14 +85,15 @@
   // first (else its first control). Esc gives the focus back to from (the control pressed to open it), else to what had
   // the focus, but for a control in the popover it closes (a Menu item, hidden): then to that popover's opener. from
   // can be a function that gives that control when Esc is pressed: for a control a live update can draw again.
-  function dialog(el, kind = 'modal', first = null, from = null) {
-    const was = current(), had = document.activeElement;
+  // quiet: the focus goes in with the page left where it is (focusQuiet), not scrolled to it.
+  function dialog(el, kind = 'modal', first = null, from = null, quiet = false) {
+    const was = current(), had = document.activeElement, into = quiet ? DASH_FOCUS.focusQuiet : DASH_FOCUS.focusInto;
     const opener = from instanceof window.Element || typeof from === 'function' ? from : (was && (!had || had === document.body || was.el.contains(had)) ? was.opener : had);
     close(false);
     show(kind, el, opener, null);
     const f = first || focusables(el)[0];
-    if (f) DASH_FOCUS.focusInto(f);
-    else { el.tabIndex = -1; DASH_FOCUS.focusInto(el); }
+    if (f) into(f);
+    else { el.tabIndex = -1; into(el); }
   }
   const shows = (el) => { const s = current(); return Boolean(s && s.el === el); };
   // Tab and Shift+Tab go round the controls of the modal or the drawer, and into it from outside.

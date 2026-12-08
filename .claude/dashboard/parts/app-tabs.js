@@ -6,9 +6,9 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, drawTabs, h, helpLine, icon, idsOf,
+  let app, NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, drawTabs, fill, h, helpLine, icon, idsOf,
     follow, modules, now, panels, partOf, restart, say, setAttr, setData, setHidden, setStyle, setText, tabOf, twice, when;
-  const bindNames = () => ({ NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, drawTabs, h,
+  const bindNames = () => ({ NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, drawTabs, fill, h,
     helpLine, icon, idsOf, follow, modules, now, panels, partOf, restart, say, setAttr, setData, setHidden, setStyle, setText, tabOf, twice, when } = app);
 
   // ---- the tabs (TABS), kept in the address and in this browser ----
@@ -254,8 +254,10 @@
   // project the Board steers when it asked for none, or for one the server does not hold): the Board's, the Rules', the Tests' and the
   // Benchmarks' others are empty, and the declined part has no heals. Data.js holds them all (app.last.cut is false).
   // Each tab, with the server's name of it and the parts it asks for. Rules asks for every project's (Presets and Set
-  // up a project list each one); Self-heals for its list, which holds every project's entries.
-  const PART_TABS = { overview: ['overview', ['board', 'rules']], rules: ['rules', ['rules']], tests: ['tests', ['tests']], bench: ['bench', ['bench']], selfheals: ['heals', ['declined']] };
+  // up a project list each one); Self-heals for its list, which holds every project's entries. Plan (parts/plan-page.js)
+  // asks for the Rules part of the steered project alone, and waits for it.
+  const PART_TABS = { overview: ['overview', ['board', 'rules']], rules: ['rules', ['rules']], tests: ['tests', ['tests']], bench: ['bench', ['bench']], selfheals: ['heals', ['declined']],
+    plan: ['rules', ['rules']] };
   const PARTS_OF = Object.fromEntries(Object.values(PART_TABS));  // the server's tab -> its parts
   // The tabs whose parts the panels of tab t read too (reads, panel(): the Rules tab's Card Spine row reads the Tests
   // part, parts/rules-spine.js): their asks go out with t's own, and their answer draws those panels again (redrawParts).
@@ -477,10 +479,17 @@
     arrange();
     say(`${TABS.find((x) => x[0] === t)[1]} tab`);
   }
+  // text: a string, drawn as it is; or a list of lines, each drawn with its own code spans (`x`) as code (fill,
+  // app-text.js) and joined by " · ": a code span never runs from one line into the next. The title has the lines
+  // without their backticks.
+  const tipLine = (s) => fill(h('span'), s, null, new Set(), 'tip');
   function tip(el, text) {
+    const lines = Array.isArray(text) ? text.filter((s) => typeof s === 'string' && s) : null;
+    const plain = lines ? lines.map((s) => tipLine(s).textContent).join(' · ') : text;
     // Written only when it differs: a draw sets the same tip again on each refresh (the head's tiles, a card's steps).
-    setAttr(el, 'title', text || null); setData(el, 'tip', text || null);
-    if (el === app.tipAt) { if (text) openTip(el); else closeTip(); }
+    setAttr(el, 'title', plain || null); setData(el, 'tip', plain || null);
+    setData(el, 'tipLines', lines && lines.length ? JSON.stringify(lines) : null);
+    if (el === app.tipAt) { if (plain) openTip(el); else closeTip(); }
     return el;
   }
   function tipBox() {
@@ -496,8 +505,12 @@
   }
   // Each value written only when it differs: a draw that sets an open tip's item to the same tip (tip()) opens it again.
   function openTip(el) {
-    const box = tipBox();
-    setText(box, el.dataset.tip);
+    const box = tipBox(), lines = el.dataset.tipLines, of = lines ? `lines:${lines}` : `text:${el.dataset.tip}`;
+    if (box.dataset.of !== of) {
+      if (lines) box.replaceChildren(...JSON.parse(lines).flatMap((s, i) => (i ? [' · ', tipLine(s)] : [tipLine(s)])));
+      else setText(box, el.dataset.tip);
+      box.dataset.of = of;
+    }
     setHidden(box, false);
     placeTip(el);
     setAttr(el, 'aria-describedby', box.id);

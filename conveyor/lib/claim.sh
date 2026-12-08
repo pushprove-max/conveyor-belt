@@ -862,6 +862,7 @@ landone() { # <the arguments of land()>
   contractrange . "$base" "$sha" "$wv" || { readyrm "$3"; echo "$CONTRACTNO$1's change on the commit it would land on, or could not run; nothing was landed: ${CONTRACT_OUT:0:600}"; return 1; }
   p=false; ! product "$sha" || p=true
   x=$(jq -c --arg s "$sha" --argjson p "$p" '. + {sha: $s, product: $p}' <<<"$x")
+  x=$(hiddenlanded "$1" "$base" "$sha" <<<"$x") # landedDiffers: the change that lands is not the one its hidden tests ran on (lib/hidden.sh)
   onmain && [ "$(git rev-parse "refs/heads/$BRANCH")" = "$base" ] || { echo "main moved during the landing; nothing was landed"; return 1; }
   err=$(git diff --binary --no-renames "$base" "$sha" | git apply --index 2>&1) || { echo "rebase onto main conflicts: ${err:0:600}"; return 1; }
   git update-ref -m "conveyor $1" "refs/heads/$BRANCH" "$sha" "$base" \

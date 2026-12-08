@@ -349,7 +349,7 @@ The loop:
 Cards:
 
 - `parts <parent> <issue>...` attaches the issues as GitHub sub-issues of the parent. `parts <parent> --new <title> <body>...` files the parts in order, each held and each waiting on the one before it, and attaches them ([Issues](#issues)).
-- `planissues <plan-file> [--mockup <file | ->] <title> <body> [<title> <body>]...` files the issues of an approved plan, held, in the order given, with no type label unless a body's `Labels:` line names it; that line can also name the area label ([Foreman](foreman.md#filing-a-plan)). It files nothing when an item of the plan is in no body and not in the plan's `## Not filed` section. With `--mockup`, it also files nothing when a mockup line that draws a control is in no body's `Mockup lines:` range and not on the plan's `Mockup not built:` line ([Foreman](foreman.md#filing-a-plan)). With `--mockup -`, it reads the mockup from stdin. The Foreman runs it as `foreman.sh ask <project> planissues <plan-file> --mockup <file> ...`, which sends the mockup from the Foreman's machine.
+- `planissues <plan-file> [--mockup <file | ->] [--filed <n>[,<n>...] | --check] <title> <body> [<title> <body>]...` files the issues of an approved plan, held, in the order given, with no type label unless a body's `Labels:` line names it; that line can also name the area label ([Foreman](foreman.md#filing-a-plan)). It files nothing when an item of the plan is in no body and not in the plan's `## Not filed` section, when a body has no `Benefit:` or `Guards:` line, or, in a public repository, when the privacy check flags a title or a body. With `--mockup`, it also files nothing when a mockup line that draws a control is in no body's `Mockup lines:` range and not on the plan's `Mockup not built:` line ([Foreman](foreman.md#filing-a-plan)). With `--mockup -`, it reads the mockup from stdin. The Foreman runs it as `foreman.sh ask <project> planissues <plan-file> --mockup <file> ...`, which sends the mockup from the Foreman's machine. With `--check`, it makes each check, files nothing and writes nothing to GitHub. With `--filed`, the numbers are the issues filed before for the first titles and bodies: it makes each check of all of them, files only the issues after them, and reads each `Depends on: @<k>` line as those numbers. A body with a `Mockup lines:` line needs `--mockup`.
 - `retry <issue>` gives a blocked card back; with `--fresh`, its next card builds from nothing. `shut <issue>` stops an open card and shuts it, or shuts a blocked card, with the reason "shut by the owner": the loop does not pick the issue again until you run `retry <issue>`. The Board's Close closes the issue, then runs `shut <issue> --closed`: the loop picks the issue again after it is opened again, unless the control record still holds it. Close leaves a held issue held, so when you open it again, also release it with `control release <issue>`. `unblock <issue> --hold` holds a
   blocked card's issue and keeps its work. A main-red fix
   card has no issue. It shows as "Main is red (<commit>)". A card from the Tests page with the Rules tab's Tests page
@@ -585,7 +585,7 @@ Tests:
   `heals harm`, `heals drop` and `heals batch` on the entries that you pick, and **Audit self-heal patterns** on the
   Self-heals tab starts a scan with `--source selfheals` ([Tests page](board.md#tests-page)).
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
-  one.
+  one. A scan that you stop while it reads the model's text keeps no patterns.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off
   (`conveyor/README.md`, Test actions).
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
@@ -610,6 +610,25 @@ Tests:
   space, is refused with a reason, and nothing is stored. `-` in place of the file reads it from standard input. The
   Foreman runs it as `foreman.sh ask <project> mockup <issue> <file>`, which sends the file from the Foreman's machine.
   A card of the issue gets a copy beside its worktree ([How a card goes](cards.md#build)).
+- `hidden put <issue> <path> <file> --says "<sentence>"` stores a hidden test file for one issue: a test file that you
+  write apart from the card's builder. `<path>` is where the file goes in the repository for a run. `--says` is one
+  sentence about the behaviour that the file checks. The file goes to `hidden/<issue>/files/<path>` in the state
+  folder (`conveyor.sh state-dir`), and `hidden/<issue>/hidden.json` gets its path, its sentence and its sha256. `put`
+  first runs the file one time on the head of `main`, in a worktree of its own, with the pack's `test.fileCommand`.
+  It stores the file only when the file fails there, because a file that passes on `main` checks nothing that the
+  issue changes. Each of these is refused with a reason, exit 1, and nothing is stored: a file that passes on
+  `main`, a run on `main` that gives no result, a failure that an empty file at the same path also gives with the
+  same output (the test runner refused the file and ran no test), a path that exists on `main`, a path through a link
+  in the worktree (for example `node_modules`), a path with a character outside ASCII, a path that the pack's
+  `tests.patterns` do not fit, a sixth file for one issue, a file over 1 MB, and a `--says` text over 200 characters
+  or of more than one line. A path also cannot clash with a path on `main` or with a stored path: two paths clash
+  when they differ only in upper and lower case, or when one is a file and the other is in a folder with its name.
+  A second `put` of a stored path replaces that file. A card of the issue runs the stored files in its Test step
+  ([How a card goes](cards.md#tests)), and the Board shows the result as a **Hidden tests** pill in the Card
+  Inspector's Tests row. A part of a split issue runs none of them. The files are a pilot and not a security
+  boundary: a builder can read the state folder, and the pilot only marks that read.
+- `hidden list <issue>` prints each stored file of the issue as `<path>: <says>`.
+- `hidden drop <issue>` deletes the issue's hidden test files.
 - `shots <mockup.html> <page.html> [--data <snapshot.json>]` takes pictures of a mockup and of a page in a browser,
   to show spacing, colour and wrapping. Run it in a card's worktree. It writes four PNG files to `<worktree>.shots/`,
   beside the worktree: the mockup and the page, each 1280 and 390 CSS pixels wide and the full page up to 6,000 pixels
@@ -621,7 +640,14 @@ Tests:
   `conveyor.sh snapshot`, because the page shows nothing from it. Both commands also refuse the Board's page (a page
   that loads `app.js`) with no `--data`, because that page shows no data from the file alone. `shots` takes that page
   with no `--data` when a `data.js` file is in the same folder, as with the Board in the state folder, because the
-  page then reads its data from that file. The browser is the Chromium that
+  page then reads its data from that file. `shots` never opens the mockup from disk. It serves the mockup file alone
+  from 127.0.0.1, with its scripts off, and the mockup loads nothing else. A picture, style or script file that the
+  mockup names does not show. When the browser cannot turn scripts off, the run ends 1 and the mockup is not
+  shown. The page runs its own scripts only when it is a file of the worktree, or a copy of a file that the main
+  checkout's last commit holds, or a copy of a Board file of the plugin that the Board's service runs, of any version.
+  The installed Board's page is such a copy in any folder. The browser shows any other page as
+  it shows the mockup, with no scripts. A page shown with no
+  scripts still gets its `--data` file checked, and a file with no `panels` object stops the run. The browser is the Chromium that
   Playwright installed on the host. The machine runs one browser at a time, and the browser holds one test slot while
   it runs. A run that fails takes no pictures, and the card goes on. These exit codes tell why:
   - 3: another card held the browser for 300 seconds (`shots: another card holds the browser; no pictures taken`).
@@ -805,6 +831,103 @@ Findings that repeat:
   group, the group shows why, and the command exits 1. With no
   group, it prints one line that says so.
 
+Plans:
+
+- `plan start --cli <cli> --model <model> --effort <effort> [--usd <dollars>] <message file | ->` starts a new plan
+  with one model and prints its id. You choose the CLI (`claude`, `codex`, `opencode` or `antigravity`), the model
+  and the effort. No seat of the belt is used. A Claude or Codex model must be one of the engine's own list. An
+  OpenCode model is `opencode:<provider>/<model>`. The effort must be one that the model takes. The CLI must be
+  installed on this host. If one of these is wrong, nothing starts and the command exits 2. `--usd` sets the cap of
+  the plan in dollars. Without it, the plan has a cap of 5 dollars. A relative message file is read from the folder
+  that you run the command in.
+- `plan step <id> <message file | ->` sends your next message and starts the next turn.
+- `plan mockup <id> <message file | ->` starts a turn as `plan step` does. When the turn ends with an answer, the
+  answer is kept as the plan's mockup `mockup`, as `plan artifact <id> mockup mockup` keeps it. A `plan resume` of
+  that turn keeps its answer as the mockup too.
+- `plan resume <id> [--rev <planRev>]` runs the last turn again when it ended with no answer: it was stopped, it
+  failed or it timed out.
+- `plan stop <id> [--rev <planRev>] [<run>]` stops the turn that runs, with each process that it started. The
+  messages, the events and the output of the earlier turns stay. If the turn ended before the stop got to it, the
+  command says how it ended. With `<run>`, the command stops only that run: if another run of the plan runs, it stops
+  nothing and exits 2.
+- With `--rev`, `plan resume` and `plan stop` change nothing and exit 2 if the plan's `planRev` (in `plan list`) is
+  not that number, for example when a run started after you read it.
+- `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent. Its `saved` tells
+  if the plan has a decision, a mockup, a review that is done and not stale, and its issues filed. Its `mockups`
+  gives the `name` and `sha256` of each mockup, the last changed at the end. Its `decisions` has the text of each
+  decision of the plan, by name, read as JSON, or `null` when the text is not JSON. The decision `batch` is not in it.
+  Its `round` is the plan's last review round as `plan review` keeps it, or `null` when the plan has none. Its
+  `seatsMax` is the most reviewers that `plan review` takes. Its `seatUsd` gives the mean cost of one review seat on
+  this host for each CLI, model and effort, with `n`, the count of seats in the mean. A seat that reached no model is
+  not counted. Its `batch` gives the `at`, `title` and `body` of each issue of the batch, in order, as `plan file`
+  files them, with `ui`, the visible change as the pick reads it (`seen`, `section`, `approved`) and `benefit`
+  (`hold`, `missing` or `ok`): the batch that a filing froze, or else the decision `batch` when a filing can read it.
+  It is `"refused"` for a decision `batch` that a filing does not take, and `null` when there is neither. Its `filing`
+  gives the `state` and `reason` of the filing journal, `running` (whether its filing command still runs), and the
+  state of each issue: `null` before a filing.
+- `plan artifact <id> decision|mockup <name> <file | ->` keeps a decision or a mockup of the plan, in
+  `artifacts/` of its folder. A changed text adds 1 to the plan's `planRev` and makes the last review stale. The same
+  text again changes nothing.
+- `plan review <id> --seat <cli>,<model>,<effort>,<lens>... [--judge <cli>,<model>,<effort>]` reviews the plan with 1 to
+  6 reviewers at the same time, and then with a Judge if you give one. The Judge is not one of the 6. Each seat is
+  checked as `plan start` checks its model, and runs read-only. The lens is a word in small letters that tells the
+  reviewer what to look for most, for example `csp` or `scope`. A reviewer does not see the work of the others. The
+  Judge sees the findings, but not which seat gave each one. Before the seats start, the review keeps a copy of the
+  talk and the artifacts that no one can change, in `reviews/<n>/packet/`, with the commit, the `planRev` and the
+  checksum of the artifacts. The round is in `reviews/<n>/round.json`: each seat with its status, and each finding
+  with three fields apart. `quoteMatch` says if its quotes are true for the commit and the copy of the artifacts,
+  `verdict` is the Judge's and `disposition` is yours. The consensus of a finding counts each reviewer seat, the
+  failed ones too. A review does not start while a turn runs, or when the plan has spent its cap. Its seats are not
+  stopped at the cap. Their costs go into `plans/spend.jsonl`. The costs of the reviewers go there before the Judge
+  starts, so a stop while the Judge runs keeps them.
+- `plan decide <id> <finding> accept|defer|decline [<reason file | ->]` records what you do with a finding of the last
+  review, for example `F1`. `decline` needs a reason with some text, and the decline goes into
+  `reviews/exceptions.jsonl`. `accept` makes the review stale: change the plan, then review it again.
+- `plan gate <id>` exits 0 when the plan can be filed, and prints each finding that you declined. It exits 2 with the
+  cause when there is no review, the last review is stale or did not end, the plan changed after it, a seat failed, or
+  a P0 finding is open, deferred or accepted. A P0 stops the plan until a new review has no P0, or until you decline
+  it with a reason.
+- `plan preflight <id>` makes each check of `plan file` and files nothing. It writes nothing to GitHub. It exits with
+  the first refusal: the gate (`plan gate`), a batch that is not of the form below, or a check of `planissues --check`
+  (an item of the plan in no body, a `Mockup lines:` range that is not `M<a>-<b>` or `M<a>`, a `Mockup lines:` line in
+  a batch with no mockup, a control of the mockup in no range, an issue with no `## Cause`, no `## Design` after
+  `## What to build`, no `## Done when`, no `Benefit:` or `Guards:` line, or text the privacy check flags in a public
+  repository), a child at or over one of the pack's split thresholds (the `split` settings in
+  `.conveyor/project.json`), or a repository that `gh` files in and cannot read.
+- `plan file <id>` files the plan's batch. The batch is the plan's decision `batch` (`plan artifact <id> decision
+  batch <file>`), so the review reads it too. It is one JSON object: `{"plan": "<decision>", "mockup": "<mockup>",
+  "issues": [{"title": "...", "body": "..."}, ...]}`. `plan` names the decision that holds the plan's Markdown.
+  `mockup` names the approved mockup, and can be left out. `issues` has 2 to 40 issues: `@1` is the umbrella, `@2`
+  to the last are its children, in order. `@1` is not built, so it cannot have a `Mockup lines:` line. The command
+  first makes each check of `plan preflight` on a frozen copy of the batch. Then it files the issues held
+  (`planissues`), makes sure that each is held and has no built label (the `labels.built` setting), attaches each
+  child to `@1` (`parts`), and stores the mockup for each child with a `Mockup lines:` line (`mockup`). The plan's `filing/journal.json` records each issue's link,
+  its digest (sha256) and each step done. When a step fails after each issue is filed, run `plan file <id>` again to
+  go on. When a create fails or stops part way, the command stops and exits 1. It prints each issue as reconciled
+  (filed, with its link), ambiguous (asked of GitHub with no link back: look for it on GitHub) or not filed. After
+  that, `plan file <id>` prints the journal and files nothing again, so no issue is filed twice. Look for the
+  ambiguous issue on GitHub. Then run `plan file <id> --found <its link>` if it is there, or
+  `plan file <id> --not-filed` if it is not. The link must be an issue link of the repository of the filing: the
+  one `gh` filed in when the filing started (`GH_REPO`, else the repository of `gh repo set-default`). The command
+  records it (with `--found`, it holds the issue too) and files the issues after the last one filed. When the
+  journal names no repository and no filed issue link, `--found` refuses each link and changes nothing. The same
+  issue from another filing of the plan, in another repository, can look the same on GitHub, so the link you gave
+  can be the wrong one. Look for the ambiguous issue by hand in each repository the plan can have been filed in. If
+  you find it, file the rest of the plan's issues in its repository with `planissues --filed <its number>`, as the
+  refusal shows. Only if it is in no repository, remove the journal and run `plan file <id>` again.
+
+  Each turn runs in a copy of the main branch that the model cannot change. The model can read the files. It gets
+  the whole talk each turn, then the plan's decisions as they are when the turn starts (`plan artifact <id> decision`),
+  but not the decision batch of a filing. One turn runs at a time in a plan. The plans are in the folder `plans/` of the state
+  folder: `plan.json` (the plan's record), `messages.jsonl` (the talk), `events.jsonl` (the text as the model writes
+  it, one event a line) and `runs/` (the output of each turn). `plans/spend.jsonl` holds what each turn spent. When
+  the plan has spent its cap, or the cost of a turn is not known, `step` and `resume` exit 2 and start nothing. A
+  turn stops when its cost gets to the part of the cap that is left. A CLI that gives its cost only at the end of a
+  turn stops there. A plan writes no card record and no control record, so its errors, costs and rate limits do not
+  stop a card. A Claude plan uses the default login, or an account in the host file's `accounts`, whose usage limit
+  does not hold back the cards. If each account holds back the cards, `start`, `step` and `resume` exit 2. Through a
+  Claude proxy, a plan uses the builder's account.
+
 Lanes and the Foreman:
 
 - `lane fast create | review | land | reset [--drop <sha>] | tell <message>` and `lane research create`
@@ -971,7 +1094,8 @@ GitHub and releases:
   `--sha` names a commit other than the last scan's, or `--base` a tag other than the one it scanned from, as the
   Board's controls send the scan they show. `dismiss` also exits 2 when
   the warning is already dismissed: run `keep` first to give another reason. Each also moves the warning in the last
-  scan's record in `release/run.json`: `dismiss` to `dismissedItems` with its reason, `keep` back to `items`.
+  scan's record in `release/run.json`: `dismiss` to `dismissedItems` with its reason, `keep` back to `items`. A
+  dismissal covers each line of that file with the same pattern id and text, so these lines move with it.
 - `release-scan file <pattern id>:<file>:<line>...` files one fix card for those warnings of the last diff scan. The
   card's text names each warning's id, file:line, kind and summary. It has the type label, the last priority and the
   area label of the file that most of the warnings name. The card is queued. It is held when a warning names a file

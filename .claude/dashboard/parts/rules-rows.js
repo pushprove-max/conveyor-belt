@@ -31,14 +31,14 @@
     return box;
   }
   const ownKey = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-  // An OpenCode model is in force as opencode:<provider>/<model>; OpenCode lists it, and the record holds it, without the mark.
-  const bare = (c, m) => (c === 'opencode' && typeof m === 'string' ? m.replace(/^opencode:/, '') : m);
+  // An OpenCode model is in force as opencode:<provider>/<model>; OpenCode lists it, and the record holds it, without the
+  // mark. This, cliModels and ownEfforts are the roster Start plan's seats share (parts/ct-shell-rules.js, index.html loads it first).
+  const bare = (c, m) => window.CT_SHELL.bareModel(c, m);
   const opt = (sel, value, text, on) => { const o = S.ctx.h('option', null, text); o.value = value; o.selected = on; sel.append(o); };
   // An installed CLI c (o: what it offers) offers its own models with the pack's models for it (s.allowed) after them,
   // each once: the pack's list adds models to the CLI's and does not replace it; then Other… for a name typed in. One
   // with neither list takes a typed name.
-  const cliModels = (s, c, o) => (!o ? [] : Array.from(new Set(list(o.models)
-    .concat(list(s.allowed && typeof s.allowed === 'object' ? s.allowed[c] : null)).filter((m) => typeof m === 'string' && m))));
+  const cliModels = (s, c, o) => window.CT_SHELL.roleModels(s, c, o);
   // The role key (name: its words) of modelCtl as one object M: the role in force (s, missing), what is picked here and
   // not yet saved (v, the draft, kept across redraws, tabs and reloads), and the CLI picked (cli, of) with its models.
   function modelState(name, key, s0) {
@@ -143,7 +143,7 @@
     return { model, field };
   }
   // The effort menu of M's role. ownEfforts: the efforts the Antigravity model m takes, from seat s's modelEfforts (modeleffs() of lib/paths.sh: agy refuses another), else null: its CLI's. A model picked that does not take the effort picked starts at the default effort. M.refill(m): the menu again for the model m typed in (Other…, no redraw while typed); an effort m does not take goes back to the default effort, so Save never sends it.
-  const ownEfforts = (s, cli, m) => (cli === 'antigravity' && s && s.modelEfforts && Array.isArray(s.modelEfforts[m]) ? s.modelEfforts[m] : null);
+  const ownEfforts = (s, cli, m) => window.CT_SHELL.ownEfforts(s, cli, m);
   function effortPick(M) {
     const { name, key, s, v, cli, of } = M, effort = S.ctx.h('select', 'field board-select');
     effort.dataset.act = `${key}-effort`; effort.setAttribute('aria-label', `${name} effort`);

@@ -515,6 +515,20 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
       const b = w.notesBody ? w.notesBody(url) : null;
       return Promise.resolve(b ? { ok: true, status: 200, json: () => Promise.resolve(b) } : { ok: false, status: 502, text: () => Promise.resolve('no notes') });
     }
+    // A project's plans (GET api/plans?repo=…, parts/plan-page.js): w.plansReply(url) is the server's answer; with none, no
+    // plan. w.plansAsks lists the addresses asked.
+    if (/^api\/plans\?/.test(url)) {
+      assert.equal(opt, undefined, 'the plans are read with a plain GET');
+      (w.plansAsks = w.plansAsks || []).push(url);
+      return Promise.resolve(w.plansReply ? w.plansReply(url) : { ok: true, status: 200, json: () => Promise.resolve([]) });
+    }
+    // A plan run's log after its cursor (GET api/plans/<id>/log?repo=…&cursor=…, a planner turn's answer in Plan's chat):
+    // w.logReply is the server's JSON ({events, cursor, more}); with none, no event. w.logAsks lists the addresses asked.
+    if (/^api\/plans\/[0-9a-f]{12}\/log\?/.test(url)) {
+      assert.equal(opt, undefined, 'a plan\'s log is read with a plain GET');
+      (w.logAsks = w.logAsks || []).push(url);
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(w.logReply || { events: [], cursor: 0, more: false }) });
+    }
     // The Open at start choice the server keeps (GET open.json): w.openJson ({openAtStart}), a 404 with none.
     if (url === 'open.json') {
       assert.equal(opt, undefined, 'open.json is read with a plain GET');

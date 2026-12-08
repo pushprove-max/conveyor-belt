@@ -166,6 +166,10 @@ def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step |
                  else {ran: false, why: "the review had no finding"} end),
                # A NO-GO review's findings that came back after a fix round told to fix them (card.sh), {id, rounds}.
                survived: (if .step == "review" then .survived else null end),
+               # A Test step's run of the issue's hidden test files (hiddentest(), lib/hidden.sh), a blocked line's copy of it
+               # marked seen (hiddenblocked()), and a landed line's landedDiffers (hiddenlanded()): the Board's Hidden tests pill.
+               hidden: (if .step == "test" or .step == "blocked" then .hidden else null end),
+               landedDiffers: (if .step == "landed" then .landedDiffers else null end),
                # The review line that ended the fix loop, the filed line, and a loopend line (the stop of the review line
                # before it: cardfix(), card.sh): why it ended (stop), with this card's own reviews
                # (the record's pass, given as own) and rounds then (card.sh loopstop()).

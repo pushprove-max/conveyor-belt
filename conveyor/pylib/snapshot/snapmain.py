@@ -53,6 +53,17 @@ def packpick(pef, efforts):
         return None
 
 
+def planmodels(m0):
+    """planModels: the models a plan runs on Claude and Codex, from MODELS0's text m0 (lib/paths.sh; planseat() of
+    lib/planrun.sh takes only these), each CLI's a list of names; None when it does not read as that."""
+    try:
+        d = loads(m0)
+    except (TypeError, ValueError):
+        return None
+    ok = isinstance(d, dict) and all(isinstance(d.get(c), list) and all(isinstance(m, str) and m for m in d[c]) for c in ("claude", "codex"))
+    return {c: d[c] for c in ("claude", "codex")} if ok else None
+
+
 def out(i):
     """The record ($d/out): what the snapshot shows, with cols (each open issue's column, for moved.json) and checkRun."""
     s = Snap(i)
@@ -62,7 +73,7 @@ def out(i):
     built = i["built"]
     r = {"time": h.get("time"), "day": i["day"], "repo": h.get("repo"), "needsYou": needsyou(s, pg), "mainTest": i["mt"],
          "priceNotes": i["pn"].get("notes"), "priceFiled": i["pn"].get("filed"), "repeatNotes": i["pn"].get("repeats", []), "fullTest": i["ft"], "suites": i["su"], "release": release.withwarnings(i["rl"], i["su"]),
-         "drift": i["dr"], "flaky": i["fl"], "belt": belt(s), "queue": queue(s), "open": openpart(s), "control": ctl, "modelSettings": i["settings"],
+         "drift": i["dr"], "flaky": i["fl"], "belt": belt(s), "queue": queue(s), "open": openpart(s), "control": ctl, "modelSettings": i["settings"], "planModels": planmodels(i["m0"]), "researchReports": i["rr"],
          "accounts": i["accts"], "limits": i["ga"],
          "inFlight": cards.inflight(s.c),
          "areaPrefix": i["area"], "packLandAs": None if i["pla"] == "" else i["pla"], "presets": i["pst"],

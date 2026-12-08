@@ -373,7 +373,8 @@ class LoopState(unittest.TestCase):
 def inputs(cards, waits):
     """The last jq's inputs (Snap's i) of the snapshot of the cards: nothing else known, no GitHub issue but three."""
     return {"hs": {"time": "2026-11-10T12:00:00Z", "unpushed": []}, "control": {}, "all": [cards, waits], "max": 2, "lim": [],
-            "iss": [{"number": n, "title": t, "labels": [], "body": ""} for n, t in ((4, "four"), (5, "five"), (11, "eleven"))],
+            "iss": [{"number": n, "title": t, "labels": [], "body": b} for n, t, b in
+                    ((4, "four", "## Why\n\nThe snapshot is slow\non 500-issue repos.\n\nMore."), (5, "five", ""), (11, "eleven", None))],
             "tt": {"tac": {}, "tid": {}, "queued": None}, "pn": {"notes": [], "filed": []}, "day": "2026-11-10", "since": "2026-11-04",
             "prev": "2026-10-28", "cap0": 2, "lmax": 1, "shuts": ["shut by the owner", "closed by you", "shut by the engine"], "bwhy": snapfix.BWHY, "fu": "follow-up",
             "builtl": "built", "yes": "needs yes:", "lintyes": "lint yes:", "prio": ["P0", "P1", "P2"], "next": [], "ua": [], "cf": [], "cp": [], "fn": [],
@@ -381,6 +382,7 @@ def inputs(cards, waits):
             "rl": None, "dr": None, "fl": [], "eng": None, "tr": None, "np": None, "built": None, "smp": snapfix.SAMPLES, "pu": [], "every": 60,
             "t0d": 1794268800, "t0w": 1793750400, "t0p": 1793145600, "priced": True, "m": {}, "ow": [], "wait": 600, "nobenefit": "benefit",
             "area": "area:", "settings": None, "accts": [], "ga": None, "pla": "", "ppm": "", "pef": "{}", "efforts": [], "psp": None, "prv": None, "pst": None,
+            "m0": '{"claude":["c1"],"codex":["g1","g2"],"claude-reviewer":["c1"]}', "rr": None,
             "ww": 10, "ts": None, "cr": {}, "soff": [], "acts": {}, "allp": {}, "shots": {}, "onm": []}
 
 
@@ -436,6 +438,9 @@ class Record(unittest.TestCase):
         # count filters (parts/board-push.js countMap) show the issues behind a count by it.
         self.assertEqual({x["issue"]: x["countIn"] for x in r["open"]["issues"]}, {4: "belt", 5: "labelOrRule", 11: "labelOrRule"})
         self.assertEqual(r["open"]["split"], {"queued": 0, "you": 0, "labelOrRule": 2, "landed": 0, "landedOpen": 0, "belt": 1})
+        # Bug it catches: Start plan's GitHub issue brief kept only the number and title, as the snapshot carried no
+        # text of the body, and the planner cannot read the issue: lead is its first paragraph after the heading.
+        self.assertEqual({x["issue"]: x["lead"] for x in r["open"]["issues"]}, {4: "The snapshot is slow on 500-issue repos.", 5: "", 11: ""})
         # The count of each kind of held row: a hold of yours alone is held by you; yours and a label's, or a wait, held
         # by a label or skipped by a rule; a landing not pushed, landed; a pushed landing open for unmet items alone,
         # landedOpen (a tally with no landedOpen counted it under labelOrRule).
@@ -448,6 +453,10 @@ class Record(unittest.TestCase):
         # No landing of the 7 days had a review: no share, and the whole GO count (the Board's percent is of it, as the
         # share to 3 places is not exact) is 0, as lib/snapshot.sh gives it.
         self.assertEqual([r["cost"][k] for k in ("firstGo", "firstGoCount", "firstGoOf")], [None, 0, 0])
+        # Bug it catches: the Board's Start plan offers the pack's Codex models in place of those a plan runs (MODELS0):
+        # planModels is MODELS0's Claude and Codex lists alone, and none from a MODELS0 that lacks one of them.
+        self.assertEqual(r["planModels"], {"claude": ["c1"], "codex": ["g1", "g2"]})
+        self.assertEqual([snapmain.planmodels(m) for m in ('{"claude":["c1"]}', '{"claude":["c1"],"codex":[1]}', "nope")], [None] * 3)
         empty = snapmain.out(inputs([], []))
         self.assertEqual([empty["belt"], empty["landed"], empty["landedCount"]], [[], [], 0])
 

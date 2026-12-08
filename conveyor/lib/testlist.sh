@@ -363,8 +363,8 @@ covkeep() { # <worktree>
 # What the next run of the card need not run again (tests()), in <worktree>.rerun: a line `change\t<id>` (the hash of
 # the staged diff), `base\t<HEAD>` and `tree\t<the index's tree>` (what rerunsince() compares), then `pass\t<file>` for
 # each file that passed in this run or one before it, `ok\t<file>\t<case>` for each case that passed in a file that
-# did not (in this run or one before it), and `fail\t<file>\t<case>` for each case that failed in this run. A file
-# with no line (it failed naming no case, never finished or never began) runs whole. Of a file that ran in this run,
+# did not (in this run or one before it), and `fail\t<file>\t<case>` for each case that failed in this run, or `fail\t<file>` (no case: it runs whole) for a file
+# that failed naming no case when no `fail` line names a case of it, so a Spine's list (failsleft()) brings it back (bug: it had no line). A file with no line (it never finished or never began) runs whole. Of a file that ran in this run,
 # case by case, what the list said before goes only where this run says otherwise: a case that failed now is no
 # longer kept as passed, and every other case it kept still is (a run after a fix runs a few cases of the engine's
 # runner, and the runner's cases it did not run stay kept). A file `pass` before that now failed naming its cases keeps
@@ -399,7 +399,7 @@ rerunlist() { # <worktree> <the staged change's id> <testfails() of the run> <HE
   { printf 'change\t%s\nbase\t%s\ntree\t%s\n' "$2" "${4:-}" "${5:-}"
     { sed -n 's/^pass\t//p' <<<"$old"; jq -r '.passed[]?' <<<"$3"; } | sort -u | sed 's/^/pass\t/'
     { sed -n 's/^ok\t//p' <<<"$old"; jq -r '.okcases[]? | .file as $f | .cases[] | "\($f)\t\(.)"' <<<"$3"; } | sort -u | sed 's/^/ok\t/'
-    { jq -r '.files[] | .file as $f | .cases[] | "\($f)\t\(.name)"' <<<"$3"; sed -n 's/^fail\t//p' <<<"$old"; } | awk '!s[$0]++' | sed 's/^/fail\t/'
+    { { jq -r '.files[] | .file as $f | .cases[] | "\($f)\t\(.name)"' <<<"$3"; sed -n 's/^fail\t//p' <<<"$old"; } | awk '!s[$0]++'; jq -r '.files[] | select((.cases // []) == []) | .file' <<<"$3"; } | awk -F'\t' 'NF > 1 { f[$1] = 1; print; next } !($1 in f) && !s[$1]++' | sed 's/^/fail\t/'
   } > "$1.rerun.new" && mv -f "$1.rerun.new" "$1.rerun"
 }
 # What a card's run that passed passed (tests()), kept on its <worktree>.ready (tested(), lib/claim.sh): <worktree>.passed,

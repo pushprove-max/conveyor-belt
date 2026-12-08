@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's shell (index.html): the Top Telemetry Strip (the 8
+// Control Tower v2's shell (index.html): the Top Telemetry Strip (the 9
 // destinations, Scope, Machine Pulse, Needs you and the utilities), the alert strip, the sub-view ribbon, the
 // steering bar, the Needs you Action Dock and the fixed layout of the panels. It draws round app.js and does not change it: the panels, the live
 // feed, the head's 7 tiles (head.js, in the KPI ribbon), the machine head (in Machine Pulse) and Preferences are
@@ -49,6 +49,7 @@
       app.setAttr(p.el, 'aria-hidden', on.has(id) ? null : 'true');
     });
     if (cur.sub) last[cur.dest] = cur.sub;
+    Object.assign(dock, CT.dockMove(dock, cur.dest));  // the Action Dock folds on Plan, and comes back as it was after it
     document.documentElement.dataset.ctDest = cur.dest;
     document.documentElement.dataset.ctSub = cur.sub || '';
     healthView();
@@ -559,10 +560,10 @@
   // ---- the Needs you Action Dock (the mockup's: M7350-7425) ----
   // The dock holds the Needs you panel (CT.DOCKED) on every view, beside the panels of the view, under its own head:
   // its count, Expand (420px to min(760px, 68vw): ct-shell.css) and Close. It opens at the start (not at ?dock=closed); Close, the Needs you
-  // pill, the Needs you tile and n hide and show it, and a jump to the panel (app.goTo) shows it. Its filters show the
-  // panel's groups of one kind (CT.dockShows), under the mockup's sections (CT.dockSections); the panel draws its
-  // groups, rows and answers as on index.html.
-  const dock = { open: true, wide: false, filter: 'all' };
+  // pill, the Needs you tile and n hide and show it, and a jump to the panel (app.goTo) shows it; Plan folds it away and
+  // a move out of Plan puts it back as it was (CT.dockMove, apply()). Its filters show the panel's groups of one kind
+  // (CT.dockShows), under the mockup's sections (CT.dockSections); the panel draws its groups, rows and answers as on index.html.
+  const dock = { open: true, wide: false, filter: 'all', kept: null, at: null };
   const FOOT_PART = 'board';  // the part DASH_APP.cardFoot reads (panels/board.js)
   const docked = () => app.panels.get(CT.DOCKED) || null;
   function mountDock() {
@@ -718,17 +719,16 @@
     const again = byId(`sub-${k}`);
     DASH_FOCUS.focusQuiet(again);
   }
-  // Before app.js's own keys (capture): 1 to 8 open the destinations, and app.js's 1 to 6 then do nothing. A modal or
+  // Before app.js's own keys (capture): 1 to 9 open the destinations, and app.js's 1 to 6 then do nothing. A modal or
   // a drawer stops them (parts/ct-overlays.js prevents the key's default before this runs).
   function onKey(e) {
     if (e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
     if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
     // n hides or shows the Action Dock; app.js's own n (a jump to the panel) then does nothing.
     if (e.key === 'n') { e.preventDefault(); showDock(!dock.open); return; }
-    const n = '12345678'.indexOf(e.key);
-    if (e.key.length !== 1 || n < 0) return;
-    e.preventDefault();
-    go(DESTS[n][0], last[DESTS[n][0]] || null);
+    const d = CT.destByKey(e.key);
+    if (!d) return;
+    e.preventDefault(); go(d[0], last[d[0]] || null);
   }
   // The layout is fixed: every panel shows, in the default order and at its own length, with no control to move it,
   // set its width or drag its length (hidden here, so a screen reader does not offer them either; ct-shell.css hides

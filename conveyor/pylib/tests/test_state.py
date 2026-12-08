@@ -3,6 +3,7 @@
 Run by conveyor/unit/unit.sh when pylib/state.py or a module named below changes (PYTHONPATH=conveyor python3 -S -m
 unittest), or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_state.py."""
 # unit: conveyor/pylib/daemon.py
+# unit: conveyor/pylib/hiddenrec.py
 # unit: conveyor/pylib/tables.py
 # unit: conveyor/pylib/tests/rpchelp.py
 import contextlib
@@ -70,6 +71,9 @@ GOOD = [
     line("start", of="file", plan={"cards": True, "split": {"verdict": "split", "slices": []}}, replaces=[{"n": 1, "files": ["a"], "open": True}],
          slices=[{"files": ["a"]}], handed=[{"n": 1, "files": ["a"], "to": [2]}]),
     line("start", of="land", waitFor="turn", reloadSec=1.25),
+    line("test", "fail", hidden={"commit": "a" * 40, "patchId": None, "files": [{"path": "t/h.test.sh", "rc": 1, "seconds": 2}], "pass": False}),
+    # A card that blocked after a session named the store (hiddenblocked(), lib/hidden.sh): the last hidden record, seen true.
+    line("blocked", "blocked", hidden={"commit": "a" * 40, "patchId": None, "files": [{"path": "t/h.test.sh", "rc": 1, "seconds": 2}], "pass": False, "seen": True}),
     line("start", of="build", answerAt=ANSWER),
     line("build", willcheckLockSec=1.25, willcheckSec=2.5, buildPrompt="lean"),
     line("fix", willcheckSec=1, fixSession="fresh"),
@@ -171,6 +175,9 @@ def fixtures():
                     # mutationResumes on a test line (0 is no false in jq), with no mutation, or not whole (mutsession()).
                     json.dumps(line("test", mutation=[], mutationResumes=0)), json.dumps(line("build", mutationResumes=1)),
                     json.dumps(line("fix", mutation=[], mutationResumes=1.5)), json.dumps(line("picked", tip="a" * 40 + "\n")), json.dumps({"": 1, **GOOD[0]}),
+                    json.dumps(line("build", hidden={"commit": "a", "patchId": "b", "files": [{"path": "p", "rc": 0, "seconds": 1}], "pass": True})),
+                    json.dumps(line("test", hidden={"commit": "a", "patchId": "b", "files": [], "pass": True})),
+                    json.dumps(line("test", hidden={"commit": "a", "patchId": "b", "files": [{"path": "p", "rc": 0, "seconds": 1}]})),
                     *WILLBAD, *FITBAD, *DEPSBAD, *ANSBAD,
                     json.dumps(line("start", of="build", reloadSec=-1)), json.dumps(line("start", of="build", reloadSec="1")), json.dumps(line("picked", reloadSec=1)),
                     json.dumps(line("review", bookSec=-1)), json.dumps(line("review", bookSec="1")), json.dumps(line("picked", bookSec=1)),
@@ -198,6 +205,10 @@ EXTRA = ["", "not json", "[]", "1", '{"a":1}{"b":2}', json.dumps(line("future"))
          # mutationResumes on a test line (0 is no false in jq), with no mutation, or not whole (mutsession()).
          json.dumps(line("test", mutation=[], mutationResumes=0)), json.dumps(line("build", mutationResumes=1)),
          json.dumps(line("fix", mutation=[], mutationResumes=1.5)), json.dumps(line("picked", tip="a" * 40 + "\n")), json.dumps({"": 1, **GOOD[0]}),
+         # A hidden run (hiddentest(), lib/hidden.sh) off a test or blocked line, with no file, or with no pass.
+         json.dumps(line("build", hidden={"commit": "a", "patchId": "b", "files": [{"path": "p", "rc": 0, "seconds": 1}], "pass": True})),
+         json.dumps(line("test", hidden={"commit": "a", "patchId": "b", "files": [], "pass": True})),
+         json.dumps(line("test", hidden={"commit": "a", "patchId": "b", "files": [{"path": "p", "rc": 0, "seconds": 1}]})),
          *WILLBAD, *FITBAD, *LOOPBAD, *ANSBAD,
          json.dumps(line("start", of="build", reloadSec=-1)), json.dumps(line("start", of="build", reloadSec="1")), json.dumps(line("picked", reloadSec=1)),
          json.dumps(line("review", bookSec=-1)), json.dumps(line("review", bookSec="1")), json.dumps(line("picked", bookSec=1)),
@@ -210,7 +221,7 @@ EXTRATAKEN = {json.dumps(line("picked", time=" 2026-3-1T0:0:0Z")), json.dumps(li
 # field or a key the step does not need left out, a key of an open object (review's judge) of any type, and the
 # schema fields of no fixed type; a field added since (picked's dependsOn) is held the same way. Each other '<step> ...' and 'odd ...' line is refused, and each line on step future.
 TAKEN = {f"{s} {f}" for s, fs in {
-    "blocked": "-class -retriedAt -retriedWhy -speedcheck -waitsOn",
+    "blocked": "-class -retriedAt -retriedWhy -speedcheck -waitsOn -hidden",
     "build": "-buildPrompt -mutationResumes -willcheckLockSec -willcheckSec -wontfix",
     "filed": "-followups -outside",
     "fix": "-fixSession -willcheckSec",
@@ -231,7 +242,7 @@ TAKEN = {f"{s} {f}" for s, fs in {
     "test": "-before -brokeMain -carried -caseTotal -checks -clocks -clocks.a -coverage -ended -failures -failures.notRun"
             " -failures.ownLimit -failures.stopped -list -list.age -mainRun -partial -ran -ranCases -ranCases.a -ranWhole -refused"
             " -rerun -rerun.tail -reused -run -selected -selected.kept -skipped -slotWait -slotsFree -slow -slow.cpu -slow.from -timed"
-            " -times -times.a -verdicts -wait -wholeSuite -why -why.a",
+            " -times -times.a -verdicts -wait -wholeSuite -why -why.a -hidden",
     "warm": "-pingedAt",
 }.items() for f in fs.split()}
 # The generated() tags of a line with one CLI's token count left out, taken on every step: a session runs on one CLI,
@@ -240,13 +251,13 @@ ONECLI = (" -tokens.claude", " -tokens.codex")
 # The schema fields the check refuses as null or as false on a picked line, as check.jq did; it takes each other one so.
 NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust",
            "scope", "portDiff", "caseTotal", "lockSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits",
-           "dependsOn", "offService", "filing", "zeroTests", "fixSession", "buildPrompt"}
+           "dependsOn", "offService", "filing", "zeroTests", "landedDiffers", "fixSession", "buildPrompt", "hidden"}
 FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "pingedAt",
             "sameClass", "trust", "scope", "portDiff", "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "caseTotal", "testFile",
             "noIssue", "lockSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "brokeMain", "class", "waitsOn", "port", "misses",
             "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix",
-            "dependsOn", "offService", "excerpt", "fitKind", "filing", "zeroTests", "fixSession", "buildPrompt"}
+            "dependsOn", "offService", "excerpt", "fitKind", "filing", "zeroTests", "landedDiffers", "fixSession", "buildPrompt", "hidden"}
 
 
 class Folder(unittest.TestCase):
@@ -642,6 +653,20 @@ class Load(unittest.TestCase):
                 for f in fields(c):
                     self.assertIsInstance(f.type, str, f"{mod.__name__}.{c.__name__}.{f.name}: its type is no text")
                 self.assertEqual(len(jt.spec(c)), len([f for f in fields(c) if not f.metadata.get("extra")]), c.__name__)
+
+
+class SyncFolder(unittest.TestCase):
+    def test_folder_and_its_entry(self):
+        # Self-heals entry hfcf9bc5370fa. Bug it catches: `state.py sync` took a regular file alone, so block()'s new
+        # kept/<card> folder could not be synced, and its entry in kept/ was lost in a power cut. A folder flushes
+        # itself, then the folder it is in.
+        with tempfile.TemporaryDirectory() as t:
+            k = os.path.join(t, "kept", "c7")
+            os.makedirs(k)
+            seen = []
+            with mock.patch.object(state.tables, "flushed", side_effect=lambda fd: seen.append(os.fstat(fd).st_ino)):
+                self.assertEqual(state.tables.syncfile(k), 0)
+            self.assertEqual(seen, [os.stat(k).st_ino, os.stat(os.path.dirname(k)).st_ino])
 
 
 if __name__ == "__main__":

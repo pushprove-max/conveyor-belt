@@ -113,7 +113,7 @@ cmd retry retry.sh 'retry <issue | card id> [--fresh] [--no-decision] | retry <i
 cmd shut shut.sh 'shut <issue [--closed] | card id [--done]>'
 cmd unblock unblock.sh 'unblock <issue> --hold'
 cmd parts parts.sh 'parts <parent> <issue>... | parts <parent> --new <title> <body> <title> <body>...'
-cmd planissues parts.sh 'planissues <plan-file> [--mockup <file>] <title> <body> [<title> <body>]...'
+cmd planissues parts.sh 'planissues <plan-file> [--mockup <file>] [--filed <n>[,<n>...] | --check] <title> <body> [<title> <body>]...'
 cmd part part.sh 'part <card id> amend --done-when <file>'
 cmd control control.sh 'control [<action>]'
 cmd preset preset.sh 'preset list | show <id> | diff <id> | apply <id> [--version <n>] [--skip <rule>]... | undo [--at <time>] | putback [<rule>...] | save <name> | export [<id>] | import <file> [--save] | delete <id>'
@@ -173,6 +173,7 @@ cmd tests tests.sh 'tests record <results file> [--sha <commit>] [--note <text>]
 cmd split-limits split-limits.sh 'split-limits [doneWhen|files|areas|chars=<n | default>]...'
 cmd prices prices.sh 'prices set <model> <input> <output> <cache read> | prices clear <model>'
 cmd mockup mockup.sh 'mockup <issue> <file | ->'
+cmd hidden hidden.sh 'hidden put <issue> <path> <file> --says <sentence> | hidden list <issue> | hidden drop <issue>'
 cmd shots shots.sh 'shots <mockup.html> <page.html> [--data <snapshot.json>]'
 cmd testrules testrules.sh -
 cmd testpaths testpaths.sh -
@@ -185,6 +186,7 @@ cmd declined declined.sh -
 cmd heals heals.sh 'heals sort | heals batch <area | -> [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | -> [the same] | heals harm <id>... | heals harm --again <id> | heals drop <id>... | heals areas | heals check [stop [<run id>]] | heals check keep <id>... | heals fixed <id>... | heals fix [stop [<run id>]]'
 cmd testmap testmap.sh 'testmap [build | update | stop]'
 cmd pitfalls pitfalls.sh 'pitfalls'
+cmd plan plan.sh 'plan start --cli <cli> --model <model> --effort <effort> [--usd <dollars>] <message file | -> | plan step <id> <message file | -> | plan mockup <id> <message file | -> | plan resume <id> [--rev <planRev>] | plan stop <id> [--rev <planRev>] [<run>] | plan list | plan artifact <id> decision|mockup <name> <file | -> | plan review <id> --seat <cli>,<model>,<effort>,<lens>... [--judge <cli>,<model>,<effort>] | plan decide <id> <finding> accept|defer|decline [<reason file | ->] | plan gate <id> | plan preflight <id> | plan file <id> [--found <issue link> | --not-filed]'
 cmd tuning tuning.sh 'tuning --json'
 unset -f cmd
 [ -n "$CMD_RUN" ] || { echo "usage: conveyor.sh $CMD_USAGE" >&2; exit 2; }

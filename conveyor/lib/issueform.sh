@@ -134,3 +134,19 @@ pluginjudge() {
   if [ "$rc" = 0 ] && [ -z "$s" ] && [ -s "$d/answer" ]; then cat "$d/answer"; rm -rf "$d"; return 0; fi
   rm -rf "$d"; echo "the judge call failed (${s:-exit $rc; 124 is the ${PLUGINJUDGE_TIMEOUT}s limit})"; return 1
 }
+# <title name> <body name> <title> <body> <tail> [<n>...]: an issue as heldissues() (commands/parts.sh) gives it to
+# gh_write(), into the two variables: its title cut at 200 characters; its body with each `@<k>` of a `Depends on:`
+# line as #<the k-th n> (the issues filed before it), then the tail after a blank line (none when the tail is empty).
+# The one form of a filed issue, which the preview of a plan's batch (planbatch(), lib/planrun.sh) and `plan file
+# --found` (pfclaim(), commands/plan-file.sh) read too; gh_write() then names its folders (ghnamed(), lib/issues.sh).
+heldform() {
+  local hf_l hf_k hf_o='' hf_n=("${@:6}")
+  while IFS= read -r hf_l; do
+    if [[ $hf_l =~ ^[[:space:]]*Depends\ on: ]]; then for ((hf_k = ${#hf_n[@]}; hf_k >= 1; hf_k--)); do hf_l=${hf_l//@$hf_k/#${hf_n[hf_k - 1]}}; done; fi
+    hf_o+=$hf_l$'\n'
+  done <<<"$4"
+  hf_o=${hf_o%$'\n'}
+  [ -z "$5" ] || hf_o+=$'\n\n'"$5"
+  printf -v "$1" '%s' "${3:0:200}"
+  printf -v "$2" '%s' "$hf_o"
+}

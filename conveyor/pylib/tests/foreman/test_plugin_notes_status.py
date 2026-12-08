@@ -38,6 +38,9 @@ class FiledStatus(unittest.TestCase):
             plugin_notes.note_lines(f"{LINE}{seen.format(n=n)}", self.notes)
         with open(self.t + "/plugin-bugs.md", encoding="utf-8") as f:
             notes = [x for x in f.read().splitlines() if x.startswith("- ")]
+        # Bug it catches (self-heals entry h92cd84b41268): with the status-2 note not saved, filing the status-1 note
+        # left nothing, and notes[1:] was empty too, so each case passed.
+        self.assertEqual(len(notes), 2, notes)
         plugin_notes.note_lines(f"{LINE}{notes[0].split(' · ')[2]}, filed as #5", self.notes)
         with open(self.t + "/plugin-bugs.md", encoding="utf-8") as f:
             return notes, [x for x in f.read().splitlines() if x.startswith("- ")]

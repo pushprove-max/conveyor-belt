@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: Apache-2.0
+// Control Tower v2's shell rules that use no page (parts/ct-shell-rules.js, window.CT_SHELL), called with plain data:
+// the destination each key opens, the Action Dock's fold on Plan, the Plan record's saved artifacts, and Start plan's
+// seats, body and armed confirmation. The stepper's stages (planStages) are in dashboard-logic.plan.test.mjs.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const src = readFileSync(new URL('../../dashboard/parts/ct-shell-rules.js', import.meta.url), 'utf8');
+const ctx = { window: { DASH_BENCH_PAGES: [] } };  // the Benchmarks views come from panels/index.js, loaded before it
+vm.runInNewContext(src, ctx);
+const CT = ctx.window.CT_SHELL;
+// Its results copied into this realm: an object of the vm's realm has another Object.prototype, so deepEqual refuses it.
+const plain = (x) => JSON.parse(JSON.stringify(x));
+const PLAN = { id: '0123456789ab', planRev: 3, state: 'done' };
+const SAVED = (o = {}) => ({ decision: false, mockup: false, review: false, filed: false, ...o });
+
+// Bug it catches: Plan put in the middle of DESTS moves a shortcut, 9 opens nothing, or 0 and other keys open one.
+test('destByKey: 1 to 8 keep their destinations, 9 is Plan, any other key none', () => {
+  assert.deepEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((k) => CT.destByKey(k)[0]),
+    ['live', 'queue', 'belt3d', 'tests', 'selfheals', 'benchmarks', 'telemetry', 'rules', 'plan']);
+  ['0', '10', 'n', '', null].forEach((k) => assert.equal(CT.destByKey(k), null, `key ${k}`));
+});
+
+// Bug it catches: the dock open over the stepper on entry, a move inside Plan reopening it (so n's choice is lost), or
+// a move out of Plan not putting back the state it had before.
+test('dockMove: entry to Plan folds and keeps the state, a move in Plan keeps n\'s choice, leaving puts it back', () => {
+  const into = CT.dockMove({ open: true, kept: null, at: 'live' }, 'plan');
+  assert.deepEqual(plain(into), { open: false, kept: true, at: 'plan' });
+  const shown = { ...plain(into), open: true };  // n on Plan
+  assert.deepEqual(plain(CT.dockMove(shown, 'plan')), { open: true, kept: true, at: 'plan' });
+  assert.deepEqual(plain(CT.dockMove(into, 'queue')), { open: true, kept: null, at: 'queue' });
+  assert.deepEqual(plain(CT.dockMove({ open: false, kept: false, at: 'plan' }, 'rules')), { open: false, kept: null, at: 'rules' });
+  assert.deepEqual(plain(CT.dockMove({ open: false, kept: null, at: 'live' }, 'tests')), { open: false, kept: null, at: 'tests' });
+});
+
+// Bug it catches: the Board ignored what `plan list` reports saved (Decisions never done after a decision is stored),
+// or took a saved of another shape (a string "true", an extra key) as done.
+test('planSaved: the record\'s saved flags, only of the shape plansaved() gives', () => {
+  assert.deepEqual(plain(CT.planSaved({ ...PLAN, saved: SAVED({ decision: true, review: true }) })),
+    { plan: true, decision: true, filed: false, mockup: false, review: true });
+  const off = { plan: true, decision: false, filed: false, mockup: false, review: false };
+  assert.deepEqual(plain(CT.planSaved(PLAN)), off, 'no saved: an older engine');
+  assert.deepEqual(plain(CT.planSaved({ ...PLAN, saved: SAVED({ decision: 'true' }) })), off);
+  assert.deepEqual(plain(CT.planSaved({ ...PLAN, saved: { ...SAVED({ decision: true }), more: true } })), off);
+  assert.deepEqual(plain(CT.planSaved({ id: 'nope', saved: SAVED({ decision: true }) })), { ...off, plan: false });
+  assert.deepEqual(plain(CT.planSaved(null)), { ...off, plan: false });
+});
+
+// A Rules role as the Rules part gives it (modelSettings.<role>): Claude lists no models (the pack's allowed does).
+const ROLE = { agent: 'claude', model: 'claude-opus-5-5', effort: 'max', allowed: { claude: ['claude-opus-5-5'] }, missing: null,
+  clis: { claude: { models: null, efforts: ['low', 'high', 'max'] }, codex: { models: ['gpt-6.1-sol'], efforts: ['minimal', 'low', 'high'] },
+    opencode: { models: ['prov/m-2'], efforts: ['low', 'medium'] } } };
+// The Rules part's planModels: the models a plan runs on Claude and Codex (MODELS0), not the host's Codex list.
+const PM = { claude: ['claude-opus-5-5'], codex: ['gpt-6.2-sol'] };
+
+// Bug it catches: an effort the new CLI does not take kept (the host refuses the start), or a fallback that skips high.
+test('planSeatMove: an effort the new CLI lacks becomes high, else the last one it takes', () => {
+  const seat = CT.planSeatOf(ROLE);
+  assert.deepEqual(plain(CT.planSeatMove(ROLE, seat, { cli: 'codex' }, PM)), { cli: 'codex', model: 'gpt-6.2-sol', effort: 'high', other: false });
+  assert.deepEqual(plain(CT.planSeatMove(ROLE, seat, { cli: 'opencode' }, PM)), { cli: 'opencode', model: 'prov/m-2', effort: 'medium', other: false });
+});
+
+// Bug it catches: a Codex seat offered the host's or the pack's Codex models, which `plan start` refuses (planseat()
+// takes MODELS0's alone), and its MODELS0 models left out; or Other… offered for a CLI that takes no name typed in.
+test('planRoster: a Claude or Codex seat picks from planModels alone, and one off that list cannot start', () => {
+  const codex = CT.planRoster(ROLE, { cli: 'codex', model: 'gpt-6.2-sol' }, PM);
+  assert.deepEqual(plain([codex.models, codex.typed, codex.cannot]), [['gpt-6.2-sol'], false, null]);
+  const host = CT.planRoster(ROLE, { cli: 'codex', model: 'gpt-6.1-sol', other: true }, PM);
+  assert.deepEqual(plain([host.unlisted, host.other]), [true, false]);
+  assert.match(host.cannot, /a plan runs codex on gpt-6.2-sol, not gpt-6.1-sol/);
+  assert.match(CT.planRoster(ROLE, { cli: 'codex', model: 'gpt-6.2-sol' }, null).cannot, /names no codex models a plan runs on/);
+  assert.equal(CT.planRoster(ROLE, { cli: 'opencode' }, PM).typed, true, 'OpenCode takes a name typed in');
+});
+
+// Bug it catches: an OpenCode role in force as opencode:<provider>/<model> shown "(not listed)" beside the same model
+// its roster lists bare, as the Rules picker strips the mark and Plan did not.
+test('planSeatOf: an OpenCode model in force is its roster\'s bare name', () => {
+  const role = { ...ROLE, agent: 'opencode', model: 'opencode:prov/m-2', effort: 'low' };
+  const seat = CT.planSeatOf(role);
+  assert.equal(seat.model, 'prov/m-2');
+  assert.equal(CT.planRoster(role, seat, PM).unlisted, false);
+});
+
+// Bug it catches: Resume plan offered on a plan whose last turn has its answer (`plan resume` refuses it) or on a live
+// run; or kept from one whose run failed, stopped or timed out before it answered.
+test('planResumable: only a plan whose last run ended with no answer', () => {
+  assert.deepEqual(['new', 'failed', 'stopped', 'timed out', 'done', 'running', '', null].map((state) => CT.planResumable({ ...PLAN, state })),
+    [true, true, true, true, false, false, false, false]);
+  assert.equal(CT.planResumable(null), false);
+});
+
+// Bug it catches: a start armed while the project had no plan still run after a plan was started elsewhere; or an
+// OpenCode model sent bare, which `plan start` refuses.
+test('planArmedLive and planStartBody: a start is bound to the newest plan; a source names its record', () => {
+  const armed = { act: 'start', id: null, rev: CT.planRevOf(null, null) };
+  assert.equal(CT.planArmedLive(armed, []), armed);
+  assert.equal(CT.planArmedLive(armed, [PLAN]), null, 'a plan made since ends it');
+  const planner = CT.planSeatMove(ROLE, CT.planSeatOf(ROLE), { cli: 'opencode' });
+  assert.match(CT.planStartBody({ source: 'issue', record: ' ', brief: 'x', planner }, ROLE).error, /Name the GitHub issue/);
+  assert.deepEqual(plain(CT.planStartBody({ source: 'issue', record: '#12', brief: 'x', planner }, ROLE).body),
+    { cli: 'opencode', model: 'opencode:prov/m-2', effort: 'medium', message: 'From GitHub issue #12:\n\nx' });
+});
+
+// Bug it catches: a source's records read from another project (the Board part of the project steered, or a Foreman
+// note of a project it shares a Foreman with), two notes of one time and card given one id (the second could not be
+// picked), or a list not read shown as empty.
+test('planRecords: each source lists project repo\'s own records, each id once; null when its part is not read', () => {
+  const board = { repo: 'a', open: { issues: [{ issue: 1, title: 'A one' }] }, others: { b: { repo: 'b', open: { issues: [{ issue: 7, title: ' B seven ' }, { issue: 'x' }] } } } };
+  const note = { at: '2026-12-07T10:00:00Z', card: 'c1-5', text: 'Loop drops a card' };
+  const health = { pluginBugs: [{ repo: 'a', file: '~/f/plugin-bugs.md', notes: [{ ...note, text: 'Not b' }] },
+    { repo: 'b', file: '~/f/plugin-bugs.md', notes: [note, { ...note, text: 'Second' }, { at: null, card: '-', text: 'Bare' }] }] };
+  const rules = { repo: 'b', researchReports: [{ path: 'reports/q.md', title: 'Queue latency' }, { path: '' }] };
+  assert.deepEqual(plain(CT.planRecords('issue', { board }, 'b')), [{ id: '#7', label: '#7 B seven', brief: 'Plan GitHub issue #7: B seven' }]);
+  assert.deepEqual(plain(CT.planRecords('report', { rules }, 'b')),
+    [{ id: 'reports/q.md', label: 'Queue latency (reports/q.md)', brief: 'Plan from research report reports/q.md: Queue latency' }]);
+  assert.deepEqual(plain(CT.planRecords('note', { health }, 'b')).map((r) => [r.id, r.brief]),
+    [['2026-12-07T10:00:00Z · card c1-5', 'Loop drops a card'], ['2026-12-07T10:00:00Z · card c1-5 (2)', 'Second'], ['Bare', 'Bare']]);
+  assert.deepEqual(['issue', 'report', 'note'].map((k) => CT.planRecords(k, {}, 'b')), [null, null, null]);
+  assert.equal(CT.planRecords('prompt', { board, health, rules }, 'b'), null);
+});
+
+// Bug it catches: the stepper always on the newest plan, so a plan opened in Saved plans never shows; or an opened
+// plan gone from the list (deleted on the host) leaves the stepper on nothing.
+test('planInView: the plan opened while the list holds it, else the newest', () => {
+  const older = { ...PLAN, id: 'ba9876543210' };
+  assert.equal(CT.planInView([PLAN, older], older.id), older);
+  assert.equal(CT.planInView([PLAN], older.id), PLAN);
+  assert.equal(CT.planInView([PLAN, older], null), PLAN);
+  assert.equal(CT.planInView(null, older.id), null);
+});

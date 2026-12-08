@@ -398,7 +398,8 @@ know and a known field of the wrong type, such as `"sec": "9"`, is broken, so it
 The engine also checks each card line before it writes it (`state.py append cards`). A line that has a field the
 check does not know, such as a misspelled name, or a field with a value of the wrong type, is not written. The log
 names the line and the field, and the card is blocked with `the engine could not write the <step> line of this card
-to the card records`. This check and the record check use the same rules, in `conveyor/pylib/schema.py`. To list the lines that the check refuses, with the field and the kind (`unknown` or `bad`), as
+to the card records: <why>`. The `<why>` part says which part failed and gives the last line of its error: `building
+the line failed`, `the append failed twice, a second apart`, or `the line was written, but the sync to disk failed`. This check and the record check use the same rules, in `conveyor/pylib/schema.py`. To list the lines that the check refuses, with the field and the kind (`unknown` or `bad`), as
 the record check gives them, run `python3 -S conveyor/pylib/state.py <state folder> check cards`. It exits 1 when a
 line is `bad`.
 
@@ -1196,6 +1197,9 @@ Each run of a card's changed tests writes one `test` line to the card records, `
   whole selection with no pass kept (below, When a full test run is allowed).
 - `mutation`: the Test step's mutation check of the card's changed test files, when the rule Mutation checks is at
   `test` or `both` and the check ran (below, Mutation checks).
+- `hidden`: the run of the hidden test files of the card's issue, when the issue has some (`docs/cards.md`, Tests):
+  `commit` (the card's commit that ran them), `patchId` (the `git patch-id` of the card's change), `files` (for each
+  file, `path`, `says` (its sentence; none on a line from before the field), `rc` and `seconds`) and `pass`.
 - `tests`: the counts a host's runner prints; a failed run also has `failures`, `reason` and `tail`. In `failures`, a
   file that failed with no case line has `output`: the last lines that the file printed, up to 1500 characters. Only
   the first 20 such files of a run can have it, and a file that printed nothing has none.
@@ -1465,7 +1469,7 @@ the fix session. This happens once before each fix session, so a card whose own 
 main for ever. When main has not moved, the card goes to its fix session. A card that waited for a red main
 to change is brought onto current main in the same way before its test runs again.
 
-The test line keeps them: `verdicts` (`[{case, verdict}]`) and, when the cases ran on main, `mainRun` (`{sha, sec,
+The test line keeps them: `verdicts` (`[{case, verdict, why}]`, with `why` on a selection error alone) and, when the cases ran on main, `mainRun` (`{sha, sec,
 exit}`: main's commit, the seconds that run took, its slot wait included, and its exit). A pass on re-run's line has a
 flaky verdict for each case that had not passed. A file that the step's time limit stopped while it ran did not fail:
 the reason names it, but it gets no verdict and no flaky entry, and the Board does not count it as a failure. The Board's Metrics (All numbers, "Test failures") count the card,

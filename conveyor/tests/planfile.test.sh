@@ -1,0 +1,306 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 240
+# Engine cases: the filing of a plan (`conveyor.sh plan preflight | plan file`, commands/plan-file.sh): each check of
+# planissues and the review gate made with no write to GitHub, then the batch filed held, its children attached to the
+# umbrella, the mockup stored for each UI child, and each step kept in a filing journal that a stopped filing is never
+# replayed from.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# The setup of a filing case: a main with no issue; a plan PFID (its record written here, as no case needs a planning
+# run) with the decision plan (three items, and the mockup's file name), the mockup ui (a button on line 3) and the
+# batch of pf_batch with the good bodies; and a review round of the plan as it is now with no finding (pf_round).
+pf_setup() {
+  setup '[]'
+  PFID=0123456789ab
+  mkdir -p "$ST/plans/$PFID" && jq -cn --arg id "$PFID" '{id: $id, planRev: 1, cli: "codex", model: "gpt-6.1-sol", effort: "low", planusd: 5,
+    state: "done", run: 1, pid: null, pstart: null, created: "2026-12-01T00:00:00Z", updated: "2026-12-01T00:00:00Z", reason: null}' > "$ST/plans/$PFID/plan.json" \
+    || fail "the plan could not be written"
+  printf '%s\n' '# Plan' 'Approved mockup: ui.html' '' '## Work items' '' '- Umbrella of the plan stepper.' '- Store the plan batch.' '- Draw the start button.' > "$T/$CASE/plan.md"
+  printf '%s\n' '<html>' '<body>' '<button>Start</button>' '<p>a plan</p>' '</body></html>' > "$T/$CASE/ui.html"
+  loop plan artifact "$PFID" decision plan "$T/$CASE/plan.md" > /dev/null && loop plan artifact "$PFID" mockup ui "$T/$CASE/ui.html" > /dev/null \
+    || fail "the plan's artifacts could not be stored"
+  PFB1=$'## Cause\nThe plan needs one parent: Umbrella of the plan stepper.\n\nBenefit: one place to follow the plan.\n\n## Done when\n- Each child is a part of it.'
+  PFB2=$'## Cause\nA batch is lost: Store the plan batch.\n\nBenefit: no batch is lost.\n\n## Done when\n- The batch is kept.'
+  PFB3=$'## Cause\nNo start: Draw the start button.\n\nBenefit: a plan can start.\n\nMockup lines: M1-5\n\n## Done when\n- The button shows.'
+  pf_batch "$PFB2" "$PFB3"
+}
+# <body 2> <body 3> [<jq filter>]: the plan's batch, @1 with PFB1, given to the filter (each value it makes written, a
+# line each), stored as its decision batch, then a review round of the plan as it is now (pf_round).
+pf_batch() {
+  # The bodies go to jq by file: one argument over 128 KiB (a long body) is refused by Linux.
+  printf '%s' "$1" > "$T/$CASE/b2" && printf '%s' "$2" > "$T/$CASE/b3" || fail "the bodies could not be written"
+  jq -nc --arg b1 "$PFB1" --rawfile b2 "$T/$CASE/b2" --rawfile b3 "$T/$CASE/b3" '{plan: "plan", mockup: "ui", issues: [{title: "Plan stepper", body: $b1},
+    {title: "Plan batch store", body: $b2}, {title: "Start button", body: $b3}]} | '"${3:-.}" > "$T/$CASE/batch.json" \
+    && loop plan artifact "$PFID" decision batch "$T/$CASE/batch.json" > /dev/null || fail "the batch could not be stored"
+  pf_round '[]'
+}
+# The decision plain: the plan's items with no mockup named, for a batch with no mockup (pf_batch's filter
+# 'del(.mockup) | .plan = "plain"').
+pf_plain() {
+  printf '%s\n' '# Plan' '' '## Work items' '' '- Umbrella of the plan stepper.' '- Store the plan batch.' '- Draw the start button.' > "$T/$CASE/plain.md"
+  loop plan artifact "$PFID" decision plain "$T/$CASE/plain.md" > /dev/null || fail "the plain plan could not be stored"
+}
+# <findings json>: review round 1 of the plan, done, of its planRev and artifacts now (its key from the engine's own
+# prvmanifest()), with those findings.
+pf_round() {
+  local m
+  fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" && p_sha256 <<<"$(prvmanifest "$PLANS/'"$PFID"'/artifacts")"'
+  m=$(tail -n 1 "$T/$CASE/run.out")
+  [[ $RC = 0 && $m =~ ^[0-9a-f]{64}$ ]] || fail "the artifacts' manifest could not be read: $(cat "$T/$CASE/run.out")"
+  mkdir -p "$ST/plans/$PFID/reviews/1" && jq -cn --argjson r "$(jq .planRev "$ST/plans/$PFID/plan.json")" --arg m "$m" --argjson f "$1" \
+    '{round: 1, key: {commitSha: "x", planRev: $r, artifactManifestSha: $m}, state: "done", pid: null, pstart: null, stale: false, staleWhy: null,
+      reason: null, seats: [{seat: 1, role: "reviewer", status: "ok"}], consensus: {of: 1, ok: 1, failed: 0}, findings: $f}' \
+    > "$ST/plans/$PFID/reviews/1/round.json" || fail "the round could not be written"
+}
+# <why>: the case fails when anything was written to GitHub (an issue filed, a part attached) or a filing was kept.
+pf_nowrite() {
+  [ ! -e "$STUB/filed" ] && [ ! -e "$STUB/subs" ] && [ ! -e "$ST/plans/$PFID/filing" ] || fail "$1 wrote to GitHub or kept a filing: $(cat "$STUB/filed" "$STUB/subs" 2>/dev/null)"
+}
+pf_journal() { jq -c "$1" "$ST/plans/$PFID/filing/journal.json" 2>/dev/null; } # <jq filter>: of the filing journal
+
+# Bug it catches: plan issues were checked only as each was filed, so a batch was refused part way, with its first
+# issues on GitHub already: an open P0, a body with no "## Cause", a "Mockup lines:" range that is no M<a>-<b>, or a
+# control of the mockup no body builds must each refuse the preflight before any write to GitHub.
+t_planpreflight() {
+  pf_setup
+  pf_round '[{"id": "F1", "seat": 1, "severity": "P0", "title": "no CSP", "disposition": null}]'
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'the P0 finding F1 of review round 1 is open' "$T/$CASE/out" \
+    || fail "an open P0 did not refuse the preflight: $(cat "$T/$CASE/out")"
+  pf_nowrite "the preflight with an open P0"
+  pf_round '[]'
+  loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q "plan $PFID passes each check of its filing; nothing filed" "$T/$CASE/out" \
+    || fail "a good batch did not pass the preflight: $(cat "$T/$CASE/out")"
+  pf_nowrite "the preflight of a good batch"
+  pf_batch "${PFB2/'## Cause'/'## Why'}" "$PFB3"
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue 2 has no "## Cause" section' "$T/$CASE/out" \
+    || fail "an issue with no Cause did not refuse the preflight: $(cat "$T/$CASE/out")"
+  pf_nowrite "the preflight of an issue with no Cause"
+  pf_batch "$PFB2" "${PFB3/M1-5/M1-x5}"
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q '"M1-x5" is not M<a>-<b> or M<a>' "$T/$CASE/out" \
+    || fail "a Mockup lines range that is not M<a>-<b> did not refuse the preflight: $(cat "$T/$CASE/out")"
+  pf_nowrite "the preflight of a bad range"
+  pf_batch "$PFB2" "${PFB3/M1-5/M1-2}"
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'mockup line 3: <button>Start</button>' "$T/$CASE/out" \
+    || fail "the button no body builds did not refuse the preflight: $(cat "$T/$CASE/out")"
+  pf_nowrite "the preflight of a mockup control no body builds"
+  # The umbrella is not built, so a range on @1 alone gave no child the mockup: the Start button's child got none.
+  pf_batch "$PFB2" "${PFB3/$'Mockup lines: M1-5\n\n'/}" '.issues[0].body += "\n\nMockup lines: M1-5"'
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q '@1, the umbrella, has a "Mockup lines:" line' "$T/$CASE/out" \
+    || fail "a Mockup lines line on the umbrella alone did not refuse the preflight: $(cat "$T/$CASE/out")"
+  pf_nowrite "the preflight of a mockup range on the umbrella"
+}
+
+# Bug it catches: the preflight passed a batch that a check made only later, or by the Foreman, refuses: a body with no
+# Benefit line (the Foreman's filing check), a home path in a public repository (gh_write's privacy check, which refused
+# @2 after @1 was on GitHub), a child at the pack's split threshold (default split.doneWhen 4: its card is split again),
+# a "Mockup lines:" range in a batch with no mockup (never checked, and the UI child got no mockup), or a second JSON
+# value after the batch (read as the first alone).
+t_planpreflightmore() {
+  local H=/home # put together here, as privacy.test.sh does, so this file holds no home path itself
+  pf_setup
+  # A public repository for the whole case: the first visibility read is kept for an hour (privmode()).
+  echo PUBLIC > "$STUB/visibility"
+  pf_batch "$PFB2"$'\n\nSeen in '"$H/user/notes.txt." "$PFB3"
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'privacy: issue 2: the check flags home path' "$T/$CASE/out" \
+    || fail "a home path in a public repository did not refuse the preflight: $(cat "$T/$CASE/out")"
+  # A title of 201 characters is filed cut to 200: its example.com address ends as user@example.co, which gh_write
+  # flags after @1 is on GitHub, so the preflight checks the title as it is filed.
+  pf_batch "$PFB2" "$PFB3" ".issues[1].title = \"$(printf 'x%.0s' {1..184}) user@example.com\""
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'privacy: issue 2: the check flags email' "$T/$CASE/out" \
+    || fail "a title whose cut to 200 characters leaves an address did not refuse the preflight: $(cat "$T/$CASE/out")"
+  pf_batch "${PFB2/'Benefit: no batch is lost.'/}" "$PFB3"
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue 2 has no line "Benefit: ' "$T/$CASE/out" \
+    || fail "an issue with no Benefit line did not refuse the preflight: $(cat "$T/$CASE/out")"
+  pf_batch "$PFB2"$'\n- One.\n- Two.\n- Three.\n- Four.' "$PFB3"
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue @2 has 5 Done-when items' "$T/$CASE/out" \
+    || fail "a child at the split threshold did not refuse the preflight: $(cat "$T/$CASE/out")"
+  pf_plain
+  pf_batch "$PFB2" "${PFB3/M1-5/M1-x5}" 'del(.mockup) | .plan = "plain"'
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue 3 has a "Mockup lines:" line, so the plan has a mockup' "$T/$CASE/out" \
+    || fail "a Mockup lines line in a batch with no mockup did not refuse the preflight: $(cat "$T/$CASE/out")"
+  pf_batch "$PFB2" "$PFB3" '., {}'
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'is not one JSON object' "$T/$CASE/out" \
+    || fail "a batch with a second JSON value did not refuse the preflight: $(cat "$T/$CASE/out")"
+  pf_nowrite "the preflight of these batches"
+}
+
+# Bug it catches: a plan's batch was filed flat, with no child attached to the umbrella, no UI child given its approved
+# mockup, or no record of what was filed; or a second `plan file` filed the batch again.
+t_planfile() {
+  local x l
+  pf_setup
+  # The built label cannot be taken off #100103 (gh_write ended at its time limit): the filing was reported done, and
+  # the belt skipped that issue once released. It must stop, then go on when plan file is run again.
+  echo '[ "$n" != 100103 ] || [ ! -e "$STUB/edit-fail" ] || { echo "gh: timed out" >&2; exit 124; }' > "$STUB/edit-cmd" # stub: an edit of #100103 that ends at its time limit
+  touch "$STUB/edit-fail"
+  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && grep -q '@3 (#100103) could not be held with its .* label taken off' "$T/$CASE/out" \
+    && [ "$(pf_journal '[.state, [.issues[] | .ready]]')" = '["stopped",[true,true,false]]' ] && [ ! -e "$STUB/subs" ] \
+    || fail "a filing with the built label still on #100103 did not stop before it attached a child: $(cat "$T/$CASE/out"; pf_journal .)"
+  rm -f "$STUB/edit-fail"
+  loop plan file "$PFID" > "$T/$CASE/out" 2>&1 || fail "the batch was not filed: $(cat "$T/$CASE/out")"
+  # Each issue was filed with the built label (awaiting-deploy): it is off each one, and the priority label still on.
+  [ "$(jq -sc 'map(.labels | map(.name) | [index("awaiting-deploy"), (index("P2") != null)])' "$STUB/filed")" = '[[null,true],[null,true],[null,true]]' ] \
+    || fail "the built label is still on an issue, or another label was taken off, after the filing went on: $(cat "$STUB/filed")"
+  [ "$(wc -l < "$STUB/filed")" = 3 ] && [ "$(jq -r .title "$STUB/filed" | paste -sd,)" = 'Plan stepper,Plan batch store,Start button' ] \
+    || fail "the three issues were not filed in order: $(cat "$STUB/filed")"
+  # Held: each is in the control record's held list, so the pick skips it until the owner releases it.
+  jq -e '[100101, 100102, 100103] - .held == []' "$ST/control.json" > /dev/null || fail "the filed issues are not held: $(jq -c .held "$ST/control.json" 2>&1)"
+  [ "$(sort "$STUB/subs" | paste -sd,)" = '100101 100102,100101 100103' ] || fail "the children were not attached to the umbrella: $(cat "$STUB/subs" 2>/dev/null)"
+  cmp -s "$ST/mockups/100103.html" "$T/$CASE/ui.html" && [ ! -e "$ST/mockups/100102.html" ] && [ ! -e "$ST/mockups/100101.html" ] \
+    || fail "the UI child alone did not get the mockup: $(ls "$ST/mockups" 2>&1)"
+  [ "$(pf_journal '[.state, [.issues[] | .state, .url, .attached, (.mockup | if . then .file else . end)]]')" \
+    = "[\"done\",[\"filed\",\"https://github.com/o/r/issues/100101\",null,null,\"filed\",\"https://github.com/o/r/issues/100102\",true,null,\"filed\",\"https://github.com/o/r/issues/100103\",true,\"$ST/mockups/100103.html\"]]" ] \
+    || fail "the journal does not hold what was filed: $(pf_journal .)"
+  # Each issue's digest is the sha256 of its {title, body} as one JSON line, made here from the batch as stored, so a
+  # digest the filing got wrong (the same wrong value in batch.json and the journal) fails; the batch's digest is the
+  # sha256 of the frozen file, and the mockup's of the approved ui.html, in the frozen batch and the stored mockup.
+  x=$(jq -c '.issues[] | {title, body}' "$T/$CASE/batch.json" | while IFS= read -r l; do sha256sum <<<"$l" | cut -d' ' -f1; done | jq -Rsc 'split("\n")[:-1]')
+  [ "$(pf_journal '[.issues[].digest]')" = "$x" ] && [ "$(jq -c '[.issues[].digest]' "$ST/plans/$PFID/filing/batch.json")" = "$x" ] \
+    && [ "$(pf_journal .batchDigest)" = "\"$(sha256sum < "$ST/plans/$PFID/filing/batch.json" | cut -d' ' -f1)\"" ] \
+    || fail "the digests are not the sha256 of each issue's {title, body} ($x): $(pf_journal .)"
+  x=\"$(sha256sum < "$T/$CASE/ui.html" | cut -d' ' -f1)\"
+  [ "$(jq -c .mockup.sha256 "$ST/plans/$PFID/filing/batch.json")" = "$x" ] && [ "$(pf_journal '.issues[2].mockup.sha256')" = "$x" ] \
+    || fail "the mockup's digest is not the sha256 of ui.html ($x): $(pf_journal .)"
+  loop plan file "$PFID" > "$T/$CASE/out2" 2>&1 && grep -q 'is filed already; nothing filed again' "$T/$CASE/out2" && [ "$(wc -l < "$STUB/filed")" = 3 ] \
+    || fail "a second plan file did not stop at the journal: $(cat "$T/$CASE/out2")"
+}
+
+# Bug it catches: a create that timed out part way left no record of what was on GitHub, so the batch was filed
+# again from @1, or its issues were reported as filed or not filed when no one knew; and the way on it named
+# (planissues with the bodies left) was refused, as the plan's umbrella item is in @1's body alone. The batch has no
+# mockup: its filing printed an error for the mockup file it does not have.
+t_planfiletimeout() {
+  pf_setup
+  pf_plain
+  pf_batch "$PFB2" "${PFB3/$'Mockup lines: M1-5\n\n'/}" 'del(.mockup) | .plan = "plain"'
+  # stub: the second create reaches GitHub, then ends as a gh stopped at its time limit (exit 124), with no link
+  echo '[ "$n" != 100102 ] || { jq -cn --argjson n "$n" '"'"'{number: $n, title: "Plan batch store", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
+  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 || fail "a filing whose second create timed out did not fail: $(cat "$T/$CASE/out")"
+  grep -q "@1 reconciled: https://github.com/o/r/issues/100101" "$T/$CASE/out" && grep -q '@2 ambiguous: .*"Plan batch store"' "$T/$CASE/out" \
+    && grep -q '@3 not filed' "$T/$CASE/out" || fail "the stop did not report @1 reconciled, @2 ambiguous and @3 not filed: $(cat "$T/$CASE/out")"
+  [ "$(pf_journal '[.state, [.issues[] | .state, .url]]')" = '["stopped",["filed","https://github.com/o/r/issues/100101","ambiguous",null,"unfiled",null]]' ] \
+    || fail "the journal does not hold the stop: $(pf_journal .)"
+  rm -f "$STUB/create-cmd"
+  ! loop plan file "$PFID" > "$T/$CASE/out2" 2>&1 && grep -q 'nothing is filed again' "$T/$CASE/out2" \
+    && [ "$(wc -l < "$STUB/filed")" = 2 ] && [ ! -e "$STUB/subs" ] || fail "a second plan file replayed the batch: $(cat "$T/$CASE/out2" "$STUB/filed")"
+  # A link of another repository named this repository's issue of that number: it was held, its label taken off and
+  # recorded as @2. Only a link of the repository gh filed @1 in (o/r, its link) is taken, though the pack remote
+  # (../origin) is not o/r: the check of the pack remote refused the link GitHub gave for @2.
+  ! loop plan file "$PFID" --found https://github.com/another/repo/issues/100102 > "$T/$CASE/out3" 2>&1 \
+    && grep -q 'takes the link of an issue of https://github.com/o/r' "$T/$CASE/out3" \
+    && [ "$(pf_journal '[.issues[] | .state]')" = '["filed","ambiguous","unfiled"]' ] && ! jq -e '.held | index(100102)' "$ST/control.json" > /dev/null \
+    || fail "a --found link of another repository was taken: $(cat "$T/$CASE/out3"; pf_journal .)"
+  # The owner found @2 on GitHub: the filing goes on with @3 alone, and files neither @1 nor @2 again.
+  loop plan file "$PFID" --found https://github.com/o/r/issues/100102 > "$T/$CASE/out3" 2>&1 || fail "the filing did not go on after --found: $(cat "$T/$CASE/out3")"
+  [ "$(jq -r .title "$STUB/filed" | paste -sd,)" = 'Plan stepper,Plan batch store,Start button' ] && [ "$(sort "$STUB/subs" | paste -sd,)" = '100101 100102,100101 100103' ] \
+    || fail "the filing after --found filed an issue again, or did not attach each child: $(cat "$STUB/filed" "$STUB/subs" 2>&1)"
+  [ "$(pf_journal '[.state, [.issues[] | .state, .url]]')" = '["done",["filed","https://github.com/o/r/issues/100101","filed","https://github.com/o/r/issues/100102","filed","https://github.com/o/r/issues/100103"]]' ] \
+    || fail "the journal does not hold the filing that went on: $(pf_journal .)"
+  jq -e '[100101, 100102, 100103] - .held == []' "$ST/control.json" > /dev/null || fail "the issue found by --found, or one filed after it, is not held: $(jq -c .held "$ST/control.json" 2>&1)"
+  ! grep -q 'mockup.html' "$T/$CASE/out3" || fail "a batch with no mockup printed an error for its mockup file: $(cat "$T/$CASE/out3")"
+}
+
+# Bug it catches: with GH_REPO unset and `gh repo set-default` on a repository other than the pack remote, a first create
+# with no link left --found checking the pack remote, so it refused the link of the repository gh filed in; and a
+# filing resumed after gh's repository changed created, edited and attached in the new one, not in the journal's.
+t_planfilerepo() {
+  pf_setup
+  pf_plain
+  pf_batch "$PFB2" "${PFB3/$'Mockup lines: M1-5\n\n'/}" 'del(.mockup) | .plan = "plain"'
+  echo x/y > "$STUB/default-repo"
+  : > "$STUB/repo-used"
+  # stub: the first and second creates reach GitHub, then end as a gh stopped at its time limit (exit 124), with no link
+  echo '[ "$n" = 100103 ] || { jq -cn --argjson n "$n" '"'"'{number: $n, title: "", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
+  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
+    || fail "a filing whose first create timed out did not stop with @1 ambiguous: $(cat "$T/$CASE/out"; pf_journal .)"
+  ! loop plan file "$PFID" --found https://github.com/x/y/issues/100101 > "$T/$CASE/out2" 2>&1 \
+    && [ "$(pf_journal '[.issues[] | .state, .url]')" = '["filed","https://github.com/x/y/issues/100101","ambiguous",null,"unfiled",null]' ] \
+    || fail "--found refused the link of the repository gh filed @1 in (x/y, its default), or did not stop at @2: $(cat "$T/$CASE/out2"; pf_journal .)"
+  # gh's default is now o/r: the filing goes on in x/y, the repository of its journal.
+  rm -f "$STUB/create-cmd" "$STUB/default-repo"
+  loop plan file "$PFID" --found https://github.com/x/y/issues/100102 > "$T/$CASE/out3" 2>&1 || fail "the filing did not go on after --found: $(cat "$T/$CASE/out3")"
+  [ "$(pf_journal '[.state, [.issues[] | .url]]')" = '["done",["https://github.com/x/y/issues/100101","https://github.com/x/y/issues/100102","https://github.com/x/y/issues/100103"]]' ] \
+    && [ "$(grep -c '^x/y issue create' "$STUB/repo-used")" = 3 ] && [ "$(grep -c '^x/y issue edit' "$STUB/repo-used")" -ge 3 ] \
+    && grep -q '^x/y api' "$STUB/repo-used" && ! grep -qv '^x/y ' "$STUB/repo-used" \
+    || fail "the resumed filing wrote to a repository other than its journal's (x/y): $(cat "$STUB/repo-used"; pf_journal .)"
+}
+
+# Bug it catches: a journal made before its repo was recorded, stopped in x/y with @1 ambiguous (no link filed),
+# records no repository. Another batch of the plan filed in o/r has the same umbrella, and kept its built label when
+# heldissues() failed to take it off (it warns and goes on). --found took that umbrella's link as @1, recorded o/r and
+# filed the rest of the x/y filing there. GitHub cannot tell the two umbrellas apart, so --found must refuse.
+t_planfileoldrepo() {
+  pf_setup
+  pf_plain
+  pf_batch "$PFB2" "${PFB3/$'Mockup lines: M1-5\n\n'/}" 'del(.mockup) | .plan = "plain"'
+  echo x/y > "$STUB/default-repo"
+  # stub: the first create reaches GitHub, then ends as a gh stopped at its time limit (exit 124), with no link
+  echo '[ "$n" != 100101 ] || { jq -cn --argjson n "$n" '"'"'{number: $n, title: "", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
+  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
+    || fail "a filing whose first create timed out did not stop with @1 ambiguous: $(cat "$T/$CASE/out"; pf_journal .)"
+  # The journal as one made before the upgrade (no repo); gh's default is now o/r.
+  jq -c 'del(.repo)' "$ST/plans/$PFID/filing/journal.json" > "$T/$CASE/j" && mv -f "$T/$CASE/j" "$ST/plans/$PFID/filing/journal.json"
+  rm -f "$STUB/create-cmd" "$STUB/default-repo"
+  cp "$ST/plans/$PFID/filing/journal.json" "$T/$CASE/j0"
+  : > "$STUB/repo-used"
+  # #100101 of o/r: the other batch's umbrella, @1's title, its body with the plan line, and the built label still on.
+  local pl
+  pl=$(jq -r '.plan | "Plan: \(.name) \(.sha256[0:12])"' "$ST/plans/$PFID/filing/batch.json") || fail "the frozen batch names no plan"
+  jq -cn --arg b "$PFB1"$'\n\n'"$pl" '[{number: 100101, title: "Plan stepper", body: $b, labels: [{name: "awaiting-deploy"}]}]' > "$STUB/issues.json"
+  ! loop plan file "$PFID" --found https://github.com/o/r/issues/100101 > "$T/$CASE/out2" 2>&1 \
+    && grep -q 'records no repository' "$T/$CASE/out2" && grep -q 'planissues .*--filed' "$T/$CASE/out2" \
+    || fail "--found took a link for a journal that records no repository: $(cat "$T/$CASE/out2"; pf_journal .)"
+  cmp -s "$T/$CASE/j0" "$ST/plans/$PFID/filing/journal.json" && [ ! -s "$STUB/repo-used" ] \
+    || fail "the refused --found changed the journal or wrote to GitHub: $(cat "$STUB/repo-used"; pf_journal .)"
+}
+
+# Bug it catches: plan list gave the Board's stage 5 (parts/plan-file.js) no batch or no filing journal, so it showed no
+# issue body and no record of a filing that stopped part way; a batch the filing refuses (a second JSON value) given as
+# the first value alone, or as no batch, so the Board turned its preflight off; once a filing froze its batch, the
+# decision batch stored after it, not the one filed; a body without what `plan file` adds (the plan's line, `@1` of a
+# `Depends on:` line as the number @1 was filed as); a visible change the Board read with a parser of its own, which
+# missed a heading with a colon and an approval line; a long batch that made the whole list fail; a Benefit approval
+# line in a code fence read as a yes; or a filing whose command ended given as one that runs.
+t_planlistfiling() {
+  local x b2 b3 pl j
+  pf_setup
+  pf_plain
+  j=$ST/plans/$PFID/filing/journal.json
+  pl="Plan: plain $(sha256sum < "$T/$CASE/plain.md" | cut -c1-12)"
+  b2=$PFB2$'\n\n## What customers or staff will see:\nThe list shows the batch.\nVisible change approved: as shown'
+  b3=${PFB3/$'Mockup lines: M1-5\n\n'/}$'\n\nDepends on: @1'
+  pf_batch "$PFB2" "$b3" 'del(.mockup) | .plan = "plain" | ., {}'
+  x=$(loop plan list | jq -c '.[0].batch')
+  [ "$x" = '"refused"' ] || fail "plan list did not give a batch with a second JSON value as refused: $x"
+  # A body of 140,000 characters, over Linux's limit for one argument (128 KiB), so a list that passes the batch to jq as
+  # an argument fails; and a `Benefit: Not measured.` whose only approval line is an example in a code fence, which the
+  # pick does not read as a yes (lib/benefit.sh), so the issue is held.
+  printf -v x '%*s' 140000 ''
+  pf_batch "$PFB2"$'\n\n'"${x// /x}" $'## Cause\nNo start.\n\nBenefit: Not measured.\n\n```\nBenefit approved: Example\n```\n\n## Done when\n- The button shows.' 'del(.mockup) | .plan = "plain"'
+  x=$(loop plan list | jq -c '.[0].batch | [(.[1].body | length > 140000), .[2].benefit]')
+  [ "$x" = '[true,"hold"]' ] || fail "plan list did not give a batch with a long body, and a fenced approval line as no yes: $x"
+  pf_batch "$b2" "$b3" 'del(.mockup) | .plan = "plain"'
+  x=$(loop plan list | jq -c --arg b "$b2" --arg b3 "$b3" --arg pl "$pl" '.[0] | [[.batch[] | .at, .title], .batch[1].body == $b + "\n\n" + $pl,
+    .batch[2].body == $b3 + "\n\n" + $pl, [.batch[1] | .seen, .section, .approved, .ui, .benefit], .filing]')
+  [ "$x" = '[[1,"Plan stepper",2,"Plan batch store",3,"Start button"],true,true,["change","The list shows the batch.",true,false,"ok"],null]' ] \
+    || fail "plan list did not give the batch in order with its bodies as filed, the engine's reading of each, and no filing: $x"
+  pf_batch "$PFB2" "$b3" 'del(.mockup) | .plan = "plain"'
+  # stub: the second create ends as a gh stopped at its time limit (exit 124), with no link
+  echo '[ "$n" != 100102 ] || { echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
+  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 || fail "a filing whose second create timed out did not fail: $(cat "$T/$CASE/out")"
+  pf_batch "$PFB2" "$PFB3"
+  x=$(loop plan list | jq -c --arg b "${b3/@1/#100101}"$'\n\n'"$pl" '.[0] | [.batch[2].body == $b, .filing.state, .filing.running, [.filing.issues[] | .state, .number, .ready, .mockup]]')
+  [ "$x" = '[true,"stopped",false,["filed",100101,false,false,"ambiguous",null,false,false,"unfiled",null,false,false]]' ] \
+    || fail "plan list did not give the frozen batch as filed and the stopped filing's journal: $x"
+  # The journal of a filing whose command is this shell, then of one whose command ended (its start time not this one's).
+  jq -c --argjson p "$$" --arg ps "$(LC_ALL=C ps -o lstart= -p $$ | sed 's/^ *//; s/ *$//')" '. + {state: "filing", pid: $p, pstart: $ps}' "$j" > "$j.new" && mv -f "$j.new" "$j"
+  x=$(loop plan list | jq -c '.[0].filing.running')
+  [ "$x" = true ] || fail "plan list did not give a filing whose command runs as running: $x"
+  jq -c '.pstart = "Thu Jan  1 00:00:00 1970"' "$j" > "$j.new" && mv -f "$j.new" "$j"
+  x=$(loop plan list | jq -c '.[0].filing | [.state, .running]')
+  [ "$x" = '["filing",false]' ] || fail "plan list gave a filing whose command ended as running: $x"
+}

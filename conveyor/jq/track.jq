@@ -339,7 +339,13 @@
                     # A lint line's gate (rows.jq gate): the Board numbers the lint fix after it as the six steps do.
                     gate: (if $l.step == "lint" then $l.gate else null end),
                     # A lint line's commands, {n, run, result, sec, findings}: the Board shows a row a command in place of the reason.
-                    lint: (if $l.step == "lint" and ($l.lintCommands | length) > 0 then $l.lintCommands else null end)}
+                    lint: (if $l.step == "lint" and ($l.lintCommands | length) > 0 then $l.lintCommands else null end),
+                    # The Board's Hidden tests pill (app-steps.js hiddenPill), as track.py lmore gives it: a Test step's
+                    # hidden run, a blocked line's mark that a session read the store (hiddenblocked(), lib/hidden.sh),
+                    # and a landed change that is not the one the run checked (hiddenlanded()).
+                    hidden: (if $l.step == "test" and ($l.hidden | type) == "object" then $l.hidden else null end),
+                    hiddenSeen: (if $l.step == "blocked" and ($l.hidden | type) == "object" and $l.hidden.seen == true then true else null end),
+                    landedDiffers: (if $l.step == "landed" and $l.landedDiffers == true then true else null end)}
                    + (if $ws != [] and $l.step != "start" and ($between | not) then {waits: $ws} else {} end)
                    | with_entries(select(.value != null and .value != "")))
                 # A step that ran a model: its model, effort, dollars and CLI (the Card Inspector's pills).

@@ -287,7 +287,7 @@ RELMODE=
 # lock) leaves the record of the one under way as it is.
 RELRUN=$CARDS/release/run.json
 RELSTARTED=''
-relrec() { jq -c "$@" "$RELRUN" > "$RELRUN.new" 2>/dev/null && mv -f "$RELRUN.new" "$RELRUN"; } # <jq arguments, the filter first>
+relrec() { relrunjq "$@"; } # <jq arguments, the filter first>: written under the record's own lock (lib/relrun.sh), as release-scan writes it too
 relstart() { # <command name> <version>. A record it replaces with no end is a dead run's (the lock is held) no pick found (relgone(), lib/pick.sh): its stopped line of the whole-suite runs goes first (wholegone(), lib/fulltest.sh).
   local was=null; relother "$1" "$2" || return 1; wholegone release "$(cat "$RELRUN" 2>/dev/null)" "$(wholefound "$RELRUN")" || echo "conveyor: $1: the lost release run's line of $WHOLERUNS could not be written" >&2 # relother: another version's run waits on its notes card (lib/fulltest.sh)
   # release keeps the suite's commit, mode and cases from release-prep's pass of its version, or from a release of it
@@ -297,9 +297,9 @@ relstart() { # <command name> <version>. A record it replaces with no end is a d
     elif .step == "release-prep" and $st == "failed" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, cases, moved, reused, files, timedout, alone: (.alone // []), red: {sha, files: (.files.failed // []), cases}}
     elif .step == "release" and $st == "refused" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, cases, reused, red, alone: (.alone // [])} else empty end' "$RELRUN" 2>/dev/null) || was=null
   # by: what started the run when it was not the owner (CONVEYOR_RELEASE_BY: "fixes landed", relfixes(), lib/fulltest.sh).
-  jq -cn --arg s "$1" --arg v "$2" --arg t "$(clock)" --argjson p "${CONVEYOR_RELEASE_PID:-$$}" --slurpfile w <(printf '%s' "$was") --arg by "${CONVEYOR_RELEASE_BY:-}" \
-    '$w[0] as $w | {kind:"release", step: $s, version: $v, since: $t, ended: null, state: "running", sha: null, mode: null, atOnce: null, machine: null, done: 0, failed: 0, cases: [], alone: [], rerun: null, moved: false, reused: null, reasons: [], pid: $p, red: null, anyway: null, skipped: null, allowed: null, minver: null, by: (if $by == "" then null else $by end)} + $w' > "$RELRUN.new" \
-    && mv -f "$RELRUN.new" "$RELRUN" && RELSTARTED=1
+  relrunjq -n --arg s "$1" --arg v "$2" --arg t "$(clock)" --argjson p "${CONVEYOR_RELEASE_PID:-$$}" --slurpfile w <(printf '%s' "$was") --arg by "${CONVEYOR_RELEASE_BY:-}" \
+    '$w[0] as $w | {kind:"release", step: $s, version: $v, since: $t, ended: null, state: "running", sha: null, mode: null, atOnce: null, machine: null, done: 0, failed: 0, cases: [], alone: [], rerun: null, moved: false, reused: null, reasons: [], pid: $p, red: null, anyway: null, skipped: null, allowed: null, minver: null, by: (if $by == "" then null else $by end)} + $w' \
+    && RELSTARTED=1
   # Each process the run starts carries its mark (relprocs()). The run's end ends them all: the suite's runner
   # (timeout) is a process group of its own, which a signal to this process never reaches, and each holds the release
   # lock it inherited. A KILL runs no trap, so a watcher, without the lock, ends them once the run's pid has ended.
@@ -563,7 +563,7 @@ releaseprep() { # <version>
   sha=$(relhead) || { echo "conveyor: release-prep: $REMOTE/$BRANCH could not be read; nothing run" >&2; return 1; }
   [ "$sha" = "$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}")" ] \
     || echo "conveyor: release-prep: the suite runs on $REMOTE/$LANDING (${sha:0:12}), which release merges before it tags"
-  last=$(lasttag); out=$(relscan "$sha" "$last") && relrec --slurpfile w <(printf '%s' "$out") '.patternWarnings = $w[0]' && relscansaid "$out" # the diff scan since the tag (lib/relscan.sh): it never fails the run; on jq's input, not as an argument, whose size the system limits
+  last=$(lasttag); out=$(relscan "$sha" "$last") && relrec --slurpfile w <(printf '%s' "$out") "$RELREV"' .patternWarnings = ($w[0] + {rev: rev(.patternWarnings.rev?)})' && relscansaid "$out" # the diff scan since the tag (lib/relscan.sh): it never fails the run; on jq's input, not as an argument, whose size the system limits
   d=$( . "$HERE/lib/heals.sh" && healsdocsopen ) || d=''; echo "conveyor: release-prep: open entries of the docs list, by area: ${d:-none}" # only counted: the loop (with rules.docsweeps on) or `heals docs` files their docs sweep cards between releases (healssweep(), lib/heals.sh), so main holds still here
   d=$(relnotesfile "$v") # the notes release writes into its commit: kept when saved; none drafted for a head that holds them (committed by hand), which must keep to the style
   local from="from the issues and commits since $last"; [ -n "$last" ] || from='an overview from the README and docs, as no release is tagged yet'

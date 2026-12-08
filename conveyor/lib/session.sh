@@ -282,7 +282,7 @@ transcribed() { # <the step's fields> <output file> <worktree> <account folder, 
 }
 # An OpenCode session's output (`opencode run --format json`) gives the same fields (opencoderead.jq), a Codex session's
 # (`codex exec --json`) too (codexread.jq), and an agy one's (AGYREAD: lib/agy.sh, sourced here, holds its CLI's parts).
-. "$HERE/lib/agy.sh" && . "$HERE/lib/claudelast.sh" || return 1 # claudelast.sh: the card's last Claude, OpenCode, Codex or agy session, which a fix resumes (claudelast(), fixresume(), fixlost())
+. "$HERE/lib/agy.sh" && . "$HERE/lib/claudelast.sh" && . "$HERE/lib/hidden.sh" || return 1 # hidden.sh: hiddenseen(), after a session; claudelast.sh:the card's last Claude, OpenCode, Codex or agy session, which a fix resumes (claudelast(), fixresume(), fixlost())
 OPENCODEREAD=$(<"$CODE/jq/opencoderead.jq")
 CODEXREAD=$(<"$CODE/jq/codexread.jq")
 # What a Codex review's events say of it: its tokens and split (the turns completed, else $run, the running
@@ -300,13 +300,13 @@ REVIEWREAD='[inputs | fromjson? // empty] as $all
 # OpenCode prices it, and cost where the Board prices an OpenCode step from (usage.cost), as an OpenCode build's is;
 # tokens.codex (the review's count, whichever program runs it: inforce()) is input, cache writes and
 # output, as a Claude review's leaves out the cache reads. cost is left out unless every step reports one; a usage that
-# no step reports, or that a step reports only in part, is left out and unread says why. stats: its steps (turns) and its tool calls by tool.
+# no step reports, or that a step reports only in part, or of a run with a step that did not finish (more step_start events than step_finish: it timed out or was stopped; bug: the finished steps' cost was the run's), is left out and unread says why. stats: its steps (turns) and its tool calls by tool.
 OCREVIEWREAD='[inputs | fromjson? // empty | objects] as $all
   | [$all[] | select(.type == "step_finish") | .part] as $t
   | ($t | all((.tokens | type) == "object" and ([.tokens.input, .tokens.output, .tokens.reasoning, .tokens.cache.read?, .tokens.cache.write?] | all(type == "number")))) as $whole
   | {model: $m, effort: $e, sec: $s}
     + (if ($t | length) == 0 then {unread: (if ($all | length) == 0 then "the OpenCode output holds no event" else "the OpenCode output holds no token usage" end)}
-       elif $whole | not then {unread: "a step of the OpenCode output reports no whole token usage"}
+       elif $whole | not then {unread: "a step of the OpenCode output reports no whole token usage"} elif ([$all[] | select(.type == "step_start")] | length) > ($t | length) then {unread: "a step of the OpenCode output did not finish, so its token usage is not known"}
        else {input: ($t | map(.tokens.input) | add), write: ($t | map(.tokens.cache.write) | add), read: ($t | map(.tokens.cache.read) | add),
            output: ($t | map(.tokens.output + .tokens.reasoning) | add)} as $u
          | {tokens: {codex: ($u.input + $u.write + $u.output)},
@@ -328,7 +328,7 @@ stopped() { # <card> <issue>
   [ "$(jq -r '.step' <<<"${last:-null}" 2>/dev/null)" = start ] || return 0
   # shellcheck disable=SC2034 # PICK and PICKCARD are read by line() in lib/records.sh
   local PICK='' PICKCARD=''; heldpick "$1" # the stopped line carries the card's pick (heldpick(), lib/records.sh)
-  of=$(jq -r .of <<<"$last"); m=$(jq -r '.model // ""' "$wt.live" 2>/dev/null); sc=$(jq -r '.seatCli | strings' "$wt.live" 2>/dev/null); e=''
+  of=$(jq -r .of <<<"$last"); m=$(jq -r '.model // ""' "$wt.live" 2>/dev/null); sc=$(jq -r '.seatCli | strings' "$wt.live" 2>/dev/null); e=''; [ "$of" != review ] || { [ ! -e "$wt.live.judge" ] && [ ! -e "$wt.reviewed" ]; } || { m=$(jq -r '.model | strings' "$wt.reviewed" 2>/dev/null); sc=$(jq -r '.cli | strings' "$wt.reviewed" 2>/dev/null); } # stopped while its judge ran (judgecall()'s mark), or after the reviewer returned (<worktree>.reviewed, which card() writes then and began() removes at each start): the live record is the judge's, or gone, so the model and CLI are the review's own, whose events it reads. Bugs: the judge's were on the line; after the judge returned, none was
   s=$(jq -r '(now - (.time | fromdate)) | floor' <<<"$last" 2>/dev/null) || s=0
   # Stopped in the pause before a review ran again (no live file then), or before its second attempt wrote anything:
   # the first attempt (below) is all it used, on its model. While it is still .firsttry.new, the events are the first
@@ -455,8 +455,8 @@ apitries() { # <worktree> <step> <output file> <command ...>
       printf '%s at each of 5 tries, made %ss, then 2, 4 and 8 times that, apart%s\n%s\n' "$how" "$API_PAUSE" "$s$(keptnote "$t")" "$([ $codex = true ] || [ $oc = true ] || cliwords "$(jq -rRn --argjson codex "$codex" --rawfile e "$wt.err" "$APISAID" "$said" 2>/dev/null | tail -n 60)")"; return 1; } # the API's words as cliwords() keeps them: no credential in the card's line or the comment
     read -r w at <<<"$(jq -rn --argjson p "$API_PAUSE" --argjson t "$try" '($p * pow(2; $t)) as $w | "\($w) \(now + $w | floor)"')"
     try=$((try + 1)); used=$(jq -c 'del(.step)' "$wt.spent"); APIUSED=$used APIRESUME=1; APIRESUMED=''; jq -e '.resumed' <<<"$used" >/dev/null 2>&1 && APIRESUMED=1; [ "$1" != session1 ] || usdleft "$(jq -cs . "$wt.spent" 2>/dev/null | stepswork floor | jq -r '.usd // 0' 2>/dev/null)" # the next try's cap, less what the tries before it spent (usdleft(), lib/records.sh); each retry of a Claude, OpenCode, Codex or agy build resumes the refused session by the id its output names (session1(); other agents and steps run again from nothing), so a try refused before it named one leaves the resume to the next; a resumed try is the step's one resume, so no later try resumes (APIRESUMED)
-    jq -cn --arg s "$st" --arg a "waiting: $how; trying again at $(p_date "@$at" +%H:%M)" --slurpfile u "$wt.spent" --arg tc "$tc" \
-      '{step: $s, at: (now | todate), last: null, turns: 0, model: $u[0].model, action: $a} + (if ($u[0].effort | type) == "string" and $u[0].effort != "" then {effort: $u[0].effort} else {} end) + (if $tc == "" then {} else {treeCpuAt: $tc} end)' > "$wt.live.tmp" && mv -f "$wt.live.tmp" "$wt.live"
+    jq -cn --arg s "$st" --arg a "waiting: $how; trying again at $(p_date "@$at" +%H:%M)" --slurpfile u "$wt.spent" --arg tc "$tc" --arg fn "$1" \
+      '{step: $s, at: (now | todate), last: null, turns: 0, model: $u[0].model, action: $a} + (if ($u[0].effort | type) == "string" and $u[0].effort != "" then {effort: $u[0].effort} else {} end) + (if $tc == "" then {} else {treeCpuAt: $tc} end) + (if ($u[0].cli | type) == "string" and $u[0].cli != "" then {seatCli: $u[0].cli} elif ($fn | test("^[a-z]+review$")) then {seatCli: ($fn | rtrimstr("review"))} else {} end)' > "$wt.live.tmp" && mv -f "$wt.live.tmp" "$wt.live" # seatCli: the refused try's CLI (its spent cli, session1()), else a review's (codexreview...), as watch() writes it, for a stop in the wait (stopped()). Bug: none
     sleep "$w"; [ "$o" != "$wt.out" ] || [ ! -e "$wt.out.unpriced" ] || outfirst "$wt" # the refused try's output, when its own fields (session1(), not $wt.spent, which holds the tries before it too) have no price to read, before the next try writes over it: after the wait, as a stop in it (stopped()) keeps <worktree>.out itself, and a copy made before would be kept twice (outkeep(), lib/records.sh)
   done
 }
@@ -467,7 +467,7 @@ apitries() { # <worktree> <step> <output file> <command ...>
 session() { # <worktree> <prompt> [step: build (when none is given), fix or rebase] [seat: builder (the default), fix or testFix] [delta: the prompt of a try that resumes a warm session that did not compact and holds <card prompt> (session1())] [card prompt: the part of <prompt> the delta leaves out]
   local p=$2; newtexts p; usdstop "$1" || return 1; rm -f "$1/$ASKFILE"
   treeof "$1" > "$1.before" 2>/dev/null || rm -f "$1.before"; rm -f "$1.out.first" "$1.out.first-"* "$1.outerr.first" "$1.outerr.first-"* "$1.out.unpriced" "$1.out.codex" "$1.out.prompt"; claudedyn # claude --help read here, in the step's shell, once for each try's builder() (apitries() runs each try in a subshell of its own; lib/control.sh)
-  apitries "$1" "${3:-build}" "$1.out" session1 "$1" "$p" "${@:3}"; local rc=$?; rm -f "$1.out.unpriced" "$1.out.codex" "$1.out.tried" "$1.out.resumed" "$1.out.cxbase" "$1.out.clbase" "$1.out.noout"; [ -n "${ASKOK:-}" ] || rm -f "$1/$ASKFILE"; replyout "$1"; assumedkeep "$1"; return $rc # replyout: the draft reply precheck left out, out of the change; assumedkeep: the reply's Assumed: lines, for the review (lib/donewhen.sh). <worktree>.out.unpriced marks one try for apitries() and session1() alone: removed here, as a blocked card keeps the worktree's other files and clean() (lib/push.sh) does not run for it
+  apitries "$1" "${3:-build}" "$1.out" session1 "$1" "$p" "${@:3}"; local rc=$?; rm -f "$1.out.unpriced" "$1.out.codex" "$1.out.tried" "$1.out.resumed" "$1.out.cxbase" "$1.out.clbase" "$1.out.noout"; [ -n "${ASKOK:-}" ] || rm -f "$1/$ASKFILE"; replyout "$1"; assumedkeep "$1"; hiddenseen "$1" "${SEATCARD:-0}" "${3:-build}"; return $rc # replyout: the draft reply precheck left out, out of the change; assumedkeep: the reply's Assumed: lines, for the review (lib/donewhen.sh); hiddenseen: whether its output names the issue's hidden test files (lib/hidden.sh; SEATCARD: card()'s issue). <worktree>.out.unpriced marks one try for apitries() and session1() alone: removed here, as a blocked card keeps the worktree's other files and clean() (lib/push.sh) does not run for it
 }
 # The texts of a card's prompts that its old code made, each with the one the new code makes in its place, in the
 # order of its switches (switchcode(), lib/card.sh); newtexts() puts the new ones in a prompt, in that order.
