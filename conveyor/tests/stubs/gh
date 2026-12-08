@@ -13,6 +13,10 @@ for a; do [ "${#a}" -le 131072 ] || { echo "gh: Argument list too long" >&2; exi
 a=(); p=''; for x; do [ "$x" != query=@- ] || [[ $p != -F && $p != --field ]] || x="query=$(cat)"; a+=("$x"); p=$x; done; set -- "${a[@]}"
 # A label made (gh label create): kept in $STUB/labels, never taken for an issue filed.
 [ "$1" != label ] || { printf '%s\n' "$*" >> "$STUB/labels"; exit 0; }
+# The repository gh acts on, as gh picks it: GH_REPO, else the one `gh repo set-default` chose ($STUB/default-repo),
+# else o/r. With $STUB/repo-used there, each issue create, issue edit and api call adds a line `<repo> <command>` to it.
+ghrepo=${GH_REPO:-$(cat "$STUB/default-repo" 2>/dev/null || echo o/r)}
+[ ! -e "$STUB/repo-used" ] || case "$1 $2" in 'issue create' | 'issue edit' | api\ *) echo "$ghrepo $1 $2" >> "$STUB/repo-used" ;; esac
 # GitHub's limit used up ($STUB/ratelimit holds the reply's X-RateLimit-Reset, seconds since 1970): every GraphQL call
 # (gh issue, gh api graphql) is refused with GitHub's error; gh api -i prints the reply's headers first, as gh does.
 if [ -e "$STUB/ratelimit" ] && { [ "$1" = issue ] || [ "$2" = graphql ] || [ "$3" = graphql ]; }; then
@@ -47,6 +51,8 @@ case $2 in
   # ask is a line <repo> of $STUB/visibility-asked.
   view) case "$*" in 'repo view '*' --json visibility') echo "$3" >> "$STUB/visibility-asked"; [ ! -e "$STUB/visibility-fail" ] || { echo 'HTTP 502: Bad Gateway' >&2; exit 1; }
       echo "{\"visibility\": \"$(cat "$STUB/visibility" 2>/dev/null || echo PRIVATE)\"}" ;;
+    # The link of the repository gh files in (gh repo view --json url --jq .url): ghrepo's, above.
+    'repo view --json url --jq .url') echo "https://github.com/$ghrepo" ;;
     'repo view '*) [ ! -e "$STUB/owner-fail" ] || { echo 'HTTP 502: Bad Gateway' >&2; exit 1; }; echo o ;;
     *' --repo '*) k=${5//\//_}; echo "$5#$3" >> "$STUB/far-viewed"; [ ! -e "$STUB/repo-fail.$k" ] || { echo "GraphQL: Could not resolve to a Repository with the name '$5'. (repository)" >&2; exit 1; }
       echo "{\"state\":\"$(cat "$STUB/repo.$k.$3" 2>/dev/null || echo CLOSED)\"}" ;;
@@ -177,5 +183,5 @@ case $2 in
     while [ $# -gt 0 ]; do case $1 in --title) t=$2 ;; --body) b=$2; echo "$1" >> "$STUB/body-from" ;; --body-file) b=$(cat -- "$2"); echo "$1" >> "$STUB/body-from" ;; --label) l+=("$2") ;; --milestone) m=$2 ;; esac; shift 2; done
     jq -cn --argjson n "$n" --arg t "$t" --arg b "$b" --arg m "$m" '{number:$n,title:$t,body:$b,milestone:(if $m == "" then null else {title:$m} end),
       createdAt:"2026-12-01",labels:($ARGS.positional|map({name:.}))}' --args "${l[@]}" >> "$STUB/filed"
-    echo "https://github.com/o/r/issues/$n" ;;
+    echo "https://github.com/$ghrepo/issues/$n" ;;
 esac

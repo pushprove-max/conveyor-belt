@@ -201,3 +201,28 @@ t_planfiletimeout() {
   jq -e '[100101, 100102, 100103] - .held == []' "$ST/control.json" > /dev/null || fail "the issue found by --found, or one filed after it, is not held: $(jq -c .held "$ST/control.json" 2>&1)"
   ! grep -q 'mockup.html' "$T/$CASE/out3" || fail "a batch with no mockup printed an error for its mockup file: $(cat "$T/$CASE/out3")"
 }
+
+# Bug it catches: with GH_REPO unset and `gh repo set-default` on a repository other than the pack remote, a first create
+# with no link left --found checking the pack remote, so it refused the link of the repository gh filed in; and a
+# filing resumed after gh's repository changed created, edited and attached in the new one, not in the journal's.
+t_planfilerepo() {
+  pf_setup
+  pf_plain
+  pf_batch "$PFB2" "${PFB3/$'Mockup lines: M1-5\n\n'/}" 'del(.mockup) | .plan = "plain"'
+  echo x/y > "$STUB/default-repo"
+  : > "$STUB/repo-used"
+  # stub: the first and second creates reach GitHub, then end as a gh stopped at its time limit (exit 124), with no link
+  echo '[ "$n" = 100103 ] || { jq -cn --argjson n "$n" '"'"'{number: $n, title: "", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
+  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
+    || fail "a filing whose first create timed out did not stop with @1 ambiguous: $(cat "$T/$CASE/out"; pf_journal .)"
+  ! loop plan file "$PFID" --found https://github.com/x/y/issues/100101 > "$T/$CASE/out2" 2>&1 \
+    && [ "$(pf_journal '[.issues[] | .state, .url]')" = '["filed","https://github.com/x/y/issues/100101","ambiguous",null,"unfiled",null]' ] \
+    || fail "--found refused the link of the repository gh filed @1 in (x/y, its default), or did not stop at @2: $(cat "$T/$CASE/out2"; pf_journal .)"
+  # gh's default is now o/r: the filing goes on in x/y, the repository of its journal.
+  rm -f "$STUB/create-cmd" "$STUB/default-repo"
+  loop plan file "$PFID" --found https://github.com/x/y/issues/100102 > "$T/$CASE/out3" 2>&1 || fail "the filing did not go on after --found: $(cat "$T/$CASE/out3")"
+  [ "$(pf_journal '[.state, [.issues[] | .url]]')" = '["done",["https://github.com/x/y/issues/100101","https://github.com/x/y/issues/100102","https://github.com/x/y/issues/100103"]]' ] \
+    && [ "$(grep -c '^x/y issue create' "$STUB/repo-used")" = 3 ] && [ "$(grep -c '^x/y issue edit' "$STUB/repo-used")" -ge 3 ] \
+    && grep -q '^x/y api' "$STUB/repo-used" && ! grep -qv '^x/y ' "$STUB/repo-used" \
+    || fail "the resumed filing wrote to a repository other than its journal's (x/y): $(cat "$STUB/repo-used"; pf_journal .)"
+}

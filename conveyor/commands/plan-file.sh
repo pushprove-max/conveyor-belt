@@ -10,7 +10,8 @@
 #   batch.json      the frozen batch, read-only: {plan: {name, sha256}, mockup: {name, sha256} or null, issues: [{at,
 #                   title, body, digest}]}, digest the sha256 of the issue's {title, body} as one JSON line.
 #   plan/<name>, mockup.html  the frozen plan and mockup, read-only: what planissues reads.
-#   journal.json    the filing journal: {batchDigest (the sha256 of batch.json), state (filing, stopped or done), pid and
+#   journal.json    the filing journal: {batchDigest (the sha256 of batch.json), repo (the link of the repository each
+#                   write of the filing goes to: gh's when the journal was made, pfghrepo()), state (filing, stopped or done), pid and
 #                   pstart (the filing command while it runs), reason, created, updated, issues: [{at, title, digest, ui,
 #                   state, url, number, ready, attached, mockup}]}. An issue's state is pending (not yet asked), filed (its
 #                   link read: reconciled), ambiguous (its create was asked and gave no link, so it may be on GitHub) or
@@ -84,11 +85,12 @@ pfready() {
   PFMOCKUP=$(jq -r '.mockup.name // empty' "$2/batch.json") pfplanissues "$2" --check || return
   pfsplitsize "$1" "$2"
 }
-# `plan preflight <id>`: pfready() on a copy of the batch frozen in a temporary folder, removed at the end.
+# `plan preflight <id>`: pfready() on a copy of the batch frozen in a temporary folder, removed at the end, then the
+# read of the repository gh files in (pfghrepo()), as a filing makes both before its journal.
 pfpreflight() {
   local t rc=0
   t=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-preflight.XXXXXX") || return 1
-  planlocked "$1" pfready "$1" "$t" || rc=$?
+  { planlocked "$1" pfready "$1" "$t" && pfghrepo > /dev/null; } || rc=$?
   chmod -R u+w "$t"; rm -rf "$t"
   [ "$rc" = 0 ] && echo "conveyor: plan $1 passes each check of its filing; nothing filed"
   return "$rc"
@@ -115,25 +117,42 @@ pfreport() {
     elif .state == "ambiguous" then "ambiguous: its create was asked of GitHub and gave no link: look on GitHub for \"\(.title)\""
     elif .state == "unfiled" then "not filed" else "pending" end) + " (digest \(.digest[0:12]))"' "$PLANS/$1/filing/journal.json"
 }
+# The link (https://<host>/<owner>/<name>) of the repository gh files issues in, as gh itself picks it: GH_REPO, else
+# the one `gh repo set-default` chose, else the checkout's remote. Any other answer fails.
+pfghrepo() {
+  local u
+  u=$(timeout 30 gh repo view --json url --jq .url 2>&1 < /dev/null) && [[ $u =~ ^https://[^/[:space:]]+/[^/[:space:]]+/[^/[:space:]]+$ ]] \
+    || { echo "conveyor: plan file: the repository gh files issues in could not be read (gh repo view): ${u:0:300}; nothing changed" >&2; return 1; }
+  printf '%s\n' "$u"
+}
+# <journal>: the link of the repository its issues are filed in: its repo, recorded from pfghrepo() when it was made;
+# for a journal made with no repo, the repository of its first filed link, else pfghrepo(). A repo of any other shape
+# fails, naming it.
+pfrepo() {
+  local u='' re='^https://[^/[:space:]]+/[^/[:space:]]+/[^/[:space:]]+$'
+  [ ! -f "$1" ] || u=$(jq -r 'if has("repo") then .repo | tostring
+    else first(.issues[] | select(.state == "filed") | .url | strings | select(test("^https://[^/]+/[^/]+/[^/]+/issues/[0-9]+$")) | sub("/issues/[0-9]+$"; "")) // "" end' "$1") \
+    || { echo "conveyor: plan file: the journal $1 could not be read; nothing changed" >&2; return 1; }
+  if [ -z "$u" ]; then pfghrepo; return; fi
+  [[ $u =~ $re ]] || { echo "conveyor: plan file: the repo of the journal $1 is no repository link (https://<host>/<owner>/<name>): ${u:0:200}; nothing changed" >&2; return 1; }
+  printf '%s\n' "$u"
+}
 # <id> [--found <link> | --not-filed]: the filing claimed for this command, exit 0; exit 3 when it is done already (its
 # journal printed). A first filing freezes the batch and makes each check (pfready()) before its journal is written,
 # and leaves no folder when one refuses. A journal of a filing whose command no longer runs is stopped (pfstop()). A
 # stopped one with an ambiguous issue refuses (exit 2), as no issue of it may be filed twice, unless the owner says
 # what GitHub holds for it: --found <its link> records it filed, and pffile() holds it and takes the built label off
-# (a link of another repository, or another issue's number of the journal, refuses), --not-filed records it not filed. With none ambiguous,
+# (a link of a repository other than the journal's, or another issue's number of the journal, refuses), --not-filed records it not filed. With none ambiguous,
 # each issue not filed is pending again and the filing goes on with what is left. The caller holds the plan's lock.
 pfclaim() {
   local id=$1 d=$PLANS/$1/filing j st pid ps rc=0 a fn='' u
   j=$d/journal.json
   case ${2-}:$# in
     :1 | --not-filed:2) ;;
-    # Only a link of the repository the issues are filed in: the one of the links GitHub gave for the issues filed
-    # before, else the one gh writes to (GH_REPO, as gh reads it, else privrepo(): the pack remote's). The number of
-    # another repository's issue would name another issue here.
-    --found:3) u=''
-      [ ! -f "$j" ] || u=$(jq -r 'first(.issues[] | select(.state == "filed") | .url | strings | select(test("^https://[^/]+/[^/]+/[^/]+/issues/[0-9]+$")) | sub("/issues/[0-9]+$"; "")) // ""' "$j") || u=''
-      if [ -z "$u" ]; then u=${GH_REPO:-$(privrepo)}; [[ $u == */*/* ]] && u=https://$u || u=https://github.com/$u; fi
-      [[ $3 == "$u"/issues/* && ${3#"$u"/issues/} =~ ^[1-9][0-9]*$ ]] && fn=${3##*/} || { plandie "plan $id: --found takes the link of an issue of $u ($u/issues/<n>), not: ${3:0:200}; nothing changed"; return; } ;;
+    # Only a link of the repository the issues are filed in (pfrepo()). The number of another repository's issue
+    # would name another issue here.
+    --found:3) u=$(pfrepo "$j") || return 1
+      [[ $3 == "$u"/issues/*&& ${3#"$u"/issues/} =~ ^[1-9][0-9]*$ ]] && fn=${3##*/} || { plandie "plan $id: --found takes the link of an issue of $u ($u/issues/<n>), not: ${3:0:200}; nothing changed"; return; } ;;
     *) plandie "plan file takes <id> [--found <issue link> | --not-filed], not: ${*:2}; nothing changed"; return ;;
   esac
   if [ -f "$j" ]; then
@@ -163,10 +182,10 @@ pfclaim() {
   fi
   [ -z "${2-}" ] || { plandie "plan $id has no stopped filing, so $2 says nothing of one; nothing changed"; return; }
   [ ! -e "$d" ] || { chmod -R u+w "$d" && rm -rf "$d"; } || return 1
-  mkdir -p "$d" && pfready "$id" "$d" || rc=$?
+  mkdir -p "$d" && pfready "$id" "$d" && u=$(pfghrepo) || rc=$?
   [ "$rc" = 0 ] || { chmod -R u+w "$d"; rm -rf "$d"; return "$rc"; }
-  jq -c --arg dg "$(p_sha256 < "$d/batch.json")" --argjson p "$$" --arg ps "$(p_started "$$")" --arg now "$(clock)" \
-    '(.mockup != null) as $mk | {batchDigest: $dg, state: "filing", pid: $p, pstart: $ps, reason: null, created: $now, updated: $now,
+  jq -c --arg dg "$(p_sha256 < "$d/batch.json")" --argjson p "$$" --arg ps "$(p_started "$$")" --arg now "$(clock)" --arg r "$u" \
+    '(.mockup != null) as $mk | {batchDigest: $dg, repo: $r, state: "filing", pid: $p, pstart: $ps, reason: null, created: $now, updated: $now,
       issues: [.issues[] | {at, title, digest, ui: ($mk and .at > 1 and (.body | test("(^|\n)Mockup lines:"))), state: "pending",
         url: null, number: null, ready: false, attached: (if .at == 1 then null else false end), mockup: null}]}' "$d/batch.json" > "$j.new" \
     && mv -f "$j.new" "$j"
@@ -210,6 +229,10 @@ pffile() {
   planlocked "$id" pfclaim "$@" || rc=$?
   [ "$rc" != 3 ] || return 0
   [ "$rc" = 0 ] || return "$rc"
+  # Each write of the filing (pfcreate, the label edits, and the parts and mockup commands: each gh reads GH_REPO) goes to the journal's
+  # repository, though gh's own pick (GH_REPO, gh repo set-default) changed since it was made.
+  x=$(pfrepo "$d/journal.json") || return 1
+  x=${x#https://}; export GH_REPO=${x#github.com/}
   if jq -e 'any(.issues[]; .state == "pending")' "$d/journal.json" > /dev/null; then pfcreate "$id" || return; fi
   # Each issue held and its built label taken off again, as heldissues() only warns when either fails (and a --found
   # one had neither): with the label on, the belt skips the issue once it is released. Both are the same when done.
