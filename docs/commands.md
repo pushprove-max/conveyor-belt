@@ -644,10 +644,10 @@ Tests:
   Give `dock=open` (`index.html?dock=open`) to picture the dock. A page with no dock ignores the part. `--data` gives the
   page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
   with a `panels` object. Both commands refuse a file that has no `panels` object, such as the output of
-  `conveyor.sh snapshot`, because the page shows nothing from it. Both commands also refuse the Board's page (a page
-  that loads `app.js`) with no `--data`, because that page shows no data from the file alone. `shots` takes that page
-  with no `--data` when a `data.js` file is in the same folder, as with the Board in the state folder, because the
-  page then reads its data from that file. `shots` never opens the mockup from disk. It serves the mockup file alone
+  `conveyor.sh snapshot`, because the page shows nothing from it. `mockup-diff.mjs` refuses the Board's page (a page
+  that loads `app.js`) with no `--data`, because that page shows no data from the file alone. `shots` refuses that
+  page with no `--data` only when no `data.js` file is in the same folder. With a `data.js` file there, as with the
+  Board in the state folder, the page reads its data from that file. `shots` never opens the mockup from disk. It serves the mockup file alone
   from 127.0.0.1, with its scripts off, and the mockup loads nothing else. A picture, style or script file that the
   mockup names does not show. When the browser cannot turn scripts off, the run ends 1 and the mockup is not
   shown. The page runs its own scripts only when it is a file of the worktree, or a copy of a file that the main
@@ -939,7 +939,7 @@ Plans:
   issue from another filing of the plan, in another repository, can look the same on GitHub, so the link you gave
   can be the wrong one. Look for the ambiguous issue by hand in each repository the plan can have been filed in. If
   you find it, file the rest of the plan's issues in its repository with `planissues --filed <its number>`, as the
-  refusal shows. Only if it is in no repository, remove the journal and run `plan file <id>` again.
+  refusal shows. For a plan with a mockup, the command also gives `--mockup` with the plan's mockup file. Only if it is in no repository, remove the journal and run `plan file <id>` again.
 
   Each turn runs in a copy of the main branch that the model cannot change. The model can read the files. It gets
   the whole talk each turn, then the plan's decisions as they are when the turn starts (`plan artifact <id> decision`),

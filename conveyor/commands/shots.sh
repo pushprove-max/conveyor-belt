@@ -27,7 +27,7 @@
 #   next ends 5. The start of each fix round (began(), lib/card.sh) removes the count.
 # - The browser is the newest Chromium that Playwright installed on the host (shotsbin); with none the run ends 6, and
 #   `conveyor.sh doctor` names it as a note (shotsnote).
-# Any other failure (a file that cannot be read, a snapshot with no panels object, or the Board's page with no --data: 2; a browser that took fewer than four pictures: 1) takes no picture
+# Any other failure (a file that cannot be read, a snapshot with no panels object, or the Board's page with no --data and no data.js beside it: 2; a browser that took fewer than four pictures: 1) takes no picture
 # either. A card never blocks on a failed run. Sourced by conveyor.sh, and by doctor() (lib/setup.sh) for shotsnote
 # alone: only `conveyor.sh shots` takes pictures.
 SHOTS_WAIT=300 SHOTS_LIMIT=120 SHOTS_MAX=3 SHOTS_HIGH=6000 SHOTS_WIDTHS='1280 390'

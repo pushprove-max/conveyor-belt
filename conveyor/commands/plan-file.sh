@@ -59,9 +59,14 @@ pffreeze() {
 # --check it checks each issue and files nothing; else it files them held, those --filed names (the first ones, filed
 # before) left out, and prints each link as it is filed.
 pfplanissues() {
-  local d=$1 p tb=()
-  p=$(jq -r .plan.name "$d/batch.json") && mapfile -d '' tb < <(jq -j '.issues[] | .title, "\u0000", .body, "\u0000"' "$d/batch.json") || return 1
-  CONVEYOR_MAIN=$MAIN bash "$HERE/conveyor.sh" planissues "$d/plan/$p" ${PFMOCKUP:+--mockup "$d/mockup.html"} "${@:2}" "${tb[@]}" < /dev/null
+  local d=$1 pa=() tb=() s
+  s=$(pfplanargs "$d") && mapfile -t pa <<<"$s" && mapfile -d '' tb < <(jq -j '.issues[] | .title, "\u0000", .body, "\u0000"' "$d/batch.json") || return 1
+  CONVEYOR_MAIN=$MAIN bash "$HERE/conveyor.sh" planissues "${pa[@]}" "${@:2}" "${tb[@]}" < /dev/null
+}
+# <folder>: the arguments planissues takes first for the frozen batch in the folder, one a line: the plan file, then
+# --mockup and the frozen mockup file when the batch has a mockup (planissues refuses such a batch without it).
+pfplanargs() {
+  jq -r --arg d "$1" '"\($d)/plan/\(.plan.name)", (.mockup.name // empty | "--mockup", "\($d)/mockup.html")' "$1/batch.json"
 }
 # <id> <folder>: exit 2, saying which, when a child (@2 to @N) of the frozen batch is at or over one of the pack's split
 # thresholds (SPLITSIZE, lib/slices.sh; split.doneWhen, split.files, split.areas, split.chars), as its card would be
@@ -85,7 +90,7 @@ pfsplitsize() {
 pfready() {
   prvgate "$1" || return
   pffreeze "$1" "$2" || return
-  PFMOCKUP=$(jq -r '.mockup.name // empty' "$2/batch.json") pfplanissues "$2" --check || return
+  pfplanissues "$2" --check || return
   pfsplitsize "$1" "$2"
 }
 # `plan preflight <id>`: pfready() on a copy of the batch frozen in a temporary folder, removed at the end, then the
@@ -247,7 +252,7 @@ pffound() {
 # one (pffound()), or any link when the journal records no repository, refuses), --not-filed records it not filed. With none ambiguous,
 # each issue not filed is pending again and the filing goes on with what is left. The caller holds the plan's lock.
 pfclaim() {
-  local id=$1 d=$PLANS/$1/filing j st pid ps rc=0 a fn='' u l
+  local id=$1 d=$PLANS/$1/filing j st pid ps rc=0 a fn='' u l pa
   j=$d/journal.json
   case ${2-}:$# in
     :1 | --not-filed:2) ;;
@@ -274,8 +279,10 @@ pfclaim() {
       elif [ -z "$u" ]; then
         # No repository is ever taken from the link: another batch of this plan that differs only in its children
         # files the same @a, and keeps the built label when heldissues() fails to take it off (it warns and goes on).
-        # The advice names no number from $3: a wrong link must not lead to filing @a again when @a is on GitHub.
-        plandie "plan $id: its journal records no repository and no filed issue link, so $3 cannot be checked as @$a: the same issue of another filing of this plan, in another repository, would look the same; nothing changed. Find @$a, \"$(jq -r --argjson a "$a" '.issues[] | select(.at == $a) | .title' "$j")\", on GitHub by hand in each repository this plan may have been filed in ($3 may be another filing's issue). If you find it, file what is left in its repository with GH_REPO=<its repository> conveyor.sh planissues $d/plan/$(jq -r .plan.name "$d/batch.json") --filed <its number> and each title and body of $d/batch.json, in order. Only if @$a is in no repository, remove $j and run plan file $id again"; return
+        # The advice names no number from $3: a wrong link must not lead to filing @a again when @a is on GitHub. It
+        # names the arguments pfplanissues() gives (pfplanargs()): planissues refuses a batch with a mockup without --mockup.
+        pa=$(pfplanargs "$d") || return 1
+        plandie "plan $id: its journal records no repository and no filed issue link, so $3 cannot be checked as @$a: the same issue of another filing of this plan, in another repository, would look the same; nothing changed. Find @$a, \"$(jq -r --argjson a "$a" '.issues[] | select(.at == $a) | .title' "$j")\", on GitHub by hand in each repository this plan may have been filed in ($3 may be another filing's issue). If you find it, file what is left in its repository with GH_REPO=<its repository> conveyor.sh planissues ${pa//$'\n'/ } --filed <its number> and each title and body of $d/batch.json, in order. Only if @$a is in no repository, remove $j and run plan file $id again"; return
       elif jq -e --argjson n "$fn" 'any(.issues[]; .number == $n)' "$j" > /dev/null; then
         plandie "plan $id: #$fn is another issue of its journal, not @$a; nothing changed"; return
       else
@@ -320,7 +327,7 @@ pfcreate() {
       pfjset "$id" '(.issues[] | select(.at == $k)) |= . + {state: "filed", url: $u, number: $n}' --argjson k "$k" --arg u "$l" --argjson n "${BASH_REMATCH[1]}" || return 1
     fi
     printf '%s\n' "$l"
-  done < <(PFMOCKUP=$(jq -r '.mockup.name // empty' "$d/batch.json") pfplanissues "$d" ${fl:+--filed "$fl"} 2> "$d/planissues.err"; echo $? > "$d/planissues.rc")
+  done < <(pfplanissues "$d" ${fl:+--filed "$fl"} 2> "$d/planissues.err"; echo $? > "$d/planissues.rc")
   rc=$(cat "$d/planissues.rc" 2> /dev/null) || rc=1
   cat "$d/planissues.err" >&2
   ! jq -e 'all(.issues[]; .state == "filed")' "$d/journal.json" > /dev/null || return 0

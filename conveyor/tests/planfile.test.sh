@@ -424,6 +424,28 @@ t_planfileoldrepo() {
     || fail "the refused --found changed the journal or wrote to GitHub: $(cat "$STUB/repo-used"; pf_journal .)"
 }
 
+# Bug it catches: the same refusal for a batch with a mockup advised `planissues ... --filed <its number>` with no
+# `--mockup`, so the owner who followed it was refused (exit 2: a body has `Mockup lines:` and no --mockup was given)
+# and the rest of the plan was not filed. The case runs the advised command, as the owner would.
+t_planfileoldrepomockup() {
+  local a w
+  pf_setup
+  # stub: the first create reaches GitHub, then ends as a gh stopped at its time limit (exit 124), with no link
+  echo '[ "$n" != 100101 ] || { jq -cn --argjson n "$n" '"'"'{number: $n, title: "", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
+  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
+    || fail "a filing whose first create timed out did not stop with @1 ambiguous: $(cat "$T/$CASE/out"; pf_journal .)"
+  jq -c 'del(.repo)' "$ST/plans/$PFID/filing/journal.json" > "$T/$CASE/j" && mv -f "$T/$CASE/j" "$ST/plans/$PFID/filing/journal.json"
+  rm -f "$STUB/create-cmd"
+  ! loop plan file "$PFID" --found https://github.com/o/r/issues/100101 > "$T/$CASE/out2" 2>&1 \
+    && a=$(sed -n 's/.* with GH_REPO=<its repository> conveyor\.sh \(planissues .*\) and each title and body of .*/\1/p' "$T/$CASE/out2") && [ -n "$a" ] \
+    || fail "--found gave no planissues advice for a journal that records no repository: $(cat "$T/$CASE/out2")"
+  read -ra w <<<"${a/<its number>/100101}"
+  mapfile -d '' -O "${#w[@]}" w < <(jq -j '.issues[] | .title, "\u0000", .body, "\u0000"' "$ST/plans/$PFID/filing/batch.json")
+  : > "$STUB/filed"
+  loop "${w[@]}" > "$T/$CASE/out3" 2>&1 && [ "$(jq -r .title "$STUB/filed" | paste -sd,)" = 'Plan batch store,Start button' ] \
+    || fail "the advised command ($a) did not file the rest of a batch with a mockup: $(cat "$T/$CASE/out3" "$STUB/filed")"
+}
+
 # Bug it catches: plan list gave the Board's stage 5 (parts/plan-file.js) no batch or no filing journal, so it showed no
 # issue body and no record of a filing that stopped part way; a batch the filing refuses (a second JSON value) given as
 # the first value alone, or as no batch, so the Board turned its preflight off; once a filing froze its batch, the
