@@ -719,7 +719,7 @@ relstopwaiting() { # [<version> | <since>]
 # ended list (endedrecs(), lib/records.sh) both: one whose lines went to the archive is landed, not open or closed.
 # The list itself, relfixlist(): its input the issues as gh gives them (number, body, createdAt, state), $n a notes card
 # (rellimit()'s, of a run that waits on one; "" here), $c the card records' lines, $t the Tests page's cards; rellimit() reads it the same way.
-# fixesOwn (relfixown(), below): the closed fix issues the owner let start, so rellimit() can tell them from an outsider's.
+# fixesOwn (relfixown(), lib/relfix.sh): the closed fix issues the owner let start, so rellimit() can tell them from an outsider's.
 # A red run whose wait the owner stopped (waitStopped: relstopwaiting()) is not read, and never starts again by itself:
 # a stop between the read and the lock (as the issues are read) is found again under the lock, and it does not restart;
 # the fixes already read are still written, so the Board shows a fix that lands after the stop as landed.
@@ -730,22 +730,8 @@ RELFIXJQ='def relfixre($v): "(^|\\n)[ \\t]*Release fix:[ \\t]*" + ($v | gsub("\\
   + ([$t[] | select(if $n != "" then .id == $n else .time > $e and ((.body // "") | test($re)) end) | ([.id, .card, (.was // [])[]] | map(select(. != null))) as $ids | (.card // .id) as $now
     | {issue: null, card: .id, ids: $ids, state: (if any($c[]; .step == "landed" and (.card | IN($ids[]))) then "landed"
         elif any($c[]; .step == "closed" and .card == $now) then "closed" else "open" end)}] | sort_by(.card));'
-# relfixown <fixes json> <control record>: the closed fix issues whose author the control record lets start (heldnew()
-# not true, adopted(), lib/control.sh), asked of GitHub (relissue(), lib/relfix.sh) as gh issue list has no author
-# association; one deleted on GitHub is left out (a card of it still holds the pick). Else a failure fails, naming it.
-relfixown() {
-  local n a out='[]'
-  for n in $(jq -r '.[] | select(.state == "closed") | .issue | numbers' <<<"$1"); do
-    a=$(relissue "$n" 2>/dev/null) || { [ $? = 2 ] && continue; false; } \
-      && out=$(jq -ce --argjson n "$n" --argjson ow "${PACKOWNERS:-[]}" --argjson c "$2" --argjson o "$out" "$OPENEDBY"'
-        select(.number == $n and (.authorAssociation | type) == "string")
-        | if heldnew($ow; $c) then $o else $o + [$n] end' <<<"$a") \
-      || { echo "conveyor: who opened fix issue #$n could not be read (gh api graphql, issue $n)" >&2; return 1; }
-  done
-  printf '%s\n' "$out"
-}
 relfixes() { # [record]
-  local f=$CARDS/release/run.json r v e s is='[]' cs ce fx own ct busy sha hd rec=${1:-}
+  local f=$CARDS/release/run.json r v e s is='[]' cs ce fx own ct busy sha lab hd miss='' why='' held=null rec=${1:-}
   r=$(jq -ce 'select(.kind == "release" and (.step | IN("release-prep", "release")) and .state == "failed"
     and (.ended | type) == "string" and .restarted == null)' "$f" 2>/dev/null) || return 0
   v=$(jq -r .version <<<"$r") && e=$(jq -r .ended <<<"$r") && s=$(jq -r .since <<<"$r") || return 1
@@ -758,31 +744,48 @@ relfixes() { # [record]
       | any(.[]; any(.[]; .step | IN("filed", "landed", "closed", "blocked")) | not)') \
     || { echo "conveyor: the fix cards of release $v's failed suite could not be read (gh issue list, the control record, or the card records)" >&2; return 1; }
   # A landed fix whose commit the suite would not run on yet holds the run: busy. Asked only when nothing else holds
-  # it, as relhead() fetches; a remote that cannot be read holds it too.
+  # it, as relhead() fetches; a remote that cannot be read holds it too. That hold is the record's held (relfixgo()):
+  # the commit relhead() gave (null when unread) and each fix commit it lacks; why names each fix and its commit.
   if [ -z "$rec" ] && [ "$busy" = false ] && jq -e '.waitStopped == null' <<<"$r" > /dev/null && jq -e 'length > 0 and all(.[]; .state == "landed")' <<<"$fx" > /dev/null; then
-    hd=$(relhead 2>/dev/null) || busy=true
-    while IFS= read -r sha; do [ -n "$hd" ] && [ -n "$sha" ] && git merge-base --is-ancestor "$sha" "$hd" 2>/dev/null || busy=true
-    done < <(printf '%s' "$ce" | jq -r --argjson x "$fx" '($x | map(.issue | numbers)) as $l | ($x | map(.ids // [] | .[])) as $k | select(.step == "landed" and ((.issue | IN($l[])) or (.card | IN($k[])))) | .sha // ""')
+    hd=$(relhead 2>/dev/null) || { hd=''; busy=true; }
+    while IFS=$'\t' read -r sha lab; do
+      [ -n "$hd" ] && [ -n "$sha" ] && git merge-base --is-ancestor "$sha" "$hd" 2>/dev/null && continue
+      busy=true; [ -z "$sha" ] || miss+=$sha$'\n'; sha=${sha:0:12}; why+="${why:+, }$lab (${sha:-no commit id})"
+    done < <(printf '%s' "$ce" | jq -r --argjson x "$fx" '($x | map(.issue | numbers)) as $l | ($x | map(.ids // [] | .[])) as $k | select(.step == "landed" and ((.issue | IN($l[])) or (.card | IN($k[]))))
+      | "\(.sha // "")\t\(if .issue | IN($l[]) then "#\(.issue)" else .card end)"')
+    [ "$busy" = false ] || held=$(jq -cn --arg h "$hd" --arg m "$miss" '{reason: "commit", head: (if $h == "" then null else $h end), missing: ($m | split("\n") | map(select(. != "")))}') || return 1
   fi
   # The mark and the start in one hold of the machine's lock, and neither while a restart of the machine's Conveyor
   # waits (restarting(), lib/pick.sh): machine-restart's go (restartgo(), lib/machine.sh) reads each project's release
   # lock and restarts the service under that same lock, so a run is seen there or starts only after the restart, and
   # the restart never ends the loop between the mark and the run's start (a mark with no run, which nothing starts
   # again). `relfixes record` starts no run, and with no host file there is no machine's Conveyor to restart.
-  if [ -n "$rec" ] || nohost; then relfixgo "$f" "$r" "$s" "$v" "$fx" "$own" "$busy" "$rec"
-  else mlocked relfixgo "$f" "$r" "$s" "$v" "$fx" "$own" "$busy" "$rec"; fi
+  if [ -n "$rec" ] || nohost; then relfixgo "$f" "$r" "$s" "$v" "$fx" "$own" "$busy" "$rec" "$held" "$why"
+  else mlocked relfixgo "$f" "$r" "$s" "$v" "$fx" "$own" "$busy" "$rec" "$held" "$why"; fi
 }
-relfixgo() { # <record file> <record> <since> <version> <fixes> <fixesOwn> <busy> <record mode>
-  local f=$1 r=$2 s=$3 v=$4 fx=$5 own=$6 busy=$7 rec=$8 lk go=''; { declare -F relrunjq > /dev/null || . "${BASH_SOURCE[0]%/*}/relrun.sh"; } || return 1 # relrunjq(): the record <f> written under its own lock
+# <held>: the hold for a fix commit relfixes() found ({reason, head, missing}), or null. Written as the record's held in
+# the write of fixes, with looks: 1, or one more than the held it replaces. A write that sets restarted takes it off; a
+# look that holds for another reason or none sets it to null; `relfixes record` leaves it as it is, or null when there is
+# none. So a record of this engine always has held, and the watcher (pylib/foreman/watch_jq.py) reads a record
+# with no held as an older engine's. A look that writes nothing (a restart
+# of the machine's Conveyor waits, the release lock held) counts no look. Each look that writes it prints why.
+relfixgo() { # <record file> <record> <since> <version> <fixes> <fixesOwn> <busy> <record mode> <held> <why>
+  local f=$1 r=$2 s=$3 v=$4 fx=$5 own=$6 busy=$7 rec=$8 h=${9:-null} why=${10:-} lk go=''; { declare -F relrunjq > /dev/null || . "${BASH_SOURCE[0]%/*}/relrun.sh"; } || return 1 # relrunjq(): the record <f> written under its own lock
   if [ -z "$rec" ] && ! nohost && restarting > /dev/null; then
     echo "conveyor: a restart of the machine's Conveyor waits: release $v's failed suite is looked at again after it" >&2; return 0
   fi
   { exec {lk}>>"$CARDS/release/lock"; } 2>/dev/null || return 1
   if [ -n "$rec" ]; then flock -w 10 "$lk" || { exec {lk}>&-; return 1; }; else flock -n "$lk" || { exec {lk}>&-; return 0; }; fi
-  go=$(relrunjq --print --arg s "$s" --arg st "$(jq -r .state <<<"$r")" --argjson x "$fx" --argjson o "$own" --argjson b "$busy" --arg t "$(clock)" --arg rec "$rec" 'select(.since == $s and .state == $st and .restarted == null)
-    | .fixes = $x | .fixesOwn = $o | .fixesRead = (now | floor) | if $rec == "" and .waitStopped == null and $x != [] and all($x[]; .state == "landed") and ($b | not) then .restarted = $t else . end') || go=''
+  go=$(relrunjq --print --arg s "$s" --arg st "$(jq -r .state <<<"$r")" --argjson x "$fx" --argjson o "$own" --argjson b "$busy" --arg t "$(clock)" --arg rec "$rec" --argjson h "$h" 'select(.since == $s and .state == $st and .restarted == null)
+    | .fixes = $x | .fixesOwn = $o | .fixesRead = (now | floor) | if $rec == "" and .waitStopped == null and $x != [] and all($x[]; .state == "landed") and ($b | not) then .restarted = $t else . end
+    | if $rec != "" then .held //= null elif .restarted != null then del(.held) elif $h == null then .held = null
+      else .held = $h + {looks: (.held | if type == "object" and .reason == "commit" and (.looks | type) == "number" then .looks + 1 else 1 end)} end') || go=''
   exec {lk}>&-
   [ -z "$rec" ] || return 0
+  if [ "$h" != null ] && jq -e '.held.reason == "commit"' <<<"${go:-null}" > /dev/null 2>&1; then
+    echo "conveyor: release-prep $v does not start again yet: the commit the suite would run on ($(jq -r '.head // "not read" | .[0:12]' <<<"$h")) does not hold ${why:-the commits of its fix cards}; looked at again in ${IDLE:-0} s" >&2
+    return 0
+  fi
   [ -n "$(jq -r '.restarted // empty' <<<"${go:-null}")" ] || return 0
   echo "conveyor: each fix card of release $v's failed suite has landed ($(jq -r 'map(if .issue == null then .card else "#\(.issue)" end) | join(", ")' <<<"$fx")): release-prep $v starts again" >&2
   # 4>&-: the machine's lock (mlocked(), lib/pick.sh) is not the run's to keep.

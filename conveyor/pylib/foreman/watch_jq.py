@@ -137,8 +137,17 @@ PROBLEMS_BODY = r'''
             elif $bymerge and $pr != null then ["merge", "landing pull request #\($pr) is not merged, and the rule Merge PR is button: press Merge on the Board's Control tab"]
             elif $merged != null then ["merged", "landing pull request #\($merged) is merged, and release-prep starts again only at the loop's next look at its fixes"
               + (if $snap.health.loop == true then "" else ": no loop is running, so start the loop" end)]
-            else ["wait", "the commit the suite runs on does not hold each fix card's commit yet (a landing pull request not merged, or the remote not read)"] end) as [$tag, $why]
-          | ["relfix:\($v):\(.since):\($tag)", "release fixes landed", "", "every fix card of release \($v)'s failed suite has landed (\($all)), but release-prep \($v) did not start again: \($why)"]
+            # held: the engine's hold for a fix commit (relfixgo(), lib/fulltest.sh), with looks, its looks in a row. At
+            # its first look the push may end before the next, which then starts the run: only the second wakes. held
+            # null: no such hold at its last look, or none yet (`relfixes record`): the loop's next look decides, so
+            # nothing wakes while a loop runs. A record with no held (an older engine's), one with no count of looks,
+            # or held null with no loop running, wakes as before.
+            elif has("held") and .held == null and $snap.health.loop == true then empty
+            elif (.held | type) != "object" or (.held.looks | type) != "number" then ["wait", "the commit the suite runs on does not hold each fix card's commit yet (a landing pull request not merged, or the remote not read)"]
+            elif .held.looks < 2 then empty
+            else .held | ["wait", "the commit the suite runs on (\((.head | strings | .[0:12]) // "not read")) does not hold \([.missing | arrays | .[] | strings | .[0:12]] | join(", "))",
+              " after \(.looks) looks"] end) as [$tag, $why, $after]
+          | ["relfix:\($v):\(.since):\($tag)", "release fixes landed", "", "every fix card of release \($v)'s failed suite has landed (\($all)), but release-prep \($v) did not start again\($after // ""): \($why)"]
         else $fx[] | select(.state == "closed")
           | ["relfixclosed:\($v):\(.issue)", "release fix closed", "#\(.issue)",
              "fix card #\(.issue) of release \($v)'s failed suite was closed with no landed card: release-prep \($v) does not start again by itself; run `conveyor.sh release-run prep \($v)` when its failure is fixed"]

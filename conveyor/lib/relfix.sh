@@ -18,6 +18,21 @@ relissue() {
   [ "$j" != '"NOT_FOUND"' ] || return 2
   printf '%s\n' "$j"
 }
+# relfixown <fixes json> <control record>: the closed fix issues whose author the control record lets start (heldnew()
+# not true, adopted(), lib/control.sh), asked of GitHub (relissue(), above) as gh issue list has no author
+# association; one deleted on GitHub is left out (a card of it still holds the pick). Else a failure fails, naming it.
+# Called by relfixes() (lib/fulltest.sh).
+relfixown() {
+  local n a out='[]'
+  for n in $(jq -r '.[] | select(.state == "closed") | .issue | numbers' <<<"$1"); do
+    a=$(relissue "$n" 2>/dev/null) || { [ $? = 2 ] && continue; false; } \
+      && out=$(jq -ce --argjson n "$n" --argjson ow "${PACKOWNERS:-[]}" --argjson c "$2" --argjson o "$out" "$OPENEDBY"'
+        select(.number == $n and (.authorAssociation | type) == "string")
+        | if heldnew($ow; $c) then $o else $o + [$n] end' <<<"$a") \
+      || { echo "conveyor: who opened fix issue #$n could not be read (gh api graphql, issue $n)" >&2; return 1; }
+  done
+  printf '%s\n' "$out"
+}
 # The input of the release limit's fix list (relfixlist(), lib/fulltest.sh: relfixes() and rellimit()), each issue the
 # owner released (released, lib/control.sh) read with the text the owner said yes to, as relbody() gives it to the
 # card: a `Release fix: <version>` line added after the yes makes no fix, open or closed (else an outsider could hold

@@ -374,6 +374,22 @@ card has landed, its commit is in the commit that step 4 tests, and no card is o
 machine-restart` waits, this waits too, and starts after the restart. The record of the new run says `by: "fixes landed"`. The run uses the passes of the earlier suite, as step 4 does. A
 fix card that was closed with no landed card stops this. Then run step 4 again yourself.
 
+A landed fix card's commit can be missing from the commit that step 4 tests for a short time: the push to GitHub has
+not ended, or a pull request is not merged. Then the run does not start yet, and Conveyor looks again after the next
+wait of `tunables.idle`. The record of the run keeps the reason under `held`: the commit that step 4 would test (`head`,
+or `null` when GitHub could not be read), the fix commits it does not have (`missing`), and `looks`, the number of looks
+in a row that stopped for this reason. When the last look did not stop for this reason, or no look was made yet, `held`
+is `null`. At each such look, the loop's log shows one line:
+
+```
+conveyor: release-prep <version> does not start again yet: the commit the suite would run on (<head>) does not hold #<n> (<commit>); looked at again in <idle> s
+```
+
+The Foreman gets a wake for this only when the second look in a row still stops the run, or when `held` is `null` and no
+loop is running. The wake says that
+release-prep `did not start again after <looks> looks`, and it names the commit that step 4 would test and each fix
+commit that is missing.
+
 ### Which cards start while a release waits
 
 While `release-prep` or `release` runs, also while it makes the coverage map, the loop starts no new card, except the
