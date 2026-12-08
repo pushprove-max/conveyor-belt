@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+"""issue_no_actions: the mockup issue's Controls check, the last of the filing checks' verdict chain
+(filing_cause.verdict for the filing hook, check_issue.check for `foreman check-issue`, common_filing._bodies for an
+ask's bodies: `parts` and `planissues` too).
+
+It applies to a body that, with its fenced code out, has a line that starts `Mockup lines:`. Such a body must have one
+section `## Controls` with at least one bullet, each of the form `- "<label>": <text>` (<label> the control's visible
+text; <text> what it sends or changes and what the user then sees, or `no action`); a bullet in any other form is
+refused, not skipped (a `*`, `+` or numbered marker, or an indent, too). For each bullet whose text is not
+`no action`, a bullet of the `## Done when` section must hold the exact `"<label>"`, case and all, and one of the words
+clicks, presses, types, selects or submits outside the label.
+It reads the sections by the filing checks' one reader, common.sections(), and the Done-when items as the card gets
+them (filing_donewhen._dwbullets: the bullets at the least indent), and keeps no data."""
+import re
+
+from . import common, filing_donewhen
+
+NO_ACTIONS = ('Not run: this issue builds mockup lines, and has no "## Controls" section that says what each control '
+              'does. Add "## Controls" with one bullet for each control: - "<label>": <what it sends or changes, and what '
+              'the user then sees>, or - "<label>": no action. Then file it again.')
+NO_OPERATE = ('Not run: the "## Controls" section names "<label>", and no "## Done when" bullet operates it. Add a bullet '
+              'with "<label>" and one of clicks, presses, types, selects, submits, and the result the test checks. Then '
+              'file it again.')
+_ITEM = re.compile(r"[ \t]*(?:[-*+]|[0-9]+[.)])(?:[ \t]|$)")  # a list item line of any marker or indent
+_ACTION = re.compile(r'-[ \t]+"([^"]+)":[ \t]+(.*[^ \t])[ \t]*')  # a Controls bullet: - "<label>": <text>
+_OPERATE = re.compile(r"\b(?:clicks|presses|types|selects|submits)\b")
+
+
+def issue_no_actions(text):
+    """The refusal text of text (a body with its fenced code out, common.unfenced), NO_ACTIONS or NO_OPERATE with its
+    label; None when it passes, or builds no mockup lines."""
+    if not any(ln.startswith("Mockup lines:") for ln in text.split("\n")):
+        return None
+    secs = common.sections(text)
+    acts = [ls for n, ls in secs if n == "Controls"]
+    if len(acts) != 1:
+        return NO_ACTIONS
+    items = [ln for ln in acts[0] if _ITEM.match(ln)]
+    got = [m for m in map(_ACTION.fullmatch, items) if m]
+    if not got or len(got) != len(items):
+        return NO_ACTIONS
+    # The Done-when items the card gets, as DONEWHEN reads them: a nested bullet is not one.
+    dw = filing_donewhen._dwbullets(text)
+    for m in got:
+        q = f'"{m.group(1)}"'
+        if m.group(2) != "no action" and not any(q in b and _OPERATE.search(b.replace(q, " ")) for b in dw):
+            return NO_OPERATE.replace("<label>", m.group(1))
+    return None

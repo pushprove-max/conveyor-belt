@@ -10,7 +10,7 @@ import sys
 import time
 
 from ..snapshot.jqv import todate
-from . import common, filing_plan, plugin_issue
+from . import common, filing_actions, filing_plan, plugin_issue
 from .filing_donewhen import issueform
 
 SF: str = ""  # the folder of filings, beside the host file
@@ -62,14 +62,16 @@ def _limit(lim):
 
 
 def _bodies(args):
-    """The check of a filing ask's bodies: each must have a benefit line and pass issueform. The number of a split's
+    """The check of a filing ask's bodies: each must have a benefit line, pass issueform and then the mockup Controls
+    check (filing_actions.issue_no_actions; issueform has read the body's fences). The number of a split's
     parts (`parts <parent> --new <title> <body>...`) or of a plan's issues (`planissues <plan file> <title> <body>...`),
     0 for one issue; None, said on stderr, when one fails."""
     if args[0] not in ("parts", "planissues"):
         if not benefit_line(args[-1]):
             return None
         ok, why, _ = issueform(args[-1])
-        if not ok:
+        why = why if not ok else filing_actions.issue_no_actions(common.unfenced(args[-1]))
+        if why:
             print(f"foreman: not filed: {why}", file=sys.stderr)
             return None
         return 0
@@ -80,7 +82,8 @@ def _bodies(args):
             return None
         k += 1
         ok, why, _ = issueform(b)
-        if not ok:
+        why = why if not ok else filing_actions.issue_no_actions(common.unfenced(b))
+        if why:
             print(f"foreman: not filed: {w} {k}: {why}", file=sys.stderr)
             return None
     return k
@@ -90,7 +93,7 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
     """lib.sh ask: one Conveyor command of a record, where the record is (common.ask), reading the file ASK_IN names
     (else nothing). Its stdout is this process's own, or comes back with capture (stderr with it with merge, else to
     err: this process's own by default). An issue it files (card, testissue, parts <parent> --new, planissues) is refused (exit
-    2, nothing filed) when a body has no benefit line (benefit_line) or does not pass issueform, a planissues with no
+    2, nothing filed) when a body has no benefit line (benefit_line) or does not pass issueform or the mockup Controls check, a planissues with no
     `--mockup <file>` when the session has opened a mockup (filing_plan.mockup_left), and one about Conveyor itself in
     a host project (plugin_issue.refusal, of all its words after the command), then runs as askfiling. (exit,
     stdout)."""

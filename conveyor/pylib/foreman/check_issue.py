@@ -6,7 +6,8 @@ pylib/fences.py), so a quoted example of a section does not count as that sectio
 before the section counts as a second heading (issueform). Its checks, each by the hook's own rule (filing_cause): a
 `## Cause` section with `--kind fix` or a `## What happens now` section (issue_no_cause's rule), a `## Design` section
 when the body has a `## What to build` section (issue_no_design), a `Benefit:` or `Guards:` line (issue_no_benefit) and
-a `## Done when` section with a bullet (issueform, lib/issueform.sh). Each failed check prints the hook's refusal text,
+a `## Done when` section with a bullet (issueform, lib/issueform.sh), and, in a body with a `Mockup lines:` line, an
+`## Controls` section whose actions the Done-when bullets operate (filing_actions.issue_no_actions). Each failed check prints the hook's refusal text,
 which names the section, on stderr; exit 1 when one fails, and when the fence reader refuses the body (its text names
 the line). The file is read by the hook's body_read: a path, or a link, that ends outside $TMPDIR (/tmp when it is not
 set) and the repository (CONVEYOR_MAIN) is refused, as is a file in a folder below them that is another user's or
@@ -16,7 +17,7 @@ import os
 import sys
 
 from .. import fences
-from . import common, filing_cause, filing_donewhen
+from . import common, filing_actions, filing_cause, filing_donewhen
 
 USAGE = "usage: conveyor.sh foreman check-issue <body-file> [--kind fix|feat]"
 
@@ -40,6 +41,9 @@ def check(body, kind):
     ok, said, _ = filing_donewhen.issueform(body)
     if not ok:
         out.append(said)
+    why = filing_actions.issue_no_actions(text)
+    if why:
+        out.append(why)
     return [w.removeprefix("Not run: ") for w in out]
 
 

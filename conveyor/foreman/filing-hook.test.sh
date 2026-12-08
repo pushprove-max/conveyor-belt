@@ -218,7 +218,45 @@ passes "foreman.sh ask alpha card Feature '$FEAT'" "ask card of a feature body a
 passes "foreman.sh ask alpha card Fix '$FIX'" "ask card of a fix body after the session read a plan"
 }
 
-cases=(quiet files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew filedmoved plangateoff)
+# The mockup Controls check (pylib/foreman/filing_actions.py), last of the filing checks, through the plugin's hook line.
+# Bug caught: an issue that builds mockup lines passed every check with no word on what its buttons do and Done-when
+# lines that only test what the Board shows, so a card built buttons that called the wrong thing or nothing.
+# refuses <file> <text>: the filing of the body file in M is denied with exactly that reason.
+refuses() {
+  local c="gh issue create -R example/alpha --title Panel --body-file $1" out
+  out=$(gate "$c")
+  [ "$(jq -r '.hookSpecificOutput.permissionDecision' <<<"$out")" = deny ] \
+    && [ "$(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$out")" = "$2" ] \
+    || fail "the filing was not refused with the expected text; command: $c; body: $(cat "$M/$1"); output: $out"
+}
+t_actions() {
+plancase actions
+local base=$'## Cause\nThe plan panel has no buttons.\nBenefit: the owner reviews a plan.\n' act
+act=$'## Controls\n- "Review plan": starts a review round; the panel shows its status.\n- "Plan": no action\n'
+printf '%sMockup lines: M3-M9\n## Done when\n- The panel shows.\n' "$base" > "$M/none.md" \
+  && printf '%sMockup lines: M3-M9\n%s## Done when\n- A test clicks "Review Plan" and sees the round.\n- The panel shows "Review plan".\n' "$base" "$act" > "$M/nowork.md" \
+  && printf '%sMockup lines: M3-M9\n%s## Done when\n- A test clicks "Review plan" and sees the review round start.\n' "$base" "$act" > "$M/good.md" \
+  && printf '%sMockup lines: M3-M9\n%s## Done when\n- The panel shows.\n  - A test clicks "Review plan" and sees the review round start.\n' "$base" "$act" > "$M/nested.md" \
+  && printf '%sMockup lines: M3-M9\n%s## Done when\n- A test clicks "Review plan" and sees the review round start.\n' "$base" "${act/- \"Review/* \"Review}" > "$M/star.md" \
+  && printf '%sMockup lines: M3-M9\n%s## Done when\n- A test clicks "Review plan" and sees the review round start.\n' "$base" "${act/- \"Plan/1. \"Plan}" > "$M/numbered.md" \
+  && printf '%s```\nMockup lines: M3-M9\n```\n## Done when\n- The panel shows.\n' "$base" > "$M/fenced.md" \
+  && printf '%s## Done when\n- The panel shows.\n' "$base" > "$M/plain.md" || fail "the bodies were not made"
+local none='Not run: this issue builds mockup lines, and has no "## Controls" section that says what each control does. Add "## Controls" with one bullet for each control: - "<label>": <what it sends or changes, and what the user then sees>, or - "<label>": no action. Then file it again.'
+local nowork='Not run: the "## Controls" section names "Review plan", and no "## Done when" bullet operates it. Add a bullet with "Review plan" and one of clicks, presses, types, selects, submits, and the result the test checks. Then file it again.'
+refuses none.md "$none"
+# The one bullet with the label in another case, and the one with no operating word, do not operate it.
+refuses nowork.md "$nowork"
+# A click bullet nested under another is not a Done-when item the card gets (DONEWHEN keeps the least indent).
+refuses nested.md "$nowork"
+# A Controls bullet with a `*` or a numbered marker is not of the form `- "<label>": <text>`.
+refuses star.md "$none"
+refuses numbered.md "$none"
+passes "gh issue create -R example/alpha --title Panel --body-file good.md" "a mockup issue whose Done when operates each action ($(cat "$M/good.md"))"
+passes "gh issue create -R example/alpha --title Panel --body-file fenced.md" "an issue with Mockup lines only in a fence ($(cat "$M/fenced.md"))"
+passes "gh issue create -R example/alpha --title Panel --body-file plain.md" "an issue with no Mockup lines ($(cat "$M/plain.md"))"
+}
+
+cases=(quiet files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew filedmoved plangateoff actions)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

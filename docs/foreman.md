@@ -398,7 +398,9 @@ body that has a carriage return (CR) not in a CRLF line end, or a line that star
 body and name the line. Put that text in backticks or take it out. But a fenced `## Done when` heading before the
 section counts as a second `Done when` heading. The command names each part that is missing: a `## Cause` section in
 a fix issue (with `--kind fix`, or with a `## What happens now` section), a `## Design` section when the body has a
-`## What to build` section, a `Benefit:` or `Guards:` line, and a `## Done when` section with a bullet. It refuses a file outside the temporary folder (`$TMPDIR`) and the
+`## What to build` section, a `Benefit:` or `Guards:` line, a `## Done when` section with a bullet, and, when the
+body has a `Mockup lines:` line, the `## Controls` section and the Done-when bullets that operate its controls (see
+below). It refuses a file outside the temporary folder (`$TMPDIR`) and the
 repository, also when a symlink points out of them, and a file larger than 262,144 bytes. It also refuses a file in a
 folder below the temporary folder or the repository that is not yours, or that your group can write to, also when it
 is your own group (`id -g`): another user can be in it. It also refuses the file when its path names a different file
@@ -464,6 +466,17 @@ issue again. This check comes after the `Benefit:` check. It also covers `forema
 `foreman.sh ask <project> testissue`, each body of `foreman.sh ask <project> parts <parent> --new` and each body of
 `foreman.sh ask <project> planissues`: the ask ends
 with exit 2 and files nothing.
+
+An issue that builds part of a mockup has a line that starts `Mockup lines:`, outside a fenced code block. Such an
+issue also needs one `## Controls` section with a bullet for each control of its mockup lines. A bullet has the form
+`- "<label>": <text>`. The label is the text the control shows, and the text says what the control sends or changes
+and what the user then sees. A control that only shows something has the text `no action`. A bullet in a different
+form is refused. For each bullet that is not `no action`, a top-level bullet of the `## Done when` section must hold
+the same `"<label>"`, in the same letter case, and one of the words `clicks`, `presses`, `types`, `selects` or `submits`. If
+the section is missing, the filing command does not run, and the Foreman is told to add it. If a label has no such
+Done-when bullet, the Foreman is told the label. This is the last check. It covers the same commands as the Done-when
+check and `conveyor.sh foreman check-issue`. A body with no `Mockup lines:` line, or with one only in a fenced code
+block, does not get this check.
 
 In a project that is not the plugin's own repository, the Foreman does not file an issue about Conveyor itself there.
 This covers `gh issue create`, the issues that the research lane files, and `foreman.sh ask <project> card`,

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""filing-donewhen.sh < <body>: the filing hook's Done-when check (issue_no_donewhen), the last of filing_cause.verdict.
+"""filing-donewhen.sh < <body>: the filing hook's Done-when check (issue_no_donewhen), in filing_cause.verdict
+before the mockup Controls check (filing_actions).
 Run alone, it checks the issue body on stdin: exit 0 when it passes, 1 with the refusal text on stdout when it does
 not.
 
