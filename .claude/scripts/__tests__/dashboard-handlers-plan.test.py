@@ -259,6 +259,10 @@ class PlanRoutes(unittest.TestCase):
             # .card .active and no longer styles the element with both classes.
             ('comment_joins_selector', '<style>.card/* x */.active{color:red}</style><p class="card active">Notes</p>',
              '<style>.card/**/.active{color:red}</style><p class="card active">Notes</p>'),
+            # Bug it catches: a leading comment hides the name from the start-anchored checks, so /**/@page gets past
+            # the at-rule allowlist and /**/padding:1rem is dropped.
+            ('comment_before_name', '<style>/* Print */@page{margin:1cm}.card{color:red;/* Layout */padding:1rem}</style>',
+             '<style>.card{color:red;padding:1rem}</style>'),
             # Bug it catches: each < of the CSS escaped, so a range query no longer applies; a string's < stays escaped.
             ('media_range', '<style>@media (width < 600px){.h{content:"a<b"}}</style>',
              '<style>@media (width < 600px){.h{content:"a\\3c b"}}</style>'),

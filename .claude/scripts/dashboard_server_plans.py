@@ -237,12 +237,22 @@ def mockup_css_block(toks, i):
     kept.append(decl)
     out = []
     for d in kept:
+        d = mockup_css_lead(d)
         if None in d or not d:
             continue
         text = ''.join(d).strip()
         if re.match(r'(--[-\w]+|-?[A-Za-z][-A-Za-z0-9]*)\s*:', text) and mockup_css_ok(d):
             out.append(text)
     return ';'.join(out), i + 1
+
+
+def mockup_css_lead(toks):
+    """toks without the comments (/**/) and blanks at their start, so the checks anchored at the start read the name
+    the browser reads: /**/@page is the at-rule @page, and /**/padding:1rem the declaration padding."""
+    i = 0
+    while i < len(toks) and toks[i] is not None and (toks[i] == '/**/' or not toks[i].strip()):
+        i += 1
+    return toks[i:]
 
 
 def mockup_css_skip(toks, i):
@@ -267,7 +277,7 @@ def mockup_css_rules(toks, i, out, depth):
         j = i
         while j < len(toks) and toks[j] not in ('{', ';', '}'):
             j += 1
-        pre = toks[i:j]
+        pre = mockup_css_lead(toks[i:j])
         if j == len(toks) or toks[j] != '{':
             i = j  # a statement (@import "x";) or text with no block: left out
             continue
