@@ -6,7 +6,7 @@
 import concurrent.futures  # the files of a Tests page list action run at the same time (control())
 
 
-class Handler(Pages, http.server.SimpleHTTPRequestHandler):
+class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.SimpleHTTPRequestHandler):  # Plans: /api/plans
     timeout = 30  # a client that stalls (or never finishes the TLS handshake) frees its thread
     # A browser runs a module (Belt 3D's three.js, vendor/three/) only with a JavaScript type, whatever the system's
     # own table of types says.
@@ -735,7 +735,7 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         if self.path in ('/plugin-dismiss', '/plugin-preview', '/plugin-file'):
             return self.plugin_note(self.path[len('/plugin-'):])
         if self.path != '/answer' or not self.own_page():
-            return self.send_error(403)
+            return self.send_error(403) if self.path == '/answer' else super().do_POST()  # Plans' routes, else 403
         user = self.authed()
         if not user:
             return self.reply(401, 'log in to answer')

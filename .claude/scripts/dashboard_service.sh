@@ -137,7 +137,7 @@ RESTART_FILES=(.claude/scripts/dashboard.sh .claude/scripts/dashboard_panels.sh 
   .claude/scripts/dashboard_server.py .claude/scripts/dashboard_server_base.py .claude/scripts/dashboard_server_control.py
   .claude/scripts/dashboard_server_auth.py .claude/scripts/dashboard_server_history.py .claude/scripts/dashboard_server_pages.py
   .claude/scripts/dashboard_server_handler.py .claude/scripts/dashboard_server_patterns.py .claude/scripts/dashboard_server_spine.py
-  .claude/scripts/dashboard_stream.py conveyor/host.json)
+  .claude/scripts/dashboard_server_plans.py .claude/scripts/dashboard_stream.py conveyor/host.json)
 # update -- brings the main checkout forward to origin/main (fetched at most every FETCH_EVERY seconds: fetch_main),
 # by a fast-forward only, and restarts the service
 # when one of RESTART_FILES changed. A checkout on another branch, with a merge in progress or with commits

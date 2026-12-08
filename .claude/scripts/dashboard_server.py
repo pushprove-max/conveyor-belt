@@ -55,6 +55,9 @@ judge sorted them, and its answers on earlier findings (dashboard.sh --reviews).
 whole report and diff, and each Evidence line compared at the run's commit and on main now (dashboard.sh --debug).
 `GET /bench?repo=<repo>[&run=<run id>]`, behind the login too, gives the Benchmarks tab's history of the SWE-bench
 runs, or one run's tasks by arm, which data.js does not carry (dashboard.sh --bench): the tab asks for it when shown.
+`/api/plans`, behind the login too, are the planner's routes (`conveyor.sh plan` of one record, on the host): a GET of
+the plans or of a run's log from a cursor is any user's; a POST that starts, steps, resumes, stops or files a plan is an
+admin's, from the page's own address only, and a launch answers 202 at once (dashboard_server_plans.py).
 
 The login: users in dashboard-auth.json beside the ruling log (env CONVEYOR_DASHBOARD_AUTH), each with a name, a
 role (admin or member), an scrypt hash, when it was created and last logged in, its MFA state and its trusted
@@ -128,7 +131,7 @@ from cryptography.fernet import Fernet
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-# This server is one module in ten files: each part below runs in this module's namespace, in this order, as if its
+# This server is one module in eleven files: each part below runs in this module's namespace, in this order, as if its
 # text stood here, so a name is one name wherever it is read (a name replaced on this module, as a test replaces
 # run_script, role_of or SCRYPT, is replaced for every part).
 def run_part(path):
@@ -144,6 +147,7 @@ run_part(os.path.join(HERE, 'dashboard_server_testsreset.py'))
 run_part(os.path.join(HERE, 'dashboard_server_auth.py'))
 run_part(os.path.join(HERE, 'dashboard_server_history.py'))
 run_part(os.path.join(HERE, 'dashboard_server_pages.py'))
+run_part(os.path.join(HERE, 'dashboard_server_plans.py'))
 run_part(os.path.join(HERE, 'dashboard_server_handler.py'))
 
 
