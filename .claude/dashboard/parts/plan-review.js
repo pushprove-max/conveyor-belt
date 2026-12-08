@@ -170,9 +170,9 @@
     return { reviewers: each.includes(null) ? null : each.reduce((a, x) => a + x, 0), judge: judge ? seatUsd(p, judge) : 0 };
   }
   // The body of POST api/plans/<id>/review: each reviewer's seat and lens a --seat, the Judge's seat (null: none) the
-  // --judge.
+  // --judge; an OpenCode model as opencode:<provider>/<model> (CT_SHELL.sentModel(), parts/ct-shell-rules.js).
   function reviewBody(st, seats, judge) {
-    const one = (s) => ({ cli: s.cli, model: s.model, effort: s.effort });
+    const one = (s) => ({ cli: s.cli, model: window.CT_SHELL.sentModel(s.cli, s.model), effort: s.effort });
     return Object.assign({ seats: st.reviewers.map((r, i) => Object.assign(one(seats[i]), { lens: r.lens })) }, judge ? { judge: one(judge) } : {});
   }
   // The dispositions of round r made on the Board and not recorded, each {id, how, round, decided, reason?} for `plan

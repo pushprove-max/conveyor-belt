@@ -11,8 +11,9 @@ const src = readFileSync(new URL('../../dashboard/parts/ct-shell-rules.js', impo
 const ctx = { window: { DASH_BENCH_PAGES: [] } };  // the Benchmarks views come from panels/index.js, loaded before it
 vm.runInNewContext(src, ctx);
 const CT = ctx.window.CT_SHELL;
-// Stage 4's rules (parts/plan-review.js, window.PLAN_REVIEW), loaded on their own: they reach no page until el() draws.
-const rvCtx = { window: {} };
+// Stage 4's rules (parts/plan-review.js, window.PLAN_REVIEW), loaded with the shell's rules they call (CT_SHELL): they
+// reach no page until el() draws.
+const rvCtx = { window: { CT_SHELL: CT } };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-review.js', import.meta.url), 'utf8'), rvCtx);
 const RV = rvCtx.window.PLAN_REVIEW;
 // Its results copied into this realm: an object of the vm's realm has another Object.prototype, so deepEqual refuses it.
@@ -129,6 +130,16 @@ test('plan review: a new reviewer starts on the Reviewer seat of Start plan', ()
   assert.deepEqual(plain(x.body.seats), [{ cli: 'claude', model: 'claude-opus-5-5', effort: 'high', lens: 'architecture' }]);
   assert.deepEqual(plain(RV.armOf({ plan: { id: 'p2', seatsMax: 6 }, dr: { reviewer: null, judge: null }, seat }).body.seats[0]),
     { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', lens: 'architecture' }, 'with no Start plan seat, the Rules role\'s');
+});
+
+// Bug it catches: Review plan sent an OpenCode seat picked from the model menu as its bare provider/model, which
+// `plan review` (planseat(), lib/planrun.sh) refuses: it takes opencode:<provider>/<model>, as Start plan sends it.
+test('plan review: an OpenCode reviewer or Judge seat is sent as opencode:<provider>/<model>', () => {
+  const oc = { cli: 'opencode', model: 'acme/m1', effort: 'high' }, cx = { cli: 'codex', model: 'm1', effort: 'low' };
+  assert.deepEqual(plain(RV.reviewBody({ reviewers: [{ lens: 'ux' }, { lens: 'scope' }] }, [oc, cx], { ...oc, model: 'opencode:acme/m2' })), {
+    seats: [{ cli: 'opencode', model: 'opencode:acme/m1', effort: 'high', lens: 'ux' }, { cli: 'codex', model: 'm1', effort: 'low', lens: 'scope' }],
+    judge: { cli: 'opencode', model: 'opencode:acme/m2', effort: 'high' },
+  });
 });
 
 // Bug it catches: a picked issue's or report's brief held only its number or path and title, which the planner, in a

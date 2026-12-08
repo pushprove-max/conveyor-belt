@@ -295,6 +295,13 @@ test('each record source lists the project\'s records, and a pick fills the brie
   assert.deepEqual(options(), ['Choose a record…', 'Webhook failure audit (reports/2026-12-06/audit.md)']);
   $(w, '#plan-src-note').click();
   assert.deepEqual(options(), ['Choose a record…', '2026-12-07T10:00:00Z · The retry loop drops a card'], 'only this project\'s notes');
+  // Bug it catches too: the cases read only the report's and the note's labels, so a pick of either that left the
+  // brief as it was passed.
+  choose(w, '#plan-record', `${NOTE.at} · card ${NOTE.card}`);
+  assert.equal($(w, '#plan-brief').value, NOTE.text, 'a Foreman note fills the brief');
+  $(w, '#plan-src-report').click();
+  choose(w, '#plan-record', REPORT.path);
+  assert.equal($(w, '#plan-brief').value, `Plan from research report ${REPORT.path}: ${REPORT.title}`, 'a Research report fills the brief');
   $(w, '#plan-src-issue').click();
   choose(w, '#plan-record', '#41');
   assert.equal($(w, '#plan-brief').value, 'Plan GitHub issue #41: Slow release note scan');

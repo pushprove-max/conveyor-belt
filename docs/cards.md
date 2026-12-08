@@ -1271,6 +1271,10 @@ on `main`, and the card stops with the reason "the card landed, but the engine c
 review of the card is kept, with its findings. A later push of the change does not clear this stop: the Board and the
 Foreman's blocked list keep the card blocked, with its reason.
 
+If GitHub does not let Conveyor close a follow-up that it filed, the card does not stop yet. Its filing stays open, so
+each issue that depends on the issue of the card waits. The loop tries to withdraw the follow-up again, and stops the
+card when no follow-up is left open.
+
 An issue with a `Depends on:` line that names the issue of the card waits while the card files its follow-ups, also
 when a push has closed that issue. It also waits until the next read of the open issues after the filing ends, as a
 read that began before then can show no new follow-up. A read that finds no open issues has no time of its own, so

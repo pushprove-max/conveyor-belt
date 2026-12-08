@@ -251,9 +251,13 @@ t_planfileoldrepo() {
   local pl
   pl=$(jq -r '.plan | "Plan: \(.name) \(.sha256[0:12])"' "$ST/plans/$PFID/filing/batch.json") || fail "the frozen batch names no plan"
   jq -cn --arg b "$PFB1"$'\n\n'"$pl" '[{number: 100101, title: "Plan stepper", body: $b, labels: [{name: "awaiting-deploy"}]}]' > "$STUB/issues.json"
+  # The refusal tells the owner to remove the journal and file again only when @1 is in no repository: told so for a
+  # wrong link, the owner files a second umbrella beside the one GitHub has. Bug: the case read only two strings that
+  # such advice holds too.
   ! loop plan file "$PFID" --found https://github.com/o/r/issues/100101 > "$T/$CASE/out2" 2>&1 \
     && grep -q 'records no repository' "$T/$CASE/out2" && grep -q 'planissues .*--filed' "$T/$CASE/out2" \
-    || fail "--found took a link for a journal that records no repository: $(cat "$T/$CASE/out2"; pf_journal .)"
+    && [ "$(grep -o 'remove ' "$T/$CASE/out2" | wc -l)" = 1 ] && grep -q 'Only if @1 is in no repository, remove [^ ]*/journal\.json and run plan file' "$T/$CASE/out2" \
+    || fail "--found took a link for a journal that records no repository, or its refusal says to remove the journal for another case: $(cat "$T/$CASE/out2"; pf_journal .)"
   cmp -s "$T/$CASE/j0" "$ST/plans/$PFID/filing/journal.json" && [ ! -s "$STUB/repo-used" ] \
     || fail "the refused --found changed the journal or wrote to GitHub: $(cat "$STUB/repo-used"; pf_journal .)"
 }

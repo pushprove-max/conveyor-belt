@@ -225,12 +225,12 @@ cardnew() { # [--release <version>] <title> <body>
   tahold "$n" 'it was filed for a Foreman session'
 }
 # Takes the entry of <card id> out of the record while no card has picked it (a follow-up withdrawn: unfile()). A picked
-# one stays: its card is on the belt. One writer at a time, as tcadd() is. Fails when the record cannot be locked, read or written.
+# one stays: its card is on the belt. One writer at a time, as tcadd() is. Synced to disk with its folder, so a line written after (the blocked line of the parent card) never outlives a power cut that keeps the card queued. Fails when the record cannot be locked, read, written or synced.
 tcdrop() { # <card id>
   local lock rec
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || return 1
   rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || { exec {lock}>&-; return 1; }
-  jq -c --arg c "$1" '{cards: map(select(.id != $c or .card != null))}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; exec {lock}>&-; return 1; } # bug: a write that failed returned 0, and unfile() counted the card withdrawn
+  jq -c --arg c "$1" '{cards: map(select(.id != $c or .card != null))}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" && stdb sync "$TACARDS" || { rm -f "$TACARDS.new"; exec {lock}>&-; return 1; } # bug: a write that failed returned 0, and unfile() counted the card withdrawn
   exec {lock}>&-
 }
 # A card id no card has yet: its second, its project and its issue 0, as every card of issue 0 is named. One that a

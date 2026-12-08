@@ -18,10 +18,11 @@ capfiles() { local f; while IFS= read -r f; do [ -z "$f" ] || ! capown "$f" || r
 # The harm findings on stdin, one a line, of a card at the follow-up depth cap, under the first area label of <issue json>: a P2 or P3
 # on the self-heals list with FUCAP as its reason and effect harm, a P0 or P1 its own card (healscap(), lib/heals.sh). Issue 1670: they went to the declined list, where nothing builds them.
 # The GitHub issues it filed (#<N> from healscap(); a card id, which is no number, is left out) go on a filed line of
-# <card>, as followups() files them, so an issue that depends on <issue number> waits until they land (DEPS). Also
-# when a later one fails, as those filed stay. Bug: the numbers were dropped, and nothing waited on them.
-# With a finding of its own card (capown(), cardland() then gave the landed line filing), the filed line is written
-# when all are filed, with no number too, as it ends that filing; a filed line that cannot be written fails it.
+# <card>, as followups() files them, so an issue that depends on <issue number> waits until they land (DEPS). Bug:
+# the numbers were dropped, and nothing waited on them. The filed line is written only when all are filed (with no
+# number too, with a finding of its own card: capown(), cardland() then gave the landed line filing, or one only
+# about the commit), as it ends that filing; one that fails writes none, as landfail() (lib/cardland.sh) withdraws
+# each it filed. A filed line that cannot be written fails it.
 capheals() { # <card> <issue number> <issue json>
   local f a o rc=0 own='' nums=() cm=(); a=$(jq -r --arg p "$AREA" '.labels // [] | map(.name | select(startswith($p))) | .[0] // empty' <<<"$3" 2>/dev/null) || a=''
   while IFS= read -r f; do
@@ -35,7 +36,7 @@ capheals() { # <card> <issue number> <issue json>
     [[ ! $o =~ ^#([0-9]+)$ ]] || nums+=("${BASH_REMATCH[1]}")
     [ "$rc" = 0 ] || break
   done
-  if [ ${#nums[@]} != 0 ] || { { [ -n "$own" ] || [ ${#cm[@]} != 0 ]; } && [ "$rc" = 0 ]; }; then
+  if [ "$rc" = 0 ] && { [ ${#nums[@]} != 0 ] || [ -n "$own" ] || [ ${#cm[@]} != 0 ]; }; then
     record "$1" "$2" filed ok "$(jq -cn --argjson cm "$(jq -cn '$ARGS.positional' --args "${cm[@]}")" \
       '{followups: ($ARGS.positional | map(tonumber))} + (if $cm == [] then {} else {commitonly: $cm} end)' --args "${nums[@]}")" || rc=1
   fi
@@ -43,21 +44,36 @@ capheals() { # <card> <issue number> <issue json>
 }
 
 # Before GitHub files a follow-up issue (fufile(); healsharmone(), lib/healsharmagain.sh, when healscap() sets FUPEND),
-# a pending line `?<title>\t<finding>` goes to <card>.fucards, so a stop after the create and before its number is noted
-# leaves unfile() (lib/followups.sh, fulost()) one to find and close. Bug: the number was noted only after the create
-# returned, and a stop in between left the issue open and named nowhere.
-fupend() { printf '?%s\t%s\n' "${2//$'\t'/ }" "$3" >> "$1"; } # <fucards> <title> <finding>
-# A pending line of <review>.fucards, for unfile() (lib/followups.sh): each open follow-up issue GitHub made from it, by
-# its <title> and a body that names the card (<card>.review), is closed (fushut()) and its <finding> goes to
-# <review>.withdrawn; one that a #<issue> line of the file names is that line's. No such issue: none was made. A
+# or healsharmone() queues its card with no GitHub issue (tcput(), with card), a pending line `?<title>\t<finding>`
+# (`~<title>\t<finding>` for a card) goes to <card>.fucards, synced to disk with its folder, so a stop or a power cut
+# after the create and before its number or id is noted leaves unfile() (lib/followups.sh, fulost()) one to find and
+# withdraw. Bugs: the number was noted only after the create returned, and a stop in between left the issue open and
+# named nowhere; a card queued with rules.followupissues off had no pending line, and its noted line was not synced, so
+# a power cut could keep the card queued and lose its line.
+fupend() { local m='?'; [ -z "${4:-}" ] || m='~'; printf '%s%s\t%s\n' "$m" "${2//$'\t'/ }" "$3" >> "$1" && stdb sync "$1"; } # <fucards> <title> <finding> [card]
+# A pending line of <review>.fucards, for unfile() (lib/followups.sh). A card's (with card): each card of the Tests
+# page's record (TACARDS) that no card picked yet, of its <title> and a body that names the card (<card>.review), and
+# that no line of the file names, is taken out of the record (tcdrop()); GitHub is not asked, as none of its issues was
+# made. An issue's: each open follow-up issue GitHub made from it, by the same title and body, is closed (fushut()); one
+# that a #<issue> line of the file names is that line's. Either way its <finding> goes to <review>.withdrawn. No such
+# card nor issue: none was made. A
 # <finding> that a card or #<issue> line of the file has was noted once made: that line is its, and nothing is looked
-# up. Bug: two follow-ups of one group (FUMAX each) have one title, so each pending line of the first matched the
-# second issue, and all their findings went to .withdrawn under it. Fails when the open issues cannot be read (asked
-# once a call, kept in open) or one is not closed.
+# up. Bugs: two follow-ups of one group (FUMAX each) have one title, so each pending line of the first matched the
+# second issue, and all their findings went to .withdrawn under it; a card's pending line asked GitHub, so a GitHub
+# that could not be read kept the filing open with no follow-up made. Fails when the record or the open issues cannot
+# be read (asked once a call, kept in open), or one is not withdrawn.
 # shellcheck disable=SC2154 # r and open are unfile()'s
-fulost() { # <title> <finding>
-  local c=${r##*/} ks k rc=0
-  F=$2 awk -F'\t' 'substr($0, 1, 1) != "?" && substr($0, length($1) + 2) == ENVIRON["F"] { f = 1 } END { exit !f }' "${r%.review}.fucards" && return 0
+fulost() { # <title> <finding> [card]
+  local c=${r##*/} ks='' k rc=0
+  F=$2 awk -F'\t' '!index("?~", substr($0, 1, 1)) && substr($0, length($1) + 2) == ENVIRON["F"] { f = 1 } END { exit !f }' "${r%.review}.fucards" && return 0
+  if [ -n "${3:-}" ]; then
+    [ ! -e "$TACARDS" ] || ks=$(jq -r --arg t "$1" --arg c "${c%.review}" 'def tr: gsub("\t"; " ") | gsub("^\\s+|\\s+$"; "");
+      .cards[]? | select(.card == null and ((.title // "") | tr) == ($t | tr) and (.body // "" | test("card " + $c + "([^A-Za-z0-9-]|$)"))) | .id' "$TACARDS") || return 1
+    for k in $ks; do
+      grep -q "^$k"$'\t' "${r%.review}.fucards" || { tcdrop "$k" && printf '%s %s\n' "$k" "$2" >> "${r%.review}.withdrawn"; } || rc=1
+    done
+    return $rc
+  fi
   { [ -n "$open" ] || open=$(timeout 60 gh issue list --state open --limit 500 --label "$FOLLOWUP" --json number,title,body 2>/dev/null); } && jq -e 'arrays' <<<"$open" >/dev/null 2>&1 \
     && ks=$(jq -r --arg t "$1" --arg c "${c%.review}" 'def tr: gsub("\t"; " ") | gsub("^\\s+|\\s+$"; "");
       .[] | select((.title | tr) == ($t | tr) and (.body // "" | test("card " + $c + "([^A-Za-z0-9-]|$)"))) | .number' <<<"$open") || { open=''; return 1; }

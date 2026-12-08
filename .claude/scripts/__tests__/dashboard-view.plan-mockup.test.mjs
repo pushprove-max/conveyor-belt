@@ -235,6 +235,21 @@ test('no pin or box is saved, or placed, on a version the server no longer serve
   assert.equal($(w, '#plan-pin-composer'), null, 'neither Enter nor a click opens a composer');
 });
 
+// Bug it catches: the frame and its check are two requests, so the check could read v3 while the frame got the 409 of
+// v3 saved again (here: saved again once the draw's check read it, before the frame's own read, which jsdom does not
+// make); Save trusted that check and kept the pin's points of the error page. Save now reads v3 again before it keeps.
+test('a pin is not saved when its version is saved again between the frame\'s check and Save', async () => {
+  const w = await page();
+  clickAt(w, 350, 300);
+  await settle();
+  w.served.v3 = sha('e');
+  typeIn(w, '#plan-pin-text', 'Make the header shorter');
+  $(w, '#plan-pin-save').click();
+  await settle();
+  assert.deepEqual([pins(w), cards(w)], [[], []], 'no pin kept on the page the frame showed');
+  assert.match($(w, '#plan-pin-composer').textContent, /not saved.*409/, 'the composer says why');
+});
+
 // Bug it catches: a Control diff (and a pin's control) that keeps a version's failed read after the plan list is read
 // again with that version restored to its sha256, until the page is loaded again.
 test('a version restored to its sha256 is read again once the plan list is read again', async () => {

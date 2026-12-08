@@ -648,18 +648,29 @@ cardland() {
 # Once cardland()'s card has landed: the follow-ups of its last review (fileup) are filed (followups()) and its filed
 # line written after its landed line; or its P2 and P3 findings at the depth cap go on the self-heals list, each P0 or
 # P1 its own card, its GitHub issues on a filed line (capheals(), dec). Bug: filed before land(), a landing by another card meanwhile refused it as STALE,
-# so it withdrew them and filed them again. A failed step leaves the landing: the card ends blocked, its review kept; 1.
+# so it withdrew them and filed them again. A failed step leaves the landing (landfail()): the card ends blocked, its
+# review kept, or, with a follow-up not withdrawn, landed with its filing open; 1.
 landfile() {
   if [ -n "$fileup" ]; then
     fileup=''; ups=$(followups "$c" "$issue" "$wt.review") \
-      || { BLOCKFILING=1 block "$c" "$n" "$wt" "the card landed, but the engine could not file its follow-ups. The findings are in the kept review: $ups"; return 1; }
+      || { landfail "the card landed, but the engine could not file its follow-ups. The findings are in the kept review: $ups"; return 1; }
     # Its filed line says why the loop whose findings it files ended: after a GO on a port, the earlier loop's;
     # outside: the outside findings filed, {finding, issue}; commitonly: those no card can fix, none filed (commitonly(), lib/followups.sh).
     fe=$ended; [ "$res" != GO ] || [ -z "$earlyend" ] || fe=$earlyend
     record "$c" "$n" filed ok "$(jq -c --argjson u "$ups" --slurpfile o <(cat "$wt.outfiled" 2>/dev/null) --arg cm "$(cat "$wt.commitonly" 2>/dev/null)" '. + {followups: $u} + (if $o == [] then {} else {outside: $o} end) + (if $cm == "" then {} else {commitonly: ($cm | split("\n"))} end)' <<<"${fe:-"{}"}")"
   fi
   [ -z "$dec" ] || capheals "$c" "$n" "$issue" <<<"$dec" \
-    || { BLOCKFILING=1 block "$c" "$n" "$wt" "the card landed, but the engine could not write its leftover findings to the self-heals list, or file a P0 or P1 of them as its own card. The findings are in the kept review"; return 1; }
+    || { landfail "the card landed, but the engine could not write its leftover findings to the self-heals list, or file a P0 or P1 of them as its own card. The findings are in the kept review"; return 1; }
+}
+# landfile()'s failed filing: each follow-up it filed is withdrawn (unfile(), lib/followups.sh; a pending line too, as
+# when GitHub made an issue whose reply was lost), then the card is blocked with <reason>. One that is not withdrawn
+# (GitHub refused the close) stays in <card>.fucards and the card is not blocked: its landed line's filing stays open,
+# so each issue that depends on its issue waits (filingnow(), DEPS), and revivefiling() (lib/gonewt.sh) withdraws it
+# and blocks the card once its process is gone. Bugs: the card was blocked whatever the withdrawal did, which ended the
+# filing with a follow-up open; and capheals()'s failure withdrew nothing, so an issue whose reply was lost stayed open.
+landfail() { # <reason>
+  unfile "$n" "$wt.review" || { echo "conveyor: card $c landed, but its filing failed and a follow-up it filed could not be withdrawn; its filing stays open until the loop withdraws it" >&2; return 0; }
+  BLOCKFILING=1 block "$c" "$n" "$wt" "$1"
 }
 # Keep the issue body the card's last review read, in <worktree>.body, for the card that block() stops (keptway(): a
 # retry takes up its kept patch with no build and no review only on that body). None when the issue is not known.

@@ -229,7 +229,7 @@
   }
   // The layer's ways to open a composer with tool: a click (pin), a drag (box), or Enter at the mark the arrow keys move.
   // The draft keeps digest, the sha256 of the version the frame was asked for, and seen, the frameCheck() of the frame
-  // it was put on: its points are of v's text only if that check ends well, whatever a later read of v gives.
+  // it was put on: its points are of v's text only if that check ends well, and the check of Save then too (saveNew()).
   function placing(layer, mark, st, api, tool, digest, seen) {
     const open = (kind, x, y, w, hh) => { st.draft = { kind, x, y, w, h: hh, editId: '', text: '', anchor: '', why: '', digest, seen }; st.reply = null; api.paint(); quiet('plan-pin-text'); };
     const pct = (e) => { const r = layer.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? { x: clamp(((e.clientX - r.left) / r.width) * 100), y: clamp(((e.clientY - r.top) / r.height) * 100) } : null; };
@@ -268,13 +268,15 @@
     stage.style.transform = w > 0 && w < px ? `scale(${w / px})` : '';
   }
   window.addEventListener('resize', () => document.querySelectorAll('.mock-stage.fit').forEach(fit));
-  // Save of the new pin or box d of version v: kept (keep()) once the check of the frame it was put on ends, with the
-  // note as it is then: a Save clicked again while it runs keeps nothing more. Not kept (refuse(why)) if that frame
-  // showed the server's refusal (its points are of an error page), or if it was put on another sha256 of v (the plan
-  // list read again since); empty() if the note is empty by then.
-  function saveNew(st, d, v, keep, refuse, empty) {
+  // Save of the new pin or box d of version v: kept (keep()) once the check of the frame it was put on ends, and then a
+  // check of v now (recheck(), frameCheck()), with the note as it is then: a Save clicked again while they run keeps
+  // nothing more. Not kept (refuse(why)) if either says the server refuses v (the frame's own read is between the two,
+  // so its points may be of an error page), or if it was put on another sha256 of v (the plan list read again since);
+  // empty() if the note is empty by then. Bug: the frame's check alone was read, which could read v before the frame
+  // got the 409 of v saved again.
+  function saveNew(st, d, v, recheck, keep, refuse, empty) {
     const what = d.kind === 'box' ? 'box' : 'pin';
-    d.seen.then((why) => {
+    d.seen.then((why) => why || (d.digest === v.digest ? recheck() : '')).then((why) => {
       if (st.draft !== d) return;
       if (why) refuse(`The ${what} is not saved: it was put on the page the server gave in place of ${v.name} (${why}). Cancel it and put it again.`);
       else if (d.digest !== v.digest) refuse(`The ${what} is not saved: ${v.name} was saved again since you put it. Cancel it and put it again.`);
@@ -312,7 +314,7 @@
     const save = () => {
       if (!d.text.trim()) empty();
       else if (was) keep(d.text.trim(), doc.controls);
-      else saveNew(st, d, v, () => keep(d.text.trim(), doc.controls), refuse, empty);
+      else saveNew(st, d, v, () => frameCheck(api, v), () => keep(d.text.trim(), doc.controls), refuse, empty);
     };
     [t, a].forEach((f) => f.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); cancel(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }

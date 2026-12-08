@@ -433,8 +433,12 @@
     if (ro.cannot) return { error: `The ${name} cannot start: ${ro.cannot}.` };
     if (!PLAN_MODEL.test(model)) return { error: 'A model is one word of letters, digits and . _ : / @ [ ] -, starting with a letter or a digit.' };
     if (!ro.efforts.includes(seat.effort)) return { error: `Pick the ${name}'s effort before you ${doing}.` };
-    return { seat: { cli: seat.cli, model: seat.cli === 'opencode' && !model.startsWith('opencode:') ? `opencode:${model}` : model, effort: seat.effort } };
+    return { seat: { cli: seat.cli, model: sentModel(seat.cli, model), effort: seat.effort } };
   }
+  // Model m of a seat of CLI c as a plan request sends it (planseat(), lib/planrun.sh): an OpenCode model as
+  // opencode:<provider>/<model>, the opposite of bareModel(); any other as it is. Start plan's and Review plan's
+  // (parts/plan-review.js) seats. Bug: Review plan sent the bare OpenCode model, which `plan review` refused.
+  const sentModel = (c, m) => (c === 'opencode' && typeof m === 'string' && !m.startsWith('opencode:') ? `opencode:${m}` : m);
   // The body of POST api/plans/<id>/review (with no repo) from the Reviewer and Judge seats of Start plan (seats:
   // {reviewer, judge}), their roles (roles: {reviewer, judge}) and planModels: {body: {reviewer, judge}}, or {error}
   // when a seat is not whole or cannot start.
@@ -491,5 +495,5 @@
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, planReviewBody, planRevOf, planArmedLive, planResumable, planTalk, planChat,
-    planRecords, planInView, bareModel, roleModels, ownEfforts };
+    planRecords, planInView, bareModel, sentModel, roleModels, ownEfforts };
 })();

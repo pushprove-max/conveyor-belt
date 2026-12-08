@@ -26,6 +26,94 @@ stopaftercreate() { # <n>
     gh_write() { local o rc p pids=(); o=$(gh_write0 "$@"); rc=$?; [ "$(wc -l < "$STUB/filed" 2>/dev/null)" -ge '"$1"' ] || { printf "%s\n" "$o"; return $rc; }
       p=$BASHPID; while [ -n "$p" ] && [ "$p" -gt 1 ] && [ "$p" != "$top" ]; do pids+=("$p"); p=$(ps -o ppid= -p "$p" | tr -d " "); done; kill -KILL "$top" "${pids[@]}"; }'
 }
+# Code for fx_in, as stopaftercreate's: the shell is killed when tcput() is asked to queue a card with no GitHub
+# issue, <when> it has queued it (after) or before it does (before).
+stopqueue() { # <when>
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  printf '%s; ' 'top=$BASHPID; eval "$(declare -f tcput | sed "1s/tcput/tcput0/")"
+    tcput() { local p pids=(); '"$([ "$1" = before ] || echo 'tcput0 "$@" || return;')"' p=$BASHPID; while [ -n "$p" ] && [ "$p" -gt 1 ] && [ "$p" != "$top" ]; do pids+=("$p"); p=$(ps -o ppid= -p "$p" | tr -d " "); done; kill -KILL "$top" "${pids[@]}"; }'
+}
+# A power cut, modelled on one file each: code for fx_in that copies each file `stdb sync` puts on disk to <file>.disk,
+# and powercut <file>, which then gives the file back as it was at its last sync (none: it is lost).
+ondisk() {
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  printf '%s; ' 'eval "$(declare -f stdb | sed "1s/stdb/stdb0/")"; stdb() { stdb0 "$@" || return; [ "$1" != sync ] || [ ! -f "$2" ] || cp "$2" "$2.disk"; }'
+}
+powercut() { if [ -f "$1.disk" ]; then cp "$1.disk" "$1"; else rm -f "$1"; fi; }
+# Code for fx_in: landfile()'s locals (cardland(), lib/cardland.sh) for landed card <card> of #7, with <dec>, its
+# findings at the depth cap (none: its last review's follow-ups are filed).
+landfilein() { # <card> [<dec>]
+  printf 'c=%q n=7 wt=$CARDS/%q issue=$(jq -c ".[0]" "$STUB/issues.json") fileup=%q dec=%q ended="" res=NO-GO earlyend=""; landfile' "$1" "$1" "$([ -n "${2:-}" ] || echo 1)" "${2:-}"
+}
+
+# Review finding (cardland.sh:645). Bug it catches: followups() filed #100101, then GitHub refused the next create
+# and the close of #100101. landfile() blocked the card anyway, which ended its filing (a blocked line), and
+# revivefiling() skips a blocked card, so an issue that depends on #7 could start with #100101 still open. Now the
+# card is not blocked while a follow-up is left in <card>.fucards; revivefiling() withdraws it once GitHub takes the
+# close, and blocks the card then.
+t_revivefilingshutfail() {
+  local c=c20260101T000000-t-7
+  landedgone $c '[P2] a.txt:1 one' '[P2] a.txt:2 two'
+  echo '[ "$n" != 100102 ] || { echo "gh: HTTP 503" >&2; exit 1; }' > "$STUB/create-cmd"
+  echo 'echo "gh: HTTP 503" >&2; exit 1' > "$STUB/close-cmd"
+  fx_in "FUMAX=1; $(landfilein $c)"
+  [ "$RC" != 0 ] && [ "$(jq -r .number "$STUB/filed" 2>&1)" = 100101 ] && [ -z "$(st "select(.card == \"$c\" and .step == \"blocked\")")" ] \
+    && grep -q '^#100101'$'\t' "$T/$CASE/cards/$c.fucards" \
+    || fail "landfile() ended the filing of $c with #100101 open (exit $RC): $(st "select(.card == \"$c\")") $(cat "$T/$CASE/cards/$c.fucards" "$T/$CASE/run.out" 2>&1)"
+  rm -f "$STUB/close-cmd"
+  fx_in 'revivefiling ""'
+  [ "$RC" = 0 ] && grep -qxF 100101 "$STUB/closed" && [ "$(st "select(.card == \"$c\" and .step == \"blocked\") | .filing")" = true ] \
+    || fail "revivefiling did not withdraw #100101 and block $c once GitHub took the close (exit $RC): $(st "select(.card == \"$c\")") $(cat "$T/$CASE/run.out")"
+}
+
+# Review finding (cardland.sh:662). Bug it catches: at the follow-up depth cap, GitHub made the P1 finding's issue but
+# its reply was lost, so capheals() failed, and landfile() blocked the card with no unfile(): the pending line was
+# never read, and #100101 stayed open, named on no line. Now landfile() withdraws it before it blocks.
+t_revivefilingcaplost() {
+  local c=c20260101T000000-t-7
+  landedgone $c '[P1] a.txt:1 wrong word'; touch "$STUB/list-filed"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'eval "$(declare -f gh_write | sed "1s/gh_write/gh_write0/")"; gh_write() { gh_write0 "$@" > /dev/null; }; '"$(landfilein $c '[P1] a.txt:1 wrong word')"
+  [ "$RC" != 0 ] && [ "$(jq -r .number "$STUB/filed" 2>&1)" = 100101 ] && grep -qxF 100101 "$STUB/closed" 2>/dev/null \
+    && [ "$(st "select(.card == \"$c\" and .step == \"blocked\") | .filing")" = true ] \
+    || fail "landfile() blocked $c with #100101, whose create reply was lost, still open (exit $RC): $(st "select(.card == \"$c\")") $(cat "$STUB/closed" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Review findings (fufile.sh:34, E1, E4). Bugs it catches: with rules.followupissues off, capheals() queued the P1
+# finding as a card with no GitHub issue before a line of <card>.fucards on disk named it, so a power cut after the
+# queue left revivefiling() nothing to withdraw (E4: the pending line not synced before tcput()); and revivefiling()
+# took the card out of the queue without a sync, then wrote the parent's blocked line, so a power cut kept the card
+# queued while the blocked line ended the filing (E1: tcdrop() not synced). Each power cut here keeps only what was
+# synced (ondisk(), powercut()); the queued card is taken as on disk, the worst case.
+t_revivefilingcapqueued() {
+  local c=c20260101T000000-t-7 q
+  landedgone $c '[P1] a.txt:1 wrong word'; q=$ST/testactions/cards.json
+  loop control rules followupissues=off > /dev/null || fail "control rules did not take followupissues=off"
+  fx_in "$(ondisk)$(stopqueue after)"'echo "[P1] a.txt:1 wrong word" | capheals '"$c"' 7 "{}"'
+  [ "$RC" = 137 ] && jq -e '[.cards[] | select(.card == null)] | length == 1' "$q" > /dev/null \
+    || fail "capheals() did not queue the P1 finding's card before the stop (exit $RC): $(cat "$q" "$T/$CASE/run.out" 2>&1)"
+  powercut "$T/$CASE/cards/$c.fucards"; cp "$q" "$q.disk"
+  fx_in "$(ondisk)"'revivefiling ""'
+  powercut "$q"
+  [ "$RC" = 0 ] && jq -e '.cards | length == 0' "$q" > /dev/null && [ "$(st "select(.card == \"$c\" and .step == \"blocked\") | .filing")" = true ] \
+    || fail "after the power cuts, the card capheals() queued is still queued, or $c not blocked (exit $RC): $(cat "$q") $(st "select(.card == \"$c\")") $(cat "$T/$CASE/run.out")"
+}
+
+# Review finding E2. Bug it catches: with rules.followupissues off, a stop after the pending line of the P1 finding's
+# card was on disk and before tcput() queued it left a line that revivefiling() looked up on GitHub too, so a GitHub
+# that could not be read kept the filing open, and each dependent waiting, though no follow-up was made. Now the line
+# says it is a card's, and only the queue is read.
+t_revivefilingcaplocal() {
+  local c=c20260101T000000-t-7
+  landedgone $c '[P1] a.txt:1 wrong word'
+  loop control rules followupissues=off > /dev/null || fail "control rules did not take followupissues=off"
+  fx_in "$(stopqueue before)"'echo "[P1] a.txt:1 wrong word" | capheals '"$c"' 7 "{}"'
+  [ "$RC" = 137 ] && [ -s "$T/$CASE/cards/$c.fucards" ] || fail "capheals() did not stop at the queue with its pending line written (exit $RC): $(cat "$T/$CASE/run.out")"
+  echo 'echo "gh: HTTP 503" >&2; exit 1' > "$STUB/list-cmd"
+  fx_in 'revivefiling ""'
+  [ "$RC" = 0 ] && [ "$(st "select(.card == \"$c\" and .step == \"blocked\") | .filing")" = true ] \
+    || fail "revivefiling kept $c's filing open on a GitHub it could not read, with no follow-up made (exit $RC): $(st "select(.card == \"$c\")") $(cat "$T/$CASE/cards/$c.fucards" "$T/$CASE/run.out" 2>&1)"
+}
 
 # Review finding E2. Bug it catches: at the follow-up depth cap with rules.followupissues off, capheals() filed a P1
 # finding of landed card c as a card with no GitHub issue (healscap() prints its card id) and kept the id in memory
