@@ -363,17 +363,19 @@ planmockups() {
   done) || return 1
   jq -cs 'sort_by(.t, .name) | map(del(.t))' <<<"$m"
 }
-# <id>: its decisions as the Board's Decisions stage reads them (parts/plan-decisions.js decisionsOf), a JSON array:
-# the text of each artifacts/decision/<name> by name, read as JSON, or null when it is not JSON. The decision batch is
-# the filing's (commands/plan-file.sh), not one to pick an option of: it is left out.
+# <id>: its decisions as the Board's Decisions stage reads them (parts/plan-decisions.js decisionsOf), a JSON object
+# {decisions, names}: decisions the text of each artifacts/decision/<name> by name, read as JSON, or null when it is
+# not JSON; names each one's <name>, in the same order (a review quotes a decision as decision/<name>). The decision
+# batch is the filing's (commands/plan-file.sh), not one to pick an option of: it is left out.
 plandecisions() {
-  local f out=()
+  local f out=() names=()
   for f in "$PLANS/$1"/artifacts/decision/*; do
     [ -f "$f" ] && [ "${f##*/}" != batch ] || continue
     out+=("$(jq -Rsc 'try fromjson catch null' "$f")") || return 1
+    names+=("${f##*/}")
   done
-  [ ${#out[@]} -gt 0 ] || { echo '[]'; return 0; }
-  printf '%s\n' "${out[@]}" | jq -cs .
+  [ ${#out[@]} -gt 0 ] || { echo '{"decisions":[],"names":[]}'; return 0; }
+  printf '%s\n' "${out[@]}" | jq -cs --args '{decisions: ., names: $ARGS.positional}' "${names[@]}"
 }
 # <id>: the plan's latest review round as the Board's Review plan reads it (parts/plan-review.js roundOf), its
 # round.json whole (lib/planreview.sh); null with no round, or one that is no JSON object.
@@ -441,7 +443,7 @@ planfiling() {
   jq -c --argjson r "$r" '{state, reason, running: $r, issues: [.issues[] | {at, title, state, url, number, ready, attached, ui, mockup: (.mockup != null)}]}' "$j"
 }
 # The plans, newest first, as one JSON array of their records, each with spent (planspent()), saved (plansaved()),
-# mockups (planmockups()), decisions (plandecisions()), round (planround()), seatsMax (PRVSEATS, the most reviewers a
+# mockups (planmockups()), decisions and decisionNames (plandecisions()), round (planround()), seatsMax (PRVSEATS, the most reviewers a
 # review takes) and seatUsd (planseatusd()), the last three for the Board's Review plan, batch (planbatch()) and filing
 # (planfiling()); [] with none. Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
 # bound, a batch of 40 long bodies is over Linux's limit for one argument (128 KiB), and jq could not start.
@@ -453,7 +455,7 @@ planlist() {
     [ -f "$f" ] || continue
     id=${f%/plan.json}; id=${id##*/}
     b=$(cat "$f" && planspent "$id" && plansaved "$id" && planmockups "$id" && plandecisions "$id" && planround "$id" && planbatch "$id" && planfiling "$id") \
-      && out+=("$(jq -cs --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 8 then .[0] + {spent: .[1], saved: .[2], mockups: .[3], decisions: .[4], round: .[5],
+      && out+=("$(jq -cs --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 8 then .[0] + {spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, round: .[5],
         seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7]} else error("not 8 values") end' <<<"$b")") \
       || return 1
   done

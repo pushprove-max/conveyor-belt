@@ -142,6 +142,13 @@ test('plan review: an OpenCode reviewer or Judge seat is sent as opencode:<provi
   });
 });
 
+// Bug it catches: a finding that names a decision only in its quote's artifact (`decision/D-01`, as a reviewer quotes a
+// saved decision) got no Open D-01 link, as linksOf read each quote's anchor or text but never its artifact.
+test('plan review: a finding links to the decision its quote\'s artifact names', () => {
+  const f = { title: 'The store is unsafe', detail: '', quotes: [{ artifact: 'decision/D-01', anchor: 'Files', match: '' }] };
+  assert.deepEqual(plain(RV.linksOf(f, ['D-01', 'D-02'], []).decisions), ['D-01']);
+});
+
 // Bug it catches: a picked issue's or report's brief held only its number or path and title, which the planner, in a
 // worktree of main with no GitHub token and no report, cannot read; the queue latency report's brief left out that it
 // found a way to cut snapshot latency on 500-issue repos.

@@ -28,12 +28,19 @@
     if ((rec && !ids.includes(rec)) || (chosen && !ids.includes(chosen))) return null;
     return { id: d.id, title: d.title, summary: opt(d.summary), options, comparison: cmp, recommended: rec, chosen };
   }
-  // The decisions of plan record p: list, those read whole (a second one of an id is left out), and bad, the count
-  // left out.
+  // The decisions of plan record p: list, those read whole (a second one of an id is left out), bad, the count left
+  // out, and names, a Map of the name each one in list was saved as (p.decisionNames, in the order of p.decisions) to
+  // its id; empty when p.decisionNames is no list of texts as long as p.decisions.
   function decisionsOf(p) {
-    const raw = obj(p) && Array.isArray(p.decisions) ? p.decisions : [], seen = new Set(), list = [];
-    raw.forEach((d) => { const x = decisionOf(d); if (x && !seen.has(x.id)) { seen.add(x.id); list.push(x); } });
-    return { list, bad: raw.length - list.length };
+    const raw = obj(p) && Array.isArray(p.decisions) ? p.decisions : [], seen = new Set(), list = [], names = new Map();
+    const saved = obj(p) && Array.isArray(p.decisionNames) && p.decisionNames.length === raw.length && p.decisionNames.every(text) ? p.decisionNames : null;
+    raw.forEach((d, i) => {
+      const x = decisionOf(d);
+      if (!x || seen.has(x.id)) return;
+      seen.add(x.id); list.push(x);
+      if (saved) names.set(saved[i], x.id);
+    });
+    return { list, bad: raw.length - list.length, names };
   }
   // The draft's state of plan id: {active (the decision in view), picks and custom (by decision id), stale}.
   function stateOf(dr, id) {

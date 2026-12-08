@@ -142,11 +142,14 @@
     return decStale ? 'a decision changed since the last review' : '';
   }
   // The decisions (ids of the plan's) and pins (of the draft's Mockup lab) that finding f's words name: a decision by
-  // its id as a whole word, a pin as "pin #<n>".
-  function linksOf(f, decIds, pins) {
+  // its id as a whole word, or by a quote whose artifact is exactly `decision/<name>`, where names (decisionsOf's) maps
+  // that name the decision was saved as to its id (left out: each one saved as its id); a pin as "pin #<n>".
+  function linksOf(f, decIds, pins, names = new Map(decIds.map((id) => [id, id]))) {
     const said = [f.title, f.detail, ...f.quotes.map((q) => q.anchor || q.text || '')].join('\n');
+    const cited = new Set(f.quotes.map((q) => (typeof q.artifact === 'string' && q.artifact.startsWith('decision/') ? names.get(q.artifact.slice(9)) : undefined)));
     const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const decisions = decIds.filter((id) => new RegExp(`(^|[^A-Za-z0-9-])${esc(id)}($|[^A-Za-z0-9-])`).test(said));
+    const decisions = decIds.filter((id) => cited.has(id)
+      || new RegExp(`(^|[^A-Za-z0-9-])${esc(id)}($|[^A-Za-z0-9-])`).test(said));
     const nums = new Set(Array.from(said.matchAll(/\bpin #(\d+)\b/gi), (m) => Number(m[1])));
     return { decisions, pins: pins.filter((p) => nums.has(p.num)) };
   }
@@ -207,7 +210,7 @@
     sec.append(roundEl(h, ctx, r, why));
     if (r.state !== 'done') return sec;
     if (got.left) sec.append(h('p', 'board-from', `${got.left} finding${got.left === 1 ? '' : 's'} of the round could not be read, so ${got.left === 1 ? 'it is' : 'they are'} not shown.`));
-    const M = window.PLAN_MOCKUP, n = returned(r), decIds = D.decisionsOf(api.plan).list.map((d) => d.id);
+    const M = window.PLAN_MOCKUP, n = returned(r), decs = D.decisionsOf(api.plan), decIds = decs.list.map((d) => d.id);
     const pins = livePins(M.stateOf(api.dr, api.plan.id).pins, M.versionsOf(api.plan).list);
     const g = h('div', 'rules-seg');
     g.setAttribute('role', 'group'); g.setAttribute('aria-label', 'Findings shown');
@@ -220,7 +223,7 @@
     const shown = r.findings.filter((f) => st.filter === 'all' || (st.filter === 'open' ? !dispOf(st, f) : f.severity === st.filter));
     if (!r.findings.length) sec.append(h('p', 'board-from', 'The round has no findings.'));
     else if (!shown.length) sec.append(h('p', 'board-from', 'No finding is of this filter.'));
-    shown.forEach((f) => sec.append(findingEl(h, ctx, api, st, r, f, n, linksOf(f, decIds, pins))));
+    shown.forEach((f) => sec.append(findingEl(h, ctx, api, st, r, f, n, linksOf(f, decIds, pins, decs.names))));
     const list = dispositions(st, r), foot = h('div', 'plan-start-foot');
     foot.append(h('span', 'board-from', r.stale ? `The round is stale, so it takes no more dispositions: ${r.staleWhy || 'review the plan again'}.`
       : 'Send dispositions records each one on the plan with plan decide: the filing gate reads the declines and their reasons. Accepts go last, as an accept marks the review stale.'),

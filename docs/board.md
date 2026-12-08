@@ -767,7 +767,8 @@ marked shows **not sent** until you send it, and **Reopen** opens it again. A fi
 also has **Reopen** while the review is not stale: it shows **reopened, not sent**, and you can mark it again before
 you send it. If another tab records a new disposition of that finding first, the stage shows the new one and does not
 send your reopen. A finding that names a decision (for
-example `D-01`) has a button that opens that decision in **Decisions**. A finding that names a pin (for example
+example `D-01`), or quotes the decision by the name it was saved as (for example `decision/d1`), has a button that
+opens that decision in **Decisions**. A finding that names a pin (for example
 `pin #2`) has a button that opens that pin in the **Mockup lab**, on the version, width and theme of the pin. A pin on
 a mockup version that was saved again since has no button. **Send dispositions** records each finding you marked with
 `plan decide` on the round you marked it on, the declines and defers first and the accepts last. The filing gate then

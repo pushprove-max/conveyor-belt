@@ -855,7 +855,8 @@ Plans:
 - `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent. Its `saved` tells
   if the plan has a decision, a mockup, a review that is done and not stale, and its issues filed. Its `mockups`
   gives the `name` and `sha256` of each mockup, the last changed at the end. Its `decisions` has the text of each
-  decision of the plan, by name, read as JSON, or `null` when the text is not JSON. The decision `batch` is not in it.
+  decision of the plan, by name, read as JSON, or `null` when the text is not JSON. Its `decisionNames` gives the name
+  that each one was saved as, in the same order. The decision `batch` is not in either.
   Its `round` is the plan's last review round as `plan review` keeps it, or `null` when the plan has none. Its
   `seatsMax` is the most reviewers that `plan review` takes. Its `seatUsd` gives the mean cost of one review seat on
   this host for each CLI, model and effort, with `n`, the count of seats in the mean. A seat that reached no model is

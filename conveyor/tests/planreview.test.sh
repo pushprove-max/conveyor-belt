@@ -242,6 +242,10 @@ t_planlistsaved() {
   loop plan artifact "$PRID" decision d1 "$T/$CASE/d1" > /dev/null && loop plan artifact "$PRID" decision batch "$T/$CASE/d1" > /dev/null || fail "the decisions could not be stored"
   s=$(loop plan list | jq -c '.[0].decisions')
   [ "$s" = '[{"id":"D-01","title":"Store","options":[{"id":"A","name":"Files"},{"id":"B","name":"SQLite"}]},null]' ] || fail "plan list did not give the saved decisions: $s"
+  # Bug it catches: plan list gave no decision's saved name, so the Board's Review plan (parts/plan-review.js linksOf)
+  # could not link a finding that quotes decision/d1 to D-01, the decision saved as d1.
+  s=$(loop plan list | jq -c '.[0].decisionNames')
+  [ "$s" = '["d1","lanes"]' ] || fail "plan list did not give each decision's saved name, in the order of decisions: $s"
   echo 'stepper with a pin' > "$T/$CASE/m" && loop plan artifact "$PRID" mockup stage1 "$T/$CASE/m" > /dev/null || fail "the mockup could not be changed"
   mkdir -p "$ST/plans/$PRID/filing" && echo '{"state":"done","issues":[]}' > "$ST/plans/$PRID/filing/journal.json" || fail "the journal could not be written"
   s=$(loop plan list | jq -c '.[0].saved')

@@ -30,15 +30,15 @@ const PLAN = { id: '0123456789ab', planRev: 3, cli: 'claude', model: 'claude-opu
   decisions: [{ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] }, { id: 'D-02', title: 'Layout', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] }],
   mockups: [{ name: 'v1', sha256: SHA }], seatsMax: 6, round: ROUND,
   seatUsd: [{ cli: 'codex', model: 'gpt-6.1-sol', effort: 'medium', usd: 0.3, n: 2 }, { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', usd: 1.2, n: 1 }] };
-// The page on Plan's stage 4 (or the stage named; 0: none clicked), with the models a plan runs (the Reviewer and Judge seats' own). A POST to api/plans… is
+// The page on Plan's stage 4 (or the stage named; 0: none clicked) of plan record plan (PLAN), with the models a plan runs (the Reviewer and Judge seats' own). A POST to api/plans… is
 // kept in w.planPosts and answered as the server does: a review's 202 with the host's line, a decision's 200 (a 409
 // for the finding named in w.refuse), else a launch's 202; a GET of plan/mockup gets a page with a Save button; the
 // pin layer is 1000 by 500 at (0, 0), as jsdom lays nothing out.
-async function page(stage = 4) {
+async function page(stage = 4, plan = PLAN) {
   const d = full();
   d.panels.rules.data.planModels = { claude: ['claude-opus-5-5'], codex: ['gpt-6.1-sol'] };
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
-  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([PLAN]) });
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plan]) });
   w.planPosts = [];
   const answer = (ok, status, t) => Promise.resolve({ ok, status, text: () => Promise.resolve(t) });
   w.fetch = (url, opt) => {
@@ -216,6 +216,17 @@ test('a finding links to the Decision and the Mockup pin it names', async () => 
   await review(w);
   assert.ok($(w, '#plan-rv-dec-0-0'), 'the decision link stays');
   assert.ok(!w.document.getElementById('plan-rv-pin-0-1'), 'no link to pin #1 once v1 is saved over');
+});
+
+// Bug it catches: a quote's artifact decision/<name> matched to a decision's JSON id, not to the name `plan list`
+// gives it was saved as (decisionNames): F2 quotes decision/d1, the name D-01 was saved as, and got no Open D-01, or
+// an Open d1 for the decision whose JSON id is d1.
+test('a finding links to the decision saved as the name its quote cites', async () => {
+  const dec = (id) => ({ id, title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] });
+  const f2 = { ...ROUND.findings[1], quotes: [{ artifact: 'decision/d1', anchor: 'Files', match: 'match' }] };
+  const w = await page(4, { ...PLAN, decisions: [dec('D-01'), dec('d1')], decisionNames: ['d1', 'other'], round: { ...ROUND, findings: [ROUND.findings[0], f2] } });
+  const links = Array.from(w.document.querySelectorAll('.plan-rv-finding[data-finding="F2"] .plan-rv-link'), (b) => b.textContent);
+  assert.deepEqual(links, ['Open D-01'], `F2, quoting {"artifact":"decision/d1"}, links to D-01 alone: ${links}`);
 });
 
 // Bug it catches: Send dispositions named the finding and not its round, so a decline made on round 1's F1 in a tab
