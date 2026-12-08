@@ -361,6 +361,11 @@ seconds again:
   one of them at a time: the others come at the next stops, each checked again then. An idle line whose project
   cannot be shown idle now, for example while its snapshot is built again after a `control release`, waits for the
   next stop too.
+  While the belt is paused (`control pause`), nothing is on the belt, and released issues or cards wait only on the
+  pause, the idle line says "paused: <n> released card(s) wait" in place of "Conveyor is idle: nothing in flight and
+  nothing to pick". `foreman status` shows the same line. This line wakes the Foreman also after an idle wake, and
+  again when the count changes. It is checked again in the same way as the idle line: if the belt runs again, or the
+  count is not the same, the Foreman does not get the old line.
 
 On a wake for a waiting card, the Foreman does more than report it. It finds why the card waits: it reads the log of
 the card it waits on, the main-red record and the test log. Then it fixes the cause. If the belt is blocked and your

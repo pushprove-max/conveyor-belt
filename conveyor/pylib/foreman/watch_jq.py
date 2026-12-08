@@ -2,7 +2,7 @@
 """The jq programs of the Foreman's Conveyor watcher (watch_conveyor.py), as watch-conveyor.sh held them, run by jq on
 a snapshot: they make the text of each wake line and status line, which stay the same byte for byte. Each is a raw
 string, so it is the jq text itself, with no shell quoting. The idle test is not here: idle.py reads the snapshot and
-the watcher gives PROBLEMS its verdict as $idle and the line's text as $idletext."""
+the watcher gives PROBLEMS its verdict as $idle and the idle row's key and text as $idlekey and $idletext."""
 
 # A whole-suite run of the snapshot's suites (a release's or the full test's) on one line: under way, its commit, how
 # long it has run, the cases done of the cases selected (the total when its runner gives it) and failed; ended, its
@@ -41,8 +41,9 @@ ONE = r'''def one: tostring | gsub("\\s+"; " ") | .[0:240];'''
 # The command that resumes a stopped process health names ({pid, pids}): a SIGCONT to each stopped process of its
 # tree (pids), as one sent to it alone leaves those under it, the builder among them, stopped.
 # Its arguments: push, now, poll, await, hist (a slurped file, or [null]), kinds (dashboard_needs.json, slurped), idle
-# (idle.py's verdict of the snapshot), idletext (idle.py IDLETEXT), and, named, kept and owed. OWED comes between ONE
-# and this (problems()).
+# (whether the snapshot has an idle row, idle.py idlerow()), idlekey and idletext (that row's key and text: "idle"
+# and IDLETEXT, or while the belt is paused and released cards wait on it, "idle:paused:<n>" and PAUSED), and, named,
+# kept and owed. OWED comes between ONE and this (problems()).
 PROBLEMS_BODY = r'''
   def cont: ([.pids | arrays | .[] | numbers] | if . == [] then null else . end) as $p | "`kill -CONT \($p // [.pid] | map(tostring) | join(" "))`";
   # $idle: the idle test of the snapshot (idle.py), which reidle() makes again before the wake at the end of the poll.
@@ -245,7 +246,7 @@ PROBLEMS_BODY = r'''
         elif $k == "tests" then ["tests:\(.issue)", "tests failing on main", $n,
           "the whole test fails on main (\(if $n == "" then "no issue filed" else $n end)): \(.cases | if type == "array" then map(tostring) | join(", ") else "no case named" end)" | one]
         else ["\($k)\(if $id == "" then ":" + (tojson | one) else $id end)", $k, $n, "\($k): \($n) \(.title // .reason // tojson)" | one] end),
-    (select($idle) | ["idle", "idle", "", $idletext])
+    (select($idle) | [$idlekey, "idle", "", $idletext])
   | join("\t")'''
 
 

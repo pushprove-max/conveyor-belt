@@ -8,14 +8,20 @@ watcher's PROBLEMS changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone
 (.conveyor/test-file.sh, with the checkout's conveyor/ on PYTHONPATH): PYTHONPATH=conveyor python3
 conveyor/pylib/tests/foreman/test_idle.py."""
 # unit: conveyor/pylib/foreman/watch_jq.py
+# unit: conveyor/pylib/snapshot/snapbelt.py
 import calendar
+import contextlib
 import importlib
+import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 # Run alone with `python3 <file>` the file has no PYTHONPATH: put conveyor/ on the path itself.
@@ -63,6 +69,20 @@ H = {"loop": True, "gh": True, "blocked": [], "waiting": [], "stuck": [], "unpus
 CARD = {"card": "c1", "issue": 7, "since": T, "step": "build"}
 REL = {"kind": "release", "version": "1.0.0", "step": "release-prep", "state": "failed", "since": T,
        "fixes": [{"issue": 9, "state": "landed"}]}
+
+
+def watcher(tc):
+    """The watcher's globals for a status or a poll of the record acme in the test case tc, each given back at its end."""
+    # Imported here, after CODE is on the path, as the modules above.
+    from pylib.foreman import common, watch_conveyor
+
+    t = tempfile.mkdtemp()
+    tc.addCleanup(shutil.rmtree, t, True)
+    for m, k in ((common, "FD"), (watch_record, "KINDS"), (watch_record, "PROBLEMS"), (watch_record, "SEEN"), (watch_record, "RECS")):
+        tc.addCleanup(setattr, m, k, getattr(m, k))
+    common.FD, watch_record.SEEN, watch_record.RECS = t, t + "/conveyor-reported.txt", [("acme", t)]
+    watch_record.KINDS, watch_record.PROBLEMS = KINDS, watch_jq.problems()
+    return watch_conveyor
 
 
 def snap(health=None, **top):
@@ -135,7 +155,7 @@ while [ $# -gt 0 ]; do
   v=$1 s=$2; shift 2
   rows=$(jq -r --argjson push 600 --argjson now "$NOW" --argjson poll 60 --argjson await '[[7, "a"], [8, "b"]]' \
     --argjson kept '[]' --argjson owed '[[7, "OWED: check the list beside #7", "123"]]' --slurpfile hist <(echo null) \
-    --argjson idle "$v" --arg idletext "$idletext" \
+    --argjson idle "$v" --arg idlekey idle --arg idletext "$idletext" \
     --slurpfile kinds "$kinds" "$PROBLEMS" <<<"$s" 2>&1 | cut -f1,2 | tr '\t\n' '\036\037')
   printf '%s\n' "$rows"
 done
@@ -265,6 +285,133 @@ class Idle(unittest.TestCase):
                     self.assertTrue(all("c20261208T1-belt-1" in r[3] for r in rows), f"fixes {fixes}: a row names not the card: {rows}")
         finally:
             watch_record.PROBLEMS = old
+
+    def test_status_names_the_pause_and_its_released_cards(self):
+        # Issue 3131. Bug it catches: with mode pause and a released card or GitHub issue queued, `foreman status` (and
+        # the idle wake, the same row) said "nothing to pick", or for an issue (in queue.next) no line at all, while a
+        # card was there to pick once the belt resumed. The held card, the card that waits on another and the card the
+        # release limit keeps off the belt are not counted. Also: the count was cut at queue.next's 10 issues (eleven
+        # released issues read as 10), counted cards of a kind no lane takes (queue.unserved: still no start after the
+        # resume), named the pause while a red release lifts it and the pick takes its fix card now, and named no pause
+        # after a release failed with no fix card filed (the release limit off: nothing starts until the resume).
+        watch_conveyor = watcher(self)
+        card = {"held": False, "rule": None, "waitsFor": []}
+        cards = [dict(card, card="r1"), dict(card, card="h1", held=True), dict(card, card="w1", waitsFor=["r1"]),
+                 dict(card, card="v1", release="1.0.0")]
+        eleven = [{"issue": n, "title": "t"} for n in range(1, 12)]
+        red = [{"kind": "release", "version": "1.0.0", "state": "failed", "ended": T}]
+        unserved = [{"kind": "test", "count": 2, "cards": [12, "r1"]}]
+        # (name, mode, queue, the release run's suites, the line foreman status must print or None for no paused line)
+        for name, mode, queue, suites, want in [
+                ("a released card", "pause", {"next": [], "order": [], "cards": cards}, [], "paused: 1 released card(s) wait"),
+                ("eleven released issues", "pause", {"next": eleven[:10], "order": eleven, "cards": []}, [],
+                 "paused: 11 released card(s) wait"),
+                ("no lane takes them", "pause", {"next": [{"issue": 12}], "order": [{"issue": 12}], "cards": cards,
+                                                 "unserved": unserved}, [], None),
+                ("a red release lifts the pause", "pause", {"next": [{"issue": 12}], "order": [{"issue": 12}], "cards": [],
+                                                            "releaseLimit": {"issues": [12], "cards": [], "version": "1.0.0"}},
+                 red, None),
+                # A red release with no fix card filed: the limit is off, so the pick takes nothing until the resume.
+                ("a red release with no fix card", "pause", {"next": [{"issue": 12}], "order": [{"issue": 12}], "cards": [],
+                                                             "releaseLimit": None}, red, "paused: 1 released card(s) wait"),
+                ("not paused", "run", {"next": [], "order": [], "cards": cards}, [], idle.IDLETEXT)]:
+            with contextlib.redirect_stdout(io.StringIO()) as o:
+                watch_conveyor.status_needs("acme", snap(control={"mode": mode}, queue=queue, suites=suites), NOW)
+            lines = o.getvalue().splitlines()
+            with self.subTest(queue=name):
+                if want is None:
+                    self.assertFalse([x for x in lines if "paused:" in x], f"{name}: foreman status printed {lines!r}")
+                else:
+                    self.assertIn(f"needs you: {want}", lines, f"{name}, mode {mode}: foreman status printed {lines!r}")
+
+    def test_reidle_wakes_a_pause_after_idle_and_drops_a_line_no_longer_true(self):
+        # Issue 3131. Bugs it catches: the paused line had the idle line's key, so with acme/idle reported (an empty
+        # belt woke as idle) a pause with a released card that waits never woke; and reidle() sent the paused line
+        # when the snapshot read again had a second released card, or the belt resumed with the card on it.
+        watch_conveyor = watcher(self)
+        with open(watch_record.SEEN, "w", encoding="utf-8") as fh:
+            fh.write("acme/idle\n")
+        card = {"held": False, "rule": None, "waitsFor": []}
+        paused = snap(control={"mode": "pause"}, queue={"next": [], "order": [], "cards": [dict(card, card="r1")]})
+        rc, rows = watch_record.problems(paused, *ARGS)
+        self.assertEqual(rc, 0, f"watch_record.problems() of the paused snapshot: {rows}")
+        row = [f"acme\t{x}" for x in rows if x.startswith("idle")]
+        self.assertEqual([x.split("\t")[1] for x in row], ["idle:paused:1"], f"rows of the paused snapshot: {rows}")
+        for name, now, put in [("the same pause", paused, [row]),
+                               ("a second card released since", snap(control={"mode": "pause"}, queue={
+                                   "next": [], "order": [], "cards": [dict(card, card="r1"), dict(card, card="r2")]}), []),
+                               ("resumed, the card on the belt", snap(belt=[{"card": "r1"}], control={"mode": "run"}), [])]:
+            p, got = watch_conveyor.Poll(NOW), []
+            p.cur = list(row)
+            with mock.patch.object(watch_record, "ask", lambda *a, now=now, **k: (0, now)), \
+                    mock.patch.object(p, "putnow", lambda rows, got=got: got.append(rows) or 0):
+                r = p.reidle()
+            with self.subTest(snapshot=name):
+                self.assertEqual(r, 0, f"{name}: reidle() exit")
+                self.assertEqual(got, put, f"{name}: rows woken by reidle()")
+                self.assertEqual(p.cur, row if put else [], f"{name}: rows left in cur")
+
+
+# The pack of the fixture main of RedRelease.
+PACK = {"owner": {"name": "ex-owner"}, "remote": "origin", "defaultBranch": "main", "productPaths": ["src/"], "linkFromMain": [],
+        "labels": {"built": "built", "followup": "follow-up", "type": "bug", "priorities": ["P0", "P1", "P2"], "areaPrefix": "area:",
+                   "nonProductAreas": []},
+        "test": {"command": "true"}, "push": {"env": {}}, "models": {}}
+# stub: gh as GitHub would answer a repository with no open issue: no network in a test, and this machine's gh never asked.
+GH = """#!/bin/sh
+[ "$1 $2" = "issue list" ] && { echo '[]'; exit 0; }
+[ "$1 $2" = "api graphql" ] && { echo '{"data": {"repository": {"nameWithOwner": "ex/ex", "issues": {"nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": null}}}}}'; exit 0; }
+exit 1
+"""
+
+
+class RedRelease(unittest.TestCase):
+    """`foreman status` of a real snapshot (assemble.run()) of a paused belt after release 1.0.0 failed, with a plain
+    released card queued. A real snapshot, as no direct check shows that the snapshot's queue.releaseLimit is the
+    release limit the pick reads and that pausewaits() reads it."""
+
+    def status(self, fix):
+        """The paused lines `foreman status` prints, a fix card of 1.0.0 queued too when fix."""
+        from pylib.snapshot import assemble
+        from pylib.tests import snapfix
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        main, st = f"{d}/main", f"{d}/main/conveyor/state"
+        snapfix.write(f"{main}/.conveyor/project.json", json.dumps(PACK))
+        snapfix.write(f"{main}/.gitignore", "conveyor/\n")
+        snapfix.write(f"{main}/a.sh", "a\n")
+        env = {"PATH": f"{d}/bin:{os.environ.get('PATH', '')}", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        cs = [{"id": "c20261109T120000-ex-0", "time": "2026-11-09T12:00:00Z", "title": "plain", "body": "x\n"}]
+        if fix:
+            cs.append({"id": "c20261109T130000-ex-0", "time": "2026-11-09T13:00:00Z", "title": "fix", "body": "Release fix: 1.0.0\n",
+                       "release": "1.0.0"})
+        snapfix.write(f"{st}/testactions/cards.json", json.dumps({"cards": cs}))
+        snapfix.write(f"{st}/control.json", json.dumps({"mode": "pause"}))
+        snapfix.write(f"{d}/cards/release/run.json", json.dumps({"kind": "release", "version": "1.0.0", "state": "failed",
+                                                                  "started": "2026-11-09T10:00:00Z", "ended": "2026-11-09T11:00:00Z"}))
+        snapfix.write(f"{d}/bin/gh", GH)
+        os.chmod(f"{d}/bin/gh", 0o755)
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, env):
+            snapfix.gitdo(d, "init", "-q", "-b", "main", main)
+            snapfix.gitdo(main, "add", "-A")
+            snapfix.gitdo(main, "commit", "-qm", "c")
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = assemble.run(st, snapfix.snapargs(main, d, {"fd": 7, "tam": 3, "tdx": 3, "tdl": 2700}))
+        self.assertEqual(rc, 0, err.getvalue()[-2000:])
+        with contextlib.redirect_stdout(io.StringIO()) as o:
+            watcher(self).status_needs("acme", out.getvalue(), snapfix.NOW)
+        return [x for x in o.getvalue().splitlines() if "paused:" in x]
+
+    def test_no_fix_card_names_the_pause(self):
+        # Issue 3131. Bug it catches: after a failed release with no fix card filed, the pause read as lifted and the
+        # plain released card (which the pick starts only after `control resume`) was not named.
+        self.assertEqual(self.status(False), ["needs you: paused: 1 released card(s) wait"])
+
+    def test_fix_card_lifts_the_pause(self):
+        # Issue 3131. Bug it catches: with a fix card of the failed release queued, the pick takes it now and the
+        # release limit holds the plain card, yet the pause was named; or queue.releaseLimit was not the pick's limit.
+        self.assertEqual(self.status(True), [])
 
 
 if __name__ == "__main__":

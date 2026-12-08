@@ -144,8 +144,9 @@ def room(s, e):
 
 def queue(s):
     """queue: next, order, holding, skipped and waiting (cards.queue(), cards.waitson()) with each issue's umbrella and
-    who opened it, the cards with no GitHub issue (cards.queuecards()), the main-red fixes, the kinds no lane takes and
-    the kinds whose lanes are all busy."""
+    who opened it, the cards with no GitHub issue (cards.queuecards()), the main-red fixes, the kinds no lane takes,
+    the kinds whose lanes are all busy, and the release limit ({issues, cards, version} while it is on, as the pick
+    reads it, not held by the pause; null while it is off), which idle.pausewaits() (foreman) reads."""
     i = s.i
     q = alt(cards.waitson(i["q"], s.c, i["ua"], s.ctl, i["iss"], i["builtl"], i["shuts"], i["yes"], i["lintyes"]), {})
     nx, ordr = i["next"], q.get("order")
@@ -168,4 +169,5 @@ def queue(s):
     # A card that waits for an issue or a card (waitsFor) does not start when a lane is free, so laneBusy leaves it out.
     ready = od + [{"id": e.get("card"), "kind": e.get("cardKind")} for e in qc if alt(e.get("waitsFor"), []) == []] + rd
     out["laneBusy"] = lanebusy(i["control"], i["cap0"], i["lmax"], ready, s.c, out["unserved"])
+    out["releaseLimit"] = i["rw"]
     return out

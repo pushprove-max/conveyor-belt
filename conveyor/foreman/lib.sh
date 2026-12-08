@@ -342,16 +342,17 @@ pending_put() { # stdin becomes one pending wake; nonzero when not written
     && mv "$f" "$PENDING/$(date -u +%Y%m%dT%H%M%SZ)-$$-${f##*.put.}.wake"
 }
 # pending_run <ack file> [<checked>]: prints each pending wake whole, oldest first, lists each in <ack file>; 0 when any.
-# With <checked> (idle-fresh.sh's list, a wake a line), a wake with an idle line it does not name waits. The idle line's
-# text is $IDLETEXT, idle.py's (`idle-fresh.sh --text`), which the caller reads at its start (waiter.sh); when it is
-# empty, every wake waits (nonzero, nothing printed): no wake can be told from an idle one.
+# With <checked> (idle-fresh.sh's list, a wake a line), a wake with an idle line it does not name waits. An idle line
+# (either form: idle, or paused with released cards that wait) ends as $IDLERE, idle.py's ERE (`idle-fresh.sh --text`),
+# which the caller reads at its start (waiter.sh); when it is empty, every wake waits (nonzero, nothing printed): no
+# wake can be told from an idle one.
 pending_run() {
   local f n=0
   for f in "$PENDING"/*.wake; do
     [ -f "$f" ] || continue
     if [ $# -ge 2 ]; then
-      [ -n "${IDLETEXT-}" ] || return 1
-      ! grep -qF -- ": $IDLETEXT" "$f" || grep -qxF -- "$f" <<<"$2" || continue
+      [ -n "${IDLERE-}" ] || return 1
+      ! grep -qE -- "$IDLERE" "$f" || grep -qxF -- "$f" <<<"$2" || continue
     fi
     cat "$f" && printf '%s\n' "$f" >> "$1" && n=$((n + 1))
   done

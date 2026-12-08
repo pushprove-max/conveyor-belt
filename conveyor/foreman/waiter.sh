@@ -85,11 +85,11 @@ AFTER=''
 [ -n "$MODE" ] || AFTER=$(jq -r '.stop_hook_active | booleans' <<<"$IN" 2>/dev/null)
 SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/waiter.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 0
-# IDLETEXT: idle.py's idle line text (idle-fresh.sh --text), for pending_run, which --check never runs. Read here at the
+# IDLERE: idle.py's pattern of the end of an idle line, either form (idle-fresh.sh --text), for pending_run, which --check never runs. Read here at the
 # start, not at a relay: the install can be removed while the waiter runs, and its WATCHER DOWN wake must still go.
 # exec 7>&- first in the $(...) subshell: a --held waiter holds waiter.lock on fd 7, and neither the subshell nor the
 # read may hold it on past a TERM to the waiter (the next hook would find the lock held and start no waiter).
-[ "$MODE" = --check ] || [ "$MODE" = --revive ] || { IDLETEXT=$(exec 7>&- 2>/dev/null; exec bash "$FHERE/idle-fresh.sh" --text) && [ -n "$IDLETEXT" ]; } || exit 0
+[ "$MODE" = --check ] || [ "$MODE" = --revive ] || { IDLERE=$(exec 7>&- 2>/dev/null; exec bash "$FHERE/idle-fresh.sh" --text) && [ -n "$IDLERE" ]; } || exit 0
 # The session's own SessionStart hook (foreman.sh start), which runs beside this one, may mark it the Foreman or claim
 # it again (the launcher's session, a resume or fork that adopts the mark, a /clear in the Foreman's process, a new
 # session in the main checkout), and a claim by the session replaces its waiter with one that cannot wake it
