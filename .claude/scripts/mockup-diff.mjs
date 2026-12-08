@@ -12,6 +12,9 @@
 // loads app.js, boardPage()) is then refused with exit 2, as it would show only its loading view.
 // Text in <script>, <style>, <template> and in an element with `hidden` or aria-hidden="true" is left out. jsdom has no
 // layout: spacing, colours and wrapping are not compared.
+// mockup-diff.mjs --inert <mockup.html> <page.html>: the same report of two pages read inert (inert()): no script of
+// either page runs and no file or address is loaded, local files included. Use it for a generated plan mockup, whose
+// HTML is not trusted. It takes no --data, as a page reads its data only through its scripts.
 // mockup-diff.mjs --frames <mockup.html>: the mockup's <pre> frames (a terminal view drawn as fixed-width text) as
 // text, each under its heading and width line, each styled run kept as a mark `{<class>}...{/}` and what each class
 // means listed first under `## Styles` (frames()); nothing, and exit 0, for a mockup with no <pre>.
@@ -291,9 +294,23 @@ export async function load(arg, data = null, wait = DATA_WAIT_MS) {
   return dom;
 }
 
+// inert(arg): the document of page argument arg (address(): the address part is left out, as no script reads it) as
+// its HTML is, parsed with no script run (no runScripts, so no <script> and no on* attribute runs) and no resource
+// loaded (no resources option: no script, style, frame or image is asked of disk or network). The page has no file:
+// address, so nothing it names resolves to the host's files. Throws as readCapped() does.
+export function inert(arg) {
+  return new JSDOM(readCapped(address(arg).file), { virtualConsole: new VirtualConsole() });
+}
+
 // main(args): {code, out}; the command prints out and ends with code.
 export async function main(args) {
-  const usage = { code: 2, out: 'usage: mockup-diff.mjs <mockup.html> <page.html>[?<address>] [--data <snapshot.json>] | --frames [--plain] <mockup.html>' };
+  const usage = { code: 2, out: 'usage: mockup-diff.mjs <mockup.html> <page.html>[?<address>] [--data <snapshot.json>] | --inert <mockup.html> <page.html> | --frames [--plain] <mockup.html>' };
+  // --inert comes first and takes the two pages alone: no --data, --frames or --plain with it.
+  const isInert = args[0] === '--inert';
+  if (isInert) {
+    if (args.length !== 3 || args.slice(1).some((a) => a.startsWith('--'))) return usage;
+    args = args.slice(1);
+  } else if (args.includes('--inert')) return usage;
   if (args.includes('--frames')) {
     const plain = args[1] === '--plain';
     if (args.length !== (plain ? 3 : 2) || args[0] !== '--frames') return usage;
@@ -318,7 +335,7 @@ export async function main(args) {
   const lists = [];
   for (const [n, file] of args.entries()) {
     let dom;
-    try { dom = await load(file, n === 1 ? data : null); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${file}: ${e.message}` }; }
+    try { dom = isInert ? inert(file) : await load(file, n === 1 ? data : null); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${file}: ${e.message}` }; }
     try { lists.push(items(dom.window.document)); } finally { dom.window.close(); }
   }
   const [mock, page] = lists;
