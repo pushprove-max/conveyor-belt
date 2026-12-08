@@ -24,7 +24,7 @@ PLAN_STUB = r'''#!/usr/bin/env bash
 printf '%s %s\n' "CONVEYOR_MAIN=$CONVEYOR_MAIN" "$*" >> "F/conveyor-calls"
 [ "$1" != state-dir ] || { echo "F/state"; exit 0; }
 case $2 in
-  start|step|resume)
+  start|step|mockup|resume)
     [ "$2" = resume ] || cat > "F/plan-stdin"
     [ ! -e "F/plan-hang" ] || exec sleep 30
     if [ "$2" = start ]; then id=0123456789ab; rm -f "F/state/plans/$id/plan.json"; else id=$3; fi
@@ -45,8 +45,8 @@ esac
 '''
 START = {'repo': 'sample', 'cli': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high', 'usd': 2.5, 'message': 'Plan the login page.'}
 POSTS = (('/api/plans', START), (f'/api/plans/{ID}/step', {'repo': 'sample', 'message': 'And the logout.'}),
-         (f'/api/plans/{ID}/resume', {'repo': 'sample'}), (f'/api/plans/{ID}/stop', {'repo': 'sample'}),
-         (f'/api/plans/{ID}/file', {'repo': 'sample'}))
+         (f'/api/plans/{ID}/mockup', {'repo': 'sample', 'message': 'Draw it.'}), (f'/api/plans/{ID}/resume', {'repo': 'sample'}),
+         (f'/api/plans/{ID}/stop', {'repo': 'sample', 'run': 2}), (f'/api/plans/{ID}/file', {'repo': 'sample'}))
 SEAT = {'cli': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high'}
 REVIEW = {'repo': 'sample', 'seats': [dict(SEAT, lens='security'), dict(SEAT, model='claude-sonnet-5-5', lens='ux')], 'judge': dict(SEAT, effort='max')}
 DECLINE = {'repo': 'sample', 'finding': 'F2', 'how': 'decline', 'reason': 'Out of scope: the logout is its own issue.'}
@@ -182,6 +182,34 @@ class PlanRoutes(unittest.TestCase):
         r = dh.post(f'/api/plans/{ID}/step', {'repo': 'sample', 'message': 'And the logout.'}, self.adm)
         self.assertEqual((r.status, r.json()['runId']), (202, f'{ID}.2'), f'step_202: POST step answered {r!r}')
         self.assert_under_handler_timeout(asked, 'launch_limit')
+
+    def test_the_chats_review_runs_plan_review_on_start_plans_seats(self):
+        # Bug it catches: the chat's /review ({repo, reviewer, judge}, CT_SHELL.planReviewBody) refused, or run as a
+        # command of its own apart from Review plan's; or a reviewer with a lens or a bad model put into the command.
+        rv = {'repo': 'sample', 'reviewer': dict(SEAT, cli='codex', model='gpt-6.2-sol', effort='low'), 'judge': SEAT}
+        for body in (dict(rv, reviewer=dict(rv['reviewer'], lens='ux')), dict(rv, reviewer=dict(rv['reviewer'], model='a,b')),
+                     {k: v for k, v in rv.items() if k != 'judge'}, dict(rv, seats=[dict(SEAT, lens='ux')])):
+            r = dh.post(f'/api/plans/{ID}/review', body, self.adm)
+            self.assertEqual(r.status, 400, f'bad_review_refused: POST review {body} answered {r!r}')
+        self.assert_nothing_ran('bad_reviews_run_nothing')
+        r = dh.post(f'/api/plans/{ID}/review', rv, self.adm)
+        self.assertEqual((r.status, r.text), (202, f'conveyor: plan {ID}: review round 1 started'), f'review_202: POST review {rv} answered {r!r}')
+        self.assertIn(f'plan review {ID} --seat codex,gpt-6.2-sol,low,general --judge claude,claude-opus-5-5,high', calls(), 'review_command')
+
+    def test_a_mockup_and_a_stop_of_one_run_reach_their_commands(self):
+        # Bug it catches: the mockup sent as a plain planner turn, which saves no mockup; a Stop that names no run, so
+        # it stops a run started since; or a run of another shape put into the host's command.
+        for run in ('2', True, 0, 2.0):
+            r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'run': run}, self.adm)
+            self.assertEqual(r.status, 400, f'bad_run_refused: POST stop with run {run!r} answered {r!r}')
+        self.assert_nothing_ran('bad_bodies_run_nothing')
+        r = dh.post(f'/api/plans/{ID}/mockup', {'repo': 'sample', 'message': 'Draw it.'}, self.adm)
+        self.assertEqual((r.status, r.json()['runId']), (202, f'{ID}.2'), f'mockup_202: POST mockup answered {r!r}')
+        self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), 'Draw it.', 'mockup_message_on_stdin')
+        self.assertIn(f'plan mockup {ID} -', calls(), 'mockup_command')
+        r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'run': 2}, self.adm)
+        self.assertEqual(r.status, 200, f'stop_run_200: POST stop with run 2 answered {r!r}')
+        self.assertTrue(calls().endswith(f'plan stop {ID} 2'), f'stop_names_its_run: the host was asked {calls()!r}')
 
     def test_a_launch_that_hangs_is_cut_at_its_limit(self):
         # Bug it catches: a launch with no bound, or with one of the handler's timeout or more, which holds the request

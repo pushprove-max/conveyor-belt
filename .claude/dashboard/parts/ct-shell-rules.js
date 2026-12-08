@@ -373,13 +373,28 @@
     const brief = typeof d.brief === 'string' ? d.brief.trim() : '', rec = typeof d.record === 'string' ? d.record.trim() : '';
     if (!brief) return { error: 'Write a brief before you start a plan.' };
     if (src[2] && !rec) return { error: `Name the ${src[1]} before you start a plan.` };
-    const seat = obj(d.planner) || {}, ro = planRoster(role, seat, planModels), model = typeof seat.model === 'string' ? seat.model.trim() : '';
-    if (!seat.cli || !model) return { error: 'Pick the Planner\'s CLI and model before you start a plan.' };
-    if (ro.cannot) return { error: `The Planner cannot start: ${ro.cannot}.` };
+    const got = planSeatSent(d.planner, role, planModels, 'Planner', 'start a plan');
+    return got.error ? got : { body: Object.assign(got.seat, { message: src[2] ? `From ${src[1]} ${rec}:\n\n${brief}` : brief }) };
+  }
+  // Seat (of the draft) as a request sends it, {seat: {cli, model, effort}}, or {error} naming the seat (name) and what
+  // it is for (doing) when it is not whole or cannot start. An OpenCode model is sent as opencode:<provider>/<model>.
+  function planSeatSent(seat0, role, planModels, name, doing) {
+    const seat = obj(seat0) || {}, ro = planRoster(role, seat, planModels), model = typeof seat.model === 'string' ? seat.model.trim() : '';
+    if (!seat.cli || !model) return { error: `Pick the ${name}'s CLI and model before you ${doing}.` };
+    if (ro.cannot) return { error: `The ${name} cannot start: ${ro.cannot}.` };
     if (!PLAN_MODEL.test(model)) return { error: 'A model is one word of letters, digits and . _ : / @ [ ] -, starting with a letter or a digit.' };
-    if (!ro.efforts.includes(seat.effort)) return { error: 'Pick the Planner\'s effort before you start a plan.' };
-    const sent = seat.cli === 'opencode' && !model.startsWith('opencode:') ? `opencode:${model}` : model;
-    return { body: { cli: seat.cli, model: sent, effort: seat.effort, message: src[2] ? `From ${src[1]} ${rec}:\n\n${brief}` : brief } };
+    if (!ro.efforts.includes(seat.effort)) return { error: `Pick the ${name}'s effort before you ${doing}.` };
+    return { seat: { cli: seat.cli, model: seat.cli === 'opencode' && !model.startsWith('opencode:') ? `opencode:${model}` : model, effort: seat.effort } };
+  }
+  // The body of POST api/plans/<id>/review (with no repo) from the Reviewer and Judge seats of Start plan (seats:
+  // {reviewer, judge}), their roles (roles: {reviewer, judge}) and planModels: {body: {reviewer, judge}}, or {error}
+  // when a seat is not whole or cannot start.
+  function planReviewBody(seats, roles, planModels) {
+    const s = obj(seats) || {}, r = obj(roles) || {};
+    const rv = planSeatSent(s.reviewer, r.reviewer, planModels, 'Reviewer', 'review the plan');
+    if (rv.error) return rv;
+    const j = planSeatSent(s.judge, r.judge, planModels, 'Judge', 'review the plan');
+    return j.error ? j : { body: { reviewer: rv.seat, judge: j.seat } };
   }
   // The revision an action is armed on, from the plan list (GET api/plans, newest first): the plan id's (a resume), or
   // the newest plan's (a start, id null), as "<id>@<planRev>"; '' when there is no such plan.
@@ -402,6 +417,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, planRevOf, planArmedLive, planResumable,
+    destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, planReviewBody, planRevOf, planArmedLive, planResumable,
     bareModel, roleModels, ownEfforts };
 })();

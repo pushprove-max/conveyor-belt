@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# The planner: `conveyor.sh plan start | step | resume | stop | list` (commands/plan.sh). A plan is a talk between the
+# The planner: `conveyor.sh plan start | step | mockup | resume | stop | list` (commands/plan.sh). A plan is a talk between the
 # owner and one model, on the CLI, model and effort the owner names at its start (planseat()): no belt seat, no
 # askmodel() (lib/pick.sh), no builder model in its place. The plan's state is this host's, in PLANS:
 #   index.lock          the lock of the plans folder, taken first (planlocked()).
@@ -11,7 +11,8 @@
 #   <id>/plan.json      its record, each write to a new file then moved over it (plansave()): {id, planRev (1 at the
 #                       start, one more at each write), cli, model, effort, planusd (its cap in dollars), state (running,
 #                       done, stopped, failed or timed out), run (the number of its last run), pid and pstart (its live
-#                       runner), created, updated, reason}.
+#                       runner), created, updated, reason, and mockupRun (the last mockup turn's run, plango()) once
+#                       there is one}.
 #   <id>/messages.jsonl the talk, one message a line: {run, role (user or assistant), text, time}.
 #   <id>/events.jsonl   the runs' events, one a line, only ever added to: {run, kind: start, time, cli, model, effort},
 #                       {run, kind: text, time, text} as the model writes, {run, kind: end, time, state, reason}. A
@@ -87,9 +88,12 @@ planmsg() {
 # holds the plan's lock. Refused (exit 2) while a run lives, when the plan has spent its cap or a run's spend has no
 # price, when a Claude plan has no account free of the cards' guard (planacct()), when a new message follows a turn
 # with no answer, or when there is no such turn to run again. The run is given what is left of the cap (planwatch()).
+# [mockup]: the run is a mockup turn (`plan mockup`): the record's mockupRun names it, and its answer is saved as the
+# plan's mockup (planfinish()). A resume of a mockup turn that has no answer is a mockup turn too.
 plango() {
-  local id=$1 d=$PLANS/$1 r state pid ps n cap s last p cli left x
+  local id=$1 d=$PLANS/$1 r state pid ps n cap s last p cli left x mk=${3:-}
   r=$(<"$d/plan.json") && jqget "$r" state state pid pid pstart ps run n planusd cap cli cli || return 1
+  [ -n "$2" ] || ! jq -e --argjson n "$n" '.mockupRun == $n' <<<"$r" > /dev/null || mk=mockup
   [ "$state" != running ] || ! p_alive "$pid" "$ps" || { plandie "plan $id has a live run, $n; nothing started"; return; }
   s=$(planspent "$id") || return 1
   [ "$s" != null ] || { plandie "the spend of a run of plan $id has no price, so its cap of \$$cap cannot be held; nothing started"; return; }
@@ -107,7 +111,8 @@ plango() {
   # The runner holds no lock of this process's, and no descriptor of the caller's: it lives on after the command ends.
   ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; planrun "$id" "$n" "$left" ) >> "$d/runs/$n.err" 2>&1 < /dev/null 8>&- {PIX}>&- {PLK}>&- &
   p=$!; ps=$(p_started "$p")
-  plansave "$id" '. + {state: "running", run: $n, pid: $p, pstart: $ps, reason: null}' --argjson n "$n" --argjson p "$p" --arg ps "$ps" || return 1
+  plansave "$id" '. + {state: "running", run: $n, pid: $p, pstart: $ps, reason: null} + (if $k == "mockup" then {mockupRun: $n} else {} end)' \
+    --argjson n "$n" --argjson p "$p" --arg ps "$ps" --arg k "$mk" || return 1
   planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg c "$(jq -r .cli "$d/plan.json")" --arg m "$(jq -r .model "$d/plan.json")" --arg e "$(jq -r .effort "$d/plan.json")" \
     '{run: $n, kind: "start", time: $now, cli: $c, model: $m, effort: $e}')"
 }
@@ -175,8 +180,8 @@ planspend() {
   jq -c --argjson usd "$usd" --argjson u "$u" '. + {usd: $usd, step: $u}' <<<"$1" >> "$PLANS/spend.jsonl"
 }
 # <id> <run> <state> <reason, or "">: run n ended, once: its spend added to the ledger (planspend()), the answer of one that is done
-# added to the talk, the end event added and then the record's state set, so a reader that sees the state sees the
-# end event too. Nothing when the plan's run is no longer n or
+# added to the talk (and, for the run mockupRun names, saved as the plan's mockup `mockup`: prvput(), lib/planreview.sh),
+# the end event added and then the record's state set, so a reader that sees the state sees the end event too. Nothing when the plan's run is no longer n or
 # no longer running (its runner or `plan stop` ended it already). The caller holds the plan's lock.
 planfinish() {
   local id=$1 n=$2 st=$3 why=$4 d=$PLANS/$1 r cli model effort o=$PLANS/$1/runs/$2.out a
@@ -188,6 +193,7 @@ planfinish() {
     a=$(jq -Rrj "$TATEXT" "$o" 2>/dev/null)
     if [[ $a == *[![:space:]]* ]]; then
       jq -cn --argjson n "$n" --arg t "$a" --arg now "$(clock)" '{run: $n, role: "assistant", text: $t, time: $now}' >> "$d/messages.jsonl" || return 1
+      if jq -e --argjson n "$n" '.mockupRun == $n' <<<"$r" > /dev/null; then prvput "$id" mockup mockup "$a" > /dev/null || return 1; fi
     else st=failed why="the model gave no answer"; fi
   fi
   planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg s "$st" --arg w "$why" '{run: $n, kind: "end", time: $now, state: $s, reason: (if $w == "" then null else $w end)}')" || return 1
@@ -242,11 +248,13 @@ planrun() {
 # (planfinish()); its talk, events and earlier runs' files are kept. No lock is held while the tree ends, as the
 # runner takes the plan's lock to write its own end. A plan with no live run is left as it is. What it prints is the
 # state the record holds at its end: a run whose CLI had ended before the stop reached it is recorded by its runner as
-# it ended (done, say), and the stop then says so.
+# it ended (done, say), and the stop then says so. <run>, when given, is the run the caller means to stop: while
+# another run lives (one started since), the stop is refused (exit 2) and nothing is stopped.
 planstop() {
   local id=$1 r state pid ps n
   r=$(<"$PLANS/$id/plan.json") && jqget "$r" state state pid pid pstart ps run n || return 1
   [ "$state" = running ] || { echo "conveyor: plan $id has no live run (its last ended $state); nothing changed"; return 0; }
+  [ -z "${2:-}" ] || [ "$2" = "$n" ] || { plandie "run $2 is not the live run of plan $id (run $n is); nothing stopped"; return; }
   ! p_alive "$pid" "$ps" || taend "$pid"
   [ ! -e "$CARDS/plans/$id.$n" ] || tadrop "$CARDS/plans/$id.$n"
   planlocked "$id" planfinish "$id" "$n" stopped "stopped by plan stop" || return 1
@@ -302,6 +310,18 @@ planmockups() {
   done) || return 1
   jq -cs 'sort_by(.t, .name) | map(del(.t))' <<<"$m"
 }
+# <id>: its decisions as the Board's Decisions stage reads them (parts/plan-decisions.js decisionsOf), a JSON array:
+# the text of each artifacts/decision/<name> by name, read as JSON, or null when it is not JSON. The decision batch is
+# the filing's (commands/plan-file.sh), not one to pick an option of: it is left out.
+plandecisions() {
+  local f out=()
+  for f in "$PLANS/$1"/artifacts/decision/*; do
+    [ -f "$f" ] && [ "${f##*/}" != batch ] || continue
+    out+=("$(jq -Rsc 'try fromjson catch null' "$f")") || return 1
+  done
+  [ ${#out[@]} -gt 0 ] || { echo '[]'; return 0; }
+  printf '%s\n' "${out[@]}" | jq -cs .
+}
 # <id>: the plan's latest review round as the Board's Review plan reads it (parts/plan-review.js roundOf), its
 # round.json whole (lib/planreview.sh); null with no round, or one that is no JSON object.
 planround() {
@@ -318,9 +338,9 @@ planseatusd() {
     | group_by([.cli, .model, .effort]) | map(.[0] + {usd: (map(.usd) | add / length), n: length})' "$PLANS/spend.jsonl"
 }
 # The plans, newest first, as one JSON array of their records, each with spent (planspent()), saved (plansaved()),
-# mockups (planmockups()), round (planround()), seatsMax (PRVSEATS, the most reviewers a review takes) and seatUsd
-# (planseatusd()), the last three for the Board's Review plan; [] with none. The round goes to jq as a file, not an
-# argument: its findings and reasons have no bound, and an argument does.
+# mockups (planmockups()), decisions (plandecisions()), round (planround()), seatsMax (PRVSEATS, the most reviewers a
+# review takes) and seatUsd (planseatusd()), the last three for the Board's Review plan; [] with none. The round goes
+# to jq as a file, not an argument: its findings and reasons have no bound, and an argument does.
 planlist() {
   local f id u out=()
   [ -d "$PLANS" ] || { echo '[]'; return 0; }
@@ -329,7 +349,8 @@ planlist() {
     [ -f "$f" ] || continue
     id=${f%/plan.json}; id=${id##*/}
     out+=("$(jq -c --argjson s "$(planspent "$id")" --argjson v "$(plansaved "$id")" --argjson k "$(planmockups "$id")" --slurpfile r <(planround "$id") \
-      --argjson x "$PRVSEATS" --argjson u "$u" '. + {spent: $s, saved: $v, mockups: $k, round: $r[0], seatsMax: $x, seatUsd: $u}' "$f")") || return 1
+      --argjson d "$(plandecisions "$id")" --argjson x "$PRVSEATS" --argjson u "$u" \
+      '. + {spent: $s, saved: $v, mockups: $k, decisions: $d, round: $r[0], seatsMax: $x, seatUsd: $u}' "$f")") || return 1
   done
   [ ${#out[@]} -gt 0 ] || { echo '[]'; return 0; }
   printf '%s\n' "${out[@]}" | jq -cs 'sort_by(.created) | reverse'
@@ -342,12 +363,14 @@ plancmd() {
   case $c:$# in
     start:*) planstart "$@" ;;
     list:0) planlist ;;
-    step:2 | resume:1 | stop:1 | review:[1-9]* | artifact:4 | decide:3 | decide:4 | gate:1 | preflight:1 | file:[1-3])
+    step:2 | mockup:2 | resume:1 | stop:1 | stop:2 | review:[1-9]* | artifact:4 | decide:3 | decide:4 | gate:1 | preflight:1 | file:[1-3])
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
       case $c in
         step) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" ;;
+        mockup) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" mockup ;;
         resume) planlocked "$1" plango "$1" "" ;;
-        stop) planstop "$1" ;;
+        stop) [[ ${2:-1} =~ ^[1-9][0-9]{0,8}$ ]] || { plandie "a run is a number from 1, not $2; nothing stopped"; return; }
+          planstop "$1" "${2:-}" ;;
         review) prvreview "$@" ;;
         artifact) prvartifact "$@" ;;
         decide) prvdecide "$@" ;;
@@ -355,6 +378,6 @@ plancmd() {
         preflight) pfpreflight "$1" ;;
         file) pffile "$@" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> <message file>, resume <id>, stop <id>, list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <finding> accept|defer|decline [<reason file>], gate <id>, preflight <id> or file <id> [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, step <id> <message file>, mockup <id> <message file>, resume <id>, stop <id> [<run>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <finding> accept|defer|decline [<reason file>], gate <id>, preflight <id> or file <id> [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }

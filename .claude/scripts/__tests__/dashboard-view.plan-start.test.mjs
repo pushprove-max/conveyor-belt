@@ -246,7 +246,7 @@ test('each running plan has its own Stop run, armed on its rev, and a run starte
   assert.match(barText(w), /Confirm \(plan 0123456789ab at rev 2\):Stop plan 0123456789ab, run 1/);
   $(w, '#plan-confirm').click();
   await settle(); await settle();
-  assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts)), [{ url: `api/plans/${PLAN.id}/stop`, body: { repo: 'sample' } }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts)), [{ url: `api/plans/${PLAN.id}/stop`, body: { repo: 'sample', run: 1 } }]);
   $(w, `#plan-stop-${other.id}`).click();
   w.plansReply = () => reply([{ ...other, planRev: 6, run: 3 }])();  // stopped and resumed from the CLI since
   $(w, '#plan-confirm').click();

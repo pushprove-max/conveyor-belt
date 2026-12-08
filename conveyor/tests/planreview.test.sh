@@ -189,6 +189,13 @@ t_planlistsaved() {
   pr_review '{"findings": []}'
   s=$(loop plan list | jq -c '.[0].saved')
   [ "$s" = '{"decision":true,"mockup":true,"review":true,"filed":false}' ] || fail "plan list did not show the decision, mockup and review saved: $s"
+  # Bug it catches: plan list gave no decision's text, so the Board's Decisions stage (parts/plan-decisions.js
+  # decisionsOf) showed none of those saved: a JSON one comes whole, by name, a text one as null (the Board counts it
+  # as not read), and batch, the filing's (commands/plan-file.sh), not at all.
+  echo '{"id": "D-01", "title": "Store", "options": [{"id": "A", "name": "Files"}, {"id": "B", "name": "SQLite"}]}' > "$T/$CASE/d1"
+  loop plan artifact "$PRID" decision d1 "$T/$CASE/d1" > /dev/null && loop plan artifact "$PRID" decision batch "$T/$CASE/d1" > /dev/null || fail "the decisions could not be stored"
+  s=$(loop plan list | jq -c '.[0].decisions')
+  [ "$s" = '[{"id":"D-01","title":"Store","options":[{"id":"A","name":"Files"},{"id":"B","name":"SQLite"}]},null]' ] || fail "plan list did not give the saved decisions: $s"
   echo 'stepper with a pin' > "$T/$CASE/m" && loop plan artifact "$PRID" mockup stage1 "$T/$CASE/m" > /dev/null || fail "the mockup could not be changed"
   mkdir -p "$ST/plans/$PRID/filing" && echo '{"state":"done","issues":[]}' > "$ST/plans/$PRID/filing/journal.json" || fail "the journal could not be written"
   s=$(loop plan list | jq -c '.[0].saved')

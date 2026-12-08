@@ -695,8 +695,9 @@ start, the brief is empty again. **Saved plans** lists the project's plans. **Re
 whose last run stopped or failed before it answered. It runs that turn again and makes no new plan. The bar above the
 stage has **Stop run** for each plan that runs. **Start plan**, **Resume plan** and **Stop run** do not run at once:
 the bar asks you to confirm, with the plan's revision. **Confirm and run** reads the plans again and then sends it. If
-the plan changed its revision, the bar sends nothing and tells you to ask again. Only an admin can start, resume or
-stop a plan.
+the plan changed its revision, the bar sends nothing and tells you to ask again. A stop names the run that the bar
+shows. If a newer run of the plan started since, the stop stops nothing and the bar tells you why. Only an admin can
+start, resume or stop a plan.
 
 **Decisions** is the second stage. The list on the left has the plan's decisions, with a tick on each decision that
 has an option picked. The decision you are on has 2 to 4 option cards, each with a small picture of its layout and its pros and cons, and a table that
@@ -705,8 +706,9 @@ key, so they are the same on each keyboard layout. They do nothing while you typ
 open over the page. The table marks the column of the option you picked. Type a change to the option in the field
 below the table. A new pick or a change shows **Review stale**, because the last review did not see it. **Next
 decision** goes to the next decision. On the last decision, **Send choices** sends your picks and changes to the
-planner. **+ More options** asks the planner for 2 more options. A decision of the plan that the Board cannot read is
-not shown, and the stage tells you how many it left out.
+planner. **+ More options** asks the planner for 2 more options. The decisions are those that the plan keeps with
+`conveyor.sh plan artifact <id> decision <name> <file>`. A decision of the plan that the Board cannot read is not
+shown, for example one whose file is not JSON, and the stage tells you how many it left out.
 
 **Mockup lab** is the third stage. It shows the plan's mockup in a frame that runs no script and cannot read the
 Board. Pick the version, the width (**1280px**, **390px**, or **768px (preview)**) and the theme (**Dark** or
@@ -764,8 +766,11 @@ see them. A command button below the chat keeps the text that you typed and did 
 
 - `Option A` to `Option D` picks that option of the decision on the Decisions stage, as a click on its card does.
 - `more options`, `/review`, `/mockup` and `/file` do not run at once. Each asks you to confirm in the bar, with the
-  plan's revision, as the button of the same action does. `more options`, `/review` and `/mockup` send the request to
-  the planner. `/file` files the plan's held issues.
+  plan's revision, as the button of the same action does. `more options` sends the request to the planner. `/review`
+  starts a review of the plan (`conveyor.sh plan review`) on the **Reviewer** and **Judge** seats of **Start plan**,
+  with the lens `general`. The review continues on the host after the bar shows that it started. If a seat is not
+  complete or cannot start, the chat tells you why and nothing is sent. `/mockup` asks the planner for the mockup,
+  and its answer becomes the plan's mockup (`conveyor.sh plan mockup`). `/file` files the plan's held issues.
 - `/stop` asks you to confirm a stop of the run that writes the answer in the chat. With no such run, it stops the
   run of the newest plan.
 - `/model <cli> <model> <effort>` sets the **Planner** seat that **Start plan** uses. The CLI, model and effort must

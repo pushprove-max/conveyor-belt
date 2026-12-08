@@ -3,7 +3,8 @@
 // the one in view beside it, with its 2 to 4 option cards (a click, or Alt+1 to Alt+4 by e.code in plan-page.js,
 // picks one), its comparison table, a field for a change to the option picked, + More options and Next decision. A
 // pick or a change is kept in the project's draft until Send choices sends them to the planner as a turn, and marks
-// the last review stale. The decisions are the plan record's decisions (GET api/plans), each read whole or left out
+// the last review stale. The decisions are the plan record's decisions (GET api/plans: `plan list` gives each decision
+// the plan saved, read as JSON, null when it is not, plandecisions() of lib/planrun.sh), each read whole or left out
 // (decisionsOf). Every text is set by textContent or .value. It loads before plan-page.js (panels/index.js
 // DASH_PARTS), which reads window.PLAN_DEC at each draw.
 (() => {

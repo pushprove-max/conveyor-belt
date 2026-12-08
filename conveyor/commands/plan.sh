@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # `conveyor.sh plan start --cli <cli> --model <model> --effort <effort> [--usd <dollars>] <message file | -> | plan step
-# <id> <message file | -> | plan resume <id> | plan stop <id> | plan list | plan review | artifact | decide | gate |
+# <id> <message file | -> | plan mockup <id> <message file | -> | plan resume <id> | plan stop <id> [<run>] | plan list | plan review | artifact | decide | gate |
 # preflight | file`: the planner's plans, kept on this host, their read-only runs (plancmd(), lib/planrun.sh), their
 # reviews (lib/planreview.sh) and their filing (commands/plan-file.sh). Sourced by conveyor.sh.
 . "$HERE/lib/slots.sh" || exit 1 # slot_keepwords(), which ocrun() and agyro() call

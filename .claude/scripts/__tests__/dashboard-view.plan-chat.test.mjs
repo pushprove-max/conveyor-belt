@@ -18,9 +18,10 @@ const DECISIONS = [
   { id: 'D-02', title: 'Layout', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] },
 ];
 const NONE = { decision: false, filed: false, mockup: false, review: false };
-// A plan record as `conveyor.sh plan list` gives it (lib/planrun.sh plan.json, with spent and saved), with decisions.
+// A plan record as `conveyor.sh plan list` gives it (lib/planrun.sh plan.json, with spent, saved and decisions: each
+// decision the plan saved, read as JSON, and null for one saved as text, plandecisions()).
 const PLAN = { id: '0123456789ab', planRev: 1, cli: 'claude', model: 'claude-opus-5-5', effort: 'high', planusd: 5, state: 'done', run: 1,
-  created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12, saved: NONE, decisions: DECISIONS };
+  created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12, saved: NONE, decisions: [...DECISIONS, null] };
 // The page on Plan with the plan list plans. A POST to api/plans… is kept in w.planPosts and answered 202 with run 2
 // of the plan it names (PLAN for a start); a read of a run's log is the shared fake server's (w.logReply, w.logAsks).
 async function page(plans = [PLAN]) {
@@ -116,16 +117,23 @@ test('plain text is a planner turn sent at once, its answer read into the chat a
 });
 
 // Bug it catches: the Stop beside an answer armed on the newest plan, not on the older plan that writes the answer (a
-// resumed plan): the Board then says no run is active, or stops another plan's run.
-test('Stop beside a resumed older plan\'s answer arms a stop of that plan', async () => {
+// resumed plan): the Board then says no run is active, or stops another plan's run. And a confirmed Stop that names
+// only the plan: once the list the Board reads holds run 3, started since in another session, it stopped run 3, not
+// the run 2 its bar named (the engine refuses a stop of a run that no longer runs).
+test('Stop beside a resumed older plan\'s answer arms a stop of that plan\'s run, and sends that run', async () => {
   const old = { ...PLAN, id: 'aaaaaaaaaaaa', planRev: 3, state: 'stopped', created: '2026-12-07T05:00:00Z' };
-  const w = await page([PLAN, old]);
+  const plans = [PLAN, old];
+  const w = await page(plans);
   $(w, `#plan-resume-${old.id}`).click();
   $(w, '#plan-confirm').click();
   await settle(); await settle(); await settle();
   assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${old.id}/resume`]);
+  plans[1] = { ...old, state: 'running', run: 3 };  // run 2 ended and run 3 started; the log poll has not seen run 2 end
   $(w, '#plan-chat-stop').click();
   assert.match(barText(w), /Confirm \(plan aaaaaaaaaaaa at rev 3\):Stop plan aaaaaaaaaaaa, run 2/);
+  $(w, '#plan-confirm').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(w.planPosts.pop(), { url: `api/plans/${old.id}/stop`, body: { repo: 'sample', run: 2 } });
 });
 
 // Bug it catches: a quick command that clears the question typed and not sent yet.
@@ -139,9 +147,16 @@ test('a quick command keeps the text typed in the chat', async () => {
 });
 
 // Bug it catches: a chat command that runs at once, or arms another action than its button (a review, a mockup,
-// more options or a filing sent with no confirmation bound to the plan's revision).
-test('more options, /review, /mockup and /file arm the same revision-bound confirmation as the buttons', async () => {
+// more options or a filing sent with no confirmation bound to the plan's revision); and a confirmed /review or
+// /mockup sent as a plain planner turn, which saves no review and no mockup: a review goes to its own route on Start
+// plan's Reviewer and Judge seats, a mockup to the route whose answer the engine saves as the plan's mockup; or a
+// confirmed /file that sends no filing request.
+test('more options, /review, /mockup and /file arm the same revision-bound confirmation as the buttons, and go to their routes', async () => {
   const w = await page();
+  await chat(w, '/review');  // the Reviewer's role runs gpt-6.1-sol, which page() lists for no plan
+  assert.match(lastLine(w).textContent, /The Reviewer cannot start: a plan runs codex on gpt-6\.2-sol, not gpt-6\.1-sol\./);
+  const m = $(w, '#plan-reviewer-model');
+  m.value = 'gpt-6.2-sol'; m.dispatchEvent(new w.Event('change', { bubbles: true }));
   $(w, '#plan-stage-2').click();
   $(w, '#plan-more').click();
   const button = barText(w);
@@ -149,25 +164,41 @@ test('more options, /review, /mockup and /file arm the same revision-bound confi
   await chat(w, 'more options');
   assert.equal(barText(w), button, 'more options arms what + More options arms');
   assert.match(button, /Confirm \(plan 0123456789ab at rev 1\):Ask the planner for 2 more options of D-01/);
-  for (const [line, what] of [['/review', /for Review plan/], ['/mockup', /to update its mockup/], ['/file', /File the held issues of plan 0123456789ab/]]) {
+  for (const [line, what] of [['/mockup', /for its mockup, saved as the plan's mockup/], ['/review', /Review plan 0123456789ab with the Reviewer \S+ · \S+ · \S+ and the Judge/],
+    ['/file', /File the held issues of plan 0123456789ab/]]) {
     await chat(w, line);
     assert.match(barText(w), new RegExp(`Confirm \\(plan 0123456789ab at rev 1\\):.*${what.source}`), line);
   }
   assert.deepEqual(w.planPosts, [], 'nothing is sent before Confirm and run');
-  $(w, '#plan-confirm').click();
-  await settle(); await settle(); await settle();
-  assert.deepEqual(w.planPosts, [{ url: `api/plans/${PLAN.id}/file`, body: { repo: 'sample' } }]);
+  for (const line of ['/file', '/review', '/mockup']) {
+    await chat(w, line);
+    $(w, '#plan-confirm').click();
+    await settle(); await settle(); await settle();
+  }
+  const [file, review, mockup] = w.planPosts;
+  assert.deepEqual(file, { url: `api/plans/${PLAN.id}/file`, body: { repo: 'sample' } }, 'a confirmed /file sends the filing');
+  assert.deepEqual(review, { url: `api/plans/${PLAN.id}/review`, body: { repo: 'sample',
+    reviewer: { cli: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }, judge: { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' } } });
+  assert.equal(mockup.url, `api/plans/${PLAN.id}/mockup`);
+  assert.match(mockup.body.message, /one HTML page/);
 });
 
 // Bug it catches: Alt+n read by e.key (a layout's own character, here ¡), a key of the 4 that picks no card or
 // another card's option, or one let through from a field or an overlay; a pick that leaves the comparison table's
 // column on the old option, or a review not marked stale by a new pick (or marked stale by a click on the option
-// already chosen); and a card with no picture of its option's layout (the mockup's, between its head and its summary).
+// already chosen); a card with no picture of its option's layout (the mockup's, between its head and its summary),
+// or one whose picture is an empty frame, with none of its layout's blocks; and a decision saved as text (null in
+// the plan list) shown, or dropped with no word.
 test('stage 2 picks an option by a click or Alt+1 to Alt+4, moves the table\'s column and marks the review stale', async () => {
   const w = await page();
   $(w, '#plan-stage-2').click();
+  assert.match($(w, '.plan-decisions').textContent, /1 decision of the plan could not be read, so it is not shown\./);
   assert.deepEqual([pressed(w), chosenCol(w)], [['A'], ['A: Files', 'none']], 'the record\'s choice');
-  assert.deepEqual(Array.from(w.document.querySelectorAll('.opt-card'), (c) => c.children[1].dataset.visual), ['table', 'split', 'grid', 'grid']);
+  // [visual, the picture's class, its blocks]: table 4 bars; split 2 panes of 3 and 2 blocks; grid 4 panes.
+  assert.deepEqual(Array.from(w.document.querySelectorAll('.opt-card'), (c) => {
+    const pic = c.children[1], mini = pic.firstElementChild;
+    return [pic.dataset.visual, mini && mini.className, mini ? mini.querySelectorAll('span').length : 0];
+  }), [['table', 'mini mini-table', 4], ['split', 'mini mini-split', 7], ['grid', 'mini mini-grid', 4], ['grid', 'mini mini-grid', 4]]);
   assert.ok($(w, '#plan-opt-A .opt-preview + .opt-what'), 'the picture sits before the summary');
   $(w, '#plan-opt-A').click();
   assert.ok(!stale(w), 'the option already chosen changes nothing');

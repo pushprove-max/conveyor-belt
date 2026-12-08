@@ -140,6 +140,31 @@ t_planstep() {
   grep -q 'plan from claude' "$STUB/pl-prompt" && grep -q 'and then?' "$STUB/pl-prompt" || fail "the second run was not sent the talk: $(cat "$STUB/pl-prompt")"
   [ "$(pl_rec "$id" .planRev)" -gt "$rev" ] || fail "planRev did not rise: $rev, then $(pl_rec "$id" .planRev)"
 }
+# Bug it catches: the Board's /mockup confirmed a planner turn whose answer was never saved, so the plan had no
+# mockup (Mockup lab never ticked); a plain turn saved one; or a mockup turn that failed saved one, or its resume saved
+# none.
+t_planmockup() {
+  local id
+  pl_setup
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
+  pl_wait "$id" 'done'
+  [ ! -e "$ST/plans/$id/artifacts/mockup/mockup" ] || fail "a plain planner turn saved a mockup"
+  loop plan mockup "$id" "$STUB/pl-msg" || fail "plan mockup failed"
+  pl_wait "$id" 'done'
+  [ "$(cat "$ST/plans/$id/artifacts/mockup/mockup" 2>/dev/null)" = 'plan from claude' ] && [ "$(loop plan list | jq -c '.[0].saved.mockup')" = true ] \
+    || fail "a mockup turn that answered on its first try saved no mockup: $(ls -R "$ST/plans/$id/artifacts" 2>&1)"
+  # The next turn fails, then resumes: without the first turn's file, only that resume can save the mockup again.
+  rm -f "$ST/plans/$id/artifacts/mockup/mockup"
+  touch "$STUB/pl-fail"
+  loop plan mockup "$id" "$STUB/pl-msg" || fail "plan mockup failed"
+  pl_wait "$id" failed
+  [ ! -e "$ST/plans/$id/artifacts/mockup/mockup" ] || fail "a mockup turn that failed saved a mockup"
+  rm -f "$STUB/pl-fail"
+  loop plan resume "$id" || fail "the resume of the mockup turn failed"
+  pl_wait "$id" 'done'
+  [ "$(cat "$ST/plans/$id/artifacts/mockup/mockup" 2>/dev/null)" = 'plan from claude' ] && [ "$(loop plan list | jq -c '.[0].saved.mockup')" = true ] \
+    || fail "the resumed mockup turn's answer is not the plan's mockup: $(ls -R "$ST/plans/$id/artifacts" 2>&1)"
+}
 # Bug it catches: a run that spent past its plan's --usd cap went on running (here it would hold until stopped), or
 # the plan could run again, so planning spend had no bound.
 t_planbudget() {
@@ -167,7 +192,13 @@ t_planstop() {
   loop plan step "$id" - < "$STUB/pl-msg" || fail "plan step with the message on stdin failed"
   wait_until "[ -s '$STUB/pl-tree' ]" || fail "the held run never started"
   read -r a b < "$STUB/pl-tree"
-  loop plan stop "$id" > /dev/null || fail "plan stop failed"
+  # Bug it catches: a stop confirmed for run 1 (the Board's Stop beside run 1's answer) stopped run 2, which started
+  # since: a stop that names a run stops only that run.
+  out1=$(loop plan stop "$id" 1 2>&1) && fail "a stop of run 1 was not refused while run 2 runs: $out1"
+  [[ $out1 == *"run 1 is not the live run of plan $id (run 2 is); nothing stopped"* ]] && kill -0 "$a" && [ "$(pl_rec "$id" .state)" = running ] \
+    || fail "a stop of run 1 stopped run 2, or did not say why it stopped nothing: $out1"
+  out1=$(cat "$ST/plans/$id/runs/1.out")
+  loop plan stop "$id" 2 > /dev/null || fail "plan stop failed"
   ! kill -0 "$a" 2>/dev/null && ! kill -0 "$b" 2>/dev/null || fail "the stopped run's CLI ($a) or its child ($b) still runs"
   [ "$(pl_rec "$id" '"\(.state) \(.run) \(.pid)"')" = 'stopped 2 null' ] || fail "the plan is not stopped: $(pl_rec "$id" .)"
   [ "$(cat "$ST/plans/$id/runs/1.out")" = "$out1" ] && [ "$(jq -sc 'map(.role)' "$ST/plans/$id/messages.jsonl")" = '["user","assistant","user"]' ] \

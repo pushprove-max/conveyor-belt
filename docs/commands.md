@@ -841,15 +841,21 @@ Plans:
   the plan in dollars. Without it, the plan has a cap of 5 dollars. A relative message file is read from the folder
   that you run the command in.
 - `plan step <id> <message file | ->` sends your next message and starts the next turn.
+- `plan mockup <id> <message file | ->` starts a turn as `plan step` does. When the turn ends with an answer, the
+  answer is kept as the plan's mockup `mockup`, as `plan artifact <id> mockup mockup` keeps it. A `plan resume` of
+  that turn keeps its answer as the mockup too.
 - `plan resume <id>` runs the last turn again when it ended with no answer: it was stopped, it failed or it timed out.
-- `plan stop <id>` stops the turn that runs, with each process that it started. The messages, the events and the
-  output of the earlier turns stay. If the turn ended before the stop got to it, the command says how it ended.
+- `plan stop <id> [<run>]` stops the turn that runs, with each process that it started. The messages, the events and
+  the output of the earlier turns stay. If the turn ended before the stop got to it, the command says how it ended.
+  With `<run>`, the command stops only that run: if another run of the plan runs, it stops nothing and exits 2.
 - `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent. Its `saved` tells
   if the plan has a decision, a mockup, a review that is done and not stale, and its issues filed. Its `mockups`
-  gives the `name` and `sha256` of each mockup, the last changed at the end. Its `round` is the plan's last review
-  round as `plan review` keeps it, or `null` when the plan has none. Its `seatsMax` is the most reviewers that
-  `plan review` takes. Its `seatUsd` gives the mean cost of one review seat on this host for each CLI, model and
-  effort, with `n`, the count of seats in the mean. A seat that reached no model is not counted.
+  gives the `name` and `sha256` of each mockup, the last changed at the end. Its `decisions` has the text of each
+  decision of the plan, by name, read as JSON, or `null` when the text is not JSON. The decision `batch` is not in it.
+  Its `round` is the plan's last review round as `plan review` keeps it, or `null` when the plan has none. Its
+  `seatsMax` is the most reviewers that `plan review` takes. Its `seatUsd` gives the mean cost of one review seat on
+  this host for each CLI, model and effort, with `n`, the count of seats in the mean. A seat that reached no model is
+  not counted.
 - `plan artifact <id> decision|mockup <name> <file | ->` keeps a decision or a mockup of the plan, in
   `artifacts/` of its folder. A changed text adds 1 to the plan's `planRev` and makes the last review stale. The same
   text again changes nothing.

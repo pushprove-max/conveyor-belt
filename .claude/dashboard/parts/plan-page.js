@@ -14,7 +14,7 @@
 // from its Rules role's CLIs and efforts and the models a plan runs (CT_SHELL.planRoster, the Rules part's
 // planModels); Start plan (POST api/plans, a new plan) apart from Resume plan (POST api/plans/<id>/resume) of each
 // saved plan whose last turn has no answer (CT_SHELL.planResumable). The bar above the stage has Stop run (POST
-// api/plans/<id>/stop) for each running plan. Each of the three arms the bar first, bound to the plan's planRev
+// api/plans/<id>/stop, with the run it names) for each running plan. Each of the three arms the bar first, bound to the plan's planRev
 // (CT_SHELL.planArmedLive): Confirm and run reads the plan list again, and sends it only while that rev holds there.
 // Stage 2, Decisions, is parts/plan-decisions.js's, stage 3, Mockup lab, parts/plan-mockup.js's, and stage 4, Review
 // plan, parts/plan-review.js's (each reviewer's seat its own, the Judge's Start plan's): its Review plan arms `plan
@@ -132,9 +132,11 @@
     const p = (Array.isArray(list) ? list : []).find((x) => x && typeof x === 'object' && (id ? x.id === id : true));
     return p ? `plan ${p.id} at rev ${p.planRev}` : 'no plan yet';
   }
-  // Action act ('resume' or 'stop') of the saved plan p armed, bound to p's planRev in list: a stop names the run shown,
-  // and a run started since changes the rev, so Confirm and run never stops another run.
-  const armOn = (act, p, list, label) => arm({ act, id: p.id, rev: CT().planRevOf(list, p.id), words: revWords(list, p.id), label, body: {} });
+  // Action act ('resume' or 'stop') of the saved plan p armed, bound to p's planRev in list. A stop sends the run it
+  // names (body {run}): the engine refuses it when another run of the plan lives by then, so Confirm and run never
+  // stops a run started since, even one whose start the plan list read before the confirmation.
+  const armOn = (act, p, list, label, body = {}) => arm({ act, id: p.id, rev: CT().planRevOf(list, p.id), words: revWords(list, p.id), label, body });
+  const stopOf = (n) => (Number.isInteger(n) && n > 0 ? { run: n } : {});
   function bar(h, ctx, dr, r) {
     const box = h('div', 'plan-bar');
     box.id = 'plan-bar';
@@ -147,7 +149,7 @@
     plansIn(r).filter((p) => p.state === 'running').forEach((run) => {
       const row = h('div', 'plan-bar-row plan-bar-run');
       row.append(ctx.chip('running', 'info'), h('span', 'plan-bar-what', `Plan ${run.id}, run ${run.run}, is running.`),
-        button(h, 'Stop run', 'btn', `plan-stop-${run.id}`, dr.busy, () => armOn('stop', run, r.list, `Stop plan ${run.id}, run ${run.run}`)));
+        button(h, 'Stop run', 'btn', `plan-stop-${run.id}`, dr.busy, () => armOn('stop', run, r.list, `Stop plan ${run.id}, run ${run.run}`, stopOf(run.run))));
       box.append(row);
     });
     if (dr.note) {
@@ -198,10 +200,10 @@
     });
   }
   // What the bar says of a launch the server took (start, resume, step: each a run of the planner), and its word.
-  const SAID = { start: 'Started', resume: 'Resumed', step: 'Sent a turn to' };
-  const WORD = { stop: 'stopped', file: 'filed', step: 'sent' };
-  // Action a ({act: start, resume, step, stop, file or review; id, the plan's (none for a start); body; chat, true for a
-  // chat turn, whose answer is told in the chat and not the bar}) sent to the server for project repo. A start that the
+  const SAID = { start: 'Started', resume: 'Resumed', step: 'Sent a turn to', mockup: 'Asked for the mockup of' };
+  const WORD = { stop: 'stopped', file: 'filed', step: 'sent', mockup: 'sent' };
+  // Action a ({act: start, resume, step, mockup, stop, file or review; id, the plan's (none for a start); body; chat, true
+  // for a chat turn, whose answer is told in the chat and not the bar}) sent to the server for project repo. A start that the
   // server takes clears the brief and the record: the next plan starts from a fresh draft. A launch's answer is read
   // into the chat (follow()); a review's, the host's line of its round, goes to the bar.
   function send(repo, a) {
@@ -228,15 +230,22 @@
       });
   }
   // ---- the one dispatcher of the page's actions: a button and its chat command arm the same confirmation ----
-  // Each action on the plan in view: the route Confirm and run sends (act), a planner turn's message, and the bar's
-  // words. The chat's /review and /mockup are planner turns; stage 4's Review plan runs `plan review` on its own seats
-  // (parts/plan-review.js).
+  // Each action on the plan in view: the route Confirm and run sends (act, dashboard_server_plans.py), a planner turn's
+  // message, and the bar's words. A review runs `plan review` on Start plan's Reviewer and Judge seats (its body is
+  // reviewBody()); stage 4's Review plan runs it on its own seats (parts/plan-review.js). A mockup is a planner turn
+  // whose answer the engine saves as the plan's mockup (`plan mockup`).
   const ACTS = {
     more: { act: 'step', label: (p, d) => `Ask the planner for 2 more options of ${d.id}`, message: (p, d) => `Give 2 more options for decision ${d.id}: ${d.title}.` },
-    review: { act: 'step', label: (p) => `Ask the planner of plan ${p.id} for Review plan`, message: () => 'Review the plan as it is now, with its decisions and its mockup, and save the review.' },
-    mockup: { act: 'step', label: (p) => `Ask the planner of plan ${p.id} to update its mockup`, message: () => 'Update the mockup from the decisions as they are now.' },
+    review: { act: 'review', label: (p, d, b) => `Review plan ${p.id} with the Reviewer ${seatWords(b.reviewer)} and the Judge ${seatWords(b.judge)}` },
+    mockup: { act: 'mockup', label: (p) => `Ask the planner of plan ${p.id} for its mockup, saved as the plan's mockup`,
+      message: () => 'Write the mockup of the plan from its decisions as they are now: one HTML page, with nothing before or after it. Your answer is saved as the plan\'s mockup.' },
     file: { act: 'file', label: (p) => `File the held issues of plan ${p.id}` },
   };
+  const seatWords = (s) => `${s.cli} · ${s.model} · ${s.effort}`;
+  // Seat key of Start plan as the draft holds it, or as Start plan first draws it when it has not been drawn yet.
+  const seatOf = (dr, key) => dr[key] || (roleOf(key) ? CT().planSeatMove(roleOf(key), CT().planSeatOf(roleOf(key)), {}, planModels()) : null);
+  // The body of a review, from Start plan's Reviewer and Judge seats: {body} or {error}.
+  const reviewBody = (dr) => CT().planReviewBody({ reviewer: seatOf(dr, 'reviewer'), judge: seatOf(dr, 'judge') }, { reviewer: roleOf('reviewer'), judge: roleOf('judge') }, planModels());
   // Line text of role (you, planner, system or error) added to the draft's chat.
   function say(dr, role, text) { dr.chat.push({ role, actor: role === 'you' ? 'you' : 'conveyor plan', text, live: false }); }
   // Action name (more, review, mockup, file or stop) of the newest plan armed in the bar, bound to its planRev; why it
@@ -249,11 +258,14 @@
     if (name === 'stop') {
       const q = dr.live ? plansIn(r).find((x) => x.id === dr.live.id) : p, id = dr.live ? dr.live.id : p.id;
       const n = !q ? null : dr.live ? dr.live.run : q.state === 'running' ? q.run : null;
-      return n === null ? fail(`No run of plan ${id} is running.`) : armOn('stop', q, r.list, `Stop plan ${q.id}, run ${n}`);
+      return n === null ? fail(`No run of plan ${id} is running.`) : armOn('stop', q, r.list, `Stop plan ${q.id}, run ${n}`, stopOf(n));
     }
     const spec = ACTS[name], d = name === 'more' ? D.activeOf(D.stateOf(dr, p.id), D.decisionsOf(p).list) : null;
     if (name === 'more' && !d) return fail('The plan has no decision to give more options for.');
-    return arm({ act: spec.act, id: p.id, rev: CT().planRevOf(r.list, p.id), words: revWords(r.list, p.id), label: spec.label(p, d), body: spec.message ? { message: spec.message(p, d) } : {} });
+    const rv = name === 'review' ? reviewBody(dr) : null;
+    if (rv && rv.error) return fail(rv.error);
+    const body = rv ? rv.body : spec.message ? { message: spec.message(p, d) } : {};
+    return arm({ act: spec.act, id: p.id, rev: CT().planRevOf(r.list, p.id), words: revWords(r.list, p.id), label: spec.label(p, d, body), body });
   }
   // Text sent to the newest plan's planner as a turn, at once (no confirmation): its answer comes into the chat.
   function turn(text) {
