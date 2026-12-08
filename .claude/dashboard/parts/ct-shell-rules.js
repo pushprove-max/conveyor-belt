@@ -311,10 +311,59 @@
     return Object.assign({ plan }, ...SAVED_KEYS.map((k) => ({ [k]: ok && s[k] })));
   }
   // ---- Plan's stage 1, Start plan (parts/plan-page.js) ----
-  // The sources a plan starts from (the mockup's M1762-1766), each [key, label, what its record is]: a new prompt has
-  // no record; an issue, a report or a note is named, and comes before the brief in the message the planner gets.
-  const PLAN_SOURCES = Object.freeze([['prompt', 'New prompt', null], ['issue', 'GitHub issue', 'Issue number, as #123'],
-    ['report', 'Research report', 'Report path'], ['note', 'Foreman note', 'Note number or title']]);
+  // The sources a plan starts from (the mockup's M1762-1766), each [key, label, what one record of it is called]: a new
+  // prompt has no record; an issue, a report or a note is picked from its list (planRecords), and comes before the
+  // brief in the message the planner gets.
+  const PLAN_SOURCES = Object.freeze([['prompt', 'New prompt', null], ['issue', 'GitHub issue', 'open issue'],
+    ['report', 'Research report', 'research report'], ['note', 'Foreman note', 'Foreman note']]);
+  const RECORD_LABEL = 160;  // the most characters of a record's text in its menu entry
+  const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+  const text = (v) => (typeof v === 'string' ? v.trim() : '');
+  // Part data d's own record of project repo: d itself, or its others' entry (the Board and Rules parts); else null.
+  const partOf = (d, repo) => (obj(d) && d.repo === repo ? d : obj(d) && obj(d.others) && Object.prototype.hasOwnProperty.call(d.others, repo) ? obj(d.others[repo]) : null);
+  // The records Start plan's source key lists for project repo (the mockup's M1773-1779), each {id, label, brief}, the
+  // brief a pick puts in the brief box (M1862-1865), with what the planner cannot read in its worktree of main: an
+  // issue, each open issue of the Board part's open.issues, its brief with the issue's lead (the first paragraph of
+  // its body); a report, each of the Rules part's researchReports (the snapshot's: the research lane's reports/), its
+  // brief with what the report found (its line of reports/INDEX.md); a note, each
+  // note of the Health part's pluginBugs of repo (the Foreman's plugin-bugs.md). parts is {board, health, rules}, each
+  // a part's data or null. null when the part that lists them is not read, or its list is not there.
+  function planRecords(key, parts, repo) {
+    const p = obj(parts) || {};
+    if (key === 'issue') {
+      const b = partOf(p.board, repo), op = b && obj(b.open), xs = op && Array.isArray(op.issues) ? op.issues : null;
+      return xs && xs.filter((x) => obj(x) && Number.isInteger(x.issue) && x.issue > 0).map((x) => {
+        const t = text(x.title), id = `#${x.issue}`, lead = text(x.lead);
+        return { id, label: cut(t ? `${id} ${t}` : id, RECORD_LABEL), brief: `${t ? `Plan GitHub issue ${id}: ${t}` : `Plan GitHub issue ${id}.`}${lead ? `\n\n${lead}` : ''}` };
+      });
+    }
+    if (key === 'report') {
+      const r = partOf(p.rules, repo), xs = r && Array.isArray(r.researchReports) ? r.researchReports : null;
+      return xs && xs.filter((x) => obj(x) && text(x.path)).map((x) => {
+        const t = text(x.title), id = text(x.path), found = text(x.found);
+        return { id, label: cut(t && t !== id ? `${t} (${id})` : id, RECORD_LABEL), brief: `Plan from research report ${id}${t ? `: ${t}` : '.'}${found ? `\n\nIt found: ${found}` : ''}` };
+      });
+    }
+    if (key === 'note') {
+      const h = obj(p.health), bugs = h && Array.isArray(h.pluginBugs) ? h.pluginBugs : null;
+      if (!bugs) return null;
+      const seen = new Map();  // a note's id given again (two notes of one time and card) is told apart by its count
+      return bugs.filter((b) => obj(b) && b.repo === repo && Array.isArray(b.notes)).flatMap((b) => b.notes
+        .filter((n) => obj(n) && text(n.text)).map((n) => {
+          const at = text(n.at), card = text(n.card) && n.card !== '-' ? text(n.card) : '';
+          const one = [at, card && `card ${card}`].filter(Boolean).join(' · ') || cut(text(n.text), 60), k = (seen.get(one) || 0) + 1;
+          seen.set(one, k);
+          return { id: k > 1 ? `${one} (${k})` : one, label: cut(`${at ? `${at} · ` : ''}${text(n.text)}`, RECORD_LABEL), brief: text(n.text) };
+        }));
+    }
+    return null;
+  }
+  // The plan the stepper shows from the plan list (GET api/plans, newest first): the one of id open picked in Saved
+  // plans while the list holds it, else the newest; null with none.
+  function planInView(list, open) {
+    const xs = Array.isArray(list) ? list.filter((x) => obj(x) && typeof x.id === 'string') : [];
+    return (open && xs.find((x) => x.id === open)) || xs[0] || null;
+  }
   const strs = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x) : []);
   const PLAN_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,191}$/;  // a model name, as dashboard_server.py's MODEL takes it
   // A role's model roster, the Rules tab's role picker's (parts/rules-rows.js) and Start plan's seats': bareModel, an
@@ -418,5 +467,5 @@
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, planReviewBody, planRevOf, planArmedLive, planResumable,
-    bareModel, roleModels, ownEfforts };
+    planRecords, planInView, bareModel, roleModels, ownEfforts };
 })();

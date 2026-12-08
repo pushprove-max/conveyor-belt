@@ -54,8 +54,9 @@ PLAN_MOCKUP_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:
 PLAN_MESSAGE_MAX = 20000  # the most characters of one message to the planner
 PLAN_BODY = 4 * PLAN_MESSAGE_MAX  # a message's characters may be up to 3 bytes each, with the rest of the body
 PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd'}), 'step': ({'repo', 'message'}, set()),
-             'mockup': ({'repo', 'message'}, set()), 'resume': ({'repo'}, set()), 'stop': ({'repo'}, {'run'}), 'file': ({'repo'}, set()),
+             'mockup': ({'repo', 'message'}, set()), 'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run'}), 'file': ({'repo'}, set()),
              'review': ({'repo', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how'}, {'reason'})}
+PLAN_REV_MAX = 999999999  # the largest planRev `plan stop|resume --rev` takes (plancmd(), lib/planrun.sh)
 PLAN_LIMITS = {'start': PLAN_LAUNCH_LIMIT, 'step': PLAN_LAUNCH_LIMIT, 'mockup': PLAN_LAUNCH_LIMIT, 'resume': PLAN_LAUNCH_LIMIT,
                'stop': PLAN_STOP_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT, 'decide': PLAN_READ_LIMIT}
 PLAN_REVIEW_LENS = 'general'  # the lens of the one seat of the chat's /review: Start plan's Reviewer (plan_review_body())
@@ -93,6 +94,8 @@ def plan_body_ok(act, body):
         return False
     if 'message' in need and not plan_message_ok(body['message']):
         return False
+    if 'rev' in need and not (type(body['rev']) is int and 0 <= body['rev'] <= PLAN_REV_MAX):
+        return False
     if act == 'stop':
         return 'run' not in body or (type(body['run']) is int and 1 <= body['run'] <= PLAN_RUN_MAX)
     if act == 'review':
@@ -116,7 +119,7 @@ def plan_script(act, conv, plan, body):
     state folder (`conveyor.sh state-dir`, lib/planrun.sh's PLANS)."""
     q = shlex.quote
     if act == 'stop':
-        return f'{conv} plan stop {q(plan)}' + (f' {int(body["run"])}' if 'run' in body else '')
+        return f'{conv} plan stop {q(plan)} --rev {int(body["rev"])}' + (f' {int(body["run"])}' if 'run' in body else '')
     if act == 'file':
         return f'{conv} plan file {q(plan)}'
     if act == 'decide':
@@ -127,7 +130,8 @@ def plan_script(act, conv, plan, body):
         usd = f' --usd {q(str(body["usd"]))}' if 'usd' in body else ''
         head = f'id=$({conv} plan start --cli {q(body["cli"])} --model {q(body["model"])} --effort {q(body["effort"])}{usd} -) || exit'
     else:
-        head = f'{conv} plan {act} {q(plan)}{" -" if act in ("step", "mockup") else ""} || exit; id={q(plan)}'
+        arg = ' -' if act in ('step', 'mockup') else f' --rev {int(body["rev"])}'
+        head = f'{conv} plan {act} {q(plan)}{arg} || exit; id={q(plan)}'
     return (head + f'; [[ $id =~ ^[0-9a-f]{{12}}$ ]] || {{ echo "the host gave no plan id" >&2; exit 1; }}; '
             f'd=$({conv} state-dir) && printf "%s\\n" "$id" && jq -r .run "$d/plans/$id/plan.json"')
 

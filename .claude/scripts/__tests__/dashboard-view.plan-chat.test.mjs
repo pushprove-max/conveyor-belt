@@ -117,23 +117,24 @@ test('plain text is a planner turn sent at once, its answer read into the chat a
 });
 
 // Bug it catches: the Stop beside an answer armed on the newest plan, not on the older plan that writes the answer (a
-// resumed plan): the Board then says no run is active, or stops another plan's run. And a confirmed Stop that names
-// only the plan: once the list the Board reads holds run 3, started since in another session, it stopped run 3, not
-// the run 2 its bar named (the engine refuses a stop of a run that no longer runs).
-test('Stop beside a resumed older plan\'s answer arms a stop of that plan\'s run, and sends that run', async () => {
+// plan run again): the Board then says no run is active, or stops another plan's run. And a confirmed Stop that sends
+// another run or planRev than its bar named: once the list the Board reads holds run 3 at rev 4, started since in
+// another session, the bar names run 3 at rev 4 and the request sends both (the engine refuses a stop of a run that no
+// longer runs, or of a plan at another planRev), not the run 2 the chat still follows.
+test('Stop beside a rerun older plan\'s answer arms a stop of that plan\'s run, and sends that run', async () => {
   const old = { ...PLAN, id: 'aaaaaaaaaaaa', planRev: 3, state: 'stopped', created: '2026-12-07T05:00:00Z' };
   const plans = [PLAN, old];
   const w = await page(plans);
-  $(w, `#plan-resume-${old.id}`).click();
+  $(w, `#plan-rerun-${old.id}`).click();
   $(w, '#plan-confirm').click();
   await settle(); await settle(); await settle();
   assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${old.id}/resume`]);
-  plans[1] = { ...old, state: 'running', run: 3 };  // run 2 ended and run 3 started; the log poll has not seen run 2 end
+  plans[1] = { ...old, state: 'running', run: 3, planRev: 4 };  // run 2 ended and run 3 started; the log poll has not seen run 2 end
   $(w, '#plan-chat-stop').click();
-  assert.match(barText(w), /Confirm \(plan aaaaaaaaaaaa at rev 3\):Stop plan aaaaaaaaaaaa, run 2/);
+  assert.match(barText(w), /Confirm \(plan aaaaaaaaaaaa at rev 4\):Stop plan aaaaaaaaaaaa, run 3/);
   $(w, '#plan-confirm').click();
   await settle(); await settle(); await settle();
-  assert.deepEqual(w.planPosts.pop(), { url: `api/plans/${old.id}/stop`, body: { repo: 'sample', run: 2 } });
+  assert.deepEqual(w.planPosts.pop(), { url: `api/plans/${old.id}/stop`, body: { repo: 'sample', run: 3, rev: 4 } });
 });
 
 // Bug it catches: a quick command that clears the question typed and not sent yet.

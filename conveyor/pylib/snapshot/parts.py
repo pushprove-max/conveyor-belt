@@ -57,6 +57,50 @@ def researchwt(f):
     return ""
 
 
+REPORT_HEAD = 4096  # the bytes of a report read for its title
+REPORT_FOUND = 600  # the most characters of what a report found
+INDEX_MAX = 1 << 20  # the bytes of reports/INDEX.md read
+
+
+def reportindex(root):
+    """{report path from the worktree: what it found} of reports/INDEX.md, whose lines the research lane writes as
+    "<date> <path> <what it found, in one line>" (lanes/research.sh), the path from the worktree or from reports/; a
+    line of another shape says nothing. {} with no index."""
+    out = {}
+    with contextlib.suppress(OSError), open(os.path.join(root, "INDEX.md"), encoding="utf-8", errors="replace") as fh:
+        for ln in fh.read(INDEX_MAX).splitlines():
+            w = ln.strip().lstrip("-* ").split(None, 2)
+            if len(w) == 3 and re.fullmatch(r"\d{4}-\d\d-\d\d", w[0]) and w[1].endswith(".md"):
+                out[w[1] if w[1].startswith("reports/") else f"reports/{w[1]}"] = w[2].strip()[:REPORT_FOUND]
+    return out
+
+
+def reports(f):
+    """researchReports: the research lane's reports, each .md file under reports/ of its worktree (researchwt()) but
+    the lane's index of them, reports/INDEX.md; newest first (by time, then path), every one, as Start plan offers no other way to pick one: {path, from the
+    worktree; title, its first "# " line, "" with none; found, its line of the index (reportindex()), only when the
+    index has one}. The planner runs in a worktree of main, which has no report, so found is what a brief can carry of
+    it. A link is left out, as a lane writes only files. None with no research lane or no reports/ folder."""
+    rw = researchwt(f)
+    root = os.path.join(rw, "reports") if rw else ""
+    if not root or not os.path.isdir(root) or os.path.islink(root):
+        return None
+    found = []
+    for d, _, names in os.walk(root):
+        for n in names:
+            p = os.path.join(d, n)
+            if n.endswith(".md") and not (d == root and n == "INDEX.md") and not os.path.islink(p):
+                with contextlib.suppress(OSError):
+                    found.append((os.path.getmtime(p), os.path.relpath(p, rw)))
+    index, out = reportindex(root), []
+    for _, rel in sorted(found, key=lambda x: (-x[0], x[1])):
+        title = ""
+        with contextlib.suppress(OSError), open(os.path.join(rw, rel), encoding="utf-8", errors="replace") as fh:
+            title = next((ln[2:].strip()[:200] for ln in fh.read(REPORT_HEAD).splitlines() if ln.startswith("# ")), "")
+        out.append({"path": rel, "title": title, **({"found": index[rel]} if index.get(rel) else {})})
+    return out
+
+
 def priced(f, rows):
     """(the cards priced, the prices part, whether they were priced): dashboard_limit.py cardlines of the rows."""
     pp = pk(f, "prices", {})

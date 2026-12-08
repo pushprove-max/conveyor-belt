@@ -45,6 +45,16 @@ plansave() {
   jq -c "${@:3}" --arg now "$(clock)" "($2) | .planRev += 1 | .updated = \$now" "$f" > "$n" && mv -f "$n" "$f" || { rm -f "$n"; return 1; }
 }
 planevent() { printf '%s\n' "$2" >> "$PLANS/$1/events.jsonl"; } # <id> <event json>
+planrevdie() { plandie "plan $1 is at planRev $2, not $3: it changed since it was read; nothing changed"; } # <id> <rev> <wanted>
+# <id> <planRev, or "" for any> <command...>: the command run only while plan.json is at that planRev, else refused
+# (exit 2) with nothing changed. The caller holds the plan's lock, so no run starts between the check and the command.
+planat() {
+  local id=$1 want=$2 rev
+  shift 2
+  rev=$(jq -r '.planRev' "$PLANS/$id/plan.json") || return 1
+  [ -z "$want" ] || [ "$rev" = "$want" ] || { planrevdie "$id" "$rev" "$want"; return; }
+  "$@"
+}
 # <id>: what the plan has spent, the sum of its ledger lines; null when one of them has no price.
 planspent() {
   [ -s "$PLANS/spend.jsonl" ] || { echo 0; return 0; }
@@ -252,15 +262,17 @@ planrun() {
   [ ! -e "$wt" ] || tadrop "$wt"
   planlocked "$id" planfinish "$id" "$n" "$st" "$why"
 }
-# <id>: its live run ended with the whole tree it started (taend(), lib/testaction.sh), and the run ended stopped
-# (planfinish()); its talk, events and earlier runs' files are kept. No lock is held while the tree ends, as the
-# runner takes the plan's lock to write its own end. A plan with no live run is left as it is. What it prints is the
-# state the record holds at its end: a run whose CLI had ended before the stop reached it is recorded by its runner as
-# it ended (done, say), and the stop then says so. <run>, when given, is the run the caller means to stop: while
-# another run lives (one started since), the stop is refused (exit 2) and nothing is stopped.
+# <id> [<run>] [<planRev>]: its live run ended with the whole tree it started (taend(), lib/testaction.sh), and the run
+# ended stopped (planfinish()); its talk, events and earlier runs' files are kept. No lock is held while the tree ends,
+# as the runner takes the plan's lock to write its own end. A plan with no live run is left as it is. What it prints is
+# the state the record holds at its end: a run whose CLI had ended before the stop reached it is recorded by its runner
+# as it ended (done, say), and the stop then says so. With a run, another live run is refused (exit 2); with a
+# planRev, a record at another one (a run started since the caller read it) is refused (exit 2): nothing is stopped,
+# and both are checked on the same read the stop acts on.
 planstop() {
-  local id=$1 r state pid ps n
-  r=$(<"$PLANS/$id/plan.json") && jqget "$r" state state pid pid pstart ps run n || return 1
+  local id=$1 want=${3:-} r state pid ps n rev
+  r=$(<"$PLANS/$id/plan.json") && jqget "$r" state state pid pid pstart ps run n planRev rev || return 1
+  [ -z "$want" ] || [ "$rev" = "$want" ] || { planrevdie "$id" "$rev" "$want"; return; }
   [ "$state" = running ] || { echo "conveyor: plan $id has no live run (its last ended $state); nothing changed"; return 0; }
   [ -z "${2:-}" ] || [ "$2" = "$n" ] || { plandie "run $2 is not the live run of plan $id (run $n is); nothing stopped"; return; }
   ! p_alive "$pid" "$ps" || taend "$pid"
@@ -366,19 +378,23 @@ planlist() {
 # <subcommand> <its arguments>: the one plancmd names; a wrong form is refused (exit 2) with the forms conveyor.sh's
 # command table gives (`conveyor.sh` with no command prints them).
 plancmd() {
-  local c=${1:-} m
+  local c=${1:-} m run=''
   shift
   case $c:$# in
     start:*) planstart "$@" ;;
     list:0) planlist ;;
-    step:2 | mockup:2 | resume:1 | stop:1 | stop:2 | review:[1-9]* | artifact:4 | decide:3 | decide:4 | gate:1 | preflight:1 | file:[1-3])
+    step:2 | mockup:2 | resume:1 | resume:3 | stop:[1-4] | review:[1-9]* | artifact:4 | decide:3 | decide:4 | gate:1 | preflight:1 | file:[1-3])
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
+      # A stop's run is its last word when it has two or four: `stop <id> [--rev <planRev>] [<run>]`.
+      [ "$c" != stop ] || { m=' [<run>]'; (($# % 2)) || run=${!#}; }
+      [[ $c != resume && $c != stop || $# = 1 || ($c = stop && $# = 2) || ($2 = --rev && $3 =~ ^(0|[1-9][0-9]{0,8})$) ]] \
+        || { plandie "plan $c takes <id> [--rev <planRev>]$m, not: $*"; return; }
+      [ -z "$run" ] || [[ $run =~ ^[1-9][0-9]{0,8}$ ]] || { plandie "a run is a number from 1, not $run; nothing stopped"; return; }
       case $c in
         step) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" ;;
         mockup) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" mockup ;;
-        resume) planlocked "$1" plango "$1" "" ;;
-        stop) [[ ${2:-1} =~ ^[1-9][0-9]{0,8}$ ]] || { plandie "a run is a number from 1, not $2; nothing stopped"; return; }
-          planstop "$1" "${2:-}" ;;
+        resume) planlocked "$1" planat "$1" "${3:-}" plango "$1" "" ;;
+        stop) planstop "$1" "$run" "${3:-}" ;;
         review) prvreview "$@" ;;
         artifact) prvartifact "$@" ;;
         decide) prvdecide "$@" ;;
@@ -386,6 +402,6 @@ plancmd() {
         preflight) pfpreflight "$1" ;;
         file) pffile "$@" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> <message file>, mockup <id> <message file>, resume <id>, stop <id> [<run>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <finding> accept|defer|decline [<reason file>], gate <id>, preflight <id> or file <id> [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, step <id> <message file>, mockup <id> <message file>, resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <finding> accept|defer|decline [<reason file>], gate <id>, preflight <id> or file <id> [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }

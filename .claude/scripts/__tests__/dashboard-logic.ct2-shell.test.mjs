@@ -102,3 +102,31 @@ test('planArmedLive and planStartBody: a start is bound to the newest plan; a so
   assert.deepEqual(plain(CT.planStartBody({ source: 'issue', record: '#12', brief: 'x', planner }, ROLE).body),
     { cli: 'opencode', model: 'opencode:prov/m-2', effort: 'medium', message: 'From GitHub issue #12:\n\nx' });
 });
+
+// Bug it catches: a source's records read from another project (the Board part of the project steered, or a Foreman
+// note of a project it shares a Foreman with), two notes of one time and card given one id (the second could not be
+// picked), or a list not read shown as empty.
+test('planRecords: each source lists project repo\'s own records, each id once; null when its part is not read', () => {
+  const board = { repo: 'a', open: { issues: [{ issue: 1, title: 'A one' }] }, others: { b: { repo: 'b', open: { issues: [{ issue: 7, title: ' B seven ' }, { issue: 'x' }] } } } };
+  const note = { at: '2026-12-07T10:00:00Z', card: 'c1-5', text: 'Loop drops a card' };
+  const health = { pluginBugs: [{ repo: 'a', file: '~/f/plugin-bugs.md', notes: [{ ...note, text: 'Not b' }] },
+    { repo: 'b', file: '~/f/plugin-bugs.md', notes: [note, { ...note, text: 'Second' }, { at: null, card: '-', text: 'Bare' }] }] };
+  const rules = { repo: 'b', researchReports: [{ path: 'reports/q.md', title: 'Queue latency' }, { path: '' }] };
+  assert.deepEqual(plain(CT.planRecords('issue', { board }, 'b')), [{ id: '#7', label: '#7 B seven', brief: 'Plan GitHub issue #7: B seven' }]);
+  assert.deepEqual(plain(CT.planRecords('report', { rules }, 'b')),
+    [{ id: 'reports/q.md', label: 'Queue latency (reports/q.md)', brief: 'Plan from research report reports/q.md: Queue latency' }]);
+  assert.deepEqual(plain(CT.planRecords('note', { health }, 'b')).map((r) => [r.id, r.brief]),
+    [['2026-12-07T10:00:00Z · card c1-5', 'Loop drops a card'], ['2026-12-07T10:00:00Z · card c1-5 (2)', 'Second'], ['Bare', 'Bare']]);
+  assert.deepEqual(['issue', 'report', 'note'].map((k) => CT.planRecords(k, {}, 'b')), [null, null, null]);
+  assert.equal(CT.planRecords('prompt', { board, health, rules }, 'b'), null);
+});
+
+// Bug it catches: the stepper always on the newest plan, so a plan opened in Saved plans never shows; or an opened
+// plan gone from the list (deleted on the host) leaves the stepper on nothing.
+test('planInView: the plan opened while the list holds it, else the newest', () => {
+  const older = { ...PLAN, id: 'ba9876543210' };
+  assert.equal(CT.planInView([PLAN, older], older.id), older);
+  assert.equal(CT.planInView([PLAN], older.id), PLAN);
+  assert.equal(CT.planInView([PLAN, older], null), PLAN);
+  assert.equal(CT.planInView(null, older.id), null);
+});

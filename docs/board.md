@@ -679,25 +679,34 @@ hides it there. When you leave **Plan**, the dock is open or closed again as it 
 **Review plan** and **File held issues**. The stage you are on is on the right, with **Previous stage** and **Next
 stage**. A stage gets a tick only when the plan has saved its result. You can open a stage only when each stage
 before it has a tick. Clicks do not change the ticks. Plan shows one project at a time. Use the steering bar to pick
-the project. Each project keeps its own stage and Start plan draft when you change to another project.
+the project. Each project keeps its own stage, the plan you opened and its Start plan draft when you change to another
+project.
 
 **Start plan** is the first stage. Pick the source: **New prompt**, **GitHub issue**, **Research report** or
-**Foreman note**. For a source other than **New prompt**, type the issue, report or note. When you change the source,
-the field is empty again. Then write the brief. Pick the CLI, model and effort of the **Planner**, **Reviewer** and
+**Foreman note**. For a source other than **New prompt**, pick the record in **Select record**: the open issues of the
+project, the reports in `reports/` of its research lane (but its `reports/INDEX.md`), or the notes of its Foreman. A
+pick puts a brief for that record in the brief box. The planner cannot read the issue or the report, so the brief of an
+issue has the first paragraph of its body, and the brief of a report has its line in `reports/INDEX.md`. If the Board has not read the list yet, or the list is empty, a line says so in place of the
+menu. When the Board reads a new list (an issue closed, a report or a note added), the menu shows it. When you change the source, the record is empty again. Then write or change the brief. Pick the CLI, model and effort of the **Planner**, **Reviewer** and
 **Judge** seats. For Claude and Codex, the list has only the models that a plan can run on. For another CLI, the list
 has the models of the CLI from the Rules tab, then **Other…** to type a name. A model that the list does not have
 shows "(not listed)". A seat that cannot start shows **Cannot start** and the reason, for example a Claude or Codex
 model that a plan does not run on. When you change the CLI, the seat keeps its effort if the new CLI takes it. The
 **Planner** seat runs the plan. The **Reviewer** and **Judge** seats are kept for **Review plan**.
 
-**Start plan** makes a new plan. It refuses a blank brief, and a source with no issue, report or note typed. After a
-start, the brief is empty again. **Saved plans** lists the project's plans. **Resume plan** shows only for a plan
-whose last run stopped or failed before it answered. It runs that turn again and makes no new plan. The bar above the
-stage has **Stop run** for each plan that runs. **Start plan**, **Resume plan** and **Stop run** do not run at once:
-the bar asks you to confirm, with the plan's revision. **Confirm and run** reads the plans again and then sends it. If
-the plan changed its revision, the bar sends nothing and tells you to ask again. A stop names the run that the bar
+**Start plan** makes a new plan. It refuses a blank brief, and a source with no record picked. After a start, the
+brief is empty again, and the stages show the new plan. **Saved plans** lists the project's plans. The stages show
+the newest plan until you click
+**Resume plan** on another one. **Resume plan** opens that plan on the **Decisions** stage and costs nothing.
+**Previous stage** goes back to **Saved plans**. The plan that the stages show says **in view**. **Run turn again**
+shows only for a plan whose last run stopped or failed before it answered. It runs that turn again, which costs
+money, makes no new plan, and shows that plan in the stages. The bar above the stage has **Stop run**
+for each plan that runs. **Start plan**, **Run turn again** and **Stop run** do not run at once: the bar asks you to
+confirm, with the plan's revision. **Confirm and run** reads the plans again and then sends it. If the plan changed
+its revision, the bar sends nothing and tells you to ask again. **Run turn again** and **Stop run** also send the
+revision, and the build machine refuses them if a run started after that read. A stop names the run that the bar
 shows. If a newer run of the plan started since, the stop stops nothing and the bar tells you why. Only an admin can
-start, resume or stop a plan.
+start, run again or stop a plan.
 
 **Decisions** is the second stage. The list on the left has the plan's decisions, with a tick on each decision that
 has an option picked. The decision you are on has 2 to 4 option cards, each with a small picture of its layout and its pros and cons, and a table that
@@ -759,9 +768,9 @@ takes no more dispositions. When a new review round starts, the marks you did no
 cannot read the review, the stage tells you why. If it cannot read some findings, the stage tells you how many it did
 not show.
 
-Each stage has the plan chat below it. Type a question and press Enter: it goes to the planner of the newest plan at
-once. The answer comes into the chat while the planner writes it, with **Stop**. **Stop** asks you to confirm in the
-bar, as **Stop run** does, a stop of the plan that writes the answer. The chat takes these commands. Type `/help` to
+Each stage has the plan chat below it. Each plan has its own chat: when you open another plan, the chat shows only
+what you and its planner said. Text that you typed and did not send stays with its plan. Type a question and press Enter: it goes to the planner of the plan in view at once. The answer comes into the chat while the planner writes it, with **Stop**. **Stop** asks you to confirm in the
+bar, as **Stop run** does, a stop of the run of the plan in view. The chat takes these commands. Type `/help` to
 see them. A command button below the chat keeps the text that you typed and did not send:
 
 - `Option A` to `Option D` picks that option of the decision on the Decisions stage, as a click on its card does.
@@ -771,8 +780,8 @@ see them. A command button below the chat keeps the text that you typed and did 
   with the lens `general`. The review continues on the host after the bar shows that it started. If a seat is not
   complete or cannot start, the chat tells you why and nothing is sent. `/mockup` asks the planner for the mockup,
   and its answer becomes the plan's mockup (`conveyor.sh plan mockup`). `/file` files the plan's held issues.
-- `/stop` asks you to confirm a stop of the run that writes the answer in the chat. With no such run, it stops the
-  run of the newest plan.
+- `/stop` asks you to confirm a stop of the run of the plan in view. It never stops a run of another plan. With no
+  run of the plan in view, the chat says so.
 - `/model <cli> <model> <effort>` sets the **Planner** seat that **Start plan** uses. The CLI, model and effort must
   each be one that the seat's lists have, in full. Otherwise the chat says what is wrong and changes nothing. A new
   seat cancels the action that waits for you to confirm it.

@@ -2,6 +2,7 @@
 """The open issues as the snapshot's last jq gives them (lib/snapshot.sh snapshot(), the comments above $cols and
 $openpart there): the column of each ($cols, for moved.json), open (held, umbrellas, issues, split), and the newest
 card of an issue when the owner or the engine shut it (shutcard; depstate is cards.depstate())."""
+from ..ruletext import paragraphs
 from .cards import needs
 from .jqv import alt, capture, each, g, jin, tonumber, tostring, truth, unique
 from .upnext import level, openedby
@@ -145,10 +146,19 @@ def heldcount(h):
     return "landedOpen" if h.get("landedOpen") is not None else "labelOrRule"
 
 
+ISSUE_LEAD = 600  # the most characters of an issue's lead
+
+
+def lead(body):
+    """An issue's lead: the first paragraph of its body, at most ISSUE_LEAD characters; "" with none. The Board's Start
+    plan puts it in the brief, as a plan's planner cannot read the issue (lib/planrun.sh runs it with no GitHub token)."""
+    return next(iter(paragraphs(body if isinstance(body, str) else "")), "")[:ISSUE_LEAD]
+
+
 def openpart(s):
     """$openpart: every open issue, held or queued or on the belt; null when the issues were not listed. Each issue's
     countIn is the count of the split it is in (belt, queued, or its held row's heldcount()), and split is the tally of
-    them: the Board's count filters show the issues behind a count by it."""
+    them: the Board's count filters show the issues behind a count by it. Each issue's lead is lead() of its body."""
     i = s.i
     op, up, q = i["iss"], i["ua"], i["q"]
     if op is None or up is None or q is None:
@@ -164,7 +174,7 @@ def openpart(s):
             "done": sum(1 for p in x["parts"] if not truth(p.get("open")) or jin(p.get("number"), unp)), "all": len(x["parts"]),
             "inFlight": [p["number"] for p in x["parts"] if isinstance(p.get("number"), (int, float)) and jin(p["number"], ob)],
             "closed": [p.get("ref") for p in x["parts"] if not truth(p.get("open"))]} for x in op if alt(x.get("parts"), []) != []]
-    iss = sorted([{"issue": x.get("number"), "title": alt(x.get("title"), "")[:200], "priority": level(labels(x), i["prio"]), "labels": labels(x),
+    iss = sorted([{"issue": x.get("number"), "title": alt(x.get("title"), "")[:200], "lead": lead(x.get("body")), "priority": level(labels(x), i["prio"]), "labels": labels(x),
                    "created": x.get("createdAt"), "dependsOn": [*needs(x.get("body"))[0], *needs(x.get("body"))[1]], "countIn": ("belt" if jin(x.get("number"), ob) else "queued" if jin(x.get("number"), qd) else hc[tostring(x.get("number"))]),
                    **s.byis(x)} for x in op],
                  key=lambda r: r["issue"])

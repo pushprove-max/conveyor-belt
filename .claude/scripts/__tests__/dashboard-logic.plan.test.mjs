@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Plan stepper's stage rules (parts/ct-shell-rules.js, window.CT_SHELL.planStages), called with plain data: which
-// stages are done and open from the saved artifacts alone, and the stage shown for the one asked for.
+// stages are done and open from the saved artifacts alone, and the stage shown for the one asked for; and the brief a
+// record picked in Start plan fills in (CT_SHELL.planRecords).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -94,4 +95,15 @@ test('plan review: each seat is estimated by its own model, and accepts are reco
   const st = { disp: { F1: { state: 'accept', reason: '' }, F2: { state: 'decline', reason: 'why' }, F3: { state: 'defer', reason: '' } } };
   assert.deepEqual(plain(RV.dispositions(st, { findings: [f('F1'), f('F2'), f('F3'), { id: 'F4', disposition: { state: 'defer' } }] })),
     [{ id: 'F2', how: 'decline', reason: 'why' }, { id: 'F3', how: 'defer' }, { id: 'F1', how: 'accept' }]);
+});
+
+// Bug it catches: a picked issue's or report's brief held only its number or path and title, which the planner, in a
+// worktree of main with no GitHub token and no report, cannot read; the queue latency report's brief left out that it
+// found a way to cut snapshot latency on 500-issue repos.
+test('planRecords: an issue\'s brief carries its lead, a report\'s what it found', () => {
+  const board = { repo: 'b', open: { issues: [{ issue: 7, title: 'Slow scan', lead: ' Scan only new commits. ' }] } };
+  const rules = { repo: 'b', researchReports: [{ path: 'reports/2026-12-05/queue.md', title: 'Queue latency', found: 'Reduce queue snapshot latency on 500-issue repos.' }] };
+  assert.equal(CT.planRecords('issue', { board }, 'b')[0].brief, 'Plan GitHub issue #7: Slow scan\n\nScan only new commits.');
+  assert.equal(CT.planRecords('report', { rules }, 'b')[0].brief,
+    'Plan from research report reports/2026-12-05/queue.md: Queue latency\n\nIt found: Reduce queue snapshot latency on 500-issue repos.');
 });

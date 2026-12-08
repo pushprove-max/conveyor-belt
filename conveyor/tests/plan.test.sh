@@ -237,6 +237,28 @@ t_planstopdone() {
   [ "$(pl_rec "$id" .state)" = 'done' ] || fail "the run the CLI had ended is not recorded done: $(pl_rec "$id" .)"
   grep -q 'run 1 ended done before the stop reached it' "$T/$CASE/stop" || fail "plan stop did not say the run had ended done: $(cat "$T/$CASE/stop")"
 }
+# Bug it catches: a Stop or a resume confirmed on the Board at one planRev acted on the plan after a run started since
+# (the Board's Stop of run 1 stopped run 2): with --rev, plan stop and plan resume refuse a plan at another planRev.
+t_planrev() {
+  local id rev out rc
+  pl_setup
+  touch "$STUB/pl-hold"
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
+  wait_until "[ -s '$STUB/pl-tree' ]" || fail "the held run never started"
+  rev=$(pl_rec "$id" .planRev)
+  out=$(loop plan stop "$id" --rev $((rev - 1)) 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"changed since it was read"* ]] || fail "a stop at an older planRev was not refused (exit $rc): $out"
+  [ "$(pl_rec "$id" .state)" = running ] || fail "a stop at an older planRev stopped the run: $(pl_rec "$id" .)"
+  # The Board's form: the planRev and the run its bar named (dashboard_server_plans.py's plan_script()).
+  loop plan stop "$id" --rev "$rev" 1 > /dev/null || fail "plan stop of run 1 at the plan's planRev failed"
+  [ "$(pl_rec "$id" '"\(.state) \(.run)"')" = 'stopped 1' ] || fail "the plan is not stopped: $(pl_rec "$id" .)"
+  rev=$(pl_rec "$id" .planRev)
+  out=$(loop plan resume "$id" --rev $((rev - 1)) 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"changed since it was read"* ]] || fail "a resume at an older planRev was not refused (exit $rc): $out"
+  [ "$(pl_rec "$id" '"\(.state) \(.run)"')" = 'stopped 1' ] || fail "a refused resume ran the turn: $(pl_rec "$id" .)"
+  out=$(loop plan stop "$id" --rev x 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"takes <id> [--rev <planRev>]"* ]] || fail "a --rev that is no number was not refused (exit $rc): $out"
+}
 # Bug it catches: a planning run that failed wrote its error or spend into the belt's state (its records, control
 # record or limit marks), where it could hold back the cards.
 t_planerror() {

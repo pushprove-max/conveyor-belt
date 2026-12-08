@@ -844,10 +844,14 @@ Plans:
 - `plan mockup <id> <message file | ->` starts a turn as `plan step` does. When the turn ends with an answer, the
   answer is kept as the plan's mockup `mockup`, as `plan artifact <id> mockup mockup` keeps it. A `plan resume` of
   that turn keeps its answer as the mockup too.
-- `plan resume <id>` runs the last turn again when it ended with no answer: it was stopped, it failed or it timed out.
-- `plan stop <id> [<run>]` stops the turn that runs, with each process that it started. The messages, the events and
-  the output of the earlier turns stay. If the turn ended before the stop got to it, the command says how it ended.
-  With `<run>`, the command stops only that run: if another run of the plan runs, it stops nothing and exits 2.
+- `plan resume <id> [--rev <planRev>]` runs the last turn again when it ended with no answer: it was stopped, it
+  failed or it timed out.
+- `plan stop <id> [--rev <planRev>] [<run>]` stops the turn that runs, with each process that it started. The
+  messages, the events and the output of the earlier turns stay. If the turn ended before the stop got to it, the
+  command says how it ended. With `<run>`, the command stops only that run: if another run of the plan runs, it stops
+  nothing and exits 2.
+- With `--rev`, `plan resume` and `plan stop` change nothing and exit 2 if the plan's `planRev` (in `plan list`) is
+  not that number, for example when a run started after you read it.
 - `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent. Its `saved` tells
   if the plan has a decision, a mockup, a review that is done and not stale, and its issues filed. Its `mockups`
   gives the `name` and `sha256` of each mockup, the last changed at the end. Its `decisions` has the text of each

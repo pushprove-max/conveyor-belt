@@ -45,8 +45,8 @@ esac
 '''
 START = {'repo': 'sample', 'cli': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high', 'usd': 2.5, 'message': 'Plan the login page.'}
 POSTS = (('/api/plans', START), (f'/api/plans/{ID}/step', {'repo': 'sample', 'message': 'And the logout.'}),
-         (f'/api/plans/{ID}/mockup', {'repo': 'sample', 'message': 'Draw it.'}), (f'/api/plans/{ID}/resume', {'repo': 'sample'}),
-         (f'/api/plans/{ID}/stop', {'repo': 'sample', 'run': 2}), (f'/api/plans/{ID}/file', {'repo': 'sample'}))
+         (f'/api/plans/{ID}/mockup', {'repo': 'sample', 'message': 'Draw it.'}), (f'/api/plans/{ID}/resume', {'repo': 'sample', 'rev': 3}),
+         (f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': 2}), (f'/api/plans/{ID}/file', {'repo': 'sample'}))
 SEAT = {'cli': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high'}
 REVIEW = {'repo': 'sample', 'seats': [dict(SEAT, lens='security'), dict(SEAT, model='claude-sonnet-5-5', lens='ux')], 'judge': dict(SEAT, effort='max')}
 DECLINE = {'repo': 'sample', 'finding': 'F2', 'how': 'decline', 'reason': 'Out of scope: the logout is its own issue.'}
@@ -132,8 +132,27 @@ class PlanRoutes(unittest.TestCase):
         self.assertEqual(r.status, 200, f'member_reads_log: GET {LOG} by a member answered {r!r}')
         r = dh.get('/api/plans?repo=sample', ana)
         self.assertEqual((r.status, r.json()), (200, [{'id': ID, 'run': 1}]), f'member_reads_list: GET /api/plans by a member answered {r!r}')
-        r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample'}, self.adm)
+        r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3}, self.adm)
         self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: run 1 stopped'), f'admin_stops: POST stop by an admin answered {r!r}')
+
+    def test_stop_and_resume_name_the_confirmed_rev_to_the_host(self):
+        # Bug it catches: a Stop confirmed on run 1 that names only the plan, so a run started from the CLI between the
+        # Board's last read and the host's command is the one stopped (or resumed): the host is given --rev, which
+        # `plan stop|resume` checks, and a body with no rev, or one of another shape, runs nothing.
+        for act in ('stop', 'resume'):
+            path = f'/api/plans/{ID}/{act}'
+            for body in ({'repo': 'sample'}, {'repo': 'sample', 'rev': True}, {'repo': 'sample', 'rev': -1},
+                         {'repo': 'sample', 'rev': '3'}, {'repo': 'sample', 'rev': 1.5}):
+                r = dh.post(path, body, self.adm)
+                self.assertEqual(r.status, 400, f'rev_refused: POST {path} {body} answered {r!r}')
+        self.assert_nothing_ran('bad_rev_runs_nothing')
+        r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 7}, self.adm)
+        self.assertEqual(r.status, 200, f'stop_rev: POST stop with rev 7 answered {r!r}')
+        r = dh.post(f'/api/plans/{ID}/resume', {'repo': 'sample', 'rev': 8}, self.adm)
+        self.assertEqual(r.status, 202, f'resume_rev: POST resume with rev 8 answered {r!r}')
+        self.end_runner()
+        for want in (f'plan stop {ID} --rev 7', f'plan resume {ID} --rev 8'):
+            self.assertIn(f'CONVEYOR_MAIN={HM} {want}\n', calls(), f'rev_sent: the host was not asked {want!r}')
 
     def test_bad_and_traversing_ids_run_nothing(self):
         # Bug it catches: an id or cursor of another shape put into the host's command or path (../ out of the plans
@@ -200,16 +219,16 @@ class PlanRoutes(unittest.TestCase):
         # Bug it catches: the mockup sent as a plain planner turn, which saves no mockup; a Stop that names no run, so
         # it stops a run started since; or a run of another shape put into the host's command.
         for run in ('2', True, 0, 2.0):
-            r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'run': run}, self.adm)
+            r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': run}, self.adm)
             self.assertEqual(r.status, 400, f'bad_run_refused: POST stop with run {run!r} answered {r!r}')
         self.assert_nothing_ran('bad_bodies_run_nothing')
         r = dh.post(f'/api/plans/{ID}/mockup', {'repo': 'sample', 'message': 'Draw it.'}, self.adm)
         self.assertEqual((r.status, r.json()['runId']), (202, f'{ID}.2'), f'mockup_202: POST mockup answered {r!r}')
         self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), 'Draw it.', 'mockup_message_on_stdin')
         self.assertIn(f'plan mockup {ID} -', calls(), 'mockup_command')
-        r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'run': 2}, self.adm)
+        r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': 2}, self.adm)
         self.assertEqual(r.status, 200, f'stop_run_200: POST stop with run 2 answered {r!r}')
-        self.assertTrue(calls().endswith(f'plan stop {ID} 2'), f'stop_names_its_run: the host was asked {calls()!r}')
+        self.assertTrue(calls().endswith(f'plan stop {ID} --rev 3 2'), f'stop_names_its_run: the host was asked {calls()!r}')
 
     def test_a_launch_that_hangs_is_cut_at_its_limit(self):
         # Bug it catches: a launch with no bound, or with one of the handler's timeout or more, which holds the request
@@ -267,7 +286,7 @@ class PlanRoutes(unittest.TestCase):
             ds.change_store(lambda st: ds.user_action(st, 'role', 'max', 'member'))
             return got
         with mock.patch.object(ds.Handler, 'json_body', body_then_demote):
-            r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample'}, self.adm)
+            r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3}, self.adm)
         self.assertEqual(r.status, 403, f'demoted_mid_request: POST /api/plans/{ID}/stop by max, made a member as its body came, answered {r!r}')
         self.assert_nothing_ran('demoted_runs_nothing')
 
