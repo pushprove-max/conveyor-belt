@@ -1,0 +1,220 @@
+# SPDX-License-Identifier: Apache-2.0
+# The filing of a plan: `conveyor.sh plan preflight <id> | plan file <id>` (plancmd(), lib/planrun.sh). A plan's batch
+# is its decision artifact `batch` (plan artifact <id> decision batch <file>), so the review and its gate (prvgate(),
+# lib/planreview.sh) cover it with the rest. It is one JSON object, read as an allowlist (PFOK):
+#   {"plan": "<a decision of the plan: its Markdown>", "mockup": "<a mockup of the plan: its approved HTML>" (or null, or
+#   no such key), "issues": [{"title": "...", "body": "..."}, ...]}
+# with 2 to 40 issues: @1 the umbrella, @2 to @N its children, in order. A child whose body has a line that starts with
+# `Mockup lines:` builds part of the mockup: a UI child, which gets the mockup as its approved one (commands/mockup.sh).
+# Kept with the plan, in PLANS/<id>/filing:
+#   batch.json      the frozen batch, read-only: {plan: {name, sha256}, mockup: {name, sha256} or null, issues: [{at,
+#                   title, body, digest}]}, digest the sha256 of the issue's {title, body} as one JSON line.
+#   plan/<name>, mockup.html  the frozen plan and mockup, read-only: what planissues reads.
+#   journal.json    the filing journal: {batchDigest (the sha256 of batch.json), state (filing, stopped or done), pid and
+#                   pstart (the filing command while it runs), reason, created, updated, issues: [{at, title, digest, ui,
+#                   state, url, number, attached, mockup}]}. An issue's state is pending (not yet asked), filed (its
+#                   link read: reconciled), ambiguous (its create was asked and gave no link, so it may be on GitHub) or
+#                   unfiled (never asked); attached is null for @1, else if it is a sub-issue of @1 yet; mockup is
+#                   {sha256, file} once a UI child's mockup is stored, else null.
+#   planissues.err  the errors of the planissues run.
+# Nothing in a batch is filed twice: a filing that stops with an ambiguous issue stays stopped, and a later `plan file`
+# prints the journal and files nothing, until the owner says what GitHub holds for it: `plan file <id> --found <its
+# link>` (it is filed) or `plan file <id> --not-filed` (it is not). Then the filing goes on from the first issue not
+# filed. Sourced by commands/plan.sh after lib/planreview.sh.
+. "$HERE/lib/slices.sh" || return 1 # SPLITSIZE
+PFOK='def pfname: type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
+def pftext: type == "string" and (test("\u0000") | not);
+def batchok: type == "object" and has("plan") and has("issues") and ((keys - ["issues", "mockup", "plan"]) == [])
+  and (.plan | pfname) and (.mockup == null or (.mockup | pfname))
+  and (.issues | type == "array" and length >= 2 and length <= 40
+    and all(.[]; type == "object" and keys == ["body", "title"] and (.title | pftext) and (.body | pftext)));'
+# <id> <folder>: the plan's batch frozen in the folder (batch.json, plan/<name>, mockup.html), read-only; exit 2 with
+# why when the plan has no batch, or one that is not of the form PFOK takes, or one that names no artifact of the plan.
+pffreeze() {
+  local a=$PLANS/$1/artifacts b p mk ms='' ds
+  [ -f "$a/decision/batch" ] || { plandie "plan $1 has no batch: store it as its decision batch (plan artifact $1 decision batch <file>); nothing filed"; return; }
+  # Read whole (-s): a second JSON value after the object refuses the batch, not dropped unread.
+  b=$(jq -cs "$PFOK"'if length == 1 and (.[0] | batchok) then .[0] else empty end' "$a/decision/batch" 2> /dev/null)
+  [ -n "$b" ] || { plandie "the decision batch of plan $1 is not one JSON object {\"plan\": \"<decision>\", \"mockup\": \"<mockup>\", \"issues\": [{\"title\": \"...\", \"body\": \"...\"}, ...]} with 2 to 40 issues; nothing filed"; return; }
+  p=$(jq -r .plan <<<"$b") && mk=$(jq -r '.mockup // empty' <<<"$b") || return 1
+  [ -f "$a/decision/$p" ] || { plandie "plan $1 has no decision $p, which its batch names as the plan; nothing filed"; return; }
+  [ -z "$mk" ] || [ -f "$a/mockup/$mk" ] || { plandie "plan $1 has no mockup $mk, which its batch names; nothing filed"; return; }
+  mkdir -p "$2/plan" && cp "$a/decision/$p" "$2/plan/$p" || return 1
+  [ -z "$mk" ] || { cp "$a/mockup/$mk" "$2/mockup.html" && ms=$(p_sha256 < "$2/mockup.html"); } || return 1
+  ds=$(jq -c '.issues[] | {title, body}' <<<"$b" | while IFS= read -r x; do p_sha256 <<<"$x" || exit 1; done | jq -Rsc 'split("\n")[:-1]') || return 1
+  jq -c --arg ps "$(p_sha256 < "$2/plan/$p")" --arg ms "$ms" --argjson ds "$ds" '{plan: {name: .plan, sha256: $ps},
+    mockup: (if .mockup == null then null else {name: .mockup, sha256: $ms} end),
+    issues: [.issues | to_entries[] | {at: (.key + 1), title: .value.title, body: .value.body, digest: $ds[.key]}]}' <<<"$b" > "$2/batch.json" \
+    && chmod -R a-w "$2/batch.json" "$2/plan" && { [ -z "$mk" ] || chmod a-w "$2/mockup.html"; }
+}
+# <folder> [--filed <n>,<n>... | --check]: planissues run on the frozen batch in the folder (commands/parts.sh): with
+# --check it checks each issue and files nothing; else it files them held, those --filed names (the first ones, filed
+# before) left out, and prints each link as it is filed.
+pfplanissues() {
+  local d=$1 p tb=()
+  p=$(jq -r .plan.name "$d/batch.json") && mapfile -d '' tb < <(jq -j '.issues[] | .title, "\u0000", .body, "\u0000"' "$d/batch.json") || return 1
+  CONVEYOR_MAIN=$MAIN bash "$HERE/conveyor.sh" planissues "$d/plan/$p" ${PFMOCKUP:+--mockup "$d/mockup.html"} "${@:2}" "${tb[@]}" < /dev/null
+}
+# <id> <folder>: exit 2, saying which, when a child (@2 to @N) of the frozen batch is at or over one of the pack's split
+# thresholds (SPLITSIZE, lib/slices.sh; split.doneWhen, split.files, split.areas, split.chars), as its card would be
+# split again when it starts. The umbrella is not built, so it is not measured.
+pfsplitsize() {
+  local t1 t2 t3 t4 x rc=0
+  packget split.doneWhen t1 split.files t2 split.areas t3 split.chars t4 || return 1
+  # The first child at or over a threshold ends jq with exit 5 (halt_error), its line on stderr.
+  x=$(jq -r --arg area "$AREA" --argjson t "[$t1,$t2,$t3,$t4]" '.issues[] | select(.at > 1) | .at as $k
+    | ('"$SPLITSIZE"') | select((.doneWhen | length) >= $t[0] or (.files | length) >= $t[1] or .areas >= $t[2] or .chars >= $t[3])
+    | "@\($k) has \(.doneWhen | length) Done-when items, \(.files | length) files, \(.areas) areas and \(.chars) characters" | halt_error' "$2/batch.json" 2>&1 1> /dev/null) || rc=$?
+  [ "$rc" != 5 ] || { plandie "plan $1: issue $x, at or over one of the pack's split thresholds (split.doneWhen $t1, split.files $t2, split.areas $t3, split.chars $t4): make it smaller or two issues; nothing filed"; return; }
+  [ "$rc" = 0 ] || { plandie "plan $1: the size of its issues could not be read (${x:0:300}); nothing filed"; return; }
+}
+# <id> <folder>: each check of the filing, the first refusal its exit (2, or 1 for an item or a control of the mockup
+# that no issue builds): the gate (prvgate(): an open P0, a stale or failed review), the batch frozen in the folder
+# (pffreeze()), each check planissues makes before it files (planissues --check: the plan's items, the mockup's
+# `Mockup lines:` ranges and each control it draws, each issue's `## Cause`, `## Design`, Done when, `Benefit:` or
+# `Guards:`, `Labels:` and `Depends on: @<k>` lines, and the privacy check gh_write makes), then each child's size
+# (pfsplitsize()). Nothing is written to GitHub. The caller holds the plan's lock.
+pfready() {
+  prvgate "$1" || return
+  pffreeze "$1" "$2" || return
+  PFMOCKUP=$(jq -r '.mockup.name // empty' "$2/batch.json") pfplanissues "$2" --check || return
+  pfsplitsize "$1" "$2"
+}
+# `plan preflight <id>`: pfready() on a copy of the batch frozen in a temporary folder, removed at the end.
+pfpreflight() {
+  local t rc=0
+  t=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-preflight.XXXXXX") || return 1
+  planlocked "$1" pfready "$1" "$t" || rc=$?
+  chmod -R u+w "$t"; rm -rf "$t"
+  [ "$rc" = 0 ] && echo "conveyor: plan $1 passes each check of its filing; nothing filed"
+  return "$rc"
+}
+# <id> <jq filter> [jq option...]: the journal changed by the filter, updated now, through a new file moved over it.
+pfjset() {
+  local f=$PLANS/$1/filing/journal.json t
+  t=$f.$BASHPID
+  jq -c "${@:3}" --arg now "$(clock)" "($2) | .updated = \$now" "$f" > "$t" && mv -f "$t" "$f" || { rm -f "$t"; return 1; }
+}
+# <id> <why>: the filing stopped, with why: the first issue not filed is ambiguous when it was pending, as its create
+# may have been asked, and each pending one after it unfiled.
+pfstop() {
+  pfjset "$1" '([.issues[] | select(.state != "filed") | .at] | first) as $a
+    | .issues |= map(if .state != "pending" then . elif .at == $a then .state = "ambiguous" else .state = "unfiled" end)
+    | . + {state: "stopped", pid: null, pstart: null, reason: $w}' --arg w "$2"
+}
+# <id>: a line for each issue of the journal: what was filed, with its link (reconciled), and what is ambiguous or not filed.
+pfreport() {
+  jq -r --arg id "$1" '.issues[] | "conveyor: plan \($id): @\(.at) " + (if .state == "filed" then "reconciled: \(.url)"
+      + (if .attached == true then ", attached to @1" elif .attached == false then ", not yet attached to @1" else "" end)
+      + (if .mockup != null then ", its mockup stored" elif .ui then ", its mockup not yet stored" else "" end)
+    elif .state == "ambiguous" then "ambiguous: its create was asked of GitHub and gave no link: look on GitHub for \"\(.title)\""
+    elif .state == "unfiled" then "not filed" else "pending" end) + " (digest \(.digest[0:12]))"' "$PLANS/$1/filing/journal.json"
+}
+# <id> [--found <link> | --not-filed]: the filing claimed for this command, exit 0; exit 3 when it is done already (its
+# journal printed). A first filing freezes the batch and makes each check (pfready()) before its journal is written,
+# and leaves no folder when one refuses. A journal of a filing whose command no longer runs is stopped (pfstop()). A
+# stopped one with an ambiguous issue refuses (exit 2), as no issue of it may be filed twice, unless the owner says
+# what GitHub holds for it: --found <its link> holds it, takes the built label off and records it filed (another
+# issue's number of the journal refuses), --not-filed records it not filed. With none ambiguous,
+# each issue not filed is pending again and the filing goes on with what is left. The caller holds the plan's lock.
+pfclaim() {
+  local id=$1 d=$PLANS/$1/filing j st pid ps rc=0 a fn=''
+  j=$d/journal.json
+  case ${2-}:$# in
+    :1 | --not-filed:2) ;;
+    --found:3) [[ $3 =~ ^[^[:space:]]*/issues/([1-9][0-9]*)$ ]] && fn=${BASH_REMATCH[1]} || { plandie "plan $id: --found takes the link of the issue on GitHub (<repository link>/issues/<n>), not: ${3:0:200}; nothing changed"; return; } ;;
+    *) plandie "plan file takes <id> [--found <issue link> | --not-filed], not: ${*:2}; nothing changed"; return ;;
+  esac
+  if [ -f "$j" ]; then
+    jqget "$(<"$j")" state st pid pid pstart ps || return 1
+    if [ "$st" = filing ]; then
+      ! p_alive "$pid" "$ps" || { plandie "plan $id is being filed by process $pid; nothing filed"; return; }
+      pfstop "$id" "the filing command (process $pid) ended before the filing did" || return 1; st=stopped
+    fi
+    [ "$st" != 'done' ] || { pfreport "$id"; echo "conveyor: plan $id is filed already; nothing filed again"; return 3; }
+    a=$(jq -r '[.issues[] | select(.state == "ambiguous") | .at] | first // empty' "$j") || return 1
+    if [ -n "${2-}" ]; then
+      [ -n "$a" ] || { plandie "plan $id has no ambiguous issue, so $2 says nothing of one; nothing changed"; return; }
+      if [ "$2" = --not-filed ]; then pfjset "$id" '(.issues[] | select(.at == $a)).state = "unfiled"' --argjson a "$a" || return 1
+      elif jq -e --argjson n "$fn" 'any(.issues[]; .number == $n)' "$j" > /dev/null; then
+        plandie "plan $id: #$fn is another issue of its journal, not @$a; nothing changed"; return
+      else
+        # Its create stopped before planissues held it and took the built label off (heldissues()): done here.
+        locked control hold "$fn" > /dev/null 2>&1 || { plandie "plan $id: #$fn could not be held; nothing changed: run the command again"; return; }
+        gh_write issue edit "$fn" --remove-label "$BUILT" > /dev/null 2>&1 || echo "conveyor: plan $id: #$fn is held, but the $BUILT label could not be taken off it: take it off before you release it, as the belt skips an issue with it" >&2
+        pfjset "$id" '(.issues[] | select(.at == $a)) |= . + {state: "filed", url: $u, number: $n}' --argjson a "$a" --arg u "$3" --argjson n "$fn" || return 1
+      fi
+      a=''
+    fi
+    if [ -n "$a" ]; then
+      pfreport "$id" >&2
+      plandie "plan $id: its filing stopped ($(jq -r .reason "$j")); nothing is filed again, so no issue is filed twice: look on GitHub for @$a, \"$(jq -r --argjson a "$a" '.issues[] | select(.at == $a) | .title' "$j")\", then run plan file $id --found <its link> if it is there, or plan file $id --not-filed if it is not, and the filing goes on from there; the journal is $j"; return
+    fi
+    pfjset "$id" '.issues |= map(if .state == "unfiled" then .state = "pending" else . end) | . + {state: "filing", pid: $p, pstart: $ps, reason: null}' --argjson p "$$" --arg ps "$(p_started "$$")"; return
+  fi
+  [ -z "${2-}" ] || { plandie "plan $id has no stopped filing, so $2 says nothing of one; nothing changed"; return; }
+  [ ! -e "$d" ] || { chmod -R u+w "$d" && rm -rf "$d"; } || return 1
+  mkdir -p "$d" && pfready "$id" "$d" || rc=$?
+  [ "$rc" = 0 ] || { chmod -R u+w "$d"; rm -rf "$d"; return "$rc"; }
+  jq -c --arg dg "$(p_sha256 < "$d/batch.json")" --argjson p "$$" --arg ps "$(p_started "$$")" --arg now "$(clock)" \
+    '(.mockup != null) as $mk | {batchDigest: $dg, state: "filing", pid: $p, pstart: $ps, reason: null, created: $now, updated: $now,
+      issues: [.issues[] | {at, title, digest, ui: ($mk and .at > 1 and (.body | test("(^|\n)Mockup lines:"))), state: "pending",
+        url: null, number: null, attached: (if .at == 1 then null else false end), mockup: null}]}' "$d/batch.json" > "$j.new" \
+    && mv -f "$j.new" "$j"
+}
+# <id>: the batch's issues filed held by planissues (pfplanissues()), each link it prints recorded in the journal as it
+# comes, so a command stopped at any point leaves each issue whose link was read filed. When this command is ended,
+# planissues dies of SIGPIPE at its next link, so at most the one create it was asking goes on: the ambiguous one.
+# The issues filed before (the first ones: a filing stops at its first issue not filed) are passed as planissues
+# --filed, so it files only those after them, each `Depends on: @<k>` of theirs still as its number.
+# Exit 0 when each is filed; a refusal of planissues's checks with no issue filed removes the folder (exit 2); else the
+# filing stops (pfstop()), exit 1.
+pfcreate() {
+  local id=$1 d=$PLANS/$1/filing l k n rc x fl
+  n=$(jq '.issues | length' "$d/batch.json") && fl=$(jq -r '[.issues[] | select(.state == "filed") | .number] | join(",")' "$d/journal.json") || return 1
+  k=$(jq '[.issues[] | select(.state == "filed")] | length' "$d/journal.json") || return 1
+  rm -f "$d/planissues.rc"
+  while IFS= read -r l; do
+    if [[ $l =~ ^[^[:space:]]*/issues/([0-9]+)$ ]] && [ "$k" -lt "$n" ]; then
+      k=$((k + 1))
+      pfjset "$id" '(.issues[] | select(.at == $k)) |= . + {state: "filed", url: $u, number: $n}' --argjson k "$k" --arg u "$l" --argjson n "${BASH_REMATCH[1]}" || return 1
+    fi
+    printf '%s\n' "$l"
+  done < <(PFMOCKUP=$(jq -r '.mockup.name // empty' "$d/batch.json") pfplanissues "$d" ${fl:+--filed "$fl"} 2> "$d/planissues.err"; echo $? > "$d/planissues.rc")
+  rc=$(cat "$d/planissues.rc" 2> /dev/null) || rc=1
+  cat "$d/planissues.err" >&2
+  ! jq -e 'all(.issues[]; .state == "filed")' "$d/journal.json" > /dev/null || return 0
+  if [ "$rc" = 2 ] && [ "$k" = 0 ]; then
+    chmod -R u+w "$d"; rm -rf "$d"
+    plandie "plan $id: planissues refused the batch before it filed an issue; nothing filed"; return
+  fi
+  x=$(tail -n 3 "$d/planissues.err" | cut -c1-300 | tr '\n' ' ')
+  pfstop "$id" "planissues ended with exit ${rc:-?}: ${x% }" && pfreport "$id" >&2
+  plandie "plan $id: its filing stopped; nothing is filed again, so no issue is filed twice: look on GitHub for the ambiguous issue, then run plan file $id --found <its link> if it is there, or plan file $id --not-filed if it is not, and the filing goes on from there; the journal is $d/journal.json" 1
+}
+# `plan file <id> [--found <issue link> | --not-filed]`: the plan's batch filed (pfclaim(), pfcreate()), then each
+# child attached to @1 as its sub-issue (conveyor.sh parts) and the frozen mockup stored as each UI child's
+# (conveyor.sh mockup), each step recorded in the journal when it is done. A step that fails stops the filing, exit 1;
+# `plan file <id>` again goes on from it (with --found or --not-filed after a create that stopped part way).
+pffile() {
+  local id=$1 d=$PLANS/$1/filing rc=0 k n p x s=''
+  planlocked "$id" pfclaim "$@" || rc=$?
+  [ "$rc" != 3 ] || return 0
+  [ "$rc" = 0 ] || return "$rc"
+  if jq -e 'any(.issues[]; .state == "pending")' "$d/journal.json" > /dev/null; then pfcreate "$id" || return; fi
+  p=$(jq -r '.issues[0].number' "$d/journal.json") || return 1
+  while IFS=$'\t' read -r k n; do
+    x=$(CONVEYOR_MAIN=$MAIN bash "$HERE/conveyor.sh" parts "$p" "$n" 2>&1 < /dev/null) \
+      || { pfstop "$id" "@$k (#$n) could not be attached to #$p: ${x:0:300}"; pfreport "$id" >&2; plandie "plan $id: @$k (#$n) could not be attached to #$p: ${x:0:300}; run plan file $id again to go on" 1; return; }
+    pfjset "$id" '(.issues[] | select(.at == $k)).attached = true' --argjson k "$k" || return 1
+  done < <(jq -r '.issues[] | select(.at > 1 and .attached != true) | "\(.at)\t\(.number)"' "$d/journal.json")
+  [ ! -f "$d/mockup.html" ] || s=$(p_sha256 < "$d/mockup.html") || return 1 # a batch with no mockup has no UI child
+  while IFS=$'\t' read -r k n; do
+    x=$(CONVEYOR_MAIN=$MAIN bash "$HERE/conveyor.sh" mockup "$n" "$d/mockup.html" 2>&1 < /dev/null) \
+      || { pfstop "$id" "the mockup of @$k (#$n) could not be stored: ${x:0:300}"; pfreport "$id" >&2; plandie "plan $id: the mockup of @$k (#$n) could not be stored: ${x:0:300}; run plan file $id again to go on" 1; return; }
+    pfjset "$id" '(.issues[] | select(.at == $k)).mockup = {sha256: $s, file: $f}' --argjson k "$k" --arg s "$s" --arg f "$MOCKUPS/$n.html" || return 1
+  done < <(jq -r '.issues[] | select(.ui and .mockup == null) | "\(.at)\t\(.number)"' "$d/journal.json")
+  pfjset "$id" '. + {state: "done", pid: null, pstart: null, reason: null}' || return 1
+  pfreport "$id"
+  echo "conveyor: plan $id is filed: $(jq -r '"\(.issues | length) issues held, @2 to @\(.issues | length) attached to #\(.issues[0].number), \([.issues[] | select(.mockup != null)] | length) mockups stored"' "$d/journal.json"); the journal is $d/journal.json"
+}

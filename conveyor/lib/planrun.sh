@@ -298,7 +298,7 @@ plancmd() {
   case $c:$# in
     start:*) planstart "$@" ;;
     list:0) planlist ;;
-    step:2 | resume:1 | stop:1 | review:[1-9]* | artifact:4 | decide:3 | decide:4 | gate:1)
+    step:2 | resume:1 | stop:1 | review:[1-9]* | artifact:4 | decide:3 | decide:4 | gate:1 | preflight:1 | file:[1-3])
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
       case $c in
         step) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" ;;
@@ -308,7 +308,9 @@ plancmd() {
         artifact) prvartifact "$@" ;;
         decide) prvdecide "$@" ;;
         gate) prvgate "$1" ;;
+        preflight) pfpreflight "$1" ;;
+        file) pffile "$@" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> <message file>, resume <id>, stop <id>, list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <finding> accept|defer|decline [<reason file>] or gate <id>, not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, step <id> <message file>, resume <id>, stop <id>, list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <finding> accept|defer|decline [<reason file>], gate <id>, preflight <id> or file <id> [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }
