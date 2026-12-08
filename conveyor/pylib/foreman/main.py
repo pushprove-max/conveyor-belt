@@ -24,6 +24,9 @@ setup (`conveyor.sh setup --foreman`, re-runnable; CONVEYOR_MAIN names the main 
   is not set.
 launch [--new] (`conveyor.sh foreman`): runs `claude` in the main checkout with those settings and
   CONVEYOR_FOREMAN=1, resuming the marked session (`--resume <id>`) while its transcript exists; --new starts fresh.
+  With --strict-mcp-config (when the claude's --help lists it), so no user MCP server loads, unless foreman.mcpConfig
+  of the host file is "inherit" (none) or a file's full path (with --mcp-config <path>), or the claude arguments before
+  a "--" name their own; a bad foreman.mcpConfig fails launch and setup, and setup then writes no file (_mcp_config).
 claim <session id> (/conveyor-belt:foreman, with the session's own id): makes that session the Foreman, one per
   project or group (common_claim.claim), says so in one line, then gives the session what start gives it. off
   (/conveyor-belt:foreman off): ends the role.
@@ -111,7 +114,9 @@ import json
 import os
 import re
 import string
+import subprocess
 import sys
+import tempfile
 
 from ..snapshot.jqv import gsub
 from . import common, common_filing, context, filing, filing_plan, live, run, start
@@ -143,7 +148,7 @@ def setup(_args):
         return 1
     # foreman.compactAt, read before any file is written: a bad value changes none.
     pct = _compact()
-    if pct is None:
+    if pct is None or _mcp_config() is None:
         return 1
     if not _settings(fd, pct) or _local(main, pct) != 0:
         return 1
@@ -181,6 +186,53 @@ def _compact():
     _err(f"foreman: foreman.compactAt in {common.HOSTF} is {json.dumps(v, ensure_ascii=False, separators=(',', ':'))}, "
          "not a whole number from 1 to 100")
     return None
+
+
+def _mcp_config():
+    """The MCP arguments of foreman.mcpConfig of the host file: ["--strict-mcp-config"] with none (or null), so no user
+    MCP server loads; [] for "inherit"; ["--strict-mcp-config", "--mcp-config", <path>] for a full path (a leading ~
+    expanded) of a regular file that can be read. None, said, for any other value: a relative path too, as
+    conveyor.sh has gone to the main checkout before this reads it, so it names no folder the user can tell."""
+    try:
+        fm = common._hostjson().get("foreman")
+    except (OSError, ValueError, AttributeError):
+        fm = None
+    if not isinstance(fm, dict) or fm.get("mcpConfig") is None:
+        return ["--strict-mcp-config"]
+    v = fm["mcpConfig"]
+    if v == "inherit":
+        return []
+    if isinstance(v, str) and v:
+        p = os.path.expanduser(v)
+        if os.path.isabs(p) and os.path.isfile(p) and os.access(p, os.R_OK):
+            return ["--strict-mcp-config", "--mcp-config", p]
+    _err(f"foreman: foreman.mcpConfig in {common.HOSTF} is {json.dumps(v, ensure_ascii=False, separators=(',', ':'))}, "
+         'not "inherit", null or the full path (or one that starts with ~) of a file that can be read')
+    return None
+
+
+def _mcp_args(mcp, args):
+    """The MCP flags launch adds before the claude arguments <args>: <mcp> (_mcp_config()'s), none when <args> name
+    their own before a "--" (after it, a word is the prompt), and without --strict-mcp-config when the claude does not
+    take it (_strict_ok)."""
+    opts = args[:args.index("--")] if "--" in args else args
+    if any(a in ("--strict-mcp-config", "--mcp-config") or a.startswith("--mcp-config=") for a in opts):
+        return []  # the caller's own MCP flags
+    if mcp[:1] == ["--strict-mcp-config"] and not _strict_ok():
+        return mcp[1:]
+    return mcp
+
+
+def _strict_ok():
+    """Whether the claude on PATH lists --strict-mcp-config in its --help (an older one refuses a flag it does not
+    know), read as claudedyn() of lib/control.sh reads it: in an empty scratch folder, at most 60 seconds."""
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            h = subprocess.run(["claude", "--help"], cwd=d, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, timeout=60, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return re.search(r"(^|[\s,])--strict-mcp-config([\s,=]|$)", h.decode("utf-8", "replace"), re.MULTILINE) is not None
 
 
 def _settings(fd, pct):
@@ -246,9 +298,15 @@ def launch(args):
     new = bool(args) and args[0] == "--new"
     args = args[1:] if new else args
     fd, main = common.FD, run.MAIN
+    # foreman.mcpConfig, read before the launch file is written, and before the setup test: setup refuses a bad value
+    # too, so its instruction alone would not name what to fix.
+    mcp = _mcp_config()
+    if mcp is None:
+        return 1
     if not os.path.isfile(fd + "/settings.json"):
         _err("foreman: Foreman mode is not set up here; run /conveyor-belt:setup --foreman")
         return 1
+    mcp = _mcp_args(mcp, args)
     try:
         os.chdir(main)
         os.makedirs(fd, exist_ok=True)
@@ -267,7 +325,7 @@ def launch(args):
         os.environ["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] = pct if isinstance(pct, str) else json.dumps(pct)
     sid, enc = common.marked(), re.sub(r"[^A-Za-z0-9]", "-", main)
     enc = enc if len(enc) <= 200 else enc[:200] + "-*"
-    argv = ["claude", "--settings", fd + "/settings.json"]
+    argv = ["claude", "--settings", fd + "/settings.json", *mcp]
     if not new and sid:
         pat = f"{glob.escape(run.cc())}/projects/{enc}/{glob.escape(sid)}.jsonl"
         if any(os.path.isfile(f) for f in glob.glob(pat)):

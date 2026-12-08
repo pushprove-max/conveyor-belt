@@ -1664,6 +1664,25 @@ When you take the key out of the host file, the next setup takes the variable ou
 whole number from 1 to 100 makes setup fail with a line that names `foreman.compactAt` and the value, and it changes
 neither file. After a compact, the start text and the rules reach the session again.
 
+## The Foreman's MCP servers
+
+`conveyor.sh foreman` starts the Foreman's session with no MCP server from your own Claude Code settings. The tools of
+those servers go into each request of the session, so a session without them costs less. The host file's
+`foreman.mcpConfig` changes this:
+
+- Not set, or `null`: the session starts with `--strict-mcp-config`, and no MCP server loads.
+- `"inherit"`: the session loads the MCP servers of your Claude Code settings.
+- The path of an MCP config file, such as `"~/.config/conveyor/foreman-mcp.json"`: the session loads only the servers
+  of that file. A path that starts with `~` starts in your home folder. Use a full path or one that starts with `~`.
+
+When `claude --help` does not list `--strict-mcp-config`, the session starts without that flag, and Claude Code loads
+your own servers. When you give `conveyor.sh foreman` your own `--mcp-config` or `--strict-mcp-config`, the session
+uses yours, and the setting adds no flag.
+
+A value of another kind, an empty text, a relative path, or a path of a file that is not there or that cannot be read
+makes `/conveyor-belt:setup --foreman` and `conveyor.sh foreman` fail. The error line names `foreman.mcpConfig` and
+the value. Setup then changes no file, and `conveyor.sh foreman` starts no session.
+
 ## The control record
 
 Each project has a control record in its state folder. It holds what the loop builds and in what order, the rules,

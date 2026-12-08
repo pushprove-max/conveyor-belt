@@ -1,15 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 """pylib/foreman/main.py: foreman.sh procedures "<section>" (issue 2751), and ask planissues --mockup (AskPlanMockup,
-issue 2771). The Foreman read all of procedures.md (12.7K
+issue 2771), and launch's MCP flags (McpConfig, issue 3133). The Foreman read all of procedures.md (12.7K
 characters) at each step that needed one section of it, and each read stayed in its context. Each case calls
 main.procedures on the plugin's own procedures.md, with stdout and stderr caught, and puts them back. Run by
 conveyor/unit/unit.sh when pylib/foreman/main.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
 import io
+import json
 import os
+import subprocess
+import tempfile
 import unittest
 from unittest import mock
 
-from pylib.foreman import common, main
+from pylib.foreman import common, main, run
 
 PROC = os.path.join(common.FHERE, "procedures.md")
 
@@ -101,6 +104,123 @@ class AskPlanMockup(unittest.TestCase):
         rc, calls, err = self.ask("planissues", "plan.md", "--mockup", gone, "One", "body")
         self.assertEqual((rc, calls), (1, []), f"ask planissues --mockup {gone}")
         self.assertIn(f"the mockup {gone} is not a file that can be read: nothing filed", err)
+
+
+class McpConfig(unittest.TestCase):
+    """foreman.mcpConfig and --strict-mcp-config (issue 3133): the Foreman loaded every user MCP server's tools, about
+    9.6K tokens a turn it never used. Each case runs main.launch (os.execvp caught, so no claude starts) or main.setup
+    on a scratch Foreman folder, with the host file's value and the claude --help answer (_strict_ok) given."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.fd = os.path.join(self.tmp.name, "fd")
+        self.addCleanup(os.chdir, os.getcwd())  # launch goes to the main checkout
+        for p in (mock.patch.dict(os.environ), mock.patch.object(common, "FD", self.fd),
+                  mock.patch.object(common, "HOSTF", "/host.json"), mock.patch.object(run, "MAIN", self.tmp.name),
+                  mock.patch.object(common, "marked", return_value="")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def launch(self, value, args=(), strict=True, set_up=True):
+        """(rc, the argv claude got or None, stderr) of a launch with foreman.mcpConfig <value> (... for none)."""
+        os.makedirs(self.fd, exist_ok=True)
+        if set_up:
+            with open(self.fd + "/settings.json", "w", encoding="utf-8") as f:
+                f.write('{"env": {}}')
+        host = {"foreman": {} if value is ... else {"mcpConfig": value}}
+        calls, err = [], io.StringIO()
+        with mock.patch.object(common, "_hostjson", return_value=host), \
+                mock.patch.object(main, "_strict_ok", return_value=strict), \
+                mock.patch("os.execvp", side_effect=lambda f, a: calls.append(a)), mock.patch("sys.stderr", err):
+            rc = main.launch(list(args))
+        return rc, (calls[0] if calls else None), err.getvalue()
+
+    def base(self, *mcp):
+        return ["claude", "--settings", self.fd + "/settings.json", *mcp]
+
+    def test_default_strict(self):
+        # Bug it catches: a launch with no setting loading every user MCP server.
+        self.assertEqual(self.launch(...)[1], self.base("--strict-mcp-config"))
+        self.assertEqual(self.launch(None)[1], self.base("--strict-mcp-config"), "null is the default")
+
+    def test_inherit(self):
+        # Bug it catches: "inherit" still cutting off the user's MCP servers.
+        self.assertEqual(self.launch("inherit")[1], self.base())
+
+    def test_file_path_with_tilde(self):
+        # Bug it catches: a ~ path passed on unexpanded, or the file's servers not given with the strict flag.
+        home = os.path.join(self.tmp.name, "home")
+        os.makedirs(home)
+        with open(home + "/mcp.json", "w", encoding="utf-8") as f:
+            f.write("{}")
+        with mock.patch.dict(os.environ, {"HOME": home}):
+            _, argv, err = self.launch("~/mcp.json")
+        self.assertEqual((argv, err), (self.base("--strict-mcp-config", "--mcp-config", home + "/mcp.json"), ""))
+
+    def test_bad_values_fail_launch(self):
+        # Bug it catches: a bad value started claude with all user servers, or with a path claude cannot read.
+        gone = os.path.join(self.tmp.name, "none.json")
+        # An unreadable regular file: only the reader's os.access test refuses it (isfile passes). Root reads any
+        # file, so os.access is patched to say no for it, as it does for a user who is not root.
+        unread = os.path.join(self.tmp.name, "unread.json")
+        with open(unread, "w", encoding="utf-8") as f:
+            f.write("{}")
+        os.chmod(unread, 0)
+        real = os.access
+        no_read = mock.patch("os.access", lambda p, m, **k: p != unread and real(p, m, **k))
+        # A relative path, though the file is in the folder launch runs in: conveyor.sh has left the user's folder by
+        # then, so the path would name another file than the user meant.
+        with open(os.path.join(self.tmp.name, "rel.json"), "w", encoding="utf-8") as f:
+            f.write("{}")
+        os.chdir(self.tmp.name)
+        for v in (True, 3, [], {}, "", gone, self.tmp.name, unread, "rel.json"):
+            with no_read:
+                rc, argv, err = self.launch(v)
+            self.assertEqual((rc, argv), (1, None), f"foreman.mcpConfig {v!r}")
+            self.assertIn("foreman.mcpConfig in /host.json is " + json.dumps(v, separators=(",", ":")), err)
+            self.assertFalse(os.path.exists(self.fd + "/launch"), f"foreman.mcpConfig {v!r} wrote the launch file")
+
+    def test_bad_value_named_before_setup_instruction(self):
+        # Bug it catches: with no Foreman set up, launch said only "run setup", and setup then failed on the value.
+        rc, argv, err = self.launch(False, set_up=False)
+        self.assertEqual((rc, argv), (1, None))
+        self.assertIn("foreman.mcpConfig in /host.json is false", err)
+
+    def test_caller_mcp_flags_win(self):
+        # Bug it catches: the default --strict-mcp-config added on top of the caller's own MCP flags.
+        for args in (["--mcp-config=x.json"], ["--mcp-config", "x.json"], ["--strict-mcp-config"]):
+            self.assertEqual(self.launch(..., args)[1], self.base(*args), f"launch {args}")
+
+    def test_flag_text_after_double_dash_is_prompt(self):
+        # Bug it catches: a prompt after "--" that reads as an MCP flag dropped the default --strict-mcp-config.
+        args = ["-p", "--", "--strict-mcp-config"]
+        self.assertEqual(self.launch(..., args)[1], self.base("--strict-mcp-config", *args))
+
+    def test_old_claude_without_the_flag(self):
+        # Bug it catches: an older claude, whose --help has no --strict-mcp-config, refusing the flag and not starting.
+        self.assertEqual(self.launch(..., strict=False)[1], self.base())
+
+    def test_strict_ok_reads_help(self):
+        # Bug it catches: the help read as a match on part of another flag's name.
+        for out, want in ((b"  --strict-mcp-config  Only use MCP servers\n", True),
+                          (b"  --strict-mcp-config-x\n", False), (b"", False)):
+            r = subprocess.CompletedProcess([], 0, stdout=out)
+            with mock.patch("subprocess.run", return_value=r):
+                self.assertEqual(main._strict_ok(), want, out)
+
+    def test_bad_value_fails_setup_with_no_file(self):
+        # Bug it catches: setup writing the launcher's settings for a value launch then refuses.
+        err = io.StringIO()
+        with mock.patch.object(common, "mine", return_value=[("alpha", self.tmp.name)]), \
+                mock.patch.object(main, "_pinned", return_value=True), \
+                mock.patch.object(common, "_hostjson", return_value={"foreman": {"mcpConfig": False}}), \
+                mock.patch("sys.stderr", err):
+            rc = main.setup([])
+        self.assertEqual(rc, 1)
+        self.assertIn("foreman.mcpConfig in /host.json is false", err.getvalue())
+        self.assertFalse(os.path.exists(self.fd + "/settings.json"))
+        self.assertFalse(os.path.exists(self.tmp.name + "/.claude"))
 
 
 if __name__ == "__main__":
