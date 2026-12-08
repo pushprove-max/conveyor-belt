@@ -89,7 +89,8 @@ hiddenbegin() { # <card> <issue number> <issue json>
 # ($CARDS/hiddenrun/<card>.<random>, with deps(), removed at the end), puts each stored file at its path there, and
 # runs each through hiddenone() in a subshell, so the Test step's TEST_* values that the card's test line reads stay
 # those of its own run. The full output of each run is added to $HIDDEN/<issue>/runs/<card>.log. Sets HIDDENREC to
-# {commit, patchId, files: [{path, rc, seconds}], pass, seen} (seen: hiddenseen() marked the card). Exit 1 when a file failed: HIDDENFAIL is then a line
+# {commit, patchId, files: [{path, says, rc, seconds}], pass, seen} (says: the sentence the run gave the fixer, for the
+# Board's Hidden tests pill; seen: hiddenseen() marked the card). Exit 1 when a file failed: HIDDENFAIL is then a line
 # HIDDENFIXLINE<says> for each failed file, and HIDDENSIG the failures for testsig() (lib/attempts.sh): {files: [{file:
 # <path>, fail: "exit <rc>", output: "<the stored file's sha256> <the sha256 of its output>"}]}, so a file that put
 # replaced is a new failure, whatever it prints. Exit 2 when the list is refused (hiddenentries()), the worktree could
@@ -141,7 +142,8 @@ hiddentest() { # <card> <issue number> <worktree> <issue json>
       && printf -- '--- %s: exit %s\n' "$p" "${o:-none}" ) 2>/dev/null >> "$log" \
       || { why="the output of entry $((i + 1)) could not be kept in the log of the issue's hidden test runs"; break; }
     [[ $o =~ ^[0-9]+$ ]] || { why="entry $((i + 1)) gave no result: its log is kept with the issue's hidden test files"; break; }
-    rec=$(jq -c --arg p "$p" --argjson r "$o" --argjson s "$((SECONDS - s))" '. + [{path: $p, rc: $r, seconds: $s}]' <<<"$rec")
+    rec=$(jq -c --arg p "$p" --argjson r "$o" --argjson s "$((SECONDS - s))" --argjson i "$i" --argjson e "$j" \
+      '. + [{path: $p, says: $e[$i].says, rc: $r, seconds: $s}]' <<<"$rec")
     [ "$o" = 0 ] && continue
     fail+=$HIDDENFIXLINE$(jq -r --argjson i "$i" '.[$i].says' <<<"$j")$'\n'
     sig=$(jq -c --argjson i "$i" --arg p "$p" --arg r "$o" --arg h "$(cat "$hwt.hout" 2>/dev/null)" --argjson e "$j" \

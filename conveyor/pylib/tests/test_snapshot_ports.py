@@ -33,8 +33,13 @@ jq, source = snapfix.jq, snapfix.source
 
 # Cards whose logs take each branch of the two reduces of the track (Seventeen and Six): a card landed, pushed and its
 # issue closed after a failed review and its fix; one running after a failed test before the review (pretest), a lint
-# gate's fix of the review, a Done-when fix, a rebase and a grown change; one blocked at its dependencies; one of issue
-# 0 closed with its follow-ups filed and a test run that reused and ran files again; and a card with no log.
+# gate's fix of the review, a Done-when fix, a rebase and a grown change; one blocked at its dependencies after a
+# session read the hidden store; one of issue 0 closed with its follow-ups filed, a test run that reused and ran files
+# again and ran the hidden files, and a landed change that differs from the checked one; and a card with no log.
+# The hidden run (lib/hidden.sh hiddentest()) and its two marks: a reader that dropped the run drew no Hidden tests
+# pill, and one that dropped hiddenSeen or landedDiffers left that note out of the pill's tip.
+HID = {"commit": "a" * 40, "patchId": "b" * 40, "pass": True, "seen": False,
+       "files": [{"path": "t/a.test.sh", "says": "A cut line keeps its last word.", "rc": 0, "seconds": 1}]}
 CARDS = [
     {"card": "cA", "issue": 7, "step": "landed", "result": "landed", "title": "t", "x": {"after": "issue", "log": [
         ln("picked", "01:00:00", created="2026-11-09T01:00:00Z"), ln("worktree", "01:01:00", took=5), ln("deps", "01:02:00", took=2),
@@ -57,11 +62,11 @@ CARDS = [
          ln("rebase", "02:50:00", took=100), ln("grown", "02:51:00", result="split", grown={"files": 30, "after": 12}),
          ln("start", "02:52:00", of="test")]}},
     {"card": "cC", "issue": 9, "step": "blocked", "result": "blocked", "title": "t", "x": {"log": [
-        ln("picked", "03:00:00", created="bad"), ln("worktree", "03:01:00", took=5), ln("blocked", "03:02:00", took=7, stop="deps")]}},
+        ln("picked", "03:00:00", created="bad"), ln("worktree", "03:01:00", took=5), ln("blocked", "03:02:00", took=7, stop="deps", hidden={**HID, "seen": True})]}},
     {"card": "cD", "issue": 0, "step": "closed", "result": "closed", "title": "t", "x": {"shut": True, "log": [
         ln("picked", "04:00:00", created="2026-11-10T03:00:00Z"), ln("build", "04:10:00", took=100),
-        ln("test", "04:20:00", took=10, result="pass", reused=True, rerun={"n": 1}), ln("filed", "04:30:00", took=9, n=2),
-        ln("landed", "04:31:00", took=5), ln("closed", "04:32:00"), ln("issue", "04:33:00", took=1, result="no")]}},
+        ln("test", "04:20:00", took=10, result="pass", reused=True, rerun={"n": 1}, hidden=HID), ln("filed", "04:30:00", took=9, n=2),
+        ln("landed", "04:31:00", took=5, landedDiffers=True),ln("closed", "04:32:00"), ln("issue", "04:33:00", took=1, result="no")]}},
     {"card": "cE", "issue": 10, "step": "picked", "result": "", "title": "t", "x": {"log": [], "at": "landing"}},
 ]
 

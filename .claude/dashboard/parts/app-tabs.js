@@ -6,9 +6,9 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, drawTabs, h, helpLine, icon, idsOf,
+  let app, NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, drawTabs, fill, h, helpLine, icon, idsOf,
     follow, modules, now, panels, partOf, restart, say, setAttr, setData, setHidden, setStyle, setText, tabOf, twice, when;
-  const bindNames = () => ({ NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, drawTabs, h,
+  const bindNames = () => ({ NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, drawTabs, fill, h,
     helpLine, icon, idsOf, follow, modules, now, panels, partOf, restart, say, setAttr, setData, setHidden, setStyle, setText, tabOf, twice, when } = app);
 
   // ---- the tabs (TABS), kept in the address and in this browser ----
@@ -477,10 +477,17 @@
     arrange();
     say(`${TABS.find((x) => x[0] === t)[1]} tab`);
   }
+  // text: a string, drawn as it is; or a list of lines, each drawn with its own code spans (`x`) as code (fill,
+  // app-text.js) and joined by " · ": a code span never runs from one line into the next. The title has the lines
+  // without their backticks.
+  const tipLine = (s) => fill(h('span'), s, null, new Set(), 'tip');
   function tip(el, text) {
+    const lines = Array.isArray(text) ? text.filter((s) => typeof s === 'string' && s) : null;
+    const plain = lines ? lines.map((s) => tipLine(s).textContent).join(' · ') : text;
     // Written only when it differs: a draw sets the same tip again on each refresh (the head's tiles, a card's steps).
-    setAttr(el, 'title', text || null); setData(el, 'tip', text || null);
-    if (el === app.tipAt) { if (text) openTip(el); else closeTip(); }
+    setAttr(el, 'title', plain || null); setData(el, 'tip', plain || null);
+    setData(el, 'tipLines', lines && lines.length ? JSON.stringify(lines) : null);
+    if (el === app.tipAt) { if (plain) openTip(el); else closeTip(); }
     return el;
   }
   function tipBox() {
@@ -496,8 +503,12 @@
   }
   // Each value written only when it differs: a draw that sets an open tip's item to the same tip (tip()) opens it again.
   function openTip(el) {
-    const box = tipBox();
-    setText(box, el.dataset.tip);
+    const box = tipBox(), lines = el.dataset.tipLines, of = lines ? `lines:${lines}` : `text:${el.dataset.tip}`;
+    if (box.dataset.of !== of) {
+      if (lines) box.replaceChildren(...JSON.parse(lines).flatMap((s, i) => (i ? [' · ', tipLine(s)] : [tipLine(s)])));
+      else setText(box, el.dataset.tip);
+      box.dataset.of = of;
+    }
     setHidden(box, false);
     placeTip(el);
     setAttr(el, 'aria-describedby', box.id);

@@ -1363,7 +1363,7 @@ An issue can have hidden test files: test files that you store with `conveyor.sh
 also when the repair lane passes them, the Test step makes a separate worktree of the card's commit. It puts each file at its path there and runs it with the
 pack's `test.fileCommand`. The builder's worktree gets none of the files, and the brief and the card rules do not
 name them. The card's test line gets `hidden`: the commit that ran them, the `git patch-id` of the change, each
-file's path, exit and seconds, and whether all passed. The full output of the run goes to
+file's path, sentence, exit and seconds, and whether all passed. The full output of the run goes to
 `hidden/<issue>/runs/<card>.log` in the state folder. When the step cannot write that output, the card stops and
 nothing lands. A hidden file that fails is a failure of the Test step, with the
 same fix rounds and the same limit. When a fix round leaves the change as it was and the same file fails the same way
@@ -1386,7 +1386,9 @@ After each build or fix session, Conveyor searches the session's output for `hid
 text, the `hidden` record of the next Test step has `seen: true`. When the card is blocked before that step and
 had a hidden run before, its `blocked` line gets the card's last `hidden` record with `seen: true`. At landing, Conveyor compares the `git patch-id` of
 the change that lands with the `patchId` of the card's last hidden run. When they differ, the `landed` line gets
-`landedDiffers: true`. A rebase onto a newer `main` that leaves the change as it was keeps the same patch-id.
+`landedDiffers: true`. A rebase onto a newer `main` that leaves the change as it was keeps the same patch-id. The
+Board shows each run in the Card Inspector's Tests row as a **Hidden tests** pill
+([The Board](board.md)).
 
 Each failing case shows where it failed when the output has a stack trace after its failure line. Its line ends with
 `(at <file>:<line>: <that line's text>)`. For a JavaScript stack, this is the first frame of the stack that is in a

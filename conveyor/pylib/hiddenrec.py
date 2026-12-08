@@ -13,6 +13,7 @@ class HiddenFile(Shape):
     path: str
     rc: float
     seconds: float
+    says: str = ABSENT  # the file's sentence as the run gave it to the fixer (the Board's Hidden tests pill); none on a line from before it
 
 
 class Hidden(Shape):

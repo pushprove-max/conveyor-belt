@@ -169,3 +169,29 @@ test('at 390 px a tapped model, effort or cost pill opens its tip above the Card
   const z = (sel) => Number([...cssAt(390).matchAll(new RegExp(`(?:^|\\})\\s*\\${sel} \\{[^}]*z-index: (\\d+)`, 'g'))].pop()[1]);
   assert.ok(z('.tip-pop') > z('.overlay-bg'), `tip z-index ${z('.tip-pop')} above the overlay's ${z('.overlay-bg')}`);
 });
+
+// Bug it catches (#3102): the Test step's row drew no Hidden tests pill for its hidden run (metaPills not given the
+// card's steps: then the notes of the later lines are lost, as the run itself is not seen), the pill was drawn outside
+// the row's tl-meta or in another row, or its tapped tip showed a says' backticks in place of a code span, or paired a
+// lone backtick in one says with one in the next (the lines joined before their code spans were read). The run's
+// record is the one test_snapshot_steppills.py checks the snapshot gives a test line: 2 files, 1 passed. hiddenPill
+// reads only the marks of the later lines (a blocked line's hiddenSeen, a landing's landedDiffers), so they go on the
+// fixture's later records.
+test('the Test step row draws "Hidden tests 1 of 2"; its tip has each says, code spans as code, and both later notes', () => {
+  const hidden = { commit: 'a'.repeat(40), patchId: 'b'.repeat(40), pass: false, seen: false,
+    files: [{ path: 't/a.test.sh', says: 'A lone ` mark stays as it is.', rc: 0, seconds: 1 }, { path: 't/b.test.sh', says: 'An empty list prints `none`.', rc: 1, seconds: 2 }] };
+  const later = { judge: { hiddenSeen: true }, lint: { landedDiffers: true } };
+  const { det, items } = rows((rs) => rs.map((r) => (r.name === 'tests passed' ? { ...r, hidden } : { ...r, ...later[r.name] })));
+  const got = items.flatMap((li) => pills(li).filter((p) => p.classList.contains('tl-hidden')).map((p) => [li.querySelector('.tl-label').firstChild.textContent, p]));
+  assert.equal(got.length, 1, `one Hidden tests pill: ${got.map((x) => x[0])}`);
+  const [label, pill] = got[0], said = 'Passed: A lone ` mark stays as it is. · Failed: An empty list prints none. · the builder read the hidden files · the landed change differs from the checked one';
+  assert.equal(label, 'Tests');
+  assert.equal(pill.textContent, 'Hidden tests 1 of 2');
+  assert.equal(pill.title, said);
+  pill.click();
+  const box = det.ownerDocument.getElementById('tip');
+  assert.ok(box && !box.hidden, 'the tip opens');
+  assert.equal(box.textContent, said);
+  assert.deepEqual(Array.from(box.querySelectorAll('code'), (c) => c.textContent), ['none']);
+  pill.click();
+});

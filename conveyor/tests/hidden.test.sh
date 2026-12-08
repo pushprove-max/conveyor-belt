@@ -168,10 +168,10 @@ t_hiddenpass() {
   [ "$RC" = 0 ] && grep -qx 'go=end tfix=' "$T/$CASE/run.out" || fail "the Test step of a change that makes the hidden file pass did not go on to land: $(cat "$T/$CASE/run.out")"
   l=$(jq -c 'select(.step == "test")' "$ST/cards.jsonl") cm=$(jq -r '.hidden.commit // ""' <<<"$l" 2>/dev/null)
   jq -e 'select(.result == "pass") | .hidden | .pass == true and .seen == false and (.commit | test("^[0-9a-f]{40}$"))
-    and .files == [{path: "tests/h.test.sh", rc: 0, seconds: .files[0].seconds}]' <<<"$l" > /dev/null \
+    and .files == [{path: "tests/h.test.sh", says: "s.txt holds seven.", rc: 0, seconds: .files[0].seconds}]' <<<"$l" > /dev/null \
     && [ "$(git -C "$R" rev-parse "$cm^")" = "$(git -C "$FXWT" rev-parse HEAD)" ] \
     && [ "$(git -C "$R" diff --name-only "$cm^" "$cm")" = s.txt ] && [ "$(git -C "$R" show "$cm:s.txt")" = seven ] \
-    || fail "the passing test line has no hidden record of pass true, seen false (no session ran), the card's commit of its change (on its HEAD) and the file's exit 0: $l"
+    || fail "the passing test line has no hidden record of pass true, seen false (no session ran), the card's commit of its change (on its HEAD) and the file's says (the Board's pill tip) and exit 0: $l"
   [ "$(jq -r .hidden.patchId <<<"$l")" = "$(git -C "$R" diff "$cm^" "$cm" | git -C "$R" patch-id --stable | cut -d ' ' -f 1)" ] \
     || fail "the hidden record's patchId is not the git patch-id of the card's change: $l"
   grep -qF "$HIDDENOUT" "$ST/hidden/7/runs/c7.log" || fail "the hidden run's output is not in the issue's runs/c7.log: $(cat "$ST/hidden/7/runs/c7.log" 2>&1)"

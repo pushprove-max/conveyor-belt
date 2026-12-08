@@ -624,7 +624,9 @@ Tests:
   or of more than one line. A path also cannot clash with a path on `main` or with a stored path: two paths clash
   when they differ only in upper and lower case, or when one is a file and the other is in a folder with its name.
   A second `put` of a stored path replaces that file. A card of the issue runs the stored files in its Test step
-  ([How a card goes](cards.md#tests)). A part of a split issue runs none of them.
+  ([How a card goes](cards.md#tests)), and the Board shows the result as a **Hidden tests** pill in the Card
+  Inspector's Tests row. A part of a split issue runs none of them. The files are a pilot and not a security
+  boundary: a builder can read the state folder, and the pilot only marks that read.
 - `hidden list <issue>` prints each stored file of the issue as `<path>: <says>`.
 - `hidden drop <issue>` deletes the issue's hidden test files.
 - `shots <mockup.html> <page.html> [--data <snapshot.json>]` takes pictures of a mockup and of a page in a browser,

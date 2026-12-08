@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The pills of a step in the Card Inspector's step rows (parts/app-steps.js stepPills, issue 3053): the model's label
-// and colour by CLI, the effort's colour by level and the cost's dollars, run as plain data: no page is needed.
+// and colour by CLI, the effort's colour by level and the cost's dollars, and the Test step's Hidden tests pill
+// (hiddenPill), run as plain data: no page is needed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -53,4 +54,33 @@ test('stepPills: the running step\'s cost is the card\'s dollars less its finish
   assert.equal(run({ usd: null, done: 2.6 }), undefined);
   assert.equal(run({ usd: 3.1 }), undefined);
   assert.equal(run(undefined), undefined);
+});
+
+// The Test step's hidden run (lib/hidden.sh hiddentest(), as track.py lmore gives it): 2 files, 1 passed.
+const hrun = (seen) => ({ name: 'tests failed', hidden: { commit: 'a', patchId: 'b', pass: false, seen,
+  files: [{ path: 't/a.test.sh', says: 'A cut line keeps its last word.', rc: 0, seconds: 1 }, { path: 't/b.test.sh', says: 'An empty list draws no row.', rc: 1, seconds: 2 }] } });
+
+// Bug it catches (#3102): the Test step row counted the hidden files wrong (a failed file as passed), left out a file's
+// says or result, or dropped a note: seen on the run itself, the builder's read marked by a later blocked line, or a
+// landed change that is not the checked one.
+test('hiddenPill: "Hidden tests 1 of 2", each says with its result, and each note that applies', () => {
+  const t = hrun(true), all = [{ name: 'building' }, t, { name: 'landing', landedDiffers: true }];
+  const got = app.hiddenPill([t], all);
+  assert.equal(got.text, 'Hidden tests 1 of 2');
+  assert.equal(got.cls, 'tl-hidden chip-bad');
+  assert.deepEqual(got.said, ['Passed: A cut line keeps its last word.', 'Failed: An empty list draws no row.', 'the builder read the hidden files',
+    'the landed change differs from the checked one']);
+  const blocked = hrun(false), late = app.hiddenPill([blocked], [blocked, { name: 'blocked', hiddenSeen: true }]);
+  assert.equal(late.said.at(-1), 'the builder read the hidden files');
+  assert.equal(app.hiddenPill([hrun(false)], []).said.length, 2, 'no note');
+});
+
+// Bug it catches: an earlier run's row took the notes of a later run (its seen, or the landing after the later run),
+// a step with no hidden run drew a pill, or a record from before says was kept named nothing.
+test('hiddenPill: the notes stop at the next hidden run; no pill with no run; the path when says is missing', () => {
+  const one = hrun(false), two = hrun(false), all = [one, { name: 'blocked', hiddenSeen: true }, two, { name: 'landing', landedDiffers: true }];
+  assert.deepEqual(app.hiddenPill([one], all).said, ['Passed: A cut line keeps its last word.', 'Failed: An empty list draws no row.', 'the builder read the hidden files']);
+  assert.equal(app.hiddenPill([{ name: 'tests passed' }], all), null);
+  const old = { hidden: { files: [{ path: 't/a.test.sh', rc: 0, seconds: 1 }], pass: true } };
+  assert.deepEqual(plain(app.hiddenPill([old], [old])), { cls: 'tl-hidden chip-ok', said: ['Passed: t/a.test.sh'], text: 'Hidden tests 1 of 1' });
 });

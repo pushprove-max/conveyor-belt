@@ -8,6 +8,7 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_steppills.py."""
 # unit: conveyor/pylib/snapshot/assemble.py
 # unit: conveyor/pylib/cardruns.py
 # unit: conveyor/pylib/snapshot/rowsio.py
+# unit: conveyor/pylib/rowsview.py
 import importlib
 import json
 import os
@@ -85,6 +86,30 @@ class StepPills(unittest.TestCase):
         # the snapshot gives, or the Board test passes on records the snapshot never writes.
         with open(CARD, encoding="utf-8") as f:
             self.assertEqual({"usd": c["usd"], "done": {"usd": c["done"]["usd"]}, "records": recs}, json.load(f), "steppills-card.fixture.json is not the snapshot's card")
+
+    def test_hidden_runs_reach_the_track_through_the_snapshot(self):
+        """Bug caught (#3102): the Board's Hidden tests pill (app-steps.js hiddenPill) had nothing to draw: the card rows
+        (rowsview.py LOG) or the track's records (track.py lmore) dropped a test line's hidden run, a blocked line's mark
+        that a session read the store (its copy of the run, seen true) or a landed line's landedDiffers. Each goes through
+        the whole snapshot: the landed card's Tests record has its run whole (2 files, 1 passed, each says), its Landing
+        record landedDiffers; the blocked card's record hiddenSeen; a record of no hidden run carries none of the three."""
+        run = {"commit": "a" * 40, "patchId": "b" * 40, "pass": False, "seen": True,
+               "files": [{"path": "t/a.test.sh", "rc": 0, "seconds": 1, "says": "A cut line keeps its last word."},
+                         {"path": "t/b.test.sh", "rc": 1, "seconds": 2, "says": "An empty list draws no row."}]}
+        lines = [line(asm.LANDED, 4, "picked", "01:00:00", title="four"), line(asm.LANDED, 4, "test", "02:00:00", result="fail", hidden=run),
+                 line(asm.LANDED, 4, "test", "02:30:00", result="pass"),
+                 line(asm.LANDED, 4, "landed", "03:00:00", sha="a" * 40, product=True, landedDiffers=True)] + asm.CARDS[2:] + [
+                 line(OPEN, 5, "blocked", "02:30:00", result="blocked", reason="r", hidden=run)]
+        asm.write(os.path.join(self.st, "cards.jsonl"), "".join(x + "\n" for x in lines))
+        rc, out, err = asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        snap, three = json.loads(out), ("hidden", "hiddenSeen", "landedDiffers")
+
+        def marks(cs, card):
+            c = next(c for c in cs or [] if c.get("card") == card)
+            return [[r["name"]] + [r.get(k) for k in three] for r in c["track"]["records"] if any(k in r for k in three)]
+        self.assertEqual(marks(snap.get("landed"), asm.LANDED), [["tests failed", run, None, None], ["landing", None, None, True]], snap.get("landed"))
+        self.assertEqual(marks((snap.get("needsYou") or {}).get("blocked"), OPEN), [["stopped", None, True, None]], snap.get("needsYou"))
 
 
 if __name__ == "__main__":

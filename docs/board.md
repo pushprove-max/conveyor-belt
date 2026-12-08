@@ -2275,8 +2275,15 @@ issue number, as a link, and the issue title.
   - The effort: grey for low, light blue for medium, amber for high, and red for xhigh and max.
   - The cost of the step, for example `$1.92`. The running step shows the card's cost less the cost of the finished
     steps that cost counts, for example `$0.94 so far`, and shows no cost when the card has no cost yet. A step with no known cost has no cost pill.
-  Hover over a pill to see what it is. A model name too long for its pill is cut; hover over it to see it whole. A step that ran no model (Setup, Lint, Tests, Land, Push) has no pills. The
+  Hover over a pill to see what it is. A model name too long for its pill is cut; hover over it to see it whole. A step that ran no model (Setup, Lint, Tests, Land, Push) has none of these pills. The
   rows of an earlier attempt have the same pills.
+- A Tests row that ran the issue's hidden test files (stored with `conveyor.sh hidden put`,
+  [Commands](commands.md)) has one pill, `Hidden tests <passed> of <files>`, for example `Hidden tests 1 of 2`. It is
+  green when each file passed and red when one failed. Hover over it to see each file's sentence and its result. The
+  tip also says "the builder read the hidden files" when a build or fix session named the store's folder, and "the
+  landed change differs from the checked one" when the change that landed is not the change that the run checked. The
+  pilot does not block a read of the hidden files: it only marks it. It is not a security boundary
+  ([How a card goes](cards.md#tests)).
 - In the Card Inspector, the line above the steps (the card's time on the axis and its wait in the queue) ends with the
   card's total cost: `· $3.63 so far` while the card is in flight, and `· $3.63` once it has ended (each of its steps
   is done, skipped or failed). A card with no step running can still be in flight: a landed card that waits for Push

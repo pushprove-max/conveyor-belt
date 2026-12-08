@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // What a card's lint and test steps say under their bar (app-track.js stepSaid), a model step's model, effort and cost
-// pills in its row (metaPills), and what a failed test run says in
+// pills and a Test step's Hidden tests pill in its row (metaPills), and what a failed test run says in
 // Needs you (failureShort): a row a lint command and a row a failing test file, a failed one a closed fold that opens
 // to its labelled parts (labelledPart, app-text.js). Part of app.js, which hands it `app` (its names, and its state
 // through getters and setters) as it loads (DASH_APP.core); boot.js loads it before the panels.
@@ -26,10 +26,31 @@
     if (cost) out.push({ cls: 'tl-cost', said: 'Cost of this step', ...cost });
     return out;
   }
-  // Bar b's pills (stepPills, of its step that ran a model) drawn in its row's tl-meta. card: as stepPills reads it.
-  function metaPills(b, card) {
-    const meta = h('span', 'tl-meta');
-    for (const p of stepPills(b.parts.find((x) => typeof x.model === 'string' && x.model), card)) {
+  // The Hidden tests pill of a Test step's row, as data: of the last of its parts ps with a hidden run (track.py lmore:
+  // {commit, patchId, files: [{path, says, rc, seconds}], pass, seen}), { cls, said, text }: "Hidden tests <passed> of
+  // <files>" (passed: exit 0), its tip (said, a list of lines: tip() draws each line's code spans as code, on its own)
+  // each file's result and says (its path on a record from before says was kept), then the notes that apply up to the
+  // card's next hidden run in all (the card's steps, in order): the run's seen or a later blocked line's hiddenSeen, and
+  // a later landed line's landedDiffers. null for a step with no hidden run.
+  const HIDDEN_SEEN = 'the builder read the hidden files', HIDDEN_DIFFERS = 'the landed change differs from the checked one';
+  const hiddenOf = (s) => (s && s.hidden && typeof s.hidden === 'object' && Array.isArray(s.hidden.files) ? s.hidden : null);
+  function hiddenPill(ps, all) {
+    const p = [...(Array.isArray(ps) ? ps : [])].reverse().find(hiddenOf);
+    if (!p) return null;
+    const files = p.hidden.files.filter((f) => f && typeof f === 'object'), steps = Array.isArray(all) ? all : [];
+    const i = steps.indexOf(p), end = steps.findIndex((s, j) => j > i && hiddenOf(s));
+    const after = i < 0 ? [] : steps.slice(i + 1, end < 0 ? undefined : end);
+    const lines = files.map((f) => `${f.rc === 0 ? 'Passed' : 'Failed'}: ${typeof f.says === 'string' && f.says ? f.says : String(f.path)}`);
+    if (p.hidden.seen === true || after.some((s) => s && s.hiddenSeen === true)) lines.push(HIDDEN_SEEN);
+    if (after.some((s) => s && s.landedDiffers === true)) lines.push(HIDDEN_DIFFERS);
+    const passed = files.filter((f) => f.rc === 0).length;
+    return { cls: `tl-hidden ${passed === files.length ? 'chip-ok' : 'chip-bad'}`, said: lines, text: `Hidden tests ${passed} of ${files.length}` };
+  }
+  // Bar b's pills (stepPills, of its step that ran a model, then hiddenPill) drawn in its row's tl-meta. card: as
+  // stepPills reads it; all: the card's steps, as hiddenPill reads them.
+  function metaPills(b, card, all) {
+    const meta = h('span', 'tl-meta'), hp = hiddenPill(b.parts, all);
+    for (const p of [...stepPills(b.parts.find((x) => typeof x.model === 'string' && x.model), card), ...(hp ? [hp] : [])]) {
       const el = h('span', `chip ${p.cls}`);
       el.append(p.code !== undefined ? h('code', null, p.code) : p.text !== undefined ? p.text : `${money(p.usd)}${p.soFar ? ' so far' : ''}`);
       meta.append(tip(el, p.said));
@@ -220,6 +241,6 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { testFails, lintRows, metaPills, stepPills };
+    return { testFails, lintRows, metaPills, stepPills, hiddenPill };
   });
 })();
