@@ -821,6 +821,32 @@ Findings that repeat:
   group, the group shows why, and the command exits 1. With no
   group, it prints one line that says so.
 
+Plans:
+
+- `plan start --cli <cli> --model <model> --effort <effort> [--usd <dollars>] <message file | ->` starts a new plan
+  with one model and prints its id. You choose the CLI (`claude`, `codex`, `opencode` or `antigravity`), the model
+  and the effort. No seat of the belt is used. A Claude or Codex model must be one of the engine's own list. An
+  OpenCode model is `opencode:<provider>/<model>`. The effort must be one that the model takes. The CLI must be
+  installed on this host. If one of these is wrong, nothing starts and the command exits 2. `--usd` sets the cap of
+  the plan in dollars. Without it, the plan has a cap of 5 dollars. A relative message file is read from the folder
+  that you run the command in.
+- `plan step <id> <message file | ->` sends your next message and starts the next turn.
+- `plan resume <id>` runs the last turn again when it ended with no answer: it was stopped, it failed or it timed out.
+- `plan stop <id>` stops the turn that runs, with each process that it started. The messages, the events and the
+  output of the earlier turns stay. If the turn ended before the stop got to it, the command says how it ended.
+- `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent.
+
+  Each turn runs in a copy of the main branch that the model cannot change. The model can read the files. It gets
+  the whole talk each turn. One turn runs at a time in a plan. The plans are in the folder `plans/` of the state
+  folder: `plan.json` (the plan's record), `messages.jsonl` (the talk), `events.jsonl` (the text as the model writes
+  it, one event a line) and `runs/` (the output of each turn). `plans/spend.jsonl` holds what each turn spent. When
+  the plan has spent its cap, or the cost of a turn is not known, `step` and `resume` exit 2 and start nothing. A
+  turn stops when its cost gets to the part of the cap that is left. A CLI that gives its cost only at the end of a
+  turn stops there. A plan writes no card record and no control record, so its errors, costs and rate limits do not
+  stop a card. A Claude plan uses the default login, or an account in the host file's `accounts`, whose usage limit
+  does not hold back the cards. If each account holds back the cards, `start`, `step` and `resume` exit 2. Through a
+  Claude proxy, a plan uses the builder's account.
+
 Lanes and the Foreman:
 
 - `lane fast create | review | land | reset [--drop <sha>] | tell <message>` and `lane research create`

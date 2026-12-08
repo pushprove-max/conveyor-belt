@@ -186,6 +186,7 @@ cmd declined declined.sh -
 cmd heals heals.sh 'heals sort | heals batch <area | -> [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | -> [the same] | heals harm <id>... | heals harm --again <id> | heals drop <id>... | heals areas | heals check [stop [<run id>]] | heals check keep <id>... | heals fixed <id>... | heals fix [stop [<run id>]]'
 cmd testmap testmap.sh 'testmap [build | update | stop]'
 cmd pitfalls pitfalls.sh 'pitfalls'
+cmd plan plan.sh 'plan start --cli <cli> --model <model> --effort <effort> [--usd <dollars>] <message file | -> | plan step <id> <message file | -> | plan resume <id> | plan stop <id> | plan list'
 cmd tuning tuning.sh 'tuning --json'
 unset -f cmd
 [ -n "$CMD_RUN" ] || { echo "usage: conveyor.sh $CMD_USAGE" >&2; exit 2; }

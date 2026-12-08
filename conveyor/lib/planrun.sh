@@ -1,0 +1,302 @@
+# SPDX-License-Identifier: Apache-2.0
+# The planner: `conveyor.sh plan start | step | resume | stop | list` (commands/plan.sh). A plan is a talk between the
+# owner and one model, on the CLI, model and effort the owner names at its start (planseat()): no belt seat, no
+# askmodel() (lib/pick.sh), no builder model in its place. The plan's state is this host's, in PLANS:
+#   index.lock          the lock of the plans folder, taken first (planlocked()).
+#   spend.jsonl         the planning spend ledger, one line a run: {plan, run, time, cli, model, effort, usd, step};
+#                       usd null when the run's usage could not be priced (stepsusd(), lib/records.sh).
+#   <id>/lock           the plan's own lock, taken second.
+#   <id>/plan.json      its record, each write to a new file then moved over it (plansave()): {id, planRev (1 at the
+#                       start, one more at each write), cli, model, effort, planusd (its cap in dollars), state (running,
+#                       done, stopped, failed or timed out), run (the number of its last run), pid and pstart (its live
+#                       runner), created, updated, reason}.
+#   <id>/messages.jsonl the talk, one message a line: {run, role (user or assistant), text, time}.
+#   <id>/events.jsonl   the runs' events, one a line, only ever added to: {run, kind: start, time, cli, model, effort},
+#                       {run, kind: text, time, text} as the model writes, {run, kind: end, time, state, reason}. A
+#                       reader keeps the count of lines it has read as its cursor and reads on from there.
+#   <id>/runs/<n>.out   run n's CLI output as it came, and <n>.err its errors; <n>.cap when the run was cut at the
+#                       plan's cap (planwatch()).
+# A run reads only: it works in a detached worktree of main ($CARDS/plans/<id>.<n>) that no one may write, with the
+# CLI's read-only tools (planexec()), and is sent the whole talk each time, so no CLI keeps a session for it. A plan's
+# runs, errors and spend are written under PLANS alone: no card record, control record or limit mark, so a plan that
+# fails, spends or meets a rate limit stops no card. Sourced by commands/plan.sh.
+PLANS=$ST/plans
+PLANUSD0=5       # a plan's cap in dollars when its start gives no --usd
+PLANLIMIT=1800   # the seconds one run may take
+PLANASK="You are the planner of this project. You and its owner make a plan of work together. This folder is a copy of the main branch: read what you need of it. Read only: change no file, run no command that writes, and file nothing. Answer the owner's last message below. The talk so far follows, oldest first."
+# The text events of a run, from its CLI's output lines (TATEXT, lib/testaction.sh): Claude's, Codex's, OpenCode's and agy's.
+PLANTEXT="($TATEXT) as \$t | {run: \$n, kind: \"text\", time: (now | todate), text: \$t}"
+plandie() { echo "conveyor: $1" >&2; return "${2:-2}"; } # <why> [exit]
+planok() { [[ ${1:-} =~ ^[0-9a-f]{12}$ ]] && [ -f "$PLANS/$1/plan.json" ]; } # <id>: a plan of this host
+# <id> <command...>: the command run with the plans' index lock held, then the plan's own: always in that order.
+planlocked() {
+  local id=$1; shift
+  mkdir -p "$PLANS" || return 1
+  ( exec {PIX}>>"$PLANS/index.lock" && flock "$PIX" && exec {PLK}>>"$PLANS/$id/lock" && flock "$PLK" && "$@" )
+}
+# <id> <jq filter> [jq option...]: plan.json changed by the filter, with planRev one more than the file on disk and
+# updated now. The caller holds the plan's lock.
+plansave() {
+  local f=$PLANS/$1/plan.json n
+  n=$f.$BASHPID
+  jq -c "${@:3}" --arg now "$(clock)" "($2) | .planRev += 1 | .updated = \$now" "$f" > "$n" && mv -f "$n" "$f" || { rm -f "$n"; return 1; }
+}
+planevent() { printf '%s\n' "$2" >> "$PLANS/$1/events.jsonl"; } # <id> <event json>
+# <id>: what the plan has spent, the sum of its ledger lines; null when one of them has no price.
+planspent() {
+  [ -s "$PLANS/spend.jsonl" ] || { echo 0; return 0; }
+  jq -sc --arg p "$1" '[.[] | objects | select(.plan == $p)] | if any(.usd == null) then null else (map(.usd) | add // 0) end' "$PLANS/spend.jsonl"
+}
+# <cli> <model> <effort>: 0 when a plan may run on them, else why not (exit 2). The CLI one of CLINAMES and installed
+# here (hostclis(), MISSING); a Claude or Codex model one of MODELS0; an OpenCode one opencode:<provider>/<model>; an
+# Antigravity one an agy slug; the effort one that model takes (modeleffs(): an Antigravity model's are those the
+# host's report lists it with, else EFFORTS), as `control <seat>` checks a seat: agy's list asked afresh
+# (climodels()), as a report not yet read lists no Antigravity model and lets each effort through, and not written
+# to the report, which is the belt's. A Claude
+# plan needs an account free of the cards' guard (planacct()).
+planseat() {
+  local hc x es
+  [[ -n $1 && " $CLINAMES " == *" $1 "* ]] || { plandie "a plan runs on ${CLINAMES// /, }, not ${1:-no CLI}; nothing started"; return; }
+  modelname "$2" || { plandie "\"$2\" is no model name; nothing started"; return; }
+  case $1 in
+    claude | codex) jq -en --arg c "$1" --arg m "$2" --argjson l "$MODELS0" '$l[$c] | index($m)' > /dev/null \
+      || { plandie "$1 runs the models $(jq -r --arg c "$1" '.[$c] | join(", ")' <<<"$MODELS0"), not $2; nothing started"; return; } ;;
+    opencode) [[ $2 =~ ^opencode:[^/[:space:]]+/[^[:space:]]+$ ]] || { plandie "an OpenCode model is named opencode:<provider>/<model>, not $2; nothing started"; return; } ;;
+    antigravity) [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9._:-]*$ ]] || { plandie "\"$2\" is no agy model; nothing started"; return; } ;;
+  esac
+  hc=$(hostclis) || return 1
+  [ "$1" != antigravity ] || ! x=$(climodels antigravity) || hc=$(jq -c --argjson l "$x" '.antigravity = $l' <<<"$hc") || return 1
+  x=$(jq -rn --argjson h "$hc" --arg c "$1" --arg m "$2" "$MISSING"'{model: $m, agent: $c} | missing($h) // empty') || return 1
+  [ -z "$x" ] || { plandie "$x; nothing started"; return; }
+  es=$(jq -cn --arg a "$1" --arg m "$2" --argjson e "$EFFORTS" --argjson h "$hc" "$OKMODELS"'$m | modeleffs($a; $e; $h)') || return 1
+  jq -en --argjson e "$es" --arg x "$3" '$e | index($x)' > /dev/null || { plandie "$2 takes the effort $(jq -r 'join(", ")' <<<"$es"), not ${3:-none}; nothing started"; return; }
+  [ "$1" != claude ] || x=$(planacct) || plandie "$x; nothing started"
+}
+# <message file | ->: the owner's message, which has some text. A relative file is read from the folder the command
+# was called in (CALLED, lib/records.sh), not from main, where conveyor.sh runs.
+planmsg() {
+  local m f=$1
+  [[ $f == /* || $f == - ]] || f=$CALLED/$f
+  if [ "$f" = - ]; then m=$(cat); else [ -f "$f" ] && m=$(<"$f") || { plandie "the message file $1 cannot be read; nothing started"; return; }; fi
+  [[ $m == *[![:space:]]* ]] || { plandie "the message is empty; nothing started"; return; }
+  printf '%s' "$m"
+}
+# <id> <message, or "" to run the last one again>: the next run of the plan started, in the background. The caller
+# holds the plan's lock. Refused (exit 2) while a run lives, when the plan has spent its cap or a run's spend has no
+# price, when a Claude plan has no account free of the cards' guard (planacct()), when a new message follows a turn
+# with no answer, or when there is no such turn to run again. The run is given what is left of the cap (planwatch()).
+plango() {
+  local id=$1 d=$PLANS/$1 r state pid ps n cap s last p cli left x
+  r=$(<"$d/plan.json") && jqget "$r" state state pid pid pstart ps run n planusd cap cli cli || return 1
+  [ "$state" != running ] || ! p_alive "$pid" "$ps" || { plandie "plan $id has a live run, $n; nothing started"; return; }
+  s=$(planspent "$id") || return 1
+  [ "$s" != null ] || { plandie "the spend of a run of plan $id has no price, so its cap of \$$cap cannot be held; nothing started"; return; }
+  left=$(jq -n --argjson s "$s" --argjson c "$cap" '$c - $s') || return 1
+  jq -en --argjson l "$left" '$l > 0' > /dev/null || { plandie "plan $id has spent \$$s of its cap of \$$cap; nothing started"; return; }
+  [ "$cli" != claude ] || x=$(planacct) || { plandie "$x; nothing started"; return; }
+  last=$(tail -n 1 "$d/messages.jsonl" 2>/dev/null | jq -r '.role // empty' 2>/dev/null)
+  if [ -n "$2" ]; then
+    [ "$last" != user ] || { plandie "the last turn of plan $id has no answer: resume it (plan resume $id); nothing started"; return; }
+    jq -cn --argjson n $((n + 1)) --arg t "$2" --arg now "$(clock)" '{run: $n, role: "user", text: $t, time: $now}' >> "$d/messages.jsonl" || return 1
+  else
+    [ "$last" = user ] || { plandie "the last turn of plan $id has its answer: send a new message (plan step $id <message file>); nothing started"; return; }
+  fi
+  n=$((n + 1)); mkdir -p "$d/runs" || return 1
+  # The runner holds no lock of this process's, and no descriptor of the caller's: it lives on after the command ends.
+  ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; planrun "$id" "$n" "$left" ) >> "$d/runs/$n.err" 2>&1 < /dev/null 8>&- {PIX}>&- {PLK}>&- &
+  p=$!; ps=$(p_started "$p")
+  plansave "$id" '. + {state: "running", run: $n, pid: $p, pstart: $ps, reason: null}' --argjson n "$n" --argjson p "$p" --arg ps "$ps" || return 1
+  planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg c "$(jq -r .cli "$d/plan.json")" --arg m "$(jq -r .model "$d/plan.json")" --arg e "$(jq -r .effort "$d/plan.json")" \
+    '{run: $n, kind: "start", time: $now, cli: $c, model: $m, effort: $e}')"
+}
+# The Claude account a plan's run uses, "" for the default login, else why there is none (exit 1). Through a proxy
+# (proxyroute(), the builder's route), which spends no usage limit, the builder's account; on the subscription the
+# first of the default login and the host's accounts (acctnames()) whose usage limit the guard does not read for the
+# cards (subaccts(), guardread()), so a plan cannot spend the quota that holds the cards back.
+planacct() {
+  local c a g=$'\n'
+  c=$(ctl 2>/dev/null)
+  [ "$(proxyroute 2>/dev/null)" != proxy ] || { ctlacct "$c"; return 0; }
+  while IFS= read -r a; do g+=${a#* }$'\n'; done < <(subaccts "$c")
+  while IFS= read -r a; do [[ $g == *$'\n'"$a"$'\n'* ]] || { printf '%s\n' "$a"; return 0; }; done < <(printf '\n'; acctnames | jq -r '.[]')
+  echo "each Claude account of this host spends the usage limit that holds the cards back: add an account to the host file's accounts ($HOST) for plans"
+  return 1
+}
+# <id>: the prompt of its next run, PLANASK and the talk.
+planprompt() {
+  printf '%s\n\n' "$PLANASK"
+  jq -r '"## \(if .role == "user" then "The owner" else "You" end)\n\n\(.text)\n"' "$PLANS/$1/messages.jsonl"
+}
+# <cli> <model> <effort> <worktree>: the CLI run read-only in the worktree, its prompt on stdin and its events on
+# stdout, as a test action's session runs (tarun(), lib/testaction.sh), under PLANLIMIT. timeout is the process this
+# subshell becomes, the leader of a process group with the CLI and all it starts.
+planexec() {
+  local d a
+  unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+  case $1 in
+    claude) a=$(planacct) && d=$(acctenv "$a") || { echo "${d:-$a}" >&2; exit 1; }; claudedyn
+      cd "$4" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$PLANLIMIT" claude -p --model "$2" --effort "$3" --permission-mode default \
+        --tools Read,Grep,Glob --setting-sources "" --strict-mcp-config --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" ;;
+    codex) d=$(codexmodel "$2") || { echo "$d" >&2; exit 1; }
+      cd "$4" && codexargs && exec timeout --kill-after=30 "$PLANLIMIT" codex exec --json --skip-git-repo-check -s read-only "${CODEX_PX[@]}" -m "$d" \
+        -c "model_reasoning_effort=\"$3\"" -c 'web_search="disabled"' - ;;
+    opencode) REVIEW_TIMEOUT=$PLANLIMIT ocrun "$4" "$2" "$3" ;;
+    antigravity) REVIEW_TIMEOUT=$PLANLIMIT agyro "$4" "$2" "$3" ;;
+  esac
+  exit 1
+}
+# <cli> <model> <effort> <output>: the run's usage as a step line {step, model, usage, tokens or stats, time, cli},
+# read by its CLI's own reader (SESSIONREAD, CODEXREAD, OPENCODEREAD, AGYREAD), with unread when it could not be read.
+planuse() {
+  local d=''
+  case $1 in
+    claude) jq -cRn --arg m "$2" --arg e "$3" --argjson s 0 "$SESSIONREAD" "$4" | tail -n 1 \
+      | jq -c --arg t "$(clock)" '{step: "plan", model, usage, stats, time: $t, cli: "claude"} + (if (.unread | type) == "string" then {unread} else {} end)' ;;
+    codex) d=$(rollout "$4"); [ -z "$d" ] || d=$(cxtotal "$d")
+      jq -Rcn --arg m "$2" --arg e "$3" --argjson s 0 --argjson run "${d:-null}" --arg now "$(clock)" "$CODEXREAD"' | {step: "plan", model, time: $now, cli: "codex"}
+        + if .tokens != null then {usage, tokens} else {unread: "the run output holds no token usage"} end' "$4" ;;
+    opencode) jq -Rcn --arg m "$2" --argjson s 0 --arg now "$(clock)" "$OPENCODEREAD"' | {step: "plan", model, time: $now, cli: "opencode"}
+        + (if .tokens != null then {usage, tokens} else {} end) + (if (.unread | type) == "string" then {unread} else {} end)' "$4" ;;
+    antigravity) jq -cRn --arg m "$2" --arg e "$3" --argjson s 0 "$AGYREAD" "$4" | tail -n 1 \
+      | jq -c --arg t "$(clock)" '{step: "plan", model, usage, tokens, stats, time: $t, cli: "antigravity", unread} | del(.[] | nulls)' ;;
+  esac
+}
+# <id> <run> <state> <reason, or "">: run n ended, once: its spend added to the ledger (an output with no JSON event
+# reached no model and costs 0; else its usage priced, null when it has no price), the answer of one that is done
+# added to the talk, the end event added and then the record's state set, so a reader that sees the state sees the
+# end event too. Nothing when the plan's run is no longer n or
+# no longer running (its runner or `plan stop` ended it already). The caller holds the plan's lock.
+planfinish() {
+  local id=$1 n=$2 st=$3 why=$4 d=$PLANS/$1 r cli model effort o=$PLANS/$1/runs/$2.out u usd=0 a
+  r=$(<"$d/plan.json") && jq -e --argjson n "$n" '.state == "running" and .run == $n' <<<"$r" > /dev/null || return 0
+  jqget "$r" cli cli model model effort effort || return 1
+  if jq -Rne 'any(inputs; fromjson? | objects)' "$o" > /dev/null 2>&1; then
+    u=$(planuse "$cli" "$model" "$effort" "$o") && [ -n "$u" ] || u=$(jq -cn --arg m "$model" --arg c "$cli" '{step: "plan", model: $m, cli: $c, unread: "the usage reader failed"}')
+    usd=$(printf '[%s]' "$u" | stepsusd)
+  else u=null; fi
+  jq -cn --arg p "$id" --argjson n "$n" --arg now "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" --argjson usd "$usd" --argjson u "$u" \
+    '{plan: $p, run: $n, time: $now, cli: $c, model: $m, effort: $e, usd: $usd, step: $u}' >> "$PLANS/spend.jsonl" || return 1
+  if [ "$st" = 'done' ]; then
+    a=$(jq -Rrj "$TATEXT" "$o" 2>/dev/null)
+    if [[ $a == *[![:space:]]* ]]; then
+      jq -cn --argjson n "$n" --arg t "$a" --arg now "$(clock)" '{run: $n, role: "assistant", text: $t, time: $now}' >> "$d/messages.jsonl" || return 1
+    else st=failed why="the model gave no answer"; fi
+  fi
+  planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg s "$st" --arg w "$why" '{run: $n, kind: "end", time: $now, state: $s, reason: (if $w == "" then null else $w end)}')" || return 1
+  plansave "$id" '. + {state: $s, pid: null, pstart: null, reason: (if $w == "" then null else $w end)}' --arg s "$st" --arg w "$why"
+}
+# <id> <run> <cli> <model> <effort> <dollars left of the cap> <runner pid>: the run's output, a line at a time from
+# stdin, added to runs/<n>.out and its text to the events. Each line that can carry usage prices the output so far
+# (planuse(), stepsusd()); once that reaches the dollars left, runs/<n>.cap is made and the runner sent a TERM, which
+# ends the CLI's tree (planrun()). A CLI that writes its usage only at its end is cut there, when it has spent it.
+planwatch() {
+  local d=$PLANS/$1 o=$PLANS/$1/runs/$2.out l u usd cut=''
+  while IFS= read -r l || [ -n "$l" ]; do
+    printf '%s\n' "$l" >> "$o"
+    jq -Rc --argjson n "$2" "$PLANTEXT" <<<"$l" >> "$d/events.jsonl" 2> /dev/null
+    [ -z "$cut" ] && [[ $l == *'"usage"'* || $l == *'"tokens"'* ]] || continue
+    u=$(planuse "$3" "$4" "$5" "$o") && [ -n "$u" ] && usd=$(printf '[%s]' "$u" | stepsusd) && [ "$usd" != null ] || continue
+    jq -en --argjson s "$usd" --argjson c "$6" '$s >= $c' > /dev/null || continue
+    cut=1; : > "$d/runs/$2.cap"; kill -TERM "$7" 2> /dev/null
+  done
+}
+# <id> <run> <dollars left of the cap>: one run, in the background (plango()): its worktree made, its CLI run with
+# its output going to runs/<n>.out and its text to the events as it comes (planwatch()), then the worktree removed and
+# the run ended (planfinish()), so a record that says the run ended has no worktree left. A TERM (`plan stop`, which
+# ends the whole tree, or planwatch() at the cap) ends the CLI, and the run ends stopped.
+planrun() {
+  local id=$1 n=$2 d=$PLANS/$1 wt=$CARDS/plans/$1.$2 r cli model effort sha x tx txp tp rc=0 stopped='' st='done' why='' me=$BASHPID
+  trap 'stopped=1' TERM
+  r=$(<"$d/plan.json") && jqget "$r" cli cli model model effort effort || return 1
+  : > "$d/runs/$n.out"
+  sha=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null)
+  if ! x=$( { [ -n "$sha" ] || { echo "$BRANCH has no commit"; false; }; } && mkdir -p "$CARDS/plans" \
+    && git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null && { [ "$cli" != antigravity ] || agyready "$wt" readonly; } && chmod -R a-w "$wt" 2>&1); then
+    st=failed why="the read-only worktree could not be made: ${x:0:400}"
+  else
+    exec {tx}> >(planwatch "$id" "$n" "$cli" "$model" "$effort" "$3" "$me"); txp=$!
+    ( planexec "$cli" "$model" "$effort" "$wt" ) < <(planprompt "$id") 1>&"$tx" 2>> "$d/runs/$n.err" & tp=$!
+    [ -n "$stopped" ] || { wait "$tp"; rc=$?; }
+    if [ -n "$stopped" ]; then trap '' TERM; kill -TERM -- "-$tp" "$tp" 2>/dev/null; wait "$tp" 2>/dev/null; rc=$?; fi
+    exec {tx}>&-; wait "$txp" 2>/dev/null
+    if [ "$rc" = 124 ]; then st="timed out" why="the run took more than $PLANLIMIT seconds"
+    elif [ "$rc" != 0 ]; then st=failed why="exit $rc: $(tail -n 5 "$d/runs/$n.err" 2>/dev/null | cut -c1-300)"; fi
+  fi
+  # At the cap, a CLI that had ended well already keeps its answer; a stop is a stop whatever the CLI's exit, and a
+  # stop while the worktree was made too.
+  if [ -e "$d/runs/$n.cap" ]; then [ "$rc" = 0 ] || { st=stopped why="the run reached the plan's cap: it had \$$3 of it left"; }
+  elif [ -n "$stopped" ]; then st=stopped why="stopped by plan stop"; fi
+  trap '' TERM
+  [ ! -e "$wt" ] || tadrop "$wt"
+  planlocked "$id" planfinish "$id" "$n" "$st" "$why"
+}
+# <id>: its live run ended with the whole tree it started (taend(), lib/testaction.sh), and the run ended stopped
+# (planfinish()); its talk, events and earlier runs' files are kept. No lock is held while the tree ends, as the
+# runner takes the plan's lock to write its own end. A plan with no live run is left as it is. What it prints is the
+# state the record holds at its end: a run whose CLI had ended before the stop reached it is recorded by its runner as
+# it ended (done, say), and the stop then says so.
+planstop() {
+  local id=$1 r state pid ps n
+  r=$(<"$PLANS/$id/plan.json") && jqget "$r" state state pid pid pstart ps run n || return 1
+  [ "$state" = running ] || { echo "conveyor: plan $id has no live run (its last ended $state); nothing changed"; return 0; }
+  ! p_alive "$pid" "$ps" || taend "$pid"
+  [ ! -e "$CARDS/plans/$id.$n" ] || tadrop "$CARDS/plans/$id.$n"
+  planlocked "$id" planfinish "$id" "$n" stopped "stopped by plan stop" || return 1
+  state=$(jq -r .state "$PLANS/$id/plan.json") || return 1
+  if [ "$state" = stopped ]; then echo "conveyor: plan $id: run $n stopped"
+  else echo "conveyor: plan $id: run $n ended $state before the stop reached it; nothing stopped"; fi
+}
+# --cli <cli> --model <model> --effort <effort> [--usd <dollars>] <message file | ->: a new plan, its first run
+# started; prints its id.
+planstart() {
+  local cli='' model='' effort='' cap=$PLANUSD0 m id
+  while [ $# -gt 1 ]; do
+    case $1 in
+      --cli) cli=$2 ;; --model) model=$2 ;; --effort) effort=$2 ;; --usd) cap=$2 ;;
+      *) plandie "plan start takes --cli, --model, --effort and --usd, then the message file, not $1; nothing started"; return ;;
+    esac
+    shift 2
+  done
+  [ $# = 1 ] || { plandie "plan start needs the message file, or - for stdin, at its end; nothing started"; return; }
+  [[ $cap =~ ^[0-9]+(\.[0-9]+)?$ ]] && jq -en --argjson c "$cap" '$c > 0' > /dev/null || { plandie "--usd is a number of dollars above 0, not $cap; nothing started"; return; }
+  planseat "$cli" "$model" "$effort" || return
+  m=$(planmsg "$1") || return
+  mkdir -p "$PLANS" || return 1
+  id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
+  ( exec {PIX}>>"$PLANS/index.lock" && flock "$PIX" && mkdir "$PLANS/$id" \
+    && jq -cn --arg id "$id" --arg c "$cli" --arg m "$model" --arg e "$effort" --argjson u "$cap" --arg now "$(clock)" \
+      '{id: $id, planRev: 0, cli: $c, model: $m, effort: $e, planusd: $u, state: "new", run: 0, pid: null, pstart: null, created: $now, updated: $now, reason: null}' > "$PLANS/$id/plan.json" ) \
+    || { plandie "the plan's folder could not be made; nothing started" 1; return; }
+  planlocked "$id" plango "$id" "$m" || return
+  echo "$id"
+}
+# The plans, newest first, as one JSON array of their records, each with spent (planspent()); [] with none.
+planlist() {
+  local f id out=()
+  [ -d "$PLANS" ] || { echo '[]'; return 0; }
+  for f in "$PLANS"/*/plan.json; do
+    [ -f "$f" ] || continue
+    id=${f%/plan.json}; id=${id##*/}
+    out+=("$(jq -c --argjson s "$(planspent "$id")" '. + {spent: $s}' "$f")") || return 1
+  done
+  [ ${#out[@]} -gt 0 ] || { echo '[]'; return 0; }
+  printf '%s\n' "${out[@]}" | jq -cs 'sort_by(.created) | reverse'
+}
+# <subcommand> <its arguments>: the one plancmd names; a wrong form is refused (exit 2) with the forms conveyor.sh's
+# command table gives (`conveyor.sh` with no command prints them).
+plancmd() {
+  local c=${1:-} m
+  shift
+  case $c:$# in
+    start:*) planstart "$@" ;;
+    list:0) planlist ;;
+    step:2 | resume:1 | stop:1)
+      planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
+      case $c in
+        step) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" ;;
+        resume) planlocked "$1" plango "$1" "" ;;
+        stop) planstop "$1" ;;
+      esac ;;
+    *) plandie "plan takes start, step <id> <message file>, resume <id>, stop <id> or list, not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+  esac
+}

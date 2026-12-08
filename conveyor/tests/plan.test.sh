@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 240
+# Engine cases: the planner (`conveyor.sh plan`, lib/planrun.sh): plans kept under the state folder's plans/, each run
+# on the CLI, model and effort its start names, read-only, its spend in the planning ledger and held to the plan's cap.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# The setup of a plan case: a main with no issue, and one stand-in for the four CLIs (claude, codex, opencode, agy),
+# which keeps each run's name and arguments ($STUB/pl-args), folder ($STUB/pl-dirs) and prompt ($STUB/pl-prompt), and
+# notes in pl-args a write it could make in its folder, and in $STUB/pl-env the Claude config folder it ran with. With
+# the FIFO $STUB/pl-gate it waits for a line on it first. With $STUB/pl-spend a Claude run first writes an answer that
+# spent $STUB/pl-tokens input tokens. With $STUB/pl-hold it starts a child and waits for it, the pids of both in
+# $STUB/pl-tree, until it is stopped; with $STUB/pl-fail it ends with exit 1 and an error, printing nothing; else it
+# answers "plan from <name>" in its CLI's output form, with $STUB/pl-tokens input tokens (100 when not there). agy
+# lists one model, gemini-4-neon at the effort high alone. The host file has one Claude account, plan-acct, which no
+# card uses, as a Claude plan runs on no account whose usage limit holds the cards back.
+pl_setup() {
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -cn --arg a "$T/$CASE/plan-acct" '{accounts: [{name: "plan-acct", configDir: $a}]}' \
+    > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file could not be written"
+  setup '[]'
+  # stub: one stand-in for the four CLIs that can hold until a plan stop ends it; the shared stubs have no agy and cannot hold
+  cat > "$STUB/pl-cli" <<'EOF'
+#!/usr/bin/env bash
+c=${0##*/}
+case "$c:$*" in
+  claude:--help) echo 'Usage: claude [options] [command] [prompt]'; exit 0 ;;
+  'codex:exec --help' | 'codex:features list' | 'codex:debug models') exit 0 ;;
+  opencode:--version) echo 'opencode v2.4.4'; exit 0 ;;
+  opencode:models) echo 'prov/mod-1'; exit 0 ;;
+  agy:models) echo 'gemini-4-neon-high  Gemini 4 Neon (high)'; exit 0 ;;
+  'opencode:run --help') printf '%s\n' '  --standalone  run without the shared service' '  --archived  archive the session when it ends'; exit 0 ;;
+esac
+printf '%s %s\n' "$c" "$*" >> "$STUB/pl-args"; echo "$PWD" >> "$STUB/pl-dirs"; cat > "$STUB/pl-prompt"
+echo "${CLAUDE_CONFIG_DIR:-default}" > "$STUB/pl-env"
+{ echo x > pl-wrote; } 2> /dev/null && echo "wrote in $PWD" >> "$STUB/pl-args"
+[ ! -p "$STUB/pl-gate" ] || read -r _ < "$STUB/pl-gate"
+if [ -f "$STUB/pl-hold" ]; then tail -f /dev/null & echo "$$ $!" > "$STUB/pl-tree"; fi
+[ ! -f "$STUB/pl-spend" ] || jq -cn --argjson i "$(cat "$STUB/pl-tokens")" \
+  '{type: "assistant", message: {id: "m1", model: "claude-sonnet-5-5", content: [{type: "text", text: "a long plan"}], usage: {input_tokens: $i, output_tokens: 10}}}'
+[ ! -f "$STUB/pl-hold" ] || wait
+[ ! -f "$STUB/pl-fail" ] || { echo 'the model service is down' >&2; exit 1; }
+t="plan from $c" i=$(cat "$STUB/pl-tokens" 2>/dev/null || echo 100)
+case $c in
+  claude) jq -cn --arg t "$t" '{type: "assistant", message: {content: [{type: "text", text: $t}]}}'
+    jq -cn --argjson i "$i" '{type: "result", is_error: false, result: "x", num_turns: 1, usage: {input_tokens: $i, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 10}}' ;;
+  codex) jq -cn --arg t "$t" '{type: "item.completed", item: {type: "agent_message", text: $t}}'
+    jq -cn --argjson i "$i" '{type: "turn.completed", usage: {input_tokens: $i, cached_input_tokens: 0, output_tokens: 10}}' ;;
+  opencode) jq -cn '{type: "step_start", timestamp: 1, sessionID: "s1", part: {type: "step-start"}}'
+    jq -cn --arg t "$t" '{type: "text", timestamp: 2, sessionID: "s1", part: {type: "text", text: $t}}'
+    jq -cn --argjson i "$i" '{type: "step_finish", timestamp: 3, sessionID: "s1", part: {type: "step-finish", cost: 0.01, tokens: {input: $i, output: 10, reasoning: 0, cache: {read: 0, write: 0}}}}' ;;
+  agy) jq -cn --arg t "$t" --argjson i "$i" '{event: "result", result: {status: "SUCCESS", response: $t, num_turns: 1, usage: {input_tokens: $i, output_tokens: 10}}}' ;;
+esac
+EOF
+  chmod +x "$STUB/pl-cli" && for c in claude codex opencode agy; do ln -sf pl-cli "$STUB/$c" || return 1; done || fail "the stand-in CLIs could not be made"
+  echo 'what next?' > "$STUB/pl-msg"
+}
+pl_rec() { jq -r "$2" "$ST/plans/$1/plan.json" 2>/dev/null; } # <id> <jq filter>: of the plan's record
+# <pid> <name>: a process of that name runs under the pid, at any depth.
+pl_under() { local c; pgrep -x "$2" -P "$1" > /dev/null && return 0; for c in $(pgrep -P "$1"); do pl_under "$c" "$2" && return 0; done; return 1; }
+# <id>: a `plan stop <id>` waits for the runner to end (taend()'s sleep runs under it).
+pl_stopwaits() { local p; for p in $(pgrep -f "conveyor.sh plan stop $1"); do pl_under "$p" sleep && return 0; done; return 1; }
+# <id> <state>: waits until the plan's record says the state. The runner is a process of its own that the real command
+# leaves running when it ends, and its end is seen only in the record it writes.
+pl_wait() {
+  wait_until "[ \"\$(pl_rec $1 .state)\" = '$2' ]" "pl_rec $1 . ; cat $ST/plans/$1/runs/*.err" || fail "plan $1 never came to $2"
+}
+# <cli> <model> <effort> <text the argument line must hold>...: a plan started on them runs that CLI once, with the
+# model, effort and read-only flags asked, in a detached worktree of main it cannot write, which is gone at its end;
+# its answer is the talk's second message, and the events say start, text, end.
+pl_launch() {
+  local id out x
+  pl_setup
+  id=$(loop plan start --cli "$1" --model "$2" --effort "$3" "$STUB/pl-msg" 2> "$T/$CASE/err") || fail "plan start on $1 failed: $(cat "$T/$CASE/err")"
+  pl_wait "$id" 'done'
+  out=$(cat "$STUB/pl-args")
+  [ "$(wc -l < "$STUB/pl-args")" = 1 ] && [[ $out == "${1/antigravity/agy} "* ]] || fail "the $1 CLI did not run once: $out"
+  for x in "${@:4}"; do [[ $out == *"$x"* ]] || fail "the $1 run did not get the seat asked ($x): $out"; done
+  # One line of arguments alone: the stand-in adds a second when it could write in its folder.
+  [ "$(cat "$STUB/pl-dirs")" = "$T/$CASE/cards/plans/$id.1" ] || fail "the run was not in the plan's worktree: $(cat "$STUB/pl-dirs")"
+  [ ! -e "$T/$CASE/cards/plans/$id.1" ] || fail "the run's worktree was left"
+  [ "$(jq -sc 'map([.role, .text])' "$ST/plans/$id/messages.jsonl")" = "[[\"user\",\"what next?\"],[\"assistant\",\"plan from ${1/antigravity/agy}\"]]" ] \
+    || fail "the talk does not hold the message and the $1 answer: $(cat "$ST/plans/$id/messages.jsonl")"
+  [ "$(jq -sc 'map(.kind)' "$ST/plans/$id/events.jsonl")" = '["start","text","end"]' ] || fail "the events are not start, text, end: $(cat "$ST/plans/$id/events.jsonl")"
+  [ "$(jq -r '"\(.plan) \(.cli) \(.usd != null)"' "$ST/plans/spend.jsonl")" = "$id $1 true" ] || fail "the run's spend is not in the planning ledger: $(cat "$ST/plans/spend.jsonl")"
+}
+
+# Bug it catches: plan list on a host that never planned failed, or made the plans folder.
+t_planfresh() {
+  setup '[]'
+  [ "$(loop plan list)" = '[]' ] || fail "plan list with no plan did not print []: $(loop plan list 2>&1)"
+  [ ! -e "$ST/plans" ] || fail "plan list made the plans folder"
+}
+# Bug it catches: a Claude plan ran on a belt seat or with tools that write, or with no streamed text; or it ran on
+# the default login, whose usage limit the cards' guard reads, when the host has an account no card uses.
+t_planclaude() {
+  pl_launch claude claude-sonnet-5-5 high '--model claude-sonnet-5-5 --effort high --permission-mode default --tools Read,Grep,Glob'
+  [ "$(cat "$STUB/pl-env")" = "$T/$CASE/plan-acct" ] || fail "the Claude plan did not run on the account no card uses: $(cat "$STUB/pl-env")"
+}
+# Bug it catches: a Codex plan ran outside the read-only sandbox, or on another effort.
+t_plancodex() { pl_launch codex gpt-6.1-sol low ' -s read-only ' '-m gpt-6.1-sol -c model_reasoning_effort="low"'; }
+# Bug it catches: an OpenCode plan lost its provider-qualified model, its effort (the model's variant) or its
+# read-only agent.
+t_planopencode() { pl_launch opencode opencode:prov/mod-1 high '--agent conveyor-readonly' '-m prov/mod-1#high'; }
+# Bug it catches: an Antigravity plan ran out of agy's sandbox, or with no effort.
+t_planagy() { pl_launch antigravity gemini-4-neon high '--model gemini-4-neon --effort high --sandbox'; }
+# Bug it catches: a seat the CLI cannot take (an effort not in EFFORTS, a Claude model not in MODELS0, an OpenCode
+# model with no provider, an Antigravity effort agy does not list the model with, on a host whose report agy had not
+# made yet) started a run, or left a plan behind; or a Claude plan started when each account of the host is one whose
+# usage limit holds the cards back.
+t_planseat() {
+  local out rc a c m e h=$XDG_CONFIG_HOME/conveyor/host.json
+  pl_setup
+  for a in 'claude claude-sonnet-5-5 huge' 'claude gpt-6.1-sol high' 'opencode mod-1 high' 'gemini x high' 'antigravity gemini-4-neon max'; do
+    read -r c m e <<<"$a"
+    out=$(loop plan start --cli "$c" --model "$m" --effort "$e" "$STUB/pl-msg" 2>&1); rc=$?
+    [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] || fail "plan start --cli $c --model $m --effort $e was not refused (exit $rc): $out"
+  done
+  jq '.accounts = []' "$h" > "$h.new" && mv "$h.new" "$h" || fail "the host file's accounts could not be taken out"
+  out=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"holds the cards back"* ]] || fail "a Claude plan on the cards' only account was not refused (exit $rc): $out"
+  [ ! -e "$STUB/pl-args" ] && ! compgen -G "$ST/plans/*/" > /dev/null || fail "a refused start ran a CLI or left a plan: $(ls "$ST/plans" 2>&1)"
+}
+# Bug it catches: step ran no next turn or sent the model no talk so far; resume ran again a turn that has its answer;
+# planRev went back or stood still; a relative message file was read from main, where conveyor.sh runs, not from the
+# folder the command was called in.
+t_planstep() {
+  local id out rc rev
+  pl_setup
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
+  pl_wait "$id" 'done'; rev=$(pl_rec "$id" .planRev)
+  out=$(loop plan resume "$id" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"has its answer"* ]] || fail "resume of an answered turn was not refused (exit $rc): $out"
+  echo 'and then?' > "$STUB/pl-msg2"
+  ( cd "$STUB" && loop plan step "$id" pl-msg2 ) || fail "plan step with a message file relative to its folder failed"
+  pl_wait "$id" 'done'
+  [ "$(pl_rec "$id" .run)" = 2 ] && [ "$(wc -l < "$ST/plans/$id/messages.jsonl")" = 4 ] || fail "step ran no second turn: $(cat "$ST/plans/$id/messages.jsonl")"
+  grep -q 'plan from claude' "$STUB/pl-prompt" && grep -q 'and then?' "$STUB/pl-prompt" || fail "the second run was not sent the talk: $(cat "$STUB/pl-prompt")"
+  [ "$(pl_rec "$id" .planRev)" -gt "$rev" ] || fail "planRev did not rise: $rev, then $(pl_rec "$id" .planRev)"
+}
+# Bug it catches: a run that spent past its plan's --usd cap went on running (here it would hold until stopped), or
+# the plan could run again, so planning spend had no bound.
+t_planbudget() {
+  local id out rc a b
+  pl_setup
+  echo 1000000 > "$STUB/pl-tokens"; touch "$STUB/pl-spend" "$STUB/pl-hold"
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high --usd 0.5 "$STUB/pl-msg") || fail "plan start failed"
+  pl_wait "$id" stopped
+  [[ $(pl_rec "$id" .reason) == *"reached the plan's cap"* ]] || fail "the run was not ended at the cap: $(pl_rec "$id" .)"
+  read -r a b < "$STUB/pl-tree" && ! kill -0 "$a" 2>/dev/null && ! kill -0 "$b" 2>/dev/null || fail "the CLI ($a) or its child ($b) runs on past the cap"
+  jq -e --arg p "$id" 'select(.plan == $p) | .usd > 0.5' "$ST/plans/spend.jsonl" > /dev/null || fail "the run's spend is not in the ledger: $(cat "$ST/plans/spend.jsonl")"
+  rm -f "$STUB/pl-hold"
+  out=$(loop plan resume "$id" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"of its cap of \$0.5"* ]] || fail "a resume past the cap was not refused (exit $rc): $out"
+  [ "$(wc -l < "$STUB/pl-args")" = 1 ] && [ "$(wc -l < "$ST/plans/$id/messages.jsonl")" = 1 ] || fail "a run past the cap started, or an answer was kept"
+}
+# Bug it catches: plan stop left the run's CLI or a child of it running, or took away the plan's earlier files; a
+# stopped turn could not be run again.
+t_planstop() {
+  local id a b out1
+  pl_setup
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
+  pl_wait "$id" 'done'; out1=$(cat "$ST/plans/$id/runs/1.out")
+  touch "$STUB/pl-hold"
+  loop plan step "$id" - < "$STUB/pl-msg" || fail "plan step with the message on stdin failed"
+  wait_until "[ -s '$STUB/pl-tree' ]" || fail "the held run never started"
+  read -r a b < "$STUB/pl-tree"
+  loop plan stop "$id" > /dev/null || fail "plan stop failed"
+  ! kill -0 "$a" 2>/dev/null && ! kill -0 "$b" 2>/dev/null || fail "the stopped run's CLI ($a) or its child ($b) still runs"
+  [ "$(pl_rec "$id" '"\(.state) \(.run) \(.pid)"')" = 'stopped 2 null' ] || fail "the plan is not stopped: $(pl_rec "$id" .)"
+  [ "$(cat "$ST/plans/$id/runs/1.out")" = "$out1" ] && [ "$(jq -sc 'map(.role)' "$ST/plans/$id/messages.jsonl")" = '["user","assistant","user"]' ] \
+    || fail "the earlier run's files or the talk changed: $(cat "$ST/plans/$id/messages.jsonl")"
+  [ "$(tail -n 1 "$ST/plans/$id/events.jsonl" | jq -r '"\(.run) \(.kind) \(.state)"')" = '2 end stopped' ] || fail "no end event for the stopped run"
+  [ ! -e "$T/$CASE/cards/plans/$id.2" ] || fail "the stopped run's worktree was left"
+  rm -f "$STUB/pl-hold"
+  loop plan resume "$id" || fail "resume of the stopped turn failed"
+  pl_wait "$id" 'done'
+  [ "$(jq -sc 'map(.role)' "$ST/plans/$id/messages.jsonl")" = '["user","assistant","user","assistant"]' ] || fail "resume did not answer the stopped turn"
+}
+# Bug it catches: plan stop printed that it stopped a run whose CLI had ended before the stop reached it, while the
+# runner, which no longer takes a TERM then, recorded the run done. The case holds the plans' index lock so the
+# runner waits at it past that point; the stop is let go on once it has sent its TERM and waits for the runner.
+t_planstopdone() {
+  local id fd sp
+  pl_setup
+  mkfifo "$STUB/pl-gate" || fail "the gate could not be made"
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
+  exec {fd}>>"$ST/plans/index.lock" && flock "$fd" || fail "the plans' index lock could not be taken"
+  timeout "$(loadlimit 60)" bash -c 'echo go > "$1"' _ "$STUB/pl-gate" || fail "the run's CLI never came to the gate: $(cat "$ST/plans/$id/runs/"*.err)"
+  wait_until "pl_under $(pl_rec "$id" .pid) flock" || fail "the runner never came to the plans' lock"
+  loop plan stop "$id" > "$T/$CASE/stop" 2>&1 {fd}>&- & sp=$! # the lock's descriptor closed: a copy of it holds the lock
+  # The stop's process is found by its command line: the case runner may start it in its zygote, not under $sp.
+  wait_until "pl_stopwaits $id" || fail "plan stop never came to wait for the runner"
+  exec {fd}>&-
+  wait "$sp" || fail "plan stop failed: $(cat "$T/$CASE/stop")"
+  [ "$(pl_rec "$id" .state)" = 'done' ] || fail "the run the CLI had ended is not recorded done: $(pl_rec "$id" .)"
+  grep -q 'run 1 ended done before the stop reached it' "$T/$CASE/stop" || fail "plan stop did not say the run had ended done: $(cat "$T/$CASE/stop")"
+}
+# Bug it catches: a planning run that failed wrote its error or spend into the belt's state (its records, control
+# record or limit marks), where it could hold back the cards.
+t_planerror() {
+  local id before
+  pl_setup
+  touch "$STUB/pl-fail"
+  before=$(cd "$ST" && find . -path ./plans -prune -o -type f -print0 | sort -z | xargs -0 md5sum)
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
+  pl_wait "$id" failed
+  [[ $(pl_rec "$id" .reason) == "exit 1: the model service is down" ]] || fail "the error is not in the plan's record: $(pl_rec "$id" .reason)"
+  [ "$(jq -r .usd "$ST/plans/spend.jsonl")" = 0 ] || fail "a run that printed nothing was not priced at 0: $(cat "$ST/plans/spend.jsonl")"
+  [ "$(cd "$ST" && find . -path ./plans -prune -o -type f -print0 | sort -z | xargs -0 md5sum)" = "$before" ] \
+    || fail "a planning run changed the belt's state: $(diff <(echo "$before") <(cd "$ST" && find . -path ./plans -prune -o -type f -print0 | sort -z | xargs -0 md5sum))"
+}
