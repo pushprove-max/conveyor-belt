@@ -835,6 +835,27 @@ Plans:
 - `plan stop <id>` stops the turn that runs, with each process that it started. The messages, the events and the
   output of the earlier turns stay. If the turn ended before the stop got to it, the command says how it ended.
 - `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent.
+- `plan artifact <id> decision|mockup <name> <file | ->` keeps a decision or a mockup of the plan, in
+  `artifacts/` of its folder. A changed text adds 1 to the plan's `planRev` and makes the last review stale. The same
+  text again changes nothing.
+- `plan review <id> --seat <cli>,<model>,<effort>,<lens>... [--judge <cli>,<model>,<effort>]` reviews the plan with 1 to
+  6 reviewers at the same time, and then with a Judge if you give one. The Judge is not one of the 6. Each seat is
+  checked as `plan start` checks its model, and runs read-only. The lens is a word in small letters that tells the
+  reviewer what to look for most, for example `csp` or `scope`. A reviewer does not see the work of the others. The
+  Judge sees the findings, but not which seat gave each one. Before the seats start, the review keeps a copy of the
+  talk and the artifacts that no one can change, in `reviews/<n>/packet/`, with the commit, the `planRev` and the
+  checksum of the artifacts. The round is in `reviews/<n>/round.json`: each seat with its status, and each finding
+  with three fields apart. `quoteMatch` says if its quotes are true for the commit and the copy of the artifacts,
+  `verdict` is the Judge's and `disposition` is yours. The consensus of a finding counts each reviewer seat, the
+  failed ones too. A review does not start while a turn runs, or when the plan has spent its cap. Its seats are not
+  stopped at the cap. Their costs go into `plans/spend.jsonl`.
+- `plan decide <id> <finding> accept|defer|decline [<reason file | ->]` records what you do with a finding of the last
+  review, for example `F1`. `decline` needs a reason with some text, and the decline goes into
+  `reviews/exceptions.jsonl`. `accept` makes the review stale: change the plan, then review it again.
+- `plan gate <id>` exits 0 when the plan can be filed, and prints each finding that you declined. It exits 2 with the
+  cause when there is no review, the last review is stale or did not end, the plan changed after it, a seat failed, or
+  a P0 finding is open, deferred or accepted. A P0 stops the plan until a new review has no P0, or until you decline
+  it with a reason.
 
   Each turn runs in a copy of the main branch that the model cannot change. The model can read the files. It gets
   the whole talk each turn. One turn runs at a time in a plan. The plans are in the folder `plans/` of the state

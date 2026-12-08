@@ -4,7 +4,9 @@
 # askmodel() (lib/pick.sh), no builder model in its place. The plan's state is this host's, in PLANS:
 #   index.lock          the lock of the plans folder, taken first (planlocked()).
 #   spend.jsonl         the planning spend ledger, one line a run: {plan, run, time, cli, model, effort, usd, step};
-#                       usd null when the run's usage could not be priced (stepsusd(), lib/records.sh).
+#                       usd null when the run's usage could not be priced (stepsusd(), lib/records.sh). A review seat's
+#                       line has review and seat in place of run (lib/planreview.sh).
+#   <id>/artifacts/, <id>/reviews/  the plan's decisions and mockups and its review rounds (lib/planreview.sh).
 #   <id>/lock           the plan's own lock, taken second.
 #   <id>/plan.json      its record, each write to a new file then moved over it (plansave()): {id, planRev (1 at the
 #                       start, one more at each write), cli, model, effort, planusd (its cap in dollars), state (running,
@@ -161,21 +163,27 @@ planuse() {
       | jq -c --arg t "$(clock)" '{step: "plan", model, usage, tokens, stats, time: $t, cli: "antigravity", unread} | del(.[] | nulls)' ;;
   esac
 }
-# <id> <run> <state> <reason, or "">: run n ended, once: its spend added to the ledger (an output with no JSON event
-# reached no model and costs 0; else its usage priced, null when it has no price), the answer of one that is done
+# <ledger line json> <cli> <model> <effort> <output>: the line, with the usd and step of the run's output, added to
+# the ledger: an output with no JSON event reached no model and costs 0; else its usage is priced, null when it has no
+# price. A plan's runs (planfinish()) and its review seats (lib/planreview.sh) write it.
+planspend() {
+  local u usd=0
+  if jq -Rne 'any(inputs; fromjson? | objects)' "$5" > /dev/null 2>&1; then
+    u=$(planuse "$2" "$3" "$4" "$5") && [ -n "$u" ] || u=$(jq -cn --arg m "$3" --arg c "$2" '{step: "plan", model: $m, cli: $c, unread: "the usage reader failed"}')
+    usd=$(printf '[%s]' "$u" | stepsusd)
+  else u=null; fi
+  jq -c --argjson usd "$usd" --argjson u "$u" '. + {usd: $usd, step: $u}' <<<"$1" >> "$PLANS/spend.jsonl"
+}
+# <id> <run> <state> <reason, or "">: run n ended, once: its spend added to the ledger (planspend()), the answer of one that is done
 # added to the talk, the end event added and then the record's state set, so a reader that sees the state sees the
 # end event too. Nothing when the plan's run is no longer n or
 # no longer running (its runner or `plan stop` ended it already). The caller holds the plan's lock.
 planfinish() {
-  local id=$1 n=$2 st=$3 why=$4 d=$PLANS/$1 r cli model effort o=$PLANS/$1/runs/$2.out u usd=0 a
+  local id=$1 n=$2 st=$3 why=$4 d=$PLANS/$1 r cli model effort o=$PLANS/$1/runs/$2.out a
   r=$(<"$d/plan.json") && jq -e --argjson n "$n" '.state == "running" and .run == $n' <<<"$r" > /dev/null || return 0
   jqget "$r" cli cli model model effort effort || return 1
-  if jq -Rne 'any(inputs; fromjson? | objects)' "$o" > /dev/null 2>&1; then
-    u=$(planuse "$cli" "$model" "$effort" "$o") && [ -n "$u" ] || u=$(jq -cn --arg m "$model" --arg c "$cli" '{step: "plan", model: $m, cli: $c, unread: "the usage reader failed"}')
-    usd=$(printf '[%s]' "$u" | stepsusd)
-  else u=null; fi
-  jq -cn --arg p "$id" --argjson n "$n" --arg now "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" --argjson usd "$usd" --argjson u "$u" \
-    '{plan: $p, run: $n, time: $now, cli: $c, model: $m, effort: $e, usd: $usd, step: $u}' >> "$PLANS/spend.jsonl" || return 1
+  planspend "$(jq -cn --arg p "$id" --argjson n "$n" --arg now "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" \
+    '{plan: $p, run: $n, time: $now, cli: $c, model: $m, effort: $e}')" "$cli" "$model" "$effort" "$o" || return 1
   if [ "$st" = 'done' ]; then
     a=$(jq -Rrj "$TATEXT" "$o" 2>/dev/null)
     if [[ $a == *[![:space:]]* ]]; then
@@ -290,13 +298,17 @@ plancmd() {
   case $c:$# in
     start:*) planstart "$@" ;;
     list:0) planlist ;;
-    step:2 | resume:1 | stop:1)
+    step:2 | resume:1 | stop:1 | review:[1-9]* | artifact:4 | decide:3 | decide:4 | gate:1)
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
       case $c in
         step) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" ;;
         resume) planlocked "$1" plango "$1" "" ;;
         stop) planstop "$1" ;;
+        review) prvreview "$@" ;;
+        artifact) prvartifact "$@" ;;
+        decide) prvdecide "$@" ;;
+        gate) prvgate "$1" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> <message file>, resume <id>, stop <id> or list, not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, step <id> <message file>, resume <id>, stop <id>, list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <finding> accept|defer|decline [<reason file>] or gate <id>, not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }

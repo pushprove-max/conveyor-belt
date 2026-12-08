@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 240
+# Engine cases: the review of a plan (`conveyor.sh plan artifact | review | decide | gate`, lib/planreview.sh): blind
+# reviewer seats run at once on a frozen packet, a Judge after them, quotes checked apart from the Judge's verdict and
+# the owner's disposition, and the P0 filing gate.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# The setup of a review case: a main with docs/notes.txt, a plan PRID that has ended its first run (its record written here,
+# as no case needs a planning run), and one stand-in for the CLIs. Each run reads its prompt's "Lens: <lens>" line
+# (judge when there is none), keeps the prompt in $STUB/pr-prompt-<lens>, the seat outputs with some text it can find
+# in the review folders (its own has none yet) in $STUB/pr-seen-<lens>, and adds "<lens>" to $STUB/pr-log; with the
+# FIFO $STUB/pr-go-<lens> it waits for a line on it first; with $STUB/pr-fail-<lens> it ends with exit 1 and an
+# error; else it answers the text of $STUB/pr-ans-<lens> ({"findings": []} when there is none) in its CLI's output
+# form. The host file has a Claude account no card uses, as a Claude seat runs on no account that holds back the cards.
+pr_setup() {
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -cn --arg a "$T/$CASE/plan-acct" '{accounts: [{name: "plan-acct", configDir: $a}]}' \
+    > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file could not be written"
+  setup '[]'
+  mkdir -p "$R/docs" && printf 'alpha\n  the gate reads the key  \n' > "$R/docs/notes.txt" && git -C "$R" add docs && git -C "$R" commit -qm notes || fail "main's notes.txt"
+  PRID=0123456789ab
+  mkdir -p "$ST/plans/$PRID" && jq -cn --arg id "$PRID" '{id: $id, planRev: 2, cli: "codex", model: "gpt-6.1-sol", effort: "low", planusd: 5,
+    state: "done", run: 1, pid: null, pstart: null, created: "2026-12-01T00:00:00Z", updated: "2026-12-01T00:00:00Z", reason: null}' > "$ST/plans/$PRID/plan.json" \
+    && printf '%s\n' '{"run":1,"role":"user","text":"plan the stepper","time":"2026-12-01T00:00:00Z"}' \
+      '{"run":1,"role":"assistant","text":"five stages","time":"2026-12-01T00:00:01Z"}' > "$ST/plans/$PRID/messages.jsonl" || fail "the plan could not be written"
+  # stub: one stand-in for the CLIs whose answer follows the seat's lens; the shared stubs cannot answer by seat
+  cat > "$STUB/pr-cli" <<'EOF'
+#!/usr/bin/env bash
+c=${0##*/}
+case "$c:$*" in
+  claude:--help) echo 'Usage: claude [options] [command] [prompt]'; exit 0 ;;
+  'codex:exec --help' | 'codex:features list' | 'codex:debug models') exit 0 ;;
+  opencode:--version) echo 'opencode v2.4.4'; exit 0 ;;
+  opencode:models) echo 'prov/mod-1'; exit 0 ;;
+  agy:models) echo 'gemini-4-neon-high  Gemini 4 Neon (high)'; exit 0 ;;
+esac
+p=$(cat); l=$(sed -n 's/^Lens: //p' <<<"$p"); l=${l:-judge}
+printf '%s\n' "$p" > "$STUB/pr-prompt-$l"; echo "$l" >> "$STUB/pr-log"
+for f in "$ST"/plans/*/reviews/*/seats/*.out; do [ ! -s "$f" ] || echo "$f"; done > "$STUB/pr-seen-$l"
+[ ! -p "$STUB/pr-go-$l" ] || read -r _ < "$STUB/pr-go-$l"
+[ ! -f "$STUB/pr-fail-$l" ] || { echo "the $l seat is down" >&2; exit 1; }
+t=$(cat "$STUB/pr-ans-$l" 2>/dev/null || echo '{"findings": []}')
+case $c in
+  claude) jq -cn --arg t "$t" '{type: "assistant", message: {content: [{type: "text", text: $t}]}}'
+    jq -cn '{type: "result", is_error: false, result: "x", num_turns: 1, usage: {input_tokens: 100, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 10}}' ;;
+  *) jq -cn --arg t "$t" '{type: "item.completed", item: {type: "agent_message", text: $t}}'
+    jq -cn '{type: "turn.completed", usage: {input_tokens: 100, cached_input_tokens: 0, output_tokens: 10}}' ;;
+esac
+EOF
+  chmod +x "$STUB/pr-cli" && for c in claude codex opencode agy; do ln -sf pr-cli "$STUB/$c" || return 1; done || fail "the stand-in CLIs could not be made"
+}
+pr_round() { jq -c "$2" "$ST/plans/$PRID/reviews/$1/round.json" 2>/dev/null; } # <round> <jq filter>: of the round's record
+# <text>: one codex reviewer seat, arch, answers it, and its round runs to its end.
+pr_review() {
+  printf '%s\n' "$1" > "$STUB/pr-ans-arch"
+  loop plan review "$PRID" --seat codex,gpt-6.1-sol,low,arch > "$T/$CASE/out" 2>&1 || fail "the review failed: $(cat "$T/$CASE/out")"
+}
+pr_gate() { loop plan gate "$PRID" > "$T/$CASE/gate" 2>&1; } # the gate's exit; its output in $T/$CASE/gate
+
+# Bug it catches: the reviewers ran one after another; the Judge ran with them, or was told which seat or model gave
+# a finding; a failed seat was left out of the consensus count; or the quote check, the Judge's verdict and the
+# owner's disposition were kept in one field, so a verdict could pass for a verified quote; the reviewers' outputs were
+# in the review folder while the Judge ran, so it could read which seat gave each finding; or a quote of a folder's
+# listing matched as a line of the project.
+t_planreviewseats() {
+  local l a=() rp f fd fds
+  pr_setup
+  echo 'the policy keeps script-src none' > "$T/$CASE/csp"
+  loop plan artifact "$PRID" decision csp "$T/$CASE/csp" > /dev/null || fail "the decision could not be stored"
+  for l in arch csp scope data tests ops more; do a+=(--seat "codex,gpt-6.1-sol,low,$l"); done
+  ! loop plan review "$PRID" "${a[@]}" 2> "$T/$CASE/err" && grep -q 'takes 1 to 6 --seat, not 7' "$T/$CASE/err" || fail "a seventh reviewer seat was not refused: $(cat "$T/$CASE/err")"
+  [ ! -e "$ST/plans/$PRID/reviews" ] || fail "a refused review made a round"
+  # F1: a P0 whose two quotes match; F2: a P1 whose first quote is not on its line and whose second quotes line 3 of
+  # `git show HEAD:docs`, the folder's listing, which is no file's line; F3: the P0 of F1 again.
+  echo '{"findings": [{"severity": "P0", "title": "gate key", "quotes": [{"file": "docs/notes.txt", "line": 2, "text": "the gate reads the key"}, {"artifact": "decision/csp", "anchor": "script-src none"}]}]}' > "$STUB/pr-ans-arch"
+  printf 'my notes\n```json\n%s\n```\n' '{"findings": [{"severity": "P1", "title": "csp", "quotes": [{"file": "docs/notes.txt", "line": 1, "text": "beta"}, {"file": "docs", "line": 3, "text": "notes.txt"}]}]}' > "$STUB/pr-ans-csp"
+  echo '{"findings": [{"severity": "P0", "title": "the key again"}]}' > "$STUB/pr-ans-scope"
+  echo '{"verdicts": [{"finding": "F1", "verdict": "invalid", "same": ["F3"], "why": "not a flaw"}, {"finding": "F2", "verdict": "valid"}, {"finding": "F3", "verdict": "valid"}]}' > "$STUB/pr-ans-judge"
+  touch "$STUB/pr-fail-ops"
+  for l in arch csp scope data tests ops; do mkfifo "$STUB/pr-go-$l" || fail "mkfifo"; done
+  # A real review in the background: each seat waits on its FIFO, released last seat first, which only seats that
+  # run at once can pass: one after another, the first seat would hold the rest and the write to ops would time out.
+  loop plan review "$PRID" "${a[@]:0:12}" --judge claude,claude-sonnet-5-5,high > "$T/$CASE/out" 2>&1 & rp=$!
+  for l in ops tests data scope csp arch; do
+    # On a failure each FIFO is held open with a line in it (a read-write open does not wait), so each seat, now or
+    # later, reads its line and the review ends: no process is left.
+    timeout "$(loadlimit 30)" bash -c 'echo go > "$1"' _ "$STUB/pr-go-$l" || {
+      fds=(); for f in "$STUB"/pr-go-*; do exec {fd}<> "$f" && echo go >&"$fd" && fds+=("$fd"); done
+      wait "$rp"; for fd in "${fds[@]}"; do exec {fd}>&-; done
+      fail "seat $l was not running while the seats before it waited: $(cat "$STUB/pr-log" "$T/$CASE/out")"; }
+  done
+  wait "$rp" || fail "the review failed: $(cat "$T/$CASE/out")"
+  [ "$(tail -n 1 "$STUB/pr-log")" = judge ] && [ "$(grep -c . "$STUB/pr-log")" = 7 ] || fail "the Judge did not run once, after the six reviewers: $(cat "$STUB/pr-log")"
+  [ "$(pr_round 1 .consensus)" = '{"of":6,"ok":5,"failed":1}' ] || fail "the failed seat is not in the consensus count: $(pr_round 1 .consensus)"
+  [ "$(pr_round 1 '[.seats[] | select(.seat == 6 or .seat == 7) | [.role, .lens, .cli, .status]]')" = '[["reviewer","ops","codex","failed"],["judge",null,"claude","ok"]]' ] \
+    && [[ $(pr_round 1 '.seats[5].reason') == *'the ops seat is down'* ]] || fail "the seats' records are wrong: $(pr_round 1 .seats)"
+  grep -q '^### F3 (P0): the key again' "$STUB/pr-prompt-judge" && ! grep -q 'gpt-6.1-sol\|Lens:\|"seat"' "$STUB/pr-prompt-judge" \
+    || fail "the Judge was not given the findings blind: $(cat "$STUB/pr-prompt-judge")"
+  # The Judge runs after each reviewer has ended, so a reviewer's output kept in the review folder by then is there.
+  [ ! -s "$STUB/pr-seen-judge" ] || fail "the Judge could read the reviewers' outputs: $(cat "$STUB/pr-seen-judge")"
+  [ "$(pr_round 1 '[.findings[] | [.id, .seat, .quoteMatch, [.quotes[].match], .verdict, .disposition, .consensus]]')" \
+    = '[["F1",1,"verified",["match","match"],"invalid",null,{"raised":2,"of":6}],["F2",2,"failed",["mismatch","missing"],"valid",null,{"raised":1,"of":6}],["F3",3,"none",[],"valid",null,{"raised":2,"of":6}]]' ] \
+    || fail "the quote check, verdict, disposition or consensus of the findings are wrong: $(pr_round 1 .findings)"
+  [ "$(jq -s 'map(select(.review == 1)) | length' "$ST/plans/spend.jsonl")" = 7 ] || fail "each seat's spend is not in the ledger: $(cat "$ST/plans/spend.jsonl")"
+  ! (: > "$ST/plans/$PRID/reviews/1/packet/key.json") 2> /dev/null || fail "the packet can be written"
+}
+# Bug it catches: a P0 that was deferred or accepted with no new review let the plan be filed; a decline with a blank
+# reason was taken; or a decline with a reason was not recorded as an exception.
+t_planreviewgate() {
+  pr_setup
+  pr_review '{"findings": [{"severity": "P0", "title": "no CSP"}, {"severity": "P2", "title": "a name"}]}'
+  ! pr_gate && grep -q 'the P0 finding F1 of review round 1 is open' "$T/$CASE/gate" || fail "an open P0 did not block the gate: $(cat "$T/$CASE/gate")"
+  loop plan decide "$PRID" F1 defer > /dev/null || fail "the defer failed"
+  ! pr_gate && grep -q 'F1 of review round 1 is defer' "$T/$CASE/gate" || fail "a deferred P0 did not block the gate: $(cat "$T/$CASE/gate")"
+  printf '  \n' > "$T/$CASE/blank"
+  ! loop plan decide "$PRID" F1 decline "$T/$CASE/blank" 2> /dev/null && ! loop plan decide "$PRID" F1 decline 2> /dev/null \
+    && [ "$(pr_round 1 '.findings[0].disposition.state')" = '"defer"' ] && [ ! -e "$ST/plans/$PRID/reviews/exceptions.jsonl" ] \
+    || fail "a decline with no reason was taken: $(pr_round 1 .findings)"
+  echo 'the owner takes the risk' > "$T/$CASE/why"
+  loop plan decide "$PRID" F1 decline "$T/$CASE/why" > /dev/null || fail "the decline failed"
+  pr_gate && grep -q 'exception: F1 (P0) declined: the owner takes the risk' "$T/$CASE/gate" || fail "a declined P0 did not let the plan through: $(cat "$T/$CASE/gate")"
+  [ "$(jq -c '[.round, .finding, .severity, .reason]' "$ST/plans/$PRID/reviews/exceptions.jsonl")" = '[1,"F1","P0","the owner takes the risk"]' ] \
+    || fail "the exception is not recorded: $(cat "$ST/plans/$PRID/reviews/exceptions.jsonl")"
+  loop plan decide "$PRID" F1 accept > /dev/null || fail "the accept failed"
+  ! pr_gate && grep -q 'review round 1 is stale: the finding F1 was accepted' "$T/$CASE/gate" || fail "an accepted P0 with no new review let the plan through: $(cat "$T/$CASE/gate")"
+  pr_review '{"findings": []}'
+  pr_gate || fail "a new review with no P0 did not clear the gate: $(cat "$T/$CASE/gate")"
+  # Bug it catches: a Judge that gave no verdict for a finding was taken as ok, and the finding was left unjudged.
+  echo '{"findings": [{"severity": "P2", "title": "a name"}, {"severity": "P3", "title": "a word"}]}' > "$STUB/pr-ans-arch"
+  echo '{"verdicts": [{"finding": "F1", "verdict": "valid"}]}' > "$STUB/pr-ans-judge"
+  loop plan review "$PRID" --seat codex,gpt-6.1-sol,low,arch --judge claude,claude-sonnet-5-5,high > "$T/$CASE/out" 2>&1 || fail "the review failed: $(cat "$T/$CASE/out")"
+  [ "$(pr_round 3 '[.seats[1] | .role, .status, .reason]')" = '["judge","failed","its answer does not end with a verdicts object of the form asked"]' ] \
+    && ! pr_gate && grep -q 'seat 2 of review round 3 failed' "$T/$CASE/gate" || fail "a Judge that left out a finding was taken: $(pr_round 3 .seats) $(cat "$T/$CASE/gate")"
+}
+# Bug it catches: a change of a decision or a mockup left planRev as it was, or left the review before it fresh, so
+# the plan could be filed on a review of what it no longer is.
+t_planreviewstale() {
+  pr_setup
+  echo 'stepper' > "$T/$CASE/m"
+  loop plan artifact "$PRID" mockup stage1 "$T/$CASE/m" > /dev/null && [ "$(jq .planRev "$ST/plans/$PRID/plan.json")" = 3 ] || fail "a new mockup did not bump planRev: $(cat "$ST/plans/$PRID/plan.json")"
+  pr_review '{"findings": []}'
+  [ "$(pr_round 1 .key.planRev)" = 3 ] && pr_gate || fail "the review of planRev 3 did not pass the gate: $(cat "$T/$CASE/gate")"
+  loop plan artifact "$PRID" mockup stage1 "$T/$CASE/m" > /dev/null && [ "$(jq .planRev "$ST/plans/$PRID/plan.json")" = 3 ] && pr_gate \
+    || fail "the same mockup again changed the plan: $(cat "$ST/plans/$PRID/plan.json" "$T/$CASE/gate")"
+  echo 'stepper with a pin' > "$T/$CASE/m"
+  loop plan artifact "$PRID" mockup stage1 "$T/$CASE/m" > /dev/null && [ "$(jq .planRev "$ST/plans/$PRID/plan.json")" = 4 ] \
+    && [ "$(pr_round 1 '[.stale, .staleWhy]')" = '[true,"the mockup stage1 changed: planRev 4"]' ] && ! pr_gate \
+    || fail "a changed mockup did not bump planRev and make the review stale: $(pr_round 1 .) $(cat "$T/$CASE/gate")"
+  pr_review '{"findings": []}'
+  pr_gate || fail "the review of planRev 4 did not pass the gate: $(cat "$T/$CASE/gate")"
+  echo 'two lanes' > "$T/$CASE/d"
+  loop plan artifact "$PRID" decision lanes "$T/$CASE/d" > /dev/null && [ "$(jq .planRev "$ST/plans/$PRID/plan.json")" = 5 ] \
+    && [ "$(pr_round 2 .stale)" = true ] && ! pr_gate && grep -q 'review round 2 is stale: the decision lanes changed' "$T/$CASE/gate" \
+    || fail "a new decision did not bump planRev and make the review stale: $(pr_round 2 .) $(cat "$T/$CASE/gate")"
+}

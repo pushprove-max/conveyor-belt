@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # `conveyor.sh plan start --cli <cli> --model <model> --effort <effort> [--usd <dollars>] <message file | -> | plan step
-# <id> <message file | -> | plan resume <id> | plan stop <id> | plan list`: the planner's plans, kept on this host, and
-# their read-only runs (plancmd(), lib/planrun.sh). Sourced by conveyor.sh.
+# <id> <message file | -> | plan resume <id> | plan stop <id> | plan list | plan review | artifact | decide | gate`: the
+# planner's plans, kept on this host, their read-only runs (plancmd(), lib/planrun.sh) and their reviews
+# (lib/planreview.sh). Sourced by conveyor.sh.
 . "$HERE/lib/slots.sh" || exit 1 # slot_keepwords(), which ocrun() and agyro() call
 . "$HERE/lib/prompts.sh" || exit 1
 . "$HERE/lib/control.sh" || exit 1
@@ -11,6 +12,7 @@
 . "$HERE/lib/review.sh" || exit 1 # ocrun()
 . "$HERE/lib/testaction.sh" || exit 1 # TATEXT, taend(), tadrop()
 . "$HERE/lib/planrun.sh" || exit 1
+. "$HERE/lib/planreview.sh" || exit 1
 names || exit 1
 shift
 plancmd "$@"
