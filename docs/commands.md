@@ -788,8 +788,13 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   `comment`, `header says`, `doc says`, `docs say` or `describes`. It has four steps:
   1. The fixer model changes the comment and doc text of each file, at most 10 entries to a session, in a worktree of
      main. It calls each entry `FIXED`, `STALE` or `NOTCOMMENT`.
-  2. Two checks with no model: the code of the file must be the same before and after (only comments and docs changed,
-     no other file changed), and the project's checks (`test.checkCommand`) must pass.
+  2. Three checks with no model: the code of the file must be the same before and after (only comments and docs
+     changed, no other file changed), the file must pass the size entries of the pack's `lint.commands`, and the
+     project's checks (`test.checkCommand`) must pass. A fix that puts a file over its size limit, or makes a file
+     longer that was over it already, is left out, and the file's entries stay open with the size finding as the
+     reason. This is because the lint of the landing would find the file too long, and no fix session may change a
+     proved fix, so one long file would stop all the files of the run. A file on the size entry's exempt list is not
+     checked.
   3. The judge model reads each fixed entry and the change of its file, with no words of the fixer. A file passes only
      when the fixer called each of its entries fixed and the judge graded each one `correct`.
   4. The second model takes each entry that did not pass, one entry to a session. Its change must pass the checks of
@@ -924,9 +929,12 @@ Plans:
   `plan file <id> --not-filed` if it is not. The link must be an issue link of the repository of the filing: the
   one `gh` filed in when the filing started (`GH_REPO`, else the repository of `gh repo set-default`). `--found`
   reads the issue from GitHub, and refuses it and changes nothing when its title or body is not that of the
-  ambiguous issue as `plan file` files it. It also refuses the issue when the filing of another plan in the same
-  repository has an issue under that number, or has an issue with the same title and body and no link back, and that
-  filing began before the issue was opened. Settle the ambiguous issue of that plan first, then look for yours again. The command records it (with `--found`, it holds the issue too) and files the issues after the last one filed. When the
+  ambiguous issue as `plan file` files it, or when the issue was opened with another title and renamed since. It
+  also refuses the issue when the filing of another plan in the same repository has an issue under that number. It
+  also refuses the issue when that filing began before the issue was opened and has an issue with the same title and
+  body and no link back: while that filing runs, or when GitHub has too few other issues of that title and body,
+  opened with that title, for its ambiguous issue and for each such issue of other filings that began before one of those issues was opened. Settle the
+  ambiguous issue of that plan first, then look for yours again. The command records it (with `--found`, it holds the issue too) and files the issues after the last one filed. When the
   journal names no repository and no filed issue link, `--found` refuses each link and changes nothing. The same
   issue from another filing of the plan, in another repository, can look the same on GitHub, so the link you gave
   can be the wrong one. Look for the ambiguous issue by hand in each repository the plan can have been filed in. If

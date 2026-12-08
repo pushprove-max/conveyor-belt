@@ -150,7 +150,8 @@ def queue(s):
     q = alt(cards.waitson(i["q"], s.c, i["ua"], s.ctl, i["iss"], i["builtl"], i["shuts"], i["yes"], i["lintyes"]), {})
     nx, ordr = i["next"], q.get("order")
     rules = alt(g(s.ctl, "rules"), {})
-    cs = cards.queuecards(cards.tcqueue(i["tt"]["queued"], s.c, i["iss"], i["cf"], i["cp"], i["shuts"], i["fu"], rules, i["prio"], i["fn"]), i["rw"],
+    cs = cards.queuecards(cards.tcqueue(i["tt"]["queued"], s.c, i["iss"], i["cf"], i["cp"], i["shuts"], i["fu"], rules, i["prio"], i["fn"],
+                                        alt(i.get("soff"), [])), i["rw"],
                           s.places, alt(i.get("fuch"), {}))
     hd, sk, wt = alt(q.get("holding"), None), alt(q.get("skipped"), None), alt(q.get("waiting"), None)
     out = {"next": None if nx is None else [{**e, "parent": s.parent(e), **s.umbrella(e), **s.byof(e), **room(s, e)} for e in nx],

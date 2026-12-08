@@ -237,6 +237,11 @@ adds the issue to `forced`, and it is picked despite its open dependencies; it l
 landed or its issue is closed. With the guard on, `control force` is refused (exit 2) and changes nothing; a forced
 issue waits again while the guard is on.
 
+A review follow-up of an issue that was split waits while a split part of that issue is on the belt or is ready to be
+picked, as a split part changes the same files. A part that is blocked, closed, shut or held does not hold it, and a
+follow-up of an issue with no split part is picked as before. The Board's queue shows such a wait as for a
+`Depends on: <card id>` line: the follow-up waits for the card ids of those parts.
+
 `conveyor.sh control now <issue>` adds the issue to `now` in the record (an empty list in a new record, 3 issues at
 most). It releases the issue as `control release` does and wakes the loop. At the loop's next turn, after a card that
 a card on the belt waits on and a main-red fix card, the pick takes a ready issue of `now`. It goes ahead of the order
@@ -3060,8 +3065,8 @@ out. `filedEvidence` keeps the `signature`, `match`, `matchGlob`, `baselinePerWe
 of each filed card.
 When a card lands, the pattern takes the values of that card, and its counts measure that card in that area. A `landed` or `dismissed` pattern keeps its status. When the owner dismisses a
 pattern while the command files the cards before its card, that card and the cards after it are not filed (exit 1). A card with no GitHub
-issue is shown as Pattern scan. The command refuses (exit 2), and files nothing, when a card is for a dismissed
-pattern, or when an edited title or text names a person, an email, a link or a handle, or holds an item that the
+issue is shown as Pattern scan. The command refuses (exit 2), and files nothing, when a card is for a pattern
+already dismissed when the command checks the dismissals, after it reads the scan and plans the filing (a dismissal during the filing stops it at that card, as above), or when an edited title or text names a person, an email, a link or a handle, or holds an item that the
 privacy check refuses.
 
 `conveyor.sh pattern-scan dismiss <id> <pattern id> --why <reason>` marks a pattern of the scan `<id>` as an accepted

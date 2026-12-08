@@ -369,6 +369,33 @@ class Cards(unittest.TestCase):
                 fh.write("not json")
             self.assertEqual(waits([], p), [7], "a file that does not read: the card waits as before")
 
+    def test_queue_cards_split_part(self):
+        """Bug caught (#3119): a review follow-up of #7 showed ready on the Board while a split part of #7 was on the
+        belt, or queued and ready, though the pick holds it for that part. Its waitsFor names the part's card id while
+        the part is in flight or ready, and not once the part landed or was blocked, nor for a part of another issue."""
+        fu = {"id": "f1", "card": None, "title": "F", "time": "t1", "body": "Fix it.", "label": "Review follow-up of #7", "parent": 7}
+        sp = {"id": "s1", "card": None, "title": "S", "time": "t2", "body": "Do it.", "label": "Split part of #7"}
+
+        def waits(step, e=()):
+            rows = [{"card": "cP", "issue": 0, "name": "Split part of #7", "step": step, "result": "", "reason": "", "x": {}},
+                    {"card": "cQ", "issue": 0, "name": "Split part of #8", "step": "build", "result": "", "reason": "", "x": {}}]
+            return cards.tcqueue([fu, *e], rows, [], None, None, SHUTS, "follow-up", {}, PRIO)[0]["waitsFor"]
+        self.assertEqual(waits("build"), ["cP"], "in flight")
+        self.assertEqual(waits("landed"), [], "landed")
+        self.assertEqual(waits("blocked"), [], "blocked")
+        self.assertEqual(waits("landed", [sp]), ["s1"], "a part of #7 queued and ready")
+        self.assertEqual(waits("landed", [{**sp, "held": True}]), [], "a held part")
+        # Bug caught: a part whose `Depends on:` card landed with a commit main lacks (push off, defaultBranch from
+        # before it landed) was read as ready, though testpick() holds it, so the follow-up's row named a part the pick
+        # cannot take. The landed row is not done while its sha is off main.
+        dep = {**sp, "body": "Depends on: c20261201T000000-ex-1"}
+        land = {"card": "c20261201T000000-ex-1", "issue": 0, "name": "Split part of #7", "step": "landed", "sha": "a" * 40,
+                "result": "", "reason": "", "x": {}}
+        out = cards.tcqueue([fu, dep], [land], [], None, None, SHUTS, "follow-up", {}, PRIO, (), ["a" * 40])
+        self.assertEqual([out[0]["waitsFor"], out[1]["waitsFor"]], [[], [1]], "a part waiting on a commit off main (its card shown by number)")
+        out = cards.tcqueue([fu, dep], [land], [], None, None, SHUTS, "follow-up", {}, PRIO)
+        self.assertEqual([out[0]["waitsFor"], out[1]["waitsFor"]], [["s1"], []], "the same part once main holds the commit")
+
     def test_waitson(self):
         """Each waiting issue says why each issue it waits on does not move (waitsOn), one of every state; with no pick
         list, control record, open issues or order only the card states remain (bug: the port left waitsOn out)."""

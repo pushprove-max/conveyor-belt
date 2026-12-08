@@ -38,7 +38,8 @@ EOF
   [ "$live" = '{"step":"build","model":"cx-1","turns":1,"action":"command: /bin/bash -lc '"'"'echo two >> a.txt'"'"'","usage":{"input":400,"write":0,"write1h":0,"read":600,"output":40},"last":"string"}' ] \
     || fail "the live record of the Codex build: $live"
   # The guard hook comes from the code the card runs: its copy of its commit (<worktree>.code/<commit>/conveyor,
-  # cardload()) when the stub saw one, the engine folder when it saw none (a checkout whose HEAD is the loop's commit).
+  # cardload()) when the stub saw one, the engine folder when it saw none (an install, or a checkout whose engine files
+# differ from the loop's commit: copyon(), lib/install.sh; a checkout whose engine files are that commit's gets a copy).
   code=$(cat "$STUB/cx-code")
   # The hook is one TOML value, read as Codex parses it: one PreToolUse hook on every tool, on the card's settings.
   hook=$(grep '^hooks.PreToolUse=' "$STUB/cx-args")
@@ -257,8 +258,7 @@ t_codexapiwords() {
 # Bug: a Codex build whose subscription login failed, and that the API then refused through the fallback proxy at
 # all 5 tries, kept the words below bothsaid()'s first line (Codex's own, from both routes) on its reason, which
 # block() posts to GitHub. The reason keeps the login's cause from that first line and no word of Codex's. session1()
-# is a stub that answers as two such routes do: the real proxy fallback on a 429 is t_proxyapi's (Claude), and only
-# apitries()'s reason is under test here.
+# is a stub that answers as two such routes do, not the real proxy fallback: only apitries()'s reason is under test here.
 t_codexapiproxy() {
   cxsetup; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one
   # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
@@ -448,7 +448,7 @@ t_codexisoold() {
   mcpcheck 'codexargs, on a Codex whose exec --help has --ignore-user-config and no --ignore-rules' node_repl serena web
 }
 # Bug (#2161): only the Codex builder turned web search off; a Codex review, judge and pick question searched the web
-# while it read a diff (slower, a different answer each time, and queries out of the host). Bug too: a Codex review or
+# while it read a diff or the queued issues (slower, a different answer each time, and queries out of the host). Bug too: a Codex review or
 # judge passed no compaction limit and reads no user config, so it compacted only at Codex's model default and sent an
 # ever larger prompt on each request. Each starts codex with -c web_search="disabled", and a review and judge with
 # -c model_auto_compact_token_limit=240000, as a build does (t_codexlaunch). The Codex test action's call is checked

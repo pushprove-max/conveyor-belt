@@ -108,6 +108,15 @@ Some pack settings that this site names:
 - `release.after`: a command that `conveyor.sh release` runs once, after it pushes `main` and the tag of a release
   whose suite passed ([Releases](releases.md), step 6). Use it to record the released commit, for example for your
   deploy. Unset, nothing runs after a release.
+- `release.versionCommand`: a command that `conveyor.sh release` runs before the release commit, to set the version
+  in your own files, such as the version that your deploy reads and your list of releases. Each `{version}` in it
+  becomes the version, such as `1.4.0`. The files that it changes or adds go into the release commit. It may change
+  only tracked files and files that it adds: a change to a file that Git does not track and that was there before it
+  ran stops the release. When it fails,
+  the release stops before the commit and the tag ([Releases](releases.md), step 6). It must be a string that is not
+  empty. `setup` does not ask for it: add it to the pack by hand, for example
+  `"release": {"versionCommand": "sed -i.bak 's/^VERSION=.*/VERSION={version}/' app.env && rm app.env.bak"}`.
+  Unset, the release changes no version file, except the plugin's own for a Claude Code plugin.
 - `test.control`: test files, as paths from the top of your checkout, that tell a broken machine from a broken main.
   When a card's failing cases fail on main too, the ones of these that passed before with main's content run beside
   them. When no test passed before with main's content, as with a test command that records no passes, all of
@@ -401,9 +410,10 @@ the Board shows this note with the step. Each test file that `.conveyor/test-lin
 also runs, whole. This is true also when the changed file is a test file of which the change touches only one case:
 that change can make another test file run in full. The card also runs at most 5 of the test files linked to the
 other files of the change, as below, and the note says how many ran and how many did not. A test file past that
-limit also runs when its last pass read a file that the change touches, and the note counts it apart. Of the test
-files that a last pass adds in this way, the card runs at most `test.cardFiles` (in `.conveyor/project.json`), those
-that failed most recently first, and the note says so. A file that
+limit can also run when its last pass read a file that the change touches, and the note counts it apart, but this
+is not a promise that it runs. Of the test files that a last pass adds in this way, the card runs at most
+`test.cardFiles` (in `.conveyor/project.json`), those that failed most recently first, and leaves out the rest even
+though their last passes read a changed file; the note says so. A file that
 most test files read, such as a shared test helper, does not count here: a last pass that read only such a file
 does not make its test file run.
 

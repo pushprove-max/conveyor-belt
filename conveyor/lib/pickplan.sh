@@ -177,7 +177,8 @@ planissueas() { # <issue> <the open issues json>
 }
 # The commit's check of the card at <index> of <the plan's record> of the cards with no GitHub issue, against <the
 # record> and <the control record> read under the lock: prints its index in that record, true, when it may still be
-# picked: its entry there as the plan read it (not shut, held, picked or changed since), its card's lines in the card
+# picked: its entry there as the plan read it (not shut, held, picked or changed since), and a review follow-up's split
+# parts' entries too, its card's lines in the card
 # records, when it has a card, as the plan read them, and planctl(). Else false, as planissue().
 plancard() { # <the plan's record> <index> <the record> <the control record>
   local e id j w='' k l
@@ -188,6 +189,12 @@ plancard() { # <the plan's record> <index> <the record> <the control record>
   j=$(jq -r --slurpfile e <(printf '%s' "$e") --argjson i "$2" '$e[0] as $e | (if ($e.id | type) == "string" then map(.id) | index($e.id) else $i end) as $j
     | select($j != null and (.[$j] | objects | del(.pdeps, .punread, .far)) == $e) | $j' <<<"$3" 2>/dev/null) || j=''
   if [ -z "$j" ]; then w='its entry was shut, held, picked or changed'
+  # A review follow-up of #N also waits on the split parts of #N (splitwait(), lib/partwait.sh): their entries as the
+  # plan read them, so a part released, added or picked since is read again by the next plan.
+  elif ! jq -en --slurpfile p <(printf '%s' "$1") --slurpfile e <(printf '%s' "$e") '$e[0] as $e | input as $r
+    | def parts($x): [$x[] | objects | select(.label == "Split part of #\($e.parent)") | del(.pdeps, .punread, .far)];
+    if ($e.parent | type) == "number" and (($e.label | strings) // "" | startswith("Review follow-up of ")) then parts($p[0]) == parts($r) else true end' <<<"$3" > /dev/null 2>&1; then
+    w='a split part of its issue was released, added or picked'
   else w=$(planctl "$4" 0 "$(jq -c '[.id, .card, (.was // [])[]] | map(strings)' <<<"$e")") || w='the control record could not be read'; fi
   if [ -z "$w" ] && k=$(jq -r '.card | strings' <<<"$e") && [ -n "$k" ]; then
     l=$(stdb ask card "$k") && [ "$(jq -Rcn "$PLANSUM"'[inputs | fromjson? | objects] | plansum' <<<"$l")" = "$(jq -c --arg k "c:$k" '.[$k] // []' "$GHPLAN/reads/pick.lines" 2>/dev/null)" ] \

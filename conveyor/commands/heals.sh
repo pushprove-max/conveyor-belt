@@ -25,6 +25,7 @@
 . "$HERE/lib/healscheck.sh" || exit 1 # healscheck(), healscheckfixed(): `heals check [stop [<run id>] | keep <id>...]`, `heals fixed <id>...`
 declare -F treecheck > /dev/null || . "$HERE/lib/donewhen.sh" || exit 1 # treecheck(): the project's checks, step 2 of `heals fix`
 . "$HERE/lib/healsproof.sh" || exit 1 # healsproof(): step 2 of `heals fix`
+declare -F lintsize > /dev/null || . "$HERE/lib/lint.sh" || exit 1 # lintsizeentries(), lintsizefiles(), lintsize(): the size check of step 2 of `heals fix`
 . "$HERE/lib/healsfix.sh" || exit 1 # healsfix(): `heals fix [stop [<run id>]]`
 . "$HERE/lib/run.sh" || exit 1
 . "$HERE/lib/machine.sh" || exit 1

@@ -3,7 +3,7 @@
 # timeout: 120
 # Engine cases: the split before the build (splitcheck(), lib/slices.sh) of an issue that gets a `Depends on:` line
 # after its pick (depsback(), lib/pick.sh), and the close of a split's umbrella or a parent once its parts are done
-# (umbrellas(), lib/slices.sh). What must stay true: no slice is freed to build while its parent waits on an open
+# (umbrellas(), lib/slices.sh), and a review follow-up's wait on its issue's split parts (testpick()). What must stay true: no slice is freed to build while its parent waits on an open
 # dependency, the split judge's usage stays on a line when the card is given back, and a parent closes only when each
 # part is closed or landed with all its Done-when items met. The helpers (slices, big, SPLIT2) are slices.test.sh's.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -110,4 +110,32 @@ t_splitdepsunmet() {
   landed 8 | jq -c '.card = "c2-8" | .time = "2026-11-02T00:00:00Z"' >> "$ST/cards.jsonl"
   fx_in "umbrellas '[{\"number\":7}]'"
   [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] || fail "umbrellas did not close #7 once a later card of #8 landed with every item met (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# The cards testpick() can take now, by entry id, with the open issues #7 and #8 (a look: TCPROBE=id).
+# <the entry json> added to the record of the cards with no GitHub issue.
+sdadd() { jq --argjson e "$1" '.cards += [$e]' "$ST/testactions/cards.json" > "$ST/testactions/cards.new" && mv "$ST/testactions/cards.new" "$ST/testactions/cards.json" || fail "the entry $1 could not be added"; }
+sdprobe() { fx_in "$1"'; LOCKHELD="" TCPROBE=id testpick "$(cat "$T/$CASE/iss")" | sed -n "s/^c:\([^ ]*\) .*/\1/p" | sort | tr "\n" " "'; cat "$T/$CASE/run.out"; }
+# Bug caught (#3119): a review follow-up F of #7 was picked while a split part of #7 was on the belt, built beside it
+# and waited at its landing on that part. F waits while part P (picked, no landed line) is in flight, and is taken
+# once P lands; part Q, blocked, holds nothing; a part S queued and ready holds F too. G, a follow-up of #8, which has
+# no split part, is taken all along.
+t_splitdepsfollowup() {
+  local p=c20261201T000000-ex-1 q=c20261201T000000-ex-2 h got
+  setup '[]'; h=$(git -C "$R" rev-parse HEAD) || fail "main's head could not be read"
+  printf '[%s,%s]' "$(issue 7 2026-01-01)" "$(issue 8 2026-01-01)" > "$T/$CASE/iss"
+  mkdir -p "$ST/testactions" && jq -cn --arg p "$p" '{cards: [{id: $p, card: $p, title: "p", body: "Do p.", label: "Split part of #7"},
+    {id: "F", title: "f", body: "Fix f.", label: "Review follow-up of #7", parent: 7}, {id: "G", title: "g", body: "Fix g.", label: "Review follow-up of #8", parent: 8}]}' \
+    > "$ST/testactions/cards.json" || fail "the record of the cards with no GitHub issue could not be written"
+  got=$(sdprobe 'append "$(line '"$p"' 0 picked ok "{\"noIssue\":\"Split part of #7\"}")"')
+  [ "$got" = "G " ] || fail "testpick took F, a review follow-up of #7, while its split part $p was in flight, or did not take G: $got $(cat "$T/$CASE/err" 2>/dev/null)"
+  got=$(sdprobe 'append "$(line '"$p"' 0 landed ok "{\"sha\":\"'"$h"'\"}")"')
+  [ "$got" = "F G " ] || fail "testpick did not take F once the split part $p of #7 landed: $got"
+  # Q was given back once before (was), so its block waits on the owner, not on a retry the pick gives it (tcfirst()).
+  sdadd "$(jq -cn --arg q "$q" '{id: $q, card: $q, was: ["c20261130T000000-ex-2"], title: "q", body: "Do q.", label: "Split part of #7"}')"
+  got=$(sdprobe 'append "$(line '"$q"' 0 picked ok "{\"noIssue\":\"Split part of #7\"}")"; append "$(line '"$q"' 0 blocked failed "{}")"')
+  [ "$got" = "F G " ] || fail "testpick held F on the split part $q of #7, which is blocked: $got"
+  sdadd '{"id": "S", "title": "s", "body": "Do s.", "label": "Split part of #7"}'
+  got=$(sdprobe ':')
+  [ "$got" = "G S " ] || fail "testpick took F while S, a split part of #7, was ready to be picked: $got"
 }

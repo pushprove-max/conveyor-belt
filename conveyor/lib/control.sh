@@ -392,8 +392,9 @@ allowedpy() { ctlask allowed pack="$1" report="$2" models0="$MODELS0"; } # <the 
 # all it had to (NOPRICE_K). One look at a time (a lock of its own). CONVEYOR_NOPRICE_CMD, when set, runs in place of
 # dashboard_limit.py unpriced, as bash -c; one that fails changes nothing.
 # First, each issue an older Conveyor filed for a missing price ($NOPRICE's filed: [{model, issue, at}]) is closed, with
-# a comment that the price shows on the Board now, and taken off filed, so a later look closes nothing; one GitHub did
-# not close stays on filed, tried again at the next look. No other issue is closed.
+# a comment that the price shows on the Board now, and taken off filed, so a later look closes nothing; one GitHub
+# deleted or does not find (noprice_()) is taken off filed too, unclosed; one whose close failed for any other reason
+# stays on filed, tried again at the next look. No other issue is closed.
 # The Foreman's folder for this project, printed, as foreman/lib.sh names it (mine, FD): for a project in a list of
 # the host file's foreman.groups, the folder of that list's first project that a record names (a name no record has is
 # passed over, as lib.sh and the Board pass it over), whose Foreman watches the whole group and whose plugin-bugs.md
@@ -966,7 +967,8 @@ CODEXPROV=conveyor-proxy
 CODEXLOGIN=conveyor-openai
 CODEXIDLEMS=60000 # a stream that sends nothing for this long is cut and retried (Codex's own default is 300000)
 # The context size, in tokens, at which a card's Codex session (a build, fix or rebase, a review, a judge) compacts
-# (-c model_auto_compact_token_limit): a session reads no user config, so without it Codex's model default applies.
+# (-c model_auto_compact_token_limit): a session on a Codex that can (codexcaps() isolate) reads no user config, so
+# without it Codex's model default applies; a Codex that cannot still reads the user's config (codexiso()).
 # shellcheck disable=SC2034 # read by lib/session.sh and lib/review.sh
 CODEXCOMPACT=240000
 # Serena, the one MCP server a card session may get, by the rule Serena (serenaargs()), after codexmcpoff()'s settings.
@@ -990,7 +992,7 @@ codexroutepy() { ctlask codexroute host="$HOST" role="${PROXY_ROLE:-builder}" no
 # --ignore-rules), plugins and skill_search (features it lists and has not removed, so --disable takes them), schema
 # (its exec has --output-schema: judgecall(), lib/review.sh, and askmodel(), lib/pick.sh). Read
 # with exec --help, then features list on an empty CODEX_HOME (a config.toml that Codex cannot load makes features
-# list fail, and a session reads no such file), each within 60 s. A full read is kept, keyed on the file the codex on
+# list fail, and a session on a Codex that can isolate reads no such file), each within 60 s. A full read is kept, keyed on the file the codex on
 # PATH leads to (p_filekey of p_realpath) after the word caps2, in CODEX_CAPS_K for this shell and in the state folder's codexcaps file
 # (the key's line, then the answer's) for the sessions' subshells: a Codex updated in place is read again, and so is a
 # read an engine kept before it read schema (its key has no caps2). A Codex that
@@ -1048,7 +1050,7 @@ codexiso() {
   codexmcpoff project
 }
 # A card session loads no MCP server of the Codex config, as a Claude one loads none of the user's (--strict-mcp-config);
-# Serena, when the rule Serena names a review or judge, is turned on after these settings (serenaargs()). Codex reads [mcp_servers.<name>]
+# Serena, when the rule Serena names the session's role (a build, fix, testfix, review or judge), is turned on after these settings (serenaargs()). Codex reads [mcp_servers.<name>]
 # from its home's config.toml (CODEX_HOME, else ~/.codex) and from .codex/config.toml in the folder it starts in (the
 # current one, when that file is there), so each such name, at most 50, gets -c mcp_servers.<name>.enabled=false at
 # the end of CODEX_PX. Codex reads the project file only in a project it trusts, and it does not start when a -c
@@ -1655,7 +1657,8 @@ control() { # [action [arguments]]
     # `lanes edit <array>` (the Board's Lanes edits and their Undo, drawn from a snapshot, at most the cap shown): Card 1
     # first, each item a lane to save or null for a lane it leaves as the record holds it, read here under the lock, as
     # is each lane past the array: a `control lanes` saved after that snapshot, or a lane past the cap shown, is never
-    # dropped. Only the lanes changed are sent, so an edit is never longer than the whole list. `lanes edit <array> from
+    # dropped. An item may also hold a lane the edit leaves as it was (All open sends [] for every lane shown, open ones
+    # too); the array holds 1 to LANESMAX items. `lanes edit <array> from
     # <lanes>` (the Board's Undo of an edit) changes them only while the record holds those lanes, as above.
     lanes) if [ "${1:-}" = lend ]; then [ $# = 2 ] && [[ $2 =~ ^(on|off)$ ]] || { bad; return; }; f='.laneLend = ($v[1] == "on")'
       else

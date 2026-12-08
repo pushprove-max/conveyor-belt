@@ -208,8 +208,10 @@ t_seatissuesbig() {
 # turn is called whole (turnask() through guardread), not seatissues() alone, which t_seatissuesbig covers. The setup
 # is reviewacctsetup's (reviewacct.test.sh's, in helpers/reviewacct.sh, which this file sources).
 # Bug it catches too: reading() gave the limit command a fixed 30 s, so on a busy machine (the full test, 8 files at
-# once) the question was cut off, no reading was kept and this case failed. The turn runs at load factor 3, as on a
-# machine at the most load, and the timeout() wrapper records the limit each question got: 90 s (30 s times 3).
+# once) the question could be cut off with no reading kept. The turn runs at load factor 3, as on a machine at the
+# most load, and the timeout() wrapper records the limit each question got: 90 s (30 s times 3). (The failure once
+# recorded for this case had another cause: the fixture left bhold unset, so under set -u turnask() stopped before it
+# reached guardread; the fixture now sets bhold= with the turn's other locals.)
 t_turnaskbig() {
   reviewacctsetup "[$(issue 10 2026-01-04), $(issue 13 2026-01-05)]"
   ctl reviewer default >/dev/null; ctl review-account second >/dev/null; ctl card 10 reviewer claude-sonnet-5-5 >/dev/null

@@ -4,7 +4,8 @@ issue 2685): its verdict on an idle snapshot, a busy one, one with each problem 
 (watch_jq.py), and one with each thing the rule reads as not idle, each verdict the one jq gave by the rule's `def
 idle` (`jq -e`). Bug it catches: a port that reads jq's rule by Python's truth (1 == True, [] as false), stops on no
 value where jq does not, or reads a value other than the last. Run by conveyor/unit/unit.sh when idle.py or the
-watcher's PROBLEMS changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone, as the Test step runs it: python3
+watcher's PROBLEMS changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone, as the Test step runs it
+(.conveyor/test-file.sh, with the checkout's conveyor/ on PYTHONPATH): PYTHONPATH=conveyor python3
 conveyor/pylib/tests/foreman/test_idle.py."""
 # unit: conveyor/pylib/foreman/watch_jq.py
 import calendar
@@ -213,6 +214,34 @@ class Idle(unittest.TestCase):
                 with self.subTest(health=health):
                     self.assertEqual(rc, 0, f"health {health}: watch_record.problems() exit")
                     self.assertEqual([x.split("\t")[3] for x in got if x.startswith("noloop\t")], want, f"health {health}: rows {got}")
+        finally:
+            watch_record.PROBLEMS = old
+
+    def test_relfix_wait_wakes_at_the_second_held_look(self):
+        # Issue 3122. Bug it catches: all fixes landed, no card on the belt and no push owed woke the Foreman at the
+        # engine's first look that held for a fix commit, which its next look ends by itself once the push is done; the
+        # wake at the second look did not name the commits. held null (`relfixes record`, the release limit's read,
+        # wrote all fixes landed before the loop's first look) woke with today's text while a loop ran, though the
+        # remote held the commit; with no loop running nothing looks again, so it wakes as before.
+        old = watch_record.PROBLEMS
+        watch_record.PROBLEMS = watch_jq.problems()
+        hd, fix = "1234567890abcdef1234", "fedcba0987654321fedc"
+        today = "the commit the suite runs on does not hold each fix card's commit yet (a landing pull request not merged, or the remote not read)"
+        start = "every fix card of release 1.0.0's failed suite has landed (#9), but release-prep 1.0.0 did not start again"
+        none = object()  # no held field at all: an older engine's record
+        try:
+            for held, loop, want in [({"reason": "commit", "head": hd, "missing": [fix], "looks": 1}, True, []),
+                                     ({"reason": "commit", "head": hd, "missing": [fix], "looks": 2}, True,
+                                      [f"{start} after 2 looks: the commit the suite runs on ({hd[:12]}) does not hold {fix[:12]}"]),
+                                     (none, True, [f"{start}: {today}"]),
+                                     (None, True, []),
+                                     (None, False, [f"{start}: {today}"])]:
+                rel = REL if held is none else dict(REL, held=held)
+                rc, got = watch_record.problems(snap({"loop": loop}, suites=[rel]), *ARGS)
+                with self.subTest(held=held, loop=loop):
+                    self.assertEqual(rc, 0, f"held {held}, loop {loop}: watch_record.problems() exit")
+                    self.assertEqual([x.split("\t")[3] for x in got if x.startswith(f"relfix:1.0.0:{T}:wait\t")], want,
+                                     f"held {held}, loop {loop}: rows {got}")
         finally:
             watch_record.PROBLEMS = old
 

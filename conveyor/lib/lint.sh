@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # The lint check (docs/configuration.md, Lint): the pack's lint.commands, each run on the files of a change it reads,
-# and its result. Sourced, never run: by commands/lint.sh (conveyor.sh lint), commands/size.sh (lintsizelist),
+# and its result. Sourced, never run: by commands/lint.sh (conveyor.sh lint), commands/size.sh (lintsizelist), commands/heals.sh (lintsize, lintsizeentries and lintsizefiles, in healsfixsize()),
 # commands/doctor.sh (lintdoctor), commands/setup.sh (lintprobe), commands/retry.sh (lintrule) and lib/card.sh (the review and landing gates,
 # lintgate; turnchecks(), lib/claim.sh, runs lintrun() in a card's landing turn). It uses packget (lib/packread.sh) and the
 # test slots (lib/slots.sh), sourced before it; lintratchet also uses depdirs (lib/push.sh) and CARDS (lib/paths.sh); lintgate
@@ -175,20 +175,35 @@ lintsize() { # <worktree> <limit> <exempt file> <file>...
   return $rc
 }
 
+# The pack's size entries, one JSON line each: {limit: its file limit, exempt: its exempt file or "", files: its
+# pathspecs}. Fails, with no output, when the pack's lint field cannot be read.
+lintsizeentries() {
+  local l
+  packget lint l || return 1
+  jq -c '.commands // [] | .[] | select(.size) | {limit: (.size.file | floor), exempt: (.size.exempt // ""), files}' <<<"${l:-null}"
+}
+# The files that size entry <entry> (a line of lintsizeentries()) matches in <worktree>'s tree, a tracked file or one
+# not tracked and not ignored, as `git add -A` would stage it: each path from the top, NUL-ended. Fails as git does.
+lintsizefiles() { # <worktree> <entry>
+  local -a fs
+  mapfile -d '' -t fs < <(jq -j '.files[] + "\u0000"' <<<"$2")
+  git -C "$1" ls-files -z --cached --others --exclude-standard -- "${fs[@]}"
+}
+
 # `conveyor.sh size --list`: the paths, from <worktree>'s top, one a line, sorted, of the files that the pack's size
 # entries match in <worktree>'s tree (a tracked file, or one not tracked and not ignored, as `git add -A` would stage
 # it) and that have more lines than their entry's limit. The exempt file is not read: the list is what it names. Fails,
 # saying why, when the pack or the tree cannot be read or a file cannot be counted.
 lintsizelist() { # <worktree>
-  local l c sz rc out t
-  local -a fs one
-  packget lint l || { echo "conveyor size: the pack's lint field could not be read" >&2; return 1; }
+  local e c sz rc out t
+  local -a one
+  e=$(lintsizeentries) || { echo "conveyor size: the pack's lint field could not be read" >&2; return 1; }
   t=$(mktemp -d) || return 1
   : > "$t/list"
   while IFS= read -r c; do
-    sz=$(jq -r '.size.file | floor' <<<"$c")
-    mapfile -d '' -t fs < <(jq -j '.files[] + "\u0000"' <<<"$c")
-    git -C "$1" ls-files -z --cached --others --exclude-standard -- "${fs[@]}" > "$t/m" \
+    [ -n "$c" ] || continue
+    sz=$(jq -r '.limit' <<<"$c")
+    lintsizefiles "$1" "$c" > "$t/m" \
       || { rm -rf "$t"; echo "conveyor size: the files of $1 could not be listed" >&2; return 1; }
     mapfile -d '' -t one < "$t/m"
     [ ${#one[@]} != 0 ] || continue
@@ -196,7 +211,7 @@ lintsizelist() { # <worktree>
     rc=0; out=$(lintsize "$1" "$sz" '' "${one[@]}" 2>&1) || rc=$?
     [ "$rc" -le 1 ] || { rm -rf "$t"; echo "conveyor size: ${out:-the lines could not be counted}" >&2; return 1; }
     [ -z "$out" ] || sed 's/:[0-9]*: size [0-9]* lines, limit [0-9]*$//' <<<"$out" >> "$t/list"
-  done < <(jq -c '.commands // [] | .[] | select(.size)' <<<"${l:-null}")
+  done <<<"$e"
   # The list's write fails the command (a full disk, a closed output): its status is sort's.
   LC_ALL=C sort -u "$t/list"; rc=$?; rm -rf "$t"; return $rc
 }
@@ -620,8 +635,9 @@ lintcmdline() { local s; s=$(cd "${CODE:-$HERE}" && pwd -P) && printf 'bash %s/c
 # while main changed none of its files). <worktree>.linted holds the change the lint of either gate passed on (its
 # cardpatch()), the commit it ran from and the hash of the pack's lint field it ran (lintpassed()). True (lintstands())
 # for the same change and lint field on a commit where main changed none of the change's files that a command's `files`
-# match (both sides of a rename; a file of the change that no command reads may change: issue 1911, a card whose pages
-# under docs/ each landing changed ran its whole lint at each fit and never landed on a busy belt), no command's triggers
+# match (both sides of a rename; a file of the change that no command reads may change: issue 1911, a card with pages
+# under docs/ ran its whole lint at each fit while main's landings changed files no command of its lint reads, and
+# never landed on a busy belt), no command's triggers
 # or size exempt file, and no file a command without {files} reads: lint gives the same result there, so that pass is the card's. A command with {files} (a size entry too) whose trigger the change changes, or any command when the change
 # changes the pack's lint field, read every file its `files` match (lintscope()): for it, main must have changed none of those files either. A later run that finds the change red (turnchecks(), lib/claim.sh) removes <worktree>.linted: a linter can read a file no trigger names, so that finding, not the earlier pass, decides.
 lintpassed() { printf '%s\t%s\t%s\n' "$(cardpatch "$1")" "$2" "$(git hash-object --stdin <<<"$3")" > "$1.linted"; } # <worktree> <base> <lint field>
@@ -662,7 +678,8 @@ LINTFIX=$'# Lint findings: fix them and nothing else\nThe pack\'s lint commands 
 # nothing landing; a change that another session changed since gets one new fix session. At either gate, a finding of
 # `heals fix`'s landing (LANDHEALSFIX) blocks the card with no fix session.
 # A pass of either gate (issue 2568) stands at the landing gate while lintstands() holds (the change unchanged since, on a
-# main that changed none of the card's files): no command runs and no lint line is written, the last lint line the result.
+# main that changed none of the card's files that a lint command reads, nor any trigger or size exempt file, as
+# lintstands() above details; a file of the card's that no command reads may change): no command runs and no lint line is written, the last lint line the result.
 # Each run of either gate leaves its reported findings in <worktree>.briefs/lint.found (lintfound), or none, so that
 # `conveyor.sh lint` in a later session, and the Stop hook that runs it (lintstop.sh), fail each one still there.
 lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <branch> [land]

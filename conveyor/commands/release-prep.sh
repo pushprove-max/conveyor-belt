@@ -39,7 +39,7 @@
 #   failure. It prints the failed files and cases, and the GitHub release's body is the notes with a "Known test
 #   failures" section that says the release went out over a failed suite by <who> and lists them; the record's anyway
 #   says the same ({by, sha, files, cases}); and the commit tracks both .claude-plugin/plugin.json and marketplace.json (a Claude Code plugin, with an entry for it there) or neither (a project that is not a plugin).
-# Then: a commit (made only when one of them changes) sets plugin.json's version and the marketplace entry's ref to v<version>, with no sha, and writes the notes saved in the state folder as docs/releases/<version>.md (not a plugin: only those notes and the coverage map); the annotated tag
+# Then: a commit (made only when one of them changes) sets plugin.json's version and the marketplace entry's ref to v<version>, with no sha, and writes the notes saved in the state folder as docs/releases/<version>.md (not a plugin: only those notes and the coverage map), with the files the pack's release.versionCommand changed (lib/relversion.sh); the annotated tag
 # v<version> is made on it, or on the commit released when nothing changed; a second commit, a plugin's only, sets the entry's sha to that
 # tagged commit, since a commit cannot hold its own id. The branch and the tag are pushed together (--atomic: if the
 # remote's branch moved, neither is, and the commits and the tag are undone here), then the GitHub release is made
@@ -93,7 +93,7 @@
 . "$HERE/lib/followups.sh" || exit 1
 . "$HERE/lib/flaky.sh" && . "$HERE/lib/testfiles.sh" || exit 1 # testowners(): a flaky case's test file, for its issue's area label (casefile())
 . "$HERE/lib/fulltest.sh" || exit 1
-. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/reltests.sh" && . "$HERE/lib/relafter.sh" && . "$HERE/lib/relskip.sh" && . "$HERE/lib/relscan.sh" || exit 1
+. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/reltests.sh" && . "$HERE/lib/relafter.sh" && . "$HERE/lib/relskip.sh" && . "$HERE/lib/relscan.sh" && . "$HERE/lib/relversion.sh" || exit 1
 . "$HERE/lib/run.sh" && . "$HERE/lib/machine.sh" && . "$HERE/lib/install.sh" || exit 1
 names || exit 1
 RELHELP="Only the owner decides a release: the Foreman runs conveyor.sh release only after the owner says yes in chat."
@@ -316,10 +316,10 @@ relstart() { # <command name> <version>. A record it replaces with no end is a d
 }
 # A stop's signal: the run's processes reaped, then the exit <code>. A child that took the signal before it reset its
 # traps (relstart()) only exits: the reap is this shell's alone, as the child's would end the run's processes. The
-# plugin relminver() unpacked for its validate is removed.
+# plugin relminver() unpacked for its validate is removed, and the files release.versionCommand changed are put back (relversionstop()).
 RELPKG=''
 relsig() { # <exit code>
-  if [ "$BASHPID" = $$ ]; then relreap $$ "$CONVEYOR_RELEASE_RUN"; [ -z "$RELPKG" ] || rm -rf "$RELPKG"; fi
+  if [ "$BASHPID" = $$ ]; then relreap $$ "$CONVEYOR_RELEASE_RUN"; [ -z "$RELPKG" ] || rm -rf "$RELPKG"; relversionstop; fi
   exit "$1"
 }
 # The processes of a release run, one a line: <pid> and those under it, and each that carries the run's <mark>
@@ -702,13 +702,13 @@ release() { # <version>
       || { echo "conveyor: release: refused, nothing tagged or released: pull request #$pr is merged, but the checkout is not at a merge holding the files checked on ${sha:0:12}, or its status could not be read" >&2; return 1; }
     ran=$sha sha=$t # ran: the commit the suite passed on, for release.after (relafter())
   fi
-  # A step that fails undoes what was made here: the tag, the commits, and the changes of the plugin's two files (a plugin only), of the notes (saved) and of the coverage map (relcovput()), nothing else.
-  relundo() { git tag -d "v$v" > /dev/null 2>&1; git reset -q "$sha" && { [ ${#pm[@]} = 0 ] || git checkout -q "$sha" -- "${pm[@]}"; }; [ -z "$saved" ] || git checkout -q "$sha" -- "$notes" 2>/dev/null || rm -f "$notes"; [ -z "$cov" ] || relcovundo "$sha"; }
+  # A step that fails undoes what was made here: the tag, the commits, and the changes of the plugin's two files (a plugin only), of the notes (saved), of the files release.versionCommand changed (relversion()) and of the coverage map (relcovput()), nothing else.
+  relundo() { git tag -d "v$v" > /dev/null 2>&1; git reset -q "$sha" && { [ ${#pm[@]} = 0 ] || git checkout -q "$sha" -- "${pm[@]}"; }; [ -z "$saved" ] || git checkout -q "$sha" -- "$notes" 2>/dev/null || rm -f "$notes"; relversionundo "$sha"; [ -z "$cov" ] || relcovundo "$sha"; }
   relset() { jq "${@:2}" "$1" > "$1.new" && mv "$1.new" "$1"; } # <file> <jq arguments>
-  # The release commit: the plugin's version and pin, the notes saved in the state folder as $notes (over the commit's, if any; the text checked above, nt, not an edit saved since), and the coverage map; made only when one of them changes.
+  # The release commit: the plugin's version and pin, the notes saved in the state folder as $notes (over the commit's, if any; the text checked above, nt, not an edit saved since), the files release.versionCommand changed (RELVF), and the coverage map; made only when one of them changes.
   { [ ${#pm[@]} = 0 ] || { relset "$P" --arg v "$v" '.version = $v' && relset "$M" --arg n "$name" --arg r "v$v" '(.plugins[] | select(.name == $n) | .source) |= (.ref = $r | del(.sha))'; }; } \
     && { [ -z "$saved" ] || { mkdir -p "${notes%/*}" && printf '%s\n' "$nt" > "$notes" && git add -- "$notes"; }; } \
-    && cov=$(relcovput "$sha" "$terms") && { [ -z "${pm[*]}$cov$saved" ] || git diff --quiet HEAD -- "${pm[@]}" ${saved:+"$notes"} ${cov:+"$cov"} || git commit -q -m "Release $v" -- "${pm[@]}" ${saved:+"$notes"} ${cov:+"$cov"}; } && git tag -a "v$v" -m "Release $v" && t=$(git rev-parse HEAD) \
+    && relversion "$v" "$terms" "${pm[*]}" && cov=$(relcovput "$sha" "$terms") && { [ -z "${pm[*]}$cov$saved${RELVF[*]}" ] || git diff --quiet HEAD -- "${pm[@]}" ${saved:+"$notes"} ${cov:+"$cov"} "${RELVF[@]}" || git commit -q -m "Release $v" -- "${pm[@]}" ${saved:+"$notes"} ${cov:+"$cov"} "${RELVF[@]}"; } && git tag -a "v$v" -m "Release $v" && t=$(git rev-parse HEAD) \
     && { [ ${#pm[@]} = 0 ] || { relset "$M" --arg n "$name" --arg s "$t" '(.plugins[] | select(.name == $n) | .source.sha) = $s' \
     && git commit -q -m "Release $v: the marketplace pins v$v at its commit" -- "$M"; }; } \
     || { relundo; echo "conveyor: release: the release commits or the tag could not be made; they are undone, nothing pushed" >&2; return 1; }

@@ -114,7 +114,9 @@ GOOD = [
     line("loopend", stop="new-p2", rounds=0, **{"pass": 1}),
 ]
 ODD = {"x": [1]}
-# willcheck()'s times as willtimed() must never write them: below 0, not a number, or off a build or fix line.
+# Two kinds of bad line share this list. First, a wontfix off a build ok line (on a fix line, or on a failed build):
+# bug caught, a schema took a WONT-FIX choice that only a build that ended ok records. Then willcheck()'s times as
+# willtimed() must never write them: below 0, not a number, or off a build or fix line.
 WILLBAD = [json.dumps(line("fix", wontfix="option 1: WONT-FIX: leave it")), json.dumps(line("build", "fail", wontfix="option 1: WONT-FIX: x")),
            json.dumps(line("build", willcheckLockSec=-1)), json.dumps(line("fix", willcheckSec="1")),
            json.dumps(line("review", willcheckSec=1)), json.dumps(line("picked", willcheckLockSec=1))]
@@ -217,9 +219,10 @@ EXTRA = ["", "not json", "[]", "1", '{"a":1}{"b":2}', json.dumps(line("future"))
 # numbers and any day up to 31, and test("...$") a line end after the commit.
 EXTRATAKEN = {json.dumps(line("picked", time=" 2026-3-1T0:0:0Z")), json.dumps(line("picked", time="2026-02-30T00:00:00Z")),
               json.dumps(line("picked", tip="a" * 40 + "\n"))}
-# The generated() lines the check takes, by tag, the same that check.jq took before state.py's check replaced it: a
-# field or a key the step does not need left out, a key of an open object (review's judge) of any type, and the
-# schema fields of no fixed type; a field added since (picked's dependsOn) is held the same way. Each other '<step> ...' and 'odd ...' line is refused, and each line on step future.
+# The generated() lines the check takes, by tag: for the fields check.jq knew, the same that check.jq took before
+# state.py's check replaced it: a field or a key the step does not need left out, a key of an open object (review's
+# judge) of any type, and the schema fields of no fixed type. A field added since check.jq was removed (picked's
+# dependsOn, build's buildPrompt) is held the same way, by schema.py and the line the engine writes, not by check.jq. Each other '<step> ...' and 'odd ...' line is refused, and each line on step future.
 TAKEN = {f"{s} {f}" for s, fs in {
     "blocked": "-class -retriedAt -retriedWhy -speedcheck -waitsOn -hidden",
     "build": "-buildPrompt -mutationResumes -willcheckLockSec -willcheckSec -wontfix",
@@ -248,7 +251,8 @@ TAKEN = {f"{s} {f}" for s, fs in {
 # The generated() tags of a line with one CLI's token count left out, taken on every step: a session runs on one CLI,
 # so its line has that CLI's count alone (schema.py Tokens).
 ONECLI = (" -tokens.claude", " -tokens.codex")
-# The schema fields the check refuses as null or as false on a picked line, as check.jq did; it takes each other one so.
+# The schema fields the check refuses as null or as false on a picked line: as check.jq did for the fields it knew, and
+# as schema.py and the line the engine writes have it for those added since (buildPrompt); it takes each other one so.
 NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust",
            "scope", "portDiff", "caseTotal", "lockSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits",
            "dependsOn", "offService", "filing", "zeroTests", "landedDiffers", "fixSession", "buildPrompt", "hidden"}
@@ -337,9 +341,10 @@ class Check(Folder):
         # below miss it, as they name only some EXTRA lines; or it no longer reads a time or a tip as jq read it.
         extra = set(range(len(texts) - len(EXTRA) + 1, len(texts) + 1))
         self.assertEqual({texts[i - 1] for i in extra - refused}, EXTRATAKEN, "the EXTRA fixture lines the check took")
-        # Bug caught: the check takes a generated() line check.jq refused (a GOOD line with card left out, or a field
-        # of the wrong type), or one on step future; or it refuses one check.jq took (TAKEN, ONECLI, NULLBAD,
-        # FALSEBAD).
+        # Bug caught: the check takes a generated() line it should refuse (a GOOD line with card left out, or a field
+        # of the wrong type), or one on step future; or it refuses one it should take (TAKEN, ONECLI, NULLBAD,
+        # FALSEBAD). These follow check.jq for the fields it knew, and schema.py and the line the engine writes for
+        # those added after check.jq was removed (buildPrompt); the failure message below says check.jq for both.
         gen = generated()
         fut = range(len(GOOD) + len(gen) + 1, len(texts) - len(EXTRA) + 1)
         want = {len(GOOD) + j + 1 for j, (tg, _) in enumerate(gen) if tg not in TAKEN and not tg.endswith(ONECLI) and not (
@@ -360,8 +365,11 @@ class Check(Folder):
         # portDiff with a scope, or off a review line (bug: a mark cardreview() never writes, taken by the check).
         port = {texts.index(t) + 1 for t in PORTBAD}
         self.assertEqual(port - refused, set(), f"the check tooka bad portDiff fixture line: {[texts[i - 1] for i in sorted(port - refused)]}")
-        # willcheck()'s times of -1 and "1" on a build or fix line, and one on a review and a picked line (bug: a time
-        # that is no count of seconds, or one off the build or fix line willtimed() puts it on, taken by the check).
+        # A wontfix on a fix line and on a failed build line (bug: a WONT-FIX choice off the build ok line that records
+        # it, taken by the check), then willcheck()'s times of -1 and "1" on a build or fix line, and one on a review and
+        # a picked line (bug: a time that is no count of seconds, or one off the build or fix line willtimed() puts it
+        # on, taken by the check). The message below names only the willcheck times, but a wontfix line in it is the
+        # first bug.
         will = {texts.index(t) + 1 for t in WILLBAD}
         self.assertEqual(will - refused, set(), f"the check tooka bad willcheck time fixture line: {[texts[i - 1] for i in sorted(will - refused)]}")
         # A picked line's dependsOn of the wrong shape, or one off a picked line (bug: a dependsOn the pick never writes,

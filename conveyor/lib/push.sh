@@ -55,8 +55,8 @@ depsreason() { # <the folders, from depsmissing>
 # it works the commit, the remote and the branch are written to $PUSHED; when it fails, a push line under the given card (the last one landed)
 # holds the commit, the end of what git and the hook said, and why it failed (kind: check or transport; a check
 # failure names the check: the word after the last "FAILED" the hook printed, else the pre-push hook). A hook that
-# failed naming test files has them run alone first (hookalone()): when each passes, the same commit is pushed with no
-# hook, the files go on the flaky-test record with one issue, held when rules.flakyheld is on (flakypush(), lib/flaky.sh), and each pushed line
+# failed naming test files has them run alone first (hookalone()): when each passes, the same commit is pushed again
+# through the hook, once (never with --no-verify); when that push works, the files go on the flaky-test record with one issue, held when rules.flakyheld is on (flakypush(), lib/flaky.sh), and each pushed line
 # names them (flaky: {files, issues}). The worktree goes either way; nothing but this
 # function writes in it, so a stale one (a push killed half way) is cleared before the next.
 # A push the remote refuses because its main holds a commit this one lacks (landed there by hand) is made again in the
@@ -213,7 +213,7 @@ pushone() { # <card> <issue> [<commit>]
     --arg x "$([ $a != check ] || hookexcerpt "$out")" --arg r "exit $rc (124 is the ${plim:-$PUSH_TIMEOUT}s timeout): $(tail -c 1200 <<<"${out:-$sha}" | tr -d '\000')${m:+$'\n'$m}" '{sha:$s,reason:$r,sec:$t,kind:$k}
       + (if $k == "check" then {check: $c} else {} end) + (if $l == "" then {} else {log: $l} end) + (if $k == "check" and $x != "" then {excerpt: $x} else {} end)')"; [ $a != check ] || ! [[ $sha =~ ^[0-9a-f]{40,64}$ ]] || pushred "$sha" "$pcheck" "$1" "$2" "${plog:-}" "$(tail -c 1500 <<<"$out" | tr -d '\000')${m:+$'\n'$m}" || :; return; }
   rm -f "$wt.trace"
-  # Pushed over a hook that failed under load: each pushed line says so (flaky: {files, issues}).
+  # Pushed through the hook's second run, after a first run that failed under load: each pushed line says so (flaky: {files, issues}).
   [ ${#ff[@]} = 0 ] || { fl=$(flakypush "$sha" "$ho" "${ff[@]}") || :; fl=",\"flaky\":${fl:-$(jq -cn '{files: $ARGS.positional, issues: []}' --args "${ff[@]}")}"; }
   mapfile -t got < <(jq -rs --rawfile in <(git rev-list "$sha" --not "${before[@]}" 2>/dev/null) '($in | split("\n") | map(select(. != "")) | INDEX(.)) as $in
     | map(select(.step == "pushed") | .card) as $have | .[] | select(.step == "landed" and $in[.sha] and (.card | IN($have[]) | not)) | "\(.card) \(.issue) \(.sha)"' < <(stdb ask lines cards))
@@ -492,8 +492,8 @@ prclosed() { # <n>
   out=$(timeout 20 gh pr view "$n" --json state,mergedAt,closedAt {lk}>&- 2>/dev/null) \
     && jq -e 'objects | .state | strings' <<<"$out" > /dev/null 2>&1 || return 0
   u=$(jq -r 'select(.state == "MERGED") | .mergedAt // "" | strings' <<<"$out")
-  # One closed unmerged, then another from LANDING (one reopened) merged on GitHub after that close, with no sync
-  # between: that one is merged, and it held this one's cards (all on LANDING then) and those it carried, so $LANDPR
+  # One closed unmerged, then another from LANDING (one reopened) merged on GitHub after that close, whether or not
+  # syncs ran between them (one recorded closed is asked of again at each sync): that one is merged, and it held this one's cards (all on LANDING then) and those it carried, so $LANDPR
   # names it merged with them as its carried, and health's landingMerged names their issues. A fork's pull request from
   # a branch of the same name is not one from LANDING.
   if [ -z "$u" ] && c=$(jq -er '.closedAt | strings' <<<"$out" 2>/dev/null); then

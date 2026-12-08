@@ -188,7 +188,9 @@ healsbatchone() { # <said>
     # path, up to a space, colon, quote, backtick or bracket) that repopath (lib/areas.sh) reads as a file, as that path
     # from the repository root: a clock time (10:02) is none, and a path in a card's worktree is its repository path.
     # Its line is the first entry's, with the ids of all; each entry keeps its own Kind line. A finding with no
-    # file:line is never merged. Each entry is still marked batched. The title and the filed line count the findings.
+    # file:line is never merged. Each entry is still marked batched. The filed line counts the findings, and so does the
+    # title Conveyor makes; a title given with --title (the Board's) has no finding count: it is used as given for one
+    # card, and with " (<i> of <n>)" after it when the batch files several.
     local gs kf
     gs=$(jq -c --arg c "${CARDS:-}" "$AREAJQ"'def dup: ((.finding // "") | tostring) as $t
         | first($t | match("([^[:space:]:`\\x27\"()<>\\[\\]{}]+):([0-9]{1,9})"; "g") | ([.captures[0].string | repopath($c)] | .[0]) as $f
@@ -674,7 +676,8 @@ healsmove() { # <part item>...
 # (HEALSTRIED, this process's): a sort that could log nothing (the open issues or the holds could not be read) is tried
 # again. The owner runs it again by hand.
 HEALSTRIED=-1000000
-# An entry of the self-heals list that no batch card holds and that was not seen again (healsadd() and healsseen(),
+# An entry of the self-heals list that no batch card holds, that is not of effect harm nor a parked cleanup one (harmentry,
+# lib/healsharmbatch.sh: those never expire), and that was not seen again (healsadd() and healsseen(),
 # lib/followups.sh) for rules.healsdays days leaves the list for HEALSDROPPED, with dropped: {time, why: expired}, its
 # expired mark kept only when it is a move up to harm (as healsgone() keeps it). Its days
 # count from its seen, else its time; one with neither (written before the list was dated) is dated now (seen), so it stays

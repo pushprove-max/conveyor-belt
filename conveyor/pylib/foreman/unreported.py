@@ -181,7 +181,8 @@ class Cards:
                     if isinstance(v, dict) and v.get("source") == "ask" and not truth(v.get("void"))
                     and isinstance(v.get("answer"), str) and v["answer"] and isinstance(v.get("question"), str)]
         wake = common.FD + "/last-wake.txt"
-        # The wake's time, as a ruling row's utc: the time an act counts from when health gives no block time.
+        # The wake's time, as a ruling row's utc: the time an act counts from when neither health nor the line's first
+        # wake (self.ws below) gives a block time.
         self.wt = todate(int(os.stat(wake).st_mtime)) if os.path.exists(wake) else ""
         # The block time each line of the wake gives (wake_lines), read before the wake's time: a waiter delivers a
         # wake after the card blocked, and a step taken between the two is a step on it (issue 2712 review). A line the

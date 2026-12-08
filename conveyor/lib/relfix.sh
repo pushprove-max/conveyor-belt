@@ -18,6 +18,21 @@ relissue() {
   [ "$j" != '"NOT_FOUND"' ] || return 2
   printf '%s\n' "$j"
 }
+# relfixown <fixes json> <control record>: the closed fix issues whose author the control record lets start (heldnew()
+# not true, adopted(), lib/control.sh), asked of GitHub (relissue(), above) as gh issue list has no author
+# association; one deleted on GitHub is left out (a card of it still holds the pick). Else a failure fails, naming it.
+# Called by relfixes() (lib/fulltest.sh).
+relfixown() {
+  local n a out='[]'
+  for n in $(jq -r '.[] | select(.state == "closed") | .issue | numbers' <<<"$1"); do
+    a=$(relissue "$n" 2>/dev/null) || { [ $? = 2 ] && continue; false; } \
+      && out=$(jq -ce --argjson n "$n" --argjson ow "${PACKOWNERS:-[]}" --argjson c "$2" --argjson o "$out" "$OPENEDBY"'
+        select(.number == $n and (.authorAssociation | type) == "string")
+        | if heldnew($ow; $c) then $o else $o + [$n] end' <<<"$a") \
+      || { echo "conveyor: who opened fix issue #$n could not be read (gh api graphql, issue $n)" >&2; return 1; }
+  done
+  printf '%s\n' "$out"
+}
 # The input of the release limit's fix list (relfixlist(), lib/fulltest.sh: relfixes() and rellimit()), each issue the
 # owner released (released, lib/control.sh) read with the text the owner said yes to, as relbody() gives it to the
 # card: a `Release fix: <version>` line added after the yes makes no fix, open or closed (else an outsider could hold
@@ -91,10 +106,11 @@ relkept() { # <version> <the run's end> <issues json> [the last read's fixes jso
   printf '%s\n%s' "$is" "$add" | jq -cs '.[0] + .[1:]'
 }
 # relbody()'s issue json with its body as kept at the release, then each `Visible change approved:` line of the text
-# now that the release text has fewer of, as many more as it has, but no more than the owner's copies of it: those
+# now, as many times as the owner's copies of it counted since the kept text, but no more than the text now has: those
 # saved by the account gh is signed in as (the Board's) or by the repository's owner, as who opened or last saved the
 # issue says nothing of who wrote a line (as benefityes(), lib/benefit.sh). The owner's copies are counted, from the
-# last version with the released text, in each step to the next version with text: the owner's
+# kept text's place in the history (below; a later version with the same text is no start), in each step to the next
+# version with text: the owner's
 # save adds each copy it adds and takes off each copy it removes (theirs first, as it cannot be told which copy went);
 # an outsider's adds none, and its removal leaves the owner's copies while the text has that many. A version deleted
 # from the history has no text: a step over one is taken as one save. When only outsiders saved in it, it is an

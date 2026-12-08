@@ -18,8 +18,8 @@
 set -uo pipefail
 [ $# -ge 1 ] || { echo "usage: shim.sh <path in the plugin> [<arg>...]" >&2; exit 2; }
 # Every git the shim and the hook it runs start reads core.fsmonitor=false (conveyor/lib/nofsmonitor.sh): with a
-# monitor daemon that hung, the guard's `git ls-files` waited past the hook's 30 s limit, and Claude Code blocked the
-# call with no reason. A count that is not a number is left as it is: git then refuses each call, and a hook does
+# monitor daemon that hung, a git in a card worktree stalled (issue #2556 records a `git write-tree`), and a guard whose
+# git stalls so waits past the hook's 30 s limit, and Claude Code blocks the call with no reason. A count that is not a number is left as it is: git then refuses each call, and a hook does
 # nothing (below).
 here=.; [[ ${BASH_SOURCE[0]} != */* ]] || here=${BASH_SOURCE[0]%/*}
 . "$here/conveyor/lib/nofsmonitor.sh" 2>/dev/null && nofsmonitor

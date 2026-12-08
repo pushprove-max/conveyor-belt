@@ -407,7 +407,7 @@ t_privtermsopen() {
 }
 
 # P5: every GitHub write the engine and the Board make goes through gh_write (conveyor.sh gh-write): a gh write
-# anywhere else in them is a fail. A gh api call is allowed only as a graphql read.
+# anywhere else in them is a fail. A gh api call is allowed only as a graphql read or a REST read.
 t_ghwrite() {
   local f files=("$SRC"/*.sh "$SRC"/*.py "$SRC"/lib/*.sh "$SRC"/privacy/*.sh "$SRC"/jq/* "$SRC"/../.claude/scripts/dashboard*) out=''
   # gh, then any options before the command (gh --repo o/r issue comment ...), then the command.
@@ -493,7 +493,7 @@ t_privprleft() {
 }
 
 # Bug (#2591): the filter of the landing pull request's text (prtext()) changed the title or the fixed line, or did
-# not read a hit as gh_write does (an address written with a JSON escape for its at sign, which GitHub decodes); a
+# not read a hit as gh_write does (an address written with a JSON escape for its at sign, which gh_write decodes in its copy for the check); a
 # flagged card title must keep its issue number with "(no title)"; a private repository's text is posted whole.
 t_privprtext() {
   local got want hit esc

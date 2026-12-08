@@ -337,20 +337,43 @@ def tcentry(x, d):
     return o
 
 
-def tcqueue(e, rows, iss, cf, cp, shuts, fu, rules, prio, now=()):
+def tcqueue(e, rows, iss, cf, cp, shuts, fu, rules, prio, now=(), off=()):
     """tcqueue (TCQUEUE): each card of e with no GitHub issue that waits to be picked, in record order; None for no
-    record. now: filingnow() of the card lines (the rows do not keep a landed line's filing)."""
+    record. now: filingnow() of the card lines (the rows do not keep a landed line's filing). off: the landed commits
+    main does not hold (offmain(), parts.onmain()): a card landed so has not ended, as testpick() reads it."""
     if e is None:
         return None
-    far = {}
+    far, off = {}, set(off)
     for f in [alt(x.get("far"), {}) for x in each(alt(iss, []))] + [alt(cf, {})]:
         far = jadd(far, f)
     d = {"e": each(e), "iss": iss, "cp": cp, "fu": fu, "rules": rules, "prio": prio, "far": far, "done": landed(rows), "now": list(now),
          "open": None if iss is None else [x.get("number") for x in each(iss)],
          "fc": [{"issue": r.get("issue"), "followups": g(r, "x", "followups")} for r in rows if truth(g(r, "x", "followups"))],
-         "ended": {r.get("card") for r in rows if tadone(r, shuts)}}
+         "ended": {r.get("card") for r in rows if tadone(r, shuts) and not (r.get("step") == "landed" and isinstance(r.get("sha"), str) and r["sha"] in off)}}
     have = {r.get("card") for r in rows}
-    return [tcentry(x, d) for x in d["e"] if x.get("card") is None or x.get("card") not in have]
+    xs = [x for x in d["e"] if x.get("card") is None or x.get("card") not in have]
+    return splitwaits(xs, [tcentry(x, d) for x in xs], rows)
+
+
+def splitwaits(xs, out, rows):
+    """out (tcentry() of each entry of xs) with each review follow-up of #N also waiting on the split parts of #N that
+    testpick() holds it for (splitwait, lib/partwait.sh): each card of a row named "Split part of #N" that has not
+    landed, been pushed, closed or blocked, and each entry of xs so labelled that is not held and waits on nothing."""
+    fly = {}
+    for r in rows:
+        m = PART.match(r["name"]) if isinstance(r.get("name"), str) else None
+        if m and isinstance(r.get("card"), str) and r.get("step") not in ("landed", "pushed", "closed", "blocked"):
+            fly.setdefault(m.group(1), []).append(r["card"])
+    ready = [(x.get("label"), x.get("id")) for x, o in zip(xs, out)
+             if not truth(x.get("held")) and o["waitsFor"] == [] and o["rule"] is None and isinstance(x.get("id"), str)]
+    for x, o in zip(xs, out):
+        p = x.get("parent")
+        if followup(x) and isnum(p):
+            n = tostring(p)
+            w = fly.get(n, []) + [c for lb, c in ready if lb == f"Split part of #{n}"]
+            if w:
+                o["waitsFor"] = unique(o["waitsFor"] + w)
+    return out
 
 
 def queuecards(tc, rw, place, fuch=None):
