@@ -182,6 +182,10 @@ def notes(repo, cards, changed, similar):
                 if len(want & got) / len(want) > share:
                     best, share = (name, text), len(want & got) / len(want)
         if best and share >= similar:
-            note = f'Similar to a rule you have, in {best[0]}: {best[1][:100]}'
+            cut = best[1][:100]
+            if cut.count('`') % 2:
+                # The cut ends inside a code span: end the excerpt before its opening backtick.
+                cut = cut[:cut.rindex('`')].rstrip()
+            note = f'Similar to a rule you have, in {best[0]}: {cut}'
             out[str(c['n'])] = f'{note} {CHECKNOTE}' if c.get('tier') in CHECKTIERS else note
     return out

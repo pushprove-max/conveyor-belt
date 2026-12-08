@@ -318,6 +318,15 @@ class Similar(unittest.TestCase):
         low = self.card(3, 'BRIEF-HINT', 'A test names its bug before the build starts the deploy pipeline.')
         self.assertEqual(self.notes(low, self.card(4, 'AREA-RULE', None, target='.conveyor/rules/src.md')), {})
 
+    def test_an_excerpt_cut_inside_a_code_span_drops_the_open_backtick(self):
+        # Bug caught: the 100-character cut of the core rule on event barriers ends inside its `sleep` code span, so the
+        # note holds an unmatched backtick that the Board's drawer shows raw.
+        core = os.path.join(os.path.dirname(os.path.dirname(TOOL)), 'rules', 'card-core.md')
+        with mock.patch.dict(os.environ, {'CONVEYOR_CARD_RULES': core}):
+            got = ca.similar(self.repo, [self.card(12, 'BRIEF-HINT', 'Never poll with sleep when an event barrier exists.')])
+        self.assertEqual(got, {'12': 'Similar to a rule you have, in card-core.md: Wait on an event barrier (FIFO, promise, '
+                                     'channel) or a virtual clock where one exists, never a'})
+
     def test_a_heading_is_not_a_rule(self):
         # Bug caught: a Markdown heading that shares the card's words (all 5 here) gives a note that quotes the
         # heading, though no paragraph or list item of the file reaches the share.

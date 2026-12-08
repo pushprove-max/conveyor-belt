@@ -2477,7 +2477,7 @@ and list item of your rule files: the core card rules, your project's card rules
 card's target is that file or a proof commit changed a file of that area. The scan counts content words: each
 different word once, with common words such as "the" and "a" left out, and "not", "never" and "without" kept. When 60%
 or more of the sentence's content words are in one rule, the card shows a note under its title:
-`Similar to a rule you have, in <file>: <the first 100 characters of that rule>`. For a `LINT`, `TEST-INVARIANT` or
+`Similar to a rule you have, in <file>: <the first 100 characters of that rule>`. When that cut ends in a code span, the note stops before the span. For a `LINT`, `TEST-INVARIANT` or
 `REFACTOR` card, the note also says "If this check replaces that rule, say so in the card's text before you file it."
 The note changes nothing: you decide. A card with no `RULE` line, a `RULE` of fewer than 5 content words and a
 `RULE-AUDIT` card get no note. **File N selected cards** files the

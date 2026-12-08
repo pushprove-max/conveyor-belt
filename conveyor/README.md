@@ -2931,7 +2931,7 @@ file is compared only with a card whose target is that file, or whose `PROOF` co
 `RULE-AUDIT` card, a card with no `RULE` line and a `RULE` of fewer than 5 content words are not compared. The share is
 the `RULE`'s content words that the paragraph also has, of all the `RULE`'s content words. When the best share is 0.6
 (`SIMILAR` in `commitaudit.py`) or more, the card gets a note: `Similar to a rule you have, in <file>: <the first 100
-characters of the rule>`. The note of a `LINT`, `TEST-INVARIANT` or `REFACTOR` card also says to tell in the card's
+characters of the rule>`. When that cut ends in a code span, the note stops before the span. The note of a `LINT`, `TEST-INVARIANT` or `REFACTOR` card also says to tell in the card's
 text if the check replaces that rule. A rule file outside the repository is named by its file name alone. An area rule
 path whose real path is outside the repository is not read. The note changes no card: no card is left out, and its
 checkbox and text stay as they are.
