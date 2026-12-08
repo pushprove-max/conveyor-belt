@@ -1673,13 +1673,14 @@ those servers go into each request of the session, so a session without them cos
 - Not set, or `null`: the session starts with `--strict-mcp-config`, and no MCP server loads.
 - `"inherit"`: the session loads the MCP servers of your Claude Code settings.
 - The path of an MCP config file, such as `"~/.config/conveyor/foreman-mcp.json"`: the session loads only the servers
-  of that file. A path that starts with `~` starts in your home folder. Use a full path or one that starts with `~`.
+  of that file. A path that starts with `~` starts in your home folder. Another relative path, such as `"mcp.json"`,
+  starts in the main checkout of the project.
 
 When `claude --help` does not list `--strict-mcp-config`, the session starts without that flag, and Claude Code loads
 your own servers. When you give `conveyor.sh foreman` your own `--mcp-config` or `--strict-mcp-config`, the session
 uses yours, and the setting adds no flag.
 
-A value of another kind, an empty text, a relative path, or a path of a file that is not there or that cannot be read
+A value of another kind, an empty text, or a path of a file that is not there or that cannot be read
 makes `/conveyor-belt:setup --foreman` and `conveyor.sh foreman` fail. The error line names `foreman.mcpConfig` and
 the value. Setup then changes no file, and `conveyor.sh foreman` starts no session.
 

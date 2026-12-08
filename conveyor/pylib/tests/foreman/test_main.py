@@ -158,6 +158,16 @@ class McpConfig(unittest.TestCase):
             _, argv, err = self.launch("~/mcp.json")
         self.assertEqual((argv, err), (self.base("--strict-mcp-config", "--mcp-config", home + "/mcp.json"), ""))
 
+    def test_relative_path_from_main_checkout(self):
+        # Bug it catches: a relative path of a readable file in the main checkout refused, so the Foreman could not
+        # start; or read from the folder the command ran in, not the main checkout.
+        with open(os.path.join(self.tmp.name, "mcp.json"), "w", encoding="utf-8") as f:
+            f.write("{}")
+        os.makedirs(self.tmp.name + "/elsewhere")
+        os.chdir(self.tmp.name + "/elsewhere")  # the folder the command ran in has no mcp.json
+        _, argv, err = self.launch("mcp.json")
+        self.assertEqual((argv, err), (self.base("--strict-mcp-config", "--mcp-config", self.tmp.name + "/mcp.json"), ""))
+
     def test_bad_values_fail_launch(self):
         # Bug it catches: a bad value started claude with all user servers, or with a path claude cannot read.
         gone = os.path.join(self.tmp.name, "none.json")
@@ -169,12 +179,7 @@ class McpConfig(unittest.TestCase):
         os.chmod(unread, 0)
         real = os.access
         no_read = mock.patch("os.access", lambda p, m, **k: p != unread and real(p, m, **k))
-        # A relative path, though the file is in the folder launch runs in: conveyor.sh has left the user's folder by
-        # then, so the path would name another file than the user meant.
-        with open(os.path.join(self.tmp.name, "rel.json"), "w", encoding="utf-8") as f:
-            f.write("{}")
-        os.chdir(self.tmp.name)
-        for v in (True, 3, [], {}, "", gone, self.tmp.name, unread, "rel.json"):
+        for v in (True, 3, [], {}, "", gone, self.tmp.name, unread, "none.json"):
             with no_read:
                 rc, argv, err = self.launch(v)
             self.assertEqual((rc, argv), (1, None), f"foreman.mcpConfig {v!r}")

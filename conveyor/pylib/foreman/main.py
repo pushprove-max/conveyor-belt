@@ -190,9 +190,9 @@ def _compact():
 
 def _mcp_config():
     """The MCP arguments of foreman.mcpConfig of the host file: ["--strict-mcp-config"] with none (or null), so no user
-    MCP server loads; [] for "inherit"; ["--strict-mcp-config", "--mcp-config", <path>] for a full path (a leading ~
-    expanded) of a regular file that can be read. None, said, for any other value: a relative path too, as
-    conveyor.sh has gone to the main checkout before this reads it, so it names no folder the user can tell."""
+    MCP server loads; [] for "inherit"; ["--strict-mcp-config", "--mcp-config", <full path>] for the path of a regular
+    file that can be read: a leading ~ expanded, and a relative path read from the main checkout (run.MAIN), where
+    conveyor.sh runs and launch goes. None, said, for any other value."""
     try:
         fm = common._hostjson().get("foreman")
     except (OSError, ValueError, AttributeError):
@@ -203,11 +203,11 @@ def _mcp_config():
     if v == "inherit":
         return []
     if isinstance(v, str) and v:
-        p = os.path.expanduser(v)
-        if os.path.isabs(p) and os.path.isfile(p) and os.access(p, os.R_OK):
+        p = os.path.join(run.MAIN, os.path.expanduser(v))
+        if os.path.isfile(p) and os.access(p, os.R_OK):
             return ["--strict-mcp-config", "--mcp-config", p]
     _err(f"foreman: foreman.mcpConfig in {common.HOSTF} is {json.dumps(v, ensure_ascii=False, separators=(',', ':'))}, "
-         'not "inherit", null or the full path (or one that starts with ~) of a file that can be read')
+         f'not "inherit", null or the path (full, from ~ or from {run.MAIN}) of a file that can be read')
     return None
 
 
