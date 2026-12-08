@@ -141,7 +141,8 @@ pfrepo() {
   printf '%s\n' "$u"
 }
 # <id> <at> <number> <repository link>: exit 0 when issue <number> of the repository, read from GitHub now, is @<at> of
-# the plan's frozen batch as `plan file` files it (planbatch(), lib/planrun.sh): the same title, and the same body but
+# the plan's frozen batch as `plan file` files it (planbatch(), lib/planrun.sh): the same title, now and when it was
+# opened, and the same body but
 # for CRs and white space at each line's end, opened no earlier than the filing's journal was made, and no issue that
 # the filing of another plan in the repository records under that number, or may have filed with no link read since
 # before it was opened; else
@@ -161,12 +162,22 @@ pffound() {
   # issue opened since this filing's journal was made (created, before its first create) is one of its issues.
   jq -e --slurpfile j "$PLANS/$1/filing/journal.json" '(.createdAt | strings | fromdateiso8601) >= ($j[0].created | strings | fromdateiso8601)' <<<"$v" > /dev/null 2>&1 \
     || { plandie "plan $1: #$3 is not @$2: it was opened at $(jq -r '.createdAt // "a time GitHub did not give"' <<<"$v"), before this filing began at $(jq -r '.created // "a time its journal does not hold"' "$PLANS/$1/filing/journal.json"), so it is an issue of an earlier filing; nothing changed. Look on GitHub for @$2 again"; return; }
+  # A title can be changed on GitHub: the issue was opened with the title of its first renamed event's from (GitHub
+  # lists the events oldest first), else with the title it has now. Another plan's issue of the same body renamed to
+  # ours was opened with that plan's title, so it is not @$2.
+  local t
+  t=$(GH_REPO=${r#github.com/} timeout 30 gh api "repos/${r#*/}/issues/$3/events" --hostname "${r%%/*}" --paginate --jq '.[] | select(.event == "renamed") | .rename.from | tostring' < /dev/null) \
+    || { plandie "plan $1: the title history of #$3 could not be read from GitHub; nothing changed" 1; return; }
+  t=${t%%$'\n'*}
+  jq -e --argjson w "$w" --arg t "$t" 'def trim: sub("^\\s+"; "") | sub("\\s+$"; ""); (if $t == "" then .title else $t end | trim) == ($w.title | trim)' <<<"$v" > /dev/null \
+    || { plandie "plan $1: #$3 is not @$2: it was opened as \"${t:0:200}\" and renamed since, so it is an issue of another filing; nothing changed. Look on GitHub for @$2 again"; return; }
   # Another plan with the same plan artifact (the plan line is its name and sha) files the same title and body, and
   # holds its own lock, so it can file in this repository at the same time: GitHub cannot tell its issue from this
   # one's. Its journal (one that records no repository too) refuses #$3 when it records #$3, whatever its text (a
   # title can be changed on GitHub), or when an issue of the same title and body may be on GitHub with no link read
   # (pending in a filing that runs, or ambiguous) and #$3 was opened no earlier than that journal was made: an issue
-  # opened before it is none of that filing's. The batch and @$2 go to jq on stdin: 40 long bodies are over Linux's
+  # opened before it is none of that filing's. #$3 was opened with our title (above), so an issue of another frozen
+  # title is not #$3. The batch and @$2 go to jq on stdin: 40 long bodies are over Linux's
   # limit for one argument (128 KiB), and jq could not start.
   local f o x c
   c=$(jq -r .createdAt <<<"$v") || return 1

@@ -153,6 +153,10 @@ case $2 in
   # these; gh issue list has no authorAssociation field. Each ask is a line of $STUB/issue-asked. An issue named in
   # $STUB/deleted (a number a line) was deleted: gh prints GitHub's error body, says
   # `gh: This issue was deleted (HTTP 410)` and fails, as gh does.
+  # gh api repos/<o>/<r>/issues/<n>/events --jq <filter>: the issue's renames in $STUB/issues.json ([{from, to}], oldest
+  # first, as GitHub lists its events) each a renamed event, the filter run on them as gh runs it (a string raw).
+  repos/*/issues/[0-9]*/events) n=${2%/events}; n=${n##*/}; q=.; p=''; for a; do [ "$p" != --jq ] || q=$a; p=$a; done
+    issues | jq -r --argjson n "$n" "[first(.[] | select(.number == \$n)) | .renames // [] | .[] | {event: \"renamed\", rename: .}] | $q" ;;
   repos/*/issues/[0-9]*) n=${2##*/issues/}; [[ $n =~ ^[0-9]+$ ]] || exit 0; for a; do [[ $a != body=* ]] || { jq -c --argjson n "$n" --arg b "${a#body=}" 'map(if .number == $n then .body = $b else . end)' "$STUB/issues.json" > "$STUB/issues.new" && mv -f "$STUB/issues.new" "$STUB/issues.json"; }; done
     echo "$*" >> "$STUB/issue-asked"
     ! grep -qx "$n" "$STUB/deleted" 2>/dev/null || { echo '{"message":"This issue was deleted","status":"410"}'; echo 'gh: This issue was deleted (HTTP 410)' >&2; exit 1; }
