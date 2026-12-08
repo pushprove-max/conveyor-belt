@@ -23,7 +23,8 @@
 # lock, each entry of the run still open gets fix: {run, result, why}: fixed (its file landed) and stale (the second
 # model answered STALE) leave the list as fixed (healsgone(), lib/heals.sh); open stays. When a landing failed, no entry
 # of the run leaves the list (each stays open, its why the landing's reason), and the record's landing keeps the
-# reason. A stop (healsfixstop()) ends the step that runs and lands what passed so far; the other entries stay open. A failed run lands, drops and marks nothing.
+# reason; the failed step's branch stays, and the reason names it (healsfixprune() keeps those of 3 runs at most).
+# A stop (healsfixstop()) ends the step that runs and lands what passed so far; the other entries stay open. A failed run lands, drops and marks nothing.
 # HEALSFIX: {id, repo, sha, started, ended, state: running | done | stopped | failed, pid and pidStarted while it runs,
 # reason (failed), models: {fixer, judge, second}, steps: [{name: fixer | checks | judge | second, done, of}], usd,
 # landing: [{step: judge | second, branch, landed, sha | reason}], counts: {judgeLanded, secondLanded, staleDropped,
@@ -136,6 +137,14 @@ healsfixlandok() { # <branch>
 }
 # The record (HFREC) changed by jq <args> and written.
 healsfixset() { local r; r=$(jq -c "$@" <<<"$HFREC") && taput "$HEALSFIX" "$r" && HFREC=$r; } # [jq options] <filter>
+# At a run's start, the kept branches of failed landings (healsfixland()) of all but the 2 newest runs, newest by the
+# commit's author date (the run's end: a rebase of the branch keeps it, and changes the committer date), removed: with
+# the run that starts, those of at most 3 runs stay. Only names of the run's form count.
+healsfixprune() {
+  git -C "$MAIN" for-each-ref --sort=-authordate --format='%(refname)' refs/heads/heals-fix/ \
+    | awk -F/ 'NF == 5 && length($4) == 12 && $4 ~ /^[0-9a-f]+$/ &&$5 ~ /^(judge|second)$/ { if (!($4 in s)) s[$4] = ++n; if (s[$4] > 2) print }' \
+    | while IFS= read -r b; do git -C "$MAIN" update-ref -d "$b" 2>/dev/null; done
+}
 # The run, in the background (healsfixstart()), in folder <w>: its steps, its landing, its marks and its records' end.
 healsfixrun() { # <w> <the record>
   local w=$1 rc=0 s me sha id
@@ -145,6 +154,7 @@ healsfixrun() { # <w> <the record>
   healsfixset --argjson p "$me" --arg s "$(p_started "$me")" '.pid = $p | .pidStarted = $s' || { rm -rf "$w"; return 1; }
   # shellcheck disable=SC2034 # read by healsrun() (lib/healscheck.sh): the account of each Claude session
   HCACCT=$(ctlacct "$(ctl 2>/dev/null)"); claudedyn
+  healsfixprune
   # judgeok made empty first: a stop before step 3 leaves no file passed, and the steps after read it.
   mkdir -p "$w/j" && : > "$w/judgeok" && jq -r .file "$w/entries" | awk '!s[$0]++' > "$w/files" && git -C "$MAIN" worktree add -q --detach "$w/clean" "$sha" > /dev/null 2>&1 \
     || { HFWHY="the worktrees of the run could not be made"; rc=1; }
@@ -356,7 +366,10 @@ healsfixcommit() { # <step> <files>
   t=$(GIT_INDEX_FILE=$idx git -C "$MAIN" write-tree) && c=$(git -C "$MAIN" commit-tree "$t" -p "$sha" -m "$m") && git -C "$MAIN" update-ref "refs/heads/heals-fix/$id/$1" "$c"
 }
 # The landing: the commit of each step with passed files, landed by `conveyor.sh land-branch <branch> heals-fix`
-# (landbranch(), lib/lane.sh), its branch removed after. The record's landing gets {step, branch, landed, sha | reason}.
+# (landbranch(), lib/lane.sh). A landing that passed has its branch removed after, as has one with nothing to land (main
+# holds the change already: its sha is main's); one that failed keeps it, for a
+# person or the Foreman to land with `conveyor.sh land-branch <branch>` (healsfixprune() limits how many stay), and its
+# reason names it. The record's landing gets {step, branch, landed, sha | reason}.
 healsfixland() {
   local s files br out rc l
   for s in judge second; do
@@ -366,12 +379,14 @@ healsfixland() {
       out=$(cd "$MAIN" && CONVEYOR_MAIN=$MAIN bash "$HERE/conveyor.sh" land-branch "$br" heals-fix 2>&1 < /dev/null {HFLOCK}>&-); rc=$?
       printf '%s\n' "$out" > "$w/j/land.$s.out"
     else rc=1 out="conveyor: the commit of the passed files could not be made"; fi
-    git -C "$MAIN" update-ref -d "refs/heads/$br" 2>/dev/null
-    if [ $rc = 0 ] && l=$(sed -n 's/^conveyor: card [^ ]*, branch [^ ]*: landed \([0-9a-f]\{7,\}\).*/\1/p' <<<"$out") && [ -n "$l" ]; then
+    if [ $rc = 0 ] && { l=$(sed -n 's/^conveyor: card [^ ]*, branch [^ ]*: landed \([0-9a-f]\{7,\}\).*/\1/p' <<<"$out") && [ -n "$l" ] \
+      || { grep -q '^conveyor: nothing to land: ' <<<"$out" && l=$(git -C "$MAIN" rev-parse --short "refs/heads/$BRANCH"); }; }; then
+      git -C "$MAIN" update-ref -d "refs/heads/$br" 2>/dev/null
       healsfixset --arg s "$s" --arg b "$br" --arg l "$l" '.landing += [{step: $s, branch: $b, landed: true, sha: $l}]'
     else
-      l=$(grep '^conveyor: ' <<<"$out" | tail -n 1); l=${l#conveyor: }
-      healsfixset --arg s "$s" --arg b "$br" --arg r "${l:-land-branch ended with exit $rc}" '.landing += [{step: $s, branch: $b, landed: false, reason: $r[0:600]}]'
+      l=$(grep '^conveyor: ' <<<"$out" | tail -n 1); l=${l#conveyor: }; l=${l:-land-branch ended with exit $rc}; l=${l:0:500}
+      ! git -C "$MAIN" show-ref -q --verify "refs/heads/$br" || l+="; its branch $br is kept"
+      healsfixset --arg s "$s" --arg b "$br" --arg r "$l" '.landing += [{step: $s, branch: $b, landed: false, reason: $r[0:600]}]'
     fi || return 1
   done
 }

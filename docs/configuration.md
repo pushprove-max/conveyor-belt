@@ -897,6 +897,12 @@ runs at medium effort, and an OpenCode model runs with no variant. The pack's `f
 opencode. A model in the `claude` list of `models.allowed` is also taken, and runs on claude. When a model is in no such
 list, `heals fix` does not start and names it.
 
+A run lands the passed changes of its judge and of its second model on the branches `heals-fix/<run id>/judge` and
+`heals-fix/<run id>/second`. When a landing passes, Conveyor removes its branch. When a landing fails, the branch stays,
+and the reason of its entries on the Board names it. To land it, rebase the branch on main, then run
+`conveyor.sh land-branch <branch>`. Conveyor does not land it again itself. The branches of the 3 newest runs with a
+failed landing stay: the start of a run removes the older ones.
+
 ## Dollar limits
 
 The rules `cardusd` and `issueusd` set the most a card can spend, and the most all the cards of one issue can spend

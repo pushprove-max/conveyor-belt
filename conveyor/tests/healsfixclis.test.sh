@@ -3,7 +3,8 @@
 # timeout: 120
 # Engine cases: the steps of a `heals fix` run (lib/healsfix.sh) on the CLI and model `control heals fix.*` sets, else
 # the pack's heals.fix.*, else the defaults (healsmodel(), lib/healscheck.sh), each session run by healsrun(); and
-# step 2's size check (healsfixsize()), which leaves out a file that the fix puts over the pack's size limit.
+# step 2's size check (healsfixsize()), which leaves out a file that the fix puts over the pack's size limit; the branch
+# a failed landing keeps (healsfixland()) and the removal of old ones (healsfixprune()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -217,4 +218,46 @@ t_healsfixbigdiff() {
     jq -c "[.id, (.new[0] | length)]" "${HEALSFIX%.json}-r1.jsonl"'
   [ "$(cat "$T/$CASE/run.out")" = $'mark: 0 \n["h-0",90002]\n["h-1",90002]\n["h-2",90002]' ] \
     || fail "a run whose diff map is over 200 KB did not write a line for each entry with its diff: $(head -c 600 "$T/$CASE/run.out")"
+}
+
+# Bug it catches: healsfixland() removed a step's branch whether its landing passed or failed, so the change of a failed
+# landing, paid for and graded correct, was in no branch. Run aaaa… lands while its record is not running (land-branch
+# refuses it: the landing fails); run bbbb… lands the same change; run cccc… has it again, which main holds now
+# (land-branch: nothing to land), so its branch goes too and it counts as landed.
+t_healsfixkeep() {
+  setup '[]'
+  mkdir -p "$R/src" && printf '%s\n' '# adds two' 'echo $((1 + 1))' > "$R/src/a.sh" && git -C "$R" add src && git -C "$R" commit -qm 'src' \
+    || fail "main's src could not be committed"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in '. "$HERE/lib/healsfix.sh" || exit 9
+    export CONVEYOR_CARDS=$T/$CASE/cards; exec {HFLOCK}> /dev/null
+    w=$T/$CASE/w sha=$(git -C "$MAIN" rev-parse HEAD); mkdir -p "$w/j" && echo src/a.sh > "$w/files" && echo src/a.sh > "$w/judgeok" \
+      && git -C "$MAIN" worktree add -q --detach "$w/wt.0" "$sha" && printf "%s\n" "# prints two" "echo \$((1 + 1))" > "$w/wt.0/src/a.sh" \
+      && git -C "$w/wt.0" add src/a.sh || exit 8
+    for id in aaaaaaaaaaaa bbbbbbbbbbbb cccccccccccc; do
+      s=running; [ $id != aaaaaaaaaaaa ] || s=done
+      HFREC=$(jq -cn --arg id $id --arg s $s "{id: \$id, state: \$s, landing: []}") && taput "$HEALSFIX" "$HFREC" || exit 8
+      healsfixland; echo "$id: $? $(jq -c "[.landing[] | [.landed, .reason]]" "$HEALSFIX") $(git -C "$MAIN" for-each-ref --format="%(refname:short)" "refs/heads/heals-fix/$id/")"
+    done'
+  [ "$(sed 's/ $//' "$T/$CASE/run.out")" = 'aaaaaaaaaaaa: 0 [[false,"land-branch heals-fix/aaaaaaaaaaaa/judge heals-fix: only the running self-heals fix lands its own branch so; nothing landed; its branch heals-fix/aaaaaaaaaaaa/judge is kept"]] heals-fix/aaaaaaaaaaaa/judge
+bbbbbbbbbbbb: 0 [[true,null]]
+cccccccccccc: 0 [[true,null]]' ] \
+    || fail "a failed landing did not keep its branch and name it, or a passed one kept it: $(head -c 2000 "$T/$CASE/run.out")"
+}
+
+# Bug it catches: with failed landings' branches kept (healsfixland()), nothing removed old ones, so they grew with each
+# run. Three older runs kept branches (the oldest two), and heals-fix/hand/judge is no run's; the fourth run starts.
+# The committer dates go the other way, as after a rebase of the oldest run's branch: the run's age is its author date.
+t_healsfixprune() {
+  local i c
+  hfc_setup
+  for i in 0 1 2 3; do
+    c=$(GIT_AUTHOR_DATE="2026-01-0$((i + 1))T00:00:00Z" GIT_COMMITTER_DATE="2026-02-0$((4 - i))T00:00:00Z" git -C "$R" commit-tree "main^{tree}" -p main -m "run $i") || fail "no commit of run $i"
+    git -C "$R" update-ref "refs/heads/heals-fix/$([ $i = 0 ] && echo hand || printf "%012d" $i)/judge" "$c" || fail "no branch of run $i"
+  done
+  git -C "$R" update-ref refs/heads/heals-fix/000000000001/second heals-fix/000000000001/judge || fail "no second branch of run 1"
+  # loop: the prune runs at the start of the background runner, which a direct call of healsfixrun() would not hold under the check lock
+  hfc_run
+  [ "$(git -C "$R" for-each-ref --format='%(refname:short)' refs/heads/heals-fix/ | tr '\n' ' ')" = 'heals-fix/000000000002/judge heals-fix/000000000003/judge heals-fix/hand/judge ' ] \
+    || fail "the fourth run's start did not remove the oldest run's branches alone: $(git -C "$R" for-each-ref refs/heads/heals-fix/) $(hfc_why)"
 }
