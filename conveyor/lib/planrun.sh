@@ -26,7 +26,7 @@
 PLANS=$ST/plans
 PLANUSD0=5       # a plan's cap in dollars when its start gives no --usd
 PLANLIMIT=1800   # the seconds one run may take
-PLANASK="You are the planner of this project. You and its owner make a plan of work together. This folder is a copy of the main branch: read what you need of it. Read only: change no file, run no command that writes, and file nothing. Answer the owner's last message below. The talk so far follows, oldest first."
+PLANASK="You are the planner of this project. You and its owner make a plan of work together. This folder is a copy of the main branch: read what you need of it. Read only: change no file, run no command that writes, and file nothing. Answer the owner's last message below. The talk so far follows, oldest first, then the plan's saved decisions, if any."
 # The text events of a run, from its CLI's output lines (TATEXT, lib/testaction.sh): Claude's, Codex's, OpenCode's and agy's.
 PLANTEXT="($TATEXT) as \$t | {run: \$n, kind: \"text\", time: (now | todate), text: \$t}"
 plandie() { echo "conveyor: $1" >&2; return "${2:-2}"; } # <why> [exit]
@@ -129,10 +129,18 @@ planacct() {
   echo "each Claude account of this host spends the usage limit that holds the cards back: add an account to the host file's accounts ($HOST) for plans"
   return 1
 }
-# <id>: the prompt of its next run, PLANASK and the talk.
+# <id>: the prompt of its next run, PLANASK, the talk, then the plan's decisions as they are now (artifacts/decision/
+# <name>, by name, read when the run starts), so a decision saved after the last turn reaches it. The decision batch is
+# the filing's (commands/plan-file.sh), not one of the plan's: it is left out, as plandecisions() leaves it.
 planprompt() {
+  local f hd=''
   printf '%s\n\n' "$PLANASK"
   jq -r '"## \(if .role == "user" then "The owner" else "You" end)\n\n\(.text)\n"' "$PLANS/$1/messages.jsonl"
+  for f in "$PLANS/$1"/artifacts/decision/*; do
+    [ -f "$f" ] && [ "${f##*/}" != batch ] || continue
+    [ -n "$hd" ] || { hd=1; printf '## The decisions of the plan as they are now\n\n'; }
+    printf '### decision/%s\n\n%s\n\n' "${f##*/}" "$(<"$f")"
+  done
 }
 # <cli> <model> <effort> <worktree>: the CLI run read-only in the worktree, its prompt on stdin and its events on
 # stdout, as a test action's session runs (tarun(), lib/testaction.sh), under PLANLIMIT. timeout is the process this

@@ -908,7 +908,8 @@ Plans:
   refusal shows. Only if it is in no repository, remove the journal and run `plan file <id>` again.
 
   Each turn runs in a copy of the main branch that the model cannot change. The model can read the files. It gets
-  the whole talk each turn. One turn runs at a time in a plan. The plans are in the folder `plans/` of the state
+  the whole talk each turn, then the plan's decisions as they are when the turn starts (`plan artifact <id> decision`),
+  but not the decision batch of a filing. One turn runs at a time in a plan. The plans are in the folder `plans/` of the state
   folder: `plan.json` (the plan's record), `messages.jsonl` (the talk), `events.jsonl` (the text as the model writes
   it, one event a line) and `runs/` (the output of each turn). `plans/spend.jsonl` holds what each turn spent. When
   the plan has spent its cap, or the cost of a turn is not known, `step` and `resume` exit 2 and start nothing. A

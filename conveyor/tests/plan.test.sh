@@ -142,15 +142,23 @@ t_planstep() {
 }
 # Bug it catches: the Board's /mockup confirmed a planner turn whose answer was never saved, so the plan had no
 # mockup (Mockup lab never ticked); a plain turn saved one; or a mockup turn that failed saved one, or its resume saved
-# none.
+# none; or the mockup turn was sent the talk alone, not the decisions saved with `plan artifact`.
 t_planmockup() {
   local id
   pl_setup
   id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
   pl_wait "$id" 'done'
   [ ! -e "$ST/plans/$id/artifacts/mockup/mockup" ] || fail "a plain planner turn saved a mockup"
+  # A decision saved after the last turn: the mockup turn writes the mockup from the decisions as they are now, so
+  # its prompt must hold it. The filing's decision batch is no decision of the plan and is not sent.
+  echo 'Use a strict CSP: no inline script.' > "$T/$CASE/dec" && echo '{"issues": []}' > "$T/$CASE/batch"
+  loop plan artifact "$id" decision csp "$T/$CASE/dec" > /dev/null && loop plan artifact "$id" decision batch "$T/$CASE/batch" > /dev/null \
+    || fail "the decisions could not be stored"
   loop plan mockup "$id" "$STUB/pl-msg" || fail "plan mockup failed"
   pl_wait "$id" 'done'
+  grep -qF 'Use a strict CSP: no inline script.' "$STUB/pl-prompt" && grep -qF '### decision/csp' "$STUB/pl-prompt" \
+    || fail "the mockup turn was not sent the decision saved after the last turn: $(cat "$STUB/pl-prompt")"
+  ! grep -qF '"issues"' "$STUB/pl-prompt" || fail "the mockup turn was sent the filing's decision batch: $(cat "$STUB/pl-prompt")"
   [ "$(cat "$ST/plans/$id/artifacts/mockup/mockup" 2>/dev/null)" = 'plan from claude' ] && [ "$(loop plan list | jq -c '.[0].saved.mockup')" = true ] \
     || fail "a mockup turn that answered on its first try saved no mockup: $(ls -R "$ST/plans/$id/artifacts" 2>&1)"
   # The next turn fails, then resumes: without the first turn's file, only that resume can save the mockup again.
