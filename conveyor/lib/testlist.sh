@@ -669,7 +669,8 @@ mainlinks() { # <worktree> <the commit last tested on> [key]
 }
 # <worktree>'s .conveyor/test-links.json, on one line, less each link the last passes rule out (#1829). A link names a
 # test file for each file of the landing that broke it, whatever the test reads, and a pass in $TESTCACHE names the
-# files the test read: readersin() runs the test when its last pass read a file the change touches, so a link to a
+# files the test read: readersin() can run the test when its last pass read a file the change touches (up to
+# readcap()'s cap, test.cardFiles), so a link to a
 # test file that has a pass there adds no test the change can reach, and with no such read it ran one the change
 # cannot reach (of the 270 links to a test file with a pass, the last pass of 234 did not read the linked file; card
 # #1829 ran 8 such test files). Kept: a link to a test file with no pass on record, a `main:` key (mainlinks()), and a

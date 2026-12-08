@@ -120,47 +120,44 @@ const DECLINED = [
     why: 'claim wrong: src/lib/email.ts:8 removes a trailing dot before the check, and test/signup.test.ts:44 covers it.', more: [] },
 ];
 // The self-heals list: an entry is age days old (its time), seen again sightings times, last seen days ago. An entry
-// leaves after HEAL_DAYS days unseen (rules.healsdays). Its heal is healof()'s (heals.py), from its why.
+// leaves after HEAL_DAYS days unseen (rules.healsdays). Its heal is the tag the snapshot carries (healof(), heals.py).
 const HEAL_DAYS = 30;
-const HEALWAYS = [['wait', /\b(waits?|waited|waiting|longer|later|delay(?:ed|s)?|slow(?:er)?|time ?outs?|time limit)\b/i], ['again', /\b(again|retr(?:y|ies|ied)|re-?runs?|next (?:turn|run|pass|tick|pick|round))\b/i],
-  ['text', /\b(text|label|message|wording|says|shown|display(?:s|ed)?|polls?)\b/i], ['extra', /\b(extra|wasted?|costs?|redundant|more work)\b/i], ['docs', /\b(docs?|comments?|readme|guide)\b/i]];
-const healOf = (why) => (HEALWAYS.find(([, re]) => re.test(why)) || [null])[0];
 const HEALS = [
-  { id: 'h1c42e07b9a3', issue: 42, area: 'area:routes', effect: 'self-heals', age: 0.005,
+  { id: 'h1c42e07b9a3', issue: 42, area: 'area:routes', effect: 'self-heals', heal: 'again', age: 0.005,
     finding: '[P2] src/routes/orders.ts:112 The next cursor is made before soft-deleted orders are removed, so a page can hold 19 rows. Proof: delete one order of the first 20, then GET /orders.',
     why: 'The client asks for the next page again and gets the row there; no order is lost.' },
-  { id: 'h2b39d1f6c08', issue: 39, area: 'area:routes', effect: 'self-heals', age: 0.14,
+  { id: 'h2b39d1f6c08', issue: 39, area: 'area:routes', effect: 'self-heals', heal: 'text', age: 0.14,
     finding: '[P3] src/routes/invoices.ts:41 The error for a big page size says "at most 50" while the cap is 100.',
     why: 'Only the message is wrong: the cap of 100 works, and a client that sends 100 gets 100.' },
-  { id: 'h3a27c5e81d4', issue: 27, area: 'area:routes', effect: 'cleanup', age: 12,
+  { id: 'h3a27c5e81d4', issue: 27, area: 'area:routes', effect: 'cleanup', heal: 'docs', age: 12,
     finding: '[P3] src/routes/customers.ts:30 The comment above findCustomer says it returns null for an unknown id; it throws NotFoundError.',
     why: 'Cleanup: the comment is wrong and the code is right; fixing it changes nothing the route does.' },
-  { id: 'h4d19f8a2b67', issue: 19, area: 'area:routes', effect: 'self-heals', age: 25,
+  { id: 'h4d19f8a2b67', issue: 19, area: 'area:routes', effect: 'self-heals', heal: 'wait', age: 25,
     finding: '[P3] src/routes/search.ts:22 The first search after a deploy takes 2 s, over the client\'s 1.5 s limit, while the cache is cold.',
     why: 'The client waits and sends the search again; the second request reads the warm cache.' },
-  { id: 'h5e33b6c0f12', issue: 33, area: 'area:db', effect: 'self-heals', age: 6, sightings: 3, seen: 1,
+  { id: 'h5e33b6c0f12', issue: 33, area: 'area:db', effect: 'self-heals', heal: 'again', age: 6, sightings: 3, seen: 1,
     finding: '[P2] src/db/pool.ts:48 A connection the database closed is handed out once before the health check removes it.',
     why: 'The query fails once and the request runs again on a fresh connection (src/db/retry.ts:15).' },
-  { id: 'h6f33a9d4e25', issue: 33, area: 'area:db', effect: 'self-heals', age: 9,
+  { id: 'h6f33a9d4e25', issue: 33, area: 'area:db', effect: 'self-heals', heal: 'extra', age: 9,
     finding: '[P3] src/db/migrate.ts:73 Each migration logs its name twice.', why: 'One extra log line a migration; no migration runs twice.' },
   { id: 'h7a12e5b8c39', issue: 12, area: 'area:db', effect: 'already guarded', age: 27,
     finding: '[P2] src/db/orders.ts:140 An order total can be read before its line items are written.',
     why: 'Already guarded: the totals are read in the same transaction as the line items (src/db/tx.ts:22).' },
-  { id: 'h8b44c2d7e91', issue: 44, area: 'area:webhooks', effect: 'self-heals', age: 0.01,
+  { id: 'h8b44c2d7e91', issue: 44, area: 'area:webhooks', effect: 'self-heals', heal: 'again', age: 0.01,
     finding: '[P2] src/webhooks/deliver.ts:91 A delivery that takes 10.2 s is marked failed at 10 s although the receiver got it.',
     why: 'The next retry sends the event again and the receiver drops the copy by its event id.' },
-  { id: 'h9c27f1e3a56', issue: 27, area: 'area:webhooks', effect: 'cleanup', age: 15, sightings: 1, seen: 3,
+  { id: 'h9c27f1e3a56', issue: 27, area: 'area:webhooks', effect: 'cleanup', heal: 'docs', age: 15, sightings: 1, seen: 3,
     finding: '[P3] src/webhooks/sign.ts:18 The comment names the header X-Acme-Signature; the code sends x-acme-signature-256.',
     why: 'Cleanup: only the comment is wrong; the code sends the header the receivers check.' },
-  { id: 'ha019d6b4c72', issue: 19, area: 'area:webhooks', effect: 'self-heals', age: 20,
+  { id: 'ha019d6b4c72', issue: 19, area: 'area:webhooks', effect: 'self-heals', heal: 'wait', age: 20,
     finding: '[P3] src/webhooks/queue.ts:55 A delivery queued during a restart is not sent until the next 60 s sweep.',
     why: 'The delivery waits for the next sweep, at most 60 s later, and is sent then.' },
 ];
 const HEAL_DOCS = [
-  { id: 'hb139e2f5d08', issue: 39, area: 'area:docs', effect: 'docs drift', age: 0.12,
+  { id: 'hb139e2f5d08', issue: 39, area: 'area:docs', effect: 'docs drift', heal: 'docs', age: 0.12,
     finding: '[P3] docs/api.md:120 The guide says GET /invoices returns every invoice; since #39 it returns pages of 50 with a next cursor.',
     why: 'The guide leaves out the paging the route does now.' },
-  { id: 'hc242a7d1e93', issue: 42, area: 'area:docs', effect: 'docs drift', age: 0.004,
+  { id: 'hc242a7d1e93', issue: 42, area: 'area:docs', effect: 'docs drift', heal: 'docs', age: 0.004,
     finding: '[P3] README.md:64 The example for GET /orders uses ?page=2; the route takes ?cursor= now.',
     why: 'The README example sends the old query, and a client that copies it gets the first page every time.' },
 ];
@@ -313,9 +310,9 @@ export function createTimeline(wallStart = Date.now()) {
     const base = (x) => ({ repo: REPO, repoUrl: URL, id: x.id, time: days(x.age), card: cardId(x.issue), issue: x.issue, url: issueUrl(x.issue), area: x.area, finding: x.finding, why: x.why, effect: x.effect });
     const newest = (xs) => xs.slice().sort((a, b) => a.age - b.age);
     const areas = (xs) => Object.entries(xs.reduce((o, x) => ({ ...o, [x.area]: (o[x.area] || 0) + 1 }), {})).map(([area, count]) => ({ area, count })).sort((a, b) => b.count - a.count);
-    const entries = newest(HEALS).map((x) => ({ ...base(x), heal: x.effect === 'self-heals' || x.effect === 'cleanup' ? healOf(x.why) : null, from: null,
+    const entries = newest(HEALS).map((x) => ({ ...base(x), heal: x.heal || null, from: null,
       seen: x.seen === undefined ? null : days(x.seen), sightings: x.sightings || null, expired: null, file: /([A-Za-z0-9_./-]+):[0-9]+/.exec(x.finding)[1], check: null, fix: null }));
-    const docs = newest(HEAL_DOCS).map((x) => ({ ...base(x), heal: healOf(x.why) }));
+    const docs = newest(HEAL_DOCS).map((x) => ({ ...base(x), heal: x.heal }));
     const dropped = HEAL_DROPPED.map((x) => { const { at, ...mark } = x.mark, d = { time: days(at), ...mark };
       return { ...base(x), dropped: d, expired: null, left: d.time, seen: null, check: null, fix: null }; });
     return { lines, rest: [], heals: [{ repo: REPO, repoUrl: URL, sorted: { time: days(0.8), ended: days(0.8), items: 6, moved: 2 }, areas: areas(HEALS), days: HEAL_DAYS,

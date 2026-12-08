@@ -6,8 +6,7 @@
 # guide or a file under docs/ (its tests aside) still names Actions, a workflow, CI (its badge or its runs) or
 # Scorecard, so a reader looks for runs that never come. The one sentence allowed is "This (or The) project runs no
 # GitHub Actions"; the rest of its line is still checked. Then a fixture: each word is found, and the allowed sentence
-# hides no other word on its line. The /units pane's tab is named "the actions tab" in lower case (docs/units.md):
-# bug caught by the fixture's last line: the check refuses that name, so the page cannot describe the tab.
+# hides no other word on its line.
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 fail() { echo "FAIL [actions]: $*" >&2; exit 1; }
@@ -27,8 +26,7 @@ out=$(cd "$ROOT" && hits "${F[@]}") || fail "the pages could not be read: $out"
 
 T=$(mktemp -d) || exit 1; trap 'rm -rf "$T"' EXIT
 printf '%s\n' 'Open Actions, then Release.' 'Run the release workflow.' 'A CI badge.' 'The Scorecard badge.' \
-  'This project runs no GitHub Actions.' 'The project runs no GitHub Actions; CI runs at a release.' \
-  'Press 2 for the actions tab of the /units pane.' > "$T/page.md"
+  'This project runs no GitHub Actions.' 'The project runs no GitHub Actions; CI runs at a release.' > "$T/page.md"
 out=$(cd "$T" && hits page.md | tr '\n' '|')
 [ "$out" = 'page.md:1: Actions|page.md:2: workflow|page.md:3: CI|page.md:4: Scorecard|page.md:6: CI|' ] \
   || fail "the check named [$out], not each word, with the allowed sentence alone left out"

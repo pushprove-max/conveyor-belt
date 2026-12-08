@@ -75,7 +75,7 @@ function push() {
   for (const res of feeds) res.write(msg);
 }
 
-const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+export const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const until = async (t) => { while (now() < t) await sleep(40); };
 
 // A recording of the page: screenshots as fast as they come, each held for the wall time until the next, made into

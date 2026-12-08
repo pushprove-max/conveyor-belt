@@ -1581,7 +1581,7 @@ files that the test map gives and no link gives, so a file that it lists for the
 gives only the card's own files. A change with none runs at most 5 of the test files the test map and the links give its files, and its output says so. Either
 way, each test file that `.conveyor/test-links.json` links to a changed file also runs, whole, and the note says how
 many of them ran past the 5. A link to a test file that has a pass on record with the files it read is not used:
-that test file runs when its last pass read a file that the change touches. A link between two engine files is always
+that test file can run when its last pass read a file that the change touches, up to `test.cardFiles` such files. A link between two engine files is always
 used. A link from a test file to another test file, and a link to a test file whose last pass names more inputs than
 the test cache reads, are also always used. When the
 pack sets `test.changed`, the files that `test.command` lists for the change run first.

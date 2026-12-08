@@ -7,7 +7,7 @@
 # captures/foreman.mp4, cut together by the HyperFrames composition (index.html). The two clips are recorded by
 # record-cli.sh from a signed-in Claude Code session in a neutral container and committed; make.sh fails, naming each
 # one, when one is missing. docs/belt-3d.gif is made by belt3d-gif.sh from the Belt 3D clip capture-board.js records:
-# every frame played 25 a second, under 8 MB, looping, the clicked card's details read by OCR in its frames while
+# every second frame played 12.5 a second, under 8 MB, looping, the clicked card's details read by OCR in its frames while
 # open, and one frame a second through the privacy check below. Re-running make.sh is how the demo follows Board changes.
 # Before any file is written into docs/, every 10th frame of the GIF is read by tesseract OCR and the text checked
 # by the privacy check (conveyor/privacy/check.sh) with the terms list: --terms <file>, else the host file's terms
