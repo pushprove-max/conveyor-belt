@@ -137,7 +137,8 @@ cardlanding() {
     fi
     # Its tests passed, by its own run, the repair lane or redelse() (cardfailed()): this is the one way on to land, so
     # the hidden test files of its issue run here (hiddentest(), lib/hidden.sh), in a worktree of their own, unless no
-    # test ran (tskip). One that could not run blocks; a failed one is a failed run of the step (hiddenfailed()).
+    # test ran (tskip). One that could not run blocks; a failed one is a failed run of the step (hiddenfailed()). A split
+    # part runs them only when it was the last part as its step started (hiddenbegin(), in cardtest()).
     if [ -z "$tskip" ]; then
       hiddentest "$c" "$n" "$wt" "$issue"; rc=$?
       [ $rc != 2 ] || { block "$c" "$n" "$wt" "test: $HIDDENWHY; nothing landed."; return; }
@@ -221,6 +222,7 @@ cardtest() {
   # The changed tests, before the follow-ups are filed: a card that fails them twice files nothing. The order of the
   # cards that wait on its files is fixed now (orderfix(), lib/claim.sh): each lands after the card its claim names.
   began "$c" "$n" test
+  hiddenbegin "$c" "$n" "$issue" # whether a split part is the last part as its step starts (lib/hidden.sh)
   locked orderfix "$c" || echo "conveyor: card $c: the engine could not fix the order of the cards that wait on its files: they wait by the claim rules alone"
   # The project's checks first (donewhen.sh treecheck(): kept for the tree the last session's check ran on, so not run again
   # there). When they fail, the step ends before any test file runs, its line holding one failure that names

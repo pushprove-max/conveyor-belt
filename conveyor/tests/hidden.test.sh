@@ -367,3 +367,76 @@ t_hiddenlandsame() {
     || fail "c7 did not land on main's new commit: $l"
   jq -e 'has("landedDiffers") | not' <<<"$l" > /dev/null || fail "an unchanged rebase of c7's change has landedDiffers on its landed line: $l"
 }
+
+# Issue 7 split into two parts, cards c1 and c2 with no GitHub issue (the split line of card c0, and their entries in
+# the cards record, as splitcards() makes them, lib/slices.sh), with hiddenh's store, each part's issue in
+# $T/$CASE/part<i>.json. Part c1's change, p1.txt, is staged in a worktree of its own, $T/$CASE/wt1; part c2's is
+# hiddencard()'s s.txt, in the card's worktree.
+hiddenparts() {
+  local i tc=$ST/testactions/cards.json
+  hiddenh
+  for i in 1 2; do
+    jq -cn --argjson i "$i" '{number: 0, title: "part \($i) of 7", labels: [], milestone: null,
+      body: "Follow-up of #7: slice \($i) of 2. Conveyor card c0 split #7 under the rule Split large issues.\n\n## Done when\n- part \($i)"}' > "$T/$CASE/part$i.json" \
+      || fail "the issue of part $i could not be written"
+  done
+  mkdir -p "$ST/testactions" && jq -cn '{cards: [{card: "c1", parent: 7, label: "Split part of #7"}, {card: "c2", parent: 7, label: "Split part of #7"}]}' > "$tc" \
+    && jq -cn '{card: "c0", issue: 7, step: "split", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "", split: {filed: [], cards: ["c1", "c2"]}}' >> "$ST/cards.jsonl" \
+    && git -C "$R" worktree add -q --detach "$T/$CASE/wt1" && echo one > "$T/$CASE/wt1/p1.txt" && git -C "$T/$CASE/wt1" add p1.txt \
+    || fail "the split of issue 7 into two parts could not be made"
+}
+# Bugs it catches: the hidden files of a split issue run by no part, so the issue lands whole with none run; run by
+# the first part while the second is still open; run by the last part on its HEAD from before main got the first part
+# (main moved after its fit, before its Test step started), so on a commit without the part that landed first; a
+# hidden file that fails on the last part's commit and the part goes on to land.
+t_hiddensplit() {
+  local l cm
+  # Part c1's Test step, with c2 open. Then part c2's, whose change leaves the file failing: c1 lands on main after
+  # c2's fit and just before its Test step starts (its mergeparse() call), so c2 is the last part on a HEAD behind main
+  # and that pass runs no hidden file; the fit onto main (settle()) then starts c2's step again, and the hidden file
+  # runs and fails there.
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  hiddencard eight '' hiddenparts 'mergeparse() { [ "$c" = c2 ] && [ ! -e "$T/$CASE/landed1" ] || return 0; : > "$T/$CASE/landed1"
+      git -C "$T/$CASE/wt1" commit -qm "part 1" && git -C "$R" merge -q --ff-only "$(git -C "$T/$CASE/wt1" rev-parse HEAD)" \
+        && record c1 0 landed ok "{\"sha\": \"$(git -C "$R" rev-parse HEAD)\"}"; }
+    settle() { ! git -C "$R" cat-file -e HEAD:p1.txt 2>/dev/null || [ -e "$3/p1.txt" ] \
+      || { git -C "$3" reset -q "$(git -C "$R" rev-parse HEAD)" && git -C "$3" checkout -q HEAD -- p1.txt && git -C "$3" add -A; }; }
+    c=c1 n=0 wt=$T/$CASE/wt1 issue=$(cat "$T/$CASE/part1.json"); go=end; cardlanding; echo "go=$go tfix=$tfix"
+    c=c2 wt=$FXWT issue=$(cat "$T/$CASE/part2.json")'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'go=end tfix=\ngo=next tfix=1' ] \
+    || fail "the first part did not go on to land and the last part did not get a test-fix round for its failed hidden file: $(cat "$T/$CASE/run.out" "$T/$CASE/block" 2>&1)"
+  jq -e 'select(.card == "c1" and .step == "test") | .result == "pass" and has("hidden") == false' "$ST/cards.jsonl" > /dev/null && [ ! -e "$ST/hidden/7/runs/c1.log" ] \
+    || fail "the first part, with the second still open, ran the hidden files: $(grep '"step":"test"' "$ST/cards.jsonl"; ls "$ST/hidden/7/runs" 2>&1)"
+  l=$(jq -sc 'map(select(.card == "c2" and .step == "test"))' "$ST/cards.jsonl") cm=$(jq -r '.[1].hidden.commit // ""' <<<"$l" 2>/dev/null)
+  jq -e 'length == 2 and .[0].result == "pass" and (.[0] | has("hidden")) == false' <<<"$l" > /dev/null \
+    || fail "the last part ran the hidden files on its HEAD behind main, before its fit onto the first part: $l"
+  jq -e '.[1].result == "fail" and .[1].hidden.pass == false and .[1].hidden.files[0].rc != 0' <<<"$l" > /dev/null && [ -s "$ST/hidden/7/runs/c2.log" ] \
+    && [ "$(git -C "$R" rev-parse "$cm^" 2>&1)" = "$(jq -r 'select(.card == "c1" and .step == "landed") | .sha' "$ST/cards.jsonl")" ] \
+    && [ "$(git -C "$R" show "$cm:p1.txt" 2>&1)" = one ] && [ "$(git -C "$R" show "$cm:s.txt" 2>&1)" = eight ] \
+    || fail "the last part's Test step did not fail on the hidden file run on its own commit, fitted onto the first part's landed commit: $l"
+  [ "$(cat "$T/$CASE/delta")" = 'A hidden test failed. It checks: s.txt holds seven.' ] || fail "the last part's fixer was not told the says line: $(cat "$T/$CASE/delta" 2>&1)"
+}
+# Bug it catches: part c1 ends as already done on main (a closed line that is no shut) during part c2's own tests, so
+# main does not move: c2 read whether it was the last part after its tests, not as its Test step started, and ran the
+# hidden files in a step that started while c1 was open.
+t_hiddenstartopen() {
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  hiddencard eight '' hiddenparts 'testedhere() { [ -e "$T/$CASE/closed1" ] && return 0; : > "$T/$CASE/closed1"; record c1 0 closed ok "{\"reason\": \"its Done-when items are already done on main\"}"; }
+    c=c2 n=0 issue=$(cat "$T/$CASE/part2.json")'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'go=end tfix=' ] \
+    && jq -e 'select(.card == "c2" and .step == "test") | .result == "pass" and has("hidden") == false' "$ST/cards.jsonl" > /dev/null && [ ! -e "$ST/hidden/7/runs/c2.log" ] \
+    || fail "part c2, whose Test step started while c1 was open, ran the hidden files: $(cat "$T/$CASE/run.out" "$T/$CASE/block" 2>&1; ls "$ST/hidden/7/runs" 2>&1)"
+}
+# Bug it catches: issue 7 split into parts filed as issues #11 and #12, and #11 shut from the Board (its closed line,
+# reason SHUT): part #12 was read as not the last part, as a shut filed part was not counted as ended, so the hidden
+# files of #7 ran in no part.
+t_hiddenfiledshut() {
+  setup "[$(issue 7 2026-01-01)]"
+  jq -cn '{card: "c0", issue: 7, step: "split", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "", split: {filed: [11, 12], cards: []}}' >> "$ST/cards.jsonl" \
+    || fail "the split line of issue 7 could not be written"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in 'cd "$R"; record c11 11 closed ok "$(jq -cn --arg r "$SHUT" "{reason: \$r}")"
+    hiddenlast 7 c12 12; echo "last=$?"; hiddenlast 7 c11 11; echo "last=$?"'
+  [ "$(tail -n 2 "$T/$CASE/run.out")" = $'last=0\nlast=1' ] \
+    || fail "with #11 shut, hiddenlast 7 c12 12 did not read #12 as the last part (want last=0), or hiddenlast 7 c11 11 read #11 as the last part with #12 open (want last=1): $(cat "$T/$CASE/run.out")"
+}

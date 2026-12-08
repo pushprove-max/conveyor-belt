@@ -1371,7 +1371,14 @@ on the same `main`, the card stops at once, as it does for its own tests. A file
 here, and it gets the next fix round. The fix session gets only the line "A hidden
 test failed. It checks: " and the sentence stored with the file: no file name, no test name and no output. The step
 runs each file as it was when the step started, with its own sentence, even when a `put` replaces it during the run.
-A part of a split issue runs no hidden file, and an issue with no hidden file sees no change.
+An issue with no hidden file sees no change.
+
+When Conveyor splits an issue into parts, the hidden files of that issue run only in the Test step of the last part.
+That is the part whose Test step starts when each other part has landed, is already done on `main` or was shut. A
+part whose Test step starts while another part is still open runs no hidden file. The last part runs them on its own
+commit, which has the landed parts under it, and a failure there is a failure of that part's Test step. When a slice
+is cut from the last part after its hidden run, the slice runs the hidden files again. Each part keeps its own run in
+its test line and in `hidden/<issue>/runs/<card>.log`, under the number of the issue that was split.
 
 Hidden files are a pilot and not a security boundary. Conveyor does not stop the builder from reading the state
 folder, so a builder that looks for the files can find them. The pilot does not block that read: it only marks it.

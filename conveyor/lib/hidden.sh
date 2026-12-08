@@ -59,9 +59,32 @@ hiddenentries() { # <store folder>
   done < <(jq -r '.[].path' <<<"$j")
   printf '%s\n' "$j"
 }
+# Whether card <card> (of issue <part>, 0 for a card with no issue) is the last part of the split of #<parent>: it is a
+# part (slicepart(), lib/paths.sh), and each other part has landed on main, is done on main or was shut, by the one rule
+# that closes the parent (umbrellas(), lib/slices.sh), read with this card counted as landed. 0 when it is; 1 when it
+# is not (another part is open, or landed off main); 2 when the records or main cannot be read.
+hiddenlast() { # <parent> <card> <part>
+  local o
+  slicepart "$1" "$3" "$2" || return 1
+  o=$(umbrellas "[{\"number\": $1}]" "$(jq -cn --arg c "$2" --argjson n "$3" '{step: "landed", card: $c, issue: $n}')" 2>/dev/null) || return 2
+  grep -qxF $'split\t'"$1" <<<"$o"
+}
+# The start of the Test step (cardtest(), lib/cardland.sh, at its began line): whether a split part is the last part
+# then (hiddenlast()), kept in HIDDENAT for hiddentest(), so a part whose step started while another part was open runs
+# no hidden file, even when that part lands during its tests. HIDDENAT is hiddenlast()'s exit, or '' for a card that is
+# no part or whose parent has no hidden.json.
+hiddenbegin() { # <card> <issue number> <issue json>
+  local sp
+  HIDDENAT=''
+  sp=$(sliceparent "$3"); [ -n "$sp" ] && [ -e "$HIDDEN/$sp/hidden.json" ] || return 0
+  hiddenlast "$sp" "$1" "$2"; HIDDENAT=$?
+}
 # The Test step's run of the hidden test files of the card's issue (cardlanding(), lib/cardland.sh), once its own tests
-# passed, by any way (its own run, the repair lane, redelse()). Nothing, exit 0, for issue 0, an issue with no hidden.json or with no entry in it, and a split part
-# (sliceparent(), lib/paths.sh): no part runs them. Else it makes the card's commit (its staged change on its HEAD, as
+# passed, by any way (its own run, the repair lane, redelse()). A split part (sliceparent(), lib/paths.sh) runs the
+# files of its parent's store, and only as the last part when its step started (HIDDENAT, hiddenbegin()), on a commit
+# that has main under it; a slice cut from it later is a part too, so it runs them again, on its own card's record and
+# log. Nothing, exit 0, for issue 0 that is no part, an issue with no hidden.json or with no entry in it, a part that
+# was not the last when its step started, and a last part whose HEAD is behind main. Else it makes the card's commit (its staged change on its HEAD, as
 # checks() makes it, lib/donewhen.sh) and that change's `git patch-id --stable`, a worktree of that commit of its own
 # ($CARDS/hiddenrun/<card>.<random>, with deps(), removed at the end), puts each stored file at its path there, and
 # runs each through hiddenone() in a subshell, so the Test step's TEST_* values that the card's test line reads stay
@@ -73,10 +96,19 @@ hiddenentries() { # <store folder>
 # not be made, a path is through a link there, a run gave no result or its output could not be kept in the log:
 # HIDDENWHY says why, with no path and no output.
 hiddentest() { # <card> <issue number> <worktree> <issue json>
-  local d=$HIDDEN/$2 j o i p r s ps=() base head pid hwt snap log why='' rec='[]' fail='' sig='[]'
+  local d=$HIDDEN/$2 j o i p r s ps=() base head pid hwt snap log why='' rec='[]' fail='' sig='[]' sp
   HIDDENREC='' HIDDENFAIL='' HIDDENWHY='' HIDDENSIG=''
-  [[ $2 =~ ^[1-9][0-9]*$ ]] && [ -e "$d/hidden.json" ] || return 0
-  [ -z "$(sliceparent "$4")" ] || return 0
+  sp=$(sliceparent "$4")
+  if [ -n "$sp" ]; then
+    d=$HIDDEN/$sp; [ -e "$d/hidden.json" ] || return 0
+    case ${HIDDENAT:-1} in 0) ;; 1) return 0 ;; *) HIDDENWHY="the records could not be read, so whether each other part of #$sp has ended is not known"; return 2 ;; esac
+    # The last part runs them on a commit with main as it is now under it, so with each landed part. A HEAD behind main
+    # runs none here: the fit after this (cardlanding()) brings it onto main, and the step starts again there.
+    git -C "$3" merge-base --is-ancestor "refs/heads/$BRANCH" HEAD 2>/dev/null
+    case $? in 0) ;; 1) return 0 ;; *) HIDDENWHY="main ($BRANCH) or the card's commit could not be read, so the hidden test files of #$sp did not run"; return 2 ;; esac
+  else
+    [[ $2 =~ ^[1-9][0-9]*$ ]] && [ -e "$d/hidden.json" ] || return 0
+  fi
   hwt=$CARDS/hiddenrun/$1.$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n') log=$d/runs/$1.log
   # put may change the store while the files run: the run reads one copy of it (snap, which hiddenone()'s <worktree>.*
   # does not match), so each file it runs is the one whose sha256 it checked and whose says it gives the fixer. The
