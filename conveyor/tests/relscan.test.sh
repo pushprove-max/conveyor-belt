@@ -279,7 +279,8 @@ t_relscansametext() {
 # `/dev/fd/<n> -ef` test is false on macOS, so the case failed there with each writer right).
 # Self-heals entry hff2895105ab4. Bug it also catches: relrelost() (lib/machine.sh), which takes a failed release run's
 # restart mark off after a machine-restart, wrote the record under the release lock alone, so a dismiss between its
-# read and its rename was lost. The record carries that mark from the start; relrelost() runs as a fourth writer.
+# read and its rename was lost. The record carries that mark from the start; `machine-restart --now` (relrelost())
+# runs as a fourth writer.
 t_relscanlock() {
   local d=$T/$CASE/hold out jq fl fd x y z lk=$T/$CASE/cards/release/run.json.lock; rssetup
   loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
@@ -301,16 +302,22 @@ t_relscanlock() {
   (BASH_ENV='' PATH=$d/fbin:$PATH CARDS=$T/$CASE/cards bash -c '. "$1/lib/relrun.sh" && eval "$(grep -E "^(RELRUN=|relrec\(\))" "$1/commands/release-prep.sh")" \
     && declare -F relrec > /dev/null && relrec --arg m "relrec ran" ".main = \$m"' _ "$SRC" > "$d/out3" 2>&1; echo $? > "$d/rc3"; echo ended > "$d/second") &
   read -t 60 -r y <&"$fd" || y=none
-  # relrelost() of lib/machine.sh, with this project as the host's one record: machine-restart's call after a restart.
-  (BASH_ENV='' PATH=$d/fbin:$PATH RLMAIN=$R RLCARDS=$T/$CASE/cards bash -c '. "$1/lib/portable.sh" && . "$1/lib/machine.sh" \
-    && projects() { printf "r\t%s\t\n" "$RLMAIN"; } && reccards() { echo "$RLCARDS"; } && relrelost' _ "$SRC" > "$d/out4" 2>&1; echo $? > "$d/rc4"; echo ended > "$d/second") &
+  # The real `machine-restart --now`, which takes the mark off through restartgo()'s call of relrelost() (bug, review
+  # of hff2895105ab4's card: the case called relrelost() itself, so a restartgo() that no longer called it passed).
+  # The systemctl and launchctl stand-ins stand for the service's restart (machinekick()): no real service restarts.
+  printf '%s\n' '#!/usr/bin/env bash' "echo \"\${0##*/} \$*\" >> '$d/kicked'" > "$d/fbin/systemctl" && cp "$d/fbin/systemctl" "$d/fbin/launchctl" \
+    && chmod +x "$d/fbin/systemctl" "$d/fbin/launchctl" || fail "the service stand-ins could not be made"
+  # relrelost() finds the project's cards folder as reccards() does: by the name its state folder keeps, beside main.
+  ln -s cards "$T/$CASE/conveyor-cards" && printf 'conveyor-cards\n' > "$ST/cards-folder" || fail "the cards folder's name could not be kept"
+  (BASH_ENV='' PATH=$d/fbin:$PATH loop machine-restart --now > "$d/out4" 2>&1; echo $? > "$d/rc4"; echo ended > "$d/second") &
   read -t 60 -r z <&"$fd" || z=none
   echo go > "$d/go"; wait; exec {fd}>&-
   [ "$x" = lock ] || fail "file did not wait on the record's lock while dismiss held its write of the record ($x): $(cat "$d/out2")"
   [ "$y" = lock ] || fail "relrec() did not wait on the record's lock while dismiss held its write of the record ($y): $(cat "$d/out3")"
-  [ "$z" = lock ] || fail "relrelost() did not wait on the record's lock while dismiss held its write of the record ($z): $(cat "$d/out4")"
+  [ "$z" = lock ] || fail "machine-restart --now (relrelost()) did not wait on the record's lock while dismiss held its write of the record ($z): $(cat "$d/out4")"
   [ "$(cat "$d/rc")" = 0 ] && [ "$(cat "$d/rc2")" = 0 ] && [ "$(cat "$d/rc3")" = 0 ] && [ "$(cat "$d/rc4")" = 0 ] && [ ! -s "$d/out4" ] \
-    || fail "dismiss, file, relrec() or relrelost() failed: $(cat "$d/out" "$d/out2" "$d/out3" "$d/out4")"
+    || fail "dismiss, file, relrec() or machine-restart failed: $(cat "$d/out" "$d/out2" "$d/out3" "$d/out4")"
+  grep -q 'conveyor-machine' "$d/kicked" 2>/dev/null || fail "machine-restart --now did not restart the service: $(cat "$d/kicked" "$d/out4" 2>&1)"
   jq -e '.main == "relrec ran" and .restarted == null and (.patternWarnings | [.dismissedItems[].line] == [2] and ([.items[] | select(.line == 3) | .filed] | length == 1 and .[0] != null))' "$RUN" > /dev/null \
     || fail "the record lost dismiss's, file's, relrec()'s or relrelost()'s update, written at once: $(jq -c '{main, restarted, patternWarnings}' "$RUN")"
 }

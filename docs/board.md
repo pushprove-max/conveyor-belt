@@ -754,7 +754,8 @@ of **Start plan**. The **Judge** uses the Judge seat of **Start plan**, and you 
 is not one of the reviewers, and you can turn it off. The stage shows the estimate for the reviewers and the estimate
 for the Judge apart. Each seat costs about what a review seat on its CLI, model and effort cost on this host until
 now. A seat on a model that this host has not used for a review yet has no estimate. **Review plan** asks you to
-confirm in the bar, then runs `plan review` on these seats. The bar shows the number of the review round that
+confirm in the bar, then runs `plan review` on these seats. The reviewers on Claude, OpenCode and Antigravity run
+together. Then the reviewers on Codex run one at a time, so each Codex reviewer makes the review take longer. The bar shows the number of the review round that
 started. A change to the seats clears the confirmation, so press **Review plan** again.
 
 The stage then shows the last review of the plan. Each seat shows **completed**, **failed**, **rate-limited** (a

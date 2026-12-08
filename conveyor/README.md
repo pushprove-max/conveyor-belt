@@ -922,7 +922,6 @@ date.
 | `--enable hooks`, `--disable unified_exec_tty` | `lib/session.sh`: `builder()` | 0.171.0 | 2026-12-02 |
 | `--dangerously-bypass-hook-trust`, `-c hooks.PreToolUse=` | `lib/session.sh`: `builder()`; `cxready()` finds `--dangerously-bypass-hook-trust` in `codex exec --help` | 0.171.0 | 2026-12-02: the guard hook ran the `PreToolUse` hook of the settings file on the call's shell command |
 | `--skip-git-repo-check` | `startcheck()`, `routecall()`, `askmodel()` | 0.171.0 | 2026-12-02 |
-| `--ephemeral` | `lib/planrun.sh`: `planexec()`, for the seats of a plan review | none | not checked |
 | `-o <file>` (the last message) | `askmodel()`, `codexreview()`, `judgecall()` | 0.171.0 | 2026-12-02 |
 | `--output-schema <file>`, when `codexcaps()` finds it in `codex exec --help`: `schema/judge.schema.json` for a review's judge and its replay, the caller's schema for `askmodel()`, each with every property required (`CXSTRICT`); the last message is then that JSON | `judgecall()` (its answer read by `jq/judgelines.jq`), `askmodel()` | none | not seen: no run has shown a structured answer |
 | `codex exec --help`, `codex --version` | `lib/session.sh`: `cxready()`; `lib/control.sh`: `codexcaps()` reads `codex exec --help`; `lib/requires.sh`: `req_state()` reads `codex --version` | 0.171.0 | 2026-12-02 |

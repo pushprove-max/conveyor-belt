@@ -12,16 +12,22 @@
 # The setup of a review case: a main with docs/notes.txt, a plan PRID that has ended its first run (its record written here,
 # as no case needs a planning run), and one stand-in for the CLIs. Each run reads its prompt's "Lens: <lens>" line
 # (judge when there is none), keeps the prompt in $STUB/pr-prompt-<lens>, the seat outputs with some text it can find
-# in the review folders (its own has none yet) in $STUB/pr-seen-<lens>, and adds "<lens>" to $STUB/pr-log; with the
+# in the review folders (its own has none yet) in $STUB/pr-seen-<lens>, the lenses of the runs live as it starts in
+# $STUB/pr-with-<lens>, the Codex session files it can read as it starts (an earlier seat's) in $STUB/pr-sess-<lens>,
+# and adds "<lens>" to $STUB/pr-log; with the
 # FIFO $STUB/pr-go-<lens> it waits for a line on it first; with $STUB/pr-fail-<lens> it ends with exit 1 and an
-# error; else it answers the text of $STUB/pr-ans-<lens> ({"findings": []} when there is none) in its CLI's output
-# form. As the real CLIs do, Codex keeps the run in a session file under its home's sessions/ unless run with
-# --ephemeral, and Claude under its config folder's projects/ unless run with --no-session-persistence. The host file
+# error; with $STUB/pr-timeout-<lens> it ends with exit 124 before its turn ends, as a CLI that timeout ended does;
+# else it answers the text of $STUB/pr-ans-<lens> ({"findings": []} when there is none) in its CLI's output form. As
+# the real CLIs do, Codex prints its thread (th-<lens>) first and keeps the run, with its running total of 100 input
+# and 10 output tokens, in the thread's session file under its home's sessions/ unless run with --ephemeral, and Claude under its config folder's
+# projects/ unless run with --no-session-persistence. The host file
 # has a Claude account no card uses, as a Claude seat runs on no account that holds back the cards.
 pr_setup() {
   mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -cn --arg a "$T/$CASE/plan-acct" '{accounts: [{name: "plan-acct", configDir: $a}]}' \
     > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file could not be written"
   setup '[]'
+  # The case's own Codex home, where a Codex seat keeps its session file: the shared one is read-only (lib.sh).
+  export CODEX_HOME=$T/$CASE/codex-home; mkdir -p "$CODEX_HOME" || fail "the case's Codex home could not be made"
   mkdir -p "$R/docs" && printf 'alpha\n  the gate reads the key  \n' > "$R/docs/notes.txt" && git -C "$R" add docs && git -C "$R" commit -qm notes || fail "main's notes.txt"
   PRID=0123456789ab
   mkdir -p "$ST/plans/$PRID" && jq -cn --arg id "$PRID" '{id: $id, planRev: 2, cli: "codex", model: "gpt-6.1-sol", effort: "low", planusd: 5,
@@ -41,14 +47,22 @@ case "$c:$*" in
 esac
 p=$(cat); l=$(sed -n 's/^Lens: //p' <<<"$p"); l=${l:-judge}
 printf '%s\n' "$p" > "$STUB/pr-prompt-$l"; echo "$l" >> "$STUB/pr-log"
+: > "$STUB/pr-run-$l"; trap 'rm -f "$STUB/pr-run-$l"' EXIT
+for f in "$STUB"/pr-run-*; do [ "$f" = "$STUB/pr-run-$l" ] || echo "${f##*/pr-run-}"; done > "$STUB/pr-with-$l"
+find "$CODEX_HOME/sessions" -type f > "$STUB/pr-sess-$l" 2>/dev/null
 case "$c: $* " in
-  'codex:'*' --ephemeral '* | 'claude:'*' --no-session-persistence '*) ;;
-  codex:*) mkdir -p "$CODEX_HOME/sessions" 2>/dev/null && printf '%s\n' "$p" > "$CODEX_HOME/sessions/rollout-$l.jsonl" ;;
+  'claude:'*' --no-session-persistence '*) ;;
+  'codex:'*' --ephemeral '*) jq -cn --arg t "th-$l" '{type: "thread.started", thread_id: $t}' ;;
+  codex:*) jq -cn --arg t "th-$l" '{type: "thread.started", thread_id: $t}'
+    mkdir -p "$CODEX_HOME/sessions" 2>/dev/null && { printf '%s\n' "$p"
+      jq -cn '{type: "event_msg", payload: {type: "token_count", info: {total_token_usage: {input_tokens: 100, cached_input_tokens: 0, output_tokens: 10}}}}'
+    } > "$CODEX_HOME/sessions/rollout-2026-12-01T00-00-00-th-$l.jsonl" ;;
   claude:*) mkdir -p "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" 2>/dev/null && printf '%s\n' "$p" > "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$l.jsonl" ;;
 esac
 for f in "$ST"/plans/*/reviews/*/seats/*.out; do [ ! -s "$f" ] || echo "$f"; done > "$STUB/pr-seen-$l"
 [ ! -p "$STUB/pr-go-$l" ] || read -r _ < "$STUB/pr-go-$l"
 [ ! -f "$STUB/pr-fail-$l" ] || { echo "the $l seat is down" >&2; exit 1; }
+[ ! -f "$STUB/pr-timeout-$l" ] || { jq -cn '{type: "item.completed", item: {type: "reasoning", text: "reading"}}'; exit 124; }
 t=$(cat "$STUB/pr-ans-$l" 2>/dev/null || echo '{"findings": []}')
 case $c in
   claude) jq -cn --arg t "$t" '{type: "assistant", message: {content: [{type: "text", text: $t}]}}'
@@ -67,7 +81,8 @@ pr_review() {
 }
 pr_gate() { loop plan gate "$PRID" > "$T/$CASE/gate" 2>&1; } # the gate's exit; its output in $T/$CASE/gate
 
-# Bug it catches: the reviewers ran one after another; the Judge ran with them, or was told which seat or model gave
+# Bug it catches: the reviewers on other CLIs than Codex ran one after another, or a Codex reviewer ran while another
+# seat ran, which could read its session file; the Judge ran with them, or was told which seat or model gave
 # a finding; a failed seat was left out of the consensus count; or the quote check, the Judge's verdict and the
 # owner's disposition were kept in one field, so a verdict could pass for a verified quote; the reviewers' outputs were
 # in the review folder while the Judge ran, so it could read which seat gave each finding; or a quote of a folder's
@@ -77,7 +92,9 @@ t_planreviewseats() {
   pr_setup
   echo 'the policy keeps script-src none' > "$T/$CASE/csp"
   loop plan artifact "$PRID" decision csp "$T/$CASE/csp" > /dev/null || fail "the decision could not be stored"
-  for l in arch csp scope data tests ops more; do a+=(--seat "codex,gpt-6.1-sol,low,$l"); done
+  for l in codex:arch claude:csp codex:scope claude:data claude:tests codex:ops codex:more; do
+    if [ "${l%%:*}" = codex ]; then a+=(--seat "codex,gpt-6.1-sol,low,${l#*:}"); else a+=(--seat "claude,claude-sonnet-5-5,high,${l#*:}"); fi
+  done
   ! loop plan review "$PRID" "${a[@]}" 2> "$T/$CASE/err" && grep -q 'takes 1 to 6 --seat, not 7' "$T/$CASE/err" || fail "a seventh reviewer seat was not refused: $(cat "$T/$CASE/err")"
   [ ! -e "$ST/plans/$PRID/reviews" ] || fail "a refused review made a round"
   # F1: a P0 whose three quotes match, the third by the path ./docs/notes.txt, which git prints as docs/notes.txt (bug:
@@ -88,11 +105,12 @@ t_planreviewseats() {
   echo '{"findings": [{"severity": "P0", "title": "the key again"}]}' > "$STUB/pr-ans-scope"
   echo '{"verdicts": [{"finding": "F1", "verdict": "invalid", "same": ["F3"], "why": "not a flaw"}, {"finding": "F2", "verdict": "valid"}, {"finding": "F3", "verdict": "valid"}]}' > "$STUB/pr-ans-judge"
   touch "$STUB/pr-fail-ops"
-  for l in arch csp scope data tests ops; do mkfifo "$STUB/pr-go-$l" || fail "mkfifo"; done
-  # A real review in the background: each seat waits on its FIFO, released last seat first, which only seats that
-  # run at once can pass: one after another, the first seat would hold the rest and the write to ops would time out.
+  for l in csp data tests; do mkfifo "$STUB/pr-go-$l" || fail "mkfifo"; done
+  # A real review in the background: each Claude seat waits on its FIFO, released last seat first, which only seats
+  # that run at once can pass: one after another, the first seat would hold the rest and the write to tests would time
+  # out. The Codex seats wait on none: they run after the Claude ones, one at a time.
   loop plan review "$PRID" "${a[@]:0:12}" --judge claude,claude-sonnet-5-5,high > "$T/$CASE/out" 2>&1 & rp=$!
-  for l in ops tests data scope csp arch; do
+  for l in tests data csp; do
     # On a failure each FIFO is held open with a line in it (a read-write open does not wait), so each seat, now or
     # later, reads its line and the review ends: no process is left.
     timeout "$(loadlimit 30)" bash -c 'echo go > "$1"' _ "$STUB/pr-go-$l" || {
@@ -102,6 +120,10 @@ t_planreviewseats() {
   done
   wait "$rp" || fail "the review failed: $(cat "$T/$CASE/out")"
   [ "$(tail -n 1 "$STUB/pr-log")" = judge ] && [ "$(grep -c . "$STUB/pr-log")" = 7 ] || fail "the Judge did not run once, after the six reviewers: $(cat "$STUB/pr-log")"
+  for l in arch scope ops judge; do
+    [ ! -s "$STUB/pr-with-$l" ] || fail "the $l seat ran while other seats ran, which could read its session file: $(cat "$STUB/pr-with-$l")"
+    [ ! -s "$STUB/pr-sess-$l" ] || fail "the $l seat could read an earlier Codex seat's session file: $(cat "$STUB/pr-sess-$l")"
+  done
   [ "$(pr_round 1 .consensus)" = '{"of":6,"ok":5,"failed":1}' ] || fail "the failed seat is not in the consensus count: $(pr_round 1 .consensus)"
   [ "$(pr_round 1 '[.seats[] | select(.seat == 6 or .seat == 7) | [.role, .lens, .cli, .status]]')" = '[["reviewer","ops","codex","failed"],["judge",null,"claude","ok"]]' ] \
     && [[ $(pr_round 1 '.seats[5].reason') == *'the ops seat is down'* ]] || fail "the seats' records are wrong: $(pr_round 1 .seats)"
@@ -134,18 +156,41 @@ t_planreviewstop() {
   [ "$(jq -sc 'map(select(.review == 1) | [.seat, .cli, .step.usage.input, .step.usage.output, .usd > 0])' "$ST/plans/spend.jsonl" 2>/dev/null)" = '[[1,"codex",100,10,true]]' ] \
     || fail "the reviewer's spend is not in the ledger after the stop: $(cat "$ST/plans/spend.jsonl" 2>/dev/null)"
 }
-# Self-heals entry h0a6824439a44. Bug it catches: a Codex seat kept its session file under its home's sessions/, and a
-# Claude seat its transcript under its config folder, where a seat that ended later, or the Judge, could read which
-# seat gave each finding; the hidden outputs alone did not keep the seats blind.
+# Self-heals entry h0a6824439a44. Bug it catches: a Codex seat kept its session file under its home's sessions/ after
+# it was priced, and a Claude seat its transcript under its config folder, where a seat that ended later, or the
+# Judge, could read which seat gave each finding; the hidden outputs alone did not keep the seats blind. Bug it also
+# catches: the reviewer's session file was removed only after the Judge ended, so the Judge could read it as it ran
+# (pr-sess-judge, the files the Judge saw as it started).
 t_planreviewnosession() {
   pr_setup
-  export CODEX_HOME=$T/$CASE/codex-home; mkdir -p "$CODEX_HOME" || fail "the case's Codex home could not be made" # the shared one is read-only (lib.sh)
   echo '{"findings": [{"severity": "P2", "title": "a name"}]}' > "$STUB/pr-ans-arch"
   echo '{"verdicts": [{"finding": "F1", "verdict": "valid"}]}' > "$STUB/pr-ans-judge"
   loop plan review "$PRID" --seat codex,gpt-6.1-sol,low,arch --judge claude,claude-sonnet-5-5,high > "$T/$CASE/out" 2>&1 || fail "the review failed: $(cat "$T/$CASE/out")"
   [ "$(cat "$STUB/pr-log")" = $'arch\njudge' ] || fail "the reviewer and the Judge did not both run: $(cat "$STUB/pr-log")"
+  [ -f "$STUB/pr-sess-judge" ] && [ ! -s "$STUB/pr-sess-judge" ] || fail "the Judge could read the reviewer's session file as it ran: $(cat "$STUB/pr-sess-judge" 2>&1)"
   [ -z "$(find "$CODEX_HOME" "$T/$CASE/plan-acct" -type f -path '*/sessions/*' -o -type f -path '*/projects/*' 2>/dev/null)" ] \
     || fail "a seat left its session where another seat can read it: $(find "$CODEX_HOME" "$T/$CASE/plan-acct" -type f 2>&1)"
+}
+# Bug it catches: a Codex reviewer or Judge ran with --ephemeral, so one that timed out before its turn ended left no
+# usage: its spend was recorded with no price, and the plan refused each review and turn after it. Here the reviewer
+# arch and the Codex Judge both time out; each is priced from its session file's running total, arch's file is gone
+# before the next seat (scope) and the Judge start, no file is left, and the next round runs.
+t_planreviewtimeout() {
+  pr_setup
+  touch "$STUB/pr-timeout-arch" "$STUB/pr-timeout-judge"
+  echo '{"findings": [{"severity": "P2", "title": "a name"}]}' > "$STUB/pr-ans-scope"
+  loop plan review "$PRID" --seat codex,gpt-6.1-sol,low,arch --seat codex,gpt-6.1-sol,low,scope --judge codex,gpt-6.1-sol,low > "$T/$CASE/out" 2>&1 \
+    || fail "the review failed: $(cat "$T/$CASE/out")"
+  [ "$(pr_round 1 '[.seats[] | [.role, .status, (.reason // "" | startswith("the seat took more than"))]]')" \
+    = '[["reviewer","failed",true],["reviewer","ok",false],["judge","failed",true]]' ] || fail "the reviewer arch and the Judge did not end as seats that timed out: $(pr_round 1 .seats)"
+  [ "$(jq -sc 'map(select(.review == 1) | [.seat, .step.usage.input, .step.usage.output, .usd > 0]) | sort' "$ST/plans/spend.jsonl")" = '[[1,100,10,true],[2,100,10,true],[3,100,10,true]]' ] \
+    || fail "the reviewer or the Judge that timed out was not priced from its session file: $(cat "$ST/plans/spend.jsonl")"
+  [ ! -s "$STUB/pr-sess-scope" ] && [ ! -s "$STUB/pr-sess-judge" ] \
+    || fail "a seat could read the session file of the seat before it as it ran: $(cat "$STUB/pr-sess-scope" "$STUB/pr-sess-judge")"
+  rm -f "$STUB/pr-timeout-arch" "$STUB/pr-timeout-judge"
+  loop plan review "$PRID" --seat codex,gpt-6.1-sol,low,arch > "$T/$CASE/out" 2>&1 || fail "the round after the timeouts was refused: $(cat "$T/$CASE/out")"
+  [ "$(pr_round 2 '[.seats[] | .status]')" = '["ok"]' ] || fail "the second round's seat did not answer: $(pr_round 2 .seats)"
+  [ -z "$(find "$CODEX_HOME" -type f 2>/dev/null)" ] || fail "a Codex seat left its session file: $(find "$CODEX_HOME" -type f)"
 }
 # Bug it catches: a P0 that was deferred or accepted with no new review let the plan be filed; a decline with a blank
 # reason was taken; or a decline with a reason was not recorded as an exception.

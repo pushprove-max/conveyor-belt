@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The review of a plan: `conveyor.sh plan artifact | review | decide | gate` (commands/plan.sh, plancmd() in
 # lib/planrun.sh). A plan's decisions and mockups are its artifacts. A review round freezes them, with the talk, in a
-# packet no one may write; 1 to PRVSEATS reviewers read it at once, each with a lens of its own and blind to the
-# others; then an optional Judge, who is not one of the reviewers, reads their findings with no seat named. Kept with
+# packet no one may write; 1 to PRVSEATS reviewers read it, each with a lens of its own and blind to the others (the
+# ones on Codex one at a time, after the others, which run at once); then an optional Judge, who is not one of the reviewers, reads their findings with no seat named. Kept with
 # the plan, in PLANS/<id>:
 #   artifacts/<decision|mockup>/<name>  the artifact's text. Each change is one more planRev (plansave()) and makes
 #                       the latest round stale (prvput()).
@@ -181,9 +181,9 @@ prvanswer() {
   jq -Rrj "$TATEXT" "$1" 2> /dev/null | jq -Rsc --arg k "$2" '. as $t | [match("\\{\\s*\"" + $k + "\"\\s*:"; "g")] | last | select(. != null)
     | $t[.offset:] | sub("\\s*(```)?\\s*$"; "") | fromjson? // empty'
 }
-# <seats folder> <seat> <cli> <model> <effort> <worktree>: the seat's CLI run on its prompt (planexec(), as a seat: it
-# keeps no session file another seat could read), its output and errors where the caller sends them; the CLI's exit.
-prvexec() { ( planexec "$3" "$4" "$5" "$6" seat ) < "$1/$2.prompt"; }
+# <seats folder> <seat> <cli> <model> <effort> <worktree>: the seat's CLI run on its prompt (planexec(); a Codex seat
+# keeps a session file until prvspend() prices it), its output and errors where the caller sends them; the CLI's exit.
+prvexec() { ( planexec "$3" "$4" "$5" "$6" ) < "$1/$2.prompt"; }
 # <seats folder> <worktree> <reviewer seat json>...: the reviewers run at once (prvexec()), blind to each other: the
 # output and errors of each go to a temporary file deleted before any seat starts, and each seat holds no descriptor
 # but its own two, so no seat can open the work of another by a path, and the Judge after them neither. When each has
@@ -215,12 +215,28 @@ prvwhy() {
   elif [ "$1" != 0 ]; then echo "exit $1: $(tail -n 5 <<<"$2" | cut -c1-300)"; fi
 }
 # <id> <round> <seat json> [<output file>]: the seat's spend, from its output (seats/<seat>.out when no file is
-# given), added to the ledger.
+# given), added to the ledger; then a Codex seat's session file (rollout()) removed, so no seat after it can read it.
 prvspend() {
-  local k c m e
+  local k c m e o
   jqget "$3" seat k cli c model m effort e || return 1
+  o=${4:-$PLANS/$1/reviews/$2/seats/$k.out}
   planspend "$(jq -cn --arg p "$1" --argjson n "$2" --argjson k "$k" --arg now "$(clock)" --arg c "$c" --arg m "$m" --arg e "$e" \
-    '{plan: $p, review: $n, seat: $k, time: $now, cli: $c, model: $m, effort: $e}')" "$c" "$m" "$e" "${4:-$PLANS/$1/reviews/$2/seats/$k.out}"
+    '{plan: $p, review: $n, seat: $k, time: $now, cli: $c, model: $m, effort: $e}')" "$c" "$m" "$e" "$o" || return 1
+  [ "$c" != codex ] || rm -f "$(rollout "$o")"
+}
+# <id> <round> <worktree> <reviewer seat json>...: those reviewers run at once (prvblind()), then each one's spend
+# added to the ledger (prvspend()), from a temporary file of its output deleted at once, as the seats folder gets the
+# outputs only after the Judge. So each spend is kept by a stop while the Judge runs, and the session file of a Codex
+# seat is gone before the next group starts. Sets the caller's prvo, prve and prvrc as prvblind() does.
+prvgroup() {
+  local id=$1 n=$2 wt=$3 x k y
+  shift 3
+  prvblind "$PLANS/$id/reviews/$n/seats" "$wt" "$@" || return 1
+  for x in "$@"; do
+    k=$(jq .seat <<<"$x") && y=$(mktemp "${TMPDIR:-/tmp}/conveyor-seat.XXXXXX") || return 1
+    printf '%s' "${prvo[k]}${prvo[k]:+$'\n'}" > "$y" && prvspend "$id" "$n" "$x" "$y" || { rm -f "$y"; return 1; }
+    rm -f "$y"
+  done
 }
 # <seats> <seat> <why, or "" when ok>: the seats with that one's status set.
 prvstatus() {
@@ -292,10 +308,11 @@ PRVEND='($j.seats | map(select(.role == "reviewer"))) as $r | ($r | length) as $
     findings: ($f | map(.id as $i | ($v[$i] // {}) as $x | ([$i] + ($x.same // []) + [$j.verdicts[] | select((.same // []) | index($i)) | .finding]) as $g
       | . + {verdict: ($x.verdict // null), judgeWhy: ($x.why // null), consensus: {raised: ([$g[] | $by[.]] | unique | length), of: $of}, disposition: null, decided: 0}))}'
 # <id> <seat option...>: one review round, run to its end by this command: its packet frozen (prvfreeze()), its
-# reviewers run at once in one read-only worktree of the packet's commit, each blind to the others, then the Judge
+# reviewers run in one read-only worktree of the packet's commit, each blind to the others (those on other CLIs at
+# once, then each Codex one alone), then the Judge
 # (prvjudge()); a seat whose CLI fails or whose answer is not of the form asked is failed. Prints the round's sum.
 prvreview() {
-  local id=$1 seats n d s wt sha x y k l why ss=() prvo=() prve=() prvrc=() fs='[]'
+  local id=$1 seats n d s wt sha x y k l why ss=() cx=() prvo=() prve=() prvrc=() fs='[]'
   shift
   seats=$(prvseats "$@") || return
   n=$(planlocked "$id" prvfreeze "$id" "$seats") || return
@@ -313,14 +330,11 @@ prvreview() {
     jqget "$x" seat k lens l || return 1
     prvask "$d/packet" "$k" "$l" "$sha" > "$s/$k.prompt" || return 1
   done
-  prvblind "$s" "$wt" "${ss[@]}" || return 1
-  # Each reviewer's spend goes to the ledger now, before the Judge, so a stop while the Judge runs keeps it: from a
-  # temporary file of its output, deleted at once, as the seats folder gets the outputs only after the Judge.
-  for x in "${ss[@]}"; do
-    k=$(jq .seat <<<"$x") && y=$(mktemp "${TMPDIR:-/tmp}/conveyor-seat.XXXXXX") || return 1
-    printf '%s' "${prvo[k]}${prvo[k]:+$'\n'}" > "$y" && prvspend "$id" "$n" "$x" "$y" || { rm -f "$y"; return 1; }
-    rm -f "$y"
-  done
+  # The reviewers on other CLIs at once, then each Codex reviewer alone: a Codex seat's session file, which another
+  # seat running then could read, is priced and removed before the next seat starts (prvgroup()).
+  mapfile -t cx < <(printf '%s\n' "${ss[@]}" | jq -c 'select(.cli != "codex")')
+  [ "${#cx[@]}" = 0 ] || prvgroup "$id" "$n" "$wt" "${cx[@]}" || return 1
+  for x in "${ss[@]}"; do [ "$(jq -r .cli <<<"$x")" != codex ] || prvgroup "$id" "$n" "$wt" "$x" || return 1; done
   for x in "${ss[@]}"; do
     k=$(jq .seat <<<"$x") || return 1
     why=$(prvwhy "${prvrc[k]}" "${prve[k]}")
