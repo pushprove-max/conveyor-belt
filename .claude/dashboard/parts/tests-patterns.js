@@ -18,7 +18,8 @@
 // The newest scan that ended done (latest) opens in a drawer: its patterns by tier, each with its severity, how often
 // it recurs a week, its status in the store, Matches <n> of <m> proof commits when its MATCH line was matched
 // (matchText()) and Dismiss (pattern-scan-dismiss [<id>, <pattern>, --why, <reason>]); under
-// each pattern its cards, each with a checkbox, the commits that prove it (linked in the project's repoUrl), its text and
+// each pattern its cards, each with a checkbox, the commits that prove it (linked in the project's repoUrl), its note
+// (Similar to a rule you have, when its RULE is like one), its text and
 // a fold to edit its title and text (none for a card filed: the scan's filed), then the recent commits its detector
 // also fits (alsoFits(): an Also fits line and up to 3 linked commits with their file and line), and File N selected cards
 // (pattern-scan-file [<id>, --cards <n>,..., --edit <n> <title> <text>...], as the Suite speed box files: fileCards(),
@@ -213,7 +214,8 @@
     c.title = sha;
     return repo ? S.ctx.text.linkTo(c, `${repo}/commit/${sha}`, 'tests-patterns-proof') : c;
   }
-  // A card: its checkbox, title, proof and text (as fill draws it), and its editor; a card filed (filedOf()) or of a
+  // A card: its checkbox, title, proof, its note under them (a RULE like a rule the project has: psnotes(),
+  // lib/patternscan.sh; drawn as Run scan's refusal line is), text (as fill draws it), and its editor; a card filed (filedOf()) or of a
   // dismissed pattern can be neither chosen nor edited, as the build machine refuses to file it again.
   function cardRow(l, c, pk, repo) {
     const h = S.ctx.h, li = h('li', 'tests-patterns-card'), box = h('input'), filed = filedOf(l, c.n), no = gone(c.pattern) || !!filed;
@@ -228,6 +230,7 @@
     if (filed) li.append(' ', S.ctx.chip(`Filed as ${filed}`, 'ok'));
     const shas = list(c.proof).filter((x) => typeof x === 'string' && SHA.test(x));
     if (shas.length) li.append(' ', h('span', 'board-from', 'Proof:'), ...shas.flatMap((x) => [' ', proofEl(x, repo)]));
+    if (typeof c.note === 'string' && c.note.trim()) li.append(filled('p', 'tests-fact tests-patterns-note', c.note, repo));
     li.append(S.ctx.textRows(cur.body, 'why-block tests-patterns-body', `Copy the text of card ${c.n}`));
     if (!no) li.append(editor(c, pk, { cls: 'tests-patterns', act: 'pattern-card', max: BODY_MAX }));
     return li;

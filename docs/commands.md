@@ -561,7 +561,15 @@ Tests:
   `testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>]
   [--source <commits|selfheals|both>] [--model <cli>:<model>:<effort>]` asks the Tests seat, or the model of
   `--model`, in a read-only session, for the bug classes that come back in the git history and for cards that stop
-  them. For a `LINT` pattern with no signature, the model can give a `MATCH: <glob> | <regular expression>` line.
+  them. Each card can have a `RULE: <one sentence>` line: what the card makes sessions do or not do. The scan
+  compares it with each paragraph and list item of the core card rules, the project's card rules, and an area rule
+  file when the card's target is that file or a proof commit changed a file of that area. It counts content words:
+  each different word once, with common words such as "the" and "a" left out, and "not", "never" and "without" kept.
+  A card whose sentence has 60% or more of its content words in one rule gets a note:
+  `Similar to a rule you have, in <file>: <the first 100 characters of that rule>`. For a `LINT`, `TEST-INVARIANT` or
+  `REFACTOR` card, the note asks you to say in the card's text if the check replaces that rule. The note changes no
+  card. A card with no `RULE` line, a `RULE` of fewer than 5 content words and a `RULE-AUDIT` card get no note. A rule file that a link puts outside the repository is not read.
+  For a `LINT` pattern with no signature, the model can give a `MATCH: <glob> | <regular expression>` line.
   The scan tests the match on the commits that the pattern's cards cite. A fix shows the pattern when the match finds
   a line that the fix removed and no line that it added. Another commit shows it when the match finds a line that the
   commit added and no line that it removed. The match must show in 2 or more of these commits, and find 5% or less of

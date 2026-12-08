@@ -2471,7 +2471,16 @@ folder, lines of a moved file, and test files (unless the glob fits only test fi
 match passes shows "Matches <n> of <m> proof commits". A match that does not pass is in the scan's skipped lines, with
 the reason, and its pattern stays. Under each pattern are its
 cards. Each card has a checkbox, the commits that prove it (each a link to the commit on GitHub, when the project's
-origin is on GitHub), its text, and a fold where you can edit its title and text. **File N selected cards** files the
+origin is on GitHub), its text, and a fold where you can edit its title and text. Each card can have a line
+`RULE: <one sentence>`: what the card makes sessions do or not do. The scan compares that sentence with each paragraph
+and list item of your rule files: the core card rules, your project's card rules, and an area rule file when the
+card's target is that file or a proof commit changed a file of that area. The scan counts content words: each
+different word once, with common words such as "the" and "a" left out, and "not", "never" and "without" kept. When 60%
+or more of the sentence's content words are in one rule, the card shows a note under its title:
+`Similar to a rule you have, in <file>: <the first 100 characters of that rule>`. For a `LINT`, `TEST-INVARIANT` or
+`REFACTOR` card, the note also says "If this check replaces that rule, say so in the card's text before you file it."
+The note changes nothing: you decide. A card with no `RULE` line, a `RULE` of fewer than 5 content words and a
+`RULE-AUDIT` card get no note. **File N selected cards** files the
 cards that you checked, with your edits (`conveyor.sh pattern-scan file`). The build machine checks all the cards
 before it files one: if it refuses one card, it files none. A card that is filed shows "Filed as" and
 its issue or card. You cannot check it or edit it again. To dismiss a pattern, type a reason of one line, then click **Dismiss**

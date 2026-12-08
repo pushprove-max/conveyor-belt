@@ -2,19 +2,19 @@
 // The Commit patterns box's rules that use no page (parts/tests-patterns.js landedRow(), effLine() and patternRow()):
 // the Recurrence text and the Outcome chip of a landed pattern from its tracked entry (pssnap(), lib/patternscan.sh),
 // the box's line of how many counted landed patterns are Lower after, the drawer's Matches chip of a matched
-// pattern, and its Also fits line with the sample commits. The part is run in a bare context that gives it only DASH_APP.part, so no page is built.
+// pattern, a card's similar-rule note under its title, and the pattern's Also fits line with the sample commits. The part is run in a bare context that gives it only DASH_APP.part, so no page is built.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 let api = null;
-// num, obj, list and plural as panels/tests.js gives them to the part; tests(), field() and button() as stubs, with
-// no pattern in the store, for patternRow().
+// num, obj, list and plural as panels/tests.js gives them to the part; tests(), field(), button(), filedOf() (no card
+// filed) and editor() as stubs, with no pattern in the store, for patternRow().
 const shared = {
   S: {}, ACTS: {},
   tests: () => ({ patternScan: { patterns: [] } }),
-  field: () => ({}), button: () => ({}),
+  field: () => ({}), button: () => ({}), filedOf: () => null, editor: () => ({ cls: 'editor' }),
   plural: (k, one, many) => `${k} ${k === 1 ? one : many}`,
   num: (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null),
   obj: (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null),
@@ -94,4 +94,30 @@ test('patternRow: the Also fits line and its linked sample commits, the 0-hit li
   assert.equal(also({ hits: 1, commits: 40, days: 0.5, partial: true, head, sample: sample.slice(0, 1) }).kids[0].said,
     'Also fits 1 of the 40 commits through abcdef0 (0.5 days), stopped at the time limit');
   assert.equal(also(null), undefined);
+});
+
+// Bug it catches (issue 3092): a card whose RULE is like a rule the project has (its note, psnotes(),
+// lib/patternscan.sh) shows no note in the drawer, or shows it somewhere other than under its title (after the body,
+// or on another card, or not at all on a card that has proof commits, as each scanned card has), or a card with no
+// note gets an empty line. The card's row is drawn by patternRow() with a ctx of plain nodes; fill() keeps its text,
+// so the row's parts are read in order with no page.
+test('patternRow: a card\'s similar-rule note shows under its title, a card with no note has none', () => {
+  const node = (tag, cls, text) => ({ tag, cls, text, dataset: {}, kids: [], setAttribute() {}, addEventListener() {},
+    append(...k) { this.kids.push(...k); } });
+  shared.S.ctx = { h: node, chip: (chip, tone) => ({ chip, tone }), textRows: (s, cls) => node('div', cls, s),
+    text: { fill: (el, s) => { el.text = s; return el; } } };
+  const NOTE = 'Similar to a rule you have, in `.conveyor/rules/a.md`: Never call sed -i.';
+  const SHA = 'abc1234def5678abc1234def5678abc1234def56';
+  const cards = [{ n: 1, title: 'Lint sed', pattern: 'p', proof: [SHA], body: 'B1', note: NOTE },
+    { n: 2, title: 'Other', pattern: 'p', proof: [], body: 'B2', note: null }];
+  const ul = api.patternRow({ id: 's' }, { id: 'p', severity: 'P2', target: 'a.sh', summary: 's' }, cards,
+    { why: new Map(), edits: new Map(), cards: new Set() }, '').kids.find((k) => k && k.cls === 'tests-list tests-patterns-cards');
+  const parts = (li) => li.kids.filter((k) => k && typeof k === 'object').map((k) => [k.cls, k.text]);
+  const [one, two] = ul.kids.map(parts);
+  const at = (xs, cls) => xs.findIndex(([c]) => c === cls);
+  // From the title to the body: the title, the proof line and then the note, nothing else between.
+  assert.deepEqual(one.slice(at(one, 'tests-patterns-title'), at(one, 'why-block tests-patterns-body')), [
+    ['tests-patterns-title', '1. Lint sed'], ['board-from', 'Proof:'], ['why-code', SHA.slice(0, 7)],
+    ['tests-fact tests-patterns-note', NOTE]]);
+  assert.equal(at(two, 'tests-fact tests-patterns-note'), -1);
 });
