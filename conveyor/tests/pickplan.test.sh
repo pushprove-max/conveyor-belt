@@ -6,8 +6,8 @@
 # Each case runs the loop's pick turn (turnpick, lib/run.sh), the real caller, but t_pickplanpause, which calls pick()
 # as a paused loop's turn does: turnpick() needs the turn's lanes and cap, which a pause does not read; and
 # t_pickplanpausefix and t_pickplanpauseheld, which call the turn's ask (turnask()) and then pick() (with the lanes it
-# holds given, LANESHELD, in the first), as the pause's gate is under test, not the cap or the same-file check that
-# turnpick() adds; and
+# holds given, LANESHELD, in the first, after one turnpick() that runs its same-file check), as the pause's gate is
+# under test, not the cap (nor, in the second, the same-file check that turnpick() adds); and
 # t_pickplanbackparents, which calls pick() and its give-backs (tcback()), as only their lines are under test; and
 # t_pickplannoissue, which calls pick() twice on one turn's plan, as turnpick() would need the same-file check to run.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -543,8 +543,10 @@ t_pickplanpause() {
 # land-branch card with `Release fix: 1.1.0`). The dry pick (`pick --dry`) names #21, as the pick takes it. The paused
 # turn asks for the open issues (turnask(), lib/run.sh, in run()'s variables as t_redfixarchived sets them, PPTURN;
 # asked() gives the stub's list), and its picks take cX, then #21, then nothing. Both lanes start main-red fixes, lend
-# on, and a main-red fix is ready: the pause starts no main-red fix, so no lane is kept for one (lanequeue()), and the
-# free lane lends itself to the release's fix cards.
+# on, and a main-red fix is ready: the pause starts no main-red fix, so no lane is kept for one (lanequeue(), and the
+# same-file check, overlap()), and the free lane lends itself to the release's fix cards. With cB (#9) in flight on
+# lane 1, the turn's own pick (turnpick()) has the check judge #21: one that kept lane 2 for a main-red fix judged
+# nothing, and the pick then started #21 unjudged.
 PPTURN='asked() { cat "$STUB/issues.json"; }
     declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 cap=2 left=5 pct="" now=paused inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     '
@@ -561,12 +563,16 @@ t_pickplanpausefix() {
   local dry; dry=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST" 2>&1) && [ "$dry" = 21 ] || fail "paused, with release 1.1.0 failed, the dry pick printed '$dry', not 21"
   jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "x.test.sh: t_x", file: "x.test.sh"}]}]}' > "$ST/mainred.json"
   loop control cap 2 > /dev/null && loop control lanes '[["red"],["red"]]' > /dev/null && loop control lanes lend on > /dev/null || fail "cap 2, two lanes of main-red fixes or lend on was refused"
-  fx_in "$PPTURN"'turnask > /dev/null 2>&1; echo "asked: [$asking] $(jq -c "map(.number)" <<<"${issues:-[]}")"
-    for h in "[]" "[1]" "[2]"; do LANESHELD=$h pick "" "" "$issues"; done'
+  jq -cn '{card: "cB", issue: 9, step: "picked", time: "2026-11-30T04:00:05Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", title: "in flight", lane: 1}' >> "$ST/cards.jsonl"
+  sleep 60 & local b=$! # sleep: a live process stands in for cB on lane 1 (lanestaken() asks kill -0); it is killed, not waited on
+  fx_in "$PPTURN"'turnask > /dev/null 2>&1; echo "asked: [$asking] $(jq -c "map(.number)" <<<"${issues:-[]}")"; cardrun() { :; }; mine['"$b"']="cB 9"
+    CONVEYOR_OVERLAP_CMD="cat > \"$T/$CASE/asked\"; echo NONE" building=1 red="" turnpick; wait; for h in "[1]" "[2]"; do LANESHELD=$h pick "" "" "$issues"; done'
+  kill "$b"
   local out; out=$(cat "$T/$CASE/run.out")
   grep -qxF 'asked: [1] [5,21,22]' <<<"$out" || fail "paused, with release 1.1.0 failed, the turn did not ask for the open issues: $out"
-  [ "$(jq -sc '[.[] | select(.step == "picked") | if .issue == 0 then .entry else .issue end]' "$ST/cards.jsonl")" = '["cX",21]' ] \
-    || fail "paused, with release 1.1.0 failed, the picks did not take fix card cX, then fix issue #21, and nothing else: $(jq -sc '[.[] | select(.step == "picked")]' "$ST/cards.jsonl"): $out"
+  grep -q '^#21 ' "$T/$CASE/asked" 2>/dev/null || fail "paused, cB in flight on lane 1, the turn's same-file check (overlap()) kept lane 2 for a main-red fix and did not judge #21, which the pick then started: $(cat "$T/$CASE/asked" 2>&1): $out"
+  [ "$(jq -sc '[.[] | select(.step == "picked") | if .issue == 0 then .entry else .issue end]' "$ST/cards.jsonl")" = '[9,"cX",21]' ] \
+    || fail "paused, with release 1.1.0 failed and cB (#9) in flight, the picks did not take fix card cX, then fix issue #21, and nothing else: $(jq -sc '[.[] | select(.step == "picked")]' "$ST/cards.jsonl"): $out"
 }
 
 # Bug it catches: the pause a red release lifts let its fix cards past the holds of a running belt. Same fixture, with
