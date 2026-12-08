@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""What the snapshot adds to its record ($d/out, snapmain.out()) before it prints it (lib/snapshot.sh snapshot(),
-past "> $d/out"): moved.json and the since of each issue in Held and Queue (movedsaw()), declined and
+"""What the snapshot build adds to its record (snapmain.out()) before it prints it (tail(), called by assemble.py
+build()): moved.json and the since of each issue in Held and Queue (movedsaw()), declined and
 declinedRest, reviewerRates, selfheals, prices, standing, pushCheck, lintCommands, serena (bench.py), cost.replay,
 testActions, tests and testMap (tests.py; tests.settings.survey, tests.suitePlan and tests.suiteNow: suite.py), bench
 (bench.py), and cost.unpriced's order, then HISTORY with historySum, metrics.steps, landedUsd and landedEstimate, and

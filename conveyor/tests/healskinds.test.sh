@@ -349,7 +349,9 @@ t_kindssweepday() {
   [ "$(jq -r .title "$STUB/filed" 2>&1)" = 'Docs sweep: 1 finding of area:engine' ] && [ "$(kdocs '[.id, .batched] | tojson' | tr '\n' ' ')" = '["d00000000000c",41] ["d00000000000d",null] ["d00000000000e",100101] ' ] \
     || fail "a new loop's turn, 2 hours after area:board's sweep #41 (closed, never picked, with an area:engine entry), did not file area:engine's sweep alone: $(cat "$STUB/filed" "$ST/docsdrift.jsonl" "$T/$CASE/run.out" 2>&1)"
   # Bug (issue 1878 review): a sweep's entries keep the card's area, not each entry's own: the area:engine entry
-  # d00000000000f that area:board's sweep takes by id gets swept.area area:board, so it does not hold back area:engine.
+  # d00000000000f that area:board's sweep takes by id gets swept.area area:board, so it does not count toward
+  # area:engine's day limit (healssweptnow()); while that sweep is open, it still holds back a new area:engine sweep, as
+  # healssweepopen() reads the entry's own area.
   jq -cn '{id: "d00000000000f", time: "2026-11-22T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:engine", finding: "[P3] docs/cards.md:6 one more word. Proof: docs/cards.md:6", why: "stale", effect: "docs drift", from: "review"}' >> "$ST/docsdrift.jsonl"
   out=$(loop heals docs area:board d00000000000d d00000000000f 2>&1) && [ "$(jq -r .title "$STUB/filed" | tail -n 1)" = 'Docs sweep: 2 findings of area:board' ] \
     && [ "$(kdocs 'select(.id == "d00000000000d" or .id == "d00000000000f") | [.id, .batched, .swept.area] | tojson' | tr '\n' ' ')" = '["d00000000000d",100102,"area:board"] ["d00000000000f",100102,"area:board"] ' ] \
@@ -493,7 +495,8 @@ t_kindsgoafterotherfix() {
     || fail "after fix round 1 changed only c.txt and the GO review, the entries of c0's findings at a.txt:2 and b.txt:1 left their lists: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
 }
 # Bug (review of 1686): fixedheals() checked the entry's line in the last round's diff alone. Round 1 puts a line above
-# a.txt:2 (its line is a.txt:3 now) and round 2 replaces the new a.txt:2: both entries stood, yet both left their lists.
+# a.txt:2 (its line is a.txt:3 now) and round 2 replaces the new a.txt:2: the cleanup entry at a.txt:2 stood, yet it
+# left its list. Neither round touches b.txt, so the docs entry at b.txt:1 stands as well and must stay too.
 t_kindsgoaftershift() {
   kgoafterfix "printf 'zero\none\ntwo\n' > a.txt" "printf 'zero\nONE\ntwo\n' > a.txt"
   [ "$(heals .finding)" = "$KCLEAN" ] && [ "$(kdocs .finding)" = "$KDRIFT" ] \
@@ -519,7 +522,8 @@ t_kindsgoaftermove() {
 }
 # Bug (review of card 0): fixedheals() followed the line through the rounds' diffs alone, so a lint fix between them
 # was lost. Round 1 puts zero above a.txt:2 and three below it, the lint fix takes zero off again (a.txt:2 is back at
-# 2), round 2 replaces a.txt:3: the replay put the line at 3 and took off both entries whose line still stands.
+# 2), round 2 replaces a.txt:3: the replay put the line at 3 and took off the cleanup entry at a.txt:2, whose line
+# still stands. Neither round touches b.txt, so the docs entry at b.txt:1 must stay as well.
 t_kindsgoafterlintfix() {
   kgoafterfix "printf 'zero\none\ntwo\nthree\n' > a.txt" "printf 'one\ntwo\nTHREE\n' > a.txt" "printf 'one\ntwo\nthree\n' > a.txt"
   [ "$(heals .finding)" = "$KCLEAN" ] && [ "$(kdocs .finding)" = "$KDRIFT" ] \

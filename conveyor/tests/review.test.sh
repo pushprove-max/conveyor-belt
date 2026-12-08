@@ -30,8 +30,8 @@ t_nogo() {
   echo "$NOGO" > "$STUB/review.1"; moved 2 "$NOGO" > "$STUB/review.2"; echo "$GO" > "$STUB/review.3"
   { printf 'a%.0s' {1..1500}; echo; cat "$STUB/review.1"; } > "$STUB/review.0"; mv "$STUB/review.0" "$STUB/review.1"
   echo 'jq -s "[.[] | select(.issue == 7 and .step == \"review\")] | length" "$ST/cards.jsonl" >> "$STUB/testat"' > "$STUB/test-cmd"
-  # loop: each review's line (its tail, counts, excerpts and reason) is written in cardreview(), and the fix sessions' flags are session()'s: afterreview gives neither;
-  # the order of the pick, build, review rounds, fix rounds, Test step, landing and push, each step's tokens on its line, is card()'s own
+  # Each review's line (its tail, counts, excerpts and reason) is written in cardreview(), and the fix sessions' flags are session()'s: afterreview gives neither.
+  # loop: no direct call shows these checks: the order of the pick, build, review rounds, fix rounds, Test step, landing and push, each step's tokens on its line, is card()'s own
   loop run >/dev/null || fail "run exited non-zero"
   [ -s "$STUB/testat" ] && [ -z "$(grep -vx 3 "$STUB/testat")" ] \
     || fail "the test command ran with fewer than the card's 3 reviews done (review lines at each run): $(tr '\n' ' ' < "$STUB/testat" 2>&1)"
@@ -245,8 +245,8 @@ t_filefail() {
   # The kept folder is under the state folder, and the blocked line names it relative to that folder.
   k=$(st 'select(.step == "blocked") | "\(.kept) \(.card)"'); [ "${k% *}" = "kept/${k#* }" ] && [ -d "$ST/${k% *}" ] || fail "blocked line names no kept folder under the state folder: $k"
   k=$ST/${k% *}
-  # rerun: what its tests passed, for a retried card to keep (issue 460); keptat: the commit each kept pass ran on,
-  # which the retry's reuse of rerun is checked against (testlist.sh keptadd()).
+  # rerun: what its tests passed, for a retried card to keep (issue 460); keptat: the commit of the run that passed
+  # each test (testlist.sh keptadd()), which the test record of a later reuse names (testcache.sh reusedrec()).
   [ "$(ls "$k" | sed 's/.*\.//' | sort | tr '\n' ' ')" = "base err keptat out patch rerun review rounds test testlog withdrawn " ] && grep -q 'wrong word' "$k"/*.review || fail "evidence not kept: $(ls "$k")"
   # Bugs: the blocked card's change went with its worktree; the withdrawn follow-up closed as completed, its finding kept nowhere.
   grep -qx '+two' "$k"/*.patch && [ "$(cat "$k"/*.base)" = "$head" ] || fail "the blocked card's change was not kept as a patch with the commit it was built on: $(ls "$k")"

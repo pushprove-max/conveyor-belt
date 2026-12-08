@@ -234,8 +234,9 @@ partrestore() { # <card>
   jq -e '. == null or ((.card | type) == "string" and (.time | type) == "string" and (.amend.new | type) == "array" and .amend.new != [] and all(.amend.new[]; type == "string"))' <<<"$am" >/dev/null 2>&1 \
     || { echo "conveyor: card $1 has no entry to give back, and the newest amend line of its part is not of the shape an amend writes: ${am:0:300}; nothing changed" >&2; return 2; }
   # A card of the part (<card>, its entry id, a card picked for that entry, or a land-branch card of a branch named as
-  # one of those or of a card so linked, as a land-branch card can take over another: pickbranch() names no entry, and
-  # the trim drops the entry that linked it) that landed, or closed not shut: the part
+  # one of those or of a card so linked, as a land-branch card can take over another: pickbranch() names an entry only
+  # for a card that lands a slice (<slice>, lib/lane.sh), and the trim drops the entry that linked it) that landed, or
+  # closed not shut: the part
   # is done, and its entry (trimmed by tcput()) is not put back.
   d=$({ jq -sc . <<<"$l" && printf '%s\n' "$k"; } | jq -Rrn --arg e "$e" --arg c "$1" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'input | fromjson as $old | [inputs | fromjson? | objects] as $live
     | ([$e, $c] + [($old + $live)[] | select(.step == "picked" and (.entry // .card) == $e) | .card | strings] | unique) as $m0

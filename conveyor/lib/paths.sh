@@ -782,7 +782,7 @@ TADONE='(.step == "landed" or (.step == "closed" and ((.reason // "") | IN($shut
 # rule Follow-up depth, rules.followupdepth of the control record (a whole number from 1 to FUDEPTHMAX,
 # `conveyor.sh control rules followupdepth=<n>`), 3 when the record has none or cannot be read. fudepthcap() sets
 # MAX_DEPTH and FUCAP (FUCAPAT with the cap), the reason of a finding put on the self-heals list at the cap (capheals(),
-# lib/followups.sh). It runs here, and the loop runs it at each turn (turnask(), lib/run.sh), so a changed rule holds
+# lib/fufile.sh). It runs here, and the loop runs it at each turn (turnask(), lib/run.sh), so a changed rule holds
 # from the next turn's filing. The readers of a chain already filed do not read the rule: a chain filed under a higher
 # one stays that deep after the rule is lowered, so the pick's wait read (ups() of DEPS, lib/prompts.sh) reads the
 # whole chain and inherit() (lib/prompts.sh) up to FUDEPTHMAX levels.

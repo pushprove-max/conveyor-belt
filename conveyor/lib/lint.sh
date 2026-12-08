@@ -620,8 +620,9 @@ lintcmdline() { local s; s=$(cd "${CODE:-$HERE}" && pwd -P) && printf 'bash %s/c
 # while main changed none of its files). <worktree>.linted holds the change the lint of either gate passed on (its
 # cardpatch()), the commit it ran from and the hash of the pack's lint field it ran (lintpassed()). True (lintstands())
 # for the same change and lint field on a commit where main changed none of the change's files that a command's `files`
-# match (both sides of a rename; a file of the change that no command reads may change: issue 1911, a card whose pages
-# under docs/ each landing changed ran its whole lint at each fit and never landed on a busy belt), no command's triggers
+# match (both sides of a rename; a file of the change that no command reads may change: issue 1911, a card with pages
+# under docs/ ran its whole lint at each fit while main's landings changed files no command of its lint reads, and
+# never landed on a busy belt), no command's triggers
 # or size exempt file, and no file a command without {files} reads: lint gives the same result there, so that pass is the card's. A command with {files} (a size entry too) whose trigger the change changes, or any command when the change
 # changes the pack's lint field, read every file its `files` match (lintscope()): for it, main must have changed none of those files either. A later run that finds the change red (turnchecks(), lib/claim.sh) removes <worktree>.linted: a linter can read a file no trigger names, so that finding, not the earlier pass, decides.
 lintpassed() { printf '%s\t%s\t%s\n' "$(cardpatch "$1")" "$2" "$(git hash-object --stdin <<<"$3")" > "$1.linted"; } # <worktree> <base> <lint field>
@@ -662,7 +663,8 @@ LINTFIX=$'# Lint findings: fix them and nothing else\nThe pack\'s lint commands 
 # nothing landing; a change that another session changed since gets one new fix session. At either gate, a finding of
 # `heals fix`'s landing (LANDHEALSFIX) blocks the card with no fix session.
 # A pass of either gate (issue 2568) stands at the landing gate while lintstands() holds (the change unchanged since, on a
-# main that changed none of the card's files): no command runs and no lint line is written, the last lint line the result.
+# main that changed none of the card's files that a lint command reads, nor any trigger or size exempt file, as
+# lintstands() above details; a file of the card's that no command reads may change): no command runs and no lint line is written, the last lint line the result.
 # Each run of either gate leaves its reported findings in <worktree>.briefs/lint.found (lintfound), or none, so that
 # `conveyor.sh lint` in a later session, and the Stop hook that runs it (lintstop.sh), fail each one still there.
 lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <branch> [land]

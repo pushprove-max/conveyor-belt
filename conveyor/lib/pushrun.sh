@@ -93,8 +93,8 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
       done
     fi
     # The passes those runs traced are kept (cachekeep()), so a later push or card takes them while their inputs hold;
-    # never of a file whose run failed (a `fail` line in <worktree>.rerun), though its log has `-- ok` for it: a check
-    # of the command after its tests (mapcheck, .conveyor/test-changed.sh) can fail the file alone.
+    # never of a file whose run failed (a `fail` line in <worktree>.rerun), though its log has `-- ok` for it: the
+    # command's exit status decides, and a step of the command beside the tests (before or after them) can fail the file alone.
     { [ ${#bad[@]} = 0 ] || printf 'fail\t%s\n' "${bad[@]}"; } > "$wt.rerun"
     cachekeep "$wt" "$wt.log" 2>/dev/null || :
     for f in "${bad[@]}"; do
@@ -181,7 +181,7 @@ pushside() { # <worktree> <test.fileCommand> <file>...
   lf=$(loadfactor); s=$(awk -v n="${TEST_TIMEOUT:-3600}" -v f="$lf" "$LOADSCALE")
   # While the files run, the push record names those whose end line the run's log has (pushprog()), each second.
   # sleep: the run's log has no event to wait on, and the watcher is ended as the run ends. It holds none of the
-  # push's descriptors (closefds(), lib/slots.sh: the test slot's lock above all), and it ends of itself once the
+  # push's descriptors above 2 save BASH_XTRACEFD (closefds(), lib/slots.sh: the test slot's lock above all), and it ends of itself once the
   # push's shell is gone: a push killed with SIGKILL never ends it, and it must not hold the slot until a person does.
   ( closefds; while kill -0 "$me" 2>/dev/null && sleep 1; do pushprog "$(printf '%s\n' "$@")" "$(sed -nE 's/^-- (ok|FAIL|timeout) //p' "$l" 2>/dev/null)" \
       "$(sed -nE 's/^-- (FAIL|timeout) //p' "$l" 2>/dev/null)"; done ) & wp=$!
@@ -206,8 +206,9 @@ pushside() { # <worktree> <test.fileCommand> <file>...
 }
 # The progress of the run before the push (pushtests()) in the push record ($PUSHING, pushing(), lib/push.sh), as
 # files: {chosen: the test files it runs, done: those of them that ended, failed: those of them that failed}: chosen in
-# the run's order, done and failed as they ended; so health (lib/views.sh) gives them to the Board while the push
-# runs. Only the record of this shell's push (pproc, else this shell): a run with no push record of its own (the idle
+# the run's order; done and failed in the order the caller gives, which is the order they ended while the run goes on,
+# but the run's own order in the last write of a side-by-side run (pushside()); so health (lib/views.sh) gives them to
+# the Board while the push runs. Only the record of this shell's push (pproc, else this shell): a run with no push record of its own (the idle
 # merge's) writes none.
 pushprog() { # <chosen, a line each> <done, a line each> <failed, a line each>
   local t=$PUSHING.$BASHPID # this shell's own: the watcher's write never meets the run's

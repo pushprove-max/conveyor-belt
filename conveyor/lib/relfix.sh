@@ -91,10 +91,11 @@ relkept() { # <version> <the run's end> <issues json> [the last read's fixes jso
   printf '%s\n%s' "$is" "$add" | jq -cs '.[0] + .[1:]'
 }
 # relbody()'s issue json with its body as kept at the release, then each `Visible change approved:` line of the text
-# now that the release text has fewer of, as many more as it has, but no more than the owner's copies of it: those
+# now, as many times as the owner's copies of it counted since the kept text, but no more than the text now has: those
 # saved by the account gh is signed in as (the Board's) or by the repository's owner, as who opened or last saved the
 # issue says nothing of who wrote a line (as benefityes(), lib/benefit.sh). The owner's copies are counted, from the
-# last version with the released text, in each step to the next version with text: the owner's
+# kept text's place in the history (below; a later version with the same text is no start), in each step to the next
+# version with text: the owner's
 # save adds each copy it adds and takes off each copy it removes (theirs first, as it cannot be told which copy went);
 # an outsider's adds none, and its removal leaves the owner's copies while the text has that many. A version deleted
 # from the history has no text: a step over one is taken as one save. When only outsiders saved in it, it is an

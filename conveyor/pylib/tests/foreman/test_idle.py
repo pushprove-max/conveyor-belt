@@ -4,7 +4,8 @@ issue 2685): its verdict on an idle snapshot, a busy one, one with each problem 
 (watch_jq.py), and one with each thing the rule reads as not idle, each verdict the one jq gave by the rule's `def
 idle` (`jq -e`). Bug it catches: a port that reads jq's rule by Python's truth (1 == True, [] as false), stops on no
 value where jq does not, or reads a value other than the last. Run by conveyor/unit/unit.sh when idle.py or the
-watcher's PROBLEMS changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone, as the Test step runs it: python3
+watcher's PROBLEMS changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone, as the Test step runs it
+(.conveyor/test-file.sh, with the checkout's conveyor/ on PYTHONPATH): PYTHONPATH=conveyor python3
 conveyor/pylib/tests/foreman/test_idle.py."""
 # unit: conveyor/pylib/foreman/watch_jq.py
 import calendar

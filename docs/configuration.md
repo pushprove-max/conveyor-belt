@@ -401,9 +401,10 @@ the Board shows this note with the step. Each test file that `.conveyor/test-lin
 also runs, whole. This is true also when the changed file is a test file of which the change touches only one case:
 that change can make another test file run in full. The card also runs at most 5 of the test files linked to the
 other files of the change, as below, and the note says how many ran and how many did not. A test file past that
-limit also runs when its last pass read a file that the change touches, and the note counts it apart. Of the test
-files that a last pass adds in this way, the card runs at most `test.cardFiles` (in `.conveyor/project.json`), those
-that failed most recently first, and the note says so. A file that
+limit can also run when its last pass read a file that the change touches, and the note counts it apart, but this
+is not a promise that it runs. Of the test files that a last pass adds in this way, the card runs at most
+`test.cardFiles` (in `.conveyor/project.json`), those that failed most recently first, and leaves out the rest even
+though their last passes read a changed file; the note says so. A file that
 most test files read, such as a shared test helper, does not count here: a last pass that read only such a file
 does not make its test file run.
 

@@ -222,7 +222,8 @@ redtests() { # <the loop's own cards in progress, card ids one a line>
 # the limit on: else anyone could hold the whole queue by filing an issue that says `Release fix: <version>`. An
 # issue the owner released is read with the text of the yes (relfixtexts(), lib/relfix.sh). The
 # record's fixes add only the fixes not read now (a landed fix closed on GitHub), for their follow-ups; those not read in the last IDLE seconds (fixesRead) are read first (`relfixes record`), as `run` never
-# reads them, and read again when the limit would go off just after a pick that saw an open fix. A read that fails stops the pick. The loop log says why each time the limit changes (the last reason is
+# reads them, and read again when the limit would go off just after a pick that saw an open fix, or while the record
+# lists a fix open that is missing from the open issues the pick was given (it closed since that read). A read that fails stops the pick. The loop log says why each time the limit changes (the last reason is
 # in RELLIMITF). A card on the belt is never stopped. A dry pick (DRYPICK) reads only: no `relfixes record`, no log.
 RELLIMITF=${STATE%/*}/release-limit.txt
 # Whether a release run is under way: a process of it holds the release lock (CARDS/release/lock), which release-run
@@ -308,8 +309,8 @@ rellimit() { # <the open issues json, as the pick was given them>
       # the owner let start counts: a Tests page card, an issue a card record names, or one the record's fixesOwn lists
       # (relfixes(): the owner's, closed before a card took it), so an outsider's issue that says
       # `Release fix: <version>` and closed before adopted() held it holds nothing. A fixesOwn of another shape stops the pick.
-      # An issue the owner released whose body changed after the yes (relfixtexts(), lib/relfix.sh) is no fix, open or
-      # closed: a `Release fix: <version>` line added to it after a card built it holds nothing.
+      # An issue the owner released is read by the text of the yes (relfixtexts(), lib/relfix.sh), open or closed: a
+      # `Release fix: <version>` line added to it after the yes holds nothing, and an edit that keeps the line keeps the fix.
       case $set in '') ;; '"wait"') set=''; k='wait' ;; *) k=fix ;; esac
     fi
     case $k in
@@ -590,7 +591,7 @@ drypick() { # <open issues file> <state folder>
 
 # The picks of the loop's turn (run(), lib/run.sh), in run()'s own variables: a card in every free slot, while the belt stays below the cap and each pick starts a card (the first pick that starts none ends the turn). Each pick after a start counts the card on the belt, reads the cap again from the control
 # record (a `control cap` set since the turn began holds the next pick), stops while a session's API-side error is
-# fresh (apifresh(), as turnask() does), reads the records the card started with (stdbkeeps), stops when a wake came since the turn's issue read (ISSUESWOKE), then runs every check
+# fresh (apifresh(), as turnask() does), reads the records the card started with (stdbkeeps), and after a wake since the turn's issue read (ISSUESWOKE) goes on picking on the turn's plan and the record's fresh now list (NOWCTL), with no new issue read (stops only when there is no shared plan: see below), then runs every check
 # the first one ran (turnpick(): the lanes, the machine's room, the control record under the records' lock) but the
 # same-file check: that runs once a turn (OVLTURN), on the first pick below the cap, and judges the issues of every free
 # slot in one model call (overlap()); the picks after it start those it judged, OVLN at most (after one that starts a card with no GitHub issue, which takes a lane, the next runs the check again, but only when no other such card comes first: OVLTURN again, turnpick(); so does the start of the last issue it judged). The turn's own control

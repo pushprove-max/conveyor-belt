@@ -227,7 +227,7 @@ cardtest() {
   # The project's checks first (donewhen.sh treecheck(): kept for the tree the last session's check ran on, so not run again
   # there). When they fail, the step ends before any test file runs, its line holding one failure that names
   # the check and its output. That is not its tests failing: no test-fix round (tfix) is used and the card
-  # is not blocked for it; one fix session is told the output (after the card prompt and its shots line, mockupshots(), lib/mockup.sh, as cardfix() puts it), and donewhen.sh checked() runs the checks again on its change.
+  # is not blocked for it; one fix session is told the output (after the card prompt and its shots line, mockupshots(), lib/mockup.sh, as cardfix() puts it), and dwwhy.sh checkedgate() runs the checks again on its change.
   # The line is marked checks: no test ran, so the card's first run of its tests is still its first (testlist.sh testedbefore()).
   out=$(treecheck "$wt"); t=$(testroute checks $?)
   [ "$t" != block ] || { block "$c" "$n" "$wt" "the engine could not run the project's checks: $out"; return; }
@@ -305,7 +305,7 @@ mainredhold() {
 # which no entry names, would wait for its own repair, and nothing would end that wait. Fails with 2, the
 # failure the fix card's own to fix, for a case of its own entry, for a case no open other entry holds (one it found
 # itself on its own entry's commit is for it to fix), for a run that stopped before some files ran (testfails()
-# notRun: rules.failfast, which a fix card's run does not keep: testrun.sh listcmd()) or in which a file did not
+# notRun: rules.failfast, which a fix card's run does not keep: cardlist.sh listcmd()) or in which a file did not
 # start for a problem of the host (testfails() host, which notRun leaves out), whose cases no verdict names, and for
 # a run in which a file ran out of time (testfails() timeout, stopped or ownLimit: the time-out is the card's, though
 # its file, named as the case, fails on main and another entry holds that file's name).

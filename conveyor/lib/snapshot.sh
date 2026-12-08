@@ -48,9 +48,10 @@
 #   since, exit), null when its last run passed or none ran, when the pack names no test.main, or when its issue is
 #   known closed. fullTest is the full test suite of the Board (fulltest()): command (the pack names test.full), why
 #   (the reason both buttons are off, else null), running ({since, sha, how} while a run or push holds its lock, else
-#   null), last (the last line of its record, else null) and runs (the last 10 lines of the cards folder's
-#   suite-runs.jsonl, each whole-suite run of either starter that ended, newest first: wholerun(), lib/fulltest.sh;
-#   [] with no file). suites is each whole-suite run, the release's and the
+#   null), last (the last line of its record, else null) and runs (the 10 latest by their end (time) of the lines of
+#   the cards folder's suite-runs.jsonl, each whole-suite run of either starter that ended, newest first, so a run found
+#   dead and added late sorts by its end, not its place in the file: wholeruns(), pylib/snapshot/parts.py; wholerun(),
+#   lib/fulltest.sh; [] with no file). suites is each whole-suite run, the release's and the
 #   full test's, in one shape (suites()): {kind ("release" or "full test"), version (a release's), step, sha, since,
 #   ended (null while under way), state, done, failed, cases (the failed cases' names), timedout (a release's: those
 #   of them that timed out, suiteprog()), files ({done, of, failed}),
@@ -69,7 +70,7 @@
 # belt: every open card, then every card that has landed and is not yet pushed with its issue closed (landed true;
 #   its step is push or issue, and it takes no builder slot; with the rule "Push when a card lands" off, a card whose
 #   commit is not pushed is not among them: landed lists it, its track labelled "Landed, waiting for Push landed"): step (brief, build, review, fix, tests, landing: the one in progress, the one its live record names while that runs; proof while a bug card's new tests run on main's code without its fix, proofs(); waiting while it waits
-#   on a same-file card, never the landing it waits to begin), offCap (true while the card lands, in its land step and not waiting: the one kind of open card that the loop's count against the card cap leaves out; false for the rest, a landing rebuilt after a conflict and a wait for a release run too: offcaps(), lib/views.sh), waitsOn (that card's {card, issue, state}, else null), gaveWay (the issue
+#   on a same-file card, never the landing it waits to begin), offCap (true while the card lands, in its land step and not waiting: the one kind of open card that the loop's count against the card cap leaves out; false for the rest, a landing rebuilt after a conflict and a wait for a release run too: offcaps(), pylib/snapshot/livefiles.py), waitsOn (that card's {card, issue, state}, else null), gaveWay (the issue
 #   of the card it gave up its land turn to while it is fitted, reviewed, fixed or tested again: giveway(); for a card
 #   with no issue, issue 0, that card's name, else its title, from its live or retried records; else null),
 #   gaveWayFixing (it gave that turn up for the fix of its failed tests), review (the number of
@@ -494,7 +495,7 @@ queuedfarkeep() {
 # seconds that the pack sets. One that cannot be made is left out, never matched as "". The two asks askowner()
 # (lib/decision.sh) refuses and the stall that session1() (lib/session.sh), reviewed() and the judge (lib/review.sh)
 # end a step with are their texts there, as no variable holds them (failclass(), lib/push.sh, reads the stall so too).
-# The one source of them: snapshot() reads them, and the Python snapshot is given them (its bwhy key, pylib/snapshot/facts.py).
+# The one source of them: snapfacts() gives them to the Python snapshot as its bwhy fact (pylib/snapshot/facts.py).
 blockwhy() {
   local bst bsk
   bst=$(stuckwhy '' stopped 2>/dev/null) || bst=''; bsk=$(stuckwhy '' stuck 2>/dev/null) || bsk=''

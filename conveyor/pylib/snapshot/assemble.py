@@ -82,7 +82,8 @@ def zone(tz):
 
 def stoppable(f):
     """Run alone (main()): a stop (TERM or HUP, as `timeout` sends) ends the process with no finally run, so build()'s
-    link to the kept copy would stay in the state folder for good. The link goes first, then the process ends by that
+    link to the kept copy would stay in the state folder until the next copy's records.dropended() finds its process
+    gone. The link goes first, then the process ends by that
     signal, as the shell's trap removes its own (lib/snapshot.sh)."""
     def stop(s, _frame):
         with contextlib.suppress(OSError):

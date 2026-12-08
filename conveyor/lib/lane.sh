@@ -282,7 +282,9 @@ branchkepttip() { # <card> <its lines> <tip now>
 # branch's commit message counted as that section, so `retry --fresh` kept the old message's lines after it (a
 # `Depends on:` the branch had since removed); and a decision an older engine left before that section (a second
 # decide adds the section after it) was lost. An entry of another name (a split part landed by hand: its body is the part's own)
-# stays as it is. From branchback(), which has just made the card's patch from the tip of <issue>. Takes TACARDS.lock itself, but
+# stays as it is. From branchback(), either when it has just made the card's patch again from the tip of <issue> (the
+# fourth argument: its labels too), or when the kept patch stays and <issue> is the tip that patch was
+# made from (branchkepttip()). Takes TACARDS.lock itself, but
 # with TACARDSHELD set: testpick() holds it while it gives a card back (retry()), and a second lock of the same file
 # would wait on that one for ever.
 # The heading of the owner's decisions on a card with no GitHub issue (carddecide(), lib/testcardact.sh, which is
@@ -367,8 +369,8 @@ branchjoin() { # <card> <its lines> <branch> <tip or ""> [the patch the next car
   t=$(jq -rs 'map(select(.step == "picked")) | first | .title // ""' <<<"$2")
   if [ -n "$tip" ]; then bi=$(branchissue "$br" "$tip") && body=$(jq -r .body <<<"$bi") && labels=$(jq -c '.labels | map(.name)' <<<"$bi") || return 1
   else body="No issue: this card lands the change of branch $br against main, as its kept patch holds it."; fi
-  # With a patch, its first file gives the area, not the tip: a kept patch can hold less than the tip changes. A
-  # rename's entry is "<added>\t<removed>\t", then its old path and its new path.
+  # With a patch, its first file gives the area, not the tip: a kept patch can hold less than the tip changes. Each
+  # file's entry, a rename's included, is one record "<added>\t<removed>\t<path>", its path the new one.
   if [ -s "${5:-}" ]; then
     mapfile -d '' ps < <(git apply --numstat -z "$5" 2>/dev/null); ps[0]=${ps[0]:-}; ps[0]=${ps[0]#*$'\t'*$'\t'}
     a=$(filearea "" "${ps[0]:-${ps[2]:-}}") || a=''

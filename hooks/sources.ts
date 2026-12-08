@@ -225,7 +225,7 @@ export type PluginBugs = { n: number; path: string }
 // commits it is behind main (null for a map the project keeps itself).
 export type TestMap = { state: 'running'; done: number; of: number; started: number | null } | { state: 'failed'; why: string } | { state: 'off' } | { state: 'none' }
   | { state: 'made'; sources: number; tests: number; age: number | null }
-// boardUrl: the Board's address on this machine (units.tsx boardUrlOf), which the Actions tab's links start with.
+// boardUrl: the Board's address on this machine (units.tsx nameBoardUrl), which the Actions tab's links start with.
 export type State = { now: number; snap: Snap | null; note: string; notes: string[]; host: string; limit: Limit | null; fast: Fast; research: Research; foreman?: Foreman | null; pluginBugs?: PluginBugs | null; testMap?: TestMap | null; engine?: string | null; boardUrl?: string }
 
 const time = (v: unknown) => { const t = typeof v === 'string' ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : null }
@@ -635,15 +635,17 @@ const REBUILDING = /^units: the (.+) snapshot is rebuilding \(\d+m behind; count
 // The board from the live feed, as from a fetch; a feed that is down says so under it, with when the host was last heard.
 // own: the session's own project, as the fetch names it. testMap: the snapshot's test map (its testMap, the map's state
 // as the fetch's testmap line gives it) of the record whose main is mapRec, the main the fetch's maprec line names (a
-// repo name alone can name another checkout's record there), which is not own on a build machine, in a feed of the
+// repo name alone can name another checkout's record there), which can be own's record, on a build machine too, in a feed of the
 // machine the fetch's maphost line names (mapHost): a feed at that ssh target, or, with none, a feed of one machine
 // (local), as another build machine can keep a checkout at the same path. Host names are not compared: one machine can
 // have two. A fetch of an older engine (fetchPath in units.tsx runs the project's engine) prints no maphost line
 // (mapHost null): it matched the feed's record by path alone and names no machine. units.tsx mapOfOwn then takes the
 // map's lines from the plugin's own fetch (map mode) when the older fetch read no map, so mapHost is null here only
-// with the older fetch's own testmap line, when the plugin's fetch did not answer, or when it answered for a feed of
-// another machine (hooks/units-fetch.sh prints no maprec or maphost line then, only its own testmap line): the feed's
-// map is then never taken, not even from a feed of one machine (local): the session's host file can point at another
+// with the older fetch's own testmap line, when the plugin's fetch did not answer, or when a current fetch (the
+// project's or the plugin's) names no record: hooks/units-fetch.sh prints no maprec or maphost line, only its own
+// testmap line, for a feed of another machine, with no record of this checkout's name, or when the host file is
+// absent or not understood, even with a live feed of one machine (local). With no maprec line no record is looked
+// up; with one and no maphost line the feed's map is never taken, not even from a feed of one machine (local): the session's host file can point at another
 // build machine with a checkout at the same path, and, when a maprec line named a record, a note says to pin a newer engine. With no such record, a feed of another machine, or
 // a feed whose stream is down (its snapshot is old), the board has no testMap: the fetch's testmap line gives the map
 // then, feed or not. ownAt: the fetch's ownat line; own is the board's only in a feed of that ssh target (empty: a feed
@@ -1234,7 +1236,8 @@ export const headerModel = (s: State, snap: Snap, w: number): Line[] => {
 }
 
 // One card of NEEDS YOU or FOREMAN HAS IT: its mark, name and age (right), and what it waits on (what). Short: one line,
-// the name kept to under half of it so what it waits on shows. Full: that whole, on its own line, then the card's details.
+// the name kept to under half of it so what it waits on shows; when the Foreman's note does not fit on it, the name
+// and age on a line, the note wrapped under it, then the step it stopped in. Full: that whole, on its own line, then the card's details.
 // The step it stopped in and how long that step ran: the card is off the belt, so it is said here.
 const needLines = (n: Need, w: number, short: boolean, mark: Seg, right: Seg[], what: string): Line[] => {
   const name: Seg = { t: nameOf(n), c: C.name, b: true }
@@ -1315,7 +1318,7 @@ const verdicts = (rs: Review[]): Seg[][] => rs.map(r => {
 // A card that waits for the landing turn, as the card that has it: by that card's ID in the tables (idOf: `#1590`,
 // `fu #1590`, `red 19e3b6e`), not by the card id the engine's live text holds: at its land step (landwait(),
 // lib/claim.sh) or queued for the next batch at its claim. Only when that card id is the snapshot's waitsOn: the live
-// text streams in between snapshots, so waitsOn can still name the card that had the turn before. "" for any other
+// text streams in between snapshots, so waitsOn can still name the card that had the turn before. null for any other
 // live text. The ID comes first and the kind of wait next (`lands` or `next`): WORKER ACTIVITY cuts the text before
 // the clock on the right, and at 40 columns a row of a part (`#1593 of #1600`) leaves about 11 columns of it.
 const turnWait = (b: Belt): { id: string, kind: string, text: string } | null => {
@@ -1908,8 +1911,9 @@ export const tableText = (s: State, w: number): string => (s.snap ? board(s, s.s
 
 // The side pane, the Build matrix layout (#497): the head, the count band and the follow-ups figures, the Foreman's state, Machine details (one
 // toggle line until it is opened), then BUILD MATRIX, WORKER ACTIVITY and PICK ORDER, each a table that scans, and
-// LANDED TODAY, a row a card with its title (landedTable); ON THE BELT (each card's title and step line: paneBelt) is the On the belt tab's. A line that would wrap is cut at the width; a note (a fetch error, a record not read) wraps at its spaces,
-// and a word in it wider than the pane (a host file path) breaks between whole characters (pieces).
+// LANDED TODAY, a row a card with its title (landedTable); ON THE BELT (each card's title and step line: paneBelt) is the On the belt tab's. A line that would wrap is cut at the width, except a closed landed card's label (`split, not
+// built`, `already fixed`: closedLabel), which wraps at its spaces in the Board and Landed tabs alike, as a note (a fetch
+// error, a record not read) does; a word in a note wider than the pane (a host file path) breaks between whole characters (pieces).
 const padR = (t: string, n: number) => `${t}${' '.repeat(Math.max(0, n - cols(t)))}`
 const padL = (t: string, n: number) => `${' '.repeat(Math.max(0, n - cols(t)))}${t}`
 const rule = (w: number): Line => [{ t: '─'.repeat(w), d: true }]
@@ -1969,8 +1973,9 @@ const withWait = (room: number, text: (wait: boolean) => string) => { const t = 
 // dollars and the gap in full on a line under its row: in the shared column they widened every row, and a narrow pane
 // cut the costs off. Where the row with its Cost column is wider than the pane even without Age, the column is left
 // out and each card's dollars go on the line under its row in full (dollarsLine), so a cost is never cut. A project
-// with the rule Skip the Test step on (its loop's testSkip true) has no Test column: each of its cards' Test step only
-// ever says skipped; with the rule off or not given (an older engine) the column shows.
+// with the rule Skip the Test step on (its loop's testSkip true) has no Test column, though a card started while the
+// rule was off keeps the control record it started with and can still run its tests, which this matrix then does not
+// show; with the rule off or not given (an older engine) the column shows.
 const matrixTable = (s: State, cards: Belt[], w: number, testSkip: boolean, frame: number): Line[] => {
   const rows = cards.map(b => {
     const all = overallOf(b, s.now)
