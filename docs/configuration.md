@@ -108,6 +108,15 @@ Some pack settings that this site names:
 - `release.after`: a command that `conveyor.sh release` runs once, after it pushes `main` and the tag of a release
   whose suite passed ([Releases](releases.md), step 6). Use it to record the released commit, for example for your
   deploy. Unset, nothing runs after a release.
+- `release.versionCommand`: a command that `conveyor.sh release` runs before the release commit, to set the version
+  in your own files, such as the version that your deploy reads and your list of releases. Each `{version}` in it
+  becomes the version, such as `1.4.0`. The files that it changes or adds go into the release commit. It may change
+  only tracked files and files that it adds: a change to a file that Git does not track and that was there before it
+  ran stops the release. When it fails,
+  the release stops before the commit and the tag ([Releases](releases.md), step 6). It must be a string that is not
+  empty. `setup` does not ask for it: add it to the pack by hand, for example
+  `"release": {"versionCommand": "sed -i.bak 's/^VERSION=.*/VERSION={version}/' app.env && rm app.env.bak"}`.
+  Unset, the release changes no version file, except the plugin's own for a Claude Code plugin.
 - `test.control`: test files, as paths from the top of your checkout, that tell a broken machine from a broken main.
   When a card's failing cases fail on main too, the ones of these that passed before with main's content run beside
   them. When no test passed before with main's content, as with a test command that records no passes, all of

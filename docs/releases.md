@@ -228,7 +228,20 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    step 4 kept a coverage map for this commit, the same commit adds the map. The release adds no map when the privacy
    check finds something in it (in a public repository only), or when your checkout has a map at that path that is not committed. It also adds none
    when step 4 kept no map, for example when you stopped the run while the map's command ran. The output then tells
-   you why. Then the command makes the annotated tag. When there is no change to commit, the tag is on the commit
+   you why.
+
+   When the pack sets `release.versionCommand` ([Configuration](configuration.md)), the command runs it before the
+   commit, after it writes the plugin's files. It runs from the top of the checkout with `bash -c`, and each
+   `{version}` in it becomes the version, such as `1.4.0`. The files that it changes or adds go into the same commit.
+   In a public repository, the privacy check reads them too, and for a symbolic link it reads the link's target. The
+   command may not change a file that was in your checkout before it ran and that Git does not track or ignore. The
+   release stops with no commit, no tag and no push when the command exits with a code other than 0, runs over 120
+   seconds, or changes such a file, or when the privacy check finds something in its files. The output names the
+   command. For an exit or the time limit, it gives the end of the command's output. For a changed file, it names the
+   file. For the privacy check, it gives what the check found. The checkout then has none of the command's changes,
+   and each file it changed is as it was before. A `release-run stop` while the command runs also leaves none. When
+   the pack does not set it, a project that is not a plugin gets the line `conveyor: the pack has no
+   release.versionCommand: the release changes no version file`. Then the command makes the annotated tag. When there is no change to commit, the tag is on the commit
    that the suite checked. For a plugin, it then pins the marketplace entry to the commit of that tag. It pushes
    `main` and the tag, and makes the GitHub release with the notes as its text (`gh release create`).
    When the pack sets `release.after` ([Configuration](configuration.md)), the command runs it once, in the main
@@ -334,7 +347,8 @@ from a box, so the suite runs on this machine.
 
 From the start of `release-prep` to the end of `release`, no card lands on `main`, and Conveyor holds the pushes of
 cards. In that time, only the release itself changes `main` on GitHub. Step 6 pushes the release commits and the
-tag. Only a plugin gets the commits with the version and the marketplace pin. With Merge PR `release`, step 5 also merges the pull request.
+tag. Only a plugin gets the commits with its version and the marketplace pin; `release.versionCommand` sets the
+version in the files of any project. With Merge PR `release`, step 5 also merges the pull request.
 When `conveyor.sh release-run` runs the two commands, this is also true between them. Thus `main` does not move
 while the suite runs, and the release does not stop because `main` moved. Cards continue to build, get reviews and run
 their tests. A card that gets to its land step waits there, and the Board shows it as "waiting for the release". A
