@@ -264,6 +264,22 @@ t_shotscmdbadsnap() {
     || fail "shots on a page that is not the Board's took a snapshot with no panels object (exit $rc, not 2): $out"
 }
 
+# Bug it catches: mockup-diff.mjs loaded jsdom on import, so the check before a run (SHOTS_CHECK, which reads only
+# snapshot() and boardPage()) failed on `Cannot find module 'jsdom'` in a plugin copy with no jsdom it can resolve.
+# The copy is the script and the one file it imports, in the case folder, with no node_modules above it.
+t_shotscmdnojsdom() {
+  command -v node >/dev/null || fail "node is needed for the check before a run"
+  local d=$T/$CASE out rc
+  mkdir -p "$d/p/.claude/scripts" "$d/p/hooks" && cp "$SRC/../.claude/scripts/mockup-diff.mjs" "$d/p/.claude/scripts/" \
+    && cp "$SRC/../hooks/cells.js" "$d/p/hooks/" && printf '<script src="app.js"></script>\n' > "$d/index.html" \
+    && printf '{"panels": {}}\n' > "$d/snap.json" || fail "the case's files"
+  ! (cd "$d" && node -e 'require.resolve("jsdom", { paths: [process.argv[1]] })' "$d/p/.claude/scripts") 2>/dev/null \
+    || fail "jsdom resolves from $d/p/.claude/scripts, so the case cannot show a copy with none"
+  out=$(. "$SRC/commands/shots.sh" || exit 9
+    node --input-type=module -e "$SHOTS_CHECK" "$d/index.html" "$d/p/.claude/scripts/mockup-diff.mjs" "$d/snap.json" 1 2>&1 < /dev/null); rc=$?
+  [ "$rc" = 10 ] || fail "the check before a run, with no jsdom to resolve, did not read the Board's page and the snapshot (exit $rc, not 10): $out"
+}
+
 # Bug it catches: a browser that refuses to turn scripts off still had the mockup loaded (fail open). The step must end
 # 1 with no tab asked to load any page and no picture.
 t_shotscmdmockupfailclosed() {

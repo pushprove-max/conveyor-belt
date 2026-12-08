@@ -29,7 +29,10 @@ import { createRequire } from 'node:module';
 // The terminal-cell width rule /units counts with (frames()): it sets CONVEYOR_CELLS.
 import '../../hooks/cells.js';
 
-const { JSDOM, VirtualConsole, requestInterceptor } = createRequire(import.meta.url)('jsdom');
+// jsdom, loaded at its first use, not on import: conveyor.sh shots imports address(), snapshot() and boardPage() alone,
+// from a plugin copy that may have no jsdom it can resolve. Bug: the import itself failed there on `Cannot find module`.
+let lib = null;
+const jsdom = () => lib || (lib = createRequire(import.meta.url)('jsdom'));
 
 // The most a file may hold: the size a stored mockup may have, read from its one source, the line
 // `MOCKUP_MAX=$((<n> * <n> ...))` (or `MOCKUP_MAX=<n>`) of conveyor/commands/mockup.sh.
@@ -46,7 +49,7 @@ export function limitOf(text) {
 const LEFT_OUT = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT']);
 
 // A page's own files load; any other address (a CDN, a server) is not asked: its load fails as a 404 would.
-const LOCAL_ONLY = { interceptors: [requestInterceptor((req) => (req.url.startsWith('file:') ? undefined : new Response('', { status: 404 })))] };
+const localOnly = () => ({ interceptors: [jsdom().requestInterceptor((req) => (req.url.startsWith('file:') ? undefined : new Response('', { status: 404 })))] });
 
 const flat = (s) => s.replace(/\s+/g, ' ').trim();
 const shown = (el) => !(LEFT_OUT.has(el.tagName) || el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true');
@@ -169,7 +172,7 @@ function served(file, data, opts, at) {
   const dir = path.dirname(path.resolve(file));
   const reply = (body, status = 200) => new Response(body, { status, headers: { 'content-type': 'text/javascript' } });
   opts.url = HOST + encodeURIComponent(path.basename(file)) + at;
-  opts.resources = { interceptors: [requestInterceptor((req) => {
+  opts.resources = { interceptors: [jsdom().requestInterceptor((req) => {
     const u = new URL(req.url);
     if (u.origin !== new URL(HOST).origin) return reply('', 404);
     let rel;
@@ -249,7 +252,7 @@ export function styles(css, classes) {
 // class the frames use (styles(), of the mockup's <style> elements), a blank line after it.
 export function frames(html, plain = false) {
   const { cols } = globalThis.CONVEYOR_CELLS;
-  const dom = new JSDOM(html);
+  const dom = new (jsdom().JSDOM)(html);
   try {
     const doc = dom.window.document;
     const out = [], classes = new Set();
@@ -277,9 +280,10 @@ export function frames(html, plain = false) {
 export async function load(arg, data = null, wait = DATA_WAIT_MS) {
   const { file, at } = address(arg);
   const html = readCapped(file);
+  const { JSDOM, VirtualConsole } = jsdom();
   const opts = { runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: new VirtualConsole() };
   let drawn = null;
-  if (data === null) Object.assign(opts, { url: pathToFileURL(path.resolve(file)).href + at, resources: LOCAL_ONLY });
+  if (data === null) Object.assign(opts, { url: pathToFileURL(path.resolve(file)).href + at, resources: localOnly() });
   else drawn = served(file, data, opts, at);
   const dom = new JSDOM(html, opts);
   const w = dom.window;
@@ -302,6 +306,7 @@ export async function load(arg, data = null, wait = DATA_WAIT_MS) {
 // loaded (no resources option: no script, style, frame or image is asked of disk or network). The page has no file:
 // address, so nothing it names resolves to the host's files. Throws as readCapped() does.
 export function inert(arg) {
+  const { JSDOM, VirtualConsole } = jsdom();
   return new JSDOM(readCapped(address(arg).file), { virtualConsole: new VirtualConsole() });
 }
 
