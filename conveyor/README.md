@@ -371,7 +371,10 @@ after the 2 days. A follow-up has ended when a card of it landed or was pushed a
 ended too. The state of its GitHub issue does not count. A follow-up with no card yet, one that is building or blocked,
 one with only a shut card, and one closed on GitHub with no card have not ended. A follow-up whose card landed, and
 whose own follow-ups have ended, has ended even when its issue is still open. A follow-up that has not ended keeps its parent card live, and through that parent each card above it in the chain. A card given back with `conveyor.sh retry` keeps its lines in `retried.jsonl`, so the next card of its issue can
-start from its kept work.
+start from its kept work. When the kept patch no longer applies to main and the card goes on to a session, git first
+merges it onto main three ways. If the merge leaves no conflict, the card starts from the merged change, and its
+session and review follow. If the merge leaves a conflict, a session brings the kept patch onto main. A card that would
+land with no review, or whose review loop had finished, gets no merge: a session brings its kept patch onto main.
 Before the pick, the turn moves the lines of these older cards to `archive/`
 in the state folder. The move runs one time in an hour. It moves at most 2,000 cards in one run, the oldest first. If
 more cards are left, the next turn moves the next ones, also within the hour. The card records' lines go to
