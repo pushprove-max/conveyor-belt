@@ -10,7 +10,7 @@
 # are served alone over an ephemeral 127.0.0.1 port with a `script-src 'none'; sandbox` CSP, the tab's scripts are
 # off (DevTools) and each request to another origin fails; a browser that refuses either takes no picture (exit 1).
 # The page argument runs its scripts only when it is a file of the checkout shots runs in or a copy of a file the
-# primary checkout's HEAD holds, as the installed Board's page is (shotstrusted(), never by its text); any other page, such as a generated mockup given as the
+# primary checkout's HEAD or the Board folder of the plugin the Board service runs holds, as the installed Board's page is (shotstrusted(), never by its text); any other page, such as a generated mockup given as the
 # page, is shot as the mockup is.
 # The owner's order of 2026-11-14 keeps every browser out of the tests: the Board's layout tests ran a Chromium a case,
 # side by side across cards with no limit, and blocked cards for hours. The owner allowed this one browser step of a
@@ -210,16 +210,36 @@ process.exit(board && boardPage(fs.readFileSync(page, "utf8")) ? 10 : 0);'
 
 # 0 when <page file> may run its scripts in the browser: it is a file of the project, either by where it is (its real
 # path, links followed, is in the checkout shots runs in, <worktree>, and outside the state folder) or by its bytes
-# (they are a file that the primary checkout's HEAD holds, as each page of the installed Board is, in whatever folder
-# the Board was installed). Never by what its text says, which a generated page can make say anything. Any other page,
+# (they are a file that the primary checkout's HEAD holds, or a file of a Board folder that shotsboards names, as each
+# page of the installed Board is, in whatever folder the Board was installed, whether the project carries the Board or
+# not). Never by what its text says, which a generated page can make say anything. Any other page,
 # such as a card's mockup copy (<worktree>.mockup.html) or a stored mockup ($MOCKUPS, in the state folder), may be
 # generated, so it is shot as the mockup is. Else 1.
 shotstrusted() { # <page file> <worktree>
-  local f w s b
+  local f w s b d n g
   f=$(p_realpath "$1") && w=$(p_realpath "$2") && s=$(p_realpath "$ST") && [ -n "$f" ] && [ -n "$w" ] && [ -n "$s" ] || return 1
   [[ $f == "$w/"* ]] && [[ $f != "$s/"* ]] && return 0
   b=$(git -C "$MAIN" hash-object --no-filters -- "$f" 2>/dev/null) && [ -n "$b" ] || return 1
-  git -C "$MAIN" ls-tree -r HEAD 2>/dev/null | awk -v b="$b" '$2 == "blob" && $3 == b { f = 1 } END { exit !f }'
+  git -C "$MAIN" ls-tree -r HEAD 2>/dev/null | awk -v b="$b" '$2 == "blob" && $3 == b { f = 1 } END { exit !f }' && return 0
+  n=$(wc -c < "$f") || return 1
+  while IFS= read -r d; do
+    [ -d "$d" ] || continue
+    while IFS= read -r -d '' g; do cmp -s -- "$f" "$g" && return 0; done < <(find "$d" -type f -size "${n// /}c" -print0 2>/dev/null)
+  done < <(shotsboards)
+  return 1
+}
+# The Board folders a project with no Board of its own installs its page from (dashboard.sh), one a line: the one of
+# the plugin that the Board's user service runs, which may be another plugin version than this engine's (the
+# dashboard.sh that dashboard_service.sh writes into the systemd unit or the launchd agent, its &lt; &gt; &amp; undone),
+# then the one beside this engine. A service file that is missing or names no dashboard.sh adds no line.
+shotsboards() {
+  local s
+  s=$(sed -nE 's/^ExecStart="[^"]*" "([^"]*\/dashboard\.sh)" --loop$/\1/p' "$HOME/.config/systemd/user/dashboard.service" 2>/dev/null)
+  [ -n "$s" ] || s=$(sed -n '/<string>[^<]*\/dashboard\.sh<\/string>/{s/.*<string>\([^<]*\/dashboard\.sh\)<\/string>.*/\1/;s/&lt;/</g;s/&gt;/>/g;s/&amp;/\&/g;p;}' \
+    "$HOME/Library/LaunchAgents/com.conveyor.dashboard.plist" 2>/dev/null)
+  s=${s%%$'\n'*}
+  [ -z "$s" ] || printf '%s\n' "${s%/*/*}/dashboard"
+  [ -z "${HERE:-}" ] || printf '%s\n' "$HERE/../.claude/dashboard"
 }
 
 # The page argument with dock=closed added to its address part when that part has no dock part, so the Board's

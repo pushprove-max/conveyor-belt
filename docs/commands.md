@@ -644,7 +644,8 @@ Tests:
   from 127.0.0.1, with its scripts off, and the mockup loads nothing else. A picture, style or script file that the
   mockup names does not show. When the browser cannot turn scripts off, the run ends 1 and the mockup is not
   shown. The page runs its own scripts only when it is a file of the worktree, or a copy of a file that the main
-  checkout's last commit holds, as the installed Board's page is in any folder. The browser shows any other page as
+  checkout's last commit holds, or a copy of a Board file of the plugin that the Board's service runs, of any version.
+  The installed Board's page is such a copy in any folder. The browser shows any other page as
   it shows the mockup, with no scripts. A page shown with no
   scripts still gets its `--data` file checked, and a file with no `panels` object stops the run. The browser is the Chromium that
   Playwright installed on the host. The machine runs one browser at a time, and the browser holds one test slot while

@@ -215,6 +215,44 @@ inert main/docs/gen.html
 inert board/gen.html" ] || fail "shotstrusted took the wrong pages as trusted: $out"
 }
 
+# Bug it catches: a project with no Board source of its own installs the plugin's Board (dashboard.sh), so its
+# index.html in the state folder is a copy of no file in the project's HEAD, and shots took the picture with no scripts.
+# The Board service may run another plugin version than shots (after an upgrade), and its page is then a copy of that
+# plugin's Board: the plugin the systemd unit names (sys.html) or the launchd agent names, its &amp; undone (mac.html).
+# A copy of the engine's own plugin Board runs too (eng.html); a page with other bytes (gen.html) does not. HOME is the
+# case's own folder, so no host service file is read.
+t_shotscmdtrustedplugin() {
+  local d=$T/$CASE out f p
+  setup '[]'
+  for p in "$d/eng" "$d/sys" "$d/a&b"; do
+    mkdir -p "$p/conveyor" "$p/.claude/scripts" "$p/.claude/dashboard/parts" \
+      && printf '<script src="app.js"></script><!-- %s -->\n' "${p##*/}" > "$p/.claude/dashboard/parts/index.html" || fail "the plugin $p"
+  done
+  mkdir -p "$ST/dashboard" "$d/h1/.config/systemd/user" "$d/h2/Library/LaunchAgents" \
+    && cp "$d/eng/.claude/dashboard/parts/index.html" "$ST/dashboard/eng.html" \
+    && cp "$d/sys/.claude/dashboard/parts/index.html" "$ST/dashboard/sys.html" \
+    && cp "$d/a&b/.claude/dashboard/parts/index.html" "$ST/dashboard/mac.html" \
+    && printf '<script src="app.js"></script><!-- other -->\n' > "$ST/dashboard/gen.html" \
+    && printf '[Service]\nExecStart="/bin/bash" "%s" --loop\n' "$d/sys/.claude/scripts/dashboard.sh" > "$d/h1/.config/systemd/user/dashboard.service" \
+    && printf '<key>ProgramArguments</key><array><string>/bin/bash</string><string>%s</string><string>--loop</string></array>\n' \
+      "$d/a&amp;b/.claude/scripts/dashboard.sh" > "$d/h2/Library/LaunchAgents/com.conveyor.dashboard.plist" || fail "the case's pages"
+  # shellcheck disable=SC2034 # MAIN and HERE are read by shotstrusted, in the sourced file.
+  out=$(MAIN=$R; HERE=$d/eng/conveyor; . "$SRC/lib/portable.sh" && . "$SRC/commands/shots.sh" || exit 9
+    for h in h1 h2; do
+      for f in eng sys mac gen; do
+        if HOME=$d/$h shotstrusted "$ST/dashboard/$f.html" "$R"; then echo "$h runs $f"; else echo "$h inert $f"; fi
+      done
+    done)
+  [ "$out" = "h1 runs eng
+h1 runs sys
+h1 inert mac
+h1 inert gen
+h2 runs eng
+h2 inert sys
+h2 runs mac
+h2 inert gen" ] || fail "shotstrusted on installed plugin Boards (h1: systemd unit, h2: launchd agent) gave: $out"
+}
+
 # Bug it catches: a page shot with no scripts skipped the snapshot's check, so the output of conveyor.sh snapshot (no
 # panels object) was taken as --data. It is refused (exit 2) before the run, whatever the page is.
 t_shotscmdbadsnap() {
