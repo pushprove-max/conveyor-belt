@@ -192,3 +192,13 @@ test('/units PICK ORDER counts a landed part not closed yet as done, and says ho
   const { notClosed: _n, ...old } = um
   assert.match(line({ ...SNAP, open: { umbrellas: [{ ...old, done: 3 }] } }), /#74 +3 of 9 done · #83 in flight {2}the plan/)
 })
+// Bug it catches: in a 24-column dock (ID column 7, 15 columns for Parts) the parent's row was cut at the width to
+// "8 of 9 done, 5…", losing "not closed yet" and "#83 in flight". The counts wrap under Parts, cut nowhere.
+test('/units PICK ORDER wraps a parent\'s counts under Parts in a narrow dock, cutting none of them', () => {
+  const um = JSON.parse(execFileSync('python3', ['-S', fileURLToPath(new URL('../conveyor/pylib/tests/partsfx.py', import.meta.url))], { encoding: 'utf8' }))
+  const lines = pickModel(state({ ...SNAP, open: { umbrellas: [um] } }).snap, 24).map(plain)
+  const at = lines.findIndex(l => l.startsWith('#74 '))
+  const rows = lines.slice(at, at + 5)
+  assert.ok(rows.every(l => l.length <= 24 && !l.includes('…')), rows.join('\n'))
+  assert.equal(rows.join(' ').replace(/^#74 +/, '').replace(/ +/g, ' '), '8 of 9 done, 5 not closed yet · #83 in flight the plan')
+})

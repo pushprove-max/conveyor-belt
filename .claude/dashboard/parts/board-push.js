@@ -671,7 +671,7 @@
 
   // The parts of each open parent (an issue with GitHub sub-issues: open.umbrellas) as one row: the parent's title, its parts done of all
   // with a bar (partsDone), and its parts being built with their step. The row opens to every part with its state (landed: closed, landed
-  // today, or landed and not pushed; building, with its step; blocked; waiting: any other) and, for a part whose card is in Held or Queue
+  // today, landed and not pushed, or counted done by the snapshot; building, with its step; blocked; waiting: any other) and, for a part whose card is in Held or Queue
   // (a blocked part too, when Held lists it), a link to that card. A part whose card is only in On the belt, Needs you or Landed today,
   // which this panel does not draw, has Show its card on a page with drawers (index.html: parts/board-drawers.js); else no link.
   // raw: every column's cards (unshaped); a part's card is looked up there, in the column it is in, closed or not.
@@ -687,7 +687,7 @@
   const partChip = (p) => S.ctx.chip(p.state === 'building' && p.step ? `building: ${p.step}` : p.state,{ landed: 'ok', building: 'info', blocked: 'bad' }[p.state]);
   // A parent's parts count as the snapshot gives it (u: its open.umbrellas entry; with no done or all, its closed refs and refs): "<done> of <all> done", and ", <n> not closed yet" for the done parts still open on GitHub (notClosed).
   const partsDone = (u, refs, closed) => { const done = num(u.done) ?? closed.length, all = num(u.all) ?? refs.length, open = num(u.notClosed) ?? 0; return { done, all, text: `${done} of ${all} done${open > 0 ? `, ${open} not closed yet` : ''}` }; };
-  function partState(ref, closed, raw) {
+  function partState(ref, closed, raw, built = []) {
     const m = /^#(\d+)$/.exec(ref), n = m ? Number(m[1]) : null;
     const of = (k, keep = () => true) => (n === null ? null : (raw[k] || []).find((x) => x && x.issue === n && keep(x)) || null);
     const at = (col, card) => (card ? { card, col } : {});
@@ -702,10 +702,10 @@
     if ((c = of('landed'))) return { state: 'landed', card: c, col: 'landed' };
     // Landed on an earlier day with push off, not pushed yet: Landed today no longer lists it, Held does.
     if ((c = of('held', notPushed))) return { state: 'landed', card: c, col: 'held' };
-    // Queued, waiting on another issue (in Queue), held or waiting for the owner's yes (Needs you): not being built.
+    // Queued, waiting on another issue (in Queue), held or waiting for the owner's yes (Needs you): not being built; landed when the snapshot counts it done (built: its parent's open.umbrellas built), as on a later day with its pull request not merged.
     const col = drawn || (of('needs') ? 'needs' : undefined);
     const open = n === null ? null : issues(S.d.open && S.d.open.issues).find((x) => x && x.issue === n);
-    return { state: 'waiting', ...at(col, col && of(col)), title: ((col && of(col)) || open || {}).title };
+    return { state: built.includes(ref) ? 'landed' : 'waiting', ...at(col, col && of(col)), title: ((col && of(col)) || open || {}).title };
   }
   // The slices of an umbrella (a split issue's, or a parent's parts: its held entry's umbrella), as numbers.
   const slicesOf = (x) => issues(x && x.umbrella).filter((n) => num(n) !== null);
@@ -749,7 +749,7 @@
     list.forEach((u) => {
       const refs = issues(u.parts).filter((r) => typeof r === 'string'), closed = issues(u.closed);
       const { done, all, text } = partsDone(u, refs, closed);
-      const parts = refs.map((ref) => ({ ref, ...partState(ref, closed, raw) }));
+      const parts = refs.map((ref) => ({ ref, ...partState(ref, closed, raw, issues(u.built)) }));
       const det = h('details', 'board-parent');
       det.dataset.issue = String(u.issue);
       det.open = S.partsOpen.has(u.issue);
@@ -795,6 +795,6 @@
         .observe(document.documentElement, { attributes: true, attributeFilter: ['data-ct-dest'] });
     }
     return { caseCounts, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, guarded, split, countMap, counted, colShown, countLine, countPressed: pressed,
-      slicesOf, sliceState, partChip, partsDone, parents, lastHead, newestRun };
+      slicesOf, sliceState, partChip, partsDone, partState, parents, lastHead, newestRun };
   });
 })();

@@ -261,7 +261,7 @@ the note under **Pause all projects** say what the button does, at each width.
     columns, each open parent issue is one row: its title, its parts done of all with a bar, and each part being built
     with its step. A part is done when its issue is closed, or when its card landed and no card of it (a follow-up or
     a slice) is still open. When some done parts are still open on GitHub, the count says how many: `8 of 9 done, 5
-    not closed yet`. `/units` shows the same count in PICK ORDER. Open the row to see each part as landed, building, waiting or blocked. A part in Held or Queue has
+    not closed yet`. `/units` shows the same count in PICK ORDER. Open the row to see each part as landed, building, waiting or blocked. Each done part shows as landed. A part in Held or Queue has
     **Show its card**. A blocked part is also in Needs you ([Issues](commands.md#issues)). In the Control Tower
     v2, a part that is building, blocked or landed has **Show its card** too. It opens the card in a drawer
     at the right: **Card #N** with its step, start time, cost and seats and **Open on Live Floor**; **Blocked #N**

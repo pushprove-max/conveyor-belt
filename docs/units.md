@@ -259,7 +259,8 @@ not be read, a fetch error and the snapshot age note. These wrap too, so no numb
 
 - The pass line of a whole-suite run that runs failed cases again goes on a line of its own. On a very narrow pane,
   `failed cases again:` and the pass go on two lines.
-- In PICK ORDER, a parent's title goes on lines under its row when its counts leave it no room, and a dependency's
+- In PICK ORDER, a parent's title goes on lines under its row when its counts leave it no room. Counts that are too
+  wide for the `Parts` column (a narrow pane) break at their spaces onto lines under it. A dependency's
   state under `Requires` breaks at its spaces. When a long project name leaves too little room beside the issue ID,
   the counts, the title and the states go on lines under the ID, indented by two spaces.
 - In QUEUE, the `follow-up` and `retried` flags go on a line under the row when they leave the title no room. When

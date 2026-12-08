@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The snapshot's parts done of a parent (open.umbrellas done and notClosed, snapopen.partbuilt()): which landed parts
-still open on GitHub count as done. Run by conveyor/unit/unit.sh when the module below changes, or from the
-repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_partsdone.py."""
+"""The snapshot's parts done of a parent (open.umbrellas done, notClosed and built of the record snapmain.out() gives,
+snapopen.partbuilt()): which landed parts still open on GitHub count as done. Run by conveyor/unit/unit.sh when a
+module below changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_partsdone.py."""
 # unit: conveyor/pylib/snapshot/snapopen.py
+# unit: conveyor/pylib/snapshot/snapmain.py
 import importlib
 import os
 import sys
@@ -26,8 +27,15 @@ class PartsDone(unittest.TestCase):
     # that issue waits for its pull request to merge, though no card of the part is open. One whose follow-up issue
     # (90) has no landed card (77) stays not done.
     def test_landed_follow_up_issue_still_open_counts_done(self):
-        u = partsfx.parent([row(77), row(78), row(91)], closed=[], parents={"90": 77, "91": 78}, more=[90, 91])
+        u = partsfx.parent([row(77, followups=[90]), row(78, followups=[91]), row(91)], closed=[], more=[90, 91])
         self.assertEqual((u["done"], u["notClosed"]), (1, 1))
+
+    # Bug it catches: the Board labelled a done part still open on GitHub "waiting" once Landed today dropped it, as the
+    # snapshot gave the count but not which parts it counts. built names them: the open parts done counts, in the
+    # record the snapshot writes (snapmain.out(), through partsfx.parent()), so a record that drops built fails here.
+    def test_built_names_the_open_parts_done_counts(self):
+        u = partsfx.nine()
+        self.assertEqual((u["done"], u["built"]), (8, ["#75", "#76", "#77", "#81", "#82"]))
 
 
 if __name__ == "__main__":

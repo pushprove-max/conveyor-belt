@@ -2111,9 +2111,15 @@ export const pickModel = (snap: Snap, w: number): Line[] => {
       const title = u.title ? shortTitle(u.title) : ''
       if (stack) return [fitWidth([{ t: pidOf(u), c: C.name, b: true }], w), ...pieces(`${counts}${flight}`, w - 2).map((p): Line => [{ t: `  ${p}` }]),
         ...(title ? pieces(title, w - 2) : []).map((p): Line => [{ t: `  ${p}`, c: C.name }])]
-      const row: Seg[] = [{ t: `${padR(pidOf(u), idW)}  `, c: C.name, b: true }, { t: counts }, ...(flight ? [{ t: flight, c: C.work }] : [])]
+      const id: Seg = { t: `${padR(pidOf(u), idW)}  `, c: C.name, b: true }, row: Seg[] = [id, { t: counts }, ...(flight ? [{ t: flight, c: C.work }] : [])]
+      const under = (t: string, c?: string) => pieces(t, w - at).map((p): Line => fitWidth([{ t: `${' '.repeat(at)}${p}`, ...(c ? { c } : {}) }], w))
+      // Counts wider than the Parts column (a narrow dock) wrap under it at their spaces: the width would cut them.
+      if (at + cols(`${counts}${flight}`) > w) {
+        const [first = '', ...more] = pieces(`${counts}${flight}`, w - at)
+        return [fitWidth([id, { t: first }], w), ...more.flatMap(p => under(p)), ...(title ? under(title, C.name) : [])]
+      }
       if (!title || cols(plain(row)) + 2 + cols(title) <= w) return [fitWidth([...row, ...(title ? [{ t: `  ${title}`, c: C.name }] : [])], w)]
-      return [fitWidth(row, w), ...pieces(title, w - at).map((p): Line => fitWidth([{ t: `${' '.repeat(at)}${p}`, c: C.name }], w))]
+      return [fitWidth(row, w), ...under(title, C.name)]
     }),
     ...(waits.length ? [fitWidth([{ t: stack ? 'Waiting' : `${padR('Waiting', idW)}  Requires`, d: true }], w)]
       : snap.queue === null ? [empty('not read: GitHub did not list the issues')] : snap.umbrellas.length ? [] : all ? [empty('nothing waiting')]
