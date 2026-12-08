@@ -63,14 +63,15 @@ planlabels() { # <k> <body>
   printf '%s\t%s\n' "$ty" "$a"
 }
 # heldcheck <usage> <parent | -> <title> <body> [<title> <body>]...: the checks heldissues makes of each part before
-# it files the first, with no write; for a plan's issue (<parent> `-`) it sets the caller's labs[k] (planlabels()), and
+# it files the first, with no write, the mockup Controls check of the Foreman's filing hook among them (a body with a
+# `Mockup lines:` line needs a `## Controls` section, pylib/foreman/filing_actions.py issue_no_actions); for a plan's issue (<parent> `-`) it sets the caller's labs[k] (planlabels()), and
 # makes the checks that would stop the filing part way: the Foreman's benefit line (benefit_line(),
 # pylib/foreman/common_filing.py: a line that starts `Benefit:` or `Guards:` and some text) and the two of gh_write
 # (lib/issues.sh): in a public repository (privmode()), the privacy check of the title and body (privwords()), and the
 # check that it is not about Conveyor itself (pluginissue(), lib/issueform.sh), each of the title as filed (its first
 # 200 characters).
 heldcheck() { # <usage> <parent | -> <title> <body> [<title> <body>]...
-  local use=$1 p=$2 i j k t body h l r ty w=part pm='' pf
+  local use=$1 p=$2 i j k t body h l r ty w=part pm='' pf ca
   shift 2
   [ "$p" != - ] || { w=issue; pm=$(privmode) || { echo "conveyor: privacy: the check could not be made; nothing filed" >&2; return 2; }; }
   for ((i = 1; i < $#; i += 2)); do
@@ -83,6 +84,10 @@ heldcheck() { # <usage> <parent | -> <title> <body> [<title> <body>]...
     ! grep -qE '^[[:space:]]*##[[:space:]]+What to build[[:space:]]*$' <<<"$h" || grep -qE '^[[:space:]]*##[[:space:]]+Design[[:space:]]*$' <<<"$h" \
       || { echo "conveyor: $w $k has a \"## What to build\" section and no \"## Design\" section, which decides what it leaves open (where new data is kept and its key, each limit with its unit, the one place that reads it): add it and run the command again; nothing filed" >&2; return 2; }
     issueform "$body" > /dev/null || { echo "conveyor: $w $k: $ISSUEFORM_WHY Nothing filed." >&2; return 2; }
+    # The Foreman's mockup Controls check (filing_actions.issue_no_actions): planissues run directly (plan preflight,
+    # plan file) never reaches the Foreman's check of an ask's bodies. Its output goes in ca, not h: planlabels reads h.
+    ca=$(printf '%s' "$body" | PYTHONPATH=${FENCES_PY%/pylib/*} python3 -S -c "$PYMOD" pylib.foreman.filing_actions 2>&1) \
+      || { echo "conveyor: $w $k: ${ca//$'\n'/; } Nothing filed." >&2; return 2; }
     [ "$p" = - ] || continue
     labs[k]=$(planlabels "$k" "$h") || return 2
     grep -qE '^[[:space:]]*(Benefit|Guards):[[:space:]]*[^[:space:]]' <<<"$body" \

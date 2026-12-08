@@ -112,6 +112,22 @@ t_planmockuplabels() {
   pf_nowrite "the preflight of a mockup control with no Controls bullet"
 }
 
+# Bug it catches: plan preflight and plan file run planissues directly, and its heldcheck made no mockup Controls check
+# (filing_actions.issue_no_actions, made only on the Foreman's ask path), so an issue with "Mockup lines:" and no
+# "## Controls" section (its range M4-5 draws no control, so the label check has none to ask for), or a Controls
+# bullet that no Done-when bullet clicks, passed.
+t_planmockupactions() {
+  pf_setup
+  pf_batch "${PFB2/'## Done when'/$'Mockup lines: M4-5\n\n## Done when'}" "$PFB3"
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue 2: Not run: this issue builds mockup lines, and has no "## Controls" section' "$T/$CASE/out" \
+    || fail "an issue with Mockup lines and no Controls section did not refuse the preflight: $(cat "$T/$CASE/out")"
+  pf_nowrite "the preflight of an issue with Mockup lines and no Controls section"
+  pf_batch "$PFB2" "${PFB3/'- A test clicks "Start" and sees the first step.'/'- A test sees the first step.'}"
+  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue 3: Not run: the "## Controls" section names "Start", and no "## Done when" bullet operates it' "$T/$CASE/out" \
+    || fail "a Controls bullet that no Done-when bullet clicks did not stop the filing: $(cat "$T/$CASE/out")"
+  pf_nowrite "the filing of a Controls bullet that no Done-when bullet clicks"
+}
+
 # Bug it catches: the label check of planissues --mockup read a control's text on its tag's line alone and skipped a
 # select, so a button whose text is on the next line, or a select, passed with no Controls bullet; it read a tag's
 # text by hand, so a ">", a "</button>" or a "selected" in a quoted attribute value, or a character reference such as

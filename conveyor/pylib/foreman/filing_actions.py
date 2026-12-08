@@ -11,9 +11,14 @@ refused, not skipped (a `*`, `+` or numbered marker, or an indent, too). For eac
 clicks, presses, types, selects or submits outside the label.
 It reads the sections by the filing checks' one reader, common.sections(), and the Done-when items as the card gets
 them (filing_donewhen._dwbullets: the bullets at the least indent), and keeps no data. planissues --mockup reads a body's
-Controls bullets by _controls() too (mockup_labels)."""
+Controls bullets by _controls() too (mockup_labels).
+Run on its own with a body on stdin, it prints that body's refusal and exits 1, or exits 0 when it passes: heldcheck()
+(commands/parts.sh) runs it so, as a plan filed by `conveyor.sh planissues` directly (plan preflight, plan file) is not
+checked by _bodies."""
 import re
+import sys
 
+from .. import fences
 from . import common, filing_donewhen
 
 NO_ACTIONS = ('Not run: this issue builds mockup lines, and has no "## Controls" section that says what each control '
@@ -53,3 +58,23 @@ def issue_no_actions(text):
         if m.group(2) != "no action" and not any(q in b and _OPERATE.search(b.replace(q, " ")) for b in dw):
             return NO_OPERATE.replace("<label>", m.group(1))
     return None
+
+
+def main(argv):
+    if argv:
+        print("usage: filing_actions < <body>", file=sys.stderr)
+        return 2
+    try:
+        text = common.unfenced(sys.stdin.buffer.read().decode("utf-8", "surrogateescape"))
+    except fences.Unparsed as e:
+        print(f"the fence reader cannot read the body ({e})", file=sys.stderr)
+        return 2
+    why = issue_no_actions(text)
+    if why:
+        print(why)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
