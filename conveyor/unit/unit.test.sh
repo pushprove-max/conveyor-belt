@@ -3,29 +3,46 @@
 # timeout: 180
 # (its last case runs every unit file, about 60 s alone: 60 s timed it out under a loaded Test step)
 # The unit runner, unit.sh (issue 1620): it runs the unit cases of a changed engine file with none of the engine
-# cases' setup, from a folder that is no git repository, in under a second.
+# cases' setup, from a folder that is no git repository, and makes none.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 rc=0
 no() { echo "not ok - $*"; rc=1; }
-# unit <arg>...: the runner's run from a folder that is no git repository (it needs none), its output in $T/out, its
-# exit in $T/rc and its time in ms in $T/ms.
+# unit <arg>...: the runner's run from a folder that is no git repository (it needs none), its output in $T/out and
+# its exit in $T/rc.
 unit() {
-  local s=${EPOCHREALTIME/[.,]/}
   (cd "$T/none" && bash "$HERE/unit.sh" "$@") > "$T/out" 2>&1; echo $? > "$T/rc"
-  echo $(((${EPOCHREALTIME/[.,]/} - s) / 1000)) > "$T/ms"
 }
-mkdir "$T/none"
+mkdir "$T/none" "$T/bin" "$T/slow"
+# A git that records each call that makes a repository (init, clone, worktree: a scratch repository, as an engine
+# case's setup makes) and runs the real git for each call. A git that needs no repository (hash-object) stays allowed.
+# It finds the subcommand after git's own options, so `git -C "$R" init` is recorded as well.
+{ printf '#!/usr/bin/env bash\nlog=%q real=%q\n' "$T/git.calls" "$(command -v git)"
+  cat <<'EOF'
+a=("$@") i=0
+while [ "$i" -lt "${#a[@]}" ]; do
+  case ${a[i]} in -C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env) i=$((i + 2)) ;; -*) i=$((i + 1)) ;; *) break ;; esac
+done
+case ${a[i]:-} in init|clone|worktree) echo "git $*" >> "$log" ;; esac
+exec "$real" "$@"
+EOF
+} > "$T/bin/git" && chmod +x "$T/bin/git"
+# A sed that waits 1.1 s on its first call only: a unit run slower than a second, as on a loaded host.
+slow='[ -e "%s/slept" ] || { : > "%s/slept"; sleep 1.1; }' # sleep: the case is about a run slower than a second
+printf "#!/usr/bin/env bash\n$slow\nexec %q \"\$@\"\n" "$T" "$T" "$(command -v sed)" > "$T/slow/sed" && chmod +x "$T/slow/sed"
 # The number of cases portable.unit.sh defines, so a case added there is expected to run, not read as a failure.
 cases=$(grep -c '^u_[A-Za-z0-9_]*() {' "$HERE/portable.unit.sh")
 
 # Bug: no unit layer: a check of one function's logic paid for a scratch repository and a card run. A change to
-# portable.sh runs its unit cases, all pass, and the whole run takes under a second.
-unit conveyor/lib/portable.sh
-grep -q "^unit: $cases cases of 1 unit files, 0 failed" "$T/out" && [ "$(cat "$T/rc")" = 0 ] && [ "$(cat "$T/ms")" -lt 1000 ] \
-  && echo "ok - a change to portable.sh runs its unit cases in $(cat "$T/ms") ms" \
-  || no "unit.sh conveyor/lib/portable.sh: exit $(cat "$T/rc"), $(cat "$T/ms") ms: $(cat "$T/out")"
+# portable.sh runs its unit cases, all pass, and the run makes no git repository.
+# Bug: this case failed at random in loaded suite runs: it also asked for the run to end in under 1000 ms, and a run of
+# 1075 ms with all cases passed failed it. The run here is made slower than a second and must pass all the same.
+PATH="$T/slow:$T/bin:$PATH" unit conveyor/lib/portable.sh
+[ -e "$T/slept" ] || no "the slow sed was not called, so the run was not made slower than a second"
+grep -q "^unit: $cases cases of 1 unit files, 0 failed" "$T/out" && [ "$(cat "$T/rc")" = 0 ] && [ ! -e "$T/git.calls" ] \
+  && echo "ok - a change to portable.sh runs its unit cases and makes no git repository, in a run slower than a second" \
+  || no "unit.sh conveyor/lib/portable.sh: exit $(cat "$T/rc"), git calls: $(cat "$T/git.calls" 2>/dev/null): $(cat "$T/out")"
 
 # Bug: a changed file no unit file names runs unit cases all the same (or fails the checks).
 unit conveyor/lib/pack.sh
