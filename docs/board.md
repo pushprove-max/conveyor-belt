@@ -2479,6 +2479,16 @@ its issue or card. You cannot check it or edit it again. To dismiss a pattern, t
 cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop**, **Dismiss**, **File N selected
 cards** and the buttons of the self-heal parts below send to the build machine.
 
+Under the cards of a pattern with a match or a signature is a line about the recent commits that it also fits:
+`Also fits <hits> of the <commits> commits through <short head> (<days> days)`. The scan reads the newest 500 commits
+of its head commit. It does not read merges or the proof commits of the pattern. With no hit, the line is
+`Fits no other commit of the <commits> through <short head> (<days> days)`. When the time limit stopped the count, the
+line ends with "stopped at the time limit", and the numbers are of the commits that it read before the stop. Under the
+line are up to 3 of these commits, the newest first. Each shows its short SHA and the file and line that the pattern
+fits. When the project's origin is on GitHub, the SHA is a link to the commit, and the file and line are a link to
+that line in that commit. A pattern with no match and no signature has no such
+line. Many hits in commits that fixed nothing can show that its match or signature is wrong.
+
 When the scan read the self-heals, its drawer has four more parts:
 
 - **Promote to harm**: the self-heals that the scan finds to be real bugs, then the open P0 and P1 harm entries and

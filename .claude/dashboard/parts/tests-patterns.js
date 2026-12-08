@@ -19,7 +19,8 @@
 // it recurs a week, its status in the store, Matches <n> of <m> proof commits when its MATCH line was matched
 // (matchText()) and Dismiss (pattern-scan-dismiss [<id>, <pattern>, --why, <reason>]); under
 // each pattern its cards, each with a checkbox, the commits that prove it (linked in the project's repoUrl), its text and
-// a fold to edit its title and text (none for a card filed: the scan's filed), and File N selected cards
+// a fold to edit its title and text (none for a card filed: the scan's filed), then the recent commits its detector
+// also fits (alsoFits(): an Also fits line and up to 3 linked commits with their file and line), and File N selected cards
 // (pattern-scan-file [<id>, --cards <n>,..., --edit <n> <title> <text>...], as the Suite speed box files: fileCards(),
 // parts/tests-suite.js). Each landed pattern shows the hits and exposed commits before and after its card landed and
 // their state (landedRow()), the time limit of a count that was ended, the old rates a week as an estimate, Waiting for
@@ -258,6 +259,34 @@
     const m = obj(p.matchProof), n = m && num(m.shows), of = m && num(m.of);
     return n === null || of === null ? null : `Matches ${n} of ${of} proof commits`;
   }
+  // The Also fits part of a pattern (alsoFits {hits, commits, days, partial, head, sample}, tools/detectors.py also(),
+  // kept on the pattern by lib/patternscan.sh psmatches()): {line, sample}, the line "Also fits <hits> of the <commits>
+  // commits through <short head> (<days> days)" or, with 0 hits, "Fits no other commit of the <commits> through ...",
+  // ending ", stopped at the time limit" when partial; sample, its entries {sha, file, line} that read. null for
+  // alsoFits null (no detector, or no commit read) or one it does not read.
+  function alsoFits(p) {
+    const a = obj(p.alsoFits), hits = a && num(a.hits), n = a && num(a.commits), days = a && num(a.days);
+    if (hits === null || n === null || days === null || typeof a.head !== 'string' || !SHA.test(a.head)) return null;
+    const at = `through ${a.head.slice(0, 7)} (${plural(days, 'day', 'days')})${a.partial === true ? ', stopped at the time limit' : ''}`;
+    const sample = list(a.sample).filter((x) => obj(x) && typeof x.sha === 'string' && SHA.test(x.sha) && typeof x.file === 'string' && x.file && num(x.line) !== null);
+    return { line: hits ? `Also fits ${hits} of the ${n} commits ${at}` : `Fits no other commit of the ${n} ${at}`, sample };
+  }
+  // The Also fits list under a pattern's cards: its line, then each sample entry as its short SHA (linked as a proof
+  // commit is, proofEl()) and its `file:line` as code, a link to that line at the sample's own commit (codeEl(), ref
+  // the sample's sha: the line may have moved or gone at HEAD); null with no Also fits part.
+  function alsoPart(p, repo) {
+    const a = alsoFits(p);
+    if (!a) return null;
+    const ul = S.ctx.h('ul', 'tests-list tests-patterns-also');
+    ul.dataset.item = 'also';
+    ul.append(filled('li', 'board-from', a.line, repo));
+    a.sample.forEach((x) => {
+      const li = S.ctx.h('li', 'tests-patterns-also-hit');
+      li.append(proofEl(x.sha, repo), ' ', S.ctx.text.codeEl(repo, `${x.file}:${x.line}`, new Set([x.file]), 'tests-patterns-proof', x.sha).el);
+      ul.append(li);
+    });
+    return ul;
+  }
   function patternRow(l, p, cs, pk, repo) {
     const h = S.ctx.h, li = h('li', 'tests-patterns-pattern'), per = num(p.baselinePerWeek), st = statusEls(p, repo);
     li.dataset.item = `pattern:${p.id}`;
@@ -270,6 +299,8 @@
     if (!gone(p.id)) li.append(dismissRow(l, p, pk));
     const mine = cs.filter((c) => c.pattern === p.id);
     if (mine.length) { const ul = h('ul', 'tests-list tests-patterns-cards'); mine.forEach((c) => ul.append(cardRow(l, c, pk, repo))); li.append(ul); }
+    const also = alsoPart(p, repo);
+    if (also) li.append(also);
     return li;
   }
   // ---- the self-heal triage of a scan that read the self-heals ----
