@@ -92,19 +92,36 @@
     const c = controls.find((x) => x.text.toLowerCase() === t.toLowerCase());
     return c ? { anchor: said(c), control: c.text, why: '' } : none(`Not put on "${t}": this version has no control of that name.`);
   }
-  const docs = new Map();  // repo, plan, name and digest -> {busy, controls, failed}: a version's controls as read
-  // The controls of version v of plan id, read once (done: called when the read ends); null until read.
-  function readDoc(repo, id, v, done) {
-    const k = [repo, id, v.name, v.digest].join('\n');
-    if (docs.has(k)) return docs.get(k);
-    const r = { busy: true, controls: null, failed: '' };
-    docs.set(k, r);
-    if (typeof window.fetch !== 'function') { r.busy = false; r.failed = 'this browser cannot read it'; return r; }
-    window.fetch(mockUrl(repo, id, v))
+  // repo, plan, name and digest -> {busy, controls, failed, plan}: a version's controls as read, under plan record plan
+  const docs = new Map();
+  const docKey = (repo, id, v) => [repo, id, v.name, v.digest].join('\n');
+  // Version v of plan id read now, by its name and digest: a promise of its controls, or of the server's refusal.
+  function fetchDoc(repo, id, v) {
+    if (typeof window.fetch !== 'function') return Promise.reject(new Error('this browser cannot read it'));
+    return window.fetch(mockUrl(repo, id, v))
       .then((res) => (res.ok ? res.text() : Promise.reject(new Error(`the server answered ${res.status}`))))
-      .then((t) => { r.controls = controlsOf(new window.DOMParser().parseFromString(String(t), 'text/html')); }, (e) => { r.failed = (e && e.message) || String(e); })
+      .then((t) => controlsOf(new window.DOMParser().parseFromString(String(t), 'text/html')));
+  }
+  const failure = (e) => (e && e.message) || String(e);
+  // The controls of version v of plan record plan, read once (done: called when the read ends); null until read. A
+  // failed read is kept only while plan is the record in view: once the plan list is read again (each read gives new
+  // records), the version is read again, as it may be back at its digest.
+  function readDoc(repo, plan, v, done) {
+    const k = docKey(repo, plan.id, v), was = docs.get(k);
+    if (was && !(was.failed && was.plan !== plan)) return was;
+    const r = { busy: true, controls: null, failed: '', plan };
+    docs.set(k, r);
+    fetchDoc(repo, plan.id, v)
+      .then((c) => { r.controls = c; }, (e) => { r.failed = failure(e); })
       .finally(() => { r.busy = false; done(); });
     return r;
+  }
+  // The check of a lab frame of version v of api.plan, just drawn: a frame asks the server for v on each draw, and the
+  // Board cannot see what it got, so it reads v again at once, kept as readDoc's. A promise of '' if the server still
+  // serves v by its digest, or of why not; on a failure the lab is drawn again, and its layer then takes no pin or box.
+  function frameCheck(api, v) {
+    const k = docKey(api.repo, api.plan.id, v), keep = (controls, failed) => docs.set(k, { busy: false, controls, failed, plan: api.plan });
+    return fetchDoc(api.repo, api.plan.id, v).then((c) => { keep(c, ''); return ''; }, (e) => { keep(null, failure(e)); api.paint(); return failure(e); });
   }
   // ---- the lab ----
   function seg(h, label, opts, on, id, pick, off = () => false) {
@@ -139,12 +156,14 @@
     const v = list.find((x) => x.name === st.version) || list[list.length - 1];
     if (!v) { sec.append(h('p', 'board-from', 'The plan has no mockup to show yet. Ask the planner in the chat below.')); return sec; }
     st.version = v.name;
-    const vp = vpOf(st.viewport), tool = vp[3] ? st.tool : 'browse', doc = readDoc(api.repo, api.plan.id, v, api.paint);
+    // A version the server refused (saved again since the plan list was read) takes no pin or box: its frame shows
+    // the server's error page, not the text of v.digest.
+    const vp = vpOf(st.viewport), doc = readDoc(api.repo, api.plan, v, api.paint), pinnable = vp[3] && !doc.failed, tool = pinnable ? st.tool : 'browse';
     const here = vp[3] ? pinsOn(st, v.digest, vp[0], st.theme) : [], open = here.filter((p) => p.status === 'open');
     // A change of version, width or theme closes the composer: what it holds is of the one it was opened on.
     const scope = (fn) => () => { fn(); st.draft = null; st.reply = null; st.active = ''; api.paint(); };
     const bar = h('div', 'mock-toolbar'), pick = h('div', 'mock-pick');
-    bar.append(seg(h, 'Annotation tool', TOOLS, tool, 'plan-mock-tool', (k) => { st.tool = k; st.draft = null; api.paint(); }, () => !vp[3]),
+    bar.append(seg(h, 'Annotation tool', TOOLS, tool, 'plan-mock-tool', (k) => { st.tool = k; st.draft = null; api.paint(); }, () => !pinnable),
       seg(h, 'Viewport', VIEWPORTS.map(([k, label]) => [k, label]), vp[0], 'plan-mock-vp', (k) => scope(() => { st.viewport = k; })()),
       seg(h, 'Mockup theme', THEMES, st.theme, 'plan-mock-theme', (k) => scope(() => { st.theme = k; })()),
       btn(h, st.fit ? 'Fit: on' : 'Exact px', 'btn btn-quiet', 'plan-mock-fit', () => { st.fit = !st.fit; api.paint(); }));
@@ -157,6 +176,7 @@
     sec.append(bar);
     if (st.draft) sec.append(composer(h, ctx, st, api, v, doc));
     if (st.said) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), st.said, '', new Set(), 'why'));
+    if (vp[3] && doc.failed) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), `The Board could not read ${v.name} (${doc.failed}): it may have been saved again. No pin or box can be put on it until the Board reads the plan again.`, '', new Set(), 'why'));
     const grid = h('div', 'mock-grid'), side = h('div', 'mock-pins');
     grid.append(canvas(h, ctx, st, api, v, vp, tool, here), side);
     side.append(h('strong', null, `Pins on ${v.name} (${vp[1]}, ${st.theme})`));
@@ -197,7 +217,7 @@
     const mark = h('span', 'mock-mark');
     mark.style.left = `${st.mark.x}%`; mark.style.top = `${st.mark.y}%`;
     layer.append(mark);
-    placing(layer, mark, st, api, tool);
+    placing(layer, mark, st, api, tool, v.digest, tool === 'browse' ? null : frameCheck(api, v));
     stage.append(frame(h, mockUrl(api.repo, api.plan.id, v), `Mockup ${v.name}, ${vp[1]}, sandboxed`, st.theme), layer);
     if (st.fit) { stage.classList.add('fit'); after(() => fit(stage)); }
     scroll.append(stage);
@@ -208,8 +228,10 @@
     return box;
   }
   // The layer's ways to open a composer with tool: a click (pin), a drag (box), or Enter at the mark the arrow keys move.
-  function placing(layer, mark, st, api, tool) {
-    const open = (kind, x, y, w, hh) => { st.draft = { kind, x, y, w, h: hh, editId: '', text: '', anchor: '', why: '' }; st.reply = null; api.paint(); quiet('plan-pin-text'); };
+  // The draft keeps digest, the sha256 of the version the frame was asked for, and seen, the frameCheck() of the frame
+  // it was put on: its points are of v's text only if that check ends well, whatever a later read of v gives.
+  function placing(layer, mark, st, api, tool, digest, seen) {
+    const open = (kind, x, y, w, hh) => { st.draft = { kind, x, y, w, h: hh, editId: '', text: '', anchor: '', why: '', digest, seen }; st.reply = null; api.paint(); quiet('plan-pin-text'); };
     const pct = (e) => { const r = layer.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? { x: clamp(((e.clientX - r.left) / r.width) * 100), y: clamp(((e.clientY - r.top) / r.height) * 100) } : null; };
     layer.addEventListener('click', (e) => { const p = tool === 'pin' && !e.target.closest('[data-pin]') ? pct(e) : null; if (p) open('pin', p.x, p.y, 0, 0); });
     layer.addEventListener('mousedown', (e) => { if (tool === 'box' && !e.target.closest('[data-pin]')) st.drag = pct(e); });
@@ -246,6 +268,20 @@
     stage.style.transform = w > 0 && w < px ? `scale(${w / px})` : '';
   }
   window.addEventListener('resize', () => document.querySelectorAll('.mock-stage.fit').forEach(fit));
+  // Save of the new pin or box d of version v: kept (keep()) once the check of the frame it was put on ends, with the
+  // note as it is then: a Save clicked again while it runs keeps nothing more. Not kept (refuse(why)) if that frame
+  // showed the server's refusal (its points are of an error page), or if it was put on another sha256 of v (the plan
+  // list read again since); empty() if the note is empty by then.
+  function saveNew(st, d, v, keep, refuse, empty) {
+    const what = d.kind === 'box' ? 'box' : 'pin';
+    d.seen.then((why) => {
+      if (st.draft !== d) return;
+      if (why) refuse(`The ${what} is not saved: it was put on the page the server gave in place of ${v.name} (${why}). Cancel it and put it again.`);
+      else if (d.digest !== v.digest) refuse(`The ${what} is not saved: ${v.name} was saved again since you put it. Cancel it and put it again.`);
+      else if (!d.text.trim()) empty();
+      else keep();
+    });
+  }
   // The composer of a new pin or box (draft d), or of an edit of one: Save, Cancel, and the control it is on.
   function composer(h, ctx, st, api, v, doc) {
     const d = st.draft, box = h('div', 'mock-composer'), was = d.editId ? st.pins.find((p) => p.id === d.editId) : null;
@@ -258,10 +294,8 @@
     t.addEventListener('input', () => { d.text = t.value; });
     a.addEventListener('input', () => { d.anchor = a.value; });
     const cancel = () => { st.draft = null; api.paint(); quiet(was ? `plan-pin-edit-${was.id}` : 'plan-mock-layer'); };
-    const save = () => {
-      const note = d.text.trim();
-      if (!note) { d.why = 'Write the change first: an empty pin is not saved.'; api.paint(); quiet('plan-pin-text'); return; }
-      const got = anchorOf(doc.controls, d.anchor);
+    const keep = (note, controls) => {
+      const got = anchorOf(controls, d.anchor);
       if (was) change(st, `Edited pin #${was.num}.`, () => Object.assign(was, { note, anchor: got.anchor, control: got.control }));
       else {
         const num = st.seq + 1;
@@ -272,6 +306,13 @@
       }
       st.said = got.why; st.draft = null;
       api.paint(); quiet('plan-mock-layer');
+    };
+    const refuse = (why) => { d.why = why; api.paint(); quiet('plan-pin-text'); };
+    const empty = () => refuse('Write the change first: an empty pin is not saved.');
+    const save = () => {
+      if (!d.text.trim()) empty();
+      else if (was) keep(d.text.trim(), doc.controls);
+      else saveNew(st, d, v, () => keep(d.text.trim(), doc.controls), refuse, empty);
     };
     [t, a].forEach((f) => f.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); cancel(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
@@ -395,7 +436,7 @@
     const box = h('div', 'mock-diff');
     box.append(h('p', 'board-from', `Worked out for ${A.name} → ${B.name} from their controls, with no script run.`));
     if (A.digest === B.digest) { box.append(h('p', null, 'The two versions are the same mockup.')); return box; }
-    const a = readDoc(api.repo, api.plan.id, A, again), b = readDoc(api.repo, api.plan.id, B, again);
+    const a = readDoc(api.repo, api.plan, A, again), b = readDoc(api.repo, api.plan, B, again);
     if (a.busy || b.busy) { box.append(h('p', 'board-from', 'Reading the two versions')); return box; }
     if (!a.controls || !b.controls) { box.append(h('p', 'board-from', `The Board could not read a version: ${a.failed || b.failed}`)); return box; }
     const diff = controlDiff(a.controls, b.controls);

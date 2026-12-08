@@ -30,11 +30,14 @@ async function page() {
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([PLAN]) });
   w.mockAsks = [];
+  // The sha256 of each version's file on the server now: a test changes it to save a version again before the plan
+  // list is read again.
+  w.served = Object.fromEntries(MOCKUPS.map((m) => [m.name, m.sha256]));
   w.fetch = (url, opt) => {
     if (opt || !/^plan\/mockup\?/.test(url)) return fetch(url, opt);
     w.mockAsks.push(url);
     const q = new URLSearchParams(url.split('?')[1]), name = q.get('name');
-    if (!MOCKUPS.some((m) => m.name === name && m.sha256 === q.get('sha256'))) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('saved again') });
+    if (!w.served[name] || w.served[name] !== q.get('sha256')) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('saved again') });
     return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(DOCS[name]) });
   };
   w.blocking = [];
@@ -151,6 +154,7 @@ test('pins are placed from the keyboard and edited, replied to, deleted and undo
   typeIn(w, '#plan-pin-text', 'Bigger Save');
   typeIn(w, '#plan-pin-anchor', 'save');
   $(w, '#plan-pin-save').click();
+  await settle(); await settle();  // a new pin is kept once its version is read again
   assert.match(cards(w)[0], /button "Save"/, 'put on the control the version has');
   $(w, '#plan-pin-edit-pin-1').click();
   typeIn(w, '#plan-pin-text', 'Bigger Save, in green');
@@ -193,4 +197,48 @@ test('Compare works out its Control diff for the pair picked, and moves the focu
   assert.equal(w.document.activeElement.id, 'plan-compare', 'Done gives the focus back to Compare');
   assert.ok(calls.length >= 3, 'the focus moved as the modal opened, was drawn again and closed');
   calls.forEach(([id, o]) => assert.equal(o && o.preventScroll, true, `the focus on #${id} left the page where it was`));
+});
+
+// Bug it catches: a pin or a box saved on the server's 409 page (the version saved again before the plan list is read
+// again), under the old sha256, with the error page's coordinates; and a layer that still opens a composer on it.
+test('no pin or box is saved, or placed, on a version the server no longer serves by its sha256', async () => {
+  const w = await page();
+  w.served.v3 = sha('d');  // v3 saved again; the plan list still names the old sha256
+  $(w, '#plan-mock-vp-mobile').click();
+  $(w, '#plan-mock-vp-desktop').click();
+  await pin(w, 350, 300, 'Make the header shorter');
+  await settle();
+  assert.deepEqual([pins(w), cards(w)], [[], []], 'no pin kept under the old sha256');
+  assert.match($(w, '#plan-pin-composer').textContent, /not saved.*409/, 'the composer says why');
+  assert.equal($(w, '#plan-mock-layer').dataset.tool, 'browse', 'the layer takes no more pins');
+  assert.ok($(w, '#plan-mock-tool-pin').disabled && $(w, '#plan-mock-tool-box').disabled, 'Pin and Box are off');
+  $(w, '#plan-pin-cancel').click();
+  key(w, 'Enter', $(w, '#plan-mock-layer'));
+  clickAt(w, 350, 300);
+  assert.equal($(w, '#plan-pin-composer'), null, 'neither Enter nor a click opens a composer');
+});
+
+// Bug it catches: a Control diff (and a pin's control) that keeps a version's failed read after the plan list is read
+// again with that version restored to its sha256, until the page is loaded again.
+test('a version restored to its sha256 is read again once the plan list is read again', async () => {
+  const w = await page();
+  const ver = $(w, '#plan-mock-ver');
+  ver.value = 'v2'; ver.dispatchEvent(new w.Event('change'));
+  w.served.v1 = sha('e');  // v1 saved again
+  $(w, '#plan-compare').click();
+  assert.deepEqual([$(w, '#plan-cmp-a').value, $(w, '#plan-cmp-b').value], ['v1', 'v2']);
+  $(w, '#plan-cmp-mode-diff').click();
+  await settle(); await settle();
+  assert.match($(w, '#plan-compare-modal').textContent, /could not read a version: the server answered 409/);
+  $(w, '#plan-cmp-done').click();
+  w.served.v1 = sha('a');  // v1 restored from its original file
+  // The list read again, as the server's JSON gives it: new records, with v1 at its first sha256.
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(JSON.parse(JSON.stringify([PLAN]))) });
+  w.clock += 60000;
+  next(w, full());
+  await settle(); await settle();
+  $(w, '#plan-compare').click();
+  await settle(); await settle();
+  const rows = Array.from(w.document.querySelectorAll('.mock-diff-row'), (r) => r.textContent);
+  assert.deepEqual(rows, ['Removedbutton "Cancel"', 'Removeda "Help"', 'Addedbutton "Delete"'], 'worked out from the restored v1');
 });

@@ -717,7 +717,10 @@ press `Enter`. A form opens below the toolbar. Type the change and click **Save*
 on**, you can type the name of a button or a field of the mockup. The pin gets that control only if this version has
 it; if not, the stage tells you. A pin shows only on the version, width and theme you put it on. If the planner saves
 a version again with the same name, the frame shows an error until the Board reads the plan again, and the old pins
-do not show on the new version. At 768px you cannot
+do not show on the new version. Each time the Board shows the mockup, it reads the version again before you can
+put a pin or a box on it. If the frame shows that error, you cannot put a pin or a box on that version until the
+Board reads the plan again. If the version changes while the form is open, **Save** does not keep the new pin or
+box: click **Cancel** and put it again. At 768px you cannot
 put pins. Each pin has **Edit**, **Delete**, **Reply** and **Mark addressed**. **Undo** cancels the last change.
 **Update mockup from open pins** asks you to confirm in the bar, then sends the open pins to the planner. The pins
 stay in this browser tab only.
@@ -725,7 +728,8 @@ stay in this browser tab only.
 **Compare** opens a window with two versions: pick the version before and the version after. **Side by side** shows
 the two. **Curtain slider** shows the version before on the left of the slider and the version after on the right.
 **Control diff** lists the buttons, links and fields that one version has and the other does not. It reads the two
-versions, and makes the list again each time you pick a different pair.
+versions, and makes the list again each time you pick a different pair. If it cannot read a version, it tries again
+after the Board reads the plan again.
 
 Each stage has the plan chat below it. Type a question and press Enter: it goes to the planner of the newest plan at
 once. The answer comes into the chat while the planner writes it, with **Stop**. **Stop** asks you to confirm in the
