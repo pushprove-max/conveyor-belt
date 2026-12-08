@@ -33,7 +33,12 @@ async function page() {
   // The sha256 of each version's file on the server now: a test changes it to save a version again before the plan
   // list is read again.
   w.served = Object.fromEntries(MOCKUPS.map((m) => [m.name, m.sha256]));
+  w.planPosts = [];  // each POST to api/plans/<id>/…, answered 202 with run 2
   w.fetch = (url, opt) => {
+    if (opt && /^api\/plans\/[0-9a-f]{12}\//.test(url)) {
+      w.planPosts.push({ url, body: JSON.parse(opt.body) });
+      return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve(`{"plan":"${PLAN.id}","run":2,"runId":"${PLAN.id}.2"}`) });
+    }
     if (opt || !/^plan\/mockup\?/.test(url)) return fetch(url, opt);
     w.mockAsks.push(url);
     const q = new URLSearchParams(url.split('?')[1]), name = q.get('name');
@@ -138,6 +143,18 @@ test('a pin and a box show only on the version digest, width and theme they were
   assert.equal($(w, '#plan-mock-ver').value, 'v3');
   assert.deepEqual(pins(w), [], 'not on the new text of v3');
   assert.match(frames($(w, '.plan-mockup'))[0].getAttribute('src'), new RegExp(`&name=v3&sha256=${sha('d')}$`), 'the frame asks for the new text by its own sha256');
+});
+
+// Bug it catches: Update mockup from open pins armed as a plain planner turn (POST …/step), so the planner's revised
+// page was never saved as the plan's mockup; it goes to …/mockup, whose answer the host saves (`plan mockup`).
+test('Update mockup from open pins, confirmed, asks for a mockup turn with the pins', async () => {
+  const w = await page();
+  await pin(w, 350, 300, 'Make the header shorter');
+  $(w, '#plan-pins-send').click();
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${PLAN.id}/mockup`]);
+  assert.match(w.planPosts[0].body.message, /from these open pins:\n#1 [\s\S]*Make the header shorter/);
 });
 
 // Bug it catches: placing, editing, replying or deleting through a blocking prompt, an edit or a delete with no way

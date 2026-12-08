@@ -42,10 +42,11 @@ test('Start plan opens the plan the server says it started, not the list\'s newe
 const OLDER = { ...PLAN, id: 'ba9876543210', created: '2026-12-07T05:00:00Z', saved: { ...SAVED, decision: true } };
 // The page on Plan with the snapshot d and the plan list [PLAN, OLDER]. A POST to api/plans/<id>/… is kept in
 // w.planPosts and answered 202 with run 2 of that plan; a read of a run's log is the shared fake server's (w.logReply).
-async function page(d = full()) {
+async function page(d = full(), talk = null) {
   d.panels.rules.data.planModels = { claude: ['claude-opus-5-5'], codex: ['gpt-6.2-sol'] };
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
   w.plansReply = reply([PLAN, OLDER]);
+  if (talk) w.talkReply = talk;  // the saved talk of a plan, by its read's address (the shared fake server's)
   w.planPosts = [];
   w.fetch = (url, opt) => {
     if (!opt || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
@@ -91,6 +92,30 @@ test('a plan opened from Saved plans shows its own chat, not the plan in view be
   $(w, '#plan-prev').click();
   $(w, `#plan-resume-${PLAN.id}`).click();
   assert.match(log(w), /Where is the queue kept\?[\s\S]*Keep the queue in files\./, 'the newest plan\'s talk comes back with it');
+});
+
+// Bug it catches: the chat showed only the lines said since the page loaded, so a plan resumed after a reload had an
+// empty chat. Its saved talk (GET api/plans/<id>/talk) comes first, read once a plan; a turn sent here before that
+// read answers is not shown twice, and a message of another shape is left out.
+test('a plan resumed after a reload shows its saved talk, once', async () => {
+  let answer;
+  const pending = new Promise((res) => { answer = res; });
+  const saved = { [PLAN.id]: pending, [OLDER.id]: { messages: [{ run: 1, role: 'user', text: 'Plan the logout.' }, { run: 1, role: 'assistant', text: 'One decision: where it goes.' }, { run: 'x', role: 'user', text: 'Not a message.' }] } };
+  const w = await page(full(), (url) => saved[/^api\/plans\/([0-9a-f]{12})\//.exec(url)[1]]);
+  await chat(w, 'Where is the queue kept?');  // run 2 of PLAN, sent while its saved talk is still being read
+  answer({ messages: [{ run: 1, role: 'user', text: 'Plan the queue.' }, { run: 1, role: 'assistant', text: 'Two options.' }, { run: 2, role: 'user', text: 'Where is the queue kept?' }] });
+  await settle(); await settle();
+  assert.match(log(w), /Plan the queue\.[\s\S]*Two options\.[\s\S]*Where is the queue kept\?/);
+  assert.equal(log(w).split('Where is the queue kept?').length, 2, 'the turn sent here shows once');
+  $(w, `#plan-resume-${OLDER.id}`).click();
+  await settle(); await settle();
+  assert.match(log(w), /Plan the logout\.[\s\S]*One decision: where it goes\./);
+  assert.doesNotMatch(log(w), /Not a message|Plan the queue/);
+  $(w, '#plan-prev').click();
+  $(w, `#plan-resume-${PLAN.id}`).click();
+  await settle();
+  assert.equal(log(w).split('Two options.').length, 2, 'opened again, the saved talk is not added again');
+  assert.deepEqual(w.talkAsks.map((u) => /plans\/(\w+)\//.exec(u)[1]).sort(), [PLAN.id, OLDER.id].sort(), 'one read a plan');
 });
 
 // Line v typed in the chat (an input event), and sent with Enter when send.

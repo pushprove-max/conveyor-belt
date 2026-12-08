@@ -28,7 +28,8 @@
 // armed only while its gate holds. Each stage has the chat console of parts/plan-chat.js below it:
 // its commands and the page's buttons go through one dispatcher (run()), so a command arms the same confirmation as
 // its button. Other text is a planner turn (POST api/plans/<id>/step) sent at once, whose answer is read into the
-// chat as it is written (GET api/plans/<id>/log), with Stop.
+// chat as it is written (GET api/plans/<id>/log), with Stop. A plan's chat starts with its saved talk (GET
+// api/plans/<id>/talk).
 // Every text is set by textContent or .value.
 (() => {
   'use strict';
@@ -44,15 +45,18 @@
   const CT = () => window.CT_SHELL;
   const OTHER = '*other';  // the model menu's Other…: a name it does not list, typed in (no model starts with *)
   const SEATS = [['planner', 'Planner', 'builder'], ['reviewer', 'Reviewer', 'reviewer'], ['judge', 'Judge', 'judge']];  // [seat, name, its Rules role]
+  // talk (by plan id, its saved talk as last read: readTalk()) is the draft's too.
   const draftOf = (repo) => {
-    if (!drafts.has(repo)) drafts.set(repo, { stage: 1, open: null, source: 'prompt', record: '', brief: '', planner: null, reviewer: null, judge: null, armed: null, note: null, busy: false, chat: [], lines: {}, live: null, dec: {} });
+    if (!drafts.has(repo)) drafts.set(repo, { stage: 1, open: null, source: 'prompt', record: '', brief: '', planner: null, reviewer: null, judge: null, armed: null, note: null, busy: false, chat: [], lines: {}, live: null, dec: {}, talk: {} });
     return drafts.get(repo);
   };
   const readOf = (repo) => { if (!reads.has(repo)) reads.set(repo, { list: null, failed: null, busy: false, again: false, at: 0 }); return reads.get(repo); };
   const planOf = (repo) => CT().planInView(readOf(repo).list, draftOf(repo).open);  // the plan the stepper shows
   const idOf = (plan) => (plan ? plan.id : null);
-  // The chat lines of plan (null: those said with no plan): a plan opened shows its own talk, never another plan's.
-  const chatOf = (dr, plan) => dr.chat.filter((m) => m.plan === idOf(plan));
+  // The chat lines of plan (null: those said with no plan): a plan opened shows its own talk, never another plan's:
+  // its saved talk (readTalk()) and the lines this page said for it, in run order (CT_SHELL.planChat).
+  const chatOf = (dr, plan) => CT().planChat(plan && dr.talk[plan.id] ? dr.talk[plan.id].messages : null, dr.chat.filter((m) => m.plan === idOf(plan)), idOf(plan), plan ? seatWords(plan) : '');
+  const seatWords = (s) => [s.cli, s.model, s.effort].filter((x) => typeof x === 'string' && x).join(' · ');  // a seat or plan's, in words
   const lineKey = (plan) => idOf(plan) || '';  // the key of plan's unsent chat text in the draft's lines
   const stagesOf = (repo, want) => CT().planStages(CT().planSaved(planOf(repo)), want);
   // The Rules role of seat key (modelSettings.<role>), or null when the build machine names none.
@@ -237,6 +241,7 @@
         // Run turn again opens the plan it runs, so its answer and its Stop show in that plan's chat (chatOf()).
         else if (a.act === 'resume' && j && typeof j.plan === 'string') dr.open = j.plan;
         const run = j && typeof j.plan === 'string' && Number.isInteger(j.run) && SAID[a.act];
+        if (run && a.you) a.you.run = j.run;  // the line typed is the prompt of this run (CT_SHELL.planChat)
         if (run) follow(repo, j.plan, j.run);
         if (!a.chat) dr.note = { word: WORD[a.act] || 'started', tone: 'ok', text: run ? `${SAID[a.act]} plan ${j.plan}, run ${j.run}.` : t || 'Done.' };
       }, (e) => { tell('not sent', 'bad', `The Board could not reach the server: ${(e && e.message) || e}`); })
@@ -258,8 +263,16 @@
     file: { act: 'file', label: (p) => `File the held issues of plan ${p.id}` },
   };
   // Line text of role (you, planner, system or error) added to project repo's chat, as a line of plan id (by default
-  // the plan in view; null with none): the console shows only the lines of the plan in view (chatOf()).
-  function say(repo, role, text, id = idOf(planOf(repo))) { draftOf(repo).chat.push({ role, actor: role === 'you' ? 'you' : 'conveyor plan', text, live: false, plan: id }); }
+  // the plan in view; null with none): the console shows only the lines of the plan in view (chatOf()). The line goes
+  // after the last run of the plan the page knows (at: the plan list's, its saved talk's or a page line's run). The line
+  // added is returned.
+  function say(repo, role, text, id = idOf(planOf(repo))) {
+    const dr = draftOf(repo), p = plansIn(readOf(repo)).find((x) => x.id === id), saved = id && dr.talk[id] && Array.isArray(dr.talk[id].messages) ? dr.talk[id].messages : [];
+    const at = Math.max(0, ...[p && p.run, ...saved.map((m) => m && m.run), ...dr.chat.filter((m) => m.plan === id).map((m) => m.run)].filter(Number.isInteger));
+    const m = { role, actor: role === 'you' ? 'you' : 'conveyor plan', text, live: false, plan: id, at };
+    dr.chat.push(m);
+    return m;
+  }
   // Action name (more, review, mockup, file or stop) of the newest plan armed in the bar, bound to its planRev; why it
   // cannot be armed goes to the chat for a chat command (chat), else to the bar. Like every action here, a stop is of
   // the plan in view and never of another plan, whose answer the chat may still follow: its run is the run of that
@@ -285,11 +298,12 @@
     return arm({ act: spec.act, id: p.id, rev: CT().planRevOf(r.list, p.id), words: revWords(r.list, p.id), label: spec.label(p, d), body });
   }
   // Text sent to the planner of the plan in view as a turn, at once (no confirmation): its answer comes into the chat.
-  function turn(text) {
+  // you: the chat's line of it, which becomes the run's prompt once the server names the run.
+  function turn(text, you) {
     const { repo } = view, dr = draftOf(repo), p = planOf(repo);
     if (!p) { say(repo, 'error', 'Start or resume a plan first: a question goes to its planner.'); return paint(); }
     if (dr.live) { say(repo, 'error', 'The planner is still writing its answer: wait for it, or stop it.'); return paint(); }
-    send(repo, { act: 'step', id: p.id, body: { message: text }, chat: true });
+    send(repo, { act: 'step', id: p.id, body: { message: text }, chat: true, you });
   }
   // A line typed in the chat (typed: the line field's, which it clears), or a quick command (which keeps the text typed
   // and not sent), done (parts/plan-chat.js parse()). An option picks it on the decision in view, as a click of its
@@ -298,9 +312,9 @@
     const { repo } = view, dr = draftOf(repo), got = window.PLAN_CHAT.parse(line, roleOf('planner'), planModels());
     if (got.kind === 'none') return;
     if (typed) dr.lines[lineKey(planOf(repo))] = '';
-    say(repo, 'you', line.trim());
+    const you = say(repo, 'you', line.trim());
     if (got.kind === 'act') run(got.act, true);
-    else if (got.kind === 'turn') turn(got.text);
+    else if (got.kind === 'turn') turn(got.text, you);
     else if (got.kind === 'option') option(got.id);
     else {
       if (got.kind === 'help') say(repo, 'system', window.PLAN_CHAT.HELP);
@@ -316,10 +330,11 @@
   // ---- a planner turn's answer, read into the chat as it is written ----
   // Run n of plan id followed: a planner line of the chat, filled from the run's text events (GET
   // api/plans/<id>/log, from the cursor of the plan's last read), read again LOG_MS later until the run's end event.
+  // The line is run n's answer, so it gives way to the answer saved once the saved talk has it (CT_SHELL.planChat).
   function follow(repo, id, n) {
-    const dr = draftOf(repo), p = plansIn(readOf(repo)).find((x) => x.id === id), seat = p ? [p.cli, p.model, p.effort].filter((x) => typeof x === 'string' && x).join(' · ') : '';
+    const dr = draftOf(repo), p = plansIn(readOf(repo)).find((x) => x.id === id), seat = p ? seatWords(p) : '';
     if (dr.live) dr.live.m.live = false;
-    const m = { role: 'planner', actor: seat || 'planner', text: '', live: true, plan: id };
+    const m = { role: 'planner', actor: seat || 'planner', text: '', live: true, plan: id, run: n };
     dr.chat.push(m);
     if (!dr.cursor) dr.cursor = {};
     dr.live = { id, run: n, m, cursor: dr.cursor[id] || 0 };
@@ -343,6 +358,30 @@
         relog(repo);
       })
       .catch((e) => { if (dr.live === live) stop(`The Board could not read the planner's answer: ${(e && e.message) || e}`); });
+  }
+  // The saved talk of plan (GET api/plans/<id>/talk), asked for when its chat is drawn and the plan record has changed
+  // (its planRev or state) since the last good read, and kept as the plan's talk in place of the one read before
+  // (chatOf() draws it): a plan resumed after a reload shows what was said, and an answer saved since shows once the
+  // plan list has it. Only the newest read of a plan is kept. A read that fails keeps the talk read before and is asked
+  // for again at the chat's next draw; its error is said once until a read works.
+  function readTalk(repo, plan) {
+    const dr = draftOf(repo), at = plan ? `${plan.planRev}|${plan.state}` : '';
+    if (!plan || (dr.talk[plan.id] && dr.talk[plan.id].at === at) || typeof window.fetch !== 'function') return;
+    const { id } = plan, was = dr.talk[id] || { messages: null, failed: false }, token = { at, messages: was.messages, failed: was.failed };
+    dr.talk[id] = token;
+    window.fetch(`api/plans/${encodeURIComponent(id)}/talk?repo=${encodeURIComponent(repo)}`)
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`the server answered ${res.status}`))))
+      .then((j) => {
+        if (dr.talk[id] !== token) return;
+        if (!j || !Array.isArray(j.messages)) throw new Error('the server gave no talk of the shape the Board reads');
+        dr.talk[id] = { at, messages: j.messages, failed: false };
+      })
+      .catch((e) => {
+        if (dr.talk[id] !== token) return;
+        dr.talk[id] = { at: null, messages: token.messages, failed: true };
+        if (!token.failed) say(repo, 'error', `The Board could not read the saved talk of plan ${id}: ${(e && e.message) || e}`, id);
+      })
+      .finally(() => relog(repo));
   }
   // The chat's log drawn again in place, at its end: a line typed keeps its caret.
   function relog(repo) {
@@ -399,10 +438,10 @@
     if (!p) return;
     arm({ act, id: p.id, rev: CT().planRevOf(r.list, p.id), words: revWords(r.list, p.id), label, body });
   }
-  // Update mockup from the n open pins: a planner turn.
+  // Update mockup from the n open pins: a mockup turn, whose answer the engine saves as the plan's mockup.
   function pinsTurn(message, n) {
     const p = planOf(view.repo);
-    if (p) armNewest('step', { message }, `Ask the planner of plan ${p.id} to update its mockup from ${n} open pin${n === 1 ? '' : 's'}`);
+    if (p) armNewest('mockup',{ message }, `Ask the planner of plan ${p.id} to update its mockup from ${n} open pin${n === 1 ? '' : 's'}`);
   }
   // Send dispositions: each of list ({id, how, round, decided, reason?}, in the order given) recorded on the plan in
   // view with `plan decide` on its round and its count decided (POST api/plans/<id>/decide), one after another, up to
@@ -664,7 +703,8 @@
   // The chat console of every stage, on the plan's planner seat (with no plan yet, the Planner seat of Start plan). The
   // text typed and not sent is the plan's own, so it never goes to the planner of a plan opened after it was typed.
   function chatEl(h, ctx, dr, plan) {
-    const s = plan || dr.planner || {}, seat = [s.cli, s.model, s.effort].filter((x) => typeof x === 'string' && x).join(' · ');
+    const seat = seatWords(plan || dr.planner || {});
+    readTalk(view.repo, plan);
     return window.PLAN_CHAT.el(h, ctx, { title: plan ? `plan ${plan.id}` : 'no plan yet', seat, chat: chatOf(dr, plan), line: dr.lines[lineKey(plan)] || '', busy: dr.busy,
       send: chatSend, stop: () => run('stop', true), typed: (v) => { dr.lines[lineKey(plan)] = v; } });
   }

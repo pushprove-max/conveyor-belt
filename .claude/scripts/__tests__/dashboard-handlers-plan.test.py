@@ -202,6 +202,24 @@ class PlanRoutes(unittest.TestCase):
         r = dh.get(path, self.adm)
         self.assertEqual(r.status, 404, f'no_such_plan: GET {path} answered {r!r}')
 
+    def test_talk_read_gives_the_saved_messages(self):
+        # Bug it catches: a plan resumed after a reload showed an empty chat, as no route gave its saved talk
+        # (messages.jsonl); and a talk read with no login, or of an id of another shape, that runs on the host.
+        talk = f'/api/plans/{ID}/talk?repo=sample'
+        m = [{'run': 1, 'role': 'user', 'text': 'Plan the login page.'}, {'run': 1, 'role': 'assistant', 'text': 'Two decisions.'}]
+        dh.write(os.path.join(F, 'state', 'plans', ID, 'messages.jsonl'), ''.join(json.dumps(x) + '\n' for x in m))
+        r = dh.get(talk)
+        self.assertEqual(r.status, 401, f'talk_needs_login: GET {talk} with no login answered {r!r}')
+        for path in ('/api/plans/../talk?repo=sample', '/api/plans/0123456789a/talk?repo=sample', f'/api/plans/{ID}/talk?repo=../x'):
+            r = dh.get(path, self.adm)
+            self.assertIn(r.status, (400, 404), f'bad_talk_refused: GET {path} answered {r!r}')
+        self.assert_nothing_ran('bad_talk_runs_nothing')
+        r = dh.get(talk, self.adm)
+        self.assertEqual((r.status, r.json()), (200, {'messages': m}), f'talk_read: GET {talk} answered {r!r}')
+        path = '/api/plans/aaaaaaaaaaaa/talk?repo=sample'
+        r = dh.get(path, self.adm)
+        self.assertEqual(r.status, 404, f'no_such_plan: GET {path} answered {r!r}')
+
     def test_a_launch_answers_202_while_its_run_lives(self):
         # Bug it catches: a launch that waits for its run (or its output) before it answers, so the page's request meets
         # the handler's timeout; a launch let run for longer than the handler's timeout; a message lost on its way to the

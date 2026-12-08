@@ -3,10 +3,11 @@
 # planner's routes, `conveyor.sh plan` (commands/plan.sh) of one record of conveyor/host.json, run on the Conveyor host
 # over ssh, or here on one machine. Handler (dashboard_server_handler.py) takes them from Plans. Every route needs a
 # login (401 with none). A POST is taken from the Board's own page only (own_page(), 403), and only from an admin (403
-# for a member): each starts a model's run or a review, stops one, records a finding's disposition or files cards. A GET (the list, a run's log by its cursor, a
-# mockup) is any logged-in user's, and needs no own_page(): a browser sends it with no JSON type.
+# for a member): each starts a model's run or a review, stops one, records a finding's disposition or files cards. A GET (the list, a run's log by its cursor, the
+# saved talk, a mockup) is any logged-in user's, and needs no own_page(): a browser sends it with no JSON type.
 #   GET  /api/plans?repo=<repo>                          the plans, newest first (`plan list`)
 #   GET  /api/plans/<id>/log?repo=<repo>&cursor=<n>      the plan's events after its first n lines (events.jsonl)
+#   GET  /api/plans/<id>/talk?repo=<repo>                the plan's saved talk, {messages} (messages.jsonl)
 #   POST /api/plans {repo, cli, model, effort, message[, usd]}   `plan start`, the message on stdin
 #   POST /api/plans/<id>/step {repo, message}            `plan step`, the message on stdin
 #   POST /api/plans/<id>/mockup {repo, message}          `plan mockup`: a step whose answer is saved as the mockup
@@ -40,6 +41,7 @@ PLAN_ID = re.compile(r'[0-9a-f]{12}')  # a plan's id, as planok() (lib/planrun.s
 PLAN_CURSOR = re.compile(r'0|[1-9][0-9]{0,8}')  # the count of events.jsonl lines the page has read
 PLAN_USD = re.compile(r'[0-9]{1,6}(\.[0-9]{1,6})?')  # a plan's cap in dollars, as planstart() takes --usd
 PLAN_LOG = re.compile(r'/api/plans/([^/]*)/log')
+PLAN_TALK = re.compile(r'/api/plans/([^/]*)/talk')
 PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|mockup|resume|stop|preflight|file|review|decide)')
 PLAN_LAUNCH_LIMIT = 20  # seconds a start, step, mockup, resume or review may take on the host: under the handler's timeout of 30
 PLAN_REVIEW_WAIT = 75  # the most checks, 0.2 s apart, a review's launch makes for its round: 15 s, under PLAN_LAUNCH_LIMIT
@@ -165,13 +167,25 @@ def plan_review_script(conv, plan, body):
             f'rm -f "$e"; echo "conveyor: plan "{q(plan)}": the review has no round after {PLAN_REVIEW_WAIT // 5} s; it may start yet" >&2; exit 1')
 
 
+def plan_dir_script(conv, plan):
+    """The start of the host's command for a read of one plan's files: p set to the plan's folder. Exit 4 when the
+    record has no such plan."""
+    p = shlex.quote(plan)
+    return (f'd=$({conv} state-dir) && [ -n "$d" ] || {{ echo "the state folder could not be named" >&2; exit 1; }}; '
+            f'p="$d/plans/"{p}; [ -f "$p/plan.json" ] || {{ echo "conveyor: no plan "{p}" on this host" >&2; exit 4; }}; ')
+
+
 def plan_log_script(conv, plan, cursor):
     """The host's command for a log read: the lines of the plan's events.jsonl after its first cursor lines, at most
     PLAN_LOG_LINES; none while it has no events. Exit 4 when the record has no such plan."""
-    p = shlex.quote(plan)
-    return (f'd=$({conv} state-dir) && [ -n "$d" ] || {{ echo "the state folder could not be named" >&2; exit 1; }}; '
-            f'p="$d/plans/"{p}; [ -f "$p/plan.json" ] || {{ echo "conveyor: no plan "{p}" on this host" >&2; exit 4; }}; '
-            f'[ ! -f "$p/events.jsonl" ] || tail -n +{int(cursor) + 1} "$p/events.jsonl" | head -n {PLAN_LOG_LINES}')
+    return (plan_dir_script(conv, plan)
+            + f'[ ! -f "$p/events.jsonl" ] || tail -n +{int(cursor) + 1} "$p/events.jsonl" | head -n {PLAN_LOG_LINES}')
+
+
+def plan_talk_script(conv, plan):
+    """The host's command for a talk read: the plan's messages.jsonl (lib/planrun.sh), its saved talk; none while it
+    has no message. Exit 4 when the record has no such plan."""
+    return plan_dir_script(conv, plan) + '[ ! -f "$p/messages.jsonl" ] || cat "$p/messages.jsonl"'
 
 
 def plan_events(out, cursor):
@@ -535,25 +549,30 @@ class Plans:
         return run
 
     def plans_get(self, path):
-        """GET /api/plans (the list) and GET /api/plans/<id>/log (a run's events from the cursor): any logged-in user's."""
+        """GET /api/plans (the list), GET /api/plans/<id>/log (a run's events from the cursor) and GET
+        /api/plans/<id>/talk (the saved talk): any logged-in user's."""
         if not self.authed():
             return self.reply(401, 'log in to see the plans')
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         repo, cursor = (query.get('repo') or [''])[0], (query.get('cursor') or [''])[0]
-        log = PLAN_LOG.fullmatch(path)
-        if path != '/api/plans' and not log:
+        log, talk = PLAN_LOG.fullmatch(path), PLAN_TALK.fullmatch(path)
+        if path != '/api/plans' and not log and not talk:
             return self.send_error(404)
-        if not globals()['REPO'].fullmatch(repo) or log and not (PLAN_ID.fullmatch(log.group(1)) and PLAN_CURSOR.fullmatch(cursor)):
+        if (not globals()['REPO'].fullmatch(repo) or log and not (PLAN_ID.fullmatch(log.group(1)) and PLAN_CURSOR.fullmatch(cursor))
+                or talk and not PLAN_ID.fullmatch(talk.group(1))):
             return self.reply(400, 'no repo, plan id or cursor of the shape the Board names')
         rec = self.plan_record(repo)
         if rec is None:
             return None
-        script = plan_log_script(rec[2], log.group(1), cursor) if log else f'{rec[2]} plan list'
+        script = (plan_log_script(rec[2], log.group(1), cursor) if log else plan_talk_script(rec[2], talk.group(1)) if talk
+                  else f'{rec[2]} plan list')
         run = self.plan_host(rec[0], rec[1], script, PLAN_READ_LIMIT)
         if run is None:
             return None
         if log:
             return self.json_reply(200, plan_events(run.stdout, int(cursor)), {'Cache-Control': 'no-store'})
+        if talk:  # each whole line of messages.jsonl, as a log read gives its events
+            return self.json_reply(200, {'messages': plan_events(run.stdout, 0)['events']}, {'Cache-Control': 'no-store'})
         try:
             plans = json.loads(run.stdout)
         except ValueError:

@@ -141,3 +141,14 @@ test('planRecords: an issue\'s brief carries its lead, a report\'s what it found
   assert.equal(CT.planRecords('report', { rules }, 'b')[0].brief,
     'Plan from research report reports/2026-12-05/queue.md: Queue latency\n\nIt found: Reduce queue snapshot latency on 500-issue repos.');
 });
+
+// Bug it catches: a saved message of a run the page started (whose lines the chat has) shown again, the owner's and
+// the planner's turns swapped, or a line of another shape (no run, another role, no text) drawn as a message.
+test('planTalk: the saved talk as chat lines, a run the page followed and a line of another shape left out', () => {
+  const msgs = [{ run: 1, role: 'user', text: 'Plan the queue.' }, { run: 1, role: 'assistant', text: 'Two options.' },
+    { run: 2, role: 'user', text: 'Which one?' }, { run: '3', role: 'user', text: 'x' }, { run: 3, role: 'system', text: 'x' }, { run: 3, role: 'user' }, null];
+  assert.deepEqual(plain(CT.planTalk(msgs, 'p1', 'claude · opus · high', [2])), [
+    { role: 'you', actor: 'you', text: 'Plan the queue.', live: false, plan: 'p1', run: 1, saved: true },
+    { role: 'planner', actor: 'claude · opus · high', text: 'Two options.', live: false, plan: 'p1', run: 1, saved: true }]);
+  assert.deepEqual(plain(CT.planTalk('not a list', 'p1', '', undefined)), []);
+});

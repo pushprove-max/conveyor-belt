@@ -458,6 +458,30 @@
   // run that ended done saved its answer (planfinish()); a running one is live. Only these states end with none.
   const PLAN_RESUMABLE = ['new', 'failed', 'stopped', 'timed out'];
   const planResumable = (p) => Boolean(obj(p)) && PLAN_RESUMABLE.includes(p.state);
+  // The saved talk of plan id (GET api/plans/<id>/talk, its messages.jsonl, lib/planrun.sh: [{run, role: user or
+  // assistant, text}]) as its chat lines, oldest first, each with its run: the owner's 'you', the planner's on seat (in
+  // words). A message of a run in skip, and a message of another shape, is left out.
+  function planTalk(messages, id, seat, skip) {
+    const runs = Array.isArray(skip) ? skip : [];
+    return (Array.isArray(messages) ? messages : [])
+      .filter((m) => obj(m) && Number.isInteger(m.run) && ['user', 'assistant'].includes(m.role) && typeof m.text === 'string' && !runs.includes(m.run))
+      .map((m) => {
+        const you = m.role === 'user';
+        return { role: you ? 'you' : 'planner', actor: you ? 'you' : seat || 'planner', text: m.text, live: false, plan: id, run: m.run, saved: true };
+      });
+  }
+  // The chat of plan id, in run order: its saved talk (messages, as planTalk() reads them, on seat) and the lines the
+  // page said for it (local: a run's prompt or answer, {role: 'you' or 'planner', run}, or a note with at, the plan's
+  // last run when it was said). The saved talk is the one record of a run: a page line of run n shows only while the
+  // saved talk has no line of its role for run n (a prompt not read yet, an answer still written or never saved).
+  // At one run, the saved lines come first, then the page's in the order said.
+  function planChat(messages, local, id, seat) {
+    const saved = planTalk(messages, id, seat), has = new Set(saved.map((m) => `${m.run} ${m.role}`));
+    const mine = (Array.isArray(local) ? local : []).filter((m) => obj(m) && !(Number.isInteger(m.run) && has.has(`${m.run} ${m.role}`)));
+    const key = (m) => (Number.isInteger(m.run) ? m.run : Number.isInteger(m.at) ? m.at : 0);
+    return saved.map((m, i) => ({ m, k: key(m), s: 0, i })).concat(mine.map((m, i) => ({ m, k: key(m), s: 1, i })))
+      .sort((a, b) => a.k - b.k || a.s - b.s || a.i - b.i).map((x) => x.m);
+  }
   // The strip's scroll (its scrollLeft now: left) that puts the active button in its middle, where there is room: nav
   // and btn are their boxes on the page ({left, width}). A box that is not read leaves the scroll as it is.
   function navLeft(nav, btn, left) {
@@ -466,6 +490,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, planReviewBody, planRevOf, planArmedLive, planResumable,
+    destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, planReviewBody, planRevOf, planArmedLive, planResumable, planTalk, planChat,
     planRecords, planInView, bareModel, roleModels, ownEfforts };
 })();

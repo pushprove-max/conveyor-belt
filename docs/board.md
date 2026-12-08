@@ -736,8 +736,8 @@ put a pin or a box on it. If the frame shows that error, you cannot put a pin or
 Board reads the plan again. If the version changes while the form is open, **Save** does not keep the new pin or
 box: click **Cancel** and put it again. At 768px you cannot
 put pins. Each pin has **Edit**, **Delete**, **Reply** and **Mark addressed**. **Undo** cancels the last change.
-**Update mockup from open pins** asks you to confirm in the bar, then sends the open pins to the planner. The pins
-stay in this browser tab only.
+**Update mockup from open pins** asks you to confirm in the bar, then sends the open pins to the planner. Its
+answer becomes the plan's new mockup (`conveyor.sh plan mockup`). The pins stay in this browser tab only.
 
 **Compare** opens a window with two versions: pick the version before and the version after. **Side by side** shows
 the two. **Curtain slider** shows the version before on the left of the slider and the version after on the right.
@@ -803,7 +803,7 @@ on with the filing** goes on. A filed issue shows **Hold not confirmed yet** unt
 built label off.
 
 Each stage has the plan chat below it. On **File held issues**, the chat is beside the box. Each plan has its own chat: when you open another plan, the chat shows only
-what you and its planner said. Text that you typed and did not send stays with its plan. Type a question and press Enter: it goes to the planner of the plan in view at once. The answer comes into the chat while the planner writes it, with **Stop**. **Stop** asks you to confirm in the
+what you and its planner said. The chat starts with the plan's saved talk, also after you reload the Board. An answer that the plan saves later comes into the chat when the plan list shows the change. Text that you typed and did not send stays with its plan. Type a question and press Enter: it goes to the planner of the plan in view at once. The answer comes into the chat while the planner writes it, with **Stop**. **Stop** asks you to confirm in the
 bar, as **Stop run** does, a stop of the run of the plan in view. The chat takes these commands. Type `/help` to
 see them. A command button below the chat keeps the text that you typed and did not send:
 
