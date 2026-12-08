@@ -267,15 +267,15 @@
   function say(repo, role, text, id = idOf(planOf(repo))) { draftOf(repo).chat.push({ role, actor: role === 'you' ? 'you' : 'conveyor plan', text, live: false, plan: id }); }
   // Action name (more, review, mockup, file or stop) of the newest plan armed in the bar, bound to its planRev; why it
   // cannot be armed goes to the chat for a chat command (chat), else to the bar. Like every action here, a stop is of
-  // the plan in view and never of another plan, whose answer the chat may still follow: its run is the one the plan
-  // list says runs, whose planRev the stop is bound to; only while the list has not read it running yet, the run the
-  // chat follows of that plan (a run started since moves the rev, and the host refuses the stop).
+  // the plan in view and never of another plan, whose answer the chat may still follow: its run is the run of that
+  // plan whose answer the chat follows (the one beside its Stop), or with none, the one the plan list says runs. The
+  // stop names that run, so the host refuses it when another run of the plan has started since (`plan stop`).
   function run(name, chat) {
     const { repo } = view, dr = draftOf(repo), r = readOf(repo), p = planOf(repo), D = window.PLAN_DEC;
     const fail = (text) => { if (chat) say(repo, 'error', text); else dr.note = { word: 'not armed', tone: 'bad', text }; paint(); };
     if (!p) return fail('Start or resume a plan first: there is no plan to run it on.');
     if (name === 'stop') {
-      const n = p.state === 'running' ? p.run : dr.live && dr.live.id === p.id ? dr.live.run : null;
+      const n = dr.live && dr.live.id === p.id ? dr.live.run : p.state === 'running' ? p.run : null;
       return n === null ? fail(`No run of plan ${p.id} is running.`) : armOn('stop', p, r.list, `Stop plan ${p.id}, run ${n}`, stopOf(n));
     }
     const spec = ACTS[name], d = name === 'more' ? D.activeOf(D.stateOf(dr, p.id), D.decisionsOf(p).list) : null;
@@ -394,22 +394,22 @@
     turn(`The choices made on the Board:\n${said}`);
   }
   // ---- stage 3, Mockup lab (parts/plan-mockup.js), and stage 4, Review plan (parts/plan-review.js) ----
-  // Action act with body, armed in the bar with label on the newest plan's planRev.
+  // Action act with body, armed in the bar with label on the planRev of the plan in view.
   function armNewest(act, body, label) {
-    const r = readOf(view.repo), p = planOf(plansIn(r));
+    const r = readOf(view.repo), p = planOf(view.repo);
     if (!p) return;
     arm({ act, id: p.id, rev: CT().planRevOf(r.list, p.id), words: revWords(r.list, p.id), label, body });
   }
   // Update mockup from the n open pins: a planner turn.
   function pinsTurn(message, n) {
-    const p = planOf(plansIn(readOf(view.repo)));
+    const p = planOf(view.repo);
     if (p) armNewest('step', { message }, `Ask the planner of plan ${p.id} to update its mockup from ${n} open pin${n === 1 ? '' : 's'}`);
   }
-  // Send dispositions: each of list ({id, how, reason?}, in the order given) recorded on the newest plan with `plan
+  // Send dispositions: each of list ({id, how, reason?}, in the order given) recorded on the plan in view with `plan
   // decide` (POST api/plans/<id>/decide), one after another, up to the first the server refuses; then done(the ids
   // recorded), and the plan list read again. The bar says what was recorded, and why the rest was not.
   function sendDispositions(list, done) {
-    const { repo, ctx } = view, dr = draftOf(repo), p = planOf(plansIn(readOf(repo))), ok = [];
+    const { repo, ctx } = view, dr = draftOf(repo), p = planOf(repo), ok = [];
     if (!p || !list.length || dr.busy) return;
     dr.busy = true; dr.note = null;
     redraw(repo);
@@ -427,14 +427,14 @@
   }
   // A finding's link to decision id: stage 2, with that decision in view.
   function toDecision(id) {
-    const p = planOf(plansIn(readOf(view.repo)));
+    const p = planOf(view.repo);
     if (!p) return;
     window.PLAN_DEC.stateOf(draftOf(view.repo), p.id).active = id;
     pick(2);
   }
   // A finding's link to pin: stage 3, on the version (by its digest), width and theme the pin was put on, with it active.
   function toPin(pin) {
-    const p = planOf(plansIn(readOf(view.repo))), M = window.PLAN_MOCKUP;
+    const p = planOf(view.repo), M = window.PLAN_MOCKUP;
     if (!p) return;
     const st = M.stateOf(draftOf(view.repo), p.id), v = M.versionsOf(p).list.find((x) => x.digest === pin.digest);
     if (v) st.version = v.name;

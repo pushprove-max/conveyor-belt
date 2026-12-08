@@ -117,10 +117,10 @@ test('plain text is a planner turn sent at once, its answer read into the chat a
 });
 
 // Bug it catches: the Stop beside an answer armed on the newest plan, not on the older plan that writes the answer (a
-// plan run again): the Board then says no run is active, or stops another plan's run. And a confirmed Stop that sends
-// another run or planRev than its bar named: once the list the Board reads holds run 3 at rev 4, started since in
-// another session, the bar names run 3 at rev 4 and the request sends both (the engine refuses a stop of a run that no
-// longer runs, or of a plan at another planRev), not the run 2 the chat still follows.
+// plan run again): the Board then says no run is active, or stops another plan's run. And a Stop beside run 2's answer
+// that arms and sends run 3, started since in another session, once the list the Board reads holds run 3 before the
+// chat reads run 2's end: the host then stops run 3. The stop names run 2, the run beside its Stop, so the host
+// refuses it (`plan stop` stops only the live run it names).
 test('Stop beside a rerun older plan\'s answer arms a stop of that plan\'s run, and sends that run', async () => {
   const old = { ...PLAN, id: 'aaaaaaaaaaaa', planRev: 3, state: 'stopped', created: '2026-12-07T05:00:00Z' };
   const plans = [PLAN, old];
@@ -131,10 +131,25 @@ test('Stop beside a rerun older plan\'s answer arms a stop of that plan\'s run, 
   assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${old.id}/resume`]);
   plans[1] = { ...old, state: 'running', run: 3, planRev: 4 };  // run 2 ended and run 3 started; the log poll has not seen run 2 end
   $(w, '#plan-chat-stop').click();
-  assert.match(barText(w), /Confirm \(plan aaaaaaaaaaaa at rev 4\):Stop plan aaaaaaaaaaaa, run 3/);
+  assert.match(barText(w), /Confirm \(plan aaaaaaaaaaaa at rev 4\):Stop plan aaaaaaaaaaaa, run 2/);
   $(w, '#plan-confirm').click();
   await settle(); await settle(); await settle();
-  assert.deepEqual(w.planPosts.pop(), { url: `api/plans/${old.id}/stop`, body: { repo: 'sample', run: 3, rev: 4 } });
+  assert.deepEqual(w.planPosts.pop(), { url: `api/plans/${old.id}/stop`, body: { repo: 'sample', run: 2, rev: 4 } });
+});
+
+// Bug it catches: /stop typed in the chat while it follows run 2 of the plan in view, once the list holds run 3 (started
+// since with `conveyor.sh plan step`) before the chat reads run 2's end: the bar named one run and the request sent
+// run 3, so the host stopped the replacement. The request names run 2, which the host refuses as not live.
+test('/stop names and sends the run the chat follows, not a newer run the list holds', async () => {
+  const plans = [{ ...PLAN }];
+  const w = await page(plans);
+  await chat(w, 'A question');
+  plans[0] = { ...PLAN, state: 'running', run: 3, planRev: 2 };
+  await chat(w, '/stop');
+  assert.match(barText(w), /Stop plan 0123456789ab, run 2/);
+  $(w, '#plan-confirm').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(w.planPosts.pop(), { url: `api/plans/${PLAN.id}/stop`, body: { repo: 'sample', run: 2, rev: 2 } });
 });
 
 // Bug it catches: a quick command that clears the question typed and not sent yet.
