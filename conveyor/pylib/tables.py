@@ -213,16 +213,21 @@ def flushed(fd):
         fcntl.fcntl(fd, full)
 
 
+def dirflushed(folder):
+    """The folder written to disk (flushed()); raises OSError when it cannot be opened or synced."""
+    d = os.open(folder, os.O_RDONLY)
+    try:
+        flushed(d)
+    finally:
+        os.close(d)
+
+
 def ondisk(f, folder, path):
     """Whether the open file f, then its folder, could be written to disk (flushed()); a failure is said on stderr."""
     f.flush()
     try:
         flushed(f.fileno())
-        d = os.open(folder, os.O_RDONLY)
-        try:
-            flushed(d)
-        finally:
-            os.close(d)
+        dirflushed(folder)
     except OSError as e:
         print(f"state.py: {path} or its folder could not be synced to disk: {e}", file=sys.stderr)
         return False
@@ -231,7 +236,16 @@ def ondisk(f, folder, path):
 
 def syncfile(path):
     """The regular file at path, then its folder, on disk (ondisk()): 0, 3 when that sync failed, 1 when path is not a
-    regular file or cannot be opened."""
+    regular file or cannot be opened. A folder at path: it, then the folder it is in, so its own entry is on disk too
+    (bug: block()'s new kept/<card> folder was synced, but not its entry in kept/, which a power cut could lose)."""
+    if os.path.isdir(path):
+        try:
+            dirflushed(path)
+            dirflushed(os.path.dirname(os.path.abspath(path)))
+        except OSError as e:
+            print(f"state.py: {path} or its folder could not be synced to disk: {e}", file=sys.stderr)
+            return 3
+        return 0
     if not os.path.isfile(path):
         print(f"state.py: {path} is not a regular file, so it was not synced", file=sys.stderr)
         return 1

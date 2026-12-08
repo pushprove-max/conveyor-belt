@@ -282,17 +282,17 @@ futitle() { # <text> [<cut>]
 # Withdraws the follow-ups followups() filed: each <follow-up issue> and each card or #<issue> of <review>.fucards (one
 # line a finding: one follow-up holds several), each once. An issue is closed; a card with no GitHub issue is taken
 # out of the record while no card has picked it. Each finding goes to <review>.withdrawn, so the next brief carries it.
+# Fails when one is not withdrawn (GitHub refused the close, a record not written): its line alone stays in <review>.fucards, so revivefiling() (lib/gonewt.sh) tries again. Bug: the file went whatever the close did, and the filing ended with the follow-up open.
 unfile() { # <parent issue> <review file> <follow-up issue>...
-  local n=$1 r=$2 i j; local -A shut=(); shift 2
-  for i; do fushut "$i"; done
+  local n=$1 r=$2 i j rc=0 left=''; local -A shut=(); shift 2
+  for i; do fushut "$i" || rc=1; done
   [ ! -s "${r%.review}.fucards" ] || while IFS=$'\t' read -r i j; do
-    if [[ $i == '#'* ]]; then fushut "${i#'#'}"; else [ -n "${shut[$i]:-}" ] || tcdrop "$i"; shut[$i]=1; fi
-    printf '%s %s\n' "$i" "$j" >> "${r%.review}.withdrawn"
+    if [[ $i == '#'* ]]; then fushut "${i#'#'}"; else [ -n "${shut[$i]:-}" ] || { tcdrop "$i" && shut[$i]=1 || shut[$i]=0; }; [ "${shut[$i]}" = 1 ]; fi && printf '%s %s\n' "$i" "$j" >> "${r%.review}.withdrawn" || { left+=$i$'\t'$j$'\n'; rc=1; }
   done < "${r%.review}.fucards"
-  rm -f "${r%.review}.fucards"
+  if [ -n "$left" ]; then printf '%s' "$left" > "${r%.review}.fucards.new" && mv -f "${r%.review}.fucards.new" "${r%.review}.fucards"; else rm -f "${r%.review}.fucards"; fi; return $rc
 }
-fushut() { # <issue>: unfile() closes it, once (its shut and n)
-  [ -n "${shut[$1]:-}" ] || gh_write issue close "$1" --reason "not planned" --comment "Conveyor: the card this follows up landed, but the engine could not file all of its follow-ups; withdrawn. The card's review of #$n is kept with its findings." >/dev/null 2>&1; shut[$1]=1
+fushut() { # <issue>: unfile() closes it, once (its shut and n); fails when it is not closed
+  [ -n "${shut[$1]:-}" ] || { gh_write issue close "$1" --reason "not planned" --comment "Conveyor: the card this follows up landed, but the engine could not file all of its follow-ups; withdrawn. The card's review of #$n is kept with its findings." >/dev/null 2>&1 && shut[$1]=1 || shut[$1]=0; }; [ "${shut[$1]}" = 1 ]
 }
 # rlpick <finding> <held>: what followups() does with the finding whose fix did not hold on a card the owner's
 # standing order lands (rlfind: resumeplan(), lib/card.sh; landable(), commands/retry.sh), on any file. "rl" when the

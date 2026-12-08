@@ -300,13 +300,13 @@ REVIEWREAD='[inputs | fromjson? // empty] as $all
 # OpenCode prices it, and cost where the Board prices an OpenCode step from (usage.cost), as an OpenCode build's is;
 # tokens.codex (the review's count, whichever program runs it: inforce()) is input, cache writes and
 # output, as a Claude review's leaves out the cache reads. cost is left out unless every step reports one; a usage that
-# no step reports, or that a step reports only in part, is left out and unread says why. stats: its steps (turns) and its tool calls by tool.
+# no step reports, or that a step reports only in part, or of a run with a step that did not finish (more step_start events than step_finish: it timed out or was stopped; bug: the finished steps' cost was the run's), is left out and unread says why. stats: its steps (turns) and its tool calls by tool.
 OCREVIEWREAD='[inputs | fromjson? // empty | objects] as $all
   | [$all[] | select(.type == "step_finish") | .part] as $t
   | ($t | all((.tokens | type) == "object" and ([.tokens.input, .tokens.output, .tokens.reasoning, .tokens.cache.read?, .tokens.cache.write?] | all(type == "number")))) as $whole
   | {model: $m, effort: $e, sec: $s}
     + (if ($t | length) == 0 then {unread: (if ($all | length) == 0 then "the OpenCode output holds no event" else "the OpenCode output holds no token usage" end)}
-       elif $whole | not then {unread: "a step of the OpenCode output reports no whole token usage"}
+       elif $whole | not then {unread: "a step of the OpenCode output reports no whole token usage"} elif ([$all[] | select(.type == "step_start")] | length) > ($t | length) then {unread: "a step of the OpenCode output did not finish, so its token usage is not known"}
        else {input: ($t | map(.tokens.input) | add), write: ($t | map(.tokens.cache.write) | add), read: ($t | map(.tokens.cache.read) | add),
            output: ($t | map(.tokens.output + .tokens.reasoning) | add)} as $u
          | {tokens: {codex: ($u.input + $u.write + $u.output)},
@@ -328,7 +328,7 @@ stopped() { # <card> <issue>
   [ "$(jq -r '.step' <<<"${last:-null}" 2>/dev/null)" = start ] || return 0
   # shellcheck disable=SC2034 # PICK and PICKCARD are read by line() in lib/records.sh
   local PICK='' PICKCARD=''; heldpick "$1" # the stopped line carries the card's pick (heldpick(), lib/records.sh)
-  of=$(jq -r .of <<<"$last"); m=$(jq -r '.model // ""' "$wt.live" 2>/dev/null); sc=$(jq -r '.seatCli | strings' "$wt.live" 2>/dev/null); e=''
+  of=$(jq -r .of <<<"$last"); m=$(jq -r '.model // ""' "$wt.live" 2>/dev/null); sc=$(jq -r '.seatCli | strings' "$wt.live" 2>/dev/null); e=''; [ "$of" != review ] || [ ! -e "$wt.live.judge" ] || { m=$(jq -r '.model | strings' "$wt.reviewed" 2>/dev/null); sc=$(jq -r '.cli | strings' "$wt.reviewed" 2>/dev/null); } # stopped while its judge ran (judgecall()'s mark): the live record is the judge's, so the model and CLI are the review's own (<worktree>.reviewed, card()), whose events it reads. Bug: the judge's were on the line
   s=$(jq -r '(now - (.time | fromdate)) | floor' <<<"$last" 2>/dev/null) || s=0
   # Stopped in the pause before a review ran again (no live file then), or before its second attempt wrote anything:
   # the first attempt (below) is all it used, on its model. While it is still .firsttry.new, the events are the first
@@ -455,8 +455,8 @@ apitries() { # <worktree> <step> <output file> <command ...>
       printf '%s at each of 5 tries, made %ss, then 2, 4 and 8 times that, apart%s\n%s\n' "$how" "$API_PAUSE" "$s$(keptnote "$t")" "$([ $codex = true ] || [ $oc = true ] || cliwords "$(jq -rRn --argjson codex "$codex" --rawfile e "$wt.err" "$APISAID" "$said" 2>/dev/null | tail -n 60)")"; return 1; } # the API's words as cliwords() keeps them: no credential in the card's line or the comment
     read -r w at <<<"$(jq -rn --argjson p "$API_PAUSE" --argjson t "$try" '($p * pow(2; $t)) as $w | "\($w) \(now + $w | floor)"')"
     try=$((try + 1)); used=$(jq -c 'del(.step)' "$wt.spent"); APIUSED=$used APIRESUME=1; APIRESUMED=''; jq -e '.resumed' <<<"$used" >/dev/null 2>&1 && APIRESUMED=1; [ "$1" != session1 ] || usdleft "$(jq -cs . "$wt.spent" 2>/dev/null | stepswork floor | jq -r '.usd // 0' 2>/dev/null)" # the next try's cap, less what the tries before it spent (usdleft(), lib/records.sh); each retry of a Claude, OpenCode, Codex or agy build resumes the refused session by the id its output names (session1(); other agents and steps run again from nothing), so a try refused before it named one leaves the resume to the next; a resumed try is the step's one resume, so no later try resumes (APIRESUMED)
-    jq -cn --arg s "$st" --arg a "waiting: $how; trying again at $(p_date "@$at" +%H:%M)" --slurpfile u "$wt.spent" --arg tc "$tc" \
-      '{step: $s, at: (now | todate), last: null, turns: 0, model: $u[0].model, action: $a} + (if ($u[0].effort | type) == "string" and $u[0].effort != "" then {effort: $u[0].effort} else {} end) + (if $tc == "" then {} else {treeCpuAt: $tc} end)' > "$wt.live.tmp" && mv -f "$wt.live.tmp" "$wt.live"
+    jq -cn --arg s "$st" --arg a "waiting: $how; trying again at $(p_date "@$at" +%H:%M)" --slurpfile u "$wt.spent" --arg tc "$tc" --arg fn "$1" \
+      '{step: $s, at: (now | todate), last: null, turns: 0, model: $u[0].model, action: $a} + (if ($u[0].effort | type) == "string" and $u[0].effort != "" then {effort: $u[0].effort} else {} end) + (if $tc == "" then {} else {treeCpuAt: $tc} end) + (if ($u[0].cli | type) == "string" and $u[0].cli != "" then {seatCli: $u[0].cli} elif ($fn | test("^[a-z]+review$")) then {seatCli: ($fn | rtrimstr("review"))} else {} end)' > "$wt.live.tmp" && mv -f "$wt.live.tmp" "$wt.live" # seatCli: the refused try's CLI (its spent cli, session1()), else a review's (codexreview...), as watch() writes it, for a stop in the wait (stopped()). Bug: none
     sleep "$w"; [ "$o" != "$wt.out" ] || [ ! -e "$wt.out.unpriced" ] || outfirst "$wt" # the refused try's output, when its own fields (session1(), not $wt.spent, which holds the tries before it too) have no price to read, before the next try writes over it: after the wait, as a stop in it (stopped()) keeps <worktree>.out itself, and a copy made before would be kept twice (outkeep(), lib/records.sh)
   done
 }

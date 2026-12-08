@@ -25,7 +25,8 @@ Usage: state.py <state folder> <command> ...
   vacuum                    the database file made anew at its size now (after the archive run's rewrite)
   sync <file>               the file, a regular file, and its folder are on disk (ondisk()); exit 3 when that sync
                             failed, 1 when the file is not a regular file or cannot be opened. The control record's
-                            hold of a split's umbrella uses it (ctlput(), lib/control.sh).
+                            hold of a split's umbrella uses it (ctlput(), lib/control.sh). A folder: it and the
+                            folder it is in (its own entry), as block()'s kept folder (keptsync(), lib/push.sh).
   ask [-o <file>] <question> [<arg>...] [-- [-o <file>] <question> ...]
                             several questions in one call, answered from one reading of the database: each answer's
                             lines go to its -o file, else to stdout, in order.

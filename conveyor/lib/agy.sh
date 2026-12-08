@@ -148,7 +148,7 @@ antigravityreview() { # <worktree> <brief> <instructions> <model> <effort>
   echo "$s"; return "${no:-1}"
 }
 # One agy judge call, judgecall()'s (lib/review.sh), run as an agy review is (agyro(), with --add-dir), with the staged change a file
-# given to it alone: its answer in <worktree>.judge, and judgecall()'s rc, sec and f set (its fields, as judgecall()
+# given to it alone: its answer in <worktree>.judge, and judgecall1()'s rc, sec and f set (its fields, as judgecall()
 # prints them). One that cannot start prints judgecall()'s failed line and fails. The review's judge and its replay
 # get schema/judge.schema.json (--json-schema), as a Claude judge does: the structured_output of the last result
 # becomes the lines judged() reads (jq/judgelines.jq), and with none, or no decision line from it, the answer is the

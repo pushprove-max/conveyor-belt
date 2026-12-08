@@ -29,6 +29,9 @@ capheals() { # <card> <issue number> <issue json>
     ! commitonly "$f" || { cm+=("$f"); continue; } # only about the landed commit's message: logged on the filed line (commitonly), never filed
     ! capown "$f" || own=1
     o=$(healscap "$1" "$2" "$a" "$f") || rc=1
+    # Each card filed, #<issue> or a card id, is noted in <card>.fucards at once, as followups() notes its own, so a stop
+    # before the filed line leaves revivefiling() (lib/gonewt.sh) one to withdraw. Bug: it was in memory alone, and was lost.
+    [ -z "$o" ] || printf '%s\t%s\n' "$o" "$f" >> "$CARDS/$1.fucards" || rc=1
     [[ ! $o =~ ^#([0-9]+)$ ]] || nums+=("${BASH_REMATCH[1]}")
     [ "$rc" = 0 ] || break
   done

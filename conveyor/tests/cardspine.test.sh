@@ -54,6 +54,18 @@ t_cardspinefailsleft() {
     && [ "$(jq -c '{s2: .["s2.test.sh"], s3: .["s3.test.sh"]}' "$T/$CASE/reasons")" = '{"s2":"rerun:one","s3":"rerun"}' ] \
     || fail "the Spine's list left out a file that failed in the last run: $(cat "$T/$CASE/files" "$T/$CASE/reasons" "$T/$CASE/run.out")"
 }
+# Self-heals entry h2a9756c934cc. Bug it catches: rerunlist() wrote a `fail` row only for each failed case, so a file
+# that failed naming no case (s3.test.sh) had none in the run's list, and with a Spine that does not hold it the next
+# run's list (failsleft()) left it out. Here the list is made by rerunlist() itself from the run's failures.
+t_cardspinefailnocase() {
+  setup '[]'; tune '.test.cardSpine = ["s1.test.sh"]'
+  fx_wt 'echo two >> a.txt && echo o > o.test.sh' s1.test.sh s1 s3.test.sh s3
+  echo '{"files":[{"file":"s3.test.sh","cases":[]}]}' > "$T/$CASE/fails"
+  fx_in "rerunlist \"\$FXWT\" ch \"\$(cat '$T/$CASE/fails')\" head tree"
+  spinelistrun 'FAILSLEFT=1'
+  [ "$RC" = 0 ] && grep -qx s3.test.sh "$T/$CASE/files" && [ "$(jq -r '.["s3.test.sh"]' "$T/$CASE/reasons")" = rerun ] \
+    || fail "a file that failed naming no case was not listed again with a Spine: $(cat "$T/$CASE/files" "$T/$CASE/reasons" "$FXWT.rerun" "$T/$CASE/run.out" 2>&1)"
+}
 # Bug it catches: an empty Spine ([]) was read as a Spine, so the links stopped adding their files.
 t_cardspineempty() {
   spinefx '[]'
