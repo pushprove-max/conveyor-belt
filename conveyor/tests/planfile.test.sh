@@ -38,15 +38,6 @@ pf_batch() {
 }
 # The decision plain: the plan's items with no mockup named, for a batch with no mockup (pf_batch's filter
 # 'del(.mockup) | .plan = "plain"').
-# <title> <body> <labels json> <what it is>: --found refuses #100101 of x/y, with that title, body and labels, as @1 of
-# the stopped filing of t_planfileoldrepo, and the journal stays as it was: no repository, @1 ambiguous.
-pf_notat1() {
-  jq -cn --arg t "$1" --arg b "$2" --argjson l "$3" '[{number: 100101, title: $t, body: $b, labels: $l}]' > "$STUB/issues.json"
-  ! loop plan file "$PFID" --found https://github.com/x/y/issues/100101 > "$T/$CASE/out2" 2>&1 \
-    && grep -q 'is not @1: it does not have the title of @1, "Plan stepper"' "$T/$CASE/out2" \
-    && [ "$(pf_journal '[.repo, [.issues[] | .state]]')" = '[null,["ambiguous","unfiled","unfiled"]]' ] \
-    || fail "--found took $4 as @1: $(cat "$T/$CASE/out2"; pf_journal .)"
-}
 pf_plain() {
   printf '%s\n' '# Plan' '' '## Work items' '' '- Umbrella of the plan stepper.' '- Store the plan batch.' '- Draw the start button.' > "$T/$CASE/plain.md"
   loop plan artifact "$PFID" decision plain "$T/$CASE/plain.md" > /dev/null || fail "the plain plan could not be stored"
@@ -236,43 +227,31 @@ t_planfilerepo() {
     || fail "the resumed filing wrote to a repository other than its journal's (x/y): $(cat "$STUB/repo-used"; pf_journal .)"
 }
 
-# Bug it catches: a journal made before its repo was recorded, stopped with @1 ambiguous (no link filed), records no
-# repository; once gh's default moved from x/y to o/r, --found checked o/r and refused @1's right link in x/y.
+# Bug it catches: a journal made before its repo was recorded, stopped in x/y with @1 ambiguous (no link filed),
+# records no repository. Another batch of the plan filed in o/r has the same umbrella, and kept its built label when
+# heldissues() failed to take it off (it warns and goes on). --found took that umbrella's link as @1, recorded o/r and
+# filed the rest of the x/y filing there. GitHub cannot tell the two umbrellas apart, so --found must refuse.
 t_planfileoldrepo() {
   pf_setup
   pf_plain
-  # @1 names the cards folder, so gh_write() posts it with <cards> in its place.
-  pf_batch "$PFB2" "${PFB3/$'Mockup lines: M1-5\n\n'/}" 'del(.mockup) | .plan = "plain" | .issues[0].body |= "See '"$T/$CASE/cards"'/notes.\n\n" + .'
+  pf_batch "$PFB2" "${PFB3/$'Mockup lines: M1-5\n\n'/}" 'del(.mockup) | .plan = "plain"'
   echo x/y > "$STUB/default-repo"
-  : > "$STUB/repo-used"
   # stub: the first create reaches GitHub, then ends as a gh stopped at its time limit (exit 124), with no link
   echo '[ "$n" != 100101 ] || { jq -cn --argjson n "$n" '"'"'{number: $n, title: "", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
   ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
     || fail "a filing whose first create timed out did not stop with @1 ambiguous: $(cat "$T/$CASE/out"; pf_journal .)"
-  # The journal as one made before the upgrade (no repo); gh's default is now o/r. #100101 on GitHub has @1's title.
+  # The journal as one made before the upgrade (no repo); gh's default is now o/r.
   jq -c 'del(.repo)' "$ST/plans/$PFID/filing/journal.json" > "$T/$CASE/j" && mv -f "$T/$CASE/j" "$ST/plans/$PFID/filing/journal.json"
   rm -f "$STUB/create-cmd" "$STUB/default-repo"
-  # The plan line heldissues() puts last in each body it files, from the frozen batch.
+  cp "$ST/plans/$PFID/filing/journal.json" "$T/$CASE/j0"
+  : > "$STUB/repo-used"
+  # #100101 of o/r: the other batch's umbrella, @1's title, its body with the plan line, and the built label still on.
   local pl
-  pl=$(jq -r '.plan | "Plan: \(.name) \(.sha256[0:12])"' "$ST/plans/$PFID/filing/batch.json") && [[ $pl =~ ^Plan:\ plain\ [0-9a-f]{12}$ ]] \
-    || fail "the frozen batch names no plan: $pl"
-  # @1 as gh_write() posted it, and the built label its create left on it. Each issue refused below differs from it
-  # in one thing alone, so it is refused for that thing.
-  local ok=$'See <cards>/notes.\n\n'"$PFB1"$'\n\n'"$pl" bl='[{"name": "awaiting-deploy"}]'
-  # Bug: an issue with @1's plan line but another title (another item of the plan) was taken as @1.
-  pf_notat1 "Start button" "$ok" "$bl" "an issue with another title than @1"
-  # Bug: an issue with @1's title and body but no plan line (an issue of no plan) was taken as @1.
-  pf_notat1 "Plan stepper" $'See <cards>/notes.\n\n'"$PFB1" "$bl" "an issue with @1's title but not this plan's line"
-  # Bug: the umbrella of another batch of this plan (same title and plan line, but a `Depends on:` line before @1's
-  # body) was taken as @1, as its body only had to end with @1's body and the plan line.
-  pf_notat1 "Plan stepper" $'Depends on: #42\n\n'"$ok" "$bl" "the umbrella of another batch (text before @1's body)"
-  # Bug: the umbrella of another batch whose children alone differ (title and body the same as @1's) was taken as @1;
-  # its filing went on past it, so the built label is off it.
-  pf_notat1 "Plan stepper" "$ok" '[]' "the umbrella of another batch whose children alone differ (no built label)"
-  # Bug: @1 as gh_write() posted it (a folder of the body named <cards>) differs from the frozen body, and was refused.
-  jq -cn --arg b "$ok" --argjson l "$bl" '[{number: 100101, title: "Plan stepper", body: $b, labels: $l}]' > "$STUB/issues.json"
-  loop plan file "$PFID" --found https://github.com/x/y/issues/100101 > "$T/$CASE/out3" 2>&1 \
-    || fail "--found refused @1's link in x/y, the repository gh filed it in: $(cat "$T/$CASE/out3"; pf_journal .)"
-  [ "$(pf_journal '[.state, .repo, [.issues[] | .url]]')" = '["done","https://github.com/x/y",["https://github.com/x/y/issues/100101","https://github.com/x/y/issues/100102","https://github.com/x/y/issues/100103"]]' ] \
-    && ! grep -qv '^x/y ' "$STUB/repo-used" || fail "the resumed filing did not go on in x/y, @1's repository: $(cat "$STUB/repo-used"; pf_journal .)"
+  pl=$(jq -r '.plan | "Plan: \(.name) \(.sha256[0:12])"' "$ST/plans/$PFID/filing/batch.json") || fail "the frozen batch names no plan"
+  jq -cn --arg b "$PFB1"$'\n\n'"$pl" '[{number: 100101, title: "Plan stepper", body: $b, labels: [{name: "awaiting-deploy"}]}]' > "$STUB/issues.json"
+  ! loop plan file "$PFID" --found https://github.com/o/r/issues/100101 > "$T/$CASE/out2" 2>&1 \
+    && grep -q 'records no repository' "$T/$CASE/out2" && grep -q 'planissues .*--filed' "$T/$CASE/out2" \
+    || fail "--found took a link for a journal that records no repository: $(cat "$T/$CASE/out2"; pf_journal .)"
+  cmp -s "$T/$CASE/j0" "$ST/plans/$PFID/filing/journal.json" && [ ! -s "$STUB/repo-used" ] \
+    || fail "the refused --found changed the journal or wrote to GitHub: $(cat "$STUB/repo-used"; pf_journal .)"
 }

@@ -142,20 +142,21 @@ pfrepo() {
 # and leaves no folder when one refuses. A journal of a filing whose command no longer runs is stopped (pfstop()). A
 # stopped one with an ambiguous issue refuses (exit 2), as no issue of it may be filed twice, unless the owner says
 # what GitHub holds for it: --found <its link> records it filed, and pffile() holds it and takes the built label off
-# (a link of a repository other than the journal's, or another issue's number of the journal, refuses), --not-filed records it not filed. With none ambiguous,
+# (a link of a repository other than the journal's, another issue's number of the journal, or any link when the journal
+# records no repository, refuses), --not-filed records it not filed. With none ambiguous,
 # each issue not filed is pending again and the filing goes on with what is left. The caller holds the plan's lock.
 pfclaim() {
-  local id=$1 d=$PLANS/$1/filing j st pid ps rc=0 a fn='' u r='' v t
+  local id=$1 d=$PLANS/$1/filing j st pid ps rc=0 a fn='' u l
   j=$d/journal.json
   case ${2-}:$# in
     :1 | --not-filed:2) ;;
     # Only a link of the repository the issues are filed in (pfrepo()). The number of another repository's issue
     # would name another issue here. A journal made before its repo was recorded, with no link filed, records no
-    # repository, and gh's own pick may have moved since: the link's repository is taken (r), once its issue on GitHub
-    # has the title, body, plan line and built label the ambiguous issue was filed with (below).
-    --found:3) u=$(pfrepo "$j" known) || return 1
-      if [ -z "$u" ] && [[ $3 =~ ^(https://[^/[:space:]]+/[^/[:space:]]+/[^/[:space:]]+)/issues/[1-9][0-9]*$ ]]; then u=${BASH_REMATCH[1]} r=$u; fi
-      [[ -n $u && $3 == "$u"/issues/*&& ${3#"$u"/issues/} =~ ^[1-9][0-9]*$ ]] && fn=${3##*/} || { plandie "plan $id: --found takes the link of an issue of ${u:-a repository} (${u:-https://<host>/<owner>/<name>}/issues/<n>), not: ${3:0:200}; nothing changed"; return; } ;;
+    # repository (u empty), and gh's own pick may have moved since: --found refuses it (below), as GitHub cannot tell
+    # its ambiguous issue from the same issue that another batch of the plan filed in another repository.
+    --found:3) u=$(pfrepo "$j" known) || return 1; l=$u
+      if [ -z "$u" ] && [[ $3 =~ ^(https://[^/[:space:]]+/[^/[:space:]]+/[^/[:space:]]+)/issues/[1-9][0-9]*$ ]]; then l=${BASH_REMATCH[1]}; fi
+      [[ -n $l && $3 == "$l"/issues/* && ${3#"$l"/issues/} =~ ^[1-9][0-9]*$ ]] && fn=${3##*/} || { plandie "plan $id: --found takes the link of an issue of ${u:-a repository} (${u:-https://<host>/<owner>/<name>}/issues/<n>), not: ${3:0:200}; nothing changed"; return; } ;;
     *) plandie "plan file takes <id> [--found <issue link> | --not-filed], not: ${*:2}; nothing changed"; return ;;
   esac
   if [ -f "$j" ]; then
@@ -169,32 +170,17 @@ pfclaim() {
     if [ -n "${2-}" ]; then
       [ -n "$a" ] || { plandie "plan $id has no ambiguous issue, so $2 says nothing of one; nothing changed"; return; }
       if [ "$2" = --not-filed ]; then pfjset "$id" '(.issues[] | select(.at == $a)).state = "unfiled"' --argjson a "$a" || return 1
+      elif [ -z "$u" ]; then
+        # No repository is ever taken from the link: another batch of this plan that differs only in its children
+        # files the same @a, and keeps the built label when heldissues() fails to take it off (it warns and goes on).
+        # The advice names no number from $3: a wrong link must not lead to filing @a again when @a is on GitHub.
+        plandie "plan $id: its journal records no repository and no filed issue link, so $3 cannot be checked as @$a: the same issue of another filing of this plan, in another repository, would look the same; nothing changed. Find @$a, \"$(jq -r --argjson a "$a" '.issues[] | select(.at == $a) | .title' "$j")\", on GitHub by hand in each repository this plan may have been filed in ($3 may be another filing's issue). If you find it, file what is left in its repository with GH_REPO=<its repository> conveyor.sh planissues $d/plan/$(jq -r .plan.name "$d/batch.json") --filed <its number> and each title and body of $d/batch.json, in order. Only if @$a is in no repository, remove $j and run plan file $id again"; return
       elif jq -e --argjson n "$fn" 'any(.issues[]; .number == $n)' "$j" > /dev/null; then
         plandie "plan $id: #$fn is another issue of its journal, not @$a; nothing changed"; return
       else
-        if [ -n "$r" ]; then
-          # @a as GitHub holds it, made as posting made it. With no issue filed, @a is the first of the batch, and
-          # heldissues() (commands/parts.sh) files it as frozen: its title cut at 200 characters, its body with the
-          # plan's line after it (no `Depends on: @k` to make #n, as an issue names only those before it).
-          # gh_write() (lib/issues.sh) names the cards and state folders <cards> and <state> in each. Its body must be
-          # that whole body and nothing more: so an issue of another plan, of no plan, or of another batch of this plan
-          # with the same title (other Done-when items, or text before them such as a `Depends on:` line, the plan's
-          # line the same) is refused. A batch whose children alone differ files the same @a: but its filing went on
-          # past @a, and heldissues() took the built label off it, while @a's create here stopped before that. So @a
-          # must still have the built label (BUILT).
-          t=$(jq -r --argjson a "$a" '.issues[] | select(.at == $a) | .title' "$d/batch.json") || return 1
-          t=${t:0:200}; t=${t//"$CARDS"/<cards>}; t=${t//"${STATE%/*}"/<state>}
-          v=${r#https://}; v=$(GH_REPO=${v#github.com/} ghissue "$fn" fresh) && v=$(jq -r --arg t "$t" --argjson i "$v" --argjson a "$a" \
-            --arg c "$CARDS" --arg s "${STATE%/*}" --arg bl "$BUILT" 'def named($f; $n): if $f == "" then . else split($f) | join($n) end;
-            .plan as $p | (.issues[] | select(.at == $a) | .body + "\n\nPlan: \($p.name) \($p.sha256[0:12])" | named($c; "<cards>") | named($s; "<state>")) as $b
-            | $i.title == $t and $i.body == $b and any($i.labels[]?; .name? == $bl)' "$d/batch.json") \
-            || { plandie "plan $id: $3 could not be read from GitHub; nothing changed"; return; }
-          [ "$v" = true ] || { plandie "plan $id: $3 is not @$a: it does not have the title of @$a, \"$(jq -r --argjson a "$a" '.issues[] | select(.at == $a) | .title' "$j")\", or its body is not the body of @$a with this plan's line after it, or it does not have the $BUILT label that @$a was filed with (an issue of a filing that went on past it has it no more); nothing changed"; return; }
-        fi
         # Its create stopped before planissues held it and took the built label off (heldissues()): pffile() does it.
-        # A repository taken from the link (r) is recorded as the journal's, so each later write goes to it.
-        pfjset "$id" '(.issues[] | select(.at == $a)) |= . + {state: "filed", url: $u, number: $n} | if $r == "" then . else .repo = $r end' \
-          --argjson a "$a" --arg u "$3" --argjson n "$fn" --arg r "$r" || return 1
+        pfjset "$id" '(.issues[] | select(.at == $a)) |= . + {state: "filed", url: $u, number: $n}' \
+          --argjson a "$a" --arg u "$3" --argjson n "$fn" || return 1
       fi
       a=''
     fi
