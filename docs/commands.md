@@ -610,6 +610,22 @@ Tests:
   space, is refused with a reason, and nothing is stored. `-` in place of the file reads it from standard input. The
   Foreman runs it as `foreman.sh ask <project> mockup <issue> <file>`, which sends the file from the Foreman's machine.
   A card of the issue gets a copy beside its worktree ([How a card goes](cards.md#build)).
+- `hidden put <issue> <path> <file> --says "<sentence>"` stores a hidden test file for one issue: a test file that you
+  write apart from the card's builder. `<path>` is where the file goes in the repository for a run. `--says` is one
+  sentence about the behaviour that the file checks. The file goes to `hidden/<issue>/files/<path>` in the state
+  folder (`conveyor.sh state-dir`), and `hidden/<issue>/hidden.json` gets its path, its sentence and its sha256. `put`
+  first runs the file one time on the head of `main`, in a worktree of its own, with the pack's `test.fileCommand`.
+  It stores the file only when the file fails there, because a file that passes on `main` checks nothing that the
+  issue changes. Each of these is refused with a reason, exit 1, and nothing is stored: a file that passes on
+  `main`, a run on `main` that gives no result, a failure that an empty file at the same path also gives with the
+  same output (the test runner refused the file and ran no test), a path that exists on `main`, a path through a link
+  in the worktree (for example `node_modules`), a path with a character outside ASCII, a path that the pack's
+  `tests.patterns` do not fit, a sixth file for one issue, a file over 1 MB, and a `--says` text over 200 characters
+  or of more than one line. A path also cannot clash with a path on `main` or with a stored path: two paths clash
+  when they differ only in upper and lower case, or when one is a file and the other is in a folder with its name.
+  A second `put` of a stored path replaces that file.
+- `hidden list <issue>` prints each stored file of the issue as `<path>: <says>`.
+- `hidden drop <issue>` deletes the issue's hidden test files.
 - `shots <mockup.html> <page.html> [--data <snapshot.json>]` takes pictures of a mockup and of a page in a browser,
   to show spacing, colour and wrapping. Run it in a card's worktree. It writes four PNG files to `<worktree>.shots/`,
   beside the worktree: the mockup and the page, each 1280 and 390 CSS pixels wide and the full page up to 6,000 pixels
