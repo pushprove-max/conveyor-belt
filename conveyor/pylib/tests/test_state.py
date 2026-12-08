@@ -72,6 +72,8 @@ GOOD = [
          slices=[{"files": ["a"]}], handed=[{"n": 1, "files": ["a"], "to": [2]}]),
     line("start", of="land", waitFor="turn", reloadSec=1.25),
     line("test", "fail", hidden={"commit": "a" * 40, "patchId": None, "files": [{"path": "t/h.test.sh", "rc": 1, "seconds": 2}], "pass": False}),
+    # A card that blocked after a session named the store (hiddenblocked(), lib/hidden.sh): the last hidden record, seen true.
+    line("blocked", "blocked", hidden={"commit": "a" * 40, "patchId": None, "files": [{"path": "t/h.test.sh", "rc": 1, "seconds": 2}], "pass": False, "seen": True}),
     line("start", of="build", answerAt=ANSWER),
     line("build", willcheckLockSec=1.25, willcheckSec=2.5, buildPrompt="lean"),
     line("fix", willcheckSec=1, fixSession="fresh"),
@@ -203,7 +205,7 @@ EXTRA = ["", "not json", "[]", "1", '{"a":1}{"b":2}', json.dumps(line("future"))
          # mutationResumes on a test line (0 is no false in jq), with no mutation, or not whole (mutsession()).
          json.dumps(line("test", mutation=[], mutationResumes=0)), json.dumps(line("build", mutationResumes=1)),
          json.dumps(line("fix", mutation=[], mutationResumes=1.5)), json.dumps(line("picked", tip="a" * 40 + "\n")), json.dumps({"": 1, **GOOD[0]}),
-         # A hidden run (hiddentest(), lib/hidden.sh) off a test line, with no file, or with no pass.
+         # A hidden run (hiddentest(), lib/hidden.sh) off a test or blocked line, with no file, or with no pass.
          json.dumps(line("build", hidden={"commit": "a", "patchId": "b", "files": [{"path": "p", "rc": 0, "seconds": 1}], "pass": True})),
          json.dumps(line("test", hidden={"commit": "a", "patchId": "b", "files": [], "pass": True})),
          json.dumps(line("test", hidden={"commit": "a", "patchId": "b", "files": [{"path": "p", "rc": 0, "seconds": 1}]})),
@@ -219,7 +221,7 @@ EXTRATAKEN = {json.dumps(line("picked", time=" 2026-3-1T0:0:0Z")), json.dumps(li
 # field or a key the step does not need left out, a key of an open object (review's judge) of any type, and the
 # schema fields of no fixed type; a field added since (picked's dependsOn) is held the same way. Each other '<step> ...' and 'odd ...' line is refused, and each line on step future.
 TAKEN = {f"{s} {f}" for s, fs in {
-    "blocked": "-class -retriedAt -retriedWhy -speedcheck -waitsOn",
+    "blocked": "-class -retriedAt -retriedWhy -speedcheck -waitsOn -hidden",
     "build": "-buildPrompt -mutationResumes -willcheckLockSec -willcheckSec -wontfix",
     "filed": "-followups -outside",
     "fix": "-fixSession -willcheckSec",
@@ -249,13 +251,13 @@ ONECLI = (" -tokens.claude", " -tokens.codex")
 # The schema fields the check refuses as null or as false on a picked line, as check.jq did; it takes each other one so.
 NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust",
            "scope", "portDiff", "caseTotal", "lockSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits",
-           "dependsOn", "offService", "filing", "zeroTests", "fixSession", "buildPrompt", "hidden"}
+           "dependsOn", "offService", "filing", "zeroTests", "landedDiffers", "fixSession", "buildPrompt", "hidden"}
 FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "pingedAt",
             "sameClass", "trust", "scope", "portDiff", "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "caseTotal", "testFile",
             "noIssue", "lockSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "brokeMain", "class", "waitsOn", "port", "misses",
             "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix",
-            "dependsOn", "offService", "excerpt", "fitKind", "filing", "zeroTests", "fixSession", "buildPrompt", "hidden"}
+            "dependsOn", "offService", "excerpt", "fitKind", "filing", "zeroTests", "landedDiffers", "fixSession", "buildPrompt", "hidden"}
 
 
 class Folder(unittest.TestCase):

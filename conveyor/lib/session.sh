@@ -282,7 +282,7 @@ transcribed() { # <the step's fields> <output file> <worktree> <account folder, 
 }
 # An OpenCode session's output (`opencode run --format json`) gives the same fields (opencoderead.jq), a Codex session's
 # (`codex exec --json`) too (codexread.jq), and an agy one's (AGYREAD: lib/agy.sh, sourced here, holds its CLI's parts).
-. "$HERE/lib/agy.sh" && . "$HERE/lib/claudelast.sh" || return 1 # claudelast.sh: the card's last Claude, OpenCode, Codex or agy session, which a fix resumes (claudelast(), fixresume(), fixlost())
+. "$HERE/lib/agy.sh" && . "$HERE/lib/claudelast.sh" && . "$HERE/lib/hidden.sh" || return 1 # hidden.sh: hiddenseen(), after a session; claudelast.sh:the card's last Claude, OpenCode, Codex or agy session, which a fix resumes (claudelast(), fixresume(), fixlost())
 OPENCODEREAD=$(<"$CODE/jq/opencoderead.jq")
 CODEXREAD=$(<"$CODE/jq/codexread.jq")
 # What a Codex review's events say of it: its tokens and split (the turns completed, else $run, the running
@@ -467,7 +467,7 @@ apitries() { # <worktree> <step> <output file> <command ...>
 session() { # <worktree> <prompt> [step: build (when none is given), fix or rebase] [seat: builder (the default), fix or testFix] [delta: the prompt of a try that resumes a warm session that did not compact and holds <card prompt> (session1())] [card prompt: the part of <prompt> the delta leaves out]
   local p=$2; newtexts p; usdstop "$1" || return 1; rm -f "$1/$ASKFILE"
   treeof "$1" > "$1.before" 2>/dev/null || rm -f "$1.before"; rm -f "$1.out.first" "$1.out.first-"* "$1.outerr.first" "$1.outerr.first-"* "$1.out.unpriced" "$1.out.codex" "$1.out.prompt"; claudedyn # claude --help read here, in the step's shell, once for each try's builder() (apitries() runs each try in a subshell of its own; lib/control.sh)
-  apitries "$1" "${3:-build}" "$1.out" session1 "$1" "$p" "${@:3}"; local rc=$?; rm -f "$1.out.unpriced" "$1.out.codex" "$1.out.tried" "$1.out.resumed" "$1.out.cxbase" "$1.out.clbase" "$1.out.noout"; [ -n "${ASKOK:-}" ] || rm -f "$1/$ASKFILE"; replyout "$1"; assumedkeep "$1"; return $rc # replyout: the draft reply precheck left out, out of the change; assumedkeep: the reply's Assumed: lines, for the review (lib/donewhen.sh). <worktree>.out.unpriced marks one try for apitries() and session1() alone: removed here, as a blocked card keeps the worktree's other files and clean() (lib/push.sh) does not run for it
+  apitries "$1" "${3:-build}" "$1.out" session1 "$1" "$p" "${@:3}"; local rc=$?; rm -f "$1.out.unpriced" "$1.out.codex" "$1.out.tried" "$1.out.resumed" "$1.out.cxbase" "$1.out.clbase" "$1.out.noout"; [ -n "${ASKOK:-}" ] || rm -f "$1/$ASKFILE"; replyout "$1"; assumedkeep "$1"; hiddenseen "$1" "${SEATCARD:-0}" "${3:-build}"; return $rc # replyout: the draft reply precheck left out, out of the change; assumedkeep: the reply's Assumed: lines, for the review (lib/donewhen.sh); hiddenseen: whether its output names the issue's hidden test files (lib/hidden.sh; SEATCARD: card()'s issue). <worktree>.out.unpriced marks one try for apitries() and session1() alone: removed here, as a blocked card keeps the worktree's other files and clean() (lib/push.sh) does not run for it
 }
 # The texts of a card's prompts that its old code made, each with the one the new code makes in its place, in the
 # order of its switches (switchcode(), lib/card.sh); newtexts() puts the new ones in a prompt, in that order.

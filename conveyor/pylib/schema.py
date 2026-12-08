@@ -514,6 +514,7 @@ class CardRecord(Shape):
     yesFrom: ANum = ABSENT
     contractWaived: AStr = ABSENT  # landed: the owner's reason to let it past the persisted-contract check (landone())
     zeroTests: Literal[True] = ABSENT  # landed: with no linked test after it went back once for one (lib/zerotests.sh)
+    landedDiffers: Literal[True] = ABSENT  # landed: its change is not the one its hidden tests ran on (hiddenlanded(), lib/hidden.sh)
     open: AStrs = ABSENT  # the unmet Done-when items a landed card keeps its issue open for, on its landed and issue lines (lib/dwopen.sh)
     paths: AStrs = ABSENT
     pid: ANum = ABSENT
@@ -705,9 +706,8 @@ def card_rules(r):
         (step != "loopend" or (result == "ok" and g("stop") == "new-p2")) and (g("stop") is None or (step in ("review", "filed", "loopend") and all(conform(float, g(k)) and g(k) >= 0 for k in ("pass", "rounds")))),  # loopend: new-p2 alone (cardfix(), lib/card.sh)
         g("skipped") is None or (step == "test" and result in ("skipped", "fail")),
         g("mutation") in (None, False) or step in ("test", "build", "fix"),
-        "hidden" not in r or step == "test",
-        g("mutationResumes") is None or g("mutationResumes") is False or (step in ("build", "fix") and g("mutation") not in (None, False)
-                                         and g("mutationResumes") >= 0 and g("mutationResumes") == int(g("mutationResumes"))),
+        "hidden" not in r or step == "test" or (step == "blocked" and isinstance(g("hidden"), dict) and g("hidden").get("seen") is True), "landedDiffers" not in r or step == "landed",
+        g("mutationResumes") is None or g("mutationResumes") is False or (step in ("build", "fix") and g("mutation") not in (None, False) and g("mutationResumes") >= 0 and g("mutationResumes") == int(g("mutationResumes"))),
         g("proofLines") is None or step == "review",
         g("split") is None or (result in ("kept", "split") and (g("split")["verdict"] == "split") == (result == "split")),
         g("amend") is None or result == "ok",

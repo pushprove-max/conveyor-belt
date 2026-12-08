@@ -3,7 +3,8 @@
 # timeout: 120
 # Engine cases: the hidden test store, `conveyor.sh hidden put|list|drop` (commands/hidden.sh): an issue's test files
 # written apart from the card's builder, each stored only when it fails on main; and their run in a card's Test step
-# (hiddentest(), hiddenfailed(), lib/hidden.sh).
+# (hiddentest(), hiddenfailed(), lib/hidden.sh); and the card's marks of them: seen, after a session whose output names
+# the store (hiddenseen()), and landedDiffers, at landing (hiddenlanded()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -123,7 +124,7 @@ hiddenh() { hiddenkeep tests/h.test.sh 's.txt holds seven.' "echo $HIDDENOUT"$'\
 # <store> (hiddenh when not given). Then the real cardlanding() and cardtest() as card() calls them, with real tests()
 # for the hidden run; its own tests count as passed on this tree (testedhere()), and its gates, its landing, block()
 # (its reason goes to $T/$CASE/block) and the fix session are stand-ins (the session keeps its prompt and its warm part
-# in $T/$CASE/prompt and delta, and changes nothing). With again, the step runs once more after it. After the step,
+# in $T/$CASE/prompt and delta, and changes nothing; the real one stays as realsession). With again, the step runs once more after it. After the step,
 # brief() and cardrules() of the issue go to $T/$CASE/brief. Prints go and tfix in run.out after each step. <code>, when
 # given, runs after the stand-ins, so it can replace one.
 hiddencard() { # <s.txt's content in the card's change> [again|''] [<store>] [<code>]
@@ -134,6 +135,8 @@ hiddencard() { # <s.txt's content in the card's change> [again|''] [<store>] [<c
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue=$(issue 7 2026-01-01) sprompt="Build the issue." br="" parsecheck="" tmain="" away="" docpass="" mk=""
     tfix="" fixed=0 voids=0 mainsec=0 waitsec=0 lintfixed=""
+    eval "$(declare -f session | sed "1s/^session /realsession /")" # the real session() before its stand-in, for <code>
+    eval "$(declare -f block | sed "1s/^block /realblock /")" # and the real block()
     settle() { return 0; }; redbrief() { :; }; lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; treecheck() { :; }
     ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; testedhere() { return 0; }; mutstep() { return 0; }
     orderfix() { :; }; giveway() { :; }; turnfree() { :; }; cardland() { go=end; return 0; }; testrulespass() { :; }; checked() { return 0; }; mutsession() { printf "%s" "$7"; }
@@ -158,17 +161,17 @@ hiddenapart() {
 # Bugs it catches: the Test step that does not run the issue's hidden test file, so a card lands with no proof the
 # file passes (no hidden record), or a record with no commit, patch-id or exit of each file; a patch-id that is not
 # the one of the card's change (its s.txt) in that commit; the run's output not kept; the stored file copied into the
-# builder's worktree, or the brief that names the store.
+# builder's worktree, or the brief that names the store; a record marked seen when no session named the store.
 t_hiddenpass() {
   local l cm
   hiddencard seven
   [ "$RC" = 0 ] && grep -qx 'go=end tfix=' "$T/$CASE/run.out" || fail "the Test step of a change that makes the hidden file pass did not go on to land: $(cat "$T/$CASE/run.out")"
   l=$(jq -c 'select(.step == "test")' "$ST/cards.jsonl") cm=$(jq -r '.hidden.commit // ""' <<<"$l" 2>/dev/null)
-  jq -e 'select(.result == "pass") | .hidden | .pass == true and (.commit | test("^[0-9a-f]{40}$"))
+  jq -e 'select(.result == "pass") | .hidden | .pass == true and .seen == false and (.commit | test("^[0-9a-f]{40}$"))
     and .files == [{path: "tests/h.test.sh", rc: 0, seconds: .files[0].seconds}]' <<<"$l" > /dev/null \
     && [ "$(git -C "$R" rev-parse "$cm^")" = "$(git -C "$FXWT" rev-parse HEAD)" ] \
     && [ "$(git -C "$R" diff --name-only "$cm^" "$cm")" = s.txt ] && [ "$(git -C "$R" show "$cm:s.txt")" = seven ] \
-    || fail "the passing test line has no hidden record of pass true, the card's commit of its change (on its HEAD) and the file's exit 0: $l"
+    || fail "the passing test line has no hidden record of pass true, seen false (no session ran), the card's commit of its change (on its HEAD) and the file's exit 0: $l"
   [ "$(jq -r .hidden.patchId <<<"$l")" = "$(git -C "$R" diff "$cm^" "$cm" | git -C "$R" patch-id --stable | cut -d ' ' -f 1)" ] \
     || fail "the hidden record's patchId is not the git patch-id of the card's change: $l"
   grep -qF "$HIDDENOUT" "$ST/hidden/7/runs/c7.log" || fail "the hidden run's output is not in the issue's runs/c7.log: $(cat "$ST/hidden/7/runs/c7.log" 2>&1)"
@@ -294,3 +297,73 @@ t_hiddenlog() {
   return 0
 }
 hiddenlogfolder() { local l=$ST/hidden/7/runs/c7.log; hiddenkeep tests/h.test.sh 'It passes.' "rm -f $(printf %q "$l") && mkdir $(printf %q "$l")"; }
+
+# Bug it catches: a build session whose output shows it read the issue's hidden test file (a path under the store's
+# folder hidden/7/) leaves no mark, so the Test step's hidden record says seen false and no one knows the builder saw
+# the tests it is checked by.
+t_hiddenseen() {
+  # The real session() (realsession), its CLI run (apitries()) a stand-in that writes the output a read of the file gives.
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  hiddencard seven '' '' 'claudedyn() { :; }; usdstop() { return 0; }
+    apitries() { printf "%s\n" "{\"type\":\"assistant\",\"tool\":\"Read\",\"file_path\":\"$ST/hidden/7/files/tests/h.test.sh\"}" > "$3"; echo "{}"; }
+    SEATCARD=7 realsession "$wt" "Build the issue." build > /dev/null'
+  [ "$RC" = 0 ] && grep -qx 'go=end tfix=' "$T/$CASE/run.out" || fail "the Test step after the build session did not go on to land: $(cat "$T/$CASE/run.out")"
+  jq -e 'select(.step == "test") | .hidden.seen == true' "$ST/cards.jsonl" > /dev/null \
+    || fail "a build session whose output names hidden/7/ did not give the hidden record seen true: $(grep '"step":"test"' "$ST/cards.jsonl")"
+}
+
+# Bug it catches: a test-fix session after a failed hidden file that names hidden/7/ and then fails (a time limit), so
+# the card blocks before another Test step, and its record keeps only the failed run's seen false.
+t_hiddenseenblock() {
+  # The real session() and block(); the session's CLI run (apitries()) writes the output of a read of the file, then fails.
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  hiddencard six '' '' 'claudedyn() { :; }; usdstop() { return 0; }; block() { realblock "$@"; go=end; }
+    apitries() { printf "%s\n" "{\"type\":\"assistant\",\"tool\":\"Read\",\"file_path\":\"$ST/hidden/7/files/tests/h.test.sh\"}" > "$3"; echo "the session timed out"; return 1; }
+    session() { SEATCARD=7 realsession "$@"; }'
+  [ "$RC" = 0 ] && grep -qx 'go=end tfix=1' "$T/$CASE/run.out" || fail "the failed test-fix session did not block the card: $(cat "$T/$CASE/run.out")"
+  jq -se '[.[] | select(.step == "test")] == [.[] | select(.step == "test" and .hidden.seen == false)]
+    and ([.[] | select(.hidden)] | last | .step == "blocked" and .hidden.seen == true and .hidden.pass == false)' "$ST/cards.jsonl" > /dev/null \
+    || fail "the blocked line of a card whose fix session named hidden/7/ has no hidden record with seen true: $(grep -e '"step":"test"' -e '"step":"blocked"' "$ST/cards.jsonl")"
+}
+
+# c7 (ckpt ready_to_land) with a test line whose hidden record has the patch-id of its staged change as it is now,
+# made as hiddentest() makes it: the diff of its commit from its HEAD.
+hiddenchecked() {
+  local p
+  p=$(git -C "$FXWT" diff --cached | git -C "$FXWT" patch-id --stable | cut -d ' ' -f 1) && [ -n "$p" ] \
+    && jq -cn --arg p "$p" '{card: "c7", issue: 7, step: "test", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "pass", sha: "", reason: "",
+      hidden: {commit: "0000000000000000000000000000000000000000", patchId: $p, files: [], pass: true, seen: false}}' >> "$ST/cards.jsonl" \
+    || fail "c7's test line with its hidden record could not be written"
+}
+# c7 lands (the real land()); prints its landed line.
+hiddenland() {
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in 'land c7 7 "$FXWT" "$(jq -r .msg "$FXWT.ready")"'
+  [ "$RC" = 0 ] || fail "c7 did not land: $(cat "$T/$CASE/run.out")"
+  jq -c 'select(.card == "c7" and .step == "landed")' "$ST/cards.jsonl"
+}
+
+# Bug it catches: a card whose change was changed after its hidden tests ran (here one more line in a.txt) lands with
+# no mark, so its record says the hidden tests checked the change that landed.
+t_hiddenlanddiffers() {
+  local l
+  ckpt ready_to_land
+  hiddenchecked
+  echo three >> "$FXWT/a.txt" && git -C "$FXWT" add a.txt || fail "c7's change could not be changed"
+  l=$(hiddenland)
+  jq -e '.landedDiffers == true' <<<"$l" > /dev/null || fail "a landed change whose patch-id is not the hidden record's has no landedDiffers true: $l"
+}
+
+# Bug it catches: a card fitted onto a main that moved (an unchanged rebase: its change the same, on a new base) marked
+# landedDiffers, though the hidden tests checked the change that landed.
+t_hiddenlandsame() {
+  local l
+  ckpt ready_to_land
+  hiddenchecked
+  echo other > "$R/c.txt" && git -C "$R" add c.txt && git -C "$R" commit -qm 'main moves' \
+    && git -C "$FXWT" checkout -q --detach main || fail "c7 could not be moved onto main's new commit"
+  l=$(hiddenland)
+  [ "$(jq -r .sha <<<"$l")" = "$(git -C "$R" rev-parse main)" ] && [ "$(git -C "$R" rev-parse main^)" = "$(git -C "$FXWT" rev-parse HEAD)" ] \
+    || fail "c7 did not land on main's new commit: $l"
+  jq -e 'has("landedDiffers") | not' <<<"$l" > /dev/null || fail "an unchanged rebase of c7's change has landedDiffers on its landed line: $l"
+}

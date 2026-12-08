@@ -1374,7 +1374,12 @@ runs each file as it was when the step started, with its own sentence, even when
 A part of a split issue runs no hidden file, and an issue with no hidden file sees no change.
 
 Hidden files are a pilot and not a security boundary. Conveyor does not stop the builder from reading the state
-folder, so a builder that looks for the files can find them.
+folder, so a builder that looks for the files can find them. The pilot does not block that read: it only marks it.
+After each build or fix session, Conveyor searches the session's output for `hidden/<issue>/`. When it finds that
+text, the `hidden` record of the next Test step has `seen: true`. When the card is blocked before that step and
+had a hidden run before, its `blocked` line gets the card's last `hidden` record with `seen: true`. At landing, Conveyor compares the `git patch-id` of
+the change that lands with the `patchId` of the card's last hidden run. When they differ, the `landed` line gets
+`landedDiffers: true`. A rebase onto a newer `main` that leaves the change as it was keeps the same patch-id.
 
 Each failing case shows where it failed when the output has a stack trace after its failure line. Its line ends with
 `(at <file>:<line>: <that line's text>)`. For a JavaScript stack, this is the first frame of the stack that is in a

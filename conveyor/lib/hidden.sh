@@ -2,8 +2,9 @@
 # The hidden test files of an issue: test files written apart from the card's builder (docs/cards.md, Tests). The
 # store's one writer is `conveyor.sh hidden put` (commands/hidden.sh); its one reader is the Test step (hiddentest(),
 # from cardlanding(), lib/cardland.sh), which runs them in a worktree of its own, so the builder's worktree gets none of
-# them and the fixer is told only what each failed file checks (hiddenfailed()). Sourced by lib/cardland.sh and
-# commands/hidden.sh.
+# them and the fixer is told only what each failed file checks (hiddenfailed()). Its marks on the card: seen, after a
+# session (hiddenseen(), from session(), lib/session.sh), and landedDiffers, at landing (hiddenlanded(), from landone(),
+# lib/claim.sh). Sourced by lib/cardland.sh, lib/session.sh and commands/hidden.sh.
 # shellcheck disable=SC2154,SC2034 # hiddenfailed() reads and sets card()'s locals (c, n, wt, issue, br, sprompt, sec,
 # tfix, fixed, lintfixed, go), as cardfailed() does (lib/cardland.sh); HIDDENREC, HIDDENFAIL and HIDDENWHY are read there
 HIDDEN=$ST/hidden # the store, one folder an issue: hidden.json, files/<path>, runs/<card>.log (the Test step's output)
@@ -65,7 +66,7 @@ hiddenentries() { # <store folder>
 # ($CARDS/hiddenrun/<card>.<random>, with deps(), removed at the end), puts each stored file at its path there, and
 # runs each through hiddenone() in a subshell, so the Test step's TEST_* values that the card's test line reads stay
 # those of its own run. The full output of each run is added to $HIDDEN/<issue>/runs/<card>.log. Sets HIDDENREC to
-# {commit, patchId, files: [{path, rc, seconds}], pass}. Exit 1 when a file failed: HIDDENFAIL is then a line
+# {commit, patchId, files: [{path, rc, seconds}], pass, seen} (seen: hiddenseen() marked the card). Exit 1 when a file failed: HIDDENFAIL is then a line
 # HIDDENFIXLINE<says> for each failed file, and HIDDENSIG the failures for testsig() (lib/attempts.sh): {files: [{file:
 # <path>, fail: "exit <rc>", output: "<the stored file's sha256> <the sha256 of its output>"}]}, so a file that put
 # replaced is a new failure, whatever it prints. Exit 2 when the list is refused (hiddenentries()), the worktree could
@@ -117,11 +118,47 @@ hiddentest() { # <card> <issue number> <worktree> <issue json>
   tadrop "$hwt"; rm -rf "$hwt".* "$snap"
   [ -z "$why" ] || { HIDDENWHY="a hidden test file of the issue could not run: $why"; return 2; }
   r=true; [ -z "$fail" ] || r=false
-  HIDDENREC=$(jq -cn --arg c "$head" --arg p "$pid" --argjson f "$rec" --argjson ok "$r" '{commit: $c, patchId: (if $p == "" then null else $p end), files: $f, pass: $ok}')
+  s=false; [ ! -e "$3.hiddenseen" ] || s=true # hiddenseen(): a build or fix session of the card named the store's folder
+  HIDDENREC=$(jq -cn --arg c "$head" --arg p "$pid" --argjson f "$rec" --argjson ok "$r" --argjson s "$s" '{commit: $c, patchId: (if $p == "" then null else $p end), files: $f, pass: $ok, seen: $s}')
   [ -z "$fail" ] || { HIDDENFAIL=${fail%$'\n'} HIDDENSIG=$(jq -c '{files: .}' <<<"$sig"); return 1; }
 }
 # A passing test line's fields (on jq's input) with the hidden run's record (HIDDENREC) when the step ran one.
 hiddenmark() { jq -c --argjson h "${HIDDENREC:-null}" 'if $h == null then . else . + {hidden: $h} end'; }
+# After a build or fix session (session(), lib/session.sh): when the session's kept output (<worktree>.out, and the
+# earlier tries' <worktree>.out.first*) names the store's folder of the card's issue, the text hidden/<issue>/, it marks
+# the card (<worktree>.hiddenseen), and each later hidden record of the card has seen true (hiddentest(), and a
+# blocked line's through hiddenblocked()). The pilot
+# only marks the read: it blocks nothing.
+hiddenseen() { # <worktree> <issue number> <step>
+  local o
+  case $3 in build | fix) ;; *) return 0 ;; esac
+  [[ $2 =~ ^[1-9][0-9]*$ ]] || return 0
+  for o in "$1.out" "$1.out.first" "$1.out.first-"*; do
+    [ -f "$o" ] && grep -qF -- "hidden/$2/" "$o" 2>/dev/null && { : > "$1.hiddenseen"; return 0; }
+  done
+  return 0
+}
+# For a card's blocked line (block(), lib/push.sh): when a session marked the card (<worktree>.hiddenseen) and the
+# card's last hidden record (its last line with hidden) has seen not true, that record with seen true, so a card that
+# blocks before its next Test step (a fix session that named the store, then failed) keeps the mark. Else null.
+hiddenblocked() { # <card> <worktree>
+  local h
+  [ -e "$2.hiddenseen" ] && h=$(stdb ask card "$1" 2>/dev/null | jq -cn --arg c "$1" '[inputs | objects | select(.card == $c and (.hidden | type) == "object") | .hidden]
+    | last | if type == "object" and .seen != true then . + {seen: true} else null end' 2>/dev/null) && [ -n "$h" ] || h=null
+  printf '%s\n' "$h"
+}
+# The landed line's fields (on jq's input) with landedDiffers true when the card's last hidden record (its last line
+# with hidden, in the card records) has a patchId that is not the `git patch-id --stable` of the change that lands
+# (<base> to <sha>), made as hiddentest() makes it: a rebase that leaves the change as it was keeps its patch-id. A card
+# with no hidden record, or whose records or diff cannot be read, gets no field.
+hiddenlanded() { # <card> <base> <sha>
+  local x h p
+  x=$(cat)
+  h=$(stdb ask card "$1" 2>/dev/null | jq -rn --arg c "$1" '[inputs | objects | select(.card == $c and (.hidden | type) == "object") | .hidden]
+    | last | select(.) | .patchId | strings' 2>/dev/null) && [ -n "$h" ] \
+    && p=$(git diff "$2" "$3" | git patch-id --stable) && [ "${p%% *}" != "$h" ] || { printf '%s\n' "$x"; return 0; }
+  jq -c '. + {landedDiffers: true}' <<<"$x"
+}
 # A Test step whose hidden test files failed (hiddentest() exit 1, HIDDENFAIL), as cardfailed() takes a failed run of
 # the card's changed tests (lib/cardland.sh): its test line (result fail, with the hidden record), then a block once
 # the card had its TESTFIXES test-fix rounds (tfix) or when the run repeats one before an earlier test-fix round
