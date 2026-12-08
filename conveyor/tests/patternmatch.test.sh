@@ -50,6 +50,14 @@ t_patternmatchline() {
       {id: "slow", signature: null, match: null, matchGlob: null, matchProof: null}]' <<<"$out" > /dev/null \
     || fail "the MATCH lines were not read so (date-calls matched with its whole expression, the others none, fixed keeping its signature): $out"
   [ "$(jq -c '[.cards[].pattern]' <<<"$out")" = '["date-calls","weak","slow"]' ] || fail "a card of a pattern whose match was not matched was dropped: $out"
+  # Bug (issue 3093): the record had no alsoFits, so the drawer could not show what a detector fits beyond its proof
+  # commits. Of the 5 commits (setup's 2, c, a, b), date-calls (matched) reads the 3 that are not its proofs a and b,
+  # and fits none; fixed (the signature gnu-only-call, with no card and so no proof) reads all 5 and fits a's
+  # `date -d` line; the others have no detector.
+  jq -e --arg h "$b" --arg a "$a" '[.patterns[] | [.id, (.alsoFits | if . then {hits, commits, head, partial, s: [.sample[].sha]} else . end)]] == [
+      ["date-calls", {hits: 0, commits: 3, head: $h, partial: false, s: []}], ["weak", null], ["inv", null],
+      ["fixed", {hits: 1, commits: 5, head: $h, partial: false, s: [$a]}], ["slow", null]]' <<<"$out" > /dev/null \
+    || fail "the record's alsoFits was not the pass of each pattern's detector (null with none): $(jq -c '[.patterns[] | {id, alsoFits}]' <<<"$out")"
   jq -e '.skipped == [{line: 4, why: "MATCH of PATTERN weak is not matched: shows in 0 of 2 proof commits"},
       {line: 6, why: "MATCH of PATTERN inv is skipped: only a LINT pattern takes one, not one of the tier TEST-INVARIANT"},
       {line: 8, why: "MATCH of PATTERN fixed is skipped: the pattern has the fixed signature gnu-only-call"},

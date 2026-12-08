@@ -222,7 +222,7 @@ psland() {
 psmin() { if jq -e '.mode == "diff" and (.diffSpec | strings | contains("..") | not)' <<<"$1" > /dev/null 2>&1; then echo 1; else echo 2; fi; } # <the record>
 
 # The proposals of a scan's text (tarun(), at its end, through psend()): {patterns: [{id, tier, severity, summary,
-# target, signature, baselinePerWeek, healIds, and match, matchGlob and matchProof when matched}], cards: [{n, title, pattern, tier, target, proof, body}], skipped:
+# target, signature, baselinePerWeek, healIds, alsoFits (psmatches()), and match, matchGlob and matchProof when matched}], cards: [{n, title, pattern, tier, target, proof, body}], skipped:
 # [{line, why}], promoteHarm: [{id, severity, reason}], dropStale: [{id, kind, reason}], clusterBatches: [{id, area,
 # count, ids, cause}]}, read as an allowlist. A known self-heal id is one of PSHEALID that the dossier's selfHeals
 # gives (in promoteHarm, dropStale or a cluster's sampleIds). A PROMOTE-HARM line (<id> | <severity P0 to P3> |
@@ -388,18 +388,25 @@ psparse() { # <text file> <the record>
 # kept cards cite in PROOF (its self-heal ids are no commits), at the dossier's head (<facts file prefix>.facts
 # headSha), with the pack's test files' expression (TESTRX, names(), lib/prompts.sh). A matched pattern keeps match and
 # matchGlob, and matchProof {shows, of}: how many of its proof commits show it; any other drops them, and skipped
-# names its MATCH line with why it is not matched. A test that cannot be run, or whose answer does not read, gives each
-# match not matched with why, and the scan goes on. A plan with no MATCH runs no test.
+# names its MATCH line with why it is not matched. Each pattern takes alsoFits (issue 3093): for a matched match or a
+# fixed signature, the recent commits outside its proof commits that it fits, {hits, commits, days, partial, head,
+# sample: [{sha, file, line}]} (tools/detectors.py also()); null for a pattern with neither, or a pass that read no
+# commit. A test that cannot be run, or whose answer does not read, gives each match not matched with why and each
+# alsoFits null, and the scan goes on. A plan with neither a MATCH nor a signature runs no test.
 psmatches() { # <plan> <facts file prefix>
   local in head out='' err
-  in=$(jq -c --arg hid "$PSHEALID" '.cards as $cs | [.patterns[] | select(.match != null) | .id as $p
-    | {id, match, glob: .matchGlob, proofs: ([$cs[] | select(.pattern == $p) | .proof[] | select(test($hid) | not)] | unique)}]' <<<"$1") || return
+  in=$(jq -c --arg hid "$PSHEALID" '.cards as $cs | [.patterns[] | select(.match != null or (.signature | type) == "string") | .id as $p
+    | {id, proofs: ([$cs[] | select(.pattern == $p) | .proof[] | select(test($hid) | not)] | unique)}
+      + if .match != null then {match, glob: .matchGlob} else {signature} end]' <<<"$1") || return
   if [ "$in" != '[]' ]; then
     head=$(jq -r '.headSha | strings' "$2.facts" 2>/dev/null)
     [ -n "${TESTRX:-}" ] || names > /dev/null 2>&1 || :
     if err=$(python3 "$CODE/tools/detectors.py" --repo "$MAIN" --head "$head" --tests "${TESTRX:-}" <<<"$in" 2>&1 > "$2.matches"); then
-      out=$(jq -ce 'select(type == "array" and all(.[]; type == "object" and (.id | type) == "string" and (.matched | type) == "boolean"
-        and (.shows | type | IN("number", "null")) and (.proofs | type) == "number" and (.why | type | IN("string", "null"))))' "$2.matches" 2>/dev/null) || err="its answer does not read"
+      out=$(jq -ce 'def fits: . == null or (type == "object" and keys == ["commits", "days", "head", "hits", "partial", "sample"]
+          and all(.hits, .commits, .days; type == "number") and (.partial | type) == "boolean" and (.head | type) == "string"
+          and (.sample | type == "array" and all(.[]; type == "object" and all(.sha, .file; type == "string") and (.line | type) == "number")));
+        select(type == "array" and all(.[]; type == "object" and (.id | type) == "string" and (.alsoFits | fits) and ((has("matched") | not) or ((.matched | type) == "boolean"
+        and (.shows | type | IN("number", "null")) and (.proofs | type) == "number" and (.why | type | IN("string", "null"))))))' "$2.matches" 2>/dev/null) || err="its answer does not read"
     fi
     rm -f "$2.matches"
     [ -n "$out" ] || out=$(jq -c --arg w "the match could not be tested: ${err:0:200}" 'map({id, matched: false, shows: null, proofs: (.proofs | length), why: $w})' <<<"$in") || return
@@ -407,7 +414,7 @@ psmatches() { # <plan> <facts file prefix>
   jq -c --argjson r "${out:-[]}" '($r | map({key: .id, value: .}) | from_entries) as $r
     | .skipped += [.patterns[] | select(.match != null) | select($r[.id].matched != true)
       | {line: .matchLine, why: "MATCH of PATTERN \(.id) is not matched: \($r[.id].why // "it was not tested")"}]
-    | .patterns |= map(if .match == null then . elif $r[.id].matched == true then .matchProof = {shows: $r[.id].shows, of: $r[.id].proofs}
+    | .patterns |= map(.alsoFits = ($r[.id].alsoFits // null) | if .match == null then . elif $r[.id].matched == true then .matchProof = {shows: $r[.id].shows, of: $r[.id].proofs}
         else del(.match, .matchGlob) end | del(.matchLine))
     | .skipped |= sort_by(.line)' <<<"$1"
 }

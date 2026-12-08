@@ -59,6 +59,7 @@ against them. A bad argument, a git failure or a patterns file it cannot read ex
 """
 import argparse
 import fnmatch
+import itertools
 import json
 import os
 import re
@@ -424,15 +425,21 @@ def git(repo, *args, data=None):
 
 
 def scan(repo, revs, paths, diffs, pats, renames=False, inside=None):
-    """The commits of `git log <revs> -- <paths>`, newest first, with their files and the patterns they match; a moved
-    file is a file removed and one added, or with renames a move (-M over each commit's whole diff, --full-diff, so one
-    moved in from outside <paths> too), and inside(path), when given, keeps only the files and lines it holds."""
-    commits, cur, log = [], None, GITLOGM + ['--full-diff'] if renames else GITLOG
-    for ev in events(gitlines(repo, log + (['-p', '-U0'] if diffs else ['--numstat']) + revs + ['--', *paths])):
+    return list(walk(repo, revs, paths, diffs, pats, renames, inside))
+
+
+def walk(repo, revs, paths, diffs, pats, renames=False, inside=None):
+    """The commits of `git log <revs> -- <paths>`, newest first, each once its diff is read, with their files, sigs and
+    hits (found: [(pattern, path, line)]); a moved file is a file removed and one added, or with renames a move (-M over
+    each commit's whole diff, --full-diff, so one moved in from outside <paths> too); inside(path) keeps its files."""
+    cur, log = None, GITLOGM + ['--full-diff'] if renames else GITLOG
+    stream = events(gitlines(repo, log + (['-p', '-U0'] if diffs else ['--numstat']) + revs + ['--', *paths]))
+    for ev in itertools.chain(stream, [('commit', None)]):  # the last commit ends at the stream's end
         if ev[0] == 'commit':
-            cur = commit(ev[1])
-            cur['m'] = Matches(pats, repo, cur['sha'])
-            commits.append(cur)
+            if cur is not None:
+                cur['sigs'] = {p['id'] for p, _, _ in cur.setdefault('found', cur.pop('m').found)}
+                yield cur
+            cur = None if ev[1] is None else {**(c := commit(ev[1])), 'm': Matches(pats, repo, c['sha'])}
         elif cur is None or (inside and not inside(ev[1])):
             continue
         elif ev[0] == 'file':
@@ -445,9 +452,6 @@ def scan(repo, revs, paths, diffs, pats, renames=False, inside=None):
             f = cur['files'].setdefault(ev[1], [0, 0])
             f[0 if ev[0] == 'add' else 1] += 1
             cur['m'].line(*ev)
-    for c in commits:
-        c['sigs'] = {p['id'] for p, _, _ in c.pop('m').found}
-    return commits
 
 
 def samples(commits):
