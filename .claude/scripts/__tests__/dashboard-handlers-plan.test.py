@@ -39,6 +39,8 @@ case $2 in
     echo $$ >> "F/runner-pid"; exec sleep 30 ;;
   decide) [ "$6" != - ] || cat > "F/plan-stdin"; echo "conveyor: plan $3: finding $4 of review round 1: $5" ;;
   stop) echo "conveyor: plan $3: run 1 stopped" ;;
+  preflight) [ ! -e "F/preflight-refuse" ] || { echo "conveyor: plan $3: checking" >&2; echo "conveyor: issue 2 has no \"## Cause\" section" >&2; exit 2; }
+    echo "conveyor: plan $3 passes each check of its filing; nothing filed" ;;
   file) echo "conveyor: plan $3 is filed" ;;
   list) echo '[{"id":"0123456789ab","run":1}]' ;;
 esac
@@ -46,7 +48,8 @@ esac
 START = {'repo': 'sample', 'cli': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high', 'usd': 2.5, 'message': 'Plan the login page.'}
 POSTS = (('/api/plans', START), (f'/api/plans/{ID}/step', {'repo': 'sample', 'message': 'And the logout.'}),
          (f'/api/plans/{ID}/mockup', {'repo': 'sample', 'message': 'Draw it.'}), (f'/api/plans/{ID}/resume', {'repo': 'sample', 'rev': 3}),
-         (f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': 2}), (f'/api/plans/{ID}/file', {'repo': 'sample'}))
+         (f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': 2}), (f'/api/plans/{ID}/preflight', {'repo': 'sample'}),
+         (f'/api/plans/{ID}/file', {'repo': 'sample'}))
 SEAT = {'cli': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high'}
 REVIEW = {'repo': 'sample', 'seats': [dict(SEAT, lens='security'), dict(SEAT, model='claude-sonnet-5-5', lens='ux')], 'judge': dict(SEAT, effort='max')}
 DECLINE = {'repo': 'sample', 'finding': 'F2', 'how': 'decline', 'reason': 'Out of scope: the logout is its own issue.'}
@@ -153,6 +156,18 @@ class PlanRoutes(unittest.TestCase):
         self.end_runner()
         for want in (f'plan stop {ID} --rev 7', f'plan resume {ID} --rev 8'):
             self.assertIn(f'CONVEYOR_MAIN={HM} {want}\n', calls(), f'rev_sent: the host was not asked {want!r}')
+
+    def test_preflight_answers_with_the_validators_own_refusal(self):
+        # Bug it catches: Stage 5's preflight (parts/plan-file.js) shown a pass for a refused batch, or a refusal with
+        # no reason of the host's batch validator (`plan preflight`), as a stop's and a filing's reply was 200 alone.
+        path = f'/api/plans/{ID}/preflight'
+        r = dh.post(path, {'repo': 'sample'}, self.adm)
+        self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID} passes each check of its filing; nothing filed'),
+                         f'preflight_passes: POST {path} answered {r!r}')
+        dh.write(os.path.join(F, 'preflight-refuse'), '')
+        r = dh.post(path, {'repo': 'sample'}, self.adm)
+        self.assertEqual((r.status, r.text), (409, 'conveyor: issue 2 has no "## Cause" section'), f'preflight_refused: POST {path} answered {r!r}')
+        self.assertIn(f'plan preflight {ID}', calls(), f'preflight_runs_plan_preflight: the host was asked {calls()!r}')
 
     def test_bad_and_traversing_ids_run_nothing(self):
         # Bug it catches: an id or cursor of another shape put into the host's command or path (../ out of the plans

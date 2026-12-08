@@ -357,20 +357,72 @@ planseatusd() {
   jq -sc '[.[] | objects | select(.review != null and (.usd | type) == "number" and .usd > 0) | {cli, model, effort, usd}]
     | group_by([.cli, .model, .effort]) | map(.[0] + {usd: (map(.usd) | add / length), n: length})' "$PLANS/spend.jsonl"
 }
+# <id>: the plan's batch as the Board's stage 5 reads it (parts/plan-file.js batchOf), a JSON array of {at, title,
+# body, ui, seen, section, approved, benefit} in order: the batch its filing froze (filing/batch.json,
+# commands/plan-file.sh) once a filing has begun, else its decision batch while that is of the form a filing takes
+# (PFOK) and the plan it names is stored; "refused" for a stored decision batch that is not, so the Board sends you to
+# the preflight for the validator's refusal; null with neither. Each title and body is as `plan file` files it
+# (heldform() with the plan's line, then ghnamed(), lib/issues.sh: each `Depends on: @<k>` of an issue the journal has
+# filed as its number); ui is the journal's (a child with a `Mockup lines:` line of a batch with a mockup); seen,
+# section and approved (approvals > 0) are the engine's reading of its visible change (SEE, lib/prompts.sh); benefit is
+# hold (benefitwait, lib/benefit.sh, as the pick reads the filed text: a claim of no live benefit outside a code fence
+# with no approval line outside one, or a claim in a text the fence reader refuses), missing (no `Benefit:` or
+# `Guards:` line with text, as heldcheck() refuses, commands/parts.sh) or ok.
+planbatch() {
+  local d=$PLANS/$1 b p line mk x k t y tb=() ns=() out=()
+  if [ -f "$d/filing/batch.json" ]; then
+    b=$(<"$d/filing/batch.json") && line=$(jq -r '"Plan: \(.plan.name) \(.plan.sha256[0:12])"' <<<"$b") || return 1
+    [ ! -f "$d/filing/journal.json" ] || x=$(jq -r '.issues[] | select(.state == "filed") | .number' "$d/filing/journal.json") || return 1
+    [ -z "${x:-}" ] || mapfile -t ns <<<"$x"
+  else
+    [ -f "$d/artifacts/decision/batch" ] || { echo null; return 0; }
+    # The filing's own reader (pfbatch, commands/plan-file.sh): a batch it refuses is refused here, not an error of the list.
+    b=$(pfbatch "$d/artifacts/decision/batch") || b=''
+    p=$(jq -r '.plan // empty' <<<"${b:-null}") || return 1
+    [ -n "$b" ] && [ -f "$d/artifacts/decision/$p" ] || { echo '"refused"'; return 0; }
+    line="Plan: $p $(p_sha256 < "$d/artifacts/decision/$p" | cut -c1-12)"
+  fi
+  # Each title and body to a NUL (jq -j), as $(...) would drop a body's last line ends.
+  mk=$(jq '.mockup != null' <<<"$b") && x=$(jq '.issues | length' <<<"$b") && mapfile -d '' tb < <(jq -j '.issues[] | .title, "\u0000", .body, "\u0000"' <<<"$b") \
+    && [ ${#tb[@]} = $((2 * x)) ] || return 1
+  for ((k = 0; k < x; k++)); do
+    heldform t y "${tb[2 * k]}" "${tb[2 * k + 1]}" "$line" "${ns[@]:0:k}"
+    ghnamed t "$t"; ghnamed y "$y"; out+=("$t" "$y")
+  done
+  x=$(printf '%s\0' "${out[@]}" | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | {at: ($i / 2 + 1), title: .[$i], body: .[$i + 1]}]') \
+    && x=$(benefitmarked "$x" 2> /dev/null) || return 1
+  jq -c --argjson mk "$mk" "$SEE$BENEFIT"'map({at, title, body} + {ui: ($mk and .at > 1 and (.body | test("(^|\n)Mockup lines:"))),
+    seen: seen, section: section, approved: (approvals > 0),
+    benefit: (if (.body | benefitclaims) and (.benefitmarked | type != "string" or (benefitclaims and (benefitapproves | not))) then "hold"
+      elif .body | test("(^|\n)[ \t]*(Benefit|Guards):[ \t]*[^[:space:]]") then "ok" else "missing" end)})' <<<"$x"
+}
+# <id>: the plan's filing journal as the Board's stage 5 reads it (parts/plan-file.js filingOf): {state, reason,
+# running, issues: [{at, title, state, url, number, ready, attached, ui, mockup}]}, running true while the filing
+# command its journal names runs (a filing whose command ended is stopped by the next `plan file`, pfclaim()), mockup
+# true once the UI child's mockup is stored; null with no journal.
+planfiling() {
+  local j=$PLANS/$1/filing/journal.json st pid ps r=false
+  [ -f "$j" ] || { echo null; return 0; }
+  jqget "$(<"$j")" state st pid pid pstart ps || return 1
+  [ "$st" != filing ] || ! p_alive "$pid" "$ps" || r=true
+  jq -c --argjson r "$r" '{state, reason, running: $r, issues: [.issues[] | {at, title, state, url, number, ready, attached, ui, mockup: (.mockup != null)}]}' "$j"
+}
 # The plans, newest first, as one JSON array of their records, each with spent (planspent()), saved (plansaved()),
 # mockups (planmockups()), decisions (plandecisions()), round (planround()), seatsMax (PRVSEATS, the most reviewers a
-# review takes) and seatUsd (planseatusd()), the last three for the Board's Review plan; [] with none. The round goes
-# to jq as a file, not an argument: its findings and reasons have no bound, and an argument does.
+# review takes) and seatUsd (planseatusd()), the last three for the Board's Review plan, batch (planbatch()) and filing
+# (planfiling()); [] with none. Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
+# bound, a batch of 40 long bodies is over Linux's limit for one argument (128 KiB), and jq could not start.
 planlist() {
-  local f id u out=()
+  local f id u b out=()
   [ -d "$PLANS" ] || { echo '[]'; return 0; }
   u=$(planseatusd) || return 1
   for f in "$PLANS"/*/plan.json; do
     [ -f "$f" ] || continue
     id=${f%/plan.json}; id=${id##*/}
-    out+=("$(jq -c --argjson s "$(planspent "$id")" --argjson v "$(plansaved "$id")" --argjson k "$(planmockups "$id")" --slurpfile r <(planround "$id") \
-      --argjson d "$(plandecisions "$id")" --argjson x "$PRVSEATS" --argjson u "$u" \
-      '. + {spent: $s, saved: $v, mockups: $k, decisions: $d, round: $r[0], seatsMax: $x, seatUsd: $u}' "$f")") || return 1
+    b=$(cat "$f" && planspent "$id" && plansaved "$id" && planmockups "$id" && plandecisions "$id" && planround "$id" && planbatch "$id" && planfiling "$id") \
+      && out+=("$(jq -cs --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 8 then .[0] + {spent: .[1], saved: .[2], mockups: .[3], decisions: .[4], round: .[5],
+        seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7]} else error("not 8 values") end' <<<"$b")") \
+      || return 1
   done
   [ ${#out[@]} -gt 0 ] || { echo '[]'; return 0; }
   printf '%s\n' "${out[@]}" | jq -cs 'sort_by(.created) | reverse'

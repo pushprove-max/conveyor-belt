@@ -163,10 +163,10 @@ test('a quick command keeps the text typed in the chat', async () => {
 });
 
 // Bug it catches: a chat command that runs at once, or arms another action than its button (a review, a mockup,
-// more options or a filing sent with no confirmation bound to the plan's revision); and a confirmed /review or
+// more options or a filing sent with no confirmation bound to the plan's revision); a confirmed /review or
 // /mockup sent as a plain planner turn, which saves no review and no mockup: a review goes to its own route on Start
-// plan's Reviewer and Judge seats, a mockup to the route whose answer the engine saves as the plan's mockup; or a
-// confirmed /file that sends no filing request.
+// plan's Reviewer and Judge seats, a mockup to the route whose answer the engine saves as the plan's mockup; or /file
+// armed past the gate that keeps File off (parts/plan-file.js gate: here, a plan with no batch).
 test('more options, /review, /mockup and /file arm the same revision-bound confirmation as the buttons, and go to their routes', async () => {
   const w = await page();
   await chat(w, '/review');  // the Reviewer's role runs gpt-6.1-sol, which page() lists for no plan
@@ -180,19 +180,23 @@ test('more options, /review, /mockup and /file arm the same revision-bound confi
   await chat(w, 'more options');
   assert.equal(barText(w), button, 'more options arms what + More options arms');
   assert.match(button, /Confirm \(plan 0123456789ab at rev 1\):Ask the planner for 2 more options of D-01/);
-  for (const [line, what] of [['/mockup', /for its mockup, saved as the plan's mockup/], ['/review', /Review plan 0123456789ab with the Reviewer \S+ · \S+ · \S+ and the Judge/],
-    ['/file', /File the held issues of plan 0123456789ab/]]) {
+  for (const [line, what] of [['/review', /Review plan 0123456789ab with the Reviewer \S+ · \S+ · \S+ and the Judge/],
+    ['/mockup', /for its mockup, saved as the plan's mockup/]]) {
     await chat(w, line);
     assert.match(barText(w), new RegExp(`Confirm \\(plan 0123456789ab at rev 1\\):.*${what.source}`), line);
   }
+  await chat(w, '/file');
+  assert.ok(lastLine(w).classList.contains('error'), '/file is refused while File is off');
+  assert.match(lastLine(w).textContent, /Not armed: The plan has no batch the Board can read/);
+  assert.match(barText(w), /for its mockup, saved as the plan's mockup/,'the refused /file leaves the armed action as it was');
   assert.deepEqual(w.planPosts, [], 'nothing is sent before Confirm and run');
-  for (const line of ['/file', '/review', '/mockup']) {
+  for (const line of ['/review', '/mockup']) {
     await chat(w, line);
     $(w, '#plan-confirm').click();
     await settle(); await settle(); await settle();
   }
-  const [file, review, mockup] = w.planPosts;
-  assert.deepEqual(file, { url: `api/plans/${PLAN.id}/file`, body: { repo: 'sample' } }, 'a confirmed /file sends the filing');
+  assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${PLAN.id}/review`, `api/plans/${PLAN.id}/mockup`], 'the refused /file sends no filing');
+  const [review, mockup] = w.planPosts;
   assert.deepEqual(review, { url: `api/plans/${PLAN.id}/review`, body: { repo: 'sample',
     reviewer: { cli: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }, judge: { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' } } });
   assert.equal(mockup.url, `api/plans/${PLAN.id}/mockup`);

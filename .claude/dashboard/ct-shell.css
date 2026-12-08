@@ -414,6 +414,21 @@ button, input { font: inherit; color: inherit; }
 .mock-diff { display: flex; flex-direction: column; gap: var(--sp-2); }
 @media (max-width: 900px) { .mock-grid, .mock-two { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 900px) { .plan-dec-layout { grid-template-columns: minmax(0, 1fr); } }
+/* Plan's File held issues (stage 5, parts/plan-file.js): the batch preview stays in view under the head as the page
+   scrolls, and scrolls inside itself; each issue is a card with its states as chips and its exact Markdown body as
+   written, wrapped with no sideways scroll. */
+.plan-file-preview { position: sticky; top: calc(var(--head-h, 64px) + var(--sp-2)); max-height: calc(100vh - var(--head-h, 64px) - 2 * var(--sp-2));
+  overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-2); }
+/* Its grid row is as tall as the left column (the stage, the foot and the chat), so the preview sticks down to the
+   chat. On a narrow screen the preview comes first, above that column. */
+.plan-file-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(22rem, 1.15fr); gap: var(--sp-3); align-items: start; }
+.plan-file-col { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+@media (max-width: 900px) { .plan-file-split { grid-template-columns: minmax(0, 1fr); } .plan-file-preview { position: static; max-height: none; order: -1; } }
+.plan-file-pre { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.plan-file-issue { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--surface-2);
+  border-radius: var(--radius-sm); }
+.plan-file-umbrella { border-color: var(--accent); }
+.plan-file-body { margin: 0; font-family: var(--mono); font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 .onboard-bar { width: 100%; height: 8px; accent-color: var(--accent); }
 @media (max-width: 900px) {
   .onboard-studio { grid-template-columns: minmax(0, 1fr); }

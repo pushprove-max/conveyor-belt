@@ -108,28 +108,20 @@ heldcheck() { # <usage> <parent | -> <title> <body> [<title> <body>]...
 # HELDDONE (a plan's issues alone, <parent> `-`): the numbers, comma-separated, of the first issues, filed before
 # (planissues --filed): they are checked with the rest, not filed again, and each `Depends on: @<k>` names them.
 heldissues() { # <usage> <parent | -> <tail> <title> <body> [<title> <body>]...
-  local use=$1 p=$2 tail=$3 k body out rc u n a l ty w=part nums=() labs=()
+  local use=$1 p=$2 tail=$3 t body out rc u n a l ty w=part nums=() labs=()
   shift 3
   [ "$p" != - ] || w=issue
   heldcheck "$use" "$p" "$@" || return
   [ "$p" != - ] || [ -z "${HELDDONE:-}" ] || { IFS=, read -ra nums <<<"$HELDDONE"; shift $((2 * ${#nums[@]})); }
   while [ $# -gt 0 ]; do
     body=$2
-    if [ "$p" != - ]; then [ ${#nums[@]} = 0 ] || body+=$'\n\nDepends on: #'"${nums[-1]}"
-    else
-      out=
-      while IFS= read -r l; do
-        if [[ $l =~ ^[[:space:]]*Depends\ on: ]]; then for ((k = ${#nums[@]}; k >= 1; k--)); do l=${l//@$k/#${nums[k - 1]}}; done; fi
-        out+=$l$'\n'
-      done <<<"$body"
-      body=${out%$'\n'}
-    fi
-    [ -z "$tail" ] || body+=$'\n\n'"$tail"
+    if [ "$p" != - ]; then [ ${#nums[@]} = 0 ] || body+=$'\n\nDepends on: #'"${nums[-1]}"; heldform t body "$1" "$body" "$tail"
+    else heldform t body "$1" "$body" "$tail" "${nums[@]}"; fi
     ty=$TYPE a=''
     [ "$p" != - ] || { l=${labs[${#nums[@]} + 1]:-}; ty=${l%%$'\t'*} a=${l#*$'\t'}; }
     [ -n "$a" ] || a=$(cardarea "$1" "$body") || a=''
     # Made with the built label, which the pick skips, until the hold is in the control record (as cardnew() does).
-    out=$(gh_write issue create --title "${1:0:200}" ${ty:+--label "$ty"} --label "$(jq -r '.[-1]' <<<"$PRIOS")" ${a:+--label "$a"} --label "$BUILT" --body "$body" 2>&1); rc=$?
+    out=$(gh_write issue create --title "$t" ${ty:+--label "$ty"} --label "$(jq -r '.[-1]' <<<"$PRIOS")" ${a:+--label "$a"} --label "$BUILT" --body "$body" 2>&1); rc=$?
     u=$(grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1); n=${u##*/}
     [ -n "$n" ] || { echo "conveyor: $w $((${#nums[@]} + 1)) could not be filed (gh ended $rc; when it was stopped at its time limit, look for the issue in GitHub before you file it again): ${out:0:300}" >&2; [ ${#nums[@]} = 0 ] || echo "conveyor: the ${w}s filed before it: $(printf '#%s ' "${nums[@]}")" >&2; return 1; }
     echo "$u" # at once: an ask stopped at its limit still has the link (askfiling(), foreman/lib.sh)

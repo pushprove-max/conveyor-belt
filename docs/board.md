@@ -768,7 +768,33 @@ takes no more dispositions. When a new review round starts, the marks you did no
 cannot read the review, the stage tells you why. If it cannot read some findings, the stage tells you how many it did
 not show.
 
-Each stage has the plan chat below it. Each plan has its own chat: when you open another plan, the chat shows only
+**File held issues** is the fifth stage. It shows the plan's batch of issues in a box that stays in view when you
+scroll: `@1` is the umbrella, and `@2` to `@N` are its children, in the order they are filed. Beside the box,
+**Decisions locked in this batch** shows each saved decision with its chosen option. Click **Edit** to open that
+decision on the Decisions stage. Each issue shows its
+title and its states: **Created**, **Held**, **Visible change**, **Benefit** and **Mockup registration**. Open **Exact
+Markdown body, as it is filed** to see the body as GitHub gets it, with the plan's line at its end. A `Depends on:`
+line names `@k` by its issue number once `@k` is filed. **Run preflight** does each check of the filing on the build
+machine, and files nothing. If a check fails, the box shows the first refusal of the batch validator, in its own words.
+If the plan changes while the preflight runs, the Board keeps no answer, and the bar asks you to run it again.
+If this stage closes while the preflight runs (for example, a stage before it is no longer done), the bar shows the answer.
+If the stored batch is not one that a filing takes, the box shows no issues: run the preflight to see why. **File N held issues** is on only when the preflight of the plan's revision now passes, and you approved
+each visible change. An issue with a section `## What customers or staff will see` that names a change shows
+**Approve visible wording**. Your yes holds only for that wording. If the planner changes the wording, the yes is
+cancelled and the issue shows **Wording changed: approve it again**. The yes stays in this browser tab only, and puts
+no `Visible change approved:` line in the issue. **File** asks you to confirm in the bar, with the
+plan's revision. Only an admin can run a preflight or file a plan.
+
+If a filing stops part way, the box shows the filing journal: a line for each issue that tells you if it is filed,
+held, attached to `@1` and has its mockup, or is not filed. It also tells you what to do next. If GitHub may have an
+issue that the filing did not get a link for, look for it on GitHub, then run `conveyor.sh plan file <id> --found <its
+link>` if it is there, or `conveyor.sh plan file <id> --not-filed` if it is not. The filing then goes on from the
+first issue that is not filed, and files no issue twice. When no issue waits for you, **Go on with the filing** goes
+on from the first step that is not done. If the filing command ended before the filing did, the box says so, and **Go
+on with the filing** goes on. A filed issue shows **Hold not confirmed yet** until the filing holds it and takes its
+built label off.
+
+Each stage has the plan chat below it. On **File held issues**, the chat is beside the box. Each plan has its own chat: when you open another plan, the chat shows only
 what you and its planner said. Text that you typed and did not send stays with its plan. Type a question and press Enter: it goes to the planner of the plan in view at once. The answer comes into the chat while the planner writes it, with **Stop**. **Stop** asks you to confirm in the
 bar, as **Stop run** does, a stop of the run of the plan in view. The chat takes these commands. Type `/help` to
 see them. A command button below the chat keeps the text that you typed and did not send:
@@ -779,7 +805,8 @@ see them. A command button below the chat keeps the text that you typed and did 
   starts a review of the plan (`conveyor.sh plan review`) on the **Reviewer** and **Judge** seats of **Start plan**,
   with the lens `general`. The review continues on the host after the bar shows that it started. If a seat is not
   complete or cannot start, the chat tells you why and nothing is sent. `/mockup` asks the planner for the mockup,
-  and its answer becomes the plan's mockup (`conveyor.sh plan mockup`). `/file` files the plan's held issues.
+  and its answer becomes the plan's mockup (`conveyor.sh plan mockup`). `/file` files the plan's held issues. When
+  **File** is off, `/file` tells you why and does nothing.
 - `/stop` asks you to confirm a stop of the run of the plan in view. It never stops a run of another plan. With no
   run of the plan in view, the chat says so.
 - `/model <cli> <model> <effort>` sets the **Planner** seat that **Start plan** uses. The CLI, model and effort must

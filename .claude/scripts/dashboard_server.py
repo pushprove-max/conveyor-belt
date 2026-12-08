@@ -56,7 +56,7 @@ whole report and diff, and each Evidence line compared at the run's commit and o
 `GET /bench?repo=<repo>[&run=<run id>]`, behind the login too, gives the Benchmarks tab's history of the SWE-bench
 runs, or one run's tasks by arm, which data.js does not carry (dashboard.sh --bench): the tab asks for it when shown.
 `/api/plans`, behind the login too, are the planner's routes (`conveyor.sh plan` of one record, on the host): a GET of
-the plans or of a run's log from a cursor is any user's; a POST that starts, steps, resumes, stops or files a plan is an
+the plans or of a run's log from a cursor is any user's; a POST that starts, steps, resumes, stops, preflights or files a plan is an
 admin's, from the page's own address only, and a launch answers 202 at once (dashboard_server_plans.py).
 `GET /plan/mockup?repo=<repo>&id=<plan id>&name=<name>&sha256=<sha256>`, behind the login too, gives a plan's mockup
 for an iframe, only while the file's sha256 is the one asked for,

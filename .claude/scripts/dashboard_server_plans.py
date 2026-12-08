@@ -12,6 +12,7 @@
 #   POST /api/plans/<id>/mockup {repo, message}          `plan mockup`: a step whose answer is saved as the mockup
 #   POST /api/plans/<id>/resume {repo}                   `plan resume`
 #   POST /api/plans/<id>/stop {repo[, run]}              `plan stop`, of that run only when run is given
+#   POST /api/plans/<id>/preflight {repo}                `plan preflight`: each check of a filing, nothing filed
 #   POST /api/plans/<id>/file {repo}                     `plan file`
 #   POST /api/plans/<id>/review {repo, seats[, judge]}   `plan review`, each seat {cli, model, effort, lens} a --seat,
 #                                                        the judge {cli, model, effort} the --judge (plan_review_script())
@@ -38,13 +39,14 @@ PLAN_ID = re.compile(r'[0-9a-f]{12}')  # a plan's id, as planok() (lib/planrun.s
 PLAN_CURSOR = re.compile(r'0|[1-9][0-9]{0,8}')  # the count of events.jsonl lines the page has read
 PLAN_USD = re.compile(r'[0-9]{1,6}(\.[0-9]{1,6})?')  # a plan's cap in dollars, as planstart() takes --usd
 PLAN_LOG = re.compile(r'/api/plans/([^/]*)/log')
-PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|mockup|resume|stop|file|review|decide)')
+PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|mockup|resume|stop|preflight|file|review|decide)')
 PLAN_LAUNCH_LIMIT = 20  # seconds a start, step, mockup, resume or review may take on the host: under the handler's timeout of 30
 PLAN_REVIEW_WAIT = 75  # the most checks, 0.2 s apart, a review's launch makes for its round: 15 s, under PLAN_LAUNCH_LIMIT
 PLAN_LENS = re.compile(r'[a-z][a-z0-9-]{0,31}')  # a reviewer's lens, as prvseats() (lib/planreview.sh) takes it
 PLAN_FINDING = re.compile(r'F[1-9][0-9]{0,5}')  # a finding's id, as prvreview() names it
 PLAN_READ_LIMIT = 20  # seconds a list or a log read may take
 PLAN_STOP_LIMIT = 60  # a stop ends the run's CLI and drops its worktree
+PLAN_PREFLIGHT_LIMIT = 120  # a preflight checks each issue of the batch and reads gh's repository
 PLAN_FILE_LIMIT = 300  # a filing makes each issue of the plan on GitHub
 PLAN_LOG_LINES = 200  # the most events one log read gives; the page reads on from the cursor it is given
 PLAN_ARTIFACT = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')  # an artifact's name, as prvartifact() (lib/planreview.sh) takes it
@@ -54,11 +56,14 @@ PLAN_MOCKUP_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:
 PLAN_MESSAGE_MAX = 20000  # the most characters of one message to the planner
 PLAN_BODY = 4 * PLAN_MESSAGE_MAX  # a message's characters may be up to 3 bytes each, with the rest of the body
 PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd'}), 'step': ({'repo', 'message'}, set()),
-             'mockup': ({'repo', 'message'}, set()), 'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run'}), 'file': ({'repo'}, set()),
+             'mockup': ({'repo', 'message'}, set()), 'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run'}),
+             'preflight': ({'repo'}, set()), 'file': ({'repo'}, set()),
              'review': ({'repo', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how'}, {'reason'})}
 PLAN_REV_MAX = 999999999  # the largest planRev `plan stop|resume --rev` takes (plancmd(), lib/planrun.sh)
 PLAN_LIMITS = {'start': PLAN_LAUNCH_LIMIT, 'step': PLAN_LAUNCH_LIMIT, 'mockup': PLAN_LAUNCH_LIMIT, 'resume': PLAN_LAUNCH_LIMIT,
-               'stop': PLAN_STOP_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT, 'decide': PLAN_READ_LIMIT}
+               'stop': PLAN_STOP_LIMIT, 'preflight': PLAN_PREFLIGHT_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT,
+               'decide': PLAN_READ_LIMIT}
+PLAN_ANSWERS = ('stop', 'preflight', 'file', 'decide')  # the acts whose reply is the host's answer, with no run started
 PLAN_REVIEW_LENS = 'general'  # the lens of the one seat of the chat's /review: Start plan's Reviewer (plan_review_body())
 PLAN_RUN_MAX = 999999999  # the most a run's number may be, as plancmd() (lib/planrun.sh) takes a stop's run
 
@@ -120,8 +125,8 @@ def plan_script(act, conv, plan, body):
     q = shlex.quote
     if act == 'stop':
         return f'{conv} plan stop {q(plan)} --rev {int(body["rev"])}' + (f' {int(body["run"])}' if 'run' in body else '')
-    if act == 'file':
-        return f'{conv} plan file {q(plan)}'
+    if act in ('preflight', 'file'):
+        return f'{conv} plan {act} {q(plan)}'
     if act == 'decide':
         return f'{conv} plan decide {q(plan)} {q(body["finding"])} {q(body["how"])}{" -" if "reason" in body else ""}'
     if act == 'review':
@@ -579,8 +584,8 @@ class Plans:
         self.wfile.write(body)
 
     def plans_post(self, path):
-        """POST /api/plans (a start) and /api/plans/<id>/<step|mockup|resume|stop|file|review|decide>: an admin's, from
-        the Board's page."""
+        """POST /api/plans (a start) and /api/plans/<id>/<step|mockup|resume|stop|preflight|file|review|decide>: an admin's,
+        from the Board's page."""
         if not self.own_page():
             return self.send_error(403)
         user = self.authed()
@@ -608,8 +613,8 @@ class Plans:
 
     def plan_act(self, act, plan, body, user):
         """The checked act run on the host: a launch's (a start's, a step's, a mockup's or a resume's) 202 {plan, run,
-        runId}; a review's 202 with the host's line of its round; a stop's, a decision's or a filing's 200 with the host's
-        answer."""
+        runId}; a review's 202 with the host's line of its round; a stop's, a preflight's, a decision's or a filing's 200
+        with the host's answer."""
         rec = self.plan_record(body['repo'])
         if rec is None:
             return None
@@ -617,7 +622,7 @@ class Plans:
         run = self.plan_host(rec[0], rec[1], plan_script(act, rec[2], plan, body), PLAN_LIMITS[act], body.get('message', body.get('reason')))
         if run is None:
             return None
-        if act in ('stop', 'file', 'decide'):
+        if act in PLAN_ANSWERS:
             return self.reply(200, run.stdout.strip() or 'done')
         if act == 'review':
             return self.reply(202, run.stdout.strip() or 'started')

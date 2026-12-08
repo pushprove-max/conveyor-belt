@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: Apache-2.0
+// Plan's stage 5, File held issues (parts/plan-file.js, drawn by parts/plan-page.js): the preview shows the batch
+// validator's own refusal from Preflight (POST api/plans/<id>/preflight) and arms File only once it passed, a yes to a
+// visible change holds only for the wording it was given to, and a filing that stopped part way shows its journal and
+// what to do next. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
+import assert from 'node:assert/strict';
+import { deliver, next, settle, full, cases, $ } from './dashboard-view.helpers.mjs';
+import { v2, key } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+const ID = '0123456789ab';
+const SEE = '## What customers or staff will see';
+const B1 = '## Cause\nThe plan needs one parent.\n\nBenefit: one place to follow the plan.\n\n## Done when\n- Each child is a part of it.';
+// @2, a UI child with a visible change of wording see; its Done when has `Start` in backticks, kept as written.
+const B2 = (see) => `## Cause\nNo start.\n\nBenefit: a plan can start.\n\n${SEE}\n${see}\n\nMockup lines: M1-5\n\n## Done when\n- The \`Start\` button shows.`;
+const B3 = '## Cause\nA batch is lost.\n\nBenefit: Not measured.\n\n## Done when\n- The batch is kept.';
+// Each issue as planbatch() gives it: the engine's own reading of its visible change (seen, section, approved), Benefit
+// and UI child, which the Board takes as given.
+const item = (at, title, body, more) => ({ at, title, body, ui: false, seen: 'none', section: null, approved: false, benefit: 'ok', ...more });
+const batch = (see) => [item(1, 'Plan stepper', B1), item(2, 'Start button', B2(see), { ui: true, seen: 'change', section: see }),
+  item(3, 'Plan batch store', B3, { benefit: 'hold' })];
+const WORDS = 'A Start button shows on the Plan tab.';
+// A plan record as `conveyor.sh plan list` gives it (lib/planrun.sh planlist()): stages 1 to 4 saved, so stage 5 is
+// open; its batch (planbatch()) and no filing yet (planfiling()).
+const PLAN = { id: ID, planRev: 3, cli: 'claude', model: 'claude-opus-5-5', effort: 'high', planusd: 5, state: 'done', run: 1,
+  created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12,
+  saved: { decision: true, filed: false, mockup: true, review: true }, mockups: [], batch: batch(WORDS), filing: null };
+const issue = (at, title, more) => ({ at, title, state: 'unfiled', url: null, number: null, ready: false, attached: at === 1 ? null : false, ui: at === 2, mockup: false, ...more });
+// The journal of a filing that stopped part way (commands/plan-file.sh pfstop()): @1 filed, @2's create asked with no
+// link (ambiguous), @3 not filed.
+const STOPPED = { state: 'stopped', reason: 'planissues ended with exit 124: gh: timed out', running: false, issues: [
+  issue(1, 'Plan stepper', { state: 'filed', url: 'https://github.com/o/r/issues/100101', number: 100101 }),
+  issue(2, 'Start button', { state: 'ambiguous' }), issue(3, 'Plan batch store')] };
+// The page on Plan's stage 5 with plan as the list's newest. A POST to api/plans… is kept in w.planPosts; a preflight
+// is answered with w.preflight ({status, text}), any other with 200.
+async function page(plan) {
+  const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plan]) });
+  w.planPosts = [];
+  w.preflight = { status: 200, text: `conveyor: plan ${ID} passes each check of its filing; nothing filed` };
+  w.fetch = (url, opt) => {
+    if (!opt || !/^api\/plans\//.test(url)) return fetch(url, opt);
+    w.planPosts.push({ url, body: JSON.parse(opt.body) });
+    const a = /\/preflight$/.test(url) ? w.preflight : { status: 200, text: 'done' };
+    return Promise.resolve({ ok: a.status === 200, status: a.status, text: () => Promise.resolve(a.text) });
+  };
+  deliver(w, full());
+  await settle(); await settle();
+  $(w, '#plan-stage-5').click();
+  await settle();
+  return w;
+}
+async function preflight(w, status, text) {
+  w.preflight = { status, text };
+  $(w, '#plan-preflight').click();
+  // The answer, then the plan list read again (parts/plan-page.js preflight()).
+  for (let i = 0; i < 6; i++) await settle();
+}
+const chip = (w, at, k) => $(w, `.plan-file-issue[data-at="${at}"] [data-state="${k}"]`).textContent;
+const fileOff = (w) => $(w, '#plan-file').disabled;
+const why = (w) => $(w, '#plan-file').nextElementSibling.textContent;
+
+// Bug it catches: a refusal of the host's batch validator (409 from `plan preflight`) not shown, shown as a pass, or
+// with the Board's own words in place of the validator's line; or File armed on a batch the preflight refused.
+test('Preflight shows the batch validator\'s own refusal, and File stays off until it passes', async () => {
+  const w = await page(PLAN);
+  assert.equal($(w, '.plan-file-issue[data-at="2"] pre.plan-file-body').textContent, B2(WORDS), 'the body is the exact Markdown, backticks kept');
+  assert.ok(fileOff(w), 'File is off before a preflight');
+  await preflight(w, 409, 'conveyor: issue 2 has no "## Cause" section');
+  assert.deepEqual(w.planPosts, [{ url: `api/plans/${ID}/preflight`, body: { repo: 'sample' } }]);
+  assert.match($(w, '.plan-file-refusal').textContent, /^First refusal from the batch validator:conveyor: issue 2 has no "## Cause" section/);
+  assert.ok(fileOff(w), 'File is off after a refusal');
+  assert.equal(why(w), 'The preflight refused the batch: fix it, then run Preflight again.');
+  await preflight(w, 200, `conveyor: plan ${ID} passes each check of its filing; nothing filed`);
+  assert.ok(!$(w, '.plan-file-refusal'), 'a pass takes the refusal away');
+  assert.match($(w, '.plan-file-pre').textContent, /Checks pass/);
+});
+
+// Bug it catches: the host's answer kept on the rev the page showed when Preflight was clicked, though another session
+// stored a change first, so the host checked a later rev: its refusal (of a review the change made stale) shown as the
+// old rev's; or a refusal that comes back after another session's Accept made the review stale (with no new rev),
+// kept only for stage 5, which that shuts, so no part of the page shows it.
+test('a preflight answer of a plan that changed while it ran is not kept on the rev shown', async () => {
+  const w = await page(PLAN);
+  // Another session stores a decision artifact: the host is at rev 4, the page still shows rev 3.
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, planRev: 4 }]) });
+  await preflight(w, 409, 'conveyor: plan 0123456789ab: the plan changed after review round 1: planRev 3 then, 4 now');
+  assert.ok(!$(w, '.plan-file-refusal'), 'no refusal is shown under rev 3');
+  assert.match($(w, '#plan-bar').textContent, /The plan changed from rev 3 to rev 4 while Preflight ran/);
+  assert.equal(why(w), 'Run Preflight on rev 4 first.');
+  // `plan decide <id> <finding> accept` in another session: the review is stale, the rev is still 4.
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, planRev: 4, saved: { ...PLAN.saved, review: false } }]) });
+  await preflight(w, 409, 'conveyor: plan 0123456789ab: its last review is stale');
+  assert.ok(!$(w, '#plan-file-preview'), 'stage 5 is shut');
+  assert.match($(w, '#plan-bar').textContent, /Stage 5 is shut, as a stage before it is no longer done\. Preflight said: conveyor: plan 0123456789ab: its last review is stale/);
+});
+
+// Bug it catches: a yes to a visible change kept by issue alone, so new wording of `## What customers or staff will
+// see` stored after it was filed under the old yes; a redraw (the yes) that closes the open Markdown body and scrolls
+// the preview back to its top; or File, once on, not sent to the filing route.
+test('a change of the visible wording cancels its yes, and File stays off until it is approved again', async () => {
+  const w = await page(PLAN);
+  await preflight(w, 200, 'passes');
+  assert.equal(chip(w, 2, 'visible'), 'Visible change needs your yes');
+  assert.ok(fileOff(w));
+  assert.equal(why(w), 'Approve the visible change of @2 first.');
+  $(w, '.plan-file-issue[data-at="2"] details.plan-file-md').open = true;
+  $(w, '#plan-file-preview').scrollTop = 40;
+  $(w, '#plan-file-yes-2').click();
+  assert.equal(chip(w, 2, 'visible'), 'Visible wording approved');
+  assert.ok($(w, '.plan-file-issue[data-at="2"] details.plan-file-md').open, 'the redraw keeps @2\'s Markdown open');
+  assert.equal($(w, '#plan-file-preview').scrollTop, 40, 'the redraw keeps the preview\'s scroll');
+  assert.ok(!fileOff(w), 'File is on once the preflight passed and the wording is approved');
+  $(w, '#plan-file').click();
+  $(w, '#plan-confirm').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(w.planPosts.at(-1), { url: `api/plans/${ID}/file`, body: { repo: 'sample' } }, 'Confirm sends File to the filing route');
+  // The chat's /file, with the gate passed, arms the same File: its Confirm sends it to the filing route too.
+  const posts = w.planPosts.length, f = $(w, '#plan-chat-input');
+  f.value = '/file'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
+  key(w, 'Enter', f);
+  await settle(); await settle();
+  assert.equal(w.planPosts.length, posts, '/file only arms');
+  $(w, '#plan-confirm').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(w.planPosts.slice(posts), [{ url: `api/plans/${ID}/file`, body: { repo: 'sample' } }], 'Confirm of /file sends File to the filing route');
+  // The planner stores new wording: the batch changes, and so the plan's planRev (`plan artifact`).
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, planRev: 4, batch: batch('A Start button and a Stop button show.') }]) });
+  w.clock += 60000;
+  next(w, full());
+  await settle(); await settle();
+  assert.equal(chip(w, 2, 'visible'), 'Wording changed: approve it again');
+  assert.equal($(w, '#plan-file-yes-2').textContent, 'Approve the new wording');
+  await preflight(w, 200, 'passes');
+  assert.ok(fileOff(w), 'the yes to the old wording does not arm File');
+  assert.equal(why(w), 'Approve the visible change of @2 first.');
+});
+
+// Bug it catches: a filing that stopped part way shown as not filed (so filed again from @1), with no record of which
+// issue may be on GitHub, or with no way on (`plan file --found` or `--not-filed`); or File left on while @2 is
+// ambiguous, which the host refuses; or @1, filed but not yet held by the filing (ready false: a --found issue has no
+// hold yet), shown as held.
+test('a filing that stopped part way shows each issue\'s record and what to do next', async () => {
+  const w = await page({ ...PLAN, filing: STOPPED });
+  const recs = Array.from(w.document.querySelectorAll('.plan-file-record'), (r) => [r.dataset.at, r.textContent]);
+  assert.deepEqual(recs, [['1', '@1 filed https://github.com/o/r/issues/100101 · hold not confirmed yet'], ['2', '@2 ambiguous: may be on GitHub'], ['3', '@3 not filed']]);
+  const steps = $(w, '.plan-file-receipt').textContent;
+  assert.match(steps, /The filing stopped: planissues ended with exit 124: gh: timed out/);
+  assert.match(steps, /@2, "Start button", may be on GitHub/);
+  const code = Array.from(w.document.querySelectorAll('.plan-file-step code'), (c) => c.textContent);
+  assert.deepEqual(code, [`conveyor.sh plan file ${ID} --found <its link>`, `conveyor.sh plan file ${ID} --not-filed`], 'each way on is a code span, with no backticks');
+  assert.deepEqual([chip(w, 1, 'created'), chip(w, 1, 'held'), chip(w, 2, 'created'), chip(w, 2, 'mockup'), chip(w, 3, 'benefit')],
+    ['Created #100101', 'Hold not confirmed yet', 'Created? Look on GitHub', 'Mockup to register', 'Benefit hold: no live benefit']);
+  assert.ok(fileOff(w) && $(w, '#plan-preflight').disabled, 'neither File nor Preflight runs while @2 is ambiguous');
+  assert.equal(why(w), 'The filing stopped: say what GitHub holds for @2 first, as below.');
+});
+
+// Bug it catches: a stored batch that a filing does not take shown as no batch, with Preflight off, so the batch
+// validator's refusal could not be seen.
+test('a stored batch the filing refuses keeps Preflight on, and shows the validator\'s refusal', async () => {
+  const w = await page({ ...PLAN, batch: 'refused' });
+  assert.ok(!$(w, '#plan-preflight').disabled, 'Preflight runs on a refused batch');
+  assert.match($(w, '#plan-file-preview').textContent, /Run preflight to see the batch validator's refusal/);
+  await preflight(w, 409, `conveyor: the decision batch of plan ${ID} is not one JSON object`);
+  assert.match($(w, '.plan-file-refusal').textContent, /is not one JSON object/);
+  assert.ok(fileOff(w));
+});
+
+// Bug it catches: a journal still in state filing after its command died shown as a filing that runs now, with File off
+// and no way on.
+test('a filing whose command ended shows what to do next, and File goes on with it', async () => {
+  const w = await page({ ...PLAN, filing: { state: 'filing', reason: null, running: false, issues: [
+    issue(1, 'Plan stepper', { state: 'filed', url: 'https://github.com/o/r/issues/100101', number: 100101 }),
+    issue(2, 'Start button', { state: 'pending' }), issue(3, 'Plan batch store', { state: 'pending' })] } });
+  assert.match($(w, '.plan-file-receipt').textContent, /The filing command ended before the filing did\./);
+  assert.ok(!fileOff(w), 'File goes on with the filing');
+  assert.equal($(w, '#plan-file').textContent, 'Go on with the filing');
+});
+
+// Bug it catches: the sticky preview drawn as the last child of its own section, so it scrolls away before the chat
+// (sticky holds only within its grid row, so the foot and the chat must be in that row); the saved decisions not
+// beside it, or an Edit that does not open its decision in stage 2; or visible wording shown with its backticks, not
+// as a code span. The page's layout is not tested (jsdom has none): this checks where each part is drawn.
+test('the preview sits beside the decisions and the chat, Edit opens a decision, and the wording shows code spans', async () => {
+  const opts = [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }];
+  const w = await page({ ...PLAN, batch: batch('The `Start` button shows.'),
+    decisions: [{ id: 'D-01', title: 'Store', options: opts }, { id: 'D-02', title: 'Layout', chosen: 'B', options: opts }] });
+  const split = $(w, '#plan-file-preview').parentElement;
+  assert.ok(split.classList.contains('plan-file-split'), 'the preview is a column of the split');
+  assert.ok(split.querySelector('.plan-file-col #plan-chat-log') && split.querySelector('.plan-file-col #plan-next'), 'the foot and the chat share the preview\'s row');
+  assert.deepEqual(Array.from(w.document.querySelectorAll('.plan-file-dec'), (r) => r.textContent),
+    ['D-01Store: Option openEdit', 'D-02Layout: Option BEdit']);
+  const v = $(w, '.plan-file-issue[data-at="2"] .plan-file-visible');
+  assert.deepEqual(Array.from(v.querySelectorAll('code'), (c) => c.textContent), ['Start'], 'the wording\'s `Start` is a code span');
+  assert.ok(!v.textContent.includes('`'), 'no backtick shows in the approval panel');
+  $(w, '#plan-file-dec-D-02').click();
+  await settle();
+  assert.equal($(w, '#plan-dec-2').getAttribute('aria-current'), 'step', 'Edit opens D-02 in stage 2');
+});

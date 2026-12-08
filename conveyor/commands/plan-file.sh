@@ -29,14 +29,17 @@ def batchok: type == "object" and has("plan") and has("issues") and ((keys - ["i
   and (.plan | pfname) and (.mockup == null or (.mockup | pfname))
   and (.issues | type == "array" and length >= 2 and length <= 40
     and all(.[]; type == "object" and keys == ["body", "title"] and (.title | pftext) and (.body | pftext)));'
+# <file>: the decision batch in the file as one compact JSON line when it is one object of the form PFOK takes, else
+# nothing. Read whole (-s): a second JSON value after the object, or text that is no JSON, refuses the batch, not
+# dropped unread. The filing (pffreeze) and the plan list's preview (planbatch, lib/planrun.sh) both read it here.
+pfbatch() { jq -cs "$PFOK"'if length == 1 and (.[0] | batchok) then .[0] else empty end' "$1" 2> /dev/null; }
 # <id> <folder>: the plan's batch frozen in the folder (batch.json, plan/<name>, mockup.html), read-only; exit 2 with
 # why when the plan has no batch, or one that is not of the form PFOK takes, one whose umbrella (@1) has a `Mockup
 # lines:` line, or one that names no artifact of the plan.
 pffreeze() {
   local a=$PLANS/$1/artifacts b p mk ms='' ds
   [ -f "$a/decision/batch" ] || { plandie "plan $1 has no batch: store it as its decision batch (plan artifact $1 decision batch <file>); nothing filed"; return; }
-  # Read whole (-s): a second JSON value after the object refuses the batch, not dropped unread.
-  b=$(jq -cs "$PFOK"'if length == 1 and (.[0] | batchok) then .[0] else empty end' "$a/decision/batch" 2> /dev/null)
+  b=$(pfbatch "$a/decision/batch")
   [ -n "$b" ] || { plandie "the decision batch of plan $1 is not one JSON object {\"plan\": \"<decision>\", \"mockup\": \"<mockup>\", \"issues\": [{\"title\": \"...\", \"body\": \"...\"}, ...]} with 2 to 40 issues; nothing filed"; return; }
   # The umbrella is not built and gets no mockup, so a range of its own would pass a control that no child builds.
   ! jq -e '.issues[0].body | test("(^|\n)Mockup lines:")' <<<"$b" > /dev/null \

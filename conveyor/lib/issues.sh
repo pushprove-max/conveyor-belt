@@ -558,6 +558,7 @@ ghvalue() { # <gh arguments>: the value options of this command, space-separated
 # The terms file the host file names: termsfile(), lib/records.sh.
 # Whether the host file may name a terms file: 1 only when there is no host file or it is one object with no terms.
 termsnamed() { [ -e "$HOST" ] && ! jq -se 'length == 1 and (.[0] | type == "object" and (.terms // "") == "")' "$HOST" >/dev/null 2>&1; }
+ghnamed() { local -n gn_v=$1; gn_v=${2//"$CARDS"/<cards>}; gn_v=${gn_v//"${STATE%/*}"/<state>}; } # <name> <text>: the text as gh_write() posts it, into <name>: the cards and state folders named <cards> and <state>
 gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, just before gh: when it fails, exit 1, nothing posted; a lock it leaves in GHGATEFD is held until gh has ended (gh does not inherit it)
   local a st d h mode terms hits rc pre src v fld i c k w want='' n=0 args=() val cmd ended='' GHGATEFD='' body='' repo=-
   val=$(ghvalue "$@"); cmd=$(ghcmd "$@")
@@ -593,9 +594,9 @@ gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, ju
     if [ -n "$src" ]; then
       if [ "$src" = - ]; then a=$(cat; echo .); else a=$(cat -- "$src" && echo .); fi \
         || { echo "conveyor: privacy: $src cannot be read; nothing posted" >&2; rm -f "$h".body.*; return 3; }
-      a=${a%.}; body=$a; a=${a//"$CARDS"/<cards>}; a=${a//"$st"/<state>}
+      a=${a%.}; body=$a; ghnamed a "$a"
       printf '%s' "$a" > "$h.body.$n" || return 3; args+=("$pre$h.body.$n")
-    else a=${a//"$CARDS"/<cards>}; a=${a//"$st"/<state>}; args+=("$a"); fi
+    else ghnamed a "$a"; args+=("$a"); fi
     printf '%s\n' "$a" >> "$h"
   done; if [[ $cmd == "issue create" || $cmd == "issue new" ]] && { ! issueform "$body" >&2 || ! pluginissue "$repo" "$h"; }; then rm -f "$h" "$h".body.*; return 1; fi
   # GitHub decodes escapes in what it posts: JSON's in api's --input, then GraphQL's in a query, so "\/home" and

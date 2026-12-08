@@ -31,7 +31,9 @@ pf_setup() {
 # <body 2> <body 3> [<jq filter>]: the plan's batch, @1 with PFB1, given to the filter (each value it makes written, a
 # line each), stored as its decision batch, then a review round of the plan as it is now (pf_round).
 pf_batch() {
-  jq -nc --arg b1 "$PFB1" --arg b2 "$1" --arg b3 "$2" '{plan: "plan", mockup: "ui", issues: [{title: "Plan stepper", body: $b1},
+  # The bodies go to jq by file: one argument over 128 KiB (a long body) is refused by Linux.
+  printf '%s' "$1" > "$T/$CASE/b2" && printf '%s' "$2" > "$T/$CASE/b3" || fail "the bodies could not be written"
+  jq -nc --arg b1 "$PFB1" --rawfile b2 "$T/$CASE/b2" --rawfile b3 "$T/$CASE/b3" '{plan: "plan", mockup: "ui", issues: [{title: "Plan stepper", body: $b1},
     {title: "Plan batch store", body: $b2}, {title: "Start button", body: $b3}]} | '"${3:-.}" > "$T/$CASE/batch.json" \
     && loop plan artifact "$PFID" decision batch "$T/$CASE/batch.json" > /dev/null || fail "the batch could not be stored"
   pf_round '[]'
@@ -254,4 +256,51 @@ t_planfileoldrepo() {
     || fail "--found took a link for a journal that records no repository: $(cat "$T/$CASE/out2"; pf_journal .)"
   cmp -s "$T/$CASE/j0" "$ST/plans/$PFID/filing/journal.json" && [ ! -s "$STUB/repo-used" ] \
     || fail "the refused --found changed the journal or wrote to GitHub: $(cat "$STUB/repo-used"; pf_journal .)"
+}
+
+# Bug it catches: plan list gave the Board's stage 5 (parts/plan-file.js) no batch or no filing journal, so it showed no
+# issue body and no record of a filing that stopped part way; a batch the filing refuses (a second JSON value) given as
+# the first value alone, or as no batch, so the Board turned its preflight off; once a filing froze its batch, the
+# decision batch stored after it, not the one filed; a body without what `plan file` adds (the plan's line, `@1` of a
+# `Depends on:` line as the number @1 was filed as); a visible change the Board read with a parser of its own, which
+# missed a heading with a colon and an approval line; a long batch that made the whole list fail; a Benefit approval
+# line in a code fence read as a yes; or a filing whose command ended given as one that runs.
+t_planlistfiling() {
+  local x b2 b3 pl j
+  pf_setup
+  pf_plain
+  j=$ST/plans/$PFID/filing/journal.json
+  pl="Plan: plain $(sha256sum < "$T/$CASE/plain.md" | cut -c1-12)"
+  b2=$PFB2$'\n\n## What customers or staff will see:\nThe list shows the batch.\nVisible change approved: as shown'
+  b3=${PFB3/$'Mockup lines: M1-5\n\n'/}$'\n\nDepends on: @1'
+  pf_batch "$PFB2" "$b3" 'del(.mockup) | .plan = "plain" | ., {}'
+  x=$(loop plan list | jq -c '.[0].batch')
+  [ "$x" = '"refused"' ] || fail "plan list did not give a batch with a second JSON value as refused: $x"
+  # A body of 140,000 characters, over Linux's limit for one argument (128 KiB), so a list that passes the batch to jq as
+  # an argument fails; and a `Benefit: Not measured.` whose only approval line is an example in a code fence, which the
+  # pick does not read as a yes (lib/benefit.sh), so the issue is held.
+  printf -v x '%*s' 140000 ''
+  pf_batch "$PFB2"$'\n\n'"${x// /x}" $'## Cause\nNo start.\n\nBenefit: Not measured.\n\n```\nBenefit approved: Example\n```\n\n## Done when\n- The button shows.' 'del(.mockup) | .plan = "plain"'
+  x=$(loop plan list | jq -c '.[0].batch | [(.[1].body | length > 140000), .[2].benefit]')
+  [ "$x" = '[true,"hold"]' ] || fail "plan list did not give a batch with a long body, and a fenced approval line as no yes: $x"
+  pf_batch "$b2" "$b3" 'del(.mockup) | .plan = "plain"'
+  x=$(loop plan list | jq -c --arg b "$b2" --arg b3 "$b3" --arg pl "$pl" '.[0] | [[.batch[] | .at, .title], .batch[1].body == $b + "\n\n" + $pl,
+    .batch[2].body == $b3 + "\n\n" + $pl, [.batch[1] | .seen, .section, .approved, .ui, .benefit], .filing]')
+  [ "$x" = '[[1,"Plan stepper",2,"Plan batch store",3,"Start button"],true,true,["change","The list shows the batch.",true,false,"ok"],null]' ] \
+    || fail "plan list did not give the batch in order with its bodies as filed, the engine's reading of each, and no filing: $x"
+  pf_batch "$PFB2" "$b3" 'del(.mockup) | .plan = "plain"'
+  # stub: the second create ends as a gh stopped at its time limit (exit 124), with no link
+  echo '[ "$n" != 100102 ] || { echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
+  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 || fail "a filing whose second create timed out did not fail: $(cat "$T/$CASE/out")"
+  pf_batch "$PFB2" "$PFB3"
+  x=$(loop plan list | jq -c --arg b "${b3/@1/#100101}"$'\n\n'"$pl" '.[0] | [.batch[2].body == $b, .filing.state, .filing.running, [.filing.issues[] | .state, .number, .ready, .mockup]]')
+  [ "$x" = '[true,"stopped",false,["filed",100101,false,false,"ambiguous",null,false,false,"unfiled",null,false,false]]' ] \
+    || fail "plan list did not give the frozen batch as filed and the stopped filing's journal: $x"
+  # The journal of a filing whose command is this shell, then of one whose command ended (its start time not this one's).
+  jq -c --argjson p "$$" --arg ps "$(LC_ALL=C ps -o lstart= -p $$ | sed 's/^ *//; s/ *$//')" '. + {state: "filing", pid: $p, pstart: $ps}' "$j" > "$j.new" && mv -f "$j.new" "$j"
+  x=$(loop plan list | jq -c '.[0].filing.running')
+  [ "$x" = true ] || fail "plan list did not give a filing whose command runs as running: $x"
+  jq -c '.pstart = "Thu Jan  1 00:00:00 1970"' "$j" > "$j.new" && mv -f "$j.new" "$j"
+  x=$(loop plan list | jq -c '.[0].filing | [.state, .running]')
+  [ "$x" = '["filing",false]' ] || fail "plan list gave a filing whose command ended as running: $x"
 }

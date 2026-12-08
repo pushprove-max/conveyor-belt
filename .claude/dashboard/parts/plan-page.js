@@ -21,10 +21,11 @@
 // send arms the bar first, bound to the plan's planRev (CT_SHELL.planArmedLive): Confirm and run reads the plan list
 // again, and sends it only while that rev holds there; a stop or a run again sends that planRev too, which the host
 // checks (`plan stop|resume --rev`), so a run started after that read is not the one acted on.
-// Stage 2, Decisions, is parts/plan-decisions.js's, stage 3, Mockup lab, parts/plan-mockup.js's, and stage 4, Review
+// Stage 2, Decisions, is parts/plan-decisions.js's, stage 3, Mockup lab, parts/plan-mockup.js's, stage 4, Review
 // plan, parts/plan-review.js's (each reviewer's seat its own, the Judge's Start plan's): its Review plan arms `plan
 // review` (POST api/plans/<id>/review), and Send dispositions records each with `plan decide` (POST
-// api/plans/<id>/decide). Each stage has the chat console of parts/plan-chat.js below it:
+// api/plans/<id>/decide), and stage 5, File held issues, parts/plan-file.js's: File, from its button or /file, is
+// armed only while its gate holds. Each stage has the chat console of parts/plan-chat.js below it:
 // its commands and the page's buttons go through one dispatcher (run()), so a command arms the same confirmation as
 // its button. Other text is a planner turn (POST api/plans/<id>/step) sent at once, whose answer is read into the
 // chat as it is written (GET api/plans/<id>/log), with Stop.
@@ -280,6 +281,8 @@
     }
     const spec = ACTS[name], d = name === 'more' ? D.activeOf(D.stateOf(dr, p.id), D.decisionsOf(p).list) : null;
     if (name === 'more' && !d) return fail('The plan has no decision to give more options for.');
+    const g = name === 'file' ? window.PLAN_FILE.gate(p, window.PLAN_FILE.stateOf(dr, p.id)) : null;
+    if (g && !g.ok) return fail(`Not armed: ${g.why}`);
     const rv = name === 'review' ? reviewBody(dr) : null;
     if (rv && rv.error) return fail(rv.error);
     const body = rv ? rv.body : spec.message ? { message: spec.message(p, d) } : {};
@@ -441,6 +444,47 @@
     Object.assign(st, { viewport: pin.viewport, theme: pin.theme, active: pin.id, draft: null, reply: null });
     pick(3);
   }
+  // ---- stage 5, File held issues (parts/plan-file.js) ----
+  // Preflight: `plan preflight` of the newest plan, sent at once (it files nothing, so it is not armed). Its answer is
+  // a pass, or a refusal (409) with the batch validator's own line; any other answer (no host, a time limit) is no
+  // answer of the validator, and goes to the bar. The host checks the plan as it is when the preflight runs, which may
+  // be a later rev than the one shown: so the plan list is read again after the answer, and the answer is kept on the
+  // rev shown only while the list still gives that rev (a planRev only grows, so the plan was at it all along).
+  function preflight() {
+    const { repo, ctx } = view, dr = draftOf(repo), p = planOf(repo);
+    if (!p || dr.busy) return;
+    const st = window.PLAN_FILE.stateOf(dr, p.id), rev = p.planRev;
+    dr.busy = true; dr.note = null;
+    paint();
+    ctx.post(`api/plans/${encodeURIComponent(p.id)}/preflight`, { repo })
+      .then((res) => res.text().then((t) => {
+        const text = String(t || '').trim() || `The server answered ${res.status}.`;
+        st.pre = null;
+        if (!res.ok && res.status !== 409) { dr.note = { word: 'not checked', tone: 'bad', text }; return null; }
+        return readNow(repo).then(() => {
+          const r = readOf(repo), now = (plansIn(r).find((x) => x.id === p.id) || {}).planRev;
+          const kept = !r.failed && now === rev;
+          if (kept) st.pre = { rev, ok: res.ok, text };
+          // The answer shows in stage 5 only while it is kept and stage 5 is open; else it goes to the bar, so it is
+          // never dropped unseen (an Accept stored by another session makes the review stale with no new rev, which
+          // shuts stage 5).
+          if (kept && stagesOf(repo, 5).at === 5) return;
+          const why = r.failed ? `The Board could not read the plans again, so it kept no answer of the preflight (${r.failed}).`
+            : !kept ? `The plan changed from rev ${rev} to rev ${now} while Preflight ran, so its answer is not kept: run it again.`
+              : 'Stage 5 is shut, as a stage before it is no longer done.';
+          dr.note = { word: res.ok ? 'not kept' : 'refused', tone: res.ok ? 'warn' : 'bad', text: `${why} Preflight said: ${text}` };
+        });
+      }), (e) => { st.pre = null; dr.note = { word: 'not sent', tone: 'bad', text: `The Board could not reach the server: ${(e && e.message) || e}` }; })
+      .finally(() => { dr.busy = false; redraw(repo); });
+  }
+  // Your yes to the visible change of issue at of the newest plan, kept on its wording now (text).
+  function approveVisible(at, text) {
+    const dr = draftOf(view.repo), p = planOf(view.repo);
+    if (!p) return;
+    window.PLAN_FILE.stateOf(dr, p.id).yes[at] = text;
+    paint();
+    view.ctx.focusQuiet(document.getElementById('plan-file'));
+  }
   // Alt+1 to Alt+4, by e.code (the same key on every layout): the option of that place picked on the decision in view,
   // as a click of its card. Only while Plan shows stage 2, and never from a field or with an overlay open.
   document.addEventListener('keydown', (e) => {
@@ -598,6 +642,8 @@
       body = [window.PLAN_REVIEW.el(h, ctx, { plan, dr, busy: dr.busy, seat: seatFor,
         seatEl: (hh, c, key, name, holder, prop, role) => seatEl(hh, c, dr, key, name, { holder, prop, role }),
         paint: () => redraw(view.repo), review: (b, label) => armNewest('review', b, label), send: sendDispositions, decision: toDecision, pin: toPin })];
+    } else if (s.n === 5) {
+      body = [];
     } else {
       const card = h('section', 'plan-stage');
       card.dataset.stage = String(s.n);
@@ -608,7 +654,13 @@
     foot.append(button(h, 'Previous stage', 'btn', 'plan-prev', st.at === 1, () => pick(st.at - 1)),
       h('span', 'board-from', `Stage ${st.at} of ${st.stages.length} · Progress comes from saved artifacts, not clicks`),
       button(h, 'Next stage', 'btn btn-primary', 'plan-next', !next || !next.open, () => pick(st.at + 1)));
-    right.append(head(h, ctx, plan, r), bar(h, ctx, dr, r), ...body, foot, chatEl(h, ctx, dr, plan));
+    let tail = [foot, chatEl(h, ctx, dr, plan)];
+    // Stage 5 holds the foot and the chat in its left column, beside its sticky preview (parts/plan-file.js).
+    if (s.n === 5) {
+      body = [window.PLAN_FILE.el(h, ctx, { plan, dr, busy: dr.busy, preflight, file: () => run('file', false), approve: approveVisible, decision: toDecision }, tail)];
+      tail = [];
+    }
+    right.append(head(h, ctx, plan, r), bar(h, ctx, dr, r), ...body, ...tail);
     return right;
   }
   // The chat console of every stage, on the plan's planner seat (with no plan yet, the Planner seat of Start plan). The
@@ -626,13 +678,19 @@
       dr.note = { word: 'not armed', tone: 'warn', text: `The plan changed since you armed "${dr.armed.label}" (now ${revWords(r.list, dr.armed.id)}). Arm it again.` };
       dr.armed = null;
     }
+    // A File armed while its gate held (stage 5, parts/plan-file.js) is dropped once it does not: a preflight that
+    // refused since, say.
+    const fg = dr.armed && dr.armed.act === 'file' && plan ? window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id)) : null;
+    if (fg && !fg.ok) { dr.note = { word: 'not armed', tone: 'warn', text: `File is no longer armed: ${fg.why}` }; dr.armed = null; }
     const st = stagesOf(repo, dr.stage);
     dr.stage = st.at; view.recs = JSON.stringify(recsOf(dr));
     const was = el.contains(document.activeElement) && document.activeElement.id ? document.activeElement.id : null;
     const studio = h('div', 'onboard-studio plan-studio');
     studio.dataset.repo = repo;
     studio.append(rail(h, st), work(h, ctx, st, plan, r));
+    const kept = window.PLAN_FILE.hold(el);  // stage 5's scroll and open Markdown bodies
     el.replaceChildren(studio);
+    kept();
     const log = document.getElementById('plan-chat-log');
     if (log) log.scrollTop = log.scrollHeight;
     if (was && document.getElementById(was)) ctx.focusQuiet(document.getElementById(was));
