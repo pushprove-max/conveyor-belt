@@ -4,7 +4,7 @@
 `mockup_labels <mockup file> <ranges, "<a> <b>" a line each> < <body>` prints, `<line>\t<label>\t<why>` a line, each
 control that the mockup draws on a line in one of the ranges whose label is not the label of a bullet of the body's
 `## Controls` section, as the filing check reads them (filing_actions._controls); why is `label`, or `script` for a
-label that a script works out when it runs (unchecked()). Exit 2, saying why on stderr, on a mockup that cannot be
+control that a script draws (unchecked()). Exit 2, saying why on stderr, on a mockup that cannot be
 read or a body the fence reader refuses.
 
 The mockup is read by the HTML parser of Python's standard library, so a tag, its attributes and the text a browser
@@ -15,10 +15,9 @@ buttons, each a control with its own label, so no label is taken from it. Its li
 its label the text it holds, each run of white space made one space; a select's is the option it shows (the last marked
 `selected`, or else the first not `disabled`), by its `label` attribute when that is not empty, or else by its text. A
 control with no text (an icon) has no label to check. The text of a `<script>` is read the same way, as a mockup often
-builds its views from template strings; there, a label with a part the script works out when it runs (`${...}`, or
-the code between two strings joined with `+`) cannot be read, so it is refused whatever the bullets are."""
+builds its views from template strings; there, the script can change a label when it runs (`${...}`, a `+`, a call
+such as `.replace()`), so the label it shows cannot be read and each such control is refused whatever the bullets are."""
 import html.parser
-import re
 import sys
 
 from .. import fences
@@ -28,9 +27,6 @@ CONTROLS = {"button", "a", "summary", "select", "h1", "h2", "h3", "h4", "h5", "h
 # The tags that hold nothing, so never stay open.
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "keygen", "link", "meta", "param", "source",
         "track", "wbr"}
-# The parts of a script's text that the script works out when it runs: a `${...}` of a template string, or the code
-# between two strings joined with `+` (`' + name + '`). A label with one is refused (unchecked()).
-CODE = re.compile(r"\$\{[^}]*\}|(['\"`])\s*\+.*?\+\s*\1")
 
 
 class _Reader(html.parser.HTMLParser):
@@ -125,9 +121,9 @@ def labels(mockup):
 
 def unchecked(lab, code, have):
     """Why the label lab has no bullet of have: "" when it has one, "label" when no bullet has it as its exact label,
-    or "script" when a script works out a part of it when it runs (CODE), so the label the control shows is not known
-    and no bullet can be shown to have it."""
-    if code and CODE.search(lab):
+    or "script" when a script draws it (code): the script can change any text of it when it runs (a `${...}`, a `+`, a
+    call such as `.replace()`), so the label the control shows is not known and no bullet can be shown to have it."""
+    if code:
         return "script"
     return "" if lab in have else "label"
 

@@ -117,30 +117,29 @@ t_planmockuplabels() {
 # text by hand, so a ">", a "</button>" or a "selected" in a quoted attribute value, or a character reference such as
 # "&#83;", gave a label the browser does not show; it read a fenced "Mockup lines:" example as a range, so the
 # issue that quotes one was asked for a bullet of each control in it; it took a selected option's text over its label
-# attribute, which the select shows; and it let a script's ${...}, or the code between two strings joined with +, match
-# any text, so a "Start" bullet passed a script that shows "Restart".
+# attribute, which the select shows; and it checked the source text of a control that a script draws, so a "Start"
+# bullet passed a script that shows "Restart" (`"<button>Start</button>".replace("Start", "Restart")`).
 t_planmockupread() {
   local ok
   pf_setup
   printf '%s\n' '<html>' '<body>' '<button title="Start > first step"><span title="Example: </button>">Start</span></button>' \
     '<button>' '  &#83;top</button>' '<select><option title="Not selected here">All</option><option selected label="My issues">Mine</option></select>' \
-    '<script>document.body.innerHTML = `<button>Start</button>` + "<a>Stop</a>";</script>' \
-    '</body></html>' > "$T/$CASE/ui.html"
+    '<p>The plan has not started.</p>' '</body></html>' > "$T/$CASE/ui.html"
   loop plan artifact "$PFID" mockup ui "$T/$CASE/ui.html" > /dev/null || fail "the mockup could not be stored"
   ok=$'## Cause\nNo start: Draw the start button.\n\nBenefit: a plan can start.\n\nMockup lines: M1-8\n\n## Controls\n- "Start": starts the plan, and the stepper shows its first step.\n- "Stop": stops the plan, and the stepper shows no step.\n- "My issues": no action\n\n## Done when\n- A test clicks "Start" and sees the first step.\n- A test clicks "Stop" and sees no step.'
   pf_batch "${PFB2/'## Done when'/$'```\nMockup lines: M3\n```\n\n## Done when'}" "$ok"
   loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 \
     || fail "a batch with a bullet for each control, and a fenced Mockup lines example, did not pass: $(cat "$T/$CASE/out")"
-  # A script that makes its label when it runs shows a label no bullet can be shown to have ("Restart" here), so the
-  # same bodies, with a "Start" bullet, must be refused.
-  { head -n 6 "$T/$CASE/ui.html" && printf '%s\n' '<script>const label = "Restart"; document.body.innerHTML = `<button>${label}</button>` + "<a>" + label + "</a>";</script>' \
+  # A script can change a control's label when it runs, so its source text is not the label it shows ("Restart" here,
+  # from the text "Start"): the same bodies, with a "Start" bullet, must be refused.
+  { head -n 6 "$T/$CASE/ui.html" && printf '%s\n' '<script>const label = "Restart"; document.body.innerHTML = "<button>Start</button>".replace("Start", "Restart") + `<a>${label}</a>`;</script>' \
     '</body></html>'; } > "$T/$CASE/ui2.html" && mv "$T/$CASE/ui2.html" "$T/$CASE/ui.html" || fail "the mockup could not be written again"
   loop plan artifact "$PFID" mockup ui "$T/$CASE/ui.html" > /dev/null || fail "the mockup could not be stored again"
   pf_batch "$PFB2" "$ok"
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 \
-    && grep -qF 'mockup line 7: "${label}" is a label that a script makes when it runs, so no "## Controls" bullet of issue 3' "$T/$CASE/out" \
-    && grep -qF 'mockup line 7: "" + label + "" is a label that a script makes when it runs' "$T/$CASE/out" \
-    || fail "a script control whose label the script makes when it runs passed on a bullet of another label: $(cat "$T/$CASE/out")"
+    && grep -qF 'mockup line 7: "Start" is drawn by a script, which can change its label when it runs, so no "## Controls" bullet of issue 3' "$T/$CASE/out" \
+    && grep -qF 'mockup line 7: "${label}" is drawn by a script, which can change its label when it runs' "$T/$CASE/out" \
+    || fail "a script control that shows Restart passed on the Start bullet of its source text: $(cat "$T/$CASE/out")"
   pf_batch "$PFB2" "${ok/$'- "Start": starts the plan, and the stepper shows its first step.\n- "Stop": stops the plan, and the stepper shows no step.\n- "My issues": no action\n'/$'- "Mine": no action\n'}"
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'mockup line 3: "Start" is the label of no "## Controls" bullet of issue 3' "$T/$CASE/out" \
     && grep -q 'mockup line 4: "Stop" is the label of no "## Controls" bullet of issue 3' "$T/$CASE/out" \

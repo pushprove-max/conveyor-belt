@@ -181,7 +181,7 @@ mockupranges() { # <where> <last line of the mockup> <line>
 # `Mockup not built:` line of the plan when all are; else prints the first 50 lines that are not, each with its line
 # number and its first 100 characters with each run of white space made one space, and the count, on stderr, and
 # returns 1. Then each control drawn in an issue's `Mockup lines:` ranges must have its label on a bullet
-# of that issue's `## Controls` section (mockuplabels), and a label a script makes when it runs never has: else it
+# of that issue's `## Controls` section (mockuplabels), and a control a script draws never has: else it
 # prints the first 50 that are not, each with its mockup line and issue, and the count, on stderr, and returns 1.
 # A mockup or a range it refuses, or a check whose awk fails, returns 2. Nothing is filed by it. A mockup
 # file `-` is read from stdin, as `conveyor.sh mockup <issue> -` reads it: the Foreman's ask sends its own file so
@@ -238,17 +238,17 @@ mockupfile() { # <mockup file> <its name in a reason> <plan> <body>...: mockupco
   [ -n "$miss" ] || { printf '%s' "$nb"; return 0; }
   head -n 50 <<<"${miss%$'\n'}" | while IFS=$'\t' read -r k n l u; do
     if [ "$u" = script ]; then
-      echo "conveyor: mockup line $n: \"${l:0:100}\" is a label that a script makes when it runs, so no \"## Controls\" bullet of issue $k can be shown to have it" >&2
+      echo "conveyor: mockup line $n: \"${l:0:100}\" is drawn by a script, which can change its label when it runs, so no \"## Controls\" bullet of issue $k can be shown to have it" >&2
     else
       echo "conveyor: mockup line $n: \"${l:0:100}\" is the label of no \"## Controls\" bullet of issue $k" >&2
     fi
   done
-  echo "conveyor: planissues: $(grep -c . <<<"$miss") control(s) that the mockup $name draws in an issue's \"Mockup lines:\" range are the label of no \"## Controls\" bullet of that issue; nothing filed. Add to that issue's \"## Controls\" section a bullet - \"<label>\": <what it sends or changes, and what the user then sees>, or - \"<label>\": no action. Write a label that a script makes when it runs as text in the mockup" >&2
+  echo "conveyor: planissues: $(grep -c . <<<"$miss") control(s) that the mockup $name draws in an issue's \"Mockup lines:\" range are the label of no \"## Controls\" bullet of that issue; nothing filed. Add to that issue's \"## Controls\" section a bullet - \"<label>\": <what it sends or changes, and what the user then sees>, or - \"<label>\": no action. Write a control that a script draws as text in the mockup" >&2
   return 1
 }
 # mockuplabels <mockup file> <ranges, `<a> <b>` a line each> <body>: each control that the mockup draws on a line in
 # the ranges whose label no bullet of the body's `## Controls` section gives, `<line number>\t<label>\t<why>` a line
-# (why `script` for a label a script makes when it runs, which no bullet can be shown to give, else `label`), read by
+# (why `script` for a control a script draws, whose label no bullet can be shown to give, else `label`), read by
 # pylib/foreman/mockup_labels.py (the HTML parser of Python, so a label is the text a browser shows); returns 1, saying
 # why on stdout, when the body or the mockup cannot be read.
 mockuplabels() { # <mockup file> <ranges> <body>
