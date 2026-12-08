@@ -746,8 +746,8 @@ versions, and makes the list again each time you pick a different pair. If it ca
 after the Board reads the plan again.
 
 **Review plan** is the fourth stage. Pick 1 to 6 reviewers, and a lens for each one. **+ Add reviewer** stops at 6,
-and **Remove** stops at 1. Each reviewer has its own CLI, model and effort. A new reviewer starts on the model of the
-Reviewer role in **Rules**. The **Judge** uses the Judge seat of **Start plan**, and you can change it here. The Judge
+and **Remove** stops at 1. Each reviewer has its own CLI, model and effort. A new reviewer starts on the Reviewer seat
+of **Start plan**. The **Judge** uses the Judge seat of **Start plan**, and you can change it here. The Judge
 is not one of the reviewers, and you can turn it off. The stage shows the estimate for the reviewers and the estimate
 for the Judge apart. Each seat costs about what a review seat on its CLI, model and effort cost on this host until
 now. A seat on a model that this host has not used for a review yet has no estimate. **Review plan** asks you to
@@ -761,12 +761,17 @@ decision or mockup, with the quoted words and if they match. Each open finding h
 with reason** and **Defer**. **Decline with reason** opens a form below the finding. **Record decline** keeps the
 decline only when you type a reason. **Accept into plan** marks the review stale: change the plan, then review it
 again. The review is also stale when the plan changed after it, for example after a planner turn. A finding you
-marked shows **not sent** until you send it, and **Reopen** opens it again. A finding that names a decision (for
+marked shows **not sent** until you send it, and **Reopen** opens it again. A finding with a recorded disposition
+also has **Reopen** while the review is not stale: it shows **reopened, not sent**, and you can mark it again before
+you send it. If another tab records a new disposition of that finding first, the stage shows the new one and does not
+send your reopen. A finding that names a decision (for
 example `D-01`) has a button that opens that decision in **Decisions**. A finding that names a pin (for example
 `pin #2`) has a button that opens that pin in the **Mockup lab**, on the version, width and theme of the pin. A pin on
 a mockup version that was saved again since has no button. **Send dispositions** records each finding you marked with
-`plan decide`, the declines and defers first and the accepts last. The filing gate then reads each decline and its
-reason. If Conveyor refuses one, the bar tells you which findings it recorded and why it stopped. A stale review
+`plan decide` on the round you marked it on, the declines and defers first and the accepts last. The filing gate then
+reads each decline and its reason. If a new review round started since, Conveyor refuses the marks of the old round.
+If someone recorded a finding again after the Board read it, Conveyor refuses your mark of that finding. If
+Conveyor refuses one, the bar tells you which findings it recorded and why it stopped. A stale review
 takes no more dispositions. When a new review round starts, the marks you did not send are cleared. If the Board
 cannot read the review, the stage tells you why. If it cannot read some findings, the stage tells you how many it did
 not show.
@@ -805,8 +810,8 @@ see them. A command button below the chat keeps the text that you typed and did 
 - `Option A` to `Option D` picks that option of the decision on the Decisions stage, as a click on its card does.
 - `more options`, `/review`, `/mockup` and `/file` do not run at once. Each asks you to confirm in the bar, with the
   plan's revision, as the button of the same action does. `more options` sends the request to the planner. `/review`
-  starts a review of the plan (`conveyor.sh plan review`) on the **Reviewer** and **Judge** seats of **Start plan**,
-  with the lens `general`. The review continues on the host after the bar shows that it started. If a seat is not
+  starts the same review as **Review plan** (`conveyor.sh plan review`), with the reviewers, lenses and Judge of the
+  **Review plan** stage. The review continues on the host after the bar shows that it started. If a seat is not
   complete or cannot start, the chat tells you why and nothing is sent. `/mockup` asks the planner for the mockup,
   and its answer becomes the plan's mockup (`conveyor.sh plan mockup`). `/file` files the plan's held issues. When
   **File** is off, `/file` tells you why and does nothing.

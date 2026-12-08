@@ -880,9 +880,14 @@ Plans:
   failed ones too. A review does not start while a turn runs, or when the plan has spent its cap. Its seats are not
   stopped at the cap. Their costs go into `plans/spend.jsonl`. The costs of the reviewers go there before the Judge
   starts, so a stop while the Judge runs keeps them.
-- `plan decide <id> <finding> accept|defer|decline [<reason file | ->]` records what you do with a finding of the last
-  review, for example `F1`. `decline` needs a reason with some text, and the decline goes into
-  `reviews/exceptions.jsonl`. `accept` makes the review stale: change the plan, then review it again.
+- `plan decide <id> <finding> accept|defer|decline|open [<reason file | ->] [--round <n> [--decided <k>]]` records
+  what you do with a finding of the last review, for example `F1`. `decline` needs a reason with some text, and the
+  decline goes into `reviews/exceptions.jsonl`. `open` takes back what you recorded, and removes the decline from
+  `reviews/exceptions.jsonl`. `accept` makes the review stale: change the plan, then review it again. With
+  `--round <n>`, the command changes nothing when `n` is not the last review round, because each round numbers its
+  findings from `F1` again. Each finding of a review has `decided`, the count of times `plan decide` recorded it. With
+  `--decided <k>`, the command changes nothing when that count is not `k`, for example when someone else recorded the
+  finding after you read the review.
 - `plan gate <id>` exits 0 when the plan can be filed, and prints each finding that you declined. It exits 2 with the
   cause when there is no review, the last review is stale or did not end, the plan changed after it, a seat failed, or
   a P0 finding is open, deferred or accepted. A P0 stops the plan until a new review has no P0, or until you decline

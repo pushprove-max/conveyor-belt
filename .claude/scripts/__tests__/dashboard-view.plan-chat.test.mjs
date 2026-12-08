@@ -19,9 +19,10 @@ const DECISIONS = [
 ];
 const NONE = { decision: false, filed: false, mockup: false, review: false };
 // A plan record as `conveyor.sh plan list` gives it (lib/planrun.sh plan.json, with spent, saved and decisions: each
-// decision the plan saved, read as JSON, and null for one saved as text, plandecisions()).
+// decision the plan saved, read as JSON, and null for one saved as text, plandecisions(); seatsMax, the most reviewers
+// of a review).
 const PLAN = { id: '0123456789ab', planRev: 1, cli: 'claude', model: 'claude-opus-5-5', effort: 'high', planusd: 5, state: 'done', run: 1,
-  created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12, saved: NONE, decisions: [...DECISIONS, null] };
+  created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12, saved: NONE, decisions: [...DECISIONS, null], seatsMax: 6 };
 // The page on Plan with the plan list plans. A POST to api/plans… is kept in w.planPosts and answered 202 with run 2
 // of the plan it names (PLAN for a start); a read of a run's log is the shared fake server's (w.logReply, w.logAsks).
 async function page(plans = [PLAN]) {
@@ -164,13 +165,14 @@ test('a quick command keeps the text typed in the chat', async () => {
 
 // Bug it catches: a chat command that runs at once, or arms another action than its button (a review, a mockup,
 // more options or a filing sent with no confirmation bound to the plan's revision); a confirmed /review or
-// /mockup sent as a plain planner turn, which saves no review and no mockup: a review goes to its own route on Start
-// plan's Reviewer and Judge seats, a mockup to the route whose answer the engine saves as the plan's mockup; or /file
-// armed past the gate that keeps File off (parts/plan-file.js gate: here, a plan with no batch).
+// /mockup sent as a plain planner turn, which saves no review and no mockup: a review goes to its own route with the
+// seats Review plan arms (a new reviewer on Start plan's Reviewer seat, the Judge's), a mockup to the route whose
+// answer the engine saves as the plan's mockup; or /file armed past the gate that keeps File off (parts/plan-file.js
+// gate: here, a plan with no batch).
 test('more options, /review, /mockup and /file arm the same revision-bound confirmation as the buttons, and go to their routes', async () => {
   const w = await page();
   await chat(w, '/review');  // the Reviewer's role runs gpt-6.1-sol, which page() lists for no plan
-  assert.match(lastLine(w).textContent, /The Reviewer cannot start: a plan runs codex on gpt-6\.2-sol, not gpt-6\.1-sol\./);
+  assert.match(lastLine(w).textContent, /Reviewer 1 cannot start: a plan runs codex on gpt-6\.2-sol, not gpt-6\.1-sol/);
   const m = $(w, '#plan-reviewer-model');
   m.value = 'gpt-6.2-sol'; m.dispatchEvent(new w.Event('change', { bubbles: true }));
   $(w, '#plan-stage-2').click();
@@ -180,7 +182,7 @@ test('more options, /review, /mockup and /file arm the same revision-bound confi
   await chat(w, 'more options');
   assert.equal(barText(w), button, 'more options arms what + More options arms');
   assert.match(button, /Confirm \(plan 0123456789ab at rev 1\):Ask the planner for 2 more options of D-01/);
-  for (const [line, what] of [['/review', /Review plan 0123456789ab with the Reviewer \S+ · \S+ · \S+ and the Judge/],
+  for (const [line, what] of [['/review', /Run plan review on plan 0123456789ab with 1 reviewer and the Judge/],
     ['/mockup', /for its mockup, saved as the plan's mockup/]]) {
     await chat(w, line);
     assert.match(barText(w), new RegExp(`Confirm \\(plan 0123456789ab at rev 1\\):.*${what.source}`), line);
@@ -198,7 +200,7 @@ test('more options, /review, /mockup and /file arm the same revision-bound confi
   assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${PLAN.id}/review`, `api/plans/${PLAN.id}/mockup`], 'the refused /file sends no filing');
   const [review, mockup] = w.planPosts;
   assert.deepEqual(review, { url: `api/plans/${PLAN.id}/review`, body: { repo: 'sample',
-    reviewer: { cli: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }, judge: { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' } } });
+    seats: [{ cli: 'codex', model: 'gpt-6.2-sol', effort: 'medium', lens: 'architecture' }], judge: { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' } } });
   assert.equal(mockup.url, `api/plans/${PLAN.id}/mockup`);
   assert.match(mockup.body.message, /one HTML page/);
 });

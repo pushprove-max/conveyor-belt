@@ -93,8 +93,42 @@ test('plan review: each seat is estimated by its own model, and accepts are reco
   assert.deepEqual(plain(RV.estimate(p, [{ cli: 'claude', model: 'm3', effort: 'high' }], null)), { reviewers: null, judge: 0 });
   const f = (id) => ({ id, disposition: null });
   const st = { disp: { F1: { state: 'accept', reason: '' }, F2: { state: 'decline', reason: 'why' }, F3: { state: 'defer', reason: '' } } };
-  assert.deepEqual(plain(RV.dispositions(st, { findings: [f('F1'), f('F2'), f('F3'), { id: 'F4', disposition: { state: 'defer' } }] })),
-    [{ id: 'F2', how: 'decline', reason: 'why' }, { id: 'F3', how: 'defer' }, { id: 'F1', how: 'accept' }]);
+  assert.deepEqual(plain(RV.dispositions(st, { n: 1, findings: [f('F1'), f('F2'), f('F3'), { id: 'F4', disposition: { state: 'defer' } }] })),
+    [{ id: 'F2', how: 'decline', round: 1, reason: 'why' }, { id: 'F3', how: 'defer', round: 1 }, { id: 'F1', how: 'accept', round: 1 }]);
+});
+
+// Bug it catches: a disposition sent with no round, so `plan decide` recorded a decline made on round 1's F1 on round
+// 2's F1, another finding; or a recorded decline that could not be reopened (Reopen refused, or the open never sent),
+// so it stayed in the filing gate's exceptions; or a draft left from before another tab recorded a disposition sent
+// over it with no Reopen.
+test('plan review: each disposition names its round, and a recorded one is changed only after a Reopen', () => {
+  const st = { disp: {} }, f = { id: 'F1', disposition: { state: 'decline', reason: 'old' } }, r = { n: 2, findings: [f] };
+  assert.equal(RV.dispositions({ disp: { F1: { state: 'defer', reason: '' } } }, { n: 7, findings: [{ id: 'F1', disposition: null }] })[0].round, 7);
+  assert.match(RV.dispose(st, f, 'defer'), /F1 is declined already: Reopen it first/);
+  st.disp.F1 = { state: 'defer', reason: '' };  // a draft from before the record: the record wins, and nothing is sent
+  assert.equal(RV.dispOf(st, f).state, 'decline');
+  assert.deepEqual(plain(RV.dispositions(st, r)), []);
+  assert.equal(RV.dispose(st, f, 'open'), '');
+  assert.equal(RV.dispOf(st, f), null, 'a reopened finding is open');
+  assert.deepEqual(plain(RV.dispositions(st, r)), [{ id: 'F1', how: 'open', round: 2 }]);
+  assert.equal(RV.dispose(st, f, 'defer'), '', 'a reopened finding takes another disposition');
+  assert.deepEqual(plain(RV.dispositions(st, r)), [{ id: 'F1', how: 'defer', round: 2 }]);
+  const free = { disp: {} }, open = { id: 'F2', disposition: null };
+  RV.dispose(free, open, 'defer'); RV.dispose(free, open, 'open');
+  assert.deepEqual(plain(RV.dispositions(free, { n: 2, findings: [open] })), [], 'an unsent defer reopened is nothing to send');
+});
+
+// Bug it catches: Review plan's reviewers put on the Rules role's seat, not on the Reviewer seat picked in Start plan,
+// so the review ran on a model the operator did not choose.
+test('plan review: a new reviewer starts on the Reviewer seat of Start plan', () => {
+  const rules = { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', other: false }, picked = { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', other: false };
+  const seat = (holder, prop) => { if (!holder[prop]) holder[prop] = { ...rules }; return { seat: holder[prop], cannot: '' }; };
+  const dr = { reviewer: picked, judge: null };
+  const x = RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr, seat });
+  assert.equal(x.cannot, '');
+  assert.deepEqual(plain(x.body.seats), [{ cli: 'claude', model: 'claude-opus-5-5', effort: 'high', lens: 'architecture' }]);
+  assert.deepEqual(plain(RV.armOf({ plan: { id: 'p2', seatsMax: 6 }, dr: { reviewer: null, judge: null }, seat }).body.seats[0]),
+    { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', lens: 'architecture' }, 'with no Start plan seat, the Rules role\'s');
 });
 
 // Bug it catches: a picked issue's or report's brief held only its number or path and title, which the planner, in a

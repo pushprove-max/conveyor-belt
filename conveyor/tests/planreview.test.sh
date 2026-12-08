@@ -155,6 +155,32 @@ t_planreviewgate() {
   [ "$(pr_round 3 '[.seats[1] | .role, .status, .reason]')" = '["judge","failed","its answer does not end with a verdicts object of the form asked"]' ] \
     && ! pr_gate && grep -q 'seat 2 of review round 3 failed' "$T/$CASE/gate" || fail "a Judge that left out a finding was taken: $(pr_round 3 .seats) $(cat "$T/$CASE/gate")"
 }
+# Bug it catches: a disposition the Board read on round 1 recorded on round 2's F1, a different finding with the same
+# id (`plan decide` named no round), so a P0 of round 2 passed the gate with round 1's reason; or a mistaken decline
+# that could not be taken back (no `open`), so it stayed in the gate's exceptions; or a Reopen the Board made on what
+# it read before another tab reopened F1 and declined it again with the same reason (`plan decide --decided`, the
+# finding's count of writes then) taken over that newer decline, so the gate blocked the P0 again.
+t_planreviewdecide() {
+  local x
+  pr_setup
+  x=$ST/plans/$PRID/reviews/exceptions.jsonl
+  pr_review '{"findings": [{"severity": "P2", "title": "a name"}]}'
+  pr_review '{"findings": [{"severity": "P0", "title": "no CSP"}]}'
+  echo 'a name is fine' > "$T/$CASE/why"
+  ! loop plan decide "$PRID" F1 decline "$T/$CASE/why" --round 1 2> "$T/$CASE/err" && grep -q 'review round 1 of plan [0-9a-f]* is not its latest (round 2)' "$T/$CASE/err" \
+    && [ "$(pr_round 2 '.findings[0].disposition')" = null ] && [ ! -e "$x" ] && ! pr_gate \
+    || fail "a decline of round 1 was recorded on round 2's F1: $(cat "$T/$CASE/err") $(pr_round 2 .findings) $(cat "$T/$CASE/gate")"
+  echo 'the owner takes the risk' > "$T/$CASE/why"
+  loop plan decide "$PRID" F1 decline "$T/$CASE/why" --round 2 --decided 0 > /dev/null && pr_gate || fail "a decline of the latest round named by --round was not taken: $(cat "$T/$CASE/gate")"
+  loop plan decide "$PRID" F1 open --round 2 --decided 1 > /dev/null || fail "the reopen failed"
+  [ "$(pr_round 2 '.findings[0].disposition')" = null ] && [ ! -s "$x" ] && ! pr_gate && grep -q 'the P0 finding F1 of review round 2 is open' "$T/$CASE/gate" \
+    || fail "a reopened decline stayed in force: $(pr_round 2 .findings) $(cat "$x" "$T/$CASE/gate")"
+  loop plan decide "$PRID" F1 decline "$T/$CASE/why" --round 2 --decided 2 > /dev/null || fail "the second decline failed"
+  # The Board's old Reopen, made when F1 had 1 write (the first decline): the same reason is in force now.
+  ! loop plan decide "$PRID" F1 open --round 2 --decided 1 2> "$T/$CASE/err" && grep -q 'finding F1 of review round 2 of plan [0-9a-f]* was decided again after you read it' "$T/$CASE/err" \
+    && [ "$(pr_round 2 '[.findings[0] | .disposition.state, .disposition.reason, .decided]')" = '["decline","the owner takes the risk",3]' ] && [ "$(jq -sc 'length' "$x")" = 1 ] && pr_gate \
+    || fail "an open made on an old read cleared the newer decline: $(cat "$T/$CASE/err") $(pr_round 2 .findings) $(cat "$x" "$T/$CASE/gate")"
+}
 # Bug it catches: a change of a decision or a mockup left planRev as it was, or left the review before it fresh, so
 # the plan could be filed on a review of what it no longer is.
 t_planreviewstale() {

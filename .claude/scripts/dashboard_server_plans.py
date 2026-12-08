@@ -16,9 +16,10 @@
 #   POST /api/plans/<id>/file {repo}                     `plan file`
 #   POST /api/plans/<id>/review {repo, seats[, judge]}   `plan review`, each seat {cli, model, effort, lens} a --seat,
 #                                                        the judge {cli, model, effort} the --judge (plan_review_script())
-#   POST /api/plans/<id>/review {repo, reviewer, judge}  the same, from the chat's /review: the reviewer {cli, model,
-#                                                        effort} its one seat, with the lens general (plan_review_body())
-#   POST /api/plans/<id>/decide {repo, finding, how[, reason]}   `plan decide`, the reason on stdin
+#   POST /api/plans/<id>/review {repo, reviewer, judge}  the same with one seat: the reviewer {cli, model, effort}, with
+#                                                        the lens general (plan_review_body())
+#   POST /api/plans/<id>/decide {repo, finding, how, round[, decided][, reason]}   `plan decide ... --round <round>
+#                                                        [--decided <decided>]`, the reason on stdin
 #   GET  /plan/mockup?repo=<repo>&id=<id>&name=<name>&sha256=<sha256>
 #                                                        the plan's mockup <name> (`plan artifact <id> mockup`) while
 #                                                        its sha256 is <sha256>, for the page's iframe: rewritten by
@@ -44,6 +45,7 @@ PLAN_LAUNCH_LIMIT = 20  # seconds a start, step, mockup, resume or review may ta
 PLAN_REVIEW_WAIT = 75  # the most checks, 0.2 s apart, a review's launch makes for its round: 15 s, under PLAN_LAUNCH_LIMIT
 PLAN_LENS = re.compile(r'[a-z][a-z0-9-]{0,31}')  # a reviewer's lens, as prvseats() (lib/planreview.sh) takes it
 PLAN_FINDING = re.compile(r'F[1-9][0-9]{0,5}')  # a finding's id, as prvreview() names it
+PLAN_ROUND_MAX = 999999  # the highest review round `plan decide --round` takes, and its highest --decided (prvdecide())
 PLAN_READ_LIMIT = 20  # seconds a list or a log read may take
 PLAN_STOP_LIMIT = 60  # a stop ends the run's CLI and drops its worktree
 PLAN_PREFLIGHT_LIMIT = 120  # a preflight checks each issue of the batch and reads gh's repository
@@ -58,13 +60,13 @@ PLAN_BODY = 4 * PLAN_MESSAGE_MAX  # a message's characters may be up to 3 bytes 
 PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd'}), 'step': ({'repo', 'message'}, set()),
              'mockup': ({'repo', 'message'}, set()), 'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run'}),
              'preflight': ({'repo'}, set()), 'file': ({'repo'}, set()),
-             'review': ({'repo', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how'}, {'reason'})}
+             'review': ({'repo', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how', 'round'}, {'reason', 'decided'})}
 PLAN_REV_MAX = 999999999  # the largest planRev `plan stop|resume --rev` takes (plancmd(), lib/planrun.sh)
 PLAN_LIMITS = {'start': PLAN_LAUNCH_LIMIT, 'step': PLAN_LAUNCH_LIMIT, 'mockup': PLAN_LAUNCH_LIMIT, 'resume': PLAN_LAUNCH_LIMIT,
                'stop': PLAN_STOP_LIMIT, 'preflight': PLAN_PREFLIGHT_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT,
                'decide': PLAN_READ_LIMIT}
 PLAN_ANSWERS = ('stop', 'preflight', 'file', 'decide')  # the acts whose reply is the host's answer, with no run started
-PLAN_REVIEW_LENS = 'general'  # the lens of the one seat of the chat's /review: Start plan's Reviewer (plan_review_body())
+PLAN_REVIEW_LENS = 'general'  # the lens of the one seat of a review of the {repo, reviewer, judge} form (plan_review_body())
 PLAN_RUN_MAX = 999999999  # the most a run's number may be, as plancmd() (lib/planrun.sh) takes a stop's run
 
 
@@ -81,9 +83,9 @@ def plan_seat_ok(s, keys):
 
 
 def plan_review_body(act, body):
-    """A review's body of the chat's /review, {repo, reviewer, judge} from Start plan's seats, as the {repo, seats,
-    judge} of stage 4's Review plan: one --seat, the Reviewer's with the lens PLAN_REVIEW_LENS. Any other act's or
-    body's body as it came, for plan_body_ok() to check."""
+    """A review's body of the one-seat form, {repo, reviewer, judge}, as the {repo, seats, judge} of stage 4's Review
+    plan: one --seat, the Reviewer's with the lens PLAN_REVIEW_LENS. Any other act's or body's body as it came, for
+    plan_body_ok() to check."""
     if (act == 'review' and isinstance(body, dict) and set(body) == {'repo', 'reviewer', 'judge'} and isinstance(body['reviewer'], dict)
             and 'lens' not in body['reviewer']):
         return {'repo': body['repo'], 'seats': [{**body['reviewer'], 'lens': PLAN_REVIEW_LENS}], 'judge': body['judge']}
@@ -108,8 +110,9 @@ def plan_body_ok(act, body):
         return (isinstance(seats, list) and len(seats) >= 1 and all(plan_seat_ok(s, {'cli', 'model', 'effort', 'lens'}) for s in seats)
                 and (judge is None or plan_seat_ok(judge, {'cli', 'model', 'effort'})))
     if act == 'decide':
-        f, how, why = body['finding'], body['how'], body.get('reason')
-        return (isinstance(f, str) and PLAN_FINDING.fullmatch(f) is not None and how in ('accept', 'defer', 'decline')
+        f, how, why, n, k = body['finding'], body['how'], body.get('reason'), body['round'], body.get('decided', 0)
+        return (isinstance(f, str) and PLAN_FINDING.fullmatch(f) is not None and how in ('accept', 'defer', 'decline', 'open')
+                and type(n) is int and 1 <= n <= PLAN_ROUND_MAX and type(k) is int and 0 <= k <= PLAN_ROUND_MAX
                 and (why is None if how != 'decline' else plan_message_ok(why)))
     if act != 'start':
         return True
@@ -128,7 +131,8 @@ def plan_script(act, conv, plan, body):
     if act in ('preflight', 'file'):
         return f'{conv} plan {act} {q(plan)}'
     if act == 'decide':
-        return f'{conv} plan decide {q(plan)} {q(body["finding"])} {q(body["how"])}{" -" if "reason" in body else ""}'
+        return (f'{conv} plan decide {q(plan)} {q(body["finding"])} {q(body["how"])}{" -" if "reason" in body else ""} --round {body["round"]}'
+                + (f' --decided {body["decided"]}' if 'decided' in body else ''))
     if act == 'review':
         return plan_review_script(conv, plan, body)
     if act == 'start':

@@ -248,21 +248,15 @@
   }
   // ---- the one dispatcher of the page's actions: a button and its chat command arm the same confirmation ----
   // Each action on the plan in view: the route Confirm and run sends (act, dashboard_server_plans.py), a planner turn's
-  // message, and the bar's words. A review runs `plan review` on Start plan's Reviewer and Judge seats (its body is
-  // reviewBody()); stage 4's Review plan runs it on its own seats (parts/plan-review.js). A mockup is a planner turn
-  // whose answer the engine saves as the plan's mockup (`plan mockup`).
+  // message, and the bar's words. A review is not one of them: /review arms what stage 4's Review plan arms
+  // (PLAN_REVIEW.armOf, parts/plan-review.js), on the same seats. A mockup is a planner turn whose answer the engine
+  // saves as the plan's mockup (`plan mockup`).
   const ACTS = {
     more: { act: 'step', label: (p, d) => `Ask the planner for 2 more options of ${d.id}`, message: (p, d) => `Give 2 more options for decision ${d.id}: ${d.title}.` },
-    review: { act: 'review', label: (p, d, b) => `Review plan ${p.id} with the Reviewer ${seatWords(b.reviewer)} and the Judge ${seatWords(b.judge)}` },
     mockup: { act: 'mockup', label: (p) => `Ask the planner of plan ${p.id} for its mockup, saved as the plan's mockup`,
       message: () => 'Write the mockup of the plan from its decisions as they are now: one HTML page, with nothing before or after it. Your answer is saved as the plan\'s mockup.' },
     file: { act: 'file', label: (p) => `File the held issues of plan ${p.id}` },
   };
-  const seatWords = (s) => `${s.cli} · ${s.model} · ${s.effort}`;
-  // Seat key of Start plan as the draft holds it, or as Start plan first draws it when it has not been drawn yet.
-  const seatOf = (dr, key) => dr[key] || (roleOf(key) ? CT().planSeatMove(roleOf(key), CT().planSeatOf(roleOf(key)), {}, planModels()) : null);
-  // The body of a review, from Start plan's Reviewer and Judge seats: {body} or {error}.
-  const reviewBody = (dr) => CT().planReviewBody({ reviewer: seatOf(dr, 'reviewer'), judge: seatOf(dr, 'judge') }, { reviewer: roleOf('reviewer'), judge: roleOf('judge') }, planModels());
   // Line text of role (you, planner, system or error) added to project repo's chat, as a line of plan id (by default
   // the plan in view; null with none): the console shows only the lines of the plan in view (chatOf()).
   function say(repo, role, text, id = idOf(planOf(repo))) { draftOf(repo).chat.push({ role, actor: role === 'you' ? 'you' : 'conveyor plan', text, live: false, plan: id }); }
@@ -279,14 +273,16 @@
       const n = dr.live && dr.live.id === p.id ? dr.live.run : p.state === 'running' ? p.run : null;
       return n === null ? fail(`No run of plan ${p.id} is running.`) : armOn('stop', p, r.list, `Stop plan ${p.id}, run ${n}`, stopOf(n));
     }
+    if (name === 'review') {
+      const x = window.PLAN_REVIEW.armOf({ plan: p, dr, seat: seatFor });
+      return x.cannot ? fail(x.cannot) : armNewest('review', x.body, x.label);
+    }
     const spec = ACTS[name], d = name === 'more' ? D.activeOf(D.stateOf(dr, p.id), D.decisionsOf(p).list) : null;
     if (name === 'more' && !d) return fail('The plan has no decision to give more options for.');
     const g = name === 'file' ? window.PLAN_FILE.gate(p, window.PLAN_FILE.stateOf(dr, p.id)) : null;
     if (g && !g.ok) return fail(`Not armed: ${g.why}`);
-    const rv = name === 'review' ? reviewBody(dr) : null;
-    if (rv && rv.error) return fail(rv.error);
-    const body = rv ? rv.body : spec.message ? { message: spec.message(p, d) } : {};
-    return arm({ act: spec.act, id: p.id, rev: CT().planRevOf(r.list, p.id), words: revWords(r.list, p.id), label: spec.label(p, d, body), body });
+    const body = spec.message ? { message: spec.message(p, d) } : {};
+    return arm({ act: spec.act, id: p.id, rev: CT().planRevOf(r.list, p.id), words: revWords(r.list, p.id), label: spec.label(p, d), body });
   }
   // Text sent to the planner of the plan in view as a turn, at once (no confirmation): its answer comes into the chat.
   function turn(text) {
@@ -408,15 +404,17 @@
     const p = planOf(view.repo);
     if (p) armNewest('step', { message }, `Ask the planner of plan ${p.id} to update its mockup from ${n} open pin${n === 1 ? '' : 's'}`);
   }
-  // Send dispositions: each of list ({id, how, reason?}, in the order given) recorded on the plan in view with `plan
-  // decide` (POST api/plans/<id>/decide), one after another, up to the first the server refuses; then done(the ids
-  // recorded), and the plan list read again. The bar says what was recorded, and why the rest was not.
+  // Send dispositions: each of list ({id, how, round, decided, reason?}, in the order given) recorded on the plan in
+  // view with `plan decide` on its round and its count decided (POST api/plans/<id>/decide), one after another, up to
+  // the first the server refuses; then done(the ids recorded), and the plan list read again. The bar says what was
+  // recorded, and why the rest was not.
   function sendDispositions(list, done) {
     const { repo, ctx } = view, dr = draftOf(repo), p = planOf(repo), ok = [];
     if (!p || !list.length || dr.busy) return;
     dr.busy = true; dr.note = null;
     redraw(repo);
-    const one = (k) => (k >= list.length ? null : ctx.post(`api/plans/${encodeURIComponent(p.id)}/decide`, Object.assign({ repo, finding: list[k].id, how: list[k].how }, list[k].how === 'decline' ? { reason: list[k].reason } : {}))
+    const one = (k) => (k >= list.length ? null : ctx.post(`api/plans/${encodeURIComponent(p.id)}/decide`,
+      Object.assign({ repo, finding: list[k].id, how: list[k].how, round: list[k].round, decided: list[k].decided }, list[k].how === 'decline' ? { reason: list[k].reason } : {}))
       .then((res) => res.text().then((t) => {
         if (!res.ok) throw new Error(`${list[k].id}: ${String(t || '').trim() || `the server answered ${res.status}`}`);
         ok.push(list[k].id);

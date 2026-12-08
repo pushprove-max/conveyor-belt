@@ -435,7 +435,7 @@ plancmd() {
   case $c:$# in
     start:*) planstart "$@" ;;
     list:0) planlist ;;
-    step:2 | mockup:2 | resume:1 | resume:3 | stop:[1-4] | review:[1-9]* | artifact:4 | decide:3 | decide:4 | gate:1 | preflight:1 | file:[1-3])
+    step:2 | mockup:2 | resume:1 | resume:3 | stop:[1-4] | review:[1-9]* | artifact:4 | decide:[3-8] | gate:1 | preflight:1 | file:[1-3])
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
       # A stop's run is its last word when it has two or four: `stop <id> [--rev <planRev>] [<run>]`.
       [ "$c" != stop ] || { m=' [<run>]'; (($# % 2)) || run=${!#}; }
@@ -454,6 +454,6 @@ plancmd() {
         preflight) pfpreflight "$1" ;;
         file) pffile "$@" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> <message file>, mockup <id> <message file>, resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <finding> accept|defer|decline [<reason file>], gate <id>, preflight <id> or file <id> [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, step <id> <message file>, mockup <id> <message file>, resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> or file <id> [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }

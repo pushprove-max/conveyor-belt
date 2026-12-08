@@ -52,7 +52,7 @@ POSTS = (('/api/plans', START), (f'/api/plans/{ID}/step', {'repo': 'sample', 'me
          (f'/api/plans/{ID}/file', {'repo': 'sample'}))
 SEAT = {'cli': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high'}
 REVIEW = {'repo': 'sample', 'seats': [dict(SEAT, lens='security'), dict(SEAT, model='claude-sonnet-5-5', lens='ux')], 'judge': dict(SEAT, effort='max')}
-DECLINE = {'repo': 'sample', 'finding': 'F2', 'how': 'decline', 'reason': 'Out of scope: the logout is its own issue.'}
+DECLINE = {'repo': 'sample', 'finding': 'F2', 'how': 'decline', 'reason': 'Out of scope: the logout is its own issue.', 'round': 1}
 POSTS += ((f'/api/plans/{ID}/review', REVIEW), (f'/api/plans/{ID}/decide', DECLINE))
 LOG = f'/api/plans/{ID}/log?repo=sample&cursor=0'
 EVENTS = os.path.join(F, 'state', 'plans', ID, 'events.jsonl')
@@ -278,10 +278,20 @@ class PlanRoutes(unittest.TestCase):
         # its way to `plan decide`, or a body of another shape (a decline with no reason, a seat with a comma) run.
         r = dh.post(f'/api/plans/{ID}/decide', DECLINE, self.adm)
         self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: finding F2 of review round 1: decline'), f'decide_200: POST decide {DECLINE} answered {r!r}')
-        self.assertIn(f'plan decide {ID} F2 decline -', calls(), 'decide_command')
+        self.assertIn(f'plan decide {ID} F2 decline - --round 1', calls(), 'decide_command')
         self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), DECLINE['reason'], 'decide_reason_on_stdin')
         dh.write(os.path.join(F, 'conveyor-calls'), '')
-        bad = ({'repo': 'sample', 'finding': 'F2', 'how': 'decline'}, dict(DECLINE, how='accept'), dict(DECLINE, finding='F0'),
+        # Bug it catches: a Reopen of a recorded decline refused on its way, so the decline stays in the gate's exceptions.
+        reopen = {'repo': 'sample', 'finding': 'F2', 'how': 'open', 'round': 3}
+        r = dh.post(f'/api/plans/{ID}/decide', reopen, self.adm)
+        self.assertEqual(r.status, 200, f'reopen_200: POST decide {reopen} answered {r!r}')
+        self.assertIn(f'plan decide {ID} F2 open --round 3', calls(), 'reopen_command')
+        dh.write(os.path.join(F, 'conveyor-calls'), '')
+        # A decision with no round, or one not a whole number above 0, is refused: `plan decide` would then record it
+        # on whatever round is the latest, another finding of the same id.
+        nr = {k: v for k, v in DECLINE.items() if k != 'round'}
+        bad = ({'repo': 'sample', 'finding': 'F2', 'how': 'decline', 'round': 1}, dict(DECLINE, how='accept'), dict(DECLINE, finding='F0'),
+               nr, dict(DECLINE, round='1'), dict(DECLINE, round=0), dict(DECLINE, round=True), dict(reopen, reason='why'),
                dict(DECLINE, how='reopen'), dict(REVIEW, seats=[]), dict(REVIEW, seats=[dict(SEAT, lens='a,b')]),
                dict(REVIEW, seats=[SEAT]), dict(REVIEW, judge=dict(SEAT, lens='ux')))
         for body in bad:
