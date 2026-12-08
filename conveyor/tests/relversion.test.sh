@@ -19,10 +19,13 @@ rvnoplugin() {
 
 # Bug (#3121): a release of a project that is not a plugin tagged and pushed the version while the project's own
 # version file still named the version before it. With release.versionCommand set, the file the command writes is in
-# the release commit with the version, and the tag is on that commit.
+# the release commit with the version, and the tag is on that commit. Bug (#3126): the pack sets no test.checkCommand,
+# so the file went out with no check and no word of it; the release says it is released unchecked.
 t_relvernoplugin() {
   local out t; cutsetup true; rvnoplugin; tune '.release.versionCommand = "printf \"%s\\n\" {version} > VERSION"'
   out=$(loop release 1.1.0 2>&1) && t=$(git -C "$T/$CASE/origin" rev-parse 'v1.1.0^{commit}') || fail "release 1.1.0 failed: $out"
+  grep -qxF 'conveyor: the pack has no test.checkCommand: the files release.versionCommand changed are released unchecked' <<<"$out" \
+    || fail "the release did not say that the command's files are released unchecked: $out"
   [ "$(git -C "$T/$CASE/origin" show "$t:VERSION" 2>&1)" = 1.1.0 ] && [ "$(git -C "$T/$CASE/origin" rev-parse "$t^")" = "$O" ] \
     && [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$t" ] \
     || fail "the tag v1.1.0 is not on one release commit on $O holding VERSION with 1.1.0: $(git -C "$T/$CASE/origin" log --stat --oneline -2 "$t" 2>&1) $out"
@@ -108,4 +111,65 @@ t_relverstop() {
   out=$(loop release 1.1.0 2>&1); [ $? = 143 ] || fail "release 1.1.0 did not end on the stop: $out"
   [ "$(git -C "$R" status --porcelain --untracked-files=all)" = "$was" ] && [ "$(cat "$R/old.txt")" = 'old text' ] \
     && [ "$(git -C "$R" rev-parse HEAD)" = "$O" ] || fail "the command's changes stayed in the checkout after the stop: $(git -C "$R" status --porcelain --untracked-files=all) $out"
+}
+
+# Bug (#3126): a release.versionCommand that exits 0 but writes a broken file was committed, tagged and pushed with no
+# check on the file. The project's checks (test.checkCommand) run on the checkout after the command and fail on it: the
+# release makes no commit and no tag, names the checks, and leaves none of the command's changes.
+t_relverchkfail() {
+  local out was; cutsetup true; rvnoplugin
+  # The check prints CHECK-SAID-BAD from two parts, so the text is in its output only, not in the command that
+  # treecheck()'s failure header quotes: the reason must carry the output itself.
+  tune '.release.versionCommand = "echo broken > VERSION" | .test.checkCommand = "grep -qx \"[0-9]*[.][0-9]*[.][0-9]*\" VERSION || { printf \"CHECK-%s\\n\" SAID-BAD; exit 3; }"'
+  was=$(git -C "$R" status --porcelain --untracked-files=all)
+  out=$(loop release 1.1.0 2>&1); [ $? = 1 ] || fail "release 1.1.0 was not stopped by the failing checks: $out"
+  grep -qF "the project's checks (test.checkCommand) failed on the files release.versionCommand changed: " <<<"$out" && grep -qF CHECK-SAID-BAD <<<"$out" \
+    || fail "the reason does not name the checks and their output: $out"
+  [ "$(git -C "$R" rev-parse HEAD)" = "$O" ] && [ -z "$(git -C "$R" tag -l v1.1.0)" ] && [ -z "$(git -C "$T/$CASE/origin" tag -l v1.1.0)" ] \
+    || fail "the release committed or tagged over the failing checks: $(git -C "$R" log --oneline -2) $(git -C "$R" tag -l)"
+  [ ! -e "$R/VERSION" ] && [ "$(git -C "$R" status --porcelain --untracked-files=all)" = "$was" ] \
+    || fail "the command's changes stayed in the checkout: $(git -C "$R" status --porcelain --untracked-files=all)"
+}
+
+# Bug (#3126): a `release-run stop` while the project's checks ran on the command's files left them in the checkout, as
+# relversion() had returned and its stop no longer put them back. The check sends the stop's TERM itself, so the trap
+# (relsig()) runs while the checks run.
+t_relverchkstop() {
+  local out was; cutsetup true 'old text'
+  tune --arg c "kill -TERM \$(jq -r .pid '$T/$CASE/cards/release/run.json')" '.release.versionCommand = "echo {version} > old.txt; touch NEWFILE" | .test.checkCommand = $c'
+  was=$(git -C "$R" status --porcelain --untracked-files=all)
+  out=$(loop release 1.1.0 2>&1); [ $? = 143 ] || fail "release 1.1.0 did not end on the stop: $out"
+  [ "$(git -C "$R" status --porcelain --untracked-files=all)" = "$was" ] && [ "$(cat "$R/old.txt")" = 'old text' ] \
+    && [ "$(git -C "$R" rev-parse HEAD)" = "$O" ] || fail "the command's changes stayed in the checkout after a stop in the checks: $(git -C "$R" status --porcelain --untracked-files=all) $out"
+}
+
+# Bug (#3126): RELVF lists every file that differs from HEAD, so for a plugin it held the plugin's two files and the
+# notes, and a command that changed nothing had the checks run on the release's own edits. Here the checks always fail,
+# and the release of a plugin whose command changes no file goes on with no check and no "released unchecked" line.
+t_relverchknone() {
+  local out; cutsetup true; tune '.release.versionCommand = "true" | .test.checkCommand = "echo CHECK-RAN; exit 1"'
+  out=$(loop release 1.1.0 2>&1) || fail "release 1.1.0 was stopped though the command changed no file: $out"
+  ! grep -qE 'CHECK-RAN|released unchecked' <<<"$out" || fail "the checks ran, or the release spoke of them, with no file of the command's: $out"
+}
+
+# Bug (#3126): the checks skipped a file by its name when the release also edits it, so a command that changed only the
+# plugin's plugin.json after the release wrote it went out with no check. The checks always fail here: the release stops.
+t_relverchkown() {
+  local out; cutsetup true
+  tune '.release.versionCommand = "jq \".x = 1\" .claude-plugin/plugin.json > p.new && mv p.new .claude-plugin/plugin.json" | .test.checkCommand = "exit 1"'
+  out=$(loop release 1.1.0 2>&1); [ $? = 1 ] || fail "release 1.1.0 went on with no check on the plugin.json the command changed: $out"
+  grep -qF "the project's checks (test.checkCommand) failed on the files release.versionCommand changed" <<<"$out" \
+    && [ "$(git -C "$R" rev-parse HEAD)" = "$O" ] || fail "the release did not stop on the checks: $out"
+}
+
+# Bug (#3126): the release committed and tagged the command's file with no check run on it. With the checks on, the
+# check copies VERSION out of the checkout: the copy shows that it ran, and on the file as the command left it; the
+# release commit holds VERSION and the tag is on it.
+t_relverchkpass() {
+  local out t; cutsetup true; rvnoplugin
+  tune --arg c "grep -qx 1.1.0 VERSION && cp VERSION '$T/$CASE/checked'" '.release.versionCommand = "echo {version} > VERSION" | .test.checkCommand = $c'
+  out=$(loop release 1.1.0 2>&1) && t=$(git -C "$T/$CASE/origin" rev-parse 'v1.1.0^{commit}') || fail "release 1.1.0 failed: $out"
+  [ "$(cat "$T/$CASE/checked" 2>&1)" = 1.1.0 ] || fail "the checks did not run on the VERSION the command wrote: $out"
+  [ "$(git -C "$T/$CASE/origin" show "$t:VERSION" 2>&1)" = 1.1.0 ] && [ "$(git -C "$T/$CASE/origin" rev-parse "$t^")" = "$O" ] \
+    || fail "the tag v1.1.0 is not on one release commit on $O holding VERSION: $(git -C "$T/$CASE/origin" log --stat --oneline -2 "$t" 2>&1) $out"
 }

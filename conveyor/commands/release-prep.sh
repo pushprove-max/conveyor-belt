@@ -708,7 +708,7 @@ release() { # <version>
   # The release commit: the plugin's version and pin, the notes saved in the state folder as $notes (over the commit's, if any; the text checked above, nt, not an edit saved since), the files release.versionCommand changed (RELVF), and the coverage map; made only when one of them changes.
   { [ ${#pm[@]} = 0 ] || { relset "$P" --arg v "$v" '.version = $v' && relset "$M" --arg n "$name" --arg r "v$v" '(.plugins[] | select(.name == $n) | .source) |= (.ref = $r | del(.sha))'; }; } \
     && { [ -z "$saved" ] || { mkdir -p "${notes%/*}" && printf '%s\n' "$nt" > "$notes" && git add -- "$notes"; }; } \
-    && relversion "$v" "$terms" "${pm[*]}" && cov=$(relcovput "$sha" "$terms") && { [ -z "${pm[*]}$cov$saved${RELVF[*]}" ] || git diff --quiet HEAD -- "${pm[@]}" ${saved:+"$notes"} ${cov:+"$cov"} "${RELVF[@]}" || git commit -q -m "Release $v" -- "${pm[@]}" ${saved:+"$notes"} ${cov:+"$cov"} "${RELVF[@]}"; } && git tag -a "v$v" -m "Release $v" && t=$(git rev-parse HEAD) \
+    && relversion "$v" "$terms" "${pm[*]}" && relvcheck && cov=$(relcovput "$sha" "$terms") && { [ -z "${pm[*]}$cov$saved${RELVF[*]}" ] || git diff --quiet HEAD -- "${pm[@]}" ${saved:+"$notes"} ${cov:+"$cov"} "${RELVF[@]}" || git commit -q -m "Release $v" -- "${pm[@]}" ${saved:+"$notes"} ${cov:+"$cov"} "${RELVF[@]}"; } && git tag -a "v$v" -m "Release $v" && t=$(git rev-parse HEAD) \
     && { [ ${#pm[@]} = 0 ] || { relset "$M" --arg n "$name" --arg s "$t" '(.plugins[] | select(.name == $n) | .source.sha) = $s' \
     && git commit -q -m "Release $v: the marketplace pins v$v at its commit" -- "$M"; }; } \
     || { relundo; echo "conveyor: release: the release commits or the tag could not be made; they are undone, nothing pushed" >&2; return 1; }
