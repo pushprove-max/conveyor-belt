@@ -733,5 +733,14 @@ class Kept(unittest.TestCase):
         self.assertFalse(os.path.exists(lk), "the held build left its link")
 
 
+class SeenPlanLine(unittest.TestCase):
+    def test_plan_line_is_no_visible_wording(self):
+        # Bug it catches: the plan's line a filing puts after a last section `## What customers or staff will see` that
+        # says `Nothing visible changes.` was read as its wording, so the issue waited for a yes it does not need.
+        body = "## Cause\nx\n\n## What customers or staff will see\nNothing visible changes.\n\nPlan: plain 0123456789ab"
+        self.assertEqual(snapfix.jq(snapfix.quoted("lib/prompts.sh", "SEE") + ' before("area:"; [])', {"body": body}), "false", "SEE (lib/prompts.sh)")
+        self.assertFalse(importlib.import_module("pylib.snapshot.healthrun").before({"body": body}, "area:", []), "its mirror, healthrun.before")
+
+
 if __name__ == "__main__":
     unittest.main()

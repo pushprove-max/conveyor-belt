@@ -680,7 +680,9 @@ hides it there. When you leave **Plan**, the dock is open or closed again as it 
 **Plan** shows the planner's five stages in a list on the left: **Start plan**, **Decisions**, **Mockup lab**,
 **Review plan** and **File held issues**. The stage you are on is on the right, with **Previous stage** and **Next
 stage**. A stage gets a tick only when the plan has saved its result. You can open a stage only when each stage
-before it has a tick. Clicks do not change the ticks. Plan shows one project at a time. Use the steering bar to pick
+before it has a tick. **File held issues** also opens when a filing of the plan has started, even if the review is
+stale, so you can see its journal and go on with it. **Mockup lab** gets a tick without a mockup when the plan's batch
+names no mockup and no issue has a `Mockup lines:` line. Clicks do not change the ticks. Plan shows one project at a time. Use the steering bar to pick
 the project. Each project keeps its own stage, the plan you opened and its Start plan draft when you change to another
 project.
 
@@ -783,12 +785,14 @@ decision on the Decisions stage. Each issue shows its
 title and its states: **Created**, **Held**, **Visible change**, **Benefit** and **Mockup registration**. Open **Exact
 Markdown body, as it is filed** to see the body as GitHub gets it, with the plan's line at its end. A `Depends on:`
 line names `@k` by its issue number once `@k` is filed. **Run preflight** does each check of the filing on the build
-machine, and files nothing. If a check fails, the box shows the first refusal of the batch validator, in its own words.
+machine, and files nothing. If a check fails, the box shows the first refusal of the batch validator, in its own words,
+with each line it gives, for example each mockup control that no issue builds.
 If the plan changes while the preflight runs, the Board keeps no answer, and the bar asks you to run it again.
 If this stage closes while the preflight runs (for example, a stage before it is no longer done), the bar shows the answer.
 If the stored batch is not one that a filing takes, the box shows no issues: run the preflight to see why. **File N held issues** is on only when the preflight of the plan's revision now passes, and you approved
 each visible change. An issue with a section `## What customers or staff will see` that names a change shows
-**Approve visible wording**. Your yes holds only for that wording. If the planner changes the wording, the yes is
+**Approve visible wording**. A `Visible change approved:` line in the body is not your yes. Your yes holds only for
+that wording. If the planner changes the wording, the yes is
 cancelled and the issue shows **Wording changed: approve it again**. The yes stays in this browser tab only, and puts
 no `Visible change approved:` line in the issue. **File** asks you to confirm in the bar, with the
 plan's revision. Only an admin can run a preflight or file a plan.

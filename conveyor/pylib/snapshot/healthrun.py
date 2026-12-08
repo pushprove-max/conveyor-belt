@@ -15,6 +15,7 @@ from .timesplan import timesadd
 
 SECTION = re.compile(r"^##[ \t\r\n\f\v]+What customers or staff will see[ \t\r\n\f\v]*:?[ \t\r\n\f\v]*$", re.IGNORECASE)
 ENDS = re.compile(r"^#{1,2}[ \t\r\n\f\v]|^Visible change approved:")
+PLANLINE = re.compile(r"^Plan: [A-Za-z0-9][A-Za-z0-9._-]{0,63} [0-9a-f]{12}$")  # a plan's filing's line, no wording as the body's last (SEE)
 
 
 def recs(f, k):
@@ -32,9 +33,14 @@ def section(body):
     i = next((k for k, y in enumerate(ls) if SECTION.search(y)), None)
     if i is None:
         return None
-    ls = ls[i + 1:]
+    ls = [y for y in ls[i + 1:] if not y.startswith("Benefit approved:")]  # before the last line is read: see SEE
     e = next((k for k, y in enumerate(ls) if ENDS.search(y)), None)
-    t = "\n".join(y for y in (ls if e is None else ls[:e]) if not y.startswith("Benefit approved:"))
+    if e is None:
+        z = next((k for k in range(len(ls) - 1, -1, -1) if re.search(r"\S", ls[k])), None)
+        ls = ls[:z] if z is not None and PLANLINE.search(ls[z]) else ls  # only the filing's own line, the body's last
+    else:
+        ls = ls[:e]
+    t = "\n".join(ls)
     t = re.sub(r"\A\s+", "", t)
     t = re.sub(r"\s+\Z", "", t)
     return t or None

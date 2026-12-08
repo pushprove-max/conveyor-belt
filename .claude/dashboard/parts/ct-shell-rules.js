@@ -287,13 +287,14 @@
     [3, 'Mockup lab', 'Pin and compare', 'mockup'], [4, 'Review plan', 'Reviewers and judge', 'review'], [5, 'File held issues', 'Preflight and batch', 'filed']]);
   // The stages from saved ({artifact: true} for each artifact the plan has saved) at stage at: each {n, name, line,
   // done, open}. Done comes from the saved artifact alone, never from a click; a stage is open when each stage before it
-  // is done, so the way forward stays shut until the stage before has its artifact. at: the stage asked for, cut to the
-  // last open stage (an unknown one is 1). met: the count done.
+  // is done, so the way forward stays shut until the stage before has its artifact. Stage 5 is open too while the plan
+  // has a filing journal (saved.filing): a filing begun can go on, or wait for what GitHub holds, after its review went
+  // stale. at: the stage asked for, cut to the last open stage (an unknown one is 1). met: the count done.
   function planStages(saved, want) {
     const s = obj(saved) || {};
     let open = true;
     const stages = PLAN_STAGES.map(([n, name, line, art]) => {
-      const st = { n, name, line, done: s[art] === true, open };
+      const st = { n, name, line, done: s[art] === true, open: open || (art === 'filed' && s.filing === true) };
       open = open && st.done;
       return st;
     });
@@ -304,11 +305,12 @@
   // The artifacts a plan record of GET api/plans (`conveyor.sh plan list`) shows saved: plan, for a record with its id;
   // decision, mockup, review and filed from its saved ({decision, mockup, review, filed}, lib/planrun.sh plansaved()),
   // each only when it is true. A record with no id, or no saved of that shape (an older engine's), saves none of them.
+  // filing: the record has a filing journal (its filing, lib/planrun.sh planfiling()).
   const SAVED_KEYS = ['decision', 'filed', 'mockup', 'review'];
   function planSaved(rec) {
     const plan = Boolean(obj(rec) && typeof rec.id === 'string' && /^[0-9a-f]{12}$/.test(rec.id)), s = plan ? obj(rec.saved) : null;
     const ok = Boolean(s) && !Array.isArray(s) && Object.keys(s).sort().join() === SAVED_KEYS.join() && SAVED_KEYS.every((k) => typeof s[k] === 'boolean');
-    return Object.assign({ plan }, ...SAVED_KEYS.map((k) => ({ [k]: ok && s[k] })));
+    return Object.assign({ plan, filing: plan && obj(rec.filing) !== null }, ...SAVED_KEYS.map((k) => ({ [k]: ok && s[k] })));
   }
   // ---- Plan's stage 1, Start plan (parts/plan-page.js) ----
   // The sources a plan starts from (the mockup's M1762-1766), each [key, label, what one record of it is called]: a new

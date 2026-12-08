@@ -913,8 +913,9 @@ Plans:
   that, `plan file <id>` prints the journal and files nothing again, so no issue is filed twice. Look for the
   ambiguous issue on GitHub. Then run `plan file <id> --found <its link>` if it is there, or
   `plan file <id> --not-filed` if it is not. The link must be an issue link of the repository of the filing: the
-  one `gh` filed in when the filing started (`GH_REPO`, else the repository of `gh repo set-default`). The command
-  records it (with `--found`, it holds the issue too) and files the issues after the last one filed. When the
+  one `gh` filed in when the filing started (`GH_REPO`, else the repository of `gh repo set-default`). `--found`
+  reads the issue from GitHub, and refuses it and changes nothing when its title or body is not that of the
+  ambiguous issue as `plan file` files it. The command records it (with `--found`, it holds the issue too) and files the issues after the last one filed. When the
   journal names no repository and no filed issue link, `--found` refuses each link and changes nothing. The same
   issue from another filing of the plan, in another repository, can look the same on GitHub, so the link you gave
   can be the wrong one. Look for the ambiguous issue by hand in each repository the plan can have been filed in. If

@@ -530,7 +530,7 @@ class Plans:
     def plan_host(self, host, target, script, limit, stdin=None):
         """The host's run of script (host_argv(), run_script(), bounded by limit): the run, or None when the reply has
         been sent (504 when it did not end in time, 502 when ssh did not reach the host, 404 for no such plan, 409 with
-        the host's reason for any other refusal)."""
+        the host's reason, each line of its error output, for any other refusal)."""
         g = globals()  # host_argv and run_script: the pages and control parts'
         argv = g['host_argv'](target, script)
         try:
@@ -544,7 +544,9 @@ class Plans:
         if run.returncode == 255 and target is not None:
             return self.reply(502, f'{host} did not answer')
         if run.returncode != 0:
-            why = (run.stderr.strip().splitlines() or [f'{host} refused it (exit {run.returncode})'])[-1]
+            # Each line: a refusal can name what to fix before its last line (each mockup control no issue builds, then
+            # their count: mockupfile(), commands/parts.sh).
+            why = run.stderr.strip() or f'{host} refused it (exit {run.returncode})'
             return self.reply(404 if run.returncode == 4 else 409, why)
         return run
 

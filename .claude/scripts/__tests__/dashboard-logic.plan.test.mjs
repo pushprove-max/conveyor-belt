@@ -178,3 +178,37 @@ test('planChat: saved talk and page lines in run order, a page line of a saved r
   assert.deepEqual(plain(CT.planChat(msgs, local, 'p1', 's')).map((m) => `${m.role}:${m.text}`), [
     'you:Plan the queue.', 'planner:Two options.', 'error:Not armed.', 'you:Which one?', 'planner:Take the first.']);
 });
+
+// Bug it catches: a filing that stopped part way, whose review then went stale (a new batch saved with `plan artifact`),
+// shut stage 5, so its journal and the steps to go on with an ambiguous issue were no longer shown.
+test('planStages: a plan with a filing journal keeps stage 5 open though its review is stale', () => {
+  const rec = { id: '0123456789ab', saved: { decision: true, mockup: true, review: false, filed: false },
+    filing: { state: 'stopped', reason: 'gh timed out', running: false, issues: [] } };
+  const saved = plain(CT.planSaved(rec));
+  assert.equal(saved.filing, true, 'a record with a filing journal');
+  const r = plain(CT.planStages(saved, 5));
+  assert.deepEqual(r.stages.map((s) => s.open), [true, true, true, true, true]);
+  assert.equal(r.at, 5, 'stage 5 asked for is shown');
+  assert.equal(CT.planStages(plain(CT.planSaved({ ...rec, filing: null })), 5).at, 4, 'with no journal, a stale review still shuts stage 5');
+});
+
+// Stage 5's rules (parts/plan-file.js, window.PLAN_FILE), loaded on their own: they reach no page until el() draws.
+const pfCtx = { window: {} };
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-file.js', import.meta.url), 'utf8'), pfCtx);
+const PF = pfCtx.window.PLAN_FILE;
+
+// Bug it catches: a `Visible change approved:` line carried over in the batch body when the planner changed @2's
+// visible wording armed File with no yes of yours to the new wording.
+test('plan file gate: an approval line in the batch body is no yes to the visible wording', () => {
+  const x = (at, more) => ({ at, title: `Issue ${at}`, body: 'b', ui: false, seen: 'none', section: null, approved: false, benefit: 'ok', ...more });
+  const two = x(2, { seen: 'change', section: 'The list shows the new wording.', approved: true });
+  const p = { id: '0123456789ab', planRev: 3, batch: [x(1), two], filing: null };
+  const st = { pre: { rev: 3, ok: true, text: '' }, yes: {} };
+  assert.equal(PF.visibleNeed(two).need, 'ask', 'a carried approval line still asks for your yes');
+  assert.deepEqual(plain(PF.gate(p, st)).ok, false, 'File stays off with no yes to the wording now');
+  st.yes[2] = 'The list shows the old wording.';
+  assert.equal(PF.visibleNeed(two, st.yes[2]).need, 'changed', 'a yes to the old wording is cancelled');
+  assert.equal(PF.gate(p, st).ok, false);
+  st.yes[2] = two.section;
+  assert.equal(PF.gate(p, st).ok, true, 'File is on once the wording now has your yes');
+});

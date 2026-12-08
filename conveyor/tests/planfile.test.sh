@@ -187,6 +187,15 @@ t_planfiletimeout() {
   rm -f "$STUB/create-cmd"
   ! loop plan file "$PFID" > "$T/$CASE/out2" 2>&1 && grep -q 'nothing is filed again' "$T/$CASE/out2" \
     && [ "$(wc -l < "$STUB/filed")" = 2 ] && [ ! -e "$STUB/subs" ] || fail "a second plan file replayed the batch: $(cat "$T/$CASE/out2" "$STUB/filed")"
+  # GitHub holds @2 as plan file filed it (its body with the plan's line), and #100150, an issue of o/r that is not of
+  # this batch. --found took #100150 as @2 with no look at it, then held it and took its built label off.
+  local pl
+  pl=$(jq -r '.plan | "Plan: \(.name) \(.sha256[0:12])"' "$ST/plans/$PFID/filing/batch.json") || fail "the frozen batch names no plan"
+  jq -cn --arg b "$PFB2"$'\n\n'"$pl" '[{number: 100102, title: "Plan batch store", body: $b, labels: [{name: "awaiting-deploy"}]},
+    {number: 100150, title: "Another issue", body: "Not of this plan.", labels: [{name: "awaiting-deploy"}]}]' > "$STUB/issues.json"
+  ! loop plan file "$PFID" --found https://github.com/o/r/issues/100150 > "$T/$CASE/out3" 2>&1 && grep -q '#100150 is not @2' "$T/$CASE/out3" \
+    && [ "$(pf_journal '[.issues[] | .state]')" = '["filed","ambiguous","unfiled"]' ] && ! jq -e '.held | index(100150)' "$ST/control.json" > /dev/null \
+    || fail "a --found link of an issue that is not @2 was taken: $(cat "$T/$CASE/out3"; pf_journal .)"
   # A link of another repository named this repository's issue of that number: it was held, its label taken off and
   # recorded as @2. Only a link of the repository gh filed @1 in (o/r, its link) is taken, though the pack remote
   # (../origin) is not o/r: the check of the pack remote refused the link GitHub gave for @2.
@@ -217,6 +226,11 @@ t_planfilerepo() {
   echo '[ "$n" = 100103 ] || { jq -cn --argjson n "$n" '"'"'{number: $n, title: "", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
   ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
     || fail "a filing whose first create timed out did not stop with @1 ambiguous: $(cat "$T/$CASE/out"; pf_journal .)"
+  # GitHub holds @1 and @2 as plan file filed them, as --found checks each link against its issue.
+  local pl
+  pl=$(jq -r '.plan | "Plan: \(.name) \(.sha256[0:12])"' "$ST/plans/$PFID/filing/batch.json") || fail "the frozen batch names no plan"
+  jq -cn --arg b1 "$PFB1"$'\n\n'"$pl" --arg b2 "$PFB2"$'\n\n'"$pl" '[{number: 100101, title: "Plan stepper", body: $b1, labels: []},
+    {number: 100102, title: "Plan batch store", body: $b2, labels: []}]' > "$STUB/issues.json"
   ! loop plan file "$PFID" --found https://github.com/x/y/issues/100101 > "$T/$CASE/out2" 2>&1 \
     && [ "$(pf_journal '[.issues[] | .state, .url]')" = '["filed","https://github.com/x/y/issues/100101","ambiguous",null,"unfiled",null]' ] \
     || fail "--found refused the link of the repository gh filed @1 in (x/y, its default), or did not stop at @2: $(cat "$T/$CASE/out2"; pf_journal .)"
@@ -307,4 +321,23 @@ t_planlistfiling() {
   jq -c '.pstart = "Thu Jan  1 00:00:00 1970"' "$j" > "$j.new" && mv -f "$j.new" "$j"
   x=$(loop plan list | jq -c '.[0].filing | [.state, .running]')
   [ "$x" = '["filing",false]' ] || fail "plan list gave a filing whose command ended as running: $x"
+}
+
+# Bug it catches: a reviewed plan whose batch needs no mockup (no "mockup", no "Mockup lines:" line), which the
+# preflight takes, was saved with no mockup, so the Board's stage 5 never opened; and a body whose last section is
+# `## What customers or staff will see` with `Nothing visible changes.` was read as a visible change to approve, as the
+# plan's line that plan file adds after it was read as its wording.
+t_planbatchnomockup() {
+  local x
+  pf_setup
+  pf_plain
+  rm -rf "$ST/plans/$PFID/artifacts/mockup"
+  pf_batch "$PFB2"$'\n\n## What customers or staff will see\nNothing visible changes.' "${PFB3/$'Mockup lines: M1-5\n\n'/}" 'del(.mockup) | .plan = "plain"'
+  x=$(loop plan list | jq -c '.[0] | [.saved.mockup, .saved.review, .batch[1].seen, .batch[1].section]')
+  [ "$x" = '[true,true,"nothing","Nothing visible changes."]' ] \
+    || fail "plan list did not save a batch with no mockup as needing none, or read the plan's line as visible wording: $x"
+  # A batch with a "Mockup lines:" line needs a mockup: the plan has none, so its Mockup lab is not done.
+  pf_batch "$PFB2" "$PFB3" 'del(.mockup) | .plan = "plain"'
+  x=$(loop plan list | jq -c '.[0].saved.mockup')
+  [ "$x" = false ] || fail "plan list saved a mockup for a batch with a Mockup lines line and no mockup: $x"
 }

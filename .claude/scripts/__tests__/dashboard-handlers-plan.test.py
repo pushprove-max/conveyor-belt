@@ -39,7 +39,7 @@ case $2 in
     echo $$ >> "F/runner-pid"; exec sleep 30 ;;
   decide) [ "$6" != - ] || cat > "F/plan-stdin"; echo "conveyor: plan $3: finding $4 of review round 1: $5" ;;
   stop) echo "conveyor: plan $3: run 1 stopped" ;;
-  preflight) [ ! -e "F/preflight-refuse" ] || { echo "conveyor: plan $3: checking" >&2; echo "conveyor: issue 2 has no \"## Cause\" section" >&2; exit 2; }
+  preflight) [ ! -e "F/preflight-refuse" ] || { echo "conveyor: mockup line 3: <button>Start</button>" >&2; echo "conveyor: planissues: 1 line(s) of the mockup ui draw a control" >&2; exit 1; }
     echo "conveyor: plan $3 passes each check of its filing; nothing filed" ;;
   file) echo "conveyor: plan $3 is filed" ;;
   list) echo '[{"id":"0123456789ab","run":1}]' ;;
@@ -159,14 +159,17 @@ class PlanRoutes(unittest.TestCase):
 
     def test_preflight_answers_with_the_validators_own_refusal(self):
         # Bug it catches: Stage 5's preflight (parts/plan-file.js) shown a pass for a refused batch, or a refusal with
-        # no reason of the host's batch validator (`plan preflight`), as a stop's and a filing's reply was 200 alone.
+        # no reason of the host's batch validator (`plan preflight`), as a stop's and a filing's reply was 200 alone; or
+        # a refusal cut to its last line, the count, with the line that names the uncovered control dropped
+        # (mockupfile(), commands/parts.sh, prints each control line before the count).
         path = f'/api/plans/{ID}/preflight'
         r = dh.post(path, {'repo': 'sample'}, self.adm)
         self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID} passes each check of its filing; nothing filed'),
                          f'preflight_passes: POST {path} answered {r!r}')
         dh.write(os.path.join(F, 'preflight-refuse'), '')
         r = dh.post(path, {'repo': 'sample'}, self.adm)
-        self.assertEqual((r.status, r.text), (409, 'conveyor: issue 2 has no "## Cause" section'), f'preflight_refused: POST {path} answered {r!r}')
+        self.assertEqual((r.status, r.text), (409, 'conveyor: mockup line 3: <button>Start</button>\nconveyor: planissues: 1 line(s) of the mockup ui draw a control'),
+                         f'preflight_refused: POST {path} answered {r!r}')
         self.assertIn(f'plan preflight {ID}', calls(), f'preflight_runs_plan_preflight: the host was asked {calls()!r}')
 
     def test_bad_and_traversing_ids_run_nothing(self):

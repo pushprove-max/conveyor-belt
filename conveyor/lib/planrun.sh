@@ -307,13 +307,16 @@ planstart() {
   echo "$id"
 }
 # <id>: what the plan has saved after its record, as the Board's Plan stepper reads it (parts/ct-shell-rules.js
-# planSaved): {decision, mockup, review, filed}, each true when the plan has a decision artifact, a mockup artifact,
-# a latest review round done, not stale and of the plan's planRev now (prvlast(), lib/planreview.sh), and a filing
-# journal done (commands/plan-file.sh).
+# planSaved): {decision, mockup, review, filed}, each true when the plan has a decision artifact, a mockup artifact
+# (or a decision batch that needs none: one the filing takes, pfbatch(), commands/plan-file.sh, that names no mockup
+# and has no `Mockup lines:` line), a latest review round done, not stale and of the plan's planRev now (prvlast(),
+# lib/planreview.sh), and a filing journal done (commands/plan-file.sh).
 plansaved() {
   local d=$PLANS/$1 f n dec=false mk=false rv=false fl=false
   for f in "$d"/artifacts/decision/*; do if [ -f "$f" ]; then dec=true; break; fi; done
   for f in "$d"/artifacts/mockup/*; do if [ -f "$f" ]; then mk=true; break; fi; done
+  if [ "$mk" = false ] && [ -f "$d/artifacts/decision/batch" ] && pfbatch "$d/artifacts/decision/batch" \
+    | jq -e '.mockup == null and all(.issues[]; .body | test("(^|\n)Mockup lines:") | not)' > /dev/null 2>&1; then mk=true; fi
   n=$(prvlast "$1")
   if [ "$n" -gt 0 ] && jq -e --argjson rev "$(jq '.planRev // null' "$d/plan.json")" '.state == "done" and .stale != true and .key.planRev == $rev' \
     "$d/reviews/$n/round.json" > /dev/null 2>&1; then rv=true; fi
