@@ -70,13 +70,13 @@ names() {
 # shell script among those files (a .sh file, or one whose first line names sh or bash) the file each of its commands
 # starts by a path written in it (its first word after env settings, exec, env, timeout and the shell, node or python
 # that runs it; a word with a $ in it, as the test file of `bash "$t"`, and a script's other words, such as the test
-# files a selector names, are no runner), up to three files or scripts deep; and each
-# of test.wholeCommands, the pack's runners of the whole suite. Such a file is the runner, not a test: given no list,
-# it runs every test. A test file (tests.patterns, as testpaths() reads them) that a runner shell script starts
-# is a test, not a runner (#1872: a word list in a runner script named a test file, and no
-# card's test run could run that file).
+# files a selector names, are no runner), up to three files or scripts deep; and each of test.wholeCommands, the pack's runners of the whole suite.
+# Such a file is the runner, not a test: given no list, it runs every test. A test file (tests.patterns, as testpaths() reads them) that a runner shell script starts
+# is a test, not a runner (#1872: a word list in a runner script named a test file, and no card's test run could run that file).
 # shellcheck disable=SC2034 # used in lib/testrun.sh and lib/testmap.sh
 RUNNERFIX='the test runner, not a test'
+# shellcheck disable=SC2034 # used in lib/cardlist.sh notTests: why a file testsel() selected is on no card's list (#3116)
+SELOFFFIX='a data file or a helper of a test folder, not a test: the tests that read it run'
 # runnerfiles()'s words, in one awk pass (#1650: a bash loop over each word took about 5 s of every snapshot): each word
 # a line, once. Reads the commands from ENVIRON (RF_W1 to RF_W4), main's checkout (RF_MAIN), whether it has a package.json
 # (RF_PJ), and on stdin that file's scripts, "<name>\t<text>" a line, each line of a text joined by ";", and main's
@@ -393,6 +393,11 @@ made undone. Do not review the rest of the change again: it was reviewed. The di
 the staged change, line for line (- is the kept patch, + the staged change), is the file named below. Its hunk
 headers are kept: a changed header is main moving the lines, or the port changing another place than the patch did.
 An empty file means the staged change is the kept patch exactly.'
+# shellcheck disable=SC2034 # used in lib/card.sh: the one review of a kept patch that git, not a session, merged three ways onto main (mode merge, resumeplan()), in place of PORTREVIEW; the path of the difference follows it
+MERGEREVIEW='# This review is of a three-way merge alone
+The change below was reviewed on an earlier card of this issue, which kept it as a patch when it stopped. Main has moved on since, and the patch no longer applied to it line for line. Git merged the patch three ways onto main as it is now, with no conflict; no session changed it. Main changed lines near the patch, and a merge with no conflict can still be wrong.
+Review the merge alone: a line placed in the wrong context, a part of the change lost, something added that the change did not hold, a change main made undone, or a change of main that the patch now breaks. Do not review the rest of the change again: it was reviewed.
+The difference between the kept patch and the staged change, line for line (- is the kept patch, + the staged change), is the file named below. Its hunk headers are kept: a changed header is main moving the lines. An empty file means the staged change is the kept patch exactly.'
 # Does the owner's yes give a condition? A condition has one form: `condition:` (any case) on a
 # `Visible change approved:` line, as a word of its own (not the end of "precondition:"; any punctuation before it,
 # a dash too, ends the word before), with any text after it, symbols too (the Board writes "; condition: <text>" for

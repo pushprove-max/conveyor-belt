@@ -152,7 +152,7 @@ merge3() { # [git apply option...] <patch, by its absolute path>
   rm -rf "$w"; return $rc
 }
 # Whether a blocked card's kept patch that no longer applies plainly merges three ways onto <worktree> and its index,
-# with no file left unmerged (resumeplan(), lib/card.sh: a card that goes on to a session). A merge that is not clean
+# with no file left unmerged (resumeplan(), lib/card.sh: once a card, before the port path). A merge that is not clean
 # is undone: the worktree and its index go back to HEAD (they hold no other work then). With --index each file the try
 # writes is in the index, a new one too, so the reset leaves none of them; no clean, which would take the worktree's
 # untracked dependency links.
@@ -160,6 +160,13 @@ keptmerge() { # <worktree> <patch>
   local u
   git -C "$1" apply --index --3way "$2" >/dev/null 2>&1 && u=$(git -C "$1" diff --name-only --diff-filter=U) && [ -z "$u" ] && return 0
   git -C "$1" reset -q --hard HEAD >/dev/null 2>&1; return 1
+}
+# For the one review of a port or of a three-way merge of a kept patch whose loop had ended (fin, resumeplan(), lib/card.sh): why that loop ended, for the filed line ({} when none): from the blocked card's
+# last NO-GO review that ended a loop, its loopend line (cardfix(): the warm session went cold; bug: not read, so such a port filed no stop), or its filed line, which says it for a port that blocked again (its review a GO, the loop an earlier card's).
+keptend() { # <issue> <the blocked card>
+  local e
+  e=$(stdb ask issue retried "$1" 2>/dev/null | jq -cs --arg f "$2" 'map(select(.card == $f and .stop != null and (.step == "filed" or .step == "loopend" or (.step == "review" and .result == "NO-GO")))) | last // {} | with_entries(select(.key == "stop" or .key == "pass" or .key == "rounds"))' 2>/dev/null) || e=''
+  printf '%s\n' "${e:-"{}"}"
 }
 # The merge at a card's landing claim, in pylib/claim/settle.py (see its usage): <command> with <arg>..., on the daemon
 # (its module claim, pylib/daemon.py) when CONVEYOR_STDB_SOCK is set and CONVEYOR_STDB_DIRECT is not, as ctlpy()

@@ -164,22 +164,22 @@ planprompt() {
     printf '### decision/%s\n\n%s\n\n' "${f##*/}" "$(<"$f")"
   done
 }
-# <cli> <model> <effort> <worktree> [seat]: the CLI run read-only in the worktree, its prompt on stdin and its events on
+# <cli> <model> <effort> <worktree>: the CLI run read-only in the worktree, its prompt on stdin and its events on
 # stdout, as a test action's session runs (tarun(), lib/testaction.sh), under PLANLIMIT. timeout is the process this
 # subshell becomes, the leader of a process group with the CLI and all it starts. No run keeps a Claude transcript
-# (each is sent the whole talk), and [seat] (a review seat, prvexec() of lib/planreview.sh) keeps no Codex session file
-# either: a seat that ran later, or the Judge, could read another seat's work there, under the CLI's home. A plan's own
-# Codex run keeps its file, where planwatch() reads its usage as it runs (rollout()).
+# (each is sent the whole talk). A Codex run keeps its session file, where its usage is read (rollout()): as it runs
+# for a plan's run (planwatch()), and after it for a review seat, also one that timed out before its turn ended. A
+# seat's file is removed once it is priced, before another seat starts (prvgroup() of lib/planreview.sh). Bug: a seat
+# run with --ephemeral that timed out left no usage, so its spend had no price and the plan ran nothing more.
 planexec() {
-  local d a cx=()
+  local d a
   unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
-  [ -z "${5:-}" ] || cx=(--ephemeral)
   case $1 in
     claude) a=$(planacct) && d=$(acctenv "$a") || { echo "${d:-$a}" >&2; exit 1; }; claudedyn
       cd "$4" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$PLANLIMIT" claude -p --model "$2" --effort "$3" --permission-mode default \
         --tools Read,Grep,Glob --setting-sources "" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" ;;
     codex) d=$(codexmodel "$2") || { echo "$d" >&2; exit 1; }
-      cd "$4" && codexargs && exec timeout --kill-after=30 "$PLANLIMIT" codex exec --json --skip-git-repo-check -s read-only "${cx[@]}" "${CODEX_PX[@]}" -m "$d" \
+      cd "$4" && codexargs && exec timeout --kill-after=30 "$PLANLIMIT" codex exec --json --skip-git-repo-check -s read-only "${CODEX_PX[@]}" -m "$d" \
         -c "model_reasoning_effort=\"$3\"" -c 'web_search="disabled"' - ;;
     opencode) REVIEW_TIMEOUT=$PLANLIMIT ocrun "$4" "$2" "$3" ;;
     antigravity) REVIEW_TIMEOUT=$PLANLIMIT agyro "$4" "$2" "$3" ;;

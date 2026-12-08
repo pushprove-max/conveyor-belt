@@ -18,7 +18,7 @@
 # `fast` when the command stops at its first failure (failfast()), else empty, as for a main-red fix card (in $MAINRED): cardland.sh redelse() needs a verdict of each case it fails.
 listcmd() { # <worktree> [report args]
   # shellcheck disable=SC2034 # ALSOADD is read by alsoin()
-  local s fs=() by fc pc rn='' rs f c oc nf=0 nw=0 lk=() LINKCASES='' READADD=() READOUT=() READCAP='' READWHOLE='' READLINKS=0 KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' ALSOOFF=() ALSOCAP='' READSHARED='' capd=0 SELOUT=() selx=0 ln=0 RERUNWHY='' COVWHY=''
+  local s fs=() by fc pc rn='' SELOFF='' rs f c oc nf=0 nw=0 lk=() LINKCASES='' READADD=() READOUT=() READCAP='' READWHOLE='' READLINKS=0 KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' ALSOOFF=() ALSOCAP='' READSHARED='' capd=0 SELOUT=() selx=0 ln=0 RERUNWHY='' COVWHY=''
   LISTCMD=''; TEST_FILES=''; TEST_CASES=''; LISTNONE=''
   # The list that could not be made says why (the error of the command that failed); test.fileCommand is named only while it is not set.
   # A suite runner (SUITERUNNERS) is on no list (#382): testpaths() leaves each off the card's own files, and
@@ -39,7 +39,7 @@ listcmd() { # <worktree> [report args]
     s=$(testsel "$1" narrow) || { packget test.fileCommand fc 2>/dev/null || fc=''
       narrowstop "the list of the card's tests could not be made: $s" ${fc:+bare} > "$1.stop"; return 1; }
     nocaseask "$1" "$s" # NOCASEOFF and nocaseout, as above
-    by=${s%%$'\n'*}; [[ $s != *$'\n'* ]] || mapfile -t fs <<<"${s#*$'\n'}"; runnersout
+    by=${s%%$'\n'*}; selnot "$by"; [[ $s != *$'\n'* ]] || mapfile -t fs <<<"${s#*$'\n'}"; runnersout
     lk=("${fs[@]}"); nocaseout lk; selfirst "$1"; nocaseout fs; ma=("${fs[@]}"); CAPMAX=$((SELALL && SELN > CARDLINKED ? SELN : CARDLINKED)) CAPFIRST=$SELN testcap "${fs[@]}"; fs=("${CAPFILES[@]}")
     # The files selfirst()'s cap left out (SELOUT) are left out too (in ma, which leftout() reads below); selx: those not linked.
     ma+=("${SELOUT[@]}"); capd=$((CAPLEFT + ${#SELOUT[@]})); ln=${#fs[@]}
@@ -98,14 +98,14 @@ listcmd() { # <worktree> [report args]
   # A list the cap cut (capd: how many testcap() left out; READCAP: readcap() did) keeps its note when the links, the
   # last passes or the command brought each file back (CAPLEFT 0): bug, a change to foreman.sh alone ran its 9 linked
   # files with no note, and one whose command named each reader the cap left out lost the note of that cap.
-  # A test runner the change touches (TESTRUNNERS) is on no list: notTests says why.
+  # A test runner the change touches (TESTRUNNERS), or a file testsel() took off as no test (SELOFF), is on no list: notTests says why.
   [ -z "${TESTRUNNERS:-}" ] || rn=$(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- 2>/dev/null | grep -xF -f <(printf '%s\n' "$TESTRUNNERS")) || rn=''
   # Why each file is on the list (listreasons(): reasons, with rerun:<case> of failsleft()).
   rs={}; [ ${#fs[@]} = 0 ] || rs=$(listreasons "$1") || return 1
-  jq -cn --argjson rs "$rs" --argjson n ${#fs[@]} --argjson b "$by" --arg w "$NONELINKED" --argjson l "$CAPLEFT" --argjson cd "$capd" --arg rc "$READCAP" --arg c "$CAPNOTE" --arg rn "$rn" --arg rf "$RUNNERFIX" --arg cs "$TEST_CASES" --arg nc "$NOCASEOFF" --arg sr "$READSHARED" '{mode: "changed", files: $n, by: $b.by} + if $b.age == null then {} else {age: $b.age} end + if $n == 0 then {} else {reasons: $rs} end
+  jq -cn --argjson rs "$rs" --argjson n ${#fs[@]} --argjson b "$by" --arg w "$NONELINKED" --argjson l "$CAPLEFT" --argjson cd "$capd" --arg rc "$READCAP" --arg c "$CAPNOTE" --arg rn "$rn" --arg rf "$RUNNERFIX" --arg so "$SELOFF" --arg sf "$SELOFFFIX" --arg cs "$TEST_CASES" --arg nc "$NOCASEOFF" --arg sr "$READSHARED" '{mode: "changed", files: $n, by: $b.by} + if $b.age == null then {} else {age: $b.age} end + if $n == 0 then {} else {reasons: $rs} end
     + if $n == 0 then {why: $w} elif $l > 0 then {left: $l, why: $c} elif $cd > 0 or $rc != "" then {why: $c} else {} end
     + ([$cs | split("\n")[] | select(. != "") | split("\t") | {file: .[0], case: .[1]}] | if . == [] then {} else {cases: ., why: $c} end)
-    + ([$rn | split("\n")[] | select(. != "") | {file: ., why: $rf}] | if . == [] then {} else {notTests: .} end)
+    + ([($rn | split("\n")[] | select(. != "") | {file: ., why: $rf}), ($so | split("\n")[] | select(. != "") | {file: ., why: $sf})] | if . == [] then {} else {notTests: .} end)
     + ([$nc | split("\n")[] | select(. != "")] | if . == [] then {} else {noCase: .} end)
     + ([$sr | split("\n")[] | select(. != "")] | if . == [] then {} else {sharedRead: .} + (if $n == 0 then {} else {why: $c} end) end)' > "$1.testlist" || return 1
   # shellcheck disable=SC2034 # LISTNONE is read by tests() in lib/testrun.sh
@@ -143,7 +143,7 @@ listown() { # <worktree>
     # map gives on the list too (not those a link gives: the line below removes them), and they leave it after. Bug: a
     # card that changed priceset() and prices.test.sh, the only file the map gives it, skipped selfirst(), so
     # dashboard-server-prices.test.sh, which its coverage map selects, did not run.
-    nocaseask "$1" "$s"
+    nocaseask "$1" "$s"; selnot "${s%%$'\n'*}"
     fs=(); [[ $s != *$'\n'* ]] || mapfile -t fs < <(printf '%s\n' "${s#*$'\n'}" | grep -vxF -f <(NOCASEOFF='' changelinks "$1"))
     runnersout
     [ ${#fs[@]} = 0 ] || selfirst "$1"
@@ -187,7 +187,7 @@ listown() { # <worktree>
     ownnote
 }
 # The test files the card's staged change adds or changes (listcmd()'s own files), one a line: the pack's test patterns
-# (testpaths()), no shared helper and no helper module of a test folder (nothelpers()). cardland.sh pretest() asks it
+# (testpaths()), no shared helper or data file (testonly()) and no helper module of a test folder (nothelpers()). cardland.sh pretest() asks it
 # too: a change with none runs no test before its review.
 owntests() { # <worktree>
   git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM HEAD -- 2>/dev/null | testonly | nothelpers "$1"
@@ -228,24 +228,52 @@ nothelpers() { # <worktree>
 }
 # For testsel() (lib/testrun.sh), in its rn, rt and hp: of the change (<diff args>, as git diff takes them), the
 # helper modules of a test folder (nothelpers()) in hp, one a line, each added to rn, the test runners, and in rt, the
-# test files that name it, by its name without its extension (an import leaves that out) as a word, and are no such
-# helper. Each selects as a runner does: those tests, never itself (#3095).
+# tests that read it (testreaders()). Each selects as a runner does: those tests, never itself (#3095).
 helperset() { # <worktree> <diff args>...
-  local w=$1 f s t; shift
+  local w=$1 f t; shift
   t=$(git -C "$w" -c core.quotePath=false diff --name-only --no-renames "$@" -- 2>/dev/null | testpaths) || t=''
   [ -n "$t" ] || return 0
   hp=$(grep -vxF -f <(nothelpers "$w" <<<"$t"; echo) <<<"$t") || return 0
   rt=$({ printf '%s\n' "$rt"
-         while IFS= read -r f; do
-           s=${f##*/}
-           git -C "$w" -c core.quotePath=false grep -lwF -e "${s%.*}" 2>/dev/null | testpaths | nothelpers "$w" | jq -cRn --arg f "$f" '{($f): [inputs]}'
-         done <<<"$hp"; } | jq -cs 'add // {}') || rt='{}'
+         while IFS= read -r f; do testreaders "$w" "$f" | jq -cRn --arg f "$f" '{($f): [inputs]}'; done <<<"$hp"; } | jq -cs 'add // {}') || rt='{}'
   rn=$(printf '%s\n' "$rn" "$hp" | grep .) || rn=''
 }
-# Of the paths on stdin, one a line, the test files: the pack's test patterns (testpaths(): no runner, no document) and
-# no shared helper (SHAREDJQ). owntests() and spinelist() read them so.
+# The test files of <worktree> that read <file>, one a line: those that name it by its name without its extension (an
+# import leaves that out) as a word, and are tests (testonly(): no shared or data file; nothelpers(): no helper module).
+testreaders() { # <worktree> <file>
+  local s=${2##*/}
+  git -C "$1" -c core.quotePath=false grep -lwF -e "${s%.*}" 2>/dev/null | testonly | nothelpers "$1"
+}
+# testsel()'s (lib/testrun.sh) <list>, its first line {by, age} and a path a line, printed with each file of it that is
+# no test taken off and named in off, [<file>], and the tests that read it (testreaders()) put on in its place: a shared
+# or data file (testonly(): __tests__/fixtures/<name>.json) or a helper module of a test folder (nothelpers()), as
+# __tests__/<name>-fakes.ts, that a name match finds for a change to <name>.ts. Run as a test, its runner finds none
+# and fails a card whose tests pass (#3116); one that no test reads selects none, and is no failure. Fails, saying why,
+# when no test is left and <mode> is not narrow, as testsel() does.
+seloff() { # <worktree> <list> <mode>
+  local f t x r out=$2
+  if [[ $out == *$'\n'* ]]; then
+    f=${out#*$'\n'}; t=$(testonly <<<"$f" | nothelpers "$1")
+    x=$(awk 'NR == FNR { k[$0]; next } !($0 in k)' <(printf '%s\n' "$t") - <<<"$f")
+    if [ -n "$x" ]; then
+      while IFS= read -r r; do t+=$'\n'$(testreaders "$1" "$r"); done <<<"$x"
+      t=$(grep . <<<"$t" | LC_ALL=C sort -u) || t=''
+      out=$(jq -c --arg x "$x" '.off = ($x | split("\n") | map(select(. != "")))' <<<"${out%%$'\n'*}")${t:+$'\n'$t} \
+        || { echo 'the list of tests could not be made'; return 1; }
+    fi
+    [ -n "$t" ] || [ "$3" = narrow ] || { echo 'the change touches no test'; return 1; }
+  fi
+  printf '%s\n' "$out"
+}
+# Into SELOFF, one a line, the files testsel()'s first line <json> names in off: those it took off its list as no test
+# (listcmd() names them in notTests).
+selnot() { # <json>
+  SELOFF=$(jq -r '.off // [] | .[]' <<<"$1" 2>/dev/null) || SELOFF=''
+}
+# Of the paths on stdin, one a line, the test files: the pack's test patterns (testpaths(): no runner, no document), no
+# shared helper and no data file (SHAREDJQ notest). owntests(), spinelist() and seloff() read them so.
 testonly() {
-  testpaths | jq -Rr "$SHAREDJQ"'select(. != "" and (shared | not))'
+  testpaths | jq -Rr "$SHAREDJQ"'select(. != "" and (notest | not))'
 }
 # test.cardSpine (the Card Spine, docs/configuration.md): the test files a card's Test step always runs, in place of the
 # files the test map, the links, the last passes and the changed-tests command give (listcmd()). Sets TEST_SPINE, one a
