@@ -152,7 +152,7 @@ pfclaim() {
     # Only a link of the repository the issues are filed in (pfrepo()). The number of another repository's issue
     # would name another issue here. A journal made before its repo was recorded, with no link filed, records no
     # repository, and gh's own pick may have moved since: the link's repository is taken (r), once its issue on GitHub
-    # has the title and the plan line the ambiguous issue was filed with (below).
+    # has the title, body, plan line and built label the ambiguous issue was filed with (below).
     --found:3) u=$(pfrepo "$j" known) || return 1
       if [ -z "$u" ] && [[ $3 =~ ^(https://[^/[:space:]]+/[^/[:space:]]+/[^/[:space:]]+)/issues/[1-9][0-9]*$ ]]; then u=${BASH_REMATCH[1]} r=$u; fi
       [[ -n $u && $3 == "$u"/issues/*&& ${3#"$u"/issues/} =~ ^[1-9][0-9]*$ ]] && fn=${3##*/} || { plandie "plan $id: --found takes the link of an issue of ${u:-a repository} (${u:-https://<host>/<owner>/<name>}/issues/<n>), not: ${3:0:200}; nothing changed"; return; } ;;
@@ -176,17 +176,20 @@ pfclaim() {
           # @a as GitHub holds it, made as posting made it. With no issue filed, @a is the first of the batch, and
           # heldissues() (commands/parts.sh) files it as frozen: its title cut at 200 characters, its body with the
           # plan's line after it (no `Depends on: @k` to make #n, as an issue names only those before it).
-          # gh_write() (lib/issues.sh) names the cards and state folders <cards> and <state> in each. Its body must end
-          # with that whole body: so an issue of another plan, of no plan, or of another batch of this plan with the
-          # same title (other Done-when items, the plan's line the same) is refused.
+          # gh_write() (lib/issues.sh) names the cards and state folders <cards> and <state> in each. Its body must be
+          # that whole body and nothing more: so an issue of another plan, of no plan, or of another batch of this plan
+          # with the same title (other Done-when items, or text before them such as a `Depends on:` line, the plan's
+          # line the same) is refused. A batch whose children alone differ files the same @a: but its filing went on
+          # past @a, and heldissues() took the built label off it, while @a's create here stopped before that. So @a
+          # must still have the built label (BUILT).
           t=$(jq -r --argjson a "$a" '.issues[] | select(.at == $a) | .title' "$d/batch.json") || return 1
           t=${t:0:200}; t=${t//"$CARDS"/<cards>}; t=${t//"${STATE%/*}"/<state>}
           v=${r#https://}; v=$(GH_REPO=${v#github.com/} ghissue "$fn" fresh) && v=$(jq -r --arg t "$t" --argjson i "$v" --argjson a "$a" \
-            --arg c "$CARDS" --arg s "${STATE%/*}" 'def named($f; $n): if $f == "" then . else split($f) | join($n) end;
+            --arg c "$CARDS" --arg s "${STATE%/*}" --arg bl "$BUILT" 'def named($f; $n): if $f == "" then . else split($f) | join($n) end;
             .plan as $p | (.issues[] | select(.at == $a) | .body + "\n\nPlan: \($p.name) \($p.sha256[0:12])" | named($c; "<cards>") | named($s; "<state>")) as $b
-            | $i.title == $t and ($i.body | tostring | endswith($b))' "$d/batch.json") \
+            | $i.title == $t and $i.body == $b and any($i.labels[]?; .name? == $bl)' "$d/batch.json") \
             || { plandie "plan $id: $3 could not be read from GitHub; nothing changed"; return; }
-          [ "$v" = true ] || { plandie "plan $id: $3 is not @$a: it does not have the title of @$a, \"$(jq -r --argjson a "$a" '.issues[] | select(.at == $a) | .title' "$j")\", or its body does not end with this plan's line after the body of @$a; nothing changed"; return; }
+          [ "$v" = true ] || { plandie "plan $id: $3 is not @$a: it does not have the title of @$a, \"$(jq -r --argjson a "$a" '.issues[] | select(.at == $a) | .title' "$j")\", or its body is not the body of @$a with this plan's line after it, or it does not have the $BUILT label that @$a was filed with (an issue of a filing that went on past it has it no more); nothing changed"; return; }
         fi
         # Its create stopped before planissues held it and took the built label off (heldissues()): pffile() does it.
         # A repository taken from the link (r) is recorded as the journal's, so each later write goes to it.

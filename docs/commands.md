@@ -890,8 +890,8 @@ Plans:
   `plan file <id> --not-filed` if it is not. The link must be an issue link of the repository of the filing: the
   one `gh` filed in when the filing started (`GH_REPO`, else the repository of `gh repo set-default`). When the
   journal names no repository and no filed issue link, the command takes the repository of the link you give, if
-  the issue there has the title that the filing gave the ambiguous issue and its body ends with the body that
-  the filing gave it, then the plan's `Plan:` line. Each later
+  the issue there has the title that the filing gave the ambiguous issue, its body is the body that the filing
+  gave it with the plan's `Plan:` line after it and nothing more, and it still has the built label. Each later
   write of the filing goes to that repository, also when `gh` now uses another one. The command records it (with `--found`, it holds the issue too) and files the issues after the last one filed.
 
   Each turn runs in a copy of the main branch that the model cannot change. The model can read the files. It gets
