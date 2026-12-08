@@ -85,6 +85,11 @@ t_planpreflight() {
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'mockup line 3: <button>Start</button>' "$T/$CASE/out" \
     || fail "the button no body builds did not refuse the preflight: $(cat "$T/$CASE/out")"
   pf_nowrite "the preflight of a mockup control no body builds"
+  # The umbrella is not built, so a range on @1 alone gave no child the mockup: the Start button's child got none.
+  pf_batch "$PFB2" "${PFB3/$'Mockup lines: M1-5\n\n'/}" '.issues[0].body += "\n\nMockup lines: M1-5"'
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q '@1, the umbrella, has a "Mockup lines:" line' "$T/$CASE/out" \
+    || fail "a Mockup lines line on the umbrella alone did not refuse the preflight: $(cat "$T/$CASE/out")"
+  pf_nowrite "the preflight of a mockup range on the umbrella"
 }
 
 # Bug it catches: the preflight passed a batch that a check made only later, or by the Foreman, refuses: a body with no
@@ -100,6 +105,11 @@ t_planpreflightmore() {
   pf_batch "$PFB2"$'\n\nSeen in '"$H/user/notes.txt." "$PFB3"
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'privacy: issue 2: the check flags home path' "$T/$CASE/out" \
     || fail "a home path in a public repository did not refuse the preflight: $(cat "$T/$CASE/out")"
+  # A title of 201 characters is filed cut to 200: its example.com address ends as user@example.co, which gh_write
+  # flags after @1 is on GitHub, so the preflight checks the title as it is filed.
+  pf_batch "$PFB2" "$PFB3" ".issues[1].title = \"$(printf 'x%.0s' {1..184}) user@example.com\""
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'privacy: issue 2: the check flags email' "$T/$CASE/out" \
+    || fail "a title whose cut to 200 characters leaves an address did not refuse the preflight: $(cat "$T/$CASE/out")"
   pf_batch "${PFB2/'Benefit: no batch is lost.'/}" "$PFB3"
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue 2 has no line "Benefit: ' "$T/$CASE/out" \
     || fail "an issue with no Benefit line did not refuse the preflight: $(cat "$T/$CASE/out")"
@@ -119,8 +129,20 @@ t_planpreflightmore() {
 # Bug it catches: a plan's batch was filed flat, with no child attached to the umbrella, no UI child given its approved
 # mockup, or no record of what was filed; or a second `plan file` filed the batch again.
 t_planfile() {
+  local x l
   pf_setup
+  # The built label cannot be taken off #100103 (gh_write ended at its time limit): the filing was reported done, and
+  # the belt skipped that issue once released. It must stop, then go on when plan file is run again.
+  echo '[ "$n" != 100103 ] || [ ! -e "$STUB/edit-fail" ] || { echo "gh: timed out" >&2; exit 124; }' > "$STUB/edit-cmd" # stub: an edit of #100103 that ends at its time limit
+  touch "$STUB/edit-fail"
+  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && grep -q '@3 (#100103) could not be held with its .* label taken off' "$T/$CASE/out" \
+    && [ "$(pf_journal '[.state, [.issues[] | .ready]]')" = '["stopped",[true,true,false]]' ] && [ ! -e "$STUB/subs" ] \
+    || fail "a filing with the built label still on #100103 did not stop before it attached a child: $(cat "$T/$CASE/out"; pf_journal .)"
+  rm -f "$STUB/edit-fail"
   loop plan file "$PFID" > "$T/$CASE/out" 2>&1 || fail "the batch was not filed: $(cat "$T/$CASE/out")"
+  # Each issue was filed with the built label (awaiting-deploy): it is off each one, and the priority label still on.
+  [ "$(jq -sc 'map(.labels | map(.name) | [index("awaiting-deploy"), (index("P2") != null)])' "$STUB/filed")" = '[[null,true],[null,true],[null,true]]' ] \
+    || fail "the built label is still on an issue, or another label was taken off, after the filing went on: $(cat "$STUB/filed")"
   [ "$(wc -l < "$STUB/filed")" = 3 ] && [ "$(jq -r .title "$STUB/filed" | paste -sd,)" = 'Plan stepper,Plan batch store,Start button' ] \
     || fail "the three issues were not filed in order: $(cat "$STUB/filed")"
   # Held: each is in the control record's held list, so the pick skips it until the owner releases it.
@@ -131,11 +153,16 @@ t_planfile() {
   [ "$(pf_journal '[.state, [.issues[] | .state, .url, .attached, (.mockup | if . then .file else . end)]]')" \
     = "[\"done\",[\"filed\",\"https://github.com/o/r/issues/100101\",null,null,\"filed\",\"https://github.com/o/r/issues/100102\",true,null,\"filed\",\"https://github.com/o/r/issues/100103\",true,\"$ST/mockups/100103.html\"]]" ] \
     || fail "the journal does not hold what was filed: $(pf_journal .)"
-  # Each digest is the one of the frozen batch, the batch's the sha256 of that file.
-  [ "$(pf_journal '[.issues[].digest]')" = "$(jq -c '[.issues[].digest]' "$ST/plans/$PFID/filing/batch.json")" ] \
-    && [ "$(pf_journal 'all(.issues[]; .digest | test("^[0-9a-f]{64}$"))')" = true ] \
+  # Each issue's digest is the sha256 of its {title, body} as one JSON line, made here from the batch as stored, so a
+  # digest the filing got wrong (the same wrong value in batch.json and the journal) fails; the batch's digest is the
+  # sha256 of the frozen file, and the mockup's of the approved ui.html, in the frozen batch and the stored mockup.
+  x=$(jq -c '.issues[] | {title, body}' "$T/$CASE/batch.json" | while IFS= read -r l; do sha256sum <<<"$l" | cut -d' ' -f1; done | jq -Rsc 'split("\n")[:-1]')
+  [ "$(pf_journal '[.issues[].digest]')" = "$x" ] && [ "$(jq -c '[.issues[].digest]' "$ST/plans/$PFID/filing/batch.json")" = "$x" ] \
     && [ "$(pf_journal .batchDigest)" = "\"$(sha256sum < "$ST/plans/$PFID/filing/batch.json" | cut -d' ' -f1)\"" ] \
-    || fail "the journal's digests are not the frozen batch's: $(pf_journal .)"
+    || fail "the digests are not the sha256 of each issue's {title, body} ($x): $(pf_journal .)"
+  x=\"$(sha256sum < "$T/$CASE/ui.html" | cut -d' ' -f1)\"
+  [ "$(jq -c .mockup.sha256 "$ST/plans/$PFID/filing/batch.json")" = "$x" ] && [ "$(pf_journal '.issues[2].mockup.sha256')" = "$x" ] \
+    || fail "the mockup's digest is not the sha256 of ui.html ($x): $(pf_journal .)"
   loop plan file "$PFID" > "$T/$CASE/out2" 2>&1 && grep -q 'is filed already; nothing filed again' "$T/$CASE/out2" && [ "$(wc -l < "$STUB/filed")" = 3 ] \
     || fail "a second plan file did not stop at the journal: $(cat "$T/$CASE/out2")"
 }
@@ -158,6 +185,13 @@ t_planfiletimeout() {
   rm -f "$STUB/create-cmd"
   ! loop plan file "$PFID" > "$T/$CASE/out2" 2>&1 && grep -q 'nothing is filed again' "$T/$CASE/out2" \
     && [ "$(wc -l < "$STUB/filed")" = 2 ] && [ ! -e "$STUB/subs" ] || fail "a second plan file replayed the batch: $(cat "$T/$CASE/out2" "$STUB/filed")"
+  # A link of another repository named this repository's issue of that number: it was held, its label taken off and
+  # recorded as @2. Only a link of the repository gh filed @1 in (o/r, its link) is taken, though the pack remote
+  # (../origin) is not o/r: the check of the pack remote refused the link GitHub gave for @2.
+  ! loop plan file "$PFID" --found https://github.com/another/repo/issues/100102 > "$T/$CASE/out3" 2>&1 \
+    && grep -q 'takes the link of an issue of https://github.com/o/r' "$T/$CASE/out3" \
+    && [ "$(pf_journal '[.issues[] | .state]')" = '["filed","ambiguous","unfiled"]' ] && ! jq -e '.held | index(100102)' "$ST/control.json" > /dev/null \
+    || fail "a --found link of another repository was taken: $(cat "$T/$CASE/out3"; pf_journal .)"
   # The owner found @2 on GitHub: the filing goes on with @3 alone, and files neither @1 nor @2 again.
   loop plan file "$PFID" --found https://github.com/o/r/issues/100102 > "$T/$CASE/out3" 2>&1 || fail "the filing did not go on after --found: $(cat "$T/$CASE/out3")"
   [ "$(jq -r .title "$STUB/filed" | paste -sd,)" = 'Plan stepper,Plan batch store,Start button' ] && [ "$(sort "$STUB/subs" | paste -sd,)" = '100101 100102,100101 100103' ] \

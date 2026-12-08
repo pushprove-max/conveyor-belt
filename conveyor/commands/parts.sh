@@ -67,7 +67,8 @@ planlabels() { # <k> <body>
 # makes the checks that would stop the filing part way: the Foreman's benefit line (benefit_line(),
 # pylib/foreman/common_filing.py: a line that starts `Benefit:` or `Guards:` and some text) and the two of gh_write
 # (lib/issues.sh): in a public repository (privmode()), the privacy check of the title and body (privwords()), and the
-# check that it is not about Conveyor itself (pluginissue(), lib/issueform.sh).
+# check that it is not about Conveyor itself (pluginissue(), lib/issueform.sh), each of the title as filed (its first
+# 200 characters).
 heldcheck() { # <usage> <parent | -> <title> <body> [<title> <body>]...
   local use=$1 p=$2 i j k t body h l r ty w=part pm='' pf
   shift 2
@@ -86,6 +87,7 @@ heldcheck() { # <usage> <parent | -> <title> <body> [<title> <body>]...
     labs[k]=$(planlabels "$k" "$h") || return 2
     grep -qE '^[[:space:]]*(Benefit|Guards):[[:space:]]*[^[:space:]]' <<<"$body" \
       || { echo "conveyor: issue $k has no line \"Benefit: <the live case it fixes, or the gain as measured>\" or \"Guards: <the risk>\": add one and run the command again; nothing filed" >&2; return 2; }
+    t=${t:0:200} # the title as heldissues files it, so an address the cut leaves is flagged before any issue is filed
     if [ "$pm" = public ]; then
       pf=$(privwords "$t"$'\n'"$body") || { echo "conveyor: issue $k: the privacy check could not be made; nothing filed" >&2; return 2; }
       [ -z "$pf" ] || { echo "conveyor: privacy: issue $k: the check flags $(cut -f1 <<<"$pf" | sort -u | paste -sd, -) in its title or body: take it out and run the command again; nothing filed" >&2; return 2; }

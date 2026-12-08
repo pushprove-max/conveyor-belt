@@ -869,15 +869,17 @@ Plans:
   batch <file>`), so the review reads it too. It is one JSON object: `{"plan": "<decision>", "mockup": "<mockup>",
   "issues": [{"title": "...", "body": "..."}, ...]}`. `plan` names the decision that holds the plan's Markdown.
   `mockup` names the approved mockup, and can be left out. `issues` has 2 to 40 issues: `@1` is the umbrella, `@2`
-  to the last are its children, in order. The command first makes each check of `plan preflight` on a frozen copy of
-  the batch. Then it files the issues held (`planissues`), attaches each child to `@1` (`parts`), and stores the mockup
-  for each child with a `Mockup lines:` line (`mockup`). The plan's `filing/journal.json` records each issue's link,
+  to the last are its children, in order. `@1` is not built, so it cannot have a `Mockup lines:` line. The command
+  first makes each check of `plan preflight` on a frozen copy of the batch. Then it files the issues held
+  (`planissues`), makes sure that each is held and has no built label (the `labels.built` setting), attaches each
+  child to `@1` (`parts`), and stores the mockup for each child with a `Mockup lines:` line (`mockup`). The plan's `filing/journal.json` records each issue's link,
   its digest (sha256) and each step done. When a step fails after each issue is filed, run `plan file <id>` again to
   go on. When a create fails or stops part way, the command stops and exits 1. It prints each issue as reconciled
   (filed, with its link), ambiguous (asked of GitHub with no link back: look for it on GitHub) or not filed. After
   that, `plan file <id>` prints the journal and files nothing again, so no issue is filed twice. Look for the
   ambiguous issue on GitHub. Then run `plan file <id> --found <its link>` if it is there, or
-  `plan file <id> --not-filed` if it is not. The command records it (with `--found`, it holds the issue too) and files the issues after the last one filed.
+  `plan file <id> --not-filed` if it is not. The link must be an issue link of the repository that
+  holds the issues filed before it (else the one `gh` files in: `GH_REPO`, or the pack's `remote`). The command records it (with `--found`, it holds the issue too) and files the issues after the last one filed.
 
   Each turn runs in a copy of the main branch that the model cannot change. The model can read the files. It gets
   the whole talk each turn. One turn runs at a time in a plan. The plans are in the folder `plans/` of the state
