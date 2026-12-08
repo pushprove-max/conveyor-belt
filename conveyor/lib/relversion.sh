@@ -3,8 +3,8 @@
 # (commands/release-prep.sh) calls relversion() in its commit step, after it writes the plugin's two files (a plugin
 # only) and the notes, and before the release commit; release-prep and a release refused before it run none. The
 # command runs with bash -c from the checkout's top, each {version} in it the version released (X.Y.Z), for at most
-# 120 seconds. It may change tracked files and add new ones: RELVF lists them (relvlist()), and they go into the release
-# commit beside the notes. A file not tracked and not ignored that was there before it ran is copied first (RELVSNAP):
+# 120 seconds (a KILL 10 seconds after the TERM). It may change tracked files and add new ones: RELVF lists them
+# (relvlist()), and they go into the release commit beside the notes. A file not tracked and not ignored that was there before it ran is copied first (RELVSNAP):
 # the command may not change it, as the release would neither commit it nor have it to put back. An exit other than 0,
 # the time limit, a change to such a file, or (in a public repository) a hit of the privacy check in RELVF (a link's
 # target text, as Git stores it, for a symbolic link) stops the release before the commit, and relversionundo() puts
@@ -13,7 +13,7 @@
 RELVF=() RELVOLD=() RELVSNAP='' RELVON=''
 declare -gA RELVHAD=()
 relversion() { # <version> <privacy terms file, or empty> <non-empty for a Claude Code plugin>
-  local cmd c o rc f out hits=() ex=()
+  local cmd c o rc f out hits=() ex=() lim=${CONVEYOR_TEST_RELVSEC:-120}
   RELVF=() RELVOLD=() RELVHAD=()
   packget release.versionCommand cmd 2>/dev/null || { echo "conveyor: release: refused, nothing tagged or released: the pack's release.versionCommand could not be read" >&2; return 1; }
   if [ -z "$cmd" ]; then [ -n "$3" ] || echo "conveyor: the pack has no release.versionCommand: the release changes no version file"; return 0; fi
@@ -22,10 +22,12 @@ relversion() { # <version> <privacy terms file, or empty> <non-empty for a Claud
   o=$(mktemp) || { relversionundo HEAD; return 1; }
   echo "conveyor: release: release.versionCommand runs: $c"
   RELVON=1
-  ( cd "$(git rev-parse --show-toplevel)" && timeout 120 bash -c "$c" ) > "$o" 2>&1 < /dev/null; rc=$?
+  # A command that ignores the TERM at the limit gets a KILL 10 seconds later (timeout exits 137), so the release
+  # never waits on it with its edits in the checkout. CONVEYOR_TEST_RELVSEC shortens the limit for a test only.
+  ( cd "$(git rev-parse --show-toplevel)" && timeout --kill-after=10 "$lim" bash -c "$c" ) > "$o" 2>&1 < /dev/null; rc=$?
   cat "$o"; relvlist
   if [ $rc != 0 ]; then
-    echo "conveyor: release: refused, nothing tagged or released: release.versionCommand ($c) $([ $rc = 124 ] && echo 'ran over 120 seconds' || echo "exited $rc"): $(tail -c 600 "$o")" >&2
+    echo "conveyor: release: refused, nothing tagged or released: release.versionCommand ($c) $(case $rc in 124|137) echo "ran over $lim seconds" ;; *) echo "exited $rc" ;; esac): $(tail -c 600 "$o")" >&2
     rm -f "$o"; relversionundo HEAD; return 1
   fi
   rm -f "$o"

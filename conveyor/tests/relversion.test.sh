@@ -42,6 +42,20 @@ t_relverfail() {
     || fail "the command's changes stayed in the checkout: $(git -C "$R" status --porcelain --untracked-files=all)"
 }
 
+# Bug: a command that wrote VERSION and then ignored the TERM at the time limit kept running, as the limit had no kill
+# deadline, and the release waited on it with VERSION in the checkout. A KILL follows the TERM, so the release stops
+# well before the command's 50-second sleep ends, names the limit, and puts the checkout back. The limit is 1 second
+# here (CONVEYOR_TEST_RELVSEC), so the case does not wait the real 120.
+t_relverhang() {
+  local out was t0; cutsetup true; rvnoplugin; tune '.release.versionCommand = "echo {version} > VERSION; trap \"\" TERM; sleep 50"' # sleep: the command must still be running at the limit
+  was=$(git -C "$R" status --porcelain --untracked-files=all); t0=$EPOCHSECONDS
+  out=$(CONVEYOR_TEST_RELVSEC=1 loop release 1.1.0 2>&1); [ $? = 1 ] || fail "release 1.1.0 was not stopped by the time limit: $out"
+  [ $((EPOCHSECONDS - t0)) -lt 40 ] || fail "the release waited $((EPOCHSECONDS - t0)) seconds on a command that ignores TERM: $out"
+  grep -qF 'ran over 1 seconds' <<<"$out" || fail "the reason does not name the time limit: $out"
+  [ ! -e "$R/VERSION" ] && [ "$(git -C "$R" status --porcelain --untracked-files=all)" = "$was" ] && [ "$(git -C "$R" rev-parse HEAD)" = "$O" ] \
+    && [ -z "$(git -C "$T/$CASE/origin" tag -l v1.1.0)" ] || fail "VERSION stayed, or the release committed or tagged: $(git -C "$R" status --porcelain --untracked-files=all) $out"
+}
+
 # Bug (#3121): with no release.versionCommand, a release of a project that is not a plugin said nothing of the version
 # files it left as they are. It says so in one line, and its tag is on the commit released, as before.
 t_relverunset() {
