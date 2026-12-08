@@ -2498,8 +2498,8 @@ The **Landed patterns** table has a row for each landed pattern: its id, its sum
 When no pattern has landed, the table says "No landed patterns measured yet." A scan counts the commits after the
 landing commit, and the same number of commits before it. The landing commit is on neither side. When the card was
 filed from a scan of one area, the scan counts only the commits and lines of that area. On each side, an exposed
-commit is one that changes a file that the signature reads, and a hit is an exposed commit with a line that the
-signature finds. The recurrence shows `<hits> of <exposed> commits before, <hits> of <exposed> after`. The outcome is a
+commit is one that changes a file that the pattern's signature or match reads, and a hit is an exposed commit with a
+line that the signature or match finds. The recurrence shows `<hits> of <exposed> commits before, <hits> of <exposed> after`. The outcome is a
 chip with one state:
 
 - "Not enough commits": a side has fewer than 30 exposed commits.
@@ -2510,7 +2510,8 @@ chip with one state:
 The words say what the scan counted, not what caused it. A count that runs for more than 10 seconds is stopped. Its
 pattern shows "Rate not available: time limit" and no numbers, and the scan goes on. A pattern whose record keeps
 only the old rates a week shows them with the word "estimate". The outcome says "Waiting for
-commits" until a scan counts the pattern. A pattern with no signature shows "Not measured": a scan cannot count it. A
+commits" until a scan counts the pattern. A pattern with no signature shows "Not measured" until a scan counts it with
+its match. A pattern with no signature and no match stays "Not measured": a scan cannot count it. A
 pattern whose signature a scan does not know shows "Not measured" too, with "no scan counts its signature".
 
 "Test history starts at" in the Test settings sets a UTC time, such as `2026-11-21T00:00:00Z`. The page counts only the

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """commitaudit.py [--repo <checkout>] (--since <sha|tag|Nd|all> [--head <sha>] | --diff <base>..<head> | --diff <sha>)
 [--area <path>] [--diffs none|hotspots|all] [--patterns <file>] [--shas <file>] [--dismissed <id>[,<id>...]]
-[--landed <file>] [--state <dir> [--source commits|selfheals|both]] --out <file>: the bug classes of a
+[--landed <file> [--tests <regex>]] [--state <dir> [--source commits|selfheals|both]] --out <file>: the bug classes of a
 project's git history, as one compact JSON object of at most MAXBYTES bytes, written to <file> through a temporary
 file beside it. It runs git only to read: it changes no repository and writes no file but <file> (and the --shas
 file). It uses Python's standard library only. It reads:
@@ -30,10 +30,11 @@ depthCounts {<depth>: <bug commits>}, cascades, diffSignatures, patternHits, def
   dismissed: the pattern ids of --dismissed (the owner's accepted limits, lib/patternscan.sh), sorted, which a scan
       does not propose again;
   landed [{id, landedSha, before, after, outcome, baselineHealsPerWeek, afterHealsPerWeek}]: for each entry of
-      --landed <file> (a JSON list of {id, landedSha, signature, area, and healIds if any}, landedlist() of pylib/landrate.py) whose
-      landedSha the head holds, the {hits, exposed} commits of its signature in its area, as many commits before
-      landedSha as after it (sides(), in a child process ended after COUNTSEC seconds), and their state (pylib/landrate.py);
-      each null for a signature of no pattern; and, with --state, the self-heals a week on the files of its
+      --landed <file> (a JSON list of {id, landedSha, signature, area, and healIds, match and matchGlob if any}, landedlist() of pylib/landrate.py) whose
+      landedSha the head holds, the {hits, exposed} commits of its signature, else of its match (whose test files
+      are those --tests finds), in its area, as many commits before landedSha as after it (sides(), in a child process
+      ended after COUNTSEC seconds), and their state (pylib/landrate.py);
+      each null for neither a signature of a pattern nor a match; and, with --state, the self-heals a week on the files of its
       healIds before and after landedSha (null with none, healrates() of pylib/healaudit.py) (landed());
   cascades [{file, findings, p0, p1, days (first to last finding), diffChurn (the lines its bug commits changed in
       it), stillRate (the share of its findings that say the bug is still there), sampleShas}]: each file with
@@ -266,7 +267,7 @@ def matches(p, path, text):
 
 def applies(p, path):
     return (not p['files'] or any(fnmatch.fnmatchcase(path, g) for g in p['files'])) \
-        and not any(fnmatch.fnmatchcase(path, g) for g in p['exclude'])
+        and not any(fnmatch.fnmatchcase(path, g) for g in p['exclude']) and not (p.get('skip') and p['skip'](path))
 
 
 def strip(lines):
@@ -667,12 +668,14 @@ def sides(repo, head, sha, area, p):
     return {'before': side(before), 'after': side(after)}
 
 
-def landed(repo, head, headtime, pats, patfile, entries, heals):
+def landed(repo, head, headtime, pats, patfile, entries, heals, tests=''):
     """[{id, landedSha, before, after, outcome, baselineHealsPerWeek, afterHealsPerWeek}] of each entry whose
-    landedSha is a commit that head holds (any other is left out): sides() of its signature in its area, counted in a
-    child process of its own (`--count`, pylib/landrate.py limited()) that is ended after COUNTSEC seconds, and its
-    outcome() of the two; one that is ended has before and after null and the outcome TIMELIMIT, and the scan goes on.
-    One with no signature or a signature of no pattern is not counted: before, after and outcome null. The heal rates
+    landedSha is a commit that head holds (any other is left out): sides() of its signature, else of its match, each
+    less the fixtures and test files that pylib/detector.py skipper() leaves out (with the test files' expression
+    tests), in its area, counted in a child process of its own
+    (tools/detectors.py --count, pylib/landrate.py limited()) that is ended after COUNTSEC seconds, and its outcome() of
+    the two; one that is ended has before and after null and the outcome TIMELIMIT, and the scan goes on. One with
+    neither a signature of a pattern nor a match is not counted: before, after and outcome null. The heal rates
     are those of the self-heals heals (healtimes()) on the files of its healIds, in as many weeks (at least 1) before
     landedSha as after it (healrates()); null with none."""
     ids, out = {p['id'] for p in pats}, []
@@ -684,9 +687,10 @@ def landed(repo, head, headtime, pats, patfile, entries, heals):
         at = int(git(repo, 'log', '-1', '--format=%ct', sha))
         b, f = healrates(heals, set(e.get('healIds', [])), at, max((headtime - at) / (WEEKDAYS * DAY), 1), WEEKDAYS * DAY)
         s, state = None, None
-        if sig in ids:
-            r = limited([sys.executable, '-I', '-S', os.path.abspath(__file__), '--count',
-                         json.dumps([repo, head, sha, e['area'], sig, patfile])], COUNTSEC)
+        det = sig if sig in ids else e.get('match') and {'match': e['match'], 'glob': e['matchGlob']}
+        if det:
+            r = limited([sys.executable, '-I', '-S', os.path.join(HERE, 'detectors.py'), '--count',
+                         json.dumps([repo, head, sha, e['area'], det, patfile, tests])], COUNTSEC)
             if r is not None and r[0]:
                 raise ValueError(f'the count of {e["id"]} failed: {r[2].strip()}')
             s = None if r is None else json.loads(r[1])
@@ -694,18 +698,6 @@ def landed(repo, head, headtime, pats, patfile, entries, heals):
         out.append({'id': e['id'], 'landedSha': sha, 'before': s and s['before'], 'after': s and s['after'],
                     'outcome': state, 'baselineHealsPerWeek': b, 'afterHealsPerWeek': f})
     return out
-
-
-def count(job):
-    """`commitaudit.py --count <job>`, the child of landed(): sides() of [repo, head, sha, area, signature, patterns
-    file], as JSON on stdout."""
-    try:
-        repo, head, sha, area, sig, patfile = json.loads(job)
-        print(json.dumps(sides(repo, head, sha, area, next(p for p in patterns(patfile) if p['id'] == sig))))
-    except (ValueError, TypeError, OSError, StopIteration) as e:
-        print(f'commitaudit.py --count: {e}', file=sys.stderr)
-        return 1
-    return 0
 
 
 def run(a):
@@ -733,7 +725,7 @@ def run(a):
     doc['patternHits'] = hits(repo, base, head, paths, pats) if mode == 'diff' else []
     doc['defenses'] = defenses(repo)
     heals = healtimes(a.state, TAG) if a.state and any(e.get('healIds') for e in entries) else []
-    doc['dismissed'], doc['landed'] = gone, landed(repo, head, headtime, pats, a.patterns, entries, heals)
+    doc['dismissed'], doc['landed'] = gone, landed(repo, head, headtime, pats, a.patterns, entries, heals, a.tests)
     keys = ('repo', 'headSha', 'mode', 'range', 'scannedCommits', 'nonMergeCommits', 'bugCommits', 'unpackedFindings',
             'severityCounts', 'fixOnFixRate', 'depthCounts', 'cascades', 'diffSignatures', 'patternHits', 'defenses',
             'hotspots', 'dismissed', 'landed')
@@ -755,8 +747,6 @@ def healsof(repo, state, commits):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    if len(argv) == 2 and argv[0] == '--count':
-        return count(argv[1])
     p = argparse.ArgumentParser(prog='commitaudit.py', description=__doc__.split('\n', 1)[0])
     p.add_argument('--repo', default='.')
     g = p.add_mutually_exclusive_group()
@@ -768,6 +758,7 @@ def main(argv=None):
     p.add_argument('--shas')
     p.add_argument('--dismissed', default='')
     p.add_argument('--landed')
+    p.add_argument('--tests', default='')
     p.add_argument('--head')
     p.add_argument('--state')
     p.add_argument('--source', choices=('commits', 'selfheals', 'both'))
@@ -786,6 +777,10 @@ def main(argv=None):
         p.error(f'--area {a.area!r} is not a path in the repository')
     if a.area:
         a.area = a.area.rstrip('/')
+    try:
+        re.compile(a.tests)
+    except re.error as e:
+        p.error(f'--tests {a.tests!r} is not a regular expression: {e}')
     try:
         text = run(a)
         if not writeatomic(a.out, text):

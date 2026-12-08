@@ -2924,6 +2924,20 @@ of the repository with no `.` or `..` part, no `//` and no `/` at its end. The s
 diff signature that the dossier gives. Then a block for each card: a
 `CARD: <title>` line, `FOR: <pattern id>`, `PROOF: <sha>, <sha>...`, the text of the issue and an `END CARD` line.
 
+On the line under a `PATTERN` line of the tier `LINT` with the signature `none`, the model can give a match:
+`MATCH: <a file glob, or *> | <a Python regular expression>`. The line is cut at its first `|`, so the expression can
+hold `|`. A `MATCH` line under a pattern of another tier, or of a signature, goes in `skipped` with the reason, and
+its pattern keeps what it has. When the session ends, `conveyor/tools/detectors.py` tests each match on the distinct
+commits that the `PROOF` lines of its pattern's cards cite. A fix commit shows the pattern when the match finds a line
+that it removed and no line that it added. Any other commit shows it when the match finds a line that it added and
+no line that it removed. The match reads the files that its glob fits, but not a file under a folder named
+`fixtures`, and not a test file (the pack's `tests.patterns`) unless the glob fits only test files. A moved file gives
+no lines. The match is matched when 2 or more of its proof commits show it and it finds 5% or less of the lines of
+its files at the head. It must have at most 200 characters, compile with Python `re`, and have a glob that fits a
+file. Each test runs in a child process that is stopped after 10 seconds. A match that is not matched goes in
+`skipped` with one reason, such as `shows in 1 of 3 proof commits` or `fits 100% of the lines`, and its pattern and
+cards stay. A matched pattern keeps `match`, `matchGlob` and `matchProof` (`{shows, of}`).
+
 A scan of the self-heals also gives the model the dossier's `selfHeals.escalationRadar`, and tells it to put the
 patterns of those areas, files and families before P3 cleanup. A `PROOF` line can also cite self-heal ids. A self-heal
 id is `h` or `d` and 12 hexadecimal digits, and the dossier's `selfHeals` must give it. The model can then give these
@@ -2955,9 +2969,9 @@ text and the reason. A scan keeps at most 25 patterns and 15 cards. A card is no
 - its `FOR` names no pattern that was kept, or the block has no `END CARD`, a bad field or no text.
 
 A scan that ended done writes its patterns to `testactions/patterns.json`: `watermarkSha`, `lastScanId`,
-`lastScanAt` and `patterns` (`[{id, tier, severity, summary, target, signature, area, baselinePerWeek, status,
-dismissReason, filedIssue, filedIssues, filedEvidence, landedSha, before, after, outcome, healIds, baselineHealsPerWeek,
-afterHealsPerWeek}]`). A store that an older scan wrote can also hold `afterPerWeek`, an old rate a week. A new pattern is `proposed`. A pattern that is filed, landed or
+`lastScanAt` and `patterns` (`[{id, tier, severity, summary, target, signature, match, matchGlob, area,
+baselinePerWeek, status, dismissReason, filedIssue, filedIssues, filedEvidence, landedSha, before, after, outcome,
+signatureKnown, healIds, baselineHealsPerWeek, afterHealsPerWeek}]`). A matched pattern has `signatureKnown` true. A store that an older scan wrote can also hold `afterPerWeek`, an old rate a week. A new pattern is `proposed`. A pattern that is filed, landed or
 dismissed keeps its status. `watermarkSha` moves forward to the newest commit scanned, but only after a scan with no
 `--diff` and no `--area` that read each commit after it: `--since all`, or `--since` the `watermarkSha` or an older
 commit. A scan with `--since <N>d`, or from a newer commit, or from a commit when the store has no `watermarkSha`,
@@ -2986,12 +3000,14 @@ of that landing. A scan with no `--diff` also counts each `landed` pattern. The 
 history is shorter. `landedSha` is on neither side. When the card's `filedEvidence` keeps an area, both sides count
 only the commits and lines of that area. The log is read with rename detection, so the lines of a moved file are not
 new lines. On each side, `exposed` is the commits that add or remove a line of a file that the signature reads, and
-`hits` is the exposed commits with a line that the signature finds. When the scan ends done, `before` and `after` hold
+`hits` is the exposed commits with a line that the signature finds. A signature does not read a file under a folder
+named `fixtures`, or a test file unless its files are only test files (`test-sleep`). A pattern with a `match` and no
+signature is counted with its match, which reads the files that the match test reads. When the scan ends done, `before` and `after` hold
 `{hits, exposed}`, and `outcome` holds one state: `Not enough commits` (a side has under 30 exposed commits),
 `No hits before or after`, `Lower after` (the share of hits after is lower) or `Not lower after`. The count of each
 pattern runs in a child process that is stopped after 10 seconds. Then `before` and `after` are null, `outcome` is
 `Rate not available: time limit`, and the scan goes on. A pattern whose `landedSha` is not on main is not counted. A
-pattern whose signature is `none`, or names no known signature, is not counted either: its `before`, `after` and
+pattern with no `match` whose signature is `none`, or names no known signature, is not counted either: its `before`, `after` and
 `outcome` are set to null. The scan also counts the self-heals on the files of the
 pattern's `healIds`, for each week before `landedSha` and for as many weeks after it. `baselineHealsPerWeek` and
 `afterHealsPerWeek` hold those rates. They are null for a pattern with no `healIds`. The snapshot's
@@ -3006,7 +3022,8 @@ pattern scan `<id>`, as `suite-plan file` files the cards of a suite plan, with 
 files sets the `status` of its pattern to `filed` in `patterns.json`, and `filedIssue` to the issue number, or to the
 card id of a card with no GitHub issue. `filedIssues` keeps each card filed for the pattern, and the pattern becomes
 `landed` when any of them lands on main (the pack's `defaultBranch`), also after the archive run moved its records
-out. `filedEvidence` keeps the `signature`, `baselinePerWeek`, `healIds` and `area` of the scan of each filed card.
+out. `filedEvidence` keeps the `signature`, `match`, `matchGlob`, `baselinePerWeek`, `healIds` and `area` of the scan
+of each filed card.
 When a card lands, the pattern takes the values of that card, and its counts measure that card in that area. A `landed` or `dismissed` pattern keeps its status. When the owner dismisses a
 pattern while the command files the cards before its card, that card and the cards after it are not filed (exit 1). A card with no GitHub
 issue is shown as Pattern scan. The command refuses (exit 2), and files nothing, when a card is for a dismissed

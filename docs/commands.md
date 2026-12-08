@@ -561,7 +561,12 @@ Tests:
   `testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>]
   [--source <commits|selfheals|both>] [--model <cli>:<model>:<effort>]` asks the Tests seat, or the model of
   `--model`, in a read-only session, for the bug classes that come back in the git history and for cards that stop
-  them. `--source` sets what the scan reads: the commits, the self-heals lists, or both (the default; `commits` with
+  them. For a `LINT` pattern with no signature, the model can give a `MATCH: <glob> | <regular expression>` line.
+  The scan tests the match on the commits that the pattern's cards cite: it must find a line that a fix removed, or
+  that another commit added, in 2 or more of them, and 5% or less of the lines of its files now. Lines under a
+  `fixtures` folder, lines of a moved file, and test files (unless the glob fits only test files) do not count. A
+  matched pattern is counted with its match before and after its card lands. A match that is not matched is named in
+  the scan's skipped lines with the reason. `--source` sets what the scan reads: the commits, the self-heals lists, or both (the default; `commits` with
   `--diff`). A scan of the self-heals can also propose self-heals to move up to harm, to drop, or to fix as a batch.
   It never changes the self-heals lists. The Board's Commit patterns drawer shows these proposals. Its buttons run
   `heals harm`, `heals drop` and `heals batch` on the entries that you pick, and **Audit self-heal patterns** on the

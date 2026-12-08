@@ -11,6 +11,8 @@ import re
 import signal
 import subprocess
 
+from pylib.detector import limits
+
 LANDEDKEYS = ('id', 'landedSha', 'signature', 'area')
 HEALID = re.compile(r'[hd][0-9a-f]{12}')
 MINEXPOSED = 30
@@ -22,8 +24,8 @@ TIMELIMIT = 'Rate not available: time limit'
 def landedlist(path):
     """The entries of --landed <file>: a JSON list of {id, landedSha, signature, area} (LANDEDKEYS, each given), an id
     and a full SHA, a signature and an area each a string or null, and healIds, a list of self-heal ids (HEALID), if
-    given; a ValueError that names the first entry of another
-    shape."""
+    given, and match and matchGlob, both null or both within the limits of a match (pylib/detector.py limits()), if
+    given; a ValueError that names the first entry of another shape."""
     try:
         with open(path, encoding='utf-8') as fh:
             data = json.load(fh)
@@ -40,8 +42,12 @@ def landedlist(path):
 
 def landedentry(where, e):
     """None when e is one entry of the shape landedlist() takes; a ValueError that starts with where otherwise."""
-    if not isinstance(e, dict) or set(e) - {'healIds'} != set(LANDEDKEYS):
-        raise ValueError(f'{where}: not an object of the keys {", ".join(LANDEDKEYS)} (and healIds)')
+    if not isinstance(e, dict) or set(e) - {'healIds', 'match', 'matchGlob'} != set(LANDEDKEYS):
+        raise ValueError(f'{where}: not an object of the keys {", ".join(LANDEDKEYS)} (and healIds, match, matchGlob)')
+    if e.get('match') is not None or e.get('matchGlob') is not None:
+        why = limits(e.get('match'), e.get('matchGlob'))
+        if why:
+            raise ValueError(f'{where}: match {e.get("match")!r} of the glob {e.get("matchGlob")!r}: {why}')
     if not isinstance(e.get('healIds', []), list) or not all(isinstance(x, str) and HEALID.fullmatch(x) for x in e.get('healIds', [])):
         raise ValueError(f'{where}: healIds {e["healIds"]!r} is not a list of self-heal ids')
     if not isinstance(e['id'], str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}', e['id']):
