@@ -179,7 +179,8 @@
 #   cards: the issue numbers, card ids and main-red commits}; [] when every queued kind has a lane, or the control record does not read.
 # open: every open issue and where it is (issues: each with its labels and lead, the first paragraph of its body,
 #   for the Board's Start plan: snapopen.lead()), below at open; umbrellas: each open parent
-#   (an issue with GitHub sub-issues) as one entry {issue, title, parts, done, all, inFlight, closed}; null when gh cannot list the issues.
+#   (an issue with GitHub sub-issues) as one entry {issue, title, parts, done, all, notClosed, built, inFlight, closed} (done:
+#   closed or built, notClosed: built and still open, built: their refs, snapopen.partbuilt()); null when gh cannot list the issues.
 # control: the whole control record as it stands, start (where new issues start) among it (null when it does
 #   not read); forecast: below, at forecast.
 # modelSettings: the build and review models and efforts in force, where each comes from and the choices: the CLIs

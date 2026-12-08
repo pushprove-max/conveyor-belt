@@ -285,6 +285,34 @@ t_hiddenputlock() {
     || fail "the Test step during a put did not run the put's whole store: $(cat "$T/$CASE/run.out" "$T/$CASE/block" 2>&1)"
   grep -qx new-bytes-of-h "$ST/hidden/7/runs/c7.log" || fail "the Test step did not run the put's new file: $(cat "$ST/hidden/7/runs/c7.log" 2>&1)"
 }
+# The real `conveyor.sh hidden drop 7`, in the background. An rm stand-in on its PATH stops its delete of issue 7's
+# folder: it writes to the FIFO ready whether another open of the store's lock was refused then (held: drop holds the
+# lock), and waits for a line on the FIFO go. BASH_ENV is empty so the command runs the rm on PATH, not the runner's
+# built-in one (tools/sh-accel/load.sh).
+hiddendropping() {
+  local b=$T/$CASE/bin rm
+  hiddenh
+  rm=$(type -P rm) && mkdir -p "$b" && mkfifo "$T/$CASE/ready" "$T/$CASE/go" && printf '%s\n' '#!/usr/bin/env bash' \
+    "if [[ \" \$* \" == *'/hidden/7 '* ]]; then if flock -n '$ST/hidden/.lock' true; then echo free; else echo held; fi > '$T/$CASE/ready'; read -r _ < '$T/$CASE/go'; fi" \
+    "exec \"$rm\" \"\$@\"" > "$b/rm" && chmod +x "$b/rm" || fail "the rm stand-in or the FIFOs could not be made"
+  (BASH_ENV='' PATH=$b:$PATH loop hidden drop 7 > "$T/$CASE/drop.out" 2>&1; echo $? > "$T/$CASE/drop.rc") &
+  HIDDENPUTPID=$!
+  read -r HIDDENHELD < "$T/$CASE/ready"
+}
+# Self-heals entry hbb553baf1c97. Bug it catches: the Test step that saw issue 7's hidden.json while `hidden drop` held
+# the store's lock copied the deleted file once the drop let go, and blocked the card; with no store left it has no
+# hidden file to run and goes on. The drop is the real command, so the case fails too if it stops taking the lock.
+t_hiddendroplock() {
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  hiddencard seven '' hiddendropping 'flock() { [[ " ${FUNCNAME[*]} " != *" hiddentest "* || -e "$T/$CASE/went" ]] || { : > "$T/$CASE/went"; echo go > "$T/$CASE/go"; }; command flock "$@"; }'
+  [ -e "$T/$CASE/went" ] || echo go > "$T/$CASE/go" # the step took no lock: the drop is let go so the case ends
+  wait "$HIDDENPUTPID"
+  [ "$HIDDENHELD" = held ] || fail "hidden drop deleted the store without its lock ($HIDDENHELD)"
+  [ "$(cat "$T/$CASE/drop.rc")" = 0 ] && [ ! -e "$ST/hidden/7" ] || fail "hidden drop did not delete the store: $(cat "$T/$CASE/drop.out")"
+  [ "$RC" = 0 ] && grep -qx 'go=end tfix=' "$T/$CASE/run.out" && [ ! -e "$T/$CASE/block" ] \
+    || fail "the Test step during a drop did not go on with no hidden file: $(cat "$T/$CASE/run.out" "$T/$CASE/block" 2>&1)"
+  ! jq -e 'select(.step == "test") | .hidden' "$ST/cards.jsonl" > /dev/null || fail "the test line has a hidden record of a dropped store: $(grep '"step":"test"' "$ST/cards.jsonl")"
+}
 
 # Bug it catches: a hidden run whose output could not be added to the issue's runs/<card>.log (here the file run
 # makes that log a folder, as a full disk fails the write) recorded as a pass, so the card lands with no kept output.

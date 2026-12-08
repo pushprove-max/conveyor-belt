@@ -39,7 +39,7 @@ case $2 in
     echo $$ >> "F/runner-pid"; exec sleep 30 ;;
   decide) [ "$6" != - ] || cat > "F/plan-stdin"; echo "conveyor: plan $3: finding $4 of review round 1: $5" ;;
   stop) echo "conveyor: plan $3: run 1 stopped" ;;
-  preflight) [ ! -e "F/preflight-refuse" ] || { echo "conveyor: plan $3: checking" >&2; echo "conveyor: issue 2 has no \"## Cause\" section" >&2; exit 2; }
+  preflight) [ ! -e "F/preflight-refuse" ] || { echo "conveyor: mockup line 3: <button>Start</button>" >&2; echo "conveyor: planissues: 1 line(s) of the mockup ui draw a control" >&2; exit 1; }
     echo "conveyor: plan $3 passes each check of its filing; nothing filed" ;;
   file) echo "conveyor: plan $3 is filed" ;;
   list) echo '[{"id":"0123456789ab","run":1}]' ;;
@@ -52,7 +52,7 @@ POSTS = (('/api/plans', START), (f'/api/plans/{ID}/step', {'repo': 'sample', 'me
          (f'/api/plans/{ID}/file', {'repo': 'sample'}))
 SEAT = {'cli': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high'}
 REVIEW = {'repo': 'sample', 'seats': [dict(SEAT, lens='security'), dict(SEAT, model='claude-sonnet-5-5', lens='ux')], 'judge': dict(SEAT, effort='max')}
-DECLINE = {'repo': 'sample', 'finding': 'F2', 'how': 'decline', 'reason': 'Out of scope: the logout is its own issue.'}
+DECLINE = {'repo': 'sample', 'finding': 'F2', 'how': 'decline', 'reason': 'Out of scope: the logout is its own issue.', 'round': 1}
 POSTS += ((f'/api/plans/{ID}/review', REVIEW), (f'/api/plans/{ID}/decide', DECLINE))
 LOG = f'/api/plans/{ID}/log?repo=sample&cursor=0'
 EVENTS = os.path.join(F, 'state', 'plans', ID, 'events.jsonl')
@@ -159,14 +159,17 @@ class PlanRoutes(unittest.TestCase):
 
     def test_preflight_answers_with_the_validators_own_refusal(self):
         # Bug it catches: Stage 5's preflight (parts/plan-file.js) shown a pass for a refused batch, or a refusal with
-        # no reason of the host's batch validator (`plan preflight`), as a stop's and a filing's reply was 200 alone.
+        # no reason of the host's batch validator (`plan preflight`), as a stop's and a filing's reply was 200 alone; or
+        # a refusal cut to its last line, the count, with the line that names the uncovered control dropped
+        # (mockupfile(), commands/parts.sh, prints each control line before the count).
         path = f'/api/plans/{ID}/preflight'
         r = dh.post(path, {'repo': 'sample'}, self.adm)
         self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID} passes each check of its filing; nothing filed'),
                          f'preflight_passes: POST {path} answered {r!r}')
         dh.write(os.path.join(F, 'preflight-refuse'), '')
         r = dh.post(path, {'repo': 'sample'}, self.adm)
-        self.assertEqual((r.status, r.text), (409, 'conveyor: issue 2 has no "## Cause" section'), f'preflight_refused: POST {path} answered {r!r}')
+        self.assertEqual((r.status, r.text), (409, 'conveyor: mockup line 3: <button>Start</button>\nconveyor: planissues: 1 line(s) of the mockup ui draw a control'),
+                         f'preflight_refused: POST {path} answered {r!r}')
         self.assertIn(f'plan preflight {ID}', calls(), f'preflight_runs_plan_preflight: the host was asked {calls()!r}')
 
     def test_bad_and_traversing_ids_run_nothing(self):
@@ -199,6 +202,24 @@ class PlanRoutes(unittest.TestCase):
         r = dh.get(path, self.adm)
         self.assertEqual(r.json(), {'events': [], 'cursor': 3, 'more': False}, f'read_at_end: GET {path} answered {r!r}')
         path = '/api/plans/aaaaaaaaaaaa/log?repo=sample&cursor=0'
+        r = dh.get(path, self.adm)
+        self.assertEqual(r.status, 404, f'no_such_plan: GET {path} answered {r!r}')
+
+    def test_talk_read_gives_the_saved_messages(self):
+        # Bug it catches: a plan resumed after a reload showed an empty chat, as no route gave its saved talk
+        # (messages.jsonl); and a talk read with no login, or of an id of another shape, that runs on the host.
+        talk = f'/api/plans/{ID}/talk?repo=sample'
+        m = [{'run': 1, 'role': 'user', 'text': 'Plan the login page.'}, {'run': 1, 'role': 'assistant', 'text': 'Two decisions.'}]
+        dh.write(os.path.join(F, 'state', 'plans', ID, 'messages.jsonl'), ''.join(json.dumps(x) + '\n' for x in m))
+        r = dh.get(talk)
+        self.assertEqual(r.status, 401, f'talk_needs_login: GET {talk} with no login answered {r!r}')
+        for path in ('/api/plans/../talk?repo=sample', '/api/plans/0123456789a/talk?repo=sample', f'/api/plans/{ID}/talk?repo=../x'):
+            r = dh.get(path, self.adm)
+            self.assertIn(r.status, (400, 404), f'bad_talk_refused: GET {path} answered {r!r}')
+        self.assert_nothing_ran('bad_talk_runs_nothing')
+        r = dh.get(talk, self.adm)
+        self.assertEqual((r.status, r.json()), (200, {'messages': m}), f'talk_read: GET {talk} answered {r!r}')
+        path = '/api/plans/aaaaaaaaaaaa/talk?repo=sample'
         r = dh.get(path, self.adm)
         self.assertEqual(r.status, 404, f'no_such_plan: GET {path} answered {r!r}')
 
@@ -278,10 +299,20 @@ class PlanRoutes(unittest.TestCase):
         # its way to `plan decide`, or a body of another shape (a decline with no reason, a seat with a comma) run.
         r = dh.post(f'/api/plans/{ID}/decide', DECLINE, self.adm)
         self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: finding F2 of review round 1: decline'), f'decide_200: POST decide {DECLINE} answered {r!r}')
-        self.assertIn(f'plan decide {ID} F2 decline -', calls(), 'decide_command')
+        self.assertIn(f'plan decide {ID} F2 decline - --round 1', calls(), 'decide_command')
         self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), DECLINE['reason'], 'decide_reason_on_stdin')
         dh.write(os.path.join(F, 'conveyor-calls'), '')
-        bad = ({'repo': 'sample', 'finding': 'F2', 'how': 'decline'}, dict(DECLINE, how='accept'), dict(DECLINE, finding='F0'),
+        # Bug it catches: a Reopen of a recorded decline refused on its way, so the decline stays in the gate's exceptions.
+        reopen = {'repo': 'sample', 'finding': 'F2', 'how': 'open', 'round': 3}
+        r = dh.post(f'/api/plans/{ID}/decide', reopen, self.adm)
+        self.assertEqual(r.status, 200, f'reopen_200: POST decide {reopen} answered {r!r}')
+        self.assertIn(f'plan decide {ID} F2 open --round 3', calls(), 'reopen_command')
+        dh.write(os.path.join(F, 'conveyor-calls'), '')
+        # A decision with no round, or one not a whole number above 0, is refused: `plan decide` would then record it
+        # on whatever round is the latest, another finding of the same id.
+        nr = {k: v for k, v in DECLINE.items() if k != 'round'}
+        bad = ({'repo': 'sample', 'finding': 'F2', 'how': 'decline', 'round': 1}, dict(DECLINE, how='accept'), dict(DECLINE, finding='F0'),
+               nr, dict(DECLINE, round='1'), dict(DECLINE, round=0), dict(DECLINE, round=True), dict(reopen, reason='why'),
                dict(DECLINE, how='reopen'), dict(REVIEW, seats=[]), dict(REVIEW, seats=[dict(SEAT, lens='a,b')]),
                dict(REVIEW, seats=[SEAT]), dict(REVIEW, judge=dict(SEAT, lens='ux')))
         for body in bad:
@@ -346,6 +377,28 @@ class PlanRoutes(unittest.TestCase):
                          f'mockup_stale_sha_refused: GET {old} after page.html was saved again answered {r!r}')
         r = dh.get(mockup_get('<p>new</p>'), self.adm)
         self.assertEqual((r.status, r.text), (200, '<p>new</p>'), f'mockup_new_sha_served: GET by the new sha256 answered {r!r}')
+
+    def test_mockup_frame_token_is_noted_only_when_served(self):
+        # Bug it catches: Save of a pin put on a frame that got the 409 of a version saved again, kept once the version
+        # was restored to its sha256, as only reads apart from the frame were asked; plan/mockup-seen must answer by the
+        # frame's own GET: 200 only when that user's frame of the token was served, 404 for a 409 or another user's.
+        dh.write(MOCKUP, '<p>old</p>')
+        old = mockup_get('<p>old</p>')
+        dh.write(MOCKUP, '<p>new</p>')
+        refused, served = old + '&frame=' + 'a' * 32, mockup_get('<p>new</p>') + '&frame=' + 'b' * 32
+        self.assertEqual(dh.get(refused, self.adm).status, 409, f'frame_409: GET {refused} after page.html was saved again')
+        self.assertEqual(dh.get(served, self.adm).status, 200, f'frame_200: GET {served}')
+        dh.write(MOCKUP, '<p>old</p>')  # restored: a read of old now passes, but the frame of token a got the 409
+        r = dh.get('/plan/mockup-seen?frame=' + 'a' * 32, self.adm)
+        self.assertEqual(r.status, 404, f'seen_409_frame: GET plan/mockup-seen of the refused frame answered {r!r}')
+        r = dh.get('/plan/mockup-seen?frame=' + 'b' * 32, self.adm)
+        self.assertEqual((r.status, r.json()), (200, {'served': True}), f'seen_served_frame: GET plan/mockup-seen of the served frame answered {r!r}')
+        dh.cli_add('ana', PW2)
+        r = dh.get('/plan/mockup-seen?frame=' + 'b' * 32, dh.login(user='ana', password=PW2)[1])
+        self.assertEqual(r.status, 404, f'seen_other_user: GET plan/mockup-seen of another user\'s frame answered {r!r}')
+        for bad in (old + '&frame=' + 'A' * 32, old + '&frame=x', '/plan/mockup-seen?frame=x', '/plan/mockup-seen'):
+            r = dh.get(bad, self.adm)
+            self.assertEqual(r.status, 400, f'frame_bad_shape: GET {bad} answered {r!r}')
 
     def test_mockup_goes_out_cleaned_under_the_sandbox_csp(self):
         # Bug it catches: the model-written mockup served as it is, so its script, event handler or outside URL runs or

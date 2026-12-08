@@ -450,9 +450,11 @@ inheritance() { # <review file>
   grep -E '^INHERITED: (part|beyond: .*[^[:space:]].*)[[:space:]]*$' "$1" | sed -E 's/^INHERITED: //; s/[[:space:]]+$//'
 }
 # Approve before build (the rule at the top). SEE reads an issue (jq): section is the text of its section headed
-# `## What customers or staff will see` (to the next heading of level one or two, or an approval line; null when it
-# has none, or an empty one), less its lines of a benefit approval (BENEFIT, lib/benefit.sh), which end nothing: one put
-# above the change would hide it; seen is "none", "nothing" (the section says `Nothing visible changes.`) or "change";
+# `## What customers or staff will see` (to the next heading of level one or two; null when it has none, or an empty
+# one), less its lines of a benefit approval (BENEFIT, lib/benefit.sh) and its approval lines, which end nothing: one put
+# above the change, or a carried approval line with new wording below it, would hide that wording, and, when the
+# section runs to the body's end, its last line with text that is no such line (the owner can add one after filing) when it is a plan line (`Plan: <plan name> <12 hex>`, which a plan's filing puts after the body, heldform(), lib/issueform.sh),
+# which is no wording of the change (a plan line above it, as in an example, stays wording); seen is "none", "nothing" (the section says `Nothing visible changes.`) or "change";
 # approvals counts its lines starting `Visible change approved:`; before($area; $np) is an issue not to be picked yet: its section names a change and it has
 # no approval line, and it is a product issue: its labels starting with the pack's areaPrefix ($area) are not
 # only ones of its nonProductAreas ($np) (an issue with no area label counts as product); a tooling issue is picked as
@@ -460,8 +462,10 @@ inheritance() { # <review file>
 # an approval line written after that stop is the owner's yes to what that card shows (not any second line).
 SEE='def section: [.body // "" | splits("\r?\n")] as $l
     | ([range($l | length) as $k | select($l[$k] | test("^##[[:space:]]+What customers or staff will see[[:space:]]*:?[[:space:]]*$"; "i")) | $k] | first) as $i
-    | if $i == null then null else $l[$i + 1:] | ([range(length) as $k | select(.[$k] | test("^#{1,2}[[:space:]]|^Visible change approved:")) | $k] | first) as $e
-      | (if $e == null then . else .[:$e] end) | map(select(startswith("Benefit approved:") | not)) | join("\n") | sub("\\A[[:space:]]+"; "") | sub("[[:space:]]+\\z"; "") | if . == "" then null else . end end;
+    | if $i == null then null else $l[$i + 1:] | map(select(startswith("Benefit approved:") or startswith("Visible change approved:") | not)) | ([range(length) as $k | select(.[$k] | test("^#{1,2}[[:space:]]")) | $k] | first) as $e
+      | (if $e == null then . as $s | ([range(length) as $k | select($s[$k] | test("[^[:space:]]")) | $k] | last) as $z
+        | if $z != null and ($s[$z] | test("^Plan: [A-Za-z0-9][A-Za-z0-9._-]{0,63} [0-9a-f]{12}$")) then .[:$z] else . end else .[:$e] end)
+      | join("\n") | sub("\\A[[:space:]]+"; "") | sub("[[:space:]]+\\z"; "") | if . == "" then null else . end end;
   def seen: section as $s | if $s == null then "none" elif $s | test("\\ANothing visible changes\\.?\\z"; "i") then "nothing" else "change" end;
   def approvals: [.body // "" | splits("\r?\n") | select(startswith("Visible change approved:"))] | length;
   def productissue($area; $np): [.labels // [] | .[].name | select(startswith($area))] | length == 0 or any(IN($np[]) | not);

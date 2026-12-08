@@ -519,14 +519,17 @@ restartnowtake() { # <cards, one a line>: under the machine's lock, this project
 # started. A project whose cards folder cannot be named, or with no record, is passed over.
 RELLOST_WAIT=10
 relrelost() {
-  local r m d lk
+  local r m d lk relmark='.kind == "release" and (.step | IN("release-prep", "release")) and .state == "failed"
+    and (.ended | type) == "string" and (.restarted | type) == "string"'
+  { declare -F relrunjq > /dev/null || . "${BASH_SOURCE[0]%/*}/relrun.sh"; } || return 1
   while IFS=$'\t' read -r r m _; do
     [ -n "$r" ] && d=$(reccards "$m") || continue
     d=$d/release
     [ -f "$d/run.json" ] && { exec {lk}>>"$d/lock"; } 2>/dev/null || continue
-    if flock -w "$RELLOST_WAIT" "$lk" && jq -e '.kind == "release" and (.step | IN("release-prep", "release")) and .state == "failed"
-      and (.ended | type) == "string" and (.restarted | type) == "string"' "$d/run.json" > /dev/null 2>&1; then
-      jq -c '.restarted = null' "$d/run.json" > "$d/run.json.new" 2>/dev/null && mv -f "$d/run.json.new" "$d/run.json" \
+    if flock -w "$RELLOST_WAIT" "$lk" && jq -e "$relmark" "$d/run.json" > /dev/null 2>&1; then
+      # Written under the record's own lock (relrunjq(), lib/relrun.sh), as each other writer of it does, the mark read
+      # again there. Bug: a Board Dismiss, which takes no release lock, written between this read and its rename was lost.
+      CARDS=${d%/release} relrunjq "if $relmark then .restarted = null else . end" \
         || echo "conveyor: the restart ended the loop of $r before it started its release run again, and $d/run.json could not be written: the run does not start by itself; run conveyor.sh release-run prep <version> in $m" >&2
     fi
     exec {lk}>&-

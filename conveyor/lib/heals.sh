@@ -326,7 +326,7 @@ healscap() {
   local id out rc e=harm; capown "$4" || ! cleanmark "$4" || e=cleanup # e: cleanup for a listed P2 or P3 marked so
   id=$(healsadd "$1" "$2" "$3" "$FUCAP" "$4" review "$e") || return 1
   capown "$4" || return 0
-  out=$(harmcap=$4 FUPEND=$CARDS/$1.fucards healsharm "$id"); rc=$?; [ "$rc" != 2 ] || return 0 # FUPEND: its issue's pending line (fupend(), lib/fufile.sh)
+  out=$(harmcap=$4 FUPEND=$CARDS/$1.fucards healsharm "$id"); rc=$?; [ "$rc" != 2 ] || return 0 # FUPEND: its card's or issue's pending line (fupend(), lib/fufile.sh)
   out=$(sed -n 's/^conveyor: entry .* moved up to harm: filed \([^ ]*\)$/\1/p' <<<"$out" | tail -n 1)
   [[ ! $out =~ ^[0-9]+$ ]] || out="#$out"; [ -z "$out" ] || printf '%s\n' "$out"
   return "$rc"

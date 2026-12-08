@@ -634,24 +634,24 @@ cardfix() {
 # and stay kept if this card blocks before a review of its own), and the last kept patch is applied when it still
 # applies. No build and no review only when that review is the review of that patch: both kept by the same card
 # (in its kept folder, or beside its worktree when it could not be moved there). So for a retry by review-land (rland: needsland(), lib/needsask.sh, of a card blocked by its review again after review-retry gave its issue back once): it lands on that kept review (afterreview() files its findings), or, when it no longer applies, a session ports it and one review reads that port, as after a landing conflict. So for a card blocked in its Test step (testkept(), lib/issues.sh): it starts at its tests from the kept patch.
-# A patch that no longer applies is still used: its session brings it onto main. Only one git cannot parse is given up, or one whose
+# A patch that no longer applies is still used: for a card that would go on to a session, git merges it three ways first (keptmerge(), lib/claim.sh); where that leaves a conflict, or the card would land with no review, its session brings it onto main. Only one git cannot parse is given up, or one whose
 # issue's section of what customers or staff will see changed since its review (keptway() build, below): that card is built from nothing.
 # It reads card()'s n, br, wt, issue, vrule, heldto and inh, and sets its from, fromk, was, mode (land, review,
 # session, port, stale, or none: built from nothing), note, fin, finend, pro, rounds and tland (a Test-step block's kept patch), and the files
 # beside the worktree that come with the kept patch (review, rerun, keptat, trailers, covered, stabilised, assumed, bugproved, outside, effects, rounds). It fails, with the
 # reason in err, when the card must block: a kept patch it could not take out again, or retried lines it could not read (cardtree() has checked the new worktree holds no staged change).
 resumeplan() {
-  local prev d t rev='' kw='' crev='[]' yk='' # yk: the kept patch that no longer applies is one yeskept() holds for; rev: the kept review prior() found; kw: keptway()'s answer for a kept patch; crev: the review lines of the kept-patch chain this card carries (pro and rounds are read from them)
+  local prev d t rev='' kw='' crev='[]' yk='' m3='' # m3: the kept patch was merged three ways onto main (keptmerge()); yk: the kept patch that no longer applies is one yeskept() holds for; rev: the kept review prior() found; kw: keptway()'s answer for a kept patch; crev: the review lines of the kept-patch chain this card carries (pro and rounds are read from them)
   if [ -z "$br" ] && prev=$(prior "$n" "$([ "$n" != 0 ] || testcardwas "$c")") && [ -n "$prev" ]; then
     from=$(jq -r .card <<<"$prev"); fromk=$(jq -r .kept <<<"$prev"); was=$(jq -r .reason <<<"$prev"); rev=$(jq -r .review <<<"$prev")
     [ -z "$rev" ] || cp "$rev" "$wt.review"
     rland=''; [ "$(jq -r '.by // ""' <<<"$prev")" != review-land ] || ! { [ "$rev" = "$fromk/$from.review" ] || [ "$rev" = "$CARDS/$from.review" ]; } || [ "$(verdict "$wt.review")" = none ] || rland=1
     if [ -n "$from" ]; then
-      if git -C "$wt" apply --index "$fromk/$from.patch" 2>/dev/null; then
+      if git -C "$wt" apply --index "$fromk/$from.patch" 2>/dev/null || { [ -z "$rland" ] && { ! yeskept "$prev" && ! testkept "$prev" "$n" || { [ -n "$issue" ] && d=$fromk/$from.body && { [ -e "$d" ] || d=$CARDS/$from.body; } && [ "$(keptway "$issue" "$d")" = review ]; }; } && ! { [[ $was == "rebase onto main conflicts: "* ]] && { [ "$rev" = "$fromk/$from.review" ] || [ "$rev" = "$CARDS/$from.review" ]; } && [ -s "$wt.review" ] && [ "$(verdict "$wt.review")" != none ]; } && keptmerge "$wt" "$fromk/$from.patch" && m3=1; }; then # the three-way try only for a card that would go on to a session: not one that lands with no review (yeskept(), testkept() or rland, unless keptway() below would send it to a session: the issue changed since its review), nor one whose review loop had finished (the port branch below)
         # What the tests of the blocked card had passed (block(); revive() for a card whose process was gone), with the commit of the run that passed each (testlist.sh keptadd()),
         # which a later reuse of its pass names (testcache.sh reusedrec()): its run goes on from there, as a run again does, on main as it is now (rerunsince()).
         cp "$fromk/$from.rerun" "$wt.rerun" 2>/dev/null || :; cp "$fromk/$from.keptat" "$wt.keptat" 2>/dev/null || :
-        mode=session; note="resumed from the kept patch of card $from: one session, then review"
+        mode=session; note="resumed from the kept patch of card $from: one session, then review"; [ -z "$m3" ] || note="merged the kept patch of card $from onto main: one session, then review"
         if yeskept "$prev"; then mode=land; note="landing from the kept patch of card $from: no build and no review"; elif testkept "$prev" "$n"; then mode=land; tland=1; note="starting at the tests from the kept patch of card $from: no build and no review"; fi
         [ -z "$rland" ] || { mode=land; note="landing from the kept patch of card $from, blocked by its review again after review-retry: no build and no review, its review's findings filed as follow-ups"; }
       elif [ -r "$fromk/$from.patch" ] && git apply --numstat "$fromk/$from.patch" >/dev/null 2>&1; then
@@ -681,7 +681,7 @@ resumeplan() {
     d=$fromk/$from.body; [ -e "$d" ] || d=$CARDS/$from.body
     kw=$(keptway "$issue" "$d")
     case $mode:$kw in
-      land:review) mode=session; note="resumed from the kept patch of card $from: the issue changed since its review: one session, then review" ;;
+      land:review) mode=session; note="resumed from the kept patch of card $from: the issue changed since its review: one session, then review"; [ -z "$m3" ] || note="merged the kept patch of card $from onto main: one session, then review" ;;
       *:build) git -C "$wt" reset -q --hard 2>/dev/null || { err="worktree: the kept patch of card $from could not be taken out of the worktree"; return 1; }
         rm -f "$wt.rerun" "$wt.keptat" "$wt.trailers" "$wt.covered" "$wt.stabilised" "$wt.assumed" "$wt.bugproved"; mode='' fin='' was=''; note="the issue's section of what customers or staff will see changed since the review of the kept patch of card $from: built from nothing" ;;
     esac

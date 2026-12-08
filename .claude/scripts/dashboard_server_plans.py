@@ -3,10 +3,11 @@
 # planner's routes, `conveyor.sh plan` (commands/plan.sh) of one record of conveyor/host.json, run on the Conveyor host
 # over ssh, or here on one machine. Handler (dashboard_server_handler.py) takes them from Plans. Every route needs a
 # login (401 with none). A POST is taken from the Board's own page only (own_page(), 403), and only from an admin (403
-# for a member): each starts a model's run or a review, stops one, records a finding's disposition or files cards. A GET (the list, a run's log by its cursor, a
-# mockup) is any logged-in user's, and needs no own_page(): a browser sends it with no JSON type.
+# for a member): each starts a model's run or a review, stops one, records a finding's disposition or files cards. A GET (the list, a run's log by its cursor, the
+# saved talk, a mockup) is any logged-in user's, and needs no own_page(): a browser sends it with no JSON type.
 #   GET  /api/plans?repo=<repo>                          the plans, newest first (`plan list`)
 #   GET  /api/plans/<id>/log?repo=<repo>&cursor=<n>      the plan's events after its first n lines (events.jsonl)
+#   GET  /api/plans/<id>/talk?repo=<repo>                the plan's saved talk, {messages} (messages.jsonl)
 #   POST /api/plans {repo, cli, model, effort, message[, usd]}   `plan start`, the message on stdin
 #   POST /api/plans/<id>/step {repo, message}            `plan step`, the message on stdin
 #   POST /api/plans/<id>/mockup {repo, message}          `plan mockup`: a step whose answer is saved as the mockup
@@ -16,13 +17,18 @@
 #   POST /api/plans/<id>/file {repo}                     `plan file`
 #   POST /api/plans/<id>/review {repo, seats[, judge]}   `plan review`, each seat {cli, model, effort, lens} a --seat,
 #                                                        the judge {cli, model, effort} the --judge (plan_review_script())
-#   POST /api/plans/<id>/review {repo, reviewer, judge}  the same, from the chat's /review: the reviewer {cli, model,
-#                                                        effort} its one seat, with the lens general (plan_review_body())
-#   POST /api/plans/<id>/decide {repo, finding, how[, reason]}   `plan decide`, the reason on stdin
+#   POST /api/plans/<id>/review {repo, reviewer, judge}  the same with one seat: the reviewer {cli, model, effort}, with
+#                                                        the lens general (plan_review_body())
+#   POST /api/plans/<id>/decide {repo, finding, how, round[, decided][, reason]}   `plan decide ... --round <round>
+#                                                        [--decided <decided>]`, the reason on stdin
 #   GET  /plan/mockup?repo=<repo>&id=<id>&name=<name>&sha256=<sha256>
 #                                                        the plan's mockup <name> (`plan artifact <id> mockup`) while
 #                                                        its sha256 is <sha256>, for the page's iframe: rewritten by
-#                                                        mockup_clean(), with PLAN_MOCKUP_CSP
+#                                                        mockup_clean(), with PLAN_MOCKUP_CSP; with &frame=<token>
+#                                                        (PLAN_FRAME), the token is noted once the version is served
+#   GET  /plan/mockup-seen?frame=<token>                 200 when the same user's GET of /plan/mockup with that token
+#                                                        was served the version, 404 if not (or not yet), for Save of a
+#                                                        pin or box put on that frame (plan-mockup.js)
 # A start, step, mockup or resume starts the run in the background on the host and returns: the reply is 202 {plan, run,
 # runId} once the host has the run, within PLAN_LAUNCH_LIMIT, before the handler's own timeout. The page then reads
 # the run's output by its log route, from the cursor each reply gives.
@@ -33,17 +39,20 @@ import re  # already in the namespace run_part() gives, as json above
 import shlex  # already in the namespace run_part() gives, as json above
 import subprocess  # already in the namespace run_part() gives, as json above
 import sys  # already in the namespace run_part() gives, as json above
+import threading  # PLAN_FRAMES is written by each request's thread
 import urllib.parse  # already in the namespace run_part() gives, as json above
 
 PLAN_ID = re.compile(r'[0-9a-f]{12}')  # a plan's id, as planok() (lib/planrun.sh) takes it
 PLAN_CURSOR = re.compile(r'0|[1-9][0-9]{0,8}')  # the count of events.jsonl lines the page has read
 PLAN_USD = re.compile(r'[0-9]{1,6}(\.[0-9]{1,6})?')  # a plan's cap in dollars, as planstart() takes --usd
 PLAN_LOG = re.compile(r'/api/plans/([^/]*)/log')
+PLAN_TALK = re.compile(r'/api/plans/([^/]*)/talk')
 PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|mockup|resume|stop|preflight|file|review|decide)')
 PLAN_LAUNCH_LIMIT = 20  # seconds a start, step, mockup, resume or review may take on the host: under the handler's timeout of 30
 PLAN_REVIEW_WAIT = 75  # the most checks, 0.2 s apart, a review's launch makes for its round: 15 s, under PLAN_LAUNCH_LIMIT
 PLAN_LENS = re.compile(r'[a-z][a-z0-9-]{0,31}')  # a reviewer's lens, as prvseats() (lib/planreview.sh) takes it
 PLAN_FINDING = re.compile(r'F[1-9][0-9]{0,5}')  # a finding's id, as prvreview() names it
+PLAN_ROUND_MAX = 999999  # the highest review round `plan decide --round` takes, and its highest --decided (prvdecide())
 PLAN_READ_LIMIT = 20  # seconds a list or a log read may take
 PLAN_STOP_LIMIT = 60  # a stop ends the run's CLI and drops its worktree
 PLAN_PREFLIGHT_LIMIT = 120  # a preflight checks each issue of the batch and reads gh's repository
@@ -51,6 +60,8 @@ PLAN_FILE_LIMIT = 300  # a filing makes each issue of the plan on GitHub
 PLAN_LOG_LINES = 200  # the most events one log read gives; the page reads on from the cursor it is given
 PLAN_ARTIFACT = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')  # an artifact's name, as prvartifact() (lib/planreview.sh) takes it
 PLAN_SHA = re.compile(r'[0-9a-f]{64}')  # a mockup version's sha256, as planmockups() (lib/planrun.sh) gives it
+PLAN_FRAME = re.compile(r'[0-9a-f]{32}')  # a lab frame's token, as plan-mockup.js makes one for each frame it draws
+PLAN_FRAMES, PLAN_FRAMES_LOCK, PLAN_FRAMES_MAX = {}, threading.Lock(), 4096  # (user, token) of each frame served, oldest first
 PLAN_MOCKUP_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; script-src 'none'; "
                    "connect-src 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'self'; sandbox")
 PLAN_MESSAGE_MAX = 20000  # the most characters of one message to the planner
@@ -58,13 +69,13 @@ PLAN_BODY = 4 * PLAN_MESSAGE_MAX  # a message's characters may be up to 3 bytes 
 PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd'}), 'step': ({'repo', 'message'}, set()),
              'mockup': ({'repo', 'message'}, set()), 'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run'}),
              'preflight': ({'repo'}, set()), 'file': ({'repo'}, set()),
-             'review': ({'repo', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how'}, {'reason'})}
+             'review': ({'repo', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how', 'round'}, {'reason', 'decided'})}
 PLAN_REV_MAX = 999999999  # the largest planRev `plan stop|resume --rev` takes (plancmd(), lib/planrun.sh)
 PLAN_LIMITS = {'start': PLAN_LAUNCH_LIMIT, 'step': PLAN_LAUNCH_LIMIT, 'mockup': PLAN_LAUNCH_LIMIT, 'resume': PLAN_LAUNCH_LIMIT,
                'stop': PLAN_STOP_LIMIT, 'preflight': PLAN_PREFLIGHT_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT,
                'decide': PLAN_READ_LIMIT}
 PLAN_ANSWERS = ('stop', 'preflight', 'file', 'decide')  # the acts whose reply is the host's answer, with no run started
-PLAN_REVIEW_LENS = 'general'  # the lens of the one seat of the chat's /review: Start plan's Reviewer (plan_review_body())
+PLAN_REVIEW_LENS = 'general'  # the lens of the one seat of a review of the {repo, reviewer, judge} form (plan_review_body())
 PLAN_RUN_MAX = 999999999  # the most a run's number may be, as plancmd() (lib/planrun.sh) takes a stop's run
 
 
@@ -81,9 +92,9 @@ def plan_seat_ok(s, keys):
 
 
 def plan_review_body(act, body):
-    """A review's body of the chat's /review, {repo, reviewer, judge} from Start plan's seats, as the {repo, seats,
-    judge} of stage 4's Review plan: one --seat, the Reviewer's with the lens PLAN_REVIEW_LENS. Any other act's or
-    body's body as it came, for plan_body_ok() to check."""
+    """A review's body of the one-seat form, {repo, reviewer, judge}, as the {repo, seats, judge} of stage 4's Review
+    plan: one --seat, the Reviewer's with the lens PLAN_REVIEW_LENS. Any other act's or body's body as it came, for
+    plan_body_ok() to check."""
     if (act == 'review' and isinstance(body, dict) and set(body) == {'repo', 'reviewer', 'judge'} and isinstance(body['reviewer'], dict)
             and 'lens' not in body['reviewer']):
         return {'repo': body['repo'], 'seats': [{**body['reviewer'], 'lens': PLAN_REVIEW_LENS}], 'judge': body['judge']}
@@ -108,8 +119,9 @@ def plan_body_ok(act, body):
         return (isinstance(seats, list) and len(seats) >= 1 and all(plan_seat_ok(s, {'cli', 'model', 'effort', 'lens'}) for s in seats)
                 and (judge is None or plan_seat_ok(judge, {'cli', 'model', 'effort'})))
     if act == 'decide':
-        f, how, why = body['finding'], body['how'], body.get('reason')
-        return (isinstance(f, str) and PLAN_FINDING.fullmatch(f) is not None and how in ('accept', 'defer', 'decline')
+        f, how, why, n, k = body['finding'], body['how'], body.get('reason'), body['round'], body.get('decided', 0)
+        return (isinstance(f, str) and PLAN_FINDING.fullmatch(f) is not None and how in ('accept', 'defer', 'decline', 'open')
+                and type(n) is int and 1 <= n <= PLAN_ROUND_MAX and type(k) is int and 0 <= k <= PLAN_ROUND_MAX
                 and (why is None if how != 'decline' else plan_message_ok(why)))
     if act != 'start':
         return True
@@ -128,7 +140,8 @@ def plan_script(act, conv, plan, body):
     if act in ('preflight', 'file'):
         return f'{conv} plan {act} {q(plan)}'
     if act == 'decide':
-        return f'{conv} plan decide {q(plan)} {q(body["finding"])} {q(body["how"])}{" -" if "reason" in body else ""}'
+        return (f'{conv} plan decide {q(plan)} {q(body["finding"])} {q(body["how"])}{" -" if "reason" in body else ""} --round {body["round"]}'
+                + (f' --decided {body["decided"]}' if 'decided' in body else ''))
     if act == 'review':
         return plan_review_script(conv, plan, body)
     if act == 'start':
@@ -161,13 +174,25 @@ def plan_review_script(conv, plan, body):
             f'rm -f "$e"; echo "conveyor: plan "{q(plan)}": the review has no round after {PLAN_REVIEW_WAIT // 5} s; it may start yet" >&2; exit 1')
 
 
+def plan_dir_script(conv, plan):
+    """The start of the host's command for a read of one plan's files: p set to the plan's folder. Exit 4 when the
+    record has no such plan."""
+    p = shlex.quote(plan)
+    return (f'd=$({conv} state-dir) && [ -n "$d" ] || {{ echo "the state folder could not be named" >&2; exit 1; }}; '
+            f'p="$d/plans/"{p}; [ -f "$p/plan.json" ] || {{ echo "conveyor: no plan "{p}" on this host" >&2; exit 4; }}; ')
+
+
 def plan_log_script(conv, plan, cursor):
     """The host's command for a log read: the lines of the plan's events.jsonl after its first cursor lines, at most
     PLAN_LOG_LINES; none while it has no events. Exit 4 when the record has no such plan."""
-    p = shlex.quote(plan)
-    return (f'd=$({conv} state-dir) && [ -n "$d" ] || {{ echo "the state folder could not be named" >&2; exit 1; }}; '
-            f'p="$d/plans/"{p}; [ -f "$p/plan.json" ] || {{ echo "conveyor: no plan "{p}" on this host" >&2; exit 4; }}; '
-            f'[ ! -f "$p/events.jsonl" ] || tail -n +{int(cursor) + 1} "$p/events.jsonl" | head -n {PLAN_LOG_LINES}')
+    return (plan_dir_script(conv, plan)
+            + f'[ ! -f "$p/events.jsonl" ] || tail -n +{int(cursor) + 1} "$p/events.jsonl" | head -n {PLAN_LOG_LINES}')
+
+
+def plan_talk_script(conv, plan):
+    """The host's command for a talk read: the plan's messages.jsonl (lib/planrun.sh), its saved talk; none while it
+    has no message. Exit 4 when the record has no such plan."""
+    return plan_dir_script(conv, plan) + '[ ! -f "$p/messages.jsonl" ] || cat "$p/messages.jsonl"'
 
 
 def plan_events(out, cursor):
@@ -489,6 +514,8 @@ class Plans:
             return self.plans_get(path)
         if path == '/plan/mockup':
             return self.plan_mockup()
+        if path == '/plan/mockup-seen':
+            return self.plan_mockup_seen()
         return super().do_GET()
 
     def do_POST(self):
@@ -512,7 +539,7 @@ class Plans:
     def plan_host(self, host, target, script, limit, stdin=None):
         """The host's run of script (host_argv(), run_script(), bounded by limit): the run, or None when the reply has
         been sent (504 when it did not end in time, 502 when ssh did not reach the host, 404 for no such plan, 409 with
-        the host's reason for any other refusal)."""
+        the host's reason, each line of its error output, for any other refusal)."""
         g = globals()  # host_argv and run_script: the pages and control parts'
         argv = g['host_argv'](target, script)
         try:
@@ -526,30 +553,37 @@ class Plans:
         if run.returncode == 255 and target is not None:
             return self.reply(502, f'{host} did not answer')
         if run.returncode != 0:
-            why = (run.stderr.strip().splitlines() or [f'{host} refused it (exit {run.returncode})'])[-1]
+            # Each line: a refusal can name what to fix before its last line (each mockup control no issue builds, then
+            # their count: mockupfile(), commands/parts.sh).
+            why = run.stderr.strip() or f'{host} refused it (exit {run.returncode})'
             return self.reply(404 if run.returncode == 4 else 409, why)
         return run
 
     def plans_get(self, path):
-        """GET /api/plans (the list) and GET /api/plans/<id>/log (a run's events from the cursor): any logged-in user's."""
+        """GET /api/plans (the list), GET /api/plans/<id>/log (a run's events from the cursor) and GET
+        /api/plans/<id>/talk (the saved talk): any logged-in user's."""
         if not self.authed():
             return self.reply(401, 'log in to see the plans')
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         repo, cursor = (query.get('repo') or [''])[0], (query.get('cursor') or [''])[0]
-        log = PLAN_LOG.fullmatch(path)
-        if path != '/api/plans' and not log:
+        log, talk = PLAN_LOG.fullmatch(path), PLAN_TALK.fullmatch(path)
+        if path != '/api/plans' and not log and not talk:
             return self.send_error(404)
-        if not globals()['REPO'].fullmatch(repo) or log and not (PLAN_ID.fullmatch(log.group(1)) and PLAN_CURSOR.fullmatch(cursor)):
+        if (not globals()['REPO'].fullmatch(repo) or log and not (PLAN_ID.fullmatch(log.group(1)) and PLAN_CURSOR.fullmatch(cursor))
+                or talk and not PLAN_ID.fullmatch(talk.group(1))):
             return self.reply(400, 'no repo, plan id or cursor of the shape the Board names')
         rec = self.plan_record(repo)
         if rec is None:
             return None
-        script = plan_log_script(rec[2], log.group(1), cursor) if log else f'{rec[2]} plan list'
+        script = (plan_log_script(rec[2], log.group(1), cursor) if log else plan_talk_script(rec[2], talk.group(1)) if talk
+                  else f'{rec[2]} plan list')
         run = self.plan_host(rec[0], rec[1], script, PLAN_READ_LIMIT)
         if run is None:
             return None
         if log:
             return self.json_reply(200, plan_events(run.stdout, int(cursor)), {'Cache-Control': 'no-store'})
+        if talk:  # each whole line of messages.jsonl, as a log read gives its events
+            return self.json_reply(200, {'messages': plan_events(run.stdout, 0)['events']}, {'Cache-Control': 'no-store'})
         try:
             plans = json.loads(run.stdout)
         except ValueError:
@@ -561,13 +595,15 @@ class Plans:
         as an iframe sends it; the version's text only while its sha256 is the one asked for (plan_mockup_script()).
         The mockup is model-written HTML: it goes out only as mockup_clean() writes it, under PLAN_MOCKUP_CSP
         (no script, no fetch, a sandbox of its own), and the page's address goes to no other site."""
-        if not self.authed():
+        user = self.authed()
+        if not user:
             return self.reply(401, 'log in to see the plan\'s mockup')
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         repo, plan, name, sha = ((query.get(k) or [''])[0] for k in ('repo', 'id', 'name', 'sha256'))
+        frame = query.get('frame')
         if not (globals()['REPO'].fullmatch(repo) and PLAN_ID.fullmatch(plan) and PLAN_ARTIFACT.fullmatch(name)
-                and PLAN_SHA.fullmatch(sha)):
-            return self.reply(400, 'no repo, plan id, mockup name or sha256 of the shape the Board names')
+                and PLAN_SHA.fullmatch(sha) and (frame is None or len(frame) == 1 and PLAN_FRAME.fullmatch(frame[0]))):
+            return self.reply(400, 'no repo, plan id, mockup name, sha256 or frame token of the shape the Board names')
         rec = self.plan_record(repo)
         if rec is None:
             return None
@@ -582,6 +618,28 @@ class Plans:
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
+        if frame:  # noted only once served: a frame refused (409) or cut off is never taken as showing the version
+            with PLAN_FRAMES_LOCK:
+                PLAN_FRAMES[(user, frame[0])] = True
+                while len(PLAN_FRAMES) > PLAN_FRAMES_MAX:
+                    del PLAN_FRAMES[next(iter(PLAN_FRAMES))]
+
+    def plan_mockup_seen(self):
+        """GET /plan/mockup-seen?frame=<token>: 200 when this user's lab frame of that token was served its version
+        (plan_mockup()), 404 when not or not yet. The Board cannot read a sandboxed frame, and a read of the version
+        apart from it can see the version back at its sha256 after the frame got the 409 of another; so Save of a pin
+        asks this of the frame the pin was put on. Bug: Save kept a pin put on the 409 page."""
+        user = self.authed()
+        if not user:
+            return self.reply(401, 'log in to see the plan\'s mockup')
+        frame = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('frame')
+        if not (frame and len(frame) == 1 and PLAN_FRAME.fullmatch(frame[0])):
+            return self.reply(400, 'no frame token of the shape the Board names')
+        with PLAN_FRAMES_LOCK:
+            seen = (user, frame[0]) in PLAN_FRAMES
+        if not seen:
+            return self.reply(404, 'that frame was not served its version')
+        return self.json_reply(200, {'served': True}, {'Cache-Control': 'no-store'})
 
     def plans_post(self, path):
         """POST /api/plans (a start) and /api/plans/<id>/<step|mockup|resume|stop|preflight|file|review|decide>: an admin's,

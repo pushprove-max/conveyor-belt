@@ -80,7 +80,9 @@ t_benefitmisses() {
 # in its condition, lets it through (#2, #3); a `Benefit approved:` line with no benefitYes from GitHub releases it
 # (#4: a collaborator can write that line); benefitYes does not release it (#5); a `Benefit approved:` line in the
 # visible-change section hides the real visible change under it (#6); a `Benefit approved:` line under `Nothing visible
-# changes.` puts the issue behind the visible-change gate (#9); a broken Depends on: line loses to the benefit hold,
+# changes.` puts the issue behind the visible-change gate (#9); a plan line that is not the body's last (the one a
+# plan's filing adds) is wording of the section, not dropped as the filing's line (#10); the owner's `Benefit approved:`
+# line appended after the filing's plan line does not make that plan line the section's wording (#11); a broken Depends on: line loses to the benefit hold,
 # which no yes on the line can lift (#7).
 t_benefithold() {
   local why deps='the line "Depends on: # 2 3", not a list of issues in the form #N'
@@ -94,7 +96,9 @@ t_benefithold() {
     6 before $'Add an export.\n\n## What customers or staff will see\nBenefit approved: owner, 2026-11-27\nStaff get a new export button.'
     7 deps $'Speed up the cache.\n\nDepends on: # 2 3\n\nBenefit: Not measured.'
     8 free 'Fix the cache key.'
-    9 free $'Speed up the cache.\n\nNot measured.\n\n## What customers or staff will see\nNothing visible changes.\n\nBenefit approved: owner, 2026-11-27')
+    9 free $'Speed up the cache.\n\nNot measured.\n\n## What customers or staff will see\nNothing visible changes.\n\nBenefit approved: owner, 2026-11-27'
+    10 before $'Add an export.\n\n## What customers or staff will see\nPlan: other 0123456789ab\nNothing visible changes.'
+    11 free $'Speed up the cache.\n\nNot measured.\n\n## What customers or staff will see\nNothing visible changes.\n\nPlan: plain 0123456789ab\n\nBenefit approved: approve and build')
   local -A who=([5]=true)
   local i list=() bad
   for ((i = 0; i < ${#cases[@]}; i += 3)); do list+=("$(benefitbody "${cases[i]}" "${cases[i + 2]}" "${who[${cases[i]}]:-}")"); done
@@ -116,8 +120,13 @@ t_benefithold() {
   fx_in 'ONLY="[7]" locked pick "" "" "$(cat "$STUB/issues.json")" 2> "$T/$CASE/pick.err"'
   [ -z "$(cat "$T/$CASE/run.out")" ] || fail "pick with --only [7] (body \"Depends on: # 2 3 ... Benefit: Not measured.\") waits or picks on its standard output, though no benefit approval can queue it: stdout $(cat "$T/$CASE/run.out"); stderr $(cat "$T/$CASE/pick.err")"
   # The Board names the hold as a rule of Conveyor's own (standing), not one of Rules, which cannot release it.
-  local got; got=$(loop snapshot --fresh | jq -c '.open.held | map(select(.issue == 1)) | .[0].reasons | map([.kind, .rule])')
+  local snap got; snap=$(loop snapshot --fresh)
+  got=$(jq -c '.open.held | map(select(.issue == 1)) | .[0].reasons | map([.kind, .rule])' <<< "$snap")
   [ "$got" = "$(jq -cn --arg w "$why" '[["standing", $w]]')" ] || fail "the snapshot's reasons for #1 (body \"Benefit: No live case known.\") are not one standing rule with the benefit reason: $got"
+  # The snapshot's own reader of the section (healthrun.py) lists the issues that wait for a visible yes: #11, whose
+  # plan line sits above the owner's `Benefit approved:` line, is not one of them, as with the pick's reader above.
+  got=$(jq -c '[.health.before[]?.issue]' <<< "$snap")
+  [ "$got" = '[6,10]' ] || fail "the snapshot's issues waiting for a visible yes are not #6 and #10 (#11 has \"Nothing visible changes.\", then its plan line, then \"Benefit approved: approve and build\"): $got"
 }
 benefitpicked() { # Picks the stub's issues as a pick reads them; fails on each issue whose held state is not its `held`.
   [ "$(jq length "$STUB/issues.json")" -gt 0 ] || fail "the case's fixture has no issues: $(head -c 300 "$STUB/issues.json")"

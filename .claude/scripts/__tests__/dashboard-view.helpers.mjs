@@ -529,6 +529,13 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
       (w.logAsks = w.logAsks || []).push(url);
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(w.logReply || { events: [], cursor: 0, more: false }) });
     }
+    // A plan's saved talk (GET api/plans/<id>/talk?repo=…, read when its chat is drawn and the plan record changed):
+    // w.talkReply(url) is the server's JSON ({messages}); with none, no message. w.talkAsks lists the addresses asked.
+    if (/^api\/plans\/[0-9a-f]{12}\/talk\?/.test(url)) {
+      assert.equal(opt, undefined, 'a plan\'s talk is read with a plain GET');
+      (w.talkAsks = w.talkAsks || []).push(url);
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(w.talkReply ? w.talkReply(url) : { messages: [] }) });
+    }
     // The Open at start choice the server keeps (GET open.json): w.openJson ({openAtStart}), a 404 with none.
     if (url === 'open.json') {
       assert.equal(opt, undefined, 'open.json is read with a plain GET');

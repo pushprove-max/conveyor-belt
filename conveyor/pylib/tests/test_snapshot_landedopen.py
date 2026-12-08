@@ -86,5 +86,37 @@ class LandedOpen(unittest.TestCase):
                          {"queued": 0, "you": 0, "labelOrRule": 2, "landed": 1, "landedOpen": 1, "belt": 0})
 
 
+def parent(rows, closed, fus=(), parents=None, more=()):
+    """open.umbrellas[0] of parent issue 74 whose parts are the issues the rows name (open) and closed (closed on
+    GitHub), with the review follow-up cards fus (testactions entries), the follow-up issues each card filed (parents)
+    and more open issues that are no part."""
+    nums = sorted({r["issue"] for r in rows if r["issue"] > 0})
+    ps = [{"number": n, "open": n not in closed, "ref": f"#{n}"} for n in sorted([*nums, *closed])]
+    iss = [{"number": 74, "title": "the plan", "labels": [], "body": "", "parts": ps}]
+    iss += [{"number": n, "title": f"t{n}", "labels": [], "body": ""} for n in [*nums, *more]]
+    i = {"iss": iss, "ua": [], "q": {"order": []}, "fu": "follow-up", "builtl": "built", "nobenefit": "no live benefit", "ow": [],
+         "prio": ["P0", "P1", "P2"], "shuts": ["shut", "owner shut", "engine shut"], "soff": [], "rb": {}, "tt": {"queued": list(fus)}}
+    s = types.SimpleNamespace(i=i, c=rows, ctl={"held": []}, splits={}, tid={}, parents=parents or {}, byis=lambda x: {})
+    return snapopen.openpart(s)["umbrellas"][0]
+
+
+class PartsDone(unittest.TestCase):
+    # Bug it catches (#3111): with Land as pr, a part whose card landed stays open until its pull request is merged, and
+    # the parent counted only its closed parts: 3 of 9 done while 8 were built. The one on the belt is not done.
+    def test_landed_open_parts_count_done(self):
+        rows = [row(n) for n in (75, 76, 77, 81, 82)] + [{"card": "c83", "issue": 83, "step": "build", "result": "", "x": {}}]
+        u = parent(rows, closed=[78, 79, 80])
+        self.assertEqual((u["done"], u["all"], u["notClosed"], u["inFlight"]), (8, 9, 5, [83]))
+
+    # Bug it catches: a part whose card landed counted as done while a card of it was still open: its review follow-up
+    # card (75), or the follow-up issue its card filed (77). Once the follow-up card landed (76), the part is done.
+    def test_open_follow_up_keeps_the_part_not_done(self):
+        fus = [{"id": "t1", "card": "c-t1", "label": "Review follow-up of #75", "parent": 75},
+               {"id": "t2", "card": "c-t2", "label": "Review follow-up of #76", "parent": 76}]
+        rows = [row(75), row(76), row(77), row(0, card="c-t2")]
+        u = parent(rows, closed=[], fus=fus, parents={"90": 77}, more=[90])
+        self.assertEqual((u["done"], u["notClosed"]), (1, 1))
+
+
 if __name__ == "__main__":
     unittest.main()

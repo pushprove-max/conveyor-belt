@@ -3,7 +3,7 @@
 $openpart there): the column of each ($cols, for moved.json), open (held, umbrellas, issues, split), and the newest
 card of an issue when the owner or the engine shut it (shutcard; depstate is cards.depstate())."""
 from ..ruletext import paragraphs
-from .cards import needs
+from .cards import followup, needs, tadone
 from .jqv import alt, capture, each, g, jin, tonumber, tostring, truth, unique
 from .upnext import level, openedby
 
@@ -146,6 +146,26 @@ def heldcount(h):
     return "landedOpen" if h.get("landedOpen") is not None else "labelOrRule"
 
 
+def partbuilt(s, n, hl, op, seen=frozenset()):
+    """Whether open part n of a parent is built: its held row (hl) has the card reason foreman status prints as "card
+    landed" (its issue's last ended card landed, pushed or not, unmet Done-when items or not), and no card of it is
+    still open: a review follow-up card of it (testactions, its parent n) with no landed or not-shut closed line
+    (tadone()), a follow-up issue its cards filed (s.parents) still open among op and not built itself, or a slice
+    card of its split still waiting (slicecards()). Bug: a part landed by a pull request not merged yet stays open, and
+    the parent showed it not done."""
+    h = next((h for h in hl if h["issue"] == n), None)
+    if n in seen or h is None or not any(w.get("kind") == "card" and w.get("step") == "landed" for w in h["reasons"]):
+        return False
+    sh = s.i["shuts"]
+    ended = {c.get("card") for c in s.c if tadone(c, sh)}
+    for x in each(alt(g(s.i, "tt", "queued"), [])):
+        if followup(x) and g(x, "parent") == n and not any(y in ended for y in (x.get("id"), x.get("card"), *each(alt(x.get("was"), [])))):
+            return False
+    if any(s.parents.get(tostring(f.get("number"))) == n and not partbuilt(s, f.get("number"), hl, op, seen | {n}) for f in op):
+        return False
+    return not any(c["state"] == "waiting" for c in alt(slicecards(s, n), []))
+
+
 ISSUE_LEAD = 600  # the most characters of an issue's lead
 
 
@@ -167,11 +187,16 @@ def openpart(s):
     mine = alt(g(alt(s.ctl, {}), "held"), [])
     u = {tostring(e.get("number")): e for e in up}
     hl = [heldrow(s, x, u, mine) for x in op if not jin(x.get("number"), ob) and not jin(x.get("number"), qd)]
-    unp = [h["issue"] for h in hl if any(w.get("notPushed") is True for w in h["reasons"])]
     # Landed and open for unmet items, which no label or rule holds (landedopen()): apart from labelOrRule, in landedOpen.
     hc = {tostring(h["issue"]): ("landedOpen" if h["landedOpen"] is not None else heldcount(h)) for h in hl}
+    # Each part's built state: done when its issue is closed or it is built (partbuilt()); notClosed counts the done
+    # parts whose issue is still open, and built names them. /units and the Board draw these and do not count again.
+    bt = {tostring(x.get("number")): [not truth(p.get("open")) or partbuilt(s, p.get("number"), hl, op) for p in x["parts"]]
+          for x in op if alt(x.get("parts"), []) != []}
     ums = [{"issue": x.get("number"), "title": alt(x.get("title"), "")[:200], "parts": [p.get("ref") for p in x["parts"]],
-            "done": sum(1 for p in x["parts"] if not truth(p.get("open")) or jin(p.get("number"), unp)), "all": len(x["parts"]),
+            "done": sum(bt[tostring(x.get("number"))]), "all": len(x["parts"]),
+            "notClosed": sum(1 for p, d in zip(x["parts"], bt[tostring(x.get("number"))]) if d and truth(p.get("open"))),
+            "built": [p.get("ref") for p, d in zip(x["parts"], bt[tostring(x.get("number"))]) if d and truth(p.get("open"))],
             "inFlight": [p["number"] for p in x["parts"] if isinstance(p.get("number"), (int, float)) and jin(p["number"], ob)],
             "closed": [p.get("ref") for p in x["parts"] if not truth(p.get("open"))]} for x in op if alt(x.get("parts"), []) != []]
     iss = sorted([{"issue": x.get("number"), "title": alt(x.get("title"), "")[:200], "lead": lead(x.get("body")), "priority": level(labels(x), i["prio"]), "labels": labels(x),

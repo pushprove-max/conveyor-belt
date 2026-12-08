@@ -11,8 +11,9 @@ const src = readFileSync(new URL('../../dashboard/parts/ct-shell-rules.js', impo
 const ctx = { window: { DASH_BENCH_PAGES: [] } };  // the Benchmarks views come from panels/index.js, loaded before it
 vm.runInNewContext(src, ctx);
 const CT = ctx.window.CT_SHELL;
-// Stage 4's rules (parts/plan-review.js, window.PLAN_REVIEW), loaded on their own: they reach no page until el() draws.
-const rvCtx = { window: {} };
+// Stage 4's rules (parts/plan-review.js, window.PLAN_REVIEW), loaded with the shell's rules they call (CT_SHELL): they
+// reach no page until el() draws.
+const rvCtx = { window: { CT_SHELL: CT } };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-review.js', import.meta.url), 'utf8'), rvCtx);
 const RV = rvCtx.window.PLAN_REVIEW;
 // Its results copied into this realm: an object of the vm's realm has another Object.prototype, so deepEqual refuses it.
@@ -93,8 +94,59 @@ test('plan review: each seat is estimated by its own model, and accepts are reco
   assert.deepEqual(plain(RV.estimate(p, [{ cli: 'claude', model: 'm3', effort: 'high' }], null)), { reviewers: null, judge: 0 });
   const f = (id) => ({ id, disposition: null });
   const st = { disp: { F1: { state: 'accept', reason: '' }, F2: { state: 'decline', reason: 'why' }, F3: { state: 'defer', reason: '' } } };
-  assert.deepEqual(plain(RV.dispositions(st, { findings: [f('F1'), f('F2'), f('F3'), { id: 'F4', disposition: { state: 'defer' } }] })),
-    [{ id: 'F2', how: 'decline', reason: 'why' }, { id: 'F3', how: 'defer' }, { id: 'F1', how: 'accept' }]);
+  assert.deepEqual(plain(RV.dispositions(st, { n: 1, findings: [f('F1'), f('F2'), f('F3'), { id: 'F4', disposition: { state: 'defer' } }] })),
+    [{ id: 'F2', how: 'decline', round: 1, reason: 'why' }, { id: 'F3', how: 'defer', round: 1 }, { id: 'F1', how: 'accept', round: 1 }]);
+});
+
+// Bug it catches: a disposition sent with no round, so `plan decide` recorded a decline made on round 1's F1 on round
+// 2's F1, another finding; or a recorded decline that could not be reopened (Reopen refused, or the open never sent),
+// so it stayed in the filing gate's exceptions; or a draft left from before another tab recorded a disposition sent
+// over it with no Reopen.
+test('plan review: each disposition names its round, and a recorded one is changed only after a Reopen', () => {
+  const st = { disp: {} }, f = { id: 'F1', disposition: { state: 'decline', reason: 'old' } }, r = { n: 2, findings: [f] };
+  assert.equal(RV.dispositions({ disp: { F1: { state: 'defer', reason: '' } } }, { n: 7, findings: [{ id: 'F1', disposition: null }] })[0].round, 7);
+  assert.match(RV.dispose(st, f, 'defer'), /F1 is declined already: Reopen it first/);
+  st.disp.F1 = { state: 'defer', reason: '' };  // a draft from before the record: the record wins, and nothing is sent
+  assert.equal(RV.dispOf(st, f).state, 'decline');
+  assert.deepEqual(plain(RV.dispositions(st, r)), []);
+  assert.equal(RV.dispose(st, f, 'open'), '');
+  assert.equal(RV.dispOf(st, f), null, 'a reopened finding is open');
+  assert.deepEqual(plain(RV.dispositions(st, r)), [{ id: 'F1', how: 'open', round: 2 }]);
+  assert.equal(RV.dispose(st, f, 'defer'), '', 'a reopened finding takes another disposition');
+  assert.deepEqual(plain(RV.dispositions(st, r)), [{ id: 'F1', how: 'defer', round: 2 }]);
+  const free = { disp: {} }, open = { id: 'F2', disposition: null };
+  RV.dispose(free, open, 'defer'); RV.dispose(free, open, 'open');
+  assert.deepEqual(plain(RV.dispositions(free, { n: 2, findings: [open] })), [], 'an unsent defer reopened is nothing to send');
+});
+
+// Bug it catches: Review plan's reviewers put on the Rules role's seat, not on the Reviewer seat picked in Start plan,
+// so the review ran on a model the operator did not choose.
+test('plan review: a new reviewer starts on the Reviewer seat of Start plan', () => {
+  const rules = { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', other: false }, picked = { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', other: false };
+  const seat = (holder, prop) => { if (!holder[prop]) holder[prop] = { ...rules }; return { seat: holder[prop], cannot: '' }; };
+  const dr = { reviewer: picked, judge: null };
+  const x = RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr, seat });
+  assert.equal(x.cannot, '');
+  assert.deepEqual(plain(x.body.seats), [{ cli: 'claude', model: 'claude-opus-5-5', effort: 'high', lens: 'architecture' }]);
+  assert.deepEqual(plain(RV.armOf({ plan: { id: 'p2', seatsMax: 6 }, dr: { reviewer: null, judge: null }, seat }).body.seats[0]),
+    { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', lens: 'architecture' }, 'with no Start plan seat, the Rules role\'s');
+});
+
+// Bug it catches: Review plan sent an OpenCode seat picked from the model menu as its bare provider/model, which
+// `plan review` (planseat(), lib/planrun.sh) refuses: it takes opencode:<provider>/<model>, as Start plan sends it.
+test('plan review: an OpenCode reviewer or Judge seat is sent as opencode:<provider>/<model>', () => {
+  const oc = { cli: 'opencode', model: 'acme/m1', effort: 'high' }, cx = { cli: 'codex', model: 'm1', effort: 'low' };
+  assert.deepEqual(plain(RV.reviewBody({ reviewers: [{ lens: 'ux' }, { lens: 'scope' }] }, [oc, cx], { ...oc, model: 'opencode:acme/m2' })), {
+    seats: [{ cli: 'opencode', model: 'opencode:acme/m1', effort: 'high', lens: 'ux' }, { cli: 'codex', model: 'm1', effort: 'low', lens: 'scope' }],
+    judge: { cli: 'opencode', model: 'opencode:acme/m2', effort: 'high' },
+  });
+});
+
+// Bug it catches: a finding that names a decision only in its quote's artifact (`decision/D-01`, as a reviewer quotes a
+// saved decision) got no Open D-01 link, as linksOf read each quote's anchor or text but never its artifact.
+test('plan review: a finding links to the decision its quote\'s artifact names', () => {
+  const f = { title: 'The store is unsafe', detail: '', quotes: [{ artifact: 'decision/D-01', anchor: 'Files', match: '' }] };
+  assert.deepEqual(plain(RV.linksOf(f, ['D-01', 'D-02'], []).decisions), ['D-01']);
 });
 
 // Bug it catches: a picked issue's or report's brief held only its number or path and title, which the planner, in a
@@ -106,4 +158,64 @@ test('planRecords: an issue\'s brief carries its lead, a report\'s what it found
   assert.equal(CT.planRecords('issue', { board }, 'b')[0].brief, 'Plan GitHub issue #7: Slow scan\n\nScan only new commits.');
   assert.equal(CT.planRecords('report', { rules }, 'b')[0].brief,
     'Plan from research report reports/2026-12-05/queue.md: Queue latency\n\nIt found: Reduce queue snapshot latency on 500-issue repos.');
+});
+
+// Bug it catches: a saved message of a run the page started (whose lines the chat has) shown again, the owner's and
+// the planner's turns swapped, or a line of another shape (no run, another role, no text) drawn as a message.
+test('planTalk: the saved talk as chat lines, a run the page followed and a line of another shape left out', () => {
+  const msgs = [{ run: 1, role: 'user', text: 'Plan the queue.' }, { run: 1, role: 'assistant', text: 'Two options.' },
+    { run: 2, role: 'user', text: 'Which one?' }, { run: '3', role: 'user', text: 'x' }, { run: 3, role: 'system', text: 'x' }, { run: 3, role: 'user' }, null];
+  assert.deepEqual(plain(CT.planTalk(msgs, 'p1', 'claude · opus · high', [2])), [
+    { role: 'you', actor: 'you', text: 'Plan the queue.', live: false, plan: 'p1', run: 1, saved: true },
+    { role: 'planner', actor: 'claude · opus · high', text: 'Two options.', live: false, plan: 'p1', run: 1, saved: true }]);
+  assert.deepEqual(plain(CT.planTalk('not a list', 'p1', '', undefined)), []);
+});
+
+// Bug it catches: the chat not put in run order (a note said after run 1 shown after run 2's saved prompt), a page line
+// shown again once the saved talk has its role for that run, or a page line not yet saved (run 2's answer) dropped.
+// The saved talk has no answer for run 2, so a page line stays and the sort decides where each line goes.
+test('planChat: saved talk and page lines in run order, a page line of a saved run and role left out', () => {
+  const msgs = [{ run: 1, role: 'user', text: 'Plan the queue.' }, { run: 1, role: 'assistant', text: 'Two options.' },
+    { run: 2, role: 'user', text: 'Which one?' }];
+  const local = [
+    { role: 'planner', actor: 's', text: 'Take the first.', live: true, plan: 'p1', run: 2 },
+    { role: 'you', actor: 'you', text: 'Which one?', live: false, plan: 'p1', run: 2 },
+    { role: 'error', actor: 'conveyor plan', text: 'Not armed.', live: false, plan: 'p1', at: 1 },
+    { role: 'planner', actor: 's', text: 'Two opt', live: true, plan: 'p1', run: 1 }];
+  assert.deepEqual(plain(CT.planChat(msgs, local, 'p1', 's')).map((m) => `${m.role}:${m.text}`), [
+    'you:Plan the queue.', 'planner:Two options.', 'error:Not armed.', 'you:Which one?', 'planner:Take the first.']);
+});
+
+// Bug it catches: a filing that stopped part way, whose review then went stale (a new batch saved with `plan artifact`),
+// shut stage 5, so its journal and the steps to go on with an ambiguous issue were no longer shown.
+test('planStages: a plan with a filing journal keeps stage 5 open though its review is stale', () => {
+  const rec = { id: '0123456789ab', saved: { decision: true, mockup: true, review: false, filed: false },
+    filing: { state: 'stopped', reason: 'gh timed out', running: false, issues: [] } };
+  const saved = plain(CT.planSaved(rec));
+  assert.equal(saved.filing, true, 'a record with a filing journal');
+  const r = plain(CT.planStages(saved, 5));
+  assert.deepEqual(r.stages.map((s) => s.open), [true, true, true, true, true]);
+  assert.equal(r.at, 5, 'stage 5 asked for is shown');
+  assert.equal(CT.planStages(plain(CT.planSaved({ ...rec, filing: null })), 5).at, 4, 'with no journal, a stale review still shuts stage 5');
+});
+
+// Stage 5's rules (parts/plan-file.js, window.PLAN_FILE), loaded on their own: they reach no page until el() draws.
+const pfCtx = { window: {} };
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-file.js', import.meta.url), 'utf8'), pfCtx);
+const PF = pfCtx.window.PLAN_FILE;
+
+// Bug it catches: a `Visible change approved:` line carried over in the batch body when the planner changed @2's
+// visible wording armed File with no yes of yours to the new wording.
+test('plan file gate: an approval line in the batch body is no yes to the visible wording', () => {
+  const x = (at, more) => ({ at, title: `Issue ${at}`, body: 'b', ui: false, seen: 'none', section: null, approved: false, benefit: 'ok', ...more });
+  const two = x(2, { seen: 'change', section: 'The list shows the new wording.', approved: true });
+  const p = { id: '0123456789ab', planRev: 3, batch: [x(1), two], filing: null };
+  const st = { pre: { rev: 3, ok: true, text: '' }, yes: {} };
+  assert.equal(PF.visibleNeed(two).need, 'ask', 'a carried approval line still asks for your yes');
+  assert.deepEqual(plain(PF.gate(p, st)).ok, false, 'File stays off with no yes to the wording now');
+  st.yes[2] = 'The list shows the old wording.';
+  assert.equal(PF.visibleNeed(two, st.yes[2]).need, 'changed', 'a yes to the old wording is cancelled');
+  assert.equal(PF.gate(p, st).ok, false);
+  st.yes[2] = two.section;
+  assert.equal(PF.gate(p, st).ok, true, 'File is on once the wording now has your yes');
 });

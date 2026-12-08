@@ -259,7 +259,9 @@ the note under **Pause all projects** say what the button does, at each width.
     over it or tap it to see what the card does while it waits. A main-red fix that takes a slot beyond the cap shows
     "beyond the cap" and why. These two show with every project shown too. Above the
     columns, each open parent issue is one row: its title, its parts done of all with a bar, and each part being built
-    with its step. Open the row to see each part as landed, building, waiting or blocked. A part in Held or Queue has
+    with its step. A part is done when its issue is closed, or when its card landed and no card of it (a follow-up or
+    a slice) is still open. When some done parts are still open on GitHub, the count says how many: `8 of 9 done, 5
+    not closed yet`. `/units` shows the same count in PICK ORDER. Open the row to see each part as landed, building, waiting or blocked. Each done part shows as landed. A part in Held or Queue has
     **Show its card**. A blocked part is also in Needs you ([Issues](commands.md#issues)). In the Control Tower
     v2, a part that is building, blocked or landed has **Show its card** too. It opens the card in a drawer
     at the right: **Card #N** with its step, start time, cost and seats and **Open on Live Floor**; **Blocked #N**
@@ -678,7 +680,9 @@ hides it there. When you leave **Plan**, the dock is open or closed again as it 
 **Plan** shows the planner's five stages in a list on the left: **Start plan**, **Decisions**, **Mockup lab**,
 **Review plan** and **File held issues**. The stage you are on is on the right, with **Previous stage** and **Next
 stage**. A stage gets a tick only when the plan has saved its result. You can open a stage only when each stage
-before it has a tick. Clicks do not change the ticks. Plan shows one project at a time. Use the steering bar to pick
+before it has a tick. **File held issues** also opens when a filing of the plan has started, even if the review is
+stale, so you can see its journal and go on with it. **Mockup lab** gets a tick without a mockup when the plan's batch
+names no mockup and no issue has a `Mockup lines:` line. Clicks do not change the ticks. Plan shows one project at a time. Use the steering bar to pick
 the project. Each project keeps its own stage, the plan you opened and its Start plan draft when you change to another
 project.
 
@@ -732,10 +736,11 @@ a version again with the same name, the frame shows an error until the Board rea
 do not show on the new version. Each time the Board shows the mockup, it reads the version again before you can
 put a pin or a box on it. If the frame shows that error, you cannot put a pin or a box on that version until the
 Board reads the plan again. If the version changes while the form is open, **Save** does not keep the new pin or
-box: click **Cancel** and put it again. At 768px you cannot
+box: click **Cancel** and put it again. **Save** also keeps a pin or a box only if the frame you put it on showed that
+version, not the error. At 768px you cannot
 put pins. Each pin has **Edit**, **Delete**, **Reply** and **Mark addressed**. **Undo** cancels the last change.
-**Update mockup from open pins** asks you to confirm in the bar, then sends the open pins to the planner. The pins
-stay in this browser tab only.
+**Update mockup from open pins** asks you to confirm in the bar, then sends the open pins to the planner. Its
+answer becomes the plan's new mockup (`conveyor.sh plan mockup`). The pins stay in this browser tab only.
 
 **Compare** opens a window with two versions: pick the version before and the version after. **Side by side** shows
 the two. **Curtain slider** shows the version before on the left of the slider and the version after on the right.
@@ -744,8 +749,8 @@ versions, and makes the list again each time you pick a different pair. If it ca
 after the Board reads the plan again.
 
 **Review plan** is the fourth stage. Pick 1 to 6 reviewers, and a lens for each one. **+ Add reviewer** stops at 6,
-and **Remove** stops at 1. Each reviewer has its own CLI, model and effort. A new reviewer starts on the model of the
-Reviewer role in **Rules**. The **Judge** uses the Judge seat of **Start plan**, and you can change it here. The Judge
+and **Remove** stops at 1. Each reviewer has its own CLI, model and effort. A new reviewer starts on the Reviewer seat
+of **Start plan**. The **Judge** uses the Judge seat of **Start plan**, and you can change it here. The Judge
 is not one of the reviewers, and you can turn it off. The stage shows the estimate for the reviewers and the estimate
 for the Judge apart. Each seat costs about what a review seat on its CLI, model and effort cost on this host until
 now. A seat on a model that this host has not used for a review yet has no estimate. **Review plan** asks you to
@@ -759,12 +764,18 @@ decision or mockup, with the quoted words and if they match. Each open finding h
 with reason** and **Defer**. **Decline with reason** opens a form below the finding. **Record decline** keeps the
 decline only when you type a reason. **Accept into plan** marks the review stale: change the plan, then review it
 again. The review is also stale when the plan changed after it, for example after a planner turn. A finding you
-marked shows **not sent** until you send it, and **Reopen** opens it again. A finding that names a decision (for
-example `D-01`) has a button that opens that decision in **Decisions**. A finding that names a pin (for example
+marked shows **not sent** until you send it, and **Reopen** opens it again. A finding with a recorded disposition
+also has **Reopen** while the review is not stale: it shows **reopened, not sent**, and you can mark it again before
+you send it. If another tab records a new disposition of that finding first, the stage shows the new one and does not
+send your reopen. A finding that names a decision (for
+example `D-01`), or quotes the decision by the name it was saved as (for example `decision/d1`), has a button that
+opens that decision in **Decisions**. A finding that names a pin (for example
 `pin #2`) has a button that opens that pin in the **Mockup lab**, on the version, width and theme of the pin. A pin on
 a mockup version that was saved again since has no button. **Send dispositions** records each finding you marked with
-`plan decide`, the declines and defers first and the accepts last. The filing gate then reads each decline and its
-reason. If Conveyor refuses one, the bar tells you which findings it recorded and why it stopped. A stale review
+`plan decide` on the round you marked it on, the declines and defers first and the accepts last. The filing gate then
+reads each decline and its reason. If a new review round started since, Conveyor refuses the marks of the old round.
+If someone recorded a finding again after the Board read it, Conveyor refuses your mark of that finding. If
+Conveyor refuses one, the bar tells you which findings it recorded and why it stopped. A stale review
 takes no more dispositions. When a new review round starts, the marks you did not send are cleared. If the Board
 cannot read the review, the stage tells you why. If it cannot read some findings, the stage tells you how many it did
 not show.
@@ -776,12 +787,14 @@ decision on the Decisions stage. Each issue shows its
 title and its states: **Created**, **Held**, **Visible change**, **Benefit** and **Mockup registration**. Open **Exact
 Markdown body, as it is filed** to see the body as GitHub gets it, with the plan's line at its end. A `Depends on:`
 line names `@k` by its issue number once `@k` is filed. **Run preflight** does each check of the filing on the build
-machine, and files nothing. If a check fails, the box shows the first refusal of the batch validator, in its own words.
+machine, and files nothing. If a check fails, the box shows the first refusal of the batch validator, in its own words,
+with each line it gives, for example each mockup control that no issue builds.
 If the plan changes while the preflight runs, the Board keeps no answer, and the bar asks you to run it again.
 If this stage closes while the preflight runs (for example, a stage before it is no longer done), the bar shows the answer.
 If the stored batch is not one that a filing takes, the box shows no issues: run the preflight to see why. **File N held issues** is on only when the preflight of the plan's revision now passes, and you approved
 each visible change. An issue with a section `## What customers or staff will see` that names a change shows
-**Approve visible wording**. Your yes holds only for that wording. If the planner changes the wording, the yes is
+**Approve visible wording**. A `Visible change approved:` line in the body is not your yes. Your yes holds only for
+that wording. If the planner changes the wording, the yes is
 cancelled and the issue shows **Wording changed: approve it again**. The yes stays in this browser tab only, and puts
 no `Visible change approved:` line in the issue. **File** asks you to confirm in the bar, with the
 plan's revision. Only an admin can run a preflight or file a plan.
@@ -796,15 +809,15 @@ on with the filing** goes on. A filed issue shows **Hold not confirmed yet** unt
 built label off.
 
 Each stage has the plan chat below it. On **File held issues**, the chat is beside the box. Each plan has its own chat: when you open another plan, the chat shows only
-what you and its planner said. Text that you typed and did not send stays with its plan. Type a question and press Enter: it goes to the planner of the plan in view at once. The answer comes into the chat while the planner writes it, with **Stop**. **Stop** asks you to confirm in the
+what you and its planner said. The chat starts with the plan's saved talk, also after you reload the Board. An answer that the plan saves later comes into the chat when the plan list shows the change. Text that you typed and did not send stays with its plan. Type a question and press Enter: it goes to the planner of the plan in view at once. The answer comes into the chat while the planner writes it, with **Stop**. **Stop** asks you to confirm in the
 bar, as **Stop run** does, a stop of the run of the plan in view. The chat takes these commands. Type `/help` to
 see them. A command button below the chat keeps the text that you typed and did not send:
 
 - `Option A` to `Option D` picks that option of the decision on the Decisions stage, as a click on its card does.
 - `more options`, `/review`, `/mockup` and `/file` do not run at once. Each asks you to confirm in the bar, with the
   plan's revision, as the button of the same action does. `more options` sends the request to the planner. `/review`
-  starts a review of the plan (`conveyor.sh plan review`) on the **Reviewer** and **Judge** seats of **Start plan**,
-  with the lens `general`. The review continues on the host after the bar shows that it started. If a seat is not
+  starts the same review as **Review plan** (`conveyor.sh plan review`), with the reviewers, lenses and Judge of the
+  **Review plan** stage. The review continues on the host after the bar shows that it started. If a seat is not
   complete or cannot start, the chat tells you why and nothing is sent. `/mockup` asks the planner for the mockup,
   and its answer becomes the plan's mockup (`conveyor.sh plan mockup`). `/file` files the plan's held issues. When
   **File** is off, `/file` tells you why and does nothing.

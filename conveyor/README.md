@@ -361,7 +361,11 @@ seconds that the pick held the lock. The pick writes that line last, just before
 A pick reads the card queue once: the queue of issues, and the queue of cards with no GitHub issue with the cards
 their `Depends on:` lines name. With the lanes on, the lanes' plan and the pick use that one reading. The pick asks
 for the cards that the `Depends on:` lines name all at once, and only for cards that it can start: a held card and a
-card on the belt are not read. When no issue is queued, the same-file check does not read the card queue.
+card on the belt are not read. The same-file check also covers cards with no GitHub issue: it reads the ready cards
+of the card queue that the free slots can start, beside the cards on the belt, with or without a queued issue. Such a
+card waits only on a card on the belt, by a `Depends on:` line in its entry. When the check adds such a line, that
+turn starts only the cards the check read, and the next turn checks the others first. The next turn removes that line
+when the card or issue it names ends blocked, closed or shut, also after a `retry` of that card.
 
 A finished card stays in the live card records (`cards.jsonl` in the state folder) for 2 days after its last line.
 A finished card is one that was closed or shut, or one that landed and was pushed. If the card has a GitHub issue, the
@@ -371,7 +375,10 @@ after the 2 days. A follow-up has ended when a card of it landed or was pushed a
 ended too. The state of its GitHub issue does not count. A follow-up with no card yet, one that is building or blocked,
 one with only a shut card, and one closed on GitHub with no card have not ended. A follow-up whose card landed, and
 whose own follow-ups have ended, has ended even when its issue is still open. A follow-up that has not ended keeps its parent card live, and through that parent each card above it in the chain. A card given back with `conveyor.sh retry` keeps its lines in `retried.jsonl`, so the next card of its issue can
-start from its kept work.
+start from its kept work. When the kept patch no longer applies to main and the card goes on to a session, git first
+merges it onto main three ways. If the merge leaves no conflict, the card starts from the merged change, and its
+session and review follow. If the merge leaves a conflict, a session brings the kept patch onto main. A card that would
+land with no review, or whose review loop had finished, gets no merge: a session brings its kept patch onto main.
 Before the pick, the turn moves the lines of these older cards to `archive/`
 in the state folder. The move runs one time in an hour. It moves at most 2,000 cards in one run, the oldest first. If
 more cards are left, the next turn moves the next ones, also within the hour. The card records' lines go to
@@ -862,7 +869,7 @@ date.
 | `--settings` (the card's settings file; `{}` in the call's folder for a call with no tools) | `lib/control.sh`: `claudeargs()`, for `builder()`, `askmodel()`, `startcheck()` and `routecall()` | 2.1.334 | 2026-12-02: the call ran the `PreToolUse` hook of the settings file |
 | `--settings` (a debugger's sandbox, from `tadebugbox()`) | `lib/testaction.sh`: `tarun()` | none | not shown: on 2.1.334 the sandbox could not start on the check machine (`apply-seccomp` was refused), so the debugger's shell command stopped before it ran |
 | `--add-dir` | `lib/review.sh`: `claudereview()`, `judgecall()` | 2.1.334 | 2026-12-02: the calls read a file in the added folder |
-| `--no-session-persistence` | `startcheck()`, `routecall()`, `askmodel()`, `claudereview()`, `judgecall()`, `tarun()` | 2.1.334 | 2026-12-02 |
+| `--no-session-persistence` | `startcheck()`, `routecall()`, `askmodel()`, `claudereview()`, `judgecall()`, `tarun()`, `lib/planrun.sh`: `planexec()` | 2.1.334 | 2026-12-02 |
 | `--output-format stream-json` with `--verbose` | `builder()`, `claudereview()`, `judgecall()`, `routecall()`, `tarun()` | 2.1.334 | 2026-12-02 |
 | `--output-format json` | `lib/pick.sh`: `askmodel()` | 2.1.334 | 2026-12-02 |
 | `--json-schema` (`schema/judge.schema.json` for a review's judge and its replay; the caller's schema for `askmodel()`), when `lib/control.sh`: `claudedyn()` finds it in `claude --help` | `lib/review.sh`: `judgecall()`; `lib/pick.sh`: `askmodel()` | 2.1.334 | 2026-12-02: each call's result had `structured_output` |
@@ -914,6 +921,7 @@ date.
 | `--enable hooks`, `--disable unified_exec_tty` | `lib/session.sh`: `builder()` | 0.171.0 | 2026-12-02 |
 | `--dangerously-bypass-hook-trust`, `-c hooks.PreToolUse=` | `lib/session.sh`: `builder()`; `cxready()` finds `--dangerously-bypass-hook-trust` in `codex exec --help` | 0.171.0 | 2026-12-02: the guard hook ran the `PreToolUse` hook of the settings file on the call's shell command |
 | `--skip-git-repo-check` | `startcheck()`, `routecall()`, `askmodel()` | 0.171.0 | 2026-12-02 |
+| `--ephemeral` | `lib/planrun.sh`: `planexec()`, for the seats of a plan review | none | not checked |
 | `-o <file>` (the last message) | `askmodel()`, `codexreview()`, `judgecall()` | 0.171.0 | 2026-12-02 |
 | `--output-schema <file>`, when `codexcaps()` finds it in `codex exec --help`: `schema/judge.schema.json` for a review's judge and its replay, the caller's schema for `askmodel()`, each with every property required (`CXSTRICT`); the last message is then that JSON | `judgecall()` (its answer read by `jq/judgelines.jq`), `askmodel()` | none | not seen: no run has shown a structured answer |
 | `codex exec --help`, `codex --version` | `lib/session.sh`: `cxready()`; `lib/control.sh`: `codexcaps()` reads `codex exec --help`; `lib/requires.sh`: `req_state()` reads `codex --version` | 0.171.0 | 2026-12-02 |

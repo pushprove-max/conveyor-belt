@@ -39,8 +39,8 @@ test('dockMove: entry to Plan folds and keeps the state, a move in Plan keeps n\
 // or took a saved of another shape (a string "true", an extra key) as done.
 test('planSaved: the record\'s saved flags, only of the shape plansaved() gives', () => {
   assert.deepEqual(plain(CT.planSaved({ ...PLAN, saved: SAVED({ decision: true, review: true }) })),
-    { plan: true, decision: true, filed: false, mockup: false, review: true });
-  const off = { plan: true, decision: false, filed: false, mockup: false, review: false };
+    { plan: true, filing: false, decision: true, filed: false, mockup: false, review: true });
+  const off = { plan: true, filing: false, decision: false, filed: false, mockup: false, review: false };
   assert.deepEqual(plain(CT.planSaved(PLAN)), off, 'no saved: an older engine');
   assert.deepEqual(plain(CT.planSaved({ ...PLAN, saved: SAVED({ decision: 'true' }) })), off);
   assert.deepEqual(plain(CT.planSaved({ ...PLAN, saved: { ...SAVED({ decision: true }), more: true } })), off);

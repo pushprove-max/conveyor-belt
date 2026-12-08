@@ -68,6 +68,20 @@ t_packfiletimes() {
   jq -e 'select(.step == "test") | .clocks | has("t/x.test.py")' <<<"$(tail -n 1 "$ST/cards.jsonl")" > /dev/null \
     || fail "the test line has no time of t/x.test.py: $(tail -n 1 "$ST/cards.jsonl")"
 }
+# Self-heals entry h343a1bc4bcde. Bug it catches: the one-file runner logged no `TESTRUN sec` line for an engine case
+# file (.conveyor/test-file.sh, its share_casefile() branch), the files whose test lines Health warned had no times;
+# t_packfiletimes runs a Python file alone. The runner is called directly in a copy of its checkout. The case file is a
+# stand-in that writes its time to CONVEYOR_TEST_TIMES as the case runner's case_times() (conveyor/tests/lib.sh) does:
+# the real runner, run from inside a case, would time this case's own runner, not the file.
+t_packfilecasetime() {
+  local k=$T/$CASE/pk out
+  mkdir -p "$k/.conveyor" "$k/conveyor/tests" "$k/log" && cp "$SRC/../.conveyor/test-file.sh" "$SRC/../.conveyor/test-share.sh" "$k/.conveyor/" \
+    && printf '%s\n' 'printf "zz.test.sh\t2.5\t1.5\n" > "$CONVEYOR_TEST_TIMES"; echo "ok zcase"' > "$k/conveyor/tests/zz.test.sh" \
+    || fail "the runner's checkout could not be made"
+  out=$(cd "$k" && CONVEYOR_TEST_LOG=$k/log bash .conveyor/test-file.sh conveyor/tests/zz.test.sh 2>&1) || fail "the one-file runner failed on the case file: $out"
+  [ "$(cat "$k/log/test-file.log" 2>&1)" = $'TESTRUN sec\tconveyor/tests/zz.test.sh\t2.5\t1.5' ] \
+    || fail "the one-file runner did not log the case file's time from its runner: $(cat "$k/log/test-file.log" 2>&1); output: $out"
+}
 # Bug it catches: a Python test file run alone had no path to the engine code, so its `from pylib import ...` failed
 # (as conveyor/pylib/tests/test_watchloop.py did); the suite's unit runner gives that path, the one-file runner did not.
 t_packfilepypath() {

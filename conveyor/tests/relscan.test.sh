@@ -275,15 +275,21 @@ t_relscansametext() {
 # until the test lets it go; then `release-scan file` (rsfile()) marks line 3 filed, and relrec() sets the record's main.
 # A flock stand-in on their PATH says when each waits on the record's lock; an end before that says it did not wait.
 # All three updates must be in the record at the end. BASH_ENV is empty so the engine runs the jq and flock on PATH, not
-# the runner's built-in ones (tools/sh-accel/load.sh).
+# the runner's built-in ones (tools/sh-accel/load.sh). The flock stand-in knows the lock by p_fdis() (bug: its
+# `/dev/fd/<n> -ef` test is false on macOS, so the case failed there with each writer right).
+# Self-heals entry hff2895105ab4. Bug it also catches: relrelost() (lib/machine.sh), which takes a failed release run's
+# restart mark off after a machine-restart, wrote the record under the release lock alone, so a dismiss between its
+# read and its rename was lost. The record carries that mark from the start; relrelost() runs as a fourth writer.
 t_relscanlock() {
-  local d=$T/$CASE/hold out jq fl fd x y lk=$T/$CASE/cards/release/run.json.lock; rssetup
+  local d=$T/$CASE/hold out jq fl fd x y z lk=$T/$CASE/cards/release/run.json.lock; rssetup
   loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
   out=$(rsscan) || fail "the scan failed: $out"
+  jq '.kind = "release" | .step = "release-prep" | .state = "failed" | .ended = "2026-01-01T00:00:00Z" | .restarted = "2026-01-01T00:00:01Z"' \
+    "$RUN" > "$RUN.new" && mv "$RUN.new" "$RUN" || fail "the restart mark could not be put on the record"
   jq=$(type -P jq) && fl=$(type -P flock) && mkdir -p "$d/bin" "$d/fbin" && mkfifo "$d/at" "$d/go" "$d/second" && printf '%s\n' '#!/usr/bin/env bash' \
     "case \"\$*\" in *dismissedItems*'\$back'*) \"$jq\" \"\$@\" > '$d/held'; r=\$?; echo at > '$d/at'; read -r _ < '$d/go'; cat '$d/held'; exit \$r ;; esac" \
     "exec \"$jq\" \"\$@\"" > "$d/bin/jq" && chmod +x "$d/bin/jq" \
-    && printf '%s\n' '#!/usr/bin/env bash' "[ /dev/fd/\"\$1\" -ef '$lk' ] && echo lock > '$d/second'" "exec \"$fl\" \"\$@\"" > "$d/fbin/flock" \
+    && printf '%s\n' '#!/usr/bin/env bash' ". '$SRC/lib/portable.sh' && p_fdis \"\$1\" '$lk' && echo lock > '$d/second'" "exec \"$fl\" \"\$@\"" > "$d/fbin/flock" \
     && chmod +x "$d/fbin/flock" || fail "the jq and flock stand-ins could not be made"
   exec {fd}<>"$d/second"
   (BASH_ENV='' PATH=$d/bin:$PATH loop release-scan dismiss test-sleep a.test.sh 2 --why 'it waits on purpose' > "$d/out" 2>&1; echo $? > "$d/rc") &
@@ -295,12 +301,18 @@ t_relscanlock() {
   (BASH_ENV='' PATH=$d/fbin:$PATH CARDS=$T/$CASE/cards bash -c '. "$1/lib/relrun.sh" && eval "$(grep -E "^(RELRUN=|relrec\(\))" "$1/commands/release-prep.sh")" \
     && declare -F relrec > /dev/null && relrec --arg m "relrec ran" ".main = \$m"' _ "$SRC" > "$d/out3" 2>&1; echo $? > "$d/rc3"; echo ended > "$d/second") &
   read -t 60 -r y <&"$fd" || y=none
+  # relrelost() of lib/machine.sh, with this project as the host's one record: machine-restart's call after a restart.
+  (BASH_ENV='' PATH=$d/fbin:$PATH RLMAIN=$R RLCARDS=$T/$CASE/cards bash -c '. "$1/lib/portable.sh" && . "$1/lib/machine.sh" \
+    && projects() { printf "r\t%s\t\n" "$RLMAIN"; } && reccards() { echo "$RLCARDS"; } && relrelost' _ "$SRC" > "$d/out4" 2>&1; echo $? > "$d/rc4"; echo ended > "$d/second") &
+  read -t 60 -r z <&"$fd" || z=none
   echo go > "$d/go"; wait; exec {fd}>&-
   [ "$x" = lock ] || fail "file did not wait on the record's lock while dismiss held its write of the record ($x): $(cat "$d/out2")"
   [ "$y" = lock ] || fail "relrec() did not wait on the record's lock while dismiss held its write of the record ($y): $(cat "$d/out3")"
-  [ "$(cat "$d/rc")" = 0 ] && [ "$(cat "$d/rc2")" = 0 ] && [ "$(cat "$d/rc3")" = 0 ] || fail "dismiss, file or relrec() failed: $(cat "$d/out" "$d/out2" "$d/out3")"
-  jq -e '.main == "relrec ran" and (.patternWarnings | [.dismissedItems[].line] == [2] and ([.items[] | select(.line == 3) | .filed] | length == 1 and .[0] != null))' "$RUN" > /dev/null \
-    || fail "the record lost dismiss's, file's or relrec()'s update, written at once: $(jq -c '{main, patternWarnings}' "$RUN")"
+  [ "$z" = lock ] || fail "relrelost() did not wait on the record's lock while dismiss held its write of the record ($z): $(cat "$d/out4")"
+  [ "$(cat "$d/rc")" = 0 ] && [ "$(cat "$d/rc2")" = 0 ] && [ "$(cat "$d/rc3")" = 0 ] && [ "$(cat "$d/rc4")" = 0 ] && [ ! -s "$d/out4" ] \
+    || fail "dismiss, file, relrec() or relrelost() failed: $(cat "$d/out" "$d/out2" "$d/out3" "$d/out4")"
+  jq -e '.main == "relrec ran" and .restarted == null and (.patternWarnings | [.dismissedItems[].line] == [2] and ([.items[] | select(.line == 3) | .filed] | length == 1 and .[0] != null))' "$RUN" > /dev/null \
+    || fail "the record lost dismiss's, file's, relrec()'s or relrelost()'s update, written at once: $(jq -c '{main, restarted, patternWarnings}' "$RUN")"
 }
 
 # Bug caught (review of #3054, F1): release-prep gave the scan to jq as one argument, so a scan whose dismissed list

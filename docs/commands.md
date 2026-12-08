@@ -79,6 +79,13 @@
   the check runs, your yes stays on that text with the line added. Until its next turn, the loop then starts only an
   issue that a card on the belt waits on. To remove a wrong
   dependency, use the Board's **Depends on…** ×, or `conveyor.sh control depends <issue> remove <N>`.
+- The same check also covers cards with no GitHub issue, such as split parts and review follow-ups. It sees each such
+  card on the belt by its card id, and it asks about the ready cards with no GitHub issue that the free slots can
+  start. Such a card waits only on a card on the belt. The check then adds `Depends on: <card id>` or
+  `Depends on: #N` to the card's entry, with no comment, and the card waits until that card lands. In that turn, the
+  loop starts only the cards that the check asked about, and the next turn asks about the others first. If that card
+  or issue ends blocked, closed or shut, the next turn removes the line, also after a `retry` of that card, and the
+  card is picked as before. An issue does not wait on a card with no GitHub issue.
 - Just before the build, a card reads its issue on GitHub again. If the issue has a `Depends on:` line that its pick did
   not read, the card goes back to the queue with no block. The card's log names the new dependencies, and the issue
   waits on them like any other.
@@ -855,7 +862,8 @@ Plans:
 - `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent. Its `saved` tells
   if the plan has a decision, a mockup, a review that is done and not stale, and its issues filed. Its `mockups`
   gives the `name` and `sha256` of each mockup, the last changed at the end. Its `decisions` has the text of each
-  decision of the plan, by name, read as JSON, or `null` when the text is not JSON. The decision `batch` is not in it.
+  decision of the plan, by name, read as JSON, or `null` when the text is not JSON. Its `decisionNames` gives the name
+  that each one was saved as, in the same order. The decision `batch` is not in either.
   Its `round` is the plan's last review round as `plan review` keeps it, or `null` when the plan has none. Its
   `seatsMax` is the most reviewers that `plan review` takes. Its `seatUsd` gives the mean cost of one review seat on
   this host for each CLI, model and effort, with `n`, the count of seats in the mean. A seat that reached no model is
@@ -879,10 +887,16 @@ Plans:
   `verdict` is the Judge's and `disposition` is yours. The consensus of a finding counts each reviewer seat, the
   failed ones too. A review does not start while a turn runs, or when the plan has spent its cap. Its seats are not
   stopped at the cap. Their costs go into `plans/spend.jsonl`. The costs of the reviewers go there before the Judge
-  starts, so a stop while the Judge runs keeps them.
-- `plan decide <id> <finding> accept|defer|decline [<reason file | ->]` records what you do with a finding of the last
-  review, for example `F1`. `decline` needs a reason with some text, and the decline goes into
-  `reviews/exceptions.jsonl`. `accept` makes the review stale: change the plan, then review it again.
+  starts, so a stop while the Judge runs keeps them. A Claude or Codex seat keeps no session of its CLI, so no other
+  seat can read its work there.
+- `plan decide <id> <finding> accept|defer|decline|open [<reason file | ->] [--round <n> [--decided <k>]]` records
+  what you do with a finding of the last review, for example `F1`. `decline` needs a reason with some text, and the
+  decline goes into `reviews/exceptions.jsonl`. `open` takes back what you recorded, and removes the decline from
+  `reviews/exceptions.jsonl`. `accept` makes the review stale: change the plan, then review it again. With
+  `--round <n>`, the command changes nothing when `n` is not the last review round, because each round numbers its
+  findings from `F1` again. Each finding of a review has `decided`, the count of times `plan decide` recorded it. With
+  `--decided <k>`, the command changes nothing when that count is not `k`, for example when someone else recorded the
+  finding after you read the review.
 - `plan gate <id>` exits 0 when the plan can be filed, and prints each finding that you declined. It exits 2 with the
   cause when there is no review, the last review is stale or did not end, the plan changed after it, a seat failed, or
   a P0 finding is open, deferred or accepted. A P0 stops the plan until a new review has no P0, or until you decline
@@ -908,8 +922,9 @@ Plans:
   that, `plan file <id>` prints the journal and files nothing again, so no issue is filed twice. Look for the
   ambiguous issue on GitHub. Then run `plan file <id> --found <its link>` if it is there, or
   `plan file <id> --not-filed` if it is not. The link must be an issue link of the repository of the filing: the
-  one `gh` filed in when the filing started (`GH_REPO`, else the repository of `gh repo set-default`). The command
-  records it (with `--found`, it holds the issue too) and files the issues after the last one filed. When the
+  one `gh` filed in when the filing started (`GH_REPO`, else the repository of `gh repo set-default`). `--found`
+  reads the issue from GitHub, and refuses it and changes nothing when its title or body is not that of the
+  ambiguous issue as `plan file` files it. The command records it (with `--found`, it holds the issue too) and files the issues after the last one filed. When the
   journal names no repository and no filed issue link, `--found` refuses each link and changes nothing. The same
   issue from another filing of the plan, in another repository, can look the same on GitHub, so the link you gave
   can be the wrong one. Look for the ambiguous issue by hand in each repository the plan can have been filed in. If
@@ -922,11 +937,13 @@ Plans:
   folder: `plan.json` (the plan's record), `messages.jsonl` (the talk), `events.jsonl` (the text as the model writes
   it, one event a line) and `runs/` (the output of each turn). `plans/spend.jsonl` holds what each turn spent. When
   the plan has spent its cap, or the cost of a turn is not known, `step` and `resume` exit 2 and start nothing. A
-  turn stops when its cost gets to the part of the cap that is left. A CLI that gives its cost only at the end of a
-  turn stops there. A plan writes no card record and no control record, so its errors, costs and rate limits do not
-  stop a card. A Claude plan uses the default login, or an account in the host file's `accounts`, whose usage limit
-  does not hold back the cards. If each account holds back the cards, `start`, `step` and `resume` exit 2. Through a
-  Claude proxy, a plan uses the builder's account.
+  turn stops when its cost gets to the part of the cap that is left. A Codex turn reads its cost from the session
+  file Codex keeps as it runs. A CLI that gives its cost only at the end of a turn stops there. Only the user that
+  runs Conveyor can open the folder `plans/`. A plan writes no card record and no control record, so its errors,
+  costs and rate limits do not stop a card. A Claude plan uses the default login, or an account in the host file's
+  `accounts`, whose usage limit does not hold back the cards. These are the cards on the project's seats and the
+  cards on their own seats (`control card`). If each account holds back the cards, `start`, `step` and `resume`
+  exit 2. Through a Claude proxy, a plan uses the builder's account.
 
 Lanes and the Foreman:
 

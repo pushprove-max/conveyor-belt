@@ -19,9 +19,10 @@ const DECISIONS = [
 ];
 const NONE = { decision: false, filed: false, mockup: false, review: false };
 // A plan record as `conveyor.sh plan list` gives it (lib/planrun.sh plan.json, with spent, saved and decisions: each
-// decision the plan saved, read as JSON, and null for one saved as text, plandecisions()).
+// decision the plan saved, read as JSON, and null for one saved as text, plandecisions(); seatsMax, the most reviewers
+// of a review).
 const PLAN = { id: '0123456789ab', planRev: 1, cli: 'claude', model: 'claude-opus-5-5', effort: 'high', planusd: 5, state: 'done', run: 1,
-  created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12, saved: NONE, decisions: [...DECISIONS, null] };
+  created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12, saved: NONE, decisions: [...DECISIONS, null], seatsMax: 6 };
 // The page on Plan with the plan list plans. A POST to api/plans… is kept in w.planPosts and answered 202 with run 2
 // of the plan it names (PLAN for a start); a read of a run's log is the shared fake server's (w.logReply, w.logAsks).
 async function page(plans = [PLAN]) {
@@ -164,13 +165,14 @@ test('a quick command keeps the text typed in the chat', async () => {
 
 // Bug it catches: a chat command that runs at once, or arms another action than its button (a review, a mockup,
 // more options or a filing sent with no confirmation bound to the plan's revision); a confirmed /review or
-// /mockup sent as a plain planner turn, which saves no review and no mockup: a review goes to its own route on Start
-// plan's Reviewer and Judge seats, a mockup to the route whose answer the engine saves as the plan's mockup; or /file
-// armed past the gate that keeps File off (parts/plan-file.js gate: here, a plan with no batch).
+// /mockup sent as a plain planner turn, which saves no review and no mockup: a review goes to its own route with the
+// seats Review plan arms (a new reviewer on Start plan's Reviewer seat, the Judge's), a mockup to the route whose
+// answer the engine saves as the plan's mockup; or /file armed past the gate that keeps File off (parts/plan-file.js
+// gate: here, a plan with no batch).
 test('more options, /review, /mockup and /file arm the same revision-bound confirmation as the buttons, and go to their routes', async () => {
   const w = await page();
   await chat(w, '/review');  // the Reviewer's role runs gpt-6.1-sol, which page() lists for no plan
-  assert.match(lastLine(w).textContent, /The Reviewer cannot start: a plan runs codex on gpt-6\.2-sol, not gpt-6\.1-sol\./);
+  assert.match(lastLine(w).textContent, /Reviewer 1 cannot start: a plan runs codex on gpt-6\.2-sol, not gpt-6\.1-sol/);
   const m = $(w, '#plan-reviewer-model');
   m.value = 'gpt-6.2-sol'; m.dispatchEvent(new w.Event('change', { bubbles: true }));
   $(w, '#plan-stage-2').click();
@@ -180,7 +182,7 @@ test('more options, /review, /mockup and /file arm the same revision-bound confi
   await chat(w, 'more options');
   assert.equal(barText(w), button, 'more options arms what + More options arms');
   assert.match(button, /Confirm \(plan 0123456789ab at rev 1\):Ask the planner for 2 more options of D-01/);
-  for (const [line, what] of [['/review', /Review plan 0123456789ab with the Reviewer \S+ · \S+ · \S+ and the Judge/],
+  for (const [line, what] of [['/review', /Run plan review on plan 0123456789ab with 1 reviewer and the Judge/],
     ['/mockup', /for its mockup, saved as the plan's mockup/]]) {
     await chat(w, line);
     assert.match(barText(w), new RegExp(`Confirm \\(plan 0123456789ab at rev 1\\):.*${what.source}`), line);
@@ -198,7 +200,7 @@ test('more options, /review, /mockup and /file arm the same revision-bound confi
   assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${PLAN.id}/review`, `api/plans/${PLAN.id}/mockup`], 'the refused /file sends no filing');
   const [review, mockup] = w.planPosts;
   assert.deepEqual(review, { url: `api/plans/${PLAN.id}/review`, body: { repo: 'sample',
-    reviewer: { cli: 'codex', model: 'gpt-6.2-sol', effort: 'medium' }, judge: { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' } } });
+    seats: [{ cli: 'codex', model: 'gpt-6.2-sol', effort: 'medium', lens: 'architecture' }], judge: { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' } } });
   assert.equal(mockup.url, `api/plans/${PLAN.id}/mockup`);
   assert.match(mockup.body.message, /one HTML page/);
 });
@@ -245,6 +247,70 @@ test('a change typed to a decision marks the review stale', async () => {
   const f = $(w, '#plan-dec-custom');
   f.value = 'keep the old name'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
   assert.ok(stale(w));
+});
+
+// Bugs it catches: (1) the saved talk was read once a page, so an answer saved after that read (a plan opened while it
+// was answering) never showed, even on Resume plan again; it is read again once the plan record changes. (2) The saved
+// talk left out the owner's message of every run the chat followed, so the prompt of a turn not sent from the chat box
+// (a confirmed mockup, Update mockup from open pins, Start plan) never showed; only its answer, which the chat
+// followed, is left out.
+test('the chat reads the saved talk again when the plan changes, with a mockup turn\'s prompt and its answer once', async () => {
+  const w = await page(), first = { run: 1, role: 'user', text: 'Plan the page.' };
+  const ask = 'Write the mockup of the plan from its decisions as they are now: one HTML page, with nothing before or after it. Your answer is saved as the plan\'s mockup.';
+  let talk = { messages: [first] };
+  w.talkReply = () => talk;
+  w.logReply = { events: [{ run: 2, kind: 'text', text: '<html>mock done</html>' }, { run: 2, kind: 'end', state: 'done', reason: null }], cursor: 3, more: false };
+  await chat(w, '/mockup');
+  $(w, '#plan-confirm').click();
+  // The host as it is after the run: the plan record changed (planRev), the talk saved with run 1's answer and run 2.
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, planRev: 2 }]) });
+  talk = { messages: [first, { run: 1, role: 'assistant', text: 'One page, two panes.' }, { run: 2, role: 'user', text: ask },
+    { run: 2, role: 'assistant', text: '<html>mock done</html>' }] };
+  await settle(); await settle(); await settle(); await settle();
+  const log = $(w, '#plan-chat-log').textContent;
+  assert.deepEqual(w.planPosts, [{ url: `api/plans/${PLAN.id}/mockup`, body: { repo: 'sample', message: ask } }]);
+  assert.equal(w.talkAsks.length, 2, 'the talk is read again once the plan record changed');
+  assert.match(log, /Plan the page\.[\s\S]*One page, two panes\./, 'the answer saved since the first read shows');
+  assert.equal(log.split('Plan the page.').length, 2, 'a saved line read again shows once');
+  assert.match(log, /Write the mockup of the plan from its decisions/, 'the saved prompt of the mockup turn shows');
+  assert.equal(log.split('<html>mock done</html>').length, 2, 'the answer the chat followed shows once');
+});
+
+// Bugs it catches: (1) a run whose answer the chat followed only in part (its live reader moved on) hid the full
+// answer saved since, so the chat kept the cut answer; (2) the saved talk was put before the page's own lines, so a
+// turn sent with `conveyor.sh plan step` after one sent here showed before it.
+test('the saved talk is the one record of a run: the full saved answer, every turn in run order', async () => {
+  const w = await page(), r1 = [{ run: 1, role: 'user', text: 'Plan the queue.' }, { run: 1, role: 'assistant', text: 'Two options.' }];
+  w.logReply = { events: [{ run: 2, kind: 'text', text: 'The first, as' }, { run: 2, kind: 'end', state: 'done', reason: null }], cursor: 2, more: false };
+  // The host as the Board reads it after the turn: run 2 saved whole, and run 3 sent with `conveyor.sh plan step`.
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, planRev: 3, run: 3 }]) });
+  w.talkReply = () => ({ messages: [...r1, { run: 2, role: 'user', text: 'Which one?' }, { run: 2, role: 'assistant', text: 'The first, as it is plain.' },
+    { run: 3, role: 'user', text: 'And the locks?' }, { run: 3, role: 'assistant', text: 'None needed.' }] });
+  await chat(w, 'Which one?');
+  await settle(); await settle(); await settle(); await settle();
+  const log = $(w, '#plan-chat-log').textContent;
+  assert.match(log, /Plan the queue\.[\s\S]*Two options\.[\s\S]*Which one\?[\s\S]*The first, as it is plain\.[\s\S]*And the locks\?[\s\S]*None needed\./);
+  assert.equal(log.split('The first, as').length, 2, 'the cut answer gives way to the saved one');
+  assert.equal(log.split('Which one?').length, 2, 'the turn sent here shows once');
+});
+
+// Bug it catches: a saved-talk read that failed was kept as the read of that plan record, so the chat never asked
+// again (until the plan changed or the page loaded again) and stayed without its conversation.
+test('a saved-talk read that failed is asked for again at the next draw, its error said once', async () => {
+  const older = { ...PLAN, id: 'ba9876543210', created: '2026-12-07T05:00:00Z' }, w = await page([PLAN, older]), fetch = w.fetch;
+  let down = true;
+  w.talkReply = () => ({ messages: [{ run: 1, role: 'user', text: 'Plan the queue.' }, { run: 1, role: 'assistant', text: 'Two options.' }] });
+  w.fetch = (url, opt) => (down && url.startsWith(`api/plans/${older.id}/talk?`) ? Promise.resolve({ ok: false, status: 504, json: () => Promise.resolve({}) }) : fetch(url, opt));
+  $(w, `#plan-resume-${older.id}`).click();  // the talk request times out over SSH
+  await settle(); await settle();
+  assert.doesNotMatch($(w, '#plan-chat-log').textContent, /Two options/);
+  down = false;  // the host is reachable again: open the other plan, then resume this one
+  $(w, '#plan-prev').click(); $(w, `#plan-resume-${PLAN.id}`).click();
+  $(w, '#plan-prev').click(); $(w, `#plan-resume-${older.id}`).click();
+  await settle(); await settle();
+  const log = $(w, '#plan-chat-log').textContent;
+  assert.match(log, /Plan the queue\.[\s\S]*Two options\./, 'the talk is read again once the host answers');
+  assert.equal(log.split('could not read the saved talk').length, 2, 'the error is said once');
 });
 
 // Bug it catches: the console missing on a stage, an inline style, or user or model text drawn as markup.

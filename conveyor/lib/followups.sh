@@ -15,14 +15,15 @@
 # parent, and a `Depends on:` line with the parent card's id, so it is picked only once the parent has landed. A held card is held as the issue is (`control release <card id>`). None is
 # an issue, so the array is empty. Each finding's card id, or #<issue> (a pending line before its create: fupend()), and the finding go to <worktree>.fucards, one
 # a line, so unfile() can take them back out of the record. When a filing fails it prints the reason instead, and withdraws (closes) the ones
-# it had already filed: the card ends blocked, landed, its review kept, so its findings stay in one place.
+# it had already filed: the card ends blocked, landed, its review kept, so its findings stay in one place. One not
+# withdrawn (GitHub refused the close) leaves the card landed, its filing open, until revivefiling() withdraws it (landfail(), lib/cardland.sh).
 # A withdrawn follow-up is closed as "not planned", never "completed": nothing fixed its finding. The finding
 # goes to <worktree>.withdrawn, in the order filed (the review's finding lines, as followups() reads them), and from
 # the kept folder into the brief of the issue's next card; the comment names that issue.
 # Each follow-up's body holds its depth, "Follow-up depth: N": its parent's depth (fudepth()) plus 1. A card whose
 # issue is at the cap, MAX_DEPTH (the rule Follow-up depth, 3 at first: fudepthcap(), lib/paths.sh), files none, so no chain goes deeper: when it lands, its last review's P2
 # and P3 findings go on the self-heals list with FUCAP as the reason, and each P0 or P1 gets its own card (capheals(),
-# healscap(); issue 1670); when one cannot be written or filed the card ends blocked, landed, its review kept. Below the cap, a harm P2 or P3 of a card whose issue is at depth 1 or more
+# healscap(); issue 1670); when one cannot be written or filed the card ends blocked, landed, its review kept, once each it filed is withdrawn (landfail()). Below the cap, a harm P2 or P3 of a card whose issue is at depth 1 or more
 # files none, unless it names a pipeline file: it goes on the self-heals list with FULOW as the reason (healsadd()). A depth followups() cannot read counts as the cap: each finding goes the same way. One not written or filed fails the filing.
 # Each finding parked by FUCAP, FULOW, P2BATCH, PIPEHEAL or PIPERES is written with effect harm, or cleanup for a P2 or P3 marked [cleanup] (cleanmark()): it is a finding no judge sorted as a list kind.
 # A finding that names one of the pack's pipelineFiles (how the engine builds, reviews, fixes, tests, lands or
@@ -279,14 +280,14 @@ futitle() { # <text> [<cut>]
   [ -z "$o" ] || { t=${t%"${t##*[![:space:]]}"}; if [[ $in == *[![:space:]]* ]]; then t+=$o; else t=${t%"$o"}; t=${t%"${t##*[![:space:]]}"}; fi; }
   [ ${#t} -le 200 ] || { futitle "$1" $((n - ${#t} + 200)); return; }; printf '%s' "$t"
 }
-# Withdraws the follow-ups followups() filed: each <follow-up issue> and each card, #<issue> or pending ?<title> (fulost(), lib/fufile.sh) of <review>.fucards (one line a finding: one follow-up holds several), each once.
+# Withdraws the follow-ups followups() filed: each <follow-up issue> and each card, #<issue>, pending ?<title> or pending card ~<title> (fulost(), lib/fufile.sh) of <review>.fucards (one line a finding: one follow-up holds several), each once.
 # An issue is closed; a card with no GitHub issue is taken out of the record while no card has picked it. Each finding goes to <review>.withdrawn, so the next brief carries it. Fails when one is not withdrawn (GitHub refused the close, a record not written): its line alone stays in <review>.fucards, so revivefiling() (lib/gonewt.sh) tries again. Bug: the file went whatever the close did, and the filing ended with the follow-up open.
 unfile() { # <parent issue> <review file> <follow-up issue>...
   # shellcheck disable=SC2034 # open: the open issues fulost() (lib/fufile.sh) read, once a call
   local n=$1 r=$2 i j rc=0 left='' open=''; local -A shut=(); shift 2
   for i; do fushut "$i" || rc=1; done
   [ ! -s "${r%.review}.fucards" ] || while IFS=$'\t' read -r i j; do
-    if [[ $i == '?'* ]]; then fulost "${i#'?'}" "$j" || { left+=$i$'\t'$j$'\n'; rc=1; }; continue; elif [[ $i == '#'* ]]; then fushut "${i#'#'}"; else [ -n "${shut[$i]:-}" ] || { tcdrop "$i" && shut[$i]=1 || shut[$i]=0; }; [ "${shut[$i]}" = 1 ]; fi && printf '%s %s\n' "$i" "$j" >> "${r%.review}.withdrawn" || { left+=$i$'\t'$j$'\n'; rc=1; }
+    if [[ $i == [?~]* ]]; then fulost "${i:1}" "$j" "$([ "${i:0:1}" = '?' ] || echo card)" || { left+=$i$'\t'$j$'\n'; rc=1; }; continue; elif [[ $i == '#'* ]]; then fushut "${i#'#'}"; else [ -n "${shut[$i]:-}" ] || { tcdrop "$i" && shut[$i]=1 || shut[$i]=0; }; [ "${shut[$i]}" = 1 ]; fi && printf '%s %s\n' "$i" "$j" >> "${r%.review}.withdrawn" || { left+=$i$'\t'$j$'\n'; rc=1; }
   done < "${r%.review}.fucards"
   if [ -n "$left" ]; then printf '%s' "$left" > "${r%.review}.fucards.new" && mv -f "${r%.review}.fucards.new" "${r%.review}.fucards"; else rm -f "${r%.review}.fucards"; fi; return $rc
 }

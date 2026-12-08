@@ -47,13 +47,13 @@
     }
     return { filing: { state: f.state, reason: f.reason || '', ended: f.state === 'filing' && !f.running, issues: f.issues }, error: '' };
   }
-  // What the visible change of issue x needs, as the engine reads it (seen, approved): none (no section, or one that
-  // says `Nothing visible changes.`), line (a `Visible change approved:` line in its text), yes (your yes in the Board
-  // to this wording), changed (a yes to other wording: cancelled) or ask; text, the section's wording.
+  // What the visible change of issue x needs, as the engine reads it (seen): none (no section, or one that says
+  // `Nothing visible changes.`), yes (your yes in the Board to this wording), changed (a yes to other wording:
+  // cancelled) or ask; text, the section's wording. A `Visible change approved:` line in the batch body is the
+  // planner's text, kept whatever the wording becomes, so it is no yes to this wording.
   function visibleNeed(x, yes) {
     const text = x.section;
     if (x.seen !== 'change') return { need: 'none', text };
-    if (x.approved) return { need: 'line', text };
     if (typeof yes === 'string') return { need: yes === text ? 'yes' : 'changed', text };
     return { need: 'ask', text };
   }
@@ -66,7 +66,7 @@
       : j.state === 'ambiguous' ? ['Created? Look on GitHub', 'bad'] : ['Not created', 'warn'];
     const held = j && j.state === 'filed' ? (j.ready ? ['Held', 'ok'] : ['Hold not confirmed yet', 'warn']) : ['Held once created', null];
     const v = visibleNeed(x, yes);
-    const visible = { none: ['No visible change', null], line: ['Visible change approved in its text', 'ok'], yes: ['Visible wording approved', 'ok'],
+    const visible = { none: ['No visible change', null], yes: ['Visible wording approved', 'ok'],
       changed: ['Wording changed: approve it again', 'bad'], ask: ['Visible change needs your yes', 'warn'] }[v.need];
     const benefit = { hold: ['Benefit hold: no live benefit', 'warn'], missing: ['No Benefit line', 'bad'], ok: ['Benefit stated', 'ok'] }[x.benefit];
     const ui = j ? j.ui : x.ui;
@@ -93,7 +93,7 @@
     }
     if (!st.pre || st.pre.rev !== p.planRev) return no(`Run Preflight on rev ${p.planRev} first.`);
     if (!st.pre.ok) return no('The preflight refused the batch: fix it, then run Preflight again.');
-    const ask = list.find((x) => !['none', 'line', 'yes'].includes(visibleNeed(x, st.yes[x.at]).need));
+    const ask = list.find((x) => !['none', 'yes'].includes(visibleNeed(x, st.yes[x.at]).need));
     if (ask) return no(`Approve the visible change of ${ask.pos} first.`);
     return { ok: true, why: '', label: `File ${list.length} held issues` };
   }

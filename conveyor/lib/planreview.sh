@@ -12,12 +12,15 @@
 #                       runs), stale, staleWhy, reason, seats: [{seat, role (reviewer or judge), cli, model, effort,
 #                       lens, status (running, ok, failed or skipped), reason}], consensus {of (each reviewer seat,
 #                       failed ones too), ok, failed}, findings: [{id, seat, severity, title, detail, quotes (each with
-#                       its match), quoteMatch, verdict, judgeWhy, consensus {raised, of}, disposition}], created,
-#                       updated}. quoteMatch is the check of the quotes (prvquotes()), verdict the Judge's and
-#                       disposition the owner's (prvset()): no one of them sets another.
+#                       its match), quoteMatch, verdict, judgeWhy, consensus {raised, of}, disposition, decided}],
+#                       created, updated}. quoteMatch is the check of the quotes (prvquotes()), verdict the Judge's and
+#                       disposition the owner's (prvset()): no one of them sets another. decided counts the owner's
+#                       writes of the finding's disposition (0, or absent, before the first), so a decision made on
+#                       what was read names what it saw (prvdecide() --decided).
 #   reviews/<n>/seats/<k>.prompt, .out, .err  seat k's prompt, CLI output and errors. A reviewer's output and errors
 #                       are written here only when each seat, the Judge too, has ended (prvblind()).
-#   reviews/exceptions.jsonl  a line for each finding the owner declined: {round, finding, severity, title, reason, time}.
+#   reviews/exceptions.jsonl  a line for each finding the owner has declined, and not decided again since: {round,
+#                       finding, severity, title, reason, time}.
 # A seat runs as a plan's run does (planexec()), read-only, in a detached worktree of the packet's commit, and its spend
 # goes to the planning ledger (planspend()). A round starts only when the plan has some of its cap left; its seats
 # are not cut at the cap. The filing gate (prvgate()) lets a plan through only on its latest round, done and not stale,
@@ -178,9 +181,9 @@ prvanswer() {
   jq -Rrj "$TATEXT" "$1" 2> /dev/null | jq -Rsc --arg k "$2" '. as $t | [match("\\{\\s*\"" + $k + "\"\\s*:"; "g")] | last | select(. != null)
     | $t[.offset:] | sub("\\s*(```)?\\s*$"; "") | fromjson? // empty'
 }
-# <seats folder> <seat> <cli> <model> <effort> <worktree>: the seat's CLI run on its prompt (planexec()), its output
-# and errors where the caller sends them; the CLI's exit.
-prvexec() { ( planexec "$3" "$4" "$5" "$6" ) < "$1/$2.prompt"; }
+# <seats folder> <seat> <cli> <model> <effort> <worktree>: the seat's CLI run on its prompt (planexec(), as a seat: it
+# keeps no session file another seat could read), its output and errors where the caller sends them; the CLI's exit.
+prvexec() { ( planexec "$3" "$4" "$5" "$6" seat ) < "$1/$2.prompt"; }
 # <seats folder> <worktree> <reviewer seat json>...: the reviewers run at once (prvexec()), blind to each other: the
 # output and errors of each go to a temporary file deleted before any seat starts, and each seat holds no descriptor
 # but its own two, so no seat can open the work of another by a path, and the Judge after them neither. When each has
@@ -287,7 +290,7 @@ PRVEND='($j.seats | map(select(.role == "reviewer"))) as $r | ($r | length) as $
   | . + {state: "done", pid: null, pstart: null, seats: $j.seats,
     consensus: {of: $of, ok: ($r | map(select(.status == "ok")) | length), failed: ($r | map(select(.status == "failed")) | length)},
     findings: ($f | map(.id as $i | ($v[$i] // {}) as $x | ([$i] + ($x.same // []) + [$j.verdicts[] | select((.same // []) | index($i)) | .finding]) as $g
-      | . + {verdict: ($x.verdict // null), judgeWhy: ($x.why // null), consensus: {raised: ([$g[] | $by[.]] | unique | length), of: $of}, disposition: null}))}'
+      | . + {verdict: ($x.verdict // null), judgeWhy: ($x.why // null), consensus: {raised: ([$g[] | $by[.]] | unique | length), of: $of}, disposition: null, decided: 0}))}'
 # <id> <seat option...>: one review round, run to its end by this command: its packet frozen (prvfreeze()), its
 # reviewers run at once in one read-only worktree of the packet's commit, each blind to the others, then the Judge
 # (prvjudge()); a seat whose CLI fails or whose answer is not of the form asked is failed. Prints the round's sum.
@@ -346,31 +349,47 @@ prvreview() {
     + ((first(.seats[] | select(.role == "judge")) | ", the Judge \(.status)") // "")
     + "; \(.findings | length) findings, \([.findings[] | select(.severity == "P0")] | length) of them P0" + (if .stale then "; stale: \(.staleWhy)" else "" end)' "$d/round.json"
 }
-# <id> <finding> accept|defer|decline [<reason file | ->]: the owner's disposition of a finding of the latest round
-# (prvset()). A decline needs a reason with some text.
+# <id> <finding> accept|defer|decline|open [<reason file | ->] [--round <n> [--decided <k>]]: the owner's disposition
+# of a finding of the latest round (prvset()); open takes one back. A decline needs a reason with some text. With
+# --round, only when n is the latest round: the same id in another round is another finding. With --decided, only
+# while k is still the finding's count of dispositions written (decided): none was written since the caller read it.
 prvdecide() {
-  local why=''
-  [[ $3 == accept || $3 == defer || $3 == decline ]] || { plandie "a finding is decided accept, defer or decline, not $3; nothing changed"; return; }
+  local why='' n='' k=''
+  if [ $# -ge 7 ] && [ "${*:$#-1:1}" = --decided ]; then k=${!#}; set -- "${@:1:$#-2}"; fi
+  if [ $# -ge 5 ] && [ "${*:$#-1:1}" = --round ]; then n=${!#}; set -- "${@:1:$#-2}"; fi
+  [ $# -le 4 ] || { plandie "plan decide takes <id> <finding> <how> [<reason file>] [--round <n> [--decided <k>]], not: $*; nothing changed"; return; }
+  [ -z "$n" ] || [[ $n =~ ^[1-9][0-9]{0,5}$ ]] || { plandie "--round is a review round's number, not $n; nothing changed"; return; }
+  [ -z "$k" ] || [[ $k =~ ^(0|[1-9][0-9]{0,5})$ ]] || { plandie "--decided is a finding's count of dispositions written, not $k; nothing changed"; return; }
+  [[ $3 == accept || $3 == defer || $3 == decline || $3 == open ]] || { plandie "a finding is decided accept, defer, decline or open, not $3; nothing changed"; return; }
   if [ $# = 4 ]; then why=$(prvread "$4" "the reason file") || return
   elif [ "$3" = decline ]; then plandie "a decline needs a reason file with some text; nothing changed"; return; fi
-  planlocked "$1" prvset "$1" "$2" "$3" "$why"
+  planlocked "$1" prvset "$1" "$2" "$3" "$why" "$n" "$k"
 }
-# <id> <finding> <how> <reason, or "">: the disposition set on the finding of the latest round, done and not stale. A
-# decline adds a line to reviews/exceptions.jsonl; an accept makes the round stale, as the plan must change and be
-# reviewed again. The caller holds the plan's lock.
+# <id> <finding> <how> <reason, or ""> [<round, or ""> [<decided, or "">]]: the disposition set on the finding of the
+# latest round, done and not stale (open sets it back to null), and its count decided one up; a round named that is
+# not the latest, or a decided that is not the finding's count now, is refused. The finding's earlier line of
+# reviews/exceptions.jsonl goes, and a decline adds its own, so the file holds the declines in force. An accept makes
+# the round stale, as the plan must change and be reviewed again. The caller holds the plan's lock.
 prvset() {
-  local id=$1 n d r
+  local id=$1 n d r x=$PLANS/$1/reviews/exceptions.jsonl k=${6:-}
   n=$(prvlast "$id")
   [ "$n" -gt 0 ] || { plandie "plan $id has no review; nothing changed"; return; }
+  [ -z "${5:-}" ] || [ "$5" = "$n" ] || { plandie "review round $5 of plan $id is not its latest (round $n): read the review again; nothing changed"; return; }
   d=$PLANS/$id/reviews/$n; r=$(<"$d/round.json") || return 1
   jq -e '.state == "done"' <<<"$r" > /dev/null || { plandie "review round $n of plan $id has not ended well; nothing changed"; return; }
   jq -e '.stale | not' <<<"$r" > /dev/null || { plandie "review round $n of plan $id is stale ($(jq -r .staleWhy <<<"$r")): review the plan again; nothing changed"; return; }
   jq -e --arg f "$2" 'any(.findings[]; .id == $f)' <<<"$r" > /dev/null || { plandie "review round $n of plan $id has no finding $2; nothing changed"; return; }
-  prvsave "$id" "$n" '(.findings[] | select(.id == $f)).disposition = {state: $h, reason: (if $w == "" then null else $w end), time: $now}
+  [ -z "$k" ] || jq -e --arg f "$2" --argjson k "$k" 'first(.findings[] | select(.id == $f) | .decided // 0) == $k' <<<"$r" > /dev/null \
+    || { plandie "finding $2 of review round $n of plan $id was decided again after you read it: read the review again; nothing changed"; return; }
+  prvsave "$id" "$n" '(.findings[] | select(.id == $f)) |= (.decided = (.decided // 0) + 1)
+    | (.findings[] | select(.id == $f)).disposition = (if $h == "open" then null else {state: $h, reason: (if $w == "" then null else $w end), time: $now} end)
     | if $h == "accept" then .stale = true | .staleWhy = "the finding \($f) was accepted: the plan must change and be reviewed again" else . end' \
     --arg f "$2" --arg h "$3" --arg w "$4" || return 1
+  if [ -f "$x" ]; then
+    jq -c --argjson n "$n" --arg f "$2" 'select(.round != $n or .finding != $f)' "$x" > "$x.$BASHPID" && mv -f "$x.$BASHPID" "$x" || { rm -f "$x.$BASHPID"; return 1; }
+  fi
   [ "$3" != decline ] || jq -c --argjson n "$n" --arg f "$2" --arg w "$4" --arg now "$(clock)" '.findings[] | select(.id == $f)
-    | {round: $n, finding: $f, severity, title, reason: $w, time: $now}' "$d/round.json" >> "$PLANS/$id/reviews/exceptions.jsonl" || return 1
+    | {round: $n, finding: $f, severity, title, reason: $w, time: $now}' "$d/round.json" >> "$x" || return 1
   echo "conveyor: plan $id: finding $2 of review round $n: $3"
 }
 # <id>: exit 0 when the plan may be filed: its latest round is done and not stale, of the plan's planRev and artifacts

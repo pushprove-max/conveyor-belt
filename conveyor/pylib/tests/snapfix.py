@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """What the snapshot's port tests share (test_snapshot_ports.py, test_snapshot_reads.py, test_snapshot_more.py,
 test_snapshot_tail.py, test_snapshot_acts.py, test_snapshot_tests.py, test_snapshot_suite.py, test_snapshot_queued.py,
-test_snapshot_presets.py, test_snapshot_blockspend.py): the run of a jq program or a shell function of the engine on a
-fixture, the text of one, the Python snapshot's args for a fixture, a fixture's file and git command, a zone that is
-not UTC (awayzone()), and card rows; no cases
+test_snapshot_presets.py, test_snapshot_blockspend.py, partsfx.py): the run of a jq program or a shell function of the
+engine on a fixture, the text of one, the Python snapshot's args for a fixture, a fixture's file and git command, a
+zone that is not UTC (awayzone()), card rows, and the inputs of snapmain.out() (inputs()); no cases
 of its own. A test file
 imports it as pylib.tests.snapfix."""
 import calendar
@@ -134,3 +134,19 @@ RUNS = [
 ]
 SAMPLES = [{"time": "2026-11-10T00:30:00Z", "slots": 2, "cap": 2, "wait": {"3": "the cap is full", "x": 1}},
            {"time": "2026-11-10T05:30:00Z", "slots": 1, "cap": 2}]
+
+
+def inputs(cards, waits):
+    """The last jq's inputs (Snap's i) of the snapshot of the cards: nothing else known, no GitHub issue but three."""
+    return {"hs": {"time": "2026-11-10T12:00:00Z", "unpushed": []}, "control": {}, "all": [cards, waits], "max": 2, "lim": [],
+            "iss": [{"number": n, "title": t, "labels": [], "body": b} for n, t, b in
+                    ((4, "four", "## Why\n\nThe snapshot is slow\non 500-issue repos.\n\nMore."), (5, "five", ""), (11, "eleven", None))],
+            "tt": {"tac": {}, "tid": {}, "queued": None}, "pn": {"notes": [], "filed": []}, "day": "2026-11-10", "since": "2026-11-04",
+            "prev": "2026-10-28", "cap0": 2, "lmax": 1, "shuts": ["shut by the owner", "closed by you", "shut by the engine"], "bwhy": BWHY, "fu": "follow-up",
+            "builtl": "built", "yes": "needs yes:", "lintyes": "lint yes:", "prio": ["P0", "P1", "P2"], "next": [], "ua": [], "cf": [], "cp": [], "fn": [],
+            "q": {"order": [], "holding": [], "skipped": [], "waiting": []}, "rb": [], "rq": [], "rw": None, "mt": None, "ft": None, "su": [],
+            "rl": None, "dr": None, "fl": [], "eng": None, "tr": None, "np": None, "built": None, "smp": SAMPLES, "pu": [], "every": 60,
+            "t0d": 1794268800, "t0w": 1793750400, "t0p": 1793145600, "priced": True, "m": {}, "ow": [], "wait": 600, "nobenefit": "benefit",
+            "area": "area:", "settings": None, "accts": [], "ga": None, "pla": "", "ppm": "", "pef": "{}", "efforts": [], "psp": None, "prv": None, "pst": None,
+            "m0": '{"claude":["c1"],"codex":["g1","g2"],"claude-reviewer":["c1"]}', "rr": None,
+            "ww": 10, "ts": None, "cr": {}, "soff": [], "acts": {}, "allp": {}, "shots": {}, "onm": []}

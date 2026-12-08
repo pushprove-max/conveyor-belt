@@ -287,13 +287,14 @@
     [3, 'Mockup lab', 'Pin and compare', 'mockup'], [4, 'Review plan', 'Reviewers and judge', 'review'], [5, 'File held issues', 'Preflight and batch', 'filed']]);
   // The stages from saved ({artifact: true} for each artifact the plan has saved) at stage at: each {n, name, line,
   // done, open}. Done comes from the saved artifact alone, never from a click; a stage is open when each stage before it
-  // is done, so the way forward stays shut until the stage before has its artifact. at: the stage asked for, cut to the
-  // last open stage (an unknown one is 1). met: the count done.
+  // is done, so the way forward stays shut until the stage before has its artifact. Stage 5 is open too while the plan
+  // has a filing journal (saved.filing): a filing begun can go on, or wait for what GitHub holds, after its review went
+  // stale. at: the stage asked for, cut to the last open stage (an unknown one is 1). met: the count done.
   function planStages(saved, want) {
     const s = obj(saved) || {};
     let open = true;
     const stages = PLAN_STAGES.map(([n, name, line, art]) => {
-      const st = { n, name, line, done: s[art] === true, open };
+      const st = { n, name, line, done: s[art] === true, open: open || (art === 'filed' && s.filing === true) };
       open = open && st.done;
       return st;
     });
@@ -304,11 +305,12 @@
   // The artifacts a plan record of GET api/plans (`conveyor.sh plan list`) shows saved: plan, for a record with its id;
   // decision, mockup, review and filed from its saved ({decision, mockup, review, filed}, lib/planrun.sh plansaved()),
   // each only when it is true. A record with no id, or no saved of that shape (an older engine's), saves none of them.
+  // filing: the record has a filing journal (its filing, lib/planrun.sh planfiling()).
   const SAVED_KEYS = ['decision', 'filed', 'mockup', 'review'];
   function planSaved(rec) {
     const plan = Boolean(obj(rec) && typeof rec.id === 'string' && /^[0-9a-f]{12}$/.test(rec.id)), s = plan ? obj(rec.saved) : null;
     const ok = Boolean(s) && !Array.isArray(s) && Object.keys(s).sort().join() === SAVED_KEYS.join() && SAVED_KEYS.every((k) => typeof s[k] === 'boolean');
-    return Object.assign({ plan }, ...SAVED_KEYS.map((k) => ({ [k]: ok && s[k] })));
+    return Object.assign({ plan, filing: plan && obj(rec.filing) !== null }, ...SAVED_KEYS.map((k) => ({ [k]: ok && s[k] })));
   }
   // ---- Plan's stage 1, Start plan (parts/plan-page.js) ----
   // The sources a plan starts from (the mockup's M1762-1766), each [key, label, what one record of it is called]: a new
@@ -433,8 +435,12 @@
     if (ro.cannot) return { error: `The ${name} cannot start: ${ro.cannot}.` };
     if (!PLAN_MODEL.test(model)) return { error: 'A model is one word of letters, digits and . _ : / @ [ ] -, starting with a letter or a digit.' };
     if (!ro.efforts.includes(seat.effort)) return { error: `Pick the ${name}'s effort before you ${doing}.` };
-    return { seat: { cli: seat.cli, model: seat.cli === 'opencode' && !model.startsWith('opencode:') ? `opencode:${model}` : model, effort: seat.effort } };
+    return { seat: { cli: seat.cli, model: sentModel(seat.cli, model), effort: seat.effort } };
   }
+  // Model m of a seat of CLI c as a plan request sends it (planseat(), lib/planrun.sh): an OpenCode model as
+  // opencode:<provider>/<model>, the opposite of bareModel(); any other as it is. Start plan's and Review plan's
+  // (parts/plan-review.js) seats. Bug: Review plan sent the bare OpenCode model, which `plan review` refused.
+  const sentModel = (c, m) => (c === 'opencode' && typeof m === 'string' && !m.startsWith('opencode:') ? `opencode:${m}` : m);
   // The body of POST api/plans/<id>/review (with no repo) from the Reviewer and Judge seats of Start plan (seats:
   // {reviewer, judge}), their roles (roles: {reviewer, judge}) and planModels: {body: {reviewer, judge}}, or {error}
   // when a seat is not whole or cannot start.
@@ -458,6 +464,30 @@
   // run that ended done saved its answer (planfinish()); a running one is live. Only these states end with none.
   const PLAN_RESUMABLE = ['new', 'failed', 'stopped', 'timed out'];
   const planResumable = (p) => Boolean(obj(p)) && PLAN_RESUMABLE.includes(p.state);
+  // The saved talk of plan id (GET api/plans/<id>/talk, its messages.jsonl, lib/planrun.sh: [{run, role: user or
+  // assistant, text}]) as its chat lines, oldest first, each with its run: the owner's 'you', the planner's on seat (in
+  // words). A message of a run in skip, and a message of another shape, is left out.
+  function planTalk(messages, id, seat, skip) {
+    const runs = Array.isArray(skip) ? skip : [];
+    return (Array.isArray(messages) ? messages : [])
+      .filter((m) => obj(m) && Number.isInteger(m.run) && ['user', 'assistant'].includes(m.role) && typeof m.text === 'string' && !runs.includes(m.run))
+      .map((m) => {
+        const you = m.role === 'user';
+        return { role: you ? 'you' : 'planner', actor: you ? 'you' : seat || 'planner', text: m.text, live: false, plan: id, run: m.run, saved: true };
+      });
+  }
+  // The chat of plan id, in run order: its saved talk (messages, as planTalk() reads them, on seat) and the lines the
+  // page said for it (local: a run's prompt or answer, {role: 'you' or 'planner', run}, or a note with at, the plan's
+  // last run when it was said). The saved talk is the one record of a run: a page line of run n shows only while the
+  // saved talk has no line of its role for run n (a prompt not read yet, an answer still written or never saved).
+  // At one run, the saved lines come first, then the page's in the order said.
+  function planChat(messages, local, id, seat) {
+    const saved = planTalk(messages, id, seat), has = new Set(saved.map((m) => `${m.run} ${m.role}`));
+    const mine = (Array.isArray(local) ? local : []).filter((m) => obj(m) && !(Number.isInteger(m.run) && has.has(`${m.run} ${m.role}`)));
+    const key = (m) => (Number.isInteger(m.run) ? m.run : Number.isInteger(m.at) ? m.at : 0);
+    return saved.map((m, i) => ({ m, k: key(m), s: 0, i })).concat(mine.map((m, i) => ({ m, k: key(m), s: 1, i })))
+      .sort((a, b) => a.k - b.k || a.s - b.s || a.i - b.i).map((x) => x.m);
+  }
   // The strip's scroll (its scrollLeft now: left) that puts the active button in its middle, where there is room: nav
   // and btn are their boxes on the page ({left, width}). A box that is not read leaves the scroll as it is.
   function navLeft(nav, btn, left) {
@@ -466,6 +496,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, planReviewBody, planRevOf, planArmedLive, planResumable,
-    planRecords, planInView, bareModel, roleModels, ownEfforts };
+    destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, planReviewBody, planRevOf, planArmedLive, planResumable, planTalk, planChat,
+    planRecords, planInView, bareModel, sentModel, roleModels, ownEfforts };
 })();

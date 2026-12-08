@@ -142,12 +142,14 @@ lanefirst() { # [<count>]
 }
 # The issues the same-file check judges with the lanes narrow (overlap(), lib/pick.sh): lanefirst() <count> of
 # lanequeue()'s lines, from the live queue (upnext()) as the pick reads it, read once: lanequeue() gets that list
-# (UPKEPT, UPKEY). Nothing when no issue is queued, and then the cards with no GitHub issue (testpick()) are not read.
+# (UPKEPT, UPKEY). Before them, on the first line, the kinds a free lane starts (the plan's take, a json list), by
+# which the check reads the cards with no GitHub issue the picks start, also when no issue is queued. Nothing when the
+# queue or the plan cannot be read.
 # shellcheck disable=SC2034 # UPKEY is upnext()'s (lib/pick.sh)
 laneovl() { # <control record> <held> <open issues json> <retried or ""> <count>
-  local UPKEPT UPKEY
-  UPKEPT=$(upnext "$3" "$4") && jq -e 'length > 0' <<<"$UPKEPT" > /dev/null || return 0
-  upkey UPKEY "$3" "$4"; lanequeue "$1" "$2" "$3" "$4" | lanefirst "$5"
+  local UPKEPT UPKEY p
+  UPKEPT=$(upnext "$3" "$4") || return 0
+  upkey UPKEY "$3" "$4"; lanequeue "$1" "$2" "$3" "$4" | { read -r p && jq -ce '.take | arrays' <<<"$p" || exit 0; { printf '%s\n' "$p"; cat; } | lanefirst "$5"; }
 }
 # The main-red fix cards the pick would start ahead of the queue (redpick(), lib/mainred.sh), for the Board's view of
 # the lanes (the snapshot's queue.red): each entry of the main-red record with a case or a push block whose card is not

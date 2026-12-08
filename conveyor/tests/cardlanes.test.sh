@@ -560,14 +560,15 @@ t_lanesdepsonce() {
   [ "$asks" = "ask card $d-11 -- card $d-12 -- card $d-13" ] || fail "the pick asked for the cards the \`Depends on:\` lines name in these asks, not in one ask without the held card's $d-14 and the picked card's $d-15: $asks"
 }
 # Bug it catches (#2096): with the lanes narrow and no GitHub issue queued, the same-file check read the queue of cards
-# with no GitHub issue (lanequeue(), testpick()) before it knew that it had no issue to judge. It now returns at once,
-# and the pick still takes the ready card with no GitHub issue.
+# with no GitHub issue for the lanes (lanequeue(), testpick()) before it knew that it had no issue to judge. Since
+# #3113 it judges those cards itself: it reads that queue twice, once for the kinds the free lanes start and once for
+# the cards the pick starts, no more, and the pick still takes the ready card with no GitHub issue.
 t_lanesnoissue() {
   setup '[]'; : > "$ST/cards.jsonl"
   ctlset '.cap = 2 | .lanes = [[], ["test"]]'; heldline cA 9 1
   mkdir -p "$ST/testactions" && jq -cn '{cards: [{file: "a.test.sh", title: "Split a.test.sh", body: "Split it.", time: "2026-11-01T00:00:00Z"}]}' > "$ST/testactions/cards.json"
   LANESHELD='[1]' lanefn tcount overlap '[]' '' "$(cat "$ST/control.json")" || fail "the same-file check with no issue queued failed: $(cat "$T/$CASE/err")"
-  [ ! -s "$T/$CASE/reads" ] || fail "the same-file check with no issue queued read the queue of cards with no GitHub issue $(wc -l < "$T/$CASE/reads") times"
+  [ "$(wc -l < "$T/$CASE/reads")" = 2 ] || fail "the same-file check with no issue queued read the queue of cards with no GitHub issue $(wc -l < "$T/$CASE/reads") times, not twice"
   LANESHELD='[1]' lanefn lockedfor pick pick '' '' '[]' > /dev/null || fail "the pick failed: $(cat "$T/$CASE/err")"
   [ "$(pickline 'lane, testFile')" = '{"lane":2,"testFile":"a.test.sh"}' ] || fail "the pick with no issue queued took $(pickline 'lane, testFile'), not a.test.sh on Card 2; $(cat "$T/$CASE/err")"
 }

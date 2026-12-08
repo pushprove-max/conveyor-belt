@@ -151,6 +151,16 @@ merge3() { # [git apply option...] <patch, by its absolute path>
   GIT_DIR=$(git rev-parse --absolute-git-dir) GIT_WORK_TREE=$w git -C "$w" apply --cached --3way "$@"; rc=$?
   rm -rf "$w"; return $rc
 }
+# Whether a blocked card's kept patch that no longer applies plainly merges three ways onto <worktree> and its index,
+# with no file left unmerged (resumeplan(), lib/card.sh: a card that goes on to a session). A merge that is not clean
+# is undone: the worktree and its index go back to HEAD (they hold no other work then). With --index each file the try
+# writes is in the index, a new one too, so the reset leaves none of them; no clean, which would take the worktree's
+# untracked dependency links.
+keptmerge() { # <worktree> <patch>
+  local u
+  git -C "$1" apply --index --3way "$2" >/dev/null 2>&1 && u=$(git -C "$1" diff --name-only --diff-filter=U) && [ -z "$u" ] && return 0
+  git -C "$1" reset -q --hard HEAD >/dev/null 2>&1; return 1
+}
 # The merge at a card's landing claim, in pylib/claim/settle.py (see its usage): <command> with <arg>..., on the daemon
 # (its module claim, pylib/daemon.py) when CONVEYOR_STDB_SOCK is set and CONVEYOR_STDB_DIRECT is not, as ctlpy()
 # (lib/control.sh) asks it, else in a python3 of its own. Its exit is the command's.

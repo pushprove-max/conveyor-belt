@@ -230,15 +230,18 @@ shotstrusted() { # <page file> <worktree>
 }
 # The Board folders a project with no Board of its own installs its page from (dashboard.sh), one a line: the one of
 # the plugin that the Board's user service runs, which may be another plugin version than this engine's (the
-# dashboard.sh that dashboard_service.sh writes into the systemd unit or the launchd agent, its &lt; &gt; &amp; undone),
-# then the one beside this engine. A service file that is missing or names no dashboard.sh adds no line.
+# dashboard.sh that dashboard_service.sh writes into the systemd unit and the one it writes into the launchd agent, its
+# &lt; &gt; &amp; undone), then the one beside this engine. A service file that is missing or names no dashboard.sh adds
+# no line. Bug: the launchd agent was read only when no systemd unit named one, so a home moved from Linux to a Mac,
+# its old unit kept, took the Board of the plugin the Mac's agent runs as a generated page.
 shotsboards() {
   local s
-  s=$(sed -nE 's/^ExecStart="[^"]*" "([^"]*\/dashboard\.sh)" --loop$/\1/p' "$HOME/.config/systemd/user/dashboard.service" 2>/dev/null)
-  [ -n "$s" ] || s=$(sed -n '/<string>[^<]*\/dashboard\.sh<\/string>/{s/.*<string>\([^<]*\/dashboard\.sh\)<\/string>.*/\1/;s/&lt;/</g;s/&gt;/>/g;s/&amp;/\&/g;p;}' \
-    "$HOME/Library/LaunchAgents/com.conveyor.dashboard.plist" 2>/dev/null)
-  s=${s%%$'\n'*}
-  [ -z "$s" ] || printf '%s\n' "${s%/*/*}/dashboard"
+  for s in "$(sed -nE 's/^ExecStart="[^"]*" "([^"]*\/dashboard\.sh)" --loop$/\1/p' "$HOME/.config/systemd/user/dashboard.service" 2>/dev/null)" \
+    "$(sed -n '/<string>[^<]*\/dashboard\.sh<\/string>/{s/.*<string>\([^<]*\/dashboard\.sh\)<\/string>.*/\1/;s/&lt;/</g;s/&gt;/>/g;s/&amp;/\&/g;p;}' \
+      "$HOME/Library/LaunchAgents/com.conveyor.dashboard.plist" 2>/dev/null)"; do
+    s=${s%%$'\n'*}
+    [ -z "$s" ] || printf '%s\n' "${s%/*/*}/dashboard"
+  done
   [ -z "${HERE:-}" ] || printf '%s\n' "$HERE/../.claude/dashboard"
 }
 

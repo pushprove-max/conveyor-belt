@@ -55,7 +55,9 @@
   const pinsOn = (st, digest, viewport, theme) => st.pins.filter((p) => p.digest === digest && p.viewport === viewport && p.theme === theme);
   // Version v's page, asked for by its name and digest: the server gives it only while the file has that digest, so a
   // frame or a Control diff never shows other text under v's pins (a version saved again before the plan list is read).
-  const mockUrl = (repo, id, v) => `plan/mockup?repo=${encodeURIComponent(repo)}&id=${encodeURIComponent(id)}&name=${encodeURIComponent(v.name)}&sha256=${v.digest}`;
+  // A lab frame's URL has frame, a token of its own, which the server notes once it serves the frame its version.
+  const mockUrl = (repo, id, v, frame) => `plan/mockup?repo=${encodeURIComponent(repo)}&id=${encodeURIComponent(id)}&name=${encodeURIComponent(v.name)}&sha256=${v.digest}${frame ? `&frame=${frame}` : ''}`;
+  const frameToken = () => Array.from(window.crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
   // A version's frame: sandbox="" lets it run no script and gives it an origin of its own; the theme is its
   // color-scheme (ct-shell.css), which the mockup's prefers-color-scheme follows.
   function frame(h, src, title, theme) {
@@ -122,6 +124,14 @@
   function frameCheck(api, v) {
     const k = docKey(api.repo, api.plan.id, v), keep = (controls, failed) => docs.set(k, { busy: false, controls, failed, plan: api.plan });
     return fetchDoc(api.repo, api.plan.id, v).then((c) => { keep(c, ''); return ''; }, (e) => { keep(null, failure(e)); api.paint(); return failure(e); });
+  }
+  // Whether the server served the lab frame of token its version (GET plan/mockup-seen): a promise of '' if it did,
+  // or of why not. Only this tells what the frame got: a read of v apart from it can find v back at its sha256 after
+  // the frame got the 409 of another version.
+  function frameServed(token, v) {
+    if (typeof window.fetch !== 'function') return Promise.resolve('this browser cannot ask');
+    return window.fetch(`plan/mockup-seen?frame=${token}`)
+      .then((res) => (res.ok ? '' : res.status === 404 ? `the frame was not served ${v.name}` : `the server answered ${res.status}`), failure);
   }
   // ---- the lab ----
   function seg(h, label, opts, on, id, pick, off = () => false) {
@@ -217,8 +227,9 @@
     const mark = h('span', 'mock-mark');
     mark.style.left = `${st.mark.x}%`; mark.style.top = `${st.mark.y}%`;
     layer.append(mark);
-    placing(layer, mark, st, api, tool, v.digest, tool === 'browse' ? null : frameCheck(api, v));
-    stage.append(frame(h, mockUrl(api.repo, api.plan.id, v), `Mockup ${v.name}, ${vp[1]}, sandboxed`, st.theme), layer);
+    const token = frameToken();
+    placing(layer, mark, st, api, tool, v.digest, tool === 'browse' ? null : frameCheck(api, v), token);
+    stage.append(frame(h, mockUrl(api.repo, api.plan.id, v, token), `Mockup ${v.name}, ${vp[1]}, sandboxed`, st.theme), layer);
     if (st.fit) { stage.classList.add('fit'); after(() => fit(stage)); }
     scroll.append(stage);
     const foot = h('div', 'mock-foot');
@@ -228,10 +239,11 @@
     return box;
   }
   // The layer's ways to open a composer with tool: a click (pin), a drag (box), or Enter at the mark the arrow keys move.
-  // The draft keeps digest, the sha256 of the version the frame was asked for, and seen, the frameCheck() of the frame
-  // it was put on: its points are of v's text only if that check ends well, whatever a later read of v gives.
-  function placing(layer, mark, st, api, tool, digest, seen) {
-    const open = (kind, x, y, w, hh) => { st.draft = { kind, x, y, w, h: hh, editId: '', text: '', anchor: '', why: '', digest, seen }; st.reply = null; api.paint(); quiet('plan-pin-text'); };
+  // The draft keeps digest, the sha256 of the version the frame was asked for, seen, the frameCheck() of the frame it
+  // was put on, and frame, that frame's token: its points are of v's text only if that check ends well and the server
+  // served that frame v (frameServed(), at Save: saveNew()).
+  function placing(layer, mark, st, api, tool, digest, seen, frame) {
+    const open = (kind, x, y, w, hh) => { st.draft = { kind, x, y, w, h: hh, editId: '', text: '', anchor: '', why: '', digest, seen, frame }; st.reply = null; api.paint(); quiet('plan-pin-text'); };
     const pct = (e) => { const r = layer.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? { x: clamp(((e.clientX - r.left) / r.width) * 100), y: clamp(((e.clientY - r.top) / r.height) * 100) } : null; };
     layer.addEventListener('click', (e) => { const p = tool === 'pin' && !e.target.closest('[data-pin]') ? pct(e) : null; if (p) open('pin', p.x, p.y, 0, 0); });
     layer.addEventListener('mousedown', (e) => { if (tool === 'box' && !e.target.closest('[data-pin]')) st.drag = pct(e); });
@@ -268,13 +280,16 @@
     stage.style.transform = w > 0 && w < px ? `scale(${w / px})` : '';
   }
   window.addEventListener('resize', () => document.querySelectorAll('.mock-stage.fit').forEach(fit));
-  // Save of the new pin or box d of version v: kept (keep()) once the check of the frame it was put on ends, with the
-  // note as it is then: a Save clicked again while it runs keeps nothing more. Not kept (refuse(why)) if that frame
-  // showed the server's refusal (its points are of an error page), or if it was put on another sha256 of v (the plan
-  // list read again since); empty() if the note is empty by then.
-  function saveNew(st, d, v, keep, refuse, empty) {
+  // Save of the new pin or box d of version v: kept (keep()) once the check of the frame it was put on ends, and then
+  // recheck(): the server's word on what that frame got (frameServed()), then a check of v now (frameCheck()), with
+  // the note as it is then: a Save clicked again while they run keeps nothing more. Not kept (refuse(why)) if a check
+  // says the server refuses v (v replaced while the form is open), or the server did not serve that frame v (its points
+  // may be of an error page), or if it was put on another sha256 of v (the plan list read again since); empty() if the
+  // note is empty by then. Bugs: the frame's check alone was read, which could read v before the frame got the 409 of
+  // v saved again; then a second read of v alone, which v restored to its sha256 passed too.
+  function saveNew(st, d, v, recheck, keep, refuse, empty) {
     const what = d.kind === 'box' ? 'box' : 'pin';
-    d.seen.then((why) => {
+    d.seen.then((why) => why || (d.digest === v.digest ? recheck() : '')).then((why) => {
       if (st.draft !== d) return;
       if (why) refuse(`The ${what} is not saved: it was put on the page the server gave in place of ${v.name} (${why}). Cancel it and put it again.`);
       else if (d.digest !== v.digest) refuse(`The ${what} is not saved: ${v.name} was saved again since you put it. Cancel it and put it again.`);
@@ -312,7 +327,7 @@
     const save = () => {
       if (!d.text.trim()) empty();
       else if (was) keep(d.text.trim(), doc.controls);
-      else saveNew(st, d, v, () => keep(d.text.trim(), doc.controls), refuse, empty);
+      else saveNew(st, d, v, () => frameServed(d.frame, v).then((why) => why || frameCheck(api, v)),() => keep(d.text.trim(), doc.controls), refuse, empty);
     };
     [t, a].forEach((f) => f.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); cancel(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }

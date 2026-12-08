@@ -140,13 +140,32 @@ pfrepo() {
   [[ $u =~ $re ]] || { echo "conveyor: plan file: the repo of the journal $1 is no repository link (https://<host>/<owner>/<name>): ${u:0:200}; nothing changed" >&2; return 1; }
   printf '%s\n' "$u"
 }
+# <id> <at> <number> <repository link>: exit 0 when issue <number> of the repository, read from GitHub now, is @<at> of
+# the plan's frozen batch as `plan file` files it (planbatch(), lib/planrun.sh): the same title, and the same body but
+# for CRs and white space at each line's end, opened no earlier than the filing's journal was made; else exit 2 (1 when
+# it cannot be read), saying why. Another issue of the repository would be held and lose its built label (pffile()).
+pffound() {
+  local w v r
+  w=$(planbatch "$1" | jq -c --argjson a "$2" '.[]? | select(.at == $a) | {title, body}') && [ -n "$w" ] \
+    || { plandie "plan $1: @$2 of its frozen batch could not be read; nothing changed" 1; return; }
+  r=${4#https://}
+  v=$(GH_REPO=${r#github.com/} timeout 30 gh issue view "$3" --json title,body,createdAt < /dev/null) || { plandie "plan $1: #$3 could not be read from GitHub; nothing changed" 1; return; }
+  jq -e --argjson w "$w" 'def norm: gsub("\r"; "") | [splits("\n") | sub("[ \t]+$"; "")] | join("\n") | sub("\\s+$"; "");
+    def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
+    (.title | strings | trim) == ($w.title | trim) and (.body | strings | norm) == ($w.body | norm)' <<<"$v" > /dev/null \
+    || { plandie "plan $1: #$3 is not @$2: its title or body is not those of @$2, \"$(jq -r .title <<<"$w")\", as plan file files it; nothing changed. Look on GitHub for @$2 again"; return; }
+  # An earlier filing of the same plan in this repository (its journal removed) filed the same title and body: only an
+  # issue opened since this filing's journal was made (created, before its first create) is one of its issues.
+  jq -e --slurpfile j "$PLANS/$1/filing/journal.json" '(.createdAt | strings | fromdateiso8601) >= ($j[0].created | strings | fromdateiso8601)' <<<"$v" > /dev/null 2>&1 \
+    || { plandie "plan $1: #$3 is not @$2: it was opened at $(jq -r '.createdAt // "a time GitHub did not give"' <<<"$v"), before this filing began at $(jq -r '.created // "a time its journal does not hold"' "$PLANS/$1/filing/journal.json"), so it is an issue of an earlier filing; nothing changed. Look on GitHub for @$2 again"; return; }
+}
 # <id> [--found <link> | --not-filed]: the filing claimed for this command, exit 0; exit 3 when it is done already (its
 # journal printed). A first filing freezes the batch and makes each check (pfready()) before its journal is written,
 # and leaves no folder when one refuses. A journal of a filing whose command no longer runs is stopped (pfstop()). A
 # stopped one with an ambiguous issue refuses (exit 2), as no issue of it may be filed twice, unless the owner says
 # what GitHub holds for it: --found <its link> records it filed, and pffile() holds it and takes the built label off
-# (a link of a repository other than the journal's, another issue's number of the journal, or any link when the journal
-# records no repository, refuses), --not-filed records it not filed. With none ambiguous,
+# (a link of a repository other than the journal's, another issue's number of the journal, an issue that is not that
+# one (pffound()), or any link when the journal records no repository, refuses), --not-filed records it not filed. With none ambiguous,
 # each issue not filed is pending again and the filing goes on with what is left. The caller holds the plan's lock.
 pfclaim() {
   local id=$1 d=$PLANS/$1/filing j st pid ps rc=0 a fn='' u l
@@ -181,6 +200,7 @@ pfclaim() {
       elif jq -e --argjson n "$fn" 'any(.issues[]; .number == $n)' "$j" > /dev/null; then
         plandie "plan $id: #$fn is another issue of its journal, not @$a; nothing changed"; return
       else
+        pffound "$id" "$a" "$fn" "$u" || return
         # Its create stopped before planissues held it and took the built label off (heldissues()): pffile() does it.
         pfjset "$id" '(.issues[] | select(.at == $a)) |= . + {state: "filed", url: $u, number: $n}' \
           --argjson a "$a" --arg u "$3" --argjson n "$fn" || return 1

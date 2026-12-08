@@ -225,12 +225,12 @@ cardnew() { # [--release <version>] <title> <body>
   tahold "$n" 'it was filed for a Foreman session'
 }
 # Takes the entry of <card id> out of the record while no card has picked it (a follow-up withdrawn: unfile()). A picked
-# one stays: its card is on the belt. One writer at a time, as tcadd() is. Fails when the record cannot be locked, read or written.
+# one stays: its card is on the belt. One writer at a time, as tcadd() is. Synced to disk with its folder, so a line written after (the blocked line of the parent card) never outlives a power cut that keeps the card queued. Fails when the record cannot be locked, read, written or synced.
 tcdrop() { # <card id>
   local lock rec
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || return 1
   rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || { exec {lock}>&-; return 1; }
-  jq -c --arg c "$1" '{cards: map(select(.id != $c or .card != null))}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; exec {lock}>&-; return 1; } # bug: a write that failed returned 0, and unfile() counted the card withdrawn
+  jq -c --arg c "$1" '{cards: map(select(.id != $c or .card != null))}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" && stdb sync "$TACARDS" || { rm -f "$TACARDS.new"; exec {lock}>&-; return 1; } # bug: a write that failed returned 0, and unfile() counted the card withdrawn
   exec {lock}>&-
 }
 # A card id no card has yet: its second, its project and its issue 0, as every card of issue 0 is named. One that a
@@ -313,12 +313,12 @@ testpick() { # <the open issues json> [the first ready issue]
 }
 # The rows of testpick()'s reading ("<index> <place in the order, or null> <kind>", of <the record's cards json>) that
 # may be picked, as "<index> <kind>" lines: given the order's first ready issue, only a card placed before it in <the
-# order>; with NOWCARDS, only a card whose entry it names. False when the issue's place cannot be read.
+# order>; with NOWCARDS, only a card whose entry it names; else, in a pick (not a look: TCPROBE) with OVLCARDS, only a card whose entry id it lists (overlap(), lib/pick.sh). False when the issue's place cannot be read.
 tcready() { # <rows> <the record's cards json> <the order> [the first ready issue]
   local below=null i pl k
   [ -z "${4:-}" ] || below=$(jq -n --argjson o "$3" --argjson f "$4" '$o | index($f)') || return 1
   while read -r i pl k; do
-    [ -n "$i" ] && { [ "$below" = null ] || { [ "$pl" != null ] && [ "$pl" -lt "$below" ]; }; } || continue; [ -z "${NOWCARDS:-}" ] || jq -e --argjson i "$i" --argjson w "$NOWCARDS" '.[$i] | [.id, .card, (.was // [])[]] | any(.[]; strings | IN($w[]))' <<<"$2" >/dev/null || continue
+    [ -n "$i" ] && { [ "$below" = null ] || { [ "$pl" != null ] && [ "$pl" -lt "$below" ]; }; } || continue; [ -z "${NOWCARDS:-}" ] || jq -e --argjson i "$i" --argjson w "$NOWCARDS" '.[$i] | [.id, .card, (.was // [])[]] | any(.[]; strings | IN($w[]))' <<<"$2" >/dev/null || continue; [ -z "${OVLCARDS:-}" ] || [ -n "${NOWCARDS:-}${TCPROBE:-}" ] || jq -e --argjson i "$i" --argjson w "$OVLCARDS" '.[$i].id | IN($w[])' <<<"$2" >/dev/null || continue
     echo "$i $k"
   done <<<"$1"
 }

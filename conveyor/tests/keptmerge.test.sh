@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 300
+# Engine cases: a card that starts from a blocked card's kept patch that no longer applies to main merges it three ways
+# before it takes the port path (resumeplan(), lib/card.sh; keptmerge(), lib/claim.sh).
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/resume.sh"
+
+# #12's first card changes line 5 of m.txt and its build fails, so it blocks with that change as its kept patch. Main
+# then changes line 2, inside the patch's context but not next to its line, so the patch no longer applies plainly and
+# git merges it three ways with no conflict. Bug it catches: the retried card took the port path, a model session paid
+# only to run that merge (its brief told it to bring the kept patch onto main), and it did not start from the change.
+t_keptmergenear() {
+  local old
+  setup "[$(issue 12 2026-01-01)]"
+  printf '%s\n' 1 2 3 4 5 6 > "$R/m.txt"
+  git -C "$R" add m.txt && git -C "$R" commit -qm m && git -C "$R" push -q origin main || fail "main's m.txt could not be made"
+  echo "printf '%s\n' 1 2 3 4 five 6 > m.txt; exit 3" > "$STUB/build"
+  # loop: the block of a failed build, which keeps the patch the next card starts from
+  loop run >/dev/null; old=$(st 'select(.issue == 12 and .step == "blocked") | .card')
+  [ -n "$old" ] && [ -s "$ST/kept/$old/$old.patch" ] || fail "#12 was not blocked with a kept patch: $(st 'select(.issue == 12) | .step' | tr '\n' ,)"
+  printf '%s\n' 1 TWO 3 4 5 6 > "$R/m.txt"
+  git -C "$R" commit -qam near && git -C "$R" push -q origin main || fail "main could not be moved"
+  git -C "$R" apply --check "$ST/kept/$old/$old.patch" 2>/dev/null && fail "the kept patch still applies plainly to main: the case tests nothing"
+  echo "$GO" > "$STUB/review.1"; echo 'cp "$STUB/brief" "$STUB/brief.12"; git diff --cached > "$STUB/staged.12"; cat m.txt > "$STUB/m.12"' > "$STUB/build"
+  # loop: the card's start from the kept patch through card() up to its build session's brief and its landing
+  loop retry 12 >/dev/null && loop run >/dev/null || fail "run of the retried #12 exited non-zero"
+  [ "$(st "select(.issue == 12 and .step == \"worktree\" and .card != \"$old\") | .reason")" = "merged the kept patch of card $old onto main: one session, then review" ] \
+    || fail "the retried card's note does not say the kept patch was merged onto main: $(st 'select(.issue == 12) | "\(.step) \(.result) \(.reason)"' | tr '\n' ,)"
+  grep -qx '+five' "$STUB/staged.12" && grep -qx ' TWO' "$STUB/staged.12" \
+    || fail "the retried card's session did not start with the merged change staged: $(cat "$STUB/staged.12" 2>&1)"
+  [ "$(cat "$STUB/m.12" 2>&1)" = "$(printf '%s\n' 1 TWO 3 4 five 6)" ] \
+    || fail "the retried card's session did not start with the merged change in its worktree: $(cat "$STUB/m.12" 2>&1)"
+  ! grep -q "^# This card brings the change of blocked card" "$STUB/brief.12" || fail "the retried card's session was a port session: $(cat "$STUB/brief.12")"
+}
+
+# #9's kept patch changes line 1 of a.txt, and main changes the same line, so the three-way merge conflicts. Bug it
+# catches: the try's conflict markers or staged files were left in the worktree that the port session starts from,
+# or the card did not take the port path.
+t_keptmergesame() {
+  resumesetup 9
+  portkept 9 c1-9 'the build failed (exit 3)' 'echo uno > a.txt'
+  echo ONE > "$R/a.txt"; git -C "$R" commit -qam same || fail "main could not be moved"
+  loop retry 9 >/dev/null || fail "retry of #9 exited non-zero"
+  resumed 9 'git -C "$wt" status --porcelain > "$T/$CASE/status"; cat "$wt/a.txt" > "$T/$CASE/a"'
+  [ "$(jq -c '[.rc, .mode, .note, .staged]' <<<"$RESUMED")" = '[0,"port","the kept patch of card c1-9 no longer applies to main: one session brings it onto main, then review",[]]' ] \
+    || fail "a kept patch whose three-way merge conflicts did not take the port path with today's note: $RESUMED"
+  [ ! -s "$T/$CASE/status" ] && [ "$(cat "$T/$CASE/a")" = ONE ] \
+    || fail "the worktree is not as main before the port session: $(cat "$T/$CASE/status" "$T/$CASE/a" 2>&1)"
+}
+
+# #9's card stopped for the owner's yes after its review, and the issue was edited since (its kept body asks another
+# thing), so a plain apply would give one session, then review (keptway() review). Main changes line 2, near the
+# patch's line 5. Bug it catches: the yes-stop check skipped the three-way try, so the card took the port path (a
+# session paid only to merge) instead of starting a session from the merged change.
+t_keptmergeyes() {
+  local yes
+  resumesetup 9
+  FXWT=$T/$CASE/none fx_in 'printf %s "$YES"'; yes=$(cat "$T/$CASE/run.out")
+  [[ $yes == "visible to customers or staff: needs "* ]] || fail "the engine's yes reason could not be read: $yes"
+  printf '%s\n' 1 2 3 4 5 6 > "$R/m.txt"; git -C "$R" add m.txt && git -C "$R" commit -qm m || fail "main's m.txt could not be made"
+  portkept 9 c1-9 "${yes}guests see a new Pay button" "printf '%s\n' 1 2 3 4 five 6 > m.txt" "$YES"$'\nVERDICT: GO'
+  issue 9 2026-01-01 | jq -c '.body = "an older ask"' > "$K/c1-9.body" || fail "the kept body could not be written"
+  printf '%s\n' 1 TWO 3 4 5 6 > "$R/m.txt"; git -C "$R" commit -qam near || fail "main could not be moved"
+  git -C "$R" apply --check "$K/c1-9.patch" 2>/dev/null && fail "the kept patch still applies plainly to main: the case tests nothing"
+  loop retry 9 >/dev/null || fail "retry of #9 exited non-zero"
+  resumed 9 'cat "$wt/m.txt" > "$T/$CASE/m"'
+  [ "$(jq -c '[.rc, .mode, .note, .staged]' <<<"$RESUMED")" = '[0,"session","merged the kept patch of card c1-9 onto main: one session, then review",["m.txt"]]' ] \
+    || fail "a yes-stopped card whose issue changed since its review did not start a session from the merged kept patch: $RESUMED"
+  [ "$(cat "$T/$CASE/m")" = "$(printf '%s\n' 1 TWO 3 4 five 6)" ] || fail "the worktree does not hold the merged change: $(cat "$T/$CASE/m")"
+}

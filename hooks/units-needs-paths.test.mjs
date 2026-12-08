@@ -6,7 +6,9 @@
 // pane and the Needs you tab, as text in /units, and as one path a line with a Copy button in the Chat card.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { registerHooks } from 'node:module'
 import ts from 'typescript'
 import { JSDOM } from 'jsdom'
@@ -34,7 +36,7 @@ registerHooks({
   },
 })
 globalThis.h = (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat(Infinity) })
-const { boardOf, needLinesOf, paneParts, parseFetch, tableText } = await import('./sources.ts')
+const { boardOf, needLinesOf, paneParts, parseFetch, pickModel, tableText } = await import('./sources.ts')
 const { plain } = await import('./elements.ts')
 const { needsEl } = await import('./units-actions.tsx')
 
@@ -176,4 +178,27 @@ test('the Chat card draws a card with paths with no path line and no Copy button
     const imgs = [...needs.querySelectorAll('.u-shots figure img')].map(i => [i.getAttribute('alt'), i.getAttribute('src')])
     assert.deepEqual(imgs, [['Before: none taken', `data:image/png;base64,${PNG_BEFORE}`], ['After: the card\'s change', `data:image/png;base64,${PNG_AFTER}`]], 'the pictures are gone')
   })
+})
+
+// Bug it catches (#3111): PICK ORDER showed "3 of 9 done" for a parent of 9 parts, 3 closed, 5 landed and still open
+// (Land as pr) and 1 in work. The entry is the one the snapshot's writer (snapopen.openpart()) makes for that parent:
+// one python3 run of conveyor/pylib/tests/partsfx.py, as the writer is Python and /units reads its output, so with
+// the writer's count taken out the line is "3 of 9 done" and this fails. /units draws the counts and does not count
+// again. A snapshot from an older engine, with no notClosed, keeps the plain line.
+test('/units PICK ORDER counts a landed part not closed yet as done, and says how many are not closed', () => {
+  const um = JSON.parse(execFileSync('python3', ['-S', fileURLToPath(new URL('../conveyor/pylib/tests/partsfx.py', import.meta.url))], { encoding: 'utf8' }))
+  const line = snap => pickModel(state(snap).snap, 100).map(plain).find(l => l.includes('#74')) ?? ''
+  assert.match(line({ ...SNAP, open: { umbrellas: [um] } }), /#74 +8 of 9 done, 5 not closed yet · #83 in flight {2}the plan/)
+  const { notClosed: _n, ...old } = um
+  assert.match(line({ ...SNAP, open: { umbrellas: [{ ...old, done: 3 }] } }), /#74 +3 of 9 done · #83 in flight {2}the plan/)
+})
+// Bug it catches: in a 24-column dock (ID column 7, 15 columns for Parts) the parent's row was cut at the width to
+// "8 of 9 done, 5…", losing "not closed yet" and "#83 in flight". The counts wrap under Parts, cut nowhere.
+test('/units PICK ORDER wraps a parent\'s counts under Parts in a narrow dock, cutting none of them', () => {
+  const um = JSON.parse(execFileSync('python3', ['-S', fileURLToPath(new URL('../conveyor/pylib/tests/partsfx.py', import.meta.url))], { encoding: 'utf8' }))
+  const lines = pickModel(state({ ...SNAP, open: { umbrellas: [um] } }).snap, 24).map(plain)
+  const at = lines.findIndex(l => l.startsWith('#74 '))
+  const rows = lines.slice(at, at + 5)
+  assert.ok(rows.every(l => l.length <= 24 && !l.includes('…')), rows.join('\n'))
+  assert.equal(rows.join(' ').replace(/^#74 +/, '').replace(/ +/g, ' '), '8 of 9 done, 5 not closed yet · #83 in flight the plan')
 })

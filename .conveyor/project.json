@@ -225,6 +225,7 @@
     "conveyor/lib/healsrejudge.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/claim.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/pick.sh": ".conveyor/rules/records-state.md",
+    "conveyor/lib/ovlcards.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/lane.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/card.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/cardland.sh": ".conveyor/rules/records-state.md",
