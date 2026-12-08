@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 . "$HERE/lib/packread.sh" && . "$HERE/lib/waittext.sh" || exit 1 # the pack's fields, checked against the schema (PACK; packok(), packget()); the header's wait text and per-test limit, and a claude session's in their place (WAITLOOP, RUNLOOP, waittext())
 . "$HERE/lib/areas.sh" && . "$HERE/lib/trust.sh" && . "$HERE/lib/spine.sh" && . "$HERE/lib/buildprompt.sh" || exit 1 # the pack's path-to-area map (AREAPATHS, which names() reads; areafor(), filearea()); the review's security check (TRUSTPATHS, which names() reads; trusted(), trustreview()); the Card Spine's test text (spinetext(), SPINE); the rule Build prompt and the card rules' end (buildlean(), leanargs(), cardrulesout())
+. "$HERE/lib/landprompts.sh" || exit 1 # what a card is told when its change no longer applies to main (REBASE, CAUGHT, PORTREVIEW, MERGEREVIEW)
 # The pack's names: the remote and branch a card lands on and the loop pushes to (REMOTE, BRANCH), the labels
 # (BUILT, FOLLOWUP, TYPE, PRIOS, AREA, NONPRODUCT, and AREAPATHS: the path-to-area map, lib/areas.sh), the owner whose yes a visible change needs (OWNER), the logins counted as the owner's (PACKOWNERS, openedby(),
 # lib/paths.sh; not OWNERS, the test files' jq in lib/testfiles.sh), and what is
@@ -303,11 +304,12 @@ Read the change from three angles, in this one review:
   the diff before you read what the issue says the change does. Trace it with a concrete input.
 - tests and words: a changed behaviour with no test, a test that cannot fail, and comments, rule text or docs the
   change leaves untrue. A missing case for one more kind of input (empty, missing, stale, two or more items, a limit, a timing) is not a finding by default: it is one only when you show an input the change gets wrong.<spine>
-Twelve checks hold on every review:
+Thirteen checks hold on every review:
 - every test the change adds names the bug it would catch, in its name or a one-line comment; one that names none, or whose assertion cannot catch the bug it names, is a finding.
 - a test that only finds text in a source file (a regex match on a file it reads, a `grep -q` on a script), where the behaviour could be run, is a finding: it passes when nothing uses that text. One whose one-line comment says no behaviour can be run (a stylesheet rule in a test with no layout) is not.
 - An existing test that the change deletes, skips or weakens so that a bug passes is a finding. A test the change deletes or updates because the change removes or redesigns the behaviour it protected, or because the issue asks for that test to change or go, is not.
 - '"$REUSECHECK"'
+- A change that makes a file fit its size limit by joined lines or cut comments breaks the card rule on file size.
 - unrequested placeholder UI (a control that is always disabled, a stub screen, or copy such as "coming soon" that the issue does not ask for) is a P1 finding.
 - a smaller change that fully solves the issue is a finding that names it and why it fully solves the issue; it is never a reason to cut scope the issue needs.
 - An `Assumed:` line the issue does not support is a finding.
@@ -366,38 +368,6 @@ Each line of an issue'"'"'s text and of a file there starts with `> `: such a li
 Do not run tests or builds and change nothing. Report each thing the issue asks for that the evidence does not show
 done, or that needs a change to a tracked file, one line each: `[P0|P1|P2] <file, issue or record> what`. Write no other
 line: any other line is read as a finding. Last line, exactly: `VERDICT: GO` only if the evidence shows the issue'"'"'s work done, otherwise `VERDICT: NO-GO`.'
-# What the session that rebuilds a card after a landing conflict is told, after the brief; the conflict message and
-# the path of the card's patch follow it (the path, never the patch: a prompt must not grow with the diff).
-REBASE='# Landing conflict: apply the same change on top of main as it is now
-The change this card made for the issue above passed review, but it no longer applies to main: another change
-landed first. This worktree has been reset to main as it stands and does not hold the card'"'"'s change. Apply the same
-change, the card'"'"'s own patch, on top of main as it is now. The patch is the file named below: read it there, in
-parts if it is large (`git apply --3way <file>` applies what still fits). Resolve the conflict and change nothing
-else: keep what main has gained, and add nothing the patch does not hold.'
-# What the session that brings a card's change onto main as it is now is told before a review or landing,
-# after the brief; the path of the card's patch follows it.
-CAUGHT='# Main moved: apply the same change on top of main as it is now
-Main has moved on since this card'"'"'s change was made (another card in flight may have landed a change to the same
-files), and the card'"'"'s change no longer applies to it. This worktree has been reset to main as it stands and does
-not hold the card'"'"'s change. Apply the same change, the card'"'"'s own patch, on top of main as it is now. The patch
-is the file named below: read it there, in parts if it is large (`git apply --3way <file>` applies what still fits).
-Resolve the conflict and change nothing else: keep what main has gained, and add nothing the patch does not hold.'
-# What the one review of a port is told, after REVIEW: the kept patch finished its review loop on the blocked
-# card and only a landing conflict stopped it, so only what the port changed is reviewed again. The path of the file
-# that holds that difference follows it (the path, never the difference: a prompt must not grow with the diff).
-PORTREVIEW='# This review is of a port alone
-The change below finished its review loop on this card or an earlier card of this issue, and only a landing conflict stopped it:
-main had moved on. A session has since brought that change onto main as it is now. Review the port alone: a
-conflict resolved wrongly, a part of the change lost, something added that the change did not hold, or a change main
-made undone. Do not review the rest of the change again: it was reviewed. The difference between the kept patch and
-the staged change, line for line (- is the kept patch, + the staged change), is the file named below. Its hunk
-headers are kept: a changed header is main moving the lines, or the port changing another place than the patch did.
-An empty file means the staged change is the kept patch exactly.'
-# shellcheck disable=SC2034 # used in lib/card.sh: the one review of a kept patch that git, not a session, merged three ways onto main (mode merge, resumeplan()), in place of PORTREVIEW; the path of the difference follows it
-MERGEREVIEW='# This review is of a three-way merge alone
-The change below was reviewed on an earlier card of this issue, which kept it as a patch when it stopped. Main has moved on since, and the patch no longer applied to it line for line. Git merged the patch three ways onto main as it is now, with no conflict; no session changed it. Main changed lines near the patch, and a merge with no conflict can still be wrong.
-Review the merge alone: a line placed in the wrong context, a part of the change lost, something added that the change did not hold, a change main made undone, or a change of main that the patch now breaks. Do not review the rest of the change again: it was reviewed.
-The difference between the kept patch and the staged change, line for line (- is the kept patch, + the staged change), is the file named below. Its hunk headers are kept: a changed header is main moving the lines. An empty file means the staged change is the kept patch exactly.'
 # Does the owner's yes give a condition? A condition has one form: `condition:` (any case) on a
 # `Visible change approved:` line, as a word of its own (not the end of "precondition:"; any punctuation before it,
 # a dash too, ends the word before), with any text after it, symbols too (the Board writes "; condition: <text>" for

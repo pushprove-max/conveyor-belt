@@ -304,7 +304,7 @@ card() { # <card> <issue> [<branch> <tip>]
   go=end; cardopen; sx=$?; [ "$go" != end ] || return $sx
   go=end; cardbuild; sx=$?; [ "$go" != end ] || return $sx
   msg=$(cardsubject "$c" "$issue" "$br") || { block "$c" "$n" "$wt" "the engine could not make the card's commit message, or its privacy check could not be made, so nothing landed"; return; }
-  prv=$PORTREVIEW; [ "$mode" != merge ] || prv=$MERGEREVIEW; prv=$'\n\n'"$prv"$'\n'"The difference is the file $wt.port."; kp=$fromk/$from.patch # a merge's one review is not told that a session ported the patch (MERGEREVIEW, lib/prompts.sh)
+  prv=$PORTREVIEW; [ "$mode" != merge ] || prv=$MERGEREVIEW; prv=$'\n\n'"$prv"$'\n'"The difference is the file $wt.port."; kp=$fromk/$from.patch # a merge's one review is not told that a session ported the patch (MERGEREVIEW, lib/landprompts.sh)
   # A NO-GO is fixed and reviewed again; a NO-GO on a last review (review reviewsmax, counting the rounds a retried
   # card carries, or the one review after a landing conflict, a test fix or the landing gate's lint fix, or one that
   # repeats a finding after its fix, or one whose findings are all new and all P2 or P3, from review reviewsmin on while minorstop is on: loopstop() new-p2, save one review a card with a harm P2 while the build session is warm: afterreview()) lands with follow-ups,
