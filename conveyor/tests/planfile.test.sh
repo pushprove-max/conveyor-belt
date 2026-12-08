@@ -156,6 +156,14 @@ t_planmockupread() {
     && grep -qF 'mockup line 7: "Start" is drawn by a script, which can change its label when it runs, so no "## Controls" bullet of issue 3' "$T/$CASE/out" \
     && grep -qF 'mockup line 7: "${label}" is drawn by a script, which can change its label when it runs' "$T/$CASE/out" \
     || fail "a script control that shows Restart passed on the Start bullet of its source text: $(cat "$T/$CASE/out")"
+  # A script button with no source text was dropped as an icon, yet the script gives it the text "Restart" when it runs.
+  { head -n 6 "$T/$CASE/ui.html" && printf '%s\n' '<script>document.body.innerHTML = "<button></button>".replace("><", ">Restart<");</script>' \
+    '</body></html>'; } > "$T/$CASE/ui2.html" && mv "$T/$CASE/ui2.html" "$T/$CASE/ui.html" || fail "the mockup could not be written a third time"
+  loop plan artifact "$PFID" mockup ui "$T/$CASE/ui.html" > /dev/null || fail "the mockup could not be stored a third time"
+  pf_batch "$PFB2" "$ok"
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 \
+    && grep -qF 'mockup line 7: "" is drawn by a script, which can change its label when it runs, so no "## Controls" bullet of issue 3' "$T/$CASE/out" \
+    || fail "a script button with no source text, that shows Restart when the script runs, passed the preflight: $(cat "$T/$CASE/out")"
   pf_batch "$PFB2" "${ok/$'- "Start": starts the plan, and the stepper shows its first step.\n- "Stop": stops the plan, and the stepper shows no step.\n- "My issues": no action\n'/$'- "Mine": no action\n'}"
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'mockup line 3: "Start" is the label of no "## Controls" bullet of issue 3' "$T/$CASE/out" \
     && grep -q 'mockup line 4: "Stop" is the label of no "## Controls" bullet of issue 3' "$T/$CASE/out" \

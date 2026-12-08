@@ -16,7 +16,8 @@ its label the text it holds, each run of white space made one space; a select's 
 `selected`, or else the first not `disabled`), by its `label` attribute when that is not empty, or else by its text. A
 control with no text (an icon) has no label to check. The text of a `<script>` is read the same way, as a mockup often
 builds its views from template strings; there, the script can change a label when it runs (`${...}`, a `+`, a call
-such as `.replace()`), so the label it shows cannot be read and each such control is refused whatever the bullets are."""
+such as `.replace()`), so the label it shows cannot be read and each such control, one with no text too, is refused
+whatever the bullets are; its label field is then empty."""
 import html.parser
 import sys
 
@@ -31,7 +32,7 @@ VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "keygen", "l
 
 class _Reader(html.parser.HTMLParser):
     """found: (line, label, code) of each control of the text fed, `base` lines added to each line; code is true for
-    the text of a script."""
+    the text of a script, whose controls are kept with an empty label too."""
 
     def __init__(self, base=0, code=False):
         super().__init__(convert_charrefs=True)
@@ -56,7 +57,9 @@ class _Reader(html.parser.HTMLParser):
             else:
                 text = "".join(fr["text"])
             lab = " ".join(text.split())
-            if lab:
+            # A control with no text (an icon) has no label to check, but one that a script draws can get its text
+            # when the script runs (`"<button></button>".replace("><", ">Restart<")`), so it is kept to be refused.
+            if lab or self.code:
                 self.found.append((fr["line"], lab, self.code))
 
     def _end(self, tag):

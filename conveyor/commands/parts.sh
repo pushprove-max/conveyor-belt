@@ -241,7 +241,9 @@ mockupfile() { # <mockup file> <its name in a reason> <plan> <body>...: mockupco
     [ -z "$r" ] || miss+=$(sed "s/^/$k"$'\t/' <<<"$r")$'\n'
   done
   [ -n "$miss" ] || { printf '%s' "$nb"; return 0; }
-  head -n 50 <<<"${miss%$'\n'}" | while IFS=$'\t' read -r k n l u; do
+  # Split by hand: read with IFS=tab joins the two tabs round the empty label of a script control that has no text.
+  head -n 50 <<<"${miss%$'\n'}" | while IFS= read -r l; do
+    k=${l%%$'\t'*} l=${l#*$'\t'} n=${l%%$'\t'*} l=${l#*$'\t'} u=${l##*$'\t'} l=${l%$'\t'*}
     if [ "$u" = script ]; then
       echo "conveyor: mockup line $n: \"${l:0:100}\" is drawn by a script, which can change its label when it runs, so no \"## Controls\" bullet of issue $k can be shown to have it" >&2
     else
