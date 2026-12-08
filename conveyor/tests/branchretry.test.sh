@@ -53,7 +53,7 @@ brreviews() {
 # calls it twice gets a new worktree each time: the one of the first call is removed before the second is added.
 brnext() {
   fx_in 'read -r c n _ <<<"$(locked pick "" "" "[]")" && [ "$n" = 0 ] || { echo "pick took ${c:-nothing}"; exit 3; }
-    echo "$c"; br="" wt=$T/$CASE/wt vrule=on heldto="" inh="" mode="" from="" note="" rounds=0 pro="[]"
+    echo "$c"; br="" wt=$T/$CASE/wt vrule=on heldto="" inh="" mode="" from="" note="" fin="" finend="{}" rounds=0 pro="[]" # fin, finend: card() declares them (lib/card.sh), and resumeplan() reads fin in each mode of a card with a kept patch
     [ ! -e "$wt" ] || git worktree remove --force "$wt" || exit 5
     git worktree add -q --detach "$wt" "refs/heads/$BRANCH" && issue=$(testcardissue "$c") && resumeplan || exit 4
     echo "$mode $from $(git -C "$wt" show :s.txt 2>&1 | paste -sd " " -)"; echo "rounds $rounds rollout $pro"; echo "note $note"'

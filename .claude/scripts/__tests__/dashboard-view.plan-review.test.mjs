@@ -7,7 +7,7 @@
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, settle, full, cases } from './dashboard-view.helpers.mjs';
-import { v2, $, key } from './dashboard-view.ct2-helpers.mjs';
+import { v2, $, key, frameSeen } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const SHA = 'a'.repeat(64);
@@ -32,8 +32,9 @@ const PLAN = { id: '0123456789ab', planRev: 3, cli: 'claude', model: 'claude-opu
   seatUsd: [{ cli: 'codex', model: 'gpt-6.1-sol', effort: 'medium', usd: 0.3, n: 2 }, { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', usd: 1.2, n: 1 }] };
 // The page on Plan's stage 4 (or the stage named; 0: none clicked) of plan record plan (PLAN), with the models a plan runs (the Reviewer and Judge seats' own). A POST to api/plans… is
 // kept in w.planPosts and answered as the server does: a review's 202 with the host's line, a decision's 200 (a 409
-// for the finding named in w.refuse), else a launch's 202; a GET of plan/mockup gets a page with a Save button; the
-// pin layer is 1000 by 500 at (0, 0), as jsdom lays nothing out.
+// for the finding named in w.refuse), else a launch's 202; a GET of plan/mockup gets a page with a Save button, so a
+// GET of plan/mockup-seen finds each lab frame served (frameSeen()); the pin layer is 1000 by 500 at (0, 0), as jsdom
+// lays nothing out.
 async function page(stage = 4, plan = PLAN) {
   const d = full();
   d.panels.rules.data.planModels = { claude: ['claude-opus-5-5'], codex: ['gpt-6.1-sol'] };
@@ -41,7 +42,10 @@ async function page(stage = 4, plan = PLAN) {
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plan]) });
   w.planPosts = [];
   const answer = (ok, status, t) => Promise.resolve({ ok, status, text: () => Promise.resolve(t) });
+  const seen = frameSeen(w, () => 200);
   w.fetch = (url, opt) => {
+    const got = seen(url, opt);
+    if (got) return got;
     if (!opt && /^plan\/mockup\?/.test(url)) return answer(true, 200, '<main><button>Save</button></main>');
     if (!opt || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
     const body = JSON.parse(opt.body);

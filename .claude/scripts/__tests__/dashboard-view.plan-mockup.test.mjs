@@ -6,7 +6,7 @@
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, full, cases } from './dashboard-view.helpers.mjs';
-import { v2, key, $ } from './dashboard-view.ct2-helpers.mjs';
+import { v2, key, $, frameSeen } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const sha = (c) => c.repeat(64);
@@ -35,15 +35,12 @@ async function page() {
   w.served = Object.fromEntries(MOCKUPS.map((m) => [m.name, m.sha256]));
   w.planPosts = [];  // each POST to api/plans/<id>/…, answered 202 with run 2
   // What the server gave each lab frame by its token, as the frame reads it once drawn (jsdom loads no frame): the
-  // status of its version by w.served then. GET plan/mockup-seen answers from it, 404 for a token not served.
-  w.frameGot = {};
-  new w.MutationObserver((recs) => recs.forEach((r) => r.addedNodes.forEach((n) => (n.querySelectorAll ? [n, ...n.querySelectorAll('iframe')] : []).forEach((f) => {
-    const q = f.tagName === 'IFRAME' && new URLSearchParams((f.getAttribute('src') || '').split('?')[1]), t = q && q.get('frame');
-    if (t && !(t in w.frameGot)) w.frameGot[t] = w.served[q.get('name')] === q.get('sha256') ? 200 : 409;
-  })))).observe(w.document, { childList: true, subtree: true });
+  // status of its version by w.served then (w.frameGot). GET plan/mockup-seen answers from it, 404 for a token not
+  // served (frameSeen()).
+  const seen = frameSeen(w, (q) => (w.served[q.get('name')] === q.get('sha256') ? 200 : 409));
   w.fetch = (url, opt) => {
-    const seen = !opt && /^plan\/mockup-seen\?frame=([0-9a-f]{32})$/.exec(url);
-    if (seen) return Promise.resolve(w.frameGot[seen[1]] === 200 ? { ok: true, status: 200 } : { ok: false, status: 404 });
+    const got = seen(url, opt);
+    if (got) return got;
     if (opt && /^api\/plans\/[0-9a-f]{12}\//.test(url)) {
       w.planPosts.push({ url, body: JSON.parse(opt.body) });
       return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve(`{"plan":"${PLAN.id}","run":2,"runId":"${PLAN.id}.2"}`) });
