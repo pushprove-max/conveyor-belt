@@ -181,9 +181,9 @@ prvanswer() {
   jq -Rrj "$TATEXT" "$1" 2> /dev/null | jq -Rsc --arg k "$2" '. as $t | [match("\\{\\s*\"" + $k + "\"\\s*:"; "g")] | last | select(. != null)
     | $t[.offset:] | sub("\\s*(```)?\\s*$"; "") | fromjson? // empty'
 }
-# <seats folder> <seat> <cli> <model> <effort> <worktree>: the seat's CLI run on its prompt (planexec()), its output
-# and errors where the caller sends them; the CLI's exit.
-prvexec() { ( planexec "$3" "$4" "$5" "$6" ) < "$1/$2.prompt"; }
+# <seats folder> <seat> <cli> <model> <effort> <worktree>: the seat's CLI run on its prompt (planexec(), as a seat: it
+# keeps no session file another seat could read), its output and errors where the caller sends them; the CLI's exit.
+prvexec() { ( planexec "$3" "$4" "$5" "$6" seat ) < "$1/$2.prompt"; }
 # <seats folder> <worktree> <reviewer seat json>...: the reviewers run at once (prvexec()), blind to each other: the
 # output and errors of each go to a temporary file deleted before any seat starts, and each seat holds no descriptor
 # but its own two, so no seat can open the work of another by a path, and the Judge after them neither. When each has

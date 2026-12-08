@@ -15,7 +15,9 @@
 # in the review folders (its own has none yet) in $STUB/pr-seen-<lens>, and adds "<lens>" to $STUB/pr-log; with the
 # FIFO $STUB/pr-go-<lens> it waits for a line on it first; with $STUB/pr-fail-<lens> it ends with exit 1 and an
 # error; else it answers the text of $STUB/pr-ans-<lens> ({"findings": []} when there is none) in its CLI's output
-# form. The host file has a Claude account no card uses, as a Claude seat runs on no account that holds back the cards.
+# form. As the real CLIs do, Codex keeps the run in a session file under its home's sessions/ unless run with
+# --ephemeral, and Claude under its config folder's projects/ unless run with --no-session-persistence. The host file
+# has a Claude account no card uses, as a Claude seat runs on no account that holds back the cards.
 pr_setup() {
   mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -cn --arg a "$T/$CASE/plan-acct" '{accounts: [{name: "plan-acct", configDir: $a}]}' \
     > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file could not be written"
@@ -39,6 +41,11 @@ case "$c:$*" in
 esac
 p=$(cat); l=$(sed -n 's/^Lens: //p' <<<"$p"); l=${l:-judge}
 printf '%s\n' "$p" > "$STUB/pr-prompt-$l"; echo "$l" >> "$STUB/pr-log"
+case "$c: $* " in
+  'codex:'*' --ephemeral '* | 'claude:'*' --no-session-persistence '*) ;;
+  codex:*) mkdir -p "$CODEX_HOME/sessions" 2>/dev/null && printf '%s\n' "$p" > "$CODEX_HOME/sessions/rollout-$l.jsonl" ;;
+  claude:*) mkdir -p "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" 2>/dev/null && printf '%s\n' "$p" > "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$l.jsonl" ;;
+esac
 for f in "$ST"/plans/*/reviews/*/seats/*.out; do [ ! -s "$f" ] || echo "$f"; done > "$STUB/pr-seen-$l"
 [ ! -p "$STUB/pr-go-$l" ] || read -r _ < "$STUB/pr-go-$l"
 [ ! -f "$STUB/pr-fail-$l" ] || { echo "the $l seat is down" >&2; exit 1; }
@@ -126,6 +133,19 @@ t_planreviewstop() {
   # The row keeps the seat's paid run: the stand-in's 100 input and 10 output tokens, priced above 0.
   [ "$(jq -sc 'map(select(.review == 1) | [.seat, .cli, .step.usage.input, .step.usage.output, .usd > 0])' "$ST/plans/spend.jsonl" 2>/dev/null)" = '[[1,"codex",100,10,true]]' ] \
     || fail "the reviewer's spend is not in the ledger after the stop: $(cat "$ST/plans/spend.jsonl" 2>/dev/null)"
+}
+# Self-heals entry h0a6824439a44. Bug it catches: a Codex seat kept its session file under its home's sessions/, and a
+# Claude seat its transcript under its config folder, where a seat that ended later, or the Judge, could read which
+# seat gave each finding; the hidden outputs alone did not keep the seats blind.
+t_planreviewnosession() {
+  pr_setup
+  export CODEX_HOME=$T/$CASE/codex-home; mkdir -p "$CODEX_HOME" || fail "the case's Codex home could not be made" # the shared one is read-only (lib.sh)
+  echo '{"findings": [{"severity": "P2", "title": "a name"}]}' > "$STUB/pr-ans-arch"
+  echo '{"verdicts": [{"finding": "F1", "verdict": "valid"}]}' > "$STUB/pr-ans-judge"
+  loop plan review "$PRID" --seat codex,gpt-6.1-sol,low,arch --judge claude,claude-sonnet-5-5,high > "$T/$CASE/out" 2>&1 || fail "the review failed: $(cat "$T/$CASE/out")"
+  [ "$(cat "$STUB/pr-log")" = $'arch\njudge' ] || fail "the reviewer and the Judge did not both run: $(cat "$STUB/pr-log")"
+  [ -z "$(find "$CODEX_HOME" "$T/$CASE/plan-acct" -type f -path '*/sessions/*' -o -type f -path '*/projects/*' 2>/dev/null)" ] \
+    || fail "a seat left its session where another seat can read it: $(find "$CODEX_HOME" "$T/$CASE/plan-acct" -type f 2>&1)"
 }
 # Bug it catches: a P0 that was deferred or accepted with no new review let the plan be filed; a decline with a blank
 # reason was taken; or a decline with a reason was not recorded as an exception.

@@ -14,7 +14,9 @@
 # the FIFO $STUB/pl-gate it waits for a line on it first. With $STUB/pl-spend a Claude run first writes an answer that
 # spent $STUB/pl-tokens input tokens. With $STUB/pl-hold it starts a child and waits for it, the pids of both in
 # $STUB/pl-tree, until it is stopped; with $STUB/pl-fail it ends with exit 1 and an error, printing nothing; else it
-# answers "plan from <name>" in its CLI's output form, with $STUB/pl-tokens input tokens (100 when not there). agy
+# answers "plan from <name>" (the text of $STUB/pl-answer when there) in its CLI's output form, with $STUB/pl-tokens
+# input tokens (100 when not there). With $STUB/pl-cxlive Codex first opens its thread, adds a running total of
+# $STUB/pl-tokens input tokens to its session file and prints an item, as its turn goes on, before any hold. agy
 # lists one model, gemini-4-neon at the effort high alone. The host file has one Claude account, plan-acct, which no
 # card uses, as a Claude plan runs on no account whose usage limit holds the cards back.
 pl_setup() {
@@ -37,14 +39,23 @@ printf '%s %s\n' "$c" "$*" >> "$STUB/pl-args"; echo "$PWD" >> "$STUB/pl-dirs"; c
 echo "${CLAUDE_CONFIG_DIR:-default}" > "$STUB/pl-env"
 { echo x > pl-wrote; } 2> /dev/null && echo "wrote in $PWD" >> "$STUB/pl-args"
 [ ! -p "$STUB/pl-gate" ] || read -r _ < "$STUB/pl-gate"
+if [ "$c" = codex ] && [ -f "$STUB/pl-cxlive" ]; then
+  echo '{"type": "thread.started", "thread_id": "th-live"}'
+  s=${CODEX_HOME:-$HOME/.codex}/sessions/2026; mkdir -p "$s"
+  jq -cn --argjson i "$(cat "$STUB/pl-tokens")" \
+    '{type: "event_msg", payload: {type: "token_count", info: {total_token_usage: {input_tokens: $i, cached_input_tokens: 0, output_tokens: 10}}}}' \
+    >> "$s/rollout-2026-01-01T00-00-00-th-live.jsonl"
+  echo '{"type": "item.completed", "item": {"type": "reasoning", "text": "thinking"}}'
+fi
 if [ -f "$STUB/pl-hold" ]; then tail -f /dev/null & echo "$$ $!" > "$STUB/pl-tree"; fi
 [ ! -f "$STUB/pl-spend" ] || jq -cn --argjson i "$(cat "$STUB/pl-tokens")" \
   '{type: "assistant", message: {id: "m1", model: "claude-sonnet-5-5", content: [{type: "text", text: "a long plan"}], usage: {input_tokens: $i, output_tokens: 10}}}'
 [ ! -f "$STUB/pl-hold" ] || wait
 [ ! -f "$STUB/pl-fail" ] || { echo 'the model service is down' >&2; exit 1; }
 t="plan from $c" i=$(cat "$STUB/pl-tokens" 2>/dev/null || echo 100)
+[ ! -f "$STUB/pl-answer" ] || t=$(cat "$STUB/pl-answer")
 case $c in
-  claude) jq -cn --arg t "$t" '{type: "assistant", message: {content: [{type: "text", text: $t}]}}'
+  claude) printf '%s' "$t" | jq -Rsc '{type: "assistant", message: {content: [{type: "text", text: .}]}}'
     jq -cn --argjson i "$i" '{type: "result", is_error: false, result: "x", num_turns: 1, usage: {input_tokens: $i, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 10}}' ;;
   codex) jq -cn --arg t "$t" '{type: "item.completed", item: {type: "agent_message", text: $t}}'
     jq -cn --argjson i "$i" '{type: "turn.completed", usage: {input_tokens: $i, cached_input_tokens: 0, output_tokens: 10}}' ;;
@@ -188,6 +199,58 @@ t_planbudget() {
   out=$(loop plan resume "$id" 2>&1); rc=$?
   [ "$rc" = 2 ] && [[ $out == *"of its cap of \$0.5"* ]] || fail "a resume past the cap was not refused (exit $rc): $out"
   [ "$(wc -l < "$STUB/pl-args")" = 1 ] && [ "$(wc -l < "$ST/plans/$id/messages.jsonl")" = 1 ] || fail "a run past the cap started, or an answer was kept"
+}
+# Self-heals entry hcf8ad1966c2f. Bug it catches: a Codex run that spent past its cap during its turn went on (here it
+# would hold until stopped): its output gives usage only at turn.completed, and the running total Codex writes to its
+# session file meanwhile was never read.
+t_plancodexcap() {
+  local id a b
+  pl_setup
+  # Codex's home of the case's own: the shared one is read-only (lib.sh), and this one gets a session file.
+  export CODEX_HOME=$T/$CASE/codex-home; mkdir -p "$CODEX_HOME" || fail "the case's Codex home could not be made"
+  echo 1000000 > "$STUB/pl-tokens"; touch "$STUB/pl-cxlive" "$STUB/pl-hold"
+  id=$(loop plan start --cli codex --model gpt-6.1-sol --effort low --usd 0.5 "$STUB/pl-msg") || fail "plan start failed"
+  pl_wait "$id" stopped
+  [[ $(pl_rec "$id" .reason) == *"reached the plan's cap"* ]] || fail "the Codex run was not ended at the cap: $(pl_rec "$id" .)"
+  read -r a b < "$STUB/pl-tree" && ! kill -0 "$a" 2>/dev/null && ! kill -0 "$b" 2>/dev/null || fail "the CLI ($a) or its child ($b) runs on past the cap"
+}
+# Self-heals entry h142a7fa47149. Bug it catches: with the project's builder and reviewer on Codex and one issue's
+# builder on Claude (`control card`), a Claude plan ran on the default login, which the guard reads for that issue's
+# card (cardheld(), lib/pick.sh), so planning could spend its quota and hold the card.
+t_plancardacct() {
+  local id
+  pl_setup
+  loop control model codex gpt-6.1-sol low > /dev/null && loop control reviewer codex gpt-6.1-sol low > /dev/null \
+    && loop control card 5 builder claude-sonnet-5-5 high > /dev/null || fail "the seats could not be set"
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
+  pl_wait "$id" 'done'
+  [ "$(cat "$STUB/pl-env")" = "$T/$CASE/plan-acct" ] || fail "the Claude plan did not run on the account no card uses: $(cat "$STUB/pl-env")"
+}
+# Self-heals entry h1c90c1ed1371. Bug it catches: the plans folder took the checkout's umask 0002 (mode 775, and an
+# older folder kept it), so another user of the host read the talks and one of the group could change plan.json and
+# spend.jsonl.
+t_planprivate() {
+  local id
+  pl_setup
+  mkdir -p "$ST/plans" && chmod 775 "$ST/plans" || fail "the older plans folder could not be made"
+  id=$(umask 0002 && loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
+  pl_wait "$id" 'done'
+  [ "$(p_owner "$ST/plans" | cut -d ' ' -f 3)" = 700 ] || fail "the plans folder is open to others: $(p_owner "$ST/plans")"
+}
+# Self-heals entry h5e2ca38e0cd3. Bug it catches: a message or an answer over 128 KiB (a mockup page) went to jq as one
+# argument, which Linux refuses, so the mockup was never kept and the run stayed running. BASH_ENV is empty so the
+# engine runs the jq program, not the runner's built-in (tools/sh-accel/load.sh), which takes an argument of any size.
+t_planbig() {
+  local id
+  pl_setup
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
+  pl_wait "$id" 'done'
+  head -c 140000 /dev/zero | tr '\0' a > "$STUB/pl-answer" && head -c 140000 /dev/zero | tr '\0' m > "$STUB/pl-big" || fail "the large texts could not be made"
+  BASH_ENV='' loop plan mockup "$id" "$STUB/pl-big" || fail "plan mockup with a message of 140000 bytes failed"
+  pl_wait "$id" 'done'
+  [ "$(cat "$ST/plans/$id/artifacts/mockup/mockup" 2>/dev/null)" = "$(cat "$STUB/pl-answer")" ] || fail "the 140000-byte answer was not kept as the mockup"
+  [ "$(jq -sc 'map(.text | length) | .[2:]' "$ST/plans/$id/messages.jsonl")" = '[140000,140000]' ] \
+    || fail "the large message and answer are not in the talk: $(jq -sc 'map(.text | length)' "$ST/plans/$id/messages.jsonl")"
 }
 # Bug it catches: plan stop left the run's CLI or a child of it running, or took away the plan's earlier files; a
 # stopped turn could not be run again.

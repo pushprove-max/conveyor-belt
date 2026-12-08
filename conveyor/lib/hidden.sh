@@ -114,11 +114,16 @@ hiddentest() { # <card> <issue number> <worktree> <issue json>
   # put may change the store while the files run: the run reads one copy of it (snap, which hiddenone()'s <worktree>.*
   # does not match), so each file it runs is the one whose sha256 it checked and whose says it gives the fixer. The
   # copy is made under the store's lock, which put holds from its file's write to its hidden.json's, so no copy has
-  # the one of a put and not the other.
+  # the one of a put and not the other. A store with no hidden.json under the lock was dropped (`hidden drop`) since the
+  # look above: it has no file to run (exit 3 of the copy). Bug: the copy of the dropped file failed, and blocked the card.
   snap=$hwt-store
-  if ! mkdir -p "$snap" || ! ( flock 9 && cp -- "$d/hidden.json" "$snap/" && { [ ! -e "$d/files" ] || cp -R -- "$d/files" "$snap/"; } ) 2>/dev/null 9>>"$HIDDEN/.lock"; then
-    rm -rf "$snap"; HIDDENWHY="the issue's hidden test files could not be read"; return 2
-  fi
+  mkdir -p "$snap" && ( flock 9 || exit 1; [ -e "$d/hidden.json" ] || exit 3
+    cp -- "$d/hidden.json" "$snap/" && { [ ! -e "$d/files" ] || cp -R -- "$d/files" "$snap/"; } ) 2>/dev/null 9>>"$HIDDEN/.lock"
+  case $? in
+    0) ;;
+    3) rm -rf "$snap"; return 0 ;;
+    *) rm -rf "$snap"; HIDDENWHY="the issue's hidden test files could not be read"; return 2 ;;
+  esac
   j=$(hiddenentries "$snap") || { rm -rf "$snap"; HIDDENWHY="the issue's list of hidden test files is refused: $j"; return 2; }
   mapfile -t ps < <(jq -r '.[].path' <<<"$j"); [ ${#ps[@]} != 0 ] || { rm -rf "$snap"; return 0; }
   base=$(git -C "$3" rev-parse -q --verify HEAD 2>&1) && head=$(cd "$3" && git commit-tree "$(git write-tree)" -p "$base" -m "conveyor hidden tests" 2>&1) \

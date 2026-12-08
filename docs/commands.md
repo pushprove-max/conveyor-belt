@@ -879,7 +879,8 @@ Plans:
   `verdict` is the Judge's and `disposition` is yours. The consensus of a finding counts each reviewer seat, the
   failed ones too. A review does not start while a turn runs, or when the plan has spent its cap. Its seats are not
   stopped at the cap. Their costs go into `plans/spend.jsonl`. The costs of the reviewers go there before the Judge
-  starts, so a stop while the Judge runs keeps them.
+  starts, so a stop while the Judge runs keeps them. A Claude or Codex seat keeps no session of its CLI, so no other
+  seat can read its work there.
 - `plan decide <id> <finding> accept|defer|decline|open [<reason file | ->] [--round <n> [--decided <k>]]` records
   what you do with a finding of the last review, for example `F1`. `decline` needs a reason with some text, and the
   decline goes into `reviews/exceptions.jsonl`. `open` takes back what you recorded, and removes the decline from
@@ -928,11 +929,13 @@ Plans:
   folder: `plan.json` (the plan's record), `messages.jsonl` (the talk), `events.jsonl` (the text as the model writes
   it, one event a line) and `runs/` (the output of each turn). `plans/spend.jsonl` holds what each turn spent. When
   the plan has spent its cap, or the cost of a turn is not known, `step` and `resume` exit 2 and start nothing. A
-  turn stops when its cost gets to the part of the cap that is left. A CLI that gives its cost only at the end of a
-  turn stops there. A plan writes no card record and no control record, so its errors, costs and rate limits do not
-  stop a card. A Claude plan uses the default login, or an account in the host file's `accounts`, whose usage limit
-  does not hold back the cards. If each account holds back the cards, `start`, `step` and `resume` exit 2. Through a
-  Claude proxy, a plan uses the builder's account.
+  turn stops when its cost gets to the part of the cap that is left. A Codex turn reads its cost from the session
+  file Codex keeps as it runs. A CLI that gives its cost only at the end of a turn stops there. Only the user that
+  runs Conveyor can open the folder `plans/`. A plan writes no card record and no control record, so its errors,
+  costs and rate limits do not stop a card. A Claude plan uses the default login, or an account in the host file's
+  `accounts`, whose usage limit does not hold back the cards. These are the cards on the project's seats and the
+  cards on their own seats (`control card`). If each account holds back the cards, `start`, `step` and `resume`
+  exit 2. Through a Claude proxy, a plan uses the builder's account.
 
 Lanes and the Foreman:
 

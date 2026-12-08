@@ -20,21 +20,27 @@
 #   <id>/runs/<n>.out   run n's CLI output as it came, and <n>.err its errors; <n>.cap when the run was cut at the
 #                       plan's cap (planwatch()).
 # A run reads only: it works in a detached worktree of main ($CARDS/plans/<id>.<n>) that no one may write, with the
-# CLI's read-only tools (planexec()), and is sent the whole talk each time, so no CLI keeps a session for it. A plan's
+# CLI's read-only tools (planexec()), and is sent the whole talk each time, so no CLI resumes a session for it. A plan's
 # runs, errors and spend are written under PLANS alone: no card record, control record or limit mark, so a plan that
 # fails, spends or meets a rate limit stops no card. Sourced by commands/plan.sh.
 PLANS=$ST/plans
 PLANUSD0=5       # a plan's cap in dollars when its start gives no --usd
 PLANLIMIT=1800   # the seconds one run may take
+PLANTICK=5       # the seconds a quiet Codex run waits before its session file is read again (planwatch())
 PLANASK="You are the planner of this project. You and its owner make a plan of work together. This folder is a copy of the main branch: read what you need of it. Read only: change no file, run no command that writes, and file nothing. Answer the owner's last message below. The talk so far follows, oldest first, then the plan's saved decisions, if any."
 # The text events of a run, from its CLI's output lines (TATEXT, lib/testaction.sh): Claude's, Codex's, OpenCode's and agy's.
 PLANTEXT="($TATEXT) as \$t | {run: \$n, kind: \"text\", time: (now | todate), text: \$t}"
 plandie() { echo "conveyor: $1" >&2; return "${2:-2}"; } # <why> [exit]
 planok() { [[ ${1:-} =~ ^[0-9a-f]{12}$ ]] && [ -f "$PLANS/$1/plan.json" ]; } # <id>: a plan of this host
+# The plans folder made, open to its owner alone (an older one made with the umask too, at each plan command:
+# plancmd()): the talks are private, and only the planner may change a record or the ledger. Bug: with the umask 0002
+# another user of the host read the talks and one of the checkout's group could edit plan.json and spend.jsonl, and a
+# folder made before the fix stayed open until a plan started or changed.
+planhome() { mkdir -p "$PLANS" && chmod 700 "$PLANS"; }
 # <id> <command...>: the command run with the plans' index lock held, then the plan's own: always in that order.
 planlocked() {
   local id=$1; shift
-  mkdir -p "$PLANS" || return 1
+  planhome || return 1
   ( exec {PIX}>>"$PLANS/index.lock" && flock "$PIX" && exec {PLK}>>"$PLANS/$id/lock" && flock "$PLK" && "$@" )
 }
 # <id> <jq filter> [jq option...]: plan.json changed by the filter, with planRev one more than the file on disk and
@@ -94,6 +100,9 @@ planmsg() {
   [[ $m == *[![:space:]]* ]] || { plandie "the message is empty; nothing started"; return; }
   printf '%s' "$m"
 }
+# <run> <role> <text>: the talk's line of a message, {run, role, text, time}. The text goes to jq on stdin: Linux starts
+# no program with one argument over 128 KiB, and a planner's mockup page can be larger (bug: its answer was never kept).
+planline() { printf '%s' "$3" | jq -Rsc --argjson n "$1" --arg r "$2" --arg now "$(clock)" '{run: $n, role: $r, text: ., time: $now}'; }
 # <id> <message, or "" to run the last one again>: the next run of the plan started, in the background. The caller
 # holds the plan's lock. Refused (exit 2) while a run lives, when the plan has spent its cap or a run's spend has no
 # price, when a Claude plan has no account free of the cards' guard (planacct()), when a new message follows a turn
@@ -113,7 +122,7 @@ plango() {
   last=$(tail -n 1 "$d/messages.jsonl" 2>/dev/null | jq -r '.role // empty' 2>/dev/null)
   if [ -n "$2" ]; then
     [ "$last" != user ] || { plandie "the last turn of plan $id has no answer: resume it (plan resume $id); nothing started"; return; }
-    jq -cn --argjson n $((n + 1)) --arg t "$2" --arg now "$(clock)" '{run: $n, role: "user", text: $t, time: $now}' >> "$d/messages.jsonl" || return 1
+    planline "$((n + 1))" user "$2" >> "$d/messages.jsonl" || return 1
   else
     [ "$last" = user ] || { plandie "the last turn of plan $id has its answer: send a new message (plan step $id <message file>); nothing started"; return; }
   fi
@@ -129,12 +138,15 @@ plango() {
 # The Claude account a plan's run uses, "" for the default login, else why there is none (exit 1). Through a proxy
 # (proxyroute(), the builder's route), which spends no usage limit, the builder's account; on the subscription the
 # first of the default login and the host's accounts (acctnames()) whose usage limit the guard does not read for the
-# cards (subaccts(), guardread()), so a plan cannot spend the quota that holds the cards back.
+# cards (subaccts(), guardread()), so a plan cannot spend the quota that holds the cards back: those of the project's
+# seats and of the seats the record keeps for each issue (`control card`: SEATCARD, as cardheld() of lib/pick.sh reads
+# them). Bug: with Codex project seats and a Claude builder for one issue, a plan ran on that card's login.
 planacct() {
-  local c a g=$'\n'
+  local c a n g=$'\n'
   c=$(ctl 2>/dev/null)
   [ "$(proxyroute 2>/dev/null)" != proxy ] || { ctlacct "$c"; return 0; }
-  while IFS= read -r a; do g+=${a#* }$'\n'; done < <(subaccts "$c")
+  while IFS= read -r a; do g+=${a#* }$'\n'; done < <(subaccts "$c"
+    jq -r '.cards // {} | objects | keys[]' <<<"${c:-null}" 2>/dev/null | while IFS= read -r n; do SEATCARD=$n subaccts "$c"; done)
   while IFS= read -r a; do [[ $g == *$'\n'"$a"$'\n'* ]] || { printf '%s\n' "$a"; return 0; }; done < <(printf '\n'; acctnames | jq -r '.[]')
   echo "each Claude account of this host spends the usage limit that holds the cards back: add an account to the host file's accounts ($HOST) for plans"
   return 1
@@ -152,18 +164,22 @@ planprompt() {
     printf '### decision/%s\n\n%s\n\n' "${f##*/}" "$(<"$f")"
   done
 }
-# <cli> <model> <effort> <worktree>: the CLI run read-only in the worktree, its prompt on stdin and its events on
+# <cli> <model> <effort> <worktree> [seat]: the CLI run read-only in the worktree, its prompt on stdin and its events on
 # stdout, as a test action's session runs (tarun(), lib/testaction.sh), under PLANLIMIT. timeout is the process this
-# subshell becomes, the leader of a process group with the CLI and all it starts.
+# subshell becomes, the leader of a process group with the CLI and all it starts. No run keeps a Claude transcript
+# (each is sent the whole talk), and [seat] (a review seat, prvexec() of lib/planreview.sh) keeps no Codex session file
+# either: a seat that ran later, or the Judge, could read another seat's work there, under the CLI's home. A plan's own
+# Codex run keeps its file, where planwatch() reads its usage as it runs (rollout()).
 planexec() {
-  local d a
+  local d a cx=()
   unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+  [ -z "${5:-}" ] || cx=(--ephemeral)
   case $1 in
     claude) a=$(planacct) && d=$(acctenv "$a") || { echo "${d:-$a}" >&2; exit 1; }; claudedyn
       cd "$4" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$PLANLIMIT" claude -p --model "$2" --effort "$3" --permission-mode default \
-        --tools Read,Grep,Glob --setting-sources "" --strict-mcp-config --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" ;;
+        --tools Read,Grep,Glob --setting-sources "" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" ;;
     codex) d=$(codexmodel "$2") || { echo "$d" >&2; exit 1; }
-      cd "$4" && codexargs && exec timeout --kill-after=30 "$PLANLIMIT" codex exec --json --skip-git-repo-check -s read-only "${CODEX_PX[@]}" -m "$d" \
+      cd "$4" && codexargs && exec timeout --kill-after=30 "$PLANLIMIT" codex exec --json --skip-git-repo-check -s read-only "${cx[@]}" "${CODEX_PX[@]}" -m "$d" \
         -c "model_reasoning_effort=\"$3\"" -c 'web_search="disabled"' - ;;
     opencode) REVIEW_TIMEOUT=$PLANLIMIT ocrun "$4" "$2" "$3" ;;
     antigravity) REVIEW_TIMEOUT=$PLANLIMIT agyro "$4" "$2" "$3" ;;
@@ -210,7 +226,7 @@ planfinish() {
   if [ "$st" = 'done' ]; then
     a=$(jq -Rrj "$TATEXT" "$o" 2>/dev/null)
     if [[ $a == *[![:space:]]* ]]; then
-      jq -cn --argjson n "$n" --arg t "$a" --arg now "$(clock)" '{run: $n, role: "assistant", text: $t, time: $now}' >> "$d/messages.jsonl" || return 1
+      planline "$n" assistant "$a" >> "$d/messages.jsonl" || return 1
       if jq -e --argjson n "$n" '.mockupRun == $n' <<<"$r" > /dev/null; then prvput "$id" mockup mockup "$a" > /dev/null || return 1; fi
     else st=failed why="the model gave no answer"; fi
   fi
@@ -221,12 +237,26 @@ planfinish() {
 # stdin, added to runs/<n>.out and its text to the events. Each line that can carry usage prices the output so far
 # (planuse(), stepsusd()); once that reaches the dollars left, runs/<n>.cap is made and the runner sent a TERM, which
 # ends the CLI's tree (planrun()). A CLI that writes its usage only at its end is cut there, when it has spent it.
+# Codex writes its running total during a turn to its session file (rollout(), lib/claudelast.sh), not to its output:
+# each output line after that file grew, and each PLANTICK seconds with no line, prices the run too (a part of a line
+# read before the wait ended is kept for the rest of it). Bug: a Codex run went on past the cap until its turn ended, or
+# while its output was quiet.
 planwatch() {
-  local d=$PLANS/$1 o=$PLANS/$1/runs/$2.out l u usd cut=''
-  while IFS= read -r l || [ -n "$l" ]; do
-    printf '%s\n' "$l" >> "$o"
-    jq -Rc --argjson n "$2" "$PLANTEXT" <<<"$l" >> "$d/events.jsonl" 2> /dev/null
-    [ -z "$cut" ] && [[ $l == *'"usage"'* || $l == *'"tokens"'* ]] || continue
+  local d=$PLANS/$1 o=$PLANS/$1/runs/$2.out l p='' rc=0 u usd cut='' rf='' rs='' x t=()
+  [ "$3" != codex ] || t=(-t "$PLANTICK")
+  while [ "$rc" = 0 ] || [ "$rc" -gt 128 ]; do
+    l=''; IFS= read -r "${t[@]}" l; rc=$?
+    if [ "$rc" -gt 128 ]; then p+=$l
+    else
+      l=$p$l p=''
+      [ "$rc" = 0 ] || [ -n "$l" ] || break
+      printf '%s\n' "$l" >> "$o"
+      jq -Rc --argjson n "$2" "$PLANTEXT" <<<"$l" >> "$d/events.jsonl" 2> /dev/null
+    fi
+    [ -z "$cut" ] || continue
+    if [ "$rc" -le 128 ] && [[ $l == *'"usage"'* || $l == *'"tokens"'* ]]; then :
+    elif [ "$3" = codex ] && { [ -n "$rf" ] || rf=$(rollout "$o"); } && [ -n "$rf" ] && x=$(wc -c < "$rf" 2> /dev/null) && [ "$x" != "$rs" ]; then rs=$x
+    else continue; fi
     u=$(planuse "$3" "$4" "$5" "$o") && [ -n "$u" ] && usd=$(printf '[%s]' "$u" | stepsusd) && [ "$usd" != null ] || continue
     jq -en --argjson s "$usd" --argjson c "$6" '$s >= $c' > /dev/null || continue
     cut=1; : > "$d/runs/$2.cap"; kill -TERM "$7" 2> /dev/null
@@ -297,7 +327,7 @@ planstart() {
   [[ $cap =~ ^[0-9]+(\.[0-9]+)?$ ]] && jq -en --argjson c "$cap" '$c > 0' > /dev/null || { plandie "--usd is a number of dollars above 0, not $cap; nothing started"; return; }
   planseat "$cli" "$model" "$effort" || return
   m=$(planmsg "$1") || return
-  mkdir -p "$PLANS" || return 1
+  planhome || return 1
   id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
   ( exec {PIX}>>"$PLANS/index.lock" && flock "$PIX" && mkdir "$PLANS/$id" \
     && jq -cn --arg id "$id" --arg c "$cli" --arg m "$model" --arg e "$effort" --argjson u "$cap" --arg now "$(clock)" \
@@ -435,6 +465,7 @@ planlist() {
 plancmd() {
   local c=${1:-} m run=''
   shift
+  [ ! -d "$PLANS" ] || planhome || { plandie "the plans folder $PLANS could not be made open to its owner alone; nothing done" 1; return; }
   case $c:$# in
     start:*) planstart "$@" ;;
     list:0) planlist ;;
