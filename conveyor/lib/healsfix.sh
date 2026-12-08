@@ -27,7 +27,7 @@
 # A stop (healsfixstop()) ends the step that runs and lands what passed so far; the other entries stay open. A failed run lands, drops and marks nothing.
 # HEALSFIX: {id, repo, sha, started, ended, state: running | done | stopped | failed, pid and pidStarted while it runs,
 # reason (failed), models: {fixer, judge, second}, steps: [{name: fixer | checks | judge | second, done, of}], usd,
-# landing: [{step: judge | second, branch, landed, sha | reason}], counts: {judgeLanded, secondLanded, staleDropped,
+# landing: [{step: judge | second, branch, landed, sha | nothing | reason}], counts: {judgeLanded, secondLanded, staleDropped,
 # open}}. The run's file, a line an entry: {id, file, fixer, proof, judge, second (each {model, verdict or grade, why,
 # usd} or null), result, why, old, new (the changed lines of its file's change, before and after)}.
 HEALSFIXMAX=600 HEALSFIXAT=4 HEALSFIXLIMIT=1500 HEALSFIXGROUP=10 HEALSFIXRE='comment|header says|doc says|docs say|describes'
@@ -367,9 +367,9 @@ healsfixcommit() { # <step> <files>
 }
 # The landing: the commit of each step with passed files, landed by `conveyor.sh land-branch <branch> heals-fix`
 # (landbranch(), lib/lane.sh). A landing that passed has its branch removed after, as has one with nothing to land (main
-# holds the change already: its sha is main's); one that failed keeps it, for a
-# person or the Foreman to land with `conveyor.sh land-branch <branch>` (healsfixprune() limits how many stay), and its
-# reason names it. The record's landing gets {step, branch, landed, sha | reason}.
+# holds the change already: it is landed, with nothing: true and no sha, as this run made no commit); one that failed
+# keeps it, for a person or the Foreman to land with `conveyor.sh land-branch <branch>` (healsfixprune() limits how many
+# stay), and its reason names it. The record's landing gets {step, branch, landed, sha | nothing | reason}.
 healsfixland() {
   local s files br out rc l
   for s in judge second; do
@@ -380,9 +380,9 @@ healsfixland() {
       printf '%s\n' "$out" > "$w/j/land.$s.out"
     else rc=1 out="conveyor: the commit of the passed files could not be made"; fi
     if [ $rc = 0 ] && { l=$(sed -n 's/^conveyor: card [^ ]*, branch [^ ]*: landed \([0-9a-f]\{7,\}\).*/\1/p' <<<"$out") && [ -n "$l" ] \
-      || { grep -q '^conveyor: nothing to land: ' <<<"$out" && l=$(git -C "$MAIN" rev-parse --short "refs/heads/$BRANCH"); }; }; then
+      || { grep -q '^conveyor: nothing to land: ' <<<"$out" && l=; }; }; then
       git -C "$MAIN" update-ref -d "refs/heads/$br" 2>/dev/null
-      healsfixset --arg s "$s" --arg b "$br" --arg l "$l" '.landing += [{step: $s, branch: $b, landed: true, sha: $l}]'
+      healsfixset --arg s "$s" --arg b "$br" --arg l "$l" '.landing += [{step: $s, branch: $b, landed: true} + (if $l == "" then {nothing: true} else {sha: $l} end)]'
     else
       l=$(grep '^conveyor: ' <<<"$out" | tail -n 1); l=${l#conveyor: }; l=${l:-land-branch ended with exit $rc}; l=${l:0:500}
       ! git -C "$MAIN" show-ref -q --verify "refs/heads/$br" || l+="; its branch $br is kept"
@@ -407,7 +407,7 @@ healsfixresult() {
     | def one($a): first($a[] | select(.id == $n.id)) // null; def usd($st): first(($s[] | select(.step == $st and (.ids | index($n.id))) | .usd), null);
       one($v1) as $a | one($g) as $j | one($v2) as $b | one($r2) as $r | (first($c[] | select(.file == $f)) // null) as $k
     | (if ($f | IN($ok[])) then "judge" elif $r.pass == true then "second" else null end) as $st | ($L[$st // ""] // null) as $l
-    | (if $st != null and $l.landed == true then {result: "fixed", why: ((if $st == "judge" then "the judge graded the change correct" else "the second model fixed it, and its change passed the checks" end) + "; landed in \($l.sha)")}
+    | (if $st != null and $l.landed == true then {result: "fixed", why: ((if $st == "judge" then "the judge graded the change correct" else "the second model fixed it, and its change passed the checks" end) + (if $l.nothing == true then "; main held this change already, so this run landed no commit" else "; landed in \($l.sha)" end))}
        elif $st != null then {result: "open", why: "the landing failed: \($l.reason // "it did not run")"}
        elif $b.v == "STALE" then {result: "stale", why: $b.why} elif $b.v == "NOTCOMMENT" then {result: "open", why: $b.why}
        elif $b.v == "FIXED" then {result: "open", why: ($r.why // "its change failed the checks")}

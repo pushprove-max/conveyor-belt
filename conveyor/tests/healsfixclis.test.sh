@@ -224,6 +224,8 @@ t_healsfixbigdiff() {
 # landing, paid for and graded correct, was in no branch. Run aaaa… lands while its record is not running (land-branch
 # refuses it: the landing fails); run bbbb… lands the same change; run cccc… has it again, which main holds now
 # (land-branch: nothing to land), so its branch goes too and it counts as landed.
+# Bug it also catches: run cccc… was recorded with main's tip as its sha, so its entry's why said "landed in" a commit
+# this run did not make, and the Board counted a commit on main; now it has no sha and the mark nothing.
 t_healsfixkeep() {
   setup '[]'
   mkdir -p "$R/src" && printf '%s\n' '# adds two' 'echo $((1 + 1))' > "$R/src/a.sh" && git -C "$R" add src && git -C "$R" commit -qm 'src' \
@@ -237,12 +239,14 @@ t_healsfixkeep() {
     for id in aaaaaaaaaaaa bbbbbbbbbbbb cccccccccccc; do
       s=running; [ $id != aaaaaaaaaaaa ] || s=done
       HFREC=$(jq -cn --arg id $id --arg s $s "{id: \$id, state: \$s, landing: []}") && taput "$HEALSFIX" "$HFREC" || exit 8
-      healsfixland; echo "$id: $? $(jq -c "[.landing[] | [.landed, .reason]]" "$HEALSFIX") $(git -C "$MAIN" for-each-ref --format="%(refname:short)" "refs/heads/heals-fix/$id/")"
-    done'
-  [ "$(sed 's/ $//' "$T/$CASE/run.out")" = 'aaaaaaaaaaaa: 0 [[false,"land-branch heals-fix/aaaaaaaaaaaa/judge heals-fix: only the running self-heals fix lands its own branch so; nothing landed; its branch heals-fix/aaaaaaaaaaaa/judge is kept"]] heals-fix/aaaaaaaaaaaa/judge
-bbbbbbbbbbbb: 0 [[true,null]]
-cccccccccccc: 0 [[true,null]]' ] \
-    || fail "a failed landing did not keep its branch and name it, or a passed one kept it: $(head -c 2000 "$T/$CASE/run.out")"
+      healsfixland; echo "$id: $? $(jq -c "[.landing[] | [.landed, .reason, (.sha | type), .nothing]]" "$HEALSFIX") $(git -C "$MAIN" for-each-ref --format="%(refname:short)" "refs/heads/heals-fix/$id/")"
+    done
+    echo "{\"id\": \"h-1\", \"file\": \"src/a.sh\"}" > "$w/entries" && healsfixresult && jq -r "[.result, .why] | join(\": \")" "$w/result"'
+  [ "$(sed 's/ $//' "$T/$CASE/run.out")" = 'aaaaaaaaaaaa: 0 [[false,"land-branch heals-fix/aaaaaaaaaaaa/judge heals-fix: only the running self-heals fix lands its own branch so; nothing landed; its branch heals-fix/aaaaaaaaaaaa/judge is kept","null",null]] heals-fix/aaaaaaaaaaaa/judge
+bbbbbbbbbbbb: 0 [[true,null,"string",null]]
+cccccccccccc: 0 [[true,null,"null",true]]
+fixed: the judge graded the change correct; main held this change already, so this run landed no commit' ] \
+    || fail "a failed landing did not keep its branch and name it, a passed one kept it, or one with nothing to land named a commit: $(head -c 2000 "$T/$CASE/run.out")"
 }
 
 # Bug it catches: with failed landings' branches kept (healsfixland()), nothing removed old ones, so they grew with each

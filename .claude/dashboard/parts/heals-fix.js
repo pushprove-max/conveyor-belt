@@ -86,7 +86,9 @@
       judge: { model: m.judge, judged: ls.filter((l) => l.judge).length, usd: j }, second: { model: m.second, entries: ls.filter((l) => l.second).length, usd: s },
       perEntry: all !== null && ls.length ? all / ls.length : null };
   }
-  const logic = { fixable, short, estimate, chipsOf, tilesOf, costsOf };
+  // The commits run rec landed on main: its landed steps, but not one with nothing to land (main held its change).
+  const commitsOf = (rec) => (Array.isArray(rec && rec.landing) ? rec.landing.map(obj) : []).filter((l) => l.landed === true && l.nothing !== true).length;
+  const logic = { fixable, short, estimate, chipsOf, tilesOf, costsOf, commitsOf };
 
   const STEPS = [['fixer', (m) => `1. ${short(m.fixer)} fixes`, 'One session for each file, comment and doc text only', ''],
     ['checks', () => '2. No code changed?', 'A parser proof and the check step, with no model', ' files'],
@@ -199,8 +201,8 @@
     else { fact(short(c.fixer.model), `${c.fixer.fixed} fixed · ${ctx.money(c.fixer.usd)}`); fact(short(c.judge.model), `${c.judge.judged} judged · ${ctx.money(c.judge.usd)}`); }
     fact(short(c.second.model), `${plural(c.second.entries, 'entry', 'entries')} · ${ctx.money(c.second.usd)}`);
     fact('Per entry', ctx.money(c.perEntry));
-    const ls = Array.isArray(rec.landing) ? rec.landing.map(obj) : [], landed = ls.filter((l) => l.landed === true).length;
-    fact('Landed as', `${plural(landed, 'commit', 'commits')} on main, comment and doc text only`);
+    const ls = Array.isArray(rec.landing) ? rec.landing.map(obj) : [];
+    fact('Landed as', `${plural(commitsOf(rec), 'commit', 'commits')} on main, comment and doc text only`);
     ls.filter((l) => l.landed !== true).forEach((l) => fact('Not landed', said(h('span', null), `The ${l.step === 'second' ? 'second model' : 'judge'} commit: ${l.reason || 'no reason on record'}`, x)));
     // The entries this run took off the list, each as the Dropped entries draw it (goneEl(), heals-page.js: its chips
     // and the comment before and after), here at once: the Dropped entries are closed until opened.

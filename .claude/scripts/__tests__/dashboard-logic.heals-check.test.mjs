@@ -118,3 +118,11 @@ test('checkNamesOf: an entry checked by an earlier run keeps its readers\' names
   assert.deepEqual({ ...checkNamesOf(old, { ...later, id: 'r1' }) }, { first: 'gpt-6-astra', second: 'gpt-6-astra' });
   assert.deepEqual({ ...checkNamesOf(old, later) }, { first: 'the first reader', second: 'the second reader' });
 });
+
+// Bug it catches: a fix run step whose landing had nothing to land (main held its change) counted as a commit on main,
+// so the run's Landed as said "1 commit on main" for a run that landed none.
+test('commitsOf: a fix run counts the commits it landed, not a step with nothing to land or a failed one', () => {
+  const landing = [{ step: 'judge', landed: true, sha: 'abc1234' }, { step: 'second', landed: true, nothing: true }];
+  assert.equal(fix.commitsOf({ landing }), 1);
+  assert.equal(fix.commitsOf({ landing: [landing[1], { step: 'judge', landed: false, reason: 'lint' }] }), 0);
+});
