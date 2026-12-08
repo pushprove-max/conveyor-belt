@@ -393,6 +393,11 @@ made undone. Do not review the rest of the change again: it was reviewed. The di
 the staged change, line for line (- is the kept patch, + the staged change), is the file named below. Its hunk
 headers are kept: a changed header is main moving the lines, or the port changing another place than the patch did.
 An empty file means the staged change is the kept patch exactly.'
+# shellcheck disable=SC2034 # used in lib/card.sh: the one review of a kept patch that git, not a session, merged three ways onto main (mode merge, resumeplan()), in place of PORTREVIEW; the path of the difference follows it
+MERGEREVIEW='# This review is of a three-way merge alone
+The change below was reviewed on an earlier card of this issue, which kept it as a patch when it stopped. Main has moved on since, and the patch no longer applied to it line for line. Git merged the patch three ways onto main as it is now, with no conflict; no session changed it. Main changed lines near the patch, and a merge with no conflict can still be wrong.
+Review the merge alone: a line placed in the wrong context, a part of the change lost, something added that the change did not hold, a change main made undone, or a change of main that the patch now breaks. Do not review the rest of the change again: it was reviewed.
+The difference between the kept patch and the staged change, line for line (- is the kept patch, + the staged change), is the file named below. Its hunk headers are kept: a changed header is main moving the lines. An empty file means the staged change is the kept patch exactly.'
 # Does the owner's yes give a condition? A condition has one form: `condition:` (any case) on a
 # `Visible change approved:` line, as a word of its own (not the end of "precondition:"; any punctuation before it,
 # a dash too, ends the word before), with any text after it, symbols too (the Board writes "; condition: <text>" for

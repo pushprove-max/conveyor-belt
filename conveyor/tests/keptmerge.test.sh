@@ -72,3 +72,60 @@ t_keptmergeyes() {
     || fail "a yes-stopped card whose issue changed since its review did not start a session from the merged kept patch: $RESUMED"
   [ "$(cat "$T/$CASE/m")" = "$(printf '%s\n' 1 TWO 3 4 five 6)" ] || fail "the worktree does not hold the merged change: $(cat "$T/$CASE/m")"
 }
+
+# #9's card stopped for the owner's yes after a GO review, and the issue is as that review read it, so a plain apply
+# would land it with no build and no review. Main changes line 2, near the patch's line 5. Bug it catches: such a card
+# took the port path (a session paid only to merge), or landed the merged change on the kept review, which never read
+# it: it must start no session and get one review of the merged change (mode merge, fin the kept verdict).
+t_keptmergeland() {
+  local yes
+  resumesetup 9
+  FXWT=$T/$CASE/none fx_in 'printf %s "$YES"'; yes=$(cat "$T/$CASE/run.out")
+  [[ $yes == "visible to customers or staff: needs "* ]] || fail "the engine's yes reason could not be read: $yes"
+  printf '%s\n' 1 2 3 4 5 6 > "$R/m.txt"; git -C "$R" add m.txt && git -C "$R" commit -qm m || fail "main's m.txt could not be made"
+  portkept 9 c1-9 "${yes}guests see a new Pay button" "printf '%s\n' 1 2 3 4 five 6 > m.txt" "$YES"$'\nVERDICT: GO'
+  issue 9 2026-01-01 > "$K/c1-9.body" || fail "the kept body could not be written"
+  printf '%s\n' 1 TWO 3 4 5 6 > "$R/m.txt"; git -C "$R" commit -qam near || fail "main could not be moved"
+  git -C "$R" apply --check "$K/c1-9.patch" 2>/dev/null && fail "the kept patch still applies plainly to main: the case tests nothing"
+  loop retry 9 >/dev/null || fail "retry of #9 exited non-zero"
+  resumed 9 'cat "$wt/m.txt" > "$T/$CASE/m"'
+  [ "$(jq -c '[.rc, .mode, .fin, .note, .staged]' <<<"$RESUMED")" = '[0,"merge","GO","merged the kept patch of card c1-9 onto main: no session, one review of the merged change",["m.txt"]]' ] \
+    || fail "a yes-stopped card whose kept patch merges three ways did not take one review of the merged change with no session: $RESUMED"
+  [ "$(cat "$T/$CASE/m")" = "$(printf '%s\n' 1 TWO 3 4 five 6)" ] || fail "the worktree does not hold the merged change: $(cat "$T/$CASE/m")"
+}
+
+# #9's card finished its review loop with a GO and was blocked only by a landing conflict. Main then changes line 2,
+# near the patch's line 5, so the patch no longer applies plainly but merges three ways. Bug it catches: the retried
+# card started a port session only to run that merge, or landed the merged change with no review of it; it must start
+# no session, run one review of the merged change, and land only after it.
+t_keptmergefin() {
+  local steps
+  resumesetup 9
+  printf '%s\n' 1 2 3 4 5 6 > "$R/m.txt"
+  git -C "$R" add m.txt && git -C "$R" commit -qm m && git -C "$R" push -q origin main || fail "main's m.txt could not be made"
+  portkept 9 c1-9 'rebase onto main conflicts: CONFLICT (content): Merge conflict in m.txt' "printf '%s\n' 1 2 3 4 five 6 > m.txt" "$GO"
+  printf '%s\n' 1 TWO 3 4 5 6 > "$R/m.txt"
+  git -C "$R" commit -qam near && git -C "$R" push -q origin main || fail "main could not be moved"
+  git -C "$R" apply --check "$K/c1-9.patch" 2>/dev/null && fail "the kept patch still applies plainly to main: the case tests nothing"
+  echo 'touch "$STUB/built.9"' > "$STUB/build"; echo "$GO" > "$STUB/review.1"
+  echo 'git diff --cached > "$STUB/reviewed.9"' > "$STUB/review-cmd"
+  # m.txt's test runs in the Test step; a run of it before the review leaves tested-unreviewed (bug: tests ran first)
+  linkset '{"a.txt": ["a.test.sh"], "m.txt": ["a.test.sh"]}'
+  echo '[ -e "$STUB/reviewed.9" ] || touch "$STUB/tested-unreviewed"' >> "$STUB/test-cmd"
+  # stub: the review keeps its prompt, to read what the merge's one review is told
+  sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
+  # loop: the order of the retried card's steps (its one review before its tests and its landing) needs card() whole
+  loop retry 9 >/dev/null && loop run >/dev/null || fail "run of the retried #9 exited non-zero: $(steps 9)"
+  [ "$(st 'select(.issue == 9 and .step == "worktree" and .card != "c1-9") | .reason')" = "merged the kept patch of card c1-9 onto main: no session, one review of the merged change" ] \
+    || fail "the retried card's note does not say the kept patch was merged with no session: $(steps 9)"
+  [ ! -e "$STUB/built.9" ] || fail "the retried card started a session to bring a cleanly merged kept patch onto main: $(steps 9)"
+  steps=$(st 'select(.issue == 9 and .card != "c1-9") | .step' | tr '\n' ,)
+  [[ $steps == *,review,*,test,*landed,* ]] && [ "$(grep -o ',review,' <<<"$steps" | wc -l)" = 1 ] \
+    || fail "the retried card did not run one review of the merged change, then its tests, before it landed: $steps"
+  [ -s "$STUB/tests" ] && [ ! -e "$STUB/tested-unreviewed" ] || fail "the retried card's tests did not run, or ran before its review: $steps"
+  # bug: the merge's review was told a session had ported the patch after a landing conflict (PORTREVIEW)
+  grep -q '^# This review is of a three-way merge alone' "$STUB/asked" && ! grep -q 'A session has since brought' "$STUB/asked" \
+    || fail "the merge's one review was not told that git merged the kept patch with no session: $(grep -n '^# This review' "$STUB/asked" 2>&1)"
+  grep -qx '+five' "$STUB/reviewed.9" && grep -qx ' TWO' "$STUB/reviewed.9" \
+    || fail "the review did not read the merged change: $(cat "$STUB/reviewed.9" 2>&1)"
+}
