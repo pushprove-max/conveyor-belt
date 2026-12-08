@@ -18,7 +18,8 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # changed while the rest was rewritten; the reviewer is not told that a test that only finds text in a source file,
 # where the function it is for could be run, is a finding (the change below adds one, and its review must be told);
 # the reviewer is not told that a builder's `Assumed:` line the issue does not support is a finding, so a silent
-# guess named on that line passes the review.
+# guess named on that line passes the review; the reviewer is not told that a file packed to fit its size limit
+# (joined lines, cut comments) breaks the card rule on file size, so such a change passes the review.
 t_reviewprompt() {
   setup "[$(issue 7 2026-01-01)]"
   sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
@@ -41,7 +42,8 @@ t_reviewprompt() {
     'Do not write that tests or builds were not run.' \
     "The card rules, under \`# Rules\` below when a card has them, are the builder's standard: hold the change to them. Their lines about how to write a reply are for the builder only." \
     'Each proof ends with `At <file:line>: ` and the text of that line in backticks: the one line of the worktree that makes the proof true.' \
-    'Twelve checks hold on every review:' '- An `Assumed:` line the issue does not support is a finding.'; do
+    'Thirteen checks hold on every review:' '- An `Assumed:` line the issue does not support is a finding.' \
+    '- A change that makes a file fit its size limit by joined lines or cut comments breaks the card rule on file size.'; do
     grep -qF -- "$l" "$a.flat" || fail "the review prompt lacks: $l"
   done
   # Bug (#2092): the review read the issue's claims before the diff and had no check for five silent defects: an
@@ -384,7 +386,7 @@ t_trustprompt() {
   echo "$GO" > "$STUB/review.1"; loop run >/dev/null || fail "run exited non-zero"
   [ -s "$a" ] || fail "the reviewer was asked nothing"
   want=$(eval "$(sed -n "/^SECURITYCHECK='/,/'\$/p" "$SRC/lib/trust.sh")"; printf '%s' "$SECURITYCHECK")
-  # The checklist sits whole between the last of the twelve checks and the NEW CARD line.
+  # The checklist sits whole between the last of the thirteen checks and the NEW CARD line.
   t=$(grep -n '^- a test whose assertion passes on the fallback value' "$a" | cut -d: -f1)
   p=$(grep -n '^A problem outside the issue is one line `NEW CARD: what`' "$a" | cut -d: -f1)
   [ -n "$t" ] && [ -n "$p" ] && got=$(sed -n "$((t + 1)),$((p - 1))p" "$a") && [ "$got" = "$want" ] \

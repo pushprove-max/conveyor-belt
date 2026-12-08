@@ -156,8 +156,8 @@
     return ul;
   }
   // A lint command's short name for its row: the script's file name (`bash .conveyor/lint-shell.sh {files}` is
-  // lint-shell.sh), the size check as "Size, limit 800 lines", and for an inline command its first program after a
-  // `command -v <tool> ... || { ...; }` or `[ -x <tool> ] || { ...; }` guard (ruff, eslint). The whole command is on the name's hover and focus.
+  // lint-shell.sh), the size check as "Size, limit <n> lines" (n is the run's own limit), and for an inline command
+  // its first program after a `command -v <tool> ... || { ...; }` or `[ -x <tool> ] || { ...; }` guard (ruff, eslint). The whole command is on the name's hover and focus.
   function lintName(run) {
     if (/^size, limit \d+ lines$/.test(run)) return `Size${run.slice(4)}`;
     const words = run.replace(/^(?:command -v \S+|\[ [^\]]*\])[^{]*\|\|\s*\{[^}]*\}\s*;\s*/, '').split(/\s+/).filter(Boolean);

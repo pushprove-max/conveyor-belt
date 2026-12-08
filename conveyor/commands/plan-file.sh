@@ -77,7 +77,7 @@ pfsplitsize() {
   [ "$rc" = 0 ] || { plandie "plan $1: the size of its issues could not be read (${x:0:300}); nothing filed"; return; }
 }
 # <id> <folder>: each check of the filing, the first refusal its exit (2, or 1 for an item or a control of the mockup
-# that no issue builds): the gate (prvgate(): an open P0, a stale or failed review), the batch frozen in the folder
+# that no issue builds, or that its issue's `## Controls` section does not name): the gate (prvgate(): an open P0, a stale or failed review), the batch frozen in the folder
 # (pffreeze()), each check planissues makes before it files (planissues --check: the plan's items, the mockup's
 # `Mockup lines:` ranges and each control it draws, each issue's `## Cause`, `## Design`, Done when, `Benefit:` or
 # `Guards:`, `Labels:` and `Depends on: @<k>` lines, and the privacy check gh_write makes), then each child's size

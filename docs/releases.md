@@ -236,10 +236,15 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    In a public repository, the privacy check reads them too, and for a symbolic link it reads the link's target. The
    command may not change a file that was in your checkout before it ran and that Git does not track or ignore. The
    release stops with no commit, no tag and no push when the command exits with a code other than 0, runs over 120
-   seconds, or changes such a file, or when the privacy check finds something in its files. The output names the
-   command. For an exit or the time limit, it gives the end of the command's output. For a changed file, it names the
-   file. For the privacy check, it gives what the check found. The checkout then has none of the command's changes,
-   and each file it changed is as it was before. A `release-run stop` while the command runs also leaves none. When
+   seconds (a command that does not stop then is stopped by force 10 seconds later), or changes such a file, or when
+   the privacy check finds something in its files. The output names the command. For an exit or the time limit, it gives the end of the command's output. For a changed file, it names the
+   file. For the privacy check, it gives what the check found. When the command changes a file, the project's checks
+   (the pack's `test.checkCommand`) then run on the checkout as the command left it. When they fail, the release
+   stops with no commit, no tag and no push, and the output names the checks and gives the end of their output.
+   When the pack has no `test.checkCommand`, the release goes on and prints `conveyor: the pack has no
+   test.checkCommand: the files release.versionCommand changed are released unchecked`. When the release stops, the
+   checkout has none of the command's changes, and each file it changed is as it was before. A `release-run stop` while the
+   command or the checks run also leaves none. When
    the pack does not set it, a project that is not a plugin gets the line `conveyor: the pack has no
    release.versionCommand: the release changes no version file`. Then the command makes the annotated tag. When there is no change to commit, the tag is on the commit
    that the suite checked. For a plugin, it then pins the marketplace entry to the commit of that tag. It pushes

@@ -376,15 +376,16 @@ healsfixland() {
   done
 }
 # The run's file: a line an entry (the header's form, with step: judge | second | null, the step whose commit holds
-# its change), in <w>/result.
+# its change), in <w>/result. The map of each file's two diffs goes to jq by file (<w>/diffs), not by argument: one
+# argument over 128 KB would stop jq from starting.
 healsfixresult() {
-  local f k d
-  d=$(while IFS= read -r f; do k=$(healsfixk "$f")
+  local f k
+  while IFS= read -r f; do k=$(healsfixk "$f")
     jq -cn --arg f "$f" --rawfile a <(cat "$w/j/k$k.diff1" 2>/dev/null) --rawfile b <(git -C "$w/wt.$k" diff --cached -U0 -- "$f" 2>/dev/null) '{key: $f, value: {d1: $a, d2: $b}}'
-  done < "$w/files" | jq -cs from_entries) || return 1
+  done < "$w/files" | jq -cs from_entries > "$w/diffs" || return 1
   jq -cn --slurpfile e "$w/entries" --slurpfile v1 <(cat "$w"/j/fixer.*.v 2>/dev/null) --slurpfile c <(cat "$w"/j/checks.*.r 2>/dev/null) \
     --slurpfile g <(cat "$w"/j/judge.*.v 2>/dev/null) --slurpfile v2 <(cat "$w"/j/second.*.v 2>/dev/null) --slurpfile r2 <(cat "$w"/j/second.*.r 2>/dev/null) \
-    --slurpfile s <(cat "$w"/j/*.s 2>/dev/null) --rawfile ok "$w/judgeok" --argjson d "$d" --argjson x "$HFREC" '
+    --slurpfile s <(cat "$w"/j/*.s 2>/dev/null) --rawfile ok "$w/judgeok" --slurpfile d "$w/diffs" --argjson x "$HFREC" '
     def lines($t; $c): $t | split("\n") | map(select(startswith($c) and (startswith($c + $c + $c) | not)) | .[1:]);
     ($x.landing | map({key: .step, value: .}) | from_entries) as $L | ($ok | split("\n") | map(select(. != ""))) as $ok
     | $e[] | . as $n | .file as $f
@@ -400,7 +401,7 @@ healsfixresult() {
     | (first($x.landing[] | select(.landed != true)) // null) as $F
     | (if $F != null and ($r0.result | IN("fixed", "stale"))
        then {result: "open", why: "\($r0.why); not dropped, as the landing of the \($F.step) commit failed: \($F.reason // "no reason on record")"} else $r0 end) as $res
-    | (if $st == "judge" or ($d[$f].d2 // "") == "" then $d[$f].d1 // "" else $d[$f].d2 end) as $t
+    | (if $st == "judge" or ($d[0][$f].d2 // "") == "" then $d[0][$f].d1 // "" else $d[0][$f].d2 end) as $t
     | {id, file: $f, fixer: (if $a == null and usd("fixer") == null then null else {model: $x.models.fixer, verdict: $a.v, why: $a.why, usd: usd("fixer")} end),
        proof: (if $k == null then null else {pass: $k.pass, why: $k.why} end),
        judge: (if $j == null and usd("judge") == null then null else {model: $x.models.judge, grade: (($j.v | strings | ascii_downcase) // null), why: $j.why, usd: usd("judge")} end),

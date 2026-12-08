@@ -113,7 +113,9 @@ Some pack settings that this site names:
   becomes the version, such as `1.4.0`. The files that it changes or adds go into the release commit. It may change
   only tracked files and files that it adds: a change to a file that Git does not track and that was there before it
   ran stops the release. When it fails,
-  the release stops before the commit and the tag ([Releases](releases.md), step 6). It must be a string that is not
+  the release stops before the commit and the tag ([Releases](releases.md), step 6). When it changes a file, the
+  project's checks (`test.checkCommand`) run on the checkout before the commit, and the release stops when they fail.
+  With no `test.checkCommand`, the release says that the files are released unchecked. It must be a string that is not
   empty. `setup` does not ask for it: add it to the pack by hand, for example
   `"release": {"versionCommand": "sed -i.bak 's/^VERSION=.*/VERSION={version}/' app.env && rm app.env.bak"}`.
   Unset, the release changes no version file, except the plugin's own for a Claude Code plugin.
@@ -1334,7 +1336,8 @@ table.
 
 Set `test.checkCommand` in `.conveyor/project.json` to a command that runs your project's checks, for example a lint
 or shellcheck. Conveyor runs it in the card's worktree after each build, fix and rebase session, and at the start of
-the card's Test step. Exit 0 means that the checks pass.
+the card's Test step. A release also runs it on your checkout when `release.versionCommand` changed a file, before
+the release commit ([Releases](releases.md), step 6). Exit 0 means that the checks pass.
 
 When the checks fail after a session, the card goes to a fix session before any review or test. The fix session
 gets the output of the checks. When the checks fail again after that fix session, the card is blocked.

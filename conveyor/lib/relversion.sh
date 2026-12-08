@@ -3,29 +3,34 @@
 # (commands/release-prep.sh) calls relversion() in its commit step, after it writes the plugin's two files (a plugin
 # only) and the notes, and before the release commit; release-prep and a release refused before it run none. The
 # command runs with bash -c from the checkout's top, each {version} in it the version released (X.Y.Z), for at most
-# 120 seconds. It may change tracked files and add new ones: RELVF lists them (relvlist()), and they go into the release
-# commit beside the notes. A file not tracked and not ignored that was there before it ran is copied first (RELVSNAP):
+# 120 seconds (a KILL 10 seconds after the TERM). It may change tracked files and add new ones: RELVF lists them
+# (relvlist()), and they go into the release commit beside the notes. A file not tracked and not ignored that was there before it ran is copied first (RELVSNAP):
 # the command may not change it, as the release would neither commit it nor have it to put back. An exit other than 0,
 # the time limit, a change to such a file, or (in a public repository) a hit of the privacy check in RELVF (a link's
 # target text, as Git stores it, for a symbolic link) stops the release before the commit, and relversionundo() puts
 # each file back as HEAD has it, or as it was before the command. A stop while the command runs (relsig()) does the
 # same (relversionstop()).
 RELVF=() RELVOLD=() RELVSNAP='' RELVON=''
-declare -gA RELVHAD=()
+declare -gA RELVHAD=() RELVPRE=()
 relversion() { # <version> <privacy terms file, or empty> <non-empty for a Claude Code plugin>
-  local cmd c o rc f out hits=() ex=()
-  RELVF=() RELVOLD=() RELVHAD=()
+  local cmd c o rc f out hits=() ex=() lim=${CONVEYOR_TEST_RELVSEC:-120}
+  RELVF=() RELVOLD=() RELVHAD=() RELVPRE=()
   packget release.versionCommand cmd 2>/dev/null || { echo "conveyor: release: refused, nothing tagged or released: the pack's release.versionCommand could not be read" >&2; return 1; }
   if [ -z "$cmd" ]; then [ -n "$3" ] || echo "conveyor: the pack has no release.versionCommand: the release changes no version file"; return 0; fi
   c=${cmd//\{version\}/$1}
   relvsnap || { echo "conveyor: release: refused, nothing tagged or released: the files not tracked in the checkout could not be copied before release.versionCommand runs" >&2; return 1; }
+  # RELVPRE: each file that differs from HEAD before the command (the release's own edits) with its content's hash, so
+  # relvcheck() tells a file the command changed from one that only the release edited.
+  while IFS= read -r -d '' f; do RELVPRE["$f"]=$(git hash-object -- "$f" 2>/dev/null); done < <(git diff -z --no-renames --name-only HEAD)
   o=$(mktemp) || { relversionundo HEAD; return 1; }
   echo "conveyor: release: release.versionCommand runs: $c"
   RELVON=1
-  ( cd "$(git rev-parse --show-toplevel)" && timeout 120 bash -c "$c" ) > "$o" 2>&1 < /dev/null; rc=$?
+  # A command that ignores the TERM at the limit gets a KILL 10 seconds later (timeout exits 137), so the release
+  # never waits on it with its edits in the checkout. CONVEYOR_TEST_RELVSEC shortens the limit for a test only.
+  ( cd "$(git rev-parse --show-toplevel)" && timeout --kill-after=10 "$lim" bash -c "$c" ) > "$o" 2>&1 < /dev/null; rc=$?
   cat "$o"; relvlist
   if [ $rc != 0 ]; then
-    echo "conveyor: release: refused, nothing tagged or released: release.versionCommand ($c) $([ $rc = 124 ] && echo 'ran over 120 seconds' || echo "exited $rc"): $(tail -c 600 "$o")" >&2
+    echo "conveyor: release: refused, nothing tagged or released: release.versionCommand ($c) $(case $rc in 124|137) echo "ran over $lim seconds" ;; *) echo "exited $rc" ;; esac): $(tail -c 600 "$o")" >&2
     rm -f "$o"; relversionundo HEAD; return 1
   fi
   rm -f "$o"
@@ -82,4 +87,30 @@ relversionundo() {
 }
 # relversionstop: a stop's part (relsig(), commands/release-prep.sh). While the command runs, or before its files are
 # added or put back (RELVON), each file it changed is put back, so the next release does not find a changed checkout.
-relversionstop() { [ -z "$RELVON" ] || { relvlist; relversionundo HEAD; }; }
+# While the project's checks run on them (RELVCHK, relvcheck()), the files of RELVF are put back.
+relversionstop() {
+  if [ -n "$RELVON" ]; then relvlist; relversionundo HEAD
+  elif [ -n "$RELVCHK" ]; then relversionundo HEAD; fi
+}
+# relvcheck (issue 3126): release()'s commit step calls it right after relversion(), before the release commit. When
+# the command changed a file (a file of RELVF that RELVPRE does not name, or whose content is not as RELVPRE has it:
+# RELVF holds every file that differs from HEAD, the plugin's two files and the notes too), the project's checks (the pack's
+# test.checkCommand, treecheck(), lib/donewhen.sh) run on the checkout as the command left it. When they fail (any
+# exit but 0), the release stops before the commit and relversionundo() puts the files back. With no
+# test.checkCommand, it says the files go unchecked. A command that changed no file gets no check.
+RELVCHK=''
+relvcheck() {
+  local cc out rc f ch=''
+  for f in "${RELVF[@]}"; do
+    [ -n "${RELVPRE["$f"]+x}" ] && [ "$(git hash-object -- "$f" 2>/dev/null)" = "${RELVPRE["$f"]}" ] || { ch=1; break; }
+  done
+  [ -n "$ch" ] || return 0
+  packget test.checkCommand cc 2>/dev/null || cc=x # treecheck() gives the reason it cannot be read
+  if [ -z "$cc" ]; then echo "conveyor: the pack has no test.checkCommand: the files release.versionCommand changed are released unchecked"; return 0; fi
+  RELVCHK=1
+  out=$(treecheck "$(git rev-parse --show-toplevel)"); rc=$?
+  RELVCHK=''
+  [ $rc = 0 ] && return 0
+  echo "conveyor: release: refused, nothing tagged or released: the project's checks (test.checkCommand) failed on the files release.versionCommand changed: $(tail -c 600 <<<"$out")" >&2
+  relversionundo HEAD; return 1
+}

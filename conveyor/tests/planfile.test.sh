@@ -25,7 +25,7 @@ pf_setup() {
     || fail "the plan's artifacts could not be stored"
   PFB1=$'## Cause\nThe plan needs one parent: Umbrella of the plan stepper.\n\nBenefit: one place to follow the plan.\n\n## Done when\n- Each child is a part of it.'
   PFB2=$'## Cause\nA batch is lost: Store the plan batch.\n\nBenefit: no batch is lost.\n\n## Done when\n- The batch is kept.'
-  PFB3=$'## Cause\nNo start: Draw the start button.\n\nBenefit: a plan can start.\n\nMockup lines: M1-5\n\n## Done when\n- The button shows.'
+  PFB3=$'## Cause\nNo start: Draw the start button.\n\nBenefit: a plan can start.\n\nMockup lines: M1-5\n\n## Controls\n- "Start": starts the plan, and the stepper shows its first step.\n\n## Done when\n- The button shows.\n- A test clicks "Start" and sees the first step.'
   pf_batch "$PFB2" "$PFB3"
 }
 # <body 2> <body 3> [<jq filter>]: the plan's batch, @1 with PFB1, given to the filter (each value it makes written, a
@@ -92,6 +92,84 @@ t_planpreflight() {
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q '@1, the umbrella, has a "Mockup lines:" line' "$T/$CASE/out" \
     || fail "a Mockup lines line on the umbrella alone did not refuse the preflight: $(cat "$T/$CASE/out")"
   pf_nowrite "the preflight of a mockup range on the umbrella"
+}
+
+# Bug it catches: planissues --mockup checked only that a control drawn by the mockup was in some issue's "Mockup lines:"
+# range, so an issue that builds the Start button with no "## Controls" bullet for it was filed, and its builder never
+# learnt what the button must do. The label is matched exactly, so a bullet "start" does not cover the button "Start".
+# The good batch (pf_setup's, a "Start" bullet) passing the preflight and being filed is t_planpreflight and t_planfile.
+t_planmockuplabels() {
+  pf_setup
+  pf_batch "$PFB2" "${PFB3/$'## Controls\n- "Start": starts the plan, and the stepper shows its first step.\n\n'/}"
+  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 \
+    && grep -q 'mockup line 3: "Start" is the label of no "## Controls" bullet of issue 3' "$T/$CASE/out" \
+    && grep -q '1 control(s) that the mockup .* are the label of no "## Controls" bullet of that issue; nothing filed' "$T/$CASE/out" \
+    || fail "a mockup issue with no Controls bullet for its Start button did not stop the filing: $(cat "$T/$CASE/out")"
+  pf_nowrite "the filing of a mockup control with no Controls bullet"
+  pf_batch "$PFB2" "${PFB3/'- "Start": starts'/'- "start": starts'}"
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'mockup line 3: "Start" is the label of no' "$T/$CASE/out" \
+    || fail "a Controls bullet \"start\" covered the button \"Start\": $(cat "$T/$CASE/out")"
+  pf_nowrite "the preflight of a mockup control with no Controls bullet"
+}
+
+# Bug it catches: plan preflight and plan file run planissues directly, and its heldcheck made no mockup Controls check
+# (filing_actions.issue_no_actions, made only on the Foreman's ask path), so an issue with "Mockup lines:" and no
+# "## Controls" section (its range M4-5 draws no control, so the label check has none to ask for), or a Controls
+# bullet that no Done-when bullet clicks, passed.
+t_planmockupactions() {
+  pf_setup
+  pf_batch "${PFB2/'## Done when'/$'Mockup lines: M4-5\n\n## Done when'}" "$PFB3"
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue 2: Not run: this issue builds mockup lines, and has no "## Controls" section' "$T/$CASE/out" \
+    || fail "an issue with Mockup lines and no Controls section did not refuse the preflight: $(cat "$T/$CASE/out")"
+  pf_nowrite "the preflight of an issue with Mockup lines and no Controls section"
+  pf_batch "$PFB2" "${PFB3/'- A test clicks "Start" and sees the first step.'/'- A test sees the first step.'}"
+  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue 3: Not run: the "## Controls" section names "Start", and no "## Done when" bullet operates it' "$T/$CASE/out" \
+    || fail "a Controls bullet that no Done-when bullet clicks did not stop the filing: $(cat "$T/$CASE/out")"
+  pf_nowrite "the filing of a Controls bullet that no Done-when bullet clicks"
+}
+
+# Bug it catches: the label check of planissues --mockup read a control's text on its tag's line alone and skipped a
+# select, so a button whose text is on the next line, or a select, passed with no Controls bullet; it read a tag's
+# text by hand, so a ">", a "</button>" or a "selected" in a quoted attribute value, or a character reference such as
+# "&#83;", gave a label the browser does not show; it read a fenced "Mockup lines:" example as a range, so the
+# issue that quotes one was asked for a bullet of each control in it; it took a selected option's text over its label
+# attribute, which the select shows; and it checked the source text of a control that a script draws, so a "Start"
+# bullet passed a script that shows "Restart" (`"<button>Start</button>".replace("Start", "Restart")`).
+t_planmockupread() {
+  local ok
+  pf_setup
+  printf '%s\n' '<html>' '<body>' '<button title="Start > first step"><span title="Example: </button>">Start</span></button>' \
+    '<button>' '  &#83;top</button>' '<select><option title="Not selected here">All</option><option selected label="My issues">Mine</option></select>' \
+    '<p>The plan has not started.</p>' '</body></html>' > "$T/$CASE/ui.html"
+  loop plan artifact "$PFID" mockup ui "$T/$CASE/ui.html" > /dev/null || fail "the mockup could not be stored"
+  ok=$'## Cause\nNo start: Draw the start button.\n\nBenefit: a plan can start.\n\nMockup lines: M1-8\n\n## Controls\n- "Start": starts the plan, and the stepper shows its first step.\n- "Stop": stops the plan, and the stepper shows no step.\n- "My issues": no action\n\n## Done when\n- A test clicks "Start" and sees the first step.\n- A test clicks "Stop" and sees no step.'
+  pf_batch "${PFB2/'## Done when'/$'```\nMockup lines: M3\n```\n\n## Done when'}" "$ok"
+  loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 \
+    || fail "a batch with a bullet for each control, and a fenced Mockup lines example, did not pass: $(cat "$T/$CASE/out")"
+  # A script can change a control's label when it runs, so its source text is not the label it shows ("Restart" here,
+  # from the text "Start"): the same bodies, with a "Start" bullet, must be refused.
+  { head -n 6 "$T/$CASE/ui.html" && printf '%s\n' '<script>const label = "Restart"; document.body.innerHTML = "<button>Start</button>".replace("Start", "Restart") + `<a>${label}</a>`;</script>' \
+    '</body></html>'; } > "$T/$CASE/ui2.html" && mv "$T/$CASE/ui2.html" "$T/$CASE/ui.html" || fail "the mockup could not be written again"
+  loop plan artifact "$PFID" mockup ui "$T/$CASE/ui.html" > /dev/null || fail "the mockup could not be stored again"
+  pf_batch "$PFB2" "$ok"
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 \
+    && grep -qF 'mockup line 7: "Start" is drawn by a script, which can change its label when it runs, so no "## Controls" bullet of issue 3' "$T/$CASE/out" \
+    && grep -qF 'mockup line 7: "${label}" is drawn by a script, which can change its label when it runs' "$T/$CASE/out" \
+    || fail "a script control that shows Restart passed on the Start bullet of its source text: $(cat "$T/$CASE/out")"
+  # A script button with no source text was dropped as an icon, yet the script gives it the text "Restart" when it runs.
+  { head -n 6 "$T/$CASE/ui.html" && printf '%s\n' '<script>document.body.innerHTML = "<button></button>".replace("><", ">Restart<");</script>' \
+    '</body></html>'; } > "$T/$CASE/ui2.html" && mv "$T/$CASE/ui2.html" "$T/$CASE/ui.html" || fail "the mockup could not be written a third time"
+  loop plan artifact "$PFID" mockup ui "$T/$CASE/ui.html" > /dev/null || fail "the mockup could not be stored a third time"
+  pf_batch "$PFB2" "$ok"
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 \
+    && grep -qF 'mockup line 7: "" is drawn by a script, which can change its label when it runs, so no "## Controls" bullet of issue 3' "$T/$CASE/out" \
+    || fail "a script button with no source text, that shows Restart when the script runs, passed the preflight: $(cat "$T/$CASE/out")"
+  pf_batch "$PFB2" "${ok/$'- "Start": starts the plan, and the stepper shows its first step.\n- "Stop": stops the plan, and the stepper shows no step.\n- "My issues": no action\n'/$'- "Mine": no action\n'}"
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'mockup line 3: "Start" is the label of no "## Controls" bullet of issue 3' "$T/$CASE/out" \
+    && grep -q 'mockup line 4: "Stop" is the label of no "## Controls" bullet of issue 3' "$T/$CASE/out" \
+    && grep -q 'mockup line 6: "My issues" is the label of no "## Controls" bullet of issue 3' "$T/$CASE/out" \
+    || fail "a button whose text is in a span with a tooltip, or on the next line as an entity, or a select whose shown option has a label attribute, with no Controls bullet did not refuse the preflight: $(cat "$T/$CASE/out")"
+  pf_nowrite "the preflight of a mockup control with no Controls bullet"
 }
 
 # Bug it catches: the preflight passed a batch that a check made only later, or by the Foreman, refuses: a body with no

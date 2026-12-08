@@ -3362,7 +3362,7 @@ and confirmed by a second click (`conveyor.sh declined dismiss
 [--by <who>] <id>...`), take lines off the panel: each keeps who dismissed it and when (`dismissed`) and stays in the
 list, so the reviewer is still told not to raise it when its kind allows that (below).
 
-Twelve checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
+Thirteen checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
 
 - Each test the change adds names the bug it would catch.
 - A test that only finds text in a source file, where the behaviour could be run, is a finding. One whose one-line
@@ -3372,6 +3372,7 @@ Twelve checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
   that test to change or go, is not.
 - A change that writes its own copy of a helper, parser, formatter, style or fact the project already has is a P2
   finding that names the existing one by file and line.
+- A change that makes a file fit its size limit by joined lines or cut comments breaks the card rule on file size.
 - Unrequested placeholder UI is a P1 finding.
 - A smaller change that fully solves the issue is a finding.
 - An `Assumed:` line in the builder's reply that the issue does not support is a finding.

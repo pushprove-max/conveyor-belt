@@ -4,7 +4,6 @@
 .claude/hooks/new-test-file-guard.sh	main
 conveyor/bench/swe.sh
 conveyor/commands/release-prep.sh	release
-conveyor/lib/claim.sh
 conveyor/lib/claim.sh	settle
 conveyor/lib/control.sh
 conveyor/lib/control.sh	control

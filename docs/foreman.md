@@ -398,7 +398,9 @@ body that has a carriage return (CR) not in a CRLF line end, or a line that star
 body and name the line. Put that text in backticks or take it out. But a fenced `## Done when` heading before the
 section counts as a second `Done when` heading. The command names each part that is missing: a `## Cause` section in
 a fix issue (with `--kind fix`, or with a `## What happens now` section), a `## Design` section when the body has a
-`## What to build` section, a `Benefit:` or `Guards:` line, and a `## Done when` section with a bullet. It refuses a file outside the temporary folder (`$TMPDIR`) and the
+`## What to build` section, a `Benefit:` or `Guards:` line, a `## Done when` section with a bullet, and, when the
+body has a `Mockup lines:` line, the `## Controls` section and the Done-when bullets that operate its controls (see
+below). It refuses a file outside the temporary folder (`$TMPDIR`) and the
 repository, also when a symlink points out of them, and a file larger than 262,144 bytes. It also refuses a file in a
 folder below the temporary folder or the repository that is not yours, or that your group can write to, also when it
 is your own group (`id -g`): another user can be in it. It also refuses the file when its path names a different file
@@ -464,6 +466,17 @@ issue again. This check comes after the `Benefit:` check. It also covers `forema
 `foreman.sh ask <project> testissue`, each body of `foreman.sh ask <project> parts <parent> --new` and each body of
 `foreman.sh ask <project> planissues`: the ask ends
 with exit 2 and files nothing.
+
+An issue that builds part of a mockup has a line that starts `Mockup lines:`, outside a fenced code block. Such an
+issue also needs one `## Controls` section with a bullet for each control of its mockup lines. A bullet has the form
+`- "<label>": <text>`. The label is the text the control shows, and the text says what the control sends or changes
+and what the user then sees. A control that only shows something has the text `no action`. A bullet in a different
+form is refused. For each bullet that is not `no action`, a top-level bullet of the `## Done when` section must hold
+the same `"<label>"`, in the same letter case, and one of the words `clicks`, `presses`, `types`, `selects` or `submits`. If
+the section is missing, the filing command does not run, and the Foreman is told to add it. If a label has no such
+Done-when bullet, the Foreman is told the label. This is the last check. It covers the same commands as the Done-when
+check and `conveyor.sh foreman check-issue`. A body with no `Mockup lines:` line, or with one only in a fenced code
+block, does not get this check.
 
 In a project that is not the plugin's own repository, the Foreman does not file an issue about Conveyor itself there.
 This covers `gh issue create`, the issues that the research lane files, and `foreman.sh ask <project> card`,
@@ -559,7 +572,16 @@ of the mockup names its mockup lines on one line, `Mockup lines: M<a>-<b>, M<c>`
 of the mockup draws a control when it holds `<button`, `<h1` to `<h6`, `<a`, `<select`, `<summary`, `<nav` or
 `role="tab"`, in any letter case, also in a script. When such a line is in no body's range, the command files nothing
 and ends with exit 1. It shows each of those lines with its line number and its first 100 characters (at most 50
-lines), then how many there are. A part that you agreed not to build goes on a line of the plan that starts with
+lines), then how many there are. Each control in a body's range must also have a bullet in that body's `## Controls`
+section, with the control's text as its exact label. The text is the text that a browser shows in the control, also
+on the next lines, with each run of white space made one space. For a `<select`, it is the option that the select
+shows: the last one marked `selected`, or else the first one that is not `disabled`. Its text is its `label` attribute
+when that is not empty, or else the option's text. A `<nav` has no label, because each of its links and buttons has its
+own. A control in a `<script` counts too. The script can change its label when it runs, for example with a `${...}`
+part, a `+` or a call such as `.replace()`, so no bullet can match it: the command refuses it. Write such a control as
+text in the mockup. A `Mockup lines:` line in a fenced code block is an example and gives no range.
+When a label has no bullet, the command files nothing and ends with exit 1. It shows each such mockup line
+with its label and issue (at most 50), then how many there are. A part that you agreed not to build goes on a line of the plan that starts with
 `Mockup not built:`, with the same ranges. When the command files the issues, it shows each of these lines, so the
 Foreman tells you about them. A range past the mockup's last line, and a mockup over 5 MB or not an HTML document,
 stop the command before it files an issue. Without `--mockup`, the command refuses a plan that names a `.html` file,

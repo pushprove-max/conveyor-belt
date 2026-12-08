@@ -13,6 +13,7 @@ Always:
 - A guard hook test's failure message names the command or payload it gave the hook: a failure with only the expected and actual value needs a rerun to read.
 - Before changing a file, know what imports it, what an interface change breaks and which tests cover it. Fix every in-scope copy of the same bug.
 - Before you write anything, find and use the project's helper, parser, formatter, style or data source for it. Read a fact from its one source. Add one only if none exists, by its siblings.
+- When your change puts a file over the project's size limit (the lint's size finding), move one whole part of the file to a new file: functions that belong together, with their comments, loaded where the old file's code is loaded. Do not join lines, put two statements on one line, or cut comments to make the file fit.
 - Add a timing case for paged, background or timed work, or a limit case for text the change cuts or converts, only where that case can fail in use. A card adds no case for each kind of input by default.
 - A fix to a reader that guards a gate or a check is an allowlist. It accepts only the shapes it fully understands and refuses every other one with an error that names the line. Never fix it by adding support for one more shape.
 - Never work round a guard or hook that refuses an action in another shape: do what it says, or stop that item and say so. A blocked write means the file is in the wrong place: move it.
