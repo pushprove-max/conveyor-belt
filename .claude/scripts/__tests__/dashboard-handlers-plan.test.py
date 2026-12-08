@@ -42,6 +42,8 @@ POSTS = (('/api/plans', START), (f'/api/plans/{ID}/step', {'repo': 'sample', 'me
          (f'/api/plans/{ID}/file', {'repo': 'sample'}))
 LOG = f'/api/plans/{ID}/log?repo=sample&cursor=0'
 EVENTS = os.path.join(F, 'state', 'plans', ID, 'events.jsonl')
+MOCKUP = os.path.join(F, 'state', 'plans', ID, 'artifacts', 'mockup', 'page.html')
+MOCKUP_GET = f'/plan/mockup?repo=sample&id={ID}&name=page.html'
 
 
 class PlanRoutes(unittest.TestCase):
@@ -51,6 +53,8 @@ class PlanRoutes(unittest.TestCase):
         dh.write(os.path.join(HM, 'conveyor', 'conveyor.sh'), PLAN_STUB.replace('"F/', f'"{F}/'), 0o755)
         fresh_control()
         dh.write(os.path.join(F, 'state', 'plans', ID, 'plan.json'), '{"run":1}')
+        with open(os.path.join(dh.ROOT, 'conveyor', 'commands', 'mockup.sh'), encoding='utf-8') as f:  # the host's MOCKUP_MAX
+            dh.write(os.path.join(HM, 'conveyor', 'commands', 'mockup.sh'), f.read())
         self.adm = dh.login(trust=True, label='plan-test')[1]
         self.addCleanup(self.end_runner)
 
@@ -186,6 +190,97 @@ class PlanRoutes(unittest.TestCase):
             r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample'}, self.adm)
         self.assertEqual(r.status, 403, f'demoted_mid_request: POST /api/plans/{ID}/stop by max, made a member as its body came, answered {r!r}')
         self.assert_nothing_ran('demoted_runs_nothing')
+
+    def test_mockup_needs_a_login_and_a_checked_id_and_name(self):
+        # Bug it catches: a mockup served with no login, refused to an iframe's GET (own_page() applied to it), or an
+        # id or name of another shape (../ out of the plan's mockups) or a link out of the plans folder read on the host.
+        dh.write(MOCKUP, '<p>ok</p>')
+        r = dh.get(MOCKUP_GET)
+        self.assertEqual(r.status, 401, f'mockup_needs_login: GET {MOCKUP_GET} with no login answered {r!r}')
+        bad = ('/plan/mockup?repo=sample&id=0123456789ab&name=../../plan.json', '/plan/mockup?repo=sample&id=0123456789ab&name=..',
+               '/plan/mockup?repo=sample&id=0123456789ab&name=.hidden', '/plan/mockup?repo=sample&id=0123456789ab',
+               '/plan/mockup?repo=sample&id=..%2F..&name=page.html', '/plan/mockup?repo=sample&id=0123456789AB&name=page.html',
+               '/plan/mockup?repo=../x&id=0123456789ab&name=page.html', '/plan/mockup?repo=sample&id=0123456789ab&name=a%2Fb')
+        for path in bad:
+            r = dh.get(path, self.adm)
+            self.assertEqual(r.status, 400, f'mockup_bad_refused: GET {path} answered {r!r}')
+        self.assert_nothing_ran('mockup_bad_runs_nothing')
+        os.makedirs(os.path.join(F, 'outside'), exist_ok=True)
+        dh.write(os.path.join(F, 'outside', 'secret.html'), '<p>secret</p>')
+        os.symlink(os.path.join(F, 'outside', 'secret.html'), os.path.join(os.path.dirname(MOCKUP), 'link.html'))
+        r = dh.get(MOCKUP_GET.replace('page.html', 'link.html'), self.adm)
+        self.assertEqual(r.status, 404, f'mockup_link_refused: GET of a mockup that links out of the plans folder answered {r!r}')
+        r = dh.get(MOCKUP_GET.replace('page.html', 'none.html'), self.adm)
+        self.assertEqual(r.status, 404, f'mockup_missing: GET of a mockup the plan has not answered {r!r}')
+        dh.cli_add('ana', PW2)
+        r = dh.get(MOCKUP_GET, dh.login(user='ana', password=PW2)[1], headers=[('Origin', 'https://evil.example.com')])
+        self.assertEqual((r.status, r.text), (200, '<p>ok</p>'), f'mockup_no_own_page: GET {MOCKUP_GET} by a member with a foreign Origin answered {r!r}')
+
+    def test_mockup_goes_out_cleaned_under_the_sandbox_csp(self):
+        # Bug it catches: the model-written mockup served as it is, so its script, event handler or outside URL runs or
+        # loads in the Board's origin, or served with any CSP but the exact sandbox one, a sniffable type or a Referer.
+        dh.write(MOCKUP, '<html><body onload="steal()"><script>steal()</script><div class="c" onclick="steal()">Hi</div>'
+                         '<img src="https://e.example.com/t.png"><a href="javascript:steal()">j</a></body></html>')
+        r = dh.get(MOCKUP_GET, self.adm)
+        self.assertEqual(r.status, 200, f'mockup_served: GET {MOCKUP_GET} answered {r!r}')
+        self.assertEqual(r.text, '<html><body><div class="c">Hi</div><img><a>j</a></body></html>', f'mockup_cleaned: GET {MOCKUP_GET} answered {r!r}')
+        want = {'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; "
+                "script-src 'none'; connect-src 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'self'; sandbox",
+                'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Type': 'text/html; charset=utf-8'}
+        got = {k: r.headers.get_all(k) for k in want}
+        self.assertEqual(got, {k: [v] for k, v in want.items()}, f'mockup_headers: GET {MOCKUP_GET} sent {got}')
+
+    def test_mockup_clean_keeps_only_what_its_allowlist_names(self):
+        # Bug it catches: a script, an event handler or an outside URL that gets past the rewrite in a shape a plain
+        # pattern misses: a self-closing or SVG script, a CSS escape that spells url(, image-set() of a string, @import,
+        # @font-face, or an unclosed ( that hides a url( from the check.
+        hostile = ('<!doctype html><style>@import "https://e.example.com/a.css";.a{color:red;background:url(https://e.example.com/x.png)}'
+                   '.b{background:u\\72l(https://e.example.com/y)}.c{background-image:image-set("https://e.example.com/z.png" 1x)}'
+                   '@font-face{src:url(https://e.example.com/f.woff)}.d{color:calc(1px;background:url(https://e.example.com/q)}'
+                   '.e{background:url("data:image/png;base64,AAAA")}@media (min-width: 600px){.f{margin:calc(1px + 2px)}}</style>'
+                   '<svg><script>x()</script><a href="https://e.example.com">s</a></svg><script/>'
+                   '<p style="color:blue;background:url(https://e.example.com/s)" data-k="1" onmouseover="x()">Hi &lt;b&gt;</p>'
+                   '<a href="#top">t</a><a href="https://e.example.com">e</a><img src="data:image/png;base64,AAAA" alt="ok">'
+                   '<iframe src="https://e.example.com"></iframe><form action="https://e.example.com"><button formaction="https://e.example.com">b</button></form>'
+                   '<!-- note --><div>open')
+        want = ('<!DOCTYPE html><style>.a{color:red}\n.b{}\n.c{}\n.d{}\n.e{background:url("data:image/png;base64,AAAA")}\n'
+                '@media (min-width: 600px){.f{margin:calc(1px + 2px)}}</style>'
+                '<p style="color:blue" data-k="1">Hi &lt;b&gt;</p><a href="#top">t</a><a>e</a>'
+                '<img src="data:image/png;base64,AAAA" alt="ok"><button>b</button><div>open</div>')
+        got = ds.mockup_clean(hostile)
+        self.assertEqual(got, want, f'mockup_clean: of {hostile!r} gave {got!r}')
+
+    def test_mockup_clean_edges(self):
+        cases = (
+            # Bug it catches: a comment dropped from a url/**/( and the two halves written out again as url(.
+            ('comment_split_url', '<style>.g{color:red;background:url/**/("https://e.example.com/u")}</style>',
+             '<style>.g{color:red}</style>'),
+            # Bug it catches: a comment written out as a space, so .card/**/.active becomes the descendant selector
+            # .card .active and no longer styles the element with both classes.
+            ('comment_joins_selector', '<style>.card/* x */.active{color:red}</style><p class="card active">Notes</p>',
+             '<style>.card/**/.active{color:red}</style><p class="card active">Notes</p>'),
+            # Bug it catches: each < of the CSS escaped, so a range query no longer applies; a string's < stays escaped.
+            ('media_range', '<style>@media (width < 600px){.h{content:"a<b"}}</style>',
+             '<style>@media (width < 600px){.h{content:"a\\3c b"}}</style>'),
+            # Bug it catches: an <embed> (no end tag) dropped with all the page after it.
+            ('embed_void', '<embed src="preview.pdf"><p>Notes</p>', '<p>Notes</p>'))
+        for name, page, want in cases:
+            with self.subTest(name):
+                got = ds.mockup_clean(page)
+                self.assertEqual(got, want, f'mockup_clean_{name}: of {page!r} gave {got!r}')
+
+    def test_mockup_limit_is_the_hosts_mockup_max(self):
+        # Bug it catches: the Board serving by a size limit of its own, not the MOCKUP_MAX line the host stores by, or
+        # serving by a line of a shape it does not read.
+        sh = os.path.join(HM, 'conveyor', 'commands', 'mockup.sh')
+        dh.write(MOCKUP, '<p>ninebytes</p>')
+        dh.write(sh, 'MOCKUP_MAX=$((2 * 4))\n')
+        r = dh.get(MOCKUP_GET, self.adm)
+        self.assertEqual((r.status, r.text), (409, 'the mockup is over 8 bytes'), f'mockup_over_host_max: GET {MOCKUP_GET} answered {r!r}')
+        dh.write(sh, 'MOCKUP_MAX=$(( 8 ))\n')
+        r = dh.get(MOCKUP_GET, self.adm)
+        self.assertEqual((r.status, r.text), (409, f'{sh}: one MOCKUP_MAX line of a known shape expected, not: 1:MOCKUP_MAX=$(( 8 ))'),
+                         f'mockup_max_shape_refused: GET {MOCKUP_GET} answered {r!r}')
 
 
 if __name__ == '__main__':

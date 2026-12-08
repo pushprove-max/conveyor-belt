@@ -58,6 +58,9 @@ runs, or one run's tasks by arm, which data.js does not carry (dashboard.sh --be
 `/api/plans`, behind the login too, are the planner's routes (`conveyor.sh plan` of one record, on the host): a GET of
 the plans or of a run's log from a cursor is any user's; a POST that starts, steps, resumes, stops or files a plan is an
 admin's, from the page's own address only, and a launch answers 202 at once (dashboard_server_plans.py).
+`GET /plan/mockup?repo=<repo>&id=<plan id>&name=<name>`, behind the login too, gives a plan's mockup for an iframe,
+written out again with only the tags, attributes and CSS an allowlist names (no script, event handler or outside URL),
+under a CSP of its own with `script-src 'none'` and `sandbox` (dashboard_server_plans.py).
 
 The login: users in dashboard-auth.json beside the ruling log (env CONVEYOR_DASHBOARD_AUTH), each with a name, a
 role (admin or member), an scrypt hash, when it was created and last logged in, its MFA state and its trusted
