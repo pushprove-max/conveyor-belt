@@ -47,6 +47,15 @@ hiddenlinked() { # <worktree> <path>
   for c in "${parts[@]}"; do q=$q/$c; [ ! -L "$q" ] || { printf '%s\n' "${q#"$1"/}"; return 0; }; done
   return 1
 }
+# Clears what a failed or stopped write left on <path> in the files folder <files>: put moves a file in before it
+# writes hidden.json, so a write that fails there leaves a file and its folders with no entry. Run under the store's
+# lock once hiddenroom() has passed, so no stored path is on it (HIDDENCLASH): a file or link at a folder of <path> and
+# a folder at <path> are such leftovers. Fails when one cannot be deleted.
+hiddenclear() { # <files> <path>
+  local q=$1 c parts=(); IFS=/ read -ra parts <<<"$2"
+  for c in "${parts[@]::${#parts[@]}-1}"; do q=$q/$c; [ ! -L "$q" ] && { [ ! -e "$q" ] || [ -d "$q" ]; } || rm -f -- "$q" || return; done
+  [ -L "$1/$2" ] || [ ! -d "$1/$2" ] || rm -rf -- "${1:?}/$2"
+}
 # One run of <worktree>/<path> through the pack's test.fileCommand alone, as `tests run` runs a file (suiterun(),
 # lib/suiterecord.sh), each run's files (<worktree>.*) new. Sets hr_rc to its exit and hr_out to the file's output in
 # its log (the lines from `== <path>` to its end line); when it gave no result (voidrun(), lib/testrun.sh: no command
@@ -127,9 +136,9 @@ hiddenput() { # <issue> <path> <file> --says <sentence>
     j='{"files":[]}'
     if [ -e "$d/hidden.json" ]; then j=$(jq -ce 'select(.files | type == "array")' "$d/hidden.json" 2>/dev/null) || { echo "$d/hidden.json could not be read"; exit 1; }; fi
     ! hiddenroom "$j" "$n" "$p" || exit 1
-    # The new file is written beside files/, so its name can be no stored path. hiddenroom() keeps files/<path> a file
-    # or nothing: no stored path is in a folder named <path>, with case left out.
-    mkdir -p "$(dirname "$d/files/$p")" && nw=$(mktemp "$d/.put.XXXXXX") && cp -- "$tmp" "$nw" && mv -f "$nw" "$d/files/$p" \
+    # The new file is written beside files/, so its name can be no stored path. hiddenroom() and hiddenclear() keep
+    # files/<path> a file or nothing: no stored path is in a folder named <path>, with case left out, and no leftover is.
+    hiddenclear "$d/files" "$p" && mkdir -p "$(dirname "$d/files/$p")" && nw=$(mktemp "$d/.put.XXXXXX") && cp -- "$tmp" "$nw" && mv -f "$nw" "$d/files/$p" \
       && jq --arg p "$p" --arg s "$says" --arg h "$(p_sha256 < "$tmp")" '.files = [(.files[] | select(.path != $p)), {path: $p, says: $s, sha256: $h}]' <<<"$j" > "$d/hidden.json.new" \
       && mv -f "$d/hidden.json.new" "$d/hidden.json" || { rm -f "${nw:-}" "$d/hidden.json.new"; echo "$d could not be written"; exit 1; }
   ) 9>>"$HIDDEN/.lock" ); rc=$?

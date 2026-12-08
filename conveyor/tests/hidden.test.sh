@@ -89,4 +89,18 @@ t_hiddenput() {
     'tests/n3.test.sh: Says 3.' 'tests/n4.test.sh: Says 4.' 'tests/n5.test.sh: Says 5.')" ] \
     || fail "hidden list 7 did not print the 5 stored files with their says: $out"
   out=$(cd "$R" && loop hidden drop 7 2>&1) && [ ! -e "$d" ] || fail "hidden drop 7 did not delete the issue's store: $out"
+  # A failed write of hidden.json (a folder in the way of hidden.json.new, as a full disk) after the file is moved in
+  # leaves files/tests/q.test.sh a folder with no entry; a later put of tests/q.test.sh must store a file there, not
+  # move the file into that folder and record the folder.
+  mkdir -p "$d/hidden.json.new" || fail "the folder in the way of hidden.json.new could not be made"
+  out=$(cd "$R" && loop hidden put 7 tests/q.test.sh/n.test.sh "$f/plain.sh" --says 'Its write fails.' 2>&1)
+  # Its last line: the shell's own errors of the failed write come before the reason.
+  [ $? = 1 ] && [ "${out##*$'\n'}" = "conveyor: hidden put: $d could not be written: nothing stored" ] \
+    || fail "hidden put of tests/q.test.sh/n.test.sh did not fail at its write of hidden.json: $out"
+  rmdir "$d/hidden.json.new" || fail "the folder in the way of hidden.json.new could not be removed"
+  out=$(cd "$R" && loop hidden put 7 tests/q.test.sh "$f/plain.sh" --says 'After the failed write.' 2>&1) \
+    && [ -f "$d/files/tests/q.test.sh" ] && cmp -s "$f/plain.sh" "$d/files/tests/q.test.sh" \
+    && [ "$(jq -c '[.files[].path]' "$d/hidden.json")" = '["tests/q.test.sh"]' ] \
+    || fail "hidden put of tests/q.test.sh after a failed write did not store it as a file: $out; $(ls -lR "$d/files" 2>&1)"
+  out=$(cd "$R" && loop hidden drop 7 2>&1) || fail "hidden drop 7 failed: $out"
 }
