@@ -140,23 +140,30 @@ pfrepo() {
   [[ $u =~ $re ]] || { echo "conveyor: plan file: the repo of the journal $1 is no repository link (https://<host>/<owner>/<name>): ${u:0:200}; nothing changed" >&2; return 1; }
   printf '%s\n' "$u"
 }
+# <host/owner/name> <number>: the title the issue was opened with when it was renamed since (its first renamed event's
+# from: GitHub lists the events oldest first), else nothing; exit 1 when it cannot be read.
+pfopened() {
+  local t
+  t=$(GH_REPO=${1#github.com/} timeout 30 gh api "repos/${1#*/}/issues/$2/events" --hostname "${1%%/*}" --paginate --jq '.[] | select(.event == "renamed") | .rename.from | tostring' < /dev/null) || return 1
+  printf '%s\n' "${t%%$'\n'*}"
+}
 # <id> <at> <number> <repository link>: exit 0 when issue <number> of the repository, read from GitHub now, is @<at> of
 # the plan's frozen batch as `plan file` files it (planbatch(), lib/planrun.sh): the same title, now and when it was
 # opened, and the same body but
 # for CRs and white space at each line's end, opened no earlier than the filing's journal was made, and no issue that
 # the filing of another plan in the repository records under that number, or may have filed with no link read since
-# before it was opened; else
+# before it was opened (an ambiguous issue of a stopped filing only when GitHub holds no other issue left for it); else
 # exit 2 (1 when it cannot be read), saying why. Another issue of the repository would be held and lose its built
 # label (pffile()).
 pffound() {
-  local w v r
+  local w v r same='def norm: gsub("\r"; "") | [splits("\n") | sub("[ \t]+$"; "")] | join("\n") | sub("\\s+$"; "");
+    def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
+    def same($w): (.title | strings | trim) == ($w.title | trim) and (.body | strings | norm) == ($w.body | norm);'
   w=$(planbatch "$1" | jq -c --argjson a "$2" '.[]? | select(.at == $a) | {title, body}') && [ -n "$w" ] \
     || { plandie "plan $1: @$2 of its frozen batch could not be read; nothing changed" 1; return; }
   r=${4#https://}
   v=$(GH_REPO=${r#github.com/} timeout 30 gh issue view "$3" --json title,body,createdAt < /dev/null) || { plandie "plan $1: #$3 could not be read from GitHub; nothing changed" 1; return; }
-  jq -e --argjson w "$w" 'def norm: gsub("\r"; "") | [splits("\n") | sub("[ \t]+$"; "")] | join("\n") | sub("\\s+$"; "");
-    def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
-    (.title | strings | trim) == ($w.title | trim) and (.body | strings | norm) == ($w.body | norm)' <<<"$v" > /dev/null \
+  jq -e --argjson w "$w" "$same"' same($w)' <<<"$v" > /dev/null \
     || { plandie "plan $1: #$3 is not @$2: its title or body is not those of @$2, \"$(jq -r .title <<<"$w")\", as plan file files it; nothing changed. Look on GitHub for @$2 again"; return; }
   # An earlier filing of the same plan in this repository (its journal removed) filed the same title and body: only an
   # issue opened since this filing's journal was made (created, before its first create) is one of its issues.
@@ -166,36 +173,70 @@ pffound() {
   # lists the events oldest first), else with the title it has now. Another plan's issue of the same body renamed to
   # ours was opened with that plan's title, so it is not @$2.
   local t
-  t=$(GH_REPO=${r#github.com/} timeout 30 gh api "repos/${r#*/}/issues/$3/events" --hostname "${r%%/*}" --paginate --jq '.[] | select(.event == "renamed") | .rename.from | tostring' < /dev/null) \
-    || { plandie "plan $1: the title history of #$3 could not be read from GitHub; nothing changed" 1; return; }
-  t=${t%%$'\n'*}
+  t=$(pfopened "$r" "$3") || { plandie "plan $1: the title history of #$3 could not be read from GitHub; nothing changed" 1; return; }
   jq -e --argjson w "$w" --arg t "$t" 'def trim: sub("^\\s+"; "") | sub("\\s+$"; ""); (if $t == "" then .title else $t end | trim) == ($w.title | trim)' <<<"$v" > /dev/null \
     || { plandie "plan $1: #$3 is not @$2: it was opened as \"${t:0:200}\" and renamed since, so it is an issue of another filing; nothing changed. Look on GitHub for @$2 again"; return; }
   # Another plan with the same plan artifact (the plan line is its name and sha) files the same title and body, and
   # holds its own lock, so it can file in this repository at the same time: GitHub cannot tell its issue from this
   # one's. Its journal (one that records no repository too) refuses #$3 when it records #$3, whatever its text (a
-  # title can be changed on GitHub), or when an issue of the same title and body may be on GitHub with no link read
-  # (pending in a filing that runs, or ambiguous) and #$3 was opened no earlier than that journal was made: an issue
-  # opened before it is none of that filing's. #$3 was opened with our title (above), so an issue of another frozen
-  # title is not #$3. The batch and @$2 go to jq on stdin: 40 long bodies are over Linux's
-  # limit for one argument (128 KiB), and jq could not start.
-  local f o x c
-  c=$(jq -r .createdAt <<<"$v") || return 1
+  # title can be changed on GitHub), or when an issue of the same title and body pending in a filing that runs may be
+  # on GitHub with no link read and #$3 was opened no earlier than that journal was made: an issue opened before it is
+  # none of that filing's. An ambiguous one gets its link from --found alone, which refuses a number that another
+  # journal records: when one began before #$3 was opened, it refuses #$3 unless, with #$3 taken, GitHub holds enough
+  # other issues of that title and body, recorded by no journal, for each ambiguous or pending one of them all (below).
+  # Else two filings whose umbrellas both opened after both journals were made each refused the other's link, and
+  # neither could be settled first. #$3 was opened with our title (above), so an issue of another frozen title is not
+  # #$3. The batch and @$2 go to jq on stdin: 40 long bodies are over Linux's limit for one argument (128 KiB), and jq
+  # could not start.
+  local f o x c y ow='' need='[]' nums
+  c=$(jq -r .createdAt <<<"$v") && nums=$(jq -c '[.issues[].number | numbers]' "$PLANS/$1/filing/journal.json") || return 1
   for f in "$PLANS"/*/filing/journal.json; do
     o=${f%/filing/journal.json}; o=${o##*/}
     [ "$o" != "$1" ] && [ -f "$f" ] || continue
     x=$(pfrepo "$f" known) || { plandie "plan $1: the journal of plan $o could not be read, so #$3 cannot be told from its issues; nothing changed" 1; return; }
     [ -z "$x" ] || [ "$x" = "$4" ] || continue
     x=$(planbatch "$o") || { plandie "plan $1: the batch of plan $o could not be read, so #$3 cannot be told from its issues; nothing changed" 1; return; }
-    printf '%s\n%s\n' "$w" "$x" | jq -en --slurpfile j "$f" --argjson n "$3" --arg c "$c" 'def norm: gsub("\r"; "") | [splits("\n") | sub("[ \t]+$"; "")] | join("\n") | sub("\\s+$"; "");
-      def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
+    # null: it refuses #$3; else the numbers it records, and the start of its filing once for each ambiguous or pending
+    # issue of the same title and body: a pending one of a filing that began after #$3 was opened may have opened another.
+    y=$(printf '%s\n%s\n' "$w" "$x" | jq -cn --slurpfile j "$f" --argjson n "$3" --arg c "$c" "$same"'
       input as $w | input as $b | $j[0] as $j | (($j.created | strings | fromdateiso8601) // 0) as $t
-      | [$b | arrays | .[] | select((.title | strings | trim) == ($w.title | trim) and (.body | strings | norm) == ($w.body | norm)) | .at] as $s
-      | any($j.issues[]; .number == $n)
-        or (($c | fromdateiso8601) >= $t and any($j.issues[]; (.at as $a | any($s[]; . == $a)) and (.state == "pending" or .state == "ambiguous")))' > /dev/null \
-      && { plandie "plan $1: #$3 may be an issue of plan $o, which files in this repository too: its journal ($f) records it as #$3, or has an issue of the same title and body with no link read from a filing that began before #$3 was opened; nothing changed. When plan $o has an ambiguous issue, settle it first (plan file $o --found <its link> or --not-filed), then look on GitHub for @$2 again"; return; }
-    [ $? = 1 ] || { plandie "plan $1: the journal of plan $o could not be read, so #$3 cannot be told from its issues; nothing changed" 1; return; }
+      | [$b | arrays | .[] | select(same($w)) | .at] as $s | [$j.issues[] | select(.at as $a | any($s[]; . == $a))] as $m
+      | if any($j.issues[]; .number == $n) or (($c | fromdateiso8601) >= $t and any($m[]; .state == "pending")) then null
+        else {nums: [$j.issues[].number | numbers], need: [$m[] | select(.state == "ambiguous" or .state == "pending") | $t]} end') \
+      && [[ $y == null || $y == \{* ]] || { plandie "plan $1: the journal of plan $o could not be read, so #$3 cannot be told from its issues; nothing changed" 1; return; }
+    [ "$y" != null ] || { plandie "plan $1: #$3 may be an issue of plan $o, which files in this repository too: its journal ($f) records it as #$3, or a filing of it that runs has an issue of the same title and body with no link read, and began before #$3 was opened; nothing changed. Look on GitHub for @$2 again when that filing has ended"; return; }
+    [ -n "$ow" ] || ! jq -e --arg c "$c" 'any(.need[]; . <= ($c | fromdateiso8601))' <<<"$y" > /dev/null || ow=$o
+    need=$(jq -c --argjson y "$y" '. + $y.need' <<<"$need") && nums=$(jq -c --argjson y "$y" '. + $y.nums' <<<"$nums") || return 1
   done
+  [ -n "$ow" ] || return 0
+  # The issues of the repository, newest first, as GitHub lists them, not its search: the search does not yet hold an
+  # issue just opened. The list grows until it is whole or its oldest issue was opened before the first filing that
+  # needs one began: else many issues opened since then pushed the matching ones out of it, and both links refused.
+  # A filing that began after the last matching issue was opened filed none of them, and needs none. For each other
+  # start t, the ambiguous and pending issues of filings that began at t or later each need an issue opened at t or
+  # later, #$3 left out.
+  local l=1000
+  while y=$(GH_REPO=${r#github.com/} timeout $((l * 3 / 50)) gh issue list --state all --limit "$l" --json number,title,body,createdAt < /dev/null) \
+    || { plandie "plan $1: the issues of its repository could not be read from GitHub, so #$3 cannot be told from the issues of plan $ow; nothing changed" 1; return; }
+    jq -e --argjson l "$l" --argjson t "$(jq min <<<"$need")" 'length >= $l and all(.[]; (.createdAt | fromdateiso8601) >= $t)' <<<"$y" > /dev/null
+  do l=$((l * 4)); done
+  # A spare is only an issue --found takes as a link (above): of our title and body, recorded by no journal, and opened
+  # with our title. One renamed to it since is another filing's, and counted as a spare it took that filing's issue.
+  local k m='[]'
+  y=$(printf '%s\n%s\n' "$w" "$y" | jq -cn --argjson nums "$nums" --argjson n "$3" "$same"'
+    input as $w | [input | arrays | .[] | select(.number != $n and (.number | IN($nums[]) | not) and same($w) and (.createdAt | type) == "string") | {number, at: (.createdAt | fromdateiso8601)}]') \
+    || { plandie "plan $1: the issues of its repository on GitHub could not be read, so #$3 cannot be told from the issues of plan $ow; nothing changed" 1; return; }
+  for k in $(jq -r '.[].number' <<<"$y"); do
+    t=$(pfopened "$r" "$k") || { plandie "plan $1: the title history of #$k could not be read from GitHub, so #$3 cannot be told from the issues of plan $ow; nothing changed" 1; return; }
+    [ -z "$t" ] || jq -en --argjson w "$w" --arg t "$t" "$same"' ($t | trim) == ($w.title | trim)' > /dev/null || continue
+    m=$(jq -c --argjson y "$y" --argjson k "$k" '. + [$y[] | select(.number == $k) | .at]' <<<"$m") || return 1
+  done
+  jq -en --argjson need "$need" --argjson m "$m" --arg c "$c" '
+    ($c | fromdateiso8601) as $c
+    | ([$m[], $c] | max) as $x | [$need[] | select(. <= $x)] as $need
+    | all($need[]; . as $t | ([$need[] | select(. >= $t)] | length) <= ([$m[] | select(. >= $t)] | length))' > /dev/null && return 0
+  [ $? = 1 ] || { plandie "plan $1: the issues of its repository on GitHub could not be read, so #$3 cannot be told from the issues of plan $ow; nothing changed" 1; return; }
+  plandie "plan $1: #$3 may be an issue of plan $ow, which files in this repository too: it has an ambiguous issue of the same title and body from a filing that began before #$3 was opened, and GitHub holds too few other issues of that title and body, opened since then and recorded by no filing, for it and each other filing with such an issue and no link; nothing changed. Settle plan $ow first (plan file $ow --found <its link> or --not-filed), then look on GitHub for @$2 again"
 }
 # <id> [--found <link> | --not-filed]: the filing claimed for this command, exit 0; exit 3 when it is done already (its
 # journal printed). A first filing freezes the batch and makes each check (pfready()) before its journal is written,

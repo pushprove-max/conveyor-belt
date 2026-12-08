@@ -286,6 +286,32 @@ t_planfilerepo() {
     || fail "the resumed filing wrote to a repository other than its journal's (x/y): $(cat "$STUB/repo-used"; pf_journal .)"
 }
 
+# Bug it catches: two plans of the same plan artifact both stopped with their umbrella ambiguous, and GitHub holds two
+# umbrellas of that text, each opened after both journals were made (one in the same second as the other plan's).
+# --found refused each plan's link, as the other plan's ambiguous umbrella might be it, though one is left for it:
+# neither plan could be settled first.
+t_planfoundtwins() {
+  pf_setup
+  pf_plain
+  pf_batch "$PFB2" "${PFB3/$'Mockup lines: M1-5\n\n'/}" 'del(.mockup) | .plan = "plain"'
+  echo x/y > "$STUB/default-repo"
+  # stub: each create reaches GitHub, then ends as a gh stopped at its time limit (exit 124), with no link
+  echo 'jq -cn --argjson n "$n" '"'"'{number: $n, title: "", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124' > "$STUB/create-cmd"
+  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
+    || fail "a filing whose first create timed out did not stop with @1 ambiguous: $(cat "$T/$CASE/out"; pf_journal .)"
+  # Plan 0123456789ac: the same batch, its filing begun 30 seconds after ours, its umbrella ambiguous too.
+  local o=$ST/plans/0123456789ac/filing pl c
+  mkdir -p "$o" && cp "$ST/plans/$PFID/filing/batch.json" "$o/batch.json" \
+    && pf_journal '.state = "stopped" | .created = (.created | fromdateiso8601 + 30 | todate)' > "$o/journal.json" \
+    && pl=$(jq -r '.plan | "Plan: \(.name) \(.sha256[0:12])"' "$o/batch.json") && c=$(jq -r .created "$ST/plans/$PFID/filing/journal.json") \
+    && jq -cn --arg b "$PFB1"$'\n\n'"$pl" --arg c "$c" '[{number: 100095, title: "Plan stepper", body: $b, labels: [], createdAt: ($c | fromdateiso8601 + 30 | todate)},
+      {number: 100097, title: "Plan stepper", body: $b, labels: [], createdAt: ($c | fromdateiso8601 + 70 | todate)}]' > "$STUB/issues.json" \
+    || fail "the other plan's filing could not be written"
+  ! loop plan file "$PFID" --found https://github.com/x/y/issues/100095 > "$T/$CASE/out2" 2>&1 \
+    && [ "$(pf_journal '[.issues[] | .state, .number]')" = '["filed",100095,"ambiguous",null,"unfiled",null]' ] \
+    || fail "--found refused an umbrella though GitHub holds another for the other plan's ambiguous one, or did not stop at @2: $(cat "$T/$CASE/out2"; pf_journal .)"
+}
+
 # Bug it catches: a journal made before its repo was recorded, stopped in x/y with @1 ambiguous (no link filed),
 # records no repository. Another batch of the plan filed in o/r has the same umbrella, and kept its built label when
 # heldissues() failed to take it off (it warns and goes on). --found took that umbrella's link as @1, recorded o/r and
