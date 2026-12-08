@@ -163,3 +163,18 @@ test('planTalk: the saved talk as chat lines, a run the page followed and a line
     { role: 'planner', actor: 'claude · opus · high', text: 'Two options.', live: false, plan: 'p1', run: 1, saved: true }]);
   assert.deepEqual(plain(CT.planTalk('not a list', 'p1', '', undefined)), []);
 });
+
+// Bug it catches: the chat not put in run order (a note said after run 1 shown after run 2's saved prompt), a page line
+// shown again once the saved talk has its role for that run, or a page line not yet saved (run 2's answer) dropped.
+// The saved talk has no answer for run 2, so a page line stays and the sort decides where each line goes.
+test('planChat: saved talk and page lines in run order, a page line of a saved run and role left out', () => {
+  const msgs = [{ run: 1, role: 'user', text: 'Plan the queue.' }, { run: 1, role: 'assistant', text: 'Two options.' },
+    { run: 2, role: 'user', text: 'Which one?' }];
+  const local = [
+    { role: 'planner', actor: 's', text: 'Take the first.', live: true, plan: 'p1', run: 2 },
+    { role: 'you', actor: 'you', text: 'Which one?', live: false, plan: 'p1', run: 2 },
+    { role: 'error', actor: 'conveyor plan', text: 'Not armed.', live: false, plan: 'p1', at: 1 },
+    { role: 'planner', actor: 's', text: 'Two opt', live: true, plan: 'p1', run: 1 }];
+  assert.deepEqual(plain(CT.planChat(msgs, local, 'p1', 's')).map((m) => `${m.role}:${m.text}`), [
+    'you:Plan the queue.', 'planner:Two options.', 'error:Not armed.', 'you:Which one?', 'planner:Take the first.']);
+});
