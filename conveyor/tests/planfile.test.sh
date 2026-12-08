@@ -238,6 +238,29 @@ t_planfilerepo() {
   ! loop plan file "$PFID" --found https://github.com/x/y/issues/100090 > "$T/$CASE/out2" 2>&1 && grep -q '#100090 is not @1: it was opened at .*, before this filing began' "$T/$CASE/out2" \
     && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] && ! jq -e '.held | index(100090)' "$ST/control.json" > /dev/null 2>&1 \
     || fail "--found took an issue of an earlier filing, opened before this one began, as @1: $(cat "$T/$CASE/out2"; pf_journal .)"
+  # Plan 0123456789ac has the same plan artifact and umbrella but other children. Its filing in x/y began 30 seconds
+  # after this journal was made, and its create of the umbrella timed out with no link (ambiguous). Plan 0123456789ad
+  # froze another umbrella title, filed in x/y and recorded its umbrella as #100096, since renamed on GitHub to ours.
+  local o=$ST/plans/0123456789ac/filing p=$ST/plans/0123456789ad/filing
+  mkdir -p "$o" "$p" \
+    && jq -c '.issues |= map(if .at > 1 then .title += " (other)" | .body += "\nOther child." else . end)' "$ST/plans/$PFID/filing/batch.json" > "$o/batch.json" \
+    && pf_journal '.state = "stopped" | .created = (.created | fromdateiso8601 + 30 | todate) | .issues |= map(.state = (if .at == 1 then "ambiguous" else "unfiled" end))' > "$o/journal.json" \
+    && jq -c '.issues[0].title = "Plan stepper draft"' "$ST/plans/$PFID/filing/batch.json" > "$p/batch.json" \
+    && pf_journal '.state = "done" | .issues |= map(. + {state: "filed", number: (.at + 100095), url: "https://github.com/x/y/issues/\(.at + 100095)"})' > "$p/journal.json" \
+    && jq -c '(.[0].createdAt | fromdateiso8601) as $c | . + [.[0] + {number: 100095, createdAt: ($c + 60 | todate)}, .[0] + {number: 100096, createdAt: ($c + 10 | todate)}]' "$STUB/issues.json" > "$T/$CASE/i" \
+    && mv -f "$T/$CASE/i" "$STUB/issues.json" || fail "the other plans' filings could not be written"
+  # Bug it catches (the issue's proof): #100095, the same umbrella text opened after plan 0123456789ac's filing began,
+  # may be that filing's umbrella: --found took it as @1, then held it and took its built label off.
+  ! loop plan file "$PFID" --found https://github.com/x/y/issues/100095 > "$T/$CASE/out2" 2>&1 && grep -q '#100095 may be an issue of plan 0123456789ac' "$T/$CASE/out2" \
+    && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] && ! jq -e '.held | index(100095)' "$ST/control.json" > /dev/null 2>&1 \
+    || fail "--found took as @1 an umbrella that another plan's ambiguous filing may own: $(cat "$T/$CASE/out2"; pf_journal .)"
+  # Bug it catches: plan 0123456789ad records #100096 (opened before plan 0123456789ac's filing began) as its own, but
+  # its frozen title is not ours, so --found took it.
+  ! loop plan file "$PFID" --found https://github.com/x/y/issues/100096 > "$T/$CASE/out2" 2>&1 && grep -q '#100096 may be an issue of plan 0123456789ad' "$T/$CASE/out2" \
+    && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] && ! jq -e '.held | index(100096)' "$ST/control.json" > /dev/null 2>&1 \
+    || fail "--found took as @1 an issue another plan's filing records as its own: $(cat "$T/$CASE/out2"; pf_journal .)"
+  # Bug it catches: #100101 was opened before plan 0123456789ac's filing began, so it is none of its issues, but its
+  # ambiguous umbrella of the same text refused #100101 too, and neither plan could be settled first.
   ! loop plan file "$PFID" --found https://github.com/x/y/issues/100101 > "$T/$CASE/out2" 2>&1 \
     && [ "$(pf_journal '[.issues[] | .state, .url]')" = '["filed","https://github.com/x/y/issues/100101","ambiguous",null,"unfiled",null]' ] \
     || fail "--found refused the link of the repository gh filed @1 in (x/y, its default), or did not stop at @2: $(cat "$T/$CASE/out2"; pf_journal .)"

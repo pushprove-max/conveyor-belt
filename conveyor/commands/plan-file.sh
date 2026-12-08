@@ -142,8 +142,11 @@ pfrepo() {
 }
 # <id> <at> <number> <repository link>: exit 0 when issue <number> of the repository, read from GitHub now, is @<at> of
 # the plan's frozen batch as `plan file` files it (planbatch(), lib/planrun.sh): the same title, and the same body but
-# for CRs and white space at each line's end, opened no earlier than the filing's journal was made; else exit 2 (1 when
-# it cannot be read), saying why. Another issue of the repository would be held and lose its built label (pffile()).
+# for CRs and white space at each line's end, opened no earlier than the filing's journal was made, and no issue that
+# the filing of another plan in the repository records under that number, or may have filed with no link read since
+# before it was opened; else
+# exit 2 (1 when it cannot be read), saying why. Another issue of the repository would be held and lose its built
+# label (pffile()).
 pffound() {
   local w v r
   w=$(planbatch "$1" | jq -c --argjson a "$2" '.[]? | select(.at == $a) | {title, body}') && [ -n "$w" ] \
@@ -158,6 +161,30 @@ pffound() {
   # issue opened since this filing's journal was made (created, before its first create) is one of its issues.
   jq -e --slurpfile j "$PLANS/$1/filing/journal.json" '(.createdAt | strings | fromdateiso8601) >= ($j[0].created | strings | fromdateiso8601)' <<<"$v" > /dev/null 2>&1 \
     || { plandie "plan $1: #$3 is not @$2: it was opened at $(jq -r '.createdAt // "a time GitHub did not give"' <<<"$v"), before this filing began at $(jq -r '.created // "a time its journal does not hold"' "$PLANS/$1/filing/journal.json"), so it is an issue of an earlier filing; nothing changed. Look on GitHub for @$2 again"; return; }
+  # Another plan with the same plan artifact (the plan line is its name and sha) files the same title and body, and
+  # holds its own lock, so it can file in this repository at the same time: GitHub cannot tell its issue from this
+  # one's. Its journal (one that records no repository too) refuses #$3 when it records #$3, whatever its text (a
+  # title can be changed on GitHub), or when an issue of the same title and body may be on GitHub with no link read
+  # (pending in a filing that runs, or ambiguous) and #$3 was opened no earlier than that journal was made: an issue
+  # opened before it is none of that filing's. The batch and @$2 go to jq on stdin: 40 long bodies are over Linux's
+  # limit for one argument (128 KiB), and jq could not start.
+  local f o x c
+  c=$(jq -r .createdAt <<<"$v") || return 1
+  for f in "$PLANS"/*/filing/journal.json; do
+    o=${f%/filing/journal.json}; o=${o##*/}
+    [ "$o" != "$1" ] && [ -f "$f" ] || continue
+    x=$(pfrepo "$f" known) || { plandie "plan $1: the journal of plan $o could not be read, so #$3 cannot be told from its issues; nothing changed" 1; return; }
+    [ -z "$x" ] || [ "$x" = "$4" ] || continue
+    x=$(planbatch "$o") || { plandie "plan $1: the batch of plan $o could not be read, so #$3 cannot be told from its issues; nothing changed" 1; return; }
+    printf '%s\n%s\n' "$w" "$x" | jq -en --slurpfile j "$f" --argjson n "$3" --arg c "$c" 'def norm: gsub("\r"; "") | [splits("\n") | sub("[ \t]+$"; "")] | join("\n") | sub("\\s+$"; "");
+      def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
+      input as $w | input as $b | $j[0] as $j | (($j.created | strings | fromdateiso8601) // 0) as $t
+      | [$b | arrays | .[] | select((.title | strings | trim) == ($w.title | trim) and (.body | strings | norm) == ($w.body | norm)) | .at] as $s
+      | any($j.issues[]; .number == $n)
+        or (($c | fromdateiso8601) >= $t and any($j.issues[]; (.at as $a | any($s[]; . == $a)) and (.state == "pending" or .state == "ambiguous")))' > /dev/null \
+      && { plandie "plan $1: #$3 may be an issue of plan $o, which files in this repository too: its journal ($f) records it as #$3, or has an issue of the same title and body with no link read from a filing that began before #$3 was opened; nothing changed. When plan $o has an ambiguous issue, settle it first (plan file $o --found <its link> or --not-filed), then look on GitHub for @$2 again"; return; }
+    [ $? = 1 ] || { plandie "plan $1: the journal of plan $o could not be read, so #$3 cannot be told from its issues; nothing changed" 1; return; }
+  done
 }
 # <id> [--found <link> | --not-filed]: the filing claimed for this command, exit 0; exit 3 when it is done already (its
 # journal printed). A first filing freezes the batch and makes each check (pfready()) before its journal is written,
