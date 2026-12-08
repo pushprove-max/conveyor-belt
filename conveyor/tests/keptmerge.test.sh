@@ -103,15 +103,18 @@ t_keptmergefin() {
   resumesetup 9
   printf '%s\n' 1 2 3 4 5 6 > "$R/m.txt"
   git -C "$R" add m.txt && git -C "$R" commit -qm m && git -C "$R" push -q origin main || fail "main's m.txt could not be made"
-  portkept 9 c1-9 'rebase onto main conflicts: CONFLICT (content): Merge conflict in m.txt' "printf '%s\n' 1 2 3 4 five 6 > m.txt" "$GO"
+  # The patch changes a test file too, a.test.sh, so pretest() (lib/cardland.sh) has a test of the card's own to run
+  # before the review (owntests(), lib/cardlist.sh): a change of m.txt alone runs none there, guard or no guard.
+  portkept 9 c1-9 'rebase onto main conflicts: CONFLICT (content): Merge conflict in m.txt' "printf '%s\n' 1 2 3 4 five 6 > m.txt; echo '# m.txt too' >> a.test.sh" "$GO"
   printf '%s\n' 1 TWO 3 4 5 6 > "$R/m.txt"
   git -C "$R" commit -qam near && git -C "$R" push -q origin main || fail "main could not be moved"
   git -C "$R" apply --check "$K/c1-9.patch" 2>/dev/null && fail "the kept patch still applies plainly to main: the case tests nothing"
   echo 'touch "$STUB/built.9"' > "$STUB/build"; echo "$GO" > "$STUB/review.1"
   echo 'git diff --cached > "$STUB/reviewed.9"' > "$STUB/review-cmd"
-  # m.txt's test runs in the Test step; a run of it before the review leaves tested-unreviewed (bug: tests ran first)
+  # A run of a.test.sh before the review leaves tested-unreviewed (bug: tests ran first). $STUB/pretests makes a
+  # pretest() run call test-cmd, which the fixture's file-cmd otherwise skips (lib.sh fixture()).
   linkset '{"a.txt": ["a.test.sh"], "m.txt": ["a.test.sh"]}'
-  echo '[ -e "$STUB/reviewed.9" ] || touch "$STUB/tested-unreviewed"' >> "$STUB/test-cmd"
+  echo '[ -e "$STUB/reviewed.9" ] || touch "$STUB/tested-unreviewed"' >> "$STUB/test-cmd"; touch "$STUB/pretests"
   # stub: the review keeps its prompt, to read what the merge's one review is told
   sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
   # loop: the order of the retried card's steps (its one review before its tests and its landing) needs card() whole
