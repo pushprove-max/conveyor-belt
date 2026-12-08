@@ -6,6 +6,10 @@
 # worktree it is run in (not in it), and prints their paths. The page argument takes an address part and --data as
 # mockup-diff.mjs does (its address(), snapshot() and boardPage(), reused); with no dock part, dock=closed is added (shotsdock). The folder and the run count go when the card ends
 # (mutclear(), lib/push.sh).
+# The mockup can be a generated page, so it is untrusted: the browser never opens it from disk. Its bytes, read once,
+# are served alone over an ephemeral 127.0.0.1 port with a `script-src 'none'; sandbox` CSP, the tab's scripts are
+# off (DevTools) and each request to another origin fails; a browser that refuses either takes no picture (exit 1).
+# The page argument, a file of the card's own checkout or the installed Board, still runs its scripts.
 # The owner's order of 2026-11-14 keeps every browser out of the tests: the Board's layout tests ran a Chromium a case,
 # side by side across cards with no limit, and blocked cards for hours. The owner allowed this one browser step of a
 # card on 2026-12-05. So it is limited, and this is the one file .conveyor/no-browser-tests.sh lets name a browser:
@@ -69,18 +73,21 @@ function listening(child) {
     child.on('exit', (c) => rej(new Error(`the browser ended (exit ${c}) before it listened: ${buf.slice(-300)}`)));
   });
 }
-// One DevTools connection: send(method, params, session) and once(event, session).
+// One DevTools connection: send(method, params, session), once(event, session), and on(event, session, fn) for each
+// time the event comes.
 function connect(url) {
   const ws = new WebSocket(url);
-  const asked = new Map(); const waits = []; let id = 0;
+  const asked = new Map(); const waits = []; const hears = []; let id = 0;
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.id && asked.has(m.id)) { const [res, rej] = asked.get(m.id); asked.delete(m.id); if (m.error) rej(new Error(m.error.message)); else res(m.result); return; }
+    for (const h of hears) if (h.method === m.method && h.session === m.sessionId) h.fn(m.params);
     for (const w of waits.splice(0)) if (w.method === m.method && w.session === m.sessionId) w.res(m.params); else waits.push(w);
   };
   const send = (method, params = {}, sessionId) => new Promise((res, rej) => { id += 1; asked.set(id, [res, rej]); ws.send(JSON.stringify({ id, method, params, sessionId })); });
   const once = (method, session) => new Promise((res) => waits.push({ method, session, res }));
-  return new Promise((res, rej) => { ws.onopen = () => res({ send, once }); ws.onerror = () => rej(new Error('the browser refused its DevTools connection')); });
+  const on = (method, session, fn) => hears.push({ method, session, fn });
+  return new Promise((res, rej) => { ws.onopen = () => res({ send, once, on }); ws.onerror = () => rej(new Error('the browser refused its DevTools connection')); });
 }
 // The page's folder over 127.0.0.1, its data.js the snapshot's text: a file outside the folder is a 404.
 async function serve(dir, text) {
@@ -96,6 +103,19 @@ async function serve(dir, text) {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   return srv;
 }
+// The mockup, a generated page and so untrusted: its bytes as read once before the browser started, alone at
+// /mockup.html over 127.0.0.1, under a CSP that runs no script and sandboxes the page. Any other path is a 404, so the
+// page reads no other file of the host.
+const INERT_CSP = "script-src 'none'; sandbox";
+async function serveInert(body) {
+  const srv = http.createServer((req, res) => {
+    if (req.method !== 'GET' || req.url !== '/mockup.html') { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': INERT_CSP, 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' });
+    res.end(body);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  return srv;
+}
 // Once the page loaded (and, with a snapshot, read its data.js, which sets window.DASH), its full height after two
 // frames. A page given a snapshot has no EventSource, as in mockup-diff.mjs's jsdom: the Board reads data.js then,
 // not its live feed.
@@ -107,18 +127,34 @@ const settle = (wait) => `(async () => {
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   return Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
 })()`;
-async function shoot(b, url, name, width, wait) {
+// One picture in a tab of its own. With inert (the mockup), scripts are off in the tab and each request to another
+// origin than the page's own loopback one fails, both set before the page is asked for; a call the browser refuses
+// throws before Page.navigate, so the mockup is never shown with less, and its height is read from the layout, so
+// nothing runs in its page. Else (the page) its scripts run, and with wait it reads its snapshot as settle() says.
+async function shoot(b, url, name, width, { wait = false, inert = false } = {}) {
   const { targetId } = await b.send('Target.createTarget', { url: 'about:blank' });
   const { sessionId: s } = await b.send('Target.attachToTarget', { targetId, flatten: true });
   await b.send('Page.enable', {}, s);
+  if (inert) {
+    const own = new URL(url).origin;
+    await b.send('Emulation.setScriptExecutionDisabled', { value: true }, s);
+    b.on('Fetch.requestPaused', s, ({ requestId, request }) => {
+      let ok = false;
+      try { ok = new URL(request.url).origin === own; } catch { ok = false; }
+      (ok ? b.send('Fetch.continueRequest', { requestId }, s) : b.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }, s)).catch(() => {});
+    });
+    await b.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] }, s);
+  }
   if (wait) await b.send('Page.addScriptToEvaluateOnNewDocument', { source: NOFEED }, s);
   await b.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false }, s);
   const loaded = b.once('Page.loadEventFired', s);
   const nav = await b.send('Page.navigate', { url }, s);
   if (nav.errorText) throw new Error(`${url} did not load: ${nav.errorText}`);
   await loaded;
-  const { result } = await b.send('Runtime.evaluate', { expression: settle(wait), awaitPromise: true, returnByValue: true }, s);
-  const h = Math.max(1, Math.min(H, Math.ceil(Number(result.value) || 1)));
+  let tall;
+  if (inert) { const m = await b.send('Page.getLayoutMetrics', {}, s); tall = (m.cssContentSize || m.contentSize || {}).height; }
+  else tall = (await b.send('Runtime.evaluate', { expression: settle(wait), awaitPromise: true, returnByValue: true }, s)).result.value;
+  const h = Math.max(1, Math.min(H, Math.ceil(Number(tall) || 1)));
   await b.send('Emulation.setDeviceMetricsOverride', { width, height: h, deviceScaleFactor: 1, mobile: false }, s);
   const shot = await b.send('Page.captureScreenshot', { format: 'png' }, s);
   fs.writeFileSync(path.join(out, `${name}-${width}.png`), Buffer.from(shot.data, 'base64'));
@@ -127,11 +163,12 @@ async function shoot(b, url, name, width, wait) {
 
 // Playwright's own flags where they matter: --password-store=basic and --use-mock-keychain, or the first page over
 // http waits about 25 s for the desktop's keyring; srgb, so a colour is the same on every host.
+const frozen = fs.readFileSync(mockup);
 const child = spawn(bin, ['--headless', '--no-sandbox', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
   '--no-default-browser-check', '--password-store=basic', '--use-mock-keychain', '--disable-background-networking',
   '--disable-component-update', '--disable-extensions', '--disable-dev-shm-usage', '--force-color-profile=srgb',
   '--disable-gpu', '--hide-scrollbars', '--mute-audio', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-let srv = null;
+let srv = null; let msrv = null;
 try {
   const b = await connect(await listening(child));
   const { file, at } = address(page);
@@ -140,14 +177,15 @@ try {
     srv = await serve(path.dirname(file), snapshot(data));
     url = `http://127.0.0.1:${srv.address().port}/${encodeURIComponent(path.basename(file))}${at}`;
   }
-  for (const w of W) await shoot(b, pathToFileURL(mockup).href, 'mockup', w, false);
-  for (const w of W) await shoot(b, url, 'page', w, Boolean(data));
+  msrv = await serveInert(frozen);
+  for (const w of W) await shoot(b, `http://127.0.0.1:${msrv.address().port}/mockup.html`, 'mockup', w, { inert: true });
+  for (const w of W) await shoot(b, url, 'page', w, { wait: Boolean(data) });
   await b.send('Browser.close').catch(() => {});
 } catch (e) {
   process.stderr.write(`shots: ${e.message}\n`);
   process.exitCode = 1;
 } finally {
-  srv?.close();
+  srv?.close(); msrv?.close();
   child.kill('SIGKILL');
 }
 process.exit(process.exitCode ?? 0);

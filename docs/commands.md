@@ -640,7 +640,10 @@ Tests:
   `conveyor.sh snapshot`, because the page shows nothing from it. Both commands also refuse the Board's page (a page
   that loads `app.js`) with no `--data`, because that page shows no data from the file alone. `shots` takes that page
   with no `--data` when a `data.js` file is in the same folder, as with the Board in the state folder, because the
-  page then reads its data from that file. The browser is the Chromium that
+  page then reads its data from that file. `shots` never opens the mockup from disk. It serves the mockup file alone
+  from 127.0.0.1, with its scripts off, and the mockup loads nothing else. A picture, style or script file that the
+  mockup names does not show. When the browser cannot turn scripts off, the run ends 1 and the mockup is not
+  shown. The page still runs its own scripts. The browser is the Chromium that
   Playwright installed on the host. The machine runs one browser at a time, and the browser holds one test slot while
   it runs. A run that fails takes no pictures, and the card goes on. These exit codes tell why:
   - 3: another card held the browser for 300 seconds (`shots: another card holds the browser; no pictures taken`).
