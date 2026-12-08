@@ -83,7 +83,7 @@ the Cost panel's **Cost by card group and builder model** table.
 **User Guide**, in the top strip, opens the Conveyor user guide in a new browser tab. On a tablet or a phone, it is in **Menu**.
 
 The Board's address opens Control Tower v2 ([Control Tower v2](#control-tower-v2)). Its destinations are Live Floor,
-Queue, 3D View, Tests, Self-heals, Benchmarks, Telemetry and Rules. On this page, a tab is the destination of the same
+Queue, 3D View, Tests, Self-heals, Benchmarks, Telemetry, Rules and Plan. On this page, a tab is the destination of the same
 name, and the Overview tab's panels are on Live Floor, Queue and Telemetry. Live Floor is the live page: you see a
 thing and act on it there. Rules holds each thing that you set once.
 
@@ -692,7 +692,8 @@ menu. When the Board reads a new list (an issue closed, a report or a note added
 has the models of the CLI from the Rules tab, then **Other…** to type a name. A model that the list does not have
 shows "(not listed)". A seat that cannot start shows **Cannot start** and the reason, for example a Claude or Codex
 model that a plan does not run on. When you change the CLI, the seat keeps its effort if the new CLI takes it. The
-**Planner** seat runs the plan. The **Reviewer** and **Judge** seats are kept for **Review plan**.
+**Planner** seat runs the plan. The **Judge** seat is also the Judge of **Review plan**. The chat's `/review` runs on
+the **Reviewer** and **Judge** seats.
 
 **Start plan** makes a new plan. It refuses a blank brief, and a source with no record picked. After a start, the
 brief is empty again, and the stages show the new plan. **Saved plans** lists the project's plans. The stages show
