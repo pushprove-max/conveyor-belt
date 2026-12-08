@@ -716,6 +716,13 @@ it follows the plugin's main and a new commit lands, the watchers stop within a 
 version. A card that lands while the version changes still wakes the Foreman. An update does not delete a version
 that the Foreman's watchers still use. A later update deletes it, after those watchers stop.
 
+### One card's state
+
+`foreman.sh ask <project> diag <card id | issue>` shows one card in one call: its steps, what it runs now, its last
+review and, when it blocked or failed, the reason and the end of its newest error or test log. With an issue number,
+it lists the cards of the issue and shows the newest. It changes nothing. The output is 2,500 characters at most. Add
+`--full` to get all of it ([Commands](commands.md)).
+
 ## Is the Foreman listening?
 
 `/units` and its pane show one Foreman line:

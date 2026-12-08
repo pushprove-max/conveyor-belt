@@ -1031,6 +1031,24 @@ Reading the belt:
   its p50, p95 and max. It does not start a build. When the file is not there or is empty, it prints
   `no snapshot build has ended since the times were kept`.
   When a line is not in this form, it prints the line number and stops with an error.
+- `diag <card id | issue> [--full]` prints the state of one card in one call. It changes no file. With an issue
+  number, the first line, `cards:`, lists the cards of that issue, oldest first, and the rest is about the newest
+  card. The parts are:
+  - `card:`: the card id, the issue, the state (`active`, `landed`, `blocked`, `retried` or `shut`), the base
+    commit, the seconds of all its steps and its cost in dollars when its steps have a price.
+  - `steps:`: one line for each record line of the card, but the start lines. A line has the time, the step, the
+    model, the seconds, the result and the start of the reason.
+  - `live:`, only while the card's worktree is there: the step, time and action of its live record, its process and
+    whether it runs, the context of its last session, and its change as `git diff --stat` shows it, 10 lines at most.
+  - `review:`, when the card has a review: the verdict and the P0 to P3 counts of the last review. Then how many
+    Done-when items the builder says are met, how many the review holds, and the items it does not hold.
+  - `failure:`, when the card blocked or its last step failed: the reason, the kept folder (`kept/<card>`) and its
+    files, and the last 15 lines of the newest error or test log.
+
+  The output is 2,500 characters at most. When the card has more, the log lines go first, then the older steps. A
+  last line says how many lines were left out. `diag <card id | issue> --full` prints all of it. A missing or wrong
+  argument exits 2 and prints the usage. A card or an issue with no record exits 1. The Foreman runs it with
+  `foreman.sh ask <project> diag <card id | issue>` ([Foreman](foreman.md)).
 - `history` prints, whole, the lists the snapshot cuts to their newest: landed and pushed cards, metrics, cost and
   declined. It also prints the cards of the 24 hours and the 7 days by origin, as `metrics.origins`, the spend of the
   blocked cards by why they blocked, as `metrics.blockedSpend`, and the spend of the kept and split issues, as

@@ -3524,6 +3524,19 @@ gives the seconds of each part of the turn: `open`, `ended`, `side`, `count`, `a
 `conveyor.sh history turns --last <n>` prints the median and the p90 seconds of each part over the last `<n>` turns.
 With no `--last`, it uses the last 100 turns. A part that no line has shows `-`.
 
+## One card's state
+
+`conveyor.sh diag <card id | issue> [--full]` prints the state of one card in one call, and changes no file. With an
+issue number, its first line `cards:` lists the cards of that issue, oldest first, and the rest is about the newest
+card. The parts are `card:` (id, issue, state, base commit, seconds and cost), `steps:` (one line for each record
+line but the start lines), `live:` (while the worktree is there: the live record, the process, the context of the
+last session and the change, 10 lines at most), `review:` (the last review's verdict and counts, and the Done-when
+items that the builder says are met and that the review holds) and `failure:` (when the card blocked or its last step
+failed: the reason, the kept folder and its files, and the last 15 lines of the newest error or test log). The output
+is 2,500 characters at most: the log lines go first, then the older steps, and a last line says how many lines were
+left out. `--full` prints all of it. A missing or wrong argument exits 2, and a card or an issue with no record exits
+1. The Foreman runs it with `foreman.sh ask <project> diag <card id | issue>`.
+
 ## Belt 3D
 
 The Board's 3D View tab (after Overview; `?tab=belt3d` opens it) shows a factory floor: one belt lane for each card

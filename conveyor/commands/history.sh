@@ -7,7 +7,7 @@
 # their reloadSec (exdetail(), lib/donewhen.sh);
 # `conveyor.sh history reviews <card id>`: its reviews' findings, as the judge sorted them, and answers (revdetail(), lib/donewhen.sh);
 # `conveyor.sh history records <card id>`, or `conveyor.sh history <card id>`: every record line of the card, oldest first, archived ones too, such as its
-# refused landings (land) and fits (fit) (cardlines(), lib/donewhen.sh);
+# refused landings (land) and fits (fit) (cardrecords(), lib/dwopen.sh);
 # `conveyor.sh history debug <round>`: one debug run's reports, diffs and Evidence lines against main now
 # (tadebugdetail(), lib/testdebug.sh); `conveyor.sh history misses [<card id>]`: the prompt-cache misses of a card's
 # steps by cause, or their sums over the last 7 days, with what they cost (missdetail(), lib/claudelast.sh);
@@ -36,14 +36,6 @@
 . "$HERE/lib/install.sh" || exit 1
 . "$HERE/lib/setup.sh" || exit 1
 names || exit 1
-# A retry copies an archived card's lines to the retried file, its blocked line with the fields MOVETAG (lib/issues.sh)
-# adds: each line once, ordered by time. A blocked line and its copy are one line less those fields (RETRYTAGS, lib/lane.sh); the copy, which
-# holds when and why the card was given back (retriedAt), is the one kept, else the first.
-cardrecords() { # <card>
-  cardlines "$1" 2>/dev/null | jq -cRn --arg c "$1" '[inputs | fromjson? | objects | select(.card == $c)] | to_entries
-    | group_by(.value | if .step == "blocked" then '"$RETRYTAGS"' else . end | tojson)
-    | map(sort_by(.value.retriedAt == null) | .[0]) | sort_by(.value.time, .key)[].value'
-}
 # `history <card id>` is `history records <card id>`; only a word of a card id's form (CARDIDRE, lib/control.sh).
 [ $# = 2 ] && [[ $2 =~ $CARDIDRE ]] && { cardrecords "$2"; exit; }
 case $#:${2:-} in
