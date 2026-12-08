@@ -168,11 +168,11 @@ retrysec() { # <worktree> <sec> <exit> <line>
   [ -s "$1.spent" ] && x=$(plussec "$2" "$(<"$1.spent")") && printf '%s\n' "$x" > "$1.spent"; printf '%s\n' "$4"
 }
 codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex review, ending as review() says
-  local model=$4 effort=$5 rc roll s sec f run='' no='' kn='' t=''
-  rm -f "$1.review.new"; sec=$SECONDS; codexsb read-only
+  local model=$4 effort=$5 rc roll s sec f run='' no='' kn='' t='' o
+  o=$(p_realpath "$1.review.new"); rm -f "$1.review.new"; sec=$SECONDS; codexsb read-only # o: the answer file (-o) by its real path, as Codex refuses one with a symlink in it ("Not a directory"): a main checkout named through a symlink (`lane fast land`) puts one in the cards folder's path
   [ "${CODEX_SB[0]}" = -s ] || t=$(git -C "$1" write-tree) || { echo "the staged change could not be read before the review"; return 1; }
   (cd "$1" && codexargs && serenaargs "$1" review codex && reviewbin && reviewpath && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$model" \
-    -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" -o "$1.review.new" - <<<"$3$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) & # Serena by the rule Serena (lib/serena.sh)
+    -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" -o "$o" - <<<"$3$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) & # Serena by the rule Serena (lib/serena.sh)
   watch $! "$1.events" "$1.live" review "$model" "" "$effort" codex; rc=$?; sec=$((SECONDS - sec))
   # With no Codex sandbox (codexsb()), a write the review made is undone: the worktree is put back to the change it was given.
   [ "${CODEX_SB[0]}" = -s ] || cxputback "$1" "$t" || { echo "the worktree could not be put back after the review"; return 1; }
