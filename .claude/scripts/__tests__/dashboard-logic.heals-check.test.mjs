@@ -126,3 +126,12 @@ test('commitsOf: a fix run counts the commits it landed, not a step with nothing
   assert.equal(fix.commitsOf({ landing }), 1);
   assert.equal(fix.commitsOf({ landing: [landing[1], { step: 'judge', landed: false, reason: 'lint' }] }), 0);
 });
+
+// Bug it catches: an entry whose step had nothing to land (main held its change) showed the chip Landed, for a run
+// that landed no commit; its mark keeps nothing: true after a later run replaces the line.
+test('chipsOf: a fixed entry with nothing to land says Already on main, not Landed', () => {
+  const line = { judge: { grade: 'correct', model: 'claude-haiku-5-5' }, nothing: true };
+  assert.equal(JSON.stringify(fix.chipsOf({ result: 'fixed' }, line)), '[["Already on main","ok"]]');
+  assert.equal(JSON.stringify(fix.chipsOf({ result: 'fixed', nothing: true }, null)), '[["Already on main","ok"]]');
+  assert.equal(fix.chipsOf({ result: 'fixed' }, { judge: line.judge })[0][0].startsWith('Landed'), true);
+});

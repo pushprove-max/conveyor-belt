@@ -3535,7 +3535,8 @@ With no entry, the tab says what the list is for.
   or "Check: unsure" with the date of the check.
   An entry that a fix run left open has the chip **Still open**, with "not a comment job" when its fix needs a code
   change. An entry that a fix run fixed shows in the dropped entries with **Landed · Haiku, judged** or **Landed ·
-  fixed by Opus**, and an entry already fixed with **Already fixed · dropped** and **Opus agreed**. After a later run,
+  fixed by Opus**, an entry whose change main held already (the run landed no commit for it) with **Already on
+  main**, and an entry already fixed with **Already fixed · dropped** and **Opus agreed**. After a later run,
   such an entry shows only **Landed**. When the judge
   gave a grade other than correct, a chip gives it, such as **Judge: not true**. Under a landed entry, **Was** gives
   the comment lines before the change, struck through, and **Now** gives them after it.

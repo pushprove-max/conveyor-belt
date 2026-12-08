@@ -223,7 +223,7 @@ t_healsfixbigdiff() {
 # Bug it catches: healsfixland() removed a step's branch whether its landing passed or failed, so the change of a failed
 # landing, paid for and graded correct, was in no branch. Run aaaa… lands while its record is not running (land-branch
 # refuses it: the landing fails); run bbbb… lands the same change; run cccc… has it again, which main holds now
-# (land-branch: nothing to land), so its branch goes too and it counts as landed.
+# (land-branch: nothing to land), so its branch goes too and its entry is fixed, with nothing: true.
 # Bug it also catches: run cccc… was recorded with main's tip as its sha, so its entry's why said "landed in" a commit
 # this run did not make, and the Board counted a commit on main; now it has no sha and the mark nothing.
 t_healsfixkeep() {
@@ -241,12 +241,35 @@ t_healsfixkeep() {
       HFREC=$(jq -cn --arg id $id --arg s $s "{id: \$id, state: \$s, landing: []}") && taput "$HEALSFIX" "$HFREC" || exit 8
       healsfixland; echo "$id: $? $(jq -c "[.landing[] | [.landed, .reason, (.sha | type), .nothing]]" "$HEALSFIX") $(git -C "$MAIN" for-each-ref --format="%(refname:short)" "refs/heads/heals-fix/$id/")"
     done
-    echo "{\"id\": \"h-1\", \"file\": \"src/a.sh\"}" > "$w/entries" && healsfixresult && jq -r "[.result, .why] | join(\": \")" "$w/result"'
+    echo "{\"id\": \"h-1\", \"file\": \"src/a.sh\"}" | tee "$w/entries" > "$SELFHEALS" && healsfixmark && jq -r "[.result, .why, .nothing] | join(\": \")" "$w/result" \
+      && jq -c .counts "$HEALSFIX" && jq -c "select(.id == \"h-1\") | .fix.nothing" "$HEALSDROPPED"'
+  # Bug it also catches: healsfixmark() counted run cccc…'s entry in judgeLanded, and its mark had no nothing: true, so
+  # the Board's tile, summary and chip said it landed.
   [ "$(sed 's/ $//' "$T/$CASE/run.out")" = 'aaaaaaaaaaaa: 0 [[false,"land-branch heals-fix/aaaaaaaaaaaa/judge heals-fix: only the running self-heals fix lands its own branch so; nothing landed; its branch heals-fix/aaaaaaaaaaaa/judge is kept","null",null]] heals-fix/aaaaaaaaaaaa/judge
 bbbbbbbbbbbb: 0 [[true,null,"string",null]]
 cccccccccccc: 0 [[true,null,"null",true]]
-fixed: the judge graded the change correct; main held this change already, so this run landed no commit' ] \
-    || fail "a failed landing did not keep its branch and name it, a passed one kept it, or one with nothing to land named a commit: $(head -c 2000 "$T/$CASE/run.out")"
+fixed: the judge graded the change correct; main held this change already, so this run landed no commit: true
+{"judgeLanded":0,"secondLanded":0,"staleDropped":0,"open":0}
+true' ] \
+    || fail "a failed landing did not keep its branch and name it, a passed one kept it, or one with nothing to land named a commit or counted as landed: $(head -c 2000 "$T/$CASE/run.out")"
+}
+
+# Bug it catches: healsfixresult() gave nothing: true only to a fixed entry, so when the judge step had nothing to land
+# and the second step's landing failed, its entry was kept open with no nothing flag: healsfixmark() counted it in
+# judgeLanded, and the Board said it landed. The landing record is staged: land-branch's two outcomes are t_healsfixkeep's.
+t_healsfixnothingopen() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in '. "$HERE/lib/healsfix.sh" || exit 9
+    w=$T/$CASE/w id=dddddddddddd; mkdir -p "$w/j" && echo src/a.sh > "$w/files" && echo src/a.sh > "$w/judgeok" || exit 8
+    HFREC=$(jq -cn --arg id $id "{id: \$id, state: \"running\", landing: [{step: \"judge\", branch: \"heals-fix/\(\$id)/judge\", landed: true, nothing: true},
+      {step: \"second\", branch: \"heals-fix/\(\$id)/second\", landed: false, reason: \"main is red\"}]}") && taput "$HEALSFIX" "$HFREC" || exit 8
+    echo "{\"id\": \"h-1\", \"file\": \"src/a.sh\"}" | tee "$w/entries" > "$SELFHEALS" && healsfixmark && jq -c "[.result, .nothing]" "$w/result" \
+      && jq -c .counts "$HEALSFIX" && jq -c ".fix | [.result, .nothing]" "$SELFHEALS"'
+  [ "$(cat "$T/$CASE/run.out")" = '["open",true]
+{"judgeLanded":0,"secondLanded":0,"staleDropped":0,"open":1}
+["open",true]' ] \
+    || fail "an entry kept open by the second step's failed landing, whose judge step had nothing to land, lost nothing: true or counted as landed: $(head -c 2000 "$T/$CASE/run.out")"
 }
 
 # Bug it catches: with failed landings' branches kept (healsfixland()), nothing removed old ones, so they grew with each

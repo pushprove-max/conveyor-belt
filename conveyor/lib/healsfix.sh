@@ -29,7 +29,7 @@
 # reason (failed), models: {fixer, judge, second}, steps: [{name: fixer | checks | judge | second, done, of}], usd,
 # landing: [{step: judge | second, branch, landed, sha | nothing | reason}], counts: {judgeLanded, secondLanded, staleDropped,
 # open}}. The run's file, a line an entry: {id, file, fixer, proof, judge, second (each {model, verdict or grade, why,
-# usd} or null), result, why, old, new (the changed lines of its file's change, before and after)}.
+# usd} or null), result, why, nothing (true on an entry whose step had nothing to land, else absent), old, new (the changed lines of its file's change, before and after)}.
 HEALSFIXMAX=600 HEALSFIXAT=4 HEALSFIXLIMIT=1500 HEALSFIXGROUP=10 HEALSFIXRE='comment|header says|doc says|docs say|describes'
 HEALSFIXEST=0.10
 # jq, with $e the entries a session was asked about and $w the verdict words it may give, on the lines of its answer:
@@ -391,7 +391,7 @@ healsfixland() {
   done
 }
 # The run's file: a line an entry (the header's form, with step: judge | second | null, the step whose commit holds
-# its change), in <w>/result. The map of each file's two diffs goes to jq by file (<w>/diffs), not by argument: one
+# its change, and nothing: true on one whose step had nothing to land, fixed or kept open), in <w>/result. The map of each file's two diffs goes to jq by file (<w>/diffs), not by argument: one
 # argument over 128 KB would stop jq from starting.
 healsfixresult() {
   local f k
@@ -421,10 +421,10 @@ healsfixresult() {
        proof: (if $k == null then null else {pass: $k.pass, why: $k.why} end),
        judge: (if $j == null and usd("judge") == null then null else {model: $x.models.judge, grade: (($j.v | strings | ascii_downcase) // null), why: $j.why, usd: usd("judge")} end),
        second: (if $r == null then null else {model: $x.models.second, verdict: $b.v, why: $b.why, proof: (if $r.checked then {pass: $r.pass, why: $r.why} else null end), usd: usd("second")} end),
-       step: $st} + $res + {old: lines($t; "-"), new: lines($t; "+")}' > "$w/result" \
+       step: $st} + $res + (if $st != null and $l.landed == true and $l.nothing == true then {nothing: true} else {} end) + {old: lines($t; "-"), new: lines($t; "+")}' > "$w/result" \
     && [ "$(wc -l < "$w/result")" = "$(wc -l < "$w/entries")" ] # a line for each entry, or the marks would leave one out
 }
-# The run's file written, then under the list's lock each entry still open gets fix {run, result, why}, and those
+# The run's file written, then under the list's lock each entry still open gets fix {run, result, why, nothing?}, and those
 # fixed or stale leave the list as fixed (healsgone()); the record's counts are of the run's file.
 healsfixmark() {
   local c
@@ -432,13 +432,15 @@ healsfixmark() {
   ( exec 9>>"$SELFHEALS.lock" && flock -w 30 9 || exit 1
     [ -e "$SELFHEALS" ] || exit 0
     jq -c --slurpfile r "$w/result" --arg run "$id" '(reduce $r[] as $e ({}; .[$e.id] = $e)) as $m
-      | if type == "object" and .batched == null and (.id | type) == "string" and $m[.id] != null then .fix = {run: $run, result: $m[.id].result, why: $m[.id].why} else . end' \
+      | if type == "object" and .batched == null and (.id | type) == "string" and $m[.id] != null
+        then .fix = {run: $run, result: $m[.id].result, why: $m[.id].why} + (if $m[.id].nothing == true then {nothing: true} else {} end) else . end' \
       "$SELFHEALS" > "$SELFHEALS.new" && mv -f "$SELFHEALS.new" "$SELFHEALS" || { rm -f "$SELFHEALS.new"; exit 1; }
     c=$(jq -cs --arg run "$id" '[.[] | objects | select(.batched == null and .fix.run == $run and (.fix.result | IN("fixed", "stale"))) | .id]' "$SELFHEALS") || exit 1
     [ "$c" = '[]' ] || healsgone "$c" fixed ) || { HFWHY="the self-heals list could not be written"; return 1; }
   # Landed: the entries of a commit that landed, kept open too when the other commit's landing failed (no entry
-  # dropped); open counts each entry whose result is open, landed or not.
-  c=$(jq -cs --argjson x "$HFREC" '[$x.landing[] | select(.landed == true) | .step] as $l | map(. + {landed: (.step != null and (.step | IN($l[])))})
+  # dropped), but not one with nothing: true (main held its change: this run landed no commit); open counts each entry
+  # whose result is open, landed or not.
+  c=$(jq -cs --argjson x "$HFREC" '[$x.landing[] | select(.landed == true) | .step] as $l | map(. + {landed: (.step != null and .nothing != true and (.step | IN($l[])))})
     | {judgeLanded: map(select(.landed and .step == "judge")) | length, secondLanded: map(select(.landed and .step == "second")) | length,
     staleDropped: map(select(.result == "stale")) | length, open: map(select(.result == "open")) | length}' "$w/result") && healsfixset --argjson c "$c" '.counts = $c'
 }
