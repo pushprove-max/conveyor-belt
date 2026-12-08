@@ -311,6 +311,25 @@ t_pickplanheld() {
     || fail "#7, held during the plan, was picked, or #8 was not: started $(cat "$T/$CASE/started" 2>&1): $out"
 }
 
+# Bug it catches (#3119): the commit checked a review follow-up's own entry alone, so a split part of its issue that
+# the owner released between the plan (which read the part held) and the commit did not hold it, and the follow-up
+# started beside the part. Here part cP of #7 is held and follow-up cU of #7 ready at the plan; `control release cP`
+# runs during the plan's GitHub read: no card of cU is picked.
+t_pickplansplitpart() {
+  setup '[]'
+  printf 'Fix it.\n' > "$STUB/body.7" && mkdir -p "$ST/testactions" && jq -n '{cards: [
+    {id: "cF", title: "f", body: "Depends on: other/repo#5", time: "2026-11-01T00:00:00Z", card: null, label: "Card"},
+    {id: "cP", title: "p", body: "Do p.", time: "2026-11-01T00:00:01Z", card: null, label: "Split part of #7", held: true},
+    {id: "cU", title: "u", body: "Fix u.", time: "2026-11-01T00:00:02Z", card: null, label: "Review follow-up of #7", parent: 7}]}' > "$ST/testactions/cards.json" \
+    || fail "the record of the cards with no GitHub issue, or #7's body, was not written"
+  ppgh 'read -r -t '"$(loadlimit 20)"' -u 3 _'
+  ppturn '. "$SRC/lib/testcardact.sh" && testcardact release cP > /dev/null 2>&1; echo "release: $?"'
+  local out; out=$(cat "$T/$CASE/run.out" "$T/$CASE/turn.out" 2>&1)
+  grep -q '^release: 0$' <<<"$out" || fail "the release of cP during the plan failed: $out"
+  [ "$(jq -s '[.[] | select(.step == "picked" and .entry == "cU")] | length' "$ST/cards.jsonl")" = 0 ] \
+    || fail "cU, a review follow-up of #7, was picked though its split part cP was released during the plan: started $(cat "$T/$CASE/started" 2>&1), record $(jq -c . "$ST/testactions/cards.json"): $out"
+}
+
 # Bug it catches: the commit took a card with no GitHub issue that the owner shut between the plan and the commit
 # (`shut <card id>`: its entry leaves the record). Here cA, the oldest ready card, is shut during the plan's GitHub
 # read: no card of cA is picked, and cB, the next one, is.

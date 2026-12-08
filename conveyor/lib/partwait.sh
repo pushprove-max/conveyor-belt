@@ -67,8 +67,10 @@ partfree() { # <the record's cards json> <the card lines read, one a line> [look
   printf '%s' "$f"
 }
 # A jq def: cardends, the last end line (landed, closed, blocked or pushed) of each card of the card lines on jq's
-# input, by card (tcfirst() and umbrellagate(), below; tcback(), lib/pickplan.sh).
-CARDENDS='def cardends: [inputs | fromjson? | objects | select(.step | IN("landed", "closed", "blocked", "pushed"))] | group_by(.card) | map({key: .[0].card, value: last}) | from_entries; '
+# input, by card (tcfirst() and umbrellagate(), below; tcback(), lib/pickplan.sh); cardendsof($l), the same of the
+# card lines $l (splitflight(), below).
+CARDENDS='def cardendsof($l): [$l[] | select(.step | IN("landed", "closed", "blocked", "pushed"))] | group_by(.card) | map({key: .[0].card, value: last}) | from_entries;
+  def cardends: cardendsof([inputs | fromjson? | objects]); '
 # The cards testpick() gives back with no one asked (TCRETRY below, its reason), one a line: each card of an entry of
 # <the record's cards json> blocked the first time (its entry has no card given back, but those blocked waiting on a
 # shut sibling, depBlocks), not stopped for the owner's yes nor waiting on the owner (ASKSOWNER, NEEDSOWNER), nor on a
@@ -129,6 +131,23 @@ tcparents() { # <the record's cards json> <the open issues json> <the card lines
 # one rule of which entries take their parent's lines, for tcparents() above and tcback() (lib/pickplan.sh).
 PARENTDEPS='def parentdeps($s; f): map(del(.pdeps, .punread) | (.parent | tostring) as $k
   | if ((.label | strings) // "" | startswith("Review follow-up of ")) and ($s | has($k)) then . + ($s[$k] | f) else . end); '
+# A review follow-up of issue #N fixes findings in the files that #N's cards changed, which a split part of #N changes
+# too: it waits while a split part of #N is in flight or ready, so it does not build beside one and wait at its landing.
+# splitflight($l): of the card lines $l, {"<N>": [card ids]} of each card whose picked line has noIssue "Split part of
+# #N" and that has no landed, pushed, closed (a shut too) or blocked line: a blocked or shut part can wait on the owner
+# for any time, so it holds nothing. splitwait($sf; $ok): of an entry of the record, the card ids it waits on so: for a
+# review follow-up (a number parent N, a label "Review follow-up of ..."), the cards of #N in $sf and the ids of the
+# entries $ok (to_entries of those testpick() can pick now: not held, their own waits met) labelled "Split part of #N";
+# [] for any other entry. No model call: testpick() (lib/testaction.sh) reads both at each pick, as the snapshot's
+# queue does (tcqueue(), pylib/snapshot/cards.py). A follow-up never waits on another follow-up, nor on another issue's cards.
+# shellcheck disable=SC2034 # used in lib/testaction.sh (testpick())
+SPLITWAIT=$CARDENDS'def splitflight($l): cardendsof([$l[] | select((.card | type) == "string")]) as $end
+    | [$l[] | select(.step == "picked" and (.card | type) == "string" and $end[.card] == null)
+      | (.noIssue | strings | capture("^Split part of #(?<n>[1-9][0-9]*)$").n) as $n | {n: $n, c: .card}]
+    | group_by(.n) | map({key: .[0].n, value: (map(.c) | unique)}) | from_entries;
+  def splitwait($sf; $ok): if (.parent | type) == "number" and ((.label | strings) // "" | startswith("Review follow-up of ")) then
+      "Split part of #\(.parent)" as $p | (($sf[.parent | tostring] // []) + [$ok[] | .value | select(.label == $p) | .id | strings]) | unique
+    else [] end; '
 # One GraphQL question of this repository's issues, `i<n>: issue(number: <n>) { <fields> }` each: GitHub's answer as
 # gh prints it, {"data": {"repository": {"i<n>": {...}}}}, an issue it cannot give null with an error beside; nothing
 # when the question failed. Its callers batch 100 issues a question.
