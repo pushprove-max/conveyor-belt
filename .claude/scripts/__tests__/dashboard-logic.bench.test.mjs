@@ -16,6 +16,8 @@ vm.runInNewContext(read('parts/bench-versions.js'), { window });
 const { goneKeys, forget } = parts['bench-versions'](K);
 vm.runInNewContext(read('parts/bench-score.js'), { window });
 const { patchSaid, hiddenSaid, pricedSaid } = parts['bench-score'](K);
+vm.runInNewContext(read('parts/bench-run.js'), { window });
+const { reachable } = parts['bench-run'](K);
 // A Scoreboard row of the few-task page (bench-score.js rowOf) as the notes read it: arm label, its cells' patches
 // ([path, added, removed] each), its cost (null: not priced), resolved k of n and its kept classes (null: not kept).
 const row = (label, patches, { cost = 1, k = 1, n = 1, cls = null } = {}) => ({ a: { label }, k, n, cls,
@@ -74,4 +76,13 @@ test('pricedSaid: a cost left out says one task was not priced, not that no usag
   assert.match(said, /^"Not priced": an arm's cost is left out when one of its tasks/, said);
   assert.doesNotMatch(said, /report no usage/);
   assert.equal(pricedSaid([row('Solo', [[]])]), '', 'no note when every cost shows');
+});
+
+// Bug it catches: Run this task again stayed off for a task run with a non-default seed when the build machine had no
+// default task list, as the empty default order was read as "the task is not in the pinned order".
+test('reachable: an unknown default order or a run on its own revision does not keep Run this task again off', () => {
+  assert.equal(reachable([], 'astropy__astropy-12907', ['{"seed":"other"}']), true, 'no default task list: the engine decides');
+  assert.equal(reachable(['django__django-11099'], 'astropy__astropy-12907', ['{"revision":"r2"}']), true, 'its own revision takes its own list');
+  assert.equal(reachable(['django__django-11099'], 'astropy__astropy-12907', ['{"seed":"other"}']), false, 'a seed alone keeps the default revision\'s tasks');
+  assert.equal(reachable(['django__django-11099'], 'django__django-11099', ['{}']), true);
 });

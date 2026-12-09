@@ -307,13 +307,22 @@
     SETTINGS.forEach(([g, k]) => { const v = (K.obj(r && r[g]) || {})[k]; if (v !== undefined && v !== null && v !== (K.obj(K.hist()[g]) || {})[k]) out[k] = v; });
     return JSON.stringify(out);
   }
+  // Whether a run of task id with the --settings in sets (settingsOf, one per arm) can reach it: order, the history's
+  // pinned order of the default task set, decides only when it is known (the build machine has that task list) and the
+  // run takes the default revision. A run with its own revision takes that revision's list, and the engine refuses a
+  // task that list does not have.
+  function reachable(order, id, sets) {
+    const own = sets.length === 1 && 'revision' in (K.obj(JSON.parse(sets[0])) || {});
+    return own || !order.length || order.includes(id);
+  }
   function again(id, all) {
     // An arm whose cell the run never reached (usage guard, Stop) did not run the task: it is not sent.
     const arms = all.filter((a) => !['not reached', 'waiting'].includes((a.cells.get(id) || {}).state));
-    const names = Array.from(new Set(arms.map((a) => a.arm))), l = K.live(), inOrder = K.list(K.hist().order).includes(id);
+    const names = Array.from(new Set(arms.map((a) => a.arm))), l = K.live();
     const eng = Array.from(new Set(arms.filter((a) => a.kind === 'conveyor').map((a) => (/^[0-9a-f]{40}$/.test(String((a.col || {}).engine)) ? a.col.engine : ''))));
     // Each arm's settings are those of the run its result of the task is from.
     const sets = Array.from(new Set(arms.map((a) => settingsOf((a.from && a.from.get(id)) || a.run))));
+    const inOrder = reachable(K.list(K.hist().order), id, sets);
     const why = !inOrder ? 'The task is not in the pinned order, so no run can reach it.'
       : !names.length ? 'No arm reached this task, so no arm has run it.'
       : eng.length > 1 || eng.includes('') ? 'The arms ran this task on more than one engine, or on one that is not known, and one run takes one engine.'
@@ -439,6 +448,6 @@
   }
   window.DASH_APP.part('bench-run', function (shared) {
     K = shared;
-    return { run: liveRun, task, map: taskMap, stepSaid };
+    return { run: liveRun, task, map: taskMap, stepSaid, reachable };
   });
 })();

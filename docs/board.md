@@ -3371,7 +3371,7 @@ the task from a link. After the browser's Back or Forward, it names the page of 
   ones, and does not replace them. When it ends, the Board reads its result of the task as the newest of each arm, so
   the pages and the Scoreboard show it. It stays off in these cases:
   - A run goes.
-  - The task is not in the pinned order.
+  - The task is not in the pinned order of the default task set, and the run takes that set.
   - No arm reached the task.
   - The Conveyor arms ran the task on two engines, or on one that is not known: a run takes one engine.
   - The arms ran the task with different task sets or limits: a run takes one of each.
