@@ -107,9 +107,9 @@ A test says why the behaviour matters and fails when it breaks; an existing test
   `pylib` from `conveyor/`, as `conveyor/unit/unit.sh` does. ty is a tool of the build machine (`uv tool install ty`),
   not a dependency of the engine: `conveyor/pylib/` uses Python's standard library alone. With no ty on `PATH`, the
   command is skipped as `missing ty`. A change to `ty.toml` is lint policy.
-- A Board change keeps the Board's rules (counts, eligibility, order, prices, labels, guards, what a state means) in
-  functions that take data and return data, with no page, and tests them with plain unit tests in
-  `.claude/scripts/__tests__/dashboard-logic.<area>.test.mjs`. A jsdom test checks only a behaviour of the page itself:
+- A Board change keeps the Board's rules in functions that take data and return data, with no page. These rules are
+  counts, eligibility, order, prices, labels, guards and what a state means. Test these functions with plain unit
+  tests in `.claude/scripts/__tests__/dashboard-logic.<area>.test.mjs`. A jsdom test checks only a behaviour of the page itself:
   focus, keys, redrawing in place, scroll hold, the address bar and Back, overlays. This applies to new and changed
   Board code; a rule that a change does not touch stays where it is.
 - The Board puts the keyboard on an element only with its two focus helpers (`.claude/dashboard/focus.js`), never

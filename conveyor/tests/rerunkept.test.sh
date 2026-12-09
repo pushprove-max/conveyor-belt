@@ -362,6 +362,34 @@ t_rerunkeptcomment() {
     || fail "after a fix that changed only comments or whitespace in s.sh, j.js, m.mjs, p.py and q.test.sh, and the code of c.sh, a # line of n.txt, the mode of e.sh, the mode and a comment of h.sh and deleted g.sh (rerunsince \$wt new HEAD tree), the list did not keep the passes of v, w, k, x and q.test.sh alone, or did not name c.sh, e.sh, g.sh, h.sh and n.txt alone as changed (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
 }
 
+# codesame() (rerunsince()'s check for a change of comments alone), called directly on two trees of four test files
+# that have a `# timeout:` line. In a.test.sh only the note after the limit changes, and the standalone c.test.sh gets a
+# note after `# timeout: 300`: FILELIMIT reads only the number, so it prints both. In b.test.sh the limit changes, and
+# the engine case file conveyor/tests/d.test.sh gets a note after the exact form `# timeout: 300`, the only form
+# conveyor.test.sh reads for its cases: it prints neither. Bug it catches: codesame() kept the whole timeout line as
+# code, so a change to the note alone made a standalone file's tests run again.
+t_rerunkepttimeout() {
+  setup '[]'
+  local w=$T/$CASE/cards/c7 t d=conveyor/tests/d.test.sh
+  mkdir -p "$R/conveyor/tests" || fail "the case folder could not be made"
+  for t in a.test.sh b.test.sh c.test.sh "$d"; do printf '%s\n' '#!/usr/bin/env bash' 'echo x' > "$R/$t"; done
+  # The fixture's .gitignore names conveyor/ (its state folder), so the case file is added with -f; once tracked, add -A
+  # stages its edits.
+  git -C "$R" add -f -- "$d" || fail "the case file could not be added"
+  cachelistsetup {a,b,c}.test.sh
+  printf '%s\n' '#!/usr/bin/env bash' '# timeout: 300 (one note)' 'echo x' > "$w/a.test.sh" \
+    && printf '%s\n' '#!/usr/bin/env bash' '# timeout: 300 (a note)' 'echo x' > "$w/b.test.sh" \
+    && printf '%s\n' '#!/usr/bin/env bash' '# timeout: 300' 'echo x' | tee "$w/c.test.sh" > "$w/$d" \
+    && git -C "$w" add -A && echo "$(git -C "$w" write-tree)" > "$T/$CASE/ta" \
+    && printf '%s\n' '#!/usr/bin/env bash' '#  timeout: 300   (another note)' 'echo x' > "$w/a.test.sh" \
+    && printf '%s\n' '#!/usr/bin/env bash' '# timeout: 200 (a note)' 'echo x' > "$w/b.test.sh" \
+    && printf '%s\n' '#!/usr/bin/env bash' '# timeout: 300 (a note)' 'echo x' | tee "$w/c.test.sh" > "$w/$d" \
+    && git -C "$w" add -A || fail "the two trees could not be staged"
+  LASTPASS='' cachelistrun 'printf "%s\n" {a,b,c}.test.sh conveyor/tests/d.test.sh | codesame "$wt" "$(cat "$T/$CASE/ta")" "$(git -C "$wt" write-tree)" || :'
+  [ "$(paste -sd ' ' - < "$T/$CASE/run.out")" = "a.test.sh c.test.sh" ] \
+    || fail "codesame of a.test.sh (only the note after '# timeout: 300' changed), b.test.sh ('# timeout: 300 (a note)' to 200), c.test.sh and $d (each '# timeout: 300' given a note) did not print a.test.sh and c.test.sh alone: $(cat "$T/$CASE/run.out")"
+}
+
 # Card c7's last run of a.test.sh, b.test.sh and c.test.sh (each a helper h and the cases one, two and three) passed
 # one and three and failed two, and passed d.test.sh whole. The last pass of each read the file itself, and c.test.sh's
 # read s.sh too. A fix edits the body of two and three in each test file, h in b.test.sh, and the code of s.sh. The
