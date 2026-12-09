@@ -1519,8 +1519,8 @@ export const rowAt = (ls: Line[], offset: number) => Math.max(0, Math.min(Math.f
 // while the snapshot says its project's loop builds (it runs, and its building count, loop.json's now while the
 // snapshot is behind, less its waiting count is above 0: building counts every card that holds a slot, a card that
 // waits for its CLI seat or for another card too, and such a card does no work): the terminal draws a spinner, Desktop
-// its running mark. With no build, or no loop of that project, it is the plain note in the warning colour (noteLines),
-// so a note that stays still says no build runs.
+// its running mark. With no build, no loop of that project, or no counts yet (the loop.json of a loop that has just
+// started: a card from before the restart can still build), it is the plain note in the warning colour (noteLines).
 const paneNote = (snap: Snap, n: string, w: number): Line[] => {
   const repo = REBUILDING.exec(n)?.[1]
   const l = repo === undefined ? undefined : snap.loops.find(x => x.repo === repo)

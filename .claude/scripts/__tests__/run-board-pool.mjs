@@ -29,7 +29,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 
 // poolSize(cores, mem, given) -- the pool's thread count: the machine's cores, and one thread for each 2 GB of its
-// memory (a thread's heap is capped at 1 GB, and jsdom's pages need about as much again), 2 at least and 16 at most.
+// memory (a thread's heap is capped at 1 GB, and jsdom's pages need about as much again), 16 at most:
+// the memory gives 2 at least, but a machine of one core gets 1.
 // `given`, the value of CONVEYOR_WORKER_THREADS when it is set, is the count instead: a whole number from 1, or the
 // pool does not start. The pool runs as a program; a test imports this file for this function only.
 export const poolSize = (cores, mem, given) => {

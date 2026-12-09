@@ -7,6 +7,7 @@ open landing pull request, so the units feed of a project that merges at a relea
 import importlib.util
 import json
 import os
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -46,6 +47,35 @@ class StreamDoc(unittest.TestCase):
         got = f.doc()["stream"]["rebuilding"]
         self.assertEqual([(x["repo"], x["keptAt"]) for x in got], [("sample", "2023-11-14T22:13:20Z")])
         self.assertGreater(got[0]["lag"], 0, "the lag the units pane reads is still given")
+
+    def test_a_repeat_refusal_neither_rewrites_stream_json_nor_builds_data_js(self):
+        # Bug it catches: down() rewrote stream.json and asked for a data.js build on every refusal of a host that
+        # stays down with the same error, though nothing in the record changed.
+        with tempfile.TemporaryDirectory() as out:
+            f = ds.Feed(out, "/nonexistent", "/nonexistent/main", "host", "/nonexistent/main", [("sample", "/nonexistent/main")], None)
+            f.recs[0].update(up=True, snap={})
+            f.down(f.recs[0], "ssh: connection refused", True)
+            self.assertTrue(f.dirty.is_set(), "the first refusal changes the stream to down: data.js is built")
+            os.remove(os.path.join(out, "stream.json"))
+            f.dirty.clear()
+            f.urgent.clear()
+            f.down(f.recs[0], "ssh: connection refused", True)
+            self.assertFalse(os.path.exists(os.path.join(out, "stream.json")), "a repeat refusal rewrote stream.json")
+            self.assertFalse(f.dirty.is_set() or f.urgent.is_set(), "a repeat refusal asked for a data.js build")
+            f.down(f.recs[0], "ssh: no route to host", True)
+            self.assertTrue(f.dirty.is_set() and os.path.exists(os.path.join(out, "stream.json")), "a new error is still written")
+
+    def test_a_loop_line_with_no_counts_clears_the_kept_counts(self):
+        # Bug it catches: a loop that starts while the snapshot rebuilds writes loop.json with no counts (sayself);
+        # the feed laid null over recordsNow only, so /units fell back to the kept health.building 1 and showed
+        # a card building when none was.
+        f = ds.Feed("/nonexistent", "/nonexistent", "/nonexistent/main", "host", "/nonexistent/main", [("sample", "/nonexistent/main")], None)
+        kept = {"health": {"loop": False, "building": 1, "waitingCount": 2}, "recordsNow": {"building": 1, "waitingCount": 2}}
+        f.recs[0].update(up=True, snap=kept, keptAt=1_700_000_000)
+        f.take_loop(f.recs[0], {"type": "loop", "loopNow": {"loop": True, "building": None, "waitingCount": None}}, 1_700_000_010)
+        snap = f.doc()["records"][0]["snap"]
+        self.assertEqual(snap["health"], {"loop": True, "building": None, "waitingCount": None})
+        self.assertEqual(snap["recordsNow"], {"building": None, "waitingCount": None})
 
 
 if __name__ == "__main__":

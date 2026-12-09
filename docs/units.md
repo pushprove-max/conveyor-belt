@@ -793,7 +793,8 @@ more than a minute behind a note says `units: the <repo> snapshot is rebuilding 
 when the feed of another project is down. In the pane, this note is the line right above BUILD MATRIX. While the snapshot says that project's loop builds a card (its
 building count, the live one while the snapshot is behind, is more than its waiting count), the note shows as a spinner with the note's
 text: Claude Desktop's Code tab shows its running mark. While no card builds, the note is still text in the warning
-colour, with no spinner: a note that stays still means no build runs. The note goes away when the next snapshot comes. After a snapshot is stopped
+colour, with no spinner. A loop that has just started has no counts yet, and its note is also still, even when a card
+from before the restart still builds. The note goes away when the next snapshot comes. After a snapshot is stopped
 at its time limit, the Board's Health panel says `the snapshot could not be made since <time>: timed out after <n> s`
 until a new snapshot is made. With no
 fresh file the fetch reads the snapshot as above.
