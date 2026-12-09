@@ -268,6 +268,33 @@ failexcerpt() { # <output> <{all, failed} json>
   [ -n "$x" ] || x=$(tail -n 40 <<<"$1")
   jq -rRs 'sub("\\s+$"; "") | .[-2000:]' <<<"$x"
 }
+# Did a failed pre-push hook end at its own time budget, with no check failed on its own (pushone(), lib/push.sh)?
+# Yes when its output has an over-budget line (`<name>: over budget: killed at <n>s`), or the hook exited 124 (its
+# timeout exit, hookcode() of <trace2 event file>), and each check the output names failed (`FAILED <name>` or
+# `RED <name>`, not a count such as `FAILED (failures=1)`) is the one named on the last line with text before that
+# over-budget line (else before the output's end): the check the kill stopped, which some hooks print as failed. A
+# second check named failed failed on its own: no.
+hooktimedout() { # <trace2 event file> <the hook's output>
+  local c
+  c=$(hookcode "$1") || c=''
+  printf '%s' "$2" | sed 's/\x1b\[[0-9;]*m//g' | tr -d '\000\r' | jq -Rse --arg c "$c" '
+    def names: [scan("(?:^|[^A-Za-z0-9_])(?:FAILED|RED):?[ \t]+(\\S+)")[0] | select(test("=") | not)];
+    split("\n") as $o
+    | ([$o | to_entries[] | select(.value | test("(^|: )over budget: killed at [0-9]+s")) | .key] | first) as $b
+    | ($b != null or $c == "124") and (($o[:($b // ($o | length))] | map(select(test("\\S"))) | last // "" | names | last) as $x
+        | all($o[] | names[]; . == $x))' >/dev/null 2>&1
+}
+# Why a push that git ended with <exit> failed, for pushone() (lib/push.sh; docs/cards.md, Push), in its a and tmo:
+# check when the pre-push hook exited non-zero, not for git push's own time limit (124, or 137 for its kill); else
+# transport. A hook that ended at its own time budget with no check failed on its own (hooktimedout()) gave no
+# check's result: transport, with tmo true (the push line's timedOut), so it names no check, gets no fix card and is
+# tried again after the pack's pushRetry time.
+# shellcheck disable=SC2034 # tmo is pushone()'s, read there
+pushkind() { # <exit> <trace2 event file> <the hook's output>
+  a=transport tmo=false
+  [ "$1" = 124 ] || [ "$1" = 137 ] || ! hookfailed "$2" || a=check
+  [ $a != check ] || ! hooktimedout "$2" "$3" || { a=transport; tmo=true; }
+}
 # Each test file a failed pre-push hook names (hookfiles()) run again alone, once, on <commit>, as the run before the
 # push runs one (pushfile(); in a worktree of the commit, $CARDS/pushhook, its output in $CARDS/pushhook.log, on one
 # test slot). Prints the files, one a line, when every one passed alone. Fails when the hook names none (printing

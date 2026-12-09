@@ -57,11 +57,25 @@ endall() { # <pid>
 # beside logs, only the output's count and that of the output a run on slots still holds, used when the logs' is 0), and now, the file that runs now: the last a `== <file>` line
 # began that no `-- ok|FAIL <file>` line ended (or none); run is never above of: a run that ran more test files than it selected has over too, how many more.
 # Each test file counts once, by its name (a file run again, or named in two logs, or in a log and the output, is one). A runner that prints both a `-- ok|FAIL <file>` line and vitest's line for each file names it in two ways (web/src/a.test.ts and src/a.test.ts, #360): of a file whose `-- ok|FAIL` lines name its test files, the vitest lines are left out.
-testprogress() { # <output file> [log...]
-  local f=$1 x o i=1; shift
+# With -w <worktree> (a card's run given TEST_GIVEN files: watch(), wideeach()), a `-- ok|FAIL <file>` line counts only
+# when it names a test file of that worktree's index (testtracked(), lib/issues.sh), by its path or by the full path
+# under the worktree; no file is opened. A self-test of a runner that prints its report lines for fixture files
+# elsewhere, or for names of no test file, ran no other test file (#3165). A worktree whose test files cannot be
+# listed counts each name, as with no -w.
+testprogress() { # [-w <worktree>] <output file> [log...]
+  local f x o i=1 w='' tl=''; [ "${1:-}" != -w ] || { w=$2; shift 2; }; f=$1; shift
+  [ -z "$w" ] || tl=$(testtracked "$w" 2>/dev/null) || w=''
   # Each file is read after a line of one \036, so the awk tells the output (n 1) and each log (n 2, ...) apart; then, after a line `\037 <n> <k>`, the output a run on slots still holds of log n's k-th begun file (<log>.out/<k>, fileeach()): its `TESTRUN cases=` lines count while the output, read first, has no `== ` line of that file, so a file's count shows while it runs, and once. The group ends with `:`: a log with no held output (test-changed.log has no .out) ends its loop on a false test, and with pipefail (conveyor.sh) that failed the call, so watch() kept no live record.
   { for x in "$f" "$@"; do printf '\n\036\n'; sed 's/\x1b\[[0-9;]*m//g' "$x" 2>/dev/null; done
-    for x in "$@"; do i=$((i + 1)); for o in "$x".out/*; do [[ ${o##*/} =~ ^[0-9]+$ ]] && [ -f "$o" ] && printf '\n\037 %d %s\n' "$i" "${o##*/}" && sed 's/\x1b\[[0-9;]*m//g' "$o" 2>/dev/null; done; done; :; } | awk -v logs="$#" '
+    for x in "$@"; do i=$((i + 1)); for o in "$x".out/*; do [[ ${o##*/} =~ ^[0-9]+$ ]] && [ -f "$o" ] && printf '\n\037 %d %s\n' "$i" "${o##*/}" && sed 's/\x1b\[[0-9;]*m//g' "$o" 2>/dev/null; done; done; :; } | TPTESTS=$tl awk -v logs="$#" -v wt="${w%/}" '
+    BEGIN { if (wt != "") { tn = split(ENVIRON["TPTESTS"], ta, "\n"); for (tj = 1; tj <= tn; tj++) if (ta[tj] != "") tk[ta[tj]] = 1 } }
+    # inwt: the name is a test file of the worktree wt (tk, its list; a leading ./ or wt/ taken off); with no wt, each name is.
+    function inwt(k) {
+      if (wt == "") return 1
+      while (substr(k, 1, 2) == "./") k = substr(k, 3)
+      if (substr(k, 1, length(wt) + 1) == wt "/") k = substr(k, length(wt) + 2)
+      return k in tk
+    }
     $0 == "\036" { n++; next }
     substr($0, 1, 1) == "\037" { split($0, q, " "); pk = q[2] SUBSEP q[3]; next }
     pk != "" { if (/^TESTRUN cases=[0-9]+/) { sub(/^TESTRUN cases=/, ""); pc[pk] += $1 } next }
@@ -77,7 +91,7 @@ testprogress() { # <output file> [log...]
     /^TESTRUN cases=[0-9]+/ { sub(/^TESTRUN cases=/, ""); cof += $1 }
     END {
       for (i in pc) if (!((i in bg) && (bg[i] in shown))) oc += pc[i]
-      for (i in named) { split(i, p, SUBSEP); if (!(p[2] in ran)) { ran[p[2]] = 1; run++ } }
+      for (i in named) { split(i, p, SUBSEP); if (!(p[2] in ran) && inwt(p[2])) { ran[p[2]] = 1; run++ } }
       for (i in vitest) { split(i, p, SUBSEP); if (!(p[1] in names) && !(p[2] in ran)) { ran[p[2]] = 1; run++ } }
       over = seen && run > of ? run - of : 0
       # now: the file begun last that has not ended (the backslash doubled by "&&", as each awk reads it alike).
@@ -90,7 +104,7 @@ testprogress() { # <output file> [log...]
 # so a long session costs no more each time. A session's tokens are those of each answer of the model, counted once (an answer is several events with one id, the same usage on each);
 # its output tokens are reported in full only when the session ends, so the reading runs a little low. A test run is counted whole each time, from its output and the logs it wrote (testlogs): files
 # selected are the `TESTRUN files=N` lines and the web half's `N web test file(s) selected`, files run the distinct
-# files the `-- ok|FAIL <file>` lines and vitest's line a file name, never more than those selected (over: how many
+# files the `-- ok|FAIL <file>` lines (in a run given TEST_GIVEN files, only those of test files of the worktree) and vitest's line a file name, never more than those selected (over: how many
 # more ran; testprogress()). A runner that also prints its log's lines is counted once. A run that names no files
 # selected has of from the size of the card's test list (list.files) when that has one (#385).
 # Its cases (tests: {done, of, failed}) are counted only when `TESTRUN cases=N` lines say how many were selected
@@ -147,7 +161,7 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
       # A case that began or ended (its runner's cases folder) is progress, though nothing was printed.
       [ "$cs $dn" = "${size#* }" ] || st=$(jq -c '.progress = (now | todate)' <<<"$st")
       size="${now% *} $cs $dn"
-      new=$(testprogress "$f" "${logs[@]}" \
+      new=$(testprogress ${TEST_GIVEN:+-w "$wt"} "$f" "${logs[@]}" \
         | jq -c --argjson st "$st" --argjson t "${now##* }" --argjson cs "$cs" --argjson dn "$dn" '$st + {files: ({run, of: (.of // $st.list.files)} + (if .over then {over} else {} end)
               + (.now as $f | if $f == null then {} elif $st.files.now.file == $f then {now: $st.files.now} else {now: {file: $f, at: (now | todate)}} end)),
             tests: (.cases as $n | if $n == null then null else {done: $dn.done, of: $n, failed: $dn.failed} end), last: ($t | todate), cases: $cs}' 2>/dev/null) \
@@ -251,7 +265,7 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
     jq -rn --argjson s "$seen" '$s | todate' > "$wt.stalled"; kill "$pid" 2>/dev/null; wait "$pid" 2> "$f.wait"; rc=$?; break
   done; WAITSAID='' WAITLOST=''; [ ! -e "$f.wait" ] || { WAITSAID=$(head -n 1 "$f.wait"); ! grep -q 'is not a child of this shell' "$f.wait" || WAITLOST=1; cat "$f.wait" >&2; rm -f "$f.wait"; } # what the shell's own wait said (<output file>.wait, read, put whole on watch()'s stderr, the card log of every step, and removed), for session1(): WAITSAID, its first line; WAITLOST=1 when it lost the step's exit status ("pid N is not a child of this shell", exit 127); neither when no wait said anything
   # A run given TEST_GIVEN files that ended between two looks (a fast runner that ran more and exited) is counted once more, whole, and file by file (wideeach()): over the count, it is a wide run all the same.
-  [ "$4" != test ] || [ -z "${TEST_GIVEN:-}" ] || [ -e "$wt.wide" ] || wideeach "$wt" "$wk" > /dev/null || { mapfile -t logs < <(testlogs "$wt"); wn=$(testprogress "$f" "${logs[@]}" | jq -r --argjson st "$st" '[.run + (.over // 0), .of // $st.list.files // 0] | max' 2>/dev/null); ! [[ $wn =~ ^[0-9]+$ ]] || [ "$wn" -le "$TEST_GIVEN" ] || echo "$wn" > "$wt.wide"; }
+  [ "$4" != test ] || [ -z "${TEST_GIVEN:-}" ] || [ -e "$wt.wide" ] || wideeach "$wt" "$wk" > /dev/null || { mapfile -t logs < <(testlogs "$wt"); wn=$(testprogress -w "$wt" "$f" "${logs[@]}" | jq -r --argjson st "$st" '[.run + (.over // 0), .of // $st.list.files // 0] | max' 2>/dev/null); ! [[ $wn =~ ^[0-9]+$ ]] || [ "$wn" -le "$TEST_GIVEN" ] || echo "$wn" > "$wt.wide"; }
   WATCHED=$st; rm -f "$out" "$out.tmp" "$out.act" "$out.act.tmp" "$out.act.r"; return $rc # WATCHED: the last record of the live file, which goes now, for liveusage() in the caller's shell (codexreview()); empty when none was written
 }
 

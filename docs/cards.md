@@ -1134,16 +1134,17 @@ Proof quotes. Otherwise the judge says whether main still has the problem. A fix
 When a batch card lands, or closes for a reason other than a shut, its entries leave the list at the next loop turn.
 They show under "Dropped entries" as "fixed on main by" and the id of that batch card. An entry of a blocked batch card
 stays on the list.
-`conveyor.sh heals check` checks all the open entries against main as it is now, in the background. The first reader
+`conveyor.sh heals check` checks all the open entries of the self-heals list and of the docs list against main as it is
+now, in the background. The first reader
 reads each entry in a read-only copy of main. The second reader reads again each entry that the first reader did not
 call open, and its verdict counts: the first reader alone never drops an entry. By default the first reader is Haiku
 and the second reader is Sonnet, on Claude. `conveyor.sh control heals` sets another model for each, on Claude, Codex
 or OpenCode ([Commands](commands.md)). When the second reader calls an entry fixed, and main changed the first file of
 its finding after the entry was listed, the entry leaves the list as fixed. It shows under "Dropped entries" with the
 reason of the second reader. A fixed entry whose file did not change stays on the list, marked `fixed-unchanged`, for you to read. Each other
-entry stays, marked `open` or `unsure`. An entry that a batch card holds is not checked, and the docs list is not
-checked. The check costs about $0.02 for each entry at list price. `conveyor.sh heals check stop` stops it, and a
-stopped check changes nothing on the list ([Commands](commands.md)).
+entry stays, marked `open` or `unsure`. Each entry stays on, or leaves, its own list. An entry that a batch card or a
+docs sweep card holds is not checked. The check costs about $0.02 for each entry at list price. `conveyor.sh heals check
+stop` stops it, and a stopped check changes nothing on either list ([Commands](commands.md)).
 `conveyor.sh heals fix` fixes the open `cleanup` entries about a comment, a file header or doc text, with no card, in
 four steps. A small model changes the comment and doc text. Two checks with no model follow: the code of the file must
 be the same, and the project's checks must pass. A judge model then grades each change, and a larger model takes each
@@ -1547,7 +1548,9 @@ conflict, and its tests run again.
 Each time a card's change is put on a main that moved, the card's records get a `fit` line with the result `ok` or
 `failed`. Its `fitKind` is `clean` (the change applied as it is), `threeway` (a three-way merge with no conflict),
 `judge` (the fast resolver) or `session` (a fitting session). Its
-`sec` is the seconds the fit took.
+`sec` is the seconds the fit took. A fitting session that leaves a conflict-marker line (`<<<<<<< `, `=======` or
+`>>>>>>> `) in a file that conflicts fails: the `fit` line says `failed`, and the card is blocked with a reason that
+names the file, before lint.
 
 Each fit starts with a `start` line with `of` `fit`, before its `fit` line. A lint run after the card's review
 starts with a `start` line with `of` `lint`, before its `lint` line: at the landing gate and in
@@ -1629,7 +1632,7 @@ then stay at the push step. When their commits later reach the remote's default 
 pull request on GitHub), the loop's next push turn, or Push now, marks those cards pushed with no push. With Land as
 `pr`, each card names the pull request that merged it.
 
-A push that fails is one of two kinds:
+A push that fails is one of three kinds:
 
 - `check`: the pre-push hook failed (typecheck, tests, lint), or a test file failed in the run before the push. A retry fails the same way,
   so the loop does not run the checks again until main's commit changes. When the pre-push hook failed, Conveyor makes
@@ -1648,6 +1651,16 @@ A push that fails is one of two kinds:
   output names no failed file under its own `== <file>` line, they show the last lines of the whole output. While the fix card is on the belt, the Health panel on the Overview tab names it in the Last push row.
 - `transport`: git, the network or the remote failed. The loop tries again every `tunables.pushRetry` seconds. Needs
   you shows it once a retry fails too.
+- `timeout`: the pre-push hook stopped its own checks at its time limit, so the check it stopped gave no result. Conveyor reads
+  this from a line `<name>: over budget: killed at <n>s` in the hook's output, or from the hook's exit code 124. The
+  hook can print the check it stopped as `FAILED <check>` or `RED <check>` on the last line before that line. When no
+  other check is named as failed, the push is a time-out. Conveyor names no check and makes no fix card. The loop tries
+  the push again as it does for `transport`, every `tunables.pushRetry` seconds, when your push rules let it push. In
+  `conveyor.sh health`, `pushError.kind` is `timeout` and `pushError.timeouts` counts the time-outs in a row on that
+  commit. The Foreman's wake says that the push ran out of time, with the host load when the line gives it. The wake does
+  not say whether the push runs again. While the loop runs, it asks you for nothing. When no loop runs, the Foreman's
+  no-loop item asks you to start the loop. After the third time-out in a row on one commit, the wake says once that the machine is too busy for the push checks. When another check is named as failed,
+  the push is a `check` failure, as above.
 
 With the rule Land as set to `pr`, Conveyor reads the branch `conveyor/landing` on the remote after `git push` and before
 it opens or updates the pull request. When that branch is not at the pushed commit, for example when a `pushurl` sends

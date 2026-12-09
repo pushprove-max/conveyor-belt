@@ -125,7 +125,8 @@
     "cache": "manifest",
     "fullPerFile": true,
     "wholeCommands": [
-      "conveyor/conveyor.test.sh"
+      "conveyor/conveyor.test.sh",
+      ".claude/scripts/__tests__/run-board-pool.mjs"
     ],
     "list": "none",
     "fileCommand": "bash .conveyor/test-file.sh",

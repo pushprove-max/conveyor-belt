@@ -259,12 +259,17 @@ def pusherror(rec, old, ahead, red, ctx):
     if not f:
         return None
     x = f[-1]
-    o = {"time": x.get("time"), "sha": x.get("sha"), "reason": x.get("reason"), "kind": alt(x.get("kind"), None),
+    tmo = x.get("timedOut") is True
+    o = {"time": x.get("time"), "sha": x.get("sha"), "reason": x.get("reason"), "kind": "timeout" if tmo else alt(x.get("kind"), None),
          "check": alt(x.get("check"), None), "card": x.get("card"), "issue": x.get("issue")}
     if truth(x.get("log")):
         o["log"] = x["log"]
     if truth(x.get("excerpt")):
         o["excerpt"] = x["excerpt"]
+    if tmo:
+        # timeouts: the failed pushes of this commit in a row at the end that timed out (timedOut, lib/push.sh pushone()).
+        run = [y.get("timedOut") is True and y.get("sha") == x.get("sha") for y in reversed(f)]
+        o["timeouts"] = run.index(False) if False in run else len(run)
     if x.get("kind") == "check":
         o["fix"] = fixof(x.get("check"), red, cards(rec), old, ctx)
     return o

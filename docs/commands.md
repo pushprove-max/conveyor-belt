@@ -765,8 +765,8 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   Then it makes each label of the map that GitHub does not have. When it cannot make one, it stops and gives no issue
   a label. Each open issue with no area label gets the area of the file that its body names, else the map's area for
   all other files. With no map in the pack, it changes nothing and exits 2.
-- `heals check` checks each open entry of the self-heals list against main as it is now, and drops the entries that
-  main fixed. It runs in the background and returns at once. The first reader reads the entries in a read-only copy
+- `heals check` checks each open entry of the self-heals list and of the docs list against main as it is now, and
+  drops the entries that main fixed. One run reads the two lists, and writes each verdict to the entry's own list. It runs in the background and returns at once. The first reader reads the entries in a read-only copy
   of main, 10 entries to a call and 4 calls at once. It calls each entry open, fixed or unsure. The second reader then
   reads each entry that the first reader did not call open, and the verdict of the second reader counts for it. The
   first reader alone never drops an entry. By default the first reader is Haiku (`claude-haiku-5-5`) and the second
@@ -774,10 +774,11 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   finding names after the entry was listed, or when main no longer has that file. A fixed entry whose file did not
   change stays on the list, marked `fixed-unchanged`, for you to read. Each other entry stays, marked `open` or
   `unsure`, with the reason of the model. A verdict with no reason counts as no verdict: when the second reader gives none, the
-  entry stays, marked `unsure`. An entry that a batch card holds is not checked, and the docs list is not
-  checked. When a review shows the finding of an entry again while the check runs, the check does not mark or drop that
+  entry stays, marked `unsure`. An entry that a batch card or a docs sweep card holds is not checked. A fixed entry of
+  the docs list leaves it as an entry that a docs sweep card fixed does. When a review shows the finding of an entry again while the check runs, the check does not mark or drop that
   entry. The check costs about $0.02 for each entry at list price. `healscheck.json` in the state folder gives
-  main's commit, the state, the progress of each step, the counts, the dollars of each model, failed calls included,
+  main's commit, the state, the progress of each step, the counts of the two lists (`counts`, with the part of the
+  docs list in `counts.docs`), the dollars of each model, failed calls included,
   and, once done, how many entries each model called open (`open` under `models`). One check runs at
   a time: a second `heals check` exits 2 and gives the start time of the check that runs.
 - `heals check stop` stops the check that runs. A stopped check drops nothing and marks nothing, and its record says
@@ -785,9 +786,11 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   `healscheck.json` is `<run id>`. When another check runs, it exits 2 and stops nothing. The Board's Stop check
   sends the id of the check that it shows.
 - `heals fixed <id>...` is for the entries that the check marked `fixed-unchanged`, when you agree that main fixed them.
-  Each one leaves the list as fixed, and the dropped entries keep it with the check of the model.
-- `heals check keep <id>...` clears the `fixed-unchanged` mark of entries that you keep open. Each one stays on the list,
+  Each one leaves its list as fixed, and the dropped entries keep it with the check of the model.
+- `heals check keep <id>...` clears the `fixed-unchanged` mark of entries that you keep open. Each one stays on its list,
   and its check says `kept`.
+
+  Both commands take ids of the self-heals list and of the docs list, and change each entry on its own list.
 
   For both commands, when an id is not an open entry with the `fixed-unchanged` mark, nothing changes and the command
   exits 2. When a review or the logs show the finding of an entry again after the check, the entry loses its

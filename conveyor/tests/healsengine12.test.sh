@@ -12,13 +12,40 @@
 # Bug it catches: once a run wrote its `files` log, testprogress() read nothing of the run's output but its case count,
 # so a file that test.fileCommand ran alone and that printed 5 file results to stdout (the log naming it alone) counted
 # as one file, and watch() let the wide run go on. Given 1 file, the ended run is counted at 5: <worktree>.wide.
+# The 5 files are test files of the worktree's index: a name of no such file is not counted (t_h12widefixture).
 t_h12widestdout() {
-  setup '[]'; fx_wt : b.txt one
+  setup '[]'; fx_wt 'touch a.test.sh t1.test.sh t2.test.sh t3.test.sh t4.test.sh' b.txt one
   mkdir -p "$FXWT.testlog" && printf '%s\n' 'TESTRUN files=1' '== a.test.sh' '-- ok a.test.sh' > "$FXWT.testlog/files" || fail "the run's log"
   { echo '== a.test.sh'; for f in a t1 t2 t3 t4; do echo "-- ok $f.test.sh"; done; } > "$T/$CASE/out"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'TEST_GIVEN=1; true & watch $! "$T/$CASE/out" "$FXWT.live" test; :'
   [ "$(cat "$FXWT.wide" 2>/dev/null)" = 5 ] || fail "a run given 1 file that printed 5 file results to stdout was not found wide: $(cat "$FXWT.wide" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Bug it catches (#3165): a self-test of a test runner prints the runner's report lines for its fixture files, which
+# are no test files of the worktree (one in a temp folder, one by a bare name of no file, b.txt a file of no test, and
+# fx/c.test.js a file on disk the index does not hold). testprogress() counted them as test files that ran, so watch()
+# found the run given 1 file wide and the card was stopped as running files it is not given.
+t_h12widefixture() {
+  setup '[]'; fx_wt 'touch s.test.sh' b.txt one
+  mkdir -p "$FXWT/fx" "$FXWT.testlog" && touch "$FXWT/fx/c.test.js" && printf '%s\n' 'TESTRUN files=1' '== s.test.sh' '-- ok s.test.sh' > "$FXWT.testlog/files" || fail "the run's log"
+  printf '%s\n' '== s.test.sh' '-- FAIL /tmp/x/b c.test.js 0s' '-- ok   a.test.js 0s' '-- ok b.txt' "-- ok $FXWT/fx/c.test.js" '-- ok s.test.sh' > "$T/$CASE/out"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'TEST_GIVEN=1; true & watch $! "$T/$CASE/out" "$FXWT.live" test; :'
+  [ ! -e "$FXWT.wide" ] || fail "a run given 1 file whose output printed report lines of fixture files was found wide: $(cat "$FXWT.wide" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Bug it catches (#3165): the count of a narrow run kept to the worktree's test files must still stop a file command
+# that really runs a second test file of the worktree. The card changes a.test.sh alone; test.fileCommand (run2.sh)
+# runs it and then b.test.sh, and reports both: the card's test run stops with the reason that names a.test.sh.
+t_h12widerun() {
+  setup '[]'
+  tune --arg c 'bash run2.sh' '.test.fileCommand = $c'
+  fx_wt 'echo "# changed" >> a.test.sh' a.test.sh ':' b.test.sh ':' run2.sh 'bash "$1" && echo "-- ok $1"; bash b.test.sh && echo "-- ok b.test.sh"'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'tests "$FXWT"; :'
+  grep -qF 'given 1 test file(s), reported 2 test files: a.test.sh, run alone by test.fileCommand, ran test files it is not given, so its run was stopped' "$FXWT.stop" 2>/dev/null \
+    || fail "a file command that ran a second test file of the worktree was not stopped: $(cat "$FXWT.stop" "$FXWT.wide" "$T/$CASE/run.out" 2>&1)"
 }
 
 # Bug it catches: a Codex review refused with a 429 on its err alone keeps its events and err (reviewkeep()), and

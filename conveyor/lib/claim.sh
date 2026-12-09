@@ -185,6 +185,19 @@ claimpy() { # <command> [arg...]
 # change is the merge's. A file whose name holds a new line, a binary change, or a change of mode (a header line of
 # the diff other than its `diff --git`, `index`, `---` and `+++` lines) counts as outside. In pylib/claim/settle.py.
 inconflicts() { claimpy inconflicts "$@"; } # <worktree> <tree> <files that conflict>
+# A fitting session that left a conflict-marker line (`<<<<<<< `, `=======`, `>>>>>>> `) added in a file that
+# conflicts did not fit (#3144: the fit said ok, and only lint stopped the card). Nothing and 0 when none is left;
+# else the block reason, naming the files, and 1. In pylib/claim/settle.py (markers).
+fitmarks() { # <worktree> <files that conflict, one a line>
+  local m r
+  m=$(claimpy markers "$1" "$2" 2>&1); r=$?
+  case $r in
+    0) return 0 ;;
+    1) printf "the session that brought the card's change onto main left conflict-marker lines in %s" "${m//$'\n'/, }" ;;
+    *) printf "the engine could not read whether the session that brought the card's change onto main left conflict markers:%s" "${m:0:300}" ;;
+  esac
+  return 1
+}
 
 # The fast resolver (the owner, 2026-11-18, #381): a three-way merge of the card's change (<worktree>.patch) onto main
 # that left conflicts is first given to one judge call (judgecall(), lib/review.sh: the judge seat, no tools), with the
@@ -389,7 +402,7 @@ waitlap() { # <card> <worktree> [name] [new]
 # claim (it needs a review), else 0. Each merge here (a clean three-way one, the fast resolver's or the session's) sets parsecheck:
 # card() then checks that the merged files parse (parses()) before any test runs.
 settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to begin> <issue json>; sets card()'s caught, waitsec, behind and parsecheck; reads its ph and vl
-  local me=$BASHPID w waited='' ws wb old err t lc lp moved=0 away mt cf docs dp onto=refs/heads/$BRANCH fs ff fj=''
+  local me=$BASHPID w waited='' ws wb old err t lc lp moved=0 away mt cf mk docs dp onto=refs/heads/$BRANCH fs ff fj=''
   ! jq -e '.away == true and (.to | type) == "number"' "$3.claim" >/dev/null 2>&1 || caught=''
   rm -f "$3.waitlap" # a lap an earlier call left open is no wait of this one
   while :; do
@@ -524,8 +537,12 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     # conflict markers. A locked file outside the conflicts stays locked. The session changes the file, so the proof
     # check runs again before the next review (bugreproof(), lib/bugcase.sh).
     bugunlock "$3" "$(jq -Rc 'select(. != "") | {at: (. + ":1")}' <<<"$cf")"
-    t=$CAUGHT; fs=$SECONDS
-    t=$(session "$3" "$4"$'\n\n'"$t"$'\n\n## The card\'s patch\nThe file '"$3.patch"$', made against commit '"$old"$'.' fix) || {
+    t=$CAUGHT; fs=$SECONDS; mk=''
+    # A session that ended with a conflict-marker line left in a file that conflicts failed as well (fitmarks()):
+    # its fit line says failed and the card blocks before lint, naming the file, its own change put back. What that
+    # session used goes on the blocked line's spent (askspent(), lib/decision.sh), as a failed session's does.
+    t=$(session "$3" "$4"$'\n\n'"$t"$'\n\n## The card\'s patch\nThe file '"$3.patch"$', made against commit '"$old"$'.' fix) && mk=$(fitmarks "$3" "$cf") || {
+      [ -z "$mk" ] || { askspent "$3" "$t" "$mk" fix; t=$mk; }
       fitrec "$1" "$2" failed session "$fs"
       # The card's change goes back into the worktree, in place of the half-made one, so block keeps it.
       git -C "$3" reset -q --hard "$old" 2>/dev/null && git -C "$3" clean -fdq 2>/dev/null && git -C "$3" apply --index "$3.patch" 2>/dev/null \

@@ -14,6 +14,8 @@ each call outside that lock: no other call takes it.
 Usage: python3 -S -m pylib.claim <cards folder> <command> <arg>...
   move <worktree> <onto> <old>                     settle()'s move of the staged change onto <onto>; exit below
   inconflicts <worktree> <tree> <conflicts>        inconflicts(); exit 0 when the change is inside them, else 1
+  markers <worktree> <conflicts>                   the files of <conflicts> whose staged change adds a conflict
+                                                   marker, one a line; exit 1 when one does, 0 when none does
   fastprep <worktree> <folder> <onto> <conflicts>  the merge marked diff3 style, its files kept in <folder>, the
                                                    worktree back on <onto>; prints the judge's prompt. Exit 1: none
   fastapply <worktree> <folder> <tree>             the judge's answer (<worktree>.judge) in place of each conflict,
@@ -151,6 +153,26 @@ def inconflicts(wt, tree, conflicts):
     return True
 
 
+def markers(wt, conflicts):
+    """The files of the list conflicts whose change, all of wt's staged against its HEAD (main), adds a conflict-marker
+    line (MARKER): a fitting session that left one did not fit (settle(), lib/claim.sh). Prints them, one a line: exit
+    1 when there is one, 0 when there is none, 3 when git could not stage or diff the change (git's words)."""
+    r = git(wt, "add", "-A")
+    if r.returncode:
+        words(r)
+        return 3
+    left = []
+    for f in conflicts:
+        r = git(wt, "diff", "--cached", "--no-renames", "--no-color", "-U0", "HEAD", "--", ":(literal)" + f)
+        if r.returncode:
+            words(r)
+            return 3
+        if MARKER.search(r.stdout):
+            left.append(f)
+    print("\n".join(left))
+    return 1 if left else 0
+
+
 def words(r):
     """What a failed git call said, for the block reason that settle() writes."""
     print((r.stdout + r.stderr).decode(errors="replace").rstrip("\n"))
@@ -261,6 +283,7 @@ def code(b):
 CALLS = {  # each command: its count of arguments, and its call (cards folder, args, mine), which gives the exit code
     "move": (3, lambda d, a, m: move(m(a[0]), rev(a[1], "onto"), rev(a[2], "old"))),
     "inconflicts": (3, lambda d, a, m: code(inconflicts(m(a[0]), rev(a[1], "tree"), lines(a[2])))),
+    "markers": (2, lambda d, a, m: markers(m(a[0]), lines(a[1]))),
     "fastprep": (4, lambda d, a, m: code(fastprep(m(a[0]), m(a[1]), rev(a[2], "onto"), lines(a[3])))),
     "fastapply": (3, lambda d, a, m: code(fastapply(m(a[0]), m(a[1]), rev(a[2], "tree")))),
     "giveway": (4, lambda d, a, m: code(giveway(m(d), word(a[0], "card"), m(a[1]), int(word(a[2], "cap", DIGITS)), m(a[3])))),

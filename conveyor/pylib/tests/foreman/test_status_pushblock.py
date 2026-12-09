@@ -3,7 +3,7 @@
 status` (watch_jq's PROBLEMS, through watch_conveyor.status_needs()) and the snapshot's Needs you item (pushwhy(),
 pylib/snapshot/snapneeds.py) say "resume the loop" only for a pause or a stop. Bug it catches: both said it for each
 state that is not running, also the disk floor (state(), lib/control.sh), where `control resume` leaves the loop
-picking nothing. Run by conveyor/unit/unit.sh when a module named below changes: PYTHONPATH=conveyor python3 -S -m
+picking nothing. Also the push time-out's wake (issue 3161) with no loop running. Run by conveyor/unit/unit.sh when a module named below changes: PYTHONPATH=conveyor python3 -S -m
 unittest."""
 # unit: conveyor/pylib/foreman/watch_jq.py
 # unit: conveyor/pylib/snapshot/snapneeds.py
@@ -55,6 +55,22 @@ class PushBlockResume(unittest.TestCase):
         # A pause of the owner's still asks for the resume that ends it.
         for line in (self.status("paused"), [snapneeds.pushwhy(health("paused"), True, FIX, {})]):
             self.assertIn("the loop is paused, so it picks no card: resume the loop", line[0])
+
+    def test_push_timeout_with_no_loop_promises_no_retry(self):
+        # Issue 3161. Bug it catches: the push time-out's wakes promised "the loop pushes again" while a loop ran, though
+        # the loop does not push with the rule Push when a card lands off (owed(), lib/push.sh), and with no loop running
+        # said "nothing is asked of you" while the noloop item asks for the loop. No wake promises a push to come.
+        args = ("--argjson", "push", "600", "--argjson", "now", str(NOW), "--argjson", "poll", "60", "--argjson", "await", "[]",
+                "--argjson", "kept", "[]", "--argjson", "owed", "[]", "--argjson", "hist", "[null]", "--slurpfile", "kinds", R.KINDS)
+        for n, loop in ((1, False), (3, False), (1, True), (3, True)):
+            h = dict(health("running"), loop=loop, pushError={"kind": "timeout", "sha": "abc", "time": "2026-12-03T22:00:00Z", "timeouts": n})
+            rc, got = R.problems(json.dumps({"belt": [], "queue": {}, "health": h}), *args)
+            rows = [x.split("\t")[3] for x in got if x.startswith(("pushtimeout:", "pushbusy:"))]
+            with self.subTest(n=n, loop=loop):
+                self.assertEqual((rc, len(rows)), (0, 1), f"{n} time-outs, loop {loop}: rows {got}")
+                self.assertNotIn("pushes again", rows[0], f"{n} time-outs, loop {loop}: {rows[0]}")
+                if not loop:
+                    self.assertNotIn("nothing is asked of you", rows[0], f"{n} time-outs, no loop: {rows[0]}")
 
 
 if __name__ == "__main__":
