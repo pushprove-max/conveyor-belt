@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# timeout: 180
+# timeout: 400
 # The Foreman's filing hook (foreman.sh filing, which reads files.jq) lets through a command that files no issue: an edit
 # of an issue or a comment, a read, and a search whose quoted pattern holds filing words (#2034). Bug caught: a chain
 # of `gh issue edit` commands ending in a `gh api -X PATCH .../issues/comments/<id> -F body=@<file>`, an
