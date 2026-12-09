@@ -13,9 +13,10 @@
   // ask of another set is on its way, or when the answer was no count (a refusal, no answer or other text: the set is
   // not asked again). filing: the sheet's filing is on its way. post: the page's POST; redraw: called when an ask ends,
   // so the sheet draws its count, or asks for the set it keeps now. No id kept is 0 cards, asked of no one: with no id
-  // the command counts the whole area.
+  // the command counts the whole area. More ids than the host takes (most()) are null, asked of no one: it refuses them.
   function countOf(sh, ids, filing, post, redraw) {
     if (!ids.length) return 0;
+    if (ids.length > most()) return null;
     const key = ids.slice().sort().join(' '), c = sh.count || (sh.count = { key: null, n: null, flying: false });
     if (c.key === key) return c.n;
     if (c.flying || filing) return null;
@@ -27,22 +28,27 @@
     return null;
   }
   // The label of the selection bar's harm button for the kinds of the checked rows: Queue N harm cards when each is a
-  // Real bug (kind harm), else Move up to harm. Plain data: no row is drawn to choose it.
-  const upLabel = (kinds) => (kinds.length && kinds.every((k) => k === 'harm') ? `Queue ${kinds.length} ${kinds.length === 1 ? 'harm card' : 'harm cards'}` : 'Move up to harm');
+  // Real bug (kind harm), else Move up to harm. plural: the page's count formatter (parts/heals-page.js). Plain data: no
+  // row is drawn to choose it.
+  const upLabel = (kinds, plural) => (kinds.length && kinds.every((k) => k === 'harm') ? `Queue ${plural(kinds.length, 'harm card', 'harm cards')}` : 'Move up to harm');
   // What a selection bar's sheet opens with, for the checked rows rs ({ key, e: { repo, area } }): one project (repos
   // is how many projects they are in; a bar with more than one files no card), the area with the most entries checked
   // (null for no area; the first of a tie, by order of rs) and every key checked, those of other areas too. Plain data,
   // used by the Self-heals bar (parts/heals-page.js) and the Docs bar (parts/heals-docs.js). No row: null.
   function sheetOf(rs) {
     if (!rs.length) return null;
+    // Each area's count and first row, in one pass: a bar redraws with every row checked.
     const by = new Map();
-    rs.forEach((r) => { const k = r.e.area || ''; by.set(k, (by.get(k) || []).concat(r)); });
-    const top = Array.from(by.values()).sort((x, y) => y.length - x.length)[0][0];
+    rs.forEach((r) => { const k = r.e.area || '', a = by.get(k); if (a) a.n += 1; else by.set(k, { n: 1, first: r }); });
+    let top = null;
+    by.forEach((a) => { if (!top || a.n > top.n) top = a; });
+    top = top.first;
     return { repos: new Set(rs.map((r) => r.e.repo)).size, repo: top.e.repo, area: top.e.area || null, keys: rs.map((r) => r.key) };
   }
-  // The most entry ids one filing of the batch sheet may send: the host refuses more (heals batch|docs,
-  // .claude/scripts/dashboard_server_control.py). overBy(n): how many of n kept entries are past it, 0 when none.
-  const MOST = 400, overBy = (n) => Math.max(0, n - MOST);
+  // The most entry ids one filing of the batch sheet, or one count of it (countOf), may send: the host refuses more
+  // (heals batch|docs, .claude/scripts/dashboard_server_control.py), read from the Board's one copy of the control's
+  // limits (DASH_APP.healsMax, parts/heals-audit.js). overBy(n): how many of n kept entries are past it, 0 when none.
+  const most = () => window.DASH_APP.healsMax.batch, overBy = (n) => Math.max(0, n - most());
   // An area card's age bar (ageBar(), parts/heals-page.js): the entries rs ({age, stays}, age in days or null) in three
   // parts by age, for days d, the days an entry stays unseen (a number, or null when not read). The parts end at whole
   // days, at least a day apart, and the last holds every older entry. Under 3 days, whole days would put the second end
@@ -57,5 +63,5 @@
     const unit = !d ? null : whole ? 'day' : 'hour', ends = !d ? null : whole ? [b1, b2] : [Math.round(b1 * 24), Math.round(b2 * 24)];
     return { parts, unread, stay, unit, ends };
   }
-  window.DASH_APP.part('heals-cards', () => ({ countOf, upLabel, sheetOf, MOST, overBy, ageParts }));
+  window.DASH_APP.part('heals-cards', () => ({ countOf, upLabel, sheetOf, MOST: most(), overBy, ageParts }));
 })();

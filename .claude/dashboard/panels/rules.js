@@ -312,7 +312,8 @@
     const where = S.from, tell = (text, u) => say(text, u, where), post = (a, as, r, check) => postTo(a, as, r, where === ONB, check && check.of);
     // From the setup: the rule of the row acted on (OB.rule) is set once the host saved each of these changes; a choice
     // there is the rule confirmed, and it has no Undo (its row may show the default rather than the value in force).
-    // A rule not yet set whose row shows the values copied from a project sends those first (onbLead).
+    // A rule not yet set whose row shows the values copied from a project sends those first, less one the row's own
+    // steps replace: a seat (model, reviewer), a seat's list of models or Lanes' lending (onbLead).
     const rule = where === ONB ? OB.rule : null;
     if (where === ONB) { undo = null; if (rule) steps = onbLead(rule, steps); }
     OB.out = rule;

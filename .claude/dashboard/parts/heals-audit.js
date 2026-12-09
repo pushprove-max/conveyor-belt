@@ -8,8 +8,9 @@
 (() => {
   // The most entry ids one heals harm (a card each: HEALS_HARM_MAX, dashboard_server_base.py) or heals drop or heals
   // fixed request takes (the control's 400), read by both senders: the Self-heals page's (parts/heals-page.js send) and the Tests
-  // tab's self-heal triage (parts/tests-patterns.js healsSend).
-  window.DASH_APP.healsMax = { harm: 10, drop: 400, fixed: 400 };
+  // tab's self-heal triage (parts/tests-patterns.js healsSend); batch: the most a heals batch or docs filing, or a heals
+  // batch --count, of the batch sheet takes (the control's 400 too), read by parts/heals-cards.js.
+  window.DASH_APP.healsMax = { harm: 10, drop: 400, fixed: 400, batch: 400 };
   let S, h;
   // The project the page shows, or null with none or more than one.
   const repoOf = () => { const rs = S.m ? Array.from(new Set(S.m.lists.map((x) => x.repo))) : []; return rs.length === 1 ? rs[0] : null; };

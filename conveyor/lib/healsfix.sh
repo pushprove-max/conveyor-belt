@@ -56,17 +56,22 @@ healsfix() { # [stop [<run id>]]
   esac
 }
 # Each step's {agent, model, effort} (healsmodel(), lib/healscheck.sh) in HFSTEP[fixer], [judge] and [second], its
-# model in HFFIXER, HFJUDGE and HFSECOND, and the pack's heals.fix.estimate in HFEST (HEALSFIXEST when unset). Refused
+# model in HFFIXER, HFJUDGE and HFSECOND, and the pack's heals.fix.estimate in HFEST (HEALSFIXEST when unset). HFATDEF
+# is 1 when each step runs on its default model (the pack's heals.fix.<step>, else HEALSDEFAULT's) at medium effort (or
+# none), as the Board's healsAtDefault (parts/board-seats.js): HFEST prices only such a run. Refused
 # (2), with healsmodel()'s reason, when the pack's heals.fix.<step> is a model no list of models.allowed holds for it.
 healsfixmodels() {
-  local k s rc
+  local k s rc d
   declare -gA HFSTEP=()
   packget heals.fix.estimate HFEST 2>/dev/null || { echo "conveyor: the project pack could not be read; no fix started" >&2; return 1; }
-  HFEST=${HFEST:-$HEALSFIXEST}
+  HFEST=${HFEST:-$HEALSFIXEST} HFATDEF=1
   for k in fixer judge second; do
     s=$(healsmodel "fix.$k"); rc=$?
     [ "$rc" = 0 ] || { echo "conveyor: the model of the fix's $k could not be worked out; no fix started" >&2; return "$rc"; }
     HFSTEP[$k]=$s
+    packget "heals.fix.$k" d 2>/dev/null || d=
+    [ -n "$d" ] || d=$(jq -r --arg k "fix.$k" '.[$k]' <<<"$HEALSDEFAULT")
+    jq -e --arg d "$d" '.model == $d and (.effort == "medium" or .effort == "" or .effort == null)' <<<"$s" > /dev/null || HFATDEF=0
   done
   HFFIXER=$(jq -r .model <<<"${HFSTEP[fixer]}") HFJUDGE=$(jq -r .model <<<"${HFSTEP[judge]}") HFSECOND=$(jq -r .model <<<"${HFSTEP[second]}")
   HFEFFORTS=$(jq -cn --argjson f "${HFSTEP[fixer]}" --argjson j "${HFSTEP[judge]}" --argjson s "${HFSTEP[second]}" '{fixer: $f.effort, judge: $j.effort, second: $s.effort}')
@@ -91,7 +96,7 @@ healsfixbusy() {
 }
 # `heals fix`: the models, the lock, the entries and the record, then the runner in the background, holding the lock.
 healsfixstart() {
-  local fd sha w n id r i rc
+  local fd sha w n id r i rc p
   healsfixmodels || return
   mkdir -p "${HEALSFIX%/*}" && { exec {fd}>>"$HEALSCHECKLOCK"; } 2>/dev/null \
     || { echo "conveyor: the lock of the self-heals list's check could not be opened; no fix started" >&2; return 1; }
@@ -113,7 +118,10 @@ healsfixstart() {
     ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; healsfixrun "$w" "$r" ) > "$HEALSFIXLOG" 2>&1 < /dev/null 8>&- &
     exec {fd}>&-
     for ((i = 0; i < 100; i++)); do jq -e '.pid != null or .state != "running"' "$HEALSFIX" > /dev/null 2>&1 && break; sleep 0.1; done
-    echo "conveyor: started fix $id of $n comment and doc entries of the self-heals list on $BRANCH ${sha:0:12}, at most \$$(jq -n --argjson n "$n" --argjson e "$HFEST" '$n * $e * 100 | round / 100')"
+    # The price at HFEST only when each step is at its default (HFATDEF): the Board has no estimate for another model.
+    if [ "$HFATDEF" = 1 ]; then p=", at most \$$(jq -n --argjson n "$n" --argjson e "$HFEST" '$n * $e * 100 | round / 100')"
+    else p=", no estimate for these models"; fi
+    echo "conveyor: started fix $id of $n comment and doc entries of the self-heals list on $BRANCH ${sha:0:12}$p"
     return 0
   fi
   rm -rf "${w:-/nonexistent}"; exec {fd}>&-; return $rc

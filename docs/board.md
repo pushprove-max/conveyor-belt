@@ -3673,7 +3673,7 @@ the bar says to check the entries of one project only.
   when a kept entry leaves the list. The sheet does not ask while a filing is on its way. Until the first answer comes, or when the build machine refuses, the button shows no number. A new
   answer does not cancel a first click on **File held** or on **File N batch cards and queue**.
   One filing takes at most 400 entries, as the build machine files no more in one go: with more kept, both filing
-  buttons are off and the bar says how many entries to leave out.
+  buttons are off, the bar says how many entries to leave out, and the sheet does not ask for N.
   **Cancel** and **Self-heals list** go back to the page. The focus goes back to the control that opened the sheet. When a reload or **Forward** opened it, the focus goes to the area's **Review batch**, or to its **File docs sweep card**.
 - **Entries**: "Entries kept N of M". Each entry has a checkbox, its id, level, title, kind, file and line,
   days left, for an audit's entry its "Fix:" line, and the judge's reason and the proof. An entry of a docs sweep

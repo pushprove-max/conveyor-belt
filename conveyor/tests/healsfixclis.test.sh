@@ -134,6 +134,10 @@ t_healsfixefforts() {
   hfc_run
   [ "$(jq -c '[.models.second, .efforts.fixer, .efforts.second]' "$ST/healsfix.json")" = '["claude-opus-5-5","medium","high"]' ] \
     || fail "the fix record does not keep each step's effort: $(hfc_why)"
+  # Bug it catches: the start's receipt priced a run off its default (here the second model at high) at the default
+  # models' estimate, "at most $...", which the Board showed after its ask said "no estimate for this model".
+  ! grep -q 'at most \$' "$T/$CASE/run.out" && grep -q '^conveyor: started fix .*, no estimate for these models$' "$T/$CASE/run.out" \
+    || fail "heals fix with fix.second at high effort priced its start at the default estimate: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: an OpenCode write session that ended 0 with no answer text got no second try (its empty answer

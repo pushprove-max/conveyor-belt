@@ -42,7 +42,8 @@
   // The chips of an entry marked by a run (mark: its fix {run, result, why}; line: its run's line, or null), each
   // [label, tone]: the result, then the second model's yes to an already fixed entry or the judge's grade when not correct.
   // A landed entry names the step that landed it only from its line: a mark of an older run (no line) says Landed alone.
-  // A mark or line with nothing: true says Already on main: main held its change, so the run landed no commit for it.
+  // A fixed mark with nothing: true, on it or its line, says Already on main: main held its change, so the run landed no
+  // commit for it. An open mark stays Still open with it too (the other commit's landing failed, so nothing was dropped).
   function chipsOf(mark, line) {
     const m = obj(mark), l = obj(line), sec = obj(l.second), jg = obj(l.judge), out = [];
     if (m.result === 'fixed') {

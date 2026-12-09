@@ -787,7 +787,9 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   exits 2. When a review or the logs show the finding of an entry again after the check, the entry loses its
   `fixed-unchanged` mark.
 - `heals fix` fixes the open comment and doc cleanups of the self-heals list, outside a card. It runs in the background
-  and returns at once, with the count of entries and the cost estimate: the count times `heals.fix.estimate`. Its
+  and returns at once, with the count of entries and the cost estimate: the count times `heals.fix.estimate`. When a
+  step runs on a model other than its default, or at an effort other than medium or no effort, it says "no estimate
+  for these models" in place of the cost. Its
   entries are the open entries of effect `cleanup` whose finding names a file on main and has one of the words
   `comment`, `header says`, `doc says`, `docs say` or `describes`. It has four steps:
   1. The fixer model changes the comment and doc text of each file, at most 10 entries to a session, in a worktree of

@@ -495,7 +495,7 @@
     redo(bar, '', () => (rs.length ? barEl(rs) : []));
   }
   function barEl(rs) {
-    const bar = [], batch = h('button', 'btn btn-primary', 'File a batch card'), up = h('button', 'btn', window.DASH_APP.use('heals-cards').upLabel(rs.map((r) => r.kind))), clear = h('button', 'btn btn-quiet', 'Clear');
+    const bar = [], batch = h('button', 'btn btn-primary', 'File a batch card'), up = h('button', 'btn', window.DASH_APP.use('heals-cards').upLabel(rs.map((r) => r.kind), plural)), clear = h('button', 'btn btn-quiet', 'Clear');
     // The sheet files for one project and is labelled with one area: that of the most entries checked. The checked
     // entries of its other areas go in too. Rows checked in two projects file no card: the bar says so. up's label:
     // upLabel; the project, area and keys: sheetOf (both parts/heals-cards.js).
