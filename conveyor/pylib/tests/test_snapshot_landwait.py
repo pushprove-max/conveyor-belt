@@ -48,6 +48,20 @@ class LandWait(unittest.TestCase):
         got = {c["card"]: c["done"]["step"] for c in json.loads(out)["belt"]}
         self.assertEqual(got, {OPEN: None, LANDS: "land", SEAT: None}, out[:800])
 
+    def test_a_stale_wait_on_a_card_that_waits_on_it_shows_as_none(self):
+        """Bug caught: LANDS waited on SEAT at its claim; SEAT then began to wait on LANDS (its live at 03:45) after
+        LANDS last wrote its live record (03:44). Each card writes only its own record, so `foreman status` read both
+        waits and showed the two cards waiting on each other. LANDS's stale wait shows as none; SEAT's stays."""
+        asm.write(os.path.join(self.st, "cards.jsonl"), "".join(x + "\n" for x in asm.CARDS + LINES))
+        live = {LANDS: ("2026-11-10T03:35:00Z", "2026-11-10T03:44:00Z", SEAT), SEAT: ("2026-11-10T03:45:00Z", "2026-11-10T03:46:00Z", LANDS)}
+        for c, (at, last, on) in live.items():
+            asm.write(os.path.join(self.cards, c + ".live"), json.dumps({"step": "land", "at": at, "last": last, "turns": 0,
+                                                                         "waits": {"on": on, "paths": ["a.txt"]}}) + "\n")
+        rc, out, err = asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        got = {c["card"]: (c["step"], (c["waitsOn"] or {}).get("card")) for c in json.loads(out)["belt"] if c["card"] in live}
+        self.assertEqual(got, {LANDS: ("landing", None), SEAT: ("waiting", LANDS)}, out[:800])
+
 
 if __name__ == "__main__":
     unittest.main()

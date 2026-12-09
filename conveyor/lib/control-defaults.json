@@ -22,6 +22,7 @@
     "releaseissues": true,
     "splitissues": true,
     "healsdays": 30,
+    "batchsize": 10,
     "followupdepth": 3,
     "blockrun": 3,
     "cardusd": 10,

@@ -60,6 +60,7 @@ def rulesok(r):
     """The rules: each range and pattern of ctlcheck()'s .rules, in its order; the name of the first that fails, else
     None."""
     tests = (("healsdays", lambda: within(r.get("healsdays"), 1, 3650, True)),
+             ("batchsize", lambda: within(r.get("batchsize"), 1, 20, True)),
              ("followupdepth", lambda: within(r.get("followupdepth"), 1, 5, True)),
              ("blockrun", lambda: within(r.get("blockrun"), 0, 100, True)),
              ("cardusd, issueusd or dayusd", lambda: all(within(r.get(k), 0, 100000, True) for k in ("cardusd", "issueusd", "dayusd"))),

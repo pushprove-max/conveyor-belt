@@ -722,9 +722,9 @@ Declined findings:
 The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-self-heals)):
 
 - `heals batch <area | ->` files cards with the area's open entries of the self-heals list as their scope. `-` takes
-  the entries with no area. A card holds at most 10 entries. The entries of one file go in one card when they fit,
-  and the entries that leave the list first go in the first card. A file with more than 10 entries is cut into cards
-  of 10. With more than one card, each title ends in "(<i> of <n>, <k> findings)", or your `--title` text ends in
+  the entries with no area. A card holds at most `rules.batchsize` entries (10 at first). The entries of one file go in one card when they fit,
+  and the entries that leave the list first go in the first card. A file with more entries than that is cut into cards
+  of that size. With more than one card, each title ends in "(<i> of <n>, <k> findings)", or your `--title` text ends in
   "(<i> of <n>)". The command prints a line for each card, then a line with the number of cards and entries. An
   entry whose card has not landed or closed waits. With no entry ready in the area, it
   files nothing and exits 2. After the area, these options are optional: `--held` files each card held until you
@@ -739,7 +739,7 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   (`control rules docsweeps=on`), the loop files them too, at most one for each area in 24 hours.
 - The rule Auto-file self-heals batches (`control rules healbatch=on|off`, off at first) decides if the loop files a
   `heals batch` card for each area of the self-heals list with ready entries that are not harm entries and no open
-  Self-heals batch card. The card holds up to 10 entries and goes to the queue.
+  Self-heals batch card. The card holds up to `rules.batchsize` entries (10 at first) and goes to the queue.
 - `heals harm <id>...` moves entries of the self-heals list up to harm: each gets its own follow-up card at once and
   leaves the list. Use it when a finding shows up in real logs or records. A card whose finding names a pipeline
   file is held until you release it. The card gets the area of its parent. When the parent has no area label, the

@@ -9,8 +9,8 @@
 # record's rules.healbatch is true (`control rules healbatch=on`; false at first and in a record with no such key): for
 # each area of the self-heals list with an open entry that harmentry does not accept (no batch card holds it; the harm
 # entries stay with healsharmbatch()) and no open card that holds such an entry of that area (healssweepopen() on the
-# self-heals list, with self), one Self-heals batch card of up to HEALSBATCHMAX such entries, in list order
-# (healsbatch() --queue: released at once). The area's entries are offered HEALSBATCHMAX at a time, and a part whose
+# self-heals list, with self), one Self-heals batch card of up to healsbatchmax() (lib/heals.sh) such entries, in list
+# order (healsbatch() --queue: released at once). The area's entries are offered that many at a time, and a part whose
 # entries all wait for their card (exit 2) gives way to the next. Prints what it filed; a card that could not be filed
 # is said on stderr, and a later turn tries again. Exit 0 when it filed a card, else 1: run() then takes one more turn.
 HEALSSELFED=-1000000

@@ -546,6 +546,15 @@ capowed() { # <card> <issue> <worktree> <the step it waits to work in>
   [ -s "$3.capheld" ] || return 0
   caphold "$1" "$2" "$3" "$4" "waited on another card"
 }
+# A card in its landing turn (landturn(), lib/claim.sh) that was off the cap (its land step's <worktree>.nocap) before
+# its checks run: the loop may have given its slot to another card meanwhile. It asks for room as caphold() does, but
+# keeps the turn: it marks <worktree>.capheld and wakes the loop, and its checks start only once capfree() takes the
+# mark away (landturn() waits within its limit, TURNCHECKSEC, then gives the turn back). A card that caphold() lets go
+# at once (no loop runs it, or a main-red fix card) gets no mark.
+capask() { # <issue> <worktree>
+  [ -n "${LOOPCARD:-}" ] && { [ "$1" != 0 ] || [ -n "${br:-}" ]; } || return 0
+  : > "$2.capheld" && wakeloop
+}
 # In the loop's turn (turncount(), lib/run.sh): lets go of the held cards (caphold()) while the cards that work and
 # count against the cap are fewer than the cap, and takes away their .idle as it does, so a card let go counts from then.
 # Only a card that waits on another card at its claim (settle(), lib/claim.sh: <worktree>.idle, with its live record

@@ -384,7 +384,7 @@
   }
   // Root-cause clusters: each CLUSTER-BATCH line, with File prevention card (the scan's cards not filed whose PROOF
   // cites an entry of it) or else Batch-fix cluster, on a second click (batch cards of its entries, in its area, - for
-  // multi: heals batch puts at most HEALSBATCHMAX entries in a card, lib/heals.sh, so a large cluster files more than one).
+  // multi: heals batch puts at most rules.batchsize entries in a card, healsbatchmax() in lib/heals.sh, so a large cluster files more than one).
   function clusterPart(l, cs, pk, repo) {
     const h = S.ctx.h, ul = h('ul', 'tests-list tests-patterns-clusters');
     const xs = list(l.clusterBatches).filter((c) => obj(c) && typeof c.id === 'string' && typeof c.area === 'string' && Array.isArray(c.ids));

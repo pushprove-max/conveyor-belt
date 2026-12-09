@@ -2,7 +2,7 @@
 # `conveyor.sh heals sort | heals batch <area | -> [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | ->
 # [the same] | heals harm <id>... | heals harm --again <id> | heals drop <id>... | heals areas | heals check [stop [<run id>]] | heals check keep <id>... | heals fixed <id>... | heals fix [stop [<run id>]]`:
 # the self-heals list and the docs list (lib/heals.sh). sort: the queued follow-up cards and open finding issues sorted
-# by the judge's kinds (healssort()); batch: audit cards of at most HEALSBATCHMAX entries each, grouped by file, line and test (healsgroups()), for
+# by the judge's kinds (healssort()); batch: audit cards of at most rules.batchsize entries each (healsbatchmax()), grouped by file, line and test (healsgroups()), for
 # an area's entries of the self-heals list (healsbatch(), the Board's Self-heals panel); docs: one docs sweep card for an area's entries of the docs list (the Board's Docs
 # list); harm: entries moved up to harm, each filed as its own follow-up (healsharm(), the Board's Self-heals page), with --again a dropped harm entry's
 # blocked card given back or its card with no record filed again (healsharmagain(), lib/healsharmagain.sh);

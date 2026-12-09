@@ -33,6 +33,79 @@ sbcards() {
     '[$c[0].cards[]? | select(.title | startswith("Self-heals batch")) | .id as $id | [.title, (.held // false), ([$h[] | select(.batched == $id)] | length)]]'
 }
 sbcall() { fx_in 'healsselfbatch'; }
+# sbsize <jq edit>: the control record's rules changed by the edit (the rule Batch card size, rules.batchsize).
+sbsize() {
+  jq -c "$1" "$ST/control.json" > "$STUB/control.new" && mv "$STUB/control.new" "$ST/control.json" \
+    || fail "the control record could not be changed by $1"
+}
+# The entry counts of the cards filed, most first: [the number of entries each holds].
+sbsizes() {
+  jq -cn --slurpfile h "$ST/selfheals.jsonl" --slurpfile c <(cat "$ST/testactions/cards.json" 2>/dev/null || echo '{}') \
+    '[$c[0].cards[]? | .id as $id | [$h[] | select(.batched == $id)] | length] | sort | reverse'
+}
+
+# Bug it catches: the size of a batch card was the constant HEALSBATCHMAX, so rules.batchsize was not read. With it 5,
+# the Board's count of 12 ready entries of one area is 3, and the filing makes cards of 5, 5 and 2.
+t_healsbatchsize() {
+  sbsetup; sbsize '.rules.batchsize = 5'; sbentries area:engine self-heals 0 12
+  fx_in 'healsbatch area:engine "" --count'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 3 ] || fail "heals batch --count with rules.batchsize 5 and 12 entries did not print 3 (rc $RC): $(cat "$T/$CASE/run.out")"
+  fx_in 'healsbatch area:engine ""'
+  [ "$(sbsizes)" = '[5,5,2]' ] || fail "heals batch with rules.batchsize 5 and 12 entries did not file cards of 5, 5 and 2: $(sbsizes) $(cat "$T/$CASE/run.out")"
+  # Bug it catches: ctlcheck() takes 5.0 (a whole number) and jq 1.8 prints it as 5.0, which healsbatchmax() read as
+  # no number and gave 10. 12 ready entries then counted 2 cards, not 3.
+  sbsize '.rules.batchsize = 5.0'; sbentries area:engine self-heals 12 12
+  fx_in 'healsbatch area:engine "" --count'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 3 ] || fail "heals batch --count with rules.batchsize 5.0 and 12 entries did not print 3 (rc $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bugs it catches: (1) the record's check took a batchsize out of 1 to 20, or not whole, so a card of 21 or of 0
+# entries was filed; such a record does not read, and healsbatchmax() gives 10. (2) A record with no rules.batchsize
+# read no size (a card of every entry, or none filed), where it gives 10: the same 12 entries make cards of 10 and 2.
+t_healsbatchsizenone() {
+  local v
+  sbsetup
+  for v in 0 21 2.5 '"x"'; do
+    sbsize ".rules.batchsize = $v"
+    fx_in 'ctl >/dev/null 2>&1 && echo read; healsbatchmax'
+    [ "$(cat "$T/$CASE/run.out")" = 10 ] || fail "a record with rules.batchsize $v read, or healsbatchmax() did not give 10: $(cat "$T/$CASE/run.out")"
+  done
+  sbsize 'del(.rules.batchsize)'; sbentries area:engine self-heals 0 12
+  fx_in 'healsbatch area:engine ""'
+  [ "$(sbsizes)" = '[10,2]' ] || fail "heals batch with no rules.batchsize ($(cat "$ST/control.json")) and 12 entries did not file cards of 10 and 2: $(sbsizes) $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: the loop's steps (healsbatchareas(), lib/healsharmbatch.sh) offered an area's entries 10 at a time
+# whatever rules.batchsize says, so a turn filed cards of more than the rule's size. With it 5, a turn of
+# healsselfbatch() and healsharmbatch() files one card of 5 for 12 self-heals entries and one of 5 for 12 harm entries.
+t_healsbatchsizeloop() {
+  local c
+  sbsetup healbatch=on harmbatch=on; sbsize '.rules.batchsize = 5'
+  sbentries area:engine self-heals 0 12; sbentries area:engine harm 12 12
+  fx_in 'healsselfbatch; healsharmbatch'
+  c=$(jq -cn --slurpfile h "$ST/selfheals.jsonl" --slurpfile c <(cat "$ST/testactions/cards.json" 2>/dev/null || echo '{}') \
+    '[$c[0].cards[]? | .id as $id | [.title, ([$h[] | select(.batched == $id)] | length)]] | sort')
+  [ "$c" = '[["Harm batch: area:engine",5],["Self-heals batch: area:engine",5]]' ] \
+    || fail "a turn with rules.batchsize 5, 12 self-heals and 12 harm entries did not file one card of 5 of each: $c $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: a loop step read rules.batchsize to pick a part of 5 entries, then healsgroups() (through
+# healsbatch()) read it again to pack that part. Must stay true: one filing packs by one read of the rule, while the
+# owner (the other writer, `control rules`) may change it at any time. The owner's change is forced in at the weak
+# point, just after the step's read: the record is set to 3 there, so a second read packs the 5 into cards of 3 and 2.
+t_healsbatchsizeonce() {
+  local c
+  sbsetup healbatch=on harmbatch=on; sbsize '.rules.batchsize = 5'
+  sbentries area:engine self-heals 0 12; sbentries area:engine harm 12 12
+  fx_in 'eval "$(declare -f healsbatchmax | sed "1s/healsbatchmax/sbmaxread/")"
+    sbrule() { jq -c ".rules.batchsize = $1" "$CONTROL" > "$CONTROL.n" && mv "$CONTROL.n" "$CONTROL"; }
+    healsbatchmax() { local n; n=$(sbmaxread); sbrule 3; echo "$n"; }
+    healsselfbatch; sbrule 5; healsharmbatch'
+  c=$(jq -cn --slurpfile h "$ST/selfheals.jsonl" --slurpfile c <(cat "$ST/testactions/cards.json" 2>/dev/null || echo '{}') \
+    '[$c[0].cards[]? | .id as $id | [.title, ([$h[] | select(.batched == $id)] | length)]] | sort')
+  [ "$c" = '[["Harm batch: area:engine",5],["Self-heals batch: area:engine",5]]' ] \
+    || fail "with rules.batchsize 5 changed to 3 after each step's read, a turn did not file one card of 5 of each: $c $(cat "$T/$CASE/run.out")"
+}
 
 # Bug it catches: no loop step filed the self-heals entries, so they waited for a batch by hand. Through run() itself
 # (one `run 1`): 12 ready entries of one area give one queued card of 10 of them. Then a second call, with its own

@@ -97,7 +97,8 @@ idle() { # <the loop's own cards in progress, "<pid> <card>" one a line>
 # step. Only a card in its land step, not waiting on another card or on main, is left out of the loop's count against
 # the cap (offcap()): every other card on the belt counts; one that files its follow-ups after its landing (landfile()) is in its land step.
 # A card that wakes from a wait at its claim (settle(), lib/claim.sh) to run its lint, checks or tests takes the mark
-# away until its next step begins: those run before the landing.
+# away until its next step begins: those run before the landing. So does a card in its landing turn while its checks
+# run on main (landturn(), lib/claim.sh), until they pass; they start once it has room (capask(), lib/cardland.sh).
 capmark() { # <card> <the step it begins>
   case $2 in review|test|land) printf '%s\n' "$2" > "$CARDS/$1.nocap" ;; *) rm -f "$CARDS/$1.nocap" ;; esac
 }

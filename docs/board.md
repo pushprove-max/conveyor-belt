@@ -95,7 +95,7 @@ where they are). The machine head in Machine Pulse shows the machine's name unde
 machine**, the machine's state as a chip, then two measures. **Slots** shows "N of M" with a bar under it: the slots
 that all projects use, of the machine's limit. With no limit for the machine, the label is **Slots, no machine
 limit**. A card that lands uses a slot, but **Cards building** does not count it against the card cap, so the two
-figures can differ. **Cost today** shows today's cost of every project. A chip such as "2 steps have no price"
+figures can differ. A card that runs its checks again in its landing turn counts while they run. **Cost today** shows today's cost of every project. A chip such as "2 steps have no price"
 follows when steps have no price. Point at a measure to read its full words.
 When the all-projects daily dollar limit is on ([All projects](#all-projects)), the cost measure shows "$412.30 of
 $800.00" with a bar, and the **Cost today** tile shows "of $800.00" after its figure. On a desktop the name, the state
@@ -1667,9 +1667,9 @@ one control, and the value in force is the selected part.
    - **Self-heals & maintenance**: **Self-heals expiry** (the days an entry of the Self-heals list can go unfixed and
      unseen before it leaves the list. A **Real bug** does not expire), **Auto-file docs sweeps** (On or Off: `conveyor.sh control rules
      docsweeps=on|off`), **Auto-file harm batches** (On or Off: `conveyor.sh control rules harmbatch=on|off`. On, the loop
-     files a harm batch card of up to 10 parked harm entries for each area of the Self-heals list with no open harm
+     files a harm batch card of up to `rules.batchsize` (10 at first) parked harm entries for each area of the Self-heals list with no open harm
      batch card) and, under it, **Auto-file self-heals batches** (On or Off: `conveyor.sh control rules
-     healbatch=on|off`. On, the loop files a Self-heals batch card of up to 10 self-heals entries for each area of the
+     healbatch=on|off`. On, the loop files a Self-heals batch card of up to `rules.batchsize` (10 at first) self-heals entries for each area of the
      Self-heals list with no open Self-heals batch card).
 
 You set the order of the issues in **Held and queued issues** on Overview: **Move up**, **Move down**, or a drag. Its
@@ -3510,7 +3510,7 @@ never $0.
 
 The Self-heals tab shows the Self-heals list ([Harm or self-heals](cards.md#harm-or-self-heals)): real findings
 whose failure heals by itself. A card waits longer, a step runs again, or text is wrong until the next turn. Conveyor
-does not build them one by one. Batch cards fix the entries of an area, at most 10 entries in each card. The list also keeps real bugs
+does not build them one by one. Batch cards fix the entries of an area, at most `rules.batchsize` (10 at first) entries in each card. The list also keeps real bugs
 that wait for you, with the kind harm: for example, a review finding that names one of the pack's `pipelineFiles`
 comes here and gets no follow-up card, except a finding of a release fix card or one that review-land files ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).
 With no entry, the tab says what the list is for.
@@ -3673,7 +3673,7 @@ With no entry, the tab says what the list is for.
 
 ### Batch sheet
 
-The batch sheet files the entries you keep in batch cards of at most 10 entries each. A docs sweep is one card. It opens from an area card's
+The batch sheet files the entries you keep in batch cards of at most `rules.batchsize` (10 at first) entries each. A docs sweep is one card. It opens from an area card's
 **Review batch**, from **File a batch card** in the "N selected" bar, from **Add to the <area> batch** in the detail
 panel and from **File docs sweep card** in the Docs section. On Control Tower v2 it opens in a drawer at the right, over
 the list, and the list keeps its scroll. The address names the open sheet: **Back** or **Esc** closes it, and
@@ -3709,11 +3709,11 @@ the bar says to check the entries of one project only.
 **File and queue** files the card, or cards, with only the entries you keep, and the loop builds each in its turn,
 also when new issues start in Held. **File held**
 files them held: the loop does not build them until you release them. Click the button, then click it again. With
-`followupissues` off in Rules, the card has no GitHub issue. A self-heals batch of more than 10 entries files cards of
-at most 10 entries. Each card holds entries that touch the same code:
+`followupissues` off in Rules, the card has no GitHub issue. A self-heals batch of more than `rules.batchsize` entries (10 at first) files cards
+of at most that many entries. Each card holds entries that touch the same code:
 
 - Entries close together in one file go in one card. A run of entries, each within 40 lines of the one before, is cut
-  only when it has more than 10 entries, in line order.
+  only when it has more than `rules.batchsize` entries, in line order.
 - The entries of a source file go in one card with the entries of the test files that the pack's `test.map` gives it,
   the source file's entries first.
 - A card then takes the entries in the same folder first, then the entries that leave the list soonest.
