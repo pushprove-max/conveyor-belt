@@ -134,6 +134,9 @@
     "files": {
       "conveyor/conveyor.test.sh": {
         "wholeOnly": true
+      },
+      "conveyor/tests/pushblockfix.test.sh": {
+        "noCache": true
       }
     },
     "cardFiles": 5,
