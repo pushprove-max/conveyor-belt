@@ -48,7 +48,7 @@
   // days, at least a day apart, and the last holds every older entry. Under 3 days, whole days would put the second end
   // at or past the day an entry leaves (healsexpiry(), conveyor/lib/heals.sh), so the parts end at thirds of the days, in
   // hours. ends: the two ends in unit ('day' or 'hour'; null with no days); unread: entries of no age, or all with no
-  // days; stay: the Real bugs, which never leave and are in no part.
+  // days; stay: the Real bugs, which never expire and are in no part.
   function ageParts(rs, d) {
     const parts = [0, 0, 0], whole = d >= 3;
     const b1 = d ? (whole ? Math.floor(d / 3) : d / 3) : null, b2 = d ? (whole ? Math.max(b1 + 1, Math.floor((2 * d) / 3)) : (2 * d) / 3) : null;

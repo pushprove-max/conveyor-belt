@@ -509,8 +509,8 @@ window.DASH_APP.panel({
     const rulesLink = (x, id, act, text, rule) => {
       // The Rules tab's view that shows the panel (?view=, parts/rules-studio.js): the Lanes row's planner shows only in Lanes.
       const view = id === 'rules-prices' ? 'prices' : rule === 'lanes' ? 'lanes' : 'rules';
-      const a = h('a', 'needs-rules-link', text), q = `&project=${encodeURIComponent(x.repo)}&repo=${encodeURIComponent(x.repo)}&view=${view}${rule ? `&rule=${rule}` : ''}#`;
-      a.href = ctx.panelHref(id).replace('#', q); a.dataset.act = act;
+      const a = h('a', 'needs-rules-link', text), set = { project: x.repo, repo: x.repo, view, ...(rule ? { rule } : {}) };
+      a.href = ctx.panelHref(id, set); a.dataset.act = act;
       // The view and the rule go in the jump's new address alone (goTo's set): put in the address left, they named
       // Live Floor's Lanes view on Board v2, and its jump then landed on the first view of the panel, Rules. The project
       // goes there too: picked before the jump, it went in the address left, so Back kept it. pickRepo() after the jump
@@ -518,7 +518,7 @@ window.DASH_APP.panel({
       a.addEventListener('click', (e) => {
         if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
-        ctx.goTo(id, { project: x.repo, repo: x.repo, view, ...(rule ? { rule } : {}) });
+        ctx.goTo(id, set);
         ctx.pickRepo(x.repo);
       });
       return a;

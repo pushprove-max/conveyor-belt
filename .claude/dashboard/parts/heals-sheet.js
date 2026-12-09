@@ -189,7 +189,8 @@
     facts.append(T.measure('Project', sh.repo), T.count(v.kept.length, `${v.kept.length === 1 ? 'entry' : 'entries'} kept`), ...(docs || n === null ? [] : [T.count(n, `${n === 1 ? 'card' : 'cards'} estimated`)]));
     foot.append(facts, acts);
     if (over(v)) foot.append(h('p', 'sh-hint sh-sheet-over', `A filing takes at most ${window.DASH_APP.use('heals-cards').MOST} entries. Leave out ${plural(over(v), 'entry', 'entries')} to file it.`));
-    const note = h('p', 'sh-note', sh.note);
+    // The host's answer, its backticks as code spans (said, linkless), as the page's note draws it.
+    const note = said(h('p', 'sh-note'), sh.note, {}, true);
     note.setAttribute('aria-live', 'polite');
     const split = h('div', 'sh-split sh-sheet-split');
     split.append(sheetEntries(v), sheetCard(v));

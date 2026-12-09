@@ -2504,8 +2504,8 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-open { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-width: 0; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
 /* A row's title wraps, a long path broken anywhere: one clipped line would hide a second place or the end of a path. */
 .sh-row-title { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
-/* A title or Fix line is drawn as the Declined panel draws a finding (code spans), its sentences on one line. */
-.sh-row-title .declined-line, .sh-detail-title .declined-line, .sh-fix .declined-line { display: inline; }
+/* A title, a Fix line or a note is drawn as the Declined panel draws a finding (code spans), its sentences on one line. */
+.sh-row-title .declined-line, .sh-detail-title .declined-line, .sh-fix .declined-line, .sh-note .declined-line { display: inline; }
 .sh-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); }
 .sh-at { min-width: 0; font-family: var(--mono); overflow-wrap: anywhere; }
 .sh-left { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }

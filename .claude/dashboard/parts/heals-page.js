@@ -68,8 +68,8 @@
   const isAudit = (e) => /^R[0-9]+\s/.test(text(e).replace(MARKS, ''));
   // The finding without its marks, audit number, place (an audit quotes it in backticks) and Proof or audit sections:
   // what it says is wrong. A place in backticks goes with all it quotes (`file:12 (t_case)`). The row shows only the
-  // first place as its place, so each other place the quote names (`a.sh:3, b.sh:9`) goes after what it says, which a
-  // narrow row clips last: "... (also at `b.sh:9`)".
+  // first place as its place, so each other place the quote names (`a.sh:3, b.sh:9`) goes after what it says, at the
+  // end of the title, which wraps on a narrow row: "... (also at `b.sh:9`)".
   const leadOf = (e) => {
     const s = text(e).replace(MARKS, '').replace(/^R[0-9]+\s+/, '').replace(MARKS, '');
     const m = /^(?:`([A-Za-z0-9_./-]+:[0-9]+(?:[–-][0-9]+)?[^`]*)`|[A-Za-z0-9_./-]+:[0-9]+(?:[–-][0-9]+)?):?\s+/.exec(s);
@@ -148,8 +148,9 @@
   // A dropped entry's key: its entry and its drop (never an entry key alone, so it is never a list row's key).
   const goneKey = (e) => `${keyOf(e)}|${e.dropped.time}`;
   // The harm tile's entries as rows (issue 2616): they left the list, so they have no days left and no check box. Their
-  // time is the move up to harm, the time each row shows, so Newest and the Leaves soonest tie-break sort by it.
-  const harmRows = (m) => harmsOf(m).map((e) => ({ ...entryOf(e, { days: null }, m.now), key: goneKey(e), harm: true, time: Date.parse(e.dropped.time) || 0 }));
+  // time is the move up to harm, the time each row shows, so Newest and the Leaves soonest tie-break sort by it: a
+  // number, as harmsOf keeps only a mark whose time parses.
+  const harmRows = (m) => harmsOf(m).map((e) => ({ ...entryOf(e, { days: null }, m.now), key: goneKey(e), harm: true, time: Date.parse(e.dropped.time) }));
   // An area card's kind pill counts the entries of one project, area and kind: no area and kind not read are '' here.
   const pillId = (repo, area, kind) => `${repo}|${area || ''}|${kind || ''}`;
   // The rows shown: with the harm tile pressed, its entries, by the search and the sort only (all are harm).
@@ -168,11 +169,15 @@
     if (proof) out.push(said(h('p', 'sh-fix sh-note-proof'), `Proof: ${proof}`, e));
     return out;
   };
-  const STAYS = 'stays until fixed';
+  // The page's note (S.note), often a host's answer: drawn as a finding's text is (said, linkless: it may name more
+  // than one project), its backticks as code spans; drawn anew only when it changed.
+  const noteTo = (el) => { if (el.dataset.said !== S.note) { el.dataset.said = S.note; el.replaceChildren(); said(el, S.note, {}, true); } };
+  // A Real bug does not expire, but Drop now (heals drop) can still take it off the list.
+  const STAYS = 'does not expire';
   const daysLeft = (r) => (r.stays ? STAYS : r.left === null ? NOT_READ : `${r.left} d left`);
   // The detail's top pill and its last history step, in the same three cases as daysLeft.
   const leavesIn = (r) => (r.stays ? STAYS : r.left === null ? `leaves in: ${NOT_READ}` : `leaves in ${plural(r.left, 'day', 'days')}`);
-  const leavesStep = (r) => (r.stays ? 'A Real bug: it stays on the list until it is fixed' : r.left === null ? `Leaves the list: ${NOT_READ}` : `Leaves the list in ${plural(r.left, 'day', 'days')} unless it is seen again`);
+  const leavesStep = (r) => (r.stays ? 'A Real bug does not expire: it stays on the list until it is fixed or dropped' : r.left === null ? `Leaves the list: ${NOT_READ}` : `Leaves the list in ${plural(r.left, 'day', 'days')} unless it is seen again`);
   // The days left of the days an entry may stay unseen, as a ring: amber at SOON days or less; none for one not read.
   function ring(r) {
     const box = h('span', `sh-left${r.left !== null && r.left <= SOON ? ' is-soon' : ''}`), NS = 'http://www.w3.org/2000/svg';
@@ -194,7 +199,7 @@
   // ---- the title line and the tiles ----
   // "What is a self-heal?" (issue 1622): closed at first, so the list stays at the top; S.aboutOpen keeps it open
   // through each redraw. Its words follow docs/cards.md, "Harm or self-heals". days: the Rules setting, else null.
-  const dropSaid = (days) => `An entry that nobody fixes, files in a batch card or sees again for ${days ? `${days} days` : 'the days of the setting'} leaves the list. The days are the Rules setting Self-heals expiry. A Real bug never leaves: it stays until it is fixed. The dropped entries keep each entry that leaves.`;
+  const dropSaid = (days) => `An entry that nobody fixes, files in a batch card or sees again for ${days ? `${days} days` : 'the days of the setting'} leaves the list. The days are the Rules setting Self-heals expiry. A Real bug does not expire: it stays until it is fixed or dropped. The dropped entries keep each entry that leaves.`;
   function aboutEl() {
     const box = h('details', 'sh-about'), sum = h('summary', null, 'What is a self-heal?');
     sum.dataset.focus = 'about';
@@ -216,7 +221,7 @@
   function headEl() {
     const ctx = S.ctx, box = h('div', 'sh-head'), side = h('div', 'sh-head-side');
     const title = h('div', 'sh-head-main');
-    title.append(h('h3', 'sh-title', 'Self-heals list'), h('p', 'sh-lede', 'Real findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one. Fix them in batch cards for each area, or move one up to harm when it shows up in real logs. The Real bugs here wait for you until they are fixed.'));
+    title.append(h('h3', 'sh-title', 'Self-heals list'), h('p', 'sh-lede', 'Real findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one. Fix them in batch cards for each area, or move one up to harm when it shows up in real logs. The Real bugs here wait for you until they are fixed or dropped.'));
     title.append(aboutEl());
     const pill = h('span', 'sh-pill');
     const link = h('a', 'btn btn-quiet sh-rules', 'Rules › Self-heals');
@@ -237,9 +242,9 @@
     // Rules › Self-heals opened in a new tab: the Rules view (?view=settings, parts/rules-studio.js) at the group that holds
     // the expiry setting (?group=automation, rules-rows.js), for the project Show picked (?project= and ?repo=, as setProject writes
     // them), so it opens that project's rules, not the project choice. Written at each draw: Show may change.
-    const only = ctx.param('project'), pick = only ? `&project=${encodeURIComponent(only)}&repo=${encodeURIComponent(only)}` : '';
-    ctx.setAttr(head.querySelector('.sh-rules'), 'href', ctx.panelHref('rules').replace('#', `&view=${RULES_AT.view}&group=${RULES_AT.group}${pick}#`));
-    ctx.setText(head.querySelector('.sh-pill'), days ? `An entry leaves after ${days} days unseen, a Real bug never` :`Days an entry stays: ${NOT_READ}`); audit.draw(head.querySelector('.sh-audit')); chk.draw(head); fix.draw(head);
+    const only = ctx.param('project');
+    ctx.setAttr(head.querySelector('.sh-rules'), 'href', ctx.panelHref('rules', { ...RULES_AT, project: only, repo: only }));
+    ctx.setText(head.querySelector('.sh-pill'), days ? `An entry leaves after ${days} days unseen, a Real bug does not expire` :`Days an entry stays: ${NOT_READ}`); audit.draw(head.querySelector('.sh-audit')); chk.draw(head); fix.draw(head);
     ctx.setText(head.querySelector('[data-about="drop"]'), dropSaid(days));
     const at = S.at === null ? null : new Date(S.at).toISOString().replace(/\.\d{3}Z$/, 'Z'), read = side.querySelector('.sh-read');
     read.hidden = at === null;
@@ -304,13 +309,13 @@
     return Array.from(by.values()).sort((a, b) => b.rs.length - a.rs.length || (!a.area) - (!b.area) || String(a.area).localeCompare(String(b.area)));
   }
   function ageBar(a) {
-    // Each entry counts in the part whose legend names its age (ageParts(), parts/heals-cards.js). A Real bug never
-    // leaves, so it is in no part: its share of the bar stays empty, and the label counts it apart.
+    // Each entry counts in the part whose legend names its age (ageParts(), parts/heals-cards.js). A Real bug does not
+    // expire, so it is in no part: its share of the bar stays empty, and the label counts it apart.
     const { parts, unread, stay, unit, ends } = window.DASH_APP.use('heals-cards').ageParts(a.rs, num(a.rs[0] && a.rs[0].days));
     const names = !unit ? ['young', 'middle', 'leaving soon'] : [`0–${ends[0]} ${unit}s`, `${ends[0]}–${ends[1]} ${unit}s`, `${plural(ends[1], unit, `${unit}s`)} or more, leaving soon`];
     const wrap = h('div', 'sh-age-wrap'), bar = h('div', 'sh-age'), legend = h('ul', 'sh-legend');
     bar.setAttribute('role', 'img');
-    bar.setAttribute('aria-label', `Age: ${parts.map((n, i) => `${n} of ${names[i]}`).join(', ')}${unread ? `, ${unread} ${NOT_READ}` : ''}${stay ? `, never leaving: ${plural(stay, 'Real bug', 'Real bugs')}` : ''}`);
+    bar.setAttribute('aria-label', `Age: ${parts.map((n, i) => `${n} of ${names[i]}`).join(', ')}${unread ? `, ${unread} ${NOT_READ}` : ''}${stay ? `, no expiry: ${plural(stay, 'Real bug', 'Real bugs')}` : ''}`);
     parts.forEach((n, i) => {
       const seg = h('span', `sh-age-${i}`);
       seg.style.width = `${a.rs.length ? (n * 100) / a.rs.length : 0}%`;
@@ -477,7 +482,7 @@
     const r = m.es.find((x) => x.key === S.sel) || null;
     // Drawn anew only for an entry the owner just picked (or none); a refresh of the same entry writes it in place.
     redo(p.detail, r ? r.key : '', () => detailEl(r));
-    ctx.setText(p.note, S.note); ctx.setText(p.dnote, S.note);  // dnote: the same note on the Docs sub-tab (frame)
+    noteTo(p.note); noteTo(p.dnote);  // dnote: the same note on the Docs sub-tab (frame)
     drawBar();
     refocus(k);
   }
@@ -767,7 +772,8 @@
       // An open sheet ends with the list: a later entry must not open it again.
       S.ctx = ctx; sheet.end();
       // The page's note stays in view: the filing of the last entries (its answer, or the list read again) says here.
-      const note = h('p', 'sh-note', S.note);
+      const note = h('p', 'sh-note');
+      noteTo(note);
       note.setAttribute('aria-live', 'polite');
       el.append(...sortedOf(listsOf(d), ctx), note, ctx.state('empty', 'The Self-heals list is empty', 'This page lists the review findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one: batch cards fix an area\'s entries. When a review sorts a finding so, it shows here.'));
     },

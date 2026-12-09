@@ -322,6 +322,20 @@ test('v2 Setup: Next waits while a dollar limit row has an amount typed in Other
   assert.deepEqual(await sent(w, () => act(rowOf(w, 'dayusd'), 'usd-set-dayusd').click()), [{ action: 'rules', args: ['dayusd=37'], repo: 'sample', setup: true }], 'usd-set-dayusd with 37 typed sends it');
 });
 
+// Bug: Back stayed on while Next's save was out, so a Back during Sending showed the step before, and the save's
+// answer then moved two steps past it (from + 1 of the step Next was pressed on).
+test('v2 Setup: Back is off while Next saves, and the answer shows the step after the one Next was pressed on', async () => {
+  const w = rulesPage();
+  deliver(w, snap(null));
+  await toStep(w, 'Spend & limits');
+  const after = steps(w)[steps(w).indexOf(step(w)) + 1];
+  act(box(w), 'onboard-next').click();
+  assert.equal(act(box(w), 'onboard-back').disabled, true, 'onboard-next on Spend & limits: Back while the save is out');
+  act(box(w), 'onboard-back').click();
+  await settle(); await settle();
+  assert.equal(step(w), after, 'onboard-next then onboard-back on Spend & limits: the step shown once the save returns');
+});
+
 // Bug: the setup took the click on the pressed Off before the row could close Other, so Other and its error stayed
 // open and the row stayed a draft, not set.
 test('v2 Setup: the pressed Off of a dollar row closes Other and its error, and sets the row', async () => {

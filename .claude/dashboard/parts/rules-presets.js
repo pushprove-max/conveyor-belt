@@ -80,7 +80,7 @@
     ['split', 'Split large issues', 'On: a large issue becomes 2 or 3 slices. Shadow: the verdict is recorded, and the issue is built whole.', 'queue', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
     ['pick', null, null, 'models', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]], ['cardusd', 'Card dollar limit', 'The most one card can spend.', 'spend', []],
     ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'spend', []], ['dayusd', 'Project daily dollar limit', 'The most this project can spend in a day. At 90% of it no new card starts.', 'spend', 'usd'],
-    ['healsdays', 'Self-heals expiry', 'The days an unfixed, unseen entry stays on the Self-heals list. A Real bug, or a parked cleanup entry that waits for a harm batch, never leaves.', 'automation', [[7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']]],
+    ['healsdays', 'Self-heals expiry', 'The days an unfixed, unseen entry stays on the Self-heals list. A Real bug, or a parked cleanup entry that waits for a harm batch, does not expire.', 'automation', [[7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']]],
     ['docsweeps', 'Auto-file docs sweeps', 'The loop files a docs sweep card for each area of the Docs list with an open entry and no open sweep card, at most one a day for each area.', 'automation', ON],
     ['harmbatch', 'Auto-file harm batches', 'The loop files a harm batch card of up to 10 parked harm entries for each area of the Self-heals list with no open harm batch card.', 'automation', ON],
     ['healbatch', null, null, 'automation', ON],

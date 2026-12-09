@@ -65,3 +65,16 @@ test('Moved up to harm: Queue again sends heals harm --again <id> on its second 
   assert.equal(w.document.querySelector('.sh-entries .sh-note').textContent, 'Queued again: sent to main');
   assert.ok(rows(w).get('nor'), 'the row stays in the view');
 });
+
+// Bug it catches: the note drew the host's answer as plain text, so the command a refusal names in backticks (as
+// `retry` says it for a card that waits on an owner decision) showed its backticks and no code span.
+test('Moved up to harm: a Queue again refusal shows the command it names as a code span, with no backtick', async () => {
+  const w = show(), said = 'The card waits on a decision. Answer it with `conveyor.sh decide c-nor yes` first.';
+  w.replies = { control: { ok: false, status: 409, text: () => Promise.resolve(said) } };
+  again(rows(w).get('nor')).click();
+  again(rows(w).get('nor')).click();
+  await settle(); await settle(); await settle();
+  const note = w.document.querySelector('.sh-entries .sh-note'), input = `Queue again refused with: ${said}`;
+  assert.deepEqual(Array.from(note.querySelectorAll('code'), (c) => c.textContent), ['conveyor.sh decide c-nor yes'], `${input}: the note's code spans`);
+  assert.doesNotMatch(note.textContent, /`/, `${input}: the note shows a backtick`);
+});

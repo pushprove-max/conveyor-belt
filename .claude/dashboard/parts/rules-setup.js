@@ -716,7 +716,8 @@
     next.textContent = last ? 'Finish' : 'Next';
     next.setAttribute('aria-label', last ? 'Finish the setup' : 'Next step');
     next.disabled = S.busy;
-    dlg.querySelector('[data-act="onboard-back"]').disabled = OB.start;
+    // Back is off while a step's save is out too: the answer shows the step after the one Next was pressed on (onbNext).
+    dlg.querySelector('[data-act="onboard-back"]').disabled = OB.start || S.busy;
     // A focus in the setup stays there: on the control focused last, drawn again (a redraw that replaced it left the
     // focus on the page's body); while that one is off (a change out), on the title, and back on the control when it is
     // on again. A focus elsewhere in the page is not taken.

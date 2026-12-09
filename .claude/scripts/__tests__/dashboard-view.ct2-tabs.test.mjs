@@ -44,6 +44,22 @@ test('Rules › Self-heals puts its view and group in the Rules address alone: B
   assert.equal(w.location.href, was, 'the Self-heals address in Back is the one left');
 });
 
+// Bug it catches: a click with Ctrl, Command, Shift or Alt held, or with the middle button, went to Rules in this tab
+// (its default prevented), not to the link's new tab or window; or the link named another view, group or project.
+test('Rules › Self-heals leaves each modified or middle click to the browser, and its link names the view, group and project', () => {
+  const w = v2({ query: '?tab=selfheals&project=sample&repo=sample' }), d = full();
+  const entry = { repo: 'sample', id: 'b2', area: 'area:board', effect: 'harm', why: 'w', time: iso(w.clock - 86400000), finding: '[P1] src/b2.js:4 the row lags' };
+  d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [], entries: [entry], docs: { areas: [], entries: [] }, dropped: [] }];
+  deliver(w, d);
+  const was = w.location.href, link = $(w, '.sh-rules'), at = new URL(link.href, was).searchParams;
+  assert.deepEqual(['tab', 'view', 'group', 'project', 'repo'].map((k) => at.get(k)), ['rules', 'settings', 'automation', 'sample', 'sample'], `the link: ${link.href}`);
+  [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }].forEach((mods) => {
+    const go = link.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...mods }));
+    assert.equal(go, true, `a click with ${JSON.stringify(mods)}: its default is left to the browser`);
+    assert.equal(w.location.href, was, `a click with ${JSON.stringify(mods)}: the address of this tab`);
+  });
+});
+
 // Bug it catches: a tab's new address (setTab's push) dropped only ?view=, so Rules' one-time ?rule= and ?group=,
 // never read while Rules showed no project's rules, went on to the tab opened. Here Health's link to the Tests page.
 test('A move to another tab by a panel\'s link drops Rules\' ?rule= and ?group=', () => {

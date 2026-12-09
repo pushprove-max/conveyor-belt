@@ -111,6 +111,11 @@
   // The median of the numbers xs, or null with none (DASH_APP.median): the Benchmarks' figures (panels/bench.js) and
   // the run time of a test file in the Rules tab's Card Spine picker (parts/rules-spine.js).
   const median = (xs) => { const s = xs.slice().sort((a, b) => a - b); return s.length ? (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2 : null; };
+  // A panel's link (panelHref) with each key of set (a key to its value, as goTo's set) put in its address before the
+  // panel's #, its value encoded; a key whose value is missing or empty is left out (ctx.panelHref(id, set)). So a
+  // link opened in a new tab opens what a plain click opens with goTo(id, set): the Rules links of the Needs you
+  // panel (panels/needs.js), Rules › Self-heals (parts/heals-page.js) and ruleChip.
+  const hrefWith = (href, set) => href.replace('#', `${Object.entries(set || {}).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}#`);
   // A warning chip of words in a link to the rule rule on the Rules tab (?view=rules&rule=<rule>), with the class cls
   // and the data-act act (DASH_APP.ruleChip): the Tests page head's nightly and Card Spine notices
   // (parts/tests-suite.js) and the Rules tab's Card Spine row (parts/rules-spine.js). Opened in a new tab, the link keeps
@@ -119,8 +124,7 @@
   // click goes there in this tab. ctx: the panel's ctx.
   function ruleChip(ctx, words, rule, cls, act, repo) {
     const a = ctx.h('a', cls), only = ctx.param('project'), r = repo || only;
-    const pick = `${only ? `&project=${encodeURIComponent(only)}` : ''}${r ? `&repo=${encodeURIComponent(r)}` : ''}`;
-    a.href = ctx.panelHref('rules').replace('#', `&view=rules&rule=${rule}${pick}#`); a.dataset.act = act;
+    a.href = ctx.panelHref('rules', { view: 'rules', rule, project: only, repo: r }); a.dataset.act = act;
     a.append(ctx.chip(words, 'warn'));
     a.addEventListener('click', (e) => {
       if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
@@ -439,7 +443,7 @@
       // The Board's two ways to focus (focus.js): focusQuiet for a draw, focusInto for a move the user asked for.
       focusQuiet: DASH_FOCUS.focusQuiet, focusInto: DASH_FOCUS.focusInto,
       get retry() { return retryText(); }, restartButton: restartHere, faults: panelFaults, get machine() { return machineWord(); }, machineState: () => machineState(), get answerer() { return answerer(); }, details, since, parse, clock, when, stamp, dur, took, cap,money, modelName, findings, survived, loopEnd, judged, reviewChip, verdictSaid, output, issueLink, depRef, list, post, fresh, motion, state: stateBlock, track, trackDetail, trackShell, filedOf, earlierTip, testProgress, fixNow,
-      param, params, pickRepo, project, askProject: (r, then) => app.askProject(r, then), now, tag, behind, setTab, restart, goTo, panelHref: (id) => panelHref(id), failure, failureLine, failureShort, splitNotBuilt, twice, undoLine, text: findingText,
+      param, params, pickRepo, project, askProject: (r, then) => app.askProject(r, then), now, tag, behind, setTab, restart, goTo, panelHref: (id, set) => hrefWith(panelHref(id), set), failure, failureLine, failureShort, splitNotBuilt, twice, undoLine, text: findingText,
       pausedSaid, refusal, depPicked, setText: (...a) => app.setText(...a), marked: (...a) => app.marked(...a), renew: (...a) => app.renew(...a), patch: (...a) => app.patch(...a), patchRow: (...a) => app.patchRow(...a), carry: (...a) => app.carry(...a),setAttr: (...a) => app.setAttr(...a), setHidden: (...a) => app.setHidden(...a), toggle: (...a) => app.toggleClass(...a), copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts: (...a) => app.textParts(...a),
       // Whether the lists are sorted by project (the machine head's sort): a panel that orders a list itself keeps each
       // project's rows together then.

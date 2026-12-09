@@ -469,7 +469,7 @@
     const days = num(r.healsdays), known = days !== null;
     const all = [7, 14, 30, 60, 90].concat(known && ![7, 14, 30, 60, 90].includes(days) ? [days] : []).sort((a, b) => a - b);
     const name = 'Self-heals expiry';
-    el.append(row('healsdays', name, 'days an entry of the Self-heals list can go unfixed and unseen before it leaves the list. A Real bug, or a parked cleanup entry that waits for a harm batch, never leaves',
+    el.append(row('healsdays', name, 'days an entry of the Self-heals list can go unfixed and unseen before it leaves the list. A Real bug, or a parked cleanup entry that waits for a harm batch, does not expire',
       seg(name, ...all.map((n) => {
         const b = choice(`${n} days`, `healsdays-${n}`, `${name}: ${n} days`, days === n, () => { if (known && days !== n) send('rules', [`healsdays=${n}`]); });
         b.disabled = !known;

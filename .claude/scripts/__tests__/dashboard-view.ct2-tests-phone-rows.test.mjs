@@ -211,6 +211,17 @@ test('Tests: Remove of the issue whose title File refused takes its error out of
   assert.equal(note().hidden, true, `${input}: the error line is hidden`);
 });
 
+// Bug it catches: Ctrl+K while File waited for the build machine opened the command palette, which closed Bulk
+// Optimize and hid its progress while the filing went on.
+test('Tests: Ctrl+K while Bulk Optimize files keeps the modal open and opens no palette', () => {
+  const { w, modal } = optimizing(snap(), [MERGE]);
+  act(modal, 'bulk-file').click();
+  assert.equal(modal.getAttribute('aria-busy'), 'true', 'File waits for the build machine');
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+  assert.equal(modal.hidden, false, 'Ctrl+K while filing: Bulk Optimize stays open');
+  assert.equal(w.document.getElementById('cmdk').hidden, true, 'Ctrl+K while filing: the palette stays closed');
+});
+
 // Bug it catches: when the newest snapshot made the only file of the preview a runner, File took it out and the note
 // still said "Check the preview, then file it." with nothing left to file.
 test('Tests: File with its only file now wholeOnly does not ask to file again', () => {
