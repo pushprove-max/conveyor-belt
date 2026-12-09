@@ -13,6 +13,8 @@
 # 100 entries of 30 files, of 10 cards. Card c0-1 is in flight, and so is c9-2, the Tests page's new card for c0-2
 # (its was): the 20 entries of the two wait (the entries' one pass looks both up). The other 80 pack into 9 cards: the
 # number the count printed before the change, with no lock held (10 with c0-2's entries, 12 with c0-1's too).
+# noCache: true (this file's test.files entry, .conveyor/project.json): the case reads the clock, so a kept pass of a
+# faster run says nothing of this one.
 t_healsbatchcount() {
   local out rc s e fd i ms ids=()
   setup '[]'
@@ -50,4 +52,17 @@ t_healsbatchcountsnap() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 1 ] \
     || fail "healsbatch area:engine --count h-1, with h-1 marked by a filing during the count: not the count of the list it read (rc $RC): $(cat "$T/$CASE/run.out")"
   [ -z "$(ls -A "$tmp")" ] || fail "healsbatch area:engine --count h-1 left in TMPDIR: $(ls -A "$tmp")"
+}
+
+# Bug it catches: this repository's pack did not mark this file noCache, so a card's run (cacheoff(), lib/testcache.sh)
+# kept off this file on a pass the cache held from a faster run, and t_healsbatchcount's clock was never read again.
+# The real cacheoff() runs with this repository's pack (in $SRC/..) and a kept pass of this file at commit abc
+# (cachehits(), as the cache gives one): it runs the file, saying why, and writes no pass or off line to keep it off.
+t_healsbatchcountnocache() {
+  local f=conveyor/tests/healsbatchcount.test.sh w=$T/$CASE/wt
+  setup '[]'
+  fx_in 'PACK='"$(printf %q "$SRC/../.conveyor/project.json")"'; cachehits() { printf "%s\tabc\n" '"$f"'; }; TEST_FILES='"$f"' cacheoff '"$(printf %q "$w")"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "TESTRUN why"$'\t'"$f"$'\t'"its test.files entry sets noCache, so no kept pass of it is used and the test runs" ] \
+    && ! grep -q "$f" "$w.rerun" 2>/dev/null \
+    || fail "cacheoff with this repository's pack and a kept pass of $f did not run it as noCache (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$w.rerun" 2>/dev/null)"
 }

@@ -8,7 +8,7 @@ Core: yes
   over and one under.
 - A write that must survive a power loss syncs the file and its folder. Use `F_FULLFSYNC` on macOS, as
   `conveyor/pylib/tables.py` does. Report a failure.
-- Take the lock before you read the state you change. Test a second writer that acts between the read and the write,
-  through the real caller.
+- Take the lock before you read the state you change. Never read first and lock later. Test a second writer that
+  acts between the read and the write, through the real caller.
 - A cursor or time-ordered scan orders and resumes on (time, id), not time alone. Retries keep all inputs. Test two
   cards of one second across a page limit.

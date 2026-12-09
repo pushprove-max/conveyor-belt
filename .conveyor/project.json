@@ -138,6 +138,9 @@
       },
       "conveyor/tests/pushblockfix.test.sh": {
         "noCache": true
+      },
+      "conveyor/tests/healsbatchcount.test.sh": {
+        "noCache": true
       }
     },
     "cardFiles": 5,

@@ -4,6 +4,8 @@
 # Bug it catches: a `set -o pipefail` inside a quoted string (a command a test expects, a hook builds) made the file
 # count as one that sets pipefail, so its early-exit pipes (`| head -1`) were false findings. A real `set -o pipefail`
 # line still makes the same pipe a finding.
+# Each case prints one name whether it passes or fails, with its detail on a `#` line after a failure: the bug-card
+# check (bugpassed(), conveyor/lib/bugcase.sh) credits a case's pass only under the name it failed with.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -14,9 +16,11 @@ printf '%s\n' 'set -u' 'x=$(printf "a\nb\n" | head -1)' 'want="( set -o pipefail
 printf '%s\n' 'set -o pipefail' 'x=$(printf "a\nb\n" | head -1)' > "$T/real.sh"
 out=$(cd "$T" && bash "$HERE/lint-traps.sh" quoted.sh 2>&1); rc=$?
 if [ "$rc" = 0 ] && [ -z "$out" ]; then echo "ok 1 - quoted set -o pipefail: no finding"
-else bad=1; echo "not ok 1 - lint-traps.sh quoted.sh (set -u, a head pipe, set -o pipefail in a string): want no finding, got exit $rc: $out"; fi
+else bad=1; echo "not ok 1 - quoted set -o pipefail: no finding"
+  echo "# lint-traps.sh quoted.sh (set -u, a head pipe, set -o pipefail in a string): want no finding, got exit $rc: $out"; fi
 out=$(cd "$T" && bash "$HERE/lint-traps.sh" real.sh 2>&1); rc=$?
 if [ "$rc" = 1 ] && [ "$out" = 'real.sh:2: pipefail-exit: an early exit kills the writer with SIGPIPE under pipefail' ]; then
   echo "ok 2 - real set -o pipefail: the head pipe is a finding"
-else bad=1; echo "not ok 2 - lint-traps.sh real.sh (set -o pipefail, a head pipe): want the pipefail-exit finding on line 2, got exit $rc: $out"; fi
+else bad=1; echo "not ok 2 - real set -o pipefail: the head pipe is a finding"
+  echo "# lint-traps.sh real.sh (set -o pipefail, a head pipe): want the pipefail-exit finding on line 2, got exit $rc: $out"; fi
 exit "$bad"
