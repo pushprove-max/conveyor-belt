@@ -38,6 +38,16 @@
     def lmodelnow($c): $c.live.model as $m
       | if ($m | type) == "string" and $m != "" then {model: $m, effort: ($c.live.effort // null), usd: ($c.live.usd // null),
           cli: ($c.live.seatCli | if type == "string" and . != "" then . else null end)} else {} end;
+    # The order of the log's lines (their indexes) the records come in: a review's judge line (step judge, of review),
+    # written before its review line, goes directly after the review line that follows it, the next line of the two
+    # kinds; any other line keeps its place (track.py lorder()).
+    def lorder($log): def jr: .step == "judge" and .of == "review";
+      ($log | length) as $n
+      | reduce range(0; $n) as $i ({out: [], held: {}};
+          (if $log[$i] | jr then first((range($i + 1; $n) | select($log[.] | .step == "review" or jr)), null) else null end) as $j
+          | if $j != null and $log[$j].step == "review" then .held[$j | tostring] = $i
+            else .out += [$i] + (if .held[$i | tostring] != null then [.held[$i | tostring]] else [] end) end)
+      | .out;
     def track($of; $perr): . as $c | .x.log as $log
       | ["queued", "picked", "worktree ready", "dependencies linked", "brief written", "building", "review 1", "fix 1", "review 2", "fix 2", "review 3",
          "tests", "rebuild", "landing", "pushed", "issue closed", "follow-ups filed"] as $names
@@ -250,12 +260,12 @@
          list: (if $kind == "test" then ($c.live // {} | .list // null) elif $kind == "proof" then $c.proof.list else null end),
          # The 17 steps the track once had, each with its seconds added up.
          detail: ($detail | if $c.x.shut == true and .[15].state == "failed" then .[15].state = "done" else . end), detailAt: $at,
-         # Every recorded step, one for each line of the card in the order they were written, with its own seconds
+         # Every recorded step, one for each line of the card in the order they were written (but a review's judge, after its review: lorder), with its own seconds
          # (the card opens to show them): a failed test run, its fix, the review after it and the tests again are each
          # their own step. The step in progress, if any, is the last. at is when a step ended (its line's time; the
          # queue's ends at the pick-up), so the Board draws each on a time axis; a review has its counts (findings by level) and its judge (as in reviews).
          records: ([{name: "queued", state: "done", sec: (($log[0] // {}) | try ((.time | fromdate) - (.created | fromdate)) catch null), at: ($log[0].time // null)}]
-           + [$log | to_entries[] | .key as $k | .value as $l
+           + [$log | to_entries | . as $es | lorder($log)[] | $es[.] | .key as $k | .value as $l
               # The waits the line holds (line(), lib/records.sh), each {name, sec}: only those with a name and seconds
               # of 0 or more, so the Board never draws a wait as "undefined" (track.py lwaits()).
               | ($l.waits | if type == "array" then map(select(type == "object" and (.name | type) == "string" and .name != ""

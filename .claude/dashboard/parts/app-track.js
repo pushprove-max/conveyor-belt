@@ -20,10 +20,11 @@
   // only waits with a name and seconds (track.py lwaits()).
   const waitsSaid = (w) => (Array.isArray(w) ? w : []).map((x) => `${x.name}: ${took(x.sec)}`).join(' · ');
   // The step before the timeline record i (fixOf: what a fix follows), read past the "between steps" rows, as a wait
-  // starts no fix; { name: '' } when none. It and reasonRef use nothing of the page: window.DASH_TRACK_RULES gives
-  // them to dashboard-logic.app-track.test.mjs.
+  // starts no fix, and past the "judge" rows, as a review's judge comes after its review (track.py lorder()) and the
+  // review's verdict starts the fix; { name: '' } when none. It and reasonRef use nothing of the page:
+  // window.DASH_TRACK_RULES gives them to dashboard-logic.app-track.test.mjs.
   const stepBefore = (all, i) => (Array.isArray(all) ? all.slice(0, Math.max(0, i)) : [])
-    .filter((x) => x && typeof x === 'object' && x.name !== 'between steps').pop() || { name: '' };
+    .filter((x) => x && typeof x === 'object' && x.name !== 'between steps' && x.name !== 'judge').pop() || { name: '' };
   const sixOf = (t) => (t && Array.isArray(t.steps) && t.steps.length === 6 && t.steps.every((s, i) => s && s.name === STEP_NAMES[i] && STEP_WORD[s.state]) ? t : null);
   // The commit a step's reason of track t links its files at, as fill()'s ref: undefined (the default branch) once the
   // card's Push step is done; null (code spans with no link) before, as a file the change adds is not on that branch yet.

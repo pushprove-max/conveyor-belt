@@ -663,6 +663,25 @@ def lmodelnow(c):
             "cli": cli if isinstance(cli, str) and cli != "" else None}
 
 
+def lorder(log):
+    """The order of log's lines (their indexes) the records come in. reviewlines() (lib/card.sh) writes a review's judge
+    line (step judge, of review) before its review line, but the judge runs after the reviewer: the judge's line goes
+    directly after the review line that follows it, the next line of the two kinds. A judge with no review line after
+    it (a pass that stopped between the two writes), and a judge of a split, keep their place (jq/track.jq lorder)."""
+    def jr(ln):
+        return ln.get("step") == "judge" and ln.get("of") == "review"
+    out, held = [], {}
+    for i, ln in enumerate(log):
+        j = next((j for j in range(i + 1, len(log)) if log[j].get("step") == "review" or jr(log[j])), None) if jr(ln) else None
+        if j is not None and log[j].get("step") == "review":
+            held[j] = i
+            continue
+        out.append(i)
+        if i in held:
+            out.append(held.pop(i))
+    return out
+
+
 def records(log, label, after, dec, last, why, c):
     p = log[0] if log else {}
     try:
@@ -671,7 +690,8 @@ def records(log, label, after, dec, last, why, c):
         sec = None
     out = [{"name": "queued", "state": "done", "sec": sec, "at": alt(g(p, "time"), None) if log else None}]
     seen, pr = {}, lpriced(log, c)
-    for i, ln in enumerate(log):
+    for i in lorder(log):
+        ln = log[i]
         st = ln.get("step")
         nth = seen.get(st, 0) + 1
         seen[st] = nth
