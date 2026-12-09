@@ -238,9 +238,10 @@ class PlanRoutes(unittest.TestCase):
         self.assertEqual((r.status, r.json()['runId']), (202, f'{ID}.2'), f'step_202: POST step answered {r!r}')
         self.assert_under_handler_timeout(asked, 'launch_limit')
 
-    def test_the_chats_review_runs_plan_review_on_start_plans_seats(self):
-        # Bug it catches: the chat's /review ({repo, reviewer, judge}, CT_SHELL.planReviewBody) refused, or run as a
-        # command of its own apart from Review plan's; or a reviewer with a lens or a bad model put into the command.
+    def test_the_one_seat_review_runs_plan_review(self):
+        # Bug it catches: the one-seat review body ({repo, reviewer, judge}, which the server still takes beside Review
+        # plan's seats) refused, or run as a command of its own apart from Review plan's; or a reviewer with a lens or a
+        # bad model put into the command.
         rv = {'repo': 'sample', 'reviewer': dict(SEAT, cli='codex', model='gpt-6.2-sol', effort='low'), 'judge': SEAT}
         for body in (dict(rv, reviewer=dict(rv['reviewer'], lens='ux')), dict(rv, reviewer=dict(rv['reviewer'], model='a,b')),
                      {k: v for k, v in rv.items() if k != 'judge'}, dict(rv, seats=[dict(SEAT, lens='ux')])):
@@ -302,11 +303,12 @@ class PlanRoutes(unittest.TestCase):
         self.assertIn(f'plan decide {ID} F2 decline - --round 1', calls(), 'decide_command')
         self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), DECLINE['reason'], 'decide_reason_on_stdin')
         dh.write(os.path.join(F, 'conveyor-calls'), '')
-        # Bug it catches: a Reopen of a recorded decline refused on its way, so the decline stays in the gate's exceptions.
-        reopen = {'repo': 'sample', 'finding': 'F2', 'how': 'open', 'round': 3}
+        # Bug it catches: a Reopen of a recorded decline refused on its way, so the decline stays in the gate's exceptions;
+        # or its decided dropped, so `plan decide` cannot refuse it over a newer decline of the same finding.
+        reopen = {'repo': 'sample', 'finding': 'F2', 'how': 'open', 'round': 3, 'decided': 2}
         r = dh.post(f'/api/plans/{ID}/decide', reopen, self.adm)
         self.assertEqual(r.status, 200, f'reopen_200: POST decide {reopen} answered {r!r}')
-        self.assertIn(f'plan decide {ID} F2 open --round 3', calls(), 'reopen_command')
+        self.assertIn(f'plan decide {ID} F2 open --round 3 --decided 2', calls(), f'reopen_command: POST decide {reopen} ran {calls()!r}')
         dh.write(os.path.join(F, 'conveyor-calls'), '')
         # A decision with no round, or one not a whole number above 0, is refused: `plan decide` would then record it
         # on whatever round is the latest, another finding of the same id.
@@ -399,6 +401,20 @@ class PlanRoutes(unittest.TestCase):
         for bad in (old + '&frame=' + 'A' * 32, old + '&frame=x', '/plan/mockup-seen?frame=x', '/plan/mockup-seen'):
             r = dh.get(bad, self.adm)
             self.assertEqual(r.status, 400, f'frame_bad_shape: GET {bad} answered {r!r}')
+
+    def test_mockup_frame_token_outlives_a_restart(self):
+        # Bug it catches: the frames served were noted in the server's memory alone, so after `dashboard.sh --restart`
+        # Save of a pin put on a frame served before it got 404, and a good pin was refused.
+        dh.write(MOCKUP, '<p>kept</p>')
+        served = mockup_get('<p>kept</p>') + '&frame=' + 'c' * 32
+        self.assertEqual(dh.get(served, self.adm).status, 200, f'frame_served: GET {served}')
+        with ds.PLAN_FRAMES_LOCK:
+            ds.PLAN_FRAMES.clear()  # a restart: a new server starts with no frame in memory
+        r = dh.get('/plan/mockup-seen?frame=' + 'c' * 32, self.adm)
+        self.assertEqual((r.status, r.text), (200, '{"served": true}'), f'seen_after_restart: GET plan/mockup-seen of a frame served before the restart answered {r!r}')
+        dh.cli_add('ana', PW2)
+        r = dh.get('/plan/mockup-seen?frame=' + 'c' * 32, dh.login(user='ana', password=PW2)[1])
+        self.assertEqual(r.status, 404, f'seen_other_user_after_restart: GET plan/mockup-seen of another user\'s frame answered {r!r}')
 
     def test_mockup_goes_out_cleaned_under_the_sandbox_csp(self):
         # Bug it catches: the model-written mockup served as it is, so its script, event handler or outside URL runs or

@@ -50,15 +50,15 @@
       parent: 'Waits for its parent card to land', approve: 'Approve before build (Needs you)', other: 'Skipped by a rule',
     }[r.kind]));
   }
-  // An umbrella is never picked: a release would clear the hold and build nothing, so it has no Queue. A card that
+  // An umbrella is never picked: the engine refuses a release of its hold (splitrefuse, lib/control.sh), so it has no Queue. A card that
   // waits on another issue is not in the pick order: it can be held, not moved. One held only by that wait is in Held
   // and can still be held by you, so it is not picked once the issue it waits on closes. Under a sort (sorted(),
   // board-filters.js) the Queue does not show the pick order, so it moves a card only in Column order.
   const movesOf = (item, col) => ({ mine: col === 'held' && kinds(item).includes('you') && !slicesOf(item).length && !splitHold(item),
     ordered: col === 'queue' && !waiting(item) && !sorted('queue'), heldWait: col === 'held' && waitsOnly(item) });
   // Start now (`control now <issue>`, or `control now <card id>` for a card with no GitHub issue), on each card of Held
-  // and Queue: Conveyor releases the card and builds it at the next pick, ahead of the order
-  // and beyond the cap when no slot is free. It spends a card's cost, so it acts on the second click (guarded). Not on
+  // and Queue: Conveyor releases the card and builds it at the first pick with room for it, ahead of the order,
+  // under the cap or beyond it (nowSaid). It spends a card's cost, so it acts on the second click (guarded). Not on
   // a split's umbrella (never built itself) or a card that waits on an open issue it depends on, unless control force
   // sent it past them (the engine's own test, nowrefuse in lib/control.sh), nor once Depends on… added an issue, until
   // a snapshot shows what it waits on (depSaid): the engine refuses those, and its refusal of any other shows on the
@@ -72,38 +72,72 @@
   function startNow(item) {
     const n = String(item.issue), t = nowName(n);
     return guarded(`now:${S.d.repo}:${n}`, 'spend', 'Start now', `Click again to start ${t} now`, 'now',
-      `Start ${t} now: Conveyor builds it at the next pick, beyond the cap when no slot is free`, () => send('now', [n]));
+      `Start ${t} now: Conveyor builds it at the first pick with room for it, under the cap or beyond it`, () => send('now', [n]));
   }
   // What the next pick does: a record the host just answered with says it before the snapshot does (st); and who
   // stopped the picks, in one line with how to start them again, or null (why). The bar shows both. A record that
-  // says run is held, as state() in lib/control.sh holds it, against the guard (the snapshot's reading) and the daily
-  // dollar limit (90% of the record's rule dayusd, against the snapshot's spend of today), in that order.
+  // says run before the snapshot does is in the state the engine gives a record of mode run (the snapshot's
+  // runState: statenow() in pylib/snapshot/healthin.py, with the picker's own guard, disk and daily-limit checks and
+  // spend). That state holds only for the guard and daily limit of the snapshot's record: when the record (c) sets
+  // another guard or daily limit (Rules saved one before the Run), or the snapshot has no runState, the Board cannot
+  // know what the next pick does, and the state is resuming until the next snapshot, never a guess of running or paused.
+  // The snapshot's record has both limits (ctl() merges lib/control-defaults.json); a limit it does not name is not
+  // one the engine judged, so only the limits it names are compared.
+  const RESUMING = 'Conveyor checks the weekly-limit guard and the daily limit at the next pick. The Board shows what it found in about a minute.';
   function runState(d, c) {
-    const reading = d.guard ? d.guard.reading : null, day = c.rules ? c.rules.dayusd : null;
-    if (num(c.guard) !== null && num(reading) !== null && reading >= c.guard) return 'paused by guard';
-    if (num(day) !== null && day > 0 && num(d.todayUsd) !== null && d.todayUsd * 100 >= day * 90 - 1e-6) return 'paused by daily limit';
-    return 'running';
+    const s = d.control && typeof d.control === 'object' ? d.control : {}, rules = (r) => (r.rules && typeof r.rules === 'object' ? r.rules : {});
+    const moved = ('guard' in s && num(c.guard) !== num(s.guard)) || ('dayusd' in rules(s) && num(rules(c).dayusd) !== num(rules(s).dayusd));
+    return typeof d.runState === 'string' && d.runState && !moved ? d.runState : 'resuming';
+  }
+  // The state of the record the host just answered with (c), or the snapshot's (d.state) when it says no other mode.
+  function recordState(d, c) {
+    const mode = c ? c.mode : null;
+    return S.ctl && mode !== (d.control || {}).mode ? (mode === 'run' ? runState(d, c) : { pause: 'paused', stop: 'stopped' }[mode]) : d.state;
+  }
+  // The guard's hold in the engine's one line, health's guard.said (guardhold(), lib/control.sh), made a sentence:
+  // it names the reading the guard must go above. It speaks of the guard it was read at (guard.at): when g has
+  // another guard, or the snapshot has none, '' (pausedSaid's line with g's guard).
+  function guardSaid(st, d, g) {
+    const gs = st === 'paused by guard' && d.guard && typeof d.guard.said === 'string' && g && num(g.guard) !== null && g.guard === d.guard.at
+      ? d.guard.said.trim() : '';
+    return gs ? `${gs[0].toUpperCase()}${gs.slice(1)}${/[.!?]$/.test(gs) ? '' : '.'}` : '';
+  }
+  // The record the bar's state is read with: the answer's when its mode is not the snapshot's (own: the state is the
+  // answer's), else the snapshot's own, as its state, spend and reading are of that record, not of an answer that came
+  // after it. The pause line (pickState) and the weekly meter (board.js bar) both speak of its guard and limit.
+  function stateRecord() {
+    const d = S.d, c = ctl(), own = Boolean(S.ctl) && (c ? c.mode : null) !== (d.control || {}).mode;
+    return { own, c, g: own ? c : (d.control && typeof d.control === 'object' ? d.control : null) };
   }
   function pickState() {
-    const d = S.d, c = ctl(), mode = c ? c.mode : null;
-    const st = S.ctl && mode !== (d.control || {}).mode ? (mode === 'run' ? runState(d, c) : { pause: 'paused', stop: 'stopped' }[mode]) : d.state;
-    // The guard's hold in the engine's one line, health's guard.said (guardhold(), lib/control.sh), made a sentence:
-    // it names the reading the guard must go above. It speaks of the guard it was read at (guard.at): once Rules saves
-    // another guard, until the next snapshot, and when the snapshot has none, pausedSaid's line with the guard in force.
-    const gs = st === 'paused by guard' && d.guard && typeof d.guard.said === 'string' && c && num(c.guard) !== null && c.guard === d.guard.at
-      ? d.guard.said.trim() : '';
-    if (gs) return { st, why: `${gs[0].toUpperCase()}${gs.slice(1)}${/[.!?]$/.test(gs) ? '' : '.'}` };
-    return { st, why: S.ctx.pausedSaid(st, d.repo, c && num(c.guard) !== null ? c.guard : null, st === d.state ? d.reason : null,
-      { spent: d.todayUsd, estimate: d.todayEstimate, limit: c && c.rules ? c.rules.dayusd : null, reading: d.guard ? d.guard.reading : null }) };
+    const d = S.d, { c, g } = stateRecord(), st = recordState(d, c);
+    if (st === 'resuming') return { st, why: RESUMING };
+    const gs = guardSaid(st, d, g);
+    if (gs) return { st, why: gs };
+    return { st, why: S.ctx.pausedSaid(st, d.repo, g && num(g.guard) !== null ? g.guard : null, st === d.state ? d.reason : null,
+      { spent: d.todayUsd, estimate: d.todayEstimate, limit: g && g.rules ? g.rules.dayusd : null, reading: d.guard ? d.guard.reading : null }) };
   }
   // Start now's line once the host took it: a loop that does not run, Pause all projects (the machine's state: it leaves
   // the project's own state as it was), a paused or stopped project, the weekly-limit guard and the daily dollar limit
-  // still stop the pick, so the line says which ones stop it now.
+  // still stop the pick, so the line says which ones stop it now. The pick starts it under the cap when a slot is free,
+  // else beyond the cap while fewer than nowMax Start now cards run there (the snapshot's nowMax, NOWMAX in
+  // lib/control.sh: nowroom()). The Board cannot know which pick that is, nor whether the next pick runs (a cap Rules
+  // saved, a card that ends or still pushes, a project that resumes), so the line names that rule and never promises a
+  // pick. Only when the picks run and the belt shows nowMax Start now cards beyond the cap (a card that landed and still
+  // pushes has no beyond, so the count is never too high) does it say what frees room for the issue.
   function nowSaid(n) {
-    const all = S.ctx.machineState() === 'paused' ? S.ctx.pausedSaid('paused', null, null) : null;
-    const t = nowName(n), stop = S.d.loop === false ? `Conveyor's loop does not run for ${S.d.repo}.` : [all, pickState().why].filter(Boolean).join(' ');
-    return stop ? `${t} does not start yet. ${stop} Then ${t} starts at the next pick.`
-      : `${t} starts at the next pick, beyond the cap when no slot is free. The Board shows it in about a minute.`;
+    const all = S.ctx.machineState() === 'paused' ? S.ctx.pausedSaid('paused', null, null) : null, ps = pickState(), t = nowName(n);
+    const most = num(S.d.nowMax) !== null ? `while fewer than ${S.d.nowMax} Start now cards run there` : 'while Conveyor has one free for Start now';
+    const go = `${t} starts at the first pick with room for it: a free slot under the cap, else a slot beyond the cap ${most}. The Board shows its card when it starts.`;
+    const stop = S.d.loop === false ? `Conveyor's loop does not run for ${S.d.repo}.` : [all, ps.st === 'resuming' ? null : ps.why].filter(Boolean).join(' ');
+    if (stop) return `${t} does not start yet. ${stop} Then ${go}`;
+    if (ps.st === 'resuming') return `${ps.why} ${go}`;
+    const own = ownCols(S.d), beyond = own.building.concat(own.review).filter((x) => x && x.beyond === 'control now').length;
+    if (num(S.d.nowMax) === null || beyond < S.d.nowMax) return go;
+    return `${t} starts at the first pick with room for it. ${beyond} Start now cards already run beyond the cap, the most`
+      + ' Conveyor runs there. When a slot under the cap is free now, as after you raise Cards at once, that is the next pick.'
+      + ' When a card under the cap ends first, the pick after it starts the issue.'
+      + ' Else it starts beyond the cap at the first pick after one of those cards ends.';
   }
   // The card's keys, its drag and Queue act on the card as the last draw gave it (card.item): the Board keeps a card's
   // node through a refresh (rows(), parts/board-rows.js).
@@ -213,8 +247,7 @@
     a.addEventListener('click', (e) => {
       if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;  // a new tab or window opens it as a link
       e.preventDefault();
-      S.ctx.params({ view: 'rules' });
-      S.ctx.setTab('rules', true);
+      S.ctx.setTab('rules', true, { view: 'rules' });  // in the new address alone: Back returns to this one as it was
     });
     return a;
   }
@@ -370,7 +403,7 @@
     const ul = h('ul', 'board-slices'), raw = unshaped();
     um.forEach((n) => {
       // A slice being built names its step, as the umbrella's part does (parts/board-push.js parents()): its state chip.
-      const st = sliceState(n, raw), li = h('li', 'board-slice');
+      const st = sliceState(n, raw, item.issue), li = h('li', 'board-slice');
       li.append(link(n), ' ', partChip(st));
       li.dataset.slice = String(n); li.dataset.state = st.state;
       ul.append(li);
@@ -399,26 +432,28 @@
       el.append(n);
     }
     if (col === 'held') heldWhy(el, item, bare);
-    if (bare) return;
-    moves(el, item, col);
-    if (col === 'held') changeView(el, item);
+    if (!bare) moves(el, item, col);
+    if (col === 'held') changeView(el, item, bare);
   }
   // A card the pick held again after someone changed its text since your release (the snapshot's open.held changed:
-  // {by, before, now}, lib/snapshot.sh): Show the change shows the text you said yes to beside the text now. The issues
-  // whose change is open stay so across redraws.
+  // {by, before, now}, lib/snapshot.sh): Show the change shows the text you said yes to and the text now, side by side,
+  // or one above the other on a narrow screen. The issues
+  // whose change is open stay so across redraws, and in Select (bare: the comparison open, with no button).
   const changeOpen = new Set();
-  function changeView(el, item) {
+  function changeView(el, item, bare) {
     const h = S.ctx.h, c = item.changed;
     if (!c || typeof c !== 'object' || typeof c.by !== 'string' || !c.by) return;
     const open = changeOpen.has(item.issue);
-    const b = button(open ? 'Hide the change' : 'Show the change', 'btn-quiet', 'show-change', `#${item.issue}: the text at your yes beside the text now`,
-      () => { if (changeOpen.has(item.issue)) changeOpen.delete(item.issue); else changeOpen.add(item.issue); draw(); });
-    b.setAttribute('aria-expanded', String(open));
-    // Its own row, not the card's .board-moves: the stylesheet shows those only at phone width, where they stand in
-    // for dragging; nothing stands in for this button, so it shows at every width.
-    const acts = h('div', 'board-acts');
-    acts.append(b);
-    el.append(acts);
+    if (!bare) {
+      const b = button(open ? 'Hide the change' : 'Show the change', 'btn-quiet', 'show-change', `#${item.issue}: the text at your yes and the text now`,
+        () => { if (changeOpen.has(item.issue)) changeOpen.delete(item.issue); else changeOpen.add(item.issue); draw(); });
+      b.setAttribute('aria-expanded', String(open));
+      // Its own row, not the card's .board-moves: the stylesheet shows those only at phone width, where they stand in
+      // for dragging; nothing stands in for this button, so it shows at every width.
+      const acts = h('div', 'board-acts');
+      acts.append(b);
+      el.append(acts);
+    }
     if (!open) return;
     const before = typeof c.before === 'string' ? c.before : 'Not kept: the text at your yes was not saved', now = typeof c.now === 'string' ? c.now : '';
     const box = h('div', 'rules-change');
@@ -430,6 +465,8 @@
       const side = (label, text) => { const p = h('div', 'rules-change-side'); p.append(h('p', 'reason', label), S.ctx.textRows(text, 'seen', 'Copy the text')); return p; };
       box.append(side('At your yes', before), side('Now', now));
     }
+    // In Select a press on the row checks it (board-select.js listen()), so the bare comparison has no Copy buttons.
+    if (bare) box.querySelectorAll('.output-acts').forEach((x) => x.remove());
     el.append(box);
   }
   // What a card has under its own lines (card): its seats. A main-red fix card has no issue to keep settings by. A
@@ -474,6 +511,21 @@
     if (typeof redraw === 'function') footers.set(panel, redraw);
     const was = li.querySelector(':scope > .board-foot'), focus = focusIn(was, li.ownerDocument.activeElement);
     if (was) was.remove();
+    footLines(li, panel, c, acts, own, fold, focus);
+    keepTip(was, li.querySelector(':scope > .board-foot'));
+  }
+  // An item of the lines drawn before (was) whose tip is open (its aria-describedby: openTip, parts/app-tabs.js) takes
+  // the place of its copy in the lines drawn now (box), when the two are drawn the same: the tip stays open, as tick()
+  // (parts/app-feed.js) closes a tip whose item left the page. A copy with other words or another tip is left as drawn.
+  function keepTip(was, box) {
+    const a = was && box ? was.querySelector('[data-tip][aria-describedby]') : null;
+    if (!a) return;
+    const b = box.querySelectorAll('[data-tip]')[Array.from(was.querySelectorAll('[data-tip]')).indexOf(a)], plain = a.cloneNode(true);
+    plain.removeAttribute('aria-describedby');
+    if (b && plain.isEqualNode(b)) b.replaceWith(a);
+  }
+  // foot's lines of the row li, with the old lines already taken out (focus: the control the focus was on there).
+  function footLines(li, panel, c, acts, own, fold, focus) {
     // The Inspector of a landed card has the lines of its Landed today row (as below, when the part lists no such card).
     const asRow = panel === 'inspect' && c && c.landed === true ? 'landed' : panel;
     if (!S.d || S.ctx.picking()) { late = true; rowFoot(li, asRow, c, own || S.ctx, focus, fold); return; }
@@ -557,12 +609,12 @@
   // slot beyond the cap it takes, and why. Gives el back.
   function beltNote(el, item, ctx) {
     const h = ctx.h, named = typeof item.gaveWay === 'string' && item.gaveWay.trim() !== '';
-    if (named || num(item.gaveWay) !== null) {
+    const tip = window.BELT_RULES.gaveWayTip(item);  // the hover's words (parts/belt-rules.js); null: it waits behind none
+    if (tip) {
       const p = h('p', 'board-from board-gaveway'), span = h('span', null, 'Waiting behind ');
       if (named) window.DASH_APP.text.fill(span, item.gaveWay, null, new Set(), 'declined');
       else span.append(`#${item.gaveWay}`);
-      p.append(ctx.tip(span,
-        `It let ${named ? item.gaveWay.replace(/`/g, '') : `#${item.gaveWay}`} land first. While it waits, it ${item.gaveWayFixing ? 'fixes its failed tests' : 'fits its change onto main'}.`));
+      p.append(ctx.tip(span, tip));
       el.append(p);
     }
     // Start now on a card with no issue: the mark names it by its card id (BELT_RULES.beyondText, parts/belt-rules.js).
@@ -591,8 +643,9 @@
   // server (GET donewhen: `conveyor.sh history donewhen <card>` on the build machine) each time the owner opens the
   // line, and again while it is open when the card's check or step changes (its stamp: a review's answer leaves the
   // check's count as it was, but moves the card's step). The summary keeps the focus across the draw (data-act).
-  // The line stays open by card, not by panel: a card that moves (On the belt to Landed today) keeps it open, and each
-  // stamp is read and kept on its own. A card with no check shows nothing.
+  // On the Board's rows the line stays open by card, not by panel: a card that moves (On the belt to Landed today) keeps
+  // it open. A panel that keeps its own open state (the Card Inspector: fold) opens and closes it apart from the rows.
+  // Each stamp is read and kept on its own. A card with no check shows nothing.
   // The check's failed lines (failed), as a list, with url's file links (null: none).
   function dwFailed(failed, url) {
     const h = S.ctx.h, ul = h('ul', 'board-donewhen-list');
@@ -600,9 +653,9 @@
     failed.forEach((x) => ul.append(T.fill(h('li', null), x, url, known, 'dw')));
     return ul;
   }
-  // P: the card's project (its file links), or null (no links). fold: { open(), set(open) }, the line's open state where
-  // a panel keeps its own (the Card Inspector: open until the owner closes it there); else the Board's, by card
-  // (S.dwOpen: closed until the owner opens it).
+  // P: the card's project (its file links), or null (no links). fold: { open(), set(open), fresh }, the line's open
+  // state where a panel keeps its own (the Card Inspector: open until the owner closes it there; fresh: true on the
+  // first draw of a view); else the Board's, by card (S.dwOpen: closed until the owner opens it).
   function doneWhen(el, item, P, fold = null) {
     const h = S.ctx.h, d = item.doneWhen, url = P ? P.d.repoUrl : null;
     if (!d || typeof d !== 'object' || num(d.items) === null) return;
@@ -614,21 +667,32 @@
     sum.dataset.act = 'donewhen';
     det.append(sum);
     if (failed.length) det.append(dwFailed(failed, url));
-    if (card) {
-      const stamp = JSON.stringify([d, item.step, item.stepAt, item.time]), got = S.dw.get(JSON.stringify([card, stamp])), at = card;
-      const keep = fold || { open: () => S.dwOpen.has(at), set: (o) => { if (o) S.dwOpen.add(at); else S.dwOpen.delete(at); } };
-      det.open = keep.open();
-      det.addEventListener('toggle', () => {
-        if (det.open === keep.open()) return;  // the draw's own open, not the owner's
-        keep.set(det.open);
-        if (det.open) readDoneWhen(item, stamp, true);
-        relength();
-      });
-      // An open line of a card with a newer check reads its items again, after this draw.
-      if (det.open && !got) Promise.resolve().then(() => readDoneWhen(item, stamp));
-      if (got) dwGot(det, got, failed, url);
-    }
+    if (card) dwOpenLine(det, item, card, fold, failed, url);
     el.append(det);
+  }
+  // The open state, its toggle and the items' read of a card's line (det), by doneWhen's fold.
+  function dwOpenLine(det, item, card, fold, failed, url) {
+    const stamp = JSON.stringify([item.doneWhen, item.step, item.stepAt, item.time]), got = S.dw.get(JSON.stringify([card, stamp]));
+    const keep = fold || { open: () => S.dwOpen.has(card), set: (o) => { if (o) S.dwOpen.add(card); else S.dwOpen.delete(card); } };
+    det.open = keep.open();
+    // The open this line last showed (shown): the toggle of the draw's own open finds the line as it was drawn, also
+    // when it comes after a later draw took the line off the page and the owner's close was kept, so it opens nothing.
+    let shown = det.open;
+    det.addEventListener('toggle', () => {
+      const was = shown;
+      shown = det.open;
+      if (det.open === was || det.open === keep.open()) return;  // the draw's own open, not the owner's
+      keep.set(det.open);
+      if (det.open) readDoneWhen(item, stamp, true);
+      // A line a redraw took off the page before its toggle came: the line drawn in its place shows the owner's open.
+      if (!det.isConnected) drawn();
+      relength();
+    });
+    // An open line of a card with a newer check reads its items again, after this draw; a panel's line on its first
+    // draw of a view (fold.fresh) reads again items whose read failed, as the owner's open does.
+    const again = Boolean(fold && fold.fresh && got && got.error);
+    if (det.open && (!got || again)) Promise.resolve().then(() => readDoneWhen(item, stamp, again));
+    if (got) dwGot(det, got, failed, url);
   }
   // The read of a card's items (got: busy, data or error) in its open line (det).
   function dwGot(det, got, failed, url) {
@@ -700,6 +764,6 @@
     ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
       unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
       ownCols, projectOf, seats, seatsNote, draw, guarded, sorted, selKey, selBox } = shared);
-    return { chipsOf, rulesLink, card, foot, footChanged, footNote, pickState, nowSaid, startOn, laneWait, drawn, startable, movesOf, depend, depNumbers, waitingChip };
+    return { chipsOf, rulesLink, card, foot, footChanged, footNote, pickState, stateRecord, nowSaid, startOn, laneWait, drawn, startable, movesOf, depend, depNumbers, waitingChip };
   });
 })();

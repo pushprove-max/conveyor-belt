@@ -161,6 +161,9 @@ def pushwhy(h, chk, fx, ctl):
         t += ", and the rule Push when a card lands is off: push main with Push now"
     elif h.get("loop") is not True:
         t += ", and no loop is running to pick it or push main: start the loop"
+    # Before the paused branch: a resume keeps --only, so the loop would still pick no fix card.
+    elif fx.get("only") is True:
+        t += ", and the loop runs only the issues given to --only, so it picks no fix card: stop it and start the loop without --only"
     elif st == "queued" and h.get("state") != "running":
         t += f", and the loop is {tostring(h.get('state'))}, so it picks no card: resume the loop"
     return t

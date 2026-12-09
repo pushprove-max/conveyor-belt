@@ -4,15 +4,15 @@
 // Previous and Next. A stage is done when the plan has saved its artifact, and is open only when each stage before it
 // is done (CT_SHELL.planStages): a click never marks one done. The plans are the project's, from GET api/plans?repo=
 // (`conveyor.sh plan list`, dashboard_server_plans.py); the plan in view is the one opened with Resume plan in Saved
-// plans, else the newest (CT_SHELL.planInView). It holds one project at a time (no `projects`: the steering bar picks
+// plans or just started (none until a list read holds it), else the newest (CT_SHELL.planInView). It holds one project at a time (no `projects`: the steering bar picks
 // it), and each project keeps its own draft (the stage and plan in view, and stage 1's source, record, brief, seats
 // and armed action) while another is steered. It is drawn from the Rules part, as
 // parts/heals-page.js is from the Declined part, and is no entry of the panel list (panels/index.js), which names the
 // server's parts: this file registers it as it loads. Its tab asks for the steered project's Rules part, and waits for
 // it (app-tabs.js PART_TABS). CT_SHELL is read at each draw, as index.html loads parts/ct-shell-rules.js after
 // panels/index.js.
-// Stage 1, Start plan: a source (CT_SHELL.PLAN_SOURCES) with its list of records (CT_SHELL.planRecords: the Board
-// part's open issues, the Rules part's research reports, the Health part's Foreman notes; read with reads), whose pick
+// Stage 1, Start plan: a source (CT_SHELL.PLAN_SOURCES) with its list of records (CT_SHELL.planRecords: the Rules
+// part's open issues and research reports, the Health part's Foreman notes, read with reads), whose pick
 // fills the brief, the brief, and the Planner, Reviewer and Judge seats, each from its Rules role's CLIs and efforts
 // and the models a plan runs (CT_SHELL.planRoster, the Rules part's planModels); Start plan (POST api/plans, a new
 // plan). Saved plans has Resume plan for each plan, which opens it in the stepper and sends nothing, and Run turn again
@@ -35,7 +35,8 @@
   'use strict';
   const READ_MS = 30000;  // a project's plan list is read again on a draw at most this often
   const LOG_MS = 2000;  // a planner turn's log is read again this often while it has no end
-  // repo -> the project's own draft: {stage, open, source, record, brief, planner, reviewer, judge, armed, note, busy,
+  // repo -> the project's own draft: {stage, open, wait (the id a start returned, until a list read holds it:
+  // CT_SHELL.planInView), source, record, brief, planner, reviewer, judge, armed, note, busy,
   // chat (the chat log, each line with the id of its plan), lines (by plan id, '' with no plan: the chat text typed and
   // not sent), live (the turn whose answer is read now), dec (stage 2's, by plan: parts/plan-decisions.js stateOf), rev
   // (stage 4's, by plan: parts/plan-review.js stateOf)}
@@ -47,11 +48,11 @@
   const SEATS = [['planner', 'Planner', 'builder'], ['reviewer', 'Reviewer', 'reviewer'], ['judge', 'Judge', 'judge']];  // [seat, name, its Rules role]
   // talk (by plan id, its saved talk as last read: readTalk()) is the draft's too.
   const draftOf = (repo) => {
-    if (!drafts.has(repo)) drafts.set(repo, { stage: 1, open: null, source: 'prompt', record: '', brief: '', planner: null, reviewer: null, judge: null, armed: null, note: null, busy: false, chat: [], lines: {}, live: null, dec: {}, talk: {} });
+    if (!drafts.has(repo)) drafts.set(repo, { stage: 1, open: null, wait: null, source: 'prompt', record: '', brief: '', planner: null, reviewer: null, judge: null, armed: null, note: null, busy: false, chat: [], lines: {}, live: null, dec: {}, talk: {} });
     return drafts.get(repo);
   };
   const readOf = (repo) => { if (!reads.has(repo)) reads.set(repo, { list: null, failed: null, busy: false, again: false, at: 0 }); return reads.get(repo); };
-  const planOf = (repo) => CT().planInView(readOf(repo).list, draftOf(repo).open);  // the plan the stepper shows
+  const planOf = (repo) => CT().planInView(readOf(repo).list, draftOf(repo).open, draftOf(repo).wait);  // the plan the stepper shows
   const idOf = (plan) => (plan ? plan.id : null);
   // The chat lines of plan (null: those said with no plan): a plan opened shows its own talk, never another plan's:
   // its saved talk (readTalk()) and the lines this page said for it, in run order (CT_SHELL.planChat).
@@ -69,12 +70,28 @@
   const shows = (el, repo) => Boolean(el.firstChild && el.firstChild.dataset && el.firstChild.dataset.repo === repo);
   // The page drawn again, if it still shows project repo's stepper.
   const redraw = (repo) => { if (view && view.repo === repo && shows(view.el, repo)) paint(); };
+  // fn run now, or once a mouse press held now ends (after its click), so a draw never replaces the control the press
+  // went down on: a field left by that press fires its change between mouse down and mouse up.
+  const afterPress = (() => {
+    const later = [];
+    let held = false;
+    document.addEventListener('mousedown', () => { held = true; }, true);
+    document.addEventListener('mouseup', () => {
+      held = false;
+      if (later.length) setTimeout(() => later.splice(0).forEach((fn) => fn()));
+    }, true);
+    return (fn) => (held ? later.push(fn) : fn());
+  })();
   // Project repo's plan list read now into its read: a promise that ends once it is kept, or its failure is.
   function readNow(repo) {
     const r = readOf(repo);
     return window.fetch(`api/plans?repo=${encodeURIComponent(repo)}`)  // the server answers with Cache-Control: no-store
       .then((res) => (res.ok ? res.json() : res.text().then((t) => Promise.reject(new Error(String(t).trim() || `the server answered ${res.status}`)))))
-      .then((list) => { r.list = Array.isArray(list) ? list : []; r.failed = null; }, (e) => { r.failed = (e && e.message) || String(e); })
+      .then((list) => {
+        r.list = Array.isArray(list) ? list : []; r.failed = null;
+        const dr = draftOf(repo);
+        if (dr.wait && r.list.some((x) => x && x.id === dr.wait)) dr.wait = null;  // the started plan is read: no more wait
+      }, (e) => { r.failed = (e && e.message) || String(e); })
       .finally(() => { r.at = Date.now(); });
   }
   // The project's plan list, read when it has none or is READ_MS old; the page is drawn again once it comes, if it
@@ -132,7 +149,7 @@
   function head(h, ctx, plan, r) {
     const row = h('div', 'onboard-line plan-head');
     if (plan) {
-      const seat = [plan.cli, plan.model, plan.effort].filter((x) => typeof x === 'string' && x).join(' · ');
+      const seat = seatWords(plan);
       row.append(h('strong', null, `Plan ${plan.id}`), ctx.chip(typeof plan.state === 'string' && plan.state ? plan.state : 'saved', 'info'));
       if (seat) row.append(ctx.chip(seat, 'info'));
     } else row.append(h('strong', null, 'No plan open yet'), ctx.chip('Start or resume a plan to open stages 2 to 5', 'warn'));
@@ -237,7 +254,8 @@
         try { j = JSON.parse(t); } catch { j = null; }
         // The stepper goes to the plan the start made, by the id the server returned: the list's newest can be another
         // plan, as two plans started in one second tie on created.
-        if (a.act === 'start') { dr.brief = ''; dr.record = ''; dr.open = j && typeof j.plan === 'string' ? j.plan : null; }
+        // Until a list read holds it (dr.wait), the stepper shows no plan, not the list's newest, an older one.
+        if (a.act === 'start') { dr.brief = ''; dr.record = ''; dr.open = j && typeof j.plan === 'string' ? j.plan : null; dr.wait = dr.open; }
         // Run turn again opens the plan it runs, so its answer and its Stop show in that plan's chat (chatOf()).
         else if (a.act === 'resume' && j && typeof j.plan === 'string') dr.open = j.plan;
         const run = j && typeof j.plan === 'string' && Number.isInteger(j.run) && SAID[a.act];
@@ -273,20 +291,22 @@
     dr.chat.push(m);
     return m;
   }
-  // Action name (more, review, mockup, file or stop) of the newest plan armed in the bar, bound to its planRev; why it
+  // Action name (more, review, mockup, file or stop) of the plan in view armed in the bar, bound to its planRev; why it
   // cannot be armed goes to the chat for a chat command (chat), else to the bar. Like every action here, a stop is of
-  // the plan in view and never of another plan, whose answer the chat may still follow: its run is the run of that
-  // plan whose answer the chat follows (the one beside its Stop), or with none, the one the plan list says runs. The
-  // stop names that run, so the host refuses it when another run of the plan has started since (`plan stop`).
+  // the plan in view and never of another plan, whose answer the chat may still follow: its run is CT_SHELL.planStopRun's.
+  // The stop names that run, so the host refuses it when another run of the plan has started since (`plan stop`). A
+  // review is armed only while Review plan is open (stage 4, CT_SHELL.planStages), as its button is.
   function run(name, chat) {
     const { repo } = view, dr = draftOf(repo), r = readOf(repo), p = planOf(repo), D = window.PLAN_DEC;
     const fail = (text) => { if (chat) say(repo, 'error', text); else dr.note = { word: 'not armed', tone: 'bad', text }; paint(); };
     if (!p) return fail('Start or resume a plan first: there is no plan to run it on.');
     if (name === 'stop') {
-      const n = dr.live && dr.live.id === p.id ? dr.live.run : p.state === 'running' ? p.run : null;
+      const n = CT().planStopRun(dr.live, p);
       return n === null ? fail(`No run of plan ${p.id} is running.`) : armOn('stop', p, r.list, `Stop plan ${p.id}, run ${n}`, stopOf(n));
     }
     if (name === 'review') {
+      const st = stagesOf(repo, 4), shut = st.at !== 4 && st.stages.find((s) => s.n < 4 && !s.done);
+      if (shut) return fail(`Review plan is locked: ${shut.name} is not done yet.`);
       const x = window.PLAN_REVIEW.armOf({ plan: p, dr, seat: seatFor });
       return x.cannot ? fail(x.cannot) : armNewest('review', x.body, x.label);
     }
@@ -392,7 +412,7 @@
     log.scrollTop = log.scrollHeight;
   }
   // ---- stage 2, Decisions (parts/plan-decisions.js) ----
-  // The decision id of the newest plan, its state in the draft and the decisions read: null with no plan.
+  // The decision id of the plan in view, its state in the draft and the decisions read: null with no plan.
   function decOf(id) {
     const D = window.PLAN_DEC, dr = draftOf(view.repo), p = planOf(view.repo);
     if (!p) return null;
@@ -482,7 +502,7 @@
     pick(3);
   }
   // ---- stage 5, File held issues (parts/plan-file.js) ----
-  // Preflight: `plan preflight` of the newest plan, sent at once (it files nothing, so it is not armed). Its answer is
+  // Preflight: `plan preflight` of the plan in view, sent at once (it files nothing, so it is not armed). Its answer is
   // a pass, or a refusal (409) with the batch validator's own line; any other answer (no host, a time limit) is no
   // answer of the validator, and goes to the bar. The host checks the plan as it is when the preflight runs, which may
   // be a later rev than the one shown: so the plan list is read again after the answer, and the answer is kept on the
@@ -514,7 +534,7 @@
       }), (e) => { st.pre = null; dr.note = { word: 'not sent', tone: 'bad', text: `The Board could not reach the server: ${(e && e.message) || e}` }; })
       .finally(() => { dr.busy = false; redraw(repo); });
   }
-  // Your yes to the visible change of issue at of the newest plan, kept on its wording now (text).
+  // Your yes to the visible change of issue at of the plan in view, kept on its wording now (text).
   function approveVisible(at, text) {
     const dr = draftOf(view.repo), p = planOf(view.repo);
     if (!p) return;
@@ -567,7 +587,9 @@
       f.type = 'text'; f.id = `plan-${key}-other`; f.value = seat.model; f.placeholder = `a ${seat.cli} model`;
       f.setAttribute('aria-label', `${name} model, not listed`);
       f.addEventListener('input', () => { holder[prop] = Object.assign({}, holder[prop], { model: f.value }); edited(); });
-      f.addEventListener('change', () => move({}));
+      // Its change (the field left) keeps the seat as the menus would at once, and draws the page after a held press,
+      // so a click that left the field (Start plan, say) lands on the control it went down on.
+      f.addEventListener('change', () => { holder[prop] = CT().planSeatMove(role, holder[prop], {}, pm); const { repo } = view; afterPress(() => redraw(repo)); });
       box.append(f);
     }
     const effort = select(h, `plan-${key}-effort`, `${name} effort`, ro.efforts.length ? ro.efforts.map((e) => [e, e]) : [['', 'No effort']], seat.effort);
@@ -581,8 +603,8 @@
   // The records of the draft's source, from the parts the page reads now (CT_SHELL.planRecords): null for a source of
   // no record, or a list not read yet.
   function recsOf(dr) {
-    const app = window.DASH_APP, src = sourceOf(dr);
-    return src[2] ? CT().planRecords(src[0], { board: app.partData('board'), health: app.partData('health'), rules: view.d }, view.repo) : null;
+    const src = sourceOf(dr);
+    return src[2] ? CT().planRecords(src[0], { health: window.DASH_APP.partData('health'), rules: view.d }, view.repo) : null;
   }
   // The record menu of source src (the mockup's Select record, M1773-1779): its list recs (recsOf()), and a pick that
   // fills the brief with the record's (M1862-1865). A record picked that the list no longer has stays, marked so; a
@@ -620,7 +642,7 @@
     card.append(h('span', 'plan-label', 'Starting source'), srcs);
     if (src[2]) card.append(...recordEl(h, dr, src, recsOf(dr)));
     const lab = h('label', 'plan-label', 'Brief (needed to start)'), brief = h('textarea', 'field plan-brief');
-    lab.htmlFor = 'plan-brief'; brief.id = 'plan-brief'; brief.rows = 4; brief.maxLength = 20000; brief.value = dr.brief;
+    lab.htmlFor = 'plan-brief'; brief.id = 'plan-brief'; brief.rows = 4; brief.maxLength = CT().PLAN_MESSAGE_MAX; brief.value = dr.brief;
     brief.placeholder = 'What the plan is for';
     brief.addEventListener('input', () => { dr.brief = brief.value; edited(); });
     const seats = h('div', 'plan-seats');
@@ -659,11 +681,8 @@
   // The stepper goes to Decisions, as the mockup's onOpened does (M1906, M2564): a saved plan has its plan artifact,
   // which opens Decisions (CT_SHELL.planStages). Previous stage goes back to Saved plans.
   function openPlan(id) {
-    const dr = draftOf(view.repo);
-    dr.open = id;
-    dr.stage = 2;
-    paint();
-    view.ctx.focusQuiet(document.getElementById(`plan-stage-${dr.stage}`));
+    draftOf(view.repo).open = id;
+    pick(2);
   }
   function work(h, ctx, st, plan, r) {
     const s = st.stages[st.at - 1], next = st.stages[st.at], dr = draftOf(view.repo);
@@ -712,14 +731,14 @@
   // action whose plan has changed its rev since is dropped here, and the bar says so.
   function paint() {
     const { el, ctx, repo } = view, h = ctx.h, dr = draftOf(repo), r = readOf(repo), plan = planOf(repo);
-    if (dr.armed && !CT().planArmedLive(dr.armed, r.list)) {
-      dr.note = { word: 'not armed', tone: 'warn', text: `The plan changed since you armed "${dr.armed.label}" (now ${revWords(r.list, dr.armed.id)}). Arm it again.` };
-      dr.armed = null;
-    }
+    // A drop says why before the bar's answer, never in its place: that answer (a preflight's refusal, say) may show
+    // nowhere else on the page.
+    const drop = (text) => { dr.note = dr.note ? { ...dr.note, text: `${text} ${dr.note.text}` } : { word: 'not armed', tone: 'warn', text }; dr.armed = null; };
+    if (dr.armed && !CT().planArmedLive(dr.armed, r.list)) drop(`The plan changed since you armed "${dr.armed.label}" (now ${revWords(r.list, dr.armed.id)}). Arm it again.`);
     // A File armed while its gate held (stage 5, parts/plan-file.js) is dropped once it does not: a preflight that
     // refused since, say.
     const fg = dr.armed && dr.armed.act === 'file' && plan ? window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id)) : null;
-    if (fg && !fg.ok) { dr.note = { word: 'not armed', tone: 'warn', text: `File is no longer armed: ${fg.why}` }; dr.armed = null; }
+    if (fg && !fg.ok) drop(`File is no longer armed: ${fg.why}`);
     const st = stagesOf(repo, dr.stage);
     dr.stage = st.at; view.recs = JSON.stringify(recsOf(dr));
     const was = el.contains(document.activeElement) && document.activeElement.id ? document.activeElement.id : null;
@@ -734,7 +753,7 @@
     if (was && document.getElementById(was)) ctx.focusQuiet(document.getElementById(was));
   }
   // A draw, of a new Rules part or of the same one again (same: a snapshot that changed nothing, or the tab opened
-  // again, or of a new Board or Health part): the plan list is read again when it is READ_MS old, and the stepper drawn
+  // again, or of a new Health part): the plan list is read again when it is READ_MS old, and the stepper drawn
   // when it is not drawn for that project yet, or when the record list of its source is not the one drawn (an issue
   // closed, a report or a note added). Else it is left as it is, so a field keeps its caret.
   function show(el, data, ctx) {
@@ -754,9 +773,9 @@
     // The Rules part holds every project on the host ({repo, repos, others}), so the project steered is the one in
     // view (ctx.project).
     part: 'rules',
-    // Start plan's record lists: the open issues (the Board part, whose tab is asked with Plan's) and the Foreman
-    // notes (the Health part); a change of either draws the page again when the record menu's list changed (show()).
-    reads: ['board', 'health'],
+    // Start plan's record lists: the open issues and research reports (the Rules part itself) and the Foreman notes
+    // (the Health part); a change of either draws the page again when the record menu's list changed (show()).
+    reads: ['health'],
     rows: 'all',
     isEmpty: () => false,
     empty(el) { el.replaceChildren(); },

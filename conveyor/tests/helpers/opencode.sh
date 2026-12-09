@@ -51,3 +51,11 @@ echo '{"type":"text","timestamp":1,"sessionID":"'"$s"'","part":{"type":"text","t
 echo '{"type":"step_finish","timestamp":1,"sessionID":"'"$s"'","part":{"type":"step-finish","cost":0.01,"tokens":{"input":10,"output":5,"reasoning":0,"cache":{"read":58990,"write":1000}}}}'
 EOF
 }
+# The PreToolUse groups cardsettings() (lib/prompts.sh) writes for the pack hooks file <hooks> of the main folder
+# <main>, over card settings with no hooks and no cache lifetime: the engine's own dispatcher command and timeout.
+occardhooks() { # <main> <hooks json>
+  mkdir -p "$1/.conveyor" && printf '%s\n' "$2" > "$1/.conveyor/hooks.json" && echo '{}' > "$1/card.json" || return 1
+  # shellcheck disable=SC2034 # read by lib/prompts.sh, sourced next, and cardsettings()
+  ( MAIN=$1 HERE=$SRC CODE=$SRC CARD_SETTINGS=$1/card.json && . "$SRC/lib/prompts.sh" && cardttl() { :; } && bashcap() { :; } \
+    && cardsettings "$1/settings.json" && jq -c .hooks.PreToolUse "$1/settings.json" )
+}

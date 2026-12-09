@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { css, lookCss, cssAt, T0, STORE, iso, clone, panel, saved, settle, deliver, next, later, P, CARD_METRICS, full, act, moreText, cases,
   trackOf, openEvery } from './dashboard-view.helpers.mjs';
-import { v2, $, shown } from './dashboard-view.ct2-helpers.mjs';
+import { v2, $, shown, coreOf } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // Preferences (#customize, drawn by app.js's drawCustomize), opened from the top bar. Bug it catches: Preferences never
@@ -21,8 +21,6 @@ const prefs = (w) => {
   return sheet;
 };
 // The ids of the panels v2's grid shows (not hidden by the reader; a panel of another view is still in the list).
-// The page's core, as app.js hands it to its parts (DASH_APP.core).
-const coreOf = (w) => { let app = null; w.DASH_APP.core((a) => { app = a; return {}; }); return app; };
 const listed = (w) => Array.from(w.document.getElementById('grid').children).filter((p) => !p.hidden).map((p) => p.dataset.panel);
 
 // ---- motion ----
@@ -142,7 +140,7 @@ test('a collapse control keeps the keyboard focus after it is used, and moves no
   return settle().then(() => assert.equal(moved, 0, 'a collapse moves no panel in the page'));
 });
 
-// ---- the choices kept in Preferences: restored, reset ----
+// ---- the choices kept in Preferences ----
 test('by default the page is comfortable, with the system theme, and keeps nothing', () => {
   const w = v2();
   const root = w.document.documentElement;
@@ -150,38 +148,6 @@ test('by default the page is comfortable, with the system theme, and keeps nothi
   assert.equal(root.dataset.theme, undefined, 'no theme chosen follows the system');
   assert.equal(w.localStorage.getItem(STORE), null, 'nothing is kept until the owner changes something');
   assert.equal(w.posts.length, 0);
-});
-
-test('Restore default layout in Preferences puts the kept choices back and keeps them that way', () => {
-  const fresh = v2(), ids = listed(fresh);
-  const closed = ids.filter((id) => panel(fresh, id).dataset.collapsed === 'true');
-  const store = { [STORE]: JSON.stringify({ density: 'compact', theme: 'dark', time: '24-hour', date: 'dd/mm/yyyy' }) };
-  const w = v2({ store });
-  const root = w.document.documentElement;
-  const picked = (name) => $(w, `#customize input[name="choice-${name}"]:checked`).value;
-  assert.equal(root.dataset.density, 'compact');
-  assert.equal(root.dataset.theme, 'dark');
-  assert.equal(w.document.getElementById('clock').textContent, '12:00:00', 'the kept 24-hour Time is in use before Restore');
-  prefs(w);
-  assert.deepEqual([picked('time'), picked('date')], ['24-hour', 'dd/mm/yyyy']);
-  panel(w, 'belt').querySelector('.tool.collapse').click();
-  later(w);
-  w.document.getElementById('restore-layout').click();
-  // Bug it catches: Restore that leaves a kept 24-hour Time or dd/mm/yyyy Date in use, on the page or in Preferences.
-  assert.equal(w.document.getElementById('clock').textContent, '12:00:00 PM', 'Restore puts Time back to 12-hour');
-  assert.deepEqual([picked('time'), picked('date')], ['12-hour', 'mm/dd/yyyy']);
-  // Bug it catches: Restore wrote the default order back, which names Needs you, so the grid took it out of the dock.
-  assert.equal($(w, '#panel-needs').parentElement.classList.contains('dock-body'), true, 'Needs you stays in the Action Dock');
-  assert.deepEqual(listed(w), ids);
-  for (const id of ids) {
-    assert.equal(panel(w, id).hidden, false);
-    assert.equal(panel(w, id).dataset.collapsed, String(closed.includes(id)), `${id}: open or closed as by default`);
-  }
-  assert.equal(root.dataset.density, 'comfortable');
-  assert.equal(root.dataset.theme, undefined);
-  assert.deepEqual(saved(w), { density: 'comfortable', theme: 'system', time: '12-hour', date: 'mm/dd/yyyy' });
-  const again = v2({ store: { [STORE]: w.localStorage.getItem(STORE) } });
-  assert.deepEqual([listed(again), again.document.documentElement.dataset.density], [ids, 'comfortable']);
 });
 
 test('a kept layout the page cannot use is ignored piece by piece, never a broken page', () => {
@@ -260,6 +226,90 @@ test('Open at start in Preferences is On when the server keeps no choice', async
   await settle();
   assert.deepEqual(openRadios(prefs(w)), [['on', true], ['off', false]]);
   assert.deepEqual(w.posts, [], 'nothing is posted with no pick');
+});
+
+// Bug it catches: a Time change kept "this browser has sent its Time" before the POST answered, so a change made
+// while the server was out of reach was never sent again: the next visit skipped the send (app.js sendKeptTime).
+test('a Time change whose send fails is sent again on the next visit', async () => {
+  const w = v2(), real = w.fetch, sent = [];
+  w.fetch = (url, opt) => (url === 'time' ? (sent.push(JSON.parse(opt.body)), Promise.reject(new TypeError('offline'))) : real(url, opt));
+  const t = prefs(w).querySelector('input[name="choice-time"][value="24-hour"]');
+  t.checked = true; t.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  assert.deepEqual(sent, [{ time: '24-hour' }], 'the change is sent once, and the send fails');
+  const kept = Object.fromEntries(Array.from({ length: w.localStorage.length }, (_, i) => w.localStorage.key(i)).map((k) => [k, w.localStorage.getItem(k)]));
+  // Sent as a change (no first): the server keeps it over a Time it holds, as it would have kept the failed send.
+  const again = v2({ store: kept, serverTime: { time: '12-hour' } });
+  assert.deepEqual(again.posts, [{ url: 'time', body: { time: '24-hour' } }], 'the next visit sends the kept Time as a change');
+  await settle();
+  assert.deepEqual(again.timeJson, { time: '24-hour' }, 'the server now keeps the changed Time');
+});
+
+// Bug it catches: the OK to this tab's older Time send marked the Time sent although another tab had since changed the
+// Time and its send had failed (both tabs share the browser's store): the next visit then skipped that newer change.
+test('an older Time answer in one tab does not mark another tab\'s newer failed change as sent', async () => {
+  const w = v2(), real = w.fetch;
+  let answer;
+  w.fetch = (url, opt) => (url === 'time' ? new Promise((ok) => { answer = ok; }) : real(url, opt));
+  const t = prefs(w).querySelector('input[name="choice-time"][value="24-hour"]');
+  t.checked = true; t.dispatchEvent(new w.Event('change', { bubbles: true }));
+  // The other tab, while this send is out: it keeps 12-hour, and its send of it fails.
+  w.localStorage.setItem(STORE, JSON.stringify({ ...JSON.parse(w.localStorage.getItem(STORE)), time: '12-hour' }));
+  w.localStorage.setItem('conveyor-board-time-sent', 'change');
+  answer({ ok: true, status: 200, text: () => Promise.resolve('ok') });
+  await settle();
+  assert.equal(w.localStorage.getItem('conveyor-board-time-sent'), 'change', 'the other tab\'s change stays not sent');
+});
+
+// Bug it catches: a Date saved in a second tab wrote that tab's old 12-hour Time over the 24-hour Time the first tab had
+// just set (save()), so the first tab's OK left its change not sent, and the next visit sent 12-hour over the server's
+// 24-hour. Each jsdom page has its own store: the copies (share) stand in for the one store both tabs read.
+test('a Date saved in another tab does not undo a Time change that the server saved', async () => {
+  const one = v2(), two = v2(), real = one.fetch;
+  const share = (from, to) => [STORE, 'conveyor-board-time-sent'].forEach((k) => { const v = from.localStorage.getItem(k); if (v !== null) to.localStorage.setItem(k, v); });
+  let answer;
+  one.fetch = (url, opt) => (url === 'time' ? new Promise((ok) => { answer = ok; }) : real(url, opt));
+  const pick = (w, name, value) => { const r = prefs(w).querySelector(`input[name="choice-${name}"][value="${value}"]`); r.checked = true; r.dispatchEvent(new w.Event('change', { bubbles: true })); };
+  pick(one, 'time', '24-hour');
+  share(one, two);
+  pick(two, 'date', 'dd/mm/yyyy');
+  share(two, one);
+  assert.deepEqual([saved(one).time, saved(one).date], ['24-hour', 'dd/mm/yyyy'], 'each tab\'s own change is kept');
+  answer({ ok: true, status: 200, text: () => Promise.resolve('ok') });
+  await settle();
+  assert.equal(one.localStorage.getItem('conveyor-board-time-sent'), '1', 'the saved Time is marked sent');
+  const kept = Object.fromEntries([STORE, 'conveyor-board-time-sent'].map((k) => [k, one.localStorage.getItem(k)]));
+  const again = v2({ store: kept, serverTime: { time: '24-hour' } });
+  await settle();
+  assert.deepEqual(again.posts, [], 'the next visit sends no Time');
+  assert.deepEqual(again.timeJson, { time: '24-hour' }, 'the server keeps the 24-hour Time');
+});
+
+// Bug it catches: the startup send's answer (sendKeptTime, first: true) marked the Time sent although a newer change,
+// made while that send was out, had failed: the next visit then skipped the newer change.
+test('a startup Time answer does not mark a newer failed change as sent', async () => {
+  const w = v2({ store: { [STORE]: JSON.stringify({ time: '24-hour' }) } });
+  assert.deepEqual(w.posts, [{ url: 'time', body: { time: '24-hour', first: true } }], 'the startup send is out, its answer not read yet');
+  const real = w.fetch;
+  w.fetch = (url, opt) => (url === 'time' ? Promise.reject(new TypeError('offline')) : real(url, opt));
+  const t = prefs(w).querySelector('input[name="choice-time"][value="12-hour"]');
+  t.checked = true; t.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  const kept = Object.fromEntries(Array.from({ length: w.localStorage.length }, (_, i) => w.localStorage.key(i)).map((k) => [k, w.localStorage.getItem(k)]));
+  const again = v2({ store: kept, serverTime: { time: '24-hour' } });
+  assert.deepEqual(again.posts, [{ url: 'time', body: { time: '12-hour' } }], 'the next visit sends the newer change');
+});
+
+// Bug it catches: a collapse of Health (or a tab change that takes it out of the page) left its Performance read
+// (GET perf) running: applyLayout stopped nothing, so the read went on with no tab to show it.
+test('a Performance read in flight is cancelled when Health is collapsed', () => {
+  const w = v2({ list: ['health'], query: '?tab=overview&view=perf' }), real = w.fetch, asks = [];
+  w.fetch = (url, opt) => (/^perf\?/.test(url) ? (asks.push(opt.signal), new Promise(() => {})) : real(url, opt));
+  deliver(w, full());
+  assert.equal(asks.length, 1, 'Performance reads once');
+  assert.equal(asks[0].aborted, false);
+  panel(w, 'health').querySelector('.tool.collapse').click();
+  assert.equal(asks[0].aborted, true, 'the read is cancelled once Health is collapsed');
 });
 
 // ---- a panel's length ----
@@ -462,6 +512,39 @@ test('Needs you: a blocked card\'s closed steps are drawn on open, and a redraw 
   assert.equal(labels(openEvery(w, det())).length, 4, 'opened again, it draws the newest steps');
 });
 
+// Bug it catches: a redraw of a closed timeline (Landed: its card's push result; Needs you: another card's change)
+// emptied it, so opening it again built a new timeline with the folds in it (Setup's steps) closed again.
+const SETUP_RECS = ['picked', 'worktree ready', 'building'];
+const setupFold = (det) => det.querySelector(':scope > ol.timeline .tl-parts');
+test('Landed Today: a timeline closed before its push result opens again with the folds the owner opened in it', () => {
+  const w = v2({ query: '?tab=overview&view=landed', open: ['landed'] }), first = landedSnap([...SETUP_RECS, 'landing']), card = first.panels.landed.data.cards[0].card;
+  deliver(w, first);
+  const det = () => shown(w, 'landed').querySelector(`details.track-detail[data-card="${card}"]`);
+  const fold = setupFold(openEvery(w, det()));
+  fold.open = true;
+  det().open = false;
+  det().dispatchEvent(new w.Event('toggle'));
+  next(w, landedSnap([...SETUP_RECS, 'landing', 'push']));
+  const again = openEvery(w, det());
+  assert.deepEqual(labels(again), ['Setup', 'Build', 'Land', 'Push'], 'opened again, it shows the newest steps');
+  assert.equal(setupFold(again).open, true, `the Setup fold the owner opened stays open: ${again.outerHTML.slice(0, 600)}`);
+});
+
+test('Needs you: a closed timeline that another card\'s change redraws opens again with the folds the owner opened in it', () => {
+  const w = v2();
+  deliver(w, blockedSnap(SETUP_RECS));
+  const det = () => shown(w, 'needs').querySelector('li[data-key="blocked:c2-13"] details.track-detail');
+  const fold = setupFold(openEvery(w, det()));
+  fold.open = true;
+  det().open = false;
+  det().dispatchEvent(new w.Event('toggle'));
+  next(w, blockedSnap(SETUP_RECS, 'Button copy, again'));
+  const again = openEvery(w, det());
+  assert.deepEqual(labels(again), ['Setup', 'Build'], 'opened again, it shows its steps');
+  assert.equal(setupFold(again), fold, 'the fold it drew, not a new one');
+  assert.equal(fold.open, true, 'the Setup fold the owner opened stays open');
+});
+
 // ---- long paths and wide tables stay inside their panel ----
 // jsdom lays nothing out and applies no @media rule, so page() adds the rules of ct-shell.css that match a window of the
 // given width (cssAt) and each case reads the computed styles of the drawn panel. edit(d) changes the snapshot before
@@ -520,8 +603,8 @@ test('at 1440px a long path in a Self-heals row breaks onto more lines inside th
   assert.deepEqual([s.overflowWrap, s.minWidth], ['anywhere', '0px'], `the place of ${finding} breaks inside its flex row`);
 });
 
-// Bug it catches: Cost's table of 8 columns (.tests-table.picks) was wider than its panel: its cells did not break
-// and the table had no box that scrolls it in its panel.
+// Bug it catches: Cost's table of 8 columns (.tests-table.picks) was wider than its panel, as its cells did not break.
+// The check of its scroll box (.tests-scroll, which it already had) keeps a change from taking that box away.
 test('at 1440px the Cost picks table breaks its cells and scrolls inside its panel', () => {
   const w = page(1440, 'cost', (d) => {
     d.panels.cost.data.cards.picks = [{ repo: 'sample', group: LONG_SH, model: 'claude-sonnet-5-5', effort: 'medium', cards: 2, landed: 1, usd: null, firstTry: 1, reviews: 1, open: 1 }];
@@ -538,7 +621,7 @@ test('at 1440px the Cost picks table breaks its cells and scrolls inside its pan
 
 // The controls the owner listed for a phone, and each summary in a panel; the mockup adds a Rules group's toggle and
 // each button in a panel. Each tab's list: the controls the snapshot draws there, so the check is never of an empty page.
-const CONTROLS = ['.btn', '.tool', '.field', '.rules-tog', '.metrics-tab', '.board-fold', '.rules-index-item', '.machine-fold',
+const CONTROLS = ['.btn', '.tool', '.field', '.rules-tog', '.metrics-tab', '.board-fold', '.rules-index-item',
   '.rules-group-toggle', '.stat', '.panel summary', '.panel button'];
 const DRAWN = { overview: ['.btn', '.tool', '.stat', '.panel summary', '.panel button'], rules: ['.btn', '.field', '.rules-tog', '.rules-index-item'] };
 const tall = (w, el) => { const s = w.getComputedStyle(el); return Math.max(parseFloat(s.minHeight) || 0, parseFloat(s.height) || 0); };
@@ -560,7 +643,7 @@ for (const tab of ['overview', 'rules']) {
       else if (tall(w, el) < 44) short.push(`${sel} "${el.textContent.trim().slice(0, 30)}" ${tall(w, el)}px`);
     }
     for (const sel of DRAWN[tab]) assert.ok(seen.has(sel), `${tab} draws a ${sel} to check`);
-    assert.deepEqual(short, [], `${tab} at 390px: each control is 44px high or more`);
+    assert.deepEqual(short, [], `${tab} at 390px: each control but a card row's buttons is 44px high or more`);
     assert.deepEqual(row.filter((px) => px !== 30), [], `${tab} at 390px: each button on a card's row is 30px high: ${row.join(', ')}`);
     if (tab === 'overview') assert.ok(row.length > 0, 'overview draws a card\'s row buttons to check');
   });

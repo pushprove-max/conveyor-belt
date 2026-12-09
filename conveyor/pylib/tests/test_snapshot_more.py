@@ -527,6 +527,38 @@ class CheckRun(unittest.TestCase):
         secs = [-5, 0, 59.9, 60, 3599, 3600, 3660, 7322.5]
         self.assertEqual([release.took(s) for s in secs], ["0s", "0s", "59s", "1m", "59m", "1h 00m", "1h 01m", "2h 02m"])
 
+    def test_an_ended_run_with_its_pid_is_read_closing_from_its_process_never_from_the_lock(self):
+        """Bug caught (review E3): to read closing, release() took the release lock for a moment, so a release-run whose
+        `flock -n` (releasego(), commands/release-prep.sh) came then was refused, also when the run's process ended
+        between the snapshot's check of it and its probe. A record with its pid reads closing while that process runs
+        and not once it is gone, and the snapshot calls no flock at all.
+        Bug caught too (the reused pid): the record keeps its pid after the run ends, and closing read only that some
+        process had it. Once the host gave the pid to another process, the record read closing with the lock free, and
+        the Release panel held Run suite and Release while that process lived. The record's started (relstart(), the
+        pid's start) must match too."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        rd = os.path.join(tmp.name, "release")
+        os.makedirs(rd)
+        f = type("F", (), {"main": tmp.name, "cards": tmp.name})()
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+
+        def read(pid, started):
+            with open(os.path.join(rd, "run.json"), "w") as out:
+                json.dump({"kind": "release", "step": "release-prep", "version": "1.2.0", "state": "refused", "sha": "a" * 40,
+                           "ended": "2026-12-01T10:00:00Z", "pid": pid, "started": started}, out)
+            with mock.patch.object(release.fcntl, "flock", side_effect=AssertionError("the snapshot took the release lock")):
+                return release.release(f)
+
+        me = release.procs.started(os.getpid())
+        got = read(os.getpid(), me)
+        self.assertIs(got.get("closing"), True, "an ended run whose process still runs reads as closed")
+        self.assertNotIn("started", got, "the record's started is served to the Board")
+        self.assertNotIn("closing", read(gone.pid, me), "a run whose process is gone still reads as closing")
+        # The finding's input: the finished run's pid now belongs to another live process, one that started later.
+        self.assertNotIn("closing", read(os.getpid(), "Thu Jan  1 00:00:00 1970"), "a run whose pid the host gave to another process reads as closing")
+
 # Two engine commits; the later one's card landed after a 120 s wait (waitSec) and a retried one closed after 60 s;
 # a line with no card, an empty retried file and a quote in a title are the odd data.
 DRIFTCARDS = [json.dumps(o, separators=(",", ":")) for o in (
@@ -547,15 +579,15 @@ class Drift(unittest.TestCase):
         form, so the key never matched and the drift was made again at each build) and keeps each closing line's
         waitSec and each worktree line's engine (bug: both were dropped, so every wait was missing and no card had an
         engine). The keys and values are the ones the bash driftof() (DRIFTLINE, DRIFTIN, lib/snapshot.sh) gave."""
-        before = ('"before":{"engine":"aaaa1111","cards":1,"landed":1,"blocked":0,"tokens":6,"minutes":30,"reviews":0,"fixes":0,"waits":0.5,'
+        before = ('"before":{"engine":"aaaa1111","cards":1,"landed":1,"blocked":0,"tokens":6,"minutes":30,"reviews":0,"fixes":0,"waits":0.5,"waited":1,'
                   '"spread":{"tokens":null,"minutes":null,"reviews":null,"fixes":null,"waits":null}}')
         want = {
             # card b's 120 s wait, with c's 60 s when retried
             "retried": ("3632169699 747", '{' + before + ',"after":{"engine":"bbbb2222","cards":2,"landed":1,"blocked":0,"tokens":2,"minutes":25,'
-                        '"reviews":1,"fixes":0,"waits":1.5,"spread":{"tokens":2.1,"minutes":7.1,"reviews":null,"fixes":0,"waits":0.7}},'
+                        '"reviews":1,"fixes":0,"waits":1.5,"waited":2,"spread":{"tokens":2.1,"minutes":7.1,"reviews":null,"fixes":0,"waits":0.7}},'
                         '"small":["before","after"]}'),
             "none": ("965270094 574", '{' + before + ',"after":{"engine":"bbbb2222","cards":1,"landed":1,"blocked":0,"tokens":3,"minutes":30,'
-                     '"reviews":1,"fixes":0,"waits":2,"spread":{"tokens":null,"minutes":null,"reviews":null,"fixes":null,"waits":null}},'
+                     '"reviews":1,"fixes":0,"waits":2,"waited":1,"spread":{"tokens":null,"minutes":null,"reviews":null,"fixes":null,"waits":null}},'
                      '"small":["before","after"]}')}
         for name, old in (("retried", DRIFTOLD), ("none", [])):
             with tempfile.TemporaryDirectory() as t:
@@ -563,6 +595,17 @@ class Drift(unittest.TestCase):
                 got = release.driftof(f, DRIFTCARDS, old)
                 with open(f.state + ".drift", encoding="utf-8") as kf:
                     self.assertEqual((kf.readline().strip(), enc(got)), want[name], name)
+
+    def test_driftof_remakes_a_drift_kept_with_no_wait_count(self):
+        """Bug caught: after an upgrade, STATE.drift kept under the same key a drift with no waited count, and driftof()
+        served it, so the Board showed Minutes waited as not judged until a card line changed."""
+        with tempfile.TemporaryDirectory() as t:
+            f = mock.Mock(state=os.path.join(t, "state"))
+            old = {"before": {"engine": "aaaa1111", "cards": 1}, "after": {"engine": "bbbb2222", "cards": 1}, "small": []}
+            with open(f.state + ".drift", "w", encoding="utf-8") as kf:
+                kf.write(f"{release.driftkey(DRIFTCARDS, [])}\n{enc(old)}\n")
+            got = release.driftof(f, DRIFTCARDS, [])
+        self.assertEqual((got["before"]["waited"], got["after"]["waited"]), (1, 1), got)
 
     def test_driftin_gives_drift_sh_answer(self):
         """Bug caught (#1564 review): the drift watch gave bench/drift.sh the whole copy of the card records each time a

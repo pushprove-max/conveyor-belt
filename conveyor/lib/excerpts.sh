@@ -6,13 +6,13 @@
 # The lines each finding of a review cites, kept on the review's line (excerpts) so that the Board shows the lines the
 # review read after the card's worktree is gone (history excerpts); a finding the judge declined (a DECLINED: line),
 # found outside the change (an OUTSIDE: line) or wrote to the self-heals list (a SELFHEALS: line) keeps its lines too, as the Board lists it. A finding cites its first EXCERPTCITES distinct file:line or file:a-b,
-# a `LIMIT CONFLICT:` one those after the listed line it quotes (LIMITCUT, lib/limitcut.sh), read as judgemarks() reads it (a path under the worktree read as one in it); the judge's reason on a judged line (` (judge: ...)`) cites none, and a citation an earlier one gave is kept once. Each finding's first citation is read before any finding's second, and its second before any third, so a finding's later citations never take the EXCERPTS budget from another finding's first. The lines are read from git's trees only, never from the disk: the staged tree the review read (side "new") when it has the file and the first line; the tree
+# a `LIMIT CONFLICT:` one those after the listed line it quotes (LIMITCUT, lib/limitcut.sh), read as judgemarks() reads it (a path under the worktree read as one in it); the judge's reason on a judged line (` (judge: ...)`) cites none, and a citation an earlier one gave is kept once. Each finding's first citation is read before any finding's second, and its second before any third, so a finding's later citations never take the EXCERPTS budget from another finding's first. The lines are read from git's trees only, never from the disk: the staged tree the review read (side "new") when it has the file and any line to show (a cited one or, with the fourth argument, one near it); the tree
 # of the worktree's HEAD (side "old"); and, for a review that follows a fix round, the tree before that fix (side
 # "fix", the second argument). An older tree's lines are kept when no tree before it kept the cited first line, or
 # when the cited lines, read as that tree's, take in lines the staged tree no longer has (git diff -U0 of that tree and
 # the staged one): a citation of a line the change, or the fix, deleted keeps that line, beside the staged one when
 # the staged file has a line at that number. A path that is not one in the repository (it starts with /, or has a . or
-# .. part) gives nothing, as does a line that no tree has. Bounded: EXCERPTS excerpts, EXCERPTLINES cited lines each (with
+# .. part) gives nothing, as does a line that no tree has with no line near it (the fourth argument) that a tree has. Bounded: EXCERPTS excerpts, EXCERPTLINES cited lines each (with
 # the fourth argument, that many lines more before and after them, from the first line that exists), each
 # line cut to 300 characters. Prints a JSON array, [{at (the file and line as cited), side, from (the first line),
 # lines}]; which review kept it is its line's (exdetail(), lib/donewhen.sh).
@@ -64,7 +64,7 @@ excerpts() { # <worktree> [<the tree before the fix round the review follows> [<
       out=$(jq -c --arg at "$at" --arg s "$side" --argjson a "$ra" --argjson l "$got" '. + [{at: $at, side: $s, from: $a, lines: $l}]' <<<"$out"); k=$((k + 1))
     done
   done < <(sed -E 's/^(DECLINED|OUTSIDE|SELFHEALS):[[:space:]]*//; s/ \(judge: .*\)$//' "${3:-$1.review}" 2>/dev/null | grep -Ev "$NOTFINDING" | jq -Rr --arg wt "$1/" --arg real "$(cd "$1" && pwd -P)/" --argjson n "$EXCERPTCITES" \
-    "$LIMITCUT"'split($wt) | join("") | split($real) | join("") | limitcut | [scan("([A-Za-z0-9_./-]+):([0-9]{1,9})(?:[-–]([0-9]{1,9}))?")
+    "$LIMITCUT$WTLESS"'wtless($wt; $real) | limitcut | [scan("([A-Za-z0-9_./-]+):([0-9]{1,9})(?:[-–]([0-9]{1,9}))?")
       | [(.[0] | ltrimstr("./")), .[1], (.[2] // "")]] | reduce .[] as $c ([]; if any(.[]; . == $c) then . else . + [$c] end)
       | to_entries | .[0:$n][] | [.key] + .value | @tsv' | sort -s -t $'\t' -k1,1n | awk -F '\t' '!seen[$2 FS $3 FS $4]++' | cut -f 2-)
   printf '%s\n' "$out"

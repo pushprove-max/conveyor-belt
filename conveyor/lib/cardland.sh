@@ -107,8 +107,8 @@ cardready() {
 # again (this loop again) or '' (on).
 cardlanding() {
   # Back from the landing rebuild with its change outside documentation the one that passed its tests (docpass): it
-  # lands on that run, with only its product checks and its push checks run again (docstested()).
-  [ -z "$docpass" ] || { [ "$docpass" != "$(cardpatch "$wt" ':(exclude)*.md')" ] || docstested "$c" "$wt"; docpass=''; }
+  # lands on that run (tested(), lib/claim.sh), with only its landing gate and its product checks run again.
+  [ -z "$docpass" ] || { [ "$docpass" != "$(cardpatch "$wt" ':(exclude)*.md')" ] || tested "$wt"; docpass=''; }
   away=''; jq -e '.away == true' "$wt.claim" >/dev/null 2>&1 && away=1
   trc=''
   if [ -z "$away" ]; then
@@ -118,6 +118,7 @@ cardlanding() {
   fi
   merged=''
   while :; do
+    redt='' redout='' # each run is judged on its own: a pass by redelse() is that run's (cardfailed())
     if [ -n "$trc" ]; then
       # A product check failed on its change on main as it is now, in the pass that runs again there what failed in a
       # red run (cardtest(): tmain): that is the run's result. No run of its own tests is on this pass (own: testlist.sh carriedrec(), slowrec()).
@@ -229,10 +230,13 @@ cardtest() {
   # the check and its output. That is not its tests failing: no test-fix round (tfix) is used and the card
   # is not blocked for it; one fix session is told the output (after the card prompt and its shots line, mockupshots(), lib/mockup.sh, as cardfix() puts it), and dwwhy.sh checkedgate() runs the checks again on its change.
   # The line is marked checks: no test ran, so the card's first run of its tests is still its first (testlist.sh testedbefore()).
+  # <worktree>.test, which the session's rules name as the last Test step's result (TESTSTEP, lib/buildprompt.sh), holds
+  # this failure, not an earlier run's output and logs (norun(), lib/testrun.sh).
   out=$(treecheck "$wt"); t=$(testroute checks $?)
   [ "$t" != block ] || { block "$c" "$n" "$wt" "the engine could not run the project's checks: $out"; return; }
   if [ "$t" = checkfix ]; then
     packget test.checkCommand t || t=test.checkCommand
+    norun "$wt" "$out"$'\n'"No test file ran."
     record "$c" "$n" test fail "$(jq -cn --arg k "$t" --arg o "$out" '{reason: "the project'"'"'s checks failed (test.checkCommand: \($k)); no test file ran",
       checks: true, failures: {of: 0, files: [{file: $k, cases: []}], timeout: null}, tail: ($o | .[-4000:])}')"
     rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
@@ -301,20 +305,21 @@ mainredhold() {
 # another entry's case would hold it. Only an entry whose fix card is open (redopen()) holds a case: one whose card
 # landed or closed stays in the record, but no card is left to fix a case that fails there again. Fails with 1 for
 # any other card, and when the record cannot be read (the card then waits for main, as before); but with 2 for a Tests
-# page card about the file of a case its run fails on main (redfix.sh redtacard()): the fix a Foreman files for main,
+# page card about the file of a case its run fails on main, asked for a Foreman session (redfix.sh redtacard()): the fix a Foreman files for main,
 # which no entry names, would wait for its own repair, and nothing would end that wait. Fails with 2, the
 # failure the fix card's own to fix, for a case of its own entry, for a case no open other entry holds (one it found
 # itself on its own entry's commit is for it to fix), for a run that stopped before some files ran (testfails()
-# notRun: rules.failfast, which a fix card's run does not keep: cardlist.sh listcmd()) or in which a file did not
-# start for a problem of the host (testfails() host, which notRun leaves out), whose cases no verdict names, and for
-# a run in which a file ran out of time (testfails() timeout, stopped or ownLimit: the time-out is the card's, though
-# its file, named as the case, fails on main and another entry holds that file's name).
+# notRun: rules.failfast, which a fix card's run does not keep: cardlist.sh listcmd()), whose cases no verdict names,
+# and for a run in which a file ran out of time (testfails() timeout or ownLimit: the time-out is the card's, though
+# its file, named as the case, fails on main and another entry holds that file's name; testfails() gives stopped only
+# with a timeout). A run in which a file did not start for a problem of the host (testfails() host) never comes here:
+# it has no result (voidrun(), lib/testrun.sh: hostonly()), and cardfailed() returns before its verdicts.
 redelse() { # <card> <issue> <branch> <verdicts() json> <testfails() of its run>
   local o=() l
   if ! { [ "$2" = 0 ] && [ -z "$3" ] && jq -e --arg c "$1" 'any(.reds[]; .card == $c)' "$MAINRED" > /dev/null 2>&1; }; then
     jq -r '.verdicts[]? | select(.verdict == "main") | .case' <<<"${4:-null}" 2>/dev/null | redtacard "$1" && return 2; return 1
   fi
-  jq -e '(.notRun // []) == [] and (.host // []) == [] and .timeout == null and (.stopped // []) == [] and (.ownLimit // []) == []' <<<"${5:-null}" > /dev/null 2>&1 || return 2
+  jq -e '(.notRun // []) == [] and .timeout == null and (.ownLimit // []) == []' <<<"${5:-null}" > /dev/null 2>&1 || return 2
   while IFS= read -r l; do ! redopen "$l" || o+=("$l"); done < <(jq -r --arg c "$1" '[.reds[] | select(.card != $c) | .card // ""] | unique[]' "$MAINRED" 2>/dev/null)
   jq -re --arg c "$1" --slurpfile v <(printf '%s' "$4") --argjson o "$(jq -cn '$ARGS.positional' --args "${o[@]}")" '[.reds[] | select(.card == $c) | .cases[] | select(.by != $c) | .case] as $own
     | [.reds[] | select(.card != $c and ((.card // "") | IN($o[]))) | .cases[].case] as $held
@@ -382,7 +387,8 @@ pretest() {
 pretestok() { ! redmain || { red=1; return 1; }; }
 # Whether main is red at its commit now, whichever card asks: the main-red record (mainred.sh) holds an entry for main's
 # commit, with a case, whose fix card is not landed or closed (redopen()). redhere() answers only for a card that waits
-# on main: not a main-red fix card, a run limited by --only or a loop with a limit on its picks (no LOOPFIX).
+# on main: not a main-red fix card, and for a run limited by --only or a loop with a limit on its picks (no LOOPFIX) only
+# while the fix card runs.
 redmain() {
   local now out
   [ -s "$MAINRED" ] && now=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || return 1
@@ -418,7 +424,7 @@ cardfailed() {
   # Its own run's files kept as passed and not run, and those it ran some cases of (testlist.sh carriedrec()): the
   # step that ran them whole is an earlier one. A run the owner's skip-tests fix ended (ownfix: cardtest()) is no void run and runs nothing on main: its failures so far go to the fix round.
   cr='{}'; [ -z "$own" ] || cr=$(carriedrec "$wt"); local ownfix=''; [ "${TEST_OWNSKIP:-}" != fix ] || ownfix=1; TEST_OWNSKIP=''
-  if [ -z "$ownfix${MUTWHY:-}" ] && t=$(voidrun "$wt" "$rc"); then
+  if [ -z "$ownfix${MUTWHY=}" ] && t=$(voidrun "$wt" "$rc"); then
     [[ $t == "exit $rc: a problem of the host, not of a test: "* ]] && hostwaited "$wt" || voids=$((voids + 1))
     record "$c" "$n" test fail "$(tail -n 60 "$wt.test" 2>/dev/null | tr -d '\000' | jq -cRs --slurpfile x <(testrec "$wt" "$rc" "$sec") --slurpfile o <(printf '%s' "$cr") --arg r "no result: $t" \
       '$x[0] as $x | $o[0] as $o | sub("\n+$"; "") as $t | $x + $o + {reason: $r} + (if $t == "" then {} else {tail: $t} end)' | beforemark)"
@@ -426,9 +432,9 @@ cardfailed() {
     echo "conveyor: card $c: its test run gave no result ($t): the test step runs again"
     go=again; return
   fi
-  out=$(testfails "$wt.test" "$rc"); [ -z "$ownfix" ] || out=$(ownfails "$wt" "${out:-null}"); [ -z "${MUTWHY:-}" ] || out=''; [ ! -s "$wt.zerocase" ] || out=$(nopass "$wt" "${out:-"{}"}") # a changed test file that ran no case (lib/zerotests.sh) is a failure, which is the card's: nothing runs on main # with its first try's failures (lib/skiptests.sh); a failed mutation check (mutstep(), lib/mutate.sh) has none, and nothing runs on main
+  out=$(testfails "$wt.test" "$rc"); [ -z "$ownfix" ] || out=$(ownfails "$wt" "${out:-null}"); [ -z "$MUTWHY" ] || out=''; [ ! -s "$wt.zerocase" ] || out=$(nopass "$wt" "${out:-"{}"}") # a changed test file that ran no case (lib/zerotests.sh) is a failure, which is the card's: nothing runs on main # with its first try's failures (lib/skiptests.sh); a failed mutation check (mutstep(), lib/mutate.sh) has none, and nothing runs on main
   # What still did not pass runs on main first (mainred.sh verdicts()): each failure's verdict goes on the test line.
-  [ -z "$ownfix${MUTWHY:-}" ] && [ ! -s "$wt.zerocase" ] && t=$(verdicts "$c" "$wt" "${out:-null}") || t='{"verdicts":[]}'
+  [ -z "$ownfix$MUTWHY" ] && [ ! -s "$wt.zerocase" ] && t=$(verdicts "$c" "$wt" "${out:-null}") || t='{"verdicts":[]}'
   # Where the failed run goes (testroute()). The machine is at fault (mainred.sh verdicts(): machine, issue 221), with no
   # failure the card's: its test line is `held`, not `fail` (the card's test step is not counted as failed), and it
   # waits for the machine hold (below).
@@ -458,8 +464,10 @@ cardfailed() {
       rm -f "$wt.ready"; locked giveway "$c" "$wt"; began "$c" "$n" test
       holdwaited "$wt" "$([ $lane != 2 ] || echo lane)"; held=1
     fi
-  elif [ "$route" = main ] && repaired=$(redelse "$c" "$n" "$br" "$t" "${out:-null}"); then echo "conveyor: card $c: $repaired"; rc=0; tmain=''
-  elif [ $? = 2 ]; then echo "conveyor: card $c: every case it still fails fails on main too, but it is the fix card of main, or its run timed out or left a file not run: it does not wait for main, and its failure goes to a fix round"; route=$(testroute "$wt" "${out:-null}" "$t")
+  elif [ "$route" = main ] && repaired=$(redelse "$c" "$n" "$br" "$t" "${out:-null}"); then echo "conveyor: card $c: $repaired"; rc=0; tmain=''; redt=$t redout=${out:-null}
+  elif [ $? = 2 ]; then route=$(testroute "$wt" "${out:-null}" "$t")
+    # Where it goes is testroute()'s: a fix round, else a run on main as it is now (moved, below), else a block once its fix rounds are used or its failure repeats.
+    echo "conveyor: card $c: every case it still fails fails on main too, but it is the fix card of main, or its run timed out or left a file not run: it does not wait for main, and $(case $route in fix) echo 'its failure goes to a fix round' ;; moved) echo 'main moved, so what failed runs again on main as it is now' ;; repeat) echo 'its failure repeats one from before a fix round, so it is blocked' ;; *) echo 'its fix rounds are used up, so it is blocked' ;; esac)"
   elif [ "$route" = main ]; then
     echo "conveyor: card $c: every case it still fails fails on main too: it waits for main to change"
     # A card at the give-way limit gives its files way too (giveway() red): the main-red fix card may need them.
@@ -621,6 +629,13 @@ cardland() {
     # Cards the loop started while it landed stay; before it works again (its lint, checks, tests or a session) it
     # waits for room under the cap among them (caphold()), so a landing that failed never puts more cards to work than the cap. A refusal goes on its land refused line (landrefused(), lib/claim.sh).
     rm -f "$wt.nocap"; landrefused "$t" "$lst" "${t5[@]}"
+    # A main-red fix card refused as no open card holds a case it fails on main any more (REDGONE, landone(), read
+    # under the lock as a card may be shut at any time before it lands): its tests run again, and their failure, now
+    # its own, goes to a fix round (cardfailed(): redelse() 2).
+    if [ "$t" = "$REDGONE" ]; then
+      echo "conveyor: card $c: $t: its tests run again"
+      redt='' redout=''; rm -f "$wt.ready"; caphold "$c" "$n" "$wt" land; go=again; return
+    fi
     # Refused by the persisted-contract check on the commit it would land on (landone(), lib/claim.sh: its reason starts
     # "contract: "): it goes back to its landing gate, where contractgate() gives the
     # refusal its fix session. Bug: it was blocked with no fix session. A refusal met here again (cland), which that

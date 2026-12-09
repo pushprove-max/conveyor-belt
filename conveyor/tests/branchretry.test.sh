@@ -8,57 +8,10 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/branch.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/branchretry.sh" # brsetup(), brreviews(), brnext()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-
-# brsetup [keep | drift] [branch, lb if none]: the branch (s.txt "tip", branchsetup() of branch.test.sh) landed by
-# land-branch, its card (BRC) blocked by a card() stand-in, as card() blocks it. With keep, the card kept a patch of its
-# worktree whose s.txt says "kept", not the tip's "tip": a next card that holds "kept" started from that patch, not
-# from the branch again. With drift, main's s.txt is "a b c" (a line each), the branch changes line 3 to "C" and main
-# then changes line 1 to "A": the tip still merges cleanly, but the branch's diff against its fork point no longer
-# applies to main.
-brsetup() {
-  local b=${2:-lb}
-  branchsetup
-  # part: a split part of #7 in the record of the cards with no GitHub issue (PART, its id), its branch named by that
-  # id, so land-branch lands it as that part (slicetake()).
-  if [ "$b" = part ]; then
-    fx_in 'tcadd "" "A part" "Body." "" "Split part of #7" "[]" 7 > /dev/null'
-    PART=$(jq -r '.cards[-1].id' "$ST/testactions/cards.json"); b=$PART
-    [[ $PART == c*-0 ]] || fail "the split part was not added: $PART $(cat "$T/$CASE/run.out")"
-  fi
-  if [ "${1:-}" = drift ]; then
-    printf 'a\nb\nc\n' > "$R/s.txt" && git -C "$R" add s.txt && git -C "$R" commit -qm 'test: s.txt' && lane "$b" s.txt "$(printf 'a\nb\nC')" \
-      && printf 'A\nb\nc\n' > "$R/s.txt" && git -C "$R" commit -qam 'test: main changes line 1' || fail "the drifted branch $b could not be made"
-  else
-    lane "$b" s.txt tip "${BRMSG:-}" || fail "branch $b could not be made" # BRMSG: the commit's message, lane()'s own when unset
-  fi
-  if [ "${1:-}" = keep ]; then
-    lane kw s.txt kept && git -C "$R" diff --binary main kw > "$T/$CASE/kept.patch" || fail "the kept patch could not be made"
-  fi
-  fx_in 'card() { local k=""; if [ -s "$T/$CASE/kept.patch" ]; then k=kept/$1; mkdir -p "$ST/$k" && cp "$T/$CASE/kept.patch" "$ST/$k/$1.patch" || return 1; fi
-      append "$(line "$1" "$2" blocked fail "$(jq -cn --arg k "$k" "{reason: \"the review found a fault\", kept: \$k}")")"; }; landbranch "'"$b"'"'
-  BRC=$(newest)
-  [[ $BRC == c*-0 ]] && [ "$(st "select(.card == \"$BRC\") | .step" | tail -n 1)" = blocked ] || fail "land-branch $b did not leave a blocked card of issue 0: $(cat "$T/$CASE/run.out")"
-}
-# brreviews: two NO-GO reviews of BRC's kept patch, the second with a rollout action, as card() records them.
-brreviews() {
-  fx_in 'append "$(line "'"$BRC"'" 0 review NO-GO "{}")" && append "$(line "'"$BRC"'" 0 review NO-GO "{\"rollout\": [\"drop the old table\"]}")"'
-}
-# brnext: the pick takes the card given back as a new card (its id printed), and resumeplan() (lib/card.sh), as card()
-# calls it on that card's new worktree, prints its mode and the s.txt it staged (its lines joined by spaces), then the
-# review rounds it carries and the rollout actions it lands with (rounds, pro), then the note card() records as the
-# reason of that card's worktree line. A case that
-# calls it twice gets a new worktree each time: the one of the first call is removed before the second is added.
-brnext() {
-  fx_in 'read -r c n _ <<<"$(locked pick "" "" "[]")" && [ "$n" = 0 ] || { echo "pick took ${c:-nothing}"; exit 3; }
-    echo "$c"; br="" wt=$T/$CASE/wt vrule=on heldto="" inh="" mode="" from="" note="" fin="" finend="{}" rounds=0 pro="[]" # fin, finend: card() declares them (lib/card.sh), and resumeplan() reads fin in each mode of a card with a kept patch
-    [ ! -e "$wt" ] || git worktree remove --force "$wt" || exit 5
-    git worktree add -q --detach "$wt" "refs/heads/$BRANCH" && issue=$(testcardissue "$c") && resumeplan || exit 4
-    echo "$mode $from $(git -C "$wt" show :s.txt 2>&1 | paste -sd " " -)"; echo "rounds $rounds rollout $pro"; echo "note $note"'
-  [ "$RC" = 0 ] || fail "the next card of $BRC could not be picked or resumed (exit $RC): $(cat "$T/$CASE/run.out")"
-}
 
 # #1673 D1. Bug it catches: `retry <card id>` refused a blocked land-branch card of issue 0 ("no main-red fix card and
 # no card with no GitHub issue"), `retry 0` did not list it, and no card ever started from its kept work: the owner
@@ -87,6 +40,46 @@ t_branchretry() {
   fx_in 'testcardissue "'"$c2"'" | jq -c .labels'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[]' ] \
     || fail "the stand-in issue of card $c2, given back from land-branch card $BRC, has labels (want [], as the first landing had): $(cat "$T/$CASE/run.out")"
+}
+
+# #1673 review. What must stay true: the loop's pick commits only under the records' lock (`lockedfor pick`,
+# lib/pickplan.sh), and `retry` adds the "Branch: lb" entry (branchback()) and moves the card's blocked lines out
+# (moveout()) in one hold of it (`locked retryagain`, commands/retry.sh). Bug it catches: a retry without that lock let
+# a pick between the two take the entry while the blocked line was still live, or a pick whose commit stopped taking
+# the lock took it there. A python3 stand-in, at its first call with the entry in TACARDS and that line still in
+# the records, stops retry on a FIFO; the case runs the loop's own pick there (`pick` with an issue list, as run.sh
+# calls it, the lock not held), with a flock stand-in on PATH. It logs each fd lock another holds (the records' is
+# fd 9) with the pick's pass, and refuses it at once, so the pick never waits on the stopped retry; the plan pass's
+# own holds step alone it lets on, so the pick reaches its commit. Then the case lets retry on.
+t_branchretrylock() {
+  local s=$T/$CASE a g p rc
+  brsetup keep
+  mkdir -p "$s/bin" "$s/fbin" && mkfifo "$s/at" "$s/go" || fail "the stand-ins' folders or the FIFOs could not be made"
+  cat > "$s/fbin/flock" <<'EOF' || fail "the flock stand-in could not be written"
+#!/usr/bin/env bash
+[[ $# = 1 && $1 =~ ^[0-9]+$ ]] || exec "$BL_FLOCK" "$@"
+"$BL_FLOCK" -n "$1" && exit 0
+echo "held $1 ${PICKPASS:-}" >> "$BL_S/flocked"
+[ "$1 ${PICKPASS:-}" = "9 plan" ]
+EOF
+  cat > "$s/bin/python3" <<'EOF' || fail "the python3 stand-in could not be written"
+#!/usr/bin/env bash
+if [ ! -e "$BL_S/stopped" ] && jq -e 'any(.cards[]?; .label == "Branch: lb")' "$BL_ST/testactions/cards.json" > /dev/null 2>&1 \
+  && jq -e --arg c "$BL_C" 'select(.card == $c and .step == "blocked")' "$BL_ST/cards.jsonl" > /dev/null 2>&1; then
+  : > "$BL_S/stopped"; exec 3<> "$BL_S/at" 4<> "$BL_S/go"; echo at >&3; read -r -t 60 _ <&4; exec 3>&- 4>&-
+fi
+exec "$BL_PY" "$@"
+EOF
+  chmod +x "$s/bin/python3" "$s/fbin/flock" || fail "the stand-ins could not be made runnable"
+  exec {a}<> "$s/at" {g}<> "$s/go"
+  BL_S=$s BL_ST=$ST BL_C=$BRC BL_PY=$(command -v python3) PATH=$s/bin:$PATH loop retry "$BRC" > "$s/retry.out" 2>&1 & p=$!
+  if read -r -t 60 _ <&"$a"; then
+    fx_in "p=\$(BL_S=$(printf %q "$s") BL_FLOCK=$(printf %q "$(command -v flock)") PATH=$(printf %q "$s/fbin"):\$PATH pick '' '' '[]'); echo \"rc \$? picked \${p:-nothing}\""
+  else echo "retry never came between the entry and the move of the blocked line" > "$s/run.out"; fi
+  echo go >&"$g"; wait "$p"; rc=$?; exec {a}>&- {g}>&-
+  [ "$rc" = 0 ] || fail "retry $BRC of the blocked land-branch card failed: $(cat "$s/retry.out")"
+  [ "$(grep -v ' plan$' "$s/flocked" 2>&1 | sed -n 1p)" = "held 9 commit" ] && grep -q 'picked nothing$' "$s/run.out" \
+    || fail "the pick's commit between retry $BRC's new Branch: lb entry and the move of its blocked line did not meet a held records' lock (flock log: $(cat "$s/flocked" 2>&1)), or picked a card: $(cat "$s/run.out")"
 }
 
 # #1673, its Cause: with no kept patch, `retry <card id>` keeps the branch's change as the card's patch, so the next
@@ -308,9 +301,10 @@ t_branchretryfreshsnap() {
   mkdir -p "$s/bin" && touch "$s/mark.at" || fail "the stand-in's folder could not be made"
   # The snapshot closes fd 5 (branchmark()'s lock) and fd 9 (the records' lock): if it kept them open, they would
   # stay held while it waits for the lock, and it would never get it. The snapshot runs its build as
-  # `python3 -S -c <PYMOD> pylib.snapshot.__main__ ...` (snappy(), commands/snapshot.sh): that one runs through snapwrap.py.
+  # `python3 -S -c <PYMOD> pylib.snapshot.__main__ ...` (snappy(), commands/snapshot.sh): that one runs through
+  # snapwrap.py, which runs the PYMOD it is given (lib/records.sh) after its patches.
   { printf '#!/usr/bin/env bash\n%s\n' "$(wait_fn)"; cat <<'EOF'
-if [ -n "${BM_INSNAP:-}" ] && [ "${4:-}" = pylib.snapshot.__main__ ]; then shift 3; exec "$BM_PY" -S "$BM_S/snapwrap.py" "$@"; fi
+if [ -n "${BM_INSNAP:-}" ] && [ "${4:-}" = pylib.snapshot.__main__ ]; then exec "$BM_PY" -S "$BM_S/snapwrap.py" "${@:3}"; fi
 "$BM_PY" "$@"; rc=$?
 if [[ " $* " == *" ask -o $BM_ST/cards.jsonl.tag lines retried "* ]] && [ "$rc" = 0 ] && rm "$BM_S/mark.at" 2>/dev/null; then
   ( BM_INSNAP=1 bash "$BM_SRC/conveyor.sh" snapshot --fresh > "$BM_S/snap.out" 2>&1; echo $? > "$BM_S/snap.rc" ) < /dev/null > /dev/null 2>&1 5>&- 9>&- &
@@ -324,7 +318,7 @@ EOF
   # Two commands, not `... && cat <<'EOF' || fail`: bash 5.2's `declare -f`, which the runner sends each case through
   # (lib.sh), prints the `||` after the here-document's end word, so the case did not load ("command not found").
   cat > "$s/snapwrap.py" <<'EOF' || fail "the snapshot's wrapper could not be written"
-import contextlib, os, runpy, sys
+import contextlib, os, sys
 from pylib import locks
 from pylib.snapshot import records
 s, lock, real, ask, inlock = os.environ["BM_S"], os.environ["BM_ST"] + "/cards.jsonl.checked.lock", locks.held, records.ask, []
@@ -357,7 +351,7 @@ def asked(folder, qs):
                 w.writelines(l + "\n" for l in r)
     return out
 locks.held, records.ask = held, asked
-runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)
+exec(sys.argv.pop(1), {"__name__": "__main__"})
 EOF
   chmod +x "$s/bin/python3" || fail "the stand-in could not be made runnable"
   out=$(BM_S=$s BM_ST=$ST BM_SRC=$SRC BM_PY=$(command -v python3) PATH=$s/bin:$PATH loop retry "$BRC" --fresh 2>&1) \

@@ -30,7 +30,7 @@ relcovon() { local cmd f; packget coverageMap.command cmd coverageMap.file f 2>/
 relcov() {
   local n=$1 wt=$2 cmd f k rc t c run inp=''
   packget coverageMap.command cmd coverageMap.file f 2>/dev/null && [ -n "$cmd" ] && [ -n "$f" ] || return 0
-  k=$(git -C "$wt" rev-parse -q --verify "$3^{tree}") || { relrec '.state = (.endState // .state) | del(.coverage, .endState)'; return 0; }
+  k=$(git -C "$wt" rev-parse -q --verify "$3^{tree}") || { relrec "$RELCOVOFF"; return 0; }
   k=$CARDS/release/coverage.$k
   rm -f "$CARDS/release/coverage."* "$wt/$f"
   relrec '.coverage = "running"'
@@ -51,7 +51,7 @@ relcov() {
   [ $rc = 0 ] || { echo "conveyor: $n: the coverage map's command failed (exit $rc); the end of its output:"; tail -n 20 "$wt.coverage"; } >&2
   if [ -s "$wt/$f" ] && cp "$wt/$f" "$k.new" && mv "$k.new" "$k"; then echo "conveyor: $n: the coverage map of ${3:0:12} is kept for its release to commit"
   else rm -f "$k.new"; echo "conveyor: $n: the coverage map's command wrote no $f; the release commits none" >&2; fi
-  relrec '.state = (.endState // .state) | del(.coverage, .endState)'
+  relrec "$RELCOVOFF"
 }
 # relcovput <commit> <terms file, or nothing>: the map relcov() kept of <commit>'s tree, put at its path in the
 # checkout and staged for the release commit; prints that path, or nothing when none is put. None is put, and the

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
-# Engine cases: the wait that ends each turn of the loop (turnwait(), lib/run.sh), and the end of a `run` (runends()).
+# Engine cases: the wait that ends each turn of the loop (turnwait(), lib/run.sh), and the end of a `run` (runends(),
+# and its end on a moved pin).
 # t_runreaps calls serveeng() and nojobs(), from helpers/serve.sh, which this file sources.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -129,4 +130,18 @@ t_runreaps() {
   [ -n "$c" ] && [ -e "$STUB/go" ] || fail "run 1 did not pick #7 and start its card: $(cat "$STUB/run.out")"
   [ ! -e "$T/$CASE/cards/$c.exit" ] \
     || fail "run 1 ended with card $c not ended by the loop (its job ended between turnended() and the count): $c.exit is left; $(cat "$STUB/run.out")"
+}
+
+# Self-heals entry ha03a28f7f155. Bug it catches: a `run` whose pinned commit moved (old) ended at the first turn with no
+# card and no push, while the machine hold's look (machineprobe()) it had just started still ran, though a run waits
+# for that look before it ends (runends()). The pin is stale (stale()), the hold stands, and the look is slow: it
+# leaves its mark only as it ends, so the run must not return before the mark is there.
+t_runoldprober() {
+  setup "[]"; rm -f "$STUB/probed"
+  oldprobe() { sleep 1; : > "$STUB/probed"; } # sleep: a slow look at the hold, which the run must outlast
+  # run() itself: the exit on a moved pin is a step of its own turn, which runends() does not reach.
+  serveeng "$SRC" "nojobs; $(declare -f oldprobe)"'; stale() { return 0; }; relwait() { return 1; }; machineheld() { echo "the machine hold stands"; }
+    machineprobe() { oldprobe; }; run 1' > "$STUB/run.out" 2>&1
+  unset -f oldprobe
+  [ -e "$STUB/probed" ] || fail "run 1 with a moved pin ended while its machine hold look still ran: $(cat "$STUB/run.out")"
 }

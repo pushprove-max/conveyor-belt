@@ -47,8 +47,9 @@ t_benefitclaim() {
   [ "$(cat "$T/$CASE/run.out")" = true ] || fail "benefitwait on a fenced claim with no benefitmarked did not hold it: $(cat "$T/$CASE/run.out")"
 }
 benefitbody() { issue "$1" 2026-01-01 | jq -c --arg b "$2" --arg o "${3:-false}" '.body = $b | .benefitYes = ($o == "true")'; }
+# Prints the numbers of the wrong issues first ("wrong: #1 #3; "), then each one's details, all on one line.
 benefitmisses() { # <list of [number, rule, before]>
-  local i n want got bad=''
+  local i n want got bad='' nums=''
   for ((i = 0; i < ${#cases[@]}; i += 3)); do
     n=${cases[i]}
     case ${cases[i + 1]} in
@@ -58,14 +59,14 @@ benefitmisses() { # <list of [number, rule, before]>
       *) want='[null,false]' ;;
     esac
     got=$(jq -c --argjson n "$n" 'map(select(.[0] == $n)) | .[0][1:]' <<<"$1")
-    [ "$got" = "$want" ] || bad+="issue #$n with benefitYes ${who[$n]:-false} and the body $(jq -cn --arg b "${cases[i + 2]}" '$b') is not ${cases[i + 1]} ([rule, before]): want $want, got $got; "
+    [ "$got" = "$want" ] || nums+=" #$n" bad+="issue #$n with benefitYes ${who[$n]:-false} and the body $(jq -cn --arg b "${cases[i + 2]}" '$b') is not ${cases[i + 1]} ([rule, before]): want $want, got $got; "
   done
-  printf '%s' "$bad"
+  [ -z "$bad" ] || printf 'wrong:%s; %s' "$nums" "$bad"
 }
 # Bugs: the first mismatch ended t_benefithold, so a case after it was never checked; and the mismatches after the
 # first went on lines of their own, with no `FAIL [case]:` prefix, so the case record lost them.
 t_benefitmisses() {
-  local why='held' deps='deps' bad
+  local why='held' deps='deps' bad kept
   local -a cases=(1 held 'first body' 2 free 'second body' 3 free 'third body')
   local -A who=()
   bad=$(benefitmisses '[[1,null,false],[2,"held",false],[3,null,false]]')
@@ -75,6 +76,11 @@ t_benefitmisses() {
   [ -z "$bad" ] || fail "benefitmisses with every case right printed: $bad"
   bad=$(benefitmisses '[]')
   [[ $bad == *'issue #1 '*'issue #2 '*'issue #3 '* ]] || fail "benefitmisses on an empty list did not name every case missing: $bad"
+  # Bug it catches: the case record keeps the `FAIL [case]:` line as testfails() (lib/testrun.sh) cuts it, with
+  # CUTJQ (lib/failat.sh), and one mismatch's text runs past 100 characters, so the record named #1 and #2 and
+  # dropped #3: the numbers come first.
+  kept=$(. "$SRC/lib/failat.sh" && jq -rn --arg l "FAIL [benefithold]: ${bad}whole list: []" "$CUTJQ"' $l | cut')
+  [[ $kept == *'wrong: #1 #2 #3; '* ]] || fail "the case record of benefitmisses on an empty list did not name #1, #2 and #3: $kept"
 }
 # Bugs: the pick builds an issue with a claim and no yes (#1); a `Visible change approved:` line, alone or with a risk
 # in its condition, lets it through (#2, #3); a `Benefit approved:` line with no benefitYes from GitHub releases it

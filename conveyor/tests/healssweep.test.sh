@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases of the loop's docs sweeps (healssweep(), lib/heals.sh) and of a batch card's merged findings
+# (healsbatchone()): each calls the engine function it tests through fx_in, in one shell, as the loop's own process
+# keeps its state (HEALSSWEPT, HEALSENDED) from turn to turn; healskinds.test.sh's kturn starts a fresh shell each time.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+swdocs() { jq -rc "$1" "$ST/docsdrift.jsonl" 2>/dev/null; } # <jq filter>: of each line of the docs list
+swcards() { jq -c '[.cards[]? | .title]' "$ST/testactions/cards.json" 2>/dev/null || echo '[]'; } # the titles of the cards with no GitHub issue
+# swentry <id> <area> [<jq object to add>]: a docs list entry of card c5 (no record, so it waits for no card)
+swentry() {
+  local x=${3:-'{}'}
+  jq -cn --arg i "$1" --arg a "$2" '{id: $i, time: "2026-11-22T00:00:00Z", card: "c5", issue: 5, repo: "r", area: $a, finding: "[P3] docs/x.md:3 an old word. Proof: docs/x.md:3", why: "stale", effect: "docs drift", from: "review"} + '"$x"
+}
+
+# Bug: HEALSENDED kept an issue GitHub once said was closed as ended for the life of the loop, so a sweep issue that a
+# person closed and then reopened no longer held its area open, and the loop filed a second sweep of that area.
+t_sweepreopen() {
+  setup '[]'
+  swentry d00000000000c area:board '{batched: 41}' > "$ST/docsdrift.jsonl"
+  echo '[{"number": 41}]' > "$STUB/closed-issues.json"
+  fx_in 'healssweepopen area:board && echo "closed 0" || echo "closed 1"; echo "[]" > "'"$STUB"'/closed-issues.json"
+    healssweepopen area:board && echo "reopened 0" || echo "reopened 1"'
+  [ "$(tail -n 2 "$T/$CASE/run.out" | tr '\n' ' ')" = 'closed 1 reopened 0 ' ] \
+    || fail "healssweepopen area:board, asked again in the same shell after #41 was reopened, did not say the area's sweep is open: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: the minute between sweep checks (HEALSSWEPT) held back the last turn of a foreground `conveyor.sh run`, so the
+# run ended with a docs entry ready and no sweep filed. Here the run's variables say this turn is its last (runends()).
+t_sweeplastturn() {
+  setup '[]'
+  loop control rules followupissues=off docsweeps=on >/dev/null || fail "control rules did not take followupissues=off docsweeps=on"
+  swentry d00000000000a area:board > "$ST/docsdrift.jsonl"
+  fx_in 'declare -A mine=(); running=0 serve="" pusher="" waits="" prober=""; HEALSSWEPT=$SECONDS; healssweep'
+  [ "$(swcards)" = '["Docs sweep: 1 finding of area:board"]' ] \
+    || fail "healssweep on a run's last turn, 0 seconds after the last check, filed no docs sweep: $(swcards) $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: a turn with the rule Docs sweeps off started the minute between checks, so the first turn after the owner
+# turned the rule on, within that minute, filed no sweep.
+t_sweepruleon() {
+  setup '[]'
+  loop control rules followupissues=off >/dev/null || fail "control rules did not take followupissues=off"
+  swentry d00000000000a area:board > "$ST/docsdrift.jsonl"
+  fx_in 'healssweep; jq -c ".rules.docsweeps = true" "'"$ST"'/control.json" > "'"$STUB"'/control.new" && mv "'"$STUB"'/control.new" "'"$ST"'/control.json"; healssweep'
+  [ "$(swcards)" = '["Docs sweep: 1 finding of area:board"]' ] \
+    || fail "healssweep with the rule just turned on, after a turn with it off, filed no docs sweep: $(swcards) $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: healssweep() checked the area outside the docs list's lock, and healsbatch() took the area's open entries
+# under it without a second check, so a Board sweep of some of the area's entries that ended in that gap was followed
+# by a loop sweep of the rest. The Board's filing (healsbatch() with the ids, as `heals docs` calls it) ends just
+# before the loop's healsbatch() takes the list's lock (healslocks()), the weak point no call of the two functions in
+# turn can reach: a check of the loop's before it takes that lock, as well as its first open check, misses it.
+t_sweeprace() {
+  setup '[]'
+  loop control rules followupissues=off docsweeps=on >/dev/null || fail "control rules did not take followupissues=off docsweeps=on"
+  { swentry d00000000000a area:board; swentry d00000000000b area:board; } > "$ST/docsdrift.jsonl"
+  fx_in 'eval "$(declare -f healslocks | sed "1s/^healslocks/swreallocks/")"
+    healslocks() { [ -e "'"$STUB"'/boarded" ] || { : > "'"$STUB"'/boarded"; ( healsbatch area:board docs d00000000000a ) > /dev/null 2>&1; }; swreallocks; }
+    healssweep'
+  [ "$(swcards)" = '["Docs sweep: 1 finding of area:board"]' ] && [ "$(swdocs 'select(.id == "d00000000000b") | .batched')" = null ] \
+    || fail "the loop filed a second sweep of area:board after the Board's sweep of d00000000000a ended while it checked: $(swcards) $(cat "$ST/docsdrift.jsonl" "$T/$CASE/run.out")"
+}
+
+# Bug: healssweepopen() read only an entry's own area, so the Board's open area:board sweep that holds only an
+# area:engine entry (swept.area area:board) did not hold area:board open, and after a day the loop filed a second.
+t_sweepcardarea() {
+  setup '[]'
+  { swentry d00000000000c area:engine '{batched: 41, swept: {area: "area:board", time: (now - 90000 | todate)}}'; swentry d00000000000d area:board; } > "$ST/docsdrift.jsonl"
+  fx_in 'healssweepopen area:board && echo "open 0" || echo "open 1"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = 'open 0' ] \
+    || fail "healssweepopen area:board did not see the open sweep #41 that holds an area:engine entry for area:board: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: a sweep of another area wrote over an entry's swept, so an area:board sweep shut 2 hours ago (its entry given
+# back) lost its only time stamp once the Board put that entry in an area:engine sweep, and area:board was swept again
+# within the day.
+t_sweptkeep() {
+  setup '[]'
+  loop control rules followupissues=off >/dev/null || fail "control rules did not take followupissues=off"
+  swentry d00000000000c area:board '{freed: [41], swept: {area: "area:board", time: (now - 7200 | todate)}}' > "$ST/docsdrift.jsonl"
+  fx_in 'healsbatch area:engine docs d00000000000c > /dev/null && healssweptnow'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = '["area:board","area:engine"]' ] \
+    || fail "after an area:engine sweep took the entry of a shut area:board sweep, healssweptnow did not name both areas: $(cat "$T/$CASE/run.out" "$ST/docsdrift.jsonl")"
+}
+
+# Bug: a retry of a shut area:board sweep #41 (healstake()) gave its area:engine entry #41 back, but the entry's swept
+# still named the area:engine sweep shut after it, so the open check of area:board missed #41 and, with both filing
+# times over a day old, the loop filed a second area:board sweep while #41 was held.
+t_sweepretry() {
+  setup '[]'
+  loop control rules followupissues=off docsweeps=on >/dev/null || fail "control rules did not take followupissues=off docsweeps=on"
+  { swentry d00000000000c area:engine '{freed: [41], swept: {area: "area:board", time: (now - 90000 | todate), batched: 41}}'; swentry d00000000000d area:board; } > "$ST/docsdrift.jsonl"
+  fx_in 'healsbatch area:engine docs d00000000000c > /dev/null && b=$(jq -r ".cards[0].id" "$TACARDS") && healsfree "$b" 0 && healstake "" 41 \
+    && jq -c "if .id == \"d00000000000c\" then .swept.time = (now - 90000 | todate) else . end" "$DOCSDRIFT" > "$DOCSDRIFT.new" && mv "$DOCSDRIFT.new" "$DOCSDRIFT" && healssweep'
+  [ "$(swcards)" = '["Docs sweep: 1 finding of area:engine"]' ] && [ "$(swdocs 'select(.id == "d00000000000d") | .batched')" = null ] \
+    || fail "with the retried area:board sweep #41 held, healssweep filed a second area:board sweep: $(swcards) $(cat "$ST/docsdrift.jsonl" "$T/$CASE/run.out")"
+}
+
+# Bug: a batch card merged duplicate findings only at a path repopath (lib/areas.sh) reads, with a / or an extension,
+# so the same finding at the tracked root file LICENSE, once in lowercase, was two finding lines.
+t_sweepduproot() {
+  local b out
+  setup '[]'
+  loop control rules followupissues=off >/dev/null || fail "control rules did not take followupissues=off"
+  echo x > "$R/LICENSE" && git -C "$R" add LICENSE && git -C "$R" commit -qm license || fail "LICENSE could not be committed in main"
+  jq -cn '{id: "h00000000000a", time: "2026-11-22T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:engine", finding: "[P2] LICENSE:1 The heading is wrong. Proof: Read the first line.", why: "w", effect: "self-heals", from: "review"},
+    {id: "h00000000000b", time: "2026-11-22T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:engine", finding: "[P2] LICENSE:1 the heading is wrong. proof: read the first line", why: "w", effect: "self-heals", from: "review"}' > "$ST/selfheals.jsonl"
+  out=$(loop heals batch area:engine 2>&1) || fail "heals batch area:engine failed: $out"
+  b=$(jq -r '.cards[0].body' "$ST/testactions/cards.json")
+  [ "$(grep -c '^- \[P2\] LICENSE:1' <<<"$b")" = 1 ] && grep -qF '(list entries h00000000000a, h00000000000b)' <<<"$b" \
+    || fail "heals batch of the same finding at LICENSE:1 twice did not give one finding line with both ids: $b"
+}

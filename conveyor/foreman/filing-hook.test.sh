@@ -21,9 +21,9 @@ input() { jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", tool_input: 
 # case_ <name>: the plugin folder P (the Foreman's scripts, the stub shim) and a project alpha with a research lane's
 # folder, which runs filing and filed with no session marked; each record command is noted in calls. alpha holds the
 # body.md the filings name: the research lane refuses a filing whose body file it cannot read (filing.py _plugin).
+fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
 case_() {
   T=$B/$1 M=$B/$1/alpha P=$B/$1/plugin
-  fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
   export XDG_CONFIG_HOME=$T/config HOME=$T/home CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_MAIN=$M CLAUDE_PROJECT_DIR=$M CLAUDE_PLUGIN_ROOT=$P
   # The judge of a filing in a host project (plugin-issue --judge, pylib/foreman/plugin_issue.py) answers that the issue is
   # the project's own.
@@ -66,15 +66,17 @@ out=$(run "$(line PreToolUse)" "$(input "$c" '{hook_event_name: "PreToolUse", to
 jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null || fail "a filing command run in the background was not refused: $out"
 }
 
-# Bug caught: the hook runner of the filing tests (hook_stdout, tests/hookout-helper.sh) took the hook's stderr in with
-# its stdout, so a deny printed only to stderr passed each check that a filing was refused, though Claude Code reads a
-# PreToolUse deny on stdout only. A hook line that prints a deny on stderr gives no output, and the deny is on stderr.
+# Bug caught: the hook runners of the filing tests (run() and hook(), before tests/hookout-helper.sh's hook_stdout) ran
+# the hook with 2>&1, so a deny printed only to stderr passed each check that a filing was refused, though Claude Code
+# reads a PreToolUse deny on stdout only. A hook line that prints a deny on stderr gives no output, and the deny is on
+# stderr. The line goes through run(), the runner the filing cases use; it runs only printf, so it needs no filing
+# fixture: the file's own folder B is its working folder (M, which run() reads).
 t_stderr() {
-CASE=stderr; case_ stderr
-local h='printf %s\\n "{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\"}}" >&2'
-out=$(run "$h" '{}' 2>"$T/err")
+CASE=stderr
+local h='printf %s\\n "{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\"}}" >&2' M=$B
+out=$(run "$h" '{}' 2>"$B/stderr.err")
 [ -z "$out" ] || fail "a deny printed to stderr was taken as the hook's output; hook line: $h; output: $out"
-jq -e '.hookSpecificOutput.permissionDecision == "deny"' "$T/err" >/dev/null || fail "the hook's stderr was not passed on; hook line: $h; stderr: $(cat "$T/err")"
+jq -e '.hookSpecificOutput.permissionDecision == "deny"' "$B/stderr.err" >/dev/null || fail "the hook's stderr was not passed on; hook line: $h; stderr: $(cat "$B/stderr.err")"
 }
 
 # A testissue command files through the engine, not gh: its filing hook still starts foreman.sh filing (which refuses a
@@ -112,7 +114,7 @@ case $out in *'Not held in Conveyor'*) fail "the example link in gh's help text 
 ! grep -q 'control adopt' "$T/calls" 2>/dev/null || fail "the example link in gh's help text on stdout was held; command: $c; calls: $(cat "$T/calls")"
 c='gh issue create -R example/alpha --bogus --title a 2>&1; gh issue create -R example/alpha --title b --body b'
 out=$(hook PostToolUse "$c" "{tool_response: {stdout: \"${HELP}https://github.com/example/alpha/issues/41\\n\", stderr: \"\"}}")
-case $out in *'Not held in Conveyor'*) fail "the issue the second create filed was not held; command: $c; output: $out" ;; esac
+case $out in *'Not held in Conveyor'*) fail "filed named an issue as not held (the example link in gh's help text taken for a filed issue?); command: $c; output: $out" ;; esac
 grep -qx 'alpha control adopt 41' "$T/calls" || fail "the issue the second create filed was not held; command: $c; calls: $(cat "$T/calls" 2>/dev/null)"
 ! grep -q 'control adopt.* 42\|cli' "$T/calls" || fail "the example link in gh's help text was held; command: $c; calls: $(cat "$T/calls")"
 }
@@ -129,14 +131,14 @@ grep -qx 'alpha control adopt 41' "$T/calls" || fail "an issue filed by a comman
 # $SF/in for good, no filing ended with none in flight, and new issues started held for good. refused <age> [legacy]:
 # such a call (x1) added that many seconds ago (legacy: by an older engine, its line with no time, the file that old),
 # then another filing (x2) runs and ends, the clock set (CONVEYOR_NOW) so its age is exact; the stub keeps alpha's
-# start as the control commands set it.
+# start as the control commands set it. BASE, when set, is the time x1 is added at (default now).
 startstub() {
   export CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; case \$CONVEYOR_CMD in control) printf '{\"start\":\"%s\"}\n' \"\$(cat $T/start)\" ;; 'control start '*) set -- \$CONVEYOR_CMD; echo \"\$3\" > $T/start ;; 'control adopt'*) echo '{\"held\":[41]}' ;; 'plugin-issue --judge') echo 'project: it is about the project code' ;; esac"
   echo queue > "$T/start"
 }
 refused() {
   local c='gh issue create -R example/alpha --title example --body-file body.md' in now
-  startstub; in=$XDG_CONFIG_HOME/conveyor/filing/in; now=$(date +%s)
+  startstub; in=$XDG_CONFIG_HOME/conveyor/filing/in; now=${BASE:-$(date +%s)}
   out=$(CONVEYOR_NOW=$now run "$(line PreToolUse)" "$(input "$c" '{hook_event_name: "PreToolUse", tool_use_id: "x1"}')")
   [ -z "$out" ] && [ "$(cat "$T/start")" = held ] || fail "the first filing did not set start held; command: $c; output: $out; calls: $(cat "$T/calls")"
   # Bug: a line written with no time never ages out; the filing hook adds its line with the time it was added.
@@ -170,6 +172,20 @@ CASE=refusedlegacynew; case_ refusedlegacynew; refused 599 legacy
 local in=$XDG_CONFIG_HOME/conveyor/filing/in
 [ "$(cat "$T/start")" = held ] || fail "an older engine's filing 599 s old did not keep start held; output: $out; calls: $(cat "$T/calls")"
 [ "$(cat "$in")" = "s1"$'\t'"$T/fd"$'\t'"x1" ] || fail "another filing's end rewrote an older engine's 3-field line it kept; command: gh issue create; in: $(cat "$in")"
+}
+
+# Bug caught (self-heals list): an older engine's line takes its age from $SF/in's mtime, and each filing of this
+# engine wrote the file, so it made that line young again: with filings under 600 s apart, the refused line stayed and
+# start stayed held. x1, the older engine's, is added 601 s ago (the file that old: the mtime is real time); x2 runs
+# and ends 300 s later, then x3 now, 601 s after x1: x1's line goes and x3's end sets start back to queue.
+t_refusedlegacyreset() {
+CASE=refusedlegacyreset; case_ refusedlegacyreset
+local c='gh issue create -R example/alpha --title example --body-file body.md' at
+at=$(($(date +%s) - 601)); BASE=$at refused 300 legacy
+[ "$(cat "$T/start")" = held ] || fail "an older engine's filing 300 s old did not keep start held; output: $out; calls: $(cat "$T/calls")"
+out=$(CONVEYOR_NOW=$((at + 601)) run "$(line PreToolUse)" "$(input "$c" '{hook_event_name: "PreToolUse", tool_use_id: "x3"}')" 2>>"$T/err")
+out+=$(CONVEYOR_NOW=$((at + 601)) run "$(line PostToolUse)" "$(input "$c" '{hook_event_name: "PostToolUse", tool_use_id: "x3"}')" 2>>"$T/err")
+[ "$(cat "$T/start")" = queue ] || fail "an older engine's refused filing 601 s old kept start held, as x2's filing 300 s later made its file young; command: $c; output: $out; in: $(cat "$XDG_CONFIG_HOME/conveyor/filing/in"); calls: $(cat "$T/calls")"
 }
 
 # A session no longer in the filing role still ends its own filing in flight: filed finds the call's line in $SF/in by
@@ -256,7 +272,7 @@ passes "gh issue create -R example/alpha --title Panel --body-file fenced.md" "a
 passes "gh issue create -R example/alpha --title Panel --body-file plain.md" "an issue with no Mockup lines ($(cat "$M/plain.md"))"
 }
 
-cases=(quiet files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew filedmoved plangateoff actions)
+cases=(quiet files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew refusedlegacyreset filedmoved plangateoff actions)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

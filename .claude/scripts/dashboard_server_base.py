@@ -93,7 +93,8 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
   if (r.ok) location = '/login'; else m.textContent = await r.text();
 };</script>
 '''
-# POST /control is {action, args, repo}: an action of `conveyor.sh control`, or approve, decline, retry (with --fresh:
+# POST /control is {action, args, repo}: an action of `conveyor.sh control`, or record (no args: `conveyor.sh control`
+# alone, the record as it is now; no ruling row), or approve, decline, retry (with --fresh:
 # a blocked card's Fix, by its issue, or a blocked split part's Retry fresh, by its card id), unblock (a blocked card's Hold: `conveyor.sh unblock <issue> --hold`) or close of a card, or close-issue of one issue (the Queue page's Close issue),
 # or build of a declined finding (the Declined panel's "File as issue": the id of its line in the record's declined list),
 # or dismiss of declined findings (its "Dismiss" and "Dismiss all shown": the ids of their lines),
@@ -153,7 +154,7 @@ SETUP_SAME = frozenset({'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'review
 # The named rules of `control rules <name>=<value>` (lib/control.sh), each its own row; any other name is an area of
 # the row Never build.
 SETUP_NAMED = frozenset({'push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'pushbatch', 'flakyheld',
-                         'docsweeps', 'harmbatch', 'nightly', 'testissues', 'foremanissues', 'followupissues', 'releaseissues',
+                         'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'testissues', 'foremanissues', 'followupissues', 'releaseissues',
                          'splitissues', 'split', 'pick', 'healsdays', 'followupdepth', 'cardusd', 'issueusd', 'dayusd', 'serena', 'teststep', 'reviewsmax', 'reviewsmin', 'minorstop'})
 
 
@@ -193,6 +194,33 @@ def setup_script(keys, script):
     under the records' lock, refuses the action when the record's onboarded.rules holds one of them (exit 1, its reason
     last on stderr: setupkept(), lib/control.sh), so the check and the write see one record."""
     return f'export CONVEYOR_SETUP_KEYS={shlex.quote(json.dumps(keys))}; {script}'
+
+
+# A Rules Undo of a setting also carries undoes: the steps of settings of the change it undoes, each [action, args]
+# (undoRun, panels/rules.js). Only the actions of a setting take it, as the engine checks them (UNDOACTS,
+# lib/control.sh; UNDO_CHECKED, panels/rules.js), each step one the route takes (control_ok); never with setup: true.
+UNDO_ACTIONS = frozenset({'rules', 'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
+                          'reviewer', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'standing', 'split-limits',
+                          'pick-models'})
+
+
+def undoes_ok(body):
+    """Whether the body's undoes, if it has one, is of the shape undoes_script() passes on: else it is refused."""
+    if 'undoes' not in body:
+        return True
+    u = body['undoes']
+    return body['action'] in UNDO_ACTIONS and 'setup' not in body and isinstance(u, list) and 1 <= len(u) <= 100 and all(
+        isinstance(x, list) and len(x) == 2 and x[0] in UNDO_ACTIONS and globals()['control_ok']({'action': x[0], 'args': x[1], 'repo': body['repo']})
+        for x in u)
+
+
+def undoes_script(undoes, script):
+    """The host's script of an Undo with undoes: conveyor.sh is given it (CONVEYOR_UNDOES) and, under the lock of the
+    Undo's write, refuses the Undo with exit 3 when that change, made again now, would leave a value the Undo changes
+    as another (undokept(), lib/control.sh), so a save made since the change is never overwritten."""
+    return f'export CONVEYOR_UNDOES={shlex.quote(json.dumps(undoes))}; {script}'
+
+
 REPO = re.compile(r'[A-Za-z0-9._-]+')  # a record's repo, as dashboard.sh checks it
 ISSUE = re.compile(r'[1-9][0-9]{0,8}')
 REDCARD = re.compile(r'c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0')  # a main-red fix card, which has no issue, as conveyor.sh's retry and shut take it
@@ -255,6 +283,7 @@ RULE =re.compile(r'(split|pick)=(off|shadow|on)|pushbatchwhen=(100|[1-9][0-9]?|(
                   r'|(P[0-3]|followups|(?!P[0-9]+=|mut(when|min)=|reviewsm(ax|in)=)[A-Za-z0-9][A-Za-z0-9._:/-]{0,79})=(on|off)')
 LABEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,59}')
 PRESET_ID = re.compile(r'[a-z0-9][a-z0-9-]{0,63}')  # a Rules preset's id, as conveyor/lib/preset.sh makes it
+PRESET_VERSION = re.compile(r'[1-9][0-9]{0,8}')  # a preset's version (preset apply|save --version), as preset.sh's PRESETVER
 PRESET_RULE = re.compile(r'[A-Za-z][A-Za-z0-9]{0,39}')  # a rule a preset sets, as its preview names it (preset apply --skip)
 RUN_ID = re.compile(r'[0-9a-f]{12}')  # a full test run's id, as conveyor.sh's full-test anyway takes it
 VERSION = re.compile(r'(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})')  # a release's, as conveyor.sh's release-run takes it
@@ -389,7 +418,8 @@ MAX_FOLLOWERS = 20
 # newest data, SEND_GAP seconds after its last send.
 SEND_GAP = 1.0
 # The parts that hold every project of the host ({repo, ..., repos, others: {repo: the same part}}, dashboard_panels.sh):
-# the snapshot event holds only the shown project's (others empty), and declined no Self-heals list (heals). GET /part
+# the snapshot event holds only the shown project's (others empty; rules adds every project's model names,
+# modelNames), and declined no Self-heals list (heals). GET /part
 # gives the rest, one project's parts of one tab at a time (PART_TABS: the tab, then the parts it gives).
 PROJECT_PARTS = ('board', 'rules', 'tests', 'bench')
 PART_TABS = {'overview': ('board', 'rules'), 'rules': ('rules',), 'tests': ('tests',), 'bench': ('bench',), 'heals': ('declined',)}
@@ -417,7 +447,8 @@ def one_project(d, repo):
 def shown_only(panels, repo=None):
     """data.js's panels as the snapshot event sends them to a page that shows project repo (None: the part itself, the
     project the Board steers): each part of PROJECT_PARTS with that project's data alone (one_project; the part itself
-    when it holds no such project), and declined with no heals. Every other part, and a part not read, as it is."""
+    when it holds no such project), with every project's model names on rules (model_names), and declined with no
+    heals. Every other part, and a part not read, as it is."""
     out = dict(panels)
     for k in PROJECT_PARTS + ('declined',):
         d = part_data(out.get(k))
@@ -425,7 +456,19 @@ def shown_only(panels, repo=None):
             out[k] = dict(out[k], data={x: v for x, v in d.items() if x != 'heals'})
         elif d is not None and 'others' in d:
             out[k] = dict(out[k], data=(repo and one_project(d, repo)) or dict(d, others={}))
+            if k == 'rules':
+                out[k]['data'] = dict(out[k]['data'], modelNames=model_names(d))
     return out
+
+
+def model_names(d):
+    """Each project's model names of the Rules part's data d ({repo: {overrides, names}}, from its prices): the page
+    names a card's model by its own project's pack (app-text.js modelName), and the Belt shows every project's cards
+    while the snapshot holds the shown project's prices alone."""
+    o = d.get('others') if isinstance(d.get('others'), dict) else {}
+    every = [(d.get('repo'), d)] + list(o.items())
+    return {r: {x: v['prices'].get(x) for x in ('overrides', 'names')} for r, v in every
+            if isinstance(r, str) and isinstance(v, dict) and isinstance(v.get('prices'), dict)}
 
 
 def part_of(panels, repo, tab):
@@ -455,9 +498,9 @@ class Events:
     """One feed version's events as the bytes sent: each is encoded by the first follower that sends it and kept for
     every other follower of that version."""
 
-    def __init__(self, data, revs=None, run=None):
+    def __init__(self, data, revs, run=None):
         # threading is the server's, run in this namespace: globals() names it where a linter reads this file alone.
-        self.data, self.revs, self.run, self.done, self.lock = data, revs or {}, run, {}, globals()['threading'].Lock()
+        self.data, self.revs, self.run, self.done, self.lock = data, revs, run, {}, globals()['threading'].Lock()
 
     def event(self, kind, key=None):
         """The snapshot, a panel's event (key: its id) or the updated event, encoded once. The snapshot adds `revs`
@@ -469,7 +512,7 @@ class Events:
             if (kind, key) not in self.done:
                 d = self.data
                 body = (dict(d, panels=shown_only(d['panels'], key), revs=self.revs, revsRun=self.run) if kind == 'snapshot' else
-                        {'id': key, 'part': d['panels'][key], 'rev': self.revs.get(key), 'updatedAt': d.get('updatedAt')}
+                        {'id': key, 'part': d['panels'][key], 'rev': self.revs[key],'updatedAt': d.get('updatedAt')}
                         if kind == 'panel' else
                         {'updatedAt': d.get('updatedAt')})
                 self.done[(kind, key)] = ('event: %s\ndata: %s\n\n' % (kind, json.dumps(body, separators=(',', ':')))).encode()
@@ -515,6 +558,12 @@ class Feed:
             return
         try:
             with open(self.path, encoding='utf-8') as f:
+                # The key of the file read: one put in place since the stat above is not saved under the old file's key,
+                # which would read the same data again at the next look.
+                st = os.fstat(f.fileno())
+                key = (st.st_mtime_ns, st.st_size, st.st_ino)
+                if key == self.seen:
+                    return
                 text = f.read()
             data = json.loads(text[text.index('{'):text.rindex('}') + 1])
         except (OSError, ValueError):
@@ -621,10 +670,11 @@ def etag_matches(header, tag):
 
 def gzipped(path, version, body=None):
     """The gzip bytes of the file at path in its version, or of body (its text): kept while it holds, never for path None."""
-    with GZIP_LOCK:
-        kept = GZIPPED.get(path)
-    if path is not None and kept and kept[0] == version:
-        return kept[1]
+    if path is not None:
+        with GZIP_LOCK:
+            kept = GZIPPED.get(path)
+        if kept and kept[0] == version:
+            return kept[1]
     if body is None:
         with open(path, 'rb') as f:
             body = f.read()
@@ -771,7 +821,7 @@ def suite_file_rest_ok(v):
         if v[0] == '--cards' and not cards and len(v) >= 2 and SUITE_CARDS.fullmatch(v[1]):
             cards, v = True, v[2:]
         elif (v[0] == '--edit' and len(v) >= 4 and re.fullmatch(r'[1-9][0-9]{0,2}', v[1]) and v[1] not in edited
-              and said_ok(v[2]) and len(v[2]) <= 200 and v[3].strip() and all(x.isprintable() for x in v[3].split('\n'))):
+              and said_ok(v[2]) and len(v[2]) <= globals()['TEST_ISSUE_TITLE'] and v[3].strip() and all(x.isprintable() for x in v[3].split('\n'))):
             edited.add(v[1])
             v = v[4:]
         else:
@@ -783,11 +833,10 @@ def suite_plan_script(action, args, conv, home):
     """The command of one checked suite plan action, or of a pattern scan's filing. Filing runs in the record's checkout <home> (gh finds its
     repository there), with no Foreman mark, as test-issue's: the owner pressed the button."""
     q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
-    words = ' '.join(q(x) for x in args)
-    if action == 'suite-plan':
-        return f'{conv} testaction suite-plan stop {q(args[1])}' if args[:1] == ['stop'] else f'{conv} testaction suite-plan {words}'.rstrip()
+    if action == 'suite-plan':  # stop <id> too: testaction suite-plan stop <id>
+        return f'{conv} testaction suite-plan {" ".join(q(x) for x in args)}'.rstrip()
     if action == 'suite-plan-apply':
-        return f'{conv} suite-plan apply {words}'
+        return f'{conv} suite-plan apply {" ".join(q(x) for x in args)}'
     return f'cd {q(home)} || exit 1; mapfile -d "" -t a || exit 1; CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} {action.removesuffix("-file")} file "${{a[@]}}"'  # suite-plan-file, or pattern-scan-file (pattern_scan_script()); its arguments on stdin (file_stdin(), the patterns part)
 
 

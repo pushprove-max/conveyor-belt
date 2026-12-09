@@ -27,7 +27,7 @@ import time
 
 # The engine's shared drive sync (pylib/tables.py), from the conveyor folder above this one.
 sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-from pylib.tables import ondisk
+from pylib.tables import syncerror
 
 path = sys.argv[1]
 folder = os.path.dirname(os.path.abspath(path))
@@ -104,12 +104,13 @@ try:
         sys.exit("state.md changed while its DONE items were archived; left as it is")
     stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z").encode()
     archive = os.path.join(folder, time.strftime("state-archive-%Y-%m-%d.md"))
-    # On disk, the file and then its folder, before state.md loses the items: F_FULLFSYNC on macOS (ondisk()).
+    # On disk, the file and then its folder, before state.md loses the items: F_FULLFSYNC on macOS (syncerror()). Its
+    # error is in the exit line, the one line the Foreman's stop and start show (stop.py _archive, context.py).
     with open(archive, "ab") as f:
         f.write(b"## Archived " + stamp + b" from state.md\n" + b"".join(done))
-        synced = ondisk(f, folder, archive)
-    if not synced:
-        sys.exit(f"{archive} or its folder could not be synced to disk, so state.md is left as it is")
+        err = syncerror(f, folder)
+    if err is not None:
+        sys.exit(f"{archive} or its folder could not be synced to disk ({err}), so state.md is left as it is")
     # Swapped, never replaced: whatever state.md was at that instant, even a file renamed onto it, is now at tmp.
     swap(tmp, path)
     swapped = True

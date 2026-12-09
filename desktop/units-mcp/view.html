@@ -378,7 +378,7 @@ button { font: inherit; color: inherit; }
   // A row of tabs (sel, each with data-<attr> one of keys): a click or ArrowLeft, ArrowRight, Home or End picks one
   // (set), draws again and keeps the focus on the tab picked.
   function tablist(sel, attr, keys, set) {
-    const pick = (k) => { set(k); draw(); const t = document.querySelector(`${sel}[data-${attr}="${k}"]`); if (t) t.focus(); };
+    const pick = (k) => { set(k); draw(`${sel}[data-${attr}="${k}"]`); };
     [...document.querySelectorAll(sel)].forEach((t, i) => {
       t.addEventListener('click', () => pick(t.dataset[attr]));
       t.addEventListener('keydown', (e) => {
@@ -389,7 +389,9 @@ button { font: inherit; color: inherit; }
       });
     });
   }
-  function draw() {
+  // draw(to): to, when given, is the selector of the control that gets the focus after the redraw (a tab just picked),
+  // in place of the one that had it. Bug: a picked tab's redraw focused the old tab first, then the new one.
+  function draw(to) {
     const inline = S.mode === 'inline', b = S.data ? board(S.data) : null;
     document.body.classList.toggle('is-panel', !inline);
     document.body.classList.toggle('is-full', S.mode === 'fullscreen');
@@ -420,7 +422,8 @@ button { font: inherit; color: inherit; }
     document.getElementById('colours').addEventListener('click', colours);
     tablist('#metrics .tab', 'period', Object.keys(PERIODS), (p) => { S.period = p; });
     tablist('.u-tabs [role=tab]', 'tab', TABS.map((t) => t.key), (k) => { S.tab = k; });
-    const again = back && units.querySelector(back);
+    const picked = to && units.querySelector(to), again = !to && back && units.querySelector(back);
+    if (picked) picked.focus();
     // preventScroll: the focus comes back where the user left it, and the view stays where the user scrolled it.
     if (again) again.focus({ preventScroll: true });
     // Inline there is no inner scroll: the host sizes the frame to the card.

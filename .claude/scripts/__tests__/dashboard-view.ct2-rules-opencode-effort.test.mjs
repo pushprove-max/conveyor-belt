@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Rules destination (index.html): the effort menu of an OpenCode builder (#3066), on the Builder row
 // of Rules, Card seats, and on the Fix and Test fix seats of the Presets editor. The snapshot gives the builder seat
-// OpenCode's six efforts (modelSettings.builder.clis.opencode.efforts), and a fix seat takes the builder's.
+// OpenCode's six efforts (modelSettings.builder.clis.opencode.efforts), and a fix seat takes the builder's. Also the
+// Presets editor's Save its rules as a preset, whose rules it keeps, the Rules row Auto-file self-heals batches, and
+// Presets on this machine's row of another project after Change preset.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, full, settle, act, rulesP, panel, cases, cssAt, TA, startFrom } from './dashboard-view.helpers.mjs';
+import { deliver, next, full, settle, act, rulesP, panel, cases, cssAt, TA, startFrom, record, clone } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -80,6 +82,61 @@ test('Presets editor: the Fix and Test fix seats with opencode picked list the s
   const set = JSON.parse(sent.body.args[sent.body.args.indexOf('--set') + 1]);
   assert.deepEqual([set.fix, set.testFix], [{ cli: 'opencode', model: 'openrouter/vendor/m-1', effort: 'high' },
     { cli: 'opencode', model: 'openrouter/vendor/m-1', effort: 'max' }], 'Save drops a seat\'s OpenCode effort');
+});
+// Bug it catches: Save its rules as a preset dropped rules.healbatch (Auto-file self-heals batches), as the editor's
+// RULES had no row for it, though `preset save` (PRESETRULES, lib/preset.sh) keeps it.
+test('Presets editor: Save its rules as a preset keeps the project\'s rules.healbatch', async () => {
+  const d = snapOf(); d.panels.rules.data.control.rules = { ...d.panels.rules.data.control.rules, healbatch: true };
+  const w = v2({ query: '?tab=rules' }); deliver(w, d);
+  const P = () => panel(w, 'rules-presets');
+  act(P(), 'preset-save-rules').click();
+  await settle();
+  // Bug it catches: with no Rules row of its own, the editor put the rule under the first part of Automation & Foreman
+  // (Foreman acts without asking), not in Self-heals & maintenance beside Auto-file harm batches.
+  const rows = [...P().querySelectorAll('.rules-row[data-rule], h6.rules-group-name')];
+  const at = rows.findIndex((x) => x.dataset.rule === 'healbatch');
+  assert.ok(at > 0, 'the editor drew no row for rules.healbatch');
+  assert.equal(rows[at - 1].dataset.rule, 'harmbatch', 'Auto-file self-heals batches is not directly under Auto-file harm batches');
+  assert.equal(rows.slice(0, at).filter((x) => x.tagName === 'H6').pop().textContent, 'Self-heals & maintenance');
+  w.posts.splice(0);
+  act(P(), 'preset-save').click();
+  await settle(); await settle();
+  const sent = w.posts.find((p) => p.url === 'control' && p.body.action === 'preset' && p.body.args[0] === 'save');
+  assert.ok(sent, 'Save sent no `preset save` to control');
+  assert.equal(JSON.parse(sent.body.args[sent.body.args.indexOf('--set') + 1]).rules.healbatch, true, 'the saved preset left out rules.healbatch');
+});
+// Bug it catches: the Rules tab had no row for rules.healbatch, so the rule Auto-file self-heals batches could be turned
+// on only with the command; or the row sat away from Auto-file harm batches, sent another rule, or its Undo left it on.
+test('Rules: On in Auto-file self-heals batches, under Auto-file harm batches, sends healbatch=on, and its Undo sends healbatch=off', async () => {
+  const d = snapOf(); d.panels.rules.data.control.rules = { ...d.panels.rules.data.control.rules, harmbatch: false, healbatch: false };
+  const w = v2({ query: '?tab=rules' }); deliver(w, d);
+  const row = rulesP(w).querySelector('.rules-row[data-rule="healbatch"]');
+  assert.ok(row, 'the Rules tab drew no row Auto-file self-heals batches');
+  assert.equal(row.previousElementSibling && row.previousElementSibling.dataset.rule, 'harmbatch', 'the row is not directly under Auto-file harm batches');
+  w.posts.splice(0);
+  act(row, 'healbatch-on').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'rules', args: ['healbatch=on'], repo: 'sample' }], 'On did not send rules healbatch=on');
+  act(rulesP(w).querySelector('.rules-note'), 'undo').click();
+  await settle(); await settle();
+  // The Undo goes with the change it undoes (undoes, undoRun in panels/rules.js), so the host keeps a save made since.
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'rules', args: ['healbatch=off'], repo: 'sample', undoes: [['rules', ['healbatch=on']]] }], 'Undo did not send rules healbatch=off with the change it undoes');
+});
+// Bug it catches: the preset marks counted healbatch under the row Auto-file harm batches, so after a preset with both
+// rules Off and `rules healbatch=on`, the unchanged harm row showed "has Off" and its Put back changed healbatch.
+test('Rules: a preset with both batch rules Off, then healbatch=on, marks only Auto-file self-heals batches as modified', async () => {
+  const d = snapOf(), c = d.panels.rules.data.control;
+  c.rules = { ...c.rules, harmbatch: false, healbatch: true };
+  c.preset = { id: 'solo', version: 1, set: { rules: { harmbatch: false, healbatch: false } } };
+  const w = v2({ query: '?tab=rules' }); deliver(w, d);
+  const row = (k) => rulesP(w).querySelector(`.rules-row[data-rule="${k}"]`);
+  assert.equal(row('harmbatch').dataset.drift, undefined, 'Auto-file harm batches is marked modified though only healbatch differs');
+  assert.equal(row('harmbatch').querySelector('[data-act^="preset-putback"]'), null, 'Auto-file harm batches has a Put back');
+  assert.equal(row('healbatch').dataset.drift, 'true', 'Auto-file self-heals batches is not marked modified');
+  w.posts.splice(0);
+  act(row('healbatch'), 'preset-putback-healbatch').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['putback', 'healbatch']], 'Put back did not put back healbatch alone');
 });
 
 const builderRow = (w) => rulesP(w).querySelector('.rules-row[data-rule="builder"]');
@@ -259,4 +316,30 @@ test('Presets editor: a Fix seat with 344 OpenCode models is a find field, and a
   await settle();
   const sent = (await savedArgs(w, P, 'preset-save')).find((b) => b.action === 'preset' && b.args[0] === 'save');
   assert.deepEqual(JSON.parse(sent.args[sent.args.indexOf('--set') + 1]).fix, { cli: 'opencode', model: 'openrouter/deepseek/deepseek-v4.1-7', effort: null });
+});
+
+// Bug it catches: Presets on this machine read another project's record from the snapshot alone, so after Change
+// preset for widgetshop succeeded its row still named the old preset until a new snapshot came.
+test('Presets on this machine: Change preset for another project shows the new preset at the answer, and a newer snapshot wins', async () => {
+  const d = snapOf(), r = d.panels.rules.data;
+  r.presets.presets.push({ id: 'bash', name: 'Bug bash', from: null, version: 1, what: 'Many cards.', builtin: false, set: { cap: 8 } });
+  r.others = { widgetshop: { ...clone(r), repo: 'widgetshop', repos: undefined, others: undefined } };
+  r.others.widgetshop.control.preset = { id: 'solo', version: 1, set: { cap: 1 }, at: '2026-11-09T16:00:00Z' };
+  const w = v2({ query: '?tab=rules&repo=sample' });
+  deliver(w, d);
+  const row = () => panel(w, 'rules-presets').querySelector('.pre-projects tr[data-repo="widgetshop"]');
+  const cur = () => row().children[1].textContent;  // the Preset cell: the menu beside it names every preset
+  assert.equal(cur(), 'Solo', 'widgetshop does not show its preset in force before the change');
+  pick(act(row(), 'preset-to-widgetshop'), 'bash');
+  w.reply = record({ cap: 8, preset: { id: 'bash', version: 1, set: { cap: 8 }, at: '2026-11-09T17:00:00Z' } });
+  act(row(), 'preset-change-widgetshop').click();
+  await settle(); await settle(); await settle();
+  const sent = w.posts.find((p) => p.url === 'control' && p.body.action === 'preset' && p.body.args[0] === 'apply');
+  assert.equal(sent && sent.body.repo, 'widgetshop', 'Change preset sent no apply to widgetshop');
+  assert.equal(cur(), 'Bug bash', 'widgetshop\'s row still names the old preset after the host answered');
+  // A snapshot that holds another record for widgetshop (here: no preset) is newer than the answer, and shows.
+  const d2 = clone(d);
+  d2.panels.rules.data.others.widgetshop.control.preset = null;
+  next(w, d2); await settle();
+  assert.equal(cur(), 'Custom rules', 'a newer snapshot\'s record of widgetshop did not replace the answer\'s');
 });

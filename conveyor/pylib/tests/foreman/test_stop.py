@@ -37,6 +37,16 @@ class Undone(unittest.TestCase):
             with self.subTest(reply=r):
                 self.assertEqual(stop.undone_hit(r), "")
 
+    def test_an_offer_in_a_compact_list_or_a_single_quote_with_a_comma_is_quoted_text(self):
+        # Bug caught, each: a closing quote followed by "," and the next quote did not close, so the quoted "want me to"
+        # of a list stayed in; a single quote with ", " inside, though it closes after "?", stayed in too. Both
+        # replies name a phrase and leave no work undone, and the stop refused them.
+        for r in ('The hook checks ["want me to","shall I"].',
+                  "The hook checks ['want me to','shall I'].",
+                  "The hook matches 'Yes, but want me to file it?' in this reply."):
+            with self.subTest(reply=r):
+                self.assertEqual(stop.undone_hit(r), "")
+
     def test_a_reason_for_another_card_or_after_a_quote_is_still_refused(self):
         # Bug caught: a fix above that let any reason in the sentence, any "which" or any "since", or any "when" with a
         # quote left in excuse the deferral: a wait on #7 is no reason to leave this follow-up, and a "when" or
@@ -49,6 +59,49 @@ class Undone(unittest.TestCase):
                        ('"When the queue empties, I\'ll file the report.', "I'll file")):
             with self.subTest(reply=r):
                 self.assertEqual(stop.undone_hit(r), hit)
+
+    def test_a_reason_for_one_task_does_not_excuse_a_task_joined_by_alongside(self):
+        # Bug caught: a work of any words but "and" or "or" ("notices alongside the report") passed as one task, so the
+        # report's approval, after "since" or "which", excused the notices too.
+        for r in ("I haven't sent notices alongside the report since sending the report needs your approval.",
+                  "I haven't sent notices alongside the report, which needs your approval."):
+            with self.subTest(reply=r):
+                self.assertEqual(stop.undone_hit(r), "haven't sent")
+
+    def test_a_reason_for_another_action_on_the_same_work_does_not_excuse_it(self):
+        # Bug caught: the "since" check compared only the work, so approval for sending excused the unfixed notice.
+        r = ("I haven't fixed the final quarterly release notice since sending the final quarterly release notice needs"
+             " your approval.")
+        self.assertEqual(stop.undone_hit(r), "haven't fixed")
+
+    def test_a_reason_naming_a_long_task_whole_still_excuses_it(self):
+        # Bug caught: the one-task check above refusing a reason that names the same long work again in full or in
+        # short, or a "which" after a work of three words (a word limit), or counting the verb of "I still need to
+        # send ..." as a word of the work.
+        for r in (("I haven't sent the quarterly release notice for the acme team since sending the quarterly release"
+                   " notice for the acme team needs your approval."),
+                  "I haven't sent the quarterly release notice since sending the notice needs your approval.",
+                  "I haven't sent the quarterly release notice, which needs your approval.",
+                  "I still need to send the release notice, which needs your approval."):
+            with self.subTest(reply=r):
+                self.assertEqual(stop.undone_hit(r), "")
+
+    def test_a_reason_for_a_task_named_inside_another_does_not_excuse_it(self):
+        # Bug caught: "that" was dropped as an article and the "since" object matched the work's last words, so approval
+        # for the notice the report mentions excused the unsent report.
+        for r in ("I haven't sent the report that mentions the notice since sending the notice needs your approval.",
+                  "I haven't sent the report that mentions the notice, which needs your approval."):
+            with self.subTest(reply=r):
+                self.assertEqual(stop.undone_hit(r), "haven't sent")
+
+    def test_a_reason_for_a_described_task_or_a_subject_task_still_excuses_it(self):
+        # Bug caught: a preposition that describes the task ("for QA") counted as a second task, and a deferral whose
+        # work is the sentence's subject ("The follow-up is not filed yet") had no work, so valid reasons were refused.
+        for r in ("I haven't sent the notice for QA, which needs your approval.",
+                  "I haven't sent the notice for QA since sending the notice needs your approval.",
+                  "The follow-up is not filed yet since filing the follow-up needs your approval."):
+            with self.subTest(reply=r):
+                self.assertEqual(stop.undone_hit(r), "")
 
 
 WAKE = "acme: #7 (card c20261201T000000-acme-7) is blocked since 2026-12-01T00:00:00Z: review failed"

@@ -59,10 +59,10 @@ case "$1 $2" in
     if [[ " $* " == *" --state all --limit 1 "* ]]; then jq -c 'sort_by(-.number) | .[:1] | map({number})' <<<"$i"
     elif [[ " $* " == *" --state open "* ]]; then jq -c 'map(select(.state == "open") | {number})' <<<"$i"; else exit 1; fi ;;
   "api graphql") # who opened each open issue of $G/issues (openissues() asks it after the list, as `control release` reads
-    # them: t_setupheldkept): OWNER unless the issue names its authorAssociation; any other question fails, as before
+    # them): OWNER for each; any other question fails, as before
     [[ $* == *'authorAssociation author { login }'* ]] || exit 1
     jq -c '{data: {repository: {nameWithOwner: "example/sample", issues: {pageInfo: {hasNextPage: false, endCursor: null},
-      nodes: map(select(.state == "open") | {number, authorAssociation: (.authorAssociation // "OWNER"), author: {login: "o"}, editor: null, parent: null, subIssues: {nodes: []}})}}}}' \
+      nodes: map(select(.state == "open") | {number, authorAssociation: "OWNER", author: {login: "o"}, editor: null, parent: null, subIssues: {nodes: []}})}}}}' \
       <<<"$(cat "$G/issues" 2>/dev/null || echo '[]')" ;;
   "issue create") # each issue filed, its arguments as a JSON list a line in $G/filed, numbered from 101
     printf '%s\0' "${@:3}" | jq -cRs 'split("\u0000")[:-1]' >> "$G/filed" && echo "https://github.com/example/sample/issues/$((100 + $(wc -l < "$G/filed")))" ;;

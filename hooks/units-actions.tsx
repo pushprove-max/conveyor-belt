@@ -7,6 +7,7 @@ import { C, cols, fitWidth, plain } from './elements'
 import type { Line as Drawn } from './elements'
 import { needLinesOf, noteLines } from './sources'
 import type { Need, Snap, State } from './sources'
+import type { PaneSaid } from '../types'
 
 // The /units pane's five tabs, Board, Actions, On the belt, Needs you and Landed (hooks/units.tsx draws them under the
 // count band and keeps the tab), the Actions tab's presses, the Needs you tab's cards (needsEl), and the named actions you
@@ -21,7 +22,8 @@ const moreOpen = atom({ plugin: 'conveyor-belt', key: 'tabsMore' } as const, fal
 // the action is out, then the done text, with the Undo it offers, or `Not done: <the host's answer>`); undoRow: the row
 // whose Undo the key u presses, the newest done line with one. An answer keeps its row's lead and section: a row the
 // next snapshot no longer lists (a Queue or a Hold done, a card closed) is still drawn there with its answer and Undo.
-type Said = { text: string; sending?: boolean; undo?: Act | null; lead?: string; section?: string; alone?: boolean }
+// The shape is the state contract's (types/index.d.ts PaneSaid); its Undo is an Act, which keeps where it is sent (from).
+type Said = Omit<PaneSaid, 'undo'> & { undo?: Act | null }
 // The line an answer is for: its row's address, its lead, its section's title and whether its lead is alone (Row alone).
 type Line = { addr: string; lead: string; section: string; alone?: boolean }
 // n: each arm's number (arms: the last given), and spent: the number of the arm a second press last sent, so another
@@ -67,8 +69,8 @@ async function send($: EngineInterface, ctx: Ctx, a: Act, line: Line, undo: Act 
   const text = await $.fs.read(fetch).catch(() => undefined)
   let said: Said
   if (typeof text !== 'string' || !text.includes('"$mode" = act')) said = { text: `Not done: ${fetch} has no act mode (the project's engine is older); use the Board`, ...kept }
-  else if (a.from && (a.from.ssh === null || !a.from.main)) said = { text: 'Not done: the live feed does not name the machine or checkout of this card; use the Board', ...kept }
-  else if (a.from && !text.includes('"${1:-}" = --from')) said = { text: `Not done: ${fetch} cannot check where this card was read (the project's engine is older); use the Board`, ...kept }
+  else if (a.from && (a.from.ssh === null || !a.from.main)) said = { text: 'Not done: the live feed does not name the machine or checkout of this row; use the Board', ...kept }
+  else if (a.from && !text.includes('"${1:-}" = --from')) said = { text: `Not done: ${fetch} cannot check where this row was read (the project's engine is older); use the Board`, ...kept }
   else {
     const at = a.from ? ['--from', a.from.ssh ?? '', a.from.main] : []
     const r = await $.process.run(['bash', fetch, 'act', ...at, a.repo, a.id, ...a.args], { cwd: ctx.main, timeoutMs: ACT_MS }).catch(() => undefined)
@@ -314,9 +316,8 @@ export async function namedErrors($: EngineInterface) {
   }
   for (const t of errs) await $.ui.toast(t)
 }
-// What a named action presses on: the board the pane draws, its time, when it was read (the state's own now), and
-// where its actions run.
-export type Board = { snap: Snap; now: number; read: number; ctx: Ctx }
+// What a named action presses on: the board the pane draws, its time, and where its actions run.
+export type Board = { snap: Snap; now: number; ctx: Ctx }
 const lineOf = (section: string, r: Row): Line => ({ addr: r.addr, lead: r.lead, section, ...(r.alone ? { alone: true } : {}) })
 
 // The own project's button of an actions.json id as the board's Actions tab shows it now, with its def and its row's
@@ -367,11 +368,12 @@ export async function menuEl($: EngineInterface, ui: { Box: El; Button: El; Link
   const rows = b && !('error' in got) ? MENU.flatMap(id => ownAct(b, id, got.defs, p) ?? []) : []
   if (!rows.length && !board) return null
   // As a chord's press (namedKey): its time and the armed button are read before it waits for the board. Its board
-  // read is then the one the menu waits for (menuPressed).
+  // read is then the one the menu waits for when the press armed its button (menuPressed).
   const go = (n: { id: string; label: string }) => void (async () => {
     const key = { at: await $.clock.now(), armed: (await read($, presses)).armed }
     const said = await pressNamed($, n, await freshBoard(l), key, 'click it again')
-    if (typeof menu === 'string' && menu) await menuPressed(l, menu, key.at)
+    const armed = (await read($, presses)).armed
+    if (typeof menu === 'string' && menu) await menuPressed(l, menu, key.at, !!armed && armed.at >= key.at)
     return said
   })().then(t => (t ? $.ui.toast(t) : undefined)).catch(() => undefined)
   return (
@@ -408,9 +410,9 @@ const freshBoard = async (l: Load) => {
 // menuRead is the last read a menu asked (at: its time) and the menus waiting for it. A menu waiting draws the read
 // once it is written, and waits no more. A render of any other menu is an open: it asks a new read and draws Open the
 // Board alone until that read writes the state, which draws it again with the rows. The menus that drew the read
-// before wait for the new one too, so menus drawn again by each other's reads draw them and stop. A press's own board
-// read is the read its menu waits for (menuPressed). A read that fails, or writes no state, leaves no read, so the
-// next render asks one. A read that gives no board, or a menu with no id, gives no row.
+// before wait for the new one too, so menus drawn again by each other's reads draw them and stop. A press that armed its
+// button: its own board read is the read its menu waits for; any other press drops the read (menuPressed). A read
+// that fails, or writes no state, leaves no read, so the next render asks one. A read that gives no board, or a menu with no id, gives no row.
 type MenuRead = { at: number; waiting: Set<string>; drew: Set<string> }
 let menuRead: MenuRead | null = null
 const menuAsk = (at: number, menu: string): MenuRead => (menuRead = { at, waiting: new Set([menu, ...(menuRead?.drew ?? [])]), drew: new Set() })
@@ -426,10 +428,14 @@ async function menuBoard($: EngineInterface, l: Load, menu: unknown) {
   void l.fetch().then(async () => ((await l.readAt()) ?? -Infinity) < next.at && drop(), drop).catch(drop)
   return null
 }
-// After a press of a menu's row with the pane off (its freshBoard read the board at or after at): that read is the
-// one the menu waits for, so the menu drawn after the press shows the board the press saw.
-const menuPressed = async (l: Load, menu: string, at: number) => {
-  if (!l.polled() && ((await l.readAt()) ?? -Infinity) >= at) menuAsk(at, menu)
+// After a press of a menu's row with the pane off (its freshBoard read the board at or after at). A press that armed its
+// button sent nothing: that read is the one the menu waits for, so the menu drawn after the press shows the board the
+// press saw, with `Click again`. Any other press may have sent its action, and that read is from before it: the menu
+// read is dropped, so the next draw, of this menu or of one the click closed and opened again, asks a new read.
+const menuPressed = async (l: Load, menu: string, at: number, armed: boolean) => {
+  if (l.polled()) return
+  if (!armed) menuRead = null
+  else if (((await l.readAt()) ?? -Infinity) >= at) menuAsk(at, menu)
 }
 
 // The ui.key hook of a named action's chord (hooks/units.tsx registers one for each of namedChords). The hook answers at
@@ -530,16 +536,23 @@ function rowOf($: EngineInterface, e: RowEnv) {
         const armed = armedOn(p.armed, a)
         if (armed && cols(`${ask}: ${a.again}`) + 4 > w) again = a.again
         const label = plain(fitWidth([{ t: armed ? (again ? ask : `${ask}: ${a.again}`) : a.label }], w - 4))
-        return [{ a, def, key, armed, label, extra: 4 + (key ? 1 + cols(key) : 0) }]
+        return [{ a, def, key, armed, ask, label, extra: 4 + (key ? 1 + cols(key) : 0) }]
       })
+      // A blocked card's (Row alone) buttons go together on the line under it: when the armed button's whole prompt
+      // would push a button to one more line, it reads only its ask, and what the second press does goes under the row.
+      const arm = shown.find(s => s.armed)
+      if (alone && arm && !again && w >= ONE_A_LINE && shown.reduce((x, s) => x + 1 + s.extra + cols(s.label), INDENT.length - 1) > w) {
+        again = arm.a.again
+        arm.label = plain(fitWidth([{ t: arm.ask }], w - 4))
+      }
       // A project's CONTROLS row (cutLabels); a row with an armed button keeps its whole prompt and wraps.
       const cut = section === 'CONTROLS' && r.addr.startsWith('loop:') && !alone && !shown.some(s => s.armed)
         ? cutLabels(cols(lead), shown, w) : null
-      for (const [i, { a, def, key, label: whole }] of shown.entries()) {
+      for (const [i, { a, def, key, label: whole, extra }] of shown.entries()) {
         const label = cut?.[i] ?? whole
         const b = <Button key={a.addr} label={label} {...(key ? { hotkey: key } : {})} onPress={() => void press($, ctx, a, line, def).catch(() => undefined)} />
         const k = key ? <Text key={`key:${a.addr}`} dimColor>{key}</Text> : null
-        items.push({ k: a.addr, w: cols(label) + 4 + (key ? 1 + cols(key) : 0), els: k ? [b, <Text key={`gap:${a.addr}`}> </Text>, k] : [b], ...(k ? { stack: [b, k] } : {}) })
+        items.push({ k: a.addr, w: cols(label) + extra, els: k ? [b, <Text key={`gap:${a.addr}`}> </Text>, k] : [b], ...(k ? { stack: [b, k] } : {}) })
       }
     }
     const buttons = items.length

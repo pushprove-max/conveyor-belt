@@ -340,11 +340,12 @@ heldpick() { # <card>
   p=$(stdb ask card "$1" 2>/dev/null | jq -cs '[.[] | objects | .pick | objects] | last // empty' 2>/dev/null)
   [ -z "$p" ] || { PICK=$p; PICKCARD=$1; }
 }
-# The start line of a fit (lib/claim.sh) or a lint run after a review, a fit or a fix round (lib/lint.sh, turnchecks()) names, for the Board, what a card does between its review and
-# its Test or Land step: no step of the engine's, so halt() and stuckcard() (lib/run.sh) read past it (stepline): a landing card is still landing.
+# The start line of a fit (lib/claim.sh) or a lint run (lib/lint.sh, turnchecks()) names, for the Board, what a card does between its review and
+# its Test or Land step; one of a lint run before the card's first review is marked before "review", and the Board keeps that card on the
+# step it reached (pylib/snapshot/track.py prelint()). No step of the engine's, so halt() and stuckcard() (lib/run.sh) read past it (stepline): a landing card is still landing.
 # shellcheck disable=SC2034 # STEPLINE: read in lib/run.sh
 STEPLINE='def stepline: .step != "start" or (.of | IN("fit", "lint") | not);'
-betweenstart() { record "$1" "$2" start ok "{\"of\":\"$3\"}"; } # <card> <issue> <fit | lint>
+betweenstart() { record "$1" "$2" start ok "{\"of\":\"$3\"${4:+,\"before\":\"review\"}}"; } # <card> <issue> <fit | lint> [<anything: before the card's first review>]
 # A wait of the card, <seconds> long, noted for its next line that holds waits (HOLDSWAITS): line() sums the waits of
 # each name into that line's waits, and append() removes the notes once the line is written.
 waitnote() { # <card> <name> <seconds>
@@ -435,10 +436,10 @@ outfirst() { # <worktree>
 # kept, and its err is kept only when the kept folder has it beside them. Each goes to <worktree>.events.first and
 # .err.first (.events.first-2 and on for a later review); block() moves them to the kept folder, as clean() does (leftkeep()).
 reviewleft() { # <worktree> <reviewkeep()'s note, or "">
-  local n=${2##*; its events are kept in } s='' i=1
+  local s='' i=1
   while [ -e "$1.events.first$s" ] || [ -e "$1.err.first$s" ]; do i=$((i + 1)); s=-$i; done
   if [ -z "$2" ] && [ -s "$1.events" ]; then mv -f "$1.events" "$1.events.first$s"; fi
-  if { [ -z "$2" ] || [ ! -e "$ST/kept/${n%.review*}/${n%.events}.err" ]; } && [ -s "$1.err" ]; then mv -f "$1.err" "$1.err.first$s"; fi
+  if ! kepterr "$2" && [ -s "$1.err" ]; then mv -f "$1.err" "$1.err.first$s"; fi
 }
 # The files reviewleft() set aside, moved to the card's kept folder as the card ends with no block() to move them
 # (clean(), lib/push.sh): a run again that passed lands the card, and control stop ends it. Bug: clean() removed
@@ -660,23 +661,29 @@ daywhy() { # <control record>
   # The spend is held against 90% as it is, not rounded first ($8.996 of $10 is under it); 1e-6 cent takes up the sum's float error.
   jq -er --argjson d "$d" "$USDFMT"'select(.usd * 100 >= $d * 90 - 1e-6) | "today'"'"'s spend \(.usd | usd) is 90% or more of the $\($d) daily limit"' <<<"$s" 2>/dev/null || return 1
 }
+# The state folder that the own commands of the host file's record with main <main> use: this checkout's (STATE's
+# folder) for this checkout, links followed, else what `conveyor.sh state-dir` gives run in that main (the host file's
+# stateDir for its main, links followed: lib/paths.sh). Fails when that does not read.
+recordstate() { # <main>
+  if [ "$1" = "$MAIN" ] || [ "$(cd "$1" 2>/dev/null && pwd -P)" = "$(cd "$MAIN" 2>/dev/null && pwd -P)" ]; then printf '%s\n' "${STATE%/*}"
+  else env -u CONVEYOR_CARDS CONVEYOR_MAIN="$1" "$BASH" "$HERE/conveyor.sh" state-dir 2>/dev/null; fi
+}
 # The all-projects daily dollar limit, the host file's dayUsd (whole dollars, 0 or none for off): daywhy() for the sum
 # of today's spend of each record of the host file (projects(), lib/machine.sh), its loop's <STATE>.day in the state
-# folder that record's own commands use (this checkout's, or `conveyor.sh state-dir` run in the record's main). One
+# folder that record's own commands use (recordstate()). One
 # that is missing, empty, not a spend, more than 15 minutes old or written before today's local midnight (the clock
 # is CONVEYOR_NOW when set, as dayspent()'s) is read fresh with dayspent() in that record's state folder, priced with
 # its own pack; one that still cannot be read counts as 0, and with DAYNOTE set the loop's log names the record. It
 # fails when the records do not read (projects() says why). state() then says "paused by all-projects daily limit".
 machinedaywhy() {
-  local d n l r m e st s sum=0 here
+  local d n l r m e st s sum=0
   ! nohost && d=$(jq -er '.dayUsd | numbers | select(. > 0)' "$HOST" 2>/dev/null) || return 1
   declare -F projects >/dev/null || . "$HERE/lib/machine.sh" || return 1
   l=$(projects) || return 1
-  n=${CONVEYOR_NOW:-$(date +%s)}; here=$(cd "$MAIN" 2>/dev/null && pwd -P)
+  n=${CONVEYOR_NOW:-$(date +%s)}
   while IFS=$'\t' read -r r m e; do
     [ -n "$r" ] || continue
-    if [ "$m" = "$MAIN" ] || [ "$(cd "$m" 2>/dev/null && pwd -P)" = "$here" ]; then st=${STATE%/*}
-    else st=$(env -u CONVEYOR_CARDS CONVEYOR_MAIN="$m" "$BASH" "$HERE/conveyor.sh" state-dir 2>/dev/null) || st=''; fi
+    st=$(recordstate "$m") || st=''
     s=$([ -n "$st" ] && e=$(p_stat "$st/cards.jsonl.day") && jq -sce --argjson t "${e#* }" --argjson n "$n" 'select(length == 1 and $n - $t <= 900
       and ($t | strflocaltime("%F")) == ($n | strflocaltime("%F"))) | {usd: (.[0].usd | numbers | select(. >= 0))}' "$st/cards.jsonl.day" 2>/dev/null) \
       || if [ -z "$st" ]; then false; elif [ "$st" = "${STATE%/*}" ]; then s=$(dayspent); else s=$(unset DAYSPENT DRYPICK; STATE=$st/cards.jsonl RETRIED=$st/retried.jsonl REPO=$r

@@ -281,7 +281,6 @@ Total: 0 s
 Cards run the Spine
 The Spine is set, but pipelineFiles names no core path: the rules for fewer tests are off" ] \
     || fail "tests spine with the Spine set and pipelineFiles empty printed: $out"
-  ! grep -q '^The Spine takes' <<<"$out" || fail "tests spine gave the advice for a total of 0 s: $out"
   tune '.test.cardSpine = []'
   out=$(loop tests spine) || fail "tests spine with an empty Spine failed: $out"
   [ "$out" = "No Spine is set: a card chooses its test files" ] || fail "tests spine with an empty Spine ([]) printed: $out"

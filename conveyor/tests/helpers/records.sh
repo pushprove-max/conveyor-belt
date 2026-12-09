@@ -1,18 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Case helpers of records.test.sh, most of which other case files use too: each file that uses one sources this file.
 
-# recsaw <cols> <saw>: a snapshot's sight of the columns, written to moved.json as the snapshot writes it (movedsaw(),
-# pylib/snapshot/snaptail.py), under the caller's lock of moved.json; fails when it is not written. Engine code: a case
-# gives it to fx_in by its text ($(declare -f recsaw)), and it reads MOVED, CONTROL and HERE of the engine shell.
-recsaw() {
-  PYTHONPATH=$HERE python3 -S -c 'import json, sys
-from pylib.snapshot import snaptail
-class F:
-    def path(self, n):
-        return {"MOVED": sys.argv[1], "CONTROL": sys.argv[2]}[n]
-sys.exit(0 if snaptail.movedsaw(F(), json.loads(sys.argv[3]), sys.argv[4]) is not None else 1)' "$MOVED" "$CONTROL" "$1" "$2"
-}
-
 # The dollar limits: the rules cardusd and issueusd, the check before each build, fix or rebase session (usdstop()
 # and the totals it reads, spent(), lib/records.sh; session(), lib/session.sh, calls it). Each case runs the engine as the loop loads it
 # (fx_in), with session() and block() as card() runs them, on step lines that cost whole dollars (usdline).
@@ -32,3 +20,10 @@ usdsession() { # <issue> <card> <build|fix>: session() for the card (SEATCARD it
   fx_in 'SEATCARD=$USDN; w=$CARDS/$USDC; cd "$R" && began "$USDC" "$USDN" "$USDS" || exit 1
     t=$(session "$w" "Do it." "$USDS"); rc=$?; [ $rc = 0 ] || block "$USDC" "$USDN" "$w" "$USDS: $t"; echo "step: $rc"'
 }
+# A card picked on <lane> of <issue>, as the loop's pick writes its line, in the card records or <file>.
+heldline() { # <card> <issue> <lane> [<file>]
+  jq -cn --arg c "$1" --argjson n "$2" --argjson l "$3" '{card: $c, issue: $n, step: "picked", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", title: "on the belt", lane: $l}' >> "${4:-$ST/cards.jsonl}"
+}
+# The same-file check's model for a turn a case runs (CONVEYOR_OVERLAP_CMD): it keeps the prompt in $T/$CASE/asked and
+# answers NONE, so the check holds no issue back.
+asknone() { printf 'cat > %q; echo NONE' "$T/$CASE/asked"; }

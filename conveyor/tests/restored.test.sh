@@ -231,3 +231,62 @@ t_checkfixshots() {
   [ "$RC" = 0 ] && grep -qx 'the shots line' "$T/$CASE/run.out" && grep -qF 'lint: a.sh:1 bad' "$STUB/fixprompt" \
     || fail "the check fix's prompt (exit $RC) has no shots line for a card with a mockup: $(cat "$STUB/fixprompt" "$T/$CASE/run.out" 2>&1)"
 }
+
+# Bug it catches: when the project's checks failed at the start of the Test step (cardtest(), lib/cardland.sh), the
+# fix session was sent (TESTSTEP, lib/buildprompt.sh) to <worktree>.test, which still held an earlier run's pass, and
+# that run's per-file logs stayed. The checks' failure must be in that file, and the old logs gone, as the session starts.
+t_checkfixtestfile() {
+  ckpt after_build
+  echo 'PASS: an earlier run' > "$FXWT.test" && mkdir -p "$FXWT.testlog" && echo ok > "$FXWT.testlog/a.log" || fail "the earlier run's output"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" sprompt="Build it." br="" parsecheck="" tmain="" away=""
+    mergeparse() { :; }; lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; locked() { :; }
+    began() { :; }; hiddenbegin() { :; }; redbrief() { :; }; checkedgate() { :; }
+    treecheck() { echo "lint: a.sh:1 bad"; return 1; }
+    session() { { cat "$wt.test"; [ ! -e "$wt.testlog" ] || echo "the old testlog"; } > "$STUB/seen"; echo "{}"; }
+    cardtest; echo "go=$go"'
+  [ "$RC" = 0 ] && grep -qx 'go=next' "$T/$CASE/run.out" && grep -qF 'lint: a.sh:1 bad' "$STUB/seen" \
+    && ! grep -qe 'PASS: an earlier run' -e 'the old testlog' "$STUB/seen" \
+    || fail "the check fix session (exit $RC) saw no checks' failure in <worktree>.test, or the earlier run's: $(cat "$STUB/seen" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Bug it catches: cardrulestail() (lib/prompts.sh) matched a glob cut after its leading folders to a path that names no
+# file there, so an issue that quotes a log's tests/test_b.py got the area rule of conveyor/tests/*, though main has no
+# conveyor/tests/test_b.py. A path that names a file under the cut folders (panels/board.js) still gets its rule.
+t_cardrulestailfile() {
+  setup '[]'
+  mkdir -p "$R/conveyor/tests" "$R/.claude/dashboard/panels" "$R/arules" && touch "$R/.claude/dashboard/panels/board.js" \
+    && echo 'TESTS AREA RULE' > "$R/arules/tests.md" && echo 'BOARD AREA RULE' > "$R/arules/board.md" || fail "main's files"
+  tune '.areas = {"conveyor/tests/*": "arules/tests.md", ".claude/dashboard/panels/*": "arules/board.md"}'
+  fx_in 'cardrules "{\"title\": \"t\", \"body\": \"tests/test_b.py failed; see panels/board.js\"}" > "$T/$CASE/rules"'
+  [ "$RC" = 0 ] && ! grep -qx 'TESTS AREA RULE' "$T/$CASE/rules" && grep -qx 'BOARD AREA RULE' "$T/$CASE/rules" \
+    || fail "the card rules (exit $RC) of an issue naming tests/test_b.py (no such file under conveyor/tests) and panels/board.js: $(grep 'AREA RULE' "$T/$CASE/rules" 2>&1; cat "$T/$CASE/run.out")"
+}
+
+# Bugs it catches (stall.test.sh's t_warmfixtidy, and the fix that made tidy() remove .times and the report files
+# again): tidy() (lib/push.sh) left a card's .claudelast or .ready files behind (two of its paths were joined into
+# one), or its .times, .reported, .report and numbered .report files, so a later card of the same id read them.
+t_tidyreports() {
+  setup '[]'; mkdir -p "$T/$CASE/cards"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'w=$CONVEYOR_CARDS/c7; for e in claudelast claudelast.new ready ready.new ready.new.1 ready.lock times reported report report.1 report.12; do : > "$w.$e"; done
+    tidy "$w"; ls "$CONVEYOR_CARDS"'
+  [ "$RC" = 0 ] && [ -z "$(cat "$T/$CASE/run.out")" ] || fail "tidy() of c7 left files (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (issue 2020): a build refused after its first answer writes the model's answer, then a <synthetic>
+# assistant event (the note Claude Code writes for an API error no model answered). stall.test.sh's
+# t_apifirstsynthetic has the note with no answer before it, so a reader of the last assistant event alone passed it,
+# but found no answer in this stream: the build ran again fresh and its work was lost. resumeid() (lib/claudelast.sh)
+# of this stream names the session and succeeds; of a stream with the note alone it fails with no output, as
+# session1() (lib/session.sh) takes the resume branch on its exit status.
+t_resumesynthafter() {
+  setup '[]'; mkdir -p "$T/$CASE"
+  local s='"session_id":"0aa1-b2"' n='"message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: 500"}]}'
+  printf '%s\n' "{\"type\":\"system\",$s}" "{\"type\":\"assistant\",$s,\"message\":{\"model\":\"m1\"}}" "{\"type\":\"assistant\",$s,$n}" > "$T/$CASE/after.out"
+  printf '%s\n' "{\"type\":\"system\",$s}" "{\"type\":\"assistant\",$s,$n}" > "$T/$CASE/alone.out"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'for f in after alone; do i=$(resumeid "$T/$CASE/$f.out" claude) && r=0 || r=$?; echo "$f=$i rc=$r"; done'
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf 'after=0aa1-b2 rc=0\nalone= rc=1')" ] \
+    || fail "resumeid of a stream with an answer then a <synthetic> note did not name 0aa1-b2 and succeed, or one with the note alone did not fail with no output: $(cat "$T/$CASE/run.out")"
+}

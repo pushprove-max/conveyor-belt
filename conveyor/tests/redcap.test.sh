@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# Engine cases: a main-red fix card takes one slot beyond the project's cap (run(): redfix()).
+# Engine cases: a main-red fix card takes one slot beyond the project's cap (run(): redfix()), and an id no queued card
+# of the Tests page holds (redpick()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/reviewacct.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh" # tcsetup: the records of the cards with no GitHub issue
 
 # Issue 612. Bug it catches: a main-red fix card was picked only below the cap, so with every slot held by cards that
 # wait for main to go green it never started, and nothing moved. Cap 1, #1 on the belt (its build holds until let go),
@@ -35,6 +37,7 @@ t_redcap() {
 while [ -d "$STUB" ] && [ ! -e "$STUB/go$n" ]; do sleep 0.1; done; [ "$n" = 0 ] || exit 1
 echo two >> a.txt
 answer "{\"type\":\"result\",\"is_error\":false,\"result\":\"## Done when\\nD1 met: a.txt holds the line the red case reads\",\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}"; exit 0' > "$STUB/build"
+  # loop: no direct call shows these checks: the turns' order of picks beyond the cap, the landing and the queued card's start are the loop's own
   ( loop run > "$STUB/run.out" 2>&1 ) & lp=$!
   wait_until '[ -e "$STUB/building.1" ]' 'cat "$STUB/run.out"' || fail "#1 did not start: $(cat "$STUB/run.out")"
   jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "a.test: one", file: "a.test", by: "c1", files: [], last: ""}], card: null},
@@ -102,6 +105,29 @@ t_redfixwaiting() {
     || fail "the pick turn at the cap, with cfix waiting on entry 2222 and red=2222, did not start the fix card of 2222: $(st 'select(.step == "picked") | .mainRed' | tr '\n' ' ')"
 }
 
+# Self-heals entries hec2744eafce5 and h84c2805f5c60. Bug it catches: below the cap the turn never asked redfix(), so
+# its ordinary pick took the oldest red entry (0000), a fix that does not end the wait, while the loop's fix card cfix
+# waited for main on 2222's case: the last free slot went to 0000's card, and 2222's fix waited until that card ended.
+# Cap 2, cfix waiting in the real mainwait() as in t_redfixwaiting; the turn's ask (turnask(), in run()'s variables as
+# pickplan.test.sh's PPTURN sets them) and its pick (turnpick(); cardrun() only says; the same-file check, not under
+# test, counted done for the turn: OVLTURN) start the fix card of 2222 under the cap.
+t_redfixbelowcap() {
+  setup "[$(issue 7 2026-01-01)]"
+  local s; s=$(git -C "$R" rev-parse HEAD)
+  mkdir -p "$T/$CASE/cards/cfix"
+  jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "a.test: one", file: "a.test", by: "c1", files: [], last: ""}], card: "cfix"},
+    {sha: "0000000000000000000000000000000000000000", cases: [{case: "c.test: three", file: "c.test", by: "c3", files: [], last: ""}], card: null},
+    {sha: "2222222222222222222222222222222222222222", cases: [{case: "b.test: two", file: "b.test", by: "c2", files: [], last: ""}], card: null}]}' > "$ST/mainred.json"
+  fx_in 'cd "$R" || exit 8; append "$(line cfix 0 picked ok "{\"mainRed\": \"1111111111111111111111111111111111111111\"}")" || exit 8
+    cardrun() { echo "started: issue $2"; }; asked() { cat "$STUB/issues.json"; }
+    declare -A shuts=() took=() mine=(); asking="" urgent="" building=1 cap=2 left=5 pct="" now=running inuse=1 running=1 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues="" OVLTURN=done
+    mainwait "$CARDS/cfix" '"$s"' "b.test: two" & p=$!; mine[$p]="cfix 0"
+    wait_until "[ -s \"\$CARDS/cfix.live\" ]" || echo "mainwait wrote no live record"
+    turnask > /dev/null 2>&1; turnpick; kill "$p"; wait'
+  [ "$(st 'select(.step == "picked") | .mainRed' | tr '\n' ' ')" = "1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 " ] \
+    || fail "the turn below cap 2, with cfix waiting on entry 2222 and older entry 0000 unpicked, did not start the fix card of 2222: $(st 'select(.step == "picked") | [.issue, .mainRed] | @tsv' | tr '\n' ' ') $(cat "$T/$CASE/run.out")"
+}
+
 # Issue 1813. Bug it catches: with the cap filled by a card waiting for main on a red commit (entry 2222, no card yet),
 # its fix card never started until a card was shut by hand: redfix() named the oldest entry whose card had no line in
 # the card records, here 0000, whose fix card landed and whose lines went to the archive (the ended list). redpick()
@@ -128,30 +154,54 @@ t_redfixarchived() {
     || fail "the pick turn at the cap, with c7 waiting on entry 2222 and 0000's card archived, did not start the fix card of 2222 beyond the cap: $(st 'select(.step == "picked") | "\(.mainRed) \(.beyond)"')"
 }
 
+# Bug it catches: a main-red fix card (redpick()) and a land-branch card of issue 0 (pickbranch(), lib/lane.sh) took
+# the clock's second as their id, checked against the card records alone. Two queued Optimize cards hold this second
+# and the next (tcadd(): tcfree() takes a later second at once), so the fix card took the second one's id, and the
+# snapshot dropped that card from Queue as if it had started. Each now takes the first second no queued entry holds.
+# The clock is held at one second and sleep ends the run, so an id taken by waiting for the clock shows at once.
+t_redidqueued() {
+  tcsetup
+  fx_in 'date() { case "$*" in "-u +%s") echo 1796000000 ;; "-u +%Y%m%dT%H%M%S") echo 20261130T005320 ;; *) command date "$@" ;; esac; }
+    sleep() { echo "slept $*"; exit 7; }; room() { return 0; }
+    for i in 1 2; do tcadd "" "Speed up $i" "f.test.sh is slow" held "Suite plan" >/dev/null || exit 8; done
+    jq -cn "{reds: [{sha: \"abc\", cases: [{case: \"a.test: one\"}]}]}" > "$MAINRED" && locked redpick || exit 9
+    cd "$R" && locked pickbranch side 0 "Land side" "$(git rev-parse HEAD)" || exit 10'
+  local want; want=$(printf 'c%s-main-0 0 false\nc%s-main-0' 20261130T005322 20261130T005323)
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$want" ] \
+    || fail "redpick, then pickbranch of issue 0, with queued cards of this second and the next (want the two seconds after them, no sleep): rc $RC: $(cat "$T/$CASE/run.out")"
+}
+
 # Issue 1813 (D1). Bug it catches: the Foreman's fix for a red main is a Tests page card ($TACARDS, no main-red record
 # entry), and the pick beyond the cap took only redfix()'s entries, so with every slot held by cards waiting for main
 # that card sat in the queue until a card was shut by hand. Cap 2, held by c7 and c8 in the real mainwait() on
 # b.test (as in t_redfixwaiting), both still waiting through the pick. Queued: a released card about z.test (older, so
-# a pick that ignored the file would take it) and the fix card about b.test, held for the owner, then released as
+# a pick that ignored the file would take it), the owner's Optimize card about b.test (released, older too: no foreman
+# mark) and the Foreman's fix card about b.test, held for the owner, then released as
 # `control release` does. The real turn is called (turnask(), then turnpick(); cardrun() only says), not redtests()
 # alone with asking set by hand: a turnask() whose gate left out redtc would ask nothing at the cap, and the pick turn
 # would start no card. While held, the turn asks nothing; once released, it asks and starts the b.test card beyond
-# the cap, and not the z.test one.
+# the cap, and not the z.test one. Bug the Optimize card catches: redtests() offered b.test for it while the fix was
+# held, and testpick() took it in the slot beyond the cap, where it waits for main and the fix stays queued. The queue is
+# as an engine before the foreman mark wrote it (held, no mark), released after the upgrade. Bug it catches (E5): the
+# released fix had no mark, so redtests() offered no slot beyond the cap and the belt stayed full.
 t_redtestsfull() {
   setup "[$(issue 7 2026-01-01)]"
   local s; s=$(git -C "$R" rev-parse HEAD)
   mkdir -p "$T/$CASE/cards"; echo '{"reds": []}' > "$ST/mainred.json"
   fx_in 'cd "$R" || exit 8
     cardrun() { echo "started: issue $2"; }
-    declare -A shuts=() took=(); asking="" urgent="" building=2 cap=2 left=5 pct="" now=running inuse=2 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
-    tcadd z.test "Tests page: z.test" "z body" "" > /dev/null || exit 8; id=$(tcadd b.test "Tests page: b.test" "b body" held) || exit 8
+    declare -A shuts=() took=(); asking="" urgent="" building=2 cap=2 left=5 pct="" now=running inuse=0 running=2 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    tcadd z.test "Tests page: z.test" "z body" "" > /dev/null || exit 8; tcadd b.test "Optimize the test file b.test" "o body" "" > /dev/null || exit 8
+    id=$(tcadd b.test "Tests page: b.test" "b body" held) || exit 8
+    jq -c ".cards |= map(del(.foreman))" "$TACARDS" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" || exit 8 # as an engine before the mark wrote them
     mainwait "$CARDS/c7" '"$s"' "b.test: two" & p7=$!; mainwait "$CARDS/c8" '"$s"' "b.test: two" & p8=$!; declare -A mine=([$p7]="c7 7" [$p8]="c8 8")
     wait_until "[ -s \"\$CARDS/c7.live\" ] && [ -s \"\$CARDS/c8.live\" ]" || echo "mainwait wrote no live record"
     turnask > /dev/null 2>&1; echo "held: [$red] [$redtc] [$asking]"
     . "$HERE/lib/testcardact.sh" && testcardact release "$id" > /dev/null || echo "release failed"; turnask > /dev/null 2>&1; echo "released: $redtc [$asking]"
-    turnpick; echo "z.test card: $(jq -r ".cards[] | select(.file == \"z.test\") | .card" "$TACARDS")"; kill "$p7" "$p8"; wait'
-  [ "$(cat "$T/$CASE/run.out")" = $'held: [] [] []\nreleased: ["b.test"] [1]\nstarted: issue 0\nz.test card: null' ] \
-    || fail "cap 2 held by c7 and c8 waiting for main on b.test: two, queued a released z.test card and a held b.test card, turnask(), then b.test released, turnask() and turnpick(): not no ask while held, an ask for b.test once released, one start, z.test not picked: $(cat "$T/$CASE/run.out")"
+    turnpick; echo "z.test card: $(jq -r ".cards[] | select(.file == \"z.test\") | .card" "$TACARDS")"
+    echo "Optimize card: $(jq -r ".cards[] | select(.title | startswith(\"Optimize\")) | .card" "$TACARDS")"; kill "$p7" "$p8"; wait'
+  [ "$(cat "$T/$CASE/run.out")" = $'held: [] [] []\nreleased: ["b.test"] [1]\nstarted: issue 0\nz.test card: null\nOptimize card: null' ] \
+    || fail "cap 2 held by c7 and c8 waiting for main on b.test: two, queued a released z.test card, the owner's released Optimize card on b.test and the Foreman's held b.test card, turnask(), then b.test released, turnask() and turnpick(): not no ask while held, an ask for b.test once released, one start, z.test and the Optimize card not picked: $(cat "$T/$CASE/run.out")"
   [ "$(st 'select(.step == "picked") | "\(.testFile) \(.beyond)"')" = "b.test main is red" ] \
     || fail "the pick turn at the cap did not start the b.test Tests page card beyond the cap: $(st 'select(.step == "picked") | "\(.testFile) \(.beyond)"')"
 }
@@ -169,9 +219,9 @@ t_redtestsretried() {
   mkdir -p "$T/$CASE/cards"; echo '{"reds": []}' > "$ST/mainred.json"
   fx_in 'cd "$R" || exit 8
     cardrun() { echo "started: issue $2"; }
-    declare -A shuts=() took=(); asking="" urgent="" building=2 cap=2 left=5 pct="" now=running inuse=2 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    declare -A shuts=() took=(); asking="" urgent="" building=2 cap=2 left=5 pct="" now=running inuse=0 running=2 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     tcadd b.test "Tests page: b.test" "b body" > /dev/null || exit 8
-    cb=c20260101T000001-main-0; jq -c --arg c "$cb" ".cards[0].card = \$c" "$TACARDS" > "$TACARDS.new" && mv "$TACARDS.new" "$TACARDS" || exit 8
+    cb=c20260101T000001-main-0; jq -c --arg c "$cb" ".cards[0].card = \$c | .cards[0].foreman = true" "$TACARDS" > "$TACARDS.new" && mv "$TACARDS.new" "$TACARDS" || exit 8
     append "$(line "$cb" 0 picked ok "{\"title\":\"Tests page: b.test\",\"testFile\":\"b.test\"}")" && append "$(line "$cb" 0 blocked blocked "{\"reason\":\"build: it failed\"}")" || exit 8
     mainwait "$CARDS/c7" '"$s"' "b.test: two" & p7=$!; mainwait "$CARDS/c8" '"$s"' "b.test: two" & p8=$!; declare -A mine=([$p7]="c7 7" [$p8]="c8 8")
     wait_until "[ -s \"\$CARDS/c7.live\" ] && [ -s \"\$CARDS/c8.live\" ]" || echo "mainwait wrote no live record"
@@ -238,5 +288,5 @@ t_readingfreshwait() {
     reading fresh; lastread | jq -r .pct'
   [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = 42 ] || fail "reading fresh kept no reading (exit $RC): $(tail -c 400 "$T/$CASE/run.out")"
   [ "$(cat "$STUB/waitsec" 2>/dev/null)" = 100 ] \
-    || fail "at load factor 3 reading fresh waited for the limit lock for $(tr '\n' ' ' < "$STUB/waitsec" 2>/dev/null) s, not 100 s"
+    || fail "at load factor 3 reading fresh gave the limit lock a wait limit of $(tr '\n' ' ' < "$STUB/waitsec" 2>/dev/null) s, not 100 s"
 }

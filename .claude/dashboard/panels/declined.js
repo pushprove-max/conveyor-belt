@@ -32,15 +32,19 @@
   // them only while they are still its targets, so a click never dismisses lines its count did not name.
   const allArmed = {};
   const key = (x) => `${x.repo}:${x.id}`;
-  // More than 7 days old by the page's clock: a line of the snapshot's lines turns so before the next snapshot moves it
-  // to the rest. A line with no readable time is not. Date.now is the clock ctx.now reads (app.js); count() has no ctx.
-  const expired = (x) => Date.parse(x.time) + KEEP <= Date.now();
-  const shown = (d) => d.lines.filter((x) => !gone.has(key(x)) && !expired(x));
+  // More than 7 days old at now, the page's clock: a line of the snapshot's lines turns so before the next snapshot moves
+  // it to the rest. A line with no readable time is not. Date.now is the clock ctx.now reads (app.js); count() has no ctx.
+  const expired = (x, now) => Date.parse(x.time) + KEEP <= now;
+  // When the first of lines still in the panel at now leaves it (KEEP after its time), or null when none will: the clock
+  // (tick) draws the panel again then, so its counts (its heading, Open ≤7d, Dismiss all) drop a line not drawn too.
+  const nextLeave = (lines, now) => lines.reduce((m, x) => { const t = Date.parse(x.time) + KEEP; return t > now && (m === null || t < m) ? t : m; }, null);
+  window.DASH_APP.part('declined-rules', () => ({ expired, nextLeave }));
+  const shown = (d, now) => d.lines.filter((x) => !gone.has(key(x)) && !expired(x, now));
   // Every line, newest first (kept together by project when the lists are sorted so); one of the rest, or one expired
   // since the snapshot, that is neither dismissed nor built is old (more than 7 days); one dismissed here carries that
   // dismissal.
   const every = (d, ctx) => {
-    const all = d.lines.map((x) => ({ x, old: expired(x) })).concat((d.rest || []).map((x) => ({ x, old: true })))
+    const all = d.lines.map((x) => ({ x, old: expired(x, ctx.now()) })).concat((d.rest || []).map((x) => ({ x, old: true })))
       .map(({ x, old }) => {
         const dismissed = x.dismissed || gone.get(key(x)) || null;
         return { ...x, dismissed, old: old && !dismissed && typeof x.built !== 'number' };
@@ -48,9 +52,9 @@
       .sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
     return ctx.sorted() ? all.sort((a, b) => (a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : 0)) : all;
   };
-  // A line still open: not dismissed, not built, and not more than 7 days old (every() marks those old; expired reads
-  // the clock at the click, for a row drawn before its line turned 7 days old).
-  const open = (x) => !x.dismissed && typeof x.built !== 'number' && !x.old && !expired(x);
+  // A line still open at now: not dismissed, not built, and not more than 7 days old (every() marks those old; a click
+  // gives the clock at the click, for a row drawn before its line turned 7 days old).
+  const open = (x, now) => !x.dismissed && typeof x.built !== 'number' && !x.old && !expired(x, now);
   // Each pattern is made once, not once a row or a reference.
   const FIRST_RE = /^.*?[.!?](?=\s|$)/;
   const FREF_RE = /\bF([0-9]+)\b/g; // matchAll works on a copy, so its lastIndex is never shared
@@ -204,7 +208,7 @@
     rows: 5, // the step of its list (ctx.more)
     // The live part's rest holds the newest lines the snapshot keeps; the others come from the history.
     older: (d, o) => Object.assign({}, d, { rest: window.DASH_APP.joined(d.rest, o.rest, key) }),
-    count: (d) => shown(d).length,
+    count: (d) => shown(d, Date.now()).length,
     isEmpty: (d) => d.lines.length === 0 && (d.rest || []).length === 0,
     empty(el, ctx) { el.append(ctx.state('empty', 'No declined finding', 'A review finding that Conveyor did not build shows here with who declined it and why.')); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the declined findings', message)); },
@@ -298,7 +302,10 @@
         return li;
       };
       const view = ctx.param('declined');
-      const lines = view === 'all' ? every(d, ctx) : view ? every(d, ctx).filter((x) => x.card === view) : shown(d);
+      const lines = view === 'all' ? every(d, ctx) : view ? every(d, ctx).filter((x) => x.card === view) : shown(d, ctx.now());
+      // The lines that leave the panel on the clock (tick), and when the first of them does.
+      el.leaving = shown(d, ctx.now());
+      el.nextLeave = nextLeave(el.leaving, ctx.now());
       // The rows drawn now ("Dismiss all shown" takes their open lines, no more; "Dismiss all" takes every line counted).
       let drawn = [];
       const bar = h('p', 'foot');
@@ -322,8 +329,8 @@
       // undone, and the second-click text says so.
       const ids = (xs) => xs.map(key).join(' ');
       const bulks = [
-        { act: 'dismiss-all', label: 'Dismiss all shown', where: 'shown', targets: () => drawn.filter((x) => open(x) && !busy.has(key(x))) },
-        { act: 'dismiss-every', label: 'Dismiss all', where: 'in the panel, drawn or not', targets: () => (view ? [] : shown(d).filter((x) => open(x) && !busy.has(key(x)))) },
+        { act: 'dismiss-all', label: 'Dismiss all shown', where: 'shown', targets: () => drawn.filter((x) => open(x, ctx.now()) && !busy.has(key(x))) },
+        { act: 'dismiss-every', label: 'Dismiss all', where: 'in the panel, drawn or not', targets: () => (view ? [] : shown(d, ctx.now()).filter((x) => open(x, ctx.now()) && !busy.has(key(x)))) },
       ];
       const drawAll = () => {
         let ask = '';
@@ -354,7 +361,7 @@
         });
       });
       // Each view's way to the others, with the count of lines it shows: the panel's open lines (Open ≤7d), every line.
-      if (view === 'all') { const b = btn(`Open ≤7d (${shown(d).length})`, 'declined-panel', true); b.addEventListener('click', () => go(null)); bar.append(b); }
+      if (view === 'all') { const b = btn(`Open ≤7d (${shown(d, ctx.now()).length})`, 'declined-panel', true); b.addEventListener('click', () => go(null)); bar.append(b); }
       else { const b = btn(`Show every line (${every(d, ctx).length})`, 'declined-all', true); b.addEventListener('click', () => go('all')); bar.append(b); }
       if (view && view !== 'all') { const b = btn('Show all cards', 'declined-list', true); b.addEventListener('click', () => go(null)); bar.append(' ', b); }
       bar.append(' ', said0);
@@ -373,10 +380,15 @@
       const kept = el.querySelector(`:scope > .show-more[data-list="declined:${listKey}"]`);
       ctx.patch(el, [bar, ul, ctx.more(listKey, lines, (ls) => { drawn = ls; rows(ls); drawAll(); }, undefined, kept)]);
     },
-    // Each second: an unchanged snapshot does not draw the panel again, so the clock moves "Expires in" on. A line that
-    // comes within 2 days of leaving, or past it, has the panel drawn again (its note comes or goes); else the text counts.
+    // Each second: an unchanged snapshot does not draw the panel again, so the clock moves "Expires in" on. A line drawn
+    // that comes within 2 days of leaving, or past it, has the panel drawn again (its note comes or goes); else the text
+    // counts. A line that leaves, drawn or not (nextLeave), has it drawn again too, for its counts, once: a collapsed
+    // panel is not drawn (its count is), so the clock moves on to the next line to leave here, not at the draw, and its
+    // rows, hidden and kept as drawn, ask nothing (its expand, or the first tick after it, draws them again).
     tick(el, ctx) {
-      let moved = false;
+      let moved = typeof el.nextLeave === 'number' && el.nextLeave <= ctx.now();
+      if (moved) el.nextLeave = nextLeave(el.leaving || [], ctx.now());
+      if (el.hidden) { if (moved) ctx.redraw(); return; }
       el.querySelectorAll('.rows > .row[data-leaves]').forEach((li) => {
         const left = Number(li.dataset.leaves) - ctx.now();
         const note = li.querySelector(':scope > .expires');

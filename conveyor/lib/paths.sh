@@ -65,15 +65,10 @@ BOARD_PKGS='pyotp segno cryptography'
 # the host (another record) keeps its own conveyor/state, so no record reads or changes another's cards or control
 # record. With a host file that names no stateDir, it is the checkout's conveyor/state. A host file that is there but cannot be read
 # as JSON stops every command: it may name another folder, so the checkout's is never taken in its place.
-# It is absent only when the nearest path above it that is there is a folder that can be searched: test's -e is false
-# both when the file is not there and when a folder or link above it cannot be followed, and only the first means
-# absent. Anything else in the way (a link that cannot be followed, a file) is read, and fails.
+# It is absent only as p_absent (lib/portable.sh) reads it; anything else in the way (a link that cannot be followed, a
+# file) is read, and fails.
 HOST=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json; ST=
-nohost() {
-  local up=$HOST
-  while ! [ -e "$up" ] && ! [ -L "$up" ]; do case $up in */*) up=${up%/*}; up=${up:-/} ;; *) up=. ;; esac; done
-  [ "$up" != "$HOST" ] && [ -d "$up" ] && [ -x "$up" ]
-}
+nohost() { p_absent "$HOST"; }
 if ! nohost; then
   # doctor goes on, and names the host file among what is wrong.
   own='(.main // (.records | arrays | .[0] | objects | .main) // null)'

@@ -24,6 +24,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -84,8 +85,9 @@ class Assemble(unittest.TestCase):
         self.assertEqual(r["testSlots"], {"used": 0, "of": 2})
         with open(os.path.join(self.st, "moved.json"), encoding="utf-8") as f:
             self.assertEqual({k: v["col"] for k, v in json.load(f).items()}, {"4": "held", "5": "belt", "11": "queue"})
+        # HISTORY carries the snapshot's day: the Board lays its landings only into a record of that day.
         with open(os.path.join(self.st, "history.json"), encoding="utf-8") as f:
-            self.assertEqual([c["card"] for c in json.load(f)["landed"]], [LANDED])
+            self.assertEqual([(h := json.load(f))["day"], [c["card"] for c in h["landed"]]], ["2026-11-10", [LANDED]])
         self.assertEqual((r["queue"]["order"][0]["since"], r["open"]["held"][0]["since"], "cols" in r), ("2026-11-10T12:00:00Z",) * 2 + (False,))
         self.assertRegex(r["historySum"], "^[0-9]+-[0-9]+$")
         self.assertEqual([r[k] for k in ("declined", "declinedRest", "reviewerRates", "landedEstimate")], [[], [], [], 0])
@@ -172,6 +174,19 @@ class Assemble(unittest.TestCase):
         rc, out, err = self.run_(self.args)
         self.assertEqual(rc, 0, err)
         self.assertIsNone(json.loads(out)["health"]["snapshotBuildP95"], "4 builds give a p95")
+
+    def test_health_gives_the_run_state_and_nowmax(self):
+        """Bug caught: the Board judged a Run it sent before the next snapshot with its own copy of the picker's
+        checks, and promised Start now a slot beyond the cap with no count of how many the engine runs there. Health
+        gives both from the engine: runState, the state of the record with mode run (here a stopped record that
+        would run), and nowMax, the fact NOWMAX (nowmax=3 in the fixture's facts)."""
+        ctl = os.path.join(self.st, "control.json")
+        self.addCleanup(write, ctl, "{}\n")
+        write(ctl, '{"mode": "stop"}\n')
+        rc, out, err = self.run_(self.args)
+        self.assertEqual(rc, 0, err)
+        h = json.loads(out)["health"]
+        self.assertEqual([h["state"], h["runState"], h["nowMax"]], ["stopped", "running", 3], out[:600])
 
     def test_control_read_before_records(self):
         """Bug caught: the control record is read live after the card records are copied, so a hold a split puts
@@ -731,6 +746,31 @@ class Kept(unittest.TestCase):
                 t.join(120)
         self.assertEqual(got[0][0], 0, got[0][2])
         self.assertFalse(os.path.exists(lk), "the held build left its link")
+
+
+class Stop(unittest.TestCase):
+    def test_hup_removes_link(self):
+        # Bug it catches: a snapshot run alone that a HUP stops (as `timeout` or a closed terminal sends) ended with no
+        # finally run and left its link to the kept copy in the state folder (stoppable() without SIGHUP). A process of
+        # its own, as a signal ends the process: it makes the link, sets stoppable(), says the link's path, then waits
+        # for the HUP.
+        with tempfile.TemporaryDirectory() as d:
+            st = os.path.join(d, "cards.jsonl")
+            code = ("import os, sys, types\nfrom pylib.snapshot import assemble, records\n"
+                    "f = types.SimpleNamespace(state=sys.argv[1])\nlk = records.link(f)\nopen(lk, 'w').close()\n"
+                    "assemble.stoppable(f)\nprint(lk, flush=True)\nsys.stdin.read()\n")
+            with subprocess.Popen([sys.executable, "-S", "-c", code, st], cwd=CONVEYOR, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  text=True) as p:
+                try:
+                    lk = (p.stdout.readline() if p.stdout else "").rstrip("\n")
+                    self.assertTrue(lk.startswith(d + os.sep), f"the process did not set stoppable() and say its link: {lk!r}")
+                    self.assertTrue(os.path.exists(lk), "the process made no link")
+                    p.send_signal(signal.SIGHUP)
+                    self.assertEqual(p.wait(60), -signal.SIGHUP, "the process did not end by the HUP")
+                finally:
+                    if p.poll() is None:
+                        p.kill()
+            self.assertFalse(os.path.exists(lk), "a snapshot stopped by HUP left its link to the kept copy")
 
 
 class SeenPlanLine(unittest.TestCase):

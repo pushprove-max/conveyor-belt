@@ -114,11 +114,12 @@ t_benchreplay() {
   local d=$T/$CASE in=$T/$CASE/in at=$T/$CASE/at v1=$T/$CASE/v1 out
   # The engine the case's versions are made from: $SRC with a state/ as a build checkout has one, so a version made
   # with its state/ shows on every checkout, not only on one the loop runs in.
-  copy_engine "$d/src" --with-tests && mkdir -p "$d/src/state/kept" && echo big > "$d/src/state/kept/big" || fail "the engine with a state/ could not be made"
+  # No tests/: neither the replay nor the prompt check reads it, and copying it costs each run its whole test tree.
+  copy_engine "$d/src" && mkdir -p "$d/src/state/kept" && echo big > "$d/src/state/kept/big" || fail "the engine with a state/ could not be made"
   local SRC=$d/src
   # The replay copies the whole engine folder it is given: the first engine version is a copy of $SRC without its
   # state/ (the live loop's records on a build checkout, GBs), not $SRC itself.
-  copy_engine "$v1" --with-tests || fail "the first engine version could not be made"
+  copy_engine "$v1" || fail "the first engine version could not be made"
   # Each reviewer session adds a line: state when the replay's engine copy, at the recorded engine path, has a state/.
   printf '[ -e %q ] && echo state >> "$STUB/engstate" || echo none >> "$STUB/engstate"\n' "$at/engine/conveyor/state" > "$STUB/review-cmd"
   # The recorded review: card c7's change (a.txt, a trailing space) and trailers, its brief, at the paths it ran at.
@@ -150,7 +151,7 @@ t_benchreplay() {
   done
   out=$(rp "$v1" b) && out=$("$SRC/bench/promptcheck.sh" compare "$d/a/snap" "$d/b/snap") && [ "$out" = exact ] || fail "two replays on one engine are not exact: $out"
   # The second engine version: one byte more in the review's instructions.
-  copy_engine "$d/v2" --with-tests && sed -i.bak 's/^REVIEWT=\$REVIEWHEAD'"'"' /REVIEWT=$REVIEWHEAD'"'"'  /' "$d/v2/lib/prompts.sh" \
+  copy_engine "$d/v2" && sed -i.bak 's/^REVIEWT=\$REVIEWHEAD'"'"' /REVIEWT=$REVIEWHEAD'"'"'  /' "$d/v2/lib/prompts.sh" \
     && ! cmp -s "$SRC/lib/prompts.sh" "$d/v2/lib/prompts.sh" || fail "the second engine version could not be made"
   rp "$d/v2" c > /dev/null || fail "the replay on the second engine failed: $(cat "$d/c/reviewed.out" 2>/dev/null)"
   [ "$(grep -c . "$STUB/engstate")" = 6 ] && ! grep -q state "$STUB/engstate" || fail "a replay's engine copy had a state/ in a reviewer session, or a session did not check it: $(cat "$STUB/engstate")"
@@ -236,6 +237,10 @@ The after group holds 2 cards: too small to mean anything (fewer than 5 cards)."
   [ "$("$SRC/bench/drift.sh" --json "$f" | jq -c '[.before.spread, .after.spread]')" \
     = '[{"tokens":268.3,"minutes":8.9,"reviews":0,"fixes":0.4,"waits":2.5},{"tokens":0,"minutes":0,"reviews":0,"fixes":0,"waits":0}]' ] \
     || fail "the drift watch does not give each figure's spread a card: $("$SRC/bench/drift.sh" --json "$f")"
+  # Bug: the Board took every card as a wait sample, so the spread of Minutes waited was too narrow; waited counts the
+  # cards with a wait: A's 5 cards hold 4 (a4 has none), B's 2 both.
+  [ "$("$SRC/bench/drift.sh" --json "$f" | jq -c '[.before.waited, .after.waited]')" = '[4,2]' ] \
+    || fail "the drift watch does not count each group's cards with a wait: $("$SRC/bench/drift.sh" --json "$f")"
   out=$("$SRC/bench/drift.sh" "$f" aaaaaaaa 2>&1) && fail "engine commit A, the first, was compared: $out"
   [ "$out" = "drift: no card ran on an engine commit before aaaaaaaa" ] || fail "the first engine commit was not refused as one: $out"
   # Engine commit C: its one card still runs. It is the latest change, compared with B, its group empty.

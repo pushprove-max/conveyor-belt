@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""filing-cause.sh: the Foreman's filing checks, which foreman.sh filing runs on the PreToolUse hook's input (stdin).
-Exit 3, with nothing printed, when its command files no issue (filing_read); else exit 0, with the refusal text the
-hook denies the command with on stdout, or nothing when the issue passes. foreman.sh filing refuses the command on any
-other exit, as the checks could not be made.
+"""filing-cause.sh: the Foreman's filing checks, on the PreToolUse hook's input (stdin). foreman.sh filing runs the same
+checks in its own process (filing._cause). Exit 3, with nothing printed, when its command files no issue (filing_read);
+else exit 0, with the refusal text the hook denies the command with on stdout, or nothing when the issue passes.
+foreman.sh filing refuses the command when a check stops on an error, as the checks could not be made.
 
 filing_read reads a filing command by an allowlist (filing_shape): one plain command, `gh issue create` with
 `--body-file <path>` (or `-F <path>`), or `foreman.sh ask <project> testissue <test file> <title> <body>`. Any other
@@ -63,7 +63,8 @@ FS_UNREAD = ("Not run: the body file was not read (%s), so its sections could no
 BODY_MAX = 262144
 # The blanks of bash's [[:space:]], in the C locale.
 SP = " \t\n\v\f\r"
-# FILING_TI: a `testissue` word after `ask <project>` or a conveyor.sh word, in a command with its quote marks taken out.
+# FILING_TI: a `testissue` word after `ask <project>` or a conveyor.sh word, in a command's card_text (its quote marks
+# taken out, a search command's words left out).
 FILING_TI = re.compile(rf"(?:^|[{SP};&|])(?:ask[{SP}]+[^{SP}]+|[^{SP};&|]*conveyor\.sh)[{SP}]+testissue(?:[{SP}]|\Z)")
 # FILING_CARD: a `card` word after `ask <project>`, in a command with its quote marks taken out.
 FILING_CARD = re.compile(rf"(?:^|[{SP};&|])ask[{SP}]+[^{SP}]+[{SP}]+card(?:[{SP}]|\Z)")
@@ -376,8 +377,8 @@ def body_read(p, root):
     opens the path again), a file that is no readable regular file, and one over BODY_MAX bytes, counted in the one
     read of the open file, which stops one byte past the limit. The checks cover the file only at hook time: gh opens
     the path again after the hook ends, so a swap of the path or a rewrite of the file in place after the last check
-    still reaches gh. No check of the path can close that gap; the owner chose to leave it open rather than have the
-    hook change the command to a copy of the checked body."""
+    still reaches gh. No check of the path can close that gap: only a hook that changed the command to a copy of the
+    checked body could, and this one does not."""
     if not os.path.exists(p):
         raise Unread(f"{p}: no such file")
     # Checked before the open too: opening a FIFO for read waits for a writer.
@@ -498,15 +499,35 @@ def _command_parts(cmd):
     return None if q or not all(p.strip() for p in parts) else parts
 
 
+# SEARCH_REDIR: the stream redirections a search command (SEARCH_TOOLS) may end with in card_text, each after a blank:
+# `2>/dev/null`, `>/dev/null`, `2>&1` (a digit or none, `>` or `>>`). They send its output somewhere and run nothing.
+SEARCH_REDIR = re.compile(r"(?:[ \t]+[0-9]?>>?(?:&[0-9]|[ \t]*/dev/null))+[ \t]*\Z")
+
+
+def _part_words(p):
+    """strict_words of the command p; a search command that ends with SEARCH_REDIR is read without it. Raises Refused
+    for any other shape strict_words refuses."""
+    try:
+        return strict_words(p)
+    except Refused:
+        q = SEARCH_REDIR.sub("", p)
+        if q == p:
+            raise
+        ws = strict_words(q)
+        if ws[:1] and ws[0] in SEARCH_TOOLS:
+            return ws
+        raise
+
+
 def card_text(cmd):
-    """The text of cmd that FILING_CARD searches: the words of its commands with each search command (SEARCH_TOOLS)
-    left out, when each command reads word for word (strict_words), as a search's words are text it looks for, never a
-    command. In any other shape (a comment, an expansion, a heredoc, a backslash), cmd with its quote marks taken out,
+    """The text of cmd that FILING_CARD and FILING_TI search: the words of its commands with each search command (SEARCH_TOOLS)
+    left out, when each command reads word for word (strict_words; a search may end with SEARCH_REDIR), as a search's
+    words are text it looks for, never a command. In any other shape (a comment, an expansion, a heredoc, a backslash), cmd with its quote marks taken out,
     so every word is still searched. files.jq's searches is not used: it finds a search by a pattern over the text, so
     it takes a `grep` in a comment or in a quote for a command and hides the words after it."""
     parts = _command_parts(cmd.strip())
     try:
-        words = [strict_words(p) for p in parts] if parts else None
+        words = [_part_words(p) for p in parts] if parts else None
     except Refused:
         words = None
     if words is None:
@@ -573,7 +594,8 @@ def filing_read(raw):
     # whatever its quoted body says: a body that quotes `ask <project> testissue` or `gh issue create` files no issue.
     if FILING_CARD.search(bare) and _is_card(cmd):
         return _card_read(hi, cmd)
-    if not FILING_TI.search(bare) and not files(raw):
+    # A search's words (card_text) file no test issue either: `rg 'conveyor.sh testissue' f` is no filing.
+    if not FILING_TI.search(card_text(cmd)) and not files(raw):
         # A search's words (card_text) order no card: `grep -F 'ask alpha card' f` is no filing.
         return _card_read(hi, cmd) if FILING_CARD.search(card_text(cmd)) else None
     f = Filing()
@@ -636,18 +658,24 @@ def verdict(f):
     return filing_donewhen.issue_no_donewhen(f.dw) or filing_actions.issue_no_actions(f.text) or ""
 
 
+def decision(hook_input):
+    """(exit, refusal) of the filing checks on the hook's input, for main and foreman.sh filing (filing._cause): exit 3
+    with "" for a command that files no issue (filing_read), else 0 with the refusal text or "" when the issue passes."""
+    f = filing_read(hook_input)
+    if f is None:
+        return 3, ""
+    # A card gets no check here: its checks are the ask's own (lib.sh ask). The plan gate is off (owner 2026-12-04).
+    return 0, "" if f.card else verdict(f)
+
+
 def main(argv):
     if argv:
         print("usage: filing-cause.sh < <hook input>", file=sys.stderr)
         return 2
-    f = filing_read(sys.stdin.buffer.read().decode("utf-8", "surrogateescape"))
-    if f is None:
-        return 3
-    # A card gets no check here: its checks are the ask's own (lib.sh ask). The plan gate is off (owner 2026-12-04).
-    why = "" if f.card else verdict(f)
+    rc, why = decision(sys.stdin.buffer.read().decode("utf-8", "surrogateescape"))
     if why:
         sys.stdout.buffer.write(why.encode("utf-8", "surrogateescape") + b"\n")
-    return 0
+    return rc
 
 
 if __name__ == "__main__":

@@ -236,13 +236,15 @@ t_tadebugkeep() {
 # list's `fail` lines of the file, and from CONVEYOR_TEST_CASES only when none names a case. The real runner runs here,
 # not td-file: the fault was the two disagreeing on where the case is named, which a stand-in runner cannot show.
 t_tadebugone() {
-  tdsetup; local id f=conveyor/foreman/foreman-claims.test.sh
+  tdsetup; local c id f=conveyor/foreman/foreman-claims.test.sh
   mkdir -p "$R/.conveyor" "$R/${f%/*}" || fail "the runner's folders could not be made"
   cp "$SRC/../.conveyor/test-file.sh" "$SRC/../.conveyor/test-share.sh" "$R/.conveyor/" || fail "the one-file runner .conveyor/test-file.sh and its test-share.sh could not be copied"
   printf '%s\n' 't_session_claims() { echo session_claims; }' 't_lock_turns() { echo lock_turns; }' 'cases=(session_claims lock_turns)' \
       'SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }' 'for c in $SEL; do "t_$c" >> "$STUB/td-ran.${PWD##*/}"; done' > "$R/$f" \
     && git -C "$R" add -f .conveyor/test-file.sh .conveyor/test-share.sh "$f" && git -C "$R" commit -qm 'the one-file runner and a Foreman file' || fail "the Foreman file and the runner could not be committed"
-  tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
+  # The pack's own setting, read from its one source, so the case tests the runner this repository uses.
+  c=$(jq -r '.test.fileCommand // empty' "$SRC/../.conveyor/project.json") && [ -n "$c" ] || fail "the pack's test.fileCommand could not be read"
+  tune --arg c "$c" '.test.fileCommand = $c'
   : > "$STUB/td-go" || fail "the debugger could not be let end"
   id=$(loop testaction debug "$f" session_claims claude:sonnet:low 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] \
     || fail "testaction debug $f session_claims claude:sonnet:low did not start one debugger: $id"
@@ -300,6 +302,22 @@ t_tadebugacts() {
   out=$( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^SNAPLIBS=' "$SRC/commands/snapshot.sh")" && for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || exit 1; done && TATEXT_SHOWN=1 TADEBUGKEPT=1 testacts | jq -c '[.[].id]')
   [ "$out" = '["aa0000000001","cc0000000001","aa0000000002"]' ] \
     || fail "with TATEXT_SHOWN=1 and TADEBUGKEPT=1, testacts does not list round aa0000000001 whole and each file's newest round alone: $out"
+}
+# Bug it catches: testacts listed only the newest TATEXT_SHOWN records, so a queued action past the cut was left out and
+# the Board's "Queued, N ahead" counted one too few; or a queued debug round past the cut was listed twice.
+t_taliveacts() {
+  tasetup; local out x
+  mkdir -p "$ST/testactions" || fail "the records could not be set up"
+  # id, action, state, round and start: a done judge (the one shown), then a queued run and a queued debug round.
+  for x in 'dd0000000001 judge done - 05' 'dd0000000002 run queued - 04' 'dd0000000003 debug queued dd0000000003 03'; do
+    set -- $x
+    jq -cn --arg id "$1" --arg a "$2" --arg s "$3" --arg r "$4" --arg t "2026-11-01T10:$5:00Z" '{id: $id, action: $a, file: "tests/x.test.sh", start: $t, state: $s}
+      + (if $r == "-" then {} else {round: $r} end)' > "$ST/testactions/$1.json" || fail "the record $1 could not be written"
+  done
+  # shellcheck source=/dev/null # the snapshot's libraries, by the list snapshot.sh names (SNAPLIBS)
+  out=$( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^SNAPLIBS=' "$SRC/commands/snapshot.sh")" && for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || exit 1; done && TATEXT_SHOWN=1 testacts | jq -c '[.[].id]')
+  [ "$out" = '["dd0000000001","dd0000000002","dd0000000003"]' ] \
+    || fail "with TATEXT_SHOWN=1, testacts does not list each queued action past the cut, once: $out"
 }
 # What the Tests page's Judge is told of a test file (testfacts(), lib/testaction.sh) after one run of it by hand
 # (`tests record`, how "hand"). Bug it catches: the brief named that run "the full test suite's run" and marked it

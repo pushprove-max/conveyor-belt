@@ -68,9 +68,13 @@ testcardact() { # <hold | release | shut> <card id>...
     done <<<"$bad"
   fi
   again=$(jq -c --argjson ids "$ids" --argjson g "$given" '[$ids[] as $c | select(any(.[]; (.id == $c or .card == $c) and (.card | IN($g[])))) | $c]' <<<"$rec") || again='[]'
+  # An entry an engine before the foreman mark (tcput()) wrote has no foreman key: it gets one here, before held goes,
+  # as that engine held a card with a file only when a Foreman session asked it (testissue()): so a Foreman's repair of
+  # main queued before an upgrade and released after it is still one (redfix.sh redtacard(), pick.sh redtests()).
   jq -c --argjson ids "$ids" --arg a "$act" --argjson g "$given" 'def named: (.id | IN($ids[])) or (.card | IN($ids[]));
+    def mark: if has("foreman") then . else .foreman = (.held == true and (.file | type) == "string") end;
     {cards: (if $a == "shut" then map(select((named and (.card == null or (.card | IN($g[])))) | not))
-      else map(if named then (if $a == "hold" then .held = true else del(.held) end) else . end) end)}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
+      else map(if named then mark | (if $a == "hold" then .held = true else del(.held) end) else . end) end)}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
     || { rm -f "$TACARDS.new"; exec {lock}>&-; echo "conveyor: the record of the Tests page's cards could not be written; nothing changed" >&2; return 1; }
   exec {lock}>&-
   for x; do

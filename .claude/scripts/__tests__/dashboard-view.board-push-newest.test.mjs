@@ -81,14 +81,12 @@ test('Push & Checks: an action record with no started key, from the engine befor
   assert.match(said(cut), new RegExp(`^cut Cut short on ${NEW}: ${reason}`), said(cut));
   const red = show({ last: actionLast({ time: end, sha: NEW }), runs: [line()] });
   assert.ok(red.querySelector('.board-push-fold'), 'the failed-cases fold of its own record');
-  // A record that ended before the run started is another run's.
-  const other = show({ last: actionLast({ time: iso(T0 - 3 * H), sha: NEW }), runs: [line()] });
-  assert.equal(other.querySelector('.board-push-fold'), null, 'the fold of a record of an earlier run');
+  // Which record is the run's own (ownRecord): dashboard-logic.board-push.test.mjs.
 });
 
 // The Push & Checks panel with landed commits to push in sample, its fullTest from fullTest, and b's record (others),
 // with nothing to push, changed by fix: both projects on the host, All projects shown.
-const LANDED = [{ issue: 7, card: 'c5-7', name: '#7', since: iso(T0 - 5 * H) }];
+const LANDED = [{ issue: 7, card: 'c5-7', name: '#7', sha: OLD, since: iso(T0 - 5 * H) }];
 const two = (fullTest, fix) => {
   const d = full(), b = d.panels.board.data, o = JSON.parse(JSON.stringify(b));
   b.unpushed = LANDED; b.fullTest = { command: true, why: null, running: null, last: null, ...fullTest };
@@ -122,11 +120,10 @@ test('Push & Checks: the Release link under another project red release suite op
   assert.deepEqual(['view', 'repo'].map((k) => new URL(a.href).searchParams.get(k)), ['release', 'b'], a.href);
 });
 
-// Bug (#3062 follow-up F5): in All projects, a project whose only thing to check was a release suite under way or red
-// had no controls, as another project had landed commits to push.
-test('Push & Checks: a project with only a running or red release suite keeps its controls', () => {
-  assert.ok(two({}, redRelease).querySelector('section[data-repo="b"]'), 'the project with a red release suite');
+// Bug it catches: in All projects, another project's section drew its release suite under way from the steered
+// project's record (releaseOf), so it lost its running figure. Which projects show: pushScope in dashboard-logic.board-push.
+test('Push & Checks: another project section shows its own release suite under way', () => {
   const running = two({}, (o) => { o.releaseRun = { kind: 'release', version: '1.37.0', sha: RED, state: 'running', ended: null, suiteStarted: iso(T0 - 600000) }; });
-  assert.ok(running.querySelector('section[data-repo="b"] [data-figure="release-running"]'), 'the project with a release suite under way');
-  assert.equal(two({}, () => {}).querySelector('section[data-repo="b"]'), null, 'a project with nothing to push or check is still left out');
+  assert.ok(running.querySelector('section[data-repo="b"] [data-figure="release-running"]'), 'the running figure under b');
+  assert.equal(running.querySelector('section[data-repo="sample"] [data-figure="release-running"]'), null, 'none under sample');
 });

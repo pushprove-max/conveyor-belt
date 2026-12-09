@@ -7,17 +7,8 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/revive.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/revive.sh" # landedgone()
 
-# landedgone <card> <findings>...: card <card> of #7 landed, its filing open, its process gone; its review has <findings>.
-landedgone() {
-  local ended c=$1; shift
-  setup "[$(issue 7 2026-01-01)]"
-  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the card's process, ended
-  gonecard "$c" 7 $ended "$(date)" land
-  jq -cn --arg c "$c" '{card: $c, issue: 7, time: "2026-01-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "abc1234", reason: "", step: "landed", filing: true}' >> "$ST/cards.jsonl"
-  mkdir -p "$T/$CASE/cards"; printf '%s\n' "$@" 'VERDICT: NO-GO' > "$T/$CASE/cards/$c.review"
-}
 # Code for fx_in, before its commands: gh_write() runs as before, but once GitHub has made the <n>th issue (a line of
 # $STUB/filed), it kills the shell fx_in runs and each subshell down to its own, as a stop right after that create.
 stopaftercreate() { # <n>

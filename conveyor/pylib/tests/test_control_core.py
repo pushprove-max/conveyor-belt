@@ -123,7 +123,9 @@ class Read(Base):
         (not set: the pack's value) or an edge of the range was refused."""
         for text, why in (('{"rules": {"reviewsmax": 51}}', "reviewsmax or reviewsmin"), ('{"rules": {"reviewsmin": 0}}', "reviewsmax or reviewsmin"),
                           ('{"rules": {"reviewsmax": 2.5}}', "reviewsmax or reviewsmin"), ('{"rules": {"reviewsmin": "3"}}', "field rules"),
-                          ('{"rules": {"minorstop": "on"}}', "field rules")):
+                          ('{"rules": {"minorstop": "on"}}', "field rules"),
+                          # Bug: a string rules.healbatch passed the open Rules shape, though the rule is a boolean.
+                          ('{"rules": {"healbatch": "on"}}', "field rules")):
             with self.subTest(text=text):
                 self.put(text)
                 rc, out, err = self.act("pause")
@@ -389,18 +391,18 @@ class Parity(Base):
         each the sha() of the action's exit, the one line it prints, control.json's bytes and the log of dropped
         holds), each action on the record the actions before it left."""
         self.put(RECORD)
-        actions = [("hold 8 4 5", "8d894dd402f704ab"), ("release 5 3", "ea491ea688d01b15"),
-                   ("CONVEYOR_RELEASEBY=retry release 4", "5d93164d61ae9a6f"), ("CONVEYOR_UNLABELED=1 release 9", "16ce03625a3a0feb"),
-                   ("now 7", "5660191794e6bc5e"), ("order 9 c20260101T000000-p-9 9", "3b3786861a42c36f"),
-                   ("order --was '[\"9\",\"c20260101T000000-p-9\"]' 4", "14fcfe1ed0423575"), ("unpin 4 8", "ceb3bb015af09efe"),
-                   ("cap 2 keep", "3d0b63b3d4321f3f"), ("cap 2", "ce98980eca479f80"), ("cap off", "09e000d9d7fa5ae1"),
-                   ("guard 40", "07f510d972d7ee5a"), ("guard off", "528d5f47c5cf8065"), ("pause", "fc9411b3a9b1350c"),
-                   ("stop", "16ede543f4461774"), ("resume", "9b83407d1923a976"),
-                   ("rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30 serena=review,build", "c8dff8544e236ccb"),
-                   ("rules pick=shadow teststeponly=on", "a639a0ac443fd228"), ("rules teststeponly=on testskip=on", "e428a11f6a2d738f"),
-                   ("rules teststep=solo", "e428a11f6a2d738f"), ("rules teststeponly=off", "1f2ed0bfb9fc1692"),
-                   ("CTLSYNC=1 hold 6", "31c9a9323f8be716"), ("order --was '[\"1\"]' 4", "445ade2bc8d98d50"), ("cap 0", "445ade2bc8d98d50"),
-                   ("hold 0", "445ade2bc8d98d50"), ("rules P4=on", "445ade2bc8d98d50"), ("order x", "445ade2bc8d98d50")]
+        actions = [("hold 8 4 5", "232e6cc185b4b579"), ("release 5 3", "a6de8b7c3658b271"),
+                   ("CONVEYOR_RELEASEBY=retry release 4", "0ac94ebe7a7e8c4c"), ("CONVEYOR_UNLABELED=1 release 9", "b408970f2714ea9a"),
+                   ("now 7", "36cb0b48ce3845ae"), ("order 9 c20260101T000000-p-9 9", "7cb6197cca580eba"),
+                   ("order --was '[\"9\",\"c20260101T000000-p-9\"]' 4", "d9bdb1adceacfdde"), ("unpin 4 8", "2afe513cf072a988"),
+                   ("cap 2 keep", "322d75743234f645"), ("cap 2", "fc500d43f34fb419"), ("cap off", "0afb32c268d54211"),
+                   ("guard 40", "cdd63ec14c0ff85c"), ("guard off", "478749876c5a72c1"), ("pause", "d2d220f9562700a7"),
+                   ("stop", "23e8dd235667f428"), ("resume", "31f4a342563e7cc8"),
+                   ("rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30 serena=review,build", "62ecc9eb461a0263"),
+                   ("rules pick=shadow teststeponly=on", "bafe8e1f58767e25"), ("rules teststeponly=on testskip=on", "c2b3e8ef949ff4c0"),
+                   ("rules teststep=solo", "c2b3e8ef949ff4c0"), ("rules teststeponly=off", "aa1f74bb6f893564"),
+                   ("CTLSYNC=1 hold 6", "1420c5c5d2b2edb2"), ("order --was '[\"1\"]' 4", "c9c1133be607906d"), ("cap 0", "c9c1133be607906d"),
+                   ("hold 0", "c9c1133be607906d"), ("rules P4=on", "c9c1133be607906d"), ("order x", "c9c1133be607906d")]
         # The refusals (exit 2).
         refused = {"cap 2 keep", "rules teststeponly=on testskip=on", "rules teststep=solo", "order --was '[\"1\"]' 4",
                    "cap 0", "hold 0", "rules P4=on", "order x"}
@@ -418,8 +420,8 @@ class Parity(Base):
         and the log of dropped holds."""
         self.put('{"guard": 50.0, "cap": 6.0, "held": [5.0, 3], "order": [5.0], "nowAsked": 2.0, "startSeen": [-0],'
                  ' "newer": {"n": [5e1, 100e-2, 0.1]}}')
-        actions = [("pause", "4a893b2efc635350"), ("hold 5 4", "0b17faf44f188852"), ("order --was '[\"5.0\"]' 5 9", "e39fd2414327b652"),
-                   ("release 5", "812a11ee342c6410"), ("now 7", "aa954bc358c0aa3e")]
+        actions = [("pause", "87c65f61c9791ca9"), ("hold 5 4", "1e2617e2ad5a1e03"), ("order --was '[\"5.0\"]' 5 9", "f8a4291d06c9840b"),
+                   ("release 5", "7316f1837912cbc8"), ("now 7", "460b04fd4cf62232")]
         self.assertEqual(self.run_actions(actions), [(x, "0", h) for x, h in actions])
         self.assertIn(b'"cap":6.0,"guard":50.0,"held":[3,4],"order":[5,9],"now":[7]', self.file())
 

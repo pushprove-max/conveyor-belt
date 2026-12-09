@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: Apache-2.0
+// Needs you (panels/needs.js) on Control Tower v2's page: an answer to a decision and its kept draft, the walk-through of
+// issues from others, and the rows a new snapshot or Show more keeps in place. Each case names the bug it catches.
+// Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
+import assert from 'node:assert/strict';
+import { T0, iso, settle, deliver, next, full, cases, trackOf, openEvery, clone, EMPTY } from './dashboard-view.helpers.mjs';
+import { v2, $, shown, showAt, two } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+const body = (w) => shown(w, 'needs');
+// The drafts this tab keeps through a reload (parts/app-text.js keep(), kind 'draft').
+const drafts = (w) => Object.keys((JSON.parse(w.sessionStorage.getItem('conveyor-board-kept') || '{}').items) || {}).filter((k) => k.startsWith('draft\n'));
+const decision = (w) => body(w).querySelector('[data-group="decisions"] li');
+const type = (w, f, text) => { f.value = text; f.dispatchEvent(new w.Event('input', { bubbles: true })); };
+const flush = async () => { for (let i = 0; i < 5; i += 1) await settle(); };
+
+// Bug it catches: the draft was forgotten only on a 2xx, so an answer the host recorded before its 500 ("answer
+// recorded, ruling NOT logged") came back in the field after a reload.
+test('Answer: a 500 after the host recorded the answer forgets its draft', async () => {
+  const w = v2({ open: ['needs'] });
+  deliver(w, full());
+  type(w, decision(w).querySelector('input.field'), 'Ship on Monday');
+  assert.equal(drafts(w).length, 1, 'the typed answer is kept as a draft');
+  w.replies = { answer: { ok: false, status: 500, text: () => Promise.resolve('answer recorded, ruling NOT logged') } };
+  decision(w).querySelector('button.btn-primary').click();
+  await flush();
+  assert.equal(decision(w).querySelector('.answer-note').textContent, 'answer recorded, ruling NOT logged');
+  assert.deepEqual(drafts(w), [], 'no draft is kept for an answer the host recorded');
+});
+
+// Bug it catches: a refusal whose body could not be read (r.text() rejected) skipped lock(false), so the options,
+// the field and Answer stayed disabled until a reload.
+test('Answer: a refusal whose body cannot be read unlocks the controls', async () => {
+  const w = v2({ open: ['needs'] });
+  deliver(w, full());
+  w.replies = { answer: { ok: false, status: 409, text: () => Promise.reject(new Error('the body was lost')) } };
+  decision(w).querySelector('button.btn-option').click();
+  await flush();
+  const li = decision(w);
+  assert.deepEqual(Array.from(li.querySelectorAll('button, input'), (b) => b.disabled), [false, false, false, false], li.outerHTML);
+  assert.equal(li.querySelector('.answer-note').textContent, 'Not recorded: the build machine answered 409');
+});
+
+// One issue from outside on sample, held by holds.
+const opened = (holds) => { const d = two(); d.panels.needs.data.cards.opened = [{ repo: 'sample', issue: 50, title: 'From outside', by: { role: 'outside', login: 'someone' }, holds }]; return d; };
+
+// Bug it catches: the note read the labels of the issue as the walk-through began, so a label put on during it was
+// missed and the note said "Queued #50." though the label kept the issue out of the queue.
+test('Walk-through: Queue #N names a hold label that a snapshot brought after the walk began', async () => {
+  const w = v2({ open: ['needs'] });
+  deliver(w, opened([]));
+  body(w).querySelector('[data-act="walk-read"]').click();
+  next(w, opened(['awaiting-deploy']));
+  body(w).querySelector('[data-act="walk-queue"]').click();
+  await flush();
+  assert.equal(body(w).querySelector('[data-group="opened"] .answer-note').textContent,
+    'Released #50 from your hold. The label awaiting-deploy still keeps it out of the queue.');
+});
+
+// Bug it catches: only a draw of Needs you checked Show, and another tab does not draw it while the Action Dock is
+// closed, so Show changed to widgetshop and back to sample on Rules left the walk-through of sample open.
+test('Walk-through: a change of Show made on another tab ends it, even when Show comes back', () => {
+  const w = v2({ open: ['needs'] }), dock = () => $(w, '#pill-needs');
+  deliver(w, opened([]));
+  showAt(w, 'sample');
+  body(w).querySelector('[data-act="walk-read"]').click();
+  assert.ok(body(w).querySelector('[data-act="walk-queue"]'), 'the walk-through shows its issue');
+  shown(w, 'rules');
+  dock().click();
+  assert.equal(dock().getAttribute('aria-expanded'), 'false', 'the Action Dock is closed, so Needs you is not drawn');
+  showAt(w, 'widgetshop');
+  showAt(w, 'sample');
+  dock().click();
+  assert.equal(body(w).querySelector('[data-act="walk-queue"]'), null, 'the walk-through ended');
+  assert.ok(body(w).querySelector('[data-act="walk-read"]'), 'Read them shows again');
+});
+
+// The blocked card with an output and a Foreman note.
+const withOutput = (note) => { const d = full(), c = d.panels.needs.data.cards.blocked[0]; c.tail = 'step one\nstep two failed'; c.foreman = { note, ask: false, since: c.since }; return d; };
+
+// Bug it catches: a waiting card read from its records has no changed-file list; the full snapshot adds it, renew drew
+// the answer box anew, and the Condition field being typed in lost the focus.
+test('Waiting row: the changed-file list a full snapshot adds keeps the focus and caret in Condition', () => {
+  const w = v2({ open: ['needs'] }), d = full();
+  d.panels.needs.data.cards.waiting[0].fromRecords = true;
+  deliver(w, d);
+  const field = () => body(w).querySelector('li[data-key] input[aria-label^="Condition for the yes"]');
+  field().focus();
+  type(w, field(), 'only on staging');
+  field().setSelectionRange(5, 5);
+  const d2 = full();
+  d2.panels.needs.data.cards.waiting[0].files = { count: 2, paths: ['app.js', 'app.css'] };
+  next(w, d2);
+  assert.match(body(w).textContent, /2 files changed/, 'the full snapshot drew the file list');
+  assert.equal(w.document.activeElement, field(), `the Condition field has the focus: ${w.document.activeElement.outerHTML}`);
+  assert.equal(field().value, 'only on staging');
+  assert.equal(field().selectionStart, 5, 'and its caret where it was');
+});
+
+// Bug it catches: each draw took the output out and put the same node back, so the key on its Copy button was lost.
+test('Blocked row: a new Foreman note keeps the focus on the output it did not change', () => {
+  const w = v2({ open: ['needs'] });
+  deliver(w, withOutput('looking at the logs'));
+  const copy = body(w).querySelector('li[data-key="blocked:c2-13"] details.output button');
+  copy.focus();
+  assert.equal(w.document.activeElement, copy);
+  next(w, withOutput('fix card filed'));
+  assert.equal(body(w).querySelector('li[data-key="blocked:c2-13"] details.output button'), copy, 'the output is the node it was');
+  assert.equal(w.document.activeElement, copy, 'and its Copy button keeps the focus');
+});
+
+// Bug it catches: the count was part of the row's key, so a second queued card of the kind drew the row anew.
+test('No lane row: a new count shows in the row it was', () => {
+  const w = v2({ open: ['needs'] }), at = (n) => { const d = full(); d.panels.needs.data.unserved = [{ repo: 'sample', kind: 'docs', count: n }]; return d; };
+  deliver(w, at(1));
+  const row = body(w).querySelector('[data-group="unserved"] li');
+  next(w, at(2));
+  assert.equal(body(w).querySelector('[data-group="unserved"] li'), row, 'the row is the node it was');
+  assert.equal(row.querySelector('.title').textContent, 'No lane takes docs cards: 2 queued.');
+});
+
+// Six blocked cards, so Show 5 more pages them; each has steps to show.
+const six = () => {
+  const d = full(), c = d.panels.needs.data.cards.blocked[0];
+  d.panels.needs.data.cards.blocked = Array.from({ length: 6 }, (_, i) => ({ ...c, card: `c2-${13 + i}`, issue: 13 + i, url: `${c.url.replace(/\d+$/, '')}${13 + i}`,
+    since: iso(Date.parse(c.since) - i * 60000), track: { ...trackOf('++!...', ''), at: null, records: [{ name: 'building', state: 'done', sec: 60, at: c.since }] } }));
+  return d;
+};
+
+// Bug it catches: Show 5 more drew the rows with the open timelines of the last panel draw, so one opened since then
+// was drawn as a closed shell and lost its steps.
+test('Blocked rows: Show 5 more keeps a timeline opened since the last draw open', () => {
+  const w = v2({ open: ['needs'] });
+  deliver(w, six());
+  const det = () => body(w).querySelector('li[data-key="blocked:c2-13"] details.track-detail');
+  openEvery(w, det());
+  assert.equal(det().open, true);
+  body(w).querySelector('[data-group="blocked"] .show-more [data-act="list-more"]').click();
+  assert.equal(body(w).querySelectorAll('[data-group="blocked"] li[data-key^="blocked:"]').length, 6, 'the sixth card shows');
+  assert.equal(det().open, true, 'the timeline opened since the last draw stays open');
+  assert.ok(det().querySelector(':scope > ol.timeline'), `and keeps its steps: ${det().outerHTML}`);
+});
+
+// The blocked card c2-13 with these recorded steps; waitingTitle: the waiting card changes, so the panel draws again
+// with c2-13 the same.
+const stepsSnap = (names, waitingTitle) => {
+  const data = full();
+  const records = names.map((name, i) => ({ name, state: 'done', sec: 60, at: iso(T0 - 1800000 + i * 60000) }));
+  data.panels.needs.data.cards.blocked[0].track = { ...trackOf('++!...', ''), at: null, records };
+  if (waitingTitle) data.panels.needs.data.cards.waiting[0].title = waitingTitle;
+  return data;
+};
+const SETUP = ['picked', 'worktree ready', 'building'];
+const timeline = (w) => body(w).querySelector('li[data-key="blocked:c2-13"] details.track-detail');
+const setupFold = (det) => det.querySelector(':scope > ol.timeline .tl-parts');
+const close = (w, det) => { det.open = false; det.dispatchEvent(new w.Event('toggle')); };
+
+// Bug it catches: a timeline a snapshot drew again while it was open (its card changed) kept no record of itself, so
+// after it closed and another card's change redrew Needs you, opening it took back the first timeline's nodes, without
+// the fold the owner opened in the newer one.
+test('Blocked row: a timeline drawn again while open, closed and redrawn, opens with the fold opened in the newer one', () => {
+  const w = v2({ open: ['needs'] });
+  deliver(w, stepsSnap(SETUP));
+  openEvery(w, timeline(w));
+  next(w, stepsSnap([...SETUP, 'review 1 (NO-GO)']));
+  assert.equal(timeline(w).open, true, 'the changed card is drawn again open');
+  const fold = setupFold(timeline(w));
+  fold.open = true;
+  close(w, timeline(w));
+  next(w, stepsSnap([...SETUP, 'review 1 (NO-GO)'], 'Button copy, again'));
+  const again = openEvery(w, timeline(w));
+  assert.equal(setupFold(again), fold, `the fold of the newer timeline, not the first one's: ${again.outerHTML.slice(0, 600)}`);
+  assert.equal(fold.open, true, 'the Setup fold the owner opened stays open');
+});
+
+// Bug it catches: a timeline taken back on open (only its card's data was compared) kept the clock times of the Time it
+// was drawn in, so after a switch to 24-hour its step tips still read 12-hour.
+test('Blocked row: a closed timeline opened again after a Time change shows its step times in the new Time', () => {
+  const w = v2({ open: ['needs'] });
+  deliver(w, stepsSnap(SETUP));
+  const steps = (d) => d.querySelector(':scope > ol.timeline').textContent;
+  assert.match(steps(openEvery(w, timeline(w))), / [AP]M\b/, 'drawn first in 12-hour Time');
+  close(w, timeline(w));
+  next(w, stepsSnap(SETUP, 'Button copy, again'));
+  $(w, '#customize-open').click();
+  const t = $(w, '#customize input[name="choice-time"][value="24-hour"]');
+  t.checked = true;
+  t.dispatchEvent(new w.Event('change', { bubbles: true }));
+  const again = openEvery(w, timeline(w));
+  assert.doesNotMatch(steps(again), / [AP]M\b/, `opened again, its step times are 24-hour: ${steps(again).slice(0, 300)}`);
+});
+
+// Bug it catches: an empty Needs you drawn again for a new part (here only its behind changed) was cleared and drawn
+// whole, so the fourth fix card's link, opened with "1 more" and holding the focus, was a new node and the focus left.
+test('Needs you: an empty panel drawn again keeps the focus in the fix cards it opened', () => {
+  const d = full(), retrying = [1, 2, 3, 4].map((i) => ({ repo: 'sample', repoUrl: 'https://github.com/example/sample', fix: 100 + i }));
+  d.panels.needs.data = { ...clone(EMPTY.needs), retrying };
+  const w = v2({ open: ['needs'] }); next(w, d);
+  const line = () => body(w).querySelector('.needs-retrying');
+  line().querySelector('.fact-more').click();
+  line().querySelectorAll('a')[3].focus();
+  const e = clone(d);
+  e.panels.needs.data.behind = [{ repo: 'sample', at: iso(T0) }];
+  next(w, e);
+  assert.ok(body(w).querySelector('.behind'), 'the new part was drawn');
+  assert.equal(w.document.activeElement, line().querySelectorAll('a')[3], 'the focus left the fourth fix card');
+});

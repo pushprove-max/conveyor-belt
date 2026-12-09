@@ -249,6 +249,10 @@ class Same(unittest.TestCase):
         never = {x["file"]: (x["neverRun"] or {}).get("kind") for x in t["files"]}
         self.assertEqual([never[k] for k in ("t/bad.test.sh", "t/skip.test.py", "t/notes.test.md")], ["load", "skipped", "patterns"])
         self.assertEqual(next(x for x in t["files"] if x["file"] == "t/old.test.sh")["removed"], True)
+        # Bug caught: a file main no longer has (old) marked tracked, so the Board's Card Spine picker offers a file
+        # that `tests spine add` refuses; a file main has marked untracked, so the picker leaves it out.
+        self.assertEqual({x["file"]: x["tracked"] for x in t["files"] if x["file"] in ("t/old.test.sh", "t/a.test.sh")},
+                         {"t/old.test.sh": False, "t/a.test.sh": True})
         self.assertEqual((py["testMap"]["state"], py["testMap"]["age"], py["testMap"]["build"]["state"]), ("made", 2, "failed"))
         # testacts() lists every .json of testactions/, so the cards file (no id) is an entry there too.
         self.assertEqual([(x["id"], x["state"], x.get("text")) for x in py["testActions"]["actions"] if "id" in x],
@@ -275,6 +279,28 @@ class Same(unittest.TestCase):
         self.assertIs(m.get("own"), True, m)
 
 
+class LiveActs(unittest.TestCase):
+    def test_queued_past_the_cut_listed_once(self):
+        """Bug caught: testacts() listed only the newest SHOWN records, so a queued action past the cut was left out and
+        the Board's "Queued, N ahead" counted one too few; or a queued debug round past the cut was listed twice."""
+        testmap = importlib.import_module("pylib.snapshot.testmap")
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, False)
+            acts = [("dd0000000001", "judge", "done", None, "05"), ("dd0000000002", "run", "queued", None, "04"),
+                    ("dd0000000003", "debug", "queued", "dd0000000003", "03")]
+            for i, a, s, r, t in acts:
+                write(os.path.join(st, "testactions", f"{i}.json"), json.dumps(
+                    {"id": i, "action": a, "file": "tests/x.test.sh", "start": f"2026-11-01T10:{t}:00Z", "state": s, **({"round": r} if r else {})}))
+            # The whole snapshot build (the one `conveyor.sh snapshot` runs), so the list checked is the one it publishes.
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(testmap, "SHOWN", 1), mock.patch.object(procs, "ncpu", lambda: 16), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = assemble.run(st, snapfix.snapargs(main, d, LIMITS))
+            self.assertEqual(rc, 0, err.getvalue()[-2000:])
+            got = jqv.loads(out.getvalue())["testActions"]["actions"]
+            self.assertEqual([x["id"] for x in got], [x[0] for x in acts])
+
+
 class HandRuns(unittest.TestCase):
     """One build on a state folder whose suiteruns.jsonl has a whole-suite run, then two newer lines with wall null: a
     line written by hand in the shape the Foreman wrote (how full, with a note), then a run of chosen files by hand
@@ -291,7 +317,8 @@ class HandRuns(unittest.TestCase):
             pack["test"]["cardSpine"] = ["t/a.test.sh"]
             write(pk, json.dumps(pack))
             write(os.path.join(st, "suiteruns.jsonl"), jl(
-                {"time": "2026-11-09T00:00:00Z", "how": "full", "wall": 40, "files": {"t/a.test.sh": {"cpu": 2.0, "sec": 3, "result": "ok"}}},
+                {"time": "2026-11-09T00:00:00Z", "how": "full", "wall": 40, "files": {"t/a.test.sh": {"cpu": 2.0, "sec": 3, "result": "ok"},
+                                                                                       "t/gone.test.sh": {"cpu": 0, "sec": 1, "result": "ok"}}},
                 {"time": "2026-11-09T06:00:00Z", "how": "full", "wall": None, "note": "written by hand",
                  "files": {"t/a.test.sh": {"result": "ok", "sec": None, "cpu": None}}},
                 {"time": "2026-11-10T00:00:00Z", "how": "hand", "wall": None, "files": {"t/b.test.mjs": {"result": "ok", "sec": None, "cpu": None}}}))
@@ -322,6 +349,12 @@ class HandRuns(unittest.TestCase):
         self.assertEqual([(r["result"], r["whole"], r.get("hand"), r["sec"], r["cpu"]) for r in b["runs"]],
                          [("ok", False, True, None, None)])
         self.assertEqual((b["lastRun"]["whole"], b["lastRun"].get("hand")), (False, True))
+
+    def test_deleted_with_no_optimize_card_is_untracked(self):
+        """Bug caught: a file deleted from main the usual way (no landed Optimize card: removed false), with a run on
+        record, read as tracked, so the Board's Card Spine picker offered a file that `tests spine add` refuses."""
+        g = next(x for x in self.t["files"] if x["file"] == "t/gone.test.sh")
+        self.assertEqual((g["removed"], g["tracked"]), (False, False))
 
 
 class Kept(unittest.TestCase):

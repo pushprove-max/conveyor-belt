@@ -84,6 +84,12 @@ def rm(path):
         pass
 
 
+def idlefile(repo):
+    """The idle marker of record <repo>: a poll read it idle, so the next poll that reads it idle wakes (Record.rows(),
+    Poll.reidle())."""
+    return f"{common.FD}/conveyor-idle-{repo}.txt"
+
+
 def touch(path):
     try:
         with open(path, "a", encoding="utf-8"):
@@ -186,15 +192,22 @@ def _last(rec):
     return vs[-1] if vs and all(isinstance(v, dict) for v in vs) else None
 
 
-def keepkeys(rec):
-    """The reported keys that stay reported while gh did not list the open issues: health's before null (views.sh),
-    the snapshot's open null (snapshot.sh)."""
+def keepkeys(rec, hist=True):
+    """The reported keys that stay reported while the read cannot say whether their problem cleared: while gh did not
+    list the open issues, health's before null (views.sh), the snapshot's open null (snapshot.sh); while the control
+    record changed after the snapshot was made (controlNewer: idle.idle_of() calls no such snapshot idle) and the
+    belt is still empty, the idle keys (a card on the belt ends the idle period: a kept key would hold the next idle
+    wake), or the next two polls of the rebuilt snapshot woke again for the same idle state; while the history was
+    asked for and did not read (hist False: Record.history()), the owed-check keys, or the next good history read woke
+    again for the same check."""
     v = _last(rec)
+    keep = [] if hist else ["owed:"]
     if v is None:
-        return ""
+        return "|".join(keep)
     h = v.get("health")
-    return "|".join(([] if not isinstance(h, dict) or h.get("before") is not None else ["before:"])
-                    + (["benefit:"] if v.get("open") is None else []))
+    return "|".join(keep + ([] if not isinstance(h, dict) or h.get("before") is not None else ["before:"])
+                    + (["benefit:"] if v.get("open") is None else [])
+                    + (["idle"] if v.get("controlNewer") is True and v.get("belt") == [] else []))
 
 
 def ghread(rec):
@@ -219,13 +232,13 @@ class Record:
     def __init__(self, repo, main, now, awaited):
         self.repo, self.main, self.now, self.awaited = repo, main, now, awaited
         p = f"{common.FD}/conveyor-%s-{repo}"
-        self.down, self.idle, self.ghreach, self.ghout = p % "down" + ".txt", p % "idle" + ".txt", p % "ghreach" + ".txt", p % "ghout" + ".txt"
+        self.down, self.idle, self.ghreach, self.ghout = p % "down" + ".txt", idlefile(repo), p % "ghreach" + ".txt", p % "ghout" + ".txt"
         self.stuckf, self.errf, self.histf = p % "stuck" + ".txt", p % "watch" + ".err", p % "history" + ".json"
         self.reading, self.notesf, self.blockf = p % "reading" + ".txt", p % "setaside" + ".txt", p % "blocked" + ".txt"
         self.owed = owed_lines(repo)
         self.rec, self.cur, self.hcur, self.nb = "", [], [], ""
         self.first, self.goes, self.fails = now, False, 0
-        self.tried, self.outcome, self.used = False, "ok", "snapshot"
+        self.tried, self.outcome, self.used, self.histread = False, "ok", "snapshot", True
 
     def args(self, health=False):
         a = ["--argjson", "push", str(PUSH_S), "--argjson", "now", str(self.now), "--argjson", "poll", str(POLL)]
@@ -293,7 +306,8 @@ class Record:
         if common_wake.has_object(self.rec):
             keepsnap(self.repo, self.rec)
             self.rec = common_wake.recheck(self.repo, self.main, self.rec, self.errf)
-        kept = self.kept() if self.history(limit) else "[]"
+        self.histread = self.history(limit)
+        kept = self.kept() if self.histread else "[]"
         rc, self.cur = problems(self.rec, *self.args(), "--argjson", "await", self.awaited, "--argjson", "kept", kept,
                                 "--argjson", "owed", self.owed, "--slurpfile", "hist", self.histf, "--slurpfile", "kinds", KINDS, err=self.errf)
         return rc
@@ -405,7 +419,11 @@ class Record:
         return rc
 
     def thirdpoll(self, key, path, hread):
-        """The key left in cur only on the third poll in a row that lists it."""
+        """The key left in cur only on the third poll in a row that lists it, and on each poll while it stays reported.
+        Each poll that lists it saves its time, the third and later too. A key still reported is the same outage: no
+        good read came since its wake, as one drops the key (ok() leaves it out of cur), and polls that did not read
+        (notread()) keep it but do not time this file. Counted again after such a gap, the reported key went and the
+        alert woke again three polls later."""
         if not any(x.startswith(key + "\t") for x in self.cur):
             rm(path)
             return
@@ -413,14 +431,15 @@ class Record:
         n = int(w[0]) if DIGITS.fullmatch(w[0]) and DIGITS.fullmatch(w[1]) and self.now - int(w[1]) <= GAP * 3 else 0
         if not (hread and n != 0 and w[2] == hread):
             n += 1
-        if n >= 3:
-            return
+        if f"{self.repo}/{key}" in common_wake.lines_of(SEEN):
+            n = 3
         try:
             with open(path, "w", encoding="utf-8", errors="surrogateescape") as fh:
-                fh.write(f"{n} {self.now} {hread}\n")
+                fh.write(f"{min(n, 3)} {self.now} {hread}\n")
         except OSError:
             pass
-        self.cur = [x for x in self.cur if not x.startswith(key + "\t")]
+        if n < 3:
+            self.cur = [x for x in self.cur if not x.startswith(key + "\t")]
 
     def stuck(self):
         """A stuck or stopped card only once two snapshots in a row, at least a poll apart, list it; at once when its
@@ -443,10 +462,16 @@ class Record:
     def ok(self):
         """The rows of a record that read."""
         rm(self.down)
-        keep = keepkeys(self.rec)
+        keep = keepkeys(self.rec, self.histread)
         p = self.repo + "/"
+        # A kept key goes in once, and not when the read made its row again (an owed check whose landing the snapshot
+        # still lists): else each poll wrote it to conveyor-reported.txt once more, and the next kept all its copies.
         if keep:
-            self.cur += [x[len(p):] + "\t\t\t" for x in seen_list() if x.startswith(p) and re.match(f"({keep})", x[len(p):])]
+            have = {f(x, 0) for x in self.cur}
+            for k in dict.fromkeys(x[len(p):] for x in seen_list() if x.startswith(p) and re.match(f"({keep})", x[len(p):])):
+                if k not in have:
+                    self.cur.append(k + "\t\t\t")
+                    have.add(k)
         # Either form of the idle row (idle.idlerow(): idle, or paused with released cards that wait) needs this marker.
         if not any(idle.iskey(f(x, 0)) for x in self.cur):
             rm(self.idle)
@@ -462,7 +487,10 @@ class Record:
         self.cur = pushblock.pushsame(self.repo, self.rec, self.cur, SEEN)
 
     def notread(self):
-        """The rows of a record that did not read: its reported keys stay reported, health's rows are this poll's."""
+        """The rows of a record that did not read: its reported keys stay reported, health's rows are this poll's. When
+        health read, its blocked, waiting and blockpause keys and the still-blocked reminders are health's alone: the
+        reminders, as stillblocked() makes them again from health's blocked rows, else a key was kept and made again,
+        and written twice to conveyor-reported.txt."""
         s = common_wake.lines_of(SEEN)
         p = self.repo + "/"
         for k, path in (("idle", self.idle), ("ghreach", self.ghreach), ("gh", self.ghout)):
@@ -471,7 +499,7 @@ class Record:
         health = self.used == "health"
         self.cur = [x[len(p):] + "\t\t\t" for x in seen_list() if x.startswith(p)
                     and (x != p + "unreachable" or (not self.tried and self.goes))
-                    and not (health and (re.match(r"(blocked|waiting|blockpause):", x[len(p):]) or (self.nb == "" and x[len(p):].startswith("before:"))))]
+                    and not (health and (re.match(r"(blocked|waiting|blockpause|stillblocked):", x[len(p):]) or (self.nb == "" and x[len(p):].startswith("before:"))))]
         self.cur += self.hcur
         if health:
             self.stillblocked()

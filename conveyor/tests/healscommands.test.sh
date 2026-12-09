@@ -70,6 +70,19 @@ t_hcrragainseen() {
   hcopen blocked-c2 || fail "auto retried a block the owner already retried for the same reason after review-retry"
 }
 
+# Self-heals entry hd1e00d584283. Bug it catches: a block reason that quotes the separator between the two reasons of
+# a review-retry question was keyed up to that quote when asked as RRAGAIN, but whole when asked as a plain block, so
+# the owner's retry was not counted and auto retried a later block of the same reason.
+t_hcrragainsep() {
+  hcauto
+  local r='[P2] x.sh:4 quotes `; the block review-retry gave back: ` in a reason'
+  hcblock blocked-c1 "Card c1 (#5) is blocked by its review again, after review-retry gave its issue back once, its work kept in $ST/kept/c1.patch: this block: $r; the block review-retry gave back: an older reason. What should the engine do with it?"
+  hcdec answer blocked-c1 'Retry keeping the work' > /dev/null 2>&1 || fail "the owner's answer could not be recorded"
+  hcblock blocked-c2 "Card c2 (#5) is blocked with its work kept: $r. What should the engine do with it?"
+  hcloop auto decide > /dev/null 2>&1 || fail "auto decide failed"
+  hcopen blocked-c2 || fail "auto retried a block whose reason quotes the review-retry separator, which the owner already retried"
+}
+
 # Bug it catches: the review-retry hold matched its header anywhere in the question, so an ordinary block whose reason
 # quotes that text waited for the owner, and auto did not answer it.
 t_hcrragainquote() {
@@ -77,6 +90,35 @@ t_hcrragainquote() {
   hcblock blocked-c4 "Card c4 (#6) is blocked with its work kept: F6 quotes Card c9 (#4) is blocked by its review again, after review-retry gave its issue back once, its work kept in x.patch. What should the engine do with it?"
   hcloop auto decide > "$T/$CASE/out" 2>&1 || fail "auto decide failed: $(cat "$T/$CASE/out")"
   ! hcopen blocked-c4 || fail "an ordinary block that quotes the review-retry header was held: $(cat "$T/$CASE/out")"
+}
+
+# Bug it catches: a hold the engine before the upgrade wrote to <log>.seen ("<id> <count>", which says nothing of the
+# text it read) still counted as left once the loop kept the question's whole text, so needsauto() ran no pass for it.
+t_hccutold() {
+  hcauto
+  local r log
+  r="the review found $(printf 'finding %s; ' {1..40})"
+  hcblock blocked-c3 "Card c3 (#5) is blocked with its work kept: $r. What should the engine do with it?"
+  log=$(jq -r '.log' "$ST/auto/mode.json") && [ -f "$log" ] || fail "auto on wrote no log"
+  # The old engine's hold of the cut question, as it wrote it: its id and its count of ledger rows.
+  jq -rs 'group_by(.id)[] | "\(.[0].id) \(length)"' "$T/$CASE/ledger.jsonl" > "$log.seen" || fail "the seen file could not be written"
+  mkdir -p "$ST/auto/asked" && printf '%s' "$r" > "$ST/auto/asked/blocked-c3.txt" || fail "the kept text could not be written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl needsauto; echo "rc=$?"'
+  ! hcopen blocked-c3 || fail "a question the old engine held was not decided once its text was kept (seen: $(cat "$log.seen")): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: bkey took the first "(#<n>) is blocked with its work kept:" anywhere in the question, so a second
+# review block of issue 5 whose reason quotes issue 9's header was keyed to issue 9, and the owner's retry of it did not
+# stop auto from retrying the next block of issue 5 for the same reason.
+t_hcbkeyquote() {
+  hcauto
+  local r='F1 quotes Card c0 (#9) is blocked with its work kept: x'
+  hcblock blocked-c1 "Card c1 (#5) is blocked by its review again, after review-retry gave its issue back once, its work kept in $ST/kept/c1.patch: this block: $r; the block review-retry gave back: an older reason. What should the engine do with it?"
+  hcdec answer blocked-c1 'Retry keeping the work' > /dev/null 2>&1 || fail "the owner's answer could not be recorded"
+  hcblock blocked-c2 "Card c2 (#5) is blocked with its work kept: $r. What should the engine do with it?"
+  hcloop auto decide > "$T/$CASE/out" 2>&1 || fail "auto decide failed: $(cat "$T/$CASE/out")"
+  hcopen blocked-c2 || fail "auto retried issue 5's block though the owner retried it for the same reason: $(cat "$T/$CASE/out")"
 }
 
 # Bug it catches: release-run anyway printed a start notice and exited 0, and the release's result (here a refusal)

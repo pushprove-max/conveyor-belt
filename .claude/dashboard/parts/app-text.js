@@ -47,9 +47,18 @@
     const target = over[base] && Array.isArray(over[base].aliases) && over[base].aliases.length > 0 && typeof names[base] === 'string' ? names[base] : null;
     return named(base) || target || null;
   }
-  function modelName(id) {
+  // repo: the project of the card or row the ID is shown for; its own pack's name comes first, as two packs can name one ID differently.
+  // A project whose part the page does not hold (the live snapshot holds the shown one's alone) has its names in the
+  // snapshot's modelNames (dashboard_server_base.py model_names).
+  function modelName(id, repo) {
     if (typeof id !== 'string') return id;
-    const all = allPrices();
+    const r = app.last && app.last.panels && app.last.panels.rules && app.last.panels.rules.data;
+    const ok = (o) => o && typeof o === 'object';
+    const others = ok(r) && ok(r.others) ? r.others : {}, names = ok(r) && ok(r.modelNames) ? r.modelNames : {};
+    const own = typeof repo !== 'string' || !ok(r) ? null
+      : r.repo === repo ? r.prices : Object.hasOwn(others, repo) && others[repo] ? others[repo].prices
+        : Object.hasOwn(names, repo) ? names[repo] : null;
+    const all = own ? [own, ...allPrices()] : allPrices();
     const fast = id.endsWith(':fast'), base = fast ? id.slice(0, -5) : id, tail = fast ? ':fast' : '';
     for (const p of all) {
       const name = nameIn(p, base);
@@ -68,7 +77,8 @@
     return s.map((x) => `${x.id} came back after ${x.rounds} ${x.rounds === 1 ? 'fix round' : 'fix rounds'}`).join(', ');
   }
   // Why the fix loop ended on this review (its loopEnd, {stop, own, rounds}): "Fix loop ended: review limit reached
-  // (3 reviews, 1 from earlier cards)"; '' on a review after which a fix round came.
+  // (3 reviews, 1 from earlier cards)"; '' on a review after which a fix round came. A loopEnd written before own has
+  // pass in its place.
   const loopWhy = {
     go: 'the review passed', 'max-reviews': 'review limit reached', rebased: 'one review after a landing conflict',
     'test-fix': 'one review after the test fix', 'lint-fix': 'one review after the lint fix',
@@ -78,7 +88,7 @@
   function loopEnd(r) {
     const e = r && r.loopEnd;
     if (!e || !Object.prototype.hasOwnProperty.call(loopWhy, e.stop)) return '';
-    const p = num(e.own) ? e.own : 0, k = num(e.rounds) ? e.rounds : 0, all = p + k;
+    const p = num(e.own) ? e.own : num(e.pass) ? e.pass : 0, k = num(e.rounds) ? e.rounds : 0, all = p + k;
     return `Fix loop ended: ${loopWhy[e.stop]} (${all} ${all === 1 ? 'review' : 'reviews'}${k ? `, ${k} from earlier cards` : ''})`;
   }
   // A review's verdict in words: GO is "passed", NO-GO "changes asked" (the records' codes are never shown on a card).
@@ -116,8 +126,8 @@
   // with ×N, and its FAIL and error lines are counted and listed first (an output of one line has no such list: it would
   // only say that line again, above it). A review's output (a line of it starts [P0] to
   // [P3]) is its findings instead: one row each (findingRows), with no failures list. Its last part is the button "Copy
-  // the raw text" (rawButton), which puts the output as shown on the clipboard, as plain text. null when there is no
-  // output. label: the words of its toggle, when not "Show output".
+  // the raw text" (rawButton), which puts the output's lines on the clipboard, as plain text, with the backticks the
+  // rows do not show. null when there is no output. label: the words of its toggle, when not "Show output".
   // was: the toggle this one replaces in a redraw, if any: open, for the same card, it stays open with the new output.
   // The reader's place in it stays too: with the same output the toggle is that one, and its scroll and a text
   // selection in it are put back once the redraw has put it in the page again; with more, the new one is scrolled where
@@ -135,14 +145,14 @@
   const CODE = /(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g;
   const unpad = (c) => (/^ [\s\S]* $/.test(c) && /\S/.test(c) ? c.slice(1, -1) : c);
   // A text split into sentences, each a list of parts: {code} (a code span, drawn without its backticks; pad: with its padding) or {text}.
-  // A sentence ends at a . ! or ? before a space, outside code spans; the space stays at its end. A backtick that opens
+  // A sentence ends at a . ! or ? (and any closing quotes after it) before a space, outside code spans; the space stays at its end. A backtick that opens
   // no span is left as text.
   function sentences(text, pad) {
     const out = [[]];
     let at = 0;
     const plain = (s) => {
       let from = 0;
-      for (const m of s.matchAll(/[.!?]\s+/g)) {
+      for (const m of s.matchAll(/[.!?][”’"']*\s+/g)) {
         out[out.length - 1].push({ text: s.slice(from, m.index + m[0].length) });
         out.push([]);
         from = m.index + m[0].length;
@@ -217,8 +227,9 @@
     const c = h('code', 'why-code', s), to = lineUrl(repoUrl, s, known, ref);
     return to ? { el: linkTo(c, to.url, cls), to } : { el: c, to: null };
   }
-  // A code span that lists files and lines ("a.sh:3, lib/b.sh:9-12"): each given to code, so each is a link of its own,
-  // and each comma between them, as written, to plain. Any other span goes to code whole.
+  // A code span that lists files and lines ("a.sh:3, lib/b.sh:9-12"): each given to code, so each that codeEl can link
+  // is a link of its own (a short path with no one known match stays plain code), and each comma between them, as
+  // written, to plain. Any other span goes to code whole.
   const PLACES = /^(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+:[0-9]+(?:[–-][0-9]+)?(?:,\s*(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+:[0-9]+(?:[–-][0-9]+)?)+$/;
   function eachPlace(q, code, plain) {
     if (!PLACES.test(q)) { code(q); return; }
@@ -246,8 +257,13 @@
     for (const p of s.matchAll(PROOF)) if (p[0][0] !== '`') return { at: p.index, label: p[0] };
     return { at: -1, label: '' };
   }
+  // How a case judged flaky in a full test or release suite passed (its record's case: fulljudge(), lib/fulltest.sh):
+  // its one rerun. A record saved by an older engine is still read and said as it ran: together: true, it passed when
+  // the failed cases ran again together; with more than one run (runs), it passed alone each time.
+  const rerunSaid = (c) => (c && c.together === true ? 'passed when the failed cases ran again together'
+    : c && Array.isArray(c.runs) && c.runs.length > 1 ? `passed alone ${c.runs.length} of ${c.runs.length} times` : 'passed its one rerun');
   // dwRow: a row of a Done-when item's block, its label bold then its body (dwItems() in board-cards.js; belt-reviews.js).
-  const findingText = { dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, splitPart, issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
+  const findingText = { rerunSaid, dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, splitPart, issueLabel, issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
   // A review finding: "[P1] path:line The sentence. Proof: why", its place and proof each optional. The marks after the
   // level (m[2]: a "[cleanup]" mark, prompts.sh REVIEWT, and a fix review's ids "[E1]", "[F2]") are read apart so the
   // place after them is still found (as reviewWhy and the Declined panel do); each [E<n>] is a chip (markChips).
@@ -501,7 +517,8 @@
     det.append(top);
   }
   // The Copy of a text drawn as rows (its raw text's only way out): puts text (a string, or a function that gives it at the press) on the clipboard, says
-  // if it did in the note beside the button clicked. Its onclick, as patch or put() keep an older button and note and copy only onclick. label: its words.
+  // if it did in the note beside the button clicked: patch or put() can keep an older button and note and carry the new
+  // button's handlers to it (carry(), app-parts.js), so the note is found from the button clicked. label: its words.
   function copyActs(text, label) {
     const acts = h('div', 'output-acts'), copy = h('button', 'btn btn-quiet output-copy', label), note = h('span', 'output-note');
     copy.type = 'button';
@@ -770,13 +787,16 @@
     return `#${n} cannot wait on #${d}: #${d} already waits on #${n}${via.length ? ` through ${via.join(', ')}` : ''}.`;
   }
   // Under a "Depends on…" field: each number typed, with its title beside it as it is picked (open: the project's open
-  // issues), or why it cannot be one (self: the issue being edited). It follows each keystroke on its own.
+  // issues), or why it cannot be one (self: the issue being edited). It follows each keystroke on its own: the field's
+  // input paints the list beside it now (its paint), as a refresh that keeps the field and its form (renew in
+  // parts/app-parts.js) can put a list drawn anew, with the titles as they are now, beside the field kept.
   function depPicked(field, open, self) {
     const ul = h('ul', 'dep-picked'), by = new Map((Array.isArray(open) ? open : []).filter((x) => x && num(x.issue)).map((x) => [x.issue, x.title]));
     ul.setAttribute('aria-live', 'polite');
     ul.setAttribute('aria-label', 'The issues picked');
-    const paint = () => {
-      const ns = Array.from(new Set((field.value.match(/\d+/g) || []).map(Number))).filter((n) => n > 0);
+    // paint(f): the numbers typed in the field f.
+    const paint = (f) => {
+      const ns = Array.from(new Set((f.value.match(/\d+/g) || []).map(Number))).filter((n) => n > 0);
       ul.replaceChildren(...ns.map((n) => {
         const li = h('li', null, `#${n} `);
         li.append(n === self ? h('span', 'unknown', 'is this issue itself') : by.has(n) ? h('span', 'dep-picked-title', by.get(n) || 'untitled') : h('span', 'unknown', 'is not an open issue of this project'));
@@ -784,8 +804,12 @@
       }));
       ul.hidden = !ns.length;
     };
-    field.addEventListener('input', paint);
-    paint();
+    ul.paint = paint;
+    field.addEventListener('input', () => {
+      const now = field.parentElement && Array.from(field.parentElement.children).find((x) => x.classList.contains('dep-picked') && x.paint);
+      (now ? now.paint : paint)(field);
+    });
+    paint(field);
     return ul;
   }
   // Last, so that every name above is set before app.js reads what this part gives back.

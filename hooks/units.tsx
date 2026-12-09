@@ -78,13 +78,17 @@ const fetchPath = async ($: EngineInterface, main: string): Promise<string> => {
 }
 // A fetch of an older engine, with the feed, names the feed's record of this checkout by its path alone and no machine
 // (a maprec line and no maphost line), and reads no map when that record's snapshot has one, of whichever machine the
-// feed is. When it printed no testmap line, the plugin's own fetch, in its map mode, gives the map's lines in place of
-// the older fetch's: the record and the machine the map is read at, and the map itself when the feed is of another
-// machine. When it does not answer, the older fetch's lines stay (sources.ts boardOfFeed then shows no feed map, with OLD_MAP_FETCH).
+// feed is. The plugin's own fetch, in its map mode, gives the map's lines in place of the older fetch's, whether or
+// not the older fetch printed a testmap line: the record and the machine the map is read at (so a stream that comes
+// back between polls has its map taken), and the map itself when the feed is of another machine or its stream is
+// down. With no testmap line of its own (the feed it read, newer than the older fetch's read, carries the map), the
+// older fetch's map is dropped, so the feed's newer map is shown. When it does not answer, or answers with no
+// record and no map (map mode prints its paths line alone when the build machine cannot be reached), the older
+// fetch's lines stay (sources.ts boardOfFeed then shows no feed map, with OLD_MAP_FETCH).
 const mapOfOwn = async ($: EngineInterface, cwd: string, f: Fetched) => {
   const r = await $.process.run(['bash', `${$.plugin.root}/${FETCH}`, 'map', `${feedDir}/units-feed.json`], { cwd, timeoutMs: 45_000 }).catch(() => undefined)
   const m = r && r.exitCode === 0 ? parseFetch(r.stdout) : null
-  if (m) Object.assign(f, { mapRec: m.mapRec, mapHost: m.mapHost, testMap: m.testMap })
+  if (m && (m.mapRec || m.testMap)) Object.assign(f, { mapRec: m.mapRec, mapHost: m.mapHost, testMap: m.testMap })
 }
 
 // The Board's folder, named as the plugin's dashboard.sh names its OUT, from the Board job installed on this
@@ -205,7 +209,8 @@ let dataOver: string | null = null
 // testMap: the feed's board carries the test map when the fetch named its record (mapRec, boardOfFeed) and the feed is
 // of the machine the fetch's maphost line names; a host's board, and a feed's with no mapRec, of another machine or
 // with its stream down, has none: the fetch's testmap line gives it then, and a feed's
-// board laid over the state keeps it.
+// board laid over the state keeps it. A feed's board with OLD_MAP_FETCH has a null one: laid over the state, it clears
+// the map, as the note says it is not shown.
 type Board = Pick<State, 'snap' | 'note' | 'notes' | 'host'> & Partial<Pick<State, 'testMap'>>
 const withDataOver = (b: Board): Board => {
   const over = dataOver
@@ -289,24 +294,28 @@ const nameFeedDir = ($: EngineInterface, cwd: string) => (naming ??= (async () =
 // at (the same ssh target, or one machine with none) and its record of this checkout is there with the stream live; else (the feed is of another
 // machine, its stream is down, or no feed record is this checkout) it reads the map as with no feed. fedAt: the feed file's write time when the board is the feed's. A feed folder not yet named is asked for
 // again; while it is unnamed the board is the host's, with a note that says so.
-// The Foreman's folder as the last fetch named it, and the write times of its role mark (session), waiter.pid and
-// watchers.pid (written once the waiter started its watchers) as the last fetch or Foreman read left them: foremanTick
-// reads the Foreman line again when any of these times changes.
+// The Foreman's folder as the last fetch named it, and the write times of its role mark (session), waiter.pid,
+// watchers.pid (written once the waiter started its watchers) and watchers.down (written when the waiter gives up on a
+// watcher or leaves one out) as the last fetch or Foreman read left them: foremanTick reads the Foreman line again
+// when any of these times changes.
 let foremanDir = ''
 let foremanSeen: string | null = null
 const foremanKey = async ($: EngineInterface, dir: string) =>
-  (await Promise.all(['session', 'waiter.pid', 'watchers.pid'].map(n => $.fs.stat(`${dir}/${n}`).then(st => String(st.mtimeMs), () => '')))).join(' ')
+  (await Promise.all(['session', 'waiter.pid', 'watchers.pid', 'watchers.down'].map(n => $.fs.stat(`${dir}/${n}`).then(st => String(st.mtimeMs), () => '')))).join(' ')
 const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fedAt: number | null; fedKey: string | null }> => {
   if (!feedDir) await nameFeedDir($, cwd)
   // Before the feed's board is built and the state is published: the notes and views write their times in the Board's
   // Time (the feed's down note and its snapshot's age too).
   await readTime($).catch(() => undefined)
   const got = await readFeed($).catch(() => null)
-  const fed = got && 'board' in got ? got : null
-  // The records the short check saw change since the last fetch began: their snapshots are built fresh.
+  // The records the short check saw change since the last fetch began, or a named key asked for (askedTick): their
+  // snapshots are built fresh.
   const fresh = [...freshFor]
   freshFor.clear()
-  const mode = fed ? ['feed', `${feedDir}/units-feed.json`] : fresh.length ? ['fresh', ...fresh] : []
+  // A feed whose stream is down keeps the Board's last snapshot, from before such a change: the host is then asked for
+  // the records fresh, as with no feed.
+  const fed0 = got && 'board' in got && !(fresh.length && !parseStream(got.key)?.live) ? got : null
+  const mode = fed0 ? ['feed', `${feedDir}/units-feed.json`] : fresh.length ? ['fresh', ...fresh] : []
   // The Foreman's files as they were before the fetch reads them: a change while it runs is read again next second.
   const dir0 = foremanDir
   const key0 = dir0 ? await foremanKey($, dir0) : null
@@ -314,7 +323,7 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
   // first check is then seen to have moved (the first check had nothing to compare with). Only from a fetch that knows
   // `stamp`: an older one runs the whole snapshot for it, and the two would build every record's snapshot at once.
   let taking: Promise<Map<string, string> | undefined> | null = null
-  if (!fed && !stamps && !noStamp) {
+  if (!fed0 && !stamps && !noStamp) {
     const knows = await knowsStamp($, cwd)
     if (knows === false) noStamp = true
     else if (knows) taking = readStamps($, cwd)
@@ -326,7 +335,12 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
   ])
   if (taken) stamps ??= taken
   const f = r && r.exitCode === 0 ? parseFetch(r.stdout) : null
-  if (f && fed && f.mapRec && f.mapHost === null && !f.testMap) await mapOfOwn($, cwd, f)
+  if (f && fed0 && f.mapRec && f.mapHost === null) await mapOfOwn($, cwd, f)
+  // The fetch read the feed file again for its testmap line (none when the feed it read carries the map): a feed
+  // rewritten while it ran (a stream that came back with its map) is the one the board is built from, never the older
+  // one read before it.
+  const again = fed0 && f ? await readFeed($).catch(() => null) : null
+  const fed = again && 'board' in again ? again : fed0
   // The stamps already hold the changed records' new checksums, so the next check would not see them move: a record
   // whose fresh snapshot did not come (the fetch failed, the host timed out, or the answer has no row for it or a null
   // one) is given back, to be built fresh by the next fetch.
@@ -343,6 +357,9 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
     // next second reads the Foreman line once (null is never a write time).
     foremanSeen = foremanDir === dir0 ? key0 : null
   }
+  // The fetch printed no testmap line for a feed it read that carried the map. A stream that went down before the
+  // second read gives no map, so the first read's map, for the record this fetch named, is the one shown.
+  const firstMap = fed0 && fed !== fed0 && f && !f.testMap ? (feedBoardOf(fed0.key)?.testMap ?? null) : null
   // The feed's board again for the own and mapRec this fetch named, which the feed was read before.
   const board: Board = fed && f ? (feedBoardOf(fed.key) ?? fed.board) : boardOf(f, r?.isStdoutTruncated ? CUT : null)
   // Read whether or not the host answered: a failed fetch must not drop the limit file's not-read line.
@@ -363,7 +380,7 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
     // its record of this checkout carrying the map, the fetch reads none and the feed's board gives it. A board with no
     // map (the host's, or a feed's of another machine, whose stream is down or with no record of this checkout) leaves
     // the fetch's.
-    testMap: f ? (f.testMap ?? board.testMap ?? null) : null,
+    testMap: f ? (f.testMap ?? board.testMap ?? firstMap ?? null) : null,
     engine: f ? f.engine : null,
     boardUrl: await nameBoardUrl($, cwd),
   }
@@ -449,9 +466,9 @@ const feedTick = ($: EngineInterface) => {
   })().catch(() => undefined).finally(() => { feedBusy = false })
 }
 
-// Also once a second: the Foreman's role mark, waiter.pid and watchers.pid are in the minute's fetch only, so a /clear
-// (a new session in the mark) showed up to a minute late, and a waiter's watchers, read before they started, showed as
-// starting until the next fetch. When the write time of any of them changed, the fetch's `foreman` mode
+// Also once a second: the Foreman's role mark, waiter.pid, watchers.pid and watchers.down are in the minute's fetch
+// only, so a /clear (a new session in the mark) showed up to a minute late, a waiter's watchers, read before they
+// started, showed as starting until the next fetch, and a watcher the waiter gave up on still listened. When the write time of any of them changed, the fetch's `foreman` mode
 // reads the Foreman line alone and the Foreman row is drawn at once, the rest of the state as it is. A second with
 // no change reads nothing. A read that fails leaves the row as it is for the minute's fetch.
 let foremanBusy = false
@@ -528,6 +545,9 @@ const checkTick = ($: EngineInterface) => {
     stamps = now
     const moved = was ? [...now].filter(([k, v]) => was.get(k) !== v).map(([k]) => k) : []
     for (const k of moved) freshFor.add(k)
+    // A record given back by a fetch (collect) that the host file no longer names gets no row from any fetch: it is
+    // dropped, not fetched again at each check.
+    for (const k of freshFor) if (!now.has(k)) freshFor.delete(k)
     if (!freshFor.size) return
     void tick($).catch(() => undefined)
   })().catch(() => undefined).finally(() => { checkBusy = false })
@@ -612,7 +632,8 @@ const begin = async ($: EngineInterface) => {
   stopPoll?.cancel()
   spin?.cancel()
   spin = undefined
-  // A session with the pane off (a card's own worktree) never fetches until /units is typed there. The first fetch
+  // A session with the pane off (a card's own worktree) never fetches until /units, a named key or a row of the
+  // right-click menu asks for the board there (loadOf). The first fetch
   // is not waited for: it asks another machine, and the session must not start late for it.
   stopPoll = $.clock.every(POLL_MS, () => { if (anyWanted()) void tick($).catch(() => undefined) })
   checkClock?.cancel()
@@ -652,8 +673,18 @@ const ensureBegun = ($: EngineInterface) => (begun ??= (async () => {
   if ((await $.clock.now()) < retryAt) begun = undefined
   else await begin($)
 })().catch(() => failed($)))
+// The fetch a named action or the right-click menu asks for. With the pane off no short check runs (checkTick), so no
+// record is marked fresh and a plain fetch can print the kept snapshot, older than the record (a resume not yet built
+// into it), and refuse an action now on the Actions tab: the own project's snapshot is then built fresh, after one
+// plain fetch that names own when no fetch has yet.
+const askedTick = async ($: EngineInterface) => {
+  if (anyWanted()) return tick($)
+  if (!own) await tick($)
+  if (own) freshFor.add(own)
+  return tick($)
+}
 // What the named actions and the right-click menu need of this load (units-actions.tsx Load); board: the one the pane draws, null before the first.
-const loadOf = ($: EngineInterface): Load => ({ begin: async () => (await ensureBegun($), !!main), polled: anyWanted, fetch: () => tick($), open: () => paneOn($, true), board: () => read($, state).then(s => s && drawnAt($, s as State).then(d => (d.snap ? { snap: d.snap, now: d.now, read: (s as State).now, ctx: ctxOf($) } : null))), readAt: async () => ((await read($, state)) as State | null)?.now ?? null })
+const loadOf = ($: EngineInterface): Load => ({ begin: async () => (await ensureBegun($), !!main), polled: anyWanted, fetch: () => askedTick($), open: () => paneOn($, true), board: () => read($, state).then(s => s && drawnAt($, s as State).then(d => (d.snap ? { snap: d.snap, now: d.now, ctx: ctxOf($) } : null))), readAt: async () => ((await read($, state)) as State | null)?.now ?? null })
 
 export const register: Register = (on, options) => {
   option = { pane: String(options.pane ?? 'auto') }
@@ -729,8 +760,7 @@ export const register: Register = (on, options) => {
     // Needs you (needsEl) goes back to the card whose row was at the window's top (needAt), while the snapshot lists it.
     // Actions, and a tab with no saved row, open at the top; a saved row past the last goes to it.
     const at = Number(e.props.scroll?.offset) || 0
-    const ctx = { main: main ?? '', fetch: () => fetchPath($, main ?? '') }
-    const needsTab = snap && cur === 'needs' ? await needsEl($, { Box, Text, Button, Image }, now, snap, w, ctx, needs.slice(0, 1), lines, now.boardUrl ?? '') : null
+    const needsTab = snap && cur === 'needs' ? await needsEl($, { Box, Text, Button, Image }, now, snap, w, ctxOf($), needs.slice(0, 1), lines, now.boardUrl ?? '') : null
     const body: Record<Tab, Line[]> = { board: rest, actions: [], belt, needs: needsTab?.rows.lines ?? [], landed }
     const pick = (t: Tab) => {
       if (!terminal || t === cur) return void update($, tab, () => t).catch(() => undefined)
@@ -745,8 +775,8 @@ export const register: Register = (on, options) => {
         .catch(() => undefined)
     }
     // The head and the tab row stay put; everything under them is one Box. On the terminal it scrolls (PgUp, PgDn), and
-    // the line under it says so (with a snapshot: with none there are no tabs, and the pane is one plain line); Desktop
-    // scrolls the whole pane, and its Box takes no overflowY and has no such line.
+    // the line under it says so (with a snapshot: with none there are no tabs and no such line, and the pane is the
+    // note and its rows, paneParts); Desktop scrolls the whole pane, and its Box takes no overflowY and has no such line.
     // Each tab draws into the same Box (one key, one place): the terminal allows one scroll Box in a pane.
     const scroll = terminal ? { overflowY: 'scroll' as const } : {}
     return (

@@ -68,7 +68,7 @@ live: the live summary (live.py), at most 1500 bytes of whole lines, apart from 
 filing (PreToolUse, Bash) and filed (PostToolUse and PostToolUseFailure, Bash): an issue the Foreman files (a command
   holding `issue create` or `issue new`: gh's, or the engine's gh-write) starts held, so nothing it files is built
   before the owner's yes; the Foreman releases it (conveyor.sh control release) once the owner says yes. The Foreman's
-  filing command is read by an allowlist (filing-cause.sh, pylib/foreman/filing_cause.py filing_read): one plain `gh
+  filing command is read by an allowlist (pylib/foreman/filing_cause.py filing_read): one plain `gh
   issue create ... --body-file <path>` or `foreman.sh ask <project> testissue ...`; any other (a pipe, a command list,
   a here-document, a substitution, a redirection, an inline `--body`) is refused first, naming what was refused. A fix
   issue (a `## What happens now` section or a `bug` label) with no `## Cause` section is refused next

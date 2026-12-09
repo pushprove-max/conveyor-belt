@@ -10,36 +10,13 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { registerHooks } from 'node:module'
-import ts from 'typescript'
 import { JSDOM } from 'jsdom'
+import './units-load.helpers.mjs'
 
-// The mod's sources import each other with no extension ('./elements'), as its bundler reads them: node finds the .ts.
-// 'claude-code' is the host's module: here atoms in a Map. A .tsx is transpiled with its JSX as calls of globalThis.h.
-const ENGINE = `const store = new Map()
-export const atom = (d, init) => ({ key: d.key, init })
-export const read = async (_, a) => (store.has(a.key) ? store.get(a.key) : a.init)
-export const update = async (_, a, f) => { store.set(a.key, f(store.has(a.key) ? store.get(a.key) : a.init)) }`
-registerHooks({
-  resolve(spec, ctx, next) {
-    if (spec === 'claude-code') return { url: 'node:claude-code-test', shortCircuit: true }
-    if (/^\.\.?\//.test(spec) && !/\.[cm]?[jt]sx?$/.test(spec)) {
-      try { return next(`${spec}.ts`, ctx) } catch { /* not a .ts file: resolve it as written */ }
-    }
-    return next(spec, ctx)
-  },
-  load(url, ctx, next) {
-    if (url === 'node:claude-code-test') return { format: 'module', source: ENGINE, shortCircuit: true }
-    if (!url.endsWith('.tsx')) return next(url, ctx)
-    const src = readFileSync(new URL(url), 'utf8')
-    const out = ts.transpileModule(src, { compilerOptions: { jsx: ts.JsxEmit.React, jsxFactory: 'h', module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } })
-    return { format: 'module', source: out.outputText, shortCircuit: true }
-  },
-})
-globalThis.h = (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat(Infinity) })
 const { boardOf, needLinesOf, paneParts, parseFetch, pickModel, tableText } = await import('./sources.ts')
 const { plain } = await import('./elements.ts')
 const { needsEl } = await import('./units-actions.tsx')
+const { onUpdate } = await import('claude-code')
 
 const NOW = Date.UTC(2026, 11, 7, 18, 0, 0)
 const ago = min => new Date(NOW - min * 60_000).toISOString()
@@ -93,37 +70,47 @@ const textOf = el => (el == null || el === false ? '' : typeof el === 'string' |
   : Array.isArray(el) ? el.map(textOf).join('\n')
   : [el.props?.alt, el.props?.label, ...(el.children ?? []).map(textOf)].filter(Boolean).join('\n'))
 
+// The Needs you tab's host: ui's parts by name; a fetch that has a file mode, finds each picture the card names at
+// /pics/<name>, and each file is its own PNG.
+const ui = { Box: 'Box', Text: 'Text', Button: 'Button', Image: 'Image' }
+const FETCH = '/nonexistent/units-fetch.sh'
+const $ = {
+  plugin: { root: '/nonexistent' }, clock: { now: async () => NOW },
+  fs: { read: async (f, o) => (f === FETCH ? 'if [ "$mode" = file ]' : o?.as === 'bytes' && f === `/pics/${BEFORE}` ? { base64: PNG_BEFORE }
+    : o?.as === 'bytes' && f === `/pics/${AFTER}` ? { base64: PNG_AFTER } : Promise.reject(new Error('no file'))) },
+  process: { run: async argv => (argv[2] === 'file' ? { exitCode: 0, stdout: `/pics/${argv.at(-1)}\n`, stderr: '' } : Promise.reject(new Error('no run'))) },
+}
+const ctx = { main: '/r/main', fetch: async () => FETCH }
+// As units.tsx draws a Line: one Text a run.
+const lines = (ls, k) => ls.map((l, i) => h('Box', { key: `${k}${i}` }, ...l.map(x => h('Text', {}, x.t))))
+const imagesOf = el => {
+  const images = []
+  const walk = x => { if (x && typeof x === 'object') { if (Array.isArray(x)) x.forEach(walk); else { if (x.type === 'Image') images.push(x.props); (x.children ?? []).forEach(walk) } } }
+  walk(el)
+  return images
+}
+
+// Bug it catches: a waiting card with no saved pictures (no screenshots on its project) draws no fallback text in
+// the pictures' place: picEl must draw each alt as text, with no Image.
+test('the Needs you tab draws a waiting card with no saved pictures with each picture\'s fallback text', async () => {
+  const b = state(NO_PICS)
+  const { el, rows } = await needsEl($, ui, b, b.snap, 200, ctx, [], lines)
+  assert.deepEqual(imagesOf(el), [], 'a card with no saved pictures draws an Image')
+  kept('Needs you tab, no pictures', `${textOf(el)}\n${rows.lines.map(plain).join('\n')}`, ['Before: none taken', 'After: the card\'s change'])
+})
+
 test('the Needs you tab draws a card with paths with no path line, and keeps its title, reason, pictures and note', async () => {
   const s = state(), snap = s.snap
-  const ui = { Box: 'Box', Text: 'Text', Button: 'Button', Image: 'Image' }
-  // The fetch has a file mode, finds each picture the card names at /pics/<name>, and each file is its own PNG.
-  const FETCH = '/nonexistent/units-fetch.sh'
-  const $ = {
-    plugin: { root: '/nonexistent' }, clock: { now: async () => NOW },
-    fs: { read: async (f, o) => (f === FETCH ? 'if [ "$mode" = file ]' : o?.as === 'bytes' && f === `/pics/${BEFORE}` ? { base64: PNG_BEFORE }
-      : o?.as === 'bytes' && f === `/pics/${AFTER}` ? { base64: PNG_AFTER } : Promise.reject(new Error('no file'))) },
-    process: { run: async argv => (argv[2] === 'file' ? { exitCode: 0, stdout: `/pics/${argv.at(-1)}\n`, stderr: '' } : Promise.reject(new Error('no run'))) },
+  // The first drawing starts reading the pictures; the next, once both are read (readPic bumps the pics atom after
+  // each), draws them.
+  let off = () => {}
+  const bothRead = new Promise(r => { let n = 0; off = onUpdate(k => { if (k === 'pics' && ++n === 2) r() }) })
+  try {
+    await needsEl($, ui, s, snap, 200, ctx, [], lines)
+    await bothRead
+  } finally {
+    off()
   }
-  const ctx = { main: '/r/main', fetch: async () => FETCH }
-  // As units.tsx draws a Line: one Text a run.
-  const lines = (ls, k) => ls.map((l, i) => h('Box', { key: `${k}${i}` }, ...l.map(x => h('Text', {}, x.t))))
-  const imagesOf = el => {
-    const images = []
-    const walk = x => { if (x && typeof x === 'object') { if (Array.isArray(x)) x.forEach(walk); else { if (x.type === 'Image') images.push(x.props); (x.children ?? []).forEach(walk) } } }
-    walk(el)
-    return images
-  }
-  // Bug it catches: a waiting card with no saved pictures (no screenshots on its project) draws no fallback text in
-  // the pictures' place: picEl must draw each alt as text, with no Image.
-  {
-    const b = state(NO_PICS)
-    const { el, rows } = await needsEl($, ui, b, b.snap, 200, ctx, [], lines)
-    assert.deepEqual(imagesOf(el), [], 'a card with no saved pictures draws an Image')
-    kept('Needs you tab, no pictures', `${textOf(el)}\n${rows.lines.map(plain).join('\n')}`, ['Before: none taken', 'After: the card\'s change'])
-  }
-  // The first drawing starts reading the pictures; the next, once they are read, draws them.
-  await needsEl($, ui, s, snap, 200, ctx, [], lines)
-  await new Promise(r => setTimeout(r, 0))
   const { el, rows } = await needsEl($, ui, s, snap, 200, ctx, [], lines)
   assert.equal(rows.lines.some(l => l.some(x => 'md' in x)), false, 'a line has a Markdown link')
   const text = `${textOf(el)}\n${rows.lines.map(plain).join('\n')}`
@@ -206,8 +193,11 @@ test('the Chat card keeps the focus on the picked list tab over a refresh, so Ar
 // one python3 run of conveyor/pylib/tests/partsfx.py, as the writer is Python and /units reads its output, so with
 // the writer's count taken out the line is "3 of 9 done" and this fails. /units draws the counts and does not count
 // again. A snapshot from an older engine, with no notClosed, keeps the plain line.
+// The writer's entry, read once by the first case that needs it and shared by the wide and narrow cases.
+let nineRead
+const nine = () => (nineRead ??= JSON.parse(execFileSync('python3', ['-S', fileURLToPath(new URL('../conveyor/pylib/tests/partsfx.py', import.meta.url))], { encoding: 'utf8' })))
 test('/units PICK ORDER counts a landed part not closed yet as done, and says how many are not closed', () => {
-  const um = JSON.parse(execFileSync('python3', ['-S', fileURLToPath(new URL('../conveyor/pylib/tests/partsfx.py', import.meta.url))], { encoding: 'utf8' }))
+  const um = nine()
   const line = snap => pickModel(state(snap).snap, 100).map(plain).find(l => l.includes('#74')) ?? ''
   assert.match(line({ ...SNAP, open: { umbrellas: [um] } }), /#74 +8 of 9 done, 5 not closed yet · #83 in flight {2}the plan/)
   const { notClosed: _n, ...old } = um
@@ -216,7 +206,7 @@ test('/units PICK ORDER counts a landed part not closed yet as done, and says ho
 // Bug it catches: in a 24-column dock (ID column 7, 15 columns for Parts) the parent's row was cut at the width to
 // "8 of 9 done, 5…", losing "not closed yet" and "#83 in flight". The counts wrap under Parts, cut nowhere.
 test('/units PICK ORDER wraps a parent\'s counts under Parts in a narrow dock, cutting none of them', () => {
-  const um = JSON.parse(execFileSync('python3', ['-S', fileURLToPath(new URL('../conveyor/pylib/tests/partsfx.py', import.meta.url))], { encoding: 'utf8' }))
+  const um = nine()
   const lines = pickModel(state({ ...SNAP, open: { umbrellas: [um] } }).snap, 24).map(plain)
   const at = lines.findIndex(l => l.startsWith('#74 '))
   const rows = lines.slice(at, at + 5)

@@ -368,11 +368,12 @@ swe_pack() { # <task json> <sb> <engine's conveyor.sh> <arm json>
   # The rules P0 to P3 also keep an issue of that level off the queue (upnext.jq), and the task's issue has no
   # priority label, so the engine reads it as P3: an arm with P3 off (its P3 findings minor) never got its card
   # picked. The issue takes no label while its level's rule is on, else the pack's least urgent priority whose level's
-  # rule is on (LEVEL, lib/prompts.sh); an arm whose rules leave no such level is refused.
+  # rule is on (LEVEL, lib/prompts.sh); an arm whose rules, over the project's control record (swe_ctl), leave no such
+  # level is refused.
   packget labels.priorities a && g=$(jq -c --argjson p "$a" '.rules as $r | def on($l): $r[$l] != false;
     if on("P3") then [] else [range($p | length) | select(on("P\([., 3] | min)"))] | last | if . == null then empty else [$p[.]] end end' "$SWE_SST/control.json") \
     || { echo "the project's pack could not be read for its priorities"; return 1; }
-  [ -n "$g" ] || { echo "the arm's policy turns off every priority the task's issue can have, so its card would never be picked"; return 1; }
+  [ -n "$g" ] || { echo "the arm's policy and your control record together turn off every priority the task's issue can have, so its card would never be picked"; return 1; }
   jq -c --argjson l "$g" '.labels = ($l | map({name: .}))' "$sb/issue.json" > "$sb/issue.json.new" && mv -f "$sb/issue.json.new" "$sb/issue.json" \
     || { rm -f "$sb/issue.json.new"; echo "the task's issue could not be given its priority"; return 1; }
 }
@@ -693,7 +694,9 @@ swe_arms() { # [check [--settings <json>] <arm>... | save <name> <spec json> | s
     # Each arm's check is admitted at once, its record written (checking) before any setup, and its ID printed: an arm
     # whose check runs now (another request's) waits for it. A conveyor arm checks on main's engine (its key names it;
     # "main" when main cannot be read, which its check then fails on), its sandbox on the copy of the project's files
-    # taken at its admission (zs, swe_freeze), whose seats give its request's logins.
+    # taken at its admission (zs, swe_freeze), whose seats give its request's logins. A request cancelled (Ctrl+C, a
+    # TERM) removes those copies before it ends, as its end does.
+    local ot; ot=$(trap -p TERM INT); trap 'rm -rf "$z"; exit 130' INT; trap 'rm -rf "$z"; exit 143' TERM
     since=$(date +%s)
     for n in "${names[@]}"; do
       a=$(swe_arm "$n") || { echo "conveyor: no arm $n: \`conveyor.sh bench swe arms\` lists them" >&2; bad=1; continue; }
@@ -740,7 +743,7 @@ swe_arms() { # [check [--settings <json>] <arm>... | save <name> <spec json> | s
       fi
       swe_armcheck "$i" || bad=1
     done
-    rm -rf "$z"
+    rm -rf "$z"; trap - TERM INT; eval "$ot"
     return "$bad"
   fi
   [ $# = 0 ] || { echo "$SWE_ARMSUSE" >&2; return 2; }

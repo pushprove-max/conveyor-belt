@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: Apache-2.0
+// The rules of the Rules tab's Model prices, data alone (priceFacts(), addRefusal() and addSave(), parts/rules-prices.js):
+// which IDs are in use, seen with no price or offered with no price, how many sessions each row counts, and when Add
+// model refuses an ID; and the presets list shown after a save or a delete (presetsAfter(), presetsShown()). panels/rules.js is run in a bare context, with no page: it gives the part its own shared
+// helpers (MODEL, ROLES, num, list, its state S), as on the Board, but say and run, which here record what they get.
+// The Setup box's copy of Pick settings and of a standing kind (parts/rules-setup.js) is run with the same helpers.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+let api = null, part = null, S = null, setupPart = null, setup = null;
+const said = [], sent = [];
+// What rules.js calls at its load that is not under test (the other parts, the page): any call or field gives the same.
+const any = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => '' : any), apply: () => any, construct: () => any });
+const DASH_APP = new Proxy({}, {
+  get: (t, k) => (k === 'part' ? (name, fn) => { if (name === 'rules-prices') part = fn; if (name === 'rules-setup') setupPart = fn; }
+    : k === 'use' ? (name, shared) => {
+      // The Setup box's copy (parts/rules-setup.js), with the models each seat allows as its pickModels: every model.
+      if (name === 'rules-setup') setup = setupPart({ ...shared, pickModels: (k, ms) => Object.keys(ms).map((id) => ({ id, efforts: [] })) });
+      if (name !== 'rules-prices') return {};
+      S = shared.S;
+      api = part({ ...shared, say: (w) => said.push(w), run: (...a) => sent.push(a) });
+      return api;
+    } : any),
+});
+const load = (f) => vm.runInNewContext(readFileSync(new URL(f, import.meta.url), 'utf8'), { window: { DASH_APP } });
+load('../../dashboard/parts/rules-prices.js');
+load('../../dashboard/parts/rules-setup.js');
+load('../../dashboard/panels/rules.js');
+
+const rate = (input) => ({ input, output: input * 5, cacheRead: input / 10 });
+const PRICES = {
+  builtIn: [{ model: 'claude-opus-5-5', ...rate(4) }], aliases: {}, names: { 'claude-opus-5-5': 'Opus 5.5' },
+  seen: [{ model: 'gpt-daybreak-blue-latest', sessions: 3 }, { model: 'claude-opus-5-5-20260101', sessions: 2, as: 'claude-opus-5-5' }],
+};
+// A pack model with its rates cleared (only its provider left) that keeps an alias: the alias has no price.
+const CLEARED = { 'gpt-local': { provider: 'other', name: 'Local', aliases: ['gpt-daybreak-blue-latest'] } };
+const MS = { builder: { model: 'claude-opus-5-5', allowed: { codex: ['gpt-new-x', 'sol'] } } };
+const draft = (model) => ({ model, name: 'Blue', provider: 'openai', input: '1', output: '2', cacheRead: '0.1', cacheWrite: '' });
+
+// Bug it catches: Save model in Add model sent a save for an unpriced ID that a pack model (gpt-local) has as an
+// alias; the host (`conveyor.sh prices add`) refuses it as an alias of gpt-local, so the save failed with nothing
+// changed. The refusal names Change this price, which each pack model's line has (a priced alias has no line of
+// its own with Not <model>).
+test('addSave: an ID another pack model has as an alias is refused, priced or not, with no save sent; a new ID is sent', () => {
+  // The model settings and control record on screen, as rules.js holds them, for a priceFacts that reads them there.
+  S.d = { modelSettings: MS, control: {} };
+  const over = { ...CLEARED, 'gpt-priced': { provider: 'other', name: 'Priced', ...rate(1), aliases: ['gpt-priced-alt'] } };
+  const P = api.priceFacts(PRICES, over, MS, {});
+  said.length = 0; sent.length = 0;
+  api.addSave(P, draft('gpt-daybreak-blue-latest'));
+  api.addSave(P, draft('gpt-priced-alt'));
+  api.addSave(P, draft('claude-opus-5-5'));
+  assert.deepEqual(said, ['gpt-daybreak-blue-latest is another ID of Local: first take it off Other IDs in Change this price on Local.',
+    'gpt-priced-alt is another ID of Priced: first take it off Other IDs in Change this price on Priced.',
+    'claude-opus-5-5 is priced already: use Change this price on it.']);
+  assert.equal(sent.length, 0, 'no refused save is sent');
+  api.addSave(P, draft('gpt-brand-new'));
+  // Copied as plain data: the steps are arrays of the other context, so deepEqual would compare prototypes.
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.map((a) => a[0].map((s) => s[1])))), [[['add', 'gpt-brand-new', 'openai', 'Blue', '1', '2', '0.1']]], 'an ID no model and no alias has is sent');
+  S.d = null;
+});
+
+// Bug it catches: an alias whose model has no rate counted as priced (left out of Seen but not priced, its sessions put
+// on gpt-local's row), a dated ID not counted on its model's row, or an offered model ID with no price, or a family
+// name (sol), listed or not as No price.
+test('priceFacts: an unrated alias is seen with no price and counted on itself; an offered ID with no model has no price', () => {
+  const P = api.priceFacts(PRICES, CLEARED, MS, {});
+  assert.deepEqual(P.unpriced.map((x) => x.model), ['gpt-daybreak-blue-latest']);
+  assert.deepEqual(Object.fromEntries(P.sessions), { 'gpt-daybreak-blue-latest': 3, 'claude-opus-5-5': 2 });
+  assert.equal(P.seats.builder, 'claude-opus-5-5');
+  assert.deepEqual(Array.from(P.noPrice), ['gpt-new-x'], 'sol is a family name, not a model ID');
+});
+
+// Bug it catches: an alias two pack models name went to the later one by ID, unlike use_prices in dashboard_limit.py.
+test('priceFacts: the first pack model by ID has an alias two of them name', () => {
+  const over = { 'gpt-b': { provider: 'other', ...rate(2), aliases: ['gpt-x'] }, 'gpt-a': { provider: 'other', ...rate(1), aliases: ['gpt-x'] } };
+  const P = api.priceFacts(PRICES, over, MS, {});
+  assert.equal(P.aliasTo.get('gpt-x'), 'gpt-a');
+  assert.equal(P.packOf('gpt-x'), 'gpt-a');
+});
+
+// Bug it catches: the Setup box draws Pick settings (and a Foreman acts without asking kind) from a snapshot with the
+// lists copied from another project, but a list saved here on the Rules tab, before a snapshot read after the save,
+// still showed in place of the copy: the row showed the saved lists while Next sent the copied ones.
+test('pickShown, standingShown: a copied snapshot shows its copied value while a save made here still shows', () => {
+  const saved = { builder: { 'claude-opus-5-5': {} } }, copied = { builder: { 'gpt-6.1-sol': {} } };
+  S.d = { repo: 'o/r', packPick: { lists: {} }, standing: [], modelSettings: { 'gpt-6.1-sol': {} } };
+  S.read = 100;
+  S.pickSaved.set('o/r', { repo: 'o/r', for: S.d.packPick, at: 200, over: saved });
+  S.standingSaved.set('o/r', { repo: 'o/r', for: S.d.standing, at: 200, over: ['a'] });
+  assert.deepEqual(api.pickShown(), saved, 'the Rules tab shows the save until a snapshot read after it');
+  // Two copies in turn, as the Setup box makes them (onbDraw): the second keeps the first's copied field.
+  const kind = setup.onbCopySnap('standing-b', { standing: ['b'] }, {}, S.d);
+  const pick = setup.onbCopyPick([null, [], {}], { packPick: { lists: copied } }, kind[3]);
+  assert.equal(JSON.stringify(pick[1]), '[["pick-models",["builder","gpt-6.1-sol"]]]', 'Next sends the copied list');
+  assert.equal(JSON.stringify(api.pickShown(pick[3])), JSON.stringify(copied), 'the copied snapshot shows the saved lists');
+  assert.deepEqual(Array.from(api.standingShown(pick[3])), ['a', 'b'], 'a later copy shows the save in place of an earlier copied field');
+  S.pickSaved.clear(); S.standingSaved.clear(); S.d = null; S.read = null;
+});
+
+// Bug it catches: a preset saved or deleted here left the snapshot's list as it was, so the Presets count (the views
+// bar's badge and the panel's) and the list kept the old presets until the next snapshot. The host's answer to a save
+// (the preset saved) and a delete's id now make the list shown until a snapshot read after the answer.
+test('presetsAfter, presetsShown: a preset saved or deleted shows in the list and its count at once', () => {
+  const p = (id, version = 1) => ({ id, name: id, version, set: {} });
+  const book = { presets: [{ ...p('lean'), builtin: true }, p('mine')], here: null };
+  const ids = (b) => b.presets.map((x) => `${x.id}@${x.version}`).join(' ');
+  assert.equal(ids(api.presetsAfter(book, ['save', 'Fast', '--set', '{}'], JSON.stringify(p('fast')))), 'lean@1 mine@1 fast@1', 'a new preset joins the list');
+  assert.equal(ids(api.presetsAfter(book, ['save', 'mine', '--id', 'mine', '--version', '1'], JSON.stringify(p('mine', 2)))), 'lean@1 mine@2', 'a new version takes its place');
+  assert.equal(ids(api.presetsAfter(book, ['delete', 'mine'], 'deleted')), 'lean@1', 'a delete takes it out');
+  assert.deepEqual([api.presetsAfter(book, ['save', 'x'], 'not json'), api.presetsAfter(book, ['apply', 'mine'], ''), api.presetsAfter({}, ['delete', 'mine'], '')],
+    [null, null, null], 'an answer that is no preset, a change of no list, or no list: nothing to show in its place');
+  S.d = { repo: 'o/r', presets: book };
+  S.read = 100;
+  S.presetsSaved.set('o/r', { repo: 'o/r', for: book, at: 200, over: api.presetsAfter(book, ['delete', 'mine'], '') });
+  assert.equal(ids(api.presetsShown()), 'lean@1', 'shown until a snapshot read after the answer');
+  S.read = 300;
+  assert.equal(ids(api.presetsShown()), 'lean@1 mine@1', 'a snapshot read after it shows its own list');
+  S.presetsSaved.clear(); S.d = null; S.read = null;
+});

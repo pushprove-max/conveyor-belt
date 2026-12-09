@@ -15,15 +15,17 @@ const CAREFUL = { id: 'careful', name: 'Careful', from: null, version: 1, set: {
 const FACTORY = { id: 'factory', name: 'Factory default', from: null, version: 1, set: { cap: 6, pushCheck: null, landAs: null, prMerge: null } };
 // sample, not set up, its record control-defaults.json with control over it, the pack's push.check on, push.landAs
 // main and push.prMerge button, the presets
-// given, and the preset picked (null: None), or with others ({<repo>: its control record}) the other projects of the
+// given, all on one build machine (host), and the preset picked (null: None), or with others ({<repo>: its control record}) the other projects of the
 // part and preset the one of them picked; the setup (its Review, opened, for a record that confirms rules) moved on to
-// the step whose name matches at, and the changes sent before it dropped.
-async function setupAt(control, presets, preset, at, others = {}) {
+// the step whose name matches at, and the changes sent before it dropped. part: a change to the Rules part (its others
+// made) before it is delivered.
+async function setupAt(control, presets, preset, at, others = {}, part = () => {}) {
   const w = v2({ query: '?tab=rules&project=sample' }), d = full(), r = d.panels.rules.data;
   r.control = { ...clone(DEFAULTS), onboarded: null, ...control };
-  Object.assign(r, { repoUrl: 'https://github.com/example/sample-project', pushCheck: true, packLandAs: 'main', packPrMerge: 'button',
+  Object.assign(r, { repoUrl: 'https://github.com/example/sample-project', host: 'build.example.com', pushCheck: true, packLandAs: 'main', packPrMerge: 'button',
     presets: { file: 'presets.json', unread: null, presets: clone(presets), skipped: [], here: null } });
   r.others = Object.fromEntries(Object.entries(others).map(([repo, c]) => [repo, { ...clone(r), repo, others: undefined, control: c }]));
+  part(r);
   deliver(w, d);
   if (box(w).hidden) act(w.document.getElementById('onboard-line'), 'onboard-open').click();
   if (preset !== null) startFrom(w, Object.hasOwn(others, preset) ? preset : `preset:${preset}`);
@@ -167,4 +169,47 @@ test('Setup Review: Next on Models & AI keeps the record\'s Build prompt lean', 
   const sends = await click(w, 'onboard-next');
   assert.deepEqual(sends.filter((p) => p.action === 'build-prompt'), [],
     `Next on Models & AI in a Review (record buildPrompt lean, onboarded rules [cap]) sends no build-prompt: ${JSON.stringify(sends)}`);
+});
+// Bug it catches: started from another project with another ssh target, an edit to the copied target typed back
+// turned Check the box on, though the target shown is not saved here: the check would read this project's saved box.
+test('Setup from a project: a copied ssh target typed back keeps Check the box off', async () => {
+  const w = await setupAt({ suiteMachine: { kind: 'ssh', target: 'ci@here.example.com' } }, [], 'widgetshop', /Testing/,
+    { widgetshop: { ...clone(DEFAULTS), onboarded: { at: '2026-11-01T00:00:00Z', rules: [] }, suiteMachine: { kind: 'ssh', target: 'ci@there.example.com' } } });
+  const target = act(box(w), 'suite-ssh-target'), type = (v) => { target.value = v; target.dispatchEvent(new w.Event('input', { bubbles: true })); };
+  assert.equal(target.value, 'ci@there.example.com', 'the setup shows the copied target');
+  type('ci@else.example.com');
+  type('ci@there.example.com');
+  assert.equal(act(box(w), 'suite-check').disabled, true, 'suite-check stays off with the copied target ci@there typed back (saved here: ci@here)');
+});
+// Bug it catches: a click on Lanes' lending sent the copied project's `lanes lend off` first, then its own `lanes lend
+// on`: a write the click replaces at once (onbLead left out only copied rules words and seats).
+test('Setup from a project: Lends itself on Lanes sends no copied lanes lend off before it', async () => {
+  const w = await setupAt({}, [], 'other', /Belt & lanes/, { other: { ...clone(DEFAULTS), lanes: [['issue']] } });
+  const sends = await click(w, 'lanes-lend-on');
+  assert.deepEqual(sends.filter((p) => p.action === 'lanes').map((p) => p.args), [[JSON.stringify([['issue']])], ['lend', 'on']],
+    `Lends itself (project other lanes [["issue"]], no laneLend) sends its copied lanes, then lend on alone: ${JSON.stringify(sends)}`);
+});
+// Bug it catches: both projects with lanes [["issue"],["test"],[]] and lending off, this one at cap 3 and the copied one
+// at cap 2: All open sent `cap 2 keep` first, which cut the open Card 3 off the record, then the shape `from` the three
+// lanes, which the host refused as changed since, with nobody else's change.
+test('Setup from a project: a starting shape after the copied Cards at once is sent from the lanes that cap leaves', async () => {
+  const lanes = [['issue'], ['test'], []];
+  const w = await setupAt({ cap: 3, lanes, laneLend: false }, [], 'other', /Belt & lanes/, { other: { ...clone(DEFAULTS), cap: 2, lanes, laneLend: false } });
+  const sends = await click(w, 'lanes-shape-open');
+  assert.deepEqual(sends.filter((p) => p.action === 'cap' || p.action === 'lanes').map((p) => [p.action, p.args]),
+    [['cap', ['2', 'keep']], ['lanes', ['edit', JSON.stringify([[], []]), 'from', JSON.stringify([['issue'], ['test']])]]],
+    `All open (cap 3 here, 2 copied, the same lanes) sends the cap, then the shape from the two lanes the cap leaves: ${JSON.stringify(sends)}`);
+});
+// Bug it catches: Save on Pick settings sent the copied project's `pick-models reviewer` list first, then the edited
+// one: a write the Save replaces at once (onbLead left out only copied rules words, seats and lanes lend).
+test('Setup from a project: Save of an edited copied pick list sends no copied pick-models before it', async () => {
+  const pick = { ...clone(DEFAULTS), rules: { ...clone(DEFAULTS.rules), pick: 'on' } };
+  const w = await setupAt(pick, [], 'other', /Models & AI/, { other: pick }, (r) => {
+    r.packPick = { lists: {}, efforts: {} };
+    r.others.other.packPick = { lists: { reviewer: { 'gpt-6.1-sol': {}, 'gpt-6-astra': {} } }, efforts: {} };
+  });
+  act(box(w), 'pick-remove-reviewer-gpt-6-astra').click();
+  const sends = await click(w, 'pick-save');
+  assert.deepEqual(sends.filter((p) => p.action === 'pick-models').map((p) => p.args), [['reviewer', 'gpt-6.1-sol']],
+    `Save (project other's reviewer list gpt-6.1-sol and gpt-6-astra, gpt-6-astra removed) sends the edited list alone: ${JSON.stringify(sends)}`);
 });

@@ -44,8 +44,9 @@
   const SHOWN = 3;  // cards a bay shows
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   // What a card waits on: #N of its project (a number), or "owner/repo#N" of another repository (a string), as said.
-  // Another repository's issue as the engine's farneeds writes it: "owner/repo#N", or "repo #N" of the same owner.
-  const dep = (v) => num(v) || (typeof v === 'string' && /^(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#|(?=[0-9_.-]*[A-Za-z])[A-Za-z0-9_.-]+ #)\d+$/.test(v));
+  // Another repository's issue as the engine's farneeds writes it: "owner/repo#N", or "repo #N" of the same owner, read
+  // by the Board's one reader of these forms (ctx.text.issueRef).
+  const dep = (v) => (num(v) || typeof v === 'string') && view.ctx.text.issueRef(null, v) !== null;
   const ref = (n) => (typeof n === 'string' ? n : `#${n}`);
   const arr = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
   const str = (v) => (typeof v === 'string' ? v : '');
@@ -91,10 +92,13 @@
     if ((at === 1 || at === 2) && num(steps[at].n)) return steps[at].n;
     return seq.filter((s, i) => s.pos === at && (i === 0 || seq[i - 1].pos !== at)).length;
   }
+  // The landings of the part's landed rows: a split umbrella landed nothing (DASH_APP.splitUmbrella, as Landed today's
+  // LANDING), so it is no landed card, and a floor with it alone is empty.
+  const landings = (d) => arr(d.landed).filter((c) => !window.DASH_APP.splitUmbrella(c));
   function model(d) {
     const cards = [], seen = new Set();
     const add = (c) => { const k = keyOf(c); if (seen.has(k)) return; seen.add(k); cards.push(Object.assign(c, { key: k, from: c.card && num(c.issue) && c.issue > 0 ? `${c.repo}#${c.issue}` : null })); };
-    const landed = arr(d.landed), landedKeys = new Set(landed.map((c) => `${c.repo}:${c.card}`));
+    const landed = landings(d), landedKeys = new Set(landed.map((c) => `${c.repo}:${c.card}`));
     const reviews = (v) => arr(v).map((r, i) => ({ round: num(r.round) ? r.round : i + 1, verdict: str(r.verdict), counts: r.counts && typeof r.counts === 'object' ? r.counts : null }));
     const base = (x, kind) => ({ repo: str(x.repo), card: str(x.card), issue: x.issue, name: str(x.name), title: str(x.title), url: x.url, kind, reviews: reviews(x.reviews), usd: num(x.usd) ? x.usd : null, estimate: x.estimate === true, testSkip: x.testSkip === true });
     arr(d.belt).forEach((x) => {
@@ -449,7 +453,12 @@
     // Closed, it is out of sight and inert: nothing in it takes the focus. The old text stays while it slides away.
     if (!c) { view.pin = null; box.classList.remove('open'); box.toggleAttribute('inert', true); return; }
     const ctx = view.ctx, h = ctx.h;
-    const sig = JSON.stringify([c, view.multi, status(c), time(c)]);
+    // Each card it waits on as its line draws it (dep, below): a change of that card alone draws the details again.
+    const on = [...(c.kind === 'run' && c.waitsOn !== null && c.waitsOn !== undefined ? [c.waitsOn] : []), ...(c.waitsFor || [])].map((n) => {
+      const d = find(c, n);
+      return d && [d.url, d.title, chipWord(d) || status(d), shownKind(d)];
+    });
+    const sig = JSON.stringify([c, view.multi, status(c), time(c), on]);
     box.classList.add('open');
     box.toggleAttribute('inert', false);
     if (sig === view.detailSig) return;
@@ -461,8 +470,8 @@
     const chip = h('p', `b3-chip b3-c-${shownKind(c)}`);
     chip.append(h('i'), chipWord(c) || say(c));
     const six = h('ol', 'b3-six');
-    // A card of a project that skips the Test step (testSkip) lists no Test step, as its track on the belt does, but
-    // a Test step that failed or is in work stays: it is the step the card stopped in.
+    // A card of a project that skips the Test step (testSkip) lists no Test step, but a Test step that failed or is in
+    // work stays: it is the step the card stopped in. (On the belt, a card whose Test step was skipped keeps it drawn.)
     c.steps.forEach((s, i) => {
       if (c.testSkip && i === 3 && s.state !== 'failed' && s.state !== 'now') return;
       const li = h('li', `s-${s.state}`), when = s.state === 'done' && num(s.sec) ? ctx.took(s.sec) : s.state === 'now' ? `${time(c)} so far${runs(c, s)}` : s.state === 'todo' ? '' : s.state;
@@ -741,7 +750,7 @@
     tab: 'belt3d',  // a tab of its own, the only panel on it
     rows: 'all',  // one floor, its whole height
     projects: true,  // filtered to one project, its cards alone (the part's byRepo)
-    isEmpty: (d) => [d.belt, d.needs, d.landed].every((a) => !Array.isArray(a) || a.length === 0)
+    isEmpty: (d) => [d.belt, d.needs].every((a) => !Array.isArray(a) || a.length === 0) && landings(d).length === 0
       // An unread queue is unknown, not empty: the floor is drawn, its counts a dash.
       && Boolean(d.queue && typeof d.queue === 'object') && [d.queue.next, d.queue.waiting, d.queue.held].every((a) => Array.isArray(a) && a.length === 0),
     empty(el, ctx) { el.append(ctx.state('empty', 'The floor is empty', 'No card is on the belt, stuck, queued, waiting, held or landed today.')); },

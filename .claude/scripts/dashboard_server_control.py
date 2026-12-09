@@ -69,7 +69,7 @@ def preset_ok(v):
     if n >= 2 and v[0] == 'apply':
         rest = v[2:]
         if rest[:1] == ['--version']:
-            if len(rest) < 2 or globals()['re'].fullmatch(r'[1-9][0-9]{0,8}', rest[1]) is None:  # re is the base part's
+            if len(rest) < 2 or globals()['PRESET_VERSION'].fullmatch(rest[1]) is None:  # the base part's
                 return False
             rest = rest[2:]
         return pid.fullmatch(v[1]) is not None and len(rest) % 2 == 0 and len(rest) <= 120 \
@@ -79,7 +79,7 @@ def preset_ok(v):
     if n >= 2 and v[0] == 'save' and n % 2 == 0:
         ok = {'--id': lambda x: pid.fullmatch(x) is not None, '--from': lambda x: x == '' or pid.fullmatch(x) is not None,
               '--what': lambda x: preset_text(x, 400), '--set': preset_json,
-              '--version': lambda x: globals()['re'].fullmatch(r'[1-9][0-9]{0,8}', x) is not None}  # the version the editor opened
+              '--version': lambda x: globals()['PRESET_VERSION'].fullmatch(x) is not None}  # the version the editor opened
         o = v[2::2]
         return 1 <= len(v[1]) and preset_text(v[1], 80) and len(set(o)) == len(o) and ('--version' not in o or '--id' in o) and all(k in ok and ok[k](x) for k, x in zip(o, v[3::2]))
     return False
@@ -89,13 +89,18 @@ def control_ok(body):
     """Whether the page's body is one action this route takes, with arguments of the shape conveyor.sh takes. The host
     checks again (a CLI it has not installed is refused there, with its reason)."""
     if not (isinstance(body, dict) and isinstance(body.get('action'), str)
-            and set(body) - {'setup'} == globals()['CONTROL_KEYS'] and body.get('setup', True) is True and isinstance(body['repo'], str) and globals()['REPO'].fullmatch(body['repo'])
-            and isinstance(body['args'], list) and all(isinstance(a, str) for a in body['args'])):
+            and set(body) - {'setup', 'undoes'} == globals()['CONTROL_KEYS'] and body.get('setup', True) is True and isinstance(body['repo'], str) and globals()['REPO'].fullmatch(body['repo'])
+            and isinstance(body['args'], list) and all(isinstance(a, str) for a in body['args']) and globals()['undoes_ok'](body)):
         return False
     a, v = body['action'], body['args']
-    n = len(v := v[1:] if a == 'release' and v[:1] == ['--plain'] else v)  # Order first's release --plain <issue>...: as release
+    # Order first's release --plain <issue>...: as release; its Undo's hold --released <UTC time> <issue>...: as hold
+    released = a == 'hold' and v[:1] == ['--released']
+    if released and not (len(v) > 2 and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', v[1])):
+        return False
+    n = len(v := v[1:] if a == 'release' and v[:1] == ['--plain'] else v[2:] if released else v)
     issues = lambda lo, hi: lo <= n <= hi and all(ISSUE.fullmatch(x) for x in v)
-    if a in ('pause', 'resume', 'stop', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop'):  # the Self-heals tab's "Check which are fixed" and "Fix comments", and their stops of the run the first click confirmed (healscheckstart()'s and healsfixstart()'s id: 12 hex digits)
+    # record: the record as it is now; it changes nothing (control_script())
+    if a in ('pause', 'resume', 'stop', 'record', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop'):  # the Self-heals tab's "Check which are fixed" and "Fix comments", and their stops of the run the first click confirmed (healscheckstart()'s and healsfixstart()'s id: 12 hex digits)
         return n == 0 if a not in ('heals-check-stop', 'heals-fix-stop') else n == 1 and re.fullmatch(r'[0-9a-f]{12}', v[0]) is not None
     if a == 'cap':  # cap <n|off> [keep]: keep refuses a cap that would cut a lane with kinds (the setup's Next)
         return (n == 1 or (n == 2 and v[1] == 'keep')) and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
@@ -205,7 +210,7 @@ def control_ok(body):
         return 3 <= n <= 2 + DEPENDS_MAX and ISSUE.fullmatch(v[0]) is not None and v[1] in ('add', 'remove') and all(ISSUE.fullmatch(x) for x in v[2:])
     if a == 'full-test':  # Run full test suite (none), Push landed (push), Push anyway over the red run shown (anyway, its id)
         return v in ([], ['push']) or (n == 2 and v[0] == 'anyway' and RUN_ID.fullmatch(v[1]) is not None)
-    if a == 'push-now':  # Push now: what landed, pushed through the pre-push hook only, with no full test run
+    if a == 'push-now':  # Push now: what landed, pushed with no full test run (pushtests() runs first, and runs test files only when the push check or Push after a combined test run asks; then the pre-push hook)
         return n == 0
     if a == 'release-run':  # the Release panel's Release (the version typed), Draft notes and Run suite (prep, the version),
         # Release anyway over release-prep's red suite (anyway, the version), Release without tests (skip, the version) and
@@ -306,7 +311,7 @@ def control_ok(body):
         return n in (1, 2) and MODEL.fullmatch(v[0]) is not None and (n == 1 or v[1] in EFFORTS)
     if a == 'test-issue':  # File an issue about a test file, or one about each of a list: the file, the title, then the body the owner read and edited
         return n % 3 == 0 and 3 <= n <= 3 * TEST_FILES_MAX and all(
-            TEST_FILE.fullmatch(f) is not None and said_ok(t) and len(t) <= 200 and 1 <= len(b.strip()) and len(b) <= TEST_ISSUE_BODY
+            TEST_FILE.fullmatch(f) is not None and globals()['said_ok'](t) and len(t) <= TEST_ISSUE_TITLE and 1 <= len(b.strip()) and len(b) <= TEST_ISSUE_BODY
             and all(line.isprintable() for line in b.split('\n')) for f, t, b in zip(v[0::3], v[1::3], v[2::3]))
     if a == 'preset':  # the Rules tab's presets (conveyor.sh preset; the host checks each value again)
         return preset_ok(v)
@@ -338,6 +343,7 @@ RULE_KEYS = frozenset({'on', 'measure', 'limit', 'runs', 'minRuns', 'days', 'min
 RULE_VALUE = re.compile(r'true|false|usual|clock|flaky|failed|[0-9]{1,6}(\.[0-9]{1,3})?')
 USD = re.compile(r'off|[1-9][0-9]{0,4}|100000')  # a dollar limit `control rules` and `machine daylimit` take: whole dollars 1 to 100000, or off
 TEST_ISSUE_BODY = 2500  # the most characters of an issue body the Tests page files: 3 bytes each still fit MAX_CONTROL_BODY
+TEST_ISSUE_TITLE = 200  # the most characters of an issue's title the Tests page files (TITLE_MAX, panels/tests.js)
 # The most files of one Tests page action on a list of files; such a body may be TEST_FILES_MAX times MAX_CONTROL_BODY.
 TEST_FILES_MAX = 20
 MAX_TEST_LIST_BODY = TEST_FILES_MAX * MAX_CONTROL_BODY
@@ -437,7 +443,8 @@ NOTE_CARDS = globals()['re'].compile(r'(?<![A-Za-z0-9])c[0-9]{8}T[0-9]{6}-[A-Za-
 
 def note_issue(line):
     """The issue a Plugin problems note proposes, as (title, body): the title is the note's first clause (its text before
-    the first ' · ', cut at the first , ; : or . that ends a clause); the body is the note, then the plugin's version,
+    the first ' · ', cut at the first , ; : or . that ends a clause), but a repeated-block note's (repeatnote(),
+    lib/repeats.sh) is its signature and count, up to the ': ' after its '(<n> cards in <n> days)'; the body is the note, then the plugin's version,
     the engine commit and the system of the checkout this Board runs from, then the "## Done when" section with one
     bullet that the engine's GitHub write asks of every issue it files (issueform(), conveyor/lib/issueform.sh).
     Card ids stay out: one names a project, so
@@ -742,8 +749,9 @@ def control_script(action, args, main, today, record=None, user=None):
                 ' && printf \'%%s\\n\\nVisible change approved: %%s%%s\\n\' "$b" "$o" %s'
                 ' | %s gh-write issue edit %s --body-file - >/dev/null && %s' % (
                     q(main), gate, owner, n, q(rest), conv, n, then('conveyor: issue #%s is approved before its build; it is picked in its turn' % args[0])))
+    # record: a Rules Undo's read first (undoRun, panels/rules.js): `control` with no action prints the record and changes nothing.
     # A card's button on the belt runs the base part's card_act_script; every other action is a control command. An action prints one line, so `control` after it prints the record the page reads (rules-moves.js post); depends and Pick for me (card <issue> pick) print their own answer.
-    return globals()['card_act_script'](conv, action, args[0]) if action in globals()['CARD_ACTS'] else f'{conv} control {" ".join(q(x) for x in [action] + args)}' + ('' if action == 'depends' or action == 'card' and args[1:2] == ['pick'] else f' && {conv} control')
+    return f'{conv} control' if action == 'record' else globals()['card_act_script'](conv, action, args[0]) if action in globals()['CARD_ACTS'] else f'{conv} control {" ".join(q(x) for x in [action] + args)}' + ('' if action == 'depends' or action == 'card' and args[1:2] == ['pick'] else f' && {conv} control')
 
 
 def answer_ok(body):

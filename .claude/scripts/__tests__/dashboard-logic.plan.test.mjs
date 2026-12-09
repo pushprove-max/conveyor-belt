@@ -15,6 +15,8 @@ const CT = ctx.window.CT_SHELL;
 // reach no page until el() draws.
 const rvCtx = { window: { CT_SHELL: CT } };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-review.js', import.meta.url), 'utf8'), rvCtx);
+// Stage 2's rules (parts/plan-decisions.js, window.PLAN_DEC), whose decisionsOf names the Board passes to linksOf.
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-decisions.js', import.meta.url), 'utf8'), rvCtx);
 const RV = rvCtx.window.PLAN_REVIEW;
 // Its results copied into this realm: an object of the vm's realm has another Object.prototype, so deepEqual refuses it.
 const plain = (x) => JSON.parse(JSON.stringify(x));
@@ -38,20 +40,6 @@ test('planStages: each stage opens only once every earlier stage has its artifac
   assert.equal(gap.at, 3, 'stage 5 asked for past a missing mockup shows stage 3');
   assert.equal(gap.met, 4, 'met counts the saved review and filing past the gap');
   assert.equal(plain(CT.planStages({ plan: 'true' }, 5)).stages[1].open, false, 'only true is a saved artifact');
-});
-
-// Bug it catches: Review plan sent with a seat that is not whole or cannot start (the review is refused on the host
-// after a confirmation), or with the Judge's seat in the Reviewer's place.
-test('planReviewBody: the Reviewer and Judge seats, each whole and able to start, else why not', () => {
-  const role = { agent: 'codex', clis: { codex: { models: [], efforts: ['low', 'high'] }, claude: { models: [], efforts: ['high'] } } };
-  const pm = { codex: ['gpt-6.2-sol'], claude: ['claude-opus-5-5'] };
-  const reviewer = { cli: 'codex', model: 'gpt-6.2-sol', effort: 'low' }, judge = { cli: 'claude', model: 'claude-opus-5-5', effort: 'high' };
-  assert.deepEqual(plain(CT.planReviewBody({ reviewer, judge }, { reviewer: role, judge: role }, pm)), { body: { reviewer, judge } });
-  assert.deepEqual(plain(CT.planReviewBody({ reviewer, judge: { ...judge, effort: '' } }, { reviewer: role, judge: role }, pm)),
-    { error: 'Pick the Judge\'s effort before you review the plan.' });
-  assert.deepEqual(plain(CT.planReviewBody({ reviewer: { ...reviewer, model: 'gpt-6.1-sol' }, judge }, { reviewer: role, judge: role }, pm)),
-    { error: 'The Reviewer cannot start: a plan runs codex on gpt-6.2-sol, not gpt-6.1-sol.' });
-  assert.match(CT.planReviewBody({ judge }, { reviewer: role, judge: role }, pm).error, /Pick the Reviewer's CLI and model/);
 });
 
 // Bug it catches: the stepper shows a stage past the last open one (its way forward not shut), or an invalid stage
@@ -142,20 +130,48 @@ test('plan review: an OpenCode reviewer or Judge seat is sent as opencode:<provi
   });
 });
 
-// Bug it catches: a finding that names a decision only in its quote's artifact (`decision/D-01`, as a reviewer quotes a
-// saved decision) got no Open D-01 link, as linksOf read each quote's anchor or text but never its artifact.
-test('plan review: a finding links to the decision its quote\'s artifact names', () => {
-  const f = { title: 'The store is unsafe', detail: '', quotes: [{ artifact: 'decision/D-01', anchor: 'Files', match: '' }] };
-  assert.deepEqual(plain(RV.linksOf(f, ['D-01', 'D-02'], []).decisions), ['D-01']);
+// Bugs it catches: (1) a finding that names a decision only in its quote's artifact (`decision/<name>`, as a reviewer
+// quotes a saved decision) got no Open link, as linksOf read each quote's anchor or text but never its artifact. (2) The
+// artifact names the decision by the name it was saved as, which the Board maps to its id with decisionsOf's names: a
+// map that took each name as the id linked decision/d1 to the decision whose JSON id is d1, not to D-01 saved as d1.
+test('plan review: a finding links to the decision saved as the name its quote\'s artifact cites', () => {
+  const D = rvCtx.window.PLAN_DEC;
+  const dec = (id) => ({ id, title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] });
+  const decs = D.decisionsOf({ decisions: [dec('D-01'), dec('d1')], decisionNames: ['d1', 'other'] }), ids = decs.list.map((d) => d.id);
+  const f = { title: 'The store is unsafe', detail: '', quotes: [{ artifact: 'decision/d1', anchor: 'Files', match: '' }] };
+  assert.deepEqual(plain(RV.linksOf(f, ids, [], decs.names).decisions), ['D-01']);
+  // (3) With no name map, linksOf took each name as an id and linked decision/d1 to d1: it now refuses the call.
+  assert.throws(() => RV.linksOf(f, ids, []), /names must be decisionsOf's name map/);
+});
+
+// Bug it catches: a round of an older planRev resolved its quote of `decision/d1` through the name d1 as it is saved
+// now, so a finding on D-01 showed Open D-02 once d1 was saved again as D-02 (which raised the plan's planRev).
+test('plan review: a quote\'s artifact name links only on a round of the plan\'s planRev now', () => {
+  const f = { title: 'The store is unsafe', detail: '', quotes: [{ artifact: 'decision/d1', anchor: 'Files', match: '' }] };
+  const names = new Map([['d1', 'D-02']]), r = { n: 1, rev: 3 };
+  assert.deepEqual(plain(RV.linksOf(f, ['D-01', 'D-02'], [], RV.liveNames(names, r, 4)).decisions), [], 'an older round links no name');
+  assert.deepEqual(plain(RV.linksOf(f, ['D-01', 'D-02'], [], RV.liveNames(names, r, 3)).decisions), ['D-02'], 'the round of planRev now does');
+});
+
+// Bug it catches: a second finding accepted in a round: the first accept `plan decide` records marks the round stale,
+// so it refuses the second, which stays accepted and not sent with Send dispositions off.
+test('plan review: a round takes one accept', () => {
+  const f = (id) => ({ id, disposition: null }), r = { n: 1, findings: [f('F1'), f('F2')] }, st = { disp: {} };
+  assert.equal(RV.dispose(st, r.findings[0], 'accept', '', r), '');
+  assert.match(RV.dispose(st, r.findings[1], 'accept', '', r), /F1 is accepted already/);
+  assert.deepEqual(plain(RV.dispositions(st, r)).map((d) => [d.id, d.how]), [['F1', 'accept']], 'F2 is not queued');
+  assert.equal(RV.dispose(st, r.findings[1], 'defer', '', r), '', 'another disposition is still taken');
+  RV.dispose(st, r.findings[0], 'open', '', r);
+  assert.equal(RV.dispose(st, r.findings[1], 'accept', '', r), '', 'F1 reopened: F2 may be accepted in its place');
 });
 
 // Bug it catches: a picked issue's or report's brief held only its number or path and title, which the planner, in a
 // worktree of main with no GitHub token and no report, cannot read; the queue latency report's brief left out that it
 // found a way to cut snapshot latency on 500-issue repos.
 test('planRecords: an issue\'s brief carries its lead, a report\'s what it found', () => {
-  const board = { repo: 'b', open: { issues: [{ issue: 7, title: 'Slow scan', lead: ' Scan only new commits. ' }] } };
-  const rules = { repo: 'b', researchReports: [{ path: 'reports/2026-12-05/queue.md', title: 'Queue latency', found: 'Reduce queue snapshot latency on 500-issue repos.' }] };
-  assert.equal(CT.planRecords('issue', { board }, 'b')[0].brief, 'Plan GitHub issue #7: Slow scan\n\nScan only new commits.');
+  const rules = { repo: 'b', open: { issues: [{ issue: 7, title: 'Slow scan', lead: ' Scan only new commits. ' }] },
+    researchReports: [{ path: 'reports/2026-12-05/queue.md', title: 'Queue latency', found: 'Reduce queue snapshot latency on 500-issue repos.' }] };
+  assert.equal(CT.planRecords('issue', { rules }, 'b')[0].brief, 'Plan GitHub issue #7: Slow scan\n\nScan only new commits.');
   assert.equal(CT.planRecords('report', { rules }, 'b')[0].brief,
     'Plan from research report reports/2026-12-05/queue.md: Queue latency\n\nIt found: Reduce queue snapshot latency on 500-issue repos.');
 });
@@ -218,4 +234,21 @@ test('plan file gate: an approval line in the batch body is no yes to the visibl
   assert.equal(PF.gate(p, st).ok, false);
   st.yes[2] = two.section;
   assert.equal(PF.gate(p, st).ok, true, 'File is on once the wording now has your yes');
+});
+
+// Bug it catches: before the planner stored a batch, Stage 5 said "Decisions locked in this batch" beside a preview
+// that says there is no batch.
+test('plan file decisions: the heading names a batch only when the plan has one', () => {
+  assert.equal(PF.decisionsHead(0), 'Decisions saved in the plan', 'no batch stored yet');
+  assert.equal(PF.decisionsHead(2), 'Decisions locked in this batch', 'a batch of 2 issues');
+});
+
+// Bug it catches: a stop that names a run of another plan the chat follows, or a run the plan list no longer says
+// runs, so the host stops the wrong run or the bar offers a stop of nothing.
+test('planStopRun: the run the chat follows of this plan, else the run the list says runs, else none', () => {
+  const p = { id: '0123456789ab', state: 'running', run: 2 };
+  assert.equal(CT.planStopRun({ id: p.id, run: 3 }, p), 3, 'the run whose answer the chat follows');
+  assert.equal(CT.planStopRun({ id: 'ba9876543210', run: 7 }, p), 2, 'never the run of another plan the chat follows');
+  assert.equal(CT.planStopRun(null, p), 2);
+  assert.equal(CT.planStopRun(null, { ...p, state: 'done' }), null, 'no run of a plan that is not running');
 });

@@ -375,7 +375,7 @@ contain the build. If Conveyor has no
 runner for a test file of a card, the card stops at its test step, and Needs you shows the reason. A bug card with a test file and a fix stops earlier, at its Build step, because its check cannot run that
 file on main's code. A bug card whose change is only test files, or only comments in other `.js`, `.mjs`, `.cjs`,
 `.ts`, `.mts` or `.cts` files with or without test files, has no check to run, and with a test file it stops at its
-test step. A comment change in any other file, such as a `.sh` or `.py` file, is a fix, and that card stops at Build. A bug card whose change is test files and pages (`.md`, `.txt`, `.rst`) that no test reads has no check to run either, and stops at its test step. The reason names the setting. If the pack has no `test.fileCommand` and Conveyor has no runner for one of the
+test step. A comment change in any other file, such as a `.sh` or `.py` file, is a fix, and that card stops at Build. A bug card whose change is test files and pages (`.md`, `.txt`, `.rst`) that no changed test names, and that the test map and `.conveyor/test-links.json` give no test, has no check to run either, and stops at its test step. A test that the change does not change can still read such a page. The reason names the setting. If the pack has no `test.fileCommand` and Conveyor has no runner for one of the
 project's test files, `conveyor.sh doctor` shows a `warning:` line that names that file.
 
 A card runs the test files that its change adds or changes, as `tests.patterns` finds them. A shared helper or a test
@@ -1491,7 +1491,10 @@ base run.
 Before the base run, Conveyor makes the base worktree's copies of the files that the command's `triggers` and
 `lint.policy` match equal to the card's. It writes each file that the card has and deletes each file that the card
 deleted. The other files stay as base has them, also the trigger files of an earlier command. So a card that makes
-a rule stricter gets no finding for old code that it did not touch.
+a rule stricter gets no finding for old code that it did not touch. When a folder above such a file is a link in base
+and a folder in the card, Conveyor puts a folder in place of the link for the base run. When the card has a file
+where base has a folder, Conveyor deletes that folder for the base run. Before the next command's base run, the
+link or the folder is back as base has it.
 
 The base worktree uses the same dependency folders as the card's worktree. Conveyor does not run `worktree.setup`
 there. The base run holds one test slot, as the card's run does. Conveyor removes the base worktree when the run
@@ -1775,6 +1778,13 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board) files one.
   `conveyor.sh control rules harmbatch=on|off` sets it
   ([Harm or self-heals](cards.md#harm-or-self-heals)),
+- `rules.healbatch`: the rule Auto-file self-heals batches. It is off at first, and a control record with no
+  `rules.healbatch` reads as off. When it is on, the loop files one Self-heals batch card for each area of the
+  self-heals list that has ready entries that are not harm batch entries and no open Self-heals batch card. The card
+  holds up to 10 of those entries and goes to the queue. The loop files it at a turn that has a free slot. When it is
+  off, only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board) files one.
+  `conveyor.sh control rules healbatch=on|off`, or **Auto-file self-heals batches** on the Board's Rules tab, sets it,
+  and a preset holds it,
 - `rules.p2followups`: what Conveyor does with the follow-ups of a review that has no P0 or P1 finding. A finding
   with no level counts as P1. It is `queue` at first, and a control record with no `rules.p2followups` reads as
   `queue`. With `queue`, each follow-up goes to the queue. With `hold`, Conveyor files each follow-up held, so it
@@ -2051,8 +2061,8 @@ issue. It can also set the lanes (`lanes`) and whether they lend themselves (`la
 Review account (`account`, `reviewAccount`), the fix and test fix seats (`fix`, `testFix`), Fix session
 (`fixSession`), where a collaborator's new
 issues start (`startCollaborator`), Release suite runs on (`suiteMachine`), and the rules `blockrun`, `dayusd`,
-`docsweeps`, `harmbatch`, `flakyheld`, `followupdepth`, `mutwhen`, `mutmin`, `never` (Never build), `serena`,
-`reviewsmax`, `reviewsmin` and `minorstop`. A preset saved from a project holds each of these at the project's value.
+`docsweeps`, `harmbatch`, `healbatch`, `flakyheld`, `followupdepth`, `mutwhen`, `mutmin`, `never` (Never build),
+`serena`, `reviewsmax`, `reviewsmin` and `minorstop`. A preset saved from a project holds each of these at the project's value.
 Factory default sets the three review rules to the pack's setting. A preset never holds the per-card settings
 (`cards`), `filing`, `pickBack`, `testsFrom`, the held, released, forced or pinned issues, or the host file's settings.
 It never holds the time a devbox last ran its setup (`setupAt`).
@@ -2350,7 +2360,8 @@ quote (a `>` line that opens a fence).
 The terms file is optional. It holds words that must never reach GitHub, such as people's names, private host names
 and client names, one a line. To use one, name it in the host file as `"terms": "<file>"`. With no terms file, the
 check runs with no word list. When the host file names a terms file that cannot be read, a `public` project posts
-nothing, and `conveyor.sh doctor` names the file.
+nothing and blocks a card whose commit message has `Rollout:` lines before it lands, and `conveyor.sh doctor` names
+the file.
 
 When a card's reply names a word of your terms file, the card records keep `[private]` in its place. This applies
 to the Done-when lines, the reason and the result. The landing pull request and the comment on a blocked card's

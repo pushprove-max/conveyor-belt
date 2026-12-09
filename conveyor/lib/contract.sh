@@ -3,8 +3,7 @@
 # each commit that lands (contractrange(), from landone() in lib/claim.sh). A project's pre-push hook can run this check
 # (adversarial-review-gate.sh --contract-range <base> <tip>), so a card that fails it could land and then main could
 # not push. Here it runs on the card's own change before that change lands. Then the push checks
-# main's pre-push hook selects for the card's change: at the landing gate (pushgate()), and for a card whose change a
-# session changed in documentation alone (pushgatewait()).
+# main's pre-push hook selects for the card's change: at the landing gate (pushgate()).
 
 CONTRACTFIX=$'# Persisted-contract check: fix it and nothing else\nThe persisted-contract check (the one the project\'s pre-push hook runs) refused this card\'s change. A change to a persisted-contract writer needs one changed test that names both that writer and a changed reader. Add or change such a test. Do not change the check. Its message:'
 
@@ -244,14 +243,4 @@ pushgatelive() { # <worktree> <action>
 # the reason (pushgaterun()), nothing landed.
 pushgate() { # <card> <issue> <worktree>
   pushgaterun "$1" "$3" || { block "$1" "$2" "$3" "$PUSH_WHY"; return 1; }
-}
-# For a card whose change a session changed in documentation alone (docstested(), lib/claim.sh). 0: its test pass
-# stands. 1: the push checks failed or could not run: its <worktree>.ready is removed, so it is not ready, and at its
-# turn its landing gate (pushgate()) runs them again and blocks it on a failure.
-pushgatewait() { # <card> <worktree>
-  pushgaterun "$1" "$2" && return 0
-  readyrm "$2"
-  echo "conveyor: card $1: its push checks failed on its change after a session changed its documentation, or could not run: it is not ready, and its landing gate runs them again and deals with it"
-  printf '%s\n' "${PUSH_WHY:0:2000}"
-  return 1
 }

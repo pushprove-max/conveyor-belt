@@ -189,14 +189,14 @@ t_healsfixed() {
     || fail "the judge was not asked about h-a alone, with c9-9 and its subject: $(cat "$STUB/judge-asked")"
 }
 # The two jqs that read the fixed file in healsfixed()'s write under the list's lock (the card list, and each card's
-# fixed ids, `jq -sc .`) run on until the expiry writes (jqlinger), as a loaded machine can leave them. Bug it catches:
+# fixed ids, `jq -sc .`; each is given "$w/fixed") run on until the expiry writes (jqlinger), as a loaded machine can leave them. Bug it catches:
 # either jq kept the lock's fd 9, so the turn's healsexpire() (flock -n), run after the pass, found the list locked and
 # h-old (31 days, self-heals) stayed.
 t_healsfixedlockfree() {
   fxstart 'h-a|[P2] a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`'
   jq -cn '{id: "h-old", card: "c1-7", issue: 7, repo: "r", why: "w", effect: "self-heals", from: "review", finding: "F-old", time: "2026-10-31T00:00:00Z"}' >> "$ST/selfheals.jsonl"
   echo 'h-a FIXED c9-9' > "$STUB/judge.1"
-  fx_in 'export WAIT_CEILING=10; jqlinger "map(.card) | unique[]" "[ -s \"\$HEALSDROPPED\" ] && grep -q h-old \"\$HEALSDROPPED\"" "-sc . "
+  fx_in 'export WAIT_CEILING=10; jqlinger "/fixed" "[ -s \"\$HEALSDROPPED\" ] && grep -q h-old \"\$HEALSDROPPED\""
     healsfixed; echo "fixed $?"; CONVEYOR_NOW=$(jq -rn "\"2026-12-01T00:00:00Z\" | fromdateiso8601") healsexpire; echo "expire $?"'
   grep -qx 'fixed 0' "$T/$CASE/run.out" && [ "$(fxids)" = '' ] && [ "$(jq -r .id "$ST/healsdropped.jsonl" | paste -sd' ' -)" = 'h-a h-old' ] \
     || fail "healsexpire right after healsfixed (its card jq still running) did not expire h-old: list $(fxids); dropped $(cat "$ST/healsdropped.jsonl" 2>&1) $(cat "$T/$CASE/run.out")"
@@ -372,7 +372,7 @@ t_healsfixedoldmark() {
 # A partial mark as older code wrote it: the time, then a line of an id alone for each entry it asked (`h-a`, `h-n`).
 # The upgraded pass drops those lines, asks the landing's entries again (limit 1: h-a) and writes the new shape
 # `c9-9 h-a`. Bug: without the bare-id branch at healsrejudge.sh's mark reader, the first pass after the upgrade failed
-# on line 2 with no call and touched selfheals.fixedtry, so the pass stalled at every hour with no one told.
+# on line 2 with no call and touched selfheals.fixedtry, so the pass failed again at every hour and closed no entry.
 t_healsfixedoldpart() {
   fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-n|a.sh:1 the count is off, with no quote'
   printf '%s\n' '2026-12-01T00:00:00Z' 'h-a' 'h-n' > "$ST/selfheals.fixedmark"
@@ -475,8 +475,9 @@ t_healsfixeddiff() {
 # c9-9's change, which no entry of that call is asked with.
 t_healsfixeddiffcalls() {
   local s9 s10 PATH=$PATH w
-  # a wc that pads its count to 8 places as macOS wc does, first on PATH for the stub and the case's own counts: on
-  # Linux the case passed with the padded counts unread (rjcalls() gave '       2', not 2, and the stub read judge.       1)
+  # a wc that pads its count to 8 places as macOS wc does, first on PATH for the stub and the case's own counts, so a
+  # Linux run reads padded counts too: without it the case passed on Linux, where wc gives 2, while on macOS
+  # rjcalls() gave '       2', not 2, and the stub read judge.       1
   w=$(command -v wc) && mkdir -p "$T/$CASE/macwc" && printf '#!/usr/bin/env bash\nset -o pipefail; %q "$@" | awk %q\n' "$w" '{n = $1; $1 = ""; printf "%8s%s\n", n, $0}' > "$T/$CASE/macwc/wc" \
     && chmod +x "$T/$CASE/macwc/wc" && export PATH=$T/$CASE/macwc:$PATH && [ "$(wc -l <<<x)" = '       1' ] || fail "the macOS-like wc was not made"
   fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-c|b.sh:1 the b is wrong. Proof: At b.sh:1: `old_b=1`'

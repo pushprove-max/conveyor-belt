@@ -43,6 +43,23 @@ t_recloop() {
   recok "$ST/cards.jsonl" "a card of the loop"
 }
 
+# Self-heals entry hda47b0b9cd40. Bug it catches: a snapshot build that set a bad line aside and then failed recorded
+# the set-aside notice as its error (snapfailed(), commands/snapshot.sh, kept its first stderr line), so the Board and
+# `foreman status` showed the notice, not why the build failed. The build's pause hook (CONVEYOR_SNAP_HOOK, at health,
+# after the line is set aside) removes the build's `watch` feed folder, which fails the build.
+t_recsetasidefail() {
+  local f=$T/$CASE/feed good
+  setup '[]'
+  good='{"card":"c0-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}'
+  printf '%s\n' "$good" "${good/\"reason\":\"\"/\"reason\":1}" > "$ST/cards.jsonl"
+  mkdir -p "$f" && loop github "$f" || fail "the feed could not be read"
+  printf '#!/bin/sh\n[ "$1" != health ] || rm -rf "%s"\n' "$f" > "$T/$CASE/hook" && chmod +x "$T/$CASE/hook" || fail "the hook could not be written"
+  CONVEYOR_GITHUB=$f CONVEYOR_SNAP_HOOK=$T/$CASE/hook loop snapshot --fresh > /dev/null 2> "$T/$CASE/snap.err"
+  [ -s "$ST/quarantined.jsonl" ] || fail "the build did not set the bad line aside: $(cat "$T/$CASE/snap.err")"
+  jq -e '.error | startswith("conveyor: the watch feed folder ")' "$ST/snapshot.json.failed" > /dev/null \
+    || fail "the failed build's error is not the feed's removal: $(cat "$ST/snapshot.json.failed" 2>&1)"
+}
+
 # Bug (#1791): a writer and the check learn a new field in separate commits, and a valid line written between them
 # was set aside for good: nothing tested $QUARANTINE again, so health said "needs you" after the check caught up and
 # the history lost the step. Now the check puts back each set-aside record it accepts, at its time place, and keeps
@@ -143,8 +160,9 @@ t_recmovedonce() {
   r5=$(qrec 5); r6=$(qrec 6); mkdir -p "$ST/archive" && printf '%s\n' "${r5/picked/blocked}" "${r6/picked/blocked}" > "$ST/archive/ended.jsonl"
   jq -cn --arg r "$r5" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $r}' > "$ST/quarantined.jsonl"
   # Bug (#2558, review): a check whose stderr is /dev/null (the background snapshot's writer) marked the note said, and
-  # no reader ever saw it. The engine itself, not the Zygote's fork, so its stderr is the /dev/null given here.
-  CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" check > /dev/null 2>&1 || fail "a check with no stderr failed"
+  # no reader ever saw it. The engine itself (`loop` with no CONVEYOR_ZYGOTE), not the Zygote's fork, so its stderr is
+  # the /dev/null given here.
+  CONVEYOR_ZYGOTE='' loop check > /dev/null 2>&1 || fail "a check with no stderr failed"
   # Two engine shells, each checking the records twice: the check each read of the records themselves makes (check()).
   for _ in 1 2; do
     fx_in 'check && check'; [ "$RC" = 0 ] || fail "a check of the records failed with a moved record set aside: $(cat "$T/$CASE/run.out")"
@@ -171,7 +189,7 @@ t_recmovedsnapquiet() {
   qrec 1 > "$ST/cards.jsonl"
   r5=$(qrec 5); mkdir -p "$ST/archive" && printf '%s\n' "${r5/picked/blocked}" > "$ST/archive/ended.jsonl"
   jq -cn --arg r "$r5" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $r}' > "$ST/quarantined.jsonl"
-  CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" snapshot --fresh > /dev/null 2>&1 || fail "a snapshot build with no stderr failed"
+  CONVEYOR_ZYGOTE='' loop snapshot --fresh > /dev/null 2>&1 || fail "a snapshot build with no stderr failed"
   [ ! -s "$ST/quarantined.jsonl.said" ] || fail "a snapshot build with stderr /dev/null marked the moved record's note said: $(cat "$ST/quarantined.jsonl.said")"
   loop snapshot --fresh > /dev/null 2> "$T/$CASE/err" || fail "the snapshot build with stderr failed: $(head -c 300 "$T/$CASE/err")"
   n=$(grep -cF "card c0-5 passes the record check now, but the card's lines have left" "$T/$CASE/err")
@@ -203,24 +221,27 @@ t_recsaidprune() {
 # Bug (#2558, review): two checks at once each read $QUARANTINE.said before either added the moved record's line, and
 # both said its note. What must stay true: the note is said once. The other reader and writer: a second `conveyor.sh
 # check`. The first is held at the weak point (its cksum of the entry's line: it has read the said lines, and not added
-# its own); the second then runs until it waits on that file's lock (a flock wrapper marks it), or ends. Real processes
-# of the engine itself, not the Zygote's forks, as only two checks at once show it and the wrappers are on their PATH.
+# its own); the second then runs until it waits on that file's lock (a flock wrapper signals it), or ends. Real
+# processes of the engine itself, not the Zygote's forks, as only two checks at once show it and the wrappers are on
+# their PATH. The event barriers (ev_wait, tests/lib.sh): held (the first check's hold, or its end), b7 (the second
+# check's flock on the said file, or its end) and go, which the held cksum reads (written with 1<>, which does not
+# wait for a reader, so a check that never held is not waited for).
 t_recmovedrace() {
-  local d=$T/$CASE r5 n
+  local d=$T/$CASE r5 n evp held b7 go
   setup '[]'
   qrec 1 > "$ST/cards.jsonl"; r5=$(qrec 5); mkdir -p "$ST/archive" && echo "${r5/picked/blocked}" > "$ST/archive/ended.jsonl"
   jq -cn --arg r "$r5" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $r}' > "$ST/quarantined.jsonl"
-  mkdir -p "$d/bin" && mkfifo "$d/go" || fail "the test's wrappers"
-  printf '#!/usr/bin/env bash\n[ $# = 0 ] && [ -n "${HOLD:-}" ] && [ ! -e "$HOLD" ] || exec %q "$@"\nt=$(mktemp) && cat > "$t" || exit 1\n%s\n%q < "$t"; rc=$?; rm -f "$t"; exit $rc\n' \
-    "$(command -v cksum)" 'if grep -q "\"field\":\"rerun\"" "$t"; then exec 3<> "$GO"; : > "$HOLD"; read -r _ <&3; fi' "$(command -v cksum)" > "$d/bin/cksum"
-  printf '#!/usr/bin/env bash\n[ "$1" != 7 ] || [ -z "${AT7:-}" ] || ! [ /dev/fd/7 -ef "$AT7.of" ] || : > "$AT7"\nexec %q "$@"\n' "$(command -v flock)" > "$d/bin/flock"
+  mkdir -p "$d/bin" && ev_pipe held && held=$evp && ev_pipe b7 && b7=$evp && ev_pipe go && go=$evp || fail "the test's wrappers"
+  printf '#!/usr/bin/env bash\n[ $# = 0 ] && [ -n "${HOLD:-}" ] && [ ! -e "$HOLD.done" ] || exec %q "$@"\nt=$(mktemp) && cat > "$t" || exit 1\n%s\n%q < "$t"; rc=$?; rm -f "$t"; exit $rc\n' \
+    "$(command -v cksum)" 'if grep -q "\"field\":\"rerun\"" "$t"; then : > "$HOLD.done"; exec 3<> "$GO"; echo held > "$HOLD"; read -r _ <&3; fi' "$(command -v cksum)" > "$d/bin/cksum"
+  printf '#!/usr/bin/env bash\n[ "$1" != 7 ] || [ -z "${AT7:-}" ] || ! [ /dev/fd/7 -ef "$OF7" ] || echo b7 > "$AT7"\nexec %q "$@"\n' "$(command -v flock)" > "$d/bin/flock"
   chmod +x "$d/bin/cksum" "$d/bin/flock"
-  (PATH=$d/bin:$PATH HOLD=$d/held GO=$d/go CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" check > "$d/a.out" 2>&1; echo $? > "$d/a.rc") &
-  wait_until "[ -e '$d/held' ] || [ -s '$d/a.rc' ]" && [ ! -s "$d/a.rc" ] || { printf 'go\n' 1<> "$d/go"; wait; fail "the first check never reached its cksum of the entry: $(cat "$d/a.out")"; }
+  (PATH=$d/bin:$PATH HOLD=$held GO=$go CONVEYOR_ZYGOTE='' loop check > "$d/a.out" 2>&1; echo $? > "$d/a.rc"; ev_signal held) &
+  ev_wait held && [ ! -s "$d/a.rc" ] || { printf 'go\n' 1<> "$go"; wait; fail "the first check never reached its cksum of the entry: $(cat "$d/a.out")"; }
   ln -s "$ST/quarantined.jsonl.said" "$d/b7.of" || fail "the said file's link"
-  (PATH=$d/bin:$PATH AT7=$d/b7 CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" check > "$d/b.out" 2>&1; echo $? > "$d/b.rc") &
-  wait_until "[ -e '$d/b7' ] || [ -s '$d/b.rc' ]" || { printf 'go\n' 1<> "$d/go"; wait; fail "the second check neither waited for the said file's lock nor ended"; }
-  printf 'go\n' 1<> "$d/go"; wait
+  (PATH=$d/bin:$PATH AT7=$b7 OF7=$d/b7.of CONVEYOR_ZYGOTE='' loop check > "$d/b.out" 2>&1; echo $? > "$d/b.rc"; ev_signal b7) &
+  ev_wait b7 || { printf 'go\n' 1<> "$go"; wait; fail "the second check neither waited for the said file's lock nor ended"; }
+  printf 'go\n' 1<> "$go"; wait
   [ "$(cat "$d/a.rc") $(cat "$d/b.rc")" = '0 0' ] || fail "a check failed: $(cat "$d/a.out" "$d/b.out")"
   n=$(cat "$d/a.out" "$d/b.out" | grep -cF "card c0-5 passes the record check now, but the card's lines have left")
   [ "$n" = 1 ] || fail "two checks at once said the moved record's note $n times, not once: $(cat "$d/a.out" "$d/b.out")"
@@ -248,12 +269,13 @@ t_recputbackrace() {
     {line: 3, field: "later", time: "2026-11-02T00:00:00Z", record: $bad}' > "$ST/quarantined.jsonl"
   ( flock 9 && : > "$d/held" && wait_until '[ -e "$d/go" ]' ) 9>>"$ST/cards.jsonl.checked.lock" &
   wait_until '[ -e "$d/held" ]' || fail "the test never took the lock on the checked file"
-  # The engine itself, not the Zygote's fork (`loop`): only a process under $a and $b shows its flock to flocking.
-  (CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" check > "$d/a.out" 2>&1; echo $? > "$d/a.rc") & a=$!
+  # The engine itself (`loop` with no CONVEYOR_ZYGOTE), not the Zygote's fork: only a process under $a and $b shows
+  # its flock to flocking.
+  (CONVEYOR_ZYGOTE='' loop check > "$d/a.out" 2>&1; echo $? > "$d/a.rc") & a=$!
   wait_until "[ -s '$d/a.rc' ] || flocking $a 5" || { : > "$d/go"; wait; fail "the first check never waited for the checked file's lock"; }
   [ ! -s "$d/a.rc" ] || { : > "$d/go"; wait; fail "the first check ended while the checked file's lock was held: $(cat "$d/a.out")"; }
   mkdir -p "$ST/archive/ended.jsonl"
-  (CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" check > "$d/b.out" 2>&1; echo $? > "$d/b.rc") & b=$!
+  (CONVEYOR_ZYGOTE='' loop check > "$d/b.out" 2>&1; echo $? > "$d/b.rc") & b=$!
   wait_until "[ -s '$d/b.rc' ] || flocking $b 5" || { : > "$d/go"; wait; fail "the second check never waited for the checked file's lock"; }
   rmdir "$ST/archive/ended.jsonl"; : > "$d/go"; wait
   [ "$(cat "$d/a.rc")" = 0 ] || fail "the first check failed (exit $(cat "$d/a.rc")): $(cat "$d/a.out")"
@@ -287,8 +309,9 @@ t_recputbacklock() {
   jq -cn --arg ok "$(qrec 2)" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $ok}' > "$ST/quarantined.jsonl"
   ( flock 9 && : > "$d/held" && wait_until '[ -e "$d/go" ]' && jq -cn --arg ok "$(qrec 4)" '{line: 3, field: "rerun", time: "2026-11-02T00:00:00Z", record: $ok}' >> "$ST/quarantined.jsonl" ) 9>>"$ST/cards.jsonl" &
   wait_until '[ -e "$d/held" ]' || fail "the other process never took the records' lock"
-  # The engine itself, not the Zygote's fork (`loop`): only a process under $! shows its flock to flocking.
-  (CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" check > "$d/check.out" 2>&1; echo $? > "$d/check.rc") &
+  # The engine itself (`loop` with no CONVEYOR_ZYGOTE), not the Zygote's fork: only a process under $! shows its
+  # flock to flocking.
+  (CONVEYOR_ZYGOTE='' loop check > "$d/check.out" 2>&1; echo $? > "$d/check.rc") &
   # The check's flock on the records' lock, under the check, or the check's end.
   wait_until "[ -s '$d/check.rc' ] || flocking $! 9" || { : > "$d/go"; wait; fail "the check never waited for the records' lock: $(cat "$d/check.out")"; }
   [ ! -s "$d/check.rc" ] || { : > "$d/go"; wait; fail "the check ended while another process held the records' lock: $(cat "$d/check.out")"; }
@@ -296,6 +319,23 @@ t_recputbacklock() {
   [ "$(cat "$d/check.rc")" = 0 ] || fail "the check failed (exit $(cat "$d/check.rc")): $(cat "$d/check.out")"
   [ "$(jq -r .card "$ST/cards.jsonl" | tr '\n' ' ')" = 'c0-1 c0-2 c0-3 c0-4 ' ] || fail "the records do not hold both records put back, at their time place: $(cat "$ST/cards.jsonl")"
   [ ! -e "$ST/quarantined.jsonl" ] || fail "the quarantine file is left with nothing set aside: $(cat "$ST/quarantined.jsonl")"
+}
+
+# Self-heals entry h4cea65d8e5da. Bug it catches: a check that waited for the records' lock read $QUARANTINE again
+# after the check that held the lock had put every record back and removed it, and exited 1. The holder of the lock
+# removes the file as that first check does, once this check's flock waits under it (real processes, as in
+# t_recputbacklock): the check passes.
+t_recputbackgone() {
+  local d=$T/$CASE
+  setup '[]'
+  printf '%s\n' "$(qrec 1)" "$(qrec 3)" > "$ST/cards.jsonl"
+  jq -cn --arg ok "$(qrec 2)" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $ok}' > "$ST/quarantined.jsonl"
+  ( flock 9 && : > "$d/held" && wait_until '[ -e "$d/go" ]' && rm -f "$ST/quarantined.jsonl" ) 9>>"$ST/cards.jsonl" &
+  wait_until '[ -e "$d/held" ]' || fail "the other process never took the records' lock"
+  (CONVEYOR_ZYGOTE='' loop check > "$d/check.out" 2>&1; echo $? > "$d/check.rc") &
+  wait_until "[ -s '$d/check.rc' ] || flocking $! 9" || { : > "$d/go"; wait; fail "the check never waited for the records' lock: $(cat "$d/check.out")"; }
+  : > "$d/go"; wait
+  [ "$(cat "$d/check.rc")" = 0 ] || fail "a check that waited while another put every set-aside record back failed (exit $(cat "$d/check.rc")): $(cat "$d/check.out")"
 }
 
 # Bug (#2614, review): the cards' lines can move while the put-back waits for the records' lock (`retry` to the retried
@@ -336,8 +376,9 @@ qmovedok() { # <file>
 t_recputbackmoved() {
   local d=$T/$CASE
   qmoved
-  # The engine itself, not the Zygote's fork (`loop`): only a process under $! shows its flock to flocking.
-  (CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" check > "$d/check.out" 2>&1; echo $? > "$d/check.rc") &
+  # The engine itself (`loop` with no CONVEYOR_ZYGOTE), not the Zygote's fork: only a process under $! shows its
+  # flock to flocking.
+  (CONVEYOR_ZYGOTE='' loop check > "$d/check.out" 2>&1; echo $? > "$d/check.rc") &
   # The check's flock on the records' lock, under the check, or the check's end.
   wait_until "[ -s '$d/check.rc' ] || flocking $! 9" || { : > "$d/go"; wait; fail "the check never waited for the records' lock: $(cat "$d/check.out")"; }
   [ ! -s "$d/check.rc" ] || { : > "$d/go"; wait; fail "the check ended while another process held the records' lock: $(cat "$d/check.out")"; }
@@ -518,4 +559,17 @@ t_recenginefields() {
   [ "$(jq -c . "$ST/cards.jsonl" 2>&1)" = "$(cat "$T/$CASE/want")" ] \
     || fail "the lines set aside for cardKind, cacheFirst, step, before and proofLines are not back whole at their time place: $(cat "$ST/cards.jsonl")"
   [ ! -e "$ST/quarantined.jsonl" ] || fail "lines the check takes are still set aside: $(cat "$ST/quarantined.jsonl")"
+}
+
+# Self-heals entry he44bff9180ab. Bug it catches: cards() read jq/metrics.jq from the checkout as it ran, so a landing
+# that moved the checkout's file since the engine's commit (RAN) paired the new rules with the old shell. It reads the
+# file at RAN (jqran(), lib/paths.sh): here the commit's text is the one kept for RAN, and the checkout (CODE) holds a
+# metrics.jq whose landed fails, as one that needs a def this shell does not give.
+t_reccardsran() {
+  local d=$T/$CASE/code x
+  setup '[]'; qrec 1 > "$ST/cards.jsonl"
+  mkdir -p "$d/jq" && for x in "$SRC"/*; do [ "${x##*/}" = jq ] || ln -s "$x" "$d/"; done && for x in "$SRC"/jq/*; do ln -s "$x" "$d/jq/"; done \
+    && rm "$d/jq/metrics.jq" && echo 'def landed: error("the checkout'"'"'s metrics.jq");' > "$d/jq/metrics.jq" || fail "the moved checkout could not be made"
+  fx_in 'JQRAN["$RAN:metrics.jq"]=$(<"$CODE/jq/metrics.jq") && CODE='"$d"' && cards | jq -c "[.landed, .open]"'
+  [ "$(cat "$T/$CASE/run.out")" = '[0,1]' ] || fail "cards read metrics.jq from the moved checkout, not at the engine's commit: $(cat "$T/$CASE/run.out")"
 }

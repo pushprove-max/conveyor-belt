@@ -164,21 +164,32 @@ rswrite() {
   # a line of the same text, relscankeys(); this line alone when they cannot be read) moves to dismissedItems with its
   # reason, or back to the warnings not dismissed (items, the first RELSCANMAX of them, and more, the rest: a dismiss
   # moves and counts each one of both), under the record's lock (relrunjq(), lib/relrun.sh).
-  # rev counts these writes: the Board keeps what a page sent until the record agrees, or has another rev.
+  # rev counts these writes: the Board keeps what a page sent until it draws a record of the rev the answer names (rv).
   ls=$(jq -c "$([ "$1" = keep ] && echo '[.patternWarnings.dismissedItems[]?]' || echo '[.patternWarnings | .items[]?, .more[]?]')" "$run" 2>/dev/null) \
     && ls=$(relscankeys "$sha" "$base" "$ls" "$(jq -cn --arg i "$2" --arg f "$3" '[{id: $i, file: $f}]')") \
     && ls=$(jq -c --arg t "$t" --argjson l "$4" '[.[] | select(.text == $t) | .line] + [$l] | unique' <<<"$ls") || ls="[$4]"
-  relrunjq --arg s "$sha" --arg b "$base" --arg k "$1" --arg i "$2" --arg f "$3" --slurpfile ls <(printf '%s\n' "$ls") --arg w "$5" --argjson max "$RELSCANMAX" \
-    "$RELREV"' if .patternWarnings.sha == $s and (.patternWarnings.baseTag // "") == $b then .patternWarnings |= (($k == "keep") as $back
+  # A record saved before it kept more (its warnings past the first RELSCANMAX in its count alone) is left as it is: a
+  # dismiss or keep cannot see those warnings, so it would move some and count them wrong (jq fails: nothing written).
+  local old='def oldrec: (.more | type) != "array" and ((.count | numbers) // 0) > ([.items[]?] | length);' rv='' rec
+  # rv: the record's rev once it shows the write, which the answer names (the Board's Diff Scan keeps what it sent
+  # until it draws a record of that rev or a later one, split() in parts/release-scan.js); a later write's is higher.
+  # It is read from the record as written under the lock (--print): a release-prep may replace the file once it is free.
+  rec=$(relrunjq --print --arg s "$sha" --arg b "$base" --arg k "$1" --arg i "$2" --arg f "$3" --slurpfile ls <(printf '%s\n' "$ls") --arg w "$5" --argjson max "$RELSCANMAX" \
+    "$RELREV$old"' if .patternWarnings.sha == $s and (.patternWarnings.baseTag // "") == $b and (.patternWarnings | oldrec) then error("saved before more")
+    elif .patternWarnings.sha == $s and (.patternWarnings.baseTag // "") == $b then .patternWarnings |= (($k == "keep") as $back
       | def hit: .id == $i and .file == $f and (.line | IN($ls[0][]));
       [.items[]?, .more[]?] as $kept | (if $back then [.dismissedItems[]?] else $kept end) as $src | [$src[] | select(hit)] as $m
       | (if $back then {k: ($kept + [$m[] | del(.why)]), d: [$src[] | select(hit | not)]}
          else {k: [$src[] | select(hit | not)], d: ([.dismissedItems[]?] + [$m[] | . + {why: $w}])} end) as $o
       | (($o.k | length) - ($kept | length)) as $n
       | .items = $o.k[:$max] | .more = $o.k[$max:] | .dismissedItems = $o.d | .count += $n | .dismissed -= $n
-      | .rev = rev(.rev)) else . end' \
-    || echo "conveyor: release-scan: the run's record could not show it: the next diff scan does" >&2
-  if [ "$1" = keep ]; then echo "conveyor: release-scan: $2 at $3:$4 is no longer dismissed: the next diff scan gives it again"
-  else echo "conveyor: release-scan: dismissed $2 at $3:$4: the diff scan leaves it out while that line stays as it is"; fi
+      | .rev = rev(.rev)) else . end') \
+    && { rv=$(jq -r --arg s "$sha" --arg b "$base" '.patternWarnings | select(.sha == $s and (.baseTag // "") == $b) | .rev | numbers' <<<"$rec" 2>/dev/null) || rv=''; } \
+    || if jq -e "$old"' .patternWarnings | oldrec' "$run" > /dev/null 2>&1; then
+      echo "conveyor: release-scan: the run's record, a diff scan saved before an update, keeps the warnings past its first $RELSCANMAX in its count alone, so it could not show it: the next diff scan does" >&2
+    else echo "conveyor: release-scan: the run's record could not show it: the next diff scan does" >&2; fi
+  [ -z "$rv" ] || rv=" (the run's record: rev $rv)"
+  if [ "$1" = keep ]; then echo "conveyor: release-scan: $2 at $3:$4 is no longer dismissed: the next diff scan gives it again$rv"
+  else echo "conveyor: release-scan: dismissed $2 at $3:$4: the diff scan leaves it out while that line stays as it is$rv"; fi
 }
 locked rswrite "$2" "$3" "$4" "$5" "$rswhy" "$rsat" "$rsbase"

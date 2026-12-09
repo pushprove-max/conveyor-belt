@@ -137,7 +137,9 @@ def cost(s, pg):
     ks = [c.get("card") for c in wk]
     ws = [x for c in s.all0 if c.get("card") in ks for x in each(c.get("runSteps"))]
     fr = [v for v in (g(c, "metrics", "firstReview") for c in wk) if isinstance(v, str)]
-    return {"today": priced(td) if ok else None, "todayLeftOut": leftout(td), "todayEstimate": estimated(td), "week": priced(st) if ok else None,
+    # todayExact: today's dollars of the steps priced exactly, the ones the daily limits count (dayspent(), lib/records.sh).
+    return {"today": priced(td) if ok else None, "todayLeftOut": leftout(td), "todayEstimate": estimated(td),
+            "todayExact": priced([x for x in td if x.get("estimate") is None]) if ok else None, "week": priced(st) if ok else None,
             "weekLeftOut": leftout(st), "weekEstimate": estimated(st),
             "perLanded": None if not wk or not ok else r4(priced(ws) / len(wk)), "perLandedLeftOut": leftout(ws), "perLandedEstimate": estimated(ws),
             "landedAfter": after(wk), "firstGo": share(fr, lambda v: v == "GO"),

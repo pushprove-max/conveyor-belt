@@ -69,6 +69,7 @@
     "conveyor/tests/helpers/landas.sh",
     "conveyor/tests/helpers/lintgate.sh",
     "conveyor/tests/helpers/mainred.sh",
+    "conveyor/tests/helpers/pickplan.sh",
     "conveyor/tests/helpers/records.sh",
     "conveyor/tests/helpers/release.sh",
     "conveyor/tests/helpers/releaseboard.sh",
@@ -134,6 +135,12 @@
     "files": {
       "conveyor/conveyor.test.sh": {
         "wholeOnly": true
+      },
+      "conveyor/tests/pushblockfix.test.sh": {
+        "noCache": true
+      },
+      "conveyor/tests/healsbatchcount.test.sh": {
+        "noCache": true
       }
     },
     "cardFiles": 5,
@@ -205,6 +212,8 @@
     ".claude/dashboard/panels/rules.js": ".conveyor/rules/board-state.md",
     ".claude/dashboard/panels/board.js": ".conveyor/rules/board-state.md",
     ".claude/dashboard/parts/board-*.js": ".conveyor/rules/board-state.md",
+    "panels/board.js": ".conveyor/rules/board-state.md",
+    "parts/board-*.js": ".conveyor/rules/board-state.md",
     "conveyor/foreman/filing-*.sh": ".conveyor/rules/guards.md",
     "conveyor/foreman/stop.sh": ".conveyor/rules/foreman-process.md",
     "conveyor/foreman/watch-*.sh": ".conveyor/rules/foreman-process.md",

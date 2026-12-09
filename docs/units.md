@@ -259,6 +259,8 @@ not be read, a fetch error and the snapshot age note. These wrap too, so no numb
 
 - The pass line of a whole-suite run that runs failed cases again goes on a line of its own. On a very narrow pane,
   `failed cases again:` and the pass go on two lines.
+- The counts line of a whole-suite run (`1204 cases done · 0 failures`) and the progress line of a pass that runs
+  failed cases again break between their counts onto more lines.
 - In PICK ORDER, a parent's title goes on lines under its row when its counts leave it no room. Counts that are too
   wide for the `Parts` column (a narrow pane) break at their spaces onto lines under it. A dependency's
   state under `Requires` breaks at its spaces. When a long project name leaves too little room beside the issue ID,
@@ -282,7 +284,7 @@ A word wider than the pane breaks between whole characters.
   one project has figures or a snapshot cannot be read. A project whose snapshot has no
   rates shows no figures.
 - **The count band**, between two rules: `4 ON BELT · 0 READY · 5 WAITING · 0 NEEDS YOU`. `READY` counts the issues
-  that the loop can pick now. `WAITING` counts the issues that wait on another card.
+  that the loop can pick now. An issue that waits for a release is not in this count. `WAITING` counts the issues that wait on another card.
   When the line is wider than the pane, the dots lose their spaces. When it is still too wide, the band wraps to two
   lines: `ON BELT` and `READY` on the first, `WAITING` and `NEEDS YOU` on the second. `NEEDS YOU` is not cut off.
   With an open follow-up, the follow-ups figures of the `/units` head show on a line of their own under the band
@@ -329,7 +331,8 @@ A word wider than the pane breaks between whole characters.
   slots`; the same count as the `ON THE BELT` head). When cards on the belt wait and do
   no work (for another card, for main to change, for the machine's hold or for their CLI to come back), the number of these cards comes after the slots: `bookstore · 4/4
   slots · 2 waiting`. With no waiting card, the header has no waiting count. In a narrow pane where the count does not
-  fit, the header, the dim line of each other project and the legend show no waiting count and no `‖ waiting`. One row for each card on the belt: the issue (`#486`; a part of a parent issue `#636 of #647`). A card with no issue shows its kind and its parent:
+  fit, the header, the dim line of each other project and the legend show no waiting count and no `‖ waiting`. One row for each card on the belt: the issue (`#486`; a part of a parent issue `#636 of #647`). When the ID of a part
+  with its parent is wider than 12 columns, the row shows the issue alone (`#1373`, not `#1373 of #1372`). A card with no issue shows its kind and its parent:
   `fu #1571` for a review follow-up of #1571, `sp #1453 (2/3)` for part 2 of the 3 parts of a split of #1453
   (`sp #1453` when the snapshot does not give the part's place in the split, or when the ID with its `(n/of)` is wider
   than 16 columns), `red <commit>` (the
@@ -359,13 +362,17 @@ A word wider than the pane breaks between whole characters.
   with only test file counts shows a bar of its test files run of all: `▰▰▰▱▱▱▱▱▱▱ 3/9 files`. This bar needs a total of
   test files above 0. A card with neither, or with test files run and no known total, shows its command or its step.
   A card that waits for the landing turn names the card that has it by its ID, as the tables do:
-  `fu #1590 lands first (landing turn)`, or `#1590 next batch (has the landing turn)`. In a narrow pane, such a row
+  `fu #1590 lands first (landing turn)`, or `#1590 next batch (has the landing turn)`. When the turn moves to a card
+  that the snapshot does not name yet, the row finds that card on the belt, or else shows `card <N>`, with the number
+  its card id ends in. In a narrow pane, such a row
   leaves out the time when the time would cut that ID or the first letter of the word after it (`lands` or `next`). If
   the row still cuts them, the card's own ID leaves out its parent issue (`#1596`, not `#1596 of #1600`). If the row
   cuts them after that, it cuts the ID of the card that has the turn (`fu #1596  red 19e3… l…`). The live line on the belt
   says the same.
-- **PICK ORDER**: on the right, `next 5 of 7` when more than five issues are ready (with `+` when a project listed its
-  full ten), else how many the loop can pick now (`2 ready`). Under it, the next five issues in pick order, numbered,
+- **PICK ORDER**: on the right, `next 5 of 7` when more than five issues are ready, else how many the loop can pick now
+  (`2 ready`). An issue that waits for a release is not in this count. A `+` after the count (`next 5 of 7+`, `2+ ready`)
+  means a project listed its full ten, so more issues can be ready after them.
+  Under it, the next five issues in pick order, numbered,
   each with its issue (and project when the pane shows more than one), its title cut to fit and its priority
   right-aligned (`P0` and `P1` in the needs-you colour), then `follow-up` or `retried` when it is one. An issue the
   machine holds back says why on a line under it (`waiting for a machine slot: …`). An issue that waits for a
@@ -381,8 +388,8 @@ A word wider than the pane breaks between whole characters.
   with `a Depends on line not in the form Depends on: #N` under `Requires`. Such a line is a `Depends on:` line that is
   not a list of issues and not one card ID (`Depends on: #12 13`), or a line that names a `#N` in a near form (`Depends on #12`). A list
   such as `Depends on: #7, #9` is correct and shows no such row. Correct the held line in the issue. In QUEUE, when every issue
-  waits on another, the line says `nothing can be picked: waiting for` and the issues they wait on. When a card with no
-  GitHub issue can be picked now, it says `no issue can be picked: waiting for` in its place. With nothing ready and
+  waits on another, the line says `no issue can be picked: waiting for` and the issues they wait on. A card with no
+  GitHub issue can still be picked then. With nothing ready and
   nothing waiting it reads `the queue is empty`, and with a queue GitHub did not list, `not read: GitHub did not list the
   issues`. Then the count of cards with no GitHub issue, and the follow-up cards to build next, as under QUEUE in
   `/units`. The held-back line follows. Such issues count there as `bad Depends on` (`held back: 1 bad Depends on ·
@@ -401,7 +408,8 @@ A word wider than the pane breaks between whole characters.
   has room for it; if not, it shows `$4.10+`, and `$4.10 + 1 step not priced` on the line under its row. When the
   pane has no room for the cost beside the issue, the cost (or what shows in its place) goes
   on the line under the row. For a card closed as already fixed, `already fixed  $0.40` goes on that line when it
-  fits; if not, `already fixed` and the cost each take a line.
+  fits; if not, `already fixed` and the cost each take a line. A label too wide for that line (`split, not built` in a
+  narrow pane) breaks at its spaces onto the next line, in the Board and Landed tabs alike, and is not cut.
 - The Fast and Research lanes, and the lines about what could not be read. A line about what could not be read wraps
   at its spaces. A word wider than the line breaks between whole characters.
 
@@ -507,6 +515,9 @@ Board:
   [ Retry ] [ Hold ] [ Close ]
 ```
 
+After one press, a button of this line shows its full prompt when the buttons still fit on one line. When they do not
+fit, the button shows only `Click again`, and what the second press does goes under the buttons.
+
 Any other line starts with its text, then its buttons. A button of the line with a key has the key after it in dim
 text, for example `[ Pause after current ] p`. The `[ Undo ]` of a done line does not show its key, `u`. One space
 comes between the parts:
@@ -588,7 +599,9 @@ no line for these three chords:
 ```
 
 The keys work at the prompt. The pane does not have to be open or have the focus, and a session that starts with the
-pane off reads the board when you press a key. Each key does the same as a press of its button:
+pane off reads the board when you press a key. With the pane off, a key that runs an action, not the open key, reads
+your project's snapshot built new for it, unless the Board's live stream is up and gives it. Each key does the same
+as a press of its button:
 
 - `conveyor-belt:units.open` opens the pane at the first press.
 - `conveyor-belt:units.pauseAfterCurrent` pauses at the first press, as its button does.
@@ -722,8 +735,9 @@ again, though its checksum has not changed since. Any other check that finds no 
 whose fetch script has no `stamp` mode, the mod skips this check for it.
 
 The Foreman row follows the Foreman's folder at once: each second the mod looks at the write times of its role mark
-(`session`) and `waiter.pid`, and when either one changes it reads the Foreman line alone and redraws the row, so a
-`/clear` shows within about a second, not at the next fetch. A second with no change reads nothing.
+(`session`), `waiter.pid`, `watchers.pid` and `watchers.down`, and when one of them changes it reads the Foreman line
+alone and redraws the row. So a `/clear`, or a watcher that the waiter stops, shows within about a second, not at the
+next fetch. A second with no change reads nothing.
 
 The fetch is
 `hooks/units-fetch.sh`, run in the main checkout. It reads the machine's host file, `~/.config/conveyor/host.json`
@@ -749,7 +763,10 @@ The fetch is
   machine is the host file's `ssh` target when the snapshots come over ssh, and this machine in all other cases. On any
   other feed, no project gets the keys, because the actions do not go to that feed's machine.
   When the project's engine is too old to say which machine its record is on, no project gets the keys on the live
-  feed's board, and a line under the board says to move `plugin.commit` in `.conveyor/project.json` to a newer engine.
+  feed's board, and a line under the board says how the project gets a newer engine. A project that follows releases
+  or main gets one when its loop takes one, or, on a machine with no loop, when a hook or `conveyor.sh take` takes one
+  (see `docs/setup.md`). A project that pins a commit moves `plugin.commit` in
+  `.conveyor/project.json` to a newer engine.
 
 The same script sends one of the Board's actions: `hooks/units-fetch.sh act [--from <ssh target> <main>] <repo>
 <action> [<arg>...]`, run in the main checkout. With `--from`, the action is sent only when the host file reads that
@@ -776,7 +793,8 @@ more than a minute behind a note says `units: the <repo> snapshot is rebuilding 
 when the feed of another project is down. In the pane, this note is the line right above BUILD MATRIX. While the snapshot says that project's loop builds a card (its
 building count, the live one while the snapshot is behind, is more than its waiting count), the note shows as a spinner with the note's
 text: Claude Desktop's Code tab shows its running mark. While no card builds, the note is still text in the warning
-colour, with no spinner: a note that stays still means no build runs. The note goes away when the next snapshot comes. After a snapshot is stopped
+colour, with no spinner. A loop that has just started has no counts yet, and its note is also still, even when a card
+from before the restart still builds. The note goes away when the next snapshot comes. After a snapshot is stopped
 at its time limit, the Board's Health panel says `the snapshot could not be made since <time>: timed out after <n> s`
 until a new snapshot is made. With no
 fresh file the fetch reads the snapshot as above.
@@ -804,10 +822,12 @@ Then three reads on this machine:
   this checkout, or its stream is down, the map is read as with no feed.
   An engine that `plugin.commit` pins to an older version does not say which machine its map is on. Then `/units`
   asks the plugin's own engine for the map. When that engine says the map is on the machine that the Board reads,
-  `/units` takes the feed's map and shows no warning. When it gives no answer, `/units` does not take the feed's map,
+  `/units` takes the feed's map and shows no warning. When it gives no answer, or cannot reach the machine the map is
+  on, `/units` does not take the feed's map,
   also when the Board reads this machine, and a line under the board says `units: the
-  test map is not shown: this project's engine is too old to say which machine the map is on; move plugin.commit in
-  .conveyor/project.json to a newer engine`.
+  test map is not shown: this project's engine is too old to say which machine the map is on; a project that follows
+  releases or main gets a newer engine when its loop, a hook or conveyor.sh take takes one; with plugin.commit in
+  .conveyor/project.json, move it to a commit of v1.12.0 or later`. While that line shows, `/units` shows no test map.
 - The Research lane's last activity: the newest write to a Claude session log of its folder
   (`~/.claude/projects/<that path with dashes>/*.jsonl`, under `$CLAUDE_CONFIG_DIR` in place of `~/.claude` when that
   is set; a name over 200 characters is cut to its first 200, a dash and a hash, as Claude Code names the folder); it

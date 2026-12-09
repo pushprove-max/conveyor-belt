@@ -166,8 +166,8 @@ swe_vkey() { printf '%s %s\n' "$1" "$(jq -rn '(($ENV.CONVEYOR_NOW // "" | tonumb
 # The versions now, for the snapshot, which runs often: read with no network call from the git folder on this
 # machine when there is one: a source that is a folder (file:// or a path) as ls-remote reads it, and the default
 # source (this engine checkout's origin) from this checkout's release tags and origin/main, as it last fetched them.
-# The default source's list that swe_versions read this hour (versions.json's key is the key now) is used in place of
-# the checkout's; its tags read in an earlier hour are added to the checkout's, as a tag stays. A source named by URL is read again (swe_versions) only when versions.json's key is not the key now (swe_vkey:
+# The default source's tags that swe_versions read, in this hour or an earlier one, are added to the checkout's, as a
+# tag stays, and its main read this hour (versions.json's key is the key now) is used in place of origin/main. A source named by URL is read again (swe_versions) only when versions.json's key is not the key now (swe_vkey:
 # another source or hour); a read that fails keeps the last list of that same source (never another's) under the key now, so a source that cannot be
 # reached is not asked again on each snapshot. Prints nothing when no list can be read.
 swe_versionsnow() {
@@ -175,14 +175,14 @@ swe_versionsnow() {
   [ -d "$g" ] || { [ -z "${CONVEYOR_BENCH_SOURCE:-}" ] && g=$HERE m=refs/remotes/origin/main own=1; } || g=''
   if [ -n "$g" ]; then
     # The origin's own read (`bench swe versions`) is newer than this checkout's last fetch: a tag it read and the
-    # checkout has not fetched shows, in the hour of the read and after it.
+    # checkout has not fetched shows, in the hour of the read and after it. A tag the checkout fetched after that read
+    # shows too, in the same hour.
     if [ -n "$own" ]; then
-      vs=$(jq -c --arg k "$(swe_vkey "$src")" 'select(.key == $k) | .versions | arrays' "$SWE_DIR/versions.json" 2>/dev/null) || vs=''
-      [ -z "$vs" ] || { printf '%s\n' "$vs"; return; }
-      pre=$(jq -r --arg s "$src " 'select(.key | strings | startswith($s)) | .versions | arrays | .[] | select(.name != "main") | "\(.commit) refs/tags/\(.name)"' "$SWE_DIR/versions.json" 2>/dev/null) || pre=''
+      pre=$(jq -r --arg s "$src " --arg k "$(swe_vkey "$src")" 'select(.key | strings | startswith($s)) | .key as $h | .versions | arrays | .[]
+        | select(.name != "main" or $h == $k) | "\(.commit) " + (if .name == "main" then "refs/heads/main" else "refs/tags/\(.name)" end)' "$SWE_DIR/versions.json" 2>/dev/null) || pre=''
     fi
     l=$(git -C "$g" for-each-ref --format='%(objectname) %(refname)%(if)%(*objectname)%(then)%0a%(*objectname) %(refname)^{}%(end)' 'refs/tags/v*' "$m" 2>/dev/null) || return 1
-    swe_vlist "$m" <<<"${pre:+$pre$'\n'}$l"; return
+    swe_vlist "$m" <<<"$l${pre:+$'\n'$pre}"; return
   fi
   k=$(swe_vkey "$src") || return 1
   vs=$(jq -c --arg k "$k" 'select(.key == $k) | .versions | arrays // null' "$SWE_DIR/versions.json" 2>/dev/null) || vs=''
@@ -594,8 +594,8 @@ swe_sofar() { # <cost json>
 SWE_STEPS='{"build": "Building", "review": "Reviewing", "fix": "Fixing", "rebase": "Rebasing", "test": "Testing", "land": "Landing", "file": "Filing follow-ups"}'
 SWE_NOSTEP='Running Conveyor. Step unavailable.'
 # With <seen>, the start line shown last (swe_watch; null when none was), the step of each start line after it comes
-# first, one a line: a step that started and ended between two reads is still shown. With no <seen>, or one no longer
-# in the lines, only the last step is shown.
+# first, one a line: a step that started and ended between two reads is still shown, and a review whose judge already
+# reads shows Reviewing before Judging. With no <seen>, or one no longer in the lines, only the last step is shown.
 swe_stepof() { # [<seen>]
   jq -rRs --argjson m "$SWE_STEPS" --arg u "$SWE_NOSTEP" --slurpfile seen <(printf '%s' "${1-}") '[splits("\n") | fromjson? | objects] as $r
     | [$r[] | select(.step == "start" and (.of | type) == "string")] as $a | ($a | last) as $s
@@ -603,7 +603,7 @@ swe_stepof() { # [<seen>]
       else (if $seen == [null] then -1 else [range($a | length) as $i | select($a[$i] == $seen[0]) | $i] | last // ($a | length - 1) end) as $i
         | ($a[$i + 1:-1][] | $m[.of] // $u),
           (if $s.of == "review" and any($r[]; (has("card") | not) and .step == "review" and (.action | strings | startswith("the judge "))
-            and (.at | strings) >= ($s.time | strings)) then "Judging"
+            and (.at | strings) >= ($s.time | strings)) then (if $i < ($a | length) - 1 then $m.review else empty end), "Judging"
           else $m[$s.of] // $u end) end'
 }
 # While a trial's command runs (<pid>) on a task of the run: the phase it is at (swe_phase). An agent arm's is

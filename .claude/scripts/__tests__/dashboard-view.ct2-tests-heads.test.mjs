@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0
+// Control Tower v2's Tests tab (index.html, panels/tests.js): what stays right with no Tests panel drawn or across
+// projects: the Release Tier line Diff Scan draws as the clock passes the limit, and Run scan's Started box of each
+// project.
+// Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
+import assert from 'node:assert/strict';
+import { deliver, tick, settle, cases, panel, TA, T0 } from './dashboard-view.helpers.mjs';
+import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+const { snap, tp } = TA;
+
+// Bug it catches: only a Tests panel's tick drew the head notices again, and a Tests panel collapsed before its first
+// part never draws, so Diff Scan kept the Release Tier line in the normal colour after the limit.
+test('Diff Scan view: the Release Tier line turns to a warning as the clock passes 14 days with both Tests panels collapsed from the start', () => {
+  const d = snap();
+  d.panels.tests.data.tests.releaseTier = { files: 5, lastWhole: new Date(T0 - 13.99 * 86400000).toISOString(), staleDays: 14 };
+  // Reduced motion: a collapse hides the body at once, with no fold timer to run. Both collapse before the first part.
+  const w = v2({ query: '?tab=tests&view=diffscan&project=sample', reducedMotion: true });
+  for (const id of ['tests', 'tests-settings']) panel(w, id).querySelector('.tool.collapse').click();
+  deliver(w, d);
+  for (const id of ['tests', 'tests-settings']) assert.equal(panel(w, id).querySelector('.panel-body').hidden, true, `${id} is not collapsed`);
+  const line = () => panel(w, 'release-diffscan').querySelector('.tests-release');
+  assert.ok(line() && line().classList.contains('chip-quiet'), `a run 13.99 days ago is not drawn in the normal colour: ${line() && line().outerHTML}`);
+  tick(w, 3600000);
+  assert.ok(line() && line().classList.contains('chip-warn'), `the line kept the normal colour after the run passed 14 days: ${line() && line().outerHTML}`);
+});
+
+// Bug it catches: Run scan kept one sent state for the page, so a scan started in a second project replaced the first
+// project's, and a switch back showed Run scan with no Started box before the data showed the scan.
+test('Commit patterns: a scan started in another project keeps the first project\'s Started box', async () => {
+  const d = snap(), m = d.panels.machine.data, t = d.panels.tests.data;
+  m.repos = ['sample', 'widgetshop']; m.projects.push({ ...m.projects[0], repo: 'widgetshop' });
+  t.repos = ['sample', 'widgetshop']; t.others = { widgetshop: { ...JSON.parse(JSON.stringify(t)), repo: 'widgetshop' } };
+  const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
+  const box = () => tp(w).querySelector('.tests-patterns-live');
+  const start = async (repo) => {
+    tp(w).querySelector('[data-act="pattern-run"]').click();
+    await settle(); await settle(); await settle();
+    assert.match(box() ? box().textContent : '', /Started/, `no Started box after the build machine took the scan of ${repo}`);
+  };
+  await start('sample');
+  showAt(w, 'widgetshop');
+  await start('widgetshop');
+  showAt(w, 'sample');
+  assert.match(box() ? box().textContent : '', /Started/, 'the first project\'s Started box is gone after a scan was started in the other');
+});
+
+// Bug it catches: the drawer read its open state from the drawer on the page, which File Explorer removes, so a
+// latest scan the reader closed opened again after a switch to File Explorer and back to Commit Patterns.
+test('Commit patterns: a closed scan drawer stays closed after a switch to File Explorer and back', async () => {
+  const d = snap();
+  d.panels.tests.data.tests.patternScan = { latest: { id: 'scan-1', start: new Date(T0 - 3600000).toISOString(), end: new Date(T0 - 3500000).toISOString(), patterns: [], cards: [] } };
+  const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
+  const dr = () => tp(w).querySelector('.tests-patterns-drawer');
+  assert.equal(dr() && dr().open, true, 'the latest scan does not open in a drawer at first');
+  dr().open = false;
+  await settle();
+  w.document.querySelector('#subribbon [data-sub="explorer"]').click();
+  await settle();
+  w.document.querySelector('#subribbon [data-sub="patterns"]').click();
+  await settle();
+  assert.ok(dr(), 'Commit Patterns has no scan drawer after the switch back');
+  assert.equal(dr().open, false, 'the drawer the reader closed opened again after a switch to File Explorer and back');
+});

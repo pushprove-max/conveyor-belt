@@ -24,6 +24,9 @@ vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/tests-patterns.js
   { window: { DASH_APP: { part: (name, fn) => { api = fn(shared); } } } });
 const X = { id: 'p', signature: 'gnu-only-call', signatureKnown: true };
 const row = (t) => ({ ...api.landedRow(t, X) });
+// A plain-data node for ctx.h in the patternRow() cases: its parts kept in kids, its attributes and events dropped.
+const node = (tag, cls, text) => ({ tag, cls, text, dataset: {}, kids: [], setAttribute() {}, addEventListener() {},
+  append(...k) { this.kids.push(...k); } });
 
 // Bug it catches (issue 3094): a landed pattern shown with the two rates a week of other counts (the model's number
 // before, the code's after) and Helped, not the hits and exposed commits the counter counted on each side.
@@ -59,7 +62,6 @@ test('effLine: a count the time limit ended is not a counted landed pattern', ()
 // gets one anyway. patternRow() is run with a ctx of plain objects: chip() gives {chip, tone}, so the row's chips are
 // read with no page.
 test('patternRow: a matched pattern has the Matches chip of its proof commits, another pattern none', () => {
-  const node = (tag, cls, text) => ({ tag, cls, text, dataset: {}, kids: [], append(...k) { this.kids.push(...k); } });
   shared.S.ctx = { h: node, chip: (chip, tone) => ({ chip, tone }), text: { fill: (el) => el } };
   const chips = (p) => api.patternRow({ id: 's' }, { severity: 'P2', target: 'a.sh', summary: 's', ...p }, [], { why: new Map() }, '')
     .kids.filter((k) => k && k.chip && k.chip.startsWith('Matches'));
@@ -74,7 +76,6 @@ test('patternRow: a matched pattern has the Matches chip of its proof commits, a
 // commit, or draws an Also fits line for a pattern with alsoFits null. fill() keeps its text on the plain object; the
 // links are the real text part's (parts/app-text.js codeEl() and linkTo(), on plain-data nodes), so no page is built.
 test('patternRow: the Also fits line and its linked sample commits, the 0-hit line, the time-limit ending, none for null', () => {
-  const node = (tag, cls, text) => ({ tag, cls, text, dataset: {}, kids: [], append(...k) { this.kids.push(...k); } });
   const app = { h: node, bind: (f) => f() };
   vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-text.js', import.meta.url), 'utf8'),
     { window: { DASH_APP: { core: (fn) => Object.assign(app, fn(app)) } } });
@@ -98,12 +99,10 @@ test('patternRow: the Also fits line and its linked sample commits, the 0-hit li
 
 // Bug it catches (issue 3092): a card whose RULE is like a rule the project has (its note, psnotes(),
 // lib/patternscan.sh) shows no note in the drawer, or shows it somewhere other than under its title (after the body,
-// or on another card, or not at all on a card that has proof commits, as each scanned card has), or a card with no
-// note gets an empty line. The card's row is drawn by patternRow() with a ctx of plain nodes; fill() keeps its text,
-// so the row's parts are read in order with no page.
+// or on another card, or not at all on a card that has proof commits), or a card with no note gets an empty line.
+// The card's row is drawn by patternRow() with a ctx of plain nodes; fill() keeps its text, so the row's parts are
+// read in order with no page.
 test('patternRow: a card\'s similar-rule note shows under its title, a card with no note has none', () => {
-  const node = (tag, cls, text) => ({ tag, cls, text, dataset: {}, kids: [], setAttribute() {}, addEventListener() {},
-    append(...k) { this.kids.push(...k); } });
   shared.S.ctx = { h: node, chip: (chip, tone) => ({ chip, tone }), textRows: (s, cls) => node('div', cls, s),
     text: { fill: (el, s) => { el.text = s; return el; } } };
   const NOTE = 'Similar to a rule you have, in `.conveyor/rules/a.md`: Never call sed -i.';

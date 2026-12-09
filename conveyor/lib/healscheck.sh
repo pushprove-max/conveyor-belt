@@ -18,8 +18,8 @@
 # that mark). A stopped or failed check drops nothing and marks nothing.
 # Its record, HEALSCHECK: {id, repo, sha (main's commit), started, ended, state: running | done | stopped | failed, pid
 # and pidStarted (p_started(), lib/portable.sh: a pid used again by another process is not the runner) while it runs, reason (failed: why), steps: [{name: first | second | files, done, of}], usd, counts: {fixedDropped,
-# fixedUnchanged, open, unsure}, models: {first: {model, entries, usd, open}, second: {model, entries, usd, open}}} (model,
-# the model healsmodel() gave the reader as the run started; open, the entries each reader marked open, once done), failedAt (a check failed by a call: HEALSCHECKFAILED, which then holds that
+# fixedUnchanged, open, unsure}, models: {first: {model, effort, entries, usd, open}, second: {model, effort, entries, usd, open}}} (model
+# and effort, the ones healsmodel() gave the reader as the run started; open, the entries each reader marked open, once done), failedAt (a check failed by a call: HEALSCHECKFAILED, which then holds that
 # call's ask, out and err; a later failed check writes over it, a check that passes leaves it; none when they could
 # not be copied, and the reason says so), written at the start,
 # after each group and at the end; a new check replaces it. Each call's usage, read by its CLI's own reader, is priced
@@ -162,8 +162,10 @@ healscheckrun() { # <w> <the record>
   HCACCT=$(ctlacct "$(ctl 2>/dev/null)"); claudedyn # CLAUDE_DYN, CLAUDE_HL (lib/control.sh)
   # Each step's model, read at the start: a `control heals` while the check runs is for the next one.
   m1=$(healsmodel check.first) && m2=$(healsmodel check.second) || { HCWHY="the models of the check's steps could not be read"; rc=1; }
-  # The record keeps the model of each reader: the Board names it, and prices the next check from this one only on it.
-  [ $rc != 0 ] || healscheckset --argjson a "$m1" --argjson b "$m2" '.models.first.model = $a.model | .models.second.model = $b.model' || rc=1
+  # The record keeps the model and effort of each reader: the Board names the model, and prices the next check from
+  # this one only on the same models at the same efforts.
+  [ $rc != 0 ] || healscheckset --argjson a "$m1" --argjson b "$m2" \
+    '.models.first.model = $a.model | .models.first.effort = $a.effort | .models.second.model = $b.model | .models.second.effort = $b.effort' || rc=1
   [ $rc != 0 ] || healscheckstep first "$m1" "$w/entries" || rc=$?
   if [ $rc = 0 ]; then
     jq -c --slurpfile v "$w/first.v" '. as $x | select(any($v[]; .id == $x.id and .v == "OPEN") | not)' "$w/entries" > "$w/second.in" \

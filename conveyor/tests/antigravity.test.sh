@@ -144,7 +144,7 @@ t_agytimeout() {
   grep -qx -- '--print-timeout' "$STUB/agy-args" && grep -qx 3s "$STUB/agy-args" || fail "agy was not given the step's time limit: $(cat "$STUB/agy-args")"
   ! grep -qx -- '--effort' "$STUB/agy-args" || fail "control model antigravity gem-1 (no effort): agy was given an --effort: $(cat "$STUB/agy-args")"
   grep -q '^build: agy ended at the step time limit, buildTimeout (3s), with no answer (exit 124, the 3s timeout)' <<<"$(st 'select(.issue == 8 and .step == "blocked") | .reason')" \
-    || fail "the agy session that never answered (stuck 1s, buildTimeout 3s) is not blocked at its time limit with a reason that names agy: $(st 'select(.issue == 8 and .step == "blocked") | .reason') $(cat "$T/$CASE/run.out")"
+    || fail "the agy session that never answered (stuck 60s, buildTimeout 3s) is not blocked at its time limit with a reason that names agy: $(st 'select(.issue == 8 and .step == "blocked") | .reason') $(cat "$T/$CASE/run.out")"
 }
 
 # Bugs: agy's sign-in check does not ask agy headless, or with no sign-in does not fail and say the command that
@@ -356,21 +356,37 @@ t_agyguardlink() {
   command -v node >/dev/null || fail "node is needed to run the guard hook as agy would"
   mkdir -p "$w" "$w.rv" && echo s > "$o" && echo a > "$w/a.txt" && echo d > "$w.rv/staged.diff" && ln -s "$o" "$w/link.txt" \
     || fail "the worktree with a link out of it was not made"
+  local calls=() wants=() ans i
   for t in "view_file AbsolutePath" "read_file Path"; do
     for c in "$w/link.txt deny" "$w/a.txt allow" "$w/gone.txt deny" "$w.rv/staged.diff allow" "a.txt allow" "$o deny"; do
-      a=$(jq -cn --arg t "${t% *}" --arg k "${t#* }" --arg p "${c% *}" '{toolCall: {name: $t, args: {($k): $p}}}')
-      out=$(node "$SRC/agy/guard.mjs" --readonly "$w" <<<"$a" 2>/dev/null)
-      if [ "${c#* }" = deny ]; then grep -qF '"decision":"deny"' <<<"$out" || fail "guard --readonly $w, given $a: not refused: $out"
-      else [ "$out" = '{"decision":"auto_approve"}' ] || fail "guard --readonly $w, given $a: not auto_approve: $out"; fi
+      calls+=("$(jq -cn --arg t "${t% *}" --arg k "${t#* }" --arg p "${c% *}" '{toolCall: {name: $t, args: {($k): $p}}}')"); wants+=("${c#* }")
     done
   done
   for a in '{"Path": "a.txt", "Content": "x"}' '{"Path": "a.txt", "Target": "a", "Replacement": "b"}'; do
-    for t in write_file edit_file; do
-      out=$(jq -cn --arg t "$t" --argjson a "$a" '{toolCall: {name: $t, args: $a}}' | node "$SRC/agy/guard.mjs" --readonly "$w" 2>/dev/null)
-      grep -qF "\"decision\":\"deny\",\"reason\":\"conveyor: this session only reads: the tool $t is refused" <<<"$out" \
-        || fail "guard --readonly $w, given $t $a: not refused as a write: $out"
-    done
+    for t in write_file edit_file; do calls+=("$(jq -cn --arg t "$t" --argjson a "$a" '{toolCall: {name: $t, args: $a}}')"); wants+=("write $t"); done
   done
+  out=$(printf -- '--readonly\t%s\n' "${calls[@]}" | agydecide "$w") || fail "decide() of guard.mjs could not be run: $out"
+  mapfile -t ans <<<"$out"
+  for i in "${!calls[@]}"; do
+    case ${wants[i]} in
+      deny) grep -qF '"decision":"deny"' <<<"${ans[i]-}" || fail "guard --readonly $w, given ${calls[i]}: not refused: ${ans[i]-}" ;;
+      allow) [ "${ans[i]-}" = '{"decision":"auto_approve"}' ] || fail "guard --readonly $w, given ${calls[i]}: not auto_approve: ${ans[i]-}" ;;
+      *) grep -qF "\"decision\":\"deny\",\"reason\":\"conveyor: this session only reads: the tool ${wants[i]#write } is refused" <<<"${ans[i]-}" \
+        || fail "guard --readonly $w, given ${calls[i]}: not refused as a write: ${ans[i]-}" ;;
+    esac
+  done
+}
+# agydecide <worktree>: each line on stdin, <the settings file or --readonly> TAB <the call>, answered by guard.mjs's
+# decide() in one Node run, a line each: the hook's JSON answer, or an empty line for none. The hook as agy starts it,
+# one Node a call, keeps its own cases (t_agyguardtools).
+agydecide() {
+  node --input-type=module -e '
+const { decide } = await import(process.argv[1])
+const { readFileSync } = await import("node:fs")
+for (const l of readFileSync(0, "utf8").split("\n").filter((x) => x !== "")) {
+  const t = l.indexOf("\t"), a = decide(l.slice(0, t), process.argv[2], () => l.slice(t + 1))
+  console.log(a ? JSON.stringify(a) : "")
+}' "$SRC/agy/guard.mjs" "$1"
 }
 
 # Bug: the builder guard did not map agy's file tools now (read_file, write_file, edit_file), so it refused every file
@@ -458,10 +474,11 @@ t_agyhookslink() {
   # variant of another one here: on a volume that ignores case, H.json beside h.json was the same name, and its ln failed.
   local upper='{"decision":"auto_approve"}'
   [ -e "$w/.AGENTS" ] && upper='{"decision":"deny","reason":"conveyor: this call names .agents/'
+  # Each row is a mode, a call and the start of its answer; all of them are answered by one Node run below.
+  local rows=() wants=() ans i
   while IFS=$'\t' read -r mode c want; do
     [ "$mode" = builder ] && mode=$s
-    out=$(node "$SRC/agy/guard.mjs" "$mode" "$w" <<<"{\"toolCall\": $c}" 2>/dev/null)
-    [[ $out == "$want"* ]] || fail "guard $mode $w, given {toolCall: $c}: answered $out, not $want"
+    rows+=("$mode	{\"toolCall\": $c}"); wants+=("$want")
   done <<EOF
 builder	{"name": "read_file", "args": {"Path": "h2.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name": "read_file", "args": {"Path": "hl.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
@@ -473,12 +490,9 @@ builder	{"name": "write_file", "args": {"Path": "d/../../.agents/hooks.json", "C
 --readonly	{"name": "read_file", "args": {"Path": "f.txt"}}	{"decision":"deny","reason":"conveyor: this session reads only in
 --readonly	{"name": "read_file", "args": {"Path": "b.txt"}}	{"decision":"auto_approve"}
 EOF
-  # Bug: a name check read any path that starts with `..` as a way out of the folder, so a write to an entry named
-  # ..new.json in .agents (through the link ag, or named directly) was auto-approved.
-  while IFS=$'\t' read -r c want; do
-    out=$(node "$SRC/agy/guard.mjs" "$s" "$w" <<<"{\"toolCall\": $c}" 2>/dev/null)
-    [[ $out == "$want"* ]] || fail "guard $s $w, given {toolCall: $c}: answered $out, not $want"
-  done <<EOF
+  # Bug: a write to an entry named ..new.json in .agents was auto-approved: named directly, as a name check read any
+  # path that starts with `..` as a way out of the folder; through the link ag, as the check did not follow the link.
+  while IFS=$'\t' read -r c want; do rows+=("$s	{\"toolCall\": $c}"); wants+=("$want"); done <<EOF
 {"name": "read_file", "args": {"Path": "h.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 {"name": "view_file", "args": {"AbsolutePath": "$w/h.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 {"name": "edit_file", "args": {"Path": "h.json", "Target": "a", "Replacement": "b"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
@@ -491,6 +505,11 @@ EOF
 {"name": "read_file", "args": {"Path": "b.txt"}}	{"decision":"auto_approve"}
 {"name": "write_file", "args": {"Path": "sub/c.txt", "Content": "x"}}	{"decision":"auto_approve"}
 EOF
+  out=$(printf '%s\n' "${rows[@]}" | agydecide "$w") || fail "decide() of guard.mjs could not be run: $out"
+  mapfile -t ans <<<"$out"
+  for i in "${!rows[@]}"; do
+    [[ ${ans[i]-} == "${wants[i]}"* ]] || fail "guard ${rows[i]%%	*} $w, given ${rows[i]#*	}: answered ${ans[i]-}, not ${wants[i]}"
+  done
 }
 
 # Bugs: an Antigravity judge with no effort ran at medium, where agy takes its own default for the model: the judge

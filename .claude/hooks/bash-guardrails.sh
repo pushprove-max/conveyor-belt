@@ -26,6 +26,10 @@ Instead: git checkout .claude/hooks/lib/strip-quoted.sh, then run the command ag
 . "${BASH_SOURCE[0]%/*}/../../conveyor/lib/portable.sh" 2>/dev/null
 type p_realpath >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/lib/portable.sh, so it cannot judge a path. Restore it (git checkout conveyor/lib/portable.sh) and retry.
 Instead: git checkout conveyor/lib/portable.sh, then run the command again." >&2; exit 2; }
+# split_search_segments, seg_words, load_words and shq, shared with mac-test-refusal.sh. Without them no segment is read.
+. "${BASH_SOURCE[0]%/*}/lib/shell-words.sh" 2>/dev/null
+type load_words >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load .claude/hooks/lib/shell-words.sh, so it cannot screen this command. Restore it (git checkout .claude/hooks/lib/shell-words.sh) and retry.
+Instead: git checkout .claude/hooks/lib/shell-words.sh, then run the command again." >&2; exit 2; }
 # Each git call of this guard runs under GIT_LIMIT seconds (guard_git), well inside the hook's own limit
 # (hooks/hooks.json): a git call that hangs, or is slow on a busy machine, otherwise uses all of it, and Claude Code
 # then blocks the command with no reason.
@@ -81,13 +85,41 @@ Instead: stop and report this: the engine set the session's deadline wrong (conv
 # ways the `timeout` check (wr_deadline) does not see: one ended its turn while a background run it started still ran,
 # and the CLI waited on that run until the session's timeout stopped both; others went on with new work until it
 # stopped them. So a background run (tool_input.run_in_background true) whose Bash-tool limit (tool_input.timeout in
-# ms, else Claude Code's default of 600000 for a background run) reaches the deadline is refused, as is a value of
+# ms, else Claude Code's default of 600000 for a background run; or the command's own timeout when wr_bg_shell reads
+# a shorter one) reaches the deadline is refused, as is a value of
 # either field that is not one of those shapes. And once the session has under WR_NOTE seconds left, its next Bash call
 # is refused, once for each session and deadline (a resumed session has a new one), with a notice to finish and end:
-# the session runs the call again if it needs it to end. A Codex or OpenCode call has no run_in_background, so only
-# the notice applies. It sits above every rule that can exit 0 or rewrite the call (the search rewrite keeps the
-# call's run_in_background), so none of them lets a call past it.
+# the session runs the call again if it needs it to end. A Codex call has no run_in_background, so only the notice
+# applies; an OpenCode one maps its background flag to it (conveyor/opencode/v2/server.mjs). It sits above every rule
+# that can exit 0 or rewrite the call (the search rewrite keeps the call's run_in_background), so none of them lets a
+# call past it.
 WR_NOTE=600
+# wr_bg_shell <command>: prints the seconds that the command's own timeouts bound it to, when it has the shape of the
+# brief's background run (WAITBG, conveyor/lib/waittext.sh): commands cut by ;, a lone & or a line end, each one of
+# `rm -f <file>...`, `echo <word>...` or `timeout <whole seconds over 0> <command>...` (the sum of those). Fails on any
+# other shape, so the Bash tool's limit is judged alone: a pipe, && or ||, a $( ), a backtick, a <( ) or >( ), a
+# here-document, another command word, a timeout option or a duration with a unit. Accepted gap: a redirect to a
+# named pipe can still wait.
+wr_bg_shell() {
+  local seg x s=0 n=0
+  local -a bw
+  [[ $1 != *'$('* && $1 != *'`'* && $1 != *'<('* && $1 != *'>('* && $1 != *'<<'* ]] || return 1
+  while IFS= read -r -d '' seg; do
+    [ "${seg:0:1}" = 0 ] || return 1
+    mapfile -d '' -t bw < <(seg_words "${seg:1}")
+    [ ${#bw[@]} -gt 0 ] || continue
+    case ${bw[0]} in
+      rm) [ "${bw[1]-}" = -f ] && [ ${#bw[@]} -gt 2 ] || return 1
+          for x in "${bw[@]:2}"; do [[ $x != -* ]] || return 1; done ;;
+      echo) ;;
+      # GNU timeout takes 0 as no limit, so a duration starts with 1 to 9; nine digits at most keep the sum a number.
+      timeout) [[ ${bw[1]-} =~ ^[1-9][0-9]{0,8}$ ]] && [ ${#bw[@]} -gt 2 ] || return 1
+               s=$((s + bw[1])); n=$((n + 1)) ;;
+      *) return 1 ;;
+    esac
+  done < <(split_search_segments "$1" '\0')
+  [ "$n" -gt 0 ] && echo "$s"
+}
 # A foreground call that runs `sleep` (the wait loop of the brief, WAITLOOP in conveyor/lib/waittext.sh, which ends
 # within its 4 minutes) with under WR_WAIT seconds left can still sleep when the session's timeout stops it: it is
 # refused then. Any `sleep` word counts, in quotes too, so no form of the loop gets past.
@@ -97,12 +129,16 @@ if [ -n "${CONVEYOR_CARD:-}" ] && [ -n "${CONVEYOR_DEADLINE:-}" ]; then
   WR_BGMS=$(jq -r '.tool_input | (.run_in_background // false) as $b
     | if $b == false then "fg" elif $b != true then "run_in_background \($b | tojson)"
       else (.timeout // 600000) as $t | if ($t | type) == "number" and $t > 0 and $t == ($t | floor) then $t else "timeout \($t | tojson)" end end' <<<"$INPUT")
+  WR_BGBY="the Bash tool's timeout"
+  if [[ $WR_BGMS =~ ^[0-9]+$ ]] && WR_BGS=$(wr_bg_shell "$CMD") && [ $((WR_BGS * 1000)) -lt "$WR_BGMS" ]; then
+    WR_BGMS=$((WR_BGS * 1000)) WR_BGBY="the command's own timeout"
+  fi
   case $WR_BGMS in
     fg) [ "$WR_LEFT" -ge "$WR_WAIT" ] || ! [[ $CMD =~ (^|[^A-Za-z0-9_.-])sleep($|[^A-Za-z0-9_.-]) ]] || { echo "BLOCKED: this session ends in ${WR_LEFT}s, and this command waits (sleep): a wait of the brief can run up to 4 minutes, so the session's own timeout may stop it, and the card blocks with no result.
 Instead: wait no more. End your turn with your reply, and report a run with no exit-status file as unfinished." >&2; exit 2; } ;;
     *[!0-9]*|'') echo "BLOCKED: the guard cannot read the Bash tool's ${WR_BGMS:-input}, so it cannot tell whether this background run ends before this session does (${WR_LEFT}s left).
 Instead: run it with run_in_background true and a timeout of a whole number of milliseconds under $((WR_LEFT * 1000)), or in the foreground." >&2; exit 2 ;;
-    *) [ $((WR_BGMS / 1000)) -lt "$WR_LEFT" ] || { echo "BLOCKED: this background run may go on for $((WR_BGMS / 1000))s (the Bash tool's timeout), until or past the end of this session, which has ${WR_LEFT}s left. A session that ends its turn waits on its background runs, so the session's own timeout stops it there, and the card blocks with no result.
+    *) [ $((WR_BGMS / 1000)) -lt "$WR_LEFT" ] || { echo "BLOCKED: this background run may go on for $((WR_BGMS / 1000))s ($WR_BGBY), until or past the end of this session, which has ${WR_LEFT}s left. A session that ends its turn waits on its background runs, so the session's own timeout stops it there, and the card blocks with no result.
 Instead: give the Bash tool a timeout under $((WR_LEFT * 1000)) ms, or start no more long runs and end with what you know." >&2; exit 2; } ;;
   esac
   if [ "$WR_LEFT" -lt "$WR_NOTE" ]; then
@@ -158,8 +194,9 @@ HEAP_FIX=''
   # arguments may legitimately spell out a node invocation
   # (`npm run test:unit -- node --test x.ts`). Leading `VAR=value` assignments
   # and `env` are prefixes, not the command: `CI=1 npm run test:unit` is npm.
+  # A search (rg, grep) runs none of its words: `rg -e node -e '--test'` got the heap flag among rg's options.
   SEG_HEAD=$(echo "$SEG" | sed -E ':a; s/^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|env)[[:space:]]+//; ta')
-  [ "$(echo "$SEG_HEAD" | awk '{print $1}')" = "npm" ] && continue
+  case "$(echo "$SEG_HEAD" | awk '{print $1}')" in npm|rg|grep|egrep|fgrep) continue ;; esac
 
   echo "$SEG" | grep -qE '(^|[[:space:]])(node|npx[[:space:]]+tsx)([[:space:]]+[^[:space:]]+)*[[:space:]]+--test([[:space:]]|$)' || continue
 
@@ -219,11 +256,6 @@ Instead: npm run test:unit (or npm run test:guards, or npm run test:files -- <fi
     exit 2
   fi
 fi
-
-# split_search_segments, seg_words, load_words and shq, shared with mac-test-refusal.sh. Without them no segment is read.
-. "${BASH_SOURCE[0]%/*}/lib/shell-words.sh" 2>/dev/null
-type load_words >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load .claude/hooks/lib/shell-words.sh, so it cannot screen this command. Restore it (git checkout .claude/hooks/lib/shell-words.sh) and retry.
-Instead: git checkout .claude/hooks/lib/shell-words.sh, then run the command again." >&2; exit 2; }
 
 # SUBST = $1 with every `$NAME` / `${NAME}` (name $2) replaced by $3.
 subst_var() {
@@ -446,8 +478,8 @@ Instead: make this change with the Edit tool, not a shell write." >&2
 # the whole command refused `echo "open('app/x', 'w')"` beside any node call,
 # and no retry could clear it.
 # A heredoc body is script when the declaring segment, or a segment piped
-# after it on that line, runs python/node; the rest is split as one text so a
-# multi-line quote holds.
+# after it on that line, runs python/node with its program from stdin (stdin_runner), up to the first that does;
+# the rest is split as one text so a multi-line quote holds.
 # ponytail: knows the wrappers unwrap knows, and `sudo` with its options. Add one when it shows up.
 # SH_DIR = the folder `env -C` runs the script in (unwrap's ENV_DIR), '' for none; the caller's ENV_DIR is kept, as
 # a redirect on the segment is the shell's, in the shell's folder.
@@ -617,9 +649,11 @@ stdin_runner() {
   for A in "${SH_ARGS[@]}"; do
     [ "$SKIP" = 1 ] && { SKIP=0; continue; }
     case "$A" in
-      '>'|'>>'|'<'|[0-9]'>'|[0-9]'>>'|'&>') SKIP=1 ;;
+      # A redirect alone in its word takes the next word: `python3 << EOF` reads its program from stdin, not file EOF.
+      # A redirect may name its fd: `python3 0<< EOF` reads its program from stdin too.
+      '>'|'>>'|'<'|'<<'|'<<-'|'<<<'|[0-9]'>'|[0-9]'>>'|[0-9]'<'|[0-9]'<<'|[0-9]'<<-'|[0-9]'<<<'|'&>') SKIP=1 ;;
       -) return 0 ;;
-      '>'*|'<'*|[0-9]'>'*|'&>'*) ;;
+      '>'*|'<'*|[0-9]'>'*|[0-9]'<'*|'&>'*) ;;
       -c|-e|-m|-p|--eval|--print|-c*|-e*|-m*) return 1 ;;
       # Options whose value is the next word, not a script file.
       -W|-X|--check-hash-based-pycs|-r|--require|--import|--loader|--input-type) SKIP=1 ;;
@@ -627,6 +661,13 @@ stdin_runner() {
       *) return 1 ;;
     esac
   done
+}
+# word_match <ERE> <word>...: 0 when a whole word matches the ERE (`^` and `$` at the word's ends). A line inside a
+# word is no option: `sed $'a\\\n-i'` runs with one word, its script, and `printf '%s\n' "$@" | grep` read its `-i`.
+word_match() {
+  local re=$1 w; shift
+  for w; do [[ $w =~ $re ]] && return 0; done
+  return 1
 }
 # xargs_feed <producer word>...: adds to TGT, each with a `/`, the producer's operands less rg/grep's patterns (each
 # -e/-f value, else the first operand unless `--files` or `--type-list` sits anywhere). Words stay whole, bytes as given.
@@ -680,10 +721,13 @@ while IFS= read -r LINE; do
     if [ "$PIPED" = 1 ]; then
       [ "${SEG:0:1}" = 1 ] || PIPED=0
       # Each runner in the pipe can run the body: a stage before it can copy the body to its stdin, in any folder.
-      [ "$PIPED" = 1 ] && stdin_runner "${SEG:1}" && KEEP_DIRS+=("$SH_DIR")
+      # Past the first stage that runs the body as its script, the stdin of a stage is that runner's output.
+      [ "$PIPED" = 1 ] && stdin_runner "${SEG:1}" && { KEEP_DIRS+=("$SH_DIR"); PIPED=0; }
     fi
     heredoc_delim "${SEG:1}" || continue
-    KEEP_DIRS=() PIPED=1; script_head "${SEG:1}" && KEEP_DIRS=("$SH_DIR")
+    # The declaring runner reads the body as its script only as stdin_runner says: `python3 -c "...stdin.read()"`
+    # reads it as data.
+    KEEP_DIRS=() PIPED=1; stdin_runner "${SEG:1}" && { KEEP_DIRS=("$SH_DIR"); PIPED=0; }
   done < <(split_search_segments "$LINE")
 done <<<"$CMD"
 RD_RE='^[0-9&]?>>?[|]?(.*)$' # a redirect's target. Shell text only: heredoc bodies, quoted or escaped `>` are data.
@@ -745,7 +789,7 @@ for i in "${!SH_SEGS[@]}"; do
     *) continue ;;
   esac
   shift
-  printf '%s\n' "$@" | grep -qE '^-[A-Za-z0-9]*i|^--in-place' || continue
+  word_match '^-[A-Za-z0-9]*i|^--in-place' "$@" || continue
   for W in "${TGT[@]}"; do src_path "$W" && write_block "${W%/}"; done
   # The script is text, not a target: `s|/app/|/dist/|` on a /tmp file is fine.
   HAVE_CODE=0 SKIP=0
@@ -1103,7 +1147,7 @@ for i in "${!SRCH_TEXT[@]}"; do
   fi
   case "$TOOL" in
     rg) SHORT_VALUED=$RG_SHORT_VALUED; LONG_VALUED=$RG_LONG_VALUED ;;
-    grep) printf '%s\n' "$@" | grep -qE '^-[a-zA-Z]*[rR]|^--(dereference-)?recursive$' || continue
+    grep) word_match '^-[a-zA-Z]*[rR]|^--(dereference-)?recursive$' "$@" || continue
           SHORT_VALUED=$GREP_SHORT_VALUED; LONG_VALUED=$GREP_LONG_VALUED ;;
     *) continue ;;
   esac
@@ -1220,8 +1264,8 @@ done
 # written twice, and a segment left with no command at all starts no job.
 # STRIP_BAD = an env -S text env_split cannot read, '' for none; STRIP_OPT = an env option word env_opt refuses, ''
 # for none (the words from it on are left as they are). STRIP_CLEAR = 1 when an env option clears the environment;
-# STRIP_UNSET = the names env options unset, each with a space either side (' ' for none; `?` for an option value
-# the guard cannot read, as it can expand to any name or to more options). Both count the options
+# STRIP_UNSET = the names env options unset, each with a space either side (' ' for none; `?` for an -u value that
+# is not a plain name, as it can name any variable). Both count the options
 # read from -S text and from every env of the prefix.
 strip_prefix() { # reduces WORDS to the real command word and its arguments
   local rest
@@ -1235,12 +1279,10 @@ strip_prefix() { # reduces WORDS to the real command word and its arguments
         while [[ ${WORDS[0]-} == -* ]]; do
           env_opt "${WORDS[0]}" "${WORDS[1]-}" || { STRIP_OPT=${WORDS[0]}; return 0; }
           [ "$EO_I" = 0 ] || STRIP_CLEAR=1
-          # Bash can split or expand an option value with a `$`, a backtick, a glob or a brace into more words (`-C $D`
-          # with D='/tmp -u AWS_PROFILE'), so the options env gets are unknown: kept as `?`. Of -u, only a plain
-          # name is known; any other value can name any variable, so it is kept as `?` too.
-          # The option word is read whole, as env_opt keeps no value for an option such as `--block-signal=$A`.
-          if [[ ${WORDS[0]} =~ [\`\$*?[{] ]] || { [ "$EO_N" = 2 ] && [[ $EO_V =~ [\`\$*?[{] ]]; }; then STRIP_UNSET+="? "
-          elif [ "$EO_K" = u ]; then
+          # Of -u, only a plain name is known; any other value can name any variable, so it is kept as `?`. An option
+          # word or value that Bash can split or expand into more words (`-C $D` with D='/tmp -u AWS_PROFILE') is
+          # refused by the AWS prefix check (AWS_PLAIN_RE), the one reader of STRIP_UNSET.
+          if [ "$EO_K" = u ]; then
             if [[ $EO_V =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then STRIP_UNSET+="$EO_V "; else STRIP_UNSET+="? "; fi
           fi
           rest=("${WORDS[@]:EO_N}")
@@ -1381,7 +1423,8 @@ done
 # allowed): a command of test.wholeCommands with no case named (no word after it but options and redirections, and no
 # CONVEYOR_SHELL_TEST_CASE=<cases> before it); test.changed a second time in the session (one marker per card and
 # session id, in CONVEYOR_GUARD_STATE, else ~/.cache/conveyor/changed-runs); and node --test over a folder, a glob or
-# nothing (node then runs every test file it finds) rather than named files. A run that names cases or files passes.
+# nothing (node then runs every test file it finds) rather than named files. A run that names cases or files passes,
+# unless the rule Only the Test step runs tests is on: that rule refuses every test command (below).
 # A command or folder is read from the directory the call's cd or pushd moved to, and test.changed twice in one call
 # is refused as a second run.
 # Accepted gaps: a command run from a script or `bash -c` text is not seen, and a test.changed run a later hook
@@ -1444,10 +1487,10 @@ if [ -n "${CONVEYOR_CARD:-}" ] && WR_PACK=$(cat "${CLAUDE_PROJECT_DIR:-.}/.conve
   # The engine's short-summary wrapper (below, where a test command is rewritten), beside this hook.
   WR_TB=$(cd "${BASH_SOURCE[0]%/*}/../../conveyor/tools" 2>/dev/null && pwd -P)/testbrief.sh
   # WR_PACKRUN: the pack's own test commands, also wrapped though their names are not a test runner's: test.changed,
-  # and the command word of test.command and of test.fileCommand (past NAME=VALUE words, options, a duration and the
-  # wrappers named below).
+  # and the command word of test.command, test.fileCommand and test.full (past NAME=VALUE words, options, a duration
+  # and the wrappers named below).
   WR_PACKRUN=("$WR_CHANGED")
-  for WR_F in command fileCommand; do
+  for WR_F in command fileCommand full; do
     load_words "$(jq -r --arg f "$WR_F" '.test[$f] // "" | strings' <<<"$WR_PACK" 2>/dev/null)"
     for WR_X in "${WORDS[@]}"; do
       case "$WR_X" in [A-Za-z_]*=*|-*|+*) continue ;; esac
@@ -1508,20 +1551,27 @@ Instead: write the command's words after env without -S." >&2; exit 2; }
       continue
     fi
     # A test command, whose time counts to the session's test budget (below): node --test, a *.test.sh, pytest,
-    # vitest or jest, also as `python3 -m pytest` or `npx vitest`. WR_PLAIN: one of them, or one of the pack's own test
-    # commands (WR_PACKRUN), not run through testbrief.sh.
+    # vitest or jest, also as `python3 -m pytest` or `npx vitest`, a Python test file (`python3 x.test.py`,
+    # `python3 test_x.py`), and a package script named test or test:*/test-* (`npm test`, `npm run test:files`,
+    # `yarn test:files`). WR_PLAIN: one of them, or one of the pack's own test commands (WR_PACKRUN), not run through
+    # testbrief.sh.
     WR_ST=$WR_TESTS; WR_TESTS=0
     case "${WR_HEAD##*/}" in
       *.test.sh|pytest|vitest|jest) WR_TESTS=1 ;;
-      node) printf '%s\n' "${WR_W[@]}" | grep -qx -- '--test' && WR_TESTS=1 ;;
-      python|python3|npx|pnpx|bunx|yarn|pnpm) case "${WR_ARGS[0]:-}" in pytest|vitest|jest) WR_TESTS=1 ;; esac ;;
+      node) word_match '^--test$' "${WR_W[@]}" && WR_TESTS=1 ;;
+      python|python3) case "${WR_ARGS[0]:-}" in pytest|*.test.py|test_*.py|*/test_*.py) WR_TESTS=1 ;; esac ;;
+      npx|pnpx|bunx) case "${WR_ARGS[0]:-}" in pytest|vitest|jest) WR_TESTS=1 ;; esac ;;
+      npm|yarn|pnpm|bun)
+        WR_X=${WR_ARGS[0]:-}; case "$WR_X" in run|run-script) WR_X=${WR_ARGS[1]:-} ;; esac
+        case "$WR_X" in test|t|tst|test:*|test-*|vitest|jest) WR_TESTS=1 ;; esac ;;
     esac
     # The rule Only the Test step runs tests on (CONVEYOR_TESTSTEPONLY=1, set by conveyor/lib/session.sh builder()
     # from teststeponly(), lib/prompts.sh): a card's session runs no test at all, a named case or file included. A
     # test command is one of those above, or one of the pack's own (WR_PACKRUN, test.wholeCommands).
     # WR_HO: the retired selection script's hand-over, .conveyor/test-changed.sh, which main's pack still names until
     # the change that retires it lands. It runs a test file or the whole suite, so it counts as one of the pack's own
-    # test commands; with --checks it runs the static checks alone (.conveyor/checks.sh), which are no test run.
+    # test commands; with --checks it runs the project's checks alone (.conveyor/checks.sh): no test file, though they
+    # run the changed engine files' unit cases (conveyor/unit/unit.sh), as the loop does after each session too.
     WR_HO=0; wr_cmd "$WR_HEAD" .conveyor/test-changed.sh && [ "${WR_W[WR_I + 1]-}" != --checks ] && WR_HO=1
     if [ "${CONVEYOR_TESTSTEPONLY:-}" = 1 ]; then
       WR_ONE=$((WR_TESTS | WR_HO))
@@ -1539,7 +1589,7 @@ Instead: name the cases: $WR_C <case> [<case> ...]." >&2
       exit 2
     done
     if wr_cmd "$WR_HEAD" "$WR_CHANGED"; then WR_RUNS_CHANGED=$((WR_RUNS_CHANGED + 1)); fi
-    if [ "${WR_HEAD##*/}" = node ] && printf '%s\n' "${WR_W[@]}" | grep -qx -- '--test'; then
+    if [ "${WR_HEAD##*/}" = node ] && word_match '^--test$' "${WR_W[@]}"; then
       # node's options that take the next word (the rest take none, or theirs after =).
       WR_ARGS=(); WR_I=$((WR_I + 1)); WR_BAD=''
       while [ $WR_I -lt ${#WR_W[@]} ]; do

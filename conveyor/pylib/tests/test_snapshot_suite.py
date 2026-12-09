@@ -28,6 +28,7 @@ procs = importlib.import_module("pylib.snapshot.procs")
 jqv = importlib.import_module("pylib.snapshot.jqv")
 snapfix = importlib.import_module("pylib.tests.snapfix")
 suite = importlib.import_module("pylib.snapshot.suite")
+bench = importlib.import_module("pylib.snapshot.bench")
 enc = jqv.enc
 
 NOW = snapfix.NOW
@@ -395,6 +396,25 @@ class Same(unittest.TestCase):
             py, kept = self.compare(False, {**BARE, "bench": {"versions": fresh}}, gone=bundle)
         self.assertEqual(py["bench"], {"versions": fresh})
         self.assertEqual(kept, {"key": f"{bundle} 2026-11-10T12", "versions": fresh})
+
+    def test_own_source_fetched_tag(self):
+        """Bug caught: with this checkout's origin as the bench source, versionsnow() gave the list `bench swe
+        versions` kept this hour in place of the checkout's tags, so a release tag fetched after that read (v1.1.0)
+        stayed hidden until the hour turned. The kept main, read from the origin itself, still stands over the
+        checkout's older origin/main."""
+        with tempfile.TemporaryDirectory() as d:
+            repo, st, url = os.path.join(d, "eng"), os.path.join(d, "st"), "https://example.com/eng.git"
+            gitdo(d, "init", "-q", "-b", "main", repo)
+            c1 = commit(repo, "a")
+            gitdo(repo, "tag", "v1.0.0")
+            c2 = commit(repo, "b")
+            gitdo(repo, "tag", "v1.1.0")
+            gitdo(repo, "remote", "add", "origin", url)
+            gitdo(repo, "update-ref", "refs/remotes/origin/main", c1)
+            write(os.path.join(st, "bench", "swe", "versions.json"),
+                  json.dumps({"key": f"{url} 2026-11-10T12", "versions": [{"name": "main", "commit": c2}, {"name": "v1.0.0", "commit": c1}]}))
+            f = types.SimpleNamespace(st=st, code=repo, main=repo, o={}, clock=lambda: NOW)
+            self.assertEqual(bench.versionsnow(f), [{"name": "main", "commit": c2}, {"name": "v1.1.0", "commit": c2}, {"name": "v1.0.0", "commit": c1}])
 
 
 if __name__ == "__main__":

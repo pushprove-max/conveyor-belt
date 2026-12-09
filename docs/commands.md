@@ -168,7 +168,9 @@
 - `conveyor.sh skip-tests <card id> land|fix` ends a card's Test step while its test run runs. With `land`, the
   card lands with no more tests, and its landed record and its pull request line say "Tests: skipped by the owner".
   The card runs no more tests for the same change, also when main moves or when it waits for another card.
-  With `fix`, the card goes to a fix round with the test failures found so far, also when main moved. When the run
+  With `fix`, the card goes to a fix round with the test failures found so far, also when main moved. A card that
+  has had all its fix rounds for failed tests, or whose failures repeat those of a run before an earlier fix round,
+  is blocked with those failures instead, and the command says so. When the run
   is a batch's run, the batch stops and the other cards of the batch wait to be tested again. The command refuses
   `fix` while no test file of the run has failed or gone past its time limit. It refuses a card that is not in its Test step, or whose test run has not started
   or has ended. When it refuses, it changes nothing and exits 4.
@@ -362,7 +364,8 @@ Cards:
   blocked card's issue and keeps its work. A main-red fix
   card has no issue. It shows as "Main is red (<commit>)". A card from the Tests page with the Rules tab's Tests page
   actions On (Skip GitHub issues for) has no issue too. It shows as "Tests page: <file>". For these cards, use
-  `retry <card id>` and `shut <card id>`. `retry 0` lists the blocked ones by card id. `control release <card id>`
+  `retry <card id>` and `shut <card id>`. When you shut a main-red fix card, main stays red: the cards that wait for
+  main go on waiting until main changes. `retry 0` lists the blocked ones by card id. `control release <card id>`
   releases such a card that started held.
 - `land-branch <branch> [--lint-policy yes]` lands a branch's tip as one card, reviewed and tested as any card. A branch named as a card
   id (`c<time>-<project>-<issue>`) lands as that issue. A branch named as the card id of a split part
@@ -557,8 +560,8 @@ Tests:
     reviewed".
   - `remove` holds more than 80% of the test files. Give `--large` to go on.
   - `remove` holds a file that `test.cardSpine`, `pipelineFiles` or `test.control` names.
-  - there is no replay file, or the plan changed after the replay: "run tests reset replay first, or give
-    --no-replay". With the replay file, the command first prints the number of past bugs that the plan misses.
+  - there is no replay file, the plan changed after the replay, or main added, deleted or changed a file other than
+    the plan file after the replay: "run tests reset replay first, or give --no-replay". With the replay file, the command first prints the number of past bugs that the plan misses.
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.
   `testaction debug <test file> <case> <cli>:<model>:<effort> [...]` starts 1 to 3 debuggers that look for the root
@@ -646,7 +649,7 @@ Tests:
   page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
   with a `panels` object. Both commands refuse a file that has no `panels` object, such as the output of
   `conveyor.sh snapshot`, because the page shows nothing from it. `mockup-diff.mjs` refuses the Board's page (a page
-  that loads `app.js`) with no `--data`, because that page shows no data from the file alone. `shots` refuses that
+  that loads `app.js`) with no `--data`, because that page then draws the `data.js` file beside it, or no data, and not a snapshot you chose. `shots` refuses that
   page with no `--data` only when no `data.js` file is in the same folder. With a `data.js` file there, as with the
   Board in the state folder, the page reads its data from that file. `shots` never opens the mockup from disk. It serves the mockup file alone
   from 127.0.0.1, with its scripts off, and the mockup loads nothing else. A picture, style or script file that the
@@ -734,6 +737,9 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
 - `heals docs <area | ->` files one docs sweep card with the area's open entries of the docs list, in the same way,
   also when the rule `rules.docsweeps` is off. `release-prep` files none. With `rules.docsweeps` on
   (`control rules docsweeps=on`), the loop files them too, at most one for each area in 24 hours.
+- The rule Auto-file self-heals batches (`control rules healbatch=on|off`, off at first) decides if the loop files a
+  `heals batch` card for each area of the self-heals list with ready entries that are not harm entries and no open
+  Self-heals batch card. The card holds up to 10 entries and goes to the queue.
 - `heals harm <id>...` moves entries of the self-heals list up to harm: each gets its own follow-up card at once and
   leaves the list. Use it when a finding shows up in real logs or records. A card whose finding names a pipeline
   file is held until you release it. The card gets the area of its parent. When the parent has no area label, the
@@ -784,7 +790,9 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   exits 2. When a review or the logs show the finding of an entry again after the check, the entry loses its
   `fixed-unchanged` mark.
 - `heals fix` fixes the open comment and doc cleanups of the self-heals list, outside a card. It runs in the background
-  and returns at once, with the count of entries and the cost estimate: the count times `heals.fix.estimate`. Its
+  and returns at once, with the count of entries and the cost estimate: the count times `heals.fix.estimate`. When a
+  step runs on a model other than its default, or at an effort other than medium or no effort, it says "no estimate
+  for these models" in place of the cost. Its
   entries are the open entries of effect `cleanup` whose finding names a file on main and has one of the words
   `comment`, `header says`, `doc says`, `docs say` or `describes`. It has four steps:
   1. The fixer model changes the comment and doc text of each file, at most 10 entries to a session, in a worktree of
@@ -913,8 +921,9 @@ Plans:
   a fenced code block in a batch with no mockup, a control of the mockup in no range, an issue with no `## Cause`, no `## Design` after
   `## What to build`, no `## Done when`, no `Benefit:` or `Guards:` line, or text the privacy check flags in a public
   repository), a child at or over one of the pack's split thresholds (the `split` settings in
-  `.conveyor/project.json`) as it is filed, with its plan line and each `Depends on: @<k>` counted as the widest issue
-  number, or a repository that `gh` files in and cannot read.
+  `.conveyor/project.json`) as it is filed, with its plan line and each `Depends on: @<k>` counted as the number that
+  the filing gives `@<k>` (the last issue number GitHub gave in the repository, deleted issues included, plus k), or a
+  repository that `gh` files in and cannot read.
 - `plan file <id>` files the plan's batch. The batch is the plan's decision `batch` (`plan artifact <id> decision
   batch <file>`), so the review reads it too. It is one JSON object: `{"plan": "<decision>", "mockup": "<mockup>",
   "issues": [{"title": "...", "body": "..."}, ...]}`. `plan` names the decision that holds the plan's Markdown.
@@ -1143,7 +1152,9 @@ GitHub and releases:
   Board's controls send the scan they show. `dismiss` also exits 2 when
   the warning is already dismissed: run `keep` first to give another reason. Each also moves the warning in the last
   scan's record in `release/run.json`: `dismiss` to `dismissedItems` with its reason, `keep` back to `items`. A
-  dismissal covers each line of that file with the same pattern id and text, so these lines move with it.
+  dismissal covers each line of that file with the same pattern id and text, so these lines move with it. A scan
+  record that an older Conveyor saved keeps only the count of the warnings past its first 20 `items`. Neither
+  command changes that record, and each says so: the next diff scan shows the change.
 - `release-scan file <pattern id>:<file>:<line>...` files one fix card for those warnings of the last diff scan. The
   card's text names each warning's id, file:line, kind and summary. It has the type label, the last priority and the
   area label of the file that most of the warnings name. The card is queued. It is held when a warning names a file

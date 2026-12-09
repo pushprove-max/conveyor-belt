@@ -28,11 +28,12 @@
 (() => {
   const DAY = 86400000, READY = 10, SOON = 7, LATELY = 7, HARMED = 30;
   const ROWS = 100;  // the entry rows drawn at first, and added by each Show more (drawEntries)
-  const KINDS = [['wait', 'Waits longer'], ['again', 'Runs again'], ['text', 'Text fixes itself'], ['extra', 'Extra work only'],
+  // Each kind in the order of its chip and its pills: [kind, name, chip label when it differs from the name].
+  const KINDS = [['harm', 'Real bug', 'Real bugs'], ['wait', 'Waits longer'], ['again', 'Runs again'], ['text', 'Text fixes itself'], ['extra', 'Extra work only'],
     ['docs', 'Docs or comment'], ['cleanup', 'Cleanup'], ['guarded', 'Already guarded']];
-  const NAMES = { harm: 'Real bug', ...Object.fromEntries(KINDS) };
-  // The five ways a self-heals failure heals: the first five kinds.
-  const WAYS = new Set(KINDS.slice(0, 5).map(([k]) => k));
+  const NAMES = Object.fromEntries(KINDS.map(([k, name]) => [k, name]));
+  // The five ways a self-heals failure heals: the five kinds after harm.
+  const WAYS = new Set(KINDS.slice(1, 6).map(([k]) => k));
   const SORTS = [['leaves', 'Leaves soonest'], ['newest', 'Newest'], ['seen', 'Seen most'], ['area', 'Area']];
   const NOT_READ = 'not read';
   const RULES_AT = { view: 'settings', group: 'automation' };  // where Rules › Self-heals opens (headEl, drawHead)
@@ -67,15 +68,16 @@
   const isAudit = (e) => /^R[0-9]+\s/.test(text(e).replace(MARKS, ''));
   // The finding without its marks, audit number, place (an audit quotes it in backticks) and Proof or audit sections:
   // what it says is wrong. A place in backticks goes with all it quotes (`file:12 (t_case)`). The row shows only the
-  // first place as its place, so each other place the quote names (`a.sh:3, b.sh:9`) goes after what it says, which a
-  // narrow row clips last: "... (also at `b.sh:9`)".
+  // first place as its place, so each other place the quote names (`a.sh:3, b.sh:9`) goes after what it says, at the
+  // end of the title, which wraps on a narrow row: "... (also at `b.sh:9`)".
   const leadOf = (e) => {
     const s = text(e).replace(MARKS, '').replace(/^R[0-9]+\s+/, '').replace(MARKS, '');
     const m = /^(?:`([A-Za-z0-9_./-]+:[0-9]+(?:[–-][0-9]+)?[^`]*)`|[A-Za-z0-9_./-]+:[0-9]+(?:[–-][0-9]+)?):?\s+/.exec(s);
     return { s, m, more: m && m[1] ? (m[1].match(new RegExp(PLACE.source, 'g')) || []).slice(1) : [] };
   };
-  const titleOf = (e) => {
-    const { s, m, more } = leadOf(e);
+  // lead: leadOf(e), when the caller has it already.
+  const titleOf = (e, lead = leadOf(e)) => {
+    const { s, m, more } = lead;
     const what = (m ? s.slice(m[0].length) : s).replace(/(?:[.:;]?\s*\bproof:|\s+- (?:how|fix|test):)[\s\S]*$/i, '').trim();
     return what ? what + (more.length ? ` (also at ${more.map((p) => `\`${p}\``).join(', ')})` : '') : text(e);
   };
@@ -98,10 +100,10 @@
   // Each entry with what the page reads from it: its age and days left count from its last sighting, else its time. A
   // Real bug (kind harm) stays: it never expires (healsexpiry(), conveyor/lib/heals.sh), so it has no days left.
   function entryOf(e, x, now) {
-    const days = num(x.days), at = Date.parse(e.seen || e.time), ok = Number.isFinite(at), kind = kindOf(e), stays = kind === 'harm';
+    const days = num(x.days), at = Date.parse(e.seen || e.time), ok = Number.isFinite(at), kind = kindOf(e), stays = kind === 'harm', lead = leadOf(e);
     const age = ok ? Math.max(0, (now - at) / DAY) : null;
     return { e, x, key: keyOf(e), days, age, stays, left: ok && days !== null && !stays ? Math.max(0, Math.ceil(days - age)) : null, kind,
-      level: levelOf(e), title: titleOf(e), place: placeOf(text(e)), also: leadOf(e).more, seen: num(e.sightings) || 0, time: Date.parse(e.time) || 0 };
+      level: levelOf(e), title: titleOf(e, lead), place: placeOf(text(e)), also: lead.more, seen: num(e.sightings) || 0, time: Date.parse(e.time) || 0 };
   }
   const listsOf = (d) => list(d && d.heals).filter((x) => x && typeof x === 'object');
   const liveOf = (d) => listsOf(d).flatMap((x) => list(x.entries).filter((e) => e && !S.gone.has(keyOf(e))));
@@ -146,8 +148,9 @@
   // A dropped entry's key: its entry and its drop (never an entry key alone, so it is never a list row's key).
   const goneKey = (e) => `${keyOf(e)}|${e.dropped.time}`;
   // The harm tile's entries as rows (issue 2616): they left the list, so they have no days left and no check box. Their
-  // time is the move up to harm, the time each row shows, so Newest and the Leaves soonest tie-break sort by it.
-  const harmRows = (m) => harmsOf(m).map((e) => ({ ...entryOf(e, { days: null }, m.now), key: goneKey(e), harm: true, time: Date.parse(e.dropped.time) || 0 }));
+  // time is the move up to harm, the time each row shows, so Newest and the Leaves soonest tie-break sort by it: a
+  // number, as harmsOf keeps only a mark whose time parses.
+  const harmRows = (m) => harmsOf(m).map((e) => ({ ...entryOf(e, { days: null }, m.now), key: goneKey(e), harm: true, time: Date.parse(e.dropped.time) }));
   // An area card's kind pill counts the entries of one project, area and kind: no area and kind not read are '' here.
   const pillId = (repo, area, kind) => `${repo}|${area || ''}|${kind || ''}`;
   // The rows shown: with the harm tile pressed, its entries, by the search and the sort only (all are harm).
@@ -166,11 +169,15 @@
     if (proof) out.push(said(h('p', 'sh-fix sh-note-proof'), `Proof: ${proof}`, e));
     return out;
   };
-  const STAYS = 'stays until fixed';
+  // The page's note (S.note), often a host's answer: drawn as a finding's text is (said, linkless: it may name more
+  // than one project), its backticks as code spans; drawn anew only when it changed.
+  const noteTo = (el) => { if (el.dataset.said !== S.note) { el.dataset.said = S.note; el.replaceChildren(); said(el, S.note, {}, true); } };
+  // A Real bug does not expire, but Drop now (heals drop) can still take it off the list.
+  const STAYS = 'does not expire';
   const daysLeft = (r) => (r.stays ? STAYS : r.left === null ? NOT_READ : `${r.left} d left`);
   // The detail's top pill and its last history step, in the same three cases as daysLeft.
   const leavesIn = (r) => (r.stays ? STAYS : r.left === null ? `leaves in: ${NOT_READ}` : `leaves in ${plural(r.left, 'day', 'days')}`);
-  const leavesStep = (r) => (r.stays ? 'A Real bug: it stays on the list until it is fixed' : r.left === null ? `Leaves the list: ${NOT_READ}` : `Leaves the list in ${plural(r.left, 'day', 'days')} unless it is seen again`);
+  const leavesStep = (r) => (r.stays ? 'A Real bug does not expire: it stays on the list until it is fixed or dropped' : r.left === null ? `Leaves the list: ${NOT_READ}` : `Leaves the list in ${plural(r.left, 'day', 'days')} unless it is seen again`);
   // The days left of the days an entry may stay unseen, as a ring: amber at SOON days or less; none for one not read.
   function ring(r) {
     const box = h('span', `sh-left${r.left !== null && r.left <= SOON ? ' is-soon' : ''}`), NS = 'http://www.w3.org/2000/svg';
@@ -192,7 +199,7 @@
   // ---- the title line and the tiles ----
   // "What is a self-heal?" (issue 1622): closed at first, so the list stays at the top; S.aboutOpen keeps it open
   // through each redraw. Its words follow docs/cards.md, "Harm or self-heals". days: the Rules setting, else null.
-  const dropSaid = (days) => `An entry that nobody fixes, files in a batch card or sees again for ${days ? `${days} days` : 'the days of the setting'} leaves the list. The days are the Rules setting Self-heals expiry. A Real bug never leaves: it stays until it is fixed. The dropped entries keep each entry that leaves.`;
+  const dropSaid = (days) => `An entry that nobody fixes, files in a batch card or sees again for ${days ? `${days} days` : 'the days of the setting'} leaves the list. The days are the Rules setting Self-heals expiry. A Real bug does not expire: it stays until it is fixed or dropped. The dropped entries keep each entry that leaves.`;
   function aboutEl() {
     const box = h('details', 'sh-about'), sum = h('summary', null, 'What is a self-heal?');
     sum.dataset.focus = 'about';
@@ -201,8 +208,8 @@
     const ul = h('ul', 'sh-about-list');
     [['what', 'A self-heal is a failure that fixes itself: a card waits longer, a step runs again, or wrong text is corrected at the next poll or turn. Nothing stays broken.'],
       ['harm', 'The judge sorts each review finding that it accepts by what its failure does. A harm finding gets a follow-up card at once. Harm is: data is lost or written wrong, wrong code lands or pushes, a check passes that should fail, the belt is stuck until a person frees it, a step stops and nobody is told, private text is published, or a security hole opens.'],
-      ['kinds', 'Three kinds come to this list: Self-heals; Cleanup, when the fix changes nothing that the code does; and Already guarded, when another check already stops the bad result.'],
-      ['round', 'A finding on this list does not stop a card and gets no fix round. A batch card, filed from this page, fixes the entries of an area together.'],
+      ['kinds', 'Three kinds come to this list: Self-heals; Cleanup, when the fix changes nothing that the code does; and Already guarded, when another check already stops the bad result. The list also keeps Real bugs that wait for you: harm findings that got no follow-up card.'],
+      ['round', 'A finding on this list does not stop a card and gets no fix round. Batch cards, filed from this page, fix the entries of an area, in as many cards as the build machine makes of them.'],
       ['drop', dropSaid(null)],
       ['logs', 'A finding seen in real logs or records is harm, also when it heals itself. A finding with no kind is harm.'],
     ].forEach(([k, text]) => { const li = h('li', null, text); li.dataset.about = k; ul.append(li); });
@@ -214,16 +221,16 @@
   function headEl() {
     const ctx = S.ctx, box = h('div', 'sh-head'), side = h('div', 'sh-head-side');
     const title = h('div', 'sh-head-main');
-    title.append(h('h3', 'sh-title', 'Self-heals list'), h('p', 'sh-lede', 'Real findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one. Fix them in batch cards of at most 10 entries for each area, or move one up to harm when it shows up in real logs.'));
+    title.append(h('h3', 'sh-title', 'Self-heals list'), h('p', 'sh-lede', 'Real findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one. Fix them in batch cards for each area, or move one up to harm when it shows up in real logs. The Real bugs here wait for you until they are fixed or dropped.'));
     title.append(aboutEl());
     const pill = h('span', 'sh-pill');
     const link = h('a', 'btn btn-quiet sh-rules', 'Rules › Self-heals');
     link.addEventListener('click', (ev) => {
       if (ev.button || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return; ev.preventDefault();  // a new tab or window opens it as a link
       // The Rules view (settings, its second name: parts/rules-studio.js) at the Automation group, which holds the
-      // expiry setting (?group=, read by rules-rows.js at the Rules panel's draw, its search cleared).
-      ctx.params(RULES_AT);
-      ctx.goTo('rules');
+      // expiry setting (?group=, read by rules-rows.js at the Rules panel's draw, its search cleared). Both go in the
+      // jump's new address alone (goTo's set): put in this one, Back brought them back here.
+      ctx.goTo('rules', RULES_AT);
     });
     side.append(pill, link, audit.button(), chk.button(), fix.button(), h('p', 'sh-read'), chk.readEl(), fix.readEl());  // parts/heals-audit.js, parts/heals-check.js, parts/heals-fix.js
     box.append(title, side);
@@ -235,9 +242,9 @@
     // Rules › Self-heals opened in a new tab: the Rules view (?view=settings, parts/rules-studio.js) at the group that holds
     // the expiry setting (?group=automation, rules-rows.js), for the project Show picked (?project= and ?repo=, as setProject writes
     // them), so it opens that project's rules, not the project choice. Written at each draw: Show may change.
-    const only = ctx.param('project'), pick = only ? `&project=${encodeURIComponent(only)}&repo=${encodeURIComponent(only)}` : '';
-    ctx.setAttr(head.querySelector('.sh-rules'), 'href', ctx.panelHref('rules').replace('#', `&view=${RULES_AT.view}&group=${RULES_AT.group}${pick}#`));
-    ctx.setText(head.querySelector('.sh-pill'), days ? `An entry leaves after ${days} days unseen, a Real bug never` :`Days an entry stays: ${NOT_READ}`); audit.draw(head.querySelector('.sh-audit')); chk.draw(head); fix.draw(head);
+    const only = ctx.param('project');
+    ctx.setAttr(head.querySelector('.sh-rules'), 'href', ctx.panelHref('rules', { ...RULES_AT, project: only, repo: only }));
+    ctx.setText(head.querySelector('.sh-pill'), days ? `An entry leaves after ${days} days unseen, a Real bug does not expire` :`Days an entry stays: ${NOT_READ}`); audit.draw(head.querySelector('.sh-audit')); chk.draw(head); fix.draw(head);
     ctx.setText(head.querySelector('[data-about="drop"]'), dropSaid(days));
     const at = S.at === null ? null : new Date(S.at).toISOString().replace(/\.\d{3}Z$/, 'Z'), read = side.querySelector('.sh-read');
     read.hidden = at === null;
@@ -302,18 +309,13 @@
     return Array.from(by.values()).sort((a, b) => b.rs.length - a.rs.length || (!a.area) - (!b.area) || String(a.area).localeCompare(String(b.area)));
   }
   function ageBar(a) {
-    const d = num(a.rs[0] && a.rs[0].days), parts = [0, 0, 0];
-    let unread = 0;
-    // The parts end at whole days, at least a day apart, and the last holds every older entry: each entry counts in the
-    // part whose legend names its age.
-    const b1 = d ? Math.max(1, Math.floor(d / 3)) : null, b2 = d ? Math.max(b1 + 1, Math.floor((2 * d) / 3)) : null;
-    // A Real bug never leaves, so it is in no part: its share of the bar stays empty, and the label counts it apart.
-    const stay = a.rs.filter((r) => r.stays).length;
-    a.rs.forEach((r) => { if (r.stays) return; if (r.age === null || !d) unread += 1; else parts[r.age < b1 ? 0 : r.age < b2 ? 1 : 2] += 1; });
-    const names = d ? [`0–${b1} days`, `${b1}–${b2} days`, `${plural(b2, 'day', 'days')} or more, leaving soon`] : ['young', 'middle', 'leaving soon'];
+    // Each entry counts in the part whose legend names its age (ageParts(), parts/heals-cards.js). A Real bug does not
+    // expire, so it is in no part: its share of the bar stays empty, and the label counts it apart.
+    const { parts, unread, stay, unit, ends } = window.DASH_APP.use('heals-cards').ageParts(a.rs, num(a.rs[0] && a.rs[0].days));
+    const names = !unit ? ['young', 'middle', 'leaving soon'] : [`0–${ends[0]} ${unit}s`, `${ends[0]}–${ends[1]} ${unit}s`, `${plural(ends[1], unit, `${unit}s`)} or more, leaving soon`];
     const wrap = h('div', 'sh-age-wrap'), bar = h('div', 'sh-age'), legend = h('ul', 'sh-legend');
     bar.setAttribute('role', 'img');
-    bar.setAttribute('aria-label', `Age: ${parts.map((n, i) => `${n} of ${names[i]}`).join(', ')}${unread ? `, ${unread} ${NOT_READ}` : ''}${stay ? `, never leaving: ${plural(stay, 'Real bug', 'Real bugs')}` : ''}`);
+    bar.setAttribute('aria-label', `Age: ${parts.map((n, i) => `${n} of ${names[i]}`).join(', ')}${unread ? `, ${unread} ${NOT_READ}` : ''}${stay ? `, no expiry: ${plural(stay, 'Real bug', 'Real bugs')}` : ''}`);
     parts.forEach((n, i) => {
       const seg = h('span', `sh-age-${i}`);
       seg.style.width = `${a.rs.length ? (n * 100) / a.rs.length : 0}%`;
@@ -348,7 +350,7 @@
     swap(age, ageBar(a));
     // A pill is a button: its kind and its count are two parts (ct-shell.css spaces them), and a click filters the entries
     // to what it counts (a second click ends the filter).
-    ctx.list(pills, [['harm']].concat(KINDS, [[null]]).map(([k]) => k).filter((k) => kinds.has(k)), (k) => k || '', (k) => {
+    ctx.list(pills, KINDS.concat([[null]]).map(([k]) => k).filter((k) => kinds.has(k)), (k) => k || '', (k) => {
       const id = pillId(a.repo, a.area, k), p = h('button', `sh-kind sh-k-${k || 'none'}`), label = k ? NAMES[k] : `kind ${NOT_READ}`;
       p.type = 'button'; p.dataset.kind = k || ''; p.dataset.pill = id; p.dataset.focus = `pill:${id}`;
       p.append(h('span', 'sh-kind-name', label), h('span', 'sh-kind-n'));
@@ -389,7 +391,7 @@
   }
   // The kind chips, each kept by its kind: its count and whether it is pressed are written in place.
   function drawChips(m) {
-    S.ctx.list(S.parts.chips, [['all', 'All'], ['harm', 'Real bugs']].concat(KINDS), ([k]) => k, ([k, label]) => {
+    S.ctx.list(S.parts.chips, [['all', 'All']].concat(KINDS.map(([k, name, chip]) => [k, chip || name])), ([k]) => k, ([k, label]) => {
       const b = h('button', `sh-chip sh-k-${k}`);
       b.type = 'button'; b.dataset.kind = k; b.dataset.focus = `chip:${k}`;
       b.append(h('span', 'sh-dot', ''), `${label} `, h('span', 'sh-chip-n'));
@@ -480,7 +482,7 @@
     const r = m.es.find((x) => x.key === S.sel) || null;
     // Drawn anew only for an entry the owner just picked (or none); a refresh of the same entry writes it in place.
     redo(p.detail, r ? r.key : '', () => detailEl(r));
-    ctx.setText(p.note, S.note);
+    noteTo(p.note); noteTo(p.dnote);  // dnote: the same note on the Docs sub-tab (frame)
     drawBar();
     refocus(k);
   }
@@ -493,7 +495,7 @@
     redo(bar, '', () => (rs.length ? barEl(rs) : []));
   }
   function barEl(rs) {
-    const bar = [], batch = h('button', 'btn btn-primary', 'File a batch card'), up = h('button', 'btn', window.DASH_APP.use('heals-cards').upLabel(rs.map((r) => r.kind))), clear = h('button', 'btn btn-quiet', 'Clear');
+    const bar = [], batch = h('button', 'btn btn-primary', 'File a batch card'), up = h('button', 'btn', window.DASH_APP.use('heals-cards').upLabel(rs.map((r) => r.kind), plural)), clear = h('button', 'btn btn-quiet', 'Clear');
     // The sheet files for one project and is labelled with one area: that of the most entries checked. The checked
     // entries of its other areas go in too. Rows checked in two projects file no card: the bar says so. up's label:
     // upLabel; the project, area and keys: sheetOf (both parts/heals-cards.js).
@@ -503,9 +505,9 @@
       const s = cards.sheetOf(checkedNow());
       if (s) openSheet('batch', s.repo, s.area, s.keys);
     });
-    // Its ask names the count: keyed by it, so a refresh that changes the count puts in a button that says it. Each
-    // button has its data-focus, so the focus goes to the button put in its place (refocus).
-    batch.dataset.focus = 'bar-batch'; clear.dataset.focus = 'bar-clear';
+    // Its ask names the count: keyed by it, so a refresh that changes the count puts in a button that says it, and its
+    // data-focus gives the focus to the button put in its place (refocus). File a batch card and Clear keep their nodes
+    // (patch() matches them by their place), so they need none.
     up.type = 'button'; up.dataset.act = 'harm'; up.dataset.key = `harm:${rs.length}`; up.dataset.focus = 'bar-harm'; up.disabled = S.busy;
     S.ctx.twice(up, 'spend', `Click again to file ${plural(rs.length, 'follow-up card', 'follow-up cards')}`, () => { const now = checkedNow(); if (now.length) send(now, 'harm'); });
     clear.type = 'button'; clear.dataset.act = 'clear';
@@ -514,8 +516,14 @@
     if (many) bar.push(h('span', 'sh-hint','A batch card is for one project. Check the entries of one project only.'));
     return bar;
   }
+  // The judge's reason: for a Real bug it says why it is harm, or why it got no follow-up card, not why it self-heals.
+  function whyEl(e) {
+    const why = h('div', 'sh-why');
+    why.append(h('p', 'sh-label', 'The judge\'s reason'), said(h('p', null), e.why || 'The judge gave no reason.', e));
+    return why;
+  }
   function detailEl(r) {
-    if (!r) return [h('p', 'sh-detail-none', 'Pick an entry to see why it self-heals, its proof and its history.')];
+    if (!r) return [h('p', 'sh-detail-none', 'Pick an entry to see the judge\'s reason, its proof and its history.')];
     const ctx = S.ctx, e = r.e, out = [], top = h('div', 'sh-detail-top');
     top.append(pTag(r.level), kindPill(r.kind), h('span', `sh-leaves${r.left !== null && r.left <= SOON ? ' is-soon' : ''}`, leavesIn(r)));
     out.push(top, said(h('h4', 'sh-detail-title'), r.title, e));
@@ -528,9 +536,7 @@
     fact('File', r.place ? window.DASH_APP.text.codeEl(e.repoUrl, r.place, new Set(), 'sh-file').el : `file ${NOT_READ}`);
     fact('Seen again', r.seen ? `${r.seen}×, last ` : 'not seen again yet', ...(r.seen && e.seen ? [ctx.since(e.seen, ' ago')] : []));
     out.push(dl);
-    const why = h('div', 'sh-why');
-    why.append(h('p', 'sh-label', 'Why it self-heals'), said(h('p', null), e.why || 'The judge gave no reason.', e));
-    out.push(why, ...chk.detailEls(r), ...fix.detailEls(r));  // Last check and Last fix run, keyed as the guard below
+    out.push(whyEl(e), ...chk.detailEls(r), ...fix.detailEls(r));  // Last check and Last fix run, keyed as the guard below
     if (r.kind === 'guarded') {
       // Keyed: a refresh that puts it in or takes it out does not move the parts after it (patch() matches the others by
       // their place), so the actions are kept, with the focus and an armed button.
@@ -679,7 +685,11 @@
     lab.append(all, h('span', null));
     pick.append(lab);
     const areas = h('section', 'sh-areas'), grid = h('div', 'sh-area-grid'), head = headEl(), tiles = tilesEl(), tabs = docs.tabsEl(), pane = h('div', 'sh-pane'), dpane = h('div', 'sh-pane sh-pane-docs');
-    S.parts = { root: entries, head, tiles, grid, chips: tools.querySelector('.sh-chips'), filter, pick, all, rows, detail, bar, foot, note, tabs, pane, dpane };
+    // The Docs sub-tab hides the list pane and its note: dnote shows the same note (a docs sweep's filing) on that tab.
+    const dnote = h('p', 'sh-note');
+    dnote.setAttribute('aria-live', 'polite');
+    dpane.append(dnote);
+    S.parts = { root: entries, head, tiles, grid, chips: tools.querySelector('.sh-chips'), filter, pick, all, rows, detail, bar, foot, note, dnote, tabs, pane, dpane };
     side.append(bar, filter, pick, rows, foot);
     split.append(side, detail);
     entries.append(h('h3', 'sh-sub', 'Entries'), tools, note, split);
@@ -733,12 +743,16 @@
     return true;
   }
   // The count and the attention of the tab, read at each feed event: counted again only for another part's data or
-  // another set of entries moved or dropped here (S.gone, which is small).
-  let countFor = null;
+  // another set of entries moved or dropped here (S.gone, which is small). Kept for each data object: the panel's count
+  // reads the copy cut to the project Show picks (shownData, parts/app-tabs.js) and the tab's mark the whole part, so
+  // one must not put out the other's.
+  const countFor = new WeakMap();
   function healsCount(d) {
-    const gone = Array.from(S.gone).join('\n');
-    if (!countFor || countFor.d !== d || countFor.gone !== gone) countFor = { d, gone, n: liveOf(d).length };
-    return countFor.n;
+    const gone = Array.from(S.gone).join('\n'), was = d && typeof d === 'object' ? countFor.get(d) : null;
+    if (was && was.gone === gone) return was.n;
+    const n = liveOf(d).length;
+    if (d && typeof d === 'object') countFor.set(d, { gone, n });
+    return n;
   }
   window.DASH_APP.part('heals-page', () => (sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft }), audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num, seats: window.DASH_APP.use('seat-menus') }), fix = window.DASH_APP.use('heals-fix', { S, h, said, plural, patch, audit, num, chk, goneEl }), help = window.DASH_APP.use('heals-help', { h, doc: CARDS_DOC }),
     docs = window.DASH_APP.use('heals-docs', { S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ }), {
@@ -757,7 +771,11 @@
     empty(el, ctx, d) {
       // An open sheet ends with the list: a later entry must not open it again.
       S.ctx = ctx; sheet.end();
-      el.append(...sortedOf(listsOf(d), ctx), ctx.state('empty', 'The Self-heals list is empty', 'This page lists the review findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one: batch cards of at most 10 entries fix an area\'s entries together. When a review sorts a finding so, it shows here.'));
+      // The page's note stays in view: the filing of the last entries (its answer, or the list read again) says here.
+      const note = h('p', 'sh-note');
+      noteTo(note);
+      note.setAttribute('aria-live', 'polite');
+      el.append(...sortedOf(listsOf(d), ctx), note, ctx.state('empty', 'The Self-heals list is empty', 'This page lists the review findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one: batch cards fix an area\'s entries. When a review sorts a finding so, it shows here.'));
     },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the self-heals list', message)); },
     render,

@@ -47,11 +47,12 @@
     fact(dl, 'Cost', usd);
     return [chip, dl];
   }
-  // A blocked card's failed step (its track's, as ctx.track draws it: the last failed step) or null, its reason in a
-  // why block and its command output (tail), each through the Board's text parts (text in backticks shows as code).
+  // A blocked card's failed step (its track's last failed step: DASH_TRACK_RULES.lastFailed, parts/app-track.js) or
+  // null, its reason in a why block and its command output (tail), each through the Board's text parts (text in
+  // backticks shows as code).
   function failedStep(c) {
-    const steps = S.ctx.track(S.ctx.h('ol', 'track6'), c.track, c.testSkip), at = steps ? steps.map((s) => s.state).lastIndexOf('failed') : -1;
-    return at >= 0 ? steps[at].name : null;
+    const at = window.DASH_TRACK_RULES.lastFailed(c.track);
+    return at >= 0 ? c.track.steps[at].name : null;
   }
   function blockedBody(body, c) {
     const h = S.ctx.h;

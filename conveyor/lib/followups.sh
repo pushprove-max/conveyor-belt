@@ -395,7 +395,7 @@ followups() { # <card> <issue json> <review file>
     g=$f masked=''; fa=$(filearea "$area" "$f") || fa=$area # its parent's area label, else that of the file it names (lib/areas.sh)
     if [ "$pm" = public ]; then
       g=$(privmask "$f") || { unfile "$n" "$3" "${nums[@]}"; echo "follow-up not filed: the privacy check could not be made (finding: ${f:0:200})"; return 1; }
-      masked=${f//"$CARDS"/<cards>}; [ "$g" = "${masked//"${STATE%/*}"/<state>}" ] && masked='' \
+      ghnamed masked "$f"; [ "$g" = "$masked" ] && masked='' \
         || masked=$'\n\nConveyor masked the parts of the finding that the privacy check flags.'
     fi
     where=$(grep -oE '[^[:space:]]+:[0-9]+' <<<"$g" | head -n 1)

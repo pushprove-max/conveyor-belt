@@ -86,7 +86,8 @@
 [hidden] { display: none !important; }
 html { font-family: var(--font); font-size: 16px; line-height: 1.45; color: var(--text); background: var(--bg); }
 /* The page's head (.topbar) stays at the top of the window: a part the page scrolls to (a field focused, a link to a
-   panel) stops below it (--head-h, its height, app.js), so the head never covers it. */
+   panel) stops below it (--head-h: 64px, and the head row's height on a narrow window, below), so the head never
+   covers it. */
 html { scroll-padding-top: calc(var(--head-h, 64px) + var(--sp-2)); }
 body { margin: 0; min-height: 100vh; font-size: var(--fs-md); }
 h1, h2, h3, p, ul, ol, dl, dd, fieldset { margin: 0; padding: 0; border: 0; }
@@ -162,12 +163,6 @@ button, input { font: inherit; color: inherit; }
 .machine .field { flex: none; min-height: 32px; font-size: var(--fs-sm); }
 .machine .btn { min-height: 32px; }
 .machine-note { color: var(--muted); }
-/* The machine head folded to one line (its host, state, slots and today's cost): on a phone only, where a tap opens
-   the rest (the @media rule for phones). */
-.machine-fold { display: none; align-items: center; gap: var(--sp-2); width: 100%; min-height: 36px; padding: 0; background: none; border: 0;
-  text-align: left; font-weight: 600; cursor: pointer; }
-.machine-fold-act { margin-left: auto; color: var(--accent); }
-.machine-fold-line { flex: 1; }
 /* A row's project: its name beside a bar of the project's own colour (its place among the host's projects). */
 .project-tag { padding-left: var(--sp-2); border-left: 3px solid var(--border); font-weight: 600; }
 .project-tag[data-hue="0"] { border-left-color: var(--series-1); }
@@ -234,8 +229,6 @@ button, input { font: inherit; color: inherit; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-2); }
 .sheet-note { font-size: var(--fs-sm); color: var(--muted); margin-bottom: var(--sp-3); }
 .choice { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); margin-bottom: var(--sp-4); }
-/* A panel's row in Customize: whether it shows. */
-.custom-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .choice legend { width: 100%; font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: var(--sp-1); }
 .choice-item { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 32px; font-size: var(--fs-sm); cursor: pointer; }
 .choice-item input { width: 16px; height: 16px; accent-color: var(--accent); }
@@ -692,7 +685,8 @@ button, input { font: inherit; color: inherit; }
 .output-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-1); }
 .output-note { color: var(--muted); }
 
-/* A card's track: the six steps Build, Review, Fix, Test, Land, Push (no Test for a project that skips it) in a row, joined by bars that fill as
+/* A card's track: the six steps Build, Review, Fix, Test, Land, Push (no Test for a project that skips it, but a Test step
+   that failed or is in work, and on the belt one that was skipped) in a row, joined by bars that fill as
    the card moves on, so the track reads as one bar of progress from left to right. Each state has a mark of its own
    shape (never colour alone): done ✓ with its time, now ▶ lit with its running time, to come · muted, skipped – and
    failed ✗. The step in progress beats now and then (belt.js); never under reduced motion. */
@@ -815,8 +809,9 @@ a.fact-id { text-decoration: underline; }
    (a Self-heals title, fact or Fix line, a Health row and its reason): a flex or grid row does not set it for them. */
 .declined-line, .why-code, .finding-file { overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 /* A declined finding: a head line (the level as a coloured badge, the file and line), the claim in bold on its own
-   line, then the proof under a small label, a sentence a line. Its own class names: the review rows of Show output
-   and Health use .finding-head, .finding-at, .finding-proof-label and .finding-proof-text. */
+   line, then the proof under a small label, a sentence a line. Its own class names: the blocked review rows of Show
+   output (app-track.js) use .finding-head, .finding-at, .finding-proof-label and .finding-proof-text; the review rows in
+   the finding folds (app-text.js) use .finding-head, .finding-at and .finding-proof-text; Health's rows use .finding-head. */
 .declined-finding { font-weight: 400; }
 .declined-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
 .declined-level { padding: 0 6px; border-radius: 999px; font-size: var(--fs-xs); font-weight: 700; color: var(--muted); background: var(--surface-2); }
@@ -930,8 +925,8 @@ summary.tl-review { cursor: pointer; }
 .review-judge-at, .review-loop-end, .review > .help-line { flex: 1 1 100%; min-width: 0; }
 .review-judge-at:empty { display: none; }
 .review-loop-end { margin: 0; color: var(--muted); }
-/* The card's cost in its meta row, in the cost colour (as .btn-cost). */
-.row-meta > .live-cost { color: var(--warn); }
+/* The card's cost in its meta row, in the cost colour (as .btn-cost): a live card's, and a landed card's (Landed today). */
+.row-meta > .live-cost, .row-meta > .row-cost { color: var(--warn); }
 .review-findings { color: var(--text); font-size: var(--fs-sm); }
 .review-findings .dw-head { flex-wrap: wrap; }
 .review-findings .dw-head > .finding-at { flex: none; margin: 0; }
@@ -1139,7 +1134,6 @@ strong.text-pill { font-weight: 700; }
 .metric-projection { margin-bottom: var(--sp-4); }
 .chart .foot { margin-top: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
 .chart .meter { margin-top: 6px; }
-.meter-fill.hot { background: var(--warn); }
 .unknown { color: var(--muted); }
 .card-detail > summary { cursor: pointer; list-style-position: inside; }
 .card-detail .timeline { margin: var(--sp-2) 0 0; padding-left: var(--sp-5); display: grid; gap: var(--sp-1); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
@@ -1630,8 +1624,8 @@ strong.text-pill { font-weight: 700; }
 .tests-speed-edit, .tests-patterns-edit, .tests-patterns-cards, .tests-patterns-also, .tests-patterns-dismiss { margin-left: var(--sp-3); }
 .tests-figs { grid-template-columns: repeat(auto-fit, minmax(16ch, 1fr)); margin: 0; }
 /* The nightly run's notice, the Card Spine's warning and the Release Tier's line (parts/tests-suite.js headChips): each
-   a row of its own at the head of each view of the Tests tab. */
-.tests-nightly, .tests-spine-off, .tests-release { justify-self: start; }
+   a row of its own at the head of each view of the Tests tab, in a grid body or a block one (Diff Scan's). */
+.tests-nightly, .tests-spine-off, .tests-release { display: flex; width: fit-content; max-width: 100%; justify-self: start; }
 .tests-filters { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin-bottom: var(--sp-2); }
 .tests-scroll { overflow-x: auto; }
 .tests-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
@@ -1680,14 +1674,14 @@ strong.text-pill { font-weight: 700; }
   background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow); font-weight: 400; white-space: normal; }
 .tests-table th:hover .tests-hint, .tests-table th:focus-within .tests-hint { display: block; }
 /* A file's long Status notes, whole, one under the other, in the Overview of its open row (parts/tests-rows.js noteEl):
-   on a phone only, where the row cuts all but the count tiles of the failure note; a wider screen shows them whole in the row. */
+   on a phone only, where the row cuts every note but the failure note; a wider screen shows them whole in the row. */
 .tests-notes-whole { display: none; flex-direction: column; gap: 2px; }
 .tests-notes-whole .tests-quiet { margin: 0; white-space: normal; overflow-wrap: anywhere; }
 /* On a phone each test file is a block, by the rules of the Reviewers table (.metrics-reviewers, above): the head row
    is hidden, and the bar over the table (.tests-sort-pick, parts/tests-sort.js) has its checkbox that selects every
    file that matches, a Sort select and Reverse in its place. Status is not pinned there, and each of its notes goes
    under its chips, on a line of its own, cut at 2 lines (.tests-clamp; its title and the open row's Overview hold it
-   whole), but the failure note's count tiles (.tests-fail-kinds), never cut; on a wider screen each note stays in its place among the chips. The 11 columns in a phone's width
+   whole), but the failure note ("Failed:" and its count tiles, .tests-fail-kinds), never cut; on a wider screen each note stays in its place among the chips. The 11 columns in a phone's width
    made Status about 1,000px tall and put the name, in the middle of the row, out of sight (issue 2679). The file cell
    wraps and its name may shrink, so a "Case:" match beside the name does not make a 320px row scroll sideways. */
 .tests-sort-pick { display: none; }
@@ -2006,9 +2000,6 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .rules-group-toggle { display: flex; flex: 1 1 auto; align-items: center; gap: var(--sp-2); min-width: 0; min-height: 36px; padding: 0 var(--sp-1); background: none; border: 0; color: var(--text); text-align: left; cursor: pointer; }
 .rules-group-name { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rules-group-count { font-weight: 700; font-variant-numeric: tabular-nums; }
-/* The Presets editor's group heads: the caret of the group's toggle, open or closed. */
-.rules-group-head .rules-group-toggle::before { content: '▾'; color: var(--muted); }
-.rules-group-head .rules-group-toggle[aria-expanded="false"]::before { content: '▸'; }
 .rules-caret { color: var(--muted); }
 .rules-held-list { display: grid; margin: 0 var(--sp-2) var(--sp-2) var(--sp-5); padding-left: var(--sp-3); border-left: 2px solid var(--border); list-style: none; }
 .show-more { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-2) 0; }
@@ -2049,7 +2040,7 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .rules-group .show-more { margin: 0 var(--sp-2) var(--sp-2) var(--sp-5); }
 .rules-ask-acts, .rules-check { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 
-/* The MFA setup on the account page: its key and recovery codes in the mono font. The login page has its own
+/* The MFA setup in Account & Security: its key and recovery codes in the mono font. The login page has its own
    stylesheet, login.css. */
 .mfa-key, .mfa-codes { font-family: var(--mono); letter-spacing: .08em; }
 /* Account & Security's fields (parts/ct-account.js), each with its name above it, and a user's setup link. */
@@ -2143,8 +2134,9 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .b3-nm { width: calc(var(--u) * 15.3); height: calc(var(--u) * 1.72); padding: 0 calc(var(--u) * .6); display: flex; align-items: center; gap: calc(var(--u) * .45); border-radius: calc(var(--u) * .44);
   font-size: var(--fs-b3nm); font-weight: 550; background: rgba(30, 36, 48, .78); border: 1px solid var(--b3-hair); }
 /* A long name (a follow-up card's) gives way and ends in "…" inside the box, clear of the Build step (issue 2639). */
-.b3-nm b { color: var(--b3-accent); font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.b3-nm span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.b3-nm b, .b3-nm span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.b3-nm b { color: var(--b3-accent); font-weight: 700; }
+.b3-nm span { flex: 1; }
 .b3-nm.bad { background: rgba(255, 157, 149, .09); border-color: rgba(255, 157, 149, .3); }
 .b3-nm.bad b { color: var(--b3-bad); }
 .b3-nm.hot, .b3-bc.hot { border-color: var(--b3-accent); box-shadow: 0 0 0 1px rgba(147, 171, 255, .3), 0 0 22px rgba(147, 171, 255, .28); }
@@ -2223,7 +2215,7 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .panel:fullscreen { border-radius: 0; border: 0; }
 .panel:fullscreen > .panel-body[hidden] { display: block !important; }
 .panel:fullscreen .panel-body { flex: 1 1 auto; min-height: 0; max-height: none !important; }
-.panel:fullscreen .panel-head .drag, .panel:fullscreen .panel-tools .tool:not(.full), .panel:fullscreen .panel-foot, .panel:fullscreen .panel-length { display: none; }
+.panel:fullscreen .panel-tools .tool:not(.full), .panel:fullscreen .panel-foot { display: none; }
 .panel.b3-headless > .panel-head { display: none; }
 /* No entry rise either, of the panel (on a page just opened, .grid.fresh) or its body: the strip is at the very top
    from the moment the header is set aside, not up to 6 px down and sliding up. */
@@ -2245,7 +2237,7 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
 .panel.b3-fill { position: fixed; inset: 0; z-index: 40; margin: 0; border-radius: 0; border: 0; animation: none; align-self: stretch; min-height: 0 !important; }
 .panel.b3-fill > .panel-body[hidden] { display: block !important; }
 .panel.b3-fill .panel-body { flex: 1 1 auto; min-height: 0; max-height: none !important; }
-.panel.b3-fill .panel-head .drag, .panel.b3-fill .panel-tools .tool:not(.full), .panel.b3-fill .panel-foot, .panel.b3-fill .panel-length { display: none; }
+.panel.b3-fill .panel-tools .tool:not(.full), .panel.b3-fill .panel-foot { display: none; }
 .panel.b3-fill .b3 { height: 100%; display: flex; flex-direction: column; }
 .panel.b3-fill .b3-stage { flex: 1 1 auto; height: auto; min-height: 0; }
 @container (max-width: 719px) {
@@ -2333,13 +2325,9 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   .onboard-line { margin: var(--sp-3) var(--sp-3) 0; }
   .onboard-line button { min-height: 44px; }
   .panel-acts { order: 1; flex-basis: 100%; }
-  .tool { min-width: 44px; height: 44px; }
   /* Needs you's count by project made its tile wider than a phone, and the page with it; its panel names each card's project. */
   .stat[data-stat="needs"] .stat-sub { display: none; }
   .stat { padding: 2px var(--sp-2); }
-  /* The machine head is its one line until tapped. */
-  .machine-fold { display: flex; }
-  .machine:not(.open) > :not(.machine-fold) { display: none; }
   /* The Board is one list: the columns one under another, and buttons on each card in place of dragging. */
   .board { grid-template-columns: minmax(0, 1fr); overflow-x: visible; }
   .board-col { min-height: 0; }
@@ -2374,7 +2362,7 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   .rules-next, .rules-issue { flex-wrap: wrap; }
   /* Each control is 44px high or more, for a finger. :root puts the rule over a part's own smaller height
      (.machine .btn, .panel-foot .btn and the like). A fold's mark stays: a summary keeps its display. */
-  :root :is(.btn, .tab, .tool, .field, .rules-tog, .metrics-tab, .machine-fold, .board-fold, .rules-index-item, .rules-group-toggle, .stat,
+  :root :is(.btn, .tool, .field, .rules-tog, .metrics-tab, .board-fold, .rules-index-item, .rules-group-toggle, .stat,
     .panel button) { min-height: 44px; }
   :root :is(.tool, .board-fold) { min-width: 44px; }
   :root .panel summary { min-height: 44px; align-content: center; }
@@ -2505,8 +2493,8 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-open { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-width: 0; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
 /* A row's title wraps, a long path broken anywhere: one clipped line would hide a second place or the end of a path. */
 .sh-row-title { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
-/* A title or Fix line is drawn as the Declined panel draws a finding (code spans), its sentences on one line. */
-.sh-row-title .declined-line, .sh-detail-title .declined-line, .sh-fix .declined-line { display: inline; }
+/* A title, a Fix line or a note is drawn as the Declined panel draws a finding (code spans), its sentences on one line. */
+.sh-row-title .declined-line, .sh-detail-title .declined-line, .sh-fix .declined-line, .sh-note .declined-line { display: inline; }
 .sh-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); }
 .sh-at { min-width: 0; font-family: var(--mono); overflow-wrap: anywhere; }
 .sh-left { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -2757,7 +2745,6 @@ html.b3-filling .action-dock { display: none; }
 .ct-pop .sheet-body, .ct-pop #customize-body, .ct-pop #pulse-more { display: flex; flex-direction: column; gap: 12px; padding: 12px; }
 .ct-pop > .sheet-note { margin: 12px 16px 0; }
 .pop-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; }
-.pop-row[hidden] { display: none; }
 .pop-sort { padding-top: 8px; border-top: 1px solid var(--border); font-size: var(--fs-sm); cursor: pointer; }
 .pulse-block { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
 .pulse-block:first-child { padding-top: 0; border-top: 0; }
@@ -2775,10 +2762,8 @@ html.b3-filling .action-dock { display: none; }
 /* The machine head (head.js) whole in Machine Pulse, at every width; its Show and Sort are Scope's. */
 #pulse-pop .machine { padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
 #pulse-pop .machine > * { display: inline-flex; }
-#pulse-pop .machine > .machine-fold, #pulse-pop .machine > .machine-filter, #pulse-pop .machine > .machine-sort, #pulse-pop .machine > .phone-note { display: none; }
+#pulse-pop .machine > .machine-filter, #pulse-pop .machine > .machine-sort, #pulse-pop .machine > .phone-note { display: none; }
 #pulse-pop .machine[hidden] { display: none; }
-/* Preferences holds the look and the times; Customize's panel list and its layout restore are index.html's. */
-.ct-prefs #customize-body > fieldset:first-child, .ct-prefs .sheet-restore { display: none; }
 
 /* ---- the shared rich text formatters (parts/app-format.js): terminal box, code block, diffs, finding card ---- */
 .term-box { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); overflow: hidden; font-family: var(--mono); }
@@ -2919,7 +2904,8 @@ html.b3-filling .action-dock { display: none; }
 .insp-title { margin: 6px 0 0; font-size: var(--fs-md); font-weight: 700; line-height: 1.4; }
 /* The Card Inspector's step line and its live line in full (panels/belt.js, inspectLines), wrapped and never cut. */
 .insp-now { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; }
-.insp-live { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); margin: 6px 0 0; font-size: var(--fs-sm); color: var(--muted); }.insp-tabs { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.insp-live { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); margin: 6px 0 0; font-size: var(--fs-sm); color: var(--muted); }
+.insp-tabs { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 .insp-body { display: flex; flex-direction: column; gap: 12px; }
 .insp-review { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .insp-judge { margin: 0; font-size: var(--fs-xs); gap: 6px; }
@@ -2993,7 +2979,7 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
    name (its belt's rollers stay in its padding), and fade at the right edge; each control of the row is 36px high.
    --ct-top-h is the row's real height, with the status bar's inset over it. ---- */
 @media (max-width: 1100px) {
-  /* --head-h: where a jump to a panel stops (scroll-padding-top, above); v2 has no .top for app-feed.js to measure. */
+  /* --head-h: where a jump to a panel stops (scroll-padding-top, above): the head row's height, as no script measures it. */
   .ct { --ct-top-h: calc(56px + env(safe-area-inset-top)); --head-h: var(--ct-top-h); }
   .topbar { padding-top: env(safe-area-inset-top); }
   .ct-brand { padding: 0 6px; }

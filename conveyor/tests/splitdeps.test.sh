@@ -139,3 +139,17 @@ t_splitdepsfollowup() {
   got=$(sdprobe ':')
   [ "$got" = "G S " ] || fail "testpick took F while S, a split part of #7, was ready to be picked: $got"
 }
+
+# Bug caught: the warning for an umbrella whose slice landed off main said each slice landed or was closed as done,
+# though slice c2-71's card was plainly shut (`shut`, OWNSHUT), which does neither. Slice c2-72 landed as a commit that
+# main does not hold. The warning names c2-71 as shut without landing.
+t_splitunlandedshut() {
+  local off
+  setup "[$(issue 7 2026-01-01)]"
+  off=$(git -C "$R" commit-tree "$(git -C "$R" rev-parse "HEAD^{tree}")" -m off) || fail "the off-main commit could not be made"
+  fx_in 'append "$(line c1-7 7 split split "{\"split\":{\"mode\":\"on\",\"hash\":\"h\",\"size\":{\"areas\":1,\"chars\":10,\"doneWhen\":3,\"files\":1},\"verdict\":\"split\",\"why\":\"w\",\"cards\":[\"c2-71\",\"c2-72\"],\"filed\":[]}}")"
+    append "$(line c2-71 0 closed ok "{\"reason\":\"$OWNSHUT\"}")"
+    append "$(line c2-72 0 landed ok "{\"sha\":\"'"$off"'\",\"product\":false}")"; umbrellas "[{\"number\":7}]"'
+  [ ! -e "$STUB/closed" ] && grep -qF "conveyor: #7 is not closed: each of its slices landed, was closed as done or was shut without landing (c2-71), but the landed commit of c2-72 is not on main (" "$T/$CASE/run.out" \
+    || fail "umbrellas with c2-71 shut and c2-72 landed off main closed #7 or did not name c2-71 as shut (exit $RC): $(cat "$STUB/closed" 2>/dev/null) $(cat "$T/$CASE/run.out")"
+}

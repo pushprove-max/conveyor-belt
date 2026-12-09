@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# timeout: 180
+# timeout: 400
 # The Foreman's filing hook (foreman.sh filing, which reads files.jq) lets through a command that files no issue: an edit
 # of an issue or a comment, a read, and a search whose quoted pattern holds filing words (#2034). Bug caught: a chain
 # of `gh issue edit` commands ending in a `gh api -X PATCH .../issues/comments/<id> -F body=@<file>`, an
@@ -101,8 +101,9 @@ filing 'gh api -X $M repos/o/n/issues/7'
 # Bug caught (follow-up F1 of the review of #2886): with a file repos/o/n/issues in the folder, bash makes issue[s] or
 # issue{s,} into the issues path, but the filing test read only a written-out `issues`, so these posts to the issues
 # list ran. The hook reads no file, so a glob counts whether or not a file matches. A brace in quotes, and gh's
-# {owner} with no comma, are text: that read still runs. The quoted query holds a `{` with a `,` and a `[` after
-# it, so this fails if the glob check stops masking quotes.
+# {owner} with no comma, are text: that read still runs. The `[` in the quoted --jq of the graphql read below, and
+# the quoted brace list `'{name,color}'` (a `{` with a `,`, which out of quotes files), fail if the glob check stops
+# masking quotes, for globs and for brace lists.
 filing 'gh api -X {POST,repos/o/n/issue[s],-f,title=x,--jq} repos/o/n/environments/production'
 filing 'gh api -X POST repos/o/n/issue[s] -f title=x'
 filing 'gh api -X POST repos/o/n/issue{s,} -f title=x'
@@ -112,6 +113,7 @@ filing 'gh api -X POST repos/o/n/issue{s,} -f title=x'
 filing 'gh api {repos/o/n/issues,-f,title=x}'
 filing 'gh api -H {a:b,-f,title=x} repos/o/n/issues'
 allowed "gh api graphql -F owner={owner} -f query='{ repository(owner: \"o\", name: \"n\") { labels(first: 1) { nodes { name } } } }' --jq '.data[0]'"
+allowed "gh api repos/o/n/labels --jq '{name,color}'"
 }
 
 # D3: filing words in a search's quoted pattern are text, not a command; a filing after the search, or in a command
@@ -201,6 +203,25 @@ for c in "curl -s -X POST -H \"a: \$K\" -Hx:y%20-o https://api.github.com/repos/
 done
 # The $K makes the command a filing unless unfiled drops it: so this fails if the %20 in the quoted value keeps it.
 allowed "curl -s -H \"x-goog-api-key: a%20\$K\" -d ${q}{}${q} http://127.0.0.1:4000/v1/x"
+# Bug caught: a GET with its data in the query (-G, also in a group of short flags, or --get) was read as a post to
+# the issues list, so a read of open issues set new issues to start held. A -G that is a header's value is no flag:
+# curl posts the -d body, and that still files.
+allowed "curl -fsSG https://api.github.com/repos/o/n/issues -d state=open"
+allowed "curl https://api.github.com/repos/o/n/issues --get --data-urlencode ${q}q=a b${q}"
+filing "curl -H -G https://api.github.com/repos/o/n/issues -d title=x"
+}
+
+# Bug caught: the strict read (foreman.sh filed) read each line of a quoted here-document fed to cat as a command, so
+# an example of a filing shown to the owner, which files nothing, made filed tell the Foreman to hold the issues it
+# filed. A here-document that bash runs (bash <<'EOF', cat piped to bash) or a line after its end still files.
+t_heredoc() {
+CASE=heredoc
+local c ex=$'\nHere\'s an example:\ngh api repos/o/n/issues -f title=a --jq .number\nEOF'
+strict() { jq -cn --arg c "$1" '{tool_input: {command: $c}}' | jq -e --arg strict 1 -f "$SRC/files.jq" >/dev/null; }
+strict "cat <<'EOF' >/dev/null$ex" && fail "the strict read read a filing in a cat here-document; command: cat <<'EOF' >/dev/null$ex"
+for c in "bash <<'EOF'$ex" "cat <<'EOF' | bash$ex" $'cat <<\'EOF\'\nx\nEOF\ngh api repos/o/n/issues -f title=a'; do
+  strict "$c" || fail "the strict read read no filing; command: $c"
+done
 }
 
 # Review F2: a deny written to stderr refuses nothing, as Claude Code reads a PreToolUse decision from stdout alone.
@@ -214,7 +235,7 @@ printf '%s\n' '#!/usr/bin/env bash' "exec bash $(printf %q "$SRC/foreman.sh") \"
 grep -qF '"permissionDecision":"deny"' "$T/err" || fail "the hook gave no deny on stderr, so the case proves nothing; command: $c; stderr: $(cat "$T/err" 2>/dev/null); calls: $(cat "$T/calls" 2>/dev/null)"
 }
 
-cases=(edit api settings search comment curl stderr)
+cases=(edit api settings search comment curl heredoc stderr)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

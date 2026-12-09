@@ -72,25 +72,36 @@
     pulse.before(b);
     return true;
   }
-  let was = null;
+  // What the top row's room hangs on: the width and the texts in the row. The clock's seconds are left out.
+  function roomKey(up, cost) {
+    const status = byId('status'), at = byId('updated-at'), scope = byId('pill-scope');
+    return JSON.stringify([up, window.innerWidth, cost && cost.textContent, status && status.textContent, at && at.textContent, byId('pill-pulse').textContent, byId('pill-needs').textContent, scope && [scope.hidden, scope.textContent]]);
+  }
+  let was = null, dockWas = null;
+  // The KPI row's bottom moves with what the row holds (moved, or a text or the width in key), the Density (the tiles'
+  // padding, app-layout.js), the alert strip over it (#alert-strip: its lines and which of them show, a restart's note
+  // too) and the scroll (start): a draw that changed none of them reads no box (a Tests event on Live Floor).
+  function dockAfter(key, moved) {
+    const alerts = byId('alert-strip');
+    const dockKey = JSON.stringify([key, document.documentElement.dataset.density || '', alerts && [alerts.hidden, alerts.innerHTML]]);
+    if (moved || dockKey !== dockWas) { dockWas = dockKey; dockTop(); }
+  }
   function place(app) {
     const host = byId('top-figs'), strip = byId('kpi-strip'), meta = strip && document.querySelector('.kpi-strip-meta');
     if (!narrow || !host || !meta || !app.headView) return false;
     const needs = tileOf(app, 'needs'), cost = tileOf(app, 'today');
     let moved = false;
     if (needs && narrow(1100)) { if (needs.parentNode) { needs.remove(); moved = true; } } else moved = toStats(app, needs);
-    const up = narrow(700) && !narrow(559), status = byId('status');
-    // What the top row's room hangs on: the width and the texts in the row. The clock's seconds are left out.
-    const at = byId('updated-at'), scope = byId('pill-scope');
+    const up = narrow(700) && !narrow(559);
     // The picker first, so the row's room is measured with it where it goes (its name moves the room too); and again
     // after, to stay at the KPI row's end when the feed's state went back there.
     moved = placeScope(strip) || moved;
-    const key = JSON.stringify([up, window.innerWidth, cost && cost.textContent, status && status.textContent, at && at.textContent, byId('pill-pulse').textContent, byId('pill-needs').textContent, scope && [scope.hidden, scope.textContent]]);
+    const key = roomKey(up, cost);
     if (key !== was) { was = key; moved = costAndFeed(app, up, cost, meta, host, strip) || moved; }
     moved = placeScope(strip) || moved;
     // The KPI row's tiles fit again, to the room the moved tiles left or took.
     if (moved) app.fitHead();
-    dockTop();
+    dockAfter(key, moved);
     return moved;
   }
   // The top row's clicks go through the shell's tile handlers, as the KPI row's do (before: capture, after: bubble), so

@@ -243,8 +243,10 @@ export const KINDS = JSON.parse(fs.readFileSync(path.join(VIEW, '..', 'scripts',
 // The Board's page, index.html (Control Tower v2), that boot() builds when given no other; and its own scripts, each
 // it loads after panels/index.js and before boot.js starts the page (the shell), in its order.
 export const html = read('index.html');
+// The src of each script tag of a page's text src, in document order (V2_FILES, loadPage).
+const scriptSrcs = (src) => Array.from(src.matchAll(/<script src="([^"]+)"><\/script>/g), (m) => m[1]);
 const V2_FILES = (() => {
-  const all = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g), (m) => m[1]);
+  const all = scriptSrcs(html);
   const from = all.indexOf('panels/index.js'), to = all.indexOf('boot.js');
   assert.ok(from >= 0 && to > from, `index.html loads panels/index.js and then boot.js: ${all.join(', ')}`);
   return all.slice(from + 1, to);
@@ -260,7 +262,8 @@ export const lookCss = css.slice(0, css.indexOf(SHELL_MARK));
 // of a given width uses cssAt(): each @media block of ct-shell.css (or of the sheet given) that matches a window `width` px wide, unwrapped, and
 // none of the others. A media condition is a comma list of `(min-width: Npx)` and `(max-width: Npx)` joined by `and`;
 // any other feature (prefers-color-scheme, prefers-reduced-motion) is false: the page is checked with the defaults.
-const mediaMatches = (cond, width) => cond.split(',').some((one) => one.trim().split(/\s+and\s+/).every((f) => {
+// boot()'s and resizeTo()'s window.matchMedia answer by it too.
+export const mediaMatches =(cond, width) => cond.split(',').some((one) => one.trim().split(/\s+and\s+/).every((f) => {
   const m = /^\((min|max)-width:\s*(\d+)px\)$/.exec(f.trim());
   if (!m) return false;
   return m[1] === 'min' ? width >= Number(m[2]) : width <= Number(m[2]);
@@ -361,7 +364,7 @@ function loadPage(w, page, failing) {
   const src = read(page);
   w.document.documentElement.className = (/<html[^>]*\sclass="([^"]*)"/.exec(src) || [])[1] || '';
   w.document.body.innerHTML = /<body>([\s\S]*)<\/body>/.exec(src)[1].replace(/<script\b[\s\S]*?<\/script>/g, '');
-  for (const [, f] of src.matchAll(/<script src="([^"]+)"><\/script>/g)) {
+  for (const f of scriptSrcs(src)) {
     if (f === 'boot.js') bootFiles(w, failing);
     else if (f !== 'focus.js' && f !== 'app.js' && f !== 'head.js') w.eval(read(f));
   }
@@ -401,10 +404,7 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
   if (session) Object.defineProperty(w, 'sessionStorage', { configurable: true, get: () => session });
   if (channel) w.BroadcastChannel = channel;
   // The viewport is `width` wide: a max-width query matches at or under it.
-  w.matchMedia = (q) => {
-    const max = /max-width: (\d+)px/.exec(q);
-    return { matches: (reducedMotion && /prefers-reduced-motion: reduce/.test(q)) || (max !== null && width <= Number(max[1])), addEventListener() {} };
-  };
+  w.matchMedia = (q) => ({ matches: (reducedMotion && /prefers-reduced-motion: reduce/.test(q)) || mediaMatches(q, width), addEventListener() {} });
   // jsdom's page is hidden (it is not drawn): the fake page is in view unless the test hides it (seen(w, false)).
   w.pageHidden = false;
   Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => w.pageHidden });
@@ -427,8 +427,11 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
     if (/^alive\.js\?\d+$/.test(url)) return Promise.resolve(w.aliveReply || { ok: true, status: 200, redirected: false, url: 'https://dash.test/alive.js' });
     if (url === 'history') {
       const inm = opt === undefined ? null : opt.headers['If-None-Match'];
-      assert.ok(opt === undefined || (Object.keys(opt).join() === 'headers' && Object.keys(opt.headers).join() === 'If-None-Match'),
-        `the history is read with a plain GET, with If-None-Match at most: ${JSON.stringify(opt)}`);
+      // X-History-Patch: 2 says the page reads a patch of the {r} form, which the server sends only then
+      // (dashboard_server_history.py history_since()).
+      assert.ok(opt === undefined || (Object.keys(opt).join() === 'headers' && Object.keys(opt.headers).join() === 'If-None-Match,X-History-Patch'
+        && opt.headers['X-History-Patch'] === '2'),
+        `the history is read with a plain GET, with If-None-Match and X-History-Patch: 2 at most: ${JSON.stringify(opt)}`);
       w.historyAsks += 1;
       w.historyIfNoneMatch.push(inm);
       if (w.historyBody && w.historyTag && inm === w.historyTag) return Promise.resolve({ ok: false, status: 304 });
@@ -529,17 +532,19 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
       (w.logAsks = w.logAsks || []).push(url);
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(w.logReply || { events: [], cursor: 0, more: false }) });
     }
-    // A plan's saved talk (GET api/plans/<id>/talk?repo=…, read when its chat is drawn and the plan record changed):
+    // A plan's saved talk (GET api/plans/<id>/talk?repo=…, read when its chat is drawn and the plan record changed, or
+    // the read before failed):
     // w.talkReply(url) is the server's JSON ({messages}); with none, no message. w.talkAsks lists the addresses asked.
     if (/^api\/plans\/[0-9a-f]{12}\/talk\?/.test(url)) {
       assert.equal(opt, undefined, 'a plan\'s talk is read with a plain GET');
       (w.talkAsks = w.talkAsks || []).push(url);
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(w.talkReply ? w.talkReply(url) : { messages: [] }) });
     }
-    // The Open at start choice the server keeps (GET open.json): w.openJson ({openAtStart}), a 404 with none.
+    // The Open at start choice the server keeps (GET open.json): w.openJson ({openAtStart}); with none, the server's
+    // default, On, as dashboard_server_pages.py answers before any choice is set.
     if (url === 'open.json') {
       assert.equal(opt, undefined, 'open.json is read with a plain GET');
-      return Promise.resolve(w.openJson ? { ok: true, status: 200, json: () => Promise.resolve(w.openJson) } : { ok: false, status: 404 });
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(w.openJson || { openAtStart: true }) });
     }
     assert.ok(['answer', 'restart', 'control', 'machine', 'time', 'open-at-start', 'plugin-dismiss', 'plugin-preview', 'plugin-file', 'release-notes'].includes(url), `the page writes to nothing but its own answer, restart, control, machine, time, open-at-start, plugin-dismiss, plugin-preview, plugin-file and release-notes addresses: ${url}`);
     assert.equal(opt.method, 'POST');
@@ -644,6 +649,8 @@ export function deliver(w, data) {
 export function refresh(w) { w.intervals.find((t) => t.ms === 15000).fn(); }
 export function next(w, data) { refresh(w); deliver(w, data); }
 export function tick(w, ms) { w.clock += ms; w.intervals.find((t) => t.ms === 1000).fn(); }
+// The frames asked for so far (w.frames), and those they ask for, up to 5 rounds.
+export const frames = (w) => { for (let i = 0; i < 5 && w.frames.length; i += 1) w.frames.splice(0).forEach((f) => f()); };
 // newCopy(w): the build machine serves a new copy of the page files: a heartbeat of view v1, a refresh, then one of v2.
 export const newCopy = (w) => {
   const beat = (view) => { w.DASH_ALIVE = { at: iso(w.clock), view, snapshotAgeSec: 5, cycleStartedAt: iso(w.clock), lastCycleSec: 3 }; pending(w, 'alive.js').dispatchEvent(new w.Event('load')); };
@@ -1128,7 +1135,7 @@ export const TA = (() => {
 // and 22 of the 50 (task i resolved by an arm when i is under its count), with each result's grade, measures and a
 // Conveyor arm's steps; the Conveyor arm's older versions v1.4.0 to v1.8.0 each in a run of its own (v1.8.0 resolves
 // tasks 0 to 33 and 37, so 34, 35 and 36 flip to resolved on v1.9.0 and 37 flips back); an archived run; the drift watch
-// (Minutes waited moved, better); and the set's 500 tasks in their pinned order (order), the study's first.
+// (Minutes waited moved, better: every card of each group waited); and the set's 500 tasks in their pinned order (order), the study's first.
 // BH.live(): the study with a run of the same 7 arms going (LIVE): 10 tasks finished, the 11th done by 3 arms, the 4th
 // on it. BH.few(): the mockup's "Your data now", the 2 runs of 1 task the build machine had, from before the grade's
 // report was kept (no class, tests, measures or reference fix). BH.open(w, set) boots the tab with the set served.
@@ -1191,8 +1198,8 @@ export const BH = (() => {
     return { hist: { set: SET, limits: { cpus: 4, memory: '8g', taskTimeout: 3600 }, guard: { conveyor: false, agent: false }, arms, runs: runs.map((r) => r.line), keys, order: ORDER },
       shows: Object.fromEntries(runs.map((r) => [r.line.id, r.show])), live: null,
       versions: [{ name: 'main', commit: E('9') }, ...OLDS.map(([v]) => ({ name: v, commit: E(v[3]) })).reverse(), { name: 'v1.9.0', commit: E('9') }],
-      drift: { before: { engine: E('8'), cards: 61, landed: 49, blocked: 6, tokens: 412000, minutes: 38, reviews: 1.9, fixes: 1.4, waits: 12, spread: { tokens: 120000, minutes: 20, reviews: 0.8, fixes: 1, waits: 8 } },
-        after: { engine: E('9'), cards: 54, landed: 46, blocked: 4, tokens: 455000, minutes: 33, reviews: 1.6, fixes: 1.3, waits: 4, spread: { tokens: 120000, minutes: 20, reviews: 0.8, fixes: 1, waits: 8 } }, small: [] } };
+      drift: { before: { engine: E('8'), cards: 61, landed: 49, blocked: 6, tokens: 412000, minutes: 38, reviews: 1.9, fixes: 1.4, waits: 12, waited: 61, spread: { tokens: 120000, minutes: 20, reviews: 0.8, fixes: 1, waits: 8 } },
+        after: { engine: E('9'), cards: 54, landed: 46, blocked: 4, tokens: 455000, minutes: 33, reviews: 1.6, fixes: 1.3, waits: 4, waited: 54, spread: { tokens: 120000, minutes: 20, reviews: 0.8, fixes: 1, waits: 8 } }, small: [] } };
   }
   // The study with a run of the 7 arms going on the next 50 tasks of the pinned order (LIVE_TASKS, which no result kept
   // covers: the run reuses none): tasks 0 to 9 finished, task 10 by the first 3 arms, the 4th (Codex alone) on it for 4

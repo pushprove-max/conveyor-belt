@@ -53,3 +53,20 @@ t_healscheckmarkmodels() {
   [ "$(jq -c 'select(.id == "h-2") | .check.models' "$ST/selfheals.jsonl" 2>&1)" = "$want" ] \
     || fail "h-2, marked open, does not keep the models of the readers ($want): $(cat "$ST/selfheals.jsonl" 2>&1)"
 }
+
+# Bug it catches: the record kept only each reader's model, so after `control heals check.second <model> high` the
+# Board still priced the next check from a check run at medium effort, as if nothing had changed. The record must keep
+# the effort each reader ran at. The check runs for real (healscheckstart()); its reads and its file step stand in.
+t_healscheckmarkeffort() {
+  setup '[]'
+  jq -cn '{id: "h-1", card: "c1-7", issue: 7, repo: "r", area: "area:engine", finding: "F h-1", why: "w", effect: "self-heals",
+    from: "review", time: "2026-11-30T00:00:00Z", batched: null}' > "$ST/selfheals.jsonl"
+  loop control heals check.second claude-sonnet-5-5 high > /dev/null || fail "control heals check.second claude-sonnet-5-5 high was refused"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in '. "$HERE/lib/healscheck.sh" || exit 9 # as commands/heals.sh sources it
+    healscheckstep() { : > "$w/$1.v"; }
+    healscheckfiles() { echo "{\"id\": \"h-1\", \"verdict\": \"open\", \"why\": \"still there\", \"by\": \"first\"}" > "$1/result"; }
+    healscheckstart && exec {HCLOCK}>&- && flock "$HEALSCHECKLOCK" true # the lock lives on in the runner alone, as when the command ends'
+  [ "$RC" = 0 ] && [ "$(jq -c '[.state, .models.first.effort, .models.second.model, .models.second.effort]' "$ST/healscheck.json" 2>&1)" = '["done","medium","claude-sonnet-5-5","high"]' ] \
+    || fail "the record does not keep each reader's effort (rc $RC): $(cat "$T/$CASE/run.out" "$ST/healscheck.json" 2>&1)"
+}

@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases of one self-heals batch of area:engine, one a fault: the needs job's read of the card records
+# (needsask(), lib/needsask.sh), its approval read of an issue (yescards()), the job in a `run` (askjob(), lib/run.sh) and the
+# rest of the review-retry rule (standinghow(), lib/standing.sh).
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# The case's own decision ledger (decision.sh's test seam).
+nhdec() { CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_MAIN=$R bash "$SRC/../.claude/scripts/decision.sh" "$@"; }
+# A line of <card> of issue 7 at step <step>, as JSON, with the fields of <extra> (a jq object) added.
+nhline() { # <card> <step> [<extra>]
+  jq -cn --arg c "$1" --arg s "$2" "{card: \$c, issue: 7, step: \$s, time: \"2026-11-01T00:01:00Z\", tokens: {claude: 0, codex: 0},
+    result: \"ok\", sha: \"\", reason: \"\", repo: \"main\"} + ${3:-{\}}"
+}
+
+# Self-heals entry h485df14821b2. Bug it catches: needsask() read the card records and the retried file in two reads
+# with no lock, so a review-retry that moved the blocked card's lines between them (moveout(), lib/issues.sh) left the
+# card blocked in the one and retried in the other, and the card was asked as blocked by its review again, with its
+# own reason as both blocks. What must stay true: no move falls between the two reads. The other writer, a real
+# review-retry move (locked moveout), starts right after needsask's read of the card records, and needsask waits on its
+# event (the FIFO): "held" when the lock it moves under was taken (it then waits for the lock and moves), "free" and
+# "moved" when it was not, or "moved" alone when moveout takes no lock at all. The case waits for the move to end.
+t_needsaskreadsboth() {
+  setup '[]'
+  local c=c20261101T000000-main-7 q
+  nhline "$c" blocked '{result: "blocked", reason: "the fix for [P1] a.txt did not hold after 3 rounds", kept: "kept/c0"}' > "$ST/cards.jsonl"
+  mkdir -p "$ST/kept/c0" && echo patch > "$ST/kept/c0/$c.patch" && mkfifo "$T/$CASE/ev" || fail "the kept patch or the FIFO could not be made"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'exec {ev}<>"$T/$CASE/ev"; eval "real$(declare -f stdb)"
+    say() { echo "$1" >> "$T/$CASE/events"; echo "$1" >&"$ev"; }
+    stdb() {
+      realstdb "$@" || return
+      [ "$*" = "ask lines cards" ] && [ ! -e "$T/$CASE/tried" ] || return 0
+      : > "$T/$CASE/tried"
+      ( flock() { if [ "$1" = 5 ]; then if command flock -n 5; then say free; else say held; command flock 5; fi; else command flock "$@"; fi; }
+        if MOVETAG=". + {retriedAt: \$at, retriedBy: \"review-retry\"}" locked moveout ".card == \$c" --arg c '"$c"'; then say moved; else say failed; fi
+      ) 5>&- > /dev/null 2>&1 &
+      local e; read -r -u "$ev" e; [ "$e" != free ] || read -r -u "$ev" e
+    }
+    CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl needsask
+    grep -qxE "moved|failed" "$T/$CASE/events" || read -r -u "$ev" _'
+  [ -e "$T/$CASE/tried" ] || fail "needsask did not read the card records: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/events")" = $'held\nmoved' ] \
+    || fail "the review-retry move was not held by needsask's read and then made (events: $(tr '\n' ' ' < "$T/$CASE/events")): $(cat "$T/$CASE/run.out")"
+  jq -e --arg c "$c" 'select(.card == $c and .retriedBy == "review-retry")' "$ST/retried.jsonl" > /dev/null \
+    || fail "the review-retry move of $c is not in the retried file"
+  q=$(nhdec list | jq -r --arg id "blocked-$c" '.[] | select(.id == $id) | .question')
+  [ -n "$q" ] || fail "card $c was not put to the owner: $(cat "$T/$CASE/run.out")"
+  [[ $q != *'blocked by its review again'* ]] || fail "a review-retry between needsask's two reads made card $c its own earlier block: $q"
+}
+
+# Self-heals entry h499bc4b1b477. Bug it catches: the rest of the review-retry rule told the Foreman to log a retry with
+# a bare `auto act review-retry`, which auto refuses (it names no <what>), while the rule says to log nothing.
+t_reviewretryhow() {
+  setup '[]'
+  local out
+  out=$(loop auto standing review-retry how 2>&1) || fail "auto standing review-retry how failed: $out"
+  [[ $out == *'failed retry'* ]] || fail "auto standing review-retry how printed no rule: $out"
+  [[ $out != *'auto act review-retry`'* ]] || fail "the review-retry rule names an auto act command that auto refuses: $out"
+}
+
+# Self-heals entry h2df34d2a4b45. Bugs it catches: the turn's needs job (askjob(), lib/run.sh) ran only under serve, so
+# a card of a `run` (run --only 7) that waits on the owner's answer to its question never got its ledger decision; and
+# a run that ran the whole needs job acted on another issue: issue 8's answered approval gave its card back.
+t_runaskjob() {
+  setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-01)]"
+  local ca=c20261101T000000-main-7 cy=c20261101T000300-main-8 o
+  fx_in 'packget owner.name o && printf %s "$o"'; o=$(<"$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ -n "$o" ] || fail "the pack's owner.name could not be read: $o"
+  { nhline "$ca" build; nhline "$ca" decision '{decision: {question: "Which?", options: ["a", "b"]}}'
+    nhline "$cy" picked '{issue: 8}'; nhline "$cy" blocked "{issue: 8, result: \"blocked\", reason: \"visible to customers or staff: needs $o's yes: a.txt changes\"}"; } > "$ST/cards.jsonl"
+  nhdec add "yes-$cy" "Card $cy (#8) needs your yes on a visible change: a.txt changes." 'Approve and retry' "conveyor engine: card held" \
+    --options '["Approve and retry","Leave it held"]' > /dev/null 2>&1 && nhdec answer "yes-$cy" 'Approve and retry' > /dev/null 2>&1 \
+    || fail "decision yes-$cy could not be added and answered"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'export CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl; serve="" nopack="" asker="" atried=-1000000 runcards='"$ca"'
+    askjob; [ -n "$asker" ] || { echo "askjob started no job"; exit 1; }; wait "$asker"'
+  [ "$RC" = 0 ] || fail "the run's needs job failed: $(cat "$T/$CASE/run.out")"
+  nhdec list | jq -e --arg id "ask-$ca" 'any(.[]; .id == $id)' > /dev/null \
+    || fail "a run's card $ca that waits on its question got no ledger decision: $(cat "$T/$CASE/run.out")"
+  ! jq -e --arg c "$cy" 'select(.card == $c)' "$ST/retried.jsonl" > /dev/null 2>&1 \
+    || fail "a run of issue 7 gave back card $cy of issue 8 on its answered approval: $(cat "$T/$CASE/run.out")"
+}
+
+# Self-heals entry hbbb5ca60af3b. Bug it catches: the approval of a card held for the yes read the issue's body with a
+# gh read of its own, not ghissue() (lib/ghlimit.sh), so a read GitHub's limit refused was not said as such.
+t_yesapprovelimit() {
+  setup "[$(issue 7 2026-01-01)]"
+  local c=c20261101T000300-main-7 o
+  fx_in 'packget owner.name o && printf %s "$o"'; o=$(<"$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ -n "$o" ] || fail "the pack's owner.name could not be read: $o"
+  { nhline "$c" picked; nhline "$c" blocked "{result: \"blocked\", reason: \"visible to customers or staff: needs $o's yes: a.txt changes\"}"; } > "$ST/cards.jsonl"
+  nhdec add "yes-$c" "Card $c (#7) needs your yes on a visible change: a.txt changes." 'Approve and retry' "conveyor engine: card held" \
+    --options '["Approve and retry","Leave it held"]' > /dev/null 2>&1 && nhdec answer "yes-$c" 'Approve and retry' > /dev/null 2>&1 \
+    || fail "decision yes-$c could not be added and answered"
+  : > "$STUB/view-limit.7"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl yescards "$(stdb ask lines cards)"'
+  grep -qF "GitHub's limit for this account is used up, so the body of #7 could not be read" "$T/$CASE/run.out" \
+    || fail "the approval did not say that GitHub's limit refused the read of #7: $(cat "$T/$CASE/run.out")"
+}
+
+# Self-heals entry h8d799b0d31ab: needsretry(), needsland(), rlput() and retry's landable() read auto's mode through
+# automode() (lib/standing.sh). Bug it catches: a reader whose own check of mode.json no longer took auto on (full) let
+# no card be given back or landed. With auto on and review-retry on, a review block is given back by review-retry, and
+# the second review block of its issue is given back to land, logged in auto's log.
+t_automodegates() {
+  setup "[$(issue 7 2026-01-01)]"
+  local c1=c20261101T000000-main-7 c2=c20261101T000300-main-7 rv='the fix for [P1] a.txt did not hold after 3 rounds' log
+  CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl loop auto on > /dev/null 2>&1 && loop auto standing review-retry on > /dev/null 2>&1 \
+    || fail "auto or its standing review-retry could not be turned on"
+  nhline "$c1" blocked "{result: \"blocked\", reason: \"$rv\", kept: \"kept/c1\"}" > "$ST/cards.jsonl"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl needsretry'
+  jq -e --arg c "$c1" 'select(.card == $c and .retriedBy == "review-retry")' "$ST/retried.jsonl" > /dev/null 2>&1 \
+    || fail "needsretry did not give back $c1 while auto was on: $(cat "$T/$CASE/run.out")"
+  nhline "$c2" blocked "{result: \"blocked\", reason: \"$rv\", kept: \"kept/c2\", time: \"2026-12-01T00:00:00Z\"}" >> "$ST/cards.jsonl"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl needsland'
+  jq -e --arg c "$c2" 'select(.card == $c and .retriedBy == "review-land")' "$ST/retried.jsonl" > /dev/null 2>&1 \
+    || fail "needsland did not give back $c2 to land while auto was on: $(cat "$T/$CASE/run.out")"
+  log=$(jq -r .log "$ST/auto/mode.json") && grep -qF "review-land #7" "$log" \
+    || fail "needsland's act is not in auto's log $log: $(cat "$T/$CASE/run.out")"
+}

@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A flaky case's cards (flaky(), pylib/snapshot/parts.py): the entries a card's test step added that the Tests page
+can fix, which the Health panel's Fix failures button reads. A whole snapshot, assembled from a state folder and a
+cards folder (asmfix.py). Run by conveyor/unit/unit.sh when a module named below changes, or from the repository's
+root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_flakycards.py."""
+# unit: conveyor/pylib/snapshot/parts.py
+# unit: conveyor/pylib/snapshot/assemble.py
+import importlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if CONVEYOR not in sys.path:
+    sys.path.insert(0, CONVEYOR)
+asm = importlib.import_module("pylib.tests.asmfix")
+
+
+def entry(case, card, t, **kw):
+    return {"case": case, "source": card, "time": f"2026-11-10T{t}Z", "card": card, "issue": 5, **kw}
+
+
+class FlakyCards(unittest.TestCase):
+    def setUp(self):
+        asm.putback(self)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        self.st, self.args = asm.fixture(d)
+
+    def test_cards_counts_only_the_failures_the_tests_page_can_fix(self):
+        """Bug caught: cards counted every entry with a card, so Health offered Fix failures where the Tests page had
+        none to fix: an entry flakycard() added (a note: the case failed in the card and passed on main, the card's
+        verdict, which fixable() leaves out), and one from before the Test history start (testsFrom). A card's own
+        rerun entry after that start still counts."""
+        asm.write(os.path.join(self.st, "control.json"), json.dumps({"testsFrom": "2026-11-10T04:00:00Z"}) + "\n")
+        asm.write(os.path.join(self.st, "flaky.json"), json.dumps({"entries": [
+            entry("t/a.test.sh: before", asm.OPEN, "03:00:00"),
+            entry("t/b.test.sh: passed on main", asm.OPEN, "05:00:00", note="failed in the card, passed on main at aaaaaaaaaaaa; the card does not change its file"),
+            entry("t/c.test.sh: rerun", asm.OPEN, "06:00:00")], "filed": []}) + "\n")
+        rc, out, err = asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        got = {x["case"]: (x["count"], x["cards"]) for x in json.loads(out)["flaky"]}
+        self.assertEqual(got, {"t/a.test.sh: before": (1, 0), "t/b.test.sh: passed on main": (1, 0), "t/c.test.sh: rerun": (1, 1)}, out[:800])
+
+
+if __name__ == "__main__":
+    unittest.main()

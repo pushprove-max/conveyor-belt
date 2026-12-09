@@ -7,6 +7,7 @@
 # A call with no tools adds a line to $STUB/ask-args, `memory:<CLAUDE_CODE_DISABLE_AUTO_MEMORY, else unset> <its
 # arguments, each quoted with printf %q, so an empty one shows as ''>`, and keeps its prompt in $STUB/ask-brief.
 # Every call (no tools, one-word check or session) adds `memory:<the same variable, else unset>` to $STUB/memory.
+# In both, the variable exported empty shows as `memory:` with nothing after it, so a case tells it from unset.
 #   claude-usage   the stream a session prints (the lines in the file), else a result with 10/20/999/5 tokens
 # Each --output-format answers in the shape Claude Code prints, so a call that asks for the wrong one is not read:
 # json, the one result object (with --verbose, every event in one JSON array); stream-json, which fails with no
@@ -17,7 +18,7 @@
 # $STUB/sessions, and $STUB/build runs in the worktree.
 [ "${1:-}" != --version ] || { echo '2.1.337 (Claude Code)'; exit 0; }
 [ "${1:-}" != --help ] || { echo 'Usage: claude [options] [command] [prompt]'; exit 0; } # claudedyn() (lib/control.sh): no session, and no flag listed, so a session's arguments stay as before
-printf 'memory:%s\n' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY:-unset}" >> "$STUB/memory"
+printf 'memory:%s\n' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY-unset}" >> "$STUB/memory"
 fmt=text; case " $* " in *" --output-format stream-json "*) fmt=stream ;; *" --output-format json "*) fmt=json ;; esac
 case " $* " in *" --verbose "*) [ $fmt != json ] || fmt=jsonall ;;
   *) [ $fmt != stream ] || { echo 'Error: When using --print, --output-format=stream-json requires --verbose' >&2; exit 1; } ;; esac
@@ -34,7 +35,7 @@ STUB_BRIEF=$STUB/session-brief.$$; cat > "$STUB_BRIEF"
 # A call with no tools runs in permission mode default with no --tools (claudebare(), lib/control.sh); a review, in
 # mode default too, names its tools.
 case " $* " in *" --tools "*) ;; *" --permission-mode default "*) { [ "$(cat "$STUB_BRIEF")" = "Reply with the one word OK." ] && [[ " $* " != *" --effort "* ]]; } || {
-  mv "$STUB_BRIEF" "$STUB/ask-brief"; printf -v q '%q ' "$@"; printf 'memory:%s %s\n' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY:-unset}" "${q% }" >> "$STUB/ask-args"
+  mv "$STUB_BRIEF" "$STUB/ask-brief"; printf -v q '%q ' "$@"; printf 'memory:%s %s\n' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY-unset}" "${q% }" >> "$STUB/ask-args"
   [ ! -f "$STUB/claude-delay" ] || sleep "$(cat "$STUB/claude-delay")"
   a=$(cat "$STUB/claude-answer" 2>/dev/null || echo OK)
   if [ $fmt = text ]; then printf '%s\n' "$a"

@@ -6,6 +6,8 @@ import { C, clockOf, cols, fitWidth, fmtSec, fmtStep, gauge, modelName, plain, r
 import type { Line, Seg } from './elements'
 // The Board's one source of a card's pick place and of the open follow-ups (followups()): it sets DASH_FOLLOWUPS.
 import '../.claude/dashboard/parts/app-followups.js'
+// The Board's one source of a split's umbrella rules (splitUmbrella, splitNotBuilt): it sets DASH_SPLIT.
+import '../.claude/dashboard/parts/app-split.js'
 // The Board's one read of a window's Cost by step, Time in each step and By model, which /units shares with the Board
 // and the Desktop view (rateWinOf): it sets DASH_METRICS_READ.
 import '../.claude/dashboard/parts/metrics-read.js'
@@ -188,7 +190,7 @@ export type Push = {
 // own: the session's own project, whose cards carry no project name ('' or absent: none is). foremanHas: the blocked
 // cards the Foreman works on (a note that is not a question to the owner), apart from needs. projects: every record of
 // the host file in its order, its snapshot read or not (the METRICS lines' by project; absent: those of loops).
-export type Snap = { projects?: string[]; own?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; cardsReady?: number; followups?: Followups; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; drafts?: Drafts[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number }[]; rates?: Rates[]; pipeline?: Pipeline[] }
+export type Snap = { projects?: string[]; own?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; followups?: Followups; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; drafts?: Drafts[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number }[]; rates?: Rates[]; pipeline?: Pipeline[] }
 // A follow-up held for a finding on a pipeline file, in Needs you (the snapshot's needsYou.pipeline). from: as a Need's.
 export type Pipeline = { repo: string; issue: number; title: string; from?: Need['from'] }
 export type Fast = { state: 'none' | 'unread' | 'norecord' | 'config' } | { state: 'ok'; branch: string; ahead: number; dirty: number; subject: string }
@@ -336,11 +338,10 @@ const trackOf = (v: any): Track | null => {
 const timesOf = (x: any): Times => ({ start: time(x.start) ?? time(x.pickedAt), pickedAt: time(x.pickedAt), priorSec: num(x.priorSec) ?? 0, totalSec: num(x.totalSec) })
 const parentOf = (x: any) => { const n = num(x.parent); return n !== null && n > 0 ? n : null }
 // A snapshot landed row that is a split's umbrella: closed on its split line (split.result `split`, splitroot in
-// conveyor/pylib/snapshot/metrics.py), which landed nothing (the Board's LANDING, panels/landed.js).
-const splitRoot = (x: any) => x?.step === 'closed' && x?.split?.result === 'split'
-// Such an umbrella with its parts filed as issues (split.filed) or cards (split.cards), still to land: the Board's
-// splitNotBuilt (parts/app-track.js). One that filed no part reads as already fixed.
-const splitNotBuilt = (x: any) => splitRoot(x) && [x.split.filed, x.split.cards].some((p: unknown) => Array.isArray(p) && p.length > 0)
+// conveyor/pylib/snapshot/metrics.py), which landed nothing (the Board's LANDING, panels/landed.js); such an umbrella
+// with its parts filed as issues (split.filed) or cards (split.cards), still to land. The Board's rules, shared
+// (parts/app-split.js). One that filed no part reads as already fixed.
+const { splitUmbrella: splitRoot, splitNotBuilt } = (globalThis as unknown as { DASH_SPLIT: Record<'splitUmbrella' | 'splitNotBuilt', (x: any) => boolean> }).DASH_SPLIT
 // How many of the landed rows ls are landings, as the snapshot's landedCount counts them: all but a split's umbrella.
 const landings = (ls: Landed[]) => ls.filter(l => !l.split).length
 // The parent issue of a part (the snapshot's umbrella: the issue it is a GitHub sub-issue of); null for one that is no part.
@@ -403,7 +404,7 @@ const followupsOf = (j: any, repo: string): Followups => {
     next: f.next.map(x => ({ repo, card: one(x.card), title: one(x.title), priority: one(x.priority) })),
   }
 }
-type Rec = { drafts: Drafts; loop: Loop; needs: Need[]; foremanHas: Need[]; belt: Belt[]; queue: Queued[] | null; order: { repo: string; issue: number; umbrella: number | null }[]; waits: Waiting[]; held: Record<string, number>; cards: number; cardsReady: number; followups: Followups; badDeps: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut: number; todayEstimate: number; judgeDeclined: { id: string; at: number }[]; suites: Suite[]; umbrellas: Umbrella[]; unpushed: number[]; push: Push; snapshotAt: number | null; rates: Rates | null; pipeline: Pipeline[] }
+type Rec = { drafts: Drafts; loop: Loop; needs: Need[]; foremanHas: Need[]; belt: Belt[]; queue: Queued[] | null; order: { repo: string; issue: number; umbrella: number | null }[]; waits: Waiting[]; held: Record<string, number>; cards: number; followups: Followups; badDeps: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut: number; todayEstimate: number; judgeDeclined: { id: string; at: number }[]; suites: Suite[]; umbrellas: Umbrella[]; unpushed: number[]; push: Push; snapshotAt: number | null; rates: Rates | null; pipeline: Pipeline[] }
 // One window of metrics.rates, or null when it is not an object with its hours, running hours and buckets. A bucket that
 // is not an object, or that has no running hour, is idle: its figures are null.
 const isObj = (v: any) => Boolean(v && typeof v === 'object' && !Array.isArray(v))
@@ -472,7 +473,8 @@ const prCardsOf = (j: any, pr: { number: number; carried: string[] }): number =>
 // A belt card Stop now leaves running (halt() in conveyor/lib/run.sh), as the Board counts it: stays in
 // .claude/scripts/dashboard_panels.sh, a jq def this module cannot read, so kept in step with it. It has landed, is
 // filing its follow-ups or landing, has filed them, or has filed the slices of a split (split.filed or split.cards,
-// or track.grown).
+// or track.grown). A card that waits at its land step (for the landing turn, room under the cap, a release or its
+// seat's CLI) has no done.step (begun(), conveyor/pylib/snapshot/snapbelt.py): halt() stops it.
 const stays = (x: any): boolean => x?.landed === true || ['file', 'land'].includes(x?.done?.step)
   || (Array.isArray(x?.track?.detail) && x.track.detail.some((d: any) => d?.name === 'follow-ups filed' && d?.state === 'done'))
   || (!!x?.split && typeof x.split === 'object' && !Array.isArray(x.split) && [x.split.filed, x.split.cards].some(l => Array.isArray(l) && l.length > 0))
@@ -521,7 +523,8 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
     belt: j.belt.map((x: any): Belt => ({ ...card(x), ...timesOf(x), step: one(x.step), review: num(x.review), of: num(x.of), stepAt: time(x.stepAt), model: one(x.model) || null, tokens: num(x.tokens?.claude) === null || num(x.tokens?.codex) === null ? null : x.tokens.claude + x.tokens.codex, ...pricedOf(x), reading: x.reading === true, atEnd: x.atEnd === true, parent: parentOf(x), umbrella: umbrellaOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics), live: liveOf(x.live), waitsOn: x.waitsOn && typeof x.waitsOn === 'object' && one(x.waitsOn.card) ? card(x.waitsOn) : null })),
     queue: next && next.map((x: any): Queued => ({ repo, issue: num(x.issue) ?? 0, title: one(x.title), priority: one(x.priority), followup: x.followup === true, retried: x.retried === true, parent: parentOf(x), umbrella: umbrellaOf(x), room: one(x.room), release: one(x.release) })),
     // queue.order is the whole pick order; queue.next stops at ten. pickCounts needs the whole to tell a waiting part from one that is ready.
-    order: (Array.isArray(j.queue.order) ? j.queue.order : []).filter((x: unknown) => x && typeof x === 'object')
+    // An issue the release limit keeps off the belt (its release) is left out: pick takes none of them, so it is not ready.
+    order: (Array.isArray(j.queue.order) ? j.queue.order : []).filter((x: any) => x && typeof x === 'object' && !one(x.release))
       .map((x: any) => ({ repo, issue: num(x.issue) ?? 0, umbrella: umbrellaOf(x) })),
     // A record whose loop does not give the list (from an older engine, or GitHub did not list the issues) has none.
     // A forced issue is listed here too, marked forced, though it is in the pick order (queue.order): it waits on nothing.
@@ -533,9 +536,6 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
     held: heldCounts(j.queue.skipped, j.queue.holding),
     // How many cards with no GitHub issue wait to be picked (queue.cards); none when their record was not read.
     cards: Array.isArray(j.queue.cards) ? j.queue.cards.length : 0,
-    // Of those, the ones pick takes now: not held, waiting for nothing and skipped by no rule.
-    cardsReady: (Array.isArray(j.queue.cards) ? j.queue.cards : []).filter((x: any) => x && typeof x === 'object' && x.held !== true
-      && !(Array.isArray(x.waitsFor) && x.waitsFor.length) && (x.rule ?? null) === null).length,
     followups: follow,
     // The issues skipped for a held Depends on line (BAD_DEPS_RULE, above), by number; one with no number shows in the count only.
     badDeps: (Array.isArray(j.queue.skipped) ? j.queue.skipped : []).filter((x: any) => x && typeof x === 'object' && num(x.issue) !== null && BAD_DEPS_RULE.test(one(x.rule)))
@@ -640,21 +640,27 @@ const REBUILDING = /^units: the (.+) snapshot is rebuilding \(\d+m behind; count
 // (local), as another build machine can keep a checkout at the same path. Host names are not compared: one machine can
 // have two. A fetch of an older engine (fetchPath in units.tsx runs the project's engine) prints no maphost line
 // (mapHost null): it matched the feed's record by path alone and names no machine. units.tsx mapOfOwn then takes the
-// map's lines from the plugin's own fetch (map mode) when the older fetch read no map, so mapHost is null here only
-// with the older fetch's own testmap line, when the plugin's fetch did not answer, or when a current fetch (the
+// map's lines from the plugin's own fetch (map mode), so mapHost is null here only when the plugin's fetch did not
+// answer, or answered with no record and no map, or when a current fetch (the
 // project's or the plugin's) names no record: hooks/units-fetch.sh prints no maprec or maphost line, only its own
 // testmap line, for a feed of another machine, with no record of this checkout's name, or when the host file is
 // absent or not understood, even with a live feed of one machine (local). With no maprec line no record is looked
 // up; with one and no maphost line the feed's map is never taken, not even from a feed of one machine (local): the session's host file can point at another
-// build machine with a checkout at the same path, and, when a maprec line named a record, a note says to pin a newer engine. With no such record, a feed of another machine, or
+// build machine with a checkout at the same path, and, when a maprec line named a record of a live feed whose snapshot
+// has a map (so the older fetch read none), a note says how to get a newer engine (OLD_MAP_FETCH: v1.12.0, the first
+// whose fetch prints maphost), and the board's testMap is null: laid over the state (units.tsx boardPart), it clears a
+// map a poll read while the stream was down, which the note says is not shown. With no such record, a feed of another machine, or
 // a feed whose stream is down (its snapshot is old), the board has no testMap: the fetch's testmap line gives the map
 // then, feed or not. ownAt: the fetch's ownat line; own is the board's only in a feed of that ssh target (empty: a feed
 // of one machine) whose record named own is on that main, as the actions go to that machine: a feed that comes, or
 // changes machine or main, between fetches is drawn with no fetch, so it is checked here on each build, not by the
 // fetch. A fetch of an older engine names own with no ownat line: no project gets the keys then, with OLD_OWN_FETCH.
 const sameMachine = (f: Feed, ssh: string | null) => (ssh === null ? false : ssh ? f.ssh === ssh : f.local)
-export const OLD_MAP_FETCH = "units: the test map is not shown: this project's engine is too old to say which machine the map is on; move plugin.commit in .conveyor/project.json to a newer engine"
-export const OLD_OWN_FETCH = "units: no project gets the keys on the live feed's board: this project's engine is too old to say which machine its record is on; move plugin.commit in .conveyor/project.json to a newer engine"
+// Both notes say how the project gets a newer engine for each way its pack's plugin names one (docs/setup.md): a
+// project that follows releases or main has no plugin.commit, and adding one would pin it to that commit.
+const newerEngine = (to: string) => `a project that follows releases or main gets a newer engine when its loop, a hook or conveyor.sh take takes one; with plugin.commit in .conveyor/project.json, move it to ${to}`
+export const OLD_MAP_FETCH = `units: the test map is not shown: this project's engine is too old to say which machine the map is on; ${newerEngine('a commit of v1.12.0 or later')}`
+export const OLD_OWN_FETCH = `units: no project gets the keys on the live feed's board: this project's engine is too old to say which machine its record is on; ${newerEngine('a newer engine')}`
 export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: string | null, ownAt: OwnAt | null = null): Pick<State, 'snap' | 'note' | 'notes' | 'host'> & Partial<Pick<State, 'testMap'>> => {
   const mine = ownAt && sameMachine(f, ownAt.ssh) && f.records.some(r => r.repo === own && r.main === ownAt.main) ? own : ''
   const b = boardFrom(f.host, f.records, mine, f.live)
@@ -671,7 +677,10 @@ export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: strin
   const r = mapRec && f.live ? f.records.find(x => x.main === mapRec) : undefined
   // The older fetch read no map when the snapshot's testMap is an object (its skip test).
   const tm = (r?.json as any)?.testMap
-  if (r && mapHost === null && tm && typeof tm === 'object') b.notes.push(OLD_MAP_FETCH)
+  if (r && mapHost === null && tm && typeof tm === 'object') {
+    b.notes.push(OLD_MAP_FETCH)
+    return { ...b, testMap: null }
+  }
   if (!r || !sameMachine(f, mapHost)) return b
   return { ...b, testMap: testMapFrom((r.json as any)?.testMap) }
 }
@@ -711,7 +720,6 @@ const boardFrom = (name: string, records: { repo: string; json: unknown; retried
       held: [...held].sort((a, b) => a[0].localeCompare(b[0])),
       badDeps: recs.flatMap(r => r.badDeps),
       cards: recs.reduce((n, r) => n + r.cards, 0),
-      cardsReady: recs.reduce((n, r) => n + r.cardsReady, 0),
       followups: { belt: recs.reduce((n, r) => n + r.followups.belt, 0), next: recs.flatMap(r => r.followups.next),
         held: recs.reduce((n, r) => n + r.followups.held, 0), issues: recs.reduce((n, r) => n + r.followups.issues, 0) },
       deploy: recs.flatMap(r => r.deploy),
@@ -991,7 +999,7 @@ const doingText = (t: Track | null, since: number | null, now: number): string =
   // The follow-ups are filed before the landing, as part of Land, so the track never steps back.
   if (at === 4 && t!.label === 'filing follow-ups') return `filing follow-ups${s ? ` ${s}` : ''}`
   // A session asked the owner a decision (track.jq): no step runs, so the step's verb would read as a stuck session.
-  if (at !== null && t!.label === 'waiting for your decision') return `waiting for your decision${s ? ` ${s}` : ''}`
+  if (at !== null && t!.label === 'waiting for your decision') return `${t!.label}${s ? ` ${s}` : ''}`
   // A Test step on its second run or later: s is this run's time, and the time of all its runs (the earlier ones', the
   // step's sec, and this one's) is said apart: "testing 11m · 3rd run, 2h 6m in all" (#433).
   const n = at === 3 ? t!.steps[3].n : null
@@ -1293,10 +1301,10 @@ const refText = (c: Ref) => (c.issue ? `${c.repo}#${c.issue} ` : c.name ? `${nam
 // The first of the right parts given, widest first, that leaves a card's row (titled) its lead and reference whole
 // beside it; the last when none does. fitting() counts no left part, and spread() cuts the left to make room for the
 // right: at 40 columns, `GO r1  $4.10 + 1 step not priced` left 6 columns for the time, check mark and issue.
-const fittingBeside = (c: Ref, lead: Seg[], rights: Seg[][], w: number): Seg[] => {
-  const keep = cols(plain(lead)) + cols(refText(c))
-  return rights.find(r => keep + cols(plain(r)) + 2 <= w) ?? (rights.at(-1) as Seg[])
-}
+const fittingBeside = (c: Ref, lead: Seg[], rights: Seg[][], w: number): Seg[] =>
+  rights.find(fitsBeside(cols(plain(lead)) + cols(refText(c)), w)) ?? (rights.at(-1) as Seg[])
+// Whether a right part fits beside a row's left part of keep columns, two spaces between them, in w columns.
+const fitsBeside = (keep: number, w: number) => (r: Seg[]) => keep + cols(plain(r)) + 2 <= w
 // A card's issue and short title in bold with what it came from ("↳ #12"), the figures on the right whole: the
 // title is what gives way.
 const titled = (c: Ref & { parent: number | null }, lead: Seg[], right: Seg[], w: number, bold = true): Line => {
@@ -1317,21 +1325,25 @@ const verdicts = (rs: Review[]): Seg[][] => rs.map(r => {
 
 // A card that waits for the landing turn, as the card that has it: by that card's ID in the tables (idOf: `#1590`,
 // `fu #1590`, `red 19e3b6e`), not by the card id the engine's live text holds: at its land step (landwait(),
-// lib/claim.sh) or queued for the next batch at its claim. Only when that card id is the snapshot's waitsOn: the live
-// text streams in between snapshots, so waitsOn can still name the card that had the turn before. null for any other
+// lib/claim.sh) or queued for the next batch at its claim. The card is the snapshot's waitsOn when it names that card
+// id; the live text streams in between snapshots, so waitsOn can still name the card that had the turn before: then
+// the belt's card of that id (belt), else the card id alone (idOf: `card 8`). null for any other
 // live text. The ID comes first and the kind of wait next (`lands` or `next`): WORKER ACTIVITY cuts the text before
 // the clock on the right, and at 40 columns a row of a part (`#1593 of #1600`) leaves about 11 columns of it.
-const turnWait = (b: Belt): { id: string, kind: string, text: string } | null => {
+const turnWait = (b: Belt, belt: Belt[]): { id: string, kind: string, text: string } | null => {
   const m = /^(?:waiting for card (\S+) to land first\b|queued for the next batch: card (\S+) has the landing turn\b)/.exec(b.live?.action ?? '')
-  if (!m || !b.waitsOn || (m[1] ?? m[2]) !== b.waitsOn.card) return null
-  const id = idOf(b.waitsOn), kind = m[1] ? 'lands' : 'next'
+  if (!m) return null
+  const held = (m[1] ?? m[2]) as string
+  const who: Card = b.waitsOn?.card === held ? b.waitsOn : belt.find(x => x.card === held && x.repo === b.repo) ?? { repo: b.repo, card: held, issue: 0, title: '' }
+  const id = idOf(who), kind = m[1] ? 'lands' : 'next'
   return { id, kind, text: m[1] ? `${id} ${kind} first (landing turn)` : `${id} ${kind} batch (has the landing turn)` }
 }
 // The running step's live fields: `    now Bash: npm test · 3 turns · last output 4s ago`. None when it streams nothing.
 // The Test step runs no model, so in place of its turns it shows how far the tests are: the file that runs now and its
 // time on it, `file 2 of 3: conveyor/tests/b.test.sh, 4m, 2 failed` (#433: the cases of the files that ended are no
 // total), else `142 of 205 tests · 2 failed`, else `3 of 6 test files` (and ` · 15 more files than selected` when more ran), else nothing.
-const liveLine = (b: Belt, now: number, w: number): Line[] => {
+// belt: the snapshot's cards on the belt, where a card waiting for the landing turn finds the card that has it (turnWait).
+const liveLine = (b: Belt, belt: Belt[], now: number, w: number): Line[] => {
   const l = b.live
   if (!l || (!l.action && l.turns === null && l.lastOutputAt === null)) return []
   const ago = l.lastOutputAt === null ? '' : fmtStep((now - l.lastOutputAt) / 1000)
@@ -1342,7 +1354,7 @@ const liveLine = (b: Belt, now: number, w: number): Line[] => {
     : files ? `${files.run}${files.of === null ? '' : ` of ${files.of}`} test files${files.over ? ` · ${count(files.over, 'more file')} than selected` : ''}` : ''
   // The Test step's list: the changed tests (how many files) or the whole suite.
   const list = t?.at !== 3 || !t.list ? '' : t.list.mode === 'changed' ? `changed: ${count(t.list.files, 'file')}` : 'whole suite'
-  const parts = [l.action ? `now ${turnWait(b)?.text || l.action}` : '', list, progress, ago ? `last output ${ago} ago` : ''].filter(Boolean)
+  const parts = [l.action ? `now ${turnWait(b, belt)?.text || l.action}` : '', list, progress, ago ? `last output ${ago} ago` : ''].filter(Boolean)
   return [fitWidth([{ t: `    ${parts.join(' · ')}`, d: true }], w)]
 }
 
@@ -1366,7 +1378,7 @@ const stepBars = (b: Belt, snap: Snap, now: number, w: number): Line[] => {
   const shown = stepShown(snap.loops.find(l => l.repo === (b.repo || (snap.own ?? '')))?.testSkip === true)
   const states = statesOf(b)
   const max = STEP_NAMES.filter(shown).length
-  const done = Math.min(max, states.filter(shown).filter(st => st === 'done' || st === 'skipped').length)
+  const done = states.filter(shown).filter(st => st === 'done' || st === 'skipped').length
   const valueText = `step ${Math.min(done + 1, max)} of ${max}${b.review ? ` · round ${b.review}` : ''}`
   const c = b.stepAt !== null && now - b.stepAt >= SLOW_STEP_MS ? C.you : undefined
   const label = STEP_NAMES[at]
@@ -1453,7 +1465,7 @@ export const beltModel = (s: State, snap: Snap, w: number, short: boolean, frame
       ...(short ? [] : keptLine(t, w, '   ')),
       // A failed Push says why: the push's error, or that GitHub kept the issue open; cut at the width.
       ...(t && t.at === 5 && t.steps[5].state === 'failed' && t.reason ? [fitWidth([{ t: `   ✗ ${t.reason}`, c: C.bad }], w)] : []),
-      ...liveLine(b, s.now, w),
+      ...liveLine(b, snap.belt, s.now, w),
     ]
   }))
 
@@ -1507,8 +1519,8 @@ export const rowAt = (ls: Line[], offset: number) => Math.max(0, Math.min(Math.f
 // while the snapshot says its project's loop builds (it runs, and its building count, loop.json's now while the
 // snapshot is behind, less its waiting count is above 0: building counts every card that holds a slot, a card that
 // waits for its CLI seat or for another card too, and such a card does no work): the terminal draws a spinner, Desktop
-// its running mark. With no build, or no loop of that project, it is the plain note in the warning colour (noteLines),
-// so a note that stays still says no build runs.
+// its running mark. With no build, no loop of that project, or no counts yet (the loop.json of a loop that has just
+// started: a card from before the restart can still build), it is the plain note in the warning colour (noteLines).
 const paneNote = (snap: Snap, n: string, w: number): Line[] => {
   const repo = REBUILDING.exec(n)?.[1]
   const l = repo === undefined ? undefined : snap.loops.find(x => x.repo === repo)
@@ -1583,9 +1595,10 @@ export const queueModel = (snap: Snap, w: number): Line[] => {
   return [
     [{ t: 'QUEUE', c: C.head, b: true }, ...(next.length ? [{ t: more ? `  next ${next.length} of ${all}${snap.queueMore ? '+' : ''}` : `  ${next.length}`, d: true }] : [])],
     // A queue whose only issues wait on others is not empty: no issue can be picked, and it names what they wait on.
-    // It says nothing can be picked only when no card with no GitHub issue can be picked now either (snap.cardsReady): pick takes that card.
+    // It speaks of GitHub issues alone: the snapshot does not list every card with no GitHub issue that pick can take (a
+    // card blocked for the first time, which testpick() in lib/testaction.sh retries, has a card record).
     ...(snap.queue === null ? [empty('not read: GitHub did not list the issues')] : next.length ? []
-      : snap.waits.length ? wrapParts([`${snap.cardsReady ? 'no issue' : 'nothing'} can be picked: waiting for`, ...waitedOn(snap.waits, snap.own ?? '')], w, '  ', ' ', { d: true })
+      : snap.waits.length ? wrapParts(['no issue can be picked: waiting for', ...waitedOn(snap.waits, snap.own ?? '')], w, '  ', ' ', { d: true })
       : [empty(snap.cards ? 'no issue is queued' : 'the queue is empty')]),
     ...readyRows(snap, w),
     // The issues that wait on another: not in the pick order, each with what it waits for.
@@ -1657,9 +1670,13 @@ const landedRight = (l: Landed, run: Seg[], state: Seg | null, keep: number, w: 
   const label: Seg[] = [...run, { t: '  ' }]
   const both: Seg[][] = run.length ? [[...label, state ?? cost(l)], ...(state ? [] : [[...label, cost(l, true)]])] : []
   const bare: Seg[][] = l.closed && under ? [] : state ? [[state]] : [[cost(l)], [cost(l, true)]]
-  const fits = (r: Seg[]) => keep + cols(plain(r)) + 2 <= w
+  const fits = fitsBeside(keep, w)
   return both.find(fits) ?? bare.find(fits) ?? (under || state ? [] : bare.at(-1) ?? [])
 }
+// `+<n> more` for the landings of the day's count (landedCount) that the rows shown leave out: LANDED TODAY's in /units
+// and the pane's Landed tab; none when every landing is shown.
+const moreLanded = (snap: Snap, shown: Landed[]): Line[] =>
+  (snap.landedCount > landings(shown) ? [empty(`+${snap.landedCount - landings(shown)} more`)] : [])
 export const landedModel = (s: State, snap: Snap, w: number, short: boolean): Line[] => {
   const shown = short ? snap.landed.slice(0, NEXT) : snap.landed
   // The day's cost is today's priced steps (the head's figure), not the lifetime cost of the cards that landed today;
@@ -1686,7 +1703,7 @@ export const landedModel = (s: State, snap: Snap, w: number, short: boolean): Li
         ...(!short && judgeText(l.rounds) ? [judgeText(l.rounds)] : [])]
       return [titled(l, lead, right, w, false), ...gap, ...(under.length ? wrapParts(under, w, pad) : [])]
     }),
-    ...(snap.landedCount > landings(shown) ? [empty(`+${snap.landedCount - landings(shown)} more`)] : []),
+    ...moreLanded(snap, shown),
   ]
 }
 
@@ -1764,20 +1781,21 @@ export const suitesModel = (s: State, snap: Snap, w: number): Line[] => (snap.su
       const progress = [...(r.done === null ? [] : [{ t: `${count(r.done, 'file')} done`, d: true }]), ...(r.failed ? [{ t: `${r.failed} failed`, c: C.bad }] : []),
         ...(r.at === null ? [] : [{ t: `moved ${fmtSec((s.now - r.at) / 1000)} ago`, d: true }])]
       // The pass is the line's end: when the line is wider than the pane it goes on a line of its own, and on a pane too
-      // narrow even for that, split before the pass, never cut.
+      // narrow even for that, split before the pass, never cut. The progress wraps at the width between its parts.
       const pass = `pass ${r.pass}${r.of === null ? '' : ` of ${r.of}`}`
       const again = `failed cases again: ${pass}`
       return [...(cols(`${what} · ${again}`) <= w ? [[{ t: what, c: C.work, b: true }, { t: ` · ${again}`, d: true }] as Line]
         : [[{ t: what, c: C.work, b: true }] as Line, ...(cols(`  ${again}`) <= w ? [again] : ['failed cases again:', pass]).map((p): Line => [{ t: `  ${p}`, d: true }])]),
-        ...(progress.length ? [[{ t: '  ', d: true }, ...progress.flatMap((p, i) => (i ? [{ t: ' · ', d: true }, p] : [p]))] as Line] : [])]
+        ...(progress.length ? flowSegs([{ t: '  ', d: true }], progress, w) : [])]
     }
     if (x.ended === null) {
       // A box that is not yet running the tests says its step, not "running".
       const step = m && BOX_STEP[m.step] ? `${BOX_STEP[m.step]}${run}` : `running${run}`
       // The counts go on a second line, as for the rerun: with a machine's name the one line is over 80 columns and the pane would cut them off.
+      // Like the rerun's progress, they wrap at the pane's width between whole counts (flowSegs), never cut.
       const counts: Seg[] = [...(x.done === null || !counting ? [] : [{ t: `${count(x.done, 'case')} done`, d: true }]), ...failed.map(f => ({ ...f, t: f.t.slice(3) }))]
       return [[{ t: what, c: C.work, b: true }, { t: ` · ${step}`, d: true }],
-        ...(counts.length ? [[{ t: '  ', d: true }, ...counts.flatMap((c, i) => (i ? [{ t: ' · ', d: true }, c] : [c]))] as Line] : [])]
+        ...(counts.length ? flowSegs([{ t: '  ', d: true }], counts, w) : [])]
     }
     const good = x.state === 'passed' || x.state === 'released'
     const took = m && x.since !== null ? ` ${mSec((x.ended - x.since) / 1000)}` : ''
@@ -1929,11 +1947,12 @@ const idOf = (c: Card) => {
 // A card that is a part of a parent issue names it: `#636 of #647`.
 const beltId = (b: Belt) => `${idOf(b)}${b.umbrella && (b.issue || !kindOf(b)) ? ` of #${b.umbrella}` : ''}`
 // The pick order's counts, the parts of one parent issue counted as one entry: ready when any part is ready, else
-// waiting when any part waits.
+// waiting when any part waits. An issue the release limit keeps off the belt (its release) is not ready: pick takes none.
 const pickCounts = (snap: Snap): { ready: number; waiting: number } => {
   const key = (x: { repo: string; issue: number; umbrella: number | null }) => `${x.repo}#${x.umbrella ?? x.issue}`
-  const ready = new Set((snap.queue ?? []).map(key))
-  // snap.queue stops at ten: a parent whose ready part is further down the order is not waiting either.
+  const ready = new Set((snap.queue ?? []).filter(q => !q.release).map(key))
+  // snap.queue stops at ten: a parent whose ready part is further down the order (snap.order, which holds no issue that
+  // waits for a release) is not waiting either. A part that waits for a release does not take its parent out of WAITING.
   const inOrder = new Set([...ready, ...(snap.order ?? []).map(key)])
   return { ready: ready.size, waiting: new Set(snap.waits.map(key).filter(k => !inOrder.has(k))).size }
 }
@@ -1979,7 +1998,9 @@ const withWait = (room: number, text: (wait: boolean) => string) => { const t = 
 const matrixTable = (s: State, cards: Belt[], w: number, testSkip: boolean, frame: number): Line[] => {
   const rows = cards.map(b => {
     const all = overallOf(b, s.now)
-    return { b, id: beltId(b), age: all === null ? '–' : fmtSec(all), cost: !b.reading ? '–' : cardDollars(b, true) ?? 'partial' }
+    // A part's ID with its parent wider than ID_MAX (`#1373 of #1372`) leaves out the parent, as it would widen the ID column.
+    const id = cols(beltId(b)) <= ID_MAX ? beltId(b) : idOf(b)
+    return { b, id, age: all === null ? '–' : fmtSec(all), cost: !b.reading ? '–' : cardDollars(b, true) ?? 'partial' }
   })
   const idW = Math.max(2, ...rows.map(r => cols(r.id))), ageW = Math.max(3, ...rows.map(r => cols(r.age))), costW = Math.max(4, ...rows.map(r => cols(r.cost)))
   const shown = stepShown(testSkip)
@@ -2049,12 +2070,12 @@ export const activityModel = (s: State, snap: Snap, w: number, frame: number): L
   ...(snap.belt.length ? [] : [empty('nothing on the belt')]),
   ...snap.belt.map((b): Line => {
     const m = /^([A-Za-z][\w.-]*): ([\s\S]*)$/.exec(b.live?.action ?? '')
-    const wait = turnWait(b)
+    const wait = turnWait(b, snap.belt)
     let what = wait?.text || (m ? shortCommand(m[2], b.card) : b.live?.action ? shortCommand(b.live.action, b.card) : stepOf(b))
     const tests = b.track?.at === 3 ? b.track.tests : null
     // No case counts: the test files run of all, when the track knows how many (more ran than were selected: full).
     const files = b.track?.at === 3 && !tests && b.track.files?.of ? b.track.files : null
-    const ran = files ? (files.over ? files.of! : Math.min(files.run, files.of!)) : 0
+    const ran = files ? Math.min(files.run, files.of!) : 0
     const at = b.track?.since ?? b.stepAt
     let right = [m?.[1] ?? '', at === null ? '' : clockOf(at)].filter(Boolean).join(' · ')
     // A card that waits for the landing turn drops the clock when the clock would cut the ID of the card that has the
@@ -2084,7 +2105,11 @@ export const activityModel = (s: State, snap: Snap, w: number, frame: number): L
 const BESIDE = 12
 export const pickModel = (snap: Snap, w: number): Line[] => {
   const all = snap.queue?.length ?? 0
-  const ready = snap.queue === null ? 'queue not read' : all > NEXT || snap.queueMore ? `next ${NEXT} of ${all}${snap.queueMore ? '+' : ''}` : `${all} ready`
+  // An issue that waits for a release (its release) is in the order but not ready: pick takes none until the release ends.
+  const now = (snap.queue ?? []).filter(q => !q.release).length
+  // `+`: a project listed its full ten, so more may be ready past them.
+  const more = snap.queueMore ? '+' : ''
+  const ready = snap.queue === null ? 'queue not read' : now > NEXT ? `next ${NEXT} of ${now}${more}` : `${now}${more} ready`
   const pidOf = (u: Umbrella): string => (u.repo ? `${u.repo}#${u.issue}` : `#${u.issue}`)
   const pids = snap.umbrellas.map(pidOf)
   // A waiting part whose parent has no entry (the snapshot does not list it) keeps its own row, so it is not lost.
@@ -2173,7 +2198,7 @@ export const landedTable = (snap: Snap, w: number, all = false): Line[] => {
   return [
     section(`LANDED TODAY · ${snap.landedCount}`, snap.landed.length ? `${landings(shown)} most recent of ${snap.landedCount}` : '', w),
     ...(rows.length ? rows : [empty('nothing landed today')]),
-    ...(all && snap.landedCount > landings(shown) ? [empty(`+${snap.landedCount - landings(shown)} more`)] : []),
+    ...(all ? moreLanded(snap, shown) : []),
   ]
 }
 

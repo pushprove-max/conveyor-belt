@@ -50,10 +50,12 @@ judgediffsay() { # <worktree> <lead>
 judgeclaude() { # <worktree> <instructions> <the brief and the findings>
   local p sc
   judgediff "$1" || return 1
-  claudedyn # CLAUDE_DYN and CONVEYOR_CLAUDESCHEMA (lib/control.sh): a claude --help it reads, under the watch too
+  # A review's tools (reviewtools(), whose claudedyn() sets CLAUDE_DYN and CONVEYOR_CLAUDESCHEMA, lib/control.sh: a claude
+  # --help it reads, under the watch too), the cb-ast shell for the review's judge and its replay alone.
+  case ${CALLSTEP:-review} in review | replay) reviewtools ;; *) reviewtools noshell ;; esac
   [ "$CONVEYOR_CLAUDESCHEMA" != 1 ] || [[ ${CALLSTEP:-review} != @(review|replay) ]] || { sc=$(<"$CODE/schema/judge.schema.json") && js=(--json-schema "${sc//$'\n'/}"); } \
     || { echo "the answer form of the judge (schema/judge.schema.json) could not be read" > "$1.rv/failed"; return 1; }
-  case ${CALLSTEP:-review} in review | replay) reviewtools ;; *) reviewtools noshell ;; esac; serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" claude # Serena for a card's judge, by the rule Serena (lib/serena.sh)
+  serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" claude # Serena for a card's judge, by the rule Serena (lib/serena.sh)
   p=$2$SERENA_SAY$(judgediffsay "$1" "$REVIEW_SAY")
   cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && slot_keepwords && judgeact "$1" "${CALLACT:-the judge reads the findings}" \
     && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$model" --effort "$effort" "${REVIEW_TOOLS[@]}" "${SERENA_A[@]}" \

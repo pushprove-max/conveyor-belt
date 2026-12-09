@@ -76,6 +76,12 @@ class Users(unittest.TestCase):
         # page's script stops at its first focus call. The login page's files load with no login; the Board does not.
         self.assertEqual([self.status(None, p) for p in ('/focus.js', '/login.js', '/index.html')], [200, 200, 302])
 
+    def test_signed_out_address_goes_with_the_login(self):
+        # Bug: a signed-out Board link (a release's notes: /?project=…&version=…) was sent to a bare /login, so signing
+        # in opened the Board's start, not the notes. The redirect names the address (next=) for login.js to go back to.
+        got = [dh.get(p).headers.get('Location') for p in ('/?project=acme%2Fapp&version=1.2.0', '/')]
+        self.assertEqual(got, ['/login?next=%2F%3Fproject%3Dacme%252Fapp%26version%3D1.2.0', '/login'], 'signed_out_address_goes_with_the_login')
+
     def test_users_list_the_live_setup_link(self):
         # Bug: no way for the Board to tell a used setup link from a new one: a user who set a password with it and
         # was reset again by another admin waits for a link again, and the Board offered the used one, which /setup

@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """POST /control with setup: true, the Rules tab's Setup box (setup_rules() and SETUP_SAME, dashboard_server_base.py),
-through dashboard_server.py's handler in this process (dashboard_handlers.py). The case checks the commands the host
-would run (the conveyor.sh stub records each call)."""
+and POST /control record, the read a Rules Undo makes before it writes, through dashboard_server.py's handler in this
+process (dashboard_handlers.py). The case checks the commands the host would run (the conveyor.sh stub records each
+call)."""
 import unittest
 
 import dashboard_handlers as dh
-from dashboard_handlers import act, calls, fresh_control
+from dashboard_handlers import HM, act, calls, fresh_control
 
 
 class Setup(unittest.TestCase):
@@ -34,6 +35,23 @@ class Setup(unittest.TestCase):
                 out = dh.ctl({**act('build-prompt', v), 'setup': True}, self.ct)
                 self.assertEqual(out.status, 200, f'POST /control build-prompt {v} with setup answered {out!r}')
                 self.assertIn(f'control build-prompt {v}', calls(), f'POST /control build-prompt {v} with setup ran: {calls()!r}')
+
+    def test_healbatch_is_its_own_setup_row(self):
+        # Bug it catches: setup_rules() booked `rules healbatch=on` (Auto-file self-heals batches) as the row Never
+        # build, as SETUP_NAMED did not name it, so the Setup box marked the wrong row as set.
+        self.assertEqual(dh.ds.setup_rules('rules', ['healbatch=on']), ['healbatch'])
+
+    def test_record_only_reads(self):
+        # Bug it catches: a Rules Undo wrote its value over a newer save from another tab, as the Board could not read
+        # the record again first (undoRun, panels/rules.js). record runs `control` alone, which changes nothing; with
+        # args or setup: true it is refused before any command runs.
+        fresh_control()
+        out = dh.ctl(act('record'), self.ct)
+        self.assertEqual((out.status, calls()), (200, f'CONVEYOR_MAIN={HM} control'), f'POST /control record answered {out!r}')
+        for body in (act('record', 'pause'), {**act('record'), 'setup': True}):
+            with self.subTest(body=body):
+                fresh_control()
+                self.assertEqual((dh.ctl(body, self.ct).status, calls()), (400, ''), f'POST /control {body} ran: {calls()!r}')
 
     def test_build_prompt_setup_refuses_another_word(self):
         # Bug it catches: a setup send of build-prompt with a value `control build-prompt` does not take reaching the

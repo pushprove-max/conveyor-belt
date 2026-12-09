@@ -65,7 +65,7 @@ PICKLADDER='[{"model":"claude-sonnet-5-5","effort":"medium"},{"model":"claude-so
 PICKELIGIBLE='def eligible($c): IN("small docs", "small code") or (startswith("medium ") and ($c.picks[.] | objects) != null);'
 # shellcheck disable=SC2034 # PICK, PICKCARD, PICKSEAT and PICKSEATS are card()'s, read by line() in lib/records.sh and seat() in lib/control.sh
 modelpick() { # <card> <issue>: sets card()'s PICK, PICKCARD and PICKSEAT
-  local c=${CARDCTL:-} rule old a b by=auto issue group back bk PICKHOLD=''
+  local c=${CARDCTL:-} rule old a b by=auto issue group back one bk PICKHOLD=''
   [ -n "$c" ] || c=$(ctl 2>/dev/null) || return 0
   rule=$(jq -r '.rules.pick // "off"' <<<"$c" 2>/dev/null)
   [ "$rule" = shadow ] || [ "$rule" = on ] || return 0
@@ -73,12 +73,15 @@ modelpick() { # <card> <issue>: sets card()'s PICK, PICKCARD and PICKSEAT
   # commands/snapshot.sh) finds that a group's promoted cards cost more per landed card than its default cards
   # (cost.trials.groups' over), on the owner's promote that stands now: a snapshot built before a later decision
   # does not count. This card is picked in shadow too. pickback() checks that decision again on the record as it is
-  # now: a keep or drop since this card read its record leaves the rule and this card as they were.
-  if [ "$rule" = on ] && back=$(jq -c --argjson c "$c" 'first(.cost.trials.groups[]? | select(.over == true and .decidedAt == $c.picks[.group].at)) // empty' \
+  # now: a keep or drop since this card read its record leaves the rule and this card as they were, and the next group
+  # over is tried. Bug: only the first was, so a stale decision on it hid another group's valid return to shadow.
+  if [ "$rule" = on ] && back=$(jq -c --argjson c "$c" '.cost.trials.groups[]? | select(.over == true and .decidedAt == $c.picks[.group].at)' \
       "${STATE%/*}/snapshot.json" 2>/dev/null) && [ -n "$back" ]; then
-    locked pickback "$(jq -r .group <<<"$back")" "$(jq -r .decision <<<"$back")" "$(jq -r .decidedAt <<<"$back")" "$(jq -r .back <<<"$back")"; bk=$?
-    if [ "$bk" = 0 ]; then echo "conveyor: card $1: $(jq -r .back <<<"$back")" >&2; rule=shadow
-    elif [ "$bk" != 2 ]; then echo "conveyor: card $1: the rule Pick settings could not be set to shadow" >&2; rule=shadow; fi
+    while IFS= read -r one; do
+      locked pickback "$(jq -r .group <<<"$one")" "$(jq -r .decision <<<"$one")" "$(jq -r .decidedAt <<<"$one")" "$(jq -r .back <<<"$one")"; bk=$?
+      if [ "$bk" = 0 ]; then echo "conveyor: card $1: $(jq -r .back <<<"$one")" >&2; rule=shadow; break
+      elif [ "$bk" != 2 ]; then echo "conveyor: card $1: the rule Pick settings could not be set to shadow" >&2; rule=shadow; break; fi
+    done <<<"$back"
   fi
   b=$(seat builder "$c" | jq -c '{model, effort}') && [ -n "$b" ] || { echo "conveyor: card $1: no builder to record in its pick" >&2; return 0; }
   # The owner's builder for the issue counts only when the pack allows its model the builder: one it no longer allows is
@@ -305,13 +308,21 @@ challenger() {
 # The blocked trial cards, of every issue: this issue's, and the group's (a drop at two), counted from the owner's
 # last decision on the group (`control pick`): after keep, the blocks before it no longer drop the challenger. A
 # blocked line that the card's own later landed or pushed line follows (a landed card whose process died, blocked and
-# then pushed) is no block, as the snapshot's trials.dropped does not count it either. Prints why the card gets no
-# trial for them, else nothing; fails when the records cannot be read.
-trialblocked() { # <issue> <group> <control record>
-  local lines
+# then pushed) is no block, as the snapshot's trials.dropped does not count it either. A trial card whose process is
+# gone (<gone card>) and whose lines in the card records (not the retried file) have no landed, closed or blocked line
+# counts as blocked: turnended() or revive() (lib/run.sh) blocks it, maybe only after this read, and the time "9" puts
+# that block after the owner's last decision. Its lines are read from the card records after the count's read: a card
+# given back to the queue (ghback(), lib/ghlimit.sh; a stop) has none there, and gets no block. Bug: its seats line in
+# the retried file was read as a block, and its issue's next card got no trial. Prints why the card gets no trial for
+# them, else nothing; fails when the records cannot be read.
+trialblocked() { # <issue> <group> <control record> [<gone card>]
+  local lines hl='[]'
   lines=$({ stdb ask lines cards; stdb ask lines retried; } 2>/dev/null) || return 1
-  jq -rs --argjson n "$1" --arg g "$2" --argjson c "$3" '($c.picks[$g].at // "") as $at
-    | [.[] | objects] as $a
+  [ -z "${4:-}" ] || { hl=$(stdb ask card "$4" 2>/dev/null) && hl=$(jq -cs 'map(objects)' <<<"$hl"); } || return 1
+  jq -rs --argjson n "$1" --arg g "$2" --argjson c "$3" --argjson hl "$hl" '($c.picks[$g].at // "") as $at
+    | [.[] | objects] | if any($hl[]; .step | IN("landed", "closed", "blocked")) then .
+      else . + [last($hl[] | select(.pick.trial == true)) | .step = "blocked" | .time = "9"] end
+    | . as $a
     | (reduce range($a | length) as $i ({}; if $a[$i].step | IN("landed", "pushed") then .[$a[$i].card | tostring] = $i else . end)) as $ok
     | [range($a | length) as $i | $a[$i] | select(.step == "blocked" and .pick.trial == true and $i > ($ok[.card | tostring] // -1))]
     | if any(.[]; .issue == $n) then "a trial card of the issue was blocked: its retry builds on the default"
@@ -349,15 +360,19 @@ picktrial() {
   # One trial card in flight: the claim is checked and taken under its lock. It names this card's process (pid, then
   # p_started's answer): a claimed card with no worktree line whose process is gone (the loop restarted before card()
   # wrote that line) holds it no more, as nothing ever ends that card. The blocks are counted again after the claim is
-  # read: the card it names may have blocked since the count above, the group's second block.
+  # read: the card it names may have blocked since the count above, the group's second block. That card, its process
+  # gone, counts as blocked there (trialblocked()): the loop may write its block only after that count. Bug: a trial
+  # was given, and then the group's second block was written.
   me=$BASHPID; st=$(p_started "$me")
   # shellcheck disable=SC2094 # the claim is read and then written while its lock is held
   if ( flock 9 || exit 1
        o=$(sed -n 1p "$claim" 2>/dev/null); op=$(sed -n 2p "$claim" 2>/dev/null); ot=$(sed -n 3p "$claim" 2>/dev/null)
-       [ -z "$o" ] || [ "$o" = "$1" ] || ! stdb ask card "$o" 2>/dev/null | jq -es --arg c "$o" --argjson up "$(p_alive "$op" "$ot" && echo true || echo false)" \
+       up=false; [ -z "$o" ] || [ "$o" = "$1" ] || ! p_alive "$op" "$ot" || up=true
+       [ -z "$o" ] || [ "$o" = "$1" ] || ! stdb ask card "$o" 2>/dev/null | jq -es --arg c "$o" --argjson up "$up" \
          'map(select(.card == $c)) | length > 0 and (any(.step | IN("landed", "closed", "blocked")) | not) and ($up or any(.step == "worktree"))' >/dev/null 2>&1 \
          || { echo "conveyor: card $1: no trial: trial card $o is in flight" >&2; exit 1; }
-       why=$(trialblocked "$2" "$g" "$3") && [ -z "$why" ] || { echo "conveyor: card $1: no trial: ${why:-the blocked trial cards could not be read}" >&2; exit 1; }
+       gone=''; [ -z "$o" ] || [ "$o" = "$1" ] || [ "$up" = true ] || gone=$o
+       why=$(trialblocked "$2" "$g" "$3" "$gone") && [ -z "$why" ] || { echo "conveyor: card $1: no trial: ${why:-the blocked trial cards could not be read}" >&2; exit 1; }
        printf '%s\n%s\n%s\n' "$1" "$me" "$st" > "$claim" ) 9>>"$claim"; then
     PICKSEAT=$f
     PICK=$(jq -c --argjson s "$ch" --argjson f "$f" '.trial = true | .choice = $s | if $f.effort == $s.effort then . else .trialEffort = $f.effort end' <<<"$PICK") || PICKSEAT=''

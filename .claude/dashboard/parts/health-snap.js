@@ -4,11 +4,12 @@
 // snapshotAt that the live feed reads it again; p95: its snapshotBuildP95, the p95 of a snapshot build's total seconds on
 // that host (times_p95(), conveyor/pylib/snapshot/facts.py; null with fewer than 5 builds). The next read is late after
 // every and the time one build takes, 1.5 x p95, at least 30 s; never under a minute. An every or a p95 that is not a
-// number of seconds over 0 counts as none: a minute, or 30 s for the build (#2950: builds of 102 s at the median
-// showed Old on a healthy host while the limit counted 30 s for each).
+// number of seconds over 0 counts as none: 0 s (the Board's poll with no live feed gives no every, but the build time
+// still counts), or 30 s for the build (#2950: builds of 102 s at the median showed Old on a healthy host while the
+// limit counted 30 s for each).
 (() => {
   'use strict';
   const secs = (x) => typeof x === 'number' && Number.isFinite(x) && x > 0;
-  const oldMs = (every, p95) => Math.max(60000, secs(every) ? (every + Math.max(30, secs(p95) ? 1.5 * p95 : 0)) * 1000 : 0);
+  const oldMs = (every, p95) => Math.max(60000, ((secs(every) ? every : 0) + Math.max(30, secs(p95) ? 1.5 * p95 : 0)) * 1000);
   window.DASH_APP.part('health-snap', () => ({ oldMs }));
 })();

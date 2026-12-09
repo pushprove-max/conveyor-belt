@@ -11,12 +11,26 @@
   'use strict';
   const byId = (id) => document.getElementById(id);
   const pw = byId('login-password'), code = byId('login-code'), err = byId('login-error');
+  // Where signing in goes: the Board address the server sent here from (?next=, its path and query, with the anchor the
+  // browser kept), else the Board's start. Only a path of this server is taken: next is read as the browser reads it
+  // (the URL parser drops a tab or a new line, and takes "\" as "/"), and kept only when it starts with "/" and stays
+  // on this origin; the path and query the parser gives are what the browser goes to, and only when that path starts
+  // with one "/" ("/..//host" parses to the path "//host", which the browser reads as another host).
+  function backTo(search, hash, origin = window.location.origin) {
+    const next = new URLSearchParams(search).get('next');
+    let to;
+    try { to = next && next[0] === '/' ? new URL(next, origin) : null; } catch { to = null; }
+    const keep = to && to.origin === origin && !to.pathname.startsWith('//');
+    return `${keep ? to.pathname + to.search : '/'}${hash || ''}`;
+  }
+  window.DASH_LOGIN = Object.freeze({ backTo });
+  const back = () => backTo(window.location.search, window.location.hash);
   // Signed in: on to the Board. What the Board keeps through a reload (app.js, KEPT_KEY: unsent answers, list lengths,
   // the filter) is in each tab's own sessionStorage, and is the last user's. A new login mark in localStorage, which
   // every tab of this browser reads, tells the Board in each tab, at its next start, to show none of it.
   function signedIn() {
     try { window.localStorage.setItem('conveyor-board-login', `${Date.now()}-${Math.random()}`); } catch (e) { /* the Board then shows nothing kept */ }
-    window.location.assign('/');
+    window.location.assign(back());
   }
   function say(text) { err.textContent = text; err.hidden = !text; }
   // The name a trusted device gets when none is typed, from the browser's user agent: "<browser> on <system>".
@@ -104,11 +118,13 @@
   });
   byId('login-back').addEventListener('click', () => { say(''); codeStep(false); });
   // The press takes the focus to the button; it goes back to the field, so a phone opens the keyboard it now asks for.
+  // The refusal of the other kind of code goes: it is not about the empty field now shown.
   byId('login-recovery').addEventListener('click', () => {
+    say('');
     recoveryMode(code.dataset.recovery !== 'on');
     DASH_FOCUS.focusInto(byId('login-code-input'));
   });
   // A browser the server already lets in (GET /me names a user: a trusted device, a live session, or "this device"
   // on the machine the Board runs on) goes straight to the Board. Otherwise /me is a 401 and the page stays.
-  window.fetch('/me').then((r) => (r.ok ? r.json() : null)).then((me) => { if (me && me.user) window.location.replace('/'); }, () => {});
+  window.fetch('/me').then((r) => (r.ok ? r.json() : null)).then((me) => { if (me && me.user) window.location.replace(back()); }, () => {});
 }());

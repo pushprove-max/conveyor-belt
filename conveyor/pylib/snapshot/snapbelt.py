@@ -51,6 +51,16 @@ def liveof(c):
     return None
 
 
+def begun(c, la):
+    """The step the card's last line began (a start line's of), which Stop now lets it finish (halt(), lib/run.sh,
+    which the Board's and /units's stays read through done.step); None when that line opens a wait halt() ends the card
+    in (waitFor release, turn or cap) or the card waits for its seat's CLI (its live record names one): halt() stops
+    such a card and puts its issue back in the queue."""
+    if g(la, "step") != "start" or g(la, "waitFor") in ("release", "turn", "cap") or isinstance(g(c, "live", "cli"), str):
+        return None
+    return g(la, "of")
+
+
 def followup(s, c):
     n = c.get("issue")
     if g(c, "x", "cardKind") == "followup":
@@ -77,7 +87,7 @@ def beltrow(s, c):
             "effort": alt(g(c, "live", "effort"), None) if truth(lm) else None, "tokens": sf["tokens"], "usd": sf["usd"], "usdKnown": sf["usdKnown"],
             "notPriced": sf["notPriced"], "estimate": sf["estimate"], "reading": sf["reading"], "atEnd": sf["atEnd"], "live": liveof(c),
             "done": {"tokens": x.get("tokens"), "usd": c.get("usd"), **gp, "reading": any(y.get("step") != "test" for y in each(c.get("steps"))),
-                     "step": g(la, "of") if g(la, "step") == "start" else None},
+                     "step": begun(c, la)},
             "parent": s.parent(c), "reviews": reviews(c), "track": s.track(c, s.perr), "metrics": c.get("metrics"), "doneWhen": x.get("doneWhen"),
             "split": x.get("split"), "seats": seatsof(c), "stalls": jadd(x.get("stalls"), 1 if truth(g(c, "live", "stalled")) else 0),
             "beyond": None if ld else x.get("beyond"), "lane": None if ld else x.get("lane"), "cardKind": x.get("cardKind"), "followup": followup(s, c),

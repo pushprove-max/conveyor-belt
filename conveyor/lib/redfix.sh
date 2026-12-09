@@ -121,7 +121,8 @@ blamed() { # <card> <case> <its file> <its name in the file, or ""> <main's comm
     [ "$v" = "$want" ] || { echo "conveyor: main is red: $2: run alone at ${c:0:12}, it did not ${want} (${v:-no result}), so landing ${6:0:12} is not named as its cause" >&2; return 1; }
   done
 }
-# The titles of the main-red fix cards as their entries are now ({<card>: "Main is red: <cases>"}): the Board shows a
+# The titles of the main-red fix cards as their entries are now ({<card>: "Main is red: <cases>", or a push block's
+# "Push blocked: <check> fails on main": REDTITLE}): the Board shows a
 # case added while the card runs (mainred()), which its picked line's title does not name.
 redtitles() {
   jq -ce "$REDTITLE"'[.reds[]? | select(.card) | {key: .card, value: redtitle}] | from_entries' "$MAINRED" 2>/dev/null || echo '{}'
@@ -219,6 +220,19 @@ redpushrun() { # <worktree> <check>
   REDPUSHWHY+=$'\n'$(hookexcerpt "$out")
   return 1
 }
+# Whether <card> is a Tests page card filed to repair main (mainred.sh redhere(), cardland.sh redelse()): $TACARDS
+# names it as its card now, marked as one a Foreman session asked (foreman: testissue(), lib/testaction.sh), about
+# the file of a case on its input (`<file>: <name>`, or a file), and an entry of the main-red record whose fix card is
+# open or not picked yet (redopen()), or was shut (redshut(): main is still red there), lists a case of that file. A
+# card marked false or with no mark (one the owner asked, an Optimize card say) is no repair of it: `control release`
+# marks a Foreman's card an older engine wrote (testcardact()). Fails for any other card, and when a record cannot be read.
 redtacard() { # <the card's id>; the cases on its input
-  [ -s "${TACARDS:-}" ] && jq -Rne --arg c "$1" --slurpfile t "$TACARDS" '[inputs | index(": ") as $i | if $i then .[:$i] else . end] as $f | any($t[0].cards[]? | objects; .card == $c and (.file | strings | IN($f[])))' >/dev/null 2>&1
+  local f c
+  [ -s "${TACARDS:-}" ] && f=$(jq -Rnr --arg c "$1" --slurpfile t "$TACARDS" '[inputs | index(": ") as $i | if $i then .[:$i] else . end] as $f
+    | first($t[0].cards[]? | objects | select(.card == $c and .foreman == true and (.file | strings | IN($f[]))) | .file)' 2>/dev/null) \
+    && [ -n "$f" ] || return 1
+  while IFS= read -r c; do
+    { redopen "$c" || redshut "$c"; } < /dev/null && return 0
+  done < <(jq -r --arg f "$f" '.reds[]? | select(any(.cases[]?; .case | strings | . == $f or startswith($f + ": "))) | .card // ""' "$MAINRED" 2>/dev/null)
+  return 1
 }

@@ -40,7 +40,8 @@ def filingfail(x):
                                                                       and r.startswith(FILINGWHY) and FILINGKEPT in r))
 STAGES = {"picked": 0, "build": 1, "decision": 1, "fix": 3, "landing": 5}
 KINDS = ("harm", "self-heals", "cleanup", "already guarded", "docs drift")
-OUTSIDE = re.compile(r"(^|\n)(OUTSIDE|SELFHEALS): ", re.MULTILINE)
+# A judged line of a GO review's tail (rows.jq tail): a finding outside the change, sorted to its list or declined.
+OUTSIDE = re.compile(r"(^|\n)(OUTSIDE|SELFHEALS|DECLINED): ", re.MULTILINE)
 NOFINDING = re.compile(r"^(NEW CARD|UNPROVEN|DECLINED):|^\s*$")
 KEPT = re.compile(r"kept patch of card (?P<c>c[A-Za-z0-9-]+)")
 
@@ -365,7 +366,8 @@ LOG = [(k, lambda x, c, k=k: x.get(k)) for k in ("step", "of", "result", "time",
     ("ranFiles", lambda x, c: alt(x.get("ran"), []) if _firstpass(x) else None),
     ("ranCases", lambda x, c: alt(x.get("ranCases"), {}) if _firstpass(x) else None),
     ("ranWhole", lambda x, c: alt(x.get("ranWhole"), []) if _firstpass(x) else None),
-    ("before", _when(lambda x: _step(x) == "test" or (_step(x) == "start" and x.get("of") == "test"), "before")),
+    # rows.jq before: a test line's, and that of a test or lint start line (the lint's: lintgate(), lib/lint.sh).
+    ("before", _when(lambda x: _step(x) == "test" or (_step(x) == "start" and x.get("of") in ("test", "lint")), "before")),
     ("waitFor", _when(_is("start"), "waitFor")),
     # The waits a line holds, each {name, sec}, on every line that may hold them (HOLDSWAITS, lib/waits.sh, which the
     # line's record checks): the timeline's "between steps" row, or the row of the step they were in (snapshot/track.py records()).

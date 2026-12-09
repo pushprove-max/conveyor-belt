@@ -203,8 +203,13 @@ class Machine:
         if self.loop and sy.get("state") == "control record unreadable" and isinstance(sy.get("pid"), int) and _alive(sy["pid"]):
             st, why = "control record unreadable", sy.get("reason") or ""
         self.state, self.why = st, why
+        # The state a record of mode run gives, by the same checks (the Board's line for a Run the host took before
+        # the next snapshot); None with no whole record.
+        self.runst = healthin.statenow(f, {**c, "mode": "run"}, pct, self.free, spent) if isinstance(c, dict) else None
         self.gsaid = healthin.guardhold(st, (c or {}).get("guard") if isinstance(c, dict) else None, pct)
         self.commit = sy.get("commit") if self.loop and isinstance(sy.get("commit"), str) else None
+        # The running loop is limited by --only (turnsay()'s only, lib/run.sh): it picks no fix card.
+        self.only = bool(self.loop and isinstance(sy.get("only"), list) and sy["only"])
         ok = self.loop and isnum(sy.get("building")) and isnum(sy.get("waiting"))
         self.bw = {"building": sy["building"], "waiting": sy["waiting"]} if ok else {"building": None, "waiting": None}
         self.bpause = healthin.blocknow(f, c)
@@ -345,15 +350,15 @@ def body(f, k, c, r, old, v):
     mh = jsonfile(os.path.join(f.st, "machinehold.json"), lambda y: {q: y.get(q) for q in ("since", "card", "sha", "controls", "cases")})
     red = k.redpush or []
     out = {"time": todate(now), "repo": f.repo, "loop": m.loop, "room": m.room, "machine": m.mhost, "cores": cores(f, v["pool"]),
-           "commit": m.commit, "state": m.state, "reason": m.why or None,
+           "commit": m.commit, "state": m.state, "reason": m.why or None, "runState": m.runst, "nowMax": f.nowmax,
            "guard": {"at": g, "reading": (rd or {}).get("pct"), "readAt": (rd or {}).get("time"), "missing": g is not None and rd is None,
                      "said": m.gsaid or None},
            "start": c.get("start") if isinstance(c, dict) else None, "newest": r[-1].get("time") if r else None,
            "blocked": lp_["blocked"], "waiting": lp_["waiting"], "asks": stuck.asks(cs), "stuck": stuck.stuck(x),
            "engineStopped": v["st"]["engine"], "waitingOnCard": stuck.waitingoncard(x), "unpushed": lp_["unpushed"],
-           "pushError": health.pusherror(r, old, set(v["ahead"]), red, {"loop": m.loop, "state": m.state, "ctl": c}),
+           "pushError": health.pusherror(r, old, set(v["ahead"]), red, {"loop": m.loop, "state": m.state, "ctl": c, "only": m.only}),
            "pushFailingSince": lp_["pushFailingSince"], "pushFails": lp_["pushFails"],
-           "pushing": None if pu is None else {**{q: y for q, y in pu.items() if q != "base"}, "cards": carried},
+           "pushing": None if pu is None else {**{q: y for q, y in pu.items() if q != "base"}, "cards": carried, "ahead": len(v["ahead"])},
            "pushLast": v["pl"],
            "pushWaits": stuck.pushwaits(pushwait(f), un, fail, m.loop, c, pu, t["turn"], now),
            "pushFlaky": lp_["pushFlaky"], "gh": m.gh, "ghReached": m.ghr, "ghWhy": None if m.gh else m.ghwhy, "ghRead": m.ghread,

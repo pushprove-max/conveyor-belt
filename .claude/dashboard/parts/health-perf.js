@@ -124,13 +124,13 @@
   // readings this tab got; on another range, read once, the reading's series (one for each step of the range).
   const got = (d) => (S.range === '5m' ? S.got.map((x) => ({ ...x, t: Date.parse(x.time) / 1000 })) : d.series.points);
   // The host's readings over time, as the trend's points ({t, usr, sys, ram, rd, wr}): the trend's; on Live, with the
-  // readings this tab got in Live's span before the reading drawn (LIVE_SEC) too, so the host's tiles and charts draw
-  // while the ring (one sample a minute) has none yet, and a reading got before the tab was left stays out.
-  const LIVE_SEC = 300; // Live's span in seconds: lib/perf.sh PERF_RANGES' 5m
+  // readings this tab got since the start of the reading drawn's range (its since, perf_rangejson) too, so the host's
+  // tiles and charts draw while the ring (one sample a minute) has none yet, and a reading got before the tab was left
+  // stays out. A reading with no since adds none.
   const field = (x, k) => (obj(x) ? x[k] : null);
   const host = (d) => (S.range !== '5m' ? d.trend.points : [...d.trend.points, ...S.got.map((x) => ({ t: Date.parse(x.time) / 1000, usr: field(x.cpu, 'user'),
     sys: field(x.cpu, 'sys'), ram: field(x.ramGB, 'used'), rd: field(x.disk, 'readMBps'), wr: field(x.disk, 'writeMBps') }))
-    .filter((p) => num(p.t) && p.t >= Date.parse(d.time) / 1000 - LIVE_SEC)].sort((a, b) => a.t - b.t));
+    .filter((p) => num(p.t) && p.t >= Date.parse(d.since) / 1000)].sort((a, b) => a.t - b.t));
   // The six tiles: [key, label, the figure, the lines under it, the sparkline's values]. A reading got (G) with none of
   // a tile's metric is left out of its sparkline: the series sends a step for any reading, so a step with only hook
   // timings would break the AI line, and readings in alternating steps would draw no line.
@@ -165,8 +165,9 @@
   const over = (x, at) => num(x) && x >= at;
   // The reading's anomalies, in two lists of texts: api, of the AI provider, outside the machine (a CLI's 429 rate-limit
   // and 529 overload retries, a slow first token); host, the machine's own bottlenecks (CPU, I/O wait, memory, /tmp,
-  // disk, hooks), which Machine tuning can help.
-  const pct = (x) => (num(x.used) && num(x.total) && x.total > 0 ? (x.used / x.total) * 100 : null);
+  // disk, hooks), which Machine tuning can help. A share is kept to 12 significant digits, which drops only the floating
+  // point error (2.26 / 5.65 is 39.99999999999999%, which is the 40% limit) and keeps a share under the limit under it.
+  const pct = (x) => (num(x.used) && num(x.total) && x.total > 0 ? Number(((x.used / x.total) * 100).toPrecision(12)) : null);
   function anomalies(d) {
     const cpu = obj(d.cpu) ? d.cpu : {}, disk = obj(d.disk) ? d.disk : {}, ram = obj(d.ramGB) ? d.ramGB : {}, tmp = obj(d.tmpfsGB) ? d.tmpfsGB : {};
     const api = CLIS.filter(([k]) => obj(d.ai[k])).flatMap(([k, name]) => {
@@ -189,7 +190,6 @@
   }
   // A list in words: "a, b and c" (or "a, b or c").
   const words = (xs, last) => xs.reduce((s, x, i) => (i ? `${s}${i === xs.length - 1 ? ` ${last} ` : ', '}${x}` : x), '');
-  const upper = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   // The anomaly callouts, each a reason block (.why-block) with its label: the AI provider's (when it has an anomaly),
   // which says the machine is not the cause, and the machine's, with a button that opens Machine tuning on the machine
   // read (tune, parts/health-tuning.js): its bottlenecks, or with none, that its headroom looks clean (or, with no host
@@ -208,7 +208,7 @@
     // Named as the switcher names the machine read: the build machine only when the host file names one (S.avail).
     const which = S.target === 'host' && S.avail === true ? 'The build machine' : 'This machine';
     // With no bottleneck, it names only the readings it had as under their limits, and the ones it did not have apart.
-    const fine = [read.length && `${upper(words(read, 'and'))} ${read.length === 1 ? 'is under its limit' : 'are under their limits'}.`,
+    const fine = [read.length && `${ctx.cap(words(read, 'and'))} ${read.length === 1 ? 'is under its limit' : 'are under their limits'}.`,
       unread.length && `No reading of ${words(unread, 'or')}.`].filter(Boolean);
     const own = host.length ? block('host', `${which} is a bottleneck`, host)
       : read.length ? block('fine', 'Host headroom looks clean', fine) : block('unread', 'No host reading', fine);
@@ -353,5 +353,5 @@
     box.append(grid, callouts(ctx, S.data, button, tune), breakdown(ctx, S.data, name), charts(ctx, S.data, bar), consumers(ctx, S.data));
     return box;
   }
-  window.DASH_APP.part('health-perf', (shared) => ({ view: (ctx, el) => view(ctx, el, shared), leave, wake, anomalies }));
+  window.DASH_APP.part('health-perf', (shared) => ({ view: (ctx, el) => view(ctx, el, shared), leave, stop, wake, anomalies }));
 })();

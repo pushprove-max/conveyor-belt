@@ -367,7 +367,7 @@ t_agystop() {
 # and a decision it wrote in another form was never read by judged(). The review's judge must get
 # schema/judge.schema.json, and the structured_output of the last result must become the F<n> lines judged() reads
 # (with no response beside it, or one in that same result); a result with no structured_output, or one with no decision, falls back to the
-# response, its white space at the end cut; a judge of another step (heals, its own answer form) gets no schema.
+# response, its white space at the end cut; a replay's judge gets the schema too, one of sort, fix or build (each its own answer form) none.
 t_agyjudgeschema() {
   local so want
   command -v node >/dev/null || fail "node is needed for agyready(), as agy would run the guard hook"
@@ -612,12 +612,12 @@ t_agyresumeodd() {
   fx_in 'w=$T/$CASE/w ok="{\"id\":\"cv-1\",\"agent\":\"antigravity\",\"end\":$EPOCHSECONDS,\"ctx\":60000,\"model\":\"gem-1\",\"account\":\"\",\"step\":\"build\"}" e="{\"event\":\"result\",\"result\":{\"status\":"
     r() { printf "%s\n" "$2" > "$w.claudelast"; printf "%s=[%s]\n" "$1" "$(fixresume "$w" "${3:-gem-1}" "" antigravity)"; }
     r ok "$ok"; r old "$(jq -c ".end -= 300" <<<"$ok")"; r big "$(jq -c ".ctx = 130000" <<<"$ok")"; r model "$ok" gem-2; r badid "$(jq -c ".id = \"cv 1\"" <<<"$ok")"
-    r codex "$(jq -c ".agent = \"codex\"" <<<"$ok")"; r two "$ok$ok"; rm -f "$w.claudelast"; r missing ""
+    r codex "$(jq -c ".agent = \"codex\"" <<<"$ok")"; r two "$ok$ok"; r empty ""; rm -f "$w.claudelast"; printf "missing=[%s]\n" "$(fixresume "$w" gem-1 "" antigravity)"
     l() { printf "%s\n" "$2" > "$w.out"; if fixlost "$w" "${3-1}" 1 antigravity 2>/dev/null; then echo "$1=lost"; else echo "$1=found"; fi; }
     l none "{\"event\":\"init\",\"conversation_id\":\"cv-1\"}"; l noturns "$e\"ERROR\",\"error\":\"not found\"}}"; l turns "$e\"ERROR\",\"num_turns\":2}}"; l success "$e\"SUCCESS\"}}"
     l api "$e\"ERROR\",\"error\":{\"code\":429,\"message\":\"Resource has been exhausted\"}}}"; l fresh "" ""
     echo "{\"event\":\"init\",\"conversation_id\":\"cv-1\"}" > "$w.out"; resumeid "$w.out" antigravity || echo noanswer=none
     printf "%s\n" "$ok" > "$w.claudelast"; claudelast "$w" antigravity gem-1 "" fix; [ -e "$w.claudelast" ] || echo nousage=gone'
-  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 'ok=[cv-1]' 'old=[]' 'big=[]' 'model=[]' 'badid=[]' 'codex=[]' 'two=[]' 'missing=[]' none=lost noturns=lost turns=found success=found api=found fresh=found noanswer=none nousage=gone)" ] \
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 'ok=[cv-1]' 'old=[]' 'big=[]' 'model=[]' 'badid=[]' 'codex=[]' 'two=[]' 'empty=[]' 'missing=[]' none=lost noturns=lost turns=found success=found api=found fresh=found noanswer=none nousage=gone)" ] \
     || fail "fixresume(), fixlost(), resumeid() or claudelast() on odd agy records and outputs: $(cat "$T/$CASE/run.out")"
 }

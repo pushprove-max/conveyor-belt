@@ -9,7 +9,7 @@
 # check fails (card.sh cardbuild(), bugproof.sh bugproof(), followups.sh nochange()).
 # The fixtures are pushflaky.test.sh's (pfix, pnow), pushtests.test.sh's (pushfix, pushnow, PUSHTURN, STUBPUSH),
 # mainredproof.test.sh's (redsetup, redbuild, redcheck), mainredreplaced.test.sh's (replfix) and mainred.test.sh's (eng), each in its helpers/ file,
-# which this file sources, as it sources wait.test.sh's wait_fn (helpers/wait.sh).
+# which this file sources.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -20,7 +20,6 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushflaky.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/snapboth.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
 
 # pfix's landing c1 (issue 1) pushed through main's pre-push hook, which fails the check typecheck-web (no test file):
 # the real push (pnow) holds it as a failed check. Sets base and l1.
@@ -132,6 +131,35 @@ t_pushblockneeds() {
     || fail "with fix card $c landed, push=off and no loop running, Needs you does not list the push block naming it with Push now, or still says the push waits for a fix that is on main: $(jq -c .needsYou.blocked <<<"$s")"
 }
 
+# Self-heals entry h4ed5e3021a09. Bug it catches: a running loop limited by --only picks no fix card (pick(),
+# lib/pick.sh), but health's needsYou was false for the queued fix card, so status hid the push block while it ran.
+# The case holds the run lock; the real turnsay() writes loop.json with run()'s variables of `run --only 5`, and its
+# process is then made the case's own shell, which holds the lock.
+t_pushblockonly() {
+  local l1 lk t s
+  blockedpush
+  exec {lk}>>"$ST/cards.jsonl.run" && flock -n "$lk" && t=$( . "$SRC/lib/portable.sh"; p_started $$) && [ -n "$t" ] || fail "the loop's run lock or start time"
+  fx_in 'ONLY="[5]" self=x now=running why="" building=0 idles=0 rev=0 tst=0 running=0 runcards="" blockrun=0 bhold="" said=""; turnsay'
+  jq -c --argjson p $$ --arg t "$t" '.pid = $p | .started = $t' "$ST/loop.json" > "$ST/loop.json.new" && mv "$ST/loop.json.new" "$ST/loop.json" \
+    && [ "$(jq -c .only "$ST/loop.json")" = '[5]' ] || fail "turnsay did not write the run's --only list: $(cat "$T/$CASE/run.out" "$ST/loop.json")"
+  [ "$(loop health | jq -c '[.loop, (.pushError.fix | [.state, .needsYou, .only])]')" = '[true,["queued",true,true]]' ] \
+    || fail "with a loop of --only running and the fix card not picked, health does not say the owner must act: $(loop health | jq -c '{loop, pushError}')"
+  s=$(loop snapshot --fresh 2>/dev/null)
+  [ "$(jq -c '[.needsYou.blocked[] | select(.push) | .reason | contains("picks no fix card: stop it and start the loop without --only")]' <<<"$s")" = '[true]' ] \
+    || fail "with a loop of --only running, Needs you does not list the push block saying why: $(jq -c .needsYou.blocked <<<"$s")"
+  exec {lk}>&-
+}
+
+# Self-heals entry h52246cb30949. Bug it catches: `conveyor.sh health` read the fix card's last line as its state, so a
+# fit line (fitrec(), lib/claim.sh), which leaves a card at its stage, showed as the state "fit".
+t_pushblockfit() {
+  local l1 c
+  blockedpush
+  fx_in 'cd "$R" && locked redpick'; c=$(cat "$T/$CASE/run.out"); c=${c%% *}
+  fx_in "append \"\$(line $c 0 fit ok '{\"fitKind\":\"clean\",\"sec\":1}')\""; [ "$RC" = 0 ] || fail "the fit line could not be written: $(cat "$T/$CASE/run.out")"
+  [ "$(loop health | jq -r .pushError.fix.state)" = picked ] || fail "health reads fix card $c's fit line as its state: $(loop health | jq -c .pushError.fix)"
+}
+
 # Issue 2061. What must stay true: the main-red record's push entries and the card records health reads are of one
 # time (redheld(), lib/views.sh). The other writer is the real pick (redpick()), which names the fix card in the record
 # and then appends its picked line, both under the record's lock.
@@ -223,29 +251,32 @@ t_pushblocklive() {
 # recordsNow's started) while the push block read its card as not picked, and the watcher sent no wake for it. The
 # real snapshot is stopped after its read of the record, at the copy (the build's pause hook, CONVEYOR_SNAP_HOOK, at
 # its point copied: no other way holds the real snapshot there); the real pick is started and the
-# snapshot goes on once the pick has ended or waits on the snapshot's shared lock of the record. The printed snapshot
-# names the card on the belt and as the fix card, in its step, and the real watcher's wake names it (snapboth and
-# snaploop, helpers/snapboth.sh). Bug it catches too: pylib.snapshot read the pause hook from its own environment, which
+# snapshot goes on once the pick has ended. The printed snapshot
+# names the card on the belt and as the fix card, in the step health reads (picked: its one line, as a build of the
+# same records reads it in t_pushblockinflight), and the real watcher's wake names it (snapboth and
+# loop, helpers/snapboth.sh and lib.sh). Bug it catches too: pylib.snapshot read the pause hook from its own environment, which
 # the daemon's build has not, so it never stopped at copied and the snapshot ended before the pick.
 t_pushblockpickafter() { snapboth pickaftercase; }
 pickaftercase() {
-  local l1 c lk pp sp f=$T/$CASE L wake=''
-  blockedpush; L=$ST/mainred.json.lock
+  local l1 c lk pp sp f=$T/$CASE wake=''
+  blockedpush
   exec {lk}>>"$ST/cards.jsonl.run" && flock -n "$lk" || fail "the loop's run lock could not be taken"
   mkfifo "$f/go" || fail "the case's fifo was not made"
   printf '#!/bin/sh\n[ "$1" != copied ] || { : > %q; read -r _ < %q; }\n' "$f/atcopy" "$f/go" > "$f/hook" && chmod +x "$f/hook" || fail "the case's hook was not written"
-  ( CONVEYOR_SNAP_HOOK=$f/hook snaploop snapshot --fresh > "$f/snap" 2> "$f/snap.err" ) & sp=$!
+  ( CONVEYOR_SNAP_HOOK=$f/hook loop snapshot --fresh > "$f/snap" 2> "$f/snap.err" ) & sp=$!
   wait_until "[ -e '$f/atcopy' ] || ! kill -0 $sp 2>/dev/null" || fail "the snapshot neither reached its copy nor ended"
   [ -e "$f/atcopy" ] || fail "the snapshot ended before its copy: $(cat "$f/snap.err")"
   fx_in 'locked redpick; echo "exit $?"' & pp=$!
-  # The pick ended (it wrote both), or the record's lock is held shared (the snapshot's: the pick holds it alone).
-  wait_until "! kill -0 $pp 2>/dev/null || { ! flock -n -x '$L' true && flock -n -s '$L' true; }" || fail "the pick neither ended nor waited on the snapshot's lock"
+  # The pick ended (it wrote both its record name and its picked line). Bug it catches: a wait that also ended on the
+  # record's lock held shared let the snapshot go on before the pick wrote its line, failing a correct snapshot; the
+  # snapshot holds that lock only while it reads the push entries, not at its copy, so the pick is not held back here.
+  wait_until "! kill -0 $pp 2>/dev/null" || fail "the pick did not end while the snapshot was stopped at its copy"
   echo > "$f/go"; wait "$sp" || fail "the snapshot failed: $(cat "$f/snap.err")"
   wait "$pp"; [ "$(tail -n 1 "$f/run.out")" = 'exit 0' ] && c=$(head -n 1 "$f/run.out") && c=${c%% *} && [ -n "$c" ] || fail "the pick failed: $(cat "$f/run.out")"
-  [ "$(jq -c --arg c "$c" '[.health.pushError.fix | .card, .state, .needsYou], [.belt[]? | select(.card == $c) | .card]' "$f/snap" | tr -d '\n')" = "[\"$c\",\"brief\",false][\"$c\"]" ] \
+  [ "$(jq -c --arg c "$c" '[.health.pushError.fix | .card, .state, .needsYou], [.belt[]? | select(.card == $c) | .card]' "$f/snap" | tr -d '\n')" = "[\"$c\",\"picked\",false][\"$c\"]" ] \
     || fail "a snapshot whose read of the main-red record came before the pick of fix card $c does not show the card on the belt and name it the push block's fix card in its step: $(jq -c --arg c "$c" '{fix: .health.pushError.fix, belt: [.belt[]? | select(.card == $c)]}' "$f/snap")"
   watchpoll 0
-  grep -qF "its fix card $c is in flight, in its brief step: the push waits until it lands on main, and nothing is asked of you" <<<"$wake" \
+  grep -qF "its fix card $c is in flight, in its picked step: the push waits until it lands on main, and nothing is asked of you" <<<"$wake" \
     || fail "the watcher's wake on that snapshot (pushError $(jq -c .health.pushError "$f/snap")) does not name fix card $c in its step: ${wake:-no wake} $(cat "$f/watch.err" 2>/dev/null)"
   exec {lk}>&-
 }
@@ -406,6 +437,8 @@ t_pushrednochangepasses() {
 # the push gives one to all its runs together (pushone()). With pushTimeout 2, each run takes 1.2 s (times the load
 # factor, as the limit is): each is under the limit, the two together are past it, so the card is blocked as past its
 # time limit, after the run for the second URL began. The sleep is the check's own time: a limit is real time.
+# noCache: true (this file's test.files entry, .conveyor/project.json): the case reads the clock, so a kept pass of a
+# faster run says nothing of this one.
 t_pushrednochangelimit() {
   local out sha land track
   pushnochangeset; echo 1.2 > "$STUB/hook-sleep"; tune '.tunables.pushTimeout = 2'
@@ -413,6 +446,18 @@ t_pushrednochangelimit() {
   [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason' | sed -n 1p) == *"The push check typecheck-web ran past its time limit of "*"s on main at ${sha:0:12}"* ]] \
     && [ "$(grep -c '^origin ' "$STUB/hookat" 2>&1)" = 2 ] && [ -z "$(st 'select(.card == "cfix" and .step == "closed")')" ] \
     || fail "nochange on cfix (pushTimeout 2; the hook takes 1.2 s for each of 2 push URLs) was not blocked as past its time limit after both runs began: $out: $(cat "$STUB/hookat" 2>&1) $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
+}
+# Bug it catches: this repository's pack did not mark this file noCache, so a card's run (cacheoff(), lib/testcache.sh)
+# kept off this file on a pass the cache held from a faster run, and t_pushrednochangelimit's clock was never read
+# again. The real cacheoff() runs with this repository's pack (in $SRC/..) and a kept pass of this file at commit abc
+# (cachehits(), as the cache gives one): it runs the file, saying why, and writes no pass or off line to keep it off.
+t_pushblockfixnocache() {
+  local f=conveyor/tests/pushblockfix.test.sh w=$T/$CASE/wt
+  setup '[]'
+  fx_in 'PACK='"$(printf %q "$SRC/../.conveyor/project.json")"'; cachehits() { printf "%s\tabc\n" '"$f"'; }; TEST_FILES='"$f"' cacheoff '"$(printf %q "$w")"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "TESTRUN why"$'\t'"$f"$'\t'"its test.files entry sets noCache, so no kept pass of it is used and the test runs" ] \
+    && ! grep -q "$f" "$w.rerun" 2>/dev/null \
+    || fail "cacheoff with this repository's pack and a kept pass of $f did not run it as noCache (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$w.rerun" 2>/dev/null)"
 }
 # Bug it catches: a dry run of the push that failed with no hook failing (the second push URL holds a LANDING commit
 # main lacks, so it refuses the push and git gives the hook no line for it) was read as the check failing, with no
@@ -433,18 +478,19 @@ t_pushrednochangerefused() {
 # has not run; once the slot is given back, the hook runs and the card closes. The slot is held by a real process and
 # the wait is the engine's own (slot_wait()): a direct call cannot show the record is written while that wait goes on.
 t_pushrednochangeslot() {
-  local sha land track p=$T/$CASE/slots fr=$T/$CASE/free hp gp
+  local sha land track p=$T/$CASE/slots hp gp
   pushnochangeset
   mkdir -p "$p" && : >> "$p/1" || fail "the test slot"
-  flock "$p/1" bash -c "$(wait_fn)"'; wait_poll [ -e "$0" ]' "$fr" & hp=$! # the other test run's poll for the case to give its slot back
+  # The other test run: it holds the slot until the case's ev_signal slotfree (the shared event barrier, no poll).
+  ( exec 8>>"$p/1" && flock 8 && ev_wait slotfree ) & hp=$!
   # The path is put in here: wait_run() has a local p of its own, so "$p" in the condition would read that one.
-  wait_until "! flock -n $(printf %q "$p/1") true" || { : > "$fr"; wait "$hp"; fail "the one test slot was not held"; }
+  wait_until "! flock -n $(printf %q "$p/1") true" || { kill "$hp"; wait "$hp"; fail "the one test slot was not held"; }
   # shellcheck disable=SC2016 # expanded in eng's shell
   eng 'unset CONVEYOR_TEST_SLOT; export CONVEYOR_TEST_POOL=1:'"$p"'; nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' > "$T/$CASE/run.out" 2>&1 & gp=$!
   wait_until '[ "$(jq -r .action "$T/$CASE/cards/cfix.live" 2>/dev/null)" = "waiting for a test slot (1 of 1 in use)" ]' 'cat "$T/$CASE/cards/cfix.live"' \
-    || { : > "$fr"; wait "$hp" "$gp"; fail "nochange on cfix did not wait for the one test slot, held by another run, with its live record saying so: $(cat "$T/$CASE/cards/cfix.live" "$T/$CASE/run.out" 2>&1)"; }
-  [ ! -e "$STUB/hookin" ] || { : > "$fr"; wait "$hp" "$gp"; fail "main's hook ran while the one test slot was held by another run: $(cat "$STUB/hookin")"; }
-  : > "$fr"; wait "$hp" "$gp"
+    || { ev_signal slotfree; wait "$hp" "$gp"; fail "nochange on cfix did not wait for the one test slot, held by another run, with its live record saying so: $(cat "$T/$CASE/cards/cfix.live" "$T/$CASE/run.out" 2>&1)"; }
+  [ ! -e "$STUB/hookin" ] || { ev_signal slotfree; wait "$hp" "$gp"; fail "main's hook ran while the one test slot was held by another run: $(cat "$STUB/hookin")"; }
+  ev_signal slotfree; wait "$hp" "$gp"
   [ "$(st 'select(.card == "cfix" and .step == "closed") | .reason')" = "Not needed: the session made no change, and the push check typecheck-web passed on main at ${sha:0:12}." ] \
     && [ "$(grep -c '^live$' "$STUB/hookat" 2>&1)" = 2 ] && [ ! -e "$T/$CASE/cards/cfix.live" ] \
     || fail "nochange on cfix did not run the hook with its live record there once the test slot was given back, did not close it, or left the record: $(cat "$T/$CASE/run.out" "$STUB/hookat" 2>&1) $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
@@ -475,9 +521,7 @@ pushjoinkept() { # <the call that was checked>
 # as already done (redclosed() checked only for new cases) after pushred() added the block. It is blocked, naming why.
 t_pushredjoinbuild() {
   local out
-  redsetup $'one\nc.test'
-  jq -c '.reds[0].card = "cfix"' "$ST/mainred.json" > "$STUB/red.new" && mv "$STUB/red.new" "$ST/mainred.json" \
-    && git -C "$R" worktree add -q --detach "$T/$CASE/cards/cfix" HEAD || fail "the fix card's worktree could not be made"
+  replfix '[]' '[]' $'one\nc.test'
   out=$(eng "$PUSHJOIN"'
     session() { echo x >> "$STUB/sessions"; return 1; }
     c=cfix n=0 br="" mode="" wt=$CONVEYOR_CARDS/cfix sprompt=brief sf="" waitsec=4 mainsec=0 go=end; issue=$(redissue cfix) && cardbuild' 2>&1)
@@ -489,9 +533,7 @@ t_pushredjoinbuild() {
 # needed after pushred() added the block. Also: the blocked reason started with "Not needed" though the card was blocked.
 t_pushredjoinnochange() {
   local out r
-  redsetup $'one\nc.test'
-  jq -c '.reds[0].card = "cfix"' "$ST/mainred.json" > "$STUB/red.new" && mv "$STUB/red.new" "$ST/mainred.json" \
-    && git -C "$R" worktree add -q --detach "$T/$CASE/cards/cfix" HEAD || fail "the fix card's worktree could not be made"
+  replfix '[]' '[]' $'one\nc.test'
   out=$(eng "$PUSHJOIN"'; nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
   pushjoinkept "nochange on cfix (no change; cases pass on main): $out"
   r=$(st 'select(.card == "cfix" and .step == "blocked") | .reason')
@@ -523,9 +565,7 @@ pushlatekept() { # <the call that was checked> <its output>
 }
 t_pushredlateclosed() {
   local out
-  redsetup $'one\nc.test'
-  jq -c '.reds[0].card = "cfix"' "$ST/mainred.json" > "$STUB/red.new" && mv "$STUB/red.new" "$ST/mainred.json" \
-    && git -C "$R" worktree add -q --detach "$T/$CASE/cards/cfix" HEAD || fail "the fix card's worktree could not be made"
+  replfix '[]' '[]' $'one\nc.test'
   out=$(eng "$PUSHLATE"'; nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
   pushlatekept "nochange on cfix (no change; cases pass on main: redclosed())" "$out"
 }

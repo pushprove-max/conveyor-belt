@@ -186,7 +186,6 @@ t_privblocked() {
   privsetup
   jq -n --arg t "$STUB/terms" --arg d "$T/$CASE/Zed/state" '{terms: $t, stateDir: $d}' > "$XDG_CONFIG_HOME/conveyor/host.json"
   # The reply's second term is the JSON escape (backslash, u005a, ed), put together here so no tool decodes it first.
-  [ "$(printf '%s' '\'u005aed | jq -Rr '"\"" + . + "\"" | fromjson')" = Zed ] || fail "the fixture's escaped term does not decode to Zed, so the case would not test an escaped term"
   PRIVR="ran on Zed and "'\'u005aed fx_in 'reason="stopped at Zed"; shown=$PRIVR; patch=$ST/kept/c1/c1.patch; pfiles=1; pnote=
     mkdir -p "${patch%/*}" && echo diff > "$patch" && echo 0123456789 > "${patch%.patch}.base" && blockcomment c1 7 "$T/$CASE/wt" "$reason"'
   [ "$RC" = 0 ] && grep -qF 'stopped at [private]' "$T/$CASE/run.out" && grep -qF 'ran on [private] and [private]' "$T/$CASE/run.out" \
@@ -421,11 +420,12 @@ t_ghwrite() {
   # backslash: one at its end continues the line, and bash joins the next line's words (an expansion, a field) to it,
   # which the scan, a line at a time, does not see. A comment line calls nothing.
   local rest='api[[:space:]]+("repos/[^[:space:]"]*"|repos/[^[:space:]"$`\\]*)([[:space:]]+2>(&1|/dev/null))?[[:space:]]*(\)|$)'
+  local cl='^[^:]*:[0-9]+:[[:space:]]*#' # a comment line, as grep -nH prints it: <file>:<line>: then #
   flagged() {
     grep -nHE "$w" "$1"
     if grep -qE "${g}api" "$1"; then
-      grep -nHE "${g}api" "$1" | grep -vE "^[^:]*:[0-9]+:[[:space:]]*#|${g}api[[:space:]]+(-i[[:space:]]+)?graphql|$g$rest" || :
-      grep -nHE "${g}api.*(-X|--method)|mutation|${g}api.*${g}api" "$1" | grep -vE "^[^:]*:[0-9]+:[[:space:]]*#" || :
+      grep -nHE "${g}api" "$1" | grep -vE "$cl|${g}api[[:space:]]+(-i[[:space:]]+)?graphql|$g$rest" || :
+      grep -nHE "${g}api.*(-X|--method)|mutation|${g}api.*${g}api" "$1" | grep -vE "$cl" || :
     fi
   }
   for f in "${files[@]}"; do

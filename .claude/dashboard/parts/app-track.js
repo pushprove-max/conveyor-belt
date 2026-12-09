@@ -5,10 +5,10 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, form, h, judged, lintRows, list, markChips, metaPills, money, now, num, output,
+  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, edited, fill, form, h, judged, lintRows, list, markChips, metaPills, money, now, num, output,
     parse, pathsIn, proofAt, rawCopy, refill, repoOf, reviewFold, reviewList, setAttr, setData, setHidden, setText, since, testFails, tip, took,
     when;
-  const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, form, h, judged, lintRows, list,
+  const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, edited, fill, form, h, judged, lintRows, list,
     markChips, metaPills, money, now, num, output, parse, pathsIn, rawCopy, refill, reviewFold, reviewList, proofAt, repoOf, setAttr, setData, setHidden, setText, since,
     testFails, tip, took, when } = app);
   const STEP_WORD = { done: 'done', now: 'in progress', skipped: 'skipped', failed: 'failed', todo: 'to come' };
@@ -20,12 +20,17 @@
   // only waits with a name and seconds (track.py lwaits()).
   const waitsSaid = (w) => (Array.isArray(w) ? w : []).map((x) => `${x.name}: ${took(x.sec)}`).join(' · ');
   // The step before the timeline record i (fixOf: what a fix follows), read past the "between steps" rows, as a wait
-  // starts no fix; { name: '' } when none. It uses nothing of the page: window.DASH_TRACK_RULES gives it to
-  // dashboard-logic.ct2-track.test.mjs.
+  // starts no fix; { name: '' } when none. It and reasonRef use nothing of the page: window.DASH_TRACK_RULES gives
+  // them to dashboard-logic.app-track.test.mjs.
   const stepBefore = (all, i) => (Array.isArray(all) ? all.slice(0, Math.max(0, i)) : [])
     .filter((x) => x && typeof x === 'object' && x.name !== 'between steps').pop() || { name: '' };
-  window.DASH_TRACK_RULES = { stepBefore };
   const sixOf = (t) => (t && Array.isArray(t.steps) && t.steps.length === 6 && t.steps.every((s, i) => s && s.name === STEP_NAMES[i] && STEP_WORD[s.state]) ? t : null);
+  // The commit a step's reason of track t links its files at, as fill()'s ref: undefined (the default branch) once the
+  // card's Push step is done; null (code spans with no link) before, as a file the change adds is not on that branch yet.
+  const reasonRef = (t) => { const six = sixOf(t); return six && six.steps[5].state === 'done' ? undefined : null; };
+  // The place of track t's last failed step among its six (failure(), the blocked drawer's failed step), -1 with none.
+  const lastFailed = (t) => { const six = sixOf(t); return six ? six.steps.map((s) => s.state).lastIndexOf('failed') : -1; };
+  window.DASH_TRACK_RULES = { stepBefore, reasonRef, lastFailed };
   // "Review 2 of 3", "Fix 2": a step that ran more than once, or the round in progress. Tests that passed only when the
   // cases that had not passed ran again: "Test passed on re-run", never a plain success. A fix the Done-when check on
   // the build's reply started is Build's (track.jq replyFix), never Fix: "Build · reply check fix" while it runs. So is
@@ -141,7 +146,8 @@
   // line's reason when it names one (a failed Done-when check on the reply, main moved, lint findings), else the step
   // before it (a NO-GO review's findings, a failed test run). The fix in progress has no line yet, so it is named only
   // where the step before it leaves one cause: failed tests; a lint line (lint findings, at either lint gate); a build,
-  // rebuild or fix whose Done-when check failed (checkFailed: the check on its reply); tests that passed (main moved).
+  // rebuild or fix whose Done-when check failed (checkFailed: the check on its reply); tests that passed, or a fit to
+  // main that failed (main moved: the fitting session follows a failed fit).
   // After a review it may be the findings, the commit trailers or main having moved (a GO, or a last NO-GO, still
   // lands), and after a session whose reply passed its check the project's checks (checked(), donewhen.sh) or main
   // moved: "Fix N" alone until its line says. all: the card's recorded steps; i: the place of one in it. null when it
@@ -186,7 +192,8 @@
   function fixCause(reason, p, running) {
     const prev = p.name, causeOf = (r) => (FIX_CAUSE.find(([re]) => re.test(r)) || [])[1] || null;
     if (!running) return causeOf(reason) || (reason ? null : prev === 'tests failed' ? 'tests failed' : /^review \d+ \(NO-GO\)$/.test(prev) ? 'review findings' : null);
-    return p.checkFailed === true ? 'reply check' : prev === 'tests failed' ? 'tests failed' : prev === 'lint' ? 'lint findings' : prev === 'tests passed' ? 'main moved' : null;
+    const moved = prev === 'tests passed' || (prev === 'fits main' && p.state === 'failed');
+    return p.checkFailed === true ? 'reply check' : prev === 'tests failed' ? 'tests failed' : prev === 'lint' ? 'lint findings' : moved ? 'main moved' : null;
   }
   // records: one per recorded line, each with its own seconds; detail (17 summed slots) from a snapshot without them.
   const stepsOf = (t) => (t && Array.isArray(t.records) ? t.records : t && Array.isArray(t.detail) ? t.detail : []).filter((s) => s && typeof s.name === 'string' && STEP_WORD[s.state]);
@@ -293,6 +300,10 @@
     det.open = Boolean(was && was.open);
     det.dataset.form = form();
     det.redraw = () => trackDetail(t, card, det, earlier, repoUrl, repo, filed, testSkip, cost);
+    // Closed, a card's own timeline (not an earlier attempt's line in it) is what its shell takes back (FILLED).
+    det.addEventListener('toggle', () => {
+      if (!det.open && !det.classList.contains('tl-earlier')) keepFilled(det, card, drawnOf(t, earlier, testSkip, det.dataset.form));
+    });
     return det;
   }
   // The closed lines of the earlier attempts (trackDetail's earlier), each one's own "Show the time of every step" drawn over the one
@@ -419,7 +430,8 @@
   }
   // What step s of bar b says under the bar. A blocked step's sentence and the output it failed on, and a NO-GO review's
   // findings, as Needs you shows them. A lint step with its commands shows a row for each in place of its reason
-  // (lintRows). A reason (a judge's free text too, track.jq) draws its code as code (fill). A failed test run shows its
+  // (lintRows). A reason (a judge's free text too, track.jq) draws its code as code (fill), its files linked only once
+  // the card is pushed (reasonRef). A failed test run shows its
   // failing files in place of its reason, a row a file that opens to its cases (testFails), and its output under "Show
   // full output". Its output stays open through a redraw: the toggle it replaces is the one of the same step (its place
   // among the card's steps, which only grow).
@@ -435,7 +447,7 @@
       // The rows say each command's result: the one note of the reason they do not is kept (lintline(), lib/lint.sh).
       if (/(^|; )tools ran as installed(;|$)/.test(s.why || '')) els.push(h('p', 'detail-why', 'Tools ran as installed'));
     }
-    else if (typeof s.why === 'string' && s.why) els.push(fill(h('p', 'detail-why'), s.why, at.repoUrl, new Set(pathsIn(s.why)), 'detail-why'));
+    else if (typeof s.why === 'string' && s.why) els.push(fill(h('p', 'detail-why'), s.why, at.repoUrl, new Set(pathsIn(s.why)), 'detail-why', undefined, reasonRef(at.t)));
     const cov = testCoverage(s.coverage);
     if (cov) els.push(cov);
     const old = at.mine ? Array.from(at.mine.querySelectorAll('details.output')).find((x) => x.dataset.step === step) : null;
@@ -486,8 +498,8 @@
   // only when each of its six steps (track.steps) has: none runs or is to come; with no six steps, when no step runs.
   function totalSaid(total, ax) {
     const { bars, from, timed, open, wait, cost, t } = ax;
-    const six = t && Array.isArray(t.steps) ? t.steps.filter((s) => s && typeof s === 'object') : [];
-    const ended = !open && (six.length ? six.every((s) => s.state !== 'now' && s.state !== 'todo') : true);
+    const six = sixOf(t);
+    const ended = !open && (six ? six.steps.every((s) => s.state !== 'now' && s.state !== 'todo') : true);
     const to = Math.max(from, ...bars.map((b) => b.from + b.secs * 1000)), span = to - from, work = bars.reduce((a, b) => a + (b.parts[0].name === 'judge' ? 0 : b.secs), 0);
     const at = (ms) => when(new Date(ms).toISOString());
     const text = (timed ? `${took(span / 1000)} from ${at(from)} to ${open ? 'now' : at(to)}${work < span / 1000 - 60 ? `, ${took(work)} of it in steps` : ''}` : `${took(work)} in steps`)
@@ -509,7 +521,7 @@
     const from = bars.length ? Math.min(...bars.map((b) => b.from)) : 0;
     const said = () => totalSaid(total, { bars, from, timed, open, wait, cost, t });
     const span = Math.max(from, ...bars.map((b) => b.from + b.secs * 1000)) - from, axis = span + (open ? Math.max(60000, span / 10) : 0);
-    // Left and width are shares of the axis; a step of no measurable time is still drawn, at its least width.
+    // Left and width are shares of the axis; a step of no measurable time has no bar (barWords hides it).
     const share = (ms) => (axis > 0 ? (ms / axis) * 100 : 0);
     bars.forEach((b) => {
       b.left = share(b.from - from);
@@ -540,6 +552,10 @@
   // keeps them when it closes: it opens again with what it drew. A panel draws an open one again as trackDetail, and a
   // closed one as its shell (it draws its steps again on its next open). The row's record of how it was drawn takes the
   // steps drawn in it (refill), so a kept row of Needs you that did not change stays as it is.
+  // A redraw of a closed row empties its fold (Landed today) or puts a new shell in its place (Needs you); the shell
+  // that opens next takes back the steps the card's fold drew last (FILLED), when none of them is on the page, so a
+  // fold in them the owner opened (Setup's steps, a review's findings) stays open. When the card changed since, its
+  // newest steps are drawn over them in place (refill), which keeps each fold's open state.
   function trackShell(t, card, earlier, newest) {
     const det = h('details', 'track-detail');
     det.append(h('summary', null, 'Show the time of every step'));
@@ -547,30 +563,45 @@
     const prior = Array.isArray(earlier) && earlier.some((e) => e && typeof e === 'object' && e.track && typeof e.track === 'object');
     det.hidden = !stepsOf(t).some((s) => s.name !== 'queued') && !prior;
     if (typeof newest === 'function') {
+      let filled = null;
       det.addEventListener('toggle', () => {
-        if (!det.open || det.querySelector(':scope > ol.timeline')) return;
-        const c = newest(det), full = trackDetail(c.track, c.card, null, c.earlier, repoOf(c), c.repo, undefined, c.testSkip);
-        full.open = true;
-        refill(det, full);
+        if (!det.open) { if (filled) keepFilled(det, card, filled); return; }
+        if (det.querySelector(':scope > ol.timeline')) return;
+        const c = newest(det), drawn = drawnOf(c.track, c.earlier, c.testSkip, form()), kept = typeof card === 'string' ? FILLED.get(card) : null;
+        const back = !!kept && kept.parts.every((n) => !n.isConnected);
+        if (back) edited(det, () => det.append(...kept.parts));
+        if (!back || kept.drawn !== drawn) {
+          const full = trackDetail(c.track, c.card, null, c.earlier, repoOf(c), c.repo, undefined, c.testSkip);
+          full.open = true;
+          refill(det, full);
+        }
+        filled = drawn;
+        keepFilled(det, card, drawn);
       });
     }
     return det;
+  }
+  // The steps a card's fold drew last, by card id: {parts: its nodes but the summary, drawn: the card's track, earlier
+  // attempts, testSkip and the Time and Date form they were drawn from (drawnOf)}. One a card, for the page's life. A
+  // shell records them as it opens and as it closes; an open timeline a panel drew (trackDetail) records them as it
+  // closes, so the fold that opens next takes back the last nodes the owner saw, with the folds opened in them.
+  const FILLED = new Map();
+  const drawnOf = (t, earlier, testSkip, f) => JSON.stringify([t, earlier, testSkip, f]);
+  function keepFilled(det, card, drawn) {
+    if (typeof card === 'string') FILLED.set(card, { parts: Array.from(det.children).filter((n) => n.tagName !== 'SUMMARY'), drawn });
   }
 
   // Why a blocked card stopped, as one sentence first ("2 tests failed after 3 fix rounds: a, b", "Review said NO-GO
   // three times", "Push refused: the check typecheck failed"), and its explanation under it, shown without a tap (no
   // <details>, so a phone, with no hover, reads it too). c: the card as Needs you has it (reason, track, reviews, push, check).
   const TIMES = ['', 'once', 'twice', 'three times'];
-  // The umbrella of a split (the rule Split large issues On, splitfile(), lib/slices.sh): a landed row closed with its
-  // parts filed as issues (split.filed) or made cards with no issue (split.cards), which still have to land; not
-  // already fixed. Landed today (panels/landed.js) and an umbrella part's drawer (parts/board-drawers.js) say so.
-  // splitUmbrella: the card that split its issue, closed on its split line with result split (splitroot,
-  // lib/snapshot.sh), which landed nothing; Landed today counts every other row as a landing (DASH_APP.splitUmbrella).
-  const splitUmbrella = (c) => c.step === 'closed' && Boolean(c.split) && c.split.result === 'split';
-  const splitNotBuilt = (c) => splitUmbrella(c) && [c.split.filed, c.split.cards].some((x) => Array.isArray(x) && x.length > 0);
+  // The umbrella of a split and one whose parts still have to land (parts/app-split.js, which /units shares): Landed
+  // today (panels/landed.js) and an umbrella part's drawer (parts/board-drawers.js) say so, and Landed today counts every
+  // other row as a landing (DASH_APP.splitUmbrella).
+  const { splitUmbrella, splitNotBuilt } = window.DASH_SPLIT;
   function failure(c) {
     const full = typeof c.reason === 'string' && c.reason.trim() ? c.reason.trim() : 'no reason recorded';
-    const steps = sixOf(c.track) ? c.track.steps : [], at = steps.map((s) => s.state).lastIndexOf('failed');
+    const at = lastFailed(c.track);
     const { names, timeout, fails, rounds, fixes } = failedTests(stepsOf(c.track), full);
     const nogo = (Array.isArray(c.reviews) ? c.reviews : []).filter((r) => r && r.verdict === 'NO-GO').length;
     // A review that could not finish ("review 2: review failed (exit 3; …)", "review 2 ended without one clear

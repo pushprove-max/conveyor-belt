@@ -5,7 +5,7 @@
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, act, ruled, rulesP, key } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, ruled, rulesP, issuesP, key } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 // The Rules part at <cap> cards at once (the record's), with its lanes (undefined: no key) and laneLend, and its queue:
@@ -17,6 +17,8 @@ function data(cap, lanes, lend, more) {
   if (lend !== undefined) r.control.laneLend = lend;
   r.queue = r.queue.map((x) => ({ ...x, cardKind: x.issue === 20 ? 'followup' : 'issue' }));
   r.cards = [{ card: 'c20261101T000000-sample-0', title: 'Split the test file f.test.sh', kind: 'Tests page', cardKind: 'test', held: false, rule: null, waitsFor: [], pins: ['c20261101T000000-sample-0'] }];
+  // No card on the belt, as no lane is held: the forecast starts at most Cards at once less the cards on the belt.
+  r.building = 0;
   if (more) more(r);
   return d;
 }
@@ -31,7 +33,9 @@ function shownWith(cap, lanes, lend, more) {
 }
 const row = (w) => ruled(w).querySelector('[data-rule="lanes"]');
 const lane = (w, n) => act(row(w), `lane-${n}`);
-const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map((p) => p.body); };
+// The changes sent, without the change each Undo step undoes (undoes: undoRun, panels/rules.js;
+// dashboard-view.ct2-rules-undo-check.test.mjs checks it).
+const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map(({ body: { undoes, ...b } }) => b); };
 // A change sends a lane for each card at once, Card 1 first: the lanes it changes, null for each other (`lanes edit`).
 const lanesSent = (edit) => [{ action: 'lanes', args: ['edit', JSON.stringify(edit)], repo: 'sample' }];
 // Its Undo sends the lanes it changes back, from the lanes the host answered the change with (`lanes edit ... from`).
@@ -81,6 +85,14 @@ test('Rules lanes: at 1 card at once, the one lane says what it would start now,
   assert.equal(row(w).querySelector('.lanes-queue .board-empty').textContent, 'Nothing is queued.');
 });
 
+// Bug it catches: Cards at once lowered from 2 to 1 while the card on Card 2 still builds (building 1, lanesHeld [2]):
+// the forecast read Card 1 as free and said an issue would start now, though the belt was at its cap.
+test('Rules lanes: at 1 card at once with a card still on Card 2, nothing would start now', () => {
+  const w = shownWith(1, undefined, undefined, (r) => { r.lanesHeld = [2]; r.building = 1; });
+  assert.match(row(w).querySelector('.lanes-one > .lanes-lane > .lanes-now').textContent, /the belt is full/, 'Card 1 free, the belt full');
+  assert.deepEqual(queue(w).map((q) => q[2]), Array(4).fill('waits for its lane'), 'building 1 at cap 1: nothing starts');
+});
+
 // Bugs this guards: a lane's kinds showed out of their order or with no number; a tap on a kind, then on a lane (or Enter
 // on each), gave the lane nothing, or gave it the kind first; Escape kept the kind picked.
 test('Rules lanes: the lanes in order with their numbers, and a kind picked then a lane goes last on it', async () => {
@@ -101,6 +113,23 @@ test('Rules lanes: the lanes in order with their numbers, and a kind picked then
   key(w, row(w), 'Escape');
   assert.equal(act(row(w), 'lanes-kind-issue').getAttribute('aria-pressed'), 'false', 'Escape drops the kind picked');
   assert.deepEqual(await sent(w, () => lane(w, 3).click()), [], 'a lane tapped with no kind picked sends nothing');
+});
+
+// Bug this guards: the count of changes out (DASH_APP.control) was one for every project, so a change out for one
+// project (a Hold from the Board, not answered yet) made Order first in another project wait, though that change
+// cannot move the other project's pins.
+test('Order first in one project is sent while a change to another project is out', async () => {
+  const w = v2(), c = w.DASH_APP.control, d = full();
+  d.panels.rules.data.open.issues = [20, 21].map((issue) => ({ repo: 'sample', issue, title: `Issue ${issue}`, priority: 'P2', labels: ['P2'] }));
+  deliver(w, d);
+  c.sending(1, 'widgetshop');  // the Board's change to widgetshop, still out (panels/board.js send)
+  try {
+    const all = issuesP(w).querySelector('[data-act="pick-all"]');
+    all.checked = true; all.dispatchEvent(new w.Event('change', { bubbles: true }));
+    act(issuesP(w), 'bulk-order').click();
+    await settle();
+    assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.repo]).slice(0, 1), [['order', 'sample']], 'the order for sample is sent');
+  } finally { c.sending(-1, 'widgetshop'); }
 });
 
 // Bugs this guards: the order of a lane's kinds could not be changed, × took off another kind, and a drag from the
@@ -197,6 +226,18 @@ test('Rules lanes: a starting shape sends every lane drawn, and its Undo only th
   assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-open').click()), shapeSent([[], []], [['issue'], []]), 'All open at cap 2 sends both lanes open, Card 2 too');
   assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), undoSent([['issue'], null], [[], []]),
     'Undo of All open sends Card 1 as it was and keeps Card 2 as the host has it, from the lanes the host saved');
+});
+
+// Bug this guards: the Undo of All open sent the change it undoes (undoes) with its `from <the lanes drawn>`; the
+// engine made it again over the lanes All open had saved, its `from` failed, and every such Undo was refused (412)
+// with no save since. The change goes without its `from` (t_undokeptlanesrare runs it on the engine).
+test('Rules lanes: the Undo of a starting shape sends the change it undoes without its from', async () => {
+  const w = shownWith(2, [['issue'], ['test']]);
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(data(2, [[], []]).panels.rules.data.control)) };
+  act(row(w), 'lanes-shape-open').click(); await settle(); await settle();
+  w.posts.splice(0);
+  act(rulesP(w).querySelector('.rules-note'), 'undo').click(); await settle(); await settle();
+  assert.deepEqual(w.posts.map((p) => p.body.undoes), [[['lanes', ['edit', '[[],[]]']]]]);
 });
 
 // Bug this guards: drawn at cap 2 with `[["issue"],[]]`, after a `control lanes '[["issue"],["test"]]'` the Board had
@@ -382,6 +423,10 @@ test('Rules lanes: a lane starts the first of its kinds queued anywhere in the q
       .concat([{ ...r.queue[2], issue: 126, title: 'Flaky test: a.test.sh fails at random', cardKind: 'test' }]);
     r.cards = [];
   });
-  assert.equal(queue(w).length, 25, 'the preview lists 25');
   assert.match(lane(w, 1).querySelector('.lanes-now').textContent, /#126/, 'Card 1 would start the flaky-test issue #126, its first kind');
+  // Bug it catches too: a part whose cards all fell past the first 25 had a count chip but no list, so #126, the one
+  // card that would start now, was in no part. The first 25 are listed, then the first card of each part not listed.
+  const parts = Array.from(row(w).querySelectorAll('.lanes-queue > .lanes-flow'), (ol) => [ol.dataset.tier, ol.querySelectorAll('.lanes-q').length]);
+  assert.deepEqual(parts, [['now', 1], ['wait', 25]], '25 issues wait, #126 past them starts now');
+  assert.match(row(w).querySelector('.lanes-flow[data-tier="now"]').textContent, /#126/);
 });

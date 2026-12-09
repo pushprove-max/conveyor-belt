@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // The reader's place on a phone (issue 1929): a resize of the window's height alone, as the address bar shows or
-// hides on a scroll, laid the page out again mid-scroll. The case of the place through a refresh round is Belt's inner
-// scroll in dashboard-inplace.test.mjs. On Control Tower v2's page (index.html).
+// hides on a scroll, laid the page out again mid-scroll. The cases of the place through a refresh round are in
+// dashboard-inplace.test.mjs: the page scroll (Belt grown, a polled refresh, the page shown again, every panel
+// changed) and Belt's inner scroll. Also the hold while the page scrolls (parts/app-hold.js) against a scroll key.
+// On Control Tower v2's page (index.html).
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { clone, full, cases, STUB_RO } from './dashboard-view.helpers.mjs';
-import { v2, resizeTo } from './dashboard-view.ct2-helpers.mjs';
+import { clone, full, cases, advance, frames, STUB_RO } from './dashboard-view.helpers.mjs';
+import { v2, resizeTo, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // jsdom lays nothing out. Here the panels are one under the other from 200 px down the page, each 100 px high, in the
@@ -29,13 +31,11 @@ function laidOut(w) {
   };
   w.Element.prototype.hasAttribute = function (k) { if (k === 'data-view-off') w.rounds += 1; return has.call(this, k); };
 }
-// The frames asked for so far, and those they ask for, up to 5 rounds.
-const frames = (w) => { for (let i = 0; i < 5 && w.frames.length; i += 1) w.frames.splice(0).forEach((f) => f()); };
 
 // The phone's events: the finger's touches and the page's scroll, and a window `resize` of the height alone as the
-// address bar shows or hides. A phone-sized page (390 px wide, one column) laid out as above.
-function phoneLaidOut() {
-  const w = v2({ feed: true, width: 390, extra: STUB_RO });
+// address bar shows or hides. A phone-sized page (390 px wide, one column) laid out as above, at the address query.
+function phoneLaidOut(query) {
+  const w = v2({ feed: true, width: 390, extra: STUB_RO, ...(query ? { query } : {}) });
   const es = w.sources[0];
   es.readyState = 1; es.emit('open');
   es.emit('snapshot', full());
@@ -78,4 +78,24 @@ test('on a phone, a scroll down then up keeps the place the reader scrolled to; 
   assert.ok(w.frames.length > 0, `${wide}: a new width queues a frame to lay the panels out`);
   frames(w);
   assert.ok(w.rounds > 0, `${wide}: the queued frame lays the panels out (arrange() asks: ${w.rounds})`);
+});
+
+// Bug it catches (E7): scrollsPage counted a focused checkbox as a text field, so Page Down there ended the hold: each
+// repeat of the held key drew the snapshot that waited, mid-scroll. A checkbox takes no scroll key; the page scrolls.
+test('a Page Down on a focused file checkbox keeps a snapshot held while the page scrolls', () => {
+  const w = phoneLaidOut('?tab=tests&view=explorer'), es = w.sources[0], d = full(), t = d.panels.tests.data.tests, gone = t.files[0].file;
+  const row = () => w.document.querySelector(`#grid .tests-row[data-file="${gone}"]`), box = row() && row().querySelector('[data-act="select"]');
+  assert.equal(box && box.type, 'checkbox', `the file row of ${gone} has its selection checkbox`);
+  t.files = t.files.slice(1);
+  swipe(w, 300, ['scroll']);
+  es.emit('snapshot', d);  // while the page scrolls: held
+  w.rounds = 0;
+  key(w, 'PageDown', box);
+  frames(w);
+  const input = `scroll, a snapshot without ${gone}, then PageDown on its checkbox`;
+  assert.ok(row(), `${input}: the held snapshot is not drawn`);
+  assert.equal(w.rounds, 0, `${input}: no panel is laid out again`);
+  advance(w, 1000);
+  frames(w);
+  assert.equal(row(), null, `${input}, then the scroll ends: the held snapshot is drawn`);
 });

@@ -193,7 +193,8 @@ see only that project. It shows:
   **Old** ([Board](board.md)). Here the limit counts from the age at which Conveyor starts a new snapshot, not from
   the live feed's next read. A snapshot inside its normal build time is not called behind. When the status shows the
   last snapshot because a new one failed, its age includes the time since the status last read it. When Conveyor
-  cannot read that age setting, the status says "the snapshot's age limit does not read" and uses the default limit of the Health panel.
+  cannot read that age setting, the status says "the snapshot's age limit does not read". The limit is then the
+  build time alone, and at least a minute, as on the Health panel.
 - when Conveyor cannot make a new snapshot, "the snapshot could not be made since <time>: <error>". The time is when
   the last snapshot was made, and the error is the first line of the error. The status then shows that last snapshot.
   The line goes away when Conveyor makes a snapshot again.
@@ -210,7 +211,13 @@ see only that project. It shows:
 - the pinned order that `control order` sets, first to last, as `pinned: #6 c20261101T000001-alpha-0`: an issue
   by its number, a card with no GitHub issue by its card ID
 - the issues and cards that `control now` adds, which the next pick starts before the pinned order, as
-  `now: #9 c20261101T000002-alpha-0`
+  `now: #9 c20261101T000002-alpha-0`. A `control now` or `control order` shows on these lines at once, also before
+  the next snapshot is made.
+- when the control record changed after the snapshot was made, `the control record changed after the snapshot (as of
+  <time>): its pinned and now lines can be behind`. These two lines stay behind only when the control record cannot
+  be read.
+- when GitHub did not list the open issues, `held: unknown, the open issues could not be read` in place of the held
+  issues
 - with `laneLend` off, each kind of queued card that no lane takes, as `no lane takes test cards: 2 queued (Rules,
   Lanes)`. To start them, give a lane that kind on the Rules tab (**Lanes**), or turn `laneLend` on. With `laneLend`
   on, a lane starts a card of another kind only while the queue has no card of its own kinds, so the line goes away
@@ -350,6 +357,10 @@ seconds again:
   yes, as "fix card <id> is held for the owner". Each wait wakes the Foreman once. If the wait goes on for the same
   time again, the next wake says "still waiting". A card that waits for main to change is never reported as stuck
   while its process runs.
+- A stuck card: the wake names the card and the reason. The watcher reads `conveyor.sh health` again, and the wake
+  gives the reason that health gives now. When health does not read, a card that is stuck only for no output, and
+  whose process still runs, is not reported as stuck, because the snapshot can be older than its output. A card
+  whose process is gone is still reported.
 - The machine fails test files on main, and no change to main explains it: the wake names those files. The loop
   picks no card until they pass again ([Cards](cards.md#tests)).
 - The loop picks no card because cards in a row ended blocked: the wake names their issues, for example
@@ -357,7 +368,8 @@ seconds again:
   ([Blocked cards in a row](configuration.md#blocked-cards-in-a-row)).
 - A project is idle, with nothing on the belt and nothing to pick, on two polls in a row: the wake says "Conveyor is
   idle". When the host file has two records or more, the watcher reads the snapshot of each idle project again at the
-  end of the poll. If the project is still idle, its idle wake comes at once, in a wake of its own. A project that is
+  end of the poll. If the project is still idle, its idle wake comes at once, in a wake of its own. A blocked card or
+  a change that waits for your yes, found in the same poll, does not wait for this read: its wake comes first. A project that is
   not idle at that read, for example after a `control release` or a `shut --done`, gives no idle wake. An idle wake
   that waits for the end of a Foreman turn is checked again before the Foreman gets it. If the project is no longer
   idle then, the wake leaves out its idle line. When two or more projects wait with an idle line, the Foreman gets
@@ -381,7 +393,8 @@ issue runs as usual: `gh issue edit` and the other `gh issue` subcommands, a `gh
 (`repos/<owner>/<name>/issues/<number>` or `.../issues/comments`, with any method, the owner and name written out or as
 `{owner}/{repo}`, and a body in quotes with code spans, `$` or line breaks in it), a `gh api` call with any method on
 another path of a repository, written out with no `issues` part (such as `repos/<owner>/<name>/environments/production`
-with `--input <file>`), a `gh api` read with no field, a `curl` or `wget` read of one URL with no body and no method, a `curl` that sends a body to one URL on a host that is
+with `--input <file>`), a `gh api` read with no field, a `curl` or `wget` read of one URL with no body and no method, a `curl -G` (or `--get`) read of one URL that
+puts its `-d` values in the query, a `curl` that sends a body to one URL on a host that is
 not GitHub's (such as a local proxy at `http://127.0.0.1:4000/...`, with a header value from a variable in double
 quotes), and a search such as `rg` or `grep` whose quoted pattern has `gh issue create` in it. Each of these calls can
 send its output to a file, as in `2>err` or `>out 2>&1`. A `gh api` call with a `$` or a backtick out of quotes in a

@@ -40,10 +40,11 @@
       const u = new URL(window.location.href), same = u.searchParams.get('tab') === t;
       // ?view= is the view of the tab in the address (the Rules tab's: parts/rules-studio.js; on index.html, each
       // destination's: parts/ct-shell.js): the tab keeps it, and another tab's address does not. A move to Rules keeps
-      // it: a link to a Rules view (Needs you's Model prices, Raise the limit) sets it just before.
+      // it: a link to a Rules view (Needs you's Model prices, Raise the limit) sets it in set. ?rule= and ?group= are
+      // Rules' one-time asks (rules-rows.js reads them once a project shows): another tab's address does not keep them.
       if (same && !Object.keys(set).length) return;
       u.searchParams.set('tab', t);
-      if (!same && t !== 'rules') u.searchParams.delete('view');
+      if (!same && t !== 'rules') ['view', 'rule', 'group'].forEach((k) => u.searchParams.delete(k));
       setParams(u, set);
       if (push) window.history.pushState({ tab: t }, '', u.toString()); else window.history.replaceState({ tab: t }, '', u.toString());
     } catch { /* a page opened from a file keeps the tab in this browser only */ }
@@ -139,7 +140,9 @@
     if (histTimer !== null) window.clearTimeout(histTimer);
     histTimer = window.setTimeout(() => { histTimer = null; if (!doc.hidden && olderShown()) readHistory(); }, HISTORY_MS);
     let tag = null;
-    window.fetch('history', histTag ? { headers: { 'If-None-Match': histTag } } : undefined).then((r) => {
+    // X-History-Patch: 2 says this page reads a patch of the {r} form (patched()): a page of an older Board, which sends
+    // none or 1, gets the whole copy (dashboard_server_history.py history_since()).
+    window.fetch('history', histTag ? { headers: { 'If-None-Match': histTag, 'X-History-Patch': '2' } } : undefined).then((r) => {
       if (!r.ok) return null;  // a 304 too: the history the page has is the server's
       tag = r.headers.get('ETag');
       return r.json();
@@ -182,9 +185,21 @@
       }
       return out;
     }
-    const a = node.a;
-    if (keys === 'a' && Array.isArray(old) && Array.isArray(a) && a.length === 3 && Number.isInteger(a[0]) && Number.isInteger(a[1])
-      && a[0] >= 0 && a[1] >= 0 && a[0] + a[1] <= old.length && Array.isArray(a[2])) return old.slice(0, a[0]).concat(a[2], old.slice(old.length - a[1]));
+    if (keys !== 'r' || !Array.isArray(old) || !Array.isArray(node.r)) return undefined;
+    let out = [];
+    for (const run of node.r) {
+      const items = runItems(old, run);
+      if (items === undefined) return undefined;
+      out = out.concat(items);
+    }
+    return out;
+  }
+  // runItems(old, run): the items a run of an {r} node gives: [i, n], the n items of old from index i, or {v: [<items>]},
+  // items the new array adds; undefined for a run of any other form, or one past the end of old.
+  function runItems(old, run) {
+    if (Array.isArray(run) && run.length === 2 && Number.isInteger(run[0]) && Number.isInteger(run[1]) && run[0] >= 0 && run[1] >= 0
+      && run[0] + run[1] <= old.length) return old.slice(run[0], run[0] + run[1]);
+    if (isObj(run) && Object.keys(run).join() === 'v' && Array.isArray(run.v)) return run.v;
     return undefined;
   }
   // sameJson(a, b): whether two values read from JSON are the same, key order too, as their JSON texts would be: a
@@ -411,6 +426,7 @@
   // The filter set from the machine head: one project (the Board and the Rules tab show it too), or every project (null).
   function setProject(repo) {
     params(repo ? { project: repo, repo } : { project: null, repo: null });  // every project: no ?repo= kept to name one
+    window.DASH_APP.showChanged?.(repo);  // Needs you ends a walk-through of another project (panels/needs.js)
     refollow();  // a feed lost before the switch reconnects for the project now in view
     askParts();
     redrawAll();
@@ -461,11 +477,10 @@
   const countSaid = (name, t, n) => (!n ? name : COUNTED[t] ? `${name}: ${COUNTED[t](n)}` : `${name}: ${n} ${n === 1 ? 'thing needs' : 'things need'} attention`);
   // The tab in view: its panels are put in the page and drawn from the last data; the other tab's are taken out.
   // set: params() for the tab's own new address (address()), as a one-time ask: Back then returns to an address with
-  // no ask, which a later visit of the tab would read again. Without push, they are set in the address in place.
+  // no ask, which a later visit of the tab would read again. Only a push takes set.
   function setTab(t, push, set) {
     if (!TABS.some((x) => x[0] === t)) return;
     if (push) address(t, true, set);
-    else if (set) params(set);
     try { window.localStorage.setItem(TAB_KEY, t); } catch { /* the tab then lasts for this visit */ }
     if (t === app.tab) return;
     app.tab = t;
@@ -609,7 +624,7 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { params, redrawAll, param, projectOnly, tip, histDue, olderShown, readHistory, placeTip, attention, countSaid, repoNames, machinePart, partData, holdsOne,
+    return { params, setParams, redrawAll, param, projectOnly, tip, histDue, olderShown, readHistory, patched, placeTip, attention, countSaid, repoNames, machinePart, partData, holdsOne,
       setTab, pickRepo, project, projectSort, tag, behind, tool, skeleton, machineWord, machineState, answerer, retryText,
       restartHere, panelFaults, details, unread, stateBlock, withOlder, shownData, needsPick, pickKey, pickBlock, remote, faultsChanged, setProject,
       setProjectSort, closeTip, tabFromAddress, anchored, address, wireTips, joined, askParts, askProject, waiting, keepAsked, lacks, feedAsk, refollow,

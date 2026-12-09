@@ -16,7 +16,7 @@ to build it.
 
 `conveyor.sh control cap <1-100|off>` sets the card cap: the most cards on the belt at once (Cards at once on the Rules
 tab). A lower cap removes the lanes past it. With `keep` after the value, a cap that would remove a lane with kinds
-changes nothing and names that lane. The cap counts every card of the project on the belt, in any step: its brief, build, fix, review (with the
+changes nothing and names that lane. The cap counts every card of the project on the belt, a card of `conveyor.sh land-branch` too, in any step: its brief, build, fix, review (with the
 judge), Test step or any wait. The only cards it leaves out are those that land or push, or have landed or pushed. A
 card that waits at its landing claim on another card still counts. A card whose landing fails (main moved, a conflict)
 counts again at once. Before it runs its checks or a session again, it waits until the count is under the cap and
@@ -187,6 +187,9 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   ([Pick settings](../docs/configuration.md#pick-settings)).
 - `healsdays`: the days an entry of the self-heals list can go unfixed and unseen before it leaves the list, a whole
   number from 1 to 3650 (`conveyor.sh control rules healsdays=<days>`; [Self-heals expiry](../docs/configuration.md#self-heals-expiry)).
+- `healbatch`: the rule Auto-file self-heals batches, off by default. On, the loop files a Self-heals batch card of up
+  to 10 self-heals entries for each area of the self-heals list with no open Self-heals batch card
+  (`conveyor.sh control rules healbatch=on|off`).
 - `followupdepth`: the follow-up depth cap, a whole number from 1 to 5. The card of a follow-up at this depth files no
   new follow-up (`conveyor.sh control rules followupdepth=<1-5>`; [Declined findings and follow-ups](../docs/cards.md#declined-findings-and-follow-ups)).
 - `blockrun`: how many cards in a row can end blocked before the loop starts no new card, a whole number from 0 to
@@ -205,7 +208,7 @@ that skips it. A record saved before a rule existed reads that rule at its defau
 
 `conveyor.sh control order <issue>...` sets the whole order list (`order` in the record), in the order given: it
 replaces the list, so give every issue that is to stay on it. It takes issue numbers and card IDs. With no issue, it
-is refused and the list stays as it was; `conveyor.sh control` prints the list. With `--was <json list>` before the
+is refused and the list stays as it was. `conveyor.sh control` prints the list. With `--was <json list>` before the
 issues, the list changes only when it now holds the pins in that JSON list (each a string), and the command is
 refused otherwise and the list stays as it was; each order the Board sends, and its Undo of a pin change, sends it,
 so it does not drop a pin that another browser set. `conveyor.sh control unpin <issue>...`
@@ -378,8 +381,7 @@ push must also close or check that issue. When the card's `pushed` line names a 
 must also be merged, whatever Land as is set to now. A finished card whose follow-up issue has not ended stays live
 after the 2 days. A follow-up has ended when a card of it landed or was pushed and each of its own follow-ups has
 ended too. The state of its GitHub issue does not count. A follow-up with no card yet, one that is building or blocked,
-one with only a shut card, and one closed on GitHub with no card have not ended. A follow-up whose card landed, and
-whose own follow-ups have ended, has ended even when its issue is still open. A follow-up that has not ended keeps its parent card live, and through that parent each card above it in the chain. A card given back with `conveyor.sh retry` keeps its lines in `retried.jsonl`, so the next card of its issue can
+one with only a shut card, and one closed on GitHub with no card have not ended. A follow-up that has not ended keeps its parent card live, and through that parent each card above it in the chain. A card given back with `conveyor.sh retry` keeps its lines in `retried.jsonl`, so the next card of its issue can
 start from its kept work. When the kept patch no longer applies to main, git first merges it onto main three ways. If
 the merge leaves no conflict, the card starts from the merged change, and its session and review follow. A card that
 would land with no review, or whose review loop had finished, starts no session: it gets one review of the merged
@@ -419,7 +421,8 @@ line is `bad`.
 When the turn picks nothing, it waits (`turnwait`) until a card, the push or the machine hold's check ends, or until
 the turn's timer ends. `conveyor.sh control hold`, `conveyor.sh control release` and the Foreman's filing hooks also
 end the wait, so the next turn starts at once. A `run` ends at the first turn where none of its cards, pushes, machine hold checks or picks
-is left (`runends`).
+is left (`runends`). After its pin moves, with no card or push left, it starts no new machine hold check: it ends when
+the check that runs ends.
 
 A card with no GitHub issue (a Tests page card or a Foreman card) can be stopped before the loop picks it. `conveyor.sh
 control hold <card id>` holds it, so no turn picks it, and `conveyor.sh control release <card id>` lets the next turn
@@ -491,7 +494,7 @@ card are filed together: one follow-up holds each finding that is filed the same
 standing order, or neither), 8 findings at most, each in its own block with its `Kind:` line (docs/cards.md,
 Declined findings and follow-ups). A line the reviewer
 itself starts with `OUTSIDE:` is a finding. From review `reviewsmin` on (the rule, else the pack's `review.minReviews`,
-by default the first review), and only while `minorstop` is on (the rule, else the pack's `review.minorStop`, by default on), a NO-GO whose findings are all new and all P2 or P3 ends the fix loop: none of them comes back after its fix, and none is P0 or P1 (a finding with no level is P1).
+by default the first review), and only while `minorstop` is on (the rule, else the pack's `review.minorStop`, by default on), a NO-GO whose findings are all new and all P2 or P3 ends the fix loop: none of them comes back after its fix, and none is P0 or P1 (a finding with no level is P1), except a `docs drift` finding.
 The card gets no fix session for them. It lands, and each harm finding is filed as a follow-up in the same
 way; a finding of another kind goes to its list. The review's line says `new-p2` as the reason that the loop ended. A
 review with a new P0 or P1, or with a finding that comes back, does not end the loop this way: the other reasons
@@ -522,7 +525,7 @@ follow-up, and a review with no accepted finding is a GO. Each declined finding 
 in `declined.jsonl` of the state folder: its time, card, issue, the finding, who declined it (`judge`), why and the kind of the reason (`kind`, when the reason starts with one). A finding declined again on the same card
 keeps its one line, which takes the later kind and reason. A line
 the reviewer itself starts with `DECLINED:` is a finding, as any other line is. The review's record line holds each finding, the judge's
-reason and, for an accepted one, its "Cost to every card" (when the judge's answer decides at least one finding, a finding accepted because the answer held no line for it that could be read, or two or more lines for it, has the reason "the judge gave no line for this finding that could be read" and no cost; when it decides no finding, the review stands as the reviewer wrote it and the record line holds no reason for any finding). `conveyor.sh control judge always security data` names
+reason and, for an accepted one, its "Cost to every card". When the judge's answer decides at least one finding, a finding accepted because the answer held no line for it that could be read, or two or more lines for it, has the reason "the judge gave no line for this finding that could be read" and no cost. When the answer decides no finding, the review stands as the reviewer wrote it, and the record line holds no reason for any finding. `conveyor.sh control judge always security data` names
 the finding kinds that are always accepted, whatever the judge says: the reviewer tags a finding of one with its
 kind, in square brackets right after its level. Each kind is one word; the command names them all, and with no kind
 it clears them.
@@ -564,8 +567,8 @@ list. A finding that cannot be written to its list has no kind. One still open a
 list, and at that review no finding blocks the card, except a privacy hit in its own change: a `harm` one (or one with no kind) is filed as a follow-up as
 the card lands, at any level. A line that
 the reviewer itself starts with `SELFHEALS:` is a finding. `conveyor.sh heals batch <area>` (the Board's "File a batch
-card", `-` for the entries with no area) files one card that holds an area's open entries as its scope, and marks them
-with that card. The Board's batch sheet names the entries it keeps, the card's title, its priority and whether it is
+card", `-` for the entries with no area) files an area's open entries in batch cards of at most 10 entries each, each
+card with its entries as its scope, and marks each entry with its card. The Board's batch sheet names the entries it keeps, the card's title, its priority and whether it is
 held or queued (`--held` or `--queue`, `--prio P2` or `P3`, `--title <text>`, then the entry ids): only those entries go in the card. `conveyor.sh heals docs <area>` (the Board's "File a docs sweep card") does the same with the docs
 list, also while the control record's rule `rules.docsweeps` is off. That rule (`control rules docsweeps=on|off`,
 off at first and in a record with no such key) decides if the loop files a docs sweep card for each area with open
@@ -924,7 +927,7 @@ date.
 | `-c model_provider="conveyor-proxy"`, `-c model_providers.conveyor-proxy={name = "conveyor-proxy", base_url = "<URL>", env_key = "<variable>", wire_api = "responses", stream_idle_timeout_ms = <CODEXIDLEMS>}`, `env_key` only when a key variable is named | `lib/control.sh`: `codexpx()`, for `codexargs()` and `routecall()` | 0.171.0 | 2026-12-02: `routecall()`'s call, with `base_url` `http://127.0.0.1:9/v1`, named the provider and waited on that address; with `env_key` and its variable not set, it stopped on `Missing environment variable` |
 | `-c mcp_servers.<name>.command="true"` or `-c mcp_servers.<name>.url="http://127.0.0.1:9"`, then `-c mcp_servers.<name>.enabled=false`, for each server of the project's `.codex/config.toml` | `lib/control.sh`: `codexmcpoff project`, from `codexiso()` | 0.171.0 | 2026-12-02: the calls of `builder()`, `codexreview()`, `judgecall()` and `tarun()` ran in a folder whose `.codex/config.toml` names a server of each kind |
 | `-c mcp_servers.<name>.enabled=false` for each server of `config.toml` in the Codex folder too, on a Codex in whose `codex exec --help` `codexcaps()` does not find both `--ignore-user-config` and `--ignore-rules` | `lib/control.sh`: `codexmcpoff()`, from `codexiso()` | none | not run: the Codex on the check machine has `--ignore-user-config` and `--ignore-rules` |
-| `-c mcp_servers.serena.command=`, `-c mcp_servers.serena.args=`, `-c mcp_servers.serena.enabled_tools=`, `-c mcp_servers.serena.enabled=true` | `lib/serena.sh`: `serenaargs()`, for `codexreview()` and `judgecall()` | 0.171.0 | 2026-12-02: each call ran `get_symbols_overview` (an `mcp_tool_call` item, `completed`) |
+| `-c mcp_servers.serena.command=`, `-c mcp_servers.serena.args=`, `-c mcp_servers.serena.enabled_tools=`, `-c mcp_servers.serena.enabled=true` | `lib/serena.sh`: `serenaargs()`, for `builder()`, `codexreview()` and `judgecall()` | 0.171.0 | 2026-12-02: the calls of `codexreview()` and `judgecall()` each ran `get_symbols_overview` (an `mcp_tool_call` item, `completed`) |
 | `--enable hooks`, `--disable unified_exec_tty` | `lib/session.sh`: `builder()` | 0.171.0 | 2026-12-02 |
 | `--dangerously-bypass-hook-trust`, `-c hooks.PreToolUse=` | `lib/session.sh`: `builder()`; `cxready()` finds `--dangerously-bypass-hook-trust` in `codex exec --help` | 0.171.0 | 2026-12-02: the guard hook ran the `PreToolUse` hook of the settings file on the call's shell command |
 | `--skip-git-repo-check` | `startcheck()`, `routecall()`, `askmodel()` | 0.171.0 | 2026-12-02 |
@@ -1269,7 +1272,9 @@ the run is not run again. With `land`, the card's `test` line has the result `sk
 the card lands. Its `landed` line has the reason `Tests: skipped by the owner`, and its pull request line says the
 same. The card runs no more tests for the same change, also when main moves or when it waits for another card. With
 `fix`, the card's `test` line is a `fail` with `skipped: "owner"` and the failures found so far, and the card goes to
-a fix round with them, also when main moved. Nothing of that run runs on main.
+a fix round with them, also when main moved. A card that has had all its fix rounds for failed tests, or whose
+failures repeat those of a run before an earlier fix round, is blocked with them instead, and the command's line says
+so. Nothing of that run runs on main.
 
 A card's test step runs each test file of its list alone through the pack's `test.fileCommand`, in its worktree. A run that ends with cases that did not pass (they
 failed, or never finished because the run was killed or timed out) runs once more, straight away and on the same test
@@ -1374,7 +1379,8 @@ failure gets a verdict:
   last 40 lines. When its build session makes no change, or its change no longer applies to main and the session
   that brings it onto main makes no change (main can already hold the same fix, from another card),
   its cases run again on main as it is now. When they all pass, the card closes as not needed, and its `closed`
-  line says so; main is no longer red. When they do not all pass (a case fails, or a run gives no result) and newer
+  line says so; main is no longer red. In both cases, when a case joined the card's entry in the main-red record while
+  its cases ran, that case did not run, so the card does not close: it is blocked, and the reason names that case. When they do not all pass (a case fails, or a run gives no result) and newer
   main-red fix cards hold each of its cases, it closes, and its `closed` line names those cards and gives the result
   on main. A newer card on the belt counts for each case it holds. A newer card that landed counts only for a case
   that passes its one run on main, and only while main is still the commit of that run. A card whose build
@@ -1415,23 +1421,25 @@ failure gets a verdict:
   list when main changed `<file>` since the card last ran. When every failure is main's, the card neither goes to fix nor blocks: it gives way and waits in its
   Test step, its live record saying so, until main is at another commit; then it is fitted onto main as it is now
   and its test step runs again (the same change keeps its passes, so the cases that failed run again). A main-red
-  fix card does not wait for main, and neither does a Tests page card about the test file of a case it fails: its
-  failure goes to a fix round. When each case it fails is held by another open entry of the main-red record,
+  fix card does not wait for main, and neither does a Tests page card about the test file of a case it fails that a
+  Foreman session asked: its failure goes to a fix round. When each case it fails is held by another open entry of the main-red record,
   none is a case that it fixes, and every file of its run ran to its end, it goes on as if it passed (`redelse()`):
   the other entries' fix cards fix those cases. Otherwise, when main moved since its commit, its change first goes onto
   main as it is now and what failed runs again there, once before each fix round. When that run passes, the card goes
   on to land. When it fails, its failure goes to a fix round, or the card blocks when it has had its last test fix round: also when a file of its run did not run or start, or ran out of time. A card that
-  reaches its Test step while the main-red record holds main's commit, with its fix card not landed or closed, starts
+  reaches its Test step while the main-red record holds main's commit, with its fix card not landed or closed, or shut
+  with `conveyor.sh shut`, starts
   no test run: it waits in the same way, with the same live record, until main is at a commit
   the record holds no such entry for. It is then fitted onto main as it is now, and its tests start. A pass it holds
   for its change is kept. A card that waits at a file claim for another card runs no
   test of its own while its worktree is on a commit that the record holds an entry for, even when main has moved past
   that commit: it is fitted onto main first. A card with no GitHub issue (a branch's, a Tests page card) waits as any
-  card does, but for a Tests page card about a test file that fails on main: it is the fix for main, so it runs its
-  tests at once. A card that has given way as many times as it may also gives up its files for this wait, and for a wait
-  after a failed run whose failures all fail on main too, so it cannot hold up the fix card. Only a card that a loop with no limit on its picks started (`conveyor.sh serve`, or
+  card does, but for a Tests page card about a test file that fails on main that a Foreman session asked: it is the
+  fix for main, so it runs its tests at once. A card that has given way as many times as it may also gives up its files for this wait, and for a wait
+  after a failed run whose failures all fail on main too, so it cannot hold up the fix card. A card that a loop with no limit on its picks started (`conveyor.sh serve`, or
   `conveyor.sh run` with no number) waits. A card of `conveyor.sh land-branch` (it may land the repair itself), and a
-  card of a run limited with a number or with `--only` (it may start no fix card), start their tests. Its other steps
+  card of a run limited with a number or with `--only` (it may start no fix card), wait only while the fix card runs.
+  When the fix card lands or blocks, they start their tests. Its other steps
   (build, review, fix, lint) do not wait, and a main-red fix card (a card that an entry of the record names) runs its
   tests at once. Those cards
   count against the cap while they wait (Control, above), so the
@@ -1562,7 +1570,7 @@ it has no runner for a file to run, the card stops at its test step under Needs 
 at Build: its bug-card check cannot run, and the card is blocked with that reason (Bug cards: the new tests fail
 without the fix). A bug card whose change is only test files, or only comments in other `.js`, `.mjs`, `.cjs`, `.ts`,
 `.mts` or `.cts` files with or without test files, has no check to run, and with a test file it stops at its test
-step. A comment change in any other file, such as a `.sh` or `.py` file, is a fix, and that card stops at Build. A bug card whose change is test files and pages (`.md`, `.txt`, `.rst`) that no test reads has no check to run either, and stops at its test step. A card with no test file to run passes its
+step. A comment change in any other file, such as a `.sh` or `.py` file, is a fix, and that card stops at Build. A bug card whose change is test files and pages (`.md`, `.txt`, `.rst`) that no changed test names has no check to run either, and stops at its test step. A card with no test file to run passes its
 test step. [Which tests a card
 runs](../docs/configuration.md#which-tests-a-card-runs) says which files are on the list.
 The list is the test files the card's change adds or changes (`"by": "own"`; a shared helper is none). Conveyor also
@@ -1606,7 +1614,8 @@ reads the first line of each file. A line of another shape, or a line of a file 
 gives an error that names the line, and then no file gets a function as its reason.
 Then the files that failed most recently run. A change with no linked test file runs nothing and passes, its list
 `{"mode": "changed", "files": 0, ..., "why": "..."}`. When linked files are left out, the list has `left` (how many did not run) and a `why` that
-says the run before the push runs them all, except each one that passed before with the same inputs. The Board shows this note with the step. The live record and the test
+says the run before the push runs them all, except each one that passed before with the same inputs (with the rule Push
+after a combined test run on and its `pushbatchtests` set to `all`, it runs each of them). The Board shows this note with the step. The live record and the test
 line hold `list`: `{"mode": "changed", "files": <count>, "by": "own", "map", "name" or "spine", "age": <commits>}` (`spine`: the pack sets
 `test.cardSpine`, [docs/configuration.md](../docs/configuration.md#the-card-spine); `age`, the
 commits the made test map is behind, only with one). A list with files also has `reasons`: for each test file, one
@@ -1622,7 +1631,7 @@ runs the test files the test map and the links give each landing since the last 
 side by side on the free test slots when more than one file runs (`test.fileCommand`). While these files run,
 `conveyor.sh health` shows `pushing.files`: the files chosen, the files done and the files that failed. It
 does not run a file whose kept pass in the test results cache has the inputs that main has (a card's Test step keeps
-one), unless `pushbatchtests` is `all`, which runs every file. A file that fails is run on the landings in turn, goes to the main-fix card of main's commit naming the landing that
+one), unless the rule Push after a combined test run is on and its `pushbatchtests` is `all`, which runs every file. A file that fails is run on the landings in turn, goes to the main-fix card of main's commit naming the landing that
 broke it, and holds the push (`lib/push.sh` `pushtests`, [Push](../docs/cards.md#push)), unless the push check is off
 (`push.check`, `conveyor.sh control push-check`). A run that reports more test files than it was given is stopped,
 and the card is blocked with a reason that names the file that ran the rest.
@@ -1669,7 +1678,9 @@ Each refusal says to name the cases or files instead; a run that names them is a
 
 A card's build or fix session has a test-time budget: the pack's `test.sessionBudget`, in CPU seconds (default
 3600). The command guard adds up, per session, the CPU time of the test commands it lets through: any `node --test`,
-`*.test.sh`, `pytest`, `vitest` or `jest` run, also as `python3 -m pytest` or `npx vitest`. It runs each one behind an
+`*.test.sh`, `pytest`, `vitest` or `jest` run, also as `python3 -m pytest` or `npx vitest`, a Python test file run
+directly (`python3 x.test.py`, `python3 test_x.py`), and a package script named `test`, `test:*` or `test-*` (`npm test`,
+`npm run test:files`). It runs each one behind an
 EXIT trap that writes the call's CPU seconds (the user and system times of all it ran, as `times` gives them) to the
 session's ledger (in `CONVEYOR_GUARD_STATE`, else `/tmp/conveyor-test-budget-<uid>`, one file per card and session id,
 so a new session starts at 0). The session's own shell writes the ledger, so it is under /tmp: a Codex session's
@@ -1690,8 +1701,10 @@ script text. When the session has less than 4 minutes left, the guard refuses a 
 such as the wait loop of the brief: that wait can run until the session ends.
 
 A session that ends its turn waits for each command it runs in the background. So the guard also refuses a background
-command whose Bash tool `timeout` lets it run until the session ends or after it. With no `timeout`, the command gets
-the Bash tool's own limit for background commands. The guard also refuses a `timeout` that is not a whole number of
+command that can run until the session ends or after it. The guard reads this from the Bash tool's `timeout`. With no
+`timeout`, the command gets the Bash tool's own limit for background commands. When the command is only `rm -f`,
+`echo` and `timeout <seconds>` commands, as the brief's background command is, the guard uses the sum of those seconds
+if it is shorter. The guard also refuses a `timeout` that is not a whole number of
 milliseconds. When the session has less than 10 minutes left, the guard refuses its next command one time. The refusal
 tells the session to start no new work, run the Precheck, and end with its reply. The session can then run the
 command again.
@@ -1876,7 +1889,8 @@ line that the test file ran: it changes or removes one of the lines, or it adds 
 file with no such lines for the changed file, or whose blob is no longer in the repository, gets on the list as
 before. When a fix changes such a file, the card's next test run uses these lines only if they come from a run in
 which the test file and each file it read were the same as in the card's last test run. If not, the test file runs
-again. In this repository, the page tests of the Board give these lines for the scripts of the page.
+again. When the card keeps the pass of a test file at a fix, its lines move with the fix: a line that the fix changes
+counts as each line that takes its place. So a pass stays kept over many fixes, until one touches a line it ran. In this repository, the page tests of the Board give these lines for the scripts of the page.
 A card's test list also gets each test file whose last kept pass read a file that the change touches, or listed a
 folder that the change adds a file to or deletes a file from. Such a file runs whole, also when the card's own change
 selects only some of its cases. This rule does not apply to a changed file that the test map marks as shared (a file
@@ -2471,9 +2485,9 @@ the next review or landing. When it does not hold then, the card is blocked with
 checked by the cases that main fails, not by its tests (the **main** verdict, above). A change to test files
 alone (every path it changes is a test file, as in a fix to a test that main made wrong) is not checked either: it has
 no fix to take out, so its tests would run on the same code and pass, and the card would be blocked though correct.
-A change to test files and to pages (`.md`, `.txt`, `.rst`) that no test reads is not checked either. A page that no
-test reads is one that the test map and `.conveyor/test-links.json` give no test, and whose file name no test that
-the change changes names. A page that they link to a test, or that a changed test names, can be the fix, so a change
+A change to test files and to pages (`.md`, `.txt`, `.rst`) that no changed test names is not checked either. Such a
+page is one that the test map and `.conveyor/test-links.json` give no test, and whose file name no test that the
+change changes names. A test that the change does not change can still read it. A page that they link to a test, or that a changed test names, can be the fix, so a change
 to that page is checked. The result says the change is test-only, and the card's `bugproof`
 line (result `skipped`) gives the reason. The review judges whether each changed test still checks what it was
 written to check. A change that changes only comments in its product files, with or without test files, is
@@ -3283,10 +3297,9 @@ then changes a file that the fast resolver did not merge, the tests run as befor
 Only when the merge leaves a conflict that the fast resolver does not fit (an earlier landing changed the same lines,
 of a documentation file too), or does not leave the card's change, does one session bring it onto main, and it is reviewed again; unless the clash is in
 documentation files (`*.md`) alone (a README: the change outside them still merges onto main) and that session left the
-change outside them as it was reviewed: then its review and, when they passed on that change, its tests stand. Its
-push checks run first on the new change (`docstested()`): a failure leaves the card not ready, and at its turn
-its landing gate runs them again and blocks it if they fail again. Then the landing gate (lint, persisted-contract and push checks) and its product checks run
-before it lands. Landing is one card at a time (below).
+change outside them as it was reviewed: then its review and, when they passed on that change, its tests stand.
+Then the landing gate (lint, persisted-contract and push checks) and its product checks run on the
+new change before it lands, after the check that each merged file parses (below). The push checks run once there. Landing is one card at a time (below).
 
 After any merge at landing (a clean three-way merge, the fast resolver's merge, the session that brings a card onto main, or the
 landing's rebuild or port), every file the merge changed is checked to parse before any check or test runs: git can
@@ -3460,8 +3473,9 @@ time it is printed: it is true while the process that `loop.json` names runs. So
 /units and on the Board before the next snapshot is made. `health.commit` then names the commit that loop runs on. When a
 record line, the control record, a card's live record, the list of issues, the pack, the test map or the release run's
 record changes, one process makes a new snapshot in the background and puts it in place whole. It also does
-this when the snapshot is more than 30 seconds old. But while no card runs and GitHub gives the same answers, it does
-not make a new snapshot for up to 5 minutes after the last one: it dates the last one again, and `snapshotAt` and
+this when the snapshot is more than 30 seconds old. But while no card runs, GitHub gives the same answers and, when
+the host file sets the all-projects daily limit, no project's spend today changes, it does not make a new snapshot
+for up to 5 minutes after the last one: it dates the last one again, and `snapshotAt` and
 `snapshotAge` then count from that time. A reader does
 not wait for it, and it does not get a part of a snapshot. `conveyor.sh snapshot --fresh` makes a new snapshot now,
 prints it and keeps it. When a snapshot is already being made, it waits until that one is done. Then the calls that
@@ -3474,7 +3488,8 @@ the live feed stops a snapshot at its time limit, it removes the files of that s
 `timed out after <n> s`. The next snapshot that is made has no `snapshotFailed`.
 
 Every snapshot also writes those lists whole to `history.json` in the state folder, and `conveyor.sh history` prints
-that file. The snapshot's `historySum` is a checksum of that file without the wait and run times of the Metrics cards. These times grow with the clock while a card is blocked or open. So `historySum` changes when an entry changes, but not when only the clock moves. The Board does not read it with the live feed: its Landed, Metrics, Cost and Declined panels ask the page
+that file. The snapshot's `historySum` is a checksum of that file without the wait and run times of the Metrics cards and without its day. The wait and run times
+grow with the clock while a card is blocked or open. So `historySum` changes when an entry changes, but not when only the clock moves. The Board does not read it with the live feed: its Landed, Metrics, Cost and Declined panels ask the page
 server for it (`GET /history`) at most once a minute while one of them is shown and not collapsed, and show the older
 entries from it beside the live ones. The page server reads the history from the host again only when the ledger
 changed: when a project's `historySum` or day changes. A dismiss or an issue filed from the Board makes the next ask

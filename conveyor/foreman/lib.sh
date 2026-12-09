@@ -58,7 +58,7 @@ EOF
 # the Foreman's folder and every watcher are this checkout's in a session started any way.
 export CONVEYOR_MAIN=${CONVEYOR_MAIN:-$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null | sed 's|/\.git$||')}
 
-# records: every record of the host file, "<repo> TAB <main>" one per line; a host file with no records has one, the
+# records: every record of the host file, "<repo> TAB <main>" one per line; a host file with no records, or no host file, has one, the
 # main checkout this runs for, named for its folder (any name with no tab or line break, a space too; a host record's
 # name is letters, digits, ., _ and - alone), its path any that starts with / (as the engine's projects() in
 # lib/machine.sh reads it); an empty records list (the last project removed) has none. Nonzero, with the reason, when
@@ -66,10 +66,17 @@ export CONVEYOR_MAIN=${CONVEYOR_MAIN:-$(git rev-parse --path-format=absolute --g
 # The Board and doctor read every record; a Foreman watches only its own (mine), and reads every record only to
 # hold an issue it files wherever it lands (foreman.sh filing and filed).
 records() {
+  local h
+  h=$(hostjson) || { echo "the records of $HOSTF are not understood" >&2; return 1; }
   jq -r --arg m "$CONVEYOR_MAIN" '(if .records then [.records, "^/[A-Za-z0-9._/-]+$", "^[A-Za-z0-9._-]+$"] else [[{repo: ($m | split("/") | last), main: $m}], "^/", "^[^\t\n]+$"] end) as [$r, $p, $n]
     | $r | if type == "array" and all(type == "object" and (.repo | type == "string" and test($n))
         and (.main | type == "string" and test($p))) and (map(.repo) | unique | length) == length then .[] else error("records") end
-    | "\(.repo)\t\(.main)"' "$HOSTF" 2>/dev/null || { echo "the records of $HOSTF are not understood" >&2; return 1; }
+    | "\(.repo)\t\(.main)"' <<<"$h" 2>/dev/null || { echo "the records of $HOSTF are not understood" >&2; return 1; }
+}
+# hostjson: the host file's text; with no host file, {} (no records, no foreman.groups), as pylib/foreman/common.py
+# records and mine read it. Nonzero when a host file that is there does not read.
+hostjson() {
+  if [ -e "$HOSTF" ]; then cat "$HOSTF" 2>/dev/null; else echo '{}'; fi
 }
 # repo_name [<checkout>]: the repository name of that checkout (default this one), from the address of the remote
 # its pack names (.remote, default origin): the last part of git@host:owner/name.git or https://host/owner/name.
@@ -91,8 +98,8 @@ repo_name() {
 # have two Foremen, so such groups are not understood. Paths are compared with their links resolved, so a record that
 # names its checkout by a link is still this checkout's.
 mine() {
-  local recs repo main real
-  recs=$(records) || return 1
+  local recs repo main real h
+  recs=$(records) && h=$(hostjson) || return 1
   recs=$(while IFS=$'\t' read -r repo main; do
     real=$(cd "$main" 2>/dev/null && pwd -P) || real=$main
     printf '%s\t%s\t%s\n' "$repo" "$main" "$real"
@@ -107,7 +114,7 @@ mine() {
     | if $own.none then [$own]
       else (first($gs[] | select(any(.[]; . == $own.repo))) // [$own.repo]) as $g
         | [$g[] as $n | $r[] | select(.repo == $n)] end
-    | .[] | "\(.repo)\t\(.main)"' "$HOSTF" 2>/dev/null \
+    | .[] | "\(.repo)\t\(.main)"' <<<"$h" 2>/dev/null \
     || { echo "the Foreman's records in $HOSTF are not understood (foreman.groups must name each project once at most)" >&2; return 1; }
 }
 FD=${CONVEYOR_FOREMAN_DIR:-}
@@ -161,6 +168,9 @@ lockturn() {
 # gave up, though the lock had changed hands (the review finding of issue 1687); the free's turn is written first.
 lockfree() { printf '%s\n' "$BASHPID $EPOCHREALTIME" > "$FD/claim.turn"; exec 9>&-; }
 
+# ended_line <line>: 0 for a waiter.log end line, "<time> <pid> ended: <why>" (waiter.sh's, or waiter_state's for a
+# waiter killed with no time to say why), as common_wake._ended reads it.
+ended_line() { case ${1#* * } in 'ended: '*) return 0 ;; esac; return 1; }
 # waiter_state: the Foreman's waiter now, one line. "listening" while the pid waiter.pid names runs waiter.sh; else,
 # from the last line of waiter.log (waiter.sh log), "starting again" for a minute after it was written, then
 # "down: <why the waiter ended>". A waiter killed with no chance to write leaves another line last, which says nothing
@@ -171,10 +181,7 @@ waiter_state() {
   if [[ $pid =~ ^[0-9]+$ ]] && ps -o args= -p "$pid" 2>/dev/null | grep -q '/conveyor/foreman/waiter\.sh'; then echo listening; return; fi
   line=$(tail -n 1 "$FD/waiter.log" 2>/dev/null)
   [ -n "$line" ] || { echo 'down: no waiter has run yet; the end of the next turn starts one'; return; }
-  case ${line#* * } in
-    'ended: '*) ;;
-    *) printf '%s %s ended: it was killed with no time to say why (its last line: %s)\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${pid:--}" "${line#* * }" >> "$FD/waiter.log" ;;
-  esac 2>/dev/null
+  { ended_line "$line" || printf '%s %s ended: it was killed with no time to say why (its last line: %s)\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${pid:--}" "${line#* * }" >> "$FD/waiter.log"; } 2>/dev/null
   line=$(tail -n 1 "$FD/waiter.log" 2>/dev/null)
   t=$(p_stat "$FD/waiter.log" | cut -d' ' -f2)
   [ $(( $(date +%s) - ${t:-0} )) -gt 60 ] || { echo 'starting again'; return; }
@@ -188,8 +195,9 @@ waiter_state() {
 down_since() {
   local line since=''
   while IFS= read -r line; do
+    ! ended_line "$line" || { [ -n "$since" ] || since=${line%% *}; continue; }
     case ${line#* * } in
-      'ended: '* | 'moves to the install '*) [ -n "$since" ] || since=${line%% *} ;;
+      'moves to the install '*) [ -n "$since" ] || since=${line%% *} ;;
       'the watchers ended while the session lives: starts them again from '*) ;;
       *) since='' ;;
     esac
@@ -422,8 +430,10 @@ pending_fresh() {
 # A card named by its name has its card id after it, "<name> (card <id>)" (watch-conveyor.sh who): the follow-ups of
 # one issue share a name, so such a line is health's card of that id alone. A line with no id matches by its ref. In
 # the first line, a card taken out with no id takes out its ref; one with its id takes out one of its ref's names, in
-# the part its line is of ("blocked" or "still blocked"; a "not yet reported" line, either; a needs-the-yes line, the
-# "needs the owner's yes" part): the follow-ups of one issue are each named there by their shared name.
+# the part its line is of ("blocked" or "still blocked"; a needs-the-yes line, the "needs the owner's yes" part): the
+# follow-ups of one issue are each named there by their shared name. A "not yet reported" line takes out nothing
+# there: the watcher names its card in no wake's first line (watch_conveyor.py: the late cards are left out of it),
+# so its stale line would take out the name of a fresh card of the same ref.
 FRESH='def yes: "needs the owner'\''s yes";
   def line: [(capture("^(?<r>[A-Za-z0-9._-]+): (?<ref>(?:(?! is blocked since | has been blocked for ).)+?) needs the owner'\''s yes since (?<t>[0-9T:-]+Z): (?<why>.*)$") | .k = yes),
     (capture("^(?<r>[A-Za-z0-9._-]+): (?<ref>.+?)(?: \\(card (?<id>[A-Za-z0-9._-]+)\\))? is blocked since (?<t>[0-9T:-]+Z): (?<why>.*)$") | .k = "blocked"),
@@ -443,7 +453,7 @@ FRESH='def yes: "needs the owner'\''s yes";
         else ($l[0] | if startswith("Conveyor: ") then "Conveyor: " + (ltrimstr("Conveyor: ") | split(" | ") | map(index(": ") as $i
             | if $i == null then . else .[:$i] as $r | (.[$i + 2:] | split("; ") | map(index(": ") as $j
                 | if $j != null and (.[:$j] | IN("blocked", "still blocked", yes)) then .[:$j] as $k
-                  | (reduce ($g | map(select(.r == $r and (.id == null or .k == null or .k == $k))) | unique_by([.ref, .id])[]) as $x (" \(.[$j + 2:]) ";
+                  | (reduce ($g | map(select(.r == $r and .k != null and (.id == null or .k == $k))) | unique_by([.ref, .id])[]) as $x (" \(.[$j + 2:]) ";
                       split(" \($x.ref) ") | if $x.id == null or length == 1 then join(" ") else .[0] + " " + (.[1:] | join(" \($x.ref) ")) end)
                     | ltrimstr(" ") | rtrimstr(" "))
                   | if . == "" then empty else "\($k): \(.)" end

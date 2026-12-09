@@ -47,7 +47,7 @@ case "$c:$*" in
 esac
 p=$(cat); l=$(sed -n 's/^Lens: //p' <<<"$p"); l=${l:-judge}
 printf '%s\n' "$p" > "$STUB/pr-prompt-$l"; echo "$l" >> "$STUB/pr-log"
-: > "$STUB/pr-run-$l"; trap 'rm -f "$STUB/pr-run-$l"' EXIT
+: > "$STUB/pr-run-$l"; trap 'rm -f "$STUB/pr-run-$l"; [ ! -p "$STUB/pr-end-$l" ] || echo end > "$STUB/pr-end-$l"' EXIT
 for f in "$STUB"/pr-run-*; do [ "$f" = "$STUB/pr-run-$l" ] || echo "${f##*/pr-run-}"; done > "$STUB/pr-with-$l"
 find "$CODEX_HOME/sessions" -type f > "$STUB/pr-sess-$l" 2>/dev/null
 case "$c: $* " in
@@ -143,15 +143,21 @@ t_planreviewstop() {
   local rp fd
   pr_setup
   echo '{"findings": [{"severity": "P2", "title": "a name"}]}' > "$STUB/pr-ans-arch"
-  mkfifo "$STUB/pr-go-judge" || fail "mkfifo"
+  # pr-end-judge: the Judge stand-in writes a line to it as it exits, which the case reads before it ends.
+  mkfifo "$STUB/pr-go-judge" "$STUB/pr-end-judge" || fail "mkfifo"
   # The review's own process, not a subshell of loop(), so the TERM reaches it.
   CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" plan review "$PRID" --seat codex,gpt-6.1-sol,low,arch \
     --judge claude,claude-sonnet-5-5,high > "$T/$CASE/out" 2>&1 & rp=$!
   # The open of the Judge's FIFO for write ends only when the Judge opens it to read: the Judge runs. Then the TERM;
   # the FIFO closes with no line, so the Judge ends too.
   timeout "$(loadlimit 30)" bash -c 'exec 3> "$1" && kill -TERM "$2"' _ "$STUB/pr-go-judge" "$rp" \
-    || { kill -TERM "$rp"; exec {fd}<> "$STUB/pr-go-judge" && echo go >&"$fd"; wait "$rp"; exec {fd}>&-; fail "the Judge did not run: $(cat "$T/$CASE/out")"; }
+    || { kill -TERM "$rp"; exec {fd}<> "$STUB/pr-go-judge" && echo go >&"$fd"; wait "$rp"; exec {fd}>&-
+      timeout "$(loadlimit 30)" cat "$STUB/pr-end-judge" > /dev/null; fail "the Judge did not run: $(cat "$T/$CASE/out")"; }
   wait "$rp"; [ $? = 143 ] || fail "the review was not stopped while the Judge ran: $(cat "$T/$CASE/out")"
+  # Self-heals entry he00dd6ae3a46. Bug it catches: the TERM ends the review alone; the Judge stand-in, its child, reads
+  # the FIFO's end and goes on to write its files, so the case ended (and its folder was cleaned) while it still wrote.
+  # The case waits on the Judge's exit line (an event, not a poll) before it reads the ledger or ends.
+  timeout "$(loadlimit 30)" cat "$STUB/pr-end-judge" > /dev/null || fail "the Judge stand-in did not end after the review was stopped"
   # The row keeps the seat's paid run: the stand-in's 100 input and 10 output tokens, priced above 0.
   [ "$(jq -sc 'map(select(.review == 1) | [.seat, .cli, .step.usage.input, .step.usage.output, .usd > 0])' "$ST/plans/spend.jsonl" 2>/dev/null)" = '[[1,"codex",100,10,true]]' ] \
     || fail "the reviewer's spend is not in the ledger after the stop: $(cat "$ST/plans/spend.jsonl" 2>/dev/null)"
@@ -295,6 +301,20 @@ t_planlistsaved() {
   mkdir -p "$ST/plans/$PRID/filing" && echo '{"state":"done","issues":[]}' > "$ST/plans/$PRID/filing/journal.json" || fail "the journal could not be written"
   s=$(loop plan list | jq -c '.[0].saved')
   [ "$s" = '{"decision":true,"mockup":true,"review":false,"filed":true}' ] || fail "plan list kept a stale review as done, or missed the filing: $s"
+}
+# Bug it catches: the Board linked a stale round's quote of decision/d1 through the decision saved as d1 now, so it
+# showed Open D-02 for D-01's review (or, gated on the planRev, no link once a mockup was saved). plan list gives the
+# round the id each name held in its packet: d1 stays D-01 after d1 is saved again as D-02.
+t_planlistroundids() {
+  local s
+  pr_setup
+  echo '{"id": "D-01", "title": "Store"}' > "$T/$CASE/d1" && echo 'two lanes' > "$T/$CASE/d2" \
+    && loop plan artifact "$PRID" decision d1 "$T/$CASE/d1" > /dev/null && loop plan artifact "$PRID" decision lanes "$T/$CASE/d2" > /dev/null \
+    || fail "the decisions could not be stored"
+  pr_review '{"findings": []}'
+  echo '{"id": "D-02", "title": "Store again"}' > "$T/$CASE/d1" && loop plan artifact "$PRID" decision d1 "$T/$CASE/d1" > /dev/null || fail "d1 could not be saved again"
+  s=$(loop plan list | jq -c '.[0].round.decisionIds')
+  [ "$s" = '{"d1":"D-01"}' ] || fail "plan list did not give the round's d1 as D-01, the decision it reviewed (a text one left out): $s"
 }
 # Bug it catches: plan list gave no mockups, so the Board's Mockup lab (parts/plan-mockup.js versionsOf) found no
 # version and never showed a saved mockup; or it kept a changed mockup's old sha256 (its pins stayed on the new text),

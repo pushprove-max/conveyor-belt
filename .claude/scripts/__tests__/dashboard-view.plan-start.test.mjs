@@ -5,7 +5,7 @@
 // the one confirmation bar bound to the plan's planRev. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases, cssAt, $ } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, cases, cssAt, $, LIST } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -20,14 +20,16 @@ const reply = (list) => () => ({ ok: true, status: 200, json: () => Promise.reso
 // The page at query with the snapshot d, each project's plan list from plans ({repo: [records]}; none: no plan).
 // A POST to api/plans… (start, resume, stop) is kept in w.planPosts and answered 202 with a new plan's id. The Rules
 // part's planModels (MODELS0) lists a Codex model the host's list lacks, so a seat shows which list it reads. The
-// records Start plan lists: an open issue (the Board part), a research report (the Rules part) and a Foreman note of
-// this project and one of another (the Health part).
+// records Start plan lists: an open issue and a research report (the Rules part) and a Foreman note of this project
+// and one of another (the Health part). The Board part has no open issues, so an issue list read from it (a second
+// source of the Rules part's own open.issues) lists none.
 const REPORT = { path: 'reports/2026-12-06/audit.md', title: 'Webhook failure audit' };
 const NOTE = { at: '2026-12-07T10:00:00Z', card: 'c1-57', text: 'The retry loop drops a card', line: '- 2026-12-07T10:00:00Z · card c1-57 · The retry loop drops a card' };
 async function page(query, plans = {}, d = full()) {
   d.panels.rules.data.planModels = { claude: ['claude-opus-5-5', 'claude-sonnet-5-5'], codex: ['gpt-6.2-sol', 'gpt-6.1-sol'] };
   d.panels.rules.data.researchReports = [REPORT];
-  d.panels.board.data.open = { count: 1, issues: [{ repo: 'sample', issue: 41, title: 'Slow release note scan', labels: [] }] };
+  d.panels.rules.data.open = { count: 1, issues: [{ repo: 'sample', issue: 41, title: 'Slow release note scan', labels: [] }] };
+  d.panels.board.data.open = null;
   d.panels.health.data.pluginBugs = [{ repo: 'sample', projects: ['sample'], count: 1, file: '~/fm/plugin-bugs.md', url: null, notes: [NOTE] },
     { repo: 'other', projects: ['other'], count: 1, file: '~/fo/plugin-bugs.md', url: null, notes: [{ ...NOTE, text: 'Not this project' }] }];
   const w = v2({ query }), fetch = w.fetch;
@@ -156,6 +158,29 @@ test('on the live feed Plan waits for the steered project\'s Rules part, then sh
   assert.equal(at(w), '1', 'b shows its own first stage');
 });
 
+// Bug it catches: Plan reading the Board part too (board in its reads), so on the live feed each steer asked for the
+// project's Overview part (GET part?tab=overview) for open issues that the Rules part it waits for already holds.
+test('on the live feed Plan asks for the steered project\'s Rules part alone, and lists its issues from it', async () => {
+  const d = full(), r = d.panels.rules.data;
+  d.panels.machine.data.repos = ['sample', 'b'];
+  Object.assign(d.panels.board.data, { repos: ['sample', 'b'], others: {} });
+  const b = { ...JSON.parse(JSON.stringify(r)), repo: 'b', open: { count: 1, issues: [{ repo: 'b', issue: 7, title: 'Only in b', labels: [] }] } };
+  delete b.repos; delete b.others;
+  r.repos = ['sample', 'b']; r.others = {};
+  // No Needs you dock: it asks for the Overview part on every tab (app.alsoAsks), which would hide Plan's own ask.
+  const w = v2({ feed: true, query: '?tab=plan', list: LIST.filter((id) => id !== 'needs') });
+  w.plansReply = () => reply([])();
+  w.partBody = (url) => (url === 'part?repo=b&tab=rules' ? { panels: { rules: { error: null, data: b } } } : null);
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open'); es.emit('snapshot', d);
+  await settle();
+  $(w, '[data-act="steer-project"][data-project="b"]').click();
+  await settle(); await settle();
+  $(w, '#plan-src-issue').click();
+  assert.deepEqual(Array.from($(w, '#plan-record').options, (o) => o.textContent), ['Choose a record…', '#7 Only in b']);
+  assert.deepEqual((w.partAsks || []).filter((u) => /[?&]repo=b&/.test(u)), ['part?repo=b&tab=rules'], 'no Overview part is asked for');
+});
+
 // Bug it catches: the plan list read again only when the Rules part changed, so on an idle project a plan started from
 // conveyor.sh never showed and Decisions stayed shut.
 test('the same Rules part again reads the plan list once it is 30 s old', async () => {
@@ -208,6 +233,25 @@ test('a Planner CLI switch keeps an effort the new CLI takes', async () => {
   choose(w, '#plan-planner-cli', 'codex');
   assert.equal($(w, '#plan-planner-model').value, 'gpt-6.2-sol', 'the new CLI starts on the first model a plan runs on it');
   assert.equal($(w, '#plan-planner-effort').value, 'low');
+});
+
+// Bug it catches: leaving an edited Other… field by a click on Start plan redrew the page on the field's change,
+// between mouse down and mouse up, so Start plan was replaced and the click lost: no confirmation opened.
+test('a click on Start plan that leaves the Other… field keeps its button and arms the start', async () => {
+  const w = await page('?tab=plan');
+  type(w, '#plan-brief', 'Add a retry list');
+  choose(w, '#plan-planner-cli', 'opencode');  // a CLI that takes a model typed in (Other…)
+  choose(w, '#plan-planner-model', '*other');
+  type(w, '#plan-planner-other', 'acme/coder-9');
+  const b = $(w, '#plan-start');
+  b.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true }));
+  $(w, '#plan-planner-other').dispatchEvent(new w.Event('change', { bubbles: true }));  // the field's blur
+  assert.ok(b.isConnected, 'Start plan stays in the page while the press is held');
+  b.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true }));
+  b.click();
+  await settle();
+  assert.match(barText(w), /Confirm \(no plan yet\):Start a new plan on opencode · opencode:acme\/coder-9/);
+  assert.equal($(w, '#plan-planner-other').value, 'acme/coder-9', 'the redraw after the press keeps the model typed');
 });
 
 // Bug it catches: a confirmation armed on one revision of the plan run after the plan changed under it.
@@ -285,6 +329,7 @@ test('Stage 1 draws no inline style, and a plan\'s text shows as text', async ()
 
 // Bug it catches: GitHub issue, Research report and Foreman note showed a text field, so the owner typed the record
 // and the brief by hand; the mockup lists the project's records (M1773-1779), and a pick fills the brief (M1862-1865).
+// Also: the open issues read from the Board part, a second source of the Rules part's open.issues (page()).
 test('each record source lists the project\'s records, and a pick fills the brief that Start plan sends', async () => {
   const w = await page('?tab=plan');
   const options = () => Array.from($(w, '#plan-record').options, (o) => o.textContent);
@@ -315,23 +360,45 @@ test('each record source lists the project\'s records, and a pick fills the brie
 // always showed the newest plan; Resume plan opens the plan picked (the mockup's M1905-1907) and sends nothing.
 test('Resume plan opens an older plan in the stepper and sends nothing', async () => {
   const older = { ...PLAN, id: 'ba9876543210', created: '2026-12-07T05:00:00Z', saved: { decision: true, filed: false, mockup: false, review: false } };
-  const w = await page('?tab=plan', { sample: [{ ...PLAN, saved: { decision: false, filed: false, mockup: false, review: false } }, older] });
+  const plans = { sample: [{ ...PLAN, saved: { decision: false, filed: false, mockup: false, review: false } }, older] };
+  const w = await page('?tab=plan', plans);
   assert.match($(w, '.plan-head').textContent, /Plan 0123456789ab/);
   assert.ok(step(w, 3).disabled, 'the newest plan has no decision: Mockup lab is shut');
   $(w, `#plan-resume-${older.id}`).click();
   assert.match($(w, '.plan-head').textContent, /Plan ba9876543210/);
   assert.ok(!step(w, 3).disabled, 'the older plan\'s saved decision opens Mockup lab');
   assert.equal(at(w), '2', 'Resume plan opens the plan on Decisions (the mockup\'s onOpened, M1906)');
+  assert.ok($(w, '.plan-decisions'), 'Decisions is drawn');
   $(w, '#plan-prev').click();
   assert.equal(at(w), '1', 'Previous stage goes back to Saved plans');
   assert.match($(w, '.plan-head').textContent, /Plan ba9876543210/, 'the older plan stays in view');
   assert.ok($(w, `#plan-resume-${PLAN.id}`) && !$(w, `#plan-resume-${older.id}`), 'the newest plan can be opened again');
   assert.deepEqual(w.planPosts, [], 'opening a plan runs nothing');
-  // A start goes back to the newest plan: the stepper must not stay on the older one opened before it.
+  // A start opens the plan it made: the stepper must not stay on the older one opened before it. The host's list
+  // holds the new plan once it is started (`plan list`, newest first).
   type(w, '#plan-brief', 'Add a retry list');
   $(w, '#plan-start').click();
+  // The list read after the start waits for the test (gate), so the page is seen before it ends. Confirm and run's
+  // own read of the list, made on the click, is answered at once.
+  const answered = w.plansReply;
+  let gate = null;
   $(w, '#plan-confirm').click();
+  w.plansReply = () => new Promise((res) => { gate = res; });
   await settle(); await settle();
   assert.equal(w.planPosts.length, 1);
-  assert.match($(w, '.plan-head').textContent, /Plan 0123456789ab/);
+  // Bug it catches: the server gave the new plan's id, but the list read before the start holds only older plans,
+  // so the stepper showed the newest of them (0123456789ab) as the plan in view during the read and after a failed one.
+  const none = (why) => assert.match($(w, '.plan-head').textContent, /No plan open yet/, why);
+  none('while the list is read, no older plan shows');
+  gate({ ok: false, status: 502, text: () => Promise.resolve('bad gateway') });
+  await settle(); await settle();
+  none('a failed read keeps no older plan in view');
+  // A copy: the page keeps the list it read, the stub's array itself. The next read is due READ_MS (30 s) on, at the
+  // next refresh's draw.
+  w.plansReply = answered;
+  plans.sample = [{ ...PLAN, id: 'fedcba987654', created: '2026-12-08T05:00:00Z' }, ...plans.sample];
+  w.clock += 31000;
+  next(w, full());
+  await settle(); await settle();
+  assert.match($(w, '.plan-head').textContent, /Plan fedcba987654/, 'the read that holds it shows the new plan');
 });

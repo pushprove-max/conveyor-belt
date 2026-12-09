@@ -13,6 +13,9 @@
 # where bash ends it, so an apostrophe in either cannot swallow the command
 # that follows on the next line. A backtick inside double quotes runs too: the
 # mark itself is printed, so a caller can tell the string was not all data.
+# The body of a heredoc whose end word is not quoted is read as the inside of
+# double quotes (bash expands it so), and what that read keeps is printed on
+# its own line after the end line: a `$(...)` in the body runs.
 # `<<` inside `$((...))`, `((...))` or `$[...]` is a shift and opens no heredoc:
 # read as one, it hid every line after it up to a line holding the number.
 # Not told apart: a shift in an array subscript or a `${x:1<<2}` offset.
@@ -26,12 +29,15 @@
 # an operator is prose and prints the mark alone, so it still cannot read as a
 # command. An empty span prints nothing. Without a mark the output is what it
 # always was.
-_strip_keep_span() { # uses strip_quoted's MARK, SPAN and OUT
+# A span that touches a backtick pair from outside (`"deploy.sh`x`"`) is part of a word bash builds with the pair's
+# output, never a word of its own, so it prints the mark alone (GLUE): a caller that cuts at the backtick read it as
+# a command.
+_strip_keep_span() { # uses strip_quoted's MARK, SPAN, GLUE and OUT
   if [ -n "$MARK" ] && [ -n "$SPAN" ]; then
     OUT+=$MARK
-    case "$SPAN" in *[[:space:]\;\&\|\(\)\<\>]*) ;; *) OUT+=$SPAN ;; esac
+    [ -n "$GLUE" ] || case "$SPAN" in *[[:space:]\;\&\|\(\)\<\>]*) ;; *) OUT+=$SPAN ;; esac
   fi
-  SPAN=""
+  SPAN=""; GLUE=""
 }
 # strip_quoted <command> <mark> ends also prints, on stderr, each here-document
 # operator whose end word is not one plain word, bare, in one pair of quotes or
@@ -53,10 +59,42 @@ _strip_arith_end() { # <index of the first `(` of a `((`>: sets strip_quoted's A
     case "${TEXT:K:1}" in '(') N=$((N+1)) ;; ')') N=$((N-1)); [ "$N" -gt 0 ] || { [ "${TEXT:K-1:1}" != ')' ] || AEND=$K; break; } ;; esac
   done
 }
+# _strip_body_runs: adds to strip_quoted's OUT, on its own line, what runs in the body HB of a here-document whose
+# end word is not quoted (TQ empty). _STRIP_BODY=1 reads its text as the inside of double quotes where `"` is data,
+# outside each `$(...)` in it only. ENDS goes on, so an odd end word of a here-document in that `$(...)` is reported.
+_strip_body_runs() {
+  case "$HB" in *'$('*|*'`'*) [ -n "$TQ" ] || OUT+=$(_STRIP_BODY=1 strip_quoted "$HB" "$MARK" "$ENDS")$'\n' ;; esac
+  HB=""
+}
+# _strip_heredoc_open <ends>: reads the `<<` at strip_quoted's I, in code, and its end word, and queues the
+# here-document it opens (TAG or QT); <ends> is strip_quoted's third argument.
+_strip_heredoc_open() {
+  local J=$((I+2)) T=${TEXT:I:26} D="" Q=""
+  [ -z "$1" ] || [[ ${TEXT:I:80} =~ $_STRIP_PLAIN_END ]] || printf '%s\n' "${T%%$'\n'*}" >&2
+  T=""
+  [ "${TEXT:J:1}" = '-' ] && { J=$((J+1)); D=1; }
+  while [ "${TEXT:J:1}" = ' ' ] || [ "${TEXT:J:1}" = $'\t' ]; do J=$((J+1)); done
+  # An end word is plain here: bash-guardrails.sh refuses every other one.
+  while :; do
+    local C=${TEXT:J:1}
+    case "$C" in ''|' '|$'\t'|$'\n'|';'|'&'|'|'|'('|')'|'<'|'>') break ;; "'"|'"'|'\') Q=1 ;; *) T+=$C ;; esac
+    J=$((J+1))
+  done
+  if [ -z "$T" ]; then :
+  elif [ -z "$TAG" ]; then TAG=$T; DASH=$D; TQ=$Q; HB=""
+  else QT+=("$T"); QD+=("$D"); QQ+=("$Q"); fi
+  local SEGT=${OUT##*[;&|()$'\n']}
+  [ -n "$T" ] && [ -n "$Q" ] && [ "$DEPTH" = 0 ] && [ "${#STACK[@]}" = 0 ] && [ -n "$NAMES" ] \
+    && [[ $SEGT =~ ^[[:space:]]*($NAMES)([[:space:]]|$) ]] || KEEP=1
+  OUT+='<<'; I=$((I+1))
+}
 strip_quoted() {
   local TEXT=$1 MARK=${2-} SPAN="" OUT="" MODE=code CHAR NEXT PREV="" I DEPTH=0 TAG="" DASH="" LINE="" AEND=0 K
-  local NAMES=${4-} RAW="" WAS S KEEP="" RUN
-  local -a STACK=()
+  local NAMES=${4-} RAW="" WAS S KEEP="" RUN BODY=${_STRIP_BODY-} TQ="" HB="" ENDS=${3-} BQ="" GLUE=""
+  [ -z "$BODY" ] || MODE=dq
+  # TAG, DASH and TQ (its end word was quoted) are the here-document whose body is read now; QT, QD and QQ hold the
+  # ones opened after it on its line, whose bodies follow it in order, as bash reads them. HB is an unquoted body.
+  local -a STACK=() QT=() QD=() QQ=()
   for ((I=0; I<${#TEXT}; I++)); do
     # Data up to the next character its mode acts on is taken in one step: a step a character made a 45 KB quoted
     # argument take minutes, past the hook's time limit. The character it stops at is read below as before.
@@ -74,12 +112,14 @@ strip_quoted() {
       sq) if [ "$CHAR" = "'" ]; then MODE=code; _strip_keep_span; else SPAN+=$CHAR; fi ;;
       dq)
         if [ "$CHAR" = '\' ]; then SPAN+=$NEXT; I=$((I+1))
-        elif [ "$CHAR" = '"' ]; then MODE=code; _strip_keep_span
+        elif [ "$CHAR" = '"' ] && { [ -z "$BODY" ] || [ "${#STACK[@]}" -gt 0 ]; }; then MODE=code; _strip_keep_span
         elif [ "$CHAR" = '$' ] && [ "$NEXT" = '(' ]; then
           # `$((` runs inside double quotes as well; code mode never sees its first bracket, so its span is found here.
           [ "${TEXT:I+2:1}" != '(' ] || [ "$I" -lt "$AEND" ] || _strip_arith_end "$((I+1))"
           _strip_keep_span; STACK+=("$DEPTH"); DEPTH=0; MODE=code; OUT+='$('; I=$((I+1))
-        elif [ "$CHAR" = '`' ]; then _strip_keep_span; OUT+=$CHAR
+        # BQ: a backtick pair is open. The span inside it keeps its word; the spans before and after it are GLUE.
+        elif [ "$CHAR" = '`' ] && [ -n "$BQ" ]; then _strip_keep_span; BQ=""; GLUE=1; OUT+=$CHAR
+        elif [ "$CHAR" = '`' ]; then GLUE=1; _strip_keep_span; BQ=1; OUT+=$CHAR
         else SPAN+=$CHAR
         fi ;;
       # A comment after `<<EOF` ends at the newline as code does, so a here-document begun on its line opens there.
@@ -88,7 +128,13 @@ strip_quoted() {
         if [ "$CHAR" = $'\n' ]; then
           # Where bash ends it: the end word alone, after tabs only under `<<-`.
           # An indented look-alike is body, or the prose after it reads as code.
-          { [ "$LINE" = "$TAG" ] || { [ -n "$DASH" ] && [ "${LINE#"${LINE%%[!	]*}"}" = "$TAG" ]; }; } && { MODE=code; TAG=""; OUT+=$CHAR; }
+          # The next here-document opened on the same line starts its body on the line after this end line.
+          if [ "$LINE" = "$TAG" ] || { [ -n "$DASH" ] && [ "${LINE#"${LINE%%[!	]*}"}" = "$TAG" ]; }; then
+            _strip_body_runs
+            if [ "${#QT[@]}" -gt 0 ]; then TAG=${QT[0]}; DASH=${QD[0]}; TQ=${QQ[0]}; QT=("${QT[@]:1}"); QD=("${QD[@]:1}"); QQ=("${QQ[@]:1}")
+            else MODE=code; TAG=""; OUT+=$CHAR; fi
+          else [ -n "$TQ" ] || HB+=$LINE$'\n'
+          fi
           LINE=""
         else LINE+=$CHAR; fi ;;
       code)
@@ -101,28 +147,12 @@ strip_quoted() {
         case "$CHAR" in
           '\') I=$((I+1)) ;;
           "'") MODE=sq ;;
-          '"') MODE=dq ;;
+          '"') MODE=dq; BQ="" ;;
           '#') case "$PREV" in ''|' '|$'\t'|$'\n'|';'|'&'|'|'|'(') MODE=comment ;; *) OUT+=$CHAR ;; esac ;;
           # `<<<` is a here-string: its word is on this line and no body follows.
           '<') if [ "$NEXT" = '<' ] && [ "${TEXT:I+2:1}" = '<' ]; then OUT+='<<<'; I=$((I+2))
                elif [ "$NEXT" = '<' ] && [ "$I" -lt "$AEND" ]; then OUT+='<<'; I=$((I+1))
-               elif [ "$NEXT" = '<' ]; then
-                 local J=$((I+2)) T=${TEXT:I:26} D="" Q=""
-                 [ -z "${3-}" ] || [[ ${TEXT:I:80} =~ $_STRIP_PLAIN_END ]] || printf '%s\n' "${T%%$'\n'*}" >&2
-                 T=""
-                 [ "${TEXT:J:1}" = '-' ] && { J=$((J+1)); D=1; }
-                 while [ "${TEXT:J:1}" = ' ' ]; do J=$((J+1)); done
-                 # An end word is plain here: bash-guardrails.sh refuses every other one.
-                 while :; do
-                   local C=${TEXT:J:1}
-                   case "$C" in ''|' '|$'\t'|$'\n'|';'|'&'|'|'|'('|')'|'<'|'>') break ;; "'"|'"'|'\') Q=1 ;; *) T+=$C ;; esac
-                   J=$((J+1))
-                 done
-                 [ -n "$T" ] && { TAG=$T; DASH=$D; }
-                 local SEGT=${OUT##*[;&|()$'\n']}
-                 [ -n "$T" ] && [ -n "$Q" ] && [ "$DEPTH" = 0 ] && [ "${#STACK[@]}" = 0 ] && [ -n "$NAMES" ] \
-                   && [[ $SEGT =~ ^[[:space:]]*($NAMES)([[:space:]]|$) ]] || KEEP=1
-                 OUT+='<<'; I=$((I+1))
+               elif [ "$NEXT" = '<' ]; then _strip_heredoc_open "${3-}"
                else OUT+=$CHAR; fi ;;
           $'\n') OUT+=$CHAR; if [ -n "$TAG" ]; then MODE=heredoc; LINE=""; fi ;;
           '(') DEPTH=$((DEPTH+1)); OUT+=$CHAR ;;
@@ -139,8 +169,10 @@ strip_quoted() {
     elif [ "$MODE" = code ]; then RAW+=$'\n'; fi
     [ "$WAS" != heredoc ] || [ "$MODE" != code ] || KEEP=""
   done
+  # A body with no end line runs to the end of the text, as bash reads it.
+  [ "$MODE" != heredoc ] || { HB+=$LINE; _strip_body_runs; }
   if [ -z "$NAMES" ]; then printf '%s' "$OUT"
-  elif [ "$MODE" = heredoc ] && [ "$LINE" != "$TAG" ] && ! { [ -n "$DASH" ] && [ "${LINE#"${LINE%%[!	]*}"}" = "$TAG" ]; }; then
+  elif [ "$MODE" = heredoc ] && { [ "${#QT[@]}" -gt 0 ] || { [ "$LINE" != "$TAG" ] && ! { [ -n "$DASH" ] && [ "${LINE#"${LINE%%[!	]*}"}" = "$TAG" ]; }; }; }; then
     printf '%s' "$TEXT"
   else printf '%s' "$RAW"; fi
 }

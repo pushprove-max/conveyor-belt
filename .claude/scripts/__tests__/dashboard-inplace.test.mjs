@@ -8,19 +8,17 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { v2 } from './dashboard-view.ct2-helpers.mjs';
-import { panel, expand, deliver, next, full, clone, seen, tick, P, VIEW, cases, factText } from './dashboard-view.helpers.mjs';
+import { v2, coreOf, telemetryPage } from './dashboard-view.ct2-helpers.mjs';
+import { panel, expand, deliver, next, full, clone, seen, tick, frames, P, VIEW, cases, factText } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const RENAMED = ' (renamed)';
 
-// The setters as app.js hands them to its parts (DASH_APP.core): app.toggleClass is the panels' ctx.toggle.
-const setters = (w) => { let app = null; w.DASH_APP.core((a) => { app = a; return {}; }); return app; };
-
 // Bug it catches: a setter that writes the same value again is a change to the page (a mutation) at every refresh:
 // a selection in the text is lost and a screen reader reads it again. Each must write only when the value differs.
 test('setText, setAttr and toggle change a node only when the value differs', () => {
-  const w = v2(), { setText, setAttr, toggleClass } = setters(w), d = w.document;
+  // The setters as app.js hands them to its parts: app.toggleClass is the panels' ctx.toggle.
+  const w = v2(), { setText, setAttr, toggleClass } = coreOf(w), d = w.document;
   const node = d.createElement('span');
   node.className = 'row';
   d.body.append(node);
@@ -58,7 +56,7 @@ test('setText, setAttr and toggle change a node only when the value differs', ()
 // copy off the page, so the page kept its old value; a refresh while the owner typed took the field and its text
 // away, or armed Delete lost its arming; the button the owner was on was put in anew and the focus fell off it.
 test('patch keeps a row, its parts and a button drawn the same, puts in a changed control and a counting figure anew, and keeps the field in use and an armed button', () => {
-  const w = v2(), { patch } = setters(w), d = w.document, box = d.createElement('ul');
+  const w = v2(), { patch } = coreOf(w), d = w.document, box = d.createElement('ul');
   d.body.append(box);
   const el = (tag, cls, text) => { const n = d.createElement(tag); n.className = cls; n.textContent = text; return n; };
   const draw = (title, counts) => {
@@ -537,8 +535,6 @@ function laidOut(w) {
 }
 // The page top of each Health check row, by its label.
 const checkTops = (w) => new Map(Array.from(panel(w, 'health').querySelectorAll('[data-check]')).map((el) => [el.dataset.check, el.getBoundingClientRect().top + w.y]));
-// The frames asked for so far, and those they ask for, up to 5 rounds.
-const frames = (w) => { for (let i = 0; i < 5 && w.frames.length; i += 1) w.frames.splice(0).forEach((f) => f()); };
 // The panels the view shows: v2 keeps every panel in #grid and hides those of other views with data-ct-off (ct-shell.js).
 const shownPanels = (w) => Array.from(w.document.getElementById('grid').children).filter((el) => !el.hidden && !el.hasAttribute('data-ct-off'));
 // Belt's part with the GROWN card added: Belt is drawn taller.
@@ -617,8 +613,9 @@ test('a polled refresh that grows Belt and ends the Stale banner keeps every pan
 // by the move of a Health check under a new warning. (Keep-place cases: the page shown again; the Health check read
 // under the head; the Health check read with Health's top on screen; a Health warning with On the belt beside it.)
 test('the page shown again after Belt grows and Health adds a warning keeps every panel node and does not scroll the page', () => {
-  // Telemetry's Health Status view: Health is the panel it shows (parts/ct-shell-rules.js SUBS.telemetry).
-  const w = v2({ feed: true, width: 600, query: '?tab=overview&view=health' }), es = fed(w);
+  // Telemetry's Health Status view: Health is the panel it shows (parts/ct-shell-rules.js SUBS.telemetry). list
+  // undefined keeps every panel loaded (boot()'s LIST), as Belt must grow here.
+  const w = telemetryPage('health', { list: undefined, feed: true, width: 600 }), es = fed(w);
   const was = scrolledDown(w);
   // Bug it catches (F1 of #2858's review): the default On the Belt view hides Health, so the reader sat on a check of a
   // hidden panel, and a scroll correction that runs only while Health shows passed.
@@ -651,7 +648,7 @@ test('a polled refresh that changes the values of every panel keeps the page scr
   const w = v2({ width: 600 }), data = full();
   // Each panel of the Overview tab, as the Board lists them (app.idsOf, which parts/ct-shell.js reads too), drawn also
   // where the view hides it.
-  const overview = setters(w).idsOf('overview').map((id) => panel(w, id));
+  const overview = coreOf(w).idsOf('overview').map((id) => panel(w, id));
   overview.forEach((el) => expand(w, el.dataset.panel));  // collapsed, a panel is not drawn until it opens
   PANELS.forEach((p) => p.base && p.base(data));
   data.panels.rules.data.open.issues = [20, 21, 22].map((issue) => ({ repo: 'sample', issue, title: `Issue ${issue}`, priority: 'P2', labels: ['P2'], created: '2026-11-01T00:00:00Z' }));

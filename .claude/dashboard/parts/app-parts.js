@@ -149,12 +149,17 @@
     return [h('strong', 'earlier-name', 'Earlier attempt'), ' ', h('span', 'board-from', times), ' ', h('span', 'board-from', long), ' ', chip('Ended', 'bad'), why];
   }
   // A row a panel keeps through a refresh (list()) shows what the same row drawn anew (fresh) shows, and stays the node
-  // it is (renew). Each part of it (a child, and a child of its head, .row-main) is held with how it was drawn (made,
+  // it is (renew). Each part of it (a child, and a child of an INNER part) is held with how it was drawn (made,
   // by marked): a part drawn the same stays the node it is, with what the parts drawing (textParts) made of it; a part
-  // of text alone has its new text set in place; another part that changed is drawn anew in its place, and one that
-  // left is taken out. A part a panel adds after the draw (no made) stays. A time's words and a fold's open state are
-  // no change: a time counts on in place, and the reader opens and closes a fold.
+  // of text alone has its new text set in place; another part that changed is drawn anew in its place (the focus in it,
+  // and a field's caret, go to its copy: heldFocus), and one that left is taken out. A part a panel adds after the draw
+  // (no made) stays. A time's words and a fold's open state are no change: a time counts on in place, and the reader
+  // opens and closes a fold.
   const CONTROLS = 'a[href], button, input, textarea, select, details, summary';
+  // The parts renew puts in place a level down, not anew whole: a row's head (.row-main), and a Board card's open
+  // Depends on… form (.board-deps), whose list of the other issues' titles changes when one is renamed: drawn anew
+  // whole, its field would be a new node and lose the caret of the text being typed.
+  const INNER = '.row-main, .board-deps';
   const plain = (c) => {
     [c, ...c.querySelectorAll('time, details')].forEach((x) => {
       if (x.tagName === 'TIME') { x.textContent = ''; x.removeAttribute('title'); } else if (x.tagName === 'DETAILS') x.removeAttribute('open');
@@ -165,7 +170,7 @@
   // drawn anew finds the part it was.
   function mark(n) {
     n.made = plain(n.cloneNode(true)); n.shell = plain(n.cloneNode(false)); n.partKind = `${n.tagName}.${n.className}`;
-    if (n.matches('.row-main')) marked(n);
+    if (n.matches(INNER)) marked(n);
     return n;
   }
   function marked(box) { Array.from(box.children).forEach(mark); return box; }
@@ -211,8 +216,11 @@
       let o = old.find((n) => !used.has(n) && n.partKind === f.partKind);
       if (o && o.made !== f.made) {
         if (o.shell === f.shell && !f.children.length && !f.matches(CONTROLS)) { retext(o, f); o.made = f.made; }
-        else if (o.shell === f.shell && o.matches('.row-main')) { renew(o, f); o.made = f.made; }
-        else { keepOpen(o, f); o.replaceWith(f); o = f; }
+        else if (o.shell === f.shell && o.matches(INNER)) { renew(o, f); o.made = f.made; }
+        else {
+          // The focus in o (a list's name opened with "N more") goes to the same node in f, as place() gives it (heldFocus).
+          const held = heldFocus(o); keepOpen(o, f); o.replaceWith(f); giveFocus(held, f); o = f;
+        }
       } else if (!o) {
         if (prev) prev.after(f); else box.prepend(f);
         o = f;
@@ -250,10 +258,11 @@
   // A control o kept for its copy f drawn the same acts as f: f's handlers read the data of the draw now, and the
   // node they were made on, f. So o takes f's listeners and its on-handlers in place of its own, and f
   // reads and writes o for what a handler reads or changes on its own node (a Select all's check, the words and the
-  // arming of ctx.twice, a Stop's disabled state), as a kept field does on the Rules page (parts/rules-place.js keep).
+  // arming of ctx.twice, and its label put back when the arming ends, a Stop's disabled state, a button its answer
+  // hides), as a kept field does on the Rules page (parts/rules-place.js keep).
   // A handler that asks whether a node is its own (===) reads its node as e.currentTarget: f is not o.
-  const AS = ['value', 'checked', 'selectedIndex', 'indeterminate', 'disabled', 'textContent', 'title', 'dataset', 'classList', 'selectionStart', 'selectionEnd'];
-  const BY = ['closest', 'focus', 'blur', 'getAttribute', 'setAttribute', 'removeAttribute', 'hasAttribute', 'toggleAttribute', 'setSelectionRange'];
+  const AS = ['value', 'checked', 'selectedIndex', 'indeterminate', 'disabled', 'hidden', 'textContent', 'title', 'dataset', 'classList', 'selectionStart', 'selectionEnd'];
+  const BY = ['closest', 'focus', 'blur', 'getAttribute', 'setAttribute', 'removeAttribute', 'hasAttribute', 'toggleAttribute', 'setSelectionRange', 'replaceChildren'];
   const ONS = ['onclick', 'onchange', 'oninput', 'onkeydown'];
   function carry(o, f) {
     (heard.get(o) || []).forEach(([t, fn, p]) => unlisten.call(o, t, fn, p));
@@ -286,8 +295,7 @@
   // hold n, n too, keep how they were drawn (made, by mark) with f in place of n, so a row kept by renew whose card did
   // not change stays as it is at the next redraw, with the focus in it.
   function refill(n, f) {
-    const was = plain(n.cloneNode(true)), now = plain(f.cloneNode(true));
-    for (let x = n; x; x = x.parentElement) if (typeof x.made === 'string') x.made = x.made.replace(was, () => now);
+    remade(n, plain(n.cloneNode(true)), plain(f.cloneNode(true)));
     patchRow(n, f);
     if (typeof n.shell === 'string') n.shell = plain(n.cloneNode(false));
     return n;
@@ -298,9 +306,12 @@
   function edited(n, edit) {
     const was = plain(n.cloneNode(true));
     edit();
-    const now = plain(n.cloneNode(true));
-    for (let x = n; x; x = x.parentElement) if (typeof x.made === 'string') x.made = x.made.replace(was, () => now);
+    remade(n, was, plain(n.cloneNode(true)));
     return n;
+  }
+  // The parts that hold n, n too, keep how they were drawn (made) with the markup now in place of was (refill, edited).
+  function remade(n, was, now) {
+    for (let x = n; x; x = x.parentElement) if (typeof x.made === 'string') x.made = x.made.replace(was, () => now);
   }
   // The keyed nodes of box that may move to another parent (key -> node): each key once in box and once in nodes. A key
   // twice on either side is matched only among its own siblings, so a key two lists share never takes a row of the other.
@@ -357,20 +368,35 @@
       adopt(f, pool);
       return f;
     });
-    const kept = new Set(out), a = document.activeElement;
-    // A node put out for its copy gives the focus it held to the node at its place in the copy, and a field its caret.
-    const focus = old.find((n) => put.has(n) && n.nodeType === 1 && a && n.contains(a));
-    const where = focus ? [focus, ...focus.querySelectorAll('*')].indexOf(a) : -1, to = focus ? put.get(focus) : null;
-    const caret = focus && a.matches(TYPED) ? [a.value, a.selectionStart, a.selectionEnd] : null;
+    const kept = new Set(out), focus = old.find((n) => put.has(n) && heldFocus(n)), held = focus ? heldFocus(focus) : null;
     // A node that moved into another parent of the box (pool) is no longer box's to take out.
     old.forEach((n) => { if (!kept.has(n) && n.parentNode === box) n.remove(); });
     let at = box.firstChild;
     out.forEach((n) => { while (at && helpLine(at)) at = at.nextSibling; if (at === n) at = n.nextSibling; else box.insertBefore(n, at); });
-    const b = to && to.nodeType === 1 && where >= 0 ? [to, ...to.querySelectorAll('*')][where] : null;
-    if (b && b.tagName === a.tagName && !b.disabled && typeof b.focus === 'function') {
+    giveFocus(held, focus ? put.get(focus) : null);
+  }
+  // A node put out for its copy (place, renew) gives the focus it held to the node of the copy drawn as the focus is
+  // (its tag, attributes and text: sameShell), the same one of those as it was in o, so a part the copy adds or leaves
+  // out before it (a priority chip) moves nothing. A node drawn anew (a button whose words changed) is the node at its
+  // place in the copy: the path of child places down from o, so a part before it that grew (a file list a fuller
+  // snapshot adds) moves it not. Either is of its tag and not disabled; a field keeps its caret when the copy has the
+  // same text. heldFocus(o): the focus in o (null when o holds none), read before o leaves the page; giveFocus(held, to):
+  // given to its node in to, once to is on the page.
+  function heldFocus(o) {
+    const a = document.activeElement;
+    return o.nodeType !== 1 || !a || !o.contains(a) ? null : focusAt(o, a);
+  }
+  function giveFocus(held, to) { if (held) held(to); }
+  function focusAt(o, a) {
+    const all = (n) => [n, ...n.querySelectorAll('*')], like = (n) => all(n).filter((x) => sameShell(x, a) && x.textContent === a.textContent);
+    const where = [], nth = like(o).indexOf(a), caret = a.matches(TYPED) ? [a.value, a.selectionStart, a.selectionEnd] : null;
+    for (let x = a; x !== o; x = x.parentElement) where.unshift(Array.prototype.indexOf.call(x.parentElement.children, x));
+    return (to) => {
+      const b = !to || to.nodeType !== 1 ? null : like(to)[nth] || where.reduce((n, i) => (n ? n.children[i] : null), to);
+      if (!b || b.tagName !== a.tagName || b.disabled || typeof b.focus !== 'function') return;
       DASH_FOCUS.focusQuiet(b);
       if (caret && b.matches(TYPED) && b.value === caret[0] && caret[1] !== null) b.setSelectionRange(caret[1], caret[2]);
-    }
+    };
   }
   // o is made like f; false when f is to be put in its place. Kept as it is: a button its first click armed (ctx.twice:
   // the second click acts) while f arms the same (data-arm),the field that has the focus and that the owner typed in (typed: a key typed stays; its
@@ -482,6 +508,6 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { md, textParts, findingTitle, tagged, markChips, levelChip, earlierLine, marked, renew, patch, patchRow, refill, edited, helpLine, setText, setAttr, setHidden, setStyle, setData };
+    return { md, textParts, findingTitle, tagged, markChips, levelChip, earlierLine, marked, renew, patch, patchRow, refill, edited, carry, helpLine, setText, setAttr, setHidden, setStyle, setData };
   });
 })();

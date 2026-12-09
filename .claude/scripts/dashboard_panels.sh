@@ -40,7 +40,7 @@
 #           of them, each with waitsFor}, each issue's repo, issue, title, url; null when GitHub
 #           did not list the issues), needs (every card of needs: kind waiting (its reason the visible change) or
 #           blocked, with its reason, since, reviews, track, testSkip and its metrics' usd) and landed (today's: repo, card,
-#           issue, title, url, time, usd, its reviews' rounds, its track, as belt's but no records, and testSkip), and deck (what the deck behind
+#           issue, title, url, step, split ({result} of the rule Split large issues, else null), time, usd, its reviews' rounds, its track, as belt's but no records, and testSkip), and deck (what the deck behind
 #           the floor reads out: host, state (the machine's, as machine's), used (the belt cards holding a slot, every
 #           project's) and cap (the slots in force, as machine's); the page's project filter leaves it whole, as the head).
 #   The lists that grow with landed cards (landed's cards, declined's rest, metrics' cards, cost's perCard and
@@ -49,7 +49,8 @@
 #   landed  cards: the cards that landed today, each with its review count, time, its start and tookSec (from the first
 #           pick-up of its work to the landing, the snapshot's totalSec), usd, its reviews in order (rounds, each with judge:
 #           what the judge made of it, as the snapshot gives it), its fixes (fix rounds), its track and testSkip (as belt's).
-#           count: every card of the day over the records (their snapshots' landedCount added up; cards holds only the
+#           count: the day's landings over the records, every card of the day but a split's umbrella (their snapshots'
+#           landedCount added up; cards holds only the
 #           newest each snapshot keeps), null when a record has none; byRepo: each record's own, for the project filter.
 #   release records: each record's repo, url (its repository's https address, else null), release (main's newest tag,
 #           the commits since it, the next version, whether main holds its notes, main's head, whether it releases
@@ -59,10 +60,12 @@
 #           record, newest first: each with repo, repoUrl (its repository's https address, else null), id, time, card, issue, url, finding, by (who declined it: code, judge
 #           or owner), why, built (the issue "File as issue" filed for it, else null), dismissed ({time, by}, else null),
 #           round and findings (the review the judge declined it in and that review's findings as the judge numbered
-#           them, [{n, finding}], else null), as the snapshot's declined gives them; rest: every other line, so, as its declinedRest gives them;
-#           heals: each record's self-heals list, {repo, repoUrl, sorted (its last sort of the queued follow-ups, or null), areas
+#           them, [{n, finding}], else null), review (the time of the review it was declined in, else null), as the snapshot's declined gives them; rest: every other line, so, as its declinedRest gives them;
+#           heals: each record's self-heals list, {repo, repoUrl, readAt (when the record's snapshot began, as the Board part's: a
+#           --publish keeps the snapshot under a new updatedAt, so a batch sheet whose filing got no answer judges the list by
+#           this; null from a record without it), sorted (its last sort of the queued follow-ups, or null), areas
 #           ([{area, count}]), days (its rules.healsdays, or null), entries (each with repo, repoUrl, id, time, card, issue, url,
-#           area, finding, why, effect, from, seen, sightings, expired (the dropped mark it had before a sighting took it
+#           area, finding, why, effect, heal (its healof mark, else null), from, seen, sightings, expired (the dropped mark it had before a sighting took it
 #           back to the list), file (the file its finding names, as the batch groups it; null for none), check and fix (the marks of the last
 #           `heals check` and `heals fix`, else null); docs entries without the last seven), batched ({id: the batch card
 #           that holds it} of each line a batch card holds), docs (its docs list, {areas, batched, entries} alike), dropped (the
@@ -72,11 +75,12 @@
 #           address, else null), snapshotAt (when the build of its kept snapshot began, by this machine's clock: the
 #           record's readAt; null from a snapshot without it), snapshotEvery (the stream's seconds to its next read, else null), snapshotFailed ({since, error} while the builds since it fail, else null), snapshotBuildP95 (health's p95 of a snapshot build's seconds, else null), loop, state (running, paused, stopped, as
 #           its control record says; a loop not meant to run is off, not a fault), newest line, stuck cards, pushes,
-#           fullTest (the snapshot's, as the Board part has it: Health's Push landed and Push now read it),
+#           fullTest (the snapshot's, as the Board part has it: Health's Push landed and Push now read it), pushing
+#           (health's push in progress, else null: a live one greys Health's Push landed and Push now),
 #           cycles: the dependency cycles, flaky: the snapshot's flaky cases {case, count, issue, files, url}, null from a snapshot
 #           without them, untimed: how many of the last card test runs recorded no test times, null from a snapshot
 #           without it, unchecked: how many landed cards skipped a lint command for a missing tool, null likewise, report: the pack's test.report (the test runner setup found and how its times are read), null
-#           likewise, timesPlan: what Record test times would do ({kind: report | wrap | card, ...}), null when no plan applies or from a snapshot without it, routes: each Claude route, subscription and proxy, with its state, null likewise, quarantined:
+#           likewise, timesPlan: what Record test times would do ({kind: report | wrap | card | any, ...}), null while untimed is 0 or from a snapshot without it, routes: each Claude route, subscription and proxy, with its state, null likewise, quarantined:
 #           the lines of the card records set aside as not whole records {line, field, time}, null likewise,
 #           unknownRecords: the card records of a field or step the engine does not know {count, newest, line}, null likewise,
 #           serviceOld: the machine's Conveyor on another commit that refuses the pack {commit, refused, project}, null
@@ -101,7 +105,9 @@
 #           host.json's order) and others ({repo: the same part, of that record} for every other record): repoUrl (its
 #           repository's address, for the file links of a held card's title; null when not known), state (running, paused,
 #           stopped, paused by guard, paused by daily limit, control record unreadable), reason (why it picks nothing; null when
-#           health gives none), todayUsd (the snapshot's cost.today: the paused-by-daily-limit line's spend; null when
+#           health gives none), runState (the state health gives the control record with mode run; null when not
+#           given), nowMax (the most Start now cards that run beyond the cap: health's nowMax; null when not given),
+#           todayUsd (the snapshot's cost.today: the paused-by-daily-limit line's spend; null when
 #           it has none), todayEstimate (how many of today's steps it prices as an estimate; null when not given), loop, commit (the Conveyor commit the running loop started on, else null), control (the control record), cap (in force), guard ({at, reading, readAt,
 #           missing, said}), modelSettings (the build and review models: the snapshot's, null from one without them), areaPrefix, limit
 #           ({pct, from: loop (the guard's reading) or dashboard (this machine's reading)} | null), and the columns:
@@ -121,7 +127,7 @@
 #           split {queued, you, labelOrRule, landed, landedOpen, belt}, held, each with its reasons, and issues, every open issue with its
 #           labels, dependsOn (the numbers its Depends on: lines name) and countIn (the count of split it is in); null when GitHub did not list them, and
 #           umbrellas, each open parent with its parts, done of all, those in flight and the closed ones),
-#           unpushed (the landed cards whose commits origin lacks, oldest first, each with since; null from a snapshot
+#           unpushed (the landed cards whose commits origin lacks, oldest first, each with sha and since; null from a snapshot
 #           without them), fullTest (the snapshot's: command, why, running, last, runs; null from a snapshot without it),
 #           releaseRun (the snapshot's suite of kind release: its run in progress, and its suite and red files for a snapshot or line from before fullTest.runs' red; null with none) and landingPr (health's: the open pull request of Land as pr, {number, url, cards, merge}, for Merge; null with none),
 #           pushing and pushLast (health's: the push in progress and the last push that ended; null with none),
@@ -138,13 +144,14 @@
 #           without it), packLandAs (the pack's push.landAs, Land as while the record's landAs is null; null from a snapshot
 #           without it), packPick (the models Pick settings may give each seat, each with its effort range, and the
 #           efforts each program takes; null from a snapshot without it), packSplit (the four limits of Split large
-#           issues in force, each {n, from}; null from a snapshot without it), healsModels (the default model of each Self-heals step, selfheals.stepModels; null from a snapshot without it), presets (the machine's Rules presets and
+#           issues in force, each {n, from, default}; null from a snapshot without it), healsModels (the default model of each Self-heals step, selfheals.stepModels; null from a snapshot without it), presets (the machine's Rules presets and
 #           this record's preset in force, as `conveyor.sh preset list` gives them; null from a snapshot without them), held, queue (each with its areas), skipped and waits (the snapshot's queue.waiting and, after it,
 #           the held, skipped or yes-gated issues that wait too (keptWaits), each with waitsFor; each null,
 #           with issuesError, when GitHub did not list the issues), cards (the snapshot's queue.cards, the waiting cards
 #           with no GitHub issue; null when their record was not read), red (the snapshot's queue.red: the main-red fix
 #           cards the pick would start; [] from a snapshot without it), lanesHeld (the lanes the cards on the belt hold,
-#           1 for Card 1), building (how many cards are on the belt), onBelt
+#           1 for Card 1; a card that lands keeps its lane), building (how many cards on the belt count against the
+#           card cap: counted, so not a card that lands), onBelt
 #           (their issues), beltSteps (every card on the belt, landed ones too: issue, step, landed; the waiting list
 #           says where each issue a card waits on is), splitting (the issues on the belt whose card has filed the slices
 #           of a split, as GitHub issues or as cards: their hold is the split's from then on), blocked (the blocked cards), forecast
@@ -158,7 +165,8 @@
 #           lint commands, each {run, files}; null from a snapshot without them), serena (the snapshot's: the serena
 #           on the build machine, {installed, path, version}; null from a snapshot without it), open (as the Board's: every held issue
 #           with its labels and reasons, and every open issue) and readAt (when the build of the record's snapshot
-#           began: by this machine's clock from the live feed, else the host's snapshotAt; older than updatedAt when
+#           began: by this machine's clock from the live feed, else the host's snapshotAt less the host's clock lead (an
+#           ssh read, dashboard.sh's conveyor()); older than updatedAt when
 #           the snapshot is; null from a snapshot that does not say).
 #   tests   the Tests page, of the same record (repo null when none is; repos and others as the Board's): repoUrl (its
 #           repository's https address, else null), tests (the snapshot's: each test file's figures, each of its runs with its card's issue and url, each issue the Board
@@ -185,7 +193,8 @@
 #   machine the machine's one Conveyor, over every project: host, state (paused: the host file's mode; running: a
 #           project's loop runs; stopped: none does; not read: the host's host file does not read), cap (the slots
 #           in force: every project's own cap together, no more than the machine cap), used (the cards holding a slot now, every project's together),
-#           todayUsd and todayLeftOut (as cost's), repos, projects (each project on its own: repo, state, reason, loop,
+#           todayUsd and todayLeftOut (as cost's), todayExact (every project's cost.todayExact: the dollars of today's
+#           steps priced exactly, the ones the daily limits count; null when one has none), repos, projects (each project on its own: repo, state, reason, loop,
 #           mode (its control record's), cap (its own, in force), guard (its control record's weekly-limit guard) and used (its cards counted against its own cap, as belt's: loop.json's count while it is behind), needs (its cards
 #           blocked or waiting for the owner's yes or a decision, its issues waiting for that yes before their build, and its open decisions, each {repo, decision: its id, title: the question}), belt,
 #           queue (pick order), held, waiting (its issues waiting on an open dependency, the snapshot's queue.waiting; null when the snapshot does not list them), order (the issues its record pins),
@@ -310,7 +319,9 @@ PANELS_JQ='
   # The Board of one record: the loop as its control record steers it, its two columns (Held and Queue), and the
   # cards building, in review, that need the owner and that landed today, whose own lines the rows of Overview show.
   # stays: Stop now leaves the card running (halt() in conveyor/lib/run.sh): it has landed, is filing its follow-ups
-  # or landing, or has filed them, or has filed the slices of a split (sliced, or track.grown).
+  # or landing, or has filed them, or has filed the slices of a split (sliced, or track.grown). A card that waits at
+  # its land step (the landing turn, room under the cap, a release, its seat'"'"'s CLI) has no done.step (begun(),
+  # conveyor/pylib/snapshot/snapbelt.py): halt() stops it.
   # A card in building or review carries followup (a review follow-up, with or without a GitHub issue: the belt of
   # the snapshot), and one in building whether it landed: the Board counts the follow-up cards on the belt from them
   # (parts/board-followups.js).
@@ -321,7 +332,7 @@ PANELS_JQ='
     or any(.track.detail[]?; .name == "follow-ups filed" and .state == "done")
     or sliced or .track.grown != null;
   def boardOf($r): $r.snap as $s | ([$s.landed[].card]) as $today
-    | {repo: $r.repo, repoUrl: ($r.repoUrl // null), state: $s.health.state, reason: ($s.health.reason // null), todayUsd: ($s.cost.today | numbers // null), todayEstimate: ($s.cost.todayEstimate | numbers // null), loop: $s.health.loop, commit: ($s.health.commit // null), control: $s.control, cap: $s.health.builderCap,
+    | {repo: $r.repo, repoUrl: ($r.repoUrl // null), state: $s.health.state, reason: ($s.health.reason // null), runState: ($s.health.runState | strings // null), nowMax: ($s.health.nowMax | numbers // null), todayUsd: ($s.cost.today | numbers // null), todayEstimate: ($s.cost.todayEstimate | numbers // null), loop: $s.health.loop, commit: ($s.health.commit // null), control: $s.control, cap: $s.health.builderCap,
        guard: $s.health.guard, modelSettings: ($s.modelSettings // null), areaPrefix: ($s.areaPrefix // null), limit: limitOf($s),
        held: ($s.queue.holding | if . == null then null else few($r) end),
        queue: ($s.queue.order | if . == null then null else few($r) end),
@@ -340,7 +351,7 @@ PANELS_JQ='
        landed: [$s.landed[] | {card, issue, name: (.name // null), title, step, time, start: (.start // null), tookSec: took, usd, estimate: (.estimate == true), reviews, batch: (.batch // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
        today: {landed: $s.landedCount, usd: $s.landedUsd, estimate: (($s.landedEstimate // 0) > 0)}, cards: ($s.queue.cards // null), laneBusy: ($s.queue.laneBusy | arrays // []),
        awaitingDeploy: ($s.awaitingDeploy | if . == null then null else few($r) end),
-       unpushed: ($s.health.unpushed // null | if . == null then null else map({card, issue, name: (.name // null), since}) | few($r) end), fullTest: ($s.fullTest // null),
+       unpushed: ($s.health.unpushed // null | if . == null then null else map({card, issue, name: (.name // null), sha: (.sha // null), since}) | few($r) end), fullTest: ($s.fullTest // null),
        releaseRun: ([($s.suites // [])[]? | objects | select(.kind == "release")][0] // null), landingPr: ($s.health.landingPr // null), pushing: ($s.health.pushing // null), pushLast: ($s.health.pushLast // null),
        open: openOf($r), readAt: ($r.readAt // null)};
   # The Rules of one record: its rules and what they produce: the queue, the held and the skipped, the cards on the
@@ -357,7 +368,7 @@ PANELS_JQ='
        cards: ($s.queue.cards // null), red: ($s.queue.red // []),
        lanesHeld: ([$s.belt[] | select(.landed != true) | .lane | numbers] | unique),
        issuesError: (if $s.queue.order == null then "GitHub did not list the open issues on \($conv.host)." else null end),
-       building: [$s.belt[] | select(.landed != true)] | length, onBelt: [$s.belt[] | select(.landed != true) | .issue],
+       building: [$s.belt[] | select(counted)] | length, onBelt: [$s.belt[] | select(.landed != true) | .issue],
        beltSteps: [$s.belt[] | {issue, step, landed: (.landed == true)}],
        splitting: [$s.belt[] | select(.landed != true and sliced) | .issue],
        blocked: [$s.needsYou.blocked[] | {card, issue, name: (.name // null), title, since}] | few($r), forecast: ($s.forecast // null),
@@ -472,15 +483,16 @@ PANELS_JQ='
         # heals: the self-heals list of each record that has one (the snapshot'"'"'s selfheals), its entries tagged; live and docs entries keep heal (healof).
         # days: the rules.healsdays of the record, the days an entry stays unseen before it leaves the list (null when it has none).
         # dropped: the entries that left the list (its dropped record), each with its issue link (url) and left, the time it left.
-        + {heals: [$R[] | . as $r | .snap.selfheals | objects | {repo: $r.repo, repoUrl: ($r.repoUrl // null), sorted: (.sorted // null), areas: (.areas // []),
+        + {heals: [$R[] | . as $r | .snap.selfheals | objects | {repo: $r.repo, repoUrl: ($r.repoUrl // null), readAt: ($r.readAt // null), sorted: (.sorted // null), areas: (.areas // []),
             days: ($r.snap.control.rules.healsdays // null), check: (.check // null), fix: (.fix // null), fixable: (.fixable // null), stepModels: (.stepModels // null), settings: ($r.snap.control.heals // null), seats: (($r.snap.modelSettings | objects | {reviewer, builder}) // null),
             entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null),
               from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null), file: (.file // null), check: (.check // null), fix: (.fix // null)}],
             batched: (.batched | objects // {}),
             docs: (.docs | objects | {areas: (.areas // []), batched: (.batched | objects // {}), entries:[.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null)}]}) // {areas: [], batched: {}, entries: []},
             dropped: [.dropped[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), dropped: (.dropped // null), expired: (.expired // null), left: ((.dropped | objects | .time) // null), seen: (.seen // null), check: (.check // null), fix: (.fix // null)}]}]}} end),
-   # Belt 3D: the belt, Needs you, the queue (next, held, waiting) and the landings of Landed today (a split umbrella landed
-   # nothing, as landedCount and panels/landed.js LANDING), each card with what its lane, bay and details show.
+   # Belt 3D: the belt, Needs you, the queue (next, held, waiting) and the rows of Landed today, with step and split, so
+   # the page leaves out a split umbrella with the one rule of the Board (DASH_APP.splitUmbrella, as panels/landed.js LANDING),
+   # each card with what its lane, bay and details show.
    belt3d: (if $R == null then {error: $cerr, data: null} else
         def rounds: [arrays | .[] | objects | {round, verdict, counts: (.counts // null)}];
         def track3: if type == "object" then {steps, at, since, tests: (.tests // null), files: (.files // null)} else null end;
@@ -504,7 +516,7 @@ PANELS_JQ='
           else $R | map(. as $r | .snap | queue3($r)) | {next: map(.next[]), held: map(.held[]), waiting: map(.waiting[])} end),
         needs: ([$waiting[] | . + {kind: "waiting", reason: "Visible change: \(.sentence // "no sentence")"}] + [$blocked[] | . + {kind: "blocked"}]
           | map({repo, card, issue, name: (.name // null), title, url, kind, reason, since, reviews: (.reviews | rounds), usd: (.metrics.usd // null), estimate: (.metrics.estimate == true), track: (.track | track3), testSkip})),
-        landed: [$landed[] | select(.step == "closed" and ((.split | objects | .result) // null) == "split" | not) | {repo, card, issue, name: (.name // null), title, url, time, usd, estimate: (.estimate == true), reviews: (.rounds | rounds), track: (.track | track3), testSkip}],
+        landed: [$landed[] | {repo, card, issue, name: (.name // null), title, url, step, split: ((.split | objects | {result}) // null), time, usd, estimate: (.estimate == true), reviews: (.rounds | rounds), track: (.track | track3), testSkip}],
         # What the deck behind the floor reads out: the host, its machine state (as the machine part has it) and the
         # slots as the machine bar has them: the cards holding one of the machine'"'"'s (a landing card does; a card landed and
         # waiting for its push holds none, nor does a card that only waits: idle) and the slots in force.
@@ -512,7 +524,7 @@ PANELS_JQ='
           cap: ($R | slots)}}} end),
    health: {error: null, data: {
         host: {name: $conv.host, local: ($conv.local == true), reachable: $conv.reachable, error: $cerr}, stream: ($conv.stream // null),
-        records:(if $R == null then null else $R | map({repo, repoUrl: (.repoUrl // null), lastPushAt, steered, snapshotAt: (if (.snap.snapshotAt | type) == "string" then .readAt // null else null end), snapshotEvery: (.snap.snapshotEvery // null), snapshotFailed: (.snap.snapshotFailed // null), fullTest: (.snap.fullTest // null)} + (.snap.health | {loop, state: (.state // null), newest, stuck, unpushed, pushError, pushFailingSince, gh, ghReached, diskFreeKb, builderCap, models, cycles: (.cycles // null), untimed: (.untimed // null), unchecked: (.unchecked // null), split: (.split // null), report: (.report // null), timesPlan: (.timesPlan // null), routes: (.routes // null), quarantined: (.quarantined // null), unknownRecords: (.unknownRecords // null), serviceOld: (.serviceOld // null), engineStopped: (.engineStopped // null), snapshotBuildP95: (.snapshotBuildP95 // null)}) + {flaky: (. as $r | .snap.flaky | arrays | map(. + {url: link($r)})) // null}) end),
+        records:(if $R == null then null else $R | map({repo, repoUrl: (.repoUrl // null), lastPushAt, steered, snapshotAt: (if (.snap.snapshotAt | type) == "string" then .readAt // null else null end), snapshotEvery: (.snap.snapshotEvery // null), snapshotFailed: (.snap.snapshotFailed // null), fullTest: (.snap.fullTest // null)} + (.snap.health | {loop, state: (.state // null), newest, stuck, unpushed, pushing: (.pushing // null), pushError, pushFailingSince, gh, ghReached, diskFreeKb, builderCap, models, cycles: (.cycles // null), untimed: (.untimed // null), unchecked: (.unchecked // null), split: (.split // null), report: (.report // null), timesPlan: (.timesPlan // null), routes: (.routes // null), quarantined: (.quarantined // null), unknownRecords: (.unknownRecords // null), serviceOld: (.serviceOld // null), engineStopped: (.engineStopped // null), snapshotBuildP95: (.snapshotBuildP95 // null)}) + {flaky: (. as $r | .snap.flaky | arrays | map(. + {url: link($r)})) // null}) end),
         # The limit'"'"'s readings since the reset are the Metrics part'"'"'s (limitHistory), not sent twice.
         limit: ($lim.limit | if type == "object" then del(.history) else . end), limitError: $lim.error, limits: limitsOf($R), accounts: accountsOf($R), update: $upd,
         # The plugin problems each Foreman noted, once under each of its projects (repo, as the project filter reads
@@ -621,7 +633,8 @@ PANELS_JQ='
             | (($h | objects | .usdPerHour | numbers) // null) as $d
             | {cards: (if $lp.hoursToReset == null or $c == null then null else $c * $lp.hoursToReset | . * 100 | round / 100 end),
                usd: (if $lp.hoursToReset == null or $d == null then null else $d * $lp.hoursToReset | . * 100 | round / 100 end)})}],
-        limitProjection: $lp, limitHistory: (($lim.limit | objects | .history | arrays) // null),
+        # limitHistory: none from a limit part read before its reset passed (a --publish before the next cycle reuses it): its readings are the week before.
+        limitProjection: $lp, limitHistory: (($lim.limit | objects | if (.resetsAt | strings | fromdate? // null) as $r | $r != null and $r <= ($at | fromdate) then [] else .history | arrays end) // null),
         cards: (if any($R[]; .snap.metrics.cards | type != "array") then null
           else [$R[] as $r | $r.snap.metrics.cards[] | tag($r) | {repo, card, issue, title, url, state, at, metrics} + (if .name then {name} else {} end)] end),
         # The steps of the last 25 h of every card, past the newest cards above (snapshot metrics.steps), for the cache-write alert.
@@ -629,12 +642,13 @@ PANELS_JQ='
         # The 7 days side by side: each project (projects, each naming its repo) and the machine. The time to land of the machine is the median over the landed cards of every project (an issue
         # already fixed, closed, is landed too, as in the median of each project; one closed while blocked has no time to land), never a mean of their medians; null when a record gave no cards.
         # usd is the dollars of the priced steps, usdLeftOut the steps it leaves out (weekLeftOut of cost). blocked and firstGo (the share of first reviews passed) are those of metrics.week, runHours, cardsPerRunH and usdPerRunH those of metrics.rates.d7,
-        # perLandedUsd that of Cost (cost.perLanded; perlanded for the machine), and perLandedEstimate its steps priced as an estimate (of the landed cards alone, not the week of usdEstimate). The machine adds blocked and running hours, takes firstGo from every week'"'"'s firstReviewGo of firstReviewOf added (the cards of each project'"'"'s own share), and its rates from the sums, never a mean; each null where a project gave none.
+        # perLandedUsd that of Cost (cost.perLanded; perlanded for the machine), and perLandedEstimate its steps priced as an estimate (of the landed cards alone, not the week of usdEstimate). The machine adds blocked and running hours, takes firstGo from every week'"'"'s firstReviewGo of firstReviewOf added (the cards of each project'"'"'s own share; one project'"'"'s own share where a snapshot kept from before the counts has none), and its rates from the sums, never a mean; each null where a project gave none.
         compare: (def d7: (.snap.metrics.rates | objects | .d7 | objects) // {}; def sum: if length == 0 or any(type != "number") then null else add end; def per($u; $n; $p): if ($u | type) == "number" and ($n | type) == "number" and $n > 0 then $u / $n * $p | round / $p else null end;
           {projects: [$R[] | .snap.metrics.week as $w | d7 as $h | {repo, landed: ($w.landed // null), blocked: ($w.blocked | numbers // null), firstGo: ($w.firstReviewPass | numbers // null), leadSec: ($w.leadSec.p50 // null), usd: .snap.cost.week,
             usdLeftOut: (.snap.cost.weekLeftOut | numbers // 0), usdEstimate: (.snap.cost.weekEstimate | numbers // 0), runHours: ($h.runningHours | numbers // null), cardsPerRunH: ($h.cardsPerHour | numbers // null), usdPerRunH: ($h.usdPerHour | numbers // null), perLandedUsd: (.snap.cost.perLanded | numbers // null), perLandedEstimate: (.snap.cost.perLandedEstimate | numbers // 0)}],
           machine: ({landed: ([$R[].snap.metrics.week.landed] | if any(. == null) then null else add end), blocked: ([$R[].snap.metrics.week.blocked] | sum), runHours: ([$R[] | d7.runningHours] | sum),
-              firstGo: per([$R[].snap.metrics.week.firstReviewGo] | sum; [$R[].snap.metrics.week.firstReviewOf] | sum; 1000),
+              firstGo: (per([$R[].snap.metrics.week.firstReviewGo] | sum; [$R[].snap.metrics.week.firstReviewOf] | sum; 1000)
+                // ([$R[].snap.metrics.week.firstReviewPass | numbers] | if ($R | length) == 1 and length == 1 then .[0] else null end)),
               leadSec: (if any($R[]; .snap.metrics.cards | type != "array") then null else [$R[].snap.metrics.cards[] | select(.state | IN("landed", "closed")) | .metrics.leadSec | numbers] | sort
                   | if length == 0 then null else (.[(length - 1) / 2 | floor] + .[length / 2 | floor]) / 2 | round end end), usd: ([$R[].snap.cost.week] | total), usdLeftOut: ([$R[].snap.cost.weekLeftOut | numbers] | add // 0), usdEstimate: ([$R[].snap.cost.weekEstimate | numbers] | add // 0), perLandedUsd: ($R | perlanded), perLandedEstimate: ($R | perlandedest)} | . + {cardsPerRunH: per([$R[] | d7.landed] | sum; .runHours; 1000), usdPerRunH: per([$R[] | d7.usd] | sum; .runHours; 10000)})})}} end),
    # The one Conveyor of the machine over every project, each project on its own, and each Foreman. The settings of
@@ -649,8 +663,11 @@ PANELS_JQ='
         def inforce: if type == "object" then {model: (.model // null), effort: (.effort // null)} else null end;
         # dayUsd: the host file'"'"'s limit (whole dollars, 0 when off) the newest snapshot (health.time) read: another may be older than a change
         # of it. The head'"'"'s state is mstate, but "paused by all-projects daily limit" while it would run and a project whose snapshot read that
-        # same limit, on, says it paused its picks (machinedaywhy(), conveyor/lib/records.sh): an old pause never pairs with a limit changed since.
+        # same limit, on, says it paused its picks today (machinedaywhy(), conveyor/lib/records.sh, counts today from local midnight): an old pause never
+        # pairs with a limit changed since, nor one read before today'"'"'s midnight with today'"'"'s spend. Today is the day of the newest snapshot,
+        # as the build machine names it (its day): the Board'"'"'s own time zone can put a pause of before that midnight on the same date.
         def dayusd: (.snap.health.machine | objects | .dayUsd | numbers) // 0;
+        def today: .snap.day == ($R | max_by(.snap.health.time // "") | .snap.day);
         # A Foreman with its notes on its projects'"'"' blocked cards, read as Needs you reads them (given), at each publish: a note holds the role (the snapshot gives one only while the session
         # that wrote it lives); lastNoteAt: its newest note'"'"'s time, kept after the note ends (foreman_notes, $fnt); a note that asks the owner nothing (Foreman has it) is waiting on it, its card named as Needs you names it (named(), panels/needs.js): a card of no issue (issue 0, a main-red fix) by its name, else its card id; any other by #<issue>.
         def fmlive: . as $f | [$R[] | select(.repo | IN($f.projects | arrays | .[])) | . as $r | .snap.needsYou.blocked | arrays | .[] | objects | select(given($r) | not)
@@ -658,9 +675,9 @@ PANELS_JQ='
           lastNoteAt: ([$f.projects | arrays | .[] | strings | $fnt[.] | strings] | max), waiting: (((.waiting | arrays) // []) + [$n[] | select(.ask | not) | "Foreman has it: \(.repo): \(.label) \(.title)"])};
         ($R | if length == 0 then 0 else max_by(.snap.health.time // "") | dayusd end) as $dl |
       {error: null, data: {host: $conv.host, dayUsd: $dl,
-        state: ($R | mstate | if . == "running" and $dl > 0 and any($R[]; dayusd == $dl and .snap.health.state == "paused by all-projects daily limit") then "paused by all-projects daily limit" else . end),
+        state: ($R | mstate | if . == "running" and $dl > 0 and any($R[]; dayusd == $dl and today and .snap.health.state == "paused by all-projects daily limit") then "paused by all-projects daily limit" else . end),
         cap: ($R | slots), used: ([$R[] | used] | add), todayUsd: ([$R[].snap.cost.today] | total),
-        todayLeftOut: ([$R[].snap.cost.todayLeftOut | numbers] | add // 0), todayEstimate: ([$R[].snap.cost.todayEstimate | numbers] | add // 0), repos: [$R[].repo],
+        todayExact: ([$R[].snap.cost.todayExact] | total), todayLeftOut: ([$R[].snap.cost.todayLeftOut | numbers] | add // 0), todayEstimate: ([$R[].snap.cost.todayEstimate | numbers] | add // 0), repos: [$R[].repo],
         projects: [$R[] | . as $r | .snap as $s | {repo, state: ($s.health.state // null), reason: ($s.health.reason // null), loop: $s.health.loop,
           mode: ($s.control.mode // null), cap: ($s.health.builderCap // null), guard: ($s.control.guard // null),
           used: (first($behind[] | select(.repo == $r.repo) | .building | numbers) // ([$s.belt[] | select(counted)] | length)),
@@ -752,8 +769,8 @@ publish() {
   rm -rf "$RUN" ${LCK:+"$LCK"}; RUN='' PUB='' LCK=''
 }
 
-# --publish: data.js again from the live feed's stream.json and the parts the last cycle kept. With no fresh
-# stream.json it does nothing: the cycle publishes. A part no cycle has kept yet (the first start, its slow reads still
+# --publish: data.js again from the live feed's stream.json and the parts the last cycle kept. When neither stream.json
+# nor stream-alive.json is fresh (stream_conv) it does nothing: the cycle publishes. A part no cycle has kept yet (the first start, its slow reads still
 # out) goes on the page as "not read yet", so the feed's first card events never wait for those reads. stream.json is
 # read once, under the lock, so no build publishes an older one than the build before it did.
 republish() {

@@ -6,7 +6,7 @@
 # reason (never a 0 or an empty list that reads as measured), a host that did not answer is said to be unreachable,
 # and a sum with an unpriced step in it is unknown, never the sum of the priced part.
 # This file has the data contract and the host's one-off reads (contract, history, historyserver, work, older,
-# donewhen, shot, excerpts, bench); dashboard-cards.test.sh and dashboard-local.test.sh have the others.
+# donewhen, shot, excerpts, bench), and the host's price notes in a Foreman's folder (pricenotes); dashboard-cards.test.sh and dashboard-local.test.sh have the others.
 set -euo pipefail
 # CONVEYOR_SHELL_TEST_CASE=<part>[,<part>] runs only those parts (each part's `) & started <part>` line below), as the
 # coverage map selects them (.conveyor/test-changed.sh, issue 527); an unknown name exits 2. Unset, every part runs.
@@ -285,7 +285,7 @@ printf '{"oauthAccount":{"emailAddress":"noreply-b@example.com"}}' > "$T/userhom
 jq -cn --arg d "$T/userhome/.claude" '{seven_day: {utilization: 92, resets_at: null}, five_hour: {utilization: 10, resets_at: null},
   account: {folder: $d, email: "noreply-b@example.com"}}' > "$OUT/cache/claude-usage"
 rm -f "$OUT/cache/claude-usage.retry"
-answer "$(snap '{"limits":[{"account":null,"uses":["build","review"],"pct":3,"readAt":"'"$NOWISO"'","email":"noreply-a@example.com"}]}')" "$P_URL" 0 \
+answer "$(snap '{"health":{"runState":"paused by guard","nowMax":3},"limits":[{"account":null,"uses":["build","review"],"pct":3,"readAt":"'"$NOWISO"'","email":"noreply-a@example.com"}]}')" "$P_URL" 0 \
   "$(snap '{"limits":[{"account":"second","uses":["build"],"pct":40,"readAt":"'"$NOWISO"'","email":"noreply-c@example.com"},{"account":"third","uses":["review"],"pct":null,"readAt":null,"email":null}]}')" "$C_URL" 0
 run CLAUDE_CONFIG_DIR="$T/userhome/.claude"
 q '.panels.health.data.accounts.list | any(.machine == null and .email == "noreply-b@example.com" and .usedPct == 92)' "this machine's own login names account B, read at 92%"
@@ -294,14 +294,18 @@ q '.panels.health.data | .limits == [{repo: "sample", account: null, uses: ["bui
   "the limit panel has each account the cards run on, with the build machine's reading and login, not this machine's 92% of account B"
 q '.panels.board.data.limit == {pct: 3, from: "loop"} and .panels.board.data.others.widgetshop.limit == {pct: 40, from: "loop"}' \
   "a record with no guard reading shows its accounts' highest reading, never this machine's own login's"
+# Bug it catches: the Board part left out health's runState and nowMax, so the Board judged a Run the host took with
+# its own copy of the picker's checks and promised Start now a slot beyond the cap that the engine had no room for.
+q '[.panels.board.data.runState, .panels.board.data.nowMax, .panels.board.data.others.widgetshop.runState] == ["paused by guard", 3, null]' \
+  "the Board part has the engine's runState and nowMax, null where health gives none"
 ) & PIECES+=($!)
 ( setup contract-4; mkdir -p "$OUT"; quiet
 # --- the live feed: a fresh stream.json is Conveyor's part, and no host is asked; --publish builds data.js
 # again from it and the parts the last cycle kept, with no slow read at all ---
 feed() { # <live true|false> <belt card> -- stream.json as dashboard_stream.py writes it
-  jq -cn --argjson s "$(snap "{\"selfheals\":{\"entries\":[],\"batched\":{\"h0123456789cd\":7},\"fixable\":{\"ids\":[\"h0123456789ab\"],\"estimate\":0.25},\"stepModels\":{\"fix.fixer\":\"m1\"}},\"modelSettings\":{\"builder\":{\"choices\":[\"m1\"]},\"judge\":{}},\"planModels\":{\"claude\":[\"c1\"],\"codex\":[\"g1\"]},\"researchReports\":[{\"path\":\"reports/a.md\",\"title\":\"A\"}],\"belt\":[{\"card\":\"$2\",\"issue\":5,\"title\":\"T5\",\"step\":\"build\",\"stepAt\":\"$NOWISO\",\"landed\":false,\"tokens\":{\"claude\":0,\"codex\":0},\"usd\":null,\"reading\":false,\"atEnd\":true,\"reviews\":[],\"track\":null}]}")" \
+  jq -cn --argjson s "$(snap "{\"selfheals\":{\"entries\":[],\"batched\":{\"h0123456789cd\":7},\"fixable\":{\"ids\":[\"h0123456789ab\"],\"estimate\":0.25},\"stepModels\":{\"fix.fixer\":\"m1\"}},\"modelSettings\":{\"builder\":{\"choices\":[\"m1\"]},\"judge\":{}},\"planModels\":{\"claude\":[\"c1\"],\"codex\":[\"g1\"]},\"researchReports\":[{\"path\":\"reports/a.md\",\"title\":\"A\"}],\"belt\":[{\"card\":\"$2\",\"issue\":5,\"title\":\"T5\",\"step\":\"build\",\"stepAt\":\"$NOWISO\",\"landed\":false,\"tokens\":{\"claude\":0,\"codex\":0},\"usd\":null,\"reading\":false,\"atEnd\":true,\"reviews\":[],\"track\":null,\"lane\":2,\"offCap\":true}]}")" \
     --argjson live "$1" --arg at "$NOWISO" '{host: "devbox", reachable: true, error: null,
-      records: [{repo: "sample", snap: $s, steered: true, repoUrl: "https://github.com/o/r", lastPushAt: null}],
+      records: [{repo: "sample", snap: $s, steered: true, repoUrl: "https://github.com/o/r", lastPushAt: null, readAt: "2026-01-02T03:04:05Z"}],
       stream: {live: $live, heardAt: $at, since: (if $live then null else $at end), error: (if $live then null else "devbox: no line in 30 s" end)}}' > "$OUT/stream.json"
 }
 feed true c-fed; : > "$T/ssh-calls"
@@ -310,6 +314,8 @@ run
 q '(.panels.belt.data.cards | map(.card)) == ["c-fed"] and .panels.health.data.stream.live == true' "a cycle takes Conveyor's part from a fresh live feed"
 # The Board's building column keeps a card's atEnd (its cost shown when the step ends, #391): a bug dropped it there.
 q '.panels.board.data.building | map([.card, .atEnd]) == [["c-fed", true]]' "the Board's building column dropped atEnd"
+# Bug caught: Rules counted a card that lands (offCap) against Cards at once, so the lane forecast showed a full belt.
+q '.panels.rules.data | .building == 0 and .lanesHeld == [2]' "Rules counted a landing card against the cap, or lost its lane"
 for k in limit decisions lanes; do [ -s "$OUT/cache/part-$k.json" ] || fail "the cycle did not keep its $k part for --publish"; done
 feed false c-later; stub sleep 'exit 0'  # a slow read would show here: --publish runs none
 # A kept limit part with a reading, for limit.json below.
@@ -329,6 +335,9 @@ q '.panels.declined.data.heals | map(.fixable) == [{ids: ["h0123456789ab"], esti
 # Bug caught (issue 3139): the publisher left out selfheals.batched, so a batch sheet whose filing got no answer could
 # not count the cards that hold the entries that left the list.
 q '.panels.declined.data.heals | map([.batched, .docs.batched]) == [[{h0123456789cd: 7}, {}]]' "--publish keeps the batch card of each batched self-heals entry"
+# Bug caught: a --publish stamps the snapshot it keeps with a new updatedAt, and the batch sheet whose filing got no
+# answer took that list as new and said "Nothing was filed". Each list carries when its record's snapshot began.
+q '(.panels.declined.data.heals | map(.readAt)) == ["2026-01-02T03:04:05Z"] and .updatedAt != "2026-01-02T03:04:05Z"' "--publish gives each self-heals list its snapshot's start, not the publish time"
 # Bug caught (#3087): the publisher left out selfheals.stepModels, so Fix comments named no fixer and the Rules tab's
 # Self-heals rows named no default model.
 q '(.panels.declined.data.heals | map(.stepModels)) == [{"fix.fixer": "m1"}] and .panels.rules.data.healsModels == {"fix.fixer": "m1"}' \
@@ -386,7 +395,7 @@ NEW=$(card c-new "$(ago 60)") OLD=$(card c-old "$(ago 7200)")
 jq -cn --argjson s "$(snap "{\"landed\": [$NEW], \"landedCount\": 2, \"historySum\": \"1-1\"}")" --argjson w "$(snap '{"historySum": "2-2"}')" --arg at "$NOWISO" '{host: "devbox", reachable: true, error: null,
   records: [{repo: "sample", snap: $s, steered: true, repoUrl: "https://github.com/o/r", lastPushAt: null}, {repo: "widgetshop", snap: $w, steered: false, repoUrl: null, lastPushAt: null}],
   stream: {live: true, heardAt: $at, since: null, error: null}}' > "$OUT/stream.json"
-hist() { jq -cn --argjson l "$1" '{landed: $l, metrics: {cards: []}, cost: {cards: [], unpriced: []}, declinedRest: []}'; }
+hist() { jq -cn --argjson l "$1" --arg day "${2:-$DAY}" '{day: $day, landed: $l, metrics: {cards: []}, cost: {cards: [], unpriced: []}, declinedRest: []}'; }
 printf '%s\n%s\n@@end\n' "$(hist "[$NEW, $OLD]")" "$(hist '[]')" > "$T/ssh-out"; : > "$T/ssh-calls"
 hrun() { env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" \
   CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 20)" bash "$DASH" --history; }
@@ -395,6 +404,11 @@ h=$(hrun) || fail "--history exited non-zero"
   || fail "--history does not give the four parts with the older card of the day: $(jq -c '.panels.landed' <<<"$h" | cut -c1-600)"
 [ "$(grep -c "conveyor.sh' history" "$T/ssh-calls")" = 1 ] && [ "$(wc -l < "$T/ssh-calls")" = 1 ] || fail "--history asks the host for every record's history in one command: $(cat "$T/ssh-calls")"
 [ "$(hrun | jq -c '.panels.landed.data.cards | length')" = 2 ] && [ "$(wc -l < "$T/ssh-calls")" = 1 ] || fail "a second --history with no ledger change asked the host again: $(cat "$T/ssh-calls")"
+# Bug caught: near midnight the host's history is of the new day while the live feed is still of the day before, and
+# its landings were put under that day (Landed today added a new day's card to the old day's count).
+rm "$OUT/cache/history.json"; printf '%s\n%s\n@@end\n' "$(hist "[$NEW, $OLD]" 2001-01-02)" "$(hist '[]' 2001-01-02)" > "$T/ssh-out"
+h=$(hrun) && [ "$(jq -c '.panels.landed.data.cards | map(.card)' <<<"$h")" = '["c-new"]' ] \
+  || fail "a history of another day put its landings into the live day: $(jq -c '.panels.landed' <<<"$h" | cut -c1-600)"
 rm "$OUT/cache/history.json"; echo 255 > "$T/ssh-rc"
 h=''; ! h=$(hrun 2>/dev/null) && [ -z "$h" ] || fail "a host that gave no history was passed off as one: $h"
 ) & started history
@@ -434,22 +448,23 @@ def counted(cmd, *a, **k):
 ds.run_script = counted
 class Page:
     """A stand-in request: logged in, from the page's own address, its reply kept."""
-    def __init__(self, inm=None, body=None):
+    def __init__(self, inm=None, body=None, patch='2'):  # patch: the X-History-Patch it sends, as the Board's page does
         self.directory, self.out, self.code, self.tag, self.close_connection = OUT, io.BytesIO(), None, None, False
-        self.headers = {'If-None-Match': inm} if inm else {}
+        self.headers = ({'If-None-Match': inm} | ({'X-History-Patch': patch} if patch else {})) if inm else {}
         if body is not None:
             raw = json.dumps(body).encode()
             self.headers['Content-Length'], self.rfile = str(len(raw)), io.BytesIO(raw)
         self.wfile, self.client_address = self.out, ('192.0.2.1', 0)
     def authed(self, store=None): return 'ann'
     def own_page(self): return True
+    reply_head = ds.Handler.reply_head  # the real status, headers and body of send_json(), which writes what it returns
     def send_response(self, code): self.code = code
     def send_header(self, *a): return None
     def end_headers(self): return None
     def reply(self, code, text, headers=None): self.code, self.text = code, text
     def send_error(self, code): self.code = code
-def get(inm=None):
-    p = Page(inm)
+def get(inm=None, patch='2'):
+    p = Page(inm, patch=patch)
     ds.Handler.history(p)
     return p
 def dismiss(did):
@@ -487,6 +502,16 @@ dcode = dismiss('d0123456789ab')
 e = get(c.tag)
 if not (dcode == 200 and e.code == 200 and reads() == 4 and b'd0123456789ab' in e.out.getvalue()):
     bad.append('a POST /control dismiss makes the next ask read the host again: %s %s, %d reads' % (dcode, e.code, reads()))
+# Bug caught: a page of an older Board, which reads no patch, sent the ETag of a copy sent lately and got a patch with
+# no panels; it dropped it and asked again with the same ETag, its older entries stale. The Board's page, which says it
+# reads one (X-History-Patch: 2), gets the patch from the same ETag, so the page with no header is what gets it whole.
+# Also caught: a tab opened before the patch form changed sends X-History-Patch: 1 and reads only {a} splices; it got
+# an {r} patch, which its patched() drops, so its history stayed stale until the next poll. It too gets the whole copy.
+new, old, splice = (json.loads(get(c.tag, patch=p).out.getvalue()) for p in ('2', None, '1'))
+if not ('patch' in new and 'panels' not in new and reads() == 4
+        and all(isinstance(o.get('panels'), dict) and 'patch' not in o for o in (old, splice))):
+    bad.append('only a page that sends X-History-Patch: 2 gets a patch: with it %s, without it %s, with 1 %s'
+               % (sorted(new), sorted(old), sorted(splice)))
 for name in ('history.json', 'history.key'):
     if os.path.exists(os.path.join(OUT, 'cache', name)):
         os.remove(os.path.join(OUT, 'cache', name))
@@ -542,7 +567,26 @@ w=$(wrun) || fail "--work exited non-zero"
   || fail "--work does not ask the host once, for the first record: $(cat "$T/ssh-calls")"
 : > "$T/ssh-out"
 w=''; ! w=$(wrun 2>/dev/null) && [ -z "$w" ] || fail "a host that gave no work reading was passed off as an idle machine: $w"
+# A host that stops answering: the time limit ends the read (exit 124) before ssh writes an error. Bug caught: the
+# reason (GET /work and /tuning's 502) named no cause, "gave no work reading: " and nothing after it.
+echo 124 > "$T/ssh-rc"; e=$(wrun 2>&1 >/dev/null) && fail "--work passed with a host that timed out"
+grep -qE 'gave no work reading: no answer in [0-9]+ s$' <<<"$e" || fail "--work with ssh exit 124 and no error does not say the host gave no answer in time: $e"
 ) & started work
+
+# --- the host's price notes in a group's Foreman folder (foremen()): sample's note is copied; then sample gives none
+# and widgetshop gives the same model's note at another time. Bug caught: the copy was taken out (its line was in no
+# snapshot) while the add skipped widgetshop's line (price-notes.txt lists the model): Health lost the note a read ---
+( fresh pricenotes
+jq -c '.foreman = {groups: [["sample", "widgetshop"]]}' "$MAIN/conveyor/host.json" > "$T/host.json" && mv "$T/host.json" "$MAIN/conveyor/host.json"
+n1='- 2026-12-01T00:00:00Z · card - · No built-in price for claude-new-9: the belt runs it · evidence: -' n2=${n1/12-01T/12-02T}
+answer "$(snap "$(jq -cn --arg n "$n1" '{priceNotes: [$n]}')")" "$P_URL" 0 "$(snap '{"priceNotes": []}')" "$C_URL" 0
+run
+b=$OUT/foremen/sample/plugin-bugs.md
+grep -qxF -- "$n1" "$b" || fail "sample's price note was not copied to $b: $(cat "$b" 2>&1)"
+answer "$(snap '{"priceNotes": []}')" "$P_URL" 0 "$(snap "$(jq -cn --arg n "$n2" '{priceNotes: [$n]}')")" "$C_URL" 0
+run
+grep -qF -- ' · No built-in price for claude-new-9: ' "$b" || fail "the note of a model widgetshop still gives was taken out of $b: $(cat "$b")"
+) & started pricenotes
 
 # --- --older (#251): the older runs and test edits of one test file, which data.js no longer carries: the named
 # record's `conveyor.sh history test <file>` in one host command, each run with its card's issue link as the Tests

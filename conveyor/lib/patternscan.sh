@@ -563,8 +563,9 @@ psmark() { # <id> <pattern id> filed|dismissed <ref | reason>
 # `conveyor.sh pattern-scan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` (README.md, Test actions):
 # files the cards of the pattern scan <id>, a record that ended done, as `suite-plan file` files a suite plan's (spfile(),
 # lib/suiteplan.sh), in wave order (the order of PSTIERS, then n), and sets each filed card's pattern filed in the store
-# (psmark()). A card of a dismissed pattern (psgone()), or an edited one that psprivate() refuses, is refused before
-# any card is filed.
+# (psmark()). A card of a pattern dismissed before the filing starts (psgone()), or an edited one that psprivate()
+# refuses, is refused before any card is filed. A dismissal made during the filing stops it at that pattern's card
+# (exit 1): the cards filed before it stay filed.
 # shellcheck disable=SC2034 # spact: read by spfile()
 psfile() { local spact=pattern-scan; spfile "$@"; } # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...
 

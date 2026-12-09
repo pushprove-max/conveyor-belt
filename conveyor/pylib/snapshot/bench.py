@@ -144,18 +144,16 @@ def versionsnow(f):
     if d:
         pre = []
         if own:
-            vs = kept(f)
-            got = [v["versions"] for v in vs or [] if v is not None and v.get("key") == vkey(f, s) and isinstance(v.get("versions"), list)]
-            if got:
-                return one(got)
+            vs, k = kept(f), vkey(f, s)
             try:
-                pre = [f"{tostring(x.get('commit'))} refs/tags/{tostring(x.get('name'))}" for v in keyed(vs, s) if isinstance(v.get("versions"), list)
-                       for x in v["versions"] if _named(x) != "main"]
+                pre = [f"{tostring(x.get('commit'))} " + ("refs/heads/main" if _named(x) == "main" else f"refs/tags/{tostring(x.get('name'))}")
+                       for v in keyed(vs, s) if isinstance(v.get("versions"), list)
+                       for x in v["versions"] if _named(x) != "main" or v["key"] == k]
             except TypeError:
                 pre = []
         out = git(f, "-C", d, "for-each-ref", "--format=%(objectname) %(refname)%(if)%(*objectname)%(then)%0a%(*objectname) %(refname)^{}%(end)",
                   "refs/tags/v*", m)
-        return None if out is None else vlist("\n".join([*pre, out]), m)
+        return None if out is None else vlist("\n".join([out, *pre]), m)
     k = vkey(f, s)
     vs = kept(f)
     got = [v.get("versions") if isinstance(v.get("versions"), list) else None for v in vs or [] if v is not None and jcmp(v.get("key"), k) == 0]

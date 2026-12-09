@@ -275,19 +275,26 @@ t_startoutpicked() {
   ctl hold 5 > /dev/null; fx_in 'locked pick "" "" "$(asked)"'
   [ "$RC" = 0 ] && [ ! -e "$ST/released-bodies/5.md" ] || fail "pick (exit $RC) left the kept text of the closed #5 after its hold: $(cat "$C"); $(ls "$ST/released-bodies"); $(cat "$T/$CASE/run.out")"
 }
+# #5, released, held again and closed before any pick: no record names a card of it. Bug it catches: the pick read no
+# records as a card still open, so it kept the text of #5 for good.
+t_startoutheldclosed() {
+  out5; ctl hold 5 > /dev/null
+  [ -e "$ST/released-bodies/5.md" ] || fail "the release of #5 kept no text: $(ls "$ST/released-bodies" 2>&1)"
+  jq -c 'map(select(.number != 5))' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
+  fx_in 'locked pick "" "" "$(asked)"'
+  [ "$RC" = 0 ] && [ ! -e "$ST/released-bodies/5.md" ] || fail "pick (exit $RC) left the kept text of #5, held and closed with no card: $(ls "$ST/released-bodies"); $(cat "$T/$CASE/run.out")"
+}
 # The owner's yes after the release of #5. Bugs: the kept body replaced the owner's approval lines, so the card stopped
 # again for the same yes at every retry (the two same lines, CRLF as GitHub's editor saves); an approval line the
 # outside author n5 wrote counted as the owner's yes, alone or under the Board's; the owner's yes on the Board (as m,
 # the account gh is signed in as) after n5 changed the text was lost, as the released text came back without it; n5's
 # copy of a line counted as the owner's once the owner took out their own same line (the last version that added one
 # was the owner's), in either order of the two copies, and when the owner's edit made n5's copy the first; the owner's
-# line was lost once n5 took out n5's own copy of it, or changed the text on both sides of it; a copy n5 wrote in the
-# released text cancelled the owner's same line after the release; a history that cannot be
-# read whole, or gh failing, counted a line.
+# line was lost once n5 took out n5's own copy of it, or changed the text on both sides of it; a history that cannot
+# be read whole, or gh failing, counted a line. (A copy n5 wrote in the released text: t_startoutyesboth.)
 t_startoutyes() {
   local o y='"\n\nVisible change approved: o, 2026-01-03 (Board user o)"'
-  startsetup
-  add "$(out "$(issue 5 2000-01-01T00:00:00Z P2)" NONE n5)"; readopen; ctl release 5 >/dev/null
+  out5
   o='[["n5","body of 5"],["o","body of 5\r\n\r\nVisible change approved: yes\r\nVisible change approved: yes"]]'
   yes5 "$o" '"\n\nVisible change approved: yes\nVisible change approved: yes"' "the owner o added the same line twice"
   yes5 '[["n5","body of 5"],["n5","new text"],["m","new text\n\nVisible change approved: o, 2026-01-03 (Board user o)"]]' "$y" "n5 changed the text, then the Board's yes"
@@ -310,51 +317,76 @@ t_startoutyes() {
   yes5 "$o" '""' "the owner's lines, in a history of 101 versions GitHub gives 2 of" 101
   yes5 "$o" '""' "the owner's lines, with gh api graphql failing" '' 'gh() { [ "$2" != graphql ] || return 1; command gh "$@"; };'
   grep -q 'could not be read (gh api graphql); none is counted' "$T/$CASE/run.out" || fail "gh failing was not said: $(cat "$T/$CASE/run.out")"
+}
+# Released with n5's approval line; then o writes the same line. Bug: n5's line in the released text cancelled o's.
+t_startoutyesboth() {
+  local l='\nVisible change approved: yes'
+  out5
   edits5 "[[\"n5\",\"body of 5\"],[\"n5\",\"body of 5$l\"]]"; ctl hold 5 > /dev/null; ctl release 5 > /dev/null
   edits5 "[[\"n5\",\"body of 5\"],[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5$l$l\"]]"; fx_in "cardissueof c1-5 5 '' '' > \"\$STUB/brief\""
   [ "$RC" = 0 ] && [ "$(jq -c '.body' "$STUB/brief")" = "\"body of 5$l\\n$l\"" ] \
     || fail "cardissueof c1-5 5 (exit $RC), released with n5's approval line and then o's same line, did not give o's line after the released text: $(cat "$STUB/brief"); $(cat "$T/$CASE/run.out")"
-  # Released with o's line; then n5 writes a copy, o another, and o takes out one: the copy o added after the release
-  # is gone, so no new yes. Bugs: o's last add counted (main), or o's copies were counted from the first version, so
-  # o's line in the released text kept a yes.
+}
+# Released with o's line; then n5 writes a copy, o another, and o takes out one: the copy o added after the release
+# is gone, so no new yes. Bugs: o's last add counted (main), or o's copies were counted from the first version, so
+# o's line in the released text kept a yes.
+t_startoutyescopy() {
+  local l='\nVisible change approved: yes'
+  out5
   edits5 "[[\"n5\",\"body of 5\"],[\"o\",\"body of 5$l\"]]"; ctl hold 5 > /dev/null; ctl release 5 > /dev/null
-  noyes5 "[[\"n5\",\"body of 5\"],[\"o\",\"body of 5$l\"],[\"n5\",\"body of 5$l$l\"],[\"o\",\"body of 5$l$l$l\"],[\"o\",\"body of 5$l$l\"]]" \
-    "released with o's line, then n5's copy, o's copy, and o took out one"
+  yes5 "[[\"n5\",\"body of 5\"],[\"o\",\"body of 5$l\"],[\"n5\",\"body of 5$l$l\"],[\"o\",\"body of 5$l$l$l\"],[\"o\",\"body of 5$l$l\"]]" \
+    "\"$l\"" "released with o's line, then n5's copy, o's copy, and o took out one"
   # The same, with the released version deleted from the history and o's text changed: the count starts at that
   # version all the same. Bug: the count started from the first version, so o's line from before the release counted.
-  noyes5 "[[\"n5\",\"body of 5\"],[\"o\",null,true],[\"o\",\"new body$l\"],[\"n5\",\"new body$l$l\"],[\"o\",\"new body$l$l$l\"],[\"o\",\"new body$l$l\"]]" \
-    "released with o's line, the released version deleted, then n5's copy, o's copy, and o took out one"
-  # n5 opens it with the line; o takes it out, writes it again under other text, then puts back n5's text and releases
-  # it; o changes the text, deletes the released version, and n5 adds a copy. Bug: the count started at n5's first
-  # version (the last with the released text), so o's copy from before the release counted and n5's copy was a yes.
+  yes5 "[[\"n5\",\"body of 5\"],[\"o\",null,true],[\"o\",\"new body$l\"],[\"n5\",\"new body$l$l\"],[\"o\",\"new body$l$l$l\"],[\"o\",\"new body$l$l\"]]" \
+    "\"$l\"" "released with o's line, the released version deleted, then n5's copy, o's copy, and o took out one"
+}
+# n5 opens it with the line; o takes it out, writes it again under other text, then puts back n5's text and releases
+# it; o changes the text, deletes the released version, and n5 adds a copy. Bug: the count started at n5's first
+# version (the last with the released text), so o's copy from before the release counted and n5's copy was a yes.
+t_startoutyesfirst() {
+  local l='\nVisible change approved: yes'
+  out5
   edits5 "[[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5\"],[\"o\",\"new body$l\"],[\"o\",\"body of 5$l\"]]"; release5
-  noyes5 "[[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5\"],[\"o\",\"new body$l\"],[\"o\",null,\"2026-01-07T00:00:00Z\"],[\"o\",\"newer body$l\"],[\"n5\",\"newer body$l$l\"]]" \
-    "n5's text with the line, o's edits before the release, the released version deleted, o's new text, then n5's copy"
-  # The same, with GitHub's clock ahead of this host's (its dates in 2030). Bug: the start was cut off at this host's
-  # time of writing the kept text, so the released version was no start and n5's copy was a yes.
+  yes5 "[[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5\"],[\"o\",\"new body$l\"],[\"o\",null,\"2026-01-07T00:00:00Z\"],[\"o\",\"newer body$l\"],[\"n5\",\"newer body$l$l\"]]" \
+    "\"$l\"" "n5's text with the line, o's edits before the release, the released version deleted, o's new text, then n5's copy"
+}
+# The same as t_startoutyesfirst, with GitHub's clock ahead of this host's (its dates in 2030). Bug: the start was cut
+# off at this host's time of writing the kept text, so the released version was no start and n5's copy was a yes.
+t_startoutyesahead() {
+  local l='\nVisible change approved: yes'
+  out5
   Y5=2030 edits5 "[[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5\"],[\"o\",\"new body$l\"],[\"o\",\"body of 5$l\"]]"; release5
-  Y5=2030 noyes5 "[[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5\"],[\"o\",\"new body$l\"],[\"o\",null,\"2030-01-07T00:00:00Z\"],[\"o\",\"newer body$l\"],[\"n5\",\"newer body$l$l\"]]" \
-    "the same, GitHub's clock ahead of this host's"
-  # Released as n5 opened it; n5 takes the line out, o writes it again under other text, then
-  # two more saves of o's text, and o deletes the first of those; n5 adds a copy. o's copy is a yes. Bug: the deleted
-  # version, saved after the release, was taken as a possible release with the line in it, so o's copy did not count.
+  Y5=2030 yes5 "[[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5\"],[\"o\",\"new body$l\"],[\"o\",null,\"2030-01-07T00:00:00Z\"],[\"o\",\"newer body$l\"],[\"n5\",\"newer body$l$l\"]]" \
+    "\"$l\"" "the same, GitHub's clock ahead of this host's"
+}
+# Released as n5 opened it; n5 takes the line out, o writes it again under other text, then
+# two more saves of o's text, and o deletes the first of those; n5 adds a copy. o's copy is a yes. Bug: the deleted
+# version, saved after the release, was taken as a possible release with the line in it, so o's copy did not count.
+t_startoutyesgone() {
+  local l='\nVisible change approved: yes'
+  out5
   edits5 "[[\"n5\",\"body of 5$l\"]]"; release5
   edits5 "[[\"n5\",\"body of 5$l\"],[\"n5\",\"body of 5\"],[\"o\",\"new body$l\"],[\"o\",null,\"2026-01-07T00:00:00Z\"],[\"o\",\"newest body$l\"],[\"n5\",\"newest body$l$l\"]]"
   fx_in "cardissueof c1-5 5 '' '' > \"\$STUB/brief\""
   [ "$RC" = 0 ] && [ "$(jq -c '.body' "$STUB/brief")" = "\"body of 5$l\\n$l\"" ] \
     || fail "cardissueof c1-5 5 (exit $RC), released as n5's text with the line, then n5 took it out, o wrote it again and o's next version was deleted after the release, did not give o's line: $(cat "$STUB/brief"); $(cat "$T/$CASE/run.out")"
-  # Released (GitHub's dates in 2030, ahead of this host's clock) after o took n5's line out and wrote it again under
-  # other text; the same-file check writes n5's first text again (m), and relkeep() keeps it; that version is deleted,
-  # o changes the text, and n5 adds a copy. Bugs: the start was cut off at the release time, or at this host's time
-  # relkeep() wrote the kept text, so the count began at n5's first version and n5's copy was a yes.
+}
+# Released (GitHub's dates in 2030, ahead of this host's clock) after o took n5's line out and wrote it again under
+# other text; the same-file check writes n5's first text again (m), and relkeep() keeps it; that version is deleted,
+# o changes the text, and n5 adds a copy. Bugs: the start was cut off at the release time, or at this host's time
+# relkeep() wrote the kept text, so the count began at n5's first version and n5's copy was a yes.
+t_startoutyeskept() {
+  local l='\nVisible change approved: yes'
+  out5
   local h="[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5\"],[\"o\",\"new body$l\"]"
   Y5=2030 edits5 "[$h]"; release5; Y5=2030 edits5 "[$h,[\"m\",\"body of 5$l\"]]"
   jq -n --arg w "new body${l//\\n/$'\n'}" --arg n "body of 5${l//\\n/$'\n'}" '{was: $w, now: $n}' > "$STUB/keep.json"
   fx_in 'locked relkeep 5 "$STUB/keep.json"'
   [ "$RC" = 0 ] && [ "$(cat "$ST/released-bodies/5.md")" = "body of 5${l//\\n/$'\n'}" ] && [ "$(cat "$ST/released-bodies/5.rev")" = 3 ] \
     || fail "relkeep 5 (exit $RC) did not keep the check's text 'body of 5$l' at its place 3 in the history: $(cat "$ST/released-bodies/5.md") at $(cat "$ST/released-bodies/5.rev"); $(cat "$T/$CASE/run.out")"
-  Y5=2030 noyes5 "[$h,[\"m\",null,\"2030-01-07T00:00:00Z\"],[\"o\",\"other body$l\"],[\"n5\",\"other body$l$l\"]]" \
-    "o's edits, the release, the check's text kept by relkeep() and then deleted, o's new text, then n5's copy"
+  Y5=2030 yes5 "[$h,[\"m\",null,\"2030-01-07T00:00:00Z\"],[\"o\",\"other body$l\"],[\"n5\",\"other body$l$l\"]]" \
+    "\"$l\"" "o's edits, the release, the check's text kept by relkeep() and then deleted, o's new text, then n5's copy"
   # After relkeep(): n5 takes the line out, o writes it again, o saves twice more, the first deleted; n5 adds a copy. o's
   # is a yes. Bug: a deleted version after the kept one was taken as a start, so o's did not count.
   edits5 "[$h,[\"m\",\"body of 5$l\"],[\"n5\",\"body of 5\"],[\"o\",\"body of 5$l\"],[\"o\",null,true],[\"o\",\"body of five$l\"],[\"n5\",\"body of five$l$l\"]]"
@@ -362,9 +394,9 @@ t_startoutyes() {
   [ "$RC" = 0 ] && [ "$(jq -c '.body' "$STUB/brief")" = "\"body of 5$l\\n$l\"" ] \
     || fail "cardissueof c1-5 5 (exit $RC), after relkeep(), n5 took the line out, o wrote it again and o's next version was deleted, did not give o's line: $(cat "$STUB/brief"); $(cat "$T/$CASE/run.out")"
   # A kept place that is lost, or stale (its version has other text): no line counts, and the lost one is said.
-  rm "$ST/released-bodies/5.rev"; noyes5 "[$h,[\"m\",\"body of 5$l\"],[\"o\",\"body of 5$l$l\"]]" "o's copy, with no kept place"
+  rm "$ST/released-bodies/5.rev"; yes5 "[$h,[\"m\",\"body of 5$l\"],[\"o\",\"body of 5$l$l\"]]" "\"$l\"" "o's copy, with no kept place"
   grep -q 'is not kept, so no line added since counts' "$T/$CASE/run.out" || fail "the lost place of #5 was not said: $(cat "$T/$CASE/run.out")"
-  echo 2 > "$ST/released-bodies/5.rev"; noyes5 "[$h,[\"m\",\"body of 5$l\"],[\"o\",\"body of 5$l$l\"]]" "o's copy, with the kept place at o's other text"
+  echo 2 > "$ST/released-bodies/5.rev"; yes5 "[$h,[\"m\",\"body of 5$l\"],[\"o\",\"body of 5$l$l\"]]" "\"$l\"" "o's copy, with the kept place at o's other text"
 }
 # The owner's yes after the release of #5, with a version deleted from its history. Bug: n5's old edit deleted after
 # the pick (GitHub keeps it with no text) made the whole history unread, so the Board's later yes was lost and the

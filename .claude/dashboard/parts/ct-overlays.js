@@ -51,6 +51,10 @@
     el.hidden = false;
     if (button) button.setAttribute('aria-expanded', 'true');
     if (kind === 'popover') return;
+    // A tip open outside el closes: the tip box sits above #overlay-bg (ct-shell.css), and an overlay that only hid
+    // the one before it (the Inspector, on Ctrl+K) leaves the tip's item connected, so nothing else closes it.
+    const app = env && env.app;
+    if (app && app.tipAt && !el.contains(app.tipAt)) app.closeTip();
     const bg = byId('overlay-bg');
     bg.classList.toggle('center', kind === 'modal');
     if (el.parentElement !== bg) bg.append(el);
@@ -96,6 +100,9 @@
     else { el.tabIndex = -1; into(el); }
   }
   const shows = (el) => { const s = current(); return Boolean(s && s.el === el); };
+  // Whether the overlay shown is busy with a request it cannot stop (aria-busy="true": Bulk Optimize filing): it stays
+  // open, on Esc and on the palette (Ctrl+K or its button), which would close it and hide its progress.
+  const busy = () => { const s = current(); return Boolean(s && s.el.getAttribute('aria-busy') === 'true'); };
   // Tab and Shift+Tab go round the controls of the modal or the drawer, and into it from outside.
   function trap(e, el) {
     const f = focusables(el), at = document.activeElement;
@@ -111,8 +118,7 @@
     const s = current();
     // Esc that closes an overlay goes no further: the page behind does not act on it too (a lane kind Rules holds, the
     // 3D View's full window).
-    // An overlay busy with a request it cannot stop (aria-busy="true": Bulk Optimize filing) stays open.
-    if (e.key === 'Escape') { if (s) { e.preventDefault(); e.stopImmediatePropagation(); if (s.el.getAttribute('aria-busy') !== 'true') close(true); } return; }
+    if (e.key === 'Escape') { if (s) { e.preventDefault(); e.stopImmediatePropagation(); if (!busy()) close(true); } return; }
     if (s && s.kind !== 'popover') {
       // A shortcut is a default no other handler acts on (app.js's keys and the shell's skip a key with it).
       if (e.key === 'Tab') trap(e, s.el);
@@ -166,6 +172,7 @@
   let hits = [], at = 0, all = CT.PALETTE;
   // from: the control pressed to open it, if any (where Esc gives the focus back).
   function palette(from = null) {
+    if (busy()) return;
     const input = byId('cmdk-in');
     input.value = '';
     all = entries();

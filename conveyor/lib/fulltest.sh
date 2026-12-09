@@ -642,7 +642,7 @@ releasestop() { # [<version> | <since>]
   [ $rc != 0 ] || wholegone release "$(jq -c --argjson p "$p" --arg s "$s" 'select(.pid == $p and .since == $s)' "$RELRUN" 2>/dev/null)" \
     || echo "conveyor: release-run stop: its line of $WHOLERUNS could not be written" >&2
   [ $rc != 0 ] || relrec --argjson p "$p" --arg s "$s" --arg t "$(clock)" 'if .pid != $p or .since != $s then .
-    elif .ended != null then .state = (.endState // .state) | del(.coverage, .endState) | .reasons += ["the coverage map was stopped by the owner"]
+    elif .ended != null then '"$RELCOVOFF"' | .reasons += ["the coverage map was stopped by the owner"]
     else . + (.counts // {}) | del(.counts, .coverage) | .state = "stopped" | .ended = $t | .reasons = ["stopped by the owner"] end'
   [ -z "$lk" ] || exec {lk}>&-
   # Not the lock, but another run's record: that run took the lock once this one's processes had let it go.

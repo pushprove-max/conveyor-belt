@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Board cards part's "Waiting on" chip (parts/board-cards.js waitingChip), run with plain-data stand-ins for the
-// page's parts: each part it draws is an object that says which part made it, so no page is needed.
+// page's parts: each part it draws is an object that says which part made it, so no page is needed. Its pick state
+// (pickState) on plain data. Its reason chips (chipsOf) and the Held groups of parts/board-filters.js (groupOf). And the Undo of a
+// queue move (parts/board-rows.js pinsBack), with the send it makes caught.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -15,6 +17,7 @@ const ctx = {
   h: el,
   chip: (text) => ({ chip: text }),
   issueLink: (x) => ({ link: x.name || `#${x.issue}` }),
+  depRef: (n) => `#${n}`,
   text: {
     issueRef: (_url, r) => (typeof r === 'number' ? { issue: r } : r === 'tools #7' ? { issue: 7, name: r } : null),
     named: (kind, text) => ({ named: kind, text }),
@@ -22,7 +25,10 @@ const ctx = {
   },
 };
 const issues = (xs) => (Array.isArray(xs) ? xs : []);
-const { waitingChip } = parts['board-cards']({ S: { ctx, d: {} }, issues, slicesOf: () => [], partChip: (x) => ({ part: x }) });
+const { waitingChip, chipsOf } = parts['board-cards']({ S: { ctx, d: {} }, issues, slicesOf: () => [], partChip: (x) => ({ part: x }) });
+// The Board filters part (parts/board-filters.js), for its Held groups (groupOf, groupTitle).
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/board-filters.js', import.meta.url), 'utf8'), { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } } });
+const { groupOf, groupTitle } = parts['board-filters']({ S: { ctx, d: {} }, issues });
 
 // Bug it catches: a same-owner reference that issueRef cannot read ("tools #0": GitHub rejects issue 0, and the wait
 // stays) was drawn as a card chip, as if it named a card. A card id stays a card chip and a read issue a link.
@@ -33,4 +39,89 @@ test('waitingChip: an issue reference it cannot read is its text, a card id a ca
   const names = twelve.kids.find((x) => x && x.list).list;
   // Made plain first: the part's arrays and objects are of the vm's realm, which deepEqual tells apart.
   assert.deepEqual(JSON.parse(JSON.stringify(names)), ['tools #0', { named: 'card', text: card }, { link: 'tools #7' }]);
+});
+
+// Bug it catches: an issue whose landed card is all that holds it, open for unmet Done-when items (the snapshot's
+// landedOpen), sat among the issues that wait for the owner, and its chip said only "Card landed". Run before the
+// cases below, which give the part another S.
+test('groupOf and chipsOf: a landed card open for unmet items is a Held group of its own, its chip says how many', () => {
+  const landed = { issue: 5, landedOpen: 2, reasons: [{ kind: 'card', step: 'landed', open: 2 }] };
+  assert.equal(groupOf(landed), 'landedOpen');
+  assert.equal(groupTitle('landedOpen'), 'Landed, open for unmet items');
+  assert.deepEqual(Array.from(chipsOf(landed)), ['Landed, open for 2 item(s)']);
+  const done = { issue: 6, landedOpen: 0, reasons: [{ kind: 'card', step: 'landed', open: 0 }] };
+  assert.equal(groupOf(done), 'card', 'a landed card with nothing open stays in Already has a card');
+  assert.deepEqual(Array.from(chipsOf(done)), ['Card landed']);
+});
+
+// The part's Start now line and pick state on a project's data (d) and the control record the host just answered (ctl).
+function picking(d, ctl) {
+  const S = { d, ctl, ctx: { machineState: () => 'running', pausedSaid: (st) => (st === 'running' ? null : `${st}.`) } };
+  const own = (x) => ({ building: issues(x.building), review: issues(x.review) });
+  const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+  return parts['board-cards']({ S, issues, num, ownCols: own, ctl: () => S.ctl || d.control });
+}
+
+// Bug it catches: a Run the host took before the snapshot showed it was judged by the Board's own copy of the
+// picker's checks, with today's spend that counts steps priced as an estimate ($9.0932 of a $10 limit), so the Board
+// said "paused by daily limit" while the picker, which leaves those steps out ($8.99), ran. The state is the engine's
+// for a record of mode run (the snapshot's runState).
+test("pickState: a Run the host took shows the engine's state for mode run, not the Board's own count", () => {
+  const d = { repo: 'r', control: { mode: 'pause' }, state: 'paused', runState: 'running', todayUsd: 9.0932, guard: null };
+  const ctl = { mode: 'run', guard: null, rules: { dayusd: 10 } };
+  assert.equal(picking(d, ctl).pickState().st, 'running');
+  assert.equal(picking({ ...d, runState: 'paused by guard' }, ctl).pickState().st, 'paused by guard', 'a hold the engine gives shows');
+});
+
+// Bug it catches: Start now promised "the next pick" when nowroom() (lib/control.sh) could still hold the issue: a
+// project only resuming (a Run whose raised daily limit no snapshot judged yet), or fewer than nowMax rows marked
+// beyond the cap while a card that took such a slot still pushes (its row has no beyond). The line names the rule.
+test('nowSaid: a resuming project or a belt below nowMax never promises the next pick', () => {
+  const now = { beyond: 'control now' }, d = { repo: 'r', loop: true, state: 'running', control: { mode: 'run' }, nowMax: 3, guard: null };
+  const rule = /#7 starts at the first pick with room for it: a free slot under the cap, else a slot beyond the cap while fewer than 3 Start now cards run there\./;
+  const pushing = picking({ ...d, building: [now, now, {}] }, null).nowSaid('7');
+  assert.match(pushing, rule);
+  assert.doesNotMatch(pushing, /next pick/, `below nowMax: ${pushing}`);
+  const back = { ...d, control: { mode: 'pause', guard: 50, rules: { dayusd: 50 } }, state: 'paused', runState: 'paused by daily limit', todayUsd: 95 };
+  const resuming = picking({ ...back, building: [now, now], review: [now] }, { mode: 'run', guard: 50, rules: { dayusd: 100 } }).nowSaid('7');
+  assert.match(resuming, /^Conveyor checks the weekly-limit guard and the daily limit at the next pick\./, `resuming: ${resuming}`);
+  assert.match(resuming, rule);
+  assert.doesNotMatch(resuming, /starts at the next pick|that is the next pick/, `resuming: ${resuming}`);
+});
+
+// Bug it would catch: the Undo of a queue move that pinned 51 issues, with no pins before, sends only the first unpin
+// of 50 (the host takes at most 50 a request), so #51 stays pinned. Each unpin waits for the one before.
+test('pinsBack: the Undo of a move that pinned 51 issues unpins all 51, 50 a request', async () => {
+  const rows = {};
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/board-rows.js', import.meta.url), 'utf8'),
+    { window: { DASH_APP: { part: (name, fn) => { rows[name] = fn; } } } });
+  const sent = [], moved = Array.from({ length: 51 }, (_, i) => String(i + 1));
+  const { pinsBack } = rows['board-rows']({ S: { d: { repo: 'r' } }, issues, ctl: () => ({ order: [] }), say: () => {},
+    send: (action, ns) => { sent.push([action, [...ns]]); return Promise.resolve(true); } });
+  await pinsBack([], moved, 'r');
+  assert.deepEqual(sent, [['unpin', moved.slice(0, 50)], ['unpin', ['51']]]);
+});
+
+// Bug it catches: pickState took the guard and the daily limit from a control answer (a Rules save of the guard, or a
+// Hold after `control rules dayusd=20`) while the state, today's spend and the guard's reading were still the older
+// snapshot's, so the bar said "$9.20 reached 90% of $20.00", or "paused at 90%" at a reading of 62%. The state the
+// snapshot gave is said with that snapshot's own guard and limit: a daily-limit pause through pausedSaid, a weekly
+// guard pause through the snapshot's own guard line (guardSaid, which a guard of 90% against the snapshot's 50% skips).
+test('pickState: a snapshot state is said with that snapshot\'s guard and limit, not a newer answer\'s', () => {
+  let said = null;
+  const pausedSaid = (st, repo, guard, reason, o) => { said = { st, guard, limit: o.limit, reading: o.reading }; return 'line'; };
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  // The newer answer (a guard of 90%, a limit of $20) came after a snapshot read with a guard of 50% and a limit of $10.
+  const stateOf = (state) => {
+    said = null;
+    const S = { ctx: { pausedSaid }, ctl: { mode: 'run', guard: 90, rules: { dayusd: 20 } },
+      d: { repo: 'sample', state, reason: null, todayUsd: 9.2, guard: { at: 50, reading: 62, said: 'paused at the weekly guard of 50%: the reading is 62%' },
+        control: { mode: 'run', guard: 50, rules: { dayusd: 10 } } } };
+    return parts['board-cards']({ S, num, ctl: () => S.ctl || S.d.control }).pickState();
+  };
+  assert.equal(stateOf('paused by daily limit').st, 'paused by daily limit');
+  assert.deepEqual(said, { st: 'paused by daily limit', guard: 50, limit: 10, reading: 62 });
+  assert.deepEqual(JSON.parse(JSON.stringify(stateOf('paused by guard'))),
+    { st: 'paused by guard', why: 'Paused at the weekly guard of 50%: the reading is 62%.' });
+  assert.equal(said, null, 'the guard pause is not said again with the newer guard of 90%');
 });

@@ -136,8 +136,8 @@ test('v2 Setup: Lanes keeps the lanes past the default cap, and Next does not cu
 });
 
 // Bug: with a preset of Cards at once 2 picked, in a project at cap 3 with Card 3 at Test fixes, Setup drew Lanes for
-// the preset's 2 cards: GitHub issues given to Card 1 sent two lanes and the host dropped Card 3's Test fixes, with an
-// Undo that put back only the two. A preset holds no lanes, and a click on Lanes keeps Cards at once at its value now,
+// the preset's 2 cards: GitHub issues given to Card 1 sent two lanes and the host dropped Card 3's Test fixes, and
+// Setup offers no Undo to put them back. A preset holds no lanes, and a click on Lanes keeps Cards at once at its value now,
 // so Lanes is drawn at the cap in force whether or not a lane past the preset's cap has kinds.
 for (const [shape, lanes, want] of [['Card 3 at Test fixes', [[], [], ['test']], [['issue'], null, null]], ['three open lanes', [[], [], []], [['issue'], null, null]]]) {
   test(`v2 Setup: a preset's Cards at once 2 and a Lanes edit at cap 3 with ${shape}`, async () => {
@@ -322,6 +322,20 @@ test('v2 Setup: Next waits while a dollar limit row has an amount typed in Other
   assert.deepEqual(await sent(w, () => act(rowOf(w, 'dayusd'), 'usd-set-dayusd').click()), [{ action: 'rules', args: ['dayusd=37'], repo: 'sample', setup: true }], 'usd-set-dayusd with 37 typed sends it');
 });
 
+// Bug: Back stayed on while Next's save was out, so a Back during Sending showed the step before, and the save's
+// answer then moved two steps past it (from + 1 of the step Next was pressed on).
+test('v2 Setup: Back is off while Next saves, and the answer shows the step after the one Next was pressed on', async () => {
+  const w = rulesPage();
+  deliver(w, snap(null));
+  await toStep(w, 'Spend & limits');
+  const after = steps(w)[steps(w).indexOf(step(w)) + 1];
+  act(box(w), 'onboard-next').click();
+  assert.equal(act(box(w), 'onboard-back').disabled, true, 'onboard-next on Spend & limits: Back while the save is out');
+  act(box(w), 'onboard-back').click();
+  await settle(); await settle();
+  assert.equal(step(w), after, 'onboard-next then onboard-back on Spend & limits: the step shown once the save returns');
+});
+
 // Bug: the setup took the click on the pressed Off before the row could close Other, so Other and its error stayed
 // open and the row stayed a draft, not set.
 test('v2 Setup: the pressed Off of a dollar row closes Other and its error, and sets the row', async () => {
@@ -361,6 +375,22 @@ test('v2 Setup: a Serena box click sends, and an edit to a saved ssh box waits t
   assert.equal(step(w), '4. Testing & checks', 'onboard-next with the saved ssh target edited stays on the step');
 });
 
+// Bug it catches: an edit to the target of a saved ssh box stayed a draft after the saved target was typed back, so Keep
+// as shown and Next still asked to save or cancel a change that was no longer on screen.
+test('v2 Setup: a saved ssh target typed back is no draft, and Keep as shown sets the row', async () => {
+  const d = snap(null);
+  d.panels.rules.data.control.suiteMachine = { kind: 'ssh', target: 'ci@old.example.com' };
+  const w = rulesPage();
+  deliver(w, d);
+  await toStep(w, 'Testing & checks');
+  const target = act(box(w), 'suite-ssh-target'), type = (v) => { target.value = v; target.dispatchEvent(new w.Event('input', { bubbles: true })); };
+  type('ci@new.example.com');
+  type('ci@old.example.com');
+  assert.equal(rowOf(w, 'suite').querySelector('[data-draft="true"]'), null, 'suite-ssh-target typed back to the saved target leaves no draft mark');
+  assert.deepEqual(await sent(w, () => act(box(w), 'onboard-keep-suite').click()), [], 'onboard-keep-suite with the saved target typed back sends nothing');
+  assert.equal(rowOf(w, 'suite').dataset.set, 'true', 'onboard-keep-suite with the saved target typed back sets Release suite runs on');
+});
+
 // Bug: the setup draws every Rules panel row to read them and to show a step, and the Release suite row started its
 // devbox check from each draw: opening the Board for a project with a rule left to confirm could lease a Namespace
 // devbox before the step with that row was shown. The setup is drawn on the Rules destination only, whose Rules panel
@@ -376,4 +406,17 @@ test('v2 Setup: the Release suite machine check starts only on the step that sho
   const seen = [[step(w), checks(await sent(w, () => {}))]];
   for (let i = 0; i < 9 && !step(w).includes('Testing & checks'); i += 1) { const n = checks(await sent(w, () => act(box(w), 'onboard-next').click())); seen.push([step(w), n]); }
   assert.deepEqual(seen, seen.map(([s], i) => [s, i === 0 ? 1 : 0]), 'one suite-machine-check, the Rules panel\'s own as the tab shows');
+});
+
+// Bug it catches: with the setup open, each Rules part that changed only its readAt (every refresh of an idle Board)
+// rebuilt the setup's rows (onbDraw), so the control in focus was replaced on each poll.
+test('v2 Setup: a Rules part that changes only its readAt keeps the open setup\'s rows in place', () => {
+  const w = rulesPage();
+  deliver(w, snap(null));
+  const row = box(w).querySelector('.onboard-body .rules-row');
+  assert.ok(row && !box(w).hidden, 'the setup opens with a rule row');
+  const d = snap(null);
+  d.panels.rules.data.readAt = new Date(w.clock + 1000).toISOString();
+  next(w, d);
+  assert.equal(box(w).querySelector('.onboard-body .rules-row'), row, 'a part new only in its readAt (+1 s) left the first setup row the same node');
 });

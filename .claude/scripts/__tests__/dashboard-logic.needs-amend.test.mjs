@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: Apache-2.0
+// Needs you's Change Done-when check, data alone (parts/needs-amend.js whyNot()): the items it lets the page send are
+// the ones the server's part_ok() takes; and the note after a change (amendDone()). The part file is run in a bare context that gives it only DASH_APP.part, so
+// no page is built.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+let api = null;
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/needs-amend.js', import.meta.url), 'utf8'),
+  { window: { DASH_APP: { part: (name, fn) => { api = fn({}); } } } });
+
+// Bug it catches: a pasted no-break space passed the page's check (it looked only for control characters), and the
+// server's isprintable() refused it with a bare 400 that named no line.
+test('whyNot: a line with a no-break space is refused by its line; plain spaces are sent', () => {
+  assert.equal(api.whyNot('- Keep the total.\n- Keep the total.'), 'line 2 is not one item: start it with a dash and a space, and use no tab and only plain spaces');
+  assert.equal(api.whyNot('- Keep the total.\n\n- Keep the count.'), '');
+});
+
+// Bug it catches: a part cut from a grown change had the box too, and the engine refused each change of it, as no
+// split line names that part (partamendon(), conveyor/lib/partwait.sh).
+test('amendable: a part cut from a grown change has no Change Done-when; a split part has it', () => {
+  assert.equal(api.amendable({ name: 'Split part of #1453', part: { n: 3, of: 3, grown: true } }), false);
+  assert.equal(api.amendable({ name: 'Split part of #1453', part: { n: 2, of: 3 } }), true);
+});
+
+// Bug it catches: the note after Change Done-when told the owner to use Retry fresh on a part that waits on a shut
+// sibling, whose row has no Retry fresh (panels/needs.js hasFresh).
+test('amendDone: the note names Retry fresh only for a part whose row has it', () => {
+  assert.equal(api.amendDone('Split part of #7', false), 'Done-when changed. Retry builds Split part of #7 against the new items.');
+  assert.equal(api.amendDone('Split part of #7', true), 'Done-when changed. Retry or Retry fresh builds Split part of #7 against the new items.');
+});

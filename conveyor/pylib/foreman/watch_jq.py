@@ -30,7 +30,8 @@ PUSHED = r'''def pushed($hist): [.health.unpushed | arrays | .[] | objects | .ca
 # (rows.jq), its blocked and stuck lines (who) with " (card <id>)", as follow-ups share a name; one of no name by its card ID.
 REF = r'''def ref: (.name | strings) // (.issue | numbers | select(. > 0) | "#\(.)") // (.card | strings) // "#\(.issue)"; def who: ref + (if (.name | type) == "string" and (.card | type) == "string" then " (card \(.card))" else "" end);'''
 
-ONE = r'''def one: tostring | gsub("\\s+"; " ") | .[0:240];'''
+# A line's text on one line (squeeze), cut at onecap characters (one): a check of whether a text fits uses the same two.
+ONE = r'''def squeeze: tostring | gsub("\\s+"; " "); def onecap: 240; def one: squeeze | .[0:onecap];'''
 
 # A snapshot's problems, one per line: <key> TAB <kind> TAB <issue numbers, "#n" by spaces> TAB <text>. Fails for
 # anything but a snapshot holding a health record. idle is a candidate here: record() reports it on its second poll.
@@ -84,7 +85,8 @@ PROBLEMS_BODY = r'''
     # An awaited landing while another awaited issue of this record is on the belt, not blocked, is "held landing": poll() sends
     # the held ones in one wake once none is left (holdlandings()). A held landing kept in conveyor-held.txt that this
     # snapshot and its history no longer list (kept, which record() gives unless the history was asked for and did not
-    # read: it landed over 7 days ago) is made again from the kept row, so it still goes.
+    # read: it landed over 7 days ago) is made again from the kept row, so it still goes, but only while its issue is still
+    # awaited at that count ($await): a "-<issue>" line ends the wait of a landing already held too.
     (([$snap.belt | arrays | .[] | objects | select(.landed != true) | .issue | numbers | select(IN($await[][0]) and IN($pushed[]) == false)]
         - [$snap.health.blocked | arrays | .[] | objects | .issue | numbers]) as $flying
       | (if ($flying | length) > 0 then "held landing" else "landed" end) as $kind
@@ -93,7 +95,7 @@ PROBLEMS_BODY = r'''
             | .sha | strings | select(. != "")) // "") as $sha
         | ["landed:\(.[0]):\(.[1])", $kind, "#\(.[0])", "#\(.[0]) landed\(if $sha == "" then "" else " as \($sha[0:12])" end): your step is due"]),
         ([$await[] | select(.[0] | IN($pushed[])) | "landed:\(.[0]):\(.[1])"] as $fresh
-        | $ARGS.named.kept // [] | .[] | select(.key | IN($fresh[]) | not) | [.key, $kind, .issues, .text])),
+        | $ARGS.named.kept // [] | .[] | select(.key | IN($await[] | "landed:\(.[0]):\(.[1])") and (IN($fresh[]) | not)) | [.key, $kind, .issues, .text])),
     owed($pushed), # an owed-check line of state.md whose issue landed (OWED), once a line
     # A held follow-up card not on the belt whose `Where:` file has a commit on main since the card was made (the
     # snapshot's queue.cards fileChanged, pylib/snapshot/parts.py fufiles()): once a card and commit, as its key holds
@@ -132,7 +134,8 @@ PROBLEMS_BODY = r'''
           | ((($snap.control | objects | .landAs) // $snap.packLandAs) == "pr"
               and (($snap.control | objects | .prMerge) // $snap.packPrMerge) == "button") as $bymerge
           | ([$snap.health.landingPr | objects | select(.merged == null and .closed == null) | .number | numbers][0]) as $pr
-          # landingMerged: the last landing pull request merged (landingPr drops it), named only if each fix went in by it or an earlier one.
+          # landingMerged: the last landing pull request merged (landingPr drops it), named only if each fix is in its issues
+          # (health's landingMerged.issues: the issues its pushes, or an earlier one's, close, and those of the cards it carried).
           | ([$snap.health.landingMerged | objects | select(.issues | arrays | . as $in | all($fx[]; .issue | IN($in[]))) | .number | numbers][0]) as $merged
           | (if .restarted != null then select($now - (.restarted | fromdate? // $now) >= 2 * $poll)
               | ["restart", "release-prep was started again at \(.restarted), but no run began: run `conveyor.sh release-run prep \($v)`"]
@@ -168,7 +171,7 @@ PROBLEMS_BODY = r'''
            "push blocked: \($e.check // "a check" | one) failed after \(($e.name | strings) // ($e.issue | numbers | select(. > 0) | "#\(.)") // ($e.card // "the last landing" | one))"
            # Not "will not pass on a retry" once its fix card landed: the next push holds the fix.
            + (if $f.state == "landed" then "" else "; it will not pass on a retry" end)
-           + if $fly then "; its fix card \($f.card | one) is in flight, in its \($f.state | one) step: the push waits until it lands on main, and nothing is asked of you" elif $f == null then "" else (if $f.card == null then "; its fix card is not picked yet" elif $f.state == "landed" then "; its fix card \($f.card | one) landed" else "; its fix card \($f.card | one) is \($f.state)" end) + if $f.state == "landed" and ([$snap.control | objects | .rules | objects | .push] == [false]) then ", and the rule Push when a card lands is off: push main (Push now)" elif .loop != true then ", and no loop is running to pick it or push main: start the loop" elif $f.state == "queued" and .state != "running" then ", and the loop is \(.state), so it picks no card: resume the loop" else ": the push waits until a fix lands on main" end end
+           + if $fly then "; its fix card \($f.card | one) is in flight, in its \($f.state | one) step: the push waits until it lands on main, and nothing is asked of you" elif $f == null then "" else (if $f.card == null then "; its fix card is not picked yet" elif $f.state == "landed" then "; its fix card \($f.card | one) landed" else "; its fix card \($f.card | one) is \($f.state)" end) + if $f.state == "landed" and ([$snap.control | objects | .rules | objects | .push] == [false]) then ", and the rule Push when a card lands is off: push main (Push now)" elif .loop != true then ", and no loop is running to pick it or push main: start the loop" elif $f.only == true then ", and the loop runs only the issues given to --only, so it picks no fix card: stop it and start the loop without --only" elif $f.state == "queued" and .state != "running" then ", and the loop is \(.state), so it picks no card: resume the loop" else ": the push waits until a fix lands on main" end end
            # The end of the failed test files' output in the check's (pushError.excerpt, conveyor/lib/pushrun.sh
            # hookexcerpt()), whole, on one line: so the
            # Foreman can judge the failure with no run again (issue 2707).
@@ -241,7 +244,7 @@ PROBLEMS_BODY = r'''
         elif $k == "engines" then ["engines\($id)", "engine update not taken", "", "the plugin commit \(.commit // "") was not taken: \(.reason // "")" | one]
         elif $k == "testRules" then ["testRules\($id)", "test issues held", "", "the test rules matched \(.matched) files, over the cap of \(.cap) a day, so they filed none" | one]
         elif $k == "prices" then (.models | arrays | map(tostring) | select(. != [])) as $m | ($m | length) as $c | "\($c) models the belt runs or offers have no price; add them on the Board (Rules, Model prices) or with conveyor.sh prices add or prices alias" as $h | " (conveyor.sh prices missing lists them)" as $w
-          | def names($i): if $i == 0 then $h + $w elif $i == $c then "\($h): \($m | join(", "))" else "\($h): \($m[0:$i] | join(", ")) and \($c - $i) more\($w)" end; ([range(1; $c + 1) | select(names(.) | gsub("\\s+"; " ") | length <= 240)] | last // 0) as $n | ["prices:\($m | join(","))", "models with no price", "", names($n) | one] # advice first, then whole names that fit in 240 characters (#2008)
+          | def names($i): if $i == 0 then $h + $w elif $i == $c then "\($h): \($m | join(", "))" else "\($h): \($m[0:$i] | join(", ")) and \($c - $i) more\($w)" end; ([range(1; $c + 1) | select(names(.) | squeeze | length <= onecap)] | last // 0) as $n | ["prices:\($m | join(","))", "models with no price", "", names($n) | one] # advice first, then whole names that fit in 240 characters (#2008)
         elif $k == "asks" then ["asks\($id)", "card asks you", $n, "\(if $n == "" then who else "\($n) (card \(.card // ""))" end) asks you: \(.question // "")" | one] elif $k == "unserved" then ["unserved:\(.kind)", "kind no lane takes", "", "no lane takes \(.kind) cards: \(.count) queued (Rules, Lanes)" | one]
         elif $k == "tests" then ["tests:\(.issue)", "tests failing on main", $n,
           "the whole test fails on main (\(if $n == "" then "no issue filed" else $n end)): \(.cases | if type == "array" then map(tostring) | join(", ") else "no case named" end)" | one]
@@ -293,7 +296,7 @@ HELDWHY = r'''def num: if type == "number" then "#\(.)" else tostring end;
   def heldwhy($h): ($h.reasons | arrays | any(.[]; objects | .kind == "card" and .step == "closed")) as $closed | ((($h.sliceCards // []) | length > 0) and $closed) as $cards | ($cards or ((($h.umbrella // []) | length > 0) and $closed)) as $split
     | if .kind == "you" then (if $split then empty elif (.changed | type) == "string" then "changed by @\(.changed) after your yes: read it again, then control release" else "your hold: control release" end)
     elif .kind == "label" then "label \(.label): remove the label"
-    elif .kind == "rule" then "rule \(.rule): \(if ((.rule | strings | startswith("the line \"")) // false) then "edit the Depends on: line of #\($h.issue)" else "change the rule" end)" elif .kind == "standing" then "rule no live benefit: ask the owner; on yes, comment a \"Benefit approved: <reason>\" line on the issue"
+    elif .kind == "rule" then "rule \(.rule): \(if ((.rule | strings | startswith("the line \"")) // false) then "edit the Depends on: line of \($h.issue | num)" else "change the rule" end)" elif .kind == "standing" then "rule no live benefit: ask the owner, and on yes comment a \"Benefit approved: <reason>\" line on the issue"
     elif .kind == "waits" then "waits for \(.waitsFor | arrays | map(num) | join(" "))"
     elif .kind == "approve" then "waits for your yes"
     elif .kind == "card" and .step == "closed" and $split then (if $cards then ($h.sliceCards | map(select(.state | IN("landed", "ended") | not) | .card + (if .state == "shut" then " (shut)" else "" end)) | "held as the umbrella of a split: \(if . == [] then "each slice landed\(if any($h.sliceCards[]; .state == "ended") then " or was shut" else "" end); the loop closes it at its next turn" else "waits for \(join(" "))" end)") else "split: waits for its parts \($h.umbrella | map(num) | join(" "))" end)
@@ -335,11 +338,16 @@ STATUS_BODY = HELDWHY + r'''
   # Each queued kind no lane takes while laneLend is off (queue.unserved, snapshot.sh). Not "cannot start": the loop can still start one with no lane (a retried issue a card waits on, a main-red fix past the cap: lib/run.sh turnpick()).
   (.queue.unserved | arrays | .[] | objects | "no lane takes \(.kind) cards: \(.count) queued (Rules, Lanes)"),
   ([.queue.order | arrays | .[] | objects | select(.release | strings | . != "")] | group_by(.release)[] | "waits for release \(.[0].release): " + (map(.issue | num) | join(" "))), (.control.order | arrays | select(length > 0) | "pinned: " + (map(num) | join(" "))), (.control.now | arrays | select(length > 0) | "now: " + (map(num) | join(" "))), # the pinned order (control order), first to last, then the now list (control now) the next pick starts before it: an issue as #<n>, a card id as its text
+  # A snapshot built before the last change of the control record (controlNewer, snapprint() in commands/snapshot.sh):
+  # snapheld() lays the record's order and now lists over the kept ones, but keeps them when the record does not read.
+  (select(.controlNewer == true) | "the control record changed after the snapshot (as of \(.snapshotAt // "an unknown time")): its pinned and now lines can be behind"),
   # Each held issue with what holds it and the step that clears it, from its reasons (snapshot.sh, open.held), then when the owner released it (released, #1627); none: the number alone. Then each other open issue the owner released (control.released): one released into the queue.
   # An issue whose landed card is all that holds it and that stays open for unmet Done-when items (landedOpen, a whole number of 1 or more:
   # snapopen.py) waits for no one: it is on a line of its own, not in the held line.
   def lopen: [.landedOpen | numbers | select(. >= 1 and . == floor)] != [];
   ([.open.held | arrays | .[] | objects | select(lopen | not)] | select(length > 0) | "held: " + (map(. as $h | heldtext($h) as $w | ($h.issue | num) + (if $w == "" then "" else " (\($w))" end)) | join(" "))),
+  # open null: gh did not list the open issues (snapshot.sh), so no held line can be made, and the status says so.
+  (select(type == "object" and has("open") and .open == null) | "held: unknown, the open issues could not be read"),
   ([.open.held | arrays | .[] | objects | select(lopen)] | select(length > 0) | "landed, open: " + (map("\(.issue | num) (landed, open for \(.landedOpen) item(s))") | join(" "))),
   ([.open.held | arrays | .[] | objects | .issue] as $hn | [.open.issues | arrays | .[] | objects | .issue] as $on | [.control.released | objects | to_entries[] | (.key | tonumber?) as $n | select(($n | IN($on[])) and ($n | IN($hn[]) | not)) | {n: $n, at: (.value | if type == "object" then .at else . end)}] | sort_by(.n) | select(length > 0) | "released by you: " + (map("\(.n | num) at \(.at)") | join(", "))),
   (.selfheals | objects | healsline), # never a "needs you" (common_wake.py HEALSDEF)

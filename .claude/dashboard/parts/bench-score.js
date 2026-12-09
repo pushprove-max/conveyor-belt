@@ -131,8 +131,12 @@
 
   // ---- hidden tests and patch quality ----
   const CLASSES = [['resolved', 'Resolved'], ['broke', 'Fixed, but broke other tests'], ['partial', 'Partial fix'], ['nofix', 'No fix'], ['nopatch', 'No patch (blocked, empty or did not fire)']];
+  // An arm's rows are keyed by the arm (its bar here, a table's row by byArm), not by its label or place: the page is
+  // drawn in place (ctx.patch), and an arm that stays keeps its own nodes when another arm leaves or its version changes.
+  const byArm = (rows) => (tr, i) => { tr.dataset.arm = rows[i].a.arm; };
   function classBar(r) {
     const row = h('div', 'bench-crow'), head = h('div', 'bench-row bench-space'), strip = h('div', 'bench-classes');
+    row.dataset.key = `bar:${r.a.arm}`;
     // The arm's score as count tiles: resolved (ok) and broke tests (bad), or Hidden tests not kept.
     const T = K.B.ctx.text, said = h('span', 'fact-row bench-cscore');
     said.append(T.count(r.k, 'resolved', 'ok'), r.cls === null ? T.measure('Hidden tests', K.NOT_KEPT) : T.count(r.of('broke'), 'broke tests', 'bad'));
@@ -162,7 +166,7 @@
       'What the official harness found in each arm\'s patch, task by task. A task resolves only when every fail-to-pass test passes and no pass-to-pass test breaks.');
     const leg = h('div', 'bench-legend');
     CLASSES.forEach(([k, l]) => leg.append(K.add(h('span'), [h('i', `bench-c-${k}`), l])));
-    s.append(...L.rows.map(classBar), leg, K.table(['Arm', ['Fail-to-pass passed', 'r'], ['Pass-to-pass broken', 'r'], ['Partial fixes', 'r']], L.rows.map((r) => testsRow(r, L))),
+    s.append(...L.rows.map(classBar), leg, K.table(['Arm', ['Fail-to-pass passed', 'r'], ['Pass-to-pass broken', 'r'], ['Partial fixes', 'r']], L.rows.map((r) => testsRow(r, L)), null, byArm(L.rows)),
       K.note('"Fixed, but broke other tests" is the costliest failure: the issue looks fixed, and something else stops working. Conveyor\'s test step runs the touched tests, so it breaks fewer.'));
     return s;
   }
@@ -178,7 +182,7 @@
     s.append(K.table(['Arm', ['Clean', 'r'], ['Lint clean', 'r'], ['≤ 2× ref', 'r', 'At most twice the size of the reference fix'], ['Strays', 'r', 'Changes a file the reference fix does not touch'],
       ['Proves fix', 'r', 'Adds a test that fails on the base commit and passes with the patch']], L.rows.map((r) => [K.armSaid(r.a),
       { v: r.clean === null ? K.NOT_KEPT : [h('b', null, String(r.clean)), `/${r.k}`], c: 'r' }, qcell(rate(r, boolOf('lintClean')), 0.9),
-      qcell(rate(r, (c) => (sizeOf(c) === null ? null : sizeOf(c) <= 2)), 0.75), qcell(rate(r, boolOf('strays')), 0.15, true), qcell(rate(r, boolOf('provesFix')), 0.5)])),
+      qcell(rate(r, (c) => (sizeOf(c) === null ? null : sizeOf(c) <= 2)), 0.75), qcell(rate(r, boolOf('strays')), 0.15, true), qcell(rate(r, boolOf('provesFix')), 0.5)]), null, byArm(L.rows)),
     K.kv([['Clean', 'Resolved, lint clean, at most twice the size of the reference fix, and no file the reference fix leaves alone.'], ['Lint clean', 'No new pyflakes finding (ruff, rules F) in the Python files the patch changes.'],
       ['Strays', 'The patch changes a file the reference fix does not touch.'], ['Proves the fix', 'The patch adds a test that fails on the base commit and passes with the patch.']]));
     return s;
@@ -204,7 +208,7 @@
   }
   function loc(L) {
     const s = K.box('Lines of code', `Medians over each arm's resolved tasks. ${refSaid(L)}`);
-    s.append(K.table(['Arm', ['Code lines', 'r'], ['Test lines', 'r'], ['Files', 'r'], 'Size against the reference fix'], L.rows.map(locRow)),
+    s.append(K.table(['Arm', ['Code lines', 'r'], ['Test lines', 'r'], ['Files', 'r'], 'Size against the reference fix'], L.rows.map(locRow), null, byArm(L.rows)),
       K.note('1.0× is the size of the reference fix. Far above it often means changes the issue did not ask for; far below can mean a narrower fix that misses a case. Test lines count only lines added to test files.'));
     return s;
   }
@@ -222,7 +226,7 @@
   }
   function effort(L) {
     const s = K.box('Effort and steadiness', 'What each resolved task took, and how often the arm gives the same result twice.');
-    s.append(K.table(['Arm', ['Tokens / fix', 'r'], ['Sessions', 'r'], ['Findings', 'r'], ['Fix rounds', 'r'], ['Time-outs', 'r'], ['Same twice', 'r']], L.rows.map(effortRow)),
+    s.append(K.table(['Arm', ['Tokens / fix', 'r'], ['Sessions', 'r'], ['Findings', 'r'], ['Fix rounds', 'r'], ['Time-outs', 'r'], ['Same twice', 'r']], L.rows.map(effortRow), null, byArm(L.rows)),
       K.kv([['Tokens / fix', 'Every token of the arm\'s sessions, divided by its resolved tasks.'], ['Time-outs', 'Tasks that reached the time limit.'],
         ['Findings', 'Review findings a task got and fixed before it landed: defects the hidden tests never had to find.'],
         ['Same twice', 'Of the tasks run twice with the same inputs, the share with the same result. Low means one run says little.']]));
@@ -337,22 +341,24 @@
       { v: t === null ? K.NOT_KEPT : t ? `+${t}` : h('span', 'bench-muted', 'none'), c: 'r' }, { v: f === null ? K.NOT_KEPT : String(f), c: 'r' }];
   }
   // What the patch summary shows: that every arm changed the same code files by the same line counts (it says nothing when
-  // no arm changed a code file), by the larger of its added and removed lines, and which arms added a test, with the test
-  // files when one arm did. The mockup's words are "made the same one-line fix"; the note says them only when the arms' patch
-  // summaries are all kept and hold the same code files by the same counts.
+  // no arm changed a code file), its size the sum over those files of the larger of each file's added and removed lines,
+  // and which arms added a test, with the test files when one arm did. The results keep each file's counts, not its
+  // lines, so the note says the change is to the same files by the same size, never that it is the same fix; it says
+  // so only when the arms' patch summaries are all kept and hold the same code files by the same counts.
   const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
-  // The code files of an arm's patches with their line counts, as one text; null when a patch is not kept (a result that
+  // The code files of an arm's patches, each [path, added, removed], sorted; null when a patch is not kept (a result that
   // keeps only the totals, not the files, cannot say the files are the same).
-  const codeOf = (r) => (r.f.cs.every((c) => Array.isArray(c.patch)) ? JSON.stringify(r.f.cs.flatMap((c) => c.patch.filter((f) => !K.isTest(String(f.path))).map((f) => [f.path, f.added, f.removed])).sort()) : null);
-  function fewPatchNote(rows) {
+  const codeFiles = (r) => (r.f.cs.every((c) => Array.isArray(c.patch)) ? r.f.cs.flatMap((c) => c.patch.filter((f) => !K.isTest(String(f.path))).map((f) => [f.path, f.added, f.removed])).sort() : null);
+  function patchSaid(rows) {
     const ls = rows.map((r) => { const v = r.f.cs.map(K.linesOf); return v.some((l) => l === null) ? null : { add: K.sum(v.map((l) => l.add)), del: K.sum(v.map((l) => l.del)), test: K.sum(v.map((l) => l.test)) }; });
-    const code = rows.map(codeOf), same = rows.length > 1 && ls.every((l) => l && l.add === ls[0].add && l.del === ls[0].del) && code.every((x) => x !== null && x !== '[]' && x === code[0]), t = rows.filter((r, i) => ls[i] && ls[i].test), some = ls.every(Boolean) && t.length > 0 && t.length < rows.length;
+    const files = rows.map(codeFiles), code = files.map((x) => (x === null ? null : JSON.stringify(x)));
+    const same = rows.length > 1 && ls.every((l) => l && l.add === ls[0].add && l.del === ls[0].del) && code.every((x) => x !== null && x !== '[]' && x === code[0]), t = rows.filter((r, i) => ls[i] && ls[i].test), some = ls.every(Boolean) && t.length > 0 && t.length < rows.length;
     const say = [];
     if (same) {
-      const lines = Math.max(ls[0].add, ls[0].del);
-      say.push(`All ${WORDS[rows.length] || rows.length} made the same ${lines === 1 ? 'one-line' : `${lines}-line`} fix`);
+      const lines = K.sum(files[0].map(([, a, d]) => Math.max(K.num(a) || 0, K.num(d) || 0))), n = new Set(files[0].map(([p]) => p)).size;
+      say.push(`All ${WORDS[rows.length] || rows.length} made a ${lines === 1 ? 'one-line' : `${lines}-line`} change to the same ${n === 1 ? 'code file' : `${n} code files`}`);
     }
-    if (some) say.push(`${same ? 'only' : 'Only'} ${t.map((r) => r.a.label).reduce((s, x, i) => (i ? `${s}${i === t.length - 1 ? ' and ' : ', '}${x}` : x), '')} added a test${t.length === 1 ? ` (${testIn(t[0], ls[rows.indexOf(t[0])].test)})` : ''}`);
+    if (some) say.push(`${same ? 'only' : 'Only'} ${namesOf(t)} added a test${t.length === 1 ? ` (${testIn(t[0], ls[rows.indexOf(t[0])].test)})` : ''}`);
     return `Real, from the patches the results keep.${say.length ? ` ${say.join('; ')}.` : ''}`;
   }
   // "7 lines in tests/x.py": an arm's added test lines with the test files its patches change, when they are kept.
@@ -360,23 +366,41 @@
     const files = r.f.cs.every((c) => Array.isArray(c.patch)) ? Array.from(new Set(r.f.cs.flatMap((c) => c.patch.filter((f) => K.isTest(String(f.path)) && f.added > 0).map((f) => String(f.path))))) : [];
     return `${K.plural(lines, 'line')}${files.length ? ` in ${files.join(', ')}` : ''}`;
   }
-  function fewHidden(rows) {
-    const old = rows.filter((r) => r.cls === null).map((r) => r.a.label);
+  // The hidden-tests callout, of the arms whose results do not keep the harness report (cls null) alone: an arm that
+  // keeps it is neither counted nor named. An arm with no task's report kept is said to keep resolved alone; an arm that
+  // keeps the report of some tasks only is said to keep it for those tasks, never that its report is removed. '' when
+  // every arm keeps it.
+  const namesOf = (rs) => rs.map((r) => r.a.label).reduce((s, x, i) => (i ? `${s}${i === rs.length - 1 ? ' and ' : ', '}${x}` : x), '');
+  function hiddenSaid(rows) {
+    const old = rows.filter((r) => r.cls === null), some = old.filter((r) => r.f.cs.some((c) => c.class)), none = old.filter((r) => !some.includes(r));
     if (!old.length) return '';
-    const won = rows.filter((r) => r.k === r.n).length, n = Math.max(...rows.map((r) => r.n), 0);
-    return K.callout(`${won === rows.length ? 'Every arm' : `${won} of ${rows.length} arms`} passed the ${n === 1 ? "task's" : "tasks'"} hidden tests: that is all the results keep. The run records resolved yes or no and the patch, `
-      + 'and the harness report with each fail-to-pass and pass-to-pass test is removed. To show these panels, the engine must keep that report. Size, strays and lint can be read from the patches the results already keep.', 'warn');
+    const say = [];
+    if (none.length) {
+      const won = none.filter((r) => r.k === r.n).length, n = Math.max(...none.map((r) => r.n), 0), one = none.length === 1, names = namesOf(none);
+      const who = one ? `${names} ${won ? 'passed' : 'did not pass'}` : `${won === none.length ? `${names} each` : `${won} of ${names}`} passed`;
+      say.push(`${who} the ${n === 1 ? "task's" : "tasks'"} hidden tests: that is all ${one ? 'its' : 'their'} results keep. ${one ? 'Its' : 'Their'} run records keep resolved yes or no and the patch, `
+        + 'and the harness report with each fail-to-pass and pass-to-pass test is removed.');
+    }
+    if (some.length) say.push(`${namesOf(some)} ${some.length === 1 ? 'keeps' : 'keep'} the harness report for some tasks only, so the hidden-test panels leave ${some.length === 1 ? 'it' : 'them'} out.`);
+    return `${say.join(' ')} To show these panels, the engine must keep that report for each task. Size, strays and lint can be read from the patches the results already keep.`;
   }
-  // What the Cost column shows, said only for what it shows: "not priced" for an arm with no usage that can be priced.
+  function fewHidden(rows) {
+    const said = hiddenSaid(rows);
+    return said ? K.callout(said, 'warn') : '';
+  }
+  // What the Cost column shows, said only for what it shows: "not priced" for an arm with a task whose cost is not
+  // priced in whole (costSum, panels/bench.js); its other tasks may be priced. '' when every arm's cost shows.
+  const pricedSaid = (rows) => (rows.some((r) => r.f.cost === null) ? '"Not priced": an arm\'s cost is left out when one of its tasks has no usage that can be priced in whole.' : '');
   function fewCostNote(rows) {
-    return rows.some((r) => r.f.cost === null) ? [K.note('"Not priced": agent arms report no usage by model today.')] : [];
+    const said = pricedSaid(rows);
+    return said ? [K.note(said)] : [];
   }
   function fewBoard(rows) {
     const n = Math.max(...rows.map((r) => r.n), 0), s = K.box('Leaderboard', n === 1 ? 'One task each. The ranges show how little one task says.' : '');
     s.append(K.table(['Arm', ['Resolved', 'r'], 'Resolve rate, 95% range', ['Cost', 'r'], ['Tokens', 'r'], ['Minutes', 'r']], rows.map((r) => [K.armSaid(r.a), { v: `${r.k}/${r.n}`, c: 'r' }, K.ciBar(r.k, r.n, r.a.s),
-      { v: K.usd(r.f.cost), c: 'r' }, { v: K.kTok(r.f.tokens), c: 'r' }, { v: r.f.wall === null ? K.NOT_KEPT : String(r.f.wall), c: 'r' }]), 'bench-leader'),
+      { v: K.usd(r.f.cost), c: 'r' }, { v: K.kTok(r.f.tokens), c: 'r' }, { v: r.f.wall === null ? K.NOT_KEPT : String(r.f.wall), c: 'r' }]), 'bench-leader', byArm(rows)),
     ...fewCostNote(rows), h('h3', 'bench-h', 'Hidden tests and patch quality'),
-    K.table(['Arm', ['Code lines', 'r'], ['Test lines', 'r'], ['Files', 'r']], rows.map(fewLines)), h('p', 'bench-note', fewPatchNote(rows)), fewHidden(rows));
+    K.table(['Arm', ['Code lines', 'r'], ['Test lines', 'r'], ['Files', 'r']], rows.map(fewLines)), h('p', 'bench-note', patchSaid(rows)), fewHidden(rows));
     return s;
   }
   function plainCost(names, n) {
@@ -435,6 +459,6 @@
   }
   window.DASH_APP.part('bench-score', function (shared) {
     K = shared;
-    return { score };
+    return { score, patchSaid, hiddenSaid, pricedSaid };  // the three for dashboard-logic.bench.test.mjs
   });
 })();

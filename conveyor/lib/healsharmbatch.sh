@@ -46,18 +46,26 @@ healsharmbatch() {
   [ -s "$SELFHEALS" ] && [ $((SECONDS - HEALSHARMED)) -ge 60 ] || return 1
   HEALSHARMED=$SECONDS
   [ "$(ctl 2>/dev/null | jq -r '.rules.harmbatch' 2>/dev/null)" = true ] || return 1 # the rule is off, or the record cannot be read: no card
+  healsbatchareas 'Harm batch' harmentry harm
+}
+# healsbatchareas <title> <entry test> <kind>: the filing that healsharmbatch() and healsselfbatch()
+# (lib/healsselfbatch.sh) share. For each area of the self-heals list, in list order, with an open entry (no batched
+# value) that the jq test <entry test> (with HEALSHARMJQ's defs) accepts, and no open card of that area's such entries
+# (healssweepopen() with <kind>: harm or self), one queued card "<title>: <area>" of up to HEALSBATCHMAX of them.
+# Prints what it filed, says a failed card on stderr; exit 0 when it filed a card, else 1.
+healsbatchareas() {
   local a ids out rc=1 ha; local -A seen=() # seen: the areas done this turn (filed, open or failed), each as "x<area>"
   harmargs ha
   # One line a part of an area: its label ("" for none), the unit separator (not whitespace, so an empty area stays a
   # field), the part's ids.
   while IFS=$'\x1f' read -r a ids; do
     [ -z "${seen[x$a]:-}" ] || continue
-    ! healssweepopen "$a" "$SELFHEALS" || { seen[x$a]=1; continue; }
+    ! healssweepopen "$a" "$SELFHEALS" "$3" || { seen[x$a]=1; continue; }
     # shellcheck disable=SC2086 # the ids, one word each (healsbatch() refuses any other shape)
-    out=$(healsbatch "${a:--}" '' --queue --title "Harm batch: ${a:-no area}" $ids 2>&1); case $? in
+    out=$(healsbatch "${a:--}" '' --queue --title "$1: ${a:-no area}" $ids 2>&1); case $? in
       0) printf '%s\n' "$out"; rc=0; seen[x$a]=1 ;; 2) ;;
-      *) echo "conveyor: no harm batch card of ${a:-no area} was filed: ${out:0:400}" >&2; seen[x$a]=1 ;; esac
-  done < <(jq -rs --argjson m "$HEALSBATCHMAX" "${ha[@]}" "$HEALSHARMJQ"'map(objects | select(.batched == null and harmentry)) | group_by(.area // "")[]
+      *) echo "conveyor: no ${1,,} card of ${a:-no area} was filed: ${out:0:400}" >&2; seen[x$a]=1 ;; esac
+  done < <(jq -rs --argjson m "$HEALSBATCHMAX" "${ha[@]}" "$HEALSHARMJQ"'map(objects | select(.batched == null and ('"$2"'))) | group_by(.area // "")[]
     | . as $g | range(0; length; $m) | "\($g[0].area // "")\u001f\($g[.:. + $m] | map(.id) | join(" "))"' "$SELFHEALS" 2>/dev/null)
   return "$rc"
 }

@@ -100,7 +100,7 @@ test('reviewWhy: Review and apply is on only for the plan as saved and committed
   const committed = { spine: ['k.test.sh'], keep: ['r.test.sh', 'h.test.sh', 'g.test.sh', 'helpers/deep.test.sh'], remove: ['n.test.sh'], undecided: ['none.test.sh', 'few.test.sh'] };
   const saved = { ...committed, keep: [...committed.keep, 'n.test.sh'], remove: [] };
   const rep = (plan, c) => ({ file: '.conveyor/tests-reset.plan.json', plan, committed: c });
-  assert.match(api.reviewWhy(api.draftOf(ROWS, saved, null), rep(saved, committed)), /^Commit the plan file \.conveyor\/tests-reset\.plan\.json on main first/, 'saved, not committed');
+  assert.match(api.reviewWhy(api.draftOf(ROWS, saved, null), rep(saved, committed)), /^Commit the plan file `\.conveyor\/tests-reset\.plan\.json` on main first/, 'saved, not committed: the path in backticks, drawn as code');
   assert.match(api.reviewWhy(api.draftOf(ROWS, saved, null), rep(saved, null)), /^Commit the plan file/, 'no plan committed');
   assert.match(api.reviewWhy(api.draftOf(ROWS, committed, new Map([['n.test.sh', 'keep']])), rep(committed, committed)), /^Save the plan first/, 'not saved');
   assert.equal(api.reviewWhy(api.draftOf(ROWS, committed, null), rep(committed, committed)), null, 'saved and committed');
@@ -116,8 +116,8 @@ test('missedOf: the bugs this draft would miss, counted from the switches, with 
     { sha: 'b2', subject: 'fix: b', class: 'caught by the kept set', failing: [{ file: 'r.test.sh', list: 'keep' }] },
     { sha: 'c3', subject: 'fix: c', class: 'missed', failing: [{ file: 'gone.test.sh', list: 'remove' }] },
     { sha: 'd4', subject: 'fix: d', class: 'not shown', failing: [] }] } } }).replay;
-  const of = (picks) => plain(api.missedOf(rp, api.draftOf(ROWS, null, new Map(picks))));
-  // gone.test.sh is in no row of the report: it keeps the replay's list.
+  const of = (picks) => plain(api.missedOf(rp, api.draftOf(ROWS, null, new Map(picks)), ROWS));
+  // gone.test.sh is in no row of the report: no test file of main now, so it counts as removed.
   assert.deepEqual(of([]), { n: 2, m: 4, bugs: [{ sha: 'a1', subject: 'fix: a', files: ['n.test.sh'], missed: true },
     { sha: 'c3', subject: 'fix: c', files: ['gone.test.sh'], missed: true }] });
   const kept = of([['n.test.sh', 'keep'], ['r.test.sh', 'remove']]);
@@ -125,8 +125,18 @@ test('missedOf: the bugs this draft would miss, counted from the switches, with 
   assert.deepEqual(kept.bugs.map((b) => [b.sha, b.missed]), [['a1', false], ['b2', true], ['c3', true]]);
   // A bug listed before stays listed when the pick no longer misses it (b2 with r kept again): its row, and the switch
   // pressed in it, must not go from under the keyboard focus.
-  assert.deepEqual(plain(api.missedOf(rp, api.draftOf(ROWS, null, new Map()), new Set(['b2']))).bugs.map((b) => [b.sha, b.missed]),
+  assert.deepEqual(plain(api.missedOf(rp, api.draftOf(ROWS, null, new Map()), ROWS, new Set(['b2']))).bugs.map((b) => [b.sha, b.missed]),
     [['a1', true], ['b2', false], ['c3', true]]);
+});
+
+// Bug it catches: a test file that main deleted after the replay, while the plan file still keeps it, counted as kept:
+// the plan's keep list gave its state, so a bug only it caught was not counted as missed (1 of 3 missed, not 2 of 3).
+test('missedOf: a failing file that main no longer has counts as removed, though the plan keeps it', () => {
+  const rp = api.resetOf({ reset: { rows: [], whole: 3, need: 3, replay: { head: 'h', plan: 'p', commits: [
+    { sha: 'e5', subject: 'fix: e', class: 'caught by the kept set', failing: [{ file: 'gone.test.sh', list: 'keep' }] }] } } }).replay;
+  const plan = { spine: [], keep: ['gone.test.sh'], remove: [], undecided: [] };
+  assert.deepEqual(plain(api.missedOf(rp, api.draftOf(ROWS, plan, null), ROWS)),
+    { n: 1, m: 1, bugs: [{ sha: 'e5', subject: 'fix: e', files: ['gone.test.sh'], missed: true }] });
 });
 
 // Bug it catches: a new replay kept the bugs listed under the older one: one on a new main head with the same commit

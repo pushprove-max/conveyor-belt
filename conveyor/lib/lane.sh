@@ -21,24 +21,28 @@ branchissue() { # <branch> <tip>
 # issue whose `Depends on:` line named a card the slice had before (given back by `retry --fresh`) waited with no end.
 # With <tip>, the line names the branch's commit the card lands (tip), which branchkepttip() reads.
 pickbranch() { # <branch> <issue> <title> <main's commit> [<slice: its card id>] [<tip>]
-  local card l lock rc=0 ent=''
+  local card l lock='' rc=0 ent=''
   check || return 1
   [ "$2" = 0 ] || ! stdb ask issue cards "$2" | jq -es --argjson n "$2" 'map(select(.issue == $n)) | group_by(.card) | any(all(.step | IN("landed", "closed", "blocked") | not))' >/dev/null \
     || { echo "conveyor: issue #$2 has a card that is still open; nothing recorded" >&2; return 1; }
-  # A card id is its second, its project and its issue: a second landing in the same second (every branch that names no issue is
-  # issue 0) waits for the next one, so no two cards share their lines.
-  if [ -z "${5:-}" ]; then
+  # A card id is its second, its project and its issue: a second landing in the same second waits for the next one, so
+  # no two cards share their lines.
+  if [ -z "${5:-}" ] && [ "$2" != 0 ]; then
     while card="c$(date -u +%Y%m%dT%H%M%S)-$CTAG-$2"; [ -n "$(stdb ask card "$card")" ]; do sleep 1; done
   else
-    # A slice's card takes an id no entry of the record of the cards with no GitHub issue holds either (tcfree()), as the
-    # entry it joins is found by its ids. The record's lock is held from that id to the entry that keeps it, so tcadd()
+    # A card of issue 0 (every branch that names no issue, and a slice) takes an id no entry of the record of the cards
+    # with no GitHub issue holds either (tcfree()): a queued entry may hold a later second (tcadd()), and a slice's entry
+    # is found by its ids. The record's lock is held from that id to the line or the entry that keeps it, so tcadd()
     # (tcfree() under the same lock) gives no new entry the same id.
+    mkdir -p "${TACARDS%/*}" 2>/dev/null
     { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" \
       || { echo "conveyor: the record of the cards with no GitHub issue could not be locked; nothing recorded" >&2; return 1; }
-    card=$(tcfree "$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null || echo '[]')") && slicetake "$5" "$card" && ent=$SLICEENT || rc=1
-    exec {lock}>&-; [ "$rc" = 0 ] || return 1
+    card=$(tcfree "$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null || echo '[]')") && { [ -z "${5:-}" ] || { slicetake "$5" "$card" && ent=$SLICEENT; }; } || rc=1
+    [ "$rc" = 0 ] || { exec {lock}>&-; return 1; }
   fi
-  l=$(line "$card" "$2" picked ok "$(jq -cn --arg t "${3:0:200}" --arg b "$1" --arg m "$4" --arg p "${6:-}" --arg e "$ent" --arg fu "${FOLLOWUP:-}" "$CARDKIND"'{title:$t,branch:$b,base:$m} | .origin = cardorigin($fu) | . + (if $p == "" then {} else {tip:$p} end) + (if $e == "" then {} else {entry:$e} end)')") && pickedput "$l" "$2" "$card" && echo "$card"
+  l=$(line "$card" "$2" picked ok "$(jq -cn --arg t "${3:0:200}" --arg b "$1" --arg m "$4" --arg p "${6:-}" --arg e "$ent" --arg fu "${FOLLOWUP:-}" "$CARDKIND"'{title:$t,branch:$b,base:$m} | .origin = cardorigin($fu) | . + (if $p == "" then {} else {tip:$p} end) + (if $e == "" then {} else {entry:$e} end)')") && pickedput "$l" "$2" "$card" || rc=1
+  [ -z "$lock" ] || exec {lock}>&-
+  [ "$rc" = 0 ] && echo "$card"
 }
 # Of the landed commits on stdin (one a line; a line that is no whole commit id is left out), those that main
 # (<main's commit>) does not hold: those git does not have, and those one rev-list finds off main (it prints whole ids,

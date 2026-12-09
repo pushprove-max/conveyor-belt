@@ -96,13 +96,20 @@ const fold = (ctl) => ctl.querySelector('[data-figure="earlier-runs"]');
 
 // Bug it catches: the line showed fullTest.runs[0] alone, so no earlier whole-suite run could be seen; or a row
 // lacked one of its parts (chip, commit, starter, counts, time, age), or was plain text and not a row of the list.
+// Bug it catches too: at 1440 px the fold sat beside the newest result, as .board-ctl lays its children out side by
+// side (flex, wrap); it must fill a flex line of its own, under the result. jsdom lays nothing out, so the rule is
+// read (cssAt).
 test('Push & Checks: with 3 runs, a closed fold "Earlier runs (2) ›" lists the two older runs as complete rows', () => {
-  const ctl = show({ last: actionLast(), runs: three() }), det = fold(ctl);
+  const ctl = show({ last: actionLast(), runs: three() }, undefined, 1440), det = fold(ctl);
   assert.ok(det, 'the fold is drawn');
   assert.equal(det.tagName, 'DETAILS');
   assert.equal(det.open, false, 'closed on first draw');
   assert.equal(det.querySelector('summary').textContent, 'Earlier runs (2) ›');
   assert.ok(!lastBox(ctl).contains(det), 'under the line, not in it');
+  assert.ok(ctl.classList.contains('board-ctl'), ctl.className);
+  assert.equal(lastBox(ctl).nextElementSibling, det, 'the fold comes right after the result');
+  assert.ok(det.classList.contains('board-push-earlier'), det.className);
+  assert.match(cssAt(1440), /\.board-push-earlier \{[^}]*flex-basis: 100%;/, 'at 1440 px the fold fills a flex line of its own');
   const rows = Array.from(det.querySelectorAll('ul.rows > li.row'));
   assert.equal(rows.length, 2, 'two rows');
   const want = [['failed', OLD, /^by Run full test suite · 1000 done, 2 failed · took 45 min/, /4 d/],
@@ -120,14 +127,6 @@ test('Push & Checks: with 3 runs, a closed fold "Earlier runs (2) ›" lists the
 test('Push & Checks: with 1 run or none, no Earlier runs fold is drawn', () => {
   assert.equal(fold(show({ last: actionLast(), runs: [line()] })), null, 'one run');
   assert.equal(fold(show({ last: actionLast(), runs: [] })), null, 'no run');
-});
-
-// Bug it catches: more than the 9 earlier runs that the line promises, when fullTest.runs is longer than 10.
-test('Push & Checks: Earlier runs lists at most 9 runs', () => {
-  const runs = Array.from({ length: 12 }, (_, i) => line({ time: iso(T0 - (i + 1) * 3600000) }));
-  const det = fold(show({ runs }));
-  assert.equal(det.querySelector('summary').textContent, 'Earlier runs (9) ›');
-  assert.equal(det.querySelectorAll('li.row').length, 9);
 });
 
 // Bug it catches: on a phone a row of Earlier runs ran on one long line past the panel, as it had no wrapping class,

@@ -42,19 +42,24 @@
   const firstSub = (dest) => (OWN.has(dest) || !subsOf(dest).length ? null : subsOf(dest)[0][0]);
 
   // The destination and view an address opens: tab, the app.js tab in view; view, the address's ?view=; hash, its
-  // hash with no #; has, which of its other parameters it has ({notesOf, notes, declined}). A view no destination of
-  // the tab has opens the tab's first destination, but Release's notes and a card's declined findings, on Live Floor.
+  // hash with no #; has, which of its other parameters it has ({notesOf, notes, declined}), and ids, the tab's panels. A
+  // view no destination of the tab has opens the tab's first destination, but Release's notes and a card's declined
+  // findings, on Live Floor, and a #panel-<id> of one of ids (an old Board's KPI tile link) the view that shows it.
   function route(tab, view, hash, has = {}) {
     const dests = DESTS.filter((d) => d[2] === tab);
     if (!dests.length) return { dest: 'live', sub: firstSub('live') };
     const hit = dests.find(([d]) => subOf(d, view));
     if (hit) return { dest: hit[0], sub: view };
+    const panel = typeof hash === 'string' && hash.startsWith('panel-') ? hash.slice(6) : '';
+    const at = panel && Array.isArray(has.ids) && has.ids.includes(panel) ? landing(panel, tab, has.ids) : null;
+    if (at) return at;
     if (tab === 'overview' && (hash === 'release-notes' || has.notesOf || has.notes)) return { dest: 'live', sub: 'release' };
     if (tab === 'overview' && has.declined) return { dest: 'live', sub: 'declined' };
     return { dest: dests[0][0], sub: firstSub(dests[0][0]) };
   }
   // The address of destination dest at view sub, made from address href: the tab and the view (?view=; Rules and
-  // Benchmarks keep their own while they stay on it: OWN). Every other parameter stays. The hash goes, but #release-notes on Release. A
+  // Benchmarks keep their own while they stay on it: OWN). Every other parameter stays, but Rules' ?rule= and ?group= on
+  // another tab. The hash goes, but #release-notes on Release. A
   // destination that is not one gives href as it was.
   function addressOf(href, dest, sub) {
     const u = new URL(href), d = destOf(dest);
@@ -63,6 +68,8 @@
     u.searchParams.set('tab', d[2]);
     if (subOf(dest, sub)) u.searchParams.set('view', sub);
     else if (!(stays && OWN.has(dest))) u.searchParams.delete('view');
+    // ?rule= and ?group= are Rules' one-time asks (rules-rows.js reads them once a project shows): no other tab keeps them.
+    if (d[2] !== 'rules') ['rule', 'group'].forEach((k) => u.searchParams.delete(k));
     if (!(dest === 'live' && sub === 'release' && u.hash === '#release-notes')) u.hash = '';
     return u.toString();
   }
@@ -184,6 +191,9 @@
     const p = Array.isArray(projects) ? projects.find((x) => obj(x) && typeof x.repo === 'string' && x.repo === lim.repo) : null;
     return { pct: Math.round(lim.pct), guard: p && num(p.guard) ? p.guard : null, repo: typeof lim.repo === 'string' ? lim.repo : null };
   }
+  // Machine Pulse's quick action of one project (the machine part's project): 'pause' or 'resume', as its own record
+  // says (mode: run is Pause), else as its state says (running is Pause).
+  const projectAct = (p) => (obj(p) && p.mode ? (p.mode === 'run' ? 'pause' : 'resume') : (obj(p) && p.state === 'running' ? 'pause' : 'resume'));
   // The project the steering bar steers, of repos (the host's projects): the address's ?repo= (want) when it is one,
   // else the one the panels' part holds (held: the project the server steers for none), else the first.
   function steered(want, repos, held) {
@@ -262,11 +272,12 @@
   // The sections of the panel's groups (their keys, in the panel's order) with each one's count (counts: {group: n},
   // panels/needs.js counts(); a count that is not a whole number above 0 counts nothing): [{key, title, tone, n,
   // groups}], in the mockup's order, each with its groups in the panel's order; a section with no group is left out.
+  // counts not read (null: the part failed, and the panel keeps its last rows): each n is null, never 0.
   function dockSections(groups, counts) {
-    const c = obj(counts) || {}, gs = Array.isArray(groups) ? groups.filter((g) => typeof g === 'string' && g) : [];
+    const c = obj(counts), gs = Array.isArray(groups) ? groups.filter((g) => typeof g === 'string' && g) : [];
     return DOCK_SECTIONS.map(([key, title, tone]) => {
       const own = gs.filter((g) => dockSectionOf(g) === key);
-      return { key, title, tone, n: own.reduce((s, g) => s + (Number.isInteger(c[g]) && c[g] > 0 ? c[g] : 0), 0), groups: own };
+      return { key, title, tone, n: c ? own.reduce((s, g) => s + (Number.isInteger(c[g]) && c[g] > 0 ? c[g] : 0), 0) : null, groups: own };
     }).filter((s) => s.groups.length);
   }
   // The destinations that fold the Action Dock away on entry (Plan: its stepper takes the page's width).
@@ -325,15 +336,15 @@
   const partOf = (d, repo) => (obj(d) && d.repo === repo ? d : obj(d) && obj(d.others) && Object.prototype.hasOwnProperty.call(d.others, repo) ? obj(d.others[repo]) : null);
   // The records Start plan's source key lists for project repo (the mockup's M1773-1779), each {id, label, brief}, the
   // brief a pick puts in the brief box (M1862-1865), with what the planner cannot read in its worktree of main: an
-  // issue, each open issue of the Board part's open.issues, its brief with the issue's lead (the first paragraph of
-  // its body); a report, each of the Rules part's researchReports (the snapshot's: the research lane's reports/), its
-  // brief with what the report found (its line of reports/INDEX.md); a note, each
-  // note of the Health part's pluginBugs of repo (the Foreman's plugin-bugs.md). parts is {board, health, rules}, each
-  // a part's data or null. null when the part that lists them is not read, or its list is not there.
+  // issue, each open issue of the Rules part's open.issues (the same list the Board part has), its brief with the
+  // issue's lead (the first paragraph of its body); a report, each of the Rules part's researchReports (the snapshot's:
+  // the research lane's reports/), its brief with what the report found (its line of reports/INDEX.md); a note, each
+  // note of the Health part's pluginBugs of repo (the Foreman's plugin-bugs.md). parts is {health, rules}, each a
+  // part's data or null. null when the part that lists them is not read, or its list is not there.
   function planRecords(key, parts, repo) {
     const p = obj(parts) || {};
     if (key === 'issue') {
-      const b = partOf(p.board, repo), op = b && obj(b.open), xs = op && Array.isArray(op.issues) ? op.issues : null;
+      const b = partOf(p.rules, repo), op = b && obj(b.open), xs = op && Array.isArray(op.issues) ? op.issues : null;
       return xs && xs.filter((x) => obj(x) && Number.isInteger(x.issue) && x.issue > 0).map((x) => {
         const t = text(x.title), id = `#${x.issue}`, lead = text(x.lead);
         return { id, label: cut(t ? `${id} ${t}` : id, RECORD_LABEL), brief: `${t ? `Plan GitHub issue ${id}: ${t}` : `Plan GitHub issue ${id}.`}${lead ? `\n\n${lead}` : ''}` };
@@ -361,10 +372,13 @@
     return null;
   }
   // The plan the stepper shows from the plan list (GET api/plans, newest first): the one of id open picked in Saved
-  // plans while the list holds it, else the newest; null with none.
-  function planInView(list, open) {
+  // plans while the list holds it, else the newest; null with none. wait: the id a start returned, open until a list
+  // read holds it: while open is that id and the list lacks it, null, as the newest in the list is an older plan.
+  function planInView(list, open, wait) {
     const xs = Array.isArray(list) ? list.filter((x) => obj(x) && typeof x.id === 'string') : [];
-    return (open && xs.find((x) => x.id === open)) || xs[0] || null;
+    const hit = open ? xs.find((x) => x.id === open) : null;
+    if (!hit && open && open === wait) return null;
+    return hit || xs[0] || null;
   }
   const strs = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x) : []);
   const PLAN_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,191}$/;  // a model name, as dashboard_server.py's MODEL takes it
@@ -418,15 +432,21 @@
   }
   // The body of POST api/plans (with no repo) from draft ({source, record, brief, planner}), the planner's role and
   // planModels: {body: {cli, model, effort, message}}, or {error} when the brief is blank, a source's record is not
-  // named, or the planner seat is not whole or cannot start. An OpenCode model is sent as opencode:<provider>/<model>.
+  // named, the message with its source's prefix is over PLAN_MESSAGE_MAX, or the planner seat is not whole or cannot
+  // start. An OpenCode model is sent as opencode:<provider>/<model>.
   function planStartBody(draft, role, planModels) {
     const d = obj(draft) || {}, src = PLAN_SOURCES.find(([k]) => k === d.source) || PLAN_SOURCES[0];
     const brief = typeof d.brief === 'string' ? d.brief.trim() : '', rec = typeof d.record === 'string' ? d.record.trim() : '';
     if (!brief) return { error: 'Write a brief before you start a plan.' };
     if (src[2] && !rec) return { error: `Name the ${src[1]} before you start a plan.` };
+    const message = src[2] ? `From ${src[1]} ${rec}:\n\n${brief}` : brief, over = Array.from(message).length - PLAN_MESSAGE_MAX;
+    if (over > 0) return { error: `The brief with its source is over ${PLAN_MESSAGE_MAX} characters: cut ${over} before you start a plan.` };
     const got = planSeatSent(d.planner, role, planModels, 'Planner', 'start a plan');
-    return got.error ? got : { body: Object.assign(got.seat, { message: src[2] ? `From ${src[1]} ${rec}:\n\n${brief}` : brief }) };
+    return got.error ? got : { body: Object.assign(got.seat, { message }) };
   }
+  // The most characters of one message to the planner: PLAN_MESSAGE_MAX of dashboard_server_plans.py, which counts
+  // them as Python's len does (code points, not UTF-16 units). Start plan's brief box takes no more.
+  const PLAN_MESSAGE_MAX = 20000;
   // Seat (of the draft) as a request sends it, {seat: {cli, model, effort}}, or {error} naming the seat (name) and what
   // it is for (doing) when it is not whole or cannot start. An OpenCode model is sent as opencode:<provider>/<model>.
   function planSeatSent(seat0, role, planModels, name, doing) {
@@ -441,16 +461,6 @@
   // opencode:<provider>/<model>, the opposite of bareModel(); any other as it is. Start plan's and Review plan's
   // (parts/plan-review.js) seats. Bug: Review plan sent the bare OpenCode model, which `plan review` refused.
   const sentModel = (c, m) => (c === 'opencode' && typeof m === 'string' && !m.startsWith('opencode:') ? `opencode:${m}` : m);
-  // The body of POST api/plans/<id>/review (with no repo) from the Reviewer and Judge seats of Start plan (seats:
-  // {reviewer, judge}), their roles (roles: {reviewer, judge}) and planModels: {body: {reviewer, judge}}, or {error}
-  // when a seat is not whole or cannot start.
-  function planReviewBody(seats, roles, planModels) {
-    const s = obj(seats) || {}, r = obj(roles) || {};
-    const rv = planSeatSent(s.reviewer, r.reviewer, planModels, 'Reviewer', 'review the plan');
-    if (rv.error) return rv;
-    const j = planSeatSent(s.judge, r.judge, planModels, 'Judge', 'review the plan');
-    return j.error ? j : { body: { reviewer: rv.seat, judge: j.seat } };
-  }
   // The revision an action is armed on, from the plan list (GET api/plans, newest first): the plan id's (a resume), or
   // the newest plan's (a start, id null), as "<id>@<planRev>"; '' when there is no such plan.
   function planRevOf(list, id) {
@@ -464,6 +474,9 @@
   // run that ended done saved its answer (planfinish()); a running one is live. Only these states end with none.
   const PLAN_RESUMABLE = ['new', 'failed', 'stopped', 'timed out'];
   const planResumable = (p) => Boolean(obj(p)) && PLAN_RESUMABLE.includes(p.state);
+  // The run a stop of plan record p names: the run of p whose answer the chat follows (live, {id, run}), never one of
+  // another plan; with none, the run the plan list says runs; else null (no run of p runs).
+  const planStopRun = (live, p) => (obj(live) && obj(p) && live.id === p.id ? live.run : obj(p) && p.state === 'running' ? p.run : null);
   // The saved talk of plan id (GET api/plans/<id>/talk, its messages.jsonl, lib/planrun.sh: [{run, role: user or
   // assistant, text}]) as its chat lines, oldest first, each with its run: the owner's 'you', the planner's on seat (in
   // words). A message of a run in skip, and a message of another shape, is left out.
@@ -494,8 +507,8 @@
     if (![nav && nav.left, nav && nav.width, btn && btn.left, btn && btn.width, left].every(num)) return left;
     return Math.max(0, Math.round(left + btn.left + btn.width / 2 - (nav.left + nav.width / 2)));
   }
-  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, steered,
+  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, planReviewBody, planRevOf, planArmedLive, planResumable, planTalk, planChat,
+    destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planTalk, planChat,
     planRecords, planInView, bareModel, sentModel, roleModels, ownEfforts };
 })();

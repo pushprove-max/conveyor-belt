@@ -8,8 +8,10 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 let api = null;
+// list and num, as panels/rules.js shares them; median, the middle run time (DASH_APP.median), for filesOf().
+const shared = { list: (v) => (Array.isArray(v) ? v : []), num: (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null) };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/rules-spine.js', import.meta.url), 'utf8'),
-  { window: { DASH_APP: { part: (name, fn) => { api = fn({}); } } } });
+  { window: { DASH_APP: { part: (name, fn) => { api = fn(shared); }, median: (xs) => (xs.length ? xs[0] : null) } } });
 // Its objects come from the other context: copied as plain data, so deepEqual compares values, not prototypes.
 const spineDraft = (...a) => JSON.parse(JSON.stringify(api.spineDraft(...a)));
 const secOf = new Map([['a.test.sh', 60], ['b.test.sh', 50], ['c.test.sh', 20], ['d.test.sh', null]]);
@@ -24,4 +26,13 @@ test('spineDraft: picked, the difference a Save sends, the total and the warning
   assert.deepEqual(v, { picked: ['a.test.sh', 'c.test.sh', 'd.test.sh'], total: 80, over: false, args: ['add', 'c.test.sh', 'd.test.sh', 'remove', 'b.test.sh'] });
   assert.equal(spineDraft(['a.test.sh', 'c.test.sh'], new Map([['b.test.sh', true]]), new Map([['a.test.sh', 60], ['b.test.sh', 40], ['c.test.sh', 20]])).over, false, '120 s is not over the limit');
   assert.equal(spineDraft(now, new Map([['c.test.sh', true]]), secOf).over, true, '130 s is over the limit');
+});
+
+// Bug it catches: a test file deleted with no Optimize card keeps its row for its runs (removed false), and the picker
+// offered it, though `tests spine add` refuses a file main does not track. A row with no tracked (an older engine) stays.
+test('filesOf: the picker offers the Spine, then the files on main, not one deleted or removed', () => {
+  const t = { files: [{ file: 'gone.test.sh', removed: false, tracked: false, runs: [{ sec: 3 }] }, { file: 'opt.test.sh', removed: true, tracked: false },
+    { file: 'b.test.sh', removed: false, tracked: true, runs: [{ sec: 4 }] }, { file: 'old.test.sh', runs: [] }] };
+  const sp = { files: ['a.test.sh'], sec: new Map([['a.test.sh', 8]]) };
+  assert.deepEqual(JSON.parse(JSON.stringify(api.filesOf(t, sp))), [{ file: 'a.test.sh', sec: 8 }, { file: 'b.test.sh', sec: 4 }, { file: 'old.test.sh', sec: null }]);
 });

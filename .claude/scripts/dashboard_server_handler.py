@@ -36,14 +36,25 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         if not (machine_ok(body) if machine else control_ok(body)):
             if not machine and isinstance(body, dict) and body.get('action') == 'atonce':
                 return self.reply(400, 'Test files at once must be a whole number from 1 to 999; nothing changed')
-            return self.send_error(400)
+            # A survey setting's refusal names the setting and, when it is a short word or number, the value, so the
+            # page can say which; no other refusal echoes what was sent (the page reads some refusal texts as its own).
+            v = body.get('args') if isinstance(body, dict) and body.get('action') == 'test-settings' else None
+            if isinstance(v, list) and len(v) == 2 and v[0] in ('survey', 'survey-hour') and isinstance(v[1], str):
+                said = globals()['json'].dumps([v[0], v[1] if globals()['re'].fullmatch(r'[A-Za-z0-9]{1,12}', v[1]) else 'that value'])
+                return self.reply(400, f'the Board takes no test-settings {said}: survey takes off, weekly or monthly, survey-hour an hour from 0 to 23; nothing changed')
+            # A pattern scan value refused: its flag and what it takes (pattern_scan_why(), the patterns part's).
+            why = None if machine or not (isinstance(body, dict) and isinstance(body.get('args'), list) and all(isinstance(x, str) for x in body['args'])) \
+                else globals()['pattern_scan_why'](body.get('action'), body['args'])
+            return self.reply(400, why) if why else self.send_error(400)
         # The test map's build (or update) runs the suite on the build machine: an admin's to start or stop.
         if not machine and body['action'] == 'testmap' and role_of(read_store(), user) != 'admin':
             return self.reply(403, 'only an admin builds the test map')
         # The suite plan and the pattern scan start a Tests seat session, set the pack, host file, control record or pattern store, or file cards, and the
         # suite reset's Save plan and apply write the plan or make the branch that removes test files (its report, at the view's open, reads): an admin's.
         if not machine and (body['action'].startswith(('suite-plan', 'pattern-scan')) or body['action'] == 'tests-reset' and body['args'] != ['report']) and not globals()['is_admin'](user):
-            return self.reply(403, 'only an admin saves or applies a suite reset plan' if body['action'] == 'tests-reset' else 'only an admin plans the suite or scans commit patterns, applies or dismisses their results or files their cards')
+            return self.reply(403, 'only an admin saves or applies a suite reset plan' if body['action'] == 'tests-reset'
+                              else 'only an admin stops a suite plan or a pattern scan' if body['args'][:1] == ['stop']
+                              else 'only an admin plans the suite or scans commit patterns, applies or dismisses their results or files their cards')
         # Record CPU time and Record test times change the pack's test command or report, or file a card: an admin's.
         if not machine and body['action'] == 'test-settings' and body['args'][0] in ('cpu-time', 'record-times') and not globals()['is_admin'](user):
             return self.reply(403, 'only an admin changes the test command')
@@ -91,7 +102,13 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
                 if keys is None or files:
                     return self.reply(400, f'the setup does not send {action}; nothing changed')
                 script = globals()['setup_script'](keys, script)
+            # A Rules Undo's change it undoes, which the engine checks as it writes (undoes_ok() checked it, control_ok()).
+            if 'undoes' in body:
+                script = globals()['undoes_script'](body['undoes'], script)
         print('dashboard: control %s by %s from %s' % (' '.join([action] + args), user, self.client_address[0]), file=sys.stderr, flush=True)
+
+        def merged_after(run):
+            return action == 'merge-pr' and run.returncode == 3
 
         def on_host(script):
             """The host's run of one script, over ssh, or here on one machine (no target): (None, its run), or (the
@@ -109,10 +126,14 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
                 return (500, 'could not start %s: %s' % (argv[0], e)), None
             if run.returncode == 255 and target is not None:
                 return (502, '%s did not answer' % host), None
-            if run.returncode != 0:
-                return (409, (run.stderr.strip().splitlines() or ['%s refused it (exit %d)' % (host, run.returncode)])[-1]), None
+            # merge-pr's exit 3 is a merge GitHub made, with main or an issue not brought in line after it (prmerge(),
+            # lib/push.sh): it is done, so the Board takes Merge off, and its answer says what failed after it.
+            if run.returncode != 0 and not merged_after(run):
+                # 412: an Undo refused as another save changed its setting since (exit 3, undokept()), which the Board then drops.
+                said = (run.stderr.strip().splitlines() or [f'{host} refused it (exit {run.returncode})'])[-1]
+                return (412 if run.returncode == 3 and 'undoes' in body else 409, said), None
             # A dismiss or a filed issue changes the history where the live feed's ledger key may not show it: the next
-            # GET /history builds it again. Each kept GET /perf and /bench copy goes too (kept_read()): a tuning, a run
+            # GET /history builds it again. Each kept GET /perf, /tuning and /bench copy goes too (kept_read()): a tuning, a run
             # or a deleted run is seen at once.
             drop_history_key(self.directory)
             globals()['drop_reads']()  # the pages part's, run in this namespace
@@ -139,13 +160,19 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         # is every line of their receipt, or of their end when it came first; so is a batch or docs card's (what it filed,
         # what waits, then its hold: lib/heals.sh); so is a preset's (an export is JSON of many lines), and a suite plan's
         # apply or filing, a pattern scan's filing (a line a setting or card), or a suite reset's apply (tests-reset.js applyOf()); the ruling row keeps its last line.
+        # So is a Diff Scan filing's (release-scan file: the card filed and the warnings it left out, then its hold, lib/heals.sh).
+        # So is Order first's release --plain, and its Undo's hold --released: the engine's line, which names the issues
+        # it released or held, then the record (post(), parts/rules-moves.js).
         whole = (action == 'bench' and (args[:1] in (['diff'], ['run']) or args[:2] == ['arms', 'check'])) or (action == 'tests-reset' and args[:1] == ['apply']) \
-            or (action == 'heals' and args[:1] in (['batch'], ['docs'])) or action in ('preset', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan-file')
+            or (action == 'heals' and args[:1] in (['batch'], ['docs'])) or action in ('preset', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan-file', 'release-scan-file') \
+            or (action == 'release' and args[:1] == ['--plain']) or (action == 'hold' and args[:1] == ['--released'])
         answer = run.stdout.strip() if results is None and whole and run.stdout.strip() else said
+        if results is None and merged_after(run):
+            answer = '\n'.join([said] + run.stderr.strip().splitlines())
         # The batch sheet's card count (heals batch <area> --count <id>...) changes nothing and is asked each time the
         # sheet draws new entries: it is no ruling, so it writes no row. Nor is a preset's preview (preset diff <id>),
-        # asked when a preset is picked, before any Apply.
-        if (action == 'heals' and args[:1] == ['batch'] and args[2:3] == ['--count']) or (action == 'preset' and args[:1] == ['diff']):
+        # asked when a preset is picked, before any Apply. Nor is a read of the record (record).
+        if (action == 'heals' and args[:1] == ['batch'] and args[2:3] == ['--count']) or (action == 'preset' and args[:1] == ['diff']) or action == 'record':
             return self.reply(200, answer)
         try:  # the ruling row names the Board user who did it, as /answer's does
             log_ruling('Board control: %s' % ' '.join([action] + args), said, user)
@@ -198,7 +225,8 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
     def logout(self):
         """POST /logout: ends this browser's login on the server (end_session) and clears its cookies; each device
         dropped is audited. Same origin check as /login; a body is read and not used. A browser with no login gets
-        the same 200, so a second logout is no error."""
+        the same 200, so a second logout is no error; but one that still sends a pp_device cookie (a stale one too)
+        gets 503 when the login store cannot be read or written, as its device may not be removed."""
         g = globals()  # the base and auth parts', as this part runs in the server's namespace
         if not self.own_page():
             return self.send_error(403)
@@ -209,7 +237,7 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         try:
             dropped = g['end_session'](g['own_cookies'](self.headers.get('Cookie', '')))
         except OSError:
-            return self.reply(503, 'the login store cannot be read: no trusted device was removed')
+            return self.reply(503, 'the login store cannot be read or written: no trusted device was removed')
         for name, device in dropped:
             g['audit'](name, 'logout', name, device=device)
         self.logged_in([g['cookie']('pp_session', '', 0), g['cookie']('pp_device', '', 0)])
@@ -218,20 +246,9 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         Handler.send_json(self, code, globals()['json'].dumps(data).encode(), headers)
 
     def send_json(self, code, body, headers=None, kept=None):
-        """A reply of the JSON bytes body with its Content-Length, so the connection is kept for the next request;
-        gzip-compressed for a client that accepts it. kept, a (path, version) pair, keeps the compressed copy for the
-        next reply of that version (gzipped)."""
-        g = globals()  # accepts_gzip and gzipped: the server's, as this part runs in its namespace
-        if g['accepts_gzip'](self.headers.get('Accept-Encoding')):
-            body = g['gzipped'](*(kept or (None, None)), body)
-            headers = {**(headers or {}), 'Content-Encoding': 'gzip'}
-        self.send_response(code)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Content-Length', str(len(body)))
-        for k, v in (headers or {}).items():
-            self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(body)
+        """A reply of the JSON bytes body, its status and headers by reply_head() (the pages part's): kept, a (path,
+        version) pair, keeps the compressed copy for the next reply of that version."""
+        self.wfile.write(self.reply_head(code, 'application/json', body, headers, kept))
 
     def json_body(self, limit):
         """The page's JSON body, or None when the reply (413, 400) has been sent."""
@@ -389,7 +406,10 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
                 return None
             set_hash(store, store['users'][rec['user']], body['password'])
             return rec['user']
-        name = change_store(use)
+        try:
+            name = globals()['change_store'](use)  # the auth part's, run in this namespace
+        except OSError:  # the store, or its folder, that cannot be read or written: change_store changed nothing
+            return self.reply(503, 'the login store cannot be read or written: no password was set')
         if name is None:
             return self.reply(410, 'this setup link has been used or has expired: ask an admin for a new one')
         audit(name, 'setup', name)
@@ -401,7 +421,7 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         changed. Its kept copy, while that script would print it, is served from the file with no process
         (kept_history). One build at a time per served folder: a second ask waits for it and gets the copy it kept.
         The ETag is that of the key and the copy, and an If-None-Match that names it is a 304, with no read of the copy;
-        one that names a copy sent lately gets only the patch from it (history_reply). The page asks for it while one of
+        one that names a copy sent lately, with X-History-Patch: 2 (history_since()), gets only the patch from it (history_reply). The page asks for it while one of
         those panels is shown. 502 with the reason when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see the history')
@@ -431,7 +451,10 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
             self.send_response(304)
             self.end_headers()
             return
-        reply = globals()['history_reply'](self.directory, body, self.tag, self.headers.get('If-None-Match'))  # the history part's, run in this namespace
+        # A patch goes only to a page that says it reads this form (X-History-Patch: 2, parts/app-tabs.js): a page of an
+        # older Board drops a body it cannot apply and asks again with the same ETag, so it gets the whole copy.
+        since = globals()['history_since'](self.headers)  # the history part's, run in this namespace
+        reply = globals()['history_reply'](self.directory, body, self.tag, since)  # the history part's, run in this namespace
         # The compressed copy is kept by its tag, so the next page load with no If-None-Match does not compress it again.
         # A patch is not the copy, so it is not kept under the copy's tag.
         Handler.send_json(self, 200, reply, kept=(g['os'].path.join(self.directory, 'cache', 'history.json'), self.tag) if self.tag and reply is body else None)
@@ -445,17 +468,27 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         Handler.health_read(self, ['--work'], globals()['WORK_LIMIT'], 'work')  # the base part's: this part runs in the server's namespace
 
     def tuning(self):
-        """GET /tuning[?target=host|local]: the Health panel's Machine tuning: dashboard.sh --tuning's JSON, of the
-        Conveyor host, or with target=local of the Board's own machine (--tuning --local), read afresh on each ask and
-        only then: no cycle or live feed runs it. 400 for any other target, or more than one; 502 with the reason when
-        it gives none."""
+        """GET /tuning[?target=host|local][&fresh=1]: the Health panel's Machine tuning: dashboard.sh --tuning's JSON, of
+        the Conveyor host, or with target=local of the Board's own machine (--tuning --local), read only when asked: no
+        cycle or live feed runs it. Its copy kept for that target is the reply as kept_read() says (TUNING_KEEP), so
+        two pages, or a read just after another, share one scan; a POST /control or /machine action drops it. With
+        fresh=1 (Check again, parts/health-tuning.js), sent after the owner changed the machine by hand, the kept copies
+        are dropped first (drop_reads()), so the reply is a scan that starts after the ask. 400 for any other target or
+        fresh, or more than one; 502 with the reason when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see the machine tuning')
         parse = globals()['urllib'].parse  # the server's import: this part runs in its namespace
-        targets = parse.parse_qs(parse.urlsplit(self.path).query, keep_blank_values=True).get('target', ['host'])
+        q = parse.parse_qs(parse.urlsplit(self.path).query, keep_blank_values=True)
+        targets, fresh = q.get('target', ['host']), q.get('fresh', [])
         if targets not in (['host'], ['local']):
             return self.reply(400, 'target is host or local')
-        Handler.health_read(self, ['--tuning'] + (['--local'] if targets == ['local'] else []), globals()['TUNING_LIMIT'], 'tuning')
+        if fresh not in ([], ['1']):
+            return self.reply(400, 'fresh is 1, once')
+        g = globals()  # TUNING_LIMIT, TUNING_KEEP and drop_reads: the base and pages parts', run in this namespace
+        if fresh:
+            g['drop_reads']()  # a scan already running keeps nothing either, so this ask runs its own after it
+        Handler.health_read(self, ['--tuning'] + (['--local'] if targets == ['local'] else []), g['TUNING_LIMIT'], 'tuning',
+                            keep=(('tuning', targets[0]), g['TUNING_KEEP']))
 
     def perf(self):
         """GET /perf[?range=<range>][&target=host|local]: the Health panel's Performance tab: dashboard.sh --perf's
@@ -498,6 +531,8 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
             return 502, late
         except OSError as e:
             return 502, f'could not start dashboard.sh: {e}'
+        except ValueError:  # Popen refuses an argument with a NUL byte (a /perf range of %00) before dashboard.sh can
+            return 400 if refused else 502, 'an argument holds a NUL byte: nothing was read'
         if run.returncode != 0:
             return 400 if refused and run.returncode == 2 else 502, (run.stderr.strip().splitlines() or ['no message'])[-1]
         return 200, run.stdout.encode()
@@ -609,7 +644,8 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         """GET /bench?repo=<repo>[&run=<run id>]: the Benchmarks tab's history (every run with each arm's figures, and
         the arms) or one run's tasks by arm, which data.js does not carry: dashboard.sh --bench's JSON (the tab asks when
         it is shown, and when a run is opened). Its copy kept for the live feed's bench part as it is now (bench_tag())
-        is the reply while under BENCH_KEEP seconds old (kept_read()); with no feed read, it is read afresh. 400 for a
+        is the reply while under BENCH_KEEP seconds old (kept_read()), unless it shows an arm checking (bench_keeps());
+        with no feed read, it is read afresh. 400 for a
         repo or run of another shape, 502 with the reason when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see the benchmarks')
@@ -620,14 +656,15 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         g = globals()  # the base and pages parts' names, run in this namespace
         args, tag, limit = ['--bench', repo] + ([run_id] if run_id else []), g['bench_tag'](), g['BENCH_LIMIT']
         fetch = g['functools'].partial(self.dash_read, args, limit, f'the benchmarks did not come in {limit} s')
-        self.send_read(fetch() if tag is None else g['kept_read'](('bench', repo, run_id), tag, g['BENCH_KEEP'], fetch))
+        self.send_read(fetch() if tag is None else g['kept_read'](('bench', repo, run_id), tag, g['BENCH_KEEP'], fetch, g['bench_keeps']))
 
     def part(self):
         """GET /part?repo=<repo>&tab=<tab>: what the snapshot event leaves out (shown_only), one project's parts of one
-        tab (PART_TABS), from the data.js the live feed read last: {panels: {id: part}, updatedAt: when the collector
-        began that snapshot}, part_of(). The page asks when it shows a project or a tab whose data it does not hold yet.
+        tab (PART_TABS), from the data.js the live feed read last: {panels: {id: part}, updatedAt: when data.js was
+        built}, part_of(). The page asks when it shows a project or a tab whose data it does not hold yet.
         X-Answered-At is this machine's clock when it answered, as POST /control gives it: the batch sheet whose filing
-        got no answer judges the list only from a snapshot stamped at or after it. 400 for a repo or tab of another
+        got no answer judges the list only from a project's snapshot (the list's readAt) begun at or after it, not by
+        updatedAt, which a --publish gives a snapshot it keeps. 400 for a repo or tab of another
         shape, 404 for a project the parts do not hold, 503 before the feed has read data.js."""
         if not self.authed():
             return self.reply(401, 'log in to see the dashboard')

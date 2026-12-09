@@ -24,6 +24,8 @@ edits5() { # <edits> [<total>]
     | .edits = [$e | to_entries[] | {by: .value[0], at: "\($y)-01-0\(.key + 1)T00:00:00Z", text: .value[1],
         deleted: (.value[2] == true or (.value[2] | type) == "string"), deletedAt: (.value[2] | if type == "string" then . else null end)}] else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
 }
+# The start of each case of the owner's yes after the release of #5 (startrule.test.sh): #5 opened outside by n5, released.
+out5() { startsetup; add "$(out "$(issue 5 2000-01-01T00:00:00Z P2)" NONE n5)"; readopen; ctl release 5 >/dev/null; }
 # #5 held and then released by the owner, with its history as it is now (edits5()).
 release5() { ctl hold 5 > /dev/null && ctl release 5 > /dev/null || fail "cannot release #5"; }
 # The card's issue (cardissueof(), as cardopen() gives it to visplan() and lintyes()) of #5, released and then edited
@@ -32,12 +34,4 @@ yes5() { # <edits> <the lines, as a JSON string> <what the edits are> [<total>] 
   edits5 "$1" "${4:-}"; fx_in "${5:-} cardissueof c1-5 5 '' '' > \"\$STUB/brief\""
   [ "$RC" = 0 ] && [ "$(jq -c --argjson l "$2" '.body == "body of 5" + $l' "$STUB/brief")" = true ] \
     || fail "cardissueof c1-5 5 (exit $RC) after $3 (edits $1) did not give the released text 'body of 5' with the lines $2: $(cat "$STUB/brief"); $(cat "$T/$CASE/run.out")"
-}
-
-# cardissueof() of #5, released as 'body of 5' and one approval line, after <edits> (edits5()), gives the released
-# text and no line more.
-noyes5() { # <edits> <what the edits are>
-  edits5 "$1"; fx_in "cardissueof c1-5 5 '' '' > \"\$STUB/brief\""
-  [ "$RC" = 0 ] && [ "$(jq -c '.body' "$STUB/brief")" = '"body of 5\nVisible change approved: yes"' ] \
-    || fail "cardissueof c1-5 5 (exit $RC) after $2 (edits $1) counted a line as a new yes: $(cat "$STUB/brief"); $(cat "$T/$CASE/run.out")"
 }

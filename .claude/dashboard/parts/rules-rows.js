@@ -144,10 +144,14 @@
   }
   // The effort menu of M's role. ownEfforts: the efforts the Antigravity model m takes, from seat s's modelEfforts (modeleffs() of lib/paths.sh: agy refuses another), else null: its CLI's. A model picked that does not take the effort picked starts at the default effort. M.refill(m): the menu again for the model m typed in (Other…, no redraw while typed); an effort m does not take goes back to the default effort, so Save never sends it.
   const ownEfforts = (s, cli, m) => window.CT_SHELL.ownEfforts(s, cli, m);
+  // The words of the Default effort option of role key's seat s with the CLI cli picked: the seeded effort it runs at,
+  // or none for a CLI the host runs with no effort at default (seatnow(), conveyor/pylib/control/seats.py: an
+  // Antigravity seat, an OpenCode builder).
+  const effortDefault = (s, key, cli) => `Default effort${s.effortFrom === 'seed' && s.effort && cli !== 'antigravity' && !(key === 'builder' && cli === 'opencode') ? ` (${s.effort})` : ''}`;
   function effortPick(M) {
     const { name, key, s, v, cli, of } = M, effort = S.ctx.h('select', 'field board-select');
     effort.dataset.act = `${key}-effort`; effort.setAttribute('aria-label', `${name} effort`);
-    const fill = (m, now) => { effort.replaceChildren(); opt(effort, '', `Default effort${s.effortFrom === 'seed' && s.effort ? ` (${s.effort})` : ''}`, now === ''); list(ownEfforts(s, cli, m) || (of ? of.efforts : s.efforts)).forEach((e) => opt(effort, e, e, e === now)); };
+    const fill = (m, now) => { effort.replaceChildren(); opt(effort, '', effortDefault(s, key, cli), now === ''); list(ownEfforts(s, cli, m) || (of ? of.efforts : s.efforts)).forEach((e) => opt(effort, e, e, e === now)); };
     fill(v.model.trim(), v.effort); effort.disabled = !cli;
     M.refill = (m) => { const own = ownEfforts(s, cli, m), drop = !!own && !own.includes(effort.value); if (drop && effort.value) modelEdit(M, { effort: '' }, false); fill(m, drop ? '' : effort.value); };
     effort.addEventListener('change', () => modelEdit(M, { effort: effort.value }, true));
@@ -784,9 +788,11 @@
     if (none) { none.hidden = any; none.textContent = any ? '' : !mod ? `No rule matches "${typed}".` : typed ? `No rule that differs from the preset in force matches "${typed}".` : 'No rule differs from the preset in force.'; }
     lanesIndex(el);  // then Rules › Lanes, or the Lanes row in short (parts/rules-lanes.js); then the heads' counts (the mockup's) of the rows shown: each card its rules, each group its rules, cards and project
     el.querySelectorAll('.rules-set > .rules-group').forEach((g) => { g.querySelector(':scope > .rules-group-count').textContent = String(g.querySelectorAll('.rules-row:not([hidden])').length); });
-    el.querySelectorAll('.rules-set').forEach((set) => { const on = ':scope > .rules-group:not([hidden])'; set.querySelector(':scope > .rules-set-count').textContent = [plural(set.querySelectorAll(`${on} .rules-row:not([hidden])`).length, 'rule', 'rules'), plural(set.querySelectorAll(on).length, 'section', 'sections'), S.d.repo].filter(Boolean).join(' · '); });
+    el.querySelectorAll('.rules-set').forEach((set) => { set.querySelector(':scope > .rules-set-count').textContent = setCount(Array.from(set.querySelectorAll(':scope > .rules-group:not([hidden])'), (g) => g.querySelectorAll('.rules-row:not([hidden])').length), S.d.repo); });
     return el;
   }
+  // A card's head count: its rules shown (groups: the count of each section shown), its sections shown and the project.
+  const setCount = (groups, repo) => [plural(groups.reduce((a, n) => a + n, 0), 'rule', 'rules'), plural(groups.length, 'section', 'sections'), repo].filter(Boolean).join(' · ');
   window.DASH_APP.part('rules-rows', function (shared) {
     ({ KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
       num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
@@ -794,7 +800,8 @@
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
       relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind } = shared);
     // capOf, roleInForce: the summary strip (rules-studio.js); pickModels: Copy from a project (rules-setup.js) copies only
-    // the models allowed here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js).
-    return { rules, index, pickModels, capOf, roleInForce, accountCtl, ACCOUNT_DFLT, neverCtl };
+    // the models allowed here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js); effortDefault
+    // and setCount: data alone, for their unit tests (dashboard-logic.rules-rows.test.mjs).
+    return { rules, index, pickModels, capOf, roleInForce, accountCtl, ACCOUNT_DFLT, neverCtl, effortDefault, setCount };
   });
 })();

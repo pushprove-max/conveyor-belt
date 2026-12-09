@@ -167,9 +167,10 @@
   // Weakened marked. A judge run: how it ended and its verdict. full: on the Timeline (its kind's class and data).
   // An event's key in its list (PLACE): its kind and what stays the same while it changes (a run its time, an
   // Optimize its issue, an edit its card, a judge its action), never its time shown: an Optimize that lands shows
-  // its landing time in the row it had. An Optimize card of no issue by the time it was filed (each is named "No issue", its card null until picked).
+  // its landing time in the row it had. An Optimize card of no issue by its id (optKey, parts/tests-runs.js: each is
+  // named "No issue", its card null until picked).
   function eventKey(x) {
-    const id = x.kind === 'runs' ? x.r.time : x.kind === 'optimize' ? x.o.issue ?? x.o.time : x.kind === 'edits' ? x.e.card ?? x.e.issue ?? x.e.time : x.a.id;
+    const id = x.kind === 'runs' ? x.r.time : x.kind === 'optimize' ? window.DASH_TESTS_RULES.optKey(x.o) : x.kind === 'edits' ? x.e.card ?? x.e.issue ?? x.e.time : x.a.id;
     return `${x.kind}|${id}`;
   }
   function eventLine(x, opt, any, full) {
@@ -245,15 +246,6 @@
     }
     return el;
   }
-  // A failed step's cases split by each case's own verdict (caseVerdicts; a case with none has the step's), main before
-  // flaky before card, then any other: [step with those cases and that verdict]. Bug it fixes: the step's one verdict
-  // was said beside all its cases, so a card's catch showed as "failed on main too".
-  function byVerdict(x) {
-    const cv = obj(x.caseVerdicts) ? x.caseVerdicts : {}, cs = list(x.cases).filter((c) => typeof c === 'string');
-    if (!cs.length) return [x];
-    const vOf = (c) => (typeof cv[c] === 'string' ? cv[c] : x.verdict), rank = (v) => { const i = ['main', 'flaky', 'card'].indexOf(v); return i < 0 ? 3 : i; };
-    return [...new Set(cs.map(vOf))].sort((a, b) => rank(a) - rank(b)).map((v) => ({ ...x, verdict: v, cases: cs.filter((c) => vOf(c) === v) }));
-  }
   // Its failures (#188), on Overview: the card failures, apart, with their cards; then each failed test step,
   // newest first: when, its kind, its card and its failing cases, a line for each verdict its cases have (partsOf()).
   // null with none.
@@ -273,9 +265,8 @@
       const li = h('li', 'tests-fail');
       li.dataset.verdict = x.verdict === null ? 'none' : x.verdict;
       li.dataset.item = `${x.time}|${x.issue}|${li.dataset.verdict}`;  // its key (PLACE): a newer failure comes above it
-      const [first, ...rest] = byVerdict(x);
-      li.append(h('span', 'board-from', S.ctx.when(x.time)), ' · ', h('span', 'board-label', kindSaid(first.verdict)), ' · card ', S.ctx.issueLink(x), ` · ${casesSaid(first)}`);
-      rest.forEach((p) => li.append('; ', h('span', 'board-label', kindSaid(p.verdict)), ` · ${casesSaid(p)}`));
+      // partsOf() gives each verdict its own line, so the line's cases all have its verdict.
+      li.append(h('span', 'board-from', S.ctx.when(x.time)), ' · ', h('span', 'board-label', kindSaid(x.verdict)), ' · card ', S.ctx.issueLink(x), ` · ${casesSaid(x)}`);
       // Debug, on each case of the line: the "Debug a case" box opens under this list (parts/tests-debug.js).
       const dbg = h('span', 'tests-debug-cases');
       list(x.cases).filter((c) => typeof c === 'string').forEach((c) => dbg.append(' ', debugBtn(f.file, c, 'failures')));
@@ -368,11 +359,13 @@
   }
   // The files of each status, by its key.
   const countsOf = (files) => Object.fromEntries(MARKS.map(([k]) => [k, files.filter((f) => marks(f).some((m) => m[0] === k)).length]));
-  // A file's issue as a link, "#NN": the snapshot gives its number, and the project's issue address is that of a run's
-  // card issue (each run is this project's): any, one such address, read once a draw. With no such run, "#NN" as text.
+  // A file's issue as a link, "#NN": the snapshot gives its number, and the project's repository is its repoUrl, else
+  // that of a run's card issue (each run is this project's): any, one such address, read once a draw. With neither,
+  // "#NN" as text. Bug: a part whose runs were all whole-suite runs (no url) drew text, though it has the repoUrl.
   const ISSUE_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+$/;
   function issueOf(f, any) {
-    const a = S.ctx.issueLink({ issue: f.issue, url: any ? any.replace(/\d+$/, String(f.issue)) : null });
+    const repo = S.ctx.text.repoOf({ repoUrl: S.d.repoUrl, url: any });
+    const a = S.ctx.issueLink({ issue: f.issue, url: repo ? `${repo}/issues/${f.issue}` : null });
     a.title = 'Its issue';
     return a;
   }
@@ -423,7 +416,8 @@
       .sort((a, b) => (timed(b[0]) - timed(a[0])) || (look(b[0]) - look(a[0])) || (a[1] - b[1])).map(([f]) => f);
     const col = S.sort && COLS.find((c) => c[0] === S.sort.key);
     if (col) {
-      const by = (f) => (col[0] !== 'file' && !timed(f) ? null : col[2](f)), up = S.sort.dir === 'asc' ? 1 : -1;
+      // A file not timed has no value but its name and its Mutants caught, which no run gives.
+      const by = (f) => (!['file', 'mutants'].includes(col[0]) && !timed(f) ? null : col[2](f)), up = S.sort.dir === 'asc' ? 1 : -1;
       shownFiles = shownFiles.slice().sort((a, b) => {
         const x = by(a), y = by(b);
         if (x === null || y === null) return (x === null) - (y === null);
@@ -445,7 +439,7 @@
     return out;
   }
   // A note of notesOf by the shared text renderer, or with tiles (failKinds) "Failed:" and count tiles, never cut. In Status
-  // (fileChips) a span titled its text, cut at 2 lines but tiles (tests-clamp; ct-shell.css); whole: an Overview paragraph.
+  // (fileChips) a span titled its text, cut at 2 lines but the failure note (tests-clamp; ct-shell.css); whole: an Overview paragraph.
   function noteEl([cls, text, tiles], whole) {
     const el = S.ctx.h(whole ? 'p' : 'span', `tests-quiet ${tiles ? 'fact-row ' : whole ? '' : 'tests-clamp '}${cls}`);
     if (tiles) el.append(S.ctx.h('span', null, 'Failed:'), ...tiles.map(([n, word, kind]) => S.ctx.text.count(n, word, kind)));
@@ -471,10 +465,10 @@
     const hit = caseHit(f, q);
     if (hit) fileCell.append(h('span', 'tests-quiet tests-matched', `Case: ${hit}`));
     if (!timed(f)) {
-      // A file never timed: one cell in place of its figures.
+      // A file never timed: one cell in place of its timing figures, then its Mutants caught, which no run gives.
       const none = cell('Not timed yet', 'tests-untimed');
-      none.colSpan = COLS.length - 2;
-      tr.append(fileCell, none, cell(chips, 'tests-status'));
+      none.colSpan = COLS.length - 3;
+      tr.append(fileCell, none, mutTd(f), cell(chips, 'tests-status'));
     } else tr.append(fileCell, ...figureCells(f), cell(chips, 'tests-status'));
     if (!open) return [tr];
     const more2 = h('tr', 'tests-open'), td = h('td'); td.colSpan = COLS.length; td.append(more(f)); more2.dataset.file = f.file; more2.dataset.detail = ''; more2.append(td);
@@ -531,12 +525,17 @@
     const count = COLS.find((c) => c[0] === 'count')[2](f);
     const caught = cell(num(f.caught) === null ? '—' : String(f.caught), 'tests-num tests-caught');
     if (num(f.caught) !== null) caught.title = `Edited until it passed: ${num(f.changedToPass) || 0}`;
-    // Mutants caught: "—" before a check; when and on which commit its newest done check ran, on hover.
+    return [cell(one(f.cpu), 'tests-num'), cell(one(f.median), 'tests-num'), cell(pct(f.change), 'tests-num'),
+      cell(bars(f)), cell(num(last.clockPerCpu) === null ? '—' : `${one(last.clockPerCpu)}×`, 'tests-num'), cell(count === null ? '—' : String(count), 'tests-num'), took, caught, mutTd(f)]
+      .map((td, i) => { td.dataset.label = COLS[i + 1][1]; return td; });
+  }
+  // The Mutants caught cell of file f, timed or not (fileRow, figureCells): "—" before a check; when and on which
+  // commit its newest done check ran, on hover.
+  function mutTd(f) {
     const mut = cell(mutCell(f), 'tests-num tests-mutants'), md = mutDone(f);
     if (md) mut.title = `Checked ${S.ctx.when(md.at)} on commit ${String(md.sha || 'not recorded').slice(0, 7)}`;
-    return [cell(one(f.cpu), 'tests-num'), cell(one(f.median), 'tests-num'), cell(pct(f.change), 'tests-num'),
-      cell(bars(f)), cell(num(last.clockPerCpu) === null ? '—' : `${one(last.clockPerCpu)}×`, 'tests-num'), cell(count === null ? '—' : String(count), 'tests-num'), took, caught, mut]
-      .map((td, i) => { td.dataset.label = COLS[i + 1][1]; return td; });
+    mut.dataset.label = COLS.find((c) => c[0] === 'mutants')[1];
+    return mut;
   }
 
   // ---- Test limits ----
@@ -601,8 +600,8 @@
     } else if (S.mapSent) {
       line.append(progress('Test map: starting'), h('span', null, ` Starting: ${SENDING}`));
     } else if (m.state === 'made') {
-      // A map the project keeps itself (own) is not one Conveyor made: "Made" beside "Conveyor does not make it" said both.
-      line.append(S.ctx.chip(m.own === true ? 'Project-maintained map' : 'Made', 'ok'), madeSaid(m));
+      // A map the project keeps itself (mapOwn, an older snapshot's too) is not one Conveyor made: "Made" beside "Conveyor does not make it" said both.
+      line.append(S.ctx.chip(window.DASH_TESTS_RULES.mapOwn(m) ? 'Project-maintained map' : 'Made', 'ok'), madeSaid(m));
     } else if (m.state === 'off') {
       line.append(S.ctx.chip('Off', 'quiet'), ' The pack\'s test.map is "off": a card\'s tests are found by name. To turn it on, remove test.map from the pack, then build the map here or run setup.');
     } else if (m.state === 'failed') {
@@ -660,7 +659,7 @@
         ctl.append(h('span', 'board-from', `Runs the whole suite once with ${m.tool}. ${num(m.suiteSec) === null
           ? 'No whole-suite run is recorded: it takes about as long as the whole suite, or more.'
           : `The last whole-suite run took ${mmss(m.suiteSec)}: it takes about that long, or more.`}`));
-      } else if (m.own === true) {
+      } else if (window.DASH_TESTS_RULES.mapOwn(m)) {
         ctl.append(h('span', 'board-from', `${S.ctx.cap(m.toolWhy || 'the project keeps this map itself: Conveyor does not make it')}.`));
       } else {
         ctl.append(h('span', 'board-from', `No test map can be made: ${m.toolWhy || 'no coverage tool'}.`));
@@ -687,7 +686,7 @@
   function still(root) {
     if (!S.busy) return;
     root.querySelectorAll('button, input, select, textarea').forEach((b) => {
-      if (!['filter', 'edits-filter', 'open', 'goto', 'copy', 'search', 'select', 'select-all', 'more', 'timeline-all', 'judge-report', 'list-more', 'list-all'].includes(b.dataset.act) && !/^(sort|figure|tab|tl)-/.test(b.dataset.act || '')) b.disabled = true;
+      if (!['filter', 'edits-filter', 'open', 'goto', 'copy', 'search', 'select', 'select-all', 'select-pick', 'more', 'timeline-all', 'judge-report', 'list-more', 'list-all'].includes(b.dataset.act) && !/^(sort|figure|tab|tl)-/.test(b.dataset.act || '')) b.disabled = true;
     });
   }
   // Both panels are drawn in place (#1938, parts/rules-place.js placed): a draw makes the parts anew, and a row with
@@ -727,7 +726,7 @@
       el.replaceChildren(S.ctx.state('empty', 'No test settings to show', 'Conveyor did not run on this project on the build machine yet. Pick a project under Show, above the tabs.'));
       return;
     }
-    // Drawn inside placed() (a function, not the parts): it keeps the handlers the draw adds to a field (heard).
+    // Drawn inside placed() (a function, not the parts): a kept field takes the handlers the draw adds to its copy (carry, parts/app-parts.js).
     const parts = () => (tests() ? [...headChips(), actionsHead(), limits(), history(), surveyPart(), autofile()].filter(Boolean)
       : [h('p', 'warn-note', 'Conveyor could not read the test settings of this project. Its pack does not read, or the build machine runs an older Conveyor.')]);
     placed(rootOf(el, 'tests tests-set'), parts, still, S.ctx, PLACE);
@@ -752,7 +751,7 @@
     manyModal();  // on index.html, Optimize's preview: opened, filled or closed (parts/tests-actions.js)
     const wasRecent = el.querySelector('.tests-results');
     if (wasRecent) S.recentOpen = wasRecent.open;
-    // Drawn inside placed() (a function, not the parts): it keeps the handlers the draw adds to a field (heard): the
+    // Drawn inside placed() (a function, not the parts): a kept field takes the handlers the draw adds to its copy (carry, parts/app-parts.js): the
     // search's input and a row's checkbox's change.
     const make = () => {
       const parts = headChips();  // the nightly and Release-Tier notices head each view (parts/tests-suite.js)

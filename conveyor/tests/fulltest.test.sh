@@ -346,6 +346,10 @@ t_pushlive() {
   s=$(loop snapshot --fresh); l=$(jq -r '.health.pushing.log' <<<"$s")
   [ "$(jq -c '.health.pushing | [.sha, .stage, .line, .stale, (.pid | type), (.sec | type), (.since | type)]' <<<"$s")" = "[\"$A\",\"hook\",\"1/3 passed\",false,\"number\",\"number\",\"string\"]" ] \
     && grep -qF "$l" "$ST/pushnow.log" || fail "the snapshot does not show the running push's commit, stage, process, elapsed time and newest line, or pushnow.log does not name its log: $(jq -c .health.pushing <<<"$s"), $(cat "$ST/pushnow.log")"
+  # A first push (no pushLast) still says main is ahead of the remote: the push's own count, from main now, in both the
+  # snapshot's health and loop health. Bug it catches: the Board's running view read pushLast.ahead, absent here.
+  [ "$(jq -c '[.health.pushLast, .health.pushing.ahead]' <<<"$s")" = "[null,1]" ] && [ "$(loop health | jq .pushing.ahead)" = 1 ] \
+    || fail "a first push in progress does not count main's commit ahead of the remote: $(jq -c '[.health.pushLast, .health.pushing]' <<<"$s"), $(loop health | jq -c .pushing)"
   # Review of issue 1078: once the remote holds the commit, the push that waits for GitHub to close the issue is no
   # longer the hook's (GitHub shows issue 7 open, then closed: the push waits for it, closeWait set above).
   echo OPEN > "$STUB/state.7"; : > "$STUB/go"
@@ -570,4 +574,17 @@ t_fullyield() {
     printf '4\n%s\n' "$v" > "$d/bad"; out=$(fullyield "$d/bad" 2>"$d/err")
     [ "$out" = null ] && grep -qF "$d/bad, line 2, is \"$v\"" "$d/err" || fail "the line '$v' did not make yieldSec null, named by its line: $out $(cat "$d/err")"
   done
+}
+
+# Bug it catches: the area fullfix() files a case under (fullarea()) must be the area of the first line of the test map
+# that names its file, by its name alone or by its path (mapread()'s areas, lib/testmap.sh, which finds each test line's
+# file once); an areas list that kept a later line's area, or did not find the name alone as the tracked file, gives
+# area:two. The map is committed, as fullarea() reads it at the run's commit.
+t_fullareamap() {
+  setup '[]'
+  mkdir -p "$R/t" && echo : > "$R/t/x.test.sh" && printf '%s\n' '{"area": "area:one", "test": "x.test.sh"}' '{"area": "area:two", "test": "t/x.test.sh"}' \
+    '{"area": "area:two", "file": "a.txt"}' > "$R/areas.jsonl" && git -C "$R" add -A && git -C "$R" commit -qm map || fail "the test map could not be committed"
+  tune '.test.map = "areas.jsonl"'
+  fx_in 'cd "$R" && fullarea HEAD t/x.test.sh'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = area:one ] || fail "the case of t/x.test.sh is not filed under the area of the first map line that names it (rc $RC): $(cat "$T/$CASE/run.out")"
 }

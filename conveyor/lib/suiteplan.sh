@@ -180,8 +180,9 @@ spstopok() { # <id> <plan | other>
 # pattern scan's cards the same way, with spact set to pattern-scan: a card's wave is its tier's place in PSTIERS
 # (cheapest to hold first), no card depends on another, a card with no GitHub issue is shown as Pattern scan, and each
 # card filed sets its pattern filed in the patterns store (psmark()). Refused too, with nothing filed: a card of a
-# pattern the owner dismissed (exit 2), an edited card whose title or text psprivate() refuses (exit 2), a store that
-# does not read (exit 1).
+# pattern the owner dismissed before the filing (exit 2), an edited card whose title or text psprivate() refuses (exit
+# 2), a store that does not read (exit 1). A pattern dismissed during the filing is one that cannot be filed: the run
+# stops at its card (exit 1), and the cards filed before it stay filed.
 spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...
   local id=${2:-} sel='' ed='{}' f rec plan todo=() c k n w ref body out rc u a lock fm why nocard r=0 act=${spact:-suite-plan} what
   what=${act/-/ }

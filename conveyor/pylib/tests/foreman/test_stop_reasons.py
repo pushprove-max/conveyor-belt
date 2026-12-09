@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The Foreman's reply Stop hook (pylib/foreman/stop.py): reasons that name other work or sit in a quote, which
-undone_hit() must not take as a reason to defer, and the kept snapshot that unreported() (pylib/foreman/unreported.py)
+undone_hit() must not take as a reason to defer, offers in a quoted list it must not refuse, and the kept snapshot that unreported() (pylib/foreman/unreported.py)
 reads when the build host does not read, judged by when the host read it. Run by conveyor/unit/unit.sh when stop.py,
 unreported.py or common.py changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone:
 python3 conveyor/pylib/tests/foreman/test_stop_reasons.py."""
@@ -34,6 +34,24 @@ class OtherReason(unittest.TestCase):
                   "I haven't filed the follow-up or retried #7, which needs your approval."):
             with self.subTest(reply=r):
                 self.assertEqual(stop.undone_hit(r), "haven't filed")
+
+    def test_a_reason_for_one_task_does_not_excuse_another(self):
+        # Bug caught: a "since" object whose words were anywhere before it ("the test report" after "or") excused the
+        # release notice too, and a "which" reason for the last deferral excused the whole clause's "haven't filed".
+        for r, hit in ((("I haven't sent the release notice or the test report since sending the test report needs"
+                         " your approval."), "haven't sent"),
+                       ("I haven't filed the follow-up, and I haven't sent the notice, which needs your approval.",
+                        "haven't filed")):
+            with self.subTest(reply=r):
+                self.assertEqual(stop.undone_hit(r), hit)
+
+    def test_an_offer_in_an_earlier_item_of_a_quoted_list_is_quoted_text(self):
+        # Bug caught (review E1): an item of a compact list ('a','b') before the last could only be one clause, so a
+        # quoted offer that ended in "?" or held ", " stayed in, and the stop refused a reply that only names it.
+        for r in ("The hook checks ['Want me to file it?','x'].",
+                  "The hook checks ['Yes, but want me to file it?','x']."):
+            with self.subTest(reply=r):
+                self.assertEqual(stop.undone_hit(r), "")
 
 
 WAKE = "acme: #7 (card c20261201T000000-acme-7) is blocked since 2026-12-01T00:00:00Z: review failed"

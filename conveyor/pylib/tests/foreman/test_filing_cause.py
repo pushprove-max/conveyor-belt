@@ -210,6 +210,14 @@ class Root(Base):
         f = self.read(f"gh issue create --title t --body-file {self.tmp}/good.md", o)
         self.assertEqual((f.refuse, f.dw), ("", GOOD), "with no CONVEYOR_MAIN, a body in the temp folder was not read")
 
+    def test_an_empty_kind_is_refused(self):
+        # Bug caught: an empty --kind was taken as feat (kind=${3:-feat}), so the argument error went unseen: GOOD passes
+        # as fix or feat, and the run ended 0 where an unknown kind is a usage error, 2.
+        self.write(self.m + "/body.md", GOOD + "\n")
+        with redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(check_issue.main([self.m + "/body.md", "--kind", ""]), 2, "check-issue took --kind '' as a kind")
+        self.assertIn('the kind is fix or feat, not ""', err.getvalue())
+
 
 class Races(Base):
     """body_read checks the file it opened, not the path before it opens it: a link or a size that changes between the
@@ -370,6 +378,13 @@ class Command(Base):
                 self.assertEqual((rc, out), (0, filing_cause.PLAN_LINE + "\n" if refused else ""), f"{cmd}: {extra!r}")
         self.assertIn("ask <project> planissues", filing_cause.PLAN_LINE, "the refusal names the command to use")
 
+    def test_search_for_testissue_is_no_filing(self):
+        # Bug caught: a search whose pattern names `conveyor.sh testissue` was read as a testissue filing and refused
+        # with the Cause text, so the Foreman could not search its guide. A real testissue ask is still a filing.
+        self.assertIsNone(filing_cause.filing_read(hook("rg -n 'conveyor.sh testissue' docs/foreman.md")))
+        f = filing_cause.filing_read(hook("bash foreman.sh ask alpha testissue t.test.sh 'Title' 'body'"))
+        self.assertTrue(f is not None and f.ti, "the testissue ask")
+
 
 class FencedDoneWhen(Base):
     def test_fenced_done_when_is_no_section(self):
@@ -418,6 +433,24 @@ class FencedDoneWhen(Base):
         self.assertTrue(filing_exceptions.issue_no_exceptions(text), "the unfenced flat docs line is refused")
         self.assertIsNone(by_sections("the Done-when check", text, lambda: filing_donewhen.issue_no_donewhen(plain)),
                           "the unfenced section passes issueform")
+
+    def test_indented_done_when_is_no_section(self):
+        # Bug caught: the exceptions check read an indented `## Done when` example under `## Notes` as the issue's
+        # Done-when section and refused its flat docs line, though issueform reads only the heading at the line start.
+        body = ("## Notes\n- Example:\n ## Done when\n - docs/x.md says no tests run\n"
+                "## Done when\n- A test shows the row.\n")
+        self.assertIsNone(filing_exceptions.issue_no_exceptions(common.unfenced(body)))
+
+    def test_two_done_when_headings_named_by_line(self):
+        # Bug caught: the hook's Done-when check (issue_no_donewhen) gave issueform's generic "add the section" text for
+        # a body with two Done-when headings, dropping the ISSUEFORM_TWICE text that names their lines, which
+        # check-issue gives for the same body: the Foreman was told to add a section the body already has.
+        body = ("## Cause\nThe cache is stale.\nBenefit: the row shows.\n## Done when\n- The row shows.\n"
+                "## Done when\n- The list shows.\n")
+        self.write(self.tmp + "/b.md", body)
+        cmd = f"gh issue create --repo example/alpha --title t --label bug --body-file {self.tmp}/b.md"
+        why = filing_cause.verdict(self.read(cmd))
+        self.assertEqual(why, filing_donewhen.ISSUEFORM_TWICE.replace("<lines>", "4, 6"), f"the hook's refusal of {body!r}")
 
 
 class IssueformTwin(unittest.TestCase):

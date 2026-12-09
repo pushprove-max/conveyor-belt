@@ -83,8 +83,9 @@ def issueform(body):
 
 
 def issue_no_donewhen(body):
-    """ISSUEFORM_WHY when body does not pass issueform; None when it does."""
-    ok, _, why = issueform(body)
+    """issueform's refusal text when body does not pass it (ISSUEFORM_TWICE names the lines of each Done-when heading,
+    UNFENCED_WHY the line of a fence it cannot read, else ISSUEFORM_WHY); None when it does."""
+    ok, why, _ = issueform(body)
     return None if ok else why
 
 

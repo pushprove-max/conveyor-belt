@@ -9,6 +9,7 @@ changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/te
 # unit: conveyor/pylib/snapshot/metrics.py
 # unit: conveyor/pylib/snapshot/jqv.py
 # unit: conveyor/pylib/snapshot/onmain.py
+# unit: conveyor/pylib/rowsview.py
 import hashlib
 import importlib
 import json
@@ -23,6 +24,7 @@ track = importlib.import_module("pylib.snapshot.track")
 metrics = importlib.import_module("pylib.snapshot.metrics")
 jqv = importlib.import_module("pylib.snapshot.jqv")
 onmain = importlib.import_module("pylib.snapshot.onmain")
+rowsview = importlib.import_module("pylib.rowsview")
 snapfix = importlib.import_module("pylib.tests.snapfix")
 enc = jqv.enc
 NOW, ln, RUNS, SAMPLES = snapfix.NOW, snapfix.ln, snapfix.RUNS, snapfix.SAMPLES
@@ -93,6 +95,25 @@ class Track(unittest.TestCase):
         got = json.loads(jq(source("jq/track.jq") + ' map(track(2; null) | [.records[] | .name | select(startswith("issue"))])', cards))
         self.assertEqual(got, want, "jq's labels of an issue line with open items, and of one with none")
 
+    def test_review_the_judge_declined_keeps_its_output(self):
+        # Bug it catches: a review the judge turned to GO by declining every finding lost its tail (output null), so
+        # the Board's Review step drew neither the declined findings nor their raw text; a plain GO still has none.
+        tail = "DECLINED: [P2] a.sh:3 x is wrong. (judge: not caused by the change)"
+        cards = [{"card": c, "issue": 7, "step": "landed", "result": "landed", "title": "t", "x": {"log": [
+                      ln("build", "02:00:00", took=60), ln("review", "02:05:00", took=60, result="GO", tail=t), ln("landed", "02:06:00", took=5)]}}
+                 for c, t in (("cD", tail), ("cG", "No findings."))]
+        want = [[tail], [None]]
+        outs = [[r.get("output") for r in track.track(c, 2, None)["records"] if r["name"].startswith("review")] for c in cards]
+        self.assertEqual(outs, want, "the port's output of a review the judge declined all of, and of a plain GO")
+        got = json.loads(jq(source("jq/track.jq") + ' map(track(2; null) | [.records[] | select(.name | startswith("review")) | .output])', cards))
+        self.assertEqual(got, want, "jq's output of a review the judge declined all of, and of a plain GO")
+        # The card's log, which the track reads, keeps that tail too: rows.jq and its port (rowsview.logline).
+        review = {"card": "cD", "issue": 7, "step": "review", "time": "2026-11-10T02:05:00Z", "result": "GO", "tail": tail}
+        self.assertEqual(rowsview.logline(review, 0, None, {}).get("tail"), tail, "the port's log entry of the review")
+        args = ["-s", "--argjson", "max", "3", *[a for n in ("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut") for a in ("--arg", n, "-")]]
+        rows = json.loads(jq(source("jq/rows.jq"), review, *args))
+        self.assertEqual([x.get("tail") for x in rows[0]["x"]["log"]], [tail], "rows.jq's log entry of the review")
+
     def test_steps_after_a_passed_review(self):
         """Bug caught (#2958): after a GO review the fit check and the lint after it have no step the track knows, so
         the card was drawn on Build, running, "writing the brief", as if it went back to its build. Each card: Build
@@ -155,6 +176,25 @@ class Track(unittest.TestCase):
             "c-pass": ["between steps", None, "+++..."], "c-decision": ["waiting for your decision", 1, "+-+..."],
             "c-blocked": ["", None, "+++..."]})
 
+    def test_lint_before_the_first_review(self):
+        """Bug caught: the review gate's lint before the card's first review (its start line marked before "review",
+        lintgate(), lib/lint.sh) was drawn as Land running with Review skipped, and the 17 steps' landing. Each card:
+        that lint, right after the build, after its own lint line and after the lint fix at Build, is "lint" on Build,
+        the Review still to come, and the 17 steps' step stays the one in work (the build, or the lint fix's). jq's track
+        gives the same."""
+        head = [ln("picked", "01:00:00"), ln("worktree", "01:01:00"), ln("brief", "01:02:00"), ln("start", "01:02:01", of="build"),
+                ln("build", "01:10:00", took=400)]
+        pre = ln("start", "01:10:01", of="lint", before="review")
+        fixed = [ln("lint", "01:10:05", result="findings", gate="review"), ln("start", "01:10:06", of="fix"), ln("fix", "01:20:00", took=300)]
+        logs = {"built": head + [pre], "linted": head + [pre, ln("lint", "01:10:09", result="pass", gate="review")],
+                "fixed": head + fixed + [ln("start", "01:20:01", of="lint", before="review")]}
+        cards = [{"card": f"c-{k}", "issue": 7, "step": "brief", "result": "", "title": "t", "x": {"at": "brief", "log": v}} for k, v in logs.items()]
+        got = [track.track(c, 3, None) for c in cards]
+        self.assertEqual(enc(got), jq(source("jq/track.jq") + " map(track(3; null))", cards), "jq's track and its port")
+        marks = {"done": "+", "now": ">", "skipped": "-", "failed": "!", "todo": "."}
+        seen = {c["card"]: [t["label"], t["at"], "".join(marks[s["state"]] for s in t["steps"]), t["detailAt"]] for c, t in zip(cards, got)}
+        self.assertEqual(seen, {"c-built": ["lint", 0, ">.....", 5], "c-linted": ["lint", 0, ">.....", 5], "c-fixed": ["lint", 0, ">.....", 7]})
+
     def test_back_to_build_after_a_go(self):
         """Bug caught (#2958): a card whose change no longer fit main after a GO review rebuilds (or ports) it, and the
         track drew that on Land with "rebuilding after a conflict" and no word on why, and its timeline had no row for
@@ -184,6 +224,20 @@ class Track(unittest.TestCase):
             rows = [r for r in t["records"] if r["name"] == "back to Build"]
             self.assertEqual(rows, [{"name": "back to Build", "state": "done", "sec": None, "at": "2026-11-10T01:46:00Z",
                                      "chip": [why, "warn"]}], "one row a rebuild, at its first start line")
+
+    def test_held_test_before_the_first_review_skips_no_review(self):
+        """Bug caught: a run before the first review that the machine held (cardfailed(): its `test held` line, marked
+        before "review", then an unmarked start line of the test step while the card waits) left the track's phase at
+        main, so the reviews and fixes still to come (detail slots 6 to 10, the six steps' Review and Fix) were drawn as
+        skipped. jq's track gives the same."""
+        log = [ln("picked", "01:00:00"), ln("worktree", "01:01:00"), ln("brief", "01:02:00"), ln("start", "01:02:01", of="build"),
+               ln("build", "01:10:00", took=400), ln("start", "01:10:01", of="test", before="review"),
+               ln("test", "01:20:00", took=600, result="held", before="review"), ln("start", "01:20:01", of="test")]
+        cards = [{"card": "c-held", "issue": 7, "step": "start", "result": "", "title": "t", "x": {"log": log}}]
+        got = [track.track(c, 3, None) for c in cards]
+        self.assertEqual(enc(got), jq(source("jq/track.jq") + " map(track(3; null))", cards), "jq's track and its port")
+        self.assertEqual([s["state"] for s in got[0]["detail"][6:11] if s["state"] == "skipped"], [], "a review slot drawn as skipped")
+        self.assertNotIn("skipped", [s["state"] for s in got[0]["steps"][1:3]], "the six steps' Review or Fix drawn as skipped")
 
     def test_model_steps_carry_model_effort_usd_and_cli(self):
         """Bug caught (#3053): the track's records (the Card Inspector's step rows) held no model, effort, dollars or CLI.

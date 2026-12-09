@@ -260,10 +260,14 @@
   }
   // The notices that head each view of the Tests tab (the Tests panel's views, Test Settings & Auto-file, and Diff
   // Scan, parts/release-scan.js): the one list each of them draws, so a view cannot show one notice and not the other.
-  const headChips = (t = tests(), ctx = S.ctx, repo = shownRepo()) => [nightlyChip(t, ctx, repo), spineChip(t, ctx, repo), releaseChip(t, ctx)].filter(Boolean);
+  // Each names the project of t in its data-repo, so Diff Scan draws only the notices of the project in view (inView(),
+  // parts/release-scan.js).
+  const headChips = (t = tests(), ctx = S.ctx, repo = shownRepo()) => [nightlyChip(t, ctx, repo), spineChip(t, ctx, repo), releaseChip(t, ctx)]
+    .filter(Boolean).map((c) => { c.dataset.repo = repo || ''; return c; });
   // Each Tests panel's folded (panels/tests.js; parts/app-feed.js defer): collapsed, it is not drawn and draw() does not
-  // run, so its part gives Diff Scan its head notices here, and they never say what an older part said.
-  const folded = (d, ctx) => window.DASH_APP.use('release-scan').heads(() => {
+  // run, so its part gives Diff Scan its head notices here, and they never say what an older part said. S.foldHeads
+  // keeps them, so a draw of the Tests part before the next part it takes (panels/tests.js take()) gives these too.
+  const folded = (d, ctx) => window.DASH_APP.use('release-scan').heads(S.foldHeads = () => {
     const p = ctx.project(d);
     return headChips(obj(p.tests), ctx, typeof p.repo === 'string' ? p.repo : null);
   });

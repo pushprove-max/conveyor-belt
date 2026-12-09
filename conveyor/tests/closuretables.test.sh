@@ -22,8 +22,8 @@ t_closuretables() {
   local c=$T/$CASE/co o=$T/$CASE/out
   mkdir -p "$c"
   ( cd "$SRC/.." && bash conveyor/tools/closure.sh | tar -cf - -T - ) | tar -C "$c" -xf - || fail "cannot copy the release set"
-  # Bug: a bare import (import './cells.js' in hooks/elements.ts) was not followed, so a copy of the set loaded /units
-  # and mockup-diff.mjs without the width helper they need.
+  # Bug: a bare import (import './cells.js' in hooks/elements.ts) was not followed, so in a copy of the set /units and
+  # mockup-diff.mjs failed to load: each imports the width helper, which was not there.
   [ -f "$c/hooks/cells.js" ] || fail "the release set misses hooks/cells.js, which hooks/elements.ts loads by a bare import"
   echo 'hello() { :; }' > "$c/conveyor/commands/hello.sh" && echo 'extra() { :; }' > "$c/conveyor/lib/extra.sh" \
     && echo 'unused() { :; }' > "$c/conveyor/lib/zzunused.sh" && echo 'echo fetch' > "$c/hooks/units-fetch2.sh" \
@@ -155,7 +155,8 @@ t_closureforeman() {
 t_closuremodules() {
   local c o f
   relset
-  for f in __init__ state cardruns fastfit nofollow watch; do
+  # testsel/: the package lib/testlist.sh and lib/testlines.sh run (python3 -S -c "$PYMOD" pylib.testsel).
+  for f in __init__ state cardruns fastfit nofollow watch testsel/__init__ testsel/__main__; do
     [ -f "$c/conveyor/pylib/$f.py" ] || fail "the release set misses conveyor/pylib/$f.py"
   done
   echo 'PYTHONPATH="$(dirname "$0")" python3 -S -m pylib.extra; PYTHONPATH="$(dirname "$0")" python3 -m py_compile x.py' >> "$c/conveyor/report.sh" \
@@ -170,6 +171,17 @@ t_closuremodules() {
   for f in __init__ __main__; do
     grep -qxF "conveyor/pylib/zzpkg/$f.py" "$o" || fail "the set misses conveyor/pylib/zzpkg/$f.py, which python3 -m pylib.zzpkg runs"
   done
+  # Bug: a walk that listed a package's __main__.py when present but did not refuse the set without it.
+  git -C "$c" rm -q --cached conveyor/pylib/zzpkg/__main__.py || fail "cannot untrack the package's __main__.py"
+  closurefails 'closure: conveyor/report.sh: python3 -m pylib.zzpkg runs conveyor/pylib/zzpkg/__main__.py, but it is missing or untracked' \
+    "a package run by name has no tracked __main__.py"
+  git -C "$c" add conveyor/pylib/zzpkg/__main__.py || fail "cannot track the package's __main__.py again"
+  # The same for the package the engine runs by -c "$PYMOD" (lib/testlist.sh), not by -m: a walk that refused only
+  # the -m form would ship a set whose every test selection fails.
+  git -C "$c" rm -q --cached conveyor/pylib/testsel/__main__.py || fail "cannot untrack pylib/testsel/__main__.py"
+  closurefails 'closure: conveyor/lib/testlist.sh: python3 -m pylib.testsel runs conveyor/pylib/testsel/__main__.py, but it is missing or untracked' \
+    "the package lib/testlist.sh runs by -c \"\$PYMOD\" has no tracked __main__.py"
+  git -C "$c" add conveyor/pylib/testsel/__main__.py || fail "cannot track pylib/testsel/__main__.py again"
   git -C "$c" rm -q --cached conveyor/pylib/extra.py || fail "cannot untrack the module"
   closurefails 'closure: conveyor/report.sh: python3 -m pylib.extra runs conveyor/pylib/extra.py, but it is missing or untracked' \
     "a module run by name is untracked"

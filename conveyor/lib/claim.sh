@@ -535,9 +535,8 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
       fitrec "$1" "$2" failed session "$fs"; rednochange "$1" "$2" "$3" "$t" '' || block "$1" "$2" "$3" "$t"; return 1; }
     parsecheck=1; rm -f "$3.base"; fitrec "$1" "$2" ok session "$fs"
     # A clash in documentation alone (a README), and a session that changed nothing outside it: the card's review and
-    # its test pass stand once its push checks pass on its new change (docstested()), so only its product checks run
-    # before it lands. It claims again, as one that kept its claim.
-    if [ -n "$docs" ] && [ "$(cardpatch "$3" ':(exclude)*.md')" = "$docs" ]; then [ -z "$dp" ] || docstested "$1" "$3"; continue; fi
+    # its test pass stand (tested()), so only its landing gate and its product checks run before it lands. It claims again, as one that kept its claim.
+    if [ -n "$docs" ] && [ "$(cardpatch "$3" ':(exclude)*.md')" = "$docs" ]; then [ -z "$dp" ] || tested "$3"; continue; fi
     moved=2
     [ -z "$away" ] || return 2
   done
@@ -549,6 +548,11 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
 # Its own checks and tests passed on what the card's worktree holds now: it is ready (<worktree>.ready, when it has one),
 # with what that run passed (units and cases, testlist.sh passlist(); none when it left no list),
 # and the files it kept with their run's commit (kept), for the test line of a later reuse of that pass (testcache.sh reusedrec()).
+# Also a card whose change a session changed in documentation (*.md) alone, its change outside it the one whose tests
+# passed (settle(), cardlanding() in lib/cardland.sh): its test pass stands. Its push checks, which select by changed
+# files so that a .md file can fail one, run on its new change at its landing gate (pushgate(), cardtest() in
+# lib/cardland.sh), after the parse check of the merge (mergeparse()). Bug: they ran there before it too, so the hook
+# ran twice, the first time before the parse check.
 # The identity of a card's staged change, whatever commit it is on: its own added and removed lines, with no line of
 # context (-U0), so a change merged three-way onto a main that moved around it is the same change (fits(), settle());
 # of the files <pathspec> names when it is given. Empty when the change is. The id is diffid()'s: whitespace counts, so a
@@ -560,11 +564,6 @@ cardpatch() { local p r; p=$(git -C "$1" diff --cached --binary --no-renames -U0
 heldtree() { local t; t=$(git -C "$1" write-tree 2>/dev/null) && [ -n "$t" ] || return 0; git -C "$1" update-ref "refs/conveyor/reviewed/$t" "$t" 2>/dev/null; printf '%s\n' "$t"; } # <worktree>
 tested() { [ ! -e "$1.ready" ] || readyput "$1" 'del(.units, .cases, .kept) + {tested: true, tree: $t, head: $h, patch: $p, since: now} + if $u then $u | {units, cases, kept} else {} end' \
   --arg t "$(git -C "$1" write-tree)" --arg h "$(git -C "$1" rev-parse HEAD)" --arg p "$(cardpatch "$1")" --argjson u "$(jq -ce objects "$1.passed" 2>/dev/null || echo null)" || rm -f "$1.ready"; } # <worktree>
-# A card whose change a session changed in documentation (*.md) alone, its change outside it the one whose tests passed
-# (settle(), cardlanding() in lib/cardland.sh): its test pass stands (tested()) only once the push checks pass on its new
-# change (pushgatewait(), lib/contract.sh), as they select by changed files and a .md file can fail one. On a failure
-# its <worktree>.ready is removed: it is not ready, and its landing gate (pushgate()) blocks it at its turn.
-docstested() { [ ! -e "$2.ready" ] || { pushgatewait "$1" "$2" && tested "$2"; }; } # <card> <worktree>
 # <worktree>.ready rewritten by <jq filter> (with its jq args), under <worktree>.ready.lock, which readyrm() takes too;
 # nothing when it has none, 1 when it could not be written.
 readyput() { # <worktree> <jq filter> [jq args...]
@@ -695,6 +694,9 @@ CONTRACTNO="contract: the persisted-contract check refuses card "
 # waits on another card at its claim (settle()), blocks (block() removes its claim) or fails its tests (card()), and
 # when its process ends.
 TURNHELD="another card has the landing turn, as it lands first; nothing was landed"
+# A main-red fix card that went on as other open cards held each case it still fails (redelse(), cardfailed():
+# redt) is refused when, read again under the lock, no open card holds one of them any more (landone()).
+REDGONE="a card that held a case it fails on main is no longer open, so no card is left to fix that case; nothing was landed"
 # Each refusal of land() (cardland(), lib/cardland.sh) goes on the records of the card it refused, as one line, step
 # land and result refused: reason stale (STALE), passed (PASSED), release (RELHELD), turn (TURNHELD) or contract (a
 # persisted-contract refusal, CONTRACTNO), and sec, the seconds since its land step began. Any other answer (a
@@ -828,6 +830,12 @@ landone() { # <the arguments of land()>
   local err sha l p base want x h tn m o cw wv='' paths=() # wv: its commit when the push reads it as waived
   # Another card has the landing turn (turnon()): this one does not land before it.
   if tn=$(turnon) && [ "$tn" != "$1" ]; then echo "$TURNHELD"; return 1; fi
+  # A main-red fix card that went on as other open cards held each case it still fails (redt, redout: cardfailed(),
+  # lib/cardland.sh) asks again here, under the records' lock that `conveyor.sh shut` and redreplaced()
+  # (lib/bugproof.sh) take to close a card: one of those cards may have closed while it waited to land, main
+  # unchanged, and then no card is left to fix the case (REDGONE). Bug: asked before its waits, or not at all, it
+  # landed with no card that held the case.
+  [ -z "${redt:-}" ] || redelse "$1" "$2" '' "$redt" "${redout:-null}" > /dev/null || { echo "$REDGONE"; return 1; }
   onmain() { [ "$(git symbolic-ref -q HEAD)" = "refs/heads/$BRANCH" ] || { echo "main's checkout is not on the $BRANCH branch; nothing was landed"; return 1; }; }
   # A checkout set to bare (core.bare=true) fails each git command that needs a work tree (status, diff, merge), so it is named as that, first (#254).
   [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || { echo "$NOTWORK"; return 1; }

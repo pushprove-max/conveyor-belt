@@ -298,8 +298,8 @@ t_shutopen() {
   # #5 blocked before: the count the shuts must leave as it is, as a card shut by the owner is not counted. #9 blocked
   # before too, in the count: its shut writes only a closed line, so only that line can take it out (the blocked line
   # shutopen() writes for #7 and #8 takes each out first, so their closed lines change nothing in the count).
-  jq -cn --arg c $c9 '{card:$c,issue:9,time:"2026-01-01T00:00:00Z",tokens:{claude:0,codex:0},result:"ok",sha:"",reason:""}
-    | (. + {step:"picked"}), (. + {step:"blocked",result:"blocked",reason:"build: it failed"})' >> "$ST/cards.jsonl"
+  fx_in 'append "$(line '"$c9"' 9 picked ok)" && append "$(line '"$c9"' 9 blocked blocked "{\"reason\":\"build: it failed\"}")"'
+  [ "$RC" = 0 ] || fail "#9's picked and blocked lines could not be written: $(cat "$T/$CASE/run.out")"
   jq -cn --arg c $c9 '[{card:"c20260101T000000-t-5",show:5},{card:$c,show:9}]' > "$ST/blockrun.json"
   out=$(loop shut 7 2>&1) || fail "shut 7 exited non-zero: $out"
   grep -qF "card $c7 was open in its build step (its process running, now ended); it is blocked, its work kept" <<<"$out" \
@@ -496,12 +496,8 @@ t_retryleft() {
 # card line, so an issue that depends on #7 could start before #9. It withdraws #9 first, as a failed filing does
 # (unfile(), lib/followups.sh): #9 is closed, and the kept folder's withdrawn list names it for #7's next card.
 t_revivefilingunfile() {
-  local ended c=c20260101T000000-t-7
-  setup "[$(issue 7 2026-01-01)]"
-  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the card's process, ended
-  gonecard $c 7 $ended "$(date)" land
-  jq -cn --arg c "$c" '{card: $c, issue: 7, time: "2026-01-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "abc1234", reason: "", step: "landed", filing: true}' >> "$ST/cards.jsonl"
-  mkdir -p "$T/$CASE/cards"; printf '%s\n' '[P2] a.txt:1 wrong word' 'VERDICT: NO-GO' > "$T/$CASE/cards/$c.review"
+  local c=c20260101T000000-t-7
+  landedgone $c '[P2] a.txt:1 wrong word'
   printf '#9\t[P2] a.txt:1 wrong word\n' > "$T/$CASE/cards/$c.fucards"
   fx_in 'revivefiling ""'
   [ "$RC" = 0 ] && grep -qxF 9 "$STUB/closed" 2>/dev/null || fail "revivefiling did not withdraw follow-up #9 of the card it blocked (exit $RC): $(cat "$T/$CASE/run.out")"
@@ -514,12 +510,8 @@ t_revivefilingunfile() {
 # issue that depends on #7 could start while #9 was still open, and nothing named #9 to close it again. Now the card
 # stays as it was, its .fucards line kept; once GitHub closes #9, the next revivefiling() blocks it.
 t_revivefilingclosefail() {
-  local ended c=c20260101T000000-t-7
-  setup "[$(issue 7 2026-01-01)]"
-  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the card's process, ended
-  gonecard $c 7 $ended "$(date)" land
-  jq -cn --arg c "$c" '{card: $c, issue: 7, time: "2026-01-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "abc1234", reason: "", step: "landed", filing: true}' >> "$ST/cards.jsonl"
-  mkdir -p "$T/$CASE/cards"; printf '%s\n' '[P2] a.txt:1 wrong word' 'VERDICT: NO-GO' > "$T/$CASE/cards/$c.review"
+  local c=c20260101T000000-t-7
+  landedgone $c '[P2] a.txt:1 wrong word'
   printf '#9\t[P2] a.txt:1 wrong word\n' > "$T/$CASE/cards/$c.fucards"
   # stub: the gh stand-in sources this before a close, so GitHub refuses to close #9
   echo 'exit 1' > "$STUB/close-cmd"
@@ -536,12 +528,8 @@ t_revivefilingclosefail() {
 # record() ends the shell), so revivefiling() found nothing to withdraw, blocked c, and an issue that depends on #7
 # could start while #9 was open. capheals() now notes #9 in <card>.fucards as it is filed.
 t_revivefilingcapheals() {
-  local ended c=c20260101T000000-t-7
-  setup "[$(issue 7 2026-01-01)]"
-  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the card's process, ended
-  gonecard $c 7 $ended "$(date)" land
-  jq -cn --arg c "$c" '{card: $c, issue: 7, time: "2026-01-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "abc1234", reason: "", step: "landed", filing: true}' >> "$ST/cards.jsonl"
-  mkdir -p "$T/$CASE/cards"; printf '%s\n' '[P1] a.txt:1 wrong word' 'VERDICT: NO-GO' > "$T/$CASE/cards/$c.review"
+  local c=c20260101T000000-t-7
+  landedgone $c '[P1] a.txt:1 wrong word'
   fx_in "healscap() { echo '#9'; }; record() { exit 7; }; printf '%s\n' '[P1] a.txt:1 wrong word' | capheals $c 7 '{}'"
   fx_in 'revivefiling ""'
   [ "$RC" = 0 ] && grep -qxF 9 "$STUB/closed" 2>/dev/null && [ "$(st "select(.card == \"$c\" and .step == \"blocked\") | .filing")" = true ] \

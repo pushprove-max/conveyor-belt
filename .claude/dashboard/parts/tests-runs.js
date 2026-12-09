@@ -3,7 +3,8 @@
 // rules that use nothing of the page (window.DASH_TESTS_RULES): panels/tests.js's runBy (the Timeline, the Optimize
 // preview's Last runs) and parts/tests-rows.js (Last run took on hover) read them; parts/tests-suite.js reads
 // releaseLine (the Release Tier's line at the page's head) and spineOff (the Card Spine's warning), which
-// parts/rules-spine.js reads too. Tested with no page in dashboard-logic.ct2-tests.test.mjs.
+// parts/rules-spine.js reads too; parts/tests-rows.js reads mapOwn (the test map's state line and controls), and it and parts/tests-actions.js
+// read optKey (an Optimize filing's row key); parts/tests-actions.js reads runner (a file Optimize leaves out). Tested with no page in dashboard-logic.ct2-tests.test.mjs.
 (() => {
   'use strict';
   // The kind of a run: "whole suite", "run by hand" (a line of suiteruns.jsonl with how "hand": a run of chosen files),
@@ -33,5 +34,20 @@
   function spineOff(sp) {
     return sp && typeof sp === 'object' && Array.isArray(sp.files) && sp.files.length > 0 && sp.runs === false ? SPINE_OFF : null;
   }
-  window.DASH_TESTS_RULES = { runKind, runBy, releaseLine, spineOff };
+  // Whether the test map (the snapshot's testMap) is one the project keeps itself, which Conveyor does not make: its own.
+  // A snapshot from an engine before own gave such a map as made with no made time (the engine reads no record of it)
+  // and no tool, with toolWhy saying why; a map Conveyor made has its made time.
+  function mapOwn(m) {
+    if (!m || typeof m !== 'object') return false;
+    if (typeof m.own === 'boolean') return m.own;
+    return m.state === 'made' && m.made == null && !m.tool && typeof m.toolWhy === 'string';
+  }
+  // What tells one Optimize filing (an entry of a file's optimize) from another in the row keys of the Timeline and
+  // Recent actions: its issue; for a card of no issue its entry's id, as two filed in one second share their time; the
+  // time alone for a snapshot from before id.
+  const optKey = (o) => o.issue ?? o.id ?? o.time;
+  // Whether a test file of the snapshot is a runner (wholeOnly): its time is its files' time, so Optimize leaves it out,
+  // at the open of its preview and at File (parts/tests-actions.js).
+  const runner = (f) => !!f && typeof f === 'object' && f.wholeOnly === true;
+  window.DASH_TESTS_RULES = { runKind, runBy, releaseLine, spineOff, mapOwn, optKey, runner };
 })();

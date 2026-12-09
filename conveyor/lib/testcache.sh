@@ -5,7 +5,8 @@
 # with the inputs its command's log named for it (`TESTRUN inputs<TAB><file><TAB><input>...`), one a line in
 # $TESTCACHE, `<hash>\t<commit>\t<file>\t<input>...` (cachekeep()), the hash of the file's and its inputs' contents
 # (cachesums()) and the commit (HEAD) of the run that passed it. A later run, of any card or the whole test on main, keeps off a file whose hash in its worktree is a
-# kept one (cacheoff()). A file its log gives no inputs line for is never kept, so never kept off. The last
+# kept one (cacheoff()). A file its log gives neither an inputs line nor a `TESTRUN reads` line for is never kept; one
+# with a reads line is kept for the choice of tests alone, never kept off (cachekeep()). The last
 # TESTCACHE_KEEP lines are kept; one writer at a time, under a lock of its own. Its name is not the one of the cache
 # with no commit (testcache.tsv): a line of that form, read as this one, gave a file it read as a test file to run.
 TESTCACHE=${STATE%/*}/testpasses.tsv TESTCACHE_KEEP=5000 TESTCACHE_WHOLE=50
@@ -100,11 +101,12 @@ cachekeep() { # <worktree> [<log>]
   exec {lock}>&-
 }
 # The files of $TESTCACHE whose hash in the worktree is a kept one, one a line: each passed before with the inputs it
-# has there (cacheoff(); mainred.sh verdicts(): its inputs did not change since that pass). Given at, each as
+# has there (cacheoff(); mainred.sh verdicts(): its inputs did not change since that pass). A reads line (`-` before
+# its hash, cachekeep()) matches no hash, so its files are not hashed. Given at, each as
 # `<file>\t<the commit of the run that passed it>`.
 cachehits() { # <worktree> [at]
   [ -s "$TESTCACHE" ] || return 0
-  cut -f3- "$TESTCACHE" | sort -u | cachesums "$1" | awk -F'\t' -v a="${2:-}" 'NR == FNR { k[$1] = $2; next } $1 in k { print $2 (a == "" ? "" : "\t" k[$1]) }' "$TESTCACHE" - | sort -u
+  awk -F'\t' '$1 !~ /^-/' "$TESTCACHE" | cut -f3- | sort -u | cachesums "$1" | awk -F'\t' -v a="${2:-}" 'NR == FNR { k[$1] = $2; next } $1 in k { print $2 (a == "" ? "" : "\t" k[$1]) }' "$TESTCACHE" - | sort -u
 }
 # A run (tests(): a card's, and the whole test on main) is told to keep off each file of $TESTCACHE whose hash in its
 # worktree is a kept one: a `pass` and an `off` line for it in its list (the off line keeps it off though
@@ -141,7 +143,7 @@ cacheoff() { # <worktree>
 # cardlanding() in lib/cardland.sh): no run, so no cacheoff(). Its why names, as cacheoff() names a file it keeps
 # off, each test file that pass kept (<worktree>.ready kept, testlist.sh passlist() and keptadd(): each at the commit
 # of the run that passed it, a first run before its run again or a run before the review among them), never the ready head, which a rebuild
-# of only documentation sets with no run (docstested()), nor its units, which hold passes of files the card did not
+# of only documentation sets with no run (tested() in settle() or cardlanding()), nor its units, which hold passes of files the card did not
 # select (<worktree>.rerun); no why when the pass names no file. Its slotWait is the step's wait for test slots
 # (TEST_STEPWAIT, stepwait() below), its mutation check's among them (mutstep(), lib/mutate.sh), and its slotWaitAt
 # when they were (TEST_STEPWAITAT), and its runEnd when its runs ended (TEST_STEPEND), as testrec() writes them.

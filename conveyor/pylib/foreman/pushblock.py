@@ -100,7 +100,7 @@ def _cleared(repo, rec, cur, f, seen):
     key = o.get("key") if o is not None and isinstance(o.get("key"), str) else ""
     w = (o is not None and o.get("woken") is True) or f"{repo}/{key}" in seen
     if _failing(rec):
-        if w and o is not None:
+        if w and o is not None and o.get("woken") is not True:
             _save(f, dict(o, woken=True))
         return cur
     if w:

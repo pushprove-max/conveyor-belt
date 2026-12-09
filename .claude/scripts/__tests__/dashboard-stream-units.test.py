@@ -7,6 +7,7 @@ open landing pull request, so the units feed of a project that merges at a relea
 import importlib.util
 import json
 import os
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -19,14 +20,62 @@ class UnitsSnap(unittest.TestCase):
     def test_pushed_rows_keep_only_what_units_reads(self):
         row = {"card": "c1", "issue": 7, "pr": 12, "day": "2026-01-02", "time": "2026-01-02T03:04:05Z", "sha": "a" * 40,
                "name": "#7", "landed": {"track": "x" * 30000, "body": "y" * 2000}}
-        out = ds.units_snap({"pushedCards": [row] * 2000, "health": {}})
+        out = ds.units_snap({"pushedCards": [row] * 2000, "health": {"landingPr": {"number": 12, "merged": None}}})
         self.assertEqual(len(out["pushedCards"]), 2000, "a row was dropped: the pane counts the cards of the open pull request")
-        self.assertEqual((out["pushedCards"][0]["card"], out["pushedCards"][0]["pr"]), ("c1", 12))
-        self.assertNotIn("landed", out["pushedCards"][0], "the whole landed line is still in the feed")
+        self.assertEqual(out["pushedCards"][0], {"card": "c1", "pr": 12}, "a row keeps more than the card and pr the pane reads")
         self.assertLess(len(json.dumps(out)), 1_000_000, "2,000 pushed cards make the feed too large for /units")
 
-    def test_a_row_that_is_no_object_stays(self):
-        self.assertEqual(ds.units_snap({"pushedCards": [None, "x"]})["pushedCards"], [None, "x"])
+    def test_only_rows_of_the_open_pull_request_stay(self):
+        # Bug it catches: the pushes of other pull requests (pr 11), which prCardsOf() never counts, were kept in every
+        # feed snapshot; the card the open pull request carried from a closed one (old1, pr 9) is counted, so it stays.
+        rows = [{"card": "c1", "pr": 12}, {"card": "u1", "pr": 11}, {"card": "old1", "pr": 9}, None]
+        lp = {"number": 12, "merged": None, "carried": ["old1"]}
+        self.assertEqual(ds.units_snap({"pushedCards": rows, "health": {"landingPr": lp}})["pushedCards"],
+                         [{"card": "c1", "pr": 12}, {"card": "old1", "pr": 9}])
+        # With no open landing pull request (none, or it merged), the pane counts none, so none stays.
+        merged = {**lp, "merged": "2026-01-02T03:04:05Z"}
+        self.assertEqual(ds.units_snap({"pushedCards": rows, "health": {"landingPr": merged}})["pushedCards"], [])
+
+
+class StreamDoc(unittest.TestCase):
+    def test_rebuilding_names_when_the_kept_snapshot_was_made(self):
+        # Bug it catches: stream.rebuilding gave only the lag counted when stream.json was written, which a beat does
+        # not write, so Health's "Behind" kept the same minutes between two content lines. keptAt lets it count on.
+        f = ds.Feed("/nonexistent/stream.json", "/nonexistent", "/nonexistent/main", "host", "/nonexistent/main", [("sample", "/nonexistent/main")], None)
+        kept = 1_700_000_000
+        f.recs[0].update(up=True, snap={}, heardAt=kept + 300, keptAt=kept)
+        got = f.doc()["stream"]["rebuilding"]
+        self.assertEqual([(x["repo"], x["keptAt"]) for x in got], [("sample", "2023-11-14T22:13:20Z")])
+        self.assertGreater(got[0]["lag"], 0, "the lag the units pane reads is still given")
+
+    def test_a_repeat_refusal_neither_rewrites_stream_json_nor_builds_data_js(self):
+        # Bug it catches: down() rewrote stream.json and asked for a data.js build on every refusal of a host that
+        # stays down with the same error, though nothing in the record changed.
+        with tempfile.TemporaryDirectory() as out:
+            f = ds.Feed(out, "/nonexistent", "/nonexistent/main", "host", "/nonexistent/main", [("sample", "/nonexistent/main")], None)
+            f.recs[0].update(up=True, snap={})
+            f.down(f.recs[0], "ssh: connection refused", True)
+            self.assertTrue(f.dirty.is_set(), "the first refusal changes the stream to down: data.js is built")
+            os.remove(os.path.join(out, "stream.json"))
+            f.dirty.clear()
+            f.urgent.clear()
+            f.down(f.recs[0], "ssh: connection refused", True)
+            self.assertFalse(os.path.exists(os.path.join(out, "stream.json")), "a repeat refusal rewrote stream.json")
+            self.assertFalse(f.dirty.is_set() or f.urgent.is_set(), "a repeat refusal asked for a data.js build")
+            f.down(f.recs[0], "ssh: no route to host", True)
+            self.assertTrue(f.dirty.is_set() and os.path.exists(os.path.join(out, "stream.json")), "a new error is still written")
+
+    def test_a_loop_line_with_no_counts_clears_the_kept_counts(self):
+        # Bug it catches: a loop that starts while the snapshot rebuilds writes loop.json with no counts (sayself);
+        # the feed laid null over recordsNow only, so /units fell back to the kept health.building 1 and showed
+        # a card building when none was.
+        f = ds.Feed("/nonexistent", "/nonexistent", "/nonexistent/main", "host", "/nonexistent/main", [("sample", "/nonexistent/main")], None)
+        kept = {"health": {"loop": False, "building": 1, "waitingCount": 2}, "recordsNow": {"building": 1, "waitingCount": 2}}
+        f.recs[0].update(up=True, snap=kept, keptAt=1_700_000_000)
+        f.take_loop(f.recs[0], {"type": "loop", "loopNow": {"loop": True, "building": None, "waitingCount": None}}, 1_700_000_010)
+        snap = f.doc()["records"][0]["snap"]
+        self.assertEqual(snap["health"], {"loop": True, "building": None, "waitingCount": None})
+        self.assertEqual(snap["recordsNow"], {"building": None, "waitingCount": None})
 
 
 if __name__ == "__main__":

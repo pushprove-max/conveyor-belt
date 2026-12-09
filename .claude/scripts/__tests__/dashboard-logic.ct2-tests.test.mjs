@@ -31,3 +31,25 @@ test('spineOff: the warning only for a Spine with a file and runs false', () => 
   assert.equal(S({ files: [], runs: false }), null);
   assert.equal(S(undefined), null);
 });
+
+// Bug it catches: a snapshot from an engine before `own` gave a map the project keeps itself as made with no made time,
+// no tool and a toolWhy, and the Board showed "Made" beside "No test map can be made". A map Conveyor made has its
+// made time, so it stays Made, and own, once given, decides.
+test('mapOwn: own decides; an older snapshot\'s made map with no made time and no tool is the project\'s', () => {
+  const M = ctx.window.DASH_TESTS_RULES.mapOwn, why = "the pack's test.map names a map the project keeps itself (test/map.json): Conveyor does not make it";
+  const old = { state: 'made', sources: 12, tests: 5, made: null, seconds: null, updated: null, notMapped: [], tool: null, toolWhy: why, suiteSec: null, build: null };
+  assert.equal(M(old), true);
+  assert.equal(M({ ...old, made: '2026-11-20T10:00:00Z', toolWhy: 'no coverage tool for bash' }), false);
+  assert.equal(M({ ...old, made: '2026-11-20T10:00:00Z', tool: 'kcov', toolWhy: null }), false);
+  assert.equal(M({ ...old, own: false }), false);
+  assert.equal(M({ ...old, made: '2026-11-20T10:00:00Z', own: true }), true);
+  assert.equal(M(null), false);
+});
+
+// Bug it catches: Optimize leaving out a file that is no runner (wholeOnly missing, false or a string), and so filing
+// no issue for it, or filing one for a runner, whose time is its files' time.
+test('runner: only a file whose wholeOnly is true', () => {
+  const R = ctx.window.DASH_TESTS_RULES.runner, f = { file: 'conveyor/conveyor.test.sh' };
+  assert.equal(R({ ...f, wholeOnly: true }), true);
+  for (const x of [f, { ...f, wholeOnly: false }, { ...f, wholeOnly: 'true' }, null, undefined]) assert.equal(R(x), false, JSON.stringify(x));
+});

@@ -3,8 +3,9 @@
 (every 10 minutes while the Board is idle: waitpoll()) it asks the Foreman's own record, or each record of its group
 (common.mine), never another project's, for `conveyor.sh snapshot` (common.ask), or, when that read fails or is slow,
 `conveyor.sh health` for the blocked, waiting and before entries (record(), watch_record.py), and, on any NEW problem,
-puts one wake in pending and exits; a card newly blocked or waiting on the owner's yes in a record read while another
-is still to be read wakes at once, in a wake of its own (poll()). The problems, each a record's own:
+puts one wake in pending and exits; with two records or more, a card newly blocked or waiting on the owner's yes wakes
+at once, in a wake of its own, before another record or an idle record again is read (records()). The problems, each a
+record's own:
   a card waiting on the owner's yes       an issue waiting on the owner's yes before its build (health's before) or its benefit (open.held)
   a card blocked; one blocked by its review, while the standing kind review-retry is on, the watcher retries itself
     and wakes nothing for, unless that retry fails, its reason holds a word of auto.reserved or an item of the
@@ -12,7 +13,8 @@ is still to be read wakes at once, in a wake of its own (poll()). The problems, 
     earlier review-retry of its issue (an issue is given back once), each of which it leaves blocked (retryable(),
     common_wake.py, reviewretry()); a card still blocked 30 minutes after a poll first listed it, and once an hour after,
     while no open owner question names its issue (stillblocked()); of a snapshot made before the last change to the
-    card records, only a card health still lists blocked (recheck()), its line ending "(as of <the snapshot's time>)"
+    card records, only a card health still lists blocked, or, when health does not read, one the snapshot's
+    recordsNow still holds blocked (recheck()), its line ending "(as of <the snapshot's time>)"
   a card stuck (health's stuck: no new step and no output, its process gone, a wait on other cards past the
     limit, with the cards it waited on, or a test case that hangs, by name; a session says whether any live output
     was recorded and whether its process is gone, uses no CPU, runs no session now or has a program under it that used CPU, and when; one whose own process is alive, health's alive, names its pid and, when alive.shut is true, `conveyor.sh shut <card>` as the step that ends it, after which retry takes it, else that shut leaves it to finish its step); one whose step the engine ended
@@ -21,8 +23,8 @@ is still to be read wakes at once, in a wake of its own (poll()). The problems, 
     stopped) names the stopped process, since when health first read it so, and the command that resumes it, in
     place of stuck, and a stopped engine (health's engineStopped), idle or not, is one item that does so for the
     engine and names the cards it holds, and the command for each of their own processes stopped too; each only once
-    two polls in a row, at least a poll apart, list it, and `conveyor.sh health`, read now, too at the same step when it reads
-    (recheck(); for a record read before the last, again before the wake: restuck())
+    two polls in a row, at least a poll apart, list it, and `conveyor.sh health`, read now, too at the same step when it reads,
+    with health's reason; when it does not read, only one no new live output can clear (recheck(); for a record read before the last, and then the last, again, and woken at once: restuck())
   a card that has waited for main to change, or on another card, for the pack's foreman.waitWake minutes (default 10), a card waited on only once it has had no new action for those minutes, is blocked or is off the belt: it names the card, what it waits on and that card's step and last action (for main, each main-red fix card
     open or blocked); once per wait, and "still waiting" after each further waitWake minutes of it
   the record unreachable: no snapshot on three polls in a row and for 2 minutes, and none from one more read with a
@@ -36,7 +38,8 @@ is still to be read wakes at once, in a wake of its own (poll()). The problems, 
   a whole-suite run (a release's or the full test's, snapshot suites) that ended: its result, commit, reasons and
     failed cases (a full test run whose process is gone, with no result: an error, with that reason)
   the fix cards of a red release run (its record's fixes): each has landed, once, with release-prep started again
-    or why it did not start; one closed with no landed card, once, naming it, as the release then waits on the Foreman
+    or why it did not start; one closed with no landed card, once, naming it, as the release then waits on the Foreman;
+    neither once the owner stopped the run's wait (its waitStopped)
   a push that failed its check (health's pushError.kind check), at once and again for each commit it fails on: the
     loop does not push again until main moves. Only while the owner must act (pushError.fix.needsYou: no loop runs, or its fix card, redfix.sh pushred(), is blocked, closed or gone, or landed with no automatic push): that card is named; or while that card is in flight (a step of the belt), once a card: it is named with its step, and the wake asks for nothing. One with the check and error of the first block since the last push that went through names that block as a repeat; the push that went through after one woke wakes once; a new block on the same commit wakes on its own (pushblock.py pushsame())
   a card's test step that refused a full run of its tests (health's refused: the engine's tests()), once a test line
@@ -242,7 +245,7 @@ class Poll:
 
     def __init__(self, now):
         self.now, self.p0 = now, int(time.time())
-        self.cur, self.sent, self.failed, self.hnew = [], [], [], []
+        self.cur, self.sent, self.failed, self.hnew, self.lates, self.snaps = [], [], [], [], [], {}
 
     def files(self, repo):
         return [f"{common.FD}/conveyor-{k}-{repo}.txt" for k in ("down", "ghreach", "ghout")]
@@ -282,20 +285,24 @@ class Poll:
         sys.stdout.flush()
         os._exit(143)
 
-    def putnow(self, rows):
+    def putnow(self, rows, late=False):
         """The rows wake now, in a wake of their own, marked reported (in $SEEN and sent); 2 when the session's process
         has ended, 1 when the wake was not put. The landings held of the records read so far go in it too, as they go
         with any wake: a live waiter can relay this wake and stop the watcher before the poll ends, and their key would
         then stay unreported with no new problem left to send them with. For the same stop, each record failed so far
-        is timed now (downend())."""
+        is timed now (downend()). late (the wake of the last record read, which takes the place of run()'s own wake
+        when no other row is new): the lines of unreported() go in it too, kept in lates, so run()'s wake leaves them out."""
         if ended():
             return 2
         self.downend()
         s = common_wake.lines_of(R.SEEN)
         held = [_landed(x) for x in self.cur if f(x, 2) == "held landing" and f(x, 1) != "" and f"{f(x, 0)}/{f(x, 1)}" not in s and f(x, 4) != ""]
         rows = [x for x in rows + heldtext(held) if x != ""]
-        if not common.pending_put(wake(rows)):
+        k = {key2(x) for x in rows + self.sent}
+        lt = unreported(self.now, [x for x in self.cur if key2(x) not in k]) if late else []
+        if not common.pending_put(wake(rows) + "".join(x + "\n" for x in lt)):
             return 1
+        self.lates += lt
         try:
             with open(R.SEEN, "a", encoding="utf-8", errors="surrogateescape") as fh:
                 fh.write("".join(f"{f(x, 0)}/{f(x, 1)}\n" for x in rows))
@@ -311,8 +318,9 @@ class Poll:
         can the reads made here, in which a `control release` or a `shut --done` can make an issue ready to pick: a wake
         sent at the poll's end, after the other records were read again, was stale. Not idle when read again, or not
         read, the row leaves cur; so does a row whose text the snapshot read again does not give (idle.idleline()): a
-        pause, a resume or a new count of released cards that wait on the pause since. Its idle marker
-        (conveyor-idle-<repo>.txt) stays, so the next poll that reads it idle wakes. Returns as putnow()."""
+        pause, a resume or a new count of released cards that wait on the pause since. Read and not idle, its idle marker
+        (conveyor-idle-<repo>.txt, R.idlefile()) goes too, so a wake needs two idle polls in a row again (bug: the next
+        poll that read it idle woke at once); else the marker stays. Returns as putnow()."""
         for repo, main in R.RECS:
             s = common_wake.lines_of(R.SEEN)
             row = [x for x in self.cur if f(x, 0) == repo and idle.iskey(f(x, 1)) and f(x, 4) != "" and f"{repo}/{f(x, 1)}" not in s]
@@ -325,6 +333,8 @@ class Poll:
                     return r
             else:
                 self.cur = [x for x in self.cur if not (f(x, 0) == repo and idle.iskey(f(x, 1)))]
+                if rc == 0 and idle.idleline(snap) is None:
+                    rm(R.idlefile(repo))
         return 0
 
     def holdlandings(self):
@@ -338,8 +348,8 @@ class Poll:
         commit is still named when the batch ends after the snapshot's day (the snapshot lists a day's landings); the
         rows themselves are made again every poll, as nothing reports them yet; one its snapshot and history no longer
         list (it landed over 7 days ago) is made again from the kept row (record(): kept). A poll with no row for a kept
-        landing (its record did not read) keeps it. This only reads the file: it sets cur (the held rows left out, or
-        made plain "landed" rows) and hnew (what the file holds next). run() writes hnew once the wake is in pending, so
+        landing (its record did not read) keeps it, while its issue is still awaited at that count. This only reads
+        the file: it sets cur (the held rows left out, or made plain "landed" rows) and hnew (what the file holds next). run() writes hnew once the wake is in pending, so
         a wake that is not put (the session's process has ended, pending not written) leaves the file as it was and
         the next poll sends the same landings."""
         old, stored = "", []
@@ -348,7 +358,10 @@ class Poll:
             old, stored = t[0], t[1:]
             self.cur = heldtext(self.cur)
         keys = {key2(x) for x in self.cur}
-        left = [x for x in stored if key2(x) not in keys]
+        # A kept landing whose wait the Foreman ended ("-<issue>": await_of() no longer gives it) is dropped, not kept
+        # as one of a record that did not read.
+        aw = {repo: {f"landed:{i}:{c}" for i, c in json.loads(await_of(repo))} for repo in {f(x, 0) for x in stored if x}}
+        left = [x for x in stored if key2(x) not in keys and f(x, 1) in aw.get(f(x, 0), set())]
         held = [x for x in self.cur if f(x, 2) == "held landing"]
         if not held:
             self.hnew = heldrows(old, left)
@@ -366,35 +379,43 @@ class Poll:
             self.cur, self.hnew = [x for x in self.cur if f(x, 2) != "held landing"], heldrows(old, held + left)
 
     def records(self):
-        """Each record read in turn; a card of one newly blocked or waiting for the owner's yes wakes at once, in a
-        wake of its own, marked reported, while another record is still to be read (which can take minutes: a slow
-        snapshot, health, then the longer read). 0, or putnow()'s exit when it was not put."""
+        """Each record read in turn; with two records or more, a card of one newly blocked or waiting for the owner's
+        yes wakes at once, in a wake of its own, marked reported: another record is still to be read (which can take
+        minutes: a slow snapshot, health, then the longer read), or, after the last, run() reads the idle records again
+        (reidle()), whose asks can take as long. 0, or putnow()'s exit when it was not put."""
         for n, (repo, main) in enumerate(R.RECS, 1):
-            one = R.Record(repo, main, self.now, await_of(repo)).rows()
+            rec = R.Record(repo, main, self.now, await_of(repo))
+            one = rec.rows()
+            self.snaps[repo] = rec.rec  # the snapshot its rows came from, for restuck()
             self.cur += one
             self.failed += [p for p in self.files(repo) if (R.words(p, 3) or ["", ""])[1] == str(self.now)]
-            if n >= len(R.RECS):
+            if len(R.RECS) < 2:
                 continue
             s = common_wake.lines_of(R.SEEN)
             soon = [x for x in one if f(x, 1) != "" and f"{f(x, 0)}/{f(x, 1)}" not in s and f(x, 4) != ""
                     and f(x, 2) in ("blocked", "needs the owner's yes")]
-            r = self.putnow(soon) if soon else 0
+            r = self.putnow(soon, n == len(R.RECS)) if soon else 0
             if r:
                 return r
         return 0
+
+    def recheckrows(self):
+        """A stuck card of a record read before the last (and then of the last, once those reads took time), and each
+        idle record, are checked again now, as their rows are minutes old (restuck(), reidle(): each stuck or idle row
+        still so wakes at once, in a wake of its own, before the next record's read). Returns as putnow()."""
+        if len(R.RECS) < 2:
+            return 0
+        self.cur, r = common_wake.restuck(R.RECS[-1][0], self.cur, R.RECS, R.SEEN, self.snaps, self.putnow)
+        return r or self.reidle()
 
     def run(self):
         r = self.records()
         if r:
             return r
         self.downend()
-        # A stuck card of a record read before the last, and each idle record, are checked again now, as their rows are
-        # minutes old (restuck(), reidle(): each idle row still idle wakes at once, in a wake of its own).
-        if len(R.RECS) >= 2:
-            self.cur = common_wake.restuck(R.RECS[-1][0], self.cur, R.RECS, R.SEEN)
-            r = self.reidle()
-            if r:
-                return r
+        r = self.recheckrows()
+        if r:
+            return r
         self.holdlandings()
         s = common_wake.lines_of(R.SEEN)
         new = [x for x in self.cur if f(x, 1) != "" and f"{f(x, 0)}/{f(x, 1)}" not in s and f(x, 4) != ""]
@@ -404,7 +425,7 @@ class Poll:
             if ended():
                 return 2
             k = {key2(x) for x in new + self.sent}
-            late = unreported(self.now, [x for x in self.cur if key2(x) not in k])
+            late = [x for x in unreported(self.now, [x for x in self.cur if key2(x) not in k]) if x not in self.lates]
             if not common.pending_put(wake(new) + "".join(x + "\n" for x in late)):
                 return 1
         if not write(R.SEEN, "".join(f"{f(x, 0)}/{f(x, 1)}\n" for x in self.cur if f(x, 1) != "")):
@@ -541,7 +562,7 @@ def status_belt(repo, rec, now, kept):
     """The belt's lines of the status (watch_jq STATUS_BODY). It calls the snapshot behind the card records only when
     its age now (snapshotAge, plus kept: status_snap()) is past the age the Health panel calls it Old at: old_after() of
     the engine's own period (SNAPOLD, facts.snapold()) and the snapshot's measured build time (health.snapshotBuildP95).
-    A SNAPOLD that does not read is said, and the limit is old_after()'s own default."""
+    A SNAPOLD that does not read is said, and the limit is old_after() with no period: the build time, at least a minute."""
     try:
         every = snapold()
     except (OSError, ValueError) as e:
@@ -610,7 +631,11 @@ def status(want):
     Depends on: lines of #<parent>, which do not read"), each queued kind no lane takes (queue.unserved: "no lane takes
     <kind> cards: <count> queued (Rules, Lanes)"), the queued issues the release limit keeps off the belt (queue.order
     release, snapshot.sh: "waits for release <version>: #N ..."), the pinned order (control order: "pinned: #N <card
-    id> ..."), the now list (control now: "now: #N <card id> ..."), and the held issues as issue numbers, those whose
+    id> ..."), the now list (control now: "now: #N <card id> ..."; both as the control record holds them now, also in a
+    kept snapshot built before its last change: snapheld(), commands/snapshot.sh), "the control record changed after
+    the snapshot (as of <snapshotAt>): its pinned and now lines can be behind" while controlNewer (the kept lists
+    stand when the record does not read), and the held issues as issue numbers
+    ("held: unknown, the open issues could not be read" while open is null), those whose
     landed card is all that holds them, open for unmet Done-when items, apart ("landed, open: #N (landed, open for <n>
     item(s))"; open.held landedOpen), the self-heals
     list's line (common_wake.healsdef), the whole-suite run under way (else the last one that ended), "release: notes card

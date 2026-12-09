@@ -37,10 +37,17 @@ top=${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}
 # session's process waiter.pid names is alive. Anything else (an input that does not start with its session_id, a lock
 # flock cannot read) goes on to waiter.sh, with the input whole, which decides. Ending is safe outside a Conveyor
 # project too, where the hook does nothing (below).
-waitercheck() {
-  local fd=${CONVEYOR_FOREMAN_DIR:-} marks=${XDG_STATE_HOME:-$HOME/.local/state}/conveyor/foreman-marks pre sid='' s='' osp
+# headsid: reads the hook input's first 256 bytes into pre, and its session_id, when it is the first key there, into
+# sid (empty else). The caller gives the input back: exec < <(printf '%s' "$pre"; exec cat).
+headsid() {
+  pre='' sid=''
   IFS= read -r -N 256 pre || :
   [[ $pre =~ ^\{[[:space:]]*\"session_id\"[[:space:]]*:[[:space:]]*\"([A-Za-z0-9_-]{1,128})\" ]] && sid=${BASH_REMATCH[1]}
+  return 0
+}
+waitercheck() {
+  local fd=${CONVEYOR_FOREMAN_DIR:-} marks=${XDG_STATE_HOME:-$HOME/.local/state}/conveyor/foreman-marks pre sid s='' osp
+  headsid
   if [ -z "$fd" ] && [ -n "$sid" ]; then
     if [ -e "$marks/$sid" ]; then
       { IFS= read -r fd < "$marks/$sid"; } 2>/dev/null; [[ $fd == /* ]] || fd=''
@@ -210,6 +217,15 @@ if [ -n "$look" ] && [ ! -e "$dir" ]; then
   [[ $commit =~ ^[0-9a-f]{40}$ ]] && dir=${dir%/*}/$commit && [ -f "$dir/$1" ] \
     && echo "conveyor: the project's Conveyor commit $was was not installed; the plugin's $(jq -r .plugin.follow "$pack") was taken again, and this runs on $commit" >&2
 fi
+# An installed commit (its conveyor/conveyor.sh is there) with no such path is older than this plugin copy, which names
+# a hook or skill the commit has not got: that commit runs no such guard, and every guard it has still runs, so a hook
+# passes with no notice (bug: it said the guards were off), and a skill fails with what is missing.
+if [ ! -f "$dir/$1" ] && [ -f "$dir/conveyor/conveyor.sh" ]; then
+  [ -z "${CONVEYOR_HOOK:-}" ] || exit 0
+  if [ "$follow" = 1 ]; then echo "conveyor: the project's Conveyor commit $commit has no $1; it comes with a newer commit of the plugin's $(jq -r .plugin.follow "$pack"), which the loop takes once it is published" >&2
+  else echo "conveyor: the project's Conveyor commit $commit has no $1; set plugin.commit in .conveyor/project.json to a newer commit that has it" >&2; fi
+  exit 1
+fi
 [ -f "$dir/$1" ] || off "the project's Conveyor commit $commit is not installed; run /conveyor-belt:setup"
 # This resolution is kept for the next call (cached()), the file's time set back to the second this call began, so a
 # pack or engine record written while it ran is newer than it.
@@ -226,10 +242,25 @@ fi
 # oldclaim, and the session's first hook on an engine with marks.sh takes it away and goes on, so that engine's
 # waiter.sh indexes the mark the older engine wrote. Bug: a Foreman claimed on an older engine and moved to a newer
 # one before its next waiter run had no index file, and its hooks ended here until the turn ended.
+# The older engine also claims in the hooks `foreman.sh start` (a /clear in the marked session) and `foreman.sh words`
+# (the role accepted in words): their session (the input's session_id) gets the file too, whether or not the hook
+# claimed, so a session that it did not claim costs one waiter.sh run on the newer engine, which ends at once. Bug: a
+# Foreman claimed by those hooks had no file, and its hooks ended here until the turn ended.
+# Each start, words or claim on an older engine writes the file again, and each start hook (on any engine) takes away
+# the files not written for 7 days: a session closed on an older engine, or never moved to a newer one, leaves no file
+# for good. A live Foreman's file taken away costs only the run at turn end (Stop runs waiter.sh with no --check).
+# Bug: every session opened on an older engine left a file that nothing took away.
 oldclaim=${XDG_STATE_HOME:-$HOME/.local/state}/conveyor/foreman-oldclaim
+if [ -n "${CONVEYOR_HOOK:-}" ] && [ $# -ge 2 ] && [ "$1" = conveyor/foreman/foreman.sh ] && [ "$2" = start ] && [ -d "$oldclaim" ]; then
+  find "$oldclaim" -type f -mtime +7 -delete 2>/dev/null || :
+fi
 if [ ! -f "$dir/conveyor/foreman/marks.sh" ]; then
-  [ $# -lt 3 ] || [ "$1" != conveyor/foreman/foreman.sh ] || [ "$2" != claim ] || [[ ! $3 =~ ^[A-Za-z0-9_-]{1,128}$ ]] \
-    || { mkdir -p "$oldclaim" && : > "$oldclaim/$3"; } 2>/dev/null || :
+  claimer=''
+  if [ $# -ge 3 ] && [ "$1" = conveyor/foreman/foreman.sh ] && [ "$2" = claim ]; then claimer=$3
+  elif [ -n "${CONVEYOR_HOOK:-}" ] && [ $# -ge 2 ] && [ "$1" = conveyor/foreman/foreman.sh ] && { [ "$2" = start ] || [ "$2" = words ]; }; then
+    headsid; exec < <(printf '%s' "$pre"; exec cat); claimer=$sid
+  fi
+  [[ ! $claimer =~ ^[A-Za-z0-9_-]{1,128}$ ]] || { mkdir -p "$oldclaim" && : > "$oldclaim/$claimer"; } 2>/dev/null || :
 elif [ -n "${noindex:-}" ]; then
   [ -e "$oldclaim/$noindex" ] || exit 0
   rm -f "$oldclaim/$noindex"

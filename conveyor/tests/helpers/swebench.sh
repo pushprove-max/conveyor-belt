@@ -108,7 +108,9 @@ case $1 in
     : > "$B/$n/groups/$p"; wait "$p"; r=$?; rm -f "$B/$n/groups/$p"; exit "$r" ;;
   rm) shift; [ "$1" != -f ] || shift; [ -d "$B/$1" ] || exit 1; boxkill "$1"; echo "$1" >> "$SWE_FX/removed"; rm -rf "$B/$1" ;;
   image) [ "$2" = inspect ] && echo 4100000000 ;; # the task image's size: 4.1 GB
-  ps) ls "$B" 2>/dev/null ;; # every container, whatever the filter: the caller picks its own by name
+  # The containers whose name holds each `--filter name=<text>` given, as Docker's filter matches part of a name.
+  ps) shift; f=(); while [ $# -gt 0 ]; do case $1 in --filter) [ "${2#name=}" = "$2" ] || f+=("${2#name=}"); shift 2 ;; --format) shift 2 ;; *) shift ;; esac; done
+    for b in "$B"/*; do [ -d "$b" ] || continue; for x in "${f[@]}"; do [[ ${b##*/} == *"$x"* ]] || continue 2; done; echo "${b##*/}"; done ;;
   *) exit 1 ;;
 esac
 EOF

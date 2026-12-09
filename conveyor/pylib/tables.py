@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The tables of the state database (<state folder>/state.db) and their files, for pylib/state.py; foreman/archive.py uses ondisk() alone.
+"""The tables of the state database (<state folder>/state.db) and their files, for pylib/state.py; foreman/archive.py uses syncerror() alone.
 
 The history files of the state folder (cards.jsonl, retried.jsonl, declined.jsonl, samples.jsonl, limit.jsonl) are
 tables of one SQLite database there: one row per line, in the file's order, with the fields the engine asks by as
@@ -222,13 +222,21 @@ def dirflushed(folder):
         os.close(d)
 
 
-def ondisk(f, folder, path):
-    """Whether the open file f, then its folder, could be written to disk (flushed()); a failure is said on stderr."""
+def syncerror(f, folder):
+    """The OSError of writing the open file f, then its folder, to disk (flushed()); None when both are on disk."""
     f.flush()
     try:
         flushed(f.fileno())
         dirflushed(folder)
     except OSError as e:
+        return e
+    return None
+
+
+def ondisk(f, folder, path):
+    """Whether the open file f, then its folder, could be written to disk (syncerror()); a failure is said on stderr."""
+    e = syncerror(f, folder)
+    if e is not None:
         print(f"state.py: {path} or its folder could not be synced to disk: {e}", file=sys.stderr)
         return False
     return True

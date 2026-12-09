@@ -15,7 +15,8 @@
   // as soon, the follow-ups of next and those cards in one pick order (nextCards()).
   function followups() {
     const F = window.DASH_FOLLOWUPS, lists = { belt: issues(S.d.building).concat(issues(S.d.review)), cards: S.d.cards, order: (ctl() || {}).order, queue: lanes().queue };
-    return Object.assign(F.followups(lists), { cards: F.readyCards(lists), soon: F.nextCards(lists) });
+    const f = F.followups(lists), cards = F.readyCards(lists);
+    return Object.assign(f, { cards, soon: F.nextCards(lists, { next: f.next, cards }) });
   }
   const queued = (f) => f.next.length + f.held.length + f.issues.length;
   // The Queue head's chip: the queued follow-ups, cards and issues, and how many of them are held; null with none.
@@ -82,13 +83,15 @@
     const named = cs.filter((x) => x && typeof x === 'object' && (x.card === id || (Array.isArray(x.pins) && x.pins.includes(id))));
     return (all ? named : kept(named)).length > 0;
   }
+  // The pinned card ids of the control record's order, each once in its first place, that pinLive() passes (all: as
+  // pinLive's): the ids the Queue draws (withPins(), panels/board.js) and counts (pinCount).
+  const pinIds = (all) => [...new Set(issues((ctl() || {}).order).filter((n) => typeof n === 'string'))].filter((n) => pinLive(n, all));
   // The Queue head's count of pinned card ids: shown, the ids the Queue draws (pinLive); all, the ids of queued cards.
   function pinCount() {
-    const ids = [...new Set(issues((ctl() || {}).order).filter((n) => typeof n === 'string'))];
-    return { shown: ids.filter((n) => pinLive(n)).length, all: ids.filter((n) => pinLive(n, true)).length };
+    return { shown: pinIds().length, all: pinIds(true).length };
   }
   window.DASH_APP.part('board-followups', function (shared) {
     ({ S, issues, ctl, lanes, relength, shape, startOn, laneWait, selKey, selBox, selAll } = shared);
-    return { followups, queueChip, followSplit: split, followGroups: groups, pinLive, pinCount };
+    return { followups, queueChip, followSplit: split, followGroups: groups, pinLive, pinIds, pinCount };
   });
 })();

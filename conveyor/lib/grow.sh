@@ -330,8 +330,8 @@ splitfence() { # <issue> <slice>...
   m=$(jq -ce 'objects' "$SPLITHELD" 2>/dev/null) || m='{}'
   [ "$f" = '[]' ] || { [ -n "$f" ] && m=$(jq -c --argjson f "$f" --arg t "$(clock)" '. + ($f | map({key: tostring, value: $t}) | from_entries)' <<<"$m") \
     && { printf '%s\n' "$m" > "$SPLITHELD.new" && mv -f "$SPLITHELD.new" "$SPLITHELD"; } 2>/dev/null; } \
-    || echo "; $SPLITHELD could not be read or written, so a later card that keeps one of them leaves it held"
-  splitslot "$n" "$@" || echo "; the control record could not be read or written, so #$n did not get back their place in the pick order"
+    || echo ". $SPLITHELD could not be read or written, so a later card that keeps one of them leaves it held"
+  splitslot "$n" "$@" || echo ". The control record could not be read or written, so #$n did not get back their place in the pick order"
 }
 # Under the lock: the kept slices <made> (splitmade(): numbers and nulls by place) among <slice> whose hold is still a
 # withdrawal's: noted in SPLITHELD (splitfence()), with no drop of their hold in HOLDLOG at or after the note's time. A
@@ -365,8 +365,8 @@ splitwithdraw() { # <issue> <slice>...
 splitback() { # <issue> <what: "filed", say> <slice>...
   local n=$1 s=$2 f x; shift 2
   [ $# != 0 ] || return 0
-  f=$(locked splitfence "$n" "$@") || { echo "; ${f:-the lock of the card records could not be taken, so whether a card took one of them is not known}, so none of the slices $s is withdrawn: they may still be open"; return 1; }
-  x=$(splitwithdraw "$n" "$@") || { echo "; Conveyor could not confirm that GitHub closed the slices $s ($x): they may still be open"; return 1; }
+  f=$(locked splitfence "$n" "$@") || { f=${f:-the lock of the card records could not be taken, so whether a card took one of them is not known}; echo ". ${f^}, so none of the slices $s is withdrawn: they may still be open"; return 1; }
+  x=$(splitwithdraw "$n" "$@") || { echo ". Conveyor could not confirm that GitHub closed the slices $s ($x): they may still be open"; return 1; }
   echo "$f"
 }
 # The parts of card <card>'s plan for <issue> that are gone from the queue, put in <made> (splitmade()'s list, lib/

@@ -35,8 +35,8 @@
 #   issue of its earlier fix when it is flaky again: entries from two different sources within FLAKY_DAYS days, FLAKYAGAIN in lib/flaky.sh; else null), issue (the issue last filed for it, the highest number of the slow-test record's, the test rules' log's and the Board's filings ($TAFILED), else null; the Board's Close its issue as done closes it), slowOnPurpose (its reason, else null), usual (the median of
 #   its runs before its last slower.runs runs; null with fewer than slower.minRuns runs on record) and slower; a wholeOnly
 #   file (a runner that starts other test files whole, each timed on its own) has slower false; optimize: each issue the Board filed for it ($TAFILED: Optimize, and older
-#   speed-up, issues), and each Tests page card of no issue ($TACARDS: issue null, with card, null until picked, and
-#   name "No issue"), newest first: {issue, time (filed), state (open: no card took it; building; blocked, with reason;
+#   speed-up, issues), and each Tests page card of no issue ($TACARDS: issue null, with card, null until picked,
+#   name "No issue" and id, its entry's own: two filed in one second share their time), newest first: {issue, time (filed), state (open: no card took it; building; blocked, with reason;
 #   landed, with sha and landed, the time; closed: its card closed it without landing), fix, into, before and after
 #   (from the bugproof line's speed of its landed card, else of its newest: fix is sped up, split, merged or deleted,
 #   into the test files a split added or a merge changed, or, for a delete, those the last review of its landed card
@@ -568,7 +568,7 @@ testspart() { # <the first day of the 7 days, YYYY-MM-DD>
     --slurpfile cs <(printf '%s' "$cs") --slurpfile defs <(printf '%s' "$defs") --slurpfile refs <(printf '%s' "$refs") --argjson ru "$ru" --rawfile all <(printf '%s\0' "${tf[@]}") \
     --slurpfile hv <(printf '%s' "$hv") --slurpfile px <(printf '%s' "$px") --slurpfile mu <(cat "$MUTS"/*.json 2>/dev/null | jq -c 'objects' 2>/dev/null) --rawfile mq "$(rawok "$MUTS/asked")" --rawfile su "$su" --slurpfile sv <(printf '%s' "$sv") --slurpfile last <(jq -ce 'objects' "$TESTRULES" 2>/dev/null || echo null) \
     --rawfile rl "$(rawok "$TESTRULESLOG")" --argjson shown "$TESTRULES_SHOWN" --rawfile tf "$(rawok "$TAFILED")" \
-    --slurpfile tc <(jq -c '[.cards | arrays | .[] | objects | select(.file | type == "string") | {file, time, card: ((.card | strings) // null), issue: null}]' "$TACARDS" 2>/dev/null || echo '[]') \
+    --slurpfile tc <(jq -c '[.cards | arrays | .[] | objects | select(.file | type == "string") | {file, time, card: ((.card | strings) // null), id: ((.id | strings) // null), issue: null}]' "$TACARDS" 2>/dev/null || echo '[]') \
     --slurpfile tj <(cat "$TESTACTS"/*.json 2>/dev/null | jq -c 'objects | select(.action == "judge" and .state == "done" and (.file | type) == "string" and (.waits | type) == "array") | {file, end, waits}' 2>/dev/null) "$HISTFROM"'(($ctl | objects | .testsFrom) // "") as $st | $fs[0] as $fs | ($fl[0] | if (.entries | type) == "array" then .entries |= map(fromstart($st)) else . end) as $fl | $sf[0] as $sf | ($all | split("\u0000") | map(select(. != ""))) as $all | $hv[0] as $hv | $px[0] as $px | '"$JSONL$OWNERS$FAILURE$RUNDEFS$FLAKYAGAIN"'
     # The rules log and the Board test issues, each read once: the log'"'"'s last $shown lines, newest first (lg), and
     # their filed lines (fd); the test issues with a file and an issue number (ta).
@@ -576,7 +576,7 @@ testspart() { # <the first day of the 7 days, YYYY-MM-DD>
     | ($rl | jsonl) as $rl | ($tf | jsonl | map(select(.event == "filed"))) as $tf | [$rl[], $tf[] | select(.event == "filed")] as $fd
     | [$tf[] | select((.file | type == "string") and (.issue | type == "number"))] as $ta
     # The Tests page cards of no issue ($TACARDS, lib/testaction.sh testcard()), each {file, time, card (null until
-    # picked), issue: null}: kept in the Optimize history as a filing is (tc).
+    # picked), id (of its entry), issue: null}: kept in the Optimize history as a filing is (tc).
     | $tc[0] as $tc
     |
     def median: sort | if length == 0 then null else (.[(length - 1) / 2 | floor] + .[length / 2 | floor]) / 2 end;
@@ -602,7 +602,7 @@ testspart() { # <the first day of the 7 days, YYYY-MM-DD>
            before: ($p.before // null), after: ($p.after // null), since: ($since | if . == null then null else median | r3 end), sinceRuns: ($since | length),
            mutantsBefore: (if $l == null then null else [$mu[] | select(.file == $o.file and .state == "done" and .at < $l.time)] | max_by(.at) | mutsaid end),
            mutantsAfter: (if $l == null then null else [$mu[] | select(.file == $o.file and .state == "done" and .at > $l.time)] | max_by(.at) | mutsaid end)}
-        + (if $o.issue == null then {card: $o.card, name: "No issue"} else {} end);
+        + (if $o.issue == null then {card: $o.card, name: "No issue", id: $o.id} else {} end);
     # The asked list of the mutation checks (lib/mutate.sh mutask()): each file to its place, 1 first.
     ($mq | split("\n") | map(select(. != "")) | to_entries | map({key: .value, value: (.key + 1)}) | from_entries) as $place
     # The failed test steps of each file (FAILURE: failedrun), newest first.
@@ -788,13 +788,15 @@ cputwrap() { # <file> <command>
 }
 # The pack in main's checkout changed by a jq filter, checked against the schema and then saved whole by one rename;
 # a pack that does not read or whose change fails the check is left as it was. One writer at a time (a lock in the
-# state folder). An empty test.files entry, and an empty test.files, are taken out.
+# state folder; with PACKLOCKED set, the caller holds it: conveyor.sh's check of a Board Undo, undokept()). An empty
+# test.files entry, and an empty test.files, are taken out.
 packset() { # [jq options] <jq filter>
-  local lock new rc=0
-  { exec {lock}>>"${STATE%/*}/pack.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the pack could not be locked; nothing changed" >&2; return 1; }
+  local lock='' new rc=0
+  [ -n "${PACKLOCKED:-}" ] || { { exec {lock}>>"${STATE%/*}/pack.lock"; } 2>/dev/null && flock "$lock"; } || { echo "conveyor: the pack could not be locked; nothing changed" >&2; return 1; }
   if new=$(jq "${@:1:$#-1}" "(${!#})"' | if .test.files then .test.files |= with_entries(select(.value != {})) | if .test.files == {} then del(.test.files) else . end else . end' "$PACK") \
     && packcheck "$PACK" "$new" "$(<"$SCHEMA")"; then
     printf '%s\n' "$new" > "$PACK.new" && mv -f "$PACK.new" "$PACK" || { rm -f "$PACK.new"; echo "conveyor: the pack $PACK could not be written; nothing changed" >&2; rc=1; }
   else echo "conveyor: the pack $PACK could not be changed; nothing changed" >&2; rc=1; fi
-  exec {lock}>&-; return $rc
+  [ -z "$lock" ] || exec {lock}>&-
+  return $rc
 }

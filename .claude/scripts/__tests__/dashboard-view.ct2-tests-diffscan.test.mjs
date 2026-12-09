@@ -2,7 +2,7 @@
 // Control Tower v2's Diff Scan view (index.html, parts/release-scan.js): each warning's Dismiss, which asks a reason
 // and sends release-scan-dismiss, the "N dismissed ›" list with each reason and Keep (release-scan-keep), and the
 // phone layout (stacked rows, the Id a no-wrap chip), the line on what the warnings mean with the kinds legend, and the
-// check boxes with the bar's File a fix card (release-scan-file). The nightly chip at its head: ct2-tests-nightly-noscan.
+// check boxes with the bar's File a fix card (release-scan-file). The nightly chip at its head: ct2-tests-nightly.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, cases, panel, cssAt, act, TA } from './dashboard-view.helpers.mjs';
@@ -220,6 +220,60 @@ test('Diff Scan: a scan recorded before this page\'s Dismiss or Keep does not un
   assert.equal(fold(k), null);
 });
 
+// The snapshot of scan(items, gone) whose record has the rev rev (each dismiss, keep or scan writes a new one).
+const atRev = (rev, items, gone = []) => { const d = scan(items, gone); d.panels.release.data.records[0].release.patternWarnings.rev = rev; return d; };
+// Bug it catches (self-heals entry h27342e18a7a2): Keep, clicked from the dismissed list before a refresh, on the record
+// from before this page's Dismiss agreed with that record and dropped its mark; the next snapshot, read between the
+// Dismiss and the Keep, then hid the kept warning again until a later one. Each answer names the rev its write gave the
+// record, as the command's does: the case fails when the page does not take the Keep's rev from its answer (review E8).
+const answer = (rev) => TA.reply(`conveyor: release-scan: done (the run's record: rev ${rev})`);
+test('Diff Scan: a snapshot read between this page\'s Dismiss and Keep does not hide the kept warning', async () => {
+  const w = page(atRev(1, [SLEEP, REAL]));
+  act(rows(w)[0], 'release-scan-dismiss-open').click();
+  const f = rows(w)[0].querySelector('input.release-scan-why');
+  f.value = 'on purpose'; f.dispatchEvent(new w.Event('input'));
+  w.reply = answer(2);
+  assert.equal((await sent(w, () => act(rows(w)[0], 'release-scan-dismiss').click())).length, 1);
+  w.reply = answer(3);
+  assert.equal((await sent(w, () => act(fold(w), 'release-scan-keep').click())).length, 1);
+  assert.deepEqual(ids(w).sort(), ['raw-realpath', 'test-sleep'], 'Keep did not put the row back');
+  next(w, atRev(2, [REAL], [{ ...SLEEP, why: 'on purpose' }]));  // the Dismiss's record, read before the Keep's write
+  await settle();
+  assert.deepEqual(ids(w).sort(), ['raw-realpath', 'test-sleep'], 'the record of the Dismiss hid the kept warning');
+  next(w, atRev(3, [REAL, SLEEP]));  // the Keep's record
+  await settle();
+  // Another tab dismissed it since: the page holds no mark past its own Keep's record, so the store wins.
+  next(w, atRev(4, [REAL], [{ ...SLEEP, why: 'again' }]));
+  await settle();
+  assert.deepEqual(ids(w), ['raw-realpath'], 'the page kept its mark past the record of its own Keep');
+});
+
+// Bug it catches (review E7): the connection dropped while the answer's words came, so the mark waited for an answer
+// for good, and a later record (another tab's Keep) never showed the warning back in this tab until a reload.
+test('Diff Scan: a Dismiss whose answer\'s words are lost does not hold the page\'s mark for good', async () => {
+  const w = page(atRev(1, [SLEEP, REAL]));
+  act(rows(w)[0], 'release-scan-dismiss-open').click();
+  const f = rows(w)[0].querySelector('input.release-scan-why');
+  f.value = 'on purpose'; f.dispatchEvent(new w.Event('input'));
+  w.reply = { ok: true, status: 200, text: () => Promise.reject(new Error('the connection dropped')) };
+  assert.equal((await sent(w, () => act(rows(w)[0], 'release-scan-dismiss').click())).length, 1);
+  assert.deepEqual(ids(w), ['raw-realpath']);
+  next(w, atRev(3, [SLEEP, REAL]));  // another tab kept it since
+  await settle();
+  assert.deepEqual(ids(w).sort(), ['raw-realpath', 'test-sleep'], 'the mark of the lost answer hid a warning another tab kept');
+});
+
+// Bug it catches (self-heals entry h1033b43113e7): after `release`, whose run record keeps no diff scan, the row said
+// "No diff scan yet" though release-prep had scanned before it.
+test('Diff Scan: after a release run the row names that run, not "No diff scan yet"', () => {
+  const d = TA.snap(), rec = d.panels.release.data.records[0];
+  rec.release.patternWarnings = null;
+  rec.suites = [{ kind: 'release', step: 'release', version: '1.3.0', since: '2026-12-07T10:00:00Z', patternWarnings: null }];
+  const t = flat(view(page(d)));
+  assert.ok(!t.includes('No diff scan yet'), `the row says no scan ran: ${t}`);
+  assert.match(t, /release 1\.3\.0/, `the row does not name the release run: ${t}`);
+});
+
 // Bug it catches (review E4): a scan of the same commit from a new tag kept an open Dismiss form open, whose reason,
 // typed for the line the old tag had, was then sent with the new tag, so the command saved it against another line.
 test('Diff Scan: a scan from another tag closes an open Dismiss form', async () => {
@@ -277,6 +331,16 @@ test('Diff Scan: with a severity, the Severity column and a dash in a row with n
 // Bug it catches (#3054): the line on what the warnings mean drawn for a scan with no warning.
 test('Diff Scan: no "do not stop a release" line with no warning', () => {
   assert.ok(!flat(view(page(scan([])))).includes(MEANS), 'the line with no warning');
+});
+
+// Bug it catches (self-heals entry hf6be0bfe0ecb): with every kept row dismissed and more warnings than the scan
+// keeps, the row said "1 more not shown here" without the line that warnings do not stop a release.
+test('Diff Scan: the "do not stop a release" line stays while warnings not shown remain', () => {
+  const d = scan([], [{ ...SLEEP, why: 'x' }]);
+  d.panels.release.data.records[0].release.patternWarnings.count = 1;
+  const t = flat(view(page(d)));
+  assert.match(t, /1 more not shown here/);
+  assert.ok(t.includes(MEANS), `no "do not stop a release" line with a warning not shown: ${t}`);
 });
 
 // Bug it catches (#3054): no bar or a wrong count with rows checked; File a fix card that files on the first click

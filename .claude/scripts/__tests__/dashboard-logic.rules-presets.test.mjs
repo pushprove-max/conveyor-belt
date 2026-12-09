@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Rules presets, data alone. The presets list as shown across the projects of one machine (presetsShown(),
+// parts/rules-prices.js): the part is run in a bare context with its state S and list as its shared helpers. The Presets
+// editor's rules that use no page (parts/rules-presets.js): countOf(), the "<n> of <all> <what>" count of an editor
+// group's head and of a Setup step on its rail (parts/rules-setup.js). The part is run in a bare context that gives it
+// only DASH_APP.part and DASH_APP.control.hear, with the shared fields its load reads, so no page is built.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+let factory = null;
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/rules-prices.js', import.meta.url), 'utf8'),
+  { window: { DASH_APP: { part: (n, f) => { if (n === 'rules-prices') factory = f; } } } });
+const S = { d: null, read: null, presetsSaved: new Map() };
+const api = factory({ S, list: (v) => (Array.isArray(v) ? v : []) });
+
+let presets = null;
+const shared = { ROWKEYS: { cap: ['cap'] }, ROWCOPY: {}, MUT_WHEN: [], MUT_MIN: [], USD_STEPS: [] };
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/rules-presets.js', import.meta.url), 'utf8'),
+  { window: { DASH_APP: { part: (name, fn) => { presets = fn(shared); }, control: { hear: () => {} } } } });
+
+// Bug it catches: a preset save was kept for the project it was made in only, so another project on the same machine
+// (all read one presets file), read before the host's answer, showed the deleted preset again in its list and badge.
+test('presetsShown: a preset deleted in one project stays gone in another project of the machine', () => {
+  const book = { presets: [{ id: 'lean', version: 1 }, { id: 'mine', version: 1 }], here: null };
+  S.presetsSaved.set('o/r', { repo: 'o/r', for: book, at: 200, over: api.presetsAfter(book, ['delete', 'mine'], '') });
+  const other = { repo: 'o/other', presets: book };
+  assert.deepEqual([150, 300].map((read) => api.presetsShown(other, read).presets.map((x) => x.id).join(' ')), ['lean', 'lean mine'],
+    'read before the answer: the delete shows; read after it: the snapshot shows');
+});
+
+// Bug it catches: a count that reads the rules shown rather than those has() holds, or that counts a group with no
+// rules as anything but 0 of 0, so a group head or a Setup step says a wrong count.
+test('countOf: how many of the rules the test holds, of all of them', () => {
+  const on = new Set(['cap', 'guard']);
+  assert.equal(presets.countOf(['cap', 'guard', 'lanes'], (k) => on.has(k), 'in preset'), '2 of 3 in preset');
+  assert.equal(presets.countOf(['lanes'], (k) => on.has(k), 'set'), '0 of 1 set');
+  assert.equal(presets.countOf([], (k) => on.has(k), 'in preset'), '0 of 0 in preset');
+});

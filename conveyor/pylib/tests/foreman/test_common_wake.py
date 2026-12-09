@@ -68,6 +68,104 @@ class SetAsideKeep(unittest.TestCase):
         self.assertFalse(os.path.exists(f), "every note woken and none read: the file stays")
 
 
+def snap(card, step, **more):
+    """A kept snapshot's text whose health holds card stuck at step."""
+    return json.dumps({"health": {"blocked": [], "stuck": [{"card": card, "issue": 1, "step": step, "since": "2026-12-08T09:00:00Z", **more}]}})
+
+
+def stuckrow(repo, card):
+    return f"{repo}\tstuck:{card}\tstuck\t#1\t#1 is stuck: no new step and no output since 2026-12-08T09:00:00Z (last step: build)"
+
+
+class Restuck(unittest.TestCase):
+    """restuck() through the watcher's poll (Poll.run()) of the records alpha and beta, whose reads (Poll.records(),
+    stubbed) gave the rows and snapshots a case names, with `conveyor.sh health` stubbed (ask): health[repo] is the
+    stuck list its read gives now, and said[repo] a note its read says on stderr. events holds, in order, ("ask", repo)
+    for each health read and ("wake", text) for each wake put in pending."""
+
+    def setUp(self):
+        self.t = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.t, True)
+        for m, k in ((common, "FD"), (common, "PENDING"), (R, "SEEN"), (R, "HELDF"), (R, "RECS")):
+            self.addCleanup(setattr, m, k, getattr(m, k))
+        self.seen, self.health, self.said, self.events = self.t + "/seen", {}, {}, []
+        self.recs = [("alpha", self.t + "/alpha"), ("beta", self.t + "/beta")]
+        common.FD, common.PENDING, R.SEEN, R.HELDF, R.RECS = self.t, self.t + "/pending", self.seen, self.t + "/held", self.recs
+
+        def ask(repo, main, *args, limit=None, err=None, **_):
+            self.events.append(("ask", repo))
+            if repo in self.said and isinstance(err, str):
+                with open(err, "a", encoding="utf-8") as o:
+                    o.write(self.said[repo] + "\n")
+            return 0, json.dumps({"blocked": [], "stuck": self.health.get(repo, [])})
+
+        def put(text):
+            self.events.append(("wake", text))
+            return True
+        for p in (mock.patch.object(common_wake, "ask", ask), mock.patch.object(common, "pending_put", put),
+                  mock.patch.dict(os.environ, {"CONVEYOR_FOREMAN_SESSION_PID": ""})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def poll(self, rows, snaps):
+        """Poll.run() of a poll whose reads gave rows, each from its record's snapshot in snaps; its exit."""
+        def records(p):
+            p.cur, p.snaps = list(rows), dict(snaps)
+            return 0
+        with mock.patch.object(watch_conveyor.Poll, "records", records):
+            return watch_conveyor.Poll(1000).run()
+
+    def test_restuck_checks_the_last_record_once_an_earlier_one_waited(self):
+        # Bug caught (self-heals list): restuck skipped the last record read, though its own health reads of the
+        # earlier records can take minutes, in which beta's card landed: its old stuck row still woke.
+        # And (review E1): alpha's row, once checked, waited for beta's health read before its wake, so a landing of
+        # alpha's card in that read still woke as stuck: the row must wake before beta is asked.
+        self.health = {"alpha": [{"card": "c1", "step": "build"}], "beta": []}
+        snaps = {"alpha": snap("c1", "build"), "beta": snap("c2", "build")}
+        rows = [stuckrow("alpha", "c1"), stuckrow("beta", "c2")]
+        self.assertEqual(self.poll(rows, snaps), 0)
+        self.assertEqual(self.events, [("ask", "alpha"), ("wake", watch_conveyor.wake(rows[:1])), ("ask", "beta")],
+                         "alpha's checked row did not wake before beta's health read, or beta's card, landed while "
+                         "alpha's health was read, still woke")
+        # With no earlier record read again, the last one, read just now, is not asked again and wakes as it was read.
+        os.remove(self.seen)
+        self.events = []
+        self.assertEqual(self.poll(rows[1:], snaps), 0)
+        self.assertEqual(self.events, [("wake", watch_conveyor.wake(rows[1:]))],
+                         "the last record was asked for health again with no wait before it, or its row did not wake")
+
+    def test_restuck_drops_a_row_whose_card_is_stuck_at_a_newer_step(self):
+        # Bug caught (self-heals list): restuck rechecked the kept snapshot file, which `foreman status` had rewritten
+        # meanwhile with c1 stuck at test; fresh health confirmed test, and the row the poll made at build passed by
+        # its card id. The poll's own snapshot (snaps) is the one its rows came from.
+        with open(self.t + "/conveyor-snapshot-alpha.json", "w", encoding="utf-8") as o:
+            o.write(snap("c1", "test"))
+        self.health = {"alpha": [{"card": "c1", "step": "test"}]}
+        self.assertEqual(self.poll([stuckrow("alpha", "c1")], {"alpha": snap("c1", "build")}), 1)
+        self.assertEqual(self.events, [("ask", "alpha")], "the row of c1 stuck at build woke, though c1 is now stuck at test")
+
+    def test_restuck_adds_the_note_its_health_read_said(self):
+        # Bug caught (self-heals list, D1): no test held that a set-aside note restuck's own health read says is a
+        # row of this wake; without it the note woke one poll later, read from the error file.
+        self.health, self.said = {"alpha": [{"card": "c1", "step": "build"}]}, {"alpha": N1}
+        self.assertEqual(self.poll([stuckrow("alpha", "c1")], {"alpha": snap("c1", "build")}), 0)
+        self.assertEqual(self.events[-1], ("wake", watch_conveyor.wake(["alpha\t" + x for x in common_wake.setasiderows(N1)])),
+                         "the note health said while restuck read it is not in this poll's wake")
+
+
+class Recheck(unittest.TestCase):
+    def test_recheck_keeps_healths_entry_of_a_stuck_card(self):
+        # Bug caught (self-heals list): recheck kept the snapshot's entry of a card health still lists stuck at the
+        # same step, so the watcher and `foreman status` named a process that had ended since as alive (and told the
+        # owner to shut it), or missed one health now finds alive.
+        for old, new in (({"alive": {"pid": 4242, "shut": True}}, {}), ({}, {"alive": {"pid": 4243, "shut": True}})):
+            h = json.dumps({"blocked": [], "stuck": [{"card": "c1", "issue": 1, "step": "build", "since": "2026-12-08T09:00:00Z", **new}]})
+            with mock.patch.object(common_wake, "ask", return_value=(0, h)):
+                out = json.loads(common_wake.recheck("alpha", "/x", snap("c1", "build", **old), os.devnull))
+            self.assertEqual(out["health"]["stuck"][0].get("alive"), new.get("alive"),
+                             f"the snapshot's stuck entry {old} was kept over health's {new}")
+
+
 class OwedLines(unittest.TestCase):
     def setUp(self):
         self.t = os.path.realpath(tempfile.mkdtemp())

@@ -9,6 +9,7 @@ and no other): a filing that finds a record held by another's still in flight ha
 filing to end starts them in the queue again (queue_again). No shared lock: it is refused."""
 import contextlib
 import io
+import json
 import os
 import re
 import subprocess
@@ -18,7 +19,7 @@ from ..snapshot.jqv import JqError, each, g, gsub, jin, opt, tostring
 from . import common, plugin_issue, run
 from . import common_filing as cf
 from .common_filing import ask, last_line
-from .filing_cause import files, filing_read
+from .filing_cause import decision, files, filing_read
 
 
 def _sh(argv, stdin):
@@ -69,14 +70,25 @@ def _lockfd(path, wait=300):
     return fd
 
 
+def _cause():
+    """(exit, refusal) of the filing checks (filing_cause.decision), run in this process: a second Python would load
+    again each module this one has, at each Bash call. Exit 3 for a command that files no issue, 0 with the refusal or
+    ""; 1 with the error when a check stopped on one, so none were made."""
+    try:
+        rc, why = decision(run.IN + "\n")
+        return rc, run.sub(why)
+    except Exception as e:  # noqa: BLE001 - any error is the checks not made
+        return 1, f"{type(e).__name__}: {e}"
+
+
 def _refused():
     """filing's first checks: whether it ends here, the call refused or not one that files an issue."""
-    # The filing checks: exit 3 for a command that files no issue, 0 with the refusal or nothing; on any other, none were
-    # made.
+    # The filing checks (_cause): exit 3 for a command that files no issue, 0 with the refusal or nothing; on any other,
+    # none were made.
     if common.foreman(run.SID):
-        rc, c = _sh(["bash", common.FHERE + "/filing-cause.sh"], run.IN + "\n")
+        rc, c = _cause()
         if rc not in (0, 3):
-            c = (f"Not run: the filing checks did not run (filing-cause.sh ended {rc}), so the issue could not be checked. "
+            c = (f"Not run: the filing checks did not run ({c}), so the issue could not be checked. "
                  "Try again; if it fails again, tell the owner.")
         if rc != 3 and c:
             deny(c)
@@ -136,8 +148,10 @@ def _enter():
         if sl is not None:
             cf.ends()
             open(sf + "/held", "a").close()
+            m = cf.in_mtime()
             with open(sf + "/in", "a", encoding="utf-8", errors="surrogateescape") as f:
                 f.write(f"{run.SID}\t{common.FD}\t{cf.TID}\t{common.filing_now()}\n")
+            cf.keep_mtime(m)
     except OSError:
         if sl is not None:
             os.close(sl)
@@ -194,7 +208,7 @@ def _set_held(repo, main, bad, kept):
 
 
 def filing():
-    """Before a Bash call that files an issue: the filing checks (filing-cause.sh), then the records the command files
+    """Before a Bash call that files an issue: the filing checks (_cause), then the records the command files
     in (filing-target.sh targets), where a `gh issue create` about Conveyor itself in a host project is refused
     (_plugin: plugin_issue.refusal), then each record is marked and set to start new issues held, so an issue is held
     from its first sight, however long the command runs on; when a record cannot be set, or the command is to run in the background, the
@@ -332,14 +346,23 @@ def _linked():
 
 
 def _made():
-    """The command's `issue create` calls, counted as files.jq reads the command: quotes and backslashes dropped
-    (`gh issue 'create'`), and only after gh or gh-write and their flags, so a title that says "issue create" is no
-    create. A line continuation (a backslash and a newline) is dropped first, as bash drops it."""
+    """The command's `issue create` calls, counted as files.jq reads the command: by its strict read (--arg text 1),
+    where a quoted text with a space is one word, so a quoted body that shows `gh \\<newline> issue create` is no call,
+    and a command substitution in double quotes still is; then quotes and backslashes dropped (`gh issue 'create'`),
+    and only after gh or gh-write and their flags, so a title that says "issue create" is no create. A line
+    continuation (a backslash and a newline) out of quotes is dropped first, as bash drops it."""
     n = 0
     for v in run.VALS:
         try:
-            c = g(g(v, "tool_input"), "command")
-            c = gsub(gsub(c if c is not None and c is not False else "", "\\\\\n", ""), "\\$?[\"']|\\\\", "")
+            r = subprocess.run(["jq", "-j", "--arg", "strict", "1", "--arg", "text", "1", "-f", common.FHERE + "/files.jq"],
+                               input=json.dumps(v).encode("utf-8", "surrogateescape"), stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, check=False)
+        except OSError:
+            continue
+        if r.returncode != 0:
+            continue
+        try:
+            c = gsub(gsub(r.stdout.decode("utf-8", "surrogateescape"), "\\\\\n", ""), "\\$?[\"']|\\\\", "")
         except JqError:
             continue
         n += sum(len(CREATE.findall(x)) for x in c.split("\n"))

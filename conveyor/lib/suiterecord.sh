@@ -9,6 +9,9 @@ SUITERUNS=${STATE%/*}/suiteruns.jsonl
 # (the full run, release-prep) each hold a lock of their own, and a record of a hand run (suitehand()) holds neither, so
 # two writers' lines never interleave.
 suiteappend() { ( flock 9 && cat >> "$SUITERUNS" ) 9>>"$SUITERUNS.lock"; }
+# The NUL-separated paths on stdin (git ls-files -z, ls-tree -z), as one JSON object {<path>: true}: suitehand()'s
+# files of a commit, and healsbatchone()'s (lib/heals.sh) root files of main.
+gitpathset() { jq -Rsc 'split("\u0000") | map(select(. != "") | {key: ., value: true}) | from_entries'; }
 # `conveyor.sh tests record` (commands/tests.sh): the results of a run of chosen test files, one line of the results
 # file a file, `<test file><TAB><ok | fail>[<TAB><clock seconds>[<TAB><CPU seconds>]]`, appended to $SUITERUNS as one
 # line of suiterec()'s shape: how "hand", wall null (no whole run), sha the commit, and note when one is given. It
@@ -19,7 +22,7 @@ suitehand() { # <results file> <commit of main's checkout ($MAIN)> [<note>]
   sha=$(git -C "$MAIN" rev-parse -q --verify "$2^{commit}" 2>/dev/null) || { echo "conveyor: tests record: $2 is not a commit; nothing recorded" >&2; return 2; }
   [ -f "$1" ] && [ -r "$1" ] || { echo "conveyor: tests record: $1 cannot be read; nothing recorded" >&2; return 2; }
   # The commit's file list goes to jq as a file: as an argument, a large tree passes Linux's 128 KiB limit of one.
-  out=$(jq -cRn --arg t "$(clock)" --arg s "$sha" --arg n "${3:-}" --slurpfile g <(git -C "$MAIN" ls-tree -r -z --name-only "$sha" | jq -Rs 'split("\u0000") | map(select(. != "") | {key: ., value: true}) | from_entries') '
+  out=$(jq -cRn --arg t "$(clock)" --arg s "$sha" --arg n "${3:-}" --slurpfile g <(git -C "$MAIN" ls-tree -r -z --name-only "$sha" | gitpathset) '
     [inputs] as $in | $g[0] as $g
     | reduce range(0; $in | length) as $i ({files: {}}; if .err then . else ($in[$i] | split("\t")) as $p | "line \($i + 1)" as $at
       | if ($p | length) < 2 or ($p | length) > 4 or $p[0] == "" then .err = "\($at) is not <test file><TAB><ok | fail>[<TAB><clock seconds>[<TAB><CPU seconds>]]: \($in[$i] | @json)"

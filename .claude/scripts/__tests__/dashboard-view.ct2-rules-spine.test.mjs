@@ -93,6 +93,25 @@ test('Card Spine picker: a box not changed here follows the Spine and the times 
   assert.deepEqual(await sent(w, () => act(row(w), 'spine-save').click()), [['control', { action: 'spine', args: ['add', X], repo: 'sample' }]]);
 });
 
+// Bug it catches: a Rules part that changed only its readAt marked that part as one that draws nothing (S.idle), and
+// the next Tests part alone, with the same Rules part, then drew nothing either: the open picker kept the old time.
+test('Card Spine picker: a Tests part alone after a Rules part that changed only its readAt shows the new time', () => {
+  const w = live({ query: '?tab=rules&group=testing' }, data([[MERGE, 8.4]]));
+  open(w);
+  const es = w.sources[0], at = full().updatedAt;
+  // Two such parts: the first is drawn (the bare key the snapshot left was made before the Tests part was read), the
+  // second is the one that draws nothing.
+  for (const s of [1, 2]) {
+    const rules = data([[MERGE, 8.4]]).panels.rules;
+    rules.data.readAt = new Date(w.clock + s * 1000).toISOString();
+    es.emit('panel', { id: 'rules', part: rules, updatedAt: at });
+  }
+  const tests = data([[MERGE, 8.4]]);
+  tests.panels.tests.data.tests.files.find((f) => f.file === X).runs = [{ sec: 7 }, { sec: 9 }, { sec: 20 }];
+  es.emit('panel', { id: 'tests', part: tests.panels.tests, updatedAt: at });
+  assert.equal(box(w, X).closest('label').querySelector('.rules-spine-time').textContent, '9 s', 'the new median of X\'s runs');
+});
+
 // Bug it catches: a Rules redraw (another tab changed a rule) gave the focus back by the box's action alone, the same
 // on every box, so it went to the first file and the next Space press changed that file.
 test('Card Spine picker: a Rules redraw keeps the focus on the box it was on', () => {
@@ -104,6 +123,12 @@ test('Card Spine picker: a Rules redraw keeps the focus on the box it was on', (
   next(w, d);
   assert.match(rulesP(w).querySelector('.rules-row[data-rule="failfast"]').textContent, /off: a card's test step/, 'the Rules were not drawn again');
   assert.equal(w.document.activeElement && w.document.activeElement.value, X, `the focus is on ${w.document.activeElement && w.document.activeElement.outerHTML}`);
+  // Bug it catches: the redraw kept the focused box's list on the page (graft), and the search then filled the list of
+  // its own draw, off the page: the count said no file matched while the old boxes stayed.
+  const find = act(row(w), 'spine-find');
+  find.value = 'no such file'; find.dispatchEvent(new w.Event('input'));
+  assert.equal(row(w).querySelector('.rules-spine-more').textContent, 'No test file matches the search');
+  assert.deepEqual(boxes(w).map((b) => b.value), [], 'the boxes on the page follow the search');
 });
 
 // Bug it catches: a box changed or a Cancel while a save is out: the change shows as saved though the request did not
@@ -201,4 +226,19 @@ test('Card Spine row: the warning of a steered project links to that project\'s 
   assert.ok(a, `no warning on the row of the steered project b: ${row(w) && row(w).outerHTML.slice(0, 600)}`);
   const url = new URL(a.href, 'https://board.example.com/');
   assert.deepEqual(['rule', 'repo', 'project'].map((k) => url.searchParams.get(k)), ['testskip', 'b', null], `the link: ${a.href}`);
+});
+
+// Bug it catches: a live Tests part alone keeps the Rules part drawn, so the open setup was taken as unchanged (shown,
+// not drawn again) and its Card Spine row kept the count from before another tab added a file.
+test('Card Spine row in the setup: a live Tests part alone with a new Spine draws it again', async () => {
+  const d = data([[MERGE, 8.4]]);
+  d.panels.rules.data.control.onboarded = null;
+  const w = live({ query: '?tab=rules' }, d), ob = () => w.document.getElementById('onboard');
+  const step = () => ob().querySelector('[aria-current="step"]').textContent;
+  for (let i = 0; i < 9 && !step().includes('Testing & checks'); i += 1) await sent(w, () => act(ob(), 'onboard-next').click());
+  const chip = () => ob().querySelector('.rules-row[data-rule="spine"] .rules-ctl > .chip').textContent.trim();
+  assert.match(chip(), /1 file, 8 s$/, 'the setup\'s Card Spine row before');
+  w.sources[0].emit('panel', { id: 'tests', part: data([[MERGE, 8.4], [E2E, 30]]).panels.tests, updatedAt: full().updatedAt });
+  w.frames.splice(0).forEach((f) => f());  // the head, and the setup with it, is drawn on the next frame (headSoon)
+  assert.match(chip(), /2 files, 38 s$/, 'a Tests part alone with a Spine of 2 files (was 1) shows them in the setup');
 });

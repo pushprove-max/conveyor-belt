@@ -190,7 +190,8 @@ cardheld() { # <control record> <issue>
 }
 # With the cap reached and no commit from run.sh redfix(): the test files the loop's own cards that wait for main (live
 # mainWait, its cases `<file>: <name>` or a file) fail on, as a json list, when a card with no GitHub issue about one of
-# them (a Tests page card in $TACARDS, the fix a Foreman files for main) is released and not picked: the loop picks it
+# them (a Tests page card in $TACARDS marked as a Foreman session's, foreman: the fix a Foreman files for main; one the
+# owner asked, an Optimize card say, is none) is released and not picked: the loop picks it
 # (testpick() reads REDFILES) in the slot beyond the cap, as for redfix() (issue 1813: four cards waited for main, its
 # fix card for a slot). Nothing when there is none, when such a card of the loop's own in progress does not wait for main
 # itself (one at a time), or with --only.
@@ -200,7 +201,7 @@ redtests() { # <the loop's own cards in progress, card ids one a line>
   # card records or the ended list). Those lines unread: only an entry with no card, as testpick() then takes only those.
   local had h=true; had=$(stdb ask issue cards 0 && echo && endedrecs) || { had=''; h=false; }
   jq -c --slurpfile lv <(live) --rawfile had <(printf '%s' "$had") --argjson h "$h" --argjson own "$(jq -Rsc '[splits("\n") | select(. != "")]' <<<"$1")" '([$own[] | $lv[0][.].mainWait.cases[]? | strings
-    | (index(": ") as $i | if $i then .[:$i] else . end)] | unique) as $f | select($f != []) | [.cards[]? | objects | select(.file | strings | IN($f[]))] as $tc
+    | (index(": ") as $i | if $i then .[:$i] else . end)] | unique) as $f | select($f != []) | [.cards[]? | objects | select(.foreman == true and (.file | strings | IN($f[])))] as $tc
     | ([$had | splits("\n") | fromjson? | objects | .card | strings] | INDEX(.)) as $lines
     | select(all($tc[] | .card | strings | select(IN($own[])); $lv[0][.].mainWait? != null))
     | select(any($tc[]; (.held | not) and (.card == null or ($h and (.card | strings | $lines[.] == null))))) | $f' "$TACARDS" 2>/dev/null
@@ -251,7 +252,7 @@ relgone() {
   { exec {lk}>>"$CARDS/release/lock"; } 2>/dev/null || return 1
   if flock -n "$lk"; then
     wholegone release "$(jq -c --arg p "$1" 'select((.pid // "" | tostring) == $p)' "$f" 2>/dev/null)" "$(wholefound "$f")" || echo "conveyor: the lost release run's line of $WHOLERUNS could not be written" >&2
-    { declare -F relrunjq > /dev/null || . "${BASH_SOURCE[0]%/*}/relrun.sh"; } && relrunjq --arg p "$1" 'if (.pid // "" | tostring) != $p then . elif .ended != null then .state = (.endState // .state) | del(.coverage, .endState)
+    { declare -F relrunjq > /dev/null || . "${BASH_SOURCE[0]%/*}/relrun.sh"; } && relrunjq --arg p "$1" 'if (.pid // "" | tostring) != $p then . elif .ended != null then '"$RELCOVOFF"'
       else . + (.counts // {}) | del(.counts, .coverage) | .state = "stopped" | .ended = (now | todate)
         | .reasons = ((.reasons // []) + ["its process ended before it wrote its end: the run was lost, and must start again"]) end' || rc=1 # relrunjq(): under the record's own lock (lib/relrun.sh)
   fi
@@ -473,6 +474,14 @@ depsback() { # <card> <issue> <worktree> [<judge line fields>]
 . "${BASH_SOURCE[0]%/*}/cardlanes.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/pickplan.sh" || return 1 # pick() runs pickrun() in two passes, PICKPASS: its plan outside the records' lock (plan), then its commit under it (commit). With no PICKPASS (the caller holds the lock), all of it at once.
 pickread() { UPKEPT=$(upnext "$1" "$2") || return 1; upkey UPKEY "$1" "$2"; planput up "$UPKEPT" || return 1; [ -n "$2" ] || [ ! -s "${TACARDS:-}" ] || { [ -n "${NOWONLY:-}" ] && [[ $(nowof "$3") != *'"'* ]]; } || { TCKEPT=$(TCKEEP=1 testpick "$1") || TCKEPT=''; planput "tc${PAUSEONLY:+pause}" "$TCKEPT"; }; } # <open issues json> <retried or ""> <the control record>: the readings pickrun() chooses from, once in the plan, in its variables: the queue (upnext(): UPKEPT, and UPKEY, upkey() of its call) and, when it may take a card with no GitHub issue, those cards (testpick() with TCKEEP: TCKEPT; none when the read fails). The plan's end: it keeps both for its commit (planput(), lib/pickplan.sh), which reads neither again
+# The cap as pickrun() reads it again, on <the control record> it read and <the one the turn's reading was taken for>
+# (or none): fails when the pick must wait for the next turn's count. Not a pick beyond the cap (BEYOND).
+pickcap() { # <the control record now> [the control record the turn read]
+  local ob
+  [ -z "${2:-}" ] || [ "$1" = "$2" ] || [ -n "${BEYOND:-}" ] || jq -en --argjson a "$2" --argjson b "$1" --argjson d "$CAP0" --arg n "${TURNBUILDING:-}" '($b.cap // $d) as $k | $k >= ($a.cap // $d) or ($n != "" and $k > ($n | tonumber))' > /dev/null 2>&1 || return 1 # the turn picks below the cap it read in <the control record> (cap, CAP0 when none: turnpick(), lib/run.sh); a lower one read here (`control cap` since) waits for the next turn's count, unless it still has a slot free for the turn's cards on the belt (TURNBUILDING, turnpick())
+  # The loop's turn (TURNOTHER set, turnpick(), lib/run.sh): a `land-branch` card started since its count (cardsother(), lib/run.sh, read anew; TURNOWN: the loop's own cards) takes a slot too, seen here under the records' lock in the commit pass, so one that starts during the same-file check is not missed.
+  [ -z "${TURNOTHER:-}" ] || [ -n "${BEYOND:-}" ] || { ob=$(cardsother "${TURNOWN:-}") && { [ "$ob" -le "$TURNOTHER" ] || jq -en --argjson b "$1" --argjson d "$CAP0" --argjson n "$((${TURNBUILDING:-0} + ob - TURNOTHER))" '($b.cap // $d) > $n' > /dev/null 2>&1; }; }
+}
 pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open issues, as asked() gives them] [the control record the reading was taken for]
   # shellcheck disable=SC2034 # TCKEPT: set by pickread(), read by tckept() (lib/pickplan.sh) through testpick() (lib/testaction.sh)
   local issues=${3:-} n card l again c u m f s RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY='' TCKEPT='' jd='' MAINRED=${MAINRED:-} PAUSEONLY=${PAUSEONLY:-}
@@ -485,7 +494,7 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   # The accounts changed since the loop read the record: its reading is another account's, and a paused pick (below) too
   # judges the guard with it; the next turn reads again. The same record is not read again: no jq for it (#1542).
   [ -z "${4:-}" ] || [ "$c" = "$4" ] || [ "$(acctkey "$c")" = "$(acctkey "$4")" ] || { echo wait; return 0; }
-  [ -z "${4:-}" ] || [ "$c" = "$4" ] || [ -n "${BEYOND:-}" ] || jq -en --argjson a "$4" --argjson b "$c" --argjson d "$CAP0" --arg n "${TURNBUILDING:-}" '($b.cap // $d) as $k | $k >= ($a.cap // $d) or ($n != "" and $k > ($n | tonumber))' > /dev/null 2>&1 || { echo wait; return 0; } # the turn picks below the cap it read in <the control record> (cap, CAP0 when none: turnpick(), lib/run.sh); a lower one read here (`control cap` since) waits for the next turn's count, unless it still has a slot free for the turn's cards on the belt (TURNBUILDING, turnpick()). Not a pick beyond the cap (BEYOND)
+  pickcap "$c" "${4:-}" || { echo wait; return 0; } # the cap, read again (above)
   pickstate "${2:-}" "${1:-}"; [ "$s" = running ] || { [ "$s" != paused ] || [ -n "${NOWONLY:-}" ] || [ -n "$(blocknow "$c")" ] || pausepick "$c" "${2:-}" "${1:-}"; return; } # a pause lets the release's notes card alone through (pausepick(), lib/relfix.sh), never by the now pick (NOWONLY: it has no lanes), nor while the pause after cards blocked in a row stands (blocknow(), below)
   [ -n "$issues" ] || { echo wait; return 0; } # no list: the loop asked for none, the record not saying running a moment ago. It asks at its next turn.
   ! ghwait > /dev/null && ! nowjoined "$c" && [ -z "$(blocknow "$c")" ] || { echo wait; return 0; } # GitHub's limit for the account used up (lib/ghlimit.sh): no card before it resets, nor while an issue joined now after the loop's turn read the record (nowjoined(), lib/control.sh), nor while the pause after cards blocked in a row stands, read again here under the records' lock (lib/blockrun.sh: a card that wrote its block after the turn read the count, blockhold(), holds this pick too); the next turn asks again

@@ -41,7 +41,7 @@
     def track($of; $perr): . as $c | .x.log as $log
       | ["queued", "picked", "worktree ready", "dependencies linked", "brief written", "building", "review 1", "fix 1", "review 2", "fix 2", "review 3",
          "tests", "rebuild", "landing", "pushed", "issue closed", "follow-ups filed"] as $names
-      | (reduce $log[] as $l ({s: [range(17) | {state: "todo", sec: null}], phase: "main", nrev: 0, nfix: 0, cur: null};
+      | (reduce $log[] as $l ({s: [range(17) | {state: "todo", sec: null}], phase: "main", nrev: 0, nfix: 0, cur: null, pl: false};
           def put($i; $st): .s[$i].sec = (.s[$i].sec // 0) + ($l.took // 0) | .s[$i].state = ($st // .s[$i].state) | .cur = $i;
           def main($st): if .phase == "main" then $st else null end;
           # A review, or its start, ends the pretest phase (below) with no pass line before it: a run again on a main that is
@@ -54,9 +54,11 @@
           elif $l.step == "fix" then put(place("fix"); main("done")) | if .phase == "main" then .nfix += 1 else . end
           # A held test line (card(): the machine's failures, issue 221) is no failure: the step is neither failed nor done.
           # A test line before the first review (before: "review") leaves the tests step's state as it is (the Test step comes after the reviews):
-          # its fail starts the pretest phase, and its pass ends it, so the first review is drawn as review 1 (a review ends it too: above).
+          # its fail starts the pretest phase, and so does its held (cardfailed(): the card waits for the machine before
+          # its first review, the start line after it unmarked), and its pass ends it, so the first review is drawn as
+          # review 1 (a review ends it too: above).
           elif $l.step == "test" and $l.before == "review" then put(11; null)
-            | if $l.result == "fail" and .phase == "main" then .phase = "pretest" elif $l.result == "pass" and .phase == "pretest" then .phase = "main" else . end
+            | if ($l.result | IN("fail", "held")) and .phase == "main" then .phase = "pretest" elif $l.result == "pass" and .phase == "pretest" then .phase = "main" else . end
           elif $l.step == "test" then place("test") as $i | put($i; if $l.result == "fail" then "failed" elif $l.result == "pass" and $i == 11 then "done" else null end)
             | if $l.result == "fail" and .phase == "main" then .phase = "tfix" else . end
           # The landing that met the conflict ran until the rebuild began: those seconds stay with the landing. The
@@ -64,7 +66,8 @@
           elif $l.step == "start" and $l.of == "rebase" then put(13; null) | .phase = "rebuild" | .cur = 12
           # The split check's start line (splitcheck(), lib/slices.sh) comes before the worktree: no step of the track.
           elif $l.step == "start" and $l.of == "split" then .
-          elif $l.step == "start" then .cur = place($l.of)
+          # pl: the review gate's lint before the first review (its start line before "review", lintgate(), lib/lint.sh): the card stays where it was.
+          elif $l.step == "start" then .pl = ($l.of == "lint" and $l.before == "review") | if .pl then . else .cur = place($l.of) end
           elif $l.step == "rebase" then .phase = "rebuild" | put(12; "done")
           elif $l.step == "filed" then .s[16] = {state: "done", sec: ($l.took // null), n: ($l.n // 0)}
           elif $l.step == "landed" then put(13; "done") | (if .s[16].state == "todo" then .s[16].state = "skipped" else . end)
@@ -112,7 +115,7 @@
       | ($c.result == "" and $after == null and ($dec | not) and $kind == null and any($log[]; .step == "build") and ($lw | not)) as $between
       # wait: landed, not pushed, with push off: no step runs until the owner presses Push landed.
       | (if $after == "wait" or $between then null elif $after then (if $after | IN("issue", "issuefail") then 15 else 14 end) elif $c.result != "" then null
-         elif $dec or ($lw and $kind == null) then $t.cur // 4 elif $kind then ($t | place($kind))
+         elif $dec or ($lw and $kind == null) or ($kind == "lint" and $t.pl) then $t.cur // 4 elif $kind then ($t | place($kind))
          elif $last.step == "picked" or ($last.step == "start" and $last.of == "split") then 2 elif $last.step == "worktree" then 3 else 4 end) as $at
       | ($t.nrev + 1) as $r
       # The fix in progress is the next one of the card, counted like the reviews: over every fix, a fix after failed tests too.
@@ -148,7 +151,7 @@
       # that line (its lint.gate, rows.jq gate): the review gate's is the step of the session before it, as the reply check's is (after
       # the build, Build's, lintFix: now while it runs, done after; after a fix round Fix's, after a rebuild Land's,
       # lintFix: now while it runs); the landing gate's is a Fix round (lintFix: now on Fix while it runs). lg: the gate of the start in progress, else null; lk: that gate, kept until its fix line.
-      | (reduce $log[] as $l ({s: [range(6) | {state: "todo", sec: null}], cur: null, rev: 0, fix: 0, pushed: false, issue: null, closed: false, filed: null, last: 0, prev: null, rc: false, lg: null, lk: null};
+      | (reduce $log[] as $l ({s: [range(6) | {state: "todo", sec: null}], cur: null, rev: 0, fix: 0, pushed: false, issue: null, closed: false, filed: null, last: 0, prev: null, rc: false, lg: null, lk: null, pl: false};
           def add($i): .s[$i].sec = (.s[$i].sec // 0) + ($l.took // 0) | .cur = $i;
           .rc = ($l.step == "start" and $l.of == "fix" and .prev.checkFailed == true)
           | .lg = (if $l.step == "start" and $l.of == "fix" and .prev.step == "lint" and .prev.result == "findings" then .prev.gate // null else null end)
@@ -179,7 +182,8 @@
             | if ($l.wait | type) == "number" and ($l.run | type) == "number" then .s[3].wait = (.s[3].wait // 0) + $l.wait | .s[3].run = (.s[3].run // 0) + $l.run else . end
           # The landing that met a conflict ran until the rebuild began: those seconds are the landing's.
           elif $l.step == "start" and $l.of == "split" then .
-          elif $l.step == "start" then (if $l.of == "rebase" then add(4) else . end) | .cur = (if .rc or .lg == "review" then .last else {build: 0, review: 1, fix: 2, test: 3}[$l.of] // 4 end)
+          elif $l.step == "start" then (if $l.of == "rebase" then add(4) else . end) | .pl = ($l.of == "lint" and $l.before == "review")
+            | .cur = (if .rc or .lg == "review" or .pl then .last else {build: 0, review: 1, fix: 2, test: 3}[$l.of] // 4 end)
           elif $l.step == "rebase" then add(4) | .last = 4
           elif $l.step == "filed" then add(4) | .filed = ($l.n // 0)
           elif $l.step == "landed" then add(4) | .s[4].state = "done"
@@ -189,7 +193,7 @@
           elif $l.step == "blocked" then ({worktree: 0, deps: 0, brief: 0}[$l.stop // ""] // .cur // 0) as $i
             | if $l.stop == "yes" then . else .s[$i].sec = (.s[$i].sec // 0) + ($l.took // 0) | .s[$i].state = "failed" end
           else . end | .prev = $l | if $l.step == "fix" then .lk = null else . end)) as $u
-      | (if $after == "wait" or $between then null elif $after then 5 elif $c.result != "" then null elif $dec or ($lw and $kind == null) then $u.cur // 0 elif $kind == null then 0 elif $kind == "fix" and ($u.rc or $u.lg == "review") then $u.cur
+      | (if $after == "wait" or $between then null elif $after then 5 elif $c.result != "" then null elif $dec or ($lw and $kind == null) then $u.cur // 0 elif $kind == null then 0 elif ($kind == "fix" and ($u.rc or $u.lg == "review")) or ($kind == "lint" and $u.pl) then $u.cur
          else {build: 0, proof: 0, rebase: 0, review: 1, fix: 2, test: 3}[$kind] // 4 end) as $six
       # back: the card rebuilds or ports its change after a landing conflict (landconflict(), lib/cardland.sh: its start
       # line of the rebase): it is back in Build, drawn in the warning colour, with the reason its last start line of the
@@ -326,9 +330,10 @@
                       elif $l.step == "test" and $l.list != null then $l.list.why
                       # A grown line of a split kept whole (On, no filed slices on its line): the judge's why and the reason it was kept whole.
                       elif $l.step == "grown" and $l.result == "split" and $l.grown.mode == "on" and $l.grown.filed == null then $l.grown.why else null end),
-                    # A GO review's findings too when the judge found one outside the card's change (an OUTSIDE line of its tail, rows.jq).
+                    # A GO review's findings too when the judge found one outside the card's change, sorted one to its list or
+                    # declined one (an OUTSIDE, SELFHEALS or DECLINED line of its tail, rows.jq).
                     output: (if $l.step == "blocked" or ($l.step == "test" and $l.result != "pass") or ($l.step == "review" and $l.result == "NO-GO") then $l.tail
-                      elif $l.step == "review" and ($l.tail // "" | test("(^|\n)(OUTSIDE|SELFHEALS): ")) then $l.tail else null end),
+                      elif $l.step == "review" and ($l.tail // "" | test("(^|\n)(OUTSIDE|SELFHEALS|DECLINED): ")) then $l.tail else null end),
                     failures: (if $l.step == "test" and $l.result != "pass" then $l.failures else null end),
                     # A test run's changed lines no test reached, from its coverage report (uncovered(), testlist.sh).
                     coverage: (if $l.step == "test" then $l.coverage else null end),

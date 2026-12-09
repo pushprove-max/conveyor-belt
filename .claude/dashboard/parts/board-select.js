@@ -18,8 +18,8 @@
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end). later:
   // the Board's shared names, read when called: rows (parts/board-rows.js), unshaped and heldCardsOf
   // (parts/board-filters.js), startable, movesOf, depend and depNumbers (parts/board-cards.js), followups and
-  // pinLive (parts/board-followups.js) and guarded (parts/board-push.js) are of other parts.
-  let S, num, issues, ctl, kinds, waitsOf, waitsOnly, button, say, draw, send, elOf, PART, DEPENDS_MAX, later;
+  // pinIds (parts/board-followups.js) and guarded (parts/board-push.js) are of other parts.
+  let S, num, issues, kinds, waitsOf, waitsOnly, button, say, draw, send, elOf, PART, DEPENDS_MAX, later;
   const MAX = 50;
   // on: Select is on; keys: the selected rows (keyOf); running: an action of the bar is out; dep: the bar's Depends
   // on… field is open, with its text; heard: the page's press listener is set (selDrawn). Close issue's armed state is
@@ -52,8 +52,8 @@
   }
   // The rows of the lists, by key (m): the issues of Held and Queue (unshaped: every issue, the filter's hidden ones
   // too), the held cards with no GitHub issue, the queued and held follow-up cards and cards to build next, and the
-  // pinned card ids the Queue draws (pinLive). whole: false while GitHub did not list the issues: no issue is known
-  // then, so none left the lists; the cards with no GitHub issue are known all the same.
+  // pinned card ids of queued cards (pinIds(true): the filter's hidden ones too). whole: false while GitHub did not
+  // list the issues: no issue is known then, so none left the lists; the cards with no GitHub issue are known all the same.
   function listed() {
     const raw = later.unshaped(), m = new Map(), card = (x, col) => m.set(keyOf(x), { x, col, card: true });
     ['held', 'queue'].forEach((col) => issues(raw[col]).forEach((x) => { if (x && num(x.issue) !== null) m.set(keyOf(x), { x, col, card: false }); }));
@@ -61,7 +61,7 @@
     later.heldCardsOf().all.concat(issues(f.soon), issues(f.held)).forEach((x) => {
       if (x && typeof x.card === 'string' && x.card) card(x, x.held === true ? 'held' : 'queue');
     });
-    issues((ctl() || {}).order).filter((id) => typeof id === 'string' && later.pinLive(id) && !m.has(keyOf({ card: id }))).forEach((id) => {
+    later.pinIds(true).filter((id) => !m.has(keyOf({ card: id }))).forEach((id) => {
       const x = issues(S.d.cards).find((c) => c && c.card === id);
       card(x || { card: id }, x && x.held === true ? 'held' : 'queue');
     });
@@ -115,10 +115,12 @@
   }
   const VERB = { now: 'Started', release: 'Released', hold: 'Held', depends: 'Set Depends on for', 'close-issue': 'Closed' };
   const plural = (n) => `${n} ${n === 1 ? 'issue' : 'issues'}`;
-  // The line that says what the action did: the rows done, the rows skipped by reason, and each failure with its
-  // reason, drawn by the Board's text part (a code span in it as code).
-  function result(what, done, skipped, failed) {
+  // The line that says what the action did in project repo (repoUrl: its address): the rows done, the rows skipped by
+  // reason, and each failure with its reason, drawn by the Board's text part (a code span in it as code, a file
+  // linked in repo). The project's tag leads it when another project is on screen now.
+  function result(what, done, skipped, failed, repo, repoUrl) {
     const h = S.ctx.h, line = h('span', 'board-selresult'), T = window.DASH_APP.text;
+    if (repo !== S.d.repo) line.append(S.ctx.tag(repo));
     if (done.length) line.append(S.ctx.chip(`✓ ${VERB[what]} ${plural(done.length)}`, 'ok'), `: ${done.join(', ')}.`);
     else line.append(S.ctx.chip('Nothing done', 'quiet'));
     if (skipped.length) {
@@ -126,14 +128,14 @@
       skipped.forEach(([n, why]) => by.set(why, (by.get(why) || []).concat([n])));
       line.append(` Skipped ${skipped.length}: ${Array.from(by, ([why, ns]) => `${why} (${ns.join(', ')})`).join('; ')}.`);
     }
-    failed.forEach(([n, why]) => line.append(` Not done for ${n}: `, T.fill(h('span', 'board-selwhy'), why, S.d.repoUrl, new Set(T.pathsIn(why)), 'why')));
+    failed.forEach(([n, why]) => line.append(` Not done for ${n}: `, T.fill(h('span', 'board-selwhy'), why, repoUrl, new Set(T.pathsIn(why)), 'why')));
     return line;
   }
   // The action what for each selected row, one after the other, to the project on screen at the press. Only one change
   // is out at a time (send()): the bar waits while another is out.
   function run(what, ns = []) {
     if (S.busy || B.running) { say('Wait: the build machine did not answer the last change yet.'); return Promise.resolve(false); }
-    const { m: all } = listed(), repo = S.d.repo, done = [], skipped = [], failed = [];
+    const { m: all } = listed(), repo = S.d.repo, repoUrl = S.d.repoUrl, done = [], skipped = [], failed = [];
     B.running = true;
     const one = (k) => {
       const r = all.get(k);
@@ -151,7 +153,7 @@
     return Array.from(B.keys).reduce((p, k) => p.then(() => one(k)), Promise.resolve()).then(() => {
       B.running = false;
       if (what === 'depends' && done.length) { B.dep = false; B.depText = ''; }
-      say(result(what, done, skipped, failed));
+      say(result(what, done, skipped, failed, repo, repoUrl));
       draw();
       return true;
     });
@@ -247,7 +249,7 @@
     later.rows(box, B.on && B.keys.size ? [bar()] : []);
   }
   window.DASH_APP.part('board-select', function (shared) {
-    ({ S, num, issues, ctl, kinds, waitsOf, waitsOnly, button, say, draw, send, elOf, PART, DEPENDS_MAX } = shared);
+    ({ S, num, issues, kinds, waitsOf, waitsOnly, button, say, draw, send, elOf, PART, DEPENDS_MAX } = shared);
     later = shared;
     return { selKey, selBox, selAll, headButton, selDrawn };
   });

@@ -5,10 +5,10 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, FOLD_MS, MOTION_MS, PREFS0, ROW_PX, ROW_SEL, SIZES, STORE_KEY, TABS, TIME_SENT_KEY, byId, doc,
+  let app, FOLD_MS, MOTION_MS, ROW_PX, ROW_SEL, SIZES, STORE_KEY, TABS, TIME_SENT_KEY, byId, doc,
     drawCustomize, drawTabs, histDue, icon, modules, motion, olderShown, panels, placeTip, post, prefsOf, readHistory,
     redrawAll, refit, rowsAbove, setAttr, setData, setHidden, setStyle, setText, stored, tick;
-  const bindNames = () => ({ FOLD_MS, MOTION_MS, PREFS0, ROW_PX, ROW_SEL, SIZES, STORE_KEY, TABS, TIME_SENT_KEY, byId,
+  const bindNames = () => ({ FOLD_MS, MOTION_MS, ROW_PX, ROW_SEL, SIZES, STORE_KEY, TABS, TIME_SENT_KEY, byId,
     doc, drawCustomize, drawTabs, histDue, icon, modules, motion, olderShown, panels, placeTip, post, prefsOf,
     readHistory, redrawAll, refit, rowsAbove, setAttr, setData, setHidden, setStyle, setText, stored, tick } = app);
 
@@ -62,24 +62,37 @@
       collapsed: Array.isArray(s.collapsed) ? known(s.collapsed) : d.collapsed, hidden: known(s.hidden).filter(hideable),
     };
   }
+  // This tab's preferences as it last read or saved them (readLayout(), save()). Other tabs share the store and do not
+  // tell this one of their changes.
+  let ownPrefs = {};
   function readLayout() {
     const s = stored();
     // A layout kept before the tabs was the Overview's.
     const kept = s.tabs && typeof s.tabs === 'object' ? s.tabs : { overview: s };
     app.layouts = Object.fromEntries(TABS.map(([t]) => [t, tidy(t, kept[t])]));
     app.prefs = prefsOf(s);
+    ownPrefs = { ...app.prefs };
   }
   // The Time goes to the server (time.json) for the plugin's Build pane on its machine; a send that fails leaves the pane on
-  // its own `time` option or the Time sent before.
+  // its own `time` option or the Time sent before. Until the server saves it, this browser keeps the change as not sent
+  // (TIME_SENT_KEY 'change'), and the next visit sends it again (app.js sendKeptTime); once saved, as sent ('1').
   function sendTime() {
-    try { window.localStorage.setItem(TIME_SENT_KEY, '1'); } catch { /* then a kept 24-hour is sent again on the next visit */ }
-    post('time', { time: app.prefs.time }).catch(() => {});
+    const mark = (v) => { try { window.localStorage.setItem(TIME_SENT_KEY, v); } catch { /* no store: nothing to send again */ } };
+    const time = app.prefs.time;
+    mark('change');
+    // An answer to an older send, after the Time changed again in this tab or another (its kept preferences, save()),
+    // leaves the newer change not sent.
+    post('time', { time }).then((r) => { if (r && r.ok && app.prefs.time === time && stored().time === time) mark('1'); }).catch(() => {});
   }
   // A page with a fixed layout (index.html: parts/ct-shell.js sets app.fixedLayout) saves its preferences alone: the
   // layout kept in the same store (each tab's order, hidden panels, lengths and collapsed ones) stays as it was saved.
+  // A preference this tab did not change since it last read or saved it keeps the stored value: a Date saved here does
+  // not write this tab's old Time over a Time another tab set (the next visit would send that old Time: sendKeptTime).
   function save() {
-    const keep = app.fixedLayout ? stored() : { tabs: app.layouts };
-    try { window.localStorage.setItem(STORE_KEY, JSON.stringify({ ...keep, ...app.prefs })); } catch { /* the layout then lasts for this visit */ }
+    const s = stored(), keep = app.fixedLayout ? s : { tabs: app.layouts }, now = prefsOf(s);
+    const prefs = Object.fromEntries(Object.entries(app.prefs).map(([k, v]) => [k, v === ownPrefs[k] ? now[k] : v]));
+    ownPrefs = { ...app.prefs };
+    try { window.localStorage.setItem(STORE_KEY, JSON.stringify({ ...keep, ...prefs })); } catch { /* the layout then lasts for this visit */ }
   }
   const lay = () => app.layouts[app.tab];
   const shown = () => lay().order.filter((id) => !lay().hidden.includes(id));
@@ -143,6 +156,12 @@
       p.tools.collapse.setAttribute('aria-label', `${collapsed ? 'Expand' : 'Collapse'} ${p.mod.title}`);
       p.tools.collapse.replaceChildren(icon(collapsed ? 'right' : 'down'));
     });
+    // A panel this layout leaves out of view (another tab's, hidden or collapsed) is told so (its module's away(), when
+    // it has one): Health's Performance tab cancels its read in flight.
+    panels.forEach((p, id) => {
+      if (typeof p.mod.away !== 'function' || (tabOf(id) === app.tab && !l.hidden.includes(id) && !l.collapsed.includes(id))) return;
+      try { p.mod.away(); } catch { /* the layout is applied all the same */ }
+    });
     const vis = shown();
     vis.forEach((id, i) => {
       const t = panels.get(id).tools;
@@ -174,7 +193,7 @@
     if (`${app.prefs.time} ${app.prefs.date}` !== was) { redrawAll(); tick(); }
     // The project choice is in the first panel shown (pickBlock): a panel hidden, shown or moved changes which one.
     else if (idsOf(app.tab).some((id) => app.needsPick(modules.get(id)))) redrawAll();
-    // A new Time, from its choice or from Restore, also goes to the server.
+    // A new Time also goes to the server.
     if (!was.startsWith(`${app.prefs.time} `)) sendTime();
     if (message) say(message);
   }
@@ -191,15 +210,6 @@
   }
   // Panel id opened when it is collapsed, for a control that jumps into it: a panel's ctx.expand and an overlay's (app-feed.js).
   function expand(id) { if (modules.has(id) && app.layouts[tabOf(id)].collapsed.includes(id)) toggle('collapsed', id, false); }
-  // Restore puts the tab in view back as it was by default, with the density, theme, time and date. A page with a fixed
-  // layout (index.html) keeps its own order: the default order names the panel in its Action Dock, which the grid then took.
-  function reset() {
-    change(() => {
-      const d = defaults(app.tab);
-      app.layouts[app.tab] = app.fixedLayout ? { ...d, order: lay().order } : d;
-      app.prefs = { ...PREFS0 };
-    }, `Default layout of ${TABS.find((x) => x[0] === app.tab)[1]} restored`);
-  }
 
   // ---- a panel's length ----
   // The rows of a panel: what its module counts as one (rowSelector), shown ones only. A panel with none of them (Cost
@@ -344,8 +354,9 @@
         return { p, c, cut: JSON.stringify([c.want, c.open, c.n, c.limit, c.total, c.listCtl, c.cut, c.max, Boolean(c.past), c.counted]) };
       });
       cuts.forEach(({ p, c, cut }) => { if (p.cut !== cut) { clipApply(p, c); p.cut = cut; } });
-      // An open tip follows its item to where this draw put it.
-      if (app.tipAt && app.tipAt.isConnected) placeTip(app.tipAt);
+      // An open tip follows its item to where this draw put it, at the next frame: placeTip reads the item's box, and a
+      // read here, after the writes above, would lay the page out a second time in this round.
+      if (app.tipAt && app.tipAt.isConnected) nextFrame(() => { if (app.tipAt && app.tipAt.isConnected) placeTip(app.tipAt); });
     } finally { app.arranging = false; }
     const fns = afterArrange.splice(0);
     fns.forEach((fn) => { try { fn(); } catch { /* one caller's failure does not stop the others */ } });
@@ -371,14 +382,15 @@
     if (app.queued) return;
     app.queued = true;
     // A scroll that starts after the frame was asked for, and before it runs, holds it too.
-    const run = () => { app.queued = false; if (!app.holdArrange()) arrange(); };
-    if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(run); else run();
+    nextFrame(() => { app.queued = false; if (!app.holdArrange()) arrange(); });
   }
+  // fn at the next frame; with no frames (no requestAnimationFrame), now.
+  function nextFrame(fn) { if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(fn); else fn(); }
   // Last, so that every name above is set before app.js reads what this part gives back.
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
     return { wantOf, setLength, tabOf, partOf, readsOf, drawsFrom, arrangeSoon, arranged, idsOf, say, applyLayout, applyLook, arrange, widthsOf, save, lay,
-      flip, change, move, toggle, expand, inRow, clip, lengthDrag, hideable, reset, lengthOk, readLayout, sendTime, watchPanel };
+      flip, change, move, toggle, expand, inRow, clip, lengthDrag, hideable, lengthOk, readLayout, sendTime, watchPanel };
   });
 })();

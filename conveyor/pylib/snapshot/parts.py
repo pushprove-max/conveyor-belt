@@ -20,8 +20,8 @@ from ..views import enc
 from . import healthin, testfiles
 from .cards import followup as isfollowup
 from .facts import PackError, readjson, readtext, writeatomic
-from .jqv import fromdate_or, jcmp, loads, sort_by, todate
-from .testhist import jsonl
+from .jqv import alt, fromdate_or, jcmp, loads, sort_by, todate
+from .testhist import fromstart, jsonl
 
 PARTS = "snapparts"
 
@@ -298,8 +298,12 @@ def engrefused(f):
     return {"commit": r.get("commit"), "reason": r.get("reason"), "since": r.get("since")} if isinstance(r, dict) else None
 
 
-def flaky(f, ht, issues, defs, refs):
-    """fl: each flaky case of the FLAKY_DAYS to the health time, its card count, issue and the files it counts for."""
+def flaky(f, ht, issues, defs, refs, ctl):
+    """fl: each flaky case of the FLAKY_DAYS to the health time, its card count, issue and the files it counts for.
+    cards counts only the entries a card's test step added that the Tests page can fix (fixable(), panels/tests.js):
+    not flakycard()'s (a note: the case's verdict is card), and none before the Test history start (ctl's testsFrom,
+    as the Tests page counts its failures from it, fromstart())."""
+    st = alt(ctl.get("testsFrom") if isinstance(ctl, dict) else None, "")
     v = readjson(os.path.join(f.st, "flaky.json"))
     if not isinstance(v, dict):
         return []
@@ -315,7 +319,7 @@ def flaky(f, ht, issues, defs, refs):
         closed = isinstance(issues, list) and n is not None and not any(x.get("number") == n for x in issues)
         w = [x for x in grp if (fromdate_or(x.get("time")) or 0) > ht - f.flakydays * 86400]
         off = (one and q != []) if n is None else (one and at is not None and any(jcmp(x.get("time"), at) > 0 for x in q)) if closed else True
-        o = {"case": c, "count": len(w), "cards": sum(isinstance(x.get("card"), str) for x in w), "issue": n,
+        o = {"case": c, "count": len(w), "cards": sum(isinstance(x.get("card"), str) and x.get("note") is None and fromstart(st, x) for x in w), "issue": n,
              "files": testfiles.caseowners(defs, refs, c), "closed": closed, "off": off}
         if o["count"] > 0 or o["off"]:
             out.append(o)

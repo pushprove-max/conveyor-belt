@@ -22,12 +22,14 @@ not hold the card'"'"'s change. Apply the same change, the card'"'"'s own patch,
 is the file named below: read it there, in parts if it is large (`git apply --3way <file>` applies what still fits).
 Resolve the conflict and change nothing else: keep what main has gained, and add nothing the patch does not hold.'
 # What the one review of a port is told, after REVIEW: the kept patch finished its review loop on the blocked
-# card and only a landing conflict stopped it, so only what the port changed is reviewed again. The path of the file
+# card, and it did not land for one of three reasons that resumeplan() (lib/card.sh) accepts: a landing conflict, the
+# stop for the owner's yes (yeskept(): yk), or a block that review-land gave back (rland). So only what the port
+# changed is reviewed again. The path of the file
 # that holds that difference follows it (the path, never the difference: a prompt must not grow with the diff).
 # shellcheck disable=SC2034 # used in lib/card.sh
 PORTREVIEW='# This review is of a port alone
-The change below finished its review loop on this card or an earlier card of this issue, and only a landing conflict stopped it:
-main had moved on. A session has since brought that change onto main as it is now. Review the port alone: a
+The change below finished its review loop on this card or an earlier card of this issue. It did not land because of a
+landing conflict, a stop for the owner'"'"'s yes, or a block that review-land gave back, and main has moved on since. A session has since brought that change onto main as it is now. Review the port alone: a
 conflict resolved wrongly, a part of the change lost, something added that the change did not hold, or a change main
 made undone. Do not review the rest of the change again: it was reviewed. The difference between the kept patch and
 the staged change, line for line (- is the kept patch, + the staged change), is the file named below. Its hunk

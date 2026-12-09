@@ -16,7 +16,7 @@
   const STORE_KEY = 'conveyor-board-layout-2';
   const TAB_KEY = 'conveyor-board-tab';        // the tab in view last
   const SEEN_KEY = 'conveyor-board-seen';     // the "Needs you" items already shown once
-  const TIME_SENT_KEY = 'conveyor-board-time-sent';  // set once this browser has sent a Time to the server
+  const TIME_SENT_KEY = 'conveyor-board-time-sent';  // '1' once the server saved this browser's Time; 'change': a change not saved yet
   // Overview first, the live page where the owner sees a thing and acts on it, with 3D View, the one to look at rather
   // than act on, beside it (#87); then Rules, each thing set once; then Tests, the test files and the test limits
   // (#520); then Self-heals, the self-heals list (#1562); then Benchmarks, the SWE-bench runs and their arms (#326);
@@ -34,6 +34,7 @@
   const REFRESH_MS = 15000;
   const ALIVE_MS = 45000;   // the collector's heartbeat is written every 15 s; three misses is a stopped collector
   const STALE_MS = 300000;  // a collection runs every 60 s (more while idle: alive.js idleSec, status() in app-feed.js)
+  const IDLE_MS = 600000;   // the longest idle wait between two collections: dashboard_service.sh IDLE_CYCLE
   // What every panel says when the page has had no data at all: what is not seen, and the one thing to try.
   // No data has loaded, so the page does not know of a build machine (remote()): it names none.
   const NOTHING = 'The page could not load the Board\'s data, so there is nothing to show yet. Press Restart the Board\'s feed, above.';
@@ -53,6 +54,9 @@
   const modules = new Map();
   const panels = new Map();
   const RETRY_MS = 15000;   // a live feed the server refused is asked for again after this
+  // visits: the tab changes since the page opened; a panel kept off the page while another tab showed reads it to
+  // tell a return to its tab from a refresh (parts/tests-reset.js).
+  let visits = 0;
   let layouts = {}, prefs = null, tab = 'overview', grid = null, loaded = false, failedLoads = 0, updatedAt = null, alive = null, aliveSeenAt = 0, aliveOld = false, view = null, dragging = null;
   let arranging = false, queued = false;
   // The live feed: the page server's /events. While it is open each change comes as it happens, one panel at a
@@ -111,6 +115,11 @@
   // The median of the numbers xs, or null with none (DASH_APP.median): the Benchmarks' figures (panels/bench.js) and
   // the run time of a test file in the Rules tab's Card Spine picker (parts/rules-spine.js).
   const median = (xs) => { const s = xs.slice().sort((a, b) => a - b); return s.length ? (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2 : null; };
+  // A panel's link (panelHref) with each key of set (a key to its value, as goTo's set) put in its address before the
+  // panel's #, its value encoded; a key whose value is missing or empty is left out (ctx.panelHref(id, set)). So a
+  // link opened in a new tab opens what a plain click opens with goTo(id, set): the Rules links of the Needs you
+  // panel (panels/needs.js), Rules › Self-heals (parts/heals-page.js) and ruleChip.
+  const hrefWith = (href, set) => href.replace('#', `${Object.entries(set || {}).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}#`);
   // A warning chip of words in a link to the rule rule on the Rules tab (?view=rules&rule=<rule>), with the class cls
   // and the data-act act (DASH_APP.ruleChip): the Tests page head's nightly and Card Spine notices
   // (parts/tests-suite.js) and the Rules tab's Card Spine row (parts/rules-spine.js). Opened in a new tab, the link keeps
@@ -119,8 +128,7 @@
   // click goes there in this tab. ctx: the panel's ctx.
   function ruleChip(ctx, words, rule, cls, act, repo) {
     const a = ctx.h('a', cls), only = ctx.param('project'), r = repo || only;
-    const pick = `${only ? `&project=${encodeURIComponent(only)}` : ''}${r ? `&repo=${encodeURIComponent(r)}` : ''}`;
-    a.href = ctx.panelHref('rules').replace('#', `&view=rules&rule=${rule}${pick}#`); a.dataset.act = act;
+    a.href = ctx.panelHref('rules', { view: 'rules', rule, project: only, repo: r }); a.dataset.act = act;
     a.append(ctx.chip(words, 'warn'));
     a.addEventListener('click', (e) => {
       if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
@@ -141,7 +149,7 @@
   // for the date alone; seconds: with the seconds; zone: a time zone (Belt 3D's ET clock), else the browser's own.
   const stampFormats = new Map();
   function stamp(ms, { date = false, time = true, seconds = false, zone } = {}) {
-    // A page that has not read the layout yet (account.js before the head starts) reads the kept Time and Date.
+    // A page that has not read the layout yet reads the kept Time and Date.
     const p = prefs || prefsOf(stored()), h24 = p.time === '24-hour';
     const key = `${zone || ''} ${h24}`;
     if (!stampFormats.has(key)) {
@@ -439,11 +447,13 @@
       // The Board's two ways to focus (focus.js): focusQuiet for a draw, focusInto for a move the user asked for.
       focusQuiet: DASH_FOCUS.focusQuiet, focusInto: DASH_FOCUS.focusInto,
       get retry() { return retryText(); }, restartButton: restartHere, faults: panelFaults, get machine() { return machineWord(); }, machineState: () => machineState(), get answerer() { return answerer(); }, details, since, parse, clock, when, stamp, dur, took, cap,money, modelName, findings, survived, loopEnd, judged, reviewChip, verdictSaid, output, issueLink, depRef, list, post, fresh, motion, state: stateBlock, track, trackDetail, trackShell, filedOf, earlierTip, testProgress, fixNow,
-      param, params, pickRepo, project, askProject: (r, then) => app.askProject(r, then), now, tag, behind, setTab, restart, goTo, panelHref: (id) => panelHref(id), failure, failureLine, failureShort, splitNotBuilt, twice, undoLine, text: findingText,
-      pausedSaid, refusal, depPicked, setText: (...a) => app.setText(...a), marked: (...a) => app.marked(...a), renew: (...a) => app.renew(...a), patch: (...a) => app.patch(...a), patchRow: (...a) => app.patchRow(...a),setAttr: (...a) => app.setAttr(...a), setHidden: (...a) => app.setHidden(...a), toggle: (...a) => app.toggleClass(...a), copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts: (...a) => app.textParts(...a),
+      param, params, pickRepo, project, askProject: (r, then) => app.askProject(r, then), now, tag, behind, setTab, restart, goTo, panelHref: (id, set) => hrefWith(panelHref(id), set), failure, failureLine, failureShort, splitNotBuilt, twice, undoLine, text: findingText,
+      pausedSaid, refusal, depPicked, setText: (...a) => app.setText(...a), marked: (...a) => app.marked(...a), renew: (...a) => app.renew(...a), patch: (...a) => app.patch(...a), patchRow: (...a) => app.patchRow(...a), carry: (...a) => app.carry(...a),setAttr: (...a) => app.setAttr(...a), setHidden: (...a) => app.setHidden(...a), toggle: (...a) => app.toggleClass(...a), copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts: (...a) => app.textParts(...a),
       // Whether the lists are sorted by project (the machine head's sort): a panel that orders a list itself keeps each
       // project's rows together then.
       sorted: projectSort,
+      // only(): the project Show picks (?project=), or null when it picks none or one the host no longer has.
+      only: () => app.projectOnly(),
       // picking(): true while this panel shows the project choice, not its data (Show at every project, a panel that
       // holds one project): a panel's own draw (a timer, a reply that came back) draws nothing then.
       picking: () => app.needsPick(mod),
@@ -464,8 +474,9 @@
       headActs(...nodes) { if (!nodes.length && !acts.firstChild && acts.hidden) return; acts.replaceChildren(...nodes); acts.hidden = !nodes.length; },
       // title(text): the panel's heading says text ("Board: sample", a panel that shows one project), or its title again.
       title(text) { app.setText(heading, text || mod.title); },
-      // relength(): the panel's rows changed without a new part (a group opened): its length is worked out again. arranged(fn): fn runs once after the next arrange() has cut each panel to its length (app-layout.js).
-      relength() { clip(p); arrangeSoon(); }, arranged: (fn) => app.arranged(fn),
+      // relength(): the panel's rows changed without a new part (a group opened, a draw of its own): its help lines are put at
+      // their places again (helpLines, parts/app-feed.js), and its length is worked out again. arranged(fn): fn runs once after the next arrange() has cut each panel to its length (app-layout.js).
+      relength() { app.helpLines(p, p.state); clip(p); arrangeSoon(); }, arranged: (fn) => app.arranged(fn),
       // expand(id): panel id opened when it is collapsed, for a control that jumps into it (the presets' panels).
       expand: (id) => app.expand(id),
       // redraw(): the panel drawn again from the part it has, its count too (what the owner did changed what it shows).
@@ -498,18 +509,6 @@
     open.addEventListener('click', () => show(sheet.hidden));
     byId('customize-close').addEventListener('click', () => { show(false); DASH_FOCUS.focusInto(open); });
     doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sheet.hidden) { show(false); DASH_FOCUS.focusInto(open); } });
-  }
-  // On a phone the head's buttons (Account, the feed's restart, Customize, User Guide) are one Menu button's list
-  // (the old Board's .top-actions): a tap opens it, and a second tap, Esc or a tap outside it closes it. A tap on a button
-  // in it leaves it open, so the restart's second click is in reach. Wider, Menu is not shown and the list is the row of
-  // buttons. v2's page has no .top-actions (its Menu is #btn-mobile-menu, parts/ct-shell.js), so this returns at once.
-  function wireMenu() {
-    const box = doc.querySelector('.top-actions'), btn = box && box.querySelector('.top-menu');
-    if (!btn) return;
-    const show = (on) => { box.classList.toggle('open', on); btn.setAttribute('aria-expanded', String(on)); };
-    btn.addEventListener('click', () => show(!box.classList.contains('open')));
-    doc.addEventListener('click', (e) => { if (box.classList.contains('open') && !box.contains(e.target)) show(false); });
-    doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && box.classList.contains('open')) { show(false); DASH_FOCUS.focusInto(btn); } });
   }
   // The page's keys, one handler: 1 to 5 open the first five tabs in order, n goes to Needs you, / to the Board filter
   // and ? shows the list of keys (#keys; Esc or Close hides it and gives the focus back to where it was). A key typed in
@@ -580,7 +579,8 @@
   // A panel module: {id, title, size (small, wide or full), tab (a tab of TABS: the one tab it is drawn on), rows
   // (its default length: how many rows it shows, or 'all'), rowSelector (what one of its rows is; default '.rows > li'),
   // rowsOnly (true: with none of its rows it has no rows, and is not measured by the blocks of its body: rowsOf()),
-  // render, empty, error, isEmpty, and optionally count, tick, same and attention(data) (how many things on it need
+  // render, empty, error, isEmpty, and optionally count, tick, away() (called while the layout leaves it out of view:
+  // another tab's, hidden or collapsed; applyLayout), same and attention(data) (how many things on it need
   // the owner: the count on its tab), and folded(data, ctx) (called in place of render while it is collapsed: defer()
   // in parts/app-feed.js; it draws nothing in its own body), and projects (true: it lists rows of every project, each naming its repo, so
   // the machine head's filter and sort apply to its part: shownData; 'each': it lists a row of each project itself,
@@ -625,13 +625,18 @@
   // Time is also the default that any other change saves, and would undo a Time set later in another browser. It is
   // kept only when the server keeps no Time yet (first: the server checks as it writes, set_time() in
   // dashboard_server_pages.py): one it keeps was set since, maybe in another browser, and stands (409). Either answer
-  // marks this browser's Time sent; a send that fails is tried again on the next visit.
+  // marks this browser's Time sent; a send that fails is tried again on the next visit. A Time change made here whose
+  // send failed (TIME_SENT_KEY 'change': parts/app-layout.js sendTime) is sent again as a change, whatever its value:
+  // the server keeps it over the Time it holds.
   function sendKeptTime() {
     let sent;
     try { sent = window.localStorage.getItem(TIME_SENT_KEY); } catch { sent = null; }
+    if (sent === 'change') { app.sendTime(); return; }
     if (sent || prefs.time === PREFS0.time) return;
+    // A Time change made here while this send is out marks 'change' (sendTime): this answer then leaves it not sent.
     post('time', { time: prefs.time, first: true }).then((r) => {
-      if (r && (r.ok || r.status === 409)) try { window.localStorage.setItem(TIME_SENT_KEY, '1'); } catch { /* then it is sent again next visit */ }
+      if (!r || !(r.ok || r.status === 409)) return;
+      try { if (window.localStorage.getItem(TIME_SENT_KEY) === null) window.localStorage.setItem(TIME_SENT_KEY, '1'); } catch { /* then it is sent again next visit */ }
     }).catch(() => {});
   }
   // A watch of the window's size for one resize listener (DASH_APP.heightOnlyWatch, for the page's parts too): true when
@@ -671,7 +676,6 @@
     grid.classList.add('fresh');
     modules.forEach((mod, id) => panels.set(id, frame(mod)));
     wireCustomize();
-    wireMenu();
     wireTips();
     wireKeys();
     applyLayout();
@@ -681,7 +685,10 @@
     window.addEventListener('popstate', () => {
       const at = tabFromAddress(), a = anchored(at), t = at || a, was = tab;
       panels.forEach((p) => { p.drawn = undefined; });
+      window.DASH_APP.showChanged?.(app.param('project'));  // Needs you ends a walk-through of another project, as setProject() does
       if (t) setTab(t, false);
+      app.refollow();  // a feed lost before Back or Forward reconnects for the project of the address now in view
+      app.askParts();  // the parts of the project the address names now (?repo=), as a steer asks for them
       if (tab === was) { if (a) applyLayout(); if (last) { idsOf(tab).forEach((id) => draw(panels.get(id), last.panels[partOf(id)])); arrangeSoon(); } }
       drawHead();
     });
@@ -700,16 +707,16 @@
   // with a function that is given `app`: app.js's names, its state through getters and setters, and what the parts
   // before it gave back. What the function gives back is added to `app` and bound to app.js's names above; app.bind
   // binds a part's own names from `app` at once and again each time another part loads, so by start() every name is bound.
-  const PARTS = ['parts/app-text.js', 'parts/app-parts.js', 'parts/app-format.js', 'parts/app-facts.js', 'parts/app-steps.js', 'parts/app-followups.js', 'parts/app-pins.js','parts/app-track.js', 'parts/app-layout.js', 'parts/app-tabs.js', 'parts/app-hold.js', 'parts/app-feed.js'];
+  const PARTS = ['parts/app-text.js', 'parts/app-parts.js', 'parts/app-format.js', 'parts/app-facts.js', 'parts/app-steps.js', 'parts/app-followups.js', 'parts/app-pins.js', 'parts/app-split.js', 'parts/app-track.js', 'parts/app-layout.js', 'parts/app-tabs.js', 'parts/app-hold.js', 'parts/app-feed.js'];
   const binds = [];
-  const app = { ALIVE_MS, CLOCKS, DATES, DENSITIES, FOLD_MS, MOTION_MS, NOTHING, PREFS0, RETRY_MS, ROW_PX, ROW_SEL,
+  const app = { ALIVE_MS, CLOCKS, DATES, DENSITIES, FOLD_MS, IDLE_MS, MOTION_MS, NOTHING, PREFS0, RETRY_MS, ROW_PX, ROW_SEL,
     SEEN_KEY, SIZES, STALE_MS, STEP_NAMES, STORE_KEY, TABS, TAB_KEY, THEMES, TIME_SENT_KEY, ago, asks, byId,
     chip, counter, doc, drawTabs, submitter, form, goLogin, h, icon, modules, money, motion, now, num, panels, parse, pausedSaid,
     post, prefsOf, stamp, stored, twice, uncounted, undoLine, bind(f) { binds.push(f); f(); } };
   Object.defineProperty(app, 'last', { get: () => last, set: (v) => { last = v; } });
   Object.defineProperty(app, 'layouts', { get: () => layouts, set: (v) => { layouts = v; } });
   Object.defineProperty(app, 'prefs', { get: () => prefs, set: (v) => { prefs = v; } });
-  Object.defineProperty(app, 'tab', { get: () => tab, set: (v) => { tab = v; } });
+  Object.defineProperty(app, 'tab', { get: () => tab, set: (v) => { if (v !== tab) visits += 1; tab = v; } });
   Object.defineProperty(app, 'grid', { get: () => grid });
   Object.defineProperty(app, 'loaded', { get: () => loaded, set: (v) => { loaded = v; } });
   Object.defineProperty(app, 'arranging', { get: () => arranging, set: (v) => { arranging = v; } });
@@ -749,20 +756,20 @@
     return panelParts.get(name)(shared);
   }
   // The control record a panel file was answered with goes to every other panel file that keeps one (the Board's and
-  // the Rules'), in this tab and the page's other tabs (parts/app-pins.js), so a whole `control order` from either starts from the newest pins. While a change of one is out, an
-  // order or an unpin from another waits: both would start from the same pins. undo(f, repo, rec, now, no) marks f, an
-  // Undo that sends a whole order, with rec's pins; clicked while now() (or a later rec: stale) holds others, it calls no(). back: parts/app-pins.js.
+  // the Rules'), in this tab and the page's other tabs (parts/app-pins.js), so a whole `control order` from either starts from the newest pins. While a change of one is out for a
+  // project, an order or an unpin from another for that project waits: both would start from the same pins. A change
+  // out for another project holds none (each project has its own pins). stale(f, repo, rec): f, an Undo marked
+  // with the pins it was made for (an older Board kept one as the last change), no longer holds with rec's pins. back: parts/app-pins.js.
   const ctlHear = new Set(), pinsText = (rec) => (rec && typeof rec === 'object' ? JSON.stringify((Array.isArray(rec.order) ? rec.order : []).map(String)) : null);
-  let ctlOut = 0;
+  const ctlOut = new Map();  // project: how many changes to it are out
   const control = {
-    pins: pinsText,
-    undo(f, repo, rec, now, no) { const g = () => (control.stale(g, repo, now()) ? no() : f()); return Object.assign(g, { repo, pins: pinsText(rec) }); },
     stale(f, repo, rec) { return Boolean(f) && f.repo === repo && Object.prototype.hasOwnProperty.call(f, 'pins') && f.pins !== pinsText(rec); },
     hear(fn) { ctlHear.add(fn); },
-    answered(from, repo, rec, at) { ctlHear.forEach((f) => { if (f !== from) f(repo, rec, at); }); },
-    sending(by) { ctlOut += by; },
-    get out() { return ctlOut > 0; },
+    // holds: the answer is to Pause, Resume or Stop (the Board's hear()).
+    answered(from, repo, rec, at, holds) { ctlHear.forEach((f) => { if (f !== from) f(repo, rec, at, holds === true); }); },
+    sending(by, repo) { const n = (ctlOut.get(repo) || 0) + by; if (n > 0) ctlOut.set(repo, n); else ctlOut.delete(repo); },
+    out: (repo) => (ctlOut.get(repo) || 0) > 0,
   };
   window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, heightOnlyWatch, median, ruleChip, partData: (id) => app.partData(id), get overlay() { return overlay; },
-    get tab() { return tab; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
+    get tab() { return tab; }, get visits() { return visits; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());

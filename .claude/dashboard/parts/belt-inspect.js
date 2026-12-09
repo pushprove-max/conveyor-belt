@@ -14,13 +14,14 @@
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const keyOf = (c) => `${c.repo}:${c.card}`;
   const refOf = (c) => (num(c.issue) && c.issue > 0 ? `#${c.issue}` : (typeof c.name === 'string' && c.name) || c.card);
-  // The Inspector: its drawer (el), the card it shows (key, card; repo and id: its project and card id as drawn, which
-  // a retry's new card lists among its earlier attempts), its tab, the ctx of the panel that opened it and
+  // The Inspector: its drawer (el), the card it shows (key, card: its project and card id, which a retry's new card
+  // lists among its earlier attempts: R().sameCard), its tab, the ctx of the panel that opened it and
   // what draws the card's buttons there (acts), and the buttons drawn (actsBox, for actsKey); json: the card as last
   // drawn, so a snapshot that left it as it was draws nothing; dwShut: the owner closed the card's Done-when line;
-  // judge: the judge chip open on each review (its index: the chip's label), forgotten when the Inspector closes.
+  // dwFresh: the Done when tab is not drawn yet since the Inspector opened or its tab changed (own(): it reads again
+  // items whose read failed); judge: the judge chip open on each review (its index: the chip's label), forgotten when the Inspector closes.
   // lines(c): the card's step and live lines for its summary (panels/belt.js), or null (Landed today's cards).
-  const S = { el: null, key: null, card: null, repo: null, id: null, tab: 'steps', ctx: null, acts: null, lines: null, actsBox: null, actsKey: null, json: null, gone: false, dwShut: false, judge: new Map() };
+  const S = { el: null, key: null, card: null, tab: 'steps', ctx: null, acts: null, lines: null, actsBox: null, actsKey: null, json: null, gone: false, dwShut: false, dwFresh: true, judge: new Map() };
   let live = null;  // the Live Activity modal
 
   // ---- the Stages board ----
@@ -28,9 +29,12 @@
   // part's, R().pushBoxes). ui: what panels/belt.js gives, open(card, from) (its Inspector), lane(card) (the lane chip
   // in its kind's colour), facts(card) (its time in the step and its cost and tokens), said(action) (a `now:` line's
   // words) and live(card, from) (its Live Activity). The columns, cards and boxes stay the same nodes from one draw to
-  // the next (ctx.list, by key), so a focused control, and the control an overlay was opened from, stay in the page.
+  // the next (ctx.list, by key), so a focused control, and the control an overlay was opened from, stay in the page. A
+  // card that moves to another column is the same node there (made: the cards drawn before, by key), so the Inspector
+  // opened from its Inspect gives the focus back to it.
   function stages(ctx, box, cards, pushes, ui) {
     const h = ctx.h, cols = R().columns(cards), boxes = R().pushBoxes(pushes);
+    const made = new Map(Array.from(box.querySelectorAll('.stage-col:not(.stage-push) > .stage-cards > .pcard'), (el) => [el.dataset.key, el]));
     if (box.children.length !== cols.length) box.replaceChildren(...cols.map(({ name }) => {
       const col = h('section', name === 'Push' ? 'stage-col stage-push' : 'stage-col'), head = h('div', 'stage-head');
       col.dataset.stage = name;
@@ -45,7 +49,7 @@
       head.lastChild.textContent = String(n);
       col.setAttribute('aria-label', push ? `Push: ${n} unpushed` : `${name}: ${n} ${n === 1 ? 'card' : 'cards'}`);
       if (push) ctx.list(list, boxes, (b) => b.repo, (b) => pushBox(ctx, b.repo), (el, b) => drawPushBox(ctx, el, b));
-      else ctx.list(list, cs, keyOf, () => stageCard(ctx, ui), (el, c) => drawStageCard(ctx, el, c, ui));
+      else ctx.list(list, cs, keyOf, (c) => made.get(keyOf(c)) || stageCard(ctx, ui), (el, c) => drawStageCard(ctx, el, c, ui));
       idle.hidden = list.children.length > 0;
     });
   }
@@ -79,7 +83,7 @@
     title.replaceChildren();
     ctx.text.fill(title, typeof c.title === 'string' && c.title ? c.title : 'untitled', ctx.text.repoOf(c), new Set(), 'title');
     const effort = typeof c.effort === 'string' && c.effort ? ` · ${c.effort}` : '';
-    model.textContent = c.model ? `${ctx.modelName(c.model)}${effort}` : 'no AI model in this step';
+    model.textContent = c.model ? `${ctx.modelName(c.model, c.repo)}${effort}` : 'no AI model in this step';
     facts.replaceChildren(...ui.facts(c));
     go.title = `Open the Card Inspector of ${refOf(c)}`;
     const action = c.live && typeof c.live.action === 'string' ? c.live.action : '';
@@ -200,7 +204,7 @@
     // Opened again after a close (or on another card): no judge list open, and the Reviews blocks drawn new.
     if (S.key !== k || !shown()) { S.judge = new Map(); if (el.querySelector('.insp-body').dataset.tab === 'reviews') el.querySelector('.insp-body').dataset.tab = ''; }
     if (tab && R().tabs(c).some(([t]) => t === tab)) S.tab = tab;
-    Object.assign(S, { key: k, card: c, repo: c.repo, id: c.card, ctx, acts, lines, json: null, gone: false, belt });
+    Object.assign(S, { key: k, card: c, ctx, acts, lines, json: null, gone: false, belt, dwFresh: true });
     draw();
     OV.dialog(el, 'drawer', el.querySelector('.insp-tabs [aria-selected="true"]'), from);
   }
@@ -212,11 +216,9 @@
   // what was open (the old timeline is that attempt's line now: trackDetail).
   function refresh(ctx, cards, belt = true) {
     if (!shown() || S.belt !== belt) return;
-    const list = (Array.isArray(cards) ? cards : []).filter((x) => x && typeof x === 'object');
-    const c = list.find((x) => keyOf(x) === S.key)
-      || list.find((x) => x.repo === S.repo && Array.isArray(x.earlier) && x.earlier.some((e) => e && e.card === S.id));
+    const c = R().sameCard(cards, S.card);
     if (!c) { if (belt && !S.gone) { S.gone = true; draw(); } return; }
-    Object.assign(S, { gone: false, key: keyOf(c), card: c, repo: c.repo, id: c.card });
+    Object.assign(S, { gone: false, key: keyOf(c), card: c });
     S.ctx = ctx;
     draw();
   }
@@ -224,6 +226,7 @@
     if (tab === S.tab) return;
     S.tab = tab;
     S.json = null;
+    S.dwFresh = true;
     draw();
     const b = S.el.querySelector(`.insp-tabs [data-tab="${tab}"]`);
     S.ctx.focusQuiet(b);
@@ -275,7 +278,7 @@
     else { const keep = window.DASH_APP.use('belt-reviews', {}).place(panel), back = stepPlace(ctx, panel); panel.replaceChildren(...tabBody(ctx, c)); keep(); back(); }
     panel.dataset.tab = S.tab;
     const foot = el.querySelector('.sheet-foot');
-    foot.replaceChildren(h('span', 'ct-mono ct-muted', `${c.card}${c.model ? ` · ${ctx.modelName(c.model)}${c.effort ? ` · ${c.effort}` : ''}` : ''}`));
+    foot.replaceChildren(h('span', 'ct-mono ct-muted', `${c.card}${c.model ? ` · ${ctx.modelName(c.model, c.repo)}${c.effort ? ` · ${c.effort}` : ''}` : ''}`));
   }
   // A step's bar or a lint command's name that holds the keyboard keeps it when the timeline is drawn again, as place()
   // keeps a link, a button or a fold's summary: the same one by its place among its kind. A lint command's tip stays as
@@ -325,7 +328,9 @@
   function drawReviews(ctx, c, panel) {
     const h = ctx.h, RV = window.DASH_APP.use('belt-reviews', {}), all = Array.isArray(c.reviews) ? c.reviews.filter((r) => r && typeof r === 'object') : [];
     if (panel.dataset.tab !== 'reviews') panel.replaceChildren();
-    const items = all.map((r, i) => ({ r, i, key: `${i}:${JSON.stringify(r)}` }));
+    // A block's key is the review as it draws it: fixed (track.jq, false to true once its fix starts) is drawn by no
+    // part of it, so a fix that starts keeps the block.
+    const items = all.map((r, i) => ({ r, i, key: `${i}:${JSON.stringify({ ...r, fixed: undefined })}` }));
     const facts = (box) => { Object.assign(box, { ctx, c, count: all.length }); return JSON.stringify([all.length, [...ctx.filedOf(c.track, c.earlier)]]); };
     ctx.list(panel, items, (x) => x.key, ({ r, i }) => {
       const box = h('section', 'insp-review'), e = ctx.loopEnd(r);
@@ -381,9 +386,17 @@
   // can act on it now. A card of a project the steered one is not has them too, from that project's part: while the
   // page reads that part, both tabs say so (.board-reading). On Done when the check's line is open, and its items read,
   // until the owner closes it while the Inspector is on this card (S.dwShut); on the Board's rows it keeps its own state.
+  // Its first draw of a view (S.dwFresh) reads again items whose read failed, a read of the Board's rows too.
+  // The Done when tab's fold for cardFoot (null on another tab); it uses up S.dwFresh, so only the first draw reads again.
+  function dwFold(tab) {
+    if (tab !== 'donewhen') return null;
+    const fold = { open: () => !S.dwShut, set: (o) => { S.dwShut = !o; }, fresh: S.dwFresh };
+    S.dwFresh = false;
+    return fold;
+  }
   function own(ctx, c, tab) {
     const h = ctx.h, holder = h('div');
-    const fold = tab === 'donewhen' ? { open: () => !S.dwShut, set: (o) => { S.dwShut = !o; } } : null;
+    const fold = dwFold(tab);
     if (window.DASH_APP.cardFoot) window.DASH_APP.cardFoot(holder, 'inspect', c, () => { S.json = null; if (shown()) draw(); }, !c.landed && !S.gone, ctx, fold);
     const foot = holder.querySelector(':scope > .board-foot'), dw = foot && foot.querySelector(':scope > .board-donewhen');
     const reading = foot && foot.querySelector(':scope > .board-reading');

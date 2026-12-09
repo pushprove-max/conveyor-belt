@@ -53,19 +53,21 @@
     return `The usage guard has ${Math.round(now[k])}% of the week left; ${ran && used > 0 ? `this run needs about ${Math.round(used / ran * left)}% more` : `what this run needs is ${K.NOT_KEPT}`}.`;
   }
   // The run's pace on the trials it runs: the time so far over the trials done (a reused result is none) forecasts the
-  // trials left, and the estimate is of those trials alone.
+  // trials left, and the estimate is of those trials alone. A partial cost leaves out work that could not be priced, so
+  // it judges no budget (onBudget null) and the page says partial wherever it shows it.
   function pace(r, cols, data) {
     const n = K.num(r.n) || 0, T = n * cols.length, done = K.sum(cols.map((c) => K.num(c.done) || 0)), re = cols.map((c) => reusedOf(data, c));
     const est = estimate(cols, re.map(([a, b]) => Math.max(0, n - a - b))), ran = Math.max(0, done - K.sum(re.map((x) => x[0]))), left = Math.max(0, T - done - K.sum(re.map((x) => x[1])));
-    const start = Date.parse(r.started), took = Number.isFinite(start) ? Math.max(0, (K.B.ctx.now() - start) / 60000) : null, spent = K.costOf(r.cost).usd;
+    const cost = K.costOf(r.cost), start = Date.parse(r.started), took = Number.isFinite(start) ? Math.max(0, (K.B.ctx.now() - start) / 60000) : null, spent = cost.usd;
     const eta = !left ? 0 : ran && took !== null ? took / ran * left : null, frac = ran + left ? ran / (ran + left) : 1;
-    return { n, T, done, est, took, spent, eta, onTime: est.min === null || took === null ? null : took <= est.min * frac * 1.25 + 5, onBudget: est.usd === null || spent === null ? null : spent <= est.usd * frac * 1.25 + 0.5 };
+    return { n, T, done, est, took, spent, partial: cost.state === 'partial', eta, onTime: est.min === null || took === null ? null : took <= est.min * frac * 1.25 + 5,
+      onBudget: est.usd === null || spent === null || cost.state === 'partial' ? null : spent <= est.usd * frac * 1.25 + 0.5 };
   }
   function liveVerdict(r, cols, p, data) {
     const words = [p.onTime === null ? null : p.onTime ? 'on time' : 'behind time', p.onBudget === null ? null : p.onBudget ? 'on budget' : 'over budget'].filter(Boolean);
     const v = `${cap(words.length ? words.join(' and ') : K.NOT_KEPT)}. ${p.done} of ${p.T} task runs done; about ${K.fmtMin(p.eta)} left.`;
     const tone = words.length && p.onTime !== false && p.onBudget !== false ? 'ok' : words.length ? 'warn' : 'quiet';
-    return K.verdict(tone, `${r.id} · ${K.plural(p.n, 'task')} × ${K.plural(cols.length, 'arm')}`, v, `Spent ${K.usd(p.spent)} of the ${K.usd(p.est.usd)} estimate. ${guardSaid(r, cols, data)}`);
+    return K.verdict(tone, `${r.id} · ${K.plural(p.n, 'task')} × ${K.plural(cols.length, 'arm')}`, v, `${p.partial ? `Spent at least ${K.usd(p.spent)}, a partial cost: work that could not be priced is left out. The estimate is ${K.usd(p.est.usd)}.` : `Spent ${K.usd(p.spent)} of the ${K.usd(p.est.usd)} estimate.`} ${guardSaid(r, cols, data)}`);
   }
   // A task run's "not run: <reason>" (swe_task) in the short words of the mockup's chip; the reason's own words when none fits.
   const CAUSES = [[/image/i, 'image fetch failed'], [/repository/i, 'repository fetch failed'], [/pack/i, 'task pack failed'], [/container/i, 'container failed'], [/grade|harness/i, 'grading failed'],
@@ -78,7 +80,8 @@
     const notRun = K.sum(cols.map((c) => K.num(c.notRun) || 0)), causes = causesOf(data), ends = p.eta === null ? null : new Date(K.B.ctx.now() + p.eta * 60000).toISOString();
     return K.grid('4', K.stat(`${p.done}/${p.T}`, 'Task runs done', K.bar(p.T ? p.done / p.T : 0)),
       K.stat(K.fmtMin(p.eta), 'Left, at this pace', K.chip(ends ? `ends about ${K.B.ctx.clock(ends)}` : K.NOT_KEPT, 'quiet')),
-      K.stat(K.usd(p.spent), 'Spent so far', K.chip(p.est.usd && p.spent !== null ? `${K.pct(p.spent / p.est.usd)} of the estimate` : K.NOT_KEPT, p.onBudget === false ? 'warn' : 'ok')),
+      K.stat(K.usd(p.spent), 'Spent so far', p.partial ? K.chip('partial: not all work priced', 'quiet')
+        : K.chip(p.est.usd && p.spent !== null ? `${K.pct(p.spent / p.est.usd)} of the estimate` : K.NOT_KEPT, p.onBudget === false ? 'warn' : 'ok')),
       K.stat(String(notRun), 'Not run', notRun ? K.add(h('span', 'fact-row'), [...(causes.length ? causes : [K.NOT_KEPT]).map((c) => K.chip(c, 'warn')), h('span', 'bench-muted', 'tried again next run')]) : ''));
   }
   const CELL = { yes: ['bench-g-ok', ''], no: ['bench-g-bad', ''], nr: ['bench-g-nr', 'not run'] };
@@ -118,7 +121,7 @@
   }
   // The run's event tail (the engine keeps its last events) as the mockup's terminal box, Events tail: a line an event,
   // the newest first. The same lines at a redraw are the box shown (outputText: patch() keeps it whole), so its Wrap and
-  // Copy act on the box in view; other lines are a new box, with Wrap as the reader left it (termBox's was). With no
+  // Copy act on the box in view; other lines are a new box, with Wrap and the scroll as the reader left them (termBox's was). With no
   // event, no box (the mockup has no line for none).
   function tail(data, cols) {
     const lines = K.list(data.tail).filter(K.obj).slice().reverse().map((e) => {
@@ -173,7 +176,8 @@
   function liveRun() {
     const top = K.answers('What is the run doing now, will it finish in time, and is it on budget?'), l = K.live();
     if (!K.hist()) return [top, K.reading('the runs')];
-    const id = l && l.state === 'running' && typeof l.id === 'string' ? l.id : (K.runsOf().find((x) => x.state !== 'running') || {}).id;
+    // The snapshot's run going, else the history's (a run just started, before the next snapshot), else the last run.
+    const id = l && l.state === 'running' && typeof l.id === 'string' ? l.id : (K.runsOf().find((x) => x.state === 'running') || K.runsOf()[0] || {}).id;
     if (!id) return [top, K.verdict('quiet', 'No run goes now', K.noRuns('No run in progress.'))];
     const o = K.readRun(id);
     if (!o || !o.data) return [top, K.reading(`the run ${id}`, o)];
@@ -210,13 +214,12 @@
   const SWIM = { split: 'bench-s7', build: 'bench-s6', review: 'bench-s1', fix: 'bench-s2', rebase: 'bench-s2', test: 'bench-s3', landed: 'bench-s3', blocked: 'bench-fill-bad' };
   const stepWord = (s) => (s.step === 'landed' ? 'land' : s.step);
   const RESULT_TONE = { GO: 'ok', pass: 'ok', ok: 'ok', 'NO-GO': 'bad', fail: 'bad' };
-  const tokOf = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
   // A step's facts, from a step record of the results (swe.sh's swe_cardsum): its word; a review's or a test's result
   // as [word, tone] (GO, pass and ok ok, NO-GO and fail bad, any other quiet), else null; its model, else null; its
   // tokens (claude and codex added), null when none are kept.
   function stepSaid(s) {
     const res = (s.step === 'review' || s.step === 'test') && typeof s.result === 'string' && s.result ? s.result : null;
-    const t = s.tokens && typeof s.tokens === 'object' ? tokOf(s.tokens.claude) + tokOf(s.tokens.codex) : 0;
+    const t = K.obj(s.tokens) ? (K.num(s.tokens.claude) || 0) + (K.num(s.tokens.codex) || 0) : 0;
     return { word: stepWord(s), result: res ? [res, RESULT_TONE[res] || 'quiet'] : null,
       model: typeof s.model === 'string' && s.model ? s.model : null, tokens: t || null };
   }
@@ -253,12 +256,17 @@
     (reviews.length ? reviews : [{}]).forEach((s) => f.append(h('p', 'bench-small', String(s.tail || s.reason || K.NOT_KEPT))));
     return [h('h3', 'bench-h', 'Conveyor\'s card, step by step'), h('p', 'bench-hsub', `From the real run ${(a.from.get(id) || a.run).id} (${a.label}). Width is time${sw.timed ? '' : `: ${K.NOT_KEPT}`}.`), sw.d, sw.facts, f];
   }
-  // This task in each run of the Conveyor arm read (the newest 12 runs with one), oldest first.
+  // This task in the runs of the Conveyor arm read that graded it, oldest first: the newest 12 of them, and the newest of
+  // each other version, so an older version's one run is not pushed out by newer runs. A run whose Conveyor arm did no
+  // task (one refused before it graded any) can add no dot, so it is not read.
+  const OVER_TIME = 12;
   function overTime(id) {
-    const row = h('div', 'bench-row bench-dots');
-    K.runsOf().filter((r) => K.colsOf(r).some((c) => c.arm === 'conveyor')).slice(0, 12).reverse().forEach((r) => {
-      const o = K.readRun(r.id), col = K.colsOf(r).find((c) => c.arm === 'conveyor'), c = o && o.data ? K.armOf(r, col, o.data).cells.get(id) : null;
-      if (!K.graded(c)) return;
+    const row = h('div', 'bench-row bench-dots'), seen = new Set();
+    const graded = K.runsOf().map((r) => ({ r, col: K.colsOf(r).find((c) => c.arm === 'conveyor') })).filter((x) => x.col && (K.num(x.col.done) || 0) > 0).map(({ r, col }) => {
+      const o = K.readRun(r.id), c = o && o.data ? K.armOf(r, col, o.data).cells.get(id) : null;
+      return { r, col, c };
+    }).filter((x) => K.graded(x.c));
+    graded.filter((x, i) => { const v = K.verOf(x.col), keep = i < OVER_TIME || !seen.has(v); seen.add(v); return keep; }).reverse().forEach(({ r, col, c }) => {
       const d = h('span', 'bench-vd'), yes = K.said(c) === 'yes';
       d.title = `${K.verOf(col)}: ${yes ? 'resolved' : 'unresolved'} (${r.id})`;
       d.append(h('span', `bench-dot bench-big ${yes ? 'bench-fill-ok' : 'bench-fill-bad'}`), h('span', 'bench-small bench-muted', K.verOf(col).replace(/^v/, '')));
@@ -282,24 +290,45 @@
   // The task's tools, as the mockup has them. Open the patch shows the patch of the arm that the card's steps are read
   // from (the Conveyor arm, else the first arm with a kept patch). Open the logs shows each arm's kept log of the task
   // (the end of the loop's output: the engine gives the Board no more of it). Run this task again sends
-  // `bench swe 1 --arm <arm>... --task <id> [--engine <commit>] --again`: that one task on the arms that reached it, on the
-  // engine they ran, and --again keeps each result apart from the saved one. One run takes one engine, so the button is
-  // off for arms that ran on two, or on one that is not known, and then the page says why under the buttons. Patch and logs stay open through a redraw.
+  // `bench swe 1 --arm <arm>... --task <id> [--engine <commit>] [--settings <json>] --again`: that one task on the arms
+  // that reached it, on the engine and with the settings they ran (settingsOf), and --again keeps each result apart from
+  // the saved one. One run takes one engine and one set of settings, so the button is off for arms that ran on two, or
+  // on an engine that is not known, and then the page says why under the buttons. Patch and logs stay open through a redraw.
   function toggle(label, act, key, open) {
     const b = K.button(label, '', act, label, () => { if (open) K.B.folds.delete(key); else K.B.folds.add(key); K.draw(); });
     b.setAttribute('aria-expanded', String(open));
     return b;
   }
+  // The --settings (swe_settings) that put a run on the results key of run r: r's task set revision and seed and its
+  // limits, each where it differs from the history's (what a run with no --settings takes); '{}' for a run that kept none.
+  const SETTINGS = [['set', 'revision'], ['set', 'seed'], ['limits', 'cpus'], ['limits', 'memory'], ['limits', 'taskTimeout']];
+  function settingsOf(r) {
+    const out = {};
+    SETTINGS.forEach(([g, k]) => { const v = (K.obj(r && r[g]) || {})[k]; if (v !== undefined && v !== null && v !== (K.obj(K.hist()[g]) || {})[k]) out[k] = v; });
+    return JSON.stringify(out);
+  }
+  // Whether a run of task id with the --settings in sets (settingsOf, one per arm) can reach it: order, the history's
+  // pinned order of the default task set, decides only when it is known (the build machine has that task list) and the
+  // run takes the default revision. A run with its own revision takes that revision's list, and the engine refuses a
+  // task that list does not have.
+  function reachable(order, id, sets) {
+    const own = sets.length === 1 && 'revision' in (K.obj(JSON.parse(sets[0])) || {});
+    return own || !order.length || order.includes(id);
+  }
   function again(id, all) {
     // An arm whose cell the run never reached (usage guard, Stop) did not run the task: it is not sent.
     const arms = all.filter((a) => !['not reached', 'waiting'].includes((a.cells.get(id) || {}).state));
-    const names = Array.from(new Set(arms.map((a) => a.arm))), l = K.live(), inOrder = K.list(K.hist().order).includes(id);
+    const names = Array.from(new Set(arms.map((a) => a.arm))), l = K.live();
     const eng = Array.from(new Set(arms.filter((a) => a.kind === 'conveyor').map((a) => (/^[0-9a-f]{40}$/.test(String((a.col || {}).engine)) ? a.col.engine : ''))));
+    // Each arm's settings are those of the run its result of the task is from.
+    const sets = Array.from(new Set(arms.map((a) => settingsOf((a.from && a.from.get(id)) || a.run))));
+    const inOrder = reachable(K.list(K.hist().order), id, sets);
     const why = !inOrder ? 'The task is not in the pinned order, so no run can reach it.'
       : !names.length ? 'No arm reached this task, so no arm has run it.'
-      : eng.length > 1 || eng.includes('') ? 'The arms ran this task on more than one engine, or on one that is not known, and one run takes one engine.' : '';
+      : eng.length > 1 || eng.includes('') ? 'The arms ran this task on more than one engine, or on one that is not known, and one run takes one engine.'
+      : sets.length > 1 ? 'The arms ran this task with different task sets or limits, and one run takes one set of them.' : '';
     const b = K.button('Run this task again', '', 'run-again', 'Run this task again', () => K.send(`again-${id}`,
-      ['run', '1', ...names.flatMap((a) => ['--arm', a]), '--task', id, ...(eng.length ? ['--engine', eng[0]] : []), '--again'],
+      ['run', '1', ...names.flatMap((a) => ['--arm', a]), '--task', id, ...(eng.length ? ['--engine', eng[0]] : []), ...(sets.length === 1 && sets[0] !== '{}' ? ['--settings', sets[0]] : []), '--again'],
       (t) => t.replace(/^conveyor: /, ''), () => K.readHist(true)));
     // The button has no receipt line (the mockup has none): where it is off the page says why under it, in that place, and
     // a refusal of the build machine shows there too, as under Start and Stop.
@@ -411,12 +440,14 @@
     sel.dataset.act = 'map-by'; sel.setAttribute('aria-label', 'Colour by');
     [['all', 'How many arms resolve it'], ...st.arms.map((a) => [a.arm, a.label])].forEach(([v, l]) => { const o = h('option', null, l); o.value = v; sel.append(o); });
     sel.value = K.B.by; sel.addEventListener('change', () => { K.B.by = sel.value; K.draw(); });
-    const head = K.add(h('div', 'bench-row bench-space'), [h('h3', 'bench-h', `All ${size} tasks of SWE-bench Verified, by repository`), K.add(h('span', 'bench-row bench-small'), [h('span', 'bench-muted', 'Colour by'), sel])]);
+    // With no pinned order (its task list is not on the build machine) the map has the tasks of the runs alone.
+    const said = order.length ? `All ${size} tasks of SWE-bench Verified, by repository` : `The ${ids.length} tasks of the runs, by repository`;
+    const head = K.add(h('div', 'bench-row bench-space'), [h('h3', 'bench-h', said),K.add(h('span', 'bench-row bench-small'), [h('span', 'bench-muted', 'Colour by'), sel])]);
     const card = K.add(h('section', 'bench-box'), [head, mapLegend(K.B.by), ...groups(ids, st, K.B.by)]);
     return [top, K.verdict('warn', 'Coverage', `${ran.length} of ${size} tasks have results. ${none.length} of them no arm resolves.`, w), card];
   }
   window.DASH_APP.part('bench-run', function (shared) {
     K = shared;
-    return { run: liveRun, task, map: taskMap, stepSaid };
+    return { run: liveRun, task, map: taskMap, stepSaid, reachable };
   });
 })();

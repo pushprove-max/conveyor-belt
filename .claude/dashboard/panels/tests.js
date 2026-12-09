@@ -31,7 +31,7 @@
 // preview, an issue a file (title and body editable), and its "File N issues" sends one test-issue with them all.
 // The bar shows the answer for each file, and each file left out with why: the runner for Optimize, every file for
 // Judge with no Tests model. From the click it shows a bar while the POST waits; then each action started shows its
-// state there (queued, running with its time, then its result and its text to open), and each Mutation check its file's.
+// state there (asked until a snapshot lists it, queued, running with its time, then its result and its text to open), and each Mutation check its file's.
 // A row opens (#130, the owner's mockup D) to the tabs Overview (open first), Timeline (N), Judge and Mutation, each
 // tied to its pane. Overview: the diagnosis box (its state: its CPU s now, after which Optimize cards and by
 // how much each changed it, its trend; the judge's verdict chip with its reason in one line and Full report, which
@@ -109,7 +109,8 @@
 // says Unsaved, Save sends POST control {action: tests, args: [cli, model, effort] or [default]}, Cancel puts back the
 // one in force.
 // An opened row shows its newest action (#74) in a box under its buttons; an ended judge's, on its Judge tab. From the click the box says it is sent, with a
-// bar, while the POST waits for the build machine (which answers once the action has started or is queued); refused, why.
+// bar, while the POST waits for the build machine (which answers once the action has started or is queued); taken, that
+// it was asked, until a snapshot lists it; refused, why.
 // An Optimize filed or a Mutation check asked from the row shows on a line beside it the same way (S.notes). While it
 // runs, a bar and the time used against the action's limit, and its text as the snapshot brings it (kept here, so a
 // text the snapshot cut to its end loses nothing seen before), with Stop (testaction stop <id>, that action alone) and
@@ -240,7 +241,7 @@
   // The clock time of a run: "48 s", "8 min 7 s".
   const clockTook = (s) => { if (num(s) === null) return '—'; const r = Math.round(s); return r < 60 ? `${r} s` : `${Math.floor(r / 60)} min ${r % 60} s`; };
   // The table's columns: key, heading, the value a sort by it reads (null sorts last both ways; a file not timed is
-  // null in every column but File), and the hint its heading shows on hover and on focus. A first click sorts the file
+  // null in every column but File and Mutants caught), and the hint its heading shows on hover and on focus. A first click sorts the file
   // names A to Z and every other column highest first.
   const COLS = [
     ['file', 'File', (f) => f.file, 'The path of the test file. Click a name to see its runs and its actions.'],
@@ -257,8 +258,10 @@
       'Its newest mutation check: the mutants (small changes to the code it tests) it caught, of those made. Point at a count to see when the check ran and on which commit.'],
     ['status', 'Status', (f) => (look(f) ? 100 : 0) + marks(f).length, 'What needs a look first, then the other marks of the file.']];
 
-  function say(text) {
-    const at = S.from === 'set' && S.setEl ? S.setEl : S.el, n = at && at.querySelector('.tests-note');
+  // where: the panel the action came from (S.from at its click, by default now): an answer that comes later is said
+  // there, though the reader has clicked in the other panel since.
+  function say(text, where = S.from) {
+    const at = where === 'set' && S.setEl ? S.setEl : S.el, n = at && at.querySelector('.tests-note');
     if (n) n.textContent = text;
   }
   function button(text, cls, act, label, fn) {
@@ -311,8 +314,8 @@
       const why = o.check(v, set);
       if (why) { say(why); return; }
       if (S.busy) { say('Wait: the build machine did not answer the last change yet.'); return; }
-      const [path, body] = o.send(v, set);
-      S.busy = true; S.refused = null; draw(); say('Sending…');
+      const [path, body] = o.send(v, set), where = S.from;
+      S.busy = true; S.refused = null; draw(); say('Sending…', where);
       // A 200 whose text was lost on the way is saved all the same: the status is the build machine's answer.
       S.ctx.post(path, body).then((r) => r.text().catch((e) => (r.ok ? '' : Promise.reject(e))).then((t) => {
         const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
@@ -322,7 +325,7 @@
         const saved = o.type === 'number' && v !== '' ? String(Number(v)) : v;
         if (ok) { S.pending.set(k, { key, v: saved, was: inForce(key), at, read: S.read }); S.drafts.delete(k); } else S.refused = { dk: k, text: S.ctx.refusal(said) };
         draw();
-        say(ok ? `Saved: ${o.said(saved)}` : `Not saved: ${S.refused.text}`);
+        say(ok ? `Saved: ${o.said(saved)}` : `Not saved: ${S.refused.text}`, where);
       });
     });
     const cancel = button('Cancel', 'btn-quiet', `${o.act}-cancel`, `Cancel: ${o.label}`, () => { S.drafts.delete(k); draw(); });
@@ -348,7 +351,7 @@
   const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,191}$/;  // a model, as dashboard_server.py's MODEL
   const OTHER = '*other';  // the model list's Other…: a name typed in (no model starts with *)
   const ID = /^[0-9a-f]{12}$/;  // an action's id, as `conveyor.sh testaction` prints it
-  const SAID_MAX = 300, TITLE_MAX = 200, BODY_MAX = 2500;  // as dashboard_server.py's said_ok and test-issue (TEST_ISSUE_BODY) take them
+  const SAID_MAX = 300, TITLE_MAX = 200, BODY_MAX = 2500;  // as dashboard_server.py's said_ok and test-issue (TEST_ISSUE_TITLE, TEST_ISSUE_BODY) take them
   const NO_SEAT = 'Set the Tests model first.';
   const WAIT = 'Wait: the build machine did not answer the last change yet.';
   const SENDING = 'sent to the build machine, waiting for its answer.';
@@ -388,7 +391,8 @@
   const failsOf = (f) => list(f.failures).filter((x) => obj(x) && (x.verdict === null || ['card', 'main', 'flaky'].includes(x.verdict)));
   // A failure with only its cases of the verdicts vs, by each case's own verdict (caseVerdicts, machine too; a case with
   // none has the step's), and the verdict of those cases (main before flaky before card); null when none has one of vs.
-  // A step whose cases' verdicts differ is a catch for its card cases and a failure to fix for the rest. Bug (R323): the
+  // A step whose cases' verdicts differ is a catch for its card cases, a failure to fix for its main and flaky cases
+  // (fixable()) and a build machine fault for its machine cases, which no fix card is for. Bug (R323): the
   // step's one verdict (main) hid the card's catch and put its card case under Fix failures.
   const casesOf = (x) => list(x.cases).filter((c) => typeof c === 'string');
   const caseVerdict = (x, c) => (obj(x.caseVerdicts) && typeof x.caseVerdicts[c] === 'string' ? x.caseVerdicts[c] : x.verdict);
@@ -461,6 +465,18 @@
     x.addEventListener('input', () => set(x.value));
     return x;
   }
+  // Record CPU time's preview (#190), in el: the pack's test command now and as it will be saved; an admin's to save.
+  function cpuPreview(el, a, file, cancel) {
+    const h = S.ctx.h, code = (act, text) => { const c = h('pre', 'tests-cmd', text); c.dataset.act = act; return c; };
+    el.append(h('p', 'board-head', 'Record CPU time changes the pack\'s test command (test.command in .conveyor/project.json). Now:'),
+      code('cpu-was', a.was), h('p', 'tests-fact', 'Saved as:'), code('cpu-command', a.command),
+      h('p', 'tests-fact', `Proof: the next run of ${file} records its CPU seconds, and Wall only clears. Only an admin can save it.`),
+      button('Save the test command', 'btn-primary', 'cpu-save', `Record CPU time: save the test command for ${file}`, () => {
+        const k = dk(file), note = (state, text = '') => S.notes.set(k, { what: 'Record CPU time', state, text });
+        note('sending');
+        send('test-settings', ['cpu-time', file], () => 'Saved the test command.', () => { S.ask = null; note('done', 'Saved the test command. The next run records CPU seconds.'); }, (no, lost, came) => { if (came) S.ask = null; note(came ? 'done' : 'refused', came ? CAME : no); });
+      }), cancel('cpu-cancel'));
+  }
   // The preview open on a row: an issue's title and body, the comment that closes its issue, or the case to keep off.
   function preview(f) {
     const h = S.ctx.h, a = S.ask, file = f.file;
@@ -499,18 +515,7 @@
           if (c.length > SAID_MAX) { say(`The file and case are more than ${SAID_MAX} characters.`); return; }
           send('flaky-off', [c, why], () => `Kept off: ${c}.`, () => { S.ask = null; });
         }), cancel('keep-cancel'));
-    } else if (a.kind === 'cpu') {
-      // Record CPU time (#190): the pack's test command now and as it will be saved; an admin's to save.
-      const code = (act, text) => { const c = h('pre', 'tests-cmd', text); c.dataset.act = act; return c; };
-      el.append(h('p', 'board-head', 'Record CPU time changes the pack\'s test command (test.command in .conveyor/project.json). Now:'),
-        code('cpu-was', a.was), h('p', 'tests-fact', 'Saved as:'), code('cpu-command', a.command),
-        h('p', 'tests-fact', `Proof: the next run of ${file} records its CPU seconds, and Wall only clears. Only an admin can save it.`),
-        button('Save the test command', 'btn-primary', 'cpu-save', `Record CPU time: save the test command for ${file}`, () => {
-          const k = dk(file), note = (state, text = '') => S.notes.set(k, { what: 'Record CPU time', state, text });
-          note('sending');
-          send('test-settings', ['cpu-time', file], () => 'Saved the test command.', () => { S.ask = null; note('done', 'Saved the test command. The next run records CPU seconds.'); }, (no, lost, came) => { if (came) S.ask = null; note(came ? 'done' : 'refused', came ? CAME : no); });
-        }), cancel('cpu-cancel'));
-    }
+    } else if (a.kind === 'cpu') cpuPreview(el, a, file, cancel);
     return el;
   }
   // The items of an opened row's More menu: act, words, why it is disabled (null: it is not), and what it does.
@@ -651,7 +656,10 @@
       line.dataset.item = c.case;  // its key (parts/tests-rows.js PLACE)
       const b = button(`Put back a flaky case: ${name}`, 'btn-quiet', 'flaky-back', `Put back the flaky case ${c.case}`, () => send('test-close',
         [String(c.issue), `Put back from the Board's Tests page: the case "${name}" runs on card test steps again.`.slice(0, SAID_MAX)], () => `Put back: ${c.case}. Its flaky issue #${c.issue} is closed.`));
-      if (num(c.issue) === null || c.closed === true) { b.disabled = true; b.title = num(c.issue) === null ? 'It has no flaky issue to close. It stays off until its entries are 30 days old.' : `Its flaky issue #${c.issue} is closed, and it was kept off after that. It stays off until those entries are 30 days old.`; }
+      // Its entries leave the record when a flaky entry is added once they are 30 days old (flaky(), lib/flaky.sh), or
+      // at any age when `conveyor.sh flaky` finds the case gone from main's test files (flakyprune()).
+      const ends = 'a flaky entry recorded after they are 30 days old removes them, and so does taking the case out of the tests on main';
+      if (num(c.issue) === null || c.closed === true) { b.disabled = true; b.title = num(c.issue) === null ? `It has no flaky issue to close. It stays off while its entries stay on record: ${ends}.` : `Its flaky issue #${c.issue} is closed, and it was kept off after that. It stays off while those entries stay on record: ${ends}.`; }
       line.append(b, ' ', debugBtn(file, name, 'flaky'));
       el.append(line);
     });
@@ -671,8 +679,13 @@
   }
   // Both panels, each that is drawn (only: tests or set, the one panel; a collapsed one when it opens: S.ctxs, ctx.later); then the
   // control focused before (that node if kept, else the one with its action and key, not All for Waits), or the one asked for (S.keep), has the focus again.
+  // The head notices of the newest Tests part: a part the collapsed panels only folded (S.foldHeads, parts/tests-suite.js
+  // folded), else the one in S. Bug: a reply's draw gave Diff Scan the older part in S after a folded part.
+  const headNow = () => (S.foldHeads || shared.headChips)();
+  const headSaid = () => window.DASH_APP.use('release-scan').saidOf(headNow());
   function draw(only) {
-    window.DASH_APP.use('release-scan').heads(shared.headChips);  // Diff Scan's head notices follow this part
+    S.headSaid = headSaid();
+    window.DASH_APP.use('release-scan').heads(headNow);  // Diff Scan's head notices follow this part
     if (S.ctx.picking()) return;  // Show at every project: the page shows the project choice, a reply that came back draws no project over it
     const els = [S.el, S.setEl].filter(Boolean);
     const keep = S.keep || focusedAction(els); S.keep = null;
@@ -714,9 +727,9 @@
     if (S.repo !== undefined && view.repo !== S.repo) {
       S.open.clear(); S.filter = 'all'; S.query = ''; S.refused = null; S.ask = null;
       S.sel.clear(); S.answers = null; S.menu = null; S.edit.clear(); S.mapSent = null; S.mapRefused = null;
-      S.psSent = null;  // Run scan's state (parts/tests-patterns.js) is of the project it was sent for
+      // Run scan's state (S.psSent, parts/tests-patterns.js) is kept: each project's shows on that one alone.
     }
-    Object.assign(S, { raw: d, ctx, d: view, read, repo: view.repo });
+    Object.assign(S, { raw: d, ctx, d: view, read, repo: view.repo, foldHeads: null });
     if (view.repo !== null) {
       redraft();
       const after = (p) => read !== null && (p.at !== null && p.at !== undefined ? read >= p.at : read !== p.read);
@@ -732,7 +745,7 @@
       // One refused stays until the next action asked of its file; one sending with no POST in flight lost its answer
       // (another project was shown when it came).
       S.started.forEach((s, k) => {
-        if ((s.state === 'sending' && !S.busy) || (s.state === 'running' && (!s.id || actions().some((a) => a.id === s.id)))) S.started.delete(k);
+        if ((s.state === 'sending' && !S.busy) || (s.state === 'asked' && (!s.id || actions().some((a) => a.id === s.id)))) S.started.delete(k);
       });
       S.notes.forEach((n, k) => { if (n.state === 'sending' && !S.busy) S.notes.delete(k); });
       S.stopping.forEach((id) => { if (!actions().some((a) => a.id === id && live(a))) S.stopping.delete(id); });
@@ -746,6 +759,10 @@
     S.held = false;
     if (S.late) { S.late = false; setTimeout(draw, 0); }
   };
+  // Each Tests panel's tick (parts/app-feed.js, each second on the Tests tab): the Release Tier's chip turns to a warning
+  // as its last whole run passes the limit with no new part (releaseChip() reads the clock at a draw), so notices that
+  // differ from those drawn last draw again. Bug: an open view kept the normal colour until the Tests part changed.
+  const tick = () => { if (S.ctx && S.d && headSaid() !== S.headSaid) draw(); };
   document.addEventListener('pointerup', release, true);
   document.addEventListener('pointercancel', release, true);
   window.addEventListener('blur', release);
@@ -755,7 +772,7 @@
     shown, marks, look, timed, wallOnly, clockTook, COLS, say, button, row, section, setting, control, ACTS,
     FILES_MAX, RUNNER_WHY, ENDED, MODEL, OTHER, ID, BODY_MAX, TITLE_MAX, NO_SEAT, WAIT, SENDING, ta, ctlTests,
     actions, mmss, limitOf, used, seatOf, tmodel, hollowOf, proxyOf, proxySaid, hollowSaid, verdictOf, causesOf,
-    causeSaid, failsOf, caughtOf, partsOf, notCard, fixable, kindSaid, casesSaid, plural, failKinds, wholeCost, wallWhy,
+    causeSaid, failsOf, caughtOf, partsOf, fixable, kindSaid, casesSaid, plural, failKinds, wholeCost, wallWhy,
     runBy, asking, field, stepButtons, judged, rowActions, anyIssueUrl, near, draw };
   ['tests-mutation', 'tests-actions', 'tests-debug', 'tests-suite', 'tests-patterns', 'tests-reset', 'tests-sort', 'tests-rows'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
   const { mutDone, mutAsk, progress, mutNow, send, CAME, merge, start, verdictChip, live, box, rowAction, draftIssue,
@@ -771,7 +788,7 @@
     isEmpty: (d) => d.repo === null && !(Array.isArray(d.repos) && d.repos.length),
     empty(el, ctx) { el.append(ctx.state('empty', 'No tests to show', 'Conveyor did not run on this project on the build machine yet, so it has no test figures. Start Conveyor there, and they show here.')); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the tests', message)); },
-    render: render('tests'), folded: shared.folded,
+    render: render('tests'), folded: shared.folded, tick,
     // A value saved here waits for a snapshot begun after its answer, though the part be the same as the last.
     same(el, d, ctx) {
       const read = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
@@ -791,7 +808,7 @@
     isEmpty: (d) => d.repo === null && !(Array.isArray(d.repos) && d.repos.length),
     empty(el, ctx) { el.append(ctx.state('empty', 'No test settings to show', 'Conveyor did not run on this project on the build machine yet, so it has no test settings. Start Conveyor there, and they show here.')); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the test settings', message)); },
-    render: render('set'), folded: shared.folded,
+    render: render('set'), folded: shared.folded, tick,
     same(el, d, ctx) {
       const read = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
       if (S.pending.size && read !== S.read) render('set')(el, d, ctx);

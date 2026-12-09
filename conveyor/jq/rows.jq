@@ -15,10 +15,13 @@
 # does not follow a blocked line of a failed filing (filingfail: the card landed, then its filing failed: landfile(), lib/cardland.sh):
 # the push sent the change, not the follow-ups, so the card stays blocked with its reason and its kept review.
 # filingfail: its filing, or, on a line written before blocked lines had filing, none and the reason each such block
-# gives (revivefiling(), lib/gonewt.sh, too). rowsview.py filingfail and health() in lib/views.sh: the same rule.
+# gives (revivefiling(), lib/gonewt.sh, too). rowsview.py filingfail: the same rule.
 # ARCHPICK (lib/archive.sh) reads this def from here: its first line to the first line that ends with a semicolon.
 def filingfail: .step == "blocked" and (.filing == true or (.filing == null and (.reason | type) == "string"
   and (.reason | startswith("the card landed, but ") and contains("The findings are in the kept review"))));
+# notstage: a line that leaves the card at its stage (fold's .l below; rowsview.py NOTL): a closing line, a call beside
+# the review, a refused landing, a fit or a loopend. health() in lib/views.sh reads this def and filingfail from here.
+def notstage: .step | IN("landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend");
 # Why the fix loop ended on a review or filed line: its stop, with this card's own reviews (the record's pass, given as
 # own) and rounds then (card.sh loopstop()), else null. One line: history reviews (revdetail(), lib/donewhen.sh) reads it.
 def loopend: if (.stop | type) == "string" then {stop, own: .pass, rounds} else null end;
@@ -100,9 +103,10 @@ def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step |
                gate: (if .step == "lint" then .lint.gate else null end),
                # A lint line's commands (lintline()): the Board shows a row for each.
                lintCommands: (if .step == "lint" then .lint.commands else null end),
-               # A GO review has its tail too when it holds a finding the judge found outside the card's change (an OUTSIDE line, card.sh).
+               # A GO review has its tail too when it holds a finding the judge found outside the card's change (an OUTSIDE line, card.sh),
+               # sorted to its list (SELFHEALS) or declined (DECLINED: a GO the judge made by declining every finding).
                tail: (if .step == "blocked" or (.step == "test" and .result != "pass") or (.step == "review" and .result == "NO-GO") then .tail
-                 elif .step == "review" and (.tail // "" | test("(^|\n)(OUTSIDE|SELFHEALS): ")) then .tail else null end),
+                 elif .step == "review" and (.tail // "" | test("(^|\n)(OUTSIDE|SELFHEALS|DECLINED): ")) then .tail else null end),
                # A filed line's outside findings, each {finding, issue}: the Board names the follow-up of each under its review.
                outside: (if .step == "filed" then .outside else null end),
                failures: (if .step == "test" and .result != "pass" then .failures else null end),
@@ -135,8 +139,9 @@ def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step |
                ranCases: (if .step == "test" and .result == "pass" and .before == null and .rerun == null and .reused != true then .ranCases // {} else null end),
                ranWhole: (if .step == "test" and .result == "pass" and .before == null and .rerun == null and .reused != true then .ranWhole // [] else null end),
                # A test line, or the test step's start line, of the run before the first review (pretest(), lib/cardland.sh): the track draws
-               # that run and its fix apart from the Test step's.
-               before: (if .step == "test" or (.step == "start" and .of == "test") then .before else null end),
+               # that run and its fix apart from the Test step's. So too the start line of the review gate's lint before the first review
+               # (lintgate(), lib/lint.sh): the track keeps that card on the step it reached, not on Land.
+               before: (if .step == "test" or (.step == "start" and (.of == "test" or .of == "lint")) then .before else null end),
                # A start line of a wait (caphold(), releasewait(), landwait()): what it waits for, so the running hours
                # (rates(), jq/metrics.jq) leave the wait out.
                waitFor: (if .step == "start" then .waitFor else null end),
@@ -259,7 +264,7 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
           | .n += 1 | .gt = (if $x.step | IN("judge", "warm") then $gt else $x.time end)
           # A refused landing or a fit (land, fit: landrefused() and fitrec(), lib/claim.sh), or a loopend line (the stop of
           # the review before it: cardfix(), lib/card.sh), leaves the card at its stage.
-          | if $x.step | IN("landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend") then . else .l =($x | {step, result} + (if .before then {before} else {} end) + (if .step == "decision" then {decision} else {} end)) end
+          | if $x | notstage then . else .l =($x | {step, result} + (if .before then {before} else {} end) + (if .step == "decision" then {decision} else {} end)) end
           | .tc += $x.tokens.claude | .tx += $x.tokens.codex | .st += ($x.stalls // 0)
           # A failed run before the first review (before: "review", pretest(), lib/cardland.sh) is no failed Test step: the
           # review fixes after it are the review loop's, not the landing's.

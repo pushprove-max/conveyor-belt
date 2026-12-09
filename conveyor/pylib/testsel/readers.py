@@ -110,6 +110,48 @@ def ran_lines(rows: Iterable[tuple[str, str, str, str, str]], hs: Hunks) -> list
         return [r[0] for r in rows]
 
 
+def moved_lines(rows: Iterable[tuple[str, str, str, str, str]], hs: Hunks) -> list[tuple[str, str] | None]:
+    """lib/testlines.sh linesmove(): the lines and gaps of each row (test, source, blob, lines, gaps) as the new blob
+    has them, moved by the hunks of its source and blob (hunks(): of that blob against the new one). A line after a
+    hunk's old lines (after line a, for a hunk that only adds) moves by the new count less the old. A line a hunk
+    changes becomes each of the hunk's new lines, or, for a hunk that only removes, the line before them: the row then
+    claims more lines than the test ran, never fewer, so a later change near them still runs the test. Bug: such a row
+    stayed of the old tree (a fix of whitespace alone keeps the pass, codesame()), and linesoff() put it off at the
+    next fix, so the test ran again though no fix touched a line it ran. None for a row whose hunks are not on record
+    (a `!`) or whose ranges cannot be read: the row stays as it is."""
+    res: list[tuple[str, str] | None] = []
+    for _, s, b, ln, g in rows:
+        h = hs.get(f"{s}\t{b}")
+        try:
+            res.append(None if h is None else (_moved(ln, h), _moved(g, h)))
+        except ValueError:
+            res.append(None)
+    return res
+
+
+def _moved(sp: str, h: list[tuple[int, int, int]]) -> str:
+    """moved_lines() of one range list (`3-7,12`, `-` for none) by the hunks (old start, old count, new count) h."""
+    to: set[int] = set()
+    for x0, y in _spans(sp):
+        for x in range(x0, y + 1):
+            d = 0
+            for a, n, m in h:
+                if n > 0 and a <= x < a + n:
+                    to.update(range(a + d, a + d + m) if m else [a + d - 1])
+                    break
+                if a < x if n == 0 else a + n - 1 < x:
+                    d += m - n
+            else:
+                to.add(x + d)
+    out: list[list[int]] = []
+    for x in sorted(v for v in to if v > 0):
+        if out and out[-1][1] + 1 == x:
+            out[-1][1] = x
+        else:
+            out.append([x, x])
+    return ",".join(str(a) if a == b else f"{a}-{b}" for a, b in out) or "-"
+
+
 def less_shared(changes: list[Change], shared: Iterable[str]) -> list[Change]:
     """lessshared(): the changes less those of a file the test map marks as shared."""
     s = set(shared)

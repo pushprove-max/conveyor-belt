@@ -186,12 +186,20 @@
       if (good(t)) { DRAFT = null; send('suite-machine', argsOf({ kind: 'ssh', target: t.target, dir: t.dir })); }
     });
     // A target or folder being typed is not the saved box: Check stays off until Use this box saves it, and the row is
-    // marked a draft at once (the setup's Keep as shown and Next wait on it, onbDrafted), with no redraw.
+    // marked a draft at once (the setup's Keep as shown and Next wait on it, onbDrafted), with no redraw. Typed back to
+    // the saved box's own, it is the saved box again: no draft, Use this box off and Check as for the saved box. A
+    // probe draw (S.probe, the setup's preview of a machine not saved) is over by the time a key is typed, so the row
+    // keeps what its draw was: Check stays off in the preview.
+    const probe = !!S.probe;
+    let cur = { target: v.target, dir: v.dir };
     const edit = (k) => (t) => {
-      DRAFT = Object.assign({ repo: S.d.repo }, typed(), { [k]: t }); save.disabled = !good(DRAFT);
-      box.dataset.draft = 'true';
-      const go = box.querySelector('[data-act="suite-check"]');
-      if (go) go.disabled = true;
+      cur = { ...cur, [k]: t };
+      const saved = kindOf(c) === 'ssh' && cur.target === text(m.target) && cur.dir === text(m.dir), go = box.querySelector('[data-act="suite-check"]');
+      DRAFT = saved ? null : { repo: S.d.repo, ...cur };
+      save.disabled = saved || !good(cur);
+      box.dataset.draft = String(!saved);
+      if (saved) (box.closest('.rules-row') || box).querySelectorAll('[data-draft]').forEach((x) => { x.dataset.draft = 'false'; });
+      if (go) go.disabled = !saved || OUT || probe;
     };
     save.disabled = !good(v) || (!d && kindOf(c) === 'ssh');
     box.append(field('ssh target', 'suite-ssh-target', v.target, edit('target')), field('Folder there', 'suite-ssh-dir', v.dir, edit('dir')), save);
@@ -503,13 +511,12 @@
   // default, has a review fix or a test fix resume the card's warm session; Fresh starts each one in a new session. A
   // record without it (an older engine) is drawn disabled, so the setup does not ask it. Undo sends the value it had.
   function rulesFixSession(el, c) {
-    const known = !!c && (c.fixSession === 'resume' || c.fixSession === 'fresh'), now = known ? c.fixSession : 'resume', name = 'Fix session';
+    const known = !!c && (c.fixSession === 'resume' || c.fixSession === 'fresh'), now = known ? c.fixSession : 'resume', [name, what] = ROWCOPY['fix-session'];
     const to = (v) => () => { if (known && now !== v) send('fix-session', [v], null, ['fix-session', [now]]); };
     const res = choice('Resume', 'fix-session-resume', `${name}: resume`, now === 'resume', to('resume'));
     const fresh = choice('Fresh', 'fix-session-fresh', `${name}: fresh`, now === 'fresh', to('fresh'));
     res.disabled = fresh.disabled = !known;
-    el.append(row('fix-session', name, 'A review fix or a test fix resumes the card\'s build session, or starts a new session with the same prompt.',
-      seg(name, res, fresh), known ? null : S.ctx.h('span', 'board-from', 'needs a newer Conveyor')));
+    el.append(row('fix-session', name, what, seg(name, res, fresh), known ? null : S.ctx.h('span', 'board-from', 'needs a newer Conveyor')));
   }
   // Build prompt: the record's buildPrompt (`control build-prompt full|lean`, buildlean() in lib/buildprompt.sh). A
   // record without it reads as Full, the default. With no record, or a value the engine does not take, the switch is
@@ -540,7 +547,7 @@
   window.DASH_APP.part('rules-suite', function (shared) {
     ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg } = shared);
     // MUT_WHEN, MUT_MIN, SERENA_ROLES, the suite machine's kinds and its control: the Presets editor's rows and preview.
-    return { rulesSuite, rulesMode, rulesNightly, nightlyNow,rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, OVERLAP, rulesSerena, rulesPushBatch, rulesReviews, reviewsNow, reviewStopChips, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs,
+    return { rulesSuite, rulesMode, rulesNightly, nightlyNow, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, OVERLAP, rulesSerena, rulesPushBatch, rulesReviews, reviewsNow, reviewStopChips, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs,
       MUT_WHEN, MUT_MIN, SERENA_ROLES, SUITE_KINDS: KINDS.map(([k, name]) => [k, name]), presetMachine, presetMachineBad };
   });
 })();

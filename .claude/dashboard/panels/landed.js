@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Landed today: the cards that landed, or closed their issue as already fixed or as the umbrella of a split. Its part:
-// {day, cards, count, byRepo} (count: every card of the day, the head's tile, and byRepo each project's, the count of
-// the project the page filters to; cards: the newest each snapshot keeps); a card is
+// Landed today: the cards that landed, or closed their issue as already fixed, or closed as the umbrella of a split
+// (its issue stays open until its slices land). Its part: {day, cards, count, byRepo} (count: the day's landings, every
+// card of the day but a split's umbrella, the head's tile, and byRepo each project's, the count of the project the page
+// filters to; cards: the newest each snapshot keeps); a card is
 // {repo, card, issue, title, url, parent, step, time, start, tookSec, earlier, usd, reviews, followups, pushed, rounds, fixes, track, batch, rollout, split}:
 // rollout is its rollout actions ({action, fails, place} each: a step an operator takes to deploy it, no finding);
 // rounds is its reviews in order (round, verdict, counts by level), fixes its fix rounds, track its six steps, start when its
@@ -34,6 +35,12 @@ const REPO_COUNT = (d, repo, cs) => {
   const o = d.byRepo && typeof d.byRepo === 'object' && Object.prototype.hasOwnProperty.call(d.byRepo, repo) ? d.byRepo[repo] : null;
   return o && typeof o.count === 'number' && Number.isFinite(o.count) ? o.count : cs.filter(LANDING).length;
 };
+// The rules of File on GitHub, with no page (dashboard-logic.landed.test.mjs). committed: a card that landed a commit,
+// whose landed line names one (the only card `conveyor.sh cardissue` files for). fileable: such a card whose record
+// as a card with no GitHub issue is still kept, which the snapshot shows by giving its body, a string: `cardissue`
+// files from that record, and refuses a card whose record was dropped (an old record's body is not given either).
+const committed = (c) => c.step === 'landed' && typeof c.sha === 'string' && c.sha !== '';
+window.DASH_LANDED_RULES = { committed, fileable: (c) => committed(c) && typeof c.body === 'string' };
 window.DASH_APP.panel({
   id: 'landed',
   title: 'Landed today',
@@ -91,8 +98,7 @@ window.DASH_APP.panel({
     const keyOf = (c) => `${c.repo}/${c.card}`;
     // A split part shut as done on main (`conveyor.sh shut <card> --done`): landed, with no commit to push or file.
     const onMain = (c) => c.step === 'landed' && c.sha === '';
-    // A card that landed a commit: its landed line names one (the only card `conveyor.sh cardissue` files for).
-    const committed = (c) => c.step === 'landed' && typeof c.sha === 'string' && c.sha !== '';
+    const { committed, fileable } = window.DASH_LANDED_RULES;
     // The umbrella of a split, closed with its parts still to land: not already fixed (ctx.splitNotBuilt, app-track.js).
     const split = ctx.splitNotBuilt;
     // The record of a card with no GitHub issue (body: the words it came from): its text, folded and formatted (ctx.md:
@@ -104,7 +110,8 @@ window.DASH_APP.panel({
       box.append(text);
       // A card closed as already fixed landed nothing, nor did a split part shut as done on main (`shut <card> --done`:
       // a landed line with no commit), nor a row with no sha read, and `cardissue` files only for a card that landed a
-      // commit (a landed line with a sha): no button.
+      // commit (a landed line with a sha): no button. Nor for one whose record was dropped (fileable): `cardissue`
+      // files from it.
       if (!committed(c)) return box;
       if (typeof c.filedUrl === 'string' && c.filedUrl) {
         const a = h('a', 'issue-link', typeof c.filed === 'number' ? `Filed as #${c.filed}` : 'Filed on GitHub');
@@ -112,6 +119,7 @@ window.DASH_APP.panel({
         box.append(a);
         return box;
       }
+      if (!fileable(c)) return box;
       const b = h('button', 'btn btn-quiet', 'File on GitHub');
       b.type = 'button'; b.dataset.act = 'card-issue'; b.disabled = !!(f && f.busy);
       b.setAttribute('aria-label', `File an issue on GitHub from card ${c.card}, with its title and text`);
@@ -145,10 +153,11 @@ window.DASH_APP.panel({
       if (!rounds.length || rounds[rounds.length - 1].verdict !== 'NO-GO' || !ups.length) return null;
       const chip = ctx.chip(`${ups.length} became ${ups.length === 1 ? 'a follow-up' : 'follow-ups'}`, 'info'), repo = ctx.text.repoOf(c);
       const p = h('p', 'row-meta');
-      if (ups.length !== 1 || !repo || !Number.isInteger(ups[0]) || ups[0] < 1) { p.append(chip); return p; }
-      const a = h('a', `${chip.className} follow-chip`);
-      a.append(...chip.childNodes);
-      a.href = `${repo}/issues/${ups[0]}`; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      // The link as every issue link is made (ctx.issueLink: a GitHub issue's address only), with the chip's look.
+      const a = ups.length === 1 && repo && Number.isInteger(ups[0]) && ups[0] > 0 ? ctx.issueLink({ issue: ups[0], url: `${repo}/issues/${ups[0]}` }) : null;
+      if (!a || a.tagName !== 'A') { p.append(chip); return p; }
+      a.className = `${chip.className} follow-chip`;
+      a.replaceChildren(...chip.childNodes);
       p.append(a);
       return p;
     };
@@ -193,7 +202,7 @@ window.DASH_APP.panel({
       const took = ctx.dur(c.tookSec);
       // When it was picked up and its overall time to the landing; then when it landed.
       meta.append(ctx.tag(c.repo),h('span', null, c.start ? `started ${ctx.when(c.start)}` : 'start not read'), took ? ctx.earlierTip(h('span', null, `${took} overall`), c.earlier) : h('span', null, 'overall time not read'),
-        h('span', null, `landed ${ctx.clock(c.time)}`), h('span', null, `${c.reviews} ${c.reviews === 1 ? 'review' : 'reviews'}`), h('span', 'num', ctx.money(c.usd, c.estimate === true)));
+        h('span', null, `landed ${ctx.clock(c.time)}`), h('span', null, `${c.reviews} ${c.reviews === 1 ? 'review' : 'reviews'}`), h('span', 'num row-cost', ctx.money(c.usd, c.estimate === true)));
       if (Array.isArray(c.followups) && c.followups.length) meta.append(h('span', null, `follow-ups ${c.followups.map((n) => `#${n}`).join(' ')}`));
       parts.push(head, meta);
       // A card with no issue always has its record: its body can be missing (an old record dropped), and then says no text.

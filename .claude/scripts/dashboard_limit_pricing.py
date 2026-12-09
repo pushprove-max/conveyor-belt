@@ -345,7 +345,7 @@ def card_costs(part, lines=None, kept=None, dest=None):
         return not counted(step.get("usage")) and not any(isinstance(a, dict) and counted(a.get("usage")) for a in also)
 
     def step_usd(step, models):
-        """usd() of the step, with an unread step's alsoUsed ([{model, usage}]: what an earlier try on another model
+        """usd() of the step, with an unread step's alsoUsed ([{model, usage, stats}]: what an earlier try on another model
         counted, or one that named other models that ran it: TRYFOLD, conveyor/lib/session.sh) added, each priced as
         usd() prices every step, a review's as a build's: at the models that try said ran it (its stats), else the
         model it asked for. So its estimate holds every token counted;

@@ -290,12 +290,13 @@
 # cost.unpriced (newest step first; steps of one time in their order) and declinedRest (and pushedCards, above). Each list whole is in HISTORY, written by every snapshot as it
 # ends; `conveyor.sh history` prints it, and the Board reads it when a panel that shows them opens. historySum: the
 #   cksum of that history as written, less every waitMaxSec and runSec in metrics.cards (thisRun's too), which grow
-#   with the clock while a card is blocked or open, and less metrics.origins, which moves with the clock too (null when
-#   it could not be written); the Board reads the history again only when
+#   with the clock while a card is blocked or open, less metrics.origins, which moves with the clock too, and less day,
+#   which the Board compares on its own (null when it could not be written); the Board reads the history again only when
 #   it or the day changed.
 # health: the health record, which names builderCap, models and efforts as in force (the control record's, else the seed's),
 #   and timesPlan, what Record test times would do while its untimed is above 0 (timesplan(), lib/setup.sh: {kind: report |
-#   wrap | card | any, ...}), else null.
+#   wrap | card | any, ...}), else null. Its runState is the state the control record would give with mode run (null
+#   when the record does not read: Machine, pylib/snapshot/healthrun.py), its nowMax NOWMAX (lib/control.sh).
 # testSlots: the machine's test-slot pool (lib/slots.sh), {used: the slots a test run holds now, of: the pool's size};
 #   null when the pool cannot be read.
 # testSkip: the rule Skip the Test step (rules.testskip of the control record, testskip(), lib/testrun.sh), true or
@@ -303,8 +304,9 @@
 # flaky: the cases of the flaky-test record (lib/flaky.sh) with entries in the last FLAKY_DAYS days to the health
 #   record's time, or marked off by an older entry the record keeps (FLAKY_KEEP, as flakyoff() reads them all), most
 #   entries first: case, count (the entries in those FLAKY_DAYS days), cards (how many of those a card's test step
-#   added, with its card: the Health panel's Fix failures shows only then, as only a card's step is a failure the
-#   Tests page can fix; a push's, a nightly run's or a Board user's has none), issue (the one last filed for it, else null),
+#   added, with its card and no note, on or after the Test history start (testsFrom): the Health panel's Fix failures
+#   shows only then, as only such a step is a failure the Tests page can fix; a push's, a nightly run's or a Board
+#   user's has none, and flakycard()'s has the card's verdict), issue (the one last filed for it, else null),
 #   files (the test files the case counts for, lib/testfiles.sh caseowners: a runner's case, its case file too), closed
 #   (that issue is not among the listed open issues; false with none filed or the open issues not listed: Put back has
 #   no issue to close when true), off (flakyoff() keeps it off card test steps: with an issue filed, while that issue is
@@ -347,7 +349,8 @@
 #   landedAfter (how many landed after 1, 2, 3 and more reviews of their own run), firstGo (the share of them whose
 #   first review of their own run was GO, as firstReview below; null when none had a review), firstGoCount (how many
 #   of them, whole) and firstGoOf (how many had one). today, week and perLanded are the dollars of the steps that are priced: todayLeftOut,
-#   weekLeftOut and perLandedLeftOut count the steps each leaves out for having no price, todayEstimate,
+#   weekLeftOut and perLandedLeftOut count the steps each leaves out for having no price, todayExact is today's
+#   dollars of the steps priced exactly (the ones the daily limits count, dayspent()), todayEstimate,
 #   weekEstimate and perLandedEstimate the steps of each priced as an estimate, unpricedSteps is
 #   the 7 days' count and unpriced lists those steps ({card, issue, step, time, why}); all three figures are null
 #   only when the price table cannot be run. cards, one row for every card with a step that ended in the 7
@@ -448,7 +451,8 @@ SNAPKEEP=20 PUSHKEEP=100
 # the full test's (fulltest()). One under way is counted from its runner's marks (suiteprog(); a red full test's, while
 # its failed cases run alone, from those kept as its run ended), and says main moved once
 # main's head is not the one its suite started on (the record's main); a red release's, while its failed cases run alone,
-# from the counts its record keeps (commands/release-prep.sh relsuite()). A release record left
+# from the counts its record keeps (commands/release-prep.sh relsuite()); a release that took over another run's suite
+# result (its record's suiteResult), from the counts its record kept with it. A release record left
 # running with its lock free was ended from outside before it could say so: stopped, when the record was last written.
 # A full test's run left so is shown as the line the next ask records for it: an error, with its reason.
 # heals.sh (HEALOFJQ; its healspos.sh: healsmap(), HEALSPOSJQ) only when not loaded yet: a second load resets its marks.

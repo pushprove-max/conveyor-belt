@@ -14,7 +14,7 @@
 # dashboard_stream.py keeps in stream.json and publishes with --publish: data.js built again at once from that and
 # the other parts as the last cycle read them (cache/part-*.json), so a card's step is on the page in seconds while
 # the usage limit, the decisions and the lanes keep the cycle's pace. A cycle reads Conveyor itself (the one ssh
-# command below) only when stream.json is not fresh: the feed is not running.
+# command below) only when neither stream.json nor stream-alive.json is fresh (stream_conv): the feed is not running.
 #
 # What it reads, each read only:
 #   conveyor  `conveyor.sh snapshot` for every record conveyor/host.json names, in one ssh command to that host
@@ -189,6 +189,13 @@ onhost() {
     timeout -k 2 "$SSH_LIMIT" ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "$target" "$1"
   else timeout -k 2 "$SSH_LIMIT" bash -c "$1"; fi
 }
+# hostwhy <error file> <exit> -- why an onhost read failed, for its message: the last line of its errors, cut to 200
+# characters, or, when the time limit ended it before it wrote one (exit 124 or 137), that it gave no answer in time.
+hostwhy() {
+  local w; w=$(tail -n 1 "$1" 2>/dev/null | tr -d '\r' | cut -c1-200)
+  case $w:$2 in :124|:137) w="no answer in $SSH_LIMIT s" ;; esac
+  printf '%s' "$w"
+}
 
 # --check, for doctor (conveyor/lib/setup.sh): whether the Board reads the project where the host file says Conveyor
 # runs (hostof), by the read every panel takes: the snapshot of every record (conveyor). Prints where, or why it
@@ -336,20 +343,25 @@ limit() {
 # that carry one, each such line read, so one long message cannot hide it.
 latest_cwd() { grep -F '"cwd":' "$1" 2>/dev/null | jq -rR 'fromjson? | .cwd? | strings | select(test("\n") | not)' 2>/dev/null | tail -n 1; }
 
-# One lane's worktree on this machine: {present, branch, ahead, subject, first, dirty, run}. ahead is the commits it
+# One lane's worktree on this machine: {present, branch, ahead, subject, first, dirty, tracked, run}. ahead is the commits it
 # has that main does not, subject the newest of them and first the oldest (the title Conveyor gives a card of a
-# branch that names no issue); dirty counts its files with an uncommitted change, new files too. run is the newest Claude
+# branch that names no issue); dirty counts its files with an uncommitted change, new files too, and tracked those of
+# them git already tracks (the changes lane fast land and reset refuse: lanehere, conveyor/lib/lane.sh). run is the newest Claude
 # session in the folder (begun there, or working there now): when it began, when its record last moved, whether
 # that was in the last ACTIVE seconds, and how its first prompt opens. A folder that is not there is {present: false}.
 lane() { # <worktree>
-  local d=$1 br ahead=null subj='' first='' dirty=null f g c cwd run=null
+  local d=$1 br ahead=null subj='' first='' dirty=null tracked=null st f g c cwd run=null
   [ -e "$d/.git" ] || { echo '{"present":false}'; return 0; }
   br=$(git -C "$d" symbolic-ref -q --short HEAD 2>/dev/null) || br=''
   if ahead=$(git -C "$d" rev-list --count main..HEAD 2>/dev/null); then
     [ "$ahead" = 0 ] || { subj=$(git -C "$d" log -1 --format=%s 2>/dev/null); first=$(git -C "$d" log --reverse --format=%s main..HEAD 2>/dev/null | head -n 1); }
   else ahead=null; fi
-  dirty=$(git -C "$d" status --porcelain --untracked-files=all 2>/dev/null | grep -c .) || dirty=${dirty:-0}
+  st=$(git -C "$d" status --porcelain --untracked-files=all 2>/dev/null)
+  dirty=$(grep -c . <<<"$st") || dirty=${dirty:-0}
   [[ $dirty =~ ^[0-9]+$ ]] || dirty=null
+  # A line of a new file starts ??; each other line is a tracked change.
+  tracked=$(grep -c '^[^?]' <<<"$st") || tracked=${tracked:-0}
+  [[ $tracked =~ ^[0-9]+$ ]] || tracked=null
   # The newest record in the folder's ~/.claude/projects entry (Claude Code's folder naming; twin of pp_session_log).
   f=$(ls -t "$HOME/.claude/projects/$(sed 's/[^a-zA-Z0-9]/-/g' <<<"$d")"/*.jsonl 2>/dev/null | head -1)
   # Claude Code files a session under the folder it began in, and each record carries the folder it works in now
@@ -378,8 +390,8 @@ lane() { # <worktree>
          if $o == null or (.s and .t) then ., break $done else empty end)) as $r
       | {startedAt: $r.s, lastAt: ($last | todate), active: ($now - $last < $active),
          topic: ($r.t | if . then gsub("\\s+"; " ") | .[0:160] else null end)}' "$f" 2>/dev/null) || run=null
-  jq -cn --arg b "$br" --argjson a "$ahead" --arg s "$subj" --arg f "$first" --argjson d "$dirty" --argjson run "${run:-null}" \
-    'def n: if . == "" then null else . end; {present: true, branch: ($b | n), ahead: $a, subject: ($s | n), first: ($f | n), dirty: $d, run: $run}'
+  jq -cn --arg b "$br" --argjson a "$ahead" --arg s "$subj" --arg f "$first" --argjson d "$dirty" --argjson t "$tracked" --argjson run "${run:-null}" \
+    'def n: if . == "" then null else . end; {present: true, branch: ($b | n), ahead: $a, subject: ($s | n), first: ($f | n), dirty: $d, tracked: $t, run: $run}'
 }
 # The lanes of every record of the host file, in its order: {records: [{repo, fast, research}]}. A lane is read from
 # the folder the record's lanes.fast.worktree or lanes.research.worktree names on this machine (a path starting ~/
@@ -413,7 +425,7 @@ lanes() {
 # pluginBugsFile, pluginBugsUrl, pluginNotes}], error}; pluginBugs: how many plugin problems it noted (plugin-bugs.md,
 # conveyor/foreman/stop.sh), pluginBugsFile: that file, pluginBugsUrl: its copy in the Board's folder
 # (plugin-bugs/<first project>.txt, which the page server serves, as a browser opens no file:// link from an https
-# page), pluginNotes: each note as {at, card, text, line} (stop.sh's "- <at> · card <card> · <text>"; at and card null
+# page), pluginNotes: each note listed (a price note a filed line names is not, below) as {at, card, text, line} (stop.sh's "- <at> · card <card> · <text>"; at and card null
 # for a line in no such form; line: the whole line, which the page's Dismiss names to POST /plugin-dismiss); all three
 # null when it noted none. A Foreman's folder is foreman/ in the state folder of its first project (lib.sh's FD), which is the host file's stateDir for the host file's own checkout and that
 # checkout's conveyor/state for any other (conveyor.sh's ST); the host file's own checkout is the one its main leads to, links followed, as the engine compares them. held: a session holds the role
@@ -423,7 +435,7 @@ lanes() {
 # folder is read there (checkout_of); with no such checkout, the host file's stateDir for its own checkout, else the Board's own foremen/<first project>/ (no Foreman runs here, and the host's notes need a folder on this machine). A main that is also a path here (the same path on both machines) is read here as it is. With an ssh target, the loop on
 # the host notes a model with no built-in price in the host's folder (noprice(), conveyor/lib/control.sh), which this machine does not read: each such note the snapshot of one of the Foreman's projects
 # gives (priceNotes, in <conveyor part>) is added to the folder read here, under the lock the loop takes. Once a model: price-notes.txt in the folder lists the models added, so a note dismissed or filed
-# here does not come back; and none for a model a note in the file already names. A note so added whose model a snapshot names as filed or dismissed on the host (priceFiled) is taken out here, unless filed here; while no snapshot gives priceFiled, one the snapshots of all the Foreman's projects no longer give is. A file can hold a filed line beside the note (stop.sh no longer adds one, but an older file can have it): the note of a model a filed line names is not listed (pluginNotes) or counted (pluginBugs), so Health does not offer File on GitHub for it again. The host's repeated-block notes (repeatnote(), conveyor/lib/repeats.sh; repeatNotes) are added the same way, once a signature (repeat-notes.txt), and none is taken out here.
+# here does not come back; and none for a model a note in the file already names. A note so added whose model a snapshot names as filed or dismissed on the host (priceFiled) is taken out here, unless filed here; while no snapshot gives priceFiled, one whose model no snapshot of the Foreman's projects gives a note for is. A file can hold a filed line beside the note (stop.sh no longer adds one, but an older file can have it): the note of a model a filed line names is not listed (pluginNotes) or counted (pluginBugs), so Health does not offer File on GitHub for it again. The host's repeated-block notes (repeatnote(), conveyor/lib/repeats.sh; repeatNotes) are added the same way, once a signature (repeat-notes.txt), and none is taken out here.
 # checkout_of <repo> [<ledger>]: the main checkout on this machine whose remote the pack names (.remote, default
 # origin) has that repository's name as the last part of its address (lib.sh's repo_name), looked for in the
 # checkout holding the record's ledger, then in the folders beside the Board's own checkout. Nonzero when none has.
@@ -441,7 +453,9 @@ checkout_of() {
   return 1
 }
 foremen() { # <conveyor part>
-  local cfg=$HOST_FILE rows projects main hm sd ssh led here dir sid since wake f out='[]' waiting host engine target recs why remote bugs url away none
+  local cfg=$HOST_FILE rows projects main hm sd ssh led here dir sid since wake f out='[]' waiting host engine target recs why remote bugs url away none fn
+  # The model a price note (noprice()'s form) names, for each jq program below that reads one.
+  local pm='def pmod: capture(" · No built-in price for (?<m>[^ :]+): ").m;'
   # The copies are made again each read: a Foreman whose notes are gone has none left.
   rm -rf "$OUT/plugin-bugs"
   [ -e "$cfg" ] || cfg=$PP_MAIN/conveyor/host.json
@@ -474,7 +488,8 @@ foremen() { # <conveyor part>
     fi
     dir=$main/conveyor/state
     [ -z "$sd" ] || { [ "$main" != "$hm" ] && [ "$(cd "$main" 2>/dev/null && pwd -P)" != "$(cd "$hm" 2>/dev/null && pwd -P || echo "$hm")" ]; } || dir=$sd
-    if [ -n "$none" ] && [ "$dir" != "$sd" ]; then dir=$OUT/foremen/$(jq -r '.[0] | gsub("[^A-Za-z0-9._-]"; "_")' <<<"$projects"); else dir=$dir/foreman; fi
+    fn=$(jq -r '.[0]' <<<"$projects"); fn=${fn//[^A-Za-z0-9._-]/_}
+    if [ -n "$none" ] && [ "$dir" != "$sd" ]; then dir=$OUT/foremen/$fn; else dir=$dir/foreman; fi
     # The host's notes for models with no built-in price (noprice()'s form) and its repeated-block notes (repeatnote()'s, lib/repeats.sh), one line each: once a model or signature, as the ledger (price-notes.txt, repeat-notes.txt) lists.
     [ -z "$away" ] || ( mkdir -p "$dir" && { flock -w 30 9 || exit 1
       while IFS= read -r -d '' k && IFS= read -r -d '' m && IFS= read -r -d '' n && IFS= read -r -d '' l; do
@@ -482,36 +497,37 @@ foremen() { # <conveyor part>
         grep -qF -- "$n" "$dir/plugin-bugs.md" 2>/dev/null \
           || { [ -s "$dir/plugin-bugs.md" ] || printf '# Plugin problems the Foreman noted (for the conveyor-belt repo)\n\n'; printf '%s\n' "$l"; } >> "$dir/plugin-bugs.md" || continue
         printf '%s\n' "$m" >> "$dir/$k"
-      done < <(jq -j --argjson p "$projects" '.records | arrays | .[] | objects | select(.repo | IN($p[])) | .snap | objects | def one: strings | select(test("[\\r\\n]") or contains("\u0000") | not);
-          ((.priceNotes | arrays | .[] | one | select(test("^- [^ ]+ · card - · No built-in price for (claude|gpt)-[A-Za-z0-9._\\[\\]-]+: ")) | capture(" · No built-in price for (?<m>[^ :]+): ").m as $m | ["price-notes.txt", $m, " · No built-in price for \($m): ", .]),
+      done < <(jq -j --argjson p "$projects" "$pm"'.records | arrays | .[] | objects | select(.repo | IN($p[])) | .snap | objects | def one: strings | select(test("[\\r\\n]") or contains("\u0000") | not);
+          ((.priceNotes | arrays | .[] | one | select(test("^- [^ ]+ · card - · No built-in price for (claude|gpt)-[A-Za-z0-9._\\[\\]-]+: ")) | pmod as $m | ["price-notes.txt", $m, " · No built-in price for \($m): ", .]),
            (.repeatNotes | arrays | .[] | one | select(test("^- [^ ]+ · card [^ ]+ · Repeated block: .+? \\([0-9]+ cards in [0-9]+ days\\): ") and (test("filed as #"; "i") | not)) | capture(" · Repeated block: (?<s>.+?) \\([0-9]+ cards in [0-9]+ days\\): ").s as $s | ["repeat-notes.txt", $s, " · Repeated block: \($s) (", .])) | .[] | ., "\u0000"' "$1" 2>/dev/null)
       # A copy not filed here goes when a snapshot names its model as filed or dismissed on the host (priceFiled). While
-      # no snapshot gives priceFiled, one the snapshots of all the Foreman's projects no longer give goes instead: a note
-      # they only stop giving may still be open on the host (the project that noted it left the group).
-      cur=$(jq -ce --argjson p "$projects" '[.records | arrays | .[] | objects | select(.repo | IN($p[]))]
-          | select(length > 0 and all(.snap.priceNotes | type == "array")) | {n: [.[].snap.priceNotes[] | strings],
+      # no snapshot gives priceFiled, one whose model no snapshot of the Foreman's projects gives a note for goes instead: a
+      # note they only stop giving may still be open on the host (the project that noted it left the group). The model, not
+      # the line: another project of the group can give the same model's note with another time, which the loop above skips.
+      cur=$(jq -ce --argjson p "$projects" "$pm"'[.records | arrays | .[] | objects | select(.repo | IN($p[]))]
+          | select(length > 0 and all(.snap.priceNotes | type == "array")) | {n: [.[].snap.priceNotes[] | strings | pmod],
             f: any(.[]; .snap.priceFiled | type == "array"), g: [.[].snap.priceFiled | arrays | .[] | strings]}' "$1" 2>/dev/null) || exit 0
       b=$dir/plugin-bugs.md k=$dir/price-notes.txt
       [ -s "$b" ] && [ -s "$k" ] || exit 0
-      gone=$(jq -Rnc --argjson c "$cur" --rawfile k "$k" '($k | split("\n")) as $k | [inputs
+      gone=$(jq -Rnc --argjson c "$cur" --rawfile k "$k" "$pm"'($k | split("\n")) as $k | [inputs
           | select(test("^- [^ ]+ · card - · No built-in price for [^ :]+: ") and (test("filed as #"; "i") | not))
-          | {l: ., m: capture(" · No built-in price for (?<m>[^ :]+): ").m} | select(. as $o | ($k | index([$o.m]) != null)
-            and if $c.f then $c.g | index([$o.m]) != null else $c.n | index([$o.l]) == null end)]' "$b") || exit 1
+          | {l: ., m: pmod} | select(. as $o | ($k | index([$o.m]) != null)
+            and if $c.f then $c.g | index([$o.m]) != null else $c.n | index([$o.m]) == null end)]' "$b") || exit 1
       [ "$gone" != '[]' ] || exit 0
       # Its model leaves price-notes.txt too, so the note comes back when a snapshot gives it again (a group of the
       # Foreman's split for a time, and the note was in a project's snapshot this folder did not read). Each file is
       # written in a copy that keeps its mode, then moved over it.
       cp -p -- "$b" "$b.new" && jq -Rr --argjson g "$gone" '. as $l | select($g | any(.l == $l) | not)' "$b" > "$b.new" && mv -- "$b.new" "$b" || exit 1
       cp -p -- "$k" "$k.new" && jq -Rr --argjson g "$gone" '. as $m | select($g | any(.m == $m) | not)' "$k" > "$k.new" && mv -- "$k.new" "$k"; } 9>>"$dir/noprice.lock" ) \
-      || echo "dashboard: the host's notes could not be added to $dir/plugin-bugs.md" >&2
+      || echo "dashboard: the host's notes could not be added to or taken out of $dir/plugin-bugs.md" >&2
     sid='' since=''; { read -r sid since < "$dir/session"; } 2>/dev/null || true
     [[ $since =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || since=''
     wake=$(stat -c %Y "$dir/last-wake.txt" 2>/dev/null) && wake=$(iso "$wake") || wake=''
     waiting=$(for f in "$dir"/pending/*.wake; do [ ! -f "$f" ] || head -n 1 "$f" | cut -c1-200; done | jq -Rc . | jq -cs .) || waiting='[]'
     notes=$({ grep '^- ' "$dir/plugin-bugs.md" 2>/dev/null || true; } | jq -Rc '(capture("^- (?<at>[^ ]+) · card (?<card>[^ ]+) · (?<text>.*)$")
-      // {at: null, card: null, text: ltrimstr("- ")}) + {line: .}' | jq -cs 'def mod: (.line | capture(" · No built-in price for (?<m>[^ :]+): ").m) // null; def filed: .line | test("filed as #[1-9][0-9]*[[:space:]]*\\.? · evidence: "; "i"); [.[] | select(filed) | mod | strings] as $f | map(select(filed or (mod as $x | $x == null or ($f | index([$x]) == null))))') || notes='[]'
+      // {at: null, card: null, text: ltrimstr("- ")}) + {line: .}' | jq -cs "$pm"'def mod: (.line | pmod) // null; def filed: .line | test("filed as #[1-9][0-9]*[[:space:]]*\\.? · evidence: "; "i"); [.[] | select(filed) | mod | strings] as $f | map(select(filed or (mod as $x | $x == null or ($f | index([$x]) == null))))') || notes='[]'
     bugs=$(jq length <<<"$notes") || bugs=0
-    url=$(jq -r '.[0]' <<<"$projects"); url=plugin-bugs/${url//[^A-Za-z0-9._-]/_}.txt
+    url=plugin-bugs/$fn.txt
     [ "$bugs" -eq 0 ] || { mkdir -p "$OUT/plugin-bugs" && cp -- "$dir/plugin-bugs.md" "$OUT/$url" && chmod 644 "$OUT/$url"; } || url=''
     out=$(jq -c --argjson p "$projects" --arg sid "$sid" --arg s "$since" --arg w "$wake" --argjson q "${waiting:-[]}" \
       --argjson nb "${bugs:-0}" --arg fb "$dir/plugin-bugs.md" --arg u "$url" --argjson nt "${notes:-[]}" \
@@ -545,8 +561,9 @@ publish_lock() {
   echo "dashboard: another build of data.js holds $OUT/.publish.lock" >&2; return 1
 }
 # --history: the Landed, Metrics, Cost and Declined parts as data.js has them, but built from every entry: each
-# record's `conveyor.sh history` (the lists whole, of which its snapshot holds the newest) laid into its record. The
-# page server gives it at GET /history, which the page asks for while one of those panels is shown, never with the
+# record's `conveyor.sh history` (the lists whole, of which its snapshot holds the newest) laid into its record; its
+# landings only when its day is the record's (near midnight the host's history can be of the next day, whose
+# landings are not the record's day's). The page server gives it at GET /history, which the page asks for while one of those panels is shown, never with the
 # live feed. Printed as {updatedAt, panels}, and kept in cache/history.json, with the ledger key it was built for in
 # cache/history.key. The ledger key is cut from the live feed's records, with no host read
 # (ledger_key). While the live feed's key is the kept one, the kept copy is printed; the page server's POST /control
@@ -573,12 +590,12 @@ history() {
   hostof || { echo "dashboard: no history: $why" >&2; return 1; }
   cmd=$(jq -r --arg e "$engine/conveyor/conveyor.sh" 'map("CONVEYOR_MAIN=\(.main | @sh) bash \($e | @sh) history") | join(" && ") + " && echo @@end"' <<<"$recs")
   onhost "$cmd" > "$RUN/history" 2>"$RUN/err-history" \
-    || { echo "dashboard: $host gave no history: $(tail -n 1 "$RUN/err-history" | tr -d '\r' | cut -c1-200)" >&2; return 1; }
+    || { echo "dashboard: $host gave no history: $(hostwhy "$RUN/err-history" $?)" >&2; return 1; }
   { [ -n "$live" ] || conveyor > "$RUN/conveyor.json"; } && kept_parts || return 1
   jq -c --argjson recs "$recs" --rawfile h "$RUN/history" '($h | split("\n")) as $l | ($recs | length) as $n
     | if ($l | index("@@end")) != $n or (.records | type) != "array" then error("no history of every record") else . end
     | ([range(0; $n) as $i | {key: $recs[$i].repo, value: ($l[$i] | fromjson | objects)}] | from_entries) as $x
-    | .records |= map($x[.repo] as $o | if $o == null then . else .snap |= (.landed = $o.landed | .metrics.cards = $o.metrics.cards
+    | .records |= map($x[.repo] as $o | if $o == null then . else .snap |= ((if $o.day == .day then .landed = $o.landed else . end) | .metrics.cards = $o.metrics.cards
         | .cost.cards = $o.cost.cards | .cost.unpriced = $o.cost.unpriced | .declinedRest = $o.declinedRest) end)' \
     "$RUN/conveyor.json" > "$RUN/conveyor.whole" 2>"$RUN/err-history" && mv -f "$RUN/conveyor.whole" "$RUN/conveyor.json" \
     || { echo "dashboard: $host gave no history of every record" >&2; return 1; }
@@ -606,7 +623,7 @@ firstread() {
   [ "$2" != 1 ] || { t=local host='this machine' target='' cmd="CONVEYOR_MAIN=${PP_MAIN@Q} bash ${e@Q} $1$x --json"; }
   RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
   onhost "$cmd" > "$RUN/$1" 2>"$RUN/err-$1" \
-    || { echo "dashboard: $host gave no $1 reading: $(tail -n 1 "$RUN/err-$1" | tr -d '\r' | cut -c1-200)" >&2; return 1; }
+    || { echo "dashboard: $host gave no $1 reading: $(hostwhy "$RUN/err-$1" $?)" >&2; return 1; }
   jq -ces --arg h "$host" --arg t "$t" --arg c "$cmd" --argjson a "$a" "if length == 1 then .[0] | ($3) else error end" "$RUN/$1" 2>"$RUN/err-$1" \
     || { echo "dashboard: $host gave no $1 reading" >&2; return 1; }
 }
@@ -623,7 +640,7 @@ older() {
     || { echo "dashboard: no older runs: the host file names no record $1" >&2; return 1; }
   RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
   onhost "$cmd" > "$RUN/older" 2>"$RUN/err-older" \
-    || { echo "dashboard: $host gave no older runs: $(tail -n 1 "$RUN/err-older" | tr -d '\r' | cut -c1-200)" >&2; return 1; }
+    || { echo "dashboard: $host gave no older runs: $(hostwhy "$RUN/err-older" $?)" >&2; return 1; }
   jq -ceRs --arg r "$1" 'split("\n") as $l | ($l[1] | (capture("github\\.com[:/](?<p>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(\\.git)?$") | "https://github.com/\(.p)") // null) as $u
     | $l[0] | fromjson | objects | select((.olderRuns | type) == "array" and (.olderEdits | type) == "array")
     | .olderRuns |= map(objects | (.issue = ([.card | strings | capture("-(?<n>[1-9][0-9]{0,8})$").n | tonumber][0] // null))
@@ -652,7 +669,7 @@ detail() { # <history kind> <what it is, for the messages> <the array the answer
     || { echo "dashboard: no $2: the host file names no record $4" >&2; return 1; }
   RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
   onhost "$cmd" > "$RUN/$1" 2>"$RUN/err-$1" \
-    || { echo "dashboard: $host gave no $2: $(tail -n 1 "$RUN/err-$1" | tr -d '\r' | cut -c1-200)" >&2; return 1; }
+    || { echo "dashboard: $host gave no $2: $(hostwhy "$RUN/err-$1" $?)" >&2; return 1; }
   jq -ce --arg a "$3" 'objects | select(.[$a] | type == "array")' "$RUN/$1" 2>"$RUN/err-$1" \
     || { echo "dashboard: $host gave no $2" >&2; return 1; }
 }
@@ -666,7 +683,7 @@ shot() {
       | "f=\"$(CONVEYOR_MAIN=\(.) bash \($e | @sh) state-dir)\"/kept/\($c | @sh)/shots/\($f | @sh) && [ -f \"$f\" ] && base64 < \"$f\""' <<<"$recs") \
     || { echo "dashboard: no screenshot: the host file names no record $1" >&2; return 1; }
   RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
-  onhost "$cmd" 2>"$RUN/err-shot" || { echo "dashboard: $host gave no screenshot $3 of card $2: $(tail -n 1 "$RUN/err-shot" | tr -d '\r' | cut -c1-200)" >&2; return 1; }
+  onhost "$cmd" 2>"$RUN/err-shot" || { echo "dashboard: $host gave no screenshot $3 of card $2: $(hostwhy "$RUN/err-shot" $?)" >&2; return 1; }
 }
 # --bench <repo> [<run>]: the Benchmarks tab's history (every run with each arm's figures, and the arms) or, with a
 # run's id, that run's tasks by arm, which the snapshot leaves out: the record's `conveyor.sh bench swe history` or
@@ -680,7 +697,7 @@ bench() {
     || { echo "dashboard: no benchmarks: the host file names no record $1" >&2; return 1; }
   RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
   onhost "$cmd" > "$RUN/bench" 2>"$RUN/err-bench" \
-    || { echo "dashboard: $host gave no benchmarks: $(tail -n 1 "$RUN/err-bench" | tr -d '\r' | cut -c1-200)" >&2; return 1; }
+    || { echo "dashboard: $host gave no benchmarks: $(hostwhy "$RUN/err-bench" $?)" >&2; return 1; }
   jq -ce 'objects' "$RUN/bench" 2>/dev/null || { echo "dashboard: $host gave no benchmarks" >&2; return 1; }
 }
 # view_files --the page's files, relative to .claude/dashboard: the page, its core, its tab icon and one file per panel.

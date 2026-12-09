@@ -14,6 +14,7 @@ import tempfile
 import time
 
 from ..views import enc
+from . import procs
 from .facts import PackError, readjson, readtext, writeatomic
 from .jqv import fromdate_or, isnum, jmin, jround, loads, sort_by, todate
 from .livefiles import redtitle
@@ -47,6 +48,25 @@ def freelock(path, shared=False):
         return False
     except OSError:
         return False
+
+
+def heldlock(path):
+    """Whether another process holds the lock at path; False when it is free or cannot be opened (freelock() reads
+    that as held)."""
+    try:
+        with open(path, "a") as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return False
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+
+
+def runs(pid, start):
+    """Whether the process pid (a record's number) runs, started at start (a record's text, p_started's form) and is no
+    zombie: a pid the host gave to another process since has another start."""
+    return isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 and isinstance(start, str) and procs.alive(pid, start)
 
 
 def _files(d):
@@ -114,7 +134,8 @@ def release(f):
     r = readjson(os.path.join(rd, "run.json"))
     if not isinstance(r, dict) or r.get("kind") != "release":
         return None
-    r = {k: v for k, v in r.items() if k != "pid"}
+    pid, start = r.get("pid"), r.get("started")
+    r = {k: v for k, v in r.items() if k not in ("pid", "started")}
     if r.get("ended") is None:
         if freelock(os.path.join(rd, "lock")):
             try:
@@ -127,6 +148,17 @@ def release(f):
             r = running(f, r, rd)
     elif (r.get("coverage") is None and r.get("endState") is not None) or (r.get("coverage") == "running" and freelock(os.path.join(rd, "lock"))):
         r = {**{k: v for k, v in r.items() if k not in ("coverage", "endState")}, "state": r.get("endState") or r.get("state")}
+    # closing: the end is written and no map is under way, but the run's process (its pid and started, relstart(): the
+    # process that took the release lock and holds it until it ends, releasego() or rellock() in
+    # commands/release-prep.sh) still runs: it gives back its box and removes its worktree (hostfinish(), relsuite()),
+    # and release-run refuses a new run until it ends. The Release panel holds its buttons meanwhile. The record keeps
+    # its pid after the run ends, so the process must also have started when the record says: the host can give the
+    # pid to another process. Of a record with its pid and started the lock is never probed: a probe takes a free lock
+    # for a moment, and a release-run that tries it then is refused. Only a record with no pid or no started (one that
+    # relstart() did not write, or an engine before started was written) is probed.
+    if r.get("ended") is not None and r.get("coverage") is None and (
+            runs(pid, start) if pid is not None and start is not None else heldlock(os.path.join(rd, "lock"))):
+        r = {**r, "closing": True}
     return r
 
 
@@ -141,7 +173,10 @@ def running(f, r, rd):
         ts = [x for x in (r["rerun"].get("since"), at, todate(lg) if lg is not None else None) if isinstance(x, str) and x]
         r = {**r, "rerun": {**r["rerun"], "done": p["done"], "failed": p["failed"], "files": p["files"], "at": max(ts) if ts else None}}
     cn = r.get("counts")
-    r = {k: v for k, v in {**r, **(cn if isinstance(cn, dict) else p)}.items() if k != "counts"}
+    # A suite result release kept from the run it took over (suiteResult, relstart() in commands/release-prep.sh) keeps
+    # that run's counts, the cases judged flaky left out: the worktree's logs still count those as failed.
+    kept = {} if r.get("suiteResult") in ("passed", "failed") else p
+    r = {k: v for k, v in {**r, **(cn if isinstance(cn, dict) else kept)}.items() if k != "counts"}
     if r.get("main") is not None and h and r["main"] != h:
         r["moved"] = True
     return r
@@ -290,13 +325,22 @@ def driftin(o):
     return r
 
 
+def driftkept(v):
+    """Whether a kept STATE.drift value has the shape drift() gives now: null, or two groups that each count their
+    waits (waited). A value kept before that count has none, and the Board cannot judge Minutes waited from it."""
+    return v is None or (isinstance(v, dict) and all(isinstance(v.get(g), dict) and "waited" in v[g] for g in ("before", "after")))
+
+
 def driftof(f, cards, retried):
-    """driftof(): the drift watch of the records, kept in STATE.drift while the lines it reads stay."""
+    """driftof(): the drift watch of the records, kept in STATE.drift while the lines it reads stay and its value has
+    the current shape (driftkept())."""
     k = driftkey(cards, retried)
     kept = (readtext(f.state + ".drift") or "").split("\n")
     if len(kept) >= 2 and kept[0] == k and (kept[1] == "null" or kept[1].startswith("{")):
         with contextlib.suppress(ValueError):
-            return loads(kept[1])
+            v = loads(kept[1])
+            if driftkept(v):
+                return v
     rs = []
     for y in cards:
         o = _obj(y)
@@ -364,6 +408,7 @@ def drift(rs):
         return {"engine": e, "cards": len(g), "landed": len(ld), "blocked": sum(x["blocked"] for x in g),
                 "tokens": None if t is None else jround(t), "minutes": _mean([x["minutes"] for x in g]),
                 "reviews": _mean([x["reviews"] for x in ld]), "fixes": _mean([x["fixes"] for x in g]), "waits": _mean([x["wait"] for x in g]),
+                "waited": sum(isnum(x["wait"]) for x in g),
                 "spread": {"tokens": _sd([x["tokens"] for x in g]), "minutes": _sd([x["minutes"] for x in g]),
                            "reviews": _sd([x["reviews"] for x in ld]), "fixes": _sd([x["fixes"] for x in g]), "waits": _sd([x["wait"] for x in g])}}
     o = {"before": group(order[i - 1]), "after": group(order[i])}

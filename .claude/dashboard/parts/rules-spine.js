@@ -19,7 +19,7 @@
   const PAGE = 200;  // the files the picker shows at a time, and the more that Show more adds
   const SLOW = 120;  // s: a total over it is drawn in the warning colour, as `conveyor.sh tests spine` warns (spineshow())
   const NAME = 'Card Spine';
-  const WHAT = 'A short list of core test files that every card runs. Every other test file runs at a release.';
+  const WHAT = 'A short list of core test files that the Test step of each card runs, while that step is on. Every other test file runs at a release.';
   // By repo: DRAFT, the boxes changed and not saved (a Map, file -> checked); OPEN, the picker is open; FIND, the search
   // typed; SHOWN, the files the picker shows; REFUSED, the host's reply to the last save it refused; SAVED, a save's
   // list ({repo, for, at, over}) until a snapshot read after it. OUT: the repo whose save is out.
@@ -30,10 +30,11 @@
   // The picker's state, data alone, for the Spine now (its files) and the boxes changed (file -> checked): picked, the
   // files checked (now's, less those unchecked, then those checked that now lacks); args, what a Save sends (`add` and
   // its files, then `remove` and its files, each only with files; [] when they are the same as now); total, the sum of
-  // the picked files' times (secOf: file -> seconds or null); over, whether the total is over SLOW.
+  // the picked files' times (secOf: file -> seconds or null, a key for each file the picker offers); over, whether the
+  // total is over SLOW. A box checked for a file the picker no longer offers (deleted from main since) adds nothing.
   function spineDraft(now, changed, secOf) {
     const add = [], out = [];
-    changed.forEach((on, f) => { if (on && !now.includes(f)) add.push(f); else if (!on && now.includes(f)) out.push(f); });
+    changed.forEach((on, f) => { if (on && !now.includes(f)) { if (secOf.has(f)) add.push(f); } else if (!on && now.includes(f)) out.push(f); });
     const picked = now.filter((f) => !out.includes(f)).concat(add), total = picked.reduce((a, f) => a + (secOf.get(f) || 0), 0);
     return { picked, total, over: total > SLOW, args: (add.length ? ['add', ...add] : []).concat(out.length ? ['remove', ...out] : []) };
   }
@@ -53,12 +54,13 @@
     return { files: Array.from(sec.keys()), sec, total: num(s.total), runs: s.runs !== false };
   }
   // The files the picker offers, [{file, sec}]: the Spine's first, then the project's other test files (those of
-  // tests t not removed), each in its order. sec: a Spine file's median, as the total sums it; another file's, the
-  // median of its timed runs on record (DASH_APP.median); null with none.
+  // tests t not removed, and on main: a file deleted with no Optimize card keeps its row for its runs, tracked false,
+  // and `tests spine add` refuses it), each in its order. sec: a Spine file's median, as the total sums it; another
+  // file's, the median of its timed runs on record (DASH_APP.median); null with none.
   function filesOf(t, sp) {
     const out = new Map(sp.files.map((f) => [f, sp.sec.get(f)]));
     list(t.files).forEach((f) => {
-      if (f && typeof f.file === 'string' && f.removed !== true && !out.has(f.file)) {
+      if (f && typeof f.file === 'string' && f.removed !== true && f.tracked !== false && !out.has(f.file)) {
         out.set(f.file, window.DASH_APP.median(list(f.runs).map((r) => num(r && r.sec)).filter((x) => x !== null)));
       }
     });
@@ -79,6 +81,16 @@
     post('spine', v.args, repo).then(done, () => done({ ok: false, said: 'the host did not answer' }));
   }
   function close(repo) { [DRAFT, FIND, SHOWN, REFUSED].forEach((m) => m.delete(repo)); OPEN.delete(repo); draw(); }
+  // One file of the picker ({file, sec}, filesOf()): its box (checked, off while a save is out), its path and its time.
+  // A change of the box calls flip(checked).
+  function fileItem({ file, sec }, checked, out, flip) {
+    const h = S.ctx.h, li = h('li'), lab = h('label', 'rules-check'), b = h('input');
+    b.type = 'checkbox'; b.value = file; b.checked = checked; b.disabled = out; b.dataset.act = `spine-file:${file}`; b.setAttribute('aria-label', file);
+    b.addEventListener('change', () => flip(b.checked));
+    lab.append(b, h('code', 'rules-spine-name', file), h('span', 'rules-spine-time board-from', sec === null ? 'no run on record' : secs(sec)));
+    li.append(lab);
+    return li;
+  }
   // The picker of repo: the search, the files that match it (the first SHOWN), the total of the files picked, Cancel
   // and Save. A box, the search and Show more change the picker in place, so the focus stays where it is. A box's
   // action names its file, so a Rules redraw gives the focus back to that box (refocus, panels/rules.js).
@@ -90,31 +102,31 @@
     find.type = 'search'; find.value = FIND.get(repo) || ''; find.placeholder = 'Find a test file';
     find.dataset.act = 'spine-find'; find.setAttribute('aria-label', 'Find a test file');
     const tot = h('p', 'rules-spine-total');
+    // The box and the list on the page: a Rules redraw while a box or the search has the focus keeps the box and the
+    // list it drew before (graft, parts/rules-place.js) and puts this draw's count (more) in it, so the search, Show
+    // more and the boxes fill the list on the page, not this draw's copy.
+    const shownBox = () => more.parentNode || box, shownList = () => shownBox().querySelector(':scope > .rules-spine-files') || ul;
     const ok = button('Save', 'btn-primary', 'spine-save', `Save the ${NAME}`, () => save(repo, spine, view()));
     const cancel = button('Cancel', 'btn-quiet', 'spine-cancel', `Cancel the change of the ${NAME}`, () => close(repo)); cancel.disabled = out;
     const totals = () => {
       const v = view();
       tot.dataset.over = String(v.over);
       tot.replaceChildren(`Picked: ${plural(v.picked.length, 'file', 'files')}, total `, h('strong', 'rules-spine-sum', secs(v.total)));
-      box.dataset.draft = String(v.args.length > 0);
+      shownBox().dataset.draft = String(v.args.length > 0);
       ok.disabled = OUT !== null || !v.args.length;
     };
     const fill = () => {
       const q = find.value.trim().toLowerCase(), hit = q ? files.filter((x) => x.file.toLowerCase().includes(q)) : files;
       const n = Math.min(hit.length, SHOWN.get(repo) || PAGE), picked = new Set(view().picked);
-      ul.replaceChildren(...hit.slice(0, n).map(({ file, sec }) => {
-        const li = h('li'), lab = h('label', 'rules-check'), b = h('input');
-        b.type = 'checkbox'; b.value = file; b.checked = picked.has(file); b.disabled = out; b.dataset.act = `spine-file:${file}`; b.setAttribute('aria-label', file);
-        b.addEventListener('change', () => { if (b.checked === now.includes(file)) changed.delete(file); else changed.set(file, b.checked); totals(); });
-        lab.append(b, h('code', 'rules-spine-name', file), h('span', 'rules-spine-time board-from', sec === null ? 'no run on record' : secs(sec)));
-        li.append(lab);
-        return li;
-      }));
+      shownList().replaceChildren(...hit.slice(0, n).map((x) => fileItem(x, picked.has(x.file), out, (on) => {
+        if (on === now.includes(x.file)) changed.delete(x.file); else changed.set(x.file, on);
+        totals();
+      })));
       more.replaceChildren(hit.length ? `Showing ${n} of ${plural(hit.length, 'test file', 'test files')}` : 'No test file matches the search');
       if (n < hit.length) {
         more.append(' ', button('Show more', 'btn-quiet', 'spine-more', `Show ${Math.min(PAGE, hit.length - n)} more test files`, () => {
           SHOWN.set(repo, n + PAGE); fill();
-          const b = ul.querySelectorAll('input')[n];
+          const b = shownList().querySelectorAll('input')[n];
           if (b) S.ctx.focusInto(b);
         }));
       }
@@ -123,7 +135,7 @@
     fill(); totals();
     const acts = h('div', 'rules-spine-acts');
     acts.append(tot, cancel, ok);
-    box.append(h('p', 'board-from', 'Check the test files that every card runs. Keep the total short: each card waits for it.'), find, ul, more, acts);
+    box.append(h('p', 'board-from', 'Check the test files that the Test step of each card runs. Keep the total short: while that step is on, each card waits for it.'), find, ul, more, acts);
     if (REFUSED.has(repo)) {
       const no = h('p', 'rules-refused');
       no.setAttribute('role', 'alert');
@@ -157,6 +169,6 @@
   };
   window.DASH_APP.part('rules-spine', function (shared) {
     ({ S, button, post, row, draw, list, num, plural, savedShown } = shared);
-    return { rulesSpine, spineKey, spineDraft };
+    return { rulesSpine, spineKey, spineDraft, filesOf };
   });
 })();

@@ -82,11 +82,11 @@ t_doctortools() {
 # place of no line. A loop stands in, a bash running a file named conveyor.sh with serve on the case's host file (as
 # doctorloops finds one by its process, with no jq), so the loops check has a line to print when it runs.
 t_doctornojq() {
-  local X out sh=$T/$CASE/stand bp; sample; X=$D/conveyor/conveyor.sh
-  mkdir -p "$sh/co" && mkfifo "$sh/up" || fail "the stand-in's folder was not made"
+  local X out sh=$T/$CASE/stand bp evp; sample; X=$D/conveyor/conveyor.sh
+  mkdir -p "$sh/co" && ev_pipe up || fail "the stand-in's folder was not made"
   printf '%s\n' 'sleep 60 & trap "kill $!" TERM; echo up > "$UP"; wait' > "$sh/conveyor.sh" # sleep: a stand-in loop until killed below
-  ( cd "$sh/co" && UP=$sh/up exec bash "$sh/conveyor.sh" serve ) & bp=$! # loop: a stand-in that sleeps, no loop run
-  read -r _ < "$sh/up" # the barrier: the stand-in has made its exec and set its trap
+  ( cd "$sh/co" && UP=$evp exec bash "$sh/conveyor.sh" serve ) & bp=$! # loop: a stand-in that sleeps, no loop run
+  ev_wait up || { kill -TERM "$bp"; fail "the stand-in did not start"; } # the barrier: the stand-in has made its exec and set its trap
   out=$(cd "$S" && CONVEYOR_MAIN=$S PATH=$(without jq) bash "$X" doctor 2>&1); local rc=$?
   kill -TERM "$bp"; wait "$bp" 2>/dev/null
   [ "$rc" != 0 ] || fail "doctor passed with no jq: $out"
@@ -265,4 +265,16 @@ t_doctordeadloop() {
   kill "$hp"; wait "$hp" 2>/dev/null
   grep -qx "ok: one Conveyor loop on this machine: the machine's Conveyor (pid [0-9]*)" "$T/$CASE/run.out" \
     || fail "doctor counted the run lock its gone loop's card holds as a second loop (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: with a build machine named, a host record of another name than the checkout's folder (setup's name
+# collision: a record added by hand) whose main is this checkout made doctor skip the build-machine lookup, so it
+# printed neither the build-machine ok line nor a missing line. The lookup now runs for a record of this checkout too.
+# A whole doctor run on the set-up sample: the line is doctor's own output, not only its helper's.
+t_doctorbuildcustom() {
+  local X out h=$XDG_CONFIG_HOME/conveyor/host.json; doctordone
+  jq -n --arg m "$S" '{host: "buildbox", ssh: "buildbox", main: "/srv/main", records: [{repo: "custom", main: $m}]}' > "$h" \
+    || fail "the host file was not written"
+  out=$(cd "$S" && bash "$X" doctor 2>&1)
+  grep -q '^ok: the project .* is served on the build machine buildbox ' <<<"$out" \
+    || fail "doctor gave no build-machine line for a record named custom whose main is the checkout $S: $out"
 }

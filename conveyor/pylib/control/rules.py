@@ -11,7 +11,7 @@ TESTSKIPBAD = ("testskip=on with teststeponly=on is refused: with no Test step, 
 SOLOBAD = ("teststep=solo with teststeponly=on is refused: with no Test step, the sessions must run the tests. "
            "Turn one of the two back")
 # The rules that are on or off; an area rule (the pack's area prefix and a name) is on or off too.
-ONOFF = ("P[0-3]|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|nightly"
+ONOFF = ("P[0-3]|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly"
          "|testissues|foremanissues|followupissues|releaseissues|splitissues|minorstop")
 FORMS = (rf"({ONOFF})=(on|off)", "(split|pick)=(off|shadow|on)",
          "healsdays=([1-9][0-9]{0,2}|[1-2][0-9]{3}|3[0-5][0-9]{2}|36[0-4][0-9]|3650)", "followupdepth=[1-5]",

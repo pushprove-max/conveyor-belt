@@ -9,6 +9,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # heldline()
 
 # <command> [<arg>...] in a shell with the engine's functions, sourced as the loop's turn sources them
 # (commands/run.sh): a case of one function calls it, not the whole program. Its stderr goes to $T/$CASE/err.
@@ -313,10 +314,6 @@ t_lanesredpushed() {
   [ "$(cat "$T/$CASE/run.out")" = "[\"$b\"]" ] || fail "redqueued with push blocks at $a (on origin) and $b (not pushed): $(cat "$T/$CASE/run.out")"
 }
 
-# A card picked on <lane> of <issue>, as the loop's pick writes its line, in the card records or <file>.
-heldline() { # <card> <issue> <lane> [<file>]
-  jq -cn --arg c "$1" --argjson n "$2" --argjson l "$3" '{card: $c, issue: $n, step: "picked", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", title: "on the belt", lane: $l}' >> "${4:-$ST/cards.jsonl}"
-}
 # The loop's pick turn (turnpick(), lib/run.sh, with run()'s variables as t_locklimit sets them; cardrun() only says
 # what it starts) below the cap 2: cA, of #9, holds Card 1 and waits on #5 (urgent: the urgent pick takes only a
 # retried issue, and #5's earlier card was retried). The lanes are <lanes>, else Card 1 GitHub issues and Card 2 test
@@ -333,7 +330,7 @@ laneturn() { # <urgent> [<lanes>]
     sleep 60 & b=$! # sleep: a live process stands in for cC, as for cA
     m+=" ['$b']='cC 8'"
   fi
-  fx_in 'CONVEYOR_OVERLAP_CMD=${LANECMD:-"cat > \"$T/$CASE/asked\"; echo NONE"}; cardrun() { echo "started: $2"; }
+  fx_in 'CONVEYOR_OVERLAP_CMD=${LANECMD:-$(asknone)}; cardrun() { echo "started: $2"; }
     ONLY='"${TURNONLY:-}"' asking=1 urgent='"$1"' red="" building=1 cap=2 left=5 pct="" running=1 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
     declare -A mine=('"$m"'); turnpick; wait'
   kill "$a" $b 2>/dev/null
@@ -408,7 +405,7 @@ t_lanesretry() {
   ctlset '.cap = 3 | .lanes = [["issue"], ["test", "issue"], ["release"]]'; heldline cA 9 1; heldline "$c" 0 2
   jq -cn --arg c "$c" '{card: $c, issue: 0, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "tests: failed"}' >> "$ST/cards.jsonl"
   mkdir -p "$ST/testactions" && jq -cn --arg c "$c" '{cards: [{file: "f.test.sh", title: "Split the test file f.test.sh", body: "Split it.", time: "2026-11-01T00:00:00Z", id: $c, card: $c}]}' > "$ST/testactions/cards.json"
-  CONVEYOR_OVERLAP_CMD="cat > \"$T/$CASE/asked\"; echo NONE" LANESHELD='[1]' lanefn overlap "$(cat "$STUB/issues.json")" '' "$(cat "$ST/control.json")"
+  CONVEYOR_OVERLAP_CMD=$(asknone) LANESHELD='[1]' lanefn overlap "$(cat "$STUB/issues.json")" '' "$(cat "$ST/control.json")"
   grep -q '^#7 ' "$T/$CASE/asked" && ! grep -q '^#5 ' "$T/$CASE/asked" \
     || fail "Card 1 held, $c due for its retry: the same-file check did not judge #7 alone: $(cat "$T/$CASE/asked" 2>&1) $(cat "$T/$CASE/err")"
   # The picked line as the engine writes a Tests page card's (testFile): retry() gives back no other card with no issue.
@@ -583,10 +580,14 @@ t_lanesovllive() {
   setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.body = "Fix it.\n\nDepends on: #9"') <(issue 8 2026-01-01) <(issue 9 2026-01-01))"; : > "$ST/cards.jsonl"
   ctlset '.cap = 2 | .lanes = [[], ["issue"]]'; heldline cA 8 1; heldline cB 9 1
   # The turn keeps its records (stdbkeeps, as run() does), then #9's card lands; its issue is still open.
-  kept() { stdbkeeps; landed 9 | jq -c '.card = "cB"' >> "$ST/cards.jsonl"; "$@"; }
-  CONVEYOR_OVERLAP_CMD="cat > \"$T/$CASE/asked\"; echo NONE" LANESHELD='[1]' lanefn kept overlap "$(cat "$STUB/issues.json")" '' "$(cat "$ST/control.json")"
+  # Each read of the issue queue (upread(), lib/pick.sh) is a line of $T/$CASE/reads.
+  kept() { stdbkeeps; landed 9 | jq -c '.card = "cB"' >> "$ST/cards.jsonl"
+    eval "upread0() $(declare -f upread | tail -n +2)"; upread() { echo read >> "$T/$CASE/reads"; upread0 "$@"; }; "$@"; }
+  CONVEYOR_OVERLAP_CMD=$(asknone) LANESHELD='[1]' lanefn kept overlap "$(cat "$STUB/issues.json")" '' "$(cat "$ST/control.json")"
   grep -q '^#5 ' "$T/$CASE/asked" \
     || fail "#9 landed after the turn kept its records: the same-file check did not judge #5 beside #8: $(cat "$T/$CASE/asked" 2>&1) $(cat "$T/$CASE/err")"
+  # Bug it catches: laneovl() did not key its queue (upkey UPKEY), so lanequeue() read the issue queue again.
+  [ "$(wc -l < "$T/$CASE/reads")" = 1 ] || fail "the same-file check with the lanes narrow read the issue queue $(wc -l < "$T/$CASE/reads") times, not once"
   # #5 is judged against #8: the prompt's belt section shows #8, still on the belt.
   beltpart=$(sed -n '/^# The cards on the belt$/,$p' "$T/$CASE/asked")
   grep -q '^#8 ' <<<"$beltpart" \

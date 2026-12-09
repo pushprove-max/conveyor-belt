@@ -234,8 +234,12 @@
     return f;
   }
   // One POST control card after another to the project the settings were opened or picked in (repo), each once the
-  // one before it was done; stops at the first refused.
-  const sendAll = (list, repo) => list.reduce((p, args) => p.then((ok) => ok && send('card', args, undefined, repo)), Promise.resolve(true));
+  // one before it was done; stops at the first refused. Each answers in the panel the Save or Apply was pressed in, not
+  // in one clicked while an earlier send was out.
+  const sendAll = (list, repo) => {
+    const from = S.from;
+    return list.reduce((p, args) => p.then((ok) => ok && send('card', args, undefined, repo, undefined, undefined, from)), Promise.resolve(true));
+  };
   // Pick for me: one judge call on the build machine, which can take minutes; the rest of the Board stays usable.
   // Its answer is kept, by the card's project and issue, only while the project steered is still the same: a switch
   // drops every pick (render()).

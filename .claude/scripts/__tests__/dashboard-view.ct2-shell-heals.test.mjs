@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: Apache-2.0
+// Control Tower v2's shell (parts/ct-shell.js) through a project that loads, a feed fault that clears, a read that
+// fails and a draw that changes nothing: what the sub-view ribbon, Menu, the Action Dock and the Tests panel show.
+// Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
+import assert from 'node:assert/strict';
+import { full, next, tick, cases, panel, iso, settle, TA } from './dashboard-view.helpers.mjs';
+import { v2, live, two, showAt, $ } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+
+// Bug it catches: the ribbon read the Board's part with app.project(), which gives the host's own part while the
+// project picked is not in the snapshot yet, so Push & Checks counted sample's unpushed landing on widgetshop.
+test('Push & Checks counts no other project\'s landings while the project shown loads', () => {
+  const d = two(), b = d.panels.board.data;
+  b.repos = ['sample', 'widgetshop'];
+  b.unpushed = [{ card: 'c5-7', issue: 7, name: '#7', since: iso(Date.parse(d.updatedAt) - 600000) }];
+  const w = live({ query: '?tab=overview&view=push&project=sample' }, d);
+  const count = () => { const c = $(w, '#sub-push .sub-count'); return c ? c.textContent : null; };
+  assert.equal(count(), '1', 'sample shows its one unpushed landing');
+  showAt(w, 'widgetshop');
+  assert.equal(count(), null, 'widgetshop, not loaded yet, shows sample\'s count');
+});
+
+// Bug it catches: Menu's Restart feed followed #restart only at the 1 s tick, so for up to a second after fresh data
+// cleared Stale an open Menu still offered Restart feed and took its clicks.
+test('an open Menu hides Restart feed as soon as fresh data clears the fault', async () => {
+  const w = v2({ feed: true, reducedMotion: true }), es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  es.emit('snapshot', full());
+  tick(w, 400000);
+  assert.equal($(w, '#restart').hidden, false, 'Stale shows Restart');
+  $(w, '#btn-mobile-menu').click();
+  const r = $(w, '#menu-pop [data-act="menu-restart"]');
+  assert.equal(r.hidden, false, 'Menu offers Restart feed while Stale');
+  es.emit('snapshot', full(w.clock));
+  assert.equal($(w, '#restart').hidden, true, 'the fresh snapshot clears Stale');
+  await settle();
+  assert.equal(r.hidden, true, 'Menu still offers Restart feed after the fault cleared, before any tick');
+});
+
+// Bug it catches: with the Needs you part not read, dockSections gave each section 0, so the dock wrote "0" over the
+// rows the panel kept from its last read.
+test('a failed Needs you read leaves the dock\'s sections without a count of 0', () => {
+  const w = v2({ query: '?tab=overview' }), d = full();
+  next(w, d);
+  const counts = () => Array.from(w.document.querySelectorAll('#action-dock .dock-sec'), (x) => x.lastElementChild.textContent);
+  assert.ok(counts().some((c) => /^[1-9]\d*$/.test(c)), `the sections count their items: ${counts()}`);
+  const bad = full();
+  bad.panels.needs = { error: 'collector could not read cards and decisions', data: null };
+  next(w, bad);
+  assert.ok(panel(w, 'needs').querySelector('.panel-note'), 'the panel keeps its rows under a note');
+  assert.deepEqual(counts().filter((c) => c === '0'), [], `a section says 0 over the kept rows: ${counts()}`);
+});
+
+// Bug it catches: on a failed Tests read the panel kept File Explorer's body, and a switch to another Tests view
+// drew it again from that part, so keptThrough() left File Explorer's table under the new view.
+test('a switch of Tests view after a failed read does not keep the last view\'s body', () => {
+  const w = v2({ query: '?tab=tests&view=explorer' });
+  next(w, TA.snap());
+  const p = panel(w, 'tests');
+  assert.equal(p.dataset.state, 'ready', 'File Explorer draws');
+  const bad = TA.snap();
+  bad.panels.tests = { error: 'snapshot read failed', data: null };
+  next(w, bad);
+  assert.ok(p.querySelector('.panel-note'), 'File Explorer is kept under a note on its own view');
+  $(w, '#sub-history').click();
+  assert.equal(p.dataset.state, 'error', 'Edits, Removed & Actions shows File Explorer\'s kept body');
+  assert.equal(p.querySelector('.panel-note'), null, 'the note of a kept body stays on another view');
+});
+
+// Bug it catches: Diff Scan (a view with no Tests panel) forgot the view the kept body was drawn for, so the return to
+// File Explorer before the next read drew its own last good table over as an error.
+test('a return to File Explorer through Diff Scan after a failed read keeps its own table', () => {
+  const w = v2({ query: '?tab=tests&view=explorer' });
+  next(w, TA.snap());
+  const p = panel(w, 'tests');
+  const bad = TA.snap();
+  bad.panels.tests = { error: 'snapshot read failed', data: null };
+  next(w, bad);
+  $(w, '#sub-diffscan').click();
+  $(w, '#sub-explorer').click();
+  assert.equal(p.dataset.state, 'ready', 'File Explorer\'s own kept table is drawn over as an error');
+  assert.ok(p.querySelector('.panel-note'), 'File Explorer\'s table is kept under its note');
+});
+
+// Bug it catches: drawDock wrote the closed dock's hidden, and drawFilters the empty filter bar's, at every draw, a
+// style change for nothing at each snapshot.
+test('a draw with the dock closed and nothing to answer writes no hidden attribute again', () => {
+  const quiet = (d) => { Object.assign(d.panels.needs.data, { cards: { waiting: [], blocked: [] }, decisions: [] }); return d; };
+  const w = v2({ query: '?tab=overview&dock=closed' });
+  next(w, quiet(full()));
+  const dock = $(w, '#action-dock'), bar = dock.querySelector('.dock-filters');
+  assert.equal(dock.hidden, true, 'the dock starts closed');
+  assert.equal(bar.hidden, true, 'the filter bar starts hidden: nothing needs an answer');
+  const seen = new w.MutationObserver(() => {});
+  seen.observe(dock, { attributes: true, attributeFilter: ['hidden'] });
+  seen.observe(bar, { attributes: true, attributeFilter: ['hidden'] });
+  next(w, quiet(full(w.clock)));
+  const wrote = seen.takeRecords().map((r) => r.target.className || r.target.id);
+  seen.disconnect();
+  assert.deepEqual(wrote, [], 'a new snapshot wrote the hidden attribute of the closed dock or the empty filter bar again');
+});

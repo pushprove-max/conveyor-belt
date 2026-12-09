@@ -72,16 +72,26 @@
   // open tile's split; and who read an entry's check c. n: the readers' short names (namesOf).
   const fixedOf = (rec) => { const c = obj(rec.counts); return `${(num(c.fixedDropped) || 0) + (num(c.fixedUnchanged) || 0)} fixed of ${read(rec) || 0}`; };
   const stepOf = (rec, k) => { const s = obj((Array.isArray(rec.steps) ? rec.steps : []).find((y) => obj(y).name === k)); return { done: num(s.done) || 0, of: num(s.of) || 0 }; };
-  function splitOf(rec, n) {
-    const open = (k) => num(obj(obj(rec.models)[k]).open);
+  // A record from before it kept each reader's open count: the entries of list es that this check (its id) marked open,
+  // by their reader, when they are all still on the list (as many as counts.open), else no split.
+  function splitOf(rec, n, es = []) {
+    const kept = (k) => num(obj(obj(rec.models)[k]).open);
+    const mine = es.map(markOf).filter((c) => c && c.verdict === 'open' && rec.id && c.run === rec.id);
+    const by = (k) => mine.filter((c) => byOf(c) === k).length, all = mine.length === num(obj(rec.counts).open);
+    const open = (k) => (kept('first') !== null && kept('second') !== null ? kept(k) : all ? by(k) : null);
     return open('first') !== null && open('second') !== null ? `${open('first')} ${n.first} · ${open('second')} ${n.second}` : '';
   }
   const readBy = (c, n) => (byOf(c) === 'second' ? `${n.first}, then ${n.second}` : n.first);
+  // An effort as the price reads it: null for the default (medium, none named, or a record from before efforts were kept).
+  const effortOf = (e) => (typeof e === 'string' && e && e !== 'medium' ? e : null);
   // What a check of n entries costs, in usd: the last done check's (rec) usd for each entry it read, when its readers
-  // ran on the models a check runs on now (now: {first, second}; a record that keeps no model ran at the default);
-  // else ESTIMATE an entry while both readers are at the default (dflt), else null: the Board has no estimate for that model.
+  // ran on the models and efforts a check runs on now (now: {first, second, efforts: {first, second}}; a record that
+  // keeps no model ran at the default); else ESTIMATE an entry while both readers are at the default (dflt), else
+  // null: the Board has no estimate for that model.
   function estimate(rec, n, dflt, now) {
-    const m = ranOn(rec), same = m.first || m.second ? !!now && m.first === now.first && m.second === now.second : dflt;
+    const m = ranOn(rec), ms = obj(rec && rec.models), at = obj(now && now.efforts);
+    const same = (m.first || m.second ? !!now && m.first === now.first && m.second === now.second : dflt)
+      && ['first', 'second'].every((k) => effortOf(obj(ms[k]).effort) === effortOf(at[k]));
     const per = same && rec && rec.state === 'done' && num(rec.usd) !== null && read(rec) ? rec.usd / read(rec) : dflt ? ESTIMATE : null;
     return per === null ? null : per * n;
   }
@@ -114,7 +124,8 @@
   const readEl = () => h('p', 'sh-read sh-check-read');
   // At each draw of the title line: the button and the last done check's line.
   function draw(head) {
-    const x = listOf(), rec = recOf(x), n = entriesOf(x).length, now = { first: modelOf(x, 'check.first').model, second: modelOf(x, 'check.second').model };
+    const x = listOf(), rec = recOf(x), n = entriesOf(x).length, r1 = modelOf(x, 'check.first'), r2 = modelOf(x, 'check.second');
+    const now = { first: r1.model, second: r2.model, efforts: { first: r1.effort, second: r2.effort } };
     const ask = askOf(n, estimate(rec, n, atDefault(x, 'check'), now));
     const repo = x ? x.repo : null, stop = !!rec && rec.state === 'running', sig = JSON.stringify([repo, stop ? `stop|${rec.id}` : `start|${ask}`]);
     let b = head.querySelector('.sh-check-btn');
@@ -141,7 +152,7 @@
     head.append(ctx.chip(`${ctx.money(rec.usd)}${rec.state === 'running' ? ' so far' : ''}`, 'quiet'));
     const out = [head];
     if (rec.state === 'failed' && rec.reason) out.push(said(h('p', 'sh-hint'), `Why it failed: ${rec.reason}`, x));
-    out.push(...(rec.state === 'done' ? doneEls(rec, namesOf(rec)) : [stepsEl(rec, namesOf(rec))]));
+    out.push(...(rec.state === 'done' ? doneEls(rec, namesOf(rec), entriesOf(x)) : [stepsEl(rec, namesOf(rec))]));
     patch(box, out);
   }
   function stepsEl(rec, names) {
@@ -161,10 +172,11 @@
   }
   // Still open is the check's own count and split by model, as its record keeps them (healscheckmark(),
   // lib/healscheck.sh): an entry it marked open can leave the list since (a batch card takes it, a landing drops it),
-  // and the snapshot shows no batched entry. A record with no split (a check before the split was kept) shows none.
+  // and the snapshot shows no batched entry. A record with no split (a check before the split was kept) counts the
+  // split from the list's entries (es) that it marked open, while all of them are still there (splitOf); else none.
   // names: the readers' short names (namesOf).
-  function doneEls(rec, names) {
-    const ctx = S.ctx, c = obj(rec.counts), split = splitOf(rec, names), tiles = h('div', 'sh-tiles sh-chk-tiles');
+  function doneEls(rec, names, es) {
+    const ctx = S.ctx, c = obj(rec.counts), split = splitOf(rec, names, es), tiles = h('div', 'sh-tiles sh-chk-tiles');
     [['dropped', 'Fixed on main, dropped', 'ok', c.fixedDropped, 'left the list as fixed'], ['unchanged', 'Fixed, file unchanged', 'warn', c.fixedUnchanged, 'on the list, marked for you'],
       ['open', 'Still open', '', c.open, split], ['unsure', 'Unsure', '', c.unsure, `${names.second} could not tell`]].forEach(([k, label, tone, n, sub]) => {
       const t = h('div', `sh-tile${tone ? ` is-${tone}` : ''}`);
@@ -226,6 +238,6 @@
   window.DASH_APP.part('heals-check', (shared) => {
     ({ S, h, said, plural, patch, send, audit, num, seats } = shared);
     // post, day, STATE, short, modelOf, atDefault, seats: Fix comments' too (parts/heals-fix.js)
-    return { seats, atDefault, namesOf, checkNamesOf, button, readEl, draw, boxEl, drawBox, marked, rowChips, detailEls, gone, post, day, STATE, short, modelOf, recOf, fixedOf, stepOf, splitOf, readBy, estimate, ESTIMATE };
+    return { seats, atDefault, namesOf, checkNamesOf, button, readEl, draw, boxEl, drawBox, marked, rowChips, detailEls, gone, post, day, STATE, short, modelOf, recOf, fixedOf, stepOf, splitOf, readBy, estimate, effortOf, ESTIMATE };
   });
 })();

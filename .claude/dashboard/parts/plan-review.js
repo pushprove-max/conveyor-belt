@@ -62,6 +62,9 @@
   }
   // The latest review round of plan record p: {round (null when there is none), bad (why it could not be read, or ''),
   // left (the findings left out, not read whole)}. A round is read only when it, and each of its seats, has the shape.
+  // A round's decisionIds (`plan list`, planround() in lib/planrun.sh: each name its packet saved a decision as, to
+  // that decision's id, as the round reviewed it) as a Map, the names of a text id alone; null when it is no object.
+  const namesOf = (ids) => (obj(ids) ? new Map(Object.entries(ids).filter(([, id]) => text(id))) : null);
   function roundOf(p) {
     const r = obj(p) ? p.round : null;
     if (r === undefined || r === null) return { round: null, bad: '', left: 0 };
@@ -73,7 +76,7 @@
     if (seats.includes(null)) return no(`seat ${seats.indexOf(null) + 1} of round ${r.round} is not of the shape the Board reads`);
     const seen = new Set(), findings = [];
     (r.findings || []).forEach((f) => { const x = findingOf(f); if (x && !seen.has(x.id)) { seen.add(x.id); findings.push(x); } });
-    return { round: { n: r.round, state: r.state, rev: r.key.planRev, stale: r.stale === true, staleWhy: typeof r.staleWhy === 'string' ? r.staleWhy : '', reason: typeof r.reason === 'string' ? r.reason : '', seats, findings },
+    return { round: { n: r.round, state: r.state, rev: r.key.planRev, stale: r.stale === true, staleWhy: typeof r.staleWhy === 'string' ? r.staleWhy : '', reason: typeof r.reason === 'string' ? r.reason : '', seats, findings, names: namesOf(r.decisionIds) },
       bad: '', left: (r.findings || []).length - findings.length };
   }
   // The word of a seat's status: ok is completed, and a failure whose reason names a rate limit (429) is rate-limited.
@@ -116,10 +119,17 @@
   const unsentOf = (st, f) => { const x = st.disp[f.id]; return x && x.over === writeOf(f) ? x : null; };
   // Finding f's disposition: the draft's, else the record's; null while it is open (reopened and not sent too).
   const dispOf = (st, f) => { const d = unsentOf(st, f) || f.disposition; return d && d.state !== 'open' ? d : null; };
-  // Disposition how (accept, defer, decline or open) of finding f in the draft; a decline needs a reason with some text.
-  // Returns why it was not kept, or ''. Open drops the draft's own; of a recorded disposition, it keeps an open to send
-  // (`plan decide ... open`), after which another disposition may replace the recorded one.
-  function dispose(st, f, how, reason) {
+  // The id of the finding of round r other than f that the draft or the record holds accepted, or '': `plan decide`
+  // marks the round stale on its first accept (prvdecide(), lib/planreview.sh) and then refuses any more, so a round
+  // takes one accept.
+  const acceptOf = (st, r, f) => ((r ? r.findings : []).find((g) => g.id !== f.id && (dispOf(st, g) || {}).state === 'accept') || { id: '' }).id;
+  // Disposition how (accept, defer, decline or open) of finding f of round r in the draft; a decline needs a reason
+  // with some text, and an accept no other finding of r accepted (acceptOf). Returns why it was not kept, or ''. Open
+  // drops the draft's own; of a recorded disposition, it keeps an open to send (`plan decide ... open`), after which
+  // another disposition may replace the recorded one. None is kept while Send dispositions runs (sending: the page's
+  // busy): an accept it sends marks the round stale, so a mark made meanwhile could not be sent.
+  function dispose(st, f, how, reason, r, sending) {
+    if (sending) return `Send dispositions is running: mark ${f.id} once it ends.`;
     if (how === 'open') {
       if (f.disposition) st.disp[f.id] = { state: 'open', reason: '', over: writeOf(f) }; else delete st.disp[f.id];
       return '';
@@ -128,6 +138,8 @@
     if (f.disposition && !unsentOf(st, f)) return `${f.id} is ${WORDS[f.disposition.state]} already: Reopen it first.`;
     const why = String(reason || '').trim();
     if (how === 'decline' && !why) return `Write the reason first: ${f.id} is declined only with a recorded reason.`;
+    const other = how === 'accept' ? acceptOf(st, r, f) : '';
+    if (other) return `${other} is accepted already: a round takes one accept, as an accept marks the review stale. Reopen ${other} first.`;
     st.disp[f.id] = { state: how, reason: how === 'decline' ? why : '', over: writeOf(f) };
     return '';
   }
@@ -143,8 +155,9 @@
   }
   // The decisions (ids of the plan's) and pins (of the draft's Mockup lab) that finding f's words name: a decision by
   // its id as a whole word, or by a quote whose artifact is exactly `decision/<name>`, where names (decisionsOf's) maps
-  // that name the decision was saved as to its id (left out: each one saved as its id); a pin as "pin #<n>".
-  function linksOf(f, decIds, pins, names = new Map(decIds.map((id) => [id, id]))) {
+  // that name the decision was saved as to its id, and is required: a name is not its id; a pin as "pin #<n>".
+  function linksOf(f, decIds, pins, names) {
+    if (!names || typeof names.get !== 'function') throw new Error('linksOf: names must be decisionsOf\'s name map');
     const said = [f.title, f.detail, ...f.quotes.map((q) => q.anchor || q.text || '')].join('\n');
     const cited = new Set(f.quotes.map((q) => (typeof q.artifact === 'string' && q.artifact.startsWith('decision/') ? names.get(q.artifact.slice(9)) : undefined)));
     const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -156,6 +169,11 @@
   // The pins a link may open: those on a version the plan has now (versions: parts/plan-mockup.js versionsOf's list,
   // each {name, digest}). A pin of a version saved over since is drawn on no version, so it gets no link.
   const livePins = (pins, versions) => { const on = new Set(versions.map((v) => v.digest)); return pins.filter((p) => on.has(p.digest)); };
+  // The names a quote's artifact may link by (linksOf's names): round r's own (roundOf's names), each one's decision as
+  // the round reviewed it, so a name saved again since still links that decision and a mockup saved since drops no link.
+  // A round with none (from a host that gives no decisionIds): names, as saved now, only on a round of the plan's
+  // planRev now (rev), as an artifact saved since raised the planRev and a name may name another decision now.
+  const liveNames = (names, r, rev) => (r && r.names ? r.names : r && r.rev === rev ? names : new Map());
   // The cost of one review seat ({cli, model, effort}) on plan record p's host: the mean of its seatUsd line (`plan
   // list`, planseatusd() in lib/planrun.sh) of that CLI, model and effort, else of that CLI and model at any effort
   // (each line by its count of seats); null when the host has reviewed on neither.
@@ -223,7 +241,7 @@
     const shown = r.findings.filter((f) => st.filter === 'all' || (st.filter === 'open' ? !dispOf(st, f) : f.severity === st.filter));
     if (!r.findings.length) sec.append(h('p', 'board-from', 'The round has no findings.'));
     else if (!shown.length) sec.append(h('p', 'board-from', 'No finding is of this filter.'));
-    shown.forEach((f) => sec.append(findingEl(h, ctx, api, st, r, f, n, linksOf(f, decIds, pins, decs.names))));
+    shown.forEach((f) => sec.append(findingEl(h, ctx, api, st, r, f, n, linksOf(f, decIds, pins, liveNames(decs.names, r, api.plan.planRev)))));
     const list = dispositions(st, r), foot = h('div', 'plan-start-foot');
     foot.append(h('span', 'board-from', r.stale ? `The round is stale, so it takes no more dispositions: ${r.staleWhy || 'review the plan again'}.`
       : 'Send dispositions records each one on the plan with plan decide: the filing gate reads the declines and their reasons. Accepts go last, as an accept marks the review stale.'),
@@ -340,19 +358,27 @@
     else if (d) {
       row.append(ctx.chip(mine ? `${WORDS[d.state]}, not sent` : WORDS[d.state], d.state === 'accept' ? 'ok' : 'quiet'));
       if (d.reason) row.append(ctx.text.fill(h('span', 'board-from plan-rv-reason'), d.reason, '', new Set(), 'why'));
-      if (mine || !r.stale) row.append(btn(h, 'Reopen', 'btn btn-quiet', `plan-rv-reopen-${i}`, () => { dispose(st, f, 'open'); api.paint(); quiet(`plan-rv-accept-${i}`); }));
+      if (mine || !r.stale) row.append(btn(h, 'Reopen', 'btn btn-quiet', `plan-rv-reopen-${i}`, () => { dispose(st, f, 'open', '', r, api.busy); api.paint(); quiet(`plan-rv-accept-${i}`); }, Boolean(api.busy)));
     } else {
       if (mine) row.append(ctx.chip('reopened, not sent', 'quiet'));
       if (!r.stale) {
-        row.append(btn(h, 'Accept into plan', 'btn', `plan-rv-accept-${i}`, () => { dispose(st, f, 'accept'); api.paint(); quiet(`plan-rv-reopen-${i}`); }),
-          btn(h, 'Decline with reason', 'btn', `plan-rv-decline-${i}`, () => { st.declining = f.id; st.reason = ''; st.why = ''; api.paint(); quiet('plan-rv-reason'); }),
-          btn(h, 'Defer', 'btn', `plan-rv-defer-${i}`, () => { dispose(st, f, 'defer'); api.paint(); quiet(`plan-rv-reopen-${i}`); }));
+        row.append(acceptBtn(h, api, st, r, f, i),
+          btn(h, 'Decline with reason', 'btn', `plan-rv-decline-${i}`, () => { st.declining = f.id; st.reason = ''; st.why = ''; api.paint(); quiet('plan-rv-reason'); }, Boolean(api.busy)),
+          btn(h, 'Defer', 'btn', `plan-rv-defer-${i}`, () => { dispose(st, f, 'defer', '', r, api.busy); api.paint(); quiet(`plan-rv-reopen-${i}`); }, Boolean(api.busy)));
       }
     }
     links.decisions.forEach((id, k) => row.append(btn(h, `Open ${id}`, 'btn btn-quiet plan-rv-link', `plan-rv-dec-${i}-${k}`, () => api.decision(id))));
     links.pins.forEach((p) => row.append(btn(h, `Open Pin #${p.num}`, 'btn btn-quiet plan-rv-link', `plan-rv-pin-${i}-${p.num}`, () => api.pin(p))));
     card.append(row);
     return card;
+  }
+  // Accept into plan of finding f (the i-th of round r): off, with why in its title, while another finding of r is
+  // accepted (acceptOf), as a round takes one accept; off too while Send dispositions runs (api.busy), as each
+  // disposition button is: an accept it sends marks the round stale, and one made meanwhile could not be sent.
+  function acceptBtn(h, api, st, r, f, i) {
+    const other = acceptOf(st, r, f), acc = btn(h, 'Accept into plan', 'btn', `plan-rv-accept-${i}`, () => { dispose(st, f, 'accept', '', r, api.busy); api.paint(); quiet(`plan-rv-reopen-${i}`); }, Boolean(other) || Boolean(api.busy));
+    if (other) acc.title = `${other} is accepted: a round takes one accept, as an accept marks the review stale.`;
+    return acc;
   }
   // The inline Decline form of finding f: its reason, Record decline (refused with no reason) and Cancel.
   function declineEl(h, api, st, f, i) {
@@ -363,7 +389,7 @@
     t.addEventListener('input', () => { st.reason = t.value; });
     const cancel = () => { st.declining = ''; st.why = ''; api.paint(); quiet(`plan-rv-decline-${i}`); };
     const save = () => {
-      st.why = dispose(st, f, 'decline', st.reason);
+      st.why = dispose(st, f, 'decline', st.reason, null, api.busy);
       if (!st.why) { st.declining = ''; st.reason = ''; api.paint(); quiet(`plan-rv-reopen-${i}`); return; }
       api.paint(); quiet('plan-rv-reason');
     };
@@ -371,10 +397,10 @@
     box.append(t);
     if (st.why) box.append(h('p', 'board-from mock-why', st.why));
     const row = h('div', 'plan-dec-btns');
-    row.append(btn(h, 'Cancel', 'btn btn-quiet', 'plan-rv-decline-cancel', cancel), btn(h, 'Record decline', 'btn btn-primary', 'plan-rv-decline-save', save));
+    row.append(btn(h, 'Cancel', 'btn btn-quiet', 'plan-rv-decline-cancel', cancel), btn(h, 'Record decline', 'btn btn-primary', 'plan-rv-decline-save', save, Boolean(api.busy)));
     box.append(row);
     return box;
   }
-  window.PLAN_REVIEW = { capOf, LENSES, roundOf, statusOf, returned, stateOf, roundFor, addSeat, dropSeat, dispOf, dispose, staleOf, linksOf, livePins,
+  window.PLAN_REVIEW = { capOf, LENSES, roundOf, statusOf, returned, stateOf, roundFor, addSeat, dropSeat, dispOf, acceptOf, dispose, staleOf, linksOf, livePins, liveNames,
     seatUsd, estimate, reviewBody, armOf, dispositions, el };
 })();

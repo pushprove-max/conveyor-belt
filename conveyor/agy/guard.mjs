@@ -21,20 +21,16 @@
 // the flags it lists and its paths and folder in the worktree or <worktree>.rv, as is an MCP call of a tool of the
 // Serena Conveyor gave the session (./mcp.mjs). Every other call is refused, and every MCP call without --readonly.
 // Usage: node guard.mjs <the card's settings file | --readonly> <worktree> < <the call>
+// The same answer in-process: decide() (its tests call it, one Node for many calls).
 import { lstatSync, readFileSync, readlinkSync, statSync, writeSync } from "node:fs"
 import { dirname, isAbsolute, resolve } from "node:path"
 import { abs, screen } from "../opencode/screen.mjs"
 import { ismcp, mcpwhy } from "./mcp.mjs"
 
-const [settings, dir] = process.argv.slice(2)
-// Written at once (writeSync): a pipe written the other way may not be flushed before the exit.
-const no = (why) => {
-  const r = String(why).trim()
-  writeSync(1, JSON.stringify({ decision: "deny", reason: r }) + "\n"); writeSync(2, r + "\n"); process.exit(0)
-}
-const yes = (overwrite) => {
-  writeSync(1, JSON.stringify(overwrite ? { decision: "auto_approve", overwrite } : { decision: "auto_approve" }) + "\n"); process.exit(0)
-}
+// An answer ends decide() at once: no() refuses the call, yes() approves it (with its overwrite).
+class Answer { constructor(a) { this.a = a } }
+const no = (why) => { throw new Answer({ decision: "deny", reason: String(why).trim() }) }
+const yes = (overwrite) => { throw new Answer(overwrite ? { decision: "auto_approve", overwrite } : { decision: "auto_approve" }) }
 
 // agy's tools (its hooks page names them and their arguments) by Claude's name for them, each with the input a Claude
 // hook reads: the file tools agy has now (read_file, write_file, edit_file) and the older names it had for them. A
@@ -223,7 +219,7 @@ const readcmd = (c, cwd, root, roots) => {
 // pattern matches the path the call names (as given, or relative to the worktree). It reads only the shapes it fully
 // knows: a matcher of tool names joined by |, and a pattern whose only special characters are * and ?. Any other shape,
 // and a settings file it cannot read, counts as guarded, so guard.sh decides on the call.
-const guarded = (t, input) => {
+const guarded = (settings, dir, t, input) => {
   let s
   try { s = JSON.parse(readFileSync(settings, "utf8")) } catch { return true }
   const obj = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
@@ -251,11 +247,14 @@ const guarded = (t, input) => {
   return false
 }
 
-try {
+// The answer to the call read() gives, for the settings file (or --readonly) and worktree dir: a refusal
+// {decision: "deny", reason}, an approval {decision: "auto_approve"[, overwrite]}, or null, a call the card's guards
+// allowed.
+export const decide = (settings, dir, read) => { try {
   if (!settings) no("conveyor: no card settings file is named for the agy guard hook, so no guard can run: refused")
   if (!dir) no("conveyor: no worktree is named for the agy guard hook: refused")
   let call
-  try { call = JSON.parse(readFileSync(0, "utf8")) } catch { no("conveyor: the call agy gave the guard hook is not JSON: refused") }
+  try { call = JSON.parse(read()) } catch { no("conveyor: the call agy gave the guard hook is not JSON: refused") }
   const tc = call && typeof call.toolCall === "object" && call.toolCall ? call.toolCall : {}
   const tool = tc.name, args = tc.args && typeof tc.args === "object" ? tc.args : {}
   // An MCP tool call: only a read-only session's call of the Serena Conveyor gave it, and of its tools (./mcp.mjs).
@@ -300,13 +299,24 @@ try {
   if (tool === "run_command" ? String(input.command ?? "").includes(".agents")
     : [input.file_path, input.path, given.file_path, given.path].some((p) => typeof p === "string" && p !== "" && inhooks(p)))
     no("conveyor: this call names .agents/, which holds the card's guard hook (.agents/hooks.json): refused")
-  if (!guarded(map[0], input)) yes()
+  if (!guarded(settings, dir, map[0], input)) yes()
   const rewrite = screen(settings, dir, cwd, call.conversationId, map[0], input)
-  if (!rewrite) process.exit(0)
+  if (!rewrite) return null
   // A command a guard rewrote (bounded, or wrapped, as a guard that counts its runs records it) runs as rewritten:
   // agy merges overwrite into the call's arguments before it runs it.
   if (map[0] === "Bash" && typeof rewrite.command === "string") yes({ CommandLine: rewrite.command })
   no(`conveyor: a card guard rewrote this ${tool} call, and only a command's rewrite can be given back here: refused`)
 } catch (e) {
-  no(e && e.message ? e.message : `conveyor: the agy guard hook failed (${e}): refused`)
+  if (e instanceof Answer) return e.a
+  return { decision: "deny", reason: String(e && e.message ? e.message : `conveyor: the agy guard hook failed (${e}): refused`).trim() }
+} }
+
+// The hook agy runs; not when decide() is imported. A Node with no import.meta.main runs it all the same, never
+// leaving a call unanswered. Written at once (writeSync): a pipe written the other way may not be flushed before the exit.
+if (import.meta.main !== false) {
+  const [settings, dir] = process.argv.slice(2)
+  const a = decide(settings, dir, () => readFileSync(0, "utf8"))
+  if (a) writeSync(1, JSON.stringify(a) + "\n")
+  if (a && a.decision === "deny") writeSync(2, a.reason + "\n")
+  process.exit(0)
 }

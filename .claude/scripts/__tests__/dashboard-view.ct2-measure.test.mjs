@@ -7,8 +7,8 @@
 // and the Board panel, whose length is all its rows, is never cut.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, next, full, iso, clone, tick, cases } from './dashboard-view.helpers.mjs';
-import { v2, $, shown } from './dashboard-view.ct2-helpers.mjs';
+import { deliver, next, full, iso, clone, tick, cases, pending, T0 } from './dashboard-view.helpers.mjs';
+import { v2, $, shown, live } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -56,6 +56,23 @@ test('a refresh measures the rows of a cut panel once, in arrange(), not also wh
   const rows = asked.filter((el) => el !== body(w, 'belt') && body(w, 'belt').contains(el)).length;
   assert.equal(rows, 1, `the rows are measured once: ${rows}`);
   assert.deepEqual(seen, [1], 'the read comes after the panel was drawn: the arrange() round');
+});
+
+// Bug it catches: with a tip open, arrange() placed the tip right after its write pass: placeTip read the tip's item
+// box after the cuts were written, a second layout in the same round.
+test('a refresh with a tip open reads the tip\'s item at the next frame, not after the round\'s writes', () => {
+  const w = v2({ query: '?tab=overview&view=active', reducedMotion: true });
+  deliver(w, longBelt());
+  frame(w);
+  const item = Array.from(w.document.querySelectorAll('[data-tip]')).find((el) => !el.closest('[hidden]') && !shown(w, 'belt').contains(el));
+  item.click();
+  assert.equal(item.getAttribute('aria-describedby'), 'tip', 'the tip is open on its item');
+  const asked = counted(w), d = longBelt();
+  d.panels.belt.data.cards[0].title = 'A new title';
+  next(w, d);
+  assert.equal(asked.includes(item), false, 'the round reads no box of the tip\'s item');
+  frame(w);
+  assert.equal(asked.includes(item), true, 'the next frame places the tip under its item');
 });
 
 test('the feed\'s events of one version draw the tiles once, at the next frame; an event for another tab measures nothing; a new Density fits them again', () => {
@@ -113,6 +130,37 @@ test('the feed\'s events of one version draw the tiles once, at the next frame; 
   for (const t of tiles) assert.equal(inHead().filter((el) => el === t).length, 1, `a new Density fits ${t.dataset.stat} again`);
 });
 
+// Bug it catches: under 560px each shell draw placed the top figures (TOP.place) and read the KPI row's box for the
+// dock's top (--ct-kpi-end), so a Tests event on Live Floor made a layout read though nothing in the top row moved.
+test('at phone width an event for another tab reads no KPI box', () => {
+  const w = v2({ feed: true, reducedMotion: true, width: 390 });
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  const d = full(), testsAt = (ms) => {
+    const tests = clone(d.panels.tests);
+    tests.data.readAt = iso(ms);
+    es.emit('panel', { id: 'tests', part: tests, updatedAt: iso(ms) });
+    frame(w);
+  };
+  es.emit('snapshot', d);
+  frame(w);
+  // The first event turns the feed's word from Loading to Live, a change of the top row that is measured.
+  testsAt(w.clock);
+  const asked = counted(w);
+  testsAt(w.clock + 1000);
+  assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 0, 'the KPI row is not measured');
+  // A scroll still moves the dock's top with the row.
+  w.dispatchEvent(new w.Event('scroll'));
+  assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 1, 'a scroll measures it');
+  // Bug it catches: a restart's note shows the alert strip over the KPI row and pushes the row down, but the dock's
+  // key held only the row's own texts, so the dock kept the row's old bottom and covered it. The host's answer sets
+  // the note (app-feed.js restart()); the next second's tick shows the strip and places the top row.
+  w.document.getElementById('restart-note').textContent = 'Restarting. The page catches up in about a minute.';
+  tick(w, 1000);
+  assert.equal(w.document.getElementById('alert-strip').hidden, false, 'the note shows the strip');
+  assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 2, 'a restart note over the row measures it again');
+});
+
 // Bug it guards: every resize fitted the head again, so a change of the window's height alone (a phone's address bar
 // shown or hidden) measured every tile though nothing in the tiles changed.
 test('a resize of the window\'s height alone measures no tile; a new width fits them again', () => {
@@ -155,4 +203,16 @@ test('a feed that closes and opens again draws Health again; every other panel k
     const now = Array.from(el(id).querySelectorAll('.panel-body *'));
     assert.ok(now.length === nodes[id].length && now.every((n, i) => n === nodes[id][i]), `${id} keeps the same nodes`);
   }
+});
+
+// Bug it catches: on opening, the feed's snapshot came before the page's first alive.js, so the mark judged data older
+// than STALE_MS with no idle wait (idleSec unread) and said Stale, and told the owner to restart a healthy idle feed.
+test('a snapshot 400 s old before the first heartbeat is not Stale; the heartbeat of an idle Board says Live', () => {
+  const w = live({}, full(T0 - 380000));
+  const word = () => $(w, '#status').dataset.word;
+  assert.notEqual(word(), 'Stale', 'the idle wait is not known yet');
+  assert.equal($(w, '#restart').hidden, true, 'no Restart before the heartbeat is read');
+  w.DASH_ALIVE = { at: iso(w.clock), snapshotAgeSec: 400, idleSec: 600 };
+  pending(w, 'alive.js').dispatchEvent(new w.Event('load'));
+  assert.equal(word(), 'Live', 'the heartbeat says the Board is in its idle wait');
 });

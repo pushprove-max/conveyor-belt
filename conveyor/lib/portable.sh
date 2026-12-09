@@ -249,6 +249,15 @@ p_realpath() { # <path>
   done
   printf '%s\n' "${out:-/}"
 }
+# True when <path> is absent: the nearest path above it that is there is a folder that can be searched. test's -e is
+# false both when the path is not there and when a folder or link above it cannot be followed, and only the first
+# means absent. Anything else in the way (a link that cannot be followed, a file) is not absent. paths.sh nohost()
+# reads the host file by it, and hooks/units-fetch.sh's stamp keys its cache by it, so the two agree.
+p_absent() { # <path>
+  local up=$1
+  while ! [ -e "$up" ] && ! [ -L "$up" ]; do case $up in */*) up=${up%/*}; up=${up:-/} ;; *) up=. ;; esac; done
+  [ "$up" != "$1" ] && [ -d "$up" ] && [ -x "$up" ]
+}
 # "<size> <mtime epoch>" of each file, one line each; a file that is not there gives no line.
 p_stat() { stat -c '%s %Y' "$@" 2>/dev/null; } # <file>...
 # "<mtime epoch> <path>" of each file, one line each; a file that is not there gives no line.

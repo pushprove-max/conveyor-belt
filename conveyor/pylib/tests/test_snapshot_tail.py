@@ -526,9 +526,10 @@ class Cuts(unittest.TestCase):
         wrote and gave."""
         m = FULL["metrics"]
         with tempfile.TemporaryDirectory() as st:
-            hs = snaptail.history(F(st), FULL, io.StringIO())
+            # Bug caught: HISTORY had no day, so the Board laid a next day's landings into a record of the day before.
+            hs = snaptail.history(F(st), dict(FULL, day="2026-11-10"), io.StringIO())
             self.assertEqual(json.loads(read(os.path.join(st, "history.json"))), {
-                "landed": FULL["landed"], "metrics": {"cards": m["cards"], "origins": {"h24": {"o": 1}, "d7": {"o": 2}},
+                "day": "2026-11-10", "landed": FULL["landed"], "metrics": {"cards": m["cards"], "origins": {"h24": {"o": 1}, "d7": {"o": 2}},
                                                       "blockedSpend": m["blockedSpend"], "splitOutcome": m["splitOutcome"]},
                 "cost": FULL["cost"], "declinedRest": FULL["declinedRest"], "pushedCards": FULL["pushedCards"]})
             self.assertEqual(hs, "1789323418-696")

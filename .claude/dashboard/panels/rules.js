@@ -59,9 +59,12 @@
 // With more than one project on the host the machine head's Show picks the one shown, as on the Board, and the
 // Rules panel's heading names it ("Rules: sample"); every change names it.
 // The setup (onboard: its steps the groups of SETS, drawOnboard), on the Rules tab only (drawn by DASH_APP.overlay, before #grid): while the project's control
-// record has onboarded null, or a list without a rule the setup asks (each Rules row its engine has), a line above the panels with Set up,
-// and the setup in the page below it, in steps, each rule's row as the Rules panel draws it, its default selected until it is set, with a
-// "default: <value>" button. A rule is set once the host saved a choice of it (the default selected too, which sends
+// record has onboarded null, or a list without a rule the setup asks (each Rules row its engine has), a line above the panels:
+// with Set up for a project not set up yet, whose setup opens by itself in the page below it; with Review for a project
+// set up before, whose setup opens only when Review is pressed (drawOnboard, rules-setup.js). The setup shows, in
+// steps, each rule's row as the Rules panel draws it, until it is set with the value of the preset or project picked on
+// Step 0 selected (onbCopy), else, for a record that names no rule set, its value now (onbOwn), else its default
+// (onbValue, rules-setup.js), with a "default: <value>" button. A rule is set once the host saved a choice of it (the default selected too, which sends
 // the default); Next sets each rule of its step not set yet to its default, or to the value of the preset or project picked on Step 0
 // (onbCopy, rules-setup.js); Later shuts it for this visit; Finish sends `onboarded` with the keys
 // confirmed, those confirmed before too. A record with no onboarded key (an older engine, which cannot save it) is never asked.
@@ -85,7 +88,9 @@
     ['review-retry', 'Auto-retry review findings', 'Land cards and turn review findings into follow-ups instead of blocking. Retry older review-blocked cards once without waking the Foreman.'],
   ];
   // The name and what it does of each rule the Rules tab and the Presets editor both show in full, by its row's data-rule: the one source of both.
-  const ROWCOPY = { 'suite-mode': ['Release suite mode', 'Default way a release runs its test files unless you pick another mode when starting the release.'], teststep: ['Skip Test step at 1 card at once', 'Skip the Test step while Cards at once is 1, because no two cards can overlap. Runs again automatically above 1.'], teststeponly: ['Run tests in the Test step only', 'Stop build and fix sessions from running test commands. Sessions read the last Test step output instead.'], start: ['Your new issues start in', 'Choose if issues you open enter the queue right away or wait in Held. Follow-ups still enter the queue unless a Foreman command is filing them.'], pick: ['Auto-pick models by card group', 'Let the Judge choose Builder, Reviewer and Judge models for each card group from your allowed lists. A seat set on a single card always wins.'], reviewsmax: ['Most reviews per card', 'A card gets at most this many reviews: a choice, or any whole number from 1 to 50 in Custom. Default 3.'], reviewsmin: ['Least reviews per card', 'A card with findings gets at least this many reviews: until then, minor findings do not end the reviews, and the card fixes them and is reviewed again. A clean review always ends the reviews. Default 1.'], minorstop: ['Minor findings end the reviews', 'On: once the card has had Least reviews per card, a review that finds only P2 or P3 problems ends the reviews. The card lands, and each finding becomes a follow-up card. Off: the card fixes them in the same card and is reviewed again, up to the most reviews.'], reviewstops: ['Why the last 50 cards stopped reviewing', "Which rule ended the reviews of each of the last 50 cards, from this project's review records."] };
+  const ROWCOPY = { 'suite-mode': ['Release suite mode', 'Default way a release runs its test files unless you pick another mode when starting the release.'], teststep: ['Skip Test step at 1 card at once', 'Skip the Test step while Cards at once is 1, because no two cards can overlap. Runs again automatically above 1.'], teststeponly: ['Run tests in the Test step only', 'Stop build and fix sessions from running test commands. Sessions read the last Test step output instead.'], start: ['Your new issues start in', 'Choose if issues you open enter the queue right away or wait in Held. Follow-ups still enter the queue unless a Foreman command is filing them.'], pick: ['Auto-pick models by card group', 'Let the Judge choose Builder, Reviewer and Judge models for each card group from your allowed lists. A seat set on a single card always wins.'], reviewsmax: ['Most reviews per card', 'A card gets at most this many reviews: a choice, or any whole number from 1 to 50 in Custom. Default 3.'], reviewsmin: ['Least reviews per card', 'A card with findings gets at least this many reviews: until then, minor findings do not end the reviews, and the card fixes them and is reviewed again. A clean review always ends the reviews. Default 1.'], minorstop: ['Minor findings end the reviews', 'On: once the card has had Least reviews per card, a review that finds only P2 or P3 problems ends the reviews. The card lands, and each finding becomes a follow-up card. Off: the card fixes them in the same card and is reviewed again, up to the most reviews.'], reviewstops: ['Why the last 50 cards stopped reviewing', "Which rule ended the reviews of each of the last 50 cards, from this project's review records."],
+    healbatch: ['Auto-file self-heals batches', 'The loop files a Self-heals batch card of up to 10 self-heals entries for each area of the Self-heals list with no open Self-heals batch card.'],
+    'fix-session': ['Fix session', "A review fix or a test fix resumes the card's build session, or starts a new session with the same prompt."] };
   // The seven groups of the Rules panel, the setup's steps (rules-setup.js) and the Presets editor (rules-presets.js), in
   // the index's order: key, name, what it holds, and its parts, each [key, heading, then its rows (by their rule)].
   const SETS = [
@@ -100,7 +105,7 @@
       ['prepush', 'Pre-push verification', 'push-check', 'pushbatch']]],
     ['spend', 'Spend & limits', 'Set how much the belt can use and spend.', [['usage', 'Usage & dollar guards', 'guard', 'cardusd', 'issueusd', 'dayusd']]],
     ['automation', 'Automation & Foreman', 'Choose what the Foreman and the belt do without asking.', [['standing', 'Foreman acts without asking & Skip GitHub issues', ...STANDING.map(([k]) => `standing-${k}`),
-      'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues'], ['heals', 'Self-heals & maintenance', 'healsdays', 'docsweeps', 'harmbatch']]],
+      'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues'], ['heals', 'Self-heals & maintenance', 'healsdays', 'docsweeps', 'harmbatch', 'healbatch']]],
   ];
   // The heading of the part of SETS that holds the row of the rule k, or null (no group has it).
   const partOf = (k) => { const p = SETS.flatMap((s) => s[3]).find((x) => x.slice(2).includes(k)); return p ? p[1] : null; };
@@ -121,7 +126,7 @@
     kept: new Map(), at: new Map(), from: PART, heard: new WeakSet(), raw: null, ctx: null, busy: false, area: '', kind: '', keep: null,
     open: new Set(), armed: null, unarm: null, moved: new Map(), picked: new Set(), waitsOpen: false, dep: null, depText: '',
     drafts: null, priceEdit: null, priceAdd: null, priceFind: '', priceSaved: new Map(), priceThis: new Map(), priceOpen: new Set(),
-    standingSaved: new Map(), pickSaved: new Map(), splitSaved: new Map(), pickDraft: new Map(), cores: null, bare: null, bareFor: null, idle: null, shown: new Map(),
+    standingSaved: new Map(), pickSaved: new Map(), splitSaved: new Map(), presetsSaved: new Map(), pickDraft: new Map(), cores: null, bare: null, bareFor: null, idle: null, shown: new Map(),
     ruleSet: 'models', ruleFind: '', ruleModified: false, choosing: null, probe: false, lintOpen: new Set() };
   // choosing: the overlay's ctx.picking, kept from its last draw: true while the tab in view shows the project choice.
   // S.ctx.picking() cannot say it: a panel's own ctx says so for that panel, whichever tab is in view. probe: true while the setup draws the rows only to read them (onbAsked, parts/rules-setup.js), or a machine not saved (onbDraw).
@@ -141,6 +146,7 @@
   // here left them, by repo, until a snapshot read after them (savedShown); priceThis, the model picked for each ID's
   // This is…; priceOpen, the fold of the other models (rest) and each line (line:<id>) opened. standingSaved, pickSaved and splitSaved, by repo too: the pack's standing kinds, its pick lists of Pick
   // settings and its limits of Split large issues, as a change saved here left them, until a snapshot read after it (savedShown);
+  // presetsSaved, one entry for the machine (each project reads one presets file), under the repo it was saved in: its presets as a preset saved or deleted here left them, as long (presetsSavedFor);
   // pickDraft, each project's seat's models checked and ranges picked, not yet saved ("<repo> <seat>": {<model>: {min, max}}).
   // The Rules panel's index (index()), kept for this page only: ruleSet, the group picked (SETS); ruleFind, the search
   // typed; ruleModified, the filter Modified from preset on. lintOpen: each lint command (its command and files) whose "N more" files the user opened, drawn open until they change.
@@ -189,18 +195,36 @@
   }
   function lastRead(repo = S.d.repo) {
     const v = Object.prototype.hasOwnProperty.call(lastAll(), repo) ? lastAll()[repo] : null;
-    return v && typeof v.what === 'string' && typeof v.at === 'string' && v.repo === repo ? Object.assign({}, v, { undo: isUndo(v.undo) ? v.undo : null }) : null;
+    if (!(v && typeof v.what === 'string' && typeof v.at === 'string' && v.repo === repo)) return null;
+    // One kept with no steps of its change (of: one an older page saved) has no Undo: sent, it would not be checked.
+    // An Undo of Order first an older page saved, with a hold step (orderUndoOld): kept with no Undo.
+    const undo = isUndo(v.undo) && !orderUndoOld(v.what, v.undo) && Array.isArray(v.of) && v.of.every(isStep) ? v.undo : null;
+    return Object.assign({}, v, { undo, of: undo ? v.of : null });
   }
   const lastPut = (all) => { try { window.localStorage.setItem(LAST_KEY, JSON.stringify(all)); } catch { /* it then shows for no later visit */ } };
-  // pins (lanes): those an Undo that sends a whole order (lanes) was made for (control.pins, lanesLeft); else undefined.
-  const lastWrite = (what, undo, repo, pins, lanes) => { const all = lastAll(); all[repo] = { what, at: new Date(Date.now()).toISOString(), repo, undo, pins, lanes }; lastPut(all); };
+  // lanes: those an Undo that sends a whole lane list was made for (lanesLeft); else undefined. of: the change's steps
+  // of settings (undoesOf), which its Undo sends with each step (undoRun); rec: the host answered it with its record.
+  // Gives the change's time (at), its key.
+  const lastWrite = (what, undo, repo, lanes, of, rec) => { const all = lastAll(), at = new Date(Date.now()).toISOString(); all[repo] = { what, at, repo, undo, lanes, of, rec }; lastPut(all); return at; };
+  // The rules that hold a word, a number or a list (as rulesGuess in rules-moves.js keeps them): each the value of the
+  // `control rules` command that puts back the record's value v, or null when v is none the command takes.
+  const word = (ok) => (v) => (ok.includes(v) ? v : null);
+  const WORD_BACK = {
+    split: word(['off', 'shadow', 'on']), pick: word(['off', 'shadow', 'on']), mutwhen: word(['off', 'test', 'build', 'both']), pushbatchtests: word(['linked', 'all']),
+    mutmin: (v) => (num(v) === null ? null : String(v)),
+    pushbatchwhen: (v) => (Number.isInteger(v) ? String(v) : typeof v === 'string' && /^\d\d:\d\d$/.test(v) ? v : null),
+    serena: (v) => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v.length ? v.join(',') : 'off') : null),
+  };
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   // The change that puts a setting back as the record c held it before the change [action, args]; null for an action
-  // that is not one setting (release, order, unpin...) or a role the record names by its model alone.
+  // that is not one setting (release, order, unpin...), a role the record names by its model alone, or a rule whose
+  // value the record does not hold (WORD_BACK).
   function undoOf(c, action, a) {
     if (!c) return null;
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
     if (action === 'rules') { if (a.some((x) => /^(reviewsmax|reviewsmin|minorstop)=/.test(String(x)) && (r[String(x).split('=')[0]] ?? null) === null)) return null; // a review rule the record names none of is the pack's: no command puts that back
-      return ['rules', a.map((x) => { const k = String(x).split('=')[0]; if (k === 'reviewsmax' || k === 'reviewsmin') return `${k}=${r[k]}`; if (k === 'healsdays') return `${k}=${num(r.healsdays) === null ? 30 : r.healsdays}`; if (k === 'followupdepth') return `${k}=${num(r.followupdepth) === null ? 3 : r.followupdepth}`; if (k === 'cardusd' || k === 'issueusd' || k === 'dayusd') return `${k}=${r[k] || 'off'}`; if (k === 'teststep') return `${k}=${r[k] === 'solo' ? 'solo' : 'on'}`; return `${k}=${isArea(k) ? (list(r.never).includes(k) ? 'off' : 'on') : r[k] === false ? 'off' : 'on'}`; })];
+      if (a.some((x) => { const k = String(x).split('=')[0]; return own(WORD_BACK, k) && WORD_BACK[k](r[k]) === null; })) return null; // a rule with a word, a number or a list that the record does not hold: no value to put back
+      return ['rules', a.map((x) => { const k = String(x).split('=')[0]; if (own(WORD_BACK, k)) return `${k}=${WORD_BACK[k](r[k])}`; if (k === 'reviewsmax' || k === 'reviewsmin') return `${k}=${r[k]}`; if (k === 'healsdays') return `${k}=${num(r.healsdays) === null ? 30 : r.healsdays}`; if (k === 'followupdepth') return `${k}=${num(r.followupdepth) === null ? 3 : r.followupdepth}`; if (k === 'cardusd' || k === 'issueusd' || k === 'dayusd') return `${k}=${r[k] || 'off'}`; if (k === 'teststep') return `${k}=${r[k] === 'solo' ? 'solo' : 'on'}`; return `${k}=${isArea(k) ? (list(r.never).includes(k) ? 'off' : 'on') : r[k] === false ? 'off' : 'on'}`; })];
     }
     if (action === 'atonce') return num(c.suiteAtOnce) === null ? null : ['atonce', [String(c.suiteAtOnce)]];
     if (action === 'suite-mode') return ['suite-mode', [c.suiteMode === 'parallel' ? 'parallel' : 'serial']]; if (action === 'fix-session') return c.fixSession === 'resume' || c.fixSession === 'fresh' ? ['fix-session', [c.fixSession]] : null; if (action === 'build-prompt') return ['build-prompt', [c.buildPrompt === 'lean' ? 'lean' : 'full']];
@@ -208,6 +232,7 @@
     if (action === 'cap' || action === 'guard') return [action, [num(c[action]) === null ? 'off' : String(c[action])]];
     if (action === 'judge' && (a[0] === 'on' || a[0] === 'off')) return ['judge', [c.judgeOn === true ? 'on' : 'off']];
     if (action === 'judge' && a[0] === 'always') return ['judge', ['always'].concat(list(c.judgeAlways).filter((k) => typeof k === 'string'))];
+    if (action === 'judge' && a[0] === 'rare') { const lv = ['P0', 'P1', 'P2', 'P3'].filter((p) => list(c.judgeRare).includes(p)); return ['judge', ['rare'].concat(lv.length ? lv : ['none'])]; }
     if (action === 'model' || action === 'reviewer' || action === 'judge') {
       const s = c[action] && typeof c[action] === 'object' ? c[action] : null;
       if (!s) return [action, ['default']];
@@ -277,28 +302,39 @@
   // host saved that step, whatever the later steps' answers and whichever project is on screen then; the steps it returns, if any, are sent next (Order first: the releases its answer allows). undo: the steps that undo these, for Undo on the line that says they were done (null: none), kept with them as the
   // last change here. to: the project they are for when it is not the one on screen: an Undo pressed after another
   // project was picked goes to the project the change was made in, never to the one picked since. A whole order is
-  // built from the pins shown: while a change from the Board is out, it and an unpin wait (DASH_APP.control). again: the Undo the line keeps when the host refuses a step (an Undo refused as the pins changed since, to click again). told(rec): the line when all are done, from the host's last record (null: none), in place of the forecast one when it gives one (Order first: how many pins are still held).
+  // built from the pins shown: while a change from the Board to the same project is out, it and an unpin wait (DASH_APP.control). again: the Undo the line keeps when the host refuses a step (an Undo refused as the pins changed since, to click again). told(rec): the line when all are done, from the host's last record (null: none), in place of the forecast one when it gives one (Order first: how many pins are still held).
   function run(steps, what, done, undo, to, again, told) {
-    if (!(steps = orderBack(steps))) return Promise.resolve(false);  // an Undo of Order first, from the newest pins
-    if (S.busy || (steps.some((x) => x[0] === 'order' || x[0] === 'unpin') && window.DASH_APP.control.out)) return wait();  // refused: its Wait keeps the Undo that line had, as nothing was undone
+    const notes = [];  // an Undo of Order first: which issues its holds left queued (orderBack), the line when all are done
+    if (!(steps = orderBack(steps, notes))) return Promise.resolve(false);  // an Undo of Order first, from the newest pins
+    const repo = to || S.d.repo;
+    if (S.busy || (steps.some((x) => x[0] === 'order' || x[0] === 'unpin') && window.DASH_APP.control.out(repo))) return wait();  // refused: its Wait keeps the Undo that line had, as nothing was undone
     // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out; asked from the setup, each action goes with setup: true (post()).
-    const where = S.from, tell = (text, u) => say(text, u, where), post = (a, as, r) => postTo(a, as, r, where === ONB);
+    const where = S.from, tell = (text, u) => say(text, u, where), post = (a, as, r, check) => postTo(a, as, r, where === ONB, check && check.of);
     // From the setup: the rule of the row acted on (OB.rule) is set once the host saved each of these changes; a choice
     // there is the rule confirmed, and it has no Undo (its row may show the default rather than the value in force).
-    // A rule not yet set whose row shows the values copied from a project sends those first (onbLead).
+    // A rule not yet set whose row shows the values copied from a project sends those first, less one the row's own
+    // steps replace: a seat (model, reviewer), a seat's list of models or Lanes' lending (onbLead).
     const rule = where === ONB ? OB.rule : null;
     if (where === ONB) { undo = null; if (rule) steps = onbLead(rule, steps); }
     OB.out = rule;
-    S.busy = true; S.refused = null; window.DASH_APP.control.sending(1); draw();
+    S.busy = true; S.refused = null; window.DASH_APP.control.sending(1, repo); draw();
     tell('Sending…');
-    const repo = to || S.d.repo;
     // The project's snapshot the change was sent from, and when it was read: what a value saved here is laid over when
     // its answer comes after another project was picked.
     const sentFrom = repo === S.d.repo ? { d: S.d, read: S.read } : null;
-    let i = 0, left = null;  // left: the last record the host answered with (control.undo)
+    let i = 0, left = null;  // left: the last record the host answered with (lanesFrom, lanesLeft, lastWrite, told)
+    // A step the host refused stops the rest. A step of an Undo refused as another save changed its setting since (412:
+    // check, undoRun) has no Undo on the line, and Last change here loses that Undo when it is still that change's (undoGone).
+    const refused = (res, check) => {
+      const of = steps.length > 1 ? ` (${i - 1} of ${steps.length} sent)` : '';
+      if (!(res.moved && check)) { tell(`Not done: ${S.ctx.refusal(res.said)}${of}`, again || null); return false; }
+      undoGone(repo, check.at);
+      tell(`Not undone: another save changed this rule since. Undo would overwrite that save.${of}`);
+      return false;
+    };
     const next = () => {
       if (i >= steps.length) return Promise.resolve(true);
-      const [action, args, saved] = steps[i];
+      const [action, args, saved, check] = steps[i];
       i += 1;
       // A setting shows its new value while it is out; refused, or unanswered, the value shown before it comes back and
       // stands until a snapshot begun at or after the refusal (with no time, the next one), not one that arrived while
@@ -315,9 +351,9 @@
       // An issue it moves shows as moved while it is out (moveMark).
       const moves = (o) => { if (MOVES[action]) moveMark(repo, action, args, o); };
       if (MOVES[action]) { moves({ out: true }); draw(); }
-      return post(action, args, repo).then((res) => {
+      return post(action, args, repo, check).then((res) => {
         moves(res.ok ? { at: res.at, rec: res.rec } : { error: `${MOVES[action]}: ${S.ctx.refusal(res.said)}` });
-        if (!res.ok) { back(res.said, res.at); tell(`Not done: ${S.ctx.refusal(res.said)}${steps.length > 1 ? ` (${i - 1} of ${steps.length} sent)` : ''}`, again || null); return false; }
+        if (!res.ok) { back(res.said, res.at); return refused(res, check); }
         put({ guessed: false });
         const more = saved ? saved(res) : null; if (Array.isArray(more)) steps.splice(i, 0, ...more);  // sent next
         // A model price saved shows at once (pricesSection), its Undo's too. It stands until a snapshot begun at or
@@ -347,6 +383,9 @@
           S.pickSaved.set(repo, { repo, for: view.packPick, at: res.at, over });
         }
         if (action === 'split-limits' && view) splitSave(repo, view, viewRead, args, res.at);
+        // A preset saved or deleted shows in the Presets list and its counts at once too, as long (presetsShown).
+        const book = action === 'preset' && view ? presetsAfter(presetsShown(view, viewRead), list(args), res.said) : null;
+        if (book) { S.presetsSaved.clear(); S.presetsSaved.set(repo, { repo, for: view.presets, at: res.at, over: book }); }
         // The values the change replaced, kept from before the first change no snapshot has read yet: a snapshot that
         // still holds one did not read it, when the answer has no time (render). A setting the record holds at its old value again waits for nothing.
         const at = repo === S.d.repo ? S : S.kept.get(repo), now = res.rec || (guess && guess[0]);
@@ -362,14 +401,14 @@
         return next();
       }, (e) => { moves({ error: `${MOVES[action]}: the host did not answer.` }); back('the host did not answer', null); throw e; });
     };
-    const free = (ok) => { S.busy = false; OB.out = null; window.DASH_APP.control.sending(-1); draw(); return ok; };
+    const free = (ok) => { S.busy = false; OB.out = null; window.DASH_APP.control.sending(-1, repo); draw(); return ok; };
     return next().then((ok) => {
       if (ok) {
         if (rule && repo === OB.repo) onbSet(rule);
-        undo = lanesFrom(undo, left); const held = lanesLeft(undo, left), pins = isUndo(undo) && undo.some((x) => x[0] === 'order'), u = undo && undo.length && repo === S.d.repo ? () => undoAsk(undo, lanesStill(undo, held, () => run(undo, `undid: ${what}`, null, null, repo, shown)), repo) : null;
-        lastWrite(what, undo || null, repo, pins ? window.DASH_APP.control.pins(left) : undefined, held);
+        undo = lanesFrom(undo, left); const held = lanesLeft(undo, left), of = undoesOf(steps), at = lastWrite(what, undo || null, repo, held, of, !!left);
+        const u = undo && undo.length && repo === S.d.repo ? () => undoAsk(undo, lanesStill(undo, held, () => undoRun(undo, what, repo, u, of, at, !!left)), repo) : null;
         if (done && repo === S.d.repo) done();
-        const shown =u && pins ? window.DASH_APP.control.undo(u, repo, left, () => (repo === S.d.repo ? ctl() : (S.kept.get(repo) || {}).ctl || null), () => say('Not undone: the pins changed since that change. Its Undo would drop a pin.', null)) : u; tell((told && told(left)) || 'Done. Queue forecast updates in about a minute.', shown);  // shown: kept by a refused Undo (again)
+        tell((told && told(left)) || notes.join(' ') || 'Done. Queue forecast updates in about a minute.', u);  // u: kept by a refused Undo (again)
       }
       return free(ok);
     }, () => { tell('Not done: the host did not answer.'); return free(false); });
@@ -493,21 +532,79 @@
     return p;
   }
   // The line Last change here (head(), and the Presets panel's above its list), its Undo the control act. The Undo of
-  // one setting is that setting's change (with its own Undo); of a preset write, or of many steps, "undid: <what>". One
-  // that sends a whole order (or lanes: lanesHeld) shows only while the pins (lanes) are those its change left (none kept: no Undo).
+  // one setting is that setting's change (with its own Undo); of a preset write, or of many steps, "undid: <what>" (undoRun). One
+  // that sends a whole lane list (lanesHeld) shows only while the lanes are those its change left (none kept: no Undo).
+  // One that sends a whole order is never kept (lastRead).
   function lastLine(act = 'undo') {
     const h = S.ctx.h, last = lastRead(), mine = last && last.repo === S.d.repo ? last : null;
     const line = h('p', 'rules-last');
     line.append(window.DASH_APP.text.fill(h('span', 'rules-last-what'), mine ? `Last change here: ${mine.what}, ${S.ctx.when(mine.at)}` : 'Last change here: none yet', null, new Set(), 'notes'));
-    if (mine && mine.undo && ctl() && (!mine.undo.some((x) => x[0] === 'order') || (typeof mine.pins === 'string' && mine.pins === window.DASH_APP.control.pins(ctl()))) && lanesHeld(mine.undo, mine.lanes)) {
+    if (mine && mine.undo && ctl() && lanesHeld(mine.undo, mine.lanes)) {
       const u = mine.undo, armed = S.armed === `undo:${JSON.stringify(u)}` ? undoSkips(u) : [];
       const b = button(armed.length ? undoLabel(armed) : 'Undo', 'btn-quiet', act, `Undo the last change here: ${mine.what}`,
-        () => undoAsk(u, lanesStill(u, mine.lanes, () => (u.length === 1 && u[0][0] !== 'preset' ? send(u[0][0], u[0][1]) : run(u, `undid: ${mine.what}`, null, null)))));
+        () => undoAsk(u, lanesStill(u, mine.lanes, () => undoRun(u, mine.what, mine.repo, undefined, mine.of, mine.at, mine.rec === true)), mine.repo));
       if (armed.length) { b.classList.add('board-danger'); b.dataset.armed = ''; }
       line.append(b);
     }
     return line;
   }
+  // An Undo's steps u sent, from the line Last change here or from the line that says the change u undoes (what) was
+  // done: the Undo of one setting is that setting's change, with its own Undo read from the record shown (as send's),
+  // so the value undone can be put back; of a preset write, or of many steps, "undid: <what>", with none. repo: the
+  // project of the change (undoAsk sends it only while that project shows); again: the Undo a refused one keeps.
+  // of: the change's steps of settings (undoesOf); at: its time in Last change here (lastWrite). Each step of a setting
+  // goes with them (undoes, post()), and the engine, under the lock of its write, refuses it when that change, made
+  // again now, would leave another value where the step writes (undokept(), lib/control.sh): a save made since (another
+  // tab, a command) is kept, and the Board says so (run). An Undo with a step of `rules`, of a change the host answered
+  // with its record (answered), reads the record of its project first, and one that record already shows moved
+  // (rulesMoved) sends nothing and names the value now.
+  function undoRun(u, what, repo, again, of, at, answered) {
+    const where = S.from, to = repo || S.d.repo, check = of && of.length ? { of, at } : null;
+    const steps = u.map((s) => (check && UNDO_CHECKED.has(s[0]) ? [s[0], s[1], s[2], check] : s));
+    // rec: the record the Undo's own Undo is read from (undoOf): the one read first, else the one shown.
+    const send = (rec) => {
+      if (u.length !== 1 || u[0][0] === 'preset') return run(steps, `undid: ${what}`, null, null, to, again);
+      const [action, args] = u[0], back = undoOf(rec, action, list(args));
+      return run(steps, words(action, args), null, back ? [back] : null, to, again);
+    };
+    const ruled = check && answered ? u.filter((s) => s[0] === 'rules') : [];
+    if (!ruled.length) return send(ctl());
+    if (S.busy) return wait();
+    const no = (text, keep) => { say(`Not undone: ${text}`, keep ? again || null : null, where); return false; };
+    return postTo('record', [], to).then((res) => {
+      if (!res.rec) return no(`the Board could not read the rules again: ${S.ctx.refusal(res.said)}`, true);
+      const x = rulesMoved(res.rec, ruled, of);
+      if (!x) return send(res.rec);
+      undoGone(to, at); draw();
+      const now = undoOf(res.rec, 'rules', [x]);
+      return no(`another save changed this rule since${now ? ` (now ${words(...now)})` : ''}. Undo would overwrite that save.`, false);
+    }, () => no('the host did not answer.', true));
+  }
+  // The first rule k=v of the `rules` steps ruled of an Undo that the record rec shows moved since the change: one the
+  // Undo would change whose value in rec is not the one the change's steps of (made again on rec) leave, as undokept()
+  // checks it; a Never build label by whether the list holds it. Null when none.
+  function rulesMoved(rec, ruled, of) {
+    const left = of.filter((s) => s[0] === 'rules').reduce((r, s) => guessed(r, 'rules', list(s[1]))[0], rec);
+    const at = (c, k) => (isArea(k) ? list(c.rules && c.rules.never).includes(k) : (c.rules || {})[k]);
+    return ruled.flatMap((s) => list(s[1])).find((x) => {
+      const k = String(x).split('=')[0];
+      return !same(at(guessed(rec, 'rules', [x])[0], k), at(rec, k)) && !same(at(left, k), at(rec, k));
+    }) || null;
+  }
+  // The actions of a setting whose Undo the engine checks (as UNDOACTS, lib/control.sh, and UNDO_ACTIONS,
+  // dashboard_server_base.py), and the steps of them among a change's steps, each [action, args], as its Undo sends them.
+  // A lanes step goes without its `from <lanes>` (lanesFrom, parts/rules-lanes.js): made again now, over the lanes it
+  // already saved, that guard would fail and the engine would refuse every Undo of it.
+  const UNDO_CHECKED = new Set(['rules', 'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
+    'reviewer', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'standing', 'split-limits', 'pick-models']);
+  const unguarded = (action, as) => (action === 'lanes' && as.indexOf('from') > 0 ? as.slice(0, as.indexOf('from')) : as);
+  const undoesOf = (steps) => steps.filter((s) => UNDO_CHECKED.has(s[0])).map((s) => [s[0], unguarded(s[0], list(s[1]).map(String))]);
+  // Last change here of project repo loses its Undo when it is still the change of time at, whose Undo the engine refused
+  // as another save changed its setting since: a later change's Undo, made since in this browser, stays.
+  const undoGone = (repo, at) => {
+    const all = lastAll();
+    if (all[repo] && at && all[repo].at === at) { all[repo] = Object.assign({}, all[repo], { undo: null }); lastPut(all); }
+  };
   const CAP0 = 6;  // the cap of control-defaults.json (CAP0 in paths.sh)
   // The line and the setup, made once, each in the page above the panels (before #grid): the line, then the setup.
   // Set up (or Review) moves the focus to the setup's title.
@@ -528,7 +625,7 @@
     title.id = 'onboard-title'; title.tabIndex = -1;
     note.setAttribute('aria-live', 'polite');
     const foot = h('div', 'onboard-foot');
-    foot.append(h('span', 'onboard-count'), h('p', 'board-from help-line', 'Each rule shows its default. Press the default to keep it.'), button('Set up later', 'btn-quiet', 'onboard-later', 'Set up later: close the setup for this visit', () => onbClose(true)),
+    foot.append(h('span', 'onboard-count'), h('p', 'board-from help-line', 'Each rule shows the value of the preset or project picked on Step 0. With none, a rule shows its value now when no rule is set yet, else its default. Press the default to keep the default.'), button('Set up later', 'btn-quiet', 'onboard-later', 'Set up later: close the setup for this visit', () => onbClose(true)),
       button('Back', 'btn-quiet', 'onboard-back', 'Back to the step before', () => onbBack()),
       button('Next', 'btn-primary', 'onboard-next', 'Next step', onbNext));
     dlg.append(title, onbStudio(h('div', 'onboard-body'), note, foot));  // the rail on the left, the step on the right (rules-setup.js)
@@ -579,7 +676,7 @@
   // Presets (parts/rules-presets.js) is the tab's first panel, above Rules (redesign B, #1885).
   const PANELS = [
     [`${PART}-presets`, 'Presets', 'full', () => [presetsPanel()],
-      (d) => (d && d.presets && Array.isArray(d.presets.presets) ? d.presets.presets.length : null), { order: 0 }],
+      (d) => { const b = presetsShown(d); return b && Array.isArray(b.presets) ? b.presets.length : null; }, { order: 0 }],
     [PART, 'Rules', 'full', () => [head(), index(rules())], undefined, { order: 1 }],
     [`${PART}-produce`, 'Queue forecast', 'small', (all) => [produce(all)], undefined, { tab: 'overview', order: 14, closed: true }],
     [`${PART}-prices`, 'Model prices', 'full', () => [pricesSection()]],
@@ -595,10 +692,15 @@
     });
   }
   // Draws the tab's panels (only: the one panel with that id), each in the place the page gave it (S.at); a collapsed one when it opens (ctx.later; S.shown forgets it: render).
+  // A collapsed one keeps no [data-armed] (a two-click button waiting, as the page's reload does: busy()): no draw
+  // takes it off when its arming ends, and no click can confirm it there. Its draw on open arms it again if S.armed still names it.
+  // The Undo on its note line is the one kept: the note is not drawn again on open, and disarmOld, which reads every
+  // panel, collapsed or not, puts back its label and takes its mark off once its arming ends.
   function draw(only) {
     // Show at every project: a panel shows the project choice (its own ctx says so; S.ctx may be the setup's), and no
     // draw (a reply that came back, the suite machine's check) puts a project over it. The setup is drawn all the same.
-    const h = S.ctx.h, at = Array.from(S.at).filter(([id, p]) => (!only || id === only) && !p.ctx.picking() && (!p.ctx.later() || (S.shown.delete(id), false)));
+    const folded = (id, el) => { S.shown.delete(id); el.querySelectorAll('[data-armed]').forEach((b) => { if (!b.matches('.rules-note [data-act="undo"]')) delete b.dataset.armed; }); return false; };
+    const h = S.ctx.h, at = Array.from(S.at).filter(([id, p]) => (!only || id === only) && !p.ctx.picking() && (!p.ctx.later() || folded(id, p.el)));
     disarmOld();
     // No record on the host's main, and another to pick (under Show in the machine head): nothing until one is picked.
     if (S.d.repo === null) {
@@ -665,11 +767,11 @@
   Object.assign(shared, window.DASH_APP.use('rules-rows', shared));
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));
   Object.assign(shared, window.DASH_APP.use('rules-setup', shared));
-  const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post: postTo, send, undoSkips, undoLabel, undoAsk, guarded,
+  const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post: postTo, words, undoSkips, undoLabel, undoAsk, guarded,
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
-    pinnedFirst, bulk, orderBack, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
+    pinnedFirst, bulk, orderBack, orderUndoOld, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, presetsSavedFor, presetsShown, presetsAfter, applied, pricesSection,
     onbSet, onbConfirm, onbClose, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead,
-    presetsPanel, lanesLeft, lanesFrom, lanesHeld, lanesStill, usdShut, spineKey } = shared;
+    presetsPanel, presetHeard, lanesLeft, lanesFrom, lanesHeld, lanesStill, usdShut, spineKey } = shared;
 
   // The part as text without the readAt of each project's view (the part's own and each of others'), worked out once a part, then the Tests part's Card Spine (spineKey, rules-spine.js).
   const noRead = (p) => (p && typeof p === 'object' && !Array.isArray(p) ? Object.assign({}, p, { readAt: undefined }) : p);
@@ -684,10 +786,10 @@
   // A new snapshot is the record and what it produces. It replaces the record the host answered with once the
   // collector began it at or after the answer (both times are the page host's clock); one begun before it would show
   // the old value, however late it arrives (Judge On would show Off again), and is turned away while the answer stands
-  // and after: the answer's time stays the floor. A snapshot's time is when it was published, not when its record was
-  // read (the live feed republishes the record it last read), so one that still holds a value a setting changed here
-  // replaced does not replace the answer either, whatever its time. An answer with no time is replaced by the next snapshot; a change
-  // still out, by none. The part holds every project on the host: the one the address picks is drawn; another picked
+  // and after: the answer's time stays the floor. A snapshot begun at or after a timed answer replaces it, even when it
+  // holds a value a setting changed here replaced (the command set it again since). An answer with no time is replaced
+  // by the next snapshot that holds no value a setting changed here replaced (S.was): one that holds one is taken as
+  // read before the change. A change still out is replaced by none. The part holds every project on the host: the one the address picks is drawn; another picked
   // starts with nothing selected, open or asked. A project's changes, answers and refusals are kept while another is
   // drawn; one whose answer a snapshot has replaced keeps that snapshot's record until one begun at or after the
   // answer, so picking it again does not show an older snapshot's value.
@@ -701,23 +803,34 @@
     if (!S.heard.has(el)) { S.heard.add(el); ['click', 'input', 'change', 'keydown', 'drop'].forEach((t) => el.addEventListener(t, () => { S.from = id; }, true)); }
     take(d, ctx, id, drawn);
   };
+  // True while a value saved here for the project shown (savedShown) still waits on a snapshot read after it.
+  const savedWaits = () => !!S.d && !!(savedShown(S.standingSaved.get(S.d.repo), S.d.standing) || savedShown(S.priceSaved.get(S.d.repo), S.d.prices)
+      || savedShown(S.pickSaved.get(S.d.repo), S.d.packPick) || savedShown(S.splitSaved.get(S.d.repo), S.d.packSplit)
+      || !!presetsSavedFor());
+  // A value saved here (savedWaits) or another project's answer in Presets (presetHeard) that the snapshot d still
+  // waits on: a snapshot read before it must not draw over it.
+  function waits(d, ctx) {
+    return !!S.d && (savedWaits() || presetHeard(d, ctx));
+  }
   // A snapshot d, from the panel id (drawn: it shows S.d already), or from the setup above the Rules panels (id null).
   function take(d, ctx, id, drawn) {
     const view = ctx.project(d), read = readOf(view, ctx);
     if (S.raw && S.raw[0] === d && S.raw[1] === read && S.raw[2] === view.repo) {
-      // A panel that shows a part with the same content (S.idle: the part drew nothing) draws nothing either.
-      if (drawn && S.idle === d) return;
+      // A panel that shows a part with the same content (S.idle: the part that drew nothing, with the Card Spine then
+      // shown, and the Spine each panel drew since) draws nothing either; a Tests part alone that brings a new Spine or
+      // run time draws it (spineKey), and a later one that brings back the Spine before it draws it again.
+      const spine = spineKey(), idle = S.idle && S.idle[0] === d ? S.idle : null;
+      if (drawn && idle && (idle[2].has(id) ? idle[2].get(id) : idle[1]) === spine) return;
+      if (idle) idle[2].set(id, spine);
       draw(id || undefined); return;
     }
     // A part that differs from the one drawn only in when its records were read (readAt, new on every refresh) draws
-    // nothing while no change, turned-away snapshot, moved row or value saved here (savedShown) waits on that time:
+    // nothing while no change, turned-away snapshot, moved row, saved value or answer (waits) waits on that time:
     // drawing it again replaced an open select (Group by) for the same content (issue 294). It is still the part drawn (S.raw).
-    const key = bareOf(d);
-    const saved = S.d && (savedShown(S.standingSaved.get(S.d.repo), S.d.standing) || savedShown(S.priceSaved.get(S.d.repo), S.d.prices)
-      || savedShown(S.pickSaved.get(S.d.repo), S.d.packPick) || savedShown(S.splitSaved.get(S.d.repo), S.d.packSplit));
+    const key = bareOf(d), saved = waits(d, ctx);
     if (drawn && S.d && S.bare === key && view.repo === S.d.repo && !(S.ctl || S.turned || S.moved.size || saved)) {
       S.raw = [d, read, view.repo]; S.d = view; S.read = read; S.ctx = ctx;
-      S.idle = d;
+      S.idle = [d, spineKey(), new Map()];
       suite.suiteAgain(ctl());
       return;
     }
@@ -792,7 +905,7 @@
       S.choosing = ctx.picking;
       if (!d || ctx.picking()) { if (OB.box) { OB.open = false; ctx.setHidden(OB.box, true); ctx.setHidden(OB.line, true); } return; }
       // The part drawn, or a copy of it (#1972: taken, it drew every Rules panel again), draws the setup and checks the suite machine again (a login made in a terminal turns Check on); another project of it (Show since) is taken, as drawn: a part new only in its read time draws no Rules panel (take), as a collapsed one, not drawn (app-feed.js, draw()), may not have taken it first.
-      if (S.raw && S.raw[2] === ctx.project(d).repo && (S.raw[0] === d || (S.raw[1] === readOf(ctx.project(d), ctx) && bareOf(d) === S.bare))) { drawOnboard(); suite.suiteAgain(ctl()); return; }
+      if (S.raw && S.raw[2] === ctx.project(d).repo && (S.raw[0] === d || (S.raw[1] === readOf(ctx.project(d), ctx) && bareOf(d) === S.bare))) { drawOnboard(false, true); suite.suiteAgain(ctl()); return; }
       take(d, ctx, null, true);
     },
   });

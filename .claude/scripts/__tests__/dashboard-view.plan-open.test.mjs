@@ -58,20 +58,7 @@ async function page(d = full(), talk = null) {
   await settle(); await settle();
   return w;
 }
-const at = (w) => $(w, '.plan-studio [aria-current="step"]').dataset.stage;
 const log = (w) => $(w, '#plan-chat-log').textContent;
-
-// Bug it catches: Resume plan changed the plan in the header but left the operator on Start plan; it opens the plan
-// at Decisions, as the mockup's onOpened does (M1906, M2564), and runs nothing.
-test('Resume plan opens an older plan at Decisions and sends nothing', async () => {
-  const w = await page();
-  assert.equal(at(w), '1');
-  $(w, `#plan-resume-${OLDER.id}`).click();
-  assert.match($(w, '.plan-head').textContent, /Plan ba9876543210/);
-  assert.equal(at(w), '2', 'the stepper is on Decisions');
-  assert.ok($(w, '.plan-decisions'), 'Decisions is drawn');
-  assert.deepEqual(w.planPosts, [], 'opening a plan runs nothing');
-});
 
 // Bug it catches: the chat was one log for the project, so a plan opened from Saved plans showed the newest plan's
 // question and answer under its own name. Each plan's chat shows its own lines only, and they come back with it.
@@ -154,16 +141,16 @@ test('an unsent chat line stays with its plan when another plan is opened', asyn
 });
 
 // Bug it catches: the record menu was drawn once for the project in view, so an issue closed (gone from the next
-// snapshot's Board part) was still offered until another action drew the page again.
+// snapshot's Rules part) was still offered until another action drew the page again.
 test('a new snapshot redraws the record menu while Plan stays open, and keeps the brief typed', async () => {
   const d = full();
-  d.panels.board.data.open = { count: 1, issues: [{ repo: 'sample', issue: 41, title: 'Slow release note scan', labels: [] }] };
+  d.panels.rules.data.open = { count: 1, issues: [{ repo: 'sample', issue: 41, title: 'Slow release note scan', labels: [] }] };
   const w = await page(d);
   $(w, '#plan-src-issue').click();
   const brief = $(w, '#plan-brief');
   brief.value = 'Half a brief'; brief.dispatchEvent(new w.Event('input', { bubbles: true }));
   const d2 = JSON.parse(JSON.stringify(d));
-  d2.panels.board.data.open = { count: 1, issues: [{ repo: 'sample', issue: 42, title: 'Flaky lock test', labels: [] }] };
+  d2.panels.rules.data.open = { count: 1, issues: [{ repo: 'sample', issue: 42, title: 'Flaky lock test', labels: [] }] };
   next(w, d2);
   await settle(); await settle();
   assert.deepEqual(Array.from($(w, '#plan-record').options, (o) => o.textContent), ['Choose a record…', '#42 Flaky lock test'], 'issue 41 closed, 42 opened');

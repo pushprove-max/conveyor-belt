@@ -30,14 +30,14 @@
   const control = window.DASH_APP.control, mine = control.answered, Chan = window.BroadcastChannel;
   if (typeof Chan !== 'function') return;
   const chan = new Chan('conveyor-board-control');
-  control.answered = (from, repo, rec, at) => {
-    mine(from, repo, rec, at);
-    try { chan.postMessage({ repo, rec, at: Number.isFinite(at) ? at : null }); } catch { /* a record that cannot be copied stays in this tab */ }
+  control.answered = (from, repo, rec, at, holds) => {
+    mine(from, repo, rec, at, holds);
+    try { chan.postMessage({ repo, rec, at: Number.isFinite(at) ? at : null, holds: holds === true }); } catch { /* a record that cannot be copied stays in this tab */ }
   };
   chan.onmessage = (e) => {
     const m = e && e.data;
     if (!m || typeof m !== 'object' || typeof m.repo !== 'string' || !m.repo || !m.rec || typeof m.rec !== 'object' || Array.isArray(m.rec)
-      || typeof m.rec.mode !== 'string' || !(m.at === null || Number.isFinite(m.at))) return;
-    mine(null, m.repo, m.rec, m.at);
+      || typeof m.rec.mode !== 'string' || !(m.at === null || Number.isFinite(m.at)) || typeof m.holds !== 'boolean') return;
+    mine(null, m.repo, m.rec, m.at, m.holds);
   };
 })();

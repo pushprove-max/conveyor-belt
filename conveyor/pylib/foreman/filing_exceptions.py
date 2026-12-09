@@ -10,9 +10,10 @@ inside a longer word) and a flat word as a whole word in any case (`no`, `never`
 `none`, `always`), when its `## Design` section has no line `Exceptions: <text>` or `- Exceptions: <text>` (blanks
 before it allowed: spaces, tabs, vertical tabs or form feeds; a `<text>` of Unicode whitespace alone, an em space too,
 does not count). The sections are read by common.sections(), the section names in any case; a section runs up to
-the next `#` or `##` heading, so a `###` subheading is in it. A line with a flat word and no doc word ("no card
-starts") is a test of behaviour, and does not count; nor does an issue with no `## Done when` section. NO_EXCEPTIONS
-then quotes the first such line, cut to 200 characters."""
+the next `#` or `##` heading at the start of a line, so a `###` subheading is in it, and so is an indented heading
+(an example, as issueform and DONEWHEN read it: it neither starts nor ends a section). A line with a flat word and no
+doc word ("no card starts") is a test of behaviour, and does not count; nor does an issue with no `## Done when`
+section. NO_EXCEPTIONS then quotes the first such line, cut to 200 characters."""
 import re
 import sys
 
@@ -36,8 +37,15 @@ EXCEPTIONS = re.compile(r"[ \t\v\f]*(?:-[ \t\v\f]+)?Exceptions:\s*\S")
 def issue_no_exceptions(text):
     """The refusal text (NO_EXCEPTIONS) of text, a body with its fenced code taken out; None when it passes."""
     hit, ex = None, False
-    for name, lines in common.sections(text):
-        sec = (name or "").lower()
+    secs = []
+    for name, head, lines in common.sections(text, heads=True):
+        # A heading starts its line, as issueform and DONEWHEN read it (filing_donewhen): an indented one is a line of
+        # the section it is in, so it neither starts a Done-when section nor ends one.
+        if secs and head is not None and not head.startswith("#"):
+            secs[-1][1].extend([head, *lines])
+        else:
+            secs.append(((name or "").lower(), list(lines)))
+    for sec, lines in secs:
         if sec == "done when" and hit is None:
             hit = next((ln.lstrip(" \t\v\f") for ln in lines if DOC.search(ln.lower()) and FLAT.search(ln.lower())), None)
         elif sec == "design":

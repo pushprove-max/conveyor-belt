@@ -10,7 +10,8 @@ HOOK=$(cd "$(dirname "$0")/.." && pwd)/bash-guardrails.sh
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/p/.conveyor" "$T/p/conveyor" "$T/state"
 # A pack shaped as this project's: the engine's case runner is a whole-suite command, test-file.sh the one-file runner.
-printf '%s\n' '{"test": {"command": "bash .conveyor/test-full.sh", "fileCommand": "bash .conveyor/test-file.sh", "wholeCommands": ["conveyor/conveyor.test.sh"]}}' > "$T/p/.conveyor/project.json"
+# Its test.full names a script no other setting names, so only a guard that reads test.full refuses it.
+printf '%s\n' '{"test": {"command": "bash .conveyor/test-full.sh", "fileCommand": "bash .conveyor/test-file.sh", "full": "bash .conveyor/full-run.sh", "wholeCommands": ["conveyor/conveyor.test.sh"]}}' > "$T/p/.conveyor/project.json"
 FAIL=0
 N=0
 # <rule: 1 on, 0 off> <card, or empty for no card session> <expected exit> <command> <why it matters>
@@ -25,11 +26,19 @@ check 1 c1 2 'bash conveyor/conveyor.test.sh rerun' 'a named engine case is stil
 check 1 c1 2 'timeout 600 bash .conveyor/test-file.sh conveyor/tests/control.test.sh' 'a file through the one-file runner is still a test run'
 check 1 c1 2 'node --max-old-space-size=4096 --test tests/one.test.mjs' 'a named node test file is still a test run'
 # The retired selection script's hand-over, which main's pack still names: no pack line of this one names it, and it
-# ran a file or the whole suite past the rule; with --checks it runs the static checks alone.
+# ran a file or the whole suite past the rule; with --checks it runs the project's checks alone (.conveyor/checks.sh,
+# which the loop runs after each session too): no test file, though the changed engine files' unit cases among them.
 check 1 c1 2 'bash .conveyor/test-changed.sh --file conveyor/tests/control.test.sh' 'a file through the hand-over is still a test run'
 check 1 c1 2 'cd conveyor && bash ../.conveyor/test-changed.sh' 'the hand-over with no argument runs the whole suite'
-check 1 c1 0 'bash .conveyor/test-changed.sh --checks' 'the hand-over with --checks runs no test'
+check 1 c1 0 'bash .conveyor/test-changed.sh --checks' 'the hand-over with --checks runs the checks, no test file'
 check 1 c1 0 'git status && ls conveyor' 'a command that runs no test is not this rule'
+# Test commands the rule let run: a package test script, a Python test file, and the pack's test.full.
+check 1 c1 2 'npm run test:files -- tests/one.test.mjs' 'a package test script is still a test run'
+check 1 c1 2 'python3 tests/stream.test.py' 'a Python test file is still a test run'
+check 1 c1 2 'bash .conveyor/full-run.sh' "the pack's test.full is still a test run"
+check 1 c1 0 'npm run build' 'a package script that is no test is not this rule'
+# A line of node -e text is no option: the rule read its `--test` line as node's test runner.
+check 1 c1 0 "node -e \$'1\\n--test'" 'node -e text that holds a --test line runs no test'
 check 0 c1 0 'bash conveyor/conveyor.test.sh rerun' 'with the rule off a named case runs'
 check 0 c1 0 'bash .conveyor/test-file.sh conveyor/tests/control.test.sh' 'with the rule off a file runs through the one-file runner'
 check 0 c1 0 'node --max-old-space-size=4096 --test tests/one.test.mjs' 'with the rule off a named test file runs'

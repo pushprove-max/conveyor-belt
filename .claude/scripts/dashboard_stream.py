@@ -14,8 +14,9 @@ did not read yet), snap.snapshotEvery (the last snapshot or same line's every: w
 is rebuilding snap.health.loop and snap.recordsNow's building and waitingCount as its host's last lag or loop line's
 loopNow says (what loop.json says now: the kept snapshot's own are as old as it is) and retried (the blocked cards its host's last retried line names: {card, issue, at, held}), plus `stream`: {live (every record's stream is up and its host's last snapshot worked, or timed out with a kept one: rebuilding), heardAt (the oldest of
 the times each record's host was last heard from), since (when the stream went down; null while live), error (why it
-is down), rebuilding ([{repo, lag}]: each live record whose host's last snapshot or same line was a rebuild that timed out, with
-lag the seconds its kept snapshot is behind, counted to when this file was written)}. It writes stream.json only
+is down), rebuilding ([{repo, lag, keptAt}]: each live record whose host's last snapshot or same line was a rebuild that timed out, with
+lag the seconds its kept snapshot is behind, counted to when this file was written, and keptAt when that snapshot was
+made, by this clock, which names the kept snapshot whose lag the Board's Health counts on between two writes)}. It writes stream.json only
 after a line that changed something (a content line) or a stream that went down: a beat or a clock line leaves it as
 it is. After every line, and every TICK seconds, it replaces <dashboard folder>/stream-alive.json (ALIVE: {heardAt,
 host}, under ALIVE_MAX bytes), units-feed.json (below) and idle.json (IDLE: {idle, since}, idle_doc: idle after
@@ -79,18 +80,29 @@ def iso(t):
     return None if t is None else datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
-def began(snap, now, took, ahead=None):
-    """When the snapshot began, by this machine's clock: its own snapshotAt (the host's date of its build, so a line that
-    came late through ssh is not dated after what it began before) less `ahead`, the most the host's clock can be ahead
-    of this one (clock_ahead(); None on one machine or with no clock line: not moved), else `now` less `took`: the
-    line's age, or when it came for a line that names none. A snapshotAt that is not a date, or is after `now` once
+AT = '%Y-%m-%dT%H:%M:%SZ'  # the form of a snapshot's snapshotAt, which at_of() reads
+
+
+def at_of(at):
+    """A snapshotAt date (AT) as seconds after 1970, else None (not a date of that form)."""
+    try:
+        return calendar.timegm(datetime.datetime.strptime(at, AT).timetuple())
+    except (TypeError, ValueError):
+        return None
+
+
+def began(at, now, took, ahead=None):
+    """When the snapshot began, by this machine's clock: `at`, its own snapshotAt as at_of() reads it (the host's date of
+    its build, so a line that came late through ssh is not dated after what it began before) less `ahead`, the most the
+    host's clock can be ahead of this one (clock_ahead(); None on one machine or with no clock line: not moved), else
+    `now` less `took`: the line's age, or when it came for a line that names none. A snapshotAt that is not a date (at
+    None), or is after `now` once
     moved, is not believed. So, however far the host's clock is off, a snapshot begun before a control's answer
     (X-Answered-At, this clock) is dated before it, and any snapshot is dated early by no more than the time the
-    feed's answer of its best clock reading took to reach the host, and 1 s (not the time ssh took to start): that time
-    is at most CLOCK_TRIP s unless none of the CLOCK_TRIES readings came back within it (Feed.answer())."""
-    try:
-        at = calendar.timegm(datetime.datetime.strptime(snap.get('snapshotAt'), '%Y-%m-%dT%H:%M:%SZ').timetuple())
-    except (TypeError, ValueError):
+    feed's answer of its best clock reading took to reach the host, and 2 s (not the time ssh took to start): 1 s as
+    the host's clock line is whole seconds (clock_ahead()), and 1 s as snapshotAt is. The time the answer took is at
+    most CLOCK_TRIP s unless none of the CLOCK_TRIES readings came back within it (Feed.answer())."""
+    if at is None:
         return now - took
     if ahead is not None:
         at -= ahead
@@ -133,7 +145,7 @@ def failed_of(ev):
     if sf is None and 'snapshotFailed' not in ev:
         return None
     if not isinstance(sf, dict) or set(sf) != {'since', 'error'} or not isinstance(sf['error'], str) \
-            or not 0 < len(sf['error']) < 300 or '\n' in sf['error'] or (sf['since'] is not None and same_at({'snapshotAt': sf['since']}) is None):
+            or not 0 < len(sf['error']) < 300 or '\n' in sf['error'] or (sf['since'] is not None and at_of(sf['since']) is None):
         return False
     return {'since': sf['since'], 'error': sf['error']}
 
@@ -152,11 +164,14 @@ def loop_now_of(ev):
 
 
 def with_loop_now(snap, ln):
-    """snap with loopNow ln laid over its counts: health.loop as ln says, and recordsNow's building and waitingCount
-    (the counts a snapshot that is behind its records carries, commands/snapshot.sh) as ln's, its other parts kept."""
+    """snap with loopNow ln laid over its counts: health's loop, building and waitingCount as ln says, and recordsNow's
+    building and waitingCount (the counts a snapshot that is behind its records carries, commands/snapshot.sh) as ln's,
+    its other parts kept. A count ln does not know (null: loop.json of a loop that has just started) is null in health
+    too, so /units does not fall back to the kept snapshot's, which are as old as it is."""
     health = snap.get('health') if isinstance(snap.get('health'), dict) else {}
     rn = snap.get('recordsNow') if isinstance(snap.get('recordsNow'), dict) else {}
-    return dict(snap, health=dict(health, loop=ln['loop']), recordsNow=dict(rn, building=ln['building'], waitingCount=ln['waitingCount']))
+    counts = {'building': ln['building'], 'waitingCount': ln['waitingCount']}
+    return dict(snap, health=dict(health, loop=ln['loop'], **counts), recordsNow=dict(rn, **counts))
 
 
 def took_of(ev):
@@ -171,17 +186,6 @@ def every_of(ev):
     value): Health then shows the snapshot as old after a minute, as before."""
     every = ev.get('every')
     return every if isinstance(every, (int, float)) and not isinstance(every, bool) and 0 < every < 86400 else None
-
-
-def same_at(ev):
-    """A same line's snapshotAt (watch.py: the date of a read whose content is the last snapshot line's): a date of the
-    form a snapshot's snapshotAt has, else None."""
-    at = ev.get('snapshotAt')
-    try:
-        datetime.datetime.strptime(at, '%Y-%m-%dT%H:%M:%SZ')
-    except (TypeError, ValueError):
-        return None
-    return at
 
 
 def config(main):
@@ -230,7 +234,6 @@ def figures_only(old, new):
 # record of the checkout (by its main), and asks the fetch for otherwise. `metrics` is cut to units_metrics, what the
 # METRICS lines draw.
 UNITS_PARTS = ('health', 'needsYou', 'belt', 'landed', 'landedCount', 'queue', 'cost', 'awaitingDeploy', 'suites', 'snapshotAt', 'testMap', 'testSkip', 'pushedCards', 'release')
-UNITS_PUSHED = ('card', 'issue', 'pr', 'day', 'time', 'sha', 'name')
 TEST_MAP_PARTS = ('state', 'done', 'of', 'started', 'why', 'sources', 'tests', 'age')
 # Each part units_snap cuts to the keys named here (testMap less its notMapped list, which grows with the project's tests).
 UNITS_SUBPARTS = {
@@ -275,11 +278,19 @@ def units_snap(snap):
     if isinstance(snap.get('metrics'), dict):
         out['metrics'] = units_metrics(snap['metrics'])
     # pushedCards: /units counts the cards that wait in the open landing pull request by card and pr alone
-    # (prCardsOf(), hooks/sources.ts). Each row also holds its whole landed line (about 35 KB), and the list keeps
-    # every card of an open pull request, so a project that merges at a release put megabytes of it in the feed and
-    # /units refused the feed as over its size cap.
+    # (prCardsOf(), hooks/sources.ts): the rows of health.landingPr with no merged time, by its number or a card it
+    # carried. Only those rows are kept, each cut to card and pr: a row also holds its whole landed line (about 35 KB),
+    # and the list keeps every card of an open pull request and the pushes of others, which /units never draws, so a
+    # project that merges at a release put megabytes of it in the feed and /units refused the feed as over its size cap.
     if isinstance(snap.get('pushedCards'), list):
-        out['pushedCards'] = [{f: x.get(f) for f in UNITS_PUSHED} if isinstance(x, dict) else x for x in snap['pushedCards']]
+        h = snap.get('health')
+        lp = h.get('landingPr') if isinstance(h, dict) else None
+        lp = lp if isinstance(lp, dict) and lp.get('merged') is None else {}
+        n = lp.get('number')
+        n = n if isinstance(n, int) and not isinstance(n, bool) else None
+        carried = lp.get('carried') if isinstance(lp.get('carried'), list) else []
+        out['pushedCards'] = [{'card': x.get('card'), 'pr': x.get('pr')} for x in snap['pushedCards']
+                              if isinstance(x, dict) and ((n is not None and x.get('pr') == n) or x.get('card') in carried)]
     for k in ('declined', 'declinedRest'):
         if isinstance(snap.get(k), list):
             out[k] = [{f: x.get(f) for f in ('id', 'by', 'time')} for x in snap[k] if isinstance(x, dict) and x.get('by') == 'judge']
@@ -318,7 +329,7 @@ def put(out, d, whole=True, idle=None):
     """<out>/stream.json replaced by d, whole: a reader never sees half of it; with whole false (a line that changed
     nothing, a tick) it is left as it is. Then <out>/units-feed.json: the same, each snapshot cut to what /units draws
     (units_doc), so it stays under the cap /units reads under as the history grows. Then <out>/stream-alive.json
-    (alive_doc), the same way, and last <out>/idle.json (idle: idle_doc's), when given."""
+    (alive_doc), the same way, and last <out>/idle.json (idle: idle_doc's), when given. True when all were written."""
     tmp = os.path.join(out, '.stream.json.%d' % threading.get_ident())
     docs = ([('stream.json', d)] if whole else []) + [('units-feed.json', units_doc(d)), (ALIVE, alive_doc(d))] + ([(IDLE, idle)] if idle else [])
     try:
@@ -333,6 +344,8 @@ def put(out, d, whole=True, idle=None):
             os.remove(tmp)  # not left: each process names its own, so leftovers add up
         except OSError:
             pass
+        return False
+    return True
 
 
 class Feed:
@@ -356,6 +369,7 @@ class Feed:
         self.built = time.monotonic() - GAP  # when the last build of data.js started (none yet: the first is not held)
         self.shown = None               # what of the stream the last publish showed: (live, error)
         self.gone = False               # the host file changed: stream.json is no longer this feed's
+        self.owed = False               # the last write of stream.json failed (put()): write() tries it again
         self.content = time.time()      # when the last content line came (the feed's start before the first): idle_doc
 
     # ---- one record's stream ----
@@ -501,7 +515,7 @@ class Feed:
         # once its next refresh is late.
         every = every_of(ev)
         rec.update(snap=ev['snap'] if every is None else dict(ev['snap'], snapshotEvery=every), overlay=None, repoUrl=ev.get('repoUrl'), lastPushAt=ev.get('lastPushAt'),
-                   up=True, downAt=None, error=None, unreachable=False, snapAt=now, readAt=began(ev['snap'], now, took_of(ev), rec['ahead']), failed=None, failedAt=None,
+                   up=True, downAt=None, error=None, unreachable=False, snapAt=now, readAt=began(at_of(ev['snap'].get('snapshotAt')), now, took_of(ev), rec['ahead']), failed=None, failedAt=None,
                    keptAt=None, loopNow=None)
 
     def take_same(self, rec, ev, now):
@@ -510,15 +524,16 @@ class Feed:
         # is newer than the loopNow of the lines before it. A line with no snapshotAt date, or
         # with no snapshot to date, is refused as a failed snapshot, the line named. Returns True: the board changed
         # either way (take_loop's form). The caller holds self.lock.
-        at = same_at(ev)
+        # Its snapshotAt (watch.py: the date of a read whose content is the last snapshot line's), read once (at_of()).
+        at = at_of(ev.get('snapshotAt'))
         if at is None or rec['snap'] is None:
             if rec['failed'] is None:
                 rec['failedAt'] = now
             rec.update(up=True, downAt=None, error=None, unreachable=False,
                        failed=f'{self.host}: a same line it cannot take: {json.dumps(ev, sort_keys=True)[:200]}')
             return True
-        snap = dict(rec['snap'], snapshotAt=at, snapshotEvery=every_of(ev))
-        rec.update(snap=snap, up=True, downAt=None, error=None, unreachable=False, snapAt=now, readAt=began(snap, now, took_of(ev), rec['ahead']),
+        snap = dict(rec['snap'], snapshotAt=ev['snapshotAt'], snapshotEvery=every_of(ev))
+        rec.update(snap=snap, up=True, downAt=None, error=None, unreachable=False, snapAt=now, readAt=began(at, now, took_of(ev), rec['ahead']),
                    failed=None, failedAt=None, keptAt=None, loopNow=None)
         return True
 
@@ -579,13 +594,17 @@ class Feed:
         return kind == 'snapshot'
 
     def down(self, rec, why, unreachable):
+        # A refusal that repeats the last one (still down, the same error) changes nothing: as take()'s line that
+        # changed nothing, it replaces only the small files and builds no data.js.
         with self.lock:
+            changed = rec['up'] or rec['error'] != why or rec['unreachable'] != unreachable
             if rec['up']:
                 rec['downAt'] = time.time()
             rec.update(up=False, error=why, unreachable=unreachable)
-        self.write()
-        self.urgent.set()
-        self.dirty.set()
+        self.write(changed)
+        if changed:
+            self.urgent.set()
+            self.dirty.set()
 
     # ---- stream.json ----
     @staticmethod
@@ -631,14 +650,22 @@ class Feed:
                     'stream': {'live': live, 'heardAt': None if None in heard else iso(min(heard)),
                                'since': None if live else iso(min(r['downAt'] or time.time() for r in down)),
                                'error': None if live else '; '.join(sorted({r['error'] for r in down if r['error']})) or None,
-                               'rebuilding': [{'repo': r['repo'], 'lag': max(0, int(time.time() - r['keptAt']))} for r in recs if r['keptAt'] is not None and not stale(r)]}}
+                               'rebuilding': [{'repo': r['repo'], 'lag': max(0, int(time.time() - r['keptAt'])), 'keptAt': iso(r['keptAt'])}
+                                              for r in recs if r['keptAt'] is not None and not stale(r)]}}
 
     def write(self, whole=True):
         # One write at a time: a document built earlier never replaces one built later; none once the host file changed.
-        # whole: stream.json too (put).
+        # whole: stream.json too (put). A stream.json that could not be written (owed) is written by each write after,
+        # a line that changed nothing or a tick too, until one works; then data.js is built from it.
         with self.wlock:
-            if not self.gone:
-                self._write(whole=whole)
+            if self.gone:
+                return
+            owed = self.owed
+            whole = whole or owed
+            self.owed = whole and not self._write(whole=whole)
+        if owed and not self.owed:
+            self.urgent.set()
+            self.dirty.set()
 
     def changed(self, host):
         """The host file changed: /control reads it per request, so the page stops showing this feed's cards
@@ -663,7 +690,7 @@ class Feed:
         d = d or self.doc()
         with self.lock:
             content = self.content
-        put(self.out, d, whole, idle_doc(d, content, time.time()))
+        return put(self.out, d, whole, idle_doc(d, content, time.time()))
 
     # ---- data.js, built again after a change: one build at a time, at most every GAP s (SLOW s while only figures
     # changed), and the changes during the wait or a build give one more ----

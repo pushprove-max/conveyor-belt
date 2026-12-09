@@ -88,6 +88,9 @@ RELKEPT=''
 PUSHLOGS=${STATE%/*}/pushlogs
 PUSHLOG_KEEP=20
 PUSHLAST=${STATE%/*}/pushlast
+# The result of the loop's own push job alone (by loop), written with $PUSHLAST, for pushended(): a Push now or a
+# full test run's refusal writes $PUSHLAST, never this one. pushturn() removes it as the job starts.
+PUSHLOOP=$PUSHLAST.loop
 push() { # <card> <issue> [<commit>]
   local lk rc hk=$RELKEPT plog logs pwhy='' pcheck='' pproc=$BASHPID pstart=''
   plog=$PUSHLOGS/$(date -u +%Y%m%dT%H%M%SZ)-$BASHPID.log
@@ -127,7 +130,8 @@ pushlast() { # <card> <issue>
   jq -cn --arg by "${PUSHBY:-loop}" --arg c "$1" --argjson i "${2:-0}" --argjson st "$st" --arg s "$s" --argjson ok "$ok" --argjson n "$ahead" \
     --arg k "$pcheck" --arg l "$plog" --arg w "$pwhy" --arg m "$m" \
     '{time: (now | todate), by: $by, card: $c, issue: $i, started: $st, why: (if $st or $w == "" then null else $w end), sha: (if $s == "" then null else $s end),
-      ok: $ok, main: (if $m == "" then null else $m end), ahead: $n, check: (if $k == "" then null else $k end), log: (if $l == "" then null else $l end)}' > "$PUSHLAST.new" 2>/dev/null && mv -f "$PUSHLAST.new" "$PUSHLAST" || :
+      ok: $ok, main: (if $m == "" then null else $m end), ahead: $n, check: (if $k == "" then null else $k end), log: (if $l == "" then null else $l end)}' > "$PUSHLAST.new" 2>/dev/null \
+    && { [ -n "${PUSHBY:-}" ] || cp -f "$PUSHLAST.new" "$PUSHLOOP" 2>/dev/null || :; } && mv -f "$PUSHLAST.new" "$PUSHLAST" || :
   # The push record goes once the result is written, so a reader never finds neither.
   [ "$st" = false ] || rm -f "$PUSHING"
 }
@@ -140,11 +144,14 @@ mainsha() { locked git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/de
 # pushbatch(), so a turn that spans the Board's saves (push off first, then Land as main and Push after a combined test
 # run off) started a push the rule no longer allowed, to the new Land as. Push now and Push landed (PUSHBY) push whether
 # the rule is on or off.
+# PUSHRULEOFF: why a push of the loop did not start when the rule was turned off after the turn read it; the loop's next
+# try of that landing does not wait for the pack's pushRetry time (pushended()).
+PUSHRULEOFF='the rule Push when a card lands was turned off after this turn read it'
 pushrules() {
   local cr
   { cr=$(ctl 2>/dev/null) && la=$(landas "$cr"); } || { pwhy="the rule Land as could not be read (the pack's push.landAs or the control record)"; echo "conveyor: $pwhy; nothing pushed" >&2; return 1; }
   [ -n "${PUSHBY:-}" ] || [ "$(jq -r '.rules.push' <<<"$cr")" != false ] \
-    || { pwhy="the rule Push when a card lands was turned off after this turn read it"; echo "conveyor: $pwhy; nothing pushed" >&2; return 1; }
+    || { pwhy=$PUSHRULEOFF; echo "conveyor: $pwhy; nothing pushed" >&2; return 1; }
 }
 pushone() { # <card> <issue> [<commit>]
   local wt=$CARDS/push sha out rc=0 a c n s t state round=0 before=() got=() pend=() rest=() took=$SECONDS try m want=${3:-} at la to rh='' ff=() fl='' ho='' pf plim=''; local -A said=()
@@ -363,7 +370,7 @@ prtext() { # <text>
   [ "$mode" = public ] || { printf '%s\n' "$1"; return 0; }
   terms=$(termsfile)
   [ -n "$terms" ] || ! termsnamed || { echo "the host file's terms file cannot be read"; return 1; }
-  a=${1//"$CARDS"/<cards>}; a=${a//"${STATE%/*}"/<state>}
+  ghnamed a "$1"
   t=$(mktemp) || { echo "no temporary file for the check"; return 1; }
   jq -Rr "$PRIVROW"' row' <<<"$a" > "$t" && hits=$(privhit "$t" "$terms") || { rm -f "$t"; echo "the privacy check failed"; return 1; }
   rm -f "$t"
@@ -600,22 +607,38 @@ idlegate() {
   { exec {GHGATEFD}>>"$STATE"; } 2>/dev/null && flock "$GHGATEFD" && idlerule && idlequeue && return 0
   held=1; return 1
 }
+# The remote's <branch>, fetched with the pack's push.env and the push time limit: prints its commit. Fails 2 when
+# push.env cannot be read, 3 when the fetch fails (printing git's output), 4 when no such branch was fetched; each
+# caller words its own reason.
+remotefetch() { # <branch>
+  local e err
+  pushenv e || return 2
+  err=$(GIT_TERMINAL_PROMPT=0 env "${e[@]}" timeout --kill-after=30 "$PUSH_TIMEOUT" git fetch -q "$REMOTE" "+refs/heads/$1:refs/remotes/$REMOTE/$1" 2>&1 < /dev/null 8>&-) \
+    || { printf '%s' "$err"; return 3; }
+  git rev-parse -q --verify "refs/remotes/$REMOTE/$1^{commit}" || return 4
+}
 # Origin's default branch, fetched with the pack's push.env: prints its commit, or why it could not be had.
 prfetch() {
-  local e err
-  pushenv e || { echo "push.env could not be read"; return 1; }
-  err=$(GIT_TERMINAL_PROMPT=0 env "${e[@]}" timeout --kill-after=30 "$PUSH_TIMEOUT" git fetch -q "$REMOTE" "+refs/heads/$BRANCH:refs/remotes/$REMOTE/$BRANCH" 2>&1 < /dev/null 8>&-) \
-    || { echo "the fetch of $REMOTE/$BRANCH failed: ${err:0:600}"; return 1; }
-  git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}" || { echo "no $REMOTE/$BRANCH was fetched"; return 1; }
+  local x rc=0
+  x=$(remotefetch "$BRANCH") || rc=$?
+  case $rc in
+    0) echo "$x" ;;
+    2) echo "push.env could not be read"; return 1 ;;
+    3) echo "the fetch of $REMOTE/$BRANCH failed: ${x:0:600}"; return 1 ;;
+    *) echo "no $REMOTE/$BRANCH was fetched"; return 1 ;;
+  esac
 }
-# Whether the remote's LANDING, fetched as prfetch() fetches (push.env, the push time limit), is at <sha>, the commit
-# Land as pr just pushed (pushone()): the pull request is opened from there. Prints why when it is not, or cannot be read.
+# Whether the remote's LANDING, fetched as prfetch() fetches (remotefetch()), is at <sha>, the commit Land as pr just
+# pushed (pushone()): the pull request is opened from there. Prints why when it is not, or cannot be read.
 landingat() { # <sha>
-  local e err x
-  pushenv e || { echo "could not read $REMOTE/$LANDING after the push: push.env could not be read"; return 1; }
-  err=$(GIT_TERMINAL_PROMPT=0 env "${e[@]}" timeout --kill-after=30 "$PUSH_TIMEOUT" git fetch -q "$REMOTE" "+refs/heads/$LANDING:refs/remotes/$REMOTE/$LANDING" 2>&1 < /dev/null 8>&-) \
-    || { err=$(grep -m 1 . <<<"$err"); echo "could not read $REMOTE/$LANDING after the push: ${err:-git fetch failed with no output}"; return 1; }
-  x=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$LANDING^{commit}") || { echo "could not read $REMOTE/$LANDING after the push: no $REMOTE/$LANDING was fetched"; return 1; }
+  local x rc=0 w="could not read $REMOTE/$LANDING after the push"
+  x=$(remotefetch "$LANDING") || rc=$?
+  case $rc in
+    0) ;;
+    2) echo "$w: push.env could not be read"; return 1 ;;
+    3) x=$(grep -m 1 . <<<"$x"); echo "$w: ${x:-git fetch failed with no output}"; return 1 ;;
+    *) echo "$w: no $REMOTE/$LANDING was fetched"; return 1 ;;
+  esac
   [ "$x" = "$1" ] || { echo "git push exited 0, but $REMOTE/$LANDING is at ${x:0:7}, not ${1:0:7}: the push did not reach the branch the pull request is opened from"; return 1; }
 }
 # Main here brought to origin's default branch after a merge (mergeone()), under the lock (landings move main under it
@@ -695,13 +718,17 @@ hookfailed() { # <trace2 event file>
 }
 # The last push failed its check (kind check) on the commit main is at now: the loop does not push again until main
 # moves (a fix lands), for the check fails the same way on the same commit. A failure of the run before the push
-# (pushtests()) holds it only while the push check is on (pushcheck()): turned off, that run does not run again.
+# (pushtests()) holds it only while the push check is on (pushcheck()): turned off, that run does not run again. One of
+# every test file (PUSHALL) holds it only while that run is still the one that runs (pushall()): once the owner picks
+# the linked files, those run. Bug: that failure held the commit, so the run the owner picked never started.
 checkheld() {
-  local tip on=true
+  local tip on=true all=true
   tip=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || return 1
   pushcheck || on=false
-  turncards 2>/dev/null | jq -Rne --arg s "$tip" --arg ran "$PUSHRAN " --argjson on "$on" 'last(inputs | fromjson? | objects | select(.step == "push"))
-    | .result == "fail" and .kind == "check" and .sha == $s and ($on or (.reason | tostring | startswith($ran) | not))' >/dev/null 2>&1
+  pushall || all=false
+  turncards 2>/dev/null | jq -Rne --arg s "$tip" --arg ran "$PUSHRAN " --arg pa "$PUSHALL: " --argjson on "$on" --argjson all "$all" '
+    last(inputs | fromjson? | objects | select(.step == "push")) | (.reason | tostring) as $r
+    | .result == "fail" and .kind == "check" and .sha == $s and (($r | startswith($ran) | not) or ($on and ($all or ($r | contains($pa) | not))))' >/dev/null 2>&1
 }
 # Has the pack's remote this commit? Yes when the last push that worked to its branch, or that branch as last seen
 # here, holds it.
@@ -840,7 +867,8 @@ batchdue() {
 # With the rule Push after a combined test run on (pushbatch()), the owed push is held until its run is due
 # (batchdue()), so the landings until then go in one push, after one run before it on them all; batchheld (a global
 # of the loop shell, as heldsha is) keeps that owed push, for pushdecided(). The landing of a push block's fix card
-# (redfix.sh pushred()) is pushed at once all the same (pushfixowed()): the landings the block held wait for it (issue 1683).
+# (redfix.sh pushred(), or the main-fix card of a failed run before the push) is pushed at once all the same
+# (pushfixowed()): the landings the block held wait for it (issue 1683).
 pushturn() {
   local why=''
   if [ -z "$pusher" ] && [ -z "$nopack" ] && owed=$(owed 2>/dev/null); then
@@ -852,19 +880,26 @@ pushturn() {
       else why="its last push failed; the next try waits for the pack's pushRetry time"; fi
     else
       tried=$owed; triedat=$SECONDS; triedwhy=''; read -r c n _ <<<"$owed"
-      if checkheld; then why="its last push failed its check on main's commit; no push starts until main moves"; else push "$c" "$n" & pusher=$!; fi
+      if checkheld; then why="its last push failed its check on main's commit; no push starts until main moves"; else rm -f "$PUSHLOOP"; push "$c" "$n" & pusher=$!; fi
     fi
   fi
   pushheld "$why"
 }
-# Whether the landing of a push block's fix card (a card a push entry of $MAINRED names: redfix.sh pushred()) is in
-# main and not at origin (atorigin()), for pushturn().
+# Whether the landing of a push block's fix card is in main and not at origin (atorigin()), for pushturn(). A push
+# block's fix card: a card a push entry of $MAINRED names (redfix.sh pushred()), or one an entry names that holds a
+# case of the file the last push line names as its failed check (the run before the push files each failed file
+# through mainred(): pushtests(), lib/pushrun.sh; its record's check is the first, cut at 100 characters). Bug: that
+# second kind waited for the batch rule. A transport failure (the remote could not be reached) is no line of that
+# choice: it says nothing of the check, so the fix's landing is tried again after the pack's pushRetry time, not held
+# for the batch. Bug: an immediate push of the fix that met no remote put it back on the batch schedule.
 pushfixowed() {
   local s
   while read -r s; do
     [ -n "$s" ] && git merge-base --is-ancestor "$s" "refs/heads/$BRANCH" 2>/dev/null && ! atorigin "$s" && return 0
-  done < <(stdb ask lines cards 2>/dev/null | jq -r --slurpfile r <(jq -c '[.reds[]? | select(.push != null) | .card | strings]' "$MAINRED" 2>/dev/null || echo '[]') \
-    '($r[0] // []) as $r | select(.step == "landed" and (.card | IN($r[])) and (.sha | type) == "string") | .sha' 2>/dev/null)
+  done < <(stdb ask lines cards 2>/dev/null | jq -rs --slurpfile r <(jq -c '[.reds[]? | objects]' "$MAINRED" 2>/dev/null || echo '[]') '
+    (map(select(.step == "push" and .kind != "transport")) | last // {} | if .result == "fail" and .kind == "check" then (.check | strings) // null else null end) as $k
+    | [($r[0] // [])[] | select(.push != null or ($k != null and any(.cases[]?; (.file // "" | tostring | .[0:100]) == $k))) | .card | strings] as $c
+    | .[] | select(.step == "landed" and (.card | IN($c[])) and (.sha | type) == "string") | .sha' 2>/dev/null)
   return 1
 }
 # A `run` with no card or push left may end (run(), lib/run.sh): the pack is unread (nopack), no push is owed, a turn
@@ -891,12 +926,16 @@ pushheld() { # <why, or "" when no push is held>
 # A turn's check that the push job (pusher) has ended: then no push runs. push() clears its record ($PUSHING) as it
 # ends; one its job left (the job was killed) stays, for health to show it stale, until the next push writes its own.
 # As the job is found ended, the loop keeps why that push did not start (triedwhy, a global as heldsha is: empty when it
-# started), read from the result it wrote ($PUSHLAST, by loop, of the card tried) at once: a Push now refused later
-# writes its own result there, with its own why.
+# started), read from the result it wrote ($PUSHLOOP, of the card tried): a Push now, or a full test run's refusal,
+# writes $PUSHLAST alone, so it cannot replace that why. One that did not start as the push rule was off by then
+# (PUSHRULEOFF, pushrules()) was no try: tried is cleared, so the turn after the rule is on again starts it at once.
+# Bug: it waited for the pack's pushRetry time, though no push had gone; and read from $PUSHLAST, a Push now's result
+# written before the loop's turn hid that why.
 pushended() {
   [ -z "$pusher" ] || p_jobruns "$pusher" && return 0
   pusher=''
-  triedwhy=$(jq -r --arg c "${tried%% *}" 'select(.by == "loop" and .card == $c and .started == false) | .why // empty' "$PUSHLAST" 2>/dev/null) || triedwhy=''
+  triedwhy=$(jq -r --arg c "${tried%% *}" 'select(.by == "loop" and .card == $c and .started == false) | .why // empty' "$PUSHLOOP" 2>/dev/null) || triedwhy=''
+  [ "$triedwhy" != "$PUSHRULEOFF" ] || tried='' triedwhy=''
 }
 
 # A card's worktree and the files beside it removed as the card ends, and the transcripts its Claude sessions kept
@@ -928,7 +967,7 @@ shotbasesweep() {
 # tidy() would remove (.covered, .stabilised, .rerun, .keptat, .assumed, .bugproved) stays beside the worktree, as the reason says.
 tidy() { # <worktree> [keep]
   [ -z "${kwp:-}" ] || warmoff "${1##*/}" # the card's keep-warm ping (kwp, lib/claudelast.sh) ends and its warm line is written before its <worktree>.warm goes below
-  local a; a=$(cardacctdir "${1##*/}") && claudepurge "$1" "$a"; ocpurge "$1"; agypurge "$1"; git worktree remove --force "$1" 2>/dev/null; mutclear "$1"; rm -f "$1".events "$1".firsttry "$1".firsttry.new "$1".reviewed "$1".patch "$1".index "$1".msg "$1".review.new "$1".trust "$1".warm "$1".warm.out "$1".carried "$1".base "$1".live "$1".live.tmp "$1".live.act "$1".live.act.tmp "$1".live.act.r "$1".live.judge "$1".idle "$1".nocap "$1".waitlap "$1".capheld "$1".claim "$1".claim.new "$1".cpatch "$1".cpatch.new "$1".stack "$1".settings "$1".opencode.json "$1".mcp.json "$1".donewhen "$1".dwreply "$1".assumed.new "$1".unfixed "$1".out.unpriced "$1".out.tried "$1".out.resumed "$1".out.prompt "$1".stalled "$1".claudelast "$1".claudelast.new "$1".ready "$1".ready.new "$1".ready.new.[0-9]* "$1".ready.lock "$1".batch "$1".batch.new "$1".bpatch "$1".lent "$1".batchtest "$1".batchfirst "$1".batchuncovered "$1".batchnoresult "$1".batchzerocase "$1".first "$1".rerun.new "$1".keptat.new "$1".linted "$1".whole "$1".fastfit "$1".passed "$1".bpass "$1".oldtimes "$1".timesrec "$1".pretest "$1".times "$1".reported "$1".report "$1".report.[0-9]* "$1".testlist "$1".testfiles "$1".limit "$1".uncovered "$1".tfixbase "$1".tfixafter "$1".tfixcases "$1".tfixpart "$1".tfixseen "$1".fitseen "$1".slow "$1".timed "$1".cpus "$1".clocks "$1".partial "$1".oldfiles "$1".before "$1".skiptests "$1".zerocase "$1".zerotests "$1".ownland "$1".mockup.html "$1".mockup.frames.txt "$1".gitconfig "$1".turnwait; [ "${2:-}" = keep ] || rm -f "$1".covered "$1".stabilised "$1".rerun "$1".keptat "$1".assumed "$1".bugproved; rm -rf "$1".rv "$1".ochome "$1".batchtestlog "$1".covfirst "$1".checks "$1".briefs "$1".deps "$1".excerpts; }
+  local a; a=$(cardacctdir "${1##*/}") && claudepurge "$1" "$a"; ocpurge "$1"; agypurge "$1"; git worktree remove --force "$1" 2>/dev/null; mutclear "$1"; rm -f "$1".events "$1".firsttry "$1".firsttry.new "$1".reviewed "$1".patch "$1".index "$1".msg "$1".review.new "$1".trust "$1".warm "$1".warm.out "$1".carried "$1".base "$1".live "$1".live.tmp "$1".live.act "$1".live.act.tmp "$1".live.act.r "$1".live.judge "$1".idle "$1".nocap "$1".waitlap "$1".capheld "$1".claim "$1".claim.new "$1".cpatch "$1".cpatch.new "$1".stack "$1".settings "$1".opencode.json "$1".mcp.json "$1".donewhen "$1".dwreply "$1".assumed.new "$1".unfixed "$1".out.tried "$1".out.resumed "$1".out.prompt "$1".out.codex "$1".out.cxbase "$1".out.clbase "$1".out.noout "$1".stalled "$1".claudelast "$1".claudelast.new "$1".ready "$1".ready.new "$1".ready.new.[0-9]* "$1".ready.lock "$1".batch "$1".batch.new "$1".bpatch "$1".lent "$1".batchtest "$1".batchfirst "$1".batchuncovered "$1".batchnoresult "$1".batchzerocase "$1".first "$1".rerun.new "$1".keptat.new "$1".linted "$1".whole "$1".fastfit "$1".passed "$1".bpass "$1".oldtimes "$1".timesrec "$1".pretest "$1".times "$1".reported "$1".report "$1".report.[0-9]* "$1".testlist "$1".testfiles "$1".limit "$1".uncovered "$1".tfixbase "$1".tfixafter "$1".tfixcases "$1".tfixpart "$1".tfixseen "$1".fitseen "$1".slow "$1".timed "$1".cpus "$1".clocks "$1".partial "$1".oldfiles "$1".before "$1".skiptests "$1".zerocase "$1".zerotests "$1".ownland "$1".mockup.html "$1".mockup.frames.txt "$1".gitconfig "$1".turnwait; [ "${2:-}" = keep ] || rm -f "$1".covered "$1".stabilised "$1".rerun "$1".keptat "$1".assumed "$1".bugproved; rm -rf "$1".rv "$1".ochome "$1".batchtestlog "$1".covfirst "$1".checks "$1".briefs "$1".deps "$1".excerpts; }
 # The project's own screenshots of a change that waits for the owner's yes, kept local for the Board: the images
 # (PNG, JPEG, GIF, WebP) in the worktree folder the pack's review.screenshots names, which the project's own run
 # writes (Conveyor takes none of these; beforeshots() takes the Before ones). Each is copied to <kept>/shots named by
@@ -1242,7 +1281,7 @@ blockcomment() { # <card> <issue> <worktree> <reason as block() was given it, it
   # term (the kept patch's path) was masked first, so gh_write no longer found it, and the check refused its home path.
   [ ! -e "$HOST" ] || tf=$(termsfile)
   if [ -n "$tf" ]; then
-    masked=${body//"$CARDS"/<cards>}; masked=${masked//"${STATE%/*}"/<state>}
+    ghnamed masked "$body"
     ! masked=$(jq -n --arg b "$masked" '{b: $b}' | termmask "$tf" b 2>/dev/null | jq -je .b) || body=$masked
   fi
   printf '%s' "$body"
@@ -1297,6 +1336,11 @@ keptsync() { stdb sync "$1/$2.patch" && stdb sync "$1/$2.base" && stdb sync "$1"
 # them is the kept patch too (bug: `retry` looked for it in the kept folder alone, and found none).
 # The worktree goes only after the blocked line, still under the card's lock: bug (#2713), a stop between the two left
 # an open card with no worktree, which the next loop blocked again with no change to keep.
+# True when <worktree>.linted is the pass that lintpassed() (lib/lint.sh) last wrote in this engine process
+# (LINTEDAS): a session can write the file, not the engine's memory. block() keeps the file only then, as a retry that
+# lands on the owner's yes lets its review gate take that pass (resumeplan(), lib/card.sh): a pass a session wrote
+# after the last lint run, or with Lint check off, is not kept.
+lintedown() { [ -n "${LINTEDAS:-}" ] && [ "$LINTEDAS" = "$1"$'\t'"$(cat "$1.linted" 2>/dev/null)" ]; } # <worktree>
 block() { # <card> <issue> <worktree> <reason> [post the reason on the issue whatever the review holds]
   local k=$ST/kept/$1 f kept='' left='' stay='' hold='' patch='' pfiles='' pnote='' reason=${4%%$'\n'*} tail='' shown body d size=null sp named=null err ws=null bl hb
   # One block of a card at a time: `retry` or `shut` (endcard(), lib/run.sh) and the loop (turnended(), revive()) can
@@ -1375,22 +1419,22 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
   # out.first, out.first-2 and so on: the output of each earlier try with no price to read (outfirst(), lib/records.sh), and outerr.first and on, a Codex
   # try's stderr, which the last try's output (out) wrote over: a build that stalled twice is blocked with no line for outkeep() to keep them by.
   # events.first and err.first, then -2 and on: a failed review's first attempt's, which its kept folder could not hold then (reviewleft()). The conversation id of an agy build shut before session1() kept it is kept first (agyidkeep()): once its .out is moved, tidy() (agypurge(), lib/claudelast.sh) cannot read it.
-  # keptat: the commit of the run that passed each pass of rerun (testlist.sh keptadd()), which the retry's reuse of its pass names; dwerr: dwwhy(); mockup.html: the copy of the issue's mockup its build and review read (cardmockup(), lib/mockup.sh): a retry that would land with no review is reviewed again when the mockup stored then is another (resumeplan(), lib/card.sh); one not moved is removed below, and the retry is reviewed again.
-  agyidkeep "$3" "$3.out"; for f in "$3".{out,err,dwerr,review,test,testlog,withdrawn,approvals,body,trailers,rounds,rerun,keptat,bugproved,covered,outside,effects,stabilised,assumed,mockup.html,out.first,outerr.first,events.first,err.first} "$3".out.first-* "$3".outerr.first-* "$3".events.first-* "$3".err.first-*; do
+  # keptat: the commit of the run that passed each pass of rerun (testlist.sh keptadd()), which the retry's reuse of its pass names; linted: its lint pass (lintpassed(), lib/lint.sh), which a retry that lands from the kept patch keeps while lintstands() holds, kept only when this process wrote it (lintedown(): one a session wrote is removed); dwerr: dwwhy(); mockup.html: the copy of the issue's mockup its build and review read (cardmockup(), lib/mockup.sh): a retry that would land with no review is reviewed again when the mockup stored then is another (resumeplan(), lib/card.sh); one not moved is removed below, and the retry is reviewed again.
+  lintedown "$3" || rm -f "$3.linted"; agyidkeep "$3" "$3.out"; for f in "$3".{out,err,dwerr,review,test,testlog,withdrawn,approvals,body,trailers,rounds,rerun,keptat,linted,bugproved,covered,outside,effects,stabilised,assumed,mockup.html,out.first,outerr.first,events.first,err.first} "$3".out.first-* "$3".outerr.first-* "$3".events.first-* "$3".err.first-*; do
     [ -e "$f" ] || continue
     if mkdir -p "$k" 2>/dev/null && mv -f "$f" "$k/" 2>/dev/null; then kept=$k; else left=1; fi
   done
   [ -z "$left" ] || { [ -n "$patch" ] || kept=''; reason="${reason:0:1200} [evidence not moved to $k: it is still at $3.out, .out.first, .out.first-2 and on, .outerr.first and on, .err, .dwerr, .events.first, .err.first and on, .review, .test, .testlog, .withdrawn, .body, .trailers, .rounds, .rerun, .keptat, .bugproved, .covered, .outside, .effects, .stabilised, .assumed]"; }
-  # The session or review that failed: what it spent is on this line (spent, and its tokens), so it is priced.
-  sp=$(jq -ce 'objects' "$3.spent" 2>/dev/null) || sp=null; rm -f "$3.spent"; hb=null; ! declare -F hiddenblocked >/dev/null || hb=$(hiddenblocked "$1" "$3") # hb: the hidden record with seen true, when a session named the store after the card's last Test step (lib/hidden.sh)
+  # The session or review that failed: what it spent is on this line (spent, and its tokens), so it is priced; its .out.unpriced goes here, once for each branch below.
+  sp=$(jq -ce 'objects' "$3.spent" 2>/dev/null) || sp=null; rm -f "$3.spent" "$3.out.unpriced"; hb=null; ! declare -F hiddenblocked >/dev/null || hb=$(hiddenblocked "$1" "$3") # hb: the hidden record with seen true, when a session named the store after the card's last Test step (lib/hidden.sh)
   reading fresh >/dev/null 2>&1
   # The tail comes on stdin: it can be more than one argument can hold. The line is on disk (RECSYNC: a failed sync ends this process in record(), the worktree kept) before the worktree goes, as the kept patch and base are (stdb sync, above): bug, a power cut kept the removal and lost the line or the kept work.
   RECSYNC=1 record "$1" "$2" blocked blocked "$(printf '%s' "$tail" | jq -cRs --arg r "$reason" --arg k "${kept:+kept/$1}" --argjson d "$size" --argjson e "$(ending)" --argjson sp "$sp" --argjson p "${named:-null}" --arg sc "${SPEEDCHECKED:-}" --argjson ws "$ws" --arg bc "${BLOCKCLASS:-}" --arg bf "${BLOCKFILING:-}" --argjson hb "$hb" '. as $t | {reason:$r,kept:$k} + (if $t == "" then {} else {tail: $t} end)
     + (if $sc == "" then {} else {speedcheck: ($sc | tonumber)} end) + (if $bc == "" then {} else {class: $bc} end) + (if $bf == "" then {} else {filing: true} end) + (if $ws == null then {} else {waitSec: $ws} end) + (if $d == null then {} else {diff: $d} end) + (if $p == null then {} else {paths: $p} end) + (if $hb == null then {} else {hidden: $hb} end) + $e
     + (if $sp == null then {} else {spent: $sp, tokens: {claude: ($sp.tokens.claude // 0), codex: ($sp.tokens.codex // 0)}} end)
     + (if ($sp.stalls // 0) > 0 then {stalls: $sp.stalls} else {} end) + (if ($sp.resumed // 0) > 0 then {resumed: $sp.resumed} else {} end)')"
-  [ -z "$stay$hold" ] || { cxlastpurge "$3"; mutclear "$3"; }; if [ -n "$hold" ]; then git worktree remove --force "$3" 2>/dev/null; rm -rf "$3".briefs "$3".deps "$3".excerpts "$3".ochome; rm -f "$3".events "$3".firsttry "$3".firsttry.new "$3".reviewed "$3".index "$3".msg "$3".review.new "$3".trust "$3".carried "$3".live "$3".live.tmp "$3".live.act "$3".live.act.tmp "$3".live.act.r "$3".live.judge "$3".idle "$3".nocap "$3".capheld "$3".claim "$3".claim.new "$3".cpatch "$3".cpatch.new "$3".stack "$3".settings "$3".opencode.json "$3".mcp.json "$3".donewhen "$3".assumed.new "$3".unfixed "$3".out.unpriced "$3".stalled "$3".claudelast "$3".claudelast.new "$3".mockup.html "$3".mockup.frames.txt "$3".before "$3".fastfit "$3".gitconfig "$3".turnwait # cxlastpurge: the Codex session file the record names, before the record goes (tidy() does it for its own)
-  elif [ -z "$stay" ]; then tidy "$3" ${left:+keep}; else rm -f "$3".events "$3".firsttry "$3".firsttry.new "$3".reviewed "$3".index "$3".msg "$3".review.new "$3".trust "$3".carried "$3".live "$3".live.tmp "$3".live.act "$3".live.act.tmp "$3".live.act.r "$3".live.judge "$3".idle "$3".nocap "$3".capheld "$3".claim "$3".claim.new "$3".cpatch "$3".cpatch.new "$3".stack "$3".settings "$3".opencode.json "$3".mcp.json "$3".donewhen "$3".assumed.new "$3".unfixed "$3".out.unpriced "$3".stalled "$3".claudelast "$3".claudelast.new "$3".mockup.html "$3".mockup.frames.txt "$3".before "$3".gitconfig "$3".turnwait; rm -rf "$3".ochome; fi
+  [ -z "$stay$hold" ] || { cxlastpurge "$3"; mutclear "$3"; }; if [ -n "$hold" ]; then git worktree remove --force "$3" 2>/dev/null; rm -rf "$3".briefs "$3".deps "$3".excerpts "$3".ochome; rm -f "$3".events "$3".firsttry "$3".firsttry.new "$3".reviewed "$3".index "$3".msg "$3".review.new "$3".trust "$3".carried "$3".live "$3".live.tmp "$3".live.act "$3".live.act.tmp "$3".live.act.r "$3".live.judge "$3".idle "$3".nocap "$3".capheld "$3".claim "$3".claim.new "$3".cpatch "$3".cpatch.new "$3".stack "$3".settings "$3".opencode.json "$3".mcp.json "$3".donewhen "$3".assumed.new "$3".unfixed "$3".stalled "$3".claudelast "$3".claudelast.new "$3".mockup.html "$3".mockup.frames.txt "$3".before "$3".fastfit "$3".gitconfig "$3".turnwait # cxlastpurge: the Codex session file the record names, before the record goes (tidy() does it for its own)
+  elif [ -z "$stay" ]; then tidy "$3" ${left:+keep}; else rm -f "$3".events "$3".firsttry "$3".firsttry.new "$3".reviewed "$3".index "$3".msg "$3".review.new "$3".trust "$3".carried "$3".live "$3".live.tmp "$3".live.act "$3".live.act.tmp "$3".live.act.r "$3".live.judge "$3".idle "$3".nocap "$3".capheld "$3".claim "$3".claim.new "$3".cpatch "$3".cpatch.new "$3".stack "$3".settings "$3".opencode.json "$3".mcp.json "$3".donewhen "$3".assumed.new "$3".unfixed "$3".stalled "$3".claudelast "$3".claudelast.new "$3".mockup.html "$3".mockup.frames.txt "$3".before "$3".gitconfig "$3".turnwait; rm -rf "$3".ochome; fi
   [ -z "$bl" ] || { rm -f "$CARDS/$1.block"; exec {bl}>&-; }; [[ $reason != "$YES"* ]] || [ "$d" != 1 ] || [ -z "$patch" ] || [ ! -e "$k/shots/shots.json" ] || beforeshots "$3" "$k" "$1"
   # Its reason counted toward a repeat issue (repeatfile(), lib/repeats.sh), in the background: the block does not wait
   # on GitHub. Not with the records' lock (9) or the loop's run lock (8), which it would hold after this process ends.

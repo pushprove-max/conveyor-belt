@@ -593,7 +593,7 @@ that decision, the answer blocks the card, and the reason names the option. For 
 session's Edit, Write or MultiEdit of a `<card id>.decided` file. These guards do not stop a session's shell command
 that writes that file, or that runs `conveyor.sh decide` with the card's mark removed from its environment.
 The question is also an open decision `ask-<card id>` in the decision ledger, so the Foreman and `auto decide` see
-it. In the ledger, each option starts with its number, for example `2. keep`. An option that ends with
+it. This is also true for a card that `conveyor.sh run` started. In the ledger, each option starts with its number, for example `2. keep`. An option that ends with
 "(Recommended)" is its recommended option. With no such option, it has none, and
 `auto decide` leaves it to you. While auto is on ([Away and auto](foreman.md#away-and-auto)), it decides a question
 with a recommended option that nothing reserves, logs it, and sends that option to the card. It lists every other one
@@ -748,7 +748,8 @@ So a change of lint policy needs no yes when the card's issue names the file, or
 
 To approve, add a `Visible change approved:` line to the issue, as for a visible change. The next turn of the loop
 then gives the card back. Its next card lands the kept patch with no build and no review, unless your yes gives a
-condition (below). A retry with no new
+condition (below). Lint does not run again for that card when main has changed no file that lint reads and no lint
+setting since the lint pass before the stop. A retry with no new
 approval line stops again, with no build. Your yes covers that one policy change. If a later session of the card
 changes a policy file, the card stops again for a new yes. It also stops again when the fast resolver merges the
 card with main and the merge changes the policy change that you approved. Your yes stays when a later card of the issue blocks in its
@@ -916,7 +917,7 @@ fixes review findings or failed tests, runs at the effort of its seat. The loop 
 - `new-p2`: from the first review on, a `NO-GO` whose findings are all new and all P2 or P3, with the default review
   rules. `reviewsmin` moves that start to its review, and `minorstop` off turns this stop off (each the rule, else the
   pack's `review.minReviews` or `review.minorStop`). None of them is P0 or P1,
-  and none comes back after its fix. The card gets no fix session for them: it goes to its tests and lands, and each
+  and none comes back after its fix. A P0 or P1 `docs drift` finding does not count here: it goes to the docs list. The card gets no fix session for them: it goes to its tests and lands, and each
   `harm` finding becomes a follow-up card, except as a follow-up card files them (Declined findings and follow-ups, below). A finding of another kind goes to its list (Harm or self-heals, below). A
   review with a P0 or P1, or with a finding that comes back, does not end the loop this way: the reasons above apply to
   it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card whose issue is a
@@ -1079,7 +1080,8 @@ whatever kind the judge gives it.
 - After that round, a finding in the card's own change that is not `harm` never stops a review. When each accepted
   finding in the change is `self-heals`, `cleanup`, `already guarded` or `docs drift`, the review gives GO and each
   finding goes to its list. When a `harm` finding, or a finding with no kind, is beside
-  them, the review gives NO-GO and the fix round fixes all of them; none goes to a list. A finding that cannot be
+  them, the review gives NO-GO and the fix round fixes all of them; none goes to a list. When that review ends the
+  loop with `new-p2`, no fix round follows: a P0 or P1 `docs drift` finding does not stop `new-p2`. A finding that cannot be
   written to its list is a finding with no kind. If such a finding is still open after the last review, it goes to
   its list.
 - At the last review, no finding stops the card, except a privacy hit in the card's own change (above). A `harm` P0 or P1 in the card's own change becomes a follow-up as the
@@ -1098,9 +1100,9 @@ from the pack's `labels.areaPaths` ([The pack](configuration.md#the-pack)). A fi
 the map's `other` area. When the finding names no file, or the pack has no map, the entry gets the area label of its
 issue. When that issue has no area label, the entry has no area, and the Board shows it under "No area".
 
-The list is fixed in batches, one card for each area. The Board's Self-heals tab shows each area with all of its
-entries and their count. "Review batch" on an area opens the batch sheet, which files one card that has the area's
-entries as its scope. An entry whose card has not landed or closed waits for the next batch card: the code it names is only in that
+The list is fixed in batches, by area. The Board's Self-heals tab shows each area with all of its
+entries and their count. "Review batch" on an area opens the batch sheet, which files the area's entries in batch
+cards of at most 10 entries each. An entry whose card has not landed or closed waits for the next batch card: the code it names is only in that
 card's change. When that card was given back with `conveyor.sh retry`, the entry waits until the next card of its
 issue lands or closes, also before that card is picked. If you shut a batch card before it lands (`conveyor.sh shut`), its entries go back to the list for the
 next batch card. `conveyor.sh retry` of that card takes them again, and is refused when another batch card holds
@@ -1141,8 +1143,8 @@ three models (`heals.fix.fixer` and `heals.fix.judge`, by default `claude-haiku-
 a model on Claude, Codex or OpenCode in its place, and so do the **Self-heals** rows of the Rules tab. On the Board,
 **Fix comments with <fixer>** (the fixer's model, such as Haiku) on the Self-heals tab
 starts it and stops it, and shows each step and the result ([Self-heals tab](board.md#self-heals-tab)).
-Other than an entry that the check marks `fixed-unchanged`, nothing on the list needs you until a batch card is filed: you file it, or the loop files it for `harm` entries when
-the rule below is on. The Foreman's status gives the count and does not report the list as something to do.
+Other than an entry that the check marks `fixed-unchanged`, nothing on the list needs you until a batch card is filed: you file it, or the loop files it when
+one of the rules below is on. The Foreman's status gives the count and does not report the list as something to do.
 With the rule `rules.harmbatch` on (`conveyor.sh control rules harmbatch=on`), the loop files the parked `harm`
 entries for you: at a turn that has a free slot, it files one harm batch card for each area that has `harm` entries
 and no open harm batch card. The card holds up to 10 of the area's `harm` entries, and it goes to the queue, so you
@@ -1150,6 +1152,10 @@ do not have to release it. The loop also takes a `cleanup` entry that went on th
 `[cleanup]` P2 or P3 of a follow-up card, of a card at the depth cap, or of the rule `rules.p2followups` set to
 `batch`), as it takes a `harm` entry. It does not take a `cleanup` entry that the judge sorted. When that card lands or closes, the next `harm` entries of the area get a new card. The
 rule is off at first: then the loop files no harm batch card, and you file them ([Configuration](configuration.md)).
+With the rule `rules.healbatch` on (`conveyor.sh control rules healbatch=on`), the loop also files the other
+entries: at a turn that has a free slot, it files one Self-heals batch card for each area that has ready entries that
+are not harm entries and no open Self-heals batch card. The card holds up to 10 of these entries, and it goes to the
+queue. The rule is off at first.
 A batch card tells its builder to check each `already guarded` entry first. When the check that its reason names no
 longer stops the bad result, the entry is `harm`, and the batch card fixes it with a test.
 A batch card that holds only `cleanup` and `already guarded` entries has no bug label, as a `cleanup` follow-up has
@@ -1522,8 +1528,8 @@ Each time a card's change is put on a main that moved, the card's records get a 
 
 Each fit starts with a `start` line with `of` `fit`, before its `fit` line. A lint run after the card's review
 starts with a `start` line with `of` `lint`, before its `lint` line: at the landing gate and in
-the landing turn. The lint after a fit or a fix round has such a line too, also before a review. The lint just after
-the build has no such line. These lines name what the card does between its review
+the landing turn. Each other lint run has such a line too. When the card has had no review yet, that line holds
+`before` `review`. These lines name what the card does between its review
 and its Test or Land step. The card stays in its step: `stop`, `shut` and the stuck check read past these lines. The
 `start` line of the Test or Land step holds `waits`, the waits since the line before it, as a `review` line holds its
 judge wait.
@@ -1532,7 +1538,8 @@ On the Board, these steps after a passed review show on the Land step, "Land: ge
 card's row names the review that passed ("Review 3 passed") and what the card does: "Checking that the change still
 fits main" from the fit's `start` line until a line after its `fit` line, "Lint" in the same way for the lint, or "Waiting
 for" the landing turn, room under the card cap or the release, from a `start` line of the Test or Land step with
-`waitFor`. A card that built and has no such line now, such as an older card, shows "Between steps"
+`waitFor`. A lint before the card's first review shows "Lint" on the step the card is in, with Review still to come.
+A card that built and has no such line now, such as an older card, shows "Between steps"
 ([Card steps](board.md#card-steps)).
 
 When the change does not apply to `main` at the landing, the card builds it again on `main` (or ports it), from a
@@ -1568,10 +1575,13 @@ Before the loop pushes main, and before Push now, Conveyor runs the test files t
 `.conveyor/test-links.json` link to the landings since the last push. Each file runs alone, once for each commit of
 main. When more than one file must run, the pack sets `test.fileCommand` and more than one test slot is free, the
 files run side by side, each in its own process on its own test slot. A file does not run again when it passed before, for example in a card's Test step, and none of the files that it
-reads changed since that pass. When the rule Push after a combined test run has `pushbatchtests` set to `all`,
-every file runs. This run never runs a test runner or the whole suite. If a file fails, Conveyor runs that file on each landing
+reads changed since that pass. When the rule Push after a combined test run is on and has `pushbatchtests`
+set to `all`, every file runs. This run never runs a test runner or the whole suite. If a file fails, Conveyor runs that file on each landing
 in turn to find the landing that broke it. Then it files a main-fix card that names that landing, and it holds the
-push until main changes. Push landed pushes the commit that its full test run tested, so it skips this run. The run
+push until main changes. When that main-fix card lands, the loop pushes at once, also while the rule Push after a
+combined test run holds other landings, and the Health panel and Needs you name the card as they do for a "Push
+blocked" card. When a run of every file failed and you then set `pushbatchtests` to `linked`, the next push runs the
+linked files on the same commit. Push landed pushes the commit that its full test run tested, so it skips this run. The run
 needs `test.fileCommand`, or a `test.list` form that can give the test command one file. Without them, the push goes
 on without the run. With `push.check` off, or the Rules tab's **Test before a push** Off, the push goes on without
 the run too ([Which tests a card runs](configuration.md#which-tests-a-card-runs)). These two do not apply while the
@@ -1600,7 +1610,8 @@ A push that fails is one of two kinds:
   also while the rule Push after a combined test run holds other landings. If origin has the blocked commit before
   the loop starts the card (you pushed it yourself), the loop does not start the card. Needs you and the Foreman's
   wake show the block only when you must act: when it has no fix card, when no loop is running, when the loop is
-  paused and has not started the fix card, when its fix card is blocked, closed or gone, or when it landed and the rule Push on landing is off. Then they name the fix card, and Needs you shows the
+  paused and has not started the fix card, when the loop runs with `--only` and has not started the fix card (such a
+  loop starts no fix card), when its fix card is blocked, closed or gone, or when it landed and the rule Push on landing is off. Then they name the fix card, and Needs you shows the
   hook's last lines. The Foreman's wake and `conveyor.sh foreman status` show the last lines of each test file that
   failed, in the run before the push or in the hook's output, up to 2000 characters, on one line. When the hook's
   output names no failed file under its own `== <file>` line, they show the last lines of the whole output. While the fix card is on the belt, the Health panel on the Overview tab names it in the Last push row.

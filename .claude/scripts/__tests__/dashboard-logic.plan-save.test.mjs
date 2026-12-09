@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0
+// Plan's save rules, called with plain data: the Mockup lab's Save of a new pin or box (parts/plan-mockup.js,
+// window.PLAN_MOCKUP.saveNew), and Review plan's marks while Send dispositions runs and the decision a quote of a saved
+// name links (parts/plan-review.js, window.PLAN_REVIEW). Their own files' cases are locked as this card's proved tests.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const load = (file, win) => { const ctx = { window: win }; vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${file}`, import.meta.url), 'utf8'), ctx); return ctx.window; };
+const MK = load('plan-mockup.js', { addEventListener() {} }).PLAN_MOCKUP;  // its load adds a resize listener alone
+const RV = load('plan-review.js', { CT_SHELL: {} }).PLAN_REVIEW;
+
+// The text Save shows for a pin put on a good frame of v3 (served and its frame's check pass) when Save's read of v3
+// now answers check: '' (kept) or frameCheck()'s {why, status}.
+const saved = (check) => new Promise((done) => {
+  const d = { kind: 'pin', seen: Promise.resolve(''), digest: 'a', text: 'Make the header shorter' }, st = { draft: d };
+  MK.saveNew(st, d, { name: 'v3', digest: 'a' }, () => Promise.resolve(''), () => Promise.resolve(check), () => done('kept'), done, () => done('empty'));
+});
+
+// Bug it catches: Save's read of v3 timed out (the host's 504) and the composer said v3 was saved again since the pin
+// was put, which it was not; only the server's 409 means that.
+test('mockup Save: a read that did not end is not said to be v3 saved again', async () => {
+  const said = await saved({ why: 'the server answered 504', status: 504 });
+  assert.match(said, /not saved: v3 could not be read again to check it \(the server answered 504\)/);
+  assert.doesNotMatch(said, /saved again since/, 'v3 was not saved again');
+  assert.match(await saved({ why: 'the server answered 409', status: 409 }), /not saved: v3 was saved again since you put it/, 'a 409 still says so');
+});
+
+// Bug it catches: while Send dispositions sent F1's accept, F1 could be reopened and F2 accepted; the send still
+// recorded F1, which made the round stale, so F2 stayed accepted and could not be sent.
+test('plan review: no mark is kept while Send dispositions runs', () => {
+  const f = (id) => ({ id, disposition: null }), r = { n: 1, findings: [f('F1'), f('F2')] }, st = { disp: {} };
+  assert.equal(RV.dispose(st, r.findings[0], 'accept', '', r), '');
+  assert.match(RV.dispose(st, r.findings[0], 'open', '', r, true), /Send dispositions is running/, 'F1 is not reopened mid-send');
+  assert.match(RV.dispose(st, r.findings[1], 'defer', '', r, true), /Send dispositions is running/, 'F2 is not marked mid-send');
+  assert.deepEqual(JSON.parse(JSON.stringify(RV.dispositions(st, r))).map((d) => [d.id, d.how]), [['F1', 'accept']], 'the draft is as it was sent');
+});
+
+// Bug it catches: a quote of decision/d1 linked through the name as saved now, gated on the planRev: a refresh that read
+// the old planRev and the new d1 (D-02) showed Open D-02 on D-01's review, and a mockup saved since (a new planRev)
+// dropped Open D-01. The round's own decisionIds (plan list's, from its packet) decide it.
+test('plan review: a quote of a saved name links the decision the round reviewed under it', () => {
+  const r = RV.roundOf({ round: { round: 1, state: 'done', key: { planRev: 3 }, seats: [], findings: [], decisionIds: { d1: 'D-01', d2: 7 } } }).round;
+  const f = { title: 'The store is unsafe', detail: '', quotes: [{ artifact: 'decision/d1', anchor: 'Files', match: '' }] };
+  const now = new Map([['d1', 'D-02']]);  // d1 as saved now
+  assert.deepEqual(JSON.parse(JSON.stringify(RV.linksOf(f, ['D-01', 'D-02'], [], RV.liveNames(now, r, 4)).decisions)), ['D-01'], 'D-01, at a newer planRev too');
+  assert.deepEqual(JSON.parse(JSON.stringify(RV.linksOf(f, ['D-01', 'D-02'], [], RV.liveNames(now, r, 3)).decisions)), ['D-01'], 'not D-02, at the same planRev');
+  assert.deepEqual(JSON.parse(JSON.stringify(RV.linksOf(f, ['D-02'], [], RV.liveNames(now, r, 3)).decisions)), [], 'no link once the plan has no D-01');
+});

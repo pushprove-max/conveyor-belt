@@ -132,11 +132,12 @@
       out.push(done);
     }
     // A view whose panel is hidden in Customize (by a view button, a tile or the address): a line says where to bring
-    // it back, as the head's tiles say (app-feed.js goTo()), so the view is not empty with no word.
+    // it back, in the words of the head's tiles (ctx.hiddenSaid, app-feed.js goTo()), so the view is not empty with no
+    // word.
     const id = VIEWS.find(([k]) => k === v)[2], el = id && document.getElementById(`panel-${id}`);
     if (el && el.hidden) {
       const title = el.querySelector('.panel-title');
-      out.push(h('p', 'board-from rules-subnav-note', `${title ? title.textContent : id} is not on the page. Use Customize to show it again.`));
+      out.push(h('p', 'board-from rules-subnav-note', N.ctx.hiddenSaid(title ? title.textContent : id)));
     }
     return out;
   }

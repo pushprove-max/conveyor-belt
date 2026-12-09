@@ -47,6 +47,13 @@ check 200 s7 '{"command": "git status | head -n 3 && /usr/bin/sleep 5"}' 2 'this
   'a sleep by its path after a pipe and && is a wait too'
 check 300 s4 "$(jq -cn --arg c "$WAIT" '{command: $c}')" 0 '' \
   'the wait loop started with 300 s left ends before the session does, so it runs (the notice of s4 is spent)'
+# Bug they catch: the brief's background run (conveyor/lib/waittext.sh WAITBG, under `timeout 240`, with no Bash tool
+# timeout) was judged at the tool's 600 s default and refused on each try, though its own timeout ends it in time.
+BG='rm -f /tmp/x.rc; timeout 240 bash t/one.sh > /tmp/x.out 2>&1; echo $? > /tmp/x.rc'
+check 300 s4 "$(jq -cn --arg c "$BG" '{command: $c, run_in_background: true}')" 0 '' \
+  "the brief's background run, bounded to 240 s by its own timeout, runs with 300 s left"
+check 300 s4 "$(jq -cn --arg c "$BG; bash t/two.sh" '{command: $c, run_in_background: true}')" 2 'may go on for 600s' \
+  'a command after it that no timeout bounds leaves the Bash tool limit as the one judged'
 check unset s5 '{"command": "bash t/one.sh", "run_in_background": true}' 0 '' \
   'a session with no deadline (outside a card build) is not this rule'
 exit $FAIL

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: an entry of the self-heals list that nobody fixed, filed in a batch card or saw again for
+# Engine cases: an entry of the self-heals list, but a harm or parked cleanup one (harmentry, lib/healsharmbatch.sh), that nobody fixed, filed in a batch card or saw again for
 # rules.healsdays days (30 at first) leaves the list for the dropped record (healsexpire(), lib/heals.sh; issue 1561).
 # Bug it catches: the list only grew, so findings nobody would fix piled up and the list stopped being read.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -27,7 +27,7 @@ t_healsexpire() {
   local HNOW=$HNOW
   judging '[]'
   { hline h-old 'F-old' '{"time": "2026-10-31T00:00:00Z"}'
-    # Bug it catches: an older entry with no effect field (read as self-heals, healsmove() in lib/heals.sh) was kept
+    # Bug it catches: an older entry with no effect field (read as self-heals, healsbatchone() in lib/heals.sh) was kept
     # forever by an expiry predicate that needs the field.
     hline h-noeff 'F-noeff' '{"time": "2026-10-31T00:00:00Z"}' | jq -c 'del(.effect)'
     hline h-seen 'F-seen' '{"time": "2026-10-22T00:00:00Z", "seen": "2026-11-21T00:00:00Z"}'
@@ -179,40 +179,25 @@ t_healssortmoved() {
 # A finding the sort sends to the list again takes its expired entry back, and when the sort then leaves the finding in its
 # issue (GitHub refused the close: healsdrop()), the entry goes back to the dropped record as it expired, not erased.
 # Bug it catches: healsdrop() removed the live copy and the dropped record no longer held the entry, so a failed close
-# lost it from both files.
+# lost it from both files. The entry is self-heals with heal wait, and the later sighting lists it as cleanup (which has
+# no heal), so the drop must also give back the earlier kind and way of healing.
 t_healsdropback() {
-  local f='[P3] a.txt:5 a stale label' id
-  judging '[]'
-  : > "$ST/selfheals.jsonl"
-  HNOW=$((HNOW - 31 * 86400)); hrun "healsadd c4 7 area:engine w '$f' sort cleanup"; [ "$RC" = 0 ] || fail "healsadd failed: $(cat "$T/$CASE/run.out")"
-  id=$(cat "$T/$CASE/run.out"); HNOW=$((HNOW + 31 * 86400)); hrun healsexpire
-  [ "$(hids "$ST/healsdropped.jsonl")" = "$id" ] || fail "the entry did not expire: $(cat "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
-  hrun "healsadd c5 7 area:engine w2 '$f' sort self-heals"
-  [ "$RC" = 0 ] && [ "$(hids "$ST/selfheals.jsonl")" = "$id" ] && [ ! -s "$ST/healsdropped.jsonl" ] \
-    && [ "$(jq -c '[.card, .why, .effect]' "$ST/selfheals.jsonl")" = '["c5","w2","self-heals"]' ] \
-    || fail "the sort's later finding (card c5, why w2, kind self-heals) did not take its expired entry back with its own source (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
-  hrun "healsdrop $id"
-  # Bug it catches too: healsdrop() put the entry back with the later sighting's card, reason and kind, so the Board
-  # showed that sighting as the source of the drop.
-  [ "$RC" = 0 ] && [ ! -s "$ST/selfheals.jsonl" ] && [ "$(jq -rc '[.id, .dropped.why, .dropped.time, .expired, .card, .issue, .why, .effect] | tojson' "$ST/healsdropped.jsonl" 2>&1)" = "[\"$id\",\"expired\",\"2026-12-01T00:00:00Z\",null,\"c4\",7,\"w\",\"cleanup\"]" ] \
-    || fail "healsdrop $id did not put the entry the sort took back into the dropped record as it expired, with its card c4, issue 7, why w and kind cleanup (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
-}
-
-# The same for the way of healing: an expired self-heals entry with heal wait that a sighting with heal again takes back
-# goes back to the dropped record with heal wait. Bug it catches: healsback (HEALSBACK, lib/healslist.sh) kept the later
-# sighting's heal, so the Board showed a way of healing the expired entry never had.
-t_healwayback() {
   local f='[P3] a.txt:5 a stale label' id
   judging '[]'
   : > "$ST/selfheals.jsonl"
   HNOW=$((HNOW - 31 * 86400)); hrun "healsadd c4 7 area:engine w '$f' sort self-heals wait"; [ "$RC" = 0 ] || fail "healsadd failed: $(cat "$T/$CASE/run.out")"
   id=$(cat "$T/$CASE/run.out"); HNOW=$((HNOW + 31 * 86400)); hrun healsexpire
-  hrun "healsadd c5 7 area:engine w2 '$f' sort self-heals again"
-  [ "$RC" = 0 ] && [ "$(jq -c '[.id, .heal]' "$ST/selfheals.jsonl")" = "[\"$id\",\"again\"]" ] \
-    || fail "the sighting with heal again did not take the expired entry $id back with that heal (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
+  [ "$(hids "$ST/healsdropped.jsonl")" = "$id" ] || fail "the entry did not expire: $(cat "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
+  hrun "healsadd c5 7 area:engine w2 '$f' sort cleanup"
+  [ "$RC" = 0 ] && [ "$(hids "$ST/selfheals.jsonl")" = "$id" ] && [ ! -s "$ST/healsdropped.jsonl" ] \
+    && [ "$(jq -c '[.card, .why, .effect, .heal]' "$ST/selfheals.jsonl")" = '["c5","w2","cleanup",null]' ] \
+    || fail "the sort's later finding (card c5, why w2, kind cleanup, no heal) did not take its expired entry back with its own source (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
   hrun "healsdrop $id"
-  [ "$RC" = 0 ] && [ ! -s "$ST/selfheals.jsonl" ] && [ "$(jq -c '[.id, .card, .heal]' "$ST/healsdropped.jsonl" 2>&1)" = "[\"$id\",\"c4\",\"wait\"]" ] \
-    || fail "healsdrop $id did not put the entry back into the dropped record with its earlier heal wait (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
+  # Bug it catches too: healsdrop() put the entry back with the later sighting's card, reason, kind and heal
+  # (healsback, HEALSBACK in lib/healslist.sh), so the Board showed that sighting as the source of the drop and a way
+  # of healing the expired entry never had.
+  [ "$RC" = 0 ] && [ ! -s "$ST/selfheals.jsonl" ] && [ "$(jq -rc '[.id, .dropped.why, .dropped.time, .expired, .card, .issue, .why, .effect, .heal] | tojson' "$ST/healsdropped.jsonl" 2>&1)" = "[\"$id\",\"expired\",\"2026-12-01T00:00:00Z\",null,\"c4\",7,\"w\",\"self-heals\",\"wait\"]" ] \
+    || fail "healsdrop $id did not put the entry the sort took back into the dropped record as it expired, with its card c4, issue 7, why w, kind self-heals and heal wait (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
 }
 
 # The same for the sort of the queued follow-ups: a card whose finding the judge rules harm, and that an entry names too,

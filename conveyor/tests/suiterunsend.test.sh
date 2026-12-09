@@ -12,9 +12,8 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltest.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseboard.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/suiteruns.sh" # srlines(), srcases()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
-# srlines and srcases, the helpers of the record's cases: sourced, that file runs no case of its own here.
-. "$(dirname "${BASH_SOURCE[0]}")/suiteruns.test.sh"
 
 # Bug (#3062 review E1): a whole-suite run stopped by the owner left no line, so the list hid a run that ran. A
 # `full-test stop`, then a `release-run stop`, each while its suite runs (a suite that marks one case passed, then
@@ -74,7 +73,12 @@ t_suiterunsgone() {
   rm -f "$STUB/suite-in"; touch "$STUB/hold"
   ( loop release-prep 1.1.0 > "$STUB/prep.out" 2>&1 ) & bg=$!
   wait_until "[ -e '$STUB/suite-in' ]" 'cat "$STUB/prep.out" 2>&1'
-  p=$(jq -r .pid "$RUN") && kill -KILL "$p" || fail "release-prep's process could not be killed"
+  # Bug (reused pid): the record kept only the run's pid, so once the run ended and the host gave that pid to another
+  # process, the snapshot read the run as closing (release(), pylib/snapshot/release.py). relstart() records the pid's
+  # start too, which the snapshot matches.
+  p=$(jq -r .pid "$RUN") && [ "$(jq -r .started "$RUN")" = "$( . "$SRC/lib/portable.sh"; p_started "$p")" ] \
+    || fail "release-prep's record does not carry its process's start: $(cat "$RUN")"
+  kill -KILL "$p" || fail "release-prep's process could not be killed"
   wait "$bg"
   wait_until "flock -n '$lk' true" 'cat "$STUB/prep.out" 2>&1'
   fx_in 'rellimit "[]" > /dev/null'

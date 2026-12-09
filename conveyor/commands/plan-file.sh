@@ -45,6 +45,13 @@ pfuiats() {
   for k in "${!bs[@]}"; do ! mockuplined "${bs[k]}" || o+=("$((k + 1))"); done
   jq -cn '[$ARGS.positional[] | tonumber]' --args "${o[@]}"
 }
+# <folder>: the ats of the UI children of the batch frozen in the folder, a JSON array: none when it has no mockup, else
+# each child (@2 to @N) pfuiats() gives. The journal's ui (pfclaim()) is written from it, on a resumed filing too.
+pfuichildren() {
+  local b ui
+  b=$(<"$1/batch.json") && ui=$(pfuiats "$b") || return 1
+  jq -c --argjson ui "$ui" 'if .mockup == null then [] else [$ui[] | select(. > 1)] end' <<<"$b"
+}
 # <id> <folder>: the plan's batch frozen in the folder (batch.json, plan/<name>, mockup.html), read-only; exit 2 with
 # why when the plan has no batch, or one that is not of the form PFOK takes, one whose umbrella (@1) has a `Mockup
 # lines:` line outside fenced blocks, or one that names no artifact of the plan.
@@ -81,22 +88,64 @@ pfplanissues() {
 pfplanargs() {
   jq -r --arg d "$1" '"\($d)/plan/\(.plan.name)", (.mockup.name // empty | "--mockup", "\($d)/mockup.html")' "$1/batch.json"
 }
+# <id>: the last issue or pull request number GitHub gave in the repository gh files in (`gh api`, the repository
+# pfghrepo() reads): the newest one it lists, then each number after it that GitHub still knows, up to the first it
+# does not (HTTP 404). A deleted issue is not listed, but its number is taken (HTTP 410), so the newest one listed alone
+# can be short of it. Each number up to the last given is taken and each after it is not, so the last is found in
+# steps that double, then halve, however many deleted numbers follow the newest listed. Exit 2, saying why, when a read
+# fails.
+pflastnumber() {
+  local n hi step=1 mid rc
+  n=$(timeout 30 gh api 'repos/{owner}/{repo}/issues?state=all&per_page=1' --jq '.[0].number // 0' 2>&1 < /dev/null) && [[ $n =~ ^(0|[1-9][0-9]{0,9})$ ]] \
+    || { plandie "plan $1: the newest issue number of the repository gh files in could not be read (gh api): ${n:0:300}; nothing filed"; return; }
+  while :; do
+    hi=$((n + step))
+    # GitHub's issue numbers are 32-bit Ints, so a number over the largest is never given.
+    ((hi <= 2147483647)) || { plandie "plan $1: each issue number after #$n of the repository gh files in reads as taken; nothing filed"; return; }
+    pfnumtaken "$1" "$hi" && rc=0 || rc=$?
+    [ "$rc" = 0 ] || break
+    n=$hi step=$((step * 2))
+  done
+  [ "$rc" = 1 ] || return "$rc"
+  while ((hi - n > 1)); do
+    mid=$(((n + hi) / 2))
+    pfnumtaken "$1" "$mid" && rc=0 || rc=$?
+    case $rc in 0) n=$mid ;; 1) hi=$mid ;; *) return "$rc" ;; esac
+  done
+  echo "$n"
+}
+# <id> <number>: exit 0 when GitHub gave the number to an issue or a pull request of the repository gh files in (it
+# reads it, or says HTTP 410 for a deleted issue), 1 when it did not (HTTP 404), else exit 2 saying why.
+pfnumtaken() {
+  local out
+  out=$(timeout 30 gh api "repos/{owner}/{repo}/issues/$2" --jq .number 2>&1 < /dev/null) && return 0
+  ! grep -q 'HTTP 410' <<<"$out" || return 0
+  ! grep -q 'HTTP 404' <<<"$out" || return 1
+  plandie "plan $1: issue #$2 of the repository gh files in could not be read (gh api): ${out:0:300}; nothing filed"
+}
 # <id> <folder>: exit 2, saying which, when a child (@2 to @N) of the frozen batch is at or over one of the pack's split
 # thresholds (SPLITSIZE, lib/slices.sh; split.doneWhen, split.files, split.areas, split.chars), as its card would be
 # split again when it starts. The umbrella is not built, so it is not measured. Each is measured as heldform()
 # (lib/issueform.sh) files it: its title cut to 200 characters, each `@<k>` of a `Depends on:` line as a number, the
-# plan's line after its body. The numbers are not known before the filing, so each is measured as the widest one
-# GitHub gives an issue (2147483647, the largest of its 32-bit Int): a child is never shorter here than when filed.
+# plan's line after its body. The numbers are not known before the filing, so `@<k>` is measured as the number the
+# filing gives it when nothing else is filed in the repository between: the last number GitHub gave (pflastnumber()),
+# plus k.
 pfsplitsize() {
-  local t1 t2 t3 t4 x rc=0
+  local t1 t2 t3 t4 x top tb=() n=() k ht hb is='' rc=0
   packget split.doneWhen t1 split.files t2 split.areas t3 split.chars t4 || return 1
+  top=$(pflastnumber "$1") || return
+  # The plan's line, then each issue's title and body, as heldissues() (commands/parts.sh) gives them to heldform().
+  mapfile -d '' tb < <(jq -j '"Plan: \(.plan.name) \(.plan.sha256[0:12])", "\u0000", (.issues[] | .title, "\u0000", .body, "\u0000")' "$2/batch.json")
+  ((${#tb[@]} >= 5 && ${#tb[@]} % 2 == 1)) || { plandie "plan $1: the issues of its frozen batch could not be read; nothing filed"; return; }
+  for ((k = 1; k <= ${#tb[@]} / 2; k++)); do n+=($((top + k))); done
+  for ((k = 2; k <= ${#n[@]}; k++)); do
+    heldform ht hb "${tb[2 * k - 1]}" "${tb[2 * k]}" "${tb[0]}" "${n[@]:0:k-1}"
+    is+=$(jq -cn --argjson at "$k" --arg title "$ht" --arg body "$hb" '{$at, $title, $body}')$'\n' || return 1
+  done
   # The first child at or over a threshold ends jq with exit 5 (halt_error), its line on stderr.
-  x=$(jq -r --arg area "$AREA" --argjson t "[$t1,$t2,$t3,$t4]" '"Plan: \(.plan.name) \(.plan.sha256[0:12])" as $line
-    | .issues[] | select(.at > 1) | .at as $k | .title |= .[0:200]
-    | .body |= ([splits("\n")] | map(if test("^[[:space:]]*Depends on:") then gsub("@[1-9][0-9]?"; "#2147483647") else . end) | join("\n"))
-    | .body += "\n\n" + $line
+  x=$(jq -r --arg area "$AREA" --argjson t "[$t1,$t2,$t3,$t4]" '.at as $k
     | ('"$SPLITSIZE"') | select((.doneWhen | length) >= $t[0] or (.files | length) >= $t[1] or .areas >= $t[2] or .chars >= $t[3])
-    | "@\($k) has \(.doneWhen | length) Done-when items, \(.files | length) files, \(.areas) areas and \(.chars) characters" | halt_error' "$2/batch.json" 2>&1 1> /dev/null) || rc=$?
+    | "@\($k) has \(.doneWhen | length) Done-when items, \(.files | length) files, \(.areas) areas and \(.chars) characters" | halt_error' <<<"$is" 2>&1 1> /dev/null) || rc=$?
   [ "$rc" != 5 ] || { plandie "plan $1: issue $x, at or over one of the pack's split thresholds (split.doneWhen $t1, split.files $t2, split.areas $t3, split.chars $t4): make it smaller or two issues; nothing filed"; return; }
   [ "$rc" = 0 ] || { plandie "plan $1: the size of its issues could not be read (${x:0:300}); nothing filed"; return; }
 }
@@ -330,16 +379,20 @@ pfclaim() {
       [ -n "$u" ] || { pfnorepo "$id" "$a"; return; }
       plandie "plan $id: its filing stopped ($(jq -r .reason "$j")); nothing is filed again, so no issue is filed twice: look on GitHub for @$a, \"$(jq -r --argjson a "$a" '.issues[] | select(.at == $a) | .title' "$j")\", then run plan file $id --found <its link> if it is there, or plan file $id --not-filed if it is not, and the filing goes on from there; the journal is $j"; return
     fi
-    pfjset "$id" '.issues |= map(if .state == "unfiled" then .state = "pending" else . end) | . + {state: "filing", pid: $p, pstart: $ps, reason: null}' --argjson p "$$" --arg ps "$(p_started "$$")"; return
+    # Each ui written again from the frozen batch: a journal older code made can hold ui true for a child whose only
+    # `Mockup lines:` line is fenced, and the mockup step would store the mockup for it.
+    ui=$(pfuichildren "$d") || return 1
+    pfjset "$id" '.issues |= map((if .state == "unfiled" then .state = "pending" else . end) | .ui = (.at | IN($ui[])))
+      | . + {state: "filing", pid: $p, pstart: $ps, reason: null}' --argjson p "$$" --arg ps "$(p_started "$$")" --argjson ui "$ui"; return
   fi
   [ -z "${2-}" ] || { plandie "plan $id has no stopped filing, so $2 says nothing of one; nothing changed"; return; }
   [ ! -e "$d" ] || { chmod -R u+w "$d" && rm -rf "$d"; } || return 1
   mkdir -p "$d" && pfready "$id" "$d" && u=$(pfghrepo) || rc=$?
   [ "$rc" = 0 ] || { chmod -R u+w "$d"; rm -rf "$d"; return "$rc"; }
-  ui=$(pfuiats "$(<"$d/batch.json")") || return 1
+  ui=$(pfuichildren "$d") || return 1
   jq -c --arg dg "$(p_sha256 < "$d/batch.json")" --argjson p "$$" --arg ps "$(p_started "$$")" --arg now "$(clock)" --arg r "$u" --argjson ui "$ui" \
-    '(.mockup != null) as $mk | {batchDigest: $dg, repo: $r, state: "filing", pid: $p, pstart: $ps, reason: null, created: $now, updated: $now,
-      issues: [.issues[] | {at, title, digest, ui: ($mk and .at > 1 and (.at | IN($ui[]))), state: "pending",
+    '{batchDigest: $dg, repo: $r, state: "filing", pid: $p, pstart: $ps, reason: null, created: $now, updated: $now,
+      issues: [.issues[] | {at, title, digest, ui: (.at | IN($ui[])), state: "pending",
         url: null, number: null, ready: false, attached: (if .at == 1 then null else false end), mockup: null}]}' "$d/batch.json" > "$j.new" \
     && mv -f "$j.new" "$j"
 }

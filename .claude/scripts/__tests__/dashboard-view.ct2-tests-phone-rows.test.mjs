@@ -6,11 +6,11 @@
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part's three timed files) and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, act, cases, cssAt, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, act, cases, cssAt, settle, TA } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
-const { MERGE, snap, tp, rowOf, open } = TA;
+const { MERGE, X, snap, tp, rowOf, open } = TA;
 const WHOLE = 'conveyor/conveyor.test.sh';
 const show = (d = snap()) => { const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d); return w; };
 const names = (w) => Array.from(tp(w).querySelectorAll('.tests-row'), (r) => r.dataset.file);
@@ -130,6 +130,48 @@ test('Tests on a phone: the bar over the table has the checkbox that selects eve
   assert.equal(act(tp(w), 'select-pick').checked, true, 'the bar\'s checkbox shows all selected');
 });
 
+// Bug it catches: while a request waited for its answer, the phone's select-all checkbox was disabled, though the
+// head row's one, which does the same, stayed usable. Run's answer is held, so the panel stays busy.
+test('Tests on a phone: the bar\'s select-all checkbox stays usable while a Run waits for its answer', async () => {
+  const w = show();
+  act(rowOf(w, MERGE), 'select').click();
+  w.reply = { ok: true, status: 200, text: () => new Promise(() => {}) };
+  act(tp(w), 'bulk-run').click();
+  await settle();
+  assert.equal(act(tp(w), 'bulk-judge').disabled, true, 'the panel waits: Judge is disabled');
+  assert.equal(act(tp(w), 'select-pick').disabled, false, 'the phone\'s select-all is not');
+});
+
+// Bug it catches: a tracked file with no timed run showed "Not timed yet" over every figure, its Mutants caught too,
+// and sorted last by Mutants caught, though its mutation check was done. TA.snap()'s timed files have no check.
+const UNTIMED = 't/untimed.test.sh';
+function withUntimed() {
+  const d = snap(), t = d.panels.tests.data.tests, base = t.files.find((x) => x.file === MERGE);
+  t.files.push({ ...base, file: UNTIMED, runs: [], cpu: null, median: null, change: null, lastRun: null, timedRuns: 0, slower: false,
+    mutation: { state: 'done', killed: 3, of: 4, at: '2026-11-20T10:00:00Z', sha: 'abcdef0123' } });
+  return show(d);
+}
+test('Tests: a file never timed shows its Mutants caught, and sorts by it', () => {
+  const w = withUntimed(), row = rowOf(w, UNTIMED);
+  assert.equal(row.querySelector('.tests-untimed').textContent, 'Not timed yet', `the figures of ${UNTIMED}`);
+  assert.equal(row.querySelector('td[data-label="Mutants caught"]').textContent, '3 / 4', `Mutants caught of ${UNTIMED}`);
+  act(tp(w), 'sort-mutants').click();
+  assert.equal(names(w)[0], UNTIMED, `the only file with a mutation check comes first by Mutants caught: ${names(w).join(', ')}`);
+});
+
+// Bug it catches: an Optimize card of no GitHub issue was keyed by its filing time, exact to the second only, so of
+// two filed in the same second the newer took the older's row. Each has its own id in the snapshot.
+test('Tests: two Optimize cards of no issue filed in one second have their own Timeline rows', () => {
+  const d = snap(), at = '2026-11-20T10:00:00Z';
+  const opt = (id) => ({ issue: null, time: at, state: 'open', reason: null, sha: null, landed: null, fix: null, into: [], before: null, after: null,
+    since: null, sinceRuns: 0, mutantsBefore: null, mutantsAfter: null, card: null, name: 'No issue', id });
+  d.panels.tests.data.tests.files.find((x) => x.file === MERGE).optimize = [opt('c2'), opt('c1')];
+  const w = show(d), more = open(w, MERGE);
+  act(more, 'tab-timeline').click();
+  const keys = Array.from(open(w, MERGE).querySelectorAll('.tests-timeline .tests-tl-item[data-kind="optimize"]'), (li) => li.dataset.item);
+  assert.deepEqual(keys, ['optimize|c2', 'optimize|c1'], `the Timeline keys of the two Optimize cards of ${MERGE}`);
+});
+
 // Bug it catches: a snapshot that drops the last selected file clears Bulk Optimize's preview, and the redraw closed the
 // modal with the focus back on Optimize with no preventScroll, so the page behind the backdrop jumped to the button.
 test('Tests: a snapshot that drops the last selected file closes Bulk Optimize with no scroll of the page', () => {
@@ -145,6 +187,51 @@ test('Tests: a snapshot that drops the last selected file closes Bulk Optimize w
   try { next(w, d); } finally { w.HTMLElement.prototype.focus = own; }
   assert.equal(modal.hidden, true, 'the redraw closes the preview');
   assert.deepEqual(calls.filter(([el]) => el === opener).map(([, a]) => a), ['[{"preventScroll":true}]'], 'the focus goes back to Optimize with no scroll');
+});
+
+// Bulk Optimize's modal open on the files of d (each selected), and the issue box of file in it.
+function optimizing(d, files) {
+  const w = show(d);
+  files.forEach((f) => act(rowOf(w, f), 'select').click());
+  act(tp(w), 'bulk-optimize').click();
+  const modal = w.document.querySelector('.tests-optimize-modal');
+  return { w, modal, item: (f) => Array.from(modal.querySelectorAll('.tests-preview[data-file]')).find((x) => x.dataset.file === f), note: () => modal.querySelector('.tests-refused') };
+}
+
+// Bug it catches: Remove drew the preview again but not the note beside it, so after File refused a blank title the
+// modal still asked to fix the title of the issue just removed.
+test('Tests: Remove of the issue whose title File refused takes its error out of Bulk Optimize', () => {
+  const { modal, item, note } = optimizing(snap(), [MERGE, X]);
+  TA.type(act(item(MERGE), 'many-title'), '');
+  act(modal, 'bulk-file').click();
+  const input = `drafts ${MERGE} (title blank) and ${X}, File, then Remove ${MERGE}`;
+  assert.match(note().textContent, new RegExp(`issue about ${MERGE} first`), `${input}: File says to fix ${MERGE}`);
+  act(item(MERGE), 'many-remove').click();
+  assert.equal(note().textContent, '', `${input}: no error is left of the issue removed`);
+  assert.equal(note().hidden, true, `${input}: the error line is hidden`);
+});
+
+// Bug it catches: Ctrl+K while File waited for the build machine opened the command palette, which closed Bulk
+// Optimize and hid its progress while the filing went on.
+test('Tests: Ctrl+K while Bulk Optimize files keeps the modal open and opens no palette', () => {
+  const { w, modal } = optimizing(snap(), [MERGE]);
+  act(modal, 'bulk-file').click();
+  assert.equal(modal.getAttribute('aria-busy'), 'true', 'File waits for the build machine');
+  w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+  assert.equal(modal.hidden, false, 'Ctrl+K while filing: Bulk Optimize stays open');
+  assert.equal(w.document.getElementById('cmdk').hidden, true, 'Ctrl+K while filing: the palette stays closed');
+});
+
+// Bug it catches: when the newest snapshot made the only file of the preview a runner, File took it out and the note
+// still said "Check the preview, then file it." with nothing left to file.
+test('Tests: File with its only file now wholeOnly does not ask to file again', () => {
+  const d = snap(), { w, modal, note } = optimizing(d, [MERGE]);
+  d.panels.tests.data.tests.files.find((f) => f.file === MERGE).wholeOnly = true;
+  next(w, d);
+  act(modal, 'bulk-file').click();
+  const input = `preview of ${MERGE}, a snapshot marks it wholeOnly, then File`;
+  assert.match(note().textContent, /Nothing was filed\. No issue is left to file\./, `${input}: the note`);
+  assert.doesNotMatch(note().textContent, /file it/, `${input}: the note asks to file nothing`);
 });
 
 // The Tests part of a window `width` px wide: ct-shell.css's rules at that width (cssAt) in a style element, so

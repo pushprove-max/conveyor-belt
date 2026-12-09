@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Health: is the machinery running. Its part: {host: {name, reachable, error}, records | null (one per Conveyor
-// record: repoUrl (its repository's https address, else null), snapshotAt (when its kept snapshot was made, by the Board's clock, or null), snapshotEvery (the seconds after snapshotAt that the live feed reads it again, or null), snapshotBuildP95 (the p95 of a snapshot build's seconds on its host, or null), loop, state (as its control record says: a loop it stops is off, not stopped), newest, stuck, unpushed, fullTest, pushError, pushFailingSince, lastPushAt, gh, diskFreeKb, cycles, flaky: [{case, count, issue, files, url}] | null, untimed: the last card test runs that recorded no test times, 0 when one did | null, split: {kept, wouldSplit: {cards, reviewed, go, fixes}, split} | null: the cards the rule Split large issues checked, report: {runner, format, path, env, args, option}, the pack's test.report | null, timesPlan: {kind: report | wrap | card | any, ...} | null (what Record test times would do), quarantined: [{line, field, time}] | null: the card records' lines set aside, unknownRecords: {count, newest, line} | null: the card records of a field or step the engine does not know, serviceOld: {commit, refused, project} | null: the machine's Conveyor runs another commit, whose check refuses the pack), limit | null (the
+// record: repoUrl (its repository's https address, else null), snapshotAt (when its kept snapshot was made, by the Board's clock, or null), snapshotEvery (the seconds after snapshotAt that the live feed reads it again, or null), snapshotBuildP95 (the p95 of a snapshot build's seconds on its host, or null), loop, state (as its control record says: a loop it stops is off, not stopped), newest, stuck, unpushed, fullTest, pushing (health's push in progress | null), pushError, pushFailingSince, lastPushAt, gh, diskFreeKb, cycles, flaky: [{case, count, issue, files, url}] | null, untimed: the last card test runs that recorded no test times, 0 when one did | null, split: {kept, wouldSplit: {cards, reviewed, go, fixes}, split} | null: the cards the rule Split large issues checked, report: {runner, format, path, env, args, option}, the pack's test.report | null, timesPlan: {kind: report | wrap | card | any, ...} | null (what Record test times would do), quarantined: [{line, field, time}] | null: the card records' lines set aside, unknownRecords: {count, newest, line} | null: the card records of a field or step the engine does not know, serviceOld: {commit, refused, project} | null: the machine's Conveyor runs another commit, whose check refuses the pack), limit | null (the
 // usage-limit reading of this machine's own login: only its Codex reading and, with billing "api", its api block (the week's dollars against the weekly cap) show here), limitError,
 // limits: [{repo, account (null: the default login), uses (build, review), pct, readAt, email}] | null (the weekly limit of each account the cards run on, as the build machine's guard reads it),
 // accounts: {error, list: [{machine (null: this machine), name, email, usedPct, fiveHourPct, resetsAt, readAt (when its figures were read), error,
@@ -32,17 +32,28 @@ window.DASH_APP.panel({
     const h = ctx.h, rows = [], steps = window.DASH_APP.use('health-steps', {});  // a Next step's buttons (parts/health-steps.js)
     // A project's Last push row: Push landed and Push now as the Dashboard code row has them (below), armed apart from that row's and another project's.
     const lastPair = (r) => window.DASH_APP.pushPair?.(r, ctx, ctx.redraw, `last:${r.repo}`) || null;
-    // When the first kept snapshot shown as new turns a minute old: tick draws the panel again then (an equal part that comes again draws nothing).
+    // When the first kept snapshot shown as new turns old (oldMs, parts/health-snap.js): tick draws the panel again then (an equal part that comes again draws nothing).
     let snapOldAt = Infinity;
     // A row: its label, its chip and what it says; next is what to do when it is failing (a row that is fine says none).
     // A row's output ({ tail } in its detail) is drawn here (ctx.output); the panel is drawn in place (ctx.patch), so
     // the row's "Show output" of the draw before stays the box it is while its output is the same, and stays open when
     // its output changed. A row is keyed by its label (the second row of one label by its place after it).
+    // A lazy output ({ tail, lazy: true }: a failing push's log) is drawn only while its box on the page is open: closed,
+    // it is the box and its summary alone, and its open draws the panel again (as the Flaky tests box, #2628).
     const keys = new Map();
+    const lazy = (x, key) => {
+      const live = Array.from(el.querySelectorAll('dd')).find((n) => n.dataset.key === `dd:${key}`)?.querySelector(':scope > details.output');
+      if ((live && live.open) || typeof x.tail !== 'string' || !x.tail.trim()) return ctx.output(x.tail, null, x.label || null, null);
+      const det = h('details', 'output');
+      det.dataset.card = '';  // as ctx.output's box of no card, so the drawn box after the open stays open (patch)
+      det.append(h('summary', null, x.label || 'Show output'));
+      det.addEventListener('toggle', () => { if (det.open) ctx.redraw(); });
+      return det;
+    };
     const check = (label, chip, ...detail) => {
       const dd = h('dd'), n = keys.get(label) || 0, key = n ? `${label}#${n}` : label;
       keys.set(label, n + 1);
-      const shown = detail.flat().map((x) => (x && Object.prototype.hasOwnProperty.call(x, 'tail') ? ctx.output(x.tail, null, x.label || null, null) : x));
+      const shown = detail.flat().map((x) => (x && Object.prototype.hasOwnProperty.call(x, 'tail') ? (x.lazy ? lazy(x, key) : ctx.output(x.tail, null, x.label || null, null)) : x));
       dd.append(chip, ...shown.filter(Boolean).map((x) => (typeof x === 'string' ? h('span', 'detail', x) : x)));
       const dt = h('dt', null, label);
       dt.dataset.check = label;
@@ -148,7 +159,7 @@ window.DASH_APP.panel({
       // Each Last push row with landed cards not pushed has the row's Push landed and Push now: the pair greys a button
       // that cannot work now and says why, so the row does not guess that from the push's state.
       const pair = r.unpushed.length ? lastPair(r) : null;
-      // A failing push: one line of how long and which check, its output under "Show output".
+      // A failing push: one line of how long and which check, its output under "Show output" (drawn when opened: lazy).
       if (r.pushFailingSince) {
         const e = r.pushError || {}, line = h('span', 'detail');
         line.append('Push failing for ', ctx.since(r.pushFailingSince, ''), typeof e.check === 'string' && e.check ? `: ${e.check} failed` : '');
@@ -156,7 +167,7 @@ window.DASH_APP.panel({
         // A landed fix is on main whatever needsYou says: the engine sets needsYou for it when Auto-push landed cards is off or
         // no loop runs. Only a running loop pushes it by itself (owed(), conveyor/lib/push.sh).
         const fx = e.fix && typeof e.fix === 'object' ? e.fix : null;
-        check(`Last push${of}`, ctx.chip('Failing', 'bad'), line, { tail: e.reason }, pair).next = e.kind !== 'check'
+        check(`Last push${of}`, ctx.chip('Failing', 'bad'), line, { tail: e.reason, lazy: true }, pair).next = e.kind !== 'check'
           ? 'Conveyor tries it again by itself. If a retry fails, it shows in Needs you.'
           : fx && (fx.state === 'landed' || fx.needsYou !== true)
             ? (fx.state === 'landed' ? `Conveyor's fix card ${fx.card} landed. ${r.loop ? `Conveyor pushes it next if Auto-push landed cards is on. If it is off, ${steps.pushHow(pair) || 'use Push now'}.`
@@ -198,8 +209,9 @@ window.DASH_APP.panel({
           if (live && live.open) list.append(...Array.from(byFile, ([file, fs]) => {
             const li = item(r.repoUrl, file, file, `${fs.length} ${fs.length === 1 ? 'case' : 'cases'}`, {}), sub = h('ul', 'output-findings flaky-list');
             li.dataset.key = `flaky-file:${file}`;
-            // Fix failures only where the Tests page has a failure to fix: one a card's test step added (cards,
-            // lib/snapshot.sh); a push's, a nightly run's or a Board user's entry is no failed step of that file.
+            // Fix failures only where the Tests page has a failure to fix: one a card's test step added since the Test
+            // history start (cards, lib/snapshot.sh); a push's, a nightly run's, a Board user's or a case that passed
+            // on main (flakycard(): the card's verdict) is no failure Fix failures acts on.
             if (fs.some((f) => typeof f.cards === 'number' && f.cards > 0)) li.querySelector('.finding-head').append(flakyTests(r.repo, file, ctx));
             sub.append(...fs.map((f) => {
               const named = f.case !== own(f), c = item(r.repoUrl, named ? f.case.slice(own(f).length + 2) : 'No case named: the run named the file only', null, `${f.count} ${f.count === 1 ? 'time' : 'times'}`, f, FLAKY_SAID.get(`${r.repo} ${f.case}`));
@@ -224,13 +236,14 @@ window.DASH_APP.panel({
         const rp = r.report && typeof r.report === 'object' && typeof r.report.runner === 'string' && !r.report.format && typeof r.report.option === 'string' ? r.report : null;
         // With a plan from the engine (timesPlan: report, wrap, card or any), the row says what the plan does; with none
         // the Board knows, the row points at the README. Its button runs the plan (an admin's: the Board refuses a
-        // member) and shows whenever the row does.
+        // member) and shows whenever the row does. After a Done it stays greyed while the same plan is drawn (of).
         const words = timesWords(r.timesPlan) || (rp
           ? `Add the report option ${rp.option} to the test command, then run setup again: Conveyor reads each test file's times from that report. The section "Test file times" in conveyor/README.md tells more.`
           : 'Add them to the test command: the section "Test file times" in conveyor/README.md tells how.');
         check(`Test times${of}`, ctx.chip('Not recorded', 'warn'),
           `the last ${r.untimed === 1 ? 'card test run' : `${r.untimed} card test runs`} recorded no test times${rp ? `; the test command runs ${rp.runner}, and Conveyor cannot read its output` : ''}`,
-          steps.said(`times:${r.repo}`)).next = [words, ' ', steps.stepButton(ctx, `times:${r.repo}`, 'Record test times', 'record-times', 'test-settings', ['record-times'], r.repo, 'Not recorded')];
+          steps.said(`times:${r.repo}`)).next = [words, ' ', steps.stepButton(ctx, `times:${r.repo}`, 'Record test times', 'record-times', 'test-settings', ['record-times'], r.repo, 'Not recorded',
+            JSON.stringify(r.timesPlan ?? null))];  // the plan alone: another untimed run does not make it a new plan
       }
       // The cards the rule Split large issues checked (split: {kept, wouldSplit, split}; conveyor/lib/views.sh SPLITM):
       // how many it kept and would split, and the first-review GO rate and fix rounds of each, side by side.
@@ -251,11 +264,13 @@ window.DASH_APP.panel({
         `${r.unchecked === 1 ? '1 card' : `${r.unchecked} cards`} landed with a lint command skipped for a missing tool`);
       // The card records' lines the record check set aside (quarantined: [{line, field, time}]; conveyor/lib/views.sh
       // check()): the loop reads on without them, and the owner decides what each was. A line the check accepts again
-      // goes back by itself (putback()), so the next step keeps a right record in place for that.
+      // goes back by itself (putback()), so the next step keeps a right record in place for that. The next step is drawn
+      // by ctx.text.fill, its file names as code spans: one sentence as a plain string kept its backticks (sentenceList).
+      // Its line is a text-sentence-line, inline beside the Next label: a why-line is a block (ct-shell.css).
       const quarantined = Array.isArray(r.quarantined) ? r.quarantined.filter((q) => q && typeof q === 'object') : [];
       if (quarantined.length) check(`Records set aside${of}`, ctx.chip(`${quarantined.length} line${quarantined.length === 1 ? '' : 's'}`, 'warn'),
-        plain(quarantined.map((q) => `line ${q.line}: ${q.field} refused, ${q.time}`).join('; '))).next =
-        'Look at each line in quarantined.jsonl in the state folder: when the record is right, fix conveyor/pylib/schema.py and keep the line, as the next record check puts it back; when the writer is wrong, fix the writer, then remove the line from that file.';
+        plain(quarantined.map((q) => `line ${q.line}: ${q.field} refused, ${q.time}`).join('; '))).next = ctx.text.fill(h('span'),
+        'Look at each line in `quarantined.jsonl` in the state folder: when the record is right, fix `conveyor/pylib/schema.py` and keep the line, as the next record check puts it back; when the writer is wrong, fix the writer, then remove the line from that file.', null, new Set(), 'text-sentence');
       // The card records the record check refused only for a field or step it does not know (unknownRecords: {count,
       // newest, line}; conveyor/lib/views.sh unknownrecs()): a newer engine wrote them, so they stay in the records.
       // The line is drawn whole, not cut as plain() cuts a long one: its end says why no action is needed.
@@ -415,7 +430,7 @@ window.DASH_APP.panel({
       const why = ahead ? [`main has ${ahead} ${ahead === 1 ? 'commit' : 'commits'} that origin/main does not. The Board updates itself after they are pushed.`, ...(pair || [])] : error(u.error);
       check('Dashboard code', u.error ? ctx.chip('Not updated', 'warn') : ctx.chip('Up to date', 'ok'), u.error ? why : (u.head ? `main at ${u.head}` : null),
         m ? `${m.restartFailed ? 'brought forward, restart failed' : m.restart ? 'restarted on new code' : 'brought forward'} ${m.from}..${m.to}` : null, m ? ctx.since(m.at, ' ago') : null).next =
-        m && m.restartFailed ? 'Restart the Board on this machine to run the new code.' : pair ? 'Push what landed: click Push landed or Push now, then click again.'
+        m && m.restartFailed ? 'Restart the Board on this machine to run the new code.' : pair ? `Push what landed: ${steps.pushHow(pair)}.`
           : ahead ? 'Push main to origin/main by hand. Push landed and Push now push only the cards that landed in this checkout.' : 'Make the main checkout the same as origin/main by hand. The reason is beside it.';
     }
     // The plugin problems a Foreman noted (conveyor/foreman/stop.sh): only the owner can fix or file them in the
@@ -466,13 +481,15 @@ window.DASH_APP.panel({
     }
     out.push(keyed(healthWorkView(ctx, d), 'work'));
     // Under the Status, Performance and Machine tuning tabs (parts/health-tuning.js): out is the Status tab's. The checks failing (faults and warnings) are v2's Telemetry badge (parts/ct-shell.js healthFaults).
-    ctx.patch(el, window.DASH_APP.use('health-tuning', {}).tabbed(ctx, out, el)); el.dataset.faults = String(rows.filter((r) => rank(r) < 2).length);
+    ctx.patch(el, window.DASH_APP.use('health-tuning', {}).tabbed(ctx, out, el, d.host.local === true)); el.dataset.faults = String(rows.filter((r) => rank(r) < 2).length);
     // The Data row kept reads the stream of this draw when tick draws its age (dataRow).
     const live = Array.from(el.querySelectorAll('dd')).find((x) => x.dataset.key === data.dd.dataset.key);
     if (live && live !== data.dd) live.stream = data.dd.stream;
     if (Number.isFinite(snapOldAt)) el.dataset.snapOldAt = String(snapOldAt);
     else delete el.dataset.snapOldAt;
   },
+  // Out of view (app-layout.js applyLayout): the Performance tab's read in flight is cancelled; tick reads again.
+  away() { window.DASH_APP.use('health-tuning', {}).away(); },
   tick(el, ctx) {
     window.DASH_APP.use('health-tuning', {}).wake(el); // the Performance tab's live reads, back in view
     // A Live not heard from in time turns into its age, with no new data to say so, as a row does when alive.js brings
@@ -482,9 +499,11 @@ window.DASH_APP.panel({
     el.querySelectorAll('dd[data-heard-at]').forEach((dd) => {
       if (dd.dataset.heardAt === heardAt && !(Date.now() > Number(dd.dataset.liveUntil))) return;  // no liveUntil: NaN
       const was = healthRank(dd); dataRow(dd, dd.stream, ctx);
+      ctx.textParts(dd);  // its Next step as the panel's draw gives it (a label, or a list of its sentences)
       if (healthRank(dd) !== was) moved = true;
     });
-    // A kept snapshot shown as new that is now over a minute old: the panel is drawn again, with its Snapshot row.
+    // A kept snapshot shown as new that is now old (snapOldAt: its oldMs, parts/health-snap.js): the panel is drawn
+    // again, with its Snapshot row.
     if (el.dataset.snapOldAt && Date.now() > Number(el.dataset.snapOldAt)) moved = true;
     if (moved) { ctx.redraw(); return; }
     el.querySelectorAll('[data-age-from]').forEach((n) => {
@@ -579,14 +598,16 @@ function pluginPreview(n, k, ctx) {
   const send = h('button', 'btn', p.busy ? 'Filing…' : 'File the issue');
   send.type = 'button'; send.dataset.act = 'plugin-file'; send.disabled = p.busy;
   send.addEventListener('click', () => {
+    // The title as sent: the field stays editable while the request is out, and the filed list names what was filed.
+    const title = p.title.value;
     p.busy = true; p.error = null;
     ctx.redraw();
-    ctx.post('plugin-file', { file: n.file, line: n.line, title: p.title.value, body: p.body.value })
+    ctx.post('plugin-file', { file: n.file, line: n.line, title, body: p.body.value })
       .then((r) => r.text().then((t) => [r.ok, String(t).trim() || `the Board answered ${r.status}`]), () => [false, 'the Board did not answer'])
       .then(([ok, said]) => {
         const far = !ok && /^filed as (\S+) and removed here, but (.*?)\.?$/.exec(said); p.busy = false;  // the build machine kept its copy: the filed list says so
         if (ok || far) {
-          PLUGIN_PREVIEW.delete(k); PLUGIN_DISMISSED.add(k); PLUGIN_FILED.push({ title: p.title.value, url: far ? far[1] : said, warn: far ? `Removed here, but ${far[2]}.` : '' });
+          PLUGIN_PREVIEW.delete(k); PLUGIN_DISMISSED.add(k); PLUGIN_FILED.push({ title, url: far ? far[1] : said, warn: far ? `Removed here, but ${far[2]}.` : '' });
         } else {
           // "filed as <link>, but the note could not be removed": filed all the same, so not "Not filed".
           const s = said.replace(/\.$/, '');
@@ -606,11 +627,14 @@ function pluginPreview(n, k, ctx) {
   if (on) window.queueMicrotask(() => { if (on.isConnected) { ctx.focusQuiet(on); on.setSelectionRange(...caret); } });
   return box;
 }
+// bugs: the notes' files of the projects shown. A note dismissed or previewed is kept while the notes of all projects
+// (whole: ctx.unfiltered) hold it, so one of a project not shown now is still dismissed, or still in its preview, when
+// that project is shown again.
 function pluginPane(bugs, ctx) {
-  const h = ctx.h, key = (n) => `${n.file}\n${n.line}`;
-  const all = bugs.flatMap((b) => (Array.isArray(b.notes) ? b.notes : [])
+  const h = ctx.h, key = (n) => `${n.file}\n${n.line}`, whole = ctx.unfiltered && ctx.unfiltered();
+  const notesOf = (bs) => bs.flatMap((b) => (b && Array.isArray(b.notes) ? b.notes : [])
     .filter((n) => n && typeof n.line === 'string' && typeof n.text === 'string').map((n) => ({ ...n, file: b.file })));
-  const now = new Set(all.map(key));
+  const all = notesOf(bugs), now = new Set(notesOf(whole && Array.isArray(whole.pluginBugs) ? whole.pluginBugs : bugs).map(key));
   PLUGIN_DISMISSED.forEach((k) => { if (!now.has(k)) PLUGIN_DISMISSED.delete(k); });
   PLUGIN_PREVIEW.forEach((p, k) => { if (!now.has(k) && !p.busy) PLUGIN_PREVIEW.delete(k); });
   const notes = all.filter((n) => !PLUGIN_DISMISSED.has(key(n)));
@@ -751,14 +775,39 @@ function healthError(text, ctx) {
 // feed last heard from the host, which beats every 10 s; alive.js is written and read every 15 s): a stream not heard
 // from for STREAM_EXPIRE_MS is one whose feed or host has stopped, whatever its last word said.
 const STREAM_EXPIRE_MS = 90000;
+// The last heard time alive.js gave this page: when alive.js drops an expired heartbeat, the age still counts from it,
+// not from data.js's heardAt, the time of the last content line, while that is older; a later one data.js publishes wins.
+// seen: when this page first read it, by this page's clock.
+const STREAM_HEARD = { at: null, seen: 0 };
+// The later of two ISO times; one that is not a time gives way to the other.
+const laterOf = (a, b) => (Date.parse(a) >= Date.parse(b) || Number.isNaN(Date.parse(b)) ? a || b : b);
+// Each rebuilding snapshot ("<repo> <keptAt>"): the host's time its lag was written (at: keptAt + lag, in ms), and when
+// this page first read that write (seen, by this page's clock).
+const REBUILD_SEEN = new Map();
+// How far behind a rebuilding snapshot x of stream.rebuilding is, in seconds: the host's time now less keptAt, so it ages
+// between two writes of stream.json; with no keptAt, it is the lag as written.
+function lagOf(x) {
+  const kept = typeof x.keptAt === 'string' ? Date.parse(x.keptAt) : NaN;
+  if (Number.isNaN(kept)) return x.lag;
+  // The host's time now: the latest host time this page read (the lag's write, keptAt + lag, or the last heartbeat
+  // alive.js gave), plus this page's time since it read it. Host times are taken only from the host, so a page clock
+  // that is off from the host's adds nothing, and a heartbeat after the write counts the time before the page read it.
+  const k = `${x.repo} ${x.keptAt}`, written = kept + x.lag * 1000, was = REBUILD_SEEN.get(k);
+  const seen = was && was.at >= written ? was : { at: written, seen: Date.now() };
+  for (const o of REBUILD_SEEN.keys()) if (o.startsWith(`${x.repo} `) && o !== k) REBUILD_SEEN.delete(o);
+  REBUILD_SEEN.set(k, seen);
+  const beat = Date.parse(STREAM_HEARD.at), ref = beat > seen.at ? { at: beat, seen: STREAM_HEARD.seen } : seen;
+  return (ref.at + Math.max(0, Date.now() - ref.seen) - kept) / 1000;
+}
 // The Data row's chip and detail, drawn into dd: Live while Conveyor's stream is live, alive.js says the host was heard
 // from in time, and this page's own feed is open; otherwise its age, counting each second: from when the host was last
-// heard from (alive.js, else data.js's stream with no live feed running), or, with the stream up and this page reading
-// data.js every 15 s, from when data.js was published. Its age carries its next step.
+// heard from (alive.js, or the last time it gave, else data.js's stream with no live feed running), or, with the stream
+// up and this page reading data.js every 15 s, from when data.js was published. Its age carries its next step.
 function dataRow(dd, s, ctx) {
   const h = ctx.h;
   const f = typeof ctx.feed === 'function' ? ctx.feed() : { open: false, updatedAt: null, heardAt: null };
   const heardAt = typeof f.heardAt === 'string' ? f.heardAt : null, heard = heardAt === null ? NaN : Date.parse(heardAt);
+  if (!Number.isNaN(heard) && !(Date.parse(STREAM_HEARD.at) >= heard)) Object.assign(STREAM_HEARD, { at: heardAt, seen: Date.now() });
   const until = Number.isNaN(heard) ? 0 : heard + STREAM_EXPIRE_MS, live = !!s.live && Date.now() <= until;
   dd.stream = s;
   dd.dataset.heardAt = heardAt || '';  // tick() draws the row again when alive.js brings another time
@@ -766,18 +815,18 @@ function dataRow(dd, s, ctx) {
   // A record whose host's snapshot is rebuilding past its time limit (dashboard_stream.py stream.rebuilding): its
   // counts come live, the rest is as old as the kept snapshot. Said when it is more than a minute behind. The list
   // holds only records whose own stream is up, so another record's feed that is down does not hide it; a stream.json
-  // past its time is not read for it.
+  // past its time is not read for it. How far behind it is: lagOf.
   const behind = Date.now() > until ? [] : (Array.isArray(s.rebuilding) ? s.rebuilding : [])
-    .filter((x) => x && typeof x.repo === 'string' && typeof x.lag === 'number' && x.lag > 60)
+    .filter((x) => x && typeof x.repo === 'string' && typeof x.lag === 'number' && lagOf(x) > 60)
     .map((x) => { const el = h('span', 'detail fact-row'); el.append( // as parts (ctx.text): its state a warning chip, how far behind a measure
-      h('span', null, `the ${x.repo} snapshot`), ctx.chip('rebuilding', 'warn'), ctx.text.measure('Behind', `${Math.floor(x.lag / 60)}m`), h('span', null, 'counts are live')); return el; });
+      h('span', null, `the ${x.repo} snapshot`), ctx.chip('rebuilding', 'warn'), ctx.text.measure('Behind', `${Math.floor(lagOf(x) / 60)}m`), h('span', null, 'counts are live')); return el; });
   if (live && f.open) {
     dd.dataset.liveUntil = String(until);
     dd.replaceChildren(ctx.chip('Live', 'ok'), h('span', 'detail', 'each change as it happens'), ...behind, ...(dd.restart ? [dd.restart] : []));
     return;
   }
   if (live || behind.length) dd.dataset.liveUntil = String(until); // a rebuilding note, live or not, goes when Live would
-  const from = live ? (typeof f.updatedAt === 'number' ? new Date(f.updatedAt).toISOString() : null) : heardAt || s.heardAt;
+  const from = live ? (typeof f.updatedAt === 'number' ? new Date(f.updatedAt).toISOString() : null) : heardAt || laterOf(STREAM_HEARD.at, s.heardAt);
   const c = ctx.chip(healthAge(from, ctx), 'warn');
   if (typeof from === 'string') c.lastChild.dataset.ageFrom = from;
   // The stream's own error is one line from the host: its sentence, and the raw line under "Raw error" (healthError).

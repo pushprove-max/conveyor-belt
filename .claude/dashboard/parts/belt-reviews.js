@@ -70,12 +70,17 @@
       });
   }
   // The fold's body as its read stands, and the summary's "N of M fixes hold" once the next review answered any, both
-  // drawn in place (ctx.patch): a kept row's parts stay the nodes they are.
+  // drawn in place (ctx.patch): a kept row's parts stay the nodes they are. A new count of reviews reads the findings
+  // again, and the body is drawn anew: each Reviewed lines fold the reader had open (det.linesOpen, by its place among
+  // the findings' folds) opens again on the findings drawn next.
   function paint(det) {
     const ctx = det.ctx, h = ctx.h, got = READS.get(keyOf(det.dataset)), sum = det.firstElementChild;
     det.painted = true;
     if (got && got.busy) got.shown.add(det);
+    const was = det.querySelector(':scope > .review-findings');
+    if (was) det.linesOpen = Array.from(was.querySelectorAll('details.finding-lines'), (d) => d.open);
     const shown = got && got.data ? findings(det, got.data) : null, chip = sum.querySelector('.review-holds');
+    if (shown && det.linesOpen) shown.el.querySelectorAll('details.finding-lines').forEach((d, i) => { if (det.linesOpen[i]) d.open = true; });
     if (chip) chip.remove();
     // On a card row (row()) it is one of the row's parts, before the judge chips.
     const host = sum.querySelector(':scope > .review-parts') || sum;
@@ -131,7 +136,7 @@
     if (!was || was.busy || (again && was.error)) read({ dataset: d }, then);
     const got = READS.get(keyOf(d));
     if (got.busy) { box.dataset.busy = 'true'; return say('Reading the findings…'); }
-    if (got.error) return say(`The findings did not come: ${got.error}`);
+    if (got.error) { box.dataset.error = 'true'; return say(`The findings did not come: ${got.error}`); }
     const rv = got.data.reviews.find((x) => x && typeof x === 'object' && x.round === r.round), list = keptOf(rv);
     const these = list.filter((f) => f.sort === sort);
     if (!these.length) return say('The findings of this review are not kept.');
@@ -266,9 +271,11 @@
     Object.assign(li, { ctx, c, r, count });
     const key = c && r ? openOf({ repo: c.repo, card: c.card, round: r.round }) : '';
     const { head, judge } = parts(ctx, r, { zero: false, press: (label, ev) => {
-      // A chip sits on the fold's line: its press opens its list, never the fold.
+      // A chip sits on the fold's line: its press opens its list, never the fold. It opens or closes what this row shows
+      // (the chip's aria-expanded), not what the key holds: the same review's row in another panel (On the belt and
+      // Landed today) shares the key and can have changed it since this row was drawn.
       ev.preventDefault();
-      if (JUDGE_OPEN.get(key) === label) JUDGE_OPEN.delete(key); else JUDGE_OPEN.set(key, label);
+      if (ev.currentTarget.getAttribute('aria-expanded') === 'true') JUDGE_OPEN.delete(key); else JUDGE_OPEN.set(key, label);
       showRow(li, true);
     } });
     const line = h('span', 'review-parts');
@@ -311,11 +318,12 @@
     return () => { const back = Array.from(panel.querySelectorAll(sel)).filter((x) => sig(x) === sig(at))[i]; DASH_FOCUS.focusQuiet(back); };
   }
   // An open judge list (sorted()) drawn into at (a card row's or the Inspector's). A list of the same kind that is drawn
-  // stays while the new one reads (a new review asks for the findings again), and the focus in it is found again after
-  // the draw (place): a refresh never takes the keyboard off a link in an open list.
+  // stays while the new one reads (a new review asks for the findings again), but not a read's error (data-error): the
+  // new read shows Reading. The focus in it is found again after the draw (place): a refresh never takes the keyboard
+  // off a link in an open list.
   function put(at, box) {
     const was = at.firstChild;
-    if (box.dataset.busy && was && !was.dataset.busy && was.dataset.sort === box.dataset.sort) return;
+    if (box.dataset.busy && was && !was.dataset.busy && !was.dataset.error && was.dataset.sort === box.dataset.sort) return;
     const keep = place(at);
     at.replaceChildren(box);
     keep();

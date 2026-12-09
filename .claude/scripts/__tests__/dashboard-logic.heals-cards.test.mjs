@@ -1,24 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Self-heals selection bar's harm button label (parts/heals-cards.js upLabel) and the project, area and keys the
-// Self-heals and Docs bars open their sheet with (sheetOf), called with plain data. The drawn bars are in
+// Self-heals and Docs bars open their sheet with (sheetOf), the batch sheet's card count ask (countOf) and filing limit
+// (overBy), and an area card's age parts (ageParts), called with plain data. The drawn bars are in
 // dashboard-view.ct2-heals-queue.test.mjs and dashboard-view.ct2-heals-docs-pick.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const src = readFileSync(new URL('../../dashboard/parts/heals-cards.js', import.meta.url), 'utf8');
-const parts = {};
-vm.runInNewContext(src, { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } }, WeakMap });
+const load = (f) => readFileSync(new URL(`../../dashboard/parts/${f}`, import.meta.url), 'utf8');
+const parts = {}, win = { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } }, cx = vm.createContext({ window: win, WeakMap });
+// heals-audit.js first: it holds the host's id limits (DASH_APP.healsMax) that heals-cards.js reads.
+vm.runInContext(load('heals-audit.js'), cx);
+vm.runInContext(load('heals-cards.js'), cx);
 const { upLabel, sheetOf } = parts['heals-cards']();
+// The page's count formatter (heals-page.js plural), which the page gives upLabel.
+const plural = (k, one, many) => `${k} ${k === 1 ? one : many}`;
 
 // Bug it catches: the bar keeps Move up to harm with only Real bug rows checked, says Queue harm cards for mixed rows,
 // or miscounts (1 harm cards).
 test('upLabel: Queue N harm cards for Real bugs only, Move up to harm for mixed kinds', () => {
-  assert.equal(upLabel(['harm', 'harm']), 'Queue 2 harm cards');
-  assert.equal(upLabel(['harm']), 'Queue 1 harm card');
-  assert.equal(upLabel(['harm', 'cleanup']), 'Move up to harm');
-  assert.equal(upLabel(['cleanup']), 'Move up to harm');
+  assert.equal(upLabel(['harm', 'harm'], plural), 'Queue 2 harm cards');
+  assert.equal(upLabel(['harm'], plural), 'Queue 1 harm card');
+  assert.equal(upLabel(['harm', 'cleanup'], plural), 'Move up to harm');
+  assert.equal(upLabel(['cleanup'], plural), 'Move up to harm');
 });
 
 const row = (key, repo, area) => ({ key, e: { repo, area } });
@@ -35,13 +40,57 @@ test('sheetOf: counts the projects, gives null for no area and for no row', () =
   assert.equal(sheetOf([row('a', 'r', '')]).area, null);
   assert.equal(sheetOf([]), null);
 });
+// Bug it catches: sheetOf grouped the rows with concat, which copies an area's list once a row, so a bar with many
+// rows checked in one area took seconds on each redraw. The result was right, so the case counts the items concat
+// copies in the part's own context (no clock): 2000 rows copied about 2 million that way, none counted in one pass.
+test('sheetOf: many rows of one area take one pass, not a copy a row', () => {
+  const rs = Array.from({ length: 2000 }, (_, i) => row(`k${i}`, 'r', 'one'));
+  const proto = vm.runInContext('Array.prototype', cx), concat = proto.concat;
+  let copied = 0;
+  proto.concat = function (...a) { copied += this.length; return concat.apply(this, a); };
+  let s;
+  try { s = sheetOf(rs); } finally { proto.concat = concat; }
+  assert.ok(copied <= rs.length, `sheetOf of ${rs.length} rows copied ${copied} items with concat`);
+  assert.deepEqual([s.repos, s.area, s.keys.length], [1, 'one', 2000]);
+});
+// Bug it catches: the first area of a tie lost to a later one (the sheet named after the wrong area).
+test('sheetOf: a tie of areas gives the first area checked', () => {
+  assert.equal(sheetOf([row('a', 'r', 'one'), row('b', 'r', 'two'), row('c', 'r', 'two'), row('d', 'r', 'one')]).area, 'one');
+});
 
-const { MOST, overBy } = parts['heals-cards']();
-// Bug it catches: a sheet that keeps more entries than the host takes in one filing (dashboard_server_control.py
-// refuses over 400 ids) still files, or one at the cap is refused.
-test('overBy: 0 up to the host\'s 400 entries, the count past it above', () => {
-  assert.equal(MOST, 400);
-  assert.equal(overBy(400), 0);
+const { overBy, countOf } = parts['heals-cards']();
+// Runs fn with DASH_APP.healsMax.batch set to max (a limit no copy of the control's 400 has), then puts it back.
+const withMax = (max, fn) => {
+  const was = win.DASH_APP.healsMax.batch;
+  win.DASH_APP.healsMax.batch = max;
+  try { fn(); } finally { win.DASH_APP.healsMax.batch = was; }
+};
+// Bug it catches: a second copy of the host's limit (it was 400 in heals-cards.js too) that a change of
+// DASH_APP.healsMax, the Board's one copy of the control's limits, would leave behind: the sheet would file a set the
+// host refuses, or refuse one it takes. With the limit at 7, a copied 400 gives 0 past it for 9.
+test('overBy: 0 up to the limit in DASH_APP.healsMax, the count past it above', () => withMax(7, () => {
+  assert.equal(overBy(7), 0);
   assert.equal(overBy(1), 0);
-  assert.equal(overBy(412), 12);
+  assert.equal(overBy(9), 2);
+}));
+// Bug it catches: a sheet that kept more entries than the host takes still asked for its card count with all of them,
+// which the host refuses (dashboard_server_control.py): a wasted ask, and none again for that set.
+test('countOf: a set past the host\'s limit asks nothing; one at the limit asks once', () => withMax(5, () => {
+  const asks = [], post = (...a) => { asks.push(a); return new Promise(() => {}); };
+  const ids = (n) => Array.from({ length: n }, (_, i) => `h${i}`);
+  const sh = { repo: 'r', area: 'a' };
+  assert.equal(countOf(sh, ids(6), false, post, () => {}), null);
+  assert.equal(asks.length, 0);
+  assert.equal(countOf(sh, ids(5), false, post, () => {}), null);
+  assert.equal(asks.length, 1);
+  assert.equal(asks[0][1].args.length, 3 + 5);
+}));
+
+const { ageParts } = parts['heals-cards']();
+const HOURS = (n) => n / 24;
+// Bug it catches: with entries staying 1 day the parts ended at 1 and 2 days, so every live entry (healsexpiry() takes
+// it off at 1 day) fell in the first part, and "leaving soon" stayed empty even for an entry 20 hours old.
+test('ageParts: under 3 days the parts end at thirds of the days, in hours', () => {
+  const p = ageParts([{ age: HOURS(2) }, { age: HOURS(10) }, { age: HOURS(20) }, { age: null }, { age: 0, stays: true }], 1);
+  assert.deepEqual({ ...p, parts: [...p.parts], ends: [...p.ends] }, { parts: [1, 1, 1], unread: 1, stay: 1, unit: 'hour', ends: [8, 16] });
 });

@@ -4,8 +4,12 @@ this process (dashboard_handlers.py): pattern-scan starts `conveyor.sh testactio
 pattern-scan-file runs `conveyor.sh pattern-scan file`, pattern-scan-dismiss runs `conveyor.sh pattern-scan dismiss`.
 Each is an admin's alone, as the suite plan is. Each case checks the command the host would run (the conveyor.sh stub
 records it), and that a refused request runs nothing."""
+import importlib.util
 import json
 import os
+import re
+import shlex
+import shutil
 import tempfile
 import unittest
 
@@ -78,6 +82,7 @@ class PatternScan(unittest.TestCase):
         bad += [('--source', s) for s in ('', 'all', 'Commits', 'selfheal', 'both ', 'commits,selfheals', '-x', 'both;id')]
         bodies = [act('pattern-scan', k, v) for k, v in bad] + [
             act('pattern-scan', '--area'), act('pattern-scan', '--area', 'a', '--area', 'b'), act('pattern-scan', '--source', 'commits', '--source', 'both'),act('pattern-scan', '--output', 'x'),
+            act('pattern-scan', '--source'),  # --source with its value missing, not only an empty one
             act('pattern-scan', '--since', 'all', '--diff', 'main'), act('pattern-scan', 'stop'), act('pattern-scan', 'stop', 'nope'),
             act('pattern-scan', 'stop', ID, 'x'), act('pattern-scan-file'), act('pattern-scan-file', 'nope'),
             act('pattern-scan-file', ID, '--cards', '0'), act('pattern-scan-file', ID, '--edit', '2', 'A title'),
@@ -90,6 +95,15 @@ class PatternScan(unittest.TestCase):
             with self.subTest(body=b):
                 fresh_control()
                 self.assertEqual((self.ctl(b), calls()), (400, ''), f'pattern_scan_refused: POST /control {b} answered {self.out!r}')
+
+    def test_refused_area_says_the_rule_it_breaks(self):
+        # Bug it catches: the 400 of an --area said only "no empty, . or .. part", so src/foo..bar, a//b and a+b, which
+        # meet that, got advice that did not say what to fix. Each refusal now names the rule the value breaks.
+        for v, rule in (('src/foo..bar', '.. or // anywhere'), ('a//b', '.. or // anywhere'), ('a+b', 'letters, digits and _ . / -')):
+            with self.subTest(area=v):
+                fresh_control()
+                self.ctl(act('pattern-scan', '--area', v))
+                self.assertEqual((self.out.status, rule in self.out.text, calls()), (400, True, ''), f'POST /control pattern-scan --area {v!r} answered {self.out!r}')
 
     def test_file_of_long_edits_is_taken_whole(self):
         # Bug it catches: a File press within the Board's limits (at most 15 cards, a title of 200 characters and a text
@@ -119,6 +133,17 @@ class PatternScan(unittest.TestCase):
         body['args'][-1] = 'x' * (1 + pad)
         fresh_control()
         self.assertEqual((self.ctl(body), calls()), (413, ''), f'pattern_scan_file_over: POST /control of {dh.ds.PS_FILE_BODY + 1} bytes answered {self.out!r}')
+
+    def test_file_limit_follows_its_sources(self):
+        # Bug it catches: PS_FILE_BODY kept its own copies of the scan's card limit and the editor's title limit, so a
+        # change of PSMAXCARDS (lib/patternscan.sh) or of TITLE_MAX (panels/tests.js) left the Board refusing a File
+        # press within the new limits as a 413.
+        with open(os.path.join(dh.ROOT, 'conveyor', 'lib', 'patternscan.sh'), encoding='utf-8') as f:
+            cards = re.findall(r'(?<![A-Za-z0-9_])PSMAXCARDS=([0-9]+)', f.read())
+        with open(os.path.join(dh.VIEW, 'panels', 'tests.js'), encoding='utf-8') as f:
+            title = re.findall(r'\bTITLE_MAX = ([0-9]+)', f.read())
+        self.assertEqual((dh.ds.PS_MAX_CARDS, dh.ds.TEST_ISSUE_TITLE), (int(cards[0]), int(title[0])),
+                         f'file_limit_sources: the server\'s limits are not PSMAXCARDS {cards} and TITLE_MAX {title}')
 
     def test_member_refused(self):
         # Bug it catches: a member who starts a Tests seat session, files cards or dismisses a pattern; the suite plan's
@@ -193,6 +218,19 @@ class PatternScan(unittest.TestCase):
                 fresh_control()
                 self.assertEqual((self.ctl(b), calls()), (400, ''), f'diff_scan_file_refused: POST /control {b} answered {self.out!r}')
 
+    def test_diff_scan_file_answer_is_whole(self):
+        # Bug it catches: the Board answered a filing with the command's last line alone, so when the new card was held
+        # (healsholdnow() prints its hold line last) the receipt lost the filed line and the warnings it left out.
+        filed = 'conveyor: release-scan: filed 41 with 1 warning; already in a card, so left out: p1:a.sh:2'
+        held = 'conveyor: #41 is held, as a warning names a pipeline file: release it (conveyor.sh control release 41) once the owner says yes'
+        stub = os.path.join(HM, 'conveyor', 'conveyor.sh')
+        self.addCleanup(dh.control_setup)  # puts back the shared conveyor.sh stub
+        # stub: the host's release-scan file, printing its filed line, then the hold line, as rsfile() and healsholdnow() do.
+        dh.write(stub, f"#!/usr/bin/env bash\nprintf '%s\\n' {shlex.quote(filed)} {shlex.quote(held)}\n", 0o755)
+        fresh_control()
+        self.assertEqual((self.ctl(act('release-scan-file', 'p1:a.sh:2', 'p2:b.sh:3')), self.out.text.strip()), (200, f'{filed}\n{held}'),
+                         f'diff_scan_file_whole: POST /control release-scan-file answered {self.out!r}')
+
     def test_diff_scan_file_limit_is_relscans(self):
         # Bug it catches (review E4): the server kept its own copy of the diff scan's limit, so a change of RELSCANMAX in
         # lib/relscan.sh left the Board refusing (or passing) another count: the limit is read from relscan.sh, a shape
@@ -233,16 +271,23 @@ class PatternScan(unittest.TestCase):
         # Bug it catches: the server read conveyor/lib/paths.sh as it started, so a Board run from its release folder
         # (no paths.sh) died before it served a page; and then, with no CLI list, it refused every --model, so the Tests
         # page could not start a scan with the model the owner picked. With no paths.sh it takes each seat CLI with any
-        # effort of the base list, and the host checks the rest.
+        # effort of the base list, and the host checks the rest. The server is loaded from a copy of its own files in a
+        # folder with no conveyor/lib, as the release folder is, so a load that reads paths.sh fails here.
         with tempfile.TemporaryDirectory() as d:
-            saved = dh.ds.PS_EFFORTS
-            self.addCleanup(setattr, dh.ds, 'PS_EFFORTS', saved)
-            dh.ds.PS_EFFORTS = dh.ds.plugin_efforts(d)
+            scripts = os.path.join(d, '.claude', 'scripts')
+            os.makedirs(scripts)
+            for name in os.listdir(dh.SCRIPTS):
+                if name.startswith('dashboard_server') and name.endswith('.py'):
+                    shutil.copy(os.path.join(dh.SCRIPTS, name), scripts)
+            spec = importlib.util.spec_from_file_location('dashboard_server_release', os.path.join(scripts, 'dashboard_server.py'))
+            rel = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(rel)
+            self.assertEqual(rel.PLUGIN_ROOT, d, 'release_folder_efforts: the copy did not load as a release folder')
             # Codex too, not claude alone: a fallback of claude only refused the codex model the Board offers.
             for m in ('claude:claude-opus-5-5:high', 'codex:gpt-6.1-sol:minimal'):
-                self.assertTrue(dh.ds.pattern_scan_model_ok(m), f'release_folder_efforts: a picked --model {m} refused with no paths.sh')
+                self.assertTrue(rel.pattern_scan_model_ok(m), f'release_folder_efforts: a picked --model {m} refused with no paths.sh')
             for m in ('gemini:m:high', 'claude:m:ultra', 'claude::high'):
-                self.assertFalse(dh.ds.pattern_scan_model_ok(m), f'release_folder_efforts: --model {m} passed with no paths.sh')
+                self.assertFalse(rel.pattern_scan_model_ok(m), f'release_folder_efforts: --model {m} passed with no paths.sh')
             dh.write(os.path.join(d, 'conveyor', 'lib', 'paths.sh'), 'EFFORTS=\'{"claude":["high"]}\'\n')
             self.assertEqual(dh.ds.plugin_efforts(d), {'claude': frozenset({'high'})}, 'release_folder_efforts: a checkout\'s paths.sh is read')
 
