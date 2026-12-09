@@ -139,6 +139,7 @@ urgent() {
 # card of the loop's own in progress does not wait for main, or with --only. While each such card waits for main (mainwait(): live mainWait), only an entry
 # holding a case one waits on (issue 1688: a waiting fix card holds back no fix but the one that ends its wait). With the cap reached, the loop picks the fix card
 # of that commit (redpick(): REDONLY) in one slot beyond it (issue 612): with every slot held by cards that wait for that fix, nothing would move. One at a time, but for one that ends such a wait; its slot ends with it. The machine's cap applies.
+# Below the cap, the turn's picks take that commit's card too (REDONLY, turnpick()), not the oldest entry's: a free slot given to a fix that ends no wait left the one that does to wait for a slot (self-heals entry hec2744eafce5).
 redfix() { # <the loop's own cards in progress, card ids one a line>
   local c e s k; [ -z "${ONLY:-}" ] && [ -s "$MAINRED" ] || return 0
   c=$(jq -r --slurpfile s <(turncards) --slurpfile lv <(live) --argjson own "$(jq -Rsc '[splits("\n") | select(. != "")]' <<<"$1")" '[.reds[]?.card | strings] as $fix
@@ -185,6 +186,11 @@ speedretry() {
 # its worktree was gone too. A card of issue 0 (a review follow-up, a branch, a land-branch: no issue to pick again) is given back by its card id, as `retry <card>` gives it (#2644: a stop of the machine's service left each one blocked, its work lost to the belt); one `machine-restart --now` stopped (restartnowcards(), lib/machine.sh) is named so, and its entry goes once open no more (restartnowdrop()); one a stopped look blocked but did not give back is given back by the next (restartnowback()).
 # One whose change could not be kept stays blocked, its worktree where it is, and so does one whose split line filed slices (splitcheck(), lib/slices.sh): its issue is held as their umbrella, before its blocked line (a later revive() skips a blocked card), and never given back (`retry` moves the split line that umbrellas() closes it by). Bugs: held after that line, a stop between left it unheld; given back unheld, it was built whole beside its slices; given back held, it stayed open after they landed.
 GONE='its process was gone: the machine or the loop stopped'
+# The card records' open cards (no landed, closed or blocked line), each as its lines (opencards), and of a card's lines the
+# last that names its process, pid and start (procline: its worktree line or its split check's start line), or none:
+# read by revive() and cardsother().
+CARDPROCJQ='def opencards: group_by(.card)[] | select(all(.step | IN("landed", "closed", "blocked") | not));
+def procline: map(select((.step == "worktree" or (.step == "start" and .of == "split")) and (.pid | type) == "number" and (.started | type) == "string")) | last | select(.);'
 . "$HERE/lib/gonewt.sh" || return 1 # gonewt(): the worktree of a card whose process is gone, made ready for block() to keep
 revive() { # <the loop's own cards, one a line>
   local c n p t step split x hd wt sp st back; shotbasesweep; back=$(restartnowcards); restartnowback "$back" # shotbasesweep(), lib/push.sh: a Before capture's checkout its killed block left; the cards of this project that machine-restart --now stopped; those a stopped look blocked, given back
@@ -206,10 +212,9 @@ revive() { # <the loop's own cards, one a line>
     elif [ -n "$hd" ]; then echo "conveyor: card $c had an open record and its process was gone after it split issue #$n; it is blocked, and #$n could not be held (${x:0:300}). Hold it with \`conveyor.sh control hold $n\`, and do not retry it: given back, it would be built whole beside its slices. Held, Conveyor closes it once each of them lands or is done on main; a slice with no GitHub issue also ends when you shut its current card, unless it was cut from a grown slice"
     elif [ "$n" = 0 ]; then echo "conveyor: card $c had an open record and its process was gone$(! grep -qxF "$c" <<<"$back" || echo ': machine-restart --now stopped it'); it is blocked, its work kept, and it is given back"; locked retry "$c"; else echo "conveyor: card $c had an open record and its process was gone; it is blocked, its work kept, and issue #$n is given back"; locked retry "$n"; fi
     stdbkeeps
-  done < <(jq -rs '[group_by(.card)[] | select(all(.step | IN("landed", "closed", "blocked") | not))
+  done < <(jq -rs "$CARDPROCJQ"'[opencards
       | (last | if .step == "start" then .of else .step end) as $s | any(.[]; .step == "split" and (.split.filed // false) != false) as $split
-      | map(select((.step == "worktree" or (.step == "start" and .of == "split")) and (.pid | type) == "number" and (.started | type) == "string")) | last | select(.)
-      | [.card, .issue, .pid, .started, $s, $split] | @tsv] | .[]' < <(turncards) 2>/dev/null); restartnowdrop "$back"; revivefiling "$1" # one gone while it filed (lib/gonewt.sh)
+      | procline | [.card, .issue, .pid, .started, $s, $split] | @tsv] | .[]' < <(turncards) 2>/dev/null); restartnowdrop "$back"; revivefiling "$1" # one gone while it filed (lib/gonewt.sh)
 }
 # A card of the loop: card() in a process of its own, under this one, which writes that process's exit status to
 # <cards>/<card>.exit when it ends (128 + N when signal N killed it), so the loop can say why a card that wrote no
@@ -297,20 +302,24 @@ leftin() { # <card>
 # card is ended all the same. A git command in its worktree that does not end (gonewt(): GONEHUNG) leaves the card
 # blocked with its work in the worktree, no patch kept (block()'s BLOCKLEAVE), and the reason says which git command.
 # Bug: a process that never left the kill, or such a git call, kept `shut` waiting for good.
+# ENDELSE: set to 1 when another process closed or blocked the card meanwhile (it still returns 0), else empty: the
+# loop then says nothing of a block it did not make (turnended()). Bug: it said the card was blocked and that `retry`
+# takes its issue again, after `retry` had given the issue back already.
 ENDWAIT=30
 endcard() { # <card> <issue> <pid, or "" when its process is gone> <its step> <reason>
   local k p s d=$((EPOCHSECONDS + ENDWAIT))
+  ENDELSE=''
   k=$(if [ -n "$3" ]; then freeze "$3"; else for p in $(leftin "$1"); do freeze "$p"; done; fi)
   [ -z "$3" ] || waitend "$1" cap || :; [ -z "$k" ] || kill -KILL $k 2>/dev/null # a wait for room (caphold()) ends at the kill, not when block() writes the line
   for p in $k; do while s=$(ps -o stat= -p "$p" 2>/dev/null) && [ -n "$s" ] && [[ $s != *Z* ]]; do
     [ "$EPOCHSECONDS" -lt "$d" ] || { echo "conveyor: card $1: process $p was still there $ENDWAIT s after it was killed; the card is ended all the same" >&2; break; }
     sleep 0.1; done; done
   # Closed meanwhile (a card writes its closing line before its process ends): closed, not stuck.
-  [ "$(stdb ask ended "$1" 2>/dev/null)" != true ] || return 0
+  [ "$(stdb ask ended "$1" 2>/dev/null)" != true ] || { ENDELSE=1; return 0; }
   gonewt "$1" "$CARDS/$1" "$4" || [ -n "$GONEHUNG" ] || return 1
   if [ -n "$GONEHUNG" ]; then
-    ( BLOCKLEAVE=1 block "$1" "$2" "$CARDS/$1" "$5; git $GONEHUNG in its worktree did not end in $WTGITWAIT s, so its work stays in the worktree" ) || [ $? = 2 ]
-  else ( block "$1" "$2" "$CARDS/$1" "$5" ) || [ $? = 2 ]; fi # 2: blocked meanwhile by another process (block()): ended, as one closed meanwhile is
+    ( BLOCKLEAVE=1 block "$1" "$2" "$CARDS/$1" "$5; git $GONEHUNG in its worktree did not end in $WTGITWAIT s, so its work stays in the worktree" )
+  else ( block "$1" "$2" "$CARDS/$1" "$5" ); fi || { [ $? = 2 ] && ENDELSE=1; } # 2: blocked meanwhile by another process (block()): ended, as one closed meanwhile is
 }
 # `retry <issue>` (#466): each open card of the issue stuck in flight, or whose process a signal stopped
 # (stuckcard()), is ended first, as the loop ends one (endcard()), outside the records' lock, which block() takes.
@@ -385,6 +394,21 @@ shutends() { # <card id> <step>
 # left may end (runends()). runcards: the card ids it counts, one a line, from the same read of the jobs: one whose job ended, not yet reaped, is not counted.
 cardsrun() {
   local p; p_jobs; runcards=''; running=0; for p in "${!mine[@]}"; do { [[ -v took[$p] ]] || grep -qxF -- "$p" <<<"$P_JOBS"; } && { runcards+=${mine[$p]%% *}$'\n'; running=$((running + 1)); }; done
+}
+# How many open cards of the project that are not the loop's own run in a process of their own, alive: a `land-branch`
+# card runs in that command's process (landbranch(), lib/lane.sh). Each counts against the cap (turncount()), as the
+# loop's own card does, but one in its land step and not waiting (offcap()). One counts by its worktree line, or its
+# split check's start line, naming its process (pid and start), as revive() reads them (CARDPROCJQ). Bug: the loop left a
+# land-branch card out of the count, and with the cap full started another card beside it. The records are read anew,
+# not as the turn kept them (turncards()): the turn's pick counts again under the records' lock (pickrun(), lib/pick.sh),
+# where a card that another process started since the turn's count must be seen.
+cardsother() { # <the loop's own cards, one a line>
+  local c p t s n=0
+  while IFS=$'\t' read -r c p t; do
+    [ -n "$c" ] && ! grep -qxF -- "$c" <<<"$1" && p_alive "$p" "$t" || continue
+    { read -r s < "$CARDS/$c.nocap" && [ "$s" = land ] && [ ! -e "$CARDS/$c.idle" ]; } 2>/dev/null || n=$((n + 1))
+  done < <(jq -rs "$CARDPROCJQ"'[opencards | procline | [.card, .pid, .started] | @tsv] | .[]' < <(stdb ask lines cards | skipunknown) 2>/dev/null)
+  echo "$n"
 }
 # The wait that ends a turn, in run()'s own variables: until the turn's timer, one of the loop's cards (mine), the
 # push (pusher), the machine hold's look (prober, which runends() waits for) or the sort the pick waits for (sorter,
@@ -483,7 +507,7 @@ turnopen() {
 # blocked, so it is not left open for good and `retry` takes it. Its line and its error output (<worktree>.err, kept
 # with it) say why (cardgone()): its last step and action, and its exit status or signal. One stopped mid-batch has its
 # own change put back first (gonewt()), or is left open when it cannot be. Its session, review or tests outlive it (no
-# longer under it, they are found from the last turn's list) and still use its worktree: they are ended, and gone,
+# longer under it, they are found from the last turn's list and by the card's mark in its folders, leftin()) and still use its worktree: they are ended, and gone,
 # before block() takes the worktree away. They are stopped, all under them with them, then killed: one that ignores TERM
 # never holds the loop, and none starts another on TERM that would outlive it unseen.
 turnended() {
@@ -494,7 +518,7 @@ turnended() {
     if kill -0 "$p" 2>/dev/null && [ ! -e "$CARDS/${mine[$p]% *}.live" ] && read -r _ gs gone < <(stuckcard "${mine[$p]% *}" turn) && [ "$gone" = stuck ]; then
       read -r c n <<<"${mine[$p]}"; unset 'mine[$p]' 'took[$p]' 'ranon[$p]' 'kids[$p]'
       gone=$(stuckwhy "$gs" stuck)
-      endcard "$c" "$n" "$p" "$gs" "$gone" && echo "conveyor: card $c: $gone; it is blocked, and \`retry $n\` takes issue #$n again"
+      endcard "$c" "$n" "$p" "$gs" "$gone" && [ -z "$ENDELSE" ] && echo "conveyor: card $c: $gone; it is blocked, and \`retry $n\` takes issue #$n again"
       wait "$p" 2>/dev/null; rm -f "$CARDS/$c.exit"; stdbkeeps; continue
     fi
     if kill -0 "$p" 2>/dev/null; then
@@ -511,13 +535,17 @@ turnended() {
     gs=$(cardstep "$c"); gone=$(cardgone "$c" "$gs"); rm -f "$CARDS/$c.exit"
     # No line left: `retry` ended it (unstick()) and moved its lines out; a blocked line now would stand alone.
     [ -n "$gs" ] || { stdb ask card "$c" 2>/dev/null | grep -q . || continue; }
-    k=$(while read -r p t; do [ -n "$p" ] && p_alive "$p" "$t" && echo "$p $t"; done <<<"$k")
+    # With them, what the card started since that list that still works in its folders with its mark (leftin()), as
+    # endcard() ends them: bug, a session it started after the last turn ran on beside the card's next one.
+    k=$( { while read -r p t; do [ -n "$p" ] && p_alive "$p" "$t" && echo "$p $t"; done <<<"$k"
+      leftin "$c" | while read -r p; do t=$(p_started "$p") && echo "$p $t"; done; } | sort -u)
     mapfile -t frozen < <(while read -r p t; do [ -z "$p" ] || freeze "$p"; done <<<"$k")
     kill -KILL "${frozen[@]}" 2>/dev/null
     while read -r p t; do while [ -n "$p" ] && p_alive "$p" "$t"; do sleep 0.1; done; done <<<"$k"
     printf 'conveyor: card %s: %s\n' "$c" "$gone" >> "$CARDS/$c.err"
     gonewt "$c" "$CARDS/$c" "$gs" || continue
-    ( block "$c" "$n" "$CARDS/$c" "$gone" ); stdbkeeps; echo "conveyor: card $c ended without a result: $gone; it is blocked, and \`retry $n\` takes issue #$n again"
+    ( block "$c" "$n" "$CARDS/$c" "$gone" ); t=$?; stdbkeeps # 2: another process blocked it meanwhile (`retry` may have given its issue back already): it says so, not the loop
+    [ "$t" = 2 ] || echo "conveyor: card $c ended without a result: $gone; it is blocked, and \`retry $n\` takes issue #$n again"
   done
   # Any other open card whose process is gone (revive()): blocked, its work kept, and picked again.
   revive "$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)"
@@ -555,7 +583,12 @@ turnside() {
     stried=$SECONDS; survey 8>&- < /dev/null; noprice 8>&- < /dev/null || :
   fi
 }
-# The turn's count of the cards, in run()'s own variables (running, idles, building, inuse), the machine hold's look, the
+# In run()'s own variables: the loop's code is stale (old) with no card of its own and no push left, and a loop from its
+# checkout has run RESTARTGAP seconds (turnopen()): the run ends, or the loop restarts (run()), once the machine hold's
+# look under way (prober) has ended.
+pinends() { [ -n "$old" ] && [ "$running" = 0 ] && [ -z "${!mine[*]}" ] && [ -z "$pusher" ] && { [ -z "$FOLLOW" ] || [ "$SECONDS" -ge "$RESTARTGAP" ]; }; }
+# The turn's count of the cards, in run()'s own variables (running, idles, building, inuse; others: the cards of
+# `land-branch` in building, cardsother()), the machine hold's look, the
 # loop's notice that its code is stale (old), and what it says of itself (SAYS, loop.json).
 turncount() {
   local p c on='' off='' past pidle
@@ -567,14 +600,17 @@ turncount() {
   cliwake "$off$on"; capfree "$off$on" "$cap"
   read -r past pidle rev tst <<<"$(offcap "$off")"
   building=$((running - past)); [ "$building" -ge 0 ] || building=0
+  others=$(cardsother "$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)"); building=$((building + others)) # a land-branch card's too
   idles=$(( $(idle "$on") + pidle )) # every waiting card, for the machine's count and loop.json
   # The machine's count (inuse, room()): every card that builds, reviews, tests or lands, the waiting ones left out.
   inuse=$((running - idles)); [ "$inuse" -ge 0 ] || inuse=0
   # The machine hold's look (mainred.sh machineprobe()), at most once every POLL seconds (as often as a free loop would pick)
   # while the hold stands: a job beside the cards, never counted as one, and given no run lock; a `run` does not end
   # while it runs (runends()). Once its files pass on main the hold goes, so the next turn picks again and the cards on
-  # hold test again.
-  if [ -n "$mhold" ] && [ $((SECONDS - htried)) -ge "$POLL" ] && { [ -z "$prober" ] || ! p_jobruns "$prober"; }; then
+  # hold test again. None starts once a turn found the pin moved with nothing left to wait for (pinends(): old, read
+  # below, so from the next turn on): the run ends once the look under way ends. Bug: each turn started a new look
+  # before that exit could see the last one end, so a run whose look kept failing never ended.
+  if [ -n "$mhold" ] && [ $((SECONDS - htried)) -ge "$POLL" ] && { [ -z "$prober" ] || ! p_jobruns "$prober"; } && ! pinends; then
     htried=$SECONDS; ( machineprobe ) 8>&- < /dev/null & prober=$!
   fi
   # Looked at again at each turn: a commit taken or landed later that brings the engine back to the code the loop runs
@@ -643,7 +679,7 @@ turnask() {
   fudepthcap; if [[ $(declare -p took 2>/dev/null) == 'declare -A took='* ]]; then healsparked "${#took[@]}"; else healsparked 0; fi; healsrejudgeturn; healsfixedturn; healscheck1203; healsexpire; [ "$now" != running ] || healssweep # took counts only as run()'s assigned associative array, as a caller's scalar or valueless took fails "${#took[@]}" under set -u and ends the turn; first when no adopted or land-branch card still runs older code, then at each turn, the parked findings of the self-heals list become harm (healsparked()); until its mark is written, the judge names the way of healing of each open self-heals entry that has none, in the background (healsrejudgeturn()); after a landing, the open entries main now fixes leave the list, in the background (healsfixedturn()); until its mark is written, the dropped entries the check of 3 Dec 2026 found fixed get that check's reasons (healscheck1203()); an entry of the self-heals list that nobody fixed or saw again, but a harm or parked cleanup one (healsexpiry()), leaves it at every turn, whether or not this turn can pick; while the loop runs with rules.docsweeps on, an area of the docs list with an open entry, no docs sweep card open and none filed in the last day (healssweptnow()) gets one, between releases
   # The open issues a pick reads, asked before the sample starts, so the sample reads them from ISSUES, never from GitHub under the records' lock.
   urgent=''; [ "$cap" -le 0 ] || urgent=$(urgent) || urgent=''
-  red='' redtc=''; [ "$cap" -le 0 ] || [ "$building" -lt "$cap" ] || { t=$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done); red=$(redfix "$t") || red=''; [ -n "$red" ] || redtc=$(redtests "$t") || redtc=''; } # pick.sh redtests()
+  red='' redtc=''; [ "$cap" -le 0 ] || { t=$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done); red=$(redfix "$t") || red=''; [ "$building" -lt "$cap" ] || [ -n "$red" ] || redtc=$(redtests "$t") || redtc=''; } # pick.sh redtests(), at the cap only; red below it too: the pick below the cap takes that entry's fix card (REDONLY, turnpick())
   # No card is picked while a session's API-side error is fresh (session(): its session would meet the same outage), nor before the sort (healsonce()), nor in a running loop before GitHub's limit for the account resets (ghwait(), lib/ghlimit.sh): the issues are not asked for then, as a refused ask would end a `run` before the reset.
   # A paused belt (`control pause`) asks as a running one, for the issues, the seats and a machine slot, while a red release lifts the pause for its fix cards and no other hold stands (pauselift(), lib/relfix.sh; pickrun(), lib/pick.sh).
   local ask=$now; [ "$now" != paused ] || ask=$(DAYSPENT=${dayspend:-} state "$(pauselift "${ctl:-}")" "$pct") || ask=$now
@@ -703,15 +739,16 @@ turnask() {
 # shellcheck disable=SC2034 # TURNWHY is read by turnpicks() in lib/pick.sh
 turnpick() {
   # A queued card a card on the belt waits on (urgent) goes first, past the cap; the rest only below the cap. Each pick plans outside the records' lock and holds it for LOCKLIMIT seconds at most (lockedfor) to commit (lib/pickplan.sh): one stopped there fails as any failed pick. Below the cap each pick, and the same-file check, is given the lanes the loop's cards hold (lh: lanestaken(), lib/cardlanes.sh; - when the records cannot be read): there the urgent card starts on a free lane that runs its kind, and with none only when the pick below starts nothing (else no card would end its wait). The urgent pick's lanes read the kinds of the queue the pick below reads, the run's --only too (LANEMODE, LANEONLY: lanequeue()).
-  local lh='' lo=${ONLY:-} ovl='' nx='' qe='' tj='' && local -x DAYSPENT=${dayspend:-} TURNBUILDING=$building; [ "$asking" != 1 ] || [ "$building" -ge "$cap" ] || lh=$(lanestaken "$(for p in "${!mine[@]}"; do echo "$p ${mine[$p]% *}"; done)") || lh=-; picked=''
+  local lh='' lo=${ONLY:-} ovl='' nx='' qe='' tj='' && local -x DAYSPENT=${dayspend:-} TURNBUILDING=$building TURNOTHER=${others:-} TURNOWN; TURNOWN=$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done) # TURNOTHER, TURNOWN: the turn's count of the land-branch cards and the loop's own cards, for the pick's count under the lock (pickrun(), lib/pick.sh)
+  [ "$asking" != 1 ] || [ "$building" -ge "$cap" ] || lh=$(lanestaken "$(for p in "${!mine[@]}"; do echo "$p ${mine[$p]% *}"; done)") || lh=-; picked=''
   [ "$asking" != 1 ] || [ -z "$urgent" ] || [ "$lh" = - ] || { picked=$(LANESHELD=$lh LANEMODE=$([ "$left" != 0 ] || echo retried) LANEONLY=$lo ONLY=$urgent fresh pick retried "$pct" "${issues:-}" "${ctl:-null}") && [ "$picked" != wait ]; } || picked=''
   # With the cap reached, a main-red fix card takes the one slot beyond it: red's commit's, else a Tests page card of redtc (pick.sh redtests()); no queued issue does. Then a ready card or issue of the record's now list (`control now`, NOWONLY; after a wake, the list read again before each pick: NOWCTL, turnpicks(), lib/pick.sh) goes ahead of the queue, with no lane or same-file check, beyond the cap (BEYOND) when no slot is free: NOWMAX cards of it beyond the cap at most (nowroom(), lib/control.sh). A pause still holds it (pick()).
-  [ -n "$picked" ] || [ "$asking" != 1 ] || [ -z "$red${redtc:-}" ] || { picked=$(BEYOND='main is red' REDONLY=$red REDFILES=${redtc:-} fresh pick "$([ "$left" != 0 ] || echo retried)" "$pct" "${issues:-}" "${ctl:-null}") && [ "$picked" != wait ]; } || picked=''
+  [ -n "$picked" ] || [ "$asking" != 1 ] || [ "$building" -lt "$cap" ] || [ -z "$red${redtc:-}" ] || { picked=$(BEYOND='main is red' REDONLY=$red REDFILES=${redtc:-} fresh pick "$([ "$left" != 0 ] || echo retried)" "$pct" "${issues:-}" "${ctl:-null}") && [ "$picked" != wait ]; } || picked=''
   [ -n "$picked" ] || [ "$asking" != 1 ] || ! nowroom "${NOWCTL:-${ctl:-}}" "$building" "$cap" "$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)" || { picked=$(NOWONLY=1 BEYOND=$([ "$building" -lt "$cap" ] || echo 'control now') fresh pick "$([ "$left" != 0 ] || echo retried)" "$pct" "${issues:-}" "${ctl:-null}") && [ "$picked" != wait ]; } || picked=''
   # Below the cap, the issues the free slots would take are first read beside the cards on the belt and each other (overlap(), outside the lock), once a turn (OVLTURN, turnpicks(), lib/pick.sh): later picks of the turn reuse its open issues, OVLREL and OVLN. A pick takes nothing when the release limit (OVLREL) or the lanes of $ctl (LANESEEN) it judged under changed since, or an issue joined the now list of $ctl (NOWSEEN: the now pick above never saw it), nor once the turn has started as many as that check judged with no dependency added (OVLN), until the check runs again (below). An issue this pick starts (ovl) is one it judged: one off OVLN once started (n, below). A card with no GitHub issue (n 0: a review follow-up or a split part) was never judged, so it leaves OVLN as it is (issue 2031); it still takes a slot under the cap, and a lane: the lanes held and the queue are then not those the check judged under, and a free lane may now start an issue it never judged, so the next pick of the turn judges again (OVLTURN open), also when the check set no count (OVLN empty: no issue fitted a free lane before the follow-up took one, or the check could not be run or its call failed or timed out, overlap(), lib/pick.sh, so the issues it found are picked unjudged). With the turn's shared plan (PICKTURN, turnpicks(), lib/pick.sh) OVLTURN is again: that pick first takes only a card with no GitHub issue (NOISSUE, on the same plan) and judges nothing; it judges again only when the next one is an issue (nx issue), and with none next (nx none) it picks nothing more. The start of the last issue the check judged (OVLN down to 0) sets OVLTURN the same way, as a card with no GitHub issue needs no judging (issue 2564): the turn goes on starting such cards, and an issue next is judged again before it starts.
-  [ -n "$picked" ] || [ "$building" -ge "$cap" ] || [ "$asking" != 1 ] || [ "${OVLTURN:-}" != again ] || [ "$lh" = - ] || { picked=$(LANESHELD=$lh RELSEEN=${OVLREL--} LANESEEN=$(lanekey "${ctl:-null}") NOWSEEN=$(nowof "${NOWCTL:-${ctl:-null}}") NOISSUE=1 PICKEMPTY=1 fresh pick "$([ "$left" != 0 ] || echo retried)" "$pct" "${issues:-}" "${ctl:-null}") && { [ "$picked" != issue ] || picked='' nx=issue; [ "$picked" != empty ] || picked='' qe=1; [ "$picked" != judged ] || picked='' tj=1; [ -n "$picked$nx" ] || nx=none; }; } || picked=''
+  [ -n "$picked" ] || [ "$building" -ge "$cap" ] || [ "$asking" != 1 ] || [ "${OVLTURN:-}" != again ] || [ "$lh" = - ] || { picked=$(LANESHELD=$lh RELSEEN=${OVLREL--} LANESEEN=$(lanekey "${ctl:-null}") NOWSEEN=$(nowof "${NOWCTL:-${ctl:-null}}") NOISSUE=1 PICKEMPTY=1 REDONLY=$red fresh pick "$([ "$left" != 0 ] || echo retried)" "$pct" "${issues:-}" "${ctl:-null}") && { [ "$picked" != issue ] || picked='' nx=issue; [ "$picked" != empty ] || picked='' qe=1; [ "$picked" != judged ] || picked='' tj=1; [ -n "$picked$nx" ] || nx=none; }; } || picked=''
   [ -n "$picked" ] || [ "$nx" = none ] || [ "$building" -ge "$cap" ] || [ "$asking" != 1 ] || [ "${OVLTURN:-}" = 'done' ] || { turnmark overlap; LANESHELD=${lh#-} overlap "${issues:-}" "$([ "$left" != 0 ] || echo retried)" "$ctl" "$((cap - building))"; turnmark picks; issues=$OVL; [ -z "${OVLTURN+x}" ] || OVLTURN='done'; }
-  [ -n "$picked" ] || [ "$nx" = none ] || [ "$building" -ge "$cap" ] || [ "${OVLN:-1}" -le 0 ] || { picked=$([ "$asking" = 1 ] && [ "$lh" != - ] && LANESHELD=$lh RELSEEN=${OVLREL--} LANESEEN=$(lanekey "${ctl:-null}") NOWSEEN=$(nowof "${NOWCTL:-${ctl:-null}}") PICKEMPTY=1 fresh pick "$([ "$left" != 0 ] || echo retried)" "$pct" "${issues:-}" "${ctl:-null}") && { [ "$picked" != empty ] || picked='' qe=1; } || { [ "$running" != 0 ] || [ -n "${!mine[*]}" ] || [ -n "$serve" ] || [ -n "$pusher" ] || { turnlog; exit 1; }; picked=''; }; [ -z "$picked" ] || ovl=1; }
+  [ -n "$picked" ] || [ "$nx" = none ] || [ "$building" -ge "$cap" ] || [ "${OVLN:-1}" -le 0 ] || { picked=$([ "$asking" = 1 ] && [ "$lh" != - ] && LANESHELD=$lh RELSEEN=${OVLREL--} LANESEEN=$(lanekey "${ctl:-null}") NOWSEEN=$(nowof "${NOWCTL:-${ctl:-null}}") PICKEMPTY=1 REDONLY=$red fresh pick "$([ "$left" != 0 ] || echo retried)" "$pct" "${issues:-}" "${ctl:-null}") && { [ "$picked" != empty ] || picked='' qe=1; } || { [ "$running" != 0 ] || [ -n "${!mine[*]}" ] || [ -n "$serve" ] || [ -n "$pusher" ] || { turnlog; exit 1; }; picked=''; }; [ -z "$picked" ] || ovl=1; }
   [ -n "$picked" ] || [ -z "$urgent" ] || [ -z "$lh" ] || [ "$lh" = - ] || { picked=$(ONLY=$urgent fresh pick retried "$pct" "${issues:-}" "${ctl:-null}") && [ "$picked" != wait ]; } || picked=''
   [ "$picked" != stale ] || return 2 # the turn works out due and picks again when it is set (turnpicked(), lib/pick.sh); else the next turn says so, and picks again only while due is set (it may pick on its stale code: turnopen(), turncount())
   [ "$picked" != wait ] || { waits=1; picked='' nx=none; }
@@ -719,13 +756,14 @@ turnpick() {
   read -r c n again <<<"$picked"; [ -z "$ovl" ] || { [ "$n" = 0 ] || [ -z "${OVLN:-}" ] || OVLN=$((OVLN - 1)); { [ "$n" != 0 ] && [ "${OVLN:-1}" -gt 0 ]; } || [ "${OVLTURN:-}" != 'done' ] || { OVLTURN=${PICKTURN:+again}; OVLTURN=${OVLTURN:-open}; }; }
   # The pick may have written the control record (adopt()): read again in this shell, so the card starts with it kept and does not check it again at each of its reads (#1542).
   local CTL_V; ctlread 2>/dev/null || :
-  local on; on=$(cardon); PICKTURN='' DAYSPENT='' TURNBUILDING='' CARDCTL=$ctl CARDNEW=$([ "$on" = "$RAN" ] && [ -z "${RANCOPY:-}" ] || echo "$on") cardrun "$c" "$n" "$left" & mine[$!]="$c $n"; ranon[$!]=$on # DAYSPENT: the picks held the turn's day's spend (turnopen()); the card reads its own, as the turn's is old long before it ends
+  local on; on=$(cardon); PICKTURN='' DAYSPENT='' TURNBUILDING='' TURNOTHER='' CARDCTL=$ctl CARDNEW=$([ "$on" = "$RAN" ] && [ -z "${RANCOPY:-}" ] || echo "$on") cardrun "$c" "$n" "$left" & mine[$!]="$c $n"; ranon[$!]=$on # DAYSPENT: the picks held the turn's day's spend (turnopen()); the card reads its own, as the turn's is old long before it ends
   [ "$again" = true ] || left=$((left - 1)); started=$((started + 1))
 }
 run() { # [max-cards] [serve]
   local left=${1:--1} serve=${2:-} cap base='' picked running building idles started=0 c n again timer pusher='' owed tried='' triedat=0 ctl pct now='' p k lim='' waits sampled=-1000000 guard issues='' asking urgent red
   local redtc why say said='' old='' nopack told='' nocli self adopt='' held='' new due='' t tester='' mtried=-1000000 stried=-1000000 taker='' ttook=-1000000 f muter='' sorter='' utried=-1000000 nudged='' runcards=''
   local dayspend='' blockrun='[]' bhold='' mhold htold='' prober='' htried=-1000000 gone gs merger='' gtried=-1000000 fixer='' rtried=-1000000 asker='' atried=-1000000
+  local others=0 # the turn's count of the land-branch cards in building (turncount()), which its pick counts again (turnpick())
   local inuse hb rev tst PICKJQ=$STATE.pickjq # the machine's count of the turn (turncount()), and its cards in review and in their test step (rev, tst: turnsay()); the turn's pick status (turnpicks()), 0 too when the rule Harm batches filed a card; PICKJQ: left by a pick whose program did not compile (turnbroke())
   # The loop's own cards in progress: pid -> "card issue"; took: those it adopted at its start -> the commit they run;
   # ranon: those it started -> the commit it ran then (RAN), which stays theirs when a commit with no engine code
@@ -749,9 +787,7 @@ run() { # [max-cards] [serve]
   # process's children, running the code they started on. They are this loop's own cards from here on.
   while read -r p c n k; do [ -z "$p" ] || { mine[$p]="$c $n"; took[$p]=$k; }; done <<<"$adopt"
   while read -r p k t; do [ -z "$p" ] || [ -z "${took[$p]:-}" ] || kids[$p]+="$k $t"$'\n'; done <<<"$held"
-  # A loop killed during its push left it. A push record whose process lives is a push that runs (the Board's Push
-  # now, under the push lock): it stays.
-  p=$(jq -r '.pid | numbers' "$PUSHING" 2>/dev/null) && [ -n "$p" ] && kill -0 "$p" 2>/dev/null || rm -f "$PUSHING"
+  # A push record a loop killed during its push left stays, for health to show it stale, until the next push writes its own (pushended(), lib/push.sh).
   codesweep # the copies of cards no longer in flight (cardload(), lib/install.sh)
   locked nightlyask || : # one Needs you note when the nightly run is off in a record from before the rule (lib/control.sh)
   # A wake (wakeloop(), lib/control.sh, on a hold, a release, an order, a filing, a card's end (cardrun()) or a ready card queued (tcadd())) is URG: it kills the turn's timer, as the turn's own end does,
@@ -767,7 +803,7 @@ run() { # [max-cards] [serve]
     turnmark side; turnside
     turnmark count; turncount
     turnmark restart; [ -z "$old" ] || [ -z "$new" ] || turnrestart
-    if [ -n "$old" ] && [ "$running" = 0 ] && [ -z "${!mine[*]}" ] && [ -z "$pusher" ] && { [ -z "$FOLLOW" ] || [ "$SECONDS" -ge "$RESTARTGAP" ]; }; then # a loop from its checkout short of RESTARTGAP seconds (turnopen()) picks and waits as any turn does: a turn at once (the continue below) would only find its restart not due again, with no wait between
+    if pinends && { [ -z "$prober" ] || ! p_jobruns "$prober"; }; then # a machine hold's look that runs (prober) is waited for, as runends() waits for it; a loop from its checkout short of RESTARTGAP seconds (turnopen()) picks and waits as any turn does: a turn at once (the continue below) would only find its restart not due again, with no wait between
       # A `run` ends here; a card that landed after this turn's push check is owed a push first, as below.
       [ -n "$serve" ] || { pushdecided || continue; break; }
       # A pin, or a checkout's HEAD, first seen to move after this turn began (new is read at its start) is restarted

@@ -105,6 +105,29 @@ t_redfixwaiting() {
     || fail "the pick turn at the cap, with cfix waiting on entry 2222 and red=2222, did not start the fix card of 2222: $(st 'select(.step == "picked") | .mainRed' | tr '\n' ' ')"
 }
 
+# Self-heals entries hec2744eafce5 and h84c2805f5c60. Bug it catches: below the cap the turn never asked redfix(), so
+# its ordinary pick took the oldest red entry (0000), a fix that does not end the wait, while the loop's fix card cfix
+# waited for main on 2222's case: the last free slot went to 0000's card, and 2222's fix waited until that card ended.
+# Cap 2, cfix waiting in the real mainwait() as in t_redfixwaiting; the turn's ask (turnask(), in run()'s variables as
+# pickplan.test.sh's PPTURN sets them) and its pick (turnpick(); cardrun() only says; the same-file check, not under
+# test, counted done for the turn: OVLTURN) start the fix card of 2222 under the cap.
+t_redfixbelowcap() {
+  setup "[$(issue 7 2026-01-01)]"
+  local s; s=$(git -C "$R" rev-parse HEAD)
+  mkdir -p "$T/$CASE/cards/cfix"
+  jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "a.test: one", file: "a.test", by: "c1", files: [], last: ""}], card: "cfix"},
+    {sha: "0000000000000000000000000000000000000000", cases: [{case: "c.test: three", file: "c.test", by: "c3", files: [], last: ""}], card: null},
+    {sha: "2222222222222222222222222222222222222222", cases: [{case: "b.test: two", file: "b.test", by: "c2", files: [], last: ""}], card: null}]}' > "$ST/mainred.json"
+  fx_in 'cd "$R" || exit 8; append "$(line cfix 0 picked ok "{\"mainRed\": \"1111111111111111111111111111111111111111\"}")" || exit 8
+    cardrun() { echo "started: issue $2"; }; asked() { cat "$STUB/issues.json"; }
+    declare -A shuts=() took=() mine=(); asking="" urgent="" building=1 cap=2 left=5 pct="" now=running inuse=1 running=1 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues="" OVLTURN=done
+    mainwait "$CARDS/cfix" '"$s"' "b.test: two" & p=$!; mine[$p]="cfix 0"
+    wait_until "[ -s \"\$CARDS/cfix.live\" ]" || echo "mainwait wrote no live record"
+    turnask > /dev/null 2>&1; turnpick; kill "$p"; wait'
+  [ "$(st 'select(.step == "picked") | .mainRed' | tr '\n' ' ')" = "1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 " ] \
+    || fail "the turn below cap 2, with cfix waiting on entry 2222 and older entry 0000 unpicked, did not start the fix card of 2222: $(st 'select(.step == "picked") | [.issue, .mainRed] | @tsv' | tr '\n' ' ') $(cat "$T/$CASE/run.out")"
+}
+
 # Issue 1813. Bug it catches: with the cap filled by a card waiting for main on a red commit (entry 2222, no card yet),
 # its fix card never started until a card was shut by hand: redfix() named the oldest entry whose card had no line in
 # the card records, here 0000, whose fix card landed and whose lines went to the archive (the ended list). redpick()

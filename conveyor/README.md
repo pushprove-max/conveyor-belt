@@ -16,7 +16,7 @@ to build it.
 
 `conveyor.sh control cap <1-100|off>` sets the card cap: the most cards on the belt at once (Cards at once on the Rules
 tab). A lower cap removes the lanes past it. With `keep` after the value, a cap that would remove a lane with kinds
-changes nothing and names that lane. The cap counts every card of the project on the belt, in any step: its brief, build, fix, review (with the
+changes nothing and names that lane. The cap counts every card of the project on the belt, a card of `conveyor.sh land-branch` too, in any step: its brief, build, fix, review (with the
 judge), Test step or any wait. The only cards it leaves out are those that land or push, or have landed or pushed. A
 card that waits at its landing claim on another card still counts. A card whose landing fails (main moved, a conflict)
 counts again at once. Before it runs its checks or a session again, it waits until the count is under the cap and
@@ -422,7 +422,8 @@ line is `bad`.
 When the turn picks nothing, it waits (`turnwait`) until a card, the push or the machine hold's check ends, or until
 the turn's timer ends. `conveyor.sh control hold`, `conveyor.sh control release` and the Foreman's filing hooks also
 end the wait, so the next turn starts at once. A `run` ends at the first turn where none of its cards, pushes, machine hold checks or picks
-is left (`runends`).
+is left (`runends`). After its pin moves, with no card or push left, it starts no new machine hold check: it ends when
+the check that runs ends.
 
 A card with no GitHub issue (a Tests page card or a Foreman card) can be stopped before the loop picks it. `conveyor.sh
 control hold <card id>` holds it, so no turn picks it, and `conveyor.sh control release <card id>` lets the next turn
