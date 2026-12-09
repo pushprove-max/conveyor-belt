@@ -562,3 +562,21 @@ folder. The release commit writes that draft as `docs/releases/<version>.md`.
 
 `conveyor.sh release` and `conveyor.sh release-prep` check the notes for a `###` heading, an issue number, a commit
 hash, a path or file name, and "Closes". When they find one, they stop and give the line and the rule.
+
+### Your own layout
+
+To give the notes your own layout, for example `###` area headings and bullets that start with a bold name, write
+the layout in a text file in your repository and set `release.notesStyle` in `.conveyor/project.json` to its path
+([Configuration](configuration.md)). The file has at most 4,000 characters, and Conveyor reads it from the commit
+that it releases. Then:
+
+- The notes draft follows the file in place of the first three rules above and the rule on changes that a user does
+  not see. Each heading of the draft is a README section name or a heading that your file names, for example
+  `### Behind the scenes`. Its lines still name no file, path, issue or commit.
+- The check lets a `###` heading pass. It still stops on an issue number, a commit hash, a path or file name, and
+  "Closes", also in notes that you write yourself.
+- When the commit does not have the file, or the file has more than 4,000 characters, `release-prep` and `release`
+  stop before the draft and the suite, and give the setting and the file. `conveyor.sh doctor` gives the same
+  problem.
+
+With no `release.notesStyle`, or an empty one, the notes have the layout above.

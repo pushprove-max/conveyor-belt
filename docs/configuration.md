@@ -119,6 +119,14 @@ Some pack settings that this site names:
   empty. `setup` does not ask for it: add it to the pack by hand, for example
   `"release": {"versionCommand": "sed -i.bak 's/^VERSION=.*/VERSION={version}/' app.env && rm app.env.bak"}`.
   Unset, the release changes no version file, except the plugin's own for a Claude Code plugin.
+- `release.notesStyle`: the path, from the top of your checkout, of a text file with your own layout for the release
+  notes, for example `"release": {"notesStyle": "docs/notes-style.md"}`. The file has at most 4,000 characters.
+  Conveyor reads it from the commit that it releases. The notes draft follows the file in place of the layout of
+  [Release notes](releases.md#release-notes), and the style check lets a `###` heading pass. All the other rules of
+  the notes stay on: no issue number, commit hash, path or file name, and no "Closes" line. When that commit does
+  not have the file, or the file is too long, `release-prep` and `release` stop before the draft and the suite and
+  give the setting and the file. `conveyor.sh doctor` gives the same problem. Empty or unset, the notes have the
+  layout of [Release notes](releases.md#release-notes).
 - `test.control`: test files, as paths from the top of your checkout, that tell a broken machine from a broken main.
   When a card's failing cases fail on main too, the ones of these that passed before with main's content run beside
   them. When no test passed before with main's content, as with a test command that records no passes, all of

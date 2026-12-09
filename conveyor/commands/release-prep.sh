@@ -93,7 +93,7 @@
 . "$HERE/lib/followups.sh" || exit 1
 . "$HERE/lib/flaky.sh" && . "$HERE/lib/testfiles.sh" || exit 1 # testowners(): a flaky case's test file, for its issue's area label (casefile())
 . "$HERE/lib/fulltest.sh" || exit 1
-. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/reltests.sh" && . "$HERE/lib/relafter.sh" && . "$HERE/lib/relskip.sh" && . "$HERE/lib/relscan.sh" && . "$HERE/lib/relversion.sh" || exit 1
+. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/reltests.sh" && . "$HERE/lib/relafter.sh" && . "$HERE/lib/relskip.sh" && . "$HERE/lib/relscan.sh" && . "$HERE/lib/relversion.sh" && . "$HERE/lib/relstyle.sh" || exit 1
 . "$HERE/lib/run.sh" && . "$HERE/lib/machine.sh" && . "$HERE/lib/install.sh" || exit 1
 names || exit 1
 RELHELP="Only the owner decides a release: the Foreman runs conveyor.sh release only after the owner says yes in chat."
@@ -119,28 +119,34 @@ Name each line that states a change its sources do not say was made: a feature, 
 describes is not supported, even when a source is about something near it.
 Answer with the numbers of those lines alone, one a line, or with the word none when every line is supported, and
 nothing else.'
-RELNOTES='Write the release notes of a new release of this project, from the issues that landed since the last release and
-the subjects of its commits, given below. They are for the people who use the project, not for its developers.
-- Begin with the line "# VERSION", then one sentence that says what this release is about.
+# RELNOTES is made of parts: with the pack's release.notesStyle set (relstyle(), lib/relstyle.sh), relnotes() leaves out
+# its layout lines (RELNOTESLAYOUT and RELNOTESHIDE) and gives the style file's text in their place.
+RELANSWER='Answer with the notes alone, in Markdown, and nothing else.'
+# The heading the style file's text is given under, after the rules of RELNOTES, RELFIRST and RELFIX.
+RELSTYLEHEAD=$'\n\n# The layout of this project\'s release notes\n\n'
+RELNOTESHEAD='Write the release notes of a new release of this project, from the issues that landed since the last release and
+the subjects of its commits, given below. They are for the people who use the project, not for its developers.'
+RELNOTESLAYOUT='- Begin with the line "# VERSION", then one sentence that says what this release is about.
 - Then "## " sections, each named exactly as a README section below is named. No "###" headings, no heading of your own.
-- Plain-English bullets about the effect for the user, one change per bullet.
-'"$RELRULES"'
-- Leave out changes that only touch tests, refactors or tooling, or put them in one plain line if they change nothing
-  a user sees.
-- End each line that is not a heading with the sources it comes from, in square brackets: the numbers of the issues
+- Plain-English bullets about the effect for the user, one change per bullet.'
+RELNOTESHIDE='- Leave out changes that only touch tests, refactors or tooling, or put them in one plain line if they change nothing
+  a user sees.'
+RELNOTESEND='- End each line that is not a heading with the sources it comes from, in square brackets: the numbers of the issues
   below (for example "[#12, #15]") or, for a commit that names no issue, its short hash as listed below (for example
   "[1a2b3c4]"). Write only what an issue or commit below says was changed: a line with no source below is left out.
   These brackets are the only place for issue numbers, and they are taken off before anyone reads the notes.
-Answer with the notes alone, in Markdown, and nothing else.'
+'"$RELANSWER"
+RELNOTES=$RELNOTESHEAD$'\n'$RELNOTESLAYOUT$'\n'$RELRULES$'\n'$RELNOTESHIDE$'\n'$RELNOTESEND
 # The first release (no vX.Y.Z tag yet) has no changes to list: its notes are an overview of the project (relfirst()).
-RELFIRST='Write the release notes of the first release of this project: an overview of what it does, from its README and
+# With release.notesStyle set, relfirst() leaves out RELFIRSTLAYOUT, as relnotes() does RELNOTES' layout lines.
+RELFIRSTHEAD='Write the release notes of the first release of this project: an overview of what it does, from its README and
 its docs, given below. There is no earlier release, so list no changes. They are for the people who use the project,
-not for its developers.
-- Begin with the line "# VERSION", then one sentence that says what the project is.
+not for its developers.'
+RELFIRSTLAYOUT='- Begin with the line "# VERSION", then one sentence that says what the project is.
 - Then "## " sections, one for each area of the project, named as the README names its sections. No "###" headings.
-- Plain-English bullets, each about one thing a user can do or see. Say nothing the README and the docs do not say.
-'"$RELRULES"'
-Answer with the notes alone, in Markdown, and nothing else.'
+- Plain-English bullets, each about one thing a user can do or see.'
+RELFIRSTSAY='Say nothing the README and the docs do not say.'
+RELFIRST=$RELFIRSTHEAD$'\n'$RELFIRSTLAYOUT' '$RELFIRSTSAY$'\n'$RELRULES$'\n'$RELANSWER
 # The notes draft (<file>), written by a model (askmodel) from the issues the commits since <last tag> up to <commit>
 # name ("(#N)" at a subject's end, or a "Closes #N" line: their titles and bodies, as gh reads them) and those commits'
 # subjects, merges left out, each with its trailing (#N) taken off. An issue gh cannot read is left out, with a
@@ -149,9 +155,11 @@ Answer with the notes alone, in Markdown, and nothing else.'
 # the draft is then traced to them (reltrace()), checked by the style check (relfix()) and by the tests of
 # docs/releases/<version>.md on <commit> (reltested()); each answer is kept in <version>.raw.md beside <file> (relraw()). With no last tag (the first release): from <commit>'s README and docs alone (relfirst()), no commit or issue, and no trace.
 # Prints the trace's and the style check's words; fails, with why on stdout, when the model gives no notes (no line has a source, as in a refusal; the reason is the first nonblank line of the model's raw answer, its first 200 characters, read before reltrace() replaces that answer), the draft cannot be traced, or a test still fails on it (reltested()).
+# With the pack's release.notesStyle (relstyle(), lib/relstyle.sh): the prompt gives the style file's text in place of
+# its layout lines, and the style checks let a ### heading pass (relnotesck()).
 relnotes() { # <version> <last tag, or empty> <commit> <file>
-  local subj ns n j iss js='' p nums hs t first
-  if [ -z "$2" ]; then relask "$(relfirst "$1" "$3")" "$4" || return 1; t=$(relfix "$4"); p=$(reltested "$1" "$3" "$4") || { echo "$p"; return 1; }
+  local subj ns n j iss js='' p nums hs t first s
+  if [ -z "$2" ]; then p=$(relfirst "$1" "$3") || { echo "$p"; return 1; }; relask "$p" "$4" || return 1; t=$(relfix "$3" "$4"); p=$(reltested "$1" "$3" "$4") || { echo "$p"; return 1; }
     printf '%s%s' "$t" "$p"; relheadsrefuse "$3" "$4" "$1"; return; fi
   subj=$(git log --no-merges --format='%h %s' "$2..$3" | sed -E 's/ \(#[0-9]+\)$//') && ns=$(git log --no-merges --format=%B "$2..$3") \
     && hs=$(git log --no-merges --format=%H "$2..$3") || { echo "the commits could not be read"; return 1; }
@@ -160,12 +168,14 @@ relnotes() { # <version> <last tag, or empty> <commit> <file>
     j=$(timeout 60 gh issue view "$n" --json number,title,body < /dev/null 2>/dev/null | jq -ce 'objects' 2>/dev/null) && js+=$j$'\n' \
       || echo "conveyor: release-prep: issue #$n could not be read; the notes are written without it" >&2
   done; iss=$(jq -sc . <<<"$js") || { echo "the issues could not be read"; return 1; } # the issues and subjects reach jq on stdin or by file: Linux refuses one argument over 128 KiB
-  p=${RELNOTES//VERSION/$1}$'\n\n# The README sections\n\n'$(relsections "$3" | sed 's/^/- /')$'\n\n'$(jq -r --rawfile s <(printf '%s' "$subj") '"# The issues that landed\n\n" + (map("## #\(.number): \(.title // "")\n\n\((.body // "")[0:4000])\n") | join("\n"))
+  s=$(relstyle "$3") || { echo "$s"; return 1; }
+  if [ -n "$s" ]; then p=$RELNOTESHEAD$'\n'$RELRULES$'\n'$RELNOTESEND$RELSTYLEHEAD$s; else p=${RELNOTES//VERSION/$1}; fi
+  p+=$'\n\n# The README sections\n\n'$(relsections "$3" | sed 's/^/- /')$'\n\n'$(jq -r --rawfile s <(printf '%s' "$subj") '"# The issues that landed\n\n" + (map("## #\(.number): \(.title // "")\n\n\((.body // "")[0:4000])\n") | join("\n"))
     + "\n# The commit subjects\n\n" + $s' <<<"$iss") || { echo "the issues could not be read"; return 1; }
   relask "$p" "$4.raw" || return 1; relraw "$4" "$4.raw" 'the draft'; relsources "$4" "$p"
   first=$(grep -m 1 -v '^[[:space:]]*$' "$4.raw" | cut -c 1-200) # read before reltrace() replaces the raw answer with its kept lines
   t=$(reltrace "$4.raw" "$4" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$t"; return 1; }; jq -e 'length > 0' "${4%.md}.sources.json" > /dev/null || { rm -f "$4.raw"; echo "the model gave no notes: $first"; return 1; }
-  p=$(relfix "$4" "$4.raw" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$p"; return 1; }; t+=$p
+  p=$(relfix "$3" "$4" "$4.raw" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$p"; return 1; }; t+=$p
   p=$(reltested "$1" "$3" "$4" "$4.raw" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$p"; return 1; }; printf '%s%s' "$t" "$p"; rm -f "$4.raw"; relheadsrefuse "$3" "$4" "$1"
 }
 # The draft <raw> traced to the release's issues (<issues>: those its commits name that gh read, a JSON array of
@@ -231,23 +241,25 @@ relask() { # <prompt> <file>
     || { rm -rf "$d"; echo "the model gave no notes (exit $rc; 124 is the ${RELNOTES_TIMEOUT}s timeout)"; return 1; }
   rm -rf "$d"
 }
-# The notes draft <file> checked by the style check (tools/notes-check.sh). When the check refuses lines, the model
-# rewrites them once (relrewrite(), lib/reltests.sh, with RELFIX, given the draft and the check's findings; a traced
+# The notes draft <file> checked by the style check as it applies to <commit> (relnotesck(), lib/relstyle.sh). When the check refuses lines, the model
+# rewrites them once (relrewrite(), lib/reltests.sh, with RELFIX, and the text of release.notesStyle's file when the
+# pack sets it, given the draft and the check's findings; a traced
 # draft as relrewrite() says, from <raw>), and the rewrite is checked again. Prints the trace's
 # words on the rewrite, then nothing when the draft passes; else " The draft breaks the release notes style: <the
 # findings>.", and the draft is kept with those findings in a note at its top. Fails, with why on stdout, when the
 # traced rewrite keeps no line with a source (a refusal; the reason is its first line that is not a heading).
-relfix() { # <file> [<raw> <issues> <commit hashes> <last tag>]
-  local f=$1 out rc why
-  out=$("$HERE/tools/notes-check.sh" "$f"); rc=$?
+relfix() { # <commit> <file> [<raw> <issues> <commit hashes> <last tag>]
+  local c=$1 f=$2 out rc why s; shift
+  out=$(relnotesck "$c" "$f"); rc=$?
   [ "$rc" != 0 ] || return 0
   if [ "$rc" = 1 ]; then
-    why=$(relrewrite "$RELFIX" 'The lines the style check refuses' "$out" style "$@"); case $? in
+    s=$(relstyle "$c") || s=''
+    why=$(relrewrite "$RELFIX${s:+$RELSTYLEHEAD$s}" 'The lines the style check refuses' "$out" style "$@"); case $? in
       0) printf '%s' "$why" ;;
       2) echo "$why"; return 1 ;; # no sourced line: a refusal, passed by the style check as it stands
       *) echo "conveyor: release-prep: the draft could not be rewritten to the style: $why" >&2 ;;
     esac
-    out=$("$HERE/tools/notes-check.sh" "$f"); rc=$?
+    out=$(relnotesck "$c" "$f"); rc=$?
     [ "$rc" != 0 ] || return 0
   fi
   # The note takes its findings' lines and three more at the top: each finding's line number is moved down by as
@@ -258,9 +270,13 @@ relfix() { # <file> [<raw> <issues> <commit hashes> <last tag>]
   echo " The draft breaks the release notes style: $(head -n 10 <<<"$out" | paste -sd ';' -)."
 }
 # The prompt of the first release's notes: the overview style, then <commit>'s README.md (its first 12000 bytes) and
-# each Markdown page directly in docs/ (its first 6000), each under a "# <path>" heading.
+# each Markdown page directly in docs/ (its first 6000), each under a "# <path>" heading. With release.notesStyle
+# (relstyle(), lib/relstyle.sh), the text of its file in place of the layout lines. Fails, with why on stdout, when
+# relstyle() does.
 relfirst() { # <version> <commit>
-  local f p=${RELFIRST//VERSION/$1}
+  local f p s
+  s=$(relstyle "$2") || { echo "$s"; return 1; }
+  if [ -n "$s" ]; then p=$RELFIRSTHEAD$'\n- '$RELFIRSTSAY$'\n'$RELRULES$'\n'$RELANSWER$RELSTYLEHEAD$s; else p=${RELFIRST//VERSION/$1}; fi
   p+=$'\n\n# README.md\n\n'$(git show "$2:README.md" 2>/dev/null | head -c 12000)
   while IFS= read -r f; do
     p+=$'\n\n# '"$f"$'\n\n'$(git show "$2:$f" | head -c 6000)
@@ -570,11 +586,12 @@ releaseprep() { # <version>
     || echo "conveyor: release-prep: the suite runs on $REMOTE/$LANDING (${sha:0:12}), which release merges before it tags"
   last=$(lasttag); out=$(relscan "$sha" "$last") && relrec --slurpfile w <(printf '%s' "$out") "$RELREV"' .patternWarnings = ($w[0] + {rev: rev(.patternWarnings.rev?)})' && relscansaid "$out" # the diff scan since the tag (lib/relscan.sh): it never fails the run; on jq's input, not as an argument, whose size the system limits
   d=$( . "$HERE/lib/heals.sh" && healsdocsopen ) || d=''; echo "conveyor: release-prep: open entries of the docs list, by area: ${d:-none}" # only counted: the loop (with rules.docsweeps on) or `heals docs` files their docs sweep cards between releases (healssweep(), lib/heals.sh), so main holds still here
+  out=$(relstyle "$sha") || { echo "conveyor: release-prep: $out, so no draft is written and the suite is not run" >&2; return 1; } # release.notesStyle (lib/relstyle.sh): refused before the draft and the suite
   d=$(relnotesfile "$v") # the notes release writes into its commit: kept when saved; none drafted for a head that holds them (committed by hand), which must keep to the style
   local from="from the issues and commits since $last"; [ -n "$last" ] || from='an overview from the README and docs, as no release is tagged yet'
   if [ -n "$(tr -d '[:space:]' 2>/dev/null < "$d")" ]; then echo "conveyor: release-prep: the release notes saved in $d are kept: no draft is written"
   elif [ -n "$(git show "$sha:docs/releases/$v.md" 2>/dev/null | tr -d '[:space:]')" ]; then
-    out=$(git show "$sha:docs/releases/$v.md" | "$HERE/tools/notes-check.sh" - "docs/releases/$v.md") \
+    out=$(git show "$sha:docs/releases/$v.md" | relnotesck "$sha" - "docs/releases/$v.md") \
       || { echo "conveyor: release-prep: docs/releases/$v.md on ${sha:0:12} breaks the release notes style, so the suite is not run and no status is posted: $(head -n 10 <<<"$out" | paste -sd ';' -)" >&2; return 1; }
     echo "conveyor: release-prep: ${sha:0:12} holds docs/releases/$v.md: no draft is written"
   else
@@ -639,10 +656,11 @@ release() { # <version>
   if out=$(reltagged "$v"); then why+=("$out")
   elif [ -n "$last" ] && [ "$(printf '%s\n' "${last#v}" "$v" | sort -V | tail -n 1)" != "$v" ]; then why+=("the version $v is not higher than the newest release, $last")
   fi
+  local style=ok; out=$(relstyle "$sha") || { why+=("$out"); style=''; } # release.notesStyle (lib/relstyle.sh): refused before the suite; the notes are then not checked by a style it cannot read
   src=$(relnotesfile "$v") # the notes: those saved in the state folder, which the release commit writes as $notes; with none saved, the $notes the commit holds, as it is
   if out=$(relnonotes "$v" "$sha" "${sha:0:12}"); then why+=("$out")
   elif { [ -n "$(tr -d '[:space:]' 2>/dev/null < "$src")" ] && nt=$(cat "$src") && saved=$src; } || { src=$notes && nt=$(git show "$sha:$notes"); }; then
-    out=$(printf '%s\n' "$nt" | "$HERE/tools/notes-check.sh" - "$src") || why+=("the release notes break the release notes style: $(head -n 10 <<<"$out" | paste -sd ';' -)")
+    [ -z "$style" ] || out=$(printf '%s\n' "$nt" | relnotesck "$sha" - "$src") || why+=("the release notes break the release notes style: $(head -n 10 <<<"$out" | paste -sd ';' -)")
   else why+=("the release notes $src could not be read"); fi
   relloose() { [ -n "$saved" ] && { [ -e "$notes" ] || [ -L "$notes" ]; } && ! git cat-file -e "$sha:$notes" 2>/dev/null; }; ! relloose || why+=("$notes is in the checkout but not in ${sha:0:12}, and release would write the notes saved in $saved over it: move it out of the checkout") # saved notes are written over $notes: one in the checkout and not in the commit (written by hand) would be lost; read again after the suite
   # --allow-commit: a commit named by the owner whose hits the commit check passes over, only when it is already on

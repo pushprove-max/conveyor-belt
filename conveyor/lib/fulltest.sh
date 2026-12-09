@@ -614,12 +614,18 @@ relsections() { # <commit>
   git show "$1:README.md" 2>/dev/null | sed -nE 's/^##[[:space:]]+(.*[^[:space:]])[[:space:]]*$/\1/p'
 }
 # 0 when every heading of the draft <file> (a line that starts with "#", whatever its level, but the title "# <version>")
-# names a README section of <commit>; else 1, with why on stdout.
+# names a README section of <commit>, or, with the pack's release.notesStyle (relstyle(), lib/relstyle.sh), is text
+# the style file holds: a heading of the project's own layout, which the model did not make up; else 1, with why on stdout.
 relheadsrefuse() { # <commit> <file> <version>
-  local h
+  local h s l k=''
   h=$(grep -E '^#' "$2" | grep -vxE "#[[:space:]]+${3//./\\.}[[:space:]]*" | sed -E 's/^#+[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/' \
     | grep -vxFf <(relsections "$1") || [ $? = 1 ]) || { echo "the draft's headings could not be read"; return 1; }
-  [ -z "$h" ] || { echo "the draft has headings that name no section of the README: $(paste -sd ';' - <<<"$h")"; return 1; }
+  s=$(relstyle "$1") || { echo "$s"; return 1; }
+  if [ -n "$s" ]; then
+    while IFS= read -r l; do [ -z "$l" ] || grep -qF -- "$l" <<<"$s" || k+=$l$'\n'; done <<<"$h"
+    h=${k%$'\n'}
+  fi
+  [ -z "$h" ] || { echo "the draft has headings that name no section of the README${s:+ and are not in the file of release.notesStyle}:$(paste -sd ';' - <<<"$h")"; return 1; }
 }
 # `release-run stop` (commands/release-prep.sh). The run under way ended: its record's pid and every process of the run (relreap()). Only a pid that runs
 # conveyor.sh is taken, so a record left by a run that died names no other process. A process of the run relreap cannot
