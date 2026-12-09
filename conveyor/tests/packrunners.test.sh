@@ -11,6 +11,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltest.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -317,6 +318,23 @@ t_packfullterm() {
   out=$(set -m; (cd "$R" && CONVEYOR_SUITE_FILES=$d/files exec bash .conveyor/test-full.sh) 2>&1 & p=$!; set +m
     read -t 60 -r _ <> "$d/up"; kill -TERM -- "-$p"; wait "$p")
   grep -qxF 'stub: the output of the stopped case' <<<"$out" || fail "the engine runner's output on the stop's TERM is not in the suite's output: $out"
+}
+
+# Bug it catches: in a --per-file-report run (the suite runner's run of the engine's case files) each case's record
+# (results/<case>) named the engine's runner, not the case file whose `== <file>` block reports it, so the loop's
+# record reader (RECJQ, lib/testrun.sh) dropped it. The engine is the scratch one of ftengine() with one case file, as
+# the runner takes only a case file of its own tests/ folder. This runs the engine's runner itself: the record is
+# written by run_case in the runner's own pool, which a direct call from inside a case cannot start.
+t_packpfrrecord() {
+  local e=$T/$CASE/eng/conveyor got
+  ftengine "$T/$CASE/eng" && mkdir -p "$T/$CASE/log" || fail "the scratch engine could not be made"
+  printf 't_pfrone() { :; }\n' > "$e/tests/pfrfx.test.sh" || fail "the case file could not be made"
+  (cd "$e" && env -u CONVEYOR_SHELL_TEST_FILE -u CONVEYOR_SHELL_TEST_CASE -u CONVEYOR_TEST_FILE -u CONVEYOR_TEST_RED \
+    -u CONVEYOR_TEST_SLOTWAIT -u CONVEYOR_TEST_FAILFAST -u CONVEYOR_TEST_TIMES CONVEYOR_TEST_LOG="$T/$CASE/log" \
+    bash "$e/conveyor.test.sh" --per-file-report tests/pfrfx.test.sh) > "$T/$CASE/out" 2>&1 < /dev/null
+  grep -qxF -- '-- ok tests/pfrfx.test.sh' "$T/$CASE/out" || fail "the runner did not report tests/pfrfx.test.sh as passed: $(cat "$T/$CASE/out")"
+  got=$(jq -r .file "$T/$CASE/log/results/pfrone" 2>&1)
+  [ "$got" = tests/pfrfx.test.sh ] || fail "the record of case pfrone names the file '$got', not tests/pfrfx.test.sh, its block's header: $(cat "$T/$CASE/out")"
 }
 
 # Bug it catches: a run that gives way (giveway) took its slot back and started its next file without asking again,

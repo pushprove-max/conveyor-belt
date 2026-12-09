@@ -132,8 +132,9 @@ fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
 st() { jq -r "$1" "$ST/cards.jsonl"; }
 # Event barriers, with no poll: ev_signal <name> writes a line to the pipe $T/$CASE/ev/<name>; ev_wait <name> [<seconds>]
 # takes one, blocked in `read -t` at 0% CPU, or at its ceiling (else WAIT_CEILING, 120) names the event and returns 1.
-# A shell's first ev_wait of a name keeps its pipe open until that shell ends: a signal is kept for its next ev_wait; with
-# no shell, it waits for an ev_wait. A name not of [A-Za-z0-9_-], or a ceiling not over 0 (`read -t 0` takes none): 2.
+# A shell's first ev_wait of a name keeps its pipe open until that shell ends, or until the pipe at its path is made anew
+# (its folder removed), when the next ev_wait opens the new one: a signal is kept for its next ev_wait; with no shell, it
+# waits for an ev_wait. A name not of [A-Za-z0-9_-], or a ceiling not over 0 (`read -t 0` takes none): 2.
 declare -gA EV_FD=() # each pipe ev_wait keeps open, by its path
 ev_pipe() { # <name>: sets the caller's evp to that pipe, made when no process has
   [[ $1 =~ ^[A-Za-z0-9_-]+$ ]] || { echo "ev: the event name '$1' is not letters, digits, _ and -" >&2; return 2; }
@@ -146,7 +147,7 @@ ev_wait() { local evp fd t=${2:-${WAIT_CEILING:-120}} # a kept pipe no longer at
   [ -n "$fd" ] && [ "/dev/fd/$fd" -ef "$evp" ] || { [ -z "$fd" ] || exec {fd}<&-; exec {fd}<> "$evp" || return 2; EV_FD[$evp]=$fd; }
   read -r -t "$t" -u "$fd" _ || { echo "ev_wait: no ev_signal $1 within $t s ($evp)" >&2; return 1; }; }
 # The virtual clock: clock_advance <sec> moves CONVEYOR_NOW (what clock() in lib/control.sh reads) on by <sec> whole seconds at once, with no wait; unset or empty, it starts at now. Seconds or a CONVEYOR_NOW that are not whole: 2.
-clock_advance() { [[ $1 =~ ^[0-9]+$ && ${CONVEYOR_NOW:-0} =~ ^[0-9]+$ ]] || { echo "clock_advance: '$1' s on from CONVEYOR_NOW '${CONVEYOR_NOW:-}': each must be whole seconds" >&2; return 2; }; export CONVEYOR_NOW=$((10#${CONVEYOR_NOW:-$(date +%s)} + 10#$1)); }
+clock_advance() { [[ $1 =~ ^[0-9]+$ && ${CONVEYOR_NOW:-0} =~ ^[0-9]+$ ]] || { echo "clock_advance: '$1' s on from CONVEYOR_NOW '${CONVEYOR_NOW:-}': each must be whole seconds" >&2; return 2; }; export CONVEYOR_NOW=$((10#${CONVEYOR_NOW:-$EPOCHSECONDS} + 10#$1)); }
 # Fails naming each line of the records file the record check refuses, with its field. A case that proves a writer's
 # line checks calls this, not `loop check`: that sets a refused line aside and exits 0. checkrecs: that check alone.
 checkrecs() { python3 -S "$SRC/pylib/state.py" - check -; }
@@ -429,7 +430,7 @@ caseown() {
 # The per-file fixture, every case's, made once a run in $FIXTURE (fixture(); a case may call it again with $R and
 # $STUB set), as a card runs each test file alone (tests(), lib/testrun.sh): main commits
 # a.txt's stub test file a.test.sh and .conveyor/test-links.json linking a.txt to it, and pushes them; the pack's
-# test.fileCommand is the stub $STUB/file-cmd (the test command the fixture's pack gives: $STUB/mainrun-cmd on main, else
+# test.fileCommand is the stub $STUB/file-cmd ($STUB/mainrun-cmd on main, else
 # $STUB/test-cmd), and test.command is that stub too. push.check is false, so a landing runs no linked test before its
 # push (a case of that check turns it on). So a card that changes a.txt runs a.test.sh alone, through test.fileCommand.
 # The run of a card's tests before its first review (cardland.sh pretest(): in the card's worktree, cards/<card>,
@@ -478,11 +479,11 @@ fixture() { # <folder>
   # The CLIs are the shared stubs (stubs/README.md): a case sets their answers with files in $STUB.
   cp "$SRC/tests/stubs/gh" "$SRC/tests/stubs/claude" "$SRC/tests/stubs/codex" "$SRC/tests/stubs/opencode" "$STUB/" || return 1
   # The project pack: the test pack (lib/test-pack.json, no checks) with its own card rules and hooks
-  # (lib/test-card-rules.md, lib/test-hooks.json, above), never this repo's .conveyor/, the stub as its test command, the case's stub's ruling log, the stub models m and x allowed, a live record every
+  # (lib/test-card-rules.md, lib/test-hooks.json, above), never this repo's .conveyor/, the stub as its test command (filemode, above), the case's stub's ruling log, the stub models m and x allowed, a live record every
   # 0.2 s, no wait for GitHub to close an issue, no pause before a review with no verdict runs again, a made-up owner,
   # Dana, and no monthly test-speed survey (a `serve` run at 03:00 on the 1st would file one: tests/survey.test.sh turns it on). The ruling
   # log is in the case's stub folder, __STUB__ until setup names it.
-  jq '.test.command = "case $PWD in */mainrun/*) [ ! -f \"$STUB/mainrun-cmd\" ] || . \"$STUB/mainrun-cmd\" ;; *) . \"$STUB/test-cmd\" ;; esac" | .test.survey = false | .rulings.log = "__STUB__/rulings" | .owner.name = "Dana"
+  jq '.test.survey = false | .rulings.log = "__STUB__/rulings" | .owner.name = "Dana"
       | .models.allowed.claude += ["m"] | .models.allowed.codex += ["x"] | .tunables += {live: 0.2, closeWait: 0, reviewPause: 0}' \
     "$SRC/lib/test-pack.json" > "$R/.conveyor/project.json" || return 1
   filemode
@@ -608,9 +609,10 @@ os.execvp(sys.argv[2], sys.argv[2:])' "$BASHPID")
   # A case that ended is named in cases/ok, cases/failed and cases/timedout before its running mark goes (case_named).
   [ -z "$mark" ] || case_named "$mark"
   # Its record, which the loop reads before the output's lines (testrun.sh testfails()): {file, case, result, sec},
-  # its file CASE_RUNFILE, in a file of its own under results/, so no other worker's output can mix with it or take
-  # its case.
-  [ -z "$mark" ] || { mkdir -p "$CONVEYOR_TEST_LOG/results" && caserec "$CASE_RUNFILE" "$CASE" "$end" "$(cat "$T/$CASE.sec" 2>/dev/null)" >"$CONVEYOR_TEST_LOG/results/$CASE"; }
+  # its file CASE_RUNFILE (in a --per-file-report run, its case file as named, the name of its `== <file>` block:
+  # pfr_report()), in a file of its own under results/, so no other worker's output can mix with it or take its case.
+  local rf=$CASE_RUNFILE; [ -z "${PFR:-}" ] || rf=${PFR_FILES[${PFR_OF[$CASE]}]}
+  [ -z "$mark" ] || { mkdir -p "$CONVEYOR_TEST_LOG/results" && caserec "$rf" "$CASE" "$end" "$(cat "$T/$CASE.sec" 2>/dev/null)" >"$CONVEYOR_TEST_LOG/results/$CASE"; }
   [ -e "$T/$CASE.rc" ] || echo "FAIL [$CASE]: the case's keeper did not start, or was ended before the case was: $(cat "$T/$CASE.keeper" 2>/dev/null)" >> "$T/$CASE.out"
   [ "$(cat "$T/$CASE.rc" 2>/dev/null)" != 0 ] || { echo "ok $CASE" >> "$T/$CASE.out"; chmod -R u+w "$T/$CASE" 2>/dev/null; rm -rf "${T:?}/${CASE:?}"; } # a passed case's folder goes now: a run of every case file kept thousands until its end, past its temp share (testTmpMB); a failed one's stays to be read
   # Told to end from here, it prints the output once, here, and then ends as told: the trap above would print it again
@@ -793,7 +795,7 @@ case_end() {
   while [ -n "$(case_left "$1")" ] && [ "${EPOCHREALTIME//[!0-9]/}" -lt "$end" ]; do
     command sleep 0.1
   done
-  # lint-traps: case_kids leaves out this subshell, a child of the case's shell while it lists them
+  # lint-traps: case_kids leaves out this subshell, a child of the keeper while it lists them
   while left=$(case_kids "$BASHPID"); [ -n "$left" ]; do for k in $left; do wait_end "$k"; done; done
   kill -KILL -- "-$1" $(case_left "$1") 2>/dev/null || :
 }
