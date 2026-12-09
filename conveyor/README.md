@@ -3355,8 +3355,8 @@ checks and tests ran (while it was away, during its tests or before its landing)
 then. When it applies there unchanged, or merges there three-way with no conflict (the same added and removed lines;
 only the lines around them moved), its product checks run again and it lands on the tests it already passed. This is
 also true when the cards that landed since use a test file that its change also uses. A change a session had to rework
-to fit is reviewed and tested again (not one it changed only in documentation files), and one whose test files were
-merged keeping both sides is tested again. If the change no longer applies to main, it is fitted onto main as before.
+to fit is reviewed and tested again (not one it changed only in the documentation files that conflicted), and one
+whose test files were merged keeping both sides is tested again. If the change no longer applies to main, it is fitted onto main as before.
 Two changes that each passed alone can fail together. The card's tests do not run again to find this. The failure shows
 on main, as main red, and the main-red fix card fixes it.
 

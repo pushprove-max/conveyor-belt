@@ -262,6 +262,12 @@ fithigh() { # <worktree> <files that conflict, one a line> <the merge with its m
   printf -- '- %s\n' "${why[@]}"
   [ -z "$d" ] || printf '\nThe merge, from the conflicts with their markers to the text that replaced them:\n```diff\n%s\n```\n' "$d"
 }
+# The files git named in <why> (land()'s "rebase onto main conflicts: ..." text), one a line, each once (conflictof(),
+# docsdoubt() in lib/cardland.sh).
+conflictfiles() { # <why>
+  sed -nE -e 's/^error: patch failed: (.+):[0-9]+$/\1/p' -e 's/^error: (.+): patch does not apply$/\1/p' -e 's/^U (.+)$/\1/p' \
+    -e "s/^Applied patch to '(.+)' with conflicts\\.\$/\\1/p" -e 's/^CONFLICT \([^)]*\): Merge conflict in (.+)$/\1/p' <<<"${1#rebase onto main conflicts: }" | awk '!s[$0]++'
+}
 # What a landing conflict hit, as the reason of the start lines of the rebuild or port that follows it (landconflict(),
 # lib/cardland.sh), which the Board shows (track.jq conflictwhy): {reason: "Conflict in <files> with <by>"}, up
 # to three of the files git named in <why> (land()'s "rebase onto main conflicts: ..." text), and from the message of
@@ -270,8 +276,7 @@ fithigh() { # <worktree> <files that conflict, one a line> <the merge with its m
 # {} when git named no file. Bug: the Board gave every conflict the same reason, with no word on what conflicted.
 conflictof() { # <worktree> <base commit, or ""> <why>
   local f=() by=''
-  mapfile -t f < <(sed -nE -e 's/^error: patch failed: (.+):[0-9]+$/\1/p' -e 's/^error: (.+): patch does not apply$/\1/p' -e 's/^U (.+)$/\1/p' \
-    -e "s/^Applied patch to '(.+)' with conflicts\\.\$/\\1/p" -e 's/^CONFLICT \([^)]*\): Merge conflict in (.+)$/\1/p' <<<"${3#rebase onto main conflicts: }" | awk '!s[$0]++')
+  mapfile -t f < <(conflictfiles "$3")
   [ ${#f[@]} -gt 0 ] || { echo '{}'; return 0; }
   [ -z "$2" ] || by=$(git -C "$1" log -1 --format=%B "$2..refs/heads/$BRANCH" -- "${f[@]}" 2>/dev/null | sed -nE -e 's/^Closes #([0-9]+)$/#\1/p' -e 's/^Conveyor card ([^ ,]+)(, branch [^ ]+)?$/card \1/p'); by=${by%%$'\n'*}
   jq -cn --arg by "$by" '$ARGS.positional as $f | ($f | length) as $n | {reason: ("Conflict in "
@@ -553,7 +558,7 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     # lib/dwwhy.sh: the reply the last Done-when check read, again on the tree it left), and its tests run whole, a merge in doubt (<worktree>.whole, tests()): no pass of the change before it is kept (rerunsince()).
     t=$(jq -c '. + {reason: "main moved since the card'"'"'s change was made, and the change no longer applied to it"}' <<<"$t")
     if [ -n "$mt" ] && git -C "$3" add -A 2>/dev/null && inconflicts "$3" "$mt" "$cf"; then record "$1" "$2" fix ok "$t"
-    else rm -f "$3.rerun"; echo 'merge in doubt: the session that brought the change onto main edited it outside the conflicts' > "$3.whole"; checkedgate "$1" "$2" "$3" "$6" "$4" fix "$t" || { fitrec "$1" "$2" failed session "$fs"; return 1; }; fi
+    else rm -f "$3.rerun"; indoubt "$3" 'merge in doubt: the session that brought the change onto main edited it outside the conflicts'; checkedgate "$1" "$2" "$3" "$6" "$4" fix "$t" || { fitrec "$1" "$2" failed session "$fs"; return 1; }; fi
     # A main-red fix card whose session left no change (main may already hold its fix, from another card) closes when
     # its cases pass on main, or blocks naming those that fail (redfix.sh rednochange(), issue 2623); its patch is
     # no change on main, so a newer fix card that holds its cases replaces it.
@@ -562,6 +567,8 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     parsecheck=1; rm -f "$3.base"; fitrec "$1" "$2" ok session "$fs"
     # A clash in documentation alone (a README), and a session that changed nothing outside it: the card's review and
     # its test pass stand (tested()), so only its landing gate and its product checks run before it lands. It claims again, as one that kept its claim.
+    # A merge in doubt (the session edited outside the conflicts, a second *.md file too: indoubt()) keeps no pass, and
+    # tested() writes none on it, so cardtest() runs its tests whole (tests()).
     if [ -n "$docs" ] && [ "$(cardpatch "$3" ':(exclude)*.md')" = "$docs" ]; then [ -z "$dp" ] || tested "$3"; continue; fi
     moved=2
     [ -z "$away" ] || return 2
@@ -588,7 +595,7 @@ cardpatch() { local p r; p=$(git -C "$1" diff --cached --binary --no-renames -U0
 # so that git maintenance (gc) keeps it after a fix round replaced the change: a judge replay rebuilds from it the change
 # that review read (lib/replay.sh). Empty when git cannot write the tree; a ref git cannot write leaves the tree unheld.
 heldtree() { local t; t=$(git -C "$1" write-tree 2>/dev/null) && [ -n "$t" ] || return 0; git -C "$1" update-ref "refs/conveyor/reviewed/$t" "$t" 2>/dev/null; printf '%s\n' "$t"; } # <worktree>
-tested() { [ ! -e "$1.ready" ] || readyput "$1" 'del(.units, .cases, .kept) + {tested: true, tree: $t, head: $h, patch: $p, since: now} + if $u then $u | {units, cases, kept} else {} end' \
+tested() { [ ! -e "$1.whole" ] && [ -e "$1.ready" ] || return 0; readyput "$1" 'del(.units, .cases, .kept) + {tested: true, tree: $t, head: $h, patch: $p, since: now} + if $u then $u | {units, cases, kept} else {} end' \
   --arg t "$(git -C "$1" write-tree)" --arg h "$(git -C "$1" rev-parse HEAD)" --arg p "$(cardpatch "$1")" --argjson u "$(jq -ce objects "$1.passed" 2>/dev/null || echo null)" || rm -f "$1.ready"; } # <worktree>
 # <worktree>.ready rewritten by <jq filter> (with its jq args), under <worktree>.ready.lock, which readyrm() takes too;
 # nothing when it has none, 1 when it could not be written.
@@ -607,6 +614,15 @@ readyrm() { # <worktree>
   local lock
   { exec {lock}>>"$1.ready.lock"; } 2>/dev/null && flock "$lock" || { rm -f "$1.ready"; return; }
   rm -f "$1.ready"; exec {lock}>&-
+}
+# A merge in doubt (a session that brought the change onto main edited it outside the conflicts: settle(), docsdoubt()
+# in lib/cardland.sh): <worktree>.whole holds <why>, so tests() runs whole, and no pass of the change stands until a
+# run passes on it. Its pass comes off <worktree>.ready here, as fastapply's does (untested(), pylib/claim/settle.py),
+# and tested() writes none while .whole is there: tests() takes .whole away as its run starts, so a run that gave no
+# result leaves its retry no pass to keep (testedhere(): the patch-id has no line numbers, so it cannot tell).
+indoubt() { # <worktree> <why>
+  readyput "$1" 'del(.tested)' || readyrm "$1"
+  printf '%s\n' "$2" > "$1.whole"
 }
 # Whether they passed on the change it holds now: the same staged change, on whatever commit (owner, 2026-11-13: a
 # change that passed its tests and still applies to a main that moved is not tested again; each landing made every

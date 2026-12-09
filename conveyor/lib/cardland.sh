@@ -107,7 +107,8 @@ cardready() {
 # again (this loop again) or '' (on).
 cardlanding() {
   # Back from the landing rebuild with its change outside documentation the one that passed its tests (docpass): it
-  # lands on that run (tested(), lib/claim.sh), with only its landing gate and its product checks run again.
+  # lands on that run (tested(), lib/claim.sh), with only its landing gate and its product checks run again; a rebuild
+  # in doubt (docsdoubt()) does not: tested() writes no pass on it.
   [ -z "$docpass" ] || { [ "$docpass" != "$(cardpatch "$wt" ':(exclude)*.md')" ] || tested "$wt"; docpass=''; }
   away=''; jq -e '.away == true' "$wt.claim" >/dev/null 2>&1 && away=1
   trc=''
@@ -722,6 +723,28 @@ yesbase() { # <issue>
     < <(jq -r --argjson n "$1" --arg st "$ST" 'select(.issue == $n and .step == "blocked" and (.kept // "") != "") | "\($st)/\(.kept)/\(.card).approvals"' < <(stdb ask issue retried "$1" 2>/dev/null) 2>/dev/null)
   printf '%s' "$v"
 }
+# Whether the rebuild of a card that clashed in documentation alone (landconflict()) is a merge in doubt: it changed a
+# file that did not conflict (<why>: conflictfiles(), lib/claim.sh) to other text than the reviewed change
+# (<worktree>.patch, made on <old>) made of it, or main changed that file too. The patch-id cannot tell: it has no line
+# numbers, so a line moved under another heading keeps it. Then the merge is in doubt (indoubt(), lib/claim.sh): no
+# pass stands and tests() runs whole. A git step that fails counts as doubt.
+docsdoubt() { # <worktree> <old> <why>
+  local d rt nt h fs=() f r=0
+  local -A cf=()
+  d=$(mktemp -d) || r=1
+  # rt: the tree the reviewed change made on <old>; nt: the rebuild's, on main at h; d/files: the files either changed.
+  [ $r = 1 ] || { rt=$(export GIT_INDEX_FILE=$d/index; git -C "$1" read-tree "$2" && git -C "$1" apply --cached "$1.patch" && git -C "$1" write-tree) \
+    && h=$(git -C "$1" rev-parse HEAD) && nt=$(git -C "$1" write-tree) && git -C "$1" diff -z --name-only --no-renames "$2" "$rt" > "$d/files" \
+    && git -C "$1" diff -z --name-only --no-renames "$h" "$nt" >> "$d/files"; } 2>/dev/null || r=1
+  if [ $r = 0 ]; then
+    while IFS= read -r f; do [ -z "$f" ] || cf["$f"]=1; done < <(conflictfiles "$3")
+    # The files the reviewed change or the rebuild changed, but the ones that conflicted.
+    while IFS= read -r -d '' f; do [ -n "${cf["$f"]:-}" ] || fs+=(":(literal)$f"); done < <(sort -zu "$d/files")
+    [ ${#fs[@]} = 0 ] || { git -C "$1" diff --quiet "$2" "$h" -- "${fs[@]}" && git -C "$1" diff --quiet "$rt" "$nt" -- "${fs[@]}"; } 2>/dev/null || r=1
+  fi
+  [ -z "$d" ] || rm -rf "$d"
+  [ $r = 0 ] || indoubt "$1" 'merge in doubt: the rebuild that brought the change onto main edited it outside the conflicts'
+}
 # A landing that did not land (its reason in t): the one rebuild of a GO card whose change no longer applies to main,
 # or else the one port of a finished loop; else the card blocks. go: next (review the rebuilt or ported change).
 landconflict() {
@@ -745,9 +768,10 @@ landconflict() {
       block "$c" "$n" "$wt" "rebase: $t"; return; }
     checked "$c" "$n" "$wt" "$issue" "$sprompt" rebase "$(jq -c --arg r "$why" '. + {reason:$r}' <<<"$t")" || return
     # A clash in documentation alone (a README) and a rebuild that changed nothing outside it: the review and the test
-    # pass stand (kept, docpass), and only the product checks run before it lands. A merge session: its files are
-    # checked to parse before any test runs (parsecheck).
-    parsecheck=1; cardgit "$wt" add -A || ! cardhung "$c" "$n" "$wt" rebase || return 0; if [ -n "$docs" ] && [ "$(cardpatch "$wt" ':(exclude)*.md')" = "$docs" ]; then kept=1; else docpass=''; fi
+    # pass stand (kept, docpass), and only the product checks run before it lands; its tests run whole when it edited
+    # a file outside the conflicts, a second *.md file too (docsdoubt()). A merge session: its files are checked to
+    # parse before any test runs (parsecheck).
+    parsecheck=1; cardgit "$wt" add -A || ! cardhung "$c" "$n" "$wt" rebase || return 0; if [ -n "$docs" ] && [ "$(cardpatch "$wt" ':(exclude)*.md')" = "$docs" ]; then kept=1; docsdoubt "$wt" "$old" "$why"; else docpass=''; fi
     go=next; return
   fi
   # The port `retry` would start, with no owner action: a card whose review loop finished (its one rebuild done, or a
