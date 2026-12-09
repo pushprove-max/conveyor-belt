@@ -411,6 +411,17 @@ t_snapkeptreleased() {
   [ "$s" = '[[{"kind":"parent"}],"2026-12-01T00:00:00Z"]' ] || fail "the released follow-up #51 of the kept snapshot: reasons and released are $s"
 }
 
+# Bug it catches: a `control now` given after the kept snapshot's build began was in no `now:` line of `foreman
+# status` (its control.now) until the next build; a record whose order does not read leaves the kept order.
+t_snapkeptnow() {
+  local s c=c20261117T100000-r-0
+  setup '[]'
+  keptsnap '{"control": {"now": [], "order": [4]}}'
+  jq -cn --arg c "$c" '{now: [$c, 7], order: "x"}' > "$ST/control.json" || fail "the control record could not be written"
+  s=$(keptread | jq -c '.control | [.now, .order]')
+  [ "$s" = "[[\"$c\",7],[4]]" ] || fail "the kept snapshot after control now $c 7 (order not a list): now and order are $s"
+}
+
 # Bug it catches: a question asked in the second the kept snapshot's build began is in that snapshot, and its line
 # counts as one since (time at snapshotAt or later), so ASKSNOW took the unanswered question out of needsYou.asks.
 t_snapkeptasksame() {

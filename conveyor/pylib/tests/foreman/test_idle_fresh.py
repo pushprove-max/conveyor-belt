@@ -150,6 +150,16 @@ class Paused(unittest.TestCase):
         self.assertEqual([idle_fresh.lineof(x) for x in lines], [("acme", lines[0][6:]), ("acme", lines[1][6:]), None, None])
 
 
+class Unread(unittest.TestCase):
+    def test_only_the_line_held_before_is_held_back(self):
+        # Bug it catches: a check that holds back every record that does not read whenever any line was held back before
+        # (a .later file) delays beta's new idle wake while its host is down. Only alpha's line, held back before, is held
+        # back again; beta's keeps its wake, as the watcher marked its key reported.
+        with mock.patch.object(idle_fresh.common, "recmain", return_value="/nonexistent"), \
+                mock.patch.object(idle_fresh.common, "ask", return_value=(124, "")):
+            self.assertEqual(idle_fresh.readall(["alpha", "beta"], {"alpha"}), ({}, ["alpha"]))
+
+
 def fd_open(fd):
     """True when fd is an open file descriptor of this process."""
     try:

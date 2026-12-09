@@ -121,5 +121,38 @@ class StuckRecheck(Watcher):
         self.assertEqual(self.stuck([SILENT, GONE], (124, "")), [GONE])
 
 
+class KeptKeys(Watcher):
+    """Record.rows() of a snapshot read whole that cannot say whether a reported problem cleared: its key stays in the
+    rows the poll writes to conveyor-reported.txt, so the next poll that lists the problem does not wake again."""
+
+    def keys(self, snap, seen):
+        with open(R.SEEN, "w", encoding="utf-8") as fh:
+            fh.write(seen)
+        snap = dict(snap, recordsNewer=False, queue={"next": []}, open={"held": []},
+                    health={"loop": True, "gh": True, "blocked": [], "waiting": [], "stuck": [], "time": T})
+
+        def ask(repo, main, what, *a, **k):
+            return (0, json.dumps(snap)) if what == "snapshot" else (124, "")
+        with mock.patch.object(R, "ask", side_effect=ask), mock.patch.object(R.Record, "asked", return_value=set()), \
+                mock.patch.object(R, "owed_lines", return_value='[[5, "OWED check the pane", 123]]'):
+            r = self.record()
+            rows = r.rows()
+        self.assertEqual(r.outcome, "ok", f"the snapshot read whole: {common._read(r.errf)}")
+        return [R.f(x, 1) for x in rows]
+
+    # Bug it catches (#1961's follow-up): a snapshot built before a control change (controlNewer) has no idle row, so
+    # the reported idle key left conveyor-reported.txt with its marker, and two polls of the rebuilt snapshot woke the
+    # Foreman again for the same idle belt.
+    def test_control_change_keeps_the_idle_key(self):
+        open(f"{self.t}/conveyor-idle-acme.txt", "w", encoding="utf-8").close()
+        self.assertIn("idle", self.keys({"controlNewer": True, "belt": []}, "acme/idle\n"))
+        self.assertTrue(os.path.exists(f"{self.t}/conveyor-idle-acme.txt"), "the idle marker")
+
+    # Bug it catches: a history read that timed out dropped the owed-check row woken before (its issue pushed only in
+    # the history), so its key left conveyor-reported.txt and the next good history read woke the same check again.
+    def test_history_timeout_keeps_the_owed_key(self):
+        self.assertIn("owed:5:123", self.keys({"controlNewer": False, "belt": [{"issue": 9, "step": "build"}]}, "acme/owed:5:123\n"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -186,15 +186,20 @@ def _last(rec):
     return vs[-1] if vs and all(isinstance(v, dict) for v in vs) else None
 
 
-def keepkeys(rec):
-    """The reported keys that stay reported while gh did not list the open issues: health's before null (views.sh),
-    the snapshot's open null (snapshot.sh)."""
+def keepkeys(rec, hist=True):
+    """The reported keys that stay reported while the read cannot say whether their problem cleared: while gh did not
+    list the open issues, health's before null (views.sh), the snapshot's open null (snapshot.sh); while the control
+    record changed after the snapshot was made (controlNewer: idle.idle_of() calls no such snapshot idle), the idle
+    keys, or the next two polls of the rebuilt snapshot woke again for the same idle state; while the history was
+    asked for and did not read (hist False: Record.history()), the owed-check keys, or the next good history read woke
+    again for the same check."""
     v = _last(rec)
+    keep = [] if hist else ["owed:"]
     if v is None:
-        return ""
+        return "|".join(keep)
     h = v.get("health")
-    return "|".join(([] if not isinstance(h, dict) or h.get("before") is not None else ["before:"])
-                    + (["benefit:"] if v.get("open") is None else []))
+    return "|".join(keep + ([] if not isinstance(h, dict) or h.get("before") is not None else ["before:"])
+                    + (["benefit:"] if v.get("open") is None else []) + (["idle"] if v.get("controlNewer") is True else []))
 
 
 def ghread(rec):
@@ -225,7 +230,7 @@ class Record:
         self.owed = owed_lines(repo)
         self.rec, self.cur, self.hcur, self.nb = "", [], [], ""
         self.first, self.goes, self.fails = now, False, 0
-        self.tried, self.outcome, self.used = False, "ok", "snapshot"
+        self.tried, self.outcome, self.used, self.histread = False, "ok", "snapshot", True
 
     def args(self, health=False):
         a = ["--argjson", "push", str(PUSH_S), "--argjson", "now", str(self.now), "--argjson", "poll", str(POLL)]
@@ -293,7 +298,8 @@ class Record:
         if common_wake.has_object(self.rec):
             keepsnap(self.repo, self.rec)
             self.rec = common_wake.recheck(self.repo, self.main, self.rec, self.errf)
-        kept = self.kept() if self.history(limit) else "[]"
+        self.histread = self.history(limit)
+        kept = self.kept() if self.histread else "[]"
         rc, self.cur = problems(self.rec, *self.args(), "--argjson", "await", self.awaited, "--argjson", "kept", kept,
                                 "--argjson", "owed", self.owed, "--slurpfile", "hist", self.histf, "--slurpfile", "kinds", KINDS, err=self.errf)
         return rc
@@ -448,10 +454,16 @@ class Record:
     def ok(self):
         """The rows of a record that read."""
         rm(self.down)
-        keep = keepkeys(self.rec)
+        keep = keepkeys(self.rec, self.histread)
         p = self.repo + "/"
+        # A kept key goes in once, and not when the read made its row again (an owed check whose landing the snapshot
+        # still lists): else each poll wrote it to conveyor-reported.txt once more, and the next kept all its copies.
         if keep:
-            self.cur += [x[len(p):] + "\t\t\t" for x in seen_list() if x.startswith(p) and re.match(f"({keep})", x[len(p):])]
+            have = {f(x, 0) for x in self.cur}
+            for k in dict.fromkeys(x[len(p):] for x in seen_list() if x.startswith(p) and re.match(f"({keep})", x[len(p):])):
+                if k not in have:
+                    self.cur.append(k + "\t\t\t")
+                    have.add(k)
         # Either form of the idle row (idle.idlerow(): idle, or paused with released cards that wait) needs this marker.
         if not any(idle.iskey(f(x, 0)) for x in self.cur):
             rm(self.idle)

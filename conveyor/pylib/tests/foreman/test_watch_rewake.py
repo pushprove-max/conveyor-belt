@@ -72,6 +72,29 @@ class CancelledHeldFile(Watcher):
             self.assertEqual(p.hnew[1:], want, f"conveyor-held.txt next, with await-acme.txt {wait!r}")
 
 
+class LastBlockedBeforeReidle(Watcher):
+    # Bug it catches: in a two-project group the last record read (beta) never woke early, so its newly blocked card
+    # waited for reidle()'s snapshot ask of the idle record alpha, which can hang until the ask's limit, before it
+    # went in pending.
+    def test_blocked_wake_goes_before_the_idle_reread(self):
+        self.addCleanup(setattr, R, "RECS", R.RECS)
+        R.RECS = [("alpha", self.t), ("beta", self.t)]
+        rows = {"alpha": ["alpha\tidle\tidle\t\talpha is idle"], "beta": ["beta\tblocked:c1\tblocked\t#7\t#7 is blocked"]}
+        seen = []
+
+        def put(text):
+            seen.append(("put", text.split("\n")[0]))
+            return True
+
+        def ask(repo, *a, **k):
+            seen.append(("ask", repo))
+            return 124, ""
+        with mock.patch.object(R.Record, "rows", lambda r: rows[r.repo]), mock.patch.object(R, "ask", side_effect=ask), \
+                mock.patch.object(common, "pending_put", side_effect=put), mock.patch.object(W, "ended", return_value=False):
+            self.assertEqual(W.Poll(NOW).run(), 0)
+        self.assertEqual(seen[:2], [("put", "Conveyor: beta: blocked: #7"), ("ask", "alpha")], "the poll's wakes and asks in order")
+
+
 class StuckHealthUnread(Watcher):
     # Bug it catches: with health not read, the stuck list kept only entries naming a gone or stopped process or a long
     # wait, so a test step whose process is gone (health names no process for a step that is not a session), an overdue

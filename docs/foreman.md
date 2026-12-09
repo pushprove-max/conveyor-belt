@@ -210,7 +210,13 @@ see only that project. It shows:
 - the pinned order that `control order` sets, first to last, as `pinned: #6 c20261101T000001-alpha-0`: an issue
   by its number, a card with no GitHub issue by its card ID
 - the issues and cards that `control now` adds, which the next pick starts before the pinned order, as
-  `now: #9 c20261101T000002-alpha-0`
+  `now: #9 c20261101T000002-alpha-0`. A `control now` or `control order` shows on these lines at once, also before
+  the next snapshot is made.
+- when the control record changed after the snapshot was made, `the control record changed after the snapshot (as of
+  <time>): its pinned and now lines can be behind`. These two lines stay behind only when the control record cannot
+  be read.
+- when GitHub did not list the open issues, `held: unknown, the open issues could not be read` in place of the held
+  issues
 - with `laneLend` off, each kind of queued card that no lane takes, as `no lane takes test cards: 2 queued (Rules,
   Lanes)`. To start them, give a lane that kind on the Rules tab (**Lanes**), or turn `laneLend` on. With `laneLend`
   on, a lane starts a card of another kind only while the queue has no card of its own kinds, so the line goes away
@@ -361,7 +367,8 @@ seconds again:
   ([Blocked cards in a row](configuration.md#blocked-cards-in-a-row)).
 - A project is idle, with nothing on the belt and nothing to pick, on two polls in a row: the wake says "Conveyor is
   idle". When the host file has two records or more, the watcher reads the snapshot of each idle project again at the
-  end of the poll. If the project is still idle, its idle wake comes at once, in a wake of its own. A project that is
+  end of the poll. If the project is still idle, its idle wake comes at once, in a wake of its own. A blocked card or
+  a change that waits for your yes, found in the same poll, does not wait for this read: its wake comes first. A project that is
   not idle at that read, for example after a `control release` or a `shut --done`, gives no idle wake. An idle wake
   that waits for the end of a Foreman turn is checked again before the Foreman gets it. If the project is no longer
   idle then, the wake leaves out its idle line. When two or more projects wait with an idle line, the Foreman gets

@@ -30,7 +30,8 @@ PUSHED = r'''def pushed($hist): [.health.unpushed | arrays | .[] | objects | .ca
 # (rows.jq), its blocked and stuck lines (who) with " (card <id>)", as follow-ups share a name; one of no name by its card ID.
 REF = r'''def ref: (.name | strings) // (.issue | numbers | select(. > 0) | "#\(.)") // (.card | strings) // "#\(.issue)"; def who: ref + (if (.name | type) == "string" and (.card | type) == "string" then " (card \(.card))" else "" end);'''
 
-ONE = r'''def one: tostring | gsub("\\s+"; " ") | .[0:240];'''
+# A line's text on one line (squeeze), cut at onecap characters (one): a check of whether a text fits uses the same two.
+ONE = r'''def squeeze: tostring | gsub("\\s+"; " "); def onecap: 240; def one: squeeze | .[0:onecap];'''
 
 # A snapshot's problems, one per line: <key> TAB <kind> TAB <issue numbers, "#n" by spaces> TAB <text>. Fails for
 # anything but a snapshot holding a health record. idle is a candidate here: record() reports it on its second poll.
@@ -243,7 +244,7 @@ PROBLEMS_BODY = r'''
         elif $k == "engines" then ["engines\($id)", "engine update not taken", "", "the plugin commit \(.commit // "") was not taken: \(.reason // "")" | one]
         elif $k == "testRules" then ["testRules\($id)", "test issues held", "", "the test rules matched \(.matched) files, over the cap of \(.cap) a day, so they filed none" | one]
         elif $k == "prices" then (.models | arrays | map(tostring) | select(. != [])) as $m | ($m | length) as $c | "\($c) models the belt runs or offers have no price; add them on the Board (Rules, Model prices) or with conveyor.sh prices add or prices alias" as $h | " (conveyor.sh prices missing lists them)" as $w
-          | def names($i): if $i == 0 then $h + $w elif $i == $c then "\($h): \($m | join(", "))" else "\($h): \($m[0:$i] | join(", ")) and \($c - $i) more\($w)" end; ([range(1; $c + 1) | select(names(.) | gsub("\\s+"; " ") | length <= 240)] | last // 0) as $n | ["prices:\($m | join(","))", "models with no price", "", names($n) | one] # advice first, then whole names that fit in 240 characters (#2008)
+          | def names($i): if $i == 0 then $h + $w elif $i == $c then "\($h): \($m | join(", "))" else "\($h): \($m[0:$i] | join(", ")) and \($c - $i) more\($w)" end; ([range(1; $c + 1) | select(names(.) | squeeze | length <= onecap)] | last // 0) as $n | ["prices:\($m | join(","))", "models with no price", "", names($n) | one] # advice first, then whole names that fit in 240 characters (#2008)
         elif $k == "asks" then ["asks\($id)", "card asks you", $n, "\(if $n == "" then who else "\($n) (card \(.card // ""))" end) asks you: \(.question // "")" | one] elif $k == "unserved" then ["unserved:\(.kind)", "kind no lane takes", "", "no lane takes \(.kind) cards: \(.count) queued (Rules, Lanes)" | one]
         elif $k == "tests" then ["tests:\(.issue)", "tests failing on main", $n,
           "the whole test fails on main (\(if $n == "" then "no issue filed" else $n end)): \(.cases | if type == "array" then map(tostring) | join(", ") else "no case named" end)" | one]
@@ -295,7 +296,7 @@ HELDWHY = r'''def num: if type == "number" then "#\(.)" else tostring end;
   def heldwhy($h): ($h.reasons | arrays | any(.[]; objects | .kind == "card" and .step == "closed")) as $closed | ((($h.sliceCards // []) | length > 0) and $closed) as $cards | ($cards or ((($h.umbrella // []) | length > 0) and $closed)) as $split
     | if .kind == "you" then (if $split then empty elif (.changed | type) == "string" then "changed by @\(.changed) after your yes: read it again, then control release" else "your hold: control release" end)
     elif .kind == "label" then "label \(.label): remove the label"
-    elif .kind == "rule" then "rule \(.rule): \(if ((.rule | strings | startswith("the line \"")) // false) then "edit the Depends on: line of #\($h.issue)" else "change the rule" end)" elif .kind == "standing" then "rule no live benefit: ask the owner, and on yes comment a \"Benefit approved: <reason>\" line on the issue"
+    elif .kind == "rule" then "rule \(.rule): \(if ((.rule | strings | startswith("the line \"")) // false) then "edit the Depends on: line of \($h.issue | num)" else "change the rule" end)" elif .kind == "standing" then "rule no live benefit: ask the owner, and on yes comment a \"Benefit approved: <reason>\" line on the issue"
     elif .kind == "waits" then "waits for \(.waitsFor | arrays | map(num) | join(" "))"
     elif .kind == "approve" then "waits for your yes"
     elif .kind == "card" and .step == "closed" and $split then (if $cards then ($h.sliceCards | map(select(.state | IN("landed", "ended") | not) | .card + (if .state == "shut" then " (shut)" else "" end)) | "held as the umbrella of a split: \(if . == [] then "each slice landed\(if any($h.sliceCards[]; .state == "ended") then " or was shut" else "" end); the loop closes it at its next turn" else "waits for \(join(" "))" end)") else "split: waits for its parts \($h.umbrella | map(num) | join(" "))" end)
@@ -337,11 +338,16 @@ STATUS_BODY = HELDWHY + r'''
   # Each queued kind no lane takes while laneLend is off (queue.unserved, snapshot.sh). Not "cannot start": the loop can still start one with no lane (a retried issue a card waits on, a main-red fix past the cap: lib/run.sh turnpick()).
   (.queue.unserved | arrays | .[] | objects | "no lane takes \(.kind) cards: \(.count) queued (Rules, Lanes)"),
   ([.queue.order | arrays | .[] | objects | select(.release | strings | . != "")] | group_by(.release)[] | "waits for release \(.[0].release): " + (map(.issue | num) | join(" "))), (.control.order | arrays | select(length > 0) | "pinned: " + (map(num) | join(" "))), (.control.now | arrays | select(length > 0) | "now: " + (map(num) | join(" "))), # the pinned order (control order), first to last, then the now list (control now) the next pick starts before it: an issue as #<n>, a card id as its text
+  # A snapshot built before the last change of the control record (controlNewer, snapprint() in commands/snapshot.sh):
+  # snapheld() lays the record's order and now lists over the kept ones, but keeps them when the record does not read.
+  (select(.controlNewer == true) | "the control record changed after the snapshot (as of \(.snapshotAt // "an unknown time")): its pinned and now lines can be behind"),
   # Each held issue with what holds it and the step that clears it, from its reasons (snapshot.sh, open.held), then when the owner released it (released, #1627); none: the number alone. Then each other open issue the owner released (control.released): one released into the queue.
   # An issue whose landed card is all that holds it and that stays open for unmet Done-when items (landedOpen, a whole number of 1 or more:
   # snapopen.py) waits for no one: it is on a line of its own, not in the held line.
   def lopen: [.landedOpen | numbers | select(. >= 1 and . == floor)] != [];
   ([.open.held | arrays | .[] | objects | select(lopen | not)] | select(length > 0) | "held: " + (map(. as $h | heldtext($h) as $w | ($h.issue | num) + (if $w == "" then "" else " (\($w))" end)) | join(" "))),
+  # open null: gh did not list the open issues (snapshot.sh), so no held line can be made, and the status says so.
+  (select(type == "object" and has("open") and .open == null) | "held: unknown, the open issues could not be read"),
   ([.open.held | arrays | .[] | objects | select(lopen)] | select(length > 0) | "landed, open: " + (map("\(.issue | num) (landed, open for \(.landedOpen) item(s))") | join(" "))),
   ([.open.held | arrays | .[] | objects | .issue] as $hn | [.open.issues | arrays | .[] | objects | .issue] as $on | [.control.released | objects | to_entries[] | (.key | tonumber?) as $n | select(($n | IN($on[])) and ($n | IN($hn[]) | not)) | {n: $n, at: (.value | if type == "object" then .at else . end)}] | sort_by(.n) | select(length > 0) | "released by you: " + (map("\(.n | num) at \(.at)") | join(", "))),
   (.selfheals | objects | healsline), # never a "needs you" (common_wake.py HEALSDEF)

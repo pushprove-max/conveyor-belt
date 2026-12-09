@@ -94,6 +94,31 @@ class StatusAnswered(unittest.TestCase):
         self.assertEqual([x.split(" ? ")[0] for x in rows], ["  #7 answered, resumes", "  #8 waits for your decision"], o.getvalue())
 
 
+class StatusUnknown(unittest.TestCase):
+    """The status says what its snapshot cannot show, in place of a line it leaves out."""
+    OPEN = "held: unknown, the open issues could not be read"
+    CTL = "the control record changed after the snapshot (as of 2026-12-03T22:45:00Z): its pinned and now lines can be behind"
+
+    def lines(self, **top):
+        s = {"snapshotAt": "2026-12-03T22:45:00Z", "recordsNewer": False, "controlNewer": False, "belt": [], "open": {"held": []},
+             "control": {"now": []}} | top
+        with contextlib.redirect_stdout(io.StringIO()) as o:
+            watch_conveyor.status_belt("acme", json.dumps(s), NOW, 0)
+        return o.getvalue().splitlines()
+
+    # Bug it catches: with the GitHub issue list not read (open null) the status printed no held line and no word that
+    # the open issues could not be read, so a held issue looked released.
+    def test_open_issues_not_read_is_said(self):
+        self.assertIn(self.OPEN, self.lines(open=None))
+        self.assertNotIn(self.OPEN, self.lines())
+
+    # Bug it catches: after `control now <card>`, a status read from the kept snapshot built before it printed no now
+    # line and no word that the control record changed since, so the card looked not added.
+    def test_control_change_since_is_said(self):
+        self.assertIn(self.CTL, self.lines(controlNewer=True))
+        self.assertNotIn(self.CTL, self.lines())
+
+
 class StatusKeptSnapshot(unittest.TestCase):
     """status_snap() then status_belt(), as status_one() calls them, with the new read failed or not."""
 

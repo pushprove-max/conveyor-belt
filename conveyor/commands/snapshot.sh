@@ -473,6 +473,16 @@ snapheld() {
             | if .reasons == [] and (.issue | IN($qh[]) | not) then .reasons = [{kind: (if .followup == true then "parent" else "other" end)}] else . end
             | .released = ($rel[.issue | tostring] | if type == "object" then .at else . end | strings // null)) end'
   fi
+  # The same record's now and order lists for control.now and control.order (`control now`, `control order`): a list
+  # of issue numbers and card ids, or none (its defaults' empty list); any other shape leaves the kept list. Bug: a
+  # `control now` given after the build began was in no `now:` line of `foreman status` until the next build. With
+  # the record gone or empty, only a kept list that is not empty can differ, so jq runs only then.
+  if [ -n "$ct" ] || LC_ALL=C grep -qE '"(now|order)":\[[^]]' "$KEPT"; then
+    jf+=' | (if $ctl == "" then {} else ($ctl | fromjson? | objects) // null end) as $cr
+      | if $cr == null then . else (.control | objects) |= reduce ("now", "order") as $k (.;
+          (($cr | if has($k) then .[$k] | select(type == "array" and all(type == "number" or type == "string")) else [] end) // null) as $v
+          | if $v == null then . else .[$k] = $v end) end'
+  fi
 }
 # Of the main-red fix cards started since the build ($z, snapprint()), the one of the commit whose push failed its
 # check (health.pushError.sha) is the push block's fix card when the build named none or named that card (the build
