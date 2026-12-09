@@ -482,8 +482,14 @@ its reply ends with one of two lines:
 - `DONE-OUTSIDE: <what it did and where the evidence is>`: the issue asks for no change to a tracked file, and the
   session did the work outside the repository, for example records in the state folder or issues it filed. The
   session's precheck refuses a line that names a path outside `conveyor/state/` (a file name with no folder, such as
-  `c1.trailers`, too), or no state file and no issue. When the session ends with such a line anyway, the card is
-  blocked with no review, and the reason names each path. Else a reviewer checks each `Done when` item against the evidence that the line names. The reviewer sees each state file that
+  `c1.trailers`, too) that is not an issue comment's link, or no state file, no issue and no comment. When the
+  session ends with such a line anyway, the card is blocked with no review, and the reason names each path. Else a
+  reviewer checks each `Done when` item against the evidence that the line names. For each issue comment that the
+  line names, as `#<n> comment <id>` or by its link (`.../issues/<n>#issuecomment-<id>`), Conveyor reads the comment
+  from GitHub at the review, and the reviewer sees its author, its time and its text cut at 4000 characters. A comment
+  that GitHub does not give shows as "GitHub did not give this comment.", and the review goes on. A comment that is
+  on a different issue than the line names shows the issue it is on, and not its text. The reviewer sees
+  at most 10 comments, and the evidence says how many more the line named. The reviewer sees each state file that
   the line names cut at 4000 bytes, and at most 40000 characters in all. The files that the line names come first,
   then its folders; in a folder, the files that the session changed come first, the smallest first. A file that the
   limit leaves out is counted in the evidence, not shown. For each issue that the line names, the reviewer also sees
@@ -493,8 +499,8 @@ its reply ends with one of two lines:
   `Conveyor: held (waits for #14)`. An issue that is not in the held list (queued, on the belt, or closed) shows
   `Conveyor: not held`. The snapshot is at most 60 seconds old: an older one is built again first. When no snapshot
   can be read or built in 90 seconds, the line is `Conveyor: hold not read`, and the review goes on. The
-  session does not have to run `control hold` to prove that an issue it filed is held. Each line of an issue's text
-  and of a file starts with `> `, so a line in them cannot pass for the hold line.
+  session does not have to run `control hold` to prove that an issue it filed is held. Each line of an issue's text,
+  of a comment and of a file starts with `> `, so a line in them cannot pass for the hold line.
 
 When the reviewer answers GO, Conveyor closes the issue and the card ends as `closed`, not landed. For
 `DONE-OUTSIDE`, the issue's closing comment is the session's report, and the card's reason starts "Done outside
@@ -1617,6 +1623,11 @@ push ends, they show if it passed or failed. A failed push shows the failed test
 output, else the pre-push hook) and the path of its log, on the card too. When the remote still does not have all of
 main as it was at the end of the push, or Push now started no push, they say so. A push by hand that puts main on
 the remote removes the "ahead" text.
+
+A push can fail after its commit is on the remote, for example when the update of the pull request fails. Its cards
+then stay at the push step. When their commits later reach the remote's default branch in another way (you merge the
+pull request on GitHub), the loop's next push turn, or Push now, marks those cards pushed with no push. With Land as
+`pr`, each card names the pull request that merged it.
 
 A push that fails is one of two kinds:
 

@@ -67,15 +67,13 @@ askedby() {
 # willcheck() reads them (lib/willcheck.sh): the move never falls between the two reads. The lock is freed before the
 # caller reads them. Fails when either cannot be read. Bug: a review-retry between two reads left a card blocked in the
 # records and retried in the retried file, and needsask() asked it as blocked by its review again, with its own block
-# as the block review-retry gave back. A line between them, the one character \x1e, no JSON line can hold.
+# as the block review-retry gave back. Each read goes straight into its variable, the lock held by this shell (the
+# group's fd 5) for both. Bug: the two were read as one text and split by bash pattern removal, whose time grows with
+# the square of the text's length, so on large records each needs job (a fork of `serve`) spun on a core for good.
 recsboth() {
   local -n rb_cs=$1 rb_old=$2
-  local rb_l
-  rb_l=$( ( flock -s 5 || exit 1; stdb ask lines cards && printf '\n\x1e\n' && stdb ask lines retried ) 5>>"$STATE.checked.lock") \
-    && [[ $rb_l == *$'\n\x1e'* ]] || return 1
-  # shellcheck disable=SC2034 # rb_cs names the caller's variable (local -n)
-  rb_cs=${rb_l%%$'\n\x1e'*} rb_old=${rb_l#*$'\n\x1e'}
-  rb_old=${rb_old#$'\n'}
+  # shellcheck disable=SC2034 # rb_cs and rb_old name the caller's variables (local -n)
+  { flock -s 5 && rb_cs=$(stdb ask lines cards) && rb_old=$(stdb ask lines retried); } 5>>"$STATE.checked.lock"
 }
 needsask() {
   local dec=$HERE/../.claude/scripts/decision.sh led=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}

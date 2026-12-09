@@ -42,7 +42,7 @@ la_land() { # <n> [<fix rounds>]
 # .cross true is a fork's: listed by its branch name, as GitHub lists it, with isCrossRepository true, and by REST's
 # pulls?head={owner}:<branch> as from the owner's fork o/fork; .cross "gone" as from a deleted fork); a list is
 # newest first (highest number first), at most --limit of them (30 when none is given), of the --state asked (open when
-# none is), as gh lists them, each with a mergedAt once merged (a list of merged ones exits 124, as timeout does, while
+# none is), as gh lists them, each with a mergedAt once merged and the mergeCommit ({oid}) of a merge made here (a list of merged ones exits 124, as timeout does, while
 # $STUB/merged-fail is there); a view gives its state, with its mergedAt and closedAt (or exits 124 while
 # $STUB/view-fail is there); every
 # pr call, and every REST pulls call, is logged in $STUB/pr-calls, and the length of each of its arguments, one a line,
@@ -63,7 +63,7 @@ echo "$*" >> "$STUB/pr-calls"; for a; do echo "${#a}"; done >> "$STUB/pr-arglens
 l=30; s=open; while [ $# -gt 0 ]; do case $1 in --head) h=$2 ;; --base) b=$2 ;; --title) t=$2 ;; --body) printf '%s' "$2" > "$STUB/prbody" ;; --body-file) cat -- "$2" > "$STUB/prbody" ;; --limit) l=$2 ;; --state) s=$2 ;; --merge) shift; continue ;; esac; shift 2; done
 case $c in
   list) [ "$s" != merged ] || [ ! -e "$STUB/merged-fail" ] || exit 124
-    cat "$STUB"/pr.* 2>/dev/null | jq -cs --arg h "$h" --arg b "$b" --argjson l "$l" --arg s "${s^^}" '[.[] | select(.head == $h and .base == $b and .state == $s)] | sort_by(-.number) | .[:$l] | [.[] | {number, url: "https://github.com/o/r/pull/\(.number)", isCrossRepository: (.cross // false), mergedAt: (.mergedAt // (if .state == "MERGED" then "2026-01-02T00:00:00Z" else null end))}]' ;;
+    cat "$STUB"/pr.* 2>/dev/null | jq -cs --arg h "$h" --arg b "$b" --argjson l "$l" --arg s "${s^^}" '[.[] | select(.head == $h and .base == $b and .state == $s)] | sort_by(-.number) | .[:$l] | [.[] | {number, url: "https://github.com/o/r/pull/\(.number)", isCrossRepository: (.cross // false), mergedAt: (.mergedAt // (if .state == "MERGED" then "2026-01-02T00:00:00Z" else null end)), mergeCommit: (if .mergeCommit then {oid: .mergeCommit} else null end)}]' ;;
   repos/*) IFS='&' read -ra q <<<"${c#*\?}"; for i in "${q[@]}"; do case ${i%%=*} in head) h=${i#*=} ;; base) b=${i#*=} ;; state) s=${i#*=} ;; per_page) l=${i#*=} ;; esac; done
     cat "$STUB"/pr.* 2>/dev/null | jq -cs --arg h "$h" --arg b "$b" --argjson l "$l" --arg s "${s^^}" '[.[] | select("{owner}:\(.head)" == $h and .base == $b and .state == $s)] | sort_by(-.number) | .[:$l] | map({number, html_url: "https://github.com/o/r/pull/\(.number)", head: {ref: .head, repo: (if .cross == "gone" then null else {full_name: (if .cross then "o/fork" else "o/r" end)} end)}, base: {ref: .base, repo: {full_name: "o/r"}}})' ;;
   merge) [ ! -e "$STUB/merge-first" ] || . "$STUB/merge-first"
@@ -71,7 +71,7 @@ case $c in
     o=$(cat "$STUB/origin"); export GIT_AUTHOR_NAME=gh GIT_AUTHOR_EMAIL=gh@example.com GIT_COMMITTER_NAME=gh GIT_COMMITTER_EMAIL=gh@example.com
     hd=$(git -C "$o" rev-parse "refs/heads/$(jq -r .head "$STUB/pr.$n")") && bs=refs/heads/$(jq -r .base "$STUB/pr.$n") \
       && m=$(git -C "$o" commit-tree "$hd^{tree}" -p "$bs" -p "$hd" -m "Merge pull request #$n") && git -C "$o" update-ref "$bs" "$m" || exit 1
-    jq '.state = "MERGED"' "$STUB/pr.$n" > "$STUB/pr.new" && mv "$STUB/pr.new" "$STUB/pr.$n"
+    jq --arg m "$m" '.state = "MERGED" | .mergeCommit = $m' "$STUB/pr.$n" > "$STUB/pr.new" && mv "$STUB/pr.new" "$STUB/pr.$n"
     [ ! -e "$STUB/merge-then" ] || . "$STUB/merge-then" ;;
   create) n=$((7 + $(cat "$STUB"/pr.* 2>/dev/null | jq -s length)))
     jq -n --argjson n "$n" --arg h "$h" --arg b "$b" --arg t "$t" --rawfile y "$STUB/prbody" '{number: $n, head: $h, base: $b, title: $t, body: $y, state: "OPEN"}' > "$STUB/pr.$n"

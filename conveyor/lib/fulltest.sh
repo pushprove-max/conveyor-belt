@@ -298,6 +298,10 @@ fulltest() { # [--no-cache] [push | anyway <run id> [--by <who>]]
 # `conveyor.sh push-now` (the Board's "Push now"): what landed and is not pushed, pushed as the loop pushes it while the
 # rule "Push when a card lands" is on, with no full test run: push() of main through the project's pre-push hook, under
 # the card of the newest landing origin lacks, a failure recorded as that card's push line (kind check or transport).
+# When main holds no landed commit origin lacks but landed cards on origin's default branch have no pushed line (a push
+# that failed after its commit reached the remote: issue 3153), it writes their pushed lines with no push
+# (pushfillnow(), lib/push.sh), says how many, and exits 0. Origin's default branch is fetched first (prfetch()), so a
+# pull request merged on GitHub counts.
 # Refused (exit 2), with the reason and nothing pushed, when main holds no landed commit origin lacks, while a full
 # test run holds its lock (Run full test suite, Push landed or Push anyway), or while a release run is under way
 # (relshare()); a refusal is written as the last push (nowrefused()), so the Board and /units say why rather than
@@ -312,7 +316,12 @@ pushnow() {
   flock -n "$lk" || { exec {lk}>&-; nowrefused "a full test run is under way$(jq -r '" (\(.how), since \(.since), on \(.sha[0:12]))"' "$FULLTEST.running" 2>/dev/null)"; return 2; }
   exec {lk}>&-
   sha=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || { echo "conveyor: main could not be read; nothing pushed" >&2; return 1; }
-  o=$(fullowed "$sha") || { nowrefused "no landed commit of main (${sha:0:12}) is unpushed"; return 2; }
+  prfetch > /dev/null 2>&1 || : # origin's default branch as it is now (a pull request merged on GitHub), else as last fetched
+  if ! o=$(fullowed "$sha"); then
+    n=$(pushfillnow 2>/dev/null) && [ "${n:-0}" -gt 0 ] 2>/dev/null \
+      && { echo "conveyor: no landed commit of main (${sha:0:12}) is unpushed; wrote $n pushed lines of landed cards whose commits are on $REMOTE/$BRANCH already"; return 0; }
+    nowrefused "no landed commit of main (${sha:0:12}) is unpushed"; return 2
+  fi
   read -r c n <<<"$o"
   # The share of the release hold is taken here, before the answer says main is pushed, and the job keeps it to its
   # end (RELKEPT, push()): a release run that begins meanwhile waits for the push rather than refusing it.

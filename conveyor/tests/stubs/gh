@@ -164,6 +164,11 @@ case $2 in
   # create below is one more. A number after it that is in neither
   # $STUB/issues.json nor $STUB/deleted was never given: its read below says `gh: Not Found (HTTP 404)`, as gh does.
   repos/*/issues\?*) newest ;;
+  # gh api repos/<o>/<r>/issues/comments/<id>: the comment $STUB/comment.<id> holds (GitHub's JSON), each ask a line of
+  # $STUB/comment-asked; with no such file, GitHub's 404 and gh's exit 1, as for a comment GitHub does not give.
+  repos/*/issues/comments/*) c=${2##*/}; echo "$c" >> "$STUB/comment-asked"
+    [ -f "$STUB/comment.$c" ] || { echo '{"message":"Not Found","status":"404"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
+    cat "$STUB/comment.$c" ;;
   repos/*/issues/[0-9]*/events) n=${2%/events}; n=${n##*/}; q=.; p=''; for a; do [ "$p" != --jq ] || q=$a; p=$a; done
     issues | jq -r --argjson n "$n" "[first(.[] | select(.number == \$n)) | .renames // [] | .[] | {event: \"renamed\", rename: .}] | $q" ;;
   repos/*/issues/[0-9]*) n=${2##*/issues/}; [[ $n =~ ^[0-9]+$ ]] || exit 0; for a; do [[ $a != body=* ]] || { jq -c --argjson n "$n" --arg b "${a#body=}" 'map(if .number == $n then .body = $b else . end)' "$STUB/issues.json" > "$STUB/issues.new" && mv -f "$STUB/issues.new" "$STUB/issues.json"; }; done

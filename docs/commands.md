@@ -422,7 +422,10 @@ Tests:
   files linked to the landings run first when `push.check` or Push after a combined test run is on, then the project's
   pre-push hook. When Push after a combined test run is on (`pushbatch`) and `pushbatchtests` is `all`, every test file of
   the commit runs in place of the linked ones,
-  except the runners of the whole suite. It refuses when nothing waits for a push or a full test run is under way. Use it for
+  except the runners of the whole suite. It refuses when nothing waits for a push or a full test run is under way. When
+  nothing waits for a push but landed cards whose commits are on the remote's default branch have no pushed line (a
+  push failed after the commit reached the remote, then the pull request was merged), it marks those cards pushed, with
+  no push, and says how many lines it wrote. Use it for
   a small change. Use `full-test push` when the whole suite must pass first.
 - `pr merge` merges the open pull request of Land as `pr` now, with a merge commit, whatever the rule Merge PR says
   ([Merge PR](configuration.md#merge-pr)). It fails with GitHub's reason when GitHub refuses the merge. When no pull
@@ -450,8 +453,8 @@ Tests:
   session: the pack's `test.checkCommand`, the commit trailers that the pack's `commit.trailers` requires of the
   files the change adds, and, with an issue number and a file that holds the reply so far, the form of the reply's
   `## Done when` section. When that reply ends with a `DONE-OUTSIDE` line, it lists each path the line names that is not
-  under `conveyor/state/` (a file name with no folder too), and says so when the line names no state file and no issue as `#<number>`: the review of the
-  line can read only those. It also lists the lines of the pages that the change does not change (the `.md` files under
+  under `conveyor/state/` (a file name with no folder too) and is not an issue comment's link, and says so when the line
+  names no state file, no issue as `#<number>` and no issue comment: the review of the line can read only those. It also lists the lines of the pages that the change does not change (the `.md` files under
   `docs/` and each `README.md`) that name a function, command, pack setting or rule key that the change removes or renames, as
   `<page>:<line>: names <name>, which this change removed`. When another pack setting has the same key as the removed
   one (the `on` of each test rule), the name is the full name of the removed setting, such as `test.rules.on`. For a field of a list
