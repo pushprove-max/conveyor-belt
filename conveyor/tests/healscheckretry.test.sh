@@ -65,7 +65,8 @@ hcr_clis() {
     printf '%s\n' '}' 'if [ -e "$STUB/occut" ]; then id=$(grep -oE "^h-[0-9]+" <<<"$in" | sed -n 1p); echo x >> "$STUB/octries-$id"' \
       '  if [ "$id" = h-2 ] && [ "$(wc -l < "$STUB/octries-$id")" = 1 ]; then echo "{\"type\":\"step_start\",\"part\":{}}"' \
       '    echo "{\"type\":\"step_finish\",\"part\":{\"cost\":0.01,\"tokens\":{\"input\":100,\"output\":20,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}}}"' \
-      '    echo "{\"type\":\"step_start\",\"part\":{}}"; exit 124; fi; fi' 'case " $* " in *"#medium "*) echo "{\"type\":\"error\",\"error\":{\"message\":\"Variant unavailable for prov/mod-1: medium\"}}"; exit 1 ;; esac' \
+      '    echo "{\"type\":\"step_start\",\"part\":{}}"; exit 124; fi; fi' 'case " $* " in *"#medium "*) echo "{\"type\":\"error\",\"error\":{\"message\":\"Variant unavailable for prov/mod-1: medium\"}}"; exit 1 ;;' \
+      '  *" -m prov/no-such "*) echo "{\"type\":\"error\",\"error\":{\"message\":\"Invalid model reference: prov/no-such\"}}"; exit 1 ;; esac' \
       "exec \"$SRC/tests/stubs/opencode\" \"\$@\""' <<<"$in"')
   # The model has no variant medium (occheck() runs it so).
   # stub: the shared opencode, after a call of the check tried a write (the shared one has no hook to run before it answers)
@@ -220,6 +221,11 @@ t_healscheckclis() {
   # refused, naming the model and the list; a model is saved with its effort; default takes it off.
   out=$(loop control heals check.first nope-1 2>&1); rc=$?
   [ "$rc" = 2 ] && [[ $out == *"nope-1 is not one of the models"*"gpt-6.1-sol"* ]] || fail "a model the pack does not allow was not refused with the list (exit $rc): $out"
+  # Bug: an OpenCode model the pack does not allow was run by occheck() first, so one OpenCode does not know either
+  # (its stand-in says Invalid model reference) was refused with OpenCode's text, which names no list.
+  out=$(loop control heals check.first opencode:prov/no-such 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"opencode:prov/no-such is not one of the models"*"opencode:prov/mod-1"* ]] \
+    || fail "control heals check.first opencode:prov/no-such was not refused with the pack's list (exit $rc): $out"
   out=$(loop control heals check.second opencode:prov/mod-1 turbo 2>&1); rc=$?
   [ "$rc" = 2 ] && [[ $out == *"opencode takes no effort turbo"* ]] || fail "an OpenCode effort it does not take was not refused (exit $rc): $out"
   # An effort OpenCode takes but this model does not (Variant unavailable), refused as the builder seat refuses it.

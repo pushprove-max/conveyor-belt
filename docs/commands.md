@@ -494,8 +494,8 @@ Tests:
   first 10 lines, with that rule file beside it. When no path is core, it prints "No core path: pipelineFiles is
   empty, and no area rule file has the line Core: yes". It changes no file.
 - `tests spine add <test file>...` adds each file to the Card Spine and to `pipelineFiles`. It refuses a path that git
-  does not track, a file that is not yet in a commit of the default branch, or a file that is not a test file by your
-  test patterns. It names the path and changes nothing.
+  does not track, a file that is not in the newest commit of the default branch, or a file that is not a test file by
+  your test patterns. It names the path and changes nothing.
   `tests spine remove <test file>...` takes the files out of the Spine, and `tests spine clear` takes out all of them.
   Each file also leaves `pipelineFiles` when `add` put it there (`test.spinePipelineFiles`). An entry that was in
   `pipelineFiles` before `add`, and each folder, stays. `tests spine add <test file>... remove <test file>...` adds

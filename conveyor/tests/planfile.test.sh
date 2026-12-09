@@ -172,6 +172,26 @@ t_planmockupread() {
   pf_nowrite "the preflight of a mockup control with no Controls bullet"
 }
 
+# Bug it catches: planissues refused a `Depends on:` line with an @<k> and issues of another repository that the pick
+# reads (DEPS depref: `other/repo#600`, and `other #601` of this repository's owner), and refused two `Labels:` lines
+# with their count alone, so the Foreman had to search the body for them. Run with --check, as the preflight runs it.
+t_plandepslabels() {
+  setup '[]'
+  printf '%s\n' '# Plan' '' '- Store the batch.' '- Draw the button.' > "$T/$CASE/plan.md"
+  local b1=$'## Cause\nStore the batch.\n\nBenefit: no batch is lost.\n\n## Done when\n- The batch is kept.'
+  local b2=$'## Cause\nDraw the button.\n\nBenefit: a plan can start.\n\n## Done when\n- The button shows.'
+  loop planissues "$T/$CASE/plan.md" --check A "$b1" B "$b2"$'\n\nDepends on: @1, other/repo#600 other #601' > "$T/$CASE/out" 2>&1 \
+    && grep -q 'issues pass each check' "$T/$CASE/out" \
+    || fail "a Depends on line with @1, other/repo#600 and other #601 did not pass: $(cat "$T/$CASE/out")"
+  # Bug it catches: `other/repo #600` passed, and the pick read its #600 as an issue of this repository.
+  ! loop planissues "$T/$CASE/plan.md" --check A "$b1" B "$b2"$'\n\nDepends on: @1, other/repo #600' > "$T/$CASE/out" 2>&1 \
+    && grep -qF 'issue 2: the line "Depends on: @1, other/repo #600" is not a list of @<k> and issues' "$T/$CASE/out" \
+    || fail "a Depends on line with other/repo #600 was not refused naming the line: $(cat "$T/$CASE/out")"
+  ! loop planissues "$T/$CASE/plan.md" --check A "$b1"$'\n\nLabels: one\n  Labels: two' B "$b2" > "$T/$CASE/out" 2>&1 \
+    && grep -qF 'issue 1 has 2 lines that start with "Labels:", not one: "Labels: one", "  Labels: two"' "$T/$CASE/out" \
+    || fail "two Labels lines were not refused naming each line: $(cat "$T/$CASE/out")"
+}
+
 # Bug it catches: the preflight passed a batch that a check made only later, or by the Foreman, refuses: a body with no
 # Benefit line (the Foreman's filing check), a home path in a public repository (gh_write's privacy check, which refused
 # @2 after @1 was on GitHub), a child at the pack's split threshold (default split.doneWhen 4: its card is split again),

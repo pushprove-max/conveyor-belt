@@ -22,8 +22,9 @@
 # and planissues(), as below. With <parent> `-` (a plan's issues) no issue is attached to a parent and none gets a
 # `Depends on:` line of its own; in place of that, each `@<k>` in a `Depends on:` line of a body (the line as the engine
 # reads one, upnext.jq) names the k-th issue of the command, with k lower than that body's own index, and is written as
-# `#<its number>` before the body is filed. A `Depends on:` line with an `@` must be a list of `@<k>` and `#N` alone
-# (ATDEPS), so each one is a reference the engine's reader takes (DEPS depref, lib/prompts.sh); any other such line,
+# `#<its number>` before the body is filed. A `Depends on:` line with an `@` must be one the engine's reader takes
+# (DEPS baddeps and depref, lib/prompts.sh) once each `@<k>` is such a number, each `@<k>` read as an issue of this
+# repository, not as one of a repository named before it (ATDEPS); any other such line,
 # and an `@<k>` of an issue not before the body, refuse the command before it files any issue.
 # <tail>, when not empty, is added to each body as its last line. <usage> is the usage message of a title or body that
 # is empty. The callers check the number of arguments.
@@ -40,16 +41,27 @@
 # <parent> before its hold: the hold wakes the loop, and a parent with no sub-issue yet is an issue it can pick
 # (upnext.jq). Every part is checked before the first is filed. Prints each issue's link as it is filed; when one
 # cannot be filed or attached, says which were filed and fails.
-ATDEPS='^[[:space:]]*Depends on:[[:space:]]*(@[1-9][0-9]?|#[0-9]+)(([[:space:]]*,[[:space:]]*|[[:space:]]+)(@[1-9][0-9]?|#[0-9]+))*[[:space:]]*$'
+# ATDEPS, a jq filter on DEPS with $l, the line: true when it passes. Each `@<k>` (not after a name's character) is
+# `#0000<k>`, a number no real reference of the line has, so a placeholder read as another repository's is found.
+# The whole line after `Depends on:` must be depref references, each after a comma or white space: text the pick
+# skips (`other/repo #600`, whose `#600` it reads as this repository's) refuses the line.
+ATDEPS='{body: ($l | gsub("(?<![A-Za-z0-9_./#@-])@(?<k>[1-9][0-9]?)(?![0-9A-Za-z_])"; "#0000\(.k)"))}
+  | (.body | test("@") | not) and baddeps == []
+  and (.body | test("^\\s*Depends on:\\s*(?:\(depref))(?:(?:\\s*,\\s*|\\s+)(?:\(depref)))*\\s*$"))
+  and all(deprefs[]; (.[2] | startswith("0000") | not) or (.[0] == null and .[1] == null))'
 # planlabels <k> <body of plan issue k, fenced blocks out>: the labels its `Labels:` line (after any indent) asks for,
 # as `<type label or empty><TAB><area label or empty>`; nothing with no such line. The line is a comma-separated list
 # of the pack's type label (TYPE) and one area label (the pack's areaPrefix, AREA, and more text with no white space
 # or comma), each at most once. A second such line, an empty item or any other label refuses it, naming the line,
 # exit 2: a plan's issue is a feature unless its body asks for the type label (bug: every one was filed as a bug).
 planlabels() { # <k> <body>
-  local l n x ty='' a='' xs=()
-  n=$(grep -c '^[[:space:]]*Labels:' <<<"$2")
-  [ "$n" -le 1 ] || { echo "conveyor: issue $1 has $n lines that start with \"Labels:\", not one; nothing filed" >&2; return 2; }
+  local l n x ty='' a='' xs=() ls=()
+  mapfile -t ls < <(grep '^[[:space:]]*Labels:' <<<"$2")
+  n=${#ls[@]}
+  if [ "$n" -gt 1 ]; then
+    printf -v l '"%.200s", ' "${ls[@]%$'\r'}"
+    echo "conveyor: issue $1 has $n lines that start with \"Labels:\", not one: ${l%, }; keep one; nothing filed" >&2; return 2
+  fi
   [ "$n" = 1 ] || return 0
   l=$(grep -m 1 '^[[:space:]]*Labels:' <<<"$2"); l=${l%$'\r'}
   [[ $l =~ ,[[:space:]]*$ ]] || IFS=, read -ra xs <<<"${l#*:}"
@@ -90,8 +102,13 @@ heldcheck() { # <usage> <parent | -> <title> <body> [<title> <body>]...
       || { echo "conveyor: $w $k: ${ca//$'\n'/; } Nothing filed." >&2; return 2; }
     [ "$p" = - ] || continue
     labs[k]=$(planlabels "$k" "$h") || return 2
-    grep -qE '^[[:space:]]*(Benefit|Guards):[[:space:]]*[^[:space:]]' <<<"$body" \
-      || { echo "conveyor: issue $k has no line \"Benefit: <the live case it fixes, or the gain as measured>\" or \"Guards: <the risk>\": add one and run the command again; nothing filed" >&2; return 2; }
+    # The Foreman's own benefit_line(): exit 3 when the body has no such line, any other failure when it cannot be read.
+    r=0; printf '%s' "$body" | PYTHONPATH=${FENCES_PY%/pylib/*} python3 -S -c 'import sys
+if sys.path[:1] == [""]: del sys.path[0]
+from pylib.foreman.common_filing import benefit_line
+sys.exit(0 if benefit_line(sys.stdin.buffer.read().decode("utf-8", "surrogateescape")) else 3)' 2>/dev/null || r=$?
+    [ "$r" != 3 ] || { echo "conveyor: issue $k has no line \"Benefit: <the live case it fixes, or the gain as measured>\" or \"Guards: <the risk>\": add one and run the command again; nothing filed" >&2; return 2; }
+    [ "$r" = 0 ] || { echo "conveyor: issue $k: its benefit line could not be checked (exit $r); nothing filed" >&2; return 2; }
     t=${t:0:200} # the title as heldissues files it, so an address the cut leaves is flagged before any issue is filed
     if [ "$pm" = public ]; then
       pf=$(privwords "$t"$'\n'"$body") || { echo "conveyor: issue $k: the privacy check could not be made; nothing filed" >&2; return 2; }
@@ -101,7 +118,7 @@ heldcheck() { # <usage> <parent | -> <title> <body> [<title> <body>]...
     while IFS= read -r l; do
       [[ $l =~ ^[[:space:]]*Depends\ on: && $l == *@* ]] || continue
       r=${l%$'\r'}
-      [[ $r =~ $ATDEPS ]] || { echo "conveyor: issue $k: the line \"${l:0:200}\" is not a list of @<k> and #N, each after a comma or a space: write it so; nothing filed" >&2; return 2; }
+      jq -en --arg l "$r" "$DEPS$ATDEPS" > /dev/null || { echo "conveyor: issue $k: the line \"${l:0:200}\" is not a list of @<k> and issues in the forms #N, <owner>/<repo>#N and <repo> #N, each @<k> after a comma or a space: write it so; nothing filed" >&2; return 2; }
       while [[ $r == *@* ]]; do
         r=${r#*@}
         [[ $r =~ ^([1-9][0-9]?) ]] && [ "${BASH_REMATCH[1]}" -lt "$k" ] \

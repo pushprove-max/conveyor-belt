@@ -4,7 +4,7 @@
 # compare (.claude/scripts/mockup-diff.mjs, in jsdom) cannot. It writes four PNG files, the mockup and the page each at
 # SHOTS_WIDTHS CSS pixels wide, each the full page up to SHOTS_HIGH pixels high, to <worktree>.shots/ beside the
 # worktree it is run in (not in it), and prints their paths. The page argument takes an address part and --data as
-# mockup-diff.mjs does (its address(), snapshot() and boardPage(), reused); with no dock part, dock=closed is added (shotsdock). The folder and the run count go when the card ends
+# mockup-diff.mjs does (its address(), snapshot() and boardPage(), reused); with no dock part, dock=closed is added after address(). The folder and the run count go when the card ends
 # (mutclear(), lib/push.sh).
 # The mockup can be a generated page, so it is untrusted: the browser never opens it from disk. Its bytes, read once,
 # are served alone over an ephemeral 127.0.0.1 port with a `script-src 'none'; sandbox` CSP, the tab's scripts are
@@ -169,7 +169,14 @@ async function shoot(b, url, name, width, { wait = false, inert = false } = {}) 
 // mockup given as the page, is shot as the mockup is.
 const run = trusted === '1';
 const frozen = fs.readFileSync(mockup);
-const { file, at } = address(page);
+// The address part gets dock=closed when its query has no dock part, so the Board's pictures show the page, not the
+// Needs you dock drawn over it at 390 px (parts/ct-shell.js); a caller's dock part (dock=open to picture the dock) is
+// kept. A page with no dock ignores the part. A #fragment stays after the query.
+const { file, at: given } = address(page);
+const cut = given.indexOf('#');
+const query = cut < 0 ? given : given.slice(0, cut);
+const at = /[?&]dock([=&]|$)/.test(query) ? given
+  : (query === '' || query === '?' ? '?dock=closed' : `${query}&dock=closed`) + (cut < 0 ? '' : given.slice(cut));
 const pageBody = fs.readFileSync(file);
 const child = spawn(bin, ['--headless', '--no-sandbox', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
   '--no-default-browser-check', '--password-store=basic', '--use-mock-keychain', '--disable-background-networking',
@@ -245,16 +252,6 @@ shotsboards() {
   [ -z "${HERE:-}" ] || printf '%s\n' "$HERE/../.claude/dashboard"
 }
 
-# The page argument with dock=closed added to its address part when that part has no dock part, so the Board's
-# pictures show the page, not the Needs you dock drawn over it at 390 px (parts/ct-shell.js); a caller's dock part
-# (dock=open to picture the dock) is kept. A page with no dock ignores the part. A #fragment stays after the query.
-shotsdock() { # <page[?query][#fragment]>
-  local f=${1%%[?#]*} q='' r
-  r=${1:${#f}}
-  if [[ $r == \?* ]]; then q=${r%%#*}; r=${r:${#q}}; fi
-  [[ $q =~ [?\&]dock([=\&]|$) ]] || { if [[ $q == '' || $q == '?' ]]; then q='?dock=closed'; else q+='&dock=closed'; fi; }
-  printf '%s\n' "$f$q$r"
-}
 shotsdue() { [ "$SECONDS" -ge "$SHOTS_DUE" ]; } # slot_take's stop (SLOT_STOP): the slot's wait has passed
 shotsusage() { echo "usage: conveyor.sh shots <mockup.html> <page.html>[?<address>] [--data <snapshot.json>]" >&2; }
 # The run: see the head of this file. Exit 0 with the four paths printed, else 1 to 6, each with a line that says no
@@ -283,7 +280,6 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
       *) echo "shots: ${p%%[?#]*} cannot be read as a page (exit $rc); no pictures taken" >&2; return 2 ;;
     esac
   fi
-  p=$(shotsdock "$p")
   wt=$(git -C "$CALLED" rev-parse --show-toplevel 2>/dev/null) && [ -n "$wt" ] || { echo "shots: $CALLED is in no worktree; no pictures taken" >&2; return 2; }
   ! shotstrusted "${p%%[?#]*}" "$wt" || run=1
   bin=$(shotsbin) || { echo "shots: no browser on this host" >&2; return 6; }

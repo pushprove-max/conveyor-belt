@@ -167,6 +167,8 @@ QUESTIONS = {
               lambda q, mine: (nul("" if x is None else core.dump(x) for x in seats.seats(q["a"], q["c"], q["n"], q["e"], q["pick"], q["picks"])), 0)),
     "allowed": (("pack", "report", "models0"), lambda q, mine: (line(seats.allowed(q["pack"], q["report"], q["models0"])), 0)),
     "settings": (("a", "c", "e", "h"), lambda q, mine: (settings(q), 0)),
+    # The kind of model (builder or reviewer) a Self-heals step takes (HEALSTEPS); exit 1 for no such step.
+    "healkind": (("step",), lambda q, mine: (line(seats.HEALSTEPS.get(q["step"], "")), 0 if q["step"] in seats.HEALSTEPS else 1)),
     "route": (("host", "pack", "cli", "role", "now"),
               lambda q, mine: (line(routes.route(mine(q["host"]), q["pack"], q["cli"], q["role"], q["now"])), 0)),
     "routekey": (("route", "settings", "service", "cwd"),

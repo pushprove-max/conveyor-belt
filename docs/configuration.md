@@ -605,8 +605,8 @@ Use `conveyor.sh tests spine` to see and change the list:
   `pipelineFiles` beside it. Each glob in `areas` whose rule file has the line `Core: yes` shows with that rule file
   beside it.
 - `conveyor.sh tests spine add <test file>...` adds files to the list and to `pipelineFiles`. It refuses a path that
-  git does not track, a file that is not yet in a commit of the default branch, or a file that is not a test file by
-  your test patterns, and changes nothing.
+  git does not track, a file that is not in the newest commit of the default branch, or a file that is not a test
+  file by your test patterns, and changes nothing.
 - `conveyor.sh tests spine remove <test file>...` takes files out of the list, and `conveyor.sh tests spine clear`
   takes out all of them. Each file also leaves `pipelineFiles` when `add` put it there. An entry that was in
   `pipelineFiles` before `add`, and each folder, stays. The setting `test.spinePipelineFiles` lists the entries that

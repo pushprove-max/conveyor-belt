@@ -310,7 +310,7 @@ t_cardspineadd() {
   echo p > "$R/p.test.sh" && git -C "$R" add p.test.sh || fail "p.test.sh could not be staged"
   was=$(cat "$R/.conveyor/project.json")
   for e in 'u.test.sh|not a file the repository tracks' "a.txt|not a test file by the pack's test patterns" \
-    'p.test.sh|not in a commit of main; commit it first'; do
+    'p.test.sh|not in the tip of main; commit it first'; do
     out=$(loop tests spine add s1.test.sh "${e%%|*}" --commit no 2>&1) && fail "tests spine add took ${e%%|*}: $out"
     grep -qF "${e%%|*} cannot join the Card Spine: it is ${e#*|}; nothing changed" <<<"$out" || fail "the refusal of ${e%%|*} did not name it and why: $out"
     [ "$(cat "$R/.conveyor/project.json")" = "$was" ] || fail "a refused add of ${e%%|*} changed the pack: $(cat "$R/.conveyor/project.json")"

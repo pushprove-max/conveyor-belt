@@ -614,8 +614,8 @@ larger of its size now and the part of it that the session saw, and a file remov
 `Mockup lines:` line.
 
 A body can write `Depends on: @<k>` for the k-th issue of the same command, where k is lower than the body's own
-position. The command writes the issue's number in its place. A `Depends on:` line with an `@` holds only `@<k>` and
-`#N` items, with a comma or a space between them. Any other such line, or an `@<k>` that is not an earlier issue, stops
+position. The command writes the issue's number in its place. A `Depends on:` line with an `@` holds only `@<k>`,
+`#N`, `<owner>/<repo>#N` and `<repo> #N` items, with a comma or a space before each `@<k>`. Any other such line, or an `@<k>` that is not an earlier issue, stops
 the command before it files an issue. Each body gets the checks of `foreman.sh ask <project> parts <parent> --new`, and
 ends with the line `Plan: <plan file name> <first 12 hex of the plan's sha256>`. When the command fails after it filed
 some issues, it names them. The filing hook refuses a `gh issue create` of a body with a `Plan:` line, and the
