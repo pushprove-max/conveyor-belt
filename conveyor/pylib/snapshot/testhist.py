@@ -360,7 +360,7 @@ def optimize(o, r, cr, mu):
            "after": alt(g(p, "after"), None), "since": None if since is None else r3(median(since)), "sinceRuns": jlen(since),
            "mutantsBefore": mut(False), "mutantsAfter": mut(True)}
     if o.get("issue") is None:
-        out.update(card=o.get("card"), name="No issue")
+        out.update(card=o.get("card"), name="No issue", id=o.get("id"))
     return out
 
 

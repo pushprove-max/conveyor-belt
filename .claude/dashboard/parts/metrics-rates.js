@@ -20,6 +20,17 @@
   const READ = () => window.DASH_METRICS_READ;
   const FILL = { build: 'fill-s1', review: 'fill-s2', judge: 'fill-s3', fix: 'fill-s4' };
   const IDLE = 'no running hour yet', IDLE_HOUR = 'idle, no step ran and no card landed';
+  // Why Cards before the reset has no figure, given whether the weekly limit has a reading (read) and the machine's
+  // limitProjection (lp; limproj(), dashboard_panels.sh, gives no rate and no hours to the reset when no hour ran in the
+  // last 24 hours, and no hours when the reset time is not read): the limit not read; no running hour, as the limit
+  // tile says; the reset time not read; else why, the reason of the cards' rate. Tested with no page in
+  // dashboard-logic.metrics-rates.test.mjs.
+  function resetWhy(read, lp, why) {
+    if (!read) return 'the weekly limit was not read';
+    if (!Number.isFinite(lp.ptsPerHour)) return IDLE;  // Number.isFinite: false for a value of no number type too
+    return Number.isFinite(lp.hoursToReset) ? why : 'the time of the reset was not read';
+  }
+  window.DASH_METRICS_RULES = { resetWhy };
   const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
   const objs = (v) => (Array.isArray(v) ? v.filter(obj) : []);
   const h = (...a) => C.h(...a);
@@ -356,7 +367,7 @@
         `${or(used, Math.round) ?? K.NONE}% now, +${or(lp.ptsPerHour, String) || K.NONE} pts a running hour, reset in ${or(toReset, (v) => C.dur(v * 3600)) || K.NONE}`,
         hist.length ? IDLE : 'the weekly limit was not read', null, pct === null ? null : line(...(pct >= 90 ? ['reaches 90% before the reset', 'bad'] : ['stays under 90%', 'good']))),
       tile('reset', 'Cards before the reset', or(tr.cards, (v) => `about ${Math.round(v)}`),
-        `at ${rate(cph)} cards a running hour for ${or(toReset, Math.round) ?? K.NONE} hours`, toReset === null ? 'the weekly limit was not read' : why, null, line(`about ${money(tr.usd)} at list prices`)));
+        `at ${rate(cph)} cards a running hour for ${or(toReset, Math.round) ?? K.NONE} hours`, resetWhy(hist.length > 0, lp, why), null, line(`about ${money(tr.usd)} at list prices`)));
     return box;
   }
   // The weekly limit from the last reset to now, then a dashed line to the percent projected at the reset.

@@ -15,13 +15,19 @@
 
   // ---- the drift watch (`conveyor.sh bench drift`, the snapshot's drift) ----
   // Each figure: its label, its key, what follows its number, and whether up is better. A figure moved when the two means are more
-  // than two standard errors apart (each group's spread a card; Landed is the share of cards that landed).
+  // than two standard errors apart (each group's spread a card; Landed is the share of cards that landed). A standard
+  // error takes the cards the mean takes: Reviews to land the landed cards, Minutes waited the cards with a wait (waited;
+  // a drift from before that count has none, so the figure is not judged).
   // The belt line says what a moved figure did: its words when it fell and when it rose, and what its number counts.
   const DRIFT = [['Landed', 'landed', '%', true, ['landed less', 'landed more'], ''], ['Tokens a card', 'tokens', 'k', false, ['used fewer tokens', 'used more tokens'], ' a card'],
     ['Minutes a card', 'minutes', ' min', false, ['took less time', 'took more time'], ' a card'], ['Reviews to land', 'reviews', '', false, ['needed fewer reviews', 'needed more reviews'], ' a card'],
     ['Fix rounds a card', 'fixes', '', false, ['needed fewer fix rounds', 'needed more fix rounds'], ' a card'], ['Minutes waited a card', 'waits', ' min', false, ['waited less', 'waited more'], ' a card']];
+  // The count of cards a figure's mean and standard error take, of a drift group g (window.DASH_BENCH_RULES: tested
+  // with no page in dashboard-logic.bench-drift.test.mjs).
+  const sampleOf = (g, k) => (k === 'reviews' ? g.landed : k === 'waits' ? g.waited : g.cards);
+  window.DASH_BENCH_RULES = { sampleOf };
   function meanOf(g, k) {
-    const n = K.num(k === 'reviews' ? g.landed : g.cards), v = k === 'landed' ? (n && K.num(g.landed) !== null ? g.landed / n : null) : K.num(g[k]);
+    const n = K.num(sampleOf(g, k)), v = k === 'landed' ? (n && K.num(g.landed) !== null ? g.landed / n : null) : K.num(g[k]);
     const sd = k === 'landed' ? (v === null ? null : Math.sqrt(v * (1 - v))) : K.num((K.obj(g.spread) || {})[k]);
     return { n, v, se: !n || sd === null ? null : sd / Math.sqrt(n) };
   }
@@ -99,14 +105,16 @@
   // The diff (`bench swe diff --json`) of two results keys, once read. It is asked for once for a pair while the Board is
   // open (K.B.diffs, the project's own: a change of project keeps each one's), again for a flipped task the pair's
   // answers did not cover yet (below), and again once a run deleted took results under one of its keys (forget: a new
-  // run can reuse its results key): each reading in it is a model call for a task with none saved, so a redraw uses what it has, and a
-  // diff that failed (no answer, or a flipped task with no reading: `diff` saves none then) stays missing until the Board
-  // starts again, or, for Compare, until the pickers change (change: K.B.cmp.n, which Compare passes) once more. A flipped
-  // task the page shows (ids) that no ask of the pair named yet (e.tried) asks once more: a later run can add a task
-  // under keys already read, and the diff read before it has no entry for it. Each ask adds its tasks to e.tried, so a
-  // failed ask is not asked again on each draw, while a flip a later run adds still asks. Only an answer adds its tasks
-  // to e.ids, so a task a failed ask named asks again when the pickers change. Versions asks for one at a time (alone):
-  // each answer draws the page, which asks for the next. Nothing here draws before the answer.
+  // run can reuse its results key): each reading in it is a model call for a task with none saved, so a redraw uses
+  // what it has. A diff that failed (no answer, or a flipped task with no reading: `diff` saves none then) is not asked
+  // for again by a redraw: it asks again when the Board starts again, for Compare when the pickers change (change:
+  // K.B.cmp.n, which Compare passes) once more, or when the page shows a flipped task no ask of the pair named yet. That
+  // task (ids, not in e.tried) asks once more: a later run can add a task under keys already read, and the diff read
+  // before it has no entry for it. Each ask adds its tasks to e.tried, so a failed ask is not asked again on each draw.
+  // An answer adds its tasks, and each flipped task it gives a reading of, to e.ids and e.tried, so a task a failed ask
+  // named asks again when the pickers change, and Compare asks nothing more of a pair that Versions read whole. Versions
+  // asks for one at a time (alone): each answer draws the page, which asks for the next. Nothing here draws before the
+  // answer.
   const parse = (text) => { try { return K.obj(JSON.parse(text)) || { flipped: [] }; } catch { return { flipped: [] }; } };
   const diffOf = (a, b) => { const e = K.B.diffs.get(`${a}|${b}`); return e ? K.obj(e.data) : null; };
   const missing = (e) => !e.data || K.list(e.data.flipped).some((f) => !K.obj(f) || !f.reading);
@@ -119,7 +127,12 @@
     D.set(k, e);
     K.ask(['diff', a, b, '--json']).then((text) => {
       e.busy = false;
-      if (text !== null) { e.data = parse(text); e.ids = new Set([...got, ...ids]); }
+      if (text !== null) {
+        e.data = parse(text);
+        const read = K.list(e.data.flipped).filter((f) => K.obj(f) && typeof f.task === 'string' && f.reading).map((f) => f.task);
+        e.ids = new Set([...got, ...ids, ...read]);
+        e.tried = new Set([...e.tried, ...read]);
+      }
       if (K.B.diffs === D) K.draw();
     });
   }

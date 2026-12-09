@@ -519,11 +519,13 @@ The command shows the two groups side by side, before and after:
 A group of fewer than 5 cards is too small to mean anything, and the command says so under the table. A difference
 between the groups does not tell you its cause: the issues of the two groups are not the same issues.
 
-With `--json`, each group also has `spread`: the standard deviation of each mean figure a card.
+With `--json`, each group also has `spread`: the standard deviation of each mean figure a card. It also has `waited`:
+the number of cards that have a figure for Minutes waited a card.
 
 The Board shows the latest drift watch of a project on the Versions & Drift page of the [Benchmarks tab](board.md#benchmarks-tab),
 under **Drift watch**. Each figure there shows one of these:
 
-- **Moved, better** or **Moved, worse**: the two means are more than two standard errors apart.
+- **Moved, better** or **Moved, worse**: the two means are more than two standard errors apart. A standard error
+  counts only the cards that have the figure: for Minutes waited a card, the cards in `waited`.
 - **In its usual range**: the two means are closer than that.
 - **not kept**: a group has fewer than 5 cards, or no figure or no spread for it, so no figure is judged.

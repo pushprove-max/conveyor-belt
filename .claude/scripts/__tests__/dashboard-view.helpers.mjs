@@ -1128,7 +1128,7 @@ export const TA = (() => {
 // and 22 of the 50 (task i resolved by an arm when i is under its count), with each result's grade, measures and a
 // Conveyor arm's steps; the Conveyor arm's older versions v1.4.0 to v1.8.0 each in a run of its own (v1.8.0 resolves
 // tasks 0 to 33 and 37, so 34, 35 and 36 flip to resolved on v1.9.0 and 37 flips back); an archived run; the drift watch
-// (Minutes waited moved, better); and the set's 500 tasks in their pinned order (order), the study's first.
+// (Minutes waited moved, better: every card of each group waited); and the set's 500 tasks in their pinned order (order), the study's first.
 // BH.live(): the study with a run of the same 7 arms going (LIVE): 10 tasks finished, the 11th done by 3 arms, the 4th
 // on it. BH.few(): the mockup's "Your data now", the 2 runs of 1 task the build machine had, from before the grade's
 // report was kept (no class, tests, measures or reference fix). BH.open(w, set) boots the tab with the set served.
@@ -1191,8 +1191,8 @@ export const BH = (() => {
     return { hist: { set: SET, limits: { cpus: 4, memory: '8g', taskTimeout: 3600 }, guard: { conveyor: false, agent: false }, arms, runs: runs.map((r) => r.line), keys, order: ORDER },
       shows: Object.fromEntries(runs.map((r) => [r.line.id, r.show])), live: null,
       versions: [{ name: 'main', commit: E('9') }, ...OLDS.map(([v]) => ({ name: v, commit: E(v[3]) })).reverse(), { name: 'v1.9.0', commit: E('9') }],
-      drift: { before: { engine: E('8'), cards: 61, landed: 49, blocked: 6, tokens: 412000, minutes: 38, reviews: 1.9, fixes: 1.4, waits: 12, spread: { tokens: 120000, minutes: 20, reviews: 0.8, fixes: 1, waits: 8 } },
-        after: { engine: E('9'), cards: 54, landed: 46, blocked: 4, tokens: 455000, minutes: 33, reviews: 1.6, fixes: 1.3, waits: 4, spread: { tokens: 120000, minutes: 20, reviews: 0.8, fixes: 1, waits: 8 } }, small: [] } };
+      drift: { before: { engine: E('8'), cards: 61, landed: 49, blocked: 6, tokens: 412000, minutes: 38, reviews: 1.9, fixes: 1.4, waits: 12, waited: 61, spread: { tokens: 120000, minutes: 20, reviews: 0.8, fixes: 1, waits: 8 } },
+        after: { engine: E('9'), cards: 54, landed: 46, blocked: 4, tokens: 455000, minutes: 33, reviews: 1.6, fixes: 1.3, waits: 4, waited: 54, spread: { tokens: 120000, minutes: 20, reviews: 0.8, fixes: 1, waits: 8 } }, small: [] } };
   }
   // The study with a run of the 7 arms going on the next 50 tasks of the pinned order (LIVE_TASKS, which no result kept
   // covers: the run reuses none): tasks 0 to 9 finished, task 10 by the first 3 arms, the 4th (Codex alone) on it for 4

@@ -2739,7 +2739,8 @@ whole-suite runs (Run full test suite, Push landed, and the suite of a release) 
 and the times the test-speed survey saved in `.conveyor/test-times.json`. A file that only a run by hand ran shows as
 run, with its result, and the page says "run by hand" for that run. The page names only a run of the whole suite as the
 last whole-suite run, never a run by hand. A file with no time yet shows
-"Not timed yet" in place of its figures and comes after the timed files. A file with clock times only shows "Wall
+"Not timed yet" in place of its timing figures and comes after the timed files. It still shows its Mutants caught,
+and a sort by Mutants caught puts it among the other files. A file with clock times only shows "Wall
 only": its test runner's report gives no CPU seconds, so its CPU columns are empty. A file that only whole-suite runs run
 (`wholeOnly` in the pack's `test.files`) shows "Whole suite only". Such a file starts other test files, and each of
 them is timed on its own. It shows "Runs other test files". It never shows Slower than usual or Waits, and you cannot

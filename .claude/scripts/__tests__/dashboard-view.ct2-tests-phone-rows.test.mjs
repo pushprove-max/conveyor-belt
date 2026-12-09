@@ -6,7 +6,7 @@
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part's three timed files) and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, act, cases, cssAt, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, act, cases, cssAt, settle, TA } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -128,6 +128,48 @@ test('Tests on a phone: the bar over the table has the checkbox that selects eve
   all.click();
   assert.deepEqual(Array.from(tp(w).querySelectorAll('.tests-row [data-act="select"]'), (c) => c.checked), [true, true, true], 'each row is selected');
   assert.equal(act(tp(w), 'select-pick').checked, true, 'the bar\'s checkbox shows all selected');
+});
+
+// Bug it catches: while a request waited for its answer, the phone's select-all checkbox was disabled, though the
+// head row's one, which does the same, stayed usable. Run's answer is held, so the panel stays busy.
+test('Tests on a phone: the bar\'s select-all checkbox stays usable while a Run waits for its answer', async () => {
+  const w = show();
+  act(rowOf(w, MERGE), 'select').click();
+  w.reply = { ok: true, status: 200, text: () => new Promise(() => {}) };
+  act(tp(w), 'bulk-run').click();
+  await settle();
+  assert.equal(act(tp(w), 'bulk-judge').disabled, true, 'the panel waits: Judge is disabled');
+  assert.equal(act(tp(w), 'select-pick').disabled, false, 'the phone\'s select-all is not');
+});
+
+// Bug it catches: a tracked file with no timed run showed "Not timed yet" over every figure, its Mutants caught too,
+// and sorted last by Mutants caught, though its mutation check was done. TA.snap()'s timed files have no check.
+const UNTIMED = 't/untimed.test.sh';
+function withUntimed() {
+  const d = snap(), t = d.panels.tests.data.tests, base = t.files.find((x) => x.file === MERGE);
+  t.files.push({ ...base, file: UNTIMED, runs: [], cpu: null, median: null, change: null, lastRun: null, timedRuns: 0, slower: false,
+    mutation: { state: 'done', killed: 3, of: 4, at: '2026-11-20T10:00:00Z', sha: 'abcdef0123' } });
+  return show(d);
+}
+test('Tests: a file never timed shows its Mutants caught, and sorts by it', () => {
+  const w = withUntimed(), row = rowOf(w, UNTIMED);
+  assert.equal(row.querySelector('.tests-untimed').textContent, 'Not timed yet', `the figures of ${UNTIMED}`);
+  assert.equal(row.querySelector('td[data-label="Mutants caught"]').textContent, '3 / 4', `Mutants caught of ${UNTIMED}`);
+  act(tp(w), 'sort-mutants').click();
+  assert.equal(names(w)[0], UNTIMED, `the only file with a mutation check comes first by Mutants caught: ${names(w).join(', ')}`);
+});
+
+// Bug it catches: an Optimize card of no GitHub issue was keyed by its filing time, exact to the second only, so of
+// two filed in the same second the newer took the older's row. Each has its own id in the snapshot.
+test('Tests: two Optimize cards of no issue filed in one second have their own Timeline rows', () => {
+  const d = snap(), at = '2026-11-20T10:00:00Z';
+  const opt = (id) => ({ issue: null, time: at, state: 'open', reason: null, sha: null, landed: null, fix: null, into: [], before: null, after: null,
+    since: null, sinceRuns: 0, mutantsBefore: null, mutantsAfter: null, card: null, name: 'No issue', id });
+  d.panels.tests.data.tests.files.find((x) => x.file === MERGE).optimize = [opt('c2'), opt('c1')];
+  const w = show(d), more = open(w, MERGE);
+  act(more, 'tab-timeline').click();
+  const keys = Array.from(open(w, MERGE).querySelectorAll('.tests-timeline .tests-tl-item[data-kind="optimize"]'), (li) => li.dataset.item);
+  assert.deepEqual(keys, ['optimize|c2', 'optimize|c1'], `the Timeline keys of the two Optimize cards of ${MERGE}`);
 });
 
 // Bug it catches: a snapshot that drops the last selected file clears Bulk Optimize's preview, and the redraw closed the

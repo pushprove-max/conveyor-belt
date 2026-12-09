@@ -293,13 +293,22 @@ def driftin(o):
     return r
 
 
+def driftkept(v):
+    """Whether a kept STATE.drift value has the shape drift() gives now: null, or two groups that each count their
+    waits (waited). A value kept before that count has none, and the Board cannot judge Minutes waited from it."""
+    return v is None or (isinstance(v, dict) and all(isinstance(v.get(g), dict) and "waited" in v[g] for g in ("before", "after")))
+
+
 def driftof(f, cards, retried):
-    """driftof(): the drift watch of the records, kept in STATE.drift while the lines it reads stay."""
+    """driftof(): the drift watch of the records, kept in STATE.drift while the lines it reads stay and its value has
+    the current shape (driftkept())."""
     k = driftkey(cards, retried)
     kept = (readtext(f.state + ".drift") or "").split("\n")
     if len(kept) >= 2 and kept[0] == k and (kept[1] == "null" or kept[1].startswith("{")):
         with contextlib.suppress(ValueError):
-            return loads(kept[1])
+            v = loads(kept[1])
+            if driftkept(v):
+                return v
     rs = []
     for y in cards:
         o = _obj(y)
@@ -367,6 +376,7 @@ def drift(rs):
         return {"engine": e, "cards": len(g), "landed": len(ld), "blocked": sum(x["blocked"] for x in g),
                 "tokens": None if t is None else jround(t), "minutes": _mean([x["minutes"] for x in g]),
                 "reviews": _mean([x["reviews"] for x in ld]), "fixes": _mean([x["fixes"] for x in g]), "waits": _mean([x["wait"] for x in g]),
+                "waited": sum(isnum(x["wait"]) for x in g),
                 "spread": {"tokens": _sd([x["tokens"] for x in g]), "minutes": _sd([x["minutes"] for x in g]),
                            "reviews": _sd([x["reviews"] for x in ld]), "fixes": _sd([x["fixes"] for x in g]), "waits": _sd([x["wait"] for x in g])}}
     o = {"before": group(order[i - 1]), "after": group(order[i])}

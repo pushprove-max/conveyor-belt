@@ -237,6 +237,10 @@ The after group holds 2 cards: too small to mean anything (fewer than 5 cards)."
   [ "$("$SRC/bench/drift.sh" --json "$f" | jq -c '[.before.spread, .after.spread]')" \
     = '[{"tokens":268.3,"minutes":8.9,"reviews":0,"fixes":0.4,"waits":2.5},{"tokens":0,"minutes":0,"reviews":0,"fixes":0,"waits":0}]' ] \
     || fail "the drift watch does not give each figure's spread a card: $("$SRC/bench/drift.sh" --json "$f")"
+  # Bug: the Board took every card as a wait sample, so the spread of Minutes waited was too narrow; waited counts the
+  # cards with a wait: A's 5 cards hold 4 (a4 has none), B's 2 both.
+  [ "$("$SRC/bench/drift.sh" --json "$f" | jq -c '[.before.waited, .after.waited]')" = '[4,2]' ] \
+    || fail "the drift watch does not count each group's cards with a wait: $("$SRC/bench/drift.sh" --json "$f")"
   out=$("$SRC/bench/drift.sh" "$f" aaaaaaaa 2>&1) && fail "engine commit A, the first, was compared: $out"
   [ "$out" = "drift: no card ran on an engine commit before aaaaaaaa" ] || fail "the first engine commit was not refused as one: $out"
   # Engine commit C: its one card still runs. It is the latest change, compared with B, its group empty.

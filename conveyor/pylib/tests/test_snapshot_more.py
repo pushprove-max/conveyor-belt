@@ -547,15 +547,15 @@ class Drift(unittest.TestCase):
         form, so the key never matched and the drift was made again at each build) and keeps each closing line's
         waitSec and each worktree line's engine (bug: both were dropped, so every wait was missing and no card had an
         engine). The keys and values are the ones the bash driftof() (DRIFTLINE, DRIFTIN, lib/snapshot.sh) gave."""
-        before = ('"before":{"engine":"aaaa1111","cards":1,"landed":1,"blocked":0,"tokens":6,"minutes":30,"reviews":0,"fixes":0,"waits":0.5,'
+        before = ('"before":{"engine":"aaaa1111","cards":1,"landed":1,"blocked":0,"tokens":6,"minutes":30,"reviews":0,"fixes":0,"waits":0.5,"waited":1,'
                   '"spread":{"tokens":null,"minutes":null,"reviews":null,"fixes":null,"waits":null}}')
         want = {
             # card b's 120 s wait, with c's 60 s when retried
             "retried": ("3632169699 747", '{' + before + ',"after":{"engine":"bbbb2222","cards":2,"landed":1,"blocked":0,"tokens":2,"minutes":25,'
-                        '"reviews":1,"fixes":0,"waits":1.5,"spread":{"tokens":2.1,"minutes":7.1,"reviews":null,"fixes":0,"waits":0.7}},'
+                        '"reviews":1,"fixes":0,"waits":1.5,"waited":2,"spread":{"tokens":2.1,"minutes":7.1,"reviews":null,"fixes":0,"waits":0.7}},'
                         '"small":["before","after"]}'),
             "none": ("965270094 574", '{' + before + ',"after":{"engine":"bbbb2222","cards":1,"landed":1,"blocked":0,"tokens":3,"minutes":30,'
-                     '"reviews":1,"fixes":0,"waits":2,"spread":{"tokens":null,"minutes":null,"reviews":null,"fixes":null,"waits":null}},'
+                     '"reviews":1,"fixes":0,"waits":2,"waited":1,"spread":{"tokens":null,"minutes":null,"reviews":null,"fixes":null,"waits":null}},'
                      '"small":["before","after"]}')}
         for name, old in (("retried", DRIFTOLD), ("none", [])):
             with tempfile.TemporaryDirectory() as t:
@@ -563,6 +563,17 @@ class Drift(unittest.TestCase):
                 got = release.driftof(f, DRIFTCARDS, old)
                 with open(f.state + ".drift", encoding="utf-8") as kf:
                     self.assertEqual((kf.readline().strip(), enc(got)), want[name], name)
+
+    def test_driftof_remakes_a_drift_kept_with_no_wait_count(self):
+        """Bug caught: after an upgrade, STATE.drift kept under the same key a drift with no waited count, and driftof()
+        served it, so the Board showed Minutes waited as not judged until a card line changed."""
+        with tempfile.TemporaryDirectory() as t:
+            f = mock.Mock(state=os.path.join(t, "state"))
+            old = {"before": {"engine": "aaaa1111", "cards": 1}, "after": {"engine": "bbbb2222", "cards": 1}, "small": []}
+            with open(f.state + ".drift", "w", encoding="utf-8") as kf:
+                kf.write(f"{release.driftkey(DRIFTCARDS, [])}\n{enc(old)}\n")
+            got = release.driftof(f, DRIFTCARDS, [])
+        self.assertEqual((got["before"]["waited"], got["after"]["waited"]), (1, 1), got)
 
     def test_driftin_gives_drift_sh_answer(self):
         """Bug caught (#1564 review): the drift watch gave bench/drift.sh the whole copy of the card records each time a

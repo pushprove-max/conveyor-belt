@@ -240,7 +240,7 @@
   // The clock time of a run: "48 s", "8 min 7 s".
   const clockTook = (s) => { if (num(s) === null) return '—'; const r = Math.round(s); return r < 60 ? `${r} s` : `${Math.floor(r / 60)} min ${r % 60} s`; };
   // The table's columns: key, heading, the value a sort by it reads (null sorts last both ways; a file not timed is
-  // null in every column but File), and the hint its heading shows on hover and on focus. A first click sorts the file
+  // null in every column but File and Mutants caught), and the hint its heading shows on hover and on focus. A first click sorts the file
   // names A to Z and every other column highest first.
   const COLS = [
     ['file', 'File', (f) => f.file, 'The path of the test file. Click a name to see its runs and its actions.'],

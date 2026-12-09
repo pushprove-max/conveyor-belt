@@ -382,7 +382,7 @@
       line.append(h('span', 'board-from', S.ctx.when(t)), h('span', 'board-label', name), ref);
       if (o) {
         li.dataset.issue = String(o.issue);
-        li.dataset.item = `optimize|${o.issue ?? o.time}|${file}`;  // its key (tests-rows.js PLACE): a card of no issue by the time it was filed
+        li.dataset.item = `optimize|${window.DASH_TESTS_RULES.optKey(o)}|${file}`;  // its key (tests-rows.js PLACE)
         line.append(S.ctx.issueLink(o), ...optParts(o, false));
       } else {
         li.dataset.id = a.id;

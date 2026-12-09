@@ -147,8 +147,8 @@ def changed(f, cr, ls):
 
 
 def tacards(path):
-    """tc: the Tests page cards of no issue ($TACARDS), each {file, time, card, issue: null}; None for a record with no
-    value, on which the part's jq stops."""
+    """tc: the Tests page cards of no issue ($TACARDS), each {file, time, card, id, issue: null}; None for a record with
+    no value, on which the part's jq stops."""
     if not os.path.exists(path):
         return []
     t = readtext(path)
@@ -162,7 +162,7 @@ def tacards(path):
     v = vs[0]
     if not isinstance(v, dict):
         return []
-    return [{"file": x["file"], "time": x.get("time"), "card": strs(x.get("card")), "issue": None} for x in objs(arr(v.get("cards")))
+    return [{"file": x["file"], "time": x.get("time"), "card": strs(x.get("card")), "id": strs(x.get("id")), "issue": None} for x in objs(arr(v.get("cards")))
             if isinstance(x.get("file"), str)]
 
 
