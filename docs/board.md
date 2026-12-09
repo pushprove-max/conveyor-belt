@@ -3635,9 +3635,11 @@ the sheet does not ask while a filing is on its way. Until the number comes, the
 entry whose card has not landed or closed waits for a later batch card, and the answer says so. When the build
 machine refuses, the sheet stays open with its answer.
 
-When the filing gets no answer, the cards can still be filed. The sheet does not say "Not filed". It reads the list
-again. A list from before the filing can still show the entries, so the sheet waits for a new read of the list that
-began after the Board answered. Until then, the note says that it is waiting. Then the note says what the sheet finds:
+When the filing gets no answer, the cards can still be filed. This is also true when the Board says that the build
+machine did not answer or did not finish in time, or when the answer cannot be read. The sheet does not say "Not
+filed". It reads the list again. A list from before the filing can still show the entries, so the sheet waits for a
+list from a snapshot that the build machine began after the Board answered. Until then, the note says that it is
+waiting. Then the note says what the sheet finds. The note also shows on the Docs tab and when the list is empty:
 
 - No kept entry left the list: the note says that nothing was filed.
 - A batch card holds each kept entry: the sheet closes, and the note on the page says that they were filed and gives

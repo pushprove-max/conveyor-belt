@@ -624,10 +624,11 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
 
     def part(self):
         """GET /part?repo=<repo>&tab=<tab>: what the snapshot event leaves out (shown_only), one project's parts of one
-        tab (PART_TABS), from the data.js the live feed read last: {panels: {id: part}, updatedAt: when the collector
-        began that snapshot}, part_of(). The page asks when it shows a project or a tab whose data it does not hold yet.
+        tab (PART_TABS), from the data.js the live feed read last: {panels: {id: part}, updatedAt: when data.js was
+        built}, part_of(). The page asks when it shows a project or a tab whose data it does not hold yet.
         X-Answered-At is this machine's clock when it answered, as POST /control gives it: the batch sheet whose filing
-        got no answer judges the list only from a snapshot stamped at or after it. 400 for a repo or tab of another
+        got no answer judges the list only from a project's snapshot (the list's readAt) begun at or after it, not by
+        updatedAt, which a --publish gives a snapshot it keeps. 400 for a repo or tab of another
         shape, 404 for a project the parts do not hold, 503 before the feed has read data.js."""
         if not self.authed():
             return self.reply(401, 'log in to see the dashboard')

@@ -301,7 +301,7 @@ q '.panels.board.data.limit == {pct: 3, from: "loop"} and .panels.board.data.oth
 feed() { # <live true|false> <belt card> -- stream.json as dashboard_stream.py writes it
   jq -cn --argjson s "$(snap "{\"selfheals\":{\"entries\":[],\"batched\":{\"h0123456789cd\":7},\"fixable\":{\"ids\":[\"h0123456789ab\"],\"estimate\":0.25},\"stepModels\":{\"fix.fixer\":\"m1\"}},\"modelSettings\":{\"builder\":{\"choices\":[\"m1\"]},\"judge\":{}},\"planModels\":{\"claude\":[\"c1\"],\"codex\":[\"g1\"]},\"researchReports\":[{\"path\":\"reports/a.md\",\"title\":\"A\"}],\"belt\":[{\"card\":\"$2\",\"issue\":5,\"title\":\"T5\",\"step\":\"build\",\"stepAt\":\"$NOWISO\",\"landed\":false,\"tokens\":{\"claude\":0,\"codex\":0},\"usd\":null,\"reading\":false,\"atEnd\":true,\"reviews\":[],\"track\":null}]}")" \
     --argjson live "$1" --arg at "$NOWISO" '{host: "devbox", reachable: true, error: null,
-      records: [{repo: "sample", snap: $s, steered: true, repoUrl: "https://github.com/o/r", lastPushAt: null}],
+      records: [{repo: "sample", snap: $s, steered: true, repoUrl: "https://github.com/o/r", lastPushAt: null, readAt: "2026-01-02T03:04:05Z"}],
       stream: {live: $live, heardAt: $at, since: (if $live then null else $at end), error: (if $live then null else "devbox: no line in 30 s" end)}}' > "$OUT/stream.json"
 }
 feed true c-fed; : > "$T/ssh-calls"
@@ -329,6 +329,9 @@ q '.panels.declined.data.heals | map(.fixable) == [{ids: ["h0123456789ab"], esti
 # Bug caught (issue 3139): the publisher left out selfheals.batched, so a batch sheet whose filing got no answer could
 # not count the cards that hold the entries that left the list.
 q '.panels.declined.data.heals | map([.batched, .docs.batched]) == [[{h0123456789cd: 7}, {}]]' "--publish keeps the batch card of each batched self-heals entry"
+# Bug caught: a --publish stamps the snapshot it keeps with a new updatedAt, and the batch sheet whose filing got no
+# answer took that list as new and said "Nothing was filed". Each list carries when its record's snapshot began.
+q '(.panels.declined.data.heals | map(.readAt)) == ["2026-01-02T03:04:05Z"] and .updatedAt != "2026-01-02T03:04:05Z"' "--publish gives each self-heals list its snapshot's start, not the publish time"
 # Bug caught (#3087): the publisher left out selfheals.stepModels, so Fix comments named no fixer and the Rules tab's
 # Self-heals rows named no default model.
 q '(.panels.declined.data.heals | map(.stepModels)) == [{"fix.fixer": "m1"}] and .panels.rules.data.healsModels == {"fix.fixer": "m1"}' \

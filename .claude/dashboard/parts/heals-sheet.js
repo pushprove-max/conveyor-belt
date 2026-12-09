@@ -276,16 +276,18 @@
   }
   // POST /control heals <batch | docs> <area | -> <--held | --queue> --prio P<n> --title <title> <the ids kept>. The
   // host's answer says what it filed and which entries wait; an entry it filed leaves the list with the next snapshot,
-  // one that waits for its card stays. A refusal keeps the sheet open with the answer. No answer (the call failed: the
-  // filing can still have run on the build machine) reads the list again (afterNoAnswer).
+  // one that waits for its card stays. A refusal keeps the sheet open with the answer. No answer (the call failed, its
+  // body could not be read, or the Board's 502 or 504: the host did not answer, or did not end in time; the filing can
+  // still have run on the build machine) reads the list again (afterNoAnswer).
   function fileSheet(held) {
     const v = sheetModel(S.m), { sh } = v, ctx = S.ctx;
     if (fileOff(v)) return;
     const args = [sh.list, sh.area || '-', held ? '--held' : '--queue'].concat(['--prio', sh.prio, '--title', titleSaid(v)], v.kept.map((r) => r.e.id));
     S.busy = true; sh.note = 'Sending…'; drawSheet();
     ctx.post('control', { action: 'heals', args, repo: sh.repo })
-      .then((res) => res.text().then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` })),
-        () => null)
+      .then((res) => (res.status === 502 || res.status === 504 ? null
+        : res.text().then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` }))))
+      .catch(() => null)
       .then((a) => {
         if (a === null) { afterNoAnswer(v); return; }
         S.busy = false;
@@ -297,23 +299,26 @@
       });
   }
   // The sheet's list of its project in a GET part?tab=heals answer (the Self-heals list as the Board holds it now, the
-  // read askOne in parts/app-tabs.js does): ids, the ids on it, and held, each id a batch card holds with that card
-  // (its batched); else null when the answer is not that shape or has no such list.
+  // read askOne in parts/app-tabs.js does): ids, the ids on it, held, each id a batch card holds with that card (its
+  // batched), and readAt, when the project's snapshot the list is of began (null: not given); else null when the answer
+  // is not that shape or has no such list.
   function listNow(x, sh) {
     const p = x && x.panels && x.panels.declined, ls = p && !p.error && p.data && p.data.heals;
     const mine = Array.isArray(ls) ? ls.find((l) => l && typeof l === 'object' && l.repo === sh.repo) : null;
     const one = mine ? (sh.list === 'docs' ? mine.docs : mine) : null, es = one && one.entries, b = one && one.batched;
     if (!Array.isArray(es) || !b || typeof b !== 'object' || Array.isArray(b)) return null;
-    return { ids: new Set(es.filter((e) => e && typeof e === 'object').map((e) => e.id)), held: new Map(Object.entries(b)) };
+    return { ids: new Set(es.filter((e) => e && typeof e === 'object').map((e) => e.id)), held: new Map(Object.entries(b)),
+      readAt: typeof mine.readAt === 'string' ? mine.readAt : null };
   }
   // How long the sheet waits for a snapshot begun after the filing got no answer: a read every NEW_WAIT ms, NEW_TRIES
   // times, then the result is not known.
   const NEW_WAIT = 10000, NEW_TRIES = 12;
   const NOT_KNOWN = 'The build machine did not answer, and the list could not be read again after the filing: it is not known whether the entries were filed. Open the Self-heals list again to see which entries are still on it.';
   // The filing of the kept entries of v got no answer, so it is not known whether it ran. The list is read again, and
-  // judged (judgeList) only from a snapshot the collector began at or after the Board's first answer to that read
-  // (X-Answered-At, as POST /control's): an older one can predate the filing's marks. Until one comes, the read is sent
-  // again. A read that fails, or no such snapshot in time: the result is not known.
+  // judged (judgeList) only from a list whose snapshot (its readAt) the build machine began at or after the Board's
+  // first answer to that read (X-Answered-At, as POST /control's): an older one can predate the filing's marks. Not the
+  // answer's updatedAt: a --publish stamps the snapshot it keeps with its own time. Until one comes, the read is sent
+  // again. A read that fails, or no such snapshot in time: the result is not known. A list not of the shape: judged.
   function afterNoAnswer(v) {
     const { sh } = v, ctx = S.ctx;
     const say = (t) => { if (S.sheet === sh) sh.note = t; else S.note = t; };
@@ -330,8 +335,8 @@
       .then((a) => {
         if (!a || (mark === null && !Number.isFinite(a.at))) { unknown(); return; }
         if (mark === null) mark = a.at * 1000;
-        const t = a.x && typeof a.x.updatedAt === 'string' ? ctx.parse(a.x.updatedAt) : null;
-        if (t !== null && t >= mark) { judgeList(v, a.x, say); return; }
+        const now = listNow(a.x, sh), t = now && now.readAt !== null ? ctx.parse(now.readAt) : null;
+        if (now === null || (t !== null && t >= mark)) { judgeList(v, a.x, say); return; }
         tries += 1;
         if (tries > NEW_TRIES) { unknown(); return; }
         say('The build machine did not answer. Waiting for the next read of the list to see what was filed…'); ctx.redraw();

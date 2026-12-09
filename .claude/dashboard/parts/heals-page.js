@@ -480,7 +480,7 @@
     const r = m.es.find((x) => x.key === S.sel) || null;
     // Drawn anew only for an entry the owner just picked (or none); a refresh of the same entry writes it in place.
     redo(p.detail, r ? r.key : '', () => detailEl(r));
-    ctx.setText(p.note, S.note);
+    ctx.setText(p.note, S.note); ctx.setText(p.dnote, S.note);  // dnote: the same note on the Docs sub-tab (frame)
     drawBar();
     refocus(k);
   }
@@ -679,7 +679,11 @@
     lab.append(all, h('span', null));
     pick.append(lab);
     const areas = h('section', 'sh-areas'), grid = h('div', 'sh-area-grid'), head = headEl(), tiles = tilesEl(), tabs = docs.tabsEl(), pane = h('div', 'sh-pane'), dpane = h('div', 'sh-pane sh-pane-docs');
-    S.parts = { root: entries, head, tiles, grid, chips: tools.querySelector('.sh-chips'), filter, pick, all, rows, detail, bar, foot, note, tabs, pane, dpane };
+    // The Docs sub-tab hides the list pane and its note: dnote shows the same note (a docs sweep's filing) on that tab.
+    const dnote = h('p', 'sh-note');
+    dnote.setAttribute('aria-live', 'polite');
+    dpane.append(dnote);
+    S.parts = { root: entries, head, tiles, grid, chips: tools.querySelector('.sh-chips'), filter, pick, all, rows, detail, bar, foot, note, dnote, tabs, pane, dpane };
     side.append(bar, filter, pick, rows, foot);
     split.append(side, detail);
     entries.append(h('h3', 'sh-sub', 'Entries'), tools, note, split);
@@ -757,7 +761,10 @@
     empty(el, ctx, d) {
       // An open sheet ends with the list: a later entry must not open it again.
       S.ctx = ctx; sheet.end();
-      el.append(...sortedOf(listsOf(d), ctx), ctx.state('empty', 'The Self-heals list is empty', 'This page lists the review findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one: batch cards of at most 10 entries fix an area\'s entries together. When a review sorts a finding so, it shows here.'));
+      // The page's note stays in view: the filing of the last entries (its answer, or the list read again) says here.
+      const note = h('p', 'sh-note', S.note);
+      note.setAttribute('aria-live', 'polite');
+      el.append(...sortedOf(listsOf(d), ctx), note, ctx.state('empty', 'The Self-heals list is empty', 'This page lists the review findings whose failure heals by itself: a card waits longer, a step runs again, or text is wrong until the next turn. Conveyor does not build them one by one: batch cards of at most 10 entries fix an area\'s entries together. When a review sorts a finding so, it shows here.'));
     },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the self-heals list', message)); },
     render,

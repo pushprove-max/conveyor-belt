@@ -6,7 +6,7 @@
 // what the sheet says when its filing gets no answer (parts/heals-sheet.js afterNoAnswer): the list read again.
 // Shared setup: dashboard-view.helpers.mjs (the snapshot, the posts) and dashboard-view.ct2-helpers.mjs (the page).
 import assert from 'node:assert/strict';
-import { T0, full, deliver, refresh, settle, later, cases } from './dashboard-view.helpers.mjs';
+import { T0, full, deliver, next, refresh, settle, later, cases } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -122,31 +122,43 @@ test('Batch sheet: 5 draws of one set of kept entries send 1 count, and none whi
 
 // The Board's clock when it answers the list read again (X-Answered-At, in s): a snapshot is new enough from this on.
 const SEEN = Math.ceil(T0 / 1000);
-// The list a read again (GET part?tab=heals) gives: the entries left (those ids of the three), held (each id a batch
-// card holds, with that card) and the snapshot's start, at (in s).
-function listAgain(w, left, held, at) {
-  const all = [ENTRY('bug1', 'harm'), ENTRY('bug2', 'harm'), ENTRY('cln', 'cleanup')];
-  w.partBody = () => ({ updatedAt: new Date(at * 1000).toISOString(), panels: { declined: { error: null, data: { heals: [{ repo: 'sample',
-    entries: all.filter((e) => left.includes(e.id)), batched: held, docs: { areas: [], entries: [], batched: {} } }] } } } });
+// The list a read again (GET part?tab=heals) gives, in a publication stamped now (updatedAt: a --publish stamps the
+// snapshot it keeps with its own time): the entries left (those ids of the three), held (each id a batch card holds,
+// with that card) and the start of the snapshot the list is of, at (its readAt, in s). docs: the list is the docs list.
+function listAgain(w, left, held, at, docs = false) {
+  const all = [ENTRY('bug1', 'harm'), ENTRY('bug2', 'harm'), ENTRY('cln', 'cleanup')], one = { entries: all.filter((e) => left.includes(e.id)), batched: held };
+  w.partBody = () => ({ updatedAt: new Date(SEEN * 1000).toISOString(), panels: { declined: { error: null, data: { heals: [{ repo: 'sample', readAt: new Date(at * 1000).toISOString(),
+    ...(docs ? { entries: [], batched: {}, docs: { areas: [], ...one } } : { ...one, docs: { areas: [], entries: [], batched: {} } }) }] } } } });
 }
-// The batch sheet of area:board (bug1, bug2 and cln kept, counted as 2 cards) whose File and queue gets no answer (the
-// call fails); the list read again is listAgain's (left, held, at).
-async function fileUnanswered(left, held = {}, at = SEEN) {
-  const w = v2({ query: '?tab=selfheals&sheet=batch%7Csample%7Carea%3Aboard' });
+// The page with the three entries on the docs list, none on the Self-heals list.
+function showDocs(w) {
+  const d = full(T0);
+  d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [], entries: [], batched: {},
+    docs: { areas: [], batched: {}, entries: [ENTRY('bug1', 'harm'), ENTRY('bug2', 'harm'), ENTRY('cln', 'cleanup')] }, dropped: [] }];
+  deliver(w, d);
+}
+// The batch sheet of area:board (bug1, bug2 and cln kept, counted as 2 cards) whose File and queue gets no answer: end
+// ends the call ({yes, no}: its resolve and reject; by default the call fails); the list read again is listAgain's
+// (left, held, at). docs: the docs sheet of the docs list.
+async function fileUnanswered(left, held = {}, at = SEEN, { end = (c) => c.no(new Error('network error')), docs = false } = {}) {
+  const w = v2({ query: docs ? '?tab=selfheals&list=docs&sheet=docs%7Csample%7Carea%3Aboard' : '?tab=selfheals&sheet=batch%7Csample%7Carea%3Aboard' });
   w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('2') }) };
-  show(w); await settle(); await settle(); await settle();
-  listAgain(w, left, held, at);
+  if (docs) showDocs(w); else show(w);
+  await settle(); await settle(); await settle();
+  listAgain(w, left, held, at, docs);
   const base = w.fetch;  // the shared stub's part answer has no headers: X-Answered-At, as the Board's
   w.fetch = (url, opt) => base(url, opt).then((r) => (/^part\?/.test(url) ? { ...r, headers: { get: (n) => (n === 'X-Answered-At' ? String(SEEN) : null) } } : r));
-  let fail;
-  w.replies.control = new Promise((_, no) => { fail = no; });
+  let ctl;
+  w.replies.control = new Promise((yes, no) => { ctl = { yes, no }; });
   const queueBtn = () => w.document.querySelector('.sh-sheet [data-act="sheet-queue"]');
   queueBtn().click(); await settle();
   queueBtn().click(); await settle();
-  fail(new Error('network error')); await settle(); await settle(); await settle();
+  end(ctl); await settle(); await settle(); await settle();
   return w;
 }
 const pageNote = (w) => Array.from(w.document.querySelectorAll('.sh-note')).find((n) => !n.closest('.sh-sheet')).textContent;
+// The page's note (not the sheet's) where the reader can see it: in no hidden pane. null: none is shown.
+const shownNote = (w) => { const n = Array.from(w.document.querySelectorAll('.sh-note')).find((x) => !x.closest('.sh-sheet') && !x.closest('[hidden]')); return n ? n.textContent : null; };
 
 // Bug it catches (issue 3139): a filing whose call ended with no answer said "Not filed" though the build machine had
 // filed every entry; the list read again shows that they left it. The cards are those that hold them (3), not the
@@ -162,7 +174,8 @@ test('Batch sheet: no answer, and the list read again has none of the kept entri
 });
 
 // Bug it catches (issue 3139, review): the list read at once can be the snapshot from before the filing marked its
-// entries; the sheet said "Nothing was filed" from it. It waits for a snapshot begun after the Board's answer.
+// entries, in a publication stamped after the answer (a --publish keeps the old snapshot under a fresh updatedAt); the
+// sheet said "Nothing was filed" from it. It waits for a list whose snapshot (readAt) began after the Board's answer.
 test('Batch sheet: no answer, and the list read again is from before the answer: the sheet waits, then judges the new one', async () => {
   const w = await fileUnanswered(['bug1', 'bug2', 'cln'], {}, SEEN - 60);
   const t = w.document.querySelector('.sh-sheet .sh-note').textContent;
@@ -187,4 +200,41 @@ test('Batch sheet: no answer, and the list read again has one kept entry: the no
   const w = await fileUnanswered(['cln'], { bug1: 101, bug2: 101 });
   assert.match(w.document.querySelector('.sh-sheet .sh-note').textContent, /^2 of 3 entries were filed; 1 is still on the list\. The filed ones are in 1 card\./);
   assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-sheet-row'), (li) => li.dataset.key), ['sample:cln']);
+});
+
+// Bug it catches: the Board's 504 ("the change may or may not have been made") or 502 (the host did not answer) is an
+// HTTP answer, so the sheet said "Not filed" for a filing that can have run. It reads the list again. One case for each
+// status, the bodies dashboard_server_handler.py sends, so that a sheet that drops either one fails.
+for (const [status, said] of [[504, 'devbox did not finish in time; the change may or may not have been made'], [502, 'devbox did not answer']]) {
+  test(`Batch sheet: the Board answers ${status}, the filing not known: the sheet reads the list again, and never says Not filed`, async () => {
+    const w = await fileUnanswered([], { bug1: 101, bug2: 101, cln: 101 }, SEEN, {
+      end: (c) => c.yes({ ok: false, status, text: () => Promise.resolve(said) }) });
+    assert.ok((w.partAsks || []).includes('part?repo=sample&tab=heals'), `the list is read again: ${w.partAsks}`);
+    assert.match(pageNote(w), /^Filed: .*3 kept entries left it, filed in 1 card\./);
+  });
+}
+
+// Bug it catches: the answer's body that fails to read after its headers (the connection drops) left the sheet on
+// "Sending…" for good. It reads the list again, as for no answer.
+test('Batch sheet: the answer body fails to read: the sheet reads the list again, not left on Sending', async () => {
+  const w = await fileUnanswered([], { bug1: 101, bug2: 101, cln: 101 }, SEEN, {
+    end: (c) => c.yes({ ok: true, status: 200, text: () => Promise.reject(new Error('connection reset')) }) });
+  assert.match(pageNote(w), /^Filed: .*3 kept entries left it, filed in 1 card\./);
+});
+
+// Bug it catches: the filing of the last entries got no answer and the Board then received the empty list; the empty
+// view drew no note, so the reader never saw what the list read again found.
+test('Batch sheet: no answer, all filed, and the list then empty: the empty view shows the note', async () => {
+  const w = await fileUnanswered([], { bug1: 101, bug2: 101, cln: 101 });
+  const d = full(T0 + 1000);
+  d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+    entries: [], batched: { bug1: 101, bug2: 101, cln: 101 }, docs: { areas: [], entries: [], batched: {} }, dropped: [] }];
+  next(w, d); await settle();
+  assert.match(shownNote(w) || '', /^Filed: .*3 kept entries left it, filed in 1 card\./, 'the empty view shows the note');
+});
+
+// Bug it catches: a docs filing with no answer put its note in the Self-heals list pane, which the Docs sub-tab hides.
+test('Docs sheet: no answer, and the list read again has none of the kept entries: the note shows on the Docs sub-tab', async () => {
+  const w = await fileUnanswered([], { bug1: 101, bug2: 101, cln: 101 }, SEEN, { docs: true });
+  assert.match(shownNote(w) || '', /^Filed: .*3 kept entries left it, filed in 1 card\./, 'the note is in no hidden pane');
 });
