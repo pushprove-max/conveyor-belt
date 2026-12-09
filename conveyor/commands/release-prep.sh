@@ -64,7 +64,7 @@
 # the processes that carry its mark, `release-run stop` ends), red (a failed release-prep's suite a release may go over: {sha, files, cases}, else null)
 # and anyway (a release made over it: red with by, else null) and allowed (a release that passed over hits in named
 # commits: {by, commits}, else null), minver (the mod's check on its oldest Claude Code, relminver(): {version, state,
-# why}, else null), patternWarnings (release-prep's diff scan since the newest tag, relscan(), lib/relscan.sh; a release's record has none) and by (what started the run when the owner did not: "fixes landed", else null), notes (a waiting run's notes card: {card, then, mode, machine}, an older engine's)}; a
+# why}, else null), patternWarnings (release-prep's diff scan since the newest tag, relscan(), lib/relscan.sh; a release's record has none) and by (what started the run when the owner did not: "fixes landed", else null), full (true when a full `release-run <version>` started it, else no key), notes (a waiting run's notes card: {card, then, mode, machine}, an older engine's)}; a
 # failed release-prep's record also gets fixes (its fix cards, each {issue, state}: open, landed or closed) and
 # restarted (when release-prep started again on them), relfixes() (lib/fulltest.sh). A release after a passed release-prep of the same
 # version keeps that run's suite (sha, done, failed, cases, alone, moved, reused, since); one after a failed release-prep of
@@ -297,11 +297,13 @@ relstart() { # <command name> <version>. A record it replaces with no end is a d
     elif .step == "release-prep" and $st == "failed" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, cases, moved, reused, files, timedout, alone: (.alone // []), red: {sha, files: (.files.failed // []), cases}}
     elif .step == "release" and $st == "refused" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, cases, reused, red, alone: (.alone // [])} else empty end' "$RELRUN" 2>/dev/null) || was=null
   # by: what started the run when it was not the owner (CONVEYOR_RELEASE_BY: "fixes landed", relfixes(), lib/fulltest.sh).
+  # full: true when a full `release-run <version>` started it (CONVEYOR_RELEASE_FULL=1, releasego()), else no key: the
+  # restart after its fix cards land is then a full run too (relfixgo(), lib/fulltest.sh).
   # started: when the pid's process started (p_started), so a reader tells it from a process the host gives the pid to
   # once the run has ended (the snapshot's closing, release(), pylib/snapshot/release.py).
   relrunjq -n --arg s "$1" --arg v "$2" --arg t "$(clock)" --argjson p "${CONVEYOR_RELEASE_PID:-$$}" --slurpfile w <(printf '%s' "$was") --arg by "${CONVEYOR_RELEASE_BY:-}" \
-    --arg ps "$(p_started "${CONVEYOR_RELEASE_PID:-$$}")" \
-    '$w[0] as $w | {kind:"release", step: $s, version: $v, since: $t, ended: null, state: "running", sha: null, mode: null, atOnce: null, machine: null, done: 0, failed: 0, cases: [], alone: [], rerun: null, moved: false, reused: null, reasons: [], pid: $p, started: (if $ps == "" then null else $ps end), red: null, anyway: null, skipped: null, allowed: null, minver: null, by: (if $by == "" then null else $by end)} + $w' \
+    --arg ps "$(p_started "${CONVEYOR_RELEASE_PID:-$$}")" --arg full "${CONVEYOR_RELEASE_FULL:-}" \
+    '$w[0] as $w | {kind:"release", step: $s, version: $v, since: $t, ended: null, state: "running", sha: null, mode: null, atOnce: null, machine: null, done: 0, failed: 0, cases: [], alone: [], rerun: null, moved: false, reused: null, reasons: [], pid: $p, started: (if $ps == "" then null else $ps end), red: null, anyway: null, skipped: null, allowed: null, minver: null, by: (if $by == "" then null else $by end)} + (if $full == "1" then {full: true} else {} end) + $w' \
     && RELSTARTED=1
   # Each process the run starts carries its mark (relprocs()). The run's end ends them all: the suite's runner
   # (timeout) is a process group of its own, which a signal to this process never reaches, and each holds the release
@@ -315,7 +317,7 @@ relstart() { # <command name> <version>. A record it replaces with no end is a d
   # runs an EXIT trap prints bash's "wait_for: No record of process" to the run's stderr, which the record took as a
   # passed run's reason.
   trap 'relsig 143' TERM; trap 'relsig 130' INT; trap 'relsig 129' HUP
-  unset CONVEYOR_RELEASE_PID CONVEYOR_RELEASE_BY # the suite's own commands are no part of this run's record
+  unset CONVEYOR_RELEASE_PID CONVEYOR_RELEASE_BY CONVEYOR_RELEASE_FULL # the suite's own commands are no part of this run's record
 }
 # A stop's signal: the run's processes reaped, then the exit <code>. A child that took the signal before it reset its
 # traps (relstart()) only exits: the reap is this shell's alone, as the child's would end the run's processes. The
@@ -753,6 +755,8 @@ releasego() { # <version> [prep: release-prep alone | anyway <who>]
   # 1<>: the FIFO opened read-write, so a run that ends after this shell stopped waiting does not block on it.
   ( trap '' HUP; [ -z "$d" ] || { exec {RELWAITFD}<&-; trap 'echo $? 1<> "$d/end"; rm -rf "$d"' EXIT; }; exec {LOGFD}>&- && exec {LOGFD}>&2
     export CONVEYOR_RELEASE_PID=$BASHPID CONVEYOR_RELEASE_LOCK=$lk
+    # A full run (no prep, no anyway) says so in its record (relstart()); no other run carries an outer value.
+    if [ -z "${2:-}" ]; then export CONVEYOR_RELEASE_FULL=1; else unset CONVEYOR_RELEASE_FULL; fi
     # The release hold, from before release-prep to the end of release (also between the two: a card landed there moved
     # main under the release); they inherit it.
     relhold release-run "$1" || exit 1

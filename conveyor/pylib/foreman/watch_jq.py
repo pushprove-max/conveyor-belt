@@ -6,8 +6,9 @@ the watcher gives PROBLEMS its verdict as $idle and the idle row's key and text 
 
 # A whole-suite run of the snapshot's suites (a release's or the full test's) on one line: under way, its commit, how
 # long it has run, the cases done of the cases selected (the total when its runner gives it) and failed; ended, its
-# result ("released without the test suite" for release-run skip's, its record's skipped) and commit; either way the
-# failed cases by name. The names are the cases its runner named as ended (fulltest.sh suiteprog()): an engine case by
+# result ("released without the test suite" for release-run skip's, its record's skipped) and commit; a release-prep
+# that the fix cards' restart started (by "fixes landed", relfixes(), lib/fulltest.sh) is "suite of release <version>",
+# and "nothing released" when it was a `prep` run (no full); either way the failed cases by name. The names are the cases its runner named as ended (fulltest.sh suiteprog()): an engine case by
 # its own name, never its file, so the line says cases, not files. A case stopped at its file's time limit
 # (suiteprog()'s timedout) is named "<case> (timed out)", not as a plain failure. While its failed cases run again
 # (its rerun, fulljudge()), the line ends with the failed cases whose rerun has ended of them all, and what runs now (#1875).
@@ -17,7 +18,8 @@ SUITE = r'''def took: if . < 3600 then "\(. / 60 | floor)m" else "\(. / 3600 | f
     | [.timedout | arrays | .[] | tostring] as $late
     | ([.cases | arrays | .[] | tostring | if IN($late[]) then "\(.) (timed out)" else . end] | if length > 20 then "\(.[:20] | join(", ")) and \(length - 20) more" else join(", ") end) as $f
     | if .ended == null then "\($k) running on \($c) for \((.since | fromdate? | $now - .) // null | if . == null then "?" else took end): \(.done // 0)\(if .of == null then "" else " of \(.of)" end) cases done, \(.failed // 0) failed\(if $f == "" then "" else ": \($f)" end)\((.rerun | objects | select(.round | numbers) | "; failed cases run again: \(.judged // 0) of \(.total // "?") done\(if (.case // "") == "" then "" else ", now \(.case)" end)") // "")"
-      else "\($k) \(.state // "ended")\(if .skipped | type == "object" then " without the test suite" else "" end) on \($c) at \(.ended)\([.reasons | arrays | .[] | tostring] | if . == [] then "" else ": \(join("; "))" end)\(if $f == "" then "" else "; failed cases: \($f)" end)" end;'''
+      else (.kind == "release" and .by == "fixes landed" and .step == "release-prep") as $fixed
+      | "\(if $fixed then "suite of " else "" end)\($k) \(.state // "ended")\(if .skipped | type == "object" then " without the test suite" else "" end) on \($c) at \(.ended)\(if $fixed and .full != true then ", nothing released" else "" end)\([.reasons | arrays | .[] | tostring] | if . == [] then "" else ": \(join("; "))" end)\(if $f == "" then "" else "; failed cases: \($f)" end)" end;'''
 
 # The issues of a snapshot, or of its history ($hist: `conveyor.sh history`, null when not read), whose card pushed:
 # landed and not in health's unpushed, or in pushedCards. The snapshot holds only the newest of both lists (#544:
@@ -125,8 +127,10 @@ PROBLEMS_BODY = r'''
           | if (.issue | type) == "number" then . + {key: .issue, name: "#\(.issue)"}
             elif .issue == null and (.card | type) == "string" and .card != "" then . + {key: .card, name: .card} else empty end] as $fx
       | ($fx | map(.name) | join(", ")) as $all
+      # The run to start by hand is the kind of the failed one: a full release-run (full true) releases too, else prep.
+      | (if .full == true then "release-run \($v)" else "release-run prep \($v)" end) as $run
       | if .by == "fixes landed" and .ended == null then ["relfix:\($v):\(.since)", "release started again", "",
-          "every fix card of release \($v)'s failed suite has landed: release-prep \($v) started again at \(.since)"]
+          "every fix card of release \($v)'s failed suite has landed: release-prep \($v) started again at \(.since)\(if .full == true then ", then release \($v) once its suite passes" else "" end)"]
         elif .step != "release-prep" or .state != "failed" or .waitStopped != null or $fx == [] then empty
         elif all($fx[]; .state == "landed") then
           # relfixes() writes fixes and restarted in one go: all landed with no restarted is a hold it found. A card on
@@ -145,7 +149,7 @@ PROBLEMS_BODY = r'''
           # (health's landingMerged.issues: the issues its pushes, or an earlier one's, close, and those of the cards it carried).
           | ([$snap.health.landingMerged | objects | select(.issues | arrays | . as $in | all($fx[]; .issue | IN($in[]))) | .number | numbers][0]) as $merged
           | (if .restarted != null then select($now - (.restarted | fromdate? // $now) >= 2 * $poll)
-              | ["restart", "release-prep was started again at \(.restarted), but no run began: run `conveyor.sh release-run prep \($v)`"]
+              | ["restart", "release-prep was started again at \(.restarted), but no run began: run `conveyor.sh \($run)`"]
             elif ($snap.belt | arrays | length) > 0 then empty
             elif $owed and $pushoff then ["push", "the landed commits are not pushed, and the rule Push when a card lands is off: press Push landed on the Board's Control tab"
               + (if $bymerge then ", then Merge there, as the rule Land as is pr and the rule Merge PR is button: the suite runs on the branch the landing pull request goes into" else "" end)]
@@ -166,7 +170,7 @@ PROBLEMS_BODY = r'''
           | ["relfix:\($v):\(.since):\($tag)", "release fixes landed", "", "every fix card of release \($v)'s failed suite has landed (\($all)), but release-prep \($v) did not start again\($after // ""): \($why)"]
         else $fx[] | select(.state == "closed")
           | ["relfixclosed:\($v):\(.key)", "release fix closed", .name,
-             "fix card \(.name) of release \($v)'s failed suite was closed with no landed card: release-prep \($v) does not start again by itself; run `conveyor.sh release-run prep \($v)` when its failure is fixed"]
+             "fix card \(.name) of release \($v)'s failed suite was closed with no landed card: release-prep \($v) does not start again by itself; run `conveyor.sh \($run)` when its failure is fixed"]
         end),
     # The daily limit (health.state, statenow()) pauses picks whether a loop runs or not: a loop started now picks no card.
     (select(.loop | not) | ["noloop", "no loop", "", "no loop is running"

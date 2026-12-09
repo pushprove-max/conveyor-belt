@@ -722,7 +722,8 @@ relstopwaiting() { # [<version> | <since>]
 # the Board's File on GitHub filed from a landed one of those cards (cardissue(): filed in its entry) is not a fix of its own. The
 # record's fixes lists them by number, each with its state: landed (a card of it landed), open, or closed (closed with
 # no landed card). When there is at least one, each one has landed and no card in the card records is open, it starts
-# `release-run prep <version>` (its record's by: "fixes landed") once: the red record's restarted says when. A fix
+# `release-run prep <version>` (its record's by: "fixes landed") once, or `release-run <version>`, the suite then the
+# release, when a full release-run started the red run (its record's full): the red record's restarted says when. A fix
 # closed with no landed card holds the run, and fixes names it. So does a landed fix whose commit is not yet in the
 # commit release-prep would run the suite on (relhead(), lib/push.sh: the remote's head, or that of LANDING with Merge PR
 # release): a push still owed, or a pull request of Land as pr not merged. The record is read, and the issues and
@@ -805,9 +806,14 @@ relfixgo() { # <record file> <record> <since> <version> <fixes> <fixesOwn> <busy
     return 0
   fi
   [ -n "$(jq -r '.restarted // empty' <<<"${go:-null}")" ] || return 0
-  echo "conveyor: each fix card of release $v's failed suite has landed ($(jq -r 'map(if .issue == null then .card else "#\(.issue)" end) | join(", ")' <<<"$fx")): release-prep $v starts again" >&2
+  # A red run a full `release-run` started (its record's full, relstart()) starts again full: the suite, then the
+  # release, with no --anyway, so each refusal of release stays. Any other one (prep, or an older engine's record with
+  # no full) starts release-prep alone.
+  local how=(prep) then=''
+  if jq -e '.full == true' <<<"$r" > /dev/null 2>&1; then how=() then=", then release $v once its suite passes"; fi
+  echo "conveyor: each fix card of release $v's failed suite has landed ($(jq -r 'map(if .issue == null then .card else "#\(.issue)" end) | join(", ")' <<<"$fx")): release-prep $v starts again$then" >&2
   # 4>&-: the machine's lock (mlocked(), lib/pick.sh) is not the run's to keep.
-  CONVEYOR_RELEASE_BY='fixes landed' bash "$HERE/conveyor.sh" release-run prep "$v" < /dev/null 4>&- && return
+  CONVEYOR_RELEASE_BY='fixes landed' bash "$HERE/conveyor.sh" release-run "${how[@]}" "$v" < /dev/null 4>&- && return
   # The release-run was refused and started nothing (the lock was held a moment, as by a `release-run stop`): the mark
   # is taken off the record it left as it was, so the next pass starts the run again and a stop can end its wait;
   # marked, the run would never start.

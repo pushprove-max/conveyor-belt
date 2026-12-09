@@ -373,11 +373,20 @@ With the Rules tab's **Release fix cards** On, a fix card has no GitHub issue (`
 `conveyor.sh serve` reads these cards again after each wait of the `tunables.idle` setting in the pack. It reads only
 the issues filed after the failed suite ended. The record of the run (`release/run.json` in the cards folder) lists
 them under `fixes`, each with its state: `open`, `landed`, or `closed` (closed with no landed card). When each fix
-card has landed, its commit is in the commit that step 4 tests, and no card is on the belt, Conveyor runs
-`conveyor.sh release-run prep <version>` itself, one time. With Land as `pr` and the rule Merge PR set to `button` or
+card has landed, its commit is in the commit that step 4 tests, and no card is on the belt, Conveyor starts a new run
+itself, one time. The kind of new run comes from the kind of failed run:
+
+- The failed run was `conveyor.sh release-run <version>`: Conveyor runs `conveyor.sh release-run <version>`. The suite
+  runs, and when it passes, the release goes out. Each refusal of `release` still applies.
+- The failed run was `conveyor.sh release-run prep <version>`: Conveyor runs `conveyor.sh release-run prep <version>`.
+  The suite runs, and nothing is released. The watcher's line says `suite of release <version> passed`, then
+  `nothing released`.
+
+The record of the run says `full: true` for a full `release-run`. A record with no `full` gets `release-run prep`. With Land as `pr` and the rule Merge PR set to `button` or
 `idle`, step 4 tests `main` on GitHub, so this waits until the pull request is merged. While a `conveyor.sh
 machine-restart` waits, this waits too, and starts after the restart. The record of the new run says `by: "fixes landed"`. The run uses the passes of the earlier suite, as step 4 does. A
-fix card that was closed with no landed card stops this. Then run step 4 again yourself.
+fix card that was closed with no landed card stops this. Then run the same kind of run again yourself: the watcher's
+line names it, `release-run <version>` or `release-run prep <version>`.
 
 A landed fix card's commit can be missing from the commit that step 4 tests for a short time: the push to GitHub has
 not ended, or a pull request is not merged. Then the run does not start yet, and Conveyor looks again after the next

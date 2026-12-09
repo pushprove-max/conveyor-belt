@@ -289,6 +289,41 @@ class Idle(unittest.TestCase):
         finally:
             watch_record.PROBLEMS = old
 
+    def test_suite_ended_after_fixes_landed_says_what_ended(self):
+        # Issue 3169. Bug it catches: the release-prep that the fix cards' restart started (by "fixes landed") woke
+        # with "release 1.0.0 passed", which reads as if the release was out, though a prep run releases nothing. A
+        # prep run says it was the suite and that nothing was released; a full run that released says released.
+        old = watch_record.PROBLEMS
+        watch_record.PROBLEMS = watch_jq.problems()
+        run = {"kind": "release", "version": "1.0.0", "by": "fixes landed", "since": T, "ended": T, "sha": "abc"}
+        try:
+            for rec, want in [(dict(run, step="release-prep", state="passed"), f"suite of release 1.0.0 passed on abc at {T}, nothing released"),
+                              (dict(run, step="release", state="released", full=True), f"release 1.0.0 released on abc at {T}")]:
+                rc, got = watch_record.problems(snap(suites=[rec]), *ARGS)
+                with self.subTest(rec=rec):
+                    self.assertEqual(rc, 0, f"{rec}: watch_record.problems() exit")
+                    self.assertEqual([x.split("\t")[3] for x in got if x.startswith(f"suite:release:{T}\t")], [want], f"{rec}: rows {got}")
+        finally:
+            watch_record.PROBLEMS = old
+
+    def test_relfix_hand_run_is_the_kind_of_the_failed_run(self):
+        # Issue 3169. Bug it catches: after a full release-run failed, the wakes for a closed fix card and for a restart
+        # with no run told the owner to run `release-run prep`, which never releases the ordered release.
+        old = watch_record.PROBLEMS
+        watch_record.PROBLEMS = watch_jq.problems()
+        closed = dict(REL, fixes=[{"issue": 9, "state": "closed"}])
+        try:
+            for rec, key in [(closed, "relfixclosed:1.0.0:9\t"), (dict(REL, restarted=T), f"relfix:1.0.0:{T}:restart\t")]:
+                for full, want in [(True, "`conveyor.sh release-run 1.0.0`"), (None, "`conveyor.sh release-run prep 1.0.0`")]:
+                    one = dict(rec, full=True) if full else rec
+                    rc, got = watch_record.problems(snap(suites=[one]), *ARGS)
+                    with self.subTest(key=key, full=full):
+                        self.assertEqual(rc, 0, f"{one}: watch_record.problems() exit")
+                        rows = [x.split("\t")[3] for x in got if x.startswith(key)]
+                        self.assertTrue(len(rows) == 1 and want in rows[0], f"{one}: want {want} in rows {rows}")
+        finally:
+            watch_record.PROBLEMS = old
+
     def test_status_names_the_pause_and_its_released_cards(self):
         # Issue 3131. Bug it catches: with mode pause and a released card or GitHub issue queued, `foreman status` (and
         # the idle wake, the same row) said "nothing to pick", or for an issue (in queue.next) no line at all, while a
