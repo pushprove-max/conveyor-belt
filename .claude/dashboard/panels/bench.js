@@ -29,8 +29,9 @@
     task: null,         // the task the Task page shows (null: the first shared task)
     from: null,         // the page the task was opened from, which the Task page's Back button opens (null: the Scoreboard)
     sel: [],            // the runs ticked in the run history
-    cmp: { a: '', b: '', n: 0 },   // Compare's two sides, and how many times they changed (a diff that failed is asked again once after a change); at: the address's sides last read (fromAddr)
-    diffs: new Map(),   // each pair of results keys' diff (`bench swe diff`), asked once while the Board is open and again when a later run adds a flipped task, all asked again once a run is deleted (parts/bench-versions.js)
+    cmp: { a: '', b: '', n: 0 },   // Compare's two sides, and how many times they changed (a diff that failed is asked again once after a change; a change of project and back keeps it: keptOf); at: the address's sides last read (fromAddr)
+    diffs: new Map(),   // each pair of results keys' diff (`bench swe diff`) of the project shown (keptOf), asked once while the Board is open and again when a later run adds a flipped task, a pair asked again once a run deleted took results under one of its keys (parts/bench-versions.js)
+    kept: new Map(),    // each project's diffs, its history as last read and Compare's change count (cmp.n), by its name: a change of project and back keeps them (keptOf)
     plan: null,         // Plan a run: the question, the tasks and the arms ticked
     by: 'all',          // what the Task map is coloured by
     folds: new Set(),   // the folds opened (fold), by their key, so a redraw keeps them open
@@ -140,7 +141,9 @@
   // ---- an arm as a run's column names it ----
   const commit7 = (c) => String(c.engine || '').slice(0, 7);
   const isConveyor = (c) => c.kind === 'conveyor' || c.arm === 'conveyor';
-  const verOf = (c) => (c.version && c.version !== 'main' ? `v${String(c.version).replace(/^v/, '')}` : `main ${commit7(c)}`.trim());
+  // A version (v1.9.0), main with its commit, or the commit alone for a run of no version named (a commit that may not
+  // be main's tip); not kept when neither is kept.
+  const verOf = (c) => (c.version === 'main' ? `main ${commit7(c)}`.trim() : c.version ? `v${String(c.version).replace(/^v/, '')}` : commit7(c) || NOT_KEPT);
   function colName(c) {
     const label = c.label || c.arm || '?';
     if (isConveyor(c) || c.engine) return `${label} ${verOf(c)}`;
@@ -338,11 +341,13 @@
     B.hist = o;
     getJSON(`bench?repo=${encodeURIComponent(repo)}`).then((x) => {
       if (!obj(x)) { o.error = 'the answer did not read'; return; }
-      // A run gone from the history was deleted (on the build machine, too): a new run can write its results under its
-      // results key, so a diff kept from before is of results gone.
-      const ids = new Set(list(x.runs).filter(obj).map((r) => r.id));
-      if (list(o.data && o.data.runs).some((r) => obj(r) && !ids.has(r.id))) B.diffs = new Map();
-      o.data = x; B.checks = false;
+      // A run gone from the history was deleted (on the build machine, too, while another project was shown): a new run
+      // can write its results under a results key it emptied, so a diff kept of that key is of results gone (forget).
+      const own = keptOf(repo), ids = new Set(list(x.runs).filter(obj).map((r) => r.id)), gone = list(own.data && own.data.runs).filter((r) => obj(r) && !ids.has(r.id));
+      if (gone.length) P.forget(own.diffs, P.goneKeys(gone, gone.map((r) => r.id)));
+      o.data = x; own.data = x;
+      // Only the read shown answers a check: an older one that ends after a newer one failed leaves the arms read again.
+      if (B.hist === o) B.checks = false;
     },
       (e) => { o.error = e && e.message ? e.message : 'no answer'; }).then(() => { o.busy = false; o.read = B.ctx.now(); if (B.hist === o) draw(); });
   }
@@ -357,6 +362,9 @@
       (e) => { o.error = e && e.message ? e.message : 'no answer'; }).then(() => { o.busy = false; if (B.runs.get(k) === o) draw(); });
     return o;
   }
+  // A project's kept Compare state (B.kept), made the first time it is asked for: diffs, data (its history as last read,
+  // the runs a read finds gone are of it) and n (cmp.n as the project was left: a return is no change of the pickers).
+  function keptOf(repo) { if (!B.kept.has(repo)) B.kept.set(repo, { diffs: new Map(), data: null, n: 0 }); return B.kept.get(repo); }
   const hist = () => obj(B.hist && B.hist.data) || null;
   const allRuns = () => list(hist() && hist().runs).filter((r) => obj(r) && typeof r.id === 'string');
   // An archived run (bench swe's archived, its time) is in the run history alone: in no figure, Compare or plan.
@@ -492,10 +500,9 @@
   }
   // A read that the page starts by itself (the diff of a pair): the text of the answer, or null when it did not come. It
   // shares nothing with `send`: it takes no part in B.busy (a click is never refused for it) and says nothing, as the page
-  // has no button to say it by.
+  // has no button to say it by. An answer that comes after a change of project is kept in its own project's diffs.
   function ask(args) {
-    const repo = B.repo;
-    return B.ctx.post('control', { action: 'bench', args, repo }).then((r) => r.text().then((t) => (r.ok && repo === B.repo ? String(t) : null)), () => null);
+    return B.ctx.post('control', { action: 'bench', args, repo: B.repo }).then((r) => r.text().then((t) => (r.ok ? String(t) : null)), () => null);
   }
   // Stop the run: it names the run (`bench swe stop <id>`: a Stop that comes late never stops the run after it) and stays
   // off until the build machine answers, once the run and its containers ended (swe_stop). The mockup's page has the
@@ -530,16 +537,20 @@
     arch.disabled = true; del.disabled = true;
     return [arch, del, h('span', 'bench-note', `${going.map((r) => r.id).join(' and ')} ${going.length === 1 ? 'has' : 'have'} not ended: stop ${going.length === 1 ? 'it' : 'them'} first to archive or delete.`)];
   }
+  // A run's shared with the runs ids taken out of each result's list, and a result no run left shows too taken out.
+  const unshared = (s, ids) => Object.fromEntries(Object.entries(obj(s) || {}).map(([k, by]) => [k, list(by).filter((x) => !ids.includes(x))]).filter(([, by]) => by.length));
   function changeRuns(verb, ids) {
     send(RUNS_SAID, ['runs', verb, ...ids], (t) => t.replace(/^conveyor: /, '').replace(/^./, (c) => c.toUpperCase()), () => {
       ids.forEach((id) => { const o = B.runs.get(`${B.repo}|${id}`); if (o) o.stamp = null; });
       B.sel = B.sel.filter((x) => !ids.includes(x));
       if (verb === 'delete') {
         ids.forEach((id) => B.runs.delete(`${B.repo}|${id}`));
-        // The page does not ask for a run just deleted before the history is read again.
-        if (hist()) hist().runs = allRuns().filter((r) => !ids.includes(r.id));
-        // A new run can write its results under a deleted run's results key: a diff kept from before is of results gone.
-        B.diffs = new Map();
+        const gone = allRuns().filter((r) => ids.includes(r.id));
+        // The page does not ask for a run just deleted before the history is read again, and no run left names it in
+        // its shared: Delete on another run does not count a result as staying for it.
+        if (hist()) hist().runs = allRuns().filter((r) => !ids.includes(r.id)).map((r) => ({ ...r, shared: unshared(r.shared, ids) }));
+        // A new run can write its results under a key the delete emptied: a diff kept of that key is of results gone.
+        P.forget(B.diffs, P.goneKeys(gone, ids));
       }
       readHist(true);
     });
@@ -579,6 +590,7 @@
   function draw() {
     const el = B.el;
     if (!el || B.ctx.picking()) return;  // Show at every project: the page shows the project choice, a reply that came back draws no project over it
+    if (B.held) { B.late = true; return; }  // a control pressed in the panel keeps its node until the release (below)
     if (B.d.repo === null) { el.replaceChildren(B.ctx.state('empty', 'No benchmarks to show', 'Conveyor did not run on this project on the build machine yet. Pick a project under Show, above the tabs.')); return; }
     readHist(false);
     const a = document.activeElement && el.contains(document.activeElement) && document.activeElement.dataset ? document.activeElement.dataset.act : null;
@@ -604,7 +616,8 @@
     const view = ctx.project(d);
     ctx.title(Array.isArray(view.repos) && view.repos.length > 1 && view.repo ? `Benchmarks: ${view.repo}` : null);
     if (B.repo !== undefined && view.repo !== B.repo) {
-      Object.assign(B, { sel: [], task: null, from: null, cmp: { a: '', b: '', n: 0 }, diffs: new Map(), plan: planNew(), landed: false });
+      keptOf(B.repo).n = B.cmp.n;
+      Object.assign(B, { sel: [], task: null, from: null, cmp: { a: '', b: '', n: keptOf(view.repo).n }, plan: planNew(), landed: false });
       B.runs.clear();
       // The page, the task and the sides the address has still as the panel left them (B.seen), at no other place in
       // Back, were the other project's (the project steered in place, or on another tab before): the page is chosen
@@ -615,7 +628,7 @@
         try { window.history.replaceState({ ...obj(window.history.state), benchFrom: null }, '', window.location.href); } catch { /* as params() */ }
       }
     }
-    Object.assign(B, { el, ctx, d: view, repo: view.repo });
+    Object.assign(B, { el, ctx, d: view, repo: view.repo, diffs: keptOf(view.repo).diffs });
     watchOut();
     fromAddr();
     // With no page in the address, the tab opens on the work that needs attention, each time it is shown: the Live Run
@@ -627,7 +640,6 @@
       keepAddr(false);
     }
     B.seen = seenNow();
-    if (B.held) { B.late = true; return; }
     draw();
   }
   // The panel taken out of the page (another tab shown: the Board removes the other tabs' panels) makes the next draw
@@ -648,8 +660,8 @@
     if (!was || was.repo !== B.repo || was.busy || !(B.checks || armsOf().some((x) => x.state === 'checking'))) return;
     if (B.ctx.now() - (was.read || 0) >= CHECK_MS) readHist(true);
   }
-  // Each draw puts in anew each control drawn otherwise (ctx.patch). A control drawn anew between its press and its release lost the click, so a part that
-  // comes while the pointer is pressed in the panel is drawn after the release (as on the Tests page).
+  // Each draw puts in anew each control drawn otherwise (ctx.patch). A control drawn anew between its press and its release lost the click, so a draw
+  // asked for while the pointer is pressed in the panel (a part that comes, a read or an action that answers) comes after the release (as on the Tests page).
   document.addEventListener('pointerdown', (e) => { B.held = Boolean(B.el && B.el.contains(e.target)); }, true);
   const release = () => { if (!B.held) return; B.held = false; if (B.late) { B.late = false; setTimeout(draw, 0); } };
   document.addEventListener('pointerup', release, true);

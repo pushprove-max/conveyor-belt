@@ -250,9 +250,9 @@
   // A control o kept for its copy f drawn the same acts as f: f's handlers read the data of the draw now, and the
   // node they were made on, f. So o takes f's listeners and its on-handlers in place of its own, and f
   // reads and writes o for what a handler reads or changes on its own node (a Select all's check, the words and the
-  // arming of ctx.twice, a Stop's disabled state), as a kept field does on the Rules page (parts/rules-place.js keep).
+  // arming of ctx.twice, a Stop's disabled state, a button its answer hides), as a kept field does on the Rules page (parts/rules-place.js keep).
   // A handler that asks whether a node is its own (===) reads its node as e.currentTarget: f is not o.
-  const AS = ['value', 'checked', 'selectedIndex', 'indeterminate', 'disabled', 'textContent', 'title', 'dataset', 'classList', 'selectionStart', 'selectionEnd'];
+  const AS = ['value', 'checked', 'selectedIndex', 'indeterminate', 'disabled', 'hidden', 'textContent', 'title', 'dataset', 'classList', 'selectionStart', 'selectionEnd'];
   const BY = ['closest', 'focus', 'blur', 'getAttribute', 'setAttribute', 'removeAttribute', 'hasAttribute', 'toggleAttribute', 'setSelectionRange'];
   const ONS = ['onclick', 'onchange', 'oninput', 'onkeydown'];
   function carry(o, f) {

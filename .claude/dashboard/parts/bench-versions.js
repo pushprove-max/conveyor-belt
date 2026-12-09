@@ -97,9 +97,9 @@
     return el;
   }
   // The diff (`bench swe diff --json`) of two results keys, once read. It is asked for once for a pair while the Board is
-  // open (K.B.diffs), again for a flipped task the pair's answers did not cover yet (below), and again once a run is
-  // deleted (panels/bench.js empties K.B.diffs: a new run can reuse its results
-  // key): each reading in it is a model call for a task with none saved, so a redraw uses what it has, and a
+  // open (K.B.diffs, the project's own: a change of project keeps each one's), again for a flipped task the pair's
+  // answers did not cover yet (below), and again once a run deleted took results under one of its keys (forget: a new
+  // run can reuse its results key): each reading in it is a model call for a task with none saved, so a redraw uses what it has, and a
   // diff that failed (no answer, or a flipped task with no reading: `diff` saves none then) stays missing until the Board
   // starts again, or, for Compare, until the pickers change (change: K.B.cmp.n, which Compare passes) once more. A flipped
   // task the page shows (ids) that no ask of the pair named yet (e.tried) asks once more: a later run can add a task
@@ -115,7 +115,7 @@
     const again = old && change !== undefined && old.change !== change && (ids.some((id) => !got.has(id)) || missing(old));
     if (old && (old.busy || !(again || ids.some((id) => !tried.has(id))))) return;
     if (alone && Array.from(D.values()).some((x) => x.busy)) return;
-    const e = { busy: true, data: old ? old.data : null, change, ids: got, tried: new Set([...tried, ...ids]) };
+    const e = { a, b, busy: true, data: old ? old.data : null, change, ids: got, tried: new Set([...tried, ...ids]) };
     D.set(k, e);
     K.ask(['diff', a, b, '--json']).then((text) => {
       e.busy = false;
@@ -123,6 +123,24 @@
       if (K.B.diffs === D) K.draw();
     });
   }
+  // The results keys whose results a delete of the runs gone (their history lines; ids, every run the delete names)
+  // takes away: a column's key with more results (the tasks it ran: done less notRun) than its run's shared keeps for
+  // it, as a result another run not deleted shows stays (swe_runs). A column whose counts are not read counts as gone;
+  // a run that ran nothing (one refused) takes none.
+  function goneKeys(gone, ids) {
+    const out = new Set();
+    gone.forEach((r) => K.list(r && r.cols).filter(K.obj).forEach((c) => {
+      if (typeof c.key !== 'string') return;
+      const done = K.num(c.done), notRun = K.num(c.notRun), ran = done === null || notRun === null ? null : done - notRun;
+      const kept = Object.entries(K.obj(r.shared) || {}).filter(([p, by]) => p.startsWith(`${c.key}/`) && K.list(by).some((x) => !ids.includes(x))).length;
+      if (ran === null || ran > kept) out.add(c.key);
+    }));
+    return out;
+  }
+  // The diffs of D (a project's K.B.diffs) of a pair with a key in keys go: a new run can write its results under a key
+  // a delete emptied, so such a diff is of results gone. Every other pair keeps its diff, and an ask still out for a pair
+  // gone lands in no list.
+  function forget(D, keys) { Array.from(D.entries()).forEach(([k, e]) => { if (keys.has(e.a) || keys.has(e.b)) D.delete(k); }); }
   const pairOf = (p, v) => diffOf(p.col.key, v.col.key);
   // The steps whose engine files changed between a version and the one before, a task flipped or not (the diff's steps);
   // a dash when the diff is missing or could not map the engine's files to its steps.
@@ -323,6 +341,6 @@
   }
   window.DASH_APP.part('bench-versions', function (shared) {
     K = shared;
-    return { versions, compare };
+    return { versions, compare, goneKeys, forget };
   });
 })();

@@ -3209,7 +3209,8 @@ from `bench swe diff`, which calls the model for each flipped task that has no s
 the diff of a pair of results once while the Board is open. A redraw, or a return to the page, uses the answer that it
 has. A new pair asks once more: a new version on **Versions & Drift**, or a changed picker on **Compare**. A pair also asks
 once more when a later run adds a flipped task that its diff does not have, also after an ask that did not come. When a run is
-deleted, from the Board or on the build machine, each page asks for its diffs again. A diff or a
+deleted, from the Board or on the build machine, a page asks again only for the diffs of the results that the run took
+away. The other diffs stay. A change to another project and back keeps the diffs of each project. A diff or a
 reading that did not come is not asked for again by itself. **Versions & Drift** shows a dash in **Changed steps**, and
 **Compare** shows "not kept". **Compare** asks once more when you change a picker, and every page asks
 again when the Board starts again.
