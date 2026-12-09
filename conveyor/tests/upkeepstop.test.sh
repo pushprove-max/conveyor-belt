@@ -29,3 +29,33 @@ t_upkeepterm() {
   [ "$rc" = 0 ] || fail "a TERM to the loop's process alone left the upkeep job's step running (timeout $rc): $(cat "$STUB/run.out")"
   loopend
 }
+
+# Bug it catches: a TERM to the loop's process alone (a project taken off the machine's list) killed the upkeep job
+# between the docs sweep's `gh issue create` and the save of its number on the docs list, so the entry still looked
+# open and the next sweep filed a second issue for it. The stub's create, the issue made, waits for the case's go,
+# which comes once the stopped loop waits at a lock (or has ended, as it did with the bug): the docs entry must then
+# be marked with the issue's number.
+t_upkeeptermsweep() {
+  local p lp f g n
+  setup '[]'
+  loop control rules followupissues=on docsweeps=on >/dev/null || fail "control rules did not take followupissues=on docsweeps=on"
+  jq -cn '{id: "d00000000000a", time: "2026-11-22T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/x.md:3 an old word. Proof: docs/x.md:3", why: "stale", effect: "docs drift", from: "review"}' > "$ST/docsdrift.jsonl"
+  mkfifo "$STUB/filed-ev" "$STUB/go"; exec {f}<> "$STUB/filed-ev" {g}<> "$STUB/go"
+  # stub: the issue is made (its line in $STUB/filed, as the stub's own create writes it), then the create says so
+  # and waits for the case's go before it prints the issue's address.
+  echo 'jq -cn --argjson n "$n" '"'"'{number: $n, title: "Docs sweep", body: "", labels: []}'"'"' >> "$STUB/filed"; echo >> "$STUB/filed-ev"; read -r -t 60 _ <> "$STUB/go"; echo "https://github.com/$ghrepo/issues/$n"; exit 0' > "$STUB/create-cmd"
+  # loop: the TERM trap of a real run() and its upkeep job; no direct call has the loop's trap and its job to stop.
+  set -m # a group of its own, as the machine starts each loop, so the case can end all of it at its end
+  serveeng "$SRC" 'nojobs; echo "$BASHPID" > "$T/$CASE/loop.pid"; run 1' > "$STUB/run.out" 2>&1 & p=$!
+  set +m
+  read -r -t 30 -u "$f" _ || { kill -TERM -- "-$p"; fail "the upkeep job's docs sweep filed no issue: $(cat "$STUB/run.out")"; }
+  lp=$(cat "$T/$CASE/loop.pid"); kill -TERM "$lp"
+  # A poll: the TERM trap's wait at a lock sends no event, so the case sees it as its flock (lockwaits, tests/wait.sh).
+  wait_until "lockwaits $lp || ! kill -0 $lp" || { kill -TERM -- "-$p"; fail "the stopped loop neither waited at a lock nor ended: $(cat "$STUB/run.out")"; }
+  echo >&"$g"; wait "$p" 2>/dev/null; exec {f}<&- {g}<&-
+  kill -TERM -- "-$p" 2>/dev/null
+  n=$(jq -r '.number' "$STUB/filed")
+  [ "$(jq -r '.batched' "$ST/docsdrift.jsonl")" = "$n" ] \
+    || fail "a TERM to the loop's process alone, after the sweep filed #$n, left the docs entry open: $(cat "$ST/docsdrift.jsonl" "$STUB/run.out")"
+  loopend
+}
