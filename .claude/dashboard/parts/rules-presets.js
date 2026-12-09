@@ -725,7 +725,9 @@
   }
   // An editor group's head: its name, a button that closes or opens its rows (e.shut: the groups closed), and how many of its rules ks are in the preset.
   function groupHead(e, g, gname, ks, shut) {
-    const h = S.ctx.h, hd = h('div', 'rules-group-head'), t = h('button', 'rules-group-toggle', gname), name = h('h5', 'rules-group-name');
+    const h = S.ctx.h, hd = h('div', 'rules-group-head'), t = h('button', 'rules-group-toggle'), name = h('h5', 'rules-group-name');
+    // The caret, open or closed, as the Issues list's groups draw it (parts/rules-produce.js).
+    t.append(h('span', 'rules-caret', shut ? '▸' : '▾'), gname);
     t.type = 'button'; t.dataset.act = `preset-group-${g}`; t.setAttribute('aria-expanded', String(!shut));
     t.addEventListener('click', () => { e.shut = e.shut || new Set(); if (shut) e.shut.delete(g); else e.shut.add(g); draw(); });
     name.append(t); hd.append(name, h('span', 'rules-group-count', `${ks.filter((k) => e.on.has(k)).length} of ${ks.length} in preset`));

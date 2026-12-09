@@ -79,6 +79,23 @@ test('A tip open on a head tile closes when a fit hides that tile', () => {
   assert.equal($(w, '#tip').hidden, true, 'the tip of the hidden tile is closed');
 });
 
+// Bug it catches: a Metrics project tab drew the panel again in place with no pass over its help lines, so the Recent
+// cards help line stayed on a project with no recent cards, under no list.
+test('Metrics: a project tab with no recent cards shows no Recent cards help line, and the tab back shows it', () => {
+  const w = v2({ open: ['metrics'] }), d = full(), m = d.panels.metrics.data;
+  m.records.push({ ...m.records[0], repo: 'second' });
+  deliver(w, d);
+  const body = $(w, '#panel-metrics .panel-body');
+  const line = () => Array.from(body.querySelectorAll('.help-line[data-help]')).filter((x) => x.textContent.startsWith('lead: issue opened'));
+  const tab = (repo) => body.querySelector(`.metrics-tab[data-repo="${repo}"]`).click();
+  assert.equal(line().length, 1, 'sample shows the Recent cards help line');
+  tab('second');
+  assert.ok(!body.querySelector('.recent-cards'), 'second has no Recent cards');
+  assert.equal(line().length, 0, `no help line is left with no list: ${line().map((x) => x.outerHTML)}`);
+  tab('sample');
+  assert.equal(line().length, 1, 'back on sample, the help line shows again');
+});
+
 // Bug it catches: behind() checked only the panel's last child, so with Needs you's help line after the note it moved
 // the note past the line on each draw, and the help lines were made anew while a project stayed behind.
 test('Needs you: a new draw while the same project stays behind keeps the note and its help line in place', async () => {

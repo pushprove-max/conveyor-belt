@@ -439,7 +439,7 @@
     return out;
   }
   // A note of notesOf by the shared text renderer, or with tiles (failKinds) "Failed:" and count tiles, never cut. In Status
-  // (fileChips) a span titled its text, cut at 2 lines but tiles (tests-clamp; ct-shell.css); whole: an Overview paragraph.
+  // (fileChips) a span titled its text, cut at 2 lines but the failure note (tests-clamp; ct-shell.css); whole: an Overview paragraph.
   function noteEl([cls, text, tiles], whole) {
     const el = S.ctx.h(whole ? 'p' : 'span', `tests-quiet ${tiles ? 'fact-row ' : whole ? '' : 'tests-clamp '}${cls}`);
     if (tiles) el.append(S.ctx.h('span', null, 'Failed:'), ...tiles.map(([n, word, kind]) => S.ctx.text.count(n, word, kind)));
@@ -726,7 +726,7 @@
       el.replaceChildren(S.ctx.state('empty', 'No test settings to show', 'Conveyor did not run on this project on the build machine yet. Pick a project under Show, above the tabs.'));
       return;
     }
-    // Drawn inside placed() (a function, not the parts): it keeps the handlers the draw adds to a field (heard).
+    // Drawn inside placed() (a function, not the parts): a kept field takes the handlers the draw adds to its copy (carry, parts/app-parts.js).
     const parts = () => (tests() ? [...headChips(), actionsHead(), limits(), history(), surveyPart(), autofile()].filter(Boolean)
       : [h('p', 'warn-note', 'Conveyor could not read the test settings of this project. Its pack does not read, or the build machine runs an older Conveyor.')]);
     placed(rootOf(el, 'tests tests-set'), parts, still, S.ctx, PLACE);
@@ -751,7 +751,7 @@
     manyModal();  // on index.html, Optimize's preview: opened, filled or closed (parts/tests-actions.js)
     const wasRecent = el.querySelector('.tests-results');
     if (wasRecent) S.recentOpen = wasRecent.open;
-    // Drawn inside placed() (a function, not the parts): it keeps the handlers the draw adds to a field (heard): the
+    // Drawn inside placed() (a function, not the parts): a kept field takes the handlers the draw adds to its copy (carry, parts/app-parts.js): the
     // search's input and a row's checkbox's change.
     const make = () => {
       const parts = headChips();  // the nightly and Release-Tier notices head each view (parts/tests-suite.js)

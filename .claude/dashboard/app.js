@@ -440,7 +440,7 @@
       focusQuiet: DASH_FOCUS.focusQuiet, focusInto: DASH_FOCUS.focusInto,
       get retry() { return retryText(); }, restartButton: restartHere, faults: panelFaults, get machine() { return machineWord(); }, machineState: () => machineState(), get answerer() { return answerer(); }, details, since, parse, clock, when, stamp, dur, took, cap,money, modelName, findings, survived, loopEnd, judged, reviewChip, verdictSaid, output, issueLink, depRef, list, post, fresh, motion, state: stateBlock, track, trackDetail, trackShell, filedOf, earlierTip, testProgress, fixNow,
       param, params, pickRepo, project, askProject: (r, then) => app.askProject(r, then), now, tag, behind, setTab, restart, goTo, panelHref: (id) => panelHref(id), failure, failureLine, failureShort, splitNotBuilt, twice, undoLine, text: findingText,
-      pausedSaid, refusal, depPicked, setText: (...a) => app.setText(...a), marked: (...a) => app.marked(...a), renew: (...a) => app.renew(...a), patch: (...a) => app.patch(...a), patchRow: (...a) => app.patchRow(...a),setAttr: (...a) => app.setAttr(...a), setHidden: (...a) => app.setHidden(...a), toggle: (...a) => app.toggleClass(...a), copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts: (...a) => app.textParts(...a),
+      pausedSaid, refusal, depPicked, setText: (...a) => app.setText(...a), marked: (...a) => app.marked(...a), renew: (...a) => app.renew(...a), patch: (...a) => app.patch(...a), patchRow: (...a) => app.patchRow(...a), carry: (...a) => app.carry(...a),setAttr: (...a) => app.setAttr(...a), setHidden: (...a) => app.setHidden(...a), toggle: (...a) => app.toggleClass(...a), copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts: (...a) => app.textParts(...a),
       // Whether the lists are sorted by project (the machine head's sort): a panel that orders a list itself keeps each
       // project's rows together then.
       sorted: projectSort,
@@ -464,8 +464,9 @@
       headActs(...nodes) { if (!nodes.length && !acts.firstChild && acts.hidden) return; acts.replaceChildren(...nodes); acts.hidden = !nodes.length; },
       // title(text): the panel's heading says text ("Board: sample", a panel that shows one project), or its title again.
       title(text) { app.setText(heading, text || mod.title); },
-      // relength(): the panel's rows changed without a new part (a group opened): its length is worked out again. arranged(fn): fn runs once after the next arrange() has cut each panel to its length (app-layout.js).
-      relength() { clip(p); arrangeSoon(); }, arranged: (fn) => app.arranged(fn),
+      // relength(): the panel's rows changed without a new part (a group opened, a draw of its own): its help lines are put at
+      // their places again (helpLines, parts/app-feed.js), and its length is worked out again. arranged(fn): fn runs once after the next arrange() has cut each panel to its length (app-layout.js).
+      relength() { app.helpLines(p, p.state); clip(p); arrangeSoon(); }, arranged: (fn) => app.arranged(fn),
       // expand(id): panel id opened when it is collapsed, for a control that jumps into it (the presets' panels).
       expand: (id) => app.expand(id),
       // redraw(): the panel drawn again from the part it has, its count too (what the owner did changed what it shows).

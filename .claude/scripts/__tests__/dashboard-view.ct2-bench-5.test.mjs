@@ -113,6 +113,27 @@ test('Check the arms first: an older read that answers after the newer one faile
   assert.equal(w.benchAsks.length, asked + 1, 'the arms are read again');
 });
 
+// Bug it catches: the Hidden tests bars had no key and the Scoreboard tables keyed a row by its arm's label, so with
+// the top arm gone and the next arm's version changed, that arm took the gone arm's bar and its table row was drawn anew.
+test('Scoreboard: an arm that stays keeps its Hidden tests bar and row when the top arm leaves and its version changes', async () => {
+  const set = BH.study(), w = bench(), d = BH.open(w, set);
+  await settle(); await settle();
+  go(w, 'score');
+  await settle();
+  const codex = BH.ARMS[1][1], mine = (sel) => Array.from(page(w).querySelectorAll(sel)).find((n) => text(n).startsWith(codex));
+  const bar = mine('.bench-crow'), row = mine('.bench-crow ~ table tbody tr');
+  assert.ok(bar && row, 'the arm has its bar and its Hidden tests row');
+  // The top arm (Conveyor) graded no task in any run, and the Codex arm's run now names version v1.9.1.
+  set.hist.runs.forEach((r) => r.cols.forEach((c) => { if (c.arm === BH.ARMS[0][0]) c.done = 0; if (c.arm === BH.ARMS[1][0]) c.version = 'v1.9.1'; }));
+  d.panels.bench.data.bench.runsKey = 'moved';
+  next(w, d);
+  await settle(); await settle();
+  assert.ok(!Array.from(page(w).querySelectorAll('.bench-crow')).some((n) => text(n).startsWith(`${BH.ARMS[0][1]} `)), 'the top arm is gone');
+  assert.equal(mine('.bench-crow'), bar, `the arm keeps its own bar; the old one now shows: ${text(bar)}`);
+  assert.match(text(bar), /v1\.9\.1/, 'the bar shows the new version');
+  assert.equal(mine('.bench-crow ~ table tbody tr'), row, 'and its Hidden tests row');
+});
+
 // Bug it guards: a read of the history that answered while a control of the panel was pressed drew the page at once,
 // so the control pressed was put in anew and its click was lost.
 test('A read that answers while a control is pressed draws the page after the release', async () => {

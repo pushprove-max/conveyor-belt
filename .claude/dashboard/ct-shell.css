@@ -815,8 +815,9 @@ a.fact-id { text-decoration: underline; }
    (a Self-heals title, fact or Fix line, a Health row and its reason): a flex or grid row does not set it for them. */
 .declined-line, .why-code, .finding-file { overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 /* A declined finding: a head line (the level as a coloured badge, the file and line), the claim in bold on its own
-   line, then the proof under a small label, a sentence a line. Its own class names: the review rows of Show output
-   and Health use .finding-head, .finding-at, .finding-proof-label and .finding-proof-text. */
+   line, then the proof under a small label, a sentence a line. Its own class names: the blocked review rows of Show
+   output (app-track.js) use .finding-head, .finding-at, .finding-proof-label and .finding-proof-text; the review rows in
+   the finding folds (app-text.js) use .finding-head, .finding-at and .finding-proof-text; Health's rows use .finding-head. */
 .declined-finding { font-weight: 400; }
 .declined-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
 .declined-level { padding: 0 6px; border-radius: 999px; font-size: var(--fs-xs); font-weight: 700; color: var(--muted); background: var(--surface-2); }
@@ -1680,14 +1681,14 @@ strong.text-pill { font-weight: 700; }
   background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow); font-weight: 400; white-space: normal; }
 .tests-table th:hover .tests-hint, .tests-table th:focus-within .tests-hint { display: block; }
 /* A file's long Status notes, whole, one under the other, in the Overview of its open row (parts/tests-rows.js noteEl):
-   on a phone only, where the row cuts all but the count tiles of the failure note; a wider screen shows them whole in the row. */
+   on a phone only, where the row cuts every note but the failure note; a wider screen shows them whole in the row. */
 .tests-notes-whole { display: none; flex-direction: column; gap: 2px; }
 .tests-notes-whole .tests-quiet { margin: 0; white-space: normal; overflow-wrap: anywhere; }
 /* On a phone each test file is a block, by the rules of the Reviewers table (.metrics-reviewers, above): the head row
    is hidden, and the bar over the table (.tests-sort-pick, parts/tests-sort.js) has its checkbox that selects every
    file that matches, a Sort select and Reverse in its place. Status is not pinned there, and each of its notes goes
    under its chips, on a line of its own, cut at 2 lines (.tests-clamp; its title and the open row's Overview hold it
-   whole), but the failure note's count tiles (.tests-fail-kinds), never cut; on a wider screen each note stays in its place among the chips. The 11 columns in a phone's width
+   whole), but the failure note ("Failed:" and its count tiles, .tests-fail-kinds), never cut; on a wider screen each note stays in its place among the chips. The 11 columns in a phone's width
    made Status about 1,000px tall and put the name, in the middle of the row, out of sight (issue 2679). The file cell
    wraps and its name may shrink, so a "Case:" match beside the name does not make a 320px row scroll sideways. */
 .tests-sort-pick { display: none; }
@@ -2006,9 +2007,6 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .rules-group-toggle { display: flex; flex: 1 1 auto; align-items: center; gap: var(--sp-2); min-width: 0; min-height: 36px; padding: 0 var(--sp-1); background: none; border: 0; color: var(--text); text-align: left; cursor: pointer; }
 .rules-group-name { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rules-group-count { font-weight: 700; font-variant-numeric: tabular-nums; }
-/* The Presets editor's group heads: the caret of the group's toggle, open or closed. */
-.rules-group-head .rules-group-toggle::before { content: '▾'; color: var(--muted); }
-.rules-group-head .rules-group-toggle[aria-expanded="false"]::before { content: '▸'; }
 .rules-caret { color: var(--muted); }
 .rules-held-list { display: grid; margin: 0 var(--sp-2) var(--sp-2) var(--sp-5); padding-left: var(--sp-3); border-left: 2px solid var(--border); list-style: none; }
 .show-more { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-2) 0; }
@@ -2143,8 +2141,9 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .b3-nm { width: calc(var(--u) * 15.3); height: calc(var(--u) * 1.72); padding: 0 calc(var(--u) * .6); display: flex; align-items: center; gap: calc(var(--u) * .45); border-radius: calc(var(--u) * .44);
   font-size: var(--fs-b3nm); font-weight: 550; background: rgba(30, 36, 48, .78); border: 1px solid var(--b3-hair); }
 /* A long name (a follow-up card's) gives way and ends in "…" inside the box, clear of the Build step (issue 2639). */
-.b3-nm b { color: var(--b3-accent); font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.b3-nm span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.b3-nm b, .b3-nm span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.b3-nm b { color: var(--b3-accent); font-weight: 700; }
+.b3-nm span { flex: 1; }
 .b3-nm.bad { background: rgba(255, 157, 149, .09); border-color: rgba(255, 157, 149, .3); }
 .b3-nm.bad b { color: var(--b3-bad); }
 .b3-nm.hot, .b3-bc.hot { border-color: var(--b3-accent); box-shadow: 0 0 0 1px rgba(147, 171, 255, .3), 0 0 22px rgba(147, 171, 255, .28); }
@@ -2333,7 +2332,6 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   .onboard-line { margin: var(--sp-3) var(--sp-3) 0; }
   .onboard-line button { min-height: 44px; }
   .panel-acts { order: 1; flex-basis: 100%; }
-  .tool { min-width: 44px; height: 44px; }
   /* Needs you's count by project made its tile wider than a phone, and the page with it; its panel names each card's project. */
   .stat[data-stat="needs"] .stat-sub { display: none; }
   .stat { padding: 2px var(--sp-2); }

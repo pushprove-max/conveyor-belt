@@ -78,6 +78,25 @@ test('Walk-through: a change of Show made on another tab ends it, even when Show
 // The blocked card with an output and a Foreman note.
 const withOutput = (note) => { const d = full(), c = d.panels.needs.data.cards.blocked[0]; c.tail = 'step one\nstep two failed'; c.foreman = { note, ask: false, since: c.since }; return d; };
 
+// Bug it catches: a waiting card read from its records has no changed-file list; the full snapshot adds it, renew drew
+// the answer box anew, and the Condition field being typed in lost the focus.
+test('Waiting row: the changed-file list a full snapshot adds keeps the focus and caret in Condition', () => {
+  const w = v2({ open: ['needs'] }), d = full();
+  d.panels.needs.data.cards.waiting[0].fromRecords = true;
+  deliver(w, d);
+  const field = () => body(w).querySelector('li[data-key] input[aria-label^="Condition for the yes"]');
+  field().focus();
+  type(w, field(), 'only on staging');
+  field().setSelectionRange(5, 5);
+  const d2 = full();
+  d2.panels.needs.data.cards.waiting[0].files = { count: 2, paths: ['app.js', 'app.css'] };
+  next(w, d2);
+  assert.match(body(w).textContent, /2 files changed/, 'the full snapshot drew the file list');
+  assert.equal(w.document.activeElement, field(), `the Condition field has the focus: ${w.document.activeElement.outerHTML}`);
+  assert.equal(field().value, 'only on staging');
+  assert.equal(field().selectionStart, 5, 'and its caret where it was');
+});
+
 // Bug it catches: each draw took the output out and put the same node back, so the key on its Copy button was lost.
 test('Blocked row: a new Foreman note keeps the focus on the output it did not change', () => {
   const w = v2({ open: ['needs'] });

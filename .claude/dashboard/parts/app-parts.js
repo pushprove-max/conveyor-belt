@@ -151,9 +151,10 @@
   // A row a panel keeps through a refresh (list()) shows what the same row drawn anew (fresh) shows, and stays the node
   // it is (renew). Each part of it (a child, and a child of an INNER part) is held with how it was drawn (made,
   // by marked): a part drawn the same stays the node it is, with what the parts drawing (textParts) made of it; a part
-  // of text alone has its new text set in place; another part that changed is drawn anew in its place, and one that
-  // left is taken out. A part a panel adds after the draw (no made) stays. A time's words and a fold's open state are
-  // no change: a time counts on in place, and the reader opens and closes a fold.
+  // of text alone has its new text set in place; another part that changed is drawn anew in its place (the focus in it,
+  // and a field's caret, go to its copy: heldFocus), and one that left is taken out. A part a panel adds after the draw
+  // (no made) stays. A time's words and a fold's open state are no change: a time counts on in place, and the reader
+  // opens and closes a fold.
   const CONTROLS = 'a[href], button, input, textarea, select, details, summary';
   // The parts renew puts in place a level down, not anew whole: a row's head (.row-main), and a Board card's open
   // Depends on… form (.board-deps), whose list of the other issues' titles changes when one is renamed: drawn anew
@@ -216,7 +217,7 @@
       if (o && o.made !== f.made) {
         if (o.shell === f.shell && !f.children.length && !f.matches(CONTROLS)) { retext(o, f); o.made = f.made; }
         else if (o.shell === f.shell && o.matches(INNER)) { renew(o, f); o.made = f.made; }
-        else { keepOpen(o, f); o.replaceWith(f); o = f; }
+        else { const held = heldFocus(o); keepOpen(o, f); o.replaceWith(f); giveFocus(held, f); o = f; }
       } else if (!o) {
         if (prev) prev.after(f); else box.prepend(f);
         o = f;
@@ -290,8 +291,7 @@
   // hold n, n too, keep how they were drawn (made, by mark) with f in place of n, so a row kept by renew whose card did
   // not change stays as it is at the next redraw, with the focus in it.
   function refill(n, f) {
-    const was = plain(n.cloneNode(true)), now = plain(f.cloneNode(true));
-    for (let x = n; x; x = x.parentElement) if (typeof x.made === 'string') x.made = x.made.replace(was, () => now);
+    remade(n, plain(n.cloneNode(true)), plain(f.cloneNode(true)));
     patchRow(n, f);
     if (typeof n.shell === 'string') n.shell = plain(n.cloneNode(false));
     return n;
@@ -302,9 +302,12 @@
   function edited(n, edit) {
     const was = plain(n.cloneNode(true));
     edit();
-    const now = plain(n.cloneNode(true));
-    for (let x = n; x; x = x.parentElement) if (typeof x.made === 'string') x.made = x.made.replace(was, () => now);
+    remade(n, was, plain(n.cloneNode(true)));
     return n;
+  }
+  // The parts that hold n, n too, keep how they were drawn (made) with the markup now in place of was (refill, edited).
+  function remade(n, was, now) {
+    for (let x = n; x; x = x.parentElement) if (typeof x.made === 'string') x.made = x.made.replace(was, () => now);
   }
   // The keyed nodes of box that may move to another parent (key -> node): each key once in box and once in nodes. A key
   // twice on either side is matched only among its own siblings, so a key two lists share never takes a row of the other.
@@ -361,16 +364,27 @@
       adopt(f, pool);
       return f;
     });
-    const kept = new Set(out), a = document.activeElement;
-    // A node put out for its copy gives the focus it held to the node at its place in the copy, and a field its caret.
-    const focus = old.find((n) => put.has(n) && n.nodeType === 1 && a && n.contains(a));
-    const where = focus ? [focus, ...focus.querySelectorAll('*')].indexOf(a) : -1, to = focus ? put.get(focus) : null;
-    const caret = focus && a.matches(TYPED) ? [a.value, a.selectionStart, a.selectionEnd] : null;
+    const kept = new Set(out), focus = old.find((n) => put.has(n) && heldFocus(n)), held = focus ? heldFocus(focus) : null;
     // A node that moved into another parent of the box (pool) is no longer box's to take out.
     old.forEach((n) => { if (!kept.has(n) && n.parentNode === box) n.remove(); });
     let at = box.firstChild;
     out.forEach((n) => { while (at && helpLine(at)) at = at.nextSibling; if (at === n) at = n.nextSibling; else box.insertBefore(n, at); });
-    const b = to && to.nodeType === 1 && where >= 0 ? [to, ...to.querySelectorAll('*')][where] : null;
+    giveFocus(held, focus ? put.get(focus) : null);
+  }
+  // A node put out for its copy (place, renew) gives the focus it held to the node at its place in the copy, and a
+  // field its caret when the copy has the same text. heldFocus(o): the focus in o (null when o holds none), read before
+  // o leaves the page; giveFocus(held, to): given to the node at its place in to, once to is on the page. The place is
+  // the path of child places down from o, so a part before it that grew (a file list a fuller snapshot adds) moves it not.
+  function heldFocus(o) {
+    const a = document.activeElement;
+    if (o.nodeType !== 1 || !a || !o.contains(a)) return null;
+    const where = [];
+    for (let x = a; x !== o; x = x.parentElement) where.unshift(Array.prototype.indexOf.call(x.parentElement.children, x));
+    return { a, where, caret: a.matches(TYPED) ? [a.value, a.selectionStart, a.selectionEnd] : null };
+  }
+  function giveFocus(held, to) {
+    if (!held || !to || to.nodeType !== 1) return;
+    const { a, where, caret } = held, b = where.reduce((n, i) => (n ? n.children[i] : null), to);
     if (b && b.tagName === a.tagName && !b.disabled && typeof b.focus === 'function') {
       DASH_FOCUS.focusQuiet(b);
       if (caret && b.matches(TYPED) && b.value === caret[0] && caret[1] !== null) b.setSelectionRange(caret[1], caret[2]);
@@ -486,6 +500,6 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { md, textParts, findingTitle, tagged, markChips, levelChip, earlierLine, marked, renew, patch, patchRow, refill, edited, helpLine, setText, setAttr, setHidden, setStyle, setData };
+    return { md, textParts, findingTitle, tagged, markChips, levelChip, earlierLine, marked, renew, patch, patchRow, refill, edited, carry, helpLine, setText, setAttr, setHidden, setStyle, setData };
   });
 })();

@@ -131,8 +131,12 @@
 
   // ---- hidden tests and patch quality ----
   const CLASSES = [['resolved', 'Resolved'], ['broke', 'Fixed, but broke other tests'], ['partial', 'Partial fix'], ['nofix', 'No fix'], ['nopatch', 'No patch (blocked, empty or did not fire)']];
+  // An arm's rows are keyed by the arm (its bar here, a table's row by byArm), not by its label or place: the page is
+  // drawn in place (ctx.patch), and an arm that stays keeps its own nodes when another arm leaves or its version changes.
+  const byArm = (rows) => (tr, i) => { tr.dataset.arm = rows[i].a.arm; };
   function classBar(r) {
     const row = h('div', 'bench-crow'), head = h('div', 'bench-row bench-space'), strip = h('div', 'bench-classes');
+    row.dataset.key = `bar:${r.a.arm}`;
     // The arm's score as count tiles: resolved (ok) and broke tests (bad), or Hidden tests not kept.
     const T = K.B.ctx.text, said = h('span', 'fact-row bench-cscore');
     said.append(T.count(r.k, 'resolved', 'ok'), r.cls === null ? T.measure('Hidden tests', K.NOT_KEPT) : T.count(r.of('broke'), 'broke tests', 'bad'));
@@ -162,7 +166,7 @@
       'What the official harness found in each arm\'s patch, task by task. A task resolves only when every fail-to-pass test passes and no pass-to-pass test breaks.');
     const leg = h('div', 'bench-legend');
     CLASSES.forEach(([k, l]) => leg.append(K.add(h('span'), [h('i', `bench-c-${k}`), l])));
-    s.append(...L.rows.map(classBar), leg, K.table(['Arm', ['Fail-to-pass passed', 'r'], ['Pass-to-pass broken', 'r'], ['Partial fixes', 'r']], L.rows.map((r) => testsRow(r, L))),
+    s.append(...L.rows.map(classBar), leg, K.table(['Arm', ['Fail-to-pass passed', 'r'], ['Pass-to-pass broken', 'r'], ['Partial fixes', 'r']], L.rows.map((r) => testsRow(r, L)), null, byArm(L.rows)),
       K.note('"Fixed, but broke other tests" is the costliest failure: the issue looks fixed, and something else stops working. Conveyor\'s test step runs the touched tests, so it breaks fewer.'));
     return s;
   }
@@ -178,7 +182,7 @@
     s.append(K.table(['Arm', ['Clean', 'r'], ['Lint clean', 'r'], ['≤ 2× ref', 'r', 'At most twice the size of the reference fix'], ['Strays', 'r', 'Changes a file the reference fix does not touch'],
       ['Proves fix', 'r', 'Adds a test that fails on the base commit and passes with the patch']], L.rows.map((r) => [K.armSaid(r.a),
       { v: r.clean === null ? K.NOT_KEPT : [h('b', null, String(r.clean)), `/${r.k}`], c: 'r' }, qcell(rate(r, boolOf('lintClean')), 0.9),
-      qcell(rate(r, (c) => (sizeOf(c) === null ? null : sizeOf(c) <= 2)), 0.75), qcell(rate(r, boolOf('strays')), 0.15, true), qcell(rate(r, boolOf('provesFix')), 0.5)])),
+      qcell(rate(r, (c) => (sizeOf(c) === null ? null : sizeOf(c) <= 2)), 0.75), qcell(rate(r, boolOf('strays')), 0.15, true), qcell(rate(r, boolOf('provesFix')), 0.5)]), null, byArm(L.rows)),
     K.kv([['Clean', 'Resolved, lint clean, at most twice the size of the reference fix, and no file the reference fix leaves alone.'], ['Lint clean', 'No new pyflakes finding (ruff, rules F) in the Python files the patch changes.'],
       ['Strays', 'The patch changes a file the reference fix does not touch.'], ['Proves the fix', 'The patch adds a test that fails on the base commit and passes with the patch.']]));
     return s;
@@ -204,7 +208,7 @@
   }
   function loc(L) {
     const s = K.box('Lines of code', `Medians over each arm's resolved tasks. ${refSaid(L)}`);
-    s.append(K.table(['Arm', ['Code lines', 'r'], ['Test lines', 'r'], ['Files', 'r'], 'Size against the reference fix'], L.rows.map(locRow)),
+    s.append(K.table(['Arm', ['Code lines', 'r'], ['Test lines', 'r'], ['Files', 'r'], 'Size against the reference fix'], L.rows.map(locRow), null, byArm(L.rows)),
       K.note('1.0× is the size of the reference fix. Far above it often means changes the issue did not ask for; far below can mean a narrower fix that misses a case. Test lines count only lines added to test files.'));
     return s;
   }
@@ -222,7 +226,7 @@
   }
   function effort(L) {
     const s = K.box('Effort and steadiness', 'What each resolved task took, and how often the arm gives the same result twice.');
-    s.append(K.table(['Arm', ['Tokens / fix', 'r'], ['Sessions', 'r'], ['Findings', 'r'], ['Fix rounds', 'r'], ['Time-outs', 'r'], ['Same twice', 'r']], L.rows.map(effortRow)),
+    s.append(K.table(['Arm', ['Tokens / fix', 'r'], ['Sessions', 'r'], ['Findings', 'r'], ['Fix rounds', 'r'], ['Time-outs', 'r'], ['Same twice', 'r']], L.rows.map(effortRow), null, byArm(L.rows)),
       K.kv([['Tokens / fix', 'Every token of the arm\'s sessions, divided by its resolved tasks.'], ['Time-outs', 'Tasks that reached the time limit.'],
         ['Findings', 'Review findings a task got and fixed before it landed: defects the hidden tests never had to find.'],
         ['Same twice', 'Of the tasks run twice with the same inputs, the share with the same result. Low means one run says little.']]));
@@ -394,7 +398,7 @@
   function fewBoard(rows) {
     const n = Math.max(...rows.map((r) => r.n), 0), s = K.box('Leaderboard', n === 1 ? 'One task each. The ranges show how little one task says.' : '');
     s.append(K.table(['Arm', ['Resolved', 'r'], 'Resolve rate, 95% range', ['Cost', 'r'], ['Tokens', 'r'], ['Minutes', 'r']], rows.map((r) => [K.armSaid(r.a), { v: `${r.k}/${r.n}`, c: 'r' }, K.ciBar(r.k, r.n, r.a.s),
-      { v: K.usd(r.f.cost), c: 'r' }, { v: K.kTok(r.f.tokens), c: 'r' }, { v: r.f.wall === null ? K.NOT_KEPT : String(r.f.wall), c: 'r' }]), 'bench-leader'),
+      { v: K.usd(r.f.cost), c: 'r' }, { v: K.kTok(r.f.tokens), c: 'r' }, { v: r.f.wall === null ? K.NOT_KEPT : String(r.f.wall), c: 'r' }]), 'bench-leader', byArm(rows)),
     ...fewCostNote(rows), h('h3', 'bench-h', 'Hidden tests and patch quality'),
     K.table(['Arm', ['Code lines', 'r'], ['Test lines', 'r'], ['Files', 'r']], rows.map(fewLines)), h('p', 'bench-note', patchSaid(rows)), fewHidden(rows));
     return s;

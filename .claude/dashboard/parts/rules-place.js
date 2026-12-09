@@ -66,7 +66,7 @@
   // A field's value, check and part check (indeterminate) are not in its markup: a kept field n (and each under it)
   // takes its new copy's, which the draw set from the record, the draft or the text typed. Each kept control under it
   // takes its new copy's handlers.
-  const FIELDS = 'input, select, textarea', AS = ['value', 'checked', 'selectedIndex', 'disabled'];
+  const FIELDS = 'input, select, textarea';
   function field(x, y) {
     if (x.value !== y.value) x.value = y.value;
     if (x.checked !== y.checked) x.checked = y.checked;
@@ -80,24 +80,12 @@
   }
   // The field the user is in (FIELDS, with the focus) stays the node it is when its new copy is drawn the same: put in
   // as its copy, an open list of a select closes, and a key typed in a field can be lost. It takes its copy's value
-  // and handlers (heard: those the draw gave it), and its copy, which those handlers and the parts beside it in its draw
-  // read and set, reads and sets it (AS): so it acts on the snapshot now, as a control put in as its new copy does.
-  function heard(make) {
-    const T = window.EventTarget.prototype, add = T.addEventListener;
-    T.addEventListener = function (type, fn, o) {
-      if (this instanceof window.Element && this.matches(FIELDS)) (this.heard = this.heard || []).push([type, fn, o]);
-      return add.call(this, type, fn, o);
-    };
-    try { return make(); } finally { T.addEventListener = add; }
-  }
+  // and its handlers and listeners, and its copy, which those handlers and the parts beside it in its draw read and
+  // set, reads and sets it: so it acts on the snapshot now, as a control put in as its new copy does (ctx.carry: the
+  // carry of parts/app-parts.js, as a control that patch keeps takes it).
   function keep(n, f) {
     field(n, f);
-    handlers(n, f);
-    (n.heard || []).forEach(([type, fn, o]) => n.removeEventListener(type, fn, o));
-    n.heard = f.heard || [];
-    n.heard.forEach(([type, fn, o]) => n.addEventListener(type, fn, o));
-    AS.forEach((k) => Object.defineProperty(f, k, { configurable: true, get: () => n[k], set: (v) => { n[k] = v; } }));
-    Object.defineProperty(f, 'closest', { configurable: true, value: (sel) => n.closest(sel) });
+    ctx.carry(n, f);
   }
   // The nodes from o down to the node a in it, each with the node of f that has its key (stamp) and its tag: null
   // when one has none, or when a's is not drawn the same.
@@ -199,7 +187,7 @@
   function placed(box, make, lock, at, way = RULES) {
     ctx = at; how = way;
     const fresh = ctx.h('div', 'rules');
-    fresh.append(...heard(make));
+    fresh.append(...make());
     lock(fresh);
     place(box, Array.from(stamp(fresh).children));
   }

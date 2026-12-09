@@ -806,6 +806,6 @@
     app = given;
     app.bind(bindNames);
     return { goTo, drawCustomize, refit, tick, draw, later, drawHead, asking, restart, panelHref, buildHead, fitHead,
-      shownAgain, follow, refresh, watchView, watchMotion, overlay };
+      shownAgain, follow, refresh, watchView, watchMotion, overlay, helpLines };
   });
 })();
