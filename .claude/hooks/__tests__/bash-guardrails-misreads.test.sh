@@ -32,6 +32,10 @@ EOF" 'the first python3 runs the body in /tmp; the second reads its output, not 
 check 2 "python3 - <<'EOF'
 open('conveyor/x.sh', 'w')
 EOF" 'a python3 that runs the here-document writes conveyor/x.sh'
+# Bug: `0<<` as its own word was read as a script file name, so the body Python runs skipped the write scan.
+check 2 "python3 0<< 'EOF'
+open('conveyor/x.sh', 'w')
+EOF" 'a here-document on fd 0 with a separate delimiter is the program python3 runs, which writes conveyor/x.sh'
 check 0 "rg -n -e node -e '--test' docs/cards.md" 'rg runs no node, so it gets no heap flag'
 check 0 "sed \$'a\\\\\\n-i' conveyor/conveyor.sh" 'the -i line is inside the sed script, so sed only prints'
 check 2 "sed -i 's/a/b/' conveyor/conveyor.sh" 'a real -i word still writes conveyor/conveyor.sh'

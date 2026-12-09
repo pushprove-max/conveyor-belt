@@ -619,9 +619,10 @@ stdin_runner() {
     [ "$SKIP" = 1 ] && { SKIP=0; continue; }
     case "$A" in
       # A redirect alone in its word takes the next word: `python3 << EOF` reads its program from stdin, not file EOF.
-      '>'|'>>'|'<'|'<<'|'<<-'|'<<<'|[0-9]'>'|[0-9]'>>'|'&>') SKIP=1 ;;
+      # A redirect may name its fd: `python3 0<< EOF` reads its program from stdin too.
+      '>'|'>>'|'<'|'<<'|'<<-'|'<<<'|[0-9]'>'|[0-9]'>>'|[0-9]'<'|[0-9]'<<'|[0-9]'<<-'|[0-9]'<<<'|'&>') SKIP=1 ;;
       -) return 0 ;;
-      '>'*|'<'*|[0-9]'>'*|'&>'*) ;;
+      '>'*|'<'*|[0-9]'>'*|[0-9]'<'*|'&>'*) ;;
       -c|-e|-m|-p|--eval|--print|-c*|-e*|-m*) return 1 ;;
       # Options whose value is the next word, not a script file.
       -W|-X|--check-hash-based-pycs|-r|--require|--import|--loader|--input-type) SKIP=1 ;;
