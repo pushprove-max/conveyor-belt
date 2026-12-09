@@ -444,6 +444,31 @@
   };
   // The record's held issues as text, or null when the record has no held list it can read.
   const heldIn = (rec) => (rec && typeof rec === 'object' && Array.isArray(rec.held) ? rec.held.map(String) : null);
+  // The issues a `release --plain` released, from the host's line (`conveyor: control release --plain <issues>: saved`,
+  // control(), conveyor/lib/control.sh: only those it released under its lock), or null for any other text.
+  const plainReleased = (line) => {
+    const m = /^conveyor: control release --plain((?: [1-9][0-9]{0,8})*): saved$/.exec(typeof line === 'string' ? line : '');
+    return m ? m[1].split(' ').filter(Boolean) : null;
+  };
+  // The batches of Order first's `release --plain` (bulk): frees(rec, left) sends those of left that rec still holds as
+  // a plain hold, RELEASE_MAX at a time, each chosen from the answer to the one before. Its Undo (orderUndo) holds again
+  // those the host's line names (plainReleased), not those its record no longer holds: an issue another tab queued
+  // after the answer the batch was chosen from is skipped by the host, and that Queue stays. A line it cannot read
+  // names none, so the Undo holds none of that batch again.
+  function plainFrees(orderUndo) {
+    let reheld = 0;  // the holds orderUndo has, ahead of its order-back
+    const frees = (rec, left) => {
+      const held = heldIn(rec) || [], rel = rec && rec.released && typeof rec.released === 'object' ? rec.released : {};
+      const changed = (n) => rel[n] && typeof rel[n] === 'object' && rel[n].changed != null;
+      const now = left.filter((n) => held.includes(n) && !changed(n)), first = now.slice(0, RELEASE_MAX);
+      return first.length ? [['release', ['--plain'].concat(first), (res) => {
+        const got = plainReleased(res.said) || [], freed = first.filter((n) => got.includes(n));
+        if (freed.length) { orderUndo.splice(reheld, 0, ['hold', freed]); reheld += 1; }
+        return frees(res.rec, now.slice(RELEASE_MAX));
+      }]] : [];
+    };
+    return frees;
+  }
   function bulk(action, xs) {
     const ns = xs.map((x) => String(x.issue)), steps = [], orderUndo = [];
     const was = list((ctl() || {}).order).map(String), to = action === 'order' ? pinnedFirst(ns) : [];
@@ -457,20 +482,10 @@
     // Each later batch is chosen again from the answer to the batch before it, not split once (batches()): an issue
     // another tab released meanwhile is not sent, so its Undo does not hold it again. Each batch is `release --plain`: the host
     // checks the same again under its lock (control(), conveyor/lib/control.sh), so a hold set again after an edit
-    // after that answer stays too. Any other hold stays, and its Undo holds again the ones each saved release released:
-    // those its answer no longer holds (all it sent when the answer has no held list).
+    // after that answer stays too. Any other hold stays, and its Undo holds again the ones each saved release released
+    // (plainFrees).
     else {
-      let reheld = 0;  // the holds orderUndo has, ahead of its order-back
-      const frees = (rec, left) => {
-        const held = heldIn(rec) || [], rel = rec && rec.released && typeof rec.released === 'object' ? rec.released : {};
-        const changed = (n) => rel[n] && typeof rel[n] === 'object' && rel[n].changed != null;
-        const now = left.filter((n) => held.includes(n) && !changed(n)), first = now.slice(0, RELEASE_MAX);
-        return first.length ? [['release', ['--plain'].concat(first), (res) => {
-          const still = heldIn(res.rec), freed = still ? first.filter((n) => !still.includes(n)) : first;
-          if (freed.length) { orderUndo.splice(reheld, 0, ['hold', freed]); reheld += 1; }
-          return frees(res.rec, now.slice(RELEASE_MAX));
-        }]] : [];
-      };
+      const frees = plainFrees(orderUndo);
       steps.push(['order', ['--was', JSON.stringify(was)].concat(to), (res) => frees(res.rec, xs.filter((x) => x.plainHold).map((x) => String(x.issue)))]);
     }
     // The line after Order first: how many of its issues the host's last record still holds (none, or no record:
