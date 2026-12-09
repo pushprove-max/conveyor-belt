@@ -162,6 +162,10 @@ splitforce() { # <issue> <hash> <issue json>
   jq -c --argjson dr "$dr" '{reasons: (.[-2:] | map((.reason // "")[0:300])), dropped: $dr}' <<<"$b"
 }
 # <card> <issue>: the split check's start line names the card's process (pid, started) for revive(), `shut`, `retry` (stuckcard()), on disk (RECSYNC). Bug: lost in a power cut, #<issue> stayed taken.
+# splitcheck() writes it after growresume() (which can ask GitHub for open slices) and the read of the plan
+# (splitplan()): with a plan, before splitmade() reads its slices; with none, before the read of the issue
+# (splitread()) and the judge call (SPLIT_TIMEOUT). Bugs: a card that waited or died in the judge
+# call could not be ended; `shut` during the read of the issue found no pid and changed nothing.
 splitpid() { local me=$BASHPID; RECSYNC=1 record "$1" "$2" start ok "$(jq -cn --argjson f "$(pidfields "$me")" '{of: "split"} + $f')"; }
 splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the card has ended (the issue was split, or the card blocked)
   local c=${CARDCTL:-} rule issue h size t1 t2 t3 t4 p ans v model='' use='' nums x w split sf by res made old gone force=''
@@ -181,15 +185,16 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
     made=$(splitmade "$old" "$2" "$sf") || { splitstop "$1" "$2" "card $old planned a split of #$2 and stopped before it was recorded, and $made"; return 1; }
     # Off builds the issue whole, the plan ended with no line. Bug: Off did not read the plan, and left its slices queued.
     if [ "$rule" != shadow ] && [ "$rule" != on ]; then
-      gone=$(splitend "$old" "$2" "$sf" "$made") || { splitstop "$1" "$2" "${gone#; }"; return 1; }
+      gone=$(splitend "$old" "$2" "$sf" "$made") || { splitstop "$1" "$2" "${gone#. }"; return 1; }
       echo "conveyor: card $1: the rule Split large issues is Off$gone" >&2; return 0
     fi
   fi
   [ "$rule" = shadow ] || [ "$rule" = on ] || return 0
+  [ -n "$x" ] || splitpid "$1" "$2" # with no plan (its start line is above): before the issue's read (splitpid())
   # An issue that cannot be read is built as it is, with no line (with no plan): its card reads it again (card()). A released issue is split from the body the owner said yes to, or not at all (relbody(), lib/pick.sh). A follow-up is not split.
   # With a plan (x), an issue not read blocks the card; one not split ends the plan (splitend()), as under Off. Bug: built whole beside its slices, and the follow-up label added to the parent, or a failed read of it, left the plan's slices queued beside it.
   splitread "$2" || { p=$?; [ -n "$x" ] || return 0; [ "$p" = 2 ] || { splitstop "$1" "$2" "card $old planned a split of #$2 and stopped before it was recorded, and #$2 could not be read"; return 1; }
-    gone=$(splitend "$old" "$2" "$sf" "$made") || { splitstop "$1" "$2" "${gone#; }"; return 1; }; echo "conveyor: card $1: #$2 is a follow-up or is not split$gone" >&2; return 0; }
+    gone=$(splitend "$old" "$2" "$sf" "$made") || { splitstop "$1" "$2" "${gone#. }"; return 1; }; echo "conveyor: card $1: #$2 is a follow-up or is not split$gone" >&2; return 0; }
   if [ -n "$x" ]; then
     if [ "$rule" = on ] && [ "$(jq -r .split.hash <<<"$x")" = "$h" ]; then
       # Rule On and the plan's text: this card files the slices the plan lacks, with no new judge call.
@@ -197,7 +202,7 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
     else
       # Shadow, or an edited issue (the plan's slices cover its old items): the plan is ended (splitend()), and the issue
       # checked anew. Bug: the next card filed the plan's missing slices under Shadow, or with an edited issue's new items.
-      gone=$(splitend "$old" "$2" "$sf" "$made") || { splitstop "$1" "$2" "${gone#; }"; return 1; }
+      gone=$(splitend "$old" "$2" "$sf" "$made") || { splitstop "$1" "$2" "${gone#. }"; return 1; }
       made='[]' sf=splitfile
     fi
   fi
@@ -210,7 +215,6 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
     v=$(jq -c '{verdict: "under", why: "under the pack'"'"'s split thresholds: \(.doneWhen | length) Done-when items, \(.files | length) files, \(.areas) areas, \(.chars) characters"}' <<<"$size")
   else
     p=$(splitprompt "$issue" "$size" "$force")
-    splitpid "$1" "$2" # The judge call can take SPLIT_TIMEOUT. Bug: a card that waited or died in it could not be ended.
     if ! splitcall "$c" "$p"; then v=$(jq -cn --arg r "$ans" '{verdict: "failed", why: $r}')
     else v=$(jq -Rsc --argjson n "$(jq '.doneWhen | length' <<<"$size")" "$SPLITREAD" <<<"$ans" 2>/dev/null)
       [ -n "$v" ] || v=$(jq -cn --arg a "${ans:0:2000}" '{verdict: "invalid", why: "the answer held no JSON object", answer: $a}'); fi
@@ -225,11 +229,12 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
   # the plan's slices queued beside the issue; an issue someone else opened with a slice's note stopped the split.
   if [ "$rule" = on ] && [ "$(jq -r .verdict <<<"$split")" = split ]; then
     if ! x=$(growopen "$2") || ! x=$(jq -ce 'map(select(.own))' <<<"$x"); then x="the open follow-ups of #$2 could not be read"
-    elif [ "$x" != '[]' ]; then x="$(jq -r 'map("#\(.n)") | join(", ")' <<<"$x"), slices that earlier cards filed for its grown changes, are still open"
+    elif [ "$x" != '[]' ]; then x=$(jq -r '"\(map("#\(.n)") | join(", ")), " + if length == 1 then "a slice that an earlier card filed for a grown change, is still open"
+      else "slices that earlier cards filed for its grown changes, are still open" end' <<<"$x")
     else x=''; fi
     if [ -n "$x" ]; then
-      w=''; [ -z "$res" ] || w=$(splitend "$old" "$2" "$sf" "$made") || { splitstop "$1" "$2" "${w#; }"; return 1; }
-      split=$(jq -c --arg r "$x" --arg w "$w" '.why += "; \($r), so no slice is filed and the issue is built whole\($w)"' <<<"$split")
+      w=''; [ -z "$res" ] || w=$(splitend "$old" "$2" "$sf" "$made") || { splitstop "$1" "$2" "${w#. }"; return 1; }
+      split=$(jq -c --arg r "$x" --arg w "$w" '.why += ". \($r[0:1] | ascii_upcase)\($r[1:]), so no slice is filed and the issue is built whole\($w)"' <<<"$split")
     else
       # stop (halt(), lib/run.sh) leaves the card to finish from here: its slices are being filed. Its start line holds
       # the plan (the split and whether its slices are cards) before the first slice is filed, for splitplan(), on disk
@@ -320,12 +325,12 @@ splitfile() { # <card> <issue json> <slices json> <1: the slices take the parent
       && out=$(GHGATE=splitsent gh_write issue create --title "$(jq -r --argjson i "$i" '.[$i].title' <<<"$3")" --label "$FOLLOWUP" "${more[@]}" ${sa:+--label "$sa"} --body "$body" 2>&1) \
       && num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && num=${num##*/} && [ -n "$num" ] \
       || { if [[ $out != *"$SPLITSENT"* ]]; then lost='' w=''
-           elif ! lost=$(splitlost "$1" "$n" "$((i + 1))"); then lost='' w="; whether GitHub saved slice $((i + 1)) all the same could not be read: it may be open" r=2
-           elif [ -z "$lost" ]; then w="; no open issue shows slice $((i + 1)) yet, but GitHub may still save it: it may be open" r=2; else w=''; fi
+           elif ! lost=$(splitlost "$1" "$n" "$((i + 1))"); then lost='' w=". Whether GitHub saved slice $((i + 1)) all the same could not be read: it may be open" r=2
+           elif [ -z "$lost" ]; then w=". No open issue shows slice $((i + 1)) yet, but GitHub may still save it: it may be open" r=2; else w=''; fi
            out=${out//"$SPLITSENT"$'\n'/}
            # The kept slices at later places of <made> too, held before they close (splitback()). Bugs: a kept one not
            # reached yet stayed open beside the whole issue; a pick from a list asked before the close took one.
-           t=$(jq -r --argjson i "$i" '.[$i + 1:][] | values' <<<"${5:-[]}") || { t='' w+="; the slices filed before could not be read: they may still be open" r=2; }
+           t=$(jq -r --argjson i "$i" '.[$i + 1:][] | values' <<<"${5:-[]}") || { t='' w+=". The slices filed before could not be read: they may still be open" r=2; }
            # shellcheck disable=SC2086 # one issue number a word
            t=$(splitback "$n" 'filed before it' "${nums[@]}" $lost $t) || r=2; echo "slice $((i + 1)) was not filed: ${out:0:300}$w$t"; return "$r"; }
     nums+=("$num")
@@ -414,7 +419,7 @@ splitdrop() { # <id>...
 # Blocks card <card> of <issue> with no split line, as slices of a split may stay in the queue (<why>): built whole
 # beside them, the issue could build their work twice. The plan stays unrecorded, so the next card reads it again.
 splitstop() { # <card> <issue> <why>
-  block "$1" "$2" "$CARDS/$1" "split: $3; built whole beside them, #$2 could build their work twice"
+  block "$1" "$2" "$CARDS/$1" "split: $3. Built whole beside them, #$2 could build their work twice"
 }
 # Ends the plan of card <card> for <issue> that no split line records (splitcheck()): the slices <made> (splitmade())
 # it filed are held and give <issue> back their place in the pick order (splitfence()), then they are withdrawn
@@ -427,15 +432,15 @@ splitstop() { # <card> <issue> <why>
 splitend() { # <card> <issue> <splitfile or splitcards> <made json>
   local s=() w x f r=0
   mapfile -t s < <(jq -r '.[] // empty' <<<"$4")
-  w="; card $1 stopped before it filed the whole split it planned for #$2"
+  w=". Card $1 stopped before it filed the whole split it planned for #$2"
   if [ ${#s[@]} = 0 ]; then w+=", and it had filed no slice"
   elif [ "$3" = splitfile ]; then
-    f=$(locked splitfence "$2" "${s[@]}") || { echo "$w; ${f:-the lock of the card records could not be taken, so whether a card took one of its slices is not known}, so none is withdrawn"; return 1; }
+    f=$(locked splitfence "$2" "${s[@]}") || { f=${f:-the lock of the card records could not be taken, so whether a card took one of its slices is not known}; echo "$w. ${f^}, so none is withdrawn"; return 1; }
     printf -v x '#%s, ' "${s[@]}"; w+=", so its slices ${x%, } are withdrawn$f"
-    x=$(splitwithdraw "$2" "${s[@]}") || { w+="; Conveyor could not confirm that GitHub closed $x: they may still be open"; r=1; }
+    x=$(splitwithdraw "$2" "${s[@]}") || { w+=". Conveyor could not confirm that GitHub closed $x: they may still be open"; r=1; }
   else
     printf -v f '%s, ' "${s[@]}"; if x=$(splitdrop "${s[@]}"); then w+=", so its cards ${f%, } are taken out of the queue"
-    else w+=", so its cards ${f%, } were to be taken out of the queue; $x"; r=1; fi # Bug: "are taken out" beside "none is".
+    else w+=", so its cards ${f%, } were to be taken out of the queue, but $x"; r=1; fi # Bug: "are taken out" beside "none is".
   fi
   echo "$w"; return "$r"
 }
@@ -755,7 +760,7 @@ umbrellas() { # <open issues, a json list> [<done line>]
   off=$(jq -r 'select(.step == "landed") | .sha | strings' <<<"$cs" | offmain "$b") || return "${u:-0}"
   while IFS=$'\t' read -r k n s w cur; do
     [ -z "$u" ] || { printf '%s\t%s\n' "$k" "$n"; continue; }
-    if [ "$k" = unlanded ]; then echo "conveyor: #$n is not closed: each of its slices has a landed line, but the landed commit of $s is not on main ($BRANCH), so it is read as not landed" >&2; continue; fi
+    if [ "$k" = unlanded ]; then echo "conveyor: #$n is not closed: each of its slices landed$([ -z "$w" ] && echo ' or was closed as done' || echo ", was closed as done or was shut without landing ($w)"), but the landed commit of $s is not on main ($BRANCH), so it is read as not landed" >&2; continue; fi
     g=''; [ "$k" = parts ] || g=$(gonein "$s" "$cs") || g=''; if [ "$k" = parts ]; then m="Conveyor: each part of this issue is closed or landed ($s), so this issue is closed too."; [ -z "$w" ] || m+=" Slices of its split were shut without landing, so their Done-when items are not built: $w. \`conveyor.sh retry $n\` builds them again."; elif [ -n "$w" ]; then m="Conveyor: each follow-up of this issue ended ($s), so this issue is closed. These were shut without landing, so their Done-when items are not built: $w. \`conveyor.sh retry $n\` builds them again."
     elif [ -n "$g" ]; then m="Conveyor: each follow-up of this issue ended ($s), so this issue is closed."; else m="Conveyor: the last follow-up of this issue is done ($s), so each of its Done-when items is built."; fi; [ -z "$g" ] || m+=" These were closed before their build because $GONECLOSE, so their Done-when items are not built: $g."
     x=$(CUT=$cur GHGATE=$([ -z "$w" ] || echo umbrellagate) gh_write issue close "$n" --comment "$m" 2>&1 >/dev/null) \
@@ -776,7 +781,7 @@ umbrellas() { # <open issues, a json list> [<done line>]
       | [$all[] | . as $d | [$d, ($tac[0][]? | select(.id == $d) | .card, (.was // [])[]), ($pk[$d] // [])[]] | {d: $d, ids: ., cur: first(($tac[0][]? | select(.id == $d) | .card | strings), $d)}] as $ids
       | .split.cards as $lst | [$ids[] | select(any(.ids[]; IN($lc[])) | not)] as $not | [$not[] | select((.d | IN($lst[])) and (.cur | IN($psh[])))] as $cut | ($not - $cut) as $not # $cut: a slice the split line lists whose current card (.cur: the card of its entry, which land-branch can make a new one) was plainly shut (PLAINSHUT): not waited for
       | if $not == [] then "split\t\(.issue)\t\($all | join(", "))\(if $cut == [] then "" else "\t\($cut | map(.d) | join(", "))\t\($cut | map(.cur) | join(" "))" end)"
-        elif all($not[]; any(.ids[]; IN($lc0[]))) then "unlanded\t\(.issue)\t\($not | map(.d) | join(", "))" else null end)}] as $sc
+        elif all($not[]; any(.ids[]; IN($lc0[]))) then "unlanded\t\(.issue)\t\($not | map(.d) | join(", "))\(if $cut == [] then "" else "\t\($cut | map(.d) | join(", "))" end)" else null end)}] as $sc # unlanded: its plainly shut slices too, which the warning names
     | ($open[] | select((.parts // []) != [] and all(.parts[]; (.open | not) or (.number | IN($done[]) and (IN($dwo[]) | not))) and (.number | IN($sc[] | select(.l // "" | startswith("split\t") | not) | .n) | not)) # not while a slice is open or landed off main
       | [.parts[] | select(.open and (.number | IN($done[]))) | .ref] as $l | .number as $pn | ([$sc[] | select(.n == $pn) | .l | strings | split("\t")] | first // []) as $sl # $sl: its split line, whose plainly shut slices ($sl[3], their cards $sl[4]) the close comment names and umbrellagate reads again
       | "parts\t\(.number)\t\(.parts | map(.ref) | join(", "))\(if $l == [] then "" else "; landed, not closed yet: \($l | join(", "))" end)\(if ($sl | length) > 4 then "\t\($sl[3])\t\($sl[4])" else "" end)"),

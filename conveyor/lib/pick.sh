@@ -251,7 +251,7 @@ relgone() {
   { exec {lk}>>"$CARDS/release/lock"; } 2>/dev/null || return 1
   if flock -n "$lk"; then
     wholegone release "$(jq -c --arg p "$1" 'select((.pid // "" | tostring) == $p)' "$f" 2>/dev/null)" "$(wholefound "$f")" || echo "conveyor: the lost release run's line of $WHOLERUNS could not be written" >&2
-    { declare -F relrunjq > /dev/null || . "${BASH_SOURCE[0]%/*}/relrun.sh"; } && relrunjq --arg p "$1" 'if (.pid // "" | tostring) != $p then . elif .ended != null then .state = (.endState // .state) | del(.coverage, .endState)
+    { declare -F relrunjq > /dev/null || . "${BASH_SOURCE[0]%/*}/relrun.sh"; } && relrunjq --arg p "$1" 'if (.pid // "" | tostring) != $p then . elif .ended != null then '"$RELCOVOFF"'
       else . + (.counts // {}) | del(.counts, .coverage) | .state = "stopped" | .ended = (now | todate)
         | .reasons = ((.reasons // []) + ["its process ended before it wrote its end: the run was lost, and must start again"]) end' || rc=1 # relrunjq(): under the record's own lock (lib/relrun.sh)
   fi

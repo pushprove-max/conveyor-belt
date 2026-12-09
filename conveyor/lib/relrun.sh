@@ -14,6 +14,11 @@
 # mark at a record of the rev its write's answer names or a later one (commands/release-scan.sh, parts/release-scan.js).
 # shellcheck disable=SC2034 # RELREV is read by commands/release-prep.sh and commands/release-scan.sh
 RELREV='def rev(r): [(r // 0) + 1, (now * 1000 | floor)] | max;'
+# RELCOVOFF: the coverage map's mark (coverage: "running") taken out of an ended run, its state the one its end held
+# (endState: relend(), commands/release-prep.sh). Read by relcov(), lib/relcov.sh, relgone(), lib/pick.sh, and the
+# owner's stop in lib/fulltest.sh.
+# shellcheck disable=SC2034 # RELCOVOFF is read by lib/relcov.sh, lib/pick.sh and lib/fulltest.sh
+RELCOVOFF='.state = (.endState // .state) | del(.coverage, .endState)'
 relrunjq() {
   local f=$CARDS/release/run.json lk t='' rc=1 p=''
   [ "${1:-}" != --print ] || { p=1; shift; }

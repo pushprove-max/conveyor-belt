@@ -168,3 +168,27 @@ t_splitholdsync() {
   PYTHONPATH="$SRC" python3 -S -m pylib.state "$ST" sync "$ST/none.json" 2> "$STUB/sync.err"; RC=$?
   [ "$RC" = 1 ] && grep -qF "$ST/none.json is not a regular file" "$STUB/sync.err" || fail "state.py $ST sync $ST/none.json did not fail (1) for a missing file (exit $RC): $(cat "$STUB/sync.err")"
 }
+
+# Bug caught: with no earlier plan, the split check read the issue from GitHub (`gh issue view`, splitread()) before
+# its start line named the card's process (splitpid()), so `shut 7` in that request found no pid and changed nothing.
+# Each `gh issue view` here notes whether c7-7's start line with a pid is already on record.
+t_splitpidread() {
+  slices on '{"verdict":"keep","why":"one change"}' "[$(big 7)]"
+  fx_in 'gh() { [ "$1 $2" != "issue view" ] || { stdb ask card c7-7 | jq -se '"'"'any(.[]; .card == "c7-7" and .step == "start" and .of == "split" and (.pid | type) == "number")'"'"' >> "$STUB/pidseen"; }
+      command gh "$@"; }; splitcheck c7-7 7'
+  [ "$RC" = 0 ] && [ -s "$STUB/pidseen" ] && [ "$(sort -u "$STUB/pidseen")" = true ] \
+    || fail "splitcheck c7-7 7 asked GitHub for #7 before its start line named its process (exit $RC): $(cat "$STUB/pidseen" 2>/dev/null) $(cat "$T/$CASE/run.out")"
+}
+
+# Bug caught: the warning for an umbrella whose slice landed off main said each slice has a landed line, though slice
+# c2-71 only has a closed line (ALREADY-DONE). Slice c2-72 landed as a commit that main does not hold.
+t_splitunlandedsay() {
+  local off
+  setup "[$(issue 7 2026-01-01)]"
+  off=$(git -C "$R" commit-tree "$(git -C "$R" rev-parse "HEAD^{tree}")" -m off) || fail "the off-main commit could not be made"
+  fx_in 'append "$(line c1-7 7 split split "{\"split\":{\"mode\":\"on\",\"hash\":\"h\",\"size\":{\"areas\":1,\"chars\":10,\"doneWhen\":3,\"files\":1},\"verdict\":\"split\",\"why\":\"w\",\"cards\":[\"c2-71\",\"c2-72\"],\"filed\":[]}}")"
+    append "$(line c2-71 0 closed ok "{\"reason\":\"ALREADY-DONE: main does it\"}")"
+    append "$(line c2-72 0 landed ok "{\"sha\":\"'"$off"'\",\"product\":false}")"; umbrellas "[{\"number\":7}]"'
+  [ ! -e "$STUB/closed" ] && grep -qF "conveyor: #7 is not closed: each of its slices landed or was closed as done, but the landed commit of c2-72 is not on main (" "$T/$CASE/run.out" \
+    || fail "umbrellas with c2-71 ALREADY-DONE and c2-72 landed off main closed #7 or did not say so rightly (exit $RC): $(cat "$STUB/closed" 2>/dev/null) $(cat "$T/$CASE/run.out")"
+}
