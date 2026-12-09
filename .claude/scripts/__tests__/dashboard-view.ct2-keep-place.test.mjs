@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // The reader's place on a phone (issue 1929): a resize of the window's height alone, as the address bar shows or
-// hides on a scroll, laid the page out again mid-scroll. The case of the place through a refresh round is Belt's inner
-// scroll in dashboard-inplace.test.mjs. Also the hold while the page scrolls (parts/app-hold.js) against a scroll key.
+// hides on a scroll, laid the page out again mid-scroll. The cases of the place through a refresh round are in
+// dashboard-inplace.test.mjs: the page scroll (Belt grown, a polled refresh, the page shown again, every panel
+// changed) and Belt's inner scroll. Also the hold while the page scrolls (parts/app-hold.js) against a scroll key.
 // On Control Tower v2's page (index.html).
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';

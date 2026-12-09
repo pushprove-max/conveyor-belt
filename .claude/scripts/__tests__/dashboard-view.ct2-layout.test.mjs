@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { css, lookCss, cssAt, T0, STORE, iso, clone, panel, saved, settle, deliver, next, later, P, CARD_METRICS, full, act, moreText, cases,
   trackOf, openEvery } from './dashboard-view.helpers.mjs';
-import { v2, $, shown } from './dashboard-view.ct2-helpers.mjs';
+import { v2, $, shown, coreOf } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // Preferences (#customize, drawn by app.js's drawCustomize), opened from the top bar. Bug it catches: Preferences never
@@ -21,8 +21,6 @@ const prefs = (w) => {
   return sheet;
 };
 // The ids of the panels v2's grid shows (not hidden by the reader; a panel of another view is still in the list).
-// The page's core, as app.js hands it to its parts (DASH_APP.core).
-const coreOf = (w) => { let app = null; w.DASH_APP.core((a) => { app = a; return {}; }); return app; };
 const listed = (w) => Array.from(w.document.getElementById('grid').children).filter((p) => !p.hidden).map((p) => p.dataset.panel);
 
 // ---- motion ----
@@ -645,7 +643,7 @@ for (const tab of ['overview', 'rules']) {
       else if (tall(w, el) < 44) short.push(`${sel} "${el.textContent.trim().slice(0, 30)}" ${tall(w, el)}px`);
     }
     for (const sel of DRAWN[tab]) assert.ok(seen.has(sel), `${tab} draws a ${sel} to check`);
-    assert.deepEqual(short, [], `${tab} at 390px: each control is 44px high or more`);
+    assert.deepEqual(short, [], `${tab} at 390px: each control but a card row's buttons is 44px high or more`);
     assert.deepEqual(row.filter((px) => px !== 30), [], `${tab} at 390px: each button on a card's row is 30px high: ${row.join(', ')}`);
     if (tab === 'overview') assert.ok(row.length > 0, 'overview draws a card\'s row buttons to check');
   });

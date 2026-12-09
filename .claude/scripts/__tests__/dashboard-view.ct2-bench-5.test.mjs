@@ -5,13 +5,12 @@
 // staying because of it. Shared setup: dashboard-view.helpers.mjs (BH) and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { settle, act, cases, BH, next, tick, later, deliver } from './dashboard-view.helpers.mjs';
-import { v2, two, showAt } from './dashboard-view.ct2-helpers.mjs';
+import { v2, two, showAt, flat as text } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { bp, page, TASKS } = BH;
 const go = (w, p) => w.document.querySelector(`#sub-${p}`).click();
 const bench = () => v2({ query: '?tab=bench' });
-const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 // The model's reading of the first flipped task on Compare.
 const reading = (w) => text(page(w).querySelector('.bench-flips tbody tr').children[3]);
 const READ = JSON.stringify({ flipped: [{ task: TASKS[25], a: { resolved: true }, b: { resolved: false }, reading: 'It read the review.' }] });

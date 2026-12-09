@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { settle, act, cases, BH, T0, iso, countTiles, measures, next } from './dashboard-view.helpers.mjs';
-import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
+import { v2, $, flat as text } from './dashboard-view.ct2-helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
 // this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
@@ -20,7 +20,6 @@ const picked = (w) => Array.from(w.document.querySelectorAll('#subribbon [data-s
 const go = (w, p) => $(w, `#sub-${p}`).click();
 // index.html at Benchmarks.
 const bench = () => v2({ query: '?tab=bench' });
-const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 const q = (w, s) => page(w).querySelector(s);
 const rows = (el) => Array.from(el.querySelectorAll('tbody tr'), (r) => Array.from(r.children, text));
 const stats = (w) => Array.from(page(w).querySelectorAll('.bench-stat'), (s) => Array.from(s.children, text));

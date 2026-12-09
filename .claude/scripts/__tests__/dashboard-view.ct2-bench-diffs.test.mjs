@@ -4,11 +4,10 @@
 // (dashboard-view.ct2-bench-4.test.mjs) is at its size limit.
 import assert from 'node:assert/strict';
 import { settle, act, cases, BH } from './dashboard-view.helpers.mjs';
-import { v2 } from './dashboard-view.ct2-helpers.mjs';
+import { v2, flat as text } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { bp, page, TASKS } = BH;
-const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 const pick = async (w, a, v) => { const s = act(bp(w), a); s.value = v; s.dispatchEvent(new w.Event('change')); await settle(); await settle(); };
 
 // Bug it catches: Versions reads an older pair (v1.7.0 to v1.8.0) whole, but its answer marked no task as read, so

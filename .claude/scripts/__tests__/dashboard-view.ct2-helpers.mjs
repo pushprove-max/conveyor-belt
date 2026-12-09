@@ -99,6 +99,8 @@ export function pulseHead(w) {
 }
 // The drawer in the overlay slot (parts/ct-overlays.js), such as Self-heals' Batch Composer.
 export const drawer = (w) => $(w, '#overlay-bg > .sh-drawer');
+// The page's core, as app.js hands it to its parts (DASH_APP.core).
+export const coreOf = (w) => { let app = null; w.DASH_APP.core((a) => { app = a; return {}; }); return app; };
 // An element's text on one line: each run of white space one space, none at either end.
 export const flat = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 // A key pressed on target (the page's body when none), with Ctrl, Shift or Meta when mods name them.
@@ -122,21 +124,21 @@ export function dayLimited(state) {
 }
 // Show (the strip's Scope popover) at repo; '' is All projects.
 export const showAt = (w, repo) => { $(w, '#pill-scope').click(); $(w, `#scope-pop [data-act="scope"][data-project="${repo}"]`).click(); };
-// The panel id (#panel-<id>), shown as a user shows it: when the view in view hides it, the button of the first
-// destination whose view shows it (CT.SUBS), then that view on the ribbon. The loop bar (board-loop) is Live Floor's
-// On the Belt, Push and tests (board-push) its Push & Checks, the Board Queue's Held & Queued. A panel no view names
-// is shown where ct-shell-rules.js's landing() sends a jump to it on its app.js tab (TAB): the first view of the tab
-// that shows it, or a destination with no view (3D View, Self-heals). Throws when
-// no destination shows it or the clicks leave it hidden, so a check never reads or clicks a hidden panel. The panel is
+// The panel id (#panel-<id>), shown as a user shows it: when the view in view hides it, the button of the destination
+// that ct-shell-rules.js's landing() sends a jump to it to (asked with the panel's tab and all that tab's panels, from
+// the page's core; parts/ct-shell.js leaves Needs you, CT.DOCKED, out of the list, as its jump opens the dock, but
+// here Needs you is a panel to find like any other), then that view on the ribbon: the first view of the tab that shows it, or a
+// destination with no view (3D View, Self-heals). The loop bar (board-loop) is Live Floor's On the Belt, Push and tests
+// (board-push) its Push & Checks, the Board Queue's Held & Queued. Throws when the page has no such panel, no
+// destination shows it or the clicks leave it hidden, so a check never reads or clicks a hidden panel. The panel is
 // found again after the clicks: a tab that is not in view (Rules) has none of another tab's panels in the page.
 export function shown(w, id) {
-  const get = () => w.document.getElementById(`panel-${id}`), off = () => !get() || get().hasAttribute('data-ct-off');
+  const get = () => panel(w, id), off = () => !get() || get().hasAttribute('data-ct-off');
   if (!off()) return get();
-  const named = Object.entries(CT.SUBS).flatMap(([d, vs]) => vs.filter((v) => (v[2] || []).includes(id)).map((v) => [d, v[0]]))[0];
-  // A panel no view names: where ct-shell-rules.js's landing() sends a jump to it. Its ids are the panel alone, as
-  // landing() reads only whether the views of the tab show this one.
-  const land = named ? null : CT.landing(id, TAB(id), [id]);
-  const at = named || (land && [land.dest, ...(land.sub ? [land.sub] : [])]);
+  const app = coreOf(w);
+  if (!app.modules.has(id)) throw new Error(`the page has no panel ${id}`);
+  const tab = app.tabOf(id), land = CT.landing(id, tab, app.idsOf(tab));
+  const at = land && [land.dest, ...(land.sub ? [land.sub] : [])];
   if (!at) throw new Error(`no view of v2 shows the panel ${id}`);
   $(w, `#nav-${at[0]}`).click();
   if (at[1]) $(w, `#subribbon [data-sub="${at[1]}"]`).click();
