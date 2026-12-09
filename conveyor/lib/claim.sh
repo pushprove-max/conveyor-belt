@@ -515,6 +515,11 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     docsonly "$3.patch" "$docs" || docs=''
     # Its give-way (giveway()) in pylib/claim/settle.py, which takes the lock on the card records ($STATE) itself.
     caught=1; away=''; ! claimpy giveway "$1" "$3" "$GIVEWAY" "$STATE" || away=1; began "$1" "$2" fix
+    # A proved test file that conflicts (cf) leaves the bug-card lock before the session, as one an accepted finding is
+    # at does (bugproof.sh bugunlock(), each file given as a finding at its line 1): else the session cannot remove its
+    # conflict markers. A locked file outside the conflicts stays locked. The session changes the file, so the proof
+    # check runs again before the next review (bugreproof(), lib/bugcase.sh).
+    bugunlock "$3" "$(jq -Rc 'select(. != "") | {at: (. + ":1")}' <<<"$cf")"
     t=$CAUGHT; fs=$SECONDS
     t=$(session "$3" "$4"$'\n\n'"$t"$'\n\n## The card\'s patch\nThe file '"$3.patch"$', made against commit '"$old"$'.' fix) || {
       fitrec "$1" "$2" failed session "$fs"
