@@ -10,9 +10,10 @@ const { JSDOM } = createRequire(import.meta.url)('jsdom');
 const settle = () => new Promise((r) => setTimeout(r, 0));
 // The server sent a signed-out release-notes link here, with the Board address in ?next= and the anchor kept.
 const PAGE = 'https://studio.example.com/login?next=%2F%3Fproject%3Dacme%252Fapp%26version%3D1.2.0#release-notes';
-// The login answers, in turn: the password (202: a code is asked), a wrong code, a right one; GET /me is a 401
-// (signed out), so the page stays.
-const replies = [{ status: 202, text: '' }, { status: 401, text: 'wrong code' }, { status: 200, text: 'ok' }];
+// The login answers, in turn, that each case sets for its own submits (so a case passes when run alone); GET /me is a
+// 401 (signed out), so the page stays.
+const replies = [];
+const answer = (...list) => replies.splice(0, replies.length, ...list);
 const w = new JSDOM(read('login.html'), { url: PAGE, runScripts: 'outside-only' }).window;
 w.fetch = (url, opt) => (opt ? Promise.resolve((({ status, text }) => ({ status, text: () => Promise.resolve(text) }))(replies.shift())) : Promise.resolve({ ok: false, status: 401 }));
 w.DASH_FOCUS = { focusInto() {}, focusQuiet() {} };
@@ -33,11 +34,15 @@ test('backTo: signing in goes back to the address the server sent here from, wit
   // A tab or a new line inside the leading slashes: the browser drops it and would go to that host.
   assert.deepEqual(['?next=%2F%2Fevil.example.com', '?next=https%3A%2F%2Fevil.example.com', '?next=%2F%5Cevil.example.com', '?next=%2F%09%2Fevil.example.com',
     '?next=%2F%0A%5Cevil.example.com'].map((s) => backTo(s, '')), ['/', '/', '/', '/', '/'], 'an address off this server');
+  // Bug it catches: "/..//host" parses on this origin to the path "//host", which location.assign reads as that host.
+  assert.deepEqual(['?next=%2F..%2F%2Fevil.example.com', '?next=%2F..%2F%5Cevil.example.com'].map((s) => backTo(s, '')), ['/', '/'],
+    'a parent segment before two slashes');
 });
 
 // Bug it catches: after a refused authenticator code, Use a recovery code showed the empty recovery field under the
 // old "wrong code" alert.
 test('switching the kind of code clears the refusal of the code before', async () => {
+  answer({ status: 202, text: '' }, { status: 401, text: 'wrong code' }); // the password asks a code; the code is wrong
   byId('login-user').value = 'ana'; byId('login-secret').value = 'a long password';
   byId('login-password').dispatchEvent(new w.Event('submit', { cancelable: true }));
   await settle();
@@ -50,8 +55,10 @@ test('switching the kind of code clears the refusal of the code before', async (
 });
 
 // Bug it catches: a successful login always opened '/', so a signed-out release-notes link lost its project, version
-// and anchor. The code step above is answered 200 now, through the page's own submit.
+// and anchor. The code step is answered 200, through the page's own submit. It sets its own reply, as a rerun of this
+// case alone (the project runner's --test-name-pattern) has no case before it to use up the earlier replies.
 test('a successful login goes to the Board address the server sent here from', async () => {
+  answer({ status: 200, text: 'ok' });
   byId('login-code-input').value = '0000-0000-0000-0000';
   byId('login-code').dispatchEvent(new w.Event('submit', { cancelable: true }));
   await settle();

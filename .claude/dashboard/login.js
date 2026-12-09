@@ -14,12 +14,14 @@
   // Where signing in goes: the Board address the server sent here from (?next=, its path and query, with the anchor the
   // browser kept), else the Board's start. Only a path of this server is taken: next is read as the browser reads it
   // (the URL parser drops a tab or a new line, and takes "\" as "/"), and kept only when it starts with "/" and stays
-  // on this origin; the path and query the parser gives are what the browser goes to.
+  // on this origin; the path and query the parser gives are what the browser goes to, and only when that path starts
+  // with one "/" ("/..//host" parses to the path "//host", which the browser reads as another host).
   function backTo(search, hash, origin = window.location.origin) {
     const next = new URLSearchParams(search).get('next');
     let to;
     try { to = next && next[0] === '/' ? new URL(next, origin) : null; } catch { to = null; }
-    return `${to && to.origin === origin ? to.pathname + to.search : '/'}${hash || ''}`;
+    const keep = to && to.origin === origin && !to.pathname.startsWith('//');
+    return `${keep ? to.pathname + to.search : '/'}${hash || ''}`;
   }
   window.DASH_LOGIN = Object.freeze({ backTo });
   const back = () => backTo(window.location.search, window.location.hash);
