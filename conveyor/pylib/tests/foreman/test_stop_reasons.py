@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The Foreman's reply Stop hook (pylib/foreman/stop.py): reasons that name other work or sit in a quote, which
+undone_hit() must not take as a reason to defer, and the kept snapshot that unreported() (pylib/foreman/unreported.py)
+reads when the build host does not read, judged by when the host read it. Run by conveyor/unit/unit.sh when stop.py,
+unreported.py or common.py changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone:
+python3 conveyor/pylib/tests/foreman/test_stop_reasons.py."""
+# unit: conveyor/pylib/foreman/stop.py
+# unit: conveyor/pylib/foreman/unreported.py
+# unit: conveyor/pylib/foreman/common.py
+import importlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
+# Run alone (`python3 <file>`, .conveyor/test-file.sh) the file has no PYTHONPATH: put conveyor/ on the path itself.
+if CODE not in sys.path:
+    sys.path.insert(0, CODE)
+common = importlib.import_module("pylib.foreman.common")
+stop = importlib.import_module("pylib.foreman.stop")
+unreported = importlib.import_module("pylib.foreman.unreported")
+
+
+class OtherReason(unittest.TestCase):
+    def test_a_reason_in_a_quote_or_for_other_work_is_refused(self):
+        # Bug caught, each: a ";" inside a quote split it, so the quoted "it needs your approval" excused the deferral;
+        # a "since filing" of other work, or a "which" after a second item (#7), was taken as the follow-up's reason.
+        for r in ("I haven't filed the follow-up, and the draft says 'hold; it needs your approval'.",
+                  "I haven't filed the follow-up since filing the unrelated release notice needs your approval.",
+                  "I haven't filed the follow-up or retried #7, which needs your approval."):
+            with self.subTest(reply=r):
+                self.assertEqual(stop.undone_hit(r), "haven't filed")
+
+
+WAKE = "acme: #7 (card c20261201T000000-acme-7) is blocked since 2026-12-01T00:00:00Z: review failed"
+LINE = "acme: not yet reported: blocked #7 (card c20261201T000000-acme-7)"
+
+
+class SlowStatus(unittest.TestCase):
+    """unreported() with the build host not reached (health gives nothing): a slow `foreman status` read the snapshot
+    before the card blocked and saved it after the wake."""
+
+    def setUp(self):
+        self.t = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.t, True)
+        for name, value in (("FD", self.t), ("PENDING", self.t + "/pending")):
+            p = mock.patch.object(common, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        for name, value in (("mine", [("acme", "")]), ("blocked_now", {}), ("recmain", None),
+                            ("filing_now", 1796083200)):
+            p = mock.patch.object(common, name, mock.Mock(return_value=value))
+            p.start()
+            self.addCleanup(p.stop)
+        with open(self.t + "/last-wake.txt", "w", encoding="utf-8") as f:
+            f.write(WAKE + "\n")
+
+    def test_a_snapshot_read_before_the_wake_but_saved_after_still_holds_the_card(self):
+        # Bug caught (E3): the snapshot was judged by its file's save time, so one the host read before the card
+        # blocked (health.time 23:55, the wake at 1796083000, 2026-12-01T00:00:00Z less 200 s) let "Idle" pass.
+        with open(self.t + "/conveyor-snapshot-acme.json", "w", encoding="utf-8") as f:
+            f.write(json.dumps({"health": {"time": "2026-11-30T23:55:00Z", "blocked": []}}) + "\n")
+        os.utime(self.t + "/last-wake.txt", (1796083000, 1796083000))
+        os.utime(self.t + "/conveyor-snapshot-acme.json", (1796083100, 1796083100))
+        self.assertIn(LINE, unreported.unreported({"meta": True, "opening": WAKE, "asks": []}, WAKE))
+
+
+if __name__ == "__main__":
+    unittest.main()

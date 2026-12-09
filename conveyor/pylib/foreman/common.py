@@ -24,6 +24,7 @@ from .. import fences
 from ..snapshot.acts import values
 from ..snapshot.jqv import (
     JqError,
+    fromdate_or,
     g,
     gsub,
     jin,
@@ -772,20 +773,24 @@ def _kept(s, r):
     return {r: [_cardrow(x, _reason(x)) for x in (hb if isinstance(hb, list) else []) if isinstance(x, dict)]}
 
 
-def keptblocked(live, repos):
+def keptblocked(live, repos, after=None):
     """The blocked cards of the watcher's kept snapshot ($FD/conveyor-snapshot-<repo>.json) of each record named that
-    live (blocked_now's object) does not hold, in blocked_now's form; a record with no snapshot kept gives nothing."""
+    live (blocked_now's object) does not hold, in blocked_now's form; a record with no snapshot kept gives nothing, nor,
+    when after (an epoch second) is given, a value the host did not read after it: by its health time, which a slow
+    status can save long after, and by the file's time only for a value with no health time."""
     out = {}
     for r in repos:
         if not r or r in live:
             continue
         try:
             with open(f"{FD}/conveyor-snapshot-{r}.json", encoding="utf-8", errors="surrogateescape") as f:
-                vs = values(f.read(), whole=False)
+                saved, vs = os.fstat(f.fileno()).st_mtime, values(f.read(), whole=False)
         except OSError:
             continue
         for v in vs:
             try:
+                if after is not None and not (fromdate_or(g(v, "health", "time"), saved) > after):
+                    continue
                 out.update(_kept(v, r))
             except JqError:
                 pass

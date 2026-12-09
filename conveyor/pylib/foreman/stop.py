@@ -98,9 +98,10 @@ def state(hook):
     if hook.field("stop_hook_active", default=False) == "true":
         return 0
     if rc == 1:
-        hook.block("The owner's profile items (owner-way.md) did not reach a build host, so the engine there can still "
-                   f"decide what a new item holds, until a later stop sends them: {sent.replace(chr(10), ' ')} Tell the "
-                   "owner.")
+        hook.block("The owner's profile items (owner-way.md) did not reach a build host, so that host still holds the "
+                   "items it last got: an item the owner added does not hold there, and one they took out still holds "
+                   "(for the engine's decisions and the watcher's review-retry, with auto on or off), until a later stop "
+                   f"sends them: {sent.replace(chr(10), ' ')} Tell the owner.")
     cap, data = CAP, common.open_lines(common.FD + "/state.md") or b""
     msg = arch
     if len(data) > cap:
@@ -312,18 +313,30 @@ def sentences(rest):
 
 
 # bare: the clauses that give no reason. A reason counts only in its own clause (";", "but", "however", "although" and
-# "whereas" start a new one), so "I haven't filed it, but #7 waits for your yes" keeps its deferral. A wait on the
-# owner is a reason only when its subject is the deferred work ("it", "this", "that": "it needs your yes", "it's your
-# call"), never another card; "which" is never such a subject. A "since" is a reason only in the form "since (only)
-# you or the owner <can, must, ...>", never a time ("since your last message"). A clause with a straight quote left in
-# (its reading was unsure, so it did not come out) gives no reason: a quoted "because" never excuses a deferral. A
-# sentence on what was or was not checked is a disclosure the reply owes, not work left: "checked" is no undone word.
+# "whereas" start a new one), so "I haven't filed it, but #7 waits for your yes" keeps its deferral, or in the clause
+# right after it when that clause opens with the reason ("I haven't sent it; it needs your yes", "..., but only because
+# it needs your approval"). A wait on the owner is a reason only when its subject is the deferred work ("it", "this",
+# "that": "it needs your yes", "it's your call"; the same work after "since", each word of it named before: "sent the
+# release notice since sending the notice needs your approval"; or "which" right after the work as one plain object:
+# "I haven't filed the follow-up, which needs your approval"), never other work ("and #7, which waits for your yes",
+# "filed the follow-up or retried #7, which ...", "since filing the release notice ..."). A "since" is otherwise a
+# reason only in the form "since (only) you or the owner <can, must, ...>", never a time ("since your last message").
+# A reason or a later event counts only before the sentence's first straight quote left in (its reading was unsure,
+# so it did not come out), also in a later clause: a quoted "because" or "hold; it needs your approval" never excuses
+# a deferral, but a "When" before an inch mark (5") is still a condition. A sentence on what was or was not checked is a
+# disclosure the reply owes, not work left: "checked" is no undone word.
 CLAUSE = re.compile(r"\s*;\s*|,?\s+(?:[Bb]ut|[Hh]owever|[Aa]lthough|[Ww]hereas)(?:[\s,]+|$)")
 QLEFT = re.compile(r"\"|(?:^|[\W_])'|'(?:[\W_]|$)")  # a straight quote left in (not an apostrophe between letters)
+OWNERWAIT = r"(?:needs|waits (?:on|for)) (?:your|the owner'?s)\b"
 REASON = re.compile(r"\bbecause\b|\bsince (only )?(you|the owner) (alone )?(can|must|need to|needs to|have to|has to"
-                    r"|should|decide|decides|approve|approves)\b|\b(it|this|that)( still| only)? (needs|waits (on|for)) "
-                    r"(your|the owner'?s)\b|\b(it'?s|it is|this is|that is) (your|the owner'?s) (call|decision)\b",
-                    re.IGNORECASE)
+                    r"|should|decide|decides|approve|approves)\b|\b(it|this|that)( still| only)? " + OWNERWAIT +
+                    r"|\b(it'?s|it is|this is|that is) (your|the owner'?s) (call|decision)\b", re.IGNORECASE)
+# The deferred work named as a plain object: one to four words, no second item ("or", "and", "#7").
+OBJ = r"(?: (?!(?:and|or|nor|plus)\b)[a-z][\w'-]*){1,4}"
+ARTICLE = {"the", "a", "an", "this", "that"}
+SINCEWORK = re.compile(r"\bsince (?:only )?(?:filing|sending|fixing|checking|retrying|opening|running|holding|releasing)"
+                       r"(?P<obj>" + OBJ + ") " + OWNERWAIT, re.IGNORECASE)
+LEAD = re.compile(r"only\s+", re.IGNORECASE)  # "only" before a reason that opens a clause ("but only because")
 # An offer ("want me to", "shall I") is refused in any sentence; a deferral only in a clause with no reason.
 OFFER = re.compile(r"want me to|shall i|should i |if you'?d like|i can (?:also )?(?:file|fix|send|check|do|open|run)"
                    r"|let me know if", re.IGNORECASE)
@@ -332,15 +345,42 @@ DEFER = re.compile(r"(?:haven'?t|have not|did not|didn'?t|not yet) (?:filed|file
                    r"|open|run|hold|release)|\b(?:next|later),? i(?:'ll| will)", re.IGNORECASE)
 # An "I'll <verb>" is undone work only in a sentence that ties it to no later event or standing rule ("When the queue
 # empties, I'll release" leaves nothing undone now). Each line and each sentence in it is judged alone. The later event
-# is read in the whole sentence, the reason in its own clause (bare). A sentence with a straight quote left in gives no
-# later event, as its "when" may be quoted text.
+# is read in the whole sentence, the reason in its own clause (bare). A later event after a straight quote left in
+# does not count, as that "when" may be quoted text.
 LATER = re.compile(r"\b(?:when|whenever|once|after|until|as soon as|each|every|at the next|if)\b", re.IGNORECASE)
 ILL = re.compile(r"\bi(?:'ll| will) (?:file|fix|send|check|retry|open|run|hold|release)", re.IGNORECASE)
+WHICH = re.compile(r"(?:" + DEFER.pattern + "|" + ILL.pattern + ")" + OBJ + r",\s*(?:which(?: still| only)? " + OWNERWAIT
+                   + r"|which is (?:your|the owner'?s) (?:call|decision)\b)", re.IGNORECASE)
+
+
+def _unquoted(x):
+    """The text before the first straight quote left in: a word after it may be quoted text."""
+    q = QLEFT.search(x)
+    return x[:q.start()] if q else x
+
+
+def _reason(r):
+    """Whether the clause text r gives a reason for its own deferral; a "since <work>" counts only when each word of
+    its object (but an article) is in the clause before it: "sent the release notice since sending the notice"."""
+    if REASON.search(r) or WHICH.search(r):
+        return True
+    m = SINCEWORK.search(r)
+    words = set(re.findall(r"[\w'-]+", r[:m.start()].lower())) if m else set()
+    return bool(m) and all(w in words for w in m.group("obj").lower().split() if w not in ARTICLE)
 
 
 def bare(lines):
-    c = "\n".join(CLAUSE.sub("\n", x) for x in lines).rstrip("\n").split("\n")
-    return [x for x in c if QLEFT.search(x) or not REASON.search(x)]
+    out = []
+    for x in lines:
+        # Each clause's reason is read only up to the sentence's first straight quote left in, found before the split:
+        # a ";" inside a quote ('hold; it needs your approval') opens no clause of the reply's own.
+        cut, ms = len(_unquoted(x)), list(CLAUSE.finditer(x))
+        c = [(x[s:e], x[s:max(s, min(e, cut))]) for s, e in zip([0] + [m.end() for m in ms], [m.start() for m in ms] + [len(x)])]
+        for i, (y, r) in enumerate(c):
+            nxt = LEAD.sub("", c[i + 1][1], count=1) if i + 1 < len(c) else ""
+            if not (_reason(r) or REASON.match(nxt)):
+                out.append(y)
+    return out
 
 
 def undone_hit(rest):
@@ -348,7 +388,7 @@ def undone_hit(rest):
     "I'll <verb>" tied to no later event), the first three joined by "|"; "" for none."""
     sent = sentences(rest)
     hit = [m.group(0) for x in sent for m in OFFER.finditer(x)] + [m.group(0) for x in bare(sent) for m in DEFER.finditer(x)]
-    hit += [m.group(0) for x in bare([x for x in sent if QLEFT.search(x) or not LATER.search(x)]) for m in ILL.finditer(x)]
+    hit += [m.group(0) for x in bare([x for x in sent if not LATER.search(_unquoted(x))]) for m in ILL.finditer(x)]
     return "|".join(hit[:3])
 
 

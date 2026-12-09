@@ -114,6 +114,13 @@ class Notes(unittest.TestCase):
         _, left = self.saved_then_filed(["setup fails; exits with status 1, it should pass, card -, evidence -"])
         self.assertEqual(left, [], self.text())
 
+    def test_a_presumably_hedge_stays_in_the_cause_with_its_clause(self):
+        # Bug caught: "presumably" was no hedge word, so the guess was cut at it and "the cache" was left outside
+        # the cause part: "the cache, cause not checked: presumably, is stale".
+        got = plugin_notes.note_lines(LINE + "the cache, presumably, is stale [likely], card c20260101T000000-x",
+                                      self.notes)
+        self.assertEqual(got, ["cause not checked: the cache, presumably, is stale, card c20260101T000000-x"])
+
 
 if __name__ == "__main__":
     unittest.main()

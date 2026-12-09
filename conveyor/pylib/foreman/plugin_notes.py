@@ -18,7 +18,7 @@ from . import common
 PLUG = r"^[\s*_>-]*plugin problem \(for the conveyor-belt repo\):[\s*_]*"
 TAILRE = re.compile(r"card\s+(?:c[0-9]{8}T[0-9]{6}-\S+|-)|evidence\s+(?:\S*/\S*|-)|filed as #.*", re.IGNORECASE)
 HEDGE = re.compile(r"(?:is|are|was|were|has|have|had|seems?|may|might|can|could|will|would|does|do|did)(?:\s|$)"
-                   r"|(?:maybe|perhaps|probably|possibly|likely|apparently)$")
+                   r"|(?:maybe|perhaps|probably|possibly|likely|apparently|presumably|supposedly|seemingly|evidently)$")
 NOISSUE = re.compile(r"[,;]?\s*filed as #[0-9]+(?:[^0-9].*)?$", re.IGNORECASE)
 FILED = re.compile(r"[,;]?\s*filed as #([1-9][0-9]*)(?:[^0-9]|$)", re.IGNORECASE)
 CARDFIELD = re.compile(r"\s*card\s+(-|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*[A-Za-z0-9])\s*", re.IGNORECASE)
@@ -298,7 +298,7 @@ def note_lines(reply, notes):
         if not body:
             # A line whose only text is an end that names no issue ("filed as #0 (x)") has no problem to note, but it
             # is still not filed: it is refused as unfiled, not skipped.
-            unfiled.append(sfx or line)
+            unfiled.append(sfx)
             continue
         unfiled.append(body)
         notes.put(body, base)

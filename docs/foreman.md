@@ -673,7 +673,8 @@ blocked card as `not yet reported`, or names it in its own first wake (`<project
 for it with `auto act`, it asks you about it, or the card moves (retried, shut or landed). The same holds on a turn
 that you open, while `foreman status` names a card `not yet reported`, also when the build host is down and the
 status shows the last snapshot. A `retry` of the card counts as a step also when its health does not read and the
-last snapshot still shows it blocked. A card that has waited two minutes or more for your answer to the decision its build
+last snapshot still shows it blocked. When the build host is down but the build host made the last snapshot after the wake and
+does not show the card, the card has moved, and the turn can end. A card that has waited two minutes or more for your answer to the decision its build
 session asked is named too, as `not yet reported: asks #N (card <id>)`, on any turn. The Foreman cannot end the turn
 until it asks you about that card, you answer a question that names the card, or the card leaves its decision step.
 With auto on in full, a card whose question `auto decide` lists under `## Waiting for the owner` in the auto log
