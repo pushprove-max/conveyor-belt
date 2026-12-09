@@ -1045,6 +1045,10 @@ Reading the belt:
   pack's `tunables.waitLimitMin` minutes in all, while the card it waits on now is still alive. Such a card is not on
   the `stuck` list. `waitedMin` gives the minutes and `waitedOn` gives each card it waited on, including cards that
   have landed since. A card that waits on a card that is gone, or that makes no progress, stays on the `stuck` list.
+  The `spinningForks` list of the health record names each fork of the running loop that has no child process and has
+  used more than 5 minutes of processor time: `pid`, `ageSec` (the seconds since it started) and `cpuSec` (its
+  processor time in seconds). Such a fork spun on a core, and may spin still. `conveyor.sh doctor` shows a `warning:` line for each one,
+  with its pid, its age, its processor time and the `kill` command that stops it.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
   When the snapshot it prints is old, `snapshot` builds a new one in the background. The messages of that build, such
   as new issues it could not hold in time, go to `snapshot.json.log` in the state folder, beside `snapshot.json`. The

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# Engine case: the forks of `serve` (its jobs beside the cards, run() in lib/run.sh, and its cards) end with their
-# work and do not spin on a core. The card records' read of the needs job: t_recsbothbig (needsheals.test.sh).
+# Engine cases: the forks of `serve` (its jobs beside the cards, run() in lib/run.sh, and its cards) end with their
+# work and do not spin on a core, and doctor and health name one that did. The card records' read of the needs job: t_recsbothbig (needsheals.test.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -58,4 +58,34 @@ t_serveforkcpu() {
         if (u[p] != "-" && u[p] + 0 > 10) print p " used " u[p] "% of a core" } }' <(printf '%s\n' "$kids") "$T/$CASE/busy")
   [ -z "$hot" ] || fail "a fork of serve with no child used more than 1 s of processor time in 10 s: $hot; the loop's output: $(tail -n 20 "$STUB/serve.out")"
   grep -qF 'conveyor: card c-5 ended without a result' "$STUB/serve.out" || fail "the restarted loop did not say it blocked c-5: $(tail -n 20 "$STUB/serve.out")"
+}
+
+# Bug it catches: a fork of the loop that spins with no child went unseen, as neither doctor nor health named it
+# (issue 3162: 8.5 of 16 cores lost). The loop is this shell (loop.json names it, its run lock held); ps lists under it
+# a planted fork that spins (no child, 79 min of processor time), and forks that must not be named: one with a child,
+# one at exactly 5 min, a process that is not a fork (another conveyor.sh command) and a fork of another loop. A
+# grandchild fork over 5 min is named too, though it runs the old install's conveyor.sh with another bash: a restart on
+# new code (turnrestart) leaves such forks. doctor itself runs, so its call of the check is tested too. The stub
+# stands in for ps's whole list only: no real fork can use 5 min in a case.
+t_spinforkline() {
+  local fd want
+  setup '[]'
+  mkdir -p "$STUB/psbin" && jq -cn --argjson p "$$" --arg t "$(p_started "$$")" '{pid: $p, started: $t}' > "$ST/loop.json" \
+    || fail "loop.json was not written"
+  printf '%s\n' "$$ 1 1-02:00:00 00:00:10 bash /x/conveyor.sh serve" "900001 $$ 02:27:40 01:19:00 bash /x/conveyor.sh serve" \
+    "900002 $$ 30:00 00:06:00 bash /x/conveyor.sh serve" "900003 900002 30:00 00:00:00 git fetch" \
+    "900005 $$ 30:00 00:05:00 bash /x/conveyor.sh serve" "900006 $$ 30:00 01:00:00 bash /x/conveyor.sh health" \
+    "900008 900002 10:00 00:10:00 /usr/bin/bash /old/install/conveyor/conveyor.sh serve" "900009 1 30:00 01:00:00 bash /x/conveyor.sh serve" > "$STUB/ps.list"
+  # A ps of every process with its age (etime) gives the planted list; every other ps call (p_alive's) is the real one.
+  printf '#!/usr/bin/env bash\ncase " $* " in *" -o etime= "*) cat %q ;; *) exec %q "$@" ;; esac\n' "$STUB/ps.list" "$(type -P ps)" > "$STUB/psbin/ps" \
+    && chmod +x "$STUB/psbin/ps" || fail "the ps stub was not written"
+  exec {fd}>> "$ST/cards.jsonl.run" && flock -n "$fd" || fail "the run lock could not be taken"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in '. "$HERE/lib/setup.sh" || exit 9; PATH=$STUB/psbin:$PATH; { doctor 2>&1 || :; } | grep -F "the loop'"'"'s fork"; whole && health | jq -c .spinningForks'
+  exec {fd}>&-
+  [ "$RC" = 0 ] || fail "doctor's line or health failed: $(cat "$T/$CASE/run.out")"
+  want="warning: the loop's fork 900001 has no child process and has used 79 min 0 s of processor time since it started 147 min 40 s ago; fix: stop it with kill 900001 (SIGTERM)
+warning: the loop's fork 900008 has no child process and has used 10 min 0 s of processor time since it started 10 min 0 s ago; fix: stop it with kill 900008 (SIGTERM)
+[{\"pid\":900001,\"ageSec\":8860,\"cpuSec\":4740},{\"pid\":900008,\"ageSec\":600,\"cpuSec\":600}]"
+  [ "$(cat "$T/$CASE/run.out")" = "$want" ] || fail "doctor's lines and health's spinningForks are not the two spinning forks': $(cat "$T/$CASE/run.out")"
 }
