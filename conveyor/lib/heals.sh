@@ -397,9 +397,11 @@ healsholdnow() { # <n>...
   done
   exit "$rc"
 }
-# The loop's docs sweeps (turnask(), lib/run.sh, at each turn while it runs, at most once a minute: HEALSSWEPT, this
-# process's, set only by a turn that checks with the rule on; a turn that may be the last of a `run` (not a serve:
-# runends(), in run()'s own variables) checks whatever the minute, so the run does not end with a sweep ready),
+# The loop's docs sweeps (the Self-heals upkeep job, turnupkeep(), lib/run.sh, while the loop runs, which starts at most
+# once in UPKEEPGAP seconds; in one process, at most once a minute: HEALSSWEPT, this
+# process's, set only by a call that checks with the rule on; a call that may be in the last turn of a `run` (not a serve:
+# runends(), in run()'s own variables; turnask() makes that call in the turn when no upkeep job runs) checks whatever
+# the minute, so the run does not end with a sweep ready),
 # only while the control record's rules.docsweeps is true (`control rules docsweeps=on`; false at first
 # and in a record with no such key): for each area of the docs list with an open entry, no docs sweep card of that area open
 # (healssweepopen()) and none filed in the last HEALSSWEEPGAP seconds (healssweptnow()), one docs sweep card
@@ -736,7 +738,7 @@ HEALSTRIED=-1000000
 # this run. One a shut batch card gave back (freed, healsfree()) counts its days from the give-back, and expires as the rest
 # do; a retry of that card (healstake()) after that takes it back from HEALSDROPPED. The docs list never expires. Both files change under the list's lock, as healsadd()
 # takes it: an entry seen again in the meantime stays. A turn that finds the lock held checks nothing and tries at the next. The dropped lines are written before the list is, so a failure
-# between the two leaves an entry in both, never in neither. turnask() (lib/run.sh) calls it at each turn, so it says
+# between the two leaves an entry in both, never in neither. The loop's Self-heals upkeep job (turnupkeep(), lib/run.sh) calls it, so it says
 # on stderr when it could not check the list. First, the entries of each list that a batch card that ended holds leave it as fixed by that card (healsbatchgone(), lib/healsrejudge.sh).
 healsexpire() { healsexpiry || { echo "conveyor: the self-heals list could not be checked for expired entries" >&2; return 1; }; }
 healsexpiry() {

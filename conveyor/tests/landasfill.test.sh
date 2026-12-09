@@ -52,3 +52,24 @@ t_prfillnow() {
   out=$(loop push-now 2>&1) && grep -q 'wrote 2 pushed lines' <<<"$out" || fail "push-now did not exit 0 saying it wrote 2 pushed lines: $out"
   [ "$(lf_pushed)" = 'c1:1:7 c2:1:8 c3:1:8' ] || fail "after push-now, cards 2 and 3 do not have one pushed line each naming pull request 8: $(lf_pushed)"
 }
+# Bug it catches: while GitHub's merged pull requests could not be read, the missing lines were not written and the
+# error was dropped: Push now said nothing was unpushed, and the push of a newer card 4 opened pull request 9 and wrote
+# the pushed lines of cards 2 and 3, which 8 merged, naming 9; later fills then skipped them.
+t_prfilllookup() {
+  local out
+  lf_state
+  touch "$STUB/merged-fail"
+  ! out=$(loop push-now 2>&1) && grep -q 'merged pull requests from conveyor/landing could not be read' <<<"$out" \
+    || fail "push-now did not refuse naming the failed lookup of merged pull requests: $out"
+  la_land 4
+  ! la_eng push c4 4 > /dev/null 2>&1 || fail "card 4's push worked while the merged pull requests could not be read"
+  [ ! -e "$STUB/pr.9" ] && [ "$(lf_pushed)" = 'c1:1:7 c2:0:- c3:0:-' ] \
+    || fail "card 4's push opened pull request 9 or wrote pushed lines while the lookup failed: $(lf_pushed); pull request 9: $([ -e "$STUB/pr.9" ] && echo opened || echo none)"
+  # shellcheck disable=SC2016 # PUSHLAST is the engine's, read in its shell
+  out=$(la_eng eval 'jq -r .why "$PUSHLAST"' 2>&1); grep -q 'merged pull requests from conveyor/landing could not be read' <<<"$out" \
+    || fail "the last push does not say the merged pull requests could not be read: $out"
+  rm "$STUB/merged-fail"
+  la_eng push c4 4 > /dev/null 2>&1 || fail "card 4's push failed once the lookup worked: $(tail -n 1 "$ST/cards.jsonl")"
+  [ "$(lf_pushed)" = 'c1:1:7 c2:1:8 c3:1:8' ] && jq -se '[.[] | select(.step == "pushed" and .card == "c4")] | length == 1 and .[0].pr == 9' "$ST/cards.jsonl" > /dev/null \
+    || fail "after the lookup worked, cards 2 and 3 do not name 8 and card 4 does not name 9: $(lf_pushed) $(jq -sc '[.[] | select(.card == "c4" and .step == "pushed")]' "$ST/cards.jsonl")"
+}

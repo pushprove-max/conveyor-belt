@@ -337,6 +337,25 @@ p_stoppedtree() { # <pid>
       for (i = 1; i <= NR; i++) if (p[i] == r && s[i] ~ /^T/) print p[i]
       for (i = 1; i <= NR; i++) if (p[i] != r && (p[i] in t) && s[i] ~ /^T/) print p[i] }'
 }
+# The awk function pssecs(<ps time>): the seconds in a ps time or etime, [dd-]hh:mm:ss on Linux and [[dd-]hh:]mm:ss
+# (time with .ss) on macOS, for an awk program of ps's output to put first (p_cpurose, p_spinforks).
+P_PSSECS='function pssecs(t,  d, i, k, f, s) { d = 0; if (i = index(t, "-")) { d = substr(t, 1, i - 1); t = substr(t, i + 1) }
+  k = split(t, f, ":"); s = 0; for (i = 1; i <= k; i++) s = s * 60 + f[i]; return s + d * 86400 }'
+# Each process under <pid> that runs <pid>'s own command line (a fork of it), has no child process and has used more
+# than <seconds> of processor time since it started: "<pid> TAB <age, s> TAB <processor time, s>", one a line by pid.
+# Such a fork waits on nothing it started, so its processor time is from a loop that polled with no pause (issue
+# 3162). The command lines are compared from their conveyor.sh on: a restart on new code (turnrestart(), lib/run.sh)
+# runs the loop from another install, and maybe another path of bash, while its old forks keep the old one. One ps.
+p_spinforks() { # <pid> <seconds>
+  LC_ALL=C ps -A -ww -o pid= -o ppid= -o etime= -o time= -o args= 2>/dev/null | awk -v r="$1" -v m="$2" "$P_PSSECS"'
+    function run(c,  i) { i = index(c, "conveyor.sh"); return i ? substr(c, i) : c }
+    { a = $0; sub(/^[ \t]*[^ \t]+[ \t]+[^ \t]+[ \t]+[^ \t]+[ \t]+[^ \t]+[ \t]*/, "", a)
+      pp[$1] = $2; age[$1] = pssecs($3); cpu[$1] = pssecs($4); cmd[$1] = run(a); n[$2]++ }
+    END { if (!(r in cmd)) exit
+      for (p in pp) { if (p == r || n[p] || cmd[p] != cmd[r] || cpu[p] <= m) continue
+        q = pp[p]; for (i = 0; i < 1000 && q != r && (q in pp); i++) q = pp[q]
+        if (q == r) printf "%s\t%d\t%d\n", p, age[p], cpu[p] } }' | sort -n
+}
 # Whether <pid> and every process under it used a whole second of CPU or more since the <kept> reading (CPU seconds so
 # far, 0 before the first). Prints the reading to keep: this one when that is so, or when it is below <kept> (a process
 # under it ended, and is no longer counted), else <kept>, as it is when <pid> is gone (false). ps gives what a process
@@ -347,9 +366,8 @@ p_stoppedtree() { # <pid>
 # p_stopped) is not counted, nor the use of <skip> itself (the shell that watches; the processes under it are counted).
 p_cpurose() { # <pid> <kept CPU seconds> [<skip>]
   local r
-  r=$(LC_ALL=C ps -A -o pid= -o ppid= -o stat= -o time= 2>/dev/null | awk -v r="$1" -v b="$2" -v x="${3:-}" '
-    { p[NR] = $1; pp[NR] = $2; st[NR] = $3; t = $4; d = 0; if (i = index(t, "-")) { d = substr(t, 1, i - 1); t = substr(t, i + 1) }
-      k = split(t, f, ":"); s = 0; for (i = 1; i <= k; i++) s = s * 60 + f[i]; c[NR] = s + d * 86400; if ($1 == r) h = 1 }
+  r=$(LC_ALL=C ps -A -o pid= -o ppid= -o stat= -o time= 2>/dev/null | awk -v r="$1" -v b="$2" -v x="${3:-}" "$P_PSSECS"'
+    { p[NR] = $1; pp[NR] = $2; st[NR] = $3; c[NR] = pssecs($4); if ($1 == r) h = 1 }
     END { if (!h) exit; u[r] = 1; do { m = 0; for (i = 1; i <= NR; i++) if ((pp[i] in u) && !(p[i] in u)) { u[p[i]] = 1; m = 1 } } while (m)
       s = 0; for (i = 1; i <= NR; i++) if ((p[i] in u) && (x == "" || (p[i] != x && st[i] !~ /^T/))) s += c[i]; print (s >= b + 1 ? s " 1" : (s < b ? s : b) " 0") }') && [ -n "$r" ] || r="$2 0"
   printf '%s\n' "${r% *}"; [ "${r#* }" = 1 ]

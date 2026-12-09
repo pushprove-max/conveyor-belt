@@ -302,7 +302,9 @@ cards() {
 # one it waits on now alive (card,
 # issue, step waiting, since and waitsOn as stuck's, waitedMin: the whole minutes of all its waits, waitedOn: each card
 # it waited on, in order, as waitsOn, alive as stuck's): a wait, not a stuck card (issue 3152); engineStopped ({pid, since, pids: it and each stopped process under it}: the
-# loop's own process, as loop.json names it, while a stop signal holds it, with or without cards; else null); waitingOnCard (card, issue, since: when the
+# loop's own process, as loop.json names it, while a stop signal holds it, with or without cards; else null);
+# spinningForks ({pid, ageSec, cpuSec}: each fork of the loop with no child process and over SPINCPU seconds of
+# processor time, loopspins(); else []); waitingOnCard (card, issue, since: when the
 # wait began, waitsOn as stuck's): every open card waiting at its claim (the live record of the step it is running names
 # the card it waits on and was brought up to date within STUCK seconds); unpushed (card, issue, sha, since): the landed commits in main that neither the last push that worked nor
 # origin's main as last seen here holds; pushError (time, sha, reason, kind: check, transport or timeout (a push line
@@ -559,11 +561,25 @@ redheld() { # <file> <command> [<arg>...]
 # environment.
 snaphook() { [ -z "${CONVEYOR_SNAP_HOOK:-}" ] || "$CONVEYOR_SNAP_HOOK" "$1" > /dev/null || :; } # <point>
 
+# Each fork of the project's live loop (loop.json, saysloop(), lib/paths.sh) that has no child process and has used
+# more than SPINCPU seconds of processor time (p_spinforks, lib/portable.sh): "<pid> TAB <age, s> TAB <processor
+# time, s>", one a line; nothing with no live loop. health's spinningForks and doctor's warning (spindoctor()) name
+# each. saysloop's match of loop.json leaves the loop's pid in BASH_REMATCH (p_alive does no =~ match).
+SPINCPU=300
+loopspins() { saysloop && p_spinforks "${BASH_REMATCH[1]}" "$SPINCPU"; }
+# doctor's warning line for each such fork, with its pid, its age and its processor time.
+spindoctor() {
+  local p a c
+  while IFS=$'\t' read -r p a c; do
+    [ -z "$p" ] || echo "warning: the loop's fork $p has no child process and has used $((c / 60)) min $((c % 60)) s of processor time since it started $((a / 60)) min $((a % 60)) s ago; fix: stop it with kill $p (SIGTERM)"
+  done < <(loopspins)
+}
+
 # READCHECKED, when set, says READ is a copy that check() has already passed and nothing appends to (the snapshot's):
 # health does not check it again. REDPUSH, when set, is the file of the main-red record's push entries that
 # redheld() wrote with that copy (whole(), snapcopy()); with none, health reads the record as it is now.
 health() {
-  local wt stopped en e t n loop=true gh=false ghr=null ghwhy='' free a not=() lv c r=null cap bw bp cyc=null pu=null pl=null pm pn bf=null st why='' said gs gone cm ol rm mc tr sp so co hd rc ps carry rp
+  local wt stopped en e t n loop=true gh=false ghr=null ghwhy='' free a not=() lv c r=null cap bw bp cyc=null pu=null pl=null pm pn bf=null st why='' said gs gone cm ol rm mc tr sp so co hd rc ps carry rp sf
   { [ -n "${READCHECKED:-}" ] || check; } && lv=${LIVEJSON:-$(live)} || return 1
   # The records and the retried lines, as health reads them (HEALTHLINE).
   hd=$(mktemp -d) || return 1
@@ -624,6 +640,10 @@ health() {
       (.engine |= if . then tree else . end) | .cards |= map_values(if .of == "card" then tree else . end | if .own then .own |= tree else . end)' <<<"$stopped") \
     || { rm -rf "$hd"; return 1; }
   fi
+  # The loop's forks with no child that spun (loopspins()); with none, no jq starts.
+  sf=''; [ "$loop" != true ] || sf=$(loopspins)
+  if [ -z "$sf" ]; then sf='[]'
+  else sf=$(jq -Rcs 'split("\n") | map(select(. != "") | split("\t") | map(tonumber) | {pid: .[0], ageSec: .[1], cpuSec: .[2]})' <<<"$sf") || { rm -rf "$hd"; return 1; }; fi
   # One free space reading for the state and the Disk row (diskFreeKb), so the two never differ. The snapshot's pause
   # point health comes just before it (snaphook(), lib/snapshot.sh).
   snaphook health; free=$(diskfree) || free=''
@@ -694,7 +714,7 @@ health() {
   # snapshot with no feed, snapask() asks (commands/snapshot.sh).
   [ -n "$GITHUB" ] || prsync
   # The records read beside it (pw, mh, rd, lp, lm, qt): one that is missing or empty starts no jq.
-  jq -cs --argjson loop "$loop" --argjson gh "$gh" --argjson ghr "$ghr" --arg ghwhy "$ghwhy" --arg ghread "$GHREAD" --argjson free "$free" --argjson stuck "$STUCK" --argjson sstuck "$SESSION_STUCK" --argjson casestuck "$CASE_STUCK" --argjson waitlimit "$WAIT_LIMIT" --argjson gone "$gone" --argjson own "$own" --argjson stopped "$stopped" --slurpfile livef <(printf '%s' "${lv:-{\}}") --argjson proof "$(proofs)" --argjson testout "$(testouts)" \
+  jq -cs --argjson loop "$loop" --argjson gh "$gh" --argjson ghr "$ghr" --arg ghwhy "$ghwhy" --arg ghread "$GHREAD" --argjson free "$free" --argjson stuck "$STUCK" --argjson sstuck "$SESSION_STUCK" --argjson casestuck "$CASE_STUCK" --argjson waitlimit "$WAIT_LIMIT" --argjson gone "$gone" --argjson own "$own" --argjson stopped "$stopped" --argjson spinning "$sf" --slurpfile livef <(printf '%s' "${lv:-{\}}") --argjson proof "$(proofs)" --argjson testout "$(testouts)" \
     --arg state "$st" --arg why "$why" --arg gsaid "$gs" --argjson commit "$cm" --argjson only "$ol" --argjson ctl "$c" --argjson r "$r" --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" \
     --slurpfile pw <([ ! -s "$PUSHWAIT" ] || jq -c 'objects | select(.at | strings | fromdate?)' "$PUSHWAIT" 2>/dev/null) --argjson turn "$((POLL > IDLE ? POLL : IDLE))" \
     --argjson cap "$cap" --argjson bw "$bw" --arg bpause "$bp" --arg repo "$REPO" --argjson room "$rm" --argjson machine "$mc" --argjson cores "$co" --argjson force "$(inforce "$c")" --argjson cycles "$cyc" --slurpfile before <(printf '%s\n' "$bf") --argjson pushing "$pu" --argjson pushlast "$pl" --argjson homes "$(homes "$c")" --argjson routes "$(routesnow)" --argjson report "$tr" --argjson serviceold "$so" \
@@ -800,7 +820,7 @@ health() {
              | [select($v.step == "test") | $v.cases | arrays | .[] | objects | select((.name | type) == "string" and (.since | type) == "string" and $now - (.since | fromdate) >= $casestuck)] as $k
              | select($k != []) | {card, issue, step: "test", since: ($k | map(.since) | min), cases: ($k | map(.name))}])
          # A card whose process or engine is stopped says which, on each of its entries; one whose own process is alive names it (alive).
-         | map(. + ($stopped.cards[.card] // null | if . then {stopped: .} else {} end) + ($own[.card] // null | if . then {alive: {pid: .}} else {} end))), engineStopped: $stopped.engine,
+         | map(. + ($stopped.cards[.card] // null | if . then {stopped: .} else {} end) + ($own[.card] // null | if . then {alive: {pid: .}} else {} end))), engineStopped: $stopped.engine, spinningForks: $spinning,
        waitingOnCard: [$c[] | select(.end == null and atclaim) | $live[.card] as $v | {card, issue, since: $v.at, waitsOn: holder($v.waits.on)}],
        unpushed: $un, pushError: ($fail | last | if . then {time, sha, reason, kind: (if .timedOut == true then "timeout" else .kind // null end), check: (.check // null), card, issue} + (if .log then {log} else {} end) + (if .excerpt then {excerpt} else {} end)
          + (if .timedOut == true then .sha as $s | {timeouts: ($fail | reverse | map(.timedOut == true and .sha == $s) | index(false) // length)} else {} end)

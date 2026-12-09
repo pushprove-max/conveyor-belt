@@ -1717,6 +1717,7 @@ doctor() {
   if mpsinstalled; then ok "the plugin $MPS, for /conveyor-belt:plan"
   else no "the plugin $MPS, for /conveyor-belt:plan" "run claude plugin install $MPS"; fi
   ! type -P jq >/dev/null || serenadoctor # Serena, for the rule Serena (lib/serena.sh): optional, so never a missing: line
+  spindoctor # a fork of the loop with no child that spun (lib/views.sh): a warning, the loop runs on
   # The machine's lean settings (lib/lean.sh, loaded from this file's folder): optional too.
   ! type -P jq >/dev/null || { { declare -F leandoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && leandoctor && audoctor; }
   # The browser of conveyor.sh shots (commands/shots.sh): optional, a card goes on without pictures, so a note.

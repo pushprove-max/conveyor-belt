@@ -473,6 +473,8 @@ SAMPLES=${STATE%/*}/samples.jsonl # the loop's and the host's samples, one a min
 TURNLOG=${STATE%/*}/turns.jsonl   # the seconds of each part of each loop turn (lib/turns.sh), kept ARCHIVE_DAYS days
 # shellcheck disable=SC2034 # read by lib/turns.sh
 PICKINPUTS=${STATE%/*}/pickinputs PICKFULL=300 # the inputs of the last full pick of an empty turn, and the most seconds an empty turn goes with no full pick (pickidle(), lib/turns.sh)
+# shellcheck disable=SC2034 # read by lib/turns.sh and lib/run.sh
+UPKEEPPARTS=${STATE%/*}/upkeepparts UPKEEPGAP=60 # the seconds of each step of the Self-heals upkeep job that ended (turnupkeep(), lib/run.sh; turnkept(), lib/turns.sh), and the fewest seconds from one start of that job to the next
 PUSHED=${STATE%/*}/pushed         # the last push that worked: "<commit> <remote> <branch>"
 # Any push's record (Push now's and Push landed's too), from its start to its end, with its stage and its log too:
 # push() and pushing(), lib/push.sh.

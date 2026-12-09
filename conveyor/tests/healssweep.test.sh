@@ -102,6 +102,20 @@ t_sweepretry() {
     || fail "with the retried area:board sweep #41 held, healssweep filed a second area:board sweep: $(swcards) $(cat "$ST/docsdrift.jsonl" "$T/$CASE/run.out")"
 }
 
+# Issue 3164. Bug it catches: with the docs sweep moved to the Self-heals upkeep job, which starts at most once in
+# UPKEEPGAP seconds, a `run` whose last card added docs drift in the seconds after the last job started ended with
+# that sweep ready and not filed. Here the turn of a `run` that may end (runends()) comes just after a job started
+# (ktried) and ended: the turn itself files the sweep, and starts no second job.
+t_sweeprunend() {
+  setup '[]'
+  loop control rules followupissues=off docsweeps=on >/dev/null || fail "control rules did not take followupissues=off docsweeps=on"
+  swentry d00000000000e area:board > "$ST/docsdrift.jsonl"
+  fx_in 'declare -A shuts=() mine=(); cap=1 building=1 now=running inuse=1 running=0 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
+    serve= pusher= prober= keeper= new= ktried=$SECONDS; turnask >/dev/null; echo "keeper [$keeper]"'
+  [ "$(swcards)" = '["Docs sweep: 1 finding of area:board"]' ] && grep -qxF 'keeper []' "$T/$CASE/run.out" \
+    || fail "the last turn of a run, in the upkeep job's 60 s, did not file the ready area:board sweep in the turn, or started a job: $(swcards) $(cat "$T/$CASE/run.out")"
+}
+
 # Bug: a batch card merged duplicate findings only at a path repopath (lib/areas.sh) reads, with a / or an extension,
 # so the same finding at the tracked root file LICENSE, once in lowercase, was two finding lines.
 t_sweepduproot() {

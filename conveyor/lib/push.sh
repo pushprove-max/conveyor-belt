@@ -158,7 +158,7 @@ pushone() { # <card> <issue> [<commit>]
   local wt=$CARDS/push sha out rc=0 a c n s t state round=0 before=() nb=() got=() pend=() rest=() took=$SECONDS try m want=${3:-} at la to rh='' ff=() fl='' ho='' pf plim='' tmo; local -A said=()
   pushrules || return 1
   to=$BRANCH; [ "$la" != pr ] || to=$LANDING
-  pushfirst "$la" "$want" && return 0
+  pushfirst "$la" "$want"; case $? in 0) return 0 ;; 2) return 1 ;; esac
   # nb: what the pushed lines leave out: pushed() alone when it names a commit, else before (issue 3153).
   a=$(pushed) && a=$(git rev-parse -q --verify "$a^{commit}" 2>/dev/null) && before=("$a") && nb=("$a")
   a=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}" 2>/dev/null) && before+=("$a") && [ ${#nb[@]} != 0 ] || nb=("${before[@]}")
@@ -369,21 +369,23 @@ pushfill() { # <Land as>
 }
 # Before a push (pushone()): the remote's default branch fetched (prfetch(); as last fetched when that fails: a pull
 # request merged on GitHub puts landings there with no fetch here), then pushfill(). Succeeds, with pushone()'s pwhy
-# set, when that branch holds the commit to push (<commit>, else main's) already: nothing is left to push.
+# set, when that branch holds the commit to push (<commit>, else main's) already: nothing is left to push. Fails with
+# 2, pwhy set and nothing pushed, when pushfill() fails: a push then would write the pushed lines of the cards a pull
+# request merged on GitHub naming the push's own pull request (pushcards() lists them), and later fills skip them.
 pushfirst() { # <Land as> [<commit>]
-  local a
+  local a e
   prfetch > /dev/null 2>&1 || :
-  pushfill "$1" > /dev/null || :
+  e=$(pushfill "$1" 2>&1 > /dev/null) || { pwhy="the pushed lines of the cards $REMOTE/$BRANCH holds could not be written: ${e:-pushfill failed}"; echo "conveyor: $pwhy; nothing pushed" >&2; return 2; }
   a=$(git rev-parse -q --verify "${2:-refs/heads/$BRANCH}^{commit}" 2>/dev/null) && git merge-base --is-ancestor "$a" "refs/remotes/$REMOTE/$BRANCH" 2>/dev/null || return 1
   pwhy="$REMOTE/$BRANCH holds ${a:0:12} already"; echo "conveyor: $pwhy; nothing pushed" >&2
 }
 # pushfill() for the loop's push turn (pushturn()) and Push now (pushnow(), lib/fulltest.sh), when no push is owed:
 # under $PUSHED.lock taken with no wait, so neither waits on a push that runs. Fails when the lock is held or Land as
-# cannot be read.
+# cannot be read; with 2 when pushfill() fails (GitHub's merged pull requests could not be read).
 pushfillnow() {
   local lk la rc=0
   { exec {lk}>>"$PUSHED.lock"; } 2>/dev/null || return 1
-  if flock -n "$lk" && la=$(landas); then pushfill "$la" {lk}>&-; else rc=1; fi
+  if flock -n "$lk" && la=$(landas); then pushfill "$la" {lk}>&- || rc=2; else rc=1; fi
   exec {lk}>&-; return $rc
 }
 # The rule "Land as" (docs/configuration.md): main, the push goes to the pack's branch; pr, it goes to LANDING, and one

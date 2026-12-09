@@ -412,7 +412,8 @@ Tests:
 
 - `full-test` runs the full test suite on main: the pack's `test.full`, or each test file through `test.fileCommand`
   when the test cache is on and `test.fullPerFile` is not `true`. `full-test push` runs it and pushes what landed when
-  it is green. `full-test anyway <run id> [--by <who>]` pushes over a red run. `full-test --no-cache` and
+  it is green. When that push stops before it starts, the run shows why this push stopped, not an older push failure.
+  `full-test anyway <run id> [--by <who>]` pushes over a red run. `full-test --no-cache` and
   `full-test --no-cache push` run each test file, also the files that the test cache or an earlier green run keeps
   ([The test cache of the full test suite](configuration.md#the-test-cache-of-the-full-test-suite)). A run goes on
   when the command that started it ends. `full-test stop` stops the run, its test command too, and records it as
@@ -425,7 +426,8 @@ Tests:
   except the runners of the whole suite. It refuses when nothing waits for a push or a full test run is under way. When
   nothing waits for a push but landed cards whose commits are on the remote's default branch have no pushed line (a
   push failed after the commit reached the remote, then the pull request was merged), it marks those cards pushed, with
-  no push, and says how many lines it wrote. Use it for
+  no push, and says how many lines it wrote. When GitHub does not list the merged pull requests, it refuses and says
+  so, and no push starts until GitHub lists them. Use it for
   a small change. Use `full-test push` when the whole suite must pass first.
 - `pr merge` merges the open pull request of Land as `pr` now, with a merge commit, whatever the rule Merge PR says
   ([Merge PR](configuration.md#merge-pr)). It fails with GitHub's reason when GitHub refuses the merge. When no pull
@@ -1043,6 +1045,10 @@ Reading the belt:
   pack's `tunables.waitLimitMin` minutes in all, while the card it waits on now is still alive. Such a card is not on
   the `stuck` list. `waitedMin` gives the minutes and `waitedOn` gives each card it waited on, including cards that
   have landed since. A card that waits on a card that is gone, or that makes no progress, stays on the `stuck` list.
+  The `spinningForks` list of the health record names each fork of the running loop that has no child process and has
+  used more than 5 minutes of processor time: `pid`, `ageSec` (the seconds since it started) and `cpuSec` (its
+  processor time in seconds). Such a fork spun on a core, and may spin still. `conveyor.sh doctor` shows a `warning:` line for each one,
+  with its pid, its age, its processor time and the `kill` command that stops it.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
   When the snapshot it prints is old, `snapshot` builds a new one in the background. The messages of that build, such
   as new issues it could not hold in time, go to `snapshot.json.log` in the state folder, beside `snapshot.json`. The

@@ -1,15 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 # The seconds of each part of a loop turn (run(), lib/run.sh), one line a turn in TURNLOG (lib/paths.sh):
-# {time, sec, parts: {open, ended, side, count, ask, restart, picks, overlap, wait}, picked, end}. time: the turn's start;
+# {time, sec, parts: {open, ended, side, count, restart, healsparked, issues, healsrejudge, healsfixed, healscheck,
+# healsexpire, healssweep, picks, overlap, wait}, picked, end}. time: the turn's start;
 # sec: the whole turn; picked: the cards it started; end: why its picks stopped (TURNEND, set by turnpicks(),
 # lib/pick.sh: full, api, wake, stale, judged, empty or none), nopick for a turn that made no pick. run() names each part as it begins (turnmark): the seconds since
 # the last mark go to the part named before, so a part a turn leaves early (a continue) keeps its time, and every part
 # the turn did not reach is 0. overlap is the same-file check of the turn's picks (overlap(), in turnpick()), left out
-# of picks. The line is written as the next turn opens, as the loop ends, before its exit mid-turn and before a restart's exec (turnlog). Only
+# of picks. healsparked is the Self-heals step the pick reads; issues the read of what the pick reads (archiverun(),
+# the open issues, the seats). healsrejudge, healsfixed, healscheck, healsexpire and healssweep are the steps of the
+# upkeep job (turnupkeep(), lib/run.sh), which runs beside the turns: their seconds go to the turn that finds the job
+# ended (turnkept()), and are not in that turn's sec. A line written before these parts has ask for the whole of
+# healsparked, the upkeep and issues. The line is written as the next turn opens, as the loop ends, before its exit mid-turn and before a restart's exec (turnlog). Only
 # the loop writes it, under its run lock; the archive run moves lines over ARCHIVE_DAYS days old to the archive
 # (archturns(), lib/archive.sh). `conveyor.sh history turns` reads it (turnstats()).
 # shellcheck disable=SC2154 # started: run()'s own count of the cards it started (lib/run.sh)
-TURNPARTS='open ended side count ask restart picks overlap wait'
+TURNPARTS='open ended side count restart healsparked issues healsrejudge healsfixed healscheck healsexpire healssweep picks overlap wait'
+# The parts of the upkeep job (turnupkeep(), lib/run.sh), the ones turnkept() reads.
+TURNKEPT='healsrejudge healsfixed healscheck healsexpire healssweep'
 # Idle mode: an empty turn of a `serve` (the loop running, the issues asked this turn, no card of the loop's in
 # progress) whose pick inputs are the kept line's (PICKINPUTS) makes no pick while that line's full pick is under
 # PICKFULL seconds old: the pick would read what the last one read, which found nothing ready. In run()'s own
@@ -99,15 +106,32 @@ turnlog() { # [<its end, in microseconds>]
     >> "$TURNLOG" 2>/dev/null || :
   TURN_AT='' TURN_PART=''
 }
+# The seconds of the upkeep job that ended (UPKEEPPARTS, written by turnupkeep(), lib/run.sh), added to the open turn's
+# parts, then the file is removed. Each line is `<part> <microseconds>`, the part one of TURNKEPT; a file with any
+# other line adds nothing, and the line is named. With no turn open (a call outside run()), the file is only removed.
+turnkept() {
+  local l=() i p us=()
+  [ -e "$UPKEEPPARTS" ] || return 0
+  mapfile -t l < "$UPKEEPPARTS" 2>/dev/null || l=(unreadable)
+  rm -f "$UPKEEPPARTS"
+  for i in "${!l[@]}"; do
+    [[ ${l[$i]} =~ ^([a-z]+)\ ([0-9]{1,15})$ ]] && [[ " $TURNKEPT " == *" ${BASH_REMATCH[1]} "* ]] \
+      || { echo "conveyor: $UPKEEPPARTS line $((i + 1)) is not \"<upkeep part> <microseconds>\" (\"${l[$i]:0:100}\"): the turn log leaves out the upkeep job's seconds" >&2; return 0; }
+    us+=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}")
+  done
+  [ -n "${TURN_AT:-}" ] || return 0
+  for ((i = 0; i < ${#us[@]}; i += 2)); do p=${us[$i]}; TURN_US[$p]=$((${TURN_US[$p]:-0} + 10#${us[$((i + 1))]})); done
+}
 # `conveyor.sh history turns [--last <n>]`: the median and p90 seconds (spread, jq/metrics.jq, to the millisecond) of
 # each part over the last <n> turns of TURNLOG. A line that is no turn line is passed over; a part a line does not
-# hold is left out of that part's figures ("-" when no line holds it).
+# hold is left out of that part's figures ("-" when no line holds it). ask, the part of lines written before the
+# Self-heals parts (healsparked to healssweep, TURNPARTS), is read too.
 turnstats() { # <n>
   local d out a b c
   [[ $1 =~ ^[1-9][0-9]*$ ]] || { echo "conveyor: history turns --last takes a whole number over 0, not '$1'" >&2; return 2; }
   [ -s "$TURNLOG" ] || { echo "conveyor: no turn is recorded in $TURNLOG" >&2; return 1; }
   d=$(<"${BASH_SOURCE[0]%/*}/../jq/metrics.jq") || return 1
-  out=$(jq -nrR --argjson n "$1" --arg k "$TURNPARTS" "$d"'
+  out=$(jq -nrR --argjson n "$1" --arg k "$TURNPARTS ask" "$d"'
     [inputs | fromjson? | objects | select((.parts | type) == "object")] | .[-$n:] as $l
     | if $l == [] then empty else
         "the last \($l | length) turns",
