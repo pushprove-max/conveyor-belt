@@ -35,6 +35,16 @@ class OtherReason(unittest.TestCase):
             with self.subTest(reply=r):
                 self.assertEqual(stop.undone_hit(r), "haven't filed")
 
+    def test_a_reason_for_one_task_does_not_excuse_another(self):
+        # Bug caught: a "since" object whose words were anywhere before it ("the test report" after "or") excused the
+        # release notice too, and a "which" reason for the last deferral excused the whole clause's "haven't filed".
+        for r, hit in ((("I haven't sent the release notice or the test report since sending the test report needs"
+                         " your approval."), "haven't sent"),
+                       ("I haven't filed the follow-up, and I haven't sent the notice, which needs your approval.",
+                        "haven't filed")):
+            with self.subTest(reply=r):
+                self.assertEqual(stop.undone_hit(r), hit)
+
 
 WAKE = "acme: #7 (card c20261201T000000-acme-7) is blocked since 2026-12-01T00:00:00Z: review failed"
 LINE = "acme: not yet reported: blocked #7 (card c20261201T000000-acme-7)"
