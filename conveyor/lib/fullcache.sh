@@ -100,17 +100,27 @@ fullresult() { fullresults "$1" | grep -xF -- "$2"$'\tok' > /dev/null; } # <work
 # Each file the run in <worktree> passed whose manifest is in <worktree>.deps, but those named, kept (tc_store()); a
 # manifest tc_store() refuses keeps nothing, the reason on the run's output. The X lines of the run's own log folder,
 # <worktree>.testlog (CONVEYOR_TEST_LOG, made empty for each run: the runner reads back what it wrote there, such as
-# .conveyor/test-changed.sh's kept selection), and of a path in it, go first: they are not an input of the test. An X
-# line of any other path, one that only starts with that folder's name too, still keeps the pass out. Sets FS_STORED:
-# "<file>\t<the name tc_store() kept its pass under>", a line for each pass kept.
+# .conveyor/test-changed.sh's kept selection), and of a path in it, go first: they are not an input of the test. So do
+# the X lines of the worktree's own Git folders (#3157, the owner's answer): its Git folder (a linked worktree's
+# <common>/worktrees/<name>) and the common Git folder that git reads for it (its config and refs), but not the
+# common folder's worktrees/, which holds the other worktrees' folders. Both are git's absolute paths (rev-parse); when
+# git gives none, no line goes. An X line of any other path (a PATH lookup that finds nothing, a home file, a path
+# that only starts with one of these folders' names) still keeps the pass out. Sets FS_STORED: "<file>\t<the name
+# tc_store() kept its pass under>", a line for each pass kept.
 fullstore() { # <worktree> [<file never kept>...]
-  local f r m; local -A no=()
+  local f r m g='' c=''; local -A no=()
   FS_STORED=''
   for f in "${@:2}"; do no[$f]=1; done
+  { read -r g; read -r c; } < <(git -C "$1" rev-parse --path-format=absolute --git-dir --git-common-dir 2>/dev/null)
+  [[ $g == /* && $c == /* ]] || { g=''; c=''; }
+  [ "$g" != "$c" ] || g='' # not a linked worktree: its Git folder is the common one, whose worktrees/ is not its own
   while IFS=$'\t' read -r f r; do
     m=$1.deps/${f//\//:}
     [ "$r" = ok ] && [ -f "$m" ] && [ -z "${no[$f]:-}" ] || continue
-    P="X $1.testlog" awk '$0 != ENVIRON["P"] && substr($0, 1, length(ENVIRON["P"]) + 1) != ENVIRON["P"] "/"' "$m" > "$m.own" \
+    P=$1.testlog G=$g C=$c awk 'function at(d) { return d != "" && (p == d || substr(p, 1, length(d) + 1) == d "/") }
+      { p = substr($0, 3) }
+      substr($0, 1, 2) == "X " && (at(ENVIRON["P"]) || at(ENVIRON["G"]) || at(ENVIRON["C"]) && !at(ENVIRON["C"] "/worktrees")) { next }
+      { print }' "$m" > "$m.own" \
       && mv -f "$m.own" "$m" || { rm -f "$m.own"; echo "conveyor: the pass of $f is not kept in the test cache"; continue; }
     tc_store "$1" "$f" "$m" 0 2>&1 || echo "conveyor: the pass of $f is not kept in the test cache"
     [ -z "$TC_STORED" ] || FS_STORED+=$f$'\t'$TC_STORED$'\n'
