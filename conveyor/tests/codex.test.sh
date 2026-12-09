@@ -17,7 +17,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # are read as a Claude stream; its line has no tokens or usage; the session file Codex kept stays; the card does not
 # land. t_codexlaunch checks the rest of what Codex is given.
 t_codexbuild() {
-  cxsetup; export -f cxstart
+  cxsetup; export -f cxstart cxrollof
   # One turn: a command starts and holds until the case has read the live record ($STUB/go).
   cat > "$STUB/cx-cmd" <<'EOF'
 ls -d "$PWD".code/*/conveyor > "$STUB/cx-code" 2> /dev/null

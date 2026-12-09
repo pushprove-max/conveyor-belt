@@ -298,8 +298,8 @@ t_shutopen() {
   # #5 blocked before: the count the shuts must leave as it is, as a card shut by the owner is not counted. #9 blocked
   # before too, in the count: its shut writes only a closed line, so only that line can take it out (the blocked line
   # shutopen() writes for #7 and #8 takes each out first, so their closed lines change nothing in the count).
-  jq -cn --arg c $c9 '{card:$c,issue:9,time:"2026-01-01T00:00:00Z",tokens:{claude:0,codex:0},result:"ok",sha:"",reason:""}
-    | (. + {step:"picked"}), (. + {step:"blocked",result:"blocked",reason:"build: it failed"})' >> "$ST/cards.jsonl"
+  fx_in 'append "$(line '"$c9"' 9 picked ok)" && append "$(line '"$c9"' 9 blocked blocked "{\"reason\":\"build: it failed\"}")"'
+  [ "$RC" = 0 ] || fail "#9's picked and blocked lines could not be written: $(cat "$T/$CASE/run.out")"
   jq -cn --arg c $c9 '[{card:"c20260101T000000-t-5",show:5},{card:$c,show:9}]' > "$ST/blockrun.json"
   out=$(loop shut 7 2>&1) || fail "shut 7 exited non-zero: $out"
   grep -qF "card $c7 was open in its build step (its process running, now ended); it is blocked, its work kept" <<<"$out" \

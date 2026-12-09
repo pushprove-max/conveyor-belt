@@ -118,13 +118,35 @@ t_codesweep() {
 
 # Bug it catches: a loop start that makes no sweep (run(), lib/run.sh, no longer calls codesweep()), so the copy of a
 # card whose process is gone (c-9.code, its .code.pid naming a start time this process does not have) stays.
-# t_codecopy (adopt.test.sh) calls codesweep() itself to time it against a card's load, so it cannot show this.
+# A case that calls codesweep() itself (t_codesweep, t_oldcardsweep) cannot show this. A restart: t_codesweepadopt.
 t_codesweeprun() {
   local c=$T/$CASE/cards
   setup '[]'; mkdir -p "$c/c-9.code" && ln -s "$$"$'\tMon Jan  1 00:00:00 2001' "$c/c-9.code.pid" || fail "the stale copy was not made"
   # loop: the sweep is a step of the loop's start; only a real start shows that run() makes it
   loop run > "$STUB/log" 2>&1
   [ ! -e "$c/c-9.code" ] && [ ! -L "$c/c-9.code.pid" ] || fail "a loop start left c-9.code or c-9.code.pid, whose card's process is gone: $(ls "$c") $(cat "$STUB/log")"
+}
+
+# Bug it catches: a loop restarted on new code with a card in flight (CONVEYOR_ADOPT, the run lock on fd 8, as
+# turnrestart() in lib/run.sh starts it) that makes no sweep, so the stale copy c-9.code stays until a fresh start.
+# t_codesweeprun starts fresh, so it passes when only the adopting start skips codesweep(). The restart is `serve`, as
+# turnrestart() execs it: a skip only when both serve and an adopted card are set passes a `run` restart. The adopted
+# card c-5's process is already gone, so the loop blocks it at its first turn, after the sweep at its start.
+t_codesweepadopt() {
+  local c=$T/$CASE/cards p lp l seen=''
+  setup '[]'; mkdir -p "$c/c-9.code" && ln -s "$$"$'\tMon Jan  1 00:00:00 2001' "$c/c-9.code.pid" || fail "the stale copy was not made"
+  fx_in 'append "$(line c-5 5 picked ok)"'; [ "$RC" = 0 ] || fail "c-5's picked line was not written: $(cat "$T/$CASE/run.out")"
+  true & p=$!; wait "$p"
+  mkfifo "$STUB/out" || fail "the loop's output FIFO was not made"
+  # ZYG_LOOP='': a real process, as the Zygote is not given fd 8, the run lock a restart keeps.
+  # loop: the sweep is a step of the loop's start; only a real `serve` restart with its adopted card shows run() makes it then
+  ZYG_LOOP='' CONVEYOR_ADOPT="$p c-5 5 x" loop serve 8>> "$ST/cards.jsonl.run" > "$STUB/out" 2>&1 & lp=$!
+  # turnended() (lib/run.sh) blocks an adopted card it finds gone, and says so: the loop adopted c-5. The FIFO is the
+  # barrier: the read ends on that line, or on the loop's end or its silence for 60 s.
+  while IFS= read -r -t 60 l; do echo "$l" >> "$STUB/log"; [[ $l != *'conveyor: card c-5 ended without a result'* ]] || { seen=1; break; }; done < "$STUB/out"
+  pkill -P "$lp" 2>/dev/null; kill "$lp" 2>/dev/null; wait "$lp" 2>/dev/null
+  [ -n "$seen" ] || fail "the restarted serve loop did not adopt c-5: $(cat "$STUB/log" 2>/dev/null)"
+  [ ! -e "$c/c-9.code" ] && [ ! -L "$c/c-9.code.pid" ] || fail "a restarted loop that adopted c-5 left c-9.code or c-9.code.pid, whose card's process is gone: $(ls "$c") $(cat "$STUB/log")"
 }
 
 # Bug it catches: a card that a loop on $A starts on $B (cardload(), lib/install.sh) loaded $B's engine files from the

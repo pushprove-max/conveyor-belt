@@ -28,7 +28,7 @@ cxstart() { # <thread id> <input> <cached> <output>
   echo '{"type":"item.completed","item":{"id":"item_0","type":"error","message":"`--dangerously-bypass-hook-trust` is enabled."}}'
   echo '{"type":"turn.started"}'
   echo "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":$2,\"cached_input_tokens\":$3,\"output_tokens\":$4}}}}" \
-    > "$CODEX_HOME/sessions/2026/rollout-2026-01-01T00-00-00-$1.jsonl"
+    > "$(cxrollof "$1")"
 }
 # A Codex session's file of thread <id> (cxstart()) under the case's Codex home.
 cxrollof() { echo "$CODEX_HOME/sessions/2026/rollout-2026-01-01T00-00-00-$1.jsonl"; } # <thread id>
@@ -40,12 +40,12 @@ cxrollof() { echo "$CODEX_HOME/sessions/2026/rollout-2026-01-01T00-00-00-$1.json
 # a line of $STUB/cx-calls; a fresh call's thread is th-<its line>, a resumed call's the one it resumes, after it runs
 # $STUB/cx-resume first when there is one. The fix's fields are in $T/$CASE/fix; the record after it in $T/$CASE/rec.
 cxwarm() { # <change>
-  cxsetup; export -f cxstart; mkdir -p "$T/$CASE/cards"
+  cxsetup; export -f cxstart cxrollof; mkdir -p "$T/$CASE/cards"
   # shellcheck disable=SC2016 # expanded in the codex stub
   printf '%s\n' 'echo "$*" >> "$STUB/cx-calls"; id=th-$(wc -l < "$STUB/cx-calls")' \
     'case " $* " in *" resume "*) [ ! -e "$STUB/cx-resume" ] || . "$STUB/cx-resume"; id=$*; id=${id#* resume }; id=${id%% *} ;; esac' \
     'cxstart "$id" 9000 4000 90' \
-    'echo "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"last_token_usage\":{\"input_tokens\":5000}}}}" >> "$CODEX_HOME/sessions/2026/rollout-2026-01-01T00-00-00-$id.jsonl"' \
+    'echo "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"last_token_usage\":{\"input_tokens\":5000}}}}" >> "$(cxrollof "$id")"' \
     'echo "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_1\",\"type\":\"agent_message\",\"text\":\"done\"}}"' \
     'echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":9000,\"cached_input_tokens\":4000,\"output_tokens\":90}}"' > "$STUB/cx-cmd"
   fx_in 'w=$CONVEYOR_CARDS/c7; git -C "$R" worktree add -q --detach "$w" && echo "{}" > "$w.settings" || exit 3
@@ -65,7 +65,7 @@ cxwarm() { # <change>
 # session1() leaves it, as session() removes it). Fails when that file is not that total of th-1's session file. Sets
 # CXW (card c7's worktree) and CXROLL (th-1's session file), which the fix's own count has since replaced.
 cxwarmbase() {
-  cxwarm 'echo "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":9100,\"cached_input_tokens\":4000,\"output_tokens\":95}}}}" >> "$CODEX_HOME/sessions/2026/rollout-2026-01-01T00-00-00-th-1.jsonl"'
+  cxwarm 'echo "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":9100,\"cached_input_tokens\":4000,\"output_tokens\":95}}}}" >> "$(cxrollof th-1)"'
   CXW=$T/$CASE/cards/c7 CXROLL=$(cxrollof th-1)
   [ "$(jq -c . "$CXW.out.cxbase" 2>&1)" = "$(jq -cn --arg f "$CXROLL" '{file: $f, total: {input_tokens: 9100, cached_input_tokens: 4000, output_tokens: 95}}')" ] \
     || fail "session1() did not save the build's running total (9100 in, 4000 cached, 95 out, of $CXROLL) for the resumed fix: $(cat "$CXW.out.cxbase" 2>&1)"

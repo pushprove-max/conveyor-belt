@@ -372,7 +372,7 @@ t_healsfixedoldmark() {
 # A partial mark as older code wrote it: the time, then a line of an id alone for each entry it asked (`h-a`, `h-n`).
 # The upgraded pass drops those lines, asks the landing's entries again (limit 1: h-a) and writes the new shape
 # `c9-9 h-a`. Bug: without the bare-id branch at healsrejudge.sh's mark reader, the first pass after the upgrade failed
-# on line 2 with no call and touched selfheals.fixedtry, so the pass stalled at every hour with no one told.
+# on line 2 with no call and touched selfheals.fixedtry, so the pass failed again at every hour and closed no entry.
 t_healsfixedoldpart() {
   fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-n|a.sh:1 the count is off, with no quote'
   printf '%s\n' '2026-12-01T00:00:00Z' 'h-a' 'h-n' > "$ST/selfheals.fixedmark"
@@ -475,8 +475,9 @@ t_healsfixeddiff() {
 # c9-9's change, which no entry of that call is asked with.
 t_healsfixeddiffcalls() {
   local s9 s10 PATH=$PATH w
-  # a wc that pads its count to 8 places as macOS wc does, first on PATH for the stub and the case's own counts: on
-  # Linux the case passed with the padded counts unread (rjcalls() gave '       2', not 2, and the stub read judge.       1)
+  # a wc that pads its count to 8 places as macOS wc does, first on PATH for the stub and the case's own counts, so a
+  # Linux run reads padded counts too: without it the case passed on Linux, where wc gives 2, while on macOS
+  # rjcalls() gave '       2', not 2, and the stub read judge.       1
   w=$(command -v wc) && mkdir -p "$T/$CASE/macwc" && printf '#!/usr/bin/env bash\nset -o pipefail; %q "$@" | awk %q\n' "$w" '{n = $1; $1 = ""; printf "%8s%s\n", n, $0}' > "$T/$CASE/macwc/wc" \
     && chmod +x "$T/$CASE/macwc/wc" && export PATH=$T/$CASE/macwc:$PATH && [ "$(wc -l <<<x)" = '       1' ] || fail "the macOS-like wc was not made"
   fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-c|b.sh:1 the b is wrong. Proof: At b.sh:1: `old_b=1`'

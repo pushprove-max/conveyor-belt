@@ -125,15 +125,15 @@ t_rellimitcards() {
 # stop` ended the wait while the model answered, the pick read the limit again and started #5, never judged. The turn's
 # pick (turnpick(), as run() runs it, cardrun() stubbed to say what it was given) judges #21; the stop comes in the
 # model's answer, NONE; the turn starts nothing. The next turn judges #5, then starts it. #1's card in flight (a stand-in
-# in mine) runs on, with no new step: runs() refuses a process freeze() stopped (kill -0 passes on one), proven below.
+# in mine) runs on, with no new step: runs() refuses a process freeze() stopped (p_stopped: kill -0 passes on one), proven below.
 t_rellimitturn() {
   setup "$(jq -cs . <(issue 1 2026-01-01 P1) <(issue 5 2026-01-02 P1) <(rlfix 21 OPEN))"
   rlline 1 c1-1 picked; rlrun .
   sleep 60 & local c1=$!; echo "$c1" > "$STUB/card1" # sleep: the stand-in process of #1's card in flight, which the turns must leave running; killed below
   export CONVEYOR_OVERLAP_CMD='p=$(cat); n=$(sed -n "/^# The queued issues$/{n;p;q}" <<<"$p" | grep -oE "^#[0-9]+"); echo "$n" >> "$STUB/judged"
     [ "$n" != "#21" ] || bash "'"$SRC"'/conveyor.sh" release-run stop >> "$STUB/stop.out" 2>&1; echo NONE'
-  fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }; c1=$(cat "$STUB/card1"); mine[$c1]="c1-1 1"
-    asking=1 urgent= red= building=1 cap=3 left=-1 pct= running=0 serve=1 pusher= started=0 ctl=$(ctl) issues=$(cat "$STUB/issues.json"); runs() { [[ $(ps -o stat= -p "$c1" 2>/dev/null) =~ ^[[:space:]]*[^TZ[:space:]] ]] && [ "${mine[$c1]:-}" = "c1-1 1" ]; }
+  fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }; c1=$(cat "$STUB/card1"); s1=$(p_started "$c1"); mine[$c1]="c1-1 1"
+    asking=1 urgent= red= building=1 cap=3 left=-1 pct= running=0 serve=1 pusher= started=0 ctl=$(ctl) issues=$(cat "$STUB/issues.json"); runs() { p_alive "$c1" "$s1" && ! p_stopped "$c1" && [ "${mine[$c1]:-}" = "c1-1 1" ]; }
     for t in 1 2; do waits="" picked=""; turnpick || :; wait; echo "turn $t: waits=$waits"; done; runs && echo "c1-1 runs"; freeze "$c1" > /dev/null; runs && echo "frozen c1-1 runs"'
   kill -KILL "$c1" 2>/dev/null; [ "$(tr '\n' ' ' < "$STUB/judged" 2>/dev/null)" = '#21 #5 ' ] && jq -e '(.waitStopped | type) == "string"' "$RUN" > /dev/null \
     || fail "with release 1.1.0 waiting on #21, #1 on the belt and the wait stopped during the check, the checks (exit $RC) judged '$(cat "$STUB/judged" 2>/dev/null)', not #21 then #5, or the stop failed: $(cat "$STUB/stop.out" "$T/$CASE/run.out")"
