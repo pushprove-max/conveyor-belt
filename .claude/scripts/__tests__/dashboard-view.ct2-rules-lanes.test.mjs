@@ -17,6 +17,8 @@ function data(cap, lanes, lend, more) {
   if (lend !== undefined) r.control.laneLend = lend;
   r.queue = r.queue.map((x) => ({ ...x, cardKind: x.issue === 20 ? 'followup' : 'issue' }));
   r.cards = [{ card: 'c20261101T000000-sample-0', title: 'Split the test file f.test.sh', kind: 'Tests page', cardKind: 'test', held: false, rule: null, waitsFor: [], pins: ['c20261101T000000-sample-0'] }];
+  // No card on the belt, as no lane is held: the forecast starts at most Cards at once less the cards on the belt.
+  r.building = 0;
   if (more) more(r);
   return d;
 }
@@ -81,6 +83,14 @@ test('Rules lanes: at 1 card at once, the one lane says what it would start now,
   w = shownWith(1, undefined, undefined, (r) => { r.queue = []; r.cards = []; });
   assert.match(now(w), /nothing it runs is queued/);
   assert.equal(row(w).querySelector('.lanes-queue .board-empty').textContent, 'Nothing is queued.');
+});
+
+// Bug it catches: Cards at once lowered from 2 to 1 while the card on Card 2 still builds (building 1, lanesHeld [2]):
+// the forecast read Card 1 as free and said an issue would start now, though the belt was at its cap.
+test('Rules lanes: at 1 card at once with a card still on Card 2, nothing would start now', () => {
+  const w = shownWith(1, undefined, undefined, (r) => { r.lanesHeld = [2]; r.building = 1; });
+  assert.match(row(w).querySelector('.lanes-one > .lanes-lane > .lanes-now').textContent, /the belt is full/, 'Card 1 free, the belt full');
+  assert.deepEqual(queue(w).map((q) => q[2]), Array(4).fill('waits for its lane'), 'building 1 at cap 1: nothing starts');
 });
 
 // Bugs this guards: a lane's kinds showed out of their order or with no number; a tap on a kind, then on a lane (or Enter
@@ -413,6 +423,10 @@ test('Rules lanes: a lane starts the first of its kinds queued anywhere in the q
       .concat([{ ...r.queue[2], issue: 126, title: 'Flaky test: a.test.sh fails at random', cardKind: 'test' }]);
     r.cards = [];
   });
-  assert.equal(queue(w).length, 25, 'the preview lists 25');
   assert.match(lane(w, 1).querySelector('.lanes-now').textContent, /#126/, 'Card 1 would start the flaky-test issue #126, its first kind');
+  // Bug it catches too: a part whose cards all fell past the first 25 had a count chip but no list, so #126, the one
+  // card that would start now, was in no part. The first 25 are listed, then the first card of each part not listed.
+  const parts = Array.from(row(w).querySelectorAll('.lanes-queue > .lanes-flow'), (ol) => [ol.dataset.tier, ol.querySelectorAll('.lanes-q').length]);
+  assert.deepEqual(parts, [['now', 1], ['wait', 25]], '25 issues wait, #126 past them starts now');
+  assert.match(row(w).querySelector('.lanes-flow[data-tier="now"]').textContent, /#126/);
 });

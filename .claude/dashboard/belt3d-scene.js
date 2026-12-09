@@ -218,6 +218,9 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
       const edge = bayEdge(lanes);
       BAY_X.forEach((x) => { solid(G.bayRim, M.rim, x, 0.06, edge + 4.5, 1, bayGroup); solid(G.bay, M.bay, x, 0.1, edge + 4.5, 2, bayGroup); });
       bays = null;
+      // The stage's height follows the number of lanes (panels/belt3d.js --b3-depth): fitted here, whatever the
+      // window's height did before (the observer above keeps the canvas at a host change that came with one).
+      resize();
       fit.lookAt = null;
       fit();
     }
@@ -355,15 +358,14 @@ export function createScene({ host, labelsEl, hover, pick, wake }) {
   // page's room for the floor following a phone's address bar as the reader scrolls, issue 1929): that keeps the canvas
   // and its buffer, as one resized mid-scroll shows black until its next frame. A new height with the window's as it was
   // (a lane more or less, drawn taller or shorter) is fitted, and so is a new width. resize(), called by the panel going
-  // full screen or back, fits both. A new window height that leaves the host's height as it was (lane depth sets the
-  // stage's height) is taken at once, so a lane added later is not read as that window change (issue 1929, review E1).
-  let winH = window.innerHeight, hostH = host.clientHeight;
+  // full screen or back, fits both. A new number of lanes is fitted by layout() at its frame, as the panel sets the
+  // stage's depth for it before that frame: so a lane added after a window height the host did not follow is fitted
+  // too, though the window height held here is stale then (issue 1929, review E1).
+  let winH = window.innerHeight;
   if (typeof window.ResizeObserver === 'function') {
-    window.addEventListener('resize', () => { if (host.clientHeight === hostH) winH = window.innerHeight; });
     new window.ResizeObserver(() => {
       const barMoved = window.innerHeight !== winH;
       winH = window.innerHeight;
-      hostH = host.clientHeight;
       if (host.clientWidth !== W || !barMoved) resize();
     }).observe(host);
   }

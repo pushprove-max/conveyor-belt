@@ -1533,8 +1533,11 @@ one control, and the value in force is the selected part.
 
      Under the lanes, **The queue now, through these lanes** shows the queued cards in pick order, in three parts,
      each with its own heading: **1. Would start now**, **2. Waits for an open slot** and **3. Stays in the queue (no
-     lane runs its kind)**. A part with no card is not shown. Chips above the parts count the cards of each part, such
-     as `1 starts now`, `2 waits for slot` and `1 stays in queue`.
+     lane runs its kind)**. A part with no card is not shown. A part whose cards are all past the cards listed shows its
+     first card. Chips above the parts count the cards of each part, such
+     as `1 starts now`, `2 waits for slot` and `1 stays in queue`. No more cards start than Cards at once less the cards
+     on the belt. A card in its land step does not count, but it keeps its lane. When you lower Cards at once below the
+     cards on the belt, a free lane that would start a queued card says that the belt is full.
    - **Host resources**: **Reserved cores** shows the cores that card work does not use. You set them in the host file
      ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the
      test limits.
@@ -2189,7 +2192,8 @@ confirmed. The confirmed cases are grouped by the area of their test file, and e
 comments, and no new issue is filed for that area. A case whose every failed run fails for the machine, the network or a missing program is declined, with
 its reason. Any other failed case gets no issue: the result shows it as not confirmed as a code bug, with the reason, and says how many
 failures were not confirmed. When each failed case passes its rerun, Push landed pushes, and the result says
-"Flaky". Else it pushes nothing. **Push anyway**, beside a red result, pushes those commits after a confirm. **Run full
+"Flaky". Else it pushes nothing. A flaky case's row says "passed its one rerun". When a saved result ran a case again
+more than one time, or with the other failed cases, the row says that. **Push anyway**, beside a red result, pushes those commits after a confirm. **Run full
 test suite** runs the suite and pushes nothing. While a card's tests wait for a test slot, either run starts no new
 test file. The files that run go on. A run that waited shows "Waited <time> for card test runs to get a test slot" in
 its result. A release's suite does not wait for cards. A project with no `test.full` shows both buttons greyed

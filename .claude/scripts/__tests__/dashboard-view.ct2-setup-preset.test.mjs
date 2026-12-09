@@ -189,6 +189,17 @@ test('Setup from a project: Lends itself on Lanes sends no copied lanes lend off
   assert.deepEqual(sends.filter((p) => p.action === 'lanes').map((p) => p.args), [[JSON.stringify([['issue']])], ['lend', 'on']],
     `Lends itself (project other lanes [["issue"]], no laneLend) sends its copied lanes, then lend on alone: ${JSON.stringify(sends)}`);
 });
+// Bug it catches: both projects with lanes [["issue"],["test"],[]] and lending off, this one at cap 3 and the copied one
+// at cap 2: All open sent `cap 2 keep` first, which cut the open Card 3 off the record, then the shape `from` the three
+// lanes, which the host refused as changed since, with nobody else's change.
+test('Setup from a project: a starting shape after the copied Cards at once is sent from the lanes that cap leaves', async () => {
+  const lanes = [['issue'], ['test'], []];
+  const w = await setupAt({ cap: 3, lanes, laneLend: false }, [], 'other', /Belt & lanes/, { other: { ...clone(DEFAULTS), cap: 2, lanes, laneLend: false } });
+  const sends = await click(w, 'lanes-shape-open');
+  assert.deepEqual(sends.filter((p) => p.action === 'cap' || p.action === 'lanes').map((p) => [p.action, p.args]),
+    [['cap', ['2', 'keep']], ['lanes', ['edit', JSON.stringify([[], []]), 'from', JSON.stringify([['issue'], ['test']])]]],
+    `All open (cap 3 here, 2 copied, the same lanes) sends the cap, then the shape from the two lanes the cap leaves: ${JSON.stringify(sends)}`);
+});
 // Bug it catches: Save on Pick settings sent the copied project's `pick-models reviewer` list first, then the edited
 // one: a write the Save replaces at once (onbLead left out only copied rules words, seats and lanes lend).
 test('Setup from a project: Save of an edited copied pick list sends no copied pick-models before it', async () => {

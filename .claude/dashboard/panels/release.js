@@ -45,6 +45,8 @@
   const PAGE = 10;         // the changes shown at a time
   const typed = new Map();  // repo -> the version typed, kept through a redraw
   const said = new Map();   // repo -> what the build machine answered to the last press
+  // repo -> how many presses' requests are under way (send()): not said, which the answer to another press writes over.
+  const out = new Map();
   const opened = new Set(); // repos whose changes list is open, kept through a redraw
   // repo -> {v, args, what, local}: a press that waits for the suite's mode, kept through a redraw; local: This machine
   // chosen in that question over the rule's, so a new question (a new entry) starts on the rule's machine.
@@ -193,14 +195,17 @@
     return [p, machineSteps(h, ctx, ms.m, failed)];
   }
 
+  // A request that fails, or whose answer's body cannot be read (the connection dropped after the headers), is not
+  // answered: either way its count in out ends, or Release without tests would stay off until the page reloads.
   function send(ctx, repo, args, what) {
-    said.set(repo, SENDING); ctx.redraw();
+    said.set(repo, SENDING); out.set(repo, (out.get(repo) || 0) + 1); ctx.redraw();
     ctx.post('control', { action: 'release-run', args, repo })
       .then((r) => r.text().then((t) => {
         const text = String(t).trim();
         said.set(repo, r.ok ? `${what} The Board shows it in about a minute.` : `Not done: ${text ? ctx.refusal(text) : `the build machine answered ${r.status}`}`);
-      }), () => said.set(repo, 'Not done: the build machine did not answer. Make sure that it is on. Then try again.'))
-      .then(() => ctx.redraw());
+      }))
+      .catch(() => said.set(repo, 'Not done: the build machine did not answer. Make sure that it is on. Then try again.'))
+      .then(() => { if (out.get(repo) > 1) out.set(repo, out.get(repo) - 1); else out.delete(repo); ctx.redraw(); });
   }
 
   // A commit subject as its issue's title on one line: no "type(scope): ", no "[P1] file:line" of a finding, no
@@ -444,14 +449,15 @@
     return [p, ...counts(h, T, r, true), first, ...counts(h, T, run, false)];
   }
 
-  // The failed cases of release-prep's red suite that passed their one rerun (the record's alone, verdict flaky): they
-  // block nothing, and a suite whose every failed case is one of them passed.
-  function flakyList(h, x) {
+  // The failed cases of release-prep's red suite that passed their one rerun (the record's alone, verdict flaky; T:
+  // ctx.text, whose rerunSaid says how a record an older engine saved ran them): they block nothing, and a suite whose
+  // every failed case is one of them passed.
+  function flakyList(h, T, x) {
     const cases = list(x.alone).filter((c) => c && c.verdict === 'flaky');
     if (!cases.length) return null;
     const ul = h('ul', 'release-cases');
     ul.dataset.list = 'flaky';
-    cases.forEach((c) => ul.append(h('li', null, `${String(c.case)}: judged flaky, passed its one rerun`)));
+    cases.forEach((c) => ul.append(h('li', null, `${String(c.case)}: judged flaky, ${T.rerunSaid(c)}`)));
     return ul;
   }
 
@@ -696,7 +702,7 @@
         : !u.ran.length ? `Reused the green run of ${typeof u.time === 'string' ? ctx.clock(u.time) : 'an earlier time'} on ${short(u.sha)}`
           : `Reran ${files(u.ran.length)}, reused ${u.kept} passed ${u.kept === 1 ? 'file' : 'files'} from ${short(u.sha)}`);
       scope.dataset.figure = 'suite-scope';
-      s2 = step(h, 'Full suite', s.failed ? 'failed' : s.moved ? 'todo' : 'done', line, scope, modeLine(h, c, false), ...counts(h, ctx.text, c, false), flakyList(h, c),
+      s2 = step(h, 'Full suite', s.failed ? 'failed' : s.moved ? 'todo' : 'done', line, scope, modeLine(h, c, false), ...counts(h, ctx.text, c, false), flakyList(h, ctx.text, c),
         s.failed ? fixesList(h, ctx, c, typeof rec.url === 'string' ? rec.url : '') : null, reasonsList(h, why[1]));
     } else if (green && !s.skipped) {
       s2 = greenStep(h, ctx, green, s.cur, why[1]);
@@ -790,18 +796,18 @@
     // Release without tests (`release-run skip <version>`, actions.json release-skip): the tag and the GitHub release with
     // no suite run, a release-prep of that version under way stopped first. When it shows, for which version and when a
     // click can send it: skipOf() (parts/release-skip.js), as the /units pane offers it. It is disabled too while a click's
-    // request is under way (said is SENDING), so a second request never stops the release the first one started.
+    // request, or any press's, is under way (out), so a second request never stops the release the first one started.
     const sk = skipOf(run, v, m.tag);
     if (sk) {
       const sv = sk.version, skip = h('button', 'btn', 'Release without tests');
       // The button's key names the project and the version: a draw with another version puts in a new button (ctx.patch
       // keeps an armed one only while its data-arm is the same), so a second click never sends the version of the first.
       skip.type = 'button'; skip.dataset.act = 'release-skip'; skip.dataset.arm = `release-skip:${rec.repo}:${sv}`;
-      skip.disabled = !!sk.why || said.get(rec.repo) === SENDING;
+      skip.disabled = !!sk.why || out.has(rec.repo);
       skip.title = sk.why ? `Release without tests ${sk.why}.`
         : `Make the tag v${sv} and the GitHub release with no test suite run. The release says who released it without the suite.`;
       ctx.twice(skip, 'final', `Release ${sv} without tests: click again`, () => {
-        if (!sk.why && said.get(rec.repo) !== SENDING) send(ctx, rec.repo, ['skip', sv], `Release ${sv} started without the test suite.`);
+        if (!sk.why && !out.has(rec.repo)) send(ctx, rec.repo, ['skip', sv], `Release ${sv} started without the test suite.`);
       });
       const box = h('div', 'release-skip');
       box.append(skip);

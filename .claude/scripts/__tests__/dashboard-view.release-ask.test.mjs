@@ -3,7 +3,7 @@
 // the next one. The panel's rules that use no page: dashboard-logic.release.test.mjs.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, full, cases, act } from './dashboard-view.helpers.mjs';
+import { deliver, full, cases, act, settle } from './dashboard-view.helpers.mjs';
 import { telemetryPage } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -24,4 +24,30 @@ test('Release: a new suite question starts on the rule\'s machine, not on the la
   twice('release-prep');
   assert.equal(act(p, 'machine-local').getAttribute('aria-pressed'), 'false', 'the new question kept This machine from the last one');
   assert.equal(act(p, 'machine-rule').getAttribute('aria-pressed'), 'true', 'the new question does not start on the rule\'s machine');
+});
+
+// Bug it catches: Release without tests was kept off only while the panel's message said "Sending…", and Release
+// anyway's refusal (the release lock the first request holds) wrote over that message while the first request was out:
+// Release without tests came back on, and a second one would stop the release the first one started.
+test('Release: Release without tests stays off while its request is out, after another press is refused', async () => {
+  const d = full(), r = d.panels.release.data.records[0], T = '2026-12-01T10:00:00Z';
+  Object.assign(r.release, { written: ['1.3.0'], drafts: [] });
+  r.suites = [{ kind: 'release', step: 'release-prep', version: '1.3.0', since: T, ended: T, state: 'failed', sha: r.release.head, machine: null,
+    files: { failed: ['a.test.sh'] }, cases: ['a.test.sh: one case'] }];
+  const w = telemetryPage('release');
+  deliver(w, d);
+  const p = () => w.document.getElementById('panel-release'), twice = (a) => { act(p(), a).click(); act(p(), a).click(); };
+  let answer;
+  w.reply = { ok: true, status: 200, text: () => new Promise((res) => { answer = res; }) };
+  twice('release-skip');
+  await settle();
+  w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: release-run: another release run holds the release lock') };
+  twice('release-anyway');
+  await settle(); await settle();
+  assert.deepEqual(w.posts.map((x) => x.body.args[0]), ['skip', 'anyway'], 'Release without tests, then Release anyway, sent');
+  assert.match(p().textContent, /Not done/, 'Release anyway refused while the skip request is out');
+  assert.equal(act(p(), 'release-skip').disabled, true, 'skip out, anyway refused: Release without tests is still off');
+  answer('started');
+  await settle(); await settle();
+  assert.equal(act(p(), 'release-skip').disabled, false, 'skip answered: Release without tests is on again');
 });

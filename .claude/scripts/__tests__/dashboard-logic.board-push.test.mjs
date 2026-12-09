@@ -9,6 +9,10 @@ const src = readFileSync(new URL('../../dashboard/parts/board-push.js', import.m
 const parts = {};
 const ctx = { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } } };
 vm.runInNewContext(src, ctx);
+// The Board's shared text parts (parts/app-text.js, DASH_APP.text), whose rerunSaid lastHead reads, with a plain-data app.
+const app = { h: () => ({}), bind: (f) => f(), findingText: {}, num: (v) => typeof v === 'number', tagged: (s, lead, text) => text(s) };
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-text.js', import.meta.url), 'utf8'),
+  { window: { DASH_APP: { core: (fn) => { ctx.window.DASH_APP.text = fn(app).findingText; } }, sessionStorage: { getItem: () => null, setItem() {} } } });
 // num: panels/board.js's, which partsDone reads.
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const { lastHead, newestRun, partsDone } = parts['board-push']({ S: {}, num });
@@ -29,6 +33,17 @@ test('lastHead: a cut run says it was cut short, with how many cases ran', () =>
   const got = lastHead({ kind: 'run', state: 'cut', reason }, 'abc1234def', [], '');
   assert.equal(got, `Cut short on abc1234def: ${reason}, and Conveyor pushed nothing`);
   assert.equal(lastHead({ kind: 'run', state: 'error', reason: 'no worktree' }, 'abc1234def', [], ''), 'Did not run on abc1234def: no worktree');
+});
+
+// Bug it catches: a full test record saved by an older engine, its flaky case passed when the failed cases ran again
+// together (together: true) or alone 3 times (runs), was said to have passed its one rerun, which it never ran.
+test('lastHead and rerunSaid: a flaky case says how its record ran it again, an older one too', () => {
+  const T = ctx.window.DASH_APP.text, now = { case: 'a', runs: ['passed'], verdict: 'flaky' };
+  const together = { case: 'b', runs: ['passed'], together: true, verdict: 'flaky' }, alone = { case: 'c', runs: ['passed', 'passed', 'passed'], verdict: 'flaky' };
+  assert.deepEqual([now, together, alone, { case: 'd' }].map(T.rerunSaid),
+    ['passed its one rerun', 'passed when the failed cases ran again together', 'passed alone 3 of 3 times', 'passed its one rerun']);
+  assert.equal(lastHead({ kind: 'run', state: 'flaky' }, 'abc1234def', [now], 'pushed'), 'Flaky on abc1234def: 1 case failed in the run and passed their one rerun; pushed');
+  assert.equal(lastHead({ kind: 'run', state: 'flaky' }, 'abc1234def', [now, together], 'pushed'), 'Flaky on abc1234def: 2 cases failed in the run and passed when run again; pushed');
 });
 
 // newestRun (the FULL TEST SUITE line's choice, #3062 review E6), with plain data. The view cases are in

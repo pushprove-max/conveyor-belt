@@ -438,7 +438,12 @@
     const ln = k === 'lanes' ? onbCopy('lanes', c) : null, its = lead(k);
     const whole = its.some(([a, as]) => a === 'lanes' && !['lend', 'edit'].includes(list(as)[0]));
     const cap = ln && onbLaneCap(['lanes'], (x) => OB.set.has(x), c, ln, ln[2]) ? lead('cap') : [];
-    const out = cap.map(([a, as]) => (a === 'cap' && !whole ? [a, list(as).concat('keep')] : [a, as])).concat(its, steps);
+    // That `cap <n> keep` cuts the record's lanes past n (open ones: keep refuses a cut of kinds), so a starting
+    // shape's `from` (rules-lanes.js) names the lanes as it leaves them: the uncut list read as changed since.
+    const n = whole ? null : cap.filter(([a]) => a === 'cap').map(([, as]) => (list(as)[0] === 'off' ? CAP0 : Number(list(as)[0])))[0];
+    const from = ([a, as]) => (a === 'lanes' && Number.isInteger(n) && list(as)[0] === 'edit' && list(as)[2] === 'from'
+      ? [a, [as[0], as[1], 'from', JSON.stringify(JSON.parse(as[3]).slice(0, n))]] : [a, as]);
+    const out = cap.map(([a, as]) => (a === 'cap' && !whole ? [a, list(as).concat('keep')] : [a, as])).concat(its, steps.map(from));
     const sent = out.flatMap(([a, as]) => (a === 'rules' ? list(as) : []));
     const pre = [...new Set(sent.flatMap((s) => ONB_PAIR[s] || []))].filter((x) => x !== k && !mine.has(x) && OB.keys.includes(x) && !OB.set.has(x));
     return pre.flatMap((x) => { const cp = onbCopy(x, c); return cp && ONB_OFF[x](cp[2].rules) ? cp[1] : []; }).concat(out);

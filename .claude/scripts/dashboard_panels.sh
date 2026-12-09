@@ -147,7 +147,8 @@
 #           with issuesError, when GitHub did not list the issues), cards (the snapshot's queue.cards, the waiting cards
 #           with no GitHub issue; null when their record was not read), red (the snapshot's queue.red: the main-red fix
 #           cards the pick would start; [] from a snapshot without it), lanesHeld (the lanes the cards on the belt hold,
-#           1 for Card 1), building (how many cards are on the belt), onBelt
+#           1 for Card 1; a card that lands keeps its lane), building (how many cards on the belt count against the
+#           card cap: counted, so not a card that lands), onBelt
 #           (their issues), beltSteps (every card on the belt, landed ones too: issue, step, landed; the waiting list
 #           says where each issue a card waits on is), splitting (the issues on the belt whose card has filed the slices
 #           of a split, as GitHub issues or as cards: their hold is the split's from then on), blocked (the blocked cards), forecast
@@ -363,7 +364,7 @@ PANELS_JQ='
        cards: ($s.queue.cards // null), red: ($s.queue.red // []),
        lanesHeld: ([$s.belt[] | select(.landed != true) | .lane | numbers] | unique),
        issuesError: (if $s.queue.order == null then "GitHub did not list the open issues on \($conv.host)." else null end),
-       building: [$s.belt[] | select(.landed != true)] | length, onBelt: [$s.belt[] | select(.landed != true) | .issue],
+       building: [$s.belt[] | select(counted)] | length, onBelt: [$s.belt[] | select(.landed != true) | .issue],
        beltSteps: [$s.belt[] | {issue, step, landed: (.landed == true)}],
        splitting: [$s.belt[] | select(.landed != true and sliced) | .issue],
        blocked: [$s.needsYou.blocked[] | {card, issue, name: (.name // null), title, since}] | few($r), forecast: ($s.forecast // null),

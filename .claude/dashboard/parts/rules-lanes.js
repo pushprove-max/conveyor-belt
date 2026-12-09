@@ -3,7 +3,8 @@
 // kinds of card it may start, in order (1 starts first); a lane with no kinds is open and runs every kind. Under the
 // lanes, the queue now in pick order, with where each card would start. The rule is the engine's (laneplan(),
 // conveyor/lib/cardlanes.sh, which pick() follows), worked out here from the snapshot's queue (queue.red, queue.cards
-// and queue.order, each with its cardKind) and the lanes the cards on the belt hold (lanesHeld): no engine call. Each change sends `control lanes` at once, with its Undo.
+// and queue.order, each with its cardKind), the lanes the cards on the belt hold (lanesHeld) and how many cards are on
+// it (building): no engine call. Each change sends `control lanes` at once, with its Undo.
 // Part of panels/rules.js, which asks for it by name (DASH_APP.use) and gives it what it uses; boot.js loads it before
 // the panels.
 (() => {
@@ -42,13 +43,15 @@
   // cards on the belt hold) not free: the pick's rule, a card at a time. A free lane starts the first of its kinds that is
   // queued (an open lane any kind; with lend, a lane none of whose kinds is queued any kind too); the first card a free
   // lane starts goes on the lane that names its kind, else an open one, else one that lends, the lowest first. Lanes
-  // past those given (up to cap) are open; at 1 card at once the one lane is open. Each card gets to: the lane's index,
-  // 'wait' (a lane runs its kind) or 'never'.
-  function laneFlow(lanes, cap, lend, queue, busy) {
+  // past those given (up to cap) are open; at 1 card at once the one lane is open. At most slots cards start (the cap
+  // less the cards on the belt: slotsNow): a lane is free while the belt is at its cap when the cap was lowered under
+  // the cards on it. Each card gets to: the lane's index, 'wait' (a lane runs its kind) or 'never'. wants(i): whether
+  // lane i would start one of the cards left in the queue if a slot were free (laneNow's "the belt is full").
+  function laneFlow(lanes, cap, lend, queue, busy, slots) {
     const at = (i) => (cap >= 2 && i < lanes.length && i < SHOWN ? lanes[i] : []);
     const free = new Set(Array.from({ length: Math.max(cap, 1) }, (_, i) => i).filter((i) => !busy.has(i)));
     const left = queue.slice(), to = new Map();
-    for (;;) {
+    while (to.size < slots) {
       const queued = new Set(left.map((x) => x.kind)), best = {};
       free.forEach((i) => {
         const ks = at(i), top = ks.find((k) => queued.has(k));
@@ -62,17 +65,20 @@
     }
     const all = Array.from({ length: Math.max(cap, 1) }, (_, i) => at(i));
     const runs = (k) => all.some((ks) => !ks.length || ks.includes(k)) || (lend && all.some((ks) => ks.length));
-    return { flow: queue.map((x) => ({ x, to: to.has(x) ? to.get(x) : runs(x.kind) ? 'wait' : 'never' })), none: IDS.filter((k) => !runs(k)) };
+    const rest = new Set(left.map((x) => x.kind));
+    const wants = (i) => rest.size > 0 && (!at(i).length || lend || at(i).some((k) => rest.has(k)));
+    return { flow: queue.map((x) => ({ x, to: to.has(x) ? to.get(x) : runs(x.kind) ? 'wait' : 'never' })), none: IDS.filter((k) => !runs(k)), wants };
   }
   // The queue in pick order (pick(), conveyor/lib/pick.sh; nextUp() in parts/rules-produce.js draws the same order): the
   // ready cards with no GitHub issue go before the issues, but a pinned issue goes after the cards pinned before it.
   // The main-red fix cards (red) go ahead of them all. While the release limit is on, a card or issue it keeps off the
-  // belt (release: the version it waits for) is not in it.
+  // belt (release: the version it waits for) is not in it. The ready cards are Queue's (DASH_FOLLOWUPS.inPick,
+  // parts/app-followups.js), not held.
   function queueNow() {
     const order = list((ctl() || {}).order);
     const pin = (i) => { const k = order.indexOf(i); return k < 0 ? Infinity : k; };
     const place = (x) => window.DASH_APP.control.place(order, x);
-    const ready = list(S.d.cards).filter((x) => !x.held && !x.rule && !list(x.waitsFor).length && !x.release).sort((x, y) => place(x) - place(y));
+    const ready = window.DASH_FOLLOWUPS.inPick(S.d.cards, order, (x) => !x.held);
     const out = list(S.d.red).map((x) => ({ ...x, cardKind: 'red' }));
     let k = 0;
     const cardsTo = (lim) => { while (k < ready.length && (lim === null || place(ready[k]) < lim)) { out.push(ready[k]); k += 1; } };
@@ -100,7 +106,8 @@
   // which come back when it is raised; `control lanes` keeps them, and so does an edit, so it is not sent). The lanes
   // drawn are a snapshot's, at most the cap shown, and the whole list sent dropped the rest: a Card 1 edit at cap 2
   // dropped Card 3's kinds, as did one sent after a `control lanes` the snapshot did not have yet.
-  // An edit is never longer than the whole list, so it fits the request the whole list fits at 100 lanes. A starting
+  // An edit is longer than the whole list only by its nulls (`null` against `[]`), and an edit that changes every lane
+  // has none: the longest edit, of 100 lanes of every kind, is that whole list, which fits the request. A starting
   // shape sends every lane drawn, none kept: it sets each lane, and a lane the snapshot shows as the shape has it may
   // hold other kinds on the host by now. It goes with `from` the record's lanes as the snapshot has them (held), so the
   // host changes nothing once a `control lanes` changed them since: else the shape would erase kinds the Board never
@@ -179,14 +186,14 @@
     box.append(h('span', 'board-from', 'Start from'), seg('Start from', ...SHAPES.map(([id, text, make]) => choice(text, `lanes-shape-${id}`, `Start from: ${text}`,
       !!shape && shape[0] === id, () => save(make(Math.min(capNow, SHOWN)), list(c.lanes))))));
     box.append(laneTray(H, held));
-    const busy = busyNow(), { flow, none } = laneFlow(lanes, capNow, lend, queueNow(), busy);
+    const busy = busyNow(), slots = slotsNow(capNow, busy), { flow, none, wants } = laneFlow(lanes, capNow, lend, queueNow(), busy, slots);
     const grid = h('div', 'lanes-grid');
     lanes.forEach((l, i) => {
       const lane = h('div', 'lanes-lane'), top = h('div', 'lanes-top'), body = h('div', 'lanes-body'), now = h('div', 'lanes-now');
       top.append(h('span', 'lanes-name', `Card ${i + 1}`), h('span', 'rules-what', l.length ? plural(l.length, 'kind', 'kinds') : 'open'));
       if (l.length) l.forEach((_, n) => body.append(laneToken(lanes, i, n, save, H)));
       else body.append(h('div', 'lanes-open', 'Any kind: drop a kind here to narrow it'));
-      lane.append(top, body, laneNow(now, flow, i, busy));
+      lane.append(top, body, laneNow(now, flow, i, busy, slots, wants));
       lane.dataset.act = `lane-${i + 1}`;
       lane.setAttribute('aria-label', held ? `Card ${i + 1}: give it ${NAME[held]}` : `Card ${i + 1}`);
       if (held) { lane.tabIndex = 0; lane.setAttribute('role', 'button'); lane.classList.add('lanes-target'); }
@@ -210,12 +217,18 @@
   }
   // The lanes the cards on the belt hold (lanesHeld, from 1), as indexes.
   const busyNow = () => new Set(list(S.d.lanesHeld).filter((n) => Number.isInteger(n) && n >= 1).map((n) => n - 1));
+  // How many cards the pick may start now at cap cards at once: the cap less the cards on the belt counted against it
+  // (building: a card that lands is not, as the loop's offcap(), though it keeps its lane in lanesHeld), as the pick
+  // starts a card only below the cap; with no count in the snapshot, less the lanes held (busy).
+  const slotsNow = (cap, busy) => Math.max(0, Math.max(cap, 1) - (Number.isInteger(S.d.building) ? S.d.building : busy.size));
   // Lane i's line (now, a .lanes-now): the card it would start now (laneFlow's flow), else that it runs a card now
-  // (busy), else that nothing it runs is queued.
-  function laneNow(now, flow, i, busy) {
+  // (busy), else that the belt is full (no slots, though a card it would start is queued: laneFlow's wants), else that
+  // nothing it runs is queued.
+  function laneNow(now, flow, i, busy, slots, wants) {
     const h = S.ctx.h, got = flow.find((f) => f.to === i);
     now.append(h('span', 'rules-what', 'would start now'));
-    if (got) { const card = h('span', 'lanes-card'); card.append(dot(got.x.kind), cardName(got.x.x)); now.append(card); } else now.append(h('span', 'rules-what', busy.has(i) ? 'it runs a card now' : 'nothing it runs is queued'));
+    const idle = busy.has(i) ? 'it runs a card now' : !slots && wants(i) ? 'the belt is full: it waits for a card on the belt to end' : 'nothing it runs is queued';
+    if (got) { const card = h('span', 'lanes-card'); card.append(dot(got.x.kind), cardName(got.x.x)); now.append(card); } else now.append(h('span', 'rules-what', idle));
     return now;
   }
   // The queue's three parts, in this order, each its own list: [key, heading, count chip's words and tone, the cards'
@@ -226,7 +239,8 @@
     ['never', '3. Stays in the queue (no lane runs its kind)', 'stays in queue', 'warn', (f) => f.to === 'never', () => S.ctx.chip('no lane runs it', 'warn')]];
   // "The queue now, through these lanes": a count of each part of the whole queue (flow, laneFlow's; Stays in the queue
   // only when it has a card), a warning for each kind no lane runs (or "Every kind has a lane"), then the first QUEUED
-  // cards in pick order, each in its part's own list, with where it would start.
+  // cards in pick order, each in its part's own list, with where it would start. A part none of whose cards is among
+  // them lists its first card, so each part counted has its list.
   function queueView(flow, none) {
     const h = S.ctx.h, el = h('div', 'lanes-queue'), counts = h('div', 'lanes-counts');
     TIERS.forEach(([, , words, tone, of]) => { const n = flow.filter(of).length; if (n || tone !== 'warn') counts.append(S.ctx.chip(`${n} ${words}`, tone)); });
@@ -239,7 +253,7 @@
     if (!flow.length) { el.append(h('p', 'board-empty', 'Nothing is queued.')); return el; }
     const listed = flow.slice(0, QUEUED);
     TIERS.forEach(([key, title, , , of, chip]) => {
-      const xs = listed.filter(of), ol = h('ol', 'lanes-flow');
+      const first = listed.filter(of), xs = first.length ? first : flow.filter(of).slice(0, 1), ol = h('ol', 'lanes-flow');
       if (!xs.length) return;
       ol.dataset.tier = key;
       xs.forEach((f) => { const li = h('li', 'lanes-q'); li.append(dot(f.x.kind), h('span', 'lanes-kind', NAME[f.x.kind]), cardName(f.x.x), chip(f)); ol.append(li); });
@@ -252,8 +266,8 @@
   function lanesCtl(c, capNow, put, hold) {
     const h = S.ctx.h;
     if (capNow >= 2) return lanesView(c, capNow, put, hold);
-    const one = h('div', 'lanes-one'), lane = h('div', 'lanes-lane'), busy = busyNow(), { flow, none } = laneFlow([[]], 1, false, queueNow(), busy);
-    lane.append(h('span', 'lanes-name', 'Card 1'), h('div', 'lanes-open', 'Any kind: the only lane'), laneNow(h('div', 'lanes-now'), flow, 0, busy));
+    const one = h('div', 'lanes-one'), lane = h('div', 'lanes-lane'), busy = busyNow(), slots = slotsNow(1, busy), { flow, none, wants } = laneFlow([[]], 1, false, queueNow(), busy, slots);
+    lane.append(h('span', 'lanes-name', 'Card 1'), h('div', 'lanes-open', 'Any kind: the only lane'), laneNow(h('div', 'lanes-now'), flow, 0, busy, slots, wants));
     one.append(S.ctx.chip('Cards at once set to 1', 'quiet'), lane, h('span', 'rules-what', 'With one card at once there is one lane, and it runs every kind. The tray and the lanes show from 2 cards at once.'),
       queueView(flow, none));
     return one;
@@ -283,11 +297,10 @@
     return el;
   }
   // Rules › Lanes, from the link: the address's view, which the Rules views follow (rules-studio.js; in index.html also the
-  // shell's own views, parts/ct-shell.js), then the focus on Cards at once, the view's first control. A copy of the
-  // place there first, which params() then changes in place: Back gives the Rules view again (as panels/bench.js).
+  // shell's own views, parts/ct-shell.js), then the focus on Cards at once, the view's first control. setTab pushes the
+  // new address (address(), parts/app-tabs.js): Back gives the Rules view again.
   function openView() {
-    try { window.history.pushState(window.history.state, '', window.location.href); } catch { /* as params(): a page opened from a file */ }
-    S.ctx.params({ view: 'lanes' });
+    S.ctx.setTab('rules', true, { view: 'lanes' });
     if (SH.paintViews) SH.paintViews();
     const to = document.querySelector('#panel-rules .rules-row[data-rule="cap"] button:not([disabled])');
     S.ctx.focusInto(to);

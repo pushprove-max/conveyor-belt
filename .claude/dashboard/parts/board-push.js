@@ -64,7 +64,7 @@
     li.dataset.case = String(x.case || '');  // its key in place (board-rows.js), so a refresh keeps each case's own row
     let what = 'not judged';
     if (x.verdict === 'fix') what = `${num(x.issue) !== null ? `fix card #${x.issue}${x.reused ? ' (reused)' : ''}` : 'no fix card filed'}${x.why ? `: ${x.why}` : ''}`;
-    else if (x.verdict === 'flaky') what = 'flaky: passed its one rerun';
+    else if (x.verdict === 'flaky') what = `flaky: ${window.DASH_APP.text.rerunSaid(x)}`;
     else if (x.verdict === 'declined') what = `declined: ${x.why || 'outside the code'}`;
     else if (x.verdict === 'unconfirmed') what = `not confirmed as a code bug, no issue filed${x.why ? `: ${x.why}` : ''}`;
     li.append(h('span', 'board-push-name', String(x.case || '')), window.DASH_APP.text.fill(h('span', 'board-from'), what, null, new Set(), 'declined'));
@@ -173,11 +173,16 @@
     if (S.ctx.parse(x.time) !== null) { const age = h('span', 'board-push-age', ' '); age.append(S.ctx.since(x.time, ' ago')); head.append(age); }
     return [S.ctx.chip(x.kind === 'anyway' ? 'pushed anyway' : String(x.state || ''), x.state === 'passed' && x.kind !== 'anyway' ? 'ok' : 'warn'), head];
   }
-  // The head line of the last run x (lastResult), on commit at, with its failed cases and what it pushed.
+  // The head line of the last run x (lastResult), on commit at, with its failed cases and what it pushed. A flaky run's
+  // cases passed their one rerun; of a record an older engine saved (rerunSaid, app-text.js) the line says only that
+  // they passed when run again, and each case's row says how.
   function lastHead(x, at, cases, pushed) {
     if (x.kind === 'anyway') return `${x.by || 'The owner'} pushed over a red suite: ${pushed}`;
     if (x.state === 'passed') return `Passed on ${at}; ${pushed}`;
-    if (x.state === 'flaky') return `Flaky on ${at}: ${cases.length} ${cases.length === 1 ? 'case' : 'cases'} failed in the run and passed their one rerun; ${pushed}`;
+    if (x.state === 'flaky') {
+      const one = window.DASH_APP.text.rerunSaid({}), how = cases.every((c) => window.DASH_APP.text.rerunSaid(c) === one) ? 'passed their one rerun' : 'passed when run again';
+      return `Flaky on ${at}: ${cases.length} ${cases.length === 1 ? 'case' : 'cases'} failed in the run and ${how}; ${pushed}`;
+    }
     if (x.state === 'failed') return `Failed on ${at}: ${cases.length} ${cases.length === 1 ? 'case' : 'cases'} failed, and Conveyor pushed nothing${x.push ? '. When main is green, press Push landed again.' : ''}`;
     // A pass its time limit stopped (fulltest.sh, state cut) ran some cases: its reason says how many.
     if (x.state === 'cut') return `Cut short on ${at}: ${x.reason || 'stopped at its time limit'}, and Conveyor pushed nothing`;

@@ -299,7 +299,7 @@ q '.panels.board.data.limit == {pct: 3, from: "loop"} and .panels.board.data.oth
 # --- the live feed: a fresh stream.json is Conveyor's part, and no host is asked; --publish builds data.js
 # again from it and the parts the last cycle kept, with no slow read at all ---
 feed() { # <live true|false> <belt card> -- stream.json as dashboard_stream.py writes it
-  jq -cn --argjson s "$(snap "{\"selfheals\":{\"entries\":[],\"batched\":{\"h0123456789cd\":7},\"fixable\":{\"ids\":[\"h0123456789ab\"],\"estimate\":0.25},\"stepModels\":{\"fix.fixer\":\"m1\"}},\"modelSettings\":{\"builder\":{\"choices\":[\"m1\"]},\"judge\":{}},\"planModels\":{\"claude\":[\"c1\"],\"codex\":[\"g1\"]},\"researchReports\":[{\"path\":\"reports/a.md\",\"title\":\"A\"}],\"belt\":[{\"card\":\"$2\",\"issue\":5,\"title\":\"T5\",\"step\":\"build\",\"stepAt\":\"$NOWISO\",\"landed\":false,\"tokens\":{\"claude\":0,\"codex\":0},\"usd\":null,\"reading\":false,\"atEnd\":true,\"reviews\":[],\"track\":null}]}")" \
+  jq -cn --argjson s "$(snap "{\"selfheals\":{\"entries\":[],\"batched\":{\"h0123456789cd\":7},\"fixable\":{\"ids\":[\"h0123456789ab\"],\"estimate\":0.25},\"stepModels\":{\"fix.fixer\":\"m1\"}},\"modelSettings\":{\"builder\":{\"choices\":[\"m1\"]},\"judge\":{}},\"planModels\":{\"claude\":[\"c1\"],\"codex\":[\"g1\"]},\"researchReports\":[{\"path\":\"reports/a.md\",\"title\":\"A\"}],\"belt\":[{\"card\":\"$2\",\"issue\":5,\"title\":\"T5\",\"step\":\"build\",\"stepAt\":\"$NOWISO\",\"landed\":false,\"tokens\":{\"claude\":0,\"codex\":0},\"usd\":null,\"reading\":false,\"atEnd\":true,\"reviews\":[],\"track\":null,\"lane\":2,\"offCap\":true}]}")" \
     --argjson live "$1" --arg at "$NOWISO" '{host: "devbox", reachable: true, error: null,
       records: [{repo: "sample", snap: $s, steered: true, repoUrl: "https://github.com/o/r", lastPushAt: null, readAt: "2026-01-02T03:04:05Z"}],
       stream: {live: $live, heardAt: $at, since: (if $live then null else $at end), error: (if $live then null else "devbox: no line in 30 s" end)}}' > "$OUT/stream.json"
@@ -310,6 +310,8 @@ run
 q '(.panels.belt.data.cards | map(.card)) == ["c-fed"] and .panels.health.data.stream.live == true' "a cycle takes Conveyor's part from a fresh live feed"
 # The Board's building column keeps a card's atEnd (its cost shown when the step ends, #391): a bug dropped it there.
 q '.panels.board.data.building | map([.card, .atEnd]) == [["c-fed", true]]' "the Board's building column dropped atEnd"
+# Bug caught: Rules counted a card that lands (offCap) against Cards at once, so the lane forecast showed a full belt.
+q '.panels.rules.data | .building == 0 and .lanesHeld == [2]' "Rules counted a landing card against the cap, or lost its lane"
 for k in limit decisions lanes; do [ -s "$OUT/cache/part-$k.json" ] || fail "the cycle did not keep its $k part for --publish"; done
 feed false c-later; stub sleep 'exit 0'  # a slow read would show here: --publish runs none
 # A kept limit part with a reading, for limit.json below.
