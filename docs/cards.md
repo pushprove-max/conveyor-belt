@@ -1108,7 +1108,7 @@ issue. When that issue has no area label, the entry has no area, and the Board s
 
 The list is fixed in batches, by area. The Board's Self-heals tab shows each area with all of its
 entries and their count. "Review batch" on an area opens the batch sheet, which files the area's entries in batch
-cards of at most 10 entries each. An entry whose card has not landed or closed waits for the next batch card: the code it names is only in that
+cards of at most `rules.batchsize` entries each (10 at first). An entry whose card has not landed or closed waits for the next batch card: the code it names is only in that
 card's change. When that card was given back with `conveyor.sh retry`, the entry waits until the next card of its
 issue lands or closes, also before that card is picked. If you shut a batch card before it lands (`conveyor.sh shut`), its entries go back to the list for the
 next batch card. `conveyor.sh retry` of that card takes them again, and is refused when another batch card holds
@@ -1153,14 +1153,14 @@ Other than an entry that the check marks `fixed-unchanged`, nothing on the list 
 one of the rules below is on. The Foreman's status gives the count and does not report the list as something to do.
 With the rule `rules.harmbatch` on (`conveyor.sh control rules harmbatch=on`), the loop files the parked `harm`
 entries for you: at a turn that has a free slot, it files one harm batch card for each area that has `harm` entries
-and no open harm batch card. The card holds up to 10 of the area's `harm` entries, and it goes to the queue, so you
+and no open harm batch card. The card holds up to `rules.batchsize` (10 at first) of the area's `harm` entries, and it goes to the queue, so you
 do not have to release it. The loop also takes a `cleanup` entry that went on the list in place of a follow-up (a
 `[cleanup]` P2 or P3 of a follow-up card, of a card at the depth cap, or of the rule `rules.p2followups` set to
 `batch`), as it takes a `harm` entry. It does not take a `cleanup` entry that the judge sorted. When that card lands or closes, the next `harm` entries of the area get a new card. The
 rule is off at first: then the loop files no harm batch card, and you file them ([Configuration](configuration.md)).
 With the rule `rules.healbatch` on (`conveyor.sh control rules healbatch=on`), the loop also files the other
 entries: at a turn that has a free slot, it files one Self-heals batch card for each area that has ready entries that
-are not harm entries and no open Self-heals batch card. The card holds up to 10 of these entries, and it goes to the
+are not harm entries and no open Self-heals batch card. The card holds up to `rules.batchsize` (10 at first) of these entries, and it goes to the
 queue. The rule is off at first.
 A batch card tells its builder to check each `already guarded` entry first. When the check that its reason names no
 longer stops the bad result, the entry is `harm`, and the batch card fixes it with a test.

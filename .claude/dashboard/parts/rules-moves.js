@@ -489,7 +489,7 @@
     hOn.disabled = hOff.disabled = !hbKnown;
     const hbLine = !hbKnown ? S.ctx.h('span', 'board-from', 'needs a newer Conveyor')
       : hbOn ? null : S.ctx.h('span', 'board-from rules-off', 'off: the loop files none, and File a batch card on the Self-heals tab still files one');
-    el.append(row('harmbatch', hb, 'the loop files a harm batch card of up to 10 parked harm entries for each area of the Self-heals list with no open harm batch card',
+    el.append(row('harmbatch', hb, 'the loop files a harm batch card of up to rules.batchsize (10 at first) parked harm entries for each area of the Self-heals list with no open harm batch card',
       seg(hb, hOn, hOff), hbLine));
     const [sb, sbWhat] = ROWCOPY.healbatch, sbOn = r.healbatch === true, sbKnown = typeof r.healbatch === 'boolean';
     const sOn = choice('On', 'healbatch-on', `${sb}: on`, sbOn, () => { if (sbKnown && !sbOn) send('rules', ['healbatch=on'], null, ['rules', ['healbatch=off']]); });

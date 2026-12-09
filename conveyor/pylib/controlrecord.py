@@ -48,6 +48,7 @@ class Rules(Shape):
     split: Literal["off", "shadow", "on"] = ABSENT
     pick: Literal["off", "shadow", "on"] = ABSENT
     healsdays: float = ABSENT
+    batchsize: float = ABSENT
     followupdepth: float = ABSENT
     blockrun: float = ABSENT
     cardusd: float = ABSENT

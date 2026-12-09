@@ -189,7 +189,7 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
 - `healsdays`: the days an entry of the self-heals list can go unfixed and unseen before it leaves the list, a whole
   number from 1 to 3650 (`conveyor.sh control rules healsdays=<days>`; [Self-heals expiry](../docs/configuration.md#self-heals-expiry)).
 - `healbatch`: the rule Auto-file self-heals batches, off by default. On, the loop files a Self-heals batch card of up
-  to 10 self-heals entries for each area of the self-heals list with no open Self-heals batch card
+  to `rules.batchsize` (10 at first) self-heals entries for each area of the self-heals list with no open Self-heals batch card
   (`conveyor.sh control rules healbatch=on|off`).
 - `followupdepth`: the follow-up depth cap, a whole number from 1 to 5. The card of a follow-up at this depth files no
   new follow-up (`conveyor.sh control rules followupdepth=<1-5>`; [Declined findings and follow-ups](../docs/cards.md#declined-findings-and-follow-ups)).
@@ -568,7 +568,7 @@ list. A finding that cannot be written to its list has no kind. One still open a
 list, and at that review no finding blocks the card, except a privacy hit in its own change: a `harm` one (or one with no kind) is filed as a follow-up as
 the card lands, at any level. A line that
 the reviewer itself starts with `SELFHEALS:` is a finding. `conveyor.sh heals batch <area>` (the Board's "File a batch
-card", `-` for the entries with no area) files an area's open entries in batch cards of at most 10 entries each, each
+card", `-` for the entries with no area) files an area's open entries in batch cards of at most `rules.batchsize` (10 at first) entries each, each
 card with its entries as its scope, and marks each entry with its card. The Board's batch sheet names the entries it keeps, the card's title, its priority and whether it is
 held or queued (`--held` or `--queue`, `--prio P2` or `P3`, `--title <text>`, then the entry ids): only those entries go in the card. `conveyor.sh heals docs <area>` (the Board's "File a docs sweep card") does the same with the docs
 list, also while the control record's rule `rules.docsweeps` is off. That rule (`control rules docsweeps=on|off`,

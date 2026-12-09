@@ -7,10 +7,10 @@
 # pick started a card, while it runs; at most once a minute: HEALSHARMED, this process's), only while the control record's rules.harmbatch is true
 # (`control rules harmbatch=on`; false at first and in a record with no such key): for each area of the self-heals list
 # with a parked harm entry (harmentry, below: effect harm, or a parked cleanup; no batch card holds it) and no open card that holds such an entry of that area
-# (healssweepopen() on the self-heals list), one harm batch card of up to HEALSBATCHMAX such entries, in list order
-# (healsbatch() --queue: released at once, so a project whose new issues start held builds it with no owner step).
-# An entry whose card has not ended waits, as healsbatch() has it: the area's entries are offered HEALSBATCHMAX at a
-# time, and a part whose entries all wait (exit 2) gives way to the next, so waiting entries never hide ready ones.
+# (healssweepopen() on the self-heals list), one harm batch card of up to healsbatchmax() (lib/heals.sh) such entries,
+# in list order (healsbatch() --queue: released at once, so a project whose new issues start held builds it with no
+# owner step). An entry whose card has not ended waits, as healsbatch() has it: the area's entries are offered that many
+# at a time, and a part whose entries all wait (exit 2) gives way to the next, so waiting entries never hide ready ones.
 # Prints what it filed; a card that could not be filed is said on stderr, and a later turn tries again. Exit 0 when it
 # filed a card, else 1. run() then takes one more turn, whose pick may start one of the filed cards if a slot and the
 # run's card limit allow: it starts at most one card, so with cards filed for several areas the rest wait for later
@@ -51,21 +51,22 @@ healsharmbatch() {
 # healsbatchareas <title> <entry test> <kind>: the filing that healsharmbatch() and healsselfbatch()
 # (lib/healsselfbatch.sh) share. For each area of the self-heals list, in list order, with an open entry (no batched
 # value) that the jq test <entry test> (with HEALSHARMJQ's defs) accepts, and no open card of that area's such entries
-# (healssweepopen() with <kind>: harm or self), one queued card "<title>: <area>" of up to HEALSBATCHMAX of them.
-# Prints what it filed, says a failed card on stderr; exit 0 when it filed a card, else 1.
+# (healssweepopen() with <kind>: harm or self), one queued card "<title>: <area>" of up to healsbatchmax() of them,
+# read once for the turn and handed to healsgroups() (lib/heals.sh) as HEALSBATCHN. Prints what it filed, says a failed card on stderr; exit 0 when it filed a card, else 1.
 healsbatchareas() {
-  local a ids out rc=1 ha; local -A seen=() # seen: the areas done this turn (filed, open or failed), each as "x<area>"
-  harmargs ha
+  local a ids out rc=1 ha m; local -A seen=() # seen: the areas done this turn (filed, open or failed), each as "x<area>"
+  harmargs ha; m=$(healsbatchmax)
   # One line a part of an area: its label ("" for none), the unit separator (not whitespace, so an empty area stays a
   # field), the part's ids.
   while IFS=$'\x1f' read -r a ids; do
     [ -z "${seen[x$a]:-}" ] || continue
     ! healssweepopen "$a" "$SELFHEALS" "$3" || { seen[x$a]=1; continue; }
     # shellcheck disable=SC2086 # the ids, one word each (healsbatch() refuses any other shape)
-    out=$(healsbatch "${a:--}" '' --queue --title "$1: ${a:-no area}" $ids 2>&1); case $? in
+    # HEALSBATCHN: healsgroups() packs the part by this turn's read, not a second one the owner may have changed since.
+    out=$(HEALSBATCHN=$m healsbatch "${a:--}" '' --queue --title "$1: ${a:-no area}" $ids 2>&1); case $? in
       0) printf '%s\n' "$out"; rc=0; seen[x$a]=1 ;; 2) ;;
       *) echo "conveyor: no ${1,,} card of ${a:-no area} was filed: ${out:0:400}" >&2; seen[x$a]=1 ;; esac
-  done < <(jq -rs --argjson m "$HEALSBATCHMAX" "${ha[@]}" "$HEALSHARMJQ"'map(objects | select(.batched == null and ('"$2"'))) | group_by(.area // "")[]
+  done < <(jq -rs --argjson m "$m" "${ha[@]}" "$HEALSHARMJQ"'map(objects | select(.batched == null and ('"$2"'))) | group_by(.area // "")[]
     | . as $g | range(0; length; $m) | "\($g[0].area // "")\u001f\($g[.:. + $m] | map(.id) | join(" "))"' "$SELFHEALS" 2>/dev/null)
   return "$rc"
 }

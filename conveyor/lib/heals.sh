@@ -3,7 +3,7 @@
 # lists existed. The judge sorts each finding by what its failure does, never by how likely it is (HARMRULE, lib/review.sh): a harm finding
 # is built at once, as a follow-up; a self-heals, cleanup or already guarded one goes to the self-heals list, and a docs drift one to the docs
 # list (healsadd(), lib/followups.sh). Each list is fixed one area at a time: healsbatch() files cards with an area's entries as their scope
-# (the self-heals list's at most HEALSBATCHMAX a card; the docs list's in one card).
+# (the self-heals list's at most the rule Batch card size, healsbatchmax(), a card; the docs list's in one card).
 . "${BASH_SOURCE[0]%/*}/healspos.sh" && . "${BASH_SOURCE[0]%/*}/healsharmagain.sh" || return 1 # healsmap(), HEALSPOSJQ: where an entry points (healsgroups()); healsharmone(): healsharm()'s card of one entry; healsharmagain(): `heals harm --again`
 . "${BASH_SOURCE[0]%/*}/healsharmbatch.sh" && . "${BASH_SOURCE[0]%/*}/healsrejudge.sh" || return 1 # healsharmbatch(): the loop's harm batch cards; healsrejudge(): the one-time fill of heal; healsfixed(): the close of entries main fixes; healsbatchgone(): the close of an ended batch card's entries
 . "${BASH_SOURCE[0]%/*}/healsselfbatch.sh" || return 1 # healsselfbatch(): the loop's Self-heals batch cards
@@ -34,8 +34,8 @@ healslocks() {
 }
 # `conveyor.sh heals batch <area | ->` (the Board's Self-heals panel, "File a batch card"): one audit card for the
 # entries of the self-heals list in <area> (an area label; - for the entries with none) that no batch card holds yet
-# and whose card has ended (below), with them as its scope; more than HEALSBATCHMAX of them go to several cards of at
-# most HEALSBATCHMAX each, grouped by file, line and test file (healsgroups()), each filed as below with its own entries, its title
+# and whose card has ended (below), with them as its scope; more than healsbatchmax() of them go to several cards of at
+# most that many each, grouped by file, line and test file (healsgroups()), each filed as below with its own entries, its title
 # "<kind>: <area> (<i> of <n>, <k> findings)" (or --title's text and " (<i> of <n>)"), a line each, then a line of
 # them all. With docs (`conveyor.sh heals docs <area | ->`, the
 # Board's "File a docs sweep card", and the loop: healssweep()), one docs sweep card for the entries of the docs
@@ -139,7 +139,7 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
     k=$(jq length <<<"$es")
     [ "$k" -gt 0 ] || [ -z "$count" ] || { echo 0; exit 0; }
     [ "$k" -gt 0 ] || { echo "conveyor: the $what holds no open entry in ${a:-no area}$([ "$w" = 0 ] || echo " whose card has ended ($w wait for theirs to land or close)"); nothing filed" >&2; exit 2; }
-    # The self-heals list's entries go to cards of at most HEALSBATCHMAX entries (healsgroups()); a docs sweep is one card.
+    # The self-heals list's entries go to cards of at most healsbatchmax() entries (healsgroups()); a docs sweep is one card.
     if [ "$lf" = "$DOCSDRIFT" ]; then cards=$(jq -c '[.]' <<<"$es"); else cards=$(healsgroups "$es") || { echo "conveyor: the entries could not be grouped by file; nothing filed" >&2; exit 1; }; fi
     m=$k n=$(jq length <<<"$cards") said="$([ "$w" = 0 ] || echo "; $w wait for their card to land or close and stay on the list")"
     [ -z "$count" ] || { echo "$n"; exit 0; }
@@ -149,15 +149,27 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
     done
     [ "$n" = 1 ] || echo "conveyor: filed $n batch cards for $m entries of ${a:-no area}$said" ) 9>>"$lf.lock"
 }
-HEALSBATCHMAX=10 # entries: the most one batch card of the self-heals list holds
-# The cards of a batch (healsbatch()), a JSON list of lists of the entries <entries json>, of at most HEALSBATCHMAX
+# The rule Batch card size: the most entries one batch card of the self-heals list holds, the control record's
+# rules.batchsize (a whole number from 1 to 20, which ctlcheck(), lib/control.sh, tests; control-defaults.json's 10 in
+# a record with no such key), or 10 when the record cannot be read. A whole number written with a point (5.0, which
+# ctlcheck() takes) reads as that number. Each filing reads it once: healsgroups(), or healsbatchareas()
+# (lib/healsharmbatch.sh), which hands its read to healsgroups() through HEALSBATCHN, so a card already filed keeps
+# its entries.
+healsbatchmax() {
+  local n
+  n=$(ctl 2>/dev/null | jq -r '.rules.batchsize | select(type == "number" and . == floor and . >= 1 and . <= 20) | floor' 2>/dev/null)
+  [[ $n =~ ^[1-9][0-9]?$ ]] || n=10
+  echo "$n"
+}
+# The cards of a batch (healsbatch()), a JSON list of lists of the entries <entries json>, of at most healsbatchmax()
 # entries each. "Soonest to leave" is healsexpiry()'s order: oldest seen, else time; an entry with neither last.
 # - Clusters: the entries of a file the test map names (healsmap(), lib/healspos.sh: a source, a test file or a shared
 #   source of the pack's test.map, such as .conveyor/engine-areas.json) sorted by the line of the file's first
 #   file:line in the finding; a run of entries each within 40 lines of the one before is one cluster. The file's
 #   entries with no file:line are one more cluster. An entry with no file (fileof, lib/areas.sh), or in a file the map
 #   does not name, is grouped by its file alone, soonest to leave first, as before the map was read. A cluster of more
-#   than HEALSBATCHMAX is cut in its order (line, else soonest to leave) into parts of HEALSBATCHMAX.
+#   than healsbatchmax() (or HEALSBATCHN, the size a loop step read for its filing) is cut in its order (line, else
+#   soonest to leave) into parts of that size.
 # - Groups: the clusters of a source file the map maps to test files (the file of the cluster soonest to leave first)
 #   take the clusters of those test files that no group took yet, after them; before any other cluster is a group of
 #   its own, so a test file's cluster that leaves first still goes with its source. A group is cut between its
@@ -170,10 +182,11 @@ HEALSBATCHMAX=10 # entries: the most one batch card of the self-heals list holds
 # A test map that is off, not made or cannot be read pairs no file and clusters no line. Fails when the area map
 # cannot be read.
 healsgroups() { # <entries json>
-  local m
+  local m max=${HEALSBATCHN:-}
   m=$(areamap) || return 1
+  [[ $max =~ ^[1-9][0-9]?$ ]] || max=$(healsbatchmax)
   # The map goes to jq as a file, not an argument: a project's map can be over the 128 KiB Linux takes in one.
-  jq -c --argjson m "$m" --slurpfile tm <(healsmap) --arg c "${CARDS:-}" --argjson max "$HEALSBATCHMAX" "$AREAJQ$HEALSPOSJQ"'
+  jq -c --argjson m "$m" --slurpfile tm <(healsmap) --arg c "${CARDS:-}" --argjson max "$max" "$AREAJQ$HEALSPOSJQ"'
     def leave: try ((.seen // .time) | fromdateiso8601) catch 1e18;
     def segs($a; $b): if $a == null or $b == null then 0 else ($a | split("/")) as $x | ($b | split("/")) as $y
       | ([$x, $y] | map(length) | min) as $n | first((range(0; $n) | select($x[.] != $y[.])), $n) end;
