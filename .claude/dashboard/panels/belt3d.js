@@ -44,8 +44,9 @@
   const SHOWN = 3;  // cards a bay shows
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   // What a card waits on: #N of its project (a number), or "owner/repo#N" of another repository (a string), as said.
-  // Another repository's issue as the engine's farneeds writes it: "owner/repo#N", or "repo #N" of the same owner.
-  const dep = (v) => num(v) || (typeof v === 'string' && /^(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#|(?=[0-9_.-]*[A-Za-z])[A-Za-z0-9_.-]+ #)\d+$/.test(v));
+  // Another repository's issue as the engine's farneeds writes it: "owner/repo#N", or "repo #N" of the same owner, read
+  // by the Board's one reader of these forms (ctx.text.issueRef).
+  const dep = (v) => (num(v) || typeof v === 'string') && view.ctx.text.issueRef(null, v) !== null;
   const ref = (n) => (typeof n === 'string' ? n : `#${n}`);
   const arr = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
   const str = (v) => (typeof v === 'string' ? v : '');
@@ -452,7 +453,12 @@
     // Closed, it is out of sight and inert: nothing in it takes the focus. The old text stays while it slides away.
     if (!c) { view.pin = null; box.classList.remove('open'); box.toggleAttribute('inert', true); return; }
     const ctx = view.ctx, h = ctx.h;
-    const sig = JSON.stringify([c, view.multi, status(c), time(c)]);
+    // Each card it waits on as its line draws it (dep, below): a change of that card alone draws the details again.
+    const on = [...(c.kind === 'run' && c.waitsOn !== null && c.waitsOn !== undefined ? [c.waitsOn] : []), ...(c.waitsFor || [])].map((n) => {
+      const d = find(c, n);
+      return d && [d.url, d.title, chipWord(d) || status(d), shownKind(d)];
+    });
+    const sig = JSON.stringify([c, view.multi, status(c), time(c), on]);
     box.classList.add('open');
     box.toggleAttribute('inert', false);
     if (sig === view.detailSig) return;
@@ -464,8 +470,8 @@
     const chip = h('p', `b3-chip b3-c-${shownKind(c)}`);
     chip.append(h('i'), chipWord(c) || say(c));
     const six = h('ol', 'b3-six');
-    // A card of a project that skips the Test step (testSkip) lists no Test step, as its track on the belt does, but
-    // a Test step that failed or is in work stays: it is the step the card stopped in.
+    // A card of a project that skips the Test step (testSkip) lists no Test step, but a Test step that failed or is in
+    // work stays: it is the step the card stopped in. (On the belt, a card whose Test step was skipped keeps it drawn.)
     c.steps.forEach((s, i) => {
       if (c.testSkip && i === 3 && s.state !== 'failed' && s.state !== 'now') return;
       const li = h('li', `s-${s.state}`), when = s.state === 'done' && num(s.sec) ? ctx.took(s.sec) : s.state === 'now' ? `${time(c)} so far${runs(c, s)}` : s.state === 'todo' ? '' : s.state;

@@ -37,11 +37,8 @@
   // A count of tokens: 950, 412k, 1.3M.
   const count = (n) => (n < 1000 ? `${n}` : n < 999500 ? `${Math.round(n / 1000)}k` : `${(n / 1e6).toFixed(1)}M`);
   function doing(c, ctx) {
-    // A card waiting on a same-file card runs no step: its track still names the landing it waits to begin.
-    if (c.step === 'waiting') {
-      const w = c.waitsOn && typeof c.waitsOn === 'object' ? c.waitsOn : {};
-      return `Waiting on ${typeof w.name === 'string' && w.name ? w.name : num(w.issue) ? `#${w.issue}` : 'a card'}${w.state ? ` (${w.state})` : ''}`;
-    }
+    // A card waiting runs no step: what it waits for (BELT_RULES.waitWords), though its track names the landing it waits to begin.
+    if (c.step === 'waiting') return ctx.cap(window.BELT_RULES.waitWords(c));
     // A fix is named by what started it (ctx.fixNow), never by the review it follows; its reason is the pill's hover.
     if (c.track && typeof c.track.label === 'string' && /^fix\b/.test(c.track.label)) { const f = ctx.fixNow(c.track); return f ? [f.name, f.why] : 'Fix'; }
     if (c.track && typeof c.track.label === 'string' && c.track.label) return ctx.cap(c.track.label);
@@ -246,7 +243,7 @@
     rows: 5,  // a card is four lines: five of them fill the panel's default length
     // Its help lines (app.js, panel()): the steps and the count, each under the part it explains. The judge's is in the
     // Card Inspector's Reviews tab, with the reviews (parts/belt-inspect.js).
-    help: [['.panel-head', 'afterend', 'Each card goes through Build, Review, Test, Land and Push. A project with Run the Test step Off has no Test. ▶ marks the step in work.'],
+    help: [['.panel-head', 'afterend', 'Each card goes through Build, Review, Land and Push, and Test when its project runs it. With Run the Test step Off, Test shows only on a card whose tests failed, run now or were skipped. ▶ marks the step in work.'],
       ['.panel-head', 'afterend', 'The count is cards building, of the Cards at once limit in Rules. Fix N is fix round N.']],
     // Every card on the belt counts against the cap, in any step and waiting or not, but one that lands (offCap)
     // or has landed and waits for its push or for its issue to close, as the Cards building tile of the head counts them
@@ -349,18 +346,13 @@
         // any token is read there is no figure, and when the running session's route reports no usage until it ends (atEnd), it says so.
         const tok = c.tokens && num(c.tokens.claude) && num(c.tokens.codex) ? c.tokens.claude + c.tokens.codex : null;
         // One unwrapped piece of the meta row, dollars and tokens together a held width (ct-shell.css, .live-cost): it counts on as refreshes come.
-        // A proof run that waits for a test slot (its live action, testrun.sh) runs no tests yet.
-        const slotWait = c.step === 'proof' && c.live && typeof c.live.action === 'string' && c.live.action.startsWith('waiting for a test slot');
         // The effort the step runs at beside its model, as the seat lines name it (board.js seatText()); none known, the model alone.
         // A card the snapshot reader added from the card records (fromRecords: in no full build yet) has no model or
-        // cost yet: the next snapshot gives them.
-        // A card whose last test line was skipped (testSkipped: the rule Skip the Test step, or Test step at Off with 1
-        // card, teststep=solo, with the card alone on the belt) ran no test: it waits to land, in Test or Landing. A Test step in work (now: a
-        // run after that skip, as when main moved and the rule changed) runs its tests, and says so.
+        // cost yet: the next snapshot gives them. A step with no model says what it does (BELT_RULES.idleWords). A
+        // card whose test was skipped (BELT_RULES.testSkippedNow) ran no test.
         const t = c.track && typeof c.track === 'object' ? c.track : null;
-        const testNow = !!(t && Array.isArray(t.steps) && t.steps[3] && t.steps[3].state === 'now');
-        const skipped = c.testSkipped === true && !testNow;
-        const model = c.fromRecords === true ? 'new card: details come with the next snapshot' : (c.model ?`${ctx.modelName(c.model, c.repo)}${typeof c.effort === 'string' && c.effort ? ` at ${c.effort}` : ''}` : '') || (slotWait ? 'waiting for a test slot' : skipped && (c.step === 'tests' || c.step === 'landing') ? 'waiting to land' : c.step === 'tests' || c.step === 'proof' ? 'running tests' : 'no AI model in this step');
+        const skipped = window.BELT_RULES.testSkippedNow(c);
+        const model = c.fromRecords === true ? 'new card: details come with the next snapshot' : (c.model ?`${ctx.modelName(c.model, c.repo)}${typeof c.effort === 'string' && c.effort ? ` at ${c.effort}` : ''}` : '') || window.BELT_RULES.idleWords(c);
         // The meta line, each piece kept as its node while what it shows is as it was (pieces): when the card was picked
         // up and its overall time, the step's pill (in the bad colour after a failed push), the time in this step while
         // a step runs (runs), the project, the model and the cost. The dollars are drawn again only when they changed

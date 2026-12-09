@@ -692,7 +692,8 @@ button, input { font: inherit; color: inherit; }
 .output-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-1); }
 .output-note { color: var(--muted); }
 
-/* A card's track: the six steps Build, Review, Fix, Test, Land, Push (no Test for a project that skips it) in a row, joined by bars that fill as
+/* A card's track: the six steps Build, Review, Fix, Test, Land, Push (no Test for a project that skips it, but a Test step
+   that failed or is in work, and on the belt one that was skipped) in a row, joined by bars that fill as
    the card moves on, so the track reads as one bar of progress from left to right. Each state has a mark of its own
    shape (never colour alone): done ✓ with its time, now ▶ lit with its running time, to come · muted, skipped – and
    failed ✗. The step in progress beats now and then (belt.js); never under reduced motion. */

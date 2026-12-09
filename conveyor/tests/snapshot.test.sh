@@ -542,17 +542,6 @@ t_snapfeedissues() {
   [ ! -e "$f/issues" ] || fail "the hook did not remove the feed's issues file"
 }
 
-# snapback: the kept snapshot dated 20 s back, so a line stamped now is one since its build. snapkept: a plain
-# `snapshot` read with the kept lock held, so no build replaces the kept snapshot while it is read.
-snapback() {
-  local t; printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) - 20))
-  touch -t "$t" "$ST/snapshot.json" "$ST/snapshot.json.at" || fail "the kept snapshot's time could not be set"
-}
-snapkept() {
-  local lk rc; exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
-  loop snapshot; rc=$?; exec {lk}>&-; return $rc
-}
-
 # Self-heals list, two bugs of snapsame() (commands/snapshot.sh), which keeps an idle kept snapshot for up to SNAPIDLE
 # seconds while its inputs are the same. It is called as `conveyor.sh snapshot` loads it (its EXIT trap, after
 # `snapshot --times` exits): the writer that calls it runs in the background, and its one outcome a read could see is

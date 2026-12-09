@@ -508,6 +508,12 @@ ASKSNOW=' | (.needsYou | objects | .asks | arrays) |= map(.card as $c | select((
 # time of the step before.
 STEPSNOW=' | (.belt | arrays) |= map(if type == "object" and (.card | type) == "string" and ($r.steps[.card].step | type) == "string" and .step != $r.steps[.card].step
     then .step = $r.steps[.card].step | .stepAt = $r.steps[.card].at else . end)'
+# snapprint()'s filter, after the started cards, of the acts of each belt row whose card has a line since (snapacts()):
+# land and fix the build read stay while the card's Test step's start is still its last start or closing line, and
+# shut is there when `shut` ends the card now. Bug: the row kept the build's acts, so the Board offered Stop, keep work
+# and Start over on a card that began landing since (shut refuses it), and none on a card started since (shut takes it).
+ACTSNOW=' | (.belt | arrays) |= map(if type == "object" and (.card | type) == "string" and ($r.acts[.card] | type) == "object"
+    then $r.acts[.card] as $a | .acts = ([.acts | arrays | .[] | select($a.test == true and IN("land", "fix"))] + if $a.shut == true then ["shut"] else [] end) else . end)'
 # snapprint()'s filter, after the started cards, of a push block's fix card (health.pushError.fix) with a line since
 # (recordsNow's holds): its state is the one health gives (holder(), pylib/snapshot/health.py), and needsYou is true
 # when no loop runs or that state asks the owner. A fix card on the kept belt that blocked since was else in its
@@ -591,6 +597,27 @@ KEPTBY=' | ([.belt | arrays | .[] | objects | select(.card | strings) | {key: .c
       | ([.open | objects | .issues | arrays | .[] | objects | select(.issue | numbers) | {key: (.issue | tostring), value: ({by, from} | with_entries(select(.value != null)))}] | from_entries) as $kbi
       | ([.queue | objects | .cards | arrays | .[] | objects | select(.from | strings) | {from} as $f | (.pins // [.card])[] | strings | {key: ., value: $f}] | from_entries) as $kbe
       | def bykept: $kbc[.card | strings] // (if (.issue // 0) == 0 then [(.entry, .card) | strings | $kbe[.] // empty] | first // {} else $kbi[.issue | tostring] // {} end); .'
+# recordsNow (<r>, recordsnow()) with acts: of each card with a line since (its lines), read from all its lines in the
+# records, {shut, test}. shut: `shut` ends it now, as shutopen() decides (lib/run.sh): stuckcard <card> any finds the
+# worktree line that names its process and no closing or pushed line, and shutends() takes the step that gives (not a
+# land step but a wait for room under the cap, nor a card that has begun filing). test: its last start or closing line
+# is its Test step's start (skiprun()'s records part, lib/skiptests.sh). ACTSNOW sets them on the card's belt row.
+# Fails, printing nothing, when there are none to read.
+snapacts() { # <r>
+  local ids
+  ids=$(jq -r '.lines | arrays | .[] | strings | "{\"card\":\"\(.)\","' <<<"$1" 2>/dev/null) && [ -n "$ids" ] || return 1
+  LC_ALL=C grep -F -- "$ids" "$STATE" | jq -cnR --slurpfile rs <(printf '%s' "$1") '[inputs | fromjson? | objects | select((.card | type) == "string")]
+    | group_by(.card) | map(.[0].card as $c | map(select(.card == $c))
+      | map(select(.step != "push" and ((.step == "start" and (.of == "fit" or .of == "lint")) | not))) as $l
+      | ($l | map(select((.step == "worktree" or (.step == "start" and .of == "split")) and (.pid | type) == "number" and (.started | type) == "string")) | last) as $w
+      | ($l | last | if . == null then null elif .step == "start" then .of elif .step | IN("build", "fix", "rebase") then "review" elif .step == "brief" then "build"
+          elif .step == "review" then (if .result == "GO" then "test" else "fix" end) elif .step == "test" then (if .result == "fail" then "fix" else "land" end) else .step end) as $s
+      | (map(select(.step == "start")) | last | .of // "none") as $q | (last | if .step == "start" then .waitFor // "none" else "none" end) as $wf
+      | (map(select(.step | IN("start", "landed", "closed", "blocked"))) | last) as $m
+      | {key: $c, value: {shut: ($w != null and all($l[]; .step | IN("landed", "closed", "blocked", "pushed") | not) and (.[0].issue | tostring | test("^[0-9]+$"))
+          and ((($s == "land" and $wf != "cap") or $q == "file") | not)),
+        test: ($m != null and $m.step == "start" and $m.of == "test" and ($m.before // "") == "")}}) | from_entries | $rs[0] + {acts: .}'
+}
 snapprint() {
   local k s m now newer=false ctl=false at rn='' r='' off=''
   [ "$KEPTREAD" -nt "$KEPT" ] && off=$KEPTREAD
@@ -614,6 +641,7 @@ snapprint() {
         then . + {foreman: ($fn[.card] | {note: ((.note | strings) // ""), ask: (.ask == true), since: ((.since | strings) // null)})} else . end);'
   if [ "$newer" = true ] || [ "$SAYS" -nt "$KEPT" ]; then
     r=$(recordsnow "$at" "$off" 2>/dev/null) && [ -n "$r" ] || r=null
+    [[ $r != *'"lines":["'* ]] || ! rr=$(snapacts "$r") || [ -z "$rr" ] || r=$rr
     [ -z "$nf" ] || [[ $r != '{'* ]] || ! rr=$(jq -c --rawfile fn <(printf '%s' "$nj") "$na$nf"' if (.blocked | type) == "array" then .blocked |= noted(null) else . end' <<<"$r") || r=$rr
     rn="\"recordsNow\":$r,"
   fi
@@ -673,7 +701,7 @@ snapprint() {
                 | if (.landedOpen | type) == "number" then .landedOpen -= $lo else .labelOrRule -= $lo end | .belt += ($g | length)) else . end)
       | ([$r.blocked, $r.waiting | arrays | .[].card | strings]) as $now
       | (.needsYou | objects | (.waiting, .blocked) | arrays) |= map(select(.push == true or (.issue | IN($n[]) | not) or (.card | IN($now[]))))'
-  [[ $r != *'"holds":{"'* ]] || jf+=$FIXHOLDNOW; [ -z "$am" ] || jf+=$ANSNOW
+  [[ $r != *'"holds":{"'* ]] || jf+=$FIXHOLDNOW; [ -z "$am" ] || jf+=$ANSNOW; [[ $r != *'"acts":{"'* ]] || jf+=$ACTSNOW
   # recordsNow and the filter go by file (-f) too: either can be more than one argument may be (Linux: 128 KiB). Both are written by printf, a builtin (#2609).
   if [ "$jf" != . ]; then jq -c --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") --rawfile am <(printf '%s' "$am") --rawfile ctl <(printf '%s' "$ct") --rawfile pb <(printf '%s' "$pb") -f <(printf '%s' "$SNAPDEFS"'$rs[0] as $r | '"$na$jf") "$KEPT" | tail -c +2
   else tail -c +2 "$KEPT"; fi

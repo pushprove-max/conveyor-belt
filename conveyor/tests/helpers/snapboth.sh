@@ -21,3 +21,13 @@ snapfresh() {
     # Not exec: a case's python3 function (snapsum_route(), snapsum.test.sh) runs before the program on PATH.
     PYTHONPATH=$SRC python3 -S -m pylib.snapshot "$ST" "${SNAPARGS[@]}" < /dev/null )
 }
+# snapback: the kept snapshot dated 20 s back, so a line stamped now is one since its build. snapkept: a plain
+# `snapshot` read with the kept lock held, so no build replaces the kept snapshot while it is read.
+snapback() {
+  local t; printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) - 20))
+  touch -t "$t" "$ST/snapshot.json" "$ST/snapshot.json.at" || fail "the kept snapshot's time could not be set"
+}
+snapkept() {
+  local lk rc; exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
+  loop snapshot; rc=$?; exec {lk}>&-; return $rc
+}

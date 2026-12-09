@@ -3,7 +3,8 @@
 // page: the Stages column a card is in, the columns, the Push column's box of each project, the follow-ups queued
 // and held in scope, the words of a card's
 // split, of its slot beyond the cap and of what it does while it waits behind another card, its Done-when count, the judge's full breakdown of a review and its chips' lists (JUDGE), what came of a finding's fix, the Card Inspector's tabs
-// and the chip of the review that passed before a card gets ready to land.
+// and the chip of the review that passed before a card gets ready to land, the words of a waiting row, whether a
+// card's skipped test still holds and what a row says in place of a model.
 // Each takes data and gives data: window.BELT_RULES holds them. dashboard-logic.ct2-belt.test.mjs tests them.
 (() => {
   'use strict';
@@ -131,5 +132,34 @@
     const b = t && typeof t === 'object' ? t.back : null;
     return b && typeof b === 'object' && typeof b.reason === 'string' && b.reason ? [['Back to Build', 'warn'], [b.reason, 'warn']] : null;
   }
-  window.BELT_RULES = { STAGES, FIXES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, passedChip, backChips };
+  // The words of a belt row of card c in step waiting (the pill of panels/belt.js doing()). A wait its track names
+  // (track.jq's label of a Test or Land start line with waitFor: "waiting for the landing turn", "waiting for room under
+  // the card cap", "waiting for the release") is said as the track says it: landwait() (lib/claim.sh) writes a live
+  // waits.on too, which makes its step waiting. Else it waits on a same-file card, and says which, with its state.
+  function waitWords(c) {
+    const o = c && typeof c === 'object' ? c : {};
+    const l = o.track && typeof o.track === 'object' ? o.track.label : null;
+    if (typeof l === 'string' && /^waiting for \S/.test(l)) return l;
+    const w = o.waitsOn && typeof o.waitsOn === 'object' ? o.waitsOn : {};
+    return `waiting on ${typeof w.name === 'string' && w.name ? w.name : num(w.issue) ? `#${w.issue}` : 'a card'}${w.state ? ` (${w.state})` : ''}`;
+  }
+  // Whether card c's last test line was skipped and no Test run is in work since (testSkipped: the rule Skip the Test
+  // step, or Test step at Off with 1 card, teststep=solo, with the card alone on the belt): it ran no test and waits to
+  // land. A Test step in work (now: a run after that skip, as when main moved and the rule changed) runs its tests.
+  function testSkippedNow(c) {
+    const t = c && typeof c === 'object' && c.track && typeof c.track === 'object' ? c.track : null;
+    return !!c && c.testSkipped === true && !(t && list(t.steps)[3] && t.steps[3].state === 'now');
+  }
+  // What a belt row of card c says in place of a model, when its step runs none: a proof run that waits for a test slot
+  // (its live action, testrun.sh), a card whose test was skipped, a step that runs tests, else no model. A card that
+  // gets ready to land after a review (its Land step running with ready, track.jq ready: the fit check, the lint, a
+  // wait) runs no test, though its step can still read tests (rowsview.py x.at).
+  function idleWords(c) {
+    const o = c && typeof c === 'object' ? c : {};
+    if (o.step === 'proof' && o.live && typeof o.live.action === 'string' && o.live.action.startsWith('waiting for a test slot')) return 'waiting for a test slot';
+    if (testSkippedNow(o) && (o.step === 'tests' || o.step === 'landing')) return 'waiting to land';
+    const ready = o.track && typeof o.track === 'object' && list(o.track.steps).some((s) => s && s.name === 'Land' && s.state === 'now' && s.ready === true);
+    return (o.step === 'tests' && !ready) || o.step === 'proof' ? 'running tests' : 'no AI model in this step';
+  }
+  window.BELT_RULES = { STAGES, FIXES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, passedChip, backChips, waitWords, testSkippedNow, idleWords };
 })();

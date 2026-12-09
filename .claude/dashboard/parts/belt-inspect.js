@@ -325,7 +325,9 @@
   function drawReviews(ctx, c, panel) {
     const h = ctx.h, RV = window.DASH_APP.use('belt-reviews', {}), all = Array.isArray(c.reviews) ? c.reviews.filter((r) => r && typeof r === 'object') : [];
     if (panel.dataset.tab !== 'reviews') panel.replaceChildren();
-    const items = all.map((r, i) => ({ r, i, key: `${i}:${JSON.stringify(r)}` }));
+    // A block's key is the review as it draws it: fixed (track.jq, false to true once its fix starts) is drawn by no
+    // part of it, so a fix that starts keeps the block.
+    const items = all.map((r, i) => ({ r, i, key: `${i}:${JSON.stringify({ ...r, fixed: undefined })}` }));
     const facts = (box) => { Object.assign(box, { ctx, c, count: all.length }); return JSON.stringify([all.length, [...ctx.filedOf(c.track, c.earlier)]]); };
     ctx.list(panel, items, (x) => x.key, ({ r, i }) => {
       const box = h('section', 'insp-review'), e = ctx.loopEnd(r);

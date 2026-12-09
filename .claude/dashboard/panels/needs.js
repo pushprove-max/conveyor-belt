@@ -15,7 +15,7 @@
 // the ones its records hold blocked now: dashboard.sh; a card only the records hold has fromRecords true, and no track or
 // reviews, and its row shows them in place once a snapshot gives the whole card)}. A group that was not read says so; it is never "nothing". A card
 // comes with its reviews and its track, as `conveyor.sh snapshot` gives them: a blocked card is off the
-// belt, so the step it failed at, with the seconds that step ran, is shown here on its steps (no Test with testSkip true; a change of the rule shows in the kept row). There is no main
+// belt, so the step it failed at, with the seconds that step ran, is shown here on its steps (no Test with testSkip true, but a Test step that failed or is in work; a change of the rule shows in the kept row). There is no main
 // session any more: an answer that is recorded is done, and nothing is listed as unsent. It stays on
 // Overview whatever its cause. A card waiting for the owner's yes is answered here too: the reviewer's sentence,
 // the files it changed, the project's own screenshots of that change when it kept some (parts/needs-shots.js), and Approve,
@@ -294,8 +294,8 @@ window.DASH_APP.panel({
       li.append(meta, ...history(c), yesActions(c));
       return li;
     };
-    // A card's track and reviews: the step it stopped in (counted among the steps drawn) and how long it ran, its steps as the belt panel draws them (no
-    // Test with testSkip), every recorded step on demand (drawn on its first open, ctx.trackShell, from the kept row's card of the last draw, li.card; and again, open, while the owner has it open: a row drawn anew for its card keeps it open), and one line a finished review.
+    // A card's track and reviews: the step it stopped in (counted among the steps drawn) and how long it ran, its steps as ctx.track draws them (no
+    // Test with testSkip, but a Test step that failed or is in work), every recorded step on demand (drawn on its first open, ctx.trackShell, from the kept row's card of the last draw, li.card; and again, open, while the owner has it open: a row drawn anew for its card keeps it open), and one line a finished review.
     const history = (c) => {
       const out = [], track = h('ol', 'track6');
       const steps = ctx.track(track, c.track, c.testSkip), at = steps ? steps.map((s) => s.state).lastIndexOf('failed') : -1;
