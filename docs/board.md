@@ -1312,7 +1312,7 @@ is not removed either: **Next**, or the change on Lanes that sets the copied Car
 and names the lane.
 When a rule shows a change that is not saved yet, such as an SSH box for **Release suite runs on** or models added in
 **Auto-pick models by card group**, **Keep this value** and **Next** do not set it. The setup tells you to save or cancel that change
-first.
+first. When you type the saved SSH target and folder again, there is no change to save.
 
 Each choice is saved when you click it. A model is saved when you pick it, with no **Save**. If you leave before the
 end, the rules you set stay set.
@@ -1586,7 +1586,7 @@ one control, and the value in force is the selected part.
      when it shows the devbox. When you are not logged in, the row shows the command `devbox login` to run in a
      terminal on the build machine, and **Check the box** stays off. The Board reads the login again with each
      refresh, so the button comes on after you log in. For a Linux box, type the **ssh target** and the **Folder
-     there**, then press **Use this box**. **Check the box** stays off while you edit the target and has not saved it.
+     there**, then press **Use this box**. **Check the box** stays off while you edit the target and has not saved it. When you type the saved target and folder again, it comes on.
      **Check the box** shows each line of `suite-machine check` with "ok" or "missing". When the host does not run the
      check, the row shows its reply one line a row, with **Copy the reply**. For a devbox with a box named, the check
      reads the account's list and does not ask for a box. With no box named, an admin's check also asks the account
@@ -3327,13 +3327,16 @@ two side by side. With fewer than 3 shared tasks it shows only the tokens, the m
 **Live Run** shows the run that goes now. The verdict says whether the run is on time and on budget against its
 estimate, with the tasks done, the time left at this pace, the cost so far and the usage guard: the share of the week
 that the guard has left, and the share that the rest of the run needs at the pace of its tasks so far. Both are "not
-kept" for a run from before the engine kept them. A result that the run
+kept" for a run from before the engine kept them. When the cost so far is "partial", the verdict does not say whether
+the run is on budget: it says that the run spent at least that cost, and the cost spent so far says "partial" in
+place of its share of the estimate. A result that the run
 reuses takes no time and costs nothing: the time left and the estimate count only the tasks that the run runs. A run
 with `--again` reuses no result, so they count each of its tasks. Four figures give the same: the task runs done, the
 time left at this pace, the cost spent so far, and **Not run**, the number of task runs that did not run. When there are
 some, **Not run** has a chip for each cause and "tried again next run". **Tasks by arm** has a row for each task and a column for each arm: resolved, unresolved, not run, waiting, or
 the step and minutes of the work now. **Score so far** gives each arm's resolved count on the tasks that every arm
-graded, with its 95% range. A task that an arm did not run is left out for every arm. **Events tail**, under the two boxes, is a terminal box with the last events of the run, newest first: a line for each event, with its time, arm, task and result. **Stop the run** stops the
+graded, with its 95% range. A task that an arm did not run is left out for every arm. With no such task, the range has
+no point. **Events tail**, under the two boxes, is a terminal box with the last events of the run, newest first: a line for each event, with its time, arm, task and result. When a new event comes, the box stays where you scrolled it. **Stop the run** stops the
 whole run: the work in progress and the tasks that it did not reach yet. Finished results stay. After you click it,
 the button stays off until the build machine has ended the run and its containers. The page shows no answer to it, only a refusal. A
 Stop names its run, so a late Stop never stops a newer run.
@@ -3352,7 +3355,7 @@ tests (for example "2 of 2 fail-to-pass · 41 of 41 pass-to-pass") and a note: t
 not kept" when the steps keep no time). Each part of the bar shows the step's name. Under the bar, each step shows its
 name, the result of a review or a test as a chip, and **Model** and **Tokens**, for example "300k tok", when they are
 kept. **The review, in full** is folded. **This task over time** has a dot for each
-run of the Conveyor arm on the task, by version. The facts give the repository, the difficulty, the size of the
+of the newest runs of the Conveyor arm that graded the task, by version, and a dot for the newest run of each older version. The facts give the repository, the difficulty, the size of the
 reference fix and the task image, for example "4.1 GB, kept", or "not kept" for a result from before the engine kept
 the size. Under the facts, **Back to** opens the page that you opened the task from, or **Scoreboard** when you open
 the task from a link. After the browser's Back or Forward, it names the page of the task shown. **Switch task** opens another shared task. Three more buttons follow:
@@ -3362,14 +3365,15 @@ the task from a link. After the browser's Back or Forward, it names the page of 
 - **Open the logs** shows the end of the log that each arm kept for the task: the output of its run on the task, in
   a terminal box with numbered lines, **Copy** and **Wrap**, and its failure lines on top. An arm that kept no log is
   left out. Click it again to close it.
-- **Run this task again** queues a run of this one task on the arms that ran it, on the engine that they ran, as
-  **Start the run** does, and shows no line when it starts. The run keeps its results apart from the saved
+- **Run this task again** queues a run of this one task on the arms that ran it, on the engine that they ran and with
+  the task set and limits of their run, as **Start the run** does, and shows no line when it starts. The run keeps its results apart from the saved
   ones, and does not replace them. When it ends, the Board reads its result of the task as the newest of each arm, so
   the pages and the Scoreboard show it. It stays off in these cases:
   - A run goes.
   - The task is not in the pinned order.
   - No arm reached the task.
   - The Conveyor arms ran the task on two engines, or on one that is not known: a run takes one engine.
+  - The arms ran the task with different task sets or limits: a run takes one of each.
   - The Board waits for the answer to an action that you sent.
 
   When it is off, a line under the buttons says why. When the build machine refuses the run, a line under the buttons
@@ -3379,7 +3383,8 @@ the task from a link. After the browser's Back or Forward, it names the page of 
 
 **Task Map** shows all the tasks of SWE-bench Verified, grouped by repository, a square for each task. Each repository's name has count tiles for its tasks and for the tasks that ran. A square is
 coloured by how many arms resolve the task, or by the result of one arm that you pick in **Colour by**. A grey square
-has not run yet. Point at a square to see the task. Click a square to open the task on **Task**.
+has not run yet. Point at a square to see the task. Click a square to open the task on **Task**. When the build
+machine has no task list for the default task set, the map shows only the tasks of the runs, and its heading says so.
 
 **Plan a Run** starts with the plan: the number of tasks and arms, and the smallest difference that the tasks can show.
 Under it is the question: **Does it work at all?** (5 tasks, the Conveyor arm), **Is one better than

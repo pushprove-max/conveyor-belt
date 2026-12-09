@@ -69,15 +69,18 @@
   // A command's or a test's output as the mockup's terminal box: a path to the card's folder (card) cut to ".", equal
   // lines in a row one line with ×N (foldLines, as the output box folds them), the count of failure lines and the first
   // of them on top, then one numbered row a line. Copy gives the text as it came: its paths and each repeat kept.
-  // was: the box this one replaces in a redraw: its Wrap stays as the reader set it.
+  // was: the box this one replaces in a redraw: its Wrap and the scroll of its lines stay as the reader set them (the
+  // scroll is put back once the new box is in the page, as a box out of the page has none).
   function termBox(text, { title = 'Output', card = '', was = null } = {}) {
     const raw = String(text ?? ''), folded = foldLines(raw, card), body = h('div', 't-body term-body');
     const all = raw.replace(/\s+$/, '').split('\n').length, fails = folded.filter((x) => failLine(x.text));
     folded.forEach((x, i) => body.append(termLine(x, i + 1)));
     const meta = folded.length === all ? linesSaid(all) : `${linesSaid(folded.length)} (${all} raw)`;
-    const wrap = Boolean(was && was.querySelector(':scope > .term-body.wrap'));
+    const old = was ? was.querySelector(':scope > .term-body') : null, wrap = Boolean(old && old.classList.contains('wrap'));
     const box = h('div', 'term-box');
     box.append(boxHead(title, meta, body, raw, wrap), ...(fails.length ? [termFails(fails)] : []), body);
+    const top = old ? old.scrollTop : 0;
+    if (top > 0) Promise.resolve().then(() => { if (body.isConnected) body.scrollTop = top; });
     return box;
   }
   // A code block (ctx.md's ``` block) with a numbered line each: the numbers are each line's data-n, drawn by CSS, so

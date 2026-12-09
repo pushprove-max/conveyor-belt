@@ -311,6 +311,58 @@ test('Live run: a task an arm did not run is left out for every arm, so all are 
   assert.equal(box(w, 'Score so far').querySelectorAll('.bench-ci')[1].title, '95% range 70% to 100%', 'the range is of 9 tasks, not 10');
 });
 
+// Bug it catches: with no task that every arm graded, Score so far drew each arm's range point at 0%, so each arm read as
+// resolving none.
+test('Live run, no task every arm graded: each range of Score so far has no point', async () => {
+  const s = BH.live();
+  s.shows[BH.LIVE].tasks.forEach((t) => { t.cells[1].result = 'not run: the image could not be fetched'; t.cells[1].resolved = false; });
+  const w = await opened(s), score = box(w, 'Score so far');
+  assert.equal(score.querySelectorAll('.bench-ci').length, 7, 'each arm still has its range');
+  assert.equal(score.querySelectorAll('.bench-ci-pt').length, 0, 'no range of 0 tasks has a point');
+});
+
+// Bug it catches: a partial cost (work that could not be priced left out) was judged against the estimate, so the run
+// read "on budget" on a figure that is not its whole cost.
+test('Live run, a partial cost so far: the verdict does not say on budget', async () => {
+  const s = BH.live();
+  s.shows[BH.LIVE].run.cost = { usd: 61.24, state: 'partial' };
+  const w = await opened(s);
+  assert.equal(text(q(w, '.bench-vv')), 'On time. 73 of 350 task runs done; about 7.6 h left.');
+});
+
+// Bug it catches: just after Start, the history listed the first run as running while the snapshot's live entry did not
+// yet, and Live run said "No run in progress." for a run that goes.
+test('Live run, the first run running in the history before the snapshot says so: the run shows', async () => {
+  const s = BH.live();
+  s.live = null; s.hist.runs = [s.hist.runs[0]];
+  const w = await opened(s, 'run');
+  assert.deepEqual(heads(w), [`${BH.LIVE} · 50 tasks × 7 arms`, 'Tasks by arm', 'Score so far']);
+});
+
+// Bug it catches: each new event drew the Events tail as a new box with its lines at the top, so a reader who scrolled
+// down in it was sent back to the top at each event.
+test('Live run: a new event keeps the scroll of the Events tail', async () => {
+  const w = bench(), s = BH.live(), d = BH.open(w, s);
+  await settle(); await settle();
+  const body = () => q(w, '.bench-tail .term-body'), was = body();
+  was.scrollTop = 120;
+  s.shows[BH.LIVE].tail.push({ at: iso(T0 - 60000), arm: 'conveyor', task: BH.LIVE_TASKS[11], event: 'Running agent' });
+  const x = JSON.parse(JSON.stringify(d));
+  x.panels.bench.data.bench.live.seq += 1;
+  next(w, x); await settle(); await settle();
+  assert.equal(page(w).querySelectorAll('.bench-tail .t-txt').length, 4, 'the new event is drawn');
+  assert.notEqual(body(), was, 'other lines are a new box');
+  assert.equal(body().scrollTop, 120, 'the new box keeps the scroll of the box it replaced');
+});
+
+// Bug it catches: the last run's Cost column showed a partial cost as the figure alone, which reads as the whole cost.
+test('Live run, the last run with a partial arm cost: its Cost cell says partial', async () => {
+  const s = BH.few();
+  s.shows[BH.FEW1].run.cols[0].cost = { usd: 0.5048, state: 'partial' };
+  const w = await opened(s, 'run');
+  assert.equal(rows(box(w, BH.FEW1))[0].at(-1), '$0.50partial');
+});
+
 // Bug it guards: with no run going the page was empty. It shows the last run, as the mockup's "Your data now" does: how
 // it ended, each arm's result, sessions, tokens, minutes and cost (not priced when none was kept), and its task.
 test('Live run, 2 runs of 1 task and none going: the last run, each arm on its task, and its task to open', async () => {
@@ -400,6 +452,37 @@ test('Task, 2 runs of 1 task: the verdict and Difficulty read as on any page, an
   assert.equal(text(q(w, '.bench-vw')), '5 of 5 arms resolve it. An easy task: it tells the arms apart only on cost and time.');
   assert.deepEqual(rows(q(w, '.bench-arms')).map((r) => r[3]), ['not kept', 'not kept', 'not kept', 'not kept', 'not kept']);
   assert.deepEqual(kv(box(w, 'This task over time')).slice(1), [['Difficulty', 'easy (resolved by 5 of 5 arms)'], ['Patch size', 'not kept'], ['Task image', 'not kept']]);
+});
+
+// Bug it catches: This task over time took the newest 12 Conveyor runs before it looked at the task, so 12 newer runs of
+// v1.8.0 pushed out the one run of v1.7.0.
+test('Task, 12 newer runs of one version: the one run of an older version keeps its dot', async () => {
+  const s = BH.study(), id8 = BH.OLDS[0][1], line = s.hist.runs.find((r) => r.id === id8);
+  for (let i = 0; i < 12; i += 1) { const l = { ...line, id: `r20261110T0000${String(i).padStart(2, '0')}-${i}` }; s.hist.runs.unshift(l); s.shows[l.id] = { ...s.shows[id8], run: l }; }
+  const w = await opened(s, 'task'), dots = Array.from(page(w).querySelectorAll('.bench-vd'), (d) => d.textContent);
+  assert.equal(dots.filter((v) => v === '1.8.0').length, 12, 'the newest 12 runs each have a dot');
+  assert.ok(dots.includes('1.7.0'), `the one v1.7.0 run has a dot: ${dots}`);
+});
+
+// Bug it catches: Run this task again sent no --settings, so a task kept with a taskTimeout of 7200 ran again on the
+// default limits, a results key the Scoreboard does not show.
+test('Task: Run this task again sends the limits of the run that its results are from', async () => {
+  const s = BH.study();
+  s.hist.runs.forEach((r) => { r.set = s.hist.set; r.limits = { ...s.hist.limits, taskTimeout: 7200 }; });
+  const w = await opened(s, 'task');
+  act(bp(w), 'run-again').click();
+  await settle();
+  const args = w.posts.splice(0).map((p) => p.body.args).find((a) => a[0] === 'run') || [], at = args.indexOf('--settings');
+  assert.deepEqual(at < 0 ? args : args.slice(at, at + 2), ['--settings', '{"taskTimeout":7200}']);
+});
+
+// Bug it catches: with no pinned order (the default set's task list not on the build machine) the map showed the tasks
+// of the runs alone under the heading "All 500 tasks".
+test('Task map with no pinned order: the heading names the tasks of the runs, not all 500', async () => {
+  const s = BH.study();
+  s.hist.order = [];
+  const w = await opened(s, 'map');
+  assert.deepEqual(heads(w), ['Coverage', 'The 50 tasks of the runs, by repository']);
 });
 
 // ---- Task map ----

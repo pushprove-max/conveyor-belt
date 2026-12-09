@@ -361,6 +361,22 @@ test('v2 Setup: a Serena box click sends, and an edit to a saved ssh box waits t
   assert.equal(step(w), '4. Testing & checks', 'onboard-next with the saved ssh target edited stays on the step');
 });
 
+// Bug it catches: an edit to the target of a saved ssh box stayed a draft after the saved target was typed back, so Keep
+// as shown and Next still asked to save or cancel a change that was no longer on screen.
+test('v2 Setup: a saved ssh target typed back is no draft, and Keep as shown sets the row', async () => {
+  const d = snap(null);
+  d.panels.rules.data.control.suiteMachine = { kind: 'ssh', target: 'ci@old.example.com' };
+  const w = rulesPage();
+  deliver(w, d);
+  await toStep(w, 'Testing & checks');
+  const target = act(box(w), 'suite-ssh-target'), type = (v) => { target.value = v; target.dispatchEvent(new w.Event('input', { bubbles: true })); };
+  type('ci@new.example.com');
+  type('ci@old.example.com');
+  assert.equal(rowOf(w, 'suite').querySelector('[data-draft="true"]'), null, 'suite-ssh-target typed back to the saved target leaves no draft mark');
+  assert.deepEqual(await sent(w, () => act(box(w), 'onboard-keep-suite').click()), [], 'onboard-keep-suite with the saved target typed back sends nothing');
+  assert.equal(rowOf(w, 'suite').dataset.set, 'true', 'onboard-keep-suite with the saved target typed back sets Release suite runs on');
+});
+
 // Bug: the setup draws every Rules panel row to read them and to show a step, and the Release suite row started its
 // devbox check from each draw: opening the Board for a project with a rule left to confirm could lease a Namespace
 // devbox before the step with that row was shown. The setup is drawn on the Rules destination only, whose Rules panel

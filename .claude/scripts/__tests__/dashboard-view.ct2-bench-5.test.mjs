@@ -152,3 +152,30 @@ test('Delete: a result shared only with a run deleted before is not counted as s
   await del(w, one, 1);
   assert.equal(text(act(bp(w), 'delete-runs')), `Click again: delete ${one}`, 'no result stays');
 });
+
+// Bug it catches: This task over time read the tasks of every Conveyor run, one request each, a run refused before it
+// graded any task (its history says 0 done) too, though such a run can add no dot.
+test('Task: This task over time sends no read for a Conveyor run that did no task', async () => {
+  const set = BH.study(), line = set.hist.runs.find((r) => r.id === BH.OLDS[0][1]), refused = [];
+  for (let i = 0; i < 13; i += 1) {
+    const id = `r20261110T0000${String(i).padStart(2, '0')}-${i}`;
+    refused.push(id);
+    set.hist.runs.unshift({ ...line, id, state: 'refused', cols: line.cols.map((c) => ({ ...c, done: 0, resolved: 0 })) });
+  }
+  const w = await opened(set), serve = w.benchBody, read = [];
+  w.benchBody = (url) => { read.push(url); return serve(url); };
+  go(w, 'task');
+  await settle(); await settle();
+  assert.deepEqual(read.filter((u) => refused.some((id) => u.endsWith(`&run=${id}`))), [], 'no run that did no task is read');
+  assert.ok(page(w).querySelectorAll('.bench-vd').length > 0, 'the graded runs still have their dots');
+});
+
+// Bug it catches: a partial cost (work that could not be priced left out) showed on Live run as the whole cost: Spent
+// so far said "21% of the estimate" and the verdict's line "Spent $61.24 of the $293 estimate".
+test('Live run, a partial cost so far: Spent so far and the verdict say the cost is partial', async () => {
+  const set = BH.live();
+  set.shows[BH.LIVE].run.cost = { usd: 61.24, state: 'partial' };
+  const w = await opened(set), spent = Array.from(page(w).querySelectorAll('.bench-stat')).find((s) => text(s.children[1]) === 'Spent so far');
+  assert.equal(text(spent.children[2]), 'partial: not all work priced');
+  assert.equal(text(page(w).querySelector('.bench-vw')), 'Spent at least $61.24, a partial cost: work that could not be priced is left out. The estimate is $293. The usage guard\'s week left: not kept.');
+});

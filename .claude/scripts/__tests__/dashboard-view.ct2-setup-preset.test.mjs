@@ -15,13 +15,13 @@ const CAREFUL = { id: 'careful', name: 'Careful', from: null, version: 1, set: {
 const FACTORY = { id: 'factory', name: 'Factory default', from: null, version: 1, set: { cap: 6, pushCheck: null, landAs: null, prMerge: null } };
 // sample, not set up, its record control-defaults.json with control over it, the pack's push.check on, push.landAs
 // main and push.prMerge button, the presets
-// given, and the preset picked (null: None), or with others ({<repo>: its control record}) the other projects of the
+// given, all on one build machine (host), and the preset picked (null: None), or with others ({<repo>: its control record}) the other projects of the
 // part and preset the one of them picked; the setup (its Review, opened, for a record that confirms rules) moved on to
 // the step whose name matches at, and the changes sent before it dropped.
 async function setupAt(control, presets, preset, at, others = {}) {
   const w = v2({ query: '?tab=rules&project=sample' }), d = full(), r = d.panels.rules.data;
   r.control = { ...clone(DEFAULTS), onboarded: null, ...control };
-  Object.assign(r, { repoUrl: 'https://github.com/example/sample-project', pushCheck: true, packLandAs: 'main', packPrMerge: 'button',
+  Object.assign(r, { repoUrl: 'https://github.com/example/sample-project', host: 'build.example.com', pushCheck: true, packLandAs: 'main', packPrMerge: 'button',
     presets: { file: 'presets.json', unread: null, presets: clone(presets), skipped: [], here: null } });
   r.others = Object.fromEntries(Object.entries(others).map(([repo, c]) => [repo, { ...clone(r), repo, others: undefined, control: c }]));
   deliver(w, d);
@@ -167,4 +167,15 @@ test('Setup Review: Next on Models & AI keeps the record\'s Build prompt lean', 
   const sends = await click(w, 'onboard-next');
   assert.deepEqual(sends.filter((p) => p.action === 'build-prompt'), [],
     `Next on Models & AI in a Review (record buildPrompt lean, onboarded rules [cap]) sends no build-prompt: ${JSON.stringify(sends)}`);
+});
+// Bug it catches: started from another project with another ssh target, an edit to the copied target typed back
+// turned Check the box on, though the target shown is not saved here: the check would read this project's saved box.
+test('Setup from a project: a copied ssh target typed back keeps Check the box off', async () => {
+  const w = await setupAt({ suiteMachine: { kind: 'ssh', target: 'ci@here.example.com' } }, [], 'widgetshop', /Testing/,
+    { widgetshop: { ...clone(DEFAULTS), onboarded: { at: '2026-11-01T00:00:00Z', rules: [] }, suiteMachine: { kind: 'ssh', target: 'ci@there.example.com' } } });
+  const target = act(box(w), 'suite-ssh-target'), type = (v) => { target.value = v; target.dispatchEvent(new w.Event('input', { bubbles: true })); };
+  assert.equal(target.value, 'ci@there.example.com', 'the setup shows the copied target');
+  type('ci@else.example.com');
+  type('ci@there.example.com');
+  assert.equal(act(box(w), 'suite-check').disabled, true, 'suite-check stays off with the copied target ci@there typed back (saved here: ci@here)');
 });

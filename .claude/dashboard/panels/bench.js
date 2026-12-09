@@ -80,8 +80,9 @@
   // A cost `bench swe` recorded: {usd, state}, known, estimate (an agent arm's tokens at its model's list price), partial
   // or unknown; anything else (a result from before costs were recorded) is unknown, never $0.
   const costOf = (c) => { const o = obj(c); return o && ['known', 'estimate', 'partial'].includes(o.state) && num(o.usd) !== null ? { usd: o.usd, state: o.state } : { usd: null, state: 'unknown' }; };
-  // A cost as a cell shows it: the figure alone, as the mockup does, whatever its state.
-  const costSaid = (c) => usd(costOf(c).usd);
+  // A cost as a cell shows it: the figure alone, as the mockup does; a partial one says partial under it, as the figure
+  // is not the whole cost.
+  const costSaid = (c) => { const k = costOf(c); return k.state === 'partial' ? sub(usd(k.usd), 'partial') : usd(k.usd); };
   // The cost of several cells: usd null when one is not priced in whole (a total that left it out would read as the whole).
   function costSum(cells) {
     let total = 0, est = false;
@@ -241,13 +242,14 @@
     b.append(f);
     return b;
   }
-  // The resolve rate of k of n with its 95% range (Wilson), in the arm's colour.
+  // The resolve rate of k of n with its 95% range (Wilson), in the arm's colour. Of no task (n 0) there is no rate: the
+  // range has no point, so it does not read as 0%.
   function ciBar(k, n, s) {
-    const [lo, hi] = wilson(k, n), d = h('div', 'bench-ci'), band = h('span', `bench-ci-band bench-s${s || 7}`), pt = h('span', `bench-ci-pt bench-s${s || 7}`);
+    const [lo, hi] = wilson(k, n), d = h('div', 'bench-ci'), band = h('span', `bench-ci-band bench-s${s || 7}`);
     d.title = `95% range ${pct(lo)} to ${pct(hi)}`;
     band.style.left = `${lo * 100}%`; band.style.width = `${(hi - lo) * 100}%`;
-    pt.style.left = `calc(${(n ? k / n : 0) * 100}% - 1px)`;
-    d.append(band, pt);
+    d.append(band);
+    if (n) { const pt = h('span', `bench-ci-pt bench-s${s || 7}`); pt.style.left = `calc(${k / n * 100}% - 1px)`; d.append(pt); }
     return d;
   }
   const SVG = 'http://www.w3.org/2000/svg';
