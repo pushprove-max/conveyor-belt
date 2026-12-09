@@ -155,8 +155,9 @@
   }
   // The decisions (ids of the plan's) and pins (of the draft's Mockup lab) that finding f's words name: a decision by
   // its id as a whole word, or by a quote whose artifact is exactly `decision/<name>`, where names (decisionsOf's) maps
-  // that name the decision was saved as to its id (left out: each one saved as its id); a pin as "pin #<n>".
-  function linksOf(f, decIds, pins, names = new Map(decIds.map((id) => [id, id]))) {
+  // that name the decision was saved as to its id, and is required: a name is not its id; a pin as "pin #<n>".
+  function linksOf(f, decIds, pins, names) {
+    if (!names || typeof names.get !== 'function') throw new Error('linksOf: names must be decisionsOf\'s name map');
     const said = [f.title, f.detail, ...f.quotes.map((q) => q.anchor || q.text || '')].join('\n');
     const cited = new Set(f.quotes.map((q) => (typeof q.artifact === 'string' && q.artifact.startsWith('decision/') ? names.get(q.artifact.slice(9)) : undefined)));
     const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

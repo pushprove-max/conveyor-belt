@@ -252,8 +252,8 @@ test('a change typed to a decision marks the review stale', async () => {
 // Bugs it catches: (1) the saved talk was read once a page, so an answer saved after that read (a plan opened while it
 // was answering) never showed, even on Resume plan again; it is read again once the plan record changes. (2) The saved
 // talk left out the owner's message of every run the chat followed, so the prompt of a turn not sent from the chat box
-// (a confirmed mockup, Update mockup from open pins, Start plan) never showed; only its answer, which the chat
-// followed, is left out.
+// (a confirmed mockup, Update mockup from open pins, Start plan) never showed. The answer the chat followed shows once:
+// the saved answer is kept and the page's live line of that run is left out.
 test('the chat reads the saved talk again when the plan changes, with a mockup turn\'s prompt and its answer once', async () => {
   const w = await page(), first = { run: 1, role: 'user', text: 'Plan the page.' };
   const ask = 'Write the mockup of the plan from its decisions as they are now: one HTML page, with nothing before or after it. Your answer is saved as the plan\'s mockup.';

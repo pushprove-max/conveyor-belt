@@ -105,11 +105,10 @@ test('pushScope: a project with only a running or red release suite keeps its co
 // Bug it catches: a part landed on an earlier day whose pull request is not merged yet (75) is in the snapshot's done
 // count (open.umbrellas built), but Landed today no longer lists it and its Held row has no notPushed reason: the
 // parent's row labelled it waiting. It is landed, linked to its card in Held; a part done does not count (76) stays
-// waiting. issues and notPushed: panels/board.js's, which partState reads.
+// waiting. issues and notPushed are stubs, not copies of panels/board.js's: no Held row here has a notPushed reason,
+// and the snapshot lists no open issue.
 test('partState: a part the snapshot counts done is landed after its landing day', () => {
-  const issues = (l) => (Array.isArray(l) ? l : []);
-  const notPushed = (x) => issues(x && x.reasons).some((r) => r && r.kind === 'card' && r.notPushed === true);
-  const { partState } = parts['board-push']({ S: { d: { open: {} } }, num, issues, notPushed, STEP: {} });
+  const { partState } = parts['board-push']({ S: { d: { open: {} } }, num, issues: () => [], notPushed: () => false, STEP: {} });
   const held = (n) => ({ issue: n, title: `t${n}`, reasons: [{ kind: 'card', step: 'landed' }] });
   const raw = { held: [held(75), held(76)] };
   assert.deepEqual({ ...partState('#75', [], raw, ['#75']) }, { state: 'landed', card: held(75), col: 'held', title: 't75' });

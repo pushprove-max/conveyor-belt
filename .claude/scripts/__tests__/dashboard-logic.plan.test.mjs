@@ -15,6 +15,8 @@ const CT = ctx.window.CT_SHELL;
 // reach no page until el() draws.
 const rvCtx = { window: { CT_SHELL: CT } };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-review.js', import.meta.url), 'utf8'), rvCtx);
+// Stage 2's rules (parts/plan-decisions.js, window.PLAN_DEC), whose decisionsOf names the Board passes to linksOf.
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-decisions.js', import.meta.url), 'utf8'), rvCtx);
 const RV = rvCtx.window.PLAN_REVIEW;
 // Its results copied into this realm: an object of the vm's realm has another Object.prototype, so deepEqual refuses it.
 const plain = (x) => JSON.parse(JSON.stringify(x));
@@ -128,11 +130,18 @@ test('plan review: an OpenCode reviewer or Judge seat is sent as opencode:<provi
   });
 });
 
-// Bug it catches: a finding that names a decision only in its quote's artifact (`decision/D-01`, as a reviewer quotes a
-// saved decision) got no Open D-01 link, as linksOf read each quote's anchor or text but never its artifact.
-test('plan review: a finding links to the decision its quote\'s artifact names', () => {
-  const f = { title: 'The store is unsafe', detail: '', quotes: [{ artifact: 'decision/D-01', anchor: 'Files', match: '' }] };
-  assert.deepEqual(plain(RV.linksOf(f, ['D-01', 'D-02'], []).decisions), ['D-01']);
+// Bugs it catches: (1) a finding that names a decision only in its quote's artifact (`decision/<name>`, as a reviewer
+// quotes a saved decision) got no Open link, as linksOf read each quote's anchor or text but never its artifact. (2) The
+// artifact names the decision by the name it was saved as, which the Board maps to its id with decisionsOf's names: a
+// map that took each name as the id linked decision/d1 to the decision whose JSON id is d1, not to D-01 saved as d1.
+test('plan review: a finding links to the decision saved as the name its quote\'s artifact cites', () => {
+  const D = rvCtx.window.PLAN_DEC;
+  const dec = (id) => ({ id, title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] });
+  const decs = D.decisionsOf({ decisions: [dec('D-01'), dec('d1')], decisionNames: ['d1', 'other'] }), ids = decs.list.map((d) => d.id);
+  const f = { title: 'The store is unsafe', detail: '', quotes: [{ artifact: 'decision/d1', anchor: 'Files', match: '' }] };
+  assert.deepEqual(plain(RV.linksOf(f, ids, [], decs.names).decisions), ['D-01']);
+  // (3) With no name map, linksOf took each name as an id and linked decision/d1 to d1: it now refuses the call.
+  assert.throws(() => RV.linksOf(f, ids, []), /names must be decisionsOf's name map/);
 });
 
 // Bug it catches: a round of an older planRev resolved its quote of `decision/d1` through the name d1 as it is saved
