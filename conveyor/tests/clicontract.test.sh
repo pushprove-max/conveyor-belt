@@ -182,7 +182,8 @@ t_cxjudgebox() {
 # that failed (the CLI exits 1, as a stalled resolver's call ends), whose line fitrec() records too.
 t_cxjudgenousage() {
   # shellcheck disable=SC2016 # expanded in cread's shell
-  cread 'echo "F1 DECLINE: no" > "$STUB/review.1" && echo "{\"type\":\"thread.started\"}" > "$STUB/codex-usage" && w=$CONVEYOR_CARDS/c7 \
+  # review.2 too: with none, the stub's second call exits on its read before it prints the events or reads codex-rc.
+  cread 'echo "F1 DECLINE: no" | tee "$STUB/review.1" > "$STUB/review.2" && echo "{\"type\":\"thread.started\"}" > "$STUB/codex-usage" && w=$CONVEYOR_CARDS/c7 \
     && git -C "$R" worktree add -q --detach "$w" && export CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" REVIEW_TIMEOUT=60 \
     && judgecall "$w" instructions findings > "$T/$CASE/ok" && echo 1 > "$STUB/codex-rc" && ! judgecall "$w" instructions findings > "$T/$CASE/failed"' \
     || fail "the judge did not answer once and then fail: $(cat "$T/$CASE/out" "$T/$CASE/ok" "$T/$CASE/failed" 2>&1)"

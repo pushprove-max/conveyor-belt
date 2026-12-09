@@ -9,7 +9,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh" # tcsetup, tcask: the records of the cards with no GitHub issue
 
 # Bug it catches: tcput() gave jq the map of the cards whose work is on main as one argument (--argjson), which Linux
-# refuses over 128 KiB, so with 3,200 landed cards of no issue (a map of about 147 KiB) `testissue` said the record
+# refuses over 128 KiB, so with 3,200 landed cards of no issue (a map of 147,201 bytes, about 144 KiB) `testissue` said the record
 # could not be written and queued no card. The record holds 202 picked entries: the trim may drop the oldest two,
 # past the newest 200. The oldest (c...-1000000) landed, so it goes; the next (c...-open) has no landed line, so it
 # stays: the map still reaches the trim whole.

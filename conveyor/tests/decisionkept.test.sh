@@ -251,13 +251,18 @@ DKHOLD='mkfifo "$dkf/held" "$dkf/waits" "$dkf/free"; clock() { jq -rn --argjson 
 # was only in the answered mark, written after the answer, so a wait that read the answer first had none (the mark is
 # removed here, as such a read finds it). Decide takes the answer at 02:00, the wait reads it at 03:00, and another
 # writer holds the records' lock until askowner() waits for it, when the clock is at 04:00.
+# Also: decide added a last line "at <time>" to the answer file, which the wait an older engine runs reads with
+# `tonumber?`: it refused the answer as no option and blocked the card. The file askowner() reads holds only "2".
 t_decideansweredtimes() {
   dkclaude; local want='{"decided":"2026-11-01T02:00:00Z","read":"2026-11-01T03:00:00Z","kept":"2026-11-01T04:00:00Z"}'
   fx_in 'dkf='"$(printf '%q' "$T/$CASE")"'; '"$DKHOLD"'
     eval "dk_$(declare -f record)"; record() { dk_record "$@" && { [ "$3" != decision ] || { echo 1793498400 > "$dkf/now"; decideanswer "$1" 2 >&2
+      printf "answer file: %q\n" "$(<'"$(printf '%q' "$DKW.decided")"')" >&2
       rm -f '"$(printf '%q' "$DKW.answered")"'; echo 1793502000 > "$dkf/now"; dkhold "$STATE"; }; }; }
     session() { echo "{\"model\":\"m\",\"sec\":2}"; }
     askowner '"$DKC"' 7 '"$(printf '%q' "$DKW")"' "{\"model\":\"m\",\"sec\":1}" > /dev/null; echo "ask: $?"'
+  grep -qx 'answer file: 2' "$T/$CASE/run.out" \
+    || fail "decide wrote an answer other than the bare option a wait of an older engine reads: $(cat "$T/$CASE/run.out")"
   [ "$(tail -n 1 "$T/$CASE/run.out")" = 'ask: 0' ] && grep -qF "### The owner's decision of 2026-11-01T04:00:00Z" "$ST/decided/7.md" \
     || fail "askowner() did not keep the answer with the time it had the records' lock (04:00): $(cat "$T/$CASE/run.out") $(cat "$ST/decided/7.md" 2>&1)"
   [ "$(jq -sc --arg c "$DKC" 'map(select(.card == $c and .step == "start")) | last | .answerAt' "$ST/cards.jsonl")" = "$want" ] \

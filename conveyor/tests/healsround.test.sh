@@ -3,7 +3,7 @@
 # timeout: 120
 # Engine cases: one fix round for an accepted finding of a kind kept off the belt inside the card's change (issue 3037).
 # At the card's first review such a finding is a finding: NO-GO, and the fix round gets it, its line of the judge's
-# record marked round1. At a later review (a review line of the card holds round1) it goes to its list as before
+# record marked round1. At a later review (the card has an earlier review line with a verdict) it goes to its list as before
 # (issue 1576), so it never blocks a card. A finding outside the change, and every finding of a follow-up card, goes
 # to its list at the first review. judging(), judgeone(), jf(), jr() and jrecord() are helpers/judge.sh's;
 # hissue(), fubody() and heals() helpers/heals.sh's.

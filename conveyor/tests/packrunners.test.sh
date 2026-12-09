@@ -124,10 +124,8 @@ t_packfilestub() {
   setup '[]'
   packcopy .conveyor/test-file.sh .conveyor/test-share.sh
   tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
-  # Staged with -f: the fixture's .gitignore leaves conveyor/ out.
-  # stub: a file at the stub's path for the runner to classify, never run as a CLI.
-  mkdir -p "$R/conveyor/tests/stubs" && printf '#!/usr/bin/env bash\nexit 1\n' > "$R/conveyor/tests/stubs/claude" \
-    && git -C "$R" add -f conveyor/tests/stubs/claude || fail "main's stub could not be made"
+  # The tracked stub, for the runner to classify by its path, never run as a CLI.
+  packcopy conveyor/tests/stubs/claude
   fx_wt :
   printf 'fail\tconveyor/tests/stubs/claude\n' > "$FXWT.rerun"
   fx_in "tests \"$FXWT\" test.fileCommand alone"

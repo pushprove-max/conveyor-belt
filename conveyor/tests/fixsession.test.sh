@@ -114,12 +114,18 @@ t_fixsessionperf() {
       model: "claude-opus-5-5", sec: 900, usage: {input: 0, write: 0, write1h: 0, read: 0, output: $o}, stats: {apiSec: $a}}
       + (if $f == null then {} else {fixSession: $f} end)'; }
   # perf --range 24h --json's own function (perf_rangejson(), as commands/perf.sh calls it), with no read of the host:
-  # the host's readings (perf_json(): /proc, ps) stubbed and the hook log an empty file of the case's. Output in <file>.
+  # the host's readings (perf_json(): /proc, ps) stubbed, the test-slot pool too (slot_pool, slot_used: the runner's
+  # own pool, CONVEYOR_TEST_POOL, is live), and the hook log an empty file of the case's. Output in <file>.
   fsperf() {
     : > "$T/$CASE/hooks.jsonl"
     fx_in '. "$HERE/lib/busy.sh" && . "$HERE/lib/tuning.sh" && . "$HERE/lib/perf.sh" || exit 9
-      perf_json() { echo "{}"; }; CONVEYOR_HOOK_FIRE_LOG='"$T/$CASE/hooks.jsonl"' perf_rangejson 24h "$ST/perf.jsonl"'
+      perf_json() { echo "{}"; }; slot_pool() { SLOT_N=97; }; slot_used() { echo 41; }
+      CONVEYOR_HOOK_FIRE_LOG='"$T/$CASE/hooks.jsonl"' perf_rangejson 24h "$ST/perf.jsonl"'
     [ "$RC" = 0 ] || fail "perf_rangejson 24h failed: $(cat "$T/$CASE/run.out")"
+    # Self-heals list. Bug it catches: the case stubbed perf_json() alone, and perf_rangejson() still read the
+    # runner's live slot pool: its test slots must be the stub's 41 of 97.
+    [ "$(jq -c .pipeline.testSlots "$T/$CASE/run.out")" = '{"active":41,"max":97}' ] \
+      || fail "perf_rangejson read a test-slot pool other than the case's stub: $(jq -c .pipeline.testSlots "$T/$CASE/run.out")"
     cp "$T/$CASE/run.out" "$T/$CASE/$1"
   }
   # First a range whose fix rounds name no session (one with none, one before the range, one step that is no fix).

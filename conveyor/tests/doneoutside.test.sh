@@ -84,9 +84,9 @@ t_doneoutsideholds() {
     || fail "the review's holds are not the snapshot's held list (want #8 held by its label, #9 waiting on its card, #10 not held): $b $(cat "$T/$CASE/run.out")"
 }
 
-# #3049, review finding E1. Bug it catches: the review copied foreman status's held text (the reasons, then "you
-# released it <time>", joined with "; ") rather than share it, so a change to one left the review and the Board's
-# status apart. #12, held by two reasons and released, reads the same text in both, from the same snapshot.
+# #3049, review finding E1. Bug it catches: the review's held text and foreman status's (the reasons, then "you
+# released it <time>", joined with "; ") differ for one snapshot. #12, held by two reasons and released, reads the same
+# text in both. Two identical copies of the formatter also pass: only their output is compared, not where it is made.
 t_doneoutsidestatus() {
   local s r f
   setup '[]'
