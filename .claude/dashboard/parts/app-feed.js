@@ -46,13 +46,15 @@
     p.drawn = drawn; p.names = names; p.rev = rev;
     return false;
   }
-  // The rev the live feed gave part id (the server raises it at each change of that part), with the count of
-  // the feed's snapshots: a server started again counts its revs from 1, so a rev of another snapshot is another part.
+  // The rev the live feed gave part id (the server raises it at each change of that part), with the server's run it
+  // counts in (revsRun): a server started again counts its revs from 1, so a rev of another run is another part, and a
+  // feed that reconnects to the same run draws no panel again. A snapshot that names no run: the count of the feed's
+  // snapshots in its place, so a rev of another snapshot is another part.
   // null for a part the feed gave no rev (data.js, a server with no revs) or not the part the page holds for id.
   function revOf(id, part) {
     const last = app.last;
     if (!last || !(last.revs instanceof Map) || !last.revs.has(id) || last.panels[id] !== part) return null;
-    return `${app.feedSeq}:${last.revs.get(id)}`;
+    return `${last.run ?`run ${last.run}` : `seq ${app.feedSeq}`}:${last.revs.get(id)}`;
   }
   // The revs of a snapshot's panels (revs: {panel id: rev}): only a whole number from 1 is a rev.
   const revOk = (v) => Number.isInteger(v) && v >= 1;
@@ -65,12 +67,12 @@
     if (!part.data || typeof part.data !== 'object') return { state: 'error', message: `${From} sent no data for this panel, so the Board cannot show it. If this continues, press Restart the Board's feed, below.`, raw: '' };
     return { state: 'ready', message: null, raw: '' };
   }
-  // A panel that shows data keeps it through a failed read, with a short note above it: true when it did. Emptied, it
-  // moved all below it up, and its next good read built it anew: each open "Every step", output and inner scroll was
-  // closed or reset.
+  // A panel that shows data, or its empty state (Self-heals' sort line over empty lists), keeps it through a failed
+  // read, with a short note above it: true when it did. Emptied, it moved all below it up, and its next good read built
+  // it anew: each open "Every step", output and inner scroll was closed or reset.
   function keptThrough(p, state, raw) {
     if (p.note) { p.note.remove(); p.note = null; }
-    if (state !== 'error' || p.state !== 'ready') return false;
+    if (state !== 'error' || !['ready', 'empty'].includes(p.state)) return false;
     p.note = h('div', 'panel-note');
     p.note.setAttribute('role', 'status');
     p.note.append(unread(`The Board could not read ${p.mod.title} just now, so it shows what it read last. If this continues, press Restart the Board's feed, below.`, raw), restartHere());
@@ -93,13 +95,15 @@
   }
   function drawNow(p, part) {
     const was = p.dirty;
+    // Its fault is again its state and note (panelFaults): a stale panel is always drawn below (drawnFrom), and that
+    // draw tells Health once its new state is set. Told here, Health read the state from before and drew twice.
     p.dirty = false; p.later = undefined; p.fault = false;
-    if (was && p.mod.id !== 'health') faultsChanged();  // its fault is again its state and note (panelFaults)
     if (drawnFrom(p, part, was)) return;
     p.renders += 1;
     p.el.dataset.renders = String(p.renders);
     const fault = partFault(part);
-    if (keptThrough(p, fault.state, fault.raw)) return;
+    // A new Time or Date (redrawAll) reaches the kept rows' time tooltips too.
+    if (keptThrough(p, fault.state, fault.raw)) { retitle(p.body); return; }
     const state = drawBody(p, part, fault);
     helpLines(p, state);
     retitle(p.body);
@@ -308,7 +312,7 @@
     setTab(tabOf(id), true, set);
     const p = panels.get(id);
     if (p.el.hidden) { say(`${p.mod.title} is not on the page. Use Customize to show it again.`); return; }
-    if (lay().collapsed.includes(id)) toggle('collapsed', id, false);
+    app.expand(id);
     p.el.tabIndex = -1;
     if (typeof p.el.scrollIntoView === 'function') p.el.scrollIntoView({ block: 'start', behavior: motion() ? 'smooth' : 'auto' });
     DASH_FOCUS.focusQuiet(p.el);
@@ -482,7 +486,8 @@
     if (app.alive !== null && !app.aliveOld && now() - app.aliveSeenAt > ALIVE_MS) { word = 'Feed stopped'; tone = 'bad'; }
     else if (!app.loaded) { if (app.failedLoads) { word = 'No data'; tone = 'bad'; } }
     else if (age === null || age > STALE_MS + idleMs || app.failedLoads > 1) { word = 'Stale'; tone = 'warn'; }
-    // Live only while the feed sends each change; fresh data read from data.js at each refresh is Polling.
+    // Live only while the feed is open (it sends a panel's newest change, and can skip the ones between); fresh data
+    // read from data.js at each refresh is Polling.
     else if (app.feedOpen) { word = 'Live'; tone = 'ok'; }
     else { word = 'Polling'; tone = 'ok'; }
     if (el.dataset.word !== word) { el.dataset.word = word; el.replaceChildren(chip(word, tone)); }
@@ -566,7 +571,7 @@
     if (doc.hidden) return;
     // While the page scrolls, drawn when the scroll ends (app-hold.js), from the newest data, in one arrange() with the rest.
     hold('apply', () => {
-      if (app.grid) app.grid.setAttribute('aria-busy', 'false');
+      if (app.grid) setAttr(app.grid, 'aria-busy', 'false');
       const inner = holdInner();
       // Only the tab in view is drawn, from the parts the page holds when the scroll ends (GET part may have added to
       // them), not this snapshot's; the other tab's panels are drawn when it is opened.
@@ -586,8 +591,8 @@
     const t = k > 0 ? `(${k}) Conveyor Board` : 'Conveyor Board';
     if (doc.title !== t) doc.title = t;  // the same title set again is still a change to the page
   }
-  // One panel's new part from the live feed: the panels drawn from it are drawn again, and no other (a panel of the
-  // other tab is kept for when that tab opens). A page with the head alone (the retired account page) has no panels: it keeps the change of
+  // One panel's new part from the live feed: the panels drawn from it are drawn again, and with them the panels that
+  // show a model's name when the part renamed one (see below); a panel of the other tab is kept for when that tab opens. A page with the head alone (the retired account page) has no panels: it keeps the change of
   // any part its snapshot holds, so its head tiles follow the feed as the Board's do.
   function applyPanel(msg) {
     if (!app.loaded || !msg || typeof msg !== 'object') return;
@@ -595,6 +600,7 @@
     if (t !== null) { app.updatedAt = t; app.last.updatedAt = msg.updatedAt; }
     const known = typeof msg.id === 'string'
       && (panels.has(msg.id) || (!app.grid && Object.prototype.hasOwnProperty.call(app.last.panels, msg.id)));
+    const names = namesKey();
     if (known) {
       app.last.panels[msg.id] = msg.part;
       // A part with no rev is compared by its text, as a part of data.js is.
@@ -607,8 +613,10 @@
       // part's: a part that came also looks again at each panel that shows the choice, or has to now, with the part that
       // panel has (draw leaves one whose part and choice did not change as it is). A second project that joins, or all
       // but one that leave, with the panel's own part sent before, changes the panel the same.
-      const watch = (id) => { const p = panels.get(id); return Boolean(p.pick || pickKey(p.mod)); };
-      const ids = idsOf(app.tab).filter((id) => app.drawsFrom(id, msg.id) || watch(id));
+      // A part that renamed a model (namesKey: a Rules part) looks again at every panel of the tab: one that shows the
+      // model (Belt) is drawn with the new name; draw leaves one with the same names and parts as it is.
+      const watch = (id) => { const p = panels.get(id); return Boolean(p.pick || pickKey(p.mod)); }, renamed = namesKey() !== names;
+      const ids = idsOf(app.tab).filter((id) => renamed || app.drawsFrom(id, msg.id) || watch(id));
       if (ids.length) {
         const inner = holdInner();
         ids.forEach((id) => draw(panels.get(id), app.last.panels[partOf(id)]));
@@ -647,7 +655,7 @@
   // drawn again (draw() leaves one with the part it drew as it is); a refresh skipped while hidden runs now, once.
   function shownAgain() {
     if (doc.hidden) return;
-    if (app.grid && app.loaded) app.grid.setAttribute('aria-busy', 'false');
+    if (app.grid && app.loaded) setAttr(app.grid, 'aria-busy', 'false');
     // A round as a live one: the parts that changed while hidden are changed in place.
     if (app.last) {
       const inner = holdInner();
@@ -734,7 +742,8 @@
   // A field the owner typed in, by its panel, label and place among the panel's fields of that label (a box that
   // can close names its project): a panel draws a field again (with its draft) as a new element in the same place. It holds
   // the reload while it has text, or always if it edits saved text (data-edit: the Release notes box; cleared is an edit).
-  const typed = new Set(), kept = (f) => f.value.trim() !== '' || f.dataset.edit === 'true';
+  // A password is kept as typed, spaces too (the server takes one of only spaces).
+  const typed = new Set(), kept = (f) => (f.type === 'password' ? f.value !== '' : f.value.trim() !== '') || f.dataset.edit === 'true';
   const TEXT = ['text', 'search', 'email', 'url', 'tel', 'password', 'number'];
   const textField = (el) => el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && TEXT.includes(el.type));
   const fieldName = (f) => `${f.tagName}\n${f.getAttribute('aria-label') || f.name || f.placeholder || ''}`;
