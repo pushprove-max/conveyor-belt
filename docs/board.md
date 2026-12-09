@@ -1715,7 +1715,8 @@ an "added" mark when its line is open, and has **Remove**.
 
 Other IDs (aliases) are for a model that comes back under another ID, for example through a proxy or another
 provider (`anthropic/claude-sonnet-4-6`). A session with an alias is priced as its model and shows the model's display
-name on the Board. A new display name does not change the model's ID.
+name on the Board. A new display name does not change the model's ID. When two projects give one ID different
+display names, a card shows the name from its own project.
 
 Your prices, added models and aliases are saved in the pack (`prices` in `.conveyor/project.json`), so you commit them
 with the project. Each change has Undo. Undo puts back the old value only when the pack still holds the value your
@@ -2977,7 +2978,8 @@ queue holds the files that the page flags (Never caught anything, or Hollow), th
 (`conveyor/README.md`, Mutation checks).
 
 An open row also shows its newest action, in a box under its buttons. When Judge ends, its result moves to the Judge tab. When you click Judge, Run or Explain the
-slowdown, the box shows at once, with a bar and "Starting", until the build machine answers. A queued action shows a
+slowdown, the box shows at once, with a bar and "Starting", until the build machine answers. When the build machine
+takes the action, the box shows "Asked" until the next update says whether the action runs or waits. A queued action shows a
 bar, "Queued, N ahead" and Stop. While it runs, you see its time bar, the time it used, its text as it comes, Stop and
 Copy. When it ends, you see its result in the same box. When the build machine refuses the action, the box shows "Not
 started" and the reason. With no model for the test actions, Judge and Explain the slowdown send nothing, and the box

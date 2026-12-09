@@ -31,7 +31,7 @@
 // preview, an issue a file (title and body editable), and its "File N issues" sends one test-issue with them all.
 // The bar shows the answer for each file, and each file left out with why: the runner for Optimize, every file for
 // Judge with no Tests model. From the click it shows a bar while the POST waits; then each action started shows its
-// state there (queued, running with its time, then its result and its text to open), and each Mutation check its file's.
+// state there (asked until a snapshot lists it, queued, running with its time, then its result and its text to open), and each Mutation check its file's.
 // A row opens (#130, the owner's mockup D) to the tabs Overview (open first), Timeline (N), Judge and Mutation, each
 // tied to its pane. Overview: the diagnosis box (its state: its CPU s now, after which Optimize cards and by
 // how much each changed it, its trend; the judge's verdict chip with its reason in one line and Full report, which
@@ -109,7 +109,8 @@
 // says Unsaved, Save sends POST control {action: tests, args: [cli, model, effort] or [default]}, Cancel puts back the
 // one in force.
 // An opened row shows its newest action (#74) in a box under its buttons; an ended judge's, on its Judge tab. From the click the box says it is sent, with a
-// bar, while the POST waits for the build machine (which answers once the action has started or is queued); refused, why.
+// bar, while the POST waits for the build machine (which answers once the action has started or is queued); taken, that
+// it was asked, until a snapshot lists it; refused, why.
 // An Optimize filed or a Mutation check asked from the row shows on a line beside it the same way (S.notes). While it
 // runs, a bar and the time used against the action's limit, and its text as the snapshot brings it (kept here, so a
 // text the snapshot cut to its end loses nothing seen before), with Stop (testaction stop <id>, that action alone) and
@@ -744,7 +745,7 @@
       // One refused stays until the next action asked of its file; one sending with no POST in flight lost its answer
       // (another project was shown when it came).
       S.started.forEach((s, k) => {
-        if ((s.state === 'sending' && !S.busy) || (s.state === 'running' && (!s.id || actions().some((a) => a.id === s.id)))) S.started.delete(k);
+        if ((s.state === 'sending' && !S.busy) || (s.state === 'asked' && (!s.id || actions().some((a) => a.id === s.id)))) S.started.delete(k);
       });
       S.notes.forEach((n, k) => { if (n.state === 'sending' && !S.busy) S.notes.delete(k); });
       S.stopping.forEach((id) => { if (!actions().some((a) => a.id === id && live(a))) S.stopping.delete(id); });

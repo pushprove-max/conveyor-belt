@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Board's line of how the judge sorted a finding (parts/app-text.js judgeSorted), run with app-facts.js (named)
-// and a plain-data h: each part it draws is an object with its tag, class and text, so no page is needed.
+// The Board's text rules of parts/app-text.js (judgeSorted with app-facts.js's named, sentences, loopEnd, modelName)
+// and app-format.js's findingCard, run with a plain-data h: each part it draws is an object with its tag, class and
+// text, so no page is needed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -8,10 +9,12 @@ import vm from 'node:vm';
 
 const read = (name) => readFileSync(new URL(`../../dashboard/parts/${name}`, import.meta.url), 'utf8');
 const el = (tag, cls, text) => ({ tag, cls, text, kids: [], dataset: {}, append(...x) { this.kids.push(...x); } });
-const app = { h: el, bind: (f) => f(), findingText: {} };
+const num = (v) => typeof v === 'number' && Number.isFinite(v);
+const app = { h: el, bind: (f) => f(), findingText: {}, num, tagged: (s, lead, text) => text(s) };
 const ctx = { window: { DASH_APP: { core: (fn) => Object.assign(app, fn(app)) }, sessionStorage: { getItem: () => null, setItem() {} } } };
 vm.runInNewContext(read('app-text.js'), ctx);
 vm.runInNewContext(read('app-facts.js'), ctx);
+vm.runInNewContext(read('app-format.js'), ctx);
 const sorted = (up) => app.findingText.judgeSorted({ out: [null, 'F1'] }, null, new Map([['F1', up]]), 'https://github.com/o/r').kids[1];
 
 // Bug it catches: a follow-up filed as a card (followupissues off: lib/fufile.sh records its card id) was drawn as a
@@ -21,4 +24,34 @@ test('judgeSorted: a follow-up card is a card chip, a follow-up issue a link to 
   assert.deepEqual([card.tag, card.cls, card.text], ['span', 'fact-id fact-card', 'c20261101T000000-x-1']);
   const issue = sorted(7);
   assert.deepEqual([issue.tag, issue.text, issue.href], ['a', '#7', 'https://github.com/o/r/issues/7']);
+});
+
+// Bug it catches: a stop mark inside a closing quote (."), then a space, did not end the sentence, as the split looked
+// for the space right after the mark.
+test('sentences: a sentence that ends inside a closing quote is a sentence of its own', () => {
+  const out = app.findingText.sentences('It said “stop.” Then it went on.');
+  assert.deepEqual(Array.from(out, (s) => s.map((p) => p.text).join('')),['It said “stop.” ', 'Then it went on.']);
+});
+
+// Bug it catches: a loopEnd written before the own field (pass, from an older engine) showed 0 reviews.
+test('loopEnd: a record with pass and no own counts its pass reviews', () => {
+  assert.equal(app.loopEnd({ loopEnd: { stop: 'max-reviews', pass: 3, rounds: 0 } }), 'Fix loop ended: review limit reached (3 reviews)');
+});
+
+// Bug it catches: a model ID two packs name differently took the steered project's name on another project's card.
+test("modelName: a card's own project names its model before the steered project", () => {
+  const was = app.last;
+  app.last = { panels: { rules: { data: { repo: 'a', prices: { overrides: { m1: { name: 'Alpha' } } }, others: { b: { prices: { overrides: { m1: { name: 'Beta' } } } } } } } } };
+  try {
+    assert.deepEqual([app.modelName('m1', 'b'), app.modelName('m1:fast', 'b'), app.modelName('m1')], ['Beta', 'Beta:fast', 'Alpha']);
+  } finally { app.last = was; }
+});
+
+// Bug it catches: a finding that names a file with no line ("[P2] lib/a.sh ...") did not match the head and drew as
+// plain sentences, with no level badge and no Proof section.
+test('findingCard: a finding with a file and no line draws its badge, its place and its proof', () => {
+  const box = app.findingText.findingCard('[P2] lib/a.sh The claim. Proof: the line.', 'https://github.com/o/r', new Set(), 'declined');
+  const head = box.kids[0];
+  assert.deepEqual([head.cls, head.kids[0].text, head.kids[2].text], ['declined-head', '[P2]', 'lib/a.sh']);
+  assert.ok(box.kids.some((k) => k.cls === 'declined-proof finding-sub proof'));
 });

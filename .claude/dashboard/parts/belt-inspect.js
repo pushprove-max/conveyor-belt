@@ -79,7 +79,7 @@
     title.replaceChildren();
     ctx.text.fill(title, typeof c.title === 'string' && c.title ? c.title : 'untitled', ctx.text.repoOf(c), new Set(), 'title');
     const effort = typeof c.effort === 'string' && c.effort ? ` · ${c.effort}` : '';
-    model.textContent = c.model ? `${ctx.modelName(c.model)}${effort}` : 'no AI model in this step';
+    model.textContent = c.model ? `${ctx.modelName(c.model, c.repo)}${effort}` : 'no AI model in this step';
     facts.replaceChildren(...ui.facts(c));
     go.title = `Open the Card Inspector of ${refOf(c)}`;
     const action = c.live && typeof c.live.action === 'string' ? c.live.action : '';
@@ -275,7 +275,7 @@
     else { const keep = window.DASH_APP.use('belt-reviews', {}).place(panel), back = stepPlace(ctx, panel); panel.replaceChildren(...tabBody(ctx, c)); keep(); back(); }
     panel.dataset.tab = S.tab;
     const foot = el.querySelector('.sheet-foot');
-    foot.replaceChildren(h('span', 'ct-mono ct-muted', `${c.card}${c.model ? ` · ${ctx.modelName(c.model)}${c.effort ? ` · ${c.effort}` : ''}` : ''}`));
+    foot.replaceChildren(h('span', 'ct-mono ct-muted', `${c.card}${c.model ? ` · ${ctx.modelName(c.model, c.repo)}${c.effort ? ` · ${c.effort}` : ''}` : ''}`));
   }
   // A step's bar or a lint command's name that holds the keyboard keeps it when the timeline is drawn again, as place()
   // keeps a link, a button or a fold's summary: the same one by its place among its kind. A lint command's tip stays as

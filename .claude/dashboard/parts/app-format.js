@@ -177,10 +177,11 @@
     findingTitle(el);
     return el;
   }
-  // A finding as "[P<n>] <file>:<line> <claim>. <more> Proof: <proof>" (HEAD_RE): its level badge and IDs, its place
+  // A finding as "[P<n>] <file>[:<line>] <claim>. <more> Proof: <proof>" (HEAD_RE): its level badge and IDs, its place
   // linked to that line (codeEl, class `${cls}-at`), then lines(place) when given (a "Reviewed lines" fold:
-  // reviewedLines in app-text.js), the claim in bold, the rest, and the proof under its label.
-  const HEAD_RE = /^(\[P([0-9])\])(\s+|(?=\[))((?:\[(?:[A-Za-z]+[0-9]+|cleanup)\]\s*)*)(\S+?:[0-9]+(?:[–-][0-9]+)?)(\s+)([\s\S]*)$/;
+  // reviewedLines in app-text.js), the claim in bold, the rest, and the proof under its label. The place can be a file
+  // with no line ("[P2] lib/a.sh <claim>"): a path whose last part has an extension.
+  const HEAD_RE = /^(\[P([0-9])\])(\s+|(?=\[))((?:\[(?:[A-Za-z]+[0-9]+|cleanup)\]\s*)*)(\S+?:[0-9]+(?:[–-][0-9]+)?|(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.[A-Za-z0-9]+)(\s+)([\s\S]*)$/;
   const CLAIM_RE = /^\S[\s\S]*?(?:[.!?](?=\s|$)|$)\s*/;
   const LEVELS = new Set(['0', '1', '2', '3']);
   function findingHead(m, repoUrl, known, cls) {

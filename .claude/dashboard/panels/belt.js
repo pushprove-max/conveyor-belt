@@ -360,7 +360,7 @@
         const t = c.track && typeof c.track === 'object' ? c.track : null;
         const testNow = !!(t && Array.isArray(t.steps) && t.steps[3] && t.steps[3].state === 'now');
         const skipped = c.testSkipped === true && !testNow;
-        const model = c.fromRecords === true ? 'new card: details come with the next snapshot' : (c.model ?`${ctx.modelName(c.model)}${typeof c.effort === 'string' && c.effort ? ` at ${c.effort}` : ''}` : '') || (slotWait ? 'waiting for a test slot' : skipped && (c.step === 'tests' || c.step === 'landing') ? 'waiting to land' : c.step === 'tests' || c.step === 'proof' ? 'running tests' : 'no AI model in this step');
+        const model = c.fromRecords === true ? 'new card: details come with the next snapshot' : (c.model ?`${ctx.modelName(c.model, c.repo)}${typeof c.effort === 'string' && c.effort ? ` at ${c.effort}` : ''}` : '') || (slotWait ? 'waiting for a test slot' : skipped && (c.step === 'tests' || c.step === 'landing') ? 'waiting to land' : c.step === 'tests' || c.step === 'proof' ? 'running tests' : 'no AI model in this step');
         // The meta line, each piece kept as its node while what it shows is as it was (pieces): when the card was picked
         // up and its overall time, the step's pill (in the bad colour after a failed push), the time in this step while
         // a step runs (runs), the project, the model and the cost. The dollars are drawn again only when they changed

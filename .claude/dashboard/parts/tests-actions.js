@@ -148,7 +148,7 @@
     if (!names.length) { S.answers = { what: ACTS[how], kind: 'act', lines: [], left, note: 'No file to act on.' }; draw(); return; }
     bulk(ACTS[how], 'testaction', [...actArgs(how), ...names], names, left, (lines) => lines.forEach((l) => {
       if (!l.ok || !ID.test(l.text)) return;
-      S.started.set(dk(l.file), { id: l.text, action: how, file: l.file, start: new Date(S.ctx.now()).toISOString(), state: 'running' });
+      S.started.set(dk(l.file), { id: l.text, action: how, file: l.file, start: new Date(S.ctx.now()).toISOString(), state: 'asked' });
     }));
   }
   function selBar(files) {

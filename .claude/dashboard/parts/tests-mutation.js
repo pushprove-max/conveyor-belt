@@ -19,12 +19,13 @@
   const survivors = (f) => list((mutOf(f) || {}).survived).filter((x) => obj(x) && typeof x.source === 'string' && num(x.line) !== null);
   const trimmed = (s) => String(typeof s === 'string' ? s : '').replace(/\p{C}/gu, ' ').trim();
   // Its place in the asked list (1 first); 0 when it was asked here and the snapshot does not name it yet; null when
-  // not queued. A file asked here leaves that state when the snapshot names its place, or a check of it began after.
+  // not queued. A file asked here leaves that state when the snapshot names its place, or a check of it began after,
+  // or ended (done or failed) after: a check the ask resumed keeps the older at of the stopped check it goes on from.
   function mutQueued(f) {
     const k = dk(f.file), t = S.mutAsked.get(k), m = mutOf(f);
     if (num(f.mutationPlace) !== null) { S.mutAsked.delete(k); return f.mutationPlace; }
     if (t === undefined) return null;
-    if (m && Date.parse(m.at) >= t) { S.mutAsked.delete(k); return null; }
+    if (m && (Date.parse(m.at) >= t || ((m.state === 'done' || m.state === 'failed') && Date.parse(m.end) >= t))) { S.mutAsked.delete(k); return null; }
     return 0;
   }
   // The state of its check, in words: running (mutant n of m), queued (its place), paused, failed, done, or none.
@@ -164,19 +165,20 @@
   // this browser's time zone and the Time set in Customize (#770), so it sends both.
   const actArgs = (how) => (how === 'explain' ? [how, '--time', new Intl.DateTimeFormat().resolvedOptions().timeZone, S.ctx.hours()] : [how]);
   // An action of a row: its box shows at once, beside its buttons: sending until the build machine answers, then
-  // running (or why it was refused); one that cannot be sent says why there.
+  // asked (or why it was refused) until the next snapshot says whether it runs or waits for a free place: the build
+  // machine answers with its id either way; one that cannot be sent says why there.
   function start(how, file) {
     const k = dk(file), now = () => new Date(S.ctx.now()).toISOString();
     const why = how !== 'run' && !tmodel() ? NO_SEAT : S.busy ? WAIT : null;
     S.open.add(file);
     if (why) { S.started.set(k, { id: '', action: how, file, state: 'refused', reason: why }); draw(); say(`Not started: ${why}`); return; }
     S.started.set(k, { id: '', action: how, file, start: now(), state: 'sending' });
-    const said = () => `Started: ${ACTS[how]}, ${file}.`;
+    const said = () => `Asked: ${ACTS[how]}, ${file}. ${ASKED}`;
     const begun = (text) => {
       const id = text.split('\n').pop().trim();
-      S.started.set(k, { id: ID.test(id) ? id : '', action: how, file, start: now(), state: 'running' });
+      S.started.set(k, { id: ID.test(id) ? id : '', action: how, file, start: now(), state: 'asked' });
     };
-    // A 200 whose text was lost (came) started it: its id comes with the next snapshot.
+    // A 200 whose text was lost (came) asked for it: its id comes with the next snapshot.
     send('testaction', [...actArgs(how), file], said, begun, (reason, lost, came) => {
       if (came) { begun(''); return said(); }
       S.started.set(k, { id: '', action: how, file, state: 'refused', reason });
@@ -185,7 +187,7 @@
   }
   // A suite plan's or pattern scan's stop is its admin-only action (suite-plan, pattern-scan): the engine's testaction
   // stop refuses each.
-  const stop = (a) => send(['suite-plan', 'pattern-scan'].includes(a.action) ? a.action : 'testaction', ['stop', a.id],(t) => `Stop sent: ${ACTS[a.action] || a.action}, ${a.file}. ${t}`, () => S.stopping.add(a.id));
+  const stop = (a) => send(['suite-plan', 'pattern-scan'].includes(a.action) ? a.action : 'testaction', ['stop', a.id],(t) => `Stop sent: ${ACTS[a.action] || a.action}${typeof a.file === 'string' && a.file ? `, ${a.file}` : ''}. ${t}`, () => S.stopping.add(a.id));
   const verdictChip = (v) => S.ctx.chip(v, v === 'keep' ? 'ok' : v === 'no verdict' ? 'quiet' : 'warn');
   // How an action ended: its state and time, when, its CLI, model and effort (a run has none), and its verdict (unless
   // its box shows it on the verdict line: chip false) or result.
@@ -204,13 +206,18 @@
   const running = (a) => a.state === 'running';
   const queued = (a) => a.state === 'queued';
   const live = (a) => running(a) || queued(a);
+  // An action asked for here that no snapshot has listed yet (state asked): the build machine took it, and it runs or
+  // waits for a free place.
+  const asked = (a) => a.state === 'asked';
+  const ASKED = 'It runs now, or waits for a free place: the next update says which.';
   // A queued action waits for a free place; the engine starts them in the order asked.
   const ahead = (a) => actions().filter((x) => queued(x) && x.id !== a.id && String(x.asked || '') < String(a.asked || '')).length;
   const queuedSaid = (a) => `Queued, ${ahead(a)} ahead`;
-  // An action now, as a bar and words: queued, how many wait before it; running, the time used (against its limit);
-  // ended, its result.
+  // An action now, as a bar and words: asked here, that it runs or waits; queued, how many wait before it; running,
+  // the time used (against its limit); ended, its result.
   function actNow(a, chip = true) {
     const h = S.ctx.h, name = ACTS[a.action] || String(a.action);
+    if (asked(a)) return [h('span', 'board-from', `Asked: ${ASKED}`)];
     if (queued(a)) return [progress(`Waiting: ${name}`), h('span', 'board-from', queuedSaid(a))];
     if (!running(a)) return result(a, chip);
     const lim = limitOf(a), u = used(a);
@@ -228,7 +235,7 @@
   // The judge's reason in one line (#130): the first sentence of its text that is not a heading, a list's title, a
   // HOLLOW or the VERDICT line, without its markup; cut to 160 characters.
   function reasonOf(text) {
-    const l = String(text || '').split('\n').map((x) => x.replace(/\*\*|`/g, '').replace(/^\s*(?:#+|[-*]|\d{1,4}[.)])\s*/, '').trim())
+    const l = String(text || '').split('\n').filter((x) => !/^\s*#/.test(x)).map((x) => x.replace(/\*\*|`/g, '').replace(/^\s*(?:[-*]|\d{1,4}[.)])\s*/, '').trim())
       .find((x) => x.split(/\s+/).length > 3 && !/:$/.test(x) && !/^(VERDICT|HOLLOW):/i.test(x));
     if (!l) return '';
     const s = (/^(.+?[.!?])(\s|$)/.exec(l) || [null, l])[1];
@@ -245,9 +252,9 @@
     if (a.state === 'refused') head.append(h('span', 'tests-refused', `Not started: ${a.reason}`));
     if (a.state === 'sending' || a.state === 'refused') { el.append(head); return el; }
     const text = S.texts.get(a.id) || '', btns = h('div', 'tests-box-btns'), parts = [head];
-    if (live(a) && ID.test(a.id)) btns.append(button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop', 'btn-quiet', 'stop', `Stop: ${name}, ${a.file}`, () => stop(a)));
+    if ((live(a) || asked(a)) && ID.test(a.id)) btns.append(button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop', 'btn-quiet', 'stop', `Stop: ${name}, ${a.file}`, () => stop(a)));
     head.append(...actNow(a, false));
-    if (queued(a)) {
+    if (queued(a) || asked(a)) {
       el.append(head, btns);
       return el;
     }

@@ -98,6 +98,19 @@ class PartAgain(unittest.TestCase):
         self.assertTrue(before <= at <= after, f'GET /part?repo=sample&tab=heals: X-Answered-At {at} not in [{before}, {after}]')
 
 
+class SnapshotModelNames(unittest.TestCase):
+    def test_snapshot_keeps_each_projects_model_names(self):
+        # Bug it catches: the snapshot event left out other projects' Rules part (others empty), so the Belt named a
+        # card of project b by the shown project a's pack; it keeps each project's names (modelNames) for modelName.
+        rules = {'repo': 'a', 'repos': ['a', 'b'], 'prices': {'overrides': {'m1': {'name': 'Alpha'}}, 'names': {}, 'rates': {}},
+                 'others': {'b': {'repo': 'b', 'prices': {'overrides': {'m1': {'name': 'Beta'}}, 'names': None}}}}
+        data = {'updatedAt': '2026-12-08T00:00:00Z', 'panels': {'rules': {'error': None, 'data': rules}}}
+        body = dh.ds.Events(data, {'rules': 1}).event('snapshot', 'a').decode()
+        got = json.loads(body.split('data: ', 1)[1])['panels']['rules']['data']
+        want = {'a': {'overrides': {'m1': {'name': 'Alpha'}}, 'names': {}}, 'b': {'overrides': {'m1': {'name': 'Beta'}}, 'names': None}}
+        self.assertEqual((got['others'], got.get('modelNames')), ({}, want), f'snapshot of project a: rules data {got!r}')
+
+
 class _BenchFeed(_Feed):
     """The live feed with a bench part read (bench_tag()), the same at each ask: a check of an arm moves no run."""
     def wait(self, _version, _timeout):

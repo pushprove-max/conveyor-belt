@@ -412,7 +412,7 @@
           // carries what they draw with: the preset editor's Copy the file (parts/rules-presets.js), and the long texts
           // as parts at the end of each draw (lock, panels/rules.js), a raw text as rows with Copy (Check the box's refusal, parts/rules-suite.js), and the text parts (text: measures, parts/rules-rows.js), and the seat menus' model names (modelName: parts/board-seats.js).
           copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts, setHidden, setText, setAttr, text: app.findingText,
-          modelName: (id) => app.modelName(id),
+          modelName: (id, repo) => app.modelName(id, repo),
           picking: () => idsOf(app.tab).some((id) => panels.has(id) && app.needsPick(panels.get(id).mod)) });
       } catch { /* the overlay is not drawn */ }
     });

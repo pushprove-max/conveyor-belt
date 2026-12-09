@@ -389,7 +389,8 @@ MAX_FOLLOWERS = 20
 # newest data, SEND_GAP seconds after its last send.
 SEND_GAP = 1.0
 # The parts that hold every project of the host ({repo, ..., repos, others: {repo: the same part}}, dashboard_panels.sh):
-# the snapshot event holds only the shown project's (others empty), and declined no Self-heals list (heals). GET /part
+# the snapshot event holds only the shown project's (others empty; rules adds every project's model names,
+# modelNames), and declined no Self-heals list (heals). GET /part
 # gives the rest, one project's parts of one tab at a time (PART_TABS: the tab, then the parts it gives).
 PROJECT_PARTS = ('board', 'rules', 'tests', 'bench')
 PART_TABS = {'overview': ('board', 'rules'), 'rules': ('rules',), 'tests': ('tests',), 'bench': ('bench',), 'heals': ('declined',)}
@@ -417,7 +418,8 @@ def one_project(d, repo):
 def shown_only(panels, repo=None):
     """data.js's panels as the snapshot event sends them to a page that shows project repo (None: the part itself, the
     project the Board steers): each part of PROJECT_PARTS with that project's data alone (one_project; the part itself
-    when it holds no such project), and declined with no heals. Every other part, and a part not read, as it is."""
+    when it holds no such project), with every project's model names on rules (model_names), and declined with no
+    heals. Every other part, and a part not read, as it is."""
     out = dict(panels)
     for k in PROJECT_PARTS + ('declined',):
         d = part_data(out.get(k))
@@ -425,7 +427,19 @@ def shown_only(panels, repo=None):
             out[k] = dict(out[k], data={x: v for x, v in d.items() if x != 'heals'})
         elif d is not None and 'others' in d:
             out[k] = dict(out[k], data=(repo and one_project(d, repo)) or dict(d, others={}))
+            if k == 'rules':
+                out[k]['data'] = dict(out[k]['data'], modelNames=model_names(d))
     return out
+
+
+def model_names(d):
+    """Each project's model names of the Rules part's data d ({repo: {overrides, names}}, from its prices): the page
+    names a card's model by its own project's pack (app-text.js modelName), and the Belt shows every project's cards
+    while the snapshot holds the shown project's prices alone."""
+    o = d.get('others') if isinstance(d.get('others'), dict) else {}
+    every = [(d.get('repo'), d)] + list(o.items())
+    return {r: {x: v['prices'].get(x) for x in ('overrides', 'names')} for r, v in every
+            if isinstance(r, str) and isinstance(v, dict) and isinstance(v.get('prices'), dict)}
 
 
 def part_of(panels, repo, tab):
