@@ -220,6 +220,57 @@ class BoardServer(unittest.TestCase):
             feed.look()
         self.assertEqual((feed.version, feed.data), (1, {'panels': {'a': 2}}), 'two looks at data.js replaced after the first stat: version, data')
 
+    def test_perf_range_with_a_nul_byte_is_a_400(self):
+        # Bug it catches: GET /perf?range=%00 passed the range to Popen, which raised ValueError on the NUL byte: the
+        # connection dropped with no reply, where a range dashboard.sh refuses is a 400.
+        r = dh.get('/perf?range=%00', self.jar)
+        self.assertEqual(r.status, 400, f'GET /perf?range=%00 answered {r!r}')
+
+    def test_two_tuning_reads_share_one_scan(self):
+        # Bug it catches: each GET /tuning ran dashboard.sh --tuning again, so two Board pages, or a read just after
+        # another, each waited for a whole scan. A POST /control action drops the copy (drop_reads()), as for /perf.
+        reads = []
+
+        def read(_h, args, *_a, **_k):
+            reads.append(args)
+            return 200, json.dumps({'command': 'conveyor.sh tuning --json', 'items': [], 'fine': [], 'n': len(reads)}).encode()
+        with mock.patch.object(dh.ds.Handler, 'dash_read', read):
+            got = [dh.get('/tuning', self.jar).json()['n'] for _ in range(2)]
+            dh.ds.drop_reads()
+            got.append(dh.get('/tuning', self.jar).json()['n'])
+        self.assertEqual((got, reads), ([1, 1, 2], [['--tuning'], ['--tuning']]), 'GET /tuning twice, then once after a drop: replies, scans run')
+
+    def test_setup_with_an_unreadable_store_is_a_503(self):
+        # Bug it catches: POST /setup let change_store()'s PermissionError escape when the login store could not be
+        # read, so the browser got a dropped connection and no reason.
+        os.chmod(dh.AUTH, 0)
+        self.addCleanup(os.chmod, dh.AUTH, 0o600)
+        r = dh.post('/setup', {'token': 'x' * 43, 'password': 'a new long password 42'})
+        self.assertEqual((r.status, r.text.strip()), (503, 'the login store cannot be read or written: no password was set'),
+                         f'POST /setup with a mode-000 store answered {r!r}')
+
+    def test_logout_that_cannot_write_the_store_says_so(self):
+        # Bug it catches: a logout whose store could be read but not written (its folder read-only) said the store
+        # "cannot be read", which sent the owner to the wrong fault.
+        os.chmod(dh.A, 0o500)
+        self.addCleanup(os.chmod, dh.A, 0o700)
+        r = dh.post('/logout', {}, self.jar)
+        self.assertEqual((r.status, r.text.strip()), (503, 'the login store cannot be read or written: no trusted device was removed'),
+                         f'POST /logout with the store folder read-only answered {r!r}')
+
+    def test_refused_pattern_scan_names_its_flag(self):
+        # Bug it catches: a pattern scan value the server refuses got a bare 400 page, which named neither the flag
+        # nor what it takes, so Run scan showed no way to fix it. The reply names the flag and not the value sent.
+        dh.control_setup()
+        for k, v in (('--diff', '-oHEAD'), ('--area', '../src'), ('--diff', 'main...HEAD'), ('--model', 'claude:opus')):
+            with self.subTest(flag=k, value=v):
+                fresh_control()
+                r = dh.ctl(act('pattern-scan', k, v), self.jar)
+                self.assertEqual((r.status, r.text.startswith(k + ' '), v in r.text, calls()), (400, True, False, ''),
+                                 f'POST /control pattern-scan {k} {v!r} answered {r!r}')
+        r = dh.ctl(act('pattern-scan-dismiss', '0123456789ab', 'p1', '--why', 'two\nlines'), self.jar)
+        self.assertEqual((r.status, r.text.startswith('--why ')), (400, True), f'POST /control pattern-scan-dismiss with a --why of two lines answered {r!r}')
+
 
 if __name__ == '__main__':
     unittest.main()

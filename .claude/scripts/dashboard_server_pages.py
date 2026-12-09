@@ -22,12 +22,13 @@ def is_filed(line):
     return bool(globals()['NOTE_FILED'].search(line))
 
 
-# GET /perf and /bench keep their last good reply (kept_read()), as each read is one slow command on the host: [fresh,
+# GET /perf, /tuning and /bench keep their last good reply (kept_read()), as each read is one slow command on the host: [fresh,
 # stale] in seconds. A copy under fresh seconds old is the reply; one under stale seconds old is the reply too, and a
 # read in the background makes the next copy. Live (5m) is read again every 2.5 s, so its next ask gets that copy;
 # another range is read once when picked, so it is given no stale copy (the page would keep it).
 PERF_LIVE_KEEP = (2, 30)
 PERF_KEEP = (30, 0)
+TUNING_KEEP = (30, 0)  # GET /tuning: a scan of the machine's settings, which change only when someone changes them
 BENCH_KEEP = (300, 0)  # the copy is of one state of the live feed's bench part (bench_tag()): no stale copy is given
 READS = {}  # a read's key, and its last good reply: (its monotonic time, its tag, (200, body), the time it goes)
 READ_HOLDS = {}  # a read's key, and [the lock its one run at a time holds, the asks and runs that use it now]; and a

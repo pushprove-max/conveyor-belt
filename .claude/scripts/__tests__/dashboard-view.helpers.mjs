@@ -427,8 +427,10 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
     if (/^alive\.js\?\d+$/.test(url)) return Promise.resolve(w.aliveReply || { ok: true, status: 200, redirected: false, url: 'https://dash.test/alive.js' });
     if (url === 'history') {
       const inm = opt === undefined ? null : opt.headers['If-None-Match'];
-      assert.ok(opt === undefined || (Object.keys(opt).join() === 'headers' && Object.keys(opt.headers).join() === 'If-None-Match'),
-        `the history is read with a plain GET, with If-None-Match at most: ${JSON.stringify(opt)}`);
+      // X-History-Patch: 1 says the page reads a patch, which the server sends only then (dashboard_server_handler.py history()).
+      assert.ok(opt === undefined || (Object.keys(opt).join() === 'headers' && Object.keys(opt.headers).join() === 'If-None-Match,X-History-Patch'
+        && opt.headers['X-History-Patch'] === '1'),
+        `the history is read with a plain GET, with If-None-Match and X-History-Patch: 1 at most: ${JSON.stringify(opt)}`);
       w.historyAsks += 1;
       w.historyIfNoneMatch.push(inm);
       if (w.historyBody && w.historyTag && inm === w.historyTag) return Promise.resolve({ ok: false, status: 304 });

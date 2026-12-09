@@ -42,14 +42,19 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
             if isinstance(v, list) and len(v) == 2 and v[0] in ('survey', 'survey-hour') and isinstance(v[1], str):
                 said = globals()['json'].dumps([v[0], v[1] if globals()['re'].fullmatch(r'[A-Za-z0-9]{1,12}', v[1]) else 'that value'])
                 return self.reply(400, f'the Board takes no test-settings {said}: survey takes off, weekly or monthly, survey-hour an hour from 0 to 23; nothing changed')
-            return self.send_error(400)
+            # A pattern scan value refused: its flag and what it takes (pattern_scan_why(), the patterns part's).
+            why = None if machine or not (isinstance(body, dict) and isinstance(body.get('args'), list) and all(isinstance(x, str) for x in body['args'])) \
+                else globals()['pattern_scan_why'](body.get('action'), body['args'])
+            return self.reply(400, why) if why else self.send_error(400)
         # The test map's build (or update) runs the suite on the build machine: an admin's to start or stop.
         if not machine and body['action'] == 'testmap' and role_of(read_store(), user) != 'admin':
             return self.reply(403, 'only an admin builds the test map')
         # The suite plan and the pattern scan start a Tests seat session, set the pack, host file, control record or pattern store, or file cards, and the
         # suite reset's Save plan and apply write the plan or make the branch that removes test files (its report, at the view's open, reads): an admin's.
         if not machine and (body['action'].startswith(('suite-plan', 'pattern-scan')) or body['action'] == 'tests-reset' and body['args'] != ['report']) and not globals()['is_admin'](user):
-            return self.reply(403, 'only an admin saves or applies a suite reset plan' if body['action'] == 'tests-reset' else 'only an admin plans the suite or scans commit patterns, applies or dismisses their results or files their cards')
+            return self.reply(403, 'only an admin saves or applies a suite reset plan' if body['action'] == 'tests-reset'
+                              else 'only an admin stops a suite plan or a pattern scan' if body['args'][:1] == ['stop']
+                              else 'only an admin plans the suite or scans commit patterns, applies or dismisses their results or files their cards')
         # Record CPU time and Record test times change the pack's test command or report, or file a card: an admin's.
         if not machine and body['action'] == 'test-settings' and body['args'][0] in ('cpu-time', 'record-times') and not globals()['is_admin'](user):
             return self.reply(403, 'only an admin changes the test command')
@@ -123,7 +128,7 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
                 said = (run.stderr.strip().splitlines() or [f'{host} refused it (exit {run.returncode})'])[-1]
                 return (412 if run.returncode == 3 and 'undoes' in body else 409, said), None
             # A dismiss or a filed issue changes the history where the live feed's ledger key may not show it: the next
-            # GET /history builds it again. Each kept GET /perf and /bench copy goes too (kept_read()): a tuning, a run
+            # GET /history builds it again. Each kept GET /perf, /tuning and /bench copy goes too (kept_read()): a tuning, a run
             # or a deleted run is seen at once.
             drop_history_key(self.directory)
             globals()['drop_reads']()  # the pages part's, run in this namespace
@@ -223,7 +228,7 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         try:
             dropped = g['end_session'](g['own_cookies'](self.headers.get('Cookie', '')))
         except OSError:
-            return self.reply(503, 'the login store cannot be read: no trusted device was removed')
+            return self.reply(503, 'the login store cannot be read or written: no trusted device was removed')
         for name, device in dropped:
             g['audit'](name, 'logout', name, device=device)
         self.logged_in([g['cookie']('pp_session', '', 0), g['cookie']('pp_device', '', 0)])
@@ -392,7 +397,10 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
                 return None
             set_hash(store, store['users'][rec['user']], body['password'])
             return rec['user']
-        name = change_store(use)
+        try:
+            name = globals()['change_store'](use)  # the auth part's, run in this namespace
+        except OSError:  # the store, or its folder, that cannot be read or written: change_store changed nothing
+            return self.reply(503, 'the login store cannot be read or written: no password was set')
         if name is None:
             return self.reply(410, 'this setup link has been used or has expired: ask an admin for a new one')
         audit(name, 'setup', name)
@@ -404,7 +412,7 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         changed. Its kept copy, while that script would print it, is served from the file with no process
         (kept_history). One build at a time per served folder: a second ask waits for it and gets the copy it kept.
         The ETag is that of the key and the copy, and an If-None-Match that names it is a 304, with no read of the copy;
-        one that names a copy sent lately gets only the patch from it (history_reply). The page asks for it while one of
+        one that names a copy sent lately, with X-History-Patch: 1, gets only the patch from it (history_reply). The page asks for it while one of
         those panels is shown. 502 with the reason when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see the history')
@@ -434,7 +442,10 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
             self.send_response(304)
             self.end_headers()
             return
-        reply = globals()['history_reply'](self.directory, body, self.tag, self.headers.get('If-None-Match'))  # the history part's, run in this namespace
+        # A patch goes only to a page that says it reads one (X-History-Patch: 1, parts/app-tabs.js): a page of an older
+        # Board drops a body with no panels and asks again with the same ETag, so it gets the whole copy.
+        since = self.headers.get('If-None-Match') if self.headers.get('X-History-Patch') == '1' else None
+        reply = globals()['history_reply'](self.directory, body, self.tag, since)  # the history part's, run in this namespace
         # The compressed copy is kept by its tag, so the next page load with no If-None-Match does not compress it again.
         # A patch is not the copy, so it is not kept under the copy's tag.
         Handler.send_json(self, 200, reply, kept=(g['os'].path.join(self.directory, 'cache', 'history.json'), self.tag) if self.tag and reply is body else None)
@@ -448,17 +459,27 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         Handler.health_read(self, ['--work'], globals()['WORK_LIMIT'], 'work')  # the base part's: this part runs in the server's namespace
 
     def tuning(self):
-        """GET /tuning[?target=host|local]: the Health panel's Machine tuning: dashboard.sh --tuning's JSON, of the
-        Conveyor host, or with target=local of the Board's own machine (--tuning --local), read afresh on each ask and
-        only then: no cycle or live feed runs it. 400 for any other target, or more than one; 502 with the reason when
-        it gives none."""
+        """GET /tuning[?target=host|local][&fresh=1]: the Health panel's Machine tuning: dashboard.sh --tuning's JSON, of
+        the Conveyor host, or with target=local of the Board's own machine (--tuning --local), read only when asked: no
+        cycle or live feed runs it. Its copy kept for that target is the reply as kept_read() says (TUNING_KEEP), so
+        two pages, or a read just after another, share one scan; a POST /control or /machine action drops it. With
+        fresh=1 (Check again, parts/health-tuning.js), sent after the owner changed the machine by hand, the kept copies
+        are dropped first (drop_reads()), so the reply is a scan that starts after the ask. 400 for any other target or
+        fresh, or more than one; 502 with the reason when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see the machine tuning')
         parse = globals()['urllib'].parse  # the server's import: this part runs in its namespace
-        targets = parse.parse_qs(parse.urlsplit(self.path).query, keep_blank_values=True).get('target', ['host'])
+        q = parse.parse_qs(parse.urlsplit(self.path).query, keep_blank_values=True)
+        targets, fresh = q.get('target', ['host']), q.get('fresh', [])
         if targets not in (['host'], ['local']):
             return self.reply(400, 'target is host or local')
-        Handler.health_read(self, ['--tuning'] + (['--local'] if targets == ['local'] else []), globals()['TUNING_LIMIT'], 'tuning')
+        if fresh not in ([], ['1']):
+            return self.reply(400, 'fresh is 1, once')
+        g = globals()  # TUNING_LIMIT, TUNING_KEEP and drop_reads: the base and pages parts', run in this namespace
+        if fresh:
+            g['drop_reads']()  # a scan already running keeps nothing either, so this ask runs its own after it
+        Handler.health_read(self, ['--tuning'] + (['--local'] if targets == ['local'] else []), g['TUNING_LIMIT'], 'tuning',
+                            keep=(('tuning', targets[0]), g['TUNING_KEEP']))
 
     def perf(self):
         """GET /perf[?range=<range>][&target=host|local]: the Health panel's Performance tab: dashboard.sh --perf's
@@ -501,6 +522,8 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
             return 502, late
         except OSError as e:
             return 502, f'could not start dashboard.sh: {e}'
+        except ValueError:  # Popen refuses an argument with a NUL byte (a /perf range of %00) before dashboard.sh can
+            return 400 if refused else 502, 'an argument holds a NUL byte: nothing was read'
         if run.returncode != 0:
             return 400 if refused and run.returncode == 2 else 502, (run.stderr.strip().splitlines() or ['no message'])[-1]
         return 200, run.stdout.encode()

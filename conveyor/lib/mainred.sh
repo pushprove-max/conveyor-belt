@@ -655,7 +655,7 @@ redopen() { # <card id, or "">
 # record names the card; with the lanes (LANEOF, pick()), the line names its kind, red, and lane. Prints "<card> 0 false", `wait` when the machine holds it back, nothing when
 # no commit waits for a card; asked to look only (REDPROBE, lanequeue(), lib/cardlanes.sh), red when it would pick one, picking none.
 redpick() {
-  local lock rec s c l p w card='' o=() seen
+  local lock tl rec s c l p w card='' o=() seen
   [ -s "$MAINRED" ] || return 0
   { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null || { echo "conveyor: the main-is-red record could not be locked; its fix card waits" >&2; return 1; }
   flock "$lock" || { exec {lock}>&-; echo "conveyor: the main-is-red record could not be locked; its fix card waits" >&2; return 1; }
@@ -681,13 +681,19 @@ redpick() {
       jq -e --arg s "$s" 'any(.[]; .sha == $s)' <<<"$rec" >/dev/null || continue; }
     # The machine's yes (room()), as for any card: held back, the loop asks again at its next turn.
     [ -z "${REDPROBE:-}" ] || { exec {lock}>&-; echo red; return 0; }; room 0 >/dev/null || { exec {lock}>&-; echo wait; return 0; }
-    # A card id is its second, its project and its issue: a card of issue 0 picked in the same second waits for the next.
-    while card="c$(date -u +%Y%m%dT%H%M%S)-$CTAG-0"; [ -n "$(stdb ask card "$card")" ] || stdb ask lines retried | grep -F "\"card\":\"$card\"" >/dev/null; do sleep 1; done
+    # A card id is its second, its project and its issue: a card of issue 0 takes an id no card, retried line or entry of
+    # the record of the cards with no GitHub issue holds (tcfree()), as a queued entry may hold a later second (tcadd()).
+    # That record's lock is held from the id to the picked line that keeps it, so tcadd() gives no new entry the same id.
+    mkdir -p "${TACARDS%/*}" 2>/dev/null
+    { exec {tl}>>"$TACARDS.lock"; } 2>/dev/null && flock "$tl" \
+      || { exec {lock}>&-; echo "conveyor: the record of the cards with no GitHub issue could not be locked; the fix card of main's commit $s waits" >&2; return 1; }
+    card=$(tcfree "$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null || echo '[]')") \
+      || { exec {tl}>&- {lock}>&-; echo "conveyor: the fix card of main's commit $s could not be given an id" >&2; return 1; }
     w=$(stdb ask lines retried | jq -sc --arg s "$s" 'map(select(.step == "picked" and .mainRed == $s) | .card | strings | select(. != ""))') && jq -c --arg s "$s" --arg c "$card" --argjson w "$w" '{reds: map(if .sha == $s then .was = ((.was // []) + $w + [.card | strings | select(. != "")] | reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end)) | (if .was == [] then del(.was) else . end) | .card = $c else . end)}' <<<"$rec" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED" \
       && l=$(line "$card" 0 picked ok "$(jq -c --arg s "$s" --arg b "${BEYOND:-}" --argjson of "${LANEOF:-null}" --arg fu "${FOLLOWUP:-}" "$REDTITLE$CARDKIND"'.[] | select(.sha == $s) | ({title: redtitle, mainRed: $s} | .origin = cardorigin($fu))
         + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: "red"} + ($of.red // null | if . == null then {} else {lane: .} end) end' <<<"$rec")") \
-      && append "$(lockstamp "$l")" || { exec {lock}>&-; echo "conveyor: the fix card of main's commit $s could not be picked" >&2; return 1; }
-    exec {lock}>&-; echo "$card 0 false"; return 0
+      && append "$(lockstamp "$l")" || { exec {tl}>&- {lock}>&-; echo "conveyor: the fix card of main's commit $s could not be picked" >&2; return 1; }
+    exec {tl}>&- {lock}>&-; echo "$card 0 false"; return 0
   done < <(jq -r --arg o "${REDONLY:-}" --argjson seen "$seen" '.[] | select(($o == "" or .sha == $o) and (.card // "" | . == "" or (IN($seen[]) | not))) | [.sha, .push != null, .card // ""] | @tsv' <<<"$rec")
   exec {lock}>&-
 }

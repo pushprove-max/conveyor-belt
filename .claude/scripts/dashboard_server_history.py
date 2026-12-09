@@ -2,7 +2,8 @@
 # A part of dashboard_server.py, run in its namespace (run_part()), not a module of its own: GET /history's patches.
 # The page reads the history each minute while a panel that lays in older entries is shown, with the ETag of the copy
 # it holds in If-None-Match; a card that lands changes the history, so most reads get a new copy, which is the whole
-# archive. In place of it, a read whose If-None-Match names a copy this server sent lately gets only what changed:
+# archive. In place of it, a read whose If-None-Match names a copy this server sent lately, and that says it reads a
+# patch (X-History-Patch: 1, the handler's history()), gets only what changed:
 # {base: <that ETag>, updatedAt, patch}, where patch turns that copy's panels into the new copy's (null: the same).
 # A patch node is one of: {v: <value>} (the value whole), {o: {<key>: <node>}, x: [<key>]} (an object: each key of o
 # patched or added at its end, each key of x left out) or {a: [<head>, <tail>, <items>]} (an array: its first head

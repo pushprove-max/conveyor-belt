@@ -234,12 +234,15 @@ tcdrop() { # <card id>
   exec {lock}>&-
 }
 # A card id no card has yet: its second, its project and its issue 0, as every card of issue 0 is named. One that a
-# card of the records, a retried line or an entry of the record given (its id, its card or one of its was) has waits
-# for the next second.
+# card of the records, a retried line or an entry of the record given (its id, its card or one of its was) has goes to
+# the next second at once, with no wait for the clock, so cards added in one burst under the lock (Optimize of many
+# files) do not take a second each (#1859). Every other card of issue 0 (a main-red fix card, redpick(), lib/mainred.sh;
+# a land-branch card, pickbranch(), lib/lane.sh) takes its id here too, under the record's lock, so none takes a later
+# second a queued entry holds.
 tcfree() { # <the record's cards json>
-  local card
-  while card="c$(date -u +%Y%m%dT%H%M%S)-$CTAG-0"; [ -n "$(stdb ask card "$card")" ] || stdb ask lines retried | grep -F "\"card\":\"$card\"" >/dev/null \
-    || jq -e --arg c "$card" 'any(.[]; . as $e | $c | IN($e.id, $e.card, ($e.was // [])[]))' <<<"$1" >/dev/null; do sleep 1; done
+  local card t; t=$(date -u +%s)
+  while card="c$(export TZ=UTC; printf '%(%Y%m%dT%H%M%S)T' "$t")-$CTAG-0"; [ -n "$(stdb ask card "$card")" ] || stdb ask lines retried | grep -F "\"card\":\"$card\"" >/dev/null \
+    || jq -e --arg c "$card" 'any(.[]; . as $e | $c | IN($e.id, $e.card, ($e.was // [])[]))' <<<"$1" >/dev/null; do t=$((t + 1)); done
   printf '%s' "$card"
 }
 # Under the lock (pick()), after the main-red fix cards and ahead of the queue: the oldest card with no GitHub issue

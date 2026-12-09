@@ -118,6 +118,42 @@ def ps_since_ok(x):
 
 
 PS_FLAGS = {'--since': ps_since_ok, '--area': ps_area_ok, '--diff': ps_diff_ok, '--diffs': PS_DIFFS.__contains__, '--source': PS_SOURCES.__contains__, '--model': pattern_scan_model_ok}
+# What each flag takes, as the checks above read it (PS_PATH, PS_SIDE, PS_SINCE and the ps_*_ok() checks): the 400
+# of a value they refuse says it (ps_fault()).
+PS_TAKES = {'--since': 'all, <N>d with N from 1 to 3650, or a commit or tag of 1 to 120 letters, digits and _ . / -, from a letter or digit, with no ..',
+            '--area': 'a path inside the project of 1 to 200 letters, digits and _ . / -, not from / or -, with no .. or // anywhere and no part that is .',
+            '--diff': '<base>..<head> or one commit, of at most 120 letters, digits and _ . / ^ ~ : -, each side not empty and not from -, with no other ..',
+            '--diffs': 'none, hotspots or all', '--source': 'commits, selfheals or both',
+            '--model': '<cli>:<model>:<effort>, of a CLI the engine runs and an effort that CLI takes'}
+
+
+def ps_fault(a, v):
+    """Why the args v of a pattern-scan (not its stop) or of a pattern-scan-dismiss (a) are refused: None when they
+    pass; else the 400's text, the flag at fault and what it takes, never the value sent; '' for a shape with no flag
+    to name (an odd count, a flag of no scan, a dismiss with no --why). pattern_scan_ok() reads it too."""
+    g = globals()  # RUN_ID, said_ok() and MAX_SAID are the base part's, run in this namespace
+    if a == 'pattern-scan':
+        if len(v) % 2:
+            return ''
+        seen = set()
+        for k, x in zip(v[0::2], v[1::2]):
+            if k not in PS_FLAGS:
+                return ''
+            if k in seen:
+                return f'{k} goes once; nothing ran'
+            if not PS_FLAGS[k](x):
+                return f'{k} takes {PS_TAKES[k]}; nothing ran'
+            seen.add(k)
+        return '--since and --diff do not go together; nothing ran' if {'--since', '--diff'} <= seen else None
+    if not (len(v) == 4 and g['RUN_ID'].fullmatch(v[0]) and PS_PATTERN.fullmatch(v[1]) and v[2] == '--why'):
+        return ''
+    return None if g['said_ok'](v[3]) else f'--why takes one line of 1 to {g["MAX_SAID"]} characters, with no space at its start or end; nothing changed'
+
+
+def pattern_scan_why(a, v):
+    """The 400's text of the pattern-scan or pattern-scan-dismiss args v that pattern_scan_ok() refuses (ps_fault()).
+    None for any other action or shape, which gets the plain 400."""
+    return (ps_fault(a, v) or None) if a in ('pattern-scan', 'pattern-scan-dismiss') else None
 
 
 def pattern_scan_ok(a, v):
@@ -134,13 +170,10 @@ def pattern_scan_ok(a, v):
     if a == 'pattern-scan':
         if len(v) == 2 and v[0] == 'stop':
             return g['RUN_ID'].fullmatch(v[1]) is not None
-        flags = dict(zip(v[0::2], v[1::2]))
-        return (len(v) % 2 == 0 and len(flags) == len(v) // 2 and all(k in PS_FLAGS and PS_FLAGS[k](x) for k, x in flags.items())
-                and not ('--since' in flags and '--diff' in flags))
+        return ps_fault(a, v) is None
     if a == 'pattern-scan-file':
         return len(v) >= 1 and g['RUN_ID'].fullmatch(v[0]) is not None and g['suite_file_rest_ok'](v[1:])
-    return (a == 'pattern-scan-dismiss' and len(v) == 4 and g['RUN_ID'].fullmatch(v[0]) is not None
-            and PS_PATTERN.fullmatch(v[1]) is not None and v[2] == '--why' and g['said_ok'](v[3]))
+    return a == 'pattern-scan-dismiss' and ps_fault(a, v) is None
 
 
 def file_stdin(action, args):

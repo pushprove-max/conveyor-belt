@@ -41,12 +41,14 @@
     const now = new Set(d.items.map(key));
     Array.from(r.sel.keys()).forEach((k) => { if (!now.has(k)) r.sel.delete(k); });
   };
-  // Reads target's tuning; the caller draws the panel again.
-  function read(target, ctx) {
+  // Reads target's tuning; the caller draws the panel again. With again (Check again), the server scans the machine
+  // afresh (fresh=1), not giving the reading it kept, which may be from before the owner changed a setting.
+  function read(target, ctx, again = false) {
     const r = R[target];
     if (r.busy) return;
     r.busy = true; r.error = null;
-    window.fetch(target === 'local' ? 'tuning?target=local' : 'tuning')
+    const q = [target === 'local' ? 'target=local' : '', again ? 'fresh=1' : ''].filter(Boolean).join('&');
+    window.fetch(q ? `tuning?${q}` : 'tuning')
       .then((x) => (x.ok ? x.json() : x.text().then((t) => Promise.reject(new Error(String(t).trim() || `the server answered ${x.status}`)))))
       .then((x) => { r.data = reading(x); r.error = r.data ? null : 'the reply is not a machine tuning reading'; if (r.data) prune(r, r.data); },
         (e) => { r.error = e && e.message ? e.message : 'no answer'; r.data = null; })
@@ -202,7 +204,7 @@
     if (two.includes(true) || (R.host.error && !two.includes(false))) {
       head.append(keyed(bar(ctx, 'Machine', TARGETS, S.target, (id) => { S.target = id; want(id, ctx); ctx.redraw(); }), 'targets'));
     }
-    head.append(button(ctx, 'Check again', () => { read(S.target, ctx); ctx.redraw(); }, r.busy));
+    head.append(button(ctx, 'Check again', () => { read(S.target, ctx, true); ctx.redraw(); }, r.busy));
     box.append(head);
     const where = S.target === 'local' ? 'this machine' : 'the build machine';
     if (r.busy) { box.append(h('p', 'work-state', `Reading the settings of ${where}…`)); return box; }

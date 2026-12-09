@@ -140,7 +140,8 @@
     if (histTimer !== null) window.clearTimeout(histTimer);
     histTimer = window.setTimeout(() => { histTimer = null; if (!doc.hidden && olderShown()) readHistory(); }, HISTORY_MS);
     let tag = null;
-    window.fetch('history', histTag ? { headers: { 'If-None-Match': histTag } } : undefined).then((r) => {
+    // X-History-Patch says this page reads a patch: a page of an older Board, which sends none, gets the whole copy.
+    window.fetch('history', histTag ? { headers: { 'If-None-Match': histTag, 'X-History-Patch': '1' } } : undefined).then((r) => {
       if (!r.ok) return null;  // a 304 too: the history the page has is the server's
       tag = r.headers.get('ETag');
       return r.json();

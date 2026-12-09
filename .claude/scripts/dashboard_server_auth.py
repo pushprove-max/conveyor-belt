@@ -55,7 +55,7 @@ def read_store():
 
 def change_store(fn):
     """Every read-modify-write of the store, here and in the CLI, runs under one flock and is written temp-then-rename,
-    mode 0600; returns what fn(store) returns. OSError, with the file unchanged, when the store cannot be read."""
+    mode 0600; returns what fn(store) returns. OSError, with the file unchanged, when the store cannot be read or written."""
     os.makedirs(os.path.dirname(AUTH), mode=0o700, exist_ok=True)
     with os.fdopen(os.open(AUTH + '.lock', os.O_CREAT | os.O_RDWR, 0o600)) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -614,7 +614,7 @@ def end_session(jar):
     Other sessions and devices of the user stay. A session drops its device only while it could still log in (unexpired,
     under its user's current epoch, its device not expired, as authed() checks it), so a session cookie that a password
     change, a reset or the device's own end ended cannot remove a device. Returns the (user, device id) pairs dropped;
-    OSError, with the store unchanged, when the store cannot be read."""
+    OSError, with the store unchanged, when the store cannot be read or written."""
     s = globals()['SESSIONS'].pop(sha(jar['pp_session']), None) if 'pp_session' in jar else None  # the base part's
     h = sha(jar['pp_device']) if 'pp_device' in jar else None
     now = globals()['time'].time()  # the server's import, as this part runs in its namespace

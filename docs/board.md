@@ -1204,7 +1204,10 @@ When the data does not come, they say why.
   last request and the share of it read from the cache. A dash shows a reading that the machine does not give.
   **Machine tuning** shows the settings of a
   machine that slow down tools, hooks and tests, as `conveyor.sh tuning --json` reads them. The Board reads the machine
-  when you open the tab, when you first pick a machine, and when you click **Check again**. When the host file names a
+  when you open the tab, when you first pick a machine, and when you click **Check again**. The page server keeps a
+  reading for a short time: two pages that ask at the same time, or a second ask soon after the first, get the same
+  reading. **Check again** does not use the kept reading. It reads the machine again, so it shows a setting that you
+  changed on the machine. When the host file names a
   build machine, pick **Build machine** or **This machine**. If the build machine gives no reading, you can still pick
   **This machine**. Each item shows **Found**, **Benefit** and **Risk**, and badges for sudo, a reboot,
   security and battery. The items under **Ready to fix** are checked at the start. The items under **Opt-in** have a

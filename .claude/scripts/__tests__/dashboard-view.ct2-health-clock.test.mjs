@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Health's Test times button and Data row against data that moves on (panels/health.js): another untimed run of the
-// same plan, a heardAt published after the last heartbeat, and a page clock that is off from the host's.
+// same plan, a heardAt published after the last heartbeat, and a page clock that is off from the host's; Machine
+// tuning's Check again against a machine whose settings moved on since the reading the server kept.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { panel, deliver, full, cases, settle, tick, iso, pending, refresh, next, T0 } from './dashboard-view.helpers.mjs';
-import { telemetryPage, dd } from './dashboard-view.ct2-helpers.mjs';
+import { telemetryPage, dd, v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const health = (d) => d.panels.health.data;
@@ -80,4 +81,19 @@ test('the rebuilding note counts no page clock skew', () => {
   beat(w, iso(T0));
   tick(w, 0);
   assert.equal(dataRow(w).querySelector('.fact-measure .fact-value').textContent.trim(), '1m', 'Behind counted the page clock skew');
+});
+
+// Bug it catches: Check again on Machine tuning sent the same ask as the view's open, so the server gave the reading
+// it kept, from before the owner changed a setting on the machine; it now asks for a fresh scan (fresh=1).
+test('Machine tuning: Check again asks the server for a fresh scan', async () => {
+  const w = v2({ list: ['health'], query: '?tab=overview&view=tuning' });
+  const ok = { ok: true, status: 200, json: () => Promise.resolve({ command: 'conveyor.sh tuning --json', items: [], fine: [] }) };
+  w.tuningReplies = { tuning: ok, 'tuning?fresh=1': ok };
+  deliver(w, full());
+  await settle(); await settle();
+  const again = Array.from(panel(w, 'health').querySelectorAll('button')).find((b) => b.textContent.trim() === 'Check again');
+  assert.ok(again, 'Machine tuning shows Check again');
+  again.click();
+  await settle(); await settle();
+  assert.deepEqual(w.tuningAsks, ['tuning', 'tuning?fresh=1']);
 });

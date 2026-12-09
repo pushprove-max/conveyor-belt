@@ -91,6 +91,15 @@ class PatternScan(unittest.TestCase):
                 fresh_control()
                 self.assertEqual((self.ctl(b), calls()), (400, ''), f'pattern_scan_refused: POST /control {b} answered {self.out!r}')
 
+    def test_refused_area_says_the_rule_it_breaks(self):
+        # Bug it catches: the 400 of an --area said only "no empty, . or .. part", so src/foo..bar, a//b and a+b, which
+        # meet that, got advice that did not say what to fix. Each refusal now names the rule the value breaks.
+        for v, rule in (('src/foo..bar', '.. or // anywhere'), ('a//b', '.. or // anywhere'), ('a+b', 'letters, digits and _ . / -')):
+            with self.subTest(area=v):
+                fresh_control()
+                self.ctl(act('pattern-scan', '--area', v))
+                self.assertEqual((self.out.status, rule in self.out.text, calls()), (400, True, ''), f'POST /control pattern-scan --area {v!r} answered {self.out!r}')
+
     def test_file_of_long_edits_is_taken_whole(self):
         # Bug it catches: a File press within the Board's limits (at most 15 cards, a title of 200 characters and a text
         # of 2,500 each) refused: as a 413 when held to MAX_CONTROL_BODY (four ASCII texts of 2,200) or to SUITE_FILE_BODY

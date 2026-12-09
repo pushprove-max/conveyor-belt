@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# Engine cases: a main-red fix card takes one slot beyond the project's cap (run(): redfix()).
+# Engine cases: a main-red fix card takes one slot beyond the project's cap (run(): redfix()), and an id no queued card
+# of the Tests page holds (redpick()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/reviewacct.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh" # tcsetup: the records of the cards with no GitHub issue
 
 # Issue 612. Bug it catches: a main-red fix card was picked only below the cap, so with every slot held by cards that
 # wait for main to go green it never started, and nothing moved. Cap 1, #1 on the belt (its build holds until let go),
@@ -127,6 +129,23 @@ t_redfixarchived() {
     || fail "redfix c7 with c7 waiting for main on b.test: two at the cap (entry 0000: card cold, landed, its lines in the ended list; entry 2222: no card), then the pick turn: not red 2222, then a start: $(cat "$T/$CASE/run.out")"
   [ "$(st 'select(.step == "picked") | "\(.mainRed) \(.beyond)"')" = "2222222222222222222222222222222222222222 main is red" ] \
     || fail "the pick turn at the cap, with c7 waiting on entry 2222 and 0000's card archived, did not start the fix card of 2222 beyond the cap: $(st 'select(.step == "picked") | "\(.mainRed) \(.beyond)"')"
+}
+
+# Bug it catches: a main-red fix card (redpick()) and a land-branch card of issue 0 (pickbranch(), lib/lane.sh) took
+# the clock's second as their id, checked against the card records alone. Two queued Optimize cards hold this second
+# and the next (tcadd(): tcfree() takes a later second at once), so the fix card took the second one's id, and the
+# snapshot dropped that card from Queue as if it had started. Each now takes the first second no queued entry holds.
+# The clock is held at one second and sleep ends the run, so an id taken by waiting for the clock shows at once.
+t_redidqueued() {
+  tcsetup
+  fx_in 'date() { case "$*" in "-u +%s") echo 1796000000 ;; "-u +%Y%m%dT%H%M%S") echo 20261130T005320 ;; *) command date "$@" ;; esac; }
+    sleep() { echo "slept $*"; exit 7; }; room() { return 0; }
+    for i in 1 2; do tcadd "" "Speed up $i" "f.test.sh is slow" held "Suite plan" >/dev/null || exit 8; done
+    jq -cn "{reds: [{sha: \"abc\", cases: [{case: \"a.test: one\"}]}]}" > "$MAINRED" && locked redpick || exit 9
+    cd "$R" && locked pickbranch side 0 "Land side" "$(git rev-parse HEAD)" || exit 10'
+  local want; want=$(printf 'c%s-main-0 0 false\nc%s-main-0' 20261130T005322 20261130T005323)
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$want" ] \
+    || fail "redpick, then pickbranch of issue 0, with queued cards of this second and the next (want the two seconds after them, no sleep): rc $RC: $(cat "$T/$CASE/run.out")"
 }
 
 # Issue 1813 (D1). Bug it catches: the Foreman's fix for a red main is a Tests page card ($TACARDS, no main-red record
