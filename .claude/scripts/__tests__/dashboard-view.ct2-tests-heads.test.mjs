@@ -45,3 +45,21 @@ test('Commit patterns: a scan started in another project keeps the first project
   showAt(w, 'sample');
   assert.match(box() ? box().textContent : '', /Started/, 'the first project\'s Started box is gone after a scan was started in the other');
 });
+
+// Bug it catches: the drawer read its open state from the drawer on the page, which File Explorer removes, so a
+// latest scan the reader closed opened again after a switch to File Explorer and back to Commit Patterns.
+test('Commit patterns: a closed scan drawer stays closed after a switch to File Explorer and back', async () => {
+  const d = snap();
+  d.panels.tests.data.tests.patternScan = { latest: { id: 'scan-1', start: new Date(T0 - 3600000).toISOString(), end: new Date(T0 - 3500000).toISOString(), patterns: [], cards: [] } };
+  const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
+  const dr = () => tp(w).querySelector('.tests-patterns-drawer');
+  assert.equal(dr() && dr().open, true, 'the latest scan does not open in a drawer at first');
+  dr().open = false;
+  await settle();
+  w.document.querySelector('#subribbon [data-sub="explorer"]').click();
+  await settle();
+  w.document.querySelector('#subribbon [data-sub="patterns"]').click();
+  await settle();
+  assert.ok(dr(), 'Commit Patterns has no scan drawer after the switch back');
+  assert.equal(dr().open, false, 'the drawer the reader closed opened again after a switch to File Explorer and back');
+});

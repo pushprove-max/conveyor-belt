@@ -511,13 +511,12 @@
   // default, has a review fix or a test fix resume the card's warm session; Fresh starts each one in a new session. A
   // record without it (an older engine) is drawn disabled, so the setup does not ask it. Undo sends the value it had.
   function rulesFixSession(el, c) {
-    const known = !!c && (c.fixSession === 'resume' || c.fixSession === 'fresh'), now = known ? c.fixSession : 'resume', name = 'Fix session';
+    const known = !!c && (c.fixSession === 'resume' || c.fixSession === 'fresh'), now = known ? c.fixSession : 'resume', [name, what] = ROWCOPY['fix-session'];
     const to = (v) => () => { if (known && now !== v) send('fix-session', [v], null, ['fix-session', [now]]); };
     const res = choice('Resume', 'fix-session-resume', `${name}: resume`, now === 'resume', to('resume'));
     const fresh = choice('Fresh', 'fix-session-fresh', `${name}: fresh`, now === 'fresh', to('fresh'));
     res.disabled = fresh.disabled = !known;
-    el.append(row('fix-session', name, 'A review fix or a test fix resumes the card\'s build session, or starts a new session with the same prompt.',
-      seg(name, res, fresh), known ? null : S.ctx.h('span', 'board-from', 'needs a newer Conveyor')));
+    el.append(row('fix-session', name, what, seg(name, res, fresh), known ? null : S.ctx.h('span', 'board-from', 'needs a newer Conveyor')));
   }
   // Build prompt: the record's buildPrompt (`control build-prompt full|lean`, buildlean() in lib/buildprompt.sh). A
   // record without it reads as Full, the default. With no record, or a value the engine does not take, the switch is

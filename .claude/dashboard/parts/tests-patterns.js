@@ -15,7 +15,7 @@
 // click until the data shows the scan, the box shows a bar and the sending state, then the answer (S.psSent, sentBox());
 // a refusal shows under Run scan (#2680). While a
 // scan runs, the box shows a bar of its time used, its text as it comes, Stop (pattern-scan [stop, <id>]) and Copy.
-// The newest scan that ended done (latest) opens in a drawer: its patterns by tier, each with its severity, how often
+// The newest scan that ended done (latest) opens in a drawer (one the reader closed stays closed: drawer()): its patterns by tier, each with its severity, how often
 // it recurs a week, its status in the store, Matches <n> of <m> proof commits when its MATCH line was matched
 // (matchText()) and Dismiss (pattern-scan-dismiss [<id>, <pattern>, --why, <reason>]); under
 // each pattern its cards, each with a checkbox, the commits that prove it (linked in the project's repoUrl), its note
@@ -25,7 +25,7 @@
 // (pattern-scan-file [<id>, --cards <n>,..., --edit <n> <title> <text>...], as the Suite speed box files: fileCards(),
 // parts/tests-suite.js). Each landed pattern shows the hits and exposed commits before and after its card landed and
 // their state (landedRow()), the time limit of a count that was ended, the old rates a week as an estimate, Waiting for
-// commits (no count yet), or Not measured (no signature to count).
+// commits (no count yet), or Not measured (no signature to count, or one no scan counts: signatureKnown false).
 // A scan that read the self-heals (latest.selfHeals: its dossier's, or a triage line of its text) has four more parts in
 // its drawer (triage()): Promote to harm (its PROMOTE-HARM lines, then the dossier's promoteHarm), whose checked entries
 // Move N up to harm sends as heals [harm, <id>...]; Drop stale / duplicate (DROP-STALE, then dropStale; an entry both
@@ -437,9 +437,14 @@
     return [healPart(l, 'harm', pk, repo), healPart(l, 'drop', pk, repo), clusterPart(l, cs, pk, repo), radarPart(sh, repo)];
   }
   function drawer(l) {
-    const h = S.ctx.h, d = h('details', 'tests-patterns-drawer'), was = S.el && S.el.querySelector('.tests-patterns-drawer'), pk = picks(l);
+    const h = S.ctx.h, d = h('details', 'tests-patterns-drawer'), pk = picks(l);
     const pats = patternsOf(l), cs = cardsOf(l), repo = S.ctx.text.repoOf({ repoUrl: S.d.repoUrl });
-    d.open = was ? was.open : true;
+    // Closed by the reader stays closed (S.psShut, by project and scan), whatever view is drawn between: the drawer of
+    // another view's draw is gone from the page, so the page cannot hold that choice. The scan is read from the drawer
+    // at the toggle (data-shut): a redraw for a newer scan keeps this node, with that draw's attributes but this listener.
+    const shut = `${S.d.repo}\n${l.id}`;
+    d.open = !S.psShut.has(shut); d.dataset.shut = shut;
+    d.addEventListener('toggle', () => { const k = d.dataset.shut; if (d.open) S.psShut.delete(k); else S.psShut.add(k); });
     d.append(h('summary', null, `Scan of ${S.ctx.when(l.end || l.start)}: ${plural(pats.length, 'pattern', 'patterns')}, ${plural(cs.length, 'card', 'cards')}`));
     if (!pats.length) d.append(h('p', 'board-from', 'The scan found no pattern that comes back.'));
     // Each of the six tiers shows, a tier with no pattern with a line that says so.
@@ -515,7 +520,7 @@
     ({ S, num, list, obj, tests, button, say, send, actNow, copy, actions, live, tmodel, field, plural, seatSelect,
       modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME } = shared);
     NAME = shared.ACTS['pattern-scan'];
-    Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: new Map() });
+    Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: new Map(), psShut: new Set() });
     return { patternsPart, landedRow, effLine, patternRow };
   });
 })();

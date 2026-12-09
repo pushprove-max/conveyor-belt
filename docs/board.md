@@ -1964,7 +1964,9 @@ the preset.
 
 **Presets on this machine**, under the list, shows each project on this machine and the preset that it uses. A project
 with no preset shows **Custom rules**. Choose a preset in the menu of a project and press **Change preset**. This
-applies all of that preset to that project, as **Apply** does, with its own **Undo**.
+applies all of that preset to that project, as **Apply** does, with its own **Undo**. The row shows the new preset
+when the build machine answers. A later change to that project, such as `conveyor.sh preset undo`, shows at the next
+refresh.
 
 The editor opens on the right, in place of the preset that you picked, and shows the rules under the same 7 groups. Each group name shows how many of its rules are in the preset. Click a group name to close or open its rules. In the editor, each rule shows its name and what it does, as on the Rules tab, with its own control and an **In preset** box. The control of a rule that is not in the preset is off: select **In preset** first. A line under the name shows the preset that it is
 a copy of, its version and the projects that use it. When you edit your preset, the title is "Edit preset: <name>",
@@ -2684,7 +2686,8 @@ after it started, **Run scan** comes back with a line that gives the time the bu
 bar of the time used, the text of the session as it comes, **Stop** and **Copy**. Only an admin can start or stop a
 scan.
 
-When a scan is done, its drawer opens in the box. The patterns are in groups by tier: Lint checks, Test invariants,
+When a scan is done, its drawer opens in the box. When you close the drawer, it stays closed when you go to another
+view and come back. The patterns are in groups by tier: Lint checks, Test invariants,
 Area rules, Brief hints, Refactors and Ignored rules. Each tier shows, and a tier with no pattern says "No patterns in
 this tier." Each pattern shows its severity, how many times a week it comes
 back, and its status when it is filed, landed or dismissed, with the reason of a dismissal. A `LINT` pattern with no

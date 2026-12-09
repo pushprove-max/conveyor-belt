@@ -2,10 +2,11 @@
 // Control Tower v2's Rules destination (index.html): the effort menu of an OpenCode builder (#3066), on the Builder row
 // of Rules, Card seats, and on the Fix and Test fix seats of the Presets editor. The snapshot gives the builder seat
 // OpenCode's six efforts (modelSettings.builder.clis.opencode.efforts), and a fix seat takes the builder's. Also the
-// Presets editor's Save its rules as a preset, whose rules it keeps, and the Rules row Auto-file self-heals batches.
+// Presets editor's Save its rules as a preset, whose rules it keeps, the Rules row Auto-file self-heals batches, and
+// Presets on this machine's row of another project after Change preset.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, full, settle, act, rulesP, panel, cases, cssAt, TA, startFrom } from './dashboard-view.helpers.mjs';
+import { deliver, next, full, settle, act, rulesP, panel, cases, cssAt, TA, startFrom, record, clone } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -315,4 +316,30 @@ test('Presets editor: a Fix seat with 344 OpenCode models is a find field, and a
   await settle();
   const sent = (await savedArgs(w, P, 'preset-save')).find((b) => b.action === 'preset' && b.args[0] === 'save');
   assert.deepEqual(JSON.parse(sent.args[sent.args.indexOf('--set') + 1]).fix, { cli: 'opencode', model: 'openrouter/deepseek/deepseek-v4.1-7', effort: null });
+});
+
+// Bug it catches: Presets on this machine read another project's record from the snapshot alone, so after Change
+// preset for widgetshop succeeded its row still named the old preset until a new snapshot came.
+test('Presets on this machine: Change preset for another project shows the new preset at the answer, and a newer snapshot wins', async () => {
+  const d = snapOf(), r = d.panels.rules.data;
+  r.presets.presets.push({ id: 'bash', name: 'Bug bash', from: null, version: 1, what: 'Many cards.', builtin: false, set: { cap: 8 } });
+  r.others = { widgetshop: { ...clone(r), repo: 'widgetshop', repos: undefined, others: undefined } };
+  r.others.widgetshop.control.preset = { id: 'solo', version: 1, set: { cap: 1 }, at: '2026-11-09T16:00:00Z' };
+  const w = v2({ query: '?tab=rules&repo=sample' });
+  deliver(w, d);
+  const row = () => panel(w, 'rules-presets').querySelector('.pre-projects tr[data-repo="widgetshop"]');
+  const cur = () => row().children[1].textContent;  // the Preset cell: the menu beside it names every preset
+  assert.equal(cur(), 'Solo', 'widgetshop does not show its preset in force before the change');
+  pick(act(row(), 'preset-to-widgetshop'), 'bash');
+  w.reply = record({ cap: 8, preset: { id: 'bash', version: 1, set: { cap: 8 }, at: '2026-11-09T17:00:00Z' } });
+  act(row(), 'preset-change-widgetshop').click();
+  await settle(); await settle(); await settle();
+  const sent = w.posts.find((p) => p.url === 'control' && p.body.action === 'preset' && p.body.args[0] === 'apply');
+  assert.equal(sent && sent.body.repo, 'widgetshop', 'Change preset sent no apply to widgetshop');
+  assert.equal(cur(), 'Bug bash', 'widgetshop\'s row still names the old preset after the host answered');
+  // A snapshot that holds another record for widgetshop (here: no preset) is newer than the answer, and shows.
+  const d2 = clone(d);
+  d2.panels.rules.data.others.widgetshop.control.preset = null;
+  next(w, d2); await settle();
+  assert.equal(cur(), 'Custom rules', 'a newer snapshot\'s record of widgetshop did not replace the answer\'s');
 });

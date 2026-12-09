@@ -89,7 +89,8 @@
   ];
   // The name and what it does of each rule the Rules tab and the Presets editor both show in full, by its row's data-rule: the one source of both.
   const ROWCOPY = { 'suite-mode': ['Release suite mode', 'Default way a release runs its test files unless you pick another mode when starting the release.'], teststep: ['Skip Test step at 1 card at once', 'Skip the Test step while Cards at once is 1, because no two cards can overlap. Runs again automatically above 1.'], teststeponly: ['Run tests in the Test step only', 'Stop build and fix sessions from running test commands. Sessions read the last Test step output instead.'], start: ['Your new issues start in', 'Choose if issues you open enter the queue right away or wait in Held. Follow-ups still enter the queue unless a Foreman command is filing them.'], pick: ['Auto-pick models by card group', 'Let the Judge choose Builder, Reviewer and Judge models for each card group from your allowed lists. A seat set on a single card always wins.'], reviewsmax: ['Most reviews per card', 'A card gets at most this many reviews: a choice, or any whole number from 1 to 50 in Custom. Default 3.'], reviewsmin: ['Least reviews per card', 'A card with findings gets at least this many reviews: until then, minor findings do not end the reviews, and the card fixes them and is reviewed again. A clean review always ends the reviews. Default 1.'], minorstop: ['Minor findings end the reviews', 'On: once the card has had Least reviews per card, a review that finds only P2 or P3 problems ends the reviews. The card lands, and each finding becomes a follow-up card. Off: the card fixes them in the same card and is reviewed again, up to the most reviews.'], reviewstops: ['Why the last 50 cards stopped reviewing', "Which rule ended the reviews of each of the last 50 cards, from this project's review records."],
-    healbatch: ['Auto-file self-heals batches', 'The loop files a Self-heals batch card of up to 10 self-heals entries for each area of the Self-heals list with no open Self-heals batch card.'] };
+    healbatch: ['Auto-file self-heals batches', 'The loop files a Self-heals batch card of up to 10 self-heals entries for each area of the Self-heals list with no open Self-heals batch card.'],
+    'fix-session': ['Fix session', "A review fix or a test fix resumes the card's build session, or starts a new session with the same prompt."] };
   // The seven groups of the Rules panel, the setup's steps (rules-setup.js) and the Presets editor (rules-presets.js), in
   // the index's order: key, name, what it holds, and its parts, each [key, heading, then its rows (by their rule)].
   const SETS = [
@@ -769,7 +770,7 @@
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, orderBack, orderUndoOld, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, presetsSavedFor, presetsShown, presetsAfter, applied, pricesSection,
     onbSet, onbConfirm, onbClose, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead,
-    presetsPanel, lanesLeft, lanesFrom, lanesHeld, lanesStill, usdShut, spineKey } = shared;
+    presetsPanel, presetHeard, lanesLeft, lanesFrom, lanesHeld, lanesStill, usdShut, spineKey } = shared;
 
   // The part as text without the readAt of each project's view (the part's own and each of others'), worked out once a part, then the Tests part's Card Spine (spineKey, rules-spine.js).
   const noRead = (p) => (p && typeof p === 'object' && !Array.isArray(p) ? Object.assign({}, p, { readAt: undefined }) : p);
@@ -805,6 +806,11 @@
   const savedWaits = () => !!S.d && !!(savedShown(S.standingSaved.get(S.d.repo), S.d.standing) || savedShown(S.priceSaved.get(S.d.repo), S.d.prices)
       || savedShown(S.pickSaved.get(S.d.repo), S.d.packPick) || savedShown(S.splitSaved.get(S.d.repo), S.d.packSplit)
       || !!presetsSavedFor());
+  // A value saved here (savedWaits) or another project's answer in Presets (presetHeard) that the snapshot d still
+  // waits on: a snapshot read before it must not draw over it.
+  function waits(d, ctx) {
+    return !!S.d && (savedWaits() || presetHeard(d, ctx));
+  }
   // A snapshot d, from the panel id (drawn: it shows S.d already), or from the setup above the Rules panels (id null).
   function take(d, ctx, id, drawn) {
     const view = ctx.project(d), read = readOf(view, ctx);
@@ -818,10 +824,10 @@
       draw(id || undefined); return;
     }
     // A part that differs from the one drawn only in when its records were read (readAt, new on every refresh) draws
-    // nothing while no change, turned-away snapshot, moved row or value saved here (savedShown) waits on that time:
+    // nothing while no change, turned-away snapshot, moved row, saved value or answer (waits) waits on that time:
     // drawing it again replaced an open select (Group by) for the same content (issue 294). It is still the part drawn (S.raw).
-    const key = bareOf(d);
-    if (drawn && S.d && S.bare === key && view.repo === S.d.repo && !(S.ctl || S.turned || S.moved.size || savedWaits())) {
+    const key = bareOf(d), saved = waits(d, ctx);
+    if (drawn && S.d && S.bare === key && view.repo === S.d.repo && !(S.ctl || S.turned || S.moved.size || saved)) {
       S.raw = [d, read, view.repo]; S.d = view; S.read = read; S.ctx = ctx;
       S.idle = [d, spineKey(), new Map()];
       suite.suiteAgain(ctl());

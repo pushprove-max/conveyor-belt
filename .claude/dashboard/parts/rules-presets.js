@@ -27,7 +27,7 @@
   // What this part uses of panels/rules.js and the parts before it, set when rules.js asks for the part; SH: all they
   // give, read at a draw (accountCtl and neverCtl are of rules-rows.js, asked for after this part).
   let S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER, CAP0,
-    LANE_KINDS, lanesCtl, SERENA_ROLES, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl, presetsShown, SH;
+    LANE_KINDS, lanesCtl, SERENA_ROLES, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl, presetsShown, readOf, SH;
   // id: the preset picked (null: none); q: the words of Find; f: the list's choice (all, built or saved); skip: the
   // rules of the preset picked not to apply; also: Also apply to as checked ({on: the project on screen then, to: the
   // projects it named}) or null, dropped once another project is shown or the other projects change; edit: the preset
@@ -96,19 +96,12 @@
     ['judgeOn', 'Judge', 'A judge reads each review finding.', 'models', ON], ['judgeRare', 'May decline as a rare case', 'The levels at which the judge may decline a finding.', 'models', 'levels'], ['judgeAlways', 'Findings the Judge always accepts','The finding kinds the judge always accepts.', 'models', 'kinds'],
     ['testissues', 'Tests page actions file an issue', 'A Tests page action files a GitHub issue for its card.', 'automation', ON], ['foremanissues', 'Foreman orders file an issue', 'A Foreman order files a GitHub issue for its card.', 'automation', ON],
     ['followupissues', 'Review follow-ups file an issue', 'A review follow-up files a GitHub issue for its card.', 'automation', ON], ['releaseissues', 'Release fix cards file an issue', 'A release fix card files a GitHub issue for its card.', 'automation', ON],
-    ['splitissues', 'Split parts file an issue', 'A split part files a GitHub issue for its card.', 'automation', ON], ['reviewsmax', null, null, 'models', { step: [1, 50], from: 3, off: PACK }], ['reviewsmin', null, null, 'models', { step: [1, 50], from: 1, off: PACK }], ['minorstop', null, null, 'models', [[true, 'On'], [false, 'Off'], [null, PACK]]], ['fixSession', 'Fix session', "A review fix or a test fix resumes the card's build session, or starts a new session with the same prompt.", 'models', [['resume', 'Resume'], ['fresh', 'Fresh']]],
+    ['splitissues', 'Split parts file an issue', 'A split part files a GitHub issue for its card.', 'automation', ON], ['reviewsmax', null, null, 'models', { step: [1, 50], from: 3, off: PACK }], ['reviewsmin', null, null, 'models', { step: [1, 50], from: 1, off: PACK }], ['minorstop', null, null, 'models', [[true, 'On'], [false, 'Off'], [null, PACK]]], ['fixSession', null, null, 'models', [['resume', 'Resume'], ['fresh', 'Fresh']]],
   ];
   const RULE = new Map(RULES.map((x) => [x[0], x]));
-  // The Rules panel's rows (their data-rule) and the preset rules each shows.
-  const ROWS = { cap: ['cap'], guard: ['guard'], atonce: ['suiteAtOnce'], 'suite-mode': ['suiteMode'], teststep: ['teststep'], failfast: ['failfast'],
-    teststeponly: ['teststeponly'], testskip: ['testskip'], build: ['P0', 'P1', 'P2', 'P3', 'followups'], start: ['start'], 'dep-guard': ['depGuard'],
-    split: ['split'], pick: ['pick'], cardusd: ['cardusd'], issueusd: ['issueusd'], healsdays: ['healsdays'], push: ['push'], 'land-as': ['landAs'],
-    'pr-merge': ['prMerge'], 'push-check': ['pushCheck'], pushbatch: ['pushbatch', 'pushbatchwhen', 'pushbatchtests'], lint: ['lint'], visible: ['visible'],
-    builder: ['model'], reviewer: ['reviewer'], judge: ['judge', 'judgeOn', 'judgeRare'], 'judge-always': ['judgeAlways'],
-    testissues: ['testissues'], foremanissues: ['foremanissues'], followupissues: ['followupissues'], releaseissues: ['releaseissues'], splitissues: ['splitissues'],
-    lanes: ['lanes', 'laneLend'], suite: ['suiteMachine'], mutation: ['mutwhen', 'mutmin'], never: ['never'], followupdepth: ['followupdepth'],
-    'start-collaborator': ['startCollaborator'], flakyheld: ['flakyheld'], account: ['account'], 'review-account': ['reviewAccount'], serena: ['serena'],
-    dayusd: ['dayusd'], docsweeps: ['docsweeps'], harmbatch: ['harmbatch'], healbatch: ['healbatch'], reviewsmax: ['reviewsmax'], reviewsmin: ['reviewsmin'], minorstop: ['minorstop'], 'fix-session': ['fixSession'] };
+  // The Rules panel's rows (their data-rule) and the preset rules each shows: {row: [key]}, made from the Rules tab's
+  // ROWKEYS when rules.js asks for the part.
+  let ROWS = {};
   // The preset rule k in the editor's groups (SETS): its row (rowOf); its group (groupOf), the one whose parts hold that
   // row, or for a rule no row shows (the Tests and fix seats, Blocked cards in a row) its own in RULES, where it takes
   // the Builder's row (a seat: SEATS, FIXSEATS) or the first row of its group's first part; and placeOf, [the part's heading (partOf, of that row), the row's place in SETS].
@@ -180,16 +173,40 @@
   const presets = () => list((book() || {}).presets).filter((p) => p && typeof p.id === 'string' && p.set && typeof p.set === 'object');
   const byId = (id) => presets().find((p) => p.id === id) || null;
   // Every project on the machine: [repo, its control record], the one shown first (its record as this tab shows it).
-  // The part holds them all (its own record and each of others'), whichever project is shown.
+  // The part holds them all (its own record and each of others'), whichever project is shown. Another project's record
+  // is the one the host last answered with (heard()) while the snapshot still holds the record it was answered over.
+  const partNow = () => (S.raw && S.raw[0]) || S.d;
+  const othersOf = (part) => (part.others && typeof part.others === 'object' ? part.others : {});
+  const viewOf = (part, r) => { const v = r === part.repo ? part : othersOf(part)[r]; return v && typeof v === 'object' ? v : null; };
+  const snapRec = (part, r) => { const v = viewOf(part, r); return v && v.control && typeof v.control === 'object' ? v.control : null; };
   function projects() {
-    const part = (S.raw && S.raw[0]) || S.d, o = part.others && typeof part.others === 'object' ? part.others : {};
-    const recOf = (r, v) => (r === S.d.repo ? ctlNow() : v && v.control && typeof v.control === 'object' ? v.control : null);
-    const all = [[part.repo, recOf(part.repo, part)]].concat(Object.keys(o).map((r) => [r, recOf(r, o[r])]));
+    const part = partNow(), o = othersOf(part);
+    const recOf = (r) => (r === S.d.repo ? ctlNow() : heardOver(r, part, S.ctx));
+    const all = [[part.repo, recOf(part.repo)]].concat(Object.keys(o).map((r) => [r, recOf(r)]));
     const seen = new Set([S.d.repo]), out = [[S.d.repo, ctlNow()]];
     all.forEach(([r, rec]) => { if (typeof r === 'string' && !seen.has(r)) { seen.add(r); out.push([r, rec]); } });
     return out.filter(([r]) => typeof r === 'string');
   }
   const ctlNow = () => S.ctl || (S.d.control && typeof S.d.control === 'object' ? S.d.control : null);
+  // The records the host answered with for a project not on screen (a Change preset there, its Undo, a save from
+  // another panel): HEARD, {repo: {rec, at: the answer's time, over: the snapshot's record of it then}}. A snapshot
+  // read at or after the answer (readOf(), as the shown project's answer gives way: render() in panels/rules.js), or
+  // one with another record, is newer, and drops it: a later change by the command (preset undo) then shows.
+  const HEARD = new Map();
+  function heard(repo, rec, at) {
+    if (!S.d || repo === S.d.repo || !rec || typeof rec !== 'object') return;
+    HEARD.set(repo, { rec, at: Number.isFinite(at) ? at : null, over: snapRec(partNow(), repo) });
+  }
+  // Project r's record as part (a snapshot, read as ctx says) and HEARD show it.
+  function heardOver(r, part, ctx) {
+    const x = HEARD.get(r), snap = snapRec(part, r), read = ctx ? readOf(viewOf(part, r), ctx) : null;
+    if (x && same(x.over, snap) && !(x.at !== null && Number.isFinite(read) && read >= x.at)) return x.rec;
+    HEARD.delete(r);
+    return snap;
+  }
+  // Whether an answer waited when the snapshot part came (take() in panels/rules.js then draws the panel: the row shows
+  // the answer, or the record of a snapshot that drops it); drops each answer part makes old.
+  function presetHeard(part, ctx) { const had = HEARD.size > 0; Array.from(HEARD.keys()).forEach((r) => heardOver(r, part, ctx)); return had; }
   // The CLIs the build machine has installed, from the models' settings; null when the snapshot does not say.
   function installed() {
     const s = S.d.modelSettings && typeof S.d.modelSettings === 'object' ? S.d.modelSettings.builder : null;
@@ -396,7 +413,7 @@
       if (rec && all.length) {
         const id = all.some((p) => p.id === P.to[repo]) ? P.to[repo] : f && f.p ? f.p.id : all[0].id, sel = h('select', 'field board-select');
         sel.dataset.act = `preset-to-${repo}`; sel.setAttribute('aria-label', `The preset for ${repo}`);
-        all.forEach((p) => { const o = h('option', null, p.name); o.value = p.id; o.selected = p.id === id; sel.append(o); });
+        all.forEach((p) => seatOpt(sel, p.id, p.name, p.id === id));
         sel.addEventListener('change', () => { P.to[repo] = sel.value; });
         ch.append(sel, ' ', button('Change preset', '', `preset-change-${repo}`, `Apply the preset chosen to ${repo}`, () => {
           const p = byId(P.to[repo] || id);
@@ -432,7 +449,7 @@
   function overwrite(mine, repo) {
     const h = S.ctx.h, box = h('span', 'pre-over'), sel = h('select', 'field board-select'), p = mine.find((x) => x.id === P.over) || null;
     sel.dataset.act = 'preset-over-pick'; sel.setAttribute('aria-label', `The preset of yours to overwrite with ${repo}'s rules`); sel.addEventListener('change', () => { P.over = sel.value || null; draw(); });
-    [{ id: '', name: 'Choose a preset of yours' }, ...mine].forEach((x) => { const o = h('option', null, x.name); o.value = x.id; o.selected = x.id === (p ? p.id : ''); sel.append(o); });
+    [{ id: '', name: 'Choose a preset of yours' }, ...mine].forEach((x) => seatOpt(sel, x.id, x.name, x.id === (p ? p.id : '')));
     const b = guarded(`preset-over:${p ? p.id : ''}`, 'final', 'Overwrite', p ? `Click again to replace the rules of ${p.name} with ${repo}'s rules` : '', 'preset-overwrite', p ? `Save ${repo}'s rules over ${p.name}` : 'Choose a preset of yours first',
       () => { const what = `saved ${repo}'s rules over ${p.name} as version ${p.version + 1}`; return run([['preset', ['save', p.name, '--id', p.id, '--version', String(p.version)], () => { sent(what, repo); }]], what, null, null); });  // kept as sent once saved, for the project it was sent from
     b.disabled = !p; box.append(sel, b); return box; }
@@ -724,6 +741,9 @@
     r.append(key, box);
     return r;
   }
+  // "<n> of <all> <what>": how many of the rules ks has(k) holds, as the editor's group heads and the setup's steps
+  // (rules-setup.js) say it.
+  const countOf = (ks, has, what) => `${ks.filter(has).length} of ${ks.length} ${what}`;
   // An editor group's head: its name, a button that closes or opens its rows (e.shut: the groups closed), and how many of its rules ks are in the preset.
   function groupHead(e, g, gname, ks, shut) {
     const h = S.ctx.h, hd = h('div', 'rules-group-head'), t = h('button', 'rules-group-toggle'), name = h('h5', 'rules-group-name');
@@ -731,7 +751,7 @@
     t.append(h('span', 'rules-caret', shut ? '▸' : '▾'), gname);
     t.type = 'button'; t.dataset.act = `preset-group-${g}`; t.setAttribute('aria-expanded', String(!shut));
     t.addEventListener('click', () => { e.shut = e.shut || new Set(); if (shut) e.shut.delete(g); else e.shut.add(g); draw(); });
-    name.append(t); hd.append(name, h('span', 'rules-group-count', `${ks.filter((k) => e.on.has(k)).length} of ${ks.length} in preset`));
+    name.append(t); hd.append(name, h('span', 'rules-group-count', countOf(ks, (k) => e.on.has(k), 'in preset')));
     return hd;
   }
   // The editor's lines above its rows: where the draft is from, the form, what an import skipped and the settings kept with no row.
@@ -796,9 +816,15 @@
 
   window.DASH_APP.part('rules-presets', function (shared) {
     ({ S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER, CAP0,
-      LANE_KINDS, lanesCtl, SERENA_ROLES, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl, presetsShown } = shared); SH = shared;
-    [['suiteMode', 'suite-mode'], ['teststep'], ['teststeponly'], ['start'], ['pick'], ['reviewsmax'], ['reviewsmin'], ['minorstop'], ['healbatch']].forEach(([k, at = k]) => { [RULE.get(k)[1], RULE.get(k)[2]] = shared.ROWCOPY[at]; });
+      LANE_KINDS, lanesCtl, SERENA_ROLES, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl, presetsShown, readOf } = shared); SH = shared;
+    // A row's keys from the Rules tab's own map (ROWKEYS, rules-moves.js), as preset keys. The rows whose keys a record
+    // holds only once set name none there: Lanes (its two preset rules) and the review rules (REVIEW_ROWS, rules-setup.js).
+    ROWS = Object.fromEntries(Object.entries(shared.ROWKEYS).map(([r, ks]) => [r, ks.map((k) => k.replace(/^rules\./, '')).filter((k) => RULE.has(k))]));
+    Object.assign(ROWS, { lanes: ['lanes', 'laneLend'], reviewsmax: ['reviewsmax'], reviewsmin: ['reviewsmin'], minorstop: ['minorstop'] });
+    // A rule whose Rules row is in ROWCOPY (panels/rules.js) has that row's name and what it does.
+    Object.keys(shared.ROWCOPY).forEach((r) => { const k = (ROWS[r] || [])[0]; if (RULE.has(k)) [RULE.get(k)[1], RULE.get(k)[2]] = shared.ROWCOPY[r]; });
+    window.DASH_APP.control.hear(heard);
     RULE.get('mutwhen')[4] = shared.MUT_WHEN; RULE.get('mutmin')[4] = shared.MUT_MIN.map((n) => [n, `${n}%`]); ['cardusd', 'issueusd'].forEach((k) => { RULE.get(k)[4] = [0, ...shared.USD_STEPS].map((n) => [n, usd(n)]); });
-    return { presetMarks, presetsPanel, presetNow, presetHighlights: highlights };  // the setup's Step 0 cards show the chips too
+    return { presetMarks, presetsPanel, presetNow, presetHighlights: highlights, countOf, presetHeard };  // the setup's Step 0 cards show the chips too; its rail, countOf
   });
 })();

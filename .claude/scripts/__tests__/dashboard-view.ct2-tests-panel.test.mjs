@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Tests tab (index.html, panels/tests.js): what a Tests panel keeps across a reply, a project
-// switch and a part with no card run: the note a setting's answer is said in, Run scan's Started box, and a file
-// row's issue link.
+// switch and a part with no card run: the note a setting's answer is said in, Run scan's Started box, a closed scan
+// drawer after a second scan, and a file row's issue link.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, settle, cases, P, TA } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, cases, P, TA, T0 } from './dashboard-view.helpers.mjs';
 import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -94,4 +94,25 @@ test('Test settings: a Measure saved as flaky shows the count help of Limit befo
   assert.equal(ruleBox(w, 'over usual').querySelector('[data-act="rule-measure-field"]').value, 'flaky', `${input}: Measure shows flaky`);
   assert.match(help('limit'), /count in those days/, `${input}: the Limit help`);
   assert.equal(help('runs'), 'This rule does not use this setting.', `${input}: the Runs in a row help`);
+});
+
+// Bug it catches: the drawer's toggle listener kept the scan it was first drawn for, and the redraw keeps the drawer
+// node when a second scan ends in the same view, so closing the second scan saved the first scan as closed and the
+// second opened again after a switch to File Explorer and back.
+test('Commit patterns: a second scan closed in the same view stays closed after a switch to File Explorer and back', async () => {
+  const d = snap(), at = (n) => ({ id: `scan-${n}`, start: new Date(T0 - 3600000 * (3 - n)).toISOString(), end: new Date(T0 - 3500000 * (3 - n)).toISOString(), patterns: [], cards: [] });
+  d.panels.tests.data.tests.patternScan = { latest: at(1) };
+  const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
+  const dr = () => tp(w).querySelector('.tests-patterns-drawer');
+  d.panels.tests.data.tests.patternScan = { latest: at(2) };
+  next(w, d); await settle();
+  assert.equal(dr() && dr().open, true, 'the second scan does not open in a drawer');
+  dr().open = false;
+  await settle();
+  w.document.querySelector('#subribbon [data-sub="explorer"]').click();
+  await settle();
+  w.document.querySelector('#subribbon [data-sub="patterns"]').click();
+  await settle();
+  assert.ok(dr(), 'Commit Patterns has no scan drawer after the switch back');
+  assert.equal(dr().open, false, 'the second scan, closed in the same view, opened again after a switch to File Explorer and back');
 });
