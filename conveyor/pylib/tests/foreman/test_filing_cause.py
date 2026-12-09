@@ -433,6 +433,17 @@ class FencedDoneWhen(Base):
                 "## Done when\n- A test shows the row.\n")
         self.assertIsNone(filing_exceptions.issue_no_exceptions(common.unfenced(body)))
 
+    def test_two_done_when_headings_named_by_line(self):
+        # Bug caught: the hook's Done-when check (issue_no_donewhen) gave issueform's generic "add the section" text for
+        # a body with two Done-when headings, dropping the ISSUEFORM_TWICE text that names their lines, which
+        # check-issue gives for the same body: the Foreman was told to add a section the body already has.
+        body = ("## Cause\nThe cache is stale.\nBenefit: the row shows.\n## Done when\n- The row shows.\n"
+                "## Done when\n- The list shows.\n")
+        self.write(self.tmp + "/b.md", body)
+        cmd = f"gh issue create --repo example/alpha --title t --label bug --body-file {self.tmp}/b.md"
+        why = filing_cause.verdict(self.read(cmd))
+        self.assertEqual(why, filing_donewhen.ISSUEFORM_TWICE.replace("<lines>", "4, 6"), f"the hook's refusal of {body!r}")
+
 
 class IssueformTwin(unittest.TestCase):
     def test_issueform_twin(self):

@@ -38,6 +38,7 @@ from ..snapshot.facts import writeatomic
 from . import common
 from .flaky_fresh import split
 from .idle import IDLERE, idleline, jq_e
+from .watch_conveyor import wake
 
 REPO = re.compile(r"[A-Za-z0-9._-]+")
 # An idle line of either form (idle.py idlerow()): its repo, then IDLERE.
@@ -142,13 +143,10 @@ def taken(text, gone):
 
 
 def holdback(lines):
-    """Writes the held-back idle lines ((repo, text) each), in the form of the watcher's wake (watch-conveyor.sh wake)
-    for idle rows alone, to pending/<name>.later; False when it is not written."""
-    ls = sorted(set(lines))
-    rs = sorted({r for r, _ in ls})
+    """Writes the held-back idle lines ((repo, text) each), as the watcher's wake (watch_conveyor.wake()) of idle rows
+    alone, to pending/<name>.later; False when it is not written."""
     f = f"{common.PENDING}/{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{os.getpid()}-idle"
-    text = "Conveyor: " + " | ".join(f"{r}: idle" for r in rs) + "\n" + "".join(f"{r}: {t}\n" for r, t in ls)
-    return writeatomic(f + ".later", text)
+    return writeatomic(f + ".later", wake([f"{r}\tidle\tidle\t\t{t}" for r, t in sorted(set(lines))]))
 
 
 def collated(xs):

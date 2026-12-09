@@ -26,7 +26,8 @@ def vword: if strict then "(?!)" else "(?!-)\\S*[$`]" end;
 # not make the # after it start a comment.
 def hex: ascii_downcase | explode | reduce .[] as $c (0; . * 16 + if $c >= 97 then $c - 87 else $c - 48 end);
 def esc: "\\\\u(?<u>[0-9a-fA-F]{4})|\\\\x(?<x>[0-9a-fA-F]{2})|%(?<p>[0-9a-fA-F]{2})";
-# An escape of a backslash, a quote, a $ or a backtick is kept as it is written: bash decodes none, so it escapes,
+# An escape of a backslash, a quote, a $ or a backtick is kept as it is written: bash decodes none out of a $'...'
+# quote, and in one it decodes \x and \u to plain text, so it escapes,
 # quotes and expands nothing (a %5C, also after a \, before a `$(` in a double-quoted gh api value, or a %27 on each
 # side of one, leaves the substitution one that runs). An escape of a space or a tab gives a no-break space: it is
 # still a space to each reader, but bash ends no word there, so unfiled reads no word break in it (`-Hx%20-o <url>` is
@@ -88,8 +89,10 @@ def masked: if strict then scan else decoded | searches end;
 def cmds: [splits(";|\\n|(?<![<>])&(?!>)|(?<!>)\\|")];
 # qcmds: cmds, with no cut inside a quote or after a backslash, where bash ends no command: a `gh api` edit whose quoted
 # body has a newline or a `;` stays one command, so unfiled can read it whole. A quote with no end is one character.
-# Only unfiled reads it, which drops a command only when the whole of it is read (call).
-def qcmds: [match("(?:'[^']*'|\"(?:[^\"\\\\]|\\\\(?s:.))*\"|\\\\(?s:.)|[^;\\n&|'\"\\\\]|(?<=[<>])&|&(?=>)|(?<=>)\\||['\"\\\\])+"; "g").string];
+# unfiled reads it, which drops a command only when the whole of it is read (call), and globbed reads it. quoted: a
+# single-quoted text, or a double-quoted one with a character after a backslash as text.
+def quoted: "'[^']*'|\"(?:[^\"\\\\]|\\\\(?s:.))*\"";
+def qcmds: [match("(?:\(quoted)|\\\\(?s:.)|[^;\\n&|'\"\\\\]|(?<=[<>])&|&(?=>)|(?<=>)\\||['\"\\\\])+"; "g").string];
 # call($prog; $flag; $end): a whole command that is $prog with only the flags $flag reads and one endpoint $end (after a
 # `do`, `then`, `(`, `{`, `!` or `x=$(`); a word neither reads leaves it a filing. It reads the command with its quotes,
 # as only they show that an expansion stays one word. api: call for `gh api`. anyflag: each flag of gh api with its
@@ -111,17 +114,24 @@ def val: "([^\\s$`'\"\\\\]+|'[^']*'|\"[^\"$`\\\\]*\")";
 # flags, with a stricter value).
 def curlopt($f; $v): "\\s+(-[sSLfiIknv]+|--(silent|show-error|location|fail|include|head|insecure|netrc|compressed|verbose)|(\($f))(=|\\s+)?\($v))(?=\\s|$)";
 def curlget: curlopt("-[Hou]|--(header|output|user)"; val);
-def wgetget: "\\s+(-[qS]+|--(quiet|server-response)|(-[qS]*O|--(output-document|header))(=|\\s+)?\(val))(?=\\s|$)";
+# curlg: a curl flag that sends each -d, --data or --data-urlencode value in the URL's query of a GET (-G or --get, a
+# flag of its own, also in a group of short flags, not the value of another flag); curlq: curlget's flags, curlg and
+# those data flags, each with a value of lch, in single quotes, or in double quotes with no expansion.
+def curlq: "(?:\(curlopt("-[Hou]|--(header|output|user)|-[sSLfiIknvG]*d|--(data|data-urlencode)(?![\\w-])"; "(\(lch)+|'[^']*'|\"[^\"$`\\\\]*\")"))|\\s+(-[sSLfiIknv]*G[sSLfiIknv]*|--get)(?=\\s|$))";
+def curlg: "(?=\\s+(-[sSLfiIknvG]*G|--get(?=\\s|$)))\(curlq)";
+def wgetget:"\\s+(-[qS]+|--(quiet|server-response)|(-[qS]*O|--(output-document|header))(=|\\s+)?\(val))(?=\\s|$)";
 def anyflag: "\\s+(--(paginate|slurp|include|silent|verbose)|-i|(-[XHfFqtp]|--(method|header|raw-field|field|input|jq|template|hostname|cache|preview))(=|\\s+)?(?>(?:[^\\s\\\\'\"$`*?\\[{}<>()]|'[^']*'|\"(?:[^\"$`\\\\]|\\\\(?s:.))*\"|['\"])+))(?=\\s|$)";
 def getflag: "\\s+(--(paginate|slurp|include|silent|verbose)|-i|(-X|--method)(=|\\s+)?GET|(-[qtHp]|--(jq|template|header|hostname|cache|preview))(=|\\s+)?[^\\s$`\\\\]+)(?=\\s|$)";
-# An endpoint word: wch is a character of it that expands nothing and opens no quote, sch one of a host, owner or repo
-# name (a letter, digit, `_`, `.` or `-`: no `?` or `#` ends the path there), and dvar a $name or ${name}, which inside
-# double quotes stays one word. endword($p; $d): the word $p bare or in single quotes, or $d in double quotes. An
-# unquoted expansion, a command substitution or any other expansion leaves the command a filing.
+# An endpoint word: wch is a character of it that is no space, `$`, backtick, quote or backslash (a glob or brace list
+# character can be one: globbed reads a `gh api` with one as a filing before unfiled drops it), sch one of a host, owner
+# or repo name (a letter, digit, `_`, `.` or `-`: no `?` or `#` ends the path there), and dvar a $name or ${name}, which
+# inside double quotes stays one word. endword($p; $d): the word $p bare or in single quotes, or $d in double quotes.
+# An unquoted variable or a command substitution leaves the command a filing.
 def wch: "[^\\s$`'\"\\\\]";
 def sch: "[\\w.-]";
 def dvar: "\\$(\\w+|\\{\\w+\\})";
 def endword($p; $d): "(\($p)|'\($p)'|\"\($d)\")";
+def weburl: endword("https?://\(wch)+"; "https?://(\(wch)|\(dvar))+");
 # ipath: the path of one issue or the comments, written out: a variable can hold a `?` that puts the rest in the query
 # (R='o/n/issues?x=' in `repos/$R/issues/comments` posts to the issues list), and a part after it starts with a letter,
 # digit or `_`, so no `..` takes it back to the list. gh's `{owner}` and `{repo}` are whole names too: gh fills them
@@ -145,17 +155,19 @@ def otherhost: "https?://(?!\(sch)*(?i:github))\(sch)+(:[0-9]+)?(?!\(lch)*(?i:/r
 # unfiled: the commands that file no issue dropped: a `gh api` on one issue or the comments (`repos/<owner>/<repo>/issues/<n>`
 # or `.../issues/comments`, any method, the path written out), a `gh api` on a repository path with no issues part
 # (opath, any method), a `gh api` GET of any path (in double quotes, variables
-# in it), a curl or wget GET of one URL (in double quotes, variables in it), and a curl of one URL on a host that is
-# not GitHub's (curlsend, otherhost). A command with a space out of quotes that bash ends no word at (any but a space, a
-# tab or a newline, such as the no-break space of a decoded %20) is kept: the readers would read two words where bash
-# passes one.
-def unfiled: qcmds | map(select((gsub("'[^']*'|\"(?:[^\"\\\\]|\\\\(?s:.))*\""; "") | test("[^\\S \t\n]"))
+# in it), a curl or wget GET of one URL (in double quotes, variables in it), a curl GET of one URL with its data in the
+# query (curlq, with a curlg before or after the URL), and a curl of one URL on a host that is not GitHub's (curlsend,
+# otherhost). A command with a space out of quotes that bash ends no word at (any but a space, a tab or a newline, such
+# as the no-break space of a decoded %20) is kept: the readers would read two words where bash passes one.
+def unfiled: qcmds | map(select((gsub(quoted; "") | test("[^\\S \t\n]"))
     or (test(api(anyflag; endword(ipath; ipath)))
     or test(api(anyflag; endword(opath; opath)))
     or test(api(getflag; endword("(?!-)\(wch)+"; "(?!-)(\(wch)|\(dvar))+")))
-    or test(call("curl"; curlget; endword("https?://\(wch)+"; "https?://(\(wch)|\(dvar))+")))
+    or test(call("curl"; curlget; weburl))
+    or test(call("curl(?>\(curlq)|\(redir))*\(curlg)"; curlq; weburl))
+    or test(call("curl"; curlq; "\(weburl)(?>\(curlq)|\(redir))*\(curlg)"))
     or test(call("curl"; curlsend; endword(otherhost; otherhost)))
-    or test(call("wget"; wgetget; endword("https?://\(wch)+"; "https?://(\(wch)|\(dvar))+"))) | not))) | join(";");
+    or test(call("wget"; wgetget; weburl)) | not))) | join(";");
 # unedits: with strict, the commands that are a `gh api` PATCH dropped.
 def unedits: if strict then cmds | map(select(test("\\bgh(-write)?\(flags)\\s+api(\\s+\\S+)*?\\s+(-X\\s*|--method[=\\s]\\s*)(?i:PATCH)\\b") | not)) | join(";") else . end;
 # globbed: a `gh api` command with a glob (`*`, `?`, `[`) or a brace list (a `{` with a `,` or `..` after it in its word)
@@ -163,13 +175,21 @@ def unedits: if strict then cmds | map(select(test("\\bgh(-write)?\(flags)\\s+ap
 # the filing test below cannot read (`gh api -X POST repos/o/n/issue[s] -f title=x`, with a file of that name). A quoted
 # part and an escaped character are text, and gh's `{owner}` has no comma. With strict, a PATCH is dropped, as unedits
 # drops it.
-def globbed: qcmds | map(gsub("'[^']*'|\"(?:[^\"\\\\]|\\\\(?s:.))*\"|\\\\(?s:.)"; "_")) | join(";") | unedits | cmds
+def globbed: qcmds | map(gsub("\(quoted)|\\\\(?s:.)"; "_")) | join(";") | unedits | cmds
   | any(test("\\bgh(-write)?\(flags)\\s+api(?!\\S)") and test("[*?\\[]|\\{\\S*(,|\\.\\.)"));
 def writes: test("(?i:\\bpost\\b)|\\s-(-(data|json|form|upload-file|body)|[a-zA-Z]*[dFT])");
+# textdoc: a whole command that is `cat`, redirections (redir) and one here-document whose word is quoted ('EOF' or "EOF"), its body
+# up to its word's line or the end, and nothing after: bash expands nothing in that body and runs none of it, so it
+# files nothing (an example of a filing shown to the owner). The strict read reads it as no filing: scan reads each
+# line of a here-document as a command, as bash or a $(...) can run it.
+def textdoc: split("\n") as $l
+  | any($l[0] | capture("^\\s*cat(?>\(redir))*\\s+<<(?<t>-?)\\s*(?<q>['\"])(?<w>[\\w.-]+)\\k<q>(?>\(redir))*\\s*$");
+    . as $h | $l[1:] | map(if $h.t == "-" then sub("^\t+"; "") else . end) | index([$h.w]) as $i
+    | $i == null or ($l[$i + 2:] | all(. == "")));
 # With --arg text 1 (and strict) it prints the command as masked reads it, and tests nothing: filed counts the
 # `issue create` calls in that text, so a quoted body that shows one is no call.
-.tool_input.command // "" | masked | if ($ARGS.named.text // "") != "" then . else .
-# A backslash and newline are joined before unfiled cuts the command (cmds), as bash joins the two lines; an escaped
+.tool_input.command // "" | if strict and textdoc then "" else masked end | if ($ARGS.named.text // "") != "" then . else .
+# A backslash and newline are joined before unfiled cuts the command (qcmds), as bash joins the two lines; an escaped
 # backslash (`\\`) before a newline is kept, so that newline still ends the command.
 | gsub("(?<b>\\\\\\\\)|\\\\\\n"; .b // "")
 # globbed reads the commands before unfiled drops any: a read's bare endpoint or flag value can hold a brace list
