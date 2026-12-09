@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """The filing hook's verdict (pylib/foreman/filing_cause.py main and verdict) on a search that names a filing command
-and on a Done-when section with an indented heading (filing_exceptions.py). Run by conveyor/unit/unit.sh when either
-changes: PYTHONPATH=conveyor python3 -S -m unittest."""
+and on a Done-when section with an indented heading (filing_exceptions.py), and its refusal when the checks stop on an
+error (filing.py _cause). Run by conveyor/unit/unit.sh when one changes: PYTHONPATH=conveyor python3 -S -m unittest."""
 # unit: conveyor/pylib/foreman/filing_cause.py
 # unit: conveyor/pylib/foreman/filing_exceptions.py
+# unit: conveyor/pylib/foreman/filing.py
 import io
 import json
 import os
@@ -12,7 +13,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from pylib.foreman import filing_cause, filing_exceptions
+from pylib.foreman import common, filing, filing_cause, filing_exceptions, run
 
 GOOD = """## What happens now
 The pane shows no board.
@@ -81,6 +82,23 @@ class Verdict(unittest.TestCase):
         # flat docs line refused, though issueform reads only a heading at the line start.
         self.assertEqual(self.body(GOOD + "\n## Notes\n- Example:\n ## Done when\n - docs/x.md says no tests run\n"),
                          (0, ""))
+
+
+class InProcess(unittest.TestCase):
+    """foreman.sh filing's checks run in its own process (filing._cause: filing_cause.decision), not in filing-cause.sh."""
+
+    def test_a_check_that_stops_on_an_error_refuses_the_filing(self):
+        # Bug caught: an error in the checks printed no refusal, and was read as an issue that passed every check.
+        out = io.StringIO()
+        with mock.patch.object(run, "IN", hook("gh issue create --title t --body-file b.md")), \
+                mock.patch.object(common, "foreman", lambda _sid: True), \
+                mock.patch.object(filing, "decision", mock.Mock(side_effect=ValueError("bad body"))), \
+                mock.patch("sys.stdout", out):
+            ended = filing._refused()
+        self.assertTrue(ended, out.getvalue())
+        d = json.loads(out.getvalue())["hookSpecificOutput"]
+        self.assertEqual(d["permissionDecision"], "deny", d)
+        self.assertIn("the filing checks did not run (ValueError: bad body)", d["permissionDecisionReason"])
 
 
 if __name__ == "__main__":

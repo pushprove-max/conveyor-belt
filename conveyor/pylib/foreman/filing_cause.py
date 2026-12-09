@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""filing-cause.sh: the Foreman's filing checks, which foreman.sh filing runs on the PreToolUse hook's input (stdin).
-Exit 3, with nothing printed, when its command files no issue (filing_read); else exit 0, with the refusal text the
-hook denies the command with on stdout, or nothing when the issue passes. foreman.sh filing refuses the command on any
-other exit, as the checks could not be made.
+"""filing-cause.sh: the Foreman's filing checks, on the PreToolUse hook's input (stdin). foreman.sh filing runs the same
+checks in its own process (filing._cause). Exit 3, with nothing printed, when its command files no issue (filing_read);
+else exit 0, with the refusal text the hook denies the command with on stdout, or nothing when the issue passes.
+foreman.sh filing refuses the command when a check stops on an error, as the checks could not be made.
 
 filing_read reads a filing command by an allowlist (filing_shape): one plain command, `gh issue create` with
 `--body-file <path>` (or `-F <path>`), or `foreman.sh ask <project> testissue <test file> <title> <body>`. Any other
@@ -658,18 +658,24 @@ def verdict(f):
     return filing_donewhen.issue_no_donewhen(f.dw) or filing_actions.issue_no_actions(f.text) or ""
 
 
+def decision(hook_input):
+    """(exit, refusal) of the filing checks on the hook's input, for main and foreman.sh filing (filing._cause): exit 3
+    with "" for a command that files no issue (filing_read), else 0 with the refusal text or "" when the issue passes."""
+    f = filing_read(hook_input)
+    if f is None:
+        return 3, ""
+    # A card gets no check here: its checks are the ask's own (lib.sh ask). The plan gate is off (owner 2026-12-04).
+    return 0, "" if f.card else verdict(f)
+
+
 def main(argv):
     if argv:
         print("usage: filing-cause.sh < <hook input>", file=sys.stderr)
         return 2
-    f = filing_read(sys.stdin.buffer.read().decode("utf-8", "surrogateescape"))
-    if f is None:
-        return 3
-    # A card gets no check here: its checks are the ask's own (lib.sh ask). The plan gate is off (owner 2026-12-04).
-    why = "" if f.card else verdict(f)
+    rc, why = decision(sys.stdin.buffer.read().decode("utf-8", "surrogateescape"))
     if why:
         sys.stdout.buffer.write(why.encode("utf-8", "surrogateescape") + b"\n")
-    return 0
+    return rc
 
 
 if __name__ == "__main__":

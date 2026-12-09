@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 240
-# The Foreman's filing hook (foreman.sh filing, filing-cause.sh: pylib/foreman/filing_cause.py) reads a filing command by an allowlist:
+# The Foreman's filing hook (foreman.sh filing: pylib/foreman/filing_cause.py decision) reads a filing command by an allowlist:
 # one plain `gh issue create ... --body-file <path>` (or `-F <path>`), or `foreman.sh ask <project> testissue ...`,
 # whose body then passes the checks (a fix issue's `## Cause`, `## Design` with `## What to build`, a `Benefit:` line,
 # a `## Done when` bullet). Any other shape (a pipe, a command list, a here-document, a substitution, a redirection, an
@@ -151,17 +151,8 @@ done < <(printf '%s\x1f%s\0' \
 [ ! -s "$T/calls" ] || fail "a refused shape marked a record: $(cat "$T/calls")"
 }
 
-# The checks run in a process of their own (filing-cause.sh): one that ends other than 0 (checked) or 3 (no filing) made
-# no check, so the hook refuses the command, naming the exit. Bug caught: a crash of the checks prints no refusal, and
-# was read as an issue that passed every check. A python3 on PATH that ends 7 for the checks' module stands in for it.
-t_broken() {
-case_ broken
-local f py; f=$(body good.md "$GOOD"); py=$(command -v python3) || fail "no python3"
-mkdir -p "$T/bin" && printf '#!/usr/bin/env bash\ncase " $* " in *" pylib.foreman.filing_cause "*) exit 7 ;; esac\nexec %q "$@"\n' "$py" > "$T/bin/python3" \
-  && chmod +x "$T/bin/python3" || fail "the python3 stand-in was not made"
-PATH=$T/bin:$PATH denied "gh issue create --title 'Fix it' --body-file $f" 'the filing checks did not run (filing-cause.sh ended 7)'
-[ ! -s "$T/calls" ] || fail "a filing whose checks did not run marked a record: $(cat "$T/calls")"
-}
+# The hook runs the checks in its own process: its refusal when a check stops on an error is
+# conveyor/pylib/tests/foreman/test_filing_reads.py InProcess.
 
 # The fence cases of unfenced() are one corpus with the benefit hold's, run in-process against its reader,
 # pylib/fences.py: conveyor/pylib/tests/test_fences.py.
@@ -182,7 +173,7 @@ for how in home global; do
 done
 }
 
-cases=(canon body unread testissue compound broken tplhome)
+cases=(canon body unread testissue compound tplhome)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"
