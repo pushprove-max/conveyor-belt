@@ -149,12 +149,16 @@
     return [h('strong', 'earlier-name', 'Earlier attempt'), ' ', h('span', 'board-from', times), ' ', h('span', 'board-from', long), ' ', chip('Ended', 'bad'), why];
   }
   // A row a panel keeps through a refresh (list()) shows what the same row drawn anew (fresh) shows, and stays the node
-  // it is (renew). Each part of it (a child, and a child of its head, .row-main) is held with how it was drawn (made,
+  // it is (renew). Each part of it (a child, and a child of an INNER part) is held with how it was drawn (made,
   // by marked): a part drawn the same stays the node it is, with what the parts drawing (textParts) made of it; a part
   // of text alone has its new text set in place; another part that changed is drawn anew in its place, and one that
   // left is taken out. A part a panel adds after the draw (no made) stays. A time's words and a fold's open state are
   // no change: a time counts on in place, and the reader opens and closes a fold.
   const CONTROLS = 'a[href], button, input, textarea, select, details, summary';
+  // The parts renew puts in place a level down, not anew whole: a row's head (.row-main), and a Board card's open
+  // Depends on… form (.board-deps), whose list of the other issues' titles changes when one is renamed: drawn anew
+  // whole, its field would be a new node and lose the caret of the text being typed.
+  const INNER = '.row-main, .board-deps';
   const plain = (c) => {
     [c, ...c.querySelectorAll('time, details')].forEach((x) => {
       if (x.tagName === 'TIME') { x.textContent = ''; x.removeAttribute('title'); } else if (x.tagName === 'DETAILS') x.removeAttribute('open');
@@ -165,7 +169,7 @@
   // drawn anew finds the part it was.
   function mark(n) {
     n.made = plain(n.cloneNode(true)); n.shell = plain(n.cloneNode(false)); n.partKind = `${n.tagName}.${n.className}`;
-    if (n.matches('.row-main')) marked(n);
+    if (n.matches(INNER)) marked(n);
     return n;
   }
   function marked(box) { Array.from(box.children).forEach(mark); return box; }
@@ -211,7 +215,7 @@
       let o = old.find((n) => !used.has(n) && n.partKind === f.partKind);
       if (o && o.made !== f.made) {
         if (o.shell === f.shell && !f.children.length && !f.matches(CONTROLS)) { retext(o, f); o.made = f.made; }
-        else if (o.shell === f.shell && o.matches('.row-main')) { renew(o, f); o.made = f.made; }
+        else if (o.shell === f.shell && o.matches(INNER)) { renew(o, f); o.made = f.made; }
         else { keepOpen(o, f); o.replaceWith(f); o = f; }
       } else if (!o) {
         if (prev) prev.after(f); else box.prepend(f);

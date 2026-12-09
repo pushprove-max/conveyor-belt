@@ -770,13 +770,16 @@
     return `#${n} cannot wait on #${d}: #${d} already waits on #${n}${via.length ? ` through ${via.join(', ')}` : ''}.`;
   }
   // Under a "Depends on…" field: each number typed, with its title beside it as it is picked (open: the project's open
-  // issues), or why it cannot be one (self: the issue being edited). It follows each keystroke on its own.
+  // issues), or why it cannot be one (self: the issue being edited). It follows each keystroke on its own: the field's
+  // input paints the list beside it now (its paint), as a refresh that keeps the field and its form (renew in
+  // parts/app-parts.js) can put a list drawn anew, with the titles as they are now, beside the field kept.
   function depPicked(field, open, self) {
     const ul = h('ul', 'dep-picked'), by = new Map((Array.isArray(open) ? open : []).filter((x) => x && num(x.issue)).map((x) => [x.issue, x.title]));
     ul.setAttribute('aria-live', 'polite');
     ul.setAttribute('aria-label', 'The issues picked');
-    const paint = () => {
-      const ns = Array.from(new Set((field.value.match(/\d+/g) || []).map(Number))).filter((n) => n > 0);
+    // paint(f): the numbers typed in the field f.
+    const paint = (f) => {
+      const ns = Array.from(new Set((f.value.match(/\d+/g) || []).map(Number))).filter((n) => n > 0);
       ul.replaceChildren(...ns.map((n) => {
         const li = h('li', null, `#${n} `);
         li.append(n === self ? h('span', 'unknown', 'is this issue itself') : by.has(n) ? h('span', 'dep-picked-title', by.get(n) || 'untitled') : h('span', 'unknown', 'is not an open issue of this project'));
@@ -784,8 +787,12 @@
       }));
       ul.hidden = !ns.length;
     };
-    field.addEventListener('input', paint);
-    paint();
+    ul.paint = paint;
+    field.addEventListener('input', () => {
+      const now = field.parentElement && Array.from(field.parentElement.children).find((x) => x.classList.contains('dep-picked') && x.paint);
+      (now ? now.paint : paint)(field);
+    });
+    paint(field);
     return ul;
   }
   // Last, so that every name above is set before app.js reads what this part gives back.

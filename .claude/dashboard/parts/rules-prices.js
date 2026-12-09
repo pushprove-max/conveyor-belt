@@ -68,7 +68,7 @@
   // left them, until a snapshot read after it comes; null from a snapshot without them.
   const pickShown = (d = S.d, read = S.read) => { const s = savedFor(S.pickSaved, d, read, d.packPick); return s ? s.over
     : d.packPick && typeof d.packPick === 'object' && d.packPick.lists && typeof d.packPick.lists === 'object' ? d.packPick.lists : null; };
-  // The four limits of Split large issues ({<limit>: {n, from}}, the snapshot's packSplit) as shown: as a change saved
+  // The four limits of Split large issues ({<limit>: {n, from, default}}, the snapshot's packSplit) as shown: as a change saved
   // here left them, until a snapshot read after it comes; null from a snapshot without them.
   const splitShown = (d = S.d, read = S.read) => { const s = savedFor(S.splitSaved, d, read, d.packSplit); return s ? s.over
     : d.packSplit && typeof d.packSplit === 'object' ? d.packSplit : null; };
@@ -117,9 +117,9 @@
     return a[2] === 'add' ? `${a[3]} is ${m}` : `${a[3]} is no longer ${m}`;
   }
   // Changes of the pack's prices sent as one, with the Undo that puts back what they replace; done when all are saved.
-  // saved(a), when given, is called with each change a once the host saved it (run()).
-  function priceRun(changes, done, saved) {
-    return run(changes.map((a) => ['prices', a, ...(saved ? [() => saved(a)] : [])]),changes.map(priceWords).join('; '), done, priceUndo(pricesShown(), changes));
+  // setSaved(), when given, is called once the host saved a `set` change (run()).
+  function priceRun(changes, done, setSaved) {
+    return run(changes.map((a) => ['prices', a, ...(setSaved && a[0] === 'set' ? [setSaved] : [])]), changes.map(priceWords).join('; '), done, priceUndo(pricesShown(), changes));
   }
   // The Undo of changes made to the pack's prices o, last change first. The first step that puts back each change ends
   // `from <the model's entry as the Undo's steps before it leave it>`, so the host makes it only while the pack still
@@ -150,8 +150,9 @@
   // What Model prices reads, from the part's prices p, as one object P that the section's parts are given: the pack's
   // prices as shown (over), the built-in table (built), the display names, the aliases (aliasTo), the models, the
   // models in use and those seen or offered with no price (priceUse, priceOffered).
-  function priceFacts(p) {
-    const over = pricesShown(), names = p.names && typeof p.names === 'object' ? p.names : {};
+  // The pack's prices (over), the model settings (ms) and the control record (c) are those on screen unless given.
+  function priceFacts(p, over = pricesShown(), ms = S.d.modelSettings, c = ctl()) {
+    const names = p.names && typeof p.names === 'object' ? p.names : {};
     const built = new Map(list(p.builtIn).filter((x) => x && typeof x.model === 'string').map((x) => [x.model, x]));
     const nameOf = (m) => (over[m] && typeof over[m].name === 'string' && over[m].name) || (typeof names[m] === 'string' && names[m]) || m;
     // The model each other ID means (the built-in aliases, then the pack's over them, as dashboard_limit.py use_prices
@@ -159,9 +160,10 @@
     // alias); the model an ID is priced as (with no date or [1m] on it; an agy Gemini or Claude slug with no effort at
     // its end when the ID itself is no model and that one is, as known() in dashboard_limit_pricing.py takes it; an
     // unpriced slug stays itself, so it is one Offered row with no price).
-    const aliasTo = new Map(), packed = new Set();
+    const aliasTo = new Map();
     Object.entries(p.aliases && typeof p.aliases === 'object' ? p.aliases : {}).forEach(([x, m]) => { if (typeof m === 'string') aliasTo.set(x, m); });
-    Object.keys(over).sort().forEach((m) => list(over[m] && over[m].aliases).forEach((x) => { if (typeof x === 'string' && !packed.has(x)) { packed.add(x); aliasTo.set(x, m); } }));
+    // Walked last ID first: the last write wins, so the first pack model by ID has the alias.
+    Object.keys(over).sort().reverse().forEach((m) => list(over[m] && over[m].aliases).forEach((x) => { if (typeof x === 'string') aliasTo.set(x, m); }));
     // An alias that is a model itself (in the built-in table or named in the pack) is left out, as use_prices leaves it.
     [...aliasTo.keys()].filter((x) => built.has(x) || Object.hasOwn(over, x)).forEach((x) => aliasTo.delete(x));
     // Each form is tried in known()'s order, through the aliases: the ID as it is (an alias opus[1m] is its own model,
@@ -190,22 +192,23 @@
     // The ID a seat, a step's sessions and a line count id as: an alias with no rate is itself (its No price line or
     // tile has its one action, Not <model>), else canon.
     const priceAs = (id) => (unrated(id) ? id : canon(id));
-    // The pack model whose alias id is, or null (a built-in alias, or no alias).
-    const packOf = (id) => (packed.has(id) && aliasTo.get(id)) || null;
+    // The pack model whose alias id is, or null (a built-in alias, or no alias): the model id means lists id as an alias.
+    const packOf = (id) => { const m = aliasTo.get(id); return m && list(over[m] && over[m].aliases).includes(id) ? m : null; };
     const P = { p, over, names, built, nameOf, aliasTo, canon, isModel, models, rateOf, unrated, noRow, priceAs, packOf };
-    priceUse(P);
+    priceUse(P, ms && typeof ms === 'object' ? ms : {}, c || {});
     priceOffered(P);
     return P;
   }
   // In use: a model a role runs (its marks) or this project's steps ran in 30 days (how many), and the model ID each
   // seat's tile shows (seats: {builder, reviewer, judge}, null for a seat with no model: the model the seat's ID is
-  // priced as, a fast mode too) and the rows the seats are counted on (seatRows); added to P.
-  function priceUse(P) {
+  // priced as, a fast mode too) and whether an ID is on a seat's tile (seated); added to P, from the model settings
+  // ms and the control record c.
+  function priceUse(P, ms, c) {
     const { p, aliasTo, canon, isModel, unrated, priceAs } = P;
-    const ms = S.d.modelSettings && typeof S.d.modelSettings === 'object' ? S.d.modelSettings : {}, c = ctl() || {};
-    const roles = new Map(), sessions = new Map(), raw = new Set(), ran = new Set();
-    // A fast mode (an ID, the alias it is given or the model the steps' sessions are priced as ends in :fast) is marked
-    // and counted on its model's row, which shows it, or on its own row when its model has none (priceFacts).
+    const roles = new Map(), sessions = new Map(), raw = new Set();
+    // A fast mode (an ID priced as a model whose ID ends in :fast, through the alias it is given too: the alias itself
+    // need not end in :fast) is marked and counted on its model's row, which shows it, or on its own row when its model
+    // has none (priceFacts).
     const rowId = (c) => { const b = c.replace(/:fast$/, ''); return b !== c && isModel(b) ? b : c; };
     const role = (id, t) => { raw.add(id); const c = priceAs(id), m = rowId(c), l = roles.get(m) || []; if (!l.includes(t)) l.push(t); roles.set(m, l); return c; };
     const seats = Object.fromEntries(ROLES.map((k) => { const s = ms[k]; return [k, s && typeof s.model === 'string' && s.model ? role(s.model, k) : null]; }));
@@ -218,13 +221,13 @@
     // The ID as it is is tried first, then with no date or [1m], as known() in dashboard_limit_pricing.py does.
     const atOf = (x) => [x.model, canon(x.model)].find(isModel) || (typeof x.as === 'string' && isModel(x.as) ? x.as : null);
     // ranAt: the ID each step ran is priced as, its fast mode kept (Also ran tells a fast seat's own use from its
-    // model's standard use); ran: the rows they are counted on.
+    // model's standard use).
     const ranAt = new Set();
     seen.forEach((x) => {
       raw.add(x.model);
       const at = unrated(x.model) ? x.model : atOf(x) || canon(x.model), m = rowId(at);
       sessions.set(m, (sessions.get(m) || 0) + x.sessions);
-      if (x.lane !== true) { ran.add(m); ranAt.add(at); }
+      if (x.lane !== true) ranAt.add(at);
     });
     const inUse = (m) => roles.has(m) || sessions.has(m);
     // Seen but not priced: an ID of the steps that no model and no alias prices, or an alias whose model has no rate now
@@ -235,7 +238,7 @@
     // seat on a fast mode does not show its model's standard price.
     const seatIds = new Set(Object.values(seats).filter(Boolean));
     const seated = (id) => seatIds.has(id) || seatIds.has(rowId(id));
-    Object.assign(P, { ms, roles, sessions, ran, ranAt, rowId, raw, seen, inUse, unpriced, seats, seated });
+    Object.assign(P, { ms, roles, sessions, ranAt, rowId, raw, seen, inUse, unpriced, seats, seated });
   }
   // The models offered with no price (noPrice), the models that are not OpenCode's by name (known), and the known
   // model an ID likely is (likely); added to P.
@@ -351,11 +354,9 @@
     const form = /^(0|[1-9][0-9]{0,5})(\.[0-9]{1,6})?$/, eq = (x, y) => x === y || (form.test(x) && form.test(y) && +x === +y);
     const same = (a, b) => !!a && !!b && PRICE_KEYS.every(([k]) => eq(a[k], b[k]));
     const typed = Object.fromEntries(PRICE_KEYS.map(([k], i) => [k, v[i]]));
-    let sent = null;
     if (!same(typed, asPack(e)) && !same(typed, ed.base || ed.start)) {
       if (v.slice(0, 3).some((x) => !x)) { say('Give the input, output and cache read prices.'); return; }
       changes.push(['set', m, ...v.slice(0, 3), ...(v[3] ? [v[3]] : [])]);
-      sent = typed;
     }
     if (!ed.ratesOnly) {
       const n = ed.name.trim(), had = typeof e.name === 'string' ? e.name : '', want = n && n !== (names[m] || m) ? n : '';
@@ -368,7 +369,7 @@
     // The pack holds the prices sent once the host answered that their own set is saved, though it refused a later
     // change. Not the prices saved or shown after the run: a snapshot that came between the set's answer and a later
     // change's holds a price set elsewhere, and another project can be picked meanwhile.
-    priceRun(changes, () => { S.priceEdit = null; }, (a) => { if (a[0] === 'set') ed.base = sent; });
+    priceRun(changes, () => { S.priceEdit = null; }, () => { ed.base = typed; });
   }
   // Reset names the price that clearing m gives: the fast mode of a model with your price then costs twice that
   // price, not its built-in price (use_prices in dashboard_limit.py).
@@ -471,7 +472,7 @@
   // Remove for an added model. An OpenCode ID: Not <model>, Back to OpenCode's, or Set my price and This is…. An ID no
   // model prices: This is… and Add as new model, or Not <model> for a pack alias.
   // Remove :fast price of the fast mode m (<model>:fast), the pack's own price of it: `prices clear`, and an open
-  // editor of m closes. The model's fast line and an open seat on m have it.
+  // editor of m closes. The model's fast line and a seat on m, open or closed, have it.
   const fastRemove = (m) => button('Remove :fast price', 'btn-quiet', 'price-fast-remove', `Remove :fast price of ${m.slice(0, -5)}`,
     () => priceRun([['clear', m]], () => { if (S.priceEdit && S.priceEdit.model === m) S.priceEdit = null; }));
   function more(P, id, kind, at) {
@@ -501,7 +502,7 @@
         return [editRow(P, ed), ...(acts.firstChild ? [acts] : [])];
       }
       acts.append(button('Change this price', 'btn-quiet', 'price-edit', `Change the price of ${id}`, () => openEdit(P, id, true, seatPrice(P, id).r || undefined, at)));
-      if (priced(over[id]) && !built.has(id)) acts.append(button('Remove :fast price', 'btn-quiet', 'price-fast-reset', `Take the fast mode price of ${id.slice(0, -5)} off`, () => priceRun([['clear', id]])));
+      if (priced(over[id]) && !built.has(id)) acts.append(fastRemove(id));
       return out;
     }
     const e = over[id] || {}, fast = fastOf(P, id, e, priced(e)), fo = over[`${id}:fast`], fb = built.get(`${id}:fast`);
@@ -540,8 +541,8 @@
       none.size ? S.ctx.chip(`${plural(none.size, 'model', 'models')} in use with no price`, 'bad') : S.ctx.chip('Each model in use has a price', 'ok'));
     return top;
   }
-  // Also ran in the last 30 days, as lines ([id, kind, class, note]): each model a card's steps ran (P.ran: not the
-  // research lane's sessions alone) that no seat has, by provider and family; then each ID seen but not priced
+  // Also ran in the last 30 days, as lines ([id, kind, class, note]): each model a card's steps ran (P.ranAt: not the
+  // research lane's sessions alone) that no seat has (P.seated), by provider and family; then each ID seen but not priced
   // (P.unpriced), and each model the steps ran that has no price now (one removed here since the snapshot named it).
   // A model the Tests step or the research lane is set to and no card's step ran is in the fold, with its mark.
   function alsoRan(P) {
@@ -626,16 +627,24 @@
       button('Cancel', 'btn-quiet', 'price-add-cancel', 'Close Add model with nothing saved', () => { S.priceAdd = null; draw(); }));
     return form;
   }
+  // Why Add model cannot save the model typed (f), or null. An ID another pack model has as an alias is refused first,
+  // priced or not, as `conveyor.sh prices add` refuses it: the × by it in Other IDs, in Change this price on that model,
+  // takes it off (each pack model's line has Change this price; only an alias seen or offered has a No price line).
+  function addRefusal(P, f) {
+    const m = f.model.trim(), n = f.name.trim(), v = PRICE_KEYS.map(([k]) => f[k].trim()), to = MODEL.test(m) ? P.packOf(m) : null;
+    return !MODEL.test(m) ? 'Give the model ID, as sessions report it.'
+      : to ? `${m} is another ID of ${P.nameOf(to)}: first take it off Other IDs in Change this price on ${P.nameOf(to)}.`
+        : P.isModel(m) || (P.aliasTo.has(m) && !P.unrated(m)) ? `${m} is priced already: use Change this price on it.`
+          : !n || n.length > 60 ? 'Give a display name of up to 60 characters.' : v.slice(0, 3).some((x) => !x) ? 'Give the input, output and cache read prices.' : null;
+  }
   // Save in Add model (addForm): sends the model typed (f), or says what is missing.
   function addSave(P, f) {
-    const m = f.model.trim(), n = f.name.trim(), v = PRICE_KEYS.map(([k]) => f[k].trim());
-    const why = !MODEL.test(m) ? 'Give the model ID, as sessions report it.' : P.isModel(m) || (P.aliasTo.has(m) && !P.unrated(m)) ? `${m} is priced already: use Change this price on it.`
-      : !n || n.length > 60 ? 'Give a display name of up to 60 characters.' : v.slice(0, 3).some((x) => !x) ? 'Give the input, output and cache read prices.' : null;
+    const why = addRefusal(P, f), m = f.model.trim(), v = PRICE_KEYS.map(([k]) => f[k].trim());
     if (why) { say(why); return; }
-    priceRun([['add', m, f.provider, n, ...v.slice(0, 3), ...(v[3] ? [v[3]] : [])]], () => { S.priceAdd = null; });
+    priceRun([['add', m, f.provider, f.name.trim(), ...v.slice(0, 3), ...(v[3] ? [v[3]] : [])]], () => { S.priceAdd = null; });
   }
   window.DASH_APP.part('rules-prices', function (shared) {
     ({ MODEL, ROLES, S, num, list, ctl, plural, say, run, button, draw } = shared);
-    return { savedShown, standingShown, pickShown, splitShown, pricesShown, applied, priceWords, priceUndo, pricesSection, priceFacts, priceRowOf };
+    return { savedShown, standingShown, pickShown, splitShown, pricesShown, applied, priceWords, priceUndo, pricesSection, priceFacts, priceRowOf, addSave };
   });
 })();

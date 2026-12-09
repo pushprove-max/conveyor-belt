@@ -1709,7 +1709,8 @@ estimate, because its model has no price or no step of its kind with an exact pr
 days, has no price.
 
 **+ Add model** adds a model that the Board does not know: its ID as sessions report it, a display name, a provider,
-and its prices. "Same price as…" copies the prices of a known model. **Save model** saves it. An added model is priced like a built-in one, has
+and its prices. "Same price as…" copies the prices of a known model. **Save model** saves it. You cannot add an ID that is an alias of
+a model in your pack: first open **Change this price** on that model and remove the ID from its Other IDs. An added model is priced like a built-in one, has
 an "added" mark when its line is open, and has **Remove**.
 
 Other IDs (aliases) are for a model that comes back under another ID, for example through a proxy or another
