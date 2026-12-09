@@ -351,6 +351,27 @@ class Idle(unittest.TestCase):
                 self.assertEqual(got, put, f"{name}: rows woken by reidle()")
                 self.assertEqual(p.cur, row if put else [], f"{name}: rows left in cur")
 
+    def test_reidle_not_idle_resets_the_two_polls(self):
+        # Bug caught: reidle() read a project no longer idle (an issue released during another record's read), dropped
+        # its idle row and kept its idle marker (conveyor-idle-<repo>.txt), so the next poll that read it idle woke at
+        # once, not on the second idle poll in a row. A reread that finds work removes the marker; one that could not
+        # read the snapshot proves nothing, and the marker stays.
+        watch_conveyor = watcher(self)
+        from pylib.foreman import common
+        mark = f"{common.FD}/conveyor-idle-acme.txt"
+        row = [f"acme\tidle\t\t\t{idle.IDLETEXT}"]
+        for name, ask, kept in [("work on the belt", (0, snap(belt=[{"card": "r1"}])), False), ("the read failed", (1, ""), True)]:
+            open(mark, "w", encoding="utf-8").close()
+            p = watch_conveyor.Poll(NOW)
+            p.cur = list(row)
+            with mock.patch.object(watch_record, "ask", lambda *a, ask=ask, **k: ask), \
+                    mock.patch.object(p, "putnow", lambda rows, name=name: self.fail(f"{name}: reidle() woke {rows}")):
+                r = p.reidle()
+            with self.subTest(reread=name):
+                self.assertEqual(r, 0, f"{name}: reidle() exit")
+                self.assertEqual(p.cur, [], f"{name}: rows left in cur")
+                self.assertEqual(os.path.exists(mark), kept, f"{name}: the idle marker {mark} kept")
+
 
 # The pack of the fixture main of RedRelease.
 PACK = {"owner": {"name": "ex-owner"}, "remote": "origin", "defaultBranch": "main", "productPaths": ["src/"], "linkFromMain": [],

@@ -695,10 +695,10 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
   [ -n "$land" ] || [ -z "$p" ] || [ "$p" != "$lfix" ] || return 0
   [ -z "$land" ] && [ "${mode:-}" != land ] || ! lintstands "$wt" "$l" || { echo "conveyor: card $c: main changed none of its files that lint reads, nor the lint settings, since its lint passed, so that pass stands and lint does not run again"; return 0; }
   base=$(git -C "$wt" rev-parse -q --verify HEAD) && o=$(mktemp) || { block "$c" "$n" "$wt" "lint: the engine could not start the lint check, so nothing landed"; return 1; }
-  # A run that follows a review, a fit or a fix round gets its start line (lib/records.sh): the landing gate's, and the
-  # review gate's on a later pass of the review loop (lrelint, card()'s local). Not the review gate's run right after
-  # the build: the Board would place a card with no review at its landing.
-  [ -z "$land${lrelint:-}" ] || betweenstart "$c" "$n" lint
+  # Each run gets its start line (lib/records.sh). The review gate's before any review stands (lrelint, card()'s local,
+  # not yet set), right after the build or after a fix round (a test fix of pretest()'s too), is marked before "review": the Board keeps a card
+  # with no review on the step it reached, not at its landing (bug: with no start line, it read "between steps").
+  betweenstart "$c" "$n" lint "$([ -n "$land${lrelint:-}" ] || echo pre)"
   lintrun "$wt" "$base" "$c" "$o"; rc=$?; lintline "$c" "$n" "$o" $rc "${land:-review}"
   lintfound "$wt" "$([ $rc != 1 ] || echo "$o")" || { rm -f "$o"; block "$c" "$n" "$wt" "lint: the engine could not write its findings to $wt.briefs/lint.found, so nothing landed"; return 1; }
   [ $rc != 2 ] || { rm -f "$o"; block "$c" "$n" "$wt" "lint: an execution error, so nothing landed: $LINT_WHY"; return 1; }
@@ -722,7 +722,7 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
   # and a block line carry them, not those of the change before the fix.
   git -C "$wt" add -A 2>/dev/null; trialflag "$wt"
   [ -z "$land" ] || { rm -f "$o"; return 2; }
-  betweenstart "$c" "$n" lint; lintrun "$wt" "$base" "$c" "$o"; rc=$?; lintline "$c" "$n" "$o" $rc review # the run after the fix round: its start line
+  betweenstart "$c" "$n" lint "$([ -n "${lrelint:-}" ] || echo pre)"; lintrun "$wt" "$base" "$c" "$o"; rc=$?; lintline "$c" "$n" "$o" $rc review # the run after the fix round: its start line, marked as above
   lintfound "$wt" "$([ $rc != 1 ] || echo "$o")" || rc=2 LINT_WHY="the engine could not write its findings to $wt.briefs/lint.found"
   t=$(jq -rs '[.[] | . as $c | .reported[] | "lint command \($c.n): \(.file):\(.line): \(.text)"] | .[:50][]' "$o" 2>/dev/null); k=$(jq -s '[.[].reported[]] | length' "$o" 2>/dev/null)
   rm -f "$o"

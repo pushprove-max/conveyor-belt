@@ -1528,8 +1528,8 @@ Each time a card's change is put on a main that moved, the card's records get a 
 
 Each fit starts with a `start` line with `of` `fit`, before its `fit` line. A lint run after the card's review
 starts with a `start` line with `of` `lint`, before its `lint` line: at the landing gate and in
-the landing turn. The lint after a fit or a fix round has such a line too, also before a review. The lint just after
-the build has no such line. These lines name what the card does between its review
+the landing turn. Each other lint run has such a line too. When the card has had no review yet, that line holds
+`before` `review`. These lines name what the card does between its review
 and its Test or Land step. The card stays in its step: `stop`, `shut` and the stuck check read past these lines. The
 `start` line of the Test or Land step holds `waits`, the waits since the line before it, as a `review` line holds its
 judge wait.
@@ -1538,7 +1538,8 @@ On the Board, these steps after a passed review show on the Land step, "Land: ge
 card's row names the review that passed ("Review 3 passed") and what the card does: "Checking that the change still
 fits main" from the fit's `start` line until a line after its `fit` line, "Lint" in the same way for the lint, or "Waiting
 for" the landing turn, room under the card cap or the release, from a `start` line of the Test or Land step with
-`waitFor`. A card that built and has no such line now, such as an older card, shows "Between steps"
+`waitFor`. A lint before the card's first review shows "Lint" on the step the card is in, with Review still to come.
+A card that built and has no such line now, such as an older card, shows "Between steps"
 ([Card steps](board.md#card-steps)).
 
 When the change does not apply to `main` at the landing, the card builds it again on `main` (or ports it), from a

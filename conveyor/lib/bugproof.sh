@@ -4,6 +4,7 @@
 # by lib/testrun.sh. Its proof's cases, the worktree it runs in and the proof again after a session changed a proved
 # test are in lib/bugcase.sh.
 . "${BASH_SOURCE[0]%/*}/bugcase.sh" || return 1
+. "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # WTLESS, which bugunlock() reads a finding's path through
 # Tests inside product files (#140): the pack's tests.inline (the schema's default kinds, with the pack's added; one of
 # the same name replaces the default's). Of the staged change's added or changed files that are not test files
 # (testpaths()), each that a kind's files match, as <path> NUL <kind json> NUL. Fails when the pack cannot be read.
@@ -265,7 +266,7 @@ mapadd() { # <worktree> <main worktree>
 # repair the runner). A run that cannot be made (no worktree in BUGPREPS tries, bugprep(), or the files do not apply)
 # blocks the card (exit 2), as a build session cannot repair it and a check that did not run proves nothing (a change
 # with no test file too, as its issue's Done-when tests run there): the result's first line says so. A change to test files alone (a test fix for a
-# red main), or to test files and pages that no test reads (pagesonly()), is not run and fails nothing (its card's
+# red main), or to test files and pages that no changed test names (pagesonly()), is not run and fails nothing (its card's
 # `bugproof` line, result skipped, says why): with no fix to take out, its tests run on the same code and pass. The result
 # says it is test-only, and the review judges its tests. So is a change to product files whose part in them is comments
 # only (commentsonly()), with or without test files: no test of a comment can fail without it. The result says it is
@@ -301,12 +302,12 @@ bugproof() { # <card> <worktree> <issue json>
   # its tests would run on the same code and pass, so it is not run. The review is told, and judges the tests.
   # The paths are counted, not tested with grep -q: under pipefail its early exit could fail the pipe and pass a change
   # with a source file as test-only. A diff that cannot be read, or a pack that cannot, counts as a change with one.
-  # So is a change to test files and pages that no test reads (pagesonly()). Its card's `bugproof` line (result
+  # So is a change to test files and pages that no changed test names (pagesonly()). Its card's `bugproof` line (result
   # skipped) says why (#1819).
   if out=$(git -C "$2" diff --cached --name-only --no-renames -z HEAD -- 2>/dev/null | testpaths -vz | tr -cd '\000' | wc -c) \
     && [ "$((out))" = 0 ] || pg=$(pagesonly "$2"); then
     why='the change is test-only: every file it changes is a test file, so it has no fix to take out'
-    [ -z "$pg" ] || why="the change is test-only but for pages that no test reads (no test the change changes names them, and the test map and its links give them no test: ${pg//$'\n'/, }), so it has no fix to take out"
+    [ -z "$pg" ] || why="the change is test-only but for pages that no changed test names (and that the test map and its links give no test: ${pg//$'\n'/, }), so it has no fix to take out"
     { echo "${why^}, and its tests were not run on main's code."
       echo 'Judge whether each test it changes still checks what it was written to check.'; } > "$2.unfixed"
     record "$1" "$(jq -r '.number // 0' <<<"$3")" bugproof skipped "$(jq -cn --arg r "$why" '{reason: $r}')"
@@ -476,7 +477,7 @@ bugnamed() { # <card> <worktree> <issue json>
     [ -z "$held" ] || { u=$(bugcases "$mwt" "$rc" "$3" "${nf[@]}"); p=$(bugpassed "$ftf" "$fx" "$u")
       [ "$p" != '[]' ] || { held=''; if [ "$u" = '[]' ]; then BUGWHY=$UNFIXED; else BUGWHY=$UNPASSED; fi; }; }
     { [ -z "$stop" ] || printf '%s\n' "$stop"
-      printf 'The change selects no test of its own (no test file is linked to the files it touches), so the test files its issue'"'"'s Done-when names were run alone on main'"'"'s code at %s, with the fix and without it:\n' "$sha"
+      printf 'The change adds or changes no test file, so the test files its issue'"'"'s Done-when names are its proof, before any test a link selects; they were run alone on main'"'"'s code at %s, with the fix and without it:\n' "$sha"
       printf -- '- %s\n' "${nf[@]}"; [ -z "$cn" ] || printf '%s\n' "${cn^}"
       if [ -n "$stop" ]; then echo "A run was stopped, so it proves nothing either way."
       elif [ "$fx" != 0 ]; then echo "They failed with the fix (exit $fx): $UNFIXED."
@@ -528,7 +529,7 @@ bugunlock() { # <worktree> <numbered() lines>
   [ -f "$f" ] && ! git -C "$1" ls-files --error-unmatch -- "$BUGLOCK" >/dev/null 2>&1 || return 0
   declare -A nm=()
   while IFS= read -r l; do [ -z "$l" ] || nm[$l]=1; done < <(jq -r --arg wt "$1/" --arg real "$(cd "$1" && pwd -P)/" \
-    '.at | strings | sub(":[0-9]+$"; "") | split($wt) | join("") | split($real) | join("") | ltrimstr("./")' <<<"$2" 2>/dev/null)
+    "$WTLESS"'.at | strings | sub(":[0-9]+$"; "") | wtless($wt; $real) | ltrimstr("./")' <<<"$2" 2>/dev/null)
   while IFS= read -r l || [ -n "$l" ]; do
     if [ -n "$l" ] && [ "$l" != "$BUGLOCK" ] && [ -n "${nm[$l]:-}" ]; then n=$((n + 1)); else k+=("$l"); [ -z "$l" ] || [ "$l" = "$BUGLOCK" ] || t=1; fi
   done < "$f"
@@ -552,7 +553,7 @@ bugunlock() { # <worktree> <numbered() lines>
 # that passed in that run without the change, a JSON array, [] with no such case; and REDSHA: the
 # commit they ran on (redreplaced()).
 redproof() { # <card> <worktree>
-  local mwt=$CARDS/mainrun/$1.unfixed cs sha='' out wo='' wi='' rc=2 kw='' ki='' kf='' fc nw
+  local mwt=$CARDS/mainrun/$1.unfixed cs sha='' out wo='' wi='' rc=2 kw='' ki='' kf='' fc nw lr=''
   REDRAN='' REDPASS='[]' REDSHA=''
   cs=$(redcases "$1") && REDRAN=$cs \
     || { echo "the main-red record names no case of this card, so the cases main fails could not be run" > "$2.unfixed"; return 2; }
@@ -564,7 +565,7 @@ redproof() { # <card> <worktree>
     packget test.fileCommand fc 2>/dev/null && [ -z "$fc" ] && ! nw=$(TEST_PACKONLY=1 nofilecmd "$mwt") || nw=''
     # The cases run one time (as redgreen() runs them): a case that passes that run is no longer red, and one that fails
     # it or gives no result is still red. REDPASS holds the cases that passed it.
-    [ -n "$nw" ] || { wo=$(redrun "$mwt" "$cs") || wo=''; kw=$(redkeep "$1" "$mwt.test" without); }
+    [ -n "$nw" ] || { wo=$(redrun "$mwt" "$cs") || wo=''; kw=$(redkeep "$1" "$mwt.test" without); lr='the run without the change'; }
     [ -z "$wo" ] || REDPASS=$(jq -c '[.[] | select(.verdict == "pass") | .name]' <<<"$wo" 2>/dev/null) || REDPASS='[]'
     REDSHA=$sha
     if [ -n "$nw" ]; then
@@ -580,7 +581,7 @@ redproof() { # <card> <worktree>
     elif ! out=$(git -C "$2" diff --cached --binary --no-renames HEAD | git -C "$mwt" apply --index 2>&1); then
       out="the change could not be applied to main's code at $sha, so the cases did not run with it: ${out:0:400}"
     else
-      wi=$(redrun "$mwt" "$cs") || wi=''; ki=$(redkeep "$1" "$mwt.test" with)
+      wi=$(redrun "$mwt" "$cs") || wi=''; ki=$(redkeep "$1" "$mwt.test" with); lr='the run with the change'
       if [ -n "$wi" ] && [ -n "$(rednames fail "$wi")" ]; then out="$(rednames fail "$wi") still fails with the change"
       elif [ -z "$wi" ] || [ -n "$(rednames none "$wi")" ]; then
         out="the run on main's code at $sha with the change gave no result for $(rednames none "${wi:-$cs}" | sed 's/^$/its cases/'), so it proves nothing either way"; kf=$ki
@@ -590,7 +591,8 @@ redproof() { # <card> <worktree>
     { printf '%s\n' "${out^}."
       echo 'This card fixes a red main, so its proof is the cases main fails, each run alone on main'"'"'s code without the change and then with it; it need not add a test.'
       if [ -n "$kf" ]; then echo 'The end of that run'"'"'s output:'; echo '```'; tail -n 40 "$kf"; echo '```'
-      else echo 'The end of the judged run'"'"'s output:'; echo '```'; tail -n 30 "$mwt.test" 2>/dev/null | tr -d '\000'; echo '```'; fi; } > "$2.unfixed"
+      # $mwt.test holds the last run made (lr): with the change when it ran, else without it; none when no run was made.
+      elif [ -n "$lr" ]; then echo "The end of the output of $lr:"; echo '```'; tail -n 30 "$mwt.test" 2>/dev/null | tr -d '\000'; echo '```'; fi; } > "$2.unfixed"
   elif kf=$(redkeep "$1" <(printf '%s\n' "$out") setup); then
     { printf 'The cases main fails could not be run on main'"'"'s code at %s: its worktree could not be made. The whole output of making it is kept in %s.\n' "${sha:-a commit that could not be read}" "$kf"
       echo 'The end of that output:'; echo '```'; tail -n 40 "$kf"; echo '```'; } > "$2.unfixed"

@@ -340,11 +340,12 @@ heldpick() { # <card>
   p=$(stdb ask card "$1" 2>/dev/null | jq -cs '[.[] | objects | .pick | objects] | last // empty' 2>/dev/null)
   [ -z "$p" ] || { PICK=$p; PICKCARD=$1; }
 }
-# The start line of a fit (lib/claim.sh) or a lint run after a review, a fit or a fix round (lib/lint.sh, turnchecks()) names, for the Board, what a card does between its review and
-# its Test or Land step: no step of the engine's, so halt() and stuckcard() (lib/run.sh) read past it (stepline): a landing card is still landing.
+# The start line of a fit (lib/claim.sh) or a lint run (lib/lint.sh, turnchecks()) names, for the Board, what a card does between its review and
+# its Test or Land step; one of a lint run before the card's first review is marked before "review", and the Board keeps that card on the
+# step it reached (pylib/snapshot/track.py prelint()). No step of the engine's, so halt() and stuckcard() (lib/run.sh) read past it (stepline): a landing card is still landing.
 # shellcheck disable=SC2034 # STEPLINE: read in lib/run.sh
 STEPLINE='def stepline: .step != "start" or (.of | IN("fit", "lint") | not);'
-betweenstart() { record "$1" "$2" start ok "{\"of\":\"$3\"}"; } # <card> <issue> <fit | lint>
+betweenstart() { record "$1" "$2" start ok "{\"of\":\"$3\"${4:+,\"before\":\"review\"}}"; } # <card> <issue> <fit | lint> [<anything: before the card's first review>]
 # A wait of the card, <seconds> long, noted for its next line that holds waits (HOLDSWAITS): line() sums the waits of
 # each name into that line's waits, and append() removes the notes once the line is written.
 waitnote() { # <card> <name> <seconds>

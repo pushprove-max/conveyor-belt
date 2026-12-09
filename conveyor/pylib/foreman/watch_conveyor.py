@@ -318,8 +318,9 @@ class Poll:
         can the reads made here, in which a `control release` or a `shut --done` can make an issue ready to pick: a wake
         sent at the poll's end, after the other records were read again, was stale. Not idle when read again, or not
         read, the row leaves cur; so does a row whose text the snapshot read again does not give (idle.idleline()): a
-        pause, a resume or a new count of released cards that wait on the pause since. Its idle marker
-        (conveyor-idle-<repo>.txt) stays, so the next poll that reads it idle wakes. Returns as putnow()."""
+        pause, a resume or a new count of released cards that wait on the pause since. Read and not idle, its idle marker
+        (conveyor-idle-<repo>.txt, R.idlefile()) goes too, so a wake needs two idle polls in a row again (bug: the next
+        poll that read it idle woke at once); else the marker stays. Returns as putnow()."""
         for repo, main in R.RECS:
             s = common_wake.lines_of(R.SEEN)
             row = [x for x in self.cur if f(x, 0) == repo and idle.iskey(f(x, 1)) and f(x, 4) != "" and f"{repo}/{f(x, 1)}" not in s]
@@ -332,6 +333,8 @@ class Poll:
                     return r
             else:
                 self.cur = [x for x in self.cur if not (f(x, 0) == repo and idle.iskey(f(x, 1)))]
+                if rc == 0 and idle.idleline(snap) is None:
+                    rm(R.idlefile(repo))
         return 0
 
     def holdlandings(self):

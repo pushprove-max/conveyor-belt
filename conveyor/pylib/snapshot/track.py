@@ -30,6 +30,12 @@ def took(ln):
     return alt(ln.get("took"), 0)
 
 
+def prelint(ln):
+    """A start line of the review gate's lint before the card's first review (lintgate(), lib/lint.sh: before "review"):
+    the card stays on the step it reached, not on Land."""
+    return ln.get("of") == "lint" and ln.get("before") == "review"
+
+
 def reviews(c):
     """reviews: each review of the card's log, its round, verdict, counts, seconds, judge, survived, loopEnd and fixed.
     A review line with no loopEnd takes that of a loopend line after it, before the next review: its stop, written
@@ -58,7 +64,7 @@ class Seventeen:
 
     def __init__(self):
         self.s = [{"state": "todo", "sec": None} for _ in range(17)]
-        self.phase, self.nrev, self.nfix, self.cur = "main", 0, 0, None
+        self.phase, self.nrev, self.nfix, self.cur, self.pl = "main", 0, 0, None, False
 
     def place(self, kind):
         if kind == "file":
@@ -146,7 +152,8 @@ class Seventeen:
             self.put(13, ln, None)
             self.phase, self.cur = "rebuild", 12
         elif ln.get("of") != "split":
-            self.cur = self.place(ln.get("of"))
+            self.pl = prelint(ln)
+            self.cur = self.cur if self.pl else self.place(ln.get("of"))
 
     def blocked(self, ln, c=None, main=None):
         i = alt({"worktree": 2, "deps": 3, "brief": 4}.get(alt(ln.get("stop"), "")), self.cur)
@@ -163,7 +170,7 @@ class Six:
     def __init__(self):
         self.s: list[dict] = [{"state": "todo", "sec": None} for _ in range(6)]
         self.cur, self.rev, self.fix, self.pushed, self.issue, self.closed, self.filed = None, 0, 0, False, None, False, None
-        self.last, self.prev, self.rc, self.lg, self.lk, self.runs, self.ag = 0, None, False, None, None, None, None
+        self.last, self.prev, self.rc, self.lg, self.lk, self.runs, self.ag, self.pl = 0, None, False, None, None, None, None, False
 
     def add(self, i, ln):
         self.s[i]["sec"] = alt(self.s[i]["sec"], 0) + took(ln)
@@ -215,7 +222,8 @@ class Six:
             return
         if ln.get("of") == "rebase":
             self.add(4, ln)
-        self.cur = self.last if self.rc or self.lg == "review" else alt({"build": 0, "review": 1, "fix": 2, "test": 3}.get(ln.get("of")), 4)
+        self.pl = prelint(ln)
+        self.cur = self.last if self.rc or self.lg == "review" or self.pl else alt({"build": 0, "review": 1, "fix": 2, "test": 3}.get(ln.get("of")), 4)
 
     def ending(self, st, ln):
         """rebase, filed and landed (the land step); pushed and issue (the step after it)."""
@@ -295,7 +303,7 @@ def atof(c, t, kind, after, dec, last, between):
         return 15 if after in ("issue", "issuefail") else 14
     if c.get("result") != "":
         return None
-    if dec:
+    if dec or (kind == "lint" and t.pl):
         return alt(t.cur, 4)
     if alt(kind, False):
         return t.place(kind)
@@ -368,7 +376,7 @@ def sixof(c, u, kind, after, dec, between):
         return alt(u.cur, 0)
     if kind is None:
         return 0
-    if kind == "fix" and (u.rc or u.lg == "review"):
+    if (kind == "fix" and (u.rc or u.lg == "review")) or (kind == "lint" and u.pl):
         return u.cur
     return alt({"build": 0, "proof": 0, "rebase": 0, "review": 1, "fix": 2, "test": 3}.get(kind), 4)
 

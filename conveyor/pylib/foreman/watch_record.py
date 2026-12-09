@@ -84,6 +84,12 @@ def rm(path):
         pass
 
 
+def idlefile(repo):
+    """The idle marker of record <repo>: a poll read it idle, so the next poll that reads it idle wakes (Record.rows(),
+    Poll.reidle())."""
+    return f"{common.FD}/conveyor-idle-{repo}.txt"
+
+
 def touch(path):
     try:
         with open(path, "a", encoding="utf-8"):
@@ -226,7 +232,7 @@ class Record:
     def __init__(self, repo, main, now, awaited):
         self.repo, self.main, self.now, self.awaited = repo, main, now, awaited
         p = f"{common.FD}/conveyor-%s-{repo}"
-        self.down, self.idle, self.ghreach, self.ghout = p % "down" + ".txt", p % "idle" + ".txt", p % "ghreach" + ".txt", p % "ghout" + ".txt"
+        self.down, self.idle, self.ghreach, self.ghout = p % "down" + ".txt", idlefile(repo), p % "ghreach" + ".txt", p % "ghout" + ".txt"
         self.stuckf, self.errf, self.histf = p % "stuck" + ".txt", p % "watch" + ".err", p % "history" + ".json"
         self.reading, self.notesf, self.blockf = p % "reading" + ".txt", p % "setaside" + ".txt", p % "blocked" + ".txt"
         self.owed = owed_lines(repo)

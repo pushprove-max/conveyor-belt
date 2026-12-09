@@ -695,7 +695,7 @@ def card_rules(r):
         g("runEnd") is None or step == "test",
         g("class") is None or step == "blocked",
         g("waitsOn") is None or step == "blocked",
-        g("before") is None or step == "test" or (step == "start" and of == "test"),
+        g("before") is None or step == "test" or (step == "start" and of in ("test", "lint")),
         g("flaky") is None or step == "pushed",
         g("excerpt") is None or step == "push",
         "trust" not in r or step == "review",

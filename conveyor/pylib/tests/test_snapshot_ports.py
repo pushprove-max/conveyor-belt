@@ -176,6 +176,25 @@ class Track(unittest.TestCase):
             "c-pass": ["between steps", None, "+++..."], "c-decision": ["waiting for your decision", 1, "+-+..."],
             "c-blocked": ["", None, "+++..."]})
 
+    def test_lint_before_the_first_review(self):
+        """Bug caught: the review gate's lint before the card's first review (its start line marked before "review",
+        lintgate(), lib/lint.sh) was drawn as Land running with Review skipped, and the 17 steps' landing. Each card:
+        that lint, right after the build, after its own lint line and after the lint fix at Build, is "lint" on Build,
+        the Review still to come, and the 17 steps' step stays the one in work (the build, or the lint fix's). jq's track
+        gives the same."""
+        head = [ln("picked", "01:00:00"), ln("worktree", "01:01:00"), ln("brief", "01:02:00"), ln("start", "01:02:01", of="build"),
+                ln("build", "01:10:00", took=400)]
+        pre = ln("start", "01:10:01", of="lint", before="review")
+        fixed = [ln("lint", "01:10:05", result="findings", gate="review"), ln("start", "01:10:06", of="fix"), ln("fix", "01:20:00", took=300)]
+        logs = {"built": head + [pre], "linted": head + [pre, ln("lint", "01:10:09", result="pass", gate="review")],
+                "fixed": head + fixed + [ln("start", "01:20:01", of="lint", before="review")]}
+        cards = [{"card": f"c-{k}", "issue": 7, "step": "brief", "result": "", "title": "t", "x": {"at": "brief", "log": v}} for k, v in logs.items()]
+        got = [track.track(c, 3, None) for c in cards]
+        self.assertEqual(enc(got), jq(source("jq/track.jq") + " map(track(3; null))", cards), "jq's track and its port")
+        marks = {"done": "+", "now": ">", "skipped": "-", "failed": "!", "todo": "."}
+        seen = {c["card"]: [t["label"], t["at"], "".join(marks[s["state"]] for s in t["steps"]), t["detailAt"]] for c, t in zip(cards, got)}
+        self.assertEqual(seen, {"c-built": ["lint", 0, ">.....", 5], "c-linted": ["lint", 0, ">.....", 5], "c-fixed": ["lint", 0, ">.....", 7]})
+
     def test_back_to_build_after_a_go(self):
         """Bug caught (#2958): a card whose change no longer fit main after a GO review rebuilds (or ports) it, and the
         track drew that on Land with "rebuilding after a conflict" and no word on why, and its timeline had no row for

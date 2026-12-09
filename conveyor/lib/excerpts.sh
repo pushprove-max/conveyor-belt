@@ -64,7 +64,7 @@ excerpts() { # <worktree> [<the tree before the fix round the review follows> [<
       out=$(jq -c --arg at "$at" --arg s "$side" --argjson a "$ra" --argjson l "$got" '. + [{at: $at, side: $s, from: $a, lines: $l}]' <<<"$out"); k=$((k + 1))
     done
   done < <(sed -E 's/^(DECLINED|OUTSIDE|SELFHEALS):[[:space:]]*//; s/ \(judge: .*\)$//' "${3:-$1.review}" 2>/dev/null | grep -Ev "$NOTFINDING" | jq -Rr --arg wt "$1/" --arg real "$(cd "$1" && pwd -P)/" --argjson n "$EXCERPTCITES" \
-    "$LIMITCUT"'split($wt) | join("") | split($real) | join("") | limitcut | [scan("([A-Za-z0-9_./-]+):([0-9]{1,9})(?:[-–]([0-9]{1,9}))?")
+    "$LIMITCUT$WTLESS"'wtless($wt; $real) | limitcut | [scan("([A-Za-z0-9_./-]+):([0-9]{1,9})(?:[-–]([0-9]{1,9}))?")
       | [(.[0] | ltrimstr("./")), .[1], (.[2] // "")]] | reduce .[] as $c ([]; if any(.[]; . == $c) then . else . + [$c] end)
       | to_entries | .[0:$n][] | [.key] + .value | @tsv' | sort -s -t $'\t' -k1,1n | awk -F '\t' '!seen[$2 FS $3 FS $4]++' | cut -f 2-)
   printf '%s\n' "$out"

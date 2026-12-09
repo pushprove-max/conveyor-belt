@@ -1379,7 +1379,8 @@ failure gets a verdict:
   last 40 lines. When its build session makes no change, or its change no longer applies to main and the session
   that brings it onto main makes no change (main can already hold the same fix, from another card),
   its cases run again on main as it is now. When they all pass, the card closes as not needed, and its `closed`
-  line says so; main is no longer red. When they do not all pass (a case fails, or a run gives no result) and newer
+  line says so; main is no longer red. In both cases, when a case joined the card's entry in the main-red record while
+  its cases ran, that case did not run, so the card does not close: it is blocked, and the reason names that case. When they do not all pass (a case fails, or a run gives no result) and newer
   main-red fix cards hold each of its cases, it closes, and its `closed` line names those cards and gives the result
   on main. A newer card on the belt counts for each case it holds. A newer card that landed counts only for a case
   that passes its one run on main, and only while main is still the commit of that run. A card whose build
@@ -1567,7 +1568,7 @@ it has no runner for a file to run, the card stops at its test step under Needs 
 at Build: its bug-card check cannot run, and the card is blocked with that reason (Bug cards: the new tests fail
 without the fix). A bug card whose change is only test files, or only comments in other `.js`, `.mjs`, `.cjs`, `.ts`,
 `.mts` or `.cts` files with or without test files, has no check to run, and with a test file it stops at its test
-step. A comment change in any other file, such as a `.sh` or `.py` file, is a fix, and that card stops at Build. A bug card whose change is test files and pages (`.md`, `.txt`, `.rst`) that no test reads has no check to run either, and stops at its test step. A card with no test file to run passes its
+step. A comment change in any other file, such as a `.sh` or `.py` file, is a fix, and that card stops at Build. A bug card whose change is test files and pages (`.md`, `.txt`, `.rst`) that no changed test names has no check to run either, and stops at its test step. A card with no test file to run passes its
 test step. [Which tests a card
 runs](../docs/configuration.md#which-tests-a-card-runs) says which files are on the list.
 The list is the test files the card's change adds or changes (`"by": "own"`; a shared helper is none). Conveyor also
@@ -2480,9 +2481,9 @@ the next review or landing. When it does not hold then, the card is blocked with
 checked by the cases that main fails, not by its tests (the **main** verdict, above). A change to test files
 alone (every path it changes is a test file, as in a fix to a test that main made wrong) is not checked either: it has
 no fix to take out, so its tests would run on the same code and pass, and the card would be blocked though correct.
-A change to test files and to pages (`.md`, `.txt`, `.rst`) that no test reads is not checked either. A page that no
-test reads is one that the test map and `.conveyor/test-links.json` give no test, and whose file name no test that
-the change changes names. A page that they link to a test, or that a changed test names, can be the fix, so a change
+A change to test files and to pages (`.md`, `.txt`, `.rst`) that no changed test names is not checked either. Such a
+page is one that the test map and `.conveyor/test-links.json` give no test, and whose file name no test that the
+change changes names. A test that the change does not change can still read it. A page that they link to a test, or that a changed test names, can be the fix, so a change
 to that page is checked. The result says the change is test-only, and the card's `bugproof`
 line (result `skipped`) gives the reason. The review judges whether each changed test still checks what it was
 written to check. A change that changes only comments in its product files, with or without test files, is

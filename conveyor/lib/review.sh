@@ -501,11 +501,11 @@ square brackets right after its level, as `[P1][<kind>] file:line what. Proof: <
 judgemarks() { # <worktree> <the always-accepted kinds, a JSON array>
   grep -Ev "$NOTFINDING" "$1.review" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk 'NF && !seen[$0]++' \
     | jq -cRn --argjson always "$2" --arg wt "$1/" --arg real "$(cd "$1" && pwd -P)/" --rawfile names <(git -C "$1" diff --cached --no-renames --name-only) --rawfile pl <(proofline "$1") \
-      --rawfile hunks <(git -C "$1" diff --cached --no-renames -U0 | diffhunks 2) "$RX$LIMITCUT$HUNKSJQ"'
+      --rawfile hunks <(git -C "$1" diff --cached --no-renames -U0 | diffhunks 2) "$RX$LIMITCUT$WTLESS$HUNKSJQ"'
       ($names | split("\n") | map(select(. != ""))) as $files | ($pl | split("\n")) as $pw
       | ($hunks | hunks) as $h
       | def changed: (.[0] | ltrimstr("./")) as $p | (.[1] | tonumber) as $ln | any($files[]; . == $p) and (all($h[]; .file != $p) or any($h[]; .file == $p and .from <= $ln and $ln <= .to));
-        [inputs] | to_entries | map(.value as $l | ($l | split($wt) | join("") | split($real) | join("") | limitcut | [scan("([A-Za-z0-9_./-]+):([0-9]+)")]) as $ws
+        [inputs] | to_entries | map(.value as $l | ($l | wtless($wt; $real) | limitcut | [scan("([A-Za-z0-9_./-]+):([0-9]+)")]) as $ws
         | {n: (.key + 1), finding: $l, proof: ($pw[.key] // "none"),
            place: (if ($ws | length) == 0 then "none" elif any($ws[]; changed) then "inside" else "outside" end),
            kind: ([$always[] | select(. as $k | $l | gsub("\\s*\\[E[0-9]+\\]"; "") | test("^\\[P[0-3]\\]\\[" + ($k | rx) + "\\]"; "i"))] | first)})'

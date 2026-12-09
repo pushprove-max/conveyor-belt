@@ -136,8 +136,9 @@ def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step |
                ranCases: (if .step == "test" and .result == "pass" and .before == null and .rerun == null and .reused != true then .ranCases // {} else null end),
                ranWhole: (if .step == "test" and .result == "pass" and .before == null and .rerun == null and .reused != true then .ranWhole // [] else null end),
                # A test line, or the test step's start line, of the run before the first review (pretest(), lib/cardland.sh): the track draws
-               # that run and its fix apart from the Test step's.
-               before: (if .step == "test" or (.step == "start" and .of == "test") then .before else null end),
+               # that run and its fix apart from the Test step's. So too the start line of the review gate's lint before the first review
+               # (lintgate(), lib/lint.sh): the track keeps that card on the step it reached, not on Land.
+               before: (if .step == "test" or (.step == "start" and (.of == "test" or .of == "lint")) then .before else null end),
                # A start line of a wait (caphold(), releasewait(), landwait()): what it waits for, so the running hours
                # (rates(), jq/metrics.jq) leave the wait out.
                waitFor: (if .step == "start" then .waitFor else null end),
