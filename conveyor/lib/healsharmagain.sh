@@ -88,7 +88,6 @@ healsharmstate() { # <filed>
 # healsharm() is, so two asks at once file one card.
 healsharmagain() { # <id>
   [[ $# = 1 && $1 =~ ^h[0-9A-Za-z-]{1,40}$ ]] || { echo "usage: conveyor.sh heals harm --again <id>" >&2; return 2; }
-  local tl='' rc
   ( hold=(); trap 'healsholdnow "${hold[@]}"' EXIT
     healslocks || exit 1
     id=$1
@@ -112,6 +111,4 @@ healsharmagain() { # <id>
       | .[$i].dropped.filed = ($n | tonumber? // $n) | .[]' "$HEALSDROPPED" > "$HEALSDROPPED.new" && mv -f "$HEALSDROPPED.new" "$HEALSDROPPED" \
       || { rm -f "$HEALSDROPPED.new"; echo "conveyor: entry $id is filed as $num, but the dropped record could not name it" >&2; exit 1; }
     echo "conveyor: entry $id moved up to harm again: filed $num" ) 9>>"$SELFHEALS.lock"
-  rc=$?; [ -z "$tl" ] || exec {tl}>&-
-  return $rc
 }

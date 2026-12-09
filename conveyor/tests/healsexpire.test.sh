@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: an entry of the self-heals list that nobody fixed, filed in a batch card or saw again for
+# Engine cases: an entry of the self-heals list, but a harm or parked cleanup one (harmentry, lib/healsharmbatch.sh), that nobody fixed, filed in a batch card or saw again for
 # rules.healsdays days (30 at first) leaves the list for the dropped record (healsexpire(), lib/heals.sh; issue 1561).
 # Bug it catches: the list only grew, so findings nobody would fix piled up and the list stopped being read.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
