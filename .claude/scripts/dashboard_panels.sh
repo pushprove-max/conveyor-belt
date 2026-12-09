@@ -192,7 +192,8 @@
 #   machine the machine's one Conveyor, over every project: host, state (paused: the host file's mode; running: a
 #           project's loop runs; stopped: none does; not read: the host's host file does not read), cap (the slots
 #           in force: every project's own cap together, no more than the machine cap), used (the cards holding a slot now, every project's together),
-#           todayUsd and todayLeftOut (as cost's), repos, projects (each project on its own: repo, state, reason, loop,
+#           todayUsd and todayLeftOut (as cost's), todayExact (every project's cost.todayExact: the dollars of today's
+#           steps priced exactly, the ones the daily limits count; null when one has none), repos, projects (each project on its own: repo, state, reason, loop,
 #           mode (its control record's), cap (its own, in force), guard (its control record's weekly-limit guard) and used (its cards counted against its own cap, as belt's: loop.json's count while it is behind), needs (its cards
 #           blocked or waiting for the owner's yes or a decision, its issues waiting for that yes before their build, and its open decisions, each {repo, decision: its id, title: the question}), belt,
 #           queue (pick order), held, waiting (its issues waiting on an open dependency, the snapshot's queue.waiting; null when the snapshot does not list them), order (the issues its record pins),
@@ -675,7 +676,7 @@ PANELS_JQ='
       {error: null, data: {host: $conv.host, dayUsd: $dl,
         state: ($R | mstate | if . == "running" and $dl > 0 and any($R[]; dayusd == $dl and today and .snap.health.state == "paused by all-projects daily limit") then "paused by all-projects daily limit" else . end),
         cap: ($R | slots), used: ([$R[] | used] | add), todayUsd: ([$R[].snap.cost.today] | total),
-        todayLeftOut: ([$R[].snap.cost.todayLeftOut | numbers] | add // 0), todayEstimate: ([$R[].snap.cost.todayEstimate | numbers] | add // 0), repos: [$R[].repo],
+        todayExact: ([$R[].snap.cost.todayExact] | total), todayLeftOut: ([$R[].snap.cost.todayLeftOut | numbers] | add // 0), todayEstimate: ([$R[].snap.cost.todayEstimate | numbers] | add // 0), repos: [$R[].repo],
         projects: [$R[] | . as $r | .snap as $s | {repo, state: ($s.health.state // null), reason: ($s.health.reason // null), loop: $s.health.loop,
           mode: ($s.control.mode // null), cap: ($s.health.builderCap // null), guard: ($s.control.guard // null),
           used: (first($behind[] | select(.repo == $r.repo) | .building | numbers) // ([$s.belt[] | select(counted)] | length)),

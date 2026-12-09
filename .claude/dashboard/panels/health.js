@@ -32,7 +32,7 @@ window.DASH_APP.panel({
     const h = ctx.h, rows = [], steps = window.DASH_APP.use('health-steps', {});  // a Next step's buttons (parts/health-steps.js)
     // A project's Last push row: Push landed and Push now as the Dashboard code row has them (below), armed apart from that row's and another project's.
     const lastPair = (r) => window.DASH_APP.pushPair?.(r, ctx, ctx.redraw, `last:${r.repo}`) || null;
-    // When the first kept snapshot shown as new turns a minute old: tick draws the panel again then (an equal part that comes again draws nothing).
+    // When the first kept snapshot shown as new turns old (oldMs, parts/health-snap.js): tick draws the panel again then (an equal part that comes again draws nothing).
     let snapOldAt = Infinity;
     // A row: its label, its chip and what it says; next is what to do when it is failing (a row that is fine says none).
     // A row's output ({ tail } in its detail) is drawn here (ctx.output); the panel is drawn in place (ctx.patch), so
@@ -264,11 +264,13 @@ window.DASH_APP.panel({
         `${r.unchecked === 1 ? '1 card' : `${r.unchecked} cards`} landed with a lint command skipped for a missing tool`);
       // The card records' lines the record check set aside (quarantined: [{line, field, time}]; conveyor/lib/views.sh
       // check()): the loop reads on without them, and the owner decides what each was. A line the check accepts again
-      // goes back by itself (putback()), so the next step keeps a right record in place for that.
+      // goes back by itself (putback()), so the next step keeps a right record in place for that. The next step is drawn
+      // by ctx.text.fill, its file names as code spans: one sentence as a plain string kept its backticks (sentenceList).
+      // Its line is a text-sentence-line, inline beside the Next label: a why-line is a block (ct-shell.css).
       const quarantined = Array.isArray(r.quarantined) ? r.quarantined.filter((q) => q && typeof q === 'object') : [];
       if (quarantined.length) check(`Records set aside${of}`, ctx.chip(`${quarantined.length} line${quarantined.length === 1 ? '' : 's'}`, 'warn'),
-        plain(quarantined.map((q) => `line ${q.line}: ${q.field} refused, ${q.time}`).join('; '))).next =
-        'Look at each line in quarantined.jsonl in the state folder: when the record is right, fix conveyor/pylib/schema.py and keep the line, as the next record check puts it back; when the writer is wrong, fix the writer, then remove the line from that file.';
+        plain(quarantined.map((q) => `line ${q.line}: ${q.field} refused, ${q.time}`).join('; '))).next = ctx.text.fill(h('span'),
+        'Look at each line in `quarantined.jsonl` in the state folder: when the record is right, fix `conveyor/pylib/schema.py` and keep the line, as the next record check puts it back; when the writer is wrong, fix the writer, then remove the line from that file.', null, new Set(), 'text-sentence');
       // The card records the record check refused only for a field or step it does not know (unknownRecords: {count,
       // newest, line}; conveyor/lib/views.sh unknownrecs()): a newer engine wrote them, so they stay in the records.
       // The line is drawn whole, not cut as plain() cuts a long one: its end says why no action is needed.
@@ -500,7 +502,8 @@ window.DASH_APP.panel({
       ctx.textParts(dd);  // its Next step as the panel's draw gives it (a label, or a list of its sentences)
       if (healthRank(dd) !== was) moved = true;
     });
-    // A kept snapshot shown as new that is now over a minute old: the panel is drawn again, with its Snapshot row.
+    // A kept snapshot shown as new that is now old (snapOldAt: its oldMs, parts/health-snap.js): the panel is drawn
+    // again, with its Snapshot row.
     if (el.dataset.snapOldAt && Date.now() > Number(el.dataset.snapOldAt)) moved = true;
     if (moved) { ctx.redraw(); return; }
     el.querySelectorAll('[data-age-from]').forEach((n) => {

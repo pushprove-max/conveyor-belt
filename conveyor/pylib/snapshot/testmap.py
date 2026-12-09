@@ -13,8 +13,8 @@ from .jqv import JqError, each, g, group_by, isnum, jlen, jround, sort_by, uniqu
 from .parts import git
 
 STOPPED = "its run stopped before it ended"
-# testacts(): the newest records listed whole (TATEXT_SHOWN), the end of each text (TATEXT_MAX) and the debug rounds
-# of a file kept listed (TADEBUGKEPT), lib/testaction.sh.
+# testacts(): the newest records listed whole (TATEXT_SHOWN, with each older one queued or running), the end of each
+# text (TATEXT_MAX) and the debug rounds of a file kept listed (TADEBUGKEPT), lib/testaction.sh.
 SHOWN, TEXTMAX, DEBUGKEPT = 20, 16000, 5
 
 
@@ -221,7 +221,9 @@ def testacts(st):
     judged = [grp[0] for grp in group_by([x for x in old if x.get("action") == "judge" and x.get("state") == "done"
                                           and isinstance(x.get("verdict"), str) and x["verdict"] != "no verdict"], lambda x: x.get("file"))]
     debug = [x for x in old if x.get("action") == "debug" and isinstance(x.get("round"), str) and x["round"] in rs]
-    out = sort_by(top + judged + debug, lambda x: x.get("start"))[::-1]
+    # Each older one queued or running too (a debug one once): the Board counts every queued one ahead of another.
+    live = [x for x in old if x.get("state") in ("queued", "running") and not any(x is y for y in debug)]
+    out = sort_by(top + judged + debug + live, lambda x: x.get("start"))[::-1]
     for x in out:
         i = x.get("id")
         t = None

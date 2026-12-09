@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Projects and Foremen panel's rules that use no page (panels/machine.js, window.DASH_MACHINE_RULES), called with
+// plain data.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const src = readFileSync(new URL('../../dashboard/panels/machine.js', import.meta.url), 'utf8');
+const ctx = { window: { DASH_APP: { panel() {} } } };
+vm.runInNewContext(src, ctx);
+const R = () => ctx.window.DASH_MACHINE_RULES;
+const LIMIT = 'paused by all-projects daily limit';
+
+// Bug it catches: with the machine state at the all-projects pause and one project's snapshot still saying running,
+// that project's Foreman had no limit chip until its own snapshot caught up.
+test('limitedRepos: the machine-wide pause marks a project whose snapshot still says running', () => {
+  const d = { state: LIMIT, projects: [{ repo: 'a', state: LIMIT }, { repo: 'b', state: 'running' }, { repo: 'c', state: 'paused' }] };
+  assert.deepEqual([...R().limitedRepos(d)].sort(), ['a', 'b'], 'a project paused by hand is not the limit\'s');
+  assert.deepEqual([...R().limitedRepos({ ...d, state: 'running' })], ['a'], 'with no machine-wide pause, its own state alone');
+});
+
+// Bug it catches: after a Save raised the limit from $500 to $800 with $500 spent, the bar kept the pause colour of the
+// snapshot read before the Save, against the new limit.
+test('meterOver: a saved limit above the pause mark drops the pause colour of the old snapshot', () => {
+  assert.equal(R().meterOver(LIMIT, null, 500, 500), true, 'no Save out: the snapshot\'s state');
+  assert.equal(R().meterOver(LIMIT, { usd: 800, was: 500 }, 500, 800), false, '$500 is under the pause at $720');
+  assert.equal(R().meterOver(LIMIT, { usd: 520, was: 500 }, 500, 520), true, '$500 is over the pause at $468');
+  assert.equal(R().meterOver('running', null, 500, 500), false);
+});

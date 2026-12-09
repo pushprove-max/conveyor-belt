@@ -15,6 +15,10 @@
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const int = (v) => (num(v) ? Math.round(v).toLocaleString('en-US') : NONE);
   const pct = (v) => (num(v) ? `${Math.round(v * 1000) / 10}%` : NONE);
+  // A rate (cards per running hour) with two decimals; shared with parts/metrics-rates.js through its kit.
+  const rate = (v) => (num(v) ? v.toFixed(2) : NONE);
+  // A model and its effort as one label: '<model> · <effort>', or the model alone.
+  const modelSaid = (ctx, x) => `${ctx.modelName(x.model)}${x.effort ? ` · ${x.effort}` : ''}`;
   const tokens = (v) => (!num(v) ? NONE : v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${Math.round(v / 1e3)}k` : String(v));
   const open = new Set();  // the cards whose detail is open: a redraw keeps them open
   let picked = null;       // the Conveyor whose tab is open, by repo
@@ -41,7 +45,7 @@
   // The colour of a state word's chip, as the Board's facts draw a state: landed or passed ok, failed or blocked bad;
   // any other state the colour other.
   const stateTone = (word, other) => (/^(landed|ok|passed)$/.test(word) ? 'ok' : /^(fail|failed|blocked|error)$/.test(word) ? 'bad' : other);
-  const rates = window.DASH_APP.use('metrics-rates', { s, spark: sparkSvg, tip, chart, num, NONE, pct, tokens, DAY, FIRST_TIP, blockSegs, stateTone });
+  const rates = window.DASH_APP.use('metrics-rates', { s, spark: sparkSvg, tip, chart, num, NONE, pct, rate, tokens, DAY, FIRST_TIP, blockSegs, stateTone });
   let period = 'd7';       // the period of the sections by running hour: 'd7' (open at first) or 'h24'; a redraw keeps it
   window.DASH_APP.panel({
     id: 'metrics',
@@ -341,7 +345,8 @@
       function reviewers(r) {
         const t = h('table', 'metrics-table metrics-reviewers'), thead = h('thead'), body = h('tbody'), top = h('tr');
         const COLS = ['Reviewer', 'Reviews', 'Findings', 'Accepted', 'Declined', 'Outside', 'Declined share', 'Declined by kind'];
-        // The mockup's title; its footnote says what the figures are and that an archived card is left out of them.
+        // The mockup's title. The Board's own footnote (not the mockup's) says what the figures are and that an archived
+        // card is left out of them.
         t.append(h('caption', 'group-title', 'Reviewers (30 days)'));
         COLS.forEach((x, i) => top.append(h('th', i > 0 && i < 7 ? 'r' : null, x)));
         thead.append(top);
@@ -351,7 +356,7 @@
           td.colSpan = COLS.length; tr.dataset.key = 'none'; tr.append(td); body.append(tr);
         }
         list.forEach((x) => {
-          const tr = h('tr'), name = h('th', null, `${ctx.modelName(x.model)}${x.effort ? ` · ${x.effort}` : ''}`);
+          const tr = h('tr'), name = h('th', null, modelSaid(ctx, x));
           tr.dataset.key = `reviewer:${x.key}`;
           const kinds = Object.entries(x.byKind && typeof x.byKind === 'object' ? x.byKind : {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
           const cell = (v, i, cls) => { const c = h('td', [cls, v === NONE ? 'unknown' : null].filter(Boolean).join(' ') || null); c.append(v); c.dataset.label = COLS[i]; return c; };
@@ -391,7 +396,7 @@
           const cell = (v) => h('td', v === NONE ? 'unknown' : null, v);
           const whole = (v) => (num(v) ? String(v) : NONE), usd = (v) => money(v, r.usdEstimate > 0);
           tr.append(name, cell(whole(r.landed)), cell(whole(r.blocked)), cell(pct(r.firstGo)), cell(num(r.usd) ? `${usd(r.usd)}${left(r.usdLeftOut)}` : NONE),
-            cell(money(r.perLandedUsd, r.perLandedEstimate > 0)), cell(whole(r.runHours)), cell(num(r.cardsPerRunH) ? r.cardsPerRunH.toFixed(2) : NONE), cell(usd(r.usdPerRunH)), cell(sec(r.leadSec)));
+            cell(money(r.perLandedUsd, r.perLandedEstimate > 0)), cell(whole(r.runHours)), cell(rate(r.cardsPerRunH)), cell(usd(r.usdPerRunH)), cell(sec(r.leadSec)));
           body.append(tr);
         });
         t.append(thead, body);
@@ -468,8 +473,8 @@
           return t;
         })();
         const body = tbl.tBodies[0];
-        // A row's Builder ('<model> at <effort>', or "—" with no build step) and Lead / Run ("—" with neither).
-        const builderSaid = (b) => (b ? ctx.modelName(b.model) + (b.effort ? ` at ${b.effort}` : '') : NONE);
+        // A row's Builder (modelSaid, or "—" with no build step) and Lead / Run ("—" with neither).
+        const builderSaid = (b) => (b ? modelSaid(ctx, b) : NONE);
         const leadSaid = (m) => { const s = `${sec(m.leadSec)} (${sec(m.runSec)} run)`; return s === `${NONE} (${NONE} run)` ? NONE : s; };
         // A row's figures as measures under their labels and its counts as count tiles.
         const figures = (m) => [dimM('Lead', sec(m.leadSec)), dimM('Cycle', sec(m.cycleSec)), dimM('Queued', sec(m.queueSec)), dimM('Waiting for room', sec(m.slotSec)),

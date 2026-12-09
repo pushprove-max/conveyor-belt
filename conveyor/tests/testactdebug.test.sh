@@ -303,6 +303,22 @@ t_tadebugacts() {
   [ "$out" = '["aa0000000001","cc0000000001","aa0000000002"]' ] \
     || fail "with TATEXT_SHOWN=1 and TADEBUGKEPT=1, testacts does not list round aa0000000001 whole and each file's newest round alone: $out"
 }
+# Bug it catches: testacts listed only the newest TATEXT_SHOWN records, so a queued action past the cut was left out and
+# the Board's "Queued, N ahead" counted one too few; or a queued debug round past the cut was listed twice.
+t_taliveacts() {
+  tasetup; local out x
+  mkdir -p "$ST/testactions" || fail "the records could not be set up"
+  # id, action, state, round and start: a done judge (the one shown), then a queued run and a queued debug round.
+  for x in 'dd0000000001 judge done - 05' 'dd0000000002 run queued - 04' 'dd0000000003 debug queued dd0000000003 03'; do
+    set -- $x
+    jq -cn --arg id "$1" --arg a "$2" --arg s "$3" --arg r "$4" --arg t "2026-11-01T10:$5:00Z" '{id: $id, action: $a, file: "tests/x.test.sh", start: $t, state: $s}
+      + (if $r == "-" then {} else {round: $r} end)' > "$ST/testactions/$1.json" || fail "the record $1 could not be written"
+  done
+  # shellcheck source=/dev/null # the snapshot's libraries, by the list snapshot.sh names (SNAPLIBS)
+  out=$( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^SNAPLIBS=' "$SRC/commands/snapshot.sh")" && for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || exit 1; done && TATEXT_SHOWN=1 testacts | jq -c '[.[].id]')
+  [ "$out" = '["dd0000000001","dd0000000002","dd0000000003"]' ] \
+    || fail "with TATEXT_SHOWN=1, testacts does not list each queued action past the cut, once: $out"
+}
 # What the Tests page's Judge is told of a test file (testfacts(), lib/testaction.sh) after one run of it by hand
 # (`tests record`, how "hand"). Bug it catches: the brief named that run "the full test suite's run" and marked it
 # whole: true, as a run of every file.

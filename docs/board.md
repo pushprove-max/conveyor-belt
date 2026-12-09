@@ -1397,7 +1397,9 @@ that view. It has three rows:
   When today's spend of every project on the machine together reaches 90% of the limit, no project starts a new card.
   Cards running finish. Picking starts again at midnight, or when you raise or turn off the limit. A bar shows today's
   spend, with a mark at the 90% point, and three measures under it: **Today** "$412.30 of $800.00", **Of the limit**
-  "52%" and **The pause comes at** "$720.00". The bar shows in the warning colour when the limit paused the picks. The pause counts only the steps
+  "52%" and **The pause comes at** "$720.00". The bar shows in the warning colour when the limit paused the picks. When you save a higher limit, the bar
+  leaves the warning colour at once if the spend of today's steps with an exact price is under its new mark. The pause
+  counts only the steps
   with an exact price, so a day with estimated steps can pass the mark before it pauses. **Save** is off until you change
   the limit. **Save** runs `conveyor.sh machine daylimit` on the build machine. A line under the bar says what the
   build machine answered. A value that is not a whole number of dollars from 1 to 100000 is not sent.

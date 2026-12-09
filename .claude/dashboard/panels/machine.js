@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Projects and Foremen: each project of the machine's one Conveyor in a section of its own, then each Foreman. Its
-// part (dashboard.sh, machine): {host, state, cap, used, todayUsd, repos, projects, foremen, foremenError}; the machine's
+// part (dashboard.sh, machine): {host, state, cap, used, todayUsd, todayExact, repos, projects, foremen, foremenError}; the machine's
 // own figures are the machine head's (head.js), on every tab.
 // A project is {repo, state, reason, loop, mode, cap, guard (the weekly-limit guard's percent | null), used, needs, belt, queue, held, order, rules, models, landedToday,
 // todayUsd, todayLeftOut (the steps that cost leaves out for having no price)}. Its section is its state line (its
@@ -11,17 +11,33 @@
 // projects named; whether a session holds the role (its mark, or its note on a blocked card) and since when, when it was
 // last woken, when it last noted a blocked card (kept after the note ends), and what waits on it: the wakes not relayed
 // yet and each card Needs you says it has ("Foreman has it"). A project with no Foreman says so. The machine head's filter shows one project's section and its Foreman only.
-// A project, and a Foreman of one, that the all-projects daily dollar limit paused (LIMIT) has that limit's chip.
+// A project, and a Foreman of one, that the all-projects daily dollar limit paused (LIMIT) has that limit's chip: a
+// Foreman by its project's state, or by the machine's state while its project's snapshot still says running (limitedRepos).
 // The same part draws All projects, first on the Rules tab (<PART>-all, below).
 (function () {
   const PART = 'machine';
   const LIMIT = 'paused by all-projects daily limit';
-  const STATE = { running: 'ok', paused: 'warn', stopped: 'bad', 'paused by guard': 'warn', 'paused by daily limit': 'warn', [LIMIT]: 'warn', 'control record unreadable': 'bad' };
+  const STATE = { running: 'ok', paused: 'warn', stopped: 'bad', 'paused by guard': 'warn', [LIMIT]: 'warn', 'control record unreadable': 'bad' };
   // A state is said in the Board's words: its record's name for an unread record is not one of them, and the
   // all-projects limit's chip is the machine head's (head.js).
   const WORDS = new Map([['control record unreadable', 'Settings not read'], [LIMIT, 'Paused by the all-projects daily limit']]);
   const cap1 = (s) => WORDS.get(s) || s.charAt(0).toUpperCase() + s.slice(1);
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
+  // A control of one project, found again after a draw by its data-project (a " or \ in the name escaped).
+  const ofProject = (repo) => `[data-project="${String(repo).replace(/["\\]/g, '\\$&')}"]`;
+  // The projects whose Foreman has the all-projects limit's chip: its own snapshot says that pause, or the machine
+  // state says it (dashboard_panels.sh, machine) and its own snapshot, older, still says running. Tested with no page
+  // in dashboard-logic.machine.test.mjs.
+  const limitedRepos = (d) => new Set((Array.isArray(d.projects) ? d.projects : [])
+    .filter((p) => p && (p.state === LIMIT || (d.state === LIMIT && p.state === 'running'))).map((p) => p.repo));
+  // The bar's pause colour: the machine state says the all-projects pause. After a Save (sent) the state is of the limit
+  // before it, so the colour stays only while the figure the engine counts reaches the pause mark of the limit saved
+  // (set): exact, today's dollars of the steps priced exactly (the machine part's todayExact; dayspent(),
+  // conveyor/lib/records.sh), never the figure drawn, which holds the steps priced as an estimate too. With no exact
+  // figure (an older snapshot), the snapshot's state.
+  const meterOver = (state, sent, exact, set) => state === LIMIT
+    && (!sent || !num(exact) || !num(set) || exact >= set * PAUSE_AT);
+  window.DASH_MACHINE_RULES = { limitedRepos, meterOver };
 
   // Its rules as the Board's facts (ctx.text): the priorities it builds and the labels it never builds as measures,
   // follow-ups on or off as a chip.
@@ -96,7 +112,8 @@
       head.append(ctx.chip('No Foreman', 'quiet'));
       meta.append(h('span', null, `No Claude session is its Foreman now: open one in ${names.join(', ')} to take the role.`));
     }
-    // Its last wake and its newest note on a blocked card (the one Needs you shows): "never woken yet" only with neither.
+    // Its last wake and its newest note on a blocked card (kept after Needs you no longer shows it): "never woken yet"
+    // only with neither.
     if (f.lastWakeAt) { const w = h('span', null, 'last woken '); w.append(ctx.since(f.lastWakeAt, ' ago')); meta.append(w); }
     if (f.lastNoteAt) { const w = h('span', null, 'last note '); w.append(ctx.since(f.lastNoteAt, ' ago')); meta.append(w); }
     if (!f.lastWakeAt && !f.lastNoteAt) meta.append(h('span', null, 'never woken yet'));
@@ -131,7 +148,7 @@
       // Filtered to one project, its Foreman only (its own, or its group's).
       const only = ctx.param('project'), repos = Array.isArray(d.repos) ? d.repos : [];
       const mine = only && repos.includes(only) ? d.foremen.filter((f) => Array.isArray(f.projects) && f.projects.includes(only)) : d.foremen;
-      const ul = h('ul', 'rows foremen'), limited = new Set((d.projects || []).filter((p) => p && p.state === LIMIT).map((p) => p.repo));
+      const ul = h('ul', 'rows foremen'), limited = limitedRepos(d);
       mine.forEach((f) => ul.append(foreman(f, ctx, limited)));
       if (mine.length) fhead.dataset.shown = '';
       out.push(mine.length ? ul : h('p', 'foot',`Nobody set up a project on ${ctx.machine}, so there is no Foreman to show.`));
@@ -139,7 +156,7 @@
     // Drawn in place (#1940): each project's section and each Foreman's row (by its projects) stays the node it is,
     // with its new text; a button drawn otherwise comes anew, with the focus it had.
     ctx.patch(el, out);
-    if (held) { const again = el.querySelector(`.project[data-project="${String(held[0]).replace(/["\\]/g, '\\$&')}"] [data-act="${held[1]}"]`); ctx.focusQuiet(again); }
+    if (held) { const again = el.querySelector(`.project${ofProject(held[0])} [data-act="${held[1]}"]`); ctx.focusQuiet(again); }
   }
 
   window.DASH_APP.panel({
@@ -192,7 +209,8 @@
     meter.append(track, mark);
     // The warning colour once the engine paused the picks (the machine's state): the pause counts only the steps priced
     // exactly (dayspent(), conveyor/lib/records.sh), while today's figure here holds the ones priced as an estimate too.
-    if (d.state === LIMIT) meter.classList.add('over');
+    // After a Save, only while that exact figure reaches the pause of the limit saved (meterOver).
+    if (meterOver(d.state, AP.sent, d.todayExact, set)) meter.classList.add('over');
     meter.setAttribute('role', 'img');
     meter.setAttribute('aria-label', `Today ${said} of ${ctx.money(set)}, the pause at ${ctx.money(at)}`);
     // Its figures as measures (ctx.text), the meter above their one bar: it marks where the pause comes.
@@ -289,7 +307,7 @@
     el.replaceChildren(top, box);
     ctx.textParts(el);  // the build machine's answer in the note: a `name` in it as a code span
     if (held) {
-      const one = held[1] === undefined ? '' : `[data-project="${String(held[1]).replace(/["\\]/g, '\\$&')}"]`;
+      const one = held[1] === undefined ? '' : ofProject(held[1]);
       const back = el.querySelector(`[data-act="${held[0]}"]${one}`); ctx.focusQuiet(back);
     }
   }

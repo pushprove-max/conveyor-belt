@@ -275,6 +275,28 @@ class Same(unittest.TestCase):
         self.assertIs(m.get("own"), True, m)
 
 
+class LiveActs(unittest.TestCase):
+    def test_queued_past_the_cut_listed_once(self):
+        """Bug caught: testacts() listed only the newest SHOWN records, so a queued action past the cut was left out and
+        the Board's "Queued, N ahead" counted one too few; or a queued debug round past the cut was listed twice."""
+        testmap = importlib.import_module("pylib.snapshot.testmap")
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, False)
+            acts = [("dd0000000001", "judge", "done", None, "05"), ("dd0000000002", "run", "queued", None, "04"),
+                    ("dd0000000003", "debug", "queued", "dd0000000003", "03")]
+            for i, a, s, r, t in acts:
+                write(os.path.join(st, "testactions", f"{i}.json"), json.dumps(
+                    {"id": i, "action": a, "file": "tests/x.test.sh", "start": f"2026-11-01T10:{t}:00Z", "state": s, **({"round": r} if r else {})}))
+            # The whole snapshot build (the one `conveyor.sh snapshot` runs), so the list checked is the one it publishes.
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(testmap, "SHOWN", 1), mock.patch.object(procs, "ncpu", lambda: 16), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = assemble.run(st, snapfix.snapargs(main, d, LIMITS))
+            self.assertEqual(rc, 0, err.getvalue()[-2000:])
+            got = jqv.loads(out.getvalue())["testActions"]["actions"]
+            self.assertEqual([x["id"] for x in got], [x[0] for x in acts])
+
+
 class HandRuns(unittest.TestCase):
     """One build on a state folder whose suiteruns.jsonl has a whole-suite run, then two newer lines with wall null: a
     line written by hand in the shape the Foreman wrote (how full, with a note), then a run of chosen files by hand

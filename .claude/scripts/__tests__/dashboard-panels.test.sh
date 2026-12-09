@@ -61,4 +61,9 @@ q '.panels.machine.data.state' "\"$DAYPAUSE\"" "a pause read today under the lim
 # project's 1st-GO share and a dash for the machine.
 parts '{"limit": null}' "$(snap '{"metrics": {"week": {"landed": 1, "firstReviewPass": 1}}}')"
 q '.panels.metrics.data.compare | [.projects[0].firstGo, .machine.firstGo]' '[1,1]' "the machine of one project takes its share when the counts are missing"
+
+# Bug it catches: the machine part had only today's figure with the estimated steps in it, so the All projects bar
+# after a Save compared a figure the engine does not count (dayspent() counts the exact steps alone).
+parts '{"limit": null}' "$(snap '{"cost": {"today": 451, "todayExact": 450}}')" "$(snap '{"cost": {"today": 2, "todayExact": 2}}')"
+q '.panels.machine.data | [.todayUsd, .todayExact]' '[453,452]' "every project's exact dollars summed apart from today's figure"
 echo "dashboard-panels: ok"

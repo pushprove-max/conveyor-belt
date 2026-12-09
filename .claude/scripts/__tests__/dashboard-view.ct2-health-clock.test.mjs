@@ -97,3 +97,13 @@ test('Machine tuning: Check again asks the server for a fresh scan', async () =>
   await settle(); await settle();
   assert.deepEqual(w.tuningAsks, ['tuning', 'tuning?fresh=1']);
 });
+
+// Bug it catches: the Records set aside next step was one sentence given as a plain string, so the shared text part
+// (sentenceList) kept it as drawn and the owner read literal backticks around quarantined.jsonl and schema.py.
+test('Records set aside: its next step shows the file names as code spans, with no backticks', () => {
+  const d = full();
+  health(d).records[0].quarantined = [{ line: 4, field: 'step', time: iso(T0) }];
+  const next = dd(page(d), 'Records set aside').querySelector('.check-next');
+  assert.deepEqual(Array.from(next.querySelectorAll('code'), (c) => c.textContent), ['quarantined.jsonl', 'conveyor/pylib/schema.py']);
+  assert.doesNotMatch(next.textContent, /`/);
+});

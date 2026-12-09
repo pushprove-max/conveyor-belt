@@ -349,7 +349,8 @@
 #   landedAfter (how many landed after 1, 2, 3 and more reviews of their own run), firstGo (the share of them whose
 #   first review of their own run was GO, as firstReview below; null when none had a review), firstGoCount (how many
 #   of them, whole) and firstGoOf (how many had one). today, week and perLanded are the dollars of the steps that are priced: todayLeftOut,
-#   weekLeftOut and perLandedLeftOut count the steps each leaves out for having no price, todayEstimate,
+#   weekLeftOut and perLandedLeftOut count the steps each leaves out for having no price, todayExact is today's
+#   dollars of the steps priced exactly (the ones the daily limits count, dayspent()), todayEstimate,
 #   weekEstimate and perLandedEstimate the steps of each priced as an estimate, unpricedSteps is
 #   the 7 days' count and unpriced lists those steps ({card, issue, step, time, why}); all three figures are null
 #   only when the price table cannot be run. cards, one row for every card with a step that ended in the 7

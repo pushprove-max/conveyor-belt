@@ -35,7 +35,7 @@
   const objs = (v) => (Array.isArray(v) ? v.filter(obj) : []);
   const h = (...a) => C.h(...a);
   const num = (v) => K.num(v);
-  const rate = (v) => (num(v) ? v.toFixed(2) : K.NONE);
+  const rate = (v) => K.rate(v);
   const money = (v, est) => (num(v) ? C.money(v, Boolean(est)) : K.NONE);
   const dur = (v) => (num(v) ? C.dur(v) : K.NONE);
   const pts = (v) => `${Math.round(v * 1000) / 10} pts`;
