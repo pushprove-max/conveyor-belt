@@ -5,7 +5,8 @@
 // waits, and files nothing. A count of a large batch takes the build machine many seconds, under the list's lock that a
 // filing takes too, so the sheet asks it once for each set of ids kept: the answer is kept in the sheet (sh.count) by
 // that set's key, the sorted ids. A redraw or a new snapshot with the same set asks nothing; at most one ask of a sheet
-// is on its way, and none while the sheet's filing is.
+// is on its way, and none while the sheet's filing is. It also holds the Self-heals page's other rules that take data
+// and return data: the harm button's label, the sheet a selection opens, the filing limit and an area's age parts.
 (() => {
   'use strict';
   // The count for the sheet sh, which keeps the entry ids ids: a number, or null while it is asked, while a filing or an
@@ -42,5 +43,19 @@
   // The most entry ids one filing of the batch sheet may send: the host refuses more (heals batch|docs,
   // .claude/scripts/dashboard_server_control.py). overBy(n): how many of n kept entries are past it, 0 when none.
   const MOST = 400, overBy = (n) => Math.max(0, n - MOST);
-  window.DASH_APP.part('heals-cards', () => ({ countOf, upLabel, sheetOf, MOST, overBy }));
+  // An area card's age bar (ageBar(), parts/heals-page.js): the entries rs ({age, stays}, age in days or null) in three
+  // parts by age, for days d, the days an entry stays unseen (a number, or null when not read). The parts end at whole
+  // days, at least a day apart, and the last holds every older entry. Under 3 days, whole days would put the second end
+  // at or past the day an entry leaves (healsexpiry(), conveyor/lib/heals.sh), so the parts end at thirds of the days, in
+  // hours. ends: the two ends in unit ('day' or 'hour'; null with no days); unread: entries of no age, or all with no
+  // days; stay: the Real bugs, which never leave and are in no part.
+  function ageParts(rs, d) {
+    const parts = [0, 0, 0], whole = d >= 3;
+    const b1 = d ? (whole ? Math.floor(d / 3) : d / 3) : null, b2 = d ? (whole ? Math.max(b1 + 1, Math.floor((2 * d) / 3)) : (2 * d) / 3) : null;
+    let unread = 0, stay = 0;
+    rs.forEach((r) => { if (r.stays) stay += 1; else if (r.age === null || !d) unread += 1; else parts[r.age < b1 ? 0 : r.age < b2 ? 1 : 2] += 1; });
+    const unit = !d ? null : whole ? 'day' : 'hour', ends = !d ? null : whole ? [b1, b2] : [Math.round(b1 * 24), Math.round(b2 * 24)];
+    return { parts, unread, stay, unit, ends };
+  }
+  window.DASH_APP.part('heals-cards', () => ({ countOf, upLabel, sheetOf, MOST, overBy, ageParts }));
 })();

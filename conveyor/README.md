@@ -567,8 +567,8 @@ list. A finding that cannot be written to its list has no kind. One still open a
 list, and at that review no finding blocks the card, except a privacy hit in its own change: a `harm` one (or one with no kind) is filed as a follow-up as
 the card lands, at any level. A line that
 the reviewer itself starts with `SELFHEALS:` is a finding. `conveyor.sh heals batch <area>` (the Board's "File a batch
-card", `-` for the entries with no area) files one card that holds an area's open entries as its scope, and marks them
-with that card. The Board's batch sheet names the entries it keeps, the card's title, its priority and whether it is
+card", `-` for the entries with no area) files an area's open entries in batch cards of at most 10 entries each, each
+card with its entries as its scope, and marks each entry with its card. The Board's batch sheet names the entries it keeps, the card's title, its priority and whether it is
 held or queued (`--held` or `--queue`, `--prio P2` or `P3`, `--title <text>`, then the entry ids): only those entries go in the card. `conveyor.sh heals docs <area>` (the Board's "File a docs sweep card") does the same with the docs
 list, also while the control record's rule `rules.docsweeps` is off. That rule (`control rules docsweeps=on|off`,
 off at first and in a record with no such key) decides if the loop files a docs sweep card for each area with open

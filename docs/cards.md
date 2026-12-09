@@ -1099,9 +1099,9 @@ from the pack's `labels.areaPaths` ([The pack](configuration.md#the-pack)). A fi
 the map's `other` area. When the finding names no file, or the pack has no map, the entry gets the area label of its
 issue. When that issue has no area label, the entry has no area, and the Board shows it under "No area".
 
-The list is fixed in batches, one card for each area. The Board's Self-heals tab shows each area with all of its
-entries and their count. "Review batch" on an area opens the batch sheet, which files one card that has the area's
-entries as its scope. An entry whose card has not landed or closed waits for the next batch card: the code it names is only in that
+The list is fixed in batches, by area. The Board's Self-heals tab shows each area with all of its
+entries and their count. "Review batch" on an area opens the batch sheet, which files the area's entries in batch
+cards of at most 10 entries each. An entry whose card has not landed or closed waits for the next batch card: the code it names is only in that
 card's change. When that card was given back with `conveyor.sh retry`, the entry waits until the next card of its
 issue lands or closes, also before that card is picked. If you shut a batch card before it lands (`conveyor.sh shut`), its entries go back to the list for the
 next batch card. `conveyor.sh retry` of that card takes them again, and is refused when another batch card holds

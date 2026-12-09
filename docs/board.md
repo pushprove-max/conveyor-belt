@@ -3444,7 +3444,7 @@ never $0.
 
 The Self-heals tab shows the Self-heals list ([Harm or self-heals](cards.md#harm-or-self-heals)): real findings
 whose failure heals by itself. A card waits longer, a step runs again, or text is wrong until the next turn. Conveyor
-does not build them one by one. A batch card fixes the entries of an area together. The list also keeps real bugs
+does not build them one by one. Batch cards fix the entries of an area, at most 10 entries in each card. The list also keeps real bugs
 that wait for you, with the kind harm: for example, a review finding that names one of the pack's `pipelineFiles`
 comes here and gets no follow-up card, except a finding of a release fix card or one that review-land files ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).
 With no entry, the tab says what the list is for.
@@ -3539,7 +3539,7 @@ With no entry, the tab says what the list is for.
   that landed. A landing that failed shows its reason. Under them, the entries that the run took off the list, each
   as the dropped entries show it, with its chips and the comment before and after.
 - **By area**: a card for each area, with the area's group and name, its count, and an age bar in three parts of the
-  days. The legend gives each part's days. A screen reader reads the count of each part. The card also shows the
+  days. The legend gives each part's days, or its hours when an entry stays on the list for less than 3 days. A screen reader reads the count of each part. The card also shows the
   kinds of its entries with their counts, "Ready to batch" at 10 entries or more, else "N more to batch", and
   **Review batch**, which opens the batch sheet for the area. An entry has the area of the file that its finding names
   ([Harm or self-heals](cards.md#harm-or-self-heals)). The **No area** card shows only when an entry has no area.
@@ -3575,7 +3575,7 @@ With no entry, the tab says what the list is for.
 - **Detail panel**: click a row to show it beside the list. In a wide window, it stays in view while you scroll the
   list, and a panel taller than the window scrolls in itself. On a phone the panel is under the list. It shows the
   level, the kind, the days left, the area, the review that found it, the file (a link to the line), how often it
-  was seen again, the judge's reason (**Why it self-heals**), the guard for an Already guarded entry (**Guarded by**),
+  was seen again, **The judge's reason**, the guard for an Already guarded entry (**Guarded by**),
   the **Proof** and the entry's history. For a checked entry, **Last check** gives the verdict, who read it ("Haiku,
   then Sonnet" or "Haiku" with the default readers; "the first reader" and "the second reader" when no model of
   that check is on record; the date and main's commit), why, and for a fixed entry its file with "no change since the
@@ -3607,11 +3607,11 @@ With no entry, the tab says what the list is for.
 
 ### Batch sheet
 
-The batch sheet files one card that fixes many entries together. It opens from an area card's
+The batch sheet files the entries you keep in batch cards of at most 10 entries each. A docs sweep is one card. It opens from an area card's
 **Review batch**, from **File a batch card** in the "N selected" bar, from **Add to the <area> batch** in the detail
 panel and from **File docs sweep card** in the Docs section. On Control Tower v2 it opens in a drawer at the right, over
 the list, and the list keeps its scroll. The address names the open sheet: **Back** or **Esc** closes it, and
-**Forward** or a reload opens it again with the same entries, and an entry you left out stays out. A link to it opens it with the entries of its area. When you leave out or add an entry there, a reload keeps that too. On the other Board it opens in place of the page. From the bar, the sheet holds the rows you checked. It
+**Forward** or a reload opens it again with the same entries, and an entry you left out stays out. A link to it opens it with the entries of its area. When you leave out or add an entry there, a reload keeps that too. When **Show** picks another project, the sheet closes. On the other Board it opens in place of the page. From the bar, the sheet holds the rows you checked. It
 has the label of the area with most of them, and the card you file gets that area. When No area has the most of them,
 the sheet shows No area, and the card gets the area of the file that its first entry names, else the map's
 `other` area. When you check rows of two projects, **File a batch card** is off, and
@@ -3626,14 +3626,14 @@ the bar says to check the entries of one project only.
   one time for each set of kept entries. New data from the Board asks again only when it changes that set, such as
   when a kept entry leaves the list. The sheet does not ask while a filing is on its way. Until the first answer comes, or when the build machine refuses, the button shows no number. A new
   answer does not cancel a first click on **File held** or on **File N batch cards and queue**.
-  One card takes at most 400 entries, as the build machine files no more in one go: with more kept, both filing
+  One filing takes at most 400 entries, as the build machine files no more in one go: with more kept, both filing
   buttons are off and the bar says how many entries to leave out.
-  **Cancel** and **Self-heals list** go back to the page.
-- **Entries**: "Entries in this card N of M". Each entry has a checkbox, its id, level, title, kind, file and line,
+  **Cancel** and **Self-heals list** go back to the page. The focus goes back to the control that opened the sheet. When a reload or **Forward** opened it, the focus goes to the area's **Review batch**, or to its **File docs sweep card**.
+- **Entries**: "Entries kept N of M". Each entry has a checkbox, its id, level, title, kind, file and line,
   days left, for an audit's entry its "Fix:" line, and the judge's reason and the proof. An entry of a docs sweep
   shows no kind and no days left: each is docs drift, and the docs list never expires. Clear the checkbox to leave an entry out. The entry stays in
   the sheet, dimmed. **Keep all** keeps each entry again. **Add from other areas** lists the entries of the
-  project's other areas. **Add** puts one in the card. An entry you leave out stays on the list with its days left.
+  project's other areas. **Add** puts one among the entries kept, and the focus goes to its checkbox. An entry you leave out stays on the list with its days left.
 - **The card**: its title, which you can edit. It starts as "Self-heals batch: <area> (N entries)", or "Docs sweep:
   <area> (N entries)", and follows the count until you edit it. **Priority** is P3 or P2. The card gets the area's
   label. A card of No area entries gets the area of the file that its first entry names, else the map's `other` area. **Files it touches** gives each file with the count of entries kept in it. **How this card is reviewed**

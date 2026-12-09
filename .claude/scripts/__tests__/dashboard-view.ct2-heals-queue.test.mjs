@@ -3,7 +3,8 @@
 // card on its meta line and in its detail panel, which sends `heals harm <id>` on its second click, and the selection
 // bar reads Queue N harm cards with only Real bug rows checked (issue 3052, part 2). Also the batch sheet's count of
 // cards (parts/heals-cards.js countOf): asked once for a set of entries kept, never while a filing is on its way; and
-// what the sheet says when its filing gets no answer (parts/heals-sheet.js afterNoAnswer): the list read again.
+// what the sheet says when its filing gets no answer (parts/heals-sheet.js afterNoAnswer): the list read again. And
+// where the focus goes after the sheet's Cancel, Self-heals list (closeSheet) and Add (addEntry).
 // Shared setup: dashboard-view.helpers.mjs (the snapshot, the posts) and dashboard-view.ct2-helpers.mjs (the page).
 import assert from 'node:assert/strict';
 import { T0, full, deliver, next, refresh, settle, later, cases } from './dashboard-view.helpers.mjs';
@@ -237,4 +238,33 @@ test('Batch sheet: no answer, all filed, and the list then empty: the empty view
 test('Docs sheet: no answer, and the list read again has none of the kept entries: the note shows on the Docs sub-tab', async () => {
   const w = await fileUnanswered([], { bug1: 101, bug2: 101, cln: 101 }, SEEN, { docs: true });
   assert.match(shownNote(w) || '', /^Filed: .*3 kept entries left it, filed in 1 card\./, 'the note is in no hidden pane');
+});
+
+// Bug it catches: a sheet the address opened (a reload) had no control in focus as its drawer opened, so the drawer
+// gave the focus back to the page's body when Cancel or Self-heals list closed it, and a keyboard user had to tab in again.
+[['Cancel', '[data-act="sheet-cancel"]'], ['Self-heals list', '.sh-crumb-list']].forEach(([name, sel]) => {
+  test(`Batch sheet opened by a reload: ${name} gives the focus to the area's Review batch`, async () => {
+    const w = show(v2({ query: '?tab=selfheals&sheet=batch%7Csample%7Carea%3Aboard' })), doc = w.document;
+    await settle();
+    const b = doc.querySelector(`.sh-sheet ${sel}`);
+    b.focus(); b.click();
+    await settle();
+    assert.ok(doc.querySelector('.sh-drawer').hidden, 'the sheet is still open');
+    assert.ok(doc.activeElement && doc.activeElement.matches('.sh-area[data-area="area:board"] .sh-area-batch'), `the focus is on ${doc.activeElement && doc.activeElement.outerHTML.slice(0, 80)}`);
+  });
+});
+
+// Bug it catches: Add gave the focus to the new check box with the drawer left where it was (preventScroll), so after a
+// scroll down the list of other areas the focused check box, above that list, was out of view.
+test('Batch sheet: Add focuses the added entry\'s check box with the drawer scrolled to it', async () => {
+  const w = show(undefined, { area: 'area:engine' }), doc = w.document;
+  doc.querySelector('.sh-area[data-area="area:board"] .sh-area-batch').click();
+  await settle();
+  doc.querySelector('.sh-sheet [data-act="sheet-more"]').click();
+  await settle();
+  const calls = [], was = w.HTMLElement.prototype.focus;
+  w.HTMLElement.prototype.focus = function (o) { calls.push([this.dataset.focus, Boolean(o && o.preventScroll)]); return was.call(this, o); };
+  try { doc.querySelector('.sh-sheet [data-act="sheet-add"]').click(); await settle(); } finally { w.HTMLElement.prototype.focus = was; }
+  // The first focus of the check box is Add's; a later redraw may keep the focus there without a scroll.
+  assert.deepEqual(calls.find(([k]) => k === 'keep:sample:bug1'), ['keep:sample:bug1', false]);
 });

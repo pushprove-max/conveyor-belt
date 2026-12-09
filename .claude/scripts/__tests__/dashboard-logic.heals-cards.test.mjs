@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Self-heals selection bar's harm button label (parts/heals-cards.js upLabel) and the project, area and keys the
-// Self-heals and Docs bars open their sheet with (sheetOf), called with plain data. The drawn bars are in
+// Self-heals and Docs bars open their sheet with (sheetOf), and an area card's age parts (ageParts), called with plain data. The drawn bars are in
 // dashboard-view.ct2-heals-queue.test.mjs and dashboard-view.ct2-heals-docs-pick.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -44,4 +44,13 @@ test('overBy: 0 up to the host\'s 400 entries, the count past it above', () => {
   assert.equal(overBy(400), 0);
   assert.equal(overBy(1), 0);
   assert.equal(overBy(412), 12);
+});
+
+const { ageParts } = parts['heals-cards']();
+const HOURS = (n) => n / 24;
+// Bug it catches: with entries staying 1 day the parts ended at 1 and 2 days, so every live entry (healsexpiry() takes
+// it off at 1 day) fell in the first part, and "leaving soon" stayed empty even for an entry 20 hours old.
+test('ageParts: under 3 days the parts end at thirds of the days, in hours', () => {
+  const p = ageParts([{ age: HOURS(2) }, { age: HOURS(10) }, { age: HOURS(20) }, { age: null }, { age: 0, stays: true }], 1);
+  assert.deepEqual({ ...p, parts: [...p.parts], ends: [...p.ends] }, { parts: [1, 1, 1], unread: 1, stay: 1, unit: 'hour', ends: [8, 16] });
 });

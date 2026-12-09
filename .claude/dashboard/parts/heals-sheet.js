@@ -52,6 +52,17 @@
     if (window.history.state && window.history.state.sheet === at) { shut = at; window.history.back(); } else goAddr(null, false);
   }
   const closeSheet = () => { leave(); S.ctx.redraw(); };
+  // The control on the page that opens sheet sh: its area's Review batch or File docs sweep card, read when the drawer
+  // closes (the page may have drawn it again). The drawer gives the focus back to it when no control on the page had
+  // the focus as the drawer opened (a reload or Forward opened the sheet): else Cancel, Self-heals list and Esc would
+  // give the focus back to the body, and a keyboard user would have to tab in again.
+  const openerOf = (sh) => () => {
+    const act = sh.list === 'docs' ? 'heals-docs' : 'heals-batch';
+    return Array.from(S.el.querySelectorAll(`[data-act="${act}"]`)).find((b) => {
+      const c = b.closest('[data-area]'), tag = c && c.querySelector('.project-tag');
+      return Boolean(c) && (c.dataset.area || null) === (sh.area || null) && (!tag || tag.dataset.project === sh.repo);
+    }) || null;
+  };
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept but those
   // of off. count: the last count asked (countOf, parts/heals-cards.js), null before the first.
   const make = (list, repo, area, keys, off = []) => ({ list, repo, area, keys: keys.slice(), keep: new Set(keys.filter((k) => !off.includes(k))), title: null, prio: 'P3', adding: false, note: '', count: null });
@@ -79,8 +90,12 @@
       S.sheet = ks.length ? make(list, repo, area, ks, kept ? kept.off : []) : null;
       if (want !== null && !ks.length) goAddr(null, false);
     }
+    if (unshown()) leave();
     if (!S.sheet) hide();
   }
+  // A sheet of a project the page does not show now (Show picks another, the address keeping the sheet) ends: drawn,
+  // it would hold none of its entries in place of the list of the project picked.
+  const unshown = () => Boolean(S.sheet && S.m && !S.m.lists.some((x) => x.repo === S.sheet.repo));
   const hide = () => { if (drawer && OV() && OV().shows(drawer)) OV().close(true); };
   // The list's scroll as the drawer opens (the window's and each scrolled box the page is in), put back as it closes:
   // a wheel on the backdrop, or a focus that goes back to the opener, must not leave the list somewhere else.
@@ -136,7 +151,7 @@
     marks.forEach((b) => { const f = fresh.querySelector(`[data-act="${b.dataset.act}"]`); if (f && f.dataset.label !== b.dataset.label) delete b.dataset.armed; });
     if (drawn && drawnFor === S.sheet && drawn.parentNode === R && R.childNodes.length === 1) patch(drawn, Array.from(fresh.childNodes));
     else { R.replaceChildren(fresh); drawn = fresh; drawnFor = S.sheet; }
-    if (OV() && !OV().shows(R)) { hold(); R.setAttribute('aria-label', fresh.getAttribute('aria-label')); OV().dialog(R, 'drawer', R.querySelector('.sh-sheet-title')); }
+    if (OV() && !OV().shows(R)) { hold(); R.setAttribute('aria-label', fresh.getAttribute('aria-label')); OV().dialog(R, 'drawer', R.querySelector('.sh-sheet-title'), S.el.contains(document.activeElement) ? null : openerOf(S.sheet)); }
     armed.map(([x, end]) => [R.querySelector(`.sh-sheet [data-act="${x}"]`), end]).filter(([b]) => b && !b.disabled && !b.hasAttribute('data-armed')).forEach(([b, end]) => { if (end) b.dataset.armEnd = end; b.click(); });
     if (k) S.ctx.focusQuiet(Array.from(R.querySelectorAll('[data-focus]')).find((x) => x.dataset.focus === k));
   }
@@ -158,7 +173,7 @@
     const title = h('h3', 'sh-title sh-sheet-title', docs ? 'File a docs sweep card' : 'File a batch card');
     title.tabIndex = -1;
     main.append(title, h('p', 'sh-lede', docs ? 'One card makes the docs match what users see, for the entries you keep here.'
-      : 'One card fixes the entries you keep here together. An entry you leave out stays on the list.'));
+      : 'The entries you keep here are filed in batch cards, as many as the build machine makes of them. An entry you leave out stays on the list.'));
     const cancel = h('button', 'btn btn-quiet', 'Cancel'), held = h('button', 'btn', 'File held'), queue = h('button', 'btn btn-primary', docs ? `File and queue · ${plural(v.kept.length, 'entry', 'entries')}` : `File ${n === null ? 'batch cards' : plural(n, 'batch card', 'batch cards')} and queue`);
     cancel.type = 'button'; cancel.dataset.act = 'sheet-cancel'; cancel.addEventListener('click', closeSheet);
     [[held, 'held', 'Click again to file it held'], [queue, 'queue', 'Click again to file and queue it']].forEach(([b, how, ask]) => {
@@ -173,13 +188,19 @@
     const T = S.ctx.text, facts = h('p', 'sh-sheet-said fact-row');
     facts.append(T.measure('Project', sh.repo), T.count(v.kept.length, `${v.kept.length === 1 ? 'entry' : 'entries'} kept`), ...(docs || n === null ? [] : [T.count(n, `${n === 1 ? 'card' : 'cards'} estimated`)]));
     foot.append(facts, acts);
-    if (over(v)) foot.append(h('p', 'sh-hint sh-sheet-over', `A card takes at most ${window.DASH_APP.use('heals-cards').MOST} entries. Leave out ${plural(over(v), 'entry', 'entries')} to file it.`));
+    if (over(v)) foot.append(h('p', 'sh-hint sh-sheet-over', `A filing takes at most ${window.DASH_APP.use('heals-cards').MOST} entries. Leave out ${plural(over(v), 'entry', 'entries')} to file it.`));
     const note = h('p', 'sh-note', sh.note);
     note.setAttribute('aria-live', 'polite');
     const split = h('div', 'sh-split sh-sheet-split');
     split.append(sheetEntries(v), sheetCard(v));
     box.append(crumb, head, note, split, foot);
     return box;
+  }
+  // Add leaves its list with its entry, so the focus goes to that entry's check box among the entries kept, the drawer
+  // scrolled to it: the check box is above the list of other areas, out of view after a scroll down that list.
+  function addEntry(sh, key) {
+    sh.keys.push(key); sh.keep.add(key); remember(sh); drawSheet();
+    S.ctx.focusInto(Array.from(root().querySelectorAll('.sh-sheet [data-focus]')).find((x) => x.dataset.focus === `keep:${key}`));
   }
   function sheetEntries(v) {
     const { sh, docs } = v, side = h('div', 'sh-list sh-sheet-entries'), top = h('div', 'sh-sheet-top');
@@ -189,12 +210,12 @@
     all.addEventListener('click', () => { sheetModel(S.m).rs.forEach((r) => sh.keep.add(r.key)); remember(sh); drawSheet(); });
     more.type = 'button'; more.dataset.act = 'sheet-more'; more.dataset.focus = 'more'; more.setAttribute('aria-expanded', String(sh.adding));
     more.addEventListener('click', () => { sh.adding = !sh.adding; drawSheet(); });
-    top.append(h('strong', 'sh-sheet-n', `Entries in this card ${v.kept.length} of ${v.rs.length}`), all, more);
+    top.append(h('strong', 'sh-sheet-n', `Entries kept ${v.kept.length} of ${v.rs.length}`), all, more);
     const ul = h('ul', 'sh-rows');
     v.rs.forEach((r) => {
       const on = sh.keep.has(r.key), li = h('li', `sh-row sh-sheet-row${on ? '' : ' is-out'}`), box = h('input', 'sh-check'), main = h('div', 'sh-row-main');
       li.dataset.key = r.key;
-      box.type = 'checkbox'; box.checked = on; box.dataset.focus = `keep:${r.key}`; box.setAttribute('aria-label', `Keep in the card: ${r.title}`);
+      box.type = 'checkbox'; box.checked = on; box.dataset.focus = `keep:${r.key}`; box.setAttribute('aria-label', `Keep in the batch: ${r.title}`);
       box.addEventListener('change', () => { if (box.checked) sh.keep.add(r.key); else sh.keep.delete(r.key); remember(sh); drawSheet(); });
       const t = h('p', 'sh-open');
       t.append(h('code', 'sh-key', r.e.id), pTag(r.level), said(h('span', 'sh-row-title'), r.title, r.e));
@@ -218,8 +239,8 @@
         const li = h('li', 'sh-row sh-doc'), main = h('div', 'sh-row-main'), b = h('button', 'btn btn-quiet', 'Add');
         li.dataset.key = r.key;
         main.append(said(h('span', 'sh-row-title'), r.title, r.e), h('p', 'sh-row-meta', r.e.area || 'No area'));
-        b.type = 'button'; b.dataset.act = 'sheet-add'; b.setAttribute('aria-label', `Add to the card: ${r.title}`);
-        b.addEventListener('click', () => { sh.keys.push(r.key); sh.keep.add(r.key); remember(sh); drawSheet(); });
+        b.type = 'button'; b.dataset.act = 'sheet-add'; b.setAttribute('aria-label', `Add to the batch: ${r.title}`);
+        b.addEventListener('click', () => addEntry(sh, r.key));
         li.append(main, b);
         add.append(li);
       });
