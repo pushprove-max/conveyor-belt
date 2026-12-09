@@ -292,8 +292,8 @@ t_privfixrun() {
   afterrun "$(issue 7 2026-01-01)" 'pass=3 p1fix=1' # its one P0 or P1 fix round given, so the P0 lands
   [ "$(jq -c '[.after, .priv, .last0]' <<<"$AFTER")" = "$(jq -cn --arg p "[P0] a.txt:3 flags $HX/bench" '["last", "", $p]')" ] \
     || fail "in a private repository, the privacy finding on the card's own line on its last review did not land as a last P0: $AFTER"
-  echo PUBLIC > "$STUB/visibility"; rm -f "$ST/privacy-visibility.json" # the private read above is kept for an hour
-  afterrun "$(issue 7 2026-01-01)" 'pass=3' 'fixlines "$wt" "$(numbered "$wt")" > "$T/$CASE/fix"'
+  echo PUBLIC > "$STUB/visibility" # the private read above is kept for an hour: the run clears it (PRIVVIS)
+  afterrun "$(issue 7 2026-01-01)" 'rm -f "$PRIVVIS"; pass=3' 'fixlines "$wt" "$(numbered "$wt")" > "$T/$CASE/fix"'
   [ "$AFTER" = "$(jq -cn --arg p "[P0] a.txt:3 flags $HX/bench" '{res: "NO-GO", after: "fix", last: "", stop: "", hard: "", last0: "", isfu: "", priv: $p, why: ""}')" ] \
     || fail "the privacy finding on the card's own line on its last review did not go to a fix round: $AFTER"
   grep -qxF "E1 [P0] a.txt:3 flags $HX/bench" "$T/$CASE/fix" || fail "the fix round is not told the privacy finding: $(cat "$T/$CASE/fix")"

@@ -35,6 +35,7 @@ t_redcap() {
 while [ -d "$STUB" ] && [ ! -e "$STUB/go$n" ]; do sleep 0.1; done; [ "$n" = 0 ] || exit 1
 echo two >> a.txt
 answer "{\"type\":\"result\",\"is_error\":false,\"result\":\"## Done when\\nD1 met: a.txt holds the line the red case reads\",\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}"; exit 0' > "$STUB/build"
+  # loop: no direct call shows these checks: the turns' order of picks beyond the cap, the landing and the queued card's start are the loop's own
   ( loop run > "$STUB/run.out" 2>&1 ) & lp=$!
   wait_until '[ -e "$STUB/building.1" ]' 'cat "$STUB/run.out"' || fail "#1 did not start: $(cat "$STUB/run.out")"
   jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "a.test: one", file: "a.test", by: "c1", files: [], last: ""}], card: null},
@@ -143,7 +144,7 @@ t_redtestsfull() {
   mkdir -p "$T/$CASE/cards"; echo '{"reds": []}' > "$ST/mainred.json"
   fx_in 'cd "$R" || exit 8
     cardrun() { echo "started: issue $2"; }
-    declare -A shuts=() took=(); asking="" urgent="" building=2 cap=2 left=5 pct="" now=running inuse=2 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    declare -A shuts=() took=(); asking="" urgent="" building=2 cap=2 left=5 pct="" now=running inuse=0 running=2 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     tcadd z.test "Tests page: z.test" "z body" "" > /dev/null || exit 8; id=$(tcadd b.test "Tests page: b.test" "b body" held) || exit 8
     mainwait "$CARDS/c7" '"$s"' "b.test: two" & p7=$!; mainwait "$CARDS/c8" '"$s"' "b.test: two" & p8=$!; declare -A mine=([$p7]="c7 7" [$p8]="c8 8")
     wait_until "[ -s \"\$CARDS/c7.live\" ] && [ -s \"\$CARDS/c8.live\" ]" || echo "mainwait wrote no live record"
@@ -169,7 +170,7 @@ t_redtestsretried() {
   mkdir -p "$T/$CASE/cards"; echo '{"reds": []}' > "$ST/mainred.json"
   fx_in 'cd "$R" || exit 8
     cardrun() { echo "started: issue $2"; }
-    declare -A shuts=() took=(); asking="" urgent="" building=2 cap=2 left=5 pct="" now=running inuse=2 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    declare -A shuts=() took=(); asking="" urgent="" building=2 cap=2 left=5 pct="" now=running inuse=0 running=2 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     tcadd b.test "Tests page: b.test" "b body" > /dev/null || exit 8
     cb=c20260101T000001-main-0; jq -c --arg c "$cb" ".cards[0].card = \$c" "$TACARDS" > "$TACARDS.new" && mv "$TACARDS.new" "$TACARDS" || exit 8
     append "$(line "$cb" 0 picked ok "{\"title\":\"Tests page: b.test\",\"testFile\":\"b.test\"}")" && append "$(line "$cb" 0 blocked blocked "{\"reason\":\"build: it failed\"}")" || exit 8
@@ -238,5 +239,5 @@ t_readingfreshwait() {
     reading fresh; lastread | jq -r .pct'
   [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = 42 ] || fail "reading fresh kept no reading (exit $RC): $(tail -c 400 "$T/$CASE/run.out")"
   [ "$(cat "$STUB/waitsec" 2>/dev/null)" = 100 ] \
-    || fail "at load factor 3 reading fresh waited for the limit lock for $(tr '\n' ' ' < "$STUB/waitsec" 2>/dev/null) s, not 100 s"
+    || fail "at load factor 3 reading fresh gave the limit lock a wait limit of $(tr '\n' ' ' < "$STUB/waitsec" 2>/dev/null) s, not 100 s"
 }
