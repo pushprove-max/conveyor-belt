@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 300
+# Engine case: the forks of `serve` (its jobs beside the cards, run() in lib/run.sh, and its cards) end with their
+# work and do not spin on a core. The card records' read of the needs job: t_recsbothbig (needsheals.test.sh).
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/serve.sh"
+
+# Bug it catches: the needs job, a fork of `serve` (askjob(), lib/run.sh), split the card records with bash pattern
+# removal (recsboth(), lib/needsask.sh), whose time grows with the square of the records' size: on large records each
+# such fork, with no child, spun on a core and never ended, and a loop restarted on new code started one more. Here
+# `serve` is restarted as turnrestart() (lib/run.sh) restarts it: the loop's process, with card c-5's process its
+# child and the run lock on fd 8, execs `conveyor.sh serve` with CONVEYOR_ADOPT naming that child. The new loop keeps
+# c-5 while it runs, picks issue 7, whose card lands and ends, and pushes it; then c-5's process ends and the loop
+# blocks it. All with 250 KB of card records of 1100 closed cards (the old split took minutes of a core on them).
+# Then no fork of the loop that had no child at either end of a 10 s window may use more than 1 s of processor time.
+t_serveforkcpu() {
+  local lp cp kids hot
+  setup "[$(issue 7 2026-01-01)]"; echo "$GO" > "$STUB/review.1"
+  loop control rules push=on > /dev/null || fail "control rules push=on failed"
+  # Closed now, so the loop's archive run (lib/archive.sh: finished over ARCHIVE_DAYS ago) leaves them in the records.
+  jq -cn --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" 'range(1100) | {card: "c20260101T000000-main-\(. + 1000)", issue: (. + 1000),
+    step: "closed", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ("closed by hand " * 12), repo: "main"}' \
+    >> "$ST/cards.jsonl" || fail "the closed cards' lines were not written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'append "$(line c-5 5 picked ok)"'; [ "$RC" = 0 ] || fail "c-5's picked line was not written: $(cat "$T/$CASE/run.out")"
+  # A real process, not the Zygote's (loop()), as the Zygote is not given fd 8, the run lock a restart keeps; the exec
+  # keeps the pid, so c-5's process (the sleep) is the new loop's child, as a card in flight is after turnrestart().
+  ( sleep 300 & # sleep: c-5's card process, in flight until the case ends it below; no wait on it
+    # loop: only a real `serve`, restarted with a card in flight, shows the forks it leaves while it waits for work
+    CONVEYOR_ADOPT="$! c-5 5 x" CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards exec bash "$SRC/conveyor.sh" serve
+  ) 8>> "$ST/cards.jsonl.run" > "$STUB/serve.out" 2>&1 & lp=$!
+  wait_until "[ -n \"\$(st 'select(.issue == 7 and .step == \"pushed\")')\" ]" \
+    || { pkill -P "$lp" 2>/dev/null; loopend "$lp"; fail "the loop did not land and push issue 7's card (blocks: $(st 'select(.issue == 7 and .step == "blocked") | .reason' | head -c 600)): $(tail -n 20 "$STUB/serve.out")"; }
+  cp=$(pgrep -P "$lp" -x sleep)
+  [ -n "$cp" ] && [ -z "$(st 'select(.card == "c-5" and .step == "blocked")')" ] \
+    || { pkill -P "$lp" 2>/dev/null; loopend "$lp"; fail "the restarted loop did not keep c-5 while its process ran (process: ${cp:-gone}): $(tail -n 20 "$STUB/serve.out")"; }
+  kill "$cp"
+  wait_until "[ -n \"\$(st 'select(.card == \"c-5\" and .step == \"blocked\")')\" ]" \
+    || { pkill -P "$lp" 2>/dev/null; loopend "$lp"; fail "the restarted loop did not block c-5 once its process ended: $(tail -n 20 "$STUB/serve.out")"; }
+  # The processes that have a child as the window opens; busy_table (lib/busy.sh) gives each process's own processor
+  # use over the window (Linux: its clock ticks in /proc at both ends) and its parent at the end. A fork that starts
+  # within the window has no first reading and is not counted: the forks the paths above left all started before it.
+  kids=$(ps -A -o ppid= | tr -d ' ' | sort -u)
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in '. "$HERE/lib/busy.sh" && busy_table 10 > "$T/$CASE/busy"'
+  pkill -P "$lp" 2>/dev/null; loopend "$lp"
+  [ "$RC" = 0 ] && [ -s "$T/$CASE/busy" ] || fail "busy_table gave no reading: $(cat "$T/$CASE/run.out")"
+  # A fork of serve is a process under the loop whose command is the loop's own; more than 1 s in 10 s is over 10% of
+  # a core. Only a fork with a child at both ends is left out: one that loses its child within the window is counted.
+  hot=$(awk -F '\t' -v r="$lp" 'NR == FNR { k[$1] = 1; next }
+    { pp[$1] = $2; u[$1] = $3; cmd[$1] = $5; n[$2]++ }
+    END { for (p in pp) { q = p; while ((q in pp) && q != r && q + 0 > 1) q = pp[q]
+        if (q != r || p == r || cmd[p] !~ /conveyor\.sh serve/ || ((p in k) && n[p])) continue
+        if (u[p] != "-" && u[p] + 0 > 10) print p " used " u[p] "% of a core" } }' <(printf '%s\n' "$kids") "$T/$CASE/busy")
+  [ -z "$hot" ] || fail "a fork of serve with no child used more than 1 s of processor time in 10 s: $hot; the loop's output: $(tail -n 20 "$STUB/serve.out")"
+  grep -qF 'conveyor: card c-5 ended without a result' "$STUB/serve.out" || fail "the restarted loop did not say it blocked c-5: $(tail -n 20 "$STUB/serve.out")"
+}

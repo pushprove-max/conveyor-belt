@@ -126,3 +126,26 @@ t_automodegates() {
   log=$(jq -r .log "$ST/auto/mode.json") && grep -qF "review-land #7" "$log" \
     || fail "needsland's act is not in auto's log $log: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches: recsboth() read the card records and the retried lines as one text and split it with bash pattern
+# removal (${l%%<separator>*} and ${l#*<separator>}), whose time grows with the square of the records' size: each needs
+# job (needsjob(), a fork of `serve`) spun on a core with no child and never ended on 18 MB of records. Here 100 KB
+# took about 15 s of the shell's own processor time (bash's `times`, so a busy machine does not fail the case); two
+# reads take a fraction of one. What must stay true: each variable holds exactly its file's lines.
+t_recsbothbig() {
+  setup '[]'
+  local u
+  jq -cn 'range(450) | {card: "c20261101T000000-main-\(.)", issue: 7, step: "landed", time: "2026-11-01T00:01:00Z",
+    tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ("a reason " * 20), repo: "main"}' > "$ST/cards.jsonl"
+  jq -cn 'range(3) | {card: "c20261001T000000-main-\(.)", issue: 7, step: "blocked", time: "2026-10-01T00:01:00Z",
+    tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "r", repo: "main"}' > "$ST/retried.jsonl"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'times > "$T/$CASE/t0"; recsboth cs old || exit 1; times > "$T/$CASE/t1"
+    printf "%s\n" "$cs" > "$T/$CASE/cs"; printf "%s\n" "$old" > "$T/$CASE/old"'
+  [ "$RC" = 0 ] || fail "recsboth failed on 100 KB of records: $(cat "$T/$CASE/run.out")"
+  # The shell's own user time is the first field of the first line `times` prints (<m>m<s>s).
+  u=$(cat "$T/$CASE/t0" "$T/$CASE/t1" | awk 'NR % 2 == 1 { split($1, a, /[ms]/); t[NR] = a[1] * 60 + a[2] } END { printf "%.2f", t[3] - t[1] }')
+  awk -v u="$u" 'BEGIN { exit !(u < 2) }' || fail "recsboth used $u s of its shell's own processor time on 100 KB of records (2 s at most)"
+  cmp -s <(jq -c . "$ST/cards.jsonl") <(jq -c . "$T/$CASE/cs") || fail "recsboth's card records are not the card records file's lines"
+  cmp -s <(jq -c . "$ST/retried.jsonl") <(jq -c . "$T/$CASE/old") || fail "recsboth's retried lines are not the retried file's lines"
+}
