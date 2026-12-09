@@ -32,22 +32,18 @@ const again = (li) => Array.from(li.querySelectorAll('button')).find((b) => b.da
 
 // Bug it catches: a harm row that does not say its card's state (blocked shown like in flight), a tone that marks a
 // running card bad, a badge or a button drawn from an older engine's mark with no state, or Queue again on a card that
-// is in flight or queued, which the engine refuses.
+// is in flight or queued, which the engine refuses; or Queue again on a blocked move kept only as an expired mark (exl,
+// exd: a review listed the finding again), which heals harm --again refuses as "the dropped record has no entry": that
+// row still says blocked, with no button.
 test('Moved up to harm: each row shows its card state badge, and only blocked and no record rows have Queue again', () => {
   const w = show(), rs = rows(w);
   assert.deepEqual([...rs.keys()].sort(), ['blk', 'exd', 'exl', 'fly', 'nor', 'old', 'que'], 'the landed and closed moves leave the view');
-  assert.deepEqual(['fly', 'que', 'blk', 'nor', 'old'].map((id) => [id, badge(rs.get(id))]),
-    [['fly', ['in flight', 'neutral']], ['que', ['queued', 'neutral']], ['blk', ['blocked', 'bad']], ['nor', ['no record', 'bad']], ['old', null]]);
-  assert.deepEqual(['fly', 'que', 'blk', 'nor', 'old'].map((id) => [id, again(rs.get(id)) && again(rs.get(id)).textContent]),
-    [['fly', null], ['que', null], ['blk', 'Queue again'], ['nor', 'Queue again'], ['old', null]]);
+  assert.deepEqual(['fly', 'que', 'blk', 'nor', 'old', 'exl', 'exd'].map((id) => [id, badge(rs.get(id))]),
+    [['fly', ['in flight', 'neutral']], ['que', ['queued', 'neutral']], ['blk', ['blocked', 'bad']], ['nor', ['no record', 'bad']], ['old', null],
+      ['exl', ['blocked', 'bad']], ['exd', ['blocked', 'bad']]]);
+  assert.deepEqual(['fly', 'que', 'blk', 'nor', 'old', 'exl', 'exd'].map((id) => [id, again(rs.get(id)) && again(rs.get(id)).textContent]),
+    [['fly', null], ['que', null], ['blk', 'Queue again'], ['nor', 'Queue again'], ['old', null], ['exl', null], ['exd', null]]);
   assert.ok(again(rs.get('blk')).matches('button.btn'), 'Queue again is a site button');
-});
-
-// Bug it catches: Queue again on a blocked move kept only as an expired mark (a review listed the finding again), which
-// heals harm --again refuses as "the dropped record has no entry": the row still says blocked, with no button.
-test('Moved up to harm: a blocked move kept as an expired mark shows its badge but has no Queue again', () => {
-  const rs = rows(show());
-  assert.deepEqual(['exl', 'exd'].map((id) => [id, badge(rs.get(id)), again(rs.get(id))]), [['exl', ['blocked', 'bad'], null], ['exd', ['blocked', 'bad'], null]]);
 });
 
 // Bug it catches: Queue again sends on its first click (a card filed by a stray tap), sends another command than

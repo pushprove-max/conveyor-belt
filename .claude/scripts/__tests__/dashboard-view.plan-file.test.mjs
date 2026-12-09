@@ -31,8 +31,13 @@ const issue = (at, title, more) => ({ at, title, state: 'unfiled', url: null, nu
 const STOPPED = { state: 'stopped', reason: 'planissues ended with exit 124: gh: timed out', running: false, issues: [
   issue(1, 'Plan stepper', { state: 'filed', url: 'https://github.com/o/r/issues/100101', number: 100101 }),
   issue(2, 'Start button', { state: 'ambiguous' }), issue(3, 'Plan batch store')] };
+// The journal a filing that ended well leaves on plan p (commands/plan-file.sh writes state done): each issue filed
+// and held.
+const filed = (p) => ({ state: 'done', reason: null, running: false, issues: p.batch.map((x) =>
+  issue(x.at, x.title, { state: 'filed', url: `https://github.com/o/r/issues/${100100 + x.at}`, number: 100100 + x.at, ready: true })) });
 // The page on Plan's stage 5 with plan as the list's newest. A POST to api/plans… is kept in w.planPosts; a preflight
-// is answered with w.preflight ({status, text}), any other with 200.
+// is answered with w.preflight ({status, text}), any other with 200. After a File (POST …/file), the plan list holds
+// the plan as filed, as the host's does.
 async function page(plan) {
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plan]) });
@@ -42,6 +47,10 @@ async function page(plan) {
     if (!opt || !/^api\/plans\//.test(url)) return fetch(url, opt);
     w.planPosts.push({ url, body: JSON.parse(opt.body) });
     const a = /\/preflight$/.test(url) ? w.preflight : { status: 200, text: 'done' };
+    if (/\/file$/.test(url)) {
+      const was = w.plansReply;
+      w.plansReply = () => ({ ...was(), json: () => was().json().then((l) => l.map((p) => ({ ...p, filing: filed(p) }))) });
+    }
     return Promise.resolve({ ok: a.status === 200, status: a.status, text: () => Promise.resolve(a.text) });
   };
   deliver(w, full());
@@ -97,7 +106,8 @@ test('a preflight answer of a plan that changed while it ran is not kept on the 
 
 // Bug it catches: a yes to a visible change kept by issue alone, so new wording of `## What customers or staff will
 // see` stored after it was filed under the old yes; a redraw (the yes) that closes the open Markdown body and scrolls
-// the preview back to its top; or File, once on, not sent to the filing route.
+// the preview back to its top; /file not arming File; or File, once on, not sent to the filing route, or left on
+// once the batch is filed.
 test('a change of the visible wording cancels its yes, and File stays off until it is approved again', async () => {
   const w = await page(PLAN);
   await preflight(w, 200, 'passes');
@@ -111,19 +121,6 @@ test('a change of the visible wording cancels its yes, and File stays off until 
   assert.ok($(w, '.plan-file-issue[data-at="2"] details.plan-file-md').open, 'the redraw keeps @2\'s Markdown open');
   assert.equal($(w, '#plan-file-preview').scrollTop, 40, 'the redraw keeps the preview\'s scroll');
   assert.ok(!fileOff(w), 'File is on once the preflight passed and the wording is approved');
-  $(w, '#plan-file').click();
-  $(w, '#plan-confirm').click();
-  await settle(); await settle(); await settle();
-  assert.deepEqual(w.planPosts.at(-1), { url: `api/plans/${ID}/file`, body: { repo: 'sample' } }, 'Confirm sends File to the filing route');
-  // The chat's /file, with the gate passed, arms the same File: its Confirm sends it to the filing route too.
-  const posts = w.planPosts.length, f = $(w, '#plan-chat-input');
-  f.value = '/file'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
-  key(w, 'Enter', f);
-  await settle(); await settle();
-  assert.equal(w.planPosts.length, posts, '/file only arms');
-  $(w, '#plan-confirm').click();
-  await settle(); await settle(); await settle();
-  assert.deepEqual(w.planPosts.slice(posts), [{ url: `api/plans/${ID}/file`, body: { repo: 'sample' } }], 'Confirm of /file sends File to the filing route');
   // The planner stores new wording: the batch changes, and so the plan's planRev (`plan artifact`).
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, planRev: 4, batch: batch('A Start button and a Stop button show.') }]) });
   w.clock += 60000;
@@ -134,6 +131,25 @@ test('a change of the visible wording cancels its yes, and File stays off until 
   await preflight(w, 200, 'passes');
   assert.ok(fileOff(w), 'the yes to the old wording does not arm File');
   assert.equal(why(w), 'Approve the visible change of @2 first.');
+  $(w, '#plan-file-yes-2').click();
+  assert.ok(!fileOff(w), 'a yes to the new wording turns File on');
+  // The chat's /file, with the gate passed, arms the same File as the button; Cancel sends nothing.
+  const posts = w.planPosts.length, f = $(w, '#plan-chat-input'), armed = () => $(w, '#plan-bar .plan-bar-what').textContent;
+  f.value = '/file'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
+  key(w, 'Enter', f);
+  await settle(); await settle();
+  assert.equal(armed(), `File the held issues of plan ${ID}`, '/file arms File');
+  $(w, '#plan-cancel').click();
+  await settle();
+  // The button's File: its Confirm sends one filing, the only POST since the preflight.
+  $(w, '#plan-file').click();
+  assert.equal(armed(), `File the held issues of plan ${ID}`, 'the button arms the same File');
+  $(w, '#plan-confirm').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(w.planPosts.slice(posts), [{ url: `api/plans/${ID}/file`, body: { repo: 'sample' } }], 'Confirm sends File to the filing route');
+  // The plan list read again holds the filed journal: File is off.
+  assert.ok(fileOff(w), 'File is off once the batch is filed');
+  assert.equal(why(w), 'The batch is filed.');
 });
 
 // Bug it catches: a filing that stopped part way shown as not filed (so filed again from @1), with no record of which

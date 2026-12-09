@@ -9,7 +9,13 @@ import vm from 'node:vm';
 const src = readFileSync(new URL('../../dashboard/parts/heals-check.js', import.meta.url), 'utf8');
 const parts = {};
 vm.runInNewContext(src, { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } } });
-const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+// The Board's own num, as parts/heals-page.js gives it to heals-check: its part is built with a use() that keeps the
+// helpers given to heals-check and returns an empty part for each other.
+let num = null;
+const pageSrc = readFileSync(new URL('../../dashboard/parts/heals-page.js', import.meta.url), 'utf8');
+vm.runInNewContext(pageSrc, { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; },
+  use: (name, deps) => { if (name === 'heals-check') ({ num } = deps); return {}; } } } });
+parts['heals-page']();
 const { recOf, fixedOf, stepOf, splitOf, readBy } = parts['heals-check']({ num });
 
 // Bug it catches: a Board that serves its last good data.js from before the steps were named first and second reads

@@ -58,20 +58,7 @@ async function page(d = full(), talk = null) {
   await settle(); await settle();
   return w;
 }
-const at = (w) => $(w, '.plan-studio [aria-current="step"]').dataset.stage;
 const log = (w) => $(w, '#plan-chat-log').textContent;
-
-// Bug it catches: Resume plan changed the plan in the header but left the operator on Start plan; it opens the plan
-// at Decisions, as the mockup's onOpened does (M1906, M2564), and runs nothing.
-test('Resume plan opens an older plan at Decisions and sends nothing', async () => {
-  const w = await page();
-  assert.equal(at(w), '1');
-  $(w, `#plan-resume-${OLDER.id}`).click();
-  assert.match($(w, '.plan-head').textContent, /Plan ba9876543210/);
-  assert.equal(at(w), '2', 'the stepper is on Decisions');
-  assert.ok($(w, '.plan-decisions'), 'Decisions is drawn');
-  assert.deepEqual(w.planPosts, [], 'opening a plan runs nothing');
-});
 
 // Bug it catches: the chat was one log for the project, so a plan opened from Saved plans showed the newest plan's
 // question and answer under its own name. Each plan's chat shows its own lines only, and they come back with it.

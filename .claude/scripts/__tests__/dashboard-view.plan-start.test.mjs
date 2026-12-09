@@ -322,6 +322,7 @@ test('Resume plan opens an older plan in the stepper and sends nothing', async (
   assert.match($(w, '.plan-head').textContent, /Plan ba9876543210/);
   assert.ok(!step(w, 3).disabled, 'the older plan\'s saved decision opens Mockup lab');
   assert.equal(at(w), '2', 'Resume plan opens the plan on Decisions (the mockup\'s onOpened, M1906)');
+  assert.ok($(w, '.plan-decisions'), 'Decisions is drawn');
   $(w, '#plan-prev').click();
   assert.equal(at(w), '1', 'Previous stage goes back to Saved plans');
   assert.match($(w, '.plan-head').textContent, /Plan ba9876543210/, 'the older plan stays in view');
