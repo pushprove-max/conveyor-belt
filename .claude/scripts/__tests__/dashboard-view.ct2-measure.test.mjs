@@ -130,6 +130,37 @@ test('the feed\'s events of one version draw the tiles once, at the next frame; 
   for (const t of tiles) assert.equal(inHead().filter((el) => el === t).length, 1, `a new Density fits ${t.dataset.stat} again`);
 });
 
+// Bug it catches: under 560px each shell draw placed the top figures (TOP.place) and read the KPI row's box for the
+// dock's top (--ct-kpi-end), so a Tests event on Live Floor made a layout read though nothing in the top row moved.
+test('at phone width an event for another tab reads no KPI box', () => {
+  const w = v2({ feed: true, reducedMotion: true, width: 390 });
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  const d = full(), testsAt = (ms) => {
+    const tests = clone(d.panels.tests);
+    tests.data.readAt = iso(ms);
+    es.emit('panel', { id: 'tests', part: tests, updatedAt: iso(ms) });
+    frame(w);
+  };
+  es.emit('snapshot', d);
+  frame(w);
+  // The first event turns the feed's word from Loading to Live, a change of the top row that is measured.
+  testsAt(w.clock);
+  const asked = counted(w);
+  testsAt(w.clock + 1000);
+  assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 0, 'the KPI row is not measured');
+  // A scroll still moves the dock's top with the row.
+  w.dispatchEvent(new w.Event('scroll'));
+  assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 1, 'a scroll measures it');
+  // Bug it catches: a restart's note shows the alert strip over the KPI row and pushes the row down, but the dock's
+  // key held only the row's own texts, so the dock kept the row's old bottom and covered it. The host's answer sets
+  // the note (app-feed.js restart()); the next second's tick shows the strip and places the top row.
+  w.document.getElementById('restart-note').textContent = 'Restarting. The page catches up in about a minute.';
+  tick(w, 1000);
+  assert.equal(w.document.getElementById('alert-strip').hidden, false, 'the note shows the strip');
+  assert.equal(asked.filter((el) => el.id === 'kpi-strip').length, 2, 'a restart note over the row measures it again');
+});
+
 // Bug it guards: every resize fitted the head again, so a change of the window's height alone (a phone's address bar
 // shown or hidden) measured every tile though nothing in the tiles changed.
 test('a resize of the window\'s height alone measures no tile; a new width fits them again', () => {

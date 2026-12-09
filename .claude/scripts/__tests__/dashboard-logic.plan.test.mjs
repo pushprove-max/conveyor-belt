@@ -40,20 +40,6 @@ test('planStages: each stage opens only once every earlier stage has its artifac
   assert.equal(plain(CT.planStages({ plan: 'true' }, 5)).stages[1].open, false, 'only true is a saved artifact');
 });
 
-// Bug it catches: Review plan sent with a seat that is not whole or cannot start (the review is refused on the host
-// after a confirmation), or with the Judge's seat in the Reviewer's place.
-test('planReviewBody: the Reviewer and Judge seats, each whole and able to start, else why not', () => {
-  const role = { agent: 'codex', clis: { codex: { models: [], efforts: ['low', 'high'] }, claude: { models: [], efforts: ['high'] } } };
-  const pm = { codex: ['gpt-6.2-sol'], claude: ['claude-opus-5-5'] };
-  const reviewer = { cli: 'codex', model: 'gpt-6.2-sol', effort: 'low' }, judge = { cli: 'claude', model: 'claude-opus-5-5', effort: 'high' };
-  assert.deepEqual(plain(CT.planReviewBody({ reviewer, judge }, { reviewer: role, judge: role }, pm)), { body: { reviewer, judge } });
-  assert.deepEqual(plain(CT.planReviewBody({ reviewer, judge: { ...judge, effort: '' } }, { reviewer: role, judge: role }, pm)),
-    { error: 'Pick the Judge\'s effort before you review the plan.' });
-  assert.deepEqual(plain(CT.planReviewBody({ reviewer: { ...reviewer, model: 'gpt-6.1-sol' }, judge }, { reviewer: role, judge: role }, pm)),
-    { error: 'The Reviewer cannot start: a plan runs codex on gpt-6.2-sol, not gpt-6.1-sol.' });
-  assert.match(CT.planReviewBody({ judge }, { reviewer: role, judge: role }, pm).error, /Pick the Reviewer's CLI and model/);
-});
-
 // Bug it catches: the stepper shows a stage past the last open one (its way forward not shut), or an invalid stage
 // number (0, 6, a fraction, a string) opens some stage other than 1.
 test('planStages: a stage past the last open is cut back to it, an invalid stage number is 1', () => {

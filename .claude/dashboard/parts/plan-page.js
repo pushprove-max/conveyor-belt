@@ -4,7 +4,7 @@
 // Previous and Next. A stage is done when the plan has saved its artifact, and is open only when each stage before it
 // is done (CT_SHELL.planStages): a click never marks one done. The plans are the project's, from GET api/plans?repo=
 // (`conveyor.sh plan list`, dashboard_server_plans.py); the plan in view is the one opened with Resume plan in Saved
-// plans, else the newest (CT_SHELL.planInView). It holds one project at a time (no `projects`: the steering bar picks
+// plans or just started (none until a list read holds it), else the newest (CT_SHELL.planInView). It holds one project at a time (no `projects`: the steering bar picks
 // it), and each project keeps its own draft (the stage and plan in view, and stage 1's source, record, brief, seats
 // and armed action) while another is steered. It is drawn from the Rules part, as
 // parts/heals-page.js is from the Declined part, and is no entry of the panel list (panels/index.js), which names the
@@ -35,7 +35,8 @@
   'use strict';
   const READ_MS = 30000;  // a project's plan list is read again on a draw at most this often
   const LOG_MS = 2000;  // a planner turn's log is read again this often while it has no end
-  // repo -> the project's own draft: {stage, open, source, record, brief, planner, reviewer, judge, armed, note, busy,
+  // repo -> the project's own draft: {stage, open, wait (the id a start returned, until a list read holds it:
+  // CT_SHELL.planInView), source, record, brief, planner, reviewer, judge, armed, note, busy,
   // chat (the chat log, each line with the id of its plan), lines (by plan id, '' with no plan: the chat text typed and
   // not sent), live (the turn whose answer is read now), dec (stage 2's, by plan: parts/plan-decisions.js stateOf), rev
   // (stage 4's, by plan: parts/plan-review.js stateOf)}
@@ -47,11 +48,11 @@
   const SEATS = [['planner', 'Planner', 'builder'], ['reviewer', 'Reviewer', 'reviewer'], ['judge', 'Judge', 'judge']];  // [seat, name, its Rules role]
   // talk (by plan id, its saved talk as last read: readTalk()) is the draft's too.
   const draftOf = (repo) => {
-    if (!drafts.has(repo)) drafts.set(repo, { stage: 1, open: null, source: 'prompt', record: '', brief: '', planner: null, reviewer: null, judge: null, armed: null, note: null, busy: false, chat: [], lines: {}, live: null, dec: {}, talk: {} });
+    if (!drafts.has(repo)) drafts.set(repo, { stage: 1, open: null, wait: null, source: 'prompt', record: '', brief: '', planner: null, reviewer: null, judge: null, armed: null, note: null, busy: false, chat: [], lines: {}, live: null, dec: {}, talk: {} });
     return drafts.get(repo);
   };
   const readOf = (repo) => { if (!reads.has(repo)) reads.set(repo, { list: null, failed: null, busy: false, again: false, at: 0 }); return reads.get(repo); };
-  const planOf = (repo) => CT().planInView(readOf(repo).list, draftOf(repo).open);  // the plan the stepper shows
+  const planOf = (repo) => CT().planInView(readOf(repo).list, draftOf(repo).open, draftOf(repo).wait);  // the plan the stepper shows
   const idOf = (plan) => (plan ? plan.id : null);
   // The chat lines of plan (null: those said with no plan): a plan opened shows its own talk, never another plan's:
   // its saved talk (readTalk()) and the lines this page said for it, in run order (CT_SHELL.planChat).
@@ -74,7 +75,11 @@
     const r = readOf(repo);
     return window.fetch(`api/plans?repo=${encodeURIComponent(repo)}`)  // the server answers with Cache-Control: no-store
       .then((res) => (res.ok ? res.json() : res.text().then((t) => Promise.reject(new Error(String(t).trim() || `the server answered ${res.status}`)))))
-      .then((list) => { r.list = Array.isArray(list) ? list : []; r.failed = null; }, (e) => { r.failed = (e && e.message) || String(e); })
+      .then((list) => {
+        r.list = Array.isArray(list) ? list : []; r.failed = null;
+        const dr = draftOf(repo);
+        if (dr.wait && r.list.some((x) => x && x.id === dr.wait)) dr.wait = null;  // the started plan is read: no more wait
+      }, (e) => { r.failed = (e && e.message) || String(e); })
       .finally(() => { r.at = Date.now(); });
   }
   // The project's plan list, read when it has none or is READ_MS old; the page is drawn again once it comes, if it
@@ -237,7 +242,8 @@
         try { j = JSON.parse(t); } catch { j = null; }
         // The stepper goes to the plan the start made, by the id the server returned: the list's newest can be another
         // plan, as two plans started in one second tie on created.
-        if (a.act === 'start') { dr.brief = ''; dr.record = ''; dr.open = j && typeof j.plan === 'string' ? j.plan : null; }
+        // Until a list read holds it (dr.wait), the stepper shows no plan, not the list's newest, an older one.
+        if (a.act === 'start') { dr.brief = ''; dr.record = ''; dr.open = j && typeof j.plan === 'string' ? j.plan : null; dr.wait = dr.open; }
         // Run turn again opens the plan it runs, so its answer and its Stop show in that plan's chat (chatOf()).
         else if (a.act === 'resume' && j && typeof j.plan === 'string') dr.open = j.plan;
         const run = j && typeof j.plan === 'string' && Number.isInteger(j.run) && SAID[a.act];
@@ -620,7 +626,7 @@
     card.append(h('span', 'plan-label', 'Starting source'), srcs);
     if (src[2]) card.append(...recordEl(h, dr, src, recsOf(dr)));
     const lab = h('label', 'plan-label', 'Brief (needed to start)'), brief = h('textarea', 'field plan-brief');
-    lab.htmlFor = 'plan-brief'; brief.id = 'plan-brief'; brief.rows = 4; brief.maxLength = 20000; brief.value = dr.brief;
+    lab.htmlFor = 'plan-brief'; brief.id = 'plan-brief'; brief.rows = 4; brief.maxLength = CT().PLAN_MESSAGE_MAX; brief.value = dr.brief;
     brief.placeholder = 'What the plan is for';
     brief.addEventListener('input', () => { dr.brief = brief.value; edited(); });
     const seats = h('div', 'plan-seats');

@@ -44,3 +44,18 @@ test('Push & Checks: Show all shows every lane of a check run at once', () => {
   assert.equal(run().querySelectorAll('.board-check-list > li').length, 12);
   assert.equal(run().querySelector('[data-act="lanes-all"]'), null, 'Show all stays when every lane shows');
 });
+
+// Bug it catches: Select draws each card bare (board-cards.js waitingCard), and the bare card returned before
+// changeView, so a held issue's open comparison (its text at your yes and its text now) left the row until Done.
+test('Board: Select keeps a held issue\'s open comparison, with no button', () => {
+  const d = full();
+  d.panels.board.data.held[0].changed = { by: 'octocat', before: 'Split the stack', now: 'Split the PROD stack' };
+  const w = v2({ query: '?tab=overview&view=board' }); next(w, d);
+  bcard(w, 76).querySelector('[data-act="show-change"]').click();
+  assert.ok(bcard(w, 76).querySelector('.rules-change button'), 'Show the change opens the comparison, with Copy');
+  column(w, 'held').querySelector('.board-sel').click();
+  assert.ok(bcard(w, 76).querySelector('.rules-change'), 'Select keeps it open');
+  assert.equal(bcard(w, 76).querySelector('[data-act="show-change"]'), null, 'and draws no button on the bare card');
+  // Bug it catches: the comparison's Copy buttons came into Select, where a press on the row checks the issue.
+  assert.equal(bcard(w, 76).querySelector('.rules-change button'), null, 'the bare comparison has no Copy button');
+});

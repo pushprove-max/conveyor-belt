@@ -42,13 +42,17 @@
   const firstSub = (dest) => (OWN.has(dest) || !subsOf(dest).length ? null : subsOf(dest)[0][0]);
 
   // The destination and view an address opens: tab, the app.js tab in view; view, the address's ?view=; hash, its
-  // hash with no #; has, which of its other parameters it has ({notesOf, notes, declined}). A view no destination of
-  // the tab has opens the tab's first destination, but Release's notes and a card's declined findings, on Live Floor.
+  // hash with no #; has, which of its other parameters it has ({notesOf, notes, declined}), and ids, the tab's panels. A
+  // view no destination of the tab has opens the tab's first destination, but Release's notes and a card's declined
+  // findings, on Live Floor, and a #panel-<id> of one of ids (an old Board's KPI tile link) the view that shows it.
   function route(tab, view, hash, has = {}) {
     const dests = DESTS.filter((d) => d[2] === tab);
     if (!dests.length) return { dest: 'live', sub: firstSub('live') };
     const hit = dests.find(([d]) => subOf(d, view));
     if (hit) return { dest: hit[0], sub: view };
+    const panel = typeof hash === 'string' && hash.startsWith('panel-') ? hash.slice(6) : '';
+    const at = panel && Array.isArray(has.ids) && has.ids.includes(panel) ? landing(panel, tab, has.ids) : null;
+    if (at) return at;
     if (tab === 'overview' && (hash === 'release-notes' || has.notesOf || has.notes)) return { dest: 'live', sub: 'release' };
     if (tab === 'overview' && has.declined) return { dest: 'live', sub: 'declined' };
     return { dest: dests[0][0], sub: firstSub(dests[0][0]) };
@@ -368,10 +372,13 @@
     return null;
   }
   // The plan the stepper shows from the plan list (GET api/plans, newest first): the one of id open picked in Saved
-  // plans while the list holds it, else the newest; null with none.
-  function planInView(list, open) {
+  // plans while the list holds it, else the newest; null with none. wait: the id a start returned, open until a list
+  // read holds it: while open is that id and the list lacks it, null, as the newest in the list is an older plan.
+  function planInView(list, open, wait) {
     const xs = Array.isArray(list) ? list.filter((x) => obj(x) && typeof x.id === 'string') : [];
-    return (open && xs.find((x) => x.id === open)) || xs[0] || null;
+    const hit = open ? xs.find((x) => x.id === open) : null;
+    if (!hit && open && open === wait) return null;
+    return hit || xs[0] || null;
   }
   const strs = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x) : []);
   const PLAN_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,191}$/;  // a model name, as dashboard_server.py's MODEL takes it
@@ -425,15 +432,21 @@
   }
   // The body of POST api/plans (with no repo) from draft ({source, record, brief, planner}), the planner's role and
   // planModels: {body: {cli, model, effort, message}}, or {error} when the brief is blank, a source's record is not
-  // named, or the planner seat is not whole or cannot start. An OpenCode model is sent as opencode:<provider>/<model>.
+  // named, the message with its source's prefix is over PLAN_MESSAGE_MAX, or the planner seat is not whole or cannot
+  // start. An OpenCode model is sent as opencode:<provider>/<model>.
   function planStartBody(draft, role, planModels) {
     const d = obj(draft) || {}, src = PLAN_SOURCES.find(([k]) => k === d.source) || PLAN_SOURCES[0];
     const brief = typeof d.brief === 'string' ? d.brief.trim() : '', rec = typeof d.record === 'string' ? d.record.trim() : '';
     if (!brief) return { error: 'Write a brief before you start a plan.' };
     if (src[2] && !rec) return { error: `Name the ${src[1]} before you start a plan.` };
+    const message = src[2] ? `From ${src[1]} ${rec}:\n\n${brief}` : brief, over = Array.from(message).length - PLAN_MESSAGE_MAX;
+    if (over > 0) return { error: `The brief with its source is over ${PLAN_MESSAGE_MAX} characters: cut ${over} before you start a plan.` };
     const got = planSeatSent(d.planner, role, planModels, 'Planner', 'start a plan');
-    return got.error ? got : { body: Object.assign(got.seat, { message: src[2] ? `From ${src[1]} ${rec}:\n\n${brief}` : brief }) };
+    return got.error ? got : { body: Object.assign(got.seat, { message }) };
   }
+  // The most characters of one message to the planner: PLAN_MESSAGE_MAX of dashboard_server_plans.py, which counts
+  // them as Python's len does (code points, not UTF-16 units). Start plan's brief box takes no more.
+  const PLAN_MESSAGE_MAX = 20000;
   // Seat (of the draft) as a request sends it, {seat: {cli, model, effort}}, or {error} naming the seat (name) and what
   // it is for (doing) when it is not whole or cannot start. An OpenCode model is sent as opencode:<provider>/<model>.
   function planSeatSent(seat0, role, planModels, name, doing) {
@@ -448,16 +461,6 @@
   // opencode:<provider>/<model>, the opposite of bareModel(); any other as it is. Start plan's and Review plan's
   // (parts/plan-review.js) seats. Bug: Review plan sent the bare OpenCode model, which `plan review` refused.
   const sentModel = (c, m) => (c === 'opencode' && typeof m === 'string' && !m.startsWith('opencode:') ? `opencode:${m}` : m);
-  // The body of POST api/plans/<id>/review (with no repo) from the Reviewer and Judge seats of Start plan (seats:
-  // {reviewer, judge}), their roles (roles: {reviewer, judge}) and planModels: {body: {reviewer, judge}}, or {error}
-  // when a seat is not whole or cannot start.
-  function planReviewBody(seats, roles, planModels) {
-    const s = obj(seats) || {}, r = obj(roles) || {};
-    const rv = planSeatSent(s.reviewer, r.reviewer, planModels, 'Reviewer', 'review the plan');
-    if (rv.error) return rv;
-    const j = planSeatSent(s.judge, r.judge, planModels, 'Judge', 'review the plan');
-    return j.error ? j : { body: { reviewer: rv.seat, judge: j.seat } };
-  }
   // The revision an action is armed on, from the plan list (GET api/plans, newest first): the plan id's (a resume), or
   // the newest plan's (a start, id null), as "<id>@<planRev>"; '' when there is no such plan.
   function planRevOf(list, id) {
@@ -503,6 +506,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, planReviewBody, planRevOf, planArmedLive, planResumable, planTalk, planChat,
+    destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planTalk, planChat,
     planRecords, planInView, bareModel, sentModel, roleModels, ownEfforts };
 })();

@@ -149,6 +149,36 @@ test('planInView: the plan opened while the list holds it, else the newest', () 
   assert.equal(CT.planInView(null, older.id), null);
 });
 
+// Bug it catches: after Start plan the server returns the new id, but the list read before it holds only the older
+// plans, so the stepper showed the newest of them as the plan in view, and kept it when the next read failed.
+test('planInView: a started plan the list does not hold yet shows no plan, not the older newest', () => {
+  const fresh = { ...PLAN, id: 'feedfacecafe' };
+  assert.equal(CT.planInView([PLAN], fresh.id, fresh.id), null, 'the list read before the start');
+  assert.equal(CT.planInView([fresh, PLAN], fresh.id, fresh.id), fresh, 'the read that holds it');
+  assert.equal(CT.planInView([PLAN], 'ba9876543210', fresh.id), PLAN, 'another plan picked since: the old fallback');
+});
+
+// Bug it catches: the textarea takes a brief of 20000 characters, but the source's "From <source> <record>:" prefix
+// is added after it, so the message passed the server's PLAN_MESSAGE_MAX and Confirm and run got HTTP 400.
+test('planStartBody: a message over the server\'s limit with its prefix is refused before it is armed', () => {
+  const planner = CT.planSeatMove(ROLE, CT.planSeatOf(ROLE), { cli: 'opencode' }), brief = 'a'.repeat(20000);
+  assert.match(CT.planStartBody({ source: 'issue', record: '#12', brief, planner }, ROLE).error, /20000/);
+  assert.equal(CT.planStartBody({ source: 'prompt', record: '', brief, planner }, ROLE).body.message, brief, 'a brief of 20000 with no prefix fits');
+  // The server counts characters (Python's len): an emoji is one, not the two UTF-16 units of JS's length.
+  assert.ok(CT.planStartBody({ source: 'prompt', record: '', brief: '😀'.repeat(15000), planner }, ROLE).body);
+});
+
+// Bug it catches: the old Board's KPI tiles linked index.html?tab=overview#panel-<id>; after the swap route() read no
+// such hash, so each link opened On the Belt and hid the panel it named.
+test('route: an old tile link\'s #panel-<id> opens the view that shows that panel', () => {
+  const ids = ['board-loop', 'belt', 'board', 'landed', 'cost'];
+  assert.deepEqual(plain(CT.route('overview', null, 'panel-cost', { ids })), { dest: 'telemetry', sub: 'cost' });
+  assert.deepEqual(plain(CT.route('overview', null, 'panel-board', { ids })), { dest: 'queue', sub: 'board' });
+  assert.deepEqual(plain(CT.route('overview', null, 'panel-landed', { ids })), { dest: 'live', sub: 'landed' });
+  assert.deepEqual(plain(CT.route('overview', 'push', 'panel-cost', { ids })), { dest: 'live', sub: 'push' }, 'a view named wins');
+  assert.deepEqual(plain(CT.route('overview', null, 'panel-nope', { ids })), { dest: 'live', sub: 'active' }, 'a panel not on the tab');
+});
+
 // Bug it catches: Rules opened at ?group= (Rules › Self-heals) or ?rule= with no project shown never reads them, and a
 // move to Tests kept both in the address, so a later Rules draw jumped to that group.
 test('addressOf: another tab drops Rules\' ?rule= and ?group=; Rules keeps them', () => {

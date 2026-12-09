@@ -30,7 +30,7 @@
   function fromAddress() {
     let hash = '', q = new URLSearchParams();
     try { hash = decodeURIComponent(window.location.hash.slice(1)); q = new URL(window.location.href).searchParams; } catch { /* a page opened from a file */ }
-    return route(app.tab, app.param('view'), hash, { notesOf: q.has('notesOf'), notes: q.has('notes'), declined: q.has('declined') });
+    return route(app.tab, app.param('view'), hash, { notesOf: q.has('notesOf'), notes: q.has('notes'), declined: q.has('declined'), ids: idsOn(app.tab) });
   }
   // The address of the view in view, as a new place in Back (push) or in place of the one there. set: a jump's
   // one-time ask (app.js's params), put in that address alone.

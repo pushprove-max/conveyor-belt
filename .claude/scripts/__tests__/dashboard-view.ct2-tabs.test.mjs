@@ -144,3 +144,14 @@ test('Needs you: a new draw while the same project stays behind keeps the note a
   await settle();
   assert.equal(body.querySelector('.behind + .help-line[data-help]'), line, 'the help line is the same node, after the note');
 });
+
+// Bug it catches: the old Board's KPI tiles linked index.html?tab=overview#panel-<id>, but the page's address reader
+// gave route() no panel ids, so a saved link opened On the Belt and hid the panel it named. One page a link.
+for (const [panel, dest, sub] of [['cost', 'telemetry', 'cost'], ['board', 'queue', 'board'], ['landed', 'live', 'landed']]) {
+  test(`a saved KPI tile link #panel-${panel} opens the view that shows it`, () => {
+    const w = v2({ query: `?tab=overview#panel-${panel}` });
+    deliver(w, full());
+    const at = w.document.documentElement.dataset;
+    assert.deepEqual([at.ctDest, at.ctSub], [dest, sub]);
+  });
+}

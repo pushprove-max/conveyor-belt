@@ -238,9 +238,10 @@ class PlanRoutes(unittest.TestCase):
         self.assertEqual((r.status, r.json()['runId']), (202, f'{ID}.2'), f'step_202: POST step answered {r!r}')
         self.assert_under_handler_timeout(asked, 'launch_limit')
 
-    def test_the_chats_review_runs_plan_review_on_start_plans_seats(self):
-        # Bug it catches: the chat's /review ({repo, reviewer, judge}, CT_SHELL.planReviewBody) refused, or run as a
-        # command of its own apart from Review plan's; or a reviewer with a lens or a bad model put into the command.
+    def test_the_one_seat_review_runs_plan_review(self):
+        # Bug it catches: the one-seat review body ({repo, reviewer, judge}, which the server still takes beside Review
+        # plan's seats) refused, or run as a command of its own apart from Review plan's; or a reviewer with a lens or a
+        # bad model put into the command.
         rv = {'repo': 'sample', 'reviewer': dict(SEAT, cli='codex', model='gpt-6.2-sol', effort='low'), 'judge': SEAT}
         for body in (dict(rv, reviewer=dict(rv['reviewer'], lens='ux')), dict(rv, reviewer=dict(rv['reviewer'], model='a,b')),
                      {k: v for k, v in rv.items() if k != 'judge'}, dict(rv, seats=[dict(SEAT, lens='ux')])):

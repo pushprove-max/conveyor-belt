@@ -315,7 +315,8 @@ test('each record source lists the project\'s records, and a pick fills the brie
 // always showed the newest plan; Resume plan opens the plan picked (the mockup's M1905-1907) and sends nothing.
 test('Resume plan opens an older plan in the stepper and sends nothing', async () => {
   const older = { ...PLAN, id: 'ba9876543210', created: '2026-12-07T05:00:00Z', saved: { decision: true, filed: false, mockup: false, review: false } };
-  const w = await page('?tab=plan', { sample: [{ ...PLAN, saved: { decision: false, filed: false, mockup: false, review: false } }, older] });
+  const plans = { sample: [{ ...PLAN, saved: { decision: false, filed: false, mockup: false, review: false } }, older] };
+  const w = await page('?tab=plan', plans);
   assert.match($(w, '.plan-head').textContent, /Plan 0123456789ab/);
   assert.ok(step(w, 3).disabled, 'the newest plan has no decision: Mockup lab is shut');
   $(w, `#plan-resume-${older.id}`).click();
@@ -328,11 +329,31 @@ test('Resume plan opens an older plan in the stepper and sends nothing', async (
   assert.match($(w, '.plan-head').textContent, /Plan ba9876543210/, 'the older plan stays in view');
   assert.ok($(w, `#plan-resume-${PLAN.id}`) && !$(w, `#plan-resume-${older.id}`), 'the newest plan can be opened again');
   assert.deepEqual(w.planPosts, [], 'opening a plan runs nothing');
-  // A start goes back to the newest plan: the stepper must not stay on the older one opened before it.
+  // A start opens the plan it made: the stepper must not stay on the older one opened before it. The host's list
+  // holds the new plan once it is started (`plan list`, newest first).
   type(w, '#plan-brief', 'Add a retry list');
   $(w, '#plan-start').click();
+  // The list read after the start waits for the test (gate), so the page is seen before it ends. Confirm and run's
+  // own read of the list, made on the click, is answered at once.
+  const answered = w.plansReply;
+  let gate = null;
   $(w, '#plan-confirm').click();
+  w.plansReply = () => new Promise((res) => { gate = res; });
   await settle(); await settle();
   assert.equal(w.planPosts.length, 1);
-  assert.match($(w, '.plan-head').textContent, /Plan 0123456789ab/);
+  // Bug it catches: the server gave the new plan's id, but the list read before the start holds only older plans,
+  // so the stepper showed the newest of them (0123456789ab) as the plan in view during the read and after a failed one.
+  const none = (why) => assert.match($(w, '.plan-head').textContent, /No plan open yet/, why);
+  none('while the list is read, no older plan shows');
+  gate({ ok: false, status: 502, text: () => Promise.resolve('bad gateway') });
+  await settle(); await settle();
+  none('a failed read keeps no older plan in view');
+  // A copy: the page keeps the list it read, the stub's array itself. The next read is due READ_MS (30 s) on, at the
+  // next refresh's draw.
+  w.plansReply = answered;
+  plans.sample = [{ ...PLAN, id: 'fedcba987654', created: '2026-12-08T05:00:00Z' }, ...plans.sample];
+  w.clock += 31000;
+  next(w, full());
+  await settle(); await settle();
+  assert.match($(w, '.plan-head').textContent, /Plan fedcba987654/, 'the read that holds it shows the new plan');
 });

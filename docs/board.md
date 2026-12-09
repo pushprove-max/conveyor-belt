@@ -513,7 +513,8 @@ Then the row goes away.
 The same row shows **Old** when the snapshot is more than a minute old and its next read is late. The live feed reads
 a project that does not change less often while no card is in progress. Each read that finds no change dates the snapshot again. The row shows **Old** only when no read comes
 in that time and the time that one snapshot build takes on that machine. That time is 1.5 times the p95 of the last 50 builds that
-`conveyor.sh snapshot --times` lists, and at least 30 seconds. Until 5 builds have ended, it is 30 seconds.
+`conveyor.sh snapshot --times` lists, and at least 30 seconds. Until 5 builds have ended, it is 30 seconds. When the
+live feed does not run, the Board has no time for the next read. Then the row shows **Old** only after the build time.
 
 A refresh changes the data in place and never moves the page.
 While you scroll the page, new data waits until you stop, and then the Board shows it. A click, or a key press that does not scroll the page, shows it at once.
@@ -709,8 +710,10 @@ model that a plan does not run on. When you change the CLI, the seat keeps its e
 **Planner** seat runs the plan. The **Judge** seat is also the Judge of **Review plan**. The chat's `/review` runs on
 the **Reviewer** and **Judge** seats.
 
-**Start plan** makes a new plan. It refuses a blank brief, and a source with no record picked. After a start, the
-brief is empty again, and the stages show the new plan. **Saved plans** lists the project's plans. The stages show
+**Start plan** makes a new plan. It refuses a blank brief, a source with no record picked, and a brief that is too
+long when the source's line is added to it. The refusal tells you how many characters to cut. After a start, the
+brief is empty again. The stages show no plan until the Board reads the plan list again, and then they show the new
+plan. **Saved plans** lists the project's plans. The stages show
 the newest plan until you click
 **Resume plan** on another one. **Resume plan** opens that plan on the **Decisions** stage and costs nothing.
 **Previous stage** goes back to **Saved plans**. The plan that the stages show says **in view**. **Run turn again**
@@ -2056,7 +2059,8 @@ to build it** in the Held column and a **Show the change** button. The button sh
 your yes**) beside the text now (**Now**), each one row for each line, with **Copy the text**. On a phone, **At your
 yes** is above **Now**. In the Control Tower, the two texts show side by side as a diff: each line is
 beside its line, a changed line is marked, and the right side is **Now (edited by @login)**. Click it again (**Hide
-the change**) to close them. Read the new text, then
+the change**) to close them. In **Select**, the two texts that you opened stay, with no button and no **Copy**. Read
+the new text, then
 use **Queue** to release the issue again.
 
 **All open issues** on the Overview tab has an **Opened by** column, a filter (**Opened by anyone**, **Outside**,

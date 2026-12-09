@@ -559,7 +559,7 @@ def status_belt(repo, rec, now, kept):
     """The belt's lines of the status (watch_jq STATUS_BODY). It calls the snapshot behind the card records only when
     its age now (snapshotAge, plus kept: status_snap()) is past the age the Health panel calls it Old at: old_after() of
     the engine's own period (SNAPOLD, facts.snapold()) and the snapshot's measured build time (health.snapshotBuildP95).
-    A SNAPOLD that does not read is said, and the limit is old_after()'s own default."""
+    A SNAPOLD that does not read is said, and the limit is old_after() with no period: the build time, at least a minute."""
     try:
         every = snapold()
     except (OSError, ValueError) as e:

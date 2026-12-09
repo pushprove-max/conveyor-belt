@@ -18,3 +18,17 @@ test('anomalies: a /tmp at exactly its 40% limit is a bottleneck', () => {
   // Array.from: the list is made in the part's own realm, which deepEqual does not take as equal to one made here.
   assert.deepEqual(Array.from(anomalies(reading({ tmpfsGB: { used: 2.26, total: 5.65 } })).host), ['/tmp is 40% full (2.3 / 5.7 GB).']);
 });
+
+// The Health panel's Old limit of a kept snapshot (parts/health-snap.js), loaded as the page loads it.
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/health-snap.js', import.meta.url), 'utf8'), { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } } });
+const { oldMs } = parts['health-snap']();
+
+// Bug it catches: with no live feed the Board polls `conveyor.sh snapshot` (dashboard_panels.sh), which gives the
+// build p95 but no snapshotEvery, and the limit ignored the p95: a 4-minute-old snapshot of a host whose builds take
+// 168 s at the p95 showed Old against a one-minute limit.
+test('oldMs: with no snapshotEvery the limit still counts the build time', () => {
+  assert.equal(oldMs(null, 168), 252000, '1.5 x 168 s');
+  assert.ok(oldMs(null, 168) > 240000, 'a 4-minute-old snapshot is not Old');
+  assert.equal(oldMs(null, null), 60000, 'with neither, one minute');
+  assert.equal(oldMs(120, 168), 372000, 'with every, as before');
+});

@@ -68,14 +68,16 @@ class StatusBehind(unittest.TestCase):
             with self.subTest(age=age, kept=kept):
                 self.assertEqual(belt_line(snap(age, 102), kept), BEHIND)
 
-    # Bug it catches: a SNAPOLD that does not read crashing the status, or saying nothing; the limit is then the
-    # default minute.
+    # Bug it catches: a SNAPOLD that does not read crashing the status, or saying nothing; or the limit then ignoring
+    # the measured build time (a minute, though a build takes 1.5 x 102 s), as the Health panel did on the Board's poll
+    # with no snapshotEvery.
     def test_snapold_that_does_not_read_is_said(self):
-        with mock.patch.object(watch_conveyor, "snapold", side_effect=ValueError("snapshot.sh:34: SNAPOLD=x")), \
-                contextlib.redirect_stdout(io.StringIO()) as o:
-            watch_conveyor.status_belt("acme", snap(MINUTE + 0.001, 102), NOW, 0)
-        self.assertEqual(o.getvalue().splitlines()[:2],
-                         ["acme: the snapshot's age limit does not read: snapshot.sh:34: SNAPOLD=x", BEHIND])
+        for age, line in ((1.5 * 102, LIVE), (1.5 * 102 + 0.001, BEHIND)):
+            with self.subTest(age=age), mock.patch.object(watch_conveyor, "snapold", side_effect=ValueError("snapshot.sh:34: SNAPOLD=x")), \
+                    contextlib.redirect_stdout(io.StringIO()) as o:
+                watch_conveyor.status_belt("acme", snap(age, 102), NOW, 0)
+            self.assertEqual(o.getvalue().splitlines()[:2],
+                             ["acme: the snapshot's age limit does not read: snapshot.sh:34: SNAPOLD=x", line])
 
 
 class StatusAnswered(unittest.TestCase):

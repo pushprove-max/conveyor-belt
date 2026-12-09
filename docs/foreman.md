@@ -193,7 +193,8 @@ see only that project. It shows:
   **Old** ([Board](board.md)). Here the limit counts from the age at which Conveyor starts a new snapshot, not from
   the live feed's next read. A snapshot inside its normal build time is not called behind. When the status shows the
   last snapshot because a new one failed, its age includes the time since the status last read it. When Conveyor
-  cannot read that age setting, the status says "the snapshot's age limit does not read" and uses the default limit of the Health panel.
+  cannot read that age setting, the status says "the snapshot's age limit does not read". The limit is then the
+  build time alone, and at least a minute, as on the Health panel.
 - when Conveyor cannot make a new snapshot, "the snapshot could not be made since <time>: <error>". The time is when
   the last snapshot was made, and the error is the first line of the error. The status then shows that last snapshot.
   The line goes away when Conveyor makes a snapshot again.

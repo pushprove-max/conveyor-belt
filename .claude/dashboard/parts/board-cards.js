@@ -432,27 +432,28 @@
       el.append(n);
     }
     if (col === 'held') heldWhy(el, item, bare);
-    if (bare) return;
-    moves(el, item, col);
-    if (col === 'held') changeView(el, item);
+    if (!bare) moves(el, item, col);
+    if (col === 'held') changeView(el, item, bare);
   }
   // A card the pick held again after someone changed its text since your release (the snapshot's open.held changed:
   // {by, before, now}, lib/snapshot.sh): Show the change shows the text you said yes to and the text now, side by side,
   // or one above the other on a narrow screen. The issues
-  // whose change is open stay so across redraws.
+  // whose change is open stay so across redraws, and in Select (bare: the comparison open, with no button).
   const changeOpen = new Set();
-  function changeView(el, item) {
+  function changeView(el, item, bare) {
     const h = S.ctx.h, c = item.changed;
     if (!c || typeof c !== 'object' || typeof c.by !== 'string' || !c.by) return;
     const open = changeOpen.has(item.issue);
-    const b = button(open ? 'Hide the change' : 'Show the change', 'btn-quiet', 'show-change', `#${item.issue}: the text at your yes and the text now`,
-      () => { if (changeOpen.has(item.issue)) changeOpen.delete(item.issue); else changeOpen.add(item.issue); draw(); });
-    b.setAttribute('aria-expanded', String(open));
-    // Its own row, not the card's .board-moves: the stylesheet shows those only at phone width, where they stand in
-    // for dragging; nothing stands in for this button, so it shows at every width.
-    const acts = h('div', 'board-acts');
-    acts.append(b);
-    el.append(acts);
+    if (!bare) {
+      const b = button(open ? 'Hide the change' : 'Show the change', 'btn-quiet', 'show-change', `#${item.issue}: the text at your yes and the text now`,
+        () => { if (changeOpen.has(item.issue)) changeOpen.delete(item.issue); else changeOpen.add(item.issue); draw(); });
+      b.setAttribute('aria-expanded', String(open));
+      // Its own row, not the card's .board-moves: the stylesheet shows those only at phone width, where they stand in
+      // for dragging; nothing stands in for this button, so it shows at every width.
+      const acts = h('div', 'board-acts');
+      acts.append(b);
+      el.append(acts);
+    }
     if (!open) return;
     const before = typeof c.before === 'string' ? c.before : 'Not kept: the text at your yes was not saved', now = typeof c.now === 'string' ? c.now : '';
     const box = h('div', 'rules-change');
@@ -464,6 +465,8 @@
       const side = (label, text) => { const p = h('div', 'rules-change-side'); p.append(h('p', 'reason', label), S.ctx.textRows(text, 'seen', 'Copy the text')); return p; };
       box.append(side('At your yes', before), side('Now', now));
     }
+    // In Select a press on the row checks it (board-select.js listen()), so the bare comparison has no Copy buttons.
+    if (bare) box.querySelectorAll('.output-acts').forEach((x) => x.remove());
     el.append(box);
   }
   // What a card has under its own lines (card): its seats. A main-red fix card has no issue to keep settings by. A
