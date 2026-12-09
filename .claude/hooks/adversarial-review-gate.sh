@@ -626,7 +626,7 @@ type strip_quoted >/dev/null 2>&1 || { echo "BLOCKED: review gate could not load
 
 # deploy_invoked <command text>: 0 when bash would RUN deploy.sh. Both checks
 # below ask this one question. Quoted text, comments and heredoc bodies are
-# data (strip-quoted.sh); each remaining command is read word by word past its
+# data, less a `$(...)` that runs in a body (strip-quoted.sh); each remaining command is read word by word past its
 # assignments, compound keywords and wrappers, with the options they take.
 # ponytail: the wrapper list is kept by hand, and a quoted path holding a space
 # reads as data; add a wrapper here when one is seen carrying a deploy.
