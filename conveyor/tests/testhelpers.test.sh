@@ -41,3 +41,27 @@ t_datafixturenottest() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/files")" = web/src/utils/__tests__/capture-sharpness.test.ts ] \
     || fail "the Test step's list of a change to web/src/utils/capture-sharpness.ts was not capture-sharpness.test.ts alone (the data fixture capture-sharpness-calibration.json is no test): rc $RC: $(cat "$T/$CASE/files" "$FXWT.testlist" "$T/$CASE/run.out" 2>&1)"
 }
+
+# Bug it catches (#3150): the Board's test pool worker, .claude/scripts/__tests__/run-board-pool.mjs, matched the
+# pack's test file globs, so the check of a bug card whose change held it ran it as a test file: it read no path on
+# its stdin and waited with no end. The case's pack takes the repository's own test file settings (tests and
+# test.wholeCommands of .conveyor/project.json); a change to the worker, a.txt and a Board test runs the Board test, not
+# the worker, in the check on main's code (bugproof()) and in the Test step's list (listcmd()).
+t_boardpoolnottest() {
+  setup '[]'
+  local p=.claude/scripts/__tests__/run-board-pool.mjs b=.claude/scripts/__tests__/x.test.mjs
+  tune --slurpfile rp "$SRC/../.conveyor/project.json" '.test.wholeCommands = ($rp[0].test.wholeCommands // [])
+    | if $rp[0] | has("tests") then .tests = $rp[0].tests else del(.tests) end'
+  jq -cn '{number: 7, body: "body"}' > "$T/$CASE/issue.json" || fail "the issue"
+  # stub: the run on main notes each test file it is given, alone (CONVEYOR_TEST_FILE) or in a list (CONVEYOR_TEST_RERUN)
+  printf '%s\n' '[ -z "${CONVEYOR_TEST_FILE:-}" ] || echo "$CONVEYOR_TEST_FILE" >> "$STUB/mainran"; cut -f2 < "${CONVEYOR_TEST_RERUN:-/dev/null}" >> "$STUB/mainran"' \
+    > "$STUB/mainrun-cmd" || fail "the run on main"
+  mkdir -p "$R/.claude/scripts/__tests__"
+  fx_wt "echo two >> $p && echo two >> a.txt && echo two >> $b" $p 'process.stdin.resume();' $b 'one'
+  fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"
+    listcmd "$FXWT"; printf "%s\n" "$TEST_FILES" > "$T/$CASE/files"'
+  grep -qxF "$b" "$STUB/mainran" 2>/dev/null && ! grep -qxF "$p" "$STUB/mainran" \
+    || fail "the check of a change to $p, a.txt and $b did not run $b alone on main's code (exit $RC): $(cat "$STUB/mainran" "$FXWT.unfixed" "$T/$CASE/run.out" 2>&1)"
+  grep -qxF "$b" "$T/$CASE/files" && ! grep -qxF "$p" "$T/$CASE/files" \
+    || fail "the Test step's list of a change to $p, a.txt and $b was not $b without $p: $(cat "$T/$CASE/files" "$T/$CASE/run.out" 2>&1)"
+}
