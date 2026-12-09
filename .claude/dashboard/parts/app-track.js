@@ -561,13 +561,10 @@
   // three times", "Push refused: the check typecheck failed"), and its explanation under it, shown without a tap (no
   // <details>, so a phone, with no hover, reads it too). c: the card as Needs you has it (reason, track, reviews, push, check).
   const TIMES = ['', 'once', 'twice', 'three times'];
-  // The umbrella of a split (the rule Split large issues On, splitfile(), lib/slices.sh): a landed row closed with its
-  // parts filed as issues (split.filed) or made cards with no issue (split.cards), which still have to land; not
-  // already fixed. Landed today (panels/landed.js) and an umbrella part's drawer (parts/board-drawers.js) say so.
-  // splitUmbrella: the card that split its issue, closed on its split line with result split (splitroot,
-  // lib/snapshot.sh), which landed nothing; Landed today counts every other row as a landing (DASH_APP.splitUmbrella).
-  const splitUmbrella = (c) => c.step === 'closed' && Boolean(c.split) && c.split.result === 'split';
-  const splitNotBuilt = (c) => splitUmbrella(c) && [c.split.filed, c.split.cards].some((x) => Array.isArray(x) && x.length > 0);
+  // The umbrella of a split and one whose parts still have to land (parts/app-split.js, which /units shares): Landed
+  // today (panels/landed.js) and an umbrella part's drawer (parts/board-drawers.js) say so, and Landed today counts every
+  // other row as a landing (DASH_APP.splitUmbrella).
+  const { splitUmbrella, splitNotBuilt } = window.DASH_SPLIT;
   function failure(c) {
     const full = typeof c.reason === 'string' && c.reason.trim() ? c.reason.trim() : 'no reason recorded';
     const steps = sixOf(c.track) ? c.track.steps : [], at = steps.map((s) => s.state).lastIndexOf('failed');

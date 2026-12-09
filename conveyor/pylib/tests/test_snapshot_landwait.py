@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A belt card's done.step (beltrow(), pylib/snapshot/snapbelt.py): the step it has begun that Stop now lets it finish
+(halt(), lib/run.sh), which the Board's and /units's Stop now count reads (stays). A whole snapshot, assembled from a
+state folder and a cards folder (asmfix.py). Run by conveyor/unit/unit.sh when a module named below changes, or from
+the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_landwait.py."""
+# unit: conveyor/pylib/snapshot/snapbelt.py
+# unit: conveyor/pylib/snapshot/assemble.py
+import importlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if CONVEYOR not in sys.path:
+    sys.path.insert(0, CONVEYOR)
+asm = importlib.import_module("pylib.tests.asmfix")
+OPEN, line = asm.OPEN, asm.line
+LANDS, SEAT = "c20261110T030000-ex-11", "c20261110T031000-ex-12"
+
+# OPEN waits for another card's landing turn (landwait(), lib/claim.sh: a land start line marked waitFor turn); LANDS
+# has begun its landing; SEAT began its landing and then waits for its seat's CLI (seatwait(), lib/control.sh: its
+# live record names the CLI).
+LINES = [line(OPEN, 5, "start", "02:30:00", of="land", waitFor="turn"),
+         line(LANDS, 11, "picked", "03:00:00", title="eleven"), line(LANDS, 11, "start", "03:30:00", of="land"),
+         line(SEAT, 12, "picked", "03:10:00", title="twelve"), line(SEAT, 12, "start", "03:40:00", of="land")]
+
+
+class LandWait(unittest.TestCase):
+    def setUp(self):
+        asm.putback(self)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        self.st, self.args = asm.fixture(d)
+        self.cards = os.path.join(d, "cards")
+
+    def test_a_card_waiting_at_its_land_step_has_no_done_step(self):
+        """Bug caught: a card that waits at its land step for the landing turn (or for its seat's CLI) had done.step
+        land, so the Board and /units counted it among the cards Stop now leaves running, though halt() stops it and
+        puts its issue back in the queue: `Stop now: requeue N` named too few cards. A card that lands, not waiting,
+        keeps done.step land."""
+        asm.write(os.path.join(self.st, "cards.jsonl"), "".join(x + "\n" for x in asm.CARDS + LINES))
+        asm.write(os.path.join(self.cards, SEAT + ".live"), json.dumps({"step": "land", "at": "2026-11-10T03:40:00Z", "cli": "codex"}) + "\n")
+        rc, out, err = asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        got = {c["card"]: c["done"]["step"] for c in json.loads(out)["belt"]}
+        self.assertEqual(got, {OPEN: None, LANDS: "land", SEAT: None}, out[:800])
+
+
+if __name__ == "__main__":
+    unittest.main()

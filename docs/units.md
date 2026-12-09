@@ -259,6 +259,8 @@ not be read, a fetch error and the snapshot age note. These wrap too, so no numb
 
 - The pass line of a whole-suite run that runs failed cases again goes on a line of its own. On a very narrow pane,
   `failed cases again:` and the pass go on two lines.
+- The counts line of a whole-suite run (`1204 cases done · 0 failures`) and the progress line of a pass that runs
+  failed cases again break between their counts onto more lines.
 - In PICK ORDER, a parent's title goes on lines under its row when its counts leave it no room. Counts that are too
   wide for the `Parts` column (a narrow pane) break at their spaces onto lines under it. A dependency's
   state under `Requires` breaks at its spaces. When a long project name leaves too little room beside the issue ID,
@@ -406,7 +408,8 @@ A word wider than the pane breaks between whole characters.
   has room for it; if not, it shows `$4.10+`, and `$4.10 + 1 step not priced` on the line under its row. When the
   pane has no room for the cost beside the issue, the cost (or what shows in its place) goes
   on the line under the row. For a card closed as already fixed, `already fixed  $0.40` goes on that line when it
-  fits; if not, `already fixed` and the cost each take a line.
+  fits; if not, `already fixed` and the cost each take a line. A label too wide for that line (`split, not built` in a
+  narrow pane) breaks at its spaces onto the next line, in the Board and Landed tabs alike, and is not cut.
 - The Fast and Research lanes, and the lines about what could not be read. A line about what could not be read wraps
   at its spaces. A word wider than the line breaks between whole characters.
 
@@ -760,7 +763,10 @@ The fetch is
   machine is the host file's `ssh` target when the snapshots come over ssh, and this machine in all other cases. On any
   other feed, no project gets the keys, because the actions do not go to that feed's machine.
   When the project's engine is too old to say which machine its record is on, no project gets the keys on the live
-  feed's board, and a line under the board says to move `plugin.commit` in `.conveyor/project.json` to a newer engine.
+  feed's board, and a line under the board says how the project gets a newer engine. A project that follows releases
+  or main gets one when its loop takes one, or, on a machine with no loop, when a hook or `conveyor.sh take` takes one
+  (see `docs/setup.md`). A project that pins a commit moves `plugin.commit` in
+  `.conveyor/project.json` to a newer engine.
 
 The same script sends one of the Board's actions: `hooks/units-fetch.sh act [--from <ssh target> <main>] <repo>
 <action> [<arg>...]`, run in the main checkout. With `--from`, the action is sent only when the host file reads that
@@ -818,8 +824,9 @@ Then three reads on this machine:
   `/units` takes the feed's map and shows no warning. When it gives no answer, or cannot reach the machine the map is
   on, `/units` does not take the feed's map,
   also when the Board reads this machine, and a line under the board says `units: the
-  test map is not shown: this project's engine is too old to say which machine the map is on; move plugin.commit in
-  .conveyor/project.json to a commit of v1.12.0 or later`. While that line shows, `/units` shows no test map.
+  test map is not shown: this project's engine is too old to say which machine the map is on; a project that follows
+  releases or main gets a newer engine when its loop, a hook or conveyor.sh take takes one; with plugin.commit in
+  .conveyor/project.json, move it to a commit of v1.12.0 or later`. While that line shows, `/units` shows no test map.
 - The Research lane's last activity: the newest write to a Claude session log of its folder
   (`~/.claude/projects/<that path with dashes>/*.jsonl`, under `$CLAUDE_CONFIG_DIR` in place of `~/.claude` when that
   is set; a name over 200 characters is cut to its first 200, a dash and a hash, as Claude Code names the folder); it

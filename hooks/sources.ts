@@ -6,6 +6,8 @@ import { C, clockOf, cols, fitWidth, fmtSec, fmtStep, gauge, modelName, plain, r
 import type { Line, Seg } from './elements'
 // The Board's one source of a card's pick place and of the open follow-ups (followups()): it sets DASH_FOLLOWUPS.
 import '../.claude/dashboard/parts/app-followups.js'
+// The Board's one source of a split's umbrella rules (splitUmbrella, splitNotBuilt): it sets DASH_SPLIT.
+import '../.claude/dashboard/parts/app-split.js'
 // The Board's one read of a window's Cost by step, Time in each step and By model, which /units shares with the Board
 // and the Desktop view (rateWinOf): it sets DASH_METRICS_READ.
 import '../.claude/dashboard/parts/metrics-read.js'
@@ -336,11 +338,10 @@ const trackOf = (v: any): Track | null => {
 const timesOf = (x: any): Times => ({ start: time(x.start) ?? time(x.pickedAt), pickedAt: time(x.pickedAt), priorSec: num(x.priorSec) ?? 0, totalSec: num(x.totalSec) })
 const parentOf = (x: any) => { const n = num(x.parent); return n !== null && n > 0 ? n : null }
 // A snapshot landed row that is a split's umbrella: closed on its split line (split.result `split`, splitroot in
-// conveyor/pylib/snapshot/metrics.py), which landed nothing (the Board's LANDING, panels/landed.js).
-const splitRoot = (x: any) => x?.step === 'closed' && x?.split?.result === 'split'
-// Such an umbrella with its parts filed as issues (split.filed) or cards (split.cards), still to land: the Board's
-// splitNotBuilt (parts/app-track.js). One that filed no part reads as already fixed.
-const splitNotBuilt = (x: any) => splitRoot(x) && [x.split.filed, x.split.cards].some((p: unknown) => Array.isArray(p) && p.length > 0)
+// conveyor/pylib/snapshot/metrics.py), which landed nothing (the Board's LANDING, panels/landed.js); such an umbrella
+// with its parts filed as issues (split.filed) or cards (split.cards), still to land. The Board's rules, shared
+// (parts/app-split.js). One that filed no part reads as already fixed.
+const { splitUmbrella: splitRoot, splitNotBuilt } = (globalThis as unknown as { DASH_SPLIT: Record<'splitUmbrella' | 'splitNotBuilt', (x: any) => boolean> }).DASH_SPLIT
 // How many of the landed rows ls are landings, as the snapshot's landedCount counts them: all but a split's umbrella.
 const landings = (ls: Landed[]) => ls.filter(l => !l.split).length
 // The parent issue of a part (the snapshot's umbrella: the issue it is a GitHub sub-issue of); null for one that is no part.
@@ -472,7 +473,8 @@ const prCardsOf = (j: any, pr: { number: number; carried: string[] }): number =>
 // A belt card Stop now leaves running (halt() in conveyor/lib/run.sh), as the Board counts it: stays in
 // .claude/scripts/dashboard_panels.sh, a jq def this module cannot read, so kept in step with it. It has landed, is
 // filing its follow-ups or landing, has filed them, or has filed the slices of a split (split.filed or split.cards,
-// or track.grown).
+// or track.grown). A card that waits at its land step (for the landing turn, room under the cap, a release or its
+// seat's CLI) has no done.step (begun(), conveyor/pylib/snapshot/snapbelt.py): halt() stops it.
 const stays = (x: any): boolean => x?.landed === true || ['file', 'land'].includes(x?.done?.step)
   || (Array.isArray(x?.track?.detail) && x.track.detail.some((d: any) => d?.name === 'follow-ups filed' && d?.state === 'done'))
   || (!!x?.split && typeof x.split === 'object' && !Array.isArray(x.split) && [x.split.filed, x.split.cards].some(l => Array.isArray(l) && l.length > 0))
@@ -645,17 +647,20 @@ const REBUILDING = /^units: the (.+) snapshot is rebuilding \(\d+m behind; count
 // absent or not understood, even with a live feed of one machine (local). With no maprec line no record is looked
 // up; with one and no maphost line the feed's map is never taken, not even from a feed of one machine (local): the session's host file can point at another
 // build machine with a checkout at the same path, and, when a maprec line named a record of a live feed whose snapshot
-// has a map (so the older fetch read none), a note says to pin a newer engine (OLD_MAP_FETCH: v1.12.0, the first whose
-// fetch prints maphost), and the board's testMap is null: laid over the state (units.tsx boardPart), it clears a map a
-// poll read while the stream was down, which the note says is not shown. With no such record, a feed of another machine, or
+// has a map (so the older fetch read none), a note says how to get a newer engine (OLD_MAP_FETCH: v1.12.0, the first
+// whose fetch prints maphost), and the board's testMap is null: laid over the state (units.tsx boardPart), it clears a
+// map a poll read while the stream was down, which the note says is not shown. With no such record, a feed of another machine, or
 // a feed whose stream is down (its snapshot is old), the board has no testMap: the fetch's testmap line gives the map
 // then, feed or not. ownAt: the fetch's ownat line; own is the board's only in a feed of that ssh target (empty: a feed
 // of one machine) whose record named own is on that main, as the actions go to that machine: a feed that comes, or
 // changes machine or main, between fetches is drawn with no fetch, so it is checked here on each build, not by the
 // fetch. A fetch of an older engine names own with no ownat line: no project gets the keys then, with OLD_OWN_FETCH.
 const sameMachine = (f: Feed, ssh: string | null) => (ssh === null ? false : ssh ? f.ssh === ssh : f.local)
-export const OLD_MAP_FETCH = "units: the test map is not shown: this project's engine is too old to say which machine the map is on; move plugin.commit in .conveyor/project.json to a commit of v1.12.0 or later"
-export const OLD_OWN_FETCH = "units: no project gets the keys on the live feed's board: this project's engine is too old to say which machine its record is on; move plugin.commit in .conveyor/project.json to a newer engine"
+// Both notes say how the project gets a newer engine for each way its pack's plugin names one (docs/setup.md): a
+// project that follows releases or main has no plugin.commit, and adding one would pin it to that commit.
+const newerEngine = (to: string) => `a project that follows releases or main gets a newer engine when its loop, a hook or conveyor.sh take takes one; with plugin.commit in .conveyor/project.json, move it to ${to}`
+export const OLD_MAP_FETCH = `units: the test map is not shown: this project's engine is too old to say which machine the map is on; ${newerEngine('a commit of v1.12.0 or later')}`
+export const OLD_OWN_FETCH = `units: no project gets the keys on the live feed's board: this project's engine is too old to say which machine its record is on; ${newerEngine('a newer engine')}`
 export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: string | null, ownAt: OwnAt | null = null): Pick<State, 'snap' | 'note' | 'notes' | 'host'> & Partial<Pick<State, 'testMap'>> => {
   const mine = ownAt && sameMachine(f, ownAt.ssh) && f.records.some(r => r.repo === own && r.main === ownAt.main) ? own : ''
   const b = boardFrom(f.host, f.records, mine, f.live)
@@ -994,7 +999,7 @@ const doingText = (t: Track | null, since: number | null, now: number): string =
   // The follow-ups are filed before the landing, as part of Land, so the track never steps back.
   if (at === 4 && t!.label === 'filing follow-ups') return `filing follow-ups${s ? ` ${s}` : ''}`
   // A session asked the owner a decision (track.jq): no step runs, so the step's verb would read as a stuck session.
-  if (at !== null && t!.label === 'waiting for your decision') return `waiting for your decision${s ? ` ${s}` : ''}`
+  if (at !== null && t!.label === 'waiting for your decision') return `${t!.label}${s ? ` ${s}` : ''}`
   // A Test step on its second run or later: s is this run's time, and the time of all its runs (the earlier ones', the
   // step's sec, and this one's) is said apart: "testing 11m · 3rd run, 2h 6m in all" (#433).
   const n = at === 3 ? t!.steps[3].n : null
@@ -1373,7 +1378,7 @@ const stepBars = (b: Belt, snap: Snap, now: number, w: number): Line[] => {
   const shown = stepShown(snap.loops.find(l => l.repo === (b.repo || (snap.own ?? '')))?.testSkip === true)
   const states = statesOf(b)
   const max = STEP_NAMES.filter(shown).length
-  const done = Math.min(max, states.filter(shown).filter(st => st === 'done' || st === 'skipped').length)
+  const done = states.filter(shown).filter(st => st === 'done' || st === 'skipped').length
   const valueText = `step ${Math.min(done + 1, max)} of ${max}${b.review ? ` · round ${b.review}` : ''}`
   const c = b.stepAt !== null && now - b.stepAt >= SLOW_STEP_MS ? C.you : undefined
   const label = STEP_NAMES[at]
@@ -1668,6 +1673,10 @@ const landedRight = (l: Landed, run: Seg[], state: Seg | null, keep: number, w: 
   const fits = fitsBeside(keep, w)
   return both.find(fits) ?? bare.find(fits) ?? (under || state ? [] : bare.at(-1) ?? [])
 }
+// `+<n> more` for the landings of the day's count (landedCount) that the rows shown leave out: LANDED TODAY's in /units
+// and the pane's Landed tab; none when every landing is shown.
+const moreLanded = (snap: Snap, shown: Landed[]): Line[] =>
+  (snap.landedCount > landings(shown) ? [empty(`+${snap.landedCount - landings(shown)} more`)] : [])
 export const landedModel = (s: State, snap: Snap, w: number, short: boolean): Line[] => {
   const shown = short ? snap.landed.slice(0, NEXT) : snap.landed
   // The day's cost is today's priced steps (the head's figure), not the lifetime cost of the cards that landed today;
@@ -1694,7 +1703,7 @@ export const landedModel = (s: State, snap: Snap, w: number, short: boolean): Li
         ...(!short && judgeText(l.rounds) ? [judgeText(l.rounds)] : [])]
       return [titled(l, lead, right, w, false), ...gap, ...(under.length ? wrapParts(under, w, pad) : [])]
     }),
-    ...(snap.landedCount > landings(shown) ? [empty(`+${snap.landedCount - landings(shown)} more`)] : []),
+    ...moreLanded(snap, shown),
   ]
 }
 
@@ -1772,20 +1781,21 @@ export const suitesModel = (s: State, snap: Snap, w: number): Line[] => (snap.su
       const progress = [...(r.done === null ? [] : [{ t: `${count(r.done, 'file')} done`, d: true }]), ...(r.failed ? [{ t: `${r.failed} failed`, c: C.bad }] : []),
         ...(r.at === null ? [] : [{ t: `moved ${fmtSec((s.now - r.at) / 1000)} ago`, d: true }])]
       // The pass is the line's end: when the line is wider than the pane it goes on a line of its own, and on a pane too
-      // narrow even for that, split before the pass, never cut.
+      // narrow even for that, split before the pass, never cut. The progress wraps at the width between its parts.
       const pass = `pass ${r.pass}${r.of === null ? '' : ` of ${r.of}`}`
       const again = `failed cases again: ${pass}`
       return [...(cols(`${what} · ${again}`) <= w ? [[{ t: what, c: C.work, b: true }, { t: ` · ${again}`, d: true }] as Line]
         : [[{ t: what, c: C.work, b: true }] as Line, ...(cols(`  ${again}`) <= w ? [again] : ['failed cases again:', pass]).map((p): Line => [{ t: `  ${p}`, d: true }])]),
-        ...(progress.length ? [[{ t: '  ', d: true }, ...progress.flatMap((p, i) => (i ? [{ t: ' · ', d: true }, p] : [p]))] as Line] : [])]
+        ...(progress.length ? flowSegs([{ t: '  ', d: true }], progress, w) : [])]
     }
     if (x.ended === null) {
       // A box that is not yet running the tests says its step, not "running".
       const step = m && BOX_STEP[m.step] ? `${BOX_STEP[m.step]}${run}` : `running${run}`
       // The counts go on a second line, as for the rerun: with a machine's name the one line is over 80 columns and the pane would cut them off.
+      // Like the rerun's progress, they wrap at the pane's width between whole counts (flowSegs), never cut.
       const counts: Seg[] = [...(x.done === null || !counting ? [] : [{ t: `${count(x.done, 'case')} done`, d: true }]), ...failed.map(f => ({ ...f, t: f.t.slice(3) }))]
       return [[{ t: what, c: C.work, b: true }, { t: ` · ${step}`, d: true }],
-        ...(counts.length ? [[{ t: '  ', d: true }, ...counts.flatMap((c, i) => (i ? [{ t: ' · ', d: true }, c] : [c]))] as Line] : [])]
+        ...(counts.length ? flowSegs([{ t: '  ', d: true }], counts, w) : [])]
     }
     const good = x.state === 'passed' || x.state === 'released'
     const took = m && x.since !== null ? ` ${mSec((x.ended - x.since) / 1000)}` : ''
@@ -2188,7 +2198,7 @@ export const landedTable = (snap: Snap, w: number, all = false): Line[] => {
   return [
     section(`LANDED TODAY · ${snap.landedCount}`, snap.landed.length ? `${landings(shown)} most recent of ${snap.landedCount}` : '', w),
     ...(rows.length ? rows : [empty('nothing landed today')]),
-    ...(all && snap.landedCount > landings(shown) ? [empty(`+${snap.landedCount - landings(shown)} more`)] : []),
+    ...(all ? moreLanded(snap, shown) : []),
   ]
 }
 

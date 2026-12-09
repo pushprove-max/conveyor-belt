@@ -700,7 +700,7 @@
   // with a function that is given `app`: app.js's names, its state through getters and setters, and what the parts
   // before it gave back. What the function gives back is added to `app` and bound to app.js's names above; app.bind
   // binds a part's own names from `app` at once and again each time another part loads, so by start() every name is bound.
-  const PARTS = ['parts/app-text.js', 'parts/app-parts.js', 'parts/app-format.js', 'parts/app-facts.js', 'parts/app-steps.js', 'parts/app-followups.js', 'parts/app-pins.js','parts/app-track.js', 'parts/app-layout.js', 'parts/app-tabs.js', 'parts/app-hold.js', 'parts/app-feed.js'];
+  const PARTS = ['parts/app-text.js', 'parts/app-parts.js', 'parts/app-format.js', 'parts/app-facts.js', 'parts/app-steps.js', 'parts/app-followups.js', 'parts/app-pins.js', 'parts/app-split.js', 'parts/app-track.js', 'parts/app-layout.js', 'parts/app-tabs.js', 'parts/app-hold.js', 'parts/app-feed.js'];
   const binds = [];
   const app = { ALIVE_MS, CLOCKS, DATES, DENSITIES, FOLD_MS, MOTION_MS, NOTHING, PREFS0, RETRY_MS, ROW_PX, ROW_SEL,
     SEEN_KEY, SIZES, STALE_MS, STEP_NAMES, STORE_KEY, TABS, TAB_KEY, THEMES, TIME_SENT_KEY, ago, asks, byId,
