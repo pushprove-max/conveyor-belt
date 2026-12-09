@@ -3,12 +3,10 @@
 // shows changed, a read error keeps what a panel read last, and a typed draft holds a newer copy of the page.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { $, panel, expand, full, clone, cases, seen, newCopy, settle } from './dashboard-view.helpers.mjs';
+import { $, panel, expand, full, clone, cases, seen, newCopy, settle, frames } from './dashboard-view.helpers.mjs';
 import { live } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
-// The frames asked for so far, and those they ask for, up to 5 rounds.
-const frames = (w) => { for (let i = 0; i < 5 && w.frames.length; i += 1) w.frames.splice(0).forEach((f) => f()); };
 // The page with the feed open and its first snapshot drawn; es sends the test's events.
 function fed(o = {}, first = full()) {
   const w = live(o, first);

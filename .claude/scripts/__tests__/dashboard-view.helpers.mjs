@@ -648,6 +648,8 @@ export function deliver(w, data) {
 export function refresh(w) { w.intervals.find((t) => t.ms === 15000).fn(); }
 export function next(w, data) { refresh(w); deliver(w, data); }
 export function tick(w, ms) { w.clock += ms; w.intervals.find((t) => t.ms === 1000).fn(); }
+// The frames asked for so far (w.frames), and those they ask for, up to 5 rounds.
+export const frames = (w) => { for (let i = 0; i < 5 && w.frames.length; i += 1) w.frames.splice(0).forEach((f) => f()); };
 // newCopy(w): the build machine serves a new copy of the page files: a heartbeat of view v1, a refresh, then one of v2.
 export const newCopy = (w) => {
   const beat = (view) => { w.DASH_ALIVE = { at: iso(w.clock), view, snapshotAgeSec: 5, cycleStartedAt: iso(w.clock), lastCycleSec: 3 }; pending(w, 'alive.js').dispatchEvent(new w.Event('load')); };

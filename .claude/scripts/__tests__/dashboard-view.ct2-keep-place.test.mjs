@@ -5,7 +5,7 @@
 // On Control Tower v2's page (index.html).
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { clone, full, cases, advance, STUB_RO } from './dashboard-view.helpers.mjs';
+import { clone, full, cases, advance, frames, STUB_RO } from './dashboard-view.helpers.mjs';
 import { v2, resizeTo, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -30,8 +30,6 @@ function laidOut(w) {
   };
   w.Element.prototype.hasAttribute = function (k) { if (k === 'data-view-off') w.rounds += 1; return has.call(this, k); };
 }
-// The frames asked for so far, and those they ask for, up to 5 rounds.
-const frames = (w) => { for (let i = 0; i < 5 && w.frames.length; i += 1) w.frames.splice(0).forEach((f) => f()); };
 
 // The phone's events: the finger's touches and the page's scroll, and a window `resize` of the height alone as the
 // address bar shows or hides. A phone-sized page (390 px wide, one column) laid out as above, at the address query.

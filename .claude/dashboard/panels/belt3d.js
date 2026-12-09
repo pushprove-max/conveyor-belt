@@ -91,10 +91,13 @@
     if ((at === 1 || at === 2) && num(steps[at].n)) return steps[at].n;
     return seq.filter((s, i) => s.pos === at && (i === 0 || seq[i - 1].pos !== at)).length;
   }
+  // The landings of the part's landed rows: a split umbrella landed nothing (DASH_APP.splitUmbrella, as Landed today's
+  // LANDING), so it is no landed card, and a floor with it alone is empty.
+  const landings = (d) => arr(d.landed).filter((c) => !window.DASH_APP.splitUmbrella(c));
   function model(d) {
     const cards = [], seen = new Set();
     const add = (c) => { const k = keyOf(c); if (seen.has(k)) return; seen.add(k); cards.push(Object.assign(c, { key: k, from: c.card && num(c.issue) && c.issue > 0 ? `${c.repo}#${c.issue}` : null })); };
-    const landed = arr(d.landed), landedKeys = new Set(landed.map((c) => `${c.repo}:${c.card}`));
+    const landed = landings(d), landedKeys = new Set(landed.map((c) => `${c.repo}:${c.card}`));
     const reviews = (v) => arr(v).map((r, i) => ({ round: num(r.round) ? r.round : i + 1, verdict: str(r.verdict), counts: r.counts && typeof r.counts === 'object' ? r.counts : null }));
     const base = (x, kind) => ({ repo: str(x.repo), card: str(x.card), issue: x.issue, name: str(x.name), title: str(x.title), url: x.url, kind, reviews: reviews(x.reviews), usd: num(x.usd) ? x.usd : null, estimate: x.estimate === true, testSkip: x.testSkip === true });
     arr(d.belt).forEach((x) => {
@@ -741,7 +744,7 @@
     tab: 'belt3d',  // a tab of its own, the only panel on it
     rows: 'all',  // one floor, its whole height
     projects: true,  // filtered to one project, its cards alone (the part's byRepo)
-    isEmpty: (d) => [d.belt, d.needs, d.landed].every((a) => !Array.isArray(a) || a.length === 0)
+    isEmpty: (d) => [d.belt, d.needs].every((a) => !Array.isArray(a) || a.length === 0) && landings(d).length === 0
       // An unread queue is unknown, not empty: the floor is drawn, its counts a dash.
       && Boolean(d.queue && typeof d.queue === 'object') && [d.queue.next, d.queue.waiting, d.queue.held].every((a) => Array.isArray(a) && a.length === 0),
     empty(el, ctx) { el.append(ctx.state('empty', 'The floor is empty', 'No card is on the belt, stuck, queued, waiting, held or landed today.')); },

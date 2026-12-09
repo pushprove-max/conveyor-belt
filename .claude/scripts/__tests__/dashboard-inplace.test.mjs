@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
-import { panel, expand, deliver, next, full, clone, seen, tick, P, VIEW, cases, factText } from './dashboard-view.helpers.mjs';
+import { panel, expand, deliver, next, full, clone, seen, tick, frames, P, VIEW, cases, factText } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const RENAMED = ' (renamed)';
@@ -537,8 +537,6 @@ function laidOut(w) {
 }
 // The page top of each Health check row, by its label.
 const checkTops = (w) => new Map(Array.from(panel(w, 'health').querySelectorAll('[data-check]')).map((el) => [el.dataset.check, el.getBoundingClientRect().top + w.y]));
-// The frames asked for so far, and those they ask for, up to 5 rounds.
-const frames = (w) => { for (let i = 0; i < 5 && w.frames.length; i += 1) w.frames.splice(0).forEach((f) => f()); };
 // The panels the view shows: v2 keeps every panel in #grid and hides those of other views with data-ct-off (ct-shell.js).
 const shownPanels = (w) => Array.from(w.document.getElementById('grid').children).filter((el) => !el.hidden && !el.hasAttribute('data-ct-off'));
 // Belt's part with the GROWN card added: Belt is drawn taller.
