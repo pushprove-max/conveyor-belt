@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 300
+# Engine cases: with Land as pr, the pushed lines a push owes once a pull request is merged on GitHub after that push
+# failed at the pull request (lib/push.sh pushfill, pushfirst; lib/fulltest.sh pushnow): issue 3153, with origin's main
+# not fetched here and the landing pull request record naming an older pull request.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
+
+# Card 1 lands and is pushed into pull request 7, which is closed unmerged on GitHub, and 8 is opened there from
+# conveyor/landing; cards 2 and 3 land, and their push fails once main is on conveyor/landing (the update of 8 fails:
+# no pushed line, and the landing pull request record still names 7); then 8 is merged on GitHub. Origin's main is not
+# fetched here after that merge.
+lf_state() {
+  setup "[$(issue 1 2026-01-01),$(issue 2 2026-01-01),$(issue 3 2026-01-01)]"; la_prstub; tune '.push.landAs = "pr"'
+  la_land 1; la_eng push c1 1 > /dev/null 2>&1 || fail "card 1's push failed: $(tail -n 1 "$ST/cards.jsonl")"
+  la_prset 7 CLOSED
+  "$STUB/gh" pr create --base main --head conveyor/landing --title T --body B > /dev/null && [ -e "$STUB/pr.8" ] || fail "pull request 8 was not opened on the stub's GitHub"
+  la_land 2; la_land 3
+  # shellcheck disable=SC2016 # run in the loop's shell: the update of the pull request fails after git push worked
+  ! la_eng eval 'landpr() { echo "pull request #8 could not be updated: HTTP 502"; return 1; }; push c3 3' > /dev/null 2>&1 \
+    && [ "$(git -C "$T/$CASE/origin" rev-parse refs/heads/conveyor/landing)" = "$(git -C "$R" rev-parse HEAD)" ] \
+    || fail "the push of cards 2 and 3 did not fail after main reached conveyor/landing: $(tail -n 1 "$ST/cards.jsonl")"
+  [ "$(jq -r .number "$ST/landingpr.json" 2>/dev/null)" != 8 ] || fail "the landing pull request record names 8 already: the case would not show which pull request the lines name"
+  "$STUB/gh" pr merge 8 --merge > /dev/null || fail "pull request 8 could not be merged on the stub's GitHub"
+  ! git -C "$R" merge-base --is-ancestor "$(git -C "$R" rev-parse HEAD)" refs/remotes/origin/main || fail "origin's main as fetched here holds main already: the case would not show a stale fetch"
+}
+# The pushed lines of each card, as "<card>:<count>:<pr of its last one>".
+lf_pushed() { jq -rs '[.[] | select(.step == "pushed")] as $p | ["c1", "c2", "c3"] | map(. as $c | [$p[] | select(.card == $c)]
+  | "\($c):\(length):\(last.pr // "-")") | join(" ")' "$ST/cards.jsonl"; }
+# Bug it catches: with origin's main as last fetched (before the merge on GitHub), the push turn found a push owed and
+# pushed again in place of writing the lines (no pull request is open, so the push failed); and the lines named the
+# pull request the landing record named (7), not 8, which merged the cards.
+t_prfillturn() {
+  local out
+  lf_state
+  # shellcheck disable=SC2016 # run in the loop's shell, as run() keeps its push turn's variables
+  out=$(la_eng eval 'nopack="" new="" pusher="" tried="" triedat=0 PUSH_RETRY=600
+    for i in 1 2; do pushturn; [ -z "$pusher" ] || { wait "$pusher"; pusher=""; }; done' 2>&1) || fail "the push turns failed: $out"
+  [ "$(lf_pushed)" = 'c1:1:7 c2:1:8 c3:1:8' ] || fail "after two push turns, cards 2 and 3 do not have one pushed line each naming pull request 8: $(lf_pushed)"
+  jq -se '[.[] | select(.step == "push" and .result == "fail")] | length == 1' "$ST/cards.jsonl" > /dev/null \
+    || fail "a push turn pushed again and failed in place of writing the lines: $(jq -sc '[.[] | select(.step == "push") | .reason]' "$ST/cards.jsonl")"
+}
+# Bug it catches: Push now read origin's main as last fetched, found main's landings unpushed and started a push, in
+# place of writing the 2 pushed lines.
+t_prfillnow() {
+  local out
+  lf_state
+  out=$(loop push-now 2>&1) && grep -q 'wrote 2 pushed lines' <<<"$out" || fail "push-now did not exit 0 saying it wrote 2 pushed lines: $out"
+  [ "$(lf_pushed)" = 'c1:1:7 c2:1:8 c3:1:8' ] || fail "after push-now, cards 2 and 3 do not have one pushed line each naming pull request 8: $(lf_pushed)"
+}

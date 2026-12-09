@@ -321,3 +321,44 @@ t_landprbody() {
   out=$(loop gh-write pr edit 7 --title T --body-file "$f" 2>&1); [ $? = 3 ] && grep -q 'private term (terms file line 1)' <<<"$out" \
     && [ ! -s "$STUB/pr-calls" ] || fail "gh-write pr edit --body-file with a term of the terms file was not refused before gh: $out; calls: $(cat "$STUB/pr-calls")"
 }
+
+# Issue 3153's state: card 1 lands and is pushed into pull request 7 (the last push that worked); cards 2 and 3 land,
+# and their push fails once main is on conveyor/landing (the pull request's update fails, so no pushed line); then 7
+# is merged on GitHub, which puts both commits on origin's main with no push step, and origin's main is fetched here.
+la_mergednopush() {
+  setup "[$(issue 1 2026-01-01),$(issue 2 2026-01-01),$(issue 3 2026-01-01)]"; la_prstub; tune '.push.landAs = "pr"'
+  la_land 1; la_eng push c1 1 > /dev/null 2>&1 || fail "card 1's push failed: $(tail -n 1 "$ST/cards.jsonl")"
+  la_land 2; la_land 3
+  # shellcheck disable=SC2016 # run in the loop's shell: the update of the pull request fails after git push worked
+  ! la_eng eval 'landpr() { echo "pull request #7 could not be updated: HTTP 502"; return 1; }; push c3 3' > /dev/null 2>&1 \
+    && [ "$(git -C "$T/$CASE/origin" rev-parse refs/heads/conveyor/landing)" = "$(git -C "$R" rev-parse HEAD)" ] \
+    || fail "the push of cards 2 and 3 did not fail after main reached conveyor/landing: $(tail -n 1 "$ST/cards.jsonl")"
+  "$STUB/gh" pr merge 7 --merge > /dev/null && git -C "$R" fetch -q origin '+refs/heads/main:refs/remotes/origin/main' \
+    || fail "pull request 7 could not be merged on the stub's GitHub, or origin's main fetched"
+}
+# The pushed lines of each of cards 1 to 3, as "<card>:<count>:<pr>" (the pr of its last one).
+la_pushedof() { jq -rs '[.[] | select(.step == "pushed")] as $p | ["c1", "c2", "c3"] | map(. as $c | [$p[] | select(.card == $c)]
+  | "\($c):\(length):\(last.pr // "-")") | join(" ")' "$ST/cards.jsonl"; }
+# Issue 3153. Bug it catches: cards whose commits reached origin's main by a merge of the pull request, after their push
+# failed at the pull request's update, never got a pushed line: no push was owed (atorigin), so the loop's push turn
+# wrote none, and the Board showed them at "push" with no end. A second turn checks that no card gets a second line.
+t_prmergedturn() {
+  local out
+  la_mergednopush
+  # shellcheck disable=SC2016 # run in the loop's shell, as run() keeps its push turn's variables
+  out=$(la_eng eval 'nopack="" new="" pusher="" tried="" triedat=0 PUSH_RETRY=600
+    for i in 1 2; do pushturn; [ -z "$pusher" ] || { wait "$pusher"; pusher=""; }; done' 2>&1) || fail "the push turns failed: $out"
+  [ "$(la_pushedof)" = 'c1:1:7 c2:1:7 c3:1:7' ] \
+    || fail "after two push turns, cards 2 and 3 do not have one pushed line each naming pull request 7 (with card 1's one line): $(la_pushedof)"
+  out=$(loop health | jq -c '.unpushed')
+  [ "$out" = '[]' ] || fail "health lists cards on origin's main as not pushed: $out"
+}
+# Issue 3153. Bug it catches: in the same state Push now found no landing origin lacks and refused (exit 2, "nothing
+# pushed"), writing no pushed line, so the owner's Push now could not end the cards' wait either.
+t_prmergednow() {
+  local out
+  la_mergednopush
+  out=$(loop push-now 2>&1) && grep -q 'wrote 2 pushed lines' <<<"$out" || fail "push-now did not exit 0 saying it wrote 2 pushed lines: $out"
+  [ "$(la_pushedof)" = 'c1:1:7 c2:1:7 c3:1:7' ] \
+    || fail "after push-now, cards 2 and 3 do not have one pushed line each naming pull request 7 (with card 1's one line): $(la_pushedof)"
+}

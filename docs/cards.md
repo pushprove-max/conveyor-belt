@@ -1624,6 +1624,11 @@ output, else the pre-push hook) and the path of its log, on the card too. When t
 main as it was at the end of the push, or Push now started no push, they say so. A push by hand that puts main on
 the remote removes the "ahead" text.
 
+A push can fail after its commit is on the remote, for example when the update of the pull request fails. Its cards
+then stay at the push step. When their commits later reach the remote's default branch in another way (you merge the
+pull request on GitHub), the loop's next push turn, or Push now, marks those cards pushed with no push. With Land as
+`pr`, each card names the pull request that merged it.
+
 A push that fails is one of two kinds:
 
 - `check`: the pre-push hook failed (typecheck, tests, lint), or a test file failed in the run before the push. A retry fails the same way,

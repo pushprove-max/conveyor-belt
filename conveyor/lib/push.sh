@@ -63,7 +63,7 @@ depsreason() { # <the folders, from depsmissing>
 # same turn, of main merged with the remote's (remerge()), after the run before the push passes on the merge too; when
 # they do not merge, the push line says so.
 # A push that worked leaves its marks: under each landed card whose commit it carried (the commits it took
-# to origin, past what origin held before), a `pushed` line; then, for each of those that has an issue, an `issue`
+# to origin, past the last push that worked: pushed(), else past what origin held before), a `pushed` line; then, for each of those that has an issue, an `issue`
 # line: ok once GitHub shows the issue closed (the commit's "Closes #N" closes it when main reaches origin, a moment
 # after the push), fail when it is still open CLOSE_WAIT seconds later. A card that landed with unmet Done-when items
 # ("Refs #N", lib/dwopen.sh) is not waited on: its issue gets a comment that names them (dwkept()), with Land as pr
@@ -154,12 +154,13 @@ pushrules() {
     || { pwhy=$PUSHRULEOFF; echo "conveyor: $pwhy; nothing pushed" >&2; return 1; }
 }
 pushone() { # <card> <issue> [<commit>]
-  local wt=$CARDS/push sha out rc=0 a c n s t state round=0 before=() got=() pend=() rest=() took=$SECONDS try m want=${3:-} at la to rh='' ff=() fl='' ho='' pf plim=''; local -A said=()
+  local wt=$CARDS/push sha out rc=0 a c n s t state round=0 before=() nb=() got=() pend=() rest=() took=$SECONDS try m want=${3:-} at la to rh='' ff=() fl='' ho='' pf plim=''; local -A said=()
   pushrules || return 1
   to=$BRANCH; [ "$la" != pr ] || to=$LANDING
-  for a in "$(pushed)" "refs/remotes/$REMOTE/$BRANCH"; do
-    [ -z "$a" ] || ! a=$(git rev-parse -q --verify "$a^{commit}" 2>/dev/null) || before+=("$a")
-  done
+  pushfirst "$la" "$want" && return 0
+  # nb: what the pushed lines leave out: pushed() alone when it names a commit, else before (issue 3153).
+  a=$(pushed) && a=$(git rev-parse -q --verify "$a^{commit}" 2>/dev/null) && before=("$a") && nb=("$a")
+  a=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}" 2>/dev/null) && before+=("$a") && [ ${#nb[@]} != 0 ] || nb=("${before[@]}")
   # Main as it is now, with its landed lines (mainsha()), runs the test files linked to its landings first (pushtests()),
   # and that commit is pushed: one that lands meanwhile waits for the next push. A given commit had the full test run.
   at=${want:-refs/heads/$BRANCH}
@@ -222,8 +223,7 @@ pushone() { # <card> <issue> [<commit>]
   rm -f "$wt.trace"
   # Pushed through the hook's second run, after a first run that failed under load: each pushed line says so (flaky: {files, issues}).
   [ ${#ff[@]} = 0 ] || { fl=$(flakypush "$sha" "$ho" "${ff[@]}") || :; fl=",\"flaky\":${fl:-$(jq -cn '{files: $ARGS.positional, issues: []}' --args "${ff[@]}")}"; }
-  mapfile -t got < <(jq -rs --rawfile in <(git rev-list "$sha" --not "${before[@]}" 2>/dev/null) '($in | split("\n") | map(select(. != "")) | INDEX(.)) as $in
-    | map(select(.step == "pushed") | .card) as $have | .[] | select(.step == "landed" and $in[.sha] and (.card | IN($have[]) | not)) | "\(.card) \(.issue) \(.sha)"' < <(stdb ask lines cards))
+  mapfile -t got < <(pushcards "$sha" "${nb[@]}")
   # With Land as pr: LANDING is read where the pull request is opened from (landingat(): git push can exit 0 and leave it
   # elsewhere), then the pull request is opened or updated. When either fails, the push line says why, and the push is owed
   # still (no pushed line). Each card's pushed line names the pull request (pr); no issue is waited on: they close at its merge.
@@ -334,6 +334,57 @@ remerge() { # <the commit that was pushed>
 # The commit of the last push that worked, when it went to the pack's remote and to the branch Land as pushes to
 # (pushto(): the pack's branch, or LANDING): a push to another one says nothing of what this one holds.
 pushed() { local s r b; read -r s r b 2>/dev/null < "$PUSHED" && [ "$r" = "$REMOTE" ] && [ "$b" = "$(pushto)" ] && echo "$s"; }
+# "<card> <issue> <sha>" of each landed card with no pushed line whose commit is in <commit> and not in <not...>.
+pushcards() { # <commit> <not...>
+  jq -rs --rawfile in <(git rev-list "$1" --not "${@:2}" 2>/dev/null) '($in | split("\n") | map(select(. != "")) | INDEX(.)) as $in
+    | map(select(.step == "pushed") | .card) as $have | .[] | select(.step == "landed" and $in[.sha | strings] and (.card | IN($have[]) | not)) | "\(.card) \(.issue) \(.sha)"' < <(stdb ask lines cards)
+}
+# The pushed lines owed with no push (issue 3153): a push that failed after its commit reached the remote (Land as pr:
+# the update of the pull request failed) writes no pushed line, and once the commit reaches the remote's default branch
+# another way (the pull request merged on GitHub) no push is owed for it. Each landed card with no pushed line whose
+# commit the remote's default branch holds, as last fetched, and the last push that worked (pushed()) does not gets a
+# pushed line with no push: {sha, head: that branch's commit (no push's head)}, with Land as pr the pull request from
+# LANDING that merged it (pr): of GitHub's merged ones, the first merged whose merge commit holds the card's commit, not
+# the one $LANDPR names (a push that failed at the pull request left it naming an older one); no pr when none does. None
+# when pushed() names no commit. Fails, writing none, when GitHub's merged pull requests cannot be read. Run under
+# $PUSHED.lock (pushfirst(), pushfillnow()), as each writer of pushed lines is, so no card gets two. Prints how many it wrote.
+pushfill() { # <Land as>
+  local p r pr m='' q o a c n s k=0 got=()
+  p=$(pushed) && p=$(git rev-parse -q --verify "$p^{commit}" 2>/dev/null) && r=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}" 2>/dev/null) \
+    && [ -n "$(git rev-list -n 1 "$r" --not "$p" 2>/dev/null)" ] || { echo 0; return 0; }
+  mapfile -t got < <(pushcards "$r" "$p")
+  [ ${#got[@]} != 0 ] || { echo 0; return 0; }
+  if [ "$1" = pr ]; then
+    m=$(timeout 20 gh pr list --head "$LANDING" --base "$BRANCH" --state merged --limit "$PRLIST" --json number,mergedAt,mergeCommit,isCrossRepository 2>/dev/null) \
+      && m=$(jq -r 'map(select(.isCrossRepository == false and (.mergeCommit.oid | strings))) | sort_by(.mergedAt)[] | "\(.number) \(.mergeCommit.oid)"' <<<"$m" 2>/dev/null) \
+      || { echo "the merged pull requests from $LANDING could not be read" >&2; echo 0; return 1; }
+  fi
+  for a in "${got[@]}"; do
+    read -r c n s <<<"$a"; pr=''
+    while read -r q o; do [ -n "$o" ] && git merge-base --is-ancestor "$s" "$o" 2>/dev/null && { pr=$q; break; }; done <<<"$m"
+    record "$c" "$n" pushed ok "{\"sha\":\"$s\",\"head\":\"$r\"${pr:+,\"pr\":$pr}}" && k=$((k + 1))
+  done
+  echo "$k"
+}
+# Before a push (pushone()): the remote's default branch fetched (prfetch(); as last fetched when that fails: a pull
+# request merged on GitHub puts landings there with no fetch here), then pushfill(). Succeeds, with pushone()'s pwhy
+# set, when that branch holds the commit to push (<commit>, else main's) already: nothing is left to push.
+pushfirst() { # <Land as> [<commit>]
+  local a
+  prfetch > /dev/null 2>&1 || :
+  pushfill "$1" > /dev/null || :
+  a=$(git rev-parse -q --verify "${2:-refs/heads/$BRANCH}^{commit}" 2>/dev/null) && git merge-base --is-ancestor "$a" "refs/remotes/$REMOTE/$BRANCH" 2>/dev/null || return 1
+  pwhy="$REMOTE/$BRANCH holds ${a:0:12} already"; echo "conveyor: $pwhy; nothing pushed" >&2
+}
+# pushfill() for the loop's push turn (pushturn()) and Push now (pushnow(), lib/fulltest.sh), when no push is owed:
+# under $PUSHED.lock taken with no wait, so neither waits on a push that runs. Fails when the lock is held or Land as
+# cannot be read.
+pushfillnow() {
+  local lk la rc=0
+  { exec {lk}>>"$PUSHED.lock"; } 2>/dev/null || return 1
+  if flock -n "$lk" && la=$(landas); then pushfill "$la" {lk}>&-; else rc=1; fi
+  exec {lk}>&-; return $rc
+}
 # The rule "Land as" (docs/configuration.md): main, the push goes to the pack's branch; pr, it goes to LANDING, and one
 # pull request from there into the pack's branch collects the cards (landpr()). The control record's landAs, else the
 # pack's push.landAs. Fails when either cannot be read: a push to the wrong branch is not undone. Given the control
@@ -877,7 +928,9 @@ batchdue() {
 # (batchdue()), so the landings until then go in one push, after one run before it on them all; batchheld (a global
 # of the loop shell, as heldsha is) keeps that owed push, for pushdecided(). The landing of a push block's fix card
 # (redfix.sh pushred(), or the main-fix card of a failed run before the push) is pushed at once all the same
-# (pushfixowed()): the landings the block held wait for it (issue 1683).
+# (pushfixowed()): the landings the block held wait for it (issue 1683). With no push owed and none running, the landed
+# cards whose commits reached the remote's default branch with no push that worked get their pushed lines
+# (pushfillnow(): issue 3153).
 pushturn() {
   local why=''
   if [ -z "$pusher" ] && [ -z "$nopack" ] && owed=$(owed 2>/dev/null); then
@@ -891,6 +944,8 @@ pushturn() {
       tried=$owed; triedat=$SECONDS; triedwhy=''; read -r c n _ <<<"$owed"
       if checkheld; then why="its last push failed its check on main's commit; no push starts until main moves"; else rm -f "$PUSHLOOP"; push "$c" "$n" & pusher=$!; fi
     fi
+  elif [ -z "$pusher" ] && [ -z "$nopack" ]; then
+    ( pushfillnow ) > /dev/null 2>&1 || : # a subshell: record() ends its process when a line cannot be written
   fi
   pushheld "$why"
 }
