@@ -215,11 +215,15 @@ if [ -n "${CONVEYOR_UNDOES+x}" ]; then
   UNDOES=$CONVEYOR_UNDOES; unset CONVEYOR_UNDOES
   case $CMD_RUN:${2:-} in
     control.sh:*) ;;
-    split-limits.sh:* | auto.sh:standing) { . "$HERE/lib/prompts.sh" && . "$HERE/lib/control.sh" && . "$HERE/lib/testfiles.sh"; } || exit 1
+    split-limits.sh:* | auto.sh:standing | pick.sh:models) { . "$HERE/lib/prompts.sh" && . "$HERE/lib/control.sh" && . "$HERE/lib/testfiles.sh"; } || exit 1
       { exec {UNDOLOCK}>>"${STATE%/*}/pack.lock"; } 2>/dev/null && flock "$UNDOLOCK" || { echo "conveyor: the pack could not be locked; nothing changed" >&2; exit 1; }
       # shellcheck disable=SC2034 # read by packset() (lib/testfiles.sh): this shell holds the pack's lock
       PACKLOCKED=1
-      if [ "$CMD_RUN" = split-limits.sh ]; then undokept split-limits "${@:2}" || exit; else undokept standing "${@:3}" || exit; fi ;;
+      case $CMD_RUN in
+        split-limits.sh) undokept split-limits "${@:2}" || exit ;;
+        pick.sh) undokept pick-models "${@:3}" || exit ;;
+        *) undokept standing "${@:3}" || exit ;;
+      esac ;;
     *) echo "conveyor: CONVEYOR_UNDOES is for the Board's Undo of a setting, not conveyor.sh $1; nothing changed" >&2; exit 2 ;;
   esac
 fi

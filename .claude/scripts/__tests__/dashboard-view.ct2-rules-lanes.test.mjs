@@ -218,6 +218,18 @@ test('Rules lanes: a starting shape sends every lane drawn, and its Undo only th
     'Undo of All open sends Card 1 as it was and keeps Card 2 as the host has it, from the lanes the host saved');
 });
 
+// Bug this guards: the Undo of All open sent the change it undoes (undoes) with its `from <the lanes drawn>`; the
+// engine made it again over the lanes All open had saved, its `from` failed, and every such Undo was refused (412)
+// with no save since. The change goes without its `from` (t_undokeptlanesrare runs it on the engine).
+test('Rules lanes: the Undo of a starting shape sends the change it undoes without its from', async () => {
+  const w = shownWith(2, [['issue'], ['test']]);
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(data(2, [[], []]).panels.rules.data.control)) };
+  act(row(w), 'lanes-shape-open').click(); await settle(); await settle();
+  w.posts.splice(0);
+  act(rulesP(w).querySelector('.rules-note'), 'undo').click(); await settle(); await settle();
+  assert.deepEqual(w.posts.map((p) => p.body.undoes), [[['lanes', ['edit', '[[],[]]']]]]);
+});
+
 // Bug this guards: drawn at cap 2 with `[["issue"],[]]`, after a `control lanes '[["issue"],["test"]]'` the Board had
 // not read, All open saved `[[],[]]` and erased Card 2's Test fixes; its Undo, made from the lanes drawn, sent
 // `[["issue"],null]`, so Card 2 stayed open. The shape goes `from` the lanes drawn, and the host, which holds others by

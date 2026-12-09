@@ -200,7 +200,8 @@ def setup_script(keys, script):
 # (undoRun, panels/rules.js). Only the actions of a setting take it, as the engine checks them (UNDOACTS,
 # lib/control.sh; UNDO_CHECKED, panels/rules.js), each step one the route takes (control_ok); never with setup: true.
 UNDO_ACTIONS = frozenset({'rules', 'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
-                          'reviewer', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'standing', 'split-limits'})
+                          'reviewer', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'standing', 'split-limits',
+                          'pick-models'})
 
 
 def undoes_ok(body):

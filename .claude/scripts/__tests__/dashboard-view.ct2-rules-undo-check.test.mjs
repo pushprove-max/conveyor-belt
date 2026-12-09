@@ -74,3 +74,45 @@ test('Rules: Last change here kept with no change steps offers no Undo', () => {
   assert.match(rulesP(w).querySelector('.rules-last').textContent, /healsdays 14/);
   assert.equal(lastUndo(w), null, 'an Undo with nothing to check it by is offered');
 });
+
+// The page at Rules › group with the part d, the host answering each change with the record: d's, with the rare
+// levels each `judge rare` sent saves (control()).
+function answering(group, d) {
+  const w = v2({ query: `?tab=rules&group=${group}` }), rec = JSON.parse(JSON.stringify(d.panels.rules.data.control));
+  Object.defineProperty(w, 'reply', { configurable: true, get: () => {
+    const b = w.posts.at(-1).body;
+    if (b.action === 'judge' && b.args[0] === 'rare') rec.judgeRare = b.args[1] === 'none' ? [] : b.args.slice(1);
+    const t = JSON.stringify(rec);
+    return { ok: true, status: 200, text: () => Promise.resolve(t) };
+  } });
+  deliver(w, d);
+  return w;
+}
+
+// Bug it catches: the Undo of an Auto-pick models by card group save went with no change it undoes (pick-models was not
+// among the checked actions), so it wrote the old Reviewer list over a newer one saved in another tab
+// (t_undokeptpack runs the engine's refusal).
+test('Rules: the Undo of a Pick settings save goes with the change it undoes', async () => {
+  const d = full(), r = d.panels.rules.data;
+  r.control.rules = { ...(r.control.rules || {}), pick: 'on' };
+  r.packPick = { lists: { reviewer: { 'gpt-6.1-sol': {}, 'gpt-6-astra': {} } }, efforts: {} };
+  const w = answering('models', d), row = () => rulesP(w).querySelector('[data-rule="pick"]');
+  act(row(), 'pick-remove-reviewer-gpt-6-astra').click();
+  act(row(), 'pick-save').click(); await settle(); await settle();
+  act(note(w), 'undo').click(); await settle(); await settle();
+  assert.deepEqual(w.posts.map((p) => [p.body.action, p.body.undoes]),
+    [['pick-models', undefined], ['pick-models', [['pick-models', ['reviewer', 'gpt-6.1-sol']]]]]);
+});
+
+// Bug it catches: undoOf read `judge rare` as the Judge's model, so the Undo of an Undo of P2 under May decline as a
+// rare case sent the model, not the levels (t_undokeptlanesrare runs the engine's refusal of `judge rare none` over P3).
+test('Rules: the Undo of a rare level Undo puts the level back', async () => {
+  const d = full(), c = d.panels.rules.data.control;
+  c.judgeOn = true; c.judgeRare = [];
+  const w = answering('models', d);
+  act(rulesP(w), 'judge-rare-P2').click(); await settle(); await settle();
+  act(note(w), 'undo').click(); await settle(); await settle();
+  act(note(w), 'undo').click(); await settle(); await settle();
+  assert.deepEqual(w.posts.map((p) => [p.body.args, p.body.undoes]),
+    [[['rare', 'P2'], undefined], [['rare', 'none'], [['judge', ['rare', 'P2']]]], [['rare', 'P2'], [['judge', ['rare', 'none']]]]]);
+});

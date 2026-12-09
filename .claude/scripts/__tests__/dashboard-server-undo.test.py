@@ -2,6 +2,7 @@
 """POST /control with undoes, a Rules Undo of a setting (undoes_ok() and undoes_script(), dashboard_server_base.py), and
 the record read, through dashboard_server.py's handler in this process (dashboard_handlers.py). The cases check the
 commands the host would run (the conveyor.sh stub records each call, and its CONVEYOR_UNDOES)."""
+import json
 import os
 import unittest
 
@@ -19,14 +20,16 @@ class Undo(unittest.TestCase):
         # Bug it catches: a Rules Undo wrote its value over a newer save from another tab (45 to 14 days, Undo, 60 saved
         # elsewhere, Undo again sent 14 over the 60). The change it undoes goes to the engine's write as CONVEYOR_UNDOES,
         # which makes it again under the lock of that write (undokept(), lib/control.sh); its refusal (exit 3) answers 412.
-        # The split limits, in the pack, go the same way.
+        # The split limits, in the pack, go the same way. So do Auto-pick models by card group (pick-models), whose Undo
+        # the host took with no undoes and so wrote the old Reviewer list over a newer one.
         for body, argv in (({**act('rules', 'healsdays=14'), 'undoes': [['rules', ['healsdays=45']]]}, 'control rules healsdays=14'),
-                           ({**act('split-limits', 'files=6'), 'undoes': [['split-limits', ['files=8']]]}, 'split-limits files=6')):
+                           ({**act('split-limits', 'files=6'), 'undoes': [['split-limits', ['files=8']]]}, 'split-limits files=6'),
+                           ({**act('pick-models', 'reviewer', 'clear'), 'undoes': [['pick-models', ['reviewer', 'gpt-6-sol']]]}, 'pick models reviewer clear')):
             with self.subTest(body=body):
                 fresh_control()
                 out = dh.ctl(body, self.ct)
                 self.assertEqual(out.status, 200, f'POST /control {body} answered {out!r}')
-                want = f'[["{body["undoes"][0][0]}", ["{body["undoes"][0][1][0]}"]]] {argv}'
+                want = f'{json.dumps(body["undoes"])} {argv}'
                 self.assertEqual(dh.lines(os.path.join(F, 'undoes-calls'))[0], want, f'POST /control {body}')
                 fresh_control()
                 dh.write(os.path.join(F, 'undoes-moved'), 'rules.healsdays is 60 now, not 45')

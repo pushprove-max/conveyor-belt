@@ -230,6 +230,7 @@
     if (action === 'cap' || action === 'guard') return [action, [num(c[action]) === null ? 'off' : String(c[action])]];
     if (action === 'judge' && (a[0] === 'on' || a[0] === 'off')) return ['judge', [c.judgeOn === true ? 'on' : 'off']];
     if (action === 'judge' && a[0] === 'always') return ['judge', ['always'].concat(list(c.judgeAlways).filter((k) => typeof k === 'string'))];
+    if (action === 'judge' && a[0] === 'rare') { const lv = ['P0', 'P1', 'P2', 'P3'].filter((p) => list(c.judgeRare).includes(p)); return ['judge', ['rare'].concat(lv.length ? lv : ['none'])]; }
     if (action === 'model' || action === 'reviewer' || action === 'judge') {
       const s = c[action] && typeof c[action] === 'object' ? c[action] : null;
       if (!s) return [action, ['default']];
@@ -586,9 +587,12 @@
   }
   // The actions of a setting whose Undo the engine checks (as UNDOACTS, lib/control.sh, and UNDO_ACTIONS,
   // dashboard_server_base.py), and the steps of them among a change's steps, each [action, args], as its Undo sends them.
+  // A lanes step goes without its `from <lanes>` (lanesFrom, parts/rules-lanes.js): made again now, over the lanes it
+  // already saved, that guard would fail and the engine would refuse every Undo of it.
   const UNDO_CHECKED = new Set(['rules', 'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
-    'reviewer', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'standing', 'split-limits']);
-  const undoesOf = (steps) => steps.filter((s) => UNDO_CHECKED.has(s[0])).map((s) => [s[0], list(s[1]).map(String)]);
+    'reviewer', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'standing', 'split-limits', 'pick-models']);
+  const unguarded = (action, as) => (action === 'lanes' && as.indexOf('from') > 0 ? as.slice(0, as.indexOf('from')) : as);
+  const undoesOf = (steps) => steps.filter((s) => UNDO_CHECKED.has(s[0])).map((s) => [s[0], unguarded(s[0], list(s[1]).map(String))]);
   // Last change here of project repo loses its Undo when it is still the change of time at, whose Undo the engine refused
   // as another save changed its setting since: a later change's Undo, made since in this browser, stays.
   const undoGone = (repo, at) => {

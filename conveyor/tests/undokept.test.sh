@@ -57,4 +57,36 @@ t_undokeptpack() {
   out=$(CONVEYOR_UNDOES='[["standing",["asked-fix","on"]]]' loop auto standing asked-fix off 2>&1) \
     && [ "$(jq -c .auto.standing "$R/.conveyor/project.json")" = '["review-retry"]' ] \
     || fail "CONVEYOR_UNDOES=[[standing,[asked-fix,on]]] auto standing asked-fix off was refused, or cut review-retry: $out; $(jq -c .auto.standing "$R/.conveyor/project.json")"
+  # Bug it catches too: the Undo of an Auto-pick models by card group save (pick models) wrote the old Reviewer list
+  # with no check, over a newer list saved in another tab. F2's proof: one tab adds a model to the Reviewer list, another
+  # tab adds a different model, then the first tab's Undo.
+  tune '.models.allowed.codex += ["gpt-6-sol", "gpt-6-luna"]'
+  rev() { jq -c '.pick.reviewer' "$R/.conveyor/project.json"; }
+  loop pick models reviewer gpt-6-sol > /dev/null && loop pick models reviewer gpt-6-sol gpt-6-luna > /dev/null || fail "the Reviewer lists could not be saved"
+  out=$(CONVEYOR_UNDOES='[["pick-models",["reviewer","gpt-6-sol"]]]' loop pick models reviewer clear 2>&1); [ $? = 3 ] \
+    && [ "$(rev)" = '{"gpt-6-sol":{},"gpt-6-luna":{}}' ] \
+    || fail "CONVEYOR_UNDOES=[[pick-models,[reviewer,gpt-6-sol]]] pick models reviewer clear over gpt-6-luna added in another tab was not refused with exit 3 and nothing changed: $out; reviewer $(rev)"
+  out=$(CONVEYOR_UNDOES='[["pick-models",["reviewer","gpt-6-sol","gpt-6-luna"]]]' loop pick models reviewer gpt-6-sol 2>&1) \
+    && [ "$(rev)" = '{"gpt-6-sol":{}}' ] \
+    || fail "an Undo of pick models with no save since was refused, or did not save: $out; reviewer $(rev)"
+}
+
+# Bug it catches: the Undo of a lanes shape (All open, `lanes edit <next> from <held>`) was refused with no save since,
+# as its change, made again with its `from` over the lanes it already saved, failed; the Board now sends it without
+# `from`. And the Undo of `judge rare P2` wrote `judge rare none` over P3 turned on in another tab.
+t_undokeptlanesrare() {
+  setup '[]'
+  local out
+  lanes() { loop control | jq -c .lanes; }
+  loop control cap 2 > /dev/null && loop control lanes '[["issue"],["test"]]' > /dev/null \
+    && loop control lanes edit '[[],[]]' from '[["issue"],["test"]]' > /dev/null || fail "the setup's lanes were refused"
+  out=$(CONVEYOR_UNDOES='[["lanes",["edit","[[],[]]"]]]' loop control lanes edit '[["issue"],["test"]]' from '[[],[]]' 2>&1) \
+    && [ "$(lanes)" = '[["issue"],["test"]]' ] || fail "the Undo of All open with no save since was refused, or did not save: $out; lanes $(lanes)"
+  loop control lanes edit '[[],[]]' > /dev/null && loop control lanes '[["red"],[]]' > /dev/null  # All open, then another tab
+  out=$(CONVEYOR_UNDOES='[["lanes",["edit","[[],[]]"]]]' loop control lanes edit '[["issue"],["test"]]' 2>&1); [ $? = 3 ] \
+    && [ "$(lanes)" = '[["red"],[]]' ] || fail "the Undo of All open over another tab's lanes was not refused with exit 3: $out; lanes $(lanes)"
+  rare() { loop control | jq -c .judgeRare; }
+  loop control judge rare P2 > /dev/null && loop control judge rare P2 P3 > /dev/null || fail "the rare levels could not be saved"
+  out=$(CONVEYOR_UNDOES='[["judge",["rare","P2"]]]' loop control judge rare none 2>&1); [ $? = 3 ] && [ "$(rare)" = '["P2","P3"]' ] \
+    || fail "CONVEYOR_UNDOES=[[judge,[rare,P2]]] control judge rare none over P3 was not refused with exit 3: $out; judgeRare $(rare)"
 }
