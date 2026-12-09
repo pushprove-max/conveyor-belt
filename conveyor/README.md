@@ -2482,13 +2482,19 @@ that run gives no result for it either, the card is blocked with "the proof run 
 <the run's last lines>", with no second build session and no review. The review is shown the check's
 result. When a fix, test-fix or rebase session changes a test file that the check proved, the check runs again before
 the next review or landing. When it does not hold then, the card is blocked with its reason. A card whose issue is not a bug, and a build that left no change, are not checked. A main-red fix card is
-checked by the cases that main fails, not by its tests (the **main** verdict, above). A change to test files
-alone (every path it changes is a test file, as in a fix to a test that main made wrong) is not checked either: it has
-no fix to take out, so its tests would run on the same code and pass, and the card would be blocked though correct.
+checked by the cases that main fails, not by its tests (the **main** verdict, above). A change with no
+product code is not checked either. Such a change has test files (the paths that the pack's `tests.patterns`
+match, test helpers in a test folder too) and nothing else but test helpers beside them and `.conveyor/project.json`,
+as in a fix to a test that main made wrong. A test helper beside a test file is a file in the same folder that a
+changed test file names by its name without its extension, and that no other file names but a test file and the pack.
+It has no fix to take out, so its tests would run on the same code and pass, and the card would be blocked though
+correct. Its `bugproof` line (result `skipped`) has the reason "the change has no product code", the card goes on to
+its review, and its Test step runs the changed test files. A change to `.conveyor/project.json` with no test file is
+checked.
 A change to test files and to pages (`.md`, `.txt`, `.rst`) that no changed test names is not checked either. Such a
 page is one that the test map and `.conveyor/test-links.json` give no test, and whose file name no test that the
 change changes names. A test that the change does not change can still read it. A page that they link to a test, or that a changed test names, can be the fix, so a change
-to that page is checked. The result says the change is test-only, and the card's `bugproof`
+to that page is checked. The result says the change is test-only but for those pages, and the card's `bugproof`
 line (result `skipped`) gives the reason. The review judges whether each changed test still checks what it was
 written to check. A change that changes only comments in its product files, with or without test files, is
 not checked either, as a comment changes no behaviour and no test of it can fail without the fix. Only

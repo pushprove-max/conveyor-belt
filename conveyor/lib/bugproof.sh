@@ -265,10 +265,11 @@ mapadd() { # <worktree> <main worktree>
 # <file>: <the run's last lines>" and the check fails with exit 2 (the card is blocked, as a build session cannot
 # repair the runner). A run that cannot be made (no worktree in BUGPREPS tries, bugprep(), or the files do not apply)
 # blocks the card (exit 2), as a build session cannot repair it and a check that did not run proves nothing (a change
-# with no test file too, as its issue's Done-when tests run there): the result's first line says so. A change to test files alone (a test fix for a
-# red main), or to test files and pages that no changed test names (pagesonly()), is not run and fails nothing (its card's
-# `bugproof` line, result skipped, says why): with no fix to take out, its tests run on the same code and pass. The result
-# says it is test-only, and the review judges its tests. So is a change to product files whose part in them is comments
+# with no test file too, as its issue's Done-when tests run there): the result's first line says so. A change to test files alone, with or without
+# test helpers beside them and the pack (productchange(); a test fix for a red main), or to test files and pages that no changed test names (pagesonly()), is not run and
+# fails nothing (its card's `bugproof` line, result skipped, says why): with no fix to take out, its tests run on the
+# same code and pass. The result says it has no product code, or is test-only but for those pages, and the review
+# judges its tests. So is a change to product files whose part in them is comments
 # only (commentsonly()), with or without test files: no test of a comment can fail without it. The result says it is
 # comments only, and the review judges it.
 # A change with no test file of its own is proved by the test
@@ -280,6 +281,38 @@ mapadd() { # <worktree> <main worktree>
 # check is skipped and holds: the result and the card's `bugproof` line (result skipped) say why; when it names none and
 # the change selects a test, the card has no test (NOTEST).
 # A main-red fix card is not checked so: its proof is main's own failing cases (redproof(), its exits too).
+# The paths of <worktree>'s staged change that are product code for bugproof(), one a line: each changed path, deleted
+# ones too, but its test files (testpaths()), a test helper beside one (testside()) and the pack. With no changed test
+# file, the pack and each other path are product code: a change to the pack alone is a fix the check proves. Fails when
+# the change or the pack cannot be read. Bug: a test helper beside its test, and the pack, were taken for product code
+# (#3147).
+productchange() { # <worktree>
+  local all t r f
+  all=$(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- 2>/dev/null) || return 1
+  [ -n "$all" ] || return 0
+  t=$(testpaths <<<"$all") && r=$(testpaths -v <<<"$all") || return 1
+  [ -n "$t" ] || { printf '%s\n' "$all"; return 0; }
+  while IFS= read -r f; do
+    [ -z "$f" ] || [ "$f" = "${PACK#"$MAIN"/}" ] || testside "$1" "$f" "$t" || printf '%s\n' "$f"
+  done <<<"$r"
+}
+# Whether <path>, a changed file of <worktree> that is no test file, is a test helper beside the changed test files
+# <tests> (one a line): it is in the folder of one of them that names it by its name without its extension, as a word
+# (as an import does, testreaders()), and no tracked file but a test file, the pack and itself names it so
+# (hooks/units-load.helpers.mjs beside hooks/units-lines.test.mjs). A product file beside its test is named by the
+# code or the settings that use it, so it stays product code; so does a path that cannot be read.
+testside() { # <worktree> <path> <tests>
+  local s=${2##*/} d n x
+  s=${s%.*}; [ -n "$s" ] && [ -f "$1/$2" ] || return 1
+  d=$(dirname "$2")
+  while IFS= read -r x; do
+    [ -n "$x" ] && [ "$(dirname "$x")" = "$d" ] && [ -f "$1/$x" ] && grep -qwF -e "$s" "$1/$x" && n=1 && break
+  done <<<"$3"
+  [ -n "${n:-}" ] || return 1
+  n=$(git -C "$1" -c core.quotePath=false grep -lwF -e "$s" 2>/dev/null; [ $? -le 1 ]) || return 1
+  n=$({ grep -vxF -e "$2" -e "${PACK#"$MAIN"/}" <<<"$n" || [ $? = 1 ]; } | testpaths -v) || return 1
+  [ -z "$n" ]
+}
 bugproof() { # <card> <worktree> <issue json>
   local mwt=$CARDS/mainrun/$1.unfixed fs=() tf=() ta=() ins=() iks=() nf=() f k out rc fx held='' sha='' why nr='' sh='' stop='' cn pg=''
   rm -f "$2.unfixed"; BUGWHY=$UNFIXED; buglock "$2"; bugkeep "$2"
@@ -298,17 +331,17 @@ bugproof() { # <card> <worktree> <issue json>
   # A push block's fix card (redfix.sh pushred()), with or without cases, is checked as any bug card: its cases passing
   # on main would close it (redproof() exit 3) while the push check still fails.
   ! jq -e --arg c "$1" 'any(.reds[]?; .card == $c and .push == null)' "$MAINRED" >/dev/null 2>&1 || { ! linksonly "$1" "$2" || return 0; redproof "$1" "$2"; return; }
-  # A change to test files alone (every changed path, deleted ones too, is a test file: testpaths()) has no fix to take out:
-  # its tests would run on the same code and pass, so it is not run. The review is told, and judges the tests.
-  # The paths are counted, not tested with grep -q: under pipefail its early exit could fail the pipe and pass a change
-  # with a source file as test-only. A diff that cannot be read, or a pack that cannot, counts as a change with one.
-  # So is a change to test files and pages that no changed test names (pagesonly()). Its card's `bugproof` line (result
-  # skipped) says why (#1819).
-  if out=$(git -C "$2" diff --cached --name-only --no-renames -z HEAD -- 2>/dev/null | testpaths -vz | tr -cd '\000' | wc -c) \
-    && [ "$((out))" = 0 ] || pg=$(pagesonly "$2"); then
-    why='the change is test-only: every file it changes is a test file, so it has no fix to take out'
+  # A change with no product code (productchange() prints no path: test files, test helpers beside them, and the pack
+  # with them, as a noCache mark for a test file) has no fix to take out: its tests would run on the same code and pass,
+  # so it is not run. The review is told, and judges the tests. Bug: a self-heals batch card of test-file fixes and a
+  # noCache mark in the pack was blocked as its tests passed without the fix (#3147). A change that cannot be read is
+  # checked. So is a change to test files and pages that no changed test names (pagesonly()). Its card's `bugproof`
+  # line (result skipped) says why (#1819).
+  if out=$(productchange "$2") && [ -z "$out" ] || pg=$(pagesonly "$2"); then
+    why='the change has no product code'
     [ -z "$pg" ] || why="the change is test-only but for pages that no changed test names (and that the test map and its links give no test: ${pg//$'\n'/, }), so it has no fix to take out"
-    { echo "${why^}, and its tests were not run on main's code."
+    k=$why; [ -n "$pg" ] || k="$why: every file it changes is a test file, a test helper beside one, or the pack, so it has no fix to take out"
+    { echo "${k^}, and its tests were not run on main's code."
       echo 'Judge whether each test it changes still checks what it was written to check.'; } > "$2.unfixed"
     record "$1" "$(jq -r '.number // 0' <<<"$3")" bugproof skipped "$(jq -cn --arg r "$why" '{reason: $r}')"
     return 0

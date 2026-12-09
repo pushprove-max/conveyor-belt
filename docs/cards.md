@@ -1321,6 +1321,14 @@ failing case before it changes code, then name the cause in its reply on a line
 `Cause: <file>:<line> <what is wrong>`. With the rule Only the Test step runs tests on, it asks for the failing case
 but not for a run. Each review of the card is shown the `Cause:` lines of the build's reply.
 
+The build check of a bug card is skipped for a change with no product code: one that changes test files (the paths
+that `tests.patterns` in `.conveyor/project.json` match, test helpers in a test folder too), with or without test
+helpers beside them and `.conveyor/project.json` itself. A test helper beside a test file is a file in the same folder
+that a changed test file names by its name without its extension, and that no other file names but a test file and
+the pack. The card's `bugproof` line shows `skipped` with the reason "the change has no product code", and the card
+goes on to its review. Its Test step runs the changed test files. A change to `.conveyor/project.json` with no test
+file gets the check.
+
 The build check of a bug card does not block a change that changes only comments in its `.js`, `.mjs`, `.cjs`, `.ts`,
 `.mts` or `.cts` product files, with or without a test file. Its result says the change is comments only, and the
 review judges each changed comment.
