@@ -56,7 +56,9 @@ _strip_arith_end() { # <index of the first `(` of a `((`>: sets strip_quoted's A
 strip_quoted() {
   local TEXT=$1 MARK=${2-} SPAN="" OUT="" MODE=code CHAR NEXT PREV="" I DEPTH=0 TAG="" DASH="" LINE="" AEND=0 K
   local NAMES=${4-} RAW="" WAS S KEEP="" RUN
-  local -a STACK=()
+  # TAG and DASH are the here-document whose body is read now; QT and QD hold the ones opened after it on its line,
+  # whose bodies follow it in order, as bash reads them.
+  local -a STACK=() QT=() QD=()
   for ((I=0; I<${#TEXT}; I++)); do
     # Data up to the next character its mode acts on is taken in one step: a step a character made a 45 KB quoted
     # argument take minutes, past the hook's time limit. The character it stops at is read below as before.
@@ -88,7 +90,11 @@ strip_quoted() {
         if [ "$CHAR" = $'\n' ]; then
           # Where bash ends it: the end word alone, after tabs only under `<<-`.
           # An indented look-alike is body, or the prose after it reads as code.
-          { [ "$LINE" = "$TAG" ] || { [ -n "$DASH" ] && [ "${LINE#"${LINE%%[!	]*}"}" = "$TAG" ]; }; } && { MODE=code; TAG=""; OUT+=$CHAR; }
+          # The next here-document opened on the same line starts its body on the line after this end line.
+          if [ "$LINE" = "$TAG" ] || { [ -n "$DASH" ] && [ "${LINE#"${LINE%%[!	]*}"}" = "$TAG" ]; }; then
+            if [ "${#QT[@]}" -gt 0 ]; then TAG=${QT[0]}; DASH=${QD[0]}; QT=("${QT[@]:1}"); QD=("${QD[@]:1}")
+            else MODE=code; TAG=""; OUT+=$CHAR; fi
+          fi
           LINE=""
         else LINE+=$CHAR; fi ;;
       code)
@@ -111,14 +117,16 @@ strip_quoted() {
                  [ -z "${3-}" ] || [[ ${TEXT:I:80} =~ $_STRIP_PLAIN_END ]] || printf '%s\n' "${T%%$'\n'*}" >&2
                  T=""
                  [ "${TEXT:J:1}" = '-' ] && { J=$((J+1)); D=1; }
-                 while [ "${TEXT:J:1}" = ' ' ]; do J=$((J+1)); done
+                 while [ "${TEXT:J:1}" = ' ' ] || [ "${TEXT:J:1}" = $'\t' ]; do J=$((J+1)); done
                  # An end word is plain here: bash-guardrails.sh refuses every other one.
                  while :; do
                    local C=${TEXT:J:1}
                    case "$C" in ''|' '|$'\t'|$'\n'|';'|'&'|'|'|'('|')'|'<'|'>') break ;; "'"|'"'|'\') Q=1 ;; *) T+=$C ;; esac
                    J=$((J+1))
                  done
-                 [ -n "$T" ] && { TAG=$T; DASH=$D; }
+                 if [ -z "$T" ]; then :
+                 elif [ -z "$TAG" ]; then TAG=$T; DASH=$D
+                 else QT+=("$T"); QD+=("$D"); fi
                  local SEGT=${OUT##*[;&|()$'\n']}
                  [ -n "$T" ] && [ -n "$Q" ] && [ "$DEPTH" = 0 ] && [ "${#STACK[@]}" = 0 ] && [ -n "$NAMES" ] \
                    && [[ $SEGT =~ ^[[:space:]]*($NAMES)([[:space:]]|$) ]] || KEEP=1
@@ -140,7 +148,7 @@ strip_quoted() {
     [ "$WAS" != heredoc ] || [ "$MODE" != code ] || KEEP=""
   done
   if [ -z "$NAMES" ]; then printf '%s' "$OUT"
-  elif [ "$MODE" = heredoc ] && [ "$LINE" != "$TAG" ] && ! { [ -n "$DASH" ] && [ "${LINE#"${LINE%%[!	]*}"}" = "$TAG" ]; }; then
+  elif [ "$MODE" = heredoc ] && { [ "${#QT[@]}" -gt 0 ] || { [ "$LINE" != "$TAG" ] && ! { [ -n "$DASH" ] && [ "${LINE#"${LINE%%[!	]*}"}" = "$TAG" ]; }; }; }; then
     printf '%s' "$TEXT"
   else printf '%s' "$RAW"; fi
 }

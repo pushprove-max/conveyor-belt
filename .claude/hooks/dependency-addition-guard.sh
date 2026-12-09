@@ -86,8 +86,9 @@ cmd_approved() {
 
 # ran <command> -- the text bash runs, for the matchers below. A quoted
 # span is skipped only on a line where EVERY command is a sender, below: there
-# it is a message body, a commit message, an issue body. Any other line is
-# read whole (whole, below), so a form nobody listed is judged as an install:
+# it is a message body, a commit message, an issue body; and so is a note given
+# to a sender on a line whose other commands are each a NOTE_OK or a
+# NOTE_INSTALL (ran, below). Any other line is read whole (whole, below), so a form nobody listed is judged as an install:
 # the worst case is a false block, never a missed install. Past a false block:
 # put the text in a file (--body-file, -F).
 # A line is a senders' line when each command on it, between `;`, `&&`, `||`,
@@ -97,7 +98,7 @@ cmd_approved() {
 # the spans (the reader git-safety.sh uses): a one-word
 # span stays the word it is, a span of several words becomes $QUOTED.
 # Commands that only carry text; none runs a quoted word given to it.
-SENDERS='gh|git[[:space:]]+(commit|tag|notes|status|log|diff|show|add)|echo|printf|cat|rg|grep'
+SENDERS='gh|git[[:space:]]+(commit|tag|notes|status|log|diff|show|add)|echo|printf|cat|tee|rg|grep'
 # decision.sh carries text too, but a script path names any file: one the call, or an earlier call, wrote under that
 # name could run an install. So a run of it counts as a sender only when the file it names, read from the payload's
 # cwd, has the bytes of this plugin's own decision.sh, and the line runs nothing else and writes no file (no `>`):
@@ -113,6 +114,11 @@ real_decision() { # <path as written> -- true when it names a file with the byte
 }
 # Commands that may stand beside a note (ran, below): none runs a file or reads its input as commands.
 NOTE_OK='mkdir|cd|ls|wc|head|tail|exit|true'
+# An install of named packages may stand beside a note too: it stays in the text read, so the matchers below judge
+# its own names and not the note's. A word with `/` or `$`, or one that starts with `.`, can name a folder or a file
+# the call wrote (a quoted word reads as $QUOTED), so an install with one makes the line read whole; a scoped package
+# (@types/node, @openai/codex@1) is the one `/` allowed: its `@`, then one `/` between two words not led by `.`.
+NOTE_INSTALL='(npm|yarn|pnpm|pip3?|uv)[[:space:]]+(install|i|add)([[:space:]]+([^./$[:space:]][^/$[:space:]]*|@[^./$[:space:]][^/$[:space:]]*/[^./$[:space:]][^/$[:space:]]*))*[[:space:]]*'
 . "${BASH_SOURCE[0]%/*}/lib/strip-quoted.sh" 2>/dev/null || true
 ran() {
   local M=$'\x01' CODE SEG NOTES="" DEC="" OTHER=""
@@ -124,11 +130,11 @@ ran() {
   # its body, which the reader drops, so the whole command is read instead.
   # An end word is plain here: bash-guardrails.sh refuses every other one.
   # A line whose other commands are each one of NOTE_OK, which run no file and
-  # read no text as commands, is read whole less the body of each here-document
-  # with a quoted end word given straight to a sender (a note written to a
-  # file), so its prose is not read as an install. Any other command (a shell,
-  # an install, a script the line writes and then runs) makes the line read
-  # whole, the notes too.
+  # read no text as commands, or a NOTE_INSTALL, is read whole less the body of
+  # each here-document with a quoted end word given straight to a sender (a note
+  # written to a file), so its prose is not read as an install. Any other command
+  # (a shell, an install of a path, a script the line writes and then runs) makes
+  # the line read whole, the notes too.
   declare -F strip_quoted >/dev/null && CODE=$(strip_quoted "$1" "$M") || { whole "$1"; return; }
   if [[ $CODE != *'`'* && $CODE != *'$('* ]] && ! grep -qE "<<-?[[:space:]]*[^[:space:]$M<-]" <<<"${CODE//<<</ }"; then
     CODE=$(sed -E "s/$M([^[:space:]$M])/\1/g; s/$M/ \$QUOTED /g" <<<"$CODE")
@@ -140,7 +146,7 @@ ran() {
       fi
       OTHER=1
       [[ $SEG =~ ^[[:space:]]*($SENDERS)([[:space:]]|$) ]] && continue
-      [[ $SEG =~ ^[[:space:]]*($NOTE_OK)([[:space:]]|$) ]] || { whole "$1"; return; }
+      [[ $SEG =~ ^[[:space:]]*($NOTE_OK)([[:space:]]|$) || $SEG =~ ^[[:space:]]*($NOTE_INSTALL)$ ]] || { whole "$1"; return; }
       NOTES=1
     done < <(sed -E 's/[0-9]*[<>]&[0-9-]*//g; s/&&|\|\||[;|&()]/\n/g' <<<"$CODE")
     # A `>` that is not a copy to a numbered stream (`>&2`) writes a file, `>&file` too.
@@ -234,12 +240,12 @@ if [ "$TOOL" = "Bash" ]; then
   # command: with separators present, the approved first segment is stripped
   # and the REMAINDER re-enters matching, so `APPROVED=1 npm install ok &&
   # npm install sneaky` still blocks on sneaky. A card session (CONVEYOR_CARD) gets no prefix approval: the prefix is
-  # the owner's, and a card that wrote it would approve its own package.
+  # the owner's, and a card that wrote it would approve its own package. A line end is a separator too, and the lines
+  # are kept as they are, so a here-document after the approved command still has its end line for ran.
   if [ -z "${CONVEYOR_CARD:-}" ] && echo "$CMD" | grep -qE '^[[:space:]]*CONVEYOR_DEP_APPROVED=1[[:space:]]'; then
-    CMD=$(printf '%s' "$CMD" | tr '\n' ';')
     case "$CMD" in
-      *';'*|*'&'*|*'|'*)
-        CMD=$(printf '%s' "$CMD" | sed -E 's/^[[:space:]]*CONVEYOR_DEP_APPROVED=1[[:space:]][^;&|]*//')
+      *';'*|*'&'*|*'|'*|*$'\n'*)
+        CMD=$(printf '%s' "$CMD" | sed -E '1s/^[[:space:]]*CONVEYOR_DEP_APPROVED=1[[:space:]][^;&|]*//')
         RAN=$(ran "$CMD")
         ;;
       *) exit 0 ;;
