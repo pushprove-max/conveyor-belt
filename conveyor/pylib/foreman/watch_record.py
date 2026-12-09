@@ -189,8 +189,9 @@ def _last(rec):
 def keepkeys(rec, hist=True):
     """The reported keys that stay reported while the read cannot say whether their problem cleared: while gh did not
     list the open issues, health's before null (views.sh), the snapshot's open null (snapshot.sh); while the control
-    record changed after the snapshot was made (controlNewer: idle.idle_of() calls no such snapshot idle), the idle
-    keys, or the next two polls of the rebuilt snapshot woke again for the same idle state; while the history was
+    record changed after the snapshot was made (controlNewer: idle.idle_of() calls no such snapshot idle) and the
+    belt is still empty, the idle keys (a card on the belt ends the idle period: a kept key would hold the next idle
+    wake), or the next two polls of the rebuilt snapshot woke again for the same idle state; while the history was
     asked for and did not read (hist False: Record.history()), the owed-check keys, or the next good history read woke
     again for the same check."""
     v = _last(rec)
@@ -199,7 +200,8 @@ def keepkeys(rec, hist=True):
         return "|".join(keep)
     h = v.get("health")
     return "|".join(keep + ([] if not isinstance(h, dict) or h.get("before") is not None else ["before:"])
-                    + (["benefit:"] if v.get("open") is None else []) + (["idle"] if v.get("controlNewer") is True else []))
+                    + (["benefit:"] if v.get("open") is None else [])
+                    + (["idle"] if v.get("controlNewer") is True and v.get("belt") == [] else []))
 
 
 def ghread(rec):

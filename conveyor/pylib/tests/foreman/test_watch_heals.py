@@ -148,6 +148,14 @@ class KeptKeys(Watcher):
         self.assertIn("idle", self.keys({"controlNewer": True, "belt": []}, "acme/idle\n"))
         self.assertTrue(os.path.exists(f"{self.t}/conveyor-idle-acme.txt"), "the idle marker")
 
+    # Bug it catches: after an idle wake, `control now` starts a card and the kept snapshot (controlNewer) shows it on
+    # the belt; the idle key stayed reported, so when that card ended before the rebuilt snapshot read, the new idle
+    # period sent no wake.
+    def test_control_change_with_a_card_on_the_belt_drops_the_idle_key(self):
+        open(f"{self.t}/conveyor-idle-acme.txt", "w", encoding="utf-8").close()
+        self.assertNotIn("idle", self.keys({"controlNewer": True, "belt": [{"issue": 9, "step": "build"}]}, "acme/idle\n"))
+        self.assertFalse(os.path.exists(f"{self.t}/conveyor-idle-acme.txt"), "the idle marker")
+
     # Bug it catches: a history read that timed out dropped the owed-check row woken before (its issue pushed only in
     # the history), so its key left conveyor-reported.txt and the next good history read woke the same check again.
     def test_history_timeout_keeps_the_owed_key(self):
