@@ -1,7 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-# Case helpers of pickplan.test.sh: the pick's GitHub read held at a point the case controls, and the loop's pick turn
-# run beside it.
+# Case helpers of pickplan.test.sh: the pick plan's fixture (the cards with no GitHub issue, the plan's GitHub read,
+# the loop's pick turn) and a count of the picked lines.
 
+# The cards with no GitHub issue: each "<id> <time> [<body>]" an entry that waits to be picked.
+ppcards() {
+  mkdir -p "$ST/testactions" && jq -Rcn '{cards: [inputs | split(" ") | {title: "card \(.[0])", body: (.[2:] | join(" ") | if . == "" then "Do it." else . end), time: .[1], id: .[0], card: null, label: "Card"}]}' \
+    > "$ST/testactions/cards.json" || fail "the record of the cards with no GitHub issue was not written"
+}
 # The pick's GitHub read: by default the entry cF depends on other/repo#5, whose state the plan asks of gh
 # (farstates(), testpick()); else the gh call <test> matches, answered <answer>. Its first read signals $STUB/ingh,
 # then does <what the read does> (a slow GitHub, or a wait on $STUB/go, which it opens first so no signal is lost);
@@ -36,3 +41,5 @@ ppturn() { # <commands> [<before>]
     if read -r -t '"$lim"' -u "$ing" _; then '"$1"'; else echo "no GitHub read began"; fi
     printf "go\n" 1<> "$STUB/go"; wait'
 }
+# ppcount <issue>: the picked lines of <issue> in the card records.
+ppcount() { jq -s --argjson n "$1" '[.[] | select(.step == "picked" and .issue == $n)] | length' "$ST/cards.jsonl"; }

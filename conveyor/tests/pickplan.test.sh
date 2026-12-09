@@ -16,15 +16,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/pickplan.sh" # ppgh(), ppturn()
-
-# The cards with no GitHub issue: each "<id> <time> [<body>]" an entry that waits to be picked.
-ppcards() {
-  mkdir -p "$ST/testactions" && jq -Rcn '{cards: [inputs | split(" ") | {title: "card \(.[0])", body: (.[2:] | join(" ") | if . == "" then "Do it." else . end), time: .[1], id: .[0], card: null, label: "Card"}]}' \
-    > "$ST/testactions/cards.json" || fail "the record of the cards with no GitHub issue was not written"
-}
-# ppcount <issue>: the picked lines of <issue> in the card records.
-ppcount() { jq -s --argjson n "$1" '[.[] | select(.step == "picked" and .issue == $n)] | length' "$ST/cards.jsonl"; }
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/pickplan.sh" # ppcards(), ppgh(), ppturn(), ppcount()
 
 # Bug it catches: the pick read GitHub under the card records' lock (testpick()'s farstates() and tcparents()), so
 # every card's record write waited on GitHub. Here the plan's read of other/repo#5 takes 5 s (the slow GitHub the
@@ -163,7 +155,7 @@ t_pickplanbackparents() {
   # stale pdeps back in the record (the commit's tctake() drops it, so tcback() would else never see one); then the
   # real one runs. cW (parent #8, not picked) and cP stay out of the blocked set only if tcback() drops a stale pdeps
   # and gives a follow-up its own parent's lines alone.
-  fx_in 'PATH=$T/$CASE/bin:$PATH; eval "$(declare -f tcback | sed "1s/^tcback /pptcback /")"
+  fx_in 'PATH=$T/$CASE/bin:$PATH; FOLLOWUP=follow-up; eval "$(declare -f tcback | sed "1s/^tcback /pptcback /")"
     tcback() { : > "$T/$CASE/inback"; tcadd "" y "Do y." "" "Review follow-up of #7" "[\"follow-up\"]" 7 > "$T/$CASE/y" \
       && jq -c ".cards |= map(if .id == \"cP\" then .pdeps = \"Depends on: '"$a"'\" else . end)" "$TACARDS" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" && pptcback "$@"; }
     p=$(pick "" "" "[]") && echo "pick: $p"'
@@ -171,6 +163,11 @@ t_pickplanbackparents() {
   [ "$(grep '^pick: ' <<<"$out")" = 'pick: cZ 0 false' ] && [ -n "$y" ] && [ ! -e "$T/$CASE/ghcalls" ] \
     && [ "$(st 'select(.step == "blocked") | "\(.card) \(.waitsOn)"' | sort)" = "$(printf '%s\n' "cX $a" "$y $a" | sort)" ] \
     || fail "with #7's line naming shut A, the pick's give-backs did not block cX and cY ($y) on A alone, or asked GitHub ($(cat "$T/$CASE/ghcalls" 2>/dev/null)): $(st 'select(.step == "blocked")'): $out"
+  # Bug it catches: the picked line partshut() writes for a card it blocks named no origin (null), or a fixed one,
+  # though every picked line names its own (cardorigin(), lib/cardlanes.sh): cY has the follow-up label FOLLOWUP, so
+  # review-followup; cX has none, so other.
+  [ "$(st "select(.step == \"picked\" and (.card | IN(\"cX\", \"$y\"))) | \"\(.card) \(.origin)\"" | sort)" = "$(printf '%s\n' "cX other" "$y review-followup" | sort)" ] \
+    || fail "partshut()'s picked lines of cX and cY do not name their origin: $(st 'select(.step == "picked") | [.card, .origin] | @json' | paste -sd' ')"
   fx_in 'PATH=$T/$CASE/bin:$PATH; tcadd "" o "Do o.
 
 Depends on: '"$a"'" "" Card > "$T/$CASE/o" && tcback null ""; echo "back: $?"'

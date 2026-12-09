@@ -69,6 +69,7 @@
     "conveyor/tests/helpers/landas.sh",
     "conveyor/tests/helpers/lintgate.sh",
     "conveyor/tests/helpers/mainred.sh",
+    "conveyor/tests/helpers/pickplan.sh",
     "conveyor/tests/helpers/records.sh",
     "conveyor/tests/helpers/release.sh",
     "conveyor/tests/helpers/releaseboard.sh",
