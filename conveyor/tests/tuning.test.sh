@@ -24,6 +24,11 @@ tnncc() { # [<value>]
     tn_has() { [ "$1" = node ]; }
     tn_connect() { echo none; }; tn_kb() { echo 0; }
     tn_shellncc() { echo started >> "$T/$CASE/ncc.log"; echo; }
+    # The barrier: tuning() starts the probe in a process substitution and the real tn_nodecache does not read its fd
+    # when the cache is set, so the marker could land after the checks. Reading the fd to its end here waits for the
+    # stub probe to exit, after it wrote its marker; then the real check runs.
+    eval "tn_nodecache0() $(declare -f tn_nodecache | tail -n +2)"
+    tn_nodecache() { [ -z "${1-}" ] || cat <&"$1" > /dev/null; tn_nodecache0 "$@"; }
     tn_telemetry() { :; }; tn_proxy() { :; }; tn_pyhooks() { :; }; tn_shellhooks() { :; }; tn_mcp() { :; }
     tn_logs() { :; }; tn_disk() { :; }; tn_git() { :; }; tn_ipv() { :; }; tn_budgets() { :; }
     tuning | jq -c '{items: [.items[] | select(.id == "node-compile-cache") | .metric], fine: [.fine[] | select(.id == "node-compile-cache") | .metric]}'
