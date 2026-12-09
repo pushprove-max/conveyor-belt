@@ -27,7 +27,7 @@
 # ordered card goes before any other, the earlier in order first, then a card whose tests passed before one whose
 # tests have not (a waiting card whose change no longer fits main counts as not passed, for each card that reads it),
 # the one whose tests passed first (since) first, and otherwise the older pick (its picked line comes
-# first) goes first. This prints {on: that card, paths: the files they share}, naming of several such cards the one
+# first) goes first. This prints {on: that card, paths: the files they share, us: when it chose}, naming of several such cards the one
 # that goes first (an ordered one before any other). A card that is ready (ready()) does not wait for a waiting card
 # that goes before it only by those tests or its pick and is not ready: that card could not land yet anyway. So of the
 # cards whose changes do not apply together, only one at a time is past its claim on a file, even when a fix adds a file
@@ -65,11 +65,11 @@ claim() { # <card> <worktree> <the card's pid>; under the lock
   # Cards whose change applies together with this one are no overlap: left out here, as if they shared no file.
   git -C "$2" diff --cached --binary --no-renames > "$2.cpatch.new" || return 1
   if [ "$others" != '[]' ]; then
-    apart=$(together "$2.cpatch.new" "$mine" "$others" "$(cardpatch "$2" ':(exclude)*.md')") || return 1
+    apart=$(together "$2.cpatch.new" "$others" "$(cardpatch "$2" ':(exclude)*.md')") || return 1
     ready "$2" || notready=1
     # One jq (#595) for the three steps, its first line: the cards whose change applies with this one left out; then,
     # when this card is not ready and a card away (not back, nor red: waiting for main, which the main-red fix card
-    # changes) shares its files, each such card held, the others away left out; else every card away left out. Then each card left that shares its files, "<held> <card>".
+    # changes) shares its files, each such card held, the others away left out; else every card away left out. Then each card left that shares its files, "<held>\x1f<card>\x1f<its ready read, rs()>".
     # Ready, it does not wait behind a waiting card that shares its files and is not ready (it may wait on a card away):
     # unready, one a line. When the tests of each passed (rdy: "<card>\t<since>" lines, readysince()), for which goes first.
     # It makes readysince()'s read of each <worktree>.ready too (readyrows(), #595): its 2nd line this card's, then each.
@@ -119,7 +119,10 @@ claim() { # <card> <worktree> <the card's pid>; under the lock
   # pylib/claim/state.py (claim): its files and its wait on stdin, a line each, as one argument over 128 KiB fails to
   # start a program on Linux (a wait on 2,000 long paths).
   printf '%s\n%s\n' "$mine" "$w" | PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state claim "$CARDS" "$1" "$2" "$3" "{$kh}" "{$kn}" "$away" "$apart" || return 1
-  case $w in '{"on":'*) printf '%s' "$w" ;; esac
+  # A wait it prints carries us, the microsecond its claim chose it under the lock, for the live record (settle()): of
+  # two cards whose live records wait on each other, the one that chose its wait first is stale (waitof(),
+  # pylib/snapshot/snapbelt.py), even in one second.
+  case $w in '{"on":'*) printf '%s,"us":%s}' "${w%\}}" "${EPOCHREALTIME/[.,]/}" ;; esac
 }
 # claim()'s lines of the <worktree>.ready files, for its jq (rs()), with no jq (#595: claim() runs each turn of a wait):
 # "<card>\t<the file, its line ends as spaces>", the one at <worktree> with no card. JSON has no raw tab or line end in
@@ -302,18 +305,19 @@ parses() { # <worktree>
   rm -rf "$d"; return $rc
 }
 
-# The cards of <claims json> that share a file with <paths json> yet do not overlap the change in <patch>, whose own
+# The cards of <claims json> (claim()'s others, live() in pylib/claim/state.py) that share a file with this change (their
+# shared list) yet do not overlap the change in <patch>, whose own
 # lines are <id> (cardpatch()): that patch fits (fits()) onto main with the card's own change, as it stood at its claim
 # (<worktree>.cpatch), already merged there three-way, as ready() and the landing fit a change onto main. Their
 # documentation files (*.md) are left out of both, as claim() leaves them out (and <id> too). Printed as a json list of
 # cards. A card whose change does not merge onto main, or that has no such patch, overlaps on any shared file.
-together() { # <patch> <paths json> <claims json> <id>
+together() { # <patch> <claims json> <id>
   local d o l=''
   d=$(mktemp -d) || return 1
   if GIT_INDEX_FILE=$d/main git read-tree "refs/heads/$BRANCH" 2>/dev/null; then
-    for o in $(jq -r --slurpfile m <(printf '%s' "$2") '$m[0] as $m | .[] | select((.paths - (.paths - $m)) != []) | .card' <<<"$3"); do
+    for o in $(jq -r '.[] | select(.shared != []) | .card' <<<"$2"); do
       [ -e "$CARDS/$o.cpatch" ] && cp "$d/main" "$d/index" && GIT_INDEX_FILE=$d/index merge3 --exclude='*.md' "$CARDS/$o.cpatch" >/dev/null 2>&1 \
-        && GIT_INDEX_FILE=$d/index fits "$1" "$4" --exclude='*.md' >/dev/null 2>&1 && l+=$o$'\n'
+        && GIT_INDEX_FILE=$d/index fits "$1" "$3" --exclude='*.md' >/dev/null 2>&1 && l+=$o$'\n'
     done
   fi
   # None, as at most turns of a wait (claim()): the empty list with no jq (#595).
@@ -418,7 +422,7 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
       # One jq for both (#595): the list on its first line, then the live record; a list that does not read is none.
       t=''; { IFS= read -r behind && IFS= read -r t; } < <(jq -cn --slurpfile wf <(printf '%s' "$w") --arg at "$waited" --arg s "$5" --argjson wb "$wb" --arg bh "$behind" '
         $wf[0] as $w | ([$bh | try fromjson catch null | arrays] | first // [] | if index($w.on) then . else . + [$w.on] end) as $bh
-        | $bh, {step: $s, at: $at, last: (now | todate), turns: 0, waits: ($w | {on, paths}), waited: {before: $wb, behind: $bh},
+        | $bh, {step: $s, at: $at, last: (now | todate), turns: 0, waits: ($w | {on, paths, us}), waited: {before: $wb, behind: $bh},
         action: "waiting on card \($w.on), which changes the same files: \($w.paths | join(", "))"}' 2>/dev/null) || behind='[]'
       [ -z "$t" ] || { printf '%s\n' "$t" > "$3.live.tmp" && mv -f "$3.live.tmp" "$3.live"; } 2>/dev/null
       # It runs no check and no test while it waits on another card (the owner, 2026-11-25: cards that depend on each
@@ -612,23 +616,30 @@ testedhere() { local h t; h=$(git -C "$1" rev-parse HEAD 2>/dev/null) t=$(git -C
 # (RERUN_FF: the files the fast resolver merged, to which rerunsince() narrowed the list), a pass that does not hold
 # only as main changed a file it read with no conflict (no kept manifest of it reads a merged file or lists its folder)
 # is kept off too, its why saying so (#2172: bug, it was dropped, so its test ran again though only the tests of the
-# merged files may).
+# merged files may). The manifest read for that is the one the card's last run kept the file's pass under
+# (<worktree>.deps/.stored, cardstore()); with none there, each kept manifest of the file. Bug: an older pass of
+# another card's version of the test that read a merged file dropped this card's pass, which did not. Each is read
+# through tc_lines(): one it refuses drops the pass.
 sharedtests() { # <worktree> [<merged files, one a line>]
-  local f k c h mode fc TC_CMD keep=() clean=() drop=(); local -A skip=()
+  local f k c h mode fc TC_CMD keep=() clean=() drop=() ms=(); local -A skip=() own=()
   grep -q $'^main\t' "$1.rerun" 2>/dev/null || return 0
   packget test.cache mode test.fileCommand fc 2>/dev/null && [ "$mode" = manifest ] && [ -n "$fc" ] && cachedeps > /dev/null 2>&1 || return 0
   # shellcheck disable=SC2034 # TC_CMD is read by tc_digest() (lib/testcache.sh), through tc_check()
   TC_CMD=$(fullcmdkey "$1" "test.fileCommand: $fc") || return 0
   while IFS= read -r f; do [ -z "$f" ] || skip[$f]=1; done < <(tc_nocache)
   while IFS=$'\t' read -r k f c; do { [ "$k" = fail ] || { [ "$k" = off ] && [ -z "$c" ]; }; } && [ -n "$f" ] && skip[$f]=1; done < "$1.rerun"
+  while IFS=$'\t' read -r f k; do [ -z "$f" ] || own[$f]=$k; done 2>/dev/null < "$1.deps/.stored"
   while IFS= read -r f; do
     [ -n "$f" ] && [ -z "${skip[$f]:-}" ] || continue
     if tc_check "$1" "$f" 2>/dev/null; then keep+=("$f")
-    elif compgen -G "${ST:?}/testcache/v1/$(tc_key "$f")-*" > /dev/null; then
-      # clean: no kept manifest of it reads a merged file (F, M) or lists its folder (D); one that cannot be read drops it.
-      if [ -n "${2:-}" ] && M=$2 awk 'BEGIN { n = split(ENVIRON["M"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") { m[a[i]] = 1
+    elif k=$(tc_key "$f") && compgen -G "${ST:?}/testcache/v1/$k-*" > /dev/null; then
+      # clean: no manifest read (the run's own, else each kept) reads a merged file (F, M) or lists its folder (D).
+      if [ -n "${own[$f]:-}" ]; then ms=("$ST/testcache/v1/${own[$f]}"); [[ ${own[$f]} == "$k"-* && ${own[$f]} != */* ]] || ms=(-)
+      else ms=("$ST/testcache/v1/$k"-*); fi
+      if [ -n "${2:-}" ] && c=$(for h in "${ms[@]}"; do tc_lines "$h" || exit 1; done 2>/dev/null) \
+        && M=$2 awk 'BEGIN { n = split(ENVIRON["M"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") { m[a[i]] = 1
           p = a[i]; if (!sub(/\/[^\/]*$/, "", p)) p = "."; d[p] = 1 } }
-          (/^[FM] / && (substr($0, 3) in m)) || (/^D / && (substr($0, 3) in d)) { r = 1; exit } END { exit r }' "$ST/testcache/v1/$(tc_key "$f")"-*; then
+          (/^[FM] / && (substr($0, 3) in m)) || (/^D / && (substr($0, 3) in d)) { r = 1; exit } END { exit r }' <<<"$c"; then
         clean+=("$f"); else drop+=("$f"); fi
     fi
   done < <(awk -F'\t' '$1 == "pass" { print $2 }' "$1.rerun" | sort -u)
@@ -727,14 +738,14 @@ landrefused() { # <land()'s answer> <SECONDS at the land step's start> <land()'s
 # else a run with its lint line, gate land), the parse check after a three-way merge (parses()), its product checks
 # (checks()) and the project's checks (treecheck()) run on that tree (turnchecks()), within TURNCHECKSEC seconds; then
 # it lands, its tests not run again. Else the turn ends and t says why: STALE (main moved again, or the checks ran past
-# the limit: card() takes the path of a refusal as STALE once, its checks run again outside the turn) or REFITNO (a check failed: its landing gate, its parse
+# the limit, or it found no room under the card cap within it: card() takes the path of a refusal as STALE once, its checks run again outside the turn) or REFITNO (a check failed: its landing gate, its parse
 # check, its product checks and the project's checks run again and fix or block it, cardtest(), lib/cardland.sh). A move that did not
 # fit puts the change back on the commit it was on (STALE). Sets card()'s t (land()'s answer) and, after a three-way
 # merge, parsecheck. 0: landed; 1: not landed; 2: blocked (the change could not be put back). refitpid, the card's pid,
 # tells landone() of its first land() to take the turn (REFIT); its second land() takes none.
 # shellcheck disable=SC2034 # parsecheck is card()'s (lib/card.sh), read there after the fit
 landturn() { # <the card's pid, or empty: land() alone> <land()'s arguments>
-  local wt=$4 old fs o rc pid tm k refitpid=$1
+  local wt=$4 old fs o rc pid tm k nc refitpid=$1
   t=$(locked land "${@:2}") && return 0
   refitpid=''; [ "$t" = "$REFIT" ] || return 1
   old=$(git -C "$wt" rev-parse HEAD 2>/dev/null) || { locked turnfree "$2"; t=$STALE; return 1; }
@@ -748,15 +759,25 @@ landturn() { # <the card's pid, or empty: land() alone> <land()'s arguments>
   esac
   # The checks in the background, beside a timer of TURNCHECKSEC: the first to end decides. A bash before 5.3 takes a
   # job that ended off its job table, and `wait -n` then waits for the other: each wait first looks that both run.
-  ( turnchecks "$2" "$3" "$wt" "$rc" ) < /dev/null > /dev/null 2>&1 8>&- & pid=$!
+  # While they run the card counts against the cap: its land step's <worktree>.nocap goes (capmark(), lib/run.sh), and
+  # comes back once they passed, for its landing and the filing after it. Bug: with the mark there, the loop started
+  # another card past the cap while this one ran its checks. The loop may have given its slot to another card already:
+  # it asks for room (capask(), lib/cardland.sh) and its checks start once it has it, within the same limit. Bug: it
+  # ran them beside the card that took its slot, two cards at work under a cap of one.
+  nc=''; [ ! -e "$wt.nocap" ] || { nc=1; rm -f "$wt.nocap"; capask "$3" "$wt"; }
+  ( while [ -e "$wt.capheld" ]; do sleep "$LIVE"; done; turnchecks "$2" "$3" "$wt" "$rc" ) < /dev/null > /dev/null 2>&1 8>&- & pid=$!
   sleep "$TURNCHECKSEC" > /dev/null 8>&- & tm=$!
   while kill -0 "$pid" 2>/dev/null && kill -0 "$tm" 2>/dev/null; do wait -n "$pid" "$tm" 2>/dev/null || :; done
   if kill -0 "$pid" 2>/dev/null; then
     mapfile -t k < <(tree "$pid"); kill "${k[@]}" 2>/dev/null; wait "$pid" 2>/dev/null; rc=late
-    echo "conveyor: card $2: its checks on main as it is now ran past ${TURNCHECKSEC}s in its landing turn: it gives the turn back and runs them again"
+    if [ -e "$wt.capheld" ]; then
+      rm -f "$wt.capheld"
+      echo "conveyor: card $2: it found no room under the card cap within ${TURNCHECKSEC}s in its landing turn: it gives the turn back and waits for room"
+    else echo "conveyor: card $2: its checks on main as it is now ran past ${TURNCHECKSEC}s in its landing turn: it gives the turn back and runs them again"; fi
   else wait "$pid"; rc=$?; fi
   kill "$tm" 2>/dev/null; wait "$tm" 2>/dev/null
   [ "$rc" = 0 ] || { locked turnfree "$2"; if [ "$rc" = late ]; then t=$STALE; else t=$REFITNO; fi; return 1; }
+  [ -z "$nc" ] || printf 'land\n' > "$wt.nocap"
   t=$(locked land "${@:2}") && return 0
   locked turnfree "$2"; return 1
 }

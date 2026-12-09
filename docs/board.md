@@ -95,7 +95,7 @@ where they are). The machine head in Machine Pulse shows the machine's name unde
 machine**, the machine's state as a chip, then two measures. **Slots** shows "N of M" with a bar under it: the slots
 that all projects use, of the machine's limit. With no limit for the machine, the label is **Slots, no machine
 limit**. A card that lands uses a slot, but **Cards building** does not count it against the card cap, so the two
-figures can differ. **Cost today** shows today's cost of every project. A chip such as "2 steps have no price"
+figures can differ. A card that runs its checks again in its landing turn counts while they run. **Cost today** shows today's cost of every project. A chip such as "2 steps have no price"
 follows when steps have no price. Point at a measure to read its full words.
 When the all-projects daily dollar limit is on ([All projects](#all-projects)), the cost measure shows "$412.30 of
 $800.00" with a bar, and the **Cost today** tile shows "of $800.00" after its figure. On a desktop the name, the state

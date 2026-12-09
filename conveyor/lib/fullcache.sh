@@ -101,9 +101,11 @@ fullresult() { fullresults "$1" | grep -xF -- "$2"$'\tok' > /dev/null; } # <work
 # manifest tc_store() refuses keeps nothing, the reason on the run's output. The X lines of the run's own log folder,
 # <worktree>.testlog (CONVEYOR_TEST_LOG, made empty for each run: the runner reads back what it wrote there, such as
 # .conveyor/test-changed.sh's kept selection), and of a path in it, go first: they are not an input of the test. An X
-# line of any other path, one that only starts with that folder's name too, still keeps the pass out.
+# line of any other path, one that only starts with that folder's name too, still keeps the pass out. Sets FS_STORED:
+# "<file>\t<the name tc_store() kept its pass under>", a line for each pass kept.
 fullstore() { # <worktree> [<file never kept>...]
   local f r m; local -A no=()
+  FS_STORED=''
   for f in "${@:2}"; do no[$f]=1; done
   while IFS=$'\t' read -r f r; do
     m=$1.deps/${f//\//:}
@@ -111,6 +113,7 @@ fullstore() { # <worktree> [<file never kept>...]
     P="X $1.testlog" awk '$0 != ENVIRON["P"] && substr($0, 1, length(ENVIRON["P"]) + 1) != ENVIRON["P"] "/"' "$m" > "$m.own" \
       && mv -f "$m.own" "$m" || { rm -f "$m.own"; echo "conveyor: the pass of $f is not kept in the test cache"; continue; }
     tc_store "$1" "$f" "$m" 0 2>&1 || echo "conveyor: the pass of $f is not kept in the test cache"
+    [ -z "$TC_STORED" ] || FS_STORED+=$f$'\t'$TC_STORED$'\n'
   done < <(fullresults "$1")
 }
 # A card's run (tests(), lib/testrun.sh) under the read-manifest tracer: with the pack's test.cache "manifest" and
@@ -127,9 +130,11 @@ cardtrace() { # <worktree>
 # alone, so sharedtests() (lib/claim.sh) keeps its pass once main moves. Not kept: a file of the pack's noCache, one the
 # run ran only some cases of (testrec()'s ranCases, but those of its ranWhole: a runner logs each case of a file it
 # runs whole too) and one its list (<worktree>.rerun) keeps, fails or keeps off cases of
-# (`ok`, `fail` and `off` lines). The manifests then go, so a run again keeps none of this run's.
+# (`ok`, `fail` and `off` lines). The manifests then go, so a run again keeps none of this run's; what this run kept
+# stays in <worktree>.deps/.stored (fullstore()'s FS_STORED), for sharedtests() (lib/claim.sh) to read the pass of
+# this card's own run, until the next run under the tracer (cardtrace()).
 cardstore() { # <worktree> [traced: anything not empty]
-  local fc TC_CMD no=()
+  local fc TC_CMD no=() FS_STORED=''
   [ -n "${2:-}" ] && [ -d "$1.deps" ] || return 0
   # shellcheck disable=SC2034 # TC_CMD is read by tc_digest() (lib/testcache.sh), through tc_store()
   if packget test.fileCommand fc 2>/dev/null && [ -n "$fc" ] && TC_CMD=$(fullcmdkey "$1" "test.fileCommand: $fc"); then
@@ -137,7 +142,7 @@ cardstore() { # <worktree> [traced: anything not empty]
       testrec "$1" 0 0 | jq -r '(.ranWhole // [] | arrays) as $w | .ranCases // {} | objects | keys - $w | .[]' 2>/dev/null)
     fullstore "$1" "${no[@]}" >&2
   fi
-  rm -rf "$1.deps"; mkdir -p "$1.deps"
+  rm -rf "$1.deps"; mkdir -p "$1.deps" && printf '%s' "$FS_STORED" > "$1.deps/.stored"
 }
 # The files kept off, each `-- ok <file> (cached)`, on the run's output and in its log (a file of <worktree>.testlog,
 # else <worktree>.test), after a `TESTRUN files=<n>` line, so the suite's count (suiteprog()) holds them.

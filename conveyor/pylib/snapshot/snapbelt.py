@@ -6,6 +6,7 @@ from .jqv import (
     alt,
     capture,
     each,
+    fromdate_or,
     g,
     isnum,
     jadd,
@@ -32,20 +33,51 @@ def waitson(s, w):
     return {"card": w, "issue": n, "state": st}
 
 
-def stepof(c, ld):
+def waitof(s, c):
+    """The card c's live record waits on, or None. Each card writes only its own live record, each turn of its wait
+    (settle(), lib/claim.sh), so a read between two turns can find c waiting on h after h began to wait on c (h's
+    live us, the microsecond its claim chose the wait under the lock, later than c's): c's wait was chosen before h's
+    and ends at its next turn, so it shows as none. Bug: `foreman status` showed the two cards waiting on each other,
+    also when both waits were written in one second (their live records' times are whole seconds). A wait with no us
+    (an older engine's, or one for the landing turn) is ordered by h's live at, later than c's live last; in one
+    second that cannot order them, and both show."""
+    w = g(c, "live", "waits", "on")
+    if not truth(w):
+        return w
+    hl = next((g(h, "live") for h in s.c if h.get("result") == "" and h.get("card") == w), None)
+    return None if stalewait(c.get("card"), g(c, "live"), hl) else w
+
+
+def stalewait(card, lv, hl):
+    """True when the wait of card's live record lv, on the card whose live record is hl, is stale: hl waits on card,
+    and chose that wait later (waitof()). Also read by the live feed (pylib/watch.py live_cards())."""
+    if g(hl, "waits", "on") != card:
+        return False
+    mu, hu = g(lv, "waits", "us"), g(hl, "waits", "us")
+    if isnum(mu) and isnum(hu):
+        return hu > mu
+    at, last = fromdate_or(g(hl, "at")), fromdate_or(g(lv, "last"))
+    return at is not None and last is not None and at > last
+
+
+def stepof(c, ld, w):
     if ld:
         return "issue" if g(c, "x", "after") in ("issue", "issuefail") else "push"
-    if truth(g(c, "live", "waits", "on")):
+    if truth(w):
         return "waiting"
     if truth(c.get("proof")):
         return "proof"
     return alt(STEPOF.get(alt(g(c, "live", "step"), "")), g(c, "x", "at"))
 
 
-def liveof(c):
+def liveof(c, w):
+    """The live part of card c's row; w is its wait as waitof() reads it. A live record whose wait waitof() found stale
+    gives no action: its action names that wait. Bug: the Board showed "now: waiting on card ..." on a card whose
+    row waits on none."""
     lv, pf = c.get("live"), c.get("proof")
     if truth(lv):
-        return {"turns": lv.get("turns"), "lastOutputAt": lv.get("last"), "action": alt(lv.get("action"), None), "at": alt(lv.get("at"), None)}
+        a = None if truth(g(lv, "waits", "on")) and not truth(w) else alt(lv.get("action"), None)
+        return {"turns": lv.get("turns"), "lastOutputAt": lv.get("last"), "action": a, "at": alt(lv.get("at"), None)}
     if truth(pf):
         return {"turns": 0, "lastOutputAt": None, "action": alt(pf.get("action"), None), "at": alt(pf.get("at"), None)}
     return None
@@ -71,8 +103,9 @@ def followup(s, c):
 def beltrow(s, c):
     i, x, sf = s.i, alt(c.get("x"), {}), sofar(c)
     ld = x.get("after") is not None
-    st = stepof(c, ld)
-    w = alt(g(c, "live", "waits", "on"), None)
+    w = waitof(s, c)
+    st = stepof(c, ld, w)
+    w = alt(w, None)
     lm = g(c, "live", "model")
     log = each(x.get("log"), True)
     tl = [y for y in log if y.get("step") == "test"]
@@ -85,7 +118,7 @@ def beltrow(s, c):
             "offCap": c.get("offCap") is True and not ld,
             "model": alt(alt(lm, {"build": g(i["m"], "claude"), "fix": g(i["m"], "claude"), "review": g(i["m"], "codex")}.get(st)), None),
             "effort": alt(g(c, "live", "effort"), None) if truth(lm) else None, "tokens": sf["tokens"], "usd": sf["usd"], "usdKnown": sf["usdKnown"],
-            "notPriced": sf["notPriced"], "estimate": sf["estimate"], "reading": sf["reading"], "atEnd": sf["atEnd"], "live": liveof(c),
+            "notPriced": sf["notPriced"], "estimate": sf["estimate"], "reading": sf["reading"], "atEnd": sf["atEnd"], "live": liveof(c, w),
             "done": {"tokens": x.get("tokens"), "usd": c.get("usd"), **gp, "reading": any(y.get("step") != "test" for y in each(c.get("steps"))),
                      "step": begun(c, la)},
             "parent": s.parent(c), "reviews": reviews(c), "track": s.track(c, s.perr), "metrics": c.get("metrics"), "doneWhen": x.get("doneWhen"),

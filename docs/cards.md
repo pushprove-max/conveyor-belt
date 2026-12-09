@@ -1530,9 +1530,10 @@ first try has no `refused` line.
 When main moved after a card's tests passed, and the change that passed still applies to main, the card lands in one
 landing turn. It takes the landing turn, and its change goes onto main (a `fit` line). Its lint, its product checks and
 the project's checks (`test.checkCommand`) run there while it holds the turn. Then it lands in that turn, with no
-`refused` line and no second test run. Other cards wait for the turn. When those checks run for more than 120 seconds,
-the card gives the turn back. It gets a `refused` line with the reason `stale` and runs its checks again outside the
-turn. When a check fails there, the card goes back to its landing gate, as for any failed check, with no `refused`
+`refused` line and no second test run. Other cards wait for the turn. While those checks run, the card counts against
+the card cap. When the cap is full, the checks start only when there is room. When those checks run for more than 120
+seconds, or there is no room in that time, the card gives the turn back. It gets a `refused` line with the reason
+`stale` and runs its checks again outside the turn. When a check fails there, the card goes back to its landing gate, as for any failed check, with no `refused`
 line. A card whose change is not the one that passed its tests gets the `stale` line, and its tests run again. When its
 change on main would be another change (main holds some of its lines already), the card goes to the path for a
 conflict, and its tests run again.

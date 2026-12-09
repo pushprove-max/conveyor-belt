@@ -18,7 +18,8 @@ to build it.
 tab). A lower cap removes the lanes past it. With `keep` after the value, a cap that would remove a lane with kinds
 changes nothing and names that lane. The cap counts every card of the project on the belt, a card of `conveyor.sh land-branch` too, in any step: its brief, build, fix, review (with the
 judge), Test step or any wait. The only cards it leaves out are those that land or push, or have landed or pushed. A
-card that waits at its landing claim on another card still counts. A card whose landing fails (main moved, a conflict)
+card that waits at its landing claim on another card still counts, and so does a card that runs its checks in its
+landing turn: it waits for room under the cap before they start. A card whose landing fails (main moved, a conflict)
 counts again at once. Before it runs its checks or a session again, it waits until the count is under the cap and
 prints that it waits for room. The fix card of a red main does not wait: it goes on at once. `conveyor.sh shut`
 ends a card that waits for room. `conveyor.sh control stop` ends it too, but not a card that has filed the slices of its issue: that card goes on after the stop and finishes. A card that waits on such a card at its claim can lend its room to it: when its own

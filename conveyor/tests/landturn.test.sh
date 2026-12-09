@@ -164,6 +164,18 @@ t_landturnlate() {
   [ "$(git -C "$R" show main:a.txt | tail -n 1)" = six ] || fail "B landed though its checks ran past the limit"
 }
 
+# Bug it catches: B's checks in its turn ran with its land step's <worktree>.nocap standing, so the loop left B out of
+# its count against the card cap (offcap(), lib/run.sh) and started another card meanwhile. The product check notes
+# whether the mark stands as it runs on the fitted tree; after B lands, the mark is back (land) for its filing.
+t_landturnnocap() {
+  # shellcheck disable=SC2016 # expanded by the check, which runs in B's worktree with the case's STUB
+  turnland 'exit 0' '[ ! -e b.txt ] || { if [ -e "$PWD.nocap" ]; then echo mark; else echo none; fi; } >> "$STUB/capseen"' '.' \
+    'printf "land\n" > "$FXWT.nocap" || exit 3' 'echo "nocap after: $(cat "$FXWT.nocap" 2>&1)"'
+  grep -qx 'c7 landed: ' "$T/$CASE/run.out" || fail "B did not land in its turn: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/capseen" 2>&1)" = none ] || fail "B's .nocap mark stood while its checks ran in its landing turn: $(cat "$STUB/capseen" 2>&1)"
+  grep -qx 'nocap after: land' "$T/$CASE/run.out" || fail "B's .nocap mark was not put back after its checks passed: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: releasewait() (lib/push.sh) noted no wait, as landwait() notes its turn, so the land step's start
 # line gave none of the time the card waited for a release. A release holds RELHOLD for the first look and 30 s pass
 # before the next one finds it gone: the card's waits note a release wait of 30 s.

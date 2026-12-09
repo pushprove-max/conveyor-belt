@@ -5,6 +5,7 @@ snapshot every 30 s). Run by conveyor/unit/unit.sh when pylib/watch.py changes:
 PYTHONPATH=conveyor python3 -S -m unittest."""
 import fcntl
 import importlib
+import json
 import os
 import select
 import shutil
@@ -329,6 +330,23 @@ class PendingOutlivesFeed(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(d)), ['snapshot.json.lock', 'snapshot.json.times'])
         with open(os.path.join(d, 'snapshot.json.times'), encoding='utf-8') as f:
             self.assertEqual(f.read(), line)
+
+
+class LiveStaleWait(Base):
+    def test_a_stale_wait_s_action_is_not_laid_over_the_belt(self):
+        """Bug caught: the live line laid each card's live action over the belt, so the Board's "now:" showed c7
+        waiting on c8 after c8 chose (a later waits.us) to wait on c7: the wait the snapshot shows as none (waitof(),
+        snapshot/snapbelt.py). c7's action is none; c8's, a wait that holds, stays."""
+        s = self.stream()
+        s.belt = {c: {'card': c, 'step': 'waiting', 'landed': False, 'done': {'step': 'land'}} for c in ('c7', 'c8')}
+        s.models = {}
+        t = '2026-11-10T03:44:10Z'
+        for c, on, us in (('c7', 'c8', 1762746250100000), ('c8', 'c7', 1762746250500000)):
+            with open(os.path.join(self.cards, c + '.live'), 'w', encoding='utf-8') as f:
+                f.write(json.dumps({'step': 'land', 'at': t, 'last': t, 'turns': 0, 'waits': {'on': on, 'paths': ['a.txt'], 'us': us},
+                                    'action': f'waiting on card {on}'}))
+        got = {c: v['live']['action'] for c, v in s.live_cards().items()}
+        self.assertEqual(got, {'c7': None, 'c8': 'waiting on card c7'})
 
 
 if __name__ == '__main__':

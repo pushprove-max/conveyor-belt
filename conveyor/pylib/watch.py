@@ -686,6 +686,7 @@ class Stream:
             names = [n for n in os.listdir(self.cards) if n.endswith('.live')]
         except OSError:
             names = []
+        lives = {}
         for name in names:
             card = name[:-5]
             entry = belt.get(card)
@@ -696,9 +697,23 @@ class Stream:
                     live = json.load(f)
             except (OSError, ValueError):
                 continue
-            done = entry.get('done') or {}
-            if not isinstance(live, dict) or live.get('step') != done.get('step'):
+            if isinstance(live, dict):
+                lives[card] = live
+        for card, live in lives.items():
+            done = belt[card].get('done') or {}
+            if live.get('step') != done.get('step'):
                 continue  # a live record counts only while the card's last line is the start of that step
+            # A wait the card on the other side chose later is stale, as the snapshot reads it (waitof(),
+            # snapshot/snapbelt.py): its action, which names that wait, does not show. Bug: the Board's "now:" said the
+            # card waited on a card that waits on it.
+            wt = live.get('waits')
+            on = wt.get('on') if isinstance(wt, dict) else None
+            if isinstance(on, str) and on in lives:
+                # Here: the feed's start does not pay for the snapshot's modules.
+                from .snapshot.snapbelt import stalewait
+
+                if stalewait(card, live, lives[on]):
+                    live = dict(live, action=None)
             out[card] = self.lay(live, done, models)
         # A bug card's proof run (bugproof.sh bugproof()) has a live record of its own, in mainrun/<card>.unfixed.live;
         # it counts while the last snapshot shows that card's proof (snapshot.sh: no step started, the record there).
