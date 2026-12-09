@@ -55,9 +55,11 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | fix:* | te
     for tcx in "${@:2}"; do if [[ $tcx =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$ ]]; then tcids+=("$tcx"); else tcnums+=("$tcx"); fi; done
   fi
   # `now <card id>` (control()) reads the pick of the cards with no GitHub issue (nowrefuse(): testpick()) and releases
-  # a held one (testcardact()).
-  if [ "$tcact" = now ] && [[ ${2:-} =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$ ]]; then
-    { . "$HERE/lib/testaction.sh" && . "$HERE/lib/testcardact.sh"; } || exit 1
+  # a held one (testcardact()). `now <issue>` reads their record too (TACARDS): a card id of now that no entry names was
+  # shut, and takes no place (nowcards()).
+  if [ "$tcact" = now ] && [ -n "${2:-}" ]; then
+    . "$HERE/lib/testaction.sh" || exit 1
+    [[ ! ${2:-} =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$ ]] || . "$HERE/lib/testcardact.sh" || exit 1
   fi
   if [ ${#tcids[@]} != 0 ]; then
     for tcx in "${tcnums[@]}"; do [[ $tcx =~ ^[1-9][0-9]{0,8}$ ]] || { echo "conveyor: control $tcact: \"$tcx\" is neither an issue number nor a card id of a card with no GitHub issue; nothing changed" >&2; exit 2; }; done

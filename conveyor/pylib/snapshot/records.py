@@ -431,10 +431,11 @@ def openedby(i, owners):
     return {"login": login, "role": r, "pastContributor": r == "outside" and a in ("CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR")}
 
 
-def adopted(c, issues, fu, owners, landed, tc, fresh=False):
+def adopted(c, issues, fu, owners, landed, tc, fresh=False, fp=()):
     """adopted(): the control record c with adopt's holds added (landed: the landed issues, None when they cannot be
     read; tc: the names of TACARDS' entries while now lists a card id, else None; fresh: the list's read began after c
-    was last written, listnewer())."""
+    was last written, listnewer(); fp: the issues whose pins stay, fuparents(): those TACARDS' entries not picked yet
+    follow up, and those whose card still files its follow-ups, filingissues())."""
     def heldnew(i):
         r = openedby(i, owners)["role"]
         return r == "outside" or (r == "collaborator" and c.get("startCollaborator") != "queue")
@@ -465,7 +466,7 @@ def adopted(c, issues, fu, owners, landed, tc, fresh=False):
         c[k] = [x for x in c.get(k) or [] if x in opn or x > top]
     if landed is not None:
         c["forced"] = [x for x in c.get("forced") or [] if x in opn and x not in landed]
-        c["order"] = [x for x in c.get("order") or [] if isinstance(x, str) or ((x in opn or x > top) and x not in landed)]
+        c["order"] = [x for x in c.get("order") or [] if isinstance(x, str) or x in fp or ((x in opn or x > top) and x not in landed)]
     if tc is not None:
         c["now"] = [x for x in c.get("now") or [] if not isinstance(x, str) or x in tc]
     return c
@@ -481,27 +482,44 @@ def landedissues(f, cards):
     return out
 
 
+def filingissues(cards):
+    """The issues whose card still files its follow-ups (filingissues()): their last landed, filed or blocked line is a
+    landed line with filing."""
+    last = {}
+    for o in loads(cards):
+        i = o.get("issue")
+        if isinstance(i, int) and not isinstance(i, bool) and o.get("step") in ("landed", "filed", "blocked"):
+            last[i] = o.get("step") == "landed" and o.get("filing") is True
+    return [i for i, f in last.items() if f]
+
+
 def adoptnow(f, c, issues, err, fresh=False):
     """adopted() of the control record c, with what it reads of the records and of TACARDS (fresh: adopted()'s)."""
-    landed = None
+    landed, fp = None, []
     if c.get("forced") != [] or c.get("order") != []:
         try:
             (cards,) = ask(f.st, [("lines", ["cards"])])
             landed = landedissues(f, cards)
+            fp = filingissues(cards) if c.get("order") != [] else []
         except Exception:  # noqa: BLE001 - the records do not read: forced and order keep every issue
             print("conveyor: the landed issues cannot be read from the card records; forced and order keep every issue they list until they can", file=err)
     else:
         landed = []
     tc = None
+    p = os.path.join(f.st, "testactions", "cards.json")
+    if c.get("order") != [] and os.path.exists(p):
+        v = readjson(p)
+        fp += [] if not isinstance(v, dict) else [e.get("parent") for e in v.get("cards") or [] if isinstance(e, dict)
+                                                  and e.get("card") is None and isinstance(e.get("parent"), int)
+                                                  and not isinstance(e.get("parent"), bool)]
     if any(isinstance(x, str) for x in c.get("now") or []):
-        p = os.path.join(f.st, "testactions", "cards.json")
         if os.path.exists(p):
             v = readjson(p)
             tc = None if v is None else [x for e in v.get("cards") or [] if isinstance(e, dict)
                                          for x in [e.get("id"), e.get("card"), *(e.get("was") or [])] if isinstance(x, str)]
         else:
             tc = []
-    return adopted(c, issues, f.text("labels.followup"), f.get("owners") or [], landed, tc, fresh)
+    return adopted(c, issues, f.text("labels.followup"), f.get("owners") or [], landed, tc, fresh, fp)
 
 
 def ctlfacts(f):

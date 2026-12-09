@@ -1680,7 +1680,9 @@ filter hides some. **Move up** and **Move down** move it past the pinned issue o
 waits on another issue shows after the issues that are not pinned. When you sort the columns, the issues keep the
 sort and have no **Move up**, **Move down** or drag: choose **Column order** to move them. A card you drag from Held
 onto the sorted Queue is queued, but it gets no place in the order. The pinned card IDs show
-first and move only past each other.
+first and move only past each other. The pin of an issue goes when its card lands or the issue closes. It stays while
+that card files its review follow-ups, and while a follow-up card with no GitHub issue waits: that card gets the
+issue's place in the order.
 Each of these moves, and **Order first** in **All open issues**, sends all the pins of the order that the Board has with
 the new order, also the pins that it does not show, for example of a card that landed. If the build machine has other pins, for example a pin set in another tab that the Board does not show yet, it
 refuses the move and changes nothing: the line says "the pins changed since this order was worked out". Move the issue

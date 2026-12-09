@@ -41,6 +41,34 @@ class AdoptedHeld(unittest.TestCase):
         c = adopted(record([3, 5, 9], [3, 5, 9]), [issue(5), issue(7)], True)
         self.assertEqual((c["held"], c["startSeen"]), ([5, 9], [5, 9]))
 
+    def test_pin_kept_for_followup(self):
+        # Bug caught: a Board refresh (adoptnow()) dropped the pin of #20 once its card landed, while a review follow-up
+        # of #20 still took its place in the order from it: first while the card filed it (a landed line with filing
+        # and no filed line yet, so no entry names it), then while its entry in testactions/cards.json waits. #4,
+        # landed with no follow-up, loses its pin each time.
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+
+        class F:
+            st = tmp
+
+            def text(self, k):
+                return "conveyor-followup"
+
+            def get(self, k):
+                return None
+
+        lines = [json.dumps({"card": "c-4", "issue": 4, "step": "landed"}),
+                 json.dumps({"card": "c-20", "issue": 20, "step": "landed", "filing": True})]
+        c = dict(record([], []), order=[20, 4])
+        with mock.patch.object(records, "ask", lambda st, qs: (lines,)):
+            self.assertEqual(records.adoptnow(F(), dict(c), [issue(21)], io.StringIO())["order"], [20], "while #20 files")
+            lines.append(json.dumps({"card": "c-20", "issue": 20, "step": "filed", "followups": []}))
+            os.makedirs(os.path.join(tmp, "testactions"))
+            with open(os.path.join(tmp, "testactions", "cards.json"), "w", encoding="utf-8") as fh:
+                json.dump({"cards": [{"id": "c20261201T000001-t-0", "card": None, "parent": 20}]}, fh)
+            self.assertEqual(records.adoptnow(F(), dict(c), [issue(21)], io.StringIO())["order"], [20], "while it waits")
+
     def test_empty_list_drops_none(self):
         # Bug caught: with no open issue read, every number would count as closed and leave held.
         c = adopted(record([3, 5], [3, 5]), [], True)
