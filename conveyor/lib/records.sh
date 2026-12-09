@@ -435,10 +435,10 @@ outfirst() { # <worktree>
 # kept, and its err is kept only when the kept folder has it beside them. Each goes to <worktree>.events.first and
 # .err.first (.events.first-2 and on for a later review); block() moves them to the kept folder, as clean() does (leftkeep()).
 reviewleft() { # <worktree> <reviewkeep()'s note, or "">
-  local n=${2##*; its events are kept in } s='' i=1
+  local s='' i=1
   while [ -e "$1.events.first$s" ] || [ -e "$1.err.first$s" ]; do i=$((i + 1)); s=-$i; done
   if [ -z "$2" ] && [ -s "$1.events" ]; then mv -f "$1.events" "$1.events.first$s"; fi
-  if { [ -z "$2" ] || [ ! -e "$ST/kept/${n%.review*}/${n%.events}.err" ]; } && [ -s "$1.err" ]; then mv -f "$1.err" "$1.err.first$s"; fi
+  if ! kepterr "$2" && [ -s "$1.err" ]; then mv -f "$1.err" "$1.err.first$s"; fi
 }
 # The files reviewleft() set aside, moved to the card's kept folder as the card ends with no block() to move them
 # (clean(), lib/push.sh): a run again that passed lands the card, and control stop ends it. Bug: clean() removed

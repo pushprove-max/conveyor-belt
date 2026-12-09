@@ -65,8 +65,9 @@ reviewed() { # <worktree> <brief> [instructions]: prints and fails as review() d
   [ ! -e "$1.stalled" ] || n=1; [ $rc = 0 ] || kn=$(keptnote "$t")
   # The first attempt, kept from here until the review's line is written (began() drops it): a card stopped in the
   # pause records it alone (its events, read into it, go), one stopped in the second attempt records both. It is
-  # .firsttry.new until its events are gone, so stopped() never reads them on top of it.
-  printf '%s\n' "$x" > "$1.firsttry.new"; reviewleft "$1" "$kn"; rm -f "$1.spent" "$1.events"; mv -f "$1.firsttry.new" "$1.firsttry"; sleep "$REVIEW_PAUSE"
+  # .firsttry.new until its events are gone, so stopped() never reads them on top of it. Its err goes with them, kept or
+  # set aside by reviewleft(), so a stop in the pause keeps no err with no events (stopped(), reviewkeep()).
+  printf '%s\n' "$x" > "$1.firsttry.new"; reviewleft "$1" "$kn"; rm -f "$1.spent" "$1.events" "$1.err"; mv -f "$1.firsttry.new" "$1.firsttry"; sleep "$REVIEW_PAUSE"
   u=$(review "$@"); rc=$?
   [ $rc != 0 ] || [ "$(verdict "$1.review")" = none ] || { jq -c --argjson f "$x" --argjson n "$n" "$BOTHTRIES"' | if $n > 0 then .stalls = $n else . end' <<<"$u"; return 0; }
   [ $rc != 0 ] || { jq -c '{step: "review"} + .' <<<"$u" > "$1.spent"; kn=$(reviewkeep "$1" ""); u="the review ended without one clear verdict$kn"; }
@@ -125,6 +126,11 @@ keptnote() { # <reason text>
   local l=${1%%$'\n'*} n; [[ $l == *'; its events are kept in '* ]] || return 0; n=${l##*; its events are kept in }; n=${n%%[;[:space:]]*}
   [[ $n =~ ^[A-Za-z0-9._-]+\.review(-[0-9]+)?\.events$ ]] && printf '; its events are kept in %s' "$n"; return 0
 }
+# Succeeds when reviewkeep()'s <note> names kept events whose err the kept folder holds beside them; fails for no note
+# (reviewleft() in lib/records.sh, nostartsaid(), apitries() in lib/session.sh).
+kepterr() { # <reviewkeep()'s note, or "">
+  local n=${1##*; its events are kept in }; [ -n "$1" ] && [ -e "$ST/kept/${n%.review*}/${n%.events}.err" ]
+}
 # nostart()'s reason (NOSTART_WHY) with reviewkeep()'s note at the end of its first line, the CLI's words below it, for a
 # Claude or OpenCode review (a Codex review's reason holds none of its words: nostartsaid()). Bug: the reason was
 # NOSTART_WHY alone, so it no longer named the kept events file.
@@ -139,9 +145,9 @@ nostartkept() { # <reviewkeep()'s note>
 # With no err beside the kept events file (its copy failed), it says the words are in the kept events file or only in the err
 # that could not be kept: Codex can write a settings error to stderr alone, so the events file may not hold them.
 nostartsaid() { # <reviewkeep()'s note> <worktree>
-  local w=${NOSTART_WHY%%$'\n'*} k=kept/${2##*/} n=${1##*; its events are kept in } where='its words in the kept events or err file' h
+  local w=${NOSTART_WHY%%$'\n'*} k=kept/${2##*/} where='its words in the kept events or err file' h
   if [ -n "$1" ]; then
-    [ -e "$ST/kept/${n%.review*}/${n%.events}.err" ] || where='its words, in the kept events file or only in its err that could not be kept,'
+    kepterr "$1" || where='its words, in the kept events file or only in its err that could not be kept,'
     printf '%s%s' "${w//its words below/$where}" "$1"
   elif [[ $w == *'its words below'* ]]; then
     # h: the cause and exit, up to the last "): " before the words (nostart()'s "<cause> (<exit>): <todo>"); the step
