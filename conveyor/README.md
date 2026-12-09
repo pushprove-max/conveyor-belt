@@ -320,7 +320,7 @@ next `run` or `serve` stops those processes, says so on one line and takes the l
   of the commit the loop started on, and each card uses the files of the commit it starts on, so a commit that changes a program file and the code that runs it does not
   stop the picks. When the pick's jq program
   `conveyor/jq/upnext.jq` does not compile on stale code, the loop names that file and its commit, and restarts on the
-  new code at that turn without that wait. A push that runs still goes first. A new commit of the loop's checkout, or a commit taken while the
+  new code at that turn without that wait. A push that runs still goes first, and so does the self-heals upkeep job (see `turnask` below). A new commit of the loop's checkout, or a commit taken while the
   project follows the plugin's releases or `main`, makes the code stale unless the loop can read which files the
   commit changes and none of them is engine code. Engine code is each file that the loop or its cards run or read from
   the engine: a file under `conveyor/` (the card rules in `conveyor/rules/` too), `shim.sh`, a guard hook in
@@ -330,7 +330,10 @@ next `run` or `serve` stops those processes, says so on one line and takes the l
   `conveyor/lib/test-*.md` files and `conveyor/README.md` are not engine code. After a commit that changes no engine code, the loop goes on picking with no restart and says
   so.
 - `turnask` gets what the pick reads: the open issues, the urgent and main-red cards, and the blocked cards whose
-  issue is closed.
+  issue is closed. Before that, it marks the parked findings of the self-heals list as harm, because the pick of the
+  same turn reads them. The other upkeep of the self-heals list runs as one job beside the turns, and the pick does
+  not wait for it. The loop starts that job when none runs, at most once a minute. A stop of the loop ends the job
+  too. A restart on new code and the end of a `run` wait for the job to end.
 - `turnpicks` picks an issue and starts its card, then picks again while the belt is below the cap, so one turn can fill
   the free slots. Each further pick reads the cap again from the control record, stops while a session's API-side
   error is fresh, and makes every check the first pick made. The turn ends at the first pick that starts no card, and
@@ -601,7 +604,7 @@ reason. A sort that cannot read the open issues logs nothing, so the loop tries 
 An entry of the self-heals list that no batch card holds, and that nobody saw again, leaves the list after the days of the Rules setting `healsdays`
 (`conveyor.sh control rules healsdays=<1-3650>`). An entry of effect `harm` does not expire, and a parked `cleanup` entry (a follow-up kept on the list for a harm batch card) does not either. A finding is seen again when the judge rules the same finding, its Proof aside, of a later card (`harm` for its Proof's logs too), or the sort does: the entry is then of that card.
 The entry moves to `healsdropped.jsonl` of the state folder with the date it left and the reason `expired`. A finding that the sort or a review sorts to the list again later takes its entry back from there. An entry with no date is dated at the loop's next check, so it stays for the age.
-An entry that a shut batch card gave back counts its days from that day, and the docs list never expires. The loop checks the list at each turn.
+An entry that a shut batch card gave back counts its days from that day, and the docs list never expires. The loop checks the list at most once a minute, in its self-heals upkeep job.
 An open entry that a landed card fixes on main leaves the list after that landing, of any effect. After a landing, the loop checks each open entry whose
 finding names a file that the card changed: the entry stays when main still has the line its Proof quotes, and else the judge says whether main still has
 the problem. A fixed entry moves to `healsdropped.jsonl` with the reason `fixed` and the id of the landed card. An entry that a batch card holds is not checked,
@@ -3545,8 +3548,13 @@ lets no more issues start in this turn: the issues it judged have started or got
 text of an issue while the check ran), `empty` (no card or issue is ready), `none` (no pick for a different reason,
 for example a pause or a limit) or
 `nopick` (the turn made no pick). `parts`
-gives the seconds of each part of the turn: `open`, `ended`, `side`, `count`, `ask`, `restart`, `picks`, `overlap`
-(the same-file check, not in `picks`) and `wait`. A part that the turn did not get to is 0.
+gives the seconds of each part of the turn: `open`, `ended`, `side`, `count`, `restart`, `healsparked`, `issues`,
+`healsrejudge`, `healsfixed`, `healscheck`, `healsexpire`, `healssweep`, `picks`, `overlap` (the same-file check, not
+in `picks`) and `wait`. A part that the turn did not get to is 0. `healsparked` marks the parked findings of the
+self-heals list, and `issues` reads what the pick reads. `healsrejudge`, `healsfixed`, `healscheck`, `healsexpire` and
+`healssweep` are the steps of the self-heals upkeep job, which runs beside the turns. Their seconds go to the first
+turn that finds the job ended, and they are not in that turn's `sec`. A line written before these parts existed has
+one part `ask` in place of `healsparked`, the upkeep steps and `issues`.
 `conveyor.sh history turns --last <n>` prints the median and the p90 seconds of each part over the last `<n>` turns.
 With no `--last`, it uses the last 100 turns. A part that no line has shows `-`.
 

@@ -68,8 +68,8 @@ t_turnwaitadopted() {
 # pid 1, a pid used again by a process that is no job of this shell. Only the card counts, and the run may end once it
 # has ended.
 t_runghostjob() {
-  eval "$(sed -n '/^cardsrun() {/,/^}/p; /^runends() {/,/^}/p' "$SRC/lib/run.sh")"
-  declare -f cardsrun runends >/dev/null || fail "no cardsrun() or runends() in lib/run.sh"
+  eval "$(sed -n '/^cardsrun() {/,/^}/p; /^runends() {/,/^}/p; /^upkeeps() {/p' "$SRC/lib/run.sh")"
+  declare -f cardsrun runends upkeeps >/dev/null || fail "no cardsrun(), runends() or upkeeps() in lib/run.sh"
   # shellcheck disable=SC2034 # took, serve and waits are read by the cardsrun() and runends() under test
   local -A mine=() took=()
   # shellcheck disable=SC2034
@@ -96,8 +96,8 @@ t_runghostjob() {
 # and runends() never let the second `run` end: it waited one POLL after another. Here a live job no name holds runs
 # beside one card; only the card counts, and once it has ended the run may end.
 t_runstrayjob() {
-  eval "$(sed -n '/^cardsrun() {/,/^}/p; /^runends() {/,/^}/p' "$SRC/lib/run.sh")"
-  declare -f cardsrun runends >/dev/null || fail "no cardsrun() or runends() in lib/run.sh"
+  eval "$(sed -n '/^cardsrun() {/,/^}/p; /^runends() {/,/^}/p; /^upkeeps() {/p' "$SRC/lib/run.sh")"
+  declare -f cardsrun runends upkeeps >/dev/null || fail "no cardsrun(), runends() or upkeeps() in lib/run.sh"
   # shellcheck disable=SC2034 # took, serve, pusher, waits and prober are read by the cardsrun() and runends() under test
   local -A mine=() took=()
   # shellcheck disable=SC2034

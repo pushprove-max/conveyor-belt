@@ -304,7 +304,7 @@ t_healsexpireturn() {
   judging '[]'
   hline h-old F-old '{"time": "2026-10-31T00:00:00Z"}' > "$ST/selfheals.jsonl"
   hrun 'declare -A shuts=() mine=(); cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
-    export WAIT_CEILING=10; jqlinger "map(select(parked)) | length" "[ -s \"\$HEALSDROPPED\" ]"; turnask >/dev/null 2>&1'
+    export WAIT_CEILING=10; jqlinger "map(select(parked)) | length" "[ -s \"\$HEALSDROPPED\" ]"; turnask >/dev/null 2>&1; wait "$keeper"' # the expiry is the upkeep job's (turnupkeep()): read once it ended
   [ "$(hids "$ST/healsdropped.jsonl")" = h-old ] && [ ! -s "$ST/selfheals.jsonl" ] \
     || fail "a turn with every build slot full did not expire the 31-day-old entry (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
 }

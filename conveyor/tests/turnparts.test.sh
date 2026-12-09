@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: the parts of the loop's turn (lib/run.sh) that end its own cards (turnended()) and count the cards
-# against the cap (turncount()), and the loop's start (run()).
+# against the cap (turncount()), the loop's start (run()), the Self-heals upkeep job beside the turns (turnask(),
+# turnupkeep()) and the turn log's parts (lib/turns.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -78,4 +79,76 @@ t_runcapother() {
   serveeng "$SRC" 'nojobs; card() { record "$1" "$2" closed ok; }; run 1' > "$STUB/run.out" 2>&1
   kill $alive 2>/dev/null; wait $alive 2>/dev/null
   [ -z "$(st 'select(.issue == 7)')" ] || fail "cap 1 with a land-branch card building: the loop picked #7 beside it: $(st 'select(.issue == 7) | .step' | tr '\n' ' ') $(cat "$STUB/run.out")"
+}
+
+# Issue 3164. Bug it catches: the turn ran the Self-heals upkeep (healsexpire() and the steps beside it) in the loop's
+# own process before its pick, so with a step that took 30 s the released #7 waited that long for its card, and the
+# turn log had one part `ask` for all of it. Here healsexpire() waits up to 30 s for the event the card's start
+# signals (card()): only a pick that does not wait for the step starts the card in under 10 s. After the loop, the
+# real expiry ran (the entry of 2020 left the list), one job started (the turn after it ended is in its 60 s), and the
+# line of that turn has the job's healsexpire seconds.
+t_turnupkeepbg() {
+  local t0
+  setup "[$(issue 7 2026-01-01)]"
+  jq -cn '{id: "h-old", card: "c1-7", issue: 7, repo: "r", area: "area:engine", finding: "F", why: "w", effect: "self-heals", from: "review", time: "2020-01-01T00:00:00Z"}' > "$ST/selfheals.jsonl"
+  echo 1 > "$ST/selfheals.healed" # the judge's pass (healsrejudge()) is done: no judge to stub
+  t0=$EPOCHSECONDS
+  # loop: run() itself: the turn's parts, the job's start and the run's end that waits for it are parts of its turns.
+  serveeng "$SRC" 'nojobs; card() { record "$1" "$2" closed ok; ev_signal picked; }
+    eval "real_$(declare -f healsexpire)"; healsexpire() { echo "$BASHPID" >> "$STUB/upkeep"; ev_wait picked 30; real_healsexpire; }
+    run 1' > "$STUB/run.out" 2>&1
+  # The issue's 10 s, scaled with the run's load, stays under the step's 30 s, which a pick that waits for it takes.
+  [ "$(st "select(.issue == 7 and .step == \"picked\") | .time | fromdateiso8601 - $t0 < $(loadlimit 10 30)" | sed -n 1p)" = true ] \
+    || fail "with an upkeep step of 30 s, #7 was not picked in under $(loadlimit 10 30) s:$(st 'select(.issue == 7) | [.step, .time] | join(" ")' | tr '\n' ';') $(cat "$STUB/run.out")"
+  [ "$(jq -sc '.[0].parts | [has("issues"), has("healsparked"), has("ask")]' "$ST/turns.jsonl" 2>&1)" = '[true,true,false]' ] \
+    || fail "the first turn's line does not have the parts issues and healsparked and no ask: $(head -n 1 "$ST/turns.jsonl" 2>&1)"
+  [ "$(wc -l < "$STUB/upkeep")" = 1 ] || fail "a turn in the 60 s after the upkeep job started a second one: $(wc -l < "$STUB/upkeep") jobs $(cat "$STUB/run.out")"
+  ! grep -q '"h-old"' "$ST/selfheals.jsonl" && grep -q '"h-old"' "$ST/healsdropped.jsonl" \
+    || fail "the upkeep job's expiry of h-old is not in the Self-heals list after the job ended: $(cat "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
+  [ "$(jq -s 'map(.parts.healsexpire // 0) | add > 0' "$ST/turns.jsonl")" = true ] \
+    || fail "no turn line has the seconds of the job's healsexpire step: $(cat "$ST/turns.jsonl")"
+}
+
+# Issue 3164. Bug it catches: a `serve` restarted on new code (exec) while the Self-heals upkeep job ran, so the new loop
+# did not know the job and started a second one beside it. The turn's start (turnopen()) names no restart script (new)
+# while the job runs, and names it once the job has ended. The job is a stand-in that runs until the case ends it.
+t_upkeeprestart() {
+  setup '[]'
+  # packturn(), the call after the restart script is named, says it and ends the engine shell there. The job's pid is
+  # read as a job of the shell that runs the turn (p_jobruns()), so each state is a shell of its own.
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  local t='turndue() { due=/new/conveyor/conveyor.sh; }; packturn() { echo "new: [$new]"; kill "$keeper" 2>/dev/null; exit 0; }; pusher="" FOLLOW="" serve=1; '
+  fx_in "$t"'sleep 600 & keeper=$!; turnopen' # sleep: the upkeep job, running
+  [ "$(grep '^new:' "$T/$CASE/run.out")" = 'new: []' ] || fail "with the upkeep job running, turnopen() named a restart script: $(cat "$T/$CASE/run.out")"
+  fx_in "$t"'sleep 0 & keeper=$!; wait "$keeper"; turnopen' # sleep: the upkeep job, ended
+  [ "$(grep '^new:' "$T/$CASE/run.out")" = 'new: [/new/conveyor/conveyor.sh]' ] || fail "with the upkeep job ended, turnopen() did not name the restart script: $(cat "$T/$CASE/run.out")"
+}
+
+# Issue 3164. Bug it catches: with ask gone from the parts a new line writes, `history turns` left out the ask of the
+# lines written before, so their time showed nowhere. An old line (ask) and a new one (healsparked, issues) both count.
+t_turnstatsask() {
+  setup '[]'
+  { echo '{"time":"2026-12-01T00:00:00Z","sec":9,"parts":{"open":1,"ask":7,"picks":1},"picked":0,"end":"nopick"}'
+    echo '{"time":"2026-12-01T00:01:00Z","sec":2,"parts":{"open":1,"healsparked":0.5,"issues":0.25,"ask":0},"picked":0,"end":"nopick"}' | jq -c 'del(.parts.ask)'; } > "$ST/turns.jsonl"
+  fx_in 'turnstats 5'
+  grep -Eq '^ask +7 +7$' "$T/$CASE/run.out" && grep -Eq '^issues +0.25 +0.25$' "$T/$CASE/run.out" && grep -Eq '^healsparked +0.5 +0.5$' "$T/$CASE/run.out" \
+    || fail "history turns over an old line with ask 7 and a new one with healsparked 0.5 and issues 0.25 did not show all three: $(cat "$T/$CASE/run.out")"
+}
+
+# Issue 3164. Bug it catches: the upkeep job outlived a stop of the loop. The loop is a process group of its own, as the
+# machine's Conveyor starts each loop, and is stopped as the machine's stop ends it (a TERM to the whole group) while
+# the job's healsexpire() runs; that step holds the only writer of a pipe, so the pipe's end shows the step is gone.
+t_turnupkeepstop() {
+  local p a rc
+  setup '[]'; mkfifo "$T/$CASE/alive"
+  # loop: the job of a real run(), stopped mid-step; no direct call has a loop's process group to stop.
+  set -m
+  serveeng "$SRC" 'nojobs; healsexpire() { ev_signal upkeep; exec 7> "$T/$CASE/alive"; ev_wait never 30; }; run 1' > "$STUB/run.out" 2>&1 & p=$!
+  set +m
+  ev_wait upkeep 20 || { kill -TERM -- "-$p"; fail "the loop's upkeep job did not start: $(cat "$STUB/run.out")"; }
+  exec {a}< "$T/$CASE/alive"
+  kill -TERM -- "-$p"; wait "$p" 2>/dev/null
+  timeout "$(loadlimit 20 30)" cat <&"$a" > /dev/null; rc=$?; exec {a}<&- # under the step's own end at 30 s, which would close the pipe too
+  [ "$rc" = 0 ] || fail "a stop of the loop left the upkeep job's step running (timeout $rc): $(cat "$STUB/run.out")"
+  loopend
 }

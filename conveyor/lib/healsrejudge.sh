@@ -10,7 +10,7 @@ HEALSREJUDGER=''
 # Whether the pass is due: its mark (HEALSHEALED, lib/paths.sh) is not written, and no pass failed in the last hour
 # (HEALSHEALTRY, a file whose time is that of the last failure: it is kept across a restart of the loop).
 healsrejudgedue() { [ "$(cat "$HEALSHEALED" 2>/dev/null)" != 1 ] && { [ ! -e "$HEALSHEALTRY" ] || ! p_newer "$HEALSHEALTRY" 3600; }; }
-# turnask()'s call (lib/run.sh): the pass, when it is due and none the loop started still runs, in the background, as
+# The Self-heals upkeep job's call (turnupkeep(), lib/run.sh): the pass, when it is due and none the job started still runs, in the background, as
 # healsonce() runs the sort: the judge's call takes minutes, and the loop's turn (and its signal traps) never waits in it.
 healsrejudgeturn() {
   healsrejudgedue || return 0 # only to start no job at each turn once it is done: healsrejudge() reads it again under its lock
@@ -134,7 +134,7 @@ HEALSFIXEDCALLS=3
 HEALSFIXER=''
 # Whether the pass may run: no pass failed in the last hour (HEALSFIXEDTRY, lib/paths.sh, kept across a restart).
 healsfixeddue() { [ ! -e "$HEALSFIXEDTRY" ] || ! p_newer "$HEALSFIXEDTRY" 3600; }
-# turnask()'s call (lib/run.sh), beside healsrejudgeturn(): the pass, when it may run and none the loop started still
+# The Self-heals upkeep job's call (turnupkeep(), lib/run.sh), beside healsrejudgeturn(): the pass, when it may run and none the job started still
 # runs, in the background: the judge's call takes minutes, and the loop's turn never waits in it.
 healsfixedturn() {
   healsfixeddue || return 0
@@ -289,7 +289,7 @@ those cards'"'"' changes fixed it (a change made outside them did).' \
     'Answer with exactly one line for each entry, in order, and no other line:
 `<id> FIXED <card>` or `<id> OPEN`'
 }
-# turnask()'s call (lib/run.sh), once: the entries the check of 3 Dec 2026 found fixed, which the owner dropped by hand
+# The Self-heals upkeep job's call (turnupkeep(), lib/run.sh), once: the entries the check of 3 Dec 2026 found fixed, which the owner dropped by hand
 # (`heals drop`, with dropped.why dropped and no reason), become fixed by that check, as healscheckrun()
 # (lib/healscheck.sh) records one. For each line {id, file, why} of HEALSCHECK1203 (lib/paths.sh), the dropped record
 # (HEALSDROPPED) with that id and dropped.why dropped gets dropped.why fixed and check {run: check-20261203, time: its

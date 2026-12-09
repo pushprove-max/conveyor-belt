@@ -276,7 +276,7 @@ t_kindsrelease() {
 # card has landed and a day has gone since it was filed, must file the next one with all the area's new entries, so
 # the open check is not "never again".
 kturn() { fx_in 'declare -A shuts=() mine=(); cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
-    turnask >/dev/null 2>&1'; }
+    turnask >/dev/null 2>&1; wait "$keeper"'; } # the sweep is the upkeep job's (turnupkeep()): read once it ended
 ksweepon() { loop control rules docsweeps=on >/dev/null || fail "control rules did not take docsweeps=on"; } # the loop's docs sweeps are off at first
 kswept() { jq -c '[.cards[]? | select(.title | startswith("Docs sweep")) | .title]' "$ST/testactions/cards.json" 2>&1; }
 # <seconds>: each sweep the docs list keeps, and the dropped record keeps of a sweep that landed (healsbatchgone()), was filed that long ago
@@ -586,7 +586,7 @@ t_healssnapheal() {
 # heals and docs sweeps ran. Each shape gives healsparked() the count of run()'s cards, 0 for the others.
 t_kindsturntook() {
   setup '[]'
-  fx_in 'healsparked() { echo "parked $1"; }; healsrejudgeturn() { exit 0; }
+  fx_in 'healsparked() { echo "parked $1"; exit 0; }
     for s in "took=0" "declare -A took" "declare -A took=([p1]=k [p2]=k)"; do ( unset took; eval "$s"; turnask ) 2>&1; done'
   [ "$(cat "$T/$CASE/run.out")" = $'parked 0\nparked 0\nparked 2' ] \
     || fail "turnask() with took as took=0, declare -A took and two adopted cards did not give healsparked 0, 0 and 2: $(cat "$T/$CASE/run.out")"
