@@ -4,7 +4,8 @@
 # Engine cases: the checks with no model call before a review is spent (prereview(), lib/cardland.sh, from
 # cardreview(), lib/card.sh): a pending parse check of a merge onto main (mergeparse()), the commit trailers
 # (trailergate(), lib/cardtrail.sh) and the persisted-contract check (contractgate(), lib/contract.sh). A fix session
-# here is a fix round with no review; cardready() still checks the trailers of the change that lands.
+# here is a fix round with no review; cardready() still checks the trailers of the change that lands. Also the review
+# gate's lint fix after a split's fix (lintfixed).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -79,4 +80,17 @@ t_prereviewafterlint() {
     go=end; cardreview; echo "go=$go pass=$pass" >> "$o"'
   allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "lintfix|session: # A commit trailer is missing: write it and change nothing else|go=next pass=0" ] \
     || fail "a kept review that the review gate's lint fix voided went to a new review with no trailer check first: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Bug it catches: the review gate that runs again after a split's fix (growcheck(), lib/slices.sh, returns 2) did not
+# set lintfixed when its lint fix ran, so a P1 of the review after that lint fix alone still got a fix round
+# (afterreview()). The first gate passes here; the second fixes lint, and the review must start with lintfixed set.
+t_prereviewgrowlint() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in "$PREREVIEW"'grown="" lintfixed="" GROWN=""; growcheck() { GROWN=1; return 2; }
+    lintgate() { [ -n "$GROWN" ] || return 0; echo lintfix >> "$o"; return 2; }; pretest() { echo "review lintfixed=$lintfixed" >> "$o"; exit 0; }
+    go=end; cardreview'
+  allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "lintfix|review lintfixed=1" ] \
+    || fail "the review after the lint fix of the gate after a split's fix did not start with lintfixed set: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
 }

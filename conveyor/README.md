@@ -495,7 +495,7 @@ card are filed together: one follow-up holds each finding that is filed the same
 standing order, or neither), 8 findings at most, each in its own block with its `Kind:` line (docs/cards.md,
 Declined findings and follow-ups). A line the reviewer
 itself starts with `OUTSIDE:` is a finding. From review `reviewsmin` on (the rule, else the pack's `review.minReviews`,
-by default the first review), and only while `minorstop` is on (the rule, else the pack's `review.minorStop`, by default on), a NO-GO whose findings are all new and all P2 or P3 ends the fix loop: none of them comes back after its fix, and none is P0 or P1 (a finding with no level is P1).
+by default the first review), and only while `minorstop` is on (the rule, else the pack's `review.minorStop`, by default on), a NO-GO whose findings are all new and all P2 or P3 ends the fix loop: none of them comes back after its fix, and none is P0 or P1 (a finding with no level is P1), except a `docs drift` finding.
 The card gets no fix session for them. It lands, and each harm finding is filed as a follow-up in the same
 way; a finding of another kind goes to its list. The review's line says `new-p2` as the reason that the loop ended. A
 review with a new P0 or P1, or with a finding that comes back, does not end the loop this way: the other reasons

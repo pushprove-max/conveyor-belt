@@ -917,7 +917,7 @@ fixes review findings or failed tests, runs at the effort of its seat. The loop 
 - `new-p2`: from the first review on, a `NO-GO` whose findings are all new and all P2 or P3, with the default review
   rules. `reviewsmin` moves that start to its review, and `minorstop` off turns this stop off (each the rule, else the
   pack's `review.minReviews` or `review.minorStop`). None of them is P0 or P1,
-  and none comes back after its fix. The card gets no fix session for them: it goes to its tests and lands, and each
+  and none comes back after its fix. A P0 or P1 `docs drift` finding does not count here: it goes to the docs list. The card gets no fix session for them: it goes to its tests and lands, and each
   `harm` finding becomes a follow-up card, except as a follow-up card files them (Declined findings and follow-ups, below). A finding of another kind goes to its list (Harm or self-heals, below). A
   review with a P0 or P1, or with a finding that comes back, does not end the loop this way: the reasons above apply to
   it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card whose issue is a
@@ -1080,7 +1080,8 @@ whatever kind the judge gives it.
 - After that round, a finding in the card's own change that is not `harm` never stops a review. When each accepted
   finding in the change is `self-heals`, `cleanup`, `already guarded` or `docs drift`, the review gives GO and each
   finding goes to its list. When a `harm` finding, or a finding with no kind, is beside
-  them, the review gives NO-GO and the fix round fixes all of them; none goes to a list. A finding that cannot be
+  them, the review gives NO-GO and the fix round fixes all of them; none goes to a list. When that review ends the
+  loop with `new-p2`, no fix round follows: a P0 or P1 `docs drift` finding does not stop `new-p2`. A finding that cannot be
   written to its list is a finding with no kind. If such a finding is still open after the last review, it goes to
   its list.
 - At the last review, no finding stops the card, except a privacy hit in the card's own change (above). A `harm` P0 or P1 in the card's own change becomes a follow-up as the

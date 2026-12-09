@@ -499,7 +499,7 @@ the review after this fix names the finding by that id.
 A finding about the order of operations (a lock, a retry, a snapshot, a merge decision, two commands at once): name what
 must stay true and the other reader or writer, then make the test force that one to act at the weak point through the real
 caller, and assert the stored state or the outside action, never after a sleep.'
-# Added to FIX (card.sh fixprompt()) only when the review found a finding again that an earlier fix round was told to fix
+# Put before the section of the findings that came back (donewhen.sh again(), card.sh cardfix()) only when the review found a finding again that an earlier fix round was told to fix
 # (donewhen.sh repeats()): its earlier fix did not hold.
 # shellcheck disable=SC2034 # used in lib/card.sh
 FIXBACK='A finding came back after a fix round for it (the brief below says which): its earlier fix did not hold. Do not make the same guess
