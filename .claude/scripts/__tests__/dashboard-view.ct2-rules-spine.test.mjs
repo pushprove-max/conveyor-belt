@@ -123,6 +123,12 @@ test('Card Spine picker: a Rules redraw keeps the focus on the box it was on', (
   next(w, d);
   assert.match(rulesP(w).querySelector('.rules-row[data-rule="failfast"]').textContent, /off: a card's test step/, 'the Rules were not drawn again');
   assert.equal(w.document.activeElement && w.document.activeElement.value, X, `the focus is on ${w.document.activeElement && w.document.activeElement.outerHTML}`);
+  // Bug it catches: the redraw kept the focused box's list on the page (graft), and the search then filled the list of
+  // its own draw, off the page: the count said no file matched while the old boxes stayed.
+  const find = act(row(w), 'spine-find');
+  find.value = 'no such file'; find.dispatchEvent(new w.Event('input'));
+  assert.equal(row(w).querySelector('.rules-spine-more').textContent, 'No test file matches the search');
+  assert.deepEqual(boxes(w).map((b) => b.value), [], 'the boxes on the page follow the search');
 });
 
 // Bug it catches: a box changed or a Cancel while a save is out: the change shows as saved though the request did not

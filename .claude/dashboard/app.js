@@ -54,6 +54,9 @@
   const modules = new Map();
   const panels = new Map();
   const RETRY_MS = 15000;   // a live feed the server refused is asked for again after this
+  // visits: the tab changes since the page opened; a panel kept off the page while another tab showed reads it to
+  // tell a return to its tab from a refresh (parts/tests-reset.js).
+  let visits = 0;
   let layouts = {}, prefs = null, tab = 'overview', grid = null, loaded = false, failedLoads = 0, updatedAt = null, alive = null, aliveSeenAt = 0, aliveOld = false, view = null, dragging = null;
   let arranging = false, queued = false;
   // The live feed: the page server's /events. While it is open each change comes as it happens, one panel at a
@@ -713,7 +716,7 @@
   Object.defineProperty(app, 'last', { get: () => last, set: (v) => { last = v; } });
   Object.defineProperty(app, 'layouts', { get: () => layouts, set: (v) => { layouts = v; } });
   Object.defineProperty(app, 'prefs', { get: () => prefs, set: (v) => { prefs = v; } });
-  Object.defineProperty(app, 'tab', { get: () => tab, set: (v) => { tab = v; } });
+  Object.defineProperty(app, 'tab', { get: () => tab, set: (v) => { if (v !== tab) visits += 1; tab = v; } });
   Object.defineProperty(app, 'grid', { get: () => grid });
   Object.defineProperty(app, 'loaded', { get: () => loaded, set: (v) => { loaded = v; } });
   Object.defineProperty(app, 'arranging', { get: () => arranging, set: (v) => { arranging = v; } });
@@ -768,5 +771,5 @@
     out: (repo) => (ctlOut.get(repo) || 0) > 0,
   };
   window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, heightOnlyWatch, median, ruleChip, partData: (id) => app.partData(id), get overlay() { return overlay; },
-    get tab() { return tab; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
+    get tab() { return tab; }, get visits() { return visits; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };
 }());

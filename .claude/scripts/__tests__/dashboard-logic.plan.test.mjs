@@ -235,3 +235,10 @@ test('plan file gate: an approval line in the batch body is no yes to the visibl
   st.yes[2] = two.section;
   assert.equal(PF.gate(p, st).ok, true, 'File is on once the wording now has your yes');
 });
+
+// Bug it catches: before the planner stored a batch, Stage 5 said "Decisions locked in this batch" beside a preview
+// that says there is no batch.
+test('plan file decisions: the heading names a batch only when the plan has one', () => {
+  assert.equal(PF.decisionsHead(0), 'Decisions saved in the plan', 'no batch stored yet');
+  assert.equal(PF.decisionsHead(2), 'Decisions locked in this batch', 'a batch of 2 issues');
+});

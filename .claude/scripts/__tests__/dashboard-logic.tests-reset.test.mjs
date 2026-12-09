@@ -100,7 +100,7 @@ test('reviewWhy: Review and apply is on only for the plan as saved and committed
   const committed = { spine: ['k.test.sh'], keep: ['r.test.sh', 'h.test.sh', 'g.test.sh', 'helpers/deep.test.sh'], remove: ['n.test.sh'], undecided: ['none.test.sh', 'few.test.sh'] };
   const saved = { ...committed, keep: [...committed.keep, 'n.test.sh'], remove: [] };
   const rep = (plan, c) => ({ file: '.conveyor/tests-reset.plan.json', plan, committed: c });
-  assert.match(api.reviewWhy(api.draftOf(ROWS, saved, null), rep(saved, committed)), /^Commit the plan file \.conveyor\/tests-reset\.plan\.json on main first/, 'saved, not committed');
+  assert.match(api.reviewWhy(api.draftOf(ROWS, saved, null), rep(saved, committed)), /^Commit the plan file `\.conveyor\/tests-reset\.plan\.json` on main first/, 'saved, not committed: the path in backticks, drawn as code');
   assert.match(api.reviewWhy(api.draftOf(ROWS, saved, null), rep(saved, null)), /^Commit the plan file/, 'no plan committed');
   assert.match(api.reviewWhy(api.draftOf(ROWS, committed, new Map([['n.test.sh', 'keep']])), rep(committed, committed)), /^Save the plan first/, 'not saved');
   assert.equal(api.reviewWhy(api.draftOf(ROWS, committed, null), rep(committed, committed)), null, 'saved and committed');

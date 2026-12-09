@@ -12,7 +12,8 @@
 // `tests reset replay` (the report's replay) gives the past bugs this plan would miss and lists them with their test
 // files, each with the same switch; with no replay, the command. Save plan posts the four lists
 // (tests-reset [plan, <plan json>]: `tests reset save`, which writes the plan file `tests reset plan` writes). Review
-// and apply is off, with its reason, until the switches are the plan file's (unsaved()). It
+// and apply is off, with its reason, until the switches are the plan file's and that plan is committed on main
+// (reviewWhy()), as the apply reads the plan as committed on main. It
 // says what the apply does; its second press posts tests-reset [apply, --plan, <the report's committedId>]
 // (`tests reset apply --plan <id>`, which refuses a plan committed on main after the report), then the view
 // shows the branch, the files removed and each line that still names a removed file, or the engine's refusal. With
@@ -133,18 +134,18 @@
     return { branch: made[1], removed: Number(made[2]), lines };
   }
   // Whether draft d is not the plan file: no plan file, or a list of d's that is not the file's list of that name (a
-  // switch moved and not saved, or a file the plan file lacks). Apply reads the plan file, so the review of such a
-  // draft would describe another plan.
+  // switch moved and not saved, or a file the plan file lacks). Apply reads the plan as committed on main, which a
+  // draft not saved to the plan file cannot be, so the review of such a draft would describe another plan.
   function unsaved(d, plan) {
     const same = (a, b) => { const y = [...b].sort(); return a.length === y.length && [...a].sort().every((x, i) => x === y[i]); };
     return !plan || LISTS.some((k) => !same(d.lists[k], plan[k]));
   }
   // Why Review and apply is off for draft d of report rep, null when it is on. Apply reads the plan file as committed
   // on main (rep.committed), not the file in main's folder (rep.plan): a draft saved and not committed would be
-  // reviewed with counts that the apply does not use.
+  // reviewed with counts that the apply does not use. The path is in backticks: the view draws it as code.
   function reviewWhy(d, rep) {
-    if (unsaved(d, rep.plan)) return 'Save the plan first: the apply reads the saved plan file.';
-    if (unsaved(d, rep.committed)) return `Commit the plan file ${rep.file || ''} on main first: the apply reads the plan as committed on main.`;
+    if (unsaved(d, rep.plan)) return 'Save the plan first: the apply reads the plan file as committed on main.';
+    if (unsaved(d, rep.committed)) return `Commit the plan file${rep.file ? ` \`${rep.file}\`` : ''} on main first: the apply reads the plan as committed on main.`;
     return null;
   }
   // Whether a first press of Review and apply, made on the committed plan of blob id `at` (undefined with no press),
@@ -158,11 +159,14 @@
   let S, h, button, send, dk, near, draw, whyN = 0;
   const secs = (x) => `${Math.round(x)} s`;
   // The view's open asks the host for a new report; its answer comes with a snapshot. An open is a draw with no Suite
-  // reset of this project on the page (the panel's last draw showed another view, or another project); a redraw of
-  // the view asks nothing. The draw runs before placed() puts its parts on the page, so S.el still holds the last one.
+  // reset of this project on the page (the panel's last draw showed another view, or another project), or the first
+  // draw since the Tests tab was shown again (the Board keeps the panel with its section while another tab shows:
+  // S.rsVisit, the tab visit of the last ask, DASH_APP.visits); a redraw of the view asks nothing. The draw runs
+  // before placed() puts its parts on the page, so S.el still holds the last one.
   function ask(repo) {
-    const was = S.el && S.el.querySelector('section.tests-reset');
-    if (was && was.dataset.repo === repo) return;
+    const was = S.el && S.el.querySelector('section.tests-reset'), visit = window.DASH_APP.visits;
+    if (was && was.dataset.repo === repo && S.rsVisit === visit) return;
+    S.rsVisit = visit;
     S.ctx.post('control', { action: 'tests-reset', args: ['report'], repo }).catch(() => {});
   }
   function steps(at) {
@@ -311,11 +315,13 @@
     if (t && t.rows.length) {
       // As the Explorer's table does (parts/tests-rows.js): placed() keeps the Show more box on the page, so its buttons
       // act through the kept box, which this draw's more() sets to its items; a press draws the view again, from the
-      // page's state, as this draw's list is off the page by then.
+      // page's state, as this draw's list is off the page by then. The box is placed by its tile (data-item): placed()
+      // keeps a box of the same place, and another tile's box would keep the go of that tile's list (ctx.more's kept).
       const ul = h('ul', 'tests-reset-files'), kept = S.el && S.el.querySelector('section.tests-reset > .show-more');
       ul.dataset.item = 'reset-tile-files';
       let drawn = false;
       const more = S.ctx.more(`reset-${on}`, t.rows, (items) => { if (drawn) { draw(); return; } drawn = true; ul.replaceChildren(...items.map((r) => fileRow(r, rep, d))); }, PAGE, kept);
+      more.dataset.item = `reset-more:${on}`;
       el.append(ul, more === kept ? more.cloneNode(true) : more);
     } else if (t) el.append(h('p', 'tests-fact', 'No test file is in this class.'));
     const off = reviewWhy(d, rep);
@@ -340,7 +346,7 @@
       }), go);
     if (off) {
       // A review of a draft that is not the committed plan would describe a plan the apply does not apply.
-      const why = h('span', 'rules-what tests-reset-why', off);
+      const why = S.ctx.text.fill(h('span', 'rules-what tests-reset-why'), off, null, new Set(), 'reset');
       why.id = 'reset-review-why';
       go.disabled = true; go.title = why.textContent; go.setAttribute('aria-describedby', why.id);
       sum.append(why);

@@ -801,8 +801,8 @@ not show.
 
 **File held issues** is the fifth stage. It shows the plan's batch of issues in a box that stays in view when you
 scroll: `@1` is the umbrella, and `@2` to `@N` are its children, in the order they are filed. Beside the box,
-**Decisions locked in this batch** shows each saved decision with its chosen option. Click **Edit** to open that
-decision on the Decisions stage. Each issue shows its
+**Decisions locked in this batch** shows each saved decision with its chosen option. Before the planner stores a
+batch, its name is **Decisions saved in the plan**. Click **Edit** to open that decision on the Decisions stage. Each issue shows its
 title and its states: **Created**, **Held**, **Visible change**, **Benefit** and **Mockup registration**. Open **Exact
 Markdown body, as it is filed** to see the body as GitHub gets it, with the plan's line at its end. A `Depends on:`
 line names `@k` by its issue number once `@k` is filed. **Run preflight** does each check of the filing on the build
@@ -1592,7 +1592,7 @@ one control, and the value in force is the selected part.
      test files that the Test step of each card runs ([The Card Spine](configuration.md#the-card-spine)). Its chip
      shows the number of files and their total run time, such as "28 files, 96 s", or "Not set". A project with no test
      file shows "No test file found". **Choose files**, or **Change** when the Spine is set, opens the list of the
-     project's test files. Each file has a box and its run time, or "no run on record". The time of a Spine file is its
+     project's test files on main. A test file that main no longer has is not in the list, and **Save** does not add it. Each file has a box and its run time, or "no run on record". The time of a Spine file is its
      median time in the suite runs. The time of another file is the median of its last runs. The boxes of the Spine
      files are checked. Type in **Find a test file** to show only the files whose path has that text. The list shows
      200 files at a time, and **Show more** shows 200 more. Under the list, "Picked" gives the number of files checked
@@ -3180,7 +3180,7 @@ what the `tests reset` commands do ([Commands](commands.md)), and it uses the sa
 here is the one the commands read. The view changes nothing on main. The view has no replay step: run
 `conveyor.sh tests reset replay` from a shell before you apply. The view shows the result of the last replay.
 
-When you open the view, it asks the build machine for a new report. The report shows with the next update of the page.
+When you open the view, or go back to it from another page of the Board, it asks the build machine for a new report. The report shows with the next update of the page.
 The Board also makes the report again when it is more than one hour old. The head of the view gives the number of test
 files and of whole-suite runs on record. Under it, three steps show where you are: **1. Report**, **2. Your plan** and
 **3. Apply**.

@@ -304,6 +304,9 @@ class Part:
         filings = sort_by(ta + [x for x in self.tc if x["file"] == fl], lambda x: x.get("time"))[::-1]
         out["optimize"] = [optimize(x, r, self.cr, self.mu) for x in filings]
         out["removed"] = not jin(fl, self.tf) and any(x["state"] == "landed" and x["fix"] in ("deleted", "merged") for x in out["optimize"])
+        # tracked: main's checkout has the file (testtracked()); a file deleted with no Optimize card keeps its row for
+        # its runs, with removed false, and `tests spine add` refuses it (the Board's Card Spine picker leaves it out).
+        out["tracked"] = jin(fl, self.tf)
         return out
 
 

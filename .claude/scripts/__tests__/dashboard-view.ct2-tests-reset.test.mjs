@@ -76,6 +76,24 @@ test('Suite Reset: the open asks for the report, four tiles, the files of a pres
   w.document.querySelector('#subribbon [data-sub="reset"]').click();
   await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => [p.url, p.body]), [['control', { action: 'tests-reset', args: ['report'], repo: 'sample' }]], 'the reopen asks again');
+  // Bug it catches: a return from another top-level tab kept the Tests panel with its old Suite reset section, so
+  // ask() found it and sent no report: the view showed the old report until the hourly rebuild.
+  w.document.querySelector('#nav-rules').click();
+  w.document.querySelector('#nav-tests').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => [p.url, p.body]), [['control', { action: 'tests-reset', args: ['report'], repo: 'sample' }]], 'the return from Rules asks again');
+});
+
+// Bug it catches: after a direct switch from one tile to another, placed() kept the first tile's Show more box, whose
+// go paged the first tile: Show 100 more on Never failed then left it at 100 of 150 rows and hid the button.
+test('Suite Reset: Show 100 more after a direct tile switch pages the tile now shown', async () => {
+  const w = show();
+  await settle();
+  tile(w, 'release').click();
+  tile(w, 'never').click();
+  assert.equal(view(w).querySelectorAll('.tests-reset-file').length, 100, 'the first page of Never failed');
+  view(w).querySelector('[data-act="list-more"]').click();
+  assert.equal(view(w).querySelectorAll('.tests-reset-file').length, 150, 'Show 100 more draws the rest of Never failed');
 });
 
 // Bug it catches: Save plan posts something other than the plan's four lists (a switch moved here lost, a file kept
@@ -104,6 +122,8 @@ test('Suite Reset: Save plan posts the four lists; Review and apply posts the ap
   next(w, data({ ...REPORT, plan, committed: SAVED, committedId: ID2 })); await settle(); w.posts.splice(0);
   assert.ok(act(w, 'reset-review').disabled && w.document.getElementById(act(w, 'reset-review').getAttribute('aria-describedby')).textContent.startsWith('Commit the plan file'),
     'Review before main has the plan committed');
+  // Bug it catches: the reason drew the plan's path as plain text, not as a code span of the Board's text parts.
+  assert.equal(w.document.getElementById(act(w, 'reset-review').getAttribute('aria-describedby')).querySelector('code').textContent, '.conveyor/tests-reset.plan.json');
   next(w, data({ ...REPORT, plan, committed: plan, committedId: ID })); await settle(); w.posts.splice(0);
   assert.deepEqual(await sent(w, () => act(w, 'reset-review').click()), [], 'the first press posts nothing');
   assert.ok(view(w).querySelector('.tests-reset-review').textContent.includes('archive/pre-test-reset'), 'the review says what the apply does');

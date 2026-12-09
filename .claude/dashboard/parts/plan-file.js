@@ -173,11 +173,14 @@
       now.scrollTop = top;
     };
   }
-  // The decisions of plan p as saved, which its batch was written from: each with its chosen option and an Edit that
-  // opens it in stage 2 (api.decision).
-  function decisionsEl(h, ctx, p, api) {
+  // The heading of the decisions of a plan whose batch has n issues: before the planner stores a batch (none), there is
+  // no batch to lock them in.
+  const decisionsHead = (n) => (n > 0 ? 'Decisions locked in this batch' : 'Decisions saved in the plan');
+  // The decisions of plan p as saved, which its batch (of n issues) was written from: each with its chosen option and
+  // an Edit that opens it in stage 2 (api.decision).
+  function decisionsEl(h, ctx, p, api, n) {
     const card = h('div', 'why-block plan-file-decisions'), { list } = window.PLAN_DEC.decisionsOf(p);
-    card.append(h('strong', 'why-label', 'Decisions locked in this batch'));
+    card.append(h('strong', 'why-label', decisionsHead(n)));
     if (!list.length) card.append(h('span', 'why-line board-from', 'The plan has no saved decision.'));
     list.forEach((d) => {
       const row = h('span', 'why-line plan-bar-row plan-file-dec'), b = h('button', 'btn btn-sm btn-quiet', 'Edit');
@@ -199,7 +202,7 @@
     sec.append(h('h3', 'board-head', `5. File held issues (${list.length} in batch)`),
       fill(ctx, h('p', 'board-from'), 'The batch is filed in order: @1 is the umbrella, and each child is attached to it. Each issue is filed held. A UI child gets the approved mockup.'));
     [error, f.error].filter(Boolean).forEach((e) => sec.append(ctx.chip(e, 'bad')));
-    sec.append(decisionsEl(h, ctx, p, api));
+    sec.append(decisionsEl(h, ctx, p, api, list.length));
     box.id = 'plan-file-preview'; box.dataset.plan = p.id;
     const run = h('button', 'btn', api.busy ? 'Checking…' : 'Run preflight');
     run.type = 'button'; run.id = 'plan-preflight'; run.disabled = api.busy || !(list.length || refused) || Boolean(filing);
@@ -228,5 +231,5 @@
     split.append(col, box);
     return split;
   }
-  window.PLAN_FILE = { batchOf, filingOf, visibleNeed, statesOf, stateOf, gate, recovery, hold, el };
+  window.PLAN_FILE = { batchOf, filingOf, visibleNeed, statesOf, stateOf, gate, recovery, hold, decisionsHead, el };
 })();

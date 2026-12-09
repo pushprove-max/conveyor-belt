@@ -74,7 +74,9 @@
     // A draw since the last call drew the body under the view then (was); with none, the body is the one it was.
     const body = p.part !== testsPart ? was : testsBody;
     testsBody = body; testsPart = p.part;
-    if (!now || now === body) return;
+    // The return to Suite reset from another destination draws it again too, though the body shows its parts: that
+    // open asks for a new report (parts/tests-reset.js ask()).
+    if (!now || (now === body && !(was !== now && now.includes('reset')))) return;
     // A body kept through a failed read (its note: app-feed.js keptThrough) shows another view's parts: drawn as the
     // error it is, not kept again under this view.
     if (p.note) p.state = 'error';
