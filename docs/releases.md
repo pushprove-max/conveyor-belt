@@ -266,8 +266,12 @@ and the checks read that commit. A checkout of the `conveyor/landing` branch its
 head of `main` on GitHub, as without the rule, and the release merges nothing. When a check stops the release, the
 pull request stays open. When all checks pass and the pull request is open, step 5 merges the pull request and moves
 your local `main` to the merged `main` on GitHub. Step 6 then works on top of the merge: the release commit follows
-it, and the tag is on that commit. With no open pull request, step 6 works on the head of `main`. When `main` on GitHub has a commit that
-`conveyor/landing` does not have, the release stops before the merge. When GitHub refuses the merge, the release
+it, and the tag is on that commit. When your local `main` does not reach the merge commit that GitHub shows for the
+pull request, the release tries one more time to move it there. When `main` is still behind the merge, the release
+stops before any commit or tag, and names the merge. The pull request stays merged: move your local `main` to the merge
+and run the release again. When the push fails after the merge, the message names the merge. With no open pull request, step 6 works on the head of `main`. When `main` on GitHub has a commit that
+`conveyor/landing` does not have, the release stops before the merge. The release merges only the pull request that
+the checks read. When a different pull request is open by then, the release stops and merges nothing. When GitHub refuses the merge, the release
 stops with GitHub's reason, and the pull request stays open.
 
 ## Where the suite runs

@@ -589,8 +589,22 @@ releaseprep() { # <version>
   relsuite release-prep "$sha"
 }
 RELBY='' RELANY='' RELALLOW=() RELSKIP='' # release [--anyway] [--allow-commit <sha>]... --by <who>: the owner's choices, and who made them (RELSKIP: release-run skip, relskip(), lib/relskip.sh)
+# Merge PR release: after release's merge of pull request <n> (prmerge()), main here must hold the merge commit GitHub
+# says it made. When it does not, prmain() (lib/push.sh) is tried once more: a fetch made just after the merge can read
+# origin's default branch from before it (prff() then moves nothing and fails nothing), and a fetch or move that
+# failed leaves main behind too. Prints the merge commit, or why main here is not at it.
+relatmerge() { # <n>
+  local m h x=''
+  m=$(timeout 20 gh pr view "$1" --json mergeCommit < /dev/null 2>/dev/null | jq -er '.mergeCommit.oid | strings' 2>/dev/null) \
+    || { echo "pull request #$1 is merged, but GitHub did not give its merge commit, so it is not known that $BRANCH here is at it"; return 1; }
+  ! git merge-base --is-ancestor "$m" HEAD 2>/dev/null || { echo "$m"; return 0; }
+  x=$(prmain) || :
+  ! git merge-base --is-ancestor "$m" HEAD 2>/dev/null || { echo "$m"; return 0; }
+  h=$(git rev-parse -q --verify HEAD) || h=''
+  echo "pull request #$1 is merged as ${m:0:12}, but $BRANCH here is behind it, at ${h:0:12}, after one more try to bring it there: ${x:-$REMOTE/$BRANCH as fetched is not at the merge yet}"; return 1
+}
 release() { # <version>
-  local v=$1 sha last c rc out terms name t state st notes=docs/releases/$1.md why=() hits=() red='' body='' known='' a f allow=() passed=() cov='' pmode nt='' skipat='' saved='' src
+  local v=$1 sha last c rc out terms m='' name t state st notes=docs/releases/$1.md why=() hits=() red='' body='' known='' a f allow=() passed=() cov='' pmode nt='' skipat='' saved='' src
   local P=.claude-plugin/plugin.json M=.claude-plugin/marketplace.json tested=${CONVEYOR_RELEASE_SHA-} at=refs/remotes/$REMOTE/$BRANCH pr='' ran='' pl pm=() # pm: the plugin's two files, none for a project that is not a plugin
   [ -z "${CONVEYOR_RELEASE_SHA+x}" ] || [ -n "$tested" ] || tested=none; unset CONVEYOR_RELEASE_SHA # set by the Board with no commit: nothing passed
   relother release "$v" && rellock release "$v" || return 1 # relother: before the lock and its hold (a push under way); relstart() checks again
@@ -700,12 +714,14 @@ release() { # <version>
   [ "$(git rev-parse -q --verify HEAD)" = "$sha" ] && st=$(git status --porcelain --untracked-files=no) && [ -z "$st" ] && ! relloose \
     || { echo "conveyor: release: refused, nothing tagged or released: the checkout moved or changed while the suite ran (with notes saved, a $notes not in the commit is a change: move it out), or its status could not be read" >&2; return 1; }
   # Merge PR release: every check passed on the head of LANDING, so the pull request is merged now, main here brought
-  # to the merge (exit 3: an issue or main not brought in line after it, which the check below finds for main), and
-  # the release is made on the merge, which must hold the files checked.
+  # to the merge (exit 3: an issue or main not brought in line after it), and the release is made on the merge GitHub
+  # made (relatmerge(): refused when main here is still behind it), which must hold the files checked. Only $pr, the
+  # one read above, is merged (exit 2 when another is open now), so the merge checked is the one made.
   if [ -n "$pr" ]; then
-    out=$(prmerge release 2>&1); rc=$?
+    out=$(prmerge release "$pr" 2>&1); rc=$?
     [ $rc = 0 ] || [ $rc = 3 ] || { echo "conveyor: release: refused, nothing tagged or released: the landing pull request was not merged: ${out:0:600}" >&2; return 1; }
     printf '%s\n' "$out"
+    m=$(relatmerge "$pr") || { echo "conveyor: release: refused, nothing tagged or released: $m" >&2; return 1; }
     t=$(git rev-parse -q --verify 'HEAD^{commit}') && git merge-base --is-ancestor "$sha" "$t" && [ "$(git rev-parse "$t^{tree}")" = "$(git rev-parse "$sha^{tree}")" ] \
       && st=$(git status --porcelain --untracked-files=no) && [ -z "$st" ] \
       || { echo "conveyor: release: refused, nothing tagged or released: pull request #$pr is merged, but the checkout is not at a merge holding the files checked on ${sha:0:12}, or its status could not be read" >&2; return 1; }
@@ -722,7 +738,9 @@ release() { # <version>
     && git commit -q -m "Release $v: the marketplace pins v$v at its commit" -- "$M"; }; } \
     || { relundo; echo "conveyor: release: the release commits or the tag could not be made; they are undone, nothing pushed" >&2; return 1; }
   git push -q --atomic "$REMOTE" "HEAD:refs/heads/$BRANCH" "refs/tags/v$v" < /dev/null \
-    || { relundo; echo "conveyor: release: $BRANCH and v$v could not be pushed (did $REMOTE/$BRANCH move?); the release commits and the tag are undone, nothing released" >&2; return 1; }
+    || { relundo
+      if [ -n "$m" ]; then echo "conveyor: release: $BRANCH and v$v could not be pushed: this release's merge of pull request #$pr moved $REMOTE/$BRANCH to ${m:0:12}, and the release commits were made on that merge (did $REMOTE/$BRANCH move again since?); the release commits and the tag are undone, nothing released, and the pull request stays merged" >&2
+      else echo "conveyor: release: $BRANCH and v$v could not be pushed (did $REMOTE/$BRANCH move?); the release commits and the tag are undone, nothing released" >&2; fi; return 1; }
   # Pushed, the release is out: the record says it went over the failed suite, or passed over named commits, and who said so. Then the pack's release.after runs, once (lib/relafter.sh).
   [ ${#passed[@]} = 0 ] || relrec --arg by "$RELBY" --argjson c "$(printf '%s\n' "${passed[@]}" | jq -Rn '[inputs]')" '.allowed = {by: $by, commits: $c}'; relafter "$v" "$t" "${ran:-$sha}" "$(if [ -n "$RELSKIP" ]; then echo skipped; elif [ -z "$red" ]; then echo success; else echo failure; fi)"
   # Its GitHub release's body is the notes, then with --anyway the Known test failures section (known), in a scratch file outside the cards folder (gh_write writes that folder's path as <cards>).
