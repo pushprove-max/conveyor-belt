@@ -498,13 +498,17 @@ t_kindsgoafterotherfix() {
 # missing line after a.txt:2 (two, which stays) kept the entries even after a GO of the whole change, which found
 # neither finding still there. A GO of the fix alone (kgoafterfix's, REVIEWWHOLE unset) must keep both: a line added
 # beside a.txt:2 does not show that the name tmp changed (review of card 0).
+# Bug (review of card 0): the GO of the whole change matched any file:line the entry cited, so KDRIFT's proof a.txt:2
+# took its docs entry off the list although b.txt, its own file, was never touched. That GO, which reports the drift
+# as NEW CARD (a line leftovers() drops), must take off only the a.txt:2 cleanup entry and keep the b.txt:1 one.
 t_kindsgoafteraddedline() {
   kgoafterfix "printf 'one\ntwo\nthe missing line\n' > a.txt"
   [ "$(heals .finding)" = "$KCLEAN" ] && [ "$(kdocs .finding)" = "$KDRIFT" ] \
     || fail "after fix round 1 added a line after a.txt:2 and a GO of the fix alone, the entry at a.txt:2 or at b.txt:1 left its list: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
+  printf '%s\n' "NEW CARD: $KDRIFT" 'USER-VISIBLE: no' 'VERDICT: GO' > "$STUB/review"
   REVIEWWHOLE=yes judgeone 0 "$STUB/review"
-  [ -z "$(heals 'select(.card == "c0")')$(kdocs 'select(.card == "c0")')" ] \
-    || fail "after a GO of the whole change with no finding (REVIEWWHOLE=yes), a list still holds an entry of c0: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
+  [ -z "$(heals 'select(.card == "c0")')" ] && [ "$(kdocs .finding)" = "$KDRIFT" ] \
+    || fail "after a GO of the whole change (REVIEWWHOLE=yes, NEW CARD: $KDRIFT) whose fix changed only a.txt, the a.txt:2 entry stayed or the b.txt:1 entry left: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
 }
 # Bug (review of 1686): fixedheals() checked the entry's line in the last round's diff alone. Round 1 puts a line above
 # a.txt:2 (its line is a.txt:3 now) and round 2 replaces the new a.txt:2: the cleanup entry at a.txt:2 stood, yet it

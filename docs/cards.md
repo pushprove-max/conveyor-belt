@@ -1101,9 +1101,10 @@ review finding that the judge gave a kind shows it, and an accepted one also sho
 review of the card rules on a finding again, the later ruling counts. A finding that it sends to the list is not also
 filed as a follow-up. A finding on the list that it rules `harm`, or gives no kind, leaves the list. When the judge
 fails, the review stays as the reviewer wrote it: each of its findings has no kind, so it is `harm`. A later `GO`
-review of the whole change with no finding takes an entry of the card off the list when the code changed a file that
-the entry cites, at its start or in its proof, since the review that listed the entry. An entry whose cited files the
-change did not touch stays. A `GO` review of the fix alone with no finding takes an entry of the card off the list only when the fixes since
+review of the whole change with no finding takes an entry of the card off the list when the code changed the entry's
+own file, the first `file:line` it cites, since the review that listed the entry. An entry whose own file the change
+did not touch stays, also when the change touched a file that its proof cites. The own file of a `LIMIT CONFLICT:`
+entry is the first `file:line` after the line that it quotes. A `GO` review of the fix alone with no finding takes an entry of the card off the list only when the fixes since
 the review that listed the entry removed or replaced its `file:line`. An entry whose line only moved, or got a new line
 beside it, stays. So does an entry with no `file:line`.
 

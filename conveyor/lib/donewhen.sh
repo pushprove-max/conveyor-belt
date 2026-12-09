@@ -121,7 +121,7 @@ trailerview() { # <worktree>
 # a withdrawn item's in place of its own), detail (each item {n, text: the issue's bullet,
 # said: the reply's D<n> line, null with none}, each cut to 500 characters)}.
 . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1
-. "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # LIMITCUT, which findings() reads a LIMIT CONFLICT finding through
+. "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # LIMITCUT, which findings() and fixedheals() read a LIMIT CONFLICT finding through
 . "${BASH_SOURCE[0]%/*}/excerpts.sh" || return 1 # proofline() and excerpts(), which card.sh (cardreview()) and replay.sh read through this file
 . "${BASH_SOURCE[0]%/*}/dwwhy.sh" || return 1 # dwkeep() and dwwhy(), the block reason of a Done-when check that could not run (dwchecked()); checkedrest(), checkedgate()
 . "${BASH_SOURCE[0]%/*}/setgone.sh" || return 1 # setgone() and setnamed(), the pack settings docdrift() finds removed and the page lines naming one
@@ -674,10 +674,11 @@ healstree() { # <worktree> <finding>
 # staged tree now, which the GO review read: it holds every fix round since and every change between them, as a lint
 # fix (lintgate(), lib/lint.sh), so a line one change moved is never checked at its old place. Never one with no
 # file:line, one whose line that diff kept or put where it is not known, or one with no tree recorded or whose tree
-# git no longer has. With file (a GO of the whole change, healsnone(), lib/review.sh), each one that cites a
-# file:line, at its start or in its proof, in a file that diff changed, as a fix that adds the missing line beside the
-# cited one; never one whose cited files the diff all left as they were (outside the change, which the GO did not
-# read), nor one whose file is not known (pathsof()).
+# git no longer has. With file (a GO of the whole change, healsnone(), lib/review.sh), each one whose own file:line,
+# the first it cites, is in a file that diff changed, as a fix that adds the missing line beside the cited one; never
+# one whose own file the diff left as it was (outside the change, which the GO did not read), though a file:line of its
+# proof changed, nor one whose file is not known (pathsof()). A `LIMIT CONFLICT:` entry is read without the listed
+# line it quotes (LIMITCUT), as findings() reads it: its own file:line is the first after that line.
 fixedheals() { # <card> <worktree> [file]
   local now t d ds=''
   [ -s "$2.rounds/heals.jsonl" ] || { echo '[]'; return 0; }
@@ -688,13 +689,14 @@ fixedheals() { # <card> <worktree> [file]
   done < <(jq -r '.tree // empty' "$2.rounds/heals.jsonl" | sort -u)
   [ -n "$ds" ] || { echo '[]'; return 0; }
   { cat "$SELFHEALS" "$DOCSDRIFT" 2>/dev/null || :; } | jq -Rcs --arg c "$1" --arg m "${3:-}" --slurpfile ds <(printf '%s' "$ds") --slurpfile h "$2.rounds/heals.jsonl" \
-    --rawfile ls <(git -C "$2" ls-files) "$MOVEJQ"'
+    --rawfile ls <(git -C "$2" ls-files) "$LIMITCUT$MOVEJQ"'
     ($ds | map({key: .t, value: (.d | files)}) | from_entries) as $fs | ($ls | split("\n") | map(select(. != ""))) as $l
     | [split("\n")[] | fromjson? | objects | select(.card == $c and .from == "review") | .finding | . as $f
       | ([$h[] | select(.finding == $f) | .tree] | last) as $t | select($t != null and $fs[$t] != null)
-      | select(if $m == "file" then any(scan("[A-Za-z0-9_./-]+:[0-9]+") | capture("^(?<p>.*):(?<n>[0-9]+)$") | pathsof($l + [$fs[$t][].old | strings] | unique; .p);
-            length == 1 and (.[0] as $q | any($fs[$t][]; .old == $q or .new == $q)))
-          else [scan("[A-Za-z0-9_./-]+:[0-9]+")] | first // "" | capture("^(?<p>.*):(?<n>[0-9]+)$")? | moveto($fs[$t]; $l; .p; (.n | tonumber)) == null end)]'
+      | select(limitcut | [scan("[A-Za-z0-9_./-]+:[0-9]+")] | first // "" | capture("^(?<p>.*):(?<n>[0-9]+)$")?
+          | if $m == "file" then pathsof($l + [$fs[$t][].old | strings] | unique; .p)
+            | length == 1 and (.[0] as $q | any($fs[$t][]; .old == $q or .new == $q))
+          else moveto($fs[$t]; $l; .p; (.n | tonumber)) == null end)]'
 }
 # The review beside the worktree as its fix session is told it (FIX): every line but the DECLINED, MINOR, OUTSIDE, SELFHEALS and ROLLOUT
 # ones (a rollout action is no defect, rollouts()), each finding led by its id (<numbered() lines>).

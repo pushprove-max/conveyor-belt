@@ -678,8 +678,8 @@ healsunput() { # <card> <the decisions file> [all]
 # round's ruling of its findings holds: each finding's kind leaves <worktree>.effects (with none, followups() files it
 # as harm) and its entry leaves its list (healsunput()). A GO with no finding line of the whole change (REVIEWWHOLE=yes,
 # which cardreview() sets, lib/card.sh) read each file the code changed since the review that listed an entry, so it
-# takes off the entries that cite a place in those files, as one whose fix added the missing line beside the cited
-# one; an entry whose cited files the change all left as they were stays, as that GO did not read them. A GO of the fix alone, or of a port's difference,
+# takes off the entries whose own place (the first file:line they cite) is in those files, as one whose fix added the
+# missing line beside the cited one; an entry whose own file the change left as it was stays, as that GO did not read it. A GO of the fix alone, or of a port's difference,
 # has not read the rest: it takes off only the entries whose line the code changed since that review removed. Both
 # are fixedheals() (lib/donewhen.sh). Fails when either cannot be written again.
 healsnone() { # <card> <worktree>

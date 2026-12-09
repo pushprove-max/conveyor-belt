@@ -26,3 +26,18 @@ t_healswholego() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[P3] b.txt:1 the guide omits the docs list. Proof: b.txt:1' ] \
     || fail "after a GO of the whole change (exit $RC) whose fix added a line after a.txt:1 and left b.txt, the list does not hold only the b.txt:1 entry: $(cat "$T/$CASE/run.out")"
 }
+# Bug (review E1): fixedheals() took the first file:line of a LIMIT CONFLICT entry as its own, but that is the quoted
+# declined finding's b.txt:1, so a fix of its own a.txt:1 (after the quote) left the entry on the list.
+t_healswholelimit() {
+  setup '[]'
+  fx_wt : a.txt one b.txt guide
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'f="[P2] LIMIT CONFLICT: [P3] b.txt:1 the guide omits the docs list. Proof: b.txt:1 | a.txt:1 the step lacks its why -> the docs list keeps a fixed entry"
+    jq -cn --arg f "$f" "{card: \"c7\", from: \"review\", finding: \$f}" >> "$SELFHEALS" && healstree "$FXWT" "$f" || exit 3
+    echo "the missing why" >> "$FXWT/a.txt" && git -C "$FXWT" add a.txt || exit 3
+    printf "%s\n" "USER-VISIBLE: no" "VERDICT: GO" > "$FXWT.review"
+    REVIEWWHOLE=yes healsnone c7 "$FXWT" || exit 4
+    jq -r .finding "$SELFHEALS"'
+  [ "$RC" = 0 ] && [ -z "$(cat "$T/$CASE/run.out")" ] \
+    || fail "after a GO of the whole change (exit $RC) whose fix changed only a.txt, the LIMIT CONFLICT entry citing a.txt:1 after its quoted b.txt:1 stayed: $(cat "$T/$CASE/run.out")"
+}
