@@ -17,9 +17,9 @@ codehas_pageclaims() { grep -qF -- "$2" "$SRC/../$1" || fail "$1 no longer has \
 
 # Bug: docs/cards.md and conveyor/README.md said a self-heals entry waits until "its card" lands or closes, but an
 # entry of a card given back with `retry` waits for the next card of its issue, also before that card is picked
-# (the heals busy rule reads the retried file).
+# (the heals busy rule counts each issue of the retried file busy until a card of it has landed or closed).
 t_pageclaimsretried() {
-  codehas_pageclaims conveyor/lib/heals.sh 'rt=$(stdb ask lines retried'
+  codehas_pageclaims conveyor/lib/heals.sh '+ ($ri - ($end | map(.issue))))}'
   pagesays_pageclaims docs/cards.md 'the entry waits until the next card of its issue lands or closes, also before that card is picked' 'the heals busy rule reads the retried file'
   pagesays_pageclaims conveyor/README.md 'waits until the next card of its issue lands or closes, also before that card is picked' 'the heals busy rule reads the retried file'
 }
