@@ -57,23 +57,26 @@
   // The project's is the one of view d read at read: the one on screen, or one a change was sent from (run()), whose
   // answer can come after another project is picked.
   const savedShown = (s, now, d = S.d, read = S.read) => !!s && s.repo === d.repo && (s.at !== null && read !== null ? read < s.at : s.for === now);
-  // The value saved here for the project of view d (S.priceSaved, S.standingSaved, S.pickSaved, S.splitSaved keep one a project, by
-  // repo), while it shows.
-  const savedFor = (m, d, read, now) => { const s = m.get(d.repo); return savedShown(s, now, d, read) ? s : null; };
+  // The value saved here for field k of view d (S.priceSaved, S.standingSaved, S.pickSaved, S.splitSaved keep one a
+  // project, by repo), while it shows; none for a field d holds as copied (shownCopy): the copy is what d shows.
+  const savedFor = (m, d, read, k) => { const s = m.get(d.repo); return !list(d.copied).includes(k) && savedShown(s, d[k], d, read) ? s : null; };
+  // The view d with the fields of patch as the Setup box copies them (rules-setup.js), each built from the value shown
+  // (these *Shown) with the copy over it: d.copied names them, so a value saved here does not show over the copy.
+  const shownCopy = (d, patch) => Object.assign({}, d, patch, { copied: list(d.copied).concat(Object.keys(patch)) });
   // The pack's standing kinds as shown: as a change saved here left them, until a snapshot read after it comes; null
   // from a snapshot without them. Each of these four is for the project on screen, or the one of view d read at read.
-  const standingShown = (d = S.d, read = S.read) => { const s = savedFor(S.standingSaved, d, read, d.standing); return s ? s.over
+  const standingShown = (d = S.d, read = S.read) => { const s = savedFor(S.standingSaved, d, read, 'standing'); return s ? s.over
     : Array.isArray(d.standing) ? d.standing : null; };
   // The pack's pick lists of Pick settings (pick: {<seat>: {<model>: {min, max}}}) as shown: as a change saved here
   // left them, until a snapshot read after it comes; null from a snapshot without them.
-  const pickShown = (d = S.d, read = S.read) => { const s = savedFor(S.pickSaved, d, read, d.packPick); return s ? s.over
+  const pickShown = (d = S.d, read = S.read) => { const s = savedFor(S.pickSaved, d, read, 'packPick'); return s ? s.over
     : d.packPick && typeof d.packPick === 'object' && d.packPick.lists && typeof d.packPick.lists === 'object' ? d.packPick.lists : null; };
   // The four limits of Split large issues ({<limit>: {n, from, default}}, the snapshot's packSplit) as shown: as a change saved
   // here left them, until a snapshot read after it comes; null from a snapshot without them.
-  const splitShown = (d = S.d, read = S.read) => { const s = savedFor(S.splitSaved, d, read, d.packSplit); return s ? s.over
+  const splitShown = (d = S.d, read = S.read) => { const s = savedFor(S.splitSaved, d, read, 'packSplit'); return s ? s.over
     : d.packSplit && typeof d.packSplit === 'object' ? d.packSplit : null; };
   // The pack's prices as shown: as the changes saved here left them, until a snapshot read after them comes.
-  const pricesShown = (d = S.d, read = S.read) => { const s = savedFor(S.priceSaved, d, read, d.prices); return s ? s.over
+  const pricesShown = (d = S.d, read = S.read) => { const s = savedFor(S.priceSaved, d, read, 'prices'); return s ? s.over
     : d.prices && d.prices.overrides && typeof d.prices.overrides === 'object' ? d.prices.overrides : {}; };
   // A change's words without an Undo's `from <entry>` at their end (priceRun), which only guards the change.
   const unguarded = (w) => (w.length >= 4 && w[w.length - 2] === 'from' ? w.slice(0, -2) : w);
@@ -645,6 +648,6 @@
   }
   window.DASH_APP.part('rules-prices', function (shared) {
     ({ MODEL, ROLES, S, num, list, ctl, plural, say, run, button, draw } = shared);
-    return { savedShown, standingShown, pickShown, splitShown, pricesShown, applied, priceWords, priceUndo, pricesSection, priceFacts, priceRowOf, addSave };
+    return { savedShown, shownCopy, standingShown, pickShown, splitShown, pricesShown, applied, priceWords, priceUndo, pricesSection, priceFacts, priceRowOf, addSave };
   });
 })();

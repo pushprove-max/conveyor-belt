@@ -474,8 +474,8 @@
         return b;
       })), known ? null : S.ctx.h('span', 'board-from', 'needs a newer Conveyor')));
     const sw = 'Auto-file docs sweeps', swOn = r.docsweeps === true, swKnown = typeof r.docsweeps === 'boolean';
-    const wOn = choice('On', 'docsweeps-on', `${sw}: on`, swOn, () => { if (swKnown && !swOn) send('rules', ['docsweeps=on'], null, ['rules', ['docsweeps=off']]); });
-    const wOff = choice('Off', 'docsweeps-off', `${sw}: off`, swKnown && !swOn, () => { if (swOn) send('rules', ['docsweeps=off'], null, ['rules', ['docsweeps=on']]); });
+    const wOn = choice('On', 'docsweeps-on', `${sw}: on`, swOn, () => { if (swKnown && !swOn) send('rules', ['docsweeps=on']); });
+    const wOff = choice('Off', 'docsweeps-off', `${sw}: off`, swKnown && !swOn, () => { if (swOn) send('rules', ['docsweeps=off']); });
     wOn.disabled = wOff.disabled = !swKnown;
     const swLine = !swKnown ? S.ctx.h('span', 'board-from', 'needs a newer Conveyor')
       : swOn ? null : S.ctx.h('span', 'board-from rules-off', 'off: the loop files none, and File docs sweep card on the Self-heals tab still files one');

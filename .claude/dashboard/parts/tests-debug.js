@@ -86,9 +86,9 @@
     const L = limits(), max = num(L.max), secs = num(L.limit), places = num(L.places);
     if (max) el.append(h('p', 'board-from tests-debug-note', `${S.ctx.cap(COUNT[max] || String(max))} ${max === 1 ? 'debugger' : 'debuggers'} at most. The lists are the models and efforts the Tests seat offers.`));
     if (secs && places) el.append(h('p', 'board-from tests-debug-note', `${Math.ceil(secs / 60)} min at most each. They take the ${places} test-action places, so a Judge or Run waits until they end.`));
-    const btns = h('div', 'tests-box-btns'), n = a.rows.length;
+    const btns = h('div', 'tests-box-btns'), n = a.rows.length, start = `Start ${n} ${n === 1 ? 'debugger' : 'debuggers'}`;
     if (n < debugMax()) btns.append(button('Add a debugger', 'btn-quiet', 'debug-add', `Add a debugger, up to ${debugMax()}`, () => { a.rows.push(newRow()); draw(); }));
-    btns.append(button(`Start ${n} ${n === 1 ? 'debugger' : 'debuggers'}`, 'btn-primary', 'debug-start', `Start ${n} ${n === 1 ? 'debugger' : 'debuggers'} on ${a.case}`, debugStart),
+    btns.append(button(start, 'btn-primary', 'debug-start', `${start} on ${a.case}`, debugStart),
       button('Cancel', 'btn-quiet', 'debug-cancel', 'Close Debug a case: start nothing', () => { S.debugAsk = null; draw(); }));
     el.append(btns);
     return el;
@@ -123,8 +123,10 @@
   // GET debug of round r, read again when one of its debuggers changes state (its report and diff are then final), and
   // at a draw once the last read is READ_AGAIN old: main moves with no change in the round, and its compare with it.
   // A snapshot that changes nothing of the Tests panel draws nothing, so each read ends with a draw READ_AGAIN later;
-  // that draw reads the round again only when its box is still shown.
+  // that draw reads the round again only when its box is still shown, and comes only while the Tests panel is on the
+  // page: a tab switch takes it out, and a panel off the page is not drawn nor read each minute.
   const READ_AGAIN = 60000;
+  const onPage = () => !!S.el && S.el.isConnected;
   function readDebug(r) {
     const repo = S.d.repo, key = `${repo}|${r.round}`, was = S.debugReads.get(key), stamp = r.items.map((a) => `${a.id}:${a.state}`).join('|');
     if (typeof repo !== 'string' || (was && (was.busy || (was.stamp === stamp && Date.now() - was.at < READ_AGAIN)))) return;
@@ -133,7 +135,11 @@
     window.fetch(`debug?repo=${encodeURIComponent(repo)}&round=${encodeURIComponent(r.round)}`)
       .then((x) => (x.ok ? x.json() : x.text().then((t) => Promise.reject(new Error(String(t).trim() || `the server answered ${x.status}`)))))
       .then((x) => { if (obj(x) && Array.isArray(x.debuggers)) o.data = x; else o.error = 'the answer did not read'; }, (e) => { o.error = e && e.message ? e.message : 'no answer'; })
-      .then(() => { o.busy = false; if (S.debugReads.get(key) === o) { draw(); setTimeout(() => { if (S.debugReads.get(key) === o) draw(); }, READ_AGAIN); } });
+      .then(() => { o.busy = false; if (S.debugReads.get(key) === o) { draw(); drawLater(key, o); } });
+  }
+  // The draw READ_AGAIN after read o of key, while o is the round's last read; off the page, it waits another READ_AGAIN.
+  function drawLater(key, o) {
+    setTimeout(() => { if (S.debugReads.get(key) !== o) return; if (onPage()) draw(); else drawLater(key, o); }, READ_AGAIN);
   }
   // A report's parts by heading: {Cause: text, ...}, the text after its heading's line (and on it) to the next heading.
   function parse(text) {
@@ -286,6 +292,7 @@
     ({ S, list, obj, num, button, field, say, send, CAME, progress, live, used, limitOf, mmss, actions, ta, tmodel, MODEL,
       ID, TITLE_MAX, BODY_MAX, WAIT, plural, draw } = shared);
     Object.assign(S, { debugAsk: null, debugPick: new Map(), debugReads: new Map(), debugFull: new Set(), debugFix: new Set(), debugFiled: new Map() });
-    return { COUNT, debugBtn, debugBox, debugRun, modelsOf, effortsOf, effortFor };  // the lists, the Commit patterns box's too
+    // the lists, the Commit patterns box's too; readDebug for its test (dashboard-logic.tests-debug.test.mjs)
+    return { COUNT, debugBtn, debugBox, debugRun, modelsOf, effortsOf, effortFor, readDebug };
   });
 })();

@@ -980,7 +980,8 @@ When the data does not come, they say why.
   **Change Done-when** has a box for the part's new Done-when items. Put one item on each line, starting with a dash
   and a space. Use only plain spaces: the Board does not send a line with a tab or another space, such as a
   no-break space from a paste, and names that line. It runs `conveyor.sh part <card id> amend --done-when <file>`, with the items in the file. The part
-  stays blocked: use **Retry** or **Retry fresh** to build it against the new items. When the Board or the build
+  stays blocked: use **Retry**, or **Retry fresh** when the part has it, to build it against the new items. The line
+  under the box names only the buttons that the part has. When the Board or the build
   machine refuses the items, the line under the box says why. A part cut from a grown change has no **Change
   Done-when**: the engine cannot change its items. Nor has a part that Needs you shows from the card records while
   the snapshot is behind: the box comes with the next snapshot.
@@ -1473,7 +1474,10 @@ one control, and the value in force is the selected part.
      **Builder**, **Reviewer** and **Judge** are each a CLI installed on the loop's machine, then a
      model, then an effort ([Models](configuration.md#models)). The CLIs are claude, codex, opencode and antigravity
      (`agy`). For opencode, the effort menu of each seat, the Builder too (and a preset's Fix seat and Test fix seat),
-     lists minimal, low, medium, high, xhigh and max after **Default effort**. For antigravity, the model menu lists the models that `agy models` shows, such as the Gemini models, and
+     lists minimal, low, medium, high, xhigh and max after **Default effort**. When the seat in force uses its
+     default effort, **Default effort** can name it, such as "Default effort (medium)". It names none for an
+     opencode Builder or an antigravity seat, as these use no effort by default, and it can name none after you
+     pick another CLI. For antigravity, the model menu lists the models that `agy models` shows, such as the Gemini models, and
      the effort menu lists only the efforts that `agy models` shows for the model you pick or type under **Other…**.
      If `agy models` shows no efforts for that model, the menu lists each effort that `agy` takes. If the model you
      pick or type does not take the effort you chose, the effort goes back to the default. When a CLI lists more than

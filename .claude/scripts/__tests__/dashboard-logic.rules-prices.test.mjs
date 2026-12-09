@@ -3,18 +3,21 @@
 // which IDs are in use, seen with no price or offered with no price, how many sessions each row counts, and when Add
 // model refuses an ID. panels/rules.js is run in a bare context, with no page: it gives the part its own shared
 // helpers (MODEL, ROLES, num, list, its state S), as on the Board, but say and run, which here record what they get.
+// The Setup box's copy of Pick settings and of a standing kind (parts/rules-setup.js) is run with the same helpers.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-let api = null, part = null, S = null;
+let api = null, part = null, S = null, setupPart = null, setup = null;
 const said = [], sent = [];
 // What rules.js calls at its load that is not under test (the other parts, the page): any call or field gives the same.
 const any = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => '' : any), apply: () => any, construct: () => any });
 const DASH_APP = new Proxy({}, {
-  get: (t, k) => (k === 'part' ? (name, fn) => { if (name === 'rules-prices') part = fn; }
+  get: (t, k) => (k === 'part' ? (name, fn) => { if (name === 'rules-prices') part = fn; if (name === 'rules-setup') setupPart = fn; }
     : k === 'use' ? (name, shared) => {
+      // The Setup box's copy (parts/rules-setup.js), with the models each seat allows as its pickModels: every model.
+      if (name === 'rules-setup') setup = setupPart({ ...shared, pickModels: (k, ms) => Object.keys(ms).map((id) => ({ id, efforts: [] })) });
       if (name !== 'rules-prices') return {};
       S = shared.S;
       api = part({ ...shared, say: (w) => said.push(w), run: (...a) => sent.push(a) });
@@ -23,6 +26,7 @@ const DASH_APP = new Proxy({}, {
 });
 const load = (f) => vm.runInNewContext(readFileSync(new URL(f, import.meta.url), 'utf8'), { window: { DASH_APP } });
 load('../../dashboard/parts/rules-prices.js');
+load('../../dashboard/parts/rules-setup.js');
 load('../../dashboard/panels/rules.js');
 
 const rate = (input) => ({ input, output: input * 5, cacheRead: input / 10 });
@@ -75,4 +79,23 @@ test('priceFacts: the first pack model by ID has an alias two of them name', () 
   const P = api.priceFacts(PRICES, over, MS, {});
   assert.equal(P.aliasTo.get('gpt-x'), 'gpt-a');
   assert.equal(P.packOf('gpt-x'), 'gpt-a');
+});
+
+// Bug it catches: the Setup box draws Pick settings (and a Foreman acts without asking kind) from a snapshot with the
+// lists copied from another project, but a list saved here on the Rules tab, before a snapshot read after the save,
+// still showed in place of the copy: the row showed the saved lists while Next sent the copied ones.
+test('pickShown, standingShown: a copied snapshot shows its copied value while a save made here still shows', () => {
+  const saved = { builder: { 'claude-opus-5-5': {} } }, copied = { builder: { 'gpt-6.1-sol': {} } };
+  S.d = { repo: 'o/r', packPick: { lists: {} }, standing: [], modelSettings: { 'gpt-6.1-sol': {} } };
+  S.read = 100;
+  S.pickSaved.set('o/r', { repo: 'o/r', for: S.d.packPick, at: 200, over: saved });
+  S.standingSaved.set('o/r', { repo: 'o/r', for: S.d.standing, at: 200, over: ['a'] });
+  assert.deepEqual(api.pickShown(), saved, 'the Rules tab shows the save until a snapshot read after it');
+  // Two copies in turn, as the Setup box makes them (onbDraw): the second keeps the first's copied field.
+  const kind = setup.onbCopySnap('standing-b', { standing: ['b'] }, {}, S.d);
+  const pick = setup.onbCopyPick([null, [], {}], { packPick: { lists: copied } }, kind[3]);
+  assert.equal(JSON.stringify(pick[1]), '[["pick-models",["builder","gpt-6.1-sol"]]]', 'Next sends the copied list');
+  assert.equal(JSON.stringify(api.pickShown(pick[3])), JSON.stringify(copied), 'the copied snapshot shows the saved lists');
+  assert.deepEqual(Array.from(api.standingShown(pick[3])), ['a', 'b'], 'a later copy shows the save in place of an earlier copied field');
+  S.pickSaved.clear(); S.standingSaved.clear(); S.d = null; S.read = null;
 });

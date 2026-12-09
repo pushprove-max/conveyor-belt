@@ -2,9 +2,9 @@
 // Change Done-when on a blocked split part of Needs you (panels/needs.js, which asks for it by name: DASH_APP.use):
 // the owner writes the part's new Done-when items, one "- <text>" a line, and Change Done-when sends them as POST
 // /control part <card id> amend <items> (`conveyor.sh part <card id> amend --done-when <file>`, which keeps the old
-// items on an amend line of the card records). The part stays blocked: Retry or Retry fresh then builds it against
-// the new items. Items that the server would refuse are not sent, and the note under the box says why; the host's
-// answer to a refusal shows there too, its parts in backticks as code spans.
+// items on an amend line of the card records). The part stays blocked: Retry, or Retry fresh where its row has it, then
+// builds it against the new items. Items that the server would refuse are not sent, and the note under the box says
+// why; the host's answer to a refusal shows there too, its parts in backticks as code spans.
 (() => {
   'use strict';
   const MAX = 2500;  // the most characters the server takes (PART_DONE_WHEN, .claude/scripts/dashboard_server_base.py)
@@ -28,8 +28,10 @@
     const p = c && c.part;
     return !!p && typeof p === 'object' && Number.isInteger(p.n) && Number.isInteger(p.of) && p.grown !== true;
   }
-  // The box for the blocked split part c, named t on the page.
-  function amendBox(c, t, ctx) {
+  // The note after the items of part t changed: the buttons of its row that build it again (fresh: it has Retry fresh).
+  const amendDone = (t, fresh) => `Done-when changed. ${fresh ? 'Retry or Retry fresh builds' : 'Retry builds'} ${t} against the new items.`;
+  // The box for the blocked split part c, named t on the page; fresh: its row has Retry fresh (panels/needs.js hasFresh).
+  function amendBox(c, t, ctx, fresh) {
     const h = ctx.h, box = h('div', 'answer part-amend'), note = h('p', 'answer-note');
     note.setAttribute('aria-live', 'polite');
     const items = h('textarea', 'field');
@@ -43,18 +45,16 @@
       if (why) { note.textContent = `Not sent: ${why}.`; return; }
       b.disabled = true;
       note.textContent = 'Sending…';
-      ctx.post('control', { action: 'part', args: [c.card, 'amend', items.value], repo: c.repo })
-        .then((r) => r.text().then((x) => String(x).trim(), () => '').then((x) => ({ ok: r.ok, said: x || `the build machine answered ${r.status}` })),
-          () => ({ ok: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' }))
+      window.DASH_APP.controlSaid(ctx, { action: 'part', args: [c.card, 'amend', items.value], repo: c.repo })
         .then((r) => {
           b.disabled = false;
           // The host's refusal is drawn as a finding's text (app-text.js fill()): a part of it in backticks is a code span.
-          note.textContent = r.ok ? `Done-when changed. Retry or Retry fresh builds ${t} against the new items.` : '';
+          note.textContent = r.ok ? amendDone(t, fresh) : '';
           if (!r.ok) window.DASH_APP.text.fill(note, `Not done: ${r.said}`, null, new Set(), 'declined');
         });
     });
     box.append(items, b, note);
     return box;
   }
-  window.DASH_APP.part('needs-amend', () => ({ amendBox, amendable, whyNot }));
+  window.DASH_APP.part('needs-amend', () => ({ amendBox, amendable, whyNot, amendDone }));
 })();

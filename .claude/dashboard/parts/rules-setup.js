@@ -5,7 +5,7 @@
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
   let BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
-    lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, pickModels, ROLES, reviewsNow;
+    lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, shownCopy, pickModels, ROLES, reviewsNow;
   let shared0;  // the shared parts themselves, for what a later part adds (leaveSetup: parts/rules-studio.js)
 
   // ---- the setup of a repository not yet onboarded ----
@@ -368,7 +368,7 @@
       if (key(to) === key(mine[k] && typeof mine[k] === 'object' ? mine[k] : {})) return;
       steps.push(['pick-models', ids.length ? [k].concat(ids.map((id) => (to[id].min || to[id].max ? `${id}=${to[id].min || ''}-${to[id].max || ''}` : id))) : [k, 'clear']]);
     });
-    return [null, out[1].concat(steps), out[2], Object.assign({}, d, { packPick: Object.assign({}, d.packPick, { lists }) })];
+    return [null, out[1].concat(steps), out[2], shownCopy(d, { packPick: Object.assign({}, d.packPick, { lists }) })];
   }
   // onbCopy of a rule of the snapshot, not the record: a Foreman acts without asking kind (the part's standing), a limit of
   // Split large issues (its packSplit); undefined for another rule. The change is to what this project shows (S.d).
@@ -382,7 +382,7 @@
     const now = standingShown(d), on = Array.isArray(p.standing) && p.standing.includes(k);
     if (!Array.isArray(p.standing) || !Array.isArray(now)) return null;
     const steps = list(standingShown()).includes(k) === on ? [] : [['standing', [k, on ? 'on' : 'off']]];
-    return [null, steps, c, Object.assign({}, d, { standing: now.filter((x) => x !== k).concat(on ? [k] : []) })];
+    return [null, steps, c, shownCopy(d, { standing: now.filter((x) => x !== k).concat(on ? [k] : []) })];
   }
   // onbCopySnap of the Split limit whose row is split-<low> (its name in lower case).
   function onbCopySplit(low, p, c, d) {
@@ -392,7 +392,7 @@
     const x = ps[key], word = x && x.from === 'default' ? 'default' : x && Number.isInteger(x.n) ? String(x.n) : null;
     if (word === null) return null;
     const steps = same((splitShown() || {})[key], x) ? [] : [['split-limits', [`${key}=${word}`]]];
-    return [null, steps, c, Object.assign({}, d, { packSplit: Object.assign({}, splitShown(d), { [key]: x }) })];
+    return [null, steps, c, shownCopy(d, { packSplit: Object.assign({}, splitShown(d), { [key]: x }) })];
   }
   // The value the box shows and Next sets for rule k (in the record c, the snapshot d): the copied one, else the
   // record's own (onbOwn), else the default.
@@ -781,9 +781,10 @@
   }
   window.DASH_APP.part('rules-setup', function (shared) {
     ({ BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
-      lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, pickModels, ROLES, reviewsNow } = shared);
+      lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, shownCopy, pickModels, ROLES, reviewsNow } = shared);
     shared0 = shared;
-    // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows.
-    return { onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead, NOT_ASKED, onbTodo, onbSetUp };
+    // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows; onbCopySnap
+    // and onbCopyPick for their test (dashboard-logic.rules-prices.test.mjs).
+    return { onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead, NOT_ASKED, onbTodo, onbSetUp, onbCopySnap, onbCopyPick };
   });
 })();

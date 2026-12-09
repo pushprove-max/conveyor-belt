@@ -353,7 +353,7 @@ window.DASH_APP.panel({
         li.append(h('p', 'hint block-step', stepOf(c, ctx.failure(c).said)));
         if (fix) { const p = h('p', 'hint fix-does'); p.append(...fix[2](n)); li.append(p); }
         const amend = isPart(c) ? window.DASH_APP.use('needs-amend', {}) : null;
-        li.append(blockedActions(c, fix), ...(amend && amend.amendable(c) ? [amend.amendBox(c, named(c), ctx)] : []));
+        li.append(blockedActions(c, fix), ...(amend && amend.amendable(c) ? [amend.amendBox(c, named(c), ctx, hasFresh(c))] : []));
         more.append(does);
       } else li.append(does);
       more.append(...history(c));
@@ -386,8 +386,9 @@ window.DASH_APP.panel({
     // so --fresh would drop the sibling's kept work, not the part's (lib/issues.sh retry(), partsib()). Only a row that
     // says it waits on none (waitsOn null) has it: a row with no waitsOn at all cannot tell, so it has no Retry fresh.
     const isPart = (c) => c.issue === 0 && window.DASH_APP.text.splitPart(c.name);
+    const hasFresh = (c) => isPart(c) && c.waitsOn === null;  // its row has Retry fresh, which Change Done-when's note names
     const blockedActions = (c, fix) => issueActions(c, [['retry', 'Retry', 'spend', `Click again to retry ${named(c)}`, 'Retried'],
-      ...(isPart(c) && c.waitsOn === null ? [['fresh', 'Retry fresh', 'spend', `Click again to retry ${named(c)} without its kept work`, 'Retried', ['retry', '--fresh']]] : []),
+      ...(hasFresh(c) ? [['fresh', 'Retry fresh', 'spend', `Click again to retry ${named(c)} without its kept work`, 'Retried', ['retry', '--fresh']]] : []),
       ...(fix ? [['fix', 'Fix', 'spend', `Click again to fix ${named(c)}`, 'Fixed', ['retry', ...fix[1]]]] : []),
       ...(c.issue > 0 ? [['unblock', 'Hold', null, null, 'Held']] : [])]);
     // A pipeline change held for the owner is queued (control release), one click with Undo (control hold), or its
