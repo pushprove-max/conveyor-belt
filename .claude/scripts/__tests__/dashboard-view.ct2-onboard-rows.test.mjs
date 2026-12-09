@@ -136,8 +136,8 @@ test('v2 Setup: Lanes keeps the lanes past the default cap, and Next does not cu
 });
 
 // Bug: with a preset of Cards at once 2 picked, in a project at cap 3 with Card 3 at Test fixes, Setup drew Lanes for
-// the preset's 2 cards: GitHub issues given to Card 1 sent two lanes and the host dropped Card 3's Test fixes, with an
-// Undo that put back only the two. A preset holds no lanes, and a click on Lanes keeps Cards at once at its value now,
+// the preset's 2 cards: GitHub issues given to Card 1 sent two lanes and the host dropped Card 3's Test fixes, and
+// Setup offers no Undo to put them back. A preset holds no lanes, and a click on Lanes keeps Cards at once at its value now,
 // so Lanes is drawn at the cap in force whether or not a lane past the preset's cap has kinds.
 for (const [shape, lanes, want] of [['Card 3 at Test fixes', [[], [], ['test']], [['issue'], null, null]], ['three open lanes', [[], [], []], [['issue'], null, null]]]) {
   test(`v2 Setup: a preset's Cards at once 2 and a Lanes edit at cap 3 with ${shape}`, async () => {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Board cards part's "Waiting on" chip (parts/board-cards.js waitingChip), run with plain-data stand-ins for the
-// page's parts: each part it draws is an object that says which part made it, so no page is needed.
+// page's parts: each part it draws is an object that says which part made it, so no page is needed. And the Undo of a
+// queue move (parts/board-rows.js pinsBack), with the send it makes caught.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -33,4 +34,17 @@ test('waitingChip: an issue reference it cannot read is its text, a card id a ca
   const names = twelve.kids.find((x) => x && x.list).list;
   // Made plain first: the part's arrays and objects are of the vm's realm, which deepEqual tells apart.
   assert.deepEqual(JSON.parse(JSON.stringify(names)), ['tools #0', { named: 'card', text: card }, { link: 'tools #7' }]);
+});
+
+// Bug it would catch: the Undo of a queue move that pinned 51 issues, with no pins before, sends only the first unpin
+// of 50 (the host takes at most 50 a request), so #51 stays pinned. Each unpin waits for the one before.
+test('pinsBack: the Undo of a move that pinned 51 issues unpins all 51, 50 a request', async () => {
+  const rows = {};
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/board-rows.js', import.meta.url), 'utf8'),
+    { window: { DASH_APP: { part: (name, fn) => { rows[name] = fn; } } } });
+  const sent = [], moved = Array.from({ length: 51 }, (_, i) => String(i + 1));
+  const { pinsBack } = rows['board-rows']({ S: { d: { repo: 'r' } }, issues, ctl: () => ({ order: [] }), say: () => {},
+    send: (action, ns) => { sent.push([action, [...ns]]); return Promise.resolve(true); } });
+  await pinsBack([], moved, 'r');
+  assert.deepEqual(sent, [['unpin', moved.slice(0, 50)], ['unpin', ['51']]]);
 });

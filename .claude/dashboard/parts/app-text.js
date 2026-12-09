@@ -126,8 +126,8 @@
   // with ×N, and its FAIL and error lines are counted and listed first (an output of one line has no such list: it would
   // only say that line again, above it). A review's output (a line of it starts [P0] to
   // [P3]) is its findings instead: one row each (findingRows), with no failures list. Its last part is the button "Copy
-  // the raw text" (rawButton), which puts the output as shown on the clipboard, as plain text. null when there is no
-  // output. label: the words of its toggle, when not "Show output".
+  // the raw text" (rawButton), which puts the output's lines on the clipboard, as plain text, with the backticks the
+  // rows do not show. null when there is no output. label: the words of its toggle, when not "Show output".
   // was: the toggle this one replaces in a redraw, if any: open, for the same card, it stays open with the new output.
   // The reader's place in it stays too: with the same output the toggle is that one, and its scroll and a text
   // selection in it are put back once the redraw has put it in the page again; with more, the new one is scrolled where

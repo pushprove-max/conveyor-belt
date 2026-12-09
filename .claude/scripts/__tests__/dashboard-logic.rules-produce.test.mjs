@@ -89,6 +89,14 @@ test('orderBack: the Undo of Order first says which issues stayed queued', () =>
   assert.equal(orderBack([['hold', ['--released', 'soon', '2']]], []), null);
 });
 
+// Bug it would catch: the Undo of Order first that pinned 51 issues, with no pins before, sends only the first unpin of
+// 50 (the host takes at most RELEASE_MAX a request), so #51 stays pinned.
+test('orderBack: the Undo of Order first that pinned 51 issues unpins all 51, 50 a request', () => {
+  const { orderBack } = orderFirst([]), moved = nums(1, 51);
+  const sent = orderBack([['order-back', [JSON.stringify([]), JSON.stringify(moved)]]], []);
+  assert.deepEqual(plain(sent), [['unpin', moved.slice(0, 50)], ['unpin', ['51']]]);
+});
+
 // Bug it catches: post() (parts/rules-moves.js) read the two-line answer of release --plain (the host's line, then the
 // record: dashboard_server_handler.py) as one JSON text, so the step had no record and no line that names the issues
 // released, and bulk order counted none.

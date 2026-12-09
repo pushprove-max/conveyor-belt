@@ -243,8 +243,10 @@ export const KINDS = JSON.parse(fs.readFileSync(path.join(VIEW, '..', 'scripts',
 // The Board's page, index.html (Control Tower v2), that boot() builds when given no other; and its own scripts, each
 // it loads after panels/index.js and before boot.js starts the page (the shell), in its order.
 export const html = read('index.html');
+// The src of each script tag of a page's text src, in document order (V2_FILES, loadPage).
+const scriptSrcs = (src) => Array.from(src.matchAll(/<script src="([^"]+)"><\/script>/g), (m) => m[1]);
 const V2_FILES = (() => {
-  const all = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g), (m) => m[1]);
+  const all = scriptSrcs(html);
   const from = all.indexOf('panels/index.js'), to = all.indexOf('boot.js');
   assert.ok(from >= 0 && to > from, `index.html loads panels/index.js and then boot.js: ${all.join(', ')}`);
   return all.slice(from + 1, to);
@@ -361,7 +363,7 @@ function loadPage(w, page, failing) {
   const src = read(page);
   w.document.documentElement.className = (/<html[^>]*\sclass="([^"]*)"/.exec(src) || [])[1] || '';
   w.document.body.innerHTML = /<body>([\s\S]*)<\/body>/.exec(src)[1].replace(/<script\b[\s\S]*?<\/script>/g, '');
-  for (const [, f] of src.matchAll(/<script src="([^"]+)"><\/script>/g)) {
+  for (const f of scriptSrcs(src)) {
     if (f === 'boot.js') bootFiles(w, failing);
     else if (f !== 'focus.js' && f !== 'app.js' && f !== 'head.js') w.eval(read(f));
   }
@@ -529,17 +531,19 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
       (w.logAsks = w.logAsks || []).push(url);
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(w.logReply || { events: [], cursor: 0, more: false }) });
     }
-    // A plan's saved talk (GET api/plans/<id>/talk?repo=…, read when its chat is drawn and the plan record changed):
+    // A plan's saved talk (GET api/plans/<id>/talk?repo=…, read when its chat is drawn and the plan record changed, or
+    // the read before failed):
     // w.talkReply(url) is the server's JSON ({messages}); with none, no message. w.talkAsks lists the addresses asked.
     if (/^api\/plans\/[0-9a-f]{12}\/talk\?/.test(url)) {
       assert.equal(opt, undefined, 'a plan\'s talk is read with a plain GET');
       (w.talkAsks = w.talkAsks || []).push(url);
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(w.talkReply ? w.talkReply(url) : { messages: [] }) });
     }
-    // The Open at start choice the server keeps (GET open.json): w.openJson ({openAtStart}), a 404 with none.
+    // The Open at start choice the server keeps (GET open.json): w.openJson ({openAtStart}); with none, the server's
+    // default, On, as dashboard_server_pages.py answers before any choice is set.
     if (url === 'open.json') {
       assert.equal(opt, undefined, 'open.json is read with a plain GET');
-      return Promise.resolve(w.openJson ? { ok: true, status: 200, json: () => Promise.resolve(w.openJson) } : { ok: false, status: 404 });
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(w.openJson || { openAtStart: true }) });
     }
     assert.ok(['answer', 'restart', 'control', 'machine', 'time', 'open-at-start', 'plugin-dismiss', 'plugin-preview', 'plugin-file', 'release-notes'].includes(url), `the page writes to nothing but its own answer, restart, control, machine, time, open-at-start, plugin-dismiss, plugin-preview, plugin-file and release-notes addresses: ${url}`);
     assert.equal(opt.method, 'POST');
