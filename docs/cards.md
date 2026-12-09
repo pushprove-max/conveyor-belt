@@ -1134,16 +1134,17 @@ Proof quotes. Otherwise the judge says whether main still has the problem. A fix
 When a batch card lands, or closes for a reason other than a shut, its entries leave the list at the next loop turn.
 They show under "Dropped entries" as "fixed on main by" and the id of that batch card. An entry of a blocked batch card
 stays on the list.
-`conveyor.sh heals check` checks all the open entries against main as it is now, in the background. The first reader
+`conveyor.sh heals check` checks all the open entries of the self-heals list and of the docs list against main as it is
+now, in the background. The first reader
 reads each entry in a read-only copy of main. The second reader reads again each entry that the first reader did not
 call open, and its verdict counts: the first reader alone never drops an entry. By default the first reader is Haiku
 and the second reader is Sonnet, on Claude. `conveyor.sh control heals` sets another model for each, on Claude, Codex
 or OpenCode ([Commands](commands.md)). When the second reader calls an entry fixed, and main changed the first file of
 its finding after the entry was listed, the entry leaves the list as fixed. It shows under "Dropped entries" with the
 reason of the second reader. A fixed entry whose file did not change stays on the list, marked `fixed-unchanged`, for you to read. Each other
-entry stays, marked `open` or `unsure`. An entry that a batch card holds is not checked, and the docs list is not
-checked. The check costs about $0.02 for each entry at list price. `conveyor.sh heals check stop` stops it, and a
-stopped check changes nothing on the list ([Commands](commands.md)).
+entry stays, marked `open` or `unsure`. Each entry stays on, or leaves, its own list. An entry that a batch card or a
+docs sweep card holds is not checked. The check costs about $0.02 for each entry at list price. `conveyor.sh heals check
+stop` stops it, and a stopped check changes nothing on either list ([Commands](commands.md)).
 `conveyor.sh heals fix` fixes the open `cleanup` entries about a comment, a file header or doc text, with no card, in
 four steps. A small model changes the comment and doc text. Two checks with no model follow: the code of the file must
 be the same, and the project's checks must pass. A judge model then grades each change, and a larger model takes each

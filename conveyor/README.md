@@ -581,7 +581,8 @@ the record of dropped entries with why it left, and each entry counts its sighti
 `conveyor.sh heals harm --again <id>` gives back the blocked card of an entry moved up to harm, as `retry` does, or
 files a new card when its card has no record, and the dropped entry names it; a card in flight, queued, landed or
 closed files nothing (exit 2).
-`conveyor.sh heals check` (the Board's "Check which are fixed") checks the open entries against main with calls of a
+`conveyor.sh heals check` (the Board's "Check which are fixed") checks the open entries of the self-heals list and of
+the docs list against main with calls of a
 first and a second reader: Haiku and Sonnet on Claude by default, or the models that
 `conveyor.sh control heals check.first|check.second <model> [<effort>]` sets, on Claude, Codex or OpenCode. Each call
 can only read the copy of main. `conveyor.sh heals fix` (the Board's "Fix comments with <fixer>") runs its fixer,

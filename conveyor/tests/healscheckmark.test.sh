@@ -42,8 +42,8 @@ t_healscheckmarkmodels() {
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   fx_in '. "$HERE/lib/healscheck.sh" || exit 9 # as commands/heals.sh sources it
     healscheckstep() { : > "$w/$1.v"; }
-    healscheckfiles() { printf "%s\n" "{\"id\": \"h-1\", \"verdict\": \"fixed\", \"why\": \"main has no such code\", \"by\": \"second\", \"file\": null}" \
-      "{\"id\": \"h-2\", \"verdict\": \"open\", \"why\": \"still there\", \"by\": \"first\"}" > "$1/result"; }
+    healscheckfiles() { printf "%s\n" "{\"id\": \"h-1\", \"list\": \"self\", \"verdict\": \"fixed\", \"why\": \"main has no such code\", \"by\": \"second\", \"file\": null}" \
+      "{\"id\": \"h-2\", \"list\": \"self\", \"verdict\": \"open\", \"why\": \"still there\", \"by\": \"first\"}" > "$1/result"; }
     healscheckstart && exec {HCLOCK}>&- && flock "$HEALSCHECKLOCK" true # the lock lives on in the runner alone, as when the command ends'
   want=$(jq -c '.models | {first: {model: .first.model}, second: {model: .second.model}}' "$ST/healscheck.json" 2>&1)
   [ "$RC" = 0 ] && [ "$(jq -r .state "$ST/healscheck.json" 2>&1)" = "done" ] && [ "$(jq -r '.first.model | type' <<<"$want" 2>&1)" = string ] \
@@ -69,4 +69,80 @@ t_healscheckmarkeffort() {
     healscheckstart && exec {HCLOCK}>&- && flock "$HEALSCHECKLOCK" true # the lock lives on in the runner alone, as when the command ends'
   [ "$RC" = 0 ] && [ "$(jq -c '[.state, .models.first.effort, .models.second.model, .models.second.effort]' "$ST/healscheck.json" 2>&1)" = '["done","medium","claude-sonnet-5-5","high"]' ] \
     || fail "the record does not keep each reader's effort (rc $RC): $(cat "$T/$CASE/run.out" "$ST/healscheck.json" 2>&1)"
+}
+
+# One docs list entry: <id> <time>, its finding naming docs/a.md.
+hcdocs() { jq -cn --arg i "$1" --arg t "$2" '{id: $i, card: "c5", issue: 5, repo: "r", area: "area:docs", finding: "[P3] `docs/a.md`:1 names an old flag \($i)",
+  why: "stale", effect: "docs drift", from: "review", time: $t, batched: null}'; }
+# A reader's call (healsrun(), which healscheckstep() runs) stood in: its answer text, as a CLI leaves it, which the real
+# reader of answers (healscheckread(), HEALSCHECKJQ) turns into verdicts. The first reader calls h-1 and d-2 open and
+# gives the rest no line; the second calls each it reads fixed. Loaded where fx_in runs it.
+# shellcheck disable=SC2016 # expanded where fx_in runs it
+HCDOCSRUN='healsrun() { local i; jq -r .id "$3.in" | while read -r i; do case ${3##*/}:$i in
+    first.*:h-1 | first.*:d-2) echo "$i OPEN: still there" ;; second.*:*) echo "$i FIXED: the page is right" ;; esac; done > "$3.ans"; }'
+
+# Bug it catches: `heals check` read the self-heals list alone, so a docs list entry whose page main had corrected stayed
+# for a docs sweep card to pay a session on. The check runs for real (healscheckstart(), healscheckstep() and its reader
+# of answers, healscheckfiles() on main's git, healscheckmark()); only the readers' CLI calls stand in (HCDOCSRUN). Main
+# commits docs/a.md after d-1's time; d-3 and d-4 are dated after every commit, so their file did not change since.
+t_healscheckdocs() {
+  local out rc
+  setup '[]'
+  mkdir -p "$R/docs" && echo page > "$R/docs/a.md" && git -C "$R" add docs/a.md && git -C "$R" commit -qm page || fail "main's page"
+  jq -cn '{id: "h-1", card: "c1-7", issue: 7, repo: "r", area: "area:engine", finding: "F h-1", why: "w", effect: "self-heals",
+    from: "review", time: "2026-11-30T00:00:00Z", batched: null}' > "$ST/selfheals.jsonl"
+  { hcdocs d-1 2026-11-30T00:00:00Z; hcdocs d-2 2026-11-30T00:00:00Z; hcdocs d-3 2099-01-01T00:00:00Z; hcdocs d-4 2099-01-01T00:00:00Z; } > "$ST/docsdrift.jsonl"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in '. "$HERE/lib/healscheck.sh" || exit 9 # as commands/heals.sh sources it
+    '"$HCDOCSRUN"'
+    healscheckstart && exec {HCLOCK}>&- && flock "$HEALSCHECKLOCK" true # the lock lives on in the runner alone, as when the command ends'
+  [ "$RC" = 0 ] && [ "$(jq -r .state "$ST/healscheck.json" 2>&1)" = "done" ] || fail "the check did not end done (rc $RC): $(cat "$T/$CASE/run.out" "$ST/healscheck.json" 2>&1)"
+  [ "$(jq -sc 'map([.id, .check.verdict, .check.file])' "$ST/docsdrift.jsonl")" = '[["d-2","open",null],["d-3","fixed-unchanged","docs/a.md"],["d-4","fixed-unchanged","docs/a.md"]]' ] \
+    || fail "the docs list does not hold d-2 open and d-3, d-4 fixed-unchanged, with d-1 gone: $(cat "$ST/docsdrift.jsonl")"
+  [ "$(jq -c 'select(.id == "d-1") | [.dropped.why, .check.run == '"$(jq -c .id "$ST/healscheck.json")"']' "$ST/healsdropped.jsonl" 2>&1)" = '["fixed",true]' ] \
+    || fail "d-1 did not leave for the dropped record as fixed with this run's check: $(cat "$ST/healsdropped.jsonl" 2>&1)"
+  [ "$(jq -r .check.verdict "$ST/selfheals.jsonl")" = open ] || fail "h-1 of the self-heals list did not get its verdict: $(cat "$ST/selfheals.jsonl")"
+  [ "$(jq -c .counts "$ST/healscheck.json")" = '{"fixedDropped":1,"fixedUnchanged":2,"open":2,"unsure":0,"docs":{"fixedDropped":1,"fixedUnchanged":2,"open":1,"unsure":0}}' ] \
+    || fail "the record's counts are not the totals with the docs part: $(jq -c .counts "$ST/healscheck.json")"
+  out=$(loop heals fixed d-3 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$(jq -c 'select(.id == "d-3") | .dropped.why' "$ST/healsdropped.jsonl")" = '"fixed"' ] && ! grep -q '"d-3"' "$ST/docsdrift.jsonl" \
+    || fail "heals fixed d-3 did not drop the docs entry marked fixed-unchanged (exit $rc): $out"
+  out=$(loop heals check keep d-4 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$(jq -r 'select(.id == "d-4") | .check.verdict' "$ST/docsdrift.jsonl")" = kept ] \
+    || fail "heals check keep d-4 did not clear the mark of the docs entry (exit $rc): $out"
+}
+
+# What it guards: a stopped check leaves the docs list as it was, though its readers called d-1 fixed. The stop is a TERM
+# to the runner during its first step, as healscheckstop() sends it.
+t_healscheckdocsstop() {
+  setup '[]'
+  hcdocs d-1 2026-11-30T00:00:00Z > "$ST/docsdrift.jsonl" && cp "$ST/docsdrift.jsonl" "$T/$CASE/docs.before"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in '. "$HERE/lib/healscheck.sh" || exit 9 # as commands/heals.sh sources it
+    healscheckstep() { kill -TERM "$me"; echo "{\"id\": \"d-1\", \"v\": \"FIXED\", \"why\": \"the page is right\"}" > "$w/$1.v"; }
+    healscheckstart && exec {HCLOCK}>&- && flock "$HEALSCHECKLOCK" true # the lock lives on in the runner alone, as when the command ends'
+  [ "$(jq -r .state "$ST/healscheck.json" 2>&1)" = stopped ] && cmp -s "$T/$CASE/docs.before" "$ST/docsdrift.jsonl" \
+    || fail "the stopped check changed the docs list (rc $RC): $(cat "$T/$CASE/run.out" "$ST/healscheck.json" "$ST/docsdrift.jsonl" 2>&1)"
+  # A stopped check's record still has counts.docs (bug: only a check that ended done had it).
+  [ "$(jq -c .counts.docs "$ST/healscheck.json")" = '{"fixedDropped":0,"fixedUnchanged":0,"open":0,"unsure":0}' ] \
+    || fail "the stopped check's record has no counts.docs: $(cat "$ST/healscheck.json")"
+}
+
+# Bug it catches: the check wrote the self-heals list, then failed on the docs list (its lock held by a docs sweep, or
+# the list not writable) before it saved any count, so its record said 0 of an h-1 it had marked. The docs list is made
+# a folder as the second reader runs, so the docs part fails after the self-heals part is written.
+t_healscheckdocsfail() {
+  setup '[]'
+  jq -cn '{id: "h-1", card: "c1-7", issue: 7, repo: "r", area: "area:engine", finding: "F h-1", why: "w", effect: "self-heals",
+    from: "review", time: "2026-11-30T00:00:00Z", batched: null}' > "$ST/selfheals.jsonl"
+  hcdocs d-1 2026-11-30T00:00:00Z > "$ST/docsdrift.jsonl"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in '. "$HERE/lib/healscheck.sh" || exit 9 # as commands/heals.sh sources it
+    healsrun() { local i; case ${3##*/} in second.*) rm -f "$DOCSDRIFT" && mkdir "$DOCSDRIFT" ;; esac
+      jq -r .id "$3.in" | while read -r i; do echo "$i FIXED: main has no such code"; done > "$3.ans"; }
+    healscheckstart && exec {HCLOCK}>&- && flock "$HEALSCHECKLOCK" true # the lock lives on in the runner alone, as when the command ends'
+  [ "$(jq -r .state "$ST/healscheck.json" 2>&1)" = failed ] && [ "$(jq -r .check.verdict "$ST/selfheals.jsonl")" = fixed-unchanged ] \
+    || fail "the check did not fail on the docs list after it marked h-1 (rc $RC): $(cat "$T/$CASE/run.out" "$ST/healscheck.json" "$ST/selfheals.jsonl" 2>&1)"
+  [ "$(jq -c '.counts | [.fixedUnchanged, .docs.fixedUnchanged]' "$ST/healscheck.json")" = '[1,0]' ] \
+    || fail "the failed check's counts do not say it marked h-1: $(jq -c .counts "$ST/healscheck.json")"
 }
