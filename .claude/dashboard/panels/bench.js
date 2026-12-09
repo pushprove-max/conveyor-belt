@@ -327,10 +327,12 @@
   function getJSON(url) {
     return window.fetch(url).then((r) => (r.ok ? r.json() : r.text().then((t) => Promise.reject(new Error(String(t).trim() || `the server answered ${r.status}`)))));
   }
-  // The history's stamp: the run in progress, and the control record's guard (`control guard` changes the history's
-  // guard and weekLeft.stop with no run moved).
+  // The history's stamp: the run in progress, the control record's guard (`control guard` changes the history's
+  // guard and weekLeft.stop with no run moved) and the runs file's key (runsKey: a run archived or deleted on the
+  // build machine changes the runs file alone).
   function readHist(again) {
-    const repo = B.repo, stamp = `${liveStamp()}|${JSON.stringify(B.d && B.d.guard !== undefined ? B.d.guard : null)}`, was = B.hist;
+    const rk = obj(B.d && B.d.bench) ? B.d.bench.runsKey : undefined;
+    const repo = B.repo, stamp = `${liveStamp()}|${JSON.stringify(B.d && B.d.guard !== undefined ? B.d.guard : null)}|${typeof rk === 'string' ? rk : ''}`, was = B.hist;
     if (typeof repo !== 'string' || (!again && was && was.repo === repo && (was.busy || was.stamp === stamp))) return;
     const o = { repo, stamp, busy: true, data: was && was.repo === repo ? was.data : null, error: null };
     B.hist = o;

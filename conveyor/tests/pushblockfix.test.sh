@@ -224,7 +224,8 @@ t_pushblocklive() {
 # real snapshot is stopped after its read of the record, at the copy (the build's pause hook, CONVEYOR_SNAP_HOOK, at
 # its point copied: no other way holds the real snapshot there); the real pick is started and the
 # snapshot goes on once the pick has ended or waits on the snapshot's shared lock of the record. The printed snapshot
-# names the card on the belt and as the fix card, in its step, and the real watcher's wake names it (snapboth and
+# names the card on the belt and as the fix card, in the step health reads (picked: its one line, as a build of the
+# same records reads it in t_pushblockinflight), and the real watcher's wake names it (snapboth and
 # snaploop, helpers/snapboth.sh). Bug it catches too: pylib.snapshot read the pause hook from its own environment, which
 # the daemon's build has not, so it never stopped at copied and the snapshot ended before the pick.
 t_pushblockpickafter() { snapboth pickaftercase; }
@@ -242,10 +243,10 @@ pickaftercase() {
   wait_until "! kill -0 $pp 2>/dev/null || { ! flock -n -x '$L' true && flock -n -s '$L' true; }" || fail "the pick neither ended nor waited on the snapshot's lock"
   echo > "$f/go"; wait "$sp" || fail "the snapshot failed: $(cat "$f/snap.err")"
   wait "$pp"; [ "$(tail -n 1 "$f/run.out")" = 'exit 0' ] && c=$(head -n 1 "$f/run.out") && c=${c%% *} && [ -n "$c" ] || fail "the pick failed: $(cat "$f/run.out")"
-  [ "$(jq -c --arg c "$c" '[.health.pushError.fix | .card, .state, .needsYou], [.belt[]? | select(.card == $c) | .card]' "$f/snap" | tr -d '\n')" = "[\"$c\",\"brief\",false][\"$c\"]" ] \
+  [ "$(jq -c --arg c "$c" '[.health.pushError.fix | .card, .state, .needsYou], [.belt[]? | select(.card == $c) | .card]' "$f/snap" | tr -d '\n')" = "[\"$c\",\"picked\",false][\"$c\"]" ] \
     || fail "a snapshot whose read of the main-red record came before the pick of fix card $c does not show the card on the belt and name it the push block's fix card in its step: $(jq -c --arg c "$c" '{fix: .health.pushError.fix, belt: [.belt[]? | select(.card == $c)]}' "$f/snap")"
   watchpoll 0
-  grep -qF "its fix card $c is in flight, in its brief step: the push waits until it lands on main, and nothing is asked of you" <<<"$wake" \
+  grep -qF "its fix card $c is in flight, in its picked step: the push waits until it lands on main, and nothing is asked of you" <<<"$wake" \
     || fail "the watcher's wake on that snapshot (pushError $(jq -c .health.pushError "$f/snap")) does not name fix card $c in its step: ${wake:-no wake} $(cat "$f/watch.err" 2>/dev/null)"
   exec {lk}>&-
 }

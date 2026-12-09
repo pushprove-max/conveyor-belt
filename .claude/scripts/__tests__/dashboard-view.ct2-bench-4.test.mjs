@@ -7,7 +7,7 @@
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { settle, act, cases, BH, T0, iso, countTiles, measures } from './dashboard-view.helpers.mjs';
+import { settle, act, cases, BH, T0, iso, countTiles, measures, next } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
@@ -576,4 +576,17 @@ test('No extras on any page, with no event, no task list, an unpriced arm and no
   set.hist.order = [];
   Object.values(set.shows).forEach((s) => { if (s.tail) s.tail = []; s.tasks.forEach((t) => t.cells.forEach((c) => { if (c.arm === 'solo') c.cost = null; if (/^conveyor/.test(c.arm)) c.steps = []; })); });
   await noExtras(set);
+});
+
+// Bug it guards (#2627): a run archived on the build machine changes the runs file alone, which the snapshot's
+// bench.runsKey follows, but the history's stamp left runsKey out, so an open tab kept counting the archived run.
+test('The history is read again when the snapshot\'s runsKey changes, and not when it stays', async () => {
+  const w = bench(), d = BH.open(w, BH.study());
+  await settle(); await settle();
+  const reads = () => (w.benchAsks || []).filter((u) => !u.includes('&run=')).length, n = reads();
+  const again = async (rk) => { const x = JSON.parse(JSON.stringify(d)); x.panels.bench.data.bench.runsKey = rk; next(w, x); await settle(); await settle(); };
+  await again('k1');
+  assert.equal(reads(), n + 1, 'a new runsKey reads the history again');
+  await again('k1');
+  assert.equal(reads(), n + 1, 'the same runsKey reads nothing again');
 });

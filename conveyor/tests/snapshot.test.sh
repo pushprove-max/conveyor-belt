@@ -337,3 +337,196 @@ t_snapkeptcommit() {
   exec {lk}>&-; rm -f "$ST/loop.json"
   [ "$out" = "[true,\"$c\"]" ] || fail "health's loop and commit, read after loop.json named a loop on commit $c: $out"
 }
+
+# The kept-snapshot cases below write the kept snapshot by hand and read it as a reader does (snapprint), with no build.
+utcat() { (export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' "$1"); } # <epoch seconds>: that time as a record line has it
+# keptsnap <json>: the kept snapshot <json>, one line as a build writes it, dated 20 s ago; KEPTAT is its snapshotAt.
+keptsnap() {
+  local e=$((EPOCHSECONDS - 20)) t
+  printf -v t '%(%Y%m%d%H%M.%S)T' "$e"; KEPTAT=$(utcat "$e")
+  jq -c . <<<"$1" > "$ST/snapshot.json" && touch -t "$t" "$ST/snapshot.json" || fail "the kept snapshot $1 could not be written"
+}
+# keptline <card> <issue> <step> <time> [<json>]: a card line appended to the records, its fields after the line's own.
+keptline() {
+  jq -cn --arg c "$1" --argjson n "$2" --arg s "$3" --arg t "$4" --argjson x "${5:-{\}}" \
+    '{card: $c, issue: $n, step: $s, time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "r"} * $x' >> "$ST/cards.jsonl" \
+    || fail "the line $3 of $1 could not be written"
+}
+# keptread: `loop snapshot` while the build lock and the GitHub lock are held: the writer the read starts ends at its
+# GitHub ask (snapask nowait) and never replaces the kept snapshot written by hand.
+keptread() {
+  local a b rc
+  exec {a}>>"$ST/snapshot.json.lock" {b}>>"$ST/snapgh.lock" && flock "$a" && flock "$b" || fail "the snapshot locks could not be held"
+  loop snapshot; rc=$?
+  exec {a}>&- {b}>&-
+  return "$rc"
+}
+
+# Bug it catches: a follow-up issue that the Follow-ups rule skipped sits in queue.skipped, with no followup flag, and
+# the kept snapshot read followup only from queue.next, order, holding and waiting: picked once the rule was turned on,
+# it joined the belt as followup false until the next build. Its held row (open.held) has followup true.
+t_snapkeptskipfu() {
+  local s
+  setup '[]'
+  keptsnap '{"belt": [], "queue": {"next": [], "order": [], "skipped": [{"issue": 1, "title": "t", "rule": "followups"}]},
+    "open": {"held": [{"issue": 1, "followup": true, "reasons": [{"kind": "rule", "rule": "followups"}]}]}}'
+  keptline c20261117T100000-r-1 1 picked "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{"cardKind": "issue", "title": "t"}'
+  s=$(keptread | jq -c '[.belt[] | select(.fromRecords) | [.issue, .followup]]')
+  [ "$s" = '[[1,true]]' ] || fail "followup of #1, a follow-up skipped by a rule in the kept snapshot, picked since: $s"
+}
+
+# Bug it catches: a push block's fix card on the kept belt (pushError.fix in build, needsYou false) that blocked since
+# kept that state, as PUSHFIXNOW changed only a card started since: the Foreman's wake said nothing was asked of you.
+t_snapkeptfixblocked() {
+  local s
+  setup '[]'
+  keptsnap '{"belt": [{"card": "c20261117T100000-r-0", "issue": 0, "name": "Main is red (aaaa)", "step": "build"}],
+    "health": {"loop": true, "pushError": {"kind": "check", "check": "x", "sha": "aaaa", "fix": {"card": "c20261117T100000-r-0", "issue": 0, "state": "build", "name": "Main is red (aaaa)", "needsYou": false}}}}'
+  keptline c20261117T100000-r-0 0 picked 2026-11-17T10:00:00Z '{"mainRed": "aaaa"}'
+  keptline c20261117T100000-r-0 0 blocked "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{"result": "", "reason": "the build failed"}'
+  s=$(keptread | jq -c '.health.pushError.fix | [.state, .needsYou]')
+  [ "$s" = '["blocked",true]' ] || fail "the push block's fix card on the kept belt, blocked since: its state and needsYou are $s"
+}
+
+# Bug it catches: a fix card picked since with a brief line and no build start got the belt's projected step (build)
+# as its pushError.fix state, where health (holder()) reads brief.
+t_snapkeptfixstep() {
+  local s now
+  setup '[]'; now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  keptsnap '{"belt": [], "health": {"loop": true, "pushError": {"kind": "check", "check": "x", "sha": "aaaa", "fix": {"card": null, "state": "queued", "needsYou": false}}}}'
+  keptline c20261117T100000-r-0 0 picked "$now" '{"mainRed": "aaaa"}'
+  keptline c20261117T100000-r-0 0 brief "$now"
+  s=$(keptread | jq -c '.health.pushError.fix | [.card, .state, .needsYou]')
+  [ "$s" = '["c20261117T100000-r-0","brief",false]' ] || fail "the fix card picked since, at its brief: pushError.fix is $s"
+}
+
+# Bug it catches (#2038): a follow-up held by you alone ({kind: you}) and released since lost that reason and got
+# none, so `foreman status` said "you released it" and not that it still waits for its parent to land, as a build says.
+t_snapkeptreleased() {
+  local s
+  setup '[]'
+  keptsnap '{"queue": {"holding": []}, "open": {"held": [{"issue": 51, "followup": true, "reasons": [{"kind": "you"}], "released": null}]}}'
+  jq -cn '{held: [], released: {"51": {at: "2026-12-01T00:00:00Z"}}}' > "$ST/control.json" || fail "the control record could not be written"
+  s=$(keptread | jq -c '.open.held[0] | [.reasons, .released]')
+  [ "$s" = '[[{"kind":"parent"}],"2026-12-01T00:00:00Z"]' ] || fail "the released follow-up #51 of the kept snapshot: reasons and released are $s"
+}
+
+# Bug it catches: a question asked in the second the kept snapshot's build began is in that snapshot, and its line
+# counts as one since (time at snapshotAt or later), so ASKSNOW took the unanswered question out of needsYou.asks.
+t_snapkeptasksame() {
+  local s
+  setup '[]'
+  keptsnap '{"needsYou": {"asks": [{"card": "c20261117T100000-r-3", "issue": 3, "question": "q", "since": "PH"}]}}'
+  jq -c --arg t "$KEPTAT" '.needsYou.asks[0].since = $t' "$ST/snapshot.json" > "$ST/snapshot.json.new" \
+    && touch -r "$ST/snapshot.json" "$ST/snapshot.json.new" && mv -f "$ST/snapshot.json.new" "$ST/snapshot.json" || fail "the ask's time could not be set"
+  keptline c20261117T100000-r-3 3 picked 2026-11-17T10:00:00Z
+  keptline c20261117T100000-r-3 3 decision "$KEPTAT" '{"result": "", "decision": {"question": "q", "options": ["a", "b"]}}'
+  s=$(keptread | jq -c '[.needsYou.asks[].card]')
+  [ "$s" = '["c20261117T100000-r-3"]' ] || fail "the ask of the kept snapshot, its decision line of snapshotAt's second ($KEPTAT): asks are $s"
+}
+
+# Bug it catches: a card the kept snapshot holds blocked as its filing failed after it landed stays blocked when its
+# push ends (rows.jq filingfail), but recordsNow took the pushed line since as its closing line and left it out of
+# blocked, so the Board and the Foreman showed it unblocked until the next build.
+t_snapkeptpushfiling() {
+  local s c=c20261117T100000-r-5 why='the card landed, but its filing failed'
+  setup '[]'
+  keptsnap "$(jq -cn --arg c "$c" --arg w "$why" '{health: {blocked: [{card: $c, issue: 5, reason: $w, since: "2026-11-17T10:03:00Z"}]}, needsYou: {blocked: []}}')"
+  keptline "$c" 5 picked 2026-11-17T10:00:00Z; keptline "$c" 5 landed 2026-11-17T10:02:00Z
+  keptline "$c" 5 blocked 2026-11-17T10:03:00Z "$(jq -cn --arg w "$why" '{result: "", reason: $w, filing: true}')"
+  keptline "$c" 5 pushed "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  s=$(keptread | jq -c '[.recordsNow.blocked[] | [.card, .since]]')
+  [ "$s" = "[[\"$c\",\"2026-11-17T10:03:00Z\"]]" ] || fail "recordsNow.blocked after the push of a card blocked on its failed filing: $s"
+}
+
+# The writer cases below build a snapshot, then run a reader, whose background writer (snapwriter) finds the kept
+# snapshot due on the clock. writerkept <seconds>: marks the kept snapshot (a field kept, which no build writes), dates
+# every file of the case and the state folder <seconds> ago and the GitHub answers' sum (KEPT.gh) now, as a build that
+# ended now leaves them. writerend: runs the reader, waits for its writer to end (it dated KEPT.checked under the build
+# lock and let go of the lock), and prints true when the kept snapshot is still the one marked: the writer built none.
+# writersetup: the case's setup with one open issue: an empty issues list dates ISSUESREAD at each ask of GitHub, an
+# input, so the writer would build every time.
+writersetup() { setup "$(jq -cs . <(issue 1 2026-11-01 P2))"; }
+writerkept() {
+  local t
+  jq -c '. + {kept: true}' "$ST/snapshot.json" > "$ST/snapshot.json.new" && mv -f "$ST/snapshot.json.new" "$ST/snapshot.json" \
+    || fail "the kept snapshot could not be marked"
+  printf -v t '%(%Y%m%d%H%M.%S)T' $((EPOCHSECONDS - $1))
+  find "$T/$CASE" "$ST" -exec touch -h -t "$t" {} + && touch "$ST/snapshot.json.gh" || fail "the case's files could not be dated $1 s ago"
+  # The last writer's look: writerend waits for the next writer's.
+  rm -f "$ST/snapshot.json.checked" || fail "the last writer's look could not be removed"
+}
+# hourmid: a TZ whose local time now is mid-hour (minute 30), so a time minutes ago and the writer's look share one
+# local hour: snapsame() builds an idle snapshot of an earlier hour again for that alone (with the survey on), so a
+# case of another input that crossed the hour would pass with no check of that input.
+hourmid() { local m=$(((90 - 10#$(export TZ=UTC; printf '%(%M)T' -1)) % 60)); printf '<+00%02d>-00:%02d' "$m" "$m"; }
+writerend() {
+  loop snapshot > /dev/null || fail "the reader failed"
+  # wait: the writer runs in the background of the reader; its end is seen only from outside, as its lock let go.
+  wait_until "[ -e '$ST/snapshot.json.checked' ] && flock -n '$ST/snapshot.json.lock' true" || fail "the writer did not end"
+  jq -r '.kept // false' "$ST/snapshot.json"
+}
+
+# Bug it catches: snapsame() kept an idle snapshot built in an earlier hour only when the test-speed survey, whose
+# next date moves at the hour, was on; with the survey off (the setup's pack), the snapshot was built again each hour.
+# With a weekly survey at 03:00 it still builds again: kept at 03:30 on a Monday (CONVEYOR_NOW, read in UTC), the
+# snapshot names that Monday, and at 04:30 the next Monday; a writer that kept it would name a date already gone.
+t_snapwritehour() {
+  local -x TZ=UTC
+  local mon s
+  mon=$(jq -n '"2026-11-30T03:30:00Z" | fromdate') || fail "Monday 03:30 could not be read"
+  writersetup
+  loop snapshot --fresh > /dev/null || fail "no snapshot"
+  writerkept 7200
+  [ "$(writerend)" = true ] || fail "the writer built an idle snapshot of an earlier hour with the survey off"
+  loop test-settings survey weekly > /dev/null && loop test-settings survey-hour 3 > /dev/null || fail "the weekly survey at 03:00 could not be set"
+  s=$(CONVEYOR_NOW=$mon loop snapshot --fresh | jq -r '.tests.settings.survey.next')
+  [ "$s" = 2026-11-30 ] || fail "the survey's next date of a snapshot at Monday 03:30: $s"
+  writerkept 7200
+  s=$(CONVEYOR_NOW=$((mon + 3600)) writerend)
+  [ "$s" = false ] || fail "the writer kept an idle snapshot of an earlier hour with the weekly survey on"
+  s=$(jq -r '.tests.settings.survey.next' "$ST/snapshot.json")
+  [ "$s" = 2026-12-07 ] || fail "the survey's next date of the snapshot the writer built at Monday 04:30: $s"
+}
+
+# Bug it catches: GitHub's limit (GHLIMIT) ended after the kept snapshot's build, and no input changed, so the writer
+# kept the snapshot whose health said picking waits for GitHub's limit until the next GitHub answer changed.
+t_snapwriteghlimit() {
+  local -x TZ
+  TZ=$(hourmid)
+  writersetup
+  jq -cn --arg u "$(utcat $((EPOCHSECONDS + 3600)))" '{until: $u}' > "$ST/ghlimit" || fail "ghlimit could not be written"
+  loop snapshot --fresh | jq -e '.health.reason | strings | contains("GitHub")' > /dev/null || fail "the snapshot's reason does not name GitHub's limit"
+  jq -cn --arg u "$(utcat $((EPOCHSECONDS - 10)))" '{until: $u}' > "$ST/ghlimit" || fail "ghlimit could not be written"
+  writerkept 120
+  [ "$(writerend)" = false ] || fail "the writer kept a snapshot whose GitHub limit ended after its build"
+  jq -e '(.health.reason // "") | contains("GitHub") | not' "$ST/snapshot.json" > /dev/null && return
+  fail "the snapshot built after GitHub's limit ended still names it: $(jq -c .health.reason "$ST/snapshot.json")"
+}
+
+# Bug it catches (#2627): `bench swe runs archive` changes only bench/swe/runs.jsonl, which snapinputs() did not
+# watch, so an idle belt kept a snapshot with the old bench.runsKey and the Board went on counting the archived run.
+# `bench swe runs delete` of the last run removes the file, which is newer than nothing: the deleted run was kept.
+t_snapwriteruns() {
+  writersetup
+  loop snapshot --fresh > /dev/null || fail "no snapshot"
+  mkdir -p "$ST/bench/swe" || fail "the bench folder could not be made"
+  writerkept 120
+  echo '{}' > "$ST/bench/swe/runs.jsonl" || fail "runs.jsonl could not be written"
+  [ "$(writerend)" = false ] || fail "the writer kept the snapshot after runs.jsonl changed"
+  writerkept 120
+  rm "$ST/bench/swe/runs.jsonl" || fail "runs.jsonl could not be removed"
+  [ "$(writerend)" = false ] || fail "the writer kept the snapshot after runs.jsonl was removed"
+}
+
+# Bug it catches: a `watch` feed's refresh removes its issues file when gh cannot list the issues (github(),
+# lib/issues.sh), and a build from that live feed was refused whole as if the feed folder were removed. The build's
+# pause hook (CONVEYOR_SNAP_HOOK, at copied) removes the file as the refresh does.
+t_snapfeedissues() {
+  local f=$T/$CASE/feed out
+  setup "$(jq -cs . <(issue 1 2026-11-01 P2))"
+  mkdir -p "$f" && loop github "$f" && [ -e "$f/issues" ] || fail "the feed could not be read"
+  printf '#!/bin/sh\n[ "$1" != copied ] || rm -f "%s/issues"\n' "$f" > "$T/$CASE/hook" && chmod +x "$T/$CASE/hook" || fail "the hook could not be written"
+  out=$(CONVEYOR_GITHUB=$f CONVEYOR_SNAP_HOOK=$T/$CASE/hook loop snapshot --fresh 2>&1) || fail "the build from the live feed whose issues file a refresh removed failed: $out"
+  [ ! -e "$f/issues" ] || fail "the hook did not remove the feed's issues file"
+}
