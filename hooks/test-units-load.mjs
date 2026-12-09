@@ -4,16 +4,18 @@
 // test of its own, it checks the loader (the case at its end).
 // The mod's sources import each other with no extension ('./elements', './auto'), as its bundler reads them: node finds
 // the .ts, else the .tsx. 'claude-code' is the host's module: here atoms in a Map, read by a test through
-// `import('claude-code')`. A .tsx is transpiled with its JSX as calls of globalThis.h; a query on its address
+// `import('claude-code')`; onUpdate(f) calls f with an atom's key after each update, as a test's barrier, and returns
+// the call that stops it. A .tsx is transpiled with its JSX as calls of globalThis.h; a query on its address
 // (`./units.tsx?case=2`) loads a module of its own, with its own module state.
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import ts from 'typescript'
 
-const ENGINE = `const store = new Map()
+const ENGINE = `const store = new Map(), subs = new Set()
 export const atom = (d, init) => ({ key: d.key, init })
 export const read = async (_, a) => (store.has(a.key) ? store.get(a.key) : a.init)
-export const update = async (_, a, f) => { store.set(a.key, f(store.has(a.key) ? store.get(a.key) : a.init)) }`
+export const update = async (_, a, f) => { store.set(a.key, f(store.has(a.key) ? store.get(a.key) : a.init)); for (const s of [...subs]) s(a.key) }
+export const onUpdate = f => { subs.add(f); return () => subs.delete(f) }`
 registerHooks({
   resolve(spec, ctx, next) {
     if (spec === 'claude-code') return { url: 'node:claude-code-test', shortCircuit: true }
