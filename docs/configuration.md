@@ -1780,7 +1780,8 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   self-heals list that has ready entries that are not harm batch entries and no open Self-heals batch card. The card
   holds up to 10 of those entries and goes to the queue. The loop files it at a turn that has a free slot. When it is
   off, only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board) files one.
-  `conveyor.sh control rules healbatch=on|off` sets it, and a preset holds it,
+  `conveyor.sh control rules healbatch=on|off`, or **Auto-file self-heals batches** on the Board's Rules tab, sets it,
+  and a preset holds it,
 - `rules.p2followups`: what Conveyor does with the follow-ups of a review that has no P0 or P1 finding. A finding
   with no level counts as P1. It is `queue` at first, and a control record with no `rules.p2followups` reads as
   `queue`. With `queue`, each follow-up goes to the queue. With `hold`, Conveyor files each follow-up held, so it

@@ -83,7 +83,7 @@
     ['healsdays', 'Self-heals expiry', 'The days an unfixed, unseen entry stays on the Self-heals list. A Real bug, or a parked cleanup entry that waits for a harm batch, never leaves.', 'automation', [[7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']]],
     ['docsweeps', 'Auto-file docs sweeps', 'The loop files a docs sweep card for each area of the Docs list with an open entry and no open sweep card, at most one a day for each area.', 'automation', ON],
     ['harmbatch', 'Auto-file harm batches', 'The loop files a harm batch card of up to 10 parked harm entries for each area of the Self-heals list with no open harm batch card.', 'automation', ON],
-    ['healbatch', 'Auto-file self-heals batches', 'The loop files a Self-heals batch card of up to 10 self-heals entries for each area of the Self-heals list with no open Self-heals batch card.', 'automation', ON],
+    ['healbatch', null, null, 'automation', ON],
     ['push', 'Auto-push landed cards', 'The loop pushes each landing, or the landings together after their combined test run when Batch pushes after combined tests is On.', 'landing', ON], ['landAs', 'Send landed cards to','Main, or one pull request.', 'landing', [['main', 'Main'], ['pr', 'Pull request'], [null, PACK]]],
     ['prMerge', 'Merge pull request', 'Who merges the pull request.', 'landing', [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle'], [null, PACK]]], ['pushCheck', 'Test before a push', 'The linked test files run on main before a push.', 'landing', [[true, 'On'], [false, 'Off'], [null, PACK]]],
     ['pushbatch', 'Batch pushes after combined tests', 'Landings wait and are pushed together.', 'landing', ON], ['pushbatchwhen', 'Combined run is due', 'After this many landings, or at a UTC time of day.', 'landing', [[2, '2 landings'], [3, '3 landings'], [5, '5 landings'], [10, '10 landings']]],
@@ -99,8 +99,7 @@
     ['splitissues', 'Split parts file an issue', 'A split part files a GitHub issue for its card.', 'automation', ON], ['reviewsmax', null, null, 'models', { step: [1, 50], from: 3, off: PACK }], ['reviewsmin', null, null, 'models', { step: [1, 50], from: 1, off: PACK }], ['minorstop', null, null, 'models', [[true, 'On'], [false, 'Off'], [null, PACK]]], ['fixSession', 'Fix session', "A review fix or a test fix resumes the card's build session, or starts a new session with the same prompt.", 'models', [['resume', 'Resume'], ['fresh', 'Fresh']]],
   ];
   const RULE = new Map(RULES.map((x) => [x[0], x]));
-  // The Rules panel's rows (their data-rule) and the preset rules each shows. healbatch has no row of its own yet: the
-  // harm batch row marks it, and the editor places it beside harmbatch.
+  // The Rules panel's rows (their data-rule) and the preset rules each shows.
   const ROWS = { cap: ['cap'], guard: ['guard'], atonce: ['suiteAtOnce'], 'suite-mode': ['suiteMode'], teststep: ['teststep'], failfast: ['failfast'],
     teststeponly: ['teststeponly'], testskip: ['testskip'], build: ['P0', 'P1', 'P2', 'P3', 'followups'], start: ['start'], 'dep-guard': ['depGuard'],
     split: ['split'], pick: ['pick'], cardusd: ['cardusd'], issueusd: ['issueusd'], healsdays: ['healsdays'], push: ['push'], 'land-as': ['landAs'],
@@ -109,7 +108,7 @@
     testissues: ['testissues'], foremanissues: ['foremanissues'], followupissues: ['followupissues'], releaseissues: ['releaseissues'], splitissues: ['splitissues'],
     lanes: ['lanes', 'laneLend'], suite: ['suiteMachine'], mutation: ['mutwhen', 'mutmin'], never: ['never'], followupdepth: ['followupdepth'],
     'start-collaborator': ['startCollaborator'], flakyheld: ['flakyheld'], account: ['account'], 'review-account': ['reviewAccount'], serena: ['serena'],
-    dayusd: ['dayusd'], docsweeps: ['docsweeps'], harmbatch: ['harmbatch', 'healbatch'], reviewsmax: ['reviewsmax'], reviewsmin: ['reviewsmin'], minorstop: ['minorstop'], 'fix-session': ['fixSession'] };
+    dayusd: ['dayusd'], docsweeps: ['docsweeps'], harmbatch: ['harmbatch'], healbatch: ['healbatch'], reviewsmax: ['reviewsmax'], reviewsmin: ['reviewsmin'], minorstop: ['minorstop'], 'fix-session': ['fixSession'] };
   // The preset rule k in the editor's groups (SETS): its row (rowOf); its group (groupOf), the one whose parts hold that
   // row, or for a rule no row shows (the Tests and fix seats, Blocked cards in a row) its own in RULES, where it takes
   // the Builder's row (a seat: SEATS, FIXSEATS) or the first row of its group's first part; and placeOf, [the part's heading (partOf, of that row), the row's place in SETS].
@@ -795,7 +794,7 @@
   window.DASH_APP.part('rules-presets', function (shared) {
     ({ S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER, CAP0,
       LANE_KINDS, lanesCtl, SERENA_ROLES, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl } = shared); SH = shared;
-    [['suiteMode', 'suite-mode'], ['teststep'], ['teststeponly'], ['start'], ['pick'], ['reviewsmax'], ['reviewsmin'], ['minorstop']].forEach(([k, at = k]) => { [RULE.get(k)[1], RULE.get(k)[2]] = shared.ROWCOPY[at]; });
+    [['suiteMode', 'suite-mode'], ['teststep'], ['teststeponly'], ['start'], ['pick'], ['reviewsmax'], ['reviewsmin'], ['minorstop'], ['healbatch']].forEach(([k, at = k]) => { [RULE.get(k)[1], RULE.get(k)[2]] = shared.ROWCOPY[at]; });
     RULE.get('mutwhen')[4] = shared.MUT_WHEN; RULE.get('mutmin')[4] = shared.MUT_MIN.map((n) => [n, `${n}%`]); ['cardusd', 'issueusd'].forEach((k) => { RULE.get(k)[4] = [0, ...shared.USD_STEPS].map((n) => [n, usd(n)]); });
     return { presetMarks, presetsPanel, presetNow, presetHighlights: highlights };  // the setup's Step 0 cards show the chips too
   });

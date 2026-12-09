@@ -1073,7 +1073,7 @@ footer {
           </tr>
           <tr>
             <td><strong>Automation &amp; Foreman</strong></td>
-            <td><strong>Foreman acts without asking &amp; Skip GitHub issues</strong>: the five standing approval switches (<strong>Requested fix</strong>, <strong>Review follow-up</strong>, <strong>Release check</strong>, <strong>Fixed block</strong>, <strong>Auto-retry review findings</strong>), then the five switches of <strong>Skip GitHub issues for</strong> (<strong>Tests page actions</strong>, <strong>Foreman orders</strong>, <strong>Review follow-ups</strong>, <strong>Release fix cards</strong>, <strong>Split parts</strong>). <strong>Self-heals &amp; maintenance</strong>: <strong>Self-heals expiry</strong>, <strong>Auto-file docs sweeps</strong> and <strong>Auto-file harm batches</strong>.</td>
+            <td><strong>Foreman acts without asking &amp; Skip GitHub issues</strong>: the five standing approval switches (<strong>Requested fix</strong>, <strong>Review follow-up</strong>, <strong>Release check</strong>, <strong>Fixed block</strong>, <strong>Auto-retry review findings</strong>), then the five switches of <strong>Skip GitHub issues for</strong> (<strong>Tests page actions</strong>, <strong>Foreman orders</strong>, <strong>Review follow-ups</strong>, <strong>Release fix cards</strong>, <strong>Split parts</strong>). <strong>Self-heals &amp; maintenance</strong>: <strong>Self-heals expiry</strong>, <strong>Auto-file docs sweeps</strong>, <strong>Auto-file harm batches</strong> and <strong>Auto-file self-heals batches</strong>.</td>
           </tr>
         </tbody>
       </table>
@@ -1288,7 +1288,7 @@ footer {
 
     <p><strong>Fix comments with &lt;fixer&gt;</strong> (the fixer's model, Haiku by default), beside <strong>Check which are fixed</strong>, fixes the open <code>cleanup</code> entries about a comment, a file header or doc text, with no card (<code>conveyor.sh heals fix</code>). Click it once to see how many entries it takes and about what it costs. Click it again to start. While the run is on, the button is <strong>Stop the fix run</strong>. A stop needs a second click, and it lands what passed so far.</p>
 
-    <p>Turn on <strong>Auto-file docs sweeps</strong> (at most one docs sweep per area every 24 hours) and <strong>Auto-file harm batches</strong> on the Rules tab under <strong>Automation &amp; Foreman</strong> to let the loop file batch cards automatically. Two shell commands cover one-time maintenance that has no Board button (backfilling areas on existing entries and letting the judge sort existing follow-up and audit issues onto the self-heals list):</p>
+    <p>Turn on <strong>Auto-file docs sweeps</strong> (at most one docs sweep per area every 24 hours), <strong>Auto-file harm batches</strong> and <strong>Auto-file self-heals batches</strong> on the Rules tab under <strong>Automation &amp; Foreman</strong> to let the loop file batch cards automatically. Two shell commands cover one-time maintenance that has no Board button (backfilling areas on existing entries and letting the judge sort existing follow-up and audit issues onto the self-heals list):</p>
     <pre><code>conveyor.sh heals areas</code></pre>
     <pre><code>conveyor.sh heals sort</code></pre>
 

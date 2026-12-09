@@ -734,6 +734,9 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
 - `heals docs <area | ->` files one docs sweep card with the area's open entries of the docs list, in the same way,
   also when the rule `rules.docsweeps` is off. `release-prep` files none. With `rules.docsweeps` on
   (`control rules docsweeps=on`), the loop files them too, at most one for each area in 24 hours.
+- The rule Auto-file self-heals batches (`control rules healbatch=on|off`, off at first) decides if the loop files a
+  `heals batch` card for each area of the self-heals list with ready entries that are not harm entries and no open
+  Self-heals batch card. The card holds up to 10 entries and goes to the queue.
 - `heals harm <id>...` moves entries of the self-heals list up to harm: each gets its own follow-up card at once and
   leaves the list. Use it when a finding shows up in real logs or records. A card whose finding names a pipeline
   file is held until you release it. The card gets the area of its parent. When the parent has no area label, the

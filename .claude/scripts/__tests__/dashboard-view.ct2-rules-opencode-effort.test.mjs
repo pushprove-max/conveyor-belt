@@ -2,7 +2,7 @@
 // Control Tower v2's Rules destination (index.html): the effort menu of an OpenCode builder (#3066), on the Builder row
 // of Rules, Card seats, and on the Fix and Test fix seats of the Presets editor. The snapshot gives the builder seat
 // OpenCode's six efforts (modelSettings.builder.clis.opencode.efforts), and a fix seat takes the builder's. Also the
-// Presets editor's Save its rules as a preset, whose rules it keeps.
+// Presets editor's Save its rules as a preset, whose rules it keeps, and the Rules row Auto-file self-heals batches.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, full, settle, act, rulesP, panel, cases, cssAt, TA, startFrom } from './dashboard-view.helpers.mjs';
@@ -103,6 +103,22 @@ test('Presets editor: Save its rules as a preset keeps the project\'s rules.heal
   const sent = w.posts.find((p) => p.url === 'control' && p.body.action === 'preset' && p.body.args[0] === 'save');
   assert.ok(sent, 'Save sent no `preset save` to control');
   assert.equal(JSON.parse(sent.body.args[sent.body.args.indexOf('--set') + 1]).rules.healbatch, true, 'the saved preset left out rules.healbatch');
+});
+// Bug it catches: the Rules tab had no row for rules.healbatch, so the rule Auto-file self-heals batches could be turned
+// on only with the command; or the row sat away from Auto-file harm batches, sent another rule, or its Undo left it on.
+test('Rules: On in Auto-file self-heals batches, under Auto-file harm batches, sends healbatch=on, and its Undo sends healbatch=off', async () => {
+  const d = snapOf(); d.panels.rules.data.control.rules = { ...d.panels.rules.data.control.rules, harmbatch: false, healbatch: false };
+  const w = v2({ query: '?tab=rules' }); deliver(w, d);
+  const row = rulesP(w).querySelector('.rules-row[data-rule="healbatch"]');
+  assert.ok(row, 'the Rules tab drew no row Auto-file self-heals batches');
+  assert.equal(row.previousElementSibling && row.previousElementSibling.dataset.rule, 'harmbatch', 'the row is not directly under Auto-file harm batches');
+  w.posts.splice(0);
+  act(row, 'healbatch-on').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'rules', args: ['healbatch=on'], repo: 'sample' }], 'On did not send rules healbatch=on');
+  act(rulesP(w).querySelector('.rules-note'), 'undo').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'rules', args: ['healbatch=off'], repo: 'sample' }], 'Undo did not send rules healbatch=off');
 });
 
 const builderRow = (w) => rulesP(w).querySelector('.rules-row[data-rule="builder"]');

@@ -187,6 +187,9 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   ([Pick settings](../docs/configuration.md#pick-settings)).
 - `healsdays`: the days an entry of the self-heals list can go unfixed and unseen before it leaves the list, a whole
   number from 1 to 3650 (`conveyor.sh control rules healsdays=<days>`; [Self-heals expiry](../docs/configuration.md#self-heals-expiry)).
+- `healbatch`: the rule Auto-file self-heals batches, off by default. On, the loop files a Self-heals batch card of up
+  to 10 self-heals entries for each area of the self-heals list with no open Self-heals batch card
+  (`conveyor.sh control rules healbatch=on|off`).
 - `followupdepth`: the follow-up depth cap, a whole number from 1 to 5. The card of a follow-up at this depth files no
   new follow-up (`conveyor.sh control rules followupdepth=<1-5>`; [Declined findings and follow-ups](../docs/cards.md#declined-findings-and-follow-ups)).
 - `blockrun`: how many cards in a row can end blocked before the loop starts no new card, a whole number from 0 to
