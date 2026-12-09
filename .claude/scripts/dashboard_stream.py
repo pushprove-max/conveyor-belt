@@ -14,8 +14,9 @@ did not read yet), snap.snapshotEvery (the last snapshot or same line's every: w
 is rebuilding snap.health.loop and snap.recordsNow's building and waitingCount as its host's last lag or loop line's
 loopNow says (what loop.json says now: the kept snapshot's own are as old as it is) and retried (the blocked cards its host's last retried line names: {card, issue, at, held}), plus `stream`: {live (every record's stream is up and its host's last snapshot worked, or timed out with a kept one: rebuilding), heardAt (the oldest of
 the times each record's host was last heard from), since (when the stream went down; null while live), error (why it
-is down), rebuilding ([{repo, lag}]: each live record whose host's last snapshot or same line was a rebuild that timed out, with
-lag the seconds its kept snapshot is behind, counted to when this file was written)}. It writes stream.json only
+is down), rebuilding ([{repo, lag, keptAt}]: each live record whose host's last snapshot or same line was a rebuild that timed out, with
+lag the seconds its kept snapshot is behind, counted to when this file was written, and keptAt when that snapshot was
+made, by this clock, which names the kept snapshot whose lag the Board's Health counts on between two writes)}. It writes stream.json only
 after a line that changed something (a content line) or a stream that went down: a beat or a clock line leaves it as
 it is. After every line, and every TICK seconds, it replaces <dashboard folder>/stream-alive.json (ALIVE: {heardAt,
 host}, under ALIVE_MAX bytes), units-feed.json (below) and idle.json (IDLE: {idle, since}, idle_doc: idle after
@@ -638,7 +639,8 @@ class Feed:
                     'stream': {'live': live, 'heardAt': None if None in heard else iso(min(heard)),
                                'since': None if live else iso(min(r['downAt'] or time.time() for r in down)),
                                'error': None if live else '; '.join(sorted({r['error'] for r in down if r['error']})) or None,
-                               'rebuilding': [{'repo': r['repo'], 'lag': max(0, int(time.time() - r['keptAt']))} for r in recs if r['keptAt'] is not None and not stale(r)]}}
+                               'rebuilding': [{'repo': r['repo'], 'lag': max(0, int(time.time() - r['keptAt'])), 'keptAt': iso(r['keptAt'])}
+                                              for r in recs if r['keptAt'] is not None and not stale(r)]}}
 
     def write(self, whole=True):
         # One write at a time: a document built earlier never replaces one built later; none once the host file changed.

@@ -1069,7 +1069,8 @@ When the data does not come, they say why.
   of a test runner shows under the runner and under the file that holds the case. Click **Fix failures** on a file
   line to open that file on the Tests page with its Fix failures preview, as its own **Fix failures** button does.
   The button shows only on a file that failed in a card's test step: a file that failed only in the pre-push hook, in
-  the nightly run or by a Board user's mark has no failure to fix there. With **Skip GitHub issues for: Tests page
+  the nightly run or by a Board user's mark has no failure to fix there. A failure from before **Test history starts
+  at**, or one that failed in a card and passed on main, does not show the button either. With **Skip GitHub issues for: Tests page
   actions** On, the click only opens the file's row: click **Fix failures** there to start the card. Both the button
   and the link below pick the project of the line. Each case shows its name, a count ("3 times") and the issue filed
   for it, as a link, when there is one. Click **Keep this case off** on a case to keep it off card test steps, as **Keep a case off** on
@@ -1121,7 +1122,7 @@ When the data does not come, they say why.
   in that script, because the script is yours. Release the card when you agree. When no other plan fits the test
   command, such as a command with a pipe, the row says "No plan fits your test command: Record test times files a card
   that changes it." The button then files a held card that names the test command. The button shows whenever the row
-  shows.
+  shows. After it says Done, the button stays unavailable until the row's plan changes.
 - **Records set aside** in Health names each line of the card records that the record check set aside as broken,
   with its line number and the field it refused. A line refused only for a field or a step that the check does not
   know is not set aside: it shows under **Records of a newer engine**. A line with a step that the check does not

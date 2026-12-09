@@ -303,8 +303,9 @@
 # flaky: the cases of the flaky-test record (lib/flaky.sh) with entries in the last FLAKY_DAYS days to the health
 #   record's time, or marked off by an older entry the record keeps (FLAKY_KEEP, as flakyoff() reads them all), most
 #   entries first: case, count (the entries in those FLAKY_DAYS days), cards (how many of those a card's test step
-#   added, with its card: the Health panel's Fix failures shows only then, as only a card's step is a failure the
-#   Tests page can fix; a push's, a nightly run's or a Board user's has none), issue (the one last filed for it, else null),
+#   added, with its card and no note, on or after the Test history start (testsFrom): the Health panel's Fix failures
+#   shows only then, as only such a step is a failure the Tests page can fix; a push's, a nightly run's or a Board
+#   user's has none, and flakycard()'s has the card's verdict), issue (the one last filed for it, else null),
 #   files (the test files the case counts for, lib/testfiles.sh caseowners: a runner's case, its case file too), closed
 #   (that issue is not among the listed open issues; false with none filed or the open issues not listed: Put back has
 #   no issue to close when true), off (flakyoff() keeps it off card test steps: with an issue filed, while that issue is

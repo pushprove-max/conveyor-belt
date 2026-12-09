@@ -36,5 +36,17 @@ class UnitsSnap(unittest.TestCase):
         self.assertEqual(ds.units_snap({"pushedCards": rows, "health": {"landingPr": merged}})["pushedCards"], [])
 
 
+class StreamDoc(unittest.TestCase):
+    def test_rebuilding_names_when_the_kept_snapshot_was_made(self):
+        # Bug it catches: stream.rebuilding gave only the lag counted when stream.json was written, which a beat does
+        # not write, so Health's "Behind" kept the same minutes between two content lines. keptAt lets it count on.
+        f = ds.Feed("/nonexistent/stream.json", "/nonexistent", "/nonexistent/main", "host", "/nonexistent/main", [("sample", "/nonexistent/main")], None)
+        kept = 1_700_000_000
+        f.recs[0].update(up=True, snap={}, heardAt=kept + 300, keptAt=kept)
+        got = f.doc()["stream"]["rebuilding"]
+        self.assertEqual([(x["repo"], x["keptAt"]) for x in got], [("sample", "2023-11-14T22:13:20Z")])
+        self.assertGreater(got[0]["lag"], 0, "the lag the units pane reads is still given")
+
+
 if __name__ == "__main__":
     unittest.main()
