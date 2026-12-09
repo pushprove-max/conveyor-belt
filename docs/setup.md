@@ -574,7 +574,8 @@ line to its log that says so. A browser that trusted the old certificate shows a
 
 When Conveyor runs on a build machine, the host file names it with `ssh` and a `host` that is not this machine. If a
 record has your project's name (the name of its checkout's folder), `doctor` prints `ok: the project <name> is served
-on the build machine <host>`. That record's `main` is the checkout on the build machine, so `doctor` prints no
+on the build machine <host>`. It prints the same line when a record of any name has a `main` that is this checkout's
+path, as when the build machine keeps the checkout at the same path. That record's `main` is the checkout on the build machine, so `doctor` prints no
 `missing:` line for this checkout. Do not add a record for this checkout: Conveyor on this machine would then run a
 second loop on the same repository. Setup does not ask to start Conveyor as this machine's service. It says once that
 Conveyor for this project runs on the build machine.

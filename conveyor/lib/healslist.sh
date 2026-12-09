@@ -25,7 +25,7 @@
 HEALSSAME="$HEALSONE"'def exk: one | sub("(?i)[.:;]* (- how|proof):.*$"; "");
   def rno: first(exk | capture("^(?<r>R[0-9]+) ") | .r) // null;
   def lkey: exk | sub("^R[0-9]+ "; "") | sub("^(\\[[^\\]]*\\] ?)+"; "") | gsub("`"; "")
-    | gsub("(?<p>[A-Za-z0-9_./-]+:[0-9]+(-[0-9]+)?)(?![0-9A-Za-z]):"; "\(.p)") | sub("[.:;]+$"; "");
+    | gsub("(?<p>[A-Za-z0-9_./-]+:[0-9]+(-[0-9]+)?):"; "\(.p)") | sub("[.:;]+$"; "");
   def key: exk | sub("^R[0-9]+ "; "") | sub("^(\\[[^\\]]*\\] ?)+"; "") | gsub("`"; "")
     | gsub("(?<f>[A-Za-z0-9_./-]+):[0-9]+(-[0-9]+)?(?![0-9A-Za-z]):?"; "\(.f)") | sub("[.:;]+$"; "");
   def same($d): type == "object" and (.id == $id or ($l.effect != "docs drift" and .batched == null and ($l.effect == null or $d or .card != $l.card or (.finding | exk) == ($l.finding | exk)) and (.finding | key) == ($l.finding | key)
@@ -54,7 +54,7 @@ HEALSBACK='def healswas: ["card", "issue", "area", "effect", "why", "heal", "fin
     | if $w == null then . else reduce healswas[] as $k (.; if $w | has($k) then .[$k] = $w[$k] else del(.[$k]) end) end;'
 # The id of the first entry of <list> that a sighting names (HEALSSAME; <dropped> true for the record of expired entries)
 # and that is of <tier> or nearer: 2, its finding text as the sighting has it (its Proof and How aside, its line numbers
-# kept: exk), 1, the same but for the level marks (lkey), 0, the same but for the line numbers too (key). Fails when none.
+# kept: exk), 1, the same but for the level marks, backticks and the colon after a place (lkey), 0, the same but for the line numbers too (key). Fails when none.
 healspick() { # <list> <id | ""> <the sighting: JSON> <dropped: true | false> <tier: 0 | 1 | 2>
   jq -sre --arg id "$2" --argjson l "$3" --argjson d "$4" --argjson x "$5" "$HEALSSAME"'first(.[] | select(same($d) and tier($x)) | .id)' "$1" 2>/dev/null
 }

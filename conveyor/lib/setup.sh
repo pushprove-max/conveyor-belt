@@ -56,8 +56,8 @@ PACK0='{labels: {built: "awaiting-deploy", followup: "conveyor-followup", type: 
 # The question "Limit the length of files?" (docs/setup.md) is asked by /conveyor-belt:setup, answered by --size <lines>
 # or --size no, with --size-files <pathspec> (one for each) and --size-skip <folder> (one for each, left out). On a
 # limit, setupsize() writes a size entry in the pack's lint.commands, the exempt file .conveyor/size-exempt.txt naming
-# each file the entry reads that is over the limit now, and that file in lint.policy; at its end each run, setup names the
-# pack and that file there too when the entry reads them and they are over the limit by then (sizeself()). The entry is
+# each file the entry reads that is over the limit now, and that file in lint.policy; at the end of that run, setup names
+# the pack and that file there too when the entry reads them and they are over the limit by then (sizeself()). The entry is
 # written last, after every other file setup writes, and only on the run that finds the pack with none; a later run names
 # only a file it creates itself (.conveyor/test-machine.sh) that the entry finds over the limit, as it writes it (sizenew()).
 # Before the host file names the project, the control record is written when there is none, with new issues and every
@@ -924,18 +924,14 @@ progresstexts() {
     done
   done
 }
-# progressparts <text>: each part of a shell text on its own line, cut at ;, & and | outside quotes; a newline in
-# quotes (a quoted awk program over several lines) is read as a space, so a quoted text stays in the part it is in.
+# progressparts <text>: each part of a shell text on its own line, cut at ;, & and | outside quotes, as the guard hooks
+# cut it (split_search_segments(), .claude/hooks/lib/shell-words.sh: `2>&1` and a `$'...'` quote are not cut); a newline
+# in quotes (a quoted awk program over several lines) is read as a space, so a quoted text stays in the part it is in.
 progressparts() {
-  printf '%s' "$1" | awk 'BEGIN { RS = "\001" } { s = s $0 } END {
-    for (i = 1; i <= length(s); i++) {
-      c = substr(s, i, 1)
-      if (c == "\\" && q != "\047") { printf "%s", c substr(s, i + 1, 1); i++; continue }
-      if (q == "" && (c == "\"" || c == "\047")) q = c; else if (c == q) q = ""
-      if (q == "" && (c == ";" || c == "&" || c == "|")) c = "\n"; else if (q != "" && c == "\n") c = " "
-      printf "%s", c
-    }
-    printf "\n" }'
+  local s
+  { declare -F split_search_segments >/dev/null || . "${BASH_SOURCE[0]%/*}/../../.claude/hooks/lib/shell-words.sh"; } || return 1
+  # Each part ends with NUL and starts with the one-digit mark of what joins it to the part before, which is dropped.
+  while IFS= read -r -d '' s; do s=${s:1}; printf '%s\n' "${s//$'\n'/ }"; done < <(split_search_segments "$1" '\0')
 }
 # progressfile <path> <root> <folder>...: the real path of the first of <path> and <path> from each folder that is a
 # file under the checkout <root>; it fails when there is none.
@@ -952,11 +948,11 @@ progressfile() {
 progressread() { sed -e 's/^[[:space:]]*#.*//' -e 's/[[:space:]]#.*//' "$1"; }
 # progresslead <part>: a part of a command or script without what comes before the command that it runs: spaces, `(`,
 # `{`, `!`, a case pattern (`web/*)`), the words if, then, do, else, elif, while, until, exec and time, the
-# environment prefix (cmdbare()), and env with its -i, -0, -v, -u <name>, --unset=<name>, -- and <name>=<value> words
-# (`env -u NAME node --test`).
+# environment prefix (cmdbare()), and env with its -i, -0, -v, -u <name>, --unset=<name> and -- words
+# (`env -u NAME node --test`), whose <name>=<value> words the next pass gives to cmdbare().
 progresslead() {
   local s=$1 o='' a='^([({!]|[^[:space:]()]*[)])[[:space:]]*' k='^(if|then|do|else|elif|while|until|exec|time)([[:space:]]+|$)'
-  local v='^env([[:space:]]+(-[0iv]+|-u[[:space:]]*[A-Za-z_][A-Za-z0-9_]*|--unset=[A-Za-z_][A-Za-z0-9_]*|--ignore-environment|--null|--|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*))*[[:space:]]+'
+  local v='^env([[:space:]]+(-[0iv]+|-u[[:space:]]*[A-Za-z_][A-Za-z0-9_]*|--unset=[A-Za-z_][A-Za-z0-9_]*|--ignore-environment|--null|--))*[[:space:]]+'
   while [ "$s" != "$o" ]; do
     o=$s; s=$(cmdbare "$s")
     [[ ! $s =~ $a ]] || s=${s:${#BASH_REMATCH[0]}}
@@ -1501,11 +1497,12 @@ gitspeed() {
   }
   return 0
 }
-# True when the repository of $MAIN has a commit-graph: one file, or a chain of them.
+# True when the repository of $MAIN has a commit-graph: one file, or a chain of them: the tuning scan's own check
+# (tn_graph(), lib/tuning.sh).
 gitgraph() {
   local g
-  g=$(git -C "$MAIN" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [ -n "$g" ] \
-    && { [ -e "$g/objects/info/commit-graph" ] || [ -e "$g/objects/info/commit-graphs/commit-graph-chain" ]; }
+  { declare -F tn_graph >/dev/null || . "${BASH_SOURCE[0]%/*}/tuning.sh"; } || return 1
+  g=$(git -C "$MAIN" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [ -n "$g" ] && tn_graph "$g"
 }
 # doctor's line on git's commit-graph (gitspeed()): a warning, as git works without it, when core.commitGraph, as git
 # reads it (the user's config too), is not true, or the repository has a commit and no commit-graph. The fix is one
@@ -1522,18 +1519,39 @@ doctorgraph() {
 }
 # doctor's line on merge commits, with the rule Land as pr only (landas(), lib/push.sh): Merge merges the pull request
 # with a merge commit (landpr(), prmerge()), which GitHub refuses on a repository that allows only squash or rebase
-# merges. The repository's mergeCommitAllowed, asked once (gh api graphql). Returns 1 when it is false; when GitHub
+# merges. The repository's mergeCommitAllowed, asked once (gh api graphql, in $MAIN, where conveyor.sh runs
+# each command: lib/records.sh). Returns 1 when it is false; when GitHub
 # gives no answer (no gh, signed out, offline, or no right to read the setting), it says not checked and returns 0.
 doctormerge() {
   local a
   [ "$(landas 2>/dev/null)" = pr ] || return 0
-  a=$(cd "$MAIN" && timeout 20 gh api graphql -F owner='{owner}' -F repo='{repo}' -f query='query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { mergeCommitAllowed } }' --jq .data.repository.mergeCommitAllowed < /dev/null 2>/dev/null) || a=''
+  a=$(timeout 20 gh api graphql -F owner='{owner}' -F repo='{repo}' -f query='query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { mergeCommitAllowed } }' --jq .data.repository.mergeCommitAllowed < /dev/null 2>/dev/null) || a=''
   case $a in
     true) echo "ok: the repository allows merge commits, which Land as pr needs to merge its pull request" ;;
     false) echo "missing: merge commits allowed on the repository: Land as is pr, and Merge of its pull request fails, as Conveyor merges with a merge commit; fix: turn on Allow merge commits in the repository's Settings on GitHub"
       return 1 ;;
     *) echo "not checked: whether the repository allows merge commits, which Land as pr needs: GitHub did not give the setting" ;;
   esac
+}
+# doctor's line on the host file's record of this checkout, for a host file that reads as a JSON object. A record whose
+# main is this checkout (links followed) serves it: with none, the machine's Conveyor does not (setup adds none when
+# another record has its folder's name). Returns 1 when no record serves it. Needs jq.
+doctorrecord() {
+  local p e='' t c h=''
+  p=$(cd "$MAIN" 2>/dev/null && pwd -P) && while IFS= read -r t; do
+    [ "$(cd "$t" 2>/dev/null && pwd -P)" != "$p" ] || { e=1; break; }
+  done < <(jq -r '.records | arrays | .[] | objects | .main | strings' "$HOST")
+  # With a build machine named (hostfile.sh, the Board's reader: an ssh target and a host that is not this machine),
+  # Conveyor runs there, and the project's record names its checkout there under the name setup gives it (hostput),
+  # or, on a checkout at the same path there, is a record of this checkout's path under a name given by hand (setup's
+  # name collision): that record serves this checkout, and a record of this checkout here would start a second engine
+  # on the repository. setup (commands/setup.md) offers no service on this machine when doctor prints this ok line.
+  t=${MAIN##*/}; t=${t//[^A-Za-z0-9._-]/-}; c=${HERE%/*}/.claude/scripts/hostfile.sh
+  [ ! -f "$c" ] || { [ -z "$e" ] && ! jq -e --arg n "$t" 'any(.records | arrays | .[] | objects; .repo == $n)' "$HOST" >/dev/null; } \
+    || h=$(bash "$c" "$MAIN" 2>/dev/null | jq -r 'select(.local == false) | .host | strings')
+  if [ -n "$h" ]; then echo "ok: the project $t is served on the build machine $h (its record of the host file $HOST): Conveyor for it runs there, not on this machine"
+  elif [ -z "$e" ]; then echo "missing: a record of the host file $HOST for this checkout $MAIN (the machine's Conveyor serves only the checkouts its records name); fix: run /conveyor-belt:setup; when it says another record has this checkout's name, add {\"repo\": \"<name>\", \"main\": \"$MAIN\"} to the host file's records by hand"
+    return 1; fi
 }
 # doctor's line on one Conveyor per machine: the machine's loop (`machine`), and no loop of a project beside it that it
 # did not start (a per-project service left from before, or a `serve` started by hand). Each loop alive names its pid;
@@ -1707,21 +1725,7 @@ doctor() {
   elif ! type -P jq >/dev/null; then echo "not checked: the host file $HOST: it is read with jq"
   elif ! jq -e 'type == "object"' "$HOST" >/dev/null 2>&1; then no "a readable host file at $HOST" "make it a JSON object"
   else ok "the host file $HOST"
-    # A record of the host file whose main is this checkout (links followed): with none, the machine's Conveyor does
-    # not serve it (setup adds none when another record has its folder's name).
-    p=$(cd "$MAIN" 2>/dev/null && pwd -P) && e='' && while IFS= read -r t; do
-      [ "$(cd "$t" 2>/dev/null && pwd -P)" != "$p" ] || { e=1; break; }
-    done < <(jq -r '.records | arrays | .[] | objects | .main | strings' "$HOST")
-    # With a build machine named (hostfile.sh, the Board's reader: an ssh target and a host that is not this machine),
-    # Conveyor runs there, and the project's record names its checkout there under the name setup gives it (hostput):
-    # that record serves this checkout, and a record of this checkout would start a second engine on the repository.
-    # setup (commands/setup.md) offers no service on this machine when doctor prints this ok line.
-    t=${MAIN##*/}; t=${t//[^A-Za-z0-9._-]/-}; c=${HERE%/*}/.claude/scripts/hostfile.sh; h=''
-    [ ! -f "$c" ] || ! jq -e --arg n "$t" 'any(.records | arrays | .[] | objects; .repo == $n)' "$HOST" >/dev/null \
-      || h=$(bash "$c" "$MAIN" 2>/dev/null | jq -r 'select(.local == false) | .host | strings')
-    if [ -n "$h" ]; then ok "the project $t is served on the build machine $h (its record of the host file $HOST): Conveyor for it runs there, not on this machine"
-    elif [ -z "$e" ]; then no "a record of the host file $HOST for this checkout $MAIN (the machine's Conveyor serves only the checkouts its records name)" \
-      "run /conveyor-belt:setup; when it says another record has this checkout's name, add {\"repo\": \"<name>\", \"main\": \"$MAIN\"} to the host file's records by hand"; fi
+    doctorrecord || bad=1
     # The Board reads the project as the host file says, by its own reader (dashboard.sh --check): on this machine, or
     # over ssh on a build machine the host file names. When it cannot, every Board panel says so: this names why.
     f=${HERE%/*}/.claude/scripts/dashboard.sh
@@ -1791,7 +1795,7 @@ doctor() {
   fi
   ok "the pack $PACK"
   # A field the pack still holds that no Conveyor reads now (PACKGONE, lib/pack.sh): the check took it, so say it is unused.
-  t=$(. "$HERE/lib/pack.sh" && jq -r --argjson g "$PACKGONE" 'objects | keys_unsorted[] | select(IN($g[]))' "$PACK" 2>/dev/null) || t=''
+  t=$(jq -r --argjson g "$PACKGONE" 'objects | keys_unsorted[] | select(IN($g[]))' "$PACK" 2>/dev/null) || t=''
   while IFS= read -r e; do [ -z "$e" ] || echo "note: $e is no longer used; take it out of $PACK"; done <<<"$t"
   areadoctor "$PACK" # a warning when it has no path-to-area map (lib/areas.sh)
   # The pack's test-file globs: they must find the project's tests (testcheck()).
@@ -1902,7 +1906,7 @@ doctor() {
     elif termsnamed; then no "a readable terms file (the host file $HOST names one, or does not read, and the repository is public on GitHub)" "make the file it names readable, or take \"terms\" out of $HOST"
     else ok "no terms file (it is optional): the privacy check runs with no word list"; fi
   fi
-  ! type -P jq >/dev/null || doctordeps || bad=1
+  doctordeps || bad=1
   doctormerge || bad=1
   return $bad
 }

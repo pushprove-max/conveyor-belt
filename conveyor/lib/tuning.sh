@@ -312,6 +312,9 @@ tn_disk() {
     'There is no risk when you delete only files that nobody needs.' false '' true \
     "On each of these file systems, show the user the largest folders (\`du -xh -d 2 <mount point> 2>/dev/null | sort -h | tail -20\`): $TN. Delete only what the user agrees to."
 }
+# tn_graph <git common dir>: the repository has a commit-graph file, whole or as a chain. Also doctor's (gitgraph(),
+# lib/setup.sh).
+tn_graph() { [ -e "$1/objects/info/commit-graph" ] || [ -e "$1/objects/info/commit-graphs/commit-graph-chain" ]; }
 tn_git() {
   local d=${MAIN:-$PWD} g n r q
   r=$(tn_tilde "$d"); tn_qpath "$d"; q=$TN
@@ -319,7 +322,7 @@ tn_git() {
     tn_fine git-commit-graph shared 'Git commit-graph missing' 'no repository'
     tn_fine git-loose-objects shared 'Many loose Git objects' 'no repository'; return
   fi
-  if [ -e "$g/objects/info/commit-graph" ] || [ -e "$g/objects/info/commit-graphs/commit-graph-chain" ]; then
+  if tn_graph "$g"; then
     tn_fine git-commit-graph shared 'Git commit-graph missing' present
   else
     tn_item git-commit-graph shared git 'Git commit-graph missing' low missing "The repository at $r has no commit-graph file." \
