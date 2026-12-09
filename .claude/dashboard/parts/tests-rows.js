@@ -368,11 +368,13 @@
   }
   // The files of each status, by its key.
   const countsOf = (files) => Object.fromEntries(MARKS.map(([k]) => [k, files.filter((f) => marks(f).some((m) => m[0] === k)).length]));
-  // A file's issue as a link, "#NN": the snapshot gives its number, and the project's issue address is that of a run's
-  // card issue (each run is this project's): any, one such address, read once a draw. With no such run, "#NN" as text.
+  // A file's issue as a link, "#NN": the snapshot gives its number, and the project's repository is its repoUrl, else
+  // that of a run's card issue (each run is this project's): any, one such address, read once a draw. With neither,
+  // "#NN" as text. Bug: a part whose runs were all whole-suite runs (no url) drew text, though it has the repoUrl.
   const ISSUE_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+$/;
   function issueOf(f, any) {
-    const a = S.ctx.issueLink({ issue: f.issue, url: any ? any.replace(/\d+$/, String(f.issue)) : null });
+    const repo = S.ctx.text.repoOf({ repoUrl: S.d.repoUrl, url: any });
+    const a = S.ctx.issueLink({ issue: f.issue, url: repo ? `${repo}/issues/${f.issue}` : null });
     a.title = 'Its issue';
     return a;
   }

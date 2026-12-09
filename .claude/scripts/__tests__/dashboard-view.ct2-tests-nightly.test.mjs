@@ -4,7 +4,7 @@
 // the Release Tier's line (tests.releaseTier, with a Card Spine), a warning when the last whole run is old.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, cases, panel, TA, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, tick, settle, cases, panel, TA, T0 } from './dashboard-view.helpers.mjs';
 import { v2, live } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -70,6 +70,22 @@ test('Diff Scan view: a Tests event takes the chip away while both Tests panels 
   w.sources[0].emit('panel', { id: 'tests', part: withWords(null).panels.tests, updatedAt: later });
   assert.equal(p.querySelector('.tests-nightly'), null, 'Diff Scan kept the chip after a Tests event with no nightlyOff');
 });
+// Bug it catches: the reply to a Tests action sent before that Tests event drew the Tests part again, and gave Diff
+// Scan the head notices of the older part the collapsed panels still held, so the chip came back.
+test('Diff Scan view: a Tests action\'s reply after that event does not bring the nightly chip back', async () => {
+  const d = TA.snap({ acts: [TA.rec()] });
+  d.panels.tests.data.tests.nightlyOff = WORDS;
+  const w = live({ query: '?tab=tests&view=diffscan', reducedMotion: true }, d), p = panel(w, 'release-diffscan');
+  let answer;
+  w.replies = { control: new Promise((r) => { answer = r; }) };
+  TA.tp(w).querySelector('[data-act="stop"]').click();
+  for (const id of ['tests', 'tests-settings']) panel(w, id).querySelector('.tool.collapse').click();
+  w.sources[0].emit('panel', { id: 'tests', part: TA.snap({ acts: [TA.rec()] }).panels.tests, updatedAt: new Date(Date.parse(d.updatedAt) + 60000).toISOString() });
+  assert.equal(p.querySelector('.tests-nightly'), null, 'Diff Scan kept the chip after a Tests event with no nightlyOff');
+  answer(TA.reply('stop sent'));
+  await settle(); await settle(); await settle();
+  assert.equal(p.querySelector('.tests-nightly'), null, 'the Stop reply brought back the chip of the older Tests part');
+});
 
 // Bug it catches: with a Card Spine, the Tests page head says nothing of the Release Tier, or draws its line in the
 // normal colour when the last whole run is over 14 days old (staleDays), so files no card runs go unrun unseen; or
@@ -104,3 +120,19 @@ const tierIn = (view, id) => {
 test('Test Settings view: the Release Tier line heads the settings panel', () => tierIn('settings', 'tests-settings'));
 // Bug it catches: Diff Scan shows the release-diffscan panel alone, which drew the nightly chip but no Release Tier line.
 test('Diff Scan view: the Release Tier line heads the Diff Scan panel', () => tierIn('diffscan', 'release-diffscan'));
+
+// A view left open as the last whole run passes 14 days, with no new Tests part: the clock's tick alone turns the line
+// to a warning.
+const agedIn = (view, id) => {
+  const w = v2({ query: `?tab=tests&view=${view}&project=sample` }); deliver(w, tier(13.99));
+  const line = () => panel(w, id).querySelector('.tests-release');
+  assert.ok(line() && line().classList.contains('chip-quiet'), `a run 13.99 days ago is not drawn in the normal colour: ${line() && line().outerHTML}`);
+  tick(w, 3600000);
+  assert.ok(line() && line().classList.contains('chip-warn'), `the line kept the normal colour after the run passed 14 days: ${line() && line().outerHTML}`);
+};
+// Bug it catches: an unchanged Tests part draws nothing and no Tests panel had a tick, so an open Test Map kept the
+// normal colour after the limit until the Tests part changed.
+test('Test Map view: the Release Tier line turns to a warning as the clock passes 14 days', () => agedIn('map', 'tests'));
+// Bug it catches: Diff Scan drew its head again only when the notices' words changed, and the warning changes only
+// the colour, so it kept the normal one.
+test('Diff Scan view: the Release Tier line turns to a warning as the clock passes 14 days', () => agedIn('diffscan', 'release-diffscan'));

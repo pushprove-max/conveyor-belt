@@ -100,8 +100,8 @@
   const CAME = 'Done: the build machine took it, but its answer was lost on the way. The next snapshot shows it.';
   function send(action, args, said, then, no) {
     if (S.busy) { say(WAIT); return; }
-    const repo = S.d.repo;
-    S.busy = true; draw(); say('Sending…');
+    const repo = S.d.repo, where = S.from;  // the panel it was sent from says its answer (say())
+    S.busy = true; draw(); say('Sending…', where);
     S.ctx.post('control', { action, args, repo }).then((r) => r.text().then((t) => {
       const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
       return [r.ok, String(t).trim() || `the build machine answered ${r.status}`, Number.isFinite(at) && at > 0 ? at * 1000 : null, false, false];
@@ -110,7 +110,7 @@
       if (ok && then && repo === S.d.repo) then(text, at);
       const told = !ok && no && repo === S.d.repo ? no(S.ctx.refusal(text), lost, came) : null;
       draw();
-      say(ok ? said(text) : typeof told === 'string' ? told : came ? CAME : `Not done: ${S.ctx.refusal(text)}`);
+      say(ok ? said(text) : typeof told === 'string' ? told : came ? CAME : `Not done: ${S.ctx.refusal(text)}`, where);
     });
   }
   // The Rules tab's Skip GitHub issues for: Tests page actions (#1330, the control record's rules.testissues): with

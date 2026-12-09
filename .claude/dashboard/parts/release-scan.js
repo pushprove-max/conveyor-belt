@@ -331,6 +331,10 @@
       const body = rows.length ? ul : noScan(ctx);
       ctx.patch(el, [...top, body]);
     },
+    // Each second on the Tests tab: the Release Tier's chip turns to a warning as its last whole run passes the limit
+    // with no new part (releaseChip() reads the clock), so the notices are built again and drawn when they differ. Bug:
+    // with both Tests panels collapsed before their first part, no Tests draw or tick did it, and the normal colour stayed.
+    tick() { heads(head.chips); },
   });
   const noScan = (ctx) => ctx.state('empty', 'No project releases with Conveyor, so no diff scan runs.');
   // The Diff Scan's head notices: chips() builds them from the Tests part (headChips(), parts/tests-suite.js), said is
@@ -338,13 +342,15 @@
   // words draws again), ctx the panel's.
   const head = { chips: () => [], said: '', ctx: null };
   const hrefs = (x) => [...(x.matches && x.matches('a[href]') ? [x] : []), ...(x.querySelectorAll ? x.querySelectorAll('a[href]') : [])];
-  const saidOf = (els) => els.map((x) => [x.textContent, ...hrefs(x).map((a) => a.getAttribute('href'))].join(' ')).join('\n');
+  // Its class too: the Release Tier's chip turns to a warning with the same words (releaseChip(), parts/tests-suite.js).
+  const saidOf = (els) => els.map((x) => [x.className, x.textContent, ...hrefs(x).map((a) => a.getAttribute('href'))].join(' ')).join('\n');
   // Called by each draw of the Tests part (panels/tests.js draw()), and with both Tests panels collapsed by each Tests
   // part they did not draw (parts/tests-suite.js folded), with its notices: the live feed draws only the panels of the
-  // part that changed, so the Tests part itself draws Diff Scan again when their words changed.
+  // part that changed, so the Tests part itself draws Diff Scan again when their words changed. Diff Scan's tick calls
+  // it too, with the notices it has, for a change that comes with the clock alone.
   function heads(chips) {
     head.chips = chips;
     if (head.ctx && saidOf(chips()) !== head.said) head.ctx.redraw();
   }
-  window.DASH_APP.part('release-scan', () => ({ scanPart, diffPanel, scanTotal, heads, split }));
+  window.DASH_APP.part('release-scan', () => ({ scanPart, diffPanel, scanTotal, heads, split, saidOf }));
 })();

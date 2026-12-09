@@ -2618,7 +2618,8 @@ The scan runs on the Tests model. To use a different model for one scan, pick a 
 nothing. With no Tests model and no model picked, the button is off and says why. A Board that runs from its release
 folder has no list of CLIs and refuses a picked model: leave **Model** empty to use the Tests model. When you click **Run scan**, the box
 shows a bar at once, with "sent to the build machine, waiting for its answer." When the build machine starts the scan,
-the box shows "Started." with its answer, until the scan shows as running. If the build machine refuses the scan,
+the box shows "Started." with its answer, until the scan shows as running. If you show another project and then come
+back, the box is still there, also when you started a scan in the other project. If the build machine refuses the scan,
 **Run scan** comes back with "Not started:" and the reason under it. If the scan does not show as running 5 minutes
 after it started, **Run scan** comes back with a line that gives the time the build machine took the scan. While the scan runs, the box shows a
 bar of the time used, the text of the session as it comes, **Stop** and **Copy**. Only an admin can start or stop a

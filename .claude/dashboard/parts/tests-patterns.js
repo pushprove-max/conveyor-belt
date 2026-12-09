@@ -148,29 +148,30 @@
     }
     return out;
   }
-  // Run scan's state from its click until the data shows the scan (#2680), kept on this page alone: S.psSent,
-  // {at: the click's ms, state: sending, started or refused, text: the answer or why, took: the ms the started answer
-  // came}. Sending and started show the live box at once (sentBox()); a refusal shows under Run scan, and not in the
-  // panel's note. It goes when the data shows the scan running, or a scan of the store begun at or after the click's
-  // second (one that ran and ended between two refreshes: the store keeps whole seconds); a started scan not shown so
-  // LATE_MS after its answer gives Run scan back with a line that says so. It is of one project: take() (panels/tests.js)
-  // drops it when another project shows.
+  // Run scan's state from its click until the data shows the scan (#2680), kept on this page alone: S.psSent, by the
+  // project it was sent for, {at: the click's ms, state: sending, started or refused, text: the answer or why,
+  // took: the ms the started answer came}. Sending and started show the live box at once (sentBox()); a refusal shows
+  // under Run scan, and not in the panel's note. It goes when the data shows the scan running, or a scan of the store
+  // begun at or after the click's second (one that ran and ended between two refreshes: the store keeps whole seconds); a
+  // started scan not shown so LATE_MS after its answer gives Run scan back with a line that says so. Each project keeps
+  // its own: another shows none of it, and keeps it for a switch back. Bug: a switch away and back, or a scan sent in
+  // the other project meanwhile, dropped it.
   const LATE_MS = 5 * 60 * 1000;
   const late = (s) => s.state === 'started' && S.ctx.now() - s.took >= LATE_MS;
   function sent(a) {
-    const s = S.psSent, l = latest(), t = l && typeof l.start === 'string' ? Date.parse(l.start) : NaN;
+    const repo = S.d.repo, s = S.psSent.get(repo), l = latest(), t = l && typeof l.start === 'string' ? Date.parse(l.start) : NaN;
     // A send whose answer was for another project (send() calls no then on it) leaves sending with nothing busy.
-    if (s && (a || (s.state === 'started' && t >= Math.floor(s.at / 1000) * 1000) || (s.state === 'sending' && !S.busy))) S.psSent = null;
-    return S.psSent;
+    if (s && (a || (s.state === 'started' && t >= Math.floor(s.at / 1000) * 1000) || (s.state === 'sending' && !S.busy))) S.psSent.delete(repo);
+    return S.psSent.get(repo) || null;
   }
   function runRow(s) {
     const h = S.ctx.h, row = h('div', 'tests-act-row'), can = !!(S.psForm.cli || tmodel());
     const b = button('Run scan', 'btn-primary', 'pattern-run', 'Run scan', () => {
-      const args = scanArgs(), at = S.ctx.now(), back = (state, text) => { S.psSent = { at, state, text, took: S.ctx.now() }; };
+      const args = scanArgs(), at = S.ctx.now(), repo = S.d.repo, back = (state, text) => { S.psSent.set(repo, { at, state, text, took: S.ctx.now() }); };
       if (typeof args === 'string' || S.busy) { back('refused', typeof args === 'string' ? args : WAIT); draw(); return; }
       back('sending', '');
       // A refresh with the same data draws nothing, so the line of a scan not shown LATE_MS on is drawn by a timer.
-      const wait = () => { const s = S.psSent; setTimeout(() => { if (S.psSent === s) draw(); }, LATE_MS); };
+      const wait = () => { const s = S.psSent.get(repo); setTimeout(() => { if (S.psSent.get(repo) === s) draw(); }, LATE_MS); };
       // The refusal shows under Run scan alone: no gives send() an empty note in place of its "Not done:".
       send('pattern-scan', args, (t) => `Started: ${NAME}. ${t.replace(/^conveyor: /, '')}`.trim(), (t) => { back('started', t.replace(/^conveyor: /, '')); wait(); },
         (no, lost, came) => { back(came ? 'started' : 'refused', came ? CAME : no); if (came) wait(); return ''; });
@@ -514,7 +515,7 @@
     ({ S, num, list, obj, tests, button, say, send, actNow, copy, actions, live, tmodel, field, plural, seatSelect,
       modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME } = shared);
     NAME = shared.ACTS['pattern-scan'];
-    Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: null });
+    Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: new Map() });
     return { patternsPart, landedRow, effLine, patternRow };
   });
 })();
