@@ -53,8 +53,8 @@
   }
   const closeSheet = () => { leave(); S.ctx.redraw(); };
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept but those
-  // of off.
-  const make = (list, repo, area, keys, off = []) => ({ list, repo, area, keys: keys.slice(), keep: new Set(keys.filter((k) => !off.includes(k))), title: null, prio: 'P3', adding: false, note: '' });
+  // of off. count: the last count asked (countOf, parts/heals-cards.js), null before the first.
+  const make = (list, repo, area, keys, off = []) => ({ list, repo, area, keys: keys.slice(), keep: new Set(keys.filter((k) => !off.includes(k))), title: null, prio: 'P3', adding: false, note: '', count: null });
   function open(list, repo, area, keys) {
     shut = null;
     S.sheet = make(list, repo, area, keys);
@@ -145,8 +145,8 @@
   const over = (v) => window.DASH_APP.use('heals-cards').overBy(v.kept.length);
   const fileOff = (v) => S.busy || !v.kept.length || over(v) > 0 || !titleSaid(v);
   // n: the cards it files, as `heals batch --count` gives it (parts/heals-cards.js), null until it comes; a docs sweep is one card. Asked
-  // again for each snapshot the Board reads (S.at): by render, and by tick, as a source card that lands changes no entry of this part.
-  const countNow = (v) => window.DASH_APP.use('heals-cards').countOf(v.sh, v.kept.map((r) => r.e.id), S.at, S.ctx.post, () => { if (S.sheet === v.sh) drawSheet(); });
+  // once for each set of entries kept, never while the filing (S.busy) is on its way.
+  const countNow = (v) => window.DASH_APP.use('heals-cards').countOf(v.sh, v.kept.map((r) => r.e.id), S.busy, S.ctx.post, () => { if (S.sheet === v.sh) drawSheet(); });
   function sheetEl(m) {
     const v = sheetModel(m), { sh, docs } = v, place = areaOf(sh.area), box = h('section', 'sh-sheet'), n = docs ? 1 : countNow(v);
     box.setAttribute('aria-label', docs ? 'File a docs sweep card' : 'File a batch card');
@@ -297,6 +297,6 @@
   window.DASH_APP.part('heals-sheet', (shared) => {
     ({ S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft } = shared);
     // inPlace: the sheet takes the page's place (index.html); end: the sheet ends with the list (the empty state).
-    return { drawSheet, sheetModel, countNow, open, sync, inPlace: () => !OV(), end: () => { leave(); hide(); } };
+    return { drawSheet, open, sync, inPlace: () => !OV(), end: () => { leave(); hide(); } };
   });
 })();

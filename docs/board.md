@@ -3591,8 +3591,8 @@ the bar says to check the entries of one project only.
   such as **1** card estimated. It holds **Cancel**, **File held** and **File N batch cards and
   queue**, where N is the number of cards that the kept entries make (a docs sweep: **File and queue · N entries**).
   The build machine gives N: the sheet asks `conveyor.sh heals batch <area> --count` with the ids of the kept entries
-  each time they change, and again each time the Board gets new data, also when the list did not change, because an
-  entry's card can land while the sheet is open. Until the first answer comes, or when the build machine refuses, the button shows no number. A new
+  one time for each set of kept entries. New data from the Board asks again only when it changes that set, such as
+  when a kept entry leaves the list. The sheet does not ask while a filing is on its way. Until the first answer comes, or when the build machine refuses, the button shows no number. A new
   answer does not cancel a first click on **File held** or on **File N batch cards and queue**.
   One card takes at most 400 entries, as the build machine files no more in one go: with more kept, both filing
   buttons are off and the bar says how many entries to leave out.
@@ -3628,7 +3628,9 @@ path from the repository root. Each of these entries goes in the card and leaves
 the finding lines, not the entries.
 
 **File N batch cards and queue** shows the number of cards that the batch files by these rules, for the entries you
-keep. An entry whose card has not landed or closed is not in that number. Each card gets the title with
+keep. An entry whose card has not landed or closed is not in that number. The sheet asks the build machine for this
+number one time for each set of entries you keep. A new read of the list asks again only when it changes that set, and
+the sheet does not ask while a filing is on its way. Until the number comes, the button reads **File batch cards and queue**. Each card gets the title with
 "(1 of 2)" and the next number at its end. The note on the page then names each card filed. Filed entries leave the list with the next read. An
 entry whose card has not landed or closed waits for a later batch card, and the answer says so. When the build
 machine refuses, the sheet stays open with its answer.
