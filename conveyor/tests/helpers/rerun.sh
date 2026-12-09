@@ -109,25 +109,17 @@ ran() { sed -n "s/^$1 //p" "$STUB/ran" | tr '\n' ' ' | sed 's/ $//'; } # <run>: 
 # among it. (What a card adds around tests(): a pass on re-run on its test line and the Board, t_rerunpass; the main
 # run and the fix session, t_rerunfail; the retry, t_rerunretry, in rerunkept.test.sh. A session that moved HEAD,
 # t_rerunmoved, and the rebuild onto main, t_rerunrebuilt and t_rerunmergedoubt, are tests() on a worktree too.)
-# The engine is sourced into the case's own shell at its first step alone (rerunload(), #3030), and each step is a
-# fork of that shell. The case's shell keeps its own options and folder; each step takes the engine's (RERUNENG).
+# Each step is a fork of the case's one engine load (engine_once, lib.sh), so the engine is loaded once per case.
 # names(), which reads the pack, runs at each step. `rerunstep <limit>` gives the step's first run that testTimeout
 # and its later runs the pack's: a run that hangs is cut there, and the run again after it has the pack's time.
 rerunedit() { (cd "$T/$CASE/cards/c7" && eval "$1") && git -C "$T/$CASE/cards/c7" add -A; } # <shell edit in the worktree>: the build's or a fix's edit, staged
-rerunload() { # the engine's libraries, sourced as conveyor.sh sources them; RERUNENG: the options and folder they leave
-  set -- run; HERE=$SRC; export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
-  eval "$(sed -n '/^\. "\$HERE\/lib\/portable.sh"/,/^\. "\$HERE\/lib\/records.sh"/p' "$SRC/conveyor.sh"; grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" || return 1
-  eval "$(local -p | sed 's/^declare -/declare -g -/')" # a library's `declare` without -g: global, as at a script's top level
-  RERUNENG=$(set +o; shopt -p; printf 'cd -- %q\n' "$PWD")
-}
 rerunstep() { # [<testTimeout of the step's first run>]: exits as tests() returns; its test line's part of the run (testrec()) is in c7.testrec, a failure leaves its line's carried and partial part, as cardfailed() puts it (carriedrec()), in c7.failrec, and a pass leaves its part of the first run, as card() puts it (firstrun()), in c7.firstrun, and its times part (slowtests(), slowrec()) in c7.slowrec
-  local o d=$PWD lim=${1:-} rc
-  [ -n "${RERUNENG:-}" ] || { o=$(set +o; shopt -p); rerunload > /dev/null 2>&1 || fail "the engine's libraries could not be loaded"; eval "$o"; cd "$d" || fail "the case's folder $d"; }
-  ( eval "$RERUNENG" && exec {LOGFD}>&2 || exit 1
-    [ -z "$lim" ] || { eval "rerunonce() $(declare -f testonce | sed 1d)"; testonce() { local TEST_TIMEOUT=${lim:-$TEST_TIMEOUT}; lim=; rerunonce "$@"; }; }
-    names || exit 1; tests "$T/$CASE/cards/c7"; rc=$?; testrec "$T/$CASE/cards/c7" "$rc" 0 > "$T/$CASE/cards/c7.testrec"
-    [ $rc = 0 ] || { carriedrec "$T/$CASE/cards/c7" > "$T/$CASE/cards/c7.failrec"; exit $rc; }; firstrun "$T/$CASE/cards/c7" pass > "$T/$CASE/cards/c7.firstrun"
-    slowtests "$T/$CASE/cards/c7"; slowrec "$T/$CASE/cards/c7" > "$T/$CASE/cards/c7.slowrec" ) > /dev/null 2>&1
+  # shellcheck disable=SC2016 # the step's own variables, expanded in the engine's fork
+  engine_once "RERUNLIM=$(printf %q "${1:-}") RERUNWT=$(printf %q "$T/$CASE/cards/c7")"'
+    [ -z "$RERUNLIM" ] || { eval "rerunonce() $(declare -f testonce | sed 1d)"; testonce() { local TEST_TIMEOUT=${RERUNLIM:-$TEST_TIMEOUT}; RERUNLIM=; rerunonce "$@"; }; }
+    names || exit 1; tests "$RERUNWT"; rc=$?; testrec "$RERUNWT" "$rc" 0 > "$RERUNWT.testrec"
+    [ $rc = 0 ] || { carriedrec "$RERUNWT" > "$RERUNWT.failrec"; exit $rc; }; firstrun "$RERUNWT" pass > "$RERUNWT.firstrun"
+    slowtests "$RERUNWT"; slowrec "$RERUNWT" > "$RERUNWT.slowrec"' > /dev/null 2>&1
 }
 rerunwt() { # <the build's edit> <plan line>...: rerunsetup's main and stubs, and the card's worktree with its change staged
   local b=$1; shift; rerunsetup "$@"; rerunfiles

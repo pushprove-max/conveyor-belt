@@ -13,6 +13,16 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/cliredact.sh"
 
+# ce_agy <response> <output tokens>: the shared agy stub, which ends a run with a SUCCESS result of that response and
+# output token count after its init event.
+ce_agy() {
+  # stub: agy is not installed where the tests run, and a real one would call Google's API; it lists gem-1, cleans a
+  # conversation, and ends a run with the result above
+  printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != models ] || { echo "gem-1                Gem 1"; exit 0; }' '[ "$1" != conversations ] || exit 0' \
+    'cat > /dev/null; echo "{\"event\":\"init\",\"conversation_id\":\"cv-1\",\"init\":{\"model\":\"gem-1\"}}"' \
+    "echo $(printf %q "$(jq -cn --arg r "$1" --argjson o "$2" '{event: "result", result: {status: "SUCCESS", response: $r, num_turns: 1, usage: {input_tokens: 30, output_tokens: $o}}}')")" \
+    > "$STUB/agy.shared" && chmod +x "$STUB/agy.shared"
+}
 # ce_row <cli> <model|reviewer>: issue 7 open, the seat (the builder's or the reviewer's) on the table's CLI <cli>, and
 # that CLI on PATH as a stub that sends each call but its probes (its version, help, models or `conversations clean`)
 # to the table's stub of the cell cr_check runs, $T/$CASE/table/bin/<cli>, with the CLI's shared stub as CR_BEFORE, so
@@ -29,12 +39,7 @@ ce_row() {
     opencode-v2) n=opencode; echo 'VERDICT: GO' > "$STUB/opencode-answer"; echo 'opencode v2.4.1' > "$STUB/opencode-version"
       tune '.models.allowed.opencode = ["opencode:p/m"]'; seatset "$2" opencode:p/m ;;
     agy) jq -c --arg k "$2" '.[$k] = {cli: "antigravity", model: "gem-1"}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
-      # stub: agy is not installed where the tests run, and a real one would call Google's API; it lists gem-1, cleans
-      # a conversation, and ends a run with a SUCCESS result after its init event
-      printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != models ] || { echo "gem-1                Gem 1"; exit 0; }' '[ "$1" != conversations ] || exit 0' \
-        'cat > /dev/null; echo "{\"event\":\"init\",\"conversation_id\":\"cv-1\",\"init\":{\"model\":\"gem-1\"}}"' \
-        'echo "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"VERDICT: GO\",\"num_turns\":1,\"usage\":{\"input_tokens\":30,\"output_tokens\":4}}}"' \
-        > "$STUB/agy.shared" && chmod +x "$STUB/agy.shared" || fail "the agy stub" ;;
+      ce_agy 'VERDICT: GO' 4 || fail "the agy stub" ;;
     *) fail "ce_row: no CLI $1 in the table" ;;
   esac
   real=$STUB/$n.shared
@@ -108,11 +113,7 @@ ce_noout() {
     claude) : > "$STUB/build"; jq -cn '{type: "result", is_error: false, result: "", usage: {input_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0}}' > "$STUB/claude-usage" ;;
     codex) echo '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":0}}' > "$STUB/codex-usage" ;;
     opencode-v2) : > "$STUB/opencode-answer"; echo '{"input":100,"output":0,"reasoning":0,"cache":{"read":0,"write":0}}' > "$STUB/opencode-usage" ;;
-    # stub: agy is not installed where the tests run; this one ends a run with a SUCCESS result of no reply and 0 output tokens
-    agy) printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != models ] || { echo "gem-1                Gem 1"; exit 0; }' '[ "$1" != conversations ] || exit 0' \
-        'cat > /dev/null; echo "{\"event\":\"init\",\"conversation_id\":\"cv-1\",\"init\":{\"model\":\"gem-1\"}}"' \
-        'echo "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"\",\"num_turns\":1,\"usage\":{\"input_tokens\":30,\"output_tokens\":0}}}"' \
-        > "$STUB/agy.shared" || fail "the agy stub" ;;
+    agy) ce_agy '' 0 || fail "the agy stub" ;;
   esac
   e=$(cr_check ce_nooutrun "$T/$CASE/table" "$1" 2>&1) || fail "the build on $1 that returned no output: $(tr '\n' ' ' <<<"$e")"
 }
@@ -182,18 +183,20 @@ t_cliexitlimitclaude() {
 # later write (an ordinary 429's) dropped the reset, so the queue went on into the limit. What must stay true: apimark()
 # reads, takes the max and writes under APIERR's lock. The weak point: the first writer (the reset's) has read the file
 # and not yet written it. mv holds it there and starts the other writer (apimark 0, as apitries() of another card calls
-# it), and lets it go once that one waits at the lock (flock: marks `blocked`, then waits) or, with no lock, has read
-# the old file (its own mv marks `read` and waits for the first's write). 7>&-: the other writer keeps no copy of the
-# first's lock. Without the lock the second write is last and its reset, 0, is the one kept.
+# it), and lets it go once that one waits at the lock (flock: marks `blocked`, signals `at`, then waits) or, with no
+# lock, has read the old file (its own mv signals `at` and waits for the first's write, `firstdone`). Each wait is an
+# event barrier (ev_signal, ev_wait), not a poll. 7>&-: the other writer keeps no copy of the first's lock. Without the
+# lock the second write is last and its reset, 0, is the one kept.
 t_cliexitlimitlock() {
   local r
   setup '[]'; r=$(($(date +%s) + 2 * 86400))
-  fx_in 'flock() { command flock -n "$@" || { : > "$STUB/blocked"; command flock "$@"; }; }
+  fx_in 'flock() { command flock -n "$@" || { : > "$STUB/blocked"; ev_signal at; command flock "$@"; }; }
     mv() { case $who in
-      first) ( who=second; apimark 0 ) 7>&- & wait_until "[ -e \"\$STUB/blocked\" ] || [ -e \"\$STUB/read\" ]" || return 1 ;;
-      second) : > "$STUB/read"; wait_until "[ -e \"\$STUB/first.done\" ]" || return 1 ;;
-    esac; command mv "$@" && : > "$STUB/$who.done"; }
-    who=first apimark '"$r"'; wait_until "[ -e \"\$STUB/second.done\" ]"; jq -c . "$APIERR"'
+      first) ( who=second; apimark 0 ) 7>&- & ev_wait at || return 1 ;;
+      second) [ -e "$STUB/blocked" ] || { ev_signal at; ev_wait firstdone; } || return 1 ;;
+    esac; command mv "$@" || return
+    case $who in first) [ -e "$STUB/blocked" ] || ev_signal firstdone ;; second) ev_signal seconddone ;; esac; }
+    who=first apimark '"$r"'; ev_wait seconddone; jq -c . "$APIERR"'
   [ -e "$STUB/blocked" ] && [ "$(jq -s '.[1]' "$T/$CASE/run.out" 2>/dev/null)" = "$r" ] \
     || fail "an ordinary 429 written at the same time as a usage limit's reset ($r) dropped the reset, or did not wait at the lock: $(cat "$T/$CASE/run.out")"
 }

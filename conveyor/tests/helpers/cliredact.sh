@@ -35,7 +35,8 @@ cr_payload() {
 # exit that is not 0, and ends with that exit; then `<runner> <cli> <stub> <record file> <exit>`, which runs the stub as
 # the engine runs the CLI, prints what the engine logs (stdout and stderr) and writes what it records (a card's line, a
 # comment) to <record file>, and writes none when the step did not end as <exit> makes it end, saying why on stderr. It
-# fails (status 1, the CLI, the exit and the place on stderr) when the runner did not run the stub, wrote no record (with
+# fails (status 1, the CLI, the exit and the place on stderr) when the runner did not run the stub to its end on that
+# exit (with the exits its runs of the stub ended on), wrote no record (with
 # the end of the runner's stderr), or showed CR_MARK in its stdout, its stderr or the record: a runner that shows nothing
 # would pass the token checks unseen. Each run of a stub adds `<cli> <exit>` to <folder>/ran, the exit the stub really
 # ended with (a signal's stub, whose EXIT trap would see 0, adds it just before it kills itself), so a caller can see
@@ -58,7 +59,8 @@ cr_check() {
         "$(cr_payload "$cli")" "$rc" "$(cr_payload "$cli")" "$end" > "$s" \
         && chmod +x "$s" && : > "$d/run/record" && : > "$d/run/ran" || { echo "cr_check: could not write the stub $s" >&2; return 1; }
       "$1" "$cli" "$s" "$d/run/record" "$rc" > "$d/run/out" 2> "$d/run/err"
-      grep -qx -- "$cli $rc" "$d/run/ran" || { echo "cr_check: $1 did not run the $cli stub (exit $rc)" >&2; return 1; }
+      grep -qx -- "$cli $rc" "$d/run/ran" \
+        || { echo "cr_check: $1 did not run the $cli stub to its end on exit $rc; the runs it made ended: $(paste -sd, "$d/run/ran" | grep . || echo none)" >&2; return 1; }
       [ -s "$d/run/record" ] || { echo "cr_check: $1 wrote no record for $cli (exit $rc): $(tail -c 300 "$d/run/err")" >&2; return 1; }
       cat -- "$d/run/ran" >> "$d/ran"
       for f in out err record; do

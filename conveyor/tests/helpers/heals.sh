@@ -9,12 +9,11 @@ hissue() { # <n> <title> <body> [<label>...]
 # A review follow-up's issue, as followups() files one: its body's "Follow-up depth: 1".
 fubody() { printf 'Follow-up to #3 (Conveyor card c20261101T000000-main-3). The last review of that card said NO-GO.\n\nFinding: %s\nWhere: a.txt:1\nFollow-up depth: 1' "$1"; }
 heals() { jq -rc "$1" "$ST/selfheals.jsonl" 2>/dev/null; } # <jq filter>: of each line of the self-heals list
-# In the engine shell (an fx_in command): jq, given arguments that hold <text> or any further <text>, prints its answer,
+# In the engine shell (an fx_in command): jq, given arguments that hold <text>, prints its answer,
 # closes its output and runs on until <condition> holds (wait_until), as a jq a loaded machine has not yet ended. A
 # process substitution in a block that holds the list's lock keeps its fd 9, so such a jq holds the lock past the block.
-jqlinger() { # <text> <condition> [<text>...]
-  local m t
+jqlinger() { # <text> <condition>
+  local m
   m="\$* == *$(printf %q "$1")*"
-  for t in "${@:3}"; do m+=" || \$* == *$(printf %q "$t")*"; done
   eval "jq() { if [[ $m ]]; then command jq \"\$@\"; local r=\$?; exec >&-; wait_until $(printf %q "$2"); return \$r; fi; command jq \"\$@\"; }"
 }

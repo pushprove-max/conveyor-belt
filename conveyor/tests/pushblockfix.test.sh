@@ -225,7 +225,7 @@ t_pushblocklive() {
 # snapshot goes on once the pick has ended. The printed snapshot
 # names the card on the belt and as the fix card, in the step health reads (picked: its one line, as a build of the
 # same records reads it in t_pushblockinflight), and the real watcher's wake names it (snapboth and
-# snaploop, helpers/snapboth.sh). Bug it catches too: pylib.snapshot read the pause hook from its own environment, which
+# loop, helpers/snapboth.sh and lib.sh). Bug it catches too: pylib.snapshot read the pause hook from its own environment, which
 # the daemon's build has not, so it never stopped at copied and the snapshot ended before the pick.
 t_pushblockpickafter() { snapboth pickaftercase; }
 pickaftercase() {
@@ -234,7 +234,7 @@ pickaftercase() {
   exec {lk}>>"$ST/cards.jsonl.run" && flock -n "$lk" || fail "the loop's run lock could not be taken"
   mkfifo "$f/go" || fail "the case's fifo was not made"
   printf '#!/bin/sh\n[ "$1" != copied ] || { : > %q; read -r _ < %q; }\n' "$f/atcopy" "$f/go" > "$f/hook" && chmod +x "$f/hook" || fail "the case's hook was not written"
-  ( CONVEYOR_SNAP_HOOK=$f/hook snaploop snapshot --fresh > "$f/snap" 2> "$f/snap.err" ) & sp=$!
+  ( CONVEYOR_SNAP_HOOK=$f/hook loop snapshot --fresh > "$f/snap" 2> "$f/snap.err" ) & sp=$!
   wait_until "[ -e '$f/atcopy' ] || ! kill -0 $sp 2>/dev/null" || fail "the snapshot neither reached its copy nor ended"
   [ -e "$f/atcopy" ] || fail "the snapshot ended before its copy: $(cat "$f/snap.err")"
   fx_in 'locked redpick; echo "exit $?"' & pp=$!

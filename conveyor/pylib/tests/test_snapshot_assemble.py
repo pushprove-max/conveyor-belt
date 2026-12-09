@@ -24,6 +24,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -731,6 +732,31 @@ class Kept(unittest.TestCase):
                 t.join(120)
         self.assertEqual(got[0][0], 0, got[0][2])
         self.assertFalse(os.path.exists(lk), "the held build left its link")
+
+
+class Stop(unittest.TestCase):
+    def test_hup_removes_link(self):
+        # Bug it catches: a snapshot run alone that a HUP stops (as `timeout` or a closed terminal sends) ended with no
+        # finally run and left its link to the kept copy in the state folder (stoppable() without SIGHUP). A process of
+        # its own, as a signal ends the process: it makes the link, sets stoppable(), says the link's path, then waits
+        # for the HUP.
+        with tempfile.TemporaryDirectory() as d:
+            st = os.path.join(d, "cards.jsonl")
+            code = ("import os, sys, types\nfrom pylib.snapshot import assemble, records\n"
+                    "f = types.SimpleNamespace(state=sys.argv[1])\nlk = records.link(f)\nopen(lk, 'w').close()\n"
+                    "assemble.stoppable(f)\nprint(lk, flush=True)\nsys.stdin.read()\n")
+            with subprocess.Popen([sys.executable, "-S", "-c", code, st], cwd=CONVEYOR, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  text=True) as p:
+                try:
+                    lk = (p.stdout.readline() if p.stdout else "").rstrip("\n")
+                    self.assertTrue(lk.startswith(d + os.sep), f"the process did not set stoppable() and say its link: {lk!r}")
+                    self.assertTrue(os.path.exists(lk), "the process made no link")
+                    p.send_signal(signal.SIGHUP)
+                    self.assertEqual(p.wait(60), -signal.SIGHUP, "the process did not end by the HUP")
+                finally:
+                    if p.poll() is None:
+                        p.kill()
+            self.assertFalse(os.path.exists(lk), "a snapshot stopped by HUP left its link to the kept copy")
 
 
 class SeenPlanLine(unittest.TestCase):

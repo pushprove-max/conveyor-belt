@@ -1,18 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Case helpers of records.test.sh, most of which other case files use too: each file that uses one sources this file.
 
-# recsaw <cols> <saw>: a snapshot's sight of the columns, written to moved.json as the snapshot writes it (movedsaw(),
-# pylib/snapshot/snaptail.py), under the caller's lock of moved.json; fails when it is not written. Engine code: a case
-# gives it to fx_in by its text ($(declare -f recsaw)), and it reads MOVED, CONTROL and HERE of the engine shell.
-recsaw() {
-  PYTHONPATH=$HERE python3 -S -c 'import json, sys
-from pylib.snapshot import snaptail
-class F:
-    def path(self, n):
-        return {"MOVED": sys.argv[1], "CONTROL": sys.argv[2]}[n]
-sys.exit(0 if snaptail.movedsaw(F(), json.loads(sys.argv[3]), sys.argv[4]) is not None else 1)' "$MOVED" "$CONTROL" "$1" "$2"
-}
-
 # The dollar limits: the rules cardusd and issueusd, the check before each build, fix or rebase session (usdstop()
 # and the totals it reads, spent(), lib/records.sh; session(), lib/session.sh, calls it). Each case runs the engine as the loop loads it
 # (fx_in), with session() and block() as card() runs them, on step lines that cost whole dollars (usdline).

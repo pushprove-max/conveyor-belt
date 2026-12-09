@@ -82,11 +82,11 @@ t_doctortools() {
 # place of no line. A loop stands in, a bash running a file named conveyor.sh with serve on the case's host file (as
 # doctorloops finds one by its process, with no jq), so the loops check has a line to print when it runs.
 t_doctornojq() {
-  local X out sh=$T/$CASE/stand bp; sample; X=$D/conveyor/conveyor.sh
-  mkdir -p "$sh/co" && mkfifo "$sh/up" || fail "the stand-in's folder was not made"
+  local X out sh=$T/$CASE/stand bp evp; sample; X=$D/conveyor/conveyor.sh
+  mkdir -p "$sh/co" && ev_pipe up || fail "the stand-in's folder was not made"
   printf '%s\n' 'sleep 60 & trap "kill $!" TERM; echo up > "$UP"; wait' > "$sh/conveyor.sh" # sleep: a stand-in loop until killed below
-  ( cd "$sh/co" && UP=$sh/up exec bash "$sh/conveyor.sh" serve ) & bp=$! # loop: a stand-in that sleeps, no loop run
-  read -r _ < "$sh/up" # the barrier: the stand-in has made its exec and set its trap
+  ( cd "$sh/co" && UP=$evp exec bash "$sh/conveyor.sh" serve ) & bp=$! # loop: a stand-in that sleeps, no loop run
+  ev_wait up || { kill -TERM "$bp"; fail "the stand-in did not start"; } # the barrier: the stand-in has made its exec and set its trap
   out=$(cd "$S" && CONVEYOR_MAIN=$S PATH=$(without jq) bash "$X" doctor 2>&1); local rc=$?
   kill -TERM "$bp"; wait "$bp" 2>/dev/null
   [ "$rc" != 0 ] || fail "doctor passed with no jq: $out"
