@@ -37,6 +37,16 @@ class Undone(unittest.TestCase):
             with self.subTest(reply=r):
                 self.assertEqual(stop.undone_hit(r), "")
 
+    def test_an_offer_in_a_compact_list_or_a_single_quote_with_a_comma_is_quoted_text(self):
+        # Bug caught, each: a closing quote followed by "," and the next quote did not close, so the quoted "want me to"
+        # of a list stayed in; a single quote with ", " inside, though it closes after "?", stayed in too. Both
+        # replies name a phrase and leave no work undone, and the stop refused them.
+        for r in ('The hook checks ["want me to","shall I"].',
+                  "The hook checks ['want me to','shall I'].",
+                  "The hook matches 'Yes, but want me to file it?' in this reply."):
+            with self.subTest(reply=r):
+                self.assertEqual(stop.undone_hit(r), "")
+
     def test_a_reason_for_another_card_or_after_a_quote_is_still_refused(self):
         # Bug caught: a fix above that let any reason in the sentence, any "which" or any "since", or any "when" with a
         # quote left in excuse the deferral: a wait on #7 is no reason to leave this follow-up, and a "when" or

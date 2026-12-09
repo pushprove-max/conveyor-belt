@@ -210,6 +210,14 @@ class Root(Base):
         f = self.read(f"gh issue create --title t --body-file {self.tmp}/good.md", o)
         self.assertEqual((f.refuse, f.dw), ("", GOOD), "with no CONVEYOR_MAIN, a body in the temp folder was not read")
 
+    def test_an_empty_kind_is_refused(self):
+        # Bug caught: an empty --kind was taken as feat (kind=${3:-feat}), so the argument error went unseen: GOOD passes
+        # as fix or feat, and the run ended 0 where an unknown kind is a usage error, 2.
+        self.write(self.m + "/body.md", GOOD + "\n")
+        with redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(check_issue.main([self.m + "/body.md", "--kind", ""]), 2, "check-issue took --kind '' as a kind")
+        self.assertIn('the kind is fix or feat, not ""', err.getvalue())
+
 
 class Races(Base):
     """body_read checks the file it opened, not the path before it opens it: a link or a size that changes between the

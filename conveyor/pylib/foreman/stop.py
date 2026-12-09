@@ -271,13 +271,15 @@ def wake_hit(rest):
 # straight quote opens only when no quote of its kind is left before it on the line (each pair comes out from the
 # left), and only at a line's start or after a space, "(" or "["; it closes at the next quote of its kind, only at a
 # line's end or before a space, or before a run of ")", "]", ",", ".", ";", ":", "!", "?", "*" or "_" that a space or
-# the line's end follows (**"x"**.); a quote before a word (path='.github') opens and never closes. So a quote that
+# the line's end follows (**"x"**.); a list of quotes joined by "," with no space (["a","b"]) comes out whole, as
+# one quote; a quote before a word (path='.github') opens and never closes. So a quote that
 # cannot open (status"Done., an inch mark 5") stops each later removal on its line, and no quote's closing mark ever
 # opens a pair. An apostrophe is a quote between a letter or digit and a word end "s", "t", "d", "m", "ll", "re" or
 # "ve" ('I haven't filed it', it's, we'll); it is no quote at all. Any other quote in a word is a quote that cannot
 # open, which leaves a single quote unsure (a possessive, the maintainers' notes, or a stray quote can look like its
 # closing mark), so a single quote's text is one clause: it never holds a sentence end (".", "!", "?") or a clause end
-# (";", ":", ",") before a space. Each straight-quote removal runs again until none is left, as a match takes the
+# (";", ":", ",") before a space. But a single quote whose closing mark comes right after a sentence end can hold
+# clause ends ('Yes, but want me to file it?'), as no possessive ends in one. Each straight-quote removal runs again until none is left, as a match takes the
 # space after it that the next quote opens after ('not yet' 'I haven't filed it'). A closing backtick, "*" or "_" ends
 # a sentence too, so "I logged **`No action.`** I haven't filed it." is two.
 LQ, RQ, LS, RS, AP = "\u201c", "\u201d", "\u2018", "\u2019", "\x01"
@@ -288,10 +290,17 @@ _QUOTES = (
     (re.compile(r"`[^`]*([.!?])`"), r"\1"), (re.compile(r"`[^`]*`"), ""),
     (re.compile(f"{LQ}[^{LQ}{RQ}]*([.!?]){RQ}"), r"\1"), (re.compile(f"{LQ}[^{LQ}{RQ}]*{RQ}"), ""),
     (re.compile(f"{LS}{_SQ}*([.!?]){RS}"), r"\1"), (re.compile(f"{LS}{_SQ}*{RS}"), ""))
+# _SC: a single quote's text of one clause; _SE: one that ends in a sentence end, and can hold clause ends; _DL and
+# _SL: the quotes before the last of a list joined by "," (["a","b"]), each of either form (['Want me to file it?','x']).
+_SC = r"(?:[^'.!?;:,]|[.!?;:,][^'\s])*[;:,]?"
+_ST = r"(?:[^'.!?]|[.!?][^'\s])*"
+_SE = _ST + "[.!?]"
+_DL, _SL = r'(?:[^"]*",")*', "(?:(?:" + _SC + "|" + _SE + ")',')*"
 _STRAIGHT = (
-    (re.compile(r'^((?:[^"]*[\s(\[])?[*_]*)"[^"]*([.!?])"' + _CQ), re.compile(r'^((?:[^"]*[\s(\[])?[*_]*)"[^"]*"' + _CQ)),
-    (re.compile(r"^((?:[^']*[\s(\[])?[*_]*)'(?:[^'.!?;:,]|[.!?;:,][^'\s])*[;:,]?([.!?])'" + _CQ),
-     re.compile(r"^((?:[^']*[\s(\[])?[*_]*)'(?:[^'.!?;:,]|[.!?;:,][^'\s])*[;:,]?'" + _CQ)))
+    (re.compile(r'^((?:[^"]*[\s(\[])?[*_]*)"' + _DL + r'[^"]*([.!?])"' + _CQ),
+     re.compile(r'^((?:[^"]*[\s(\[])?[*_]*)"' + _DL + r'[^"]*"' + _CQ)),
+    (re.compile(r"^((?:[^']*[\s(\[])?[*_]*)'" + _SL + _ST + "([.!?])'" + _CQ),
+     re.compile(r"^((?:[^']*[\s(\[])?[*_]*)'" + _SL + _SC + "'" + _CQ)))
 _SPLIT = re.compile("([.!?][\"" + RQ + RS + r"')`*_]*)\s+")
 
 
