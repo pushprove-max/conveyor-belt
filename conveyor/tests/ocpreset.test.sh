@@ -65,23 +65,25 @@ t_ocpresetonce() {
   mkfifo "$STUB/bar"
   pf=$(loop preset list | jq -r .file); echo "$pf" > "$STUB/pfile"
   # stub: medium is no variant of the model; the high check puts the presets file v2 in place while it runs (a save of
-  # a new version from another Board); the max check writes the FIFO bar, which devbox list waits on.
+  # a new version from another Board), and writes the FIFO barh when there is one; the max check writes the FIFO bar.
+  # devbox list waits on both.
   cat > "$STUB/oc-cmd" <<'EOF'
 echo "$*" >> "$STUB/oc-checks"
 case " $* " in
   *'#medium '*) echo '{"type":"error","error":{"type":"provider.no-route","message":"Variant unavailable for openrouter/deepseek/deepseek-v4.1-flash-1017: medium"}}'; exit 1 ;;
-  *'#high '*) [ ! -e "$STUB/v2" ] || cp "$STUB/v2" "$(cat "$STUB/pfile")" ;;
+  *'#high '*) [ ! -e "$STUB/v2" ] || cp "$STUB/v2" "$(cat "$STUB/pfile")"
+    [ ! -p "$STUB/barh" ] || timeout 5 sh -c 'echo go > "$0"' "$STUB/barh" ;; # fixed limit: as the max check's
   *'#max '*) timeout 5 sh -c 'echo go > "$0"' "$STUB/bar" ;; # fixed limit: only ends a wait that a serial apply never meets; a met wait ends at once
 esac
 echo '{"type":"text","part":{"type":"text","text":"OK"}}'
 EOF
-  # stub: devbox list, each call counted; it ends met (devbox-met) only when the max check writes the FIFO bar while it
-  # waits, and lists the one box box1.
+  # stub: devbox list, each call counted; it ends met (devbox-met) only when the max check writes the FIFO bar and the
+  # high check writes the FIFO barh while it waits, and lists the one box box1.
   cat > "$STUB/devbox" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >> "$STUB/devbox-calls"
 [ "$1" = list ] || exit 1
-timeout 5 cat "$STUB/bar" > /dev/null && echo met > "$STUB/devbox-met" # fixed limit: as the max check's
+timeout 5 cat "$STUB/bar" > /dev/null && timeout 5 cat "$STUB/barh" > /dev/null && echo met > "$STUB/devbox-met" # fixed limit: as the max check's
 echo '[{"name":"box1"}]'
 EOF
   chmod +x "$STUB/devbox"
@@ -96,14 +98,18 @@ EOF
     || fail "preset apply wrote a version saved while it checked another, or exited $rc: $out / $(jq -c .fix "$ST/control.json")"
   rm -f "$STUB/v2"
   # F2. Bug: the apply listed the devboxes before any check began, and again under the lock, so a slow list and the
-  # checks one after the other outlast the Board's deadline: here the list is met only while the max check runs.
-  loop preset save "Oc box" --set "{\"suiteMachine\":{\"kind\":\"devbox\",\"size\":\"4x8\",\"box\":\"box1\"},\"fix\":{\"cli\":\"opencode\",\"model\":\"$m\",\"effort\":\"max\"}}" > "$T/$CASE/save" 2>&1 \
-    || fail "preset save of a named devbox and an OpenCode fix seat failed: $(cat "$T/$CASE/save")"
-  rm -f "$STUB/oc-checks" "$STUB/devbox-calls"
-  out=$(loop preset apply oc-box 2>&1) && [ "$(jq -c '[.suiteMachine.box, .fix.effort]' "$ST/control.json")" = '["box1","max"]' ] \
-    || fail "preset apply of a named devbox and a valid OpenCode fix seat was refused: $out / $(jq -c '[.suiteMachine, .fix]' "$ST/control.json")"
+  # checks one after the other outlast the Board's deadline: here the list is met only while the max check runs. The
+  # preset changes Fix and Test fix both, as the issue's own did, and the list is met only when the high Test fix check
+  # writes barh too while it waits: a Test fix check run after the list or before it leaves devbox-met unset.
+  loop preset save "Oc box" --set "{\"suiteMachine\":{\"kind\":\"devbox\",\"size\":\"4x8\",\"box\":\"box1\"},\"fix\":{\"cli\":\"opencode\",\"model\":\"$m\",\"effort\":\"max\"},\"testFix\":{\"model\":\"opencode:$m\",\"effort\":\"high\"}}" > "$T/$CASE/save" 2>&1 \
+    || fail "preset save of a named devbox and OpenCode fix and testFix seats failed: $(cat "$T/$CASE/save")"
+  rm -f "$STUB/oc-checks" "$STUB/devbox-calls"; mkfifo "$STUB/barh"
+  out=$(loop preset apply oc-box 2>&1); rc=$?; rm -f "$STUB/barh"
+  [ "$rc" = 0 ] && [ "$(jq -c '[.suiteMachine.box, .fix.effort, .testFix.effort]' "$ST/control.json")" = '["box1","max","high"]' ] \
+    && [ "$(sort "$STUB/oc-checks" | paste -sd ' ')" = "run --standalone --archived --format json -m $m#high run --standalone --archived --format json -m $m#max" ] \
+    || fail "preset apply of a named devbox and valid OpenCode fix and testFix seats was refused, or did not check both: $out / $(jq -c '[.suiteMachine, .fix, .testFix]' "$ST/control.json") / $(cat "$STUB/oc-checks" 2>&1)"
   [ -e "$STUB/devbox-met" ] && [ "$(cat "$STUB/devbox-calls")" = "list -o json" ] \
-    || fail "preset apply did not list the devboxes once, at the same time as the OpenCode check: $(cat "$STUB/devbox-calls" 2>&1)"
+    || fail "preset apply did not list the devboxes once, at the same time as the Fix and Test fix OpenCode checks:$(cat "$STUB/devbox-calls" 2>&1)"
   # F3. Bug: Put back restored a seat of the preset in force (here fix at medium, as an apply before the check left it)
   # with no check.
   jq --arg m "$m" '.fix = null | .preset = {id: "oc-race", version: 1, at: "2026-12-01T00:00:00Z", set: {fix: {cli: "opencode", model: $m, effort: "medium"}}, was: {}}' \

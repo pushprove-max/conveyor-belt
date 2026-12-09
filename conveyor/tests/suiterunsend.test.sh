@@ -12,9 +12,8 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltest.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseboard.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/suiteruns.sh" # srlines(), srcases()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
-# srlines and srcases, the helpers of the record's cases: sourced, that file runs no case of its own here.
-. "$(dirname "${BASH_SOURCE[0]}")/suiteruns.test.sh"
 
 # Bug (#3062 review E1): a whole-suite run stopped by the owner left no line, so the list hid a run that ran. A
 # `full-test stop`, then a `release-run stop`, each while its suite runs (a suite that marks one case passed, then

@@ -11,13 +11,10 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltest.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseboard.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/suiteruns.sh" # srlines(), srcases()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
 
-# srlines: the lines of the cards folder's suite-runs.jsonl, each as jq -c prints it ([] fields: <jq filter>).
-srlines() { jq -c "${1:-.}" "$T/$CASE/cards/suite-runs.jsonl" 2>/dev/null; }
 # SRKEYS: the fields of a line, sorted, as #3062's Design names them.
-# srcases <case>...: a suite's line that marks each case passed, as a runner does (cases/ok, suiteprog()'s done).
-srcases() { printf 'mkdir -p "$CONVEYOR_TEST_LOG/cases/ok" && for c in %s; do touch "$CONVEYOR_TEST_LOG/cases/ok/$c"; done' "$*"; }
 SRKEYS='["atOnce","done","failed","flaky","kind","machine","mode","red","sec","sha","started","state","time","version"]'
 
 # Bug (#3062): a run of Run full test suite kept only its own record (fulltest.jsonl, its last run read), so no list of
@@ -64,10 +61,8 @@ t_suiterunsrelease() {
 # files.failed); a run with no file list (a stop's counts) has red [].
 t_suiterunsred() {
   setup '[]'; mkdir -p "$T/$CASE/cards"
-  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null \
-      && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names || exit 1
-    wholerun release 1.2.0 abc failed 2026-12-07T10:00:00Z '{"done":9,"failed":2,"files":{"failed":["a.test.sh","b.test.sh"]}}' '[]' serial 1 \
-      && wholerun "full test" "" abd stopped 2026-12-07T11:00:00Z '{"done":1}' '[]' serial 1 ) > "$T/$CASE/run.out" 2>&1
+  fx_in "wholerun release 1.2.0 abc failed 2026-12-07T10:00:00Z '{\"done\":9,\"failed\":2,\"files\":{\"failed\":[\"a.test.sh\",\"b.test.sh\"]}}' '[]' serial 1 \
+    && wholerun 'full test' '' abd stopped 2026-12-07T11:00:00Z '{\"done\":1}' '[]' serial 1"
   [ "$(srlines '.red' | paste -sd' ')" = '["a.test.sh","b.test.sh"] []' ] \
     || fail "the lines do not keep the red files: $(srlines . 2>&1) $(tail -c 300 "$T/$CASE/run.out")"
 }
