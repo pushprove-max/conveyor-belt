@@ -233,10 +233,12 @@ t_planpreflightmore() {
   loop split-limits chars=$((${#PFB3} + 23)) > /dev/null || fail "split.chars could not be set"
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue @3 has .* and [0-9]* characters' "$T/$CASE/out" \
     || fail "a child under split.chars only before its plan line was added passed the preflight: $(cat "$T/$CASE/out")"
-  # Bug it catches: the preflight counted `Depends on: @1` as #2147483647 (11 characters), so a child under split.chars
-  # once filed with @1 as #100101 (the stub's next number) was refused; nor may it count @1 as shorter than #100101.
-  # The size of @3 (the longest child) as filed: the title (12), a newline, the body with its 20-character line
-  # "\nDepends on: #100101", a blank line and the plan line (23 characters).
+  # Bug it catches: the preflight counted `Depends on: @1` as #2147483647 (11 characters), or with no probe past the
+  # newest listed (#99998; #99999 deleted, HTTP 410) as #99999, so a child under split.chars once filed with @1 as
+  # #100000 was refused, or one at it passed. The size of @3 (the longest child) as filed: the title (12), a newline,
+  # the body with its 20-character line "\nDepends on: #100000", a blank line and the plan line (23 characters).
+  echo 99998 > "$STUB/newest-base"
+  echo 99999 > "$STUB/deleted"
   pf_batch "$PFB2" "$PFB3"$'\nDepends on: @1'
   x=$((12 + 1 + ${#PFB3} + 20 + 2 + 23))
   loop split-limits chars=$((x + 1)) > /dev/null || fail "split.chars could not be set"
@@ -245,6 +247,7 @@ t_planpreflightmore() {
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q "issue @3 has .* and $x characters" "$T/$CASE/out" \
     || fail "a child of $x characters once filed was not refused at split.chars $x: $(cat "$T/$CASE/out")"
   loop split-limits chars=default > /dev/null || fail "split.chars could not be reset"
+  rm -f "$STUB/newest-base" "$STUB/deleted"
   # Bug it catches: a repository gh cannot read refused the preflight with a line that named plan file.
   echo 'x y' > "$STUB/default-repo"
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q '^conveyor: plan preflight: the repository gh files issues in could not be read' "$T/$CASE/out" \
