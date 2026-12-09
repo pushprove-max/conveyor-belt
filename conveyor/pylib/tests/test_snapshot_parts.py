@@ -210,7 +210,7 @@ EXPECT = {
         'retried":false},{"issue":25,"title":"issue 25","priority":"P2","followup":false,"retried":false},{"issue":26'
         ',"title":"issue 26","priority":"P2","followup":false,"retried":false}]'),
     "built": '[{"issue":1,"title":"a","since":null},{"issue":3,"title":"b","since":"2026-11-02T00:00:00Z"}]',
-    "part": '[{"part":{"n":2,"of":4}},{"part":{"n":2,"of":4}},{"part":{"n":4,"of":4}},{},{},{},{}]',
+    "part": '[{"part":{"n":2,"of":4}},{"part":{"n":2,"of":4}},{"part":{"n":4,"of":4,"grown":true}},{},{},{},{}]',
     "inflight": '[{"card":"a","issue":1,"step":"build","account":null,"reviewAccount":"r"}]',
     "lineparts": ('{"blocked":[{"card":"cC","issue":3,"reason":"the fix for [P1] x did not hold after 3 rounds","since":"2026-1'
         '1-10T04:00:00Z","reviewRetried":true}],"waiting":[{"card":"cB","issue":2,"reason":"needs yes: a visible chan'
@@ -422,7 +422,9 @@ class Cards(unittest.TestCase):
     def test_part(self):
         """part: {n, of} counts the slices of the split's last line with the cards a grown part was cut into, and finds
         a part by the card `retry` gave back too; a card no split names, another issue's label, no label or a card that
-        is no text get none (bug: a part shown in the wrong place, or out of the grown cards)."""
+        is no text get none (bug: a part shown in the wrong place, or out of the grown cards). A part cut from a grown
+        change (p4) has grown: true and one the split line names has none (bug: the Board offered Change Done-when on a
+        grown part, which partamendon() refuses as no split line names it)."""
         place = cards.places(ROWS, EVERY, TID)
         self.assertEqual(enc([cards.partof(r, label, place) for r, label in PARTS]), EXPECT["part"])
         self.assertEqual(cards.places([], [], {}), {})

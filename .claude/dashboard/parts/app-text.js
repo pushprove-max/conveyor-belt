@@ -258,7 +258,7 @@
     return { at: -1, label: '' };
   }
   // dwRow: a row of a Done-when item's block, its label bold then its body (dwItems() in board-cards.js; belt-reviews.js).
-  const findingText = { dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, splitPart, issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
+  const findingText = { dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, splitPart, issueLabel, issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
   // A review finding: "[P1] path:line The sentence. Proof: why", its place and proof each optional. The marks after the
   // level (m[2]: a "[cleanup]" mark, prompts.sh REVIEWT, and a fix review's ids "[E1]", "[F2]") are read apart so the
   // place after them is still found (as reviewWhy and the Declined panel do); each [E<n>] is a chip (markChips).

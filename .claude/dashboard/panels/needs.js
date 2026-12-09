@@ -45,9 +45,14 @@
 const beforeOf = (d) => (d.cards && Array.isArray(d.cards.before) ? d.cards.before : []);
 const pipelineOf = (d) => (d.cards && Array.isArray(d.cards.pipeline) ? d.cards.pipeline : []);
 const farDepsOf = (d) => (d.cards && Array.isArray(d.cards.farDeps) ? d.cards.farDeps : []);
-// POST /control <body>, read as {ok, said}: the host's answer, trimmed; a reply whose body cannot be read is still its answer (its status says what happened).
-const controlSaid = (ctx, body) => ctx.post('control', body).then((r) => r.text().then((t) => String(t).trim(), () => '').then((t) => ({ ok: r.ok, said: t || `the build machine answered ${r.status}` })),
-  () => ({ ok: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' }));
+// A reply of POST /control or /answer, read as {ok, status, said, taken}: said is the host's answer, trimmed; a reply whose body cannot be read is
+// still its answer (its status says what happened). taken: the host did the action or recorded the answer, a 2xx, or a 5xx that
+// ends "ruling NOT logged" (dashboard_server_handler.py: done, then its ruling log write failed). Any other 5xx may have done nothing.
+const saidOf = (r) => r.text().then((t) => String(t).trim(), () => '').then((t) => ({ ok: r.ok, status: r.status, said: t || `the build machine answered ${r.status}`,
+  taken: r.ok || (r.status >= 500 && /ruling NOT logged$/.test(t)) }));
+// POST /control <body>, read by saidOf.
+const controlSaid = (ctx, body) => ctx.post('control', body).then(saidOf,
+  () => ({ ok: false, taken: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' }));
 window.DASH_APP.controlSaid = controlSaid;  // a card's buttons on the belt send through it too (panels/belt.js cardActs)
 // The block reasons with a fix Conveyor can run itself (docs/board.md, Needs you, which lists each): the reason's
 // start, the arguments the fix adds to retry after the issue, and what it does (its parts; n() is the issue as a new link). Each here is a kept patch that cannot
@@ -116,6 +121,9 @@ const laterKey = (d, r) => `${r}:${openedOf(d).filter((x) => x.repo === r).map((
 // The walk-through ({id: new for each, so a new one is drawn anew; items, i, note; show: the project Show showed}), the last part drawn, the items put off (laterKey).
 let needsWalk = null, needsSeen = null, needsLater = new Set(), walkIds = 0; const newWalk = (ctx, items) => ({ id: ++walkIds, items, i: 0, note: '', show: shownNow(ctx) });
 const openedShown = (d) => (needsWalk ? 1 : openedRepos(d).filter((r) => !needsLater.has(laterKey(d, r))).length);
+// A change of Show on any tab (setProject, parts/app-tabs.js) or by Back and Forward (app.js's popstate) ends a walk-through of another project: a tab that does
+// not draw Needs you would miss it, and the walk would come back once Show named its project again.
+window.DASH_APP.showChanged = (repo) => { if (needsWalk && needsWalk.show !== (repo || '')) needsWalk = null; };
 function needsOpened(el, d, ctx) {
   const h = ctx.h, all = openedOf(d), asked = ctx.param('walk'), xs = all.filter((x) => x.by && x.by.role === asked);
   needsSeen = d;
@@ -155,12 +163,18 @@ function needsWalkRow(ctx, btn, again, g) {
   meta.append(ctx.tag(x.repo), ctx.chip(/^P[0-3]$/.test(x.priority) ? x.priority : 'P3', 'quiet'), ...[ctx.submitter(x.by)].filter(Boolean),
     ...(typeof x.from === 'string' && x.from ? [ctx.chip(`from @${x.from}`, 'info')] : []));
   // The reply moves the walk on only while it still shows the issue it released (at): Next may have moved it already.
-  const at = w.i, holds = Array.isArray(x.holds) ? x.holds.filter((l) => typeof l === 'string' && l) : [], done = holds.length
-    ? `Released #${x.issue} from your hold. ${holds.length === 1 ? `The label ${holds[0]} still keeps` : `The labels ${holds.join(', ')} still keep`} it out of the queue.` : `Queued #${x.issue}.`;
+  // The labels that hold the issue are read at the reply, from the newest snapshot (needsSeen): one put on during the
+  // walk-through is named too. Of an issue that snapshot no longer lists, the Board cannot tell its labels now, and says so.
+  const at = w.i, done = () => {
+    const now = openedOf(needsSeen).find((o) => o.repo === x.repo && o.issue === x.issue);
+    if (!now) return `Released #${x.issue} from your hold. Needs you no longer lists it, so the Board cannot tell if a label keeps it out of the queue.`;
+    const holds = Array.isArray(now.holds) ? now.holds.filter((l) => typeof l === 'string' && l) : [];
+    return holds.length ? `Released #${x.issue} from your hold. ${holds.length === 1 ? `The label ${holds[0]} still keeps` : `The labels ${holds.join(', ')} still keep`} it out of the queue.` : `Queued #${x.issue}.`;
+  };
   const queue = btn(`Queue #${x.issue}`, 'walk-queue', () => {
     queue.disabled = true;
     controlSaid(ctx, { action: 'release', args: [String(x.issue)], repo: x.repo })
-      .then((r) => { if (needsWalk !== w) return; if (r.ok) { if (w.i === at) w.i += 1; w.note = done; } else w.note = `Not queued: ${r.said}`; g.dataset.key = ''; again(); });
+      .then((r) => { if (needsWalk !== w) return; if (r.ok) { if (w.i === at) w.i += 1; w.note = done(); } else w.note = `Not queued: ${r.said}`; g.dataset.key = ''; again(); });
   });
   acts.append(queue, btn('Next', 'walk-next', () => { w.i += 1; w.note = ''; again(); }), stop);
   li.append(h('p', 'hint', `Issue ${w.i + 1} of ${w.items.length}. Read it, then queue it or go to the next one.`), head, meta, acts, note);
@@ -231,11 +245,15 @@ window.DASH_APP.panel({
     const hasNote = (c) => !isGiven(c) && foremanHas(c);
     // A row held, or whose note changes, keeps its node, with the Undo of the Hold (a row drawn anew loses it): its note
     // and its chip are set in place (show).
-    const foremanChip = () => { const x = ctx.chip('Foreman has it', 'info'); x.dataset.foreman = ''; return x; };
+    const foremanChip = () => ctx.chip('Foreman has it', 'info');
     // The blocked cards whose <details> (.block-more) the owner left open: a row whose key changes (its card retried)
     // is drawn anew, and opens it again (blockedRow). stepsOpen: the cards whose "Show the time of every step" the owner left open.
-    const opened = new Set(Array.from(el.querySelectorAll('li[data-card]'), (li) => (li.querySelector(':scope > details.block-more[open]') ? li.dataset.card : null)).filter(Boolean)), stepsOpen = new Set(Array.from(el.querySelectorAll('details.track-detail[open]:not(.tl-earlier)[data-card]'), (x) => x.dataset.card));
-    const keyOf = { tests:(x) => `tests:${x.repo}`, engines: (x) => `engine:${x.repo}@${x.commit}`, testRules: (x) => `testrules:${x.repo}@${x.time}`, prices: (x) => `prices:${x.repo}:${x.models.join(',')}`, unserved: (x) => `unserved:${x.repo}:${x.kind}:${x.count}`, before: (x) => `before:${x.repo}#${x.issue}`, pipeline: (x) => `pipeline:${x.repo}#${x.issue}`, farDeps: (x) => `fardep:${x.repo}#${x.issue}:${x.ref}`, waiting: (c) => `waiting:${c.card}`, blocked: (c) => `blocked:${c.card}${isRetried(c) ? ':retried' : ''}`, decisions: (x) => `decision:${x.repo}:${x.id}@${x.askedAt}` };
+    // Both are read at each show() (openNow), before it draws a row: Show more calls it after this draw, and a fold opened
+    // or closed since then is drawn as the owner left it.
+    const openNow = () => [new Set(Array.from(el.querySelectorAll('li[data-card]'), (li) => (li.querySelector(':scope > details.block-more[open]') ? li.dataset.card : null)).filter(Boolean)),
+      new Set(Array.from(el.querySelectorAll('details.track-detail[open]:not(.tl-earlier)[data-card]'), (x) => x.dataset.card))];
+    let opened = new Set(), stepsOpen = new Set();
+    const keyOf = { tests:(x) => `tests:${x.repo}`, engines: (x) => `engine:${x.repo}@${x.commit}`, testRules: (x) => `testrules:${x.repo}@${x.time}`, prices: (x) => `prices:${x.repo}:${x.models.join(',')}`, unserved: (x) => `unserved:${x.repo}:${x.kind}`, before: (x) => `before:${x.repo}#${x.issue}`, pipeline: (x) => `pipeline:${x.repo}#${x.issue}`, farDeps: (x) => `fardep:${x.repo}#${x.issue}:${x.ref}`, waiting: (c) => `waiting:${c.card}`, blocked: (c) => `blocked:${c.card}${isRetried(c) ? ':retried' : ''}`, decisions: (x) => `decision:${x.repo}:${x.id}@${x.askedAt}` };
     const items = itemsOf(d);
     // An entry of a kind with no row of its own (entryRow) keeps its row while its key stays; its new title and reason show in it (show).
     for (const key of Object.keys(items)) if (!Object.hasOwn(keyOf, key)) keyOf[key] = (x) => `${key}:${x.repo}#${x.issue}:${x.card}:${x.since}`;
@@ -334,7 +352,8 @@ window.DASH_APP.panel({
         const fix = fixOf(c);
         li.append(h('p', 'hint block-step', stepOf(c, ctx.failure(c).said)));
         if (fix) { const p = h('p', 'hint fix-does'); p.append(...fix[2](n)); li.append(p); }
-        li.append(blockedActions(c, fix), ...(isPart(c) ? [window.DASH_APP.use('needs-amend', {}).amendBox(c, named(c), ctx)] : []));
+        const amend = isPart(c) ? window.DASH_APP.use('needs-amend', {}) : null;
+        li.append(blockedActions(c, fix), ...(amend && amend.amendable(c) ? [amend.amendBox(c, named(c), ctx)] : []));
         more.append(does);
       } else li.append(does);
       more.append(...history(c));
@@ -354,13 +373,15 @@ window.DASH_APP.panel({
     };
     // A blocked card is retried (conveyor.sh retry: it costs a new build) or its issue closed (for good), here, through
     // POST /control with the card's repository, each on a second click. A main-red fix card has no issue (issue 0): it
-    // is retried and shut by its card id, and named as the snapshot names it, "Main is red (<commit>)".
+    // is retried and shut by its card id, and named as the snapshot names it, "Main is red (<commit>)"; a split part as
+    // its row names it, with its place (issueLabel: "Split part of #<n> (2/3)").
     const target = (c) => (c.issue === 0 && typeof c.card === 'string' && c.card ? c.card : String(c.issue));
-    const named = (c) => (c.issue === 0 ? (typeof c.name === 'string' && c.name ? c.name : target(c)) : `#${c.issue}`);
+    const named = (c) => (c.issue === 0 ? (typeof c.name === 'string' && c.name ? ctx.text.issueLabel(c) : target(c)) : `#${c.issue}`);
     // A blocked card of an issue also has Fix, when its reason has one (fixOf: retry with the fix's arguments, on a
     // second click, as it costs a build), and Hold (unblock: its issue held, its card off the belt and its kept work
     // kept), one click with Undo (control release). A main-red fix card has no issue to hold. A split part (its name the
-    // engine's label "Split part of #<n>") also has Retry fresh (retry <card id> --fresh: its kept work dropped) and Change Done-when (parts/needs-amend.js).
+    // engine's label "Split part of #<n>") also has Retry fresh (retry <card id> --fresh: its kept work dropped) and Change Done-when (parts/needs-amend.js),
+    // when the snapshot gave its place and it was not cut from a grown change, which the engine cannot amend (amendable()).
     // A part blocked on a sibling shut without landing (waitsOn) has no Retry fresh: `retry` of it retries the sibling,
     // so --fresh would drop the sibling's kept work, not the part's (lib/issues.sh retry(), partsib()). Only a row that
     // says it waits on none (waitsOn null) has it: a row with no waitsOn at all cannot tell, so it has no Retry fresh.
@@ -593,10 +614,11 @@ window.DASH_APP.panel({
         controlSaid(ctx, { action, args, repo: c.repo })
           .then((r) => {
             const li = box.closest('li');
-            if (!r.ok) { if (li) li.classList.remove('is-pending'); busy = false; draw(); note.textContent = `Not done: ${r.said}`; return; }
+            // The drafts go once the host did the action, its ruling logged or not (saidOf's taken).
+            if (r.taken) { ctx.keep('draft', `${entry}:condition`, ''); ctx.keep('draft', `${entry}:why`, ''); }
+            if (!r.ok) { if (li) li.classList.remove('is-pending'); busy = false; draw(); note.textContent = r.taken ? r.said : `Not done: ${r.said}`; return; }
             // Taken: the entry is greyed in place and its buttons and fields go, until it leaves the panel.
             if (li) li.classList.add('is-pending');
-            ctx.keep('draft', `${entry}:condition`, ''); ctx.keep('draft', `${entry}:why`, '');
             box.querySelectorAll('.answer').forEach((a) => { a.hidden = true; });
             // The build machine's reply is shown only when the action failed (above).
             const wait = `${t} leaves Needs you in about a minute`;
@@ -653,7 +675,7 @@ window.DASH_APP.panel({
       return box;
     }
     // The name under which an answer typed and not yet sent is kept through a reload: its decision's. send forgets
-    // it once the build machine takes the answer.
+    // it once the build machine takes the answer, or records it and then fails to log its ruling.
     const draftOf = (x) => `${x.repo}:${x.id}@${x.askedAt}`;
     // While an answer is sent, its options, field and Answer are disabled and Enter does nothing, so a second click
     // cannot send it again; they stay so once it is recorded, and come back, with the typed text, when it is not.
@@ -666,12 +688,13 @@ window.DASH_APP.panel({
       note.textContent = 'Sending…';
       // The record names the ledger the answer goes to: the server finds its path in the host file.
       ctx.post('answer', { id: x.id, answer: text, askedAt: x.askedAt, repo: x.repo })
-        .then((r) => r.text().then((t) => {
-          const said = String(t).trim() || `the build machine answered ${r.status}`;
-          // A 5xx reply already says what was recorded; it is shown as the host wrote it.
-          // The build machine's reply is shown only when the answer was not recorded.
-          if (r.ok) { ctx.keep('draft', draftOf(x), ''); return { ok: true, msg: 'Answered: it leaves Needs you in about a minute.' }; }
-          return { ok: false, msg: r.status >= 500 ? said : `Not recorded: ${said}` };
+        .then((r) => saidOf(r).then(({ ok, status, said, taken }) => {
+          // A 5xx reply already says what was recorded; it is shown as the host wrote it. The draft goes once the host
+          // recorded the answer (taken), with its ruling logged or not: the typed text stays in the field until a reload.
+          // A 5xx that may have recorded nothing keeps it. The build machine's reply is shown only when the answer was not recorded.
+          if (taken) ctx.keep('draft', draftOf(x), '');
+          if (ok) return { ok: true, msg: 'Answered: it leaves Needs you in about a minute.' };
+          return { ok: false, msg: status >= 500 ? said : `Not recorded: ${said}` };
         }), () => ({ ok: false, msg: 'Not recorded: the build machine did not answer. Make sure that it is on. Then try again.' }))
         .then(({ ok, msg }) => { if (!ok) lock(false); note.textContent = msg; });
     };
@@ -716,9 +739,10 @@ window.DASH_APP.panel({
       const rv = c.track && Array.isArray(c.track.records) ? c.track.records.filter((s) => s && /^review \d/.test(s.name)).pop() : null;
       const more = li.querySelector(':scope > details.block-more');
       const was = more.querySelector(':scope > details.output') || before || null, out = ctx.output(c.tail, c.card, null, was, ctx.text.repoOf(c), c.repo, rv ? rv.at : null);
-      if (was) was.remove();
+      // The same output (out is was) stays where it is: taken out and put back, it lost the focus in it.
+      if (was && was !== out) was.remove();
       // In "The full reason and every step", after the explanation and what Retry does, before where it stopped.
-      if (out) more.insertBefore(out, more.querySelector(':scope > .stopped, :scope > .track6, :scope > .track-detail, :scope > .reviews'));
+      if (out && out.parentNode !== more) more.insertBefore(out, more.querySelector(':scope > .stopped, :scope > .track6, :scope > .track-detail, :scope > .reviews'));
       more.hidden = more.children.length < 2;
     };
     // An entry of a kind with no row of its own: its issue, title, reason, project and age, as the snapshot gives them.
@@ -757,6 +781,7 @@ window.DASH_APP.panel({
         return same(now)[same(was).indexOf(x)] || null;
       };
       const show = (xs) => {
+        [opened, stepsOpen] = openNow();
         // The same card: a blocked row's card (data-card), else the row's key.
         const idOf = (n) => n.dataset.card || n.dataset.key;
         const recs = new Map(Array.from(rows.children).filter((n) => n.dataset.key).map((n) => [idOf(n), n]));

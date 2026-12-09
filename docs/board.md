@@ -924,8 +924,9 @@ When the data does not come, they say why.
   them** and **Later**. The top band's Needs you count includes the line. **Read them** shows one issue at a time,
   with who opened it and its priority. **Queue #N** queues only that issue (`conveyor.sh control release N`) and goes
   to the next one. When a label also holds the issue, the release does not queue it, and the line under the buttons
-  names the label. **Next** goes to the next one and queues nothing. **Stop** ends the walk-through, and so does a
-  change of **Show**. **Later** hides the line until the issues that wait change.
+  names the label. When Needs you no longer lists the issue, the line says that the Board cannot tell if a label
+  holds it. **Next** goes to the next one and queues nothing. **Stop** ends the walk-through, and so does a
+  change of **Show**, on any tab or with Back and Forward. **Later** hides the line until the issues that wait change.
 - **A snapshot that is behind.** When a project's card records changed after its last snapshot was made, Needs you
   and On the belt each show "As of <time>, the belt has changed since." under what they show. Needs you then lists
   the cards that the card records hold blocked or waiting for your yes now, and On the belt counts the cards that the
@@ -980,7 +981,9 @@ When the data does not come, they say why.
   and a space. Use only plain spaces: the Board does not send a line with a tab or another space, such as a
   no-break space from a paste, and names that line. It runs `conveyor.sh part <card id> amend --done-when <file>`, with the items in the file. The part
   stays blocked: use **Retry** or **Retry fresh** to build it against the new items. When the Board or the build
-  machine refuses the items, the line under the box says why.
+  machine refuses the items, the line under the box says why. A part cut from a grown change has no **Change
+  Done-when**: the engine cannot change its items. Nor has a part that Needs you shows from the card records while
+  the snapshot is behind: the box comes with the next snapshot.
 - **Fix.** A blocked card shows a **Fix** button only when Conveyor can fix the reason itself. A line above the
   buttons says what Fix does. Fix asks once, then runs the fix. These reasons have a Fix:
   - "the kept patch of card ... could not be taken out of the worktree", and "the engine could not compare the

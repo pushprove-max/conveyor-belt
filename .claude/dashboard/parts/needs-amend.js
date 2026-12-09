@@ -20,6 +20,14 @@
     if (bad) return `line ${bad[1]} is not one item: start it with a dash and a space, and use no tab and only plain spaces`;
     return x.length > MAX ? `the items have ${x.length} characters, more than ${MAX}` : '';
   }
+  // Whether the split part c has the box: only when the snapshot gave it its place in the split (part {n, of}, the
+  // snapshot's places(), conveyor/pylib/snapshot/cards.py) and it was not cut from a grown change (part.grown), as no
+  // split line names one and partamendon() (conveyor/lib/partwait.sh) refuses it. A row with no part (one drawn from
+  // the records while the snapshot is behind, fromRecords) cannot tell, so it has no box until a snapshot gives its part.
+  function amendable(c) {
+    const p = c && c.part;
+    return !!p && typeof p === 'object' && Number.isInteger(p.n) && Number.isInteger(p.of) && p.grown !== true;
+  }
   // The box for the blocked split part c, named t on the page.
   function amendBox(c, t, ctx) {
     const h = ctx.h, box = h('div', 'answer part-amend'), note = h('p', 'answer-note');
@@ -48,5 +56,5 @@
     box.append(items, b, note);
     return box;
   }
-  window.DASH_APP.part('needs-amend', () => ({ amendBox, whyNot }));
+  window.DASH_APP.part('needs-amend', () => ({ amendBox, amendable, whyNot }));
 })();

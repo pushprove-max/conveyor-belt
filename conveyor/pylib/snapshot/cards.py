@@ -7,7 +7,7 @@
                                 its release and its part
   nextup(upall, rw)             next: the first 10 issues pick would take
   built(issues, label, since)   built: the open issues with the built label
-  places(rows, every, tid)      where each split part is in its split; partof() gives a row its part: {n, of}
+  places(rows, every, tid)      where each split part is in its split; partof() gives a row its part: {n, of[, grown]}
   inflight(rows)                inFlight: each open card with the accounts it started on
   seatsof(row)                  a card row's seats: the seats its pick set, each with who set it (by)
   accounts(host)                accounts: the names of the host file's accounts (acctnames(), lib/paths.sh)
@@ -428,7 +428,9 @@ def splitgrown(ids, grown, tid):
 
 
 def places(rows, every, tid):
-    """$places: "<split issue> <card>" to {n, of}, the place of the card's entry in that issue's slice cards."""
+    """$places: "<split issue> <card>" to {n, of}, the place of the card's entry in that issue's slice cards. A part cut
+    from a grown change (not in the split line's cards) also has grown: true: no split line names it, so
+    partamendon() (lib/partwait.sh) refuses its Change Done-when."""
     grown = [{"card": r.get("card"), "cards": y["grown"]["cards"]} for r in every for y in each(g(r, "x", "log"), optional=True)
              if isinstance(g(y, "grown", "cards"), list)]
     last = {}
@@ -441,12 +443,13 @@ def places(rows, every, tid):
         ids = splitgrown(sc, grown, tid)
         for i, d in enumerate(ids):
             for c in cardsof(tid, d, [d]):
-                out[f"{tostring(issue)} {tostring(c)}"] = {"n": i + 1, "of": len(ids)}
+                out[f"{tostring(issue)} {tostring(c)}"] = {"n": i + 1, "of": len(ids), **({} if d in sc else {"grown": True})}
     return out
 
 
 def partof(row, label, place):
-    """partof($label): {part: {n, of}} for a row labelled "Split part of #<n>" whose card the split of #<n> names, else {}."""
+    """partof($label): {part: {n, of[, grown]}} for a row labelled "Split part of #<n>" whose card has a place in the
+    split of #<n> (places(): a card of its split line, or one cut from a grown change of those, with grown: true), else {}."""
     m = PART.match(label) if isinstance(label, str) else None
     p = place.get(f"{m.group(1)} {row['card']}") if m and isinstance(row.get("card"), str) else None
     return {} if p is None else {"part": p}

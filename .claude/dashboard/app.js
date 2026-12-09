@@ -674,6 +674,7 @@
     window.addEventListener('popstate', () => {
       const at = tabFromAddress(), a = anchored(at), t = at || a, was = tab;
       panels.forEach((p) => { p.drawn = undefined; });
+      window.DASH_APP.showChanged?.(app.param('project'));  // Needs you ends a walk-through of another project, as setProject() does
       if (t) setTab(t, false);
       app.refollow();  // a feed lost before Back or Forward reconnects for the project of the address now in view
       if (tab === was) { if (a) applyLayout(); if (last) { idsOf(tab).forEach((id) => draw(panels.get(id), last.panels[partOf(id)])); arrangeSoon(); } }

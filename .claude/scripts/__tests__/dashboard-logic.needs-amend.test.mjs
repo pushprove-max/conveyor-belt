@@ -17,3 +17,10 @@ test('whyNot: a line with a no-break space is refused by its line; plain spaces 
   assert.equal(api.whyNot('- Keep the total.\n- Keep the total.'), 'line 2 is not one item: start it with a dash and a space, and use no tab and only plain spaces');
   assert.equal(api.whyNot('- Keep the total.\n\n- Keep the count.'), '');
 });
+
+// Bug it catches: a part cut from a grown change had the box too, and the engine refused each change of it, as no
+// split line names that part (partamendon(), conveyor/lib/partwait.sh).
+test('amendable: a part cut from a grown change has no Change Done-when; a split part has it', () => {
+  assert.equal(api.amendable({ name: 'Split part of #1453', part: { n: 3, of: 3, grown: true } }), false);
+  assert.equal(api.amendable({ name: 'Split part of #1453', part: { n: 2, of: 3 } }), true);
+});
