@@ -131,8 +131,8 @@ t_repeatretried() {
   echo OPEN > "$STUB/state"
   mkdir -p "$ST/archive"
   fx_in 'printf %s "$SHUT"'; shut=$(<"$T/$CASE/run.out") # the reason shut() gives a card whose issue was closed by hand
-  { jq -cn --arg c "$a" --arg r "$r" '{card: $c, issue: 1, step: "blocked", time: (now - 4 * 86400 | todate), result: "blocked", reason: $r,
-      spent: {step: "build", model: "claude-opus-5-5", tokens: {claude: 50000, codex: 0}, usage: {input: 0, write: 0, write1h: 0, read: 0, output: 50000}}}'
+  { jq -cn --arg c "$a" --arg r "$r" --argjson b "$(rpbuild "$a" 1 4)" '{card: $c, issue: 1, step: "blocked", time: (now - 4 * 86400 | todate), result: "blocked", reason: $r,
+      spent: ($b | {step, model, tokens, usage})}'
     jq -cn --arg c "$a" --arg r "$shut" '{card: $c, issue: 1, step: "closed", time: (now - 3 * 86400 | todate), result: "ok", reason: $r}'; } > "$ST/archive/ended.jsonl"
   { rpbuild "$a" 1 4; cat "$ST/archive/ended.jsonl"; } | gzip -c > "$ST/archive/cards-2026-11.jsonl.gz" || fail "the archive fixture could not be written"
   out=$(loop retry 1 2>&1); ! grep -qF "\"card\":\"$a\"" "$ST/archive/ended.jsonl" && grep -qF "\"card\":\"$a\",\"issue\":1,\"step\":\"blocked\"" "$ST/retried.jsonl" \
@@ -199,12 +199,18 @@ t_repeatyes() {
 
 # `shut` ends an open card through endcard() (shutopen(), lib/run.sh), whose block() line has the reason OWNSHUT
 # (lib/issues.sh): the owner's own act, no failure of the engine. Bug it catches: each shut counted, so the owner's
-# shuts filed a repeat issue "Repeated block: shut by the owner" that no engine fix could close.
+# shuts filed a repeat issue "Repeated block: shut by the owner" that no engine fix could close. Three blocks have the
+# bare reason, three the note block() adds when GitHub refuses the issue comment (gh exit 3) and three the note it
+# adds when the comment fails another way (lib/push.sh block()): a skip of fewer forms lets the three of another file.
 t_repeatownshut() {
   setup '[]'
+  local r='shut by the owner' n='shut by the owner [this not posted on the issue: HTTP 403]'
+  local c='shut by the owner [this could not be posted on the issue]'
   echo OPEN > "$STUB/state"
-  rpblocks c20261101T000000-x-1 "shut by the owner" c20261101T000000-x-2 "shut by the owner" c20261101T000000-x-3 "shut by the owner"
-  [ "$(rpfiled)" = 0 ] && [ ! -e "$ST/repeats.json" ] || fail "three cards blocked by block() with the reason \"shut by the owner\" filed a repeat issue: $(cat "$STUB/filed" "$ST/repeats.json" 2>&1)"
+  rpblocks c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r" \
+    c20261101T000000-x-4 "$n" c20261101T000000-x-5 "$n" c20261101T000000-x-6 "$n" \
+    c20261101T000000-x-7 "$c" c20261101T000000-x-8 "$c" c20261101T000000-x-9 "$c"
+  [ "$(rpfiled)" = 0 ] && [ ! -e "$ST/repeats.json" ] || fail "three cards blocked with each of the reasons \"$r\", \"$n\" and \"$c\" filed a repeat issue: $(cat "$STUB/filed" "$ST/repeats.json" 2>&1)"
 }
 
 # A card whose process was gone (GONE, revive(), lib/run.sh) was stopped with the machine or its service, and is given
@@ -346,7 +352,7 @@ t_repeatclosed() {
   rpblocks c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"
   [ "$(rpfiled)" = 1 ] || fail "three blocks did not file the first issue: $(cat "$STUB/filed" 2>&1)"
   # The first three blocks an hour ago, the issue closed half an hour ago.
-  jq -c 'if .step == "blocked" then .time = (now - 3600 | todate) else . end' "$ST/cards.jsonl" > "$ST/cards.new" && mv -f "$ST/cards.new" "$ST/cards.jsonl" || fail "the records could not be aged"
+  rpage 3600 1800
   at=$(jq -rn 'now - 1800 | todate'); echo CLOSED > "$STUB/state.100101"; echo "$at" > "$STUB/closedAt.100101"
   rpblocks c20261101T000000-x-4 "$r"
   [ "$(rpfiled)" = 1 ] || fail "one block after the close filed again, counting the blocks before it: $(cat "$STUB/filed")"
@@ -364,10 +370,10 @@ t_repeatclosed() {
 t_repeatclosedlast() {
   setup '[]'
   local r="build: the process was gone (pid 4242)" at
-  mkdir -p "$ST"; echo '{"filed":[{"sig":"build: the process was gone (pid N)","issue":100001},{"sig":"build: the process was gone (pid N)","issue":100004}]}' > "$ST/repeats.json"
+  mkdir -p "$ST"; echo '{"filed":[{"sig":"build: the process was gone (pid N)","issue":100001},{"sig":"build: the process was gone (pid N)","issue":100004}],"noted":[]}' > "$ST/repeats.json"
   echo OPEN > "$STUB/state.100001"; echo CLOSED > "$STUB/state.100004"; jq -rn 'now - 7200 | todate' > "$STUB/closedAt.100004"
   rpblocks c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"
-  jq -c 'if .step == "blocked" then .time = (now - 3600 | todate) else . end' "$ST/cards.jsonl" > "$ST/cards.new" && mv -f "$ST/cards.new" "$ST/cards.jsonl" || fail "the records could not be aged"
+  rpage 3600 1800
   at=$(jq -rn 'now - 1800 | todate'); echo CLOSED > "$STUB/state.100001"; echo "$at" > "$STUB/closedAt.100001"
   rpblocks c20261101T000000-x-4 "$r"
   [ "$(rpfiled)" = 0 ] || fail "with #100001 closed at $at and #100004 two hours before, one block after three of an hour ago filed, counting from #100004's close: $(cat "$STUB/filed")"

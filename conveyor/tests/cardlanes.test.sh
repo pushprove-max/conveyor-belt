@@ -583,10 +583,14 @@ t_lanesovllive() {
   setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.body = "Fix it.\n\nDepends on: #9"') <(issue 8 2026-01-01) <(issue 9 2026-01-01))"; : > "$ST/cards.jsonl"
   ctlset '.cap = 2 | .lanes = [[], ["issue"]]'; heldline cA 8 1; heldline cB 9 1
   # The turn keeps its records (stdbkeeps, as run() does), then #9's card lands; its issue is still open.
-  kept() { stdbkeeps; landed 9 | jq -c '.card = "cB"' >> "$ST/cards.jsonl"; "$@"; }
+  # Each read of the issue queue (upread(), lib/pick.sh) is a line of $T/$CASE/reads.
+  kept() { stdbkeeps; landed 9 | jq -c '.card = "cB"' >> "$ST/cards.jsonl"
+    eval "upread0() $(declare -f upread | tail -n +2)"; upread() { echo read >> "$T/$CASE/reads"; upread0 "$@"; }; "$@"; }
   CONVEYOR_OVERLAP_CMD="cat > \"$T/$CASE/asked\"; echo NONE" LANESHELD='[1]' lanefn kept overlap "$(cat "$STUB/issues.json")" '' "$(cat "$ST/control.json")"
   grep -q '^#5 ' "$T/$CASE/asked" \
     || fail "#9 landed after the turn kept its records: the same-file check did not judge #5 beside #8: $(cat "$T/$CASE/asked" 2>&1) $(cat "$T/$CASE/err")"
+  # Bug it catches: laneovl() did not key its queue (upkey UPKEY), so lanequeue() read the issue queue again.
+  [ "$(wc -l < "$T/$CASE/reads")" = 1 ] || fail "the same-file check with the lanes narrow read the issue queue $(wc -l < "$T/$CASE/reads") times, not once"
   # #5 is judged against #8: the prompt's belt section shows #8, still on the belt.
   beltpart=$(sed -n '/^# The cards on the belt$/,$p' "$T/$CASE/asked")
   grep -q '^#8 ' <<<"$beltpart" \
