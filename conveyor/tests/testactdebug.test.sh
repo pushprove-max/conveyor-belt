@@ -236,13 +236,15 @@ t_tadebugkeep() {
 # list's `fail` lines of the file, and from CONVEYOR_TEST_CASES only when none names a case. The real runner runs here,
 # not td-file: the fault was the two disagreeing on where the case is named, which a stand-in runner cannot show.
 t_tadebugone() {
-  tdsetup; local id f=conveyor/foreman/foreman-claims.test.sh
+  tdsetup; local c id f=conveyor/foreman/foreman-claims.test.sh
   mkdir -p "$R/.conveyor" "$R/${f%/*}" || fail "the runner's folders could not be made"
   cp "$SRC/../.conveyor/test-file.sh" "$SRC/../.conveyor/test-share.sh" "$R/.conveyor/" || fail "the one-file runner .conveyor/test-file.sh and its test-share.sh could not be copied"
   printf '%s\n' 't_session_claims() { echo session_claims; }' 't_lock_turns() { echo lock_turns; }' 'cases=(session_claims lock_turns)' \
       'SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }' 'for c in $SEL; do "t_$c" >> "$STUB/td-ran.${PWD##*/}"; done' > "$R/$f" \
     && git -C "$R" add -f .conveyor/test-file.sh .conveyor/test-share.sh "$f" && git -C "$R" commit -qm 'the one-file runner and a Foreman file' || fail "the Foreman file and the runner could not be committed"
-  tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
+  # The pack's own setting, read from its one source, so the case tests the runner this repository uses.
+  c=$(jq -r '.test.fileCommand // empty' "$SRC/../.conveyor/project.json") && [ -n "$c" ] || fail "the pack's test.fileCommand could not be read"
+  tune --arg c "$c" '.test.fileCommand = $c'
   : > "$STUB/td-go" || fail "the debugger could not be let end"
   id=$(loop testaction debug "$f" session_claims claude:sonnet:low 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] \
     || fail "testaction debug $f session_claims claude:sonnet:low did not start one debugger: $id"

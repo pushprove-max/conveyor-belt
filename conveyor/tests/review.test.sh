@@ -169,7 +169,8 @@ t_leftover() {
   # each filed as the card files them; the depth the card reads of each issue first (fudepth()), to file or decline.
   fx_in 'i=$(jq -c ".[0]" "$STUB/issues.json"); fudepth "$i"; followups c1-7 "$i" "$STUB/r.review"
     i=$(jq -c "select(.number == 100101)" "$STUB/filed"); fudepth "$i"; echo "$MAX_DEPTH"; followups c2-100101 "$i" "$STUB/r.review"'
-  # Each card's findings share one follow-up (#1893): #7's three, and the P0 and the unmarked P1 of #100101's card.
+  # Each card's findings share one follow-up: #7's three (#100101), and the P0 and the unmarked P1 of #100101's card
+  # (#100102), numbered as the gh stub files them.
   [ "$RC" = 0 ] && [ "$(tr '\n' ' ' < "$T/$CASE/run.out")" = '0 [100101] 1 3 [100102] ' ] \
     || fail "the follow-ups of #7, or those of its depth-1 follow-up under the cap of 3, were not filed: $(cat "$T/$CASE/run.out")"
   [ "$(jq -rs '.[:1][] | [.title, (.labels | map(.name) | join(" ")), .milestone.title] | join(" | ")' "$STUB/filed")" = 'Review follow-ups of #7: 3 findings | conveyor-followup bug P0 area:billing | M1' ] \
