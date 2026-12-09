@@ -170,6 +170,18 @@ test('at 390 px a tapped model, effort or cost pill opens its tip above the Card
   assert.ok(z('.tip-pop') > z('.overlay-bg'), `tip z-index ${z('.tip-pop')} above the overlay's ${z('.overlay-bg')}`);
 });
 
+// Bug it catches: Ctrl+K swapped the Card Inspector for the palette with a pill's tip still open. The Inspector was
+// only hidden, so its pill stayed connected and the tip (above #overlay-bg, see the case above) sat over the palette.
+test('a pill tip open in the Card Inspector closes when Ctrl+K opens the palette', () => {
+  const { det, row } = rows(), doc = det.ownerDocument, w = doc.defaultView;
+  pills(row('Build'))[0].click();
+  const box = doc.getElementById('tip');
+  assert.ok(box && !box.hidden, 'the tip opens');
+  doc.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+  assert.ok(!doc.getElementById('cmdk').hidden, 'the palette opens');
+  assert.ok(box.hidden, 'the tip closed as the palette opened');
+});
+
 // Bug it catches (#3102): the Test step's row drew no Hidden tests pill for its hidden run (metaPills not given the
 // card's steps: then the notes of the later lines are lost, as the run itself is not seen), the pill was drawn outside
 // the row's tl-meta or in another row, or its tapped tip showed a says' backticks in place of a code span, or paired a

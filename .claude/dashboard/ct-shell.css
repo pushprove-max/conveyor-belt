@@ -86,7 +86,8 @@
 [hidden] { display: none !important; }
 html { font-family: var(--font); font-size: 16px; line-height: 1.45; color: var(--text); background: var(--bg); }
 /* The page's head (.topbar) stays at the top of the window: a part the page scrolls to (a field focused, a link to a
-   panel) stops below it (--head-h, its height, app.js), so the head never covers it. */
+   panel) stops below it (--head-h: 64px, and the head row's height on a narrow window, below), so the head never
+   covers it. */
 html { scroll-padding-top: calc(var(--head-h, 64px) + var(--sp-2)); }
 body { margin: 0; min-height: 100vh; font-size: var(--fs-md); }
 h1, h2, h3, p, ul, ol, dl, dd, fieldset { margin: 0; padding: 0; border: 0; }
@@ -1139,7 +1140,6 @@ strong.text-pill { font-weight: 700; }
 .metric-projection { margin-bottom: var(--sp-4); }
 .chart .foot { margin-top: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
 .chart .meter { margin-top: 6px; }
-.meter-fill.hot { background: var(--warn); }
 .unknown { color: var(--muted); }
 .card-detail > summary { cursor: pointer; list-style-position: inside; }
 .card-detail .timeline { margin: var(--sp-2) 0 0; padding-left: var(--sp-5); display: grid; gap: var(--sp-1); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
@@ -2046,7 +2046,7 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .rules-group .show-more { margin: 0 var(--sp-2) var(--sp-2) var(--sp-5); }
 .rules-ask-acts, .rules-check { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 
-/* The MFA setup on the account page: its key and recovery codes in the mono font. The login page has its own
+/* The MFA setup in Account & Security: its key and recovery codes in the mono font. The login page has its own
    stylesheet, login.css. */
 .mfa-key, .mfa-codes { font-family: var(--mono); letter-spacing: .08em; }
 /* Account & Security's fields (parts/ct-account.js), each with its name above it, and a user's setup link. */
@@ -2221,7 +2221,7 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .panel:fullscreen { border-radius: 0; border: 0; }
 .panel:fullscreen > .panel-body[hidden] { display: block !important; }
 .panel:fullscreen .panel-body { flex: 1 1 auto; min-height: 0; max-height: none !important; }
-.panel:fullscreen .panel-head .drag, .panel:fullscreen .panel-tools .tool:not(.full), .panel:fullscreen .panel-foot, .panel:fullscreen .panel-length { display: none; }
+.panel:fullscreen .panel-tools .tool:not(.full), .panel:fullscreen .panel-foot { display: none; }
 .panel.b3-headless > .panel-head { display: none; }
 /* No entry rise either, of the panel (on a page just opened, .grid.fresh) or its body: the strip is at the very top
    from the moment the header is set aside, not up to 6 px down and sliding up. */
@@ -2243,7 +2243,7 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
 .panel.b3-fill { position: fixed; inset: 0; z-index: 40; margin: 0; border-radius: 0; border: 0; animation: none; align-self: stretch; min-height: 0 !important; }
 .panel.b3-fill > .panel-body[hidden] { display: block !important; }
 .panel.b3-fill .panel-body { flex: 1 1 auto; min-height: 0; max-height: none !important; }
-.panel.b3-fill .panel-head .drag, .panel.b3-fill .panel-tools .tool:not(.full), .panel.b3-fill .panel-foot, .panel.b3-fill .panel-length { display: none; }
+.panel.b3-fill .panel-tools .tool:not(.full), .panel.b3-fill .panel-foot { display: none; }
 .panel.b3-fill .b3 { height: 100%; display: flex; flex-direction: column; }
 .panel.b3-fill .b3-stage { flex: 1 1 auto; height: auto; min-height: 0; }
 @container (max-width: 719px) {
@@ -2371,7 +2371,7 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   .rules-next, .rules-issue { flex-wrap: wrap; }
   /* Each control is 44px high or more, for a finger. :root puts the rule over a part's own smaller height
      (.machine .btn, .panel-foot .btn and the like). A fold's mark stays: a summary keeps its display. */
-  :root :is(.btn, .tab, .tool, .field, .rules-tog, .metrics-tab, .machine-fold, .board-fold, .rules-index-item, .rules-group-toggle, .stat,
+  :root :is(.btn, .tool, .field, .rules-tog, .metrics-tab, .machine-fold, .board-fold, .rules-index-item, .rules-group-toggle, .stat,
     .panel button) { min-height: 44px; }
   :root :is(.tool, .board-fold) { min-width: 44px; }
   :root .panel summary { min-height: 44px; align-content: center; }
@@ -2754,7 +2754,6 @@ html.b3-filling .action-dock { display: none; }
 .ct-pop .sheet-body, .ct-pop #customize-body, .ct-pop #pulse-more { display: flex; flex-direction: column; gap: 12px; padding: 12px; }
 .ct-pop > .sheet-note { margin: 12px 16px 0; }
 .pop-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; }
-.pop-row[hidden] { display: none; }
 .pop-sort { padding-top: 8px; border-top: 1px solid var(--border); font-size: var(--fs-sm); cursor: pointer; }
 .pulse-block { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
 .pulse-block:first-child { padding-top: 0; border-top: 0; }
@@ -2914,7 +2913,8 @@ html.b3-filling .action-dock { display: none; }
 .insp-title { margin: 6px 0 0; font-size: var(--fs-md); font-weight: 700; line-height: 1.4; }
 /* The Card Inspector's step line and its live line in full (panels/belt.js, inspectLines), wrapped and never cut. */
 .insp-now { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; }
-.insp-live { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); margin: 6px 0 0; font-size: var(--fs-sm); color: var(--muted); }.insp-tabs { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.insp-live { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); margin: 6px 0 0; font-size: var(--fs-sm); color: var(--muted); }
+.insp-tabs { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 .insp-body { display: flex; flex-direction: column; gap: 12px; }
 .insp-review { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .insp-judge { margin: 0; font-size: var(--fs-xs); gap: 6px; }
@@ -2988,7 +2988,7 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
    name (its belt's rollers stay in its padding), and fade at the right edge; each control of the row is 36px high.
    --ct-top-h is the row's real height, with the status bar's inset over it. ---- */
 @media (max-width: 1100px) {
-  /* --head-h: where a jump to a panel stops (scroll-padding-top, above); v2 has no .top for app-feed.js to measure. */
+  /* --head-h: where a jump to a panel stops (scroll-padding-top, above): the head row's height, as no script measures it. */
   .ct { --ct-top-h: calc(56px + env(safe-area-inset-top)); --head-h: var(--ct-top-h); }
   .topbar { padding-top: env(safe-area-inset-top); }
   .ct-brand { padding: 0 6px; }

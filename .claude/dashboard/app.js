@@ -146,7 +146,7 @@
   // for the date alone; seconds: with the seconds; zone: a time zone (Belt 3D's ET clock), else the browser's own.
   const stampFormats = new Map();
   function stamp(ms, { date = false, time = true, seconds = false, zone } = {}) {
-    // A page that has not read the layout yet (account.js before the head starts) reads the kept Time and Date.
+    // A page that has not read the layout yet reads the kept Time and Date.
     const p = prefs || prefsOf(stored()), h24 = p.time === '24-hour';
     const key = `${zone || ''} ${h24}`;
     if (!stampFormats.has(key)) {

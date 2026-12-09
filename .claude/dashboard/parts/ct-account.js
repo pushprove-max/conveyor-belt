@@ -35,16 +35,16 @@
     const admins = Array.isArray(users) ? users.filter((x) => x && x.role === 'admin').length : 0;
     return { last: Boolean(u && u.role === 'admin' && admins === 1), self: Boolean(u && typeof me === 'string' && u.user === me) };
   }
-  // A device given no label (the server then labels it "device"). account.js reads it here too.
+  // A device given no label (the server then labels it "device").
   const unnamed = (d) => !d.label || String(d.label).toLowerCase() === 'device';
   // A write's body (POST /me, POST /users) with as: the user the page shows, GET /me's user and created. The server
   // refuses it when another user is logged in now (a log out and a new login in another tab sends that login's
   // cookie), so no answer for that user (a setup's secret, recovery codes, a setup link) is shown under this one.
-  // account.js sends it too. With no account read, the body as it is.
+  // With no account read, the body as it is.
   const sentFor = (me, body) => (me && typeof me === 'object' && typeof me.user === 'string'
     ? { ...body, as: { user: me.user, created: typeof me.created === 'string' ? me.created : null } } : body);
   // The address of the setup's QR (GET /me/qr), naming the user shown as sentFor does (no created when it is null), so
-  // the server refuses the QR of another login's setup; t is a new image each time. account.js asks it so too.
+  // the server refuses the QR of another login's setup; t is a new image each time.
   const qrSrc = (me, t) => {
     const as = sentFor(me, {}).as, q = new URLSearchParams(as ? { user: as.user, ...(as.created === null ? {} : { created: as.created }) } : {});
     q.set('t', String(t));

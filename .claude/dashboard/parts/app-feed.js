@@ -431,8 +431,8 @@
     } catch { setHidden(el, true); }
   }
   // When the bar is too narrow for every tile, tiles go by their drop, lowest first; one with none always shows, and
-  // the tiles never wrap: the ones that always show are the least room the tiles take. The head line is a grid row
-  // that never wraps (ct-shell.css), so that least room widens the tiles' column; it never moves them to a line of their own.
+  // the tiles never wrap: the ones that always show are the least room the tiles take. Their box (#stats in the KPI row, a
+  // flex row that never wraps, ct-shell.css) takes that least room as its minimum width, so it never moves a tile to a line of its own.
   // What a fit measures: each tile's text and which of its parts are hidden, the Restart button beside them, the density
   // and the window's width (fitHead() itself hides whole tiles, so those are left out).
   const fitKey = () => [window.innerWidth, app.prefs.density, byId('restart') ? byId('restart').hidden : '', ...app.headView.tiles.map((t) => `${t.a.textContent}|${Array.from(t.a.querySelectorAll('*'), (e) => (e.hidden ? 1 : 0)).join('')}`)].join('\n');
@@ -462,9 +462,6 @@
     });
     // A tip open on a tile now hidden closes: placed again from its hidden item, it went to the page's corner.
     if (app.tipAt && tiles.some((t) => t.a.hidden && t.a.contains(app.tipAt))) closeTip();
-    // The sticky head's height, for a box that fits the window under it (Queue forecast, ct-shell.css).
-    const top = box.closest('.top');
-    if (top) doc.documentElement.style.setProperty('--head-h', `${Math.ceil(top.getBoundingClientRect().height)}px`);
   }
 
   // ---- the data refresh ----
