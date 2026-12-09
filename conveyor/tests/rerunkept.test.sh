@@ -33,16 +33,16 @@ t_rerunmoved() {
 # Issue 461 (#415 ran all 45 of its test files twice on 2026-11-14): a test step that would run the whole selection
 # again after a fix and review round that changed nothing refuses the full run. Here the fix session leaves the change
 # as it was, and the last run's list names a commit that is none (as a spoilt list would). Bug this guards against
-# (#2892): the refused run copied the list's `pass` rows under new headers with no `changed` line, so a.test and
-# c.test were kept as passed on code it could not compare. The list is dropped: the run is given none and runs the
+# (#2892): the refused run copied the list's `pass` rows under new headers with no `changed` line, so a.test, the one
+# file the first run passed, was kept as passed on code it could not compare. The list is dropped: the run is given none and runs the
 # card's selection on the tree now; its line records the refusal and why, and the record check takes that line. The first run, before any list, ran the whole selection and refused nothing. Health
 # lists a refused line from the records, so the Foreman's watcher wakes on it: snaplines.test.sh, t_snaplinessame, and
 # conveyor/foreman/foreman.test.sh, t_wake.
 # a.txt links to a.test and b.test only, not to rerunfiles()'s three files: so c.test's case three is outside the
 # card's selection, and a refused run that ran the full suite in place of TEST_FILES would run it too.
 t_rerunrefused() {
-  rerunsetup '1 fail flaky' '2 fail flaky'; rerunfiles; linkset '{"a.txt": ["a.test", "b.test"]}'
-  git -C "$R" worktree add -q --detach "$T/$CASE/cards/c7" && rerunedit 'echo two >> a.txt' || fail "the card's worktree could not be made"
+  # shellcheck disable=SC2034 # RERUNLINKS is read by rerunwt (helpers/rerun.sh)
+  local RERUNLINKS='{"a.txt": ["a.test", "b.test"]}'; rerunwt 'echo two >> a.txt' '1 fail flaky' '2 fail flaky'
   ! rerunstep || fail "the first test step passed"
   [ "$(ran 1)" = "one two flaky" ] && [ "$(jq -r '.refused // "none"' "$T/$CASE/cards/c7.testrec")" = none ] \
     || fail "the first run was not of the whole selection, or refused: $(ran 1): $(cat "$T/$CASE/cards/c7.testrec" 2>&1)"
@@ -72,11 +72,19 @@ t_rerunrefused() {
 # conflicts there, and session() (a stand-in: no model) makes <edit> as the session that brings the change onto main.
 # settle() itself decides from that edit whether the merge is in doubt (inconflicts()) and writes <worktree>.whole for
 # tests(); donewhen.sh checked() (the Done-when check of a doubtful merge's reply) passes. run.out ends with "settle: <its exit>".
+# It runs after a rerunstep, through engine_once: a fork of the engine that rerunstep loaded.
+# Bug: rerunfit loaded the engine a second time (fx_in, a fresh source of conveyor.sh and lib/ from $SRC, in a Zygote
+# fork too), so each case paid for two loads. SRC names no engine here, so a second load cannot load and the case fails.
 rerunfit() { # <the session's edit>
-  fx_in 'cd "$R" || exit 9; caught="" waitsec=0 behind="[]" parsecheck=""
-    session() { (cd "$1" && '"$1"') > /dev/null 2>&1; echo "{}"; }
+  # shellcheck disable=SC2034 # SRC is read by fx_in and engine_once's first load (lib.sh): a second load fails on it
+  local SRC=$T/$CASE/no-engine
+  # shellcheck disable=SC2016 # card()'s caught, waitsec, behind and parsecheck are read by settle(), in the engine's fork
+  engine_once "fitedit=$(printf %q "$1") fitissue=$(printf %q "$(issue 7 2026-01-01)")"' caught="" waitsec=0 behind="[]" parsecheck=""
+    session() { (cd "$1" && eval "$fitedit") > /dev/null 2>&1; echo "{}"; }
     checked() { :; }
-    settle c7 7 "$CONVEYOR_CARDS/c7" "Build the issue." land "$(issue 7 2026-01-01)"; echo "settle: $?"'
+    cd "$R" || exit 9
+    settle c7 7 "$CONVEYOR_CARDS/c7" "Build the issue." land "$fitissue"; echo "settle: $?"' > "$T/$CASE/run.out" 2>&1
+  [ $? != 9 ] || fail "the engine could not be loaded, or was loaded again after rerunstep: $(cat "$T/$CASE/run.out")"
 }
 
 # A merge in doubt (the session that brought the change onto main edited it outside the conflicts: here b.txt beside

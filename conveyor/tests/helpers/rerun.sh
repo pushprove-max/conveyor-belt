@@ -86,7 +86,8 @@ EOF
   echo '. "$STUB/test-cmd"' > "$STUB/mainrun-cmd"
 }
 # rerunsetup's main as a card runs it (#374: each test file alone, through test.fileCommand): a.test, b.test and c.test
-# are files of main, test files by the pack's tests.patterns, each linked to a.txt (the build's file), and the stub
+# are files of main, test files by the pack's tests.patterns, each linked to a.txt (the build's file) unless <links json>
+# names other links, and the stub
 # runs only the file the run gives it (CONVEYOR_TEST_FILE), its cases' count of its own (of), a run being counted
 # ($STUB/n) at its first file (CONVEYOR_TEST_N). Without it the stub runs the three files at each call: only for a
 # case that calls engine functions that give the run no count of files (TEST_GIVEN; mainred.sh verdicts() in
@@ -95,10 +96,10 @@ EOF
 # reports three is stopped by watch() as a run of files it was not given, whenever watch() looks before the stub ends,
 # as it did under the load of a whole-suite run (issue 769: a rebuilt card's second run stopped, with no test line;
 # issue 1241: rerunwt's steps).
-rerunfiles() {
-  local f
+rerunfiles() { # [<links json>]
+  local f links='{"a.txt": ["a.test", "b.test", "c.test"]}'
   for f in a.test b.test c.test; do echo "$f" > "$R/$f"; done; git -C "$R" add a.test b.test c.test || fail "main's test files could not be staged"
-  tune '.tests.patterns = ["*.test", "*.test.*"]'; linkset '{"a.txt": ["a.test", "b.test", "c.test"]}'; : > "$STUB/perfile"
+  tune '.tests.patterns = ["*.test", "*.test.*"]'; linkset "${1:-$links}"; : > "$STUB/perfile"
 }
 ran() { sed -n "s/^$1 //p" "$STUB/ran" | tr '\n' ' ' | sed 's/ $//'; } # <run>: the cases it ran
 # A card's test steps without the card: its worktree $T/$CASE/cards/c7 on main, its change staged, and the engine's
@@ -121,8 +122,8 @@ rerunstep() { # [<testTimeout of the step's first run>]: exits as tests() return
     [ $rc = 0 ] || { carriedrec "$RERUNWT" > "$RERUNWT.failrec"; exit $rc; }; firstrun "$RERUNWT" pass > "$RERUNWT.firstrun"
     slowtests "$RERUNWT"; slowrec "$RERUNWT" > "$RERUNWT.slowrec"' > /dev/null 2>&1
 }
-rerunwt() { # <the build's edit> <plan line>...: rerunsetup's main and stubs, and the card's worktree with its change staged
-  local b=$1; shift; rerunsetup "$@"; rerunfiles
+rerunwt() { # <the build's edit> <plan line>...: rerunsetup's main and stubs, and the card's worktree with its change staged; RERUNLINKS, when set, is rerunfiles' <links json>
+  local b=$1; shift; rerunsetup "$@"; rerunfiles "${RERUNLINKS:-}"
   git -C "$R" worktree add -q --detach "$T/$CASE/cards/c7" || fail "the card's worktree could not be made"
   rerunedit "$b" || fail "the build's edit could not be staged"
 }
