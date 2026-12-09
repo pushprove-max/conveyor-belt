@@ -888,7 +888,7 @@
       S.choosing = ctx.picking;
       if (!d || ctx.picking()) { if (OB.box) { OB.open = false; ctx.setHidden(OB.box, true); ctx.setHidden(OB.line, true); } return; }
       // The part drawn, or a copy of it (#1972: taken, it drew every Rules panel again), draws the setup and checks the suite machine again (a login made in a terminal turns Check on); another project of it (Show since) is taken, as drawn: a part new only in its read time draws no Rules panel (take), as a collapsed one, not drawn (app-feed.js, draw()), may not have taken it first.
-      if (S.raw && S.raw[2] === ctx.project(d).repo && (S.raw[0] === d || (S.raw[1] === readOf(ctx.project(d), ctx) && bareOf(d) === S.bare))) { drawOnboard(); suite.suiteAgain(ctl()); return; }
+      if (S.raw && S.raw[2] === ctx.project(d).repo && (S.raw[0] === d || (S.raw[1] === readOf(ctx.project(d), ctx) && bareOf(d) === S.bare))) { drawOnboard(false, true); suite.suiteAgain(ctl()); return; }
       take(d, ctx, null, true);
     },
   });

@@ -195,6 +195,8 @@
   // record without it reads as full), and a row with keys is asked only when the record holds one (onbAsked).
   const keysOf = (k) => (k === 'lanes' ? ['lanes', 'laneLend'] : REVIEW_ROWS.includes(k) ? [`rules.${k}`] : k === 'build-prompt' ? ['buildPrompt']
     : (ROWKEYS[k] || []).concat(k === 'judge' ? ROWKEYS['judge-always'] : []));
+  // The rows whose Pack's setting a preset can choose: their record field is the row's one key (ROWKEYS).
+  const PACK_ROWS = ['land-as', 'pr-merge'];
   const valOf = (o, x) => (x.startsWith('rules.') ? o.rules[x.slice(6)] : o[x]);
   // The changes that set rule k to its value in the record src (the record in force is c), as the Rules tab sends
   // them; null when a value is not one the rule's row sends (the rule then keeps its default).
@@ -213,8 +215,7 @@
     if (own(top, k)) { const u = undoOf(src, top[k], []); return u ? [u] : null; }
     if (k === 'start-collaborator') return src.startCollaborator === 'queue' || src.startCollaborator === 'held' ? [undoOf(src, 'start', ['collaborator'])] : null;
     // A preset's Pack's setting (null) sends default: the record then follows the pack's push.landAs or push.prMerge.
-    const pack = { 'land-as': 'landAs', 'pr-merge': 'prMerge' };
-    if (own(pack, k)) return [[k, [src[pack[k]] ?? 'default']]];
+    if (PACK_ROWS.includes(k)) return [[k, [src[ROWKEYS[k][0]] ?? 'default']]];
     if (k === 'judge') {
       const rare = list(src.judgeRare).filter((x) => ['P0', 'P1', 'P2', 'P3'].includes(x));
       if (typeof src.judgeOn !== 'boolean') return null;
@@ -424,10 +425,14 @@
     // A seat's change (model, reviewer) sets its whole seat, so one of the row's own steps makes a copied one of it
     // useless; sent first, a copied value the host refuses (an OpenCode model with no provider) stops the row's own.
     const seats = new Set(steps.map(([a]) => a).filter((a) => a === 'model' || a === 'reviewer'));
+    // In the same way, a seat's list of models (`pick-models <seat>`) or Lanes' lending (`lanes lend`) the row sends
+    // itself replaces a copied one: sent first, the copied one is a write the row's own undoes at once.
+    const slot = ([a, as]) => (a === 'pick-models' || (a === 'lanes' && list(as)[0] === 'lend') ? `${a} ${list(as)[0]}` : null);
+    const slots = new Set(steps.map(slot).filter(Boolean));
     const lead = (x) => {
       const cp = OB.keys.includes(x) && !OB.set.has(x) && onbCopy(x, c);
       if (!cp || same(cp[1], steps)) return [];
-      return cp[1].filter(([a]) => !seats.has(a))
+      return cp[1].filter((s) => !seats.has(s[0]) && !slots.has(slot(s)))
         .map(([a, as]) => (a === 'rules' ? [a, as.filter((y) => !mine.has(word(y)))] : [a, as])).filter(([a, as]) => a !== 'rules' || as.length);
     };
     const ln = k === 'lanes' ? onbCopy('lanes', c) : null, its = lead(k);
@@ -562,7 +567,7 @@
   // at once (cap off), which cuts the lanes past the default's count, while the Lanes row shows them at the value now.
   // A lane cut that has kinds would be lost (an open one loses nothing, listed or not): Next waits, and says so, until
   // Lanes is kept as shown (onbSet sets both). The box names only that way out: the Cards at once row shows the
-  // default, so its default button or the first step of its stepper saves a cap below the lanes and cuts them too.
+  // default, so its default button, or a step of its stepper to a cap below a lane with kinds, cuts them too.
   // A Cards at once copied with no Lanes copied (a preset's: its lanes are not copied) cuts them the same way, at the copied count:
   // Next waits for it too. A Cards at once copied with its project's Lanes sends those lanes, and cuts nothing kept.
   function onbCut() {
@@ -609,9 +614,9 @@
     run(sends, copied ? `${name}: the values shown` : `${name}: the defaults`).then((ok) => { if (ok && repo === OB.repo && repo === S.d.repo) go(); });
   }
   // The copied Cards at once the Lanes row is drawn at, or null for the cap in force. A copied cap that would cut a lane
-  // with kinds of the lanes drawn (a preset's 2 with Card 3 given Test fixes) is not drawn: a change on Lanes would send
-  // only its lanes and drop the others. Lanes is then drawn at the cap in force, and Next still stays until the lanes
-  // are kept (onbCut).
+  // with kinds of the lanes drawn (a preset's 2 with Card 3 given Test fixes) is not drawn: the row would hide that
+  // lane, which a Lanes edit keeps (`lanes edit`, rules-lanes.js) and the copied cap would cut. Lanes is then drawn at
+  // the cap in force, and Next still stays until the lanes are kept (onbCut).
   function onbLaneCap(keys, set, c, lanes, base) {
     const cap = keys.includes('lanes') && OB.keys.includes('cap') && !set('cap') ? onbCopy('cap', lanes ? lanes[2] : c) : null;
     if (!cap) return null;
@@ -622,6 +627,7 @@
   // the count and the buttons.
   function onbDraw() {
     const h = S.ctx.h, c = ctl(), steps = onbSteps(), dlg = OB.box;
+    OB.spine = shared0.spineKey();  // the Card Spine its Testing & checks row shows (onbKeepAsked)
     OB.step = Math.max(0, Math.min(OB.step, steps.length - 1));
     const [, keys] = steps[OB.step]; onbStale();
     const a = OB.act, set = (k) => OB.set.has(k), n = onbHead(dlg, c, steps, set);
@@ -633,13 +639,13 @@
     let shown = S.d;
     const drawn = OB.keys.filter((k) => !set(k) && k !== OB.out).reduce((x, k) => { const v = onbValue(k, x, shown); shown = v[3] || shown; return v[2]; }, c);
     // Lanes, though, is drawn from the record in force (with its copied lanes, for the copied Cards at once): a change
-    // there sends the whole list of lanes, for the cards at once drawn, and lanes drawn for the default's cap would drop
-    // those past it. Both draws draw every row, the step's rows shown: a row's own check (the Release suite's devbox
+    // there sends the lanes it changes (`lanes edit`, rules-lanes.js) and the host keeps the others, but lanes drawn for
+    // the default's cap would hide those past it. Both draws draw every row, the step's rows shown: a row's own check (the Release suite's devbox
     // check, which can lease a devbox) starts only when the step shown has its row at the machine in force (not one
     // copied, not confirmed yet); else the draws are a probe (S.probe), whose Check the box is off (rules-suite.js).
     const lanes = keys.includes('lanes') && !set('lanes') ? onbCopy('lanes', c) : null, suite = set('suite') ? null : onbCopy('suite', c);
     // A copied Cards at once with no copied lanes (a preset's: its lanes are not copied) is not drawn in: a click there keeps Cards at once at
-    // its value now (onbLead), so lanes drawn for the copied count would send a list that drops the cards past it.
+    // its value now (onbLead), so lanes drawn for the copied count would hide the lanes past it, which stay.
     const base = lanes ? lanes[2] : keep, cap = lanes ? onbLaneCap(keys, set, c, lanes, base) : null;
     let rows, real;
     S.probe = !keys.includes('suite') || (!!suite && suite[1].length > 0);
@@ -725,13 +731,17 @@
     if (!head.hasAttribute('tabindex')) head.tabIndex = -1;
     S.ctx.focusQuiet(head);
   }
-  // A project set up before (its record confirms at least one rule): rules added later are only listed on the line.
+  // A project set up before (its record confirms at least one rule): rules added later are only counted on the line.
   const onbSetUp = (c) => list(c && c.onboarded && c.onboarded.rules).length > 0;
   // An open setup asks only the rules this record does not confirm (todo): a rule confirmed since it opened (a snapshot
   // read while the record named no rule confirmed opened it on every rule) is no longer asked, and Next does not send
   // it. With none left the setup shuts. The step shown stays (a step that lost all its rules gives way to the one after
-  // it): its index counts only the steps before it that are left, so no step not yet sent is passed over.
-  function onbKeepAsked(todo) {
+  // it): its index counts only the steps before it that are left, so no step not yet sent is passed over. same: the
+  // part is the one drawn (but its read time): with no asked rule gone and the Card Spine the box was drawn with
+  // (OB.spine: a Tests part alone keeps the Rules part), the box is shown as drawn, not drawn again (a redraw replaced
+  // the control in focus on each refresh of an idle Board).
+  function onbKeepAsked(todo, same) {
+    if (same && OB.spine === shared0.spineKey() && OB.keys.every((k) => todo.includes(k))) { S.ctx.setHidden(OB.box, false); return; }
     const before = onbSteps().slice(0, OB.step).map(([name]) => name);
     OB.keys = OB.keys.filter((k) => todo.includes(k));
     if (!OB.keys.length) { onbClose(false); return; }
@@ -742,8 +752,9 @@
   // The line, while the project is not onboarded; the setup below it, unless Later shut it for this visit. Both are on
   // the Rules tab only, in the page above its panels: no other tab draws them, and neither opens a tab or takes the
   // focus by itself. ask: Set up (or Review) was pressed. A project set up before never gets the setup by itself: its
-  // line names the new rules and Review opens the setup on them (the owner, 2026-11-28).
-  function drawOnboard(ask) {
+  // line counts the new rules and Review opens the setup on them (the owner, 2026-11-28). same: the part is the one
+  // drawn but for its read time (onbKeepAsked).
+  function drawOnboard(ask, same) {
     if (!S.ctx || !S.d) return;
     if (!OB.box) onbMake();
     // Another project: the box of the one before is shut (its controls would send to this one), then asked anew. A
@@ -763,7 +774,7 @@
       ? `${todo.length} new ${todo.length === 1 ? 'rule' : 'rules'} to review.` : 'Conveyor is not set up for this repository yet.');
     S.ctx.setText(open, setUp ? 'Review' : 'Set up');
     S.ctx.setAttr(open, 'aria-label', setUp ? 'Review the new rules' : 'Set up Conveyor for this repository');
-    if (OB.open) { onbKeepAsked(todo); return; }
+    if (OB.open) { onbKeepAsked(todo, same); return; }
     if (OB.later.has(S.d.repo) || (setUp && !ask)) return;
     OB.keys = todo; OB.open = true; OB.box.hidden = false; OB.start = onbOpensAtStart(setUp);
     onbDraw();

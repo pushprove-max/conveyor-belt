@@ -221,3 +221,18 @@ test('Card Spine row: the warning of a steered project links to that project\'s 
   const url = new URL(a.href, 'https://board.example.com/');
   assert.deepEqual(['rule', 'repo', 'project'].map((k) => url.searchParams.get(k)), ['testskip', 'b', null], `the link: ${a.href}`);
 });
+
+// Bug it catches: a live Tests part alone keeps the Rules part drawn, so the open setup was taken as unchanged (shown,
+// not drawn again) and its Card Spine row kept the count from before another tab added a file.
+test('Card Spine row in the setup: a live Tests part alone with a new Spine draws it again', async () => {
+  const d = data([[MERGE, 8.4]]);
+  d.panels.rules.data.control.onboarded = null;
+  const w = live({ query: '?tab=rules' }, d), ob = () => w.document.getElementById('onboard');
+  const step = () => ob().querySelector('[aria-current="step"]').textContent;
+  for (let i = 0; i < 9 && !step().includes('Testing & checks'); i += 1) await sent(w, () => act(ob(), 'onboard-next').click());
+  const chip = () => ob().querySelector('.rules-row[data-rule="spine"] .rules-ctl > .chip').textContent.trim();
+  assert.match(chip(), /1 file, 8 s$/, 'the setup\'s Card Spine row before');
+  w.sources[0].emit('panel', { id: 'tests', part: data([[MERGE, 8.4], [E2E, 30]]).panels.tests, updatedAt: full().updatedAt });
+  w.frames.splice(0).forEach((f) => f());  // the head, and the setup with it, is drawn on the next frame (headSoon)
+  assert.match(chip(), /2 files, 38 s$/, 'a Tests part alone with a Spine of 2 files (was 1) shows them in the setup');
+});

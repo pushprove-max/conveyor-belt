@@ -393,3 +393,16 @@ test('v2 Setup: the Release suite machine check starts only on the step that sho
   for (let i = 0; i < 9 && !step(w).includes('Testing & checks'); i += 1) { const n = checks(await sent(w, () => act(box(w), 'onboard-next').click())); seen.push([step(w), n]); }
   assert.deepEqual(seen, seen.map(([s], i) => [s, i === 0 ? 1 : 0]), 'one suite-machine-check, the Rules panel\'s own as the tab shows');
 });
+
+// Bug it catches: with the setup open, each Rules part that changed only its readAt (every refresh of an idle Board)
+// rebuilt the setup's rows (onbDraw), so the control in focus was replaced on each poll.
+test('v2 Setup: a Rules part that changes only its readAt keeps the open setup\'s rows in place', () => {
+  const w = rulesPage();
+  deliver(w, snap(null));
+  const row = box(w).querySelector('.onboard-body .rules-row');
+  assert.ok(row && !box(w).hidden, 'the setup opens with a rule row');
+  const d = snap(null);
+  d.panels.rules.data.readAt = new Date(w.clock + 1000).toISOString();
+  next(w, d);
+  assert.equal(box(w).querySelector('.onboard-body .rules-row'), row, 'a part new only in its readAt (+1 s) left the first setup row the same node');
+});
