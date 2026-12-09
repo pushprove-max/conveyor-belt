@@ -40,6 +40,19 @@ test('Rules: an Undo armed on the note, then Rules collapsed, says Undo again on
   assert.deepEqual(w.posts.map((p) => p.body.args), [['P2=on']]);
 });
 
+// Bug it catches (F2): an Undo of Order first a page before the update saved holds by number alone, ['hold', ['1']].
+// After a reload, Last change here (lastRead) still offered it as Undo, and its click held #1 again, undoing a Queue
+// another tab made since. The page reads it from localStorage on load, so only a page boot shows what it offers.
+test('Rules: a reload keeps an older Undo of Order first with a plain hold, and offers no Undo for it', async () => {
+  const old = { what: 'pinned first 1 issue', at: '2026-12-01T00:00:00.000Z', repo: 'sample',
+    undo: [['hold', ['1']], ['order-back', ['[]', '["1"]']]] };
+  const w = v2({ query: '?tab=rules&group=queue', store: { 'conveyor-board-rules-last': JSON.stringify({ sample: old }) } });
+  deliver(w, full()); await settle();
+  const last = panel(w, 'rules').querySelector('.rules-last');
+  assert.match(last.textContent, /Last change here: pinned first 1 issue/, 'the line does not show the saved change: this case proves nothing');
+  assert.equal(last.querySelector('[data-act="undo"]'), null, 'Last change here offers the plain hold as Undo');
+});
+
 // Bug it catches: after a Rules part that changed only its readAt, S.idle kept the Card Spine of that part, so a second
 // Tests part alone that brought a file back to its time before drew nothing, and the open picker kept the first one's.
 test('Card Spine picker: a second Tests part alone that brings back the time before shows it', () => {

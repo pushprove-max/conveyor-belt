@@ -1810,10 +1810,13 @@ control() { # [action [arguments]]
     # record read here, under the lock, holds with no changed in released (held again after an edit, edited() in
     # lib/pick.sh) are released; the others stay as they are, with no line. The Board picks them from a record it read
     # before, and a hold set again after an edit since then must stay. With none left, the record is not changed. Its
-    # line names only the issues it released (`conveyor: control release --plain 7 9: saved`, none: `... --plain: saved`):
-    # the Board's Undo holds again those alone, and only while the record still shows them released at the one time it
-    # wrote for them all (pw; hold --released, above). It keeps the lock until that second ends (below), so a later
-    # release of one of them (another tab's hold and Queue) writes a later time, never that one.
+    # line names only the issues it released and the one time it wrote for them all (pw, in UTC:
+    # `conveyor: control release --plain --at 2026-01-01T00:00:00Z 7 9: saved`; none: `... --plain: saved`; with
+    # CONVEYOR_RELEASEBY it dates none, and its line has no --at): the Board's Undo holds again those alone, and only
+    # while the record still shows them released at that time (hold --released, above). The time comes from this line,
+    # not from a record read after it: another tab can release one of them again before that read. It keeps the lock
+    # until that second ends (below), so a later release of one of them (another tab's hold and Queue) writes a later
+    # time, never that one.
     # now <issue> (the owner's): the issue goes in the record's now list, which the loop's next pick takes first, beyond
     # the cap when no slot is free (turnpick(), lib/run.sh), and it is released as release releases it (below, with its
     # date and its log line), and the loop is woken. A refusal (nowrefuse()) changes nothing.
@@ -1833,10 +1836,12 @@ control() { # [action [arguments]]
       [ "${1:-}" != --plain ] || { shift; [ $# != 0 ] && nums "$@" || { bad; return; }
         x=$(jq -r '.held as $h | (.released // {}) as $r | [$ARGS.positional[] | select((tonumber | IN($h[]))
           and (($r[.] | type) != "object" or $r[.].changed == null))] | join(" ")' --args "$@" <<<"$c") || return 1
-        read -r -a rl <<<"$x"; said=$(ctlsaid "$a" --plain "${rl[@]}")
-        [ ${#rl[@]} != 0 ] || { printf '%s\n' "$said"; return 0; }; set -- "${rl[@]}"
+        read -r -a rl <<<"$x"
+        [ ${#rl[@]} != 0 ] || { ctlsaid "$a" --plain; return 0; }; set -- "${rl[@]}"
         [[ ${CONVEYOR_NOW:-} =~ ^[0-9]+$ ]] && pw=$CONVEYOR_NOW || printf -v pw '%(%s)T' -1
-        local -x CONVEYOR_NOW=$pw; }
+        local -x CONVEYOR_NOW=$pw; x=''
+        [ -n "${CONVEYOR_RELEASEBY:-}" ] || x=$(jq -rn --argjson t "$pw" '$t | todate') || return 1
+        said=$(ctlsaid "$a" --plain ${x:+--at "$x"} "$@"); }
       [ $# != 0 ] && nums "$@" || { bad; return; }
       # The owner's release (no CONVEYOR_RELEASEBY) of an umbrella a split holds is refused (splitrefuse()), whatever
       # the Board showed when Queue was pressed: the umbrella is never queued; its slices are.

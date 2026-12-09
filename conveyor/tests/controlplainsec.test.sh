@@ -19,8 +19,8 @@ t_controlplainsecond() {
   c=$ST/control.json
   loop control hold 5 6 >/dev/null || fail "hold 5 6 was refused"
   out=$(loop control release --plain 5 6 2>&1) || fail "control release --plain 5 6 failed: $out"
-  [ "$out" = 'conveyor: control release --plain 5 6: saved' ] || fail "control release --plain 5 6 printed '$out'"
   t=$(jq -r '.released["5"]' "$c")
+  [ "$out" = "conveyor: control release --plain --at $t 5 6: saved" ] || fail "control release --plain 5 6, #5 dated $t, printed '$out'"
   [ "$(jq -r '$t | fromdate' --arg t "$t" <<<null)" -lt "$(date +%s)" ] \
     || fail "control release --plain 5 6 dated #5 $t and returned before that second ended: a hold and Queue in it date #5 $t again"
   # The other tab: a hold of #5, then a Queue of #5.

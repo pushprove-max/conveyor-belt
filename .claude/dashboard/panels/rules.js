@@ -193,7 +193,9 @@
   }
   function lastRead(repo = S.d.repo) {
     const v = Object.prototype.hasOwnProperty.call(lastAll(), repo) ? lastAll()[repo] : null;
-    return v && typeof v.what === 'string' && typeof v.at === 'string' && v.repo === repo ? Object.assign({}, v, { undo: isUndo(v.undo) ? v.undo : null }) : null;
+    // An Undo of Order first an older page saved, with a plain hold (orderUndoOld): kept with no Undo.
+    return v && typeof v.what === 'string' && typeof v.at === 'string' && v.repo === repo
+      ? Object.assign({}, v, { undo: isUndo(v.undo) && !orderUndoOld(v.what, v.undo) ? v.undo : null }) : null;
   }
   const lastPut = (all) => { try { window.localStorage.setItem(LAST_KEY, JSON.stringify(all)); } catch { /* it then shows for no later visit */ } };
   // lanes: those an Undo that sends a whole lane list was made for (lanesLeft); else undefined.
@@ -699,7 +701,7 @@
   Object.assign(shared, window.DASH_APP.use('rules-setup', shared));
   const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post: postTo, words, undoSkips, undoLabel, undoAsk, guarded,
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
-    pinnedFirst, bulk, orderBack, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
+    pinnedFirst, bulk, orderBack, orderUndoOld, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
     onbSet, onbConfirm, onbClose, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead,
     presetsPanel, lanesLeft, lanesFrom, lanesHeld, lanesStill, usdShut, spineKey } = shared;
 

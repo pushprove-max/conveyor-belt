@@ -17,28 +17,57 @@ function part(name, files) {
   return factory;
 }
 const nums = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => String(a + i));
-const plainSaid = (ns) => `conveyor: control release --plain${ns.map((n) => ` ${n}`).join('')}: saved`;
+// The host's line of a release --plain (control(), conveyor/lib/control.sh): with the time at it dated the issues ns.
+const plainSaid = (ns, at) => `conveyor: control release --plain --at ${at}${ns.map((n) => ` ${n}`).join('')}: saved`;
 const stamps = (ns, at) => Object.fromEntries(ns.map((n) => [n, at]));
 const plain = (v) => JSON.parse(JSON.stringify(v));  // the vm's arrays as this realm's
-const T1 = '2026-01-02T03:04:05Z', T2 = '2026-01-02T03:04:09Z';
+const T1 = '2026-01-02T03:04:05Z', T2 = '2026-01-02T03:04:09Z', T3 = '2026-01-02T03:04:12Z';
+// The produce part, its run() caught: the steps Order first sends and the Undo it keeps; RELEASE_MAX 50, as the page's.
+function produce(rec, sent) {
+  return part('rules-produce', ['parts/app-followups.js', 'parts/rules-produce.js'])({ RELEASE_MAX: 50,
+    S: { picked: new Set() }, list, ctl: () => rec, plural: (n, a, b) => `${n} ${n === 1 ? a : b}`, say: () => {},
+    run: (steps, what, done, back) => Object.assign(sent, { steps, what, back }) });
+}
+// Order first of 51 held issues: the host's answers to its two releases, and the holds of the Undo it keeps.
+function orderFirst51(firstAnswer, secondAnswer) {
+  const rec = { mode: 'run', order: [], held: nums(1, 51).map(Number) }, sent = {};
+  produce(rec, sent).bulk('order', nums(1, 51).map((n) => ({ issue: Number(n), plainHold: true })));
+  sent.steps[0][2]({ rec })[0][2](firstAnswer)[0][2](secondAnswer);
+  return plain(sent.back.filter((s) => s[0] === 'hold'));
+}
 
 // Bug it catches: Order first of 51 held issues; its first release frees #1 to #50 at T1. Before the host's separate
 // record read, another tab holds #1 and queues it again, at T2. That read shows #1 released at T2, and the Undo kept
-// `hold --released T2 1`, so it held #1 again and undid that Queue. One release dates all its issues with one time, and
-// a later release has a later one (control(), conveyor/lib/control.sh): the Undo holds again only those of the earliest.
+// `hold --released T2 1`, so it held #1 again and undid that Queue. The Undo holds again only those that read shows
+// released at the time the host's line says the release dated them with.
 test('bulk order: Undo does not hold again an issue another tab held and queued before the record read', () => {
-  const rec = { mode: 'run', order: [], held: nums(1, 51).map(Number) }, sent = {};
-  const { bulk } = part('rules-produce', ['parts/app-followups.js', 'parts/rules-produce.js'])({ RELEASE_MAX: 50,
-    S: { picked: new Set() }, list, ctl: () => rec, plural: (n, a, b) => `${n} ${n === 1 ? a : b}`, say: () => {},
-    run: (steps, what, done, back) => Object.assign(sent, { steps, back }) });
-  bulk('order', nums(1, 51).map((n) => ({ issue: Number(n), plainHold: true })));
-  const first = sent.steps[0][2]({ rec });
-  const second = first[0][2]({ rec: { mode: 'run', held: [51], released: Object.assign(stamps(nums(2, 50), T1), { 1: T2 }) },
-    said: plainSaid(nums(1, 50)) });
-  second[0][2]({ rec: { mode: 'run', held: [], released: Object.assign(stamps(nums(2, 50), T1), { 1: T2, 51: T2 }) }, said: plainSaid(['51']) });
-  const holds = plain(sent.back.filter((s) => s[0] === 'hold'));
-  assert.deepEqual(holds, [['hold', ['--released', T1, ...nums(2, 50)]], ['hold', ['--released', T2, '51']]],
+  const holds = orderFirst51(
+    { rec: { mode: 'run', held: [51], released: Object.assign(stamps(nums(2, 50), T1), { 1: T2 }) }, said: plainSaid(nums(1, 50), T1) },
+    { rec: { mode: 'run', held: [], released: Object.assign(stamps(nums(2, 50), T1), { 1: T2, 51: T3 }) }, said: plainSaid(['51'], T3) });
+  assert.deepEqual(holds, [['hold', ['--released', T1, ...nums(2, 50)]], ['hold', ['--released', T3, '51']]],
     `the Undo holds ${JSON.stringify(holds)}`);
+});
+
+// Bug it catches (F1): the second release frees #51 alone at T1; another tab holds and queues #51 at T2 before the
+// host's separate record read, so that read shows #51 released at T2 alone. The Undo took the earliest time the record
+// showed, T2, and its `hold --released T2 51` held #51 again, undoing that Queue. The time comes from the host's line.
+test('bulk order: Undo does not hold again the one issue of a batch another tab held and queued before the record read', () => {
+  const holds = orderFirst51(
+    { rec: { mode: 'run', held: [51], released: stamps(nums(1, 50), T1) }, said: plainSaid(nums(1, 50), T1) },
+    { rec: { mode: 'run', held: [], released: Object.assign(stamps(nums(1, 50), T1), { 51: T2 }) }, said: plainSaid(['51'], T3) });
+  assert.deepEqual(holds, [['hold', ['--released', T1, ...nums(1, 50)]]], `the Undo holds ${JSON.stringify(holds)}`);
+});
+
+// Bug it catches (F2): an Undo of Order first an older page saved holds by number alone, ['hold', ['1']]. After an
+// update, the last change here still kept it as an Undo (lastRead, panels/rules.js), and orderBack sent that hold as it
+// is, so it held #1 again after another tab had held and queued it. Such an Undo is kept with no Undo; a Queue's own
+// Undo, a plain hold too, and this page's Undo of Order first stay Undos.
+test('orderUndoOld: an older page\'s Undo of Order first, with a plain hold, is no Undo', () => {
+  const { orderUndoOld } = produce({ mode: 'run' }, {}), back = ['order-back', ['[]', '["1"]']];
+  assert.equal(orderUndoOld('pinned first 1 issue', [['hold', ['1']], back]), true, 'the older Undo with its order-back');
+  assert.equal(orderUndoOld('pinned first 1 issue', [['hold', ['1']]]), true, 'the older Undo of an issue not moved');
+  assert.equal(orderUndoOld('pinned first 1 issue', [['hold', ['--released', T1, '1']], back]), false, "this page's Undo");
+  assert.equal(orderUndoOld('queued 1 issue', [['hold', ['1']]]), false, "a Queue's Undo");
 });
 
 // Bug it catches: Undo of Order first, clicked before the next snapshot, left the release mark Order first set on #7.

@@ -11,15 +11,19 @@
 # Bug it catches: another tab queued #5 after the Board chose the batch `release --plain 5 6` and before the host read
 # the record under its lock. The host skipped #5, but its line named 5 and 6, so the Board could not tell that this
 # release did not release #5, and Undo of Order first held #5 again. The line names only the issues it released.
+# It also names the time it dated them with: the Board read that time from a record read after the release, and when
+# another tab had held and queued each issue of the batch again before that read, the Undo took that tab's time and
+# held the issue again.
 t_controlreleaseplainsaid() {
   local out c
   setup "$(jq -cs . <(issue 5 2026-01-01) <(issue 6 2026-02-01))"
   c=$ST/control.json
   loop control hold 6 >/dev/null || fail "hold 6 was refused"
-  out=$(loop control release --plain 5 6 2>&1) || fail "control release --plain 5 6 failed: $out"
-  [ "$out" = 'conveyor: control release --plain 6: saved' ] \
-    || fail "control release --plain 5 6, #5 not held and #6 held, printed '$out', not the line that names #6 alone"
-  [ "$(jq -c .held "$c")" = '[]' ] || fail "control release --plain 5 6 did not release #6: $(cat "$c")"
+  out=$(CONVEYOR_NOW=1767225600 loop control release --plain 5 6 2>&1) || fail "control release --plain 5 6 failed: $out"
+  [ "$out" = 'conveyor: control release --plain --at 2026-01-01T00:00:00Z 6: saved' ] \
+    || fail "control release --plain 5 6, #5 not held and #6 held, printed '$out', not the line that names #6 alone and its time"
+  [ "$(jq -c '[.held, .released["6"]]' "$c")" = '[[],"2026-01-01T00:00:00Z"]' ] \
+    || fail "control release --plain 5 6 did not release #6 at the time its line names: $(cat "$c")"
   out=$(loop control release --plain 5 6 2>&1) || fail "control release --plain 5 6, none held, failed: $out"
   [ "$out" = 'conveyor: control release --plain: saved' ] \
     || fail "control release --plain 5 6, none held, printed '$out', not the line that names no issue"

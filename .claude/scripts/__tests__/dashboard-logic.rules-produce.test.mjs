@@ -41,7 +41,8 @@ function orderFirst(issues) {
   return Object.assign(sent, { orderBack });
 }
 const nums = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => String(a + i));
-const plainSaid = (ns) => `conveyor: control release --plain${ns.map((n) => ` ${n}`).join('')}: saved`;
+// The host's line of a release --plain (control(), conveyor/lib/control.sh): with the time at it dated the issues ns.
+const plainSaid = (ns, at) => `conveyor: control release --plain${at ? ` --at ${at}` : ''}${ns.map((n) => ` ${n}`).join('')}: saved`;
 const plain = (v) => JSON.parse(JSON.stringify(v));  // the vm's arrays as this realm's
 // The record's released entries (conveyor/lib/control.sh): when the host released each issue.
 const T1 = '2026-01-02T03:04:05Z', T2 = '2026-01-02T03:04:09Z';
@@ -54,7 +55,7 @@ test('bulk order: Undo does not hold again an issue another tab queued between t
   const all = nums(1, 51), { steps, back } = orderFirst(all);
   const first = steps[0][2]({ rec: { mode: 'run', order: all.map(Number), held: all.map(Number) } });
   assert.deepEqual(plain(first.map((s) => s.slice(0, 2))), [['release', ['--plain', ...nums(1, 50)]]]);
-  const second = first[0][2]({ rec: { mode: 'run', held: [51], released: stamps(nums(1, 50), T1) }, said: plainSaid(nums(1, 50)) });
+  const second = first[0][2]({ rec: { mode: 'run', held: [51], released: stamps(nums(1, 50), T1) }, said: plainSaid(nums(1, 50), T1) });
   assert.deepEqual(plain(second.map((s) => s.slice(0, 2))), [['release', ['--plain', '51']]]);
   // The other tab's Queue took #51 first: this release released none, and the host's line names none.
   assert.deepEqual(plain(second[0][2]({ rec: { mode: 'run', held: [] }, said: plainSaid([]) })), []);
@@ -70,8 +71,8 @@ test('bulk order: Undo does not hold again an issue another tab held and queued 
   const all = nums(1, 51), { steps, back } = orderFirst(all);
   const first = steps[0][2]({ rec: { mode: 'run', order: all.map(Number), held: all.map(Number) } });
   // The record read after the first release: the other tab held #1 again in between.
-  const second = first[0][2]({ rec: { mode: 'run', held: [1, 51], released: stamps(nums(2, 50), T1) }, said: plainSaid(nums(1, 50)) });
-  second[0][2]({ rec: { mode: 'run', held: [], released: Object.assign(stamps(nums(2, 50), T1), { 1: T2, 51: T2 }) }, said: plainSaid(['51']) });
+  const second = first[0][2]({ rec: { mode: 'run', held: [1, 51], released: stamps(nums(2, 50), T1) }, said: plainSaid(nums(1, 50), T1) });
+  second[0][2]({ rec: { mode: 'run', held: [], released: Object.assign(stamps(nums(2, 50), T1), { 1: T2, 51: T2 }) }, said: plainSaid(['51'], T2) });
   const holds = plain(back.filter((s) => s[0] === 'hold'));
   assert.deepEqual(holds, [['hold', ['--released', T1, ...nums(2, 50)]], ['hold', ['--released', T2, '51']]],
     `the Undo holds ${JSON.stringify(holds)}`);
@@ -105,12 +106,12 @@ test('post: release --plain gives the host line as said and the record as rec', 
   const c = vm.createContext({ DASH_APP: { part: (name, f) => { if (name === 'rules-moves') factory = f; } } });
   c.window = c;
   vm.runInContext(read('parts/rules-moves.js'), c);
-  let answer = `${plainSaid(['7'])}\n{"mode":"run","held":[]}`;
+  let answer = `${plainSaid(['7'], T1)}\n{"mode":"run","held":[]}`;
   const response = { ok: true, status: 200, headers: { get: () => null }, text: async () => answer };
   const { post } = factory({ ROWCOPY: { healbatch: ['Heals batch'] }, list: (v) => (Array.isArray(v) ? v : []),
     S: { ctx: { post: async () => response } } });
   const res = await post('release', ['--plain', '7'], 'o/r');
-  assert.deepEqual(plain({ said: res.said, rec: res.rec }), { said: plainSaid(['7']), rec: { mode: 'run', held: [] } });
+  assert.deepEqual(plain({ said: res.said, rec: res.rec }), { said: plainSaid(['7'], T1), rec: { mode: 'run', held: [] } });
   // The Undo's hold --released is answered the same way; read as one JSON text, it named no issue held, so the line
   // after Undo said each one stayed queued.
   const heldSaid = `conveyor: control hold --released ${T1} 7: saved`;

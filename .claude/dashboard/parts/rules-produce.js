@@ -444,15 +444,21 @@
   };
   // The record's held issues as text, or null when the record has no held list it can read.
   const heldIn = (rec) => (rec && typeof rec === 'object' && Array.isArray(rec.held) ? rec.held.map(String) : null);
-  // The issues a `release --plain` released, from the host's line (`conveyor: control release --plain <issues>: saved`,
-  // control(), conveyor/lib/control.sh: only those it released under its lock), or null for any other text.
+  // The issues the host's line `conveyor: control <head> <issues>: saved` names, or null for any other text.
   const hostNamed = (head, line) => {
     const m = new RegExp(`^conveyor: control ${head}((?: [1-9][0-9]{0,8})*): saved$`).exec(typeof line === 'string' ? line : '');
     return m ? m[1].split(' ').filter(Boolean) : null;
   };
-  const plainReleased = (line) => hostNamed('release --plain', line);
   // A time of the record's released entries (`control release` writes it in whole seconds, UTC).
   const RELEASED_AT = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/;
+  // What a `release --plain` released, from the host's line (`conveyor: control release --plain --at <time> <issues>:
+  // saved`, control(), conveyor/lib/control.sh: only those it released under its lock, and the one time it dated them
+  // with), as {at, ns}; null for any other text, such as the line of one that released none.
+  const plainReleased = (line) => {
+    const m = /^conveyor: control release --plain --at (\S+) /.exec(typeof line === 'string' ? line : '');
+    const ns = m && RELEASED_AT.test(m[1]) ? hostNamed(`release --plain --at ${m[1]}`, line) : null;
+    return ns && ns.length ? { at: m[1], ns } : null;
+  };
   // When the record rec shows the issue n released (released.<n>: its time, or {at, sum} for an issue not the owner's,
   // conveyor/lib/control.sh) and not held; else null: held again, or with no time it can read.
   const releasedAt = (rec, n) => {
@@ -464,12 +470,13 @@
   // a plain hold, RELEASE_MAX at a time, each chosen from the answer to the one before. Its Undo (orderUndo) holds again
   // those the host's line names (plainReleased), not those its record no longer holds: an issue another tab queued
   // after the answer the batch was chosen from is skipped by the host, and that Queue stays. A line it cannot read
-  // names none, so the Undo holds none of that batch again. Each one is held again with the time the record read after
-  // the release shows it released (`hold --released <time>`), and the host holds again only those still released at
-  // that time and not held, so a hold or a Queue from another tab after that read stays (orderBack). That read is a
-  // second call: another tab can hold, or hold and queue, an issue of the batch before it. One it shows held is left
-  // out. The release wrote one time for all its issues and kept the lock until that second ended (control(),
-  // conveyor/lib/control.sh), so a later release has a later time: only the issues of the earliest time are held again.
+  // names none, so the Undo holds none of that batch again. Each one is held again with the one time the host's line
+  // says the release dated them all with (`hold --released <time>`), and the host holds again only those still
+  // released at that time and not held, so a hold or a Queue from another tab since stays (orderBack). The time comes
+  // from that line, not from the record read after the release: that read is a second call, and another tab can hold
+  // and queue each issue of the batch before it, so the record shows that tab's time alone. One that read does not
+  // show released at the line's time is left out. The release kept the lock until that second ended (control(),
+  // conveyor/lib/control.sh), so a later release of one of them has a later time.
   function plainFrees(orderUndo) {
     let reheld = 0;  // the holds orderUndo has, ahead of its order-back
     const frees = (rec, left) => {
@@ -477,19 +484,21 @@
       const changed = (n) => rel[n] && typeof rel[n] === 'object' && rel[n].changed != null;
       const now = left.filter((n) => held.includes(n) && !changed(n)), first = now.slice(0, RELEASE_MAX);
       return first.length ? [['release', ['--plain'].concat(first), (res) => {
-        const got = plainReleased(res.said) || [], at = new Map();
-        first.filter((n) => got.includes(n)).forEach((n) => {
-          const t = releasedAt(res.rec, n);
-          if (t) at.set(t, (at.get(t) || []).concat(n));
-        });
-        // The times are of one form (RELEASED_AT), so the text order is the time order.
-        const t = Array.from(at.keys()).sort()[0];
-        if (t) { orderUndo.splice(reheld, 0, ['hold', ['--released', t].concat(at.get(t))]); reheld += 1; }
+        const got = plainReleased(res.said);
+        const back = got ? first.filter((n) => got.ns.includes(n) && releasedAt(res.rec, n) === got.at) : [];
+        if (back.length) { orderUndo.splice(reheld, 0, ['hold', ['--released', got.at].concat(back)]); reheld += 1; }
         return frees(res.rec, now.slice(RELEASE_MAX));
       }]] : [];
     };
     return frees;
   }
+  // Order first's words for its change (bulk): the head of the last change here that it leaves.
+  const ORDER_WHAT = 'pinned first';
+  // Whether undo, the Undo of the last change here what (steps isUndo, Rules, takes), is one of Order first an older
+  // page saved: a hold in it is a plain ['hold', [<issue>...]], which holds the issue again with no check of a hold
+  // or a Queue another tab made since. This page's Undo of Order first holds only with --released (plainFrees).
+  const orderUndoOld = (what, undo) => (String(what).startsWith(`${ORDER_WHAT} `) || undo.some((s) => s[0] === 'order-back'))
+    && undo.some((s) => s[0] === 'hold' && s[1][0] !== '--released');
   function bulk(action, xs) {
     const ns = xs.map((x) => String(x.issue)), steps = [], orderUndo = [];
     const was = list((ctl() || {}).order).map(String), to = action === 'order' ? pinnedFirst(ns) : [];
@@ -516,7 +525,7 @@
       return still === 1 ? 'Done. 1 pinned issue is still held: Queue it to build it.'
         : still ? `Done. ${still} pinned issues are still held: Queue them to build them.` : null;
     };
-    const said = { hold: 'held', release: 'queued', retry: 'retried', order: 'pinned first' }[action];
+    const said = { hold: 'held', release: 'queued', retry: 'retried', order: ORDER_WHAT }[action];
     // Hold and Queue undo each other, and Order first undoes as orderBack works it out when sent; a retry is not undone.
     // Order first moves only the issues after the pins it leaves in place at the top: one already there is not moved.
     // Its Undo holds again the issues it released, then puts the pins back; with none moved and none released there is
@@ -540,6 +549,7 @@
   // that this page has not seen yet, and the engine refuses an order with no issues. Any
   // other shape of it is refused, and nothing is sent: null. A kept whole order (['order', ...]) is the Undo an older
   // page saved: sent, it would drop each pin set since, so the last change here keeps it with no Undo (isUndo, Rules).
+  // So is a plain hold an older page saved in the Undo of Order first (orderUndoOld, lastRead in Rules).
   // The newest pins are those of the project on screen: an
   // Undo for another project is refused before it comes here (undoAsk).
   // Its holds, ['hold', ['--released', <time>, <issue>...]] (plainFrees), are sent as they are: the host holds again
@@ -602,6 +612,6 @@
     ({ RELEASE_MAX, DEPENDS_MAX, S, num, list, ctl, plural, prio, isArea, areaName, depKnown, why,
       moveOf, moveNote, say, run, send, guarded, button, HELD, IFILTERS, draw, relength } = shared);
     return { produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues, pinnedFirst,
-      bulk, orderBack, issueRow };
+      bulk, orderBack, orderUndoOld, issueRow };
   });
 })();
