@@ -3,6 +3,7 @@
 # timeout: 120
 # Engine cases: what the snapshot (lib/snapshot.sh) reads of the machine beyond the cards' records: the test slots, and
 # a bug card's proof run on main's code, a step's wait for its seat's CLI; and the rule Skip the Test step (testSkip).
+# Also the kept snapshot (commands/snapshot.sh): what a reader prints of it, and the inputs that make its writer build.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -242,4 +243,97 @@ t_snapkeptfollowup() {
   exec {lk}>&-
   [ "$s" = '[[0,true],[1,true],[2,false]]' ] \
     || fail "followup of the cards the kept snapshot adds to its belt: the follow-up card, #1 (follow-up label), #2 (plain): $s"
+}
+
+# snapage <seconds>: the kept snapshot and its build's start dated that many seconds back, and every file of the state,
+# cards and .conveyor folders that the setup and the build wrote (each an input, snapinputs) dated in 2000, so a change
+# the case makes next is the one input newer than the kept snapshot. KEPT.gh, its GitHub sum, stays as its build dated
+# it, so the writer may still keep it as current (snapsame).
+snapage() {
+  local t; printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) - $1))
+  find "$ST" "$T/$CASE/cards" "$R/.conveyor" -maxdepth 1 ! -name 'snapshot.json*' -exec touch -t 200001010000 {} + \
+    && touch -t "$t" "$ST/snapshot.json" "$ST/snapshot.json.at" || fail "the kept snapshot or its inputs could not be dated"
+}
+# snapwrote <what changed>: a plain read of the kept snapshot must start the writer, and the writer must build. The
+# build's pause hook at its copy signals the event `built`; the build lock is then taken, so no writer outlives the case.
+# The real reader and its writer, not a call of snapinputs or snapsame: only they show that the change is seen.
+snapwrote() {
+  local h=$T/$CASE/hook evp lk
+  ev_pipe built && printf '#!/bin/sh\n[ "$1" = copied ] || exit 0\necho built > %q\n' "$evp" > "$h" && chmod +x "$h" || fail "the hook could not be written"
+  CONVEYOR_SNAP_HOOK=$h loop snapshot > /dev/null || fail "the read after $1 exited non-zero"
+  ev_wait built 30 || fail "the kept snapshot was not built again after $1"
+  exec {lk}>>"$ST/snapshot.json.lock" && flock -w 120 "$lk"; exec {lk}>&-
+}
+
+# Bug it catches: the writer saw no edit in place of the pack (its test.map turned off, say), of the map file the
+# project keeps itself (test.map names it, here in .conveyor as .conveyor/engine-areas.json is), or of the release
+# run's record (`release-run stop` writes it alone), so /units and the Board kept the old map or a stopped release's
+# wait until the kept snapshot was SNAPOLD old. Each file is written in place (no rename: no folder's time moves) after
+# the kept snapshot's build, dated 20 s back (under SNAPOLD: due on a changed input alone).
+t_snapkeptinputs() {
+  local f
+  setup '[]'
+  tune '.test.map = ".conveyor/own-map.json"'
+  echo '{}' > "$R/.conveyor/own-map.json" && mkdir -p "$T/$CASE/cards/release" && echo '{}' > "$T/$CASE/cards/release/run.json" \
+    || fail "the map or the release run's record could not be written"
+  loop snapshot --fresh > /dev/null || fail "no snapshot"
+  for f in "$R/.conveyor/project.json" "$R/.conveyor/own-map.json" "$T/$CASE/cards/release/run.json"; do
+    snapage 20
+    cat "$f" > "$T/$CASE/was" && cat "$T/$CASE/was" > "$f" || fail "$f could not be written in place"
+    snapwrote "$f was written in place"
+  done
+}
+
+# Bug it catches: the writer of a snapshot due on the clock alone kept it (snapsame) while GitHub's answers, but for
+# each issue's readAt, were the same. It did not read $LANDPR, which prsync() brings to GitHub's state as it asks, so a
+# landing pull request merged on GitHub showed only after SNAPIDLE; and a read that began in a later second than the
+# records' last change can clear a resumed slice's hold (upnext.jq), which the kept snapshot still showed. The case
+# writes GitHub's answers itself (SNAPGH, its asking time in the future: nothing is asked), the issue read 60 s back and
+# the records changed 40 s back, so the kept snapshot's read is older than the records.
+t_snapkeptgh() {
+  local g t r
+  setup '[]'
+  g=$ST/snapgh; mkdir -p "$g" || fail "SNAPGH could not be made"
+  r=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' $(($(date +%s) - 60)))
+  issue 1 2026-11-01 P2 | jq -c --arg r "$r" '[. + {readAt: $r}]' > "$g/issues" || fail "the issues could not be written"
+  printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) + 3600)); touch -t "$t" "$g/at" || fail "SNAPGH/at could not be dated"
+  loop snapshot --fresh > /dev/null || fail "no snapshot"
+  printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) - 40))
+  snapage 35; touch -t "$t" "$ST/cards.jsonl" || fail "the records could not be dated"
+  echo '{"number": 7, "url": null, "merge": null, "merged": "2026-12-01T00:00:00Z", "closed": null}' > "$ST/landingpr.json"
+  snapwrote "the landing pull request was recorded merged"
+  snapage 35; touch -t "$t" "$ST/cards.jsonl" || fail "the records could not be dated"
+  r=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' $(($(date +%s) - 1)))
+  jq -c --arg r "$r" 'map(.readAt = $r)' "$g/issues" > "$g/issues.new" && mv "$g/issues.new" "$g/issues" || fail "the issues could not be read again"
+  snapwrote "the issues were read in a later second than the records' last change"
+}
+
+# Bug it catches: a land-branch card of a branch that names no issue, picked and blocked after the kept snapshot's
+# build, had no name in recordsNow (recordsnow()), so `foreman status` called it #0 and the Board showed its card id.
+t_snapkeptbranch() {
+  local lk out now
+  setup '[]'
+  loop snapshot --fresh > /dev/null || fail "no snapshot"
+  snapage 20; now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  jq -cn --arg t "$now" '({step: "picked", branch: "feat-x", title: "t"}, {step: "blocked", reason: "the branch does not merge"})
+    | {card: "c20261117T100000-r-0", issue: 0} + . + {time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", repo: "r"} | .reason //= ""' >> "$ST/cards.jsonl"
+  exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
+  out=$(loop snapshot | jq -c '[.recordsNow.blocked[] | .name]')
+  exec {lk}>&-
+  [ "$out" = '["Branch: feat-x"]' ] || fail "the name of a land-branch card blocked since the kept snapshot's build: $out"
+}
+
+# Bug it catches: after the loop restarted on new code (loop.json written since the kept snapshot's build), the reader
+# gave the new health.loop with the old health.commit, so the Board's state named the code the old loop started on.
+t_snapkeptcommit() {
+  local lk out s c=0123456789abcdef0123456789abcdef01234567
+  setup '[]'
+  loop snapshot --fresh > /dev/null || fail "no snapshot"
+  snapage 20
+  s=$(LC_ALL=C ps -o lstart= -p "$$") && read -r s <<<"$s" || fail "this shell's start could not be read"
+  jq -cn --argjson p "$$" --arg s "$s" --arg c "$c" '{pid: $p, started: $s, commit: $c, checkout: null}' > "$ST/loop.json" || fail "loop.json could not be written"
+  exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
+  out=$(loop snapshot | jq -c '[.health.loop, .health.commit]')
+  exec {lk}>&-; rm -f "$ST/loop.json"
+  [ "$out" = "[true,\"$c\"]" ] || fail "health's loop and commit, read after loop.json named a loop on commit $c: $out"
 }
