@@ -4,8 +4,9 @@
 # check (stamp, below) sees a record change. It prints the lines that
 # hooks/sources.ts parseFetch reads, one tab-separated line each:
 #   paths <the Research lane's worktree, empty when none is named> <home> <this checkout's record's repo, empty when none>
-#   ownat <ssh target> <main>: only with an own repo (below): the host file's ssh target (empty on one machine) and
-#   that record's main, where a feed's board takes own
+#   ownat <ssh target> <main>: only with an own repo (below): the host file's ssh target when the snapshots are asked
+#   over ssh, else empty (this machine, even when the host file names a target), and that record's main, where a
+#   feed's board takes own
 #   fast config | norecord | none | unread | ok <branch> <commits ahead of the default branch> <tracked files changed> <first subject>
 #   foremandir <the Foreman's folder>, then foreman <its role, waiter and watchers> (below), only where a Foreman is expected
 #   pluginbugs <how many> <file>: the plugin problems the Foreman noted (below), only when it noted one
@@ -150,9 +151,9 @@ remote=0; [ "$ok" != 0 ] || [ -z "$target" ] || [ "$rec" = 1 ] || [ "$here" -ef 
 # With them asked over ssh, the record named as this checkout's folder is this checkout's, as the map's is (maprec,
 # below); a record whose main is this checkout wins, as then remote is 0. Its lanes are read whatever feed runs. The
 # ownat line names the machine and main that own holds for, with any own: /units draws a feed's board, which can come
-# or change between fetches, with this own only when the feed is of that ssh target (one machine when there is none)
-# and its record of that name is on that main (sources.ts boardOfFeed), so it never offers this checkout's keys on a
-# board its actions do not reach. A fetch with own and no ownat line is an older engine's: /units gives no keys then.
+# or change between fetches, with this own only when the feed is of that machine (of the ssh target ownat names, or of
+# one machine when it names none, as when this checkout is a record here) and its record of that name is on that
+# main (sources.ts boardOfFeed), so it never offers this checkout's keys on a board its actions do not reach. A fetch with own and no ownat line is an older engine's: /units gives no keys then.
 [ "$remote" = 0 ] || [ "$nrec" = 0 ] || rec=1 fast=$nfast research=$nresearch own=$nown omain=$nmain
 # shellcheck disable=SC2088 # the host file's literal ~/ prefix is matched here, not expanded
 [[ $fast != "~/"* ]] || fast=$HOME/${fast#"~/"}
@@ -198,7 +199,7 @@ recat() {
   [ $# = 3 ] || return 0
   local want=''; [ "$remote" = 0 ] || want=$target
   [ "$2" = "$want" ] && [ "${3%"${3##*[!/]}"}" = "$m" ] \
-    || { echo "the card was read at ${2:-this computer} in $3, and the host file reads $1 at ${want:-this computer} in $m" >&2; return 1; }
+    || { echo "the row was read at ${2:-this computer} in $3, and the host file reads $1 at ${want:-this computer} in $m" >&2; return 1; }
 }
 # act [--from <ssh target> <main>] <repo> <action> [<arg>...]: one action of .claude/dashboard/actions.json, sent as
 # the Board sends it. With --from (a live feed's card: the machine, empty for this one, and the main its snapshot was
@@ -286,13 +287,16 @@ if [ "$mode" = stamp ]; then
   # it names (its main, its stateDir, its records' mains) and the records asked here, and each one's conveyor/state,
   # lead to (p_realpath), and the folder each such checkout is, when it is there (cd, as the engine finds it). While
   # the key stays, the next stamp reads the folders there in place of asking the engine once a record; a key that
-  # cannot be read keeps none, as with a host file that is not a file there (none, or a broken link, which the engine
-  # reads and refuses). The key is read before the engine is asked, so a change while
+  # cannot be read keeps none, as with a host file that is there and is not a file, or one that a link above it which
+  # leads nowhere hides (the engine reads and refuses both). With no host file there (p_absent, as the engine's
+  # nohost() reads it; the session reads the checkout's conveyor/host.json), the engine
+  # reads none and names each checkout's conveyor/state: the key is then the checkouts' folders alone, and a host file
+  # made later gives another key. The key is read before the engine is asked, so a change while
   # it names the folders gives the next stamp another key. A host file changed in the second the folders are named
   # keeps none (a later change in that second would keep its time), nor does a folder not named. The file's name is a
   # checksum of the records and the engine asked.
   uk=$(cksum <<<"$got") uk=${uk%% *}
-  kc='set -o pipefail; . "$1" && p_path || exit 1; h=$2; shift 2; { [ -f "$h" ] && jq -r "(.main, .stateDir, (.records | arrays | .[] | objects | .main)) | strings" "$h" || exit 1; printf "%s\n" "$@"; } | while IFS= read -r p; do p_realpath "$p" && p_realpath "$p/conveyor/state" || exit 1; printf "%s\n" "$(cd "$p" 2>/dev/null && pwd -P)"; done | tr "\n" "\t"'
+  kc='set -o pipefail; . "$1" && p_path || exit 1; h=$2; shift 2; { if [ -f "$h" ]; then jq -r "(.main, .stateDir, (.records | arrays | .[] | objects | .main)) | strings" "$h" || exit 1; elif ! p_absent "$h"; then exit 1; fi; printf "%s\n" "$@"; } | while IFS= read -r p; do p_realpath "$p" && p_realpath "$p/conveyor/state" || exit 1; printf "%s\n" "$(cd "$p" 2>/dev/null && pwd -P)"; done | tr "\n" "\t"'
   kc=$(jq -r --arg s "$kc" --arg l "$engine/conveyor/lib/portable.sh" '"bash -c \($s | @sh) _ \($l | @sh) \"$h\" \([.records[].main | @sh] | join(" "))"' <<<"$got")
   sp='nl=$(printf "\n_"); nl=${nl%_}; h=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json; sf=${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/units-dirs-'"$uk"'; hi=$(stat -L -c "%Y %d:%i" "$h" 2>/dev/null || stat -L -f "%m %d:%i" "$h" 2>/dev/null); sk=${hi%% *} sw=1 sn=; ks=$hi/$('"$kc"' 2>/dev/null) || sw=0; sc=$(cat "$sf" 2>/dev/null)$nl; kk=${sc%%"$nl"*} sc=${sc#*"$nl"} su=0; [ "$sw" = 0 ] || [ "$kk" != "$ks" ] || su=1; '
   ss='[ "$su" = 1 ] || [ "$sw" = 0 ] || [ "${sk:-0}" -ge "$(date +%s)" ] || { mkdir -p "${sf%/*}" && printf "%s\n%s" "$ks" "$sn" > "$sf.$$" && mv -f "$sf.$$" "$sf"; } 2>/dev/null; :'
@@ -304,9 +308,10 @@ if [ "$mode" = stamp ]; then
   printf 'stamps\t%s\n%s\n' "$how" "$out"; exit 0
 fi
 printf 'paths\t%s\t%s\t%s\n' "$research" "$HOME" "$own"
-# Its machine is the one `act` runs on: the ssh target only when the snapshots are asked over ssh, else this machine.
-oat=''; [ "$remote" = 0 ] || oat=$target
-[ -z "$own" ] || printf 'ownat\t%s\t%s\n' "$oat" "$omain"
+# The machine `act` runs on, and the map is read on: the ssh target only when the snapshots are asked over ssh, else
+# empty (this machine). The ownat and maphost lines name it.
+mssh=''; [ "$remote" = 0 ] || mssh=$target
+[ -z "$own" ] || printf 'ownat\t%s\t%s\n' "$mssh" "$omain"
 base=$(jq -r '.defaultBranch // "main"' .conveyor/project.json 2>/dev/null) || base=main
 if [ "$ok" != 0 ] && [ -e "$cfg" ]; then printf 'fast\tconfig\n'
 elif [ "$rec" = 0 ]; then printf 'fast\tnorecord\n'
@@ -343,8 +348,7 @@ n=0; [ -z "$fd" ] || n=$(grep '^- ' "$fd/plugin-bugs.md" 2>/dev/null | grep -vci
 # (here, or one that is this same folder) is named by its main as the feed gives it, and when the feed's stream is live
 # (a stream that is down keeps an old snapshot) and that record's snapshot has a testMap, the map is not asked: /units
 # reads it in that snapshot. Else it is asked as with no feed.
-tmcmd='' mmain='' skip=0 mssh=''
-[ "$remote" = 0 ] || mssh=$target
+tmcmd='' mmain='' skip=0
 if [ -f .conveyor/project.json ] && [ "$ok" = 0 ]; then
   if [ "$remote" = 0 ]; then mmain=$here
   else mmain=$(jq -r --arg n "$name" 'first(.records[]? | select(.repo == $n) | .main) // empty' <<<"$got" 2>/dev/null); fi
@@ -400,8 +404,9 @@ fi
 # Actions tab Pause, Resume and Stop now.
 # Of fullTest it keeps command and running, which give it Push landed and Run full test suite. Of release it keeps tag,
 # for Release without tests, and drafts, the release notes drafts in the state folder, which give it Release notes <version>.
-# Of each pushedCards row it keeps the fields of UNITS_PUSHED in dashboard_stream.py, not its landed line (about 35 KB):
-# the pane counts the cards of the open landing pull request by card and pr alone, and every row whole went past /units's size cap.
+# Of pushedCards it keeps the rows the pane counts (hooks/sources.ts prCardsOf): those of the open landing pull request
+# (health.landingPr with no merged time: its number, or a card it carried), each cut to card and pr. Every row whole,
+# its landed line about 35 KB, went past /units's size cap, and the pushes of other pull requests are never drawn.
 view='def win: if type == "object" then del(.costly) | if (.prev | type) == "object" then .prev |= win else . end else . end;
   with_entries(select(.key | IN("health", "needsYou", "belt", "landed", "landedCount", "queue", "cost", "awaitingDeploy", "suites", "snapshotAt", "recordsNow", "open", "declined", "declinedRest", "testSkip", "metrics", "pushedCards", "control", "fullTest", "release")))
   | if (.control | type) == "object" then .control |= with_entries(select(.key | IN("order", "mode"))) else . end
@@ -411,7 +416,9 @@ view='def win: if type == "object" then del(.costly) | if (.prev | type) == "obj
       | if (.rates | type) == "object" then .rates |= (with_entries(select(.key | IN("h24", "d7"))) | map_values(win)) else del(.rates) end) else del(.metrics) end
   | if (.open | type) == "object" then .open |= with_entries(select(.key | IN("umbrellas", "held"))) else . end
   | if (.recordsNow | type) == "object" then .recordsNow |= {building, waitingCount} else . end
-  | if (.pushedCards | type) == "array" then .pushedCards |= map(if type == "object" then {card, issue, pr, day, time, sha, name} else . end) else . end
+  | ([.health | objects | .landingPr | objects | select(.merged == null)] | first) as $lp
+  | if (.pushedCards | type) == "array" then .pushedCards |= map(select(type == "object" and $lp != null
+      and ((($lp.number | type) == "number" and .pr == $lp.number) or (.card as $c | any($lp.carried | arrays | .[]; . == $c)))) | {card, pr}) else . end
   | reduce ("declined", "declinedRest") as $k (.; if (.[$k] | type) == "array" then .[$k] |= map(select(type == "object" and .by == "judge") | {id, by, time}) else . end)'
 # Every record's snapshot is cut in one jq run: the records go to it as <repo> US <snapshot, empty when it failed> RS
 # (control characters that JSON text never holds), and it prints <repo> <its cut snapshot> a line. The cut runs in a

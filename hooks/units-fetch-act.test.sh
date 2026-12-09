@@ -5,7 +5,8 @@
 # control_cli.py prints for it on the host, the way the snapshots are asked: here when this checkout is a record of
 # the host file, else over ssh. Exit 0 with the host's answer on stdout is done; any other exit is refused, with the
 # reason on stderr. Bugs it catches: the action runs on the wrong machine or checkout; a refusal (by control_cli.py
-# or by the host) reads as done, or comes with no reason; a command with quotes breaks in the host's sh.
+# or by the host) reads as done, or comes with no reason; a command with quotes breaks in the host's sh. Its last
+# cases check the fetch's cut of pushedCards and stamp's cache of state folders (below).
 set -uo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd -P)
 FETCH=$DIR/units-fetch.sh
@@ -76,10 +77,10 @@ printf '%s\n' '#!/usr/bin/env bash' 'while [ "$1" = -o ]; do shift 2; done' '[ "
   'echo "$1" >> "$(dirname "$0")/targets"' 'sh -c "$2"' > "$M/bin/ssh"
 : > "$M/log"; : > "$M/bin/targets"
 same 'a feed card of another machine: refused with the reason, and nothing is asked of any host' \
-  "$(printf '\nERR the card was read at oven in %s, and the host file reads bakery at lab in %s\nexit 1' "$M/bakery" "$M/bakery") 0 0" \
+  "$(printf '\nERR the row was read at oven in %s, and the host file reads bakery at lab in %s\nexit 1' "$M/bakery" "$M/bakery") 0 0" \
   "$(act "$M/other" --from oven "$M/bakery" bakery pause) $(wc -l < "$M/bin/targets" | tr -d ' ') $(wc -l < "$M/log" | tr -d ' ')"
 same 'a feed card of the host file machine on another main: refused' \
-  "$(printf '\nERR the card was read at lab in /r/other, and the host file reads bakery at lab in %s\nexit 1' "$M/bakery")" \
+  "$(printf '\nERR the row was read at lab in /r/other, and the host file reads bakery at lab in %s\nexit 1' "$M/bakery")" \
   "$(act "$M/other" --from lab /r/other bakery pause)"
 same 'a feed card of the host file machine and main (a trailing / is the same main): sent there' \
   "$(printf 'conveyor: paused\nERR \nexit 0')" "$(act "$M/other" --from lab "$M/bakery/" bakery pause)"
@@ -89,13 +90,38 @@ same '--from with no action is refused, and nothing is asked' \
   "$(act "$M/other" --from lab "$M/bakery" bakery) $(wc -l < "$M/bin/targets" | tr -d ' ')"
 # The fetch with no live feed asks the host for each record's snapshot and cuts it there. Bug it catches: each
 # pushedCards row kept its whole landed line (about 35 KB), so 130 cards of an open landing pull request sent over
-# 4 MiB and /units refused the fetch as over its size cap. The pane counts those cards by card and pr alone.
+# 4 MiB and /units refused the fetch as over its size cap. The pane counts those cards by card and pr alone
+# (hooks/sources.ts prCardsOf). Bug it also catches: the 99 pushes of other pull requests (pr 11), which the pane never
+# reads, were kept too; the card the open one carried from a closed one (old1, pr 9) stays.
 printf '%s\n' '#!/usr/bin/env bash' \
-  "jq -cn '{health: {}, pushedCards: [range(130) | {card: \"c\(.)\", issue: ., pr: 12, landed: {line: (\"x\" * 35000)}}]}'" \
+  "jq -cn '{health: {landingPr: {number: 12, merged: null, carried: [\"old1\"]}}, pushedCards: ([range(130) | {card: \"c\(.)\", issue: ., pr: 12, landed: {line: (\"x\" * 35000)}}] + [range(99) | {card: \"u\(.)\", pr: 11}] + [{card: \"old1\", pr: 9}])}'" \
   > "$M/clone/conveyor/conveyor.sh"
 snap=$(cd "$M/bakery" && HOME=$H XDG_CONFIG_HOME=$H/.config XDG_CACHE_HOME=$H/.cache XDG_DATA_HOME=$DATA PATH=$M/bin:$PATH \
   bash "$FETCH" 2>/dev/null | sed -n 's/^bakery\t//p')
-same 'a fetch with no live feed: each pushedCards row is cut to the fields the pane reads, and the snapshot stays small' \
-  '130 c0 12 null small' \
-  "$(jq -r '[(.pushedCards | length), .pushedCards[0].card, .pushedCards[0].pr, .pushedCards[0].landed] | map(tostring) | join(" ")' <<<"$snap" 2>&1) $([ "${#snap}" -lt 65536 ] && echo small || echo "big: ${#snap} bytes")" pushed-cards-cut
+same 'a fetch with no live feed: pushedCards keeps the open pull request rows, cut to card and pr, and stays small' \
+  '131 c0 12 null null old1 small' \
+  "$(jq -r '[(.pushedCards | length), .pushedCards[0].card, .pushedCards[0].pr, .pushedCards[0].landed, .pushedCards[0].issue, .pushedCards[-1].card] | map(tostring) | join(" ")' <<<"$snap" 2>&1) $([ "${#snap}" -lt 65536 ] && echo small || echo "big: ${#snap} bytes")" pushed-cards-cut
+# stamp keeps each record's state folder in its cache folder, so the next stamp asks the engine for none. Bug it
+# catches: with only the checkout's conveyor/host.json (no host file under XDG_CONFIG_HOME), the cache key failed, no
+# cache was kept, and every stamp ran `conveyor.sh state-dir` once for each record. The engine is this copy's (one
+# machine), whose state-dir names <main>/conveyor/state with no host file.
+S=$T/solo SH=$T/solohome
+mkdir -p "$S/conveyor" "$SH"
+jq -n --arg s "$S" '{records: [{repo: "solo", main: $s}]}' > "$S/conveyor/host.json"
+sstamp() { (cd "$S" && HOME=$SH XDG_CONFIG_HOME=$SH/.config XDG_CACHE_HOME=$SH/.cache bash "$FETCH" stamp 2>&1); }
+first=$(sstamp)
+same 'stamp with only the checkout host file keeps the state folder it read' \
+  "$(cd "$S" && pwd -P)/conveyor/state" "$(sed -n 2p "$SH"/.cache/conveyor/units-dirs-* 2>&1)" stamp-cache-checkout-host
+# The next stamp reads the kept folder, not the engine: the kept one is pointed at another folder with a card line,
+# and the stamp's checksum is that folder's. (A stamp that wrote the cache and never read it gave the first checksum.)
+mkdir -p "$T/kept" && echo '{"card":"k"}' > "$T/kept/cards.jsonl"
+sf=$(printf '%s\n' "$SH"/.cache/conveyor/units-dirs-*)
+printf '%s\n%s' "$(head -n 1 "$sf")" "$T/kept" > "$sf.new" && mv -f "$sf.new" "$sf"
+kept=$(sstamp)
+same 'the next stamp reads the state folder it kept' 'differs' "$([ "$kept" != "$first" ] && echo differs || echo "same: $kept")" stamp-cache-read
+# Bug it catches: with the config folder a link that leads nowhere, the engine refuses to name a state folder (it
+# cannot tell that there is no host file), but stamp's key still read "no host file" and kept reading the old folder.
+mkdir -p "$SH/.config" && ln -s "$T/nowhere" "$SH/.config/conveyor"
+same 'with the config folder a link that leads nowhere, stamp no longer reads the folder it kept' \
+  "$first" "$(sstamp)" stamp-cache-stale-config
 [ "$fails" = 0 ]

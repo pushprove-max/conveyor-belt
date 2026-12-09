@@ -230,7 +230,6 @@ def figures_only(old, new):
 # record of the checkout (by its main), and asks the fetch for otherwise. `metrics` is cut to units_metrics, what the
 # METRICS lines draw.
 UNITS_PARTS = ('health', 'needsYou', 'belt', 'landed', 'landedCount', 'queue', 'cost', 'awaitingDeploy', 'suites', 'snapshotAt', 'testMap', 'testSkip', 'pushedCards', 'release')
-UNITS_PUSHED = ('card', 'issue', 'pr', 'day', 'time', 'sha', 'name')
 TEST_MAP_PARTS = ('state', 'done', 'of', 'started', 'why', 'sources', 'tests', 'age')
 # Each part units_snap cuts to the keys named here (testMap less its notMapped list, which grows with the project's tests).
 UNITS_SUBPARTS = {
@@ -275,11 +274,19 @@ def units_snap(snap):
     if isinstance(snap.get('metrics'), dict):
         out['metrics'] = units_metrics(snap['metrics'])
     # pushedCards: /units counts the cards that wait in the open landing pull request by card and pr alone
-    # (prCardsOf(), hooks/sources.ts). Each row also holds its whole landed line (about 35 KB), and the list keeps
-    # every card of an open pull request, so a project that merges at a release put megabytes of it in the feed and
-    # /units refused the feed as over its size cap.
+    # (prCardsOf(), hooks/sources.ts): the rows of health.landingPr with no merged time, by its number or a card it
+    # carried. Only those rows are kept, each cut to card and pr: a row also holds its whole landed line (about 35 KB),
+    # and the list keeps every card of an open pull request and the pushes of others, which /units never draws, so a
+    # project that merges at a release put megabytes of it in the feed and /units refused the feed as over its size cap.
     if isinstance(snap.get('pushedCards'), list):
-        out['pushedCards'] = [{f: x.get(f) for f in UNITS_PUSHED} if isinstance(x, dict) else x for x in snap['pushedCards']]
+        h = snap.get('health')
+        lp = h.get('landingPr') if isinstance(h, dict) else None
+        lp = lp if isinstance(lp, dict) and lp.get('merged') is None else {}
+        n = lp.get('number')
+        n = n if isinstance(n, int) and not isinstance(n, bool) else None
+        carried = lp.get('carried') if isinstance(lp.get('carried'), list) else []
+        out['pushedCards'] = [{'card': x.get('card'), 'pr': x.get('pr')} for x in snap['pushedCards']
+                              if isinstance(x, dict) and ((n is not None and x.get('pr') == n) or x.get('card') in carried)]
     for k in ('declined', 'declinedRest'):
         if isinstance(snap.get(k), list):
             out[k] = [{f: x.get(f) for f in ('id', 'by', 'time')} for x in snap[k] if isinstance(x, dict) and x.get('by') == 'judge']

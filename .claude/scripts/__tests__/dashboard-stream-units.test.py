@@ -19,14 +19,21 @@ class UnitsSnap(unittest.TestCase):
     def test_pushed_rows_keep_only_what_units_reads(self):
         row = {"card": "c1", "issue": 7, "pr": 12, "day": "2026-01-02", "time": "2026-01-02T03:04:05Z", "sha": "a" * 40,
                "name": "#7", "landed": {"track": "x" * 30000, "body": "y" * 2000}}
-        out = ds.units_snap({"pushedCards": [row] * 2000, "health": {}})
+        out = ds.units_snap({"pushedCards": [row] * 2000, "health": {"landingPr": {"number": 12, "merged": None}}})
         self.assertEqual(len(out["pushedCards"]), 2000, "a row was dropped: the pane counts the cards of the open pull request")
-        self.assertEqual((out["pushedCards"][0]["card"], out["pushedCards"][0]["pr"]), ("c1", 12))
-        self.assertNotIn("landed", out["pushedCards"][0], "the whole landed line is still in the feed")
+        self.assertEqual(out["pushedCards"][0], {"card": "c1", "pr": 12}, "a row keeps more than the card and pr the pane reads")
         self.assertLess(len(json.dumps(out)), 1_000_000, "2,000 pushed cards make the feed too large for /units")
 
-    def test_a_row_that_is_no_object_stays(self):
-        self.assertEqual(ds.units_snap({"pushedCards": [None, "x"]})["pushedCards"], [None, "x"])
+    def test_only_rows_of_the_open_pull_request_stay(self):
+        # Bug it catches: the pushes of other pull requests (pr 11), which prCardsOf() never counts, were kept in every
+        # feed snapshot; the card the open pull request carried from a closed one (old1, pr 9) is counted, so it stays.
+        rows = [{"card": "c1", "pr": 12}, {"card": "u1", "pr": 11}, {"card": "old1", "pr": 9}, None]
+        lp = {"number": 12, "merged": None, "carried": ["old1"]}
+        self.assertEqual(ds.units_snap({"pushedCards": rows, "health": {"landingPr": lp}})["pushedCards"],
+                         [{"card": "c1", "pr": 12}, {"card": "old1", "pr": 9}])
+        # With no open landing pull request (none, or it merged), the pane counts none, so none stays.
+        merged = {**lp, "merged": "2026-01-02T03:04:05Z"}
+        self.assertEqual(ds.units_snap({"pushedCards": rows, "health": {"landingPr": merged}})["pushedCards"], [])
 
 
 if __name__ == "__main__":

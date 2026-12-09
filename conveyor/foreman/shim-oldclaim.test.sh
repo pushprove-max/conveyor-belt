@@ -3,7 +3,8 @@
 # timeout: 30
 # shim.sh (waitercheck, oldclaim) and a Foreman claimed on an engine that writes no index of marked sessions.
 # Bug: once the project's pin moved to an engine with marks.sh, the shim ended each `waiter.sh --check` hook of that
-# session, as it had no index file, so its dead waiter was not started again until the turn ended.
+# session, as it had no index file, so its dead waiter was not started again until the turn ended. Also (newhook)
+# shim.sh and a plugin hook that the pinned commit, installed, does not have.
 # The shim runs from this checkout on stand-in version folders, as its choice of engine is the behaviour under test.
 set -uo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd -P)
@@ -39,7 +40,22 @@ t_oldclaim() {
   ) || exit 1
 }
 
-cases=(oldclaim)
+# A plugin hook that the project's pinned commit, installed, does not have (the plugin is newer than the pin). Bug it
+# catches: the shim said "Conveyor's guards are off" for it, while every guard that commit has still ran.
+t_newhook() {
+  CASE=newhook T=$B/newhook
+  local M=$T/main o=$T/data/conveyor/versions/$OLD out
+  ( export XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state HOME=$T/home CONVEYOR_TEST_SHM=$T/shm CLAUDE_PROJECT_DIR=$M TMPDIR=$T/tmp
+    mkdir -p "$HOME" "$T/shm" "$T/tmp" "$o/conveyor" "$M/.conveyor" && git init -q "$M" \
+      && jq -n --arg c "$OLD" '{plugin: {commit: $c}}' > "$M/.conveyor/project.json" \
+      && printf '#!/usr/bin/env bash\n' > "$o/conveyor/conveyor.sh" || fail "the fixture was not made"
+    out=$(echo '{"session_id":"s1"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" .claude/hooks/machine-service-guard.sh) \
+      || fail "the hook failed: $out"
+    [ -z "$out" ] || fail "the hook printed for a hook the installed pin does not have: $out"
+  ) || exit 1
+}
+
+cases=(oldclaim newhook)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

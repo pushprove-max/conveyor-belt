@@ -210,6 +210,15 @@ if [ -n "$look" ] && [ ! -e "$dir" ]; then
   [[ $commit =~ ^[0-9a-f]{40}$ ]] && dir=${dir%/*}/$commit && [ -f "$dir/$1" ] \
     && echo "conveyor: the project's Conveyor commit $was was not installed; the plugin's $(jq -r .plugin.follow "$pack") was taken again, and this runs on $commit" >&2
 fi
+# An installed commit (its conveyor/conveyor.sh is there) with no such path is older than this plugin copy, which names
+# a hook or skill the commit has not got: that commit runs no such guard, and every guard it has still runs, so a hook
+# passes with no notice (bug: it said the guards were off), and a skill fails with what is missing.
+if [ ! -f "$dir/$1" ] && [ -f "$dir/conveyor/conveyor.sh" ]; then
+  [ -z "${CONVEYOR_HOOK:-}" ] || exit 0
+  if [ "$follow" = 1 ]; then echo "conveyor: the project's Conveyor commit $commit has no $1; it comes with a newer commit of the plugin's $(jq -r .plugin.follow "$pack"), which the loop takes once it is published" >&2
+  else echo "conveyor: the project's Conveyor commit $commit has no $1; set plugin.commit in .conveyor/project.json to a newer commit that has it" >&2; fi
+  exit 1
+fi
 [ -f "$dir/$1" ] || off "the project's Conveyor commit $commit is not installed; run /conveyor-belt:setup"
 # This resolution is kept for the next call (cached()), the file's time set back to the second this call began, so a
 # pack or engine record written while it ran is newer than it.

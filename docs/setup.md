@@ -83,7 +83,8 @@ setup or new version writes it again. `conveyor.sh doctor` shows whether auto-up
 The plugin does nothing in a project until `/conveyor-belt:setup` runs there. A project with no
 `.conveyor/project.json` keeps its Bash, Edit, Write and AskUserQuestion calls as they were. In a project whose
 pinned commit is not installed on this machine, the guards are off, and each session shows one line that says so
-until setup installs the commit. A project that follows releases or `main` installs its engine again
+until setup installs the commit. When the plugin has a guard that the pinned commit does not have, that guard does
+not run, the other guards still run, and no line shows. A project that follows releases or `main` installs its engine again
 ([Following releases or main](#following-releases-or-main-or-pinning-a-commit)).
 
 Setup installs the newest release of the engine, and the loop runs from it. You do not clone the repository for

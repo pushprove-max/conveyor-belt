@@ -67,8 +67,8 @@ async function send($: EngineInterface, ctx: Ctx, a: Act, line: Line, undo: Act 
   const text = await $.fs.read(fetch).catch(() => undefined)
   let said: Said
   if (typeof text !== 'string' || !text.includes('"$mode" = act')) said = { text: `Not done: ${fetch} has no act mode (the project's engine is older); use the Board`, ...kept }
-  else if (a.from && (a.from.ssh === null || !a.from.main)) said = { text: 'Not done: the live feed does not name the machine or checkout of this card; use the Board', ...kept }
-  else if (a.from && !text.includes('"${1:-}" = --from')) said = { text: `Not done: ${fetch} cannot check where this card was read (the project's engine is older); use the Board`, ...kept }
+  else if (a.from && (a.from.ssh === null || !a.from.main)) said = { text: 'Not done: the live feed does not name the machine or checkout of this row; use the Board', ...kept }
+  else if (a.from && !text.includes('"${1:-}" = --from')) said = { text: `Not done: ${fetch} cannot check where this row was read (the project's engine is older); use the Board`, ...kept }
   else {
     const at = a.from ? ['--from', a.from.ssh ?? '', a.from.main] : []
     const r = await $.process.run(['bash', fetch, 'act', ...at, a.repo, a.id, ...a.args], { cwd: ctx.main, timeoutMs: ACT_MS }).catch(() => undefined)
