@@ -213,15 +213,17 @@ ownerdecided() { # <issue | card id>
 # again. An archive file that cannot be read leaves the spend not known, and gzip's error before the refusal names it. Bugs: the archived card's spend was left
 # out, so a raise below it was kept; then its build lines, which go to the archive files alone, were still left out.
 # A failed session of a card not yet blocked keeps what it spent in <worktree>.spent alone, which block() puts on the
-# card's blocked line (lib/push.sh) when unstick() ends the card: it counts as that line, dated now (one that is no JSON
-# object counts nothing, as block() keeps none of it then). Bug: the check
-# before unstick() left it out, so unstick() blocked the card and the check under the lock refused the raise.
+# card's blocked line (lib/push.sh) when unstick() ends the card: it counts as that line, dated now. One that holds no
+# single JSON object (a write cut short) leaves the spend not known, and the refusal names it. Bugs: the check
+# before unstick() left it out, so unstick() blocked the card and the check under the lock refused the raise; then a
+# partial object counted as no spend, block() dropped it as null, and the raise was kept.
 usdcheck() { # <issue> <dollars>
   local l s f c
   l=$({ stdb ask issue cards "$1" && stdb ask issue retried "$1" && endedrecs; } 2>/dev/null) \
     && for c in $(stdb ask issue cards "$1" 2>/dev/null | jq -r '.card' 2>/dev/null | sort -u); do
-      [ ! -e "$CARDS/$c.spent" ] || l+=$'\n'$(jq -c --arg c "$c" --argjson n "$1" --arg repo "$REPO" \
-        'objects | {card: $c, issue: $n, repo: $repo, step: "blocked", time: (now | todate), spent: .}' "$CARDS/$c.spent" 2>/dev/null) || :
+      [ ! -e "$CARDS/$c.spent" ] || l+=$'\n'$(jq -ces --arg c "$c" --argjson n "$1" --arg repo "$REPO" \
+        'if length == 1 and (.[0] | type) == "object" then {card: $c, issue: $n, repo: $repo, step: "blocked", time: (now | todate), spent: .[0]} else error end' "$CARDS/$c.spent" 2>/dev/null) \
+        || { echo "conveyor: what card $c spent is not known: $CARDS/$c.spent does not hold one JSON object (a write cut short?), so the raise cannot be checked; nothing changed" >&2; return 1; }
     done \
     && s=$(jq -Rcs --argjson n "$1" --arg repo "$REPO" --slurpfile a <(set -o pipefail
       { archrecs && for f in "$ARCHIVE"/retried-[0-9][0-9][0-9][0-9]-[0-9][0-9].jsonl.gz; do [ ! -e "$f" ] || gzip -dc -- "$f" || exit 1; done; } \
