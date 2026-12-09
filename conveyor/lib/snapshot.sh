@@ -11,7 +11,8 @@
 #   Before screenshot, when one was taken}], baseCommit: the commit of the Before screenshots, or beforeError: why
 #   none were taken (beforeshots(), lib/push.sh)}, and patch: the
 #   hash of its kept patch now; both null when it kept none) and blocked
-#   (every other blocked card: card, issue, title, reason: the sentence, onMain: true on a land-branch card whose
+#   (every other blocked card but one blocked to be shut at once for a privacy hit, PRIVSHUT: card, issue, title,
+#   reason: the sentence, onMain: true on a land-branch card whose
 #   branch's change is already on main (it can be shut), tail: the end of the output that failed, with its
 #   newlines, "" for none, since, waitsOn: the sibling card a split part is blocked on, whose retry its retry runs, else null; and, while a push of main has failed again on its next try, one item for it:
 #   push true, under the card of the last landing not pushed, reason naming the cards not pushed, unpushed: their
@@ -281,7 +282,7 @@
 #   lane left as it was is told its change landed however many land after it.
 # pushedCards: every card whose commit was pushed on a day of the 7 days to today, or into the open landing pull
 #   request (its pr, or health.landingPr's carried) on any day, whenever it landed (metrics.cards
-#   and landed go by the landing): card, issue, sha (its landed commit), time (the push), day (the push's day on this host, as day above), and pr (the landing pull request of Land as pr its pushed line names, absent for a push to main: /units draws the cards of the open one as waiting), and for a card of the open one (its pr, or health.landingPr's carried) landed, its entry as landed gives it, also after the day it landed. The Foreman's watcher wakes on an awaited issue's push
+#   and landed go by the landing): card, issue, sha (its landed commit), time (the push), day (the push's day on this host, as day above), and pr (the landing pull request of Land as pr its pushed line names, absent for a push to main: /units draws the cards of the open one as waiting), and for a card of the open one (its pr, or health.landingPr's carried) landed: its card, issue, title, step, time and sha as its entry of landed gives them, also after the day it landed. The Foreman's watcher wakes on an awaited issue's push
 #   from it (#4042), and names its commit from sha: landed holds only today's landings (metrics.cards' sha, each card's
 #   landed commit, names it while the push is in no pushed line yet). It holds the newest PUSHKEEP of them, by the push, and past them each card of the open one (so /units draws every card its header counts): the watcher looks once a minute, and reads
 #   HISTORY for an awaited issue that is in neither this list nor metrics.cards.
@@ -313,7 +314,8 @@
 #   open or the open issues are not listed; with none, or with it closed, when it is a case and one entry is not a
 #   card's that passed on main, and with it closed that entry is newer than the closedAt its filed item keeps,
 #   flakyclosed(), lib/flaky.sh, read again as Put back closes it, flakyreclosed(), and as each card test step reads
-#   it, flakyoff(): a case kept off again after Put back).
+#   it, flakyoff(), and by the GitHub step, flakyreopened(), which takes it off when it sees the issue open again and
+#   reads again a closing older than an entry: a case kept off again after Put back).
 # testActions: the test actions (lib/testaction.sh): seat (the Tests seat, {cli, model, effort}, else null), limit
 #   (the seconds an action may run) and actions (the newest records, running and kept, and each file's newest older
 #   judge with a verdict, newest first, each with text and textCut, the end of its text: testacts()), and allowed (the
@@ -529,7 +531,7 @@ snapfacts() {
     "cache=${XDG_CACHE_HOME:-}" "testpool=${CONVEYOR_TEST_POOL:-}" "benchsource=${CONVEYOR_BENCH_SOURCE:-}"
     "presets0=$PRESETS0" "presets=$PRESETS" "presettop=$PRESETTOP" "presetrules=$PRESETRULES" "suitetag=$(suitetag)"
     "snaphook=${CONVEYOR_SNAP_HOOK:-}" "path=$PATH" "quiet=${SNAPQUIET:-}"
-    "nightlyoff=$NIGHTLYOFF" "releasestale=$RELEASESTALE" "healsdefault=$HEALSDEFAULT")
+    "nightlyoff=$NIGHTLYOFF" "releasestale=$RELEASESTALE" "healsdefault=$HEALSDEFAULT" "privshut=$PRIVSHUT")
 }
 # history -- the lists the snapshot cuts, whole, and the card origins (HISTORY); a state with none yet has a snapshot
 # built first to write it (`conveyor.sh snapshot --fresh`, pylib.snapshot's build).

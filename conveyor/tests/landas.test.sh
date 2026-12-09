@@ -52,8 +52,8 @@ t_landpr() {
   [ "$(loop snapshot --fresh | jq -c '[[.belt[] | select(.issue == 1 or .issue == 2) | .issue], [.pushedCards[] | select(.issue == 1 or .issue == 2) | .pr]]')" = '[[],[7,7]]' ] || fail "a card pushed into the pull request is on the belt, waiting for its issue, or its pushedCards entry does not name pull request 7: $(loop snapshot --fresh | jq -c '{belt: (.belt | map({issue, state})), pushedCards}')"
   # Review of issue 1965: with the pull request open past midnight, landed (today's) no longer lists card 1, so /units
   # drew its Fix, skipped (no fix round), as done, with no title. Its pushedCards entry gives its landed entry instead.
-  out=$(CONVEYOR_NOW=$(($(date +%s) + 86400)) loop snapshot --fresh | jq -c '[([.landed[] | select(.issue == 1)] | length), (.pushedCards[] | select(.issue == 1) | .landed | [.card, .title, .track.steps[2].state])]')
-  [ "$out" = '[0,["c1","T1","skipped"]]' ] || fail "the next day, the pushedCards entry of card 1 in #7 does not give its landed entry (card, title, Fix skipped): $out"
+  out=$(CONVEYOR_NOW=$(($(date +%s) + 86400)) loop snapshot --fresh | jq -c '[([.landed[] | select(.issue == 1)] | length), (.pushedCards[] | select(.issue == 1) | .landed | [.card, .title, .step])]')
+  [ "$out" = '[0,["c1","T1","landed"]]' ] || fail "the next day, the pushedCards entry of card 1 in #7 does not give its landed entry (card, title, step): $out"
   la_eng atorigin "$sha" || fail "the commit pushed to conveyor/landing does not count as pushed: the loop would push it again"
   la_land 3; la_eng push c3 3 || fail "the third push failed"
   [ "$(cat "$STUB"/pr.* | jq -s length)" = 1 ] || fail "a second pull request was opened while one was open"

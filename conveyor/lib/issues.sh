@@ -688,6 +688,7 @@ privmask() {
 github() {
   local d=$1 i
   if i=$(openissues "$FIELDS" 2>/dev/null); then printf '%s\n' "$i" > "$d/issues.new" && mv -f "$d/issues.new" "$d/issues"
+    flakyreopened "$d/issues" || : # a flaky issue open again: its kept closing time goes (lib/flaky.sh)
   else rm -f "$d/issues"; fi
   labelled > "$d/labelled.new" && mv -f "$d/labelled.new" "$d/labelled"
   # ghwhy first, so a reader that finds gh false finds its reason.

@@ -560,7 +560,8 @@ def listsseen(path, issues, err):
 
 def adopt(f, issues, err):
     """The snapshot's adopt: new issues held in the control record before the copy (under the records' lock); False
-    when the hold could not be saved. Its list is fresh (adopted()) when the record's file (listnewer()) or its last
+    when the hold could not be saved, said on err when the lock was not free within its limit (as lockedfor() says
+    a step that ran out of time). Its list is fresh (adopted()) when the record's file (listnewer()) or its last
     hold or release (listsseen()) is older than the list, each read after the record (make())."""
     d = core.defaults(os.path.join(f.code, "lib", "control-defaults.json"))
     facts = ctlfacts(f)
@@ -581,7 +582,11 @@ def adopt(f, issues, err):
             new = make(c)
             core.write(ctl, core.dump(c), new, held, (os.path.join(f.st, "holds-dropped.jsonl"), "adopt", core.clock(f.now)), err)
         return True
-    except (TimeoutError, core.Refused):
+    except TimeoutError:
+        print(f"conveyor: the snapshot's adopt ran out of time: the card records' lock was not free within {f.locklimit} s; "
+              "the new issues are not held, and the next snapshot tries again", file=err)
+        return False
+    except core.Refused:
         return False
 
 

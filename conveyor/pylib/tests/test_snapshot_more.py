@@ -458,6 +458,26 @@ class Record(unittest.TestCase):
         r = snapmain.out(inputs(cs, ws))
         self.assertEqual([r["cost"][k] for k in ("firstGo", "firstGoCount", "firstGoOf")], [0.5, 1, 2])
 
+    def test_shut_dep_held_and_pr_card_row(self):
+        """#81 waits for #80, whose card the owner shut; p7 is pushed into the open landing pull request #12. Bugs
+        caught: with #80 held (control hold 80), shutDeps said only `retry 80`, after which #80 stays held and #81
+        still waits; and p7's pushedCards entry carried its whole landed row (reviews, track, metrics, rollout), which
+        no reader of pushedCards reads, on every poll."""
+        runs = [snapfix.card("s80", 80, "closed", "2026-11-10T01:00:00Z", "2026-11-10T02:00:00Z", reason="closed by you"),
+                snapfix.card("p7", 7, "landed", "2026-11-10T03:00:00Z", "2026-11-10T04:00:00Z", sha="abc",
+                             log=[snapfix.ln("landed", "04:00:00"), snapfix.ln("pushed", "04:10:00", pr=12)])]
+        cs, ws = metrics.cardruns(runs, snapfix.NOW, [], 60, "needs yes:")
+        i = inputs(cs, ws)
+        i["iss"].append({"number": 81, "title": "eighty-one", "labels": [], "body": "Depends on: #80"})
+        i["q"]["waiting"] = [{"issue": 81, "title": "eighty-one", "waitsFor": [80]}]
+        i["hs"]["landingPr"] = {"number": 12, "carried": []}
+        why = "#81 waits for #80, but the owner shut its card s80, so no card builds #80. Run {} to build it, or remove #80 from the Depends on: line of #81."
+        for ctl, run in (({}, "conveyor.sh retry 80"), ({"held": [80]}, "conveyor.sh control release 80, then conveyor.sh retry 80,")):
+            r = snapmain.out({**i, "control": ctl})
+            self.assertEqual([x["reason"] for x in r["needsYou"]["shutDeps"]], [why.format(run)], ctl)
+        self.assertEqual([x.get("landed") for x in r["pushedCards"]],
+                         [{"card": "p7", "issue": 7, "title": "p7", "step": "landed", "time": "2026-11-10T04:00:00Z", "sha": "abc"}])
+
 
 # Open issues that wait on each other (1 and 2; 3, 4 and 5 through 4's other repository line, open), one waiting on a
 # landed issue (6 on 9) and one on an issue that is not open (7 on 8).

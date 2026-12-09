@@ -224,9 +224,12 @@ def board(f, h):
 
 
 def bench(f, h):
-    """bench: board.json with the versions now in place of those it kept."""
+    """bench: board.json with the versions now in place of those it kept; versions null when no list can be read now
+    (board.json's is the list of the source of its last `bench swe versions`, which may be another one)."""
     b, bv = board(f, h), versionsnow(f)
-    return b if bv is None else {**(b if isinstance(b, dict) else {}), "versions": bv}
+    if b is None and bv is None:
+        return None
+    return {**(b if isinstance(b, dict) else {}), "versions": bv}
 
 
 def parts(f, h):

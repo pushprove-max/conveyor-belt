@@ -26,6 +26,9 @@ def branches(s):
     return out
 
 
+PRLANDED = ("card", "issue", "title", "step", "time", "sha")
+
+
 def pushedcards(s):
     op = s.h.get("landingPr") if isinstance(s.h.get("landingPr"), dict) else None
     out = []
@@ -41,7 +44,11 @@ def pushedcards(s):
         if isnum(p.get("pr")):
             r["pr"] = p["pr"]
         if inpr:
-            r["landed"] = s.landedrow(c)
+            # The landed row's own fields alone (PRLANDED): no reader of pushedCards reads the rest of the row (track,
+            # reviews, metrics, rollout; /units counts these rows by card and pr, hooks/sources.ts prCardsOf), which
+            # landed and the history give, and it was sent on every poll.
+            lr = s.landedrow(c)
+            r["landed"] = {k: lr.get(k) for k in PRLANDED}
         out.append(r)
     return out
 

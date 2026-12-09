@@ -159,6 +159,7 @@ snapask() { # <since> [nowait]
     # (BUILT): the snapshot reads them only then, and each question is a program or more a build (t_snapexec).
     local i; : > "$SNAPGH/at" || exit 1
     if i=$(openissues "$FIELDS" 2>/dev/null); then printf '%s\n' "$i" > "$SNAPGH/issues.new" && mv -f "$SNAPGH/issues.new" "$SNAPGH/issues"
+      flakyreopened "$SNAPGH/issues" || : # a flaky issue open again: its kept closing time goes (lib/flaky.sh)
     else rm -f "$SNAPGH/issues"; fi
     queuedfarkeep "$SNAPGH" # the other repositories' issues the waiting cards with no GitHub issue name
     [[ $i != *"\"$BUILT\""* ]] || { labelled > "$SNAPGH/labelled.new" && mv -f "$SNAPGH/labelled.new" "$SNAPGH/labelled"; }
@@ -377,9 +378,10 @@ snapkeep() {
   # build gives as it runs (that it is made anew, a set-aside record put back, the history not written) is no error:
   # the bash build gives it on fd SNAPSAY, the caller's stderr; pylib.snapshot gives it on stderr, which snapfailed
   # passes over. Either way the caller sees it before the build ends (#282), and a failure never records it.
-  # SNAPQUIET: the caller's stderr is /dev/null, which the build's own (the pipe) cannot show: no note is marked said.
+  # SNAPQUIET: the caller's stderr is /dev/null, which the build's own (the pipe) cannot show, or the background
+  # writer's log (SNAPWRITER, snapwriter), which no caller reads: no note is marked said.
   # The Python build's snaptimes line (snappytimes) goes to KEPT.err alone, not to the caller's stderr.
-  q=''; [ ! /dev/fd/2 -ef /dev/null ] || q=1
+  q=''; [ ! /dev/fd/2 -ef /dev/null ] && [ -z "${SNAPWRITER:-}" ] || q=1
   exec {e}> >(tee -- "$KEPT.err" | grep --line-buffered -v '^snaptimes ' >&2) && ep=$! || return 1
   { : > "$KEPT.at" && SNAPQUIET=$q SNAPSAY=4 SNAPCOUNTS=$c SNAPNOTES=$KEPT.notes snapbuild > "$n" && [ -s "$n" ] \
     && { [ -z "$feed" ] || snapfed "$feed" "${had[@]}" || { echo "conveyor: the watch feed folder $feed or a file in it was removed during the snapshot build; it was not kept" >&2; false; }; } \
@@ -397,7 +399,7 @@ snapkeep() {
 # (that call's build is still to come) or one is asking now (it builds next: this writer ends). A build begins SNAPGAP
 # seconds after the last one began at the soonest (KEPT is dated when that began), whichever writer made it.
 snapwriter() {
-  local due=snapdue rc
+  local due=snapdue rc SNAPWRITER=1
   while $due; do
     SNAPT=() SNAPT0=${EPOCHREALTIME/[.,]/}
     snapask "$KEPT" nowait || break
@@ -421,6 +423,16 @@ snapwriter() {
     [ "$rc" = 0 ] || break
     due=snapinputs
   done
+  snaplogkeep
+}
+# The background writer's stderr (SNAPLOG, beside KEPT): what its builds and GitHub asks say (an adopt that ran out
+# of time among them), which no caller reads, as the writer keeps none of the caller's descriptors. Only its last
+# SNAPTIMESKEEP lines are kept: cut in place when the writer ends (bash alone, no program a build).
+SNAPLOG=$KEPT.log
+snaplogkeep() {
+  local a=()
+  { mapfile -t a < "$SNAPLOG"; } 2>/dev/null || return 0
+  [ "${#a[@]}" -le "$SNAPTIMESKEEP" ] || printf '%s\n' "${a[@]: -$SNAPTIMESKEEP}" > "$SNAPLOG" 2>/dev/null || :
 }
 # The kept snapshot as a reader gets it: snapshotAt and snapshotAge (to the millisecond: the stream dates what a
 # snapshot read by it, watch.py) first, then recordsNewer, then the snapshot's own fields. recordsNewer is true when
@@ -474,6 +486,15 @@ snapheld() {
           |= (.reasons |= map(select((objects | .kind == "you") | not))
             | if .reasons == [] and (.issue | IN($qh[]) | not) then .reasons = [{kind: (if .followup == true then "parent" else "other" end)}] else . end
             | .released = ($rel[.issue | tostring] | if type == "object" then .at else . end | strings // null)) end'
+  fi
+  # The same record's held for control.held, which the Board's All open issues reads as held by you: a release and a
+  # pick between the build's copy of the record and its read of the records left the issue there while the belt
+  # showed it, and Queue was offered for it. Only the holds the record no longer has go: a hold added since the build
+  # stays out until the next build, which reads it with its cause (splitcheck() holds a split umbrella after it writes
+  # the split line, which a build that read the cards first lacks, and Queue was offered for the umbrella, which
+  # `control release` refuses). Only when the kept snapshot holds an issue (no jq else).
+  if LC_ALL=C grep -q '"held":\[[0-9]' "$KEPT"; then
+    jf+="$ch"' | if $ch == null then . else (.control | objects | select(.held | type == "array")) |= (.held |= map(select(IN($ch[])))) end'
   fi
   # The same record's now and order lists for control.now and control.order (`control now`, `control order`): a list
   # of issue numbers and card ids, or none (its defaults' empty list); any other shape leaves the kept list. Bug: a
@@ -846,9 +867,10 @@ if [ -z "$fresh" ] && [ -s "$KEPT" ]; then
     # None of the reader's descriptors stays open in the writer (the engine's own stderr, LOGFD, too): a reader that
     # reads this one's output to its end (watch.py) would wait for the writer's build.
     # Nor the feed's stages file (CONVEYOR_SNAPSTAGES, snaptime): the feed does not wait for the writer's build.
+    # Its stderr goes to SNAPLOG (snaplogkeep), not the caller's, which would keep that reader waiting.
     ( exec {LOGFD}>&-; exec {LOGFD}>/dev/null; unset CONVEYOR_SNAPSTAGES
       # shellcheck source=/dev/null # the engine's lib files, as below
-      for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || exit 1; done; names && snapwriter ) < /dev/null > /dev/null 2>&1 8>&- &
+      for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || exit 1; done; names && snapwriter ) < /dev/null > /dev/null 2>> "$SNAPLOG" 8>&- &
   fi
   snapprint; exit
 fi

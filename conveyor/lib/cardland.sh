@@ -776,7 +776,8 @@ landconflict() {
 # (afterreview(), lib/card.sh: after priv; issue 1670): nothing of it lands, and nothing waits for the owner. The hit
 # goes on the self-heals list (healsadd(), lib/followups.sh) as a possible false hit of the privacy check; then the card
 # is blocked, its work kept (block(), lib/push.sh), with a reason that starts with PRIVSHUT, which needsask() (lib/needsask.sh),
-# run beside the card, puts to no owner though it reads the block before the shut; and shut at once by the engine (shut()
+# run beside the card, puts to no owner though it reads the block before the shut, and which health's blocked (health(),
+# lib/views.sh) and the snapshot's (lineparts(), pylib/snapshot/health.py; needsYou.blocked) leave out; and shut at once by the engine (shut()
 # engine, lib/issues.sh: ENGSHUT), so `retry` can take it again. A hit that cannot be written to the list leaves the card
 # blocked for the owner, saying so.
 privshut() { # <card> <issue number> <worktree> <issue json> <the hit> <the review's number>

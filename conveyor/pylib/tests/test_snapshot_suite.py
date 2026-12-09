@@ -380,6 +380,15 @@ class Same(unittest.TestCase):
         self.assertEqual(py["bench"], {"versions": [{"name": "v0.1.0", "commit": "abc"}]})
         self.assertEqual(kept, {"key": "/nonexistent/conveyor-src 2026-11-10T12", "versions": [{"name": "v0.1.0", "commit": "abc"}]})
 
+    def test_unread_source_drops_kept_board_versions(self):
+        """Bug caught: when no list of the bench source can be read now (the origin unreachable, none kept for it),
+        the snapshot gave board.json's versions, which `bench swe versions` wrote from another source (a fork), so the
+        Board listed the fork's releases. versions must be null then, the rest of board.json kept."""
+        bench = importlib.import_module("pylib.snapshot.bench")
+        fork = {"live": None, "versions": [{"name": "v9.9.9", "commit": "f0"}], "max": 3}
+        with mock.patch.object(bench, "board", return_value=fork), mock.patch.object(bench, "versionsnow", return_value=None):
+            self.assertEqual(bench.bench(None, None), {"live": None, "versions": None, "max": 3})
+
     def test_url_source_read_again(self):
         """Bug caught: when the bench source is a URL (no folder) that git can read and versions.json holds only an
         earlier hour's list, the Python snapshot gives that stale list and does not read the source again with
