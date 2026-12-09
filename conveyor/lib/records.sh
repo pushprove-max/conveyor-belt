@@ -86,19 +86,16 @@ PYMOD='import sys
 if sys.path[:1] == [""]: del sys.path[0]
 import runpy; runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)'
 # The daemon's answer (stdb_rpc -m <module> <sock> <folder> [args], pylib/daemon.py) for stdb(), pyview(), ctlrun()
-# (lib/control.sh) and claimpy() (lib/claim.sh). Where no daemon listens on <sock> (it was killed and left its socket,
-# or the file is gone), stdb_rpc returns 69 having sent nothing and read no stdin, and the module runs in a python3 of
-# its own, as with no socket named: the call does not fail until a person unsets CONVEYOR_STDB_SOCK.
-stdbrpc() { # <module> <sock> <folder> [args]
-  local rc
-  stdb_rpc -m "$1" "$2" "${@:3}"; rc=$?
-  [ "$rc" = 69 ] || return "$rc"
-  case $1 in
-    state) python3 -S -c "$PYMOD" pylib.state "${@:3}" ;;
-    views) python3 -S -c "$PYMOD" pylib.views "${@:4}" ;; # pylib.views run on its own takes no folder
-    control | claim) python3 -S -c "$PYMOD" "pylib.$1.__main__" "${@:3}" ;;
-    *) return "$rc" ;;
-  esac
+# (lib/control.sh), claimpy() (lib/claim.sh) and snappy() (commands/snapshot.sh). Where no daemon listens on <sock> (it
+# was killed and left its socket, or the file is gone), stdb_rpc returns 69 having sent nothing and read no stdin, and
+# the caller's own command (its <n> words: a python3 of its own) runs on <folder> and the args, as with no socket named
+# (views' runs on the args alone: pylib.views run on its own takes no folder). So the call still answers while
+# CONVEYOR_STDB_SOCK names a socket no daemon listens on. With no command (<n> 0) the 69 is the caller's.
+stdbrpc() { # <module> <sock> <n> <the caller's command: n words> <folder> [args]
+  local n=$3 rc
+  stdb_rpc -m "$1" "$2" "${@:4+n}"; rc=$?
+  [ "$rc" = 69 ] && [ "$n" -gt 0 ] || return "$rc"
+  if [ "$1" = views ]; then "${@:4:n}" "${@:5+n}"; else "${@:4:n}" "${@:4+n}"; fi
 }
 # The state database (pylib/state.py, run as the module pylib.state, PYMOD above): the only reader and writer of the history files (the card records, the retried
 # lines, the declined list, the samples and the limit readings). Every line is appended, and every rewrite written,
@@ -120,9 +117,9 @@ declare -A ASKED_K=() ASKED_V=()
 stdb() {
   local q k='' t v rc run=(python3 -S -c "$PYMOD" pylib.state)
   [ -d "${CODE:-}" ] || CODE=$HERE # the card's copy, removed by its closing line written in a subshell (codeoff())
-  [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc state "$CONVEYOR_STDB_SOCK")
+  [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc state "$CONVEYOR_STDB_SOCK" "${#run[@]}" "${run[@]}")
   if [ "${1:-}" = ask ] && [ $# -ge 2 ] && [ "$2" != -o ] && [[ " $* " != *" -- "* ]]; then
-    case $2 in lines|issue|tail) t=${3:-} ;; pushes) t='cards retried' ;; samples|limit|declined) t=$2 ;; *) t=cards ;; esac
+    case $2 in lines|issue|tail) t=${3:-} ;; pushes) t='cards retried' ;; retriedcard) t=retried ;; samples|limit|declined) t=$2 ;; *) t=cards ;; esac
     for t in $t; do
       [[ $t =~ ^(cards|retried|declined|samples|limit)$ ]] || { k=''; break; }
       k+=$(p_filekey "${STATE%/*}/$t.jsonl" || echo "none ${STATE%/*}/$t.jsonl")$'\n'
@@ -202,7 +199,7 @@ skipunknown() {
     && drop=$(printf '%s' "$all" | awk -v l="$m" "$pick" | reccheck \
       | awk -F'\t' 'NR == FNR { n[FNR] = $1; next } $3 == "unknown" { print n[$1] }' <(printf '%s\n' "$nums") -) || return 1
   # Both writers stay silent when the reader stops early (stdb, above): the 2>/dev/null at the end is awk's only.
-  { printf '%s' "$all"; } 2>/dev/null | awk 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$drop") - 2>/dev/null
+  printf '%s' "$all" 2>/dev/null | awk 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$drop") - 2>/dev/null
 }
 olds() { if [ "$READ_OLD" = "$RETRIED" ] && [ -z "${DRYPICK:-}" ]; then stdb ask lines retried; else cat -- "$READ_OLD"; fi; }
 # The lines of finished cards moved out of the live records: one gzip file a month, cards-YYYY-MM.jsonl.gz, each run
@@ -283,12 +280,13 @@ cardsseen() {
 # gets its ruling again). OUTSIDEDEF is the jq function that reads them from a review line (outlines); the replay reads them with it too.
 # It prints no closing blank line, as a command substitution drops it: judged() adds it.
 # It asks the state database for the card's lines (no issue) or its issue's (a card's lines carry its issue), never
-# for the whole card records or retried lines: each review read them whole, and grew with the history.
+# for the whole card records or retried lines: each review read them whole, and grew with the history. Bug: a card
+# with no issue asked for the retried lines of issue 0, every no-issue card's.
 OUTSIDEDEF='def outlines: (.judge.outside[]?, (.judge.selfheals[]? | select(.outside == true))) | objects | select(.finding != null)
   | "- \(.finding) (ruled OUTSIDE: \(if .effect then "\(.effect): " else "" end)\(.reason))";'
 outsideruled() { # <card> <issue>
   local l
-  l=$({ if [ "$2" = 0 ]; then stdb ask card "$1"; else stdb ask issue cards "$2"; fi; stdb ask issue retried "$2"; } 2>/dev/null | jq -rR --arg c "$1" --argjson n "$2" --arg repo "$REPO" "$OUTSIDEDEF"'fromjson? | objects | select(.step == "review" and (.card == $c or (.issue == $n and $n != 0 and .repo == $repo)))
+  l=$({ if [ "$2" = 0 ]; then stdb ask card "$1"; stdb ask retriedcard "$1"; else stdb ask issue cards "$2"; stdb ask issue retried "$2"; fi; } 2>/dev/null | jq -rR --arg c "$1" --argjson n "$2" --arg repo "$REPO" "$OUTSIDEDEF"'fromjson? | objects | select(.step == "review" and (.card == $c or (.issue == $n and $n != 0 and .repo == $repo)))
     | outlines' 2>/dev/null | awk '!seen[$0]++' | tail -n 50)
   [ -z "$l" ] || printf '# Findings ruled OUTSIDE on the cards of this issue\n%s' "$l"
 }
@@ -302,8 +300,8 @@ judgeruled() { # <the review's fields>
 # written to <to>: the output of <filter> for each line, in the file's order, from a running summary of the file kept
 # beside the history (<kept>): only the lines added since the last call are parsed. Health, the Tests part and the
 # slow-test list read every line of the records whole on each call, and grew with the history. The summary's reader
-# is the snapshot's (pylib/snapshot/linesum.py, which says its format), so the two keep one format in the files they
-# share (retried.jsonl.health and retried.jsonl.tests): health's filter (HEALTHLINE, lib/views.sh) is its form health
+# is the snapshot's (pylib/snapshot/linesum.py, which says its format), so the two keep one format, each in files of
+# its own (the snapshot's are <kept>.copy, as retried.jsonl.health.copy): health's filter (HEALTHLINE, lib/views.sh) is its form health
 # (the view health of pylib.views), the Tests part's (TESTLINE, lib/testfiles.sh) its form tests, any other filter is
 # run as jq -cR.
 linesum() { # <records file> <kept> <to> <filter>
@@ -376,12 +374,15 @@ termmask() {
   # privwords() is loaded in each shell that writes a session's reply or a blocked card's comment (lib/issues.sh).
   [ -n "$t" ] && declare -F privwords >/dev/null || { printf '%s\n' "$m"; return 0; }
   w=$(privwords "$t") || return 1
-  jq -c --arg w "$w" '[$w | split("\n")[] | select(startswith("private term\t")) | ltrimstr("private term\t")] as $e
-    | ($e | map(select(test("\\s") | not) | {key: ., value: 1}) | from_entries) as $s
-    | def m: reduce ($e[] | select(test("\\s"))) as $r (.; split($r) | join("[private]"))
-        | [scan("\\s+|\\S+") | if $s[.] then "[private]" else . end] | join("");
-      reduce $ARGS.positional[] as $k (.; if has($k) then .[$k] |= walk(if type == "string" then m else . end) else . end)' --args "$@" <<<"$m"
+  jq -c --arg w "$w" "$PRIVMARKS"'[$w | split("\n")[] | select(startswith("private term\t")) | ltrimstr("private term\t") | {key: ., value: 1}] as $e
+    | reduce $ARGS.positional[] as $k (.; if has($k) then .[$k] |= walk(if type == "string" then privmarks($e; "[private]") else . end) else . end)' --args "$@" <<<"$m"
 }
+# The jq function privmask() (lib/issues.sh) and termmask() mask a text with: privmarks($e; mark), $e the words and
+# runs of words privwords() flags, each {key: the word or run, value: what it is}, and mark the text put in place of
+# one, given its value. First each run of several words, then each word.
+PRIVMARKS='def privmarks($e; mark): reduce ($e[] | select(.key | test("\\s"))) as $r (.; split($r.key) | join($r.value | mark))
+  | ($e | map(select(.key | test("\\s") | not)) | from_entries) as $m
+  | [scan("\\s+|\\S+") | if $m[.] then ($m[.] | mark) else . end] | join("");'
 # One step = one line, of no fixed size (a tail can hold many long lines), appended under the lock (locked, above),
 # so another writer's line never lands inside it.
 line() { # <card> <issue> <step> <result> [extra json]
@@ -442,8 +443,8 @@ reviewleft() { # <worktree> <reviewkeep()'s note, or "">
   if ! kepterr "$2" && [ -s "$1.err" ]; then mv -f "$1.err" "$1.err.first$s"; fi
 }
 # The files reviewleft() set aside, moved to the card's kept folder as the card ends with no block() to move them
-# (clean(), lib/push.sh): a run again that passed lands the card, and control stop ends it. Bug: clean() removed
-# them, so the first attempt's events and err were lost. One that cannot be moved stays where it is, and is said.
+# (clean(), lib/push.sh): a run again that passed lands the card, and control stop ends it. clean() then removes the
+# worktree's files, so these are moved first. One that cannot be moved stays where it is, and is said.
 leftkeep() { # <worktree>
   local d=$ST/kept/${1##*/} f
   for f in "$1".events.first "$1".events.first-* "$1".err.first "$1".err.first-*; do
@@ -458,8 +459,13 @@ unpricedleft() { # <worktree>: an earlier try with no price left its output (out
   # keeps the two. Bug: with every Codex try refused on stderr alone, a stop in a retry's wait wrote no line, and clean()
   # removed that stderr.
   local x
-  for x in "$1".out.first "$1".out.first-*; do [ ! -s "$x" ] && { [ ! -e "$x" ] || [ ! -s "$1.outerr${x#"$1.out"}" ]; } || return 0; done
+  for x in "$1".out.first "$1".out.first-*; do ! triedout "$x" "$1.outerr${x#"$1.out"}" || return 0; done
   return 1
+}
+# Whether a try's output <out> is one to keep (unpricedleft(), outkeep()): it has output, or it is there, empty, with
+# the try's stderr <outerr> beside it not empty.
+triedout() { # <out> <outerr>
+  [ -s "$1" ] || { [ -e "$1" ] && [ -s "$2" ]; }
 }
 outkeep() { # <card> <step> <the line>
   local d=$ST/kept/$1 f n=1 o oe i=1 u='' j
@@ -473,7 +479,7 @@ outkeep() { # <card> <step> <the line>
     # oe: the Codex try's stderr that outfirst() kept beside it, kept with it as <card>.<step>.outerr (-2 and on alike);
     # with one, an empty output (the API refused it before its stream began) is kept too.
     oe=$CARDS/$1.outerr${o#"$CARDS/$1.out"}
-    if { [ -s "$o" ] || { [ -e "$o" ] && [ -s "$oe" ]; }; } && { [ -n "$u" ] || [ "$o" != "$CARDS/$1.out" ]; }; then
+    if triedout "$o" "$oe" && { [ -n "$u" ] || [ "$o" != "$CARDS/$1.out" ]; }; then
       f=$d/$1.$2.out; while [ -e "$f" ]; do n=$((n + 1)); f=$d/$1.$2-$n.out; done
       # An earlier try's output is removed only once it is kept: one that could not be (a full disk) is the only copy,
       # renamed beside the card to <card>.<step>.unkept.out (-2 and on), a name that neither clean() (lib/push.sh) nor a
@@ -551,7 +557,7 @@ SPENTSTEPS='[foreach (.[] | objects) as $x ({j: {}}; .t = (if $x.step == "review
 pyview() { # <view> [<arg>...]
   local run=(python3 -S -c "$PYMOD" pylib.views)
   [ -d "${CODE:-}" ] || CODE=$HERE
-  [ "$1" = day ] || [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc views "$CONVEYOR_STDB_SOCK" "${STATE%/*}")
+  [ "$1" = day ] || [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc views "$CONVEYOR_STDB_SOCK" "${#run[@]}" "${run[@]}" "${STATE%/*}")
   PYTHONPATH="$CODE" "${run[@]}" "$@"
 }
 cardsteps() { # <card>: the card's steps spent() counts, one JSON array (with SPENTMORE); fails when its lines could not be read
@@ -583,18 +589,24 @@ spent() { # <card> <issue>
 USDFMT='def usd: (. * 100 | round) as $c | "$\($c / 100 | floor)" + (if $c % 100 == 0 then "" else ".\($c % 100 | if . < 10 then "0\(.)" else "\(.)" end)" end);'
 USDFLOOR=1
 # USDLEFT: USDBASE less [dollars] (what the earlier tries of this session spent: apitries(), lib/session.sh; 0 when
-# not a number), to the cent, so never over USDBASE; one cent when the tries spent all of it, so the cap stays on;
-# empty when USDBASE is.
+# not a number), down to the cent (1e-9: a float's error does not take a whole cent off), so never over what is left;
+# empty when USDBASE is. It fails, with USDLEFT empty, when the tries left less than a cent of USDBASE: the next try
+# does not run (apitries(), session1(), lib/session.sh). Bug: the cap was raised to one cent then (and $0.006 left
+# rounded up to it), and the retry ran past the limit.
 usdleft() { # [dollars]
-  local d=${1:-0}
+  local d=${1:-0} l
   [[ $d =~ ^[0-9]+(\.[0-9]+)?$ ]] || d=0
-  USDLEFT=''
   # shellcheck disable=SC2034 # USDLEFT is read by builder(), lib/session.sh
-  [[ ${USDBASE:-} =~ ^-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$ ]] && USDLEFT=$(jq -rn --argjson b "$USDBASE" --argjson d "$d" '[$b - $d, 0.01] | max | . * 100 | round / 100') \
-    && [[ $USDLEFT =~ ^[0-9]+(\.[0-9]+)?$ ]] || USDLEFT=''
+  USDLEFT=''
+  [[ ${USDBASE:-} =~ ^-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$ ]] \
+    && l=$(jq -rn --argjson b "$USDBASE" --argjson d "$d" '($b - $d) * 100 + 1e-9 | floor / 100 | if . > 0 then . else "none" end') || return 0
+  [ "$l" != none ] || return 1
+  [[ $l =~ ^[0-9]+(\.[0-9]+)?$ ]] && USDLEFT=$l
+  return 0
 }
 usdstop() { # <worktree>
   local c=${1##*/} n=${SEATCARD:-0} cl il r s p=0
+  # shellcheck disable=SC2034 # USDLEFT is read by builder(), lib/session.sh
   USDBASE='' USDLEFT=''
   [[ $n =~ ^[0-9]+$ ]] || n=0
   ctlread 2>/dev/null && read -r cl il r <<<"$(jq -r --arg n "$n" '[.rules.cardusd // 0, .rules.issueusd // 0, (.usdraise // {} | .[$n] // 0)] | @tsv' <<<"$CTL_V" 2>/dev/null)" \
@@ -636,12 +648,20 @@ usdstop() { # <worktree>
 # lib/run.sh, empties it as each turn starts): the first call of the turn reads the spend and writes its reading there,
 # "-" for one that failed, and each later call prints that reading and reads nothing, so a turn prices the day once.
 # A pick's commit has a file of its own (pick(), lib/pickplan.sh): it prices the day again under the records' lock.
+# The reading is written beside the file first and moved in only when that write's local day is the day its lines
+# were chosen for (n): the readers of another project (machinedaywhy(); dayfile(), pylib/snapshot/healthin.py) take
+# the file's time as the reading's day. Else the file stays empty, and the next call reads the day again. Bug: pricing
+# that ran past midnight gave yesterday's spend today's file time, and paused other projects' picks.
 dayspent() {
-  local l w=-
+  local l w=- n=${CONVEYOR_NOW:-$(date +%s)} e
   if [ -s "${DAYSPENT:-/dev/null}" ]; then w=$(<"$DAYSPENT"); [ "$w" != - ] && printf '%s\n' "$w"; return; fi
-  l=$({ recs && echo && olds; } 2>/dev/null) && l=$(pyview day "$REPO" "${CONVEYOR_NOW:-}" <<<"$l" | stepswork) \
+  l=$({ recs && echo && olds; } 2>/dev/null) && l=$(pyview day "$REPO" "$n" <<<"$l" | stepswork) \
     && l=$(jq -ce '{usd: ((.usd // 0 | numbers) + 0),unpriced: (.unpriced | numbers)}' <<<"$l" 2>/dev/null) && w=$l
-  [ -z "${DAYSPENT:-}" ] || printf '%s\n' "$w" > "$DAYSPENT" 2>/dev/null || :
+  if [ -n "${DAYSPENT:-}" ]; then
+    { printf '%s\n' "$w" > "$DAYSPENT.new" && e=$(p_stat "$DAYSPENT.new") \
+      && jq -en --argjson t "${e#* }" --argjson n "$n" '($t | strflocaltime("%F")) == ($n | strflocaltime("%F"))' >/dev/null \
+      && mv -f "$DAYSPENT.new" "$DAYSPENT"; } 2>/dev/null || rm -f "$DAYSPENT.new"
+  fi
   [ "$w" != - ] && printf '%s\n' "$w"
 }
 # The daily dollar limit, the rule dayusd of the control record (whole dollars, 0 for off): with it on and today's

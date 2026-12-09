@@ -1799,6 +1799,8 @@ doctor() {
   t=$(jq -r --argjson g "$PACKGONE" 'objects | keys_unsorted[] | select(IN($g[]))' "$PACK" 2>/dev/null) || t=''
   while IFS= read -r e; do [ -z "$e" ] || echo "note: $e is no longer used; take it out of $PACK"; done <<<"$t"
   areadoctor "$PACK" # a warning when it has no path-to-area map (lib/areas.sh)
+  # The pack's release.notesStyle, as release-prep and release read it (lib/relstyle.sh): nothing when it is not set.
+  { declare -F relstyledoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/relstyle.sh"; } && relstyledoctor || bad=1
   # The pack's test-file globs: they must find the project's tests (testcheck()).
   testcheck || bad=1
   # The Card Spine (test.cardSpine): a file of it git does not track, no card running it, a slow one (spinedoctor()).

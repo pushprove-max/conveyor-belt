@@ -73,18 +73,24 @@ ASKFILEDO='["I filed it", "It is not needed"]'
 # questions one id>: a second promise of the card (another option, or the same
 # words to another question) is an item of its own, as the ledger shows one row an id. Nothing files the issue: the owner does. Its default is none, so auto decide leaves it to the owner. --reask:
 # the same option chosen again asks again, and a like question of another card is no repeat. Prints nothing for any
-# other option; fails, with the reason on stdout naming the option not done, when the item is not added.
+# other option; fails, with the reason on stdout naming why (the ledger's error) and then the option not done, when
+# the item is not added.
 askfiling() { # <card> <option> [<question>]
-  local o q e id
+  local o q e id rc
   o=${2#"$ASKWONTFIX"}; [[ $o == "$ASKFILING"* ]] || return 0
   o=${2//[[:cntrl:]]/ }; o=${o:0:500}; q=${3:-}; q=${q//[[:cntrl:]]/ }
+  # The cause goes first, the option after: each reader of a block reason (a repeated-block note, the Board, the
+  # status) cuts a long one, and a cut that keeps the option alone hides why the card blocked. Of the ledger's error,
+  # the last line: decision.sh's own (die()) ends it, after any line of bash's, with its "decision: " mark left out.
+  # The words before the cause stay short: the cause can hold the ledger's path, and a host's path is long.
   id=$(printf '%s\n%s' "$q" "$o" | p_sha256) && [ -n "$id" ] \
-    || { echo "nothing filed the issue or card that the chosen option asks for, so the owner must file it by hand. The option: $o. Its Needs-you item got no id: the sha256 failed"; return 1; }
+    || { echo "Needs-you item got no id: the sha256 failed; so nothing filed the issue or card that the chosen option asks for, and the owner must file it by hand. The option: $o"; return 1; }
   id=file-$1-$id
   e=$(CONVEYOR_MAIN=$MAIN bash "$HERE/../.claude/scripts/decision.sh" add "$id" \
     "Card $1: the chosen option asks for an issue or a card to be filed. A card cannot file one, so nothing filed it. File it by hand.${q:+ The question: $q} The option: $o" \
     none "conveyor engine: card $1 answered" --options "$ASKFILEDO" --reask "card $1 has a new answer" 2>&1 >/dev/null) \
-    || { echo "nothing filed the issue or card that the chosen option asks for, so the owner must file it by hand. The option: $o. The decision ledger did not take the item that tells the owner: ${e//$'\n'/ }"; return 1; }
+    || { rc=$?; e=${e##*$'\n'}; e=${e#decision: }; e=${e//[[:cntrl:]]/ }; [ -n "${e// /}" ] || e="decision.sh add ended $rc, with no error text"
+      echo "ledger refused the Needs-you item: $e; so nothing filed the issue or card that the chosen option asks for, and the owner must file it by hand. The option: $o"; return 1; }
   echo "conveyor: card $1: the chosen option asks for an issue or a card to be filed; nothing filed it, so the owner is asked to, in decision $id" >&2
 }
 # One build session of <card> (each one cardbuild(), lib/card.sh, runs): session() with ASKOK, then askall(). Prints

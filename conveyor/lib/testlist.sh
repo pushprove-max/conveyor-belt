@@ -689,16 +689,20 @@ linkslive() { # <worktree>
 # there, one a line, A to Z; a link of a file to itself is left out. A link is a test file, or one case of it,
 # `<file>#<case>` (the case of letters, digits, _ and -, as the case lines of TEST_CASES name it: changecases()); a
 # link of any other shape after the # is left out, with an error that names it. A key with a * links each file it
-# matches, the * standing for any characters but / (conveyor/tests/*.test.sh: each engine case file brings
+# matches (LINKRX, lib/prompts.sh), the * standing for any characters but / (conveyor/tests/*.test.sh: each engine case file brings
 # testcountrunner.test.sh#casefnclash, the one check of a function name that two case files define; the owner,
 # 2026-11-27), and to a file it links too: bug, a change to only one other case of testcountrunner.test.sh ran that
 # case alone, not t_casefnclash, so a function name the change added that another case file defines was not checked.
+# A ** path part stands for any number of folders (src/x/** links each file under src/x, at any depth: #3175); a key
+# whose ** is not a whole part links only a file of that very name, with an error that names the key.
 # With all, each link the file holds; else only the links linkslive() keeps. With key: `<link><TAB><its key>` lines (cardlist.sh listreasons()).
 linksto() { # <worktree> [all] [key]
-  jq -Rr --arg key "${3:-}" --slurpfile m <(if [ "${2:-}" = all ]; then cat "$1/.conveyor/test-links.json"; else linkslive "$1" | grep .; fi 2>/dev/null || echo '{}') '. as $k | $m[0] | objects | to_entries[]
-    | .key as $p | select($p == $k or (($p | contains("*")) and ($k | test("^" + ($p | gsub("(?<c>[.+?^${}()|\\[\\]\\\\])"; "\\\(.c)") | gsub("\\*"; "[^/]*")) + "$"))))
-    | .value | arrays[] | strings | select(. != $k or $p != $k) | if $key == "" then . else . + "\t" + $p end' 2>/dev/null \
+  jq -Rr --arg key "${3:-}" --slurpfile m <(if [ "${2:-}" = all ]; then cat "$1/.conveyor/test-links.json"; else linkslive "$1" | grep .; fi 2>/dev/null || echo '{}') "$RX$LINKRX"'. as $k | $m[0] | objects | to_entries[]
+    | .key as $p | (if ($p | linkbad) and (.value | type) == "array" then "\u0001\t" + $p else empty end),
+      (select($p | linkof($k)) | .value | arrays[] | strings | select(. != $k or $p != $k) | if $key == "" then . else . + "\t" + $p end)' 2>/dev/null \
     | sort -u | while IFS=$'\t' read -r f k; do
+        [ "$f" != $'\001' ] \
+          || { printf '.conveyor/test-links.json: the key %s has ** inside a path part, so it links only a file of that very name: ** stands only as a whole part (a/**, a/**/b.ts)\n' "$k" >&2; continue; }
         [ -n "$f" ] && [ -f "$1/${f%%#*}" ] || continue
         [[ $f != *'#'* || ${f#*#} =~ ^[A-Za-z0-9_-]+$ ]] \
           || { printf '.conveyor/test-links.json: the link %s is no <file>#<case>, the case of letters, digits, _ and -\n' "$f" >&2; continue; }

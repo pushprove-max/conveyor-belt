@@ -2,14 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # The project pack reader (plan docs/plans/conveyor-plugin-2026-11-10.md, sections 5 and 6).
 # Usage: pack.sh check [<pack>] | get <field> [<pack>]
-#   check: exit 0 when the pack matches conveyor/schema/pack.schema.json; otherwise each mismatch on stderr, exit 1.
+#   check: exit 0 when the pack matches conveyor/schema/pack.schema.json, and the test links beside it (linkscheck())
+#          hold no bad key; otherwise each mismatch on stderr, exit 1.
 #   get:   checks the pack, then prints one field (dotted path, such as labels.built or tunables.poll): a string as it
 #          is, anything else as compact JSON; a field left out prints the schema's default, or nothing when it has none.
 #          A field the schema does not name is an error (exit 2).
 # <pack> defaults to .conveyor/project.json at the top of the git checkout holding the current directory.
 # The schema is checked with jq, not a JSON Schema library (the engine is bash + jq, plan section 4), so the schema
 # may use only the keywords in KNOWN below: a schema using another fails every check rather than going unchecked.
-# Sourced (by lib/packread.sh), it only defines SCHEMA, PACKGONE, CHECK, GET and packcheck, for a check of the pack's
+# Sourced (by lib/packread.sh), it only defines SCHEMA, PACKGONE, CHECK, GET, LINKBAD and packcheck, for a check of the pack's
 # text as read.
 set -uo pipefail
 # This file's folder by bash's own text handling, not a dirname program (a path with no slash is in the current folder).
@@ -103,7 +104,25 @@ packcheck() { # <pack> [<its text> <the schema's text>]
   fi || { echo "conveyor pack: $1: not readable JSON: $out" >&2; return 1; }
   [ -z "$out" ] || { while IFS= read -r l; do echo "conveyor pack: $1: $l"; done <<<"$out" >&2; return 1; }
 }
+# A key of .conveyor/test-links.json (the input) whose ** is not a whole path part (a/b**, **c): no link reader can
+# match it (LINKRX, lib/prompts.sh, which reads this def), and the check below refuses it. linkparts: the key's path
+# parts, two or more ** parts in a row as one, as they match the same paths (a/**/** is a/**, which matches a).
+LINKBAD='def linkbad: split("/") | any(.[]; contains("**") and . != "**");
+  def linkparts: split("/") | reduce .[] as $x ([]; if $x == "**" and .[-1:] == ["**"] then . else . + [$x] end);'
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
+
+# The test links beside the pack file <pack> (test-links.json in its folder), when there: refused (each line on
+# stderr, exit 1) when they are not one JSON object, and for each key with ** inside a path part, which it names.
+linkscheck() { # <pack>
+  local d=. f out l
+  [[ $1 != */* ]] || d=${1%/*}
+  f=$d/test-links.json
+  [ -f "$f" ] || return 0
+  out=$(jq -rs "$LINKBAD"'if length != 1 or (.[0] | type) != "object" then "not one JSON object"
+    else .[0] | keys[] | select(linkbad) | "the key \(tojson) has ** inside a path part: ** stands only as a whole part, as in a/** or a/**/b.ts" end' "$f" 2>&1) \
+    || out="not readable JSON: $out"
+  [ -z "$out" ] || { while IFS= read -r l; do echo "conveyor pack: $f: $l"; done <<<"$out" >&2; return 1; }
+}
 
 # fnclash: allow usage: defined only when pack.sh runs as its own script: sourced (commands/tests.sh), it returns above
 usage() { echo "usage: pack.sh check [<pack>] | get <field> [<pack>]" >&2; exit 2; }
@@ -116,5 +135,5 @@ case $cmd in
 esac
 pack=${1:-$(git rev-parse --show-toplevel 2>/dev/null)/.conveyor/project.json}
 packcheck "$pack" || exit 1
-[ "$cmd" = get ] || exit 0
+[ "$cmd" = get ] || { linkscheck "$pack"; exit; }
 jq -r --arg f "$field" --slurpfile s "$SCHEMA" '. as $v | $s[0] as $s | '"$GET" "$pack"

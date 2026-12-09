@@ -9,8 +9,8 @@ bytes; key: the form and a hash of the code that makes it. Only the bytes past t
 made again from the start when it is missing, has another key or another first line, or the record is shorter than
 its offset or no longer begins with the bytes it read (`retry` rewrote it).
 
-The snapshot's summaries: health() (<state>/cards.jsonl.health.copy and retried.jsonl.health), testlines()
-(cards.jsonl.tests.copy and retried.jsonl.tests) and runs() (cards.jsonl.cardruns: the card runs, by issue).
+The snapshot's summaries: health() (<state>/cards.jsonl.health.copy and retried.jsonl.health.copy), testlines()
+(cards.jsonl.tests.copy and retried.jsonl.tests.copy) and runs() (cards.jsonl.cardruns: the card runs, by issue).
 
 linesum() keeps a summary in the file format of linesum() of lib/records.sh: what a reader of the snapshot needs of
 each line of a records file (health's view of each card line, HEALTHLINE; the Tests part's, TESTLINE). Its sum is the

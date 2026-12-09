@@ -44,6 +44,7 @@ Questions (cards is the card records, retried the lines `retry` took out of them
                             the earlier declines the review's judge is given (judged(), lib/review.sh)
   tail <table> <n>          the table's last n lines
   card <card>               the card's lines in the card records
+  retriedcard <card>        the card's lines in the retried lines
   last <card>               the card's last line in the card records
   lastreview <card>         the card's last review line in the card records
   ended <card>              true when the card records hold a landed, closed or blocked line of the card, else false
@@ -80,7 +81,7 @@ except ImportError:
     from . import tables
 TABLES, MEMS, memory, connect, opened = tables.TABLES, tables.MEMS, tables.memory, tables.connect, tables.opened
 sync, mark, ondisk, syncfile = tables.sync, tables.mark, tables.ondisk, tables.syncfile
-QUESTIONS = {"lines": 1, "since": 3, "issue": 2, "declined": 3, "tail": 2, "card": 1, "last": 1, "lastreview": 1, "ended": 1, "tested": 1, "pushes": 0, "yes": 2,
+QUESTIONS = {"lines": 1, "since": 3, "issue": 2, "declined": 3, "tail": 2, "card": 1, "retriedcard": 1, "last": 1, "lastreview": 1, "ended": 1, "tested": 1, "pushes": 0, "yes": 2,
              "samples": 0, "limit": 1}
 # The daemon module (pylib/daemon.py) when it serves this one's calls (its state module's setup sets it), else None.
 DAEMON: "types.ModuleType | None" = None
@@ -307,6 +308,8 @@ def answer(db, q, a):
         return one(f'SELECT line FROM (SELECT n, line FROM "{a[0]}" ORDER BY n DESC LIMIT ?) ORDER BY n', int(a[1]))
     if q == "card":
         return one("SELECT line FROM cards WHERE card = ? ORDER BY n", a[0])
+    if q == "retriedcard":
+        return one("SELECT line FROM retried WHERE card = ? ORDER BY n", a[0])
     if q == "last":
         return one("SELECT line FROM cards WHERE card = ? ORDER BY n DESC LIMIT 1", a[0])
     if q == "lastreview":
@@ -374,7 +377,7 @@ def ask(folder, argv):
     need = set()
     for _, q, a in asks:
         need |= set(a[:1]) if q in ("lines", "since", "issue", "tail") else {"pushes": {"cards", "retried"}, "samples": {"samples"},
-                                                 "limit": {"limit"}, "declined": {"declined"}}.get(q, {"cards"})
+                                                 "limit": {"limit"}, "declined": {"declined"}, "retriedcard": {"retried"}}.get(q, {"cards"})
     # Every answer is read in the transaction that brought the tables up to date: one reading for all.
     db = opened(folder, sorted(t for t in need if t in TABLES))
     texts = [(out, "".join(l + "\n" for l in (since(db, folder, a) if q == "since" else answer(db, q, a)))) for out, q, a in asks]

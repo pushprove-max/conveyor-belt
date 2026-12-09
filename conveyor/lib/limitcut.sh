@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # How a review's `[P<n>] LIMIT CONFLICT: <the listed line> | <the input> -> <the wrong output>` finding (donotraise(),
 # lib/followups.sh) is read, the id mark of any finding, and a finding's worktree paths taken out. Sourced by
-# lib/donewhen.sh (findings()), lib/review.sh (judgemarks(), and excerpts() of lib/excerpts.sh), lib/bugproof.sh
+# lib/donewhen.sh (findings(), fixedheals()), lib/review.sh (judgemarks(), and excerpts() of lib/excerpts.sh), lib/bugproof.sh
 # (bugunlock()) and lib/pitfalls.sh (pitfallgroups()).
 # LIMITCUT is the jq def limitcut: its input is one finding line; it gives the line with the listed line taken out and
 # its leading marks ([P2], [E3]) kept, so the finding's key and citation come from its own input, output and proof.
 # The listed line is the same in each conflict with it, and a listed decline quotes its finding with it (`Proof:`, a
 # file:line, a ` | `), so the listed line ends at the last ` | ` whose part, up to the next ` | `, holds ` -> `. Any
 # other line, and a conflict with no such part, is given back whole.
-# shellcheck disable=SC2034 # LIMITCUT is read by findings() (lib/donewhen.sh), judgemarks() (lib/review.sh) and excerpts() (lib/excerpts.sh)
+# shellcheck disable=SC2034 # LIMITCUT is read by findings() and fixedheals() (lib/donewhen.sh), judgemarks() (lib/review.sh) and excerpts() (lib/excerpts.sh)
 LIMITCUT='def limitcut: sub("^(?<m>(\\[[^\\]]*\\][[:space:]]*)*)LIMIT CONFLICT:.* \\| (?=(?:(?! \\| ).)*? -> )"; "\(.m)");'
 # WTLESS is the jq def wtless($wt; $real): its input is a text; it gives the text with each <worktree>/ path ($wt) and
 # its real path ($real) taken out, so a path in a finding is read as the repository's, the same way by judgemarks()

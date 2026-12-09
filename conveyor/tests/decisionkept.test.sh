@@ -293,6 +293,43 @@ t_decideansweredhook() {
     || fail "the hook refused a Write of /x/conveyor-cards/c1-belt-7/a.answered.txt, no mark: $out"
 }
 
+# #3171 D1 and D3. Bug it catches: askfiling() put the option (up to 500 characters) before the ledger's error, so a
+# reader that cuts a block reason at 200 characters lost why the Needs-you item was not added. The option here is
+# long; the ledger is a read-only file, which cannot be written: the card still blocks, with the cause in the first 200.
+t_askfilingcause() {
+  local out r
+  DKFILE=$(jq -c '.options[2] += " \("x" * 400)"' <<<"$DKFILE") dkfollow
+  export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl; : > "$CONVEYOR_LEDGER"; chmod 444 "$CONVEYOR_LEDGER"
+  dkanswer 3; out=$(cat "$T/$CASE/run.out"); r=$(grep -m 1 'ledger refused the Needs-you item' <<<"$out")
+  [ "$(tail -n 1 <<<"$out")" = 'ask: 1' ] && [[ ${r:0:200} == *"could not append to $CONVEYOR_LEDGER"* ]] && [[ $r == *"The option: FILE: three"* ]] \
+    || fail "askowner() of $DKC answered a long FILE: option with a ledger that cannot be written did not block with the ledger's error in the first 200 characters, the option after: $out"
+}
+
+# #3171 D3. Bug it catches: askfiling() hid the cause of each refusal of decision.sh add behind a long option, or let
+# the card go on with an item the Board cannot show. Each refusal that stays possible, made in turn on one fixture:
+# a ledger that cannot be read (no ledger at), a missing ledger in a folder that cannot be written (could not create),
+# a flock that fails (could not lock), and a malformed line, which `decision.sh list` and the Board refuse too. Each
+# fails askfiling(), with that error (and the malformed line's number) in the first 200 characters of the build's
+# block reason, under a ledger path as long as a host checkout's, and adds no row.
+t_askfilingrefusals() {
+  local o d l r want
+  o="FILE: three separate cards $(printf 'x%.0s' {1..400})"
+  tcsetup; d=$T/$CASE/led/$(printf 'd%.0s' {1..40})/.claude/metrics; mkdir -p "$d/ro"
+  printf '%s\n' '{"id":"a","askedAt":"2026-11-01T00:00:00Z","question":"q","proposedDefault":"none","source":"s","answeredAt":null,"answer":null}' > "$d/locked.jsonl"
+  cp "$d/locked.jsonl" "$d/unread.jsonl"; chmod 000 "$d/unread.jsonl"; chmod 555 "$d/ro"
+  { cat "$d/locked.jsonl"; printf '%s\n' '{"id": "cut", "askedAt'; } > "$d/bad.jsonl"
+  for l in "unread.jsonl:no ledger at" "ro/decisions.jsonl:could not create" "locked.jsonl:could not lock" "bad.jsonl:malformed ledger $d/bad.jsonl (line 2)"; do
+    want=${l#*:} l=$d/${l%%:*}
+    fx_in 'export CONVEYOR_LEDGER='"$(printf '%q' "$l")"'; [[ $CONVEYOR_LEDGER != */locked.jsonl ]] || { flock() { return 1; }; export -f flock; }
+      askfiling c1-belt-7 '"$(printf '%q' "$o")"' "Split the change?"; echo "rc: $?"'
+    r=$(head -n 1 "$T/$CASE/run.out")
+    [ "$(tail -n 1 "$T/$CASE/run.out")" = 'rc: 1' ] && [[ "build: ${r:0:193}" == *"$want"* ]] && [[ $r == *"The option: FILE: three"* ]] \
+      && ! grep -q 'file-c1-belt-7' "$l" 2>/dev/null \
+      || { chmod 755 "$d/ro"; fail "askfiling() with the ledger $l (want \"$want\") did not fail with that error in the first 200 characters and no row added: $(cat "$T/$CASE/run.out")"; }
+  done
+  chmod 755 "$d/ro"; chmod 644 "$d/unread.jsonl"
+}
+
 DKFILE='{"question": "Split the change?", "options": ["Keep one card", "Keep it in a.txt", "FILE: three separate cards"]}'
 # dkfollow: tcsetup and a review follow-up of issue 7 with no GitHub issue (the FOLLOWUP label, as fufile() files
 # one), picked; its worktree holds a Claude build's decision file DKFILE, whose option 3 has the FILE: mark, and its

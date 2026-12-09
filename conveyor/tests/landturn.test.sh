@@ -17,9 +17,10 @@
 # run), else its tests passed there (tested()), that jq filter applied after. A lands in B's first landwait(), as
 # cardland() calls it, so main is at X+1 as B goes to land. In one shell of the engine: <before>; B's step, BSTEP (else
 # cardland), then "c7 <go>: <land()'s answer>" on run.out after A's "c8 landed"; "turn held" when a card still has the
-# landing turn; <after>.
+# landing turn; <after>. X holds the <file> <content> pairs of the case's TURNMAIN array too, when it sets one.
 turnland() { # <linter> <check> <ready> <before> <after>
-  setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02),$(issue 9 2026-01-03)]"; fx_wt "${BCHANGE:-echo seven >> a.txt}" a.txt $'one\ntwo\nthree\nfour\nfive\nsix'
+  setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02),$(issue 9 2026-01-03)]"
+  fx_wt "${BCHANGE:-echo seven >> a.txt}" a.txt $'one\ntwo\nthree\nfour\nfive\nsix' ${TURNMAIN[@]+"${TURNMAIN[@]}"}
   git -C "$R" worktree add -q --detach "$T/$CASE/cards/c8" main && (cd "$T/$CASE/cards/c8" && eval "${ACHANGE:-echo eight > b.txt}") \
     && git -C "$T/$CASE/cards/c8" add -A || fail "A's change could not be staged"
   local n body; for n in lint check cc; do
@@ -149,6 +150,58 @@ t_landturnother() {
     || fail "B was not refused as STALE, with no turn, then fitted and tested: $(cat "$T/$CASE/run.out")"
   [[ $(landfits c7) =~ ^'land refused stale,fit ok '(clean|threeway),$ ]] || fail "B's records do not hold land refused stale, then its fit: $(landfits c7)"
   [ "$(turnruns)" = "tests fitted," ] || fail "B's tests did not run again, or a check ran in a landing turn: $(turnruns)"
+}
+
+# The finding's proof input for the two cases below: main at X holds README.md and NOTES.md; B adds a README.md line
+# beside the one A adds, so B's change clashes in documentation alone, and a NOTES.md line under '# One'. The session
+# that brings B onto main keeps both README.md lines and moves B's NOTES.md line under '# Two', outside the conflict.
+# The patch-id has no line numbers, so B's new change has the same one as the change whose tests passed.
+docsclash() { # <B's step after its refusal> [<a step before B's Test step>]: runs turnland with B's ready file tested, then B's Test step (cardtest())
+  local TURNMAIN=(README.md $'top\nbottom' NOTES.md $'# One\n\n# Two')
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  ACHANGE="printf '%s\n' top main bottom > README.md" \
+    BCHANGE="echo seven >> a.txt && printf '%s\n' top card bottom > README.md && printf '%s\n' '# One' note '' '# Two' > NOTES.md" \
+    turnland 'exit 0' 'exit 0' '.' '' \
+    'session() { (cd "$1" && echo seven >> a.txt && printf "%s\n" top main card bottom > README.md && printf "%s\n" "# One" "" "# Two" note > NOTES.md && git add -A) && echo "{}"; }
+    checked() { :; }; '"$1"'
+    echo "whole $([ -s "$FXWT.whole" ] && echo yes || echo no)"
+    lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; treecheck() { :; }; locked() { :; }
+    ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; stepwait() { :; }; mutstep() { return 0; }; slowtests() { :; }
+    '"${2:-}"'
+    tests() { echo tests >> "$STUB/ran"; }; tmain="" away="" apart="" back=""; go=end; cardtest; echo "test rc $rc"'
+}
+
+# Bug it catches: settle() took the docs-only fit whose session moved the NOTES.md line as a merge in doubt
+# (<worktree>.whole), yet B's test pass stood (testedhere(): the same patch-id on a main that moved), so cardtest()
+# skipped the Test step.
+t_landturndocssettle() {
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  docsclash 'caught="" trc="" sec="" waitsec=0 behind="[]" ph="" vl=""; settle c7 7 "$FXWT" "Build the issue." land "{}"; echo "settle $?"'
+  [ "$(tail -n 3 "$T/$CASE/run.out" | tr '\n' ' ')" = "settle 0 whole yes test rc 0 " ] \
+    || fail "settle() did not take B's fit as a merge in doubt, or B's Test step failed: $(cat "$T/$CASE/run.out")"
+  [ "$(turnruns)" = "tests," ] || fail "B's Test step kept the pass from before the fit and ran no test: $(turnruns)"
+}
+
+# Bug it catches (E2): tests() takes <worktree>.whole away as its run starts. B's first Test step after the fit in doubt
+# gave no result (its slot pool cannot be read, in the real tests()), and settle() had written a pass on the new tree,
+# so the retry's testedhere() kept that pass and skipped the tests. No pass of a merge in doubt stands (indoubt()).
+t_landturndocsretry() {
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  docsclash 'caught="" trc="" sec="" waitsec=0 behind="[]" ph="" vl=""; settle c7 7 "$FXWT" "Build the issue." land "{}"; echo "settle $?"' \
+    'slot_pool() { return 1; }; tmain="" away="" apart="" back=""; go=end; cardtest; echo "first rc $rc $([ -e "$FXWT.whole" ] && echo whole || echo gone)"'
+  [ "$(tail -n 4 "$T/$CASE/run.out" | tr '\n' ' ')" = "settle 0 whole yes first rc 1 gone test rc 0 " ] \
+    || fail "B's first Test step did not end with no result and .whole gone, or its retry failed: $(cat "$T/$CASE/run.out")"
+  [ "$(turnruns)" = "tests," ] || fail "B's retried Test step kept the pass settle() wrote on the merge in doubt and ran no test: $(turnruns)"
+}
+
+# Bug it catches: the landing rebuild (landconflict()) of the same clash kept B's review and test pass (kept), and the
+# pass from before the rebuild stood (testedhere()), so cardtest() skipped the Test step.
+t_landturndocsfit() {
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  docsclash 'rebased="" ported="" docpass=""; landconflict; echo "fit $go kept $kept"'
+  [ "$(tail -n 3 "$T/$CASE/run.out" | tr '\n' ' ')" = "fit next kept 1 whole yes test rc 0 " ] \
+    || fail "the rebuild was not kept as a docs-only clash in doubt, or B's Test step failed: $(cat "$T/$CASE/run.out")"
+  [ "$(turnruns)" = "tests," ] || fail "B's Test step kept the pass from before the rebuild and ran no test: $(turnruns)"
 }
 
 # Bug it catches: checks that ran on in the turn held it, and every other card's landing, for as long as they ran. With

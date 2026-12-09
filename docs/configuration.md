@@ -119,6 +119,14 @@ Some pack settings that this site names:
   empty. `setup` does not ask for it: add it to the pack by hand, for example
   `"release": {"versionCommand": "sed -i.bak 's/^VERSION=.*/VERSION={version}/' app.env && rm app.env.bak"}`.
   Unset, the release changes no version file, except the plugin's own for a Claude Code plugin.
+- `release.notesStyle`: the path, from the top of your checkout, of a text file with your own layout for the release
+  notes, for example `"release": {"notesStyle": "docs/notes-style.md"}`. The file has at most 4,000 characters.
+  Conveyor reads it from the commit that it releases. The notes draft follows the file in place of the layout of
+  [Release notes](releases.md#release-notes), and the style check lets a `###` heading pass. All the other rules of
+  the notes stay on: no issue number, commit hash, path or file name, and no "Closes" line. When that commit does
+  not have the file, or the file is too long, `release-prep` and `release` stop before the draft and the suite and
+  give the setting and the file. `conveyor.sh doctor` gives the same problem. Empty or unset, the notes have the
+  layout of [Release notes](releases.md#release-notes).
 - `test.control`: test files, as paths from the top of your checkout, that tell a broken machine from a broken main.
   When a card's failing cases fail on main too, the ones of these that passed before with main's content run beside
   them. When no test passed before with main's content, as with a test command that records no passes, all of
@@ -424,7 +432,11 @@ If the change adds or changes no test file, the card runs 5 of the test files li
 
 - the test files that `.conveyor/test-links.json` links to a changed file, if your project has that file
   (`{"<file>": ["<test file>", ...]}`), and the test files that the [test map](#the-test-map) says cover it. A key
-  with a `*` links each file that it matches, and the `*` matches any characters except `/`;
+  with a `*` links each file that it matches, and the `*` matches any characters except `/`. A `**` that is a whole
+  part of the path matches zero or more folders, so `src/adapters/**` links each file under `src/adapters/` at any
+  depth, and `src/**/api.ts` links each `api.ts` under `src/`. A file that more than one key matches gets the test
+  files of each key. The pack check (`conveyor.sh doctor`) refuses a key with `**` in a part with other characters,
+  such as `a/b**`, and names the key;
 - if neither gives a test, the test files whose name holds the name of that file, from the nearest folders. For
   example, a change to `src/cart/total.js` runs the test file of `total` in `src/cart/`, not one in another folder.
 
@@ -881,6 +893,16 @@ while its entry is on the list is of the card that saw it: the next batch card o
 closes. An entry that a shut batch card gave back counts its days from that day. An entry with no date of its own is dated
 when Conveyor first checks the list, so it stays for the whole number of days. Conveyor checks the list at each turn of its loop.
 
+## Batch card size
+
+The rule `batchsize` (`rules.batchsize` in the control record) sets the most entries one batch card of the Self-heals
+list holds. The number is from 1 to 20, and 10 at first. A control record with no `rules.batchsize`, or with a value
+that does not read, gives 10. `conveyor.sh control rules batchsize=<1-20>` sets it and refuses any other value. The
+row **Batch card size** on the Rules tab sets 1, 3, 5 or 10 entries, and also shows the number in force when it is
+another. The rule applies to each batch card filed after you set it: by **File a batch card** on the Board, by
+`conveyor.sh heals batch`, and by the rules **Auto-file harm batches** and **Auto-file self-heals batches**. A card
+filed before keeps its entries. A docs sweep stays one card for its area.
+
 ## Self-heals fix
 
 The pack's `heals.fix` sets the default models of `conveyor.sh heals fix` ([Commands](commands.md)).
@@ -928,7 +950,9 @@ the raised limit of its issue), and Claude Code stops the session at that amount
 limit, Conveyor does not start the session and blocks the card, as at the limit. The reason says what is left, for
 example `stopped at the dollar limit of the card: it has $0.20 of $10 left, less than the $1 a session needs`. When
 the model API refuses a try and Conveyor tries again, the next try gets that amount less what the refused tries spent,
-never more. To let the card go on,
+never more. A build that ends with no reply and no change is resumed with that same amount. When the earlier tries left
+less than one cent of that amount, Conveyor does not try again: the card is blocked, and the reason says
+`its tries spent all that its dollar limit left`. To let the card go on,
 raise the limit or set it to `off`, and give the card back with `conveyor.sh retry <issue>`. When a step has no price, the total is
 not known and the limits are not checked: the session starts, and the log of the loop says so. The dollars a Claude Code
 session gets then count only the steps that have a price.
@@ -1778,7 +1802,7 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
 - `rules.harmbatch`: whether the loop files harm batch cards. It is off at first, and a control record with no
   `rules.harmbatch` reads as off. When it is on, the loop files one harm batch card for each area of the self-heals
   list that has parked `harm` or `cleanup` entries and no open harm batch card. A parked entry went on the list in
-  place of a follow-up. The card holds up to `rules.batchsize` (10 at first) of those entries and goes
+  place of a follow-up. The card holds up to `rules.batchsize` ([Batch card size](#batch-card-size), 10 at first) of those entries and goes
   to the queue, so you do not have to release it. The loop files it at a turn that has a free slot. When it is off,
   only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board) files one.
   `conveyor.sh control rules harmbatch=on|off` sets it
@@ -1786,7 +1810,7 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
 - `rules.healbatch`: the rule Auto-file self-heals batches. It is off at first, and a control record with no
   `rules.healbatch` reads as off. When it is on, the loop files one Self-heals batch card for each area of the
   self-heals list that has ready entries that are not harm batch entries and no open Self-heals batch card. The card
-  holds up to `rules.batchsize` (10 at first) of those entries and goes to the queue. The loop files it at a turn that has a free slot. When it is
+  holds up to `rules.batchsize` ([Batch card size](#batch-card-size), 10 at first) of those entries and goes to the queue. The loop files it at a turn that has a free slot. When it is
   off, only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board) files one.
   `conveyor.sh control rules healbatch=on|off`, or **Auto-file self-heals batches** on the Board's Rules tab, sets it,
   and a preset holds it,
@@ -2066,7 +2090,7 @@ issue. It can also set the lanes (`lanes`) and whether they lend themselves (`la
 Review account (`account`, `reviewAccount`), the fix and test fix seats (`fix`, `testFix`), Fix session
 (`fixSession`), where a collaborator's new
 issues start (`startCollaborator`), Release suite runs on (`suiteMachine`), and the rules `blockrun`, `dayusd`,
-`docsweeps`, `harmbatch`, `healbatch`, `flakyheld`, `followupdepth`, `mutwhen`, `mutmin`, `never` (Never build),
+`batchsize` (Batch card size), `docsweeps`, `harmbatch`, `healbatch`, `flakyheld`, `followupdepth`, `mutwhen`, `mutmin`, `never` (Never build),
 `serena`, `reviewsmax`, `reviewsmin` and `minorstop`. A preset saved from a project holds each of these at the project's value.
 Factory default sets the three review rules to the pack's setting. A preset never holds the per-card settings
 (`cards`), `filing`, `pickBack`, `testsFrom`, the held, released, forced or pinned issues, or the host file's settings.

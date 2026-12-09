@@ -107,6 +107,27 @@ t_rerunmergedoubt() {
   [ "$(jq -r '.refused // "none"' "$T/$CASE/cards/c7.testrec")" = none ] || fail "a merge in doubt's whole run was refused: $(cat "$T/$CASE/cards/c7.testrec")"
 }
 
+# Bug: a clash in documentation alone (README.md) whose session also edited a second Markdown file outside the
+# conflict is a merge in doubt (settle() writes <worktree>.whole), yet settle() then kept the card's test pass for the
+# new tree (tested()), so cardtest()'s testedhere() was true and the Test step, and the whole run .whole asks for,
+# was skipped. The pass must not stand: testedhere() fails, and .whole stays for tests().
+t_rerundocsdoubt() {
+  rerunwt 'echo two >> a.txt; echo card > README.md'
+  rerunstep || fail "the first test step did not pass: $(ran 1)"
+  # The card's pass as cardtest() marks it (tested()), before main moves.
+  # shellcheck disable=SC2016 # the worktree is expanded in the engine's fork
+  engine_once 'echo "{}" > "$CONVEYOR_CARDS/c7.ready"; tested "$CONVEYOR_CARDS/c7" && testedhere "$CONVEYOR_CARDS/c7"' > /dev/null 2>&1 \
+    || fail "the card's first pass was not marked tested"
+  echo main > "$R/README.md"; git -C "$R" add README.md; git -C "$R" commit -qm "main moves" || fail "main could not move"
+  # The session brings the whole change onto main: a.txt as it was, README.md resolved, and NOTES.md, outside the conflict.
+  rerunfit 'echo two >> a.txt; echo resolved > README.md; echo notes > NOTES.md'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = "settle: 0" ] && [ -s "$T/$CASE/cards/c7.whole" ] \
+    || fail "settle() did not take the docs-only clash whose session edited NOTES.md as a merge in doubt: $(cat "$T/$CASE/run.out")"
+  # shellcheck disable=SC2016 # the worktree is expanded in the engine's fork
+  ! engine_once 'testedhere "$CONVEYOR_CARDS/c7"' > /dev/null 2>&1 \
+    || fail "a merge in doubt kept the card's test pass, so cardtest() would skip the Test step: $(cat "$T/$CASE/cards/c7.ready")"
+}
+
 # Bug (issue 460: #415 ran its whole selection again each time main moved under it, though main's new commits touched
 # almost nothing its tests use). #7 changes a.txt and passes; then main changes a.txt too, and y.txt, which selects
 # c.test. The session that brings #7 onto main changes only the conflict (inconflicts()), and the run after it keeps

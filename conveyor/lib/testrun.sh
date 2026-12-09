@@ -575,7 +575,7 @@ testsel() { # <worktree> [narrow] [<from commit> <to commit>]
            git -C "$1" -c core.quotePath=false grep -lF -e "${f##*/}" 2>/dev/null | testpaths | jq -cRn --arg f "$f" '{($f): [inputs]}'
          done <<<"$rn" | jq -cs 'add // {}') || rt='{}'
   helperset "$1" "${d[@]}" # the helper modules of a test folder the change touches (hp), each a runner (rn, rt): #3095
-  out=$(jq -rn '$tm[0] as $tm | $om[0] as $om | '"$RX$SHAREDJQ"'def ls: split("\n") | map(select(. != ""));
+  out=$(jq -rn '$tm[0] as $tm | $om[0] as $om | '"$RX$LINKRX$SHAREDJQ"'def ls: split("\n") | map(select(. != ""));
       def dir: split("/")[:-1];
       def stem: base | sub("\\.[^.]*$"; "");
       # A document (.md, .txt, .rst): no test to run, though a test folder holds it (tests/speed/<page>.md, #367).
@@ -591,7 +591,7 @@ testsel() { # <worktree> [narrow] [<from commit> <to commit>]
       | ($map[0] // {} | if type == "object" then . else {} end) as $map
       | ($tm.shared // [] | INDEX(.)) as $sh
       | [$ch[] | . as $p
-         | ([$map[$p] | arrays[] | strings | select($have[.])]) as $m
+         | ([$map | to_entries[] | select(.key | linkof($p)) | .value | arrays[] | strings | select($have[.])]) as $m # each key that links it (linksto()): bug #3175, only the key that is the path
          | ([$tm.sources[$p] // [] | .[] | select($have[.])]) as $c
          | if $p == $mp then ($tm.sources // {}) as $n | ($om.sources // {}) as $o
              | {map: ($m + $c + [$o + $n | keys[] | select($o[.] != $n[.]) as $k | ($o[$k] // [])[], ($n[$k] // [])[] | select($have[.])] | unique)}

@@ -189,7 +189,7 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
 - `healsdays`: the days an entry of the self-heals list can go unfixed and unseen before it leaves the list, a whole
   number from 1 to 3650 (`conveyor.sh control rules healsdays=<days>`; [Self-heals expiry](../docs/configuration.md#self-heals-expiry)).
 - `batchsize`: the rule Batch card size, the most entries one batch card of the self-heals list holds, a whole number
-  from 1 to 20, 10 at first (`conveyor.sh control rules batchsize=<1-20>`). A card filed before a change keeps its entries.
+  from 1 to 20, 10 at first (`conveyor.sh control rules batchsize=<1-20>`, or Batch card size on the Board's Rules tab; [Batch card size](../docs/configuration.md#batch-card-size)). A card filed before a change keeps its entries.
 - `healbatch`: the rule Auto-file self-heals batches, off by default. On, the loop files a Self-heals batch card of up
   to `rules.batchsize` (10 at first) self-heals entries for each area of the self-heals list with no open Self-heals batch card
   (`conveyor.sh control rules healbatch=on|off`).
@@ -335,7 +335,7 @@ next `run` or `serve` stops those processes, says so on one line and takes the l
   issue is closed. Before that, it marks the parked findings of the self-heals list as harm, because the pick of the
   same turn reads them. The other upkeep of the self-heals list runs as one job beside the turns, and the pick does
   not wait for it. The loop starts that job when none runs, at most once a minute. A stop of the loop ends the job
-  too. A restart on new code and the end of a `run` wait for the job to end.
+  too. If the job is filing an issue, the stop first lets it record the issue's number on its list. A restart on new code and the end of a `run` wait for the job to end.
 - `turnpicks` picks an issue and starts its card, then picks again while the belt is below the cap, so one turn can fill
   the free slots. Each further pick reads the cap again from the control record, stops while a session's API-side
   error is fresh, and makes every check the first pick made. The turn ends at the first pick that starts no card, and
@@ -379,7 +379,9 @@ card on the belt are not read. The same-file check also covers cards with no Git
 of the card queue that the free slots can start, beside the cards on the belt, with or without a queued issue. Such a
 card waits only on a card on the belt, by a `Depends on:` line in its entry. When the check adds such a line, that
 turn starts only the cards the check read, and the next turn checks the others first. The next turn removes that line
-when the card or issue it names ends blocked, closed or shut, also after a `retry` of that card.
+when the card or issue it names ends blocked, closed or shut, also after a `retry` of that card. A split part never
+waits on its own parent issue: the check adds no such line, and the next turn that runs the check removes one that an
+entry has, while the parent is still open.
 
 A finished card stays in the live card records (`cards.jsonl` in the state folder) for 2 days after its last line.
 A finished card is one that was closed or shut, or one that landed and was pushed. If the card has a GitHub issue, the
@@ -3355,8 +3357,8 @@ checks and tests ran (while it was away, during its tests or before its landing)
 then. When it applies there unchanged, or merges there three-way with no conflict (the same added and removed lines;
 only the lines around them moved), its product checks run again and it lands on the tests it already passed. This is
 also true when the cards that landed since use a test file that its change also uses. A change a session had to rework
-to fit is reviewed and tested again (not one it changed only in documentation files), and one whose test files were
-merged keeping both sides is tested again. If the change no longer applies to main, it is fitted onto main as before.
+to fit is reviewed and tested again (not one it changed only in the documentation files that conflicted), and one
+whose test files were merged keeping both sides is tested again. If the change no longer applies to main, it is fitted onto main as before.
 Two changes that each passed alone can fail together. The card's tests do not run again to find this. The failure shows
 on main, as main red, and the main-red fix card fixes it.
 

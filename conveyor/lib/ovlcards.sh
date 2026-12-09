@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The same-file check's one model call and its waits on cards with no GitHub issue (sourced by lib/pick.sh, whose
 # overlap() runs them): overlapcall() judges the queued issues and cards, tcovl() writes or takes out a card's
-# `Depends on:` line, and ovlended() takes out each such line whose card or issue ended without landing.
+# `Depends on:` line, and ovlended() takes out each such line whose card or issue ended without landing, or that names
+# the entry's own parent.
 
 # The call's time limit in seconds, and the prompt it sends before the cards (overlapcall()).
 OVERLAP_TIMEOUT=90
@@ -59,7 +60,8 @@ overlapcall() { # <the queued issues, a JSON array in queue order> <the belt's i
 # The same-file check's own wait in the record of the cards with no GitHub issue (TACARDS): add puts the line
 # `Depends on: <card id>` (or `Depends on: #N` for an issue number) at the end of the body of the entry <entry id> and
 # the card id or number in its ovlDeps; drop takes out that line and that item, only one ovlDeps lists. A line the body
-# has already is not added or listed, so a drop never takes out a line the check did not write. testpick()
+# has already is not added or listed, so a drop never takes out a line the check did not write. Nor is the entry's
+# own parent (its `parent`: a split part's umbrella, which waits for its parts): both would wait with no end. testpick()
 # (lib/testaction.sh) waits on the line. One writer at a time, as tcadd() is. Fails when the record cannot be locked,
 # read or written, or has no entry <entry id>.
 tcovl() { # add|drop <entry id> <card id, or issue number>
@@ -68,7 +70,7 @@ tcovl() { # add|drop <entry id> <card id, or issue number>
   rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) && jq -e --arg e "$2" 'any(.[]; .id == $e)' <<<"$rec" >/dev/null || { exec {lock}>&-; return 1; }
   jq -c --arg o "$1" --arg e "$2" --arg d "$3" '($d | if test("^[0-9]+$") then tonumber else . end) as $v | ("Depends on: " + if ($v | type) == "number" then "#\($v)" else $v end) as $l
     | {cards: map(if .id != $e then . else (.body // "" | split("\n")) as $b | (.ovlDeps // [] | arrays) as $w
-      | if $o == "add" then (if ($b | index([$l])) != null then . else .body = ((.body // "") + "\n" + $l) | .ovlDeps = ($w + [$v] | unique) end)
+      | if $o == "add" then (if ($b | index([$l])) != null or $v == .parent then . else .body = ((.body // "") + "\n" + $l) | .ovlDeps = ($w + [$v] | unique) end)
         elif ($w | index([$v])) == null then .
         else .body = ($b | map(select(. != $l)) | join("\n")) | .ovlDeps = ($w - [$v]) | if .ovlDeps == [] then del(.ovlDeps) else . end end end)}' <<<"$rec" > "$TACARDS.new" \
     && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; exec {lock}>&-; return 1; }
@@ -76,7 +78,8 @@ tcovl() { # add|drop <entry id> <card id, or issue number>
 }
 # The waits the same-file check put on cards with no GitHub issue (overlap(), lib/pick.sh: each entry's ovlDeps) whose
 # card or issue ended without landing go: a card id whose lines have a blocked or closed line and no landed one; an
-# issue no longer open, or whose newest card has such lines. The lines of the retried cards are read too: a retry
+# issue no longer open, or whose newest card has such lines; the entry's own parent (tcovl() no longer adds it, but a
+# record can hold one from before). The lines of the retried cards are read too: a retry
 # (`conveyor.sh retry`) moves a blocked card's lines there. Else the card would wait on it with no end. A line that
 # cannot be taken out, or a retried file that cannot be read, is said in the log, and the next turn tries again.
 ovlended() { # <open issues json> <the card records' lines>
@@ -90,7 +93,7 @@ ovlended() { # <open issues json> <the card records' lines>
     | def over: any(.[]; .step | IN("blocked", "closed")) and all(.[]; .step != "landed");
     $r[0].cards[]? | objects | select(.id | strings) | .id as $e | (.ovlDeps // [] | arrays)[] as $x
     | select(if ($x | type) == "string" then any($g[]; .[0].card == $x and over)
-      elif ($x | type) == "number" then ($open != null and ($open | index([$x])) == null) or ([$g[] | select(.[0].issue == $x)] | max_by(.[0].time) // null | . != null and over)
+      elif ($x | type) == "number" then $x == .parent or ($open != null and ($open | index([$x])) == null) or ([$g[] | select(.[0].issue == $x)] | max_by(.[0].time) // null | . != null and over)
       else false end)
     | "\($e)\t\($x)"' 2>/dev/null)
 }

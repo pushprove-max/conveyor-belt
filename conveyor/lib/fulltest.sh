@@ -614,12 +614,18 @@ relsections() { # <commit>
   git show "$1:README.md" 2>/dev/null | sed -nE 's/^##[[:space:]]+(.*[^[:space:]])[[:space:]]*$/\1/p'
 }
 # 0 when every heading of the draft <file> (a line that starts with "#", whatever its level, but the title "# <version>")
-# names a README section of <commit>; else 1, with why on stdout.
+# names a README section of <commit>, or, with the pack's release.notesStyle (relstyle(), lib/relstyle.sh), is text
+# the style file holds: a heading of the project's own layout, which the model did not make up; else 1, with why on stdout.
 relheadsrefuse() { # <commit> <file> <version>
-  local h
+  local h s l k=''
   h=$(grep -E '^#' "$2" | grep -vxE "#[[:space:]]+${3//./\\.}[[:space:]]*" | sed -E 's/^#+[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/' \
     | grep -vxFf <(relsections "$1") || [ $? = 1 ]) || { echo "the draft's headings could not be read"; return 1; }
-  [ -z "$h" ] || { echo "the draft has headings that name no section of the README: $(paste -sd ';' - <<<"$h")"; return 1; }
+  s=$(relstyle "$1") || { echo "$s"; return 1; }
+  if [ -n "$s" ]; then
+    while IFS= read -r l; do [ -z "$l" ] || grep -qF -- "$l" <<<"$s" || k+=$l$'\n'; done <<<"$h"
+    h=${k%$'\n'}
+  fi
+  [ -z "$h" ] || { echo "the draft has headings that name no section of the README${s:+ and are not in the file of release.notesStyle}:$(paste -sd ';' - <<<"$h")"; return 1; }
 }
 # `release-run stop` (commands/release-prep.sh). The run under way ended: its record's pid and every process of the run (relreap()). Only a pid that runs
 # conveyor.sh is taken, so a record left by a run that died names no other process. A process of the run relreap cannot
@@ -722,7 +728,8 @@ relstopwaiting() { # [<version> | <since>]
 # the Board's File on GitHub filed from a landed one of those cards (cardissue(): filed in its entry) is not a fix of its own. The
 # record's fixes lists them by number, each with its state: landed (a card of it landed), open, or closed (closed with
 # no landed card). When there is at least one, each one has landed and no card in the card records is open, it starts
-# `release-run prep <version>` (its record's by: "fixes landed") once: the red record's restarted says when. A fix
+# `release-run prep <version>` (its record's by: "fixes landed") once, or `release-run <version>`, the suite then the
+# release, when a full release-run started the red run (its record's full): the red record's restarted says when. A fix
 # closed with no landed card holds the run, and fixes names it. So does a landed fix whose commit is not yet in the
 # commit release-prep would run the suite on (relhead(), lib/push.sh: the remote's head, or that of LANDING with Merge PR
 # release): a push still owed, or a pull request of Land as pr not merged. The record is read, and the issues and
@@ -805,9 +812,14 @@ relfixgo() { # <record file> <record> <since> <version> <fixes> <fixesOwn> <busy
     return 0
   fi
   [ -n "$(jq -r '.restarted // empty' <<<"${go:-null}")" ] || return 0
-  echo "conveyor: each fix card of release $v's failed suite has landed ($(jq -r 'map(if .issue == null then .card else "#\(.issue)" end) | join(", ")' <<<"$fx")): release-prep $v starts again" >&2
+  # A red run a full `release-run` started (its record's full, relstart()) starts again full: the suite, then the
+  # release, with no --anyway, so each refusal of release stays. Any other one (prep, or an older engine's record with
+  # no full) starts release-prep alone.
+  local how=(prep) then=''
+  if jq -e '.full == true' <<<"$r" > /dev/null 2>&1; then how=() then=", then release $v once its suite passes"; fi
+  echo "conveyor: each fix card of release $v's failed suite has landed ($(jq -r 'map(if .issue == null then .card else "#\(.issue)" end) | join(", ")' <<<"$fx")): release-prep $v starts again$then" >&2
   # 4>&-: the machine's lock (mlocked(), lib/pick.sh) is not the run's to keep.
-  CONVEYOR_RELEASE_BY='fixes landed' bash "$HERE/conveyor.sh" release-run prep "$v" < /dev/null 4>&- && return
+  CONVEYOR_RELEASE_BY='fixes landed' bash "$HERE/conveyor.sh" release-run "${how[@]}" "$v" < /dev/null 4>&- && return
   # The release-run was refused and started nothing (the lock was held a moment, as by a `release-run stop`): the mark
   # is taken off the record it left as it was, so the next pass starts the run again and a stop can end its wait;
   # marked, the run would never start.

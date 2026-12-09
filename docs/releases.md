@@ -266,8 +266,12 @@ and the checks read that commit. A checkout of the `conveyor/landing` branch its
 head of `main` on GitHub, as without the rule, and the release merges nothing. When a check stops the release, the
 pull request stays open. When all checks pass and the pull request is open, step 5 merges the pull request and moves
 your local `main` to the merged `main` on GitHub. Step 6 then works on top of the merge: the release commit follows
-it, and the tag is on that commit. With no open pull request, step 6 works on the head of `main`. When `main` on GitHub has a commit that
-`conveyor/landing` does not have, the release stops before the merge. When GitHub refuses the merge, the release
+it, and the tag is on that commit. When your local `main` does not reach the merge commit that GitHub shows for the
+pull request, the release tries one more time to move it there. When `main` is still behind the merge, the release
+stops before any commit or tag, and names the merge. The pull request stays merged: move your local `main` to the merge
+and run the release again. When the push fails after the merge, the message names the merge. With no open pull request, step 6 works on the head of `main`. When `main` on GitHub has a commit that
+`conveyor/landing` does not have, the release stops before the merge. The release merges only the pull request that
+the checks read. When a different pull request is open by then, the release stops and merges nothing. When GitHub refuses the merge, the release
 stops with GitHub's reason, and the pull request stays open.
 
 ## Where the suite runs
@@ -373,11 +377,20 @@ With the Rules tab's **Release fix cards** On, a fix card has no GitHub issue (`
 `conveyor.sh serve` reads these cards again after each wait of the `tunables.idle` setting in the pack. It reads only
 the issues filed after the failed suite ended. The record of the run (`release/run.json` in the cards folder) lists
 them under `fixes`, each with its state: `open`, `landed`, or `closed` (closed with no landed card). When each fix
-card has landed, its commit is in the commit that step 4 tests, and no card is on the belt, Conveyor runs
-`conveyor.sh release-run prep <version>` itself, one time. With Land as `pr` and the rule Merge PR set to `button` or
+card has landed, its commit is in the commit that step 4 tests, and no card is on the belt, Conveyor starts a new run
+itself, one time. The kind of new run comes from the kind of failed run:
+
+- The failed run was `conveyor.sh release-run <version>`: Conveyor runs `conveyor.sh release-run <version>`. The suite
+  runs, and when it passes, the release goes out. Each refusal of `release` still applies.
+- The failed run was `conveyor.sh release-run prep <version>`: Conveyor runs `conveyor.sh release-run prep <version>`.
+  The suite runs, and nothing is released. The watcher's line says `suite of release <version> passed`, then
+  `nothing released`.
+
+The record of the run says `full: true` for a full `release-run`. A record with no `full` gets `release-run prep`. With Land as `pr` and the rule Merge PR set to `button` or
 `idle`, step 4 tests `main` on GitHub, so this waits until the pull request is merged. While a `conveyor.sh
 machine-restart` waits, this waits too, and starts after the restart. The record of the new run says `by: "fixes landed"`. The run uses the passes of the earlier suite, as step 4 does. A
-fix card that was closed with no landed card stops this. Then run step 4 again yourself.
+fix card that was closed with no landed card stops this. Then run the same kind of run again yourself: the watcher's
+line names it, `release-run <version>` or `release-run prep <version>`.
 
 A landed fix card's commit can be missing from the commit that step 4 tests for a short time: the push to GitHub has
 not ended, or a pull request is not merged. Then the run does not start yet, and Conveyor looks again after the next
@@ -549,3 +562,21 @@ folder. The release commit writes that draft as `docs/releases/<version>.md`.
 
 `conveyor.sh release` and `conveyor.sh release-prep` check the notes for a `###` heading, an issue number, a commit
 hash, a path or file name, and "Closes". When they find one, they stop and give the line and the rule.
+
+### Your own layout
+
+To give the notes your own layout, for example `###` area headings and bullets that start with a bold name, write
+the layout in a text file in your repository and set `release.notesStyle` in `.conveyor/project.json` to its path
+([Configuration](configuration.md)). The file has at most 4,000 characters, and Conveyor reads it from the commit
+that it releases. Then:
+
+- The notes draft follows the file in place of the first three rules above and the rule on changes that a user does
+  not see. Each heading of the draft is a README section name or a heading that your file names, for example
+  `### Behind the scenes`. Its lines still name no file, path, issue or commit.
+- The check lets a `###` heading pass. It still stops on an issue number, a commit hash, a path or file name, and
+  "Closes", also in notes that you write yourself.
+- When the commit does not have the file, or the file has more than 4,000 characters, `release-prep` and `release`
+  stop before the draft and the suite, and give the setting and the file. `conveyor.sh doctor` gives the same
+  problem.
+
+With no `release.notesStyle`, or an empty one, the notes have the layout above.

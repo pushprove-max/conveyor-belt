@@ -3,7 +3,8 @@
 # timeout: 60
 # Engine cases: the restart of a red release run once each fix card has landed (relfixes(), lib/fulltest.sh), while
 # the commit the suite would run on (relhead(), lib/push.sh: here the remote's main) does not hold a landed fix's
-# commit yet: the hold the release record keeps (held) and the line the loop's log prints.
+# commit yet: the hold the release record keeps (held) and the line the loop's log prints. And the kind of run the
+# restart starts: a full release-run again when a full one (its record's full) failed, else release-run prep.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -40,4 +41,39 @@ t_relfixheld() {
   [ "$RC" = 0 ] && [ "$(cat "$STUB/release-run" 2>/dev/null)" = 'release-run prep 1.1.0' ] \
     && jq -e '(.restarted | type) == "string" and has("held") == false' "$run" > /dev/null \
     || fail "with fix #20's commit on the remote, the next look (exit $RC) did not start release-prep 1.1.0, or the record kept held or has no restarted: $(cat "$run" "$T/$CASE/run.out" "$STUB/release-run" 2>/dev/null)"
+}
+
+# Issue 3169. Bug it catches: once the fix cards of a red run that a full `release-run 1.1.0` started had all landed,
+# the restart ran `release-run prep 1.1.0`, the suite alone, and nothing was released until the owner ordered the
+# release again. With full in the red record, the look starts `release-run 1.1.0` (the suite, then the release), with
+# no --anyway, by "fixes landed". The file's other case (t_relfixheld, a record with no full) starts prep.
+t_relfixfull() {
+  setup "[$(issue 20 2026-11-19T11:00:00Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0" | .state = "CLOSED"')]"
+  local run=$T/$CASE/cards/release/run.json fix
+  git -C "$R" commit -q --allow-empty -m 'fix #20' && git -C "$R" push -q origin main && fix=$(git -C "$R" rev-parse HEAD) \
+    && jq -cn --arg s "$fix" '{card: "c20261119T113000-p-20", issue: 20, step: "landed", time: "2026-11-19T12:00:00Z", tokens: {claude: 0, codex: 0},
+      result: "ok", sha: $s, reason: "", product: false}' >> "$ST/cards.jsonl" \
+    && mkdir -p "${run%/*}" && jq -n '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-19T09:00:00Z", ended: "2026-11-19T10:00:00Z",
+      state: "failed", restarted: null, sha: "abc", reasons: [], full: true}' > "$run" || fail "the fixture could not be made"
+  # The start of the run noted with what started it, and not run: the case checks the command the look gives.
+  fx_in 'IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s|%s\n" "${*:2}" "${CONVEYOR_RELEASE_BY:-}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/release-run" 2>/dev/null)" = 'release-run 1.1.0|fixes landed' ] \
+    && grep -qF 'release-prep 1.1.0 starts again, then release 1.1.0 once its suite passes' "$T/$CASE/run.out" \
+    || fail "a red record of a full release-run (full: true), its fix landed and pushed, did not start release-run 1.1.0 by fixes landed (exit $RC): $(cat "$STUB/release-run" "$T/$CASE/run.out" 2>/dev/null)"
+}
+
+# Issue 3169. Bug it catches: the record of a run did not say whether a full `release-run` or `release-run prep`
+# started it, so the restart after its fix cards could not tell an ordered release from the suite alone. A full run's
+# record has full: true; a prep run's has no full key.
+t_relfullrec() {
+  setup '[]'
+  local run=$T/$CASE/cards/release/run.json lock=$T/$CASE/cards/release/lock
+  tune '.test.full = "exit 1"' # a red suite: no release runs after it
+  # The real command, not a direct call: the mark goes from releasego() to relstart() in another process, through the
+  # environment, which no call of one function shows. The run goes on detached, holding the release lock to its end
+  # (releasego()): taking the lock is the barrier for the end of the run, whose record relstart() writes.
+  loop release-run 9.9.9 > "$T/$CASE/out" 2>&1 && flock -w 120 "$lock" true \
+    && jq -e '.step == "release-prep" and .state == "failed" and .full == true' "$run" > /dev/null || fail "release-run 9.9.9 wrote no full: true in its record: $(cat "$run" "$T/$CASE/out" "${run%/*}/run.log" 2>/dev/null)"
+  loop release-run prep 9.9.9 > "$T/$CASE/out" 2>&1 && flock -w 120 "$lock" true \
+    && jq -e '.step == "release-prep" and has("full") == false' "$run" > /dev/null || fail "release-run prep 9.9.9 wrote a full key in its record: $(cat "$run" "$T/$CASE/out" 2>/dev/null)"
 }

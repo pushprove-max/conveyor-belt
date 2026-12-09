@@ -43,9 +43,10 @@ la_land() { # <n> [<fix rounds>]
 # pulls?head={owner}:<branch> as from the owner's fork o/fork; .cross "gone" as from a deleted fork); a list is
 # newest first (highest number first), at most --limit of them (30 when none is given), of the --state asked (open when
 # none is), as gh lists them, each with a mergedAt once merged and the mergeCommit ({oid}) of a merge made here (a list of merged ones exits 124, as timeout does, while
-# $STUB/merged-fail is there); a view gives its state, with its mergedAt and closedAt (or exits 124 while
-# $STUB/view-fail is there); every
-# pr call, and every REST pulls call, is logged in $STUB/pr-calls, and the length of each of its arguments, one a line,
+# $STUB/merged-fail is there); a view gives its state, with its mergedAt, closedAt and mergeCommit (or exits 124 while
+# $STUB/view-fail is there; $STUB/view-first, when there is one, is sourced before a view); every
+# pr call, and every REST pulls call, is logged in $STUB/pr-calls ($STUB/pulls-then, when there is one, is sourced
+# after a REST pulls read), and the length of each of its arguments, one a line,
 # in $STUB/pr-arglens. A merge (gh pr merge <n> --merge) makes GitHub's merge commit on origin's
 # main, of it and the head branch, unless $STUB/merge-refuse holds the reason GitHub gives (gh then exits with the
 # status $STUB/merge-exit holds, or 1); $STUB/merge-first, when there is one, is sourced before a merge, and
@@ -65,7 +66,8 @@ case $c in
   list) [ "$s" != merged ] || [ ! -e "$STUB/merged-fail" ] || exit 124
     cat "$STUB"/pr.* 2>/dev/null | jq -cs --arg h "$h" --arg b "$b" --argjson l "$l" --arg s "${s^^}" '[.[] | select(.head == $h and .base == $b and .state == $s)] | sort_by(-.number) | .[:$l] | [.[] | {number, url: "https://github.com/o/r/pull/\(.number)", isCrossRepository: (.cross // false), mergedAt: (.mergedAt // (if .state == "MERGED" then "2026-01-02T00:00:00Z" else null end)), mergeCommit: (if .mergeCommit then {oid: .mergeCommit} else null end)}]' ;;
   repos/*) IFS='&' read -ra q <<<"${c#*\?}"; for i in "${q[@]}"; do case ${i%%=*} in head) h=${i#*=} ;; base) b=${i#*=} ;; state) s=${i#*=} ;; per_page) l=${i#*=} ;; esac; done
-    cat "$STUB"/pr.* 2>/dev/null | jq -cs --arg h "$h" --arg b "$b" --argjson l "$l" --arg s "${s^^}" '[.[] | select("{owner}:\(.head)" == $h and .base == $b and .state == $s)] | sort_by(-.number) | .[:$l] | map({number, html_url: "https://github.com/o/r/pull/\(.number)", head: {ref: .head, repo: (if .cross == "gone" then null else {full_name: (if .cross then "o/fork" else "o/r" end)} end)}, base: {ref: .base, repo: {full_name: "o/r"}}})' ;;
+    cat "$STUB"/pr.* 2>/dev/null | jq -cs --arg h "$h" --arg b "$b" --argjson l "$l" --arg s "${s^^}" '[.[] | select("{owner}:\(.head)" == $h and .base == $b and .state == $s)] | sort_by(-.number) | .[:$l] | map({number, html_url: "https://github.com/o/r/pull/\(.number)", head: {ref: .head, repo: (if .cross == "gone" then null else {full_name: (if .cross then "o/fork" else "o/r" end)} end)}, base: {ref: .base, repo: {full_name: "o/r"}}})'
+    [ ! -e "$STUB/pulls-then" ] || . "$STUB/pulls-then" ;;
   merge) [ ! -e "$STUB/merge-first" ] || . "$STUB/merge-first"
     [ ! -e "$STUB/merge-refuse" ] || { cat "$STUB/merge-refuse" >&2; exit "$(cat "$STUB/merge-exit" 2>/dev/null || echo 1)"; }
     o=$(cat "$STUB/origin"); export GIT_AUTHOR_NAME=gh GIT_AUTHOR_EMAIL=gh@example.com GIT_COMMITTER_NAME=gh GIT_COMMITTER_EMAIL=gh@example.com
@@ -77,7 +79,8 @@ case $c in
     jq -n --argjson n "$n" --arg h "$h" --arg b "$b" --arg t "$t" --rawfile y "$STUB/prbody" '{number: $n, head: $h, base: $b, title: $t, body: $y, state: "OPEN"}' > "$STUB/pr.$n"
     echo "https://github.com/o/r/pull/$n" ;;
   view) [ ! -e "$STUB/view-fail" ] || exit 124
-    jq -c '{state, mergedAt: (.mergedAt // (if .state == "MERGED" then "2026-01-02T00:00:00Z" else null end)), closedAt: (.closedAt // null)}' "$STUB/pr.$n" ;;
+    [ ! -e "$STUB/view-first" ] || . "$STUB/view-first"
+    jq -c '{state, mergedAt: (.mergedAt // (if .state == "MERGED" then "2026-01-02T00:00:00Z" else null end)), closedAt: (.closedAt // null), mergeCommit: (if .mergeCommit then {oid: .mergeCommit} else null end)}' "$STUB/pr.$n" ;;
   edit) jq --arg t "$t" --rawfile y "$STUB/prbody" '.title = $t | .body = $y' "$STUB/pr.$n" > "$STUB/pr.new" && mv "$STUB/pr.new" "$STUB/pr.$n" ;;
 esac
 EOF

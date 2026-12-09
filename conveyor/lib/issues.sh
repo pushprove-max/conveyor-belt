@@ -675,12 +675,10 @@ privmask() {
   ghnamed a "$1"
   # A private key is masked whole first, from its BEGIN line to its END line, as one mark: the check flags its BEGIN
   # line alone, and its body and END line are the key. Bug: only the BEGIN line was masked. Then a run of several
-  # words (privwords()) is masked, then each word.
-  jq -rn --rawfile a <(printf '%s' "$a") --arg w "$w" '($w | split("\n") | map(select(. != "") | split("\t") | {key: .[1], value: .[0]})) as $e
-    | ($e | map(select(.key | test("\\s") | not)) | from_entries) as $m
-    | ($a | gsub("-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----"; "<token>")) as $a
-    | reduce ($e[] | select(.key | test("\\s"))) as $r ($a; split($r.key) | join("<\($r.value)>"))
-    | [scan("\\s+|\\S+") | if $m[.] then "<\($m[.])>" else . end] | join("")'
+  # words (privwords()) is masked, then each word (PRIVMARKS, lib/records.sh).
+  jq -rn --rawfile a <(printf '%s' "$a") --arg w "$w" "$PRIVMARKS"'($w | split("\n") | map(select(. != "") | split("\t") | {key: .[1], value: .[0]})) as $e
+    | $a | gsub("-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----"; "<token>")
+    | privmarks($e; "<\(.)>")'
 }
 # github <folder> -- the GitHub reads of a snapshot, each written whole into the folder for `watch`: issues (the
 # open issues with the snapshot's fields; no file when gh did not list them, so the queue is not read, as it would not

@@ -2213,7 +2213,7 @@ CTLPY='^(pause|resume|stop|cap|guard|hold|release|now|order|unpin|rules|model|re
 # name to its file.
 ctlrun() { # <apply | preset | ask> [args]
   local run=(python3 -S -c "$PYMOD" pylib.control.__main__)
-  [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc control "$CONVEYOR_STDB_SOCK")
+  [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc control "$CONVEYOR_STDB_SOCK" "${#run[@]}" "${run[@]}")
   PYTHONPATH="$CODE" "${run[@]}" "${STATE%/*}" "$@" < /dev/null
 }
 # pylib.control's answer to <question> (part 2 of its port: the seats, routes and accounts a session runs on, which the

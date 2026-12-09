@@ -56,14 +56,14 @@ reltests() { # <version> <commit> <file>
 }
 # The draft <file> tested on <commit> (reltests()) and, while a test fails on it, rewritten from the tests' output
 # (relrewrite() with RELFIXTEST; a draft traced to its sources, given <raw> and the rest as relfix() is, is traced
-# again) and tested again: at most 2 rewrites. A draft the style check refuses is not tested: it is kept with the
+# again) and tested again: at most 2 rewrites. A draft the style check (relnotesck() on <commit>) refuses is not tested: it is kept with the
 # check's findings for the owner to edit, and `release` refuses it until it keeps to the style. Prints the trace's words on each rewrite. Fails, with why on stdout, when a
 # test still fails after the second rewrite (then the tests' output, which the run's record keeps as its reasons and
 # the Foreman's wake message gives), when a rewrite cannot be made or keeps no line with a source, and when the tests
 # cannot be run.
 reltested() { # <version> <commit> <file> [<raw> <issues> <commit hashes> <last tag>]
   local v=$1 c=$2 out rc r=0 why t=''; shift 2
-  while "$CODE/tools/notes-check.sh" "$1" > /dev/null 2>&1; do
+  while relnotesck "$c" "$1" > /dev/null 2>&1; do # the style check as release-prep applies it (lib/relstyle.sh)
     out=$(reltests "$v" "$c" "$1"); rc=$?
     [ $rc != 0 ] || break
     [ $rc = 1 ] || { echo "the draft could not be tested: $out"; return 1; }

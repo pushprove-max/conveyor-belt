@@ -745,6 +745,10 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
 - The rule Auto-file self-heals batches (`control rules healbatch=on|off`, off at first) decides if the loop files a
   `heals batch` card for each area of the self-heals list with ready entries that are not harm entries and no open
   Self-heals batch card. The card holds up to `rules.batchsize` entries (10 at first) and goes to the queue.
+- The rule Batch card size (`control rules batchsize=<1-20>`, 10 at first) sets `rules.batchsize`: the most entries one
+  batch card of the self-heals list holds, for `heals batch`, its `--count`, and the rules Auto-file harm batches and
+  Auto-file self-heals batches. Any other value is refused with the usage text, and the record keeps its value. A card
+  filed before a change keeps its entries ([Batch card size](configuration.md#batch-card-size)).
 - `heals harm <id>...` moves entries of the self-heals list up to harm: each gets its own follow-up card at once and
   leaves the list. Use it when a finding shows up in real logs or records. A card whose finding names a pipeline
   file is held until you release it. The card gets the area of its parent. When the parent has no area label, the

@@ -5,7 +5,8 @@
 # push sends main to conveyor/landing and keeps one pull request open from it, never pushing origin's default branch;
 # with main, the push goes to the default branch and opens no pull request. And the rule Merge PR (lib/push.sh
 # prmerge, idlemerge; `conveyor.sh pr merge`): who merges that pull request.
-# Its cases with Merge PR idle and release, and doctor's merge commit check, are in landmerge.test.sh: the time limit
+# Its last cases are release's merge with Merge PR release (#3168). Its cases with Merge PR idle and release, and
+# doctor's merge commit check, were in landmerge.test.sh: the time limit
 # above is for the whole file, which the test step runs one case after another when the machine's test slots are all
 # taken, and the cases of the two together went past it when the load rose after the start (#2197).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -14,6 +15,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/engine.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/release.sh"
 
 # `conveyor.sh <args>` as loop runs it, from a copy of the engine with no lib/fulltest.sh: a command that loads a lib it
 # does not use (issue 465: pr.sh loaded lib/fulltest.sh) fails here, at the load.
@@ -367,4 +369,58 @@ t_prmergednow() {
   out=$(loop push-now 2>&1) && grep -q 'wrote 2 pushed lines' <<<"$out" || fail "push-now did not exit 0 saying it wrote 2 pushed lines: $out"
   [ "$(la_pushedof)" = 'c1:1:7 c2:1:7 c3:1:7' ] \
     || fail "after push-now, cards 2 and 3 do not have one pushed line each naming pull request 7 (with card 1's one line): $(la_pushedof)"
+}
+
+# For `release` with Land as pr and Merge PR release: cutsetup's main (O) here and on conveyor/landing, origin's main one
+# commit behind it, and pull request #7 open from conveyor/landing. The stub's merge of #7 keeps the merge in $STUB/m
+# and puts origin's main back at the commit before it, as a fetch made before GitHub shows the merge reads it.
+la_relpr() {
+  cutsetup true; la_prstub; tune '.push.landAs = "pr" | .push.prMerge = "release"'
+  git -C "$R" push -q origin "$O:refs/heads/conveyor/landing" && git -C "$T/$CASE/origin" update-ref refs/heads/main "$O^" \
+    && jq -n '{number: 7, head: "conveyor/landing", base: "main", title: "T", body: "", state: "OPEN"}' > "$STUB/pr.7" \
+    || fail "the fixture could not be made"
+  # shellcheck disable=SC2016 # sourced by the stub's merge, which sets o (origin) and m (the merge)
+  printf '%s\n' 'echo "$m" > "$STUB/m"; git -C "$o" update-ref refs/heads/main "$m^1"' > "$STUB/merge-then"
+}
+# The stub's GitHub shows the merge of #7 on origin's main again from the next view of #7 on.
+la_relshow() {
+  # shellcheck disable=SC2016 # sourced by the stub's view
+  printf '%s\n' 'git -C "$(cat "$STUB/origin")" update-ref refs/heads/main "$(cat "$STUB/m")"' > "$STUB/view-first"
+}
+# Issue 3168. Bug it catches: the fetch after the release's merge of the landing pull request read origin's main as
+# before the merge, so prmain() returned 0 with main here not moved; the check after it passed (HEAD was the commit
+# checked), and the release commit was made on the commit before the merge, which GitHub refused to take. Here GitHub
+# shows the merge at its next read: one more try brings main here to it, the release commit's parent is the merge, and
+# the push goes through.
+t_relmergelag() {
+  local out m
+  la_relpr; la_relshow
+  out=$(loop release 1.1.0 2>&1) || fail "release 1.1.0 failed: $out"
+  m=$(cat "$STUB/m") && [ "$(git -C "$T/$CASE/origin" rev-parse 'v1.1.0^{commit}^')" = "$m" ] \
+    || fail "the release commit's parent is not GitHub's merge of #7 ($m): $(git -C "$T/$CASE/origin" log --oneline -4 v1.1.0 2>&1); $out"
+  [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$(git -C "$R" rev-parse HEAD)" ] \
+    || fail "origin's main is not the release's head after the push: $out"
+}
+# Issue 3168. Bug it catches: with main here still not at the merge after one more try, the release was made on the
+# commit before the merge. It is refused before any commit or tag, naming the merge and saying main here is behind it.
+t_relmergebehind() {
+  local out m
+  la_relpr
+  out=$(loop release 1.1.0 2>&1); [ $? = 1 ] || fail "release 1.1.0 was not refused with main here behind the merge: $out"
+  m=$(cat "$STUB/m")
+  grep -qF "refused, nothing tagged or released: pull request #7 is merged as ${m:0:12}, but main here is behind it, at ${O:0:12}" <<<"$out" \
+    || fail "the refusal does not name the merge and say main here is behind it: $out"
+  [ "$(git -C "$R" rev-parse HEAD)" = "$O" ] && [ -z "$(git -C "$R" tag -l v1.1.0)" ] && [ -z "$(git -C "$T/$CASE/origin" tag -l v1.1.0)" ] \
+    && ! grep -q '^release' "$STUB/gh-calls" 2>/dev/null || fail "the refused release committed, tagged or released: $(git -C "$R" log --oneline -3); $out"
+}
+# Issue 3168. Bug it catches: a push refused after the release's own merge said only "did origin/main move?", naming
+# no merge, though the merge had moved it. The refusal names the merge of #7 the release made.
+t_relmergepush() {
+  local out m
+  la_relpr; la_relshow
+  printf '#!/bin/sh\nexit 1\n' > "$T/$CASE/origin/hooks/pre-receive" && chmod +x "$T/$CASE/origin/hooks/pre-receive" || fail "the hook could not be made"
+  out=$(loop release 1.1.0 2>&1); [ $? = 1 ] || fail "release 1.1.0 did not fail at the refused push: $out"
+  m=$(cat "$STUB/m")
+  grep -qF "could not be pushed: this release's merge of pull request #7 moved origin/main to ${m:0:12}" <<<"$out" \
+    || fail "the push's refusal does not name the release's merge of #7: $out"
 }

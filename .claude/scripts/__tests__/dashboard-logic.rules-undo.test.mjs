@@ -85,7 +85,7 @@ test('orderUndoOld: an older page\'s Undo of Order first with hold --released is
 // The snapshot after the Undo shows #7 held, so moveJudge() read that release as failed, and the row said "Not queued".
 test('moveMark: the Undo hold --released drops the release mark of Order first', () => {
   const S = { moved: new Map(), d: { repo: 'o/r' } };
-  const { moveMark, moveJudge } = part('rules-moves', ['parts/rules-moves.js'])({ ROWCOPY: { healbatch: ['Heals batch'] }, list, S });
+  const { moveMark, moveJudge } = part('rules-moves', ['parts/rules-moves.js'])({ ROWCOPY: { batchsize: ['Batch size'], harmbatch: ['Harm batch'], healbatch: ['Heals batch'] }, list, S });
   moveMark('o/r', 'release', ['--plain', '7'], { at: null, rec: { held: [] } });
   moveMark('o/r', 'hold', ['--released', T1, '7'], { out: true });
   moveJudge({ repo: 'o/r', control: { held: [7] } }, null);
@@ -95,7 +95,7 @@ test('moveMark: the Undo hold --released drops the release mark of Order first',
 // Bug it catches: the Undo of Order first with no pin moved is one hold-back step, so undoRun() (panels/rules.js) put
 // words() of it on Last change here, and that showed the step's own name, "hold-back".
 test('words: the Undo of Order first says what it held again, not its step name', () => {
-  const { words } = part('rules-moves', ['parts/rules-moves.js'])({ ROWCOPY: { healbatch: ['Heals batch'] }, list, S: {} });
+  const { words } = part('rules-moves', ['parts/rules-moves.js'])({ ROWCOPY: { batchsize: ['Batch size'], harmbatch: ['Harm batch'], healbatch: ['Heals batch'] }, list, S: {} });
   assert.equal(words('hold-back', [T1, '7']), 'held #7 again');
   assert.equal(words('hold-back', [T1, '7', '8']), 'held 2 issues again');
 });

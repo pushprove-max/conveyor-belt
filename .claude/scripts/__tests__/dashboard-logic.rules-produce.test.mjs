@@ -110,7 +110,7 @@ test('post: release --plain gives the host line as said and the record as rec', 
   vm.runInContext(read('parts/rules-moves.js'), c);
   let answer = `${plainSaid(['7'], T1)}\n{"mode":"run","held":[]}`;
   const response = { ok: true, status: 200, headers: { get: () => null }, text: async () => answer };
-  const { post } = factory({ ROWCOPY: { healbatch: ['Heals batch'] }, list: (v) => (Array.isArray(v) ? v : []),
+  const { post } = factory({ ROWCOPY: { batchsize: ['Batch size'], harmbatch: ['Harm batch'], healbatch: ['Heals batch'] }, list: (v) => (Array.isArray(v) ? v : []),
     S: { ctx: { post: async () => response } } });
   const res = await post('release', ['--plain', '7'], 'o/r');
   assert.deepEqual(plain({ said: res.said, rec: res.rec }), { said: plainSaid(['7'], T1), rec: { mode: 'run', held: [] } });

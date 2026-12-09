@@ -249,17 +249,41 @@ def links_live(links: dict, passed: Iterable[str], tests: Iterable[str]) -> dict
         for k, v in links.items()}
 
 
+def link_rx(key: str) -> re.Pattern | None:
+    """LINKRX's linkrx (lib/prompts.sh): a key of the links as a pattern of a whole path, * any characters but / and
+    a ** path part zero or more folders; None for a key whose ** is not a whole part (a/b**)."""
+    parts = key.split("/")
+    if any("**" in x and x != "**" for x in parts):
+        return None
+    # linkparts: ** parts in a row as one, as they match the same paths (a/**/** matches a, as a/** does).
+    parts = [x for i, x in enumerate(parts) if x != "**" or not i or parts[i - 1] != "**"]
+    rx = ""
+    for i, x in enumerate(parts):
+        d = "/" if i and parts[i - 1] != "**" else ""
+        if x != "**":
+            rx += d + "[^/]*".join(re.escape(y) for y in x.split("*"))
+        elif i < len(parts) - 1:
+            rx += d + "([^/]*/)*"
+        else:
+            rx += "(/[^/]*)*" if d else "([^/]*/)*[^/]*"
+    return re.compile(rx)
+
+
 def links_to(links: dict, paths: Iterable[str], exists: Callable[[str], bool],
              warn: Callable[[str], None]) -> list[tuple[str, str]]:
-    """linksto(): (link, key) of each link of each of <paths> (a key with * matches any characters but /), those whose
-    file is there, sorted; a file's link to itself is left out, and a link whose case is not of letters, digits, _
-    and - is left out with a warning that names it."""
-    pats = [(str(k), v, re.compile("[^/]*".join(re.escape(x) for x in str(k).split("*"))))
-            for k, v in links.items() if isinstance(v, list)]
+    """linksto(): (link, key) of each link of each of <paths> (link_rx(): a key with * matches any characters but /,
+    a ** part any number of folders), those whose file is there, sorted; a file's link to itself is left out, a link
+    whose case is not of letters, digits, _ and - is left out with a warning that names it, and a key whose ** is not
+    a whole part links only a file of that very name, with a warning that names it."""
+    pats = [(str(k), v, link_rx(str(k))) for k, v in links.items() if isinstance(v, list)]
+    for p, _, rx in pats:
+        if rx is None:
+            warn(f".conveyor/test-links.json: the key {p} has ** inside a path part, so it links only a file of that"
+                 " very name: ** stands only as a whole part (a/**, a/**/b.ts)")
     out = set()
     for k in paths:
         for p, v, rx in pats:
-            if p == k or ("*" in p and rx.fullmatch(k)):
+            if p == k or ("*" in p and rx is not None and rx.fullmatch(k)):
                 out.update((x, p) for x in v if isinstance(x, str) and x and (x != k or p != k))
     res = []
     for x, p in sorted(out):

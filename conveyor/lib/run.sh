@@ -710,7 +710,19 @@ upkeeps() { [ -n "${keeper:-}" ] && p_jobruns "$keeper"; }
 # Ends the Self-heals upkeep job and every process under it (endall(), lib/session.sh), when it runs: run()'s TERM
 # trap. A stop that sends TERM to the loop's process alone (machine.sh, a project taken off the machine) reaches no
 # other process of the loop's group, and the job holds no run lock that a next loop would reap (runreap()).
-upkeepend() { ! upkeeps || endall "$keeper"; }
+# It first takes the docs list's lock, then the self-heals list's (the order healscheck() takes them in): a filing of
+# the job (healsbatch(), a move up to harm) holds its list's lock from before it asks GitHub for the issue until the
+# list keeps its number, so the job is never ended between the two, which left the entries open for a second issue.
+# A lock that cannot be opened is not waited for. The locks are let go once the job has ended.
+upkeepend() {
+  upkeeps || return 0
+  local d='' s=''
+  { exec {d}>>"$DOCSDRIFT.lock" && flock "$d"; } 2>/dev/null
+  { exec {s}>>"$SELFHEALS.lock" && flock "$s"; } 2>/dev/null
+  endall "$keeper"
+  [ -z "$d" ] || exec {d}>&-
+  [ -z "$s" ] || exec {s}>&-
+}
 # The Self-heals upkeep job, started by turnask() in a subshell: the steps that change only the Self-heals list, each
 # under the list's lock for its writes, each a part of its own (turnmark, lib/turns.sh). It waits for the judge's
 # passes healsrejudgeturn() and healsfixedturn() start, so no next job starts beside them, then writes the seconds of

@@ -64,7 +64,7 @@
 # the processes that carry its mark, `release-run stop` ends), red (a failed release-prep's suite a release may go over: {sha, files, cases}, else null)
 # and anyway (a release made over it: red with by, else null) and allowed (a release that passed over hits in named
 # commits: {by, commits}, else null), minver (the mod's check on its oldest Claude Code, relminver(): {version, state,
-# why}, else null), patternWarnings (release-prep's diff scan since the newest tag, relscan(), lib/relscan.sh; a release's record has none) and by (what started the run when the owner did not: "fixes landed", else null), notes (a waiting run's notes card: {card, then, mode, machine}, an older engine's)}; a
+# why}, else null), patternWarnings (release-prep's diff scan since the newest tag, relscan(), lib/relscan.sh; a release's record has none) and by (what started the run when the owner did not: "fixes landed", else null), full (true when a full `release-run <version>` started it, else no key), notes (a waiting run's notes card: {card, then, mode, machine}, an older engine's)}; a
 # failed release-prep's record also gets fixes (its fix cards, each {issue, state}: open, landed or closed) and
 # restarted (when release-prep started again on them), relfixes() (lib/fulltest.sh). A release after a passed release-prep of the same
 # version keeps that run's suite (sha, done, failed, cases, alone, moved, reused, since); one after a failed release-prep of
@@ -93,7 +93,7 @@
 . "$HERE/lib/followups.sh" || exit 1
 . "$HERE/lib/flaky.sh" && . "$HERE/lib/testfiles.sh" || exit 1 # testowners(): a flaky case's test file, for its issue's area label (casefile())
 . "$HERE/lib/fulltest.sh" || exit 1
-. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/reltests.sh" && . "$HERE/lib/relafter.sh" && . "$HERE/lib/relskip.sh" && . "$HERE/lib/relscan.sh" && . "$HERE/lib/relversion.sh" || exit 1
+. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/reltests.sh" && . "$HERE/lib/relafter.sh" && . "$HERE/lib/relskip.sh" && . "$HERE/lib/relscan.sh" && . "$HERE/lib/relversion.sh" && . "$HERE/lib/relstyle.sh" || exit 1
 . "$HERE/lib/run.sh" && . "$HERE/lib/machine.sh" && . "$HERE/lib/install.sh" || exit 1
 names || exit 1
 RELHELP="Only the owner decides a release: the Foreman runs conveyor.sh release only after the owner says yes in chat."
@@ -119,28 +119,34 @@ Name each line that states a change its sources do not say was made: a feature, 
 describes is not supported, even when a source is about something near it.
 Answer with the numbers of those lines alone, one a line, or with the word none when every line is supported, and
 nothing else.'
-RELNOTES='Write the release notes of a new release of this project, from the issues that landed since the last release and
-the subjects of its commits, given below. They are for the people who use the project, not for its developers.
-- Begin with the line "# VERSION", then one sentence that says what this release is about.
+# RELNOTES is made of parts: with the pack's release.notesStyle set (relstyle(), lib/relstyle.sh), relnotes() leaves out
+# its layout lines (RELNOTESLAYOUT and RELNOTESHIDE) and gives the style file's text in their place.
+RELANSWER='Answer with the notes alone, in Markdown, and nothing else.'
+# The heading the style file's text is given under, after the rules of RELNOTES, RELFIRST and RELFIX.
+RELSTYLEHEAD=$'\n\n# The layout of this project\'s release notes\n\n'
+RELNOTESHEAD='Write the release notes of a new release of this project, from the issues that landed since the last release and
+the subjects of its commits, given below. They are for the people who use the project, not for its developers.'
+RELNOTESLAYOUT='- Begin with the line "# VERSION", then one sentence that says what this release is about.
 - Then "## " sections, each named exactly as a README section below is named. No "###" headings, no heading of your own.
-- Plain-English bullets about the effect for the user, one change per bullet.
-'"$RELRULES"'
-- Leave out changes that only touch tests, refactors or tooling, or put them in one plain line if they change nothing
-  a user sees.
-- End each line that is not a heading with the sources it comes from, in square brackets: the numbers of the issues
+- Plain-English bullets about the effect for the user, one change per bullet.'
+RELNOTESHIDE='- Leave out changes that only touch tests, refactors or tooling, or put them in one plain line if they change nothing
+  a user sees.'
+RELNOTESEND='- End each line that is not a heading with the sources it comes from, in square brackets: the numbers of the issues
   below (for example "[#12, #15]") or, for a commit that names no issue, its short hash as listed below (for example
   "[1a2b3c4]"). Write only what an issue or commit below says was changed: a line with no source below is left out.
   These brackets are the only place for issue numbers, and they are taken off before anyone reads the notes.
-Answer with the notes alone, in Markdown, and nothing else.'
+'"$RELANSWER"
+RELNOTES=$RELNOTESHEAD$'\n'$RELNOTESLAYOUT$'\n'$RELRULES$'\n'$RELNOTESHIDE$'\n'$RELNOTESEND
 # The first release (no vX.Y.Z tag yet) has no changes to list: its notes are an overview of the project (relfirst()).
-RELFIRST='Write the release notes of the first release of this project: an overview of what it does, from its README and
+# With release.notesStyle set, relfirst() leaves out RELFIRSTLAYOUT, as relnotes() does RELNOTES' layout lines.
+RELFIRSTHEAD='Write the release notes of the first release of this project: an overview of what it does, from its README and
 its docs, given below. There is no earlier release, so list no changes. They are for the people who use the project,
-not for its developers.
-- Begin with the line "# VERSION", then one sentence that says what the project is.
+not for its developers.'
+RELFIRSTLAYOUT='- Begin with the line "# VERSION", then one sentence that says what the project is.
 - Then "## " sections, one for each area of the project, named as the README names its sections. No "###" headings.
-- Plain-English bullets, each about one thing a user can do or see. Say nothing the README and the docs do not say.
-'"$RELRULES"'
-Answer with the notes alone, in Markdown, and nothing else.'
+- Plain-English bullets, each about one thing a user can do or see.'
+RELFIRSTSAY='Say nothing the README and the docs do not say.'
+RELFIRST=$RELFIRSTHEAD$'\n'$RELFIRSTLAYOUT' '$RELFIRSTSAY$'\n'$RELRULES$'\n'$RELANSWER
 # The notes draft (<file>), written by a model (askmodel) from the issues the commits since <last tag> up to <commit>
 # name ("(#N)" at a subject's end, or a "Closes #N" line: their titles and bodies, as gh reads them) and those commits'
 # subjects, merges left out, each with its trailing (#N) taken off. An issue gh cannot read is left out, with a
@@ -149,9 +155,11 @@ Answer with the notes alone, in Markdown, and nothing else.'
 # the draft is then traced to them (reltrace()), checked by the style check (relfix()) and by the tests of
 # docs/releases/<version>.md on <commit> (reltested()); each answer is kept in <version>.raw.md beside <file> (relraw()). With no last tag (the first release): from <commit>'s README and docs alone (relfirst()), no commit or issue, and no trace.
 # Prints the trace's and the style check's words; fails, with why on stdout, when the model gives no notes (no line has a source, as in a refusal; the reason is the first nonblank line of the model's raw answer, its first 200 characters, read before reltrace() replaces that answer), the draft cannot be traced, or a test still fails on it (reltested()).
+# With the pack's release.notesStyle (relstyle(), lib/relstyle.sh): the prompt gives the style file's text in place of
+# its layout lines, and the style checks let a ### heading pass (relnotesck()).
 relnotes() { # <version> <last tag, or empty> <commit> <file>
-  local subj ns n j iss js='' p nums hs t first
-  if [ -z "$2" ]; then relask "$(relfirst "$1" "$3")" "$4" || return 1; t=$(relfix "$4"); p=$(reltested "$1" "$3" "$4") || { echo "$p"; return 1; }
+  local subj ns n j iss js='' p nums hs t first s
+  if [ -z "$2" ]; then p=$(relfirst "$1" "$3") || { echo "$p"; return 1; }; relask "$p" "$4" || return 1; t=$(relfix "$3" "$4"); p=$(reltested "$1" "$3" "$4") || { echo "$p"; return 1; }
     printf '%s%s' "$t" "$p"; relheadsrefuse "$3" "$4" "$1"; return; fi
   subj=$(git log --no-merges --format='%h %s' "$2..$3" | sed -E 's/ \(#[0-9]+\)$//') && ns=$(git log --no-merges --format=%B "$2..$3") \
     && hs=$(git log --no-merges --format=%H "$2..$3") || { echo "the commits could not be read"; return 1; }
@@ -160,12 +168,14 @@ relnotes() { # <version> <last tag, or empty> <commit> <file>
     j=$(timeout 60 gh issue view "$n" --json number,title,body < /dev/null 2>/dev/null | jq -ce 'objects' 2>/dev/null) && js+=$j$'\n' \
       || echo "conveyor: release-prep: issue #$n could not be read; the notes are written without it" >&2
   done; iss=$(jq -sc . <<<"$js") || { echo "the issues could not be read"; return 1; } # the issues and subjects reach jq on stdin or by file: Linux refuses one argument over 128 KiB
-  p=${RELNOTES//VERSION/$1}$'\n\n# The README sections\n\n'$(relsections "$3" | sed 's/^/- /')$'\n\n'$(jq -r --rawfile s <(printf '%s' "$subj") '"# The issues that landed\n\n" + (map("## #\(.number): \(.title // "")\n\n\((.body // "")[0:4000])\n") | join("\n"))
+  s=$(relstyle "$3") || { echo "$s"; return 1; }
+  if [ -n "$s" ]; then p=$RELNOTESHEAD$'\n'$RELRULES$'\n'$RELNOTESEND$RELSTYLEHEAD$s; else p=${RELNOTES//VERSION/$1}; fi
+  p+=$'\n\n# The README sections\n\n'$(relsections "$3" | sed 's/^/- /')$'\n\n'$(jq -r --rawfile s <(printf '%s' "$subj") '"# The issues that landed\n\n" + (map("## #\(.number): \(.title // "")\n\n\((.body // "")[0:4000])\n") | join("\n"))
     + "\n# The commit subjects\n\n" + $s' <<<"$iss") || { echo "the issues could not be read"; return 1; }
   relask "$p" "$4.raw" || return 1; relraw "$4" "$4.raw" 'the draft'; relsources "$4" "$p"
   first=$(grep -m 1 -v '^[[:space:]]*$' "$4.raw" | cut -c 1-200) # read before reltrace() replaces the raw answer with its kept lines
   t=$(reltrace "$4.raw" "$4" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$t"; return 1; }; jq -e 'length > 0' "${4%.md}.sources.json" > /dev/null || { rm -f "$4.raw"; echo "the model gave no notes: $first"; return 1; }
-  p=$(relfix "$4" "$4.raw" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$p"; return 1; }; t+=$p
+  p=$(relfix "$3" "$4" "$4.raw" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$p"; return 1; }; t+=$p
   p=$(reltested "$1" "$3" "$4" "$4.raw" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$p"; return 1; }; printf '%s%s' "$t" "$p"; rm -f "$4.raw"; relheadsrefuse "$3" "$4" "$1"
 }
 # The draft <raw> traced to the release's issues (<issues>: those its commits name that gh read, a JSON array of
@@ -231,23 +241,25 @@ relask() { # <prompt> <file>
     || { rm -rf "$d"; echo "the model gave no notes (exit $rc; 124 is the ${RELNOTES_TIMEOUT}s timeout)"; return 1; }
   rm -rf "$d"
 }
-# The notes draft <file> checked by the style check (tools/notes-check.sh). When the check refuses lines, the model
-# rewrites them once (relrewrite(), lib/reltests.sh, with RELFIX, given the draft and the check's findings; a traced
+# The notes draft <file> checked by the style check as it applies to <commit> (relnotesck(), lib/relstyle.sh). When the check refuses lines, the model
+# rewrites them once (relrewrite(), lib/reltests.sh, with RELFIX, and the text of release.notesStyle's file when the
+# pack sets it, given the draft and the check's findings; a traced
 # draft as relrewrite() says, from <raw>), and the rewrite is checked again. Prints the trace's
 # words on the rewrite, then nothing when the draft passes; else " The draft breaks the release notes style: <the
 # findings>.", and the draft is kept with those findings in a note at its top. Fails, with why on stdout, when the
 # traced rewrite keeps no line with a source (a refusal; the reason is its first line that is not a heading).
-relfix() { # <file> [<raw> <issues> <commit hashes> <last tag>]
-  local f=$1 out rc why
-  out=$("$HERE/tools/notes-check.sh" "$f"); rc=$?
+relfix() { # <commit> <file> [<raw> <issues> <commit hashes> <last tag>]
+  local c=$1 f=$2 out rc why s; shift
+  out=$(relnotesck "$c" "$f"); rc=$?
   [ "$rc" != 0 ] || return 0
   if [ "$rc" = 1 ]; then
-    why=$(relrewrite "$RELFIX" 'The lines the style check refuses' "$out" style "$@"); case $? in
+    s=$(relstyle "$c") || s=''
+    why=$(relrewrite "$RELFIX${s:+$RELSTYLEHEAD$s}" 'The lines the style check refuses' "$out" style "$@"); case $? in
       0) printf '%s' "$why" ;;
       2) echo "$why"; return 1 ;; # no sourced line: a refusal, passed by the style check as it stands
       *) echo "conveyor: release-prep: the draft could not be rewritten to the style: $why" >&2 ;;
     esac
-    out=$("$HERE/tools/notes-check.sh" "$f"); rc=$?
+    out=$(relnotesck "$c" "$f"); rc=$?
     [ "$rc" != 0 ] || return 0
   fi
   # The note takes its findings' lines and three more at the top: each finding's line number is moved down by as
@@ -258,9 +270,13 @@ relfix() { # <file> [<raw> <issues> <commit hashes> <last tag>]
   echo " The draft breaks the release notes style: $(head -n 10 <<<"$out" | paste -sd ';' -)."
 }
 # The prompt of the first release's notes: the overview style, then <commit>'s README.md (its first 12000 bytes) and
-# each Markdown page directly in docs/ (its first 6000), each under a "# <path>" heading.
+# each Markdown page directly in docs/ (its first 6000), each under a "# <path>" heading. With release.notesStyle
+# (relstyle(), lib/relstyle.sh), the text of its file in place of the layout lines. Fails, with why on stdout, when
+# relstyle() does.
 relfirst() { # <version> <commit>
-  local f p=${RELFIRST//VERSION/$1}
+  local f p s
+  s=$(relstyle "$2") || { echo "$s"; return 1; }
+  if [ -n "$s" ]; then p=$RELFIRSTHEAD$'\n- '$RELFIRSTSAY$'\n'$RELRULES$'\n'$RELANSWER$RELSTYLEHEAD$s; else p=${RELFIRST//VERSION/$1}; fi
   p+=$'\n\n# README.md\n\n'$(git show "$2:README.md" 2>/dev/null | head -c 12000)
   while IFS= read -r f; do
     p+=$'\n\n# '"$f"$'\n\n'$(git show "$2:$f" | head -c 6000)
@@ -297,11 +313,13 @@ relstart() { # <command name> <version>. A record it replaces with no end is a d
     elif .step == "release-prep" and $st == "failed" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, cases, moved, reused, files, timedout, alone: (.alone // []), red: {sha, files: (.files.failed // []), cases}}
     elif .step == "release" and $st == "refused" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, cases, reused, red, alone: (.alone // [])} else empty end' "$RELRUN" 2>/dev/null) || was=null
   # by: what started the run when it was not the owner (CONVEYOR_RELEASE_BY: "fixes landed", relfixes(), lib/fulltest.sh).
+  # full: true when a full `release-run <version>` started it (CONVEYOR_RELEASE_FULL=1, releasego()), else no key: the
+  # restart after its fix cards land is then a full run too (relfixgo(), lib/fulltest.sh).
   # started: when the pid's process started (p_started), so a reader tells it from a process the host gives the pid to
   # once the run has ended (the snapshot's closing, release(), pylib/snapshot/release.py).
   relrunjq -n --arg s "$1" --arg v "$2" --arg t "$(clock)" --argjson p "${CONVEYOR_RELEASE_PID:-$$}" --slurpfile w <(printf '%s' "$was") --arg by "${CONVEYOR_RELEASE_BY:-}" \
-    --arg ps "$(p_started "${CONVEYOR_RELEASE_PID:-$$}")" \
-    '$w[0] as $w | {kind:"release", step: $s, version: $v, since: $t, ended: null, state: "running", sha: null, mode: null, atOnce: null, machine: null, done: 0, failed: 0, cases: [], alone: [], rerun: null, moved: false, reused: null, reasons: [], pid: $p, started: (if $ps == "" then null else $ps end), red: null, anyway: null, skipped: null, allowed: null, minver: null, by: (if $by == "" then null else $by end)} + $w' \
+    --arg ps "$(p_started "${CONVEYOR_RELEASE_PID:-$$}")" --arg full "${CONVEYOR_RELEASE_FULL:-}" \
+    '$w[0] as $w | {kind:"release", step: $s, version: $v, since: $t, ended: null, state: "running", sha: null, mode: null, atOnce: null, machine: null, done: 0, failed: 0, cases: [], alone: [], rerun: null, moved: false, reused: null, reasons: [], pid: $p, started: (if $ps == "" then null else $ps end), red: null, anyway: null, skipped: null, allowed: null, minver: null, by: (if $by == "" then null else $by end)} + (if $full == "1" then {full: true} else {} end) + $w' \
     && RELSTARTED=1
   # Each process the run starts carries its mark (relprocs()). The run's end ends them all: the suite's runner
   # (timeout) is a process group of its own, which a signal to this process never reaches, and each holds the release
@@ -315,7 +333,7 @@ relstart() { # <command name> <version>. A record it replaces with no end is a d
   # runs an EXIT trap prints bash's "wait_for: No record of process" to the run's stderr, which the record took as a
   # passed run's reason.
   trap 'relsig 143' TERM; trap 'relsig 130' INT; trap 'relsig 129' HUP
-  unset CONVEYOR_RELEASE_PID CONVEYOR_RELEASE_BY # the suite's own commands are no part of this run's record
+  unset CONVEYOR_RELEASE_PID CONVEYOR_RELEASE_BY CONVEYOR_RELEASE_FULL # the suite's own commands are no part of this run's record
 }
 # A stop's signal: the run's processes reaped, then the exit <code>. A child that took the signal before it reset its
 # traps (relstart()) only exits: the reap is this shell's alone, as the child's would end the run's processes. The
@@ -568,11 +586,12 @@ releaseprep() { # <version>
     || echo "conveyor: release-prep: the suite runs on $REMOTE/$LANDING (${sha:0:12}), which release merges before it tags"
   last=$(lasttag); out=$(relscan "$sha" "$last") && relrec --slurpfile w <(printf '%s' "$out") "$RELREV"' .patternWarnings = ($w[0] + {rev: rev(.patternWarnings.rev?)})' && relscansaid "$out" # the diff scan since the tag (lib/relscan.sh): it never fails the run; on jq's input, not as an argument, whose size the system limits
   d=$( . "$HERE/lib/heals.sh" && healsdocsopen ) || d=''; echo "conveyor: release-prep: open entries of the docs list, by area: ${d:-none}" # only counted: the loop (with rules.docsweeps on) or `heals docs` files their docs sweep cards between releases (healssweep(), lib/heals.sh), so main holds still here
+  out=$(relstyle "$sha") || { echo "conveyor: release-prep: $out, so no draft is written and the suite is not run" >&2; return 1; } # release.notesStyle (lib/relstyle.sh): refused before the draft and the suite
   d=$(relnotesfile "$v") # the notes release writes into its commit: kept when saved; none drafted for a head that holds them (committed by hand), which must keep to the style
   local from="from the issues and commits since $last"; [ -n "$last" ] || from='an overview from the README and docs, as no release is tagged yet'
   if [ -n "$(tr -d '[:space:]' 2>/dev/null < "$d")" ]; then echo "conveyor: release-prep: the release notes saved in $d are kept: no draft is written"
   elif [ -n "$(git show "$sha:docs/releases/$v.md" 2>/dev/null | tr -d '[:space:]')" ]; then
-    out=$(git show "$sha:docs/releases/$v.md" | "$HERE/tools/notes-check.sh" - "docs/releases/$v.md") \
+    out=$(git show "$sha:docs/releases/$v.md" | relnotesck "$sha" - "docs/releases/$v.md") \
       || { echo "conveyor: release-prep: docs/releases/$v.md on ${sha:0:12} breaks the release notes style, so the suite is not run and no status is posted: $(head -n 10 <<<"$out" | paste -sd ';' -)" >&2; return 1; }
     echo "conveyor: release-prep: ${sha:0:12} holds docs/releases/$v.md: no draft is written"
   else
@@ -587,8 +606,22 @@ releaseprep() { # <version>
   relsuite release-prep "$sha"
 }
 RELBY='' RELANY='' RELALLOW=() RELSKIP='' # release [--anyway] [--allow-commit <sha>]... --by <who>: the owner's choices, and who made them (RELSKIP: release-run skip, relskip(), lib/relskip.sh)
+# Merge PR release: after release's merge of pull request <n> (prmerge()), main here must hold the merge commit GitHub
+# says it made. When it does not, prmain() (lib/push.sh) is tried once more: a fetch made just after the merge can read
+# origin's default branch from before it (prff() then moves nothing and fails nothing), and a fetch or move that
+# failed leaves main behind too. Prints the merge commit, or why main here is not at it.
+relatmerge() { # <n>
+  local m h x=''
+  m=$(timeout 20 gh pr view "$1" --json mergeCommit < /dev/null 2>/dev/null | jq -er '.mergeCommit.oid | strings' 2>/dev/null) \
+    || { echo "pull request #$1 is merged, but GitHub did not give its merge commit, so it is not known that $BRANCH here is at it"; return 1; }
+  ! git merge-base --is-ancestor "$m" HEAD 2>/dev/null || { echo "$m"; return 0; }
+  x=$(prmain) || :
+  ! git merge-base --is-ancestor "$m" HEAD 2>/dev/null || { echo "$m"; return 0; }
+  h=$(git rev-parse -q --verify HEAD) || h=''
+  echo "pull request #$1 is merged as ${m:0:12}, but $BRANCH here is behind it, at ${h:0:12}, after one more try to bring it there: ${x:-$REMOTE/$BRANCH as fetched is not at the merge yet}"; return 1
+}
 release() { # <version>
-  local v=$1 sha last c rc out terms name t state st notes=docs/releases/$1.md why=() hits=() red='' body='' known='' a f allow=() passed=() cov='' pmode nt='' skipat='' saved='' src
+  local v=$1 sha last c rc out terms m='' name t state st notes=docs/releases/$1.md why=() hits=() red='' body='' known='' a f allow=() passed=() cov='' pmode nt='' skipat='' saved='' src
   local P=.claude-plugin/plugin.json M=.claude-plugin/marketplace.json tested=${CONVEYOR_RELEASE_SHA-} at=refs/remotes/$REMOTE/$BRANCH pr='' ran='' pl pm=() # pm: the plugin's two files, none for a project that is not a plugin
   [ -z "${CONVEYOR_RELEASE_SHA+x}" ] || [ -n "$tested" ] || tested=none; unset CONVEYOR_RELEASE_SHA # set by the Board with no commit: nothing passed
   relother release "$v" && rellock release "$v" || return 1 # relother: before the lock and its hold (a push under way); relstart() checks again
@@ -623,10 +656,11 @@ release() { # <version>
   if out=$(reltagged "$v"); then why+=("$out")
   elif [ -n "$last" ] && [ "$(printf '%s\n' "${last#v}" "$v" | sort -V | tail -n 1)" != "$v" ]; then why+=("the version $v is not higher than the newest release, $last")
   fi
+  local style=ok; out=$(relstyle "$sha") || { why+=("$out"); style=''; } # release.notesStyle (lib/relstyle.sh): refused before the suite; the notes are then not checked by a style it cannot read
   src=$(relnotesfile "$v") # the notes: those saved in the state folder, which the release commit writes as $notes; with none saved, the $notes the commit holds, as it is
   if out=$(relnonotes "$v" "$sha" "${sha:0:12}"); then why+=("$out")
   elif { [ -n "$(tr -d '[:space:]' 2>/dev/null < "$src")" ] && nt=$(cat "$src") && saved=$src; } || { src=$notes && nt=$(git show "$sha:$notes"); }; then
-    out=$(printf '%s\n' "$nt" | "$HERE/tools/notes-check.sh" - "$src") || why+=("the release notes break the release notes style: $(head -n 10 <<<"$out" | paste -sd ';' -)")
+    [ -z "$style" ] || out=$(printf '%s\n' "$nt" | relnotesck "$sha" - "$src") || why+=("the release notes break the release notes style: $(head -n 10 <<<"$out" | paste -sd ';' -)")
   else why+=("the release notes $src could not be read"); fi
   relloose() { [ -n "$saved" ] && { [ -e "$notes" ] || [ -L "$notes" ]; } && ! git cat-file -e "$sha:$notes" 2>/dev/null; }; ! relloose || why+=("$notes is in the checkout but not in ${sha:0:12}, and release would write the notes saved in $saved over it: move it out of the checkout") # saved notes are written over $notes: one in the checkout and not in the commit (written by hand) would be lost; read again after the suite
   # --allow-commit: a commit named by the owner whose hits the commit check passes over, only when it is already on
@@ -698,12 +732,14 @@ release() { # <version>
   [ "$(git rev-parse -q --verify HEAD)" = "$sha" ] && st=$(git status --porcelain --untracked-files=no) && [ -z "$st" ] && ! relloose \
     || { echo "conveyor: release: refused, nothing tagged or released: the checkout moved or changed while the suite ran (with notes saved, a $notes not in the commit is a change: move it out), or its status could not be read" >&2; return 1; }
   # Merge PR release: every check passed on the head of LANDING, so the pull request is merged now, main here brought
-  # to the merge (exit 3: an issue or main not brought in line after it, which the check below finds for main), and
-  # the release is made on the merge, which must hold the files checked.
+  # to the merge (exit 3: an issue or main not brought in line after it), and the release is made on the merge GitHub
+  # made (relatmerge(): refused when main here is still behind it), which must hold the files checked. Only $pr, the
+  # one read above, is merged (exit 2 when another is open now), so the merge checked is the one made.
   if [ -n "$pr" ]; then
-    out=$(prmerge release 2>&1); rc=$?
+    out=$(prmerge release "$pr" 2>&1); rc=$?
     [ $rc = 0 ] || [ $rc = 3 ] || { echo "conveyor: release: refused, nothing tagged or released: the landing pull request was not merged: ${out:0:600}" >&2; return 1; }
     printf '%s\n' "$out"
+    m=$(relatmerge "$pr") || { echo "conveyor: release: refused, nothing tagged or released: $m" >&2; return 1; }
     t=$(git rev-parse -q --verify 'HEAD^{commit}') && git merge-base --is-ancestor "$sha" "$t" && [ "$(git rev-parse "$t^{tree}")" = "$(git rev-parse "$sha^{tree}")" ] \
       && st=$(git status --porcelain --untracked-files=no) && [ -z "$st" ] \
       || { echo "conveyor: release: refused, nothing tagged or released: pull request #$pr is merged, but the checkout is not at a merge holding the files checked on ${sha:0:12}, or its status could not be read" >&2; return 1; }
@@ -720,7 +756,9 @@ release() { # <version>
     && git commit -q -m "Release $v: the marketplace pins v$v at its commit" -- "$M"; }; } \
     || { relundo; echo "conveyor: release: the release commits or the tag could not be made; they are undone, nothing pushed" >&2; return 1; }
   git push -q --atomic "$REMOTE" "HEAD:refs/heads/$BRANCH" "refs/tags/v$v" < /dev/null \
-    || { relundo; echo "conveyor: release: $BRANCH and v$v could not be pushed (did $REMOTE/$BRANCH move?); the release commits and the tag are undone, nothing released" >&2; return 1; }
+    || { relundo
+      if [ -n "$m" ]; then echo "conveyor: release: $BRANCH and v$v could not be pushed: this release's merge of pull request #$pr moved $REMOTE/$BRANCH to ${m:0:12}, and the release commits were made on that merge (did $REMOTE/$BRANCH move again since?); the release commits and the tag are undone, nothing released, and the pull request stays merged" >&2
+      else echo "conveyor: release: $BRANCH and v$v could not be pushed (did $REMOTE/$BRANCH move?); the release commits and the tag are undone, nothing released" >&2; fi; return 1; }
   # Pushed, the release is out: the record says it went over the failed suite, or passed over named commits, and who said so. Then the pack's release.after runs, once (lib/relafter.sh).
   [ ${#passed[@]} = 0 ] || relrec --arg by "$RELBY" --argjson c "$(printf '%s\n' "${passed[@]}" | jq -Rn '[inputs]')" '.allowed = {by: $by, commits: $c}'; relafter "$v" "$t" "${ran:-$sha}" "$(if [ -n "$RELSKIP" ]; then echo skipped; elif [ -z "$red" ]; then echo success; else echo failure; fi)"
   # Its GitHub release's body is the notes, then with --anyway the Known test failures section (known), in a scratch file outside the cards folder (gh_write writes that folder's path as <cards>).
@@ -753,6 +791,8 @@ releasego() { # <version> [prep: release-prep alone | anyway <who>]
   # 1<>: the FIFO opened read-write, so a run that ends after this shell stopped waiting does not block on it.
   ( trap '' HUP; [ -z "$d" ] || { exec {RELWAITFD}<&-; trap 'echo $? 1<> "$d/end"; rm -rf "$d"' EXIT; }; exec {LOGFD}>&- && exec {LOGFD}>&2
     export CONVEYOR_RELEASE_PID=$BASHPID CONVEYOR_RELEASE_LOCK=$lk
+    # A full run (no prep, no anyway) says so in its record (relstart()); no other run carries an outer value.
+    if [ -z "${2:-}" ]; then export CONVEYOR_RELEASE_FULL=1; else unset CONVEYOR_RELEASE_FULL; fi
     # The release hold, from before release-prep to the end of release (also between the two: a card landed there moved
     # main under the release); they inherit it.
     relhold release-run "$1" || exit 1
