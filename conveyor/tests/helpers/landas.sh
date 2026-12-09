@@ -45,7 +45,8 @@ la_land() { # <n> [<fix rounds>]
 # none is), as gh lists them, each with a mergedAt once merged (a list of merged ones exits 124, as timeout does, while
 # $STUB/merged-fail is there); a view gives its state, with its mergedAt and closedAt (or exits 124 while
 # $STUB/view-fail is there); every
-# pr call, and every REST pulls call, is logged in $STUB/pr-calls. A merge (gh pr merge <n> --merge) makes GitHub's merge commit on origin's
+# pr call, and every REST pulls call, is logged in $STUB/pr-calls, and the length of each of its arguments, one a line,
+# in $STUB/pr-arglens. A merge (gh pr merge <n> --merge) makes GitHub's merge commit on origin's
 # main, of it and the head branch, unless $STUB/merge-refuse holds the reason GitHub gives (gh then exits with the
 # status $STUB/merge-exit holds, or 1); $STUB/merge-first, when there is one, is sourced before a merge, and
 # $STUB/merge-then after one.
@@ -56,8 +57,10 @@ la_prstub() {
   cat > "$STUB/gh" <<'EOF'
 #!/usr/bin/env bash
 [ "$1" = pr ] || [[ "$1 $2" = 'api repos/{owner}/{repo}/pulls?'* ]] || exec "$STUB/gh.issues" "$@"
-echo "$*" >> "$STUB/pr-calls"; c=$2; n=''; [ "$c" != edit ] && [ "$c" != merge ] && [ "$c" != view ] || { n=$3; shift; }; shift 2
-l=30; s=open; while [ $# -gt 0 ]; do case $1 in --head) h=$2 ;; --base) b=$2 ;; --title) t=$2 ;; --body) y=$2 ;; --limit) l=$2 ;; --state) s=$2 ;; --merge) shift; continue ;; esac; shift 2; done
+echo "$*" >> "$STUB/pr-calls"; for a; do echo "${#a}"; done >> "$STUB/pr-arglens"; c=$2; n=''; [ "$c" != edit ] && [ "$c" != merge ] && [ "$c" != view ] || { n=$3; shift; }; shift 2
+# The body is kept in a file and given to jq by --rawfile: a body over 131,072 bytes is too long for one argument.
+: > "$STUB/prbody"
+l=30; s=open; while [ $# -gt 0 ]; do case $1 in --head) h=$2 ;; --base) b=$2 ;; --title) t=$2 ;; --body) printf '%s' "$2" > "$STUB/prbody" ;; --body-file) cat -- "$2" > "$STUB/prbody" ;; --limit) l=$2 ;; --state) s=$2 ;; --merge) shift; continue ;; esac; shift 2; done
 case $c in
   list) [ "$s" != merged ] || [ ! -e "$STUB/merged-fail" ] || exit 124
     cat "$STUB"/pr.* 2>/dev/null | jq -cs --arg h "$h" --arg b "$b" --argjson l "$l" --arg s "${s^^}" '[.[] | select(.head == $h and .base == $b and .state == $s)] | sort_by(-.number) | .[:$l] | [.[] | {number, url: "https://github.com/o/r/pull/\(.number)", isCrossRepository: (.cross // false), mergedAt: (.mergedAt // (if .state == "MERGED" then "2026-01-02T00:00:00Z" else null end))}]' ;;
@@ -71,11 +74,11 @@ case $c in
     jq '.state = "MERGED"' "$STUB/pr.$n" > "$STUB/pr.new" && mv "$STUB/pr.new" "$STUB/pr.$n"
     [ ! -e "$STUB/merge-then" ] || . "$STUB/merge-then" ;;
   create) n=$((7 + $(cat "$STUB"/pr.* 2>/dev/null | jq -s length)))
-    jq -n --argjson n "$n" --arg h "$h" --arg b "$b" --arg t "$t" --arg y "$y" '{number: $n, head: $h, base: $b, title: $t, body: $y, state: "OPEN"}' > "$STUB/pr.$n"
+    jq -n --argjson n "$n" --arg h "$h" --arg b "$b" --arg t "$t" --rawfile y "$STUB/prbody" '{number: $n, head: $h, base: $b, title: $t, body: $y, state: "OPEN"}' > "$STUB/pr.$n"
     echo "https://github.com/o/r/pull/$n" ;;
   view) [ ! -e "$STUB/view-fail" ] || exit 124
     jq -c '{state, mergedAt: (.mergedAt // (if .state == "MERGED" then "2026-01-02T00:00:00Z" else null end)), closedAt: (.closedAt // null)}' "$STUB/pr.$n" ;;
-  edit) jq --arg t "$t" --arg y "$y" '.title = $t | .body = $y' "$STUB/pr.$n" > "$STUB/pr.new" && mv "$STUB/pr.new" "$STUB/pr.$n" ;;
+  edit) jq --arg t "$t" --rawfile y "$STUB/prbody" '.title = $t | .body = $y' "$STUB/pr.$n" > "$STUB/pr.new" && mv "$STUB/pr.new" "$STUB/pr.$n" ;;
 esac
 EOF
   chmod +x "$STUB/gh"
