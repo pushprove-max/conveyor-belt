@@ -213,8 +213,7 @@
     a.addEventListener('click', (e) => {
       if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;  // a new tab or window opens it as a link
       e.preventDefault();
-      S.ctx.params({ view: 'rules' });
-      S.ctx.setTab('rules', true);
+      S.ctx.setTab('rules', true, { view: 'rules' });  // in the new address alone: Back returns to this one as it was
     });
     return a;
   }

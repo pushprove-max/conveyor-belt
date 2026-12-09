@@ -682,6 +682,7 @@
       const at = tabFromAddress(), a = anchored(at), t = at || a, was = tab;
       panels.forEach((p) => { p.drawn = undefined; });
       if (t) setTab(t, false);
+      app.refollow();  // a feed lost before Back or Forward reconnects for the project of the address now in view
       if (tab === was) { if (a) applyLayout(); if (last) { idsOf(tab).forEach((id) => draw(panels.get(id), last.panels[partOf(id)])); arrangeSoon(); } }
       drawHead();
     });

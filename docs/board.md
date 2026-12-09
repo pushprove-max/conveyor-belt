@@ -3280,8 +3280,10 @@ map** read the arms in the same way. An archived run is not in it.
   start and its cost. A run that you stopped shows "stopped at" and the number of tasks it reached, for example
   "stopped at 31". An archived run shows "archived". Tick runs to **Archive**, **Restore** or **Delete** them. With
   fewer than 3 shared tasks, the page keeps the same folded run history. With fewer than 3 shared tasks, the note on
-  the patches says "All five made the same one-line fix" when every arm changed the same code files by the same
-  lines. Each next run has a count tile for its tasks, a count tile for its arms (or **Arms** "Conveyor only"), then
+  the patches says, for example, "All five made a one-line change to the same code file" when every arm changed the
+  same code files by the same line counts. The size is the sum over those files of each file's larger count, added
+  or removed. When an arm keeps the harness report for only some of its tasks, the hidden-tests note names that arm
+  apart and does not say that its report is removed. Each next run has a count tile for its tasks, a count tile for its arms (or **Arms** "Conveyor only"), then
   **Cost** and **Machine time**, or **Cost and machine time** "not kept" when a result did not keep them.
 
 **Versions & Drift** compares the versions of the Conveyor arm in the order of their releases. A version named by a commit

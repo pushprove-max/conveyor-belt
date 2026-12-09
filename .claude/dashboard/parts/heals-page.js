@@ -221,9 +221,9 @@
     link.addEventListener('click', (ev) => {
       if (ev.button || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return; ev.preventDefault();  // a new tab or window opens it as a link
       // The Rules view (settings, its second name: parts/rules-studio.js) at the Automation group, which holds the
-      // expiry setting (?group=, read by rules-rows.js at the Rules panel's draw, its search cleared).
-      ctx.params(RULES_AT);
-      ctx.goTo('rules');
+      // expiry setting (?group=, read by rules-rows.js at the Rules panel's draw, its search cleared). Both go in the
+      // jump's new address alone (goTo's set): put in this one, Back brought them back here.
+      ctx.goTo('rules', RULES_AT);
     });
     side.append(pill, link, audit.button(), chk.button(), fix.button(), h('p', 'sh-read'), chk.readEl(), fix.readEl());  // parts/heals-audit.js, parts/heals-check.js, parts/heals-fix.js
     box.append(title, side);

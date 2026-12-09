@@ -461,6 +461,8 @@
     tiles.filter((t) => t.spec.drop).sort((a, b) => a.spec.drop - b.spec.drop).forEach((t) => {
       if (total > room) { total -= width.get(t); t.a.hidden = true; }
     });
+    // A tip open on a tile now hidden closes: placed again from its hidden item, it went to the page's corner.
+    if (app.tipAt && tiles.some((t) => t.a.hidden && t.a.contains(app.tipAt))) closeTip();
     // The sticky head's height, for a box that fits the window under it (Queue forecast, ct-shell.css).
     const top = box.closest('.top');
     if (top) doc.documentElement.style.setProperty('--head-h', `${Math.ceil(top.getBoundingClientRect().height)}px`);

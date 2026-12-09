@@ -54,7 +54,8 @@
     return { dest: dests[0][0], sub: firstSub(dests[0][0]) };
   }
   // The address of destination dest at view sub, made from address href: the tab and the view (?view=; Rules and
-  // Benchmarks keep their own while they stay on it: OWN). Every other parameter stays. The hash goes, but #release-notes on Release. A
+  // Benchmarks keep their own while they stay on it: OWN). Every other parameter stays, but Rules' ?rule= and ?group= on
+  // another tab. The hash goes, but #release-notes on Release. A
   // destination that is not one gives href as it was.
   function addressOf(href, dest, sub) {
     const u = new URL(href), d = destOf(dest);
@@ -63,6 +64,8 @@
     u.searchParams.set('tab', d[2]);
     if (subOf(dest, sub)) u.searchParams.set('view', sub);
     else if (!(stays && OWN.has(dest))) u.searchParams.delete('view');
+    // ?rule= and ?group= are Rules' one-time asks (rules-rows.js reads them once a project shows): no other tab keeps them.
+    if (d[2] !== 'rules') ['rule', 'group'].forEach((k) => u.searchParams.delete(k));
     if (!(dest === 'live' && sub === 'release' && u.hash === '#release-notes')) u.hash = '';
     return u.toString();
   }

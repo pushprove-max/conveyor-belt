@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const src = readFileSync(new URL('../../dashboard/parts/ct-shell-rules.js', import.meta.url), 'utf8');
-const ctx = { window: { DASH_BENCH_PAGES: [] } };  // the Benchmarks views come from panels/index.js, loaded before it
+const ctx = { window: { DASH_BENCH_PAGES: [] }, URL };  // the Benchmarks views come from panels/index.js, loaded before it
 vm.runInNewContext(src, ctx);
 const CT = ctx.window.CT_SHELL;
 // Its results copied into this realm: an object of the vm's realm has another Object.prototype, so deepEqual refuses it.
@@ -129,4 +129,12 @@ test('planInView: the plan opened while the list holds it, else the newest', () 
   assert.equal(CT.planInView([PLAN], older.id), PLAN);
   assert.equal(CT.planInView([PLAN, older], null), PLAN);
   assert.equal(CT.planInView(null, older.id), null);
+});
+
+// Bug it catches: Rules opened at ?group= (Rules › Self-heals) or ?rule= with no project shown never reads them, and a
+// move to Tests kept both in the address, so a later Rules draw jumped to that group.
+test('addressOf: another tab drops Rules\' ?rule= and ?group=; Rules keeps them', () => {
+  const at = 'https://dash.test/index.html?tab=rules&view=settings&group=automation&rule=healsdays&project=sample';
+  assert.equal(CT.addressOf(at, 'tests', 'explorer'), 'https://dash.test/index.html?tab=tests&view=explorer&project=sample');
+  assert.equal(CT.addressOf(at, 'rules', 'settings'), at, 'Rules keeps its own asks');
 });

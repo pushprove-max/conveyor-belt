@@ -40,10 +40,11 @@
       const u = new URL(window.location.href), same = u.searchParams.get('tab') === t;
       // ?view= is the view of the tab in the address (the Rules tab's: parts/rules-studio.js; on index.html, each
       // destination's: parts/ct-shell.js): the tab keeps it, and another tab's address does not. A move to Rules keeps
-      // it: a link to a Rules view (Needs you's Model prices, Raise the limit) sets it just before.
+      // it: a link to a Rules view (Needs you's Model prices, Raise the limit) sets it in set. ?rule= and ?group= are
+      // Rules' one-time asks (rules-rows.js reads them once a project shows): another tab's address does not keep them.
       if (same && !Object.keys(set).length) return;
       u.searchParams.set('tab', t);
-      if (!same && t !== 'rules') u.searchParams.delete('view');
+      if (!same && t !== 'rules') ['view', 'rule', 'group'].forEach((k) => u.searchParams.delete(k));
       setParams(u, set);
       if (push) window.history.pushState({ tab: t }, '', u.toString()); else window.history.replaceState({ tab: t }, '', u.toString());
     } catch { /* a page opened from a file keeps the tab in this browser only */ }
@@ -461,11 +462,10 @@
   const countSaid = (name, t, n) => (!n ? name : COUNTED[t] ? `${name}: ${COUNTED[t](n)}` : `${name}: ${n} ${n === 1 ? 'thing needs' : 'things need'} attention`);
   // The tab in view: its panels are put in the page and drawn from the last data; the other tab's are taken out.
   // set: params() for the tab's own new address (address()), as a one-time ask: Back then returns to an address with
-  // no ask, which a later visit of the tab would read again. Without push, they are set in the address in place.
+  // no ask, which a later visit of the tab would read again. Only a push takes set.
   function setTab(t, push, set) {
     if (!TABS.some((x) => x[0] === t)) return;
     if (push) address(t, true, set);
-    else if (set) params(set);
     try { window.localStorage.setItem(TAB_KEY, t); } catch { /* the tab then lasts for this visit */ }
     if (t === app.tab) return;
     app.tab = t;
