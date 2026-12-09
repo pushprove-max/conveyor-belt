@@ -80,8 +80,9 @@ First install the requirements, then sign in, before step 1:
      and add `--spine yes`, `--spine no` or `--spine later`, as answered, to each run of step 1's setup command. On
      yes, setup exits 2 again naming `--spine-files`, with the list it proposes (or no list) and why: ask the user
      "Use this first Card Spine?" with AskUserQuestion, with each file of the proposed list in the question (Use this
-     list / Edit it: the user types the test files). Add `--spine-files <test file>` once per file of the list the
-     user confirmed or typed, each quoted for the shell. Show setup's lines for it: the Spine `tests spine add` wrote,
+     list / Edit it: the user types the test files). When setup proposes no list, do not offer Use this list: ask
+     the user to type the test files of the first Card Spine. Add `--spine-files <test file>` once per file of the
+     list the user confirmed or typed, each quoted for the shell. Show setup's lines for it: the Spine `tests spine add` wrote,
      and whether the rule Run the Test step is on, which setup does not change. After later, doctor in step 2 shows
      the line "No Card Spine is set: see tests spine" one time.
    - When it exits 2 naming what setup needs (`--owner`, `--product`, `--test`, `--test-patterns`, `--file-command`, `--test-map`, `--fast-lane`,
@@ -117,8 +118,8 @@ First install the requirements, then sign in, before step 1:
      `--claude-proxy` or `--codex-proxy` each the base URL chosen, and `--claude-key` or `--codex-key` each `none`,
      `settings` or the key file's path, `--claude-proxy-key` or `--codex-proxy-key` each `settings` or the key
      file's path, every value quoted for the shell.
-   - When it exits 1 naming a key file (a mode that lets others read it, or no file there), or a key that is not in
-     the settings file, show its message and ask the same question again.
+   - When it exits 1 naming a key file (a mode that lets others read it, no file there, or another key in the env of
+     the settings file than the file's), or a key that is not in the settings file, show its message and ask the same question again.
    - When it ends 0 and says the project has no `.conveyor/test-machine.sh`, ask the user "Write a
      `.conveyor/test-machine.sh` from the pack's test commands, for a release suite that runs on an ssh box or a
      Namespace devbox?" (yes / no), then run setup again with `--test-machine yes` or `--test-machine no` and the same

@@ -9,12 +9,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { address, ready, SEL, testRow } from './board-views.js';
-import { open, setClock, story } from './capture-board.js';
+import { open, setClock, sleep, story } from './capture-board.js';
 import { createTimeline, TEST_ANSWERS } from './timeline.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.resolve(process.argv[2] || path.join(HERE, '..', 'features'));
-const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const rules = (group) => `.rules-set[data-set="${group}"]`;
 const PAD = 16; // a Rules group's box has no margin of its own: its still has PAD CSS pixels of the panel round it
 const slower = TEST_ANSWERS.explain.file;
@@ -58,7 +57,7 @@ const STILLS = [
   { name: 'landed', view: 'landed', t: 18, width: 816, crop: '#panel-landed' },
   // The dock is at most its Expand width wide (parts/ct-shell.js): the still is the dock, from its head to the foot of
   // its Blocked cards.
-  { name: 'needs-you', view: 'live', t: 9, width: 816, dock: true, prep: (page) => page.click('#dock-expand-btn'),
+  { name: 'needs-you', view: 'live', t: 9, width: 760, dock: true, prep: (page) => page.click('#dock-expand-btn'),
     crop: (page) => page.evaluate(() => {
       const d = document.querySelector('#action-dock').getBoundingClientRect();
       const g = document.querySelector('#action-dock section.group[data-group="blocked"]').getBoundingClientRect();

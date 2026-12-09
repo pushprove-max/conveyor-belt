@@ -59,14 +59,15 @@ as the commit's author. To sign off commits you made already, run `git rebase --
   example.com addresses, `$HOME`-relative paths and 192.0.2.x addresses. The privacy check finds most of these:
   `git ls-files -z | xargs -0 bash conveyor/privacy/check.sh`.
 - Every card is given the core card rules, `conveyor/rules/card-core.md` (with the rule `teststeponly` on, a shorter
-  paragraph replaces its test-run paragraph), so each word in it costs every card.
-  The core file stays at 1,600 words or fewer (`wc -w`). A pack's card rules are the project's to size. A new rule
+  paragraph replaces its test-run paragraph), so each word in it costs every card, but the words of that paragraph
+  cost only the cards that get it.
+  The core file stays at 2,054 words or fewer (`wc -w`). A pack's card rules are the project's to size. A new rule
   goes in the first place that fits, in this order:
-  1. A rule for every card of every project goes in `conveyor/rules/card-core.md`.
-  2. A rule for every card of one project goes in that project's `.conveyor/card-rules.md`.
-  3. A rule for the cards of one area goes in that area's rule file (the pack's `areas` setting in
+  1. A rule that a session can find by reading the code or the docs goes in none of the rule files below.
+  2. A rule for every card of every project goes in `conveyor/rules/card-core.md`.
+  3. A rule for every card of one project goes in that project's `.conveyor/card-rules.md`.
+  4. A rule for the cards of one area goes in that area's rule file (the pack's `areas` setting in
      `.conveyor/project.json` maps a path to it).
-  4. A rule that a session can find by reading the code or the docs goes in none of these.
 
   No test counts the words: the author and the reviewer check the ceiling and the place.
 
@@ -107,9 +108,9 @@ A test says why the behaviour matters and fails when it breaks; an existing test
   `pylib` from `conveyor/`, as `conveyor/unit/unit.sh` does. ty is a tool of the build machine (`uv tool install ty`),
   not a dependency of the engine: `conveyor/pylib/` uses Python's standard library alone. With no ty on `PATH`, the
   command is skipped as `missing ty`. A change to `ty.toml` is lint policy.
-- A Board change keeps the Board's rules (counts, eligibility, order, prices, labels, guards, what a state means) in
-  functions that take data and return data, with no page, and tests them with plain unit tests in
-  `.claude/scripts/__tests__/dashboard-logic.<area>.test.mjs`. A jsdom test checks only a behaviour of the page itself:
+- A Board change keeps the Board's rules in functions that take data and return data, with no page. These rules are
+  counts, eligibility, order, prices, labels, guards and what a state means. Test these functions with plain unit
+  tests in `.claude/scripts/__tests__/dashboard-logic.<area>.test.mjs`. A jsdom test checks only a behaviour of the page itself:
   focus, keys, redrawing in place, scroll hold, the address bar and Back, overlays. This applies to new and changed
   Board code; a rule that a change does not touch stays where it is.
 - The Board puts the keyboard on an element only with its two focus helpers (`.claude/dashboard/focus.js`), never

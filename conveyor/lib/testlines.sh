@@ -153,14 +153,16 @@ lineshunks() { # <worktree> [<tree>]
 # a hook's execute bit and edited a comment of it kept the passes of its tests), one that is not a plain file (100644
 # or 100755) on both trees, or one whose sides or program cannot be read.
 codesame() { # <worktree> <tree a> <tree b>
-  local f l a b m
+  local f l a b m c
   while IFS= read -r f; do
     case $f in *.sh) l='sh' ;; *.js|*.mjs) l=js ;; *.py) l=py ;; *) continue ;; esac
+    # An engine case file: conveyor.test.sh reads its cases' limit from the exact `# timeout:` form (lib/code.awk).
+    c=; case $f in conveyor/tests/*/*) ;; conveyor/tests/*.test.sh) c=1 ;; esac
     m=$(git -C "$1" --literal-pathspecs ls-tree "$2" -- "$f" 2>/dev/null | cut -d' ' -f1)
     case $m in 100644|100755) ;; *) continue ;; esac
     [ "$(git -C "$1" --literal-pathspecs ls-tree "$3" -- "$f" 2>/dev/null | cut -d' ' -f1)" = "$m" ] || continue
     a=$(git -C "$1" cat-file blob "$2:$f" 2>/dev/null && echo .) && b=$(git -C "$1" cat-file blob "$3:$f" 2>/dev/null && echo .) \
-      && [ "$a" != "$b" ] && a=$(awk -v lang=$l -v lit=1 -f "$HERE/lib/code.awk" <<<"${a%.}") && b=$(awk -v lang=$l -v lit=1 -f "$HERE/lib/code.awk" <<<"${b%.}") \
+      && [ "$a" != "$b" ] && a=$(awk -v lang=$l -v lit=1 -v casefile="$c" -f "$HERE/lib/code.awk" <<<"${a%.}") && b=$(awk -v lang=$l -v lit=1 -v casefile="$c" -f "$HERE/lib/code.awk" <<<"${b%.}") \
       && [ "$a" = "$b" ] \
       && printf '%s\n' "$f"
   done

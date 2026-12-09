@@ -2284,7 +2284,7 @@ Under the top row are three numbered steps. Each step has a mark: done, failed, 
 3. **Release**: the tag and the GitHub release.
 
 When a run stops, each reason that it gave shows under its step: a notes reason under step 1, a suite reason under
-step 2, other reasons under step 3.
+step 2, other reasons under step 3. The reasons show only while the version field has the version of that run.
 
 The version field has the version to release. This is the newest `docs/releases/<version>.md` on `main` that is higher
 than the newest tag. If there is none, it is the next minor version after the newest tag. When you type another
@@ -3571,7 +3571,7 @@ With no entry, the tab says what the list is for.
   and the bar wrap, and each check box and button is 44 px high or more. The Rules setting **Auto-file docs sweeps**, in
   the group Automation & Foreman, is Off by default. When it is On, the loop also files a docs sweep card for each area of the
   Docs list with an open entry, at most one card in a day for each area. While a docs sweep card of an area is still
-  open, the loop files no other card for that area. Off, the loop files none.
+  open, the loop files no other docs sweep card for that area. Off, the loop files none.
 
 ### Batch sheet
 
@@ -3591,8 +3591,8 @@ the bar says to check the entries of one project only.
   such as **1** card estimated. It holds **Cancel**, **File held** and **File N batch cards and
   queue**, where N is the number of cards that the kept entries make (a docs sweep: **File and queue · N entries**).
   The build machine gives N: the sheet asks `conveyor.sh heals batch <area> --count` with the ids of the kept entries
-  each time they change, and again each time the Board gets new data, also when the list did not change, because an
-  entry's card can land while the sheet is open. Until the first answer comes, or when the build machine refuses, the button shows no number. A new
+  one time for each set of kept entries. New data from the Board asks again only when it changes that set, such as
+  when a kept entry leaves the list. The sheet does not ask while a filing is on its way. Until the first answer comes, or when the build machine refuses, the button shows no number. A new
   answer does not cancel a first click on **File held** or on **File N batch cards and queue**.
   One card takes at most 400 entries, as the build machine files no more in one go: with more kept, both filing
   buttons are off and the bar says how many entries to leave out.
@@ -3628,10 +3628,25 @@ path from the repository root. Each of these entries goes in the card and leaves
 the finding lines, not the entries.
 
 **File N batch cards and queue** shows the number of cards that the batch files by these rules, for the entries you
-keep. An entry whose card has not landed or closed is not in that number. Each card gets the title with
+keep. An entry whose card has not landed or closed is not in that number. The sheet asks the build machine for this
+number one time for each set of entries you keep. A new read of the list asks again only when it changes that set, and
+the sheet does not ask while a filing is on its way. Until the number comes, the button reads **File batch cards and queue**. Each card gets the title with
 "(1 of 2)" and the next number at its end. The note on the page then names each card filed. Filed entries leave the list with the next read. An
 entry whose card has not landed or closed waits for a later batch card, and the answer says so. When the build
 machine refuses, the sheet stays open with its answer.
+
+When the filing gets no answer, the cards can still be filed. The sheet does not say "Not filed". It reads the list
+again. A list from before the filing can still show the entries, so the sheet waits for a new read of the list that
+began after the Board answered. Until then, the note says that it is waiting. Then the note says what the sheet finds:
+
+- No kept entry left the list: the note says that nothing was filed.
+- A batch card holds each kept entry: the sheet closes, and the note on the page says that they were filed and gives
+  the number of cards that hold them.
+- Some kept entries are still on the list: the note says "<n> of <m> entries were filed; <k> are still on the list",
+  and gives the number of cards that hold the filed entries. The sheet keeps only the entries that are still on the
+  list.
+- The list cannot be read, or no new read comes: the note says that the result is not known. Open the Self-heals list
+  again to see which entries are still on it.
 
 The kind of a Real bug, Cleanup or Already guarded entry is the judge's. For a self-heals entry, the kind comes from the entry's
 way of healing: Waits longer, Runs again, Text fixes itself, Extra work only or Docs or comment. When the entry names no way,

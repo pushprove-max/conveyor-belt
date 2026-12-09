@@ -458,7 +458,8 @@ HEALTHLINE='select(. != "") | fromjson | {card, issue, step, of, time, result, f
     else {} end'
 # Who gave a blocked card back is kept as its line's retriedBy (retry(), lib/issues.sh): `conveyor.sh retry` sets it
 # (commands/retry.sh), review-retry for the standing review-retry's (needsretry(), lib/needsask.sh, and the Foreman's
-# watcher, reviewretry(), foreman/watch-conveyor.sh, set CONVEYOR_REVIEWRETRY), owner for the owner's own.
+# watcher, reviewretry(), foreman/watch-conveyor.sh, set CONVEYOR_REVIEWRETRY), yes for the owner's answer to a card
+# waiting for their yes (CONVEYOR_RETRYYES: the Board's Approve and Decline), owner for the owner's own.
 # REVIEWBLOCK: the block reason review-retry takes, a card blocked by its review ("the fix for [P1] ... did not hold
 # after <n> rounds", card.sh, with any notes block() adds after it in brackets, lib/push.sh), as a jq regex.
 # REVIEWAGAIN, a jq def: reviewretried($n; $lines) is the blocked line review-retry last gave back of issue $n, among

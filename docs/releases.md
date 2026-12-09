@@ -458,6 +458,11 @@ On the Board, the Release panel shows **Release anyway** beside a failed suite o
 shows the failed files and cases. The second click runs `conveyor.sh release-run anyway <version>`, with you, the Board
 user, as `<who>`.
 
+`release-run anyway` waits for the release for a short time, less than the time limit of a Foreman `ask`. When the
+release ends in that time, the command shows its output: the release line, or the refusal and its reason. When the
+release is still running, the command shows a line that says so and names its output file (`release/run.log` in the
+cards folder). Read the result in `foreman status` or on the Board.
+
 ## A release without the test suite
 
 Use this only when the owner says so. Run `conveyor.sh release-run skip <version> --by <who>`, with the name of the

@@ -14,8 +14,10 @@ when health does not read; issue 2712) or an AskUserQuestion of this
 turn whose one question names it and whose result is no error (one a hook denied never reached the owner). The lines
 are read from last-wake.txt only in a turn that the wake opens (a meta entry that holds it), and only for a project
 this Foreman watches (mine): wake text the owner pastes or quotes in a prompt is no wake, and another Foreman's
-project is not this one's. A card whose record's health does not read (the build host not reached) is still held: its
-block time is then read from the snapshot the watcher kept of that record for the card id its line names, and only
+project is not this one's. A card whose record's health does not read (the build host not reached) is still held,
+unless the snapshot the watcher kept of that record was read on the host after the wake and no longer holds it as the line says
+(a retry in another session moved it). Its block time is then read from the snapshot the watcher kept of that record
+for the card id its line names, and only
 when that snapshot does not list that card does its act count from the block time the line's first wake gives, or,
 with none, from the wake's time (last-wake.txt's).
 The ruling logs read are this Foreman's own ($FD/rulings.jsonl) and the one of the record's host (common_wake.hostacts). A
@@ -175,7 +177,8 @@ class Cards:
         log = common._read(common.FD + "/rulings.jsonl")
         # This Foreman's own ruling log: rows of an act, {utc, answer}; and its owner's live rulings, {utc, answer: the
         # question}: a row of the owner's answer to a picker (.claude/hooks/ruling-log.sh, source "ask") with an answer
-        # given, a question as text, and no void mark of any value: a ruling the owner withdrew answers nothing.
+        # given, a question as text, and no void mark other than false or null (as ruling-cite-gate.sh ruling_id_ok
+        # reads one): a ruling the owner withdrew answers nothing.
         self.acts = common_wake.act_rows(log)
         self.own = [{"utc": v.get("utc"), "answer": v["question"]} for v in map(_json, log.split("\n"))
                     if isinstance(v, dict) and v.get("source") == "ask" and not truth(v.get("void"))
@@ -303,8 +306,17 @@ def unreported(turn, w):
         return ""
     lrepos = sorted({x.split(":", 1)[0] for x in left})
     now = common.blocked_now(lrepos) if now is None else now
+    # A record whose health does not read is judged by its kept snapshot when the host read that after the wake (its
+    # health time): the card had blocked by then, so a snapshot that no longer holds it shows it moved (a retry in
+    # another session). One read before the wake can predate the block, so its lack of the card says nothing, also when
+    # a slow status saved it after the wake.
     try:
-        left = [x for x in left if not common_wake.fresh_gone(x, now)]
+        waked = os.stat(common.FD + "/last-wake.txt").st_mtime
+    except OSError:
+        waked = None
+    after = common.keptblocked(now, lrepos, after=waked) if waked is not None else {}
+    try:
+        left = [x for x in left if not common_wake.fresh_gone(x, {**after, **now})]
     except JqError:
         pass
     cards, kept = Cards(turn, now), common.keptblocked(now, lrepos)

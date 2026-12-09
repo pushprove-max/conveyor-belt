@@ -339,14 +339,14 @@ planstart() {
 # <id>: what the plan has saved after its record, as the Board's Plan stepper reads it (parts/ct-shell-rules.js
 # planSaved): {decision, mockup, review, filed}, each true when the plan has a decision artifact, a mockup artifact
 # (or a decision batch that needs none: one the filing takes, pfbatch(), commands/plan-file.sh, that names no mockup
-# and has no `Mockup lines:` line), a latest review round done, not stale and of the plan's planRev now (prvlast(),
+# and has no `Mockup lines:` line outside fenced blocks, pfuiats()), a latest review round done, not stale and of the plan's planRev now (prvlast(),
 # lib/planreview.sh), and a filing journal done (commands/plan-file.sh).
 plansaved() {
-  local d=$PLANS/$1 f n dec=false mk=false rv=false fl=false
+  local d=$PLANS/$1 f n b dec=false mk=false rv=false fl=false
   for f in "$d"/artifacts/decision/*; do if [ -f "$f" ]; then dec=true; break; fi; done
   for f in "$d"/artifacts/mockup/*; do if [ -f "$f" ]; then mk=true; break; fi; done
-  if [ "$mk" = false ] && [ -f "$d/artifacts/decision/batch" ] && pfbatch "$d/artifacts/decision/batch" \
-    | jq -e '.mockup == null and all(.issues[]; .body | test("(^|\n)Mockup lines:") | not)' > /dev/null 2>&1; then mk=true; fi
+  if [ "$mk" = false ] && [ -f "$d/artifacts/decision/batch" ] && b=$(pfbatch "$d/artifacts/decision/batch") && [ -n "$b" ] \
+    && jq -e '.mockup == null' <<<"$b" > /dev/null && [ "$(pfuiats "$b" 2> /dev/null)" = '[]' ]; then mk=true; fi
   n=$(prvlast "$1")
   if [ "$n" -gt 0 ] && jq -e --argjson rev "$(jq '.planRev // null' "$d/plan.json")" '.state == "done" and .stale != true and .key.planRev == $rev' \
     "$d/reviews/$n/round.json" > /dev/null 2>&1; then rv=true; fi
@@ -398,13 +398,14 @@ planseatusd() {
 # (PFOK) and the plan it names is stored; "refused" for a stored decision batch that is not, so the Board sends you to
 # the preflight for the validator's refusal; null with neither. Each title and body is as `plan file` files it
 # (heldform() with the plan's line, then ghnamed(), lib/issues.sh: each `Depends on: @<k>` of an issue the journal has
-# filed as its number); ui is the journal's (a child with a `Mockup lines:` line of a batch with a mockup); seen,
+# filed as its number); ui is the journal's (a child with a `Mockup lines:` line outside fenced blocks, pfuiats(), of
+# a batch with a mockup); seen,
 # section and approved (approvals > 0) are the engine's reading of its visible change (SEE, lib/prompts.sh); benefit is
 # hold (benefitwait, lib/benefit.sh, as the pick reads the filed text: a claim of no live benefit outside a code fence
 # with no approval line outside one, or a claim in a text the fence reader refuses), missing (no `Benefit:` or
 # `Guards:` line with text, as heldcheck() refuses, commands/parts.sh) or ok.
 planbatch() {
-  local d=$PLANS/$1 b p line mk x k t y tb=() ns=() out=()
+  local d=$PLANS/$1 b p line mk ui x k t y tb=() ns=() out=()
   if [ -f "$d/filing/batch.json" ]; then
     b=$(<"$d/filing/batch.json") && line=$(jq -r '"Plan: \(.plan.name) \(.plan.sha256[0:12])"' <<<"$b") || return 1
     [ ! -f "$d/filing/journal.json" ] || x=$(jq -r '.issues[] | select(.state == "filed") | .number' "$d/filing/journal.json") || return 1
@@ -426,7 +427,8 @@ planbatch() {
   done
   x=$(printf '%s\0' "${out[@]}" | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | {at: ($i / 2 + 1), title: .[$i], body: .[$i + 1]}]') \
     && x=$(benefitmarked "$x" 2> /dev/null) || return 1
-  jq -c --argjson mk "$mk" "$SEE$BENEFIT"'map({at, title, body} + {ui: ($mk and .at > 1 and (.body | test("(^|\n)Mockup lines:"))),
+  ui='[]'; [ "$mk" = false ] || ui=$(pfuiats "$b") || return 1 # a fenced `Mockup lines:` line is an example
+  jq -c --argjson mk "$mk" --argjson ui "$ui" "$SEE$BENEFIT"'map({at, title, body} + {ui: ($mk and .at > 1 and (.at | IN($ui[]))),
     seen: seen, section: section, approved: (approvals > 0),
     benefit: (if (.body | benefitclaims) and (.benefitmarked | type != "string" or (benefitclaims and (benefitapproves | not))) then "hold"
       elif .body | test("(^|\n)[ \t]*(Benefit|Guards):[ \t]*[^[:space:]]") then "ok" else "missing" end)})' <<<"$x"

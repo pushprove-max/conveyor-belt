@@ -732,9 +732,10 @@ def control_script(action, args, main, today, record=None, user=None):
         if action == 'decline':
             why = ' && %s && %s gh-write issue comment %s --body "Visible change declined: $o, "%s >/dev/null' % (owner, conv, n, q('%s (Board user %s): %s' % (today, user, said))) if said else ''
             # The card is retried before the hold: retry releases an issue it finds held (retry.sh retryagain()), so a hold
-            # made first was undone and the declined card was built again.
+            # made first was undone and the declined card was built again. CONVEYOR_RETRYYES, as for an approval: the retry is
+            # kept as the owner's answer to the yes, no reset of review-retry's count (retry.sh RETRYREC).
             held = q(f'conveyor: issue #{args[0]} is held; it is not built until it is released')
-            return f'cd {q(main)} || exit 1; {gate}{why} && {{ [ "$w" = before ] || {conv} retry {n}; }} && {conv} control hold {n} >/dev/null && echo {held}'
+            return f'cd {q(main)} || exit 1; {gate}{why} && {{ [ "$w" = before ] || CONVEYOR_RETRYYES="$w" {conv} retry {n}; }} && {conv} control hold {n} >/dev/null && echo {held}'
         # conveyor.sh's conditional() reads only the text after "condition:" as a condition.
         rest = ', %s (Board user %s)' % (today, user) + ('; condition: %s' % said if said else '')
         return ('cd %s || exit 1; %s && %s && b=$(gh issue view %s --json body --jq .body)'

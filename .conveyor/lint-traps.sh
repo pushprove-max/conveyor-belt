@@ -7,8 +7,9 @@
 #   --args ...`). A list joined with commas (`"[${x#,}]"`, `"[$a,$b]"`) is JSON and is not a finding.
 # - pipefail-exit: a pipe whose reader exits before it has read all (`awk` with `exit` outside an `END` block, `head`,
 #   `grep -q` or `grep -m`): the writer dies of SIGPIPE and, under pipefail, the pipe fails. Only a file that runs
-#   under pipefail is read for it: one with a `set -o pipefail` line, or conveyor/conveyor.sh and the files under
-#   conveyor/lib/ and conveyor/commands/, which it runs with pipefail set. Read with the reader on a process
+#   under pipefail is read for it: one with a `set -o pipefail` line (not in a quoted string), or
+#   conveyor/conveyor.sh and the files under conveyor/lib/ and conveyor/commands/, which it runs with pipefail set.
+#   Read with the reader on a process
 #   substitution (`awk ... <(cmd)`).
 # - bashpid-subshell: `$BASHPID` or `${BASHPID}` inside `$(...)` on one line: it names the subshell, which has exited
 #   when the value is used. Take it into a variable first (`p=$BASHPID; me=$(f "$p")`). A line that needs the
@@ -40,11 +41,12 @@ for f in "$@"; do
   fs+=("$f")
 done
 [ ${#fs[@]} -gt 0 ] || exit "$rc"
-# One grep and one awk for all the files, not one each: a process a file took over 5 seconds on every tracked shell
+# Two awks for all the files, not one each: a process a file took over 5 seconds on every tracked shell
 # file, and this check and conveyor/tools/fnclash.sh have 2 seconds between them (issue 2996).
-# LINT_TRAPS_PF: the files that set pipefail, one a line, for pf below.
-LINT_TRAPS_PF=$(grep -lE '(^|[;&|({[:space:]])set[[:space:]]+(-[A-Za-z]*o|-o)[[:space:]]+pipefail' -- "${fs[@]}") \
-  || [ $? = 1 ] || exit 2
+# LINT_TRAPS_PF: the files that set pipefail, one a line, for pf below. A `set -o pipefail` in a quoted string of the
+# line ('...' or "...", taken out first) is text, not a command that sets it.
+LINT_TRAPS_PF=$(awk '{ l = $0; gsub(/\047[^\047]*\047|"([^"\\]|\\.)*"/, "", l) }
+  l ~ /(^|[;&|({ \t])set[ \t]+(-[A-Za-z]*o|-o)[ \t]+pipefail/ { print FILENAME; nextfile }' "${fs[@]}") || exit 2
 export LINT_TRAPS_PF
 awk '
     function say(rule, why) { sayat(FNR, rule, why) }
@@ -190,7 +192,7 @@ awk '
     }
     # Each file starts with none of the state of the file before it. pf: the file runs under pipefail: it sets it, or
     # conveyor/conveyor.sh (which sets it) runs or sources it. ex: the file holds the raw calls on purpose (portable.sh)
-    # or is a test. gd: engine or hook code, for stat and date.
+    # or is a test. gd: engine or hook code, for stat, date and find -newermt.
     FNR == 1 {
       f = FILENAME; p = "/" f; prev = ""; shq = ""; split("", ml); split("", pend); split("", told)
       pf = (f in pfset) || p ~ /\/conveyor\/conveyor\.sh$/ || p ~ /\/conveyor\/(lib|commands)\/.*\.sh$/

@@ -322,6 +322,8 @@ printf '%s\0' "$@" > "F/conveyor-argv"
 [ -z "${CONVEYOR_UNLABELED:-}" ] || printf '%s\n' "$*" >> "F/unlabeled-calls"
 # A call with the Board's mark of a member (not an admin), which preset reads.
 [ -z "${CONVEYOR_PRESET_MEMBER:-}" ] || printf '%s\n' "$*" >> "F/member-calls"
+# A call with the mark of the owner's answer to a card waiting for their yes (Approve, Decline), which retry reads.
+[ -z "${CONVEYOR_RETRYYES:-}" ] || printf '%s %s\n' "$CONVEYOR_RETRYYES" "$*" >> "F/yes-calls"
 [ ! -e "F/conveyor-refuse" ] || { echo "conveyor: $(cat "F/conveyor-refuse")" >&2; exit 2; }
 case $1 in
   # The waiting card is c1 of the issue in F/waiting, or the card of no issue in F/waiting-card.
@@ -376,7 +378,7 @@ SSH_STUB = '''#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "F/ssh-calls"
 sh -c "${@: -1}"
 '''
-FRESH_CONTROL = ('testissue-mark', 'conveyor-calls', 'unlabeled-calls', 'member-calls', 'gh-calls', 'gh-writes', 'gh-pwd', 'gh-body', 'ssh-calls',
+FRESH_CONTROL = ('testissue-mark', 'conveyor-calls', 'unlabeled-calls', 'member-calls', 'yes-calls', 'gh-calls', 'gh-writes', 'gh-pwd', 'gh-body', 'ssh-calls',
                  'conveyor-refuse', 'waiting', 'waiting-card', 'before', 'ssh-down', 'shut-none', 'shut-fails', 'shut-unlocked', 'gh-fails', 'shut-saw', 'shut-why', 'gh-argv',
                  'flaky-saw', 'flaky-pwd', 'conveyor-argv')
 

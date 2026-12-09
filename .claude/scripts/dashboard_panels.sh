@@ -64,7 +64,8 @@
 #           ([{area, count}]), days (its rules.healsdays, or null), entries (each with repo, repoUrl, id, time, card, issue, url,
 #           area, finding, why, effect, from, seen, sightings, expired (the dropped mark it had before a sighting took it
 #           back to the list), file (the file its finding names, as the batch groups it; null for none), check and fix (the marks of the last
-#           `heals check` and `heals fix`, else null); docs entries without the last seven), docs (its docs list, {areas, entries} alike), dropped (the
+#           `heals check` and `heals fix`, else null); docs entries without the last seven), batched ({id: the batch card
+#           that holds it} of each line a batch card holds), docs (its docs list, {areas, batched, entries} alike), dropped (the
 #           entries that left the list, each with dropped {time, why}, expired as above, left, the time it left, and check and fix as above),
 #           check and fix (the records of the last `heals check` and `heals fix`, else null) fixable ({ids, estimate} of a start of `heals fix`, else null), stepModels (the default model of each step, else null), settings (the control record's heals, else null) and seats (the project's modelSettings reviewer and builder, whose models a step takes, else null)}.
 #   health  host {name, reachable, error}, records (each record's steered (the host answer's), repoUrl (its repository's https
@@ -475,7 +476,8 @@ PANELS_JQ='
             days: ($r.snap.control.rules.healsdays // null), check: (.check // null), fix: (.fix // null), fixable: (.fixable // null), stepModels: (.stepModels // null), settings: ($r.snap.control.heals // null), seats: (($r.snap.modelSettings | objects | {reviewer, builder}) // null),
             entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null),
               from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null), file: (.file // null), check: (.check // null), fix: (.fix // null)}],
-            docs: (.docs | objects | {areas: (.areas // []), entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null)}]}) // {areas: [], entries: []},
+            batched: (.batched | objects // {}),
+            docs: (.docs | objects | {areas: (.areas // []), batched: (.batched | objects // {}), entries:[.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null)}]}) // {areas: [], batched: {}, entries: []},
             dropped: [.dropped[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), dropped: (.dropped // null), expired: (.expired // null), left: ((.dropped | objects | .time) // null), seen: (.seen // null), check: (.check // null), fix: (.fix // null)}]}]}} end),
    # Belt 3D: the belt, Needs you, the queue (next, held, waiting) and the landings of Landed today (a split umbrella landed
    # nothing, as landedCount and panels/landed.js LANDING), each card with what its lane, bay and details show.

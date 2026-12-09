@@ -208,8 +208,8 @@ button { font: inherit; color: inherit; }
     const blocked = all((s) => s.needsYou.blocked);
     const theForemans = (x) => x.foreman && x.foreman.note && x.foreman.ask !== true;
     const at = (x) => Date.parse(x.since) || 0;
-    // Needs you also lists the cards waiting for your decision (needsYou.asks), as the Board does: with the cards
-    // waiting for your yes, first, oldest first.
+    // Needs you also lists the cards waiting for your decision (needsYou.asks), which the Board shows in a section of
+    // their own: here they share one list with the cards waiting for your yes, those first, oldest first.
     const yours = (x) => Number(!!(x.yes || x.decide));
     const needs = [...all((s) => s.needsYou.asks).map((x) => ({ ...x, decide: true })), ...all((s) => s.needsYou.waiting).map((x) => ({ ...x, yes: true })),
       ...blocked.filter((x) => !theForemans(x))]
@@ -398,7 +398,11 @@ button { font: inherit; color: inherit; }
     const tab = TABS.find((t) => t.key === S.tab), all = b ? tab.rows(b) : [];
     const shown = inline ? all.slice(0, INLINE_ROWS) : all;
     const more = all.length - shown.length;
-    document.getElementById('units').innerHTML = `<div class="ucard">
+    // The redraw replaces every control: the one that had the focus (by its id, or its tab's data-tab or data-period)
+    // gets it back after. Bug: the 30 s refresh took the focus off a picked tab, so the next arrow key did nothing.
+    const units = document.getElementById('units'), had = units.contains(document.activeElement) ? document.activeElement : null;
+    const back = !had ? '' : had.id ? `#${had.id}` : had.dataset.tab ? `[data-tab="${had.dataset.tab}"]` : had.dataset.period ? `[data-period="${had.dataset.period}"]` : '';
+    units.innerHTML = `<div class="ucard">
       <div class="ucard-head"><div class="brand"><span class="brand-label">/units</span><span>CONVEYOR</span>${host ? `<span class="brand-sub"><span class="dot"></span>${esc(host)}</span>` : ''}</div>
         <div class="chips">${S.data ? foremanChip(S.data.foreman) : ''}</div>
         <div class="tools"><button class="btn btn-sm" type="button" id="expand" aria-pressed="${S.mode === 'fullscreen'}">⤢ Expand</button><button class="btn btn-sm" type="button" id="colours" role="switch" aria-checked="${dark}">Colours: ${dark ? 'dark' : 'light'}</button></div></div>
@@ -416,6 +420,9 @@ button { font: inherit; color: inherit; }
     document.getElementById('colours').addEventListener('click', colours);
     tablist('#metrics .tab', 'period', Object.keys(PERIODS), (p) => { S.period = p; });
     tablist('.u-tabs [role=tab]', 'tab', TABS.map((t) => t.key), (k) => { S.tab = k; });
+    const again = back && units.querySelector(back);
+    // preventScroll: the focus comes back where the user left it, and the view stays where the user scrolled it.
+    if (again) again.focus({ preventScroll: true });
     // Inline there is no inner scroll: the host sizes the frame to the card.
     if (inline) notify('ui/notifications/size-changed', { height: document.documentElement.scrollHeight });
   }

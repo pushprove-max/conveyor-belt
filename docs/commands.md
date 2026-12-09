@@ -118,7 +118,8 @@
   it back. A card can also stop at its pick, with no line after it. When no loop runs, or the loop's list of its cards
   was written after the pick and leaves that card out, `retry` says that the card ended at its pick, blocks it and
   gives it back. When a `Depends on:` line holds the issue, an empty one too, `retry` first names that line: the pick
-  does not take the issue while that line stands. If `retry` then refuses, the reason it refuses is its last line.
+  does not take the issue while that line stands. If `retry` then refuses, the reason it refuses is its last line. If
+  `retry` gives the card back, it names that line again as its last line of output, which the Board shows.
   `retry` refuses a card whose process runs, and says to stop it with `shut` first. When `health` lists that
   card as stuck with its own process alive and `alive.shut` true (see `alive` under `health` below), the refusal names
   the card and `conveyor.sh shut <card>`. After that `shut`, the same `retry` gives the card back. The refusal names the
@@ -356,7 +357,7 @@ The loop:
 Cards:
 
 - `parts <parent> <issue>...` attaches the issues as GitHub sub-issues of the parent. `parts <parent> --new <title> <body>...` files the parts in order, each held and each waiting on the one before it, and attaches them ([Issues](#issues)).
-- `planissues <plan-file> [--mockup <file | ->] [--filed <n>[,<n>...] | --check] <title> <body> [<title> <body>]...` files the issues of an approved plan, held, in the order given, with no type label unless a body's `Labels:` line names it; that line can also name the area label ([Foreman](foreman.md#filing-a-plan)). It files nothing when an item of the plan is in no body and not in the plan's `## Not filed` section, when a body has no `Benefit:` or `Guards:` line, or, in a public repository, when the privacy check flags a title or a body. With `--mockup`, it also files nothing when a mockup line that draws a control is in no body's `Mockup lines:` range and not on the plan's `Mockup not built:` line ([Foreman](foreman.md#filing-a-plan)). With `--mockup -`, it reads the mockup from stdin. The Foreman runs it as `foreman.sh ask <project> planissues <plan-file> --mockup <file> ...`, which sends the mockup from the Foreman's machine. With `--check`, it makes each check, files nothing and writes nothing to GitHub. With `--filed`, the numbers are the issues filed before for the first titles and bodies: it makes each check of all of them, files only the issues after them, and reads each `Depends on: @<k>` line as those numbers. A body with a `Mockup lines:` line needs `--mockup`.
+- `planissues <plan-file> [--mockup <file | ->] [--filed <n>[,<n>...] | --check] <title> <body> [<title> <body>]...` files the issues of an approved plan, held, in the order given, with no type label unless a body's `Labels:` line names it; that line can also name the area label ([Foreman](foreman.md#filing-a-plan)). It files nothing when an item of the plan is in no body and not in the plan's `## Not filed` section, when a body has no `Benefit:` or `Guards:` line, or, in a public repository, when the privacy check flags a title or a body. With `--mockup`, it also files nothing when a mockup line that draws a control is in no body's `Mockup lines:` range and not on the plan's `Mockup not built:` line ([Foreman](foreman.md#filing-a-plan)). With `--mockup -`, it reads the mockup from stdin. The Foreman runs it as `foreman.sh ask <project> planissues <plan-file> --mockup <file> ...`, which sends the mockup from the Foreman's machine. With `--check`, it makes each check, files nothing and writes nothing to GitHub. With `--filed`, the numbers are the issues filed before for the first titles and bodies: it makes each check of all of them, files only the issues after them, and reads each `Depends on: @<k>` line as those numbers. A body with a `Mockup lines:` line outside a fenced code block needs `--mockup`.
 - `retry <issue>` gives a blocked card back; with `--fresh`, its next card builds from nothing. `shut <issue>` stops an open card and shuts it, or shuts a blocked card, with the reason "shut by the owner": the loop does not pick the issue again until you run `retry <issue>`. The Board's Close closes the issue, then runs `shut <issue> --closed`: the loop picks the issue again after it is opened again, unless the control record still holds it. Close leaves a held issue held, so when you open it again, also release it with `control release <issue>`. `unblock <issue> --hold` holds a
   blocked card's issue and keeps its work. A main-red fix
   card has no issue. It shows as "Main is red (<commit>)". A card from the Tests page with the Rules tab's Tests page
@@ -493,8 +494,8 @@ Tests:
   first 10 lines, with that rule file beside it. When no path is core, it prints "No core path: pipelineFiles is
   empty, and no area rule file has the line Core: yes". It changes no file.
 - `tests spine add <test file>...` adds each file to the Card Spine and to `pipelineFiles`. It refuses a path that git
-  does not track, a file that is not yet in a commit of the default branch, or a file that is not a test file by your
-  test patterns. It names the path and changes nothing.
+  does not track, a file that is not in the newest commit of the default branch, or a file that is not a test file by
+  your test patterns. It names the path and changes nothing.
   `tests spine remove <test file>...` takes the files out of the Spine, and `tests spine clear` takes out all of them.
   Each file also leaves `pipelineFiles` when `add` put it there (`test.spinePipelineFiles`). An entry that was in
   `pipelineFiles` before `add`, and each folder, stays. `tests spine add <test file>... remove <test file>...` adds
@@ -644,10 +645,10 @@ Tests:
   Give `dock=open` (`index.html?dock=open`) to picture the dock. A page with no dock ignores the part. `--data` gives the
   page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
   with a `panels` object. Both commands refuse a file that has no `panels` object, such as the output of
-  `conveyor.sh snapshot`, because the page shows nothing from it. Both commands also refuse the Board's page (a page
-  that loads `app.js`) with no `--data`, because that page shows no data from the file alone. `shots` takes that page
-  with no `--data` when a `data.js` file is in the same folder, as with the Board in the state folder, because the
-  page then reads its data from that file. `shots` never opens the mockup from disk. It serves the mockup file alone
+  `conveyor.sh snapshot`, because the page shows nothing from it. `mockup-diff.mjs` refuses the Board's page (a page
+  that loads `app.js`) with no `--data`, because that page shows no data from the file alone. `shots` refuses that
+  page with no `--data` only when no `data.js` file is in the same folder. With a `data.js` file there, as with the
+  Board in the state folder, the page reads its data from that file. `shots` never opens the mockup from disk. It serves the mockup file alone
   from 127.0.0.1, with its scripts off, and the mockup loads nothing else. A picture, style or script file that the
   mockup names does not show. When the browser cannot turn scripts off, the run ends 1 and the mockup is not
   shown. The page runs its own scripts only when it is a file of the worktree, or a copy of a file that the main
@@ -729,7 +730,7 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   gives each its title. Entry ids after them put only those entries in the cards, also entries of other areas; each card
   keeps the area's label. When an id is not an open entry of the list, it files nothing and exits 2. `--count`, in
   place of `--held` or `--queue`, files nothing: it prints the number of cards that the same command files now, or 0
-  when no entry is ready.
+  when no entry is ready. It does not wait for a filing of the list that is still running.
 - `heals docs <area | ->` files one docs sweep card with the area's open entries of the docs list, in the same way,
   also when the rule `rules.docsweeps` is off. `release-prep` files none. With `rules.docsweeps` on
   (`control rules docsweeps=on`), the loop files them too, at most one for each area in 24 hours.
@@ -908,19 +909,21 @@ Plans:
   it with a reason.
 - `plan preflight <id>` makes each check of `plan file` and files nothing. It writes nothing to GitHub. It exits with
   the first refusal: the gate (`plan gate`), a batch that is not of the form below, or a check of `planissues --check`
-  (an item of the plan in no body, a `Mockup lines:` range that is not `M<a>-<b>` or `M<a>`, a `Mockup lines:` line in
-  a batch with no mockup, a control of the mockup in no range, an issue with no `## Cause`, no `## Design` after
+  (an item of the plan in no body, a `Mockup lines:` range that is not `M<a>-<b>` or `M<a>`, a `Mockup lines:` line outside
+  a fenced code block in a batch with no mockup, a control of the mockup in no range, an issue with no `## Cause`, no `## Design` after
   `## What to build`, no `## Done when`, no `Benefit:` or `Guards:` line, or text the privacy check flags in a public
   repository), a child at or over one of the pack's split thresholds (the `split` settings in
-  `.conveyor/project.json`), or a repository that `gh` files in and cannot read.
+  `.conveyor/project.json`) as it is filed, with its plan line and each `Depends on: @<k>` counted as the widest issue
+  number, or a repository that `gh` files in and cannot read.
 - `plan file <id>` files the plan's batch. The batch is the plan's decision `batch` (`plan artifact <id> decision
   batch <file>`), so the review reads it too. It is one JSON object: `{"plan": "<decision>", "mockup": "<mockup>",
   "issues": [{"title": "...", "body": "..."}, ...]}`. `plan` names the decision that holds the plan's Markdown.
   `mockup` names the approved mockup, and can be left out. `issues` has 2 to 40 issues: `@1` is the umbrella, `@2`
-  to the last are its children, in order. `@1` is not built, so it cannot have a `Mockup lines:` line. The command
+  to the last are its children, in order. `@1` is not built, so it cannot have a `Mockup lines:` line outside a fenced code block. The command
   first makes each check of `plan preflight` on a frozen copy of the batch. Then it files the issues held
   (`planissues`), makes sure that each is held and has no built label (the `labels.built` setting), attaches each
-  child to `@1` (`parts`), and stores the mockup for each child with a `Mockup lines:` line (`mockup`). The plan's `filing/journal.json` records each issue's link,
+  child to `@1` (`parts`), and stores the mockup for each child with a `Mockup lines:` line (`mockup`). A `Mockup lines:` line in a fenced code
+  block is an example: it is not checked, and it does not make its issue a UI child. The plan's `filing/journal.json` records each issue's link,
   its digest (sha256) and each step done. When a step fails after each issue is filed, run `plan file <id>` again to
   go on. When a create fails or stops part way, the command stops and exits 1. It prints each issue as reconciled
   (filed, with its link), ambiguous (asked of GitHub with no link back: look for it on GitHub) or not filed. After
@@ -939,7 +942,7 @@ Plans:
   issue from another filing of the plan, in another repository, can look the same on GitHub, so the link you gave
   can be the wrong one. Look for the ambiguous issue by hand in each repository the plan can have been filed in. If
   you find it, file the rest of the plan's issues in its repository with `planissues --filed <its number>`, as the
-  refusal shows. Only if it is in no repository, remove the journal and run `plan file <id>` again.
+  refusal shows. For a plan with a mockup, the command also gives `--mockup` with the plan's mockup file. Only if it is in no repository, remove the journal and run `plan file <id>` again.
 
   Each turn runs in a copy of the main branch that the model cannot change. The model can read the files. It gets
   the whole talk each turn, then the plan's decisions as they are when the turn starts (`plan artifact <id> decision`),

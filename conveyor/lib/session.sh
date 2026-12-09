@@ -739,7 +739,8 @@ cliwords() { # <text>
 # the cause is the login (expired: its words say expired, refresh, revoked or refused; else not set), else empty.
 # NOSTART_SIGNIN, when the cause is the login: the sign-in failure (expired, was refused or is missing) and what to
 # run, for the pause (signinstop()); NOSTART_START then has signin: true, so a resume puts the card back
-# (signinback(), which alone puts back a card of issue 0: no check session does). Else empty.
+# (signinback(), which alone puts back a main-red fix card of issue 0: no check session does; a Tests page card, with
+# no mainRed, stays blocked, as startonce() refuses it). Else empty.
 nostart() { # <exit> <the step's fields> <output file> <stderr file> <cli> <model> <builder|reviewer|fix|testFix> <account, "" for the default login> <worktree>
   local raw words cause todo n p px c=${9##*/}
   NOSTART_LOGIN='' NOSTART_SIGNIN=''

@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The Foreman's reply Stop hook (pylib/foreman/stop.py): which deferrals undone_hit() refuses, and which wake lines
+unreported() (pylib/foreman/unreported.py) still holds when the build host does not read. Run by conveyor/unit/unit.sh
+when stop.py or unreported.py changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone:
+python3 conveyor/pylib/tests/foreman/test_stop.py."""
+# unit: conveyor/pylib/foreman/stop.py
+# unit: conveyor/pylib/foreman/unreported.py
+import importlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
+# Run alone (`python3 <file>`, .conveyor/test-file.sh) the file has no PYTHONPATH: put conveyor/ on the path itself.
+if CODE not in sys.path:
+    sys.path.insert(0, CODE)
+common = importlib.import_module("pylib.foreman.common")
+stop = importlib.import_module("pylib.foreman.stop")
+unreported = importlib.import_module("pylib.foreman.unreported")
+
+
+class Undone(unittest.TestCase):
+    def test_a_reason_for_the_deferred_work_lets_the_stop_pass(self):
+        # Bug caught, each: a deferral that gives the owner's reason in the same sentence was refused: the reason after
+        # "but only because" or after ";" was split from it, a "since" whose subject is the work itself, or "which"
+        # right after the work, was no reason, and an inch mark (5") cancelled the "When" before it.
+        for r in ("I haven't filed the follow-up, but only because it needs your approval.",
+                  "I haven't sent it; it needs your yes.",
+                  "I haven't sent the release notice since sending the notice needs your approval.",
+                  "I haven't filed the follow-up, which needs your approval.",
+                  "I haven't filed the follow-up, which is your call.",
+                  'When the 5" pipe arrives, I\'ll file the report.'):
+            with self.subTest(reply=r):
+                self.assertEqual(stop.undone_hit(r), "")
+
+    def test_a_reason_for_another_card_or_after_a_quote_is_still_refused(self):
+        # Bug caught: a fix above that let any reason in the sentence, any "which" or any "since", or any "when" with a
+        # quote left in excuse the deferral: a wait on #7 is no reason to leave this follow-up, and a "when" or
+        # "because" after a quote that did not come out may be quoted text.
+        for r, hit in (("I haven't filed the follow-up, but #7 waits for your yes.", "haven't filed"),
+                       ("I haven't filed the follow-up; #7 waits for your yes.", "haven't filed"),
+                       ("I haven't filed the follow-up, and #7, which waits for your yes, is still open.", "haven't filed"),
+                       ("I haven't filed the follow-up since your last message.", "haven't filed"),
+                       ('I haven\'t filed it "because it needs your yes.', "haven't filed"),
+                       ('"When the queue empties, I\'ll file the report.', "I'll file")):
+            with self.subTest(reply=r):
+                self.assertEqual(stop.undone_hit(r), hit)
+
+
+WAKE = "acme: #7 (card c20261201T000000-acme-7) is blocked since 2026-12-01T00:00:00Z: review failed"
+LINE = "acme: not yet reported: blocked #7 (card c20261201T000000-acme-7)"
+
+
+class HostDown(unittest.TestCase):
+    """unreported() with the build host not reached (health gives nothing) and a kept snapshot with no blocked card:
+    the card the wake named was retried in another session, and `foreman status` saved that snapshot."""
+
+    def setUp(self):
+        self.t = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.t, True)
+        for name, value in (("FD", self.t), ("PENDING", self.t + "/pending")):
+            p = mock.patch.object(common, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        for name, value in (("mine", [("acme", "")]), ("blocked_now", {}), ("recmain", None),
+                            ("filing_now", 1796083200)):
+            p = mock.patch.object(common, name, mock.Mock(return_value=value))
+            p.start()
+            self.addCleanup(p.stop)
+        with open(self.t + "/last-wake.txt", "w", encoding="utf-8") as f:
+            f.write(WAKE + "\n")
+        with open(self.t + "/conveyor-snapshot-acme.json", "w", encoding="utf-8") as f:
+            f.write(json.dumps({"health": {"blocked": []}}) + "\n")
+        self.turn = {"meta": True, "opening": WAKE, "asks": []}
+
+    def run_at(self, snap_after_wake):
+        os.utime(self.t + "/last-wake.txt", (1796083000, 1796083000))
+        t = 1796083100 if snap_after_wake else 1796082900
+        os.utime(self.t + "/conveyor-snapshot-acme.json", (t, t))
+        return unreported.unreported(self.turn, WAKE)
+
+    def test_a_snapshot_saved_after_the_wake_without_the_card_lets_the_stop_pass(self):
+        # Bug caught (stop.sh:275 finding): the wake's line was kept while the host was down, though a snapshot saved
+        # after the wake no longer held the card, so the hook refused "Idle" until the host read again.
+        self.assertEqual(self.run_at(True), "")
+
+    def test_a_snapshot_saved_before_the_wake_still_holds_the_card(self):
+        # Bug caught: a fix that read any kept snapshot would drop a card that blocked after the snapshot was saved.
+        self.assertIn(LINE, self.run_at(False))
+
+
+if __name__ == "__main__":
+    unittest.main()

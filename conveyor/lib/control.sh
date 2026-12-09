@@ -1593,8 +1593,8 @@ setupkept() { # <c>
   [ -z "$k" ] || { echo "$k is already set; the setup does not change it" >&2; return 1; }
 }
 # The check of an OpenCode builder, fix or test-fix seat as it is set (`control model|fix|test-fix opencode <model>
-# [effort]`), and of a Self-heals step set to an OpenCode model (`control heals <step> opencode:<model> [effort]`),
-# before the lock (commands/control.sh): one OpenCode run of the model at the effort as its variant
+# [effort]`), and of a Self-heals step set to an OpenCode model the pack's models.allowed lists for it (`control heals
+# <step> opencode:<model> [effort]`), before the lock (commands/control.sh): one OpenCode run of the model at the effort as its variant
 # (ocmodel(), lib/paths.sh), "Reply with the one word OK.", 60 s at most, --standalone --archived, in a folder of its
 # own with no project config and every tool denied. It runs when an effort is given, or with none when the model is
 # not in the host's OpenCode list (hostclis()); with no effort and a listed model, none runs. OpenCode's "Invalid model
@@ -1621,14 +1621,16 @@ occheck() { # <the host's OpenCode models, a JSON list, or null> <model> [effort
 }
 # Under the lock: one change to the control record, written whole beside it and moved into place, so a reader finds
 # the old record or the new one. With no action, prints the record as it now stands; an action prints one line,
-# `conveyor: control <action> <arguments>: saved`. A bad action or argument changes nothing: exit 2.
+# `conveyor: control <action> <arguments>: saved` (ctlsaid()). A bad action or argument changes nothing: exit 2.
+# ctlsaid: that one line, also printed by commands/control.sh for a hold or release of card ids and issue numbers.
+ctlsaid() { local IFS=' '; printf 'conveyor: control %s: saved\n' "$*"; } # <action> [arguments]
 control() { # [action [arguments]]
   local c a=${1:-} f=. new x o ag es bx sz by said top=0 p='' open='' hc='' ma='' lw=() rl=()
   c=$(ctl) || return 1
   setupkept "$c" || return 1
   [ $# = 0 ] || shift
   # An action's one line on success, its arguments as given (some branches below change $@).
-  said="conveyor: control $a${*:+ $*}: saved"
+  said=$(ctlsaid "$a" "$@")
   bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release [--plain] <issue>... | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|nightly|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
@@ -1993,7 +1995,8 @@ control() { # [action [arguments]]
     # lib/healscheck.sh): a model the pack's models.allowed lists on Claude, Codex or OpenCode for the reviewer (a step
     # that reads only: check.first, check.second, fix.judge) or the builder (one that changes files: fix.fixer,
     # fix.second), at an effort its CLI takes (heals() of pylib/control/seats.py, which refuses any other; an OpenCode
-    # model at its effort is first run once by occheck(), before the lock, as the builder seat's: commands/control.sh);
+    # model the list holds for the step is first run once at its effort by occheck(), before the lock, as the builder
+    # seat's: commands/control.sh);
     # default takes it off, so the step runs on its default model.
     heals) { [ $# = 2 ] || [ $# = 3 ]; } && [[ $1 =~ ^(check\.(first|second)|fix\.(fixer|judge|second))$ ]] && { [ "$2" != default ] || [ $# = 2 ]; } || { bad; return; }
       [ "$2" = default ] || modelsallowed ma 2>/dev/null || ma='' ;;
@@ -2070,7 +2073,8 @@ control() { # [action [arguments]]
   # A hold, a release, a now, an order, a resume and the filing hooks' own actions (adopt, start: foreman/foreman.sh filing and filed)
   # wake the running loop, so it picks from the new record now, not once its turn's timer or its slot fill ends.
   case $a in hold | release | now | order | resume | adopt | start) wakeloop ;; esac
-  # A resume puts back the cards a sign-in failure blocked, once each (signinback()).
+  # A resume puts back the cards a sign-in failure blocked (signinback()): once an issue, once a red main commit for
+  # its main-red fix cards (startonce(), lib/session.sh), and never a Tests page card.
   [ "$a" != resume ] || signinback
   # The rule Skip the Test step turned on with a Spine set (test.cardSpine lists a file) is saved, not refused, with a
   # warning: no card runs the Spine then, and spinetext() (lib/spine.sh) gives the cards no Spine text.

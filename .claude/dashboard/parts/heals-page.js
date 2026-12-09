@@ -761,6 +761,5 @@
     },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the self-heals list', message)); },
     render,
-    tick(el, ctx) { const at = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null; if (!S.sheet || !S.m || at === S.at) return; S.at = at; if (S.sheet.list !== 'docs') sheet.countNow(sheet.sheetModel(S.m)); },
   }));
 })();

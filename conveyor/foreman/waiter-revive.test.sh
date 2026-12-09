@@ -129,7 +129,29 @@ t_longps() {
   done
 }
 
-cases=(update stderr off sessionend giveup longps)
+# Bug: shim.sh ended the hook `waiter.sh --check` of every session with no file in the index of marked sessions. An
+# engine older than marks.sh never writes that index, so in a project pinned to one, a Foreman claimed in an ordinary
+# session never reached its waiter.sh --check, and a dead waiter was not started again until the turn ended. The real
+# shim.sh runs as the hook runs it, on a pinned version folder whose stand-in waiter.sh notes each run: without
+# marks.sh (the older engine) it must run; with it (an engine that writes the index) the shim still ends the hook.
+t_oldindex() {
+  CASE=oldindex T=$B/oldindex SP=
+  local M=$T/main o=$T/data/conveyor/versions/$OLD
+  ( unset CONVEYOR_FOREMAN CONVEYOR_FOREMAN_DIR
+    export XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state HOME=$T/home CONVEYOR_TEST_SHM=$T/shm CLAUDE_PROJECT_DIR=$M CONVEYOR_HOOK=1
+    mkdir -p "$HOME" "$T/shm" "$o/conveyor/foreman" "$M/.conveyor" && git init -q "$M" \
+      && jq -n --arg c "$OLD" '{plugin: {commit: $c}}' > "$M/.conveyor/project.json" \
+      && printf '#!/usr/bin/env bash\necho "$*" >> %q\n' "$T/runs" > "$o/conveyor/foreman/waiter.sh" && chmod +x "$o/conveyor/foreman/waiter.sh" \
+      || fail "the fixture was not made"
+    echo '{"session_id":"s1"}' | bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check
+    [ "$(cat "$T/runs" 2>/dev/null)" = --check ] || fail "the shim ended the --check hook of a session with no index file on an engine that writes no index"
+    : > "$o/conveyor/foreman/marks.sh" && rm -f "$T/runs"
+    echo '{"session_id":"s1"}' | bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check
+    [ ! -e "$T/runs" ] || fail "the shim ran waiter.sh --check for a session with no index file on an engine that writes the index"
+  ) || exit 1
+}
+
+cases=(update stderr off sessionend giveup longps oldindex)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

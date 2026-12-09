@@ -335,7 +335,10 @@ seconds again:
   wake, because release-prep starts when it ends. If the Rules tab's **Push on landing** rule is off, a push
   that is owed gives the wake, because the push waits for you. If the rule **Land as** is pr and the rule **Merge
   PR** is button, the wake also asks you to merge the landing pull request, and a pull request that is not merged
-  after the push gives one more wake.
+  after the push gives one more wake. The fixes can be in more than one landing pull request. When the landing pull
+  request that holds each fix is merged, the wake names it and says that release-prep starts again at the loop's next
+  look at its fixes. When no loop runs, it also tells you to start the loop. When the fixes are in more than one
+  landing pull request, the wake names the last one merged.
 - A fix card of a failed release suite was closed with no landed card: the wake names the issue. The release then
   waits for the Foreman, because release-prep does not start again by itself.
 - A card that waits for main to change, or waits on another card, for the minutes of the pack setting
@@ -611,8 +614,8 @@ larger of its size now and the part of it that the session saw, and a file remov
 `Mockup lines:` line.
 
 A body can write `Depends on: @<k>` for the k-th issue of the same command, where k is lower than the body's own
-position. The command writes the issue's number in its place. A `Depends on:` line with an `@` holds only `@<k>` and
-`#N` items, with a comma or a space between them. Any other such line, or an `@<k>` that is not an earlier issue, stops
+position. The command writes the issue's number in its place. A `Depends on:` line with an `@` holds only `@<k>`,
+`#N`, `<owner>/<repo>#N` and `<repo> #N` items, with a comma or a space before each `@<k>`. Any other such line, or an `@<k>` that is not an earlier issue, stops
 the command before it files an issue. Each body gets the checks of `foreman.sh ask <project> parts <parent> --new`, and
 ends with the line `Plan: <plan file name> <first 12 hex of the plan's sha256>`. When the command fails after it filed
 some issues, it names them. The filing hook refuses a `gh issue create` of a body with a `Plan:` line, and the
@@ -670,7 +673,8 @@ blocked card as `not yet reported`, or names it in its own first wake (`<project
 for it with `auto act`, it asks you about it, or the card moves (retried, shut or landed). The same holds on a turn
 that you open, while `foreman status` names a card `not yet reported`, also when the build host is down and the
 status shows the last snapshot. A `retry` of the card counts as a step also when its health does not read and the
-last snapshot still shows it blocked. A card that has waited two minutes or more for your answer to the decision its build
+last snapshot still shows it blocked. When the build host is down but the build host made the last snapshot after the wake and
+does not show the card, the card has moved, and the turn can end. A card that has waited two minutes or more for your answer to the decision its build
 session asked is named too, as `not yet reported: asks #N (card <id>)`, on any turn. The Foreman cannot end the turn
 until it asks you about that card, you answer a question that names the card, or the card leaves its decision step.
 With auto on in full, a card whose question `auto decide` lists under `## Waiting for the owner` in the auto log
@@ -787,8 +791,10 @@ keep a waiter running, and `/units` shows `waiter down` with that reason.
 
 The file `waiter.log` in the
 Foreman's folder (`foreman` in the folder that `conveyor.sh state-dir` prints) has a line each time a waiter starts and each time
-one stops, with the reason. A waiter that was killed has no time to write its reason. Its start line is then the last
-line. The file `conveyor-polls.log` in the same folder has a line for each poll of the Conveyor watcher: when it
+one stops, with the reason. A waiter that was killed has no time to write its reason. When a stop, a session's
+start or a check hook takes over from it, a line names the take-over and why. When that take-over kills it, the next
+line says so: `the waiter <pid> did not stop in 10 s: killed`. When something
+else kills it, its start line is the last line. The file `conveyor-polls.log` in the same folder has a line for each poll of the Conveyor watcher: when it
 started and ended, how long it took, what it read for each project (the snapshot, health or nothing) and if it woke
 the Foreman. It keeps only its newest lines. Use it to find why a wake came late.
 

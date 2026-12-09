@@ -408,9 +408,7 @@ Of a test file that is on main, the card runs only the test cases that the chang
 your command ([conveyor/README.md](../conveyor/README.md)). A command that does not read them runs each file whole. A
 file runs whole when the change touches a line outside all cases, such as a helper or setup, when the file is new, or
 when no changed case is found in it. The card's test step says "the card ran 3 changed cases of 3 test files", and
-the Board shows this note with the step. Each test file that `.conveyor/test-links.json` links to a changed file
-also runs, whole. This is true also when the changed file is a test file of which the change touches only one case:
-that change can make another test file run in full. The card also runs at most 5 of the test files linked to the
+the Board shows this note with the step. The card also runs at most 5 of the test files linked to the
 other files of the change, as below, and the note says how many ran and how many did not. A test file past that
 limit can also run when its last pass read a file that the change touches, and the note counts it apart, but this
 is not a promise that it runs. Of the test files that a last pass adds in this way, the card runs at most
@@ -428,7 +426,8 @@ If the change adds or changes no test file, the card runs 5 of the test files li
   example, a change to `src/cart/total.js` runs the test file of `total` in `src/cart/`, not one in another folder.
 
 With or without a test file in the change, the card also runs each test file that `.conveyor/test-links.json` links
-to a changed file. It runs each such file whole. A link can also name one case of a test file, as
+to a changed file. It runs each such file whole, also when the changed file is a test file of which the change
+touches only one case: that change can make another test file run in full. A link can also name one case of a test file, as
 `"<test file>#<case>"`, with a case name of letters, digits, `_` and `-`. The card then runs only that case of the
 file, together with the cases of the file that the card changes. If another link names the same file without a case,
 the file runs whole. Conveyor ignores a link with any other text after the `#` and gives an error that names that
@@ -578,8 +577,7 @@ more are linked, the files that failed most recently in a test step run first. T
 Test step. Of the more test files that `test.command` names for the change, the cap chooses at most `test.cardFiles`. Of a
 list that `test.command` narrows, it chooses at most 3 times `test.cardFiles`. Each time, it chooses the files that failed most
 recently first. Another rule can still run a file that the cap of the narrowed list did not choose: a link, its last
-pass, a case of it that failed in the last run, or the cap of the more test files. A file that the cap of the
-narrowed list did not choose, and that no other rule runs, does not run. The card's own test files always run. The list's
+pass, a case of it that failed in the last run, or the cap of the more test files. The card's own test files always run. The list's
 `left` counts the files that did not run.
 
 The run before a push and the test map can run one test file with `test.command` when the pack has no
@@ -607,8 +605,8 @@ Use `conveyor.sh tests spine` to see and change the list:
   `pipelineFiles` beside it. Each glob in `areas` whose rule file has the line `Core: yes` shows with that rule file
   beside it.
 - `conveyor.sh tests spine add <test file>...` adds files to the list and to `pipelineFiles`. It refuses a path that
-  git does not track, a file that is not yet in a commit of the default branch, or a file that is not a test file by
-  your test patterns, and changes nothing.
+  git does not track, a file that is not in the newest commit of the default branch, or a file that is not a test
+  file by your test patterns, and changes nothing.
 - `conveyor.sh tests spine remove <test file>...` takes files out of the list, and `conveyor.sh tests spine clear`
   takes out all of them. Each file also leaves `pipelineFiles` when `add` put it there. An entry that was in
   `pipelineFiles` before `add`, and each folder, stays. The setting `test.spinePipelineFiles` lists the entries that
@@ -725,8 +723,8 @@ yes|no|later`.
 
 - On yes, setup proposes a first list. When the record of suite runs has a failure, the list is the 8 fastest test
   files that failed at least once. Otherwise it is the 8 test files that git changed most often in the last 90 days.
-  The list is shorter when fewer files qualify. Confirm or edit the list, and give each file with `--spine-files
-  <test file>`. Setup writes the list with `conveyor.sh tests spine add`, so the same checks apply. Setup also says
+  The list is shorter when fewer files qualify. When no file qualifies, setup proposes no list, and you type the
+  files. Confirm or edit the list, and give each file with `--spine-files <test file>`. Setup writes the list with `conveyor.sh tests spine add`, so the same checks apply. Setup also says
   if the rule Run the Test step is on, because a card runs the Spine only while that rule is on. Setup does not
   change the rule.
 - On no or later, setup writes no Spine. After later, `conveyor doctor` shows the line "No Card Spine is set: see
@@ -1045,8 +1043,15 @@ lines count, so a change made after the split stays, for example `conveyor.sh co
 <issue>`. The Board and a run with `--only` show the split as the reason. An issue that
 only quotes the text of a slice, in a code block or a quote, is not held. In all other cases, the issue gets back the place of the slices that the stopped
 card filed in the pick order, and Conveyor holds those slices and then withdraws them. Conveyor blocks the card and does not build the
-issue in these conditions: it cannot read the records that tell if a card stopped in a split, it cannot read the issue, it cannot read those slices, GitHub does not confirm that it closed one of them, or a card
-already took one of them. When the slices are cards in the queue with no GitHub issue, Conveyor takes them out of the
+issue in these conditions:
+
+- it cannot read the records that tell if a card stopped in a split,
+- it cannot read the issue,
+- it cannot read those slices,
+- GitHub does not confirm that it closed one of them,
+- a card already took one of them.
+
+When the slices are cards in the queue with no GitHub issue, Conveyor takes them out of the
 queue. If one of them is not in the queue, because a card picked it or it landed, Conveyor takes none of them out and
 blocks the card. When a slice of a split is not filed, Conveyor holds all the other slices of that split,
 filed or kept from the stopped card, and then withdraws them. It blocks the card when a card already took one of

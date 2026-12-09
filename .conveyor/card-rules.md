@@ -44,9 +44,9 @@
   `conveyor.sh shots` (the owner, 2026-12-05): its file, `conveyor/commands/shots.sh`, is the one file the check lets
   name a browser. The check also fails a test that runs `conveyor.sh shots`, but the command's own test
   (`conveyor/tests/shotscmd.test.sh`), whose cases stub the browser.
-- A Board change keeps the Board's rules (counts, eligibility, order, prices, labels, guards, what a state means) in
-  functions that take data and return data, with no page, and tests them with plain unit tests in
-  `.claude/scripts/__tests__/dashboard-logic.<area>.test.mjs`. A jsdom test checks only a behaviour of the page itself:
+- A Board change keeps the Board's rules in functions that take data and return data, with no page. These rules are
+  counts, eligibility, order, prices, labels, guards and what a state means. Test these functions with plain unit
+  tests in `.claude/scripts/__tests__/dashboard-logic.<area>.test.mjs`. A jsdom test checks only a behaviour of the page itself:
   focus, keys, redrawing in place, scroll hold, the address bar and Back, overlays. This applies to the code a change
   adds or changes: do not move a rule that the change does not touch, and do not change an existing test for it.
 - A Board change shows every text the Board draws (a finding, a reason, code, a Done-when item, a builder's or

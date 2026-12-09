@@ -172,6 +172,26 @@ t_planmockupread() {
   pf_nowrite "the preflight of a mockup control with no Controls bullet"
 }
 
+# Bug it catches: planissues refused a `Depends on:` line with an @<k> and issues of another repository that the pick
+# reads (DEPS depref: `other/repo#600`, and `other #601` of this repository's owner), and refused two `Labels:` lines
+# with their count alone, so the Foreman had to search the body for them. Run with --check, as the preflight runs it.
+t_plandepslabels() {
+  setup '[]'
+  printf '%s\n' '# Plan' '' '- Store the batch.' '- Draw the button.' > "$T/$CASE/plan.md"
+  local b1=$'## Cause\nStore the batch.\n\nBenefit: no batch is lost.\n\n## Done when\n- The batch is kept.'
+  local b2=$'## Cause\nDraw the button.\n\nBenefit: a plan can start.\n\n## Done when\n- The button shows.'
+  loop planissues "$T/$CASE/plan.md" --check A "$b1" B "$b2"$'\n\nDepends on: @1, other/repo#600 other #601' > "$T/$CASE/out" 2>&1 \
+    && grep -q 'issues pass each check' "$T/$CASE/out" \
+    || fail "a Depends on line with @1, other/repo#600 and other #601 did not pass: $(cat "$T/$CASE/out")"
+  # Bug it catches: `other/repo #600` passed, and the pick read its #600 as an issue of this repository.
+  ! loop planissues "$T/$CASE/plan.md" --check A "$b1" B "$b2"$'\n\nDepends on: @1, other/repo #600' > "$T/$CASE/out" 2>&1 \
+    && grep -qF 'issue 2: the line "Depends on: @1, other/repo #600" is not a list of @<k> and issues' "$T/$CASE/out" \
+    || fail "a Depends on line with other/repo #600 was not refused naming the line: $(cat "$T/$CASE/out")"
+  ! loop planissues "$T/$CASE/plan.md" --check A "$b1"$'\n\nLabels: one\n  Labels: two' B "$b2" > "$T/$CASE/out" 2>&1 \
+    && grep -qF 'issue 1 has 2 lines that start with "Labels:", not one: "Labels: one", "  Labels: two"' "$T/$CASE/out" \
+    || fail "two Labels lines were not refused naming each line: $(cat "$T/$CASE/out")"
+}
+
 # Bug it catches: the preflight passed a batch that a check made only later, or by the Foreman, refuses: a body with no
 # Benefit line (the Foreman's filing check), a home path in a public repository (gh_write's privacy check, which refused
 # @2 after @1 was on GitHub), a child at the pack's split threshold (default split.doneWhen 4: its card is split again),
@@ -204,6 +224,21 @@ t_planpreflightmore() {
   pf_batch "$PFB2" "$PFB3" '., {}'
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'is not one JSON object' "$T/$CASE/out" \
     || fail "a batch with a second JSON value did not refuse the preflight: $(cat "$T/$CASE/out")"
+  # Bug it catches: a fenced "Mockup lines:" example in a batch with no mockup was read as a range, and refused.
+  pf_batch "$PFB2"$'\n\n```\nMockup lines: M3\n```' "${PFB3/$'Mockup lines: M1-5\n\n'/}" 'del(.mockup) | .plan = "plain"'
+  loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 || fail "a fenced Mockup lines example in a batch with no mockup refused the preflight: $(cat "$T/$CASE/out")"
+  # Bug it catches: the preflight measured @3 before the filing adds its plan line, so a child under split.chars by
+  # less than that line passed, and its card was split again at the pick.
+  pf_batch "$PFB2" "$PFB3"
+  loop split-limits chars=$((${#PFB3} + 23)) > /dev/null || fail "split.chars could not be set"
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue @3 has .* and [0-9]* characters' "$T/$CASE/out" \
+    || fail "a child under split.chars only before its plan line was added passed the preflight: $(cat "$T/$CASE/out")"
+  loop split-limits chars=default > /dev/null || fail "split.chars could not be reset"
+  # Bug it catches: a repository gh cannot read refused the preflight with a line that named plan file.
+  echo 'x y' > "$STUB/default-repo"
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q '^conveyor: plan preflight: the repository gh files issues in could not be read' "$T/$CASE/out" \
+    || fail "a repository gh cannot read did not refuse the preflight with its own command named: $(cat "$T/$CASE/out")"
+  rm -f "$STUB/default-repo"
   pf_nowrite "the preflight of these batches"
 }
 
@@ -246,6 +281,25 @@ t_planfile() {
     || fail "the mockup's digest is not the sha256 of ui.html ($x): $(pf_journal .)"
   loop plan file "$PFID" > "$T/$CASE/out2" 2>&1 && grep -q 'is filed already; nothing filed again' "$T/$CASE/out2" && [ "$(wc -l < "$STUB/filed")" = 3 ] \
     || fail "a second plan file did not stop at the journal: $(cat "$T/$CASE/out2")"
+  # Bug it catches: a journal made done before it recorded ready has none, and plan file reported each issue not held.
+  pf_journal 'del(.issues[].ready)' > "$T/$CASE/j" && mv -f "$T/$CASE/j" "$ST/plans/$PFID/filing/journal.json" || fail "the journal could not be written"
+  loop plan file "$PFID" > "$T/$CASE/out2" 2>&1 && grep -q 'is filed already' "$T/$CASE/out2" && ! grep -q 'not yet held' "$T/$CASE/out2" \
+    || fail "a done journal with no ready field was reported as not held: $(cat "$T/$CASE/out2")"
+}
+
+# Bug it catches: a "Mockup lines:" line in a fenced block is an example (planissues' range check skips it), but the
+# umbrella check refused it in @1, and the journal and plan list took a child with one for a UI child, so the filing
+# stored the approved mockup for an issue that builds none of it.
+t_planfencedmockup() {
+  local f=$'```\nMockup lines: M3\n```\n\n## Done when' x
+  pf_setup
+  PFB1=${PFB1/'## Done when'/$f}
+  pf_batch "${PFB2/'## Done when'/$f}" "$PFB3"
+  x=$(loop plan list | jq -c '[.[0].batch[].ui]')
+  [ "$x" = '[false,false,true]' ] || fail "plan list gave a child whose only Mockup lines line is fenced as a UI child: $x"
+  loop plan file "$PFID" > "$T/$CASE/out" 2>&1 || fail "a batch with a fenced Mockup lines example in @1 and @2 was not filed: $(cat "$T/$CASE/out")"
+  [ "$(pf_journal '[.issues[].ui]')" = '[false,false,true]' ] && [ ! -e "$ST/mockups/100102.html" ] && [ -e "$ST/mockups/100103.html" ] \
+    || fail "the filing stored the mockup for a child whose only Mockup lines line is fenced: $(pf_journal .; ls "$ST/mockups")"
 }
 
 # Bug it catches: a create that timed out part way left no record of what was on GitHub, so the batch was filed
@@ -378,13 +432,17 @@ t_planfoundtwins() {
   echo 'jq -cn --argjson n "$n" '"'"'{number: $n, title: "", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124' > "$STUB/create-cmd"
   ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
     || fail "a filing whose first create timed out did not stop with @1 ambiguous: $(cat "$T/$CASE/out"; pf_journal .)"
-  # Plan 0123456789ac: the same batch, its filing begun 30 seconds after ours, its umbrella ambiguous too.
+  # Plan 0123456789ac: the same batch, its filing begun 30 seconds after ours, its umbrella ambiguous too. #100080, an
+  # older umbrella of the same text, opened before both filings began, counts for neither; its renames are no list,
+  # so the stub's read of its title history fails, as one over GitHub's rate limit does. Bug it catches: that read was
+  # made anyway, and its failure refused #100095.
   local o=$ST/plans/0123456789ac/filing pl c
   mkdir -p "$o" && cp "$ST/plans/$PFID/filing/batch.json" "$o/batch.json" \
     && pf_journal '.state = "stopped" | .created = (.created | fromdateiso8601 + 30 | todate)' > "$o/journal.json" \
     && pl=$(jq -r '.plan | "Plan: \(.name) \(.sha256[0:12])"' "$o/batch.json") && c=$(jq -r .created "$ST/plans/$PFID/filing/journal.json") \
     && jq -cn --arg b "$PFB1"$'\n\n'"$pl" --arg c "$c" '[{number: 100095, title: "Plan stepper", body: $b, labels: [], createdAt: ($c | fromdateiso8601 + 30 | todate)},
-      {number: 100097, title: "Plan stepper", body: $b, labels: [], createdAt: ($c | fromdateiso8601 + 70 | todate)}]' > "$STUB/issues.json" \
+      {number: 100097, title: "Plan stepper", body: $b, labels: [], createdAt: ($c | fromdateiso8601 + 70 | todate)},
+      {number: 100080, title: "Plan stepper", body: $b, labels: [], createdAt: ($c | fromdateiso8601 - 3600 | todate), renames: 1}]' > "$STUB/issues.json" \
     || fail "the other plan's filing could not be written"
   ! loop plan file "$PFID" --found https://github.com/x/y/issues/100095 > "$T/$CASE/out2" 2>&1 \
     && [ "$(pf_journal '[.issues[] | .state, .number]')" = '["filed",100095,"ambiguous",null,"unfiled",null]' ] \
@@ -422,6 +480,31 @@ t_planfileoldrepo() {
     || fail "--found took a link for a journal that records no repository, or its refusal says to remove the journal for another case: $(cat "$T/$CASE/out2"; pf_journal .)"
   cmp -s "$T/$CASE/j0" "$ST/plans/$PFID/filing/journal.json" && [ ! -s "$STUB/repo-used" ] \
     || fail "the refused --found changed the journal or wrote to GitHub: $(cat "$STUB/repo-used"; pf_journal .)"
+  # Bug it catches: plan file with no flag told the owner to run --found, which refuses each link of this journal.
+  ! loop plan file "$PFID" > "$T/$CASE/out3" 2>&1 && grep -q 'records no repository' "$T/$CASE/out3" && ! grep -q -- '--found <its link>' "$T/$CASE/out3" \
+    || fail "the stopped filing of a journal with no repository advised --found: $(cat "$T/$CASE/out3")"
+}
+
+# Bug it catches: the same refusal for a batch with a mockup advised `planissues ... --filed <its number>` with no
+# `--mockup`, so the owner who followed it was refused (exit 2: a body has `Mockup lines:` and no --mockup was given)
+# and the rest of the plan was not filed. The case runs the advised command, as the owner would.
+t_planfileoldrepomockup() {
+  local a w
+  pf_setup
+  # stub: the first create reaches GitHub, then ends as a gh stopped at its time limit (exit 124), with no link
+  echo '[ "$n" != 100101 ] || { jq -cn --argjson n "$n" '"'"'{number: $n, title: "", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
+  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
+    || fail "a filing whose first create timed out did not stop with @1 ambiguous: $(cat "$T/$CASE/out"; pf_journal .)"
+  jq -c 'del(.repo)' "$ST/plans/$PFID/filing/journal.json" > "$T/$CASE/j" && mv -f "$T/$CASE/j" "$ST/plans/$PFID/filing/journal.json"
+  rm -f "$STUB/create-cmd"
+  ! loop plan file "$PFID" --found https://github.com/o/r/issues/100101 > "$T/$CASE/out2" 2>&1 \
+    && a=$(sed -n 's/.* with GH_REPO=<its repository> conveyor\.sh \(planissues .*\) and each title and body of .*/\1/p' "$T/$CASE/out2") && [ -n "$a" ] \
+    || fail "--found gave no planissues advice for a journal that records no repository: $(cat "$T/$CASE/out2")"
+  read -ra w <<<"${a/<its number>/100101}"
+  mapfile -d '' -O "${#w[@]}" w < <(jq -j '.issues[] | .title, "\u0000", .body, "\u0000"' "$ST/plans/$PFID/filing/batch.json")
+  : > "$STUB/filed"
+  loop "${w[@]}" > "$T/$CASE/out3" 2>&1 && [ "$(jq -r .title "$STUB/filed" | paste -sd,)" = 'Plan batch store,Start button' ] \
+    || fail "the advised command ($a) did not file the rest of a batch with a mockup: $(cat "$T/$CASE/out3" "$STUB/filed")"
 }
 
 # Bug it catches: plan list gave the Board's stage 5 (parts/plan-file.js) no batch or no filing journal, so it showed no
@@ -488,4 +571,8 @@ t_planbatchnomockup() {
   pf_batch "$PFB2" "$PFB3" 'del(.mockup) | .plan = "plain"'
   x=$(loop plan list | jq -c '.[0].saved.mockup')
   [ "$x" = false ] || fail "plan list saved a mockup for a batch with a Mockup lines line and no mockup: $x"
+  # Bug it catches: a fenced "Mockup lines:" example was read as a range, so such a batch was not saved as needing none.
+  pf_batch "$PFB2"$'\n\n```\nMockup lines: M3\n```' "${PFB3/$'Mockup lines: M1-5\n\n'/}" 'del(.mockup) | .plan = "plain"'
+  x=$(loop plan list | jq -c '.[0].saved.mockup')
+  [ "$x" = true ] || fail "plan list did not save a batch whose only Mockup lines line is fenced as needing no mockup: $x"
 }

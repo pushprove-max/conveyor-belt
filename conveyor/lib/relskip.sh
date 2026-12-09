@@ -46,17 +46,35 @@ relskip() { # <version>
 #   to its end, writes it in its record, and leaves its output in that folder.
 # A caller that ends first gets nothing printed, and the run goes on as above.
 relskipgo() { # <release-run's arguments: skip <version> --by <who> ...>
-  local d='' rd rc w=${CONVEYOR_RELSKIP_WAIT:-30}
-  [[ $w =~ ^[1-9][0-9]*$ ]] || { echo "conveyor: release-run: CONVEYOR_RELSKIP_WAIT $w is not a whole number of seconds over 0; nothing run" >&2; return 1; }
-  d=$(mktemp -d "$CARDS/release/skip.XXXXXX") && mkfifo "$d/end" && exec {rd}<> "$d/end" \
-    || { [ -z "$d" ] || rm -rf "$d"; echo "conveyor: release-run: no scratch folder in $CARDS/release; nothing run" >&2; return 1; }
-  ( exec {rd}<&- 8>&-
+  local d
+  relwaitfifo skip || return 1
+  d=$RELWAITDIR
+  ( exec {RELWAITFD}<&- 8>&-
     ( CONVEYOR_RELSKIP_RUN=1 CONVEYOR_MAIN=$MAIN CONVEYOR_CARDS=$CARDS p_execsid bash "$HERE/conveyor.sh" release-run "$@" ) > "$d/out" 2> "$d/err"
     echo $? 1<> "$d/end" ) < /dev/null > /dev/null 2>&1 & # 1<>: opened read-write, so a FIFO this shell no longer reads does not block it
-  if read -r -t "$w" -u "$rd" rc; then
-    exec {rd}<&-; cat "$d/out"; cat "$d/err" >&2; rm -rf "$d"
-    return "$rc"
+  if relwaitend; then
+    cat "$d/out"; cat "$d/err" >&2; rm -rf "$d"
+    return "$RELWAITRC"
   fi
-  exec {rd}<&-
   echo "conveyor: release-run: release $2 is running without the test suite, by $4; its output is in $d (out and err), and its end shows in foreman status"
+}
+# The bounded wait of a detached release run, shared by relskipgo() (above) and releasego() (commands/release-prep.sh).
+# relwaitfifo <name>: RELWAITDIR, a new folder <name>.XXXXXX under $CARDS/release holding the FIFO end, open read-write
+# on descriptor RELWAITFD (a run's child closes it), and RELWAITSEC, CONVEYOR_RELSKIP_WAIT seconds (30 when not set).
+# Fails, with why on stderr and nothing left made, when that setting is no whole number over 0 or the folder or FIFO
+# cannot be made. The run writes its exit status to the end, with 1<> so it never blocks when no one reads.
+relwaitfifo() { # <name>
+  local d='' w=${CONVEYOR_RELSKIP_WAIT:-30}
+  RELWAITDIR='' RELWAITSEC=$w
+  [[ $w =~ ^[1-9][0-9]*$ ]] || { echo "conveyor: release-run: CONVEYOR_RELSKIP_WAIT $w is not a whole number of seconds over 0; nothing run" >&2; return 1; }
+  d=$(mktemp -d "$CARDS/release/$1.XXXXXX") && mkfifo "$d/end" && exec {RELWAITFD}<> "$d/end" \
+    || { [ -z "$d" ] || rm -rf "$d"; echo "conveyor: release-run: no scratch folder in $CARDS/release; nothing run" >&2; return 1; }
+  RELWAITDIR=$d
+}
+# relwaitend: the run's exit status in RELWAITRC once it wrote it to the end, within RELWAITSEC seconds; fails when the
+# run is still running then. Either way RELWAITFD is closed.
+relwaitend() {
+  RELWAITRC=''
+  if read -r -t "$RELWAITSEC" -u "$RELWAITFD" RELWAITRC; then exec {RELWAITFD}<&-; return 0; fi
+  exec {RELWAITFD}<&-; return 1
 }

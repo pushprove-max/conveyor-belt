@@ -2,28 +2,28 @@
 // How many cards a batch of the self-heals list files, for the batch sheet's button (parts/heals-page.js, which asks
 // for it by name: DASH_APP.use). The page does not count them: it asks the build machine, `conveyor.sh heals batch
 // <area | -> --count <id>...` (healsbatch(), lib/heals.sh), which prints the number from the batch's own packing and
-// waits, and files nothing. An answer is kept for its sheet, the snapshot it was asked in and the ids it was asked for:
-// a change of the ids kept or a new snapshot (an entry's card may have landed, so the entry no longer waits) asks again,
-// and an answer for an ask the sheet no longer has is dropped.
+// waits, and files nothing. A count of a large batch takes the build machine many seconds, under the list's lock that a
+// filing takes too, so the sheet asks it once for each set of ids kept: the answer is kept in the sheet (sh.count) by
+// that set's key, the sorted ids. A redraw or a new snapshot with the same set asks nothing; at most one ask of a sheet
+// is on its way, and none while the sheet's filing is.
 (() => {
   'use strict';
-  const asked = new WeakMap(); // a sheet -> { at: the snapshot, ids: the ids asked for, n: their count, null until a count comes }
-  // The count for the sheet sh, which keeps the entry ids ids in the snapshot at (its time, or null): a number, or null
-  // while it is asked or when the answer was no count (a refusal, no answer or other text). While a new snapshot's ask
-  // for the same ids is on its way, the last count stays. post: the page's POST; redraw: called when the answer
-  // changes the count of the ask the sheet still has. No id kept is 0 cards, asked of no one: with no id the command
-  // counts the whole area.
-  function countOf(sh, ids, at, post, redraw) {
+  // The count for the sheet sh, which keeps the entry ids ids: a number, or null while it is asked, while a filing or an
+  // ask of another set is on its way, or when the answer was no count (a refusal, no answer or other text: the set is
+  // not asked again). filing: the sheet's filing is on its way. post: the page's POST; redraw: called when an ask ends,
+  // so the sheet draws its count, or asks for the set it keeps now. No id kept is 0 cards, asked of no one: with no id
+  // the command counts the whole area.
+  function countOf(sh, ids, filing, post, redraw) {
     if (!ids.length) return 0;
-    const key = ids.join(' '), had = asked.get(sh);
-    if (had && had.ids === key && had.at === at) return had.n;
-    const c = { at, ids: key, n: had && had.ids === key ? had.n : null };
-    asked.set(sh, c);
+    const key = ids.slice().sort().join(' '), c = sh.count || (sh.count = { key: null, n: null, flying: false });
+    if (c.key === key) return c.n;
+    if (c.flying || filing) return null;
+    Object.assign(c, { key, n: null, flying: true });
     post('control', { action: 'heals', args: ['batch', sh.area || '-', '--count', ...ids], repo: sh.repo })
       .then((res) => res.text().then((t) => (res.ok && /^[0-9]+$/.test(String(t).trim()) ? Number(String(t).trim()) : null)))
       .catch(() => null)
-      .then((n) => { if (asked.get(sh) === c && c.n !== n) { c.n = n; redraw(); } });
-    return c.n;
+      .then((n) => { c.flying = false; c.n = n; redraw(); });
+    return null;
   }
   // The label of the selection bar's harm button for the kinds of the checked rows: Queue N harm cards when each is a
   // Real bug (kind harm), else Move up to harm. Plain data: no row is drawn to choose it.

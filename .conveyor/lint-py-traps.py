@@ -121,7 +121,7 @@ def pathnames(tree, mods):
     for m, a in froms:
         if m == "os.path":
             funcs.setdefault(a.asname or a.name, set()).add(a.name)
-    bound = rebound(tree)
+    bound, osbound = rebound(tree)
     fixed = ({m for m in mods if m not in bound}, {p for p in paths if p not in bound},
              {k: v for k, v in funcs.items() if k not in bound and len(v) == 1})
 
@@ -132,15 +132,15 @@ def pathnames(tree, mods):
         name = pathcall(call, *fixed)
         return next(iter(name)) if len(name) == 1 else None
     which.fixed = one
-    imported = {a.asname or a.name.split(".")[0] for a in imps} | {a.asname or a.name for _, a in froms}
-    which.filefixed = "__file__" not in bound | imported
+    which.filefixed = "__file__" not in bound | osbound
     return which
 
 
 def rebound(tree):
-    """The names tree binds other than by an import of os, os.path or a name from them: an assignment, a for or with
-    target, a parameter, a def or class, an except name, a match capture or any other import."""
-    out = set()
+    """The names tree binds other than by an import of os, os.path or a name from them (an assignment, a for or with
+    target, a parameter, a def or class, an except name, a match capture or any other import), and the names those
+    imports bind, as a pair."""
+    out, osn = set(), set()
     named = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler, ast.MatchAs, ast.MatchStar)
     for n in ast.walk(tree):
         if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
@@ -152,10 +152,12 @@ def rebound(tree):
         elif isinstance(n, ast.MatchMapping) and n.rest:
             out.add(n.rest)
         elif isinstance(n, ast.Import):
-            out.update(a.asname or a.name.split(".")[0] for a in n.names if a.name not in ("os", "os.path"))
-        elif isinstance(n, ast.ImportFrom) and (n.level or n.module not in ("os", "os.path")):
-            out.update(a.asname or a.name for a in n.names)
-    return out
+            for a in n.names:
+                (osn if a.name in ("os", "os.path") else out).add(a.asname or a.name.split(".")[0])
+        elif isinstance(n, ast.ImportFrom):
+            for a in n.names:
+                (out if n.level or n.module not in ("os", "os.path") else osn).add(a.asname or a.name)
+    return out, osn
 
 
 def pathcall(call, mods, paths, funcs):

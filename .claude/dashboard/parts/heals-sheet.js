@@ -53,8 +53,8 @@
   }
   const closeSheet = () => { leave(); S.ctx.redraw(); };
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept but those
-  // of off.
-  const make = (list, repo, area, keys, off = []) => ({ list, repo, area, keys: keys.slice(), keep: new Set(keys.filter((k) => !off.includes(k))), title: null, prio: 'P3', adding: false, note: '' });
+  // of off. count: the last count asked (countOf, parts/heals-cards.js), null before the first.
+  const make = (list, repo, area, keys, off = []) => ({ list, repo, area, keys: keys.slice(), keep: new Set(keys.filter((k) => !off.includes(k))), title: null, prio: 'P3', adding: false, note: '', count: null });
   function open(list, repo, area, keys) {
     shut = null;
     S.sheet = make(list, repo, area, keys);
@@ -145,8 +145,8 @@
   const over = (v) => window.DASH_APP.use('heals-cards').overBy(v.kept.length);
   const fileOff = (v) => S.busy || !v.kept.length || over(v) > 0 || !titleSaid(v);
   // n: the cards it files, as `heals batch --count` gives it (parts/heals-cards.js), null until it comes; a docs sweep is one card. Asked
-  // again for each snapshot the Board reads (S.at): by render, and by tick, as a source card that lands changes no entry of this part.
-  const countNow = (v) => window.DASH_APP.use('heals-cards').countOf(v.sh, v.kept.map((r) => r.e.id), S.at, S.ctx.post, () => { if (S.sheet === v.sh) drawSheet(); });
+  // once for each set of entries kept, never while the filing (S.busy) is on its way.
+  const countNow = (v) => window.DASH_APP.use('heals-cards').countOf(v.sh, v.kept.map((r) => r.e.id), S.busy, S.ctx.post, () => { if (S.sheet === v.sh) drawSheet(); });
   function sheetEl(m) {
     const v = sheetModel(m), { sh, docs } = v, place = areaOf(sh.area), box = h('section', 'sh-sheet'), n = docs ? 1 : countNow(v);
     box.setAttribute('aria-label', docs ? 'File a docs sweep card' : 'File a batch card');
@@ -276,7 +276,8 @@
   }
   // POST /control heals <batch | docs> <area | -> <--held | --queue> --prio P<n> --title <title> <the ids kept>. The
   // host's answer says what it filed and which entries wait; an entry it filed leaves the list with the next snapshot,
-  // one that waits for its card stays. A refusal keeps the sheet open with the answer.
+  // one that waits for its card stays. A refusal keeps the sheet open with the answer. No answer (the call failed: the
+  // filing can still have run on the build machine) reads the list again (afterNoAnswer).
   function fileSheet(held) {
     const v = sheetModel(S.m), { sh } = v, ctx = S.ctx;
     if (fileOff(v)) return;
@@ -284,8 +285,9 @@
     S.busy = true; sh.note = 'Sending…'; drawSheet();
     ctx.post('control', { action: 'heals', args, repo: sh.repo })
       .then((res) => res.text().then((t) => ({ ok: res.ok, said: String(t).trim() || `the build machine answered ${res.status}` })),
-        () => ({ ok: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' }))
+        () => null)
       .then((a) => {
+        if (a === null) { afterNoAnswer(v); return; }
         S.busy = false;
         if (!a.ok) { if (S.sheet === sh) sh.note = `Not filed: ${a.said}`; ctx.redraw(); return; }
         v.kept.forEach((r) => S.checked.delete(r.key));
@@ -294,9 +296,74 @@
         ctx.redraw();
       });
   }
+  // The sheet's list of its project in a GET part?tab=heals answer (the Self-heals list as the Board holds it now, the
+  // read askOne in parts/app-tabs.js does): ids, the ids on it, and held, each id a batch card holds with that card
+  // (its batched); else null when the answer is not that shape or has no such list.
+  function listNow(x, sh) {
+    const p = x && x.panels && x.panels.declined, ls = p && !p.error && p.data && p.data.heals;
+    const mine = Array.isArray(ls) ? ls.find((l) => l && typeof l === 'object' && l.repo === sh.repo) : null;
+    const one = mine ? (sh.list === 'docs' ? mine.docs : mine) : null, es = one && one.entries, b = one && one.batched;
+    if (!Array.isArray(es) || !b || typeof b !== 'object' || Array.isArray(b)) return null;
+    return { ids: new Set(es.filter((e) => e && typeof e === 'object').map((e) => e.id)), held: new Map(Object.entries(b)) };
+  }
+  // How long the sheet waits for a snapshot begun after the filing got no answer: a read every NEW_WAIT ms, NEW_TRIES
+  // times, then the result is not known.
+  const NEW_WAIT = 10000, NEW_TRIES = 12;
+  const NOT_KNOWN = 'The build machine did not answer, and the list could not be read again after the filing: it is not known whether the entries were filed. Open the Self-heals list again to see which entries are still on it.';
+  // The filing of the kept entries of v got no answer, so it is not known whether it ran. The list is read again, and
+  // judged (judgeList) only from a snapshot the collector began at or after the Board's first answer to that read
+  // (X-Answered-At, as POST /control's): an older one can predate the filing's marks. Until one comes, the read is sent
+  // again. A read that fails, or no such snapshot in time: the result is not known.
+  function afterNoAnswer(v) {
+    const { sh } = v, ctx = S.ctx;
+    const say = (t) => { if (S.sheet === sh) sh.note = t; else S.note = t; };
+    say('The build machine did not answer. Reading the list again to see what was filed…'); ctx.redraw();
+    const unknown = () => { S.busy = false; say(NOT_KNOWN); ctx.redraw(); };
+    let mark = null, tries = 0;
+    const read = () => (typeof window.fetch === 'function' ? window.fetch(`part?repo=${encodeURIComponent(sh.repo)}&tab=heals`) : Promise.reject(new Error('no fetch')))
+      .then((r) => {
+        if (!r.ok) return null;
+        const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
+        return r.json().then((x) => ({ x, at }));
+      })
+      .catch(() => null)
+      .then((a) => {
+        if (!a || (mark === null && !Number.isFinite(a.at))) { unknown(); return; }
+        if (mark === null) mark = a.at * 1000;
+        const t = a.x && typeof a.x.updatedAt === 'string' ? ctx.parse(a.x.updatedAt) : null;
+        if (t !== null && t >= mark) { judgeList(v, a.x, say); return; }
+        tries += 1;
+        if (tries > NEW_TRIES) { unknown(); return; }
+        say('The build machine did not answer. Waiting for the next read of the list to see what was filed…'); ctx.redraw();
+        window.setTimeout(read, NEW_WAIT);
+      });
+    read();
+  }
+  // The list read again (x, from a snapshot begun after the filing got no answer), for the kept entries of v: one a
+  // batch card holds now was filed (in the card its batched names); one still on the list was not. All filed: as a
+  // filing that answered. Some: the sheet keeps the others. None left: nothing was filed. No such list: not known.
+  function judgeList(v, x, say) {
+    const { sh } = v, ctx = S.ctx, m = v.kept.length, now = listNow(x, sh);
+    S.busy = false;
+    if (now === null) { say(NOT_KNOWN); ctx.redraw(); return; }
+    const gone = v.kept.filter((r) => !now.ids.has(r.e.id)), filed = gone.filter((r) => now.held.has(r.e.id)), k = m - gone.length;
+    if (!gone.length) { say(`Nothing was filed: the build machine did not answer, and the ${plural(m, 'kept entry is', 'kept entries are')} still on the list. Make sure that it is on. Then try again.`); ctx.redraw(); return; }
+    const cards = plural(new Set(filed.map((r) => String(now.held.get(r.e.id)))).size, 'card', 'cards'), other = gone.length - filed.length;
+    gone.forEach((r) => { S.gone.add(r.key); S.checked.delete(r.key); sh.keep.delete(r.key); });
+    sh.keys = sh.keys.filter((key) => !gone.some((r) => r.key === key));
+    if (filed.length < m) {
+      const inCards = filed.length ? ` The filed ones are in ${cards}.` : '';
+      const left = other ? ` ${plural(other, 'other entry', 'other entries')} left the list, but no batch card holds ${other === 1 ? 'it' : 'them'}.` : '';
+      say(`${filed.length} of ${m} entries were filed; ${k} ${k === 1 ? 'is' : 'are'} still on the list.${inCards}${left} The build machine did not answer, so the list was read again.`);
+      remember(sh); ctx.redraw(); return;
+    }
+    if (S.sheet === sh) leave();
+    S.note = `Filed: the build machine did not answer, but the list was read again: the ${plural(m, 'kept entry', 'kept entries')} left it, filed in ${cards}.`;
+    ctx.redraw();
+  }
   window.DASH_APP.part('heals-sheet', (shared) => {
     ({ S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft } = shared);
     // inPlace: the sheet takes the page's place (index.html); end: the sheet ends with the list (the empty state).
-    return { drawSheet, sheetModel, countNow, open, sync, inPlace: () => !OV(), end: () => { leave(); hide(); } };
+    return { drawSheet, open, sync, inPlace: () => !OV(), end: () => { leave(); hide(); } };
   });
 })();

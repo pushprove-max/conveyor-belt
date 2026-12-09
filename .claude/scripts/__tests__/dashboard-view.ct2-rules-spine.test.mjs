@@ -64,7 +64,7 @@ test('Card Spine row: the chip, the picker with the Spine checked, and Save post
 // Bug it catches: a refused save that says nothing, drops the host's reason, or shows the Spine as changed (or drops
 // the files picked) though the host wrote nothing.
 test('Card Spine row: a refused save shows its reason, and the Spine is unchanged', async () => {
-  const why = `conveyor: tests spine add: ${E2E} cannot join the Card Spine: it is not in a commit of main; commit it first; nothing changed`;
+  const why = `conveyor: tests spine add: ${E2E} cannot join the Card Spine: it is not in the tip of main; commit it first; nothing changed`;
   const w = shown(data([[MERGE, 8.4], [X, 3.6]]), { ok: false, status: 500, text: () => Promise.resolve(why) });
   open(w);
   toggle(w, E2E);

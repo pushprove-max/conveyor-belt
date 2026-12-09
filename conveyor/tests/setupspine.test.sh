@@ -79,6 +79,20 @@ t_setupspinenolater() {
   grep -qx 'note: No Card Spine is set: see tests spine' <<<"$OUT" || fail "doctor after later did not point to tests spine: $OUT"
   [ ! -e "$S/conveyor/state/spine-later" ] || fail "doctor kept the mark of later, so it says the line again"
 }
+# Bug caught: with tracked tests, no run on record and no change in git in the last 90 days, setup proposes no list,
+# yet it asked to confirm the list and /conveyor-belt:setup offered "Use this list", which adds no --spine-files: setup
+# exited 2 with the same question again. Setup must ask the owner to type the files, and setup.md must offer no list
+# to use then (a text check: Claude Code reads the command's steps, which no case can run).
+t_setupspinenone() {
+  GIT_COMMITTER_DATE='2020-01-01T00:00:00Z' GIT_AUTHOR_DATE='2020-01-01T00:00:00Z' spinesample 2
+  spinesetup --spine yes
+  [ "$RC" = 2 ] && grep -qF 'setup proposes no list, as no test file has a failure on record or a change in git in the last 90 days; type the list)' <<<"$OUT" \
+    || fail "setup with no list to propose did not ask for the list to be typed (exit $RC): $OUT"
+  ! grep -q 'confirm the list' <<<"$OUT" || fail "setup asked to confirm a list it did not propose: $OUT"
+  local guide; guide=$(tr -s ' \n' '  ' < "$SRC/../commands/setup.md")
+  grep -qF 'When setup proposes no list, do not offer Use this list: ask the user to type the test files of the first Card Spine.' <<<"$guide" \
+    || fail "commands/setup.md does not leave out Use this list and ask for the files to be typed when setup proposes no list"
+}
 # Bug caught: setup asked the Spine question of a project with no test file.
 t_setupspinenotests() {
   sample; X=$D/conveyor/conveyor.sh

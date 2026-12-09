@@ -30,7 +30,9 @@ top=${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}
 # large, and a "session_id" further on may be one of a tool's input). The Foreman's folder is CONVEYOR_FOREMAN_DIR,
 # else the one the session's file in the machine's index of marked sessions names (MARKS in conveyor/foreman/marks.sh;
 # the claim writes it before the mark): a session with no file is marked in no folder. The hook ends as waiter.sh
-# would end at once: the session has no file and is no launcher's (CONVEYOR_FOREMAN); the folder has no mark (session)
+# would end at once: the session has no file and is no launcher's (CONVEYOR_FOREMAN), once the engine the project runs
+# is found, has marks.sh and the session claimed on no older engine since its last hook (noindex, below: an
+# older engine writes no index, so its waiter.sh decides); the folder has no mark (session)
 # while the session is no launcher's; its mark names no session or another; or a waiter holds waiter.lock and the
 # session's process waiter.pid names is alive. Anything else (an input that does not start with its session_id, a lock
 # flock cannot read) goes on to waiter.sh, with the input whole, which decides. Ending is safe outside a Conveyor
@@ -42,7 +44,7 @@ waitercheck() {
   if [ -z "$fd" ] && [ -n "$sid" ]; then
     if [ -e "$marks/$sid" ]; then
       { IFS= read -r fd < "$marks/$sid"; } 2>/dev/null; [[ $fd == /* ]] || fd=''
-    elif [ "${CONVEYOR_FOREMAN:-}" != 1 ]; then exit 0; fi
+    elif [ "${CONVEYOR_FOREMAN:-}" != 1 ]; then noindex=$sid; fi
   fi
   if [ -n "$fd" ]; then
     # As waiter.sh's foreman() reads the mark: its first word; no mark is the Foreman only in a launcher's session.
@@ -58,6 +60,7 @@ waitercheck() {
   fi
   exec < <(printf '%s' "$pre"; exec cat)
 }
+noindex=''
 [ -z "${CONVEYOR_HOOK:-}" ] || [ $# != 2 ] || [ "$1" != conveyor/foreman/waiter.sh ] || [ "$2" != --check ] || waitercheck
 pack=$top/.conveyor/project.json
 # A lane (the research lane's hooks name it, CONVEYOR_LANE; the fast lane has its push refusal in its own config,
@@ -214,6 +217,22 @@ if [ -z "$hit" ] && [ -n "$cache" ]; then
   { mkdir -m 700 "${cache%/*}" 2>/dev/null || [ -d "${cache%/*}" ]; } && ownfolder "${cache%/*}" \
     && printf -v stamp '%(%Y%m%d%H%M.%S)T' "$now" && printf '%s\n' "$now" "$commit" "$main" "$follow" > "$cache.$$" \
     && touch -t "$stamp" "$cache.$$" && mv -f "$cache.$$" "$cache" || rm -f "$cache.$$"
+fi
+# noindex (waitercheck): the id of a session with no file in the index of marked sessions. An engine with marks.sh
+# writes that file at each claim, and its waiter.sh at each run for a session an older engine marked, so the hook
+# ends here; an older engine never writes it, so its waiter.sh decides. Bug: the shim ended every such hook, and a
+# Foreman of a project pinned to an older engine never had its dead waiter started again until the turn ended.
+# A claim (commands/foreman.md: foreman.sh claim <session id>) on an older engine leaves the session's file in
+# oldclaim, and the session's first hook on an engine with marks.sh takes it away and goes on, so that engine's
+# waiter.sh indexes the mark the older engine wrote. Bug: a Foreman claimed on an older engine and moved to a newer
+# one before its next waiter run had no index file, and its hooks ended here until the turn ended.
+oldclaim=${XDG_STATE_HOME:-$HOME/.local/state}/conveyor/foreman-oldclaim
+if [ ! -f "$dir/conveyor/foreman/marks.sh" ]; then
+  [ $# -lt 3 ] || [ "$1" != conveyor/foreman/foreman.sh ] || [ "$2" != claim ] || [[ ! $3 =~ ^[A-Za-z0-9_-]{1,128}$ ]] \
+    || { mkdir -p "$oldclaim" && : > "$oldclaim/$3"; } 2>/dev/null || :
+elif [ -n "${noindex:-}" ]; then
+  [ -e "$oldclaim/$noindex" ] || exit 0
+  rm -f "$oldclaim/$noindex"
 fi
 # A following project's take of main, by its current engine (bgtake): its outcome is in the engine record (refused:
 # Needs you on the Board) and in the log.

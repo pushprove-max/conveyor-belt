@@ -569,7 +569,7 @@ with that card. The Board's batch sheet names the entries it keeps, the card's t
 held or queued (`--held` or `--queue`, `--prio P2` or `P3`, `--title <text>`, then the entry ids): only those entries go in the card. `conveyor.sh heals docs <area>` (the Board's "File a docs sweep card") does the same with the docs
 list, also while the control record's rule `rules.docsweeps` is off. That rule (`control rules docsweeps=on|off`,
 off at first and in a record with no such key) decides if the loop files a docs sweep card for each area with open
-entries and no open sweep card, at most one for each area in 24 hours. `release-prep` only counts the docs list's open entries of each area, and files no docs sweep card. An entry whose card has not landed or closed waits for a later batch card. A batch card shut before
+entries and no open sweep card, at most one for each area in 24 hours. `release-prep` only counts the docs list's open entries of each area, and files no docs sweep card. An entry whose card has not landed or closed waits for a later batch card. An entry of a card given back with `retry` waits until the next card of its issue lands or closes, also before that card is picked. A batch card shut before
 it lands gives its entries back, and `retry` of it takes them again, or is refused when another batch card holds them.
 `conveyor.sh heals harm <id>...` (the Board's "Move up to harm") files each entry as its own follow-up at once, and
 `conveyor.sh heals drop <id>...` (the Board's "Drop now") takes entries off the list. Either way the entry goes to
@@ -1581,7 +1581,7 @@ files that the test map gives and no link gives, so a file that it lists for the
 gives only the card's own files. A change with none runs at most 5 of the test files the test map and the links give its files, and its output says so. Either
 way, each test file that `.conveyor/test-links.json` links to a changed file also runs, whole, and the note says how
 many of them ran past the 5. A link to a test file that has a pass on record with the files it read is not used:
-that test file runs when its last pass read a file that the change touches. A link between two engine files is always
+that test file can run when its last pass read a file that the change touches, up to `test.cardFiles` such files. A link between two engine files is always
 used. A link from a test file to another test file, and a link to a test file whose last pass names more inputs than
 the test cache reads, are also always used. When the
 pack sets `test.changed`, the files that `test.command` lists for the change run first.
@@ -3457,8 +3457,9 @@ of <time>, the belt has changed since" and take their blocked and waiting cards 
 its building count from it too. When only `loop.json` changed, the Board shows the building count of the snapshot.
 When no loop runs, the Board counts no card building. The snapshot's `health.loop` tells you if the loop runs at the
 time it is printed: it is true while the process that `loop.json` names runs. So a loop that starts or stops shows in
-/units and on the Board before the next snapshot is made. When a record line, the control record, a card's live record or the
-list of issues changes, one process makes a new snapshot in the background and puts it in place whole. It also does
+/units and on the Board before the next snapshot is made. `health.commit` then names the commit that loop runs on. When a
+record line, the control record, a card's live record, the list of issues, the pack, the test map or the release run's
+record changes, one process makes a new snapshot in the background and puts it in place whole. It also does
 this when the snapshot is more than 30 seconds old. But while no card runs and GitHub gives the same answers, it does
 not make a new snapshot for up to 5 minutes after the last one: it dates the last one again, and `snapshotAt` and
 `snapshotAge` then count from that time. A reader does
@@ -3576,10 +3577,15 @@ The hooks of a Foreman session start (`CONVEYOR_PIN`) do not use the cache. A pr
 `main` still starts a take in the background at most once a minute when the shim uses the cache.
 
 Each tool call and each prompt runs the hook `waiter.sh --check`, which starts the Foreman's waiter again when it is
-down. The shim ends this hook before it finds the commit, with no `jq` and no engine run, in these cases:
+down. The shim ends this hook with no engine run in these cases:
 
 - No Foreman claim marked the session, and the session is not the launcher's (`CONVEYOR_FOREMAN=1`). The launcher's
-  session is the Foreman before it has a mark, so its hook goes on.
+  session is the Foreman before it has a mark, so its hook goes on. The shim first finds the commit, and ends the hook
+  only when that engine has `conveyor/foreman/marks.sh`. The hook goes on once after the session claimed the Foreman
+  on an engine without it.
+
+The shim ends the hook before it finds the commit, with no `jq`, in these cases:
+
 - The Foreman's folder has no mark (`session`), and the session is not the launcher's.
 - The mark names no session, or names a session other than the `session_id` at the start of the hook's input.
 - A waiter holds `waiter.lock`, and the session process that `waiter.pid` names is alive.
@@ -3587,8 +3593,8 @@ down. The shim ends this hook before it finds the commit, with no `jq` and no en
 The shim reads the session from the `session_id` at the start of the hook's input. It finds the Foreman's folder in
 `CONVEYOR_FOREMAN_DIR`. Else it reads the session's file in `conveyor/foreman-marks` under `XDG_STATE_HOME` (by
 default `~/.local/state`). Each Foreman claim writes this file with the folder it marks, and a later claim or
-`/conveyor-belt:foreman off` removes it. A session marked by an older engine gets its file at its next waiter run,
-at the latest when its turn ends. In all other cases the hook runs `waiter.sh`, which starts a waiter when
+`/conveyor-belt:foreman off` removes it. An older engine does not write this file. A session marked by an older
+engine gets its file at its next waiter run. In all other cases the hook runs `waiter.sh`, which starts a waiter when
 `waiter.lock` is free or when the session process of the waiter that holds it has ended.
 
 ## Python modules

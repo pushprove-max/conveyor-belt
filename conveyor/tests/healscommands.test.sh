@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases of one self-heals batch of area:engine/commands, one a fault, each through the command that had it:
+# `auto send` and `auto decide` (commands/auto.sh), `release-run anyway` (releasego(), commands/release-prep.sh),
+# `part ... amend --done-when` (commands/part.sh) and `mockup` (commands/mockup.sh).
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# The engine with the case's own decision ledger and ruling log (decision.sh's and auto.sh's test seams).
+hcloop() { CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl loop "$@"; }
+hcdec() { CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_MAIN=$R bash "$SRC/../.claude/scripts/decision.sh" "$@"; }
+# hcblock <id> <question>: a blocked-card decision, open, with the engine's three options; --reask, as needsask() adds
+# it, so a later card's block is not refused as a repeat of an earlier one.
+hcblock() {
+  hcdec add "$1" "$2" 'Retry keeping the work' "conveyor engine: card blocked" \
+    --options '["Retry keeping the work","Fresh retry","Leave it held"]' --reask "a new card is blocked" > /dev/null 2>&1 || fail "decision $1 could not be added"
+}
+# hcopen <id>: 0 when the decision is still open in the ledger.
+hcopen() { hcdec list | jq -e --arg id "$1" 'any(.[]; .id == $id and .answeredAt == null)' > /dev/null; }
+# The case's auto on (full), with its own ledger and ruling log.
+hcauto() {
+  setup '[]'
+  : > "$T/$CASE/rulings.jsonl"
+  hcloop auto on > /dev/null 2>&1 || fail "auto on failed"
+}
+
+# Bug it catches: `auto send` read a missing sent file as "", not as the empty list of profile items it stands for, so
+# with no profile and no earlier send it sent the owner's picker answers to the build host, which needed no update.
+t_hcsendnone() {
+  setup '[]'
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo '{"ssh": "box"}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file could not be written"
+  echo '{"id": "r1", "utc": "2026-01-01T00:00:00Z", "source": "ask", "question": "Ship it?", "answer": "Yes", "pick": "recommended"}' > "$T/$CASE/rulings.jsonl"
+  # shellcheck disable=SC2016 # expanded in the ask's shell
+  CONVEYOR_FOREMAN_ASK='echo "$CONVEYOR_CMD" >> "$CALLS"' CALLS=$T/$CASE/calls hcloop auto send > "$T/$CASE/out" 2>&1 \
+    || fail "auto send failed: $(cat "$T/$CASE/out")"
+  [ ! -s "$T/$CASE/calls" ] || fail "auto send with no profile and no earlier send asked the host: $(cat "$T/$CASE/calls")"
+}
+
+# Bug it catches: auto decide held a question that may be cut and has no kept text, and wrote it to <log>.seen, so once
+# the loop kept its text needsauto() ran no pass for it, and it waited for the owner until another decision came.
+t_hccutlater() {
+  hcauto
+  local r
+  r="the review found $(printf 'finding %s; ' {1..40})"
+  hcblock blocked-c3 "Card c3 (#5) is blocked with its work kept: $r. What should the engine do with it?"
+  hcloop auto decide > /dev/null 2>&1 || fail "auto decide failed"
+  hcopen blocked-c3 || fail "auto decide answered a cut question with no kept text"
+  # While its text is not kept, the hold stands: no pass runs for it at each poll.
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl needsauto; echo "rc=$?"'
+  grep -qx 'rc=1' "$T/$CASE/run.out" || fail "needsauto ran a pass for a cut question whose text is still not kept: $(cat "$T/$CASE/run.out")"
+  mkdir -p "$ST/auto/asked" && printf '%s' "$r" > "$ST/auto/asked/blocked-c3.txt" || fail "the kept text could not be written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl needsauto; echo "rc=$?"'
+  ! hcopen blocked-c3 || fail "the next pass did not decide the question once its text was kept: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: bkey read only the plain block header, so the owner's "Retry keeping the work" on a second review
+# block (the RRAGAIN header) was not counted, and auto retried a later block of the same issue for the same reason.
+t_hcrragainseen() {
+  hcauto
+  local r='the fix for [P1] a.sh:3 did not hold'
+  hcblock blocked-c1 "Card c1 (#5) is blocked by its review again, after review-retry gave its issue back once, its work kept in $ST/kept/c1.patch: this block: $r; the block review-retry gave back: an older reason. What should the engine do with it?"
+  hcdec answer blocked-c1 'Retry keeping the work' > /dev/null 2>&1 || fail "the owner's answer could not be recorded"
+  hcblock blocked-c2 "Card c2 (#5) is blocked with its work kept: $r. What should the engine do with it?"
+  hcloop auto decide > /dev/null 2>&1 || fail "auto decide failed"
+  hcopen blocked-c2 || fail "auto retried a block the owner already retried for the same reason after review-retry"
+}
+
+# Bug it catches: the review-retry hold matched its header anywhere in the question, so an ordinary block whose reason
+# quotes that text waited for the owner, and auto did not answer it.
+t_hcrragainquote() {
+  hcauto
+  hcblock blocked-c4 "Card c4 (#6) is blocked with its work kept: F6 quotes Card c9 (#4) is blocked by its review again, after review-retry gave its issue back once, its work kept in x.patch. What should the engine do with it?"
+  hcloop auto decide > "$T/$CASE/out" 2>&1 || fail "auto decide failed: $(cat "$T/$CASE/out")"
+  ! hcopen blocked-c4 || fail "an ordinary block that quotes the review-retry header was held: $(cat "$T/$CASE/out")"
+}
+
+# Bug it catches: release-run anyway printed a start notice and exited 0, and the release's result (here a refusal)
+# went to run.log alone, so the caller (the Foreman's ask, the Board) never saw it.
+t_hcanyway() {
+  setup '[]'
+  local out rc
+  out=$(loop release-run anyway 9.9.9 --by owner 2>&1); rc=$?
+  [ "$rc" != 0 ] && [[ $out != *"is running over release-prep's failed suite"* ]] && [[ $out == *release* ]] \
+    || fail "release-run anyway gave no result of its refused release (exit $rc): $out"
+  ! compgen -G "$T/$CASE/cards/release/anyway.*" > /dev/null || fail "the ended run left its FIFO folder: $(ls "$T/$CASE/cards/release")"
+}
+
+# Bug it catches: part amend passed a relative Done-when file on unchanged after conveyor.sh moved to the main checkout,
+# so a file in the folder it was called from could not be read.
+t_hcpartrel() {
+  setup '[]'
+  mkdir -p "$T/$CASE/wt" && printf -- '- the part works\n' > "$T/$CASE/wt/done.md" || fail "the Done-when file could not be written"
+  (cd "$T/$CASE/wt" && loop part c20260101T000000-main-0 amend --done-when done.md) > "$T/$CASE/out" 2>&1
+  ! grep -qF 'could not be read' "$T/$CASE/out" && grep -qF 'c20260101T000000-main-0' "$T/$CASE/out" \
+    || fail "part amend did not read done.md in the folder it was called from: $(cat "$T/$CASE/out")"
+}
+
+# Bug it catches: mockup read its file argument before the usage check, so under set -u a missing one ended it with an
+# unbound-variable error and exit 1, not the usage line and exit 2.
+t_hcmockupusage() {
+  setup '[]'
+  local out rc
+  out=$(loop mockup 7 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == "usage: conveyor.sh mockup <issue> <file | ->" ]] || fail "mockup 7 gave exit $rc, not 2 with the usage line: $out"
+}

@@ -113,7 +113,17 @@ lang == "sh" && hd != "" { out(1, 1); x = $0; if (hdt) sub(/^\t+/, "", x); if (x
 inlit() { scan($0); out(1, inlit()); next }
 NR == 1 && /^#!/ { out(0, 0); next }
 lang == "sh" && /^[ \t]*#[ \t]*shellcheck[ \t]/ { out(0, 0); next }
-lang == "sh" && /^#[ \t]*timeout:[ \t]*[0-9]/ { out(0, 0); next }
+# With lit, a timeout line that FILELIMIT reads prints as `# timeout: <seconds>`: FILELIMIT reads only the number, so a
+# change to its note or spacing alone is no change. With casefile (an engine case file, conveyor/tests/*.test.sh), a
+# line not of the exact form `# timeout: <seconds>` also gets a fixed mark: conveyor.test.sh reads its cases' limit
+# from that exact form alone, so a change to or from it is one. Bug: a change to the note alone ran the tests again.
+lang == "sh" && /^#[ \t]*timeout:[ \t]*[0-9]/ {
+  if (lit && /^#[ \t]*timeout:[ \t]*[0-9]+([ \t].*)?$/) {
+    tx = /^# timeout: [0-9]+$/; tl = $0; sub(/^#[ \t]*timeout:[ \t]*/, "", tl)
+    $0 = "# timeout: " (tl + 0) (casefile && !tx ? " (a note)" : "")
+  }
+  out(0, 0); next
+}
 lang ~ /^(sh|py|yml)$/ && /^[ \t]*(#|$)/ { if (keep) print "\001"; next }
 lang ~ /^(js|css)$/ && blk("/*", "*/") { if (keep) print "\001"; next }
 lang == "html" && blk("<!--", "-->") { if (keep) print "\001"; next }

@@ -8,8 +8,8 @@
 . "$HERE/lib/prompts.sh" || exit 1
 . "$HERE/lib/control.sh" || exit 1
 . "$HERE/lib/issues.sh" || exit 1
-# A resume puts back the cards a sign-in failure blocked (signinback()): retry reads the records (check()), once
-# (startonce()), and gives a shut self-heals batch card its entries back (healstake(), lib/followups.sh).
+# A resume puts back the cards a sign-in failure blocked (signinback()), but a Tests page card, which startonce()
+# refuses: retry reads the records (check()), once (startonce()), and gives a shut self-heals batch card its entries back (healstake(), lib/followups.sh).
 . "$HERE/lib/followups.sh" || exit 1
 . "$HERE/lib/views.sh" || exit 1
 . "$HERE/lib/session.sh" || exit 1
@@ -36,7 +36,15 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | fix:* | te
   # An OpenCode builder, fix or test-fix seat, and a Self-heals step set to an OpenCode model, are checked by one
   # OpenCode run (up to 60 s) before the lock (occheck()).
   case ${1:-}:${2:-} in model:opencode | fix:opencode | test-fix:opencode) occheck "$(hostclis 2>/dev/null | jq -c '.opencode' 2>/dev/null)" "${@:3}" || exit $? ;; esac
-  [ "${1:-}" != heals ] || [[ ${3:-} != opencode:* ]] || occheck "$(hostclis 2>/dev/null | jq -c '.opencode' 2>/dev/null)" "${@:3}" || exit $?
+  # A Self-heals step's OpenCode model that the pack's models.allowed does not list for the step's kind (a builder's
+  # for fix.fixer and fix.second, else a reviewer's: HEALSTEPS, pylib/control/seats.py) is not run: control() refuses
+  # it, naming the list.
+  hcma='' hckind=''
+  if [ "${1:-}" = heals ] && [[ ${3:-} == opencode:* ]] && modelsallowed hcma 2>/dev/null \
+    && hckind=$(ctlask healkind step="$2" 2>/dev/null) \
+    && jq -e --arg k "$hckind" --arg m "$3" "$OKMODELS"'okmodels($k).opencode | any(.[]; . == $m)' <<<"$hcma" > /dev/null 2>&1; then
+    occheck "$(hostclis 2>/dev/null | jq -c '.opencode' 2>/dev/null)" "${@:3}" || exit $?
+  fi
   # A builder seat is not refreshed: its Codex list is codex-builder's (lib/paths.sh), which this refresh does not read.
   case ${1:-}:${3:-}:${4:-} in card:reviewer:?* | card:judge:?*) [ "$4" = clear ] || cardclis ;; esac
   # `hold` and `release` of card ids of cards with no GitHub issue, alone or with issue numbers (testcardact(),
@@ -73,7 +81,7 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | fix:* | te
       [ "$tcact" != release ] || [ -n "${CONVEYOR_RELEASEBY:-}" ] || blockclear || { wakeloop; exit 1; }
       wakeloop; exit 0
     fi
-    locked control "$tcact" "${tcnums[@]}" > /dev/null && { echo "conveyor: control $tcact ${*:2}: saved"; exit 0; }
+    locked control "$tcact" "${tcnums[@]}" > /dev/null && { ctlsaid "$tcact" "${@:2}"; exit 0; }
     tcrc=$?; printf '%s\n' "$tcout"; wakeloop; exit "$tcrc"
   fi
   # With no action it only reads the record (ctlread(), lib/control.sh), which ctlput() writes whole (a new file moved

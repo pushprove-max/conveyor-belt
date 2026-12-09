@@ -450,12 +450,17 @@ needsmain() {
 # or one asked again or reopened under its id, in the same second too: a decided one is no longer open, and each pass
 # writes the id and the count of ledger rows of each one it leaves to <log>.seen, whoever runs it; the ledger only
 # grows), and fails when it did not run it. The open decisions and their counts come from one read of the ledger, so a
-# count is never older than the row it goes with.
+# count is never older than the row it goes with. A decision whose whole text is kept ($ST/auto/asked/<id>.txt, askkeep)
+# counts as left only by a line "<id> <count> kept", which a pass writes only when it read that text: one held while
+# its text was not kept (by this engine or one before it, "<id> <count>") gets a pass once the text is kept.
 # Test seam: CONVEYOR_LEDGER (decision.sh's).
 needsauto() {
   local led=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl} log row new=
   log=$(jq -re 'select(.scope == "full" or .scope == "narrow") | .log | strings' "$ST/auto/mode.json" 2>/dev/null) && [ -f "$log" ] && [ -e "$led" ] || return 1
-  while IFS= read -r row; do grep -qxF -- "$row" "$log.seen" 2>/dev/null || { new=1; break; }; done \
+  while IFS= read -r row; do
+    [ -s "$ST/auto/asked/${row% *}.txt" ] && row+=' kept'
+    grep -qxF -- "$row" "$log.seen" 2>/dev/null || { new=1; break; }
+  done \
     < <(jq -rs 'group_by(.id)[] | select(last.answeredAt == null) | "\(.[0].id | gsub("[\r\n]+"; " ")) \(length)"' "$led" 2>/dev/null)
   [ -n "$new" ] || return 1
   bash "$HERE/conveyor.sh" auto decide < /dev/null | sed 's/^/conveyor: /' >&2

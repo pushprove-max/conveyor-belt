@@ -12,7 +12,7 @@
 . "$HERE/lib/control.sh" || exit 1
 . "$HERE/lib/testlist.sh" || exit 1
 packget defaultBranch BRANCH || { echo "conveyor: tests: the project pack's defaultBranch could not be read" >&2; exit 1; }
-usage() { echo "usage: conveyor.sh tests record <results file> [--sha <commit>] [--note <text>] | tests run <test file>... | tests spine [core | add <test file>... [remove <test file>...] | remove <test file>... | clear] [--commit yes|no] | tests reset report [--board] | tests reset plan | tests reset save <plan json> | tests reset replay [--last <n>] | tests reset apply [--large] [--no-replay]" >&2; exit 2; }
+usage() { echo "usage: conveyor.sh tests record <results file> [--sha <commit>] [--note <text>] | tests run <test file>... | tests spine [core] | tests spine (add <test file>... [remove <test file>...] | remove <test file>... | clear) [--commit yes|no] | tests reset report [--board] | tests reset plan | tests reset save <plan json> | tests reset replay [--last <n>] | tests reset apply [--large] [--no-replay]" >&2; exit 2; }
 # The jq def spineadd($f): each file of $f put in test.cardSpine once and in pipelineFiles as its own entry unless that
 # entry is there, each pipelineFiles entry it writes also in test.spinePipelineFiles (which `tests spine remove` and
 # `clear` read). Used by `tests spine add` below and by `tests reset apply`.
@@ -23,7 +23,7 @@ SPINEADD='def spineadd($f): reduce $f[] as $x (.; .test.cardSpine = ((.test.card
 [ "${2:-}" != reset ] || { . "$HERE/commands/tests-reset.sh"; exit; }
 # `tests spine add <test file>... [remove <test file>...]`, `tests spine remove <test file>...`, `tests spine clear` [--commit yes|no]: the one
 # writer of test.cardSpine. add refuses, writing nothing, a path main's checkout does not track or that is no test file
-# (spinebad(), lib/cardlist.sh, as a card's list reads the Spine), or that is not in a commit of the branch; remove refuses a path the list does not name. Each
+# (spinebad(), lib/cardlist.sh, as a card's list reads the Spine), or that is not in the tip of the branch; remove refuses a path the list does not name. Each
 # write is one packset() (lib/testfiles.sh: under the pack's lock, the read in the same jq as the write, keys in their
 # order). add puts each file in pipelineFiles too, as its own entry, unless that entry is there already; remove and
 # clear take out only the entries add wrote (test.spinePipelineFiles), so an entry from before add stays, and a folder
@@ -55,7 +55,7 @@ if [ "${2:-}" = spine ] && [[ ${3:-} =~ ^(add|remove|clear)$ ]]; then
     # tip: there the file is missing and the card stops at its Test step. So each file must be in a commit of it.
     for f in "${fs[@]}"; do
       [ "$(git -C "$MAIN" cat-file -t "refs/heads/$BRANCH:$f" 2>/dev/null)" = blob ] \
-        || { echo "conveyor: tests spine add: $f cannot join the Card Spine: it is not in a commit of $BRANCH; commit it first; nothing changed" >&2; exit 1; }
+        || { echo "conveyor: tests spine add: $f cannot join the Card Spine: it is not in the tip of $BRANCH; commit it first; nothing changed" >&2; exit 1; }
     done
   fi
   if [ ${#rs[@]} -gt 0 ]; then

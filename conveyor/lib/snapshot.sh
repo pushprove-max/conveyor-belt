@@ -258,7 +258,8 @@
 #   file, the file its finding names as healsgroups() groups it (fileof(), lib/areas.sh; null for none), line and
 #   tests, the line it clusters by and the test files it pairs with (healspos(), lib/healspos.sh; null and []), and heal,
 #   its way of healing (healof, lib/heals.sh; null for none); areas, [{area (null for none), count}] of those lines, the
-#   most first; docs, the docs list (DOCSDRIFT) as {entries (each with its heal), areas} alike; dropped, the entries that expired off the list (HEALSDROPPED, healsexpire()), each as its line is, with
+#   most first; batched, {id: the issue number or card id of the batch card that holds it} of each line a batch card
+#   holds; docs, the docs list (DOCSDRIFT) as {entries (each with its heal), areas, batched} alike; dropped, the entries that expired off the list (HEALSDROPPED, healsexpire()), each as its line is, with
 #   dropped: {time, why}, the latest first. Each harm mark of both (dropped or expired, why harm, with filed: the card
 #   that move up to harm filed) has ended: true when that card has ended, else false (healsended()), and state: landed,
 #   closed, in flight, queued, blocked or no record (healsended(), from the card lines and inFlight, belt, queue and needsYou); sorted, the last sort of the queued follow-ups (HEALSSORT): {time, ended, items (how many it

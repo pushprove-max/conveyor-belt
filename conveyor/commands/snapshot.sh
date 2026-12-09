@@ -9,8 +9,8 @@
 # a minute, with 12 to 35 of them running at once, so no reader got one before it stopped waiting.
 # When an input changed after that build began (a record line, the retried lines, the control record, the files the
 # stream watches beside them (watch.py STATE_FILES, but for foreman-notes: each print reads it), a card's live record or a proof run's, a card begun or ended, the
-# issues list the stream keeps or the loop's, ISSUES, the read time of an empty one, ISSUESREAD, the test map or its run's progress (watch.py MAP_FILES):
-# snapinputs) or the kept snapshot is SNAPOLD seconds old
+# issues list the stream keeps or the loop's, ISSUES, the read time of an empty one, ISSUESREAD, the test map or its run's progress (watch.py MAP_FILES),
+# the pack, the map file the project keeps itself, the release run's record: snapinputs) or the kept snapshot is SNAPOLD seconds old
 # (what counts on the clock alone, and an issues list asked of GitHub), the reader starts the writer in the background.
 # The writer is one process a project (it holds KEPT.lock while it builds; a second one finds it held and ends): it
 # builds, writes the new snapshot beside KEPT, dates it when its build began and renames it into place, so a reader
@@ -57,32 +57,63 @@ esac
 # output (TESTACTS, lib/testaction.sh: a suite plan's progress) are named here as those files name them: their libs
 # are not loaded yet. Of the test actions' folder, its files count but not the folder's own time or neverloads, which
 # the build itself writes (testfiles.sh), so a build would make the next one due.
+# The pack (M/project.json: its test.map, say), the map file the project keeps itself (KEPTMAP: the one the kept build
+# read, as snapkeep names it) and the release run's record (release/run.json, which `release-run stop` writes alone) count
+# too: each is edited in place, which dates no folder. KEPTMAP is read with a builtin: no program more on a read.
+KEPTMAP=$KEPT.map
 snapinputs() {
-  local M=$MAIN/.conveyor ta=${STATE%/*}/testactions
+  local M=$MAIN/.conveyor ta=${STATE%/*}/testactions mp='' own=()
   local f=("$STATE" "$RETRIED" "$CONTROL" "$ST/pushed" "$ST/limit.jsonl" "$ST/maintest.json" "$ST/loop.json" "$ISSUES" "$ISSUESREAD" "$CARDS" "$CARDS/mainrun" "$M"
-    "$HOST" "${STATE%/*}/suiteruns.jsonl" "$ta")
+    "$HOST" "${STATE%/*}/suiteruns.jsonl" "$ta" "$M/project.json" "$CARDS/release/run.json")
+  { read -r mp < "$KEPTMAP"; } 2>/dev/null && [ -n "$mp" ] && f+=("$mp") && own=(-o -path "$mp")
   [ -z "$GITHUB" ] || f+=("$GITHUB/issues")
   [ -n "$(find "${f[@]}" -maxdepth 1 \( ! -path "$CARDS/*" ! -path "$M/*" ! -path "$ta" ! -path "$ta/neverloads*" -o -path "$CARDS/mainrun" -o -name '*.live' \
-    -o -path "$M/test-map.json" -o -path "$M/test-map.run.json" \) -newer "$KEPT" -print -quit 2>/dev/null)" ]
+    -o -path "$M/test-map.json" -o -path "$M/test-map.run.json" -o -path "$M/project.json" -o -path "$CARDS/release/run.json" "${own[@]}" \) \
+    -newer "$KEPT" -print -quit 2>/dev/null)" ]
 }
 snapdue() { snapinputs || ! p_newer "$KEPT" "$SNAPOLD"; }
-# GitHub's answers the next build reads (the feed's, or SNAPGH as snapask() asked them), as one sum. KEPT.gh holds the
-# kept snapshot's (snapkeep takes it before the build reads them) and is dated when that build ended. Each issue's
-# readAt (openissues(), lib/issues.sh: when that read began, the last key of the issue) is left out: it is new on every
-# ask, so with it the answers were never the same and an idle belt was built again on the clock alone (snapsame).
-snapghsum() { cat "${GITHUB:-$SNAPGH}"/* 2>/dev/null | sed 's/,"readAt":"[0-9T:Z-]*"}/}/g' | cksum; }
+# GitHub's answers the next build reads (the feed's, or SNAPGH as snapask() asked them), with the landing pull request
+# as prsync() brought it to GitHub's state ($LANDPR: snapask() runs it, and health reads it), as one sum, then the
+# oldest readAt of the issues (none: -). KEPT.gh holds the kept snapshot's (snapkeep takes it before the build reads
+# them) and is dated when that build ended. Each issue's readAt (openissues(), lib/issues.sh: when that read began, the
+# last key of the issue) is left out of the sum: it is new on every ask, so with it the answers were never the same and
+# an idle belt was built again on the clock alone (snapsame, which reads the oldest readAt apart). $LANDPR is not an
+# input file (snapinputs): prsync() writes it at each ask, the same or not.
+snapghsum() {
+  local s r
+  s=$(cat "${GITHUB:-$SNAPGH}"/* "$LANDPR" 2>/dev/null | sed 's/,"readAt":"[0-9T:Z-]*"}/}/g' | cksum)
+  r=$(cat "${GITHUB:-$SNAPGH}"/* 2>/dev/null | grep -o ',"readAt":"[0-9T:Z-]*"}' | LC_ALL=C sort)
+  r=${r%%$'\n'*}; r=${r#,\"readAt\":\"}; r=${r%\"\}}; printf '%s %s\n' "$s" "${r:--}"
+}
+# Whether GitHub's answers are still those of the kept snapshot's build (KEPT.gh), as snapsame reads them: the same sum,
+# and a read that began in the same second, or the kept build's read began in a later second than the last change of
+# the card records, the retried lines and the control record. A build compares a readAt with a time of theirs (a
+# resumed split's line: upnext.jq; a filed line: cards.py readat; a hold: records.py), so a later read can clear a hold
+# while the answers are the same; once the kept read is past every such time, a later one changes nothing.
+snapghsame() {
+  local cur kept t=0 m a
+  cur=$(snapghsum); { read -r kept < "$KEPT.gh"; } 2>/dev/null || return 1
+  [ "${cur% *}" = "${kept% *}" ] || return 1
+  [ "${cur##* }" != "${kept##* }" ] || return 0
+  # Both times as their 14 digits (YYYYMMDDhhmmss, UTC): a number, which no locale orders otherwise.
+  a=${kept##* }; a=${a//[!0-9]/}; [[ $a =~ ^[0-9]{14}$ ]] || return 1
+  while read -r m _; do [ "$m" -le "$t" ] || t=$m; done < <(p_mtimes "$STATE" "$RETRIED" "$CONTROL")
+  m=$(export TZ=UTC; printf '%(%Y%m%d%H%M%S)T' "$t")
+  [ "$a" -gt "$m" ]
+}
 # Whether the kept snapshot, due on the clock alone, is still what a build would make: GitHub answered the same as for
-# its build, no card runs (loop.json's cards; no loop.json: none runs here) and its build ended under SNAPIDLE seconds
+# its build (snapghsame), no card runs (loop.json's cards; no loop.json: none runs here) and its build ended under SNAPIDLE seconds
 # ago. Every other input is a file (snapinputs), and only a running card's times move much with the clock. A paused
 # belt was built again every 30 s, up to 10 s of a core each on a long history (148 CPU s in 10 minutes, 2026-11-27).
 # Not when a --fresh call waits (its asked marker): it gets a build. Not when the plugin-bugs.md the build read
-# (KEPT.notes) changed after it: snapprint then leaves its notes out, and a newer KEPT would put them back.
+# (KEPT.notes) changed after it: snapprint then gives only the notes whose lines it still holds, and a newer KEPT would
+# give each as the file holds it now (a note filed or added).
 # Not when KEPT is dated in an earlier local hour (each keep dates it now): the test-speed survey's next date
 # (surveystate(), lib/survey.sh) moves at the end of its hour, with no input changed.
 snapsame() {
   local pf k
   read -r k _ < <(p_mtimes "$KEPT") && [ "$(printf '%(%Y%m%d%H)T' "$k")" = "$(printf '%(%Y%m%d%H)T' -1)" ] \
-    && p_newer "$KEPT.gh" "$SNAPIDLE" && [ "$(snapghsum)" = "$(cat "$KEPT.gh" 2>/dev/null)" ] && ! compgen -G "$KEPT.*.asked" > /dev/null \
+    && p_newer "$KEPT.gh" "$SNAPIDLE" && snapghsame && ! compgen -G "$KEPT.*.asked" > /dev/null \
     && { ! { read -r pf < "$KEPT.notes"; } 2>/dev/null || [ -z "$pf" ] || [ ! "$pf" -nt "$KEPT" ]; } \
     && { [ ! -e "$ST/loop.json" ] || [ "$(jq -r '(.cards // []) | length' "$ST/loop.json" 2>/dev/null)" = 0 ]; }
 }
@@ -127,7 +158,8 @@ snapask() { # <since> [nowait]
 # such marker runs no program more. It also fails for a pid it may not signal (another user's): that call, with its
 # marker gone, builds its own after this one.
 # KEPT.notes names the Foreman's plugin-bugs.md the build read its priceNotes and repeatNotes from (SNAPNOTES, snapshot()), written in
-# place as the build reads it (no program more): snapprint leaves those notes out once that file is newer than KEPT.
+# place as the build reads it (no program more): once that file is newer than KEPT, snapprint gives only those notes
+# whose lines it still holds.
 # KEPTREAD holds how many lines each card had in the copy of the card records the kept snapshot's build took
 # (`<count>\t<card>`, one card a line: snapcopy keeps them with its copy, so a build never reads the whole records to
 # count them), put in place after the rename and dated then, so it is newer than the snapshot it goes with
@@ -306,6 +338,11 @@ snapkeep() {
     [[ $p =~ ^[0-9]+$ ]] && ! kill -0 "$p" 2>/dev/null && rm -f -- "$a"
   done
   g=$(snapghsum)
+  # The map file the project keeps itself, as this build reads it (test.map that names one: mapread(),
+  # pylib/snapshot/testmap.py), for snapinputs; none for no such map (off, or the map Conveyor makes, in M already).
+  local tm=''; packget test.map tm 2>/dev/null || tm=''
+  case $tm in '' | off) tm='' ;; /*) ;; *) tm=$MAIN/$tm ;; esac
+  printf '%s\n' "$tm" > "$KEPTMAP" 2>/dev/null || :
   # The build's stderr goes to KEPT.err (one build at a time: the lock), whose first line a failure records
   # (snapfailed), and to the caller's stderr as it is written (tee, waited for before KEPT.err is read). A notice the
   # build gives as it runs (that it is made anew, a set-aside record put back, the history not written) is no error:
@@ -447,6 +484,25 @@ GONENOW=' | $r.gone as $gone | (.needsYou | objects | (.waiting, .blocked) | arr
       yous as $y0
       | (.held | arrays | .[] | objects | .reasons | arrays) |= map(select((type == "object" and .kind == "card" and .step == "blocked" and (.card | IN($gone[]))) | not))
       | (yous - $y0) as $d | if (.split | type) == "object" then .split |= (.you += $d | .labelOrRule -= $d) else . end)'
+# health.loop as loop.json (SAYS) says now, as recordsNow is: true while the process it names runs and started when
+# it says (p_alive), else false. A loop that starts writes loop.json, and one that ends changes no file, so the kept
+# snapshot can say either wrong until the next build, and the stream built one with --fresh for each (watch.py).
+# Only the shape the loop writes is read (saysloop(), lib/paths.sh): with no loop.json, or any other shape, the kept
+# health.loop stands. The kept value is set only when it can differ: loop.json
+# is newer than the build (a loop started since), or no loop runs and the kept snapshot says true somewhere (one
+# grep: an idle machine's reads run no jq for it). A loop that ran at the build and still runs is the build's true.
+# Programs more, only while loop.json has that shape: p_alive's ps (two while the process lives), and that grep.
+# health.commit goes with it, as the build gives it (healthrun.py): the commit loop.json names while its loop runs
+# (only a commit's hex digits; else null), null with none. A loop that restarts on new code writes loop.json with the
+# new commit (turnrestart(), lib/run.sh), and the old health.commit stayed until the next build. Adds to snapprint's jf.
+snaploopnow() {
+  local lv='' lj cm=null
+  saysloop; case $? in 0) lv=true ;; 1) lv=false ;; esac
+  if [ -n "$lv" ] && { [ "$SAYS" -nt "$KEPT" ] || { [ "$lv" = false ] && LC_ALL=C grep -q '"loop":true' "$KEPT"; }; }; then
+    [ "$lv" = false ] || { { lj=$(< "$SAYS"); } 2>/dev/null && [[ $lj =~ ,\"commit\":\"([0-9a-f]{7,64})\"[,}] ]] && cm="\"${BASH_REMATCH[1]}\""; }
+    jf+=" | (.health | objects) |= (.loop = $lv | .commit = $cm)"
+  fi
+}
 # Sets snapprint()'s sf to `"snapshotFailed":{since, error},`: the failed build since the kept snapshot (SNAPFAIL,
 # snapfailed), only in the one shape snapfailed writes; none for a record older than KEPT (a build kept since, or KEPT
 # dated again as still current). Any other line is left out, and said on stderr with its file and line.
@@ -494,12 +550,13 @@ snapprint() {
   # pushed) leaves it when the records now hold it neither blocked nor waiting (recordsNow): retry took its lines out.
   # One the records still hold stays: a land-branch card can start beside a blocked card of its issue (pickbranch(),
   # lib/lane.sh). #1633: a retried issue building read "card blocked: retry" in the Foreman's status and stayed in
-  # Needs you until the next build. The kept priceNotes and repeatNotes are left out
-  # ([]) when the plugin-bugs.md they were read from (KEPT.notes) changed after the build began: stop.sh can have
-  # marked one filed, or the Board's File or Dismiss taken it out, and a Board on another machine would add it to its own notes again. The next build gives
+  # Needs you until the next build. Of the kept priceNotes and repeatNotes, only those whose line the plugin-bugs.md
+  # they were read from (KEPT.notes) still holds are given when it changed after the build began: stop.sh can have
+  # marked one filed (its line rewritten), or the Board's File or Dismiss taken it out, and a Board on another machine
+  # would add it to its own notes again; the notes still open stay, so a new Board there gets them. The next build gives
   # them as the file holds them then. With no KEPT.notes (a kept snapshot an older engine built, or one whose file
-  # could not be written), what they were read from is not known, so they are left out as for a changed file. One
-  # program more, only while there is one of the two.
+  # could not be written), what they were read from is not known, so both are left out: no [] that a Board on another
+  # machine with no priceFiled reads as each note gone (dashboard.sh foremen()). One program more, only while one holds.
   local jf='.' pf=''
   # Who opened the issue of a card the records add (by and from: a started card, a blocked one with a note), as the
   # kept snapshot has it: the card's own row of the belt, else its open issue's (open.issues), else, for a card of no
@@ -508,21 +565,12 @@ snapprint() {
       | ([.open | objects | .issues | arrays | .[] | objects | select(.issue | numbers) | {key: (.issue | tostring), value: ({by, from} | with_entries(select(.value != null)))}] | from_entries) as $kbi
       | ([.queue | objects | .cards | arrays | .[] | objects | select(.from | strings) | {from} as $f | (.pins // [.card])[] | strings | {key: ., value: $f}] | from_entries) as $kbe
       | def bykept: $kbc[.card | strings] // (if (.issue // 0) == 0 then [(.entry, .card) | strings | $kbe[.] // empty] | first // {} else $kbi[.issue | tostring] // {} end); .'
-  if { read -r pf < "$KEPT.notes"; } 2>/dev/null; then [ -z "$pf" ] || [ ! "$pf" -nt "$KEPT" ] || jf='.priceNotes = [] | .repeatNotes = []'
-  else jf='.priceNotes = [] | .repeatNotes = []'; fi
-  # health.loop as loop.json (SAYS) says now, as recordsNow is: true while the process it names runs and started when
-  # it says (p_alive), else false. A loop that starts writes loop.json, and one that ends changes no file, so the kept
-  # snapshot can say either wrong until the next build, and the stream built one with --fresh for each (watch.py).
-  # Only the shape the loop writes is read (saysloop(), lib/paths.sh): with no loop.json, or any other shape, the kept
-  # health.loop stands. The kept value is set only when it can differ: loop.json
-  # is newer than the build (a loop started since), or no loop runs and the kept snapshot says true somewhere (one
-  # grep: an idle machine's reads run no jq for it). A loop that ran at the build and still runs is the build's true.
-  # Programs more, only while loop.json has that shape: p_alive's ps (two while the process lives), and that grep.
-  local lv=''
-  saysloop; case $? in 0) lv=true ;; 1) lv=false ;; esac
-  if [ -n "$lv" ] && { [ "$SAYS" -nt "$KEPT" ] || { [ "$lv" = false ] && LC_ALL=C grep -q '"loop":true' "$KEPT"; }; }; then
-    jf+=" | (.health | objects | .loop) = $lv"
-  fi
+  local pb=''
+  if { read -r pf < "$KEPT.notes"; } 2>/dev/null; then
+    [ -z "$pf" ] || [ ! "$pf" -nt "$KEPT" ] || { { pb=$(< "$pf"); } 2>/dev/null
+      jf='($pb | split("\n")) as $pl | ((.priceNotes, .repeatNotes) | arrays) |= map(select(IN($pl[])))'; }
+  else jf='del(.priceNotes, .repeatNotes)'; fi
+  snaploopnow
   local ct='' am; snapheld; am=$(answeredat)
   # The Foreman's notes on blocked cards (NOTES, commands/foreman-note.sh), from nf above: a card of the kept
   # needsYou.blocked gets its note while the records still hold it blocked (recordsNow's blocked, when the records are
@@ -552,7 +600,7 @@ snapprint() {
       | ([$r.blocked, $r.waiting | arrays | .[].card | strings]) as $now
       | (.needsYou | objects | (.waiting, .blocked) | arrays) |= map(select(.push == true or (.issue | IN($n[]) | not) or (.card | IN($now[]))))'; [ -z "$am" ] || jf+=$ANSNOW
   # recordsNow and the filter go by file (-f) too: either can be more than one argument may be (Linux: 128 KiB). Both are written by printf, a builtin (#2609).
-  if [ "$jf" != . ]; then jq -c --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") --rawfile am <(printf '%s' "$am") --rawfile ctl <(printf '%s' "$ct") -f <(printf '%s' '$rs[0] as $r | '"$na$jf") "$KEPT" | tail -c +2
+  if [ "$jf" != . ]; then jq -c --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") --rawfile am <(printf '%s' "$am") --rawfile ctl <(printf '%s' "$ct") --rawfile pb <(printf '%s' "$pb") -f <(printf '%s' '$rs[0] as $r | '"$na$jf") "$KEPT" | tail -c +2
   else tail -c +2 "$KEPT"; fi
 }
 # What the card records and loop.json say now, which stay current while a new build takes minutes: the kept snapshot
@@ -610,10 +658,12 @@ recordsnow() { # <snapshotAt> [<counts>]
       | [inputs | fromjson? | objects | select((.card | type) == "string" and (.time | type) == "string")] as $new
       | $k[0] as $s
       | ([if $ctl == "" then $d[0] else ($ctl | fromjson? | objects | $d[0] * .) end | .rules | objects | .push] | first) as $push
-      # A main-red fix card or a Tests page card has no issue: its name, as the belt has it, or as its picked line gives it (views.sh).
+      # A main-red fix card, a Tests page card or a land-branch card of a branch that names no issue has no issue: its
+      # name, as the belt has it, or as its picked line gives it (health() in views.sh).
       | ([$s.belt | arrays | .[] | objects | select((.card | type) == "string" and (.name | type) == "string") | {key: .card, value: .name}]
-         + [$new[] | select(.step == "picked" and (.mainRed | type) == "string") | {key: .card, value: "Main is red (\(.mainRed[0:12]))"}]
-         + [$new[] | select(.step == "picked" and ((.testFile | type) == "string" or (.noIssue | type) == "string")) | {key: .card, value: (if (.testFile | type) == "string" then "Tests page: \(.testFile)" else .noIssue end)}] | from_entries) as $names
+         + [$new[] | select(.step == "picked") | if (.mainRed | type) == "string" then {key: .card, value: "Main is red (\(.mainRed[0:12]))"}
+             elif (.testFile | type) == "string" then {key: .card, value: "Tests page: \(.testFile)"} elif (.noIssue | type) == "string" then {key: .card, value: .noIssue}
+             elif .issue == 0 and (.branch | type) == "string" then {key: .card, value: "Branch: \(.branch)"} else empty end] | from_entries) as $names
       # Its title, as the belt has it, or as its picked line gives it: a card picked since has no line on the belt.
       | ([$s.belt | arrays | .[] | objects | select((.card | type) == "string" and (.title | type) == "string") | {key: .card, value: .title}]
          + [$new[] | select(.step == "picked" and (.title | type) == "string") | {key: .card, value: .title}] | from_entries) as $titles

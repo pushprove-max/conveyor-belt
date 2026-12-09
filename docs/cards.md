@@ -546,7 +546,7 @@ control resume`. A session through a proxy or the API names that route and its b
 `build: the proxy at http://localhost:4141 refused the call`, with the proxy's answer below. The loop pauses at that first card, so the next cards do not fail in the same way. Cards that already
 started go on. The Board, `/units` and `conveyor.sh foreman status` show the pause with that reason. When you resume
 (`conveyor.sh control resume`, or Resume on the Board), each card that the sign-in stopped goes back to the queue,
-once for each issue. When the role has a working fallback route through a proxy (`claudeProxy` or `codexProxy`), the
+once for each issue, and once for each red main commit for the main-red fix cards of that commit. A Tests page card stays blocked: retry it yourself. When the role has a working fallback route through a proxy (`claudeProxy` or `codexProxy`), the
 step runs again on that route and the loop does not pause.
 
 For any other cause, the loop runs a short check session on the same account, with the
@@ -750,7 +750,8 @@ To approve, add a `Visible change approved:` line to the issue, as for a visible
 then gives the card back. Its next card lands the kept patch with no build and no review, unless your yes gives a
 condition (below). A retry with no new
 approval line stops again, with no build. Your yes covers that one policy change. If a later session of the card
-changes a policy file, the card stops again for a new yes. Your yes stays when a later card of the issue blocks in its
+changes a policy file, the card stops again for a new yes. It also stops again when the fast resolver merges the
+card with main and the merge changes the policy change that you approved. Your yes stays when a later card of the issue blocks in its
 Test step or on a landing conflict. A yes to a stop for lint policy alone is no yes to a visible change: if a later
 card of the issue adds a visible change, it stops for your yes to that change. This stop is not controlled by the rule "visible changes
 need the owner's yes". It waits for your yes when that rule is off too. To say no, hold the issue.
@@ -1100,7 +1101,8 @@ issue. When that issue has no area label, the entry has no area, and the Board s
 The list is fixed in batches, one card for each area. The Board's Self-heals tab shows each area with all of its
 entries and their count. "Review batch" on an area opens the batch sheet, which files one card that has the area's
 entries as its scope. An entry whose card has not landed or closed waits for the next batch card: the code it names is only in that
-card's change. If you shut a batch card before it lands (`conveyor.sh shut`), its entries go back to the list for the
+card's change. When that card was given back with `conveyor.sh retry`, the entry waits until the next card of its
+issue lands or closes, also before that card is picked. If you shut a batch card before it lands (`conveyor.sh shut`), its entries go back to the list for the
 next batch card. `conveyor.sh retry` of that card takes them again, and is refused when another batch card holds
 them. A later review that rules an entry of a batch card `harm` files no second card for it.
 When the sort moves findings of an audit issue to the self-heals list or the docs list, the issue's body still names them. The card of that issue

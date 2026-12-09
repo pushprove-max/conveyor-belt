@@ -528,30 +528,41 @@ EOF
     || fail "notedrop '$a' lost the note appended under noprice.lock while it waited, or kept '$a': $(cat "$ST/foreman/plugin-bugs.md")"
 }
 
-# The kept snapshot a reader is given while a build runs (snapprint(), commands/snapshot.sh) gives its repeatNotes while
-# plugin-bugs.md is as its build read it, and none once the file changed after: the Board's Dismiss took a note out, or
-# stop.sh marked it filed. Bug it catches: snapprint left out the kept priceNotes alone, so a Board on another machine
-# added the dismissed repeated-block note to its notes again until the next build. Read as t_nopricekeptold
-# (modellist.test.sh) does: the case holds the kept lock, so the reader prints the kept snapshot.
+# The kept snapshot a reader is given while a build runs (snapprint(), commands/snapshot.sh) gives its priceNotes and
+# repeatNotes while plugin-bugs.md is as its build read it, and once the file changed after (the Board's Dismiss took a
+# note out, or stop.sh marked it filed), only the notes whose lines the file still holds. Bugs it catches: snapprint
+# left out the kept priceNotes alone, so a Board on another machine added the dismissed note to its notes again until
+# the next build; then it left out every note, so a new Board on another machine got none of the notes still open. With
+# no record of the file the build read (a kept snapshot an older engine built), both are left out, not given as []:
+# dashboard.sh took [] with no priceFiled for "the note is gone" and removed an open note it had copied. The price
+# note is put in the kept snapshot by hand (the fixture's models all have a price). The case holds the kept lock, so
+# the reader prints the kept snapshot.
 t_repeatnotekept() {
-  local b a c t lk out
+  local b a c p t lk out
   setup '[]'
   b=$ST/foreman/plugin-bugs.md
   a='- 2026-12-01T00:00:00Z · card c20261201T000000-y-1 · Repeated block: build: the process was gone (pid N) (3 cards in 30 days): build: the process was gone (pid 7) · evidence: repeats.json in the state folder'
   c='- 2026-12-01T00:00:00Z · card c20261201T000000-y-2 · Repeated block: review N: cause (3 cards in 30 days): review 1: cause · evidence: repeats.json in the state folder'
-  mkdir -p "$ST/foreman" && printf '%s\n\n%s\n%s\n' '# Plugin problems the Foreman noted (for the conveyor-belt repo)' "$a" "$c" > "$b" || fail "plugin-bugs.md could not be written"
+  p='- 2026-12-01T00:00:00Z · card - · No built-in price for claude-test-9: the model has no price · evidence: the pack'
+  mkdir -p "$ST/foreman" && printf '%s\n\n%s\n%s\n%s\n' '# Plugin problems the Foreman noted (for the conveyor-belt repo)' "$a" "$c" "$p" > "$b" || fail "plugin-bugs.md could not be written"
   # plugin-bugs.md dated 20 s back, as the build reads it; the kept snapshot 10 s back, so the file is older than it.
   printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) - 20)); touch -t "$t" "$b" || fail "plugin-bugs.md could not be dated"
   loop snapshot --fresh > /dev/null || fail "no snapshot"
+  jq -c --arg p "$p" '.priceNotes = [$p]' "$ST/snapshot.json" > "$ST/snapshot.json.new" && mv "$ST/snapshot.json.new" "$ST/snapshot.json" \
+    || fail "the price note could not be put in the kept snapshot"
   printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) - 10)); touch -t "$t" "$ST/snapshot.json" "$ST/snapshot.json.at" || fail "the kept snapshot could not be dated"
   exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
   touch "$ST/cards.jsonl"
-  out=$(loop snapshot | jq -c '[.recordsNewer, .repeatNotes]')
-  [ "$out" = "$(jq -cn --arg a "$a" --arg c "$c" '[true, [$a, $c]]')" ] \
-    || { exec {lk}>&-; fail "the kept snapshot, read while a build runs and plugin-bugs.md unchanged since its build, does not give its two notes: $out"; }
+  out=$(loop snapshot | jq -c '[.recordsNewer, .priceNotes, .repeatNotes]')
+  [ "$out" = "$(jq -cn --arg a "$a" --arg c "$c" --arg p "$p" '[true, [$p], [$a, $c]]')" ] \
+    || { exec {lk}>&-; fail "the kept snapshot, read while a build runs and plugin-bugs.md unchanged since its build, does not give its three notes: $out"; }
   # What the Board's Dismiss leaves: the note line gone, nothing put in its place.
   grep -vF -e "$a" "$b" > "$b.new" && mv "$b.new" "$b" || { exec {lk}>&-; fail "the note could not be taken out"; }
-  out=$(loop snapshot | jq -c '[.recordsNewer, .repeatNotes]')
+  out=$(loop snapshot | jq -c '[.recordsNewer, .priceNotes, .repeatNotes]')
+  [ "$out" = "$(jq -cn --arg c "$c" --arg p "$p" '[true, [$p], [$c]]')" ] \
+    || { exec {lk}>&-; fail "the kept snapshot, read after plugin-bugs.md lost one note since its build, does not give the two notes still open ($(grep '^- ' "$b")): $out"; }
+  rm -f "$ST/snapshot.json.notes"
+  out=$(loop snapshot | jq -c '[has("priceNotes"), has("repeatNotes"), has("priceFiled")]')
   exec {lk}>&-; loop snapshot --fresh > /dev/null || fail "the snapshot after the reads exited non-zero"
-  [ "$out" = '[true,[]]' ] || fail "the kept snapshot, read while a build runs, gives repeatNotes after plugin-bugs.md changed since its build ($(grep '^- ' "$b")): $out"
+  [ "$out" = '[false,false,true]' ] || fail "the kept snapshot with no record of the plugin-bugs.md its build read gives priceNotes or repeatNotes ([has priceNotes, repeatNotes, priceFiled]): $out"
 }

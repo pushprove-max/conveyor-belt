@@ -9,4 +9,6 @@
 . "$HERE/lib/control.sh" || exit 1
 . "$HERE/lib/testaction.sh" || exit 1
 [ $# = 5 ] && [ "$3" = amend ] && [ "$4" = --done-when ] || { echo "usage: conveyor.sh part <card id> amend --done-when <file>" >&2; exit 2; }
-locked partamend "$2" "$5"
+# conveyor.sh has moved to the main checkout by now: a relative path is of the folder it was called from (CALLED).
+f=$5; [[ $f == /* ]] || f=$CALLED/$f
+locked partamend "$2" "$f"
