@@ -55,3 +55,14 @@ test('findingCard: a finding with a file and no line draws its badge, its place 
   assert.deepEqual([head.cls, head.kids[0].text, head.kids[2].text], ['declined-head', '[P2]', 'lib/a.sh']);
   assert.ok(box.kids.some((k) => k.cls === 'declined-proof finding-sub proof'));
 });
+
+// Bug it catches: "tools #7" (a repository of the same owner) was not read as an issue, or its link kept the card's
+// own repository or took another owner; "#N" and "owner/repo#N" keep their links, and "tools #0" is no issue.
+test('issueRef: "repo #N" links to that repository under the card\'s own owner', () => {
+  const ref = (r) => JSON.parse(JSON.stringify(app.findingText.issueRef('https://github.com/example/belt/issues/1', r)));
+  assert.deepEqual(ref('tools #7'), { issue: 7, name: 'tools #7', url: 'https://github.com/example/tools/issues/7' });
+  assert.deepEqual(ref('#3'), { issue: 3, url: 'https://github.com/example/belt/issues/3' });
+  assert.deepEqual(ref('other/x#4'), { issue: 4, name: 'other/x#4', url: 'https://github.com/other/x/issues/4' });
+  assert.equal(ref('tools #0'), null);
+  assert.equal(app.findingText.issueRef('not a url', 'tools #7').url, null, 'no link from a card with no GitHub issue address');
+});

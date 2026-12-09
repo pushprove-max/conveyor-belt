@@ -2,7 +2,7 @@
 // Control Tower v2's Diff Scan view (index.html, parts/release-scan.js): each warning's Dismiss, which asks a reason
 // and sends release-scan-dismiss, the "N dismissed ›" list with each reason and Keep (release-scan-keep), and the
 // phone layout (stacked rows, the Id a no-wrap chip), the line on what the warnings mean with the kinds legend, and the
-// check boxes with the bar's File a fix card (release-scan-file). The nightly chip at its head: ct2-tests-nightly-noscan.
+// check boxes with the bar's File a fix card (release-scan-file). The nightly chip at its head: ct2-tests-nightly.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, cases, panel, cssAt, act, TA } from './dashboard-view.helpers.mjs';

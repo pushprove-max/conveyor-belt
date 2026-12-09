@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Board cards part's "Waiting on" chip (parts/board-cards.js waitingChip), run with plain-data stand-ins for the
 // page's parts: each part it draws is an object that says which part made it, so no page is needed. Its pick state
-// (pickState) on plain data. And the Undo of a
+// (pickState) on plain data. Its reason chips (chipsOf) and the Held groups of parts/board-filters.js (groupOf). And the Undo of a
 // queue move (parts/board-rows.js pinsBack), with the send it makes caught.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,6 +17,7 @@ const ctx = {
   h: el,
   chip: (text) => ({ chip: text }),
   issueLink: (x) => ({ link: x.name || `#${x.issue}` }),
+  depRef: (n) => `#${n}`,
   text: {
     issueRef: (_url, r) => (typeof r === 'number' ? { issue: r } : r === 'tools #7' ? { issue: 7, name: r } : null),
     named: (kind, text) => ({ named: kind, text }),
@@ -24,7 +25,10 @@ const ctx = {
   },
 };
 const issues = (xs) => (Array.isArray(xs) ? xs : []);
-const { waitingChip } = parts['board-cards']({ S: { ctx, d: {} }, issues, slicesOf: () => [], partChip: (x) => ({ part: x }) });
+const { waitingChip, chipsOf } = parts['board-cards']({ S: { ctx, d: {} }, issues, slicesOf: () => [], partChip: (x) => ({ part: x }) });
+// The Board filters part (parts/board-filters.js), for its Held groups (groupOf, groupTitle).
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/board-filters.js', import.meta.url), 'utf8'), { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } } });
+const { groupOf, groupTitle } = parts['board-filters']({ S: { ctx, d: {} }, issues });
 
 // Bug it catches: a same-owner reference that issueRef cannot read ("tools #0": GitHub rejects issue 0, and the wait
 // stays) was drawn as a card chip, as if it named a card. A card id stays a card chip and a read issue a link.
@@ -35,6 +39,19 @@ test('waitingChip: an issue reference it cannot read is its text, a card id a ca
   const names = twelve.kids.find((x) => x && x.list).list;
   // Made plain first: the part's arrays and objects are of the vm's realm, which deepEqual tells apart.
   assert.deepEqual(JSON.parse(JSON.stringify(names)), ['tools #0', { named: 'card', text: card }, { link: 'tools #7' }]);
+});
+
+// Bug it catches: an issue whose landed card is all that holds it, open for unmet Done-when items (the snapshot's
+// landedOpen), sat among the issues that wait for the owner, and its chip said only "Card landed". Run before the
+// cases below, which give the part another S.
+test('groupOf and chipsOf: a landed card open for unmet items is a Held group of its own, its chip says how many', () => {
+  const landed = { issue: 5, landedOpen: 2, reasons: [{ kind: 'card', step: 'landed', open: 2 }] };
+  assert.equal(groupOf(landed), 'landedOpen');
+  assert.equal(groupTitle('landedOpen'), 'Landed, open for unmet items');
+  assert.deepEqual(Array.from(chipsOf(landed)), ['Landed, open for 2 item(s)']);
+  const done = { issue: 6, landedOpen: 0, reasons: [{ kind: 'card', step: 'landed', open: 0 }] };
+  assert.equal(groupOf(done), 'card', 'a landed card with nothing open stays in Already has a card');
+  assert.deepEqual(Array.from(chipsOf(done)), ['Card landed']);
 });
 
 // The part's Start now line and pick state on a project's data (d) and the control record the host just answered (ctl).

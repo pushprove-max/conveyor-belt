@@ -77,6 +77,31 @@ test('newestRun: a line with red keeps it; one without takes the files of the sa
   assert.equal(newestRun({ runs: [{ kind: 'release', version: '0.9.0', sha: 'ddd' }] }, rel).run.red, undefined);
 });
 
+// Bug it catches (#3062 follow-up F1): the engine before fullTest.last's started wrote a record with no started key,
+// and the Board tied no record to its own run (its cut reason and failed-cases fold lost). Such a record is the run's
+// when it is on the run's commit and ended within the run's span; one that ended before the run started is not.
+test('newestRun: an action record with no started key is the run\'s own when it ended within the run on its commit', () => {
+  const run = { kind: 'full test', sha: 'aaa', started: at(9), time: at(11), state: 'failed', red: [] };
+  const old = act();
+  delete old.started;
+  assert.equal(newestRun({ last: old, runs: [run] }, null).last, old);
+  assert.equal(newestRun({ last: { ...old, time: at(8) }, runs: [run] }, null).last, null, 'ended before the run started');
+  assert.equal(newestRun({ last: { ...old, sha: 'bbb' }, runs: [run] }, null).last, null, 'another commit');
+});
+
+// Bug it catches (#3062 follow-up F5): in All projects, a project whose only thing to check was a release suite under
+// way or red was left out (pushBusy), as another project had landed commits to push. One with nothing is still left out.
+test('pushScope: a project with only a running or red release suite keeps its controls', () => {
+  const { pushScope } = parts['board-push']({ S: {}, num });
+  const scope = (b) => {
+    const whole = { repo: 'a', repos: ['a', 'b'], unpushed: [{ issue: 7 }], others: { b: { repo: 'b', ...b } } };
+    return Array.from(pushScope(whole, whole, null).recs, (d) => d.repo);
+  };
+  assert.deepEqual(scope({ releaseRun: { kind: 'release', state: 'running', ended: null } }), ['a', 'b'], 'a release suite under way');
+  assert.deepEqual(scope({ fullTest: { runs: [{ kind: 'release', sha: 'ccc', state: 'failed' }] } }), ['a', 'b'], 'a red release suite');
+  assert.deepEqual(scope({}), ['a'], 'nothing to push or check');
+});
+
 // Bug it catches: a part landed on an earlier day whose pull request is not merged yet (75) is in the snapshot's done
 // count (open.umbrellas built), but Landed today no longer lists it and its Held row has no notPushed reason: the
 // parent's row labelled it waiting. It is landed, linked to its card in Held; a part done does not count (76) stays

@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { v2, coreOf } from './dashboard-view.ct2-helpers.mjs';
+import { v2, coreOf, telemetryPage } from './dashboard-view.ct2-helpers.mjs';
 import { panel, expand, deliver, next, full, clone, seen, tick, frames, P, VIEW, cases, factText } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -613,8 +613,9 @@ test('a polled refresh that grows Belt and ends the Stale banner keeps every pan
 // by the move of a Health check under a new warning. (Keep-place cases: the page shown again; the Health check read
 // under the head; the Health check read with Health's top on screen; a Health warning with On the belt beside it.)
 test('the page shown again after Belt grows and Health adds a warning keeps every panel node and does not scroll the page', () => {
-  // Telemetry's Health Status view: Health is the panel it shows (parts/ct-shell-rules.js SUBS.telemetry).
-  const w = v2({ feed: true, width: 600, query: '?tab=overview&view=health' }), es = fed(w);
+  // Telemetry's Health Status view: Health is the panel it shows (parts/ct-shell-rules.js SUBS.telemetry). list
+  // undefined keeps every panel loaded (boot()'s LIST), as Belt must grow here.
+  const w = telemetryPage('health', { list: undefined, feed: true, width: 600 }), es = fed(w);
   const was = scrolledDown(w);
   // Bug it catches (F1 of #2858's review): the default On the Belt view hides Health, so the reader sat on a check of a
   // hidden panel, and a scroll correction that runs only while Health shows passed.
