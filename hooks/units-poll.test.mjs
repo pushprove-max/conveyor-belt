@@ -4,6 +4,7 @@
 // its own copy of the mod, as its module state (stamps, the feed, mapRec) is the case's.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import './test-units-load.mjs'
 
 const { read } = await import('claude-code')
@@ -27,7 +28,7 @@ const PATHS = 'paths\t\t/home/u\tbakery\n'
 let loads = 0
 const load = async ({ options = { pane: 'on' }, fetch, files = {} }) => {
   const { register } = await import(`./units.tsx?case=${++loads}`)
-  const asked = [], clocks = []
+  const asked = [], clocks = [], toasts = []
   const has = p => Object.hasOwn(files, p)
   const $ = {
     plugin: { root: ROOT },
@@ -51,7 +52,7 @@ const load = async ({ options = { pane: 'on' }, fetch, files = {} }) => {
       },
     },
     command: { register: async () => undefined },
-    ui: { open: async () => ({}), close: async () => undefined, log: () => undefined, toast: () => undefined, scroll: async () => undefined },
+    ui: { open: async () => ({}), close: async () => undefined, log: () => undefined, toast: t => { toasts.push(t) }, scroll: async () => undefined },
   }
   files[`${MAIN}/.conveyor/project.json`] ??= { text: '{}' }
   files[FETCH] ??= { text: 'if [ "$mode" = stamp ]; then' }
@@ -64,7 +65,7 @@ const load = async ({ options = { pane: 'on' }, fetch, files = {} }) => {
   await flush()
   const every = ms => clocks.filter(c => c.ms === ms && !c.off).at(-1).fn
   const state = () => read($, { key: 'state', init: null })
-  return { $, asked, files, every, state, hook, fire: async ms => { every(ms)(); await flush() } }
+  return { $, asked, toasts, files, every, state, hook, fire: async ms => { every(ms)(); await flush() } }
 }
 
 test('a record the host file no longer names is not fetched fresh again at each check', async () => {
@@ -177,11 +178,22 @@ test('a watcher the waiter gives up on redraws the Foreman row within the second
 test('with the pane off a named key fetches its own project fresh, not the kept snapshot', async () => {
   // Bug: with the pane off no short check runs, so the key's fetch asked a plain snapshot, which can print the kept one
   // from before a resume and refuse an action that is now on the Actions tab. The Board's feed is fresh but its stream
-  // down: that feed's board is the kept snapshot too, so the key must not take it (a fetch in feed mode).
-  const files = { [`${FEED}/.named`]: { text: '' }, [`${FEED}/units-feed.json`]: { text: feedOf({ live: false }) } }
-  const { asked, hook, $ } = await load({ files, options: { pane: 'off', unitsPauseAfterCurrent: 'ctrl+x p' }, fetch: mode => (mode === 'stamp' ? 'stamps\tlocal\nbakery\t1\n' : `${PATHS}host\tbox\tlocal\t0\nbakery\t${JSON.stringify(SNAP)}\n`) })
+  // down: that feed's board is the kept snapshot too, so the key must not take it (a fetch in feed mode). The kept
+  // snapshot (feed, plain fetch) still reads the loop paused, before the resume; only a fresh fetch reads it running, so
+  // Pause after current is sent only when the key's board is the fresh one.
+  const kept = { ...SNAP, control: { mode: 'pause' } }, resumed = { ...SNAP, control: { mode: 'run' } }
+  // As units-fetch.sh does, `fresh <repo>...` builds only the records it names fresh: a fresh fetch of another
+  // project (`fresh oven`) still prints bakery's kept snapshot, so the key must name its own project.
+  const files = { [`${FEED}/.named`]: { text: '' }, [`${FEED}/units-feed.json`]: { text: feedOf({ live: false }).replace('"snap":{', '"snap":{"control":{"mode":"pause"},') },
+    [`${ROOT}/.claude/dashboard/actions.json`]: { text: readFileSync(new URL('../.claude/dashboard/actions.json', import.meta.url), 'utf8') },
+    [FETCH]: { text: 'if [ "$mode" = stamp ]; then\nif [ "$mode" = act ]; then' } }
+  const snapOf = mode => { const [m, ...repos] = mode.split(' '); return m === 'fresh' && repos.includes('bakery') ? resumed : kept }
+  const { asked, toasts, hook, $ } = await load({ files, options: { pane: 'off', unitsPauseAfterCurrent: 'ctrl+x p' },
+    fetch: mode => mode === 'stamp' ? 'stamps\tlocal\nbakery\t1\n' : mode.startsWith('act') ? 'paused after current\n'
+      : `${PATHS}host\tbox\tlocal\t0\nbakery\t${JSON.stringify(snapOf(mode))}\n` })
   assert.deepEqual(asked, [], 'a session with the pane off fetched before a key')
   await hook('ui.key', { key: 'ctrl+x p' })($, {}, () => undefined)
-  await flush()
-  assert.equal(asked.filter(m => m !== 'stamp').at(-1), 'fresh bakery', `the key's fetches: ${JSON.stringify(asked)}`)
+  for (let i = 0; i < 5 && !toasts.length; i++) await flush()
+  assert.ok(asked.includes('act bakery pause'), `Pause after current was not sent: fetches ${JSON.stringify(asked)}, toasts ${JSON.stringify(toasts)}`)
+  assert.deepEqual(toasts.filter(t => t.includes('not on the Actions tab')), [], 'the key refused Pause after current')
 })
