@@ -15,10 +15,13 @@
 # does not follow a blocked line of a failed filing (filingfail: the card landed, then its filing failed: landfile(), lib/cardland.sh):
 # the push sent the change, not the follow-ups, so the card stays blocked with its reason and its kept review.
 # filingfail: its filing, or, on a line written before blocked lines had filing, none and the reason each such block
-# gives (revivefiling(), lib/gonewt.sh, too). rowsview.py filingfail and health() in lib/views.sh: the same rule.
+# gives (revivefiling(), lib/gonewt.sh, too). rowsview.py filingfail: the same rule.
 # ARCHPICK (lib/archive.sh) reads this def from here: its first line to the first line that ends with a semicolon.
 def filingfail: .step == "blocked" and (.filing == true or (.filing == null and (.reason | type) == "string"
   and (.reason | startswith("the card landed, but ") and contains("The findings are in the kept review"))));
+# notstage: a line that leaves the card at its stage (fold's .l below; rowsview.py NOTL): a closing line, a call beside
+# the review, a refused landing, a fit or a loopend. health() in lib/views.sh reads this def and filingfail from here.
+def notstage: .step | IN("landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend");
 # Why the fix loop ended on a review or filed line: its stop, with this card's own reviews (the record's pass, given as
 # own) and rounds then (card.sh loopstop()), else null. One line: history reviews (revdetail(), lib/donewhen.sh) reads it.
 def loopend: if (.stop | type) == "string" then {stop, own: .pass, rounds} else null end;
@@ -261,7 +264,7 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
           | .n += 1 | .gt = (if $x.step | IN("judge", "warm") then $gt else $x.time end)
           # A refused landing or a fit (land, fit: landrefused() and fitrec(), lib/claim.sh), or a loopend line (the stop of
           # the review before it: cardfix(), lib/card.sh), leaves the card at its stage.
-          | if $x.step | IN("landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend") then . else .l =($x | {step, result} + (if .before then {before} else {} end) + (if .step == "decision" then {decision} else {} end)) end
+          | if $x | notstage then . else .l =($x | {step, result} + (if .before then {before} else {} end) + (if .step == "decision" then {decision} else {} end)) end
           | .tc += $x.tokens.claude | .tx += $x.tokens.codex | .st += ($x.stalls // 0)
           # A failed run before the first review (before: "review", pretest(), lib/cardland.sh) is no failed Test step: the
           # review fixes after it are the review loop's, not the landing's.

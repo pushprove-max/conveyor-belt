@@ -208,6 +208,8 @@ class Machine:
         self.runst = healthin.statenow(f, {**c, "mode": "run"}, pct, self.free, spent) if isinstance(c, dict) else None
         self.gsaid = healthin.guardhold(st, (c or {}).get("guard") if isinstance(c, dict) else None, pct)
         self.commit = sy.get("commit") if self.loop and isinstance(sy.get("commit"), str) else None
+        # The running loop is limited by --only (turnsay()'s only, lib/run.sh): it picks no fix card.
+        self.only = bool(self.loop and isinstance(sy.get("only"), list) and sy["only"])
         ok = self.loop and isnum(sy.get("building")) and isnum(sy.get("waiting"))
         self.bw = {"building": sy["building"], "waiting": sy["waiting"]} if ok else {"building": None, "waiting": None}
         self.bpause = healthin.blocknow(f, c)
@@ -354,7 +356,7 @@ def body(f, k, c, r, old, v):
            "start": c.get("start") if isinstance(c, dict) else None, "newest": r[-1].get("time") if r else None,
            "blocked": lp_["blocked"], "waiting": lp_["waiting"], "asks": stuck.asks(cs), "stuck": stuck.stuck(x),
            "engineStopped": v["st"]["engine"], "waitingOnCard": stuck.waitingoncard(x), "unpushed": lp_["unpushed"],
-           "pushError": health.pusherror(r, old, set(v["ahead"]), red, {"loop": m.loop, "state": m.state, "ctl": c}),
+           "pushError": health.pusherror(r, old, set(v["ahead"]), red, {"loop": m.loop, "state": m.state, "ctl": c, "only": m.only}),
            "pushFailingSince": lp_["pushFailingSince"], "pushFails": lp_["pushFails"],
            "pushing": None if pu is None else {**{q: y for q, y in pu.items() if q != "base"}, "cards": carried, "ahead": len(v["ahead"])},
            "pushLast": v["pl"],

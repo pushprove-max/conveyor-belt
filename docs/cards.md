@@ -1607,7 +1607,8 @@ A push that fails is one of two kinds:
   also while the rule Push after a combined test run holds other landings. If origin has the blocked commit before
   the loop starts the card (you pushed it yourself), the loop does not start the card. Needs you and the Foreman's
   wake show the block only when you must act: when it has no fix card, when no loop is running, when the loop is
-  paused and has not started the fix card, when its fix card is blocked, closed or gone, or when it landed and the rule Push on landing is off. Then they name the fix card, and Needs you shows the
+  paused and has not started the fix card, when the loop runs with `--only` and has not started the fix card (such a
+  loop starts no fix card), when its fix card is blocked, closed or gone, or when it landed and the rule Push on landing is off. Then they name the fix card, and Needs you shows the
   hook's last lines. The Foreman's wake and `conveyor.sh foreman status` show the last lines of each test file that
   failed, in the run before the push or in the hook's output, up to 2000 characters, on one line. When the hook's
   output names no failed file under its own `== <file>` line, they show the last lines of the whole output. While the fix card is on the belt, the Health panel on the Overview tab names it in the Last push row.

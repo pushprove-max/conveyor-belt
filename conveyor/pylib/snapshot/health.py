@@ -238,12 +238,14 @@ def fixof(k, red, cs, old, ctx):
         return None
     h = {"card": None, "state": "queued"} if x.get("card") is None else holder(x["card"], cs, old)
     s = h["state"]
-    return {**h, "needsYou": ctx["loop"] is not True or s in ("blocked", "closed", "gone") or (s == "queued" and ctx["state"] != "running")
-            or (s == "landed" and g(g(ctx["ctl"], "rules"), "push") is False)}
+    # A queued one under a loop limited by --only (only: true) is never picked by it either.
+    only = bool(ctx.get("only"))
+    return {**h, "needsYou": ctx["loop"] is not True or s in ("blocked", "closed", "gone") or (s == "queued" and (ctx["state"] != "running" or only))
+            or (s == "landed" and g(g(ctx["ctl"], "rules"), "push") is False), **({"only": True} if ctx["loop"] is True and only and s == "queued" else {})}
 
 
 def pusherror(rec, old, ahead, red, ctx):
-    """pushError: the last failed push since the first landing not pushed, else None. ctx: {loop, state, ctl}."""
+    """pushError: the last failed push since the first landing not pushed, else None. ctx: {loop, state, ctl, only (the loop is limited by --only; missing: not)}."""
     f = fails(rec, unpushed(rec, ahead))
     if not f:
         return None

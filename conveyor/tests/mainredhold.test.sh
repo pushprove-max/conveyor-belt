@@ -274,3 +274,16 @@ t_mainredholdlimited() {
   redpickmark 1
   [ "$MARKS" = 'loopfix=none' ] || fail "a card of a loop with a limit on its picks was marked: $(cat "$T/$CASE/run.out")"
 }
+
+# Self-heals entry h6260ca1551af. Bug it catches: with main moved since the card's failed run, mainwait() ran its first
+# run on main (mainprobe(), which can wait long for another card's probe lock) before it wrote its first wait record,
+# so health, which reads that record (mainwaits), listed the card as stuck. The real mainwait(); mainprobe() is
+# stubbed to print the card's live record as the probe starts, then fail, which ends the wait.
+t_mainwaitfirst() {
+  setup '[]'; mkdir -p "$T/$CASE/cards"; echo '{"reds": []}' > "$ST/mainred.json"
+  fx_in 'cd "$R" || exit 8; probelet() { :; }
+    mainprobe() { m=null; jq -r .action "$CARDS/c7.live" 2>&1 || echo "no live record"; return 1; }
+    mainwait "$CARDS/c7" 0000000000000000000000000000000000000000 "a.test: one"'
+  [ "$(cat "$T/$CASE/run.out")" = 'waiting for main to change: a.test: one fail on main at 000000000000 too' ] \
+    || fail "mainwait (main moved past 0000) had no wait record as its first run on main began: $(cat "$T/$CASE/run.out")"
+}

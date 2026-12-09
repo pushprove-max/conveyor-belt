@@ -169,12 +169,17 @@ After you answer yes, each time Conveyor installs a new version on this machine,
 it did not add before. After you answer no, or when you did not answer, it adds none. It does not add a setting
 again after you remove it. To undo them, run `conveyor.sh setup --lean-settings no` in your project's checkout.
 Given alone, `--lean-settings` changes only these settings. It removes each setting that still has the value that
-Conveyor wrote, and sets Serena's line back to `web_dashboard: true` while it is still `false`. The updates and the
-undo use the files that Conveyor changed first, also after you change `CLAUDE_CONFIG_DIR` or `SERENA_HOME`, or point a settings link at another file. A setting that you changed stays as it is. When you put a link in place of
+Conveyor wrote, and sets Serena's line back to `web_dashboard: true` while it is still `false`. An update adds the
+Claude Code settings to the `settings.json` of the `CLAUDE_CONFIG_DIR` that is set when it runs, so each Claude Code
+folder that you use gets them. The undo removes them from each Claude settings file that Conveyor changed. The
+updates and the undo use the Serena config that Conveyor changed first, also after you change `SERENA_HOME`. When
+you point a settings link at another file, the undo uses the file that Conveyor changed. A setting that you changed stays as it is. When you put a link in place of
 a file that Conveyor changed, Conveyor cannot know which file it changed. The updates and the undo then change no
-file and show the record, the file name and the file the link goes to. When an older version of
-Conveyor saved your answer and the record's `added` list names a setting, Conveyor cannot know which files it
-changed. The updates and the undo then change no file and show the record and the file name. To undo the settings
+file and show the record, the file name and the file the link goes to. Conveyor keeps the record in
+`conveyor/lean-settings.json` under `$XDG_DATA_HOME` (by default `~/.local/share`). It keeps the settings that it added
+in other Claude Code folders in `conveyor/lean-profiles.json` beside it. When the record does not have `"v": 2` and
+its `added` list names a setting, a version of Conveyor from before the record had `v` saved it, and Conveyor cannot
+know which files it changed. The updates and the undo then change no file and show the record and the file name. To undo the settings
 in that case, take away only the settings that `added` names and that still have the value that Conveyor wrote
 (above) from the file that Conveyor changed. A setting that you changed since then stays. When `added` names
 `serena:web_dashboard` and Serena's line is `web_dashboard: false`, set it back to `web_dashboard: true`. Keep your

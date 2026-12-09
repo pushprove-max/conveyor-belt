@@ -117,9 +117,11 @@ qsay() { # <split>
 # line, or in its archive file the same way and in the ended list (qarchput(), under the lock a snapshot's copy
 # takes), and $QUARANTINE with those
 # that stay (removed when none does, with $QUARANTINE.said; else that file keeps only the lines of the entries that stay). Its files are in a folder of its own
-# beside the records ($STATE.qput.<random>), so no other check can change or remove them.
+# beside the records ($STATE.qput.<random>), so no other check can change or remove them. With $QUARANTINE gone (a
+# check that took the lock first put every record back), nothing is set aside: nothing to do.
 qputback() {
   local s t f
+  [ -e "$QUARANTINE" ] || return 0
   s=$(qsplit) || { echo "conveyor: cannot read $QUARANTINE, the retried file or the ended list to test the set-aside records again; nothing put back" >&2; return 1; }
   [[ $'\n'$s =~ $'\n'(back|retried|cards-) ]] || { qsay "$s"; return 0; }
   t=$(mktemp -d "$STATE.qput.XXXXXX") || { echo "conveyor: cannot make a folder beside $STATE to put the set-aside records back; nothing put back" >&2; return 1; }
@@ -247,8 +249,9 @@ rows() { # [records file: the retried file's lines are card records too] [file o
   pyview rows "${rv%% *}" "$NODEPS" "$YES" "$LINTYES" "$SHUT" "$OWNSHUT" "$ENGSHUT" ${states:+"$states"} < "${1:-$READ}"
 }
 cards() {
-  local out models url n t titles='{}'
-  check && out=$(rows | jq -c "$(<"$CODE/jq/metrics.jq")"$'\n''{landed: (map(select(landed)) | length), blocked: (map(select(.step == "blocked")) | length),
+  local out models url n t titles='{}' mj
+  # metrics.jq at this engine's commit (jqran(), lib/paths.sh), not the checkout's, which a landing moves on.
+  jqran mj metrics.jq && check && out=$(rows | jq -c "$mj"$'\n''{landed: (map(select(landed)) | length), blocked: (map(select(.step == "blocked")) | length),
        open: (map(select(.result == "")) | length), cards: map(select(.result == "" or (.stepAt | fromdate) > now - 86400) | del(.x))}') || return 1
   models=$(inforce)
   url=$(git -C "$MAIN" remote get-url "$REMOTE" 2>/dev/null | sed -nE 's#^(https://([^/@]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#https://github.com/\3#p' | sed 's/\.git$//')
@@ -482,6 +485,9 @@ HEALTHLINE='select(. != "") | fromjson | {card, issue, step, of, time, result, f
 # shellcheck disable=SC2034 # REVIEWBLOCK is read by needsretry() and needsask() in lib/needsask.sh
 REVIEWBLOCK='\Athe fix for \[P[0-3]\][\s\S]* did not hold after [0-9]+ rounds?( \[[\s\S]*\])?\z'
 . "$HERE/lib/standing.sh" && . "$HERE/lib/aliveshut.sh" && . "$HERE/lib/qsplit.sh" || return 1 # aliveshut(): health()'s alive.shut; qsplit(): putback()'s
+# ROWDEFS: filingfail and notstage, read from jq/rows.jq (as ARCHPICK, lib/archive.sh, reads filingfail), so health's
+# closing line and stage of a card are the rows' own.
+ROWDEFS=$(sed -n '/^def filingfail:/,/;$/p; /^def notstage:/p' "$CODE/jq/rows.jq")$'\n'
 REVIEWAGAIN="$HELDIN"'def retrylines($old): [.[], $old[] | select(.step | IN("blocked", "landed", "pushed"))];
   def reviewretried($n; $l): ([$l[] | select(.issue == $n and (.step | IN("landed", "pushed"))) | .time] | max // "") as $land
   | [$l[] | select(.issue == $n and .step == "blocked" and (.retriedAt | type) == "string" and .retriedAt > $land)] as $r
@@ -548,7 +554,7 @@ snaphook() { [ -z "${CONVEYOR_SNAP_HOOK:-}" ] || "$CONVEYOR_SNAP_HOOK" "$1" > /d
 # health does not check it again. REDPUSH, when set, is the file of the main-red record's push entries that
 # redheld() wrote with that copy (whole(), snapcopy()); with none, health reads the record as it is now.
 health() {
-  local wt stopped en e t n loop=true gh=false ghr=null ghwhy='' free a not=() lv c r=null cap bw bp cyc=null pu=null pl=null pm pn bf=null st why='' said gs gone cm rm mc tr sp so co hd rc ps carry rp
+  local wt stopped en e t n loop=true gh=false ghr=null ghwhy='' free a not=() lv c r=null cap bw bp cyc=null pu=null pl=null pm pn bf=null st why='' said gs gone cm ol rm mc tr sp so co hd rc ps carry rp
   { [ -n "${READCHECKED:-}" ] || check; } && lv=${LIVEJSON:-$(live)} || return 1
   # The records and the retried lines, as health reads them (HEALTHLINE).
   hd=$(mktemp -d) || return 1
@@ -624,6 +630,8 @@ health() {
     && kill -0 "$(jq -r .pid <<<"$said")" 2>/dev/null; then st='control record unreadable'; why=$(jq -r '.reason // ""' <<<"$said"); fi
   gs=$(guardhold "$st" "$(jq -r '.guard // empty' <<<"$c")" "$(jq -r '.pct // empty' <<<"$r")") # guard.said (guardhold(), lib/control.sh)
   [ "$loop" = true ] && cm=$(jq -ce '.commit | strings' "$SAYS" 2>/dev/null) || cm=null
+  # The running loop is limited by --only (turnsay()'s only): it picks no fix card.
+  [ "$loop" = true ] && ol=$(jq -e '.only | arrays | length > 0' "$SAYS" 2>/dev/null) || ol=false
   # The running loop's count at its last turn: {building: the cards counted against the cap, waiting: those left out of the machine's count}.
   [ "$loop" = true ] && bw=$(jq -ce 'select((.building | type) == "number" and (.waiting | type) == "number") | {building, waiting}' "$SAYS" 2>/dev/null) || bw='{"building":null,"waiting":null}'
   # The pause of the loop's picks after cards blocked in a row, or "" (blockPause below: blocknow(), lib/blockrun.sh).
@@ -678,10 +686,10 @@ health() {
   [ -n "$GITHUB" ] || prsync
   # The records read beside it (pw, mh, rd, lp, lm, qt): one that is missing or empty starts no jq.
   jq -cs --argjson loop "$loop" --argjson gh "$gh" --argjson ghr "$ghr" --arg ghwhy "$ghwhy" --arg ghread "$GHREAD" --argjson free "$free" --argjson stuck "$STUCK" --argjson sstuck "$SESSION_STUCK" --argjson casestuck "$CASE_STUCK" --argjson waitlimit "$WAIT_LIMIT" --argjson gone "$gone" --argjson own "$own" --argjson stopped "$stopped" --slurpfile livef <(printf '%s' "${lv:-{\}}") --argjson proof "$(proofs)" --argjson testout "$(testouts)" \
-    --arg state "$st" --arg why "$why" --arg gsaid "$gs" --argjson commit "$cm" --argjson ctl "$c" --argjson r "$r" --arg yes "$YES" --arg lintyes "$LINTYES" \
+    --arg state "$st" --arg why "$why" --arg gsaid "$gs" --argjson commit "$cm" --argjson only "$ol" --argjson ctl "$c" --argjson r "$r" --arg yes "$YES" --arg lintyes "$LINTYES" \
     --slurpfile pw <([ ! -s "$PUSHWAIT" ] || jq -c 'objects | select(.at | strings | fromdate?)' "$PUSHWAIT" 2>/dev/null) --argjson turn "$((POLL > IDLE ? POLL : IDLE))" \
     --argjson cap "$cap" --argjson bw "$bw" --arg bpause "$bp" --arg repo "$REPO" --argjson room "$rm" --argjson machine "$mc" --argjson cores "$co" --argjson force "$(inforce "$c")" --argjson cycles "$cyc" --slurpfile before <(printf '%s\n' "$bf") --argjson pushing "$pu" --argjson pushlast "$pl" --argjson homes "$(homes "$c")" --argjson routes "$(routesnow)" --argjson report "$tr" --argjson serviceold "$so" \
-    --slurpfile old "$hd/old" --slurpfile mh <([ ! -s "$MACHINEHOLD" ] || jq -c 'objects | {since, card, sha, controls, cases}' "$MACHINEHOLD" 2>/dev/null) --slurpfile rd "$rp" --slurpfile lp <([ ! -s "$LANDPR" ] || jq -c 'objects | select(.merged == null and .closed == null and (.number | type) == "number") | {number, url, merge, carried: (.carried // [] | arrays)}' "$LANDPR" 2>/dev/null) --slurpfile lm <([ ! -s "$LANDPR" ] || jq -c 'objects | select(.merged != null and (.number | type) == "number") | {number, merged, carried: (.carried // [] | arrays)}' "$LANDPR" 2>/dev/null) --slurpfile qt <([ ! -s "$QUARANTINE" ] || jq -c 'objects | {line, field, time}' "$QUARANTINE" 2>/dev/null) --argjson unk "$(unknownrecs)" --rawfile ans <(answeredmarks) --rawfile ahead <(git rev-list "refs/heads/$BRANCH" --not "${not[@]}" 2>/dev/null) --rawfile carry <(printf '%s\n' "$carry") "$UNTIMED$SPLITM$REVIEWAGAIN"'
+    --slurpfile old "$hd/old" --slurpfile mh <([ ! -s "$MACHINEHOLD" ] || jq -c 'objects | {since, card, sha, controls, cases}' "$MACHINEHOLD" 2>/dev/null) --slurpfile rd "$rp" --slurpfile lp <([ ! -s "$LANDPR" ] || jq -c 'objects | select(.merged == null and .closed == null and (.number | type) == "number") | {number, url, merge, carried: (.carried // [] | arrays)}' "$LANDPR" 2>/dev/null) --slurpfile lm <([ ! -s "$LANDPR" ] || jq -c 'objects | select(.merged != null and (.number | type) == "number") | {number, merged, carried: (.carried // [] | arrays)}' "$LANDPR" 2>/dev/null) --slurpfile qt <([ ! -s "$QUARANTINE" ] || jq -c 'objects | {line, field, time}' "$QUARANTINE" 2>/dev/null) --argjson unk "$(unknownrecs)" --rawfile ans <(answeredmarks) --rawfile ahead <(git rev-list "refs/heads/$BRANCH" --not "${not[@]}" 2>/dev/null) --rawfile carry <(printf '%s\n' "$carry") "$UNTIMED$SPLITM$REVIEWAGAIN$ROWDEFS"'
     $livef[0] as $live | (($ENV.CONVEYOR_NOW // "" | tonumber?) // now) as $now
     | ($ahead | split("\n") | map(select(. != "")) | INDEX(.)) as $ahead
     | ([.[], $old[] | select(.step == "picked") | if (.mainRed | type) == "string" then {key: .card, value: "Main is red (\(.mainRed[0:12]))"}
@@ -696,9 +704,10 @@ health() {
     # lines has no group here (as when the push lines were taken out before the grouping).
     | group_by(.card) as $bycard
     | [$bycard[] | map(select(.step != "push")) | select(length > 0)
-        # Its closing line as rows.jq names it: a blocked line a later landed, pushed or closed line of the record follows does not count; a pushed line does not follow one of a failed filing (landfile(), lib/cardland.sh; rows.jq filingfail, the same rule).
-        | {card: .[0].card, issue: .[0].issue, last: last, end: (map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | . as $e
-             | [range(length) as $i | $e[$i] | select(.step != "pushed" and (.step != "blocked" or ((.filing == true or (.filing == null and (.reason | type) == "string" and (.reason | startswith("the card landed, but ") and contains("The findings are in the kept review")))) as $f | $e[$i + 1:] | all(.step == "blocked" or ($f and .step == "pushed")))))] | last),
+        # Its closing line as rows.jq names it: a blocked line a later landed, pushed or closed line of the record follows does not count; a pushed line does not follow one of a failed filing (landfile(), lib/cardland.sh; rows.jq filingfail).
+        # Its stage: its last line that sets a stage (one that notstage, in rows.jq, does not name), else its last line.
+        | {card: .[0].card, issue: .[0].issue, last: last, stage: ((map(select(notstage | not)) | last) // last), end: (map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | . as $e
+             | [range(length) as $i | $e[$i] | select(.step != "pushed" and (.step != "blocked" or (filingfail as $f | $e[$i + 1:] | all(.step == "blocked" or ($f and .step == "pushed")))))] | last),
            # Its output: the live record of the step it began, or, between two steps (its last line no start), that of
            # the run of its bug-card check on main code (proofs(): the run of main failing cases of a main-red fix card too);
            # in a step it began, the output of its test run, of the run again of its failed tests on main and of its mutation check (testouts()).
@@ -710,11 +719,11 @@ health() {
     | retrylines($old) as $all
     | ($c | map(select(.end.step == "blocked") | {card, issue, reason: .end.reason, since: .end.time}
         + (if (.issue | numbers) > 0 and reviewretried(.issue; $all) != null then {reviewRetried: true} else {} end))) as $b
-    # The card a card waits on, its issue and where it is: its step on the belt, blocked, landed, closed, queued (`retry`
-    # gave its issue back) or gone (in no record).
+    # The card a card waits on, its issue and where it is: its step on the belt (of its stage: a fit line, say, is not
+    # one), blocked, landed, closed, queued (`retry` gave its issue back) or gone (in no record).
     | def holder($h): ([$c[] | select(.card == $h)] | first) as $r | ([$old[] | select(.card == $h)] | first) as $o
         | {card: $h, issue: ($r.issue // $o.issue // ($h | capture("-(?<n>[0-9]+)$").n | tonumber? ) // null),
-           state: (if $r != null then (if $r.end then $r.end.step else $r.last | if .step == "start" then .of else .step end end) elif $o then "queued" else "gone" end)};
+           state: (if $r != null then (if $r.end then $r.end.step else $r.stage | if .step == "start" then .of else .step end end) elif $o then "queued" else "gone" end)};
     [$c[] | select(.end == null) | .card] as $open
     # A card in its land step (its wait for the land turn, and the land; its landed line closes it, so its push is
     # never here), while the loop runs, is not gone for its session process having ended: the loop does that work.
@@ -780,7 +789,9 @@ health() {
        waitingOnCard: [$c[] | select(.end == null and atclaim) | $live[.card] as $v | {card, issue, since: $v.at, waitsOn: holder($v.waits.on)}],
        unpushed: $un, pushError: ($fail | last | if . then {time, sha, reason, kind: (.kind // null), check: (.check // null), card, issue} + (if .log then {log} else {} end) + (if .excerpt then {excerpt} else {} end)
          + (if .kind == "check" then .check as $k | {fix: ([$rd[0][]? | select(.check == $k)] | last | if . == null then null elif .card == null then {card: null, state: "queued"} else holder(.card) end
-           | if . == null then null else . + {needsYou: ($loop != true or (.state | IN("blocked", "closed", "gone") or (. == "queued" and $state != "running") or (. == "landed" and $ctl.rules.push == false)))} end)} else {} end) else null end), pushFailingSince: ($fail[0].time // null), pushFails: ($fail | length), pushing: (if $pushing == null then null else $pushing + {cards: $carried, ahead: ($ahead | length)} | del(.base) end), pushLast: $pushlast,
+           # A queued one under a loop limited by --only (only: true) is never picked by it either.
+           | if . == null then null else . + {needsYou: ($loop != true or (.state | IN("blocked", "closed", "gone") or (. == "queued" and ($state != "running" or $only)) or (. == "landed" and $ctl.rules.push == false)))}
+             + (if $loop == true and $only and .state == "queued" then {only: true} else {} end) end)} else {} end) else null end), pushFailingSince: ($fail[0].time // null), pushFails: ($fail | length), pushing: (if $pushing == null then null else $pushing + {cards: $carried, ahead: ($ahead | length)} | del(.base) end), pushLast: $pushlast,
        pushWaits: (($pw[0] // null) as $w | ($un | last) as $u
          | if $u == null or $loop != true or $ctl.rules.push == false or ($pushing != null and ($pushing.stale | not)) or any($fail[]; .sha == $u.sha) then null
            elif $w != null and $w.sha == $u.sha and ($w.turns | numbers) >= 3 and ($w.held | type) == "string" then {held: $w.held, turns: $w.turns}

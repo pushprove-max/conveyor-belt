@@ -5,10 +5,14 @@
 # Serena's config, ${SERENA_HOME:-~/.serena}/serena_config.yml when it is there, its web dashboard off. Card sessions
 # read neither file (they start with --setting-sources "" and Serena's dashboard off on its command line): this is for
 # the user's own sessions.
-# The record, one per machine (leanrec): {v: 2 (leanpath), answer: yes|no, added: the keys Conveyor wrote, claude and serena: the two
-# files that were written, each link followed (leanput), at: the UTC time it was last written}. A key is written only when
-# it is absent and not in added, so a key the user set is never changed, and a key the user removed after Conveyor
-# wrote it stays removed. Loaded when first needed by install() (lib/install.sh),
+# The record, one per machine (leanrec): {v: 2 (leanpath), answer: yes|no, added: the keys Conveyor wrote in the claude
+# file and LEANSERENA when it wrote that, claude and serena: the two files, each link followed (leanput), at: the UTC
+# time it was last written}. An older engine on this machine (a project pinned to it) reads and saves that record
+# again whole, as its own shape, so the record holds only what such an engine reads. The keys Conveyor wrote in the
+# Claude settings of any other Claude Code folder are in a second record that no older engine reads or writes
+# (leanprof): {v: 1, claude: {<file, links followed>: [those keys]}}. A key is written in a file only when it is
+# absent there and Conveyor never wrote it there, so a key the user set is never changed, and a key the user removed
+# after Conveyor wrote it stays removed. Loaded when first needed by install() (lib/install.sh),
 # which runs leansettings after it installs a new commit, so each engine update writes again only the keys never
 # written, and by setup() and doctor() (lib/setup.sh). The same callers, and a take (taken(), lib/install.sh), run
 # auto-update for Conveyor's marketplace, below (autoupdate, aucatchup, audoctor).
@@ -20,33 +24,64 @@ LEANSERENA=serena:web_dashboard
 # key, \2 what follows the value).
 leandash() { echo "^(web_dashboard:[[:space:]]*)$1([[:space:]]*(#.*)?)\$"; }
 leanrec() { echo "${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/lean-settings.json"; }
-# The <claude|serena> file: the record's (the file a link led to when written) while its added names a key of that file, so an update, an undo
-# and doctor read the file the keys were written to whatever CLAUDE_CONFIG_DIR or SERENA_HOME is then (an undo under
-# another one would take the user's own value from a file Conveyor never wrote); else the one the environment names.
-# A record leanput writes has v 2 and names each file with its links followed; only that shape is taken. A record an
-# older engine wrote (no v 2) is refused while its added names a key of that file, the record and the name in the
-# error: it named a link's own name, or no Serena file, and an older engine's update may have saved it again with the
-# file a link led to only after the user pointed the link elsewhere (install() loads the running engine's lean.sh), so
-# even a name with no link in it now (a link the user since replaced with a file) may be a file Conveyor never wrote.
-# A v 2 name is taken only while it still leads to itself: when the user has put a link at it (or in a folder of its
-# path), the file Conveyor wrote is gone from that name and following the link would change the user's other file.
+leanprof() { echo "${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/lean-profiles.json"; }
+# The one shape of the second record that is taken (jq): each file an absolute path, each list of keys strings.
+LEANPROFOK='.v == 1 and (.claude | type == "object" and all(keys[]; startswith("/"))
+  and all(.[]; type == "array" and all(.[]; type == "string")))'
+# The file the record names as its claude file (jq, $c: the Claude files' keys, $old: the record's claude file, $f: the
+# file of the environment's folder): the record's while it names keys there, so an older engine keeps writing the file
+# it wrote; else the environment's while it has keys, else the first file with keys, else the environment's.
+LEANPRIMARY='def primary($c; $old; $f): if ($c[$old] // []) != [] then $old elif ($c[$f] // []) != [] then $f
+  else ([$c | to_entries[] | select(.value != []) | .key] | first) // $f end;'
+# The <claude|serena> file. Claude: the one the environment names, so an update writes the profile in use; Serena: the
+# record's (the file a link led to when written) while its added names LEANSERENA, so an update, an undo and doctor
+# read the file the key was written to whatever SERENA_HOME is then; else the one the environment names. An undo reads
+# each Claude file of the two records (leanno): one under another profile would take the user's own value from a file
+# Conveyor never wrote.
+# A record leanput writes has v 2 and names each file with its links followed; only that shape is taken, and a second
+# record only in the shape LEANPROFOK takes. A record an older engine wrote (no v 2) is refused while its added names a key of that file,
+# the record and the name in the error: it named a link's own name, or no Serena file, and an older engine's update may
+# have saved it again with the file a link led to only after the user pointed the link elsewhere (install() loads the
+# running engine's lean.sh), so even a name with no link in it now (a link the user since replaced with a file) may be
+# a file Conveyor never wrote. Each name the record has for that file is taken only while it still leads to itself:
+# when the user has put a link at it (or in a folder of its path), the file Conveyor wrote is gone from that name and
+# following the link would change the user's other file.
 leanpath() { # <claude|serena>
-  local r k p t
+  local r q k p t
   r=$(leanrec)
-  k=$(jq -r --arg f "$1" --arg s "$LEANSERENA" 'select(.added | arrays | any(.[]; strings | (. == $s) == ($f == "serena")))
-    | (if .v == 2 then "new " else "old " end) + (.[$f] | strings // "")' "$r" 2>/dev/null) || k=''
+  if [ "$1" = claude ]; then
+    q=$(leanprof)
+    [ ! -e "$q" ] || jq -e "$LEANPROFOK" "$q" >/dev/null 2>&1 || { leanrefused "$q" "is not a record in the shape that this engine writes"; return 1; }
+    k=$(jq -r --arg s "$LEANSERENA" 'select(.v != 2 and any(.added | arrays | .[]; strings | . != $s)) | "old " + (.claude | strings // "")' "$r" 2>/dev/null) || k=''
+    p=${k#old }
+    [ -z "$k" ] || { leanrefused "$r" "names the claude file as an older engine wrote it (${p:-no file})"; return 1; }
+    # Each name read whole (NUL ends it): a folder's name can hold a newline.
+    while IFS= read -r -d '' p; do
+      case $p in /*) ;; *) leanrefused "$r" "names the claude file as an older engine wrote it (${p:-no file})"; return 1 ;; esac
+      t=$(p_realpath "$p") || t=''
+      [ "$t" != "$p" ] || continue
+      leanrefused "$r" "names the claude file $p, which is now a link to ${t:-a path that cannot be read}"; return 1
+    done < <(leanclaudemap | jq -j 'keys[] + "\u0000"')
+    leanclaudeenv; return 0
+  fi
+  k=$(jq -r --arg s "$LEANSERENA" 'select(.added | arrays | any(.[]; . == $s))
+    | (if .v == 2 then "new " else "old " end) + (.serena | strings // "")' "$r" 2>/dev/null) || k=''
   p=${k#* }
   case $k in
-    '') case $1 in claude) leanclaudeenv ;; *) echo "${SERENA_HOME:-$HOME/.serena}/serena_config.yml" ;; esac
-      return 0 ;;
+    '') echo "${SERENA_HOME:-$HOME/.serena}/serena_config.yml"; return 0 ;;
     'new /'*) t=$(p_realpath "$p") || t=''
       [ "$t" != "$p" ] || { echo "$p"; return 0; }
       k="names the $1 file $p, which is now a link to ${t:-a path that cannot be read}" ;;
     *) k="names the $1 file as an older engine wrote it (${p:-no file})" ;;
   esac
+  leanrefused "$r" "$k"
+}
+# The error of a record leanpath refuses: <record> <what it names>.
+leanrefused() {
+  local r=$1 k=$2 t
   # The way out names the values Conveyor wrote (LEANKEYS): a setting the user changed since is the user's, as leanno() keeps it.
   t=$(jq -r 'map("\(.key) \(.value | tojson)") | join(", ")' <<<"$LEANKEYS") || t=''
-  echo "conveyor: the lean settings' record $r $k: the file that Conveyor wrote is not known, so the lean settings were not changed; to undo them, take away by hand only the settings that the record's added list names and that still have the value Conveyor wrote ($t; for serena:web_dashboard, set web_dashboard back to true while it is false) and keep your other changes, then remove $r" >&2
+  echo "conveyor: the lean settings' record $r $k: the file that Conveyor wrote is not known, so the lean settings were not changed; to undo them, take away by hand only the settings that the records name (the added list of $(leanrec), and each file's list in $(leanprof)) and that still have the value Conveyor wrote ($t; for serena:web_dashboard, set web_dashboard back to true while it is false) and keep your other changes, then remove $(leanrec) and $(leanprof)" >&2
   return 1
 }
 leanclaudef() { local p; p=$(leanpath claude) && p_realpath "$p"; }
@@ -64,13 +99,33 @@ leanlocked() { # <command> [args]
 # one after the other, is not).
 leanjson() { jq -se 'length == 1 and (.[0] | type == "object")' "$1" >/dev/null 2>&1; }
 leanadded() { jq -c '.added | arrays | map(strings)' "$(leanrec)" 2>/dev/null || echo '[]'; }
+# The keys Conveyor wrote in each Claude settings file, as one JSON object {<file>: [keys]}: a v 2 record's added keys
+# but LEANSERENA under its claude file, and each file's keys in the second record (leanprof). {} with neither record.
+leanclaudemap() {
+  local p; p=$(jq -c '.claude | objects' "$(leanprof)" 2>/dev/null) && [ -n "$p" ] || p='{}'
+  { cat "$(leanrec)" 2>/dev/null || echo '{}'; } | jq -c --arg s "$LEANSERENA" --argjson p "$p" '(if .v == 2 then
+    [.added | arrays | .[] | strings | select(. != $s)] as $k | if $k == [] then {} else {(.claude | strings // ""): $k} end else {} end)
+    | reduce ($p | to_entries[] | select(.value != [])) as $e (.; .[$e.key] = ((.[$e.key] // []) + $e.value | unique))' 2>/dev/null || echo "$p"
+}
+# The keys the records name as written in the Claude <file> (link followed), as a JSON array.
+leanclaudekeys() { leanclaudemap | jq -c --arg f "$1" '.[$f] // []'; }
 # The files are named as leanclaudef and leanserenaf name them before this write, each link followed: the files the
 # keys were just written to or taken from. A link's own name would let an undo follow the link again after the user
-# points it at another file, and take the user's own value from that one.
-leanput() { # <answer> <added keys, JSON>
-  local r t c s; r=$(leanrec); c=$(leanclaudef) && s=$(leanserenaf) && t=$(mktemp "$r.XXXXXX") || return 1
-  jq -n --arg a "$1" --argjson k "$2" --arg c "$c" --arg s "$s" '{v: 2, answer: $a, added: ($k | unique), claude: $c, serena: $s, at: (now | todate)}' > "$t" && mv "$t" "$r" \
+# points it at another file, and take the user's own value from that one. The record (v 2) names one Claude file
+# (LEANPRIMARY) and its keys in added, with LEANSERENA of <added>; the second record names each other file with keys,
+# and is removed when there is none. The record is written first: a stop between the two writes leaves a file's keys
+# in both records, which leanclaudemap reads as one list, never in neither.
+leanput() { # <answer> <Claude files' keys, JSON> <added keys, JSON>
+  local r q t u s f; r=$(leanrec); q=$(leanprof); f=$(leanclaudef) && s=$(leanserenaf) || return 1
+  u=$(jq -c --arg o "$(jq -r '.claude | strings' "$r" 2>/dev/null)" --arg f "$f" "$LEANPRIMARY"'
+    (map_values(unique) | with_entries(select(.value != []))) as $c | primary($c; $o; $f) as $p | [$p, ($c[$p] // []), ($c | del(.[$p]))]' <<<"$2") || return 1
+  t=$(mktemp "$r.XXXXXX") || return 1
+  jq -n --arg a "$1" --argjson u "$u" --argjson k "$3" --arg n "$LEANSERENA" --arg s "$s" '{v: 2, answer: $a,
+    added: ($u[1] + ($k | map(select(. == $n))) | unique), claude: $u[0], serena: $s, at: (now | todate)}' > "$t" && mv "$t" "$r" \
     || { rm -f "$t"; echo "conveyor: the lean settings' record $r could not be written" >&2; return 1; }
+  if jq -e '.[2] == {}' <<<"$u" >/dev/null; then rm -f "$q"; return; fi
+  t=$(mktemp "$q.XXXXXX") && jq -n --argjson u "$u" '{v: 1, claude: $u[2]}' > "$t" && mv "$t" "$q" \
+    || { rm -f "$t"; echo "conveyor: the lean settings' record $q could not be written" >&2; return 1; }
 }
 # <file> written by <command> [args] (its output is the file's new text), kept whole: copied first to
 # <file>.conveyor-<UTC time>.bak, written beside it with the file's mode and moved in. A backup already there (a write
@@ -84,9 +139,10 @@ leanwritef() { # <file> <command> [args]
   mkdir -p "${f%/*}" && t=$(mktemp "$f.XXXXXX") || return 1
   { [ ! -e "$f" ] || cp -p "$f" "$t"; } && "$@" > "$t" && mv "$t" "$f" || { rm -f "$t"; return 1; }
 }
-# The Claude keys of LEANKEYS that are absent from the settings file (a missing file reads as {}) and not in <added>,
-# written; each one written is added to the caller's array w. A file that is not a JSON object is left as it is.
-leanclaude() { # <added keys, JSON>
+# The Claude keys of LEANKEYS that are absent from the settings file (a missing file reads as {}) and not in <added>
+# (the keys the record names as written in that file), written; each one written is added to the caller's array w. A
+# file that is not a JSON object is left as it is.
+leanclaude() { # <added keys of the file, JSON>
   local f k
   f=$(leanclaudef) || return 1
   if [ -e "$f" ] && ! leanjson "$f"; then echo "Claude settings not changed: $f is not valid JSON"; return 0; fi
@@ -112,56 +168,68 @@ leanserena() { # <added keys, JSON>
 # Each key never written, written while the record's answer is yes; install() runs it after it installs a new commit.
 # A machine with no yes takes no lock (the answer is read again under it). A record whose file leanpath refuses
 # changes nothing. A record that does not name the files as leanput names them now (an older one whose added names
-# no key, or a file name that is now another one) is saved again with no key written.
+# no key, or a file name that is now another one) is saved again with no key written. The Claude
+# keys are written in the file of the Claude Code folder the environment names now: each such folder gets them once.
 leansettings() { [ "$(jq -r '.answer' "$(leanrec)" 2>/dev/null)" != yes ] || leanlocked leanwrite; }
 leanwrite() {
-  local a w=() rc=0
+  local a c f w=() rc=0
   [ "$(jq -r '.answer' "$(leanrec)" 2>/dev/null)" = yes ] || return 0
-  leanclaudef >/dev/null && leanserenaf >/dev/null || return 1
-  a=$(leanadded); leanclaude "$a" || rc=1; leanserena "$a" || rc=1
-  if [ ${#w[@]} != 0 ]; then leanput yes "$(jq -c '. + $ARGS.positional' --args "${w[@]}" <<<"$a")" || rc=1
-  elif ! leanfresh; then leanput yes "$a" || rc=1; fi
+  f=$(leanclaudef) && leanserenaf >/dev/null || return 1
+  a=$(leanadded); c=$(leanclaudemap); leanclaude "$(leanclaudekeys "$f")" || rc=1; leanserena "$a" || rc=1
+  if [ ${#w[@]} != 0 ]; then
+    leanput yes "$(jq -c --arg f "$f" --arg s "$LEANSERENA" '.[$f] += [$ARGS.positional[] | select(. != $s)] | with_entries(select(.value != []))' --args "${w[@]}" <<<"$c")" \
+      "$(jq -c '. + $ARGS.positional' --args "${w[@]}" <<<"$a")" || rc=1
+  elif ! leanfresh; then leanput yes "$c" "$a" || rc=1; fi
   return $rc
 }
-# Whether the record is leanput's (v 2) and names both files as leanclaudef and leanserenaf name them now.
+# Whether the record is leanput's (v 2) and names the Serena file and the Claude file as leanput would name them now
+# (the Claude files with keys are named with their links followed when written, and leanpath refuses one that is now
+# a link).
 leanfresh() {
-  local c s; c=$(leanclaudef) && s=$(leanserenaf) || return 1
-  jq -e --arg c "$c" --arg s "$s" '.v == 2 and .claude == $c and .serena == $s' "$(leanrec)" >/dev/null 2>&1
+  local s f; s=$(leanserenaf) && f=$(leanclaudef) || return 1
+  jq -e --arg s "$s" --arg f "$f" --argjson c "$(leanclaudemap)" "$LEANPRIMARY"'
+    .v == 2 and .serena == $s and .claude == primary($c; .claude | strings // ""; $f)' "$(leanrec)" >/dev/null 2>&1
 }
 # setup's step (`setup --lean-settings yes|no`): yes saves the answer and writes each key never written; no takes
-# away each key of the record's added that still holds the value Conveyor wrote (the dashboard line set back to true
-# while it is false), keeps every other, and saves the answer no. No answer changes nothing.
+# away each key the record names that still holds the value Conveyor wrote, in each Claude file it was written in (the
+# dashboard line set back to true while it is false), keeps every other, and saves the answer no. No answer changes
+# nothing. A Claude file that is missing or not valid JSON keeps its keys in the record.
 leanset() { # <yes|no|"">
   case $1 in yes) leanlocked leanyes ;; no) leanlocked leanno ;; *) return 0 ;; esac
 }
-leanyes() { leanput yes "$(leanadded)" && echo "conveyor: saved the answer yes to the lean settings in $(leanrec)" && leanwrite; }
+leanyes() { leanclaudef >/dev/null && leanput yes "$(leanclaudemap)" "$(leanadded)" && echo "conveyor: saved the answer yes to the lean settings in $(leanrec)" && leanwrite; }
 leanno() {
-  local a f k left
-  a=$(leanadded); left=$a; f=$(leanclaudef) && leanserenaf >/dev/null || return 1
-  if [ -e "$f" ] && leanjson "$f"; then
-    k=$(jq -c --argjson a "$a" --argjson l "$LEANKEYS" '. as $s | [$l[] | select(.key | IN($a[])) | select(. as $k | try ($s | getpath($k.path) == $k.value) catch false)]' "$f") || return 1
-    [ "$k" = '[]' ] || { leanwritef "$f" jq --argjson l "$k" 'delpaths([$l[].path])' "$f" \
-      && echo "conveyor: took away $(jq -r 'map(.key) | join(", ")' <<<"$k") from the Claude settings $f"; } \
-      || { echo "conveyor: the Claude settings $f could not be written" >&2; return 1; }
-    left=$(jq -c --argjson l "$LEANKEYS" 'map(select(IN($l[].key) | not))' <<<"$left")
-  elif [ -e "$f" ]; then echo "Claude settings not changed: $f is not valid JSON"; fi
+  local a c f k left
+  leanclaudef >/dev/null && leanserenaf >/dev/null || return 1
+  a=$(leanadded); c=$(leanclaudemap); left=$c
+  # Each name read whole (NUL ends it): a folder's name can hold a newline.
+  while IFS= read -r -d '' f; do
+    if [ -e "$f" ] && leanjson "$f"; then
+      k=$(jq -c --argjson a "$(jq -c --arg f "$f" '.[$f]' <<<"$c")" --argjson l "$LEANKEYS" '. as $s | [$l[] | select(.key | IN($a[])) | select(. as $k | try ($s | getpath($k.path) == $k.value) catch false)]' "$f") || return 1
+      [ "$k" = '[]' ] || { leanwritef "$f" jq --argjson l "$k" 'delpaths([$l[].path])' "$f" \
+        && echo "conveyor: took away $(jq -r 'map(.key) | join(", ")' <<<"$k") from the Claude settings $f"; } \
+        || { echo "conveyor: the Claude settings $f could not be written" >&2; return 1; }
+      left=$(jq -c --arg f "$f" 'del(.[$f])' <<<"$left")
+    elif [ -e "$f" ]; then echo "Claude settings not changed: $f is not valid JSON"; fi
+  done < <(jq -j 'keys[] + "\u0000"' <<<"$c")
   if jq -e --arg k "$LEANSERENA" 'index($k) != null' <<<"$a" >/dev/null && f=$(leanserenaf) && [ -f "$f" ]; then
     ! grep -Eq "$(leandash false)" "$f" || { leanwritef "$f" sed -E "s/$(leandash false)/\\1true\\2/" "$f" \
       && echo "conveyor: turned Serena's web dashboard back on in $f"; } || { echo "conveyor: Serena's config $f could not be written" >&2; return 1; }
   fi
-  left=$(jq -c --arg k "$LEANSERENA" 'map(select(. != $k))' <<<"$left")
-  leanput no "$left" && echo "conveyor: saved the answer no to the lean settings in $(leanrec)"
+  leanput no "$left" '[]' && echo "conveyor: saved the answer no to the lean settings in $(leanrec)"
 }
 # doctor's one line: the answer, each key of LEANKEYS as set (Conveyor's value, written by Conveyor), set by the user
 # (there, not written by Conveyor or since changed) or missing, and Serena's web dashboard the same way.
 leandoctor() {
-  local a k f s=none o
+  local a k f m s=none o
   a=$(jq -r '.answer | strings' "$(leanrec)" 2>/dev/null) && [ -n "$a" ] || a='not given'
   k=$(leanadded); o="not read, the record $(leanrec) names it as an older engine wrote it"
   ! jq -e '.v == 2' "$(leanrec)" >/dev/null 2>&1 || o="not read, the record $(leanrec) names a file that is now a link"
-  if ! f=$(leanclaudef 2>/dev/null); then f="Claude settings: $o"
+  m=$o
+  [ ! -e "$(leanprof)" ] || jq -e "$LEANPROFOK" "$(leanprof)" >/dev/null 2>&1 || m="not read, the record $(leanprof) is not in the shape that this engine writes"
+  if ! f=$(leanclaudef 2>/dev/null); then f="Claude settings: $m"
   elif [ -e "$f" ] && ! leanjson "$f"; then f="not read, $f is not valid JSON"
-  else f=$({ cat "$f" 2>/dev/null || echo '{}'; } | jq -r --argjson a "$k" --argjson l "$LEANKEYS" '. as $s | [$l[] | . as $k
+  else f=$({ cat "$f" 2>/dev/null || echo '{}'; } | jq -r --argjson a "$(leanclaudekeys "$f")" --argjson l "$LEANKEYS" '. as $s | [$l[] | . as $k
       | (try ($s | getpath($k.path)) catch null) as $v | "\($k.key) \(if $v == null then "missing" elif $v == $k.value and ($k.key | IN($a[])) then "set" else "set by the user" end)"] | join(", ")'); fi
   if ! leanserenaf >/dev/null 2>&1; then s=$o
   elif [ -f "$(leanserenaf)" ]; then

@@ -131,6 +131,35 @@ t_pushblockneeds() {
     || fail "with fix card $c landed, push=off and no loop running, Needs you does not list the push block naming it with Push now, or still says the push waits for a fix that is on main: $(jq -c .needsYou.blocked <<<"$s")"
 }
 
+# Self-heals entry h4ed5e3021a09. Bug it catches: a running loop limited by --only picks no fix card (pick(),
+# lib/pick.sh), but health's needsYou was false for the queued fix card, so status hid the push block while it ran.
+# The case holds the run lock; the real turnsay() writes loop.json with run()'s variables of `run --only 5`, and its
+# process is then made the case's own shell, which holds the lock.
+t_pushblockonly() {
+  local l1 lk t s
+  blockedpush
+  exec {lk}>>"$ST/cards.jsonl.run" && flock -n "$lk" && t=$( . "$SRC/lib/portable.sh"; p_started $$) && [ -n "$t" ] || fail "the loop's run lock or start time"
+  fx_in 'ONLY="[5]" self=x now=running why="" building=0 idles=0 rev=0 tst=0 running=0 runcards="" blockrun=0 bhold="" said=""; turnsay'
+  jq -c --argjson p $$ --arg t "$t" '.pid = $p | .started = $t' "$ST/loop.json" > "$ST/loop.json.new" && mv "$ST/loop.json.new" "$ST/loop.json" \
+    && [ "$(jq -c .only "$ST/loop.json")" = '[5]' ] || fail "turnsay did not write the run's --only list: $(cat "$T/$CASE/run.out" "$ST/loop.json")"
+  [ "$(loop health | jq -c '[.loop, (.pushError.fix | [.state, .needsYou, .only])]')" = '[true,["queued",true,true]]' ] \
+    || fail "with a loop of --only running and the fix card not picked, health does not say the owner must act: $(loop health | jq -c '{loop, pushError}')"
+  s=$(loop snapshot --fresh 2>/dev/null)
+  [ "$(jq -c '[.needsYou.blocked[] | select(.push) | .reason | contains("picks no fix card: stop it and start the loop without --only")]' <<<"$s")" = '[true]' ] \
+    || fail "with a loop of --only running, Needs you does not list the push block saying why: $(jq -c .needsYou.blocked <<<"$s")"
+  exec {lk}>&-
+}
+
+# Self-heals entry h52246cb30949. Bug it catches: `conveyor.sh health` read the fix card's last line as its state, so a
+# fit line (fitrec(), lib/claim.sh), which leaves a card at its stage, showed as the state "fit".
+t_pushblockfit() {
+  local l1 c
+  blockedpush
+  fx_in 'cd "$R" && locked redpick'; c=$(cat "$T/$CASE/run.out"); c=${c%% *}
+  fx_in "append \"\$(line $c 0 fit ok '{\"fitKind\":\"clean\",\"sec\":1}')\""; [ "$RC" = 0 ] || fail "the fit line could not be written: $(cat "$T/$CASE/run.out")"
+  [ "$(loop health | jq -r .pushError.fix.state)" = picked ] || fail "health reads fix card $c's fit line as its state: $(loop health | jq -c .pushError.fix)"
+}
+
 # Issue 2061. What must stay true: the main-red record's push entries and the card records health reads are of one
 # time (redheld(), lib/views.sh). The other writer is the real pick (redpick()), which names the fix card in the record
 # and then appends its picked line, both under the record's lock.

@@ -43,6 +43,23 @@ t_recloop() {
   recok "$ST/cards.jsonl" "a card of the loop"
 }
 
+# Self-heals entry hda47b0b9cd40. Bug it catches: a snapshot build that set a bad line aside and then failed recorded
+# the set-aside notice as its error (snapfailed(), commands/snapshot.sh, kept its first stderr line), so the Board and
+# `foreman status` showed the notice, not why the build failed. The build's pause hook (CONVEYOR_SNAP_HOOK, at health,
+# after the line is set aside) removes the build's `watch` feed folder, which fails the build.
+t_recsetasidefail() {
+  local f=$T/$CASE/feed good
+  setup '[]'
+  good='{"card":"c0-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}'
+  printf '%s\n' "$good" "${good/\"reason\":\"\"/\"reason\":1}" > "$ST/cards.jsonl"
+  mkdir -p "$f" && loop github "$f" || fail "the feed could not be read"
+  printf '#!/bin/sh\n[ "$1" != health ] || rm -rf "%s"\n' "$f" > "$T/$CASE/hook" && chmod +x "$T/$CASE/hook" || fail "the hook could not be written"
+  CONVEYOR_GITHUB=$f CONVEYOR_SNAP_HOOK=$T/$CASE/hook loop snapshot --fresh > /dev/null 2> "$T/$CASE/snap.err"
+  [ -s "$ST/quarantined.jsonl" ] || fail "the build did not set the bad line aside: $(cat "$T/$CASE/snap.err")"
+  jq -e '.error | startswith("conveyor: the watch feed folder ")' "$ST/snapshot.json.failed" > /dev/null \
+    || fail "the failed build's error is not the feed's removal: $(cat "$ST/snapshot.json.failed" 2>&1)"
+}
+
 # Bug (#1791): a writer and the check learn a new field in separate commits, and a valid line written between them
 # was set aside for good: nothing tested $QUARANTINE again, so health said "needs you" after the check caught up and
 # the history lost the step. Now the check puts back each set-aside record it accepts, at its time place, and keeps
@@ -304,6 +321,23 @@ t_recputbacklock() {
   [ ! -e "$ST/quarantined.jsonl" ] || fail "the quarantine file is left with nothing set aside: $(cat "$ST/quarantined.jsonl")"
 }
 
+# Self-heals entry h4cea65d8e5da. Bug it catches: a check that waited for the records' lock read $QUARANTINE again
+# after the check that held the lock had put every record back and removed it, and exited 1. The holder of the lock
+# removes the file as that first check does, once this check's flock waits under it (real processes, as in
+# t_recputbacklock): the check passes.
+t_recputbackgone() {
+  local d=$T/$CASE
+  setup '[]'
+  printf '%s\n' "$(qrec 1)" "$(qrec 3)" > "$ST/cards.jsonl"
+  jq -cn --arg ok "$(qrec 2)" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $ok}' > "$ST/quarantined.jsonl"
+  ( flock 9 && : > "$d/held" && wait_until '[ -e "$d/go" ]' && rm -f "$ST/quarantined.jsonl" ) 9>>"$ST/cards.jsonl" &
+  wait_until '[ -e "$d/held" ]' || fail "the other process never took the records' lock"
+  (CONVEYOR_ZYGOTE='' loop check > "$d/check.out" 2>&1; echo $? > "$d/check.rc") &
+  wait_until "[ -s '$d/check.rc' ] || flocking $! 9" || { : > "$d/go"; wait; fail "the check never waited for the records' lock: $(cat "$d/check.out")"; }
+  : > "$d/go"; wait
+  [ "$(cat "$d/check.rc")" = 0 ] || fail "a check that waited while another put every set-aside record back failed (exit $(cat "$d/check.rc")): $(cat "$d/check.out")"
+}
+
 # Bug (#2614, review): the cards' lines can move while the put-back waits for the records' lock (`retry` to the retried
 # file, the archive run to the archive), and a put-back that used its split from before the lock wrote their records
 # back into the card records, so those cards looked open again. What must stay true: each record goes to where its
@@ -525,4 +559,17 @@ t_recenginefields() {
   [ "$(jq -c . "$ST/cards.jsonl" 2>&1)" = "$(cat "$T/$CASE/want")" ] \
     || fail "the lines set aside for cardKind, cacheFirst, step, before and proofLines are not back whole at their time place: $(cat "$ST/cards.jsonl")"
   [ ! -e "$ST/quarantined.jsonl" ] || fail "lines the check takes are still set aside: $(cat "$ST/quarantined.jsonl")"
+}
+
+# Self-heals entry he44bff9180ab. Bug it catches: cards() read jq/metrics.jq from the checkout as it ran, so a landing
+# that moved the checkout's file since the engine's commit (RAN) paired the new rules with the old shell. It reads the
+# file at RAN (jqran(), lib/paths.sh): here the commit's text is the one kept for RAN, and the checkout (CODE) holds a
+# metrics.jq whose landed fails, as one that needs a def this shell does not give.
+t_reccardsran() {
+  local d=$T/$CASE/code x
+  setup '[]'; qrec 1 > "$ST/cards.jsonl"
+  mkdir -p "$d/jq" && for x in "$SRC"/*; do [ "${x##*/}" = jq ] || ln -s "$x" "$d/"; done && for x in "$SRC"/jq/*; do ln -s "$x" "$d/jq/"; done \
+    && rm "$d/jq/metrics.jq" && echo 'def landed: error("the checkout'"'"'s metrics.jq");' > "$d/jq/metrics.jq" || fail "the moved checkout could not be made"
+  fx_in 'JQRAN["$RAN:metrics.jq"]=$(<"$CODE/jq/metrics.jq") && CODE='"$d"' && cards | jq -c "[.landed, .open]"'
+  [ "$(cat "$T/$CASE/run.out")" = '[0,1]' ] || fail "cards read metrics.jq from the moved checkout, not at the engine's commit: $(cat "$T/$CASE/run.out")"
 }

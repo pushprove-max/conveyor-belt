@@ -759,6 +759,9 @@ mainwait() { # <worktree> <main's commit> <case>...
   mainrun=null
   u=$(jq -cn '[$ARGS.positional[] | index(": ") as $i | if $i then {file: .[:$i], case: .[$i + 2:]} else {file: ., case: null} end]' --args "${@:3}")
   ! redlisted "${@:3}" || listed=1
+  # The live record of the wait is written before the first run on main too: that run can first wait long for another
+  # card's probe lock (mainprobe()), and with no record of its own, health read the card as stuck.
+  mainwaitsay "$1" "$at" "$cs" "$on" "${@:3}"
   while { [ -z "$listed" ] || redlisted "${@:3}"; }; do
     if [ "$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null)" != "$on" ]; then
       packget test.control ctl 2>/dev/null || ctl='[]'
@@ -774,11 +777,15 @@ mainwait() { # <worktree> <main's commit> <case>...
         || break
       on=$sha
     fi
-    jq -cn --arg at "$at" --arg c "$cs" --arg s "${on:0:12}" '{step: "test", at: $at, last: (now | todate), turns: 0, files: {run: 0, of: null}, tests: null,
-      action: "waiting for main to change: \($c) fail on main at \($s) too", mainWait: {cases: $ARGS.positional}}' --args "${@:3}" > "$1.live.tmp" 2>/dev/null && mv -f "$1.live.tmp" "$1.live"
+    mainwaitsay "$1" "$at" "$cs" "$on" "${@:3}"
     : > "$1.idle"; sleep "$LIVE"
   done
   rm -f "$1.live" "$1.idle"
+}
+# mainwait()'s live record of its wait (<worktree>.live): since <at>, on <cases joined>, at main's commit <on>.
+mainwaitsay() { # <worktree> <at> <cases joined> <on> <case>...
+  jq -cn --arg at "$2" --arg c "$3" --arg s "${4:0:12}" '{step: "test", at: $at, last: (now | todate), turns: 0, files: {run: 0, of: null}, tests: null,
+    action: "waiting for main to change: \($c) fail on main at \($s) too", mainWait: {cases: $ARGS.positional}}' --args "${@:5}" > "$1.live.tmp" 2>/dev/null && mv -f "$1.live.tmp" "$1.live"
 }
 
 # What the Test step does next, decided with nothing done. Called as `testroute checks <the exit of donewhen.sh treecheck()>`, for
