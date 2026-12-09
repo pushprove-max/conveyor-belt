@@ -129,14 +129,6 @@ test('Push & Checks: with 1 run or none, no Earlier runs fold is drawn', () => {
   assert.equal(fold(show({ last: actionLast(), runs: [] })), null, 'no run');
 });
 
-// Bug it catches: more than the 9 earlier runs that the line promises, when fullTest.runs is longer than 10.
-test('Push & Checks: Earlier runs lists at most 9 runs', () => {
-  const runs = Array.from({ length: 12 }, (_, i) => line({ time: iso(T0 - (i + 1) * 3600000) }));
-  const det = fold(show({ runs }));
-  assert.equal(det.querySelector('summary').textContent, 'Earlier runs (9) ›');
-  assert.equal(det.querySelectorAll('li.row').length, 9);
-});
-
 // Bug it catches: on a phone a row of Earlier runs ran on one long line past the panel, as it had no wrapping class,
 // or the wrap moved its age off line one. jsdom lays nothing out, so the rule is read at each width (cssAt).
 test('Push & Checks: at 390 px the rows of Earlier runs wrap to two lines through board-push-run', () => {

@@ -15,7 +15,9 @@ vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-text.js', imp
   { window: { DASH_APP: { core: (fn) => { ctx.window.DASH_APP.text = fn(app).findingText; } }, sessionStorage: { getItem: () => null, setItem() {} } } });
 // num: panels/board.js's, which partsDone reads.
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-const { lastHead, newestRun, partsDone } = parts['board-push']({ S: {}, num });
+// parse: app.js's (ctx.parse: a time as ms, null for none), which newestRun orders by.
+const parse = (t) => { const v = typeof t === 'string' ? Date.parse(t) : NaN; return Number.isNaN(v) ? null : v; };
+const { lastHead, newestRun, partsDone } = parts['board-push']({ S: { ctx: { parse } }, num });
 
 // Bug it catches (#3111): the Board's parent row said "3 of 9 done" for a parent of 9 parts, 3 closed, 5 landed and
 // still open, 1 in work. It draws the snapshot's open.umbrellas counts (the entry /units reads in
@@ -97,7 +99,7 @@ test('pushScope: a project with only a running or red release suite keeps its co
     const whole = { repo: 'a', repos: ['a', 'b'], unpushed: [{ issue: 7 }], others: { b: { repo: 'b', ...b } } };
     return Array.from(pushScope(whole, whole, null).recs, (d) => d.repo);
   };
-  assert.deepEqual(scope({ releaseRun: { kind: 'release', state: 'running', ended: null } }), ['a', 'b'], 'a release suite under way');
+  assert.deepEqual(scope({ releaseRun: { kind: 'release', state: 'running', ended: null, suiteStarted: at(9) } }), ['a', 'b'], 'a release suite under way');
   assert.deepEqual(scope({ fullTest: { runs: [{ kind: 'release', sha: 'ccc', state: 'failed' }] } }), ['a', 'b'], 'a red release suite');
   assert.deepEqual(scope({}), ['a'], 'nothing to push or check');
 });
@@ -143,4 +145,77 @@ test('pushBlocked: a live push stops both buttons; a stale one and no push do no
   assert.equal(pushBlocked(un, null), null);
   assert.equal(pushBlocked([], { stale: false }), 'nothing that landed waits for a push');
   assert.equal(pushBlocked(null, null), 'the Board does not know which landed cards wait for a push');
+});
+
+// issues: panels/board.js's, which the parts read.
+const list = (l) => (Array.isArray(l) ? l : []);
+
+// Bug it catches: an issue released (#76, counted held by you) or held (#20, counted queued) on the Board was in no
+// count until the next snapshot: counted() wanted the snapshot's count and its column both, so neither filter showed it.
+test('counted: an issue moved between Held and Queue on the Board counts as the column it is in now', () => {
+  const S = { count: 'queued', d: { open: { split: { queued: 1, you: 1 }, issues: [{ issue: 76, countIn: 'you' }, { issue: 20, countIn: 'queued' }, { issue: 9, countIn: 'belt' }] } } };
+  const { counted } = parts['board-push']({ S, num, issues: list });
+  assert.deepEqual([counted('queue', { issue: 76 }), counted('held', { issue: 76 }), counted('queue', { issue: 20 })], [true, false, true], 'released #76 shows under queued');
+  S.count = 'you';
+  assert.deepEqual([counted('held', { issue: 20 }), counted('queue', { issue: 20 }), counted('queue', { issue: 76 })], [true, false, false], 'held #20 shows under held by you');
+  assert.equal(counted('held', { issue: 9 }), false, 'an issue counted on the belt is no hold of the owner');
+});
+
+// Bug it catches (E1, E7, E8): the only held issue released into a Queue the snapshot counts 0 queued left the queued
+// tile disabled and its filter line said "Showing 0 queued" until the next snapshot; the only queued one held with 0
+// held by you likewise. split() draws each tile from tilesOf (its number, and disabled while not active), and
+// countLine() says countNow.
+test('tilesOf: a hold or a release on the Board moves its issue between the counts at once', () => {
+  const S = { d: { open: { count: 2, split: { queued: 0, you: 1, labelOrRule: 0, belt: 1 }, issues: [{ issue: 76, countIn: 'you' }, { issue: 9, countIn: 'belt' }] } } };
+  const { tilesOf, countNow } = parts['board-push']({ S, num, issues: list });
+  const tiles = (raw) => Object.fromEntries(tilesOf(raw).map((t) => [t.k, [t.n, t.active]]));
+  assert.deepEqual(tiles({ held: [], queue: [{ issue: 76 }, { issue: 9 }] }), { count: [2, true], queued: [1, true], you: [0, false], labelOrRule: [0, false], belt: [1, true] }, 'released #76; #9 on the belt and in Queue stays on the belt');
+  assert.deepEqual(tiles({ held: [{ issue: 76 }], queue: [] }), { count: [2, true], queued: [0, false], you: [1, true], labelOrRule: [0, false], belt: [1, true] }, 'not moved: still held');
+  S.d.open = { count: 1, split: { queued: 1, you: 0 }, issues: [{ issue: 20, countIn: 'queued' }] };
+  assert.deepEqual([countNow('you', { held: [{ issue: 20 }, { issue: 20 }], queue: null }), countNow('queued', { held: [{ issue: 20 }], queue: null })], [1, 0], 'held #20 counts once, with no Queue list known');
+  assert.equal(countNow('landed', { held: [], queue: [] }), undefined, 'a count the snapshot does not give stays unknown');
+});
+
+// Bug it catches: Push anyway showed beside a red run on a commit already on origin while the only landing that waited
+// landed after that run ended, which `full-test anyway` (fullowed, conveyor/lib/fulltest.sh) refuses. Bug it catches
+// too (E6): matching the run's commit to a landing's hid Push anyway beside a red run on a merge made on top of a
+// waiting landing, which fullowed accepts, as the landing is in the merge's history.
+test('runHolds: a red run can hold a waiting landing unless each one landed after the run ended', () => {
+  const { runHolds } = parts['board-push']({ S: { ctx: { parse } }, num, issues: list });
+  const red = { kind: 'run', state: 'failed', sha: 'merge', started: at(9), time: at(10) };
+  assert.equal(runHolds(red, [{ sha: 'bbb', since: at(11) }]), false, 'a landing after the run ended is not in its commit');
+  assert.equal(runHolds(red, [{ sha: 'land', since: at(8) }]), true, 'a landing under the merge the run tested');
+  assert.equal(runHolds(red, [{ sha: 'bbb', since: at(11) }, { sha: 'merge', since: at(12) }]), true, 'the run\'s own commit is one');
+  assert.equal(runHolds({ ...red, time: undefined }, [{ sha: 'bbb', since: at(11) }]), true, 'a run with no end time: the engine judges');
+  assert.equal(runHolds(red, []), false, 'nothing waits');
+});
+
+// Bug it catches: Push & Checks drew a box for a project whose release was still drafting its notes (state running,
+// no suiteStarted yet), with no running suite line in it.
+test('pushBusy: a release counts as running once its suite started, not while it drafts', () => {
+  const { pushBusy } = parts['board-push']({ S: {}, num, issues: list });
+  const rel = { kind: 'release', ended: null, state: 'running', version: '1.2.0', sha: 'aaa' };
+  assert.equal(pushBusy({ repo: 'a', releaseRun: rel }), false);
+  assert.equal(pushBusy({ repo: 'a', releaseRun: { ...rel, suiteStarted: at(9) } }), true);
+});
+
+// Bug it catches: the Earlier runs fold (earlierRuns) listed more than the 9 runs it promises when fullTest.runs is
+// longer than 10, or an item that is no record.
+test('earlierOf: runs 2 to 10 of fullTest.runs', () => {
+  const { earlierOf } = parts['board-push']({ S: {}, num, issues: list });
+  const runs = Array.from({ length: 12 }, (_, i) => ({ sha: `s${i}` }));
+  assert.deepEqual(earlierOf({ runs }).map((r) => r.sha), ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9']);
+  assert.deepEqual(earlierOf({ runs: [null, { sha: 'a' }, 'x', { sha: 'b' }] }).map((r) => r.sha), ['b']);
+  assert.deepEqual([earlierOf(null).length, earlierOf({ runs: [{ sha: 'a' }] }).length], [0, 0]);
+});
+
+// Bug it catches: a GitHub sub-issue whose pull request stayed unmerged overnight showed landed in the parent's row
+// (partState with its built refs) but held in the parent's Held card, whose slice list asked sliceState with none.
+test('sliceState: a part its parent counts built is landed on the parent\'s card too', () => {
+  const notPushed = () => false, waitsOnly = () => false;
+  const S = { d: { open: { issues: [{ issue: 40 }, { issue: 75 }], umbrellas: [{ issue: 40, built: ['#75'] }] } } };
+  const { sliceState } = parts['board-push']({ S, num, issues: list, notPushed, waitsOnly, STEP: {} });
+  const raw = { held: [{ issue: 75, title: 't75', reasons: [{ kind: 'label' }] }] };
+  assert.equal(sliceState(75, raw, 40).state, 'landed');
+  assert.equal(sliceState(75, raw, 41).state, 'held', 'another parent does not count it built');
 });

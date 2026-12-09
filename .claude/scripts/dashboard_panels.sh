@@ -127,7 +127,7 @@
 #           split {queued, you, labelOrRule, landed, landedOpen, belt}, held, each with its reasons, and issues, every open issue with its
 #           labels, dependsOn (the numbers its Depends on: lines name) and countIn (the count of split it is in); null when GitHub did not list them, and
 #           umbrellas, each open parent with its parts, done of all, those in flight and the closed ones),
-#           unpushed (the landed cards whose commits origin lacks, oldest first, each with since; null from a snapshot
+#           unpushed (the landed cards whose commits origin lacks, oldest first, each with sha and since; null from a snapshot
 #           without them), fullTest (the snapshot's: command, why, running, last, runs; null from a snapshot without it),
 #           releaseRun (the snapshot's suite of kind release: its run in progress, and its suite and red files for a snapshot or line from before fullTest.runs' red; null with none) and landingPr (health's: the open pull request of Land as pr, {number, url, cards, merge}, for Merge; null with none),
 #           pushing and pushLast (health's: the push in progress and the last push that ended; null with none),
@@ -351,7 +351,7 @@ PANELS_JQ='
        landed: [$s.landed[] | {card, issue, name: (.name // null), title, step, time, start: (.start // null), tookSec: took, usd, estimate: (.estimate == true), reviews, batch: (.batch // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
        today: {landed: $s.landedCount, usd: $s.landedUsd, estimate: (($s.landedEstimate // 0) > 0)}, cards: ($s.queue.cards // null), laneBusy: ($s.queue.laneBusy | arrays // []),
        awaitingDeploy: ($s.awaitingDeploy | if . == null then null else few($r) end),
-       unpushed: ($s.health.unpushed // null | if . == null then null else map({card, issue, name: (.name // null), since}) | few($r) end), fullTest: ($s.fullTest // null),
+       unpushed: ($s.health.unpushed // null | if . == null then null else map({card, issue, name: (.name // null), sha: (.sha // null), since}) | few($r) end), fullTest: ($s.fullTest // null),
        releaseRun: ([($s.suites // [])[]? | objects | select(.kind == "release")][0] // null), landingPr: ($s.health.landingPr // null), pushing: ($s.health.pushing // null), pushLast: ($s.health.pushLast // null),
        open: openOf($r), readAt: ($r.readAt // null)};
   # The Rules of one record: its rules and what they produce: the queue, the held and the skipped, the cards on the

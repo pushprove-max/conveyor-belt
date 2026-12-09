@@ -72,4 +72,10 @@ q '.panels.machine.data | [.todayUsd, .todayExact]' '[453,452]' "every project's
 PUSHING='{"pid": 42, "since": "2026-12-09T11:59:00Z", "sha": "abc1234def01", "stage": "hook", "stale": false}'
 parts '{"limit": null}' "$(snap "{\"health\": {\"pushing\": $PUSHING}}")"
 q '.panels.health.data.records[0].pushing' "$(jq -c . <<<"$PUSHING")" "Health's record carries the push in progress"
+
+# Bug it catches: the Board's unpushed dropped each landing's sha, so Push anyway (runHolds, parts/board-push.js), which
+# shows only when the red run's commit is a waiting landing, never showed beside a red run of that landing.
+UN='[{"card": "c1", "issue": 7, "sha": "abc1234def01", "since": "2026-12-09T11:00:00Z"}]'
+parts '{"limit": null}' "$(snap "{\"health\": {\"unpushed\": $UN}}")"
+q '.panels.board.data.unpushed | map(.sha)' '["abc1234def01"]' "the Board's unpushed carries each landing's sha"
 echo "dashboard-panels: ok"

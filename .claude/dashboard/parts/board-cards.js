@@ -403,7 +403,7 @@
     const ul = h('ul', 'board-slices'), raw = unshaped();
     um.forEach((n) => {
       // A slice being built names its step, as the umbrella's part does (parts/board-push.js parents()): its state chip.
-      const st = sliceState(n, raw), li = h('li', 'board-slice');
+      const st = sliceState(n, raw, item.issue), li = h('li', 'board-slice');
       li.append(link(n), ' ', partChip(st));
       li.dataset.slice = String(n); li.dataset.state = st.state;
       ul.append(li);

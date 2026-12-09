@@ -203,10 +203,20 @@
     scope.dataset.figure = 'suite-scope';
     return scope;
   }
-  // Push anyway, beside a red run x with landed commits to push and no run under way; null when it is not offered.
+  // Whether red run x's commit can hold a landing of un (unpushed: {sha, since}), which `full-test anyway` asks
+  // (fullowed, conveyor/lib/fulltest.sh: a landing in the history of that commit). The Board cannot see that history, so
+  // the engine judges, and the Board leaves out only what the engine surely refuses: each landing landed after the run
+  // ended (x.time), so none is in the commit the run read. A landing that is the run's commit, or that landed before the
+  // run ended (a merge on top of it can be the commit), can be in it; a time not known counts as can.
+  const runHolds = (x, un) => {
+    const end = S.ctx.parse(x.time);
+    return issues(un).some((u) => isObj(u) && ((typeof x.sha === 'string' && u.sha === x.sha) || end === null || !(S.ctx.parse(u.since) > end)));
+  };
+  // Push anyway, beside a red run x whose commit holds landed commits to push (runHolds) and no run under way; null when
+  // it is not offered.
   function anywayButton(x, cases) {
     const f = fullOf(), un = unpushed();
-    if (!(x.kind === 'run' && x.state === 'failed' && /^[0-9a-f]{12}$/.test(String(x.id || '')) && un && un.length && f && f.command === true && !f.running)) return null;
+    if (!(x.kind === 'run' && x.state === 'failed' && /^[0-9a-f]{12}$/.test(String(x.id || '')) && un && runHolds(x, un) && f && f.command === true && !f.running)) return null;
     // A push cannot be undone: a second click whose words say what it pushes over.
     const names = cases.map((c) => c.case).filter(Boolean);
     const ask = `Click again: push ${un.length} landed ${un.length === 1 ? 'card' : 'cards'} over a red suite, with no new run. ${names.length ? `These cases failed: ${names.join(', ')}.` : 'The run named no failed case.'}`;
@@ -333,7 +343,7 @@
     const f = isObj(d.fullTest) ? d.fullTest : null, rel = isObj(d.releaseRun) && d.releaseRun.kind === 'release' ? d.releaseRun : null;
     const relRed = () => { const { run } = newestRun(f, rel); return !!run && run.kind === 'release' && run.state === 'failed'; };
     return (Array.isArray(d.unpushed) && d.unpushed.length > 0) || isObj(d.pushing) || !!(f && (isObj(f.running) || (isObj(f.last) && f.last.state === 'failed')))
-      || !!(rel && rel.ended === null && rel.state === 'running') || relRed()
+      || relSuiteOn(rel) || relRed()
       || (isObj(d.landingPr) && Number.isInteger(d.landingPr.number)) || (Array.isArray(d.checkRuns) && d.checkRuns.some((x) => isObj(x) && x.repo === d.repo));
   }
   // The Board records Push & Checks draws controls for (the mockup's: each project in scope with something to push or
@@ -477,10 +487,12 @@
     full.append(...[newestResult(f, rel), earlierRuns(f)].filter(Boolean));
     return full;
   }
-  // Earlier runs, under the line: f.runs[1..9] as rows in one closed fold (kept open over a redraw: foldOpen); null
+  // The runs of fullTest f under the newest (f.runs[1..9], its records only): at most 9; [] with one run or none.
+  const earlierOf = (f) => (isObj(f) && Array.isArray(f.runs) ? f.runs.filter(isObj).slice(1, 10) : []);
+  // Earlier runs, under the line: earlierOf(f) as rows in one closed fold (kept open over a redraw: foldOpen); null
   // with one run or none. It takes a whole line of .board-ctl, and a row wraps on a phone (ct-shell.css).
   function earlierRuns(f) {
-    const h = S.ctx.h, runs = isObj(f) && Array.isArray(f.runs) ? f.runs.filter(isObj).slice(1, 10) : [];
+    const h = S.ctx.h, runs = earlierOf(f);
     if (!runs.length) return null;
     const det = h('details', 'board-push-fold board-push-earlier'), ul = h('ul', 'rows compact'), key = `${rec().repo || ''}:earlier-runs`;
     det.dataset.figure = 'earlier-runs'; det.open = foldOpen(key, (y) => y.dataset.figure === 'earlier-runs');
@@ -494,9 +506,12 @@
     });
     return det;
   }
+  // Whether the release record rel runs its suite now: running, not ended, and its tests started (suiteStarted,
+  // release-prep.sh). While it drafts its notes it is running with no suite yet.
+  const relSuiteOn = (rel) => !!(rel && rel.ended === null && rel.state === 'running' && typeof rel.suiteStarted === 'string');
   // A release's suite in progress (rel: releaseOf()), drawn as fullCtl draws the action's run in progress; null when none runs.
   function releaseRunning(rel) {
-    if (!(rel && rel.ended === null && rel.state === 'running' && typeof rel.suiteStarted === 'string')) return null;
+    if (!relSuiteOn(rel)) return null;
     const r = S.ctx.h('span', 'board-from', `running on ${short(rel.sha)} for release ${rel.version || ''}`);
     r.dataset.figure = 'release-running'; r.append(' · ', S.ctx.since(rel.suiteStarted, ' ago')); return r;
   }
@@ -521,10 +536,10 @@
     const at = msOf(last.time);
     return last.sha === r.sha && (Object.hasOwn(last, 'started') ? last.started === r.started : at >= msOf(r.started) && at <= msOf(r.time));
   }
-  // redOf: the failed files of a release's record x (files.failed), [] with none. msOf: a time as a number to order by,
-  // -Infinity for none.
+  // redOf: the failed files of a release's record x (files.failed), [] with none. msOf: a time as a number to order by
+  // (the Board's parse), -Infinity for none.
   const redOf = (x) => (isObj(x.files) && Array.isArray(x.files.failed) ? x.files.failed : []);
-  const msOf = (x) => { const v = typeof x === 'string' ? Date.parse(x) : NaN; return Number.isNaN(v) ? -Infinity : v; };
+  const msOf = (x) => S.ctx.parse(x) ?? -Infinity;
   // newestRun() with no line of suite-runs.jsonl: the release's suite that ended (rel) as a line when it started after
   // last ended (its shown time: a release-prep's end, or a release's since, as a release's end is the cut's), else last.
   function releaseLine(rel, last) {
@@ -636,8 +651,8 @@
   // How the open issues split: they add up to the open issues (landed, not pushed and landed, open for unmet items only
   // when there are any). Each count but landed, not pushed and landed, open for unmet items is a button (the count tile's
   // classes and parts, in its place): a press filters the page to the issues it counts (S.count, counted()), a second
-  // press or a press on open shows all again; open is pressed while no count filters. A count of 0 is not active. The
-  // numbers are the snapshot's, whatever the filter shows. With no split known no count filters (pressed()), and the
+  // press or a press on open shows all again; open is pressed while no count filters. A count of 0 is not active (tilesOf). The
+  // numbers are the snapshot's with the holds and releases on the Board since (countNow), whatever the filter shows. With no split known no count filters (pressed()), and the
   // count pressed comes back with the next split.
   const COUNTS = [['count', 'open'], ['queued', 'queued'], ['you', 'held by you', 'warn'], ['labelOrRule', 'held by a label or skipped by a rule'], ['belt', 'on the belt', 'info']];
   // On a phone Held is closed to its heading until opened (ct-shell.css): a press on a count of Held opens it, as its
@@ -654,17 +669,18 @@
     // With no split, a line of text alone, its own row (rows(), parts/board-rows.js): the tiles of the next split are
     // not put into it beside its text.
     if (!o || typeof o !== 'object' || !o.split) { p.dataset.figure = 'split-none'; p.textContent = S.d.issuesError ? '' : 'The Board does not know how the open issues split: the host did not say.'; p.hidden = !p.textContent; return p; }
-    const s = o.split, count = S.ctx.text.count;
-    const [all, queued, you, labelOrRule, belt] = COUNTS.map(([k, word, kind]) => {
-      const n = k === 'count' ? o.count : s[k], t = count(n, word, kind), b = h('button', t.className);
+    const count = S.ctx.text.count, raw = unshaped();
+    const [all, queued, you, labelOrRule, belt] = tilesOf(raw).map(({ k, word, kind, n, active }) => {
+      const t = count(n, word, kind), b = h('button', t.className);
       b.type = 'button'; b.dataset.filter = `count:${k}`; b.append(...t.childNodes);
-      b.disabled = !(num(n) > 0);
+      b.disabled = !active;
       b.setAttribute('aria-pressed', String(k === 'count' ? !S.count : S.count === k));
       b.addEventListener('click', () => pickCount(k === 'count' || S.count === k ? null : k));
       return b;
     });
-    p.append(all, queued, you, labelOrRule, ...(s.landed > 0 ? [count(s.landed, 'landed, not pushed', 'warn')] : []),
-      ...(s.landedOpen > 0 ? [count(s.landedOpen, 'landed, open for unmet items')] : []), belt);
+    const landed = countNow('landed', raw), landedOpen = countNow('landedOpen', raw);
+    p.append(all, queued, you, labelOrRule, ...(landed > 0 ? [count(landed, 'landed, not pushed', 'warn')] : []),
+      ...(landedOpen > 0 ? [count(landedOpen, 'landed, open for unmet items')] : []), belt);
     return p;
   }
   // The column of the page each count's issues are in: landed, not pushed and landed, open for unmet items are held too (they filter nothing).
@@ -680,11 +696,40 @@
   }
   let countsOf = null, countsBy = new Map();  // countMap() of the open part last read (S.d.open)
   const countBy = () => { if (countsOf !== S.d.open) { countsOf = S.d.open; countsBy = countMap(countsOf); } return countsBy; };
-  // Whether the count pressed keeps x of column col: shape() asks it with the other filters. It keeps an issue the
-  // snapshot counts in it while the issue is in that count's column: one that a hold or a release on the Board moved
-  // since (its column is the control reply's) is in no count until the next snapshot says which. A card with no
+  // The count issue x of column col is in: the snapshot's count while x is in that count's column. An issue that a hold
+  // or a release on the Board moved between Held and Queue since (its column is the control reply's) is in the count of
+  // the column it is in now, until the next snapshot says: queued in Queue, held by you in Held (the owner's own hold).
+  // Else none.
+  const MOVED_TO = { queue: 'queued', held: 'you' };
+  const countOf = (col, x) => {
+    const k = countBy().get(x.issue), from = COUNT_COL.get(k);
+    if (from === col) return k;
+    return from === 'held' || from === 'queue' ? MOVED_TO[col] : undefined;
+  };
+  // How many open issues count k of the split holds now: the snapshot's number, with each issue of Held or Queue in raw
+  // (unshaped) that a hold or a release on the Board moved (countOf) taken from the count it was in and put in the one it
+  // is in now. A number the snapshot does not give stays as it is.
+  const countNow = (k, raw) => {
+    const n = S.d.open.split[k], seen = new Set();
+    if (num(n) === null) return n;
+    let d = 0;
+    ['held', 'queue'].forEach((col) => issues(raw[col]).forEach((x) => {
+      if (!isObj(x) || seen.has(x.issue)) return;
+      seen.add(x.issue);
+      const was = countBy().get(x.issue), now = countOf(col, x);
+      if (was !== now && now !== undefined) d += (now === k) - (was === k);
+    }));
+    return n + d;
+  };
+  // The count tiles of split(), as data: {k, word, kind, n, active} each, n the open issues (k count) or countNow, a tile
+  // active (it can be pressed) while n is above 0.
+  const tilesOf = (raw) => COUNTS.map(([k, word, kind]) => {
+    const n = k === 'count' ? S.d.open.count : countNow(k, raw);
+    return { k, word, kind, n, active: num(n) > 0 };
+  });
+  // Whether the count pressed keeps x of column col (countOf): shape() asks it with the other filters. A card with no
   // GitHub issue is no open issue: no count keeps it. No count pressed keeps all.
-  const counted = (col, x) => { const k = pressed(); return !k || (!!x && countBy().get(x.issue) === k && COUNT_COL.get(k) === col); };
+  const counted = (col, x) => { const k = pressed(); return !k || (!!x && countOf(col, x) === k); };
   // Whether column col shows under the count pressed, got being what shape() left of it (null: not listed): no column
   // holds the issues on the belt (countLine lists them), and a column the filters leave empty is not drawn.
   const colShown = (col, got) => { const k = pressed(); return !k || (k !== 'belt' && (got === null || got.length > 0)); };
@@ -697,7 +742,7 @@
     if (!c) return [];
     const h = S.ctx.h, p = h('p', 'board-from board-count-line');
     p.dataset.figure = 'count-line';
-    p.append(`Showing ${S.d.open.split[c[0]]} ${c[1]} `, button('Show all', 'btn-quiet', 'count-all', 'Show every open issue', () => pickCount(null)));
+    p.append(`Showing ${countNow(k, unshaped())} ${c[1]} `,button('Show all', 'btn-quiet', 'count-all', 'Show every open issue', () => pickCount(null)));
     if (k !== 'belt') return [p];
     const xs = shape('belt', issues(S.d.open.issues).filter((x) => x && countBy().get(x.issue) === 'belt'));
     if (!xs || !xs.length) return [p];
@@ -755,10 +800,12 @@
   const slicesOf = (x) => issues(x && x.umbrella).filter((n) => num(n) !== null);
   // A slice's state on an umbrella's card, {state, step}: landed (closed: no longer an open issue, or its card landed),
   // building (with step: the step its card is at, as a parent's part says it), blocked, held (in Held for a reason other
-  // than a wait) or waiting (queued, waiting on another issue, in Queue or in Held, or waiting for a yes).
-  function sliceState(n, raw) {
+  // than a wait) or waiting (queued, waiting on another issue, in Queue or in Held, or waiting for a yes). parent: the
+  // umbrella's issue: a slice its open.umbrellas entry counts built is landed, as the parent's row says (parents()).
+  function sliceState(n, raw, parent = null) {
     const open = S.d.open && Array.isArray(S.d.open.issues) ? S.d.open.issues : null;
-    const st = partState(`#${n}`, open && !open.some((x) => x && x.issue === n) ? [`#${n}`] : [], raw);
+    const u = issues(S.d.open && S.d.open.umbrellas).find((y) => y && y.issue === parent);
+    const st = partState(`#${n}`, open && !open.some((x) => x && x.issue === n) ? [`#${n}`] : [], raw, issues(u && u.built));
     return { state: st.state === 'waiting' && st.col === 'held' && !waitsOnly(st.card) ? 'held' : st.state, step: st.step };
   }
   // A link to the part's card on the Board: it brings the card into view and gives it the focus. A card the filter or
@@ -841,6 +888,6 @@
         .observe(root, { attributes: true, attributeFilter: ['data-ct-dest', 'data-ct-sub'] });
     }
     return { caseCounts, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, pushBlocked, mergeHold, mergeHeld, mergeFree, guarded, split, countMap, counted, colShown, countLine, countPressed: pressed,
-      slicesOf, sliceState, partChip, partsDone, partState, parents, lastHead, newestRun };
+      slicesOf, sliceState, partChip, partsDone, partState, parents, lastHead, newestRun, runHolds, pushBusy, earlierOf, countNow, tilesOf };
   });
 })();

@@ -621,7 +621,7 @@ test('at 1440px the Cost picks table breaks its cells and scrolls inside its pan
 
 // The controls the owner listed for a phone, and each summary in a panel; the mockup adds a Rules group's toggle and
 // each button in a panel. Each tab's list: the controls the snapshot draws there, so the check is never of an empty page.
-const CONTROLS = ['.btn', '.tool', '.field', '.rules-tog', '.metrics-tab', '.board-fold', '.rules-index-item', '.machine-fold',
+const CONTROLS = ['.btn', '.tool', '.field', '.rules-tog', '.metrics-tab', '.board-fold', '.rules-index-item',
   '.rules-group-toggle', '.stat', '.panel summary', '.panel button'];
 const DRAWN = { overview: ['.btn', '.tool', '.stat', '.panel summary', '.panel button'], rules: ['.btn', '.field', '.rules-tog', '.rules-index-item'] };
 const tall = (w, el) => { const s = w.getComputedStyle(el); return Math.max(parseFloat(s.minHeight) || 0, parseFloat(s.height) || 0); };

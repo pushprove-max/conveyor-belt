@@ -86,7 +86,7 @@ test('Push & Checks: an action record with no started key, from the engine befor
 
 // The Push & Checks panel with landed commits to push in sample, its fullTest from fullTest, and b's record (others),
 // with nothing to push, changed by fix: both projects on the host, All projects shown.
-const LANDED = [{ issue: 7, card: 'c5-7', name: '#7', since: iso(T0 - 5 * H) }];
+const LANDED = [{ issue: 7, card: 'c5-7', name: '#7', sha: OLD, since: iso(T0 - 5 * H) }];
 const two = (fullTest, fix) => {
   const d = full(), b = d.panels.board.data, o = JSON.parse(JSON.stringify(b));
   b.unpushed = LANDED; b.fullTest = { command: true, why: null, running: null, last: null, ...fullTest };

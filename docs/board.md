@@ -327,8 +327,9 @@ the note under **Pause all projects** say what the button does, at each width.
     issues that only you hold, **held by a label or skipped by a rule** each other held issue (an issue that you
     and a label hold, or that waits on another issue, is here), and **on the belt** a list of the open issues with
     a card in work, with the step of each and **Show its card**. An issue that is on the belt and still in the
-    queue shows under **on the belt** only. An issue that you hold or release on the Board leaves the filter it was in
-    until the next update says its count. On a phone, a press on a held tile opens **Held**. A column or group with no issue under the filter, the row of filters and
+    queue shows under **on the belt** only. An issue that you release on the Board shows under **queued**, and an issue
+    that you hold shows under **held by you**, and the tiles and the line under them count it there, until the next
+    update says its count. On a phone, a press on a held tile opens **Held**. A column or group with no issue under the filter, the row of filters and
     the search included, does not show, and the rows of parent issues do not show under a filter. A line under the tiles says the filter, such as "Showing 2 held by you", with **Show all**. Press the
     pressed tile again, **open** or **Show all** to show all issues. The pressed tile has the look of a pressed
     Self-heals tile; with no filter, **open** is pressed. A tile with a count of 0 cannot be pressed. The numbers on
@@ -2083,7 +2084,7 @@ starts at **Ascending**.
 An issue that [Split large issues](configuration.md#split-large-issues) split is the umbrella of its slices. It stays
 in Held until each slice lands, and then Conveyor closes it. Its card says "Split into #a, #b; closes when they land"
 and lists each slice with its state as a chip: landed, building with its step (for example "building: testing"),
-blocked, waiting or held. Each slice number is a link to its issue. The umbrella has no **Queue**, and
+blocked, waiting or held. A part of a parent that the parent's row shows as landed is landed here too. Each slice number is a link to its issue. The umbrella has no **Queue**, and
 a drag to Queue does not release it: queue its slices, which keep their own **Queue**. An issue that waits on an umbrella says so, as "Waiting on #12 (its slices
 #20, #21)". Each slice is a link to it. More than 3 slices show 3 and an **N more** button that shows the others in the line. When the slices are cards with no GitHub issue, the umbrella shows "Held as the umbrella of a split: waits
 for <card ids>" in place of **Held by you**, and has no **Queue**. Each card id is a chip. The card ids are the slices that the umbrella
@@ -2157,7 +2158,8 @@ that does not apply to an issue skips it:
 
 **Start now**, **Hold** and **Release hold** act on a card with no GitHub issue by its card id. After the action, the
 line above the columns says which issues it did, which it skipped and why, and each issue that failed with the
-reason from the build machine. The issues that it did leave the selection. The others stay selected. The selection
+reason from the build machine. When you picked another project before the action ended, the line starts with the tag of
+the project the action acted in. The issues that it did leave the selection. The others stay selected. The selection
 stays when the Board updates. An issue that is no longer in Held or Queue leaves it. When GitHub does not list the
 open issues, the selected issues stay selected, and an action skips them and says why. The cards with no GitHub
 issue are acted on as usual.
@@ -2225,7 +2227,8 @@ comments, and no new issue is filed for that area. A case whose every failed run
 its reason. Any other failed case gets no issue: the result shows it as not confirmed as a code bug, with the reason, and says how many
 failures were not confirmed. When each failed case passes its rerun, Push landed pushes, and the result says
 "Flaky". Else it pushes nothing. A flaky case's row says "passed its one rerun". When a saved result ran a case again
-more than one time, or with the other failed cases, the row says that. **Push anyway**, beside a red result, pushes those commits after a confirm. **Run full
+more than one time, or with the other failed cases, the row says that. **Push anyway**, beside a red result, pushes those commits after a confirm. It does not show when each landed commit
+that waits landed after that run ended. **Run full
 test suite** runs the suite and pushes nothing. While a card's tests wait for a test slot, either run starts no new
 test file. The files that run go on. A run that waited shows "Waited <time> for card test runs to get a test slot" in
 its result. A release's suite does not wait for cards. A project with no `test.full` shows both buttons greyed
@@ -2237,7 +2240,7 @@ what started it ("by release 1.36.0" or "by Run full test suite") and its age at
 ago". The failed-cases fold and the notes on flaky, declined and not confirmed cases and on the wait for a test slot
 belong to a run of the action: they show only under that very run, not under a later **Push landed** that reused its
 pass. A record from the engine before the run's start was kept in it shows under the run it ended within, on the same
-commit. Under a release's run, **Push anyway** still shows while the action's last run is red and landed commits wait.
+commit. Under a release's run, **Push anyway** still shows while the action's last run is red and a landed commit that landed before that run ended waits.
 When the newest run is a release's red run, the line names its red files, at most 5, then "and N more", with a
 link **Open the Release panel**, which opens that project's Release panel; a later release that skips the suite does
 not remove them. A suite running for a

@@ -163,12 +163,6 @@ button, input { font: inherit; color: inherit; }
 .machine .field { flex: none; min-height: 32px; font-size: var(--fs-sm); }
 .machine .btn { min-height: 32px; }
 .machine-note { color: var(--muted); }
-/* The machine head folded to one line (its host, state, slots and today's cost): on a phone only, where a tap opens
-   the rest (the @media rule for phones). */
-.machine-fold { display: none; align-items: center; gap: var(--sp-2); width: 100%; min-height: 36px; padding: 0; background: none; border: 0;
-  text-align: left; font-weight: 600; cursor: pointer; }
-.machine-fold-act { margin-left: auto; color: var(--accent); }
-.machine-fold-line { flex: 1; }
 /* A row's project: its name beside a bar of the project's own colour (its place among the host's projects). */
 .project-tag { padding-left: var(--sp-2); border-left: 3px solid var(--border); font-weight: 600; }
 .project-tag[data-hue="0"] { border-left-color: var(--series-1); }
@@ -2334,9 +2328,6 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   /* Needs you's count by project made its tile wider than a phone, and the page with it; its panel names each card's project. */
   .stat[data-stat="needs"] .stat-sub { display: none; }
   .stat { padding: 2px var(--sp-2); }
-  /* The machine head is its one line until tapped. */
-  .machine-fold { display: flex; }
-  .machine:not(.open) > :not(.machine-fold) { display: none; }
   /* The Board is one list: the columns one under another, and buttons on each card in place of dragging. */
   .board { grid-template-columns: minmax(0, 1fr); overflow-x: visible; }
   .board-col { min-height: 0; }
@@ -2371,7 +2362,7 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   .rules-next, .rules-issue { flex-wrap: wrap; }
   /* Each control is 44px high or more, for a finger. :root puts the rule over a part's own smaller height
      (.machine .btn, .panel-foot .btn and the like). A fold's mark stays: a summary keeps its display. */
-  :root :is(.btn, .tool, .field, .rules-tog, .metrics-tab, .machine-fold, .board-fold, .rules-index-item, .rules-group-toggle, .stat,
+  :root :is(.btn, .tool, .field, .rules-tog, .metrics-tab, .board-fold, .rules-index-item, .rules-group-toggle, .stat,
     .panel button) { min-height: 44px; }
   :root :is(.tool, .board-fold) { min-width: 44px; }
   :root .panel summary { min-height: 44px; align-content: center; }
@@ -2771,7 +2762,7 @@ html.b3-filling .action-dock { display: none; }
 /* The machine head (head.js) whole in Machine Pulse, at every width; its Show and Sort are Scope's. */
 #pulse-pop .machine { padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
 #pulse-pop .machine > * { display: inline-flex; }
-#pulse-pop .machine > .machine-fold, #pulse-pop .machine > .machine-filter, #pulse-pop .machine > .machine-sort, #pulse-pop .machine > .phone-note { display: none; }
+#pulse-pop .machine > .machine-filter, #pulse-pop .machine > .machine-sort, #pulse-pop .machine > .phone-note { display: none; }
 #pulse-pop .machine[hidden] { display: none; }
 
 /* ---- the shared rich text formatters (parts/app-format.js): terminal box, code block, diffs, finding card ---- */
