@@ -208,7 +208,7 @@ that skips it. A record saved before a rule existed reads that rule at its defau
 
 `conveyor.sh control order <issue>...` sets the whole order list (`order` in the record), in the order given: it
 replaces the list, so give every issue that is to stay on it. It takes issue numbers and card IDs. With no issue, it
-is refused and the list stays as it was; `conveyor.sh control` prints the list. With `--was <json list>` before the
+is refused and the list stays as it was. `conveyor.sh control` prints the list. With `--was <json list>` before the
 issues, the list changes only when it now holds the pins in that JSON list (each a string), and the command is
 refused otherwise and the list stays as it was; each order the Board sends, and its Undo of a pin change, sends it,
 so it does not drop a pin that another browser set. `conveyor.sh control unpin <issue>...`
@@ -381,8 +381,7 @@ push must also close or check that issue. When the card's `pushed` line names a 
 must also be merged, whatever Land as is set to now. A finished card whose follow-up issue has not ended stays live
 after the 2 days. A follow-up has ended when a card of it landed or was pushed and each of its own follow-ups has
 ended too. The state of its GitHub issue does not count. A follow-up with no card yet, one that is building or blocked,
-one with only a shut card, and one closed on GitHub with no card have not ended. A follow-up whose card landed, and
-whose own follow-ups have ended, has ended even when its issue is still open. A follow-up that has not ended keeps its parent card live, and through that parent each card above it in the chain. A card given back with `conveyor.sh retry` keeps its lines in `retried.jsonl`, so the next card of its issue can
+one with only a shut card, and one closed on GitHub with no card have not ended. A follow-up that has not ended keeps its parent card live, and through that parent each card above it in the chain. A card given back with `conveyor.sh retry` keeps its lines in `retried.jsonl`, so the next card of its issue can
 start from its kept work. When the kept patch no longer applies to main, git first merges it onto main three ways. If
 the merge leaves no conflict, the card starts from the merged change, and its session and review follow. A card that
 would land with no review, or whose review loop had finished, starts no session: it gets one review of the merged
@@ -526,7 +525,7 @@ follow-up, and a review with no accepted finding is a GO. Each declined finding 
 in `declined.jsonl` of the state folder: its time, card, issue, the finding, who declined it (`judge`), why and the kind of the reason (`kind`, when the reason starts with one). A finding declined again on the same card
 keeps its one line, which takes the later kind and reason. A line
 the reviewer itself starts with `DECLINED:` is a finding, as any other line is. The review's record line holds each finding, the judge's
-reason and, for an accepted one, its "Cost to every card" (when the judge's answer decides at least one finding, a finding accepted because the answer held no line for it that could be read, or two or more lines for it, has the reason "the judge gave no line for this finding that could be read" and no cost; when it decides no finding, the review stands as the reviewer wrote it and the record line holds no reason for any finding). `conveyor.sh control judge always security data` names
+reason and, for an accepted one, its "Cost to every card". When the judge's answer decides at least one finding, a finding accepted because the answer held no line for it that could be read, or two or more lines for it, has the reason "the judge gave no line for this finding that could be read" and no cost. When the answer decides no finding, the review stands as the reviewer wrote it, and the record line holds no reason for any finding. `conveyor.sh control judge always security data` names
 the finding kinds that are always accepted, whatever the judge says: the reviewer tags a finding of one with its
 kind, in square brackets right after its level. Each kind is one word; the command names them all, and with no kind
 it clears them.

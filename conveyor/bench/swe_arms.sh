@@ -693,7 +693,9 @@ swe_arms() { # [check [--settings <json>] <arm>... | save <name> <spec json> | s
     # Each arm's check is admitted at once, its record written (checking) before any setup, and its ID printed: an arm
     # whose check runs now (another request's) waits for it. A conveyor arm checks on main's engine (its key names it;
     # "main" when main cannot be read, which its check then fails on), its sandbox on the copy of the project's files
-    # taken at its admission (zs, swe_freeze), whose seats give its request's logins.
+    # taken at its admission (zs, swe_freeze), whose seats give its request's logins. A request cancelled (Ctrl+C, a
+    # TERM) removes those copies before it ends, as its end does.
+    local ot; ot=$(trap -p TERM INT); trap 'rm -rf "$z"; exit 130' INT; trap 'rm -rf "$z"; exit 143' TERM
     since=$(date +%s)
     for n in "${names[@]}"; do
       a=$(swe_arm "$n") || { echo "conveyor: no arm $n: \`conveyor.sh bench swe arms\` lists them" >&2; bad=1; continue; }
@@ -740,7 +742,7 @@ swe_arms() { # [check [--settings <json>] <arm>... | save <name> <spec json> | s
       fi
       swe_armcheck "$i" || bad=1
     done
-    rm -rf "$z"
+    rm -rf "$z"; trap - TERM INT; eval "$ot"
     return "$bad"
   fi
   [ $# = 0 ] || { echo "$SWE_ARMSUSE" >&2; return 2; }

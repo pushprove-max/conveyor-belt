@@ -18,13 +18,28 @@
 # case's change is staged in a worktree of its own under a temporary folder, with the project's git hooks off, and
 # removed after.
 # The replay judge is the judge seat the control record would give for <model> and <effort> (seat(), as `control
-# judge` would set it; the record is not written), called as the review calls the judge (judgecall()), with the issue's
-# title and body as the brief, the findings the fix round before the review was told to fix and the findings already
+# judge` would set it; the record is not written), called as the review calls the judge (judgecall()), with the issue
+# and the card's record as the brief (replaybrief()), the findings the fix round before the review was told to fix and the findings already
 # declined on the issue's cards before that judge ran, as judged() gives them. The judge is given each finding's proof line
 # mark as a review's judge is (proofline(), lib/excerpts.sh, by lib/donewhen.sh), which this file loads: the libraries `conveyor.sh pick replay`
 # loads (commands/pick.sh) are not the run command's, and none of them loads it.
 . "${BASH_SOURCE[0]%/*}/donewhen.sh" || return 1
+. "${BASH_SOURCE[0]%/*}/decision.sh" || return 1 # ISSUEHEAD and decidedpart(), which issuepart() (lib/session.sh) reads
 REPLAY_LAST=20
+
+# The replay judge's brief of <case> (a line of replaycases()) in the form of the live judge's (issuepart(),
+# lib/session.sh, as brief() gives it): the issue from `# Issue` to `# Card record`, which the card rules name as the
+# request, then the card's record lines from before its review's time, as the live judge reads them before that
+# review's line is written: the review's own line holds the recorded rulings, which the replay judge must not see. An
+# issue whose text cannot be read is named by its number alone, under the same two headings.
+replaybrief() { # <case json>
+  local n iss b
+  n=$(jq -r .issue <<<"$1")
+  if iss=$(gh issue view "$n" --json number,title,body 2>/dev/null) && jq -e 'objects | .number' <<<"$iss" >/dev/null 2>&1 \
+    && b=$(issuepart "$iss"); then printf '%s\n' "$b"
+  else printf '# Issue #%s (its text could not be read)\n\n# Card record\n' "$n"; fi
+  stdb ask card "$(jq -r .card <<<"$1")" 2>/dev/null | jq -c --arg t "$(jq -r .time <<<"$1")" 'objects | select((.time | strings) < $t)' 2>/dev/null
+}
 
 # The cases, one JSON line each, oldest first: {card, issue, time, main, judge: the recorded judge's {model, effort,
 # sec, tokens, usage}, findings: [{n, finding, place, ruling: "accept", "decline" or "outside"}] in the order the judge
@@ -119,7 +134,7 @@ replayusd() { # < <steps json array>
 # each call's own usage, {card, issue, model, effort, sec, tokens, usage}, with failed (why) when it failed}. Before
 # it, on stderr, a table of the differ rows, tab-separated under a heading, when there is one. One replay runs at a time.
 replay() { # judge <model> [<effort>] [--last <n>] [--estimate]
-  local model effort='' last=$REPLAY_LAST est='' x rc c s cs=() k d w f out ans skipped=0 brief before outside back iss fd
+  local model effort='' last=$REPLAY_LAST est='' x rc c s cs=() k d w f out ans skipped=0 brief before outside back fd
   local use='usage: conveyor.sh pick replay judge <model> [<effort>] [--last <n>] [--estimate]'
   [ "${1:-}" = judge ] && [ -n "${2:-}" ] && [[ $2 != --* ]] || { echo "$use" >&2; return 2; }
   model=$2; shift 2
@@ -155,8 +170,7 @@ replay() { # judge <model> [<effort>] [--last <n>] [--estimate]
   for k in "${cs[@]}"; do
     d=$(mktemp -d) || break # the calls made so far are still written, with their usage
     if ! replaywt "$k" "$d"; then skipped=$((skipped + 1)); git -C "$MAIN" worktree remove --force "$d/wt" >/dev/null 2>&1; rm -rf "$d"; continue; fi
-    iss=$(gh issue view "$(jq -r .issue <<<"$k")" --json number,title,body 2>/dev/null) && jq -e 'objects | .number' <<<"$iss" >/dev/null 2>&1 \
-      && brief=$(jq -r '"# The issue\n#\(.number) \(.title // "")\n\n\(.body // "")"' <<<"$iss") || brief="# The issue"$'\n'"#$(jq -r .issue <<<"$k") (its text could not be read)"
+    brief=$(replaybrief "$k")
     printf '%s\n' "$k" > "$d/case"
     # The findings declined on the issue's cards before the recorded judge ran, given as judged() gives them.
     before=$(jq -r '.before | arrays | if length > 0 then "# Findings already declined on the cards of this issue\n\(join("\n"))" else empty end' <<<"$k")
