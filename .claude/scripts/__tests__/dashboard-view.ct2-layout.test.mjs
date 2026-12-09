@@ -295,6 +295,30 @@ test('an older Time answer in one tab does not mark another tab\'s newer failed 
   assert.equal(w.localStorage.getItem('conveyor-board-time-sent'), 'change', 'the other tab\'s change stays not sent');
 });
 
+// Bug it catches: a Date saved in a second tab wrote that tab's old 12-hour Time over the 24-hour Time the first tab had
+// just set (save()), so the first tab's OK left its change not sent, and the next visit sent 12-hour over the server's
+// 24-hour. Each jsdom page has its own store: the copies (share) stand in for the one store both tabs read.
+test('a Date saved in another tab does not undo a Time change that the server saved', async () => {
+  const one = v2(), two = v2(), real = one.fetch;
+  const share = (from, to) => [STORE, 'conveyor-board-time-sent'].forEach((k) => { const v = from.localStorage.getItem(k); if (v !== null) to.localStorage.setItem(k, v); });
+  let answer;
+  one.fetch = (url, opt) => (url === 'time' ? new Promise((ok) => { answer = ok; }) : real(url, opt));
+  const pick = (w, name, value) => { const r = prefs(w).querySelector(`input[name="choice-${name}"][value="${value}"]`); r.checked = true; r.dispatchEvent(new w.Event('change', { bubbles: true })); };
+  pick(one, 'time', '24-hour');
+  share(one, two);
+  pick(two, 'date', 'dd/mm/yyyy');
+  share(two, one);
+  assert.deepEqual([saved(one).time, saved(one).date], ['24-hour', 'dd/mm/yyyy'], 'each tab\'s own change is kept');
+  answer({ ok: true, status: 200, text: () => Promise.resolve('ok') });
+  await settle();
+  assert.equal(one.localStorage.getItem('conveyor-board-time-sent'), '1', 'the saved Time is marked sent');
+  const kept = Object.fromEntries([STORE, 'conveyor-board-time-sent'].map((k) => [k, one.localStorage.getItem(k)]));
+  const again = v2({ store: kept, serverTime: { time: '24-hour' } });
+  await settle();
+  assert.deepEqual(again.posts, [], 'the next visit sends no Time');
+  assert.deepEqual(again.timeJson, { time: '24-hour' }, 'the server keeps the 24-hour Time');
+});
+
 // Bug it catches: the startup send's answer (sendKeptTime, first: true) marked the Time sent although a newer change,
 // made while that send was out, had failed: the next visit then skipped the newer change.
 test('a startup Time answer does not mark a newer failed change as sent', async () => {

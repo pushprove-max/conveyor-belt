@@ -454,7 +454,9 @@ Preferences, in the top strip, sets how the Board writes times and dates, in thi
 
 All the Board's times and dates use these settings, **Account & Security** and the Belt 3D clock too. A change shows at
 once. The `/units` pane on the Board's machine also uses the last **Time** you set. When the Board cannot send a
-**Time** change to its machine, it sends it again the next time you open the Board in this browser.
+**Time** change to its machine, it sends it again the next time you open the Board in this browser. With two Board tabs
+open, a change in one tab does not undo a choice that you made in the other. **Restore default layout** sets all these
+choices back to the defaults, also the ones that you set in another tab.
 
 Preferences also has **Open at start**: On (the default) or Off. With Off, a Claude Code session start does not open
 the Board in the browser, in any project on this machine. The Board keeps this choice for all browsers, so each one shows the same value.

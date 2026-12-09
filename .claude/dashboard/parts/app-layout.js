@@ -62,12 +62,16 @@
       collapsed: Array.isArray(s.collapsed) ? known(s.collapsed) : d.collapsed, hidden: known(s.hidden).filter(hideable),
     };
   }
+  // This tab's preferences as it last read or saved them (readLayout(), save()). Other tabs share the store and do not
+  // tell this one of their changes.
+  let ownPrefs = {};
   function readLayout() {
     const s = stored();
     // A layout kept before the tabs was the Overview's.
     const kept = s.tabs && typeof s.tabs === 'object' ? s.tabs : { overview: s };
     app.layouts = Object.fromEntries(TABS.map(([t]) => [t, tidy(t, kept[t])]));
     app.prefs = prefsOf(s);
+    ownPrefs = { ...app.prefs };
   }
   // The Time goes to the server (time.json) for the plugin's Build pane on its machine; a send that fails leaves the pane on
   // its own `time` option or the Time sent before. Until the server saves it, this browser keeps the change as not sent
@@ -82,9 +86,13 @@
   }
   // A page with a fixed layout (index.html: parts/ct-shell.js sets app.fixedLayout) saves its preferences alone: the
   // layout kept in the same store (each tab's order, hidden panels, lengths and collapsed ones) stays as it was saved.
+  // A preference this tab did not change since it last read or saved it keeps the stored value: a Date saved here does
+  // not write this tab's old Time over a Time another tab set (the next visit would send that old Time: sendKeptTime).
   function save() {
-    const keep = app.fixedLayout ? stored() : { tabs: app.layouts };
-    try { window.localStorage.setItem(STORE_KEY, JSON.stringify({ ...keep, ...app.prefs })); } catch { /* the layout then lasts for this visit */ }
+    const s = stored(), keep = app.fixedLayout ? s : { tabs: app.layouts }, now = prefsOf(s);
+    const prefs = Object.fromEntries(Object.entries(app.prefs).map(([k, v]) => [k, v === ownPrefs[k] ? now[k] : v]));
+    ownPrefs = { ...app.prefs };
+    try { window.localStorage.setItem(STORE_KEY, JSON.stringify({ ...keep, ...prefs })); } catch { /* the layout then lasts for this visit */ }
   }
   const lay = () => app.layouts[app.tab];
   const shown = () => lay().order.filter((id) => !lay().hidden.includes(id));
@@ -204,12 +212,17 @@
   function expand(id) { if (modules.has(id) && app.layouts[tabOf(id)].collapsed.includes(id)) toggle('collapsed', id, false); }
   // Restore puts the tab in view back as it was by default, with the density, theme, time and date. A page with a fixed
   // layout (index.html) keeps its own order: the default order names the panel in its Action Dock, which the grid then took.
+  // Every default is saved, also one this tab already had (no kept preference: save()), over a choice another tab made;
+  // a Time another tab set goes back to the server too (change() sends only this tab's own new Time).
   function reset() {
+    const mine = app.prefs.time, kept = prefsOf(stored()).time;
     change(() => {
       const d = defaults(app.tab);
       app.layouts[app.tab] = app.fixedLayout ? { ...d, order: lay().order } : d;
       app.prefs = { ...PREFS0 };
+      ownPrefs = {};
     }, `Default layout of ${TABS.find((x) => x[0] === app.tab)[1]} restored`);
+    if (mine === PREFS0.time && kept !== PREFS0.time) sendTime();
   }
 
   // ---- a panel's length ----
