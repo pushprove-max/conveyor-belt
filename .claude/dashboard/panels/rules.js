@@ -295,7 +295,8 @@
   // project was picked goes to the project the change was made in, never to the one picked since. A whole order is
   // built from the pins shown: while a change from the Board to the same project is out, it and an unpin wait (DASH_APP.control). again: the Undo the line keeps when the host refuses a step (an Undo refused as the pins changed since, to click again). told(rec): the line when all are done, from the host's last record (null: none), in place of the forecast one when it gives one (Order first: how many pins are still held).
   function run(steps, what, done, undo, to, again, told) {
-    if (!(steps = orderBack(steps))) return Promise.resolve(false);  // an Undo of Order first, from the newest pins
+    const notes = [];  // an Undo of Order first: which issues its holds left queued (orderBack), the line when all are done
+    if (!(steps = orderBack(steps, notes))) return Promise.resolve(false);  // an Undo of Order first, from the newest pins
     const repo = to || S.d.repo;
     if (S.busy || (steps.some((x) => x[0] === 'order' || x[0] === 'unpin') && window.DASH_APP.control.out(repo))) return wait();  // refused: its Wait keeps the Undo that line had, as nothing was undone
     // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out; asked from the setup, each action goes with setup: true (post()).
@@ -385,7 +386,7 @@
         undo = lanesFrom(undo, left); const held = lanesLeft(undo, left), u = undo && undo.length && repo === S.d.repo ? () => undoAsk(undo, lanesStill(undo, held, () => undoRun(undo, what, repo, u)), repo) : null;
         lastWrite(what, undo || null, repo, held);
         if (done && repo === S.d.repo) done();
-        tell((told && told(left)) || 'Done. Queue forecast updates in about a minute.', u);  // u: kept by a refused Undo (again)
+        tell((told && told(left)) || notes.join(' ') || 'Done. Queue forecast updates in about a minute.', u);  // u: kept by a refused Undo (again)
       }
       return free(ok);
     }, () => { tell('Not done: the host did not answer.'); return free(false); });

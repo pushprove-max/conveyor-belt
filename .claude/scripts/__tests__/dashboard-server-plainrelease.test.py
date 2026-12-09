@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""POST /control's release --plain (Order first's release, parts/rules-produce.js), through dashboard_server.py's
-handler in this process (dashboard_handlers.py): the answer is the host's whole output, the engine's line that names the
-issues it released and then the record, not the last line alone. The conveyor.sh stub prints a record for each
+"""POST /control's release --plain (Order first's release, parts/rules-produce.js) and hold --released (its Undo's
+hold), through dashboard_server.py's handler in this process (dashboard_handlers.py): the answer is the host's whole
+output, the engine's line that names the issues it released or held and then the record, not the last line alone. The conveyor.sh stub prints a record for each
 control call."""
 import unittest
 
@@ -23,6 +23,19 @@ class PlainRelease(unittest.TestCase):
         self.assertEqual((out.status, out.text, calls()),
                          (200, '{"mode":"run"}\n{"mode":"run"}', f'CONVEYOR_MAIN={HM} control release --plain 5 6\nCONVEYOR_MAIN={HM} control'),
                          f'plain_release_answer_whole: POST /control release --plain 5 6 answered {out!r}, calls {calls()!r}')
+
+    def test_released_hold_is_sent_and_answered_whole(self):
+        # Bug it catches: Undo of Order first's hold --released <time> (the hold the host makes only of issues no other
+        # tab held or queued again since) was refused as no hold of issue numbers, or answered with the record alone,
+        # so the Board could not say which issues stayed queued. A time of any other shape is still refused.
+        fresh_control()
+        out = dh.ctl(act('hold', '--released', '2026-01-01T00:00:00Z', '5', '6'), self.ct)
+        self.assertEqual((out.status, out.text, calls()),
+                         (200, '{"mode":"run"}\n{"mode":"run"}', f'CONVEYOR_MAIN={HM} control hold --released 2026-01-01T00:00:00Z 5 6\nCONVEYOR_MAIN={HM} control'),
+                         f'released_hold_answer_whole: POST /control hold --released 2026-01-01T00:00:00Z 5 6 answered {out!r}, calls {calls()!r}')
+        fresh_control()
+        out = dh.ctl(act('hold', '--released', 'soon', '5'), self.ct)
+        self.assertEqual((out.status, calls()), (400, ''), f'released_hold_bad_time: POST /control hold --released soon 5 answered {out!r}, calls {calls()!r}')
 
 
 if __name__ == '__main__':

@@ -93,7 +93,11 @@ def control_ok(body):
             and isinstance(body['args'], list) and all(isinstance(a, str) for a in body['args'])):
         return False
     a, v = body['action'], body['args']
-    n = len(v := v[1:] if a == 'release' and v[:1] == ['--plain'] else v)  # Order first's release --plain <issue>...: as release
+    # Order first's release --plain <issue>...: as release; its Undo's hold --released <UTC time> <issue>...: as hold
+    released = a == 'hold' and v[:1] == ['--released']
+    if released and not (len(v) > 2 and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', v[1])):
+        return False
+    n = len(v := v[1:] if a == 'release' and v[:1] == ['--plain'] else v[2:] if released else v)
     issues = lambda lo, hi: lo <= n <= hi and all(ISSUE.fullmatch(x) for x in v)
     if a in ('pause', 'resume', 'stop', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop'):  # the Self-heals tab's "Check which are fixed" and "Fix comments", and their stops of the run the first click confirmed (healscheckstart()'s and healsfixstart()'s id: 12 hex digits)
         return n == 0 if a not in ('heals-check-stop', 'heals-fix-stop') else n == 1 and re.fullmatch(r'[0-9a-f]{12}', v[0]) is not None

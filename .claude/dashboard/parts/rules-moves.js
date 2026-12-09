@@ -17,7 +17,14 @@
   const MOVES = { release: 'Not queued', hold: 'Not held', unlabel: 'Label not removed' };  // the start of each error
   const moveOf = (n) => S.moved.get(`${S.d.repo}#${n}`) || null;
   const pendingMove = (n) => { const m = moveOf(n); return m && !m.error ? m : null; };
+  // The Undo of Order first's hold --released <time> <issue>... (orderBack) marks none, and drops the release mark
+  // Order first left on each issue it names: the host leaves out each one held or queued again since, which a hold mark
+  // would show as not held, and the issues it holds again would show that release as not queued, both false errors.
   function moveMark(repo, action, args, o) {
+    if (action === 'hold' && list(args)[0] === '--released') {
+      list(args).slice(2).forEach((n) => { const k = `${repo}#${Number(n)}`, m = S.moved.get(k); if (m && m.action === 'release') S.moved.delete(k); });
+      return;
+    }
     const a = list(args);
     (action === 'unlabel' ? a.slice(0, 1) : a).forEach((n) => S.moved.set(`${repo}#${Number(n)}`,
       Object.assign({ repo, issue: Number(n), action, labels: action === 'unlabel' ? a.slice(1) : [], out: false, at: null, rec: null, error: null }, o)));
@@ -208,11 +215,12 @@
   // One action to the page's host, for the project named: {ok, said, rec, at}. at: when the page's host had the
   // answer (X-Answered-At: its clock, in whole seconds rounded up), in ms, or null. setup: an action of the Setup box,
   // sent with setup: true, which the host refuses when it changes a rule the record confirmed before (setup_rules(),
-  // dashboard_server_base.py). Order first's release --plain is answered with two lines (dashboard_server_handler.py):
-  // the host's line, which names the issues it released, as said, then the record.
+  // dashboard_server_base.py). Order first's release --plain, and its Undo's hold --released, are answered with two
+  // lines (dashboard_server_handler.py): the host's line, which names the issues it released or held, as said, then the record.
   function post(action, args, repo, setup) {
     return S.ctx.post('control', Object.assign({ action, args, repo }, setup ? { setup: true } : {})).then((r) => r.text().then((t) => {
-      const whole = String(t).trim(), two = action === 'release' && list(args)[0] === '--plain' && r.ok ? whole.split('\n') : [];
+      const lined = (action === 'release' && list(args)[0] === '--plain') || (action === 'hold' && list(args)[0] === '--released');
+      const whole = String(t).trim(), two = lined && r.ok ? whole.split('\n') : [];
       const [said, body] = two.length === 2 ? two : [whole, whole];
       let rec;
       try { rec = JSON.parse(body); } catch { rec = null; }

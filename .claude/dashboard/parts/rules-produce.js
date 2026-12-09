@@ -446,15 +446,30 @@
   const heldIn = (rec) => (rec && typeof rec === 'object' && Array.isArray(rec.held) ? rec.held.map(String) : null);
   // The issues a `release --plain` released, from the host's line (`conveyor: control release --plain <issues>: saved`,
   // control(), conveyor/lib/control.sh: only those it released under its lock), or null for any other text.
-  const plainReleased = (line) => {
-    const m = /^conveyor: control release --plain((?: [1-9][0-9]{0,8})*): saved$/.exec(typeof line === 'string' ? line : '');
+  const hostNamed = (head, line) => {
+    const m = new RegExp(`^conveyor: control ${head}((?: [1-9][0-9]{0,8})*): saved$`).exec(typeof line === 'string' ? line : '');
     return m ? m[1].split(' ').filter(Boolean) : null;
+  };
+  const plainReleased = (line) => hostNamed('release --plain', line);
+  // A time of the record's released entries (`control release` writes it in whole seconds, UTC).
+  const RELEASED_AT = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/;
+  // When the record rec shows the issue n released (released.<n>: its time, or {at, sum} for an issue not the owner's,
+  // conveyor/lib/control.sh) and not held; else null: held again, or with no time it can read.
+  const releasedAt = (rec, n) => {
+    const held = heldIn(rec), r = rec && rec.released && typeof rec.released === 'object' ? rec.released[n] : null;
+    const at = r && typeof r === 'object' ? r.at : r;
+    return held && !held.includes(n) && typeof at === 'string' && RELEASED_AT.test(at) ? at : null;
   };
   // The batches of Order first's `release --plain` (bulk): frees(rec, left) sends those of left that rec still holds as
   // a plain hold, RELEASE_MAX at a time, each chosen from the answer to the one before. Its Undo (orderUndo) holds again
   // those the host's line names (plainReleased), not those its record no longer holds: an issue another tab queued
   // after the answer the batch was chosen from is skipped by the host, and that Queue stays. A line it cannot read
-  // names none, so the Undo holds none of that batch again.
+  // names none, so the Undo holds none of that batch again. Each one is held again with the time the record read after
+  // the release shows it released (`hold --released <time>`), and the host holds again only those still released at
+  // that time and not held, so a hold or a Queue from another tab after that read stays (orderBack). That read is a
+  // second call: another tab can hold, or hold and queue, an issue of the batch before it. One it shows held is left
+  // out. The release wrote one time for all its issues and kept the lock until that second ended (control(),
+  // conveyor/lib/control.sh), so a later release has a later time: only the issues of the earliest time are held again.
   function plainFrees(orderUndo) {
     let reheld = 0;  // the holds orderUndo has, ahead of its order-back
     const frees = (rec, left) => {
@@ -462,8 +477,14 @@
       const changed = (n) => rel[n] && typeof rel[n] === 'object' && rel[n].changed != null;
       const now = left.filter((n) => held.includes(n) && !changed(n)), first = now.slice(0, RELEASE_MAX);
       return first.length ? [['release', ['--plain'].concat(first), (res) => {
-        const got = plainReleased(res.said) || [], freed = first.filter((n) => got.includes(n));
-        if (freed.length) { orderUndo.splice(reheld, 0, ['hold', freed]); reheld += 1; }
+        const got = plainReleased(res.said) || [], at = new Map();
+        first.filter((n) => got.includes(n)).forEach((n) => {
+          const t = releasedAt(res.rec, n);
+          if (t) at.set(t, (at.get(t) || []).concat(n));
+        });
+        // The times are of one form (RELEASED_AT), so the text order is the time order.
+        const t = Array.from(at.keys()).sort()[0];
+        if (t) { orderUndo.splice(reheld, 0, ['hold', ['--released', t].concat(at.get(t))]); reheld += 1; }
         return frees(res.rec, now.slice(RELEASE_MAX));
       }]] : [];
     };
@@ -521,10 +542,27 @@
   // page saved: sent, it would drop each pin set since, so the last change here keeps it with no Undo (isUndo, Rules).
   // The newest pins are those of the project on screen: an
   // Undo for another project is refused before it comes here (undoAsk).
-  function orderBack(steps) {
+  // Its holds, ['hold', ['--released', <time>, <issue>...]] (plainFrees), are sent as they are: the host holds again
+  // only those its record, under its lock, does not hold and shows released at that time, and its line names those.
+  // Each one it leaves out (held or queued again since, in another tab) goes in notes, as the line after the Undo.
+  // A hold --released of any other shape is refused, and nothing is sent: null.
+  function orderBack(steps, notes = []) {
     const ids = (t) => { try { const v = JSON.parse(t); return Array.isArray(v) && v.every((n) => typeof n === 'string' && /^[\w.-]+$/.test(n)) ? v : null; } catch { return null; } };
     const out = [];
     for (const s of steps) {
+      if (s[0] === 'hold' && s[1][0] === '--released') {
+        const [, t, ...ns] = s[1];
+        if (!RELEASED_AT.test(t || '') || !ns.length || !ns.every((n) => /^[1-9][0-9]{0,8}$/.test(n))) { say(`Not done: this Undo cannot be read: ${JSON.stringify(s)}.`); return null; }
+        out.push([s[0], s[1], (res) => {
+          const got = hostNamed(`hold --released ${t}`, res.said), kept = got ? ns.filter((n) => !got.includes(n)) : [];
+          if (kept.length) {
+            const it = kept.length === 1 ? 'it' : 'them';
+            notes.push(`Done. ${kept.map((n) => `#${n}`).join(', ')} ${kept.length === 1 ? 'stays' : 'stay'} queued: ${kept.length === 1 ? 'it was' : 'they were'} held or queued again after Order first, so Undo did not hold ${it} again.`);
+          }
+          return null;
+        }]);
+        continue;
+      }
       if (s[0] !== 'order-back') { out.push(s); continue; }
       const [was, ns] = Array.isArray(s[1]) && s[1].length === 2 ? s[1].map(ids) : [null, null];
       if (!was || !ns || !ns.length) { say(`Not done: this Undo cannot be read: ${JSON.stringify(s)}.`); return null; }

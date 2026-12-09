@@ -1646,7 +1646,8 @@ outside the project opened, and your hold that came back when someone changed th
 stays even when it comes back while **Order first** is still queueing issues. The line
 after **Order first** says how many of the pinned issues are still held. **Undo** of that **Order first** holds again
 the issues that it queued, then puts back the pins. It does not hold an issue that you queued in another tab while
-**Order first** was still queueing issues. The tag **Pinned, still held** on a row of **All open issues** and
+**Order first** was still queueing issues. It also does not hold an issue that you held or queued again in another tab
+after **Order first** queued it: the line after **Undo** names each issue that stays queued. The tag **Pinned, still held** on a row of **All open issues** and
 on a card of **Held and queued issues** shows an issue that has a pin and that you still hold. Conveyor does not build
 it until you queue it.
 

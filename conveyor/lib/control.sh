@@ -1625,13 +1625,13 @@ occheck() { # <the host's OpenCode models, a JSON list, or null> <model> [effort
 # ctlsaid: that one line, also printed by commands/control.sh for a hold or release of card ids and issue numbers.
 ctlsaid() { local IFS=' '; printf 'conveyor: control %s: saved\n' "$*"; } # <action> [arguments]
 control() { # [action [arguments]]
-  local c a=${1:-} f=. new x o ag es bx sz by said top=0 p='' open='' hc='' ma='' lw=() rl=()
+  local c a=${1:-} f=. new x o ag es bx sz by said top=0 p='' open='' hc='' ma='' pw='' lw=() rl=()
   c=$(ctl) || return 1
   setupkept "$c" || return 1
   [ $# = 0 ] || shift
   # An action's one line on success, its arguments as given (some branches below change $@).
   said=$(ctlsaid "$a" "$@")
-  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release [--plain] <issue>... | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold [--released <UTC time>] <issue>... | release [--plain] <issue>... | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -1742,7 +1742,19 @@ control() { # [action [arguments]]
     # with no new yes. Bug: the next card's relbody() refused the issue the owner had said yes to.
     # Any other hold (the owner's) leaves out each umbrella a split holds already (splitholds()): it is held, and its
     # entry stays. Bug: the owner's `control hold` of such an umbrella took the entry out, with the same outcome.
-    hold) [ $# != 0 ] && nums "$@" || { bad; return; }
+    # hold --released <UTC time> (the Board's Undo of Order first: orderBack(), parts/rules-produce.js): of the issues
+    # named, only those the record read here, under the lock, does not hold and shows released at that time (released
+    # .<n>, or its at) are held; the others stay as they are. Another tab that held or queued one again after Order
+    # first released it has its say: that hold or Queue stays. Its line names only the issues it held
+    # (`conveyor: control hold --released <time> 7 9: saved`); with none, the record is not changed.
+    hold) if [ "${1:-}" = --released ]; then
+        [ $# -gt 2 ] && [[ $2 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] && nums "${@:3}" || { bad; return; }
+        x=$(jq -r --arg t "$2" '.held as $h | (.released // {}) as $r | [$ARGS.positional[] | select((tonumber | IN($h[]) | not)
+          and ($r[.] | if type == "object" then .at else . end) == $t)] | join(" ")' --args "${@:3}" <<<"$c") || return 1
+        read -r -a rl <<<"$x"; said=$(ctlsaid "$a" --released "$2" "${rl[@]}")
+        [ ${#rl[@]} != 0 ] || { printf '%s\n' "$said"; return 0; }; set -- "${rl[@]}"; rl=()
+      fi
+      [ $# != 0 ] && nums "$@" || { bad; return; }
       if [ "${CONVEYOR_HOLDBY:-}" != split ]; then x=$(splitholds "$c" "$@") || return 1
         [ -z "$x" ] || { x=" $(cut -f1 <<<"$x" | tr '\n' ' ')"; for o in "$@"; do [[ $x == *" $o "* ]] || rl+=("$o"); done
           [ ${#rl[@]} != 0 ] || { printf '%s\n' "$said"; return 0; }; set -- "${rl[@]}"; }
@@ -1799,7 +1811,9 @@ control() { # [action [arguments]]
     # lib/pick.sh) are released; the others stay as they are, with no line. The Board picks them from a record it read
     # before, and a hold set again after an edit since then must stay. With none left, the record is not changed. Its
     # line names only the issues it released (`conveyor: control release --plain 7 9: saved`, none: `... --plain: saved`):
-    # the Board's Undo holds again those alone, never one another tab released in the meantime.
+    # the Board's Undo holds again those alone, and only while the record still shows them released at the one time it
+    # wrote for them all (pw; hold --released, above). It keeps the lock until that second ends (below), so a later
+    # release of one of them (another tab's hold and Queue) writes a later time, never that one.
     # now <issue> (the owner's): the issue goes in the record's now list, which the loop's next pick takes first, beyond
     # the cap when no slot is free (turnpick(), lib/run.sh), and it is released as release releases it (below, with its
     # date and its log line), and the loop is woken. A refusal (nowrefuse()) changes nothing.
@@ -1820,7 +1834,9 @@ control() { # [action [arguments]]
         x=$(jq -r '.held as $h | (.released // {}) as $r | [$ARGS.positional[] | select((tonumber | IN($h[]))
           and (($r[.] | type) != "object" or $r[.].changed == null))] | join(" ")' --args "$@" <<<"$c") || return 1
         read -r -a rl <<<"$x"; said=$(ctlsaid "$a" --plain "${rl[@]}")
-        [ ${#rl[@]} != 0 ] || { printf '%s\n' "$said"; return 0; }; set -- "${rl[@]}"; }
+        [ ${#rl[@]} != 0 ] || { printf '%s\n' "$said"; return 0; }; set -- "${rl[@]}"
+        [[ ${CONVEYOR_NOW:-} =~ ^[0-9]+$ ]] && pw=$CONVEYOR_NOW || printf -v pw '%(%s)T' -1
+        local -x CONVEYOR_NOW=$pw; }
       [ $# != 0 ] && nums "$@" || { bad; return; }
       # The owner's release (no CONVEYOR_RELEASEBY) of an umbrella a split holds is refused (splitrefuse()), whatever
       # the Board showed when Queue was pressed: the umbrella is never queued; its slices are.
@@ -2085,6 +2101,10 @@ control() { # [action [arguments]]
     && jq -e 'arrays | length > 0' <<<"${x:-null}" >/dev/null 2>&1; then echo "warning: $SPINESKIPOFF" >&2; fi
   # With no action, the record as it now stands; an action prints its one line: a caller that needs the record reads
   # it with `control` after the action (a whole record of hundreds of held issues filled the Foreman's context).
+  # A release --plain that released issues at pw holds the lock (the caller's) until that second ends: a write in the
+  # same second would date a release of the same issue with that time, and its Undo would hold that issue again.
+  [ -z "$pw" ] || ! x=$(jq -rn --argjson t "$pw" '$t + 1 - now | [., 1] | min | if . > 0 then . * 1000 | ceil / 1000 else 0 end') \
+    || sleep "$x"
   if [ -z "$a" ]; then printf '%s\n' "$new"; else printf '%s\n' "$said"; fi
 }
 # control()'s write of an action it makes with jq (not CTLPY): the change f of the record c as read, checked for its

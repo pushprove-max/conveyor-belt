@@ -35,14 +35,17 @@ function orderFirst(issues) {
   vm.runInContext(read('parts/rules-produce.js'), c);
   const sent = {}, rec = { mode: 'run', order: [], held: issues.map(Number) };
   const list = (v) => (Array.isArray(v) ? v : []);
-  const { bulk } = factory({ RELEASE_MAX: 50, S: { picked: new Set() }, list, ctl: () => rec, plural: (n, a, b) => `${n} ${n === 1 ? a : b}`,
+  const { bulk, orderBack } = factory({ RELEASE_MAX: 50, S: { picked: new Set() }, list, ctl: () => rec, plural: (n, a, b) => `${n} ${n === 1 ? a : b}`,
     say: () => {}, run: (steps, what, done, back) => Object.assign(sent, { steps, back }) });
-  bulk('order', issues.map((n) => ({ issue: Number(n), plainHold: true })));
-  return sent;
+  if (issues.length) bulk('order', issues.map((n) => ({ issue: Number(n), plainHold: true })));
+  return Object.assign(sent, { orderBack });
 }
 const nums = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => String(a + i));
 const plainSaid = (ns) => `conveyor: control release --plain${ns.map((n) => ` ${n}`).join('')}: saved`;
 const plain = (v) => JSON.parse(JSON.stringify(v));  // the vm's arrays as this realm's
+// The record's released entries (conveyor/lib/control.sh): when the host released each issue.
+const T1 = '2026-01-02T03:04:05Z', T2 = '2026-01-02T03:04:09Z';
+const stamps = (ns, at) => Object.fromEntries(ns.map((n) => [n, at]));
 
 // Bug it catches: Order first of 51 held issues sends two releases of at most 50. Another tab queues #51 after the
 // first release's answer and before the second release: the host skips #51 under its lock and answers success. The
@@ -51,12 +54,39 @@ test('bulk order: Undo does not hold again an issue another tab queued between t
   const all = nums(1, 51), { steps, back } = orderFirst(all);
   const first = steps[0][2]({ rec: { mode: 'run', order: all.map(Number), held: all.map(Number) } });
   assert.deepEqual(plain(first.map((s) => s.slice(0, 2))), [['release', ['--plain', ...nums(1, 50)]]]);
-  const second = first[0][2]({ rec: { mode: 'run', held: [51] }, said: plainSaid(nums(1, 50)) });
+  const second = first[0][2]({ rec: { mode: 'run', held: [51], released: stamps(nums(1, 50), T1) }, said: plainSaid(nums(1, 50)) });
   assert.deepEqual(plain(second.map((s) => s.slice(0, 2))), [['release', ['--plain', '51']]]);
   // The other tab's Queue took #51 first: this release released none, and the host's line names none.
   assert.deepEqual(plain(second[0][2]({ rec: { mode: 'run', held: [] }, said: plainSaid([]) })), []);
   const holds = plain(back.filter((s) => s[0] === 'hold'));
-  assert.deepEqual(holds, [['hold', nums(1, 50)]], `the Undo holds ${JSON.stringify(holds)}`);
+  assert.deepEqual(holds, [['hold', ['--released', T1, ...nums(1, 50)]]], `the Undo holds ${JSON.stringify(holds)}`);
+});
+
+// Bug it catches: Order first of 51 held issues. After the first release frees #1, another tab holds #1 before the
+// host's record read, then queues #1 before the second batch ends. The receipt names #1, so the Undo held #1 again and
+// undid that Queue. The Undo holds only an issue the record shows released by this release, and only while the host
+// still finds that same release under its lock (hold --released, conveyor/lib/control.sh); it says which stayed queued.
+test('bulk order: Undo does not hold again an issue another tab held and queued after Order first released it', () => {
+  const all = nums(1, 51), { steps, back } = orderFirst(all);
+  const first = steps[0][2]({ rec: { mode: 'run', order: all.map(Number), held: all.map(Number) } });
+  // The record read after the first release: the other tab held #1 again in between.
+  const second = first[0][2]({ rec: { mode: 'run', held: [1, 51], released: stamps(nums(2, 50), T1) }, said: plainSaid(nums(1, 50)) });
+  second[0][2]({ rec: { mode: 'run', held: [], released: Object.assign(stamps(nums(2, 50), T1), { 1: T2, 51: T2 }) }, said: plainSaid(['51']) });
+  const holds = plain(back.filter((s) => s[0] === 'hold'));
+  assert.deepEqual(holds, [['hold', ['--released', T1, ...nums(2, 50)]], ['hold', ['--released', T2, '51']]],
+    `the Undo holds ${JSON.stringify(holds)}`);
+});
+
+// Bug it catches: the other tab queued #2 after the record read, so only the host can tell. The Undo's hold of #2 and
+// #3 is answered with a line that names #3 alone; the line after Undo said Done and nothing of #2, which stays queued.
+test('orderBack: the Undo of Order first says which issues stayed queued', () => {
+  const { orderBack } = orderFirst([]), notes = [];
+  const sent = orderBack([['hold', ['--released', T1, '2', '3']]], notes);
+  assert.deepEqual(plain(sent.map((s) => s.slice(0, 2))), [['hold', ['--released', T1, '2', '3']]]);
+  sent[0][2]({ said: `conveyor: control hold --released ${T1} 3: saved` });
+  assert.deepEqual(plain(notes), ['Done. #2 stays queued: it was held or queued again after Order first, so Undo did not hold it again.']);
+  // A hold --released with no time it can read is refused whole: nothing is sent.
+  assert.equal(orderBack([['hold', ['--released', 'soon', '2']]], []), null);
 });
 
 // Bug it catches: post() (parts/rules-moves.js) read the two-line answer of release --plain (the host's line, then the
@@ -67,10 +97,16 @@ test('post: release --plain gives the host line as said and the record as rec', 
   const c = vm.createContext({ DASH_APP: { part: (name, f) => { if (name === 'rules-moves') factory = f; } } });
   c.window = c;
   vm.runInContext(read('parts/rules-moves.js'), c);
-  const answer = `${plainSaid(['7'])}\n{"mode":"run","held":[]}`;
+  let answer = `${plainSaid(['7'])}\n{"mode":"run","held":[]}`;
   const response = { ok: true, status: 200, headers: { get: () => null }, text: async () => answer };
   const { post } = factory({ ROWCOPY: { healbatch: ['Heals batch'] }, list: (v) => (Array.isArray(v) ? v : []),
     S: { ctx: { post: async () => response } } });
   const res = await post('release', ['--plain', '7'], 'o/r');
   assert.deepEqual(plain({ said: res.said, rec: res.rec }), { said: plainSaid(['7']), rec: { mode: 'run', held: [] } });
+  // The Undo's hold --released is answered the same way; read as one JSON text, it named no issue held, so the line
+  // after Undo said each one stayed queued.
+  const heldSaid = `conveyor: control hold --released ${T1} 7: saved`;
+  answer = `${heldSaid}\n{"mode":"run","held":[7]}`;
+  const again = await post('hold', ['--released', T1, '7'], 'o/r');
+  assert.deepEqual(plain({ said: again.said, rec: again.rec }), { said: heldSaid, rec: { mode: 'run', held: [7] } });
 });
