@@ -282,7 +282,7 @@ A word wider than the pane breaks between whole characters.
   one project has figures or a snapshot cannot be read. A project whose snapshot has no
   rates shows no figures.
 - **The count band**, between two rules: `4 ON BELT · 0 READY · 5 WAITING · 0 NEEDS YOU`. `READY` counts the issues
-  that the loop can pick now. `WAITING` counts the issues that wait on another card.
+  that the loop can pick now. An issue that waits for a release is not in this count. `WAITING` counts the issues that wait on another card.
   When the line is wider than the pane, the dots lose their spaces. When it is still too wide, the band wraps to two
   lines: `ON BELT` and `READY` on the first, `WAITING` and `NEEDS YOU` on the second. `NEEDS YOU` is not cut off.
   With an open follow-up, the follow-ups figures of the `/units` head show on a line of their own under the band
@@ -329,7 +329,8 @@ A word wider than the pane breaks between whole characters.
   slots`; the same count as the `ON THE BELT` head). When cards on the belt wait and do
   no work (for another card, for main to change, for the machine's hold or for their CLI to come back), the number of these cards comes after the slots: `bookstore · 4/4
   slots · 2 waiting`. With no waiting card, the header has no waiting count. In a narrow pane where the count does not
-  fit, the header, the dim line of each other project and the legend show no waiting count and no `‖ waiting`. One row for each card on the belt: the issue (`#486`; a part of a parent issue `#636 of #647`). A card with no issue shows its kind and its parent:
+  fit, the header, the dim line of each other project and the legend show no waiting count and no `‖ waiting`. One row for each card on the belt: the issue (`#486`; a part of a parent issue `#636 of #647`). When the ID of a part
+  with its parent is wider than 12 columns, the row shows the issue alone (`#1373`, not `#1373 of #1372`). A card with no issue shows its kind and its parent:
   `fu #1571` for a review follow-up of #1571, `sp #1453 (2/3)` for part 2 of the 3 parts of a split of #1453
   (`sp #1453` when the snapshot does not give the part's place in the split, or when the ID with its `(n/of)` is wider
   than 16 columns), `red <commit>` (the
@@ -359,13 +360,17 @@ A word wider than the pane breaks between whole characters.
   with only test file counts shows a bar of its test files run of all: `▰▰▰▱▱▱▱▱▱▱ 3/9 files`. This bar needs a total of
   test files above 0. A card with neither, or with test files run and no known total, shows its command or its step.
   A card that waits for the landing turn names the card that has it by its ID, as the tables do:
-  `fu #1590 lands first (landing turn)`, or `#1590 next batch (has the landing turn)`. In a narrow pane, such a row
+  `fu #1590 lands first (landing turn)`, or `#1590 next batch (has the landing turn)`. When the turn moves to a card
+  that the snapshot does not name yet, the row finds that card on the belt, or else shows `card <N>`, with the number
+  its card id ends in. In a narrow pane, such a row
   leaves out the time when the time would cut that ID or the first letter of the word after it (`lands` or `next`). If
   the row still cuts them, the card's own ID leaves out its parent issue (`#1596`, not `#1596 of #1600`). If the row
   cuts them after that, it cuts the ID of the card that has the turn (`fu #1596  red 19e3… l…`). The live line on the belt
   says the same.
-- **PICK ORDER**: on the right, `next 5 of 7` when more than five issues are ready (with `+` when a project listed its
-  full ten), else how many the loop can pick now (`2 ready`). Under it, the next five issues in pick order, numbered,
+- **PICK ORDER**: on the right, `next 5 of 7` when more than five issues are ready, else how many the loop can pick now
+  (`2 ready`). An issue that waits for a release is not in this count. A `+` after the count (`next 5 of 7+`, `2+ ready`)
+  means a project listed its full ten, so more issues can be ready after them.
+  Under it, the next five issues in pick order, numbered,
   each with its issue (and project when the pane shows more than one), its title cut to fit and its priority
   right-aligned (`P0` and `P1` in the needs-you colour), then `follow-up` or `retried` when it is one. An issue the
   machine holds back says why on a line under it (`waiting for a machine slot: …`). An issue that waits for a
@@ -381,8 +386,8 @@ A word wider than the pane breaks between whole characters.
   with `a Depends on line not in the form Depends on: #N` under `Requires`. Such a line is a `Depends on:` line that is
   not a list of issues and not one card ID (`Depends on: #12 13`), or a line that names a `#N` in a near form (`Depends on #12`). A list
   such as `Depends on: #7, #9` is correct and shows no such row. Correct the held line in the issue. In QUEUE, when every issue
-  waits on another, the line says `nothing can be picked: waiting for` and the issues they wait on. When a card with no
-  GitHub issue can be picked now, it says `no issue can be picked: waiting for` in its place. With nothing ready and
+  waits on another, the line says `no issue can be picked: waiting for` and the issues they wait on. A card with no
+  GitHub issue can still be picked then. With nothing ready and
   nothing waiting it reads `the queue is empty`, and with a queue GitHub did not list, `not read: GitHub did not list the
   issues`. Then the count of cards with no GitHub issue, and the follow-up cards to build next, as under QUEUE in
   `/units`. The held-back line follows. Such issues count there as `bad Depends on` (`held back: 1 bad Depends on ·
@@ -811,7 +816,7 @@ Then three reads on this machine:
   on, `/units` does not take the feed's map,
   also when the Board reads this machine, and a line under the board says `units: the
   test map is not shown: this project's engine is too old to say which machine the map is on; move plugin.commit in
-  .conveyor/project.json to a newer engine`.
+  .conveyor/project.json to a commit of v1.12.0 or later`. While that line shows, `/units` shows no test map.
 - The Research lane's last activity: the newest write to a Claude session log of its folder
   (`~/.claude/projects/<that path with dashes>/*.jsonl`, under `$CLAUDE_CONFIG_DIR` in place of `~/.claude` when that
   is set; a name over 200 characters is cut to its first 200, a dash and a hash, as Claude Code names the folder); it

@@ -209,7 +209,8 @@ let dataOver: string | null = null
 // testMap: the feed's board carries the test map when the fetch named its record (mapRec, boardOfFeed) and the feed is
 // of the machine the fetch's maphost line names; a host's board, and a feed's with no mapRec, of another machine or
 // with its stream down, has none: the fetch's testmap line gives it then, and a feed's
-// board laid over the state keeps it.
+// board laid over the state keeps it. A feed's board with OLD_MAP_FETCH has a null one: laid over the state, it clears
+// the map, as the note says it is not shown.
 type Board = Pick<State, 'snap' | 'note' | 'notes' | 'host'> & Partial<Pick<State, 'testMap'>>
 const withDataOver = (b: Board): Board => {
   const over = dataOver

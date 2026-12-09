@@ -141,7 +141,10 @@ def running(f, r, rd):
         ts = [x for x in (r["rerun"].get("since"), at, todate(lg) if lg is not None else None) if isinstance(x, str) and x]
         r = {**r, "rerun": {**r["rerun"], "done": p["done"], "failed": p["failed"], "files": p["files"], "at": max(ts) if ts else None}}
     cn = r.get("counts")
-    r = {k: v for k, v in {**r, **(cn if isinstance(cn, dict) else p)}.items() if k != "counts"}
+    # A suite result release kept from the run it took over (suiteResult, relstart() in commands/release-prep.sh) keeps
+    # that run's counts, the cases judged flaky left out: the worktree's logs still count those as failed.
+    kept = {} if r.get("suiteResult") in ("passed", "failed") else p
+    r = {k: v for k, v in {**r, **(cn if isinstance(cn, dict) else kept)}.items() if k != "counts"}
     if r.get("main") is not None and h and r["main"] != h:
         r["moved"] = True
     return r

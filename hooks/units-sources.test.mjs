@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0
+// /units and the pane as hooks/sources.ts draws them from a snapshot: each case names the bug it catches.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import './ts-load.mjs'
+import { fetchedOf } from './units-fetch-lines.mjs'
+
+const { activityModel, boardOf, boardOfFeed, matrixModel, OLD_MAP_FETCH, paneParts, parseFetch, pickModel, queueModel, tableText } = await import('./sources.ts')
+const { cols, plain } = await import('./elements.ts')
+
+const NOW = Date.UTC(2026, 11, 8, 18, 0, 0)
+const ago = min => new Date(NOW - min * 60_000).toISOString()
+const SNAP = {
+  time: ago(0), day: '2026-12-08', needsYou: { waiting: [], blocked: [] }, belt: [], queue: { next: [] }, landed: [], health: {},
+  cost: { today: 0, week: 0, perLanded: null, landedAfter: {}, unpricedSteps: 0 },
+}
+const state = snap => ({ now: NOW, ...boardOf(parseFetch(fetchedOf({ ...SNAP, ...snap }))), limit: null, fast: { state: 'unread' }, research: { state: 'none' } })
+const text = lines => lines.map(plain).join('\n')
+
+test('a BUILD MATRIX row of a four-digit part of a four-digit parent keeps its ID within 12 columns', () => {
+  // Bug: the row's ID was `#1373 of #1372` (14 columns) and widened the ID column of every row past its limit.
+  const belt = [{ card: 'c20261122T164516-bookstore-1373', issue: 1373, umbrella: 1372, title: 'Part', step: 'build', stepAt: ago(3) },
+    { card: 'c20261122T164517-bookstore-636', issue: 636, umbrella: 647, title: 'Small part', step: 'build', stepAt: ago(2) }]
+  const s = state({ belt })
+  const rows = matrixModel(s, s.snap, 100, 0).map(plain)
+  const big = rows.find(l => l.startsWith('#1373')), small = rows.find(l => l.startsWith('#636'))
+  assert.ok(big && small, `no row of both parts in:\n${rows.join('\n')}`)
+  assert.ok(!big.includes('of #1372'), `the 14-column ID is drawn: ${big}`)
+  // The ID column's width: the head's `ID` padded to the widest ID, then two spaces.
+  const head = rows.find(l => l.startsWith('ID ')) ?? ''
+  assert.ok(cols(head.slice(0, head.indexOf('  B'))) <= 12, `the ID column is over 12 columns: ${head}`)
+  assert.ok(small.startsWith('#636 of #647'), `an ID that fits lost its parent: ${small}`)
+})
+
+test('a card that waits for the landing turn names the new holder by its ID while waitsOn still names the old one', () => {
+  // Bug: the stream moved the live text to card #8 while the snapshot's waitsOn still named #7, and WORKER ACTIVITY and
+  // the belt's live line showed the engine text with #8's full card id until the next snapshot.
+  const held = 'c20261124T022943-bookstore-8'
+  const belt = [{ card: 'c20261124T022950-bookstore-9', issue: 9, title: 'Waits', step: 'land', stepAt: ago(1),
+    live: { action: `waiting for card ${held} to land first: it has the landing turn, as it lands first` },
+    waitsOn: { card: 'c20261124T022900-bookstore-7', issue: 7, title: 'Landed before' } },
+  { card: held, issue: 8, title: 'Lands now', step: 'land', stepAt: ago(2) }]
+  const s = state({ belt })
+  const act = text(activityModel(s, s.snap, 120, 0))
+  assert.match(act, /#9 {2}#8 lands first \(landing turn\)/, `WORKER ACTIVITY:\n${act}`)
+  const all = tableText(s, 160)
+  assert.ok(!all.includes(held), `a view shows the full card id:\n${all}`)
+  assert.ok(all.includes('now #8 lands first (landing turn)'), `the live line does not name #8:\n${all}`)
+})
+
+test('a live feed board that says the test map is not shown clears the map a poll read, and names the engine to pin', () => {
+  // Bug: the board carried no testMap, so laid over the state (units.tsx boardPart) it kept the map the pinned fetch
+  // read while the stream was down, under a note that says the map is not shown. The note named no engine version,
+  // and a newer commit that still printed no maphost line left the map hidden.
+  const feed = { host: 'buildbox', local: true, ssh: '', live: true, heardAt: NOW, error: '',
+    records: [{ repo: 'bookstore', main: '/r/bookstore', json: { ...SNAP, testMap: { state: 'ready' } } }] }
+  const b = boardOfFeed(feed, 'bookstore', '/r/bookstore', null, { ssh: '', main: '/r/bookstore' })
+  assert.ok(b.notes.includes(OLD_MAP_FETCH), `no note: ${b.notes.join(' | ')}`)
+  assert.equal('testMap' in b && b.testMap, null, 'the board leaves an earlier map in place under the note')
+  assert.match(OLD_MAP_FETCH, /v1\.12\.0 or later/, 'the note names no engine that prints the maphost line')
+})
+
+test('a queue whose issues all wait says no issue can be picked, not nothing', () => {
+  // Bug: with no card counted ready it said `nothing can be picked`, but the count missed a card with no GitHub
+  // issue blocked for the first time, which the next pick retries (testpick(), lib/testaction.sh).
+  const s = state({ queue: { next: [], waiting: [{ issue: 5, title: 'Waits', waitsFor: [4] }], cards: [] } })
+  const q = text(queueModel(s.snap, 100))
+  assert.ok(q.includes('no issue can be picked: waiting for'), q)
+  assert.ok(!q.includes('nothing can be picked'), q)
+})
+
+test('an issue that waits for a release is not counted ready in PICK ORDER or the READY count', () => {
+  // Bug: during a live release suite the pick takes no issue, yet PICK ORDER said `1 ready` above its
+  // `waits for release` line (`next 5 of 6` with six such issues), and the head said `1 READY`.
+  const next = [70, 71, 72, 73, 74, 75].map(issue => ({ issue, title: 'Held for the release', priority: 'P2', release: 'v1.41.0' }))
+  const s = state({ queue: { next } })
+  const pick = text(pickModel(s.snap, 100))
+  assert.match(pick, /0 ready/, pick)
+  assert.ok(!pick.includes('next 5 of'), pick)
+  const top = text(paneParts(s, 100, 0, true).top)
+  assert.match(top, /0 READY/, top)
+})
+
+test('a parent whose other queued part waits for a release still counts as WAITING when one part waits on an issue', () => {
+  // Bug: the release-held part #61 put parent #60 in the pick order, which took it out of WAITING: the band said
+  // `0 READY · 0 WAITING` while pick takes neither part.
+  const held = { issue: 61, title: 'Part held', priority: 'P2', umbrella: 60, release: 'v1.41.0' }
+  const s = state({ queue: { next: [held], order: [held], waiting: [{ issue: 62, title: 'Part waits', umbrella: 60, waitsFor: [4] }] } })
+  const top = text(paneParts(s, 100, 0, true).top)
+  assert.match(top, /0 READY · 1 WAITING/, top)
+})

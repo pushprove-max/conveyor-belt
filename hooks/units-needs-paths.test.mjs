@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { JSDOM } from 'jsdom'
 import './units-load.helpers.mjs'
+import './ts-load.mjs'
 
 const { boardOf, needLinesOf, paneParts, parseFetch, pickModel, tableText } = await import('./sources.ts')
 const { plain } = await import('./elements.ts')

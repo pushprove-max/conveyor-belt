@@ -448,7 +448,8 @@ SNAPKEEP=20 PUSHKEEP=100
 # the full test's (fulltest()). One under way is counted from its runner's marks (suiteprog(); a red full test's, while
 # its failed cases run alone, from those kept as its run ended), and says main moved once
 # main's head is not the one its suite started on (the record's main); a red release's, while its failed cases run alone,
-# from the counts its record keeps (commands/release-prep.sh relsuite()). A release record left
+# from the counts its record keeps (commands/release-prep.sh relsuite()); a release that took over another run's suite
+# result (its record's suiteResult), from the counts its record kept with it. A release record left
 # running with its lock free was ended from outside before it could say so: stopped, when the record was last written.
 # A full test's run left so is shown as the line the next ask records for it: an error, with its reason.
 # heals.sh (HEALOFJQ; its healspos.sh: healsmap(), HEALSPOSJQ) only when not loaded yet: a second load resets its marks.
