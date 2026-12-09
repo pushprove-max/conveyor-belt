@@ -26,10 +26,11 @@ check 1 c1 2 'bash conveyor/conveyor.test.sh rerun' 'a named engine case is stil
 check 1 c1 2 'timeout 600 bash .conveyor/test-file.sh conveyor/tests/control.test.sh' 'a file through the one-file runner is still a test run'
 check 1 c1 2 'node --max-old-space-size=4096 --test tests/one.test.mjs' 'a named node test file is still a test run'
 # The retired selection script's hand-over, which main's pack still names: no pack line of this one names it, and it
-# ran a file or the whole suite past the rule; with --checks it runs the static checks alone.
+# ran a file or the whole suite past the rule; with --checks it runs the project's checks alone (.conveyor/checks.sh,
+# which the loop runs after each session too): no test file, though the changed engine files' unit cases among them.
 check 1 c1 2 'bash .conveyor/test-changed.sh --file conveyor/tests/control.test.sh' 'a file through the hand-over is still a test run'
 check 1 c1 2 'cd conveyor && bash ../.conveyor/test-changed.sh' 'the hand-over with no argument runs the whole suite'
-check 1 c1 0 'bash .conveyor/test-changed.sh --checks' 'the hand-over with --checks runs no test'
+check 1 c1 0 'bash .conveyor/test-changed.sh --checks' 'the hand-over with --checks runs the checks, no test file'
 check 1 c1 0 'git status && ls conveyor' 'a command that runs no test is not this rule'
 # Test commands the rule let run: a package test script, a Python test file, and the pack's test.full.
 check 1 c1 2 'npm run test:files -- tests/one.test.mjs' 'a package test script is still a test run'

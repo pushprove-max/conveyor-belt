@@ -29,22 +29,31 @@ Instead: git checkout .claude/hooks/lib/shell-words.sh, then run the command aga
 # words, quotes removed: `systemctl --user 'restart' conveyor-machine` runs a restart. A word that is a command line of
 # its own is read the same way: one given to ssh, to a shell's -c or to eval (run there), the words after ssh or eval
 # joined with spaces (run there as one text; after ssh, only the words after its options and host, which it does not send), and
-# one with $( ) or
-# backticks (run here) when the command has a live one (live_sub). Any other word is data, so a search for the text
-# (git grep 'systemctl restart ...', or git grep -F '`systemctl restart ...`') passes.
+# one with a
+# live $( ) or backtick of its own (run here; live_mask). Any other word is data, so a search for the text
+# (git grep 'systemctl restart ...', or git grep -F '`systemctl restart ...`') passes, also beside a live $( ) in
+# another word (git -C "$(git rev-parse --show-toplevel)" grep ...).
 # The lines of a here-document body are read as commands too (bash <<'EOF' runs them), and heredoc_runs reads the
 # text again for the substitutions that bash runs in an unquoted body.
 runs() {
-  local seg w i k sys verb shell live
-  local -a words
+  local seg w i k sys verb shell masked
+  local -a words live
   heredoc_runs "$1" && return 0
   while IFS= read -r -d '' seg; do
     mapfile -d '' -t words < <(seg_words "${seg:1}")
-    sys=0 verb=0 shell=0 live=0
-    live_sub "${seg:1}" && live=1
+    # live[i]: word i as bash runs it, with each $ and backtick it does not run made a _ (live_mask).
+    masked=$(live_mask "${seg:1}")
+    mapfile -d '' -t live < <(seg_words "$masked")
+    # A masked $'...' can cut a word in two at a redirect (`$'2'>/dev/null` is one word, `$'_'>/dev/null` two), and
+    # then live[i] is not word i: each word is then read as live when the command has a live one anywhere.
+    if [ "${#live[@]}" != "${#words[@]}" ]; then
+      live=()
+      [[ $masked == *'$('* || $masked == *'`'* ]] && live=("${words[@]}")
+    fi
+    sys=0 verb=0 shell=0
     for i in "${!words[@]}"; do
       w=${words[i]}
-      if [[ $w == *[[:space:]]* ]] && { [ "$shell" = 1 ] || { [ "$live" = 1 ] && [[ $w == *'$('* || $w == *'`'* ]]; }; }; then
+      if [[ $w == *[[:space:]]* ]] && { [ "$shell" = 1 ] || [[ ${live[i]-} == *'$('* || ${live[i]-} == *'`'* ]]; }; then
         runs "$w" && return 0
       fi
       # ssh and eval join the words after them with spaces and give that text to a shell, which decodes it again
@@ -138,24 +147,33 @@ heredoc_runs() {
   done
   return 1
 }
-# live_sub <command>: 0 when bash runs a $( ) or backtick substitution of the command as written: one outside single
-# quotes and $'...' with no backslash before it (one in double quotes runs). seg_words takes the quotes off, so a word
-# alone cannot tell `\`` or '`' (data that bash passes on) from a live backtick.
-live_sub() {
-  local t=$1 q="" i c n
+# live_mask <command>: prints the command with each $ and backtick that bash does not run as written made a _: one in
+# single quotes, one after a backslash, and every character of a $'...' text (its escapes can make a backtick). A $( )
+# or backtick outside those runs (one in double quotes too) and stays. seg_words takes the quotes off, so a word alone
+# cannot tell `\`` or '`' (data that bash passes on) from a live backtick; each change keeps one byte that is no quote,
+# space, \ or >, so seg_words cuts the masked text into the same words (but where a $'...' gives the word before a >,
+# which runs checks), and word i holds a live one only when bash runs one there: a live $( ) in one word makes no
+# other word a command.
+live_mask() {
+  local t=$1 q="" i c out=""
   for ((i = 0; i < ${#t}; i++)); do
-    c=${t:i:1} n=${t:i+1:1}
-    if [ "$q" = "'" ]; then [ "$c" != "'" ] || q=""; continue; fi
-    if [ "$q" = "\$'" ]; then if [ "$c" = '\' ]; then i=$((i + 1)); elif [ "$c" = "'" ]; then q=""; fi; continue; fi
-    case $c in
-      '\') i=$((i + 1)) ;;
-      '`') return 0 ;;
-      '$') if [ "$n" = '(' ]; then return 0; elif [ "$n" = "'" ] && [ -z "$q" ]; then q="\$'" i=$((i + 1)); fi ;;
-      '"') if [ "$q" = '"' ]; then q=""; else q='"'; fi ;;
-      "'") [ -n "$q" ] || q="'" ;;
-    esac
+    c=${t:i:1}
+    if [ "$q" = "'" ]; then [ "$c" != "'" ] || q=""
+    elif [ "$q" = "\$'" ]; then
+      if [ "$c" = "'" ]; then q=""; elif [ "$c" = '\' ]; then out+=__; i=$((i + 1)); continue; else c=_; fi
+    elif [ "$c" = '\' ]; then out+=$c; i=$((i + 1)); c=${t:i:1}
+    else
+      case $c in
+        '"') if [ "$q" = '"' ]; then q=""; else q='"'; fi ;;
+        "'") [ -n "$q" ] || q="'" ;;
+        '$') if [ "${t:i+1:1}" = "'" ] && [ -z "$q" ]; then q="\$'"; out+="\$'"; i=$((i + 1)); continue; fi ;;
+      esac
+      out+=$c; continue
+    fi
+    case $c in '`'|'$') c=_ ;; esac
+    out+=$c
   done
-  return 1
+  printf '%s' "$out"
 }
 # Bash joins a line that ends in \ to the next one (`conveyor-\` then `machine.service`), here and in a command it
 # runs, but not in single quotes: the guard reads the text both as written and with each such join made, so it refuses

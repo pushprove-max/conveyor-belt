@@ -1692,8 +1692,10 @@ script text. When the session has less than 4 minutes left, the guard refuses a 
 such as the wait loop of the brief: that wait can run until the session ends.
 
 A session that ends its turn waits for each command it runs in the background. So the guard also refuses a background
-command whose Bash tool `timeout` lets it run until the session ends or after it. With no `timeout`, the command gets
-the Bash tool's own limit for background commands. The guard also refuses a `timeout` that is not a whole number of
+command that can run until the session ends or after it. The guard reads this from the Bash tool's `timeout`. With no
+`timeout`, the command gets the Bash tool's own limit for background commands. When the command is only `rm -f`,
+`echo` and `timeout <seconds>` commands, as the brief's background command is, the guard uses the sum of those seconds
+if it is shorter. The guard also refuses a `timeout` that is not a whole number of
 milliseconds. When the session has less than 10 minutes left, the guard refuses its next command one time. The refusal
 tells the session to start no new work, run the Precheck, and end with its reply. The session can then run the
 command again.

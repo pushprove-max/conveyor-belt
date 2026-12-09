@@ -26,6 +26,10 @@ Instead: git checkout .claude/hooks/lib/strip-quoted.sh, then run the command ag
 . "${BASH_SOURCE[0]%/*}/../../conveyor/lib/portable.sh" 2>/dev/null
 type p_realpath >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/lib/portable.sh, so it cannot judge a path. Restore it (git checkout conveyor/lib/portable.sh) and retry.
 Instead: git checkout conveyor/lib/portable.sh, then run the command again." >&2; exit 2; }
+# split_search_segments, seg_words, load_words and shq, shared with mac-test-refusal.sh. Without them no segment is read.
+. "${BASH_SOURCE[0]%/*}/lib/shell-words.sh" 2>/dev/null
+type load_words >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load .claude/hooks/lib/shell-words.sh, so it cannot screen this command. Restore it (git checkout .claude/hooks/lib/shell-words.sh) and retry.
+Instead: git checkout .claude/hooks/lib/shell-words.sh, then run the command again." >&2; exit 2; }
 # Each git call of this guard runs under GIT_LIMIT seconds (guard_git), well inside the hook's own limit
 # (hooks/hooks.json): a git call that hangs, or is slow on a busy machine, otherwise uses all of it, and Claude Code
 # then blocks the command with no reason.
@@ -81,13 +85,41 @@ Instead: stop and report this: the engine set the session's deadline wrong (conv
 # ways the `timeout` check (wr_deadline) does not see: one ended its turn while a background run it started still ran,
 # and the CLI waited on that run until the session's timeout stopped both; others went on with new work until it
 # stopped them. So a background run (tool_input.run_in_background true) whose Bash-tool limit (tool_input.timeout in
-# ms, else Claude Code's default of 600000 for a background run) reaches the deadline is refused, as is a value of
+# ms, else Claude Code's default of 600000 for a background run; or the command's own timeout when wr_bg_shell reads
+# a shorter one) reaches the deadline is refused, as is a value of
 # either field that is not one of those shapes. And once the session has under WR_NOTE seconds left, its next Bash call
 # is refused, once for each session and deadline (a resumed session has a new one), with a notice to finish and end:
-# the session runs the call again if it needs it to end. A Codex or OpenCode call has no run_in_background, so only
-# the notice applies. It sits above every rule that can exit 0 or rewrite the call (the search rewrite keeps the
-# call's run_in_background), so none of them lets a call past it.
+# the session runs the call again if it needs it to end. A Codex call has no run_in_background, so only the notice
+# applies; an OpenCode one maps its background flag to it (conveyor/opencode/v2/server.mjs). It sits above every rule
+# that can exit 0 or rewrite the call (the search rewrite keeps the call's run_in_background), so none of them lets a
+# call past it.
 WR_NOTE=600
+# wr_bg_shell <command>: prints the seconds that the command's own timeouts bound it to, when it has the shape of the
+# brief's background run (WAITBG, conveyor/lib/waittext.sh): commands cut by ;, a lone & or a line end, each one of
+# `rm -f <file>...`, `echo <word>...` or `timeout <whole seconds over 0> <command>...` (the sum of those). Fails on any
+# other shape, so the Bash tool's limit is judged alone: a pipe, && or ||, a $( ), a backtick, a <( ) or >( ), a
+# here-document, another command word, a timeout option or a duration with a unit. Accepted gap: a redirect to a
+# named pipe can still wait.
+wr_bg_shell() {
+  local seg x s=0 n=0
+  local -a bw
+  [[ $1 != *'$('* && $1 != *'`'* && $1 != *'<('* && $1 != *'>('* && $1 != *'<<'* ]] || return 1
+  while IFS= read -r -d '' seg; do
+    [ "${seg:0:1}" = 0 ] || return 1
+    mapfile -d '' -t bw < <(seg_words "${seg:1}")
+    [ ${#bw[@]} -gt 0 ] || continue
+    case ${bw[0]} in
+      rm) [ "${bw[1]-}" = -f ] && [ ${#bw[@]} -gt 2 ] || return 1
+          for x in "${bw[@]:2}"; do [[ $x != -* ]] || return 1; done ;;
+      echo) ;;
+      # GNU timeout takes 0 as no limit, so a duration starts with 1 to 9; nine digits at most keep the sum a number.
+      timeout) [[ ${bw[1]-} =~ ^[1-9][0-9]{0,8}$ ]] && [ ${#bw[@]} -gt 2 ] || return 1
+               s=$((s + bw[1])); n=$((n + 1)) ;;
+      *) return 1 ;;
+    esac
+  done < <(split_search_segments "$1" '\0')
+  [ "$n" -gt 0 ] && echo "$s"
+}
 # A foreground call that runs `sleep` (the wait loop of the brief, WAITLOOP in conveyor/lib/waittext.sh, which ends
 # within its 4 minutes) with under WR_WAIT seconds left can still sleep when the session's timeout stops it: it is
 # refused then. Any `sleep` word counts, in quotes too, so no form of the loop gets past.
@@ -97,12 +129,16 @@ if [ -n "${CONVEYOR_CARD:-}" ] && [ -n "${CONVEYOR_DEADLINE:-}" ]; then
   WR_BGMS=$(jq -r '.tool_input | (.run_in_background // false) as $b
     | if $b == false then "fg" elif $b != true then "run_in_background \($b | tojson)"
       else (.timeout // 600000) as $t | if ($t | type) == "number" and $t > 0 and $t == ($t | floor) then $t else "timeout \($t | tojson)" end end' <<<"$INPUT")
+  WR_BGBY="the Bash tool's timeout"
+  if [[ $WR_BGMS =~ ^[0-9]+$ ]] && WR_BGS=$(wr_bg_shell "$CMD") && [ $((WR_BGS * 1000)) -lt "$WR_BGMS" ]; then
+    WR_BGMS=$((WR_BGS * 1000)) WR_BGBY="the command's own timeout"
+  fi
   case $WR_BGMS in
     fg) [ "$WR_LEFT" -ge "$WR_WAIT" ] || ! [[ $CMD =~ (^|[^A-Za-z0-9_.-])sleep($|[^A-Za-z0-9_.-]) ]] || { echo "BLOCKED: this session ends in ${WR_LEFT}s, and this command waits (sleep): a wait of the brief can run up to 4 minutes, so the session's own timeout may stop it, and the card blocks with no result.
 Instead: wait no more. End your turn with your reply, and report a run with no exit-status file as unfinished." >&2; exit 2; } ;;
     *[!0-9]*|'') echo "BLOCKED: the guard cannot read the Bash tool's ${WR_BGMS:-input}, so it cannot tell whether this background run ends before this session does (${WR_LEFT}s left).
 Instead: run it with run_in_background true and a timeout of a whole number of milliseconds under $((WR_LEFT * 1000)), or in the foreground." >&2; exit 2 ;;
-    *) [ $((WR_BGMS / 1000)) -lt "$WR_LEFT" ] || { echo "BLOCKED: this background run may go on for $((WR_BGMS / 1000))s (the Bash tool's timeout), until or past the end of this session, which has ${WR_LEFT}s left. A session that ends its turn waits on its background runs, so the session's own timeout stops it there, and the card blocks with no result.
+    *) [ $((WR_BGMS / 1000)) -lt "$WR_LEFT" ] || { echo "BLOCKED: this background run may go on for $((WR_BGMS / 1000))s ($WR_BGBY), until or past the end of this session, which has ${WR_LEFT}s left. A session that ends its turn waits on its background runs, so the session's own timeout stops it there, and the card blocks with no result.
 Instead: give the Bash tool a timeout under $((WR_LEFT * 1000)) ms, or start no more long runs and end with what you know." >&2; exit 2; } ;;
   esac
   if [ "$WR_LEFT" -lt "$WR_NOTE" ]; then
@@ -220,11 +256,6 @@ Instead: npm run test:unit (or npm run test:guards, or npm run test:files -- <fi
     exit 2
   fi
 fi
-
-# split_search_segments, seg_words, load_words and shq, shared with mac-test-refusal.sh. Without them no segment is read.
-. "${BASH_SOURCE[0]%/*}/lib/shell-words.sh" 2>/dev/null
-type load_words >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load .claude/hooks/lib/shell-words.sh, so it cannot screen this command. Restore it (git checkout .claude/hooks/lib/shell-words.sh) and retry.
-Instead: git checkout .claude/hooks/lib/shell-words.sh, then run the command again." >&2; exit 2; }
 
 # SUBST = $1 with every `$NAME` / `${NAME}` (name $2) replaced by $3.
 subst_var() {
@@ -1539,7 +1570,8 @@ Instead: write the command's words after env without -S." >&2; exit 2; }
     # test command is one of those above, or one of the pack's own (WR_PACKRUN, test.wholeCommands).
     # WR_HO: the retired selection script's hand-over, .conveyor/test-changed.sh, which main's pack still names until
     # the change that retires it lands. It runs a test file or the whole suite, so it counts as one of the pack's own
-    # test commands; with --checks it runs the static checks alone (.conveyor/checks.sh), which are no test run.
+    # test commands; with --checks it runs the project's checks alone (.conveyor/checks.sh): no test file, though they
+    # run the changed engine files' unit cases (conveyor/unit/unit.sh), as the loop does after each session too.
     WR_HO=0; wr_cmd "$WR_HEAD" .conveyor/test-changed.sh && [ "${WR_W[WR_I + 1]-}" != --checks ] && WR_HO=1
     if [ "${CONVEYOR_TESTSTEPONLY:-}" = 1 ]; then
       WR_ONE=$((WR_TESTS | WR_HO))

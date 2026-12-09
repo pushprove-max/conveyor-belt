@@ -59,6 +59,14 @@ check "a restart in backticks in double quotes is refused" rc=2 \
   "$(run 'echo "`systemctl --user restart conveyor-machine`"' | tail -n 1)"
 check "a restart in backticks after a single-quoted word is refused" rc=2 \
   "$(run "echo 'x' \`systemctl --user restart conveyor-machine\`" | tail -n 1)"
+# Bug: a live $( ) in one word (a path or -C made by git rev-parse) made the guard read the search text of every other
+# word as a command, and refuse the search.
+check "a search in escaped backticks beside a live \$( ) in the path passes" rc=0 \
+  "$(run 'git grep -nF "\`systemctl --user '"'restart'"' conveyor-machine\`" -- "$(git rev-parse --show-toplevel)/x.sh"' | tail -n 1)"
+check "a search for \$( ) in single quotes beside a live \$( ) in -C passes" rc=0 \
+  "$(run "git -C \"\$(git rev-parse --show-toplevel)\" grep -F '\$(systemctl restart conveyor-machine)'" | tail -n 1)"
+check "a restart in live backticks beside a live \$( ) in another word is refused" rc=2 \
+  "$(run 'echo "$(pwd)" "`systemctl --user restart conveyor-machine`"' | tail -n 1)"
 # Bug: bash runs a $( ) or backtick on a line of an unquoted here-document even with apostrophes round it, but the
 # guard read them as quotes and let the restart through. A quoted end word (<<'EOF') makes the body plain text.
 RQ="'\$(systemctl --user restart conveyor-machine)'"
@@ -177,9 +185,11 @@ check "a restart over ssh with -- before the host and a -i word sent before syst
 # the host as ssh's, so it skipped the sent `x;systemctl --user` and the restart after it got through.
 check "a restart over ssh with -- as the -i value before the host and a sent -l word is refused" rc=2 \
   "$(run "ssh -i -- devhost -l \"x;systemctl --user\" restart \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
-# A -- after the host is ssh's own and is not sent, so the word after it is the first word sent.
-check "a restart over ssh with -- after the host is refused" rc=2 \
-  "$(run "ssh devhost -- systemctl --user restart \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
+# A -- after the host ends ssh's options, so an option after it is sent. Bug it catches: a parser that read the -l
+# after the -- as ssh's own skipped the sent `x;systemctl --user`, and the restart after it got through. (A -- left in
+# the sent text changes no verdict, so no case can show it.)
+check "a restart over ssh with -- after the host and a sent -l word is refused" rc=2 \
+  "$(run "ssh devhost -- -l \"x;systemctl --user\" restart \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
 # An option the guard does not know may or may not take the next word, so each text from a word after ssh is read.
 check "a restart over ssh after an unknown option and a word with an apostrophe is refused" rc=2 \
   "$(run "ssh -Z \"/tmp/o'k\" devhost systemctl --user restart \"\\\$'conveyor\\x2dmachine.service'\"" | tail -n 1)"
