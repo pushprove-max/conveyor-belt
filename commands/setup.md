@@ -80,8 +80,9 @@ First install the requirements, then sign in, before step 1:
      and add `--spine yes`, `--spine no` or `--spine later`, as answered, to each run of step 1's setup command. On
      yes, setup exits 2 again naming `--spine-files`, with the list it proposes (or no list) and why: ask the user
      "Use this first Card Spine?" with AskUserQuestion, with each file of the proposed list in the question (Use this
-     list / Edit it: the user types the test files). Add `--spine-files <test file>` once per file of the list the
-     user confirmed or typed, each quoted for the shell. Show setup's lines for it: the Spine `tests spine add` wrote,
+     list / Edit it: the user types the test files). When setup proposes no list, do not offer Use this list: ask
+     the user to type the test files of the first Card Spine. Add `--spine-files <test file>` once per file of the
+     list the user confirmed or typed, each quoted for the shell. Show setup's lines for it: the Spine `tests spine add` wrote,
      and whether the rule Run the Test step is on, which setup does not change. After later, doctor in step 2 shows
      the line "No Card Spine is set: see tests spine" one time.
    - When it exits 2 naming what setup needs (`--owner`, `--product`, `--test`, `--test-patterns`, `--file-command`, `--test-map`, `--fast-lane`,

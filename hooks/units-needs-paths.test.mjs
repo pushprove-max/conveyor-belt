@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // A card that needs you has no evidence file line under it (#3071): an older engine's snapshot still gives each
 // needsYou card its paths (test, log, changed, finding), and the pane, the Needs you tab, /units and the Chat card draw
-// none of them; the card's title, reason, pictures and Foreman's note stay.
+// none of them; the card's title, reason, pictures and Foreman's note stay. The Chat card also keeps the focus over
+// its refresh.
 // Bug: a Needs-you card drew `test tests/test_cart.py:212 · log c2-3850.test · ...` under its reason, as links in the
 // pane and the Needs you tab, as text in /units, and as one path a line with a Copy button in the Chat card.
 import { test } from 'node:test'
@@ -178,6 +179,26 @@ test('the Chat card draws a card with paths with no path line and no Copy button
     const imgs = [...needs.querySelectorAll('.u-shots figure img')].map(i => [i.getAttribute('alt'), i.getAttribute('src')])
     assert.deepEqual(imgs, [['Before: none taken', `data:image/png;base64,${PNG_BEFORE}`], ['After: the card\'s change', `data:image/png;base64,${PNG_AFTER}`]], 'the pictures are gone')
   })
+})
+
+// Bug it catches: the Chat card's 30 s refresh (a new tool result, drawn by take()) replaced the list tabs, so the tab
+// the user had picked lost the focus and the next ArrowRight picked nothing. A jsdom test: focus is the page's own.
+test('the Chat card keeps the focus on the picked list tab over a refresh, so ArrowRight picks the next tab', () => {
+  const dom = new JSDOM(readFileSync(new URL('../desktop/units-mcp/view.html', import.meta.url), 'utf8'), { runScripts: 'dangerously', url: 'https://view.test/' })
+  try {
+    const { window } = dom, doc = window.document
+    const result = () => window.dispatchEvent(new window.MessageEvent('message', { data: { jsonrpc: '2.0', method: 'ui/notifications/tool-result',
+      params: { structuredContent: { readAt: ago(0), own: 'bookstore', host: { name: 'buildbox' }, foreman: null, records: [{ repo: 'bookstore', snapshot: SNAP }], belt: [] } } } }))
+    result()
+    doc.querySelector('[data-tab="belt"]').click()
+    assert.equal(doc.activeElement?.dataset.tab, 'belt', 'a click on On the belt did not focus it')
+    result()
+    assert.equal(doc.activeElement?.dataset.tab, 'belt', 'the refresh took the focus off On the belt')
+    doc.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    assert.equal(doc.querySelector('[data-tab="landed"]').getAttribute('aria-selected'), 'true', 'ArrowRight after the refresh did not pick Landed')
+  } finally {
+    dom.window.close()
+  }
 })
 
 // Bug it catches (#3111): PICK ORDER showed "3 of 9 done" for a parent of 9 parts, 3 closed, 5 landed and still open

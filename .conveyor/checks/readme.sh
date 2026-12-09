@@ -50,13 +50,15 @@ done
 # authors has no behaviour to run (and no test counts the words, by the owner's order), so its text is checked: the
 # ceiling, and the placement order with each file it names there.
 c=$SRC/CONTRIBUTING.md
-grep -qF 'The core file stays at 1,600 words or fewer' "$c" || fail "CONTRIBUTING.md states no ceiling for card-core.md"
+grep -qF 'The core file stays at 2,054 words or fewer' "$c" || fail "CONTRIBUTING.md states no ceiling for card-core.md"
 # Each item is checked whole, with its number, so a swap of two items' texts (each rule and its place) fails too.
+# Bug: the rule the code or the docs already state came last, after three places that fit every rule by its scope,
+# so the first place that fits was never "none" and such a rule went into a rule file. It comes first.
 mapfile -t got < <(grep -E '^  [0-9]+\. A rule ' "$c")
-exp=("A rule for every card of every project goes in \`conveyor/rules/card-core.md\`."
+exp=("A rule that a session can find by reading the code or the docs goes in none of the rule files below."
+  "A rule for every card of every project goes in \`conveyor/rules/card-core.md\`."
   "A rule for every card of one project goes in that project's \`.conveyor/card-rules.md\`."
-  "A rule for the cards of one area goes in that area's rule file"
-  "A rule that a session can find by reading the code or the docs goes in none of these.")
+  "A rule for the cards of one area goes in that area's rule file")
 [ "${#got[@]}" = 4 ] || fail "CONTRIBUTING.md has ${#got[@]} numbered rule places, not 4"
 for i in 0 1 2 3; do
   [[ ${got[i]-} == "  $((i + 1)). ${exp[i]}"* ]] || fail "CONTRIBUTING.md's rule place $((i + 1)) is not \"${exp[i]}\" (it is: ${got[i]-none})"

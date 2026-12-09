@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 30
+# shim.sh (waitercheck, oldclaim) and a Foreman claimed on an engine that writes no index of marked sessions.
+# Bug: once the project's pin moved to an engine with marks.sh, the shim ended each `waiter.sh --check` hook of that
+# session, as it had no index file, so its dead waiter was not started again until the turn ended.
+# The shim runs from this checkout on stand-in version folders, as its choice of engine is the behaviour under test.
+set -uo pipefail
+SRC=$(cd "$(dirname "$0")" && pwd -P)
+ROOT=$(cd "$SRC/../.." && pwd -P)
+B=$(mktemp -d) || exit 1
+trap 'rm -rf "$B"' EXIT
+cd "$B" || exit 1
+unset CONVEYOR_FOREMAN CONVEYOR_FOREMAN_DIR CONVEYOR_MAIN CONVEYOR_LANE
+OLD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+fail() { echo "FAIL [$CASE]: $*"; exit 1; }
+
+t_oldclaim() {
+  CASE=oldclaim T=$B/oldclaim
+  local M=$T/main o=$T/data/conveyor/versions/$OLD
+  ( export XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state HOME=$T/home CONVEYOR_TEST_SHM=$T/shm CLAUDE_PROJECT_DIR=$M
+    mkdir -p "$HOME" "$T/shm" "$o/conveyor/foreman" "$M/.conveyor" && git init -q "$M" \
+      && jq -n --arg c "$OLD" '{plugin: {commit: $c}}' > "$M/.conveyor/project.json" \
+      && printf '#!/usr/bin/env bash\necho "$*" >> %q\n' "$T/runs" > "$o/conveyor/foreman/waiter.sh" \
+      && printf '#!/usr/bin/env bash\n' > "$o/conveyor/foreman/foreman.sh" \
+      && chmod +x "$o/conveyor/foreman/waiter.sh" "$o/conveyor/foreman/foreman.sh" \
+      || fail "the fixture was not made"
+    # The claim, as commands/foreman.md runs it, on the pinned engine with no marks.sh.
+    bash "$ROOT/shim.sh" conveyor/foreman/foreman.sh claim s1 || fail "the claim through the shim failed"
+    # The pin's engine now has marks.sh, and s1 still has no index file.
+    : > "$o/conveyor/foreman/marks.sh"
+    echo '{"session_id":"s1"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check
+    [ "$(cat "$T/runs" 2>/dev/null)" = --check ] \
+      || fail "the shim ended the first --check hook on an engine with marks.sh of a session claimed on an engine without it"
+    # That run is the one waiter.sh needs to index the mark: the stand-in writes none, so the next hook ends.
+    rm -f "$T/runs"
+    echo '{"session_id":"s1"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check
+    [ ! -e "$T/runs" ] || fail "the shim ran waiter.sh --check again for a session with no index file after its first run"
+  ) || exit 1
+}
+
+cases=(oldclaim)
+# The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
+SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
+for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
+for c in $SEL; do t_"$c" || exit 1; echo "ok $c"; done
+echo "ok [shim-oldclaim]"

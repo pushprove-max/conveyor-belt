@@ -3576,10 +3576,15 @@ The hooks of a Foreman session start (`CONVEYOR_PIN`) do not use the cache. A pr
 `main` still starts a take in the background at most once a minute when the shim uses the cache.
 
 Each tool call and each prompt runs the hook `waiter.sh --check`, which starts the Foreman's waiter again when it is
-down. The shim ends this hook before it finds the commit, with no `jq` and no engine run, in these cases:
+down. The shim ends this hook with no engine run in these cases:
 
 - No Foreman claim marked the session, and the session is not the launcher's (`CONVEYOR_FOREMAN=1`). The launcher's
-  session is the Foreman before it has a mark, so its hook goes on.
+  session is the Foreman before it has a mark, so its hook goes on. The shim first finds the commit, and ends the hook
+  only when that engine has `conveyor/foreman/marks.sh`. The hook goes on once after the session claimed the Foreman
+  on an engine without it.
+
+The shim ends the hook before it finds the commit, with no `jq`, in these cases:
+
 - The Foreman's folder has no mark (`session`), and the session is not the launcher's.
 - The mark names no session, or names a session other than the `session_id` at the start of the hook's input.
 - A waiter holds `waiter.lock`, and the session process that `waiter.pid` names is alive.
@@ -3587,8 +3592,8 @@ down. The shim ends this hook before it finds the commit, with no `jq` and no en
 The shim reads the session from the `session_id` at the start of the hook's input. It finds the Foreman's folder in
 `CONVEYOR_FOREMAN_DIR`. Else it reads the session's file in `conveyor/foreman-marks` under `XDG_STATE_HOME` (by
 default `~/.local/state`). Each Foreman claim writes this file with the folder it marks, and a later claim or
-`/conveyor-belt:foreman off` removes it. A session marked by an older engine gets its file at its next waiter run,
-at the latest when its turn ends. In all other cases the hook runs `waiter.sh`, which starts a waiter when
+`/conveyor-belt:foreman off` removes it. An older engine does not write this file. A session marked by an older
+engine gets its file at its next waiter run. In all other cases the hook runs `waiter.sh`, which starts a waiter when
 `waiter.lock` is free or when the session process of the waiter that holds it has ended.
 
 ## Python modules

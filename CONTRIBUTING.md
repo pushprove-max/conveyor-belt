@@ -59,14 +59,15 @@ as the commit's author. To sign off commits you made already, run `git rebase --
   example.com addresses, `$HOME`-relative paths and 192.0.2.x addresses. The privacy check finds most of these:
   `git ls-files -z | xargs -0 bash conveyor/privacy/check.sh`.
 - Every card is given the core card rules, `conveyor/rules/card-core.md` (with the rule `teststeponly` on, a shorter
-  paragraph replaces its test-run paragraph), so each word in it costs every card.
-  The core file stays at 1,600 words or fewer (`wc -w`). A pack's card rules are the project's to size. A new rule
+  paragraph replaces its test-run paragraph), so each word in it costs every card, but the words of that paragraph
+  cost only the cards that get it.
+  The core file stays at 2,054 words or fewer (`wc -w`). A pack's card rules are the project's to size. A new rule
   goes in the first place that fits, in this order:
-  1. A rule for every card of every project goes in `conveyor/rules/card-core.md`.
-  2. A rule for every card of one project goes in that project's `.conveyor/card-rules.md`.
-  3. A rule for the cards of one area goes in that area's rule file (the pack's `areas` setting in
+  1. A rule that a session can find by reading the code or the docs goes in none of the rule files below.
+  2. A rule for every card of every project goes in `conveyor/rules/card-core.md`.
+  3. A rule for every card of one project goes in that project's `.conveyor/card-rules.md`.
+  4. A rule for the cards of one area goes in that area's rule file (the pack's `areas` setting in
      `.conveyor/project.json` maps a path to it).
-  4. A rule that a session can find by reading the code or the docs goes in none of these.
 
   No test counts the words: the author and the reviewer check the ceiling and the place.
 

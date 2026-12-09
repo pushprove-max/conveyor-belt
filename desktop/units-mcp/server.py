@@ -217,19 +217,11 @@ def _truthy(v):
     return v is not None and v is not False and v != "" and not (num(v) is not None and v == 0)
 
 
-def _same(a, b):
-    """JavaScript's === of two JSON values (indexOf): true is not 1."""
-    return isinstance(a, bool) == isinstance(b, bool) and isinstance(a, str) == isinstance(b, str) and a == b
-
-
-def _place(order, x):
-    pins = x.get("pins") if isinstance(x.get("pins"), list) and x.get("pins") else [x.get("card")]
-    return min((next((k for k, o in enumerate(order) if _same(o, p)), math.inf) for p in pins), default=math.inf)
-
-
 def followups_of(j):
     """A record's open follow-ups, as followups() of .claude/dashboard/parts/app-followups.js counts them for /units
-    (sources.ts followupsOf): (on the belt, to build next, held, follow-up issues queued), each counted once."""
+    (sources.ts followupsOf): (on the belt, to build next, held, follow-up issues queued), each counted once. The
+    queued cards are counted in record order: followups() puts them in pick order, but each has its own card id and
+    no issue, so the order changes no count."""
     seen = set()
 
     def once(x):
@@ -242,12 +234,10 @@ def followups_of(j):
         return True
 
     q = j["queue"]
-    ctl = j.get("control") if isinstance(j.get("control"), dict) else {}
-    order = ctl.get("order") if isinstance(ctl.get("order"), list) else []
     belt = [x for x in _objs(j["belt"]) if x.get("followup") is True and x.get("landed") is not True and once(x)]
     ready = [x for x in _objs(q.get("cards")) if x.get("cardKind") == "followup" and not _truthy(x.get("rule"))
              and not (isinstance(x.get("waitsFor"), list) and x["waitsFor"]) and not _truthy(x.get("release"))]
-    cards = [x for x in sorted(ready, key=lambda x: _place(order, x)) if once(x)]
+    cards = [x for x in ready if once(x)]
     issues = [x for x in _objs(q.get("next")) + _objs(q.get("order")) if x.get("followup") is True and once(x)]
     held = sum(1 for x in cards if x.get("held") is True)
     return len(belt), len(cards) - held, held, len(issues)

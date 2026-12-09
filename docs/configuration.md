@@ -723,8 +723,8 @@ yes|no|later`.
 
 - On yes, setup proposes a first list. When the record of suite runs has a failure, the list is the 8 fastest test
   files that failed at least once. Otherwise it is the 8 test files that git changed most often in the last 90 days.
-  The list is shorter when fewer files qualify. Confirm or edit the list, and give each file with `--spine-files
-  <test file>`. Setup writes the list with `conveyor.sh tests spine add`, so the same checks apply. Setup also says
+  The list is shorter when fewer files qualify. When no file qualifies, setup proposes no list, and you type the
+  files. Confirm or edit the list, and give each file with `--spine-files <test file>`. Setup writes the list with `conveyor.sh tests spine add`, so the same checks apply. Setup also says
   if the rule Run the Test step is on, because a card runs the Spine only while that rule is on. Setup does not
   change the rule.
 - On no or later, setup writes no Spine. After later, `conveyor doctor` shows the line "No Card Spine is set: see

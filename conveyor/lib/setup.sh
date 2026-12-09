@@ -208,7 +208,9 @@ setup() { # as SETUP_USAGE
         git) w="the $(($(wc -l <<<"$spp") - 1)) test files changed most often in git in the last 90 days: $(sed 1d <<<"$spp" | paste -sd, - | sed 's/,/, /g')" ;;
         *) w="no list, as no test file has a failure on record or a change in git in the last 90 days" ;;
       esac
-      need+=("--spine-files <a test file of the Card Spine> (one for each; setup proposes $w; confirm the list or edit it)")
+      # With no list there is none to confirm: the owner types the files (bug: "confirm" added none, and setup asked again).
+      if [ "${spp%%$'\n'*}" = none ]; then w+="; type the list"; else w+="; confirm the list or edit it"; fi
+      need+=("--spine-files <a test file of the Card Spine> (one for each; setup proposes $w)")
     fi
   fi
   # The test map, while the pack sets no test.map and there is none (lib/testmap.sh): asked, naming the coverage tool
