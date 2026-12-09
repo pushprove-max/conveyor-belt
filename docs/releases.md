@@ -68,7 +68,7 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    `/units`, the actions tab shows the line `Release notes <version>` while the state folder has a draft of a version
    that is not released yet. The line ends with a Board address that names the project and the version and ends in
    `#release-notes`. Open it: the Board opens the Release panel at those notes. Click **Edit**, change what you need,
-   then click **Save**. You can also change the same file in an editor. When a note at its top lists the lines that
+   then click **Save and check**. You can also change the same file in an editor. When a note at its top lists the lines that
    break the style, fix them and delete the note. You commit nothing: `conveyor.sh release` writes the file into its release commit as `docs/releases/<version>.md`. After the
    release, the line is not in `/units`.
 4. Then the same command runs the whole test suite (`test.full` in the pack, the

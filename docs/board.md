@@ -1213,7 +1213,8 @@ When the data does not come, they say why.
   reading. **Check again** does not use the kept reading. It reads the machine again, so it shows a setting that you
   changed on the machine. When the host file names a
   build machine, pick **Build machine** or **This machine**. If the build machine gives no reading, you can still pick
-  **This machine**. Each item shows **Found**, **Benefit** and **Risk**, and badges for sudo, a reboot,
+  **This machine**, but not when Health says that the Board runs on one machine. A machine whose read failed is read
+  again only when you click **Check again**. Each item shows **Found**, **Benefit** and **Risk**, and badges for sudo, a reboot,
   security and battery. The items under **Ready to fix** are checked at the start. The items under **Opt-in** have a
   trade-off and are not checked. If a new reading changes the steps or the risk of an item, the Board drops your
   choice for it and shows its default again. **Copy agent prompt** copies a prompt for your coding agent with only the items you
@@ -2386,12 +2387,13 @@ To release from the panel:
    `#release-notes`. That address opens this panel at those notes, under step 1 of that project
    ([/units](units.md#the-actions-tab)). For a version whose notes are already on `main`,
    step 1 shows `docs/releases/<version>.md`. To change the notes, click **Edit**, change the text in the box, then
-   click **Save**. **Edit** opens the notes as they are saved now, with the edits from other tabs. Above the box, the
+   click **Save and check**. **Edit** opens the notes as they are saved now, with the edits from other tabs. Above the box, the
    **Edit | Preview** switch shows the text in the box as the notes show, or the box again. The box opens at
-   **Edit**. **Save** writes the
+   **Edit**. When the notes have no text, the panel says that they are empty. **Save and check** writes the
    text to `release/<version>.md` in the state folder, and the release writes it into the release commit. **Cancel**
    closes the box and keeps the notes as they were. After each save, the style check lists under the notes each break
-   of the notes style, with its line. These breaks do not stop the save. The release checks the notes style again and
+   of the notes style, with its line. When the text in the box is no longer the text saved, the Board removes the list, and a line
+   says that the text changed after the last save. These breaks do not stop the save. The release checks the notes style again and
    refuses notes that break it.
 3. If **Release** says "needs the whole suite to succeed on main's head (<commit>)", click **Run the full test suite**.
 4. Wait for the suite. While it runs, **Release** says "the suite is running (N of M files)". If it fails, **Release**

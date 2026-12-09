@@ -481,7 +481,7 @@ window.DASH_APP.panel({
     }
     out.push(keyed(healthWorkView(ctx, d), 'work'));
     // Under the Status, Performance and Machine tuning tabs (parts/health-tuning.js): out is the Status tab's. The checks failing (faults and warnings) are v2's Telemetry badge (parts/ct-shell.js healthFaults).
-    ctx.patch(el, window.DASH_APP.use('health-tuning', {}).tabbed(ctx, out, el)); el.dataset.faults = String(rows.filter((r) => rank(r) < 2).length);
+    ctx.patch(el, window.DASH_APP.use('health-tuning', {}).tabbed(ctx, out, el, d.host.local === true)); el.dataset.faults = String(rows.filter((r) => rank(r) < 2).length);
     // The Data row kept reads the stream of this draw when tick draws its age (dataRow).
     const live = Array.from(el.querySelectorAll('dd')).find((x) => x.dataset.key === data.dd.dataset.key);
     if (live && live !== data.dd) live.stream = data.dd.stream;

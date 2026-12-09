@@ -744,11 +744,12 @@
   // A field the owner typed in, by its panel, label and place among the panel's fields of that label (a box that
   // can close names its project): a panel draws a field again (with its draft) as a new element in the same place. It holds
   // the reload while it has text, or always if it edits saved text (data-edit: the Release notes box; cleared is an edit).
+  // data-edit holds the id of the box's open, part of its name: a box closed and opened again is not the one typed in.
   // A password is kept as typed, spaces too (the server takes one of only spaces).
-  const typed = new Set(), kept = (f) => (f.type === 'password' ? f.value !== '' : f.value.trim() !== '') || f.dataset.edit === 'true';
+  const typed = new Set(), kept = (f) => (f.type === 'password' ? f.value !== '' : f.value.trim() !== '') || f.dataset.edit !== undefined;
   const TEXT = ['text', 'search', 'email', 'url', 'tel', 'password', 'number'];
   const textField = (el) => el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && TEXT.includes(el.type));
-  const fieldName = (f) => `${f.tagName}\n${f.getAttribute('aria-label') || f.name || f.placeholder || ''}`;
+  const fieldName = (f) => `${f.tagName}\n${f.getAttribute('aria-label') || f.name || f.placeholder || ''}\n${f.dataset.edit || ''}`;
   const fieldKey = (f) => {
     const p = f.closest('[data-panel]'), name = fieldName(f);
     const same = p ? Array.from(p.querySelectorAll('input, textarea')).filter((x) => fieldName(x) === name) : [f];

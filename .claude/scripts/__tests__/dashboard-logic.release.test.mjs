@@ -62,3 +62,11 @@ test('machineSaid: the time on a devbox line is the run\'s start, said as starte
   const at = machineSaid(rel({ sha: HEAD, machine: { kind: 'devbox', name: 'Namespace Devbox S', lease: 'l-1', step: 'run' } }), false).at;
   assert.equal(`${at.word} ${at.time}`, `started ${T}`);
 });
+
+// Bug it catches: the Board's version took any number of digits a part, so after 1.16.0 was released Release without
+// tests was enabled for 1.1700000.0, which the Board's server (VERSION, at most six digits a part) refused.
+test('skipOf: a typed version with a part of seven digits is not offered for a press', () => {
+  const { skipOf } = g.DASH_RELEASE_SKIP, done = { state: 'released', version: '1.16.0' };
+  assert.equal(skipOf(done, '1.1700000.0', 'v1.16.0').why, 'needs a version such as 1.2.0');
+  assert.equal(skipOf(done, '1.170000.0', 'v1.16.0').why, '', 'six digits a part, as the server takes it, is offered');
+});

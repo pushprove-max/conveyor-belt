@@ -4,7 +4,8 @@
 // Performance (parts/health-perf.js), and Machine tuning, the settings of a machine that slow down tools, hooks and tests (GET tuning[?target=local]:
 // dashboard.sh --tuning, {target, localAvailable, host, os, summary, scannedMs, command, items, fine}, conveyor/lib/tuning.sh
 // gives each item's fields; command is the scan as the server ran it). The reading is made only when the owner opens
-// the tab, picks a target with no reading yet, or clicks Check again, never with the live feed. The tab open, each target's reading and the items the owner
+// the tab, picks a target with no reading and no failed read yet, or clicks Check again, never with the live feed: a
+// target whose read failed is read again only by Check again (want()). The tab open, each target's reading and the items the owner
 // checked are kept here, through the panel's redraws. An item is checked by default only when its defaultChecked is
 // true (Ready to fix); a trade-off item (Opt-in) only when the owner checks it. Copy agent prompt puts on the clipboard
 // a prompt for a coding agent: the checked items, the safety rules, the unchecked items as "do not apply", and a
@@ -14,7 +15,7 @@
   const TABS = [['status', 'Status'], ['perf', 'Performance'], ['tuning', 'Machine tuning']];
   const TARGETS = [['host', 'Build machine'], ['local', 'This machine']];
   const BADGE_KIND = { 'needs sudo': 'warn', reboot: 'warn', security: 'warn', battery: 'quiet' };
-  const S = { tab: 'status', target: 'host', preview: false, fine: false };
+  const S = { tab: 'status', target: 'host', preview: false, fine: false, one: false };
   const blank = () => ({ busy: false, data: null, error: null, sel: new Map() });
   const R = { host: blank(), local: blank() };
   const text = (x) => (typeof x === 'string' ? x.trim() : '');
@@ -123,8 +124,9 @@
     if (id === 'tuning') { S.target = target; want(target, ctx); }
   }
   function open(ctx, id, target = S.target) { show(ctx, id, target); ctx.redraw(); }
-  function tabbed(ctx, status, el) {
-    S.el = el;
+  // one: Health's reading says the Board runs on the one machine (host.local), so there is no build machine to pick.
+  function tabbed(ctx, status, el, one = false) {
+    S.el = el; S.one = one;
     const fixed = viewTab();
     if (fixed && fixed !== S.tab) show(ctx, fixed);
     const tabs = fixed ? [] : [keyed(bar(ctx, 'Health', TABS, S.tab, (id) => open(ctx, id)), 'tabs')];
@@ -199,9 +201,10 @@
     const head = h('div', 'tuning-head');
     head.append(ctx.chip('Mechanical · $0', 'quiet'));
     // The switcher shows when a reading says the host file names a build machine, and when the build machine gave no
-    // reading: this machine's read runs apart from it. A reading of this machine that says no build machine hides it.
+    // reading: this machine's read runs apart from it. A reading of this machine that says no build machine hides it,
+    // and so does Health's reading of one machine (S.one), as a failed read there is of the one machine.
     const two = [R.host, R.local].filter((x) => x.data).map((x) => x.data.localAvailable === true);
-    if (two.includes(true) || (R.host.error && !two.includes(false))) {
+    if (two.includes(true) || (R.host.error && !S.one && !two.includes(false))) {
       head.append(keyed(bar(ctx, 'Machine', TARGETS, S.target, (id) => { S.target = id; want(id, ctx); ctx.redraw(); }), 'targets'));
     }
     head.append(button(ctx, 'Check again', () => { read(S.target, ctx, true); ctx.redraw(); }, r.busy));

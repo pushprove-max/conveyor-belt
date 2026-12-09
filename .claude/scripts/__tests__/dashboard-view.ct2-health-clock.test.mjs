@@ -107,3 +107,15 @@ test('Records set aside: its next step shows the file names as code spans, with 
   assert.deepEqual(Array.from(next.querySelectorAll('code'), (c) => c.textContent), ['quarantined.jsonl', 'conveyor/pylib/schema.py']);
   assert.doesNotMatch(next.textContent, /`/);
 });
+
+// Bug it catches: on one machine (Health's host.local), a failed tuning read showed the Build machine | This machine
+// switcher on the error alone, though there is no build machine to pick.
+test('Machine tuning: a failed read on one machine offers no Build machine | This machine switcher', async () => {
+  const w = v2({ list: ['health'], query: '?tab=overview&view=tuning' });
+  const d = full();
+  d.panels.health.data.host.local = true;
+  deliver(w, d);  // no w.tuningReplies: the read of the machine fails (404)
+  await settle(); await settle();
+  assert.match(panel(w, 'health').textContent, /could not read the machine tuning/);
+  assert.equal(panel(w, 'health').querySelector('.metrics-tabs[aria-label="Machine"]'), null);
+});

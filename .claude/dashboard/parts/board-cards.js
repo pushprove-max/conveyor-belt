@@ -606,12 +606,12 @@
   // slot beyond the cap it takes, and why. Gives el back.
   function beltNote(el, item, ctx) {
     const h = ctx.h, named = typeof item.gaveWay === 'string' && item.gaveWay.trim() !== '';
-    if (named || num(item.gaveWay) !== null) {
+    const tip = window.BELT_RULES.gaveWayTip(item);  // the hover's words (parts/belt-rules.js); null: it waits behind none
+    if (tip) {
       const p = h('p', 'board-from board-gaveway'), span = h('span', null, 'Waiting behind ');
       if (named) window.DASH_APP.text.fill(span, item.gaveWay, null, new Set(), 'declined');
       else span.append(`#${item.gaveWay}`);
-      p.append(ctx.tip(span,
-        `It let ${named ? item.gaveWay.replace(/`/g, '') : `#${item.gaveWay}`} land first. While it waits, it ${item.gaveWayFixing ? 'fixes its failed tests' : 'fits its change onto main'}.`));
+      p.append(ctx.tip(span, tip));
       el.append(p);
     }
     // Start now on a card with no issue: the mark names it by its card id (BELT_RULES.beyondText, parts/belt-rules.js).
