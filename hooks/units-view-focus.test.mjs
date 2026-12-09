@@ -31,3 +31,25 @@ test('the Chat card refresh gives the focus back to the picked tab with no scrol
     dom.window.close()
   }
 })
+
+// Bug it catches: an arrow key on a tab redrew the card, which gave the focus back to the old tab, and only then
+// focused the new one: two focus events for one key press, so a screen reader could read out the old tab first.
+test('an arrow key on a Chat card tab focuses only the tab it picks', () => {
+  const dom = new JSDOM(readFileSync(new URL('../desktop/units-mcp/view.html', import.meta.url), 'utf8'), { runScripts: 'dangerously', url: 'https://view.test/' })
+  try {
+    const { window } = dom, doc = window.document
+    window.dispatchEvent(new window.MessageEvent('message', { data: { jsonrpc: '2.0', method: 'ui/notifications/tool-result',
+      params: { structuredContent: { readAt: NOW, own: 'bookstore', host: { name: 'buildbox' }, foreman: null, records: [{ repo: 'bookstore', snapshot: SNAP }], belt: [] } } } }))
+    doc.querySelector('[data-tab="belt"]').focus()
+    const calls = []
+    const focus = window.HTMLElement.prototype.focus
+    window.HTMLElement.prototype.focus = function (opts) { calls.push(this.dataset.tab); return focus.call(this, opts) }
+    try {
+      doc.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    } finally { window.HTMLElement.prototype.focus = focus }
+    assert.deepEqual(calls, ['landed'], 'one ArrowRight focused another tab before, or instead of, the tab it picked')
+    assert.equal(doc.activeElement.dataset.tab, 'landed')
+  } finally {
+    dom.window.close()
+  }
+})

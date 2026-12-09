@@ -204,7 +204,26 @@ t_oldindex() {
   ) || exit 1
 }
 
-cases=(update stderr stalekill downkeep renew off sessionend giveup longps oldindex)
+# Bug: every session opened on an older engine left a file in the shim's foreman-oldclaim folder (its start and words
+# hooks write one, claimed or not) that nothing took away. The real shim.sh runs the start hook as the hook runs it, on
+# an engine with marks.sh (the pin moved on): a file not written for 8 days goes, one written 6 days ago stays.
+t_oldclaimage() {
+  CASE=oldclaimage T=$B/oldclaimage SP=
+  local M=$T/main o=$T/data/conveyor/versions/$OLD oc=$T/state/conveyor/foreman-oldclaim
+  ( unset CONVEYOR_FOREMAN CONVEYOR_FOREMAN_DIR
+    export XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state HOME=$T/home CONVEYOR_TEST_SHM=$T/shm CLAUDE_PROJECT_DIR=$M CONVEYOR_HOOK=1
+    mkdir -p "$HOME" "$T/shm" "$o/conveyor/foreman" "$M/.conveyor" "$oc" && git init -q "$M" \
+      && jq -n --arg c "$OLD" '{plugin: {commit: $c}}' > "$M/.conveyor/project.json" \
+      && printf '#!/usr/bin/env bash\ncat > /dev/null\n' > "$o/conveyor/foreman/foreman.sh" && chmod +x "$o/conveyor/foreman/foreman.sh" \
+      && : > "$o/conveyor/foreman/marks.sh" && touch -d '8 days ago' "$oc/s-gone" && touch -d '6 days ago' "$oc/s-open" \
+      || fail "the fixture was not made"
+    echo '{"session_id":"s1"}' | bash "$ROOT/shim.sh" conveyor/foreman/foreman.sh start || fail "the start hook through the shim failed"
+    [ ! -e "$oc/s-gone" ] || fail "the start hook through the shim kept an oldclaim file not written for 8 days"
+    [ -e "$oc/s-open" ] || fail "the start hook through the shim took away an oldclaim file written 6 days ago"
+  ) || exit 1
+}
+
+cases=(update stderr stalekill downkeep renew off sessionend giveup longps oldindex oldclaimage)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

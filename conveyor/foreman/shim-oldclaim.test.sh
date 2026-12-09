@@ -40,6 +40,35 @@ t_oldclaim() {
   ) || exit 1
 }
 
+# The older engine also claims from the hooks `foreman.sh start` (a /clear in the marked session) and `foreman.sh
+# words` (the role accepted in words), never through `foreman.sh claim`. Bug it catches: the shim kept no oldclaim file
+# for those, so after the pin moved to an engine with marks.sh the session's --check hooks ended in the shim.
+t_hookclaim() {
+  CASE=hookclaim T=$B/hookclaim
+  local M=$T/main o=$T/data/conveyor/versions/$OLD in s
+  ( export XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state HOME=$T/home CONVEYOR_TEST_SHM=$T/shm CLAUDE_PROJECT_DIR=$M
+    mkdir -p "$HOME" "$T/shm" "$o/conveyor/foreman" "$M/.conveyor" && git init -q "$M" \
+      && jq -n --arg c "$OLD" '{plugin: {commit: $c}}' > "$M/.conveyor/project.json" \
+      && printf '#!/usr/bin/env bash\necho "$*" >> %q\n' "$T/runs" > "$o/conveyor/foreman/waiter.sh" \
+      && printf '#!/usr/bin/env bash\ncat > %q.$1\n' "$T/input" > "$o/conveyor/foreman/foreman.sh" \
+      && chmod +x "$o/conveyor/foreman/waiter.sh" "$o/conveyor/foreman/foreman.sh" \
+      || fail "the fixture was not made"
+    for s in start words; do
+      in="{\"session_id\":\"s-$s\",\"prompt\":\"$(printf 'x%.0s' {1..300})\"}"
+      printf '%s' "$in" | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/foreman/foreman.sh "$s" \
+        || fail "the $s hook through the shim failed"
+      [ "$(cat "$T/input.$s")" = "$in" ] || fail "the $s hook's engine command did not get its input whole: $(cat "$T/input.$s")"
+    done
+    : > "$o/conveyor/foreman/marks.sh"
+    for s in start words; do
+      rm -f "$T/runs"
+      echo "{\"session_id\":\"s-$s\"}" | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check
+      [ "$(cat "$T/runs" 2>/dev/null)" = --check ] \
+        || fail "the shim ended the first --check hook of session s-$s, which the older engine's $s hook ran in"
+    done
+  ) || exit 1
+}
+
 # A plugin hook that the project's pinned commit, installed, does not have (the plugin is newer than the pin). Bug it
 # catches: the shim said "Conveyor's guards are off" for it, while every guard that commit has still ran.
 t_newhook() {
@@ -55,7 +84,7 @@ t_newhook() {
   ) || exit 1
 }
 
-cases=(oldclaim newhook)
+cases=(oldclaim hookclaim newhook)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

@@ -301,6 +301,8 @@ def head_lines(host, recs, unread, limit_line="weekly limit not read", w=WIDTH):
 
 # ---- the belt cards' step bars: sources.ts stepBars ----
 
+# SIX of conveyor/pylib/snapshot/track.py, which writes each track step's name: a copy, as the Desktop bundle holds
+# server.py with no conveyor/pylib (desktopbundle, conveyor/lib/setup.sh), and a card with no track has no names.
 STEP_NAMES = ["Build", "Review", "Fix", "Test", "Land", "Push"]
 STEP_AT = {"build": 0, "review": 1, "fix": 2, "tests": 3, "landing": 4, "push": 5, "issue": 5}
 STATES = ("done", "now", "skipped", "failed", "todo")
