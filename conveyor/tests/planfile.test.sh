@@ -9,58 +9,8 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-
-# The setup of a filing case: a main with no issue; a plan PFID (its record written here, as no case needs a planning
-# run) with the decision plan (three items, and the mockup's file name), the mockup ui (a button on line 3) and the
-# batch of pf_batch with the good bodies; and a review round of the plan as it is now with no finding (pf_round).
-pf_setup() {
-  setup '[]'
-  PFID=0123456789ab
-  mkdir -p "$ST/plans/$PFID" && jq -cn --arg id "$PFID" '{id: $id, planRev: 1, cli: "codex", model: "gpt-6.1-sol", effort: "low", planusd: 5,
-    state: "done", run: 1, pid: null, pstart: null, created: "2026-12-01T00:00:00Z", updated: "2026-12-01T00:00:00Z", reason: null}' > "$ST/plans/$PFID/plan.json" \
-    || fail "the plan could not be written"
-  printf '%s\n' '# Plan' 'Approved mockup: ui.html' '' '## Work items' '' '- Umbrella of the plan stepper.' '- Store the plan batch.' '- Draw the start button.' > "$T/$CASE/plan.md"
-  printf '%s\n' '<html>' '<body>' '<button>Start</button>' '<p>a plan</p>' '</body></html>' > "$T/$CASE/ui.html"
-  loop plan artifact "$PFID" decision plan "$T/$CASE/plan.md" > /dev/null && loop plan artifact "$PFID" mockup ui "$T/$CASE/ui.html" > /dev/null \
-    || fail "the plan's artifacts could not be stored"
-  PFB1=$'## Cause\nThe plan needs one parent: Umbrella of the plan stepper.\n\nBenefit: one place to follow the plan.\n\n## Done when\n- Each child is a part of it.'
-  PFB2=$'## Cause\nA batch is lost: Store the plan batch.\n\nBenefit: no batch is lost.\n\n## Done when\n- The batch is kept.'
-  PFB3=$'## Cause\nNo start: Draw the start button.\n\nBenefit: a plan can start.\n\nMockup lines: M1-5\n\n## Controls\n- "Start": starts the plan, and the stepper shows its first step.\n\n## Done when\n- The button shows.\n- A test clicks "Start" and sees the first step.'
-  pf_batch "$PFB2" "$PFB3"
-}
-# <body 2> <body 3> [<jq filter>]: the plan's batch, @1 with PFB1, given to the filter (each value it makes written, a
-# line each), stored as its decision batch, then a review round of the plan as it is now (pf_round).
-pf_batch() {
-  # The bodies go to jq by file: one argument over 128 KiB (a long body) is refused by Linux.
-  printf '%s' "$1" > "$T/$CASE/b2" && printf '%s' "$2" > "$T/$CASE/b3" || fail "the bodies could not be written"
-  jq -nc --arg b1 "$PFB1" --rawfile b2 "$T/$CASE/b2" --rawfile b3 "$T/$CASE/b3" '{plan: "plan", mockup: "ui", issues: [{title: "Plan stepper", body: $b1},
-    {title: "Plan batch store", body: $b2}, {title: "Start button", body: $b3}]} | '"${3:-.}" > "$T/$CASE/batch.json" \
-    && loop plan artifact "$PFID" decision batch "$T/$CASE/batch.json" > /dev/null || fail "the batch could not be stored"
-  pf_round '[]'
-}
-# The decision plain: the plan's items with no mockup named, for a batch with no mockup (pf_batch's filter
-# 'del(.mockup) | .plan = "plain"').
-pf_plain() {
-  printf '%s\n' '# Plan' '' '## Work items' '' '- Umbrella of the plan stepper.' '- Store the plan batch.' '- Draw the start button.' > "$T/$CASE/plain.md"
-  loop plan artifact "$PFID" decision plain "$T/$CASE/plain.md" > /dev/null || fail "the plain plan could not be stored"
-}
-# <findings json>: review round 1 of the plan, done, of its planRev and artifacts now (its key from the engine's own
-# prvmanifest()), with those findings.
-pf_round() {
-  local m
-  fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" && p_sha256 <<<"$(prvmanifest "$PLANS/'"$PFID"'/artifacts")"'
-  m=$(tail -n 1 "$T/$CASE/run.out")
-  [[ $RC = 0 && $m =~ ^[0-9a-f]{64}$ ]] || fail "the artifacts' manifest could not be read: $(cat "$T/$CASE/run.out")"
-  mkdir -p "$ST/plans/$PFID/reviews/1" && jq -cn --argjson r "$(jq .planRev "$ST/plans/$PFID/plan.json")" --arg m "$m" --argjson f "$1" \
-    '{round: 1, key: {commitSha: "x", planRev: $r, artifactManifestSha: $m}, state: "done", pid: null, pstart: null, stale: false, staleWhy: null,
-      reason: null, seats: [{seat: 1, role: "reviewer", status: "ok"}], consensus: {of: 1, ok: 1, failed: 0}, findings: $f}' \
-    > "$ST/plans/$PFID/reviews/1/round.json" || fail "the round could not be written"
-}
-# <why>: the case fails when anything was written to GitHub (an issue filed, a part attached) or a filing was kept.
-pf_nowrite() {
-  [ ! -e "$STUB/filed" ] && [ ! -e "$STUB/subs" ] && [ ! -e "$ST/plans/$PFID/filing" ] || fail "$1 wrote to GitHub or kept a filing: $(cat "$STUB/filed" "$STUB/subs" 2>/dev/null)"
-}
-pf_journal() { jq -c "$1" "$ST/plans/$PFID/filing/journal.json" 2>/dev/null; } # <jq filter>: of the filing journal
+# The case helpers: pf_setup, pf_batch, pf_plain, pf_round, pf_nowrite and pf_journal.
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
 
 # Bug it catches: plan issues were checked only as each was filed, so a batch was refused part way, with its first
 # issues on GitHub already: an open P0, a body with no "## Cause", a "Mockup lines:" range that is no M<a>-<b>, or a
@@ -286,11 +236,11 @@ t_planfile() {
   # Each issue's digest is the sha256 of its {title, body} as one JSON line, made here from the batch as stored, so a
   # digest the filing got wrong (the same wrong value in batch.json and the journal) fails; the batch's digest is the
   # sha256 of the frozen file, and the mockup's of the approved ui.html, in the frozen batch and the stored mockup.
-  x=$(jq -c '.issues[] | {title, body}' "$T/$CASE/batch.json" | while IFS= read -r l; do sha256sum <<<"$l" | cut -d' ' -f1; done | jq -Rsc 'split("\n")[:-1]')
+  x=$(jq -c '.issues[] | {title, body}' "$T/$CASE/batch.json" | while IFS= read -r l; do p_sha256 <<<"$l"; done | jq -Rsc 'split("\n")[:-1]')
   [ "$(pf_journal '[.issues[].digest]')" = "$x" ] && [ "$(jq -c '[.issues[].digest]' "$ST/plans/$PFID/filing/batch.json")" = "$x" ] \
-    && [ "$(pf_journal .batchDigest)" = "\"$(sha256sum < "$ST/plans/$PFID/filing/batch.json" | cut -d' ' -f1)\"" ] \
+    && [ "$(pf_journal .batchDigest)" = "\"$(p_sha256 < "$ST/plans/$PFID/filing/batch.json")\"" ] \
     || fail "the digests are not the sha256 of each issue's {title, body} ($x): $(pf_journal .)"
-  x=\"$(sha256sum < "$T/$CASE/ui.html" | cut -d' ' -f1)\"
+  x=\"$(p_sha256 < "$T/$CASE/ui.html")\"
   [ "$(jq -c .mockup.sha256 "$ST/plans/$PFID/filing/batch.json")" = "$x" ] && [ "$(pf_journal '.issues[2].mockup.sha256')" = "$x" ] \
     || fail "the mockup's digest is not the sha256 of ui.html ($x): $(pf_journal .)"
   loop plan file "$PFID" > "$T/$CASE/out2" 2>&1 && grep -q 'is filed already; nothing filed again' "$T/$CASE/out2" && [ "$(wc -l < "$STUB/filed")" = 3 ] \
@@ -368,18 +318,18 @@ t_planfiletimeout() {
   ! grep -q 'mockup.html' "$T/$CASE/out3" || fail "a batch with no mockup printed an error for its mockup file: $(cat "$T/$CASE/out3")"
 }
 
-# Bug it catches: with GH_REPO unset and `gh repo set-default` on a repository other than the pack remote, a first create
-# with no link left --found checking the pack remote, so it refused the link of the repository gh filed in; and a
-# filing resumed after gh's repository changed created, edited and attached in the new one, not in the journal's.
+# Bug it catches: with GH_REPO on a repository other than the pack remote, a first create with no link left --found
+# checking the pack remote, so it refused the link of the repository gh filed in; and a filing resumed with GH_REPO
+# unset (gh's pick now o/r) created, edited and attached in o/r, not in the journal's repository. Each command before
+# the resume is given GH_REPO=x/y alone, so the case leaves the environment as it found it.
 t_planfilerepo() {
   pf_setup
   pf_plain
   pf_batch "$PFB2" "${PFB3/$'Mockup lines: M1-5\n\n'/}" 'del(.mockup) | .plan = "plain"'
-  echo x/y > "$STUB/default-repo"
   : > "$STUB/repo-used"
   # stub: the first and second creates reach GitHub, then end as a gh stopped at its time limit (exit 124), with no link
   echo '[ "$n" = 100103 ] || { jq -cn --argjson n "$n" '"'"'{number: $n, title: "", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
-  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
+  ! GH_REPO=x/y loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] \
     || fail "a filing whose first create timed out did not stop with @1 ambiguous: $(cat "$T/$CASE/out"; pf_journal .)"
   # GitHub holds @1 and @2 as plan file filed them, opened after its journal was made, as --found checks each link
   # against its issue; and #100090, the umbrella of an earlier filing of this plan in x/y (its journal since removed):
@@ -390,28 +340,32 @@ t_planfilerepo() {
     {number: 100102, title: "Plan batch store", body: $b2, labels: [], createdAt: $c},
     {number: 100090, title: "Plan stepper", body: $b1, labels: [], createdAt: ($c | fromdateiso8601 - 3600 | todate)}]' > "$STUB/issues.json"
   # Bug it catches: --found took the earlier filing's umbrella as @1, as its title and body are the same, then held it.
-  ! loop plan file "$PFID" --found https://github.com/x/y/issues/100090 > "$T/$CASE/out2" 2>&1 && grep -q '#100090 is not @1: it was opened at .*, before this filing began' "$T/$CASE/out2" \
+  ! GH_REPO=x/y loop plan file "$PFID" --found https://github.com/x/y/issues/100090 > "$T/$CASE/out2" 2>&1 && grep -q '#100090 is not @1: it was opened at .*, before this filing began' "$T/$CASE/out2" \
     && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] && ! jq -e '.held | index(100090)' "$ST/control.json" > /dev/null 2>&1 \
     || fail "--found took an issue of an earlier filing, opened before this one began, as @1: $(cat "$T/$CASE/out2"; pf_journal .)"
   # Plan 0123456789ac has the same plan artifact and umbrella but other children. Its filing in x/y began 30 seconds
   # after this journal was made, and its create of the umbrella timed out with no link (ambiguous). Plan 0123456789ad
   # froze another umbrella title, filed in x/y and recorded its umbrella as #100096, since renamed on GitHub to ours.
+  # Each journal holds the batchDigest of its own frozen batch, as a real one does: with ours copied, a check that
+  # tells the plans' issues apart by equal batchDigest alone refused #100095 here, and took it with real journals.
   local o=$ST/plans/0123456789ac/filing p=$ST/plans/0123456789ad/filing
   mkdir -p "$o" "$p" \
     && jq -c '.issues |= map(if .at > 1 then .title += " (other)" | .body += "\nOther child." else . end)' "$ST/plans/$PFID/filing/batch.json" > "$o/batch.json" \
-    && pf_journal '.state = "stopped" | .created = (.created | fromdateiso8601 + 30 | todate) | .issues |= map(.state = (if .at == 1 then "ambiguous" else "unfiled" end))' > "$o/journal.json" \
+    && pf_journal '.state = "stopped" | .created = (.created | fromdateiso8601 + 30 | todate) | .issues |= map(.state = (if .at == 1 then "ambiguous" else "unfiled" end))
+      | .batchDigest = "'"$(p_sha256 < "$o/batch.json")"'"' > "$o/journal.json" \
     && jq -c '.issues[0].title = "Plan stepper draft"' "$ST/plans/$PFID/filing/batch.json" > "$p/batch.json" \
-    && pf_journal '.state = "done" | .issues |= map(. + {state: "filed", number: (.at + 100095), url: "https://github.com/x/y/issues/\(.at + 100095)"})' > "$p/journal.json" \
+    && pf_journal '.state = "done" | .issues |= map(. + {state: "filed", number: (.at + 100095), url: "https://github.com/x/y/issues/\(.at + 100095)"})
+      | .batchDigest = "'"$(p_sha256 < "$p/batch.json")"'"' > "$p/journal.json" \
     && jq -c '(.[0].createdAt | fromdateiso8601) as $c | . + [.[0] + {number: 100095, createdAt: ($c + 60 | todate)}, .[0] + {number: 100096, createdAt: ($c + 10 | todate)}]' "$STUB/issues.json" > "$T/$CASE/i" \
     && mv -f "$T/$CASE/i" "$STUB/issues.json" || fail "the other plans' filings could not be written"
   # Bug it catches (the issue's proof): #100095, the same umbrella text opened after plan 0123456789ac's filing began,
   # may be that filing's umbrella: --found took it as @1, then held it and took its built label off.
-  ! loop plan file "$PFID" --found https://github.com/x/y/issues/100095 > "$T/$CASE/out2" 2>&1 && grep -q '#100095 may be an issue of plan 0123456789ac' "$T/$CASE/out2" \
+  ! GH_REPO=x/y loop plan file "$PFID" --found https://github.com/x/y/issues/100095 > "$T/$CASE/out2" 2>&1 && grep -q '#100095 may be an issue of plan 0123456789ac' "$T/$CASE/out2" \
     && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] && ! jq -e '.held | index(100095)' "$ST/control.json" > /dev/null 2>&1 \
     || fail "--found took as @1 an umbrella that another plan's ambiguous filing may own: $(cat "$T/$CASE/out2"; pf_journal .)"
   # Bug it catches: plan 0123456789ad records #100096 (opened before plan 0123456789ac's filing began) as its own, but
   # its frozen title is not ours, so --found took it.
-  ! loop plan file "$PFID" --found https://github.com/x/y/issues/100096 > "$T/$CASE/out2" 2>&1 && grep -q '#100096 may be an issue of plan 0123456789ad' "$T/$CASE/out2" \
+  ! GH_REPO=x/y loop plan file "$PFID" --found https://github.com/x/y/issues/100096 > "$T/$CASE/out2" 2>&1 && grep -q '#100096 may be an issue of plan 0123456789ad' "$T/$CASE/out2" \
     && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] && ! jq -e '.held | index(100096)' "$ST/control.json" > /dev/null 2>&1 \
     || fail "--found took as @1 an issue another plan's filing records as its own: $(cat "$T/$CASE/out2"; pf_journal .)"
   # Bug it catches (the issue's proof): plan 0123456789ae froze another umbrella title and the same body. Its filing in
@@ -421,19 +375,20 @@ t_planfilerepo() {
   # took it as @1. Its first title, read from that event, is not ours, so it is refused.
   local e=$ST/plans/0123456789ae/filing
   mkdir -p "$e" && jq -c '.issues[0].title = "Plan stepper draft"' "$ST/plans/$PFID/filing/batch.json" > "$e/batch.json" \
-    && pf_journal '.state = "stopped" | .created = (.created | fromdateiso8601 + 5 | todate) | .issues |= map(.state = (if .at == 1 then "ambiguous" else "unfiled" end))' > "$e/journal.json" \
+    && pf_journal '.state = "stopped" | .created = (.created | fromdateiso8601 + 5 | todate) | .issues |= map(.state = (if .at == 1 then "ambiguous" else "unfiled" end))
+      | .batchDigest = "'"$(p_sha256 < "$e/batch.json")"'"' > "$e/journal.json" \
     && jq -c '(.[0].createdAt | fromdateiso8601) as $c | . + [.[0] + {number: 100089, createdAt: ($c + 20 | todate), renames: [{from: "Plan stepper draft", to: .[0].title}]}]' "$STUB/issues.json" > "$T/$CASE/i" \
     && mv -f "$T/$CASE/i" "$STUB/issues.json" || fail "plan 0123456789ae's filing could not be written"
-  ! loop plan file "$PFID" --found https://github.com/x/y/issues/100089 > "$T/$CASE/out2" 2>&1 && grep -q '#100089 is not @1: it was opened as "Plan stepper draft"' "$T/$CASE/out2" \
+  ! GH_REPO=x/y loop plan file "$PFID" --found https://github.com/x/y/issues/100089 > "$T/$CASE/out2" 2>&1 && grep -q '#100089 is not @1: it was opened as "Plan stepper draft"' "$T/$CASE/out2" \
     && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] && ! jq -e '.held | index(100089)' "$ST/control.json" > /dev/null 2>&1 \
     || fail "--found took as @1 a renamed umbrella that another plan's ambiguous filing may own: $(cat "$T/$CASE/out2"; pf_journal .)"
   # Bug it catches: #100101 was opened before plan 0123456789ac's filing began, so it is none of its issues, but its
   # ambiguous umbrella of the same text refused #100101 too, and neither plan could be settled first.
-  ! loop plan file "$PFID" --found https://github.com/x/y/issues/100101 > "$T/$CASE/out2" 2>&1 \
+  ! GH_REPO=x/y loop plan file "$PFID" --found https://github.com/x/y/issues/100101 > "$T/$CASE/out2" 2>&1 \
     && [ "$(pf_journal '[.issues[] | .state, .url]')" = '["filed","https://github.com/x/y/issues/100101","ambiguous",null,"unfiled",null]' ] \
-    || fail "--found refused the link of the repository gh filed @1 in (x/y, its default), or did not stop at @2: $(cat "$T/$CASE/out2"; pf_journal .)"
-  # gh's default is now o/r: the filing goes on in x/y, the repository of its journal.
-  rm -f "$STUB/create-cmd" "$STUB/default-repo"
+    || fail "--found refused the link of the repository gh filed @1 in (x/y, its GH_REPO), or did not stop at @2: $(cat "$T/$CASE/out2"; pf_journal .)"
+  # GH_REPO is unset now, so gh's own pick is o/r: the filing goes on in x/y, the repository of its journal.
+  rm -f "$STUB/create-cmd"
   loop plan file "$PFID" --found https://github.com/x/y/issues/100102 > "$T/$CASE/out3" 2>&1 || fail "the filing did not go on after --found: $(cat "$T/$CASE/out3")"
   [ "$(pf_journal '[.state, [.issues[] | .url]]')" = '["done",["https://github.com/x/y/issues/100101","https://github.com/x/y/issues/100102","https://github.com/x/y/issues/100103"]]' ] \
     && [ "$(grep -c '^x/y issue create' "$STUB/repo-used")" = 3 ] && [ "$(grep -c '^x/y issue edit' "$STUB/repo-used")" -ge 3 ] \
@@ -463,9 +418,15 @@ t_planfoundtwins() {
     && pf_journal '.state = "stopped" | .created = (.created | fromdateiso8601 + 30 | todate)' > "$o/journal.json" \
     && pl=$(jq -r '.plan | "Plan: \(.name) \(.sha256[0:12])"' "$o/batch.json") && c=$(jq -r .created "$ST/plans/$PFID/filing/journal.json") \
     && jq -cn --arg b "$PFB1"$'\n\n'"$pl" --arg c "$c" '[{number: 100095, title: "Plan stepper", body: $b, labels: [], createdAt: ($c | fromdateiso8601 + 30 | todate)},
-      {number: 100097, title: "Plan stepper", body: $b, labels: [], createdAt: ($c | fromdateiso8601 + 70 | todate)},
+      {number: 100097, title: "Plan stepper", body: $b, labels: [], createdAt: ($c | fromdateiso8601 + 70 | todate), renames: [{from: "Plan stepper draft", to: "Plan stepper"}]},
       {number: 100080, title: "Plan stepper", body: $b, labels: [], createdAt: ($c | fromdateiso8601 - 3600 | todate), renames: 1}]' > "$STUB/issues.json" \
     || fail "the other plan's filing could not be written"
+  # Bug it catches: #100097, opened as "Plan stepper draft" and renamed to ours, is another filing's issue, not one left
+  # for plan 0123456789ac, but --found counted it as that spare and took #100095.
+  ! loop plan file "$PFID" --found https://github.com/x/y/issues/100095 > "$T/$CASE/out2" 2>&1 && grep -q '#100095 may be an issue of plan 0123456789ac' "$T/$CASE/out2" \
+    && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] || fail "--found counted a spare renamed to our title: $(cat "$T/$CASE/out2"; pf_journal .)"
+  # #100097 opened with our title: it is the spare, so #100095 is taken.
+  jq -c 'map(if .number == 100097 then del(.renames) else . end)' "$STUB/issues.json" > "$T/$CASE/i" && mv -f "$T/$CASE/i" "$STUB/issues.json" || fail "the spare could not be written"
   ! loop plan file "$PFID" --found https://github.com/x/y/issues/100095 > "$T/$CASE/out2" 2>&1 \
     && [ "$(pf_journal '[.issues[] | .state, .number]')" = '["filed",100095,"ambiguous",null,"unfiled",null]' ] \
     || fail "--found refused an umbrella though GitHub holds another for the other plan's ambiguous one, or did not stop at @2: $(cat "$T/$CASE/out2"; pf_journal .)"
@@ -541,7 +502,7 @@ t_planlistfiling() {
   pf_setup
   pf_plain
   j=$ST/plans/$PFID/filing/journal.json
-  pl="Plan: plain $(sha256sum < "$T/$CASE/plain.md" | cut -c1-12)"
+  pl="Plan: plain $(p_sha256 < "$T/$CASE/plain.md" | cut -c1-12)"
   b2=$PFB2$'\n\n## What customers or staff will see:\nThe list shows the batch.\nVisible change approved: as shown'
   b3=${PFB3/$'Mockup lines: M1-5\n\n'/}$'\n\nDepends on: @1'
   pf_batch "$PFB2" "$b3" 'del(.mockup) | .plan = "plain" | ., {}'

@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+# Case helpers of planfile.test.sh, the filing of a plan: the file that uses them sources this file.
+# shellcheck disable=SC2034 # PFID and the PFB bodies are read by the case file that sources this file
+
+# The setup of a filing case: a main with no issue; a plan PFID (its record written here, as no case needs a planning
+# run) with the decision plan (three items, and the mockup's file name), the mockup ui (a button on line 3) and the
+# batch of pf_batch with the good bodies; and a review round of the plan as it is now with no finding (pf_round).
+pf_setup() {
+  setup '[]'
+  PFID=0123456789ab
+  mkdir -p "$ST/plans/$PFID" && jq -cn --arg id "$PFID" '{id: $id, planRev: 1, cli: "codex", model: "gpt-6.1-sol", effort: "low", planusd: 5,
+    state: "done", run: 1, pid: null, pstart: null, created: "2026-12-01T00:00:00Z", updated: "2026-12-01T00:00:00Z", reason: null}' > "$ST/plans/$PFID/plan.json" \
+    || fail "the plan could not be written"
+  printf '%s\n' '# Plan' 'Approved mockup: ui.html' '' '## Work items' '' '- Umbrella of the plan stepper.' '- Store the plan batch.' '- Draw the start button.' > "$T/$CASE/plan.md"
+  printf '%s\n' '<html>' '<body>' '<button>Start</button>' '<p>a plan</p>' '</body></html>' > "$T/$CASE/ui.html"
+  loop plan artifact "$PFID" decision plan "$T/$CASE/plan.md" > /dev/null && loop plan artifact "$PFID" mockup ui "$T/$CASE/ui.html" > /dev/null \
+    || fail "the plan's artifacts could not be stored"
+  PFB1=$'## Cause\nThe plan needs one parent: Umbrella of the plan stepper.\n\nBenefit: one place to follow the plan.\n\n## Done when\n- Each child is a part of it.'
+  PFB2=$'## Cause\nA batch is lost: Store the plan batch.\n\nBenefit: no batch is lost.\n\n## Done when\n- The batch is kept.'
+  PFB3=$'## Cause\nNo start: Draw the start button.\n\nBenefit: a plan can start.\n\nMockup lines: M1-5\n\n## Controls\n- "Start": starts the plan, and the stepper shows its first step.\n\n## Done when\n- The button shows.\n- A test clicks "Start" and sees the first step.'
+  pf_batch "$PFB2" "$PFB3"
+}
+# <body 2> <body 3> [<jq filter>]: the plan's batch, @1 with PFB1, given to the filter (each value it makes written, a
+# line each), stored as its decision batch, then a review round of the plan as it is now (pf_round).
+pf_batch() {
+  # The bodies go to jq by file: one argument over 128 KiB (a long body) is refused by Linux.
+  printf '%s' "$1" > "$T/$CASE/b2" && printf '%s' "$2" > "$T/$CASE/b3" || fail "the bodies could not be written"
+  jq -nc --arg b1 "$PFB1" --rawfile b2 "$T/$CASE/b2" --rawfile b3 "$T/$CASE/b3" '{plan: "plan", mockup: "ui", issues: [{title: "Plan stepper", body: $b1},
+    {title: "Plan batch store", body: $b2}, {title: "Start button", body: $b3}]} | '"${3:-.}" > "$T/$CASE/batch.json" \
+    && loop plan artifact "$PFID" decision batch "$T/$CASE/batch.json" > /dev/null || fail "the batch could not be stored"
+  pf_round '[]'
+}
+# The decision plain: the plan's items with no mockup named, for a batch with no mockup (pf_batch's filter
+# 'del(.mockup) | .plan = "plain"').
+pf_plain() {
+  printf '%s\n' '# Plan' '' '## Work items' '' '- Umbrella of the plan stepper.' '- Store the plan batch.' '- Draw the start button.' > "$T/$CASE/plain.md"
+  loop plan artifact "$PFID" decision plain "$T/$CASE/plain.md" > /dev/null || fail "the plain plan could not be stored"
+}
+# <findings json>: review round 1 of the plan, done, of its planRev and artifacts now (its key from the engine's own
+# prvmanifest()), with those findings.
+pf_round() {
+  local m
+  fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" && p_sha256 <<<"$(prvmanifest "$PLANS/'"$PFID"'/artifacts")"'
+  m=$(tail -n 1 "$T/$CASE/run.out")
+  [[ $RC = 0 && $m =~ ^[0-9a-f]{64}$ ]] || fail "the artifacts' manifest could not be read: $(cat "$T/$CASE/run.out")"
+  mkdir -p "$ST/plans/$PFID/reviews/1" && jq -cn --argjson r "$(jq .planRev "$ST/plans/$PFID/plan.json")" --arg m "$m" --argjson f "$1" \
+    '{round: 1, key: {commitSha: "x", planRev: $r, artifactManifestSha: $m}, state: "done", pid: null, pstart: null, stale: false, staleWhy: null,
+      reason: null, seats: [{seat: 1, role: "reviewer", status: "ok"}], consensus: {of: 1, ok: 1, failed: 0}, findings: $f}' \
+    > "$ST/plans/$PFID/reviews/1/round.json" || fail "the round could not be written"
+}
+# <why>: the case fails when anything was written to GitHub (an issue filed, a part attached) or a filing was kept.
+pf_nowrite() {
+  [ ! -e "$STUB/filed" ] && [ ! -e "$STUB/subs" ] && [ ! -e "$ST/plans/$PFID/filing" ] || fail "$1 wrote to GitHub or kept a filing: $(cat "$STUB/filed" "$STUB/subs" 2>/dev/null)"
+}
+pf_journal() { jq -c "$1" "$ST/plans/$PFID/filing/journal.json" 2>/dev/null; } # <jq filter>: of the filing journal
