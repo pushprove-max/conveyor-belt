@@ -15,6 +15,10 @@
 t_mockupdiffinert() {
   command -v node >/dev/null || fail "node is needed to run mockup-diff.mjs"
   local d=$T/$CASE md=$SRC/../.claude/scripts/mockup-diff.mjs out rc f x
+  # Bug it catches (#3148): in a copy with no node_modules (the nightly whole test) jsdom cannot load, so the case
+  # failed on `Cannot find module 'jsdom'`, not on its own claim. With no jsdom the comparison cannot run: say so, pass.
+  node -e 'require.resolve("jsdom", { paths: [process.argv[1]] })' "${md%/*}" 2>/dev/null \
+    || { echo "note [$CASE]: jsdom does not resolve from ${md%/*}, so the comparison is not run" >&2; return 0; }
   local add="document.body.insertAdjacentHTML('beforeend', '<button>%s ran</button>');"
   # shellcheck disable=SC2059 # $add is the format: it holds no text from outside the case.
   printf "$add" local > "$d/payload.js"
