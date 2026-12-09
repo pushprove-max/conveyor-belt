@@ -78,6 +78,31 @@
   // The pack's prices as shown: as the changes saved here left them, until a snapshot read after them comes.
   const pricesShown = (d = S.d, read = S.read) => { const s = savedFor(S.priceSaved, d, read, 'prices'); return s ? s.over
     : d.prices && d.prices.overrides && typeof d.prices.overrides === 'object' ? d.prices.overrides : {}; };
+  // The machine's Rules presets ({presets: [...], here, ...}, the snapshot's presets) as shown: as a save or a delete
+  // here left them (S.presetsSaved), until a snapshot read after it comes; null from a snapshot without them. The
+  // Presets panel's list, its count and the views bar's count (parts/rules-studio.js) read this.
+  // presetsSavedFor: the save S.presetsSaved keeps while it shows in view d read at read. It keeps one for the
+  // machine, under the repo it was made in: every project's snapshot reads the same presets file, so a save shows in
+  // each project until a snapshot of it read after the answer (with no answer or no snapshot time, while d's presets
+  // are the ones it was saved over).
+  const presetsSavedFor = (d = S.d, read = S.read) => { const s = [...S.presetsSaved.values()].pop();
+    return s && d && !list(d.copied).includes('presets') && (s.at !== null && read !== null ? read < s.at : s.for === d.presets) ? s : null; };
+  const presetsShown = (d = S.d, read = S.read) => { if (!d) return null; const s = presetsSavedFor(d, read); return s ? s.over
+    : d.presets && typeof d.presets === 'object' ? d.presets : null; };
+  // The presets book after `preset <w>` that the host took, with its answer said: a save puts the preset it answers
+  // with (lib/preset.sh presetsave prints it) in place of the one of its id, else at the end; a delete takes its id
+  // out. null when the change is neither, or the answer is not a preset: the list shown then waits for the snapshot.
+  function presetsAfter(book, w, said) {
+    if (!book || !Array.isArray(book.presets)) return null;
+    const as = (presets) => Object.assign({}, book, { presets });
+    if (w[0] === 'delete') return typeof w[1] === 'string' && w[1] ? as(book.presets.filter((p) => !(p && p.id === w[1]))) : null;
+    if (w[0] !== 'save') return null;
+    let p = null;
+    try { p = JSON.parse(said); } catch { return null; }
+    if (!p || typeof p !== 'object' || Array.isArray(p) || typeof p.id !== 'string' || !p.id) return null;
+    const at = book.presets.findIndex((x) => x && x.id === p.id);
+    return as(at < 0 ? book.presets.concat([p]) : book.presets.map((x, i) => (i === at ? p : x)));
+  }
   // A change's words without an Undo's `from <entry>` at their end (priceRun), which only guards the change.
   const unguarded = (w) => (w.length >= 4 && w[w.length - 2] === 'from' ? w.slice(0, -2) : w);
   // The pack's prices after `prices <a>`, as the engine writes them (conveyor/commands/prices.sh).
@@ -648,6 +673,6 @@
   }
   window.DASH_APP.part('rules-prices', function (shared) {
     ({ MODEL, ROLES, S, num, list, ctl, plural, say, run, button, draw } = shared);
-    return { savedShown, shownCopy, standingShown, pickShown, splitShown, pricesShown, applied, priceWords, priceUndo, pricesSection, priceFacts, priceRowOf, addSave };
+    return { savedShown, shownCopy, standingShown, pickShown, splitShown, pricesShown, presetsSavedFor, presetsShown, presetsAfter, applied, priceWords, priceUndo, pricesSection, priceFacts, priceRowOf, addSave };
   });
 })();

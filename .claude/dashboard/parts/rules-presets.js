@@ -27,7 +27,7 @@
   // What this part uses of panels/rules.js and the parts before it, set when rules.js asks for the part; SH: all they
   // give, read at a draw (accountCtl and neverCtl are of rules-rows.js, asked for after this part).
   let S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER, CAP0,
-    LANE_KINDS, lanesCtl, SERENA_ROLES, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl, SH;
+    LANE_KINDS, lanesCtl, SERENA_ROLES, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl, presetsShown, SH;
   // id: the preset picked (null: none); q: the words of Find; f: the list's choice (all, built or saved); skip: the
   // rules of the preset picked not to apply; also: Also apply to as checked ({on: the project on screen then, to: the
   // projects it named}) or null, dropped once another project is shown or the other projects change; edit: the preset
@@ -175,7 +175,8 @@
     return String(v);
   }
   // ---- the list, the projects and what each has in force ----
-  const book = () => (S.d && S.d.presets && typeof S.d.presets === 'object' ? S.d.presets : null);
+  // The presets as shown: a save or a delete here shows at once (presetsShown, parts/rules-prices.js).
+  const book = () => presetsShown();
   const presets = () => list((book() || {}).presets).filter((p) => p && typeof p.id === 'string' && p.set && typeof p.set === 'object');
   const byId = (id) => presets().find((p) => p.id === id) || null;
   // Every project on the machine: [repo, its control record], the one shown first (its record as this tab shows it).
@@ -795,7 +796,7 @@
 
   window.DASH_APP.part('rules-presets', function (shared) {
     ({ S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER, CAP0,
-      LANE_KINDS, lanesCtl, SERENA_ROLES, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl } = shared); SH = shared;
+      LANE_KINDS, lanesCtl, SERENA_ROLES, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl, presetsShown } = shared); SH = shared;
     [['suiteMode', 'suite-mode'], ['teststep'], ['teststeponly'], ['start'], ['pick'], ['reviewsmax'], ['reviewsmin'], ['minorstop'], ['healbatch']].forEach(([k, at = k]) => { [RULE.get(k)[1], RULE.get(k)[2]] = shared.ROWCOPY[at]; });
     RULE.get('mutwhen')[4] = shared.MUT_WHEN; RULE.get('mutmin')[4] = shared.MUT_MIN.map((n) => [n, `${n}%`]); ['cardusd', 'issueusd'].forEach((k) => { RULE.get(k)[4] = [0, ...shared.USD_STEPS].map((n) => [n, usd(n)]); });
     return { presetMarks, presetsPanel, presetNow, presetHighlights: highlights };  // the setup's Step 0 cards show the chips too

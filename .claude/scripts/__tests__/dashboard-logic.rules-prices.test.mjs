@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The rules of the Rules tab's Model prices, data alone (priceFacts(), addRefusal() and addSave(), parts/rules-prices.js):
 // which IDs are in use, seen with no price or offered with no price, how many sessions each row counts, and when Add
-// model refuses an ID. panels/rules.js is run in a bare context, with no page: it gives the part its own shared
+// model refuses an ID; and the presets list shown after a save or a delete (presetsAfter(), presetsShown()). panels/rules.js is run in a bare context, with no page: it gives the part its own shared
 // helpers (MODEL, ROLES, num, list, its state S), as on the Board, but say and run, which here record what they get.
 // The Setup box's copy of Pick settings and of a standing kind (parts/rules-setup.js) is run with the same helpers.
 import assert from 'node:assert/strict';
@@ -98,4 +98,25 @@ test('pickShown, standingShown: a copied snapshot shows its copied value while a
   assert.equal(JSON.stringify(api.pickShown(pick[3])), JSON.stringify(copied), 'the copied snapshot shows the saved lists');
   assert.deepEqual(Array.from(api.standingShown(pick[3])), ['a', 'b'], 'a later copy shows the save in place of an earlier copied field');
   S.pickSaved.clear(); S.standingSaved.clear(); S.d = null; S.read = null;
+});
+
+// Bug it catches: a preset saved or deleted here left the snapshot's list as it was, so the Presets count (the views
+// bar's badge and the panel's) and the list kept the old presets until the next snapshot. The host's answer to a save
+// (the preset saved) and a delete's id now make the list shown until a snapshot read after the answer.
+test('presetsAfter, presetsShown: a preset saved or deleted shows in the list and its count at once', () => {
+  const p = (id, version = 1) => ({ id, name: id, version, set: {} });
+  const book = { presets: [{ ...p('lean'), builtin: true }, p('mine')], here: null };
+  const ids = (b) => b.presets.map((x) => `${x.id}@${x.version}`).join(' ');
+  assert.equal(ids(api.presetsAfter(book, ['save', 'Fast', '--set', '{}'], JSON.stringify(p('fast')))), 'lean@1 mine@1 fast@1', 'a new preset joins the list');
+  assert.equal(ids(api.presetsAfter(book, ['save', 'mine', '--id', 'mine', '--version', '1'], JSON.stringify(p('mine', 2)))), 'lean@1 mine@2', 'a new version takes its place');
+  assert.equal(ids(api.presetsAfter(book, ['delete', 'mine'], 'deleted')), 'lean@1', 'a delete takes it out');
+  assert.deepEqual([api.presetsAfter(book, ['save', 'x'], 'not json'), api.presetsAfter(book, ['apply', 'mine'], ''), api.presetsAfter({}, ['delete', 'mine'], '')],
+    [null, null, null], 'an answer that is no preset, a change of no list, or no list: nothing to show in its place');
+  S.d = { repo: 'o/r', presets: book };
+  S.read = 100;
+  S.presetsSaved.set('o/r', { repo: 'o/r', for: book, at: 200, over: api.presetsAfter(book, ['delete', 'mine'], '') });
+  assert.equal(ids(api.presetsShown()), 'lean@1', 'shown until a snapshot read after the answer');
+  S.read = 300;
+  assert.equal(ids(api.presetsShown()), 'lean@1 mine@1', 'a snapshot read after it shows its own list');
+  S.presetsSaved.clear(); S.d = null; S.read = null;
 });

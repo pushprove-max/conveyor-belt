@@ -5,7 +5,7 @@
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
   let BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
-    lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, shownCopy, pickModels, ROLES, reviewsNow;
+    lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow;
   let shared0;  // the shared parts themselves, for what a later part adds (leaveSetup: parts/rules-studio.js)
 
   // ---- the setup of a repository not yet onboarded ----
@@ -158,9 +158,9 @@
       && !!p && typeof p === 'object' && !!p.control && typeof p.control === 'object');
   }
   const onbFrom = () => (OB.from === null ? null : onbSources().find(([r]) => r === OB.from) || null);
-  // The Rules presets of the machine (the snapshot's presets.presets[], as the Presets panel reads them), and the one
+  // The Rules presets of the machine (as the Presets panel shows them: presetsShown), and the one
   // picked on Step 0 (OB.preset, its id); null when none is, or it is no longer listed.
-  const onbPresets = () => list(S.d.presets && typeof S.d.presets === 'object' ? S.d.presets.presets : null)
+  const onbPresets = () => list((presetsShown() || {}).presets)
     .filter((p) => !!p && typeof p.id === 'string' && !!p.set && typeof p.set === 'object' && !Array.isArray(p.set));
   const onbPreset = () => (OB.preset === null ? null : onbPresets().find((p) => p.id === OB.preset) || null);
   const presetName = (p) => (typeof p.name === 'string' && p.name ? p.name : p.id);
@@ -787,7 +787,7 @@
   }
   window.DASH_APP.part('rules-setup', function (shared) {
     ({ BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
-      lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, shownCopy, pickModels, ROLES, reviewsNow } = shared);
+      lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow } = shared);
     shared0 = shared;
     // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows; onbCopySnap
     // and onbCopyPick for their test (dashboard-logic.rules-prices.test.mjs).

@@ -150,7 +150,7 @@
   // (or the empty note, which a pin replaces). A pin's buttons read the order and the newest draw's lead (pinDrawn) when clicked: a kept pin (rows()) keeps its buttons.
   let pinDrawn = new Map();
   function withPins(xs, rows) {
-    const h = S.ctx.h, order = issues((ctl() || {}).order), ids = order.filter((n) => typeof n === 'string' && pinLive(n));
+    const h = S.ctx.h, order = issues((ctl() || {}).order), ids = pinIds();
     if (!ids.length) return rows;
     const end = xs.findIndex((x) => !order.includes(x.issue) || waiting(x)), top = sorted('queue') ? 0 : end < 0 ? xs.length : end;
     const drawn = pinDrawn = new Map(xs.slice(0, top).map((x, i) => [x.issue, rows[i]]));
@@ -162,7 +162,7 @@
       [o[i], o[j]] = [o[j], o[i]];
       send('order', ['--was', JSON.stringify(was.map(String))].concat(o.map(String)), null, null, back(was, [id, String(at[k + by])]));
     };
-    const seq = shown(order), pins = new Map(shown(ids).map((id) => {
+    const seq = shown(order), pins = new Map(ids.map((id) => {
       // board-acts, not board-moves: ct-shell.css hides board-moves above phone width, and a pin has no drag in its place.
       const k = seq.indexOf(id), li = h('li', 'board-pin'), acts = h('div', 'board-acts'), sel = selKey({ card: id });
       li.dataset.card = id;
@@ -813,7 +813,7 @@
   ['board-rows', 'board-select', 'board-filters', 'board-drawers', 'board-push', 'board-seats', 'board-cards', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
   const { pushTests, drawnWhenShown, mergeFree, agedMark, split, colShown, countLine, countPressed, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, sorted, shape, viewParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built,
-    rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinCount, pickState, stateRecord, nowSaid, headButton, selKey, selBox, selAll, selDrawn } = shared;
+    rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinIds, pinCount, pickState, stateRecord, nowSaid, headButton, selKey, selBox, selAll, selDrawn } = shared;
   // A row of On the belt, Needs you or Landed today (li, its panel's id, its card c, that panel's redraw, and acts:
   // false for a row with no buttons of its own) gets the card's own lines from this part (foot).
   window.DASH_APP.cardFoot = foot;

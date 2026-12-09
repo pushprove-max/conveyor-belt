@@ -60,7 +60,8 @@ The address that opens in the browser is always `https://localhost:<port>/`. Whe
 The Board is behind a login over HTTPS. Each user is an admin or a member. An admin adds users, who set their own
 password from a one-time link. Each user can turn on codes from an authenticator app, with one-time recovery codes.
 The login page asks for the user and the password first. For a user with codes on, it then asks for the code, under
-"Signing in as" and the user's name. **Back** goes to the password again, with the password hidden.
+"Signing in as" and the user's name. **Back** goes to the password again, with the password hidden. After the login,
+the Board opens at the address that sent you to the login page, such as a link to the notes of a release.
 
 **No login on this device** is on by default. The Board opened on the machine it runs on then needs no login, and acts
 as an admin named "this device". This device is a connection from a loopback address (`127.0.0.0/8` or `::1`, as the

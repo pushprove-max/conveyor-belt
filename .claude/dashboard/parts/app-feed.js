@@ -320,12 +320,14 @@
   const DASH = '—';
   const panelHref = (id) => `index.html?tab=${modules.has(id) ? tabOf(id) : 'overview'}#panel-${id}`;
   // Opens the tab a panel is on, expands the panel when it is collapsed (a jump goes to what the panel shows) and takes the focus
-  // to it; a panel the owner hid says where to bring it back. set: params() of the new address alone (setTab's: Needs you's ?view=).
+  // to it; a panel the owner hid says where to bring it back (hiddenSaid, also the Rules bar's line: parts/rules-studio.js).
+  // set: params() of the new address alone (setTab's: Needs you's ?view=).
+  const hiddenSaid = (title) => `${title} is not on the page. Use Customize to show it again.`;
   function goTo(id, set) {
     if (!modules.has(id)) return;
     setTab(tabOf(id), true, set);
     const p = panels.get(id);
-    if (p.el.hidden) { say(`${p.mod.title} is not on the page. Use Customize to show it again.`); return; }
+    if (p.el.hidden) { say(hiddenSaid(p.mod.title)); return; }
     app.expand(id);
     p.el.tabIndex = -1;
     if (typeof p.el.scrollIntoView === 'function') p.el.scrollIntoView({ block: 'start', behavior: motion() ? 'smooth' : 'auto' });
@@ -421,7 +423,7 @@
         // it says by its ctx.picking(): the overlay draws no project over that choice. A part that lacks the project in
         // view (lacks(): its GET part not answered yet) is given as not read, so no other project's setup shows.
         mod.draw(lacks(mod.part) ? null : part(mod.part), { h, chip, submitter, money, post, undoLine, refusal, project, state: stateBlock, param, params, issueLink, depRef, depPicked,
-          since, when, setTab, updatedAt: () => app.updatedAt, title() {}, relength() {}, expand: (id) => app.expand(id),
+          since, when, setTab, updatedAt: () => app.updatedAt, title() {}, relength() {}, expand: (id) => app.expand(id), hiddenSaid,
           // The Rules parts keep the setup's ctx as their own until the next snapshot (panels/rules.js take()), so it
           // carries what they draw with: the preset editor's Copy the file (parts/rules-presets.js), and the long texts
           // as parts at the end of each draw (lock, panels/rules.js), a raw text as rows with Copy (Check the box's refusal, parts/rules-suite.js), and the text parts (text: measures, parts/rules-rows.js), and the seat menus' model names (modelName: parts/board-seats.js).

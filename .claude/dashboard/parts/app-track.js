@@ -28,7 +28,9 @@
   // The commit a step's reason of track t links its files at, as fill()'s ref: undefined (the default branch) once the
   // card's Push step is done; null (code spans with no link) before, as a file the change adds is not on that branch yet.
   const reasonRef = (t) => { const six = sixOf(t); return six && six.steps[5].state === 'done' ? undefined : null; };
-  window.DASH_TRACK_RULES = { stepBefore, reasonRef };
+  // The place of track t's last failed step among its six (failure(), the blocked drawer's failed step), -1 with none.
+  const lastFailed = (t) => { const six = sixOf(t); return six ? six.steps.map((s) => s.state).lastIndexOf('failed') : -1; };
+  window.DASH_TRACK_RULES = { stepBefore, reasonRef, lastFailed };
   // "Review 2 of 3", "Fix 2": a step that ran more than once, or the round in progress. Tests that passed only when the
   // cases that had not passed ran again: "Test passed on re-run", never a plain success. A fix the Done-when check on
   // the build's reply started is Build's (track.jq replyFix), never Fix: "Build · reply check fix" while it runs. So is
@@ -599,7 +601,7 @@
   const { splitUmbrella, splitNotBuilt } = window.DASH_SPLIT;
   function failure(c) {
     const full = typeof c.reason === 'string' && c.reason.trim() ? c.reason.trim() : 'no reason recorded';
-    const steps = sixOf(c.track) ? c.track.steps : [], at = steps.map((s) => s.state).lastIndexOf('failed');
+    const at = lastFailed(c.track);
     const { names, timeout, fails, rounds, fixes } = failedTests(stepsOf(c.track), full);
     const nogo = (Array.isArray(c.reviews) ? c.reviews : []).filter((r) => r && r.verdict === 'NO-GO').length;
     // A review that could not finish ("review 2: review failed (exit 3; …)", "review 2 ended without one clear

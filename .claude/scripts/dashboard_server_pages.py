@@ -301,8 +301,13 @@ class Pages:
         if path in LOGIN_FILES:
             return self.file_head()
         if not self.authed():
+            # The address asked for goes with the login (next=: its path and query; the browser keeps its anchor), so
+            # signing in opens it, not the Board's start (login.js backTo()).
+            parse = globals()['urllib'].parse  # the server's import: this part runs in its namespace
+            asked = parse.urlsplit(self.path)
+            where = asked.path + (f'?{asked.query}' if asked.query else '')
             self.send_response(302)
-            self.send_header('Location', '/login')
+            self.send_header('Location', '/login' if where == '/' else '/login?' + parse.urlencode({'next': where}))
             self.send_header('Content-Length', '0')
             self.end_headers()
             return None

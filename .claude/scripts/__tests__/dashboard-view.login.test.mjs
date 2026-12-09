@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Board's login page (login.html, login.js) in jsdom, one page for the file: where signing in goes, the alert
+// through a switch of code kind, and the User field's limit.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { read } from './dashboard-view.helpers.mjs';
+
+const { JSDOM } = createRequire(import.meta.url)('jsdom');
+const settle = () => new Promise((r) => setTimeout(r, 0));
+// The server sent a signed-out release-notes link here, with the Board address in ?next= and the anchor kept.
+const PAGE = 'https://studio.example.com/login?next=%2F%3Fproject%3Dacme%252Fapp%26version%3D1.2.0#release-notes';
+// The login answers, in turn: the password (202: a code is asked), a wrong code, a right one; GET /me is a 401
+// (signed out), so the page stays.
+const replies = [{ status: 202, text: '' }, { status: 401, text: 'wrong code' }, { status: 200, text: 'ok' }];
+const w = new JSDOM(read('login.html'), { url: PAGE, runScripts: 'outside-only' }).window;
+w.fetch = (url, opt) => (opt ? Promise.resolve((({ status, text }) => ({ status, text: () => Promise.resolve(text) }))(replies.shift())) : Promise.resolve({ ok: false, status: 401 }));
+w.DASH_FOCUS = { focusInto() {}, focusQuiet() {} };
+// jsdom's location.assign cannot be replaced and does not navigate, so login.js runs with a window whose location
+// is a stand-in at the same address that records where the page goes.
+const went = [], at = new URL(PAGE);
+const location = { origin: at.origin, hostname: at.hostname, search: at.search, hash: at.hash, assign: (u) => went.push(u), replace: (u) => went.push(u) };
+w.loginWindow = new Proxy(w, { get: (t, k) => (k === 'location' ? location : Reflect.get(t, k)) });
+w.eval(`(function (window) {\n${read('login.js')}\n}(loginWindow));`);
+const byId = (id) => w.document.getElementById(id);
+
+// Bug it catches: signing in always opened the Board's start, so a signed-out Board link (a release's notes, with its
+// project, version and anchor) lost the address it was opened at. An address off this server is never followed.
+test('backTo: signing in goes back to the address the server sent here from, with its anchor', () => {
+  const { backTo } = w.DASH_LOGIN;
+  assert.equal(backTo('?next=%2F%3Fproject%3Dacme%252Fapp%26version%3D1.2.0', '#release-notes'), '/?project=acme%2Fapp&version=1.2.0#release-notes');
+  assert.equal(backTo('', '#panel-board'), '/#panel-board', 'no next: the Board start, the anchor kept');
+  // A tab or a new line inside the leading slashes: the browser drops it and would go to that host.
+  assert.deepEqual(['?next=%2F%2Fevil.example.com', '?next=https%3A%2F%2Fevil.example.com', '?next=%2F%5Cevil.example.com', '?next=%2F%09%2Fevil.example.com',
+    '?next=%2F%0A%5Cevil.example.com'].map((s) => backTo(s, '')), ['/', '/', '/', '/', '/'], 'an address off this server');
+});
+
+// Bug it catches: after a refused authenticator code, Use a recovery code showed the empty recovery field under the
+// old "wrong code" alert.
+test('switching the kind of code clears the refusal of the code before', async () => {
+  byId('login-user').value = 'ana'; byId('login-secret').value = 'a long password';
+  byId('login-password').dispatchEvent(new w.Event('submit', { cancelable: true }));
+  await settle();
+  byId('login-code-input').value = '123456';
+  byId('login-code').dispatchEvent(new w.Event('submit', { cancelable: true }));
+  await settle();
+  assert.equal(byId('login-error').textContent, 'wrong code', 'the refusal shows first');
+  byId('login-recovery').click();
+  assert.deepEqual([byId('login-error').hidden, byId('login-error').textContent], [true, ''], 'the switch cleared it');
+});
+
+// Bug it catches: a successful login always opened '/', so a signed-out release-notes link lost its project, version
+// and anchor. The code step above is answered 200 now, through the page's own submit.
+test('a successful login goes to the Board address the server sent here from', async () => {
+  byId('login-code-input').value = '0000-0000-0000-0000';
+  byId('login-code').dispatchEvent(new w.Event('submit', { cancelable: true }));
+  await settle();
+  assert.deepEqual(went, ['/?project=acme%2Fapp&version=1.2.0#release-notes']);
+});
+
+// Bug it catches: the User field took any length, so a pasted 41st character sent a name the server cannot register.
+// jsdom does not cut typed text at maxlength, so the field's limit is read and held to the server's USER pattern.
+test('the User field takes no more characters than a user name can have', () => {
+  const server = read('../scripts/dashboard_server_base.py');
+  const most = Number(/^USER = re\.compile\(r'\^\[[^\]]+\]\{1,(\d+)\}\$'\)/m.exec(server)[1]);
+  assert.equal(byId('login-user').maxLength, most);
+});
