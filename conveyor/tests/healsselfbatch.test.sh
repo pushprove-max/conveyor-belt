@@ -75,6 +75,21 @@ t_healsbatchsizenone() {
   [ "$(sbsizes)" = '[10,2]' ] || fail "heals batch with no rules.batchsize ($(cat "$ST/control.json")) and 12 entries did not file cards of 10 and 2: $(sbsizes) $(cat "$T/$CASE/run.out")"
 }
 
+# Bugs it catches: (1) `control rules` did not take batchsize=<1-20>, so the owner could not set the rule; or it kept
+# the value as the text "5", which the record's check refuses. (2) It took 0, 21 or a word, or changed the record
+# before it refused one: each is refused with the usage text and the record keeps its 5.
+t_healsbatchsizerule() {
+  local v out
+  setup '[]'
+  out=$(loop control rules batchsize=5 2>&1) && [ "$(jq -c .rules.batchsize "$ST/control.json")" = 5 ] \
+    || fail "control rules batchsize=5 did not save the number 5: $out; $(jq -c .rules.batchsize "$ST/control.json")"
+  for v in 0 21 x; do
+    out=$(loop control rules "batchsize=$v" 2>&1); [ $? = 2 ] && [[ $out == *"usage: conveyor.sh control"*"rules batchsize=<1-20>"* ]] \
+      && [ "$(jq -c .rules.batchsize "$ST/control.json")" = 5 ] \
+      || fail "control rules batchsize=$v was not refused with the usage text and the record kept at 5: $out; $(jq -c .rules.batchsize "$ST/control.json")"
+  done
+}
+
 # Bug it catches: the loop's steps (healsbatchareas(), lib/healsharmbatch.sh) offered an area's entries 10 at a time
 # whatever rules.batchsize says, so a turn filed cards of more than the rule's size. With it 5, a turn of
 # healsselfbatch() and healsharmbatch() files one card of 5 for 12 self-heals entries and one of 5 for 12 harm entries.
